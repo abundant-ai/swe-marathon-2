@@ -102,12 +102,10 @@ def load_coverage_result(path: Path) -> CoverageResult | None:
 
 
 def missing_challenge_criteria(
-    session: SessionSpec, plan: Challenges | None
+    session: SessionSpec, plans: list[Challenges]
 ) -> list[str]:
     """Return session criterion IDs that still lack a working + defective variant pair."""
-    if plan is None:
-        return [c.id for c in session.criteria]
-    standard = [c for c in plan.cases if not c.injection_pair]
+    standard = [c for plan in plans for c in plan.cases if not c.injection_pair]
     good = {c.criterion_id for c in standard if c.expected == "pass"}
     bad = {c.criterion_id for c in standard if c.expected != "pass"}
     return [c.id for c in session.criteria if c.id not in (good & bad)]
@@ -359,5 +357,5 @@ async def visit_session(
         session_id=session.id,
         output=result.output,
         actions=actions,
-        challenges=proposed,
+        challenges=[proposed] if proposed is not None else [],
     )

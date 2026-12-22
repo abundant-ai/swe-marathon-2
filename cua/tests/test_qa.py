@@ -328,7 +328,7 @@ def test_review_only_then_full_check_generates_and_runs_calibration(
                 notes="ok",
             ),
             actions=[frame],
-            challenges=_challenges_for(cid) if allow_propose else None,
+            challenges=[_challenges_for(cid)] if allow_propose else [],
         )
 
     async def fake_grade(
@@ -709,8 +709,48 @@ def test_incomplete_challenges_recover_and_fresh_clears_prior_stage(
         missing = context["missing_challenge_criteria"]
         calls.append(list(missing))
         frame = _write_frame(directory)
-        # First call proposes challenges ONLY for save; second call fills in undo!
-        plan = _challenges_for("save") if len(calls) == 1 else _challenges_for("undo")
+        # First call proposes challenges ONLY for save (with common case IDs "working"/"broken" and setup S1);
+        # second call proposes ONLY for undo with the SAME case IDs and a DIFFERENT setup S2!
+        if len(calls) == 1:
+            plan = Challenges(
+                setup="echo setup_save",
+                cases=[
+                    Variant(
+                        case_id="working",
+                        criterion_id="save",
+                        expected="pass",
+                        basis="ref save",
+                        variant="echo good",
+                    ),
+                    Variant(
+                        case_id="broken",
+                        criterion_id="save",
+                        expected="fail",
+                        basis="bad save",
+                        variant="echo bad",
+                    ),
+                ],
+            )
+        else:
+            plan = Challenges(
+                setup="echo setup_undo",
+                cases=[
+                    Variant(
+                        case_id="working",
+                        criterion_id="undo",
+                        expected="pass",
+                        basis="ref undo",
+                        variant="echo good",
+                    ),
+                    Variant(
+                        case_id="broken",
+                        criterion_id="undo",
+                        expected="fail",
+                        basis="bad undo",
+                        variant="echo bad",
+                    ),
+                ],
+            )
         return SessionResult(
             session_id=session.id,
             output=SessionOutput(
@@ -722,12 +762,15 @@ def test_incomplete_challenges_recover_and_fresh_clears_prior_stage(
                 notes="ok",
             ),
             actions=[frame],
-            challenges=plan,
+            challenges=[plan],
         )
+
+    setups_seen: list[str] = []
 
     async def fake_grade(
         execute, session, directory, model, setup, params, *, allow, judge_output
     ):
+        setups_seen.append(setup)
         is_bad = "echo bad" in setup
         report = CuaReport(
             backend="test",
@@ -766,12 +809,15 @@ def test_incomplete_challenges_recover_and_fresh_clears_prior_stage(
     assert qa_main(args) == 2
     assert calls == [["save", "undo"]]
 
-    # Run 2: resumes, requests missing ["undo"], merges with prior save cases -> PASS!
+    # Run 2: resumes, requests missing ["undo"], preserves BOTH setups and disambiguates case_ids -> PASS!
     assert qa_main(args) == 0
     assert calls == [["save", "undo"], ["undo"]]
+    assert any("setup_save" in s for s in setups_seen)
+    assert any("setup_undo" in s for s in setups_seen)
     rep = json.loads((report_dir / "report.json").read_text())
     assert rep["overall"] == "PASS"
     assert rep["calibration"]["paired"] == 2
+    assert len(rep["proposed_challenges"]["01-editor"]) == 2
 
     # --fresh --review-only must NOT inherit prior Calibration PASS!
     assert qa_main([*args, "--review-only", "--fresh"]) == 0
@@ -886,3 +932,102 @@ def test_injection_pair_strict_validation(sample_task: Path, tmp_path: Path) -> 
     cal = json.loads((out / "report.json").read_text())["calibration"]
     assert cal["injection"]["passed"] == 0
     assert cal["injection"]["mismatches"]
+
+
+def test_static_review_does_not_satisfy_desktop_and_must_fix_cannot_downgrade_unverified(
+    sample_task: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Static review must not satisfy desktop runs; must_fix cannot downgrade without retest."""
+    monkeypatch.setattr("cua.qa.review.image_id", lambda img: FAKE_DIGEST)
+    report_dir = tmp_path / "qa-guards"
+    turn = 0
+
+    async def fake_discover(model, task, rubric, directory, context, seconds, **kwargs):
+        nonlocal turn
+        turn += 1
+        if turn == 1:
+            return _coverage_result(
+                findings=[
+                    Finding(
+                        id="LEAK1",
+                        area="isolation",
+                        severity="must_fix",
+                        title="Reference leakage",
+                        evidence="Solver can read /ref",
+                        fix="Remove /ref from solver container",
+                    )
+                ]
+            )
+        if turn == 2:
+            # Reviewer tries to downgrade coverage/LEAK1 to warning with NO retest!
+            return _coverage_result(
+                findings=[
+                    Finding(
+                        id="coverage/LEAK1",
+                        area="isolation",
+                        severity="warning",
+                        title="Reference leakage",
+                        evidence="Still present",
+                        fix="Consider removing /ref",
+                        status="open",
+                        retest=None,
+                    )
+                ]
+            )
+        # Turn 3: verified fix with retest evidence -> static review PASS.
+        return _coverage_result(
+            findings=[
+                Finding(
+                    id="coverage/LEAK1",
+                    area="isolation",
+                    severity="must_fix",
+                    title="Reference leakage",
+                    evidence="Solver can read /ref",
+                    fix="Remove /ref from solver container",
+                    status="fixed",
+                    retest="Confirmed /ref is absent in solver container.",
+                )
+            ]
+        )
+
+    monkeypatch.setattr("cua.qa.review.discover_coverage", fake_discover)
+    static_args = [
+        "check",
+        str(sample_task),
+        "--model",
+        "model:A",
+        "--review-only",
+        "--report",
+        str(report_dir),
+    ]
+    assert qa_main(static_args) == 1
+    # Unverified downgrade to warning MUST stay must_fix -> still FAIL!
+    assert qa_main([*static_args, "--fresh"]) == 1
+    rep2 = json.loads((report_dir / "report.json").read_text())
+    assert any(
+        f["id"] == "coverage/LEAK1" and f["severity"] == "must_fix"
+        for f in rep2["findings"]
+    )
+    # Verified fix -> static review PASS (image is None).
+    assert qa_main([*static_args, "--fresh"]) == 0
+    rep3 = json.loads((report_dir / "report.json").read_text())
+    assert rep3["review_status"] == "PASS"
+    assert rep3["image"] is None
+
+    # Now run desktop --calibrate-only with --reference-image: static review must NOT satisfy it!
+    assert (
+        qa_main(
+            [
+                "check",
+                str(sample_task),
+                "--calibrate-only",
+                "--reference-image",
+                "demo:ref",
+                "--report",
+                str(report_dir),
+            ]
+        )
+        == 2
+    )
+    rep4 = json.loads((report_dir / "report.json").read_text())
+    assert rep4["review_status"] == "SKIPPED"

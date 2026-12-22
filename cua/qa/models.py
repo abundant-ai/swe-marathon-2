@@ -163,7 +163,7 @@ class SessionResult(Record):
     session_id: Text
     output: SessionOutput
     actions: list[dict] = Field(default_factory=list)
-    challenges: Challenges | None = None
+    challenges: list[Challenges] = Field(default_factory=list)
 
 
 class CoverageOutput(Record):

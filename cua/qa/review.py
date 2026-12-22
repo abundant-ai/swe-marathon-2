@@ -75,25 +75,33 @@ class _StageA:
     sessions: dict[str, SessionResult] = field(default_factory=dict)
     session_dirs: dict[str, Path] = field(default_factory=dict)
     session_errors: dict[str, str] = field(default_factory=dict)
-    proposed_plans: dict[str, Challenges] = field(default_factory=dict)
+    proposed_plans: dict[str, list[Challenges]] = field(default_factory=dict)
 
 
 def _short_hash(obj: Any) -> str:
     return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def _merge_challenges(
-    prior: Challenges | None, fresh: Challenges | None
-) -> Challenges | None:
-    """Keep prior cases while adding newly proposed cases for previously missing criteria."""
-    if fresh is None:
-        return prior
-    if prior is None:
-        return fresh
-    by_id = {c.case_id: c for c in prior.cases}
-    for case in fresh.cases:
-        by_id[case.case_id] = case
-    return fresh.model_copy(update={"cases": list(by_id.values())})
+def _append_challenge_plans(
+    prior: list[Challenges], fresh: list[Challenges]
+) -> list[Challenges]:
+    """Preserve prior frozen plans and setups, disambiguating duplicate case_ids."""
+    plans = list(prior)
+    used_ids = {c.case_id for p in plans for c in p.cases}
+    for plan in fresh:
+        renamed = []
+        for case in plan.cases:
+            cid = case.case_id
+            if cid in used_ids:
+                cid = f"{case.criterion_id}/{cid}"
+            suffix = 2
+            while cid in used_ids:
+                cid = f"{case.criterion_id}/{case.case_id}-{suffix}"
+                suffix += 1
+            used_ids.add(cid)
+            renamed.append(case.model_copy(update={"case_id": cid}))
+        plans.append(plan.model_copy(update={"cases": renamed}))
+    return plans
 
 
 def _prior_stage_compatible(cfg: _RunConfig) -> bool:
@@ -104,9 +112,9 @@ def _prior_stage_compatible(cfg: _RunConfig) -> bool:
         return False
     if (cfg.prior_raw.get("params") or {}) != cfg.params:
         return False
-    if cfg.model and cfg.prior_raw.get("model") not in (None, cfg.model):
+    if cfg.model is not None and cfg.prior_raw.get("model") != cfg.model:
         return False
-    if cfg.digest and cfg.prior_raw.get("image") not in (None, cfg.digest):
+    if cfg.digest is not None and cfg.prior_raw.get("image") != cfg.digest:
         return False
     prior_scope = cfg.prior_raw.get("selected_criteria", [])
     cur_scope = sorted(cfg.selected) if cfg.selected else []
@@ -160,8 +168,13 @@ def _merge_findings(earlier: list[Finding], fresh: list[Finding]) -> list[Findin
             continue
         merged[item.id] = item
     for old in earlier:
-        if old.id not in merged and old.severity == "must_fix":
+        if old.severity != "must_fix":
+            continue
+        if old.id not in merged:
             merged[old.id] = old
+        elif merged[old.id].severity == "warning" and not merged[old.id].retest:
+            # Never allow silently downgrading an existing must_fix without retest evidence.
+            merged[old.id] = merged[old.id].model_copy(update={"severity": "must_fix"})
     return sorted(
         merged.values(),
         key=lambda f: (f.status == "fixed", f.severity != "must_fix", f.id),
@@ -339,15 +352,16 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
         stage_a.session_dirs[session.id] = s_dir
         need_challenges = not cfg.review_only and cfg.supplied_plan is None
         prior = None if cfg.fresh else load_session_result(s_file)
+        prior_plans_for_session = prior.challenges if prior else []
         missing_ch = (
-            missing_challenge_criteria(session, prior.challenges if prior else None)
+            missing_challenge_criteria(session, prior_plans_for_session)
             if need_challenges
             else []
         )
         if prior is not None:
             stage_a.sessions[session.id] = prior
             if prior.challenges:
-                stage_a.proposed_plans[session.id] = prior.challenges
+                stage_a.proposed_plans[session.id] = list(prior.challenges)
             if session_complete(session, prior, need_challenges=need_challenges):
                 return
 
@@ -367,8 +381,8 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
                 "previous_notes": prior.output.notes if prior else None,
                 "missing_challenge_criteria": missing_ch,
                 "existing_challenges": (
-                    prior.challenges.model_dump()
-                    if prior and prior.challenges
+                    [p.model_dump() for p in prior_plans_for_session]
+                    if prior_plans_for_session
                     else None
                 ),
             }
@@ -398,12 +412,12 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
                     f"Session stopped: {type(exc).__name__}"
                 )
                 return
-            merged_plan = _merge_challenges(
-                prior.challenges if prior else None, result.challenges
+            merged_plans = _append_challenge_plans(
+                prior_plans_for_session, result.challenges
             )
-            if merged_plan is not None:
-                result = result.model_copy(update={"challenges": merged_plan})
-                stage_a.proposed_plans[session.id] = merged_plan
+            if merged_plans:
+                result = result.model_copy(update={"challenges": merged_plans})
+                stage_a.proposed_plans[session.id] = merged_plans
             stage_a.sessions[session.id] = result
             _write_json_atomic(s_file, result.model_dump_json(indent=2))
 
@@ -415,7 +429,7 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
 
 
 async def _run_stage_b(
-    cfg: _RunConfig, proposed_plans: dict[str, Challenges]
+    cfg: _RunConfig, proposed_plans: dict[str, list[Challenges]]
 ) -> tuple[list[Observation], str | None]:
     """Score saved controls or execute working/defective/injection variants in parallel."""
     rows: list[Observation] = []
@@ -432,7 +446,7 @@ async def _run_stage_b(
         else []
         if cfg.cases is not None
         else [
-            proposed_plans[s.id] for s in cfg.target_sessions if s.id in proposed_plans
+            plan for s in cfg.target_sessions for plan in proposed_plans.get(s.id, [])
         ]
     )
     if cfg.selected:
@@ -601,7 +615,8 @@ def _build_report(
         "findings": [f.model_dump() for f in findings],
         "calibration": calibration_summary,
         "proposed_challenges": {
-            k: v.model_dump() for k, v in stage_a.proposed_plans.items()
+            k: [p.model_dump() for p in plans]
+            for k, plans in stage_a.proposed_plans.items()
         },
     }
 
@@ -641,11 +656,14 @@ async def run_qa(
         for f in (prior_raw or {}).get("findings", [])
         if isinstance(f, dict) and f.get("status") == "open"
     ]
-    prior_plans = {
-        sid: Challenges.model_validate(p)
-        for sid, p in (prior_raw or {}).get("proposed_challenges", {}).items()
-        if isinstance(p, dict)
-    }
+    prior_plans: dict[str, list[Challenges]] = {}
+    for sid, raw_plans in (prior_raw or {}).get("proposed_challenges", {}).items():
+        if isinstance(raw_plans, list):
+            prior_plans[sid] = [
+                Challenges.model_validate(p) for p in raw_plans if isinstance(p, dict)
+            ]
+        elif isinstance(raw_plans, dict):
+            prior_plans[sid] = [Challenges.model_validate(raw_plans)]
 
     if rubric is None:
         return {
@@ -662,7 +680,9 @@ async def run_qa(
             "sessions": [],
             "source_coverage": [],
             "calibration": None,
-            "proposed_challenges": {k: v.model_dump() for k, v in prior_plans.items()},
+            "proposed_challenges": {
+                k: [p.model_dump() for p in plans] for k, plans in prior_plans.items()
+            },
         }
 
     if selected and (unknown := selected - {c.id for c in rubric.criteria}):
