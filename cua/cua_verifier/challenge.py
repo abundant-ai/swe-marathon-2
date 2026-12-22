@@ -224,6 +224,10 @@ async def exercise(
                 file=sys.stderr,
             )
             try:
+                # Interrupted attempts can contain named shots and action logs.
+                # Keep them out of the next run's evidence directory.
+                if path.exists():
+                    path.rename(folder / f"{index}-attempt-{time.time_ns()}")
                 async with asyncio.timeout(deadline - time.monotonic()):
                     with desktop(archive, digest) as execute:
                         report = await grade(

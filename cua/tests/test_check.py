@@ -542,6 +542,25 @@ def test_reference_tools(task, reviewer):
         [
             ("desktop_action", {"command": "launch", "screenshot": True}),
             (
+                "propose",
+                {
+                    "challenges": {
+                        "setup": "prepare",
+                        "cases": [
+                            {
+                                "case_id": value,
+                                "criterion_id": "save",
+                                "expected": value,
+                                "basis": "reload",
+                                "variant": value,
+                                "mechanism": "persist",
+                            }
+                            for value in ("pass", "fail")
+                        ],
+                    }
+                },
+            ),
+            (
                 "compare",
                 {
                     "label": {
@@ -587,6 +606,7 @@ def test_reference_tools(task, reviewer):
     )
     assert result.cases[0].result.status == "error"
     assert result.actions[0]["frame"] == 1
+    assert [c.expected for c in result.challenges.cases] == ["pass", "fail"]
 
 
 def test_desktop_challenges(task, reviewer, monkeypatch, capsys):
@@ -614,6 +634,9 @@ def test_desktop_challenges(task, reviewer, monkeypatch, capsys):
         assert "expected" not in setup and "basis" not in setup
         calls.append(setup)
         if "crash" in setup:
+            assert not directory.exists()
+            directory.mkdir()
+            (directory / "partial.png").write_bytes(b"partial")
             raise challenge.CuaInfraError("provider unavailable")
         status = setup.splitlines()[-1].split()[0]
         result = CuaReport(
@@ -722,6 +745,10 @@ def test_desktop_challenges(task, reviewer, monkeypatch, capsys):
     assert "provider unavailable" in blocked["controls"]["cases"][1]["reason"]
     assert blocked["coverage"]["paired"] == 1
     assert blocked["controls"]["metrics"]["run"]["fn"] == 0
+    attempts = len(calls)
+    check(2)
+    assert len(calls) == attempts + 1
+    assert list(task.glob("experiment/cua-qa/*/*/2-attempt-*/partial.png"))
     cases.pop()
     assert "working and a defective" in check(2)["review_error"]
 
