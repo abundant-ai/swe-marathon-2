@@ -81,7 +81,9 @@ def _matches_rubric_hash(report: CuaReport, rubric: Rubric) -> bool:
     )
 
 
-def read_controls(task: Path, labels: Path) -> list[Observation]:
+def read_controls(
+    task: Path, labels: Path, *, expected_params: dict[str, Any] | None = None
+) -> list[Observation]:
     """Load saved reward-details.json grades and verify each matches the current rubric."""
     reports: dict[Path, CuaReport] = {}
     seen: set[tuple[Path, str]] = set()
@@ -96,6 +98,10 @@ def read_controls(task: Path, labels: Path) -> list[Observation]:
         seen.add((path, case.criterion_id))
         if path not in reports:
             report = CuaReport.model_validate_json(path.read_bytes())
+            if expected_params and (report.params or {}) != expected_params:
+                raise ValueError(
+                    f"{path}: saved report parameters do not match requested --params"
+                )
             rubric = lint_task(task, params=report.params)
             if not _matches_rubric_hash(report, rubric):
                 raise ValueError(

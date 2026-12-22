@@ -217,10 +217,6 @@ async def discover_coverage(
     prompt = json.dumps(
         {
             "mode": "live_desktop" if archive_path else "static_contract",
-            "sessions": [
-                {"id": s.id, "criteria": [c.id for c in s.criteria]}
-                for s in rubric.sessions
-            ],
             "seconds": seconds,
             **context,
         }

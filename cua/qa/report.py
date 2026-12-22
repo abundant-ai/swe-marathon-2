@@ -273,17 +273,31 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
         picked = ", ".join(report.get("selected_criteria", []))
         scope_tag = f"  [SCOPED: {picked} — partial run, does not clear full task]"
     review_mode = f" ({report['review_mode']})" if report.get("review_mode") else ""
+    if report["review_status"] == "SKIPPED":
+        headline = f"CALIBRATION    {report['overall']}"
+        summary_counts = (
+            f"   ({len(must_fix)} prior open review must_fix)" if must_fix else ""
+        )
+    elif report["calibration_status"] == "SKIPPED":
+        label = "STATIC REVIEW" if report.get("review_mode") == "static" else "REVIEW"
+        headline = f"{label:<15}{report['overall']}"
+        summary_counts = f"   ({len(must_fix)} must_fix · {len(warnings)} warnings · {len(fixed)} fixed)"
+    else:
+        headline = f"OVERALL        {report['overall']}"
+        summary_counts = f"   ({len(must_fix)} must_fix · {len(warnings)} warnings · {len(fixed)} fixed)"
 
     out = _Writer(markdown)
     out.add(
         f"{'# ' if markdown else ''}{clean(report['task'])} — CUA Verifier QA",
         "",
-        f"OVERALL        {report['overall']}   ({len(must_fix)} must_fix · {len(warnings)} warnings · {len(fixed)} fixed){scope_tag}",
+        f"{headline}{summary_counts}{scope_tag}",
         f"Review         {report['review_status']}{review_mode}",
         f"Calibration    {report['calibration_status']}",
     )
     if markdown:
         out.add("", f"Revision `{clean(report.get('revision', ''))}`")
+    if report.get("error"):
+        out.add("", f"Error — {clean(report['error'])}")
     if report.get("lint_error"):
         out.add("", f"Rubric lint error — {clean(report['lint_error'])}")
     if report.get("coverage_error"):

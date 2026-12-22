@@ -307,7 +307,9 @@ def test_workflow_gating_fairness_and_finding_guards(
     rep = json.loads((out / "report.json").read_text())
     assert rep["review_status"] == "PASS"
     assert rep["review_mode"] == "static"
-    assert "Review         PASS (static)" in (out / "report.md").read_text()
+    md_pass = (out / "report.md").read_text()
+    assert "STATIC REVIEW  PASS" in md_pass
+    assert "Review         PASS (static)" in md_pass
 
     # Partial --calibrate-only never inherits static review PASS.
     assert (
@@ -637,8 +639,50 @@ def test_saved_cases_baseline_injection_pairs_and_fail_fast_params(
         qa_main([*base, "--baseline", str(out1 / "report.json"), "--report", str(out2)])
         == 0
     )
-    assert "Before" in render(
-        json.loads((out2 / "report.json").read_text()), markdown=True
+    md2 = render(json.loads((out2 / "report.json").read_text()), markdown=True)
+    assert "Before" in md2
+    assert "CALIBRATION    PASS" in md2
+
+    # Full run without --reference-image (static review + passing --cases) must stay INCOMPLETE.
+    async def fake_cov(*args, **kwargs):
+        return _cov()
+
+    monkeypatch.setattr("cua.qa.review.discover_coverage", fake_cov)
+    out_static_full = tmp_path / "static_full"
+    assert (
+        qa_main(
+            [
+                "check",
+                str(sample_task),
+                "--model",
+                "m",
+                "--cases",
+                str(labels),
+                "--criterion",
+                "save_file",
+                "--report",
+                str(out_static_full),
+            ]
+        )
+        == 2
+    )
+    rep_sf = json.loads((out_static_full / "report.json").read_text())
+    assert rep_sf["overall"] == "INCOMPLETE"
+    assert rep_sf["review_mode"] == "static"
+    assert rep_sf["calibration_status"] == "PASS"
+
+    # Explicit conflicting --params with saved --cases must be rejected.
+    assert (
+        qa_main(
+            [
+                *base,
+                "--params",
+                '{"n": 6}',
+                "--report",
+                str(tmp_path / "param_mismatch"),
+            ]
+        )
+        == 2
     )
 
     # Strict injection pair validation rejects identical variants, mismatched expected grades, or cross-criterion pairs.
@@ -732,7 +776,7 @@ def test_saved_cases_baseline_injection_pairs_and_fail_fast_params(
     )
     assert qa_main([*base, "--report", str(tmp_path / "c3")]) == 2
 
-    # Unrendered {P:...} fails immediately before any model calls.
+    # Unrendered {P:...} fails immediately before any model calls AND overwrites prior PASS on disk.
     (sample_task / "tests/cua/sessions/01-save.toml").write_text(
         '[cua]\ndescription = "Open {P:f}"\n\n[[criterion]]\nid = "save_file"\ndescription = "Save {P:f}"\n'
     )
@@ -753,12 +797,15 @@ def test_saved_cases_baseline_injection_pairs_and_fail_fast_params(
                 "--reference-image",
                 "d",
                 "--report",
-                str(tmp_path / "unr"),
+                str(out2),
             ]
         )
         == 2
     )
     assert called is False
+    rep_overwritten = json.loads((out2 / "report.json").read_text())
+    assert rep_overwritten["overall"] == "INCOMPLETE"
+    assert "rendered parameters" in (rep_overwritten.get("error") or "")
 
 
 def test_frame_tampering_gcovr_and_invalid_rubric(

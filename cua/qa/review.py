@@ -419,7 +419,9 @@ async def _run_stage_b(
     error: str | None = None
     if cfg.cases is not None:
         try:
-            rows.extend(read_controls(cfg.task, cfg.cases))
+            rows.extend(
+                read_controls(cfg.task, cfg.cases, expected_params=cfg.params or None)
+            )
         except (OSError, ValueError) as exc:
             error = str(exc)
 
@@ -551,12 +553,20 @@ def _build_report(
             }
 
     active = [s for s in (review_status, calibration_status) if s != "SKIPPED"]
-    overall = (
-        "FAIL"
-        if "FAIL" in active
-        else "PASS"
-        if active and all(s == "PASS" for s in active)
-        else "INCOMPLETE"
+    full_run = not cfg.review_only and not cfg.calibrate_only
+    missing_desktop = full_run and cfg.digest is None
+    if "FAIL" in active:
+        overall = "FAIL"
+    elif active and all(s == "PASS" for s in active) and not missing_desktop:
+        overall = "PASS"
+    else:
+        overall = "INCOMPLETE"
+    error_note = (
+        "Desktop evidence required for full PASS (pass --reference-image or run --review-only)."
+        if missing_desktop
+        and overall == "INCOMPLETE"
+        and all(s == "PASS" for s in active)
+        else None
     )
     return {
         "task": cfg.task_name,
@@ -572,6 +582,7 @@ def _build_report(
             None if cfg.calibrate_only else ("desktop" if cfg.digest else "static")
         ),
         "calibration_status": calibration_status,
+        "error": error_note,
         "lint_error": None,
         "coverage_error": stage_a.coverage_error,
         "coverage_summary": (
@@ -653,8 +664,37 @@ async def run_qa(
             },
         }
 
+    def _blocked_report(message: str, *, revision: str = "blocked") -> dict[str, Any]:
+        return {
+            "task": task_name,
+            "revision": revision,
+            "params": params or {},
+            "model": model,
+            "image": None,
+            "scoped": bool(selected),
+            "selected_criteria": sorted(selected) if selected else [],
+            "overall": "INCOMPLETE",
+            "review_status": "SKIPPED" if calibrate_only else "INCOMPLETE",
+            "review_mode": (
+                None if calibrate_only else ("desktop" if image else "static")
+            ),
+            "calibration_status": "SKIPPED" if review_only else "INCOMPLETE",
+            "error": message,
+            "lint_error": None,
+            "coverage_error": None,
+            "coverage_summary": None,
+            "findings": [f.model_dump() for f in earlier_findings],
+            "workflows": [],
+            "sessions": [],
+            "source_coverage": [],
+            "calibration": None,
+            "proposed_challenges": {
+                k: [p.model_dump() for p in plans] for k, plans in prior_plans.items()
+            },
+        }
+
     if selected and (unknown := selected - {c.id for c in rubric.criteria}):
-        raise ValueError(f"Unknown criteria: {sorted(unknown)}")
+        return _blocked_report(f"Unknown criteria: {sorted(unknown)}")
 
     target_sessions = [
         s
@@ -670,12 +710,22 @@ async def run_qa(
         if unrendered:
             shown = ", ".join(unrendered[:6])
             more = f" (+{len(unrendered) - 6} more)" if len(unrendered) > 6 else ""
-            raise ValueError(
+            return _blocked_report(
                 f"Sessions need rendered parameters (pass --params JSON_OR_FILE or use --review-only): {shown}{more}"
             )
 
-    revision = digest_paths(task)
-    digest = image_id(image) if image else None
+    try:
+        revision = digest_paths(task)
+        digest = image_id(image) if image else None
+        supplied_plan = (
+            Challenges.model_validate_json(challenges_path.read_bytes())
+            if challenges_path
+            else None
+        )
+        if not calibrate_only and not model:
+            raise ValueError("Provide --model (or CUA_QA_MODEL) to run QA review")
+    except (OSError, ValueError) as exc:
+        return _blocked_report(str(exc))
 
     with TemporaryDirectory(prefix="cua-qa-snap-") as snap_dir:
         archive_path = (
@@ -694,11 +744,7 @@ async def run_qa(
             digest=digest,
             archive_path=archive_path,
             cases=cases,
-            supplied_plan=(
-                Challenges.model_validate_json(challenges_path.read_bytes())
-                if challenges_path
-                else None
-            ),
+            supplied_plan=supplied_plan,
             baseline=baseline,
             selected=selected,
             review_only=review_only,
