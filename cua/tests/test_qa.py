@@ -1068,3 +1068,22 @@ def test_static_review_does_not_satisfy_desktop_and_must_fix_cannot_downgrade_un
     assert rep5["review_mode"] == "static"
     assert rep5["calibration_status"] == "SKIPPED"
     assert "Review         PASS (static)" in (rev_dir / "report.md").read_text()
+
+
+def test_repo_check_launcher_runs_from_subdirectory(tmp_path: Path) -> None:
+    """./cua/check works from any working directory (including inside a task folder)."""
+    import subprocess
+
+    launcher = Path(__file__).resolve().parents[1] / "check"
+    assert launcher.is_file()
+    proc = subprocess.run(
+        [str(launcher), "--help"],
+        cwd=tmp_path,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc.returncode == 0
+    assert "--reference-image" in proc.stdout
+    assert "--review-only" in proc.stdout
