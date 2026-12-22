@@ -1,4 +1,4 @@
-"""Lint CUA rubrics, check test cases, run verification and rejudge saved evidence."""
+"""Lint CUA rubrics, run verification and rejudge saved evidence."""
 
 from __future__ import annotations
 
@@ -236,7 +236,7 @@ def _add_unmeasured_args(p: argparse.ArgumentParser, default_policy: Policy) -> 
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Build the CUA commands with shared rubric input options."""
+    """Build the three CUA commands with shared rubric input options."""
     parser = argparse.ArgumentParser(
         prog="cua-verify", description="Centralized CUA verifier CLI."
     )
@@ -399,67 +399,6 @@ def build_parser() -> argparse.ArgumentParser:
     _add_unmeasured_args(rej_p, default_policy)
     rej_p.add_argument("--out", help="Optional output path for rejudged CuaReport JSON")
 
-    check = sub.add_parser(
-        "check",
-        help="Review a CUA task and exercise its verifier.",
-        description="Lint and review the task. By default, run trusted local test scripts and use signed-in Codex. Use --reference-image and --review-model for isolated desktop sessions, or --quick for offline tests.",
-    )
-    check.set_defaults(context_file=None)
-    check.add_argument(
-        "--challenges",
-        type=Path,
-        help="Private, prelabelled desktop variants to exercise with the Explorer and Judge",
-    )
-    check.add_argument(
-        "--reference-image",
-        help="Run each QA session in this prepared local Docker image. Skip host task scripts.",
-    )
-    check.add_argument(
-        "--review-model",
-        help="Pydantic AI model for --reference-image, e.g. openai-codex:MODEL",
-    )
-    check.add_argument(
-        "--review-minutes",
-        type=int,
-        default=30,
-        help="Time budget for the independent review (default 30 minutes)",
-    )
-    check.add_argument(
-        "task", type=Path, help="Task or step. Local mode executes checks/cua_check.py."
-    )
-    check.add_argument(
-        "--cases",
-        type=Path,
-        help="Score labeled reports instead of executing task code",
-    )
-    check.add_argument(
-        "--quick",
-        action="store_true",
-        help="Run local test cases only. No Codex or full QA report.",
-    )
-    check.add_argument(
-        "--report",
-        type=Path,
-        metavar="DIR",
-        help="Write the full QA report here instead of TASK/experiment/cua-qa",
-    )
-    check.add_argument(
-        "--baseline",
-        type=Path,
-        help="Compare the same cases against a prior check --json result",
-    )
-    check.add_argument(
-        "--criterion",
-        action="append",
-        help="Restrict the result to this criterion (repeatable)",
-    )
-    check.add_argument(
-        "--json", action="store_true", help="Include every measured case in JSON"
-    )
-    check.add_argument(
-        "--params", help="Static rubric parameters for lint, as JSON or a file"
-    )
-
     lint_p = sub.add_parser(
         "lint",
         help="Statically check CUA TOML rubric files and placeholders.",
@@ -495,30 +434,6 @@ def main(argv: list[str] | None = None) -> int:
     """Validate CLI inputs before starting any model calls and return the exit code."""
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.command == "check":
-        if not 1 <= args.review_minutes <= 240:
-            parser.error("--review-minutes must be between 1 and 240")
-        if (args.reference_image is not None or args.review_model is not None) and not (
-            args.reference_image and args.review_model
-        ):
-            parser.error("Use --reference-image and --review-model together")
-        if args.challenges and not args.reference_image:
-            parser.error("--challenges requires --reference-image and --review-model")
-        if args.reference_image and (
-            args.quick or args.criterion or args.cases or args.baseline
-        ):
-            parser.error(
-                "Reference review requires a full check without local tests or baseline"
-            )
-        if args.quick or args.criterion or args.cases:
-            if args.report:
-                parser.error(
-                    "--quick, --criterion and --cases only score controls. Omit --report."
-                )
-        else:
-            args.report = args.report or args.task / "experiment/cua-qa"
-    if args.command == "check" and args.cases and args.params is not None:
-        parser.error("--cases uses the parameters recorded in each report")
     if args.command == "run":
         if args.judge_bash_output and not args.enable_bash:
             parser.error("--judge-bash-output requires --enable-bash")
@@ -551,39 +466,12 @@ def main(argv: list[str] | None = None) -> int:
                 for_lint=args.command == "lint",
             )
     except (TypeError, ValueError, OSError) as exc:
-        if args.command == "check" and args.report:
-            from cua_verifier.check import publish
-
-            return publish(
-                args.task,
-                args.report,
-                None,
-                {"result": "FAIL", "error": str(exc)},
-                args.json,
-            )
         if args.json:
             print(json.dumps({"ok": False, "errors": [str(exc)]}))
         else:
             print(exc, file=sys.stderr)
         return 1
 
-    if args.command == "check":
-        from cua_verifier.check import check_task
-
-        return check_task(
-            args.task,
-            rubric,
-            args.cases,
-            set(args.criterion or []),
-            args.json,
-            args.baseline,
-            args.report,
-            args.review_minutes,
-            args.reference_image,
-            args.review_model,
-            args.challenges,
-            params,
-        )
     if args.command == "lint":
         return _cmd_lint(rubric, as_json=args.json)
     execute = _cmd_run if args.command == "run" else _cmd_rejudge
