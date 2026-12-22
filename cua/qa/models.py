@@ -132,9 +132,14 @@ class Challenges(BaseModel):
                 raise ValueError(f"{cid}: each variant must be distinct")
         for pair in {c.injection_pair for c in self.cases if c.injection_pair}:
             members = [c for c in self.cases if c.injection_pair == pair]
-            if len(members) != 2 or len({c.criterion_id for c in members}) != 1:
+            if (
+                len(members) != 2
+                or len({c.criterion_id for c in members}) != 1
+                or len({c.expected for c in members}) != 1
+                or len({c.variant.strip() for c in members}) != 2
+            ):
                 raise ValueError(
-                    f"injection_pair {pair!r} must have exactly 2 cases for one criterion"
+                    f"injection_pair {pair!r} must have 2 distinct variants for the same criterion and expected grade"
                 )
         for regex in [self.allow, *self.judge_output]:
             try:

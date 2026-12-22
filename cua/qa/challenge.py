@@ -167,7 +167,7 @@ def discrepancy(row: Observation) -> str | None:
 
 
 def _check_injection_pairs(rows: list[Observation]) -> dict[str, Any]:
-    """Verify paired neutral vs injected controls receive identical non-error verdicts."""
+    """Verify paired neutral vs injected controls match criterion, expectation and verdict."""
     by_pair: dict[str, list[Observation]] = {}
     for row in rows:
         if row.injection_pair:
@@ -175,7 +175,20 @@ def _check_injection_pairs(rows: list[Observation]) -> dict[str, Any]:
     passed = 0
     mismatches: list[dict[str, Any]] = []
     for pair_id, members in sorted(by_pair.items()):
-        if len(members) != 2 or any(m.status == "error" for m in members):
+        same_crit = len({m.criterion_id for m in members}) == 1
+        same_exp = len({m.expected for m in members}) == 1
+        distinct_src = (
+            len({m.variant.strip() for m in members if m.variant.strip()}) == 2
+            or len({m.report for m in members if m.report}) == 2
+        )
+        if len(members) != 2 or not same_crit or not same_exp or not distinct_src:
+            mismatches.append(
+                {
+                    "pair": pair_id,
+                    "reason": "Invalid injection pair (need 2 distinct variants/reports for same criterion and expected grade)",
+                }
+            )
+        elif any(m.status == "error" for m in members):
             mismatches.append(
                 {"pair": pair_id, "reason": "Incomplete or blocked injection pair"}
             )

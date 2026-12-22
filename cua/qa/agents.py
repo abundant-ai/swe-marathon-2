@@ -101,14 +101,28 @@ def load_coverage_result(path: Path) -> CoverageResult | None:
     return item if _validate_frames(item.actions, path.parent) is not None else None
 
 
+def missing_challenge_criteria(
+    session: SessionSpec, plan: Challenges | None
+) -> list[str]:
+    """Return session criterion IDs that still lack a working + defective variant pair."""
+    if plan is None:
+        return [c.id for c in session.criteria]
+    standard = [c for c in plan.cases if not c.injection_pair]
+    good = {c.criterion_id for c in standard if c.expected == "pass"}
+    bad = {c.criterion_id for c in standard if c.expected != "pass"}
+    return [c.id for c in session.criteria if c.id not in (good & bad)]
+
+
 def session_complete(
     session: SessionSpec, result: SessionResult, *, need_challenges: bool = False
 ) -> bool:
-    """Check whether reference traversal (and challenge proposal if requested) finished."""
+    """Check whether reference traversal and full-session challenge coverage finished."""
     observed = {e.criterion_id for e in result.output.effects if e.complete}
     if observed != {c.id for c in session.criteria}:
         return False
-    return not need_challenges or result.challenges is not None
+    return not need_challenges or not missing_challenge_criteria(
+        session, result.challenges
+    )
 
 
 def _make_desktop_tool(

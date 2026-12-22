@@ -21,6 +21,7 @@ from cua.qa.agents import (
     discover_coverage,
     load_coverage_result,
     load_session_result,
+    missing_challenge_criteria,
     session_complete,
     visit_session,
 )
@@ -79,6 +80,37 @@ class _StageA:
 
 def _short_hash(obj: Any) -> str:
     return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def _merge_challenges(
+    prior: Challenges | None, fresh: Challenges | None
+) -> Challenges | None:
+    """Keep prior cases while adding newly proposed cases for previously missing criteria."""
+    if fresh is None:
+        return prior
+    if prior is None:
+        return fresh
+    by_id = {c.case_id: c for c in prior.cases}
+    for case in fresh.cases:
+        by_id[case.case_id] = case
+    return fresh.model_copy(update={"cases": list(by_id.values())})
+
+
+def _prior_stage_compatible(cfg: _RunConfig) -> bool:
+    """Only reuse an unrun stage from report.json when config, scope and revision match."""
+    if cfg.fresh or cfg.prior_raw is None:
+        return False
+    if cfg.prior_raw.get("revision") != cfg.revision:
+        return False
+    if (cfg.prior_raw.get("params") or {}) != cfg.params:
+        return False
+    if cfg.model and cfg.prior_raw.get("model") not in (None, cfg.model):
+        return False
+    if cfg.digest and cfg.prior_raw.get("image") not in (None, cfg.digest):
+        return False
+    prior_scope = cfg.prior_raw.get("selected_criteria", [])
+    cur_scope = sorted(cfg.selected) if cfg.selected else []
+    return not prior_scope or prior_scope == cur_scope
 
 
 def _write_json_atomic(path: Path, content: str) -> None:
@@ -307,11 +339,15 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
         stage_a.session_dirs[session.id] = s_dir
         need_challenges = not cfg.review_only and cfg.supplied_plan is None
         prior = None if cfg.fresh else load_session_result(s_file)
+        missing_ch = (
+            missing_challenge_criteria(session, prior.challenges if prior else None)
+            if need_challenges
+            else []
+        )
         if prior is not None:
             stage_a.sessions[session.id] = prior
             if prior.challenges:
                 stage_a.proposed_plans[session.id] = prior.challenges
-                need_challenges = False
             if session_complete(session, prior, need_challenges=need_challenges):
                 return
 
@@ -329,6 +365,12 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
             ctx = {
                 **shared_ctx,
                 "previous_notes": prior.output.notes if prior else None,
+                "missing_challenge_criteria": missing_ch,
+                "existing_challenges": (
+                    prior.challenges.model_dump()
+                    if prior and prior.challenges
+                    else None
+                ),
             }
             try:
                 result = await visit_session(
@@ -339,7 +381,7 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
                     s_dir,
                     ctx,
                     per_session,
-                    allow_propose=need_challenges,
+                    allow_propose=need_challenges and bool(missing_ch),
                 )
             except (UserError, ModelAPIError) as exc:
                 stage_a.session_errors[session.id] = (
@@ -356,8 +398,12 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
                     f"Session stopped: {type(exc).__name__}"
                 )
                 return
-            if result.challenges:
-                stage_a.proposed_plans[session.id] = result.challenges
+            merged_plan = _merge_challenges(
+                prior.challenges if prior else None, result.challenges
+            )
+            if merged_plan is not None:
+                result = result.model_copy(update={"challenges": merged_plan})
+                stage_a.proposed_plans[session.id] = merged_plan
             stage_a.sessions[session.id] = result
             _write_json_atomic(s_file, result.model_dump_json(indent=2))
 
@@ -438,13 +484,7 @@ def _build_report(
     cal_error: str | None,
 ) -> dict[str, Any]:
     """Merge Stage A and Stage B evidence and compute independent gate statuses."""
-    prior_scope = (cfg.prior_raw or {}).get("selected_criteria", [])
-    cur_scope = sorted(cfg.selected) if cfg.selected else []
-    same_rev = (
-        cfg.prior_raw is not None
-        and cfg.prior_raw.get("revision") == cfg.revision
-        and (not prior_scope or prior_scope == cur_scope)
-    )
+    same_rev = _prior_stage_compatible(cfg)
     known_ids = {f.id for f in cfg.earlier_findings}
 
     fresh_findings: list[Finding] = []
@@ -540,6 +580,7 @@ def _build_report(
     return {
         "task": cfg.task_name,
         "revision": cfg.revision,
+        "params": cfg.params,
         "model": cfg.model,
         "image": cfg.digest,
         "scoped": bool(cfg.selected),
@@ -670,9 +711,7 @@ async def run_qa(
         stage_a = (
             _StageA(
                 proposed_plans=(
-                    dict(prior_plans)
-                    if prior_raw and prior_raw.get("revision") == revision
-                    else {}
+                    dict(prior_plans) if _prior_stage_compatible(cfg) else {}
                 )
             )
             if calibrate_only

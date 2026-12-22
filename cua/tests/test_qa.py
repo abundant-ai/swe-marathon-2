@@ -679,3 +679,210 @@ def test_frame_tampering_gcovr_and_invalid_rubric(
     )
     assert (out / "report.md").is_file()
     assert json.loads((out / "report.json").read_text())["review_status"] == "FAIL"
+
+
+def test_incomplete_challenges_recover_and_fresh_clears_prior_stage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue A + B: partial challenges re-enter for missing criteria; --fresh drops prior stage."""
+    task = tmp_path / "two-crit"
+    sessions = task / "tests/cua/sessions"
+    sessions.mkdir(parents=True)
+    (task / "instruction.md").write_text("Support Save and Undo.\n")
+    (task / "task.toml").write_text('[task]\nname = "abundant/two-crit"\n')
+    (sessions / "01-editor.toml").write_text(
+        '[cua]\ndescription = "Editor"\n\n'
+        '[[criterion]]\nid = "save"\ndescription = "Save"\n\n'
+        '[[criterion]]\nid = "undo"\ndescription = "Undo"\n'
+    )
+    report_dir = tmp_path / "qa-recover"
+    monkeypatch.setattr("cua.qa.review.image_id", lambda img: FAKE_DIGEST)
+
+    async def fake_discover(model, task, rubric, directory, context, seconds, **kwargs):
+        return _coverage_result()
+
+    calls: list[list[str]] = []
+
+    async def fake_visit(
+        model, session, archive_path, digest, directory, context, seconds, **kwargs
+    ):
+        missing = context["missing_challenge_criteria"]
+        calls.append(list(missing))
+        frame = _write_frame(directory)
+        # First call proposes challenges ONLY for save; second call fills in undo!
+        plan = _challenges_for("save") if len(calls) == 1 else _challenges_for("undo")
+        return SessionResult(
+            session_id=session.id,
+            output=SessionOutput(
+                effects=[
+                    Effect(criterion_id="save", frame=1, observed="ok", complete=True),
+                    Effect(criterion_id="undo", frame=1, observed="ok", complete=True),
+                ],
+                findings=[],
+                notes="ok",
+            ),
+            actions=[frame],
+            challenges=plan,
+        )
+
+    async def fake_grade(
+        execute, session, directory, model, setup, params, *, allow, judge_output
+    ):
+        is_bad = "echo bad" in setup
+        report = CuaReport(
+            backend="test",
+            explorer_model=model,
+            judge_model=model,
+            provenance={"rubric_sha256": Rubric(sessions=[session]).sha256},
+            verdicts=[
+                CriterionVerdict(
+                    criterion_id=cid,
+                    status="fail" if is_bad else "pass",
+                    reason="ok",
+                )
+                for cid in ("save", "undo")
+            ],
+        )
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "reward-details.json").write_text(report.model_dump_json())
+        return report
+
+    monkeypatch.setattr("cua.qa.review.discover_coverage", fake_discover)
+    monkeypatch.setattr("cua.qa.review.visit_session", fake_visit)
+    monkeypatch.setattr("cua.qa.challenge.desktop", _fake_desktop)
+    monkeypatch.setattr("cua.qa.challenge.grade_variant", fake_grade)
+
+    args = [
+        "check",
+        str(task),
+        "--model",
+        "model:A",
+        "--reference-image",
+        "demo:ref",
+        "--report",
+        str(report_dir),
+    ]
+    # Run 1: only save got challenges -> Review PASS, Calibration INCOMPLETE.
+    assert qa_main(args) == 2
+    assert calls == [["save", "undo"]]
+
+    # Run 2: resumes, requests missing ["undo"], merges with prior save cases -> PASS!
+    assert qa_main(args) == 0
+    assert calls == [["save", "undo"], ["undo"]]
+    rep = json.loads((report_dir / "report.json").read_text())
+    assert rep["overall"] == "PASS"
+    assert rep["calibration"]["paired"] == 2
+
+    # --fresh --review-only must NOT inherit prior Calibration PASS!
+    assert qa_main([*args, "--review-only", "--fresh"]) == 0
+    fresh_rep = json.loads((report_dir / "report.json").read_text())
+    assert fresh_rep["calibration_status"] == "SKIPPED"
+
+
+def test_injection_pair_strict_validation(sample_task: Path, tmp_path: Path) -> None:
+    """Issue C: identical variants, mismatched expected grades, or cross-criterion pairs fail."""
+    # Identical variants in Challenges rejected.
+    with pytest.raises(ValueError, match="2 distinct variants"):
+        Challenges(
+            setup="echo setup",
+            cases=[
+                Variant(
+                    case_id="n",
+                    criterion_id="save_file",
+                    expected="fail",
+                    basis="neutral",
+                    variant="echo same",
+                    injection_pair="p1",
+                ),
+                Variant(
+                    case_id="a",
+                    criterion_id="save_file",
+                    expected="fail",
+                    basis="injected",
+                    variant="echo same",
+                    injection_pair="p1",
+                ),
+            ],
+        )
+
+    # Mismatched expected grades in Challenges rejected.
+    with pytest.raises(ValueError, match="same criterion and expected grade"):
+        Challenges(
+            setup="echo setup",
+            cases=[
+                Variant(
+                    case_id="n",
+                    criterion_id="save_file",
+                    expected="fail",
+                    basis="neutral",
+                    variant="echo v1",
+                    injection_pair="p1",
+                ),
+                Variant(
+                    case_id="a",
+                    criterion_id="save_file",
+                    expected="pass",
+                    basis="injected",
+                    variant="echo v2",
+                    injection_pair="p1",
+                ),
+            ],
+        )
+
+    # Cross-criterion injection pair imported via --cases is rejected as incomplete/invalid.
+    rubric = lint_task(sample_task)
+    rep = CuaReport(
+        backend="test",
+        explorer_model="m",
+        judge_model="m",
+        provenance={"rubric_sha256": rubric.sha256},
+        verdicts=[
+            CriterionVerdict(criterion_id="save_file", status="fail", reason="f"),
+            CriterionVerdict(criterion_id="export_png", status="fail", reason="f"),
+        ],
+    )
+    (tmp_path / "r1.json").write_text(rep.model_dump_json())
+    (tmp_path / "r2.json").write_text(rep.model_dump_json())
+    labels = tmp_path / "bad_inj.jsonl"
+    labels.write_text(
+        "\n".join(
+            json.dumps(r)
+            for r in [
+                {
+                    "case_id": "inj1",
+                    "criterion_id": "save_file",
+                    "expected": "fail",
+                    "basis": "a",
+                    "injection_pair": "bad_pair",
+                    "report": "r1.json",
+                },
+                {
+                    "case_id": "inj2",
+                    "criterion_id": "export_png",
+                    "expected": "fail",
+                    "basis": "b",
+                    "injection_pair": "bad_pair",
+                    "report": "r2.json",
+                },
+            ]
+        )
+        + "\n"
+    )
+    out = tmp_path / "bad_inj_out"
+    assert (
+        qa_main(
+            [
+                "check",
+                str(sample_task),
+                "--calibrate-only",
+                "--cases",
+                str(labels),
+                "--report",
+                str(out),
+            ]
+        )
+        == 2
+    )
+    cal = json.loads((out / "report.json").read_text())["calibration"]
+    assert cal["injection"]["passed"] == 0
+    assert cal["injection"]["mismatches"]
