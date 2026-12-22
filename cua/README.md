@@ -40,19 +40,172 @@ A screenshot of three tabs alone cannot prove the shortcut works.
 | When | What to do | What you get |
 | --- | --- | --- |
 | Designing a check | Ask your coding agent to use [cua-qa](../resources/skills/cua-qa/SKILL.md) on the task and reference app. | A workflow, expected effect and concrete ways to test it. |
+| Check a trusted task | Run [cua-verify check](#check-a-verifier-before-a-trial). | A fresh Codex review, measured test results and fixes to verify. |
 | Before upload | Ask for [local-qa](../resources/skills/local-qa/SKILL.md). Audit A includes the GUI review. | One report covering alignment, defects, adversarial attempts and gaps. |
 | During a trial | The [task launcher](../tasks/static/app_clone/openscad-rebuild/tests/cua/cua_stage.sh) calls `cua-verify run`. | Traces, criterion verdicts and a CUA score. |
 | After a trial | Ask for [cua-qa on the graded build](#review-a-trial), even if it earned full credit. | Which decisions the evidence supports and what to retest. |
 
-Local QA uses the current coding session and saved traces. Run live
-[calibration](../resources/requirement.md#llm-judges) separately.
-`run` and `rejudge` call models and require configured credentials.
+During `local-qa`, inspect the frozen copy and saved traces. Skip the full
+`check` command here because it starts a separate Codex review. List missing
+live checks under **Gaps**.
 
-Run the first shared CUA calibration locally or on Oddish. For a new task,
-you can upload it first and calibrate it on Oddish. Record the golden-case
-results, paired injection controls and trace evidence before marking the
-verifier validated. The same options apply to recalibration. Custom judges
-still require local calibration and trace validation.
+Run [live calibration](../resources/requirement.md#llm-judges) separately.
+For shared CUA, calibrate locally or on Oddish when creating a task and
+after material changes. You can upload a new task to Oddish for calibration.
+Before marking the verifier validated, record expected and observed grades
+on trusted examples, both injection control outcomes and verified Logfire
+traces. Custom judges require local calibration and trace validation before
+the first upload and before running later versions on Oddish.
+
+## Check a verifier before a trial
+
+Run one command on a **trusted** task or step. Sign in with `codex login` first.
+
+```bash
+task=tasks/static/app_clone/calculix-rebuild
+uv run --project cua --frozen cua-verify check "$task"
+```
+
+The command lints the rubric and starts an independent Codex review.
+You do not need to write a test generator. If `checks/cua_check.py` exists,
+the default CLI runs it as your user. Check the task README for dependencies.
+
+The reviewer works in a temporary sandbox. It can send task files and
+evidence to the model through your account. Use only material you can share.
+Provide a runnable reference, launch instructions and any saved traces or
+coverage profiles in the task's `experiment/`. The review budget defaults
+to 30 minutes. Use `--review-minutes 60` for a larger task. For a Linux desktop, use the image option below.
+
+### Exercise a reference desktop
+
+Use a prepared, credential-free verifier image that contains the reference
+app, Bash, Xvfb, xdotool, Python with Pillow and the task's dependencies.
+Choose an image you trust. The checker never pulls an image or builds a task
+Dockerfile. Use a model available to your account.
+
+```bash
+uv run --project cua --frozen cua-verify check "$task" \
+  --reference-image "$IMAGE" --review-model "openai-codex:$MODEL" \
+  --review-minutes 60
+```
+
+Each rubric session gets a fresh offline container. The checker copies
+the brief, task configuration, environment, solution and tests to
+`/task`. Put reference launch instructions in the task files. The
+reviewer can use shell commands and see the X11 desktop. It gets no host
+mounts or Docker socket. This route skips `checks/cua_check.py` entirely.
+
+The report links actions, frames and untested effects. A partial observation
+keeps the criterion open. Rerun in the same private report directory to
+try untouched sessions first, then unfinished ones. Changing the task,
+image ID, review instructions or model starts a fresh set of sessions.
+Sessions can time out. An action log alone earns no credit. Only a completed
+comparison against a check contributes to probe accuracy. Use saved
+`run` reports to measure the production Explorer and Judge.
+
+### Give the author one pre-trial report
+
+The [reviewer](cua_verifier/prompts/pre-trial.md) checks the brief against
+the reference and the whole test suite. It tries to earn credit with broken
+behavior and checks that valid alternatives still pass. It records expected
+grades first, then runs its own probes against actual checks in the sandbox.
+The CLI matches labels to command results and computes the scores.
+The reviewer chooses the cases and writes the probes. Inspect their logic
+before treating a discrepancy as a confirmed defect.
+
+The terminal shows progress on stderr, then every open finding title.
+See `$task/experiment/cua-qa/report.md` for the evidence, fixes and untested
+paths. The adjacent `report.json` includes the probe source and results.
+Treat generated code as untrusted. The local Codex reviewer runs its probes
+in its sandbox. Desktop probes run inside the container.
+Use `--json` for the report on stdout or `--report DIR` for a private location.
+
+- **Coverage** counts inspected criteria and distinct grading checks exercised
+  with both a working and a broken case. Several criteria may share one check.
+  One criterion may need several checks. Inspect the mapping in the report.
+  A perfect fraction can still miss an entire workflow. Source coverage
+  applies only to the named workload.
+- **Accuracy** counts rejected valid cases (FP) and accepted defects (FN).
+  Precision is the fraction of flagged defects that are real. Recall is the
+  fraction of real defects caught. F1 is their harmonic mean. Blocked cases
+  are excluded. A helper result says nothing about a live Judge decision.
+
+| Exit | Full task review |
+| --- | --- |
+| 1 FAIL | Invalid rubric, measured mismatch or open must-fix finding. |
+| 2 INCOMPLETE | Missing cases, unchecked criteria, blocked reference traversal, pending evidence, unresolved risks or unavailable reviewer. |
+| 0 PASS | All identified checks exercised, all required evidence present and no unresolved findings. |
+
+Use the [repair guide](../resources/skills/cua-qa/references/pre-trial.md#improve-a-verifier-during-authoring)
+and rerun in the same directory. Missing retests and unresolved findings
+carry forward. Before/after scores for generated probes require unchanged
+labels, case IDs and probe source with no blocked cases. Keep new discoveries
+separate from comparisons on a fixed set. The command never edits your task.
+
+### Test a change offline
+
+```bash
+uv run --project cua --frozen cua-verify check "$task" --quick
+uv run --project cua --frozen cua-verify check "$task" --criterion hardcopy_graph
+```
+
+`--quick`, `--criterion` and `--cases` score test cases only. They never
+start Codex or replace the task report. Use them for repeatable regression
+tests. The offline check needs a task driver or saved grades.
+
+Keep the optional driver (`checks/cua_check.py`) and private labels outside runtime packages. The driver runs the real
+comparator or a focused probe and prints one JSON
+object per line to stdout. Send diagnostics to stderr. For example, when a
+defective export passes, the driver might print this row.
+
+```json
+{"case_id":"blank","criterion_id":"export.4","kind":"probe","expected":"fail","status":"pass","basis":"The exported drawing is empty."}
+```
+
+Use `kind: audit` for a structural or fixture check. An audit can fail the
+check but cannot count as a measured grading decision. A probe measures
+only the behavior it exercises. Label each working and broken case
+**before** looking at the grade.
+
+To compare saved task tests, run the same cases before and after the edit.
+
+```bash
+uv run --project cua --frozen cua-verify check "$task" --quick --json > before.json
+# Edit the verifier, then compare the results.
+uv run --project cua --frozen cua-verify check "$task" --quick --baseline before.json
+```
+
+You can also use a previous `report.json`. If you change the cases or
+labels, rerun both versions.
+
+### Score saved cases
+
+With `--cases FILE`, the command reads labels and existing `reward-details.json`
+reports instead of executing the driver. The reports can come from local
+runs or downloaded artifacts. One line in the label file looks like this.
+
+```json
+{"case_id":"blank","criterion_id":"export.4","expected":"fail","basis":"Decoded PNG has no drawing.","report":"blank/reward-details.json"}
+```
+
+Paths are relative to the label file. Supply the full rubric used for the
+report. The checker renders it with the recorded parameters and verifies
+its digest. It cannot verify the build or the contents of the screenshots.
+Regenerate evidence after changing the build, inputs or Explorer procedure.
+
+| Exit | Offline case check |
+| --- | --- |
+| 0 PASS | Each selected criterion has both a working and a broken case at the same layer. All measured grades and audits agree with expectations. |
+| 1 FAIL | The rubric is invalid or a measured result differs. |
+| 2 INCOMPLETE | Cases, evidence or dependencies are missing, or the inputs are inconsistent. |
+
+`--criterion` limits the report and can be repeated. A focused pass says
+nothing about untested criteria. Missing evidence, excluded grades and
+execution errors stay out of the confusion matrix. A known mismatch takes
+priority over missing cases. In each layer, partial and fail both mean
+a defect was flagged. A partial instead of a fail still fails the exact
+grade check. See [cua-qa](../resources/skills/cua-qa/SKILL.md) for finding
+new cases and reviewing what the metrics miss.
 
 ## Lint a rubric
 
@@ -68,10 +221,27 @@ uses the standard `--context-file "$here/context.md"` argument. For custom
 launchers, lint with the runner's exact `--rubric` and `--context-file`
 arguments in place of the task directory.
 
-All three commands reject malformed placeholders. Only lint can leave keys
-unresolved when `--params` is omitted. Pass `--params params.json` to check
+All commands reject malformed placeholders. `lint` and `check` allow
+unresolved keys when `--params` is omitted. Pass `--params params.json` to check
 every key, or `--json` for machine-readable results. Lint exits 0 on success
 and 1 for invalid input.
+
+## Run locally with a subscription
+
+The full `check` uses the Codex CLI for its independent review.
+For live grading with `run` and `rejudge`, you can use a subscription
+without an API key. Choose a model on your plan for `--explorer-model` or
+`--judge-model`. During `run`, the Judge defaults to the Explorer's model.
+
+| Subscription | Model ID | Authentication |
+| --- | --- | --- |
+| [Codex](https://pydantic.dev/docs/ai/models/openai-codex/) | `openai-codex:<model>` | `codex login` with ChatGPT and file-based credential storage |
+| [Claude Code](https://pydantic.dev/docs/ai/models/claude-agent/) | `claude-agent:<model>` | `claude auth login` or set `CLAUDE_CODE_OAUTH_TOKEN` from [`claude setup-token`](https://code.claude.com/docs/en/authentication) |
+
+For Claude Code, add `--with 'pydantic-ai-slim[claude-agent]==2.83.0'`
+before `cua-verify` in the `uv run` command. Keep credentials out of task
+images, submissions and the Explorer's shell. Packaged tasks may require
+API keys. Validate the configuration used for grading.
 
 ## Writing TOML rubrics
 
@@ -139,6 +309,7 @@ quotes. For example, `negate = false` is valid and `negate = "false"` fails lint
 
 ## Using in a task
 
+Set `EXPLORER_MODEL` and `JUDGE_MODEL` to the task's `provider:model` IDs.
 The examples assume a running app and a task-provided `/tests/reset.sh`.
 They use a flat rubric directory. For sessions in
 `/tests/cua/sessions` with shared instructions, pass
@@ -174,8 +345,8 @@ RUN python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-di
   --url http://127.0.0.1:8000 \
   --health-url http://127.0.0.1:8000/api/health \
   --reset-cmd "/tests/reset.sh" \
-  --explorer-model anthropic:claude-sonnet-4-6 \
-  --judge-model anthropic:claude-sonnet-4-6
+  --explorer-model "$EXPLORER_MODEL" \
+  --judge-model "$JUDGE_MODEL"
 ```
 
 ### X11 desktop target (e.g. `Xvfb :99`)
@@ -191,8 +362,8 @@ RUN python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-di
   --enable-bash \
   --block-pattern "/app/rebuild::use /cua/bin/run-submission instead" \
   --judge-bash-output '^/cua/bin/inspect [^;&|<>`$\n]+$' \
-  --explorer-model anthropic:claude-sonnet-4-6 \
-  --judge-model anthropic:claude-sonnet-4-6
+  --explorer-model "$EXPLORER_MODEL" \
+  --judge-model "$JUDGE_MODEL"
 ```
 
 ### File evidence
@@ -311,14 +482,14 @@ Without a report, keep one attempt or the last evidence retry in a rollout.
 - To inspect the saved inputs without a model, iterate over
   `cua_verifier.recorded_judge_inputs(run_dir, rubric, report)`.
 
-For a single session without shared context or parameters, run the following
-from the repository root with the paths and model for your trial.
+For a single session without shared context or parameters, set `JUDGE_MODEL`
+to the model ID and run from the repository root with your trial paths.
 
 ```bash
 uv run --project cua --frozen cua-verify rejudge \
   --run-dir /path/to/verifier/run \
   --rubric /path/to/rubric.toml \
-  --judge-model anthropic:claude-opus-4-6 \
+  --judge-model "$JUDGE_MODEL" \
   --judge-samples 3 --out rejudged.json
 ```
 
@@ -326,5 +497,5 @@ uv run --project cua --frozen cua-verify rejudge \
 
 ```bash
 uv sync --project cua
-PYDANTIC_AI_NO_BANNER=1 uv run --project cua pytest -v cua/tests/test_runtime.py
+PYDANTIC_AI_NO_BANNER=1 uv run --project cua --frozen python -m pytest -v cua/tests/
 ```

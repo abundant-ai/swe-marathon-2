@@ -107,7 +107,13 @@ For a Judge-only change, [match each criterion to its original attempt](../../..
 before running `rejudge`. Compare the selected images again. A different input,
 build, workflow or Explorer requires fresh interaction.
 
-Explain every unexpected gain or loss at the affected criterion, even if
-the total is unchanged. Repeat surprising results from clean state to
-separate ordinary variation from the edit. Report missing runs and errors
-separately. If replay is unavailable, describe the retest that remains.
+Run [the same test cases](../../../../cua/README.md#score-saved-cases)
+before and after each fix. Report missed defects (FN) out of defects
+and rejected valid cases (FP) out of valid cases. Show partial credit,
+insufficient evidence and blocked runs separately. Keep local probes,
+Judge replays and full runs separate.
+
+Explain each changed grade. Repeat surprises from clean state. Try a new
+variation on both versions before closing the finding. Retest until the
+targeted errors are gone and the other cases still pass, or report what remains
+open and the next test.

@@ -620,7 +620,7 @@ def recorded_judge_inputs(
     Optional IDs filter the result in rubric order. Reject changed rubrics or
     incomplete provenance instead of guessing what the Judge saw.
     """
-    digest = hashlib.sha256(rubric.model_dump_json().encode()).hexdigest()[:12]
+    digest = rubric.sha256
     if report.provenance.get("rubric_sha256") != digest:
         raise ValueError("Recorded rubric does not match the rendered rubric")
     flag = report.provenance.get("include_explorer_report")
@@ -729,9 +729,7 @@ async def rejudge_run(
                     )
                 )
 
-    rubric_sha = hashlib.sha256(rubric.model_dump_json().encode("utf-8")).hexdigest()[
-        :12
-    ]
+    rubric_sha = rubric.sha256
     return CuaReport(
         backend="rejudge",
         explorer_model="saved",

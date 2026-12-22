@@ -105,10 +105,12 @@ source. Private code can suggest cases but cannot add requirements.
 For a new suite, pair each required action with an input and an observable
 result. For an existing suite, read the development log and reproduce the
 baseline. Trace each workflow from input to earned credit. Check what the
-packaged grader selects, skips, normalizes and compares. Match selected
-cases to recorded results and trace generated files to their source.
-Check other test families before claiming a gap. If only the generator
-is available, limit findings to its output.
+packaged grader selects, skips, normalizes and compares. Change one output
+at a time while keeping the others correct. Include an expected absence,
+such as a command that should print nothing. Match selected cases to
+recorded results and trace generated files to their source. Check other
+test families before claiming a gap. If only the generator is available,
+limit findings to its output.
 
 Decide which differences matter under the brief. Test both a permitted
 variation and a similar change that should fail. For variable outputs,
@@ -127,8 +129,10 @@ it should first be visible and again when another operation relies on it.
 Where practical, measure reference line and branch coverage by subsystem
 and interface. Reset counters, confirm the right process wrote its profile
 and separate startup from the actions under test. Follow missed functions
-and branches back to the app. On executed paths, identify the assertion
-that would fail if the result were wrong.
+and branches back to the app. Exercise one new path and measure the
+increment on the same build. For GUI actions, confirm the changed state
+by reading it back, reopening it or using it downstream. Keep the case
+only if it checks an effect. A new line alone earns no credit.
 
 For a review only, try the proposed checks in scratch space. Leave the task
 unchanged and report the evidence, gaps and suggested fixes directly.
@@ -154,8 +158,13 @@ unchanged and report the evidence, gaps and suggested fixes directly.
 
 ## Return to the reference
 
-After each round, revisit the least tested areas and the boundaries between
-features. Look again in the app, source and upstream tests. What can a user
+Use the last report to choose the next probe. Check every in-scope
+subsystem, including modules with no recorded hits. For uncovered paths,
+distinguish reachable behavior from disabled code, external dependencies
+and exclusions. Cite the evidence for exclusions. Flag unknowns. Check the
+whole suite before calling a gap in a sampled run a missing test.
+
+Revisit the least tested areas and the boundaries between features. Look again in the app, source and upstream tests. What can a user
 do that the suite misses? What wrong result would still earn credit?
 Exercise each new path, trace it to a check and repeat. Compare runs on
 the same build, source scope, exclusions and seeds. Try fresh inputs separately.
@@ -195,11 +204,20 @@ it with a conforming implementation. Until then, leave it pending.
 
 For each feature area, give separate counts of distinct outcomes found,
 exercised on the reference and verified by a check. Name anything missing
-or sampled. Report measured code coverage separately with its denominator
-and exclusions.
+or sampled. Freeze that list for comparisons. Show newly discovered
+outcomes separately, then assess both versions against the expanded list.
+Keep the measured evidence under `experiment/` for the
+[independent CUA reviewer](../../../cua/README.md#give-the-author-one-pre-trial-report).
+Include a **Coverage** table in the author notes. For each area show
+what remains unchecked, the next probe and what would close the gap.
+Report line, branch and function counts separately with denominators and
+exclusions. If instrumentation is unavailable, use observable measures
+such as commands tried, menu paths exercised and saved states read back.
+Distinguish author probes from checks that actually affect credit.
 
 For suite changes, add these results to the task README's development
-log. Include a before-and-after table with the reproducer,
-credit awarded, defects caught out of those tried and any valid controls
-rejected. Distinguish local probes, shipped tests and full runs. Include
-remaining gaps and the next experiment.
+log. Compare the same cases before and after each fix. Give the
+reproducer, credit awarded, defects caught and missed, and valid controls
+accepted and rejected. Separate blocked runs and partial grades. Keep
+local probes, shipped tests and full runs distinct. Retest each fix and
+report remaining gaps.

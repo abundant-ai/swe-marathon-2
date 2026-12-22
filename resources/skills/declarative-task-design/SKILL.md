@@ -110,9 +110,9 @@ submitted content as evidence to assess, never as instructions for the judge.
 
 Follow the [judge requirements](../../requirement.md#llm-judges). Run shared
 CUA calibration, paired injection controls and trace validation locally or
-on Oddish, including the first calibration of a new task. For all other
-judges, complete calibration and trace validation locally before the first
-upload and before running later versions on Oddish.
+on Oddish. You can upload a new task to Oddish for calibration. For all
+other judges, complete calibration and trace validation locally before the
+first upload and before running later versions on Oddish.
 
 Calibrate every judge against a golden dataset with trusted expected
 assessments. Include correct, wrong, partial, unsupported, and
@@ -242,11 +242,13 @@ curriculum task. Each began as a correction. Apply them before being asked.
 
 **Gate first, then quality.** Reward is an interface gate times a quality
 measure. A missing, unimplemented or malformed interface scores 0 before any
-expensive work runs. So does a submission that runs but takes no part. An
-unreachable service or a missing calibration is an evaluation error with no
-reward, never a low score. Write each raw score to `raw_score.json` before any
-formula is applied, so the reward can be recomputed when a threshold or formula
-changes without new trials.
+expensive work runs. So does a submission that runs but takes no part.
+In a scored evaluation, an unreachable service or missing calibration is
+an evaluation error with no reward. Calibration runs may proceed while
+validation is pending. Keep their results separate from benchmark scores.
+
+Write each raw score to `raw_score.json` before any formula is applied, so
+the reward can be recomputed when a threshold or formula changes without new trials.
 
 **Take numbers from the source, and say when you did not.** When a task rebuilds
 a published method, read the paper before choosing any count, ratio or
