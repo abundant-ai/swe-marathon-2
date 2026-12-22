@@ -439,10 +439,11 @@ def test_review_only_then_full_check_generates_and_runs_calibration(
     unscoped_rep = json.loads((scoped_dir / "report.json").read_text())
     assert unscoped_rep["review_status"] == "SKIPPED"
 
-    # Step 6: --review-only on unchanged revision preserves calibration in report.json.
+    # Step 6: --review-only always reports Calibration SKIPPED (never inherits old calibration).
     assert qa_main([*common, "--model", "model:B", "--review-only"]) == 0
-    rep_preserved = json.loads((report_dir / "report.json").read_text())
-    assert rep_preserved["calibration_status"] == "PASS"
+    rep_partial = json.loads((report_dir / "report.json").read_text())
+    assert rep_partial["review_status"] == "PASS"
+    assert rep_partial["calibration_status"] == "SKIPPED"
 
 
 def test_single_session_saved_reports_injection_pairs_and_scoped_banner(

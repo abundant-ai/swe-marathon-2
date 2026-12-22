@@ -104,23 +104,6 @@ def _append_challenge_plans(
     return plans
 
 
-def _prior_stage_compatible(cfg: _RunConfig) -> bool:
-    """Only reuse an unrun stage from report.json when config, mode, scope and revision match."""
-    if cfg.fresh or cfg.prior_raw is None:
-        return False
-    if cfg.prior_raw.get("revision") != cfg.revision:
-        return False
-    if (cfg.prior_raw.get("params") or {}) != cfg.params:
-        return False
-    if cfg.model is not None and cfg.prior_raw.get("model") != cfg.model:
-        return False
-    if cfg.prior_raw.get("image") != cfg.digest:
-        return False
-    prior_scope = cfg.prior_raw.get("selected_criteria", [])
-    cur_scope = sorted(cfg.selected) if cfg.selected else []
-    return not prior_scope or prior_scope == cur_scope
-
-
 def _write_json_atomic(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
@@ -498,7 +481,6 @@ def _build_report(
     cal_error: str | None,
 ) -> dict[str, Any]:
     """Merge Stage A and Stage B evidence and compute independent gate statuses."""
-    same_rev = _prior_stage_compatible(cfg)
     known_ids = {f.id for f in cfg.earlier_findings}
 
     fresh_findings: list[Finding] = []
@@ -513,11 +495,7 @@ def _build_report(
     if workflows:
         findings = _enforce_workflow_findings(workflows, findings)
 
-    sessions_summary = (
-        (cfg.prior_raw.get("sessions", []) if same_rev else [])
-        if cfg.calibrate_only
-        else _summarize_sessions(cfg, stage_a)
-    )
+    sessions_summary = [] if cfg.calibrate_only else _summarize_sessions(cfg, stage_a)
     source_coverage = [
         m.model_dump()
         for m in (
@@ -530,14 +508,7 @@ def _build_report(
         f for f in findings if f.status == "open" and f.severity == "must_fix"
     ]
     if cfg.calibrate_only:
-        review_status = (
-            cfg.prior_raw.get("review_status", "SKIPPED") if same_rev else "SKIPPED"
-        )
-        if same_rev and not workflows:
-            workflows = [
-                WorkflowItem.model_validate(w)
-                for w in cfg.prior_raw.get("workflows", [])
-            ]
+        review_status = "SKIPPED"
     elif open_must_fix:
         review_status = "FAIL"
     elif (
@@ -554,11 +525,7 @@ def _build_report(
 
     calibration_summary: dict[str, Any] | None = None
     if cfg.review_only and not cal_rows and cal_error is None:
-        if same_rev and cfg.prior_raw.get("calibration") is not None:
-            calibration_summary = cfg.prior_raw["calibration"]
-            calibration_status = cfg.prior_raw.get("calibration_status", "SKIPPED")
-        else:
-            calibration_status = "SKIPPED"
+        calibration_status = "SKIPPED"
     elif cal_error is not None:
         calibration_status = "INCOMPLETE"
         calibration_summary = {"status": "INCOMPLETE", "error": cal_error, "cases": []}
@@ -602,19 +569,13 @@ def _build_report(
         "overall": overall,
         "review_status": review_status,
         "review_mode": (
-            cfg.prior_raw.get("review_mode")
-            if cfg.calibrate_only and same_rev
-            else ("desktop" if cfg.digest else "static")
-            if not cfg.calibrate_only
-            else None
+            None if cfg.calibrate_only else ("desktop" if cfg.digest else "static")
         ),
         "calibration_status": calibration_status,
         "lint_error": None,
         "coverage_error": stage_a.coverage_error,
         "coverage_summary": (
-            stage_a.coverage.output.summary
-            if stage_a.coverage
-            else (cfg.prior_raw.get("coverage_summary") if same_rev else None)
+            stage_a.coverage.output.summary if stage_a.coverage else None
         ),
         "workflows": [w.model_dump() for w in workflows],
         "sessions": sessions_summary,
@@ -748,12 +709,15 @@ async def run_qa(
             prior_raw=prior_raw,
             earlier_findings=earlier_findings,
         )
+        reuse_plans = (
+            not fresh
+            and prior_raw is not None
+            and prior_raw.get("revision") == revision
+            and (prior_raw.get("params") or {}) == cfg.params
+            and prior_raw.get("image") == digest
+        )
         stage_a = (
-            _StageA(
-                proposed_plans=(
-                    dict(prior_plans) if _prior_stage_compatible(cfg) else {}
-                )
-            )
+            _StageA(proposed_plans=dict(prior_plans) if reuse_plans else {})
             if calibrate_only
             else await _run_stage_a(cfg)
         )
