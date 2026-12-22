@@ -1,0 +1,22 @@
+{
+  "type": "array",
+  "minItems": 1,
+  "maxItems": 5,
+  "items": {
+    "type": "object",
+    "required": ["bin", "sku", "qty"],
+    "properties": {
+      "bin": {
+        "type": "string",
+        "pattern": "^[A-Z]-[0-9]{2}-[0-9]{2}$"
+      },
+      "sku": {
+        "type": "string"
+      },
+      "qty": {
+        "type": "integer",
+        "minimum": 1
+      }
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["sku", "qty", "unit_price"],
+  "properties": {
+    "sku": {
+      "type": "string",
+      "pattern": "^[A-Z0-9]{4,12}$"
+    },
+    "qty": {
+      "type": "integer",
+      "exclusiveMinimum": 0
+    },
+    "unit_price": {
+      "type": "number",
+      "minimum": 0,
+      "multipleOf": 0.01
+    },
+    "discount_pct": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100
+    }
+  }
+}

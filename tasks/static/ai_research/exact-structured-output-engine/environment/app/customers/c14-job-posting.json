@@ -1,0 +1,33 @@
+{
+  "type": "object",
+  "required": ["title", "location", "remote"],
+  "properties": {
+    "title": {
+      "type": "string"
+    },
+    "location": {
+      "type": "string"
+    },
+    "remote": {
+      "type": "boolean"
+    },
+    "salary": {
+      "type": "object",
+      "properties": {
+        "min": {
+          "type": "integer"
+        },
+        "max": {
+          "type": "integer"
+        },
+        "currency": {
+          "enum": ["EUR", "USD"]
+        }
+      },
+      "required": ["min", "max"]
+    },
+    "level": {
+      "enum": ["junior", "mid", "senior", "staff"]
+    }
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "type": "object",
+  "required": ["employee", "period", "gross"],
+  "properties": {
+    "employee": {
+      "type": "string",
+      "pattern": "^E[0-9]{5}$"
+    },
+    "period": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"
+    },
+    "gross": {
+      "type": "number",
+      "minimum": 0,
+      "multipleOf": 0.01
+    },
+    "bonus": {
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  "dependentSchemas": {
+    "bonus": {
+      "required": ["approved_by"],
+      "properties": {
+        "approved_by": {
+          "type": "string",
+          "pattern": "^E[0-9]{5}$"
+        }
+      }
+    }
+  }
+}

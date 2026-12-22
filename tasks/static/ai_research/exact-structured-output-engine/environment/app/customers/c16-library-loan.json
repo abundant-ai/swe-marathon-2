@@ -1,0 +1,19 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["isbn", "member", "due"],
+  "properties": {
+    "isbn": {
+      "type": "string",
+      "pattern": "^97[89][0-9]{10}$"
+    },
+    "member": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "due": {
+      "type": "string",
+      "format": "date"
+    }
+  }
+}

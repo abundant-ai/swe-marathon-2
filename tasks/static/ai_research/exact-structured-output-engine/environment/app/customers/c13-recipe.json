@@ -1,0 +1,33 @@
+{
+  "type": "object",
+  "required": ["name", "servings", "ingredients"],
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "servings": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "ingredients": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["item"],
+        "properties": {
+          "item": {
+            "type": "string"
+          },
+          "grams": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        }
+      }
+    },
+    "vegetarian": {
+      "type": "boolean"
+    }
+  }
+}

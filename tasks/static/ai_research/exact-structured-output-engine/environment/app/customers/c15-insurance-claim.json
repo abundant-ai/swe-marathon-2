@@ -1,0 +1,34 @@
+{
+  "type": "object",
+  "required": ["policy", "kind"],
+  "properties": {
+    "policy": {
+      "type": "string",
+      "pattern": "^P-[0-9]{6}$"
+    },
+    "kind": {
+      "enum": ["auto", "home", "travel"]
+    },
+    "amount": {
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "kind": {
+          "const": "auto"
+        }
+      },
+      "required": ["plate"]
+    },
+    {
+      "properties": {
+        "kind": {
+          "enum": ["home", "travel"]
+        }
+      }
+    }
+  ]
+}

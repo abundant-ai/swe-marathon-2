@@ -1,0 +1,40 @@
+{
+  "type": "object",
+  "required": ["station", "observed_at", "temp_c"],
+  "properties": {
+    "station": {
+      "type": "string"
+    },
+    "observed_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "temp_c": {
+      "type": "number",
+      "minimum": -90,
+      "maximum": 60
+    },
+    "wind": {
+      "type": "object",
+      "properties": {
+        "speed_kmh": {
+          "type": "number",
+          "minimum": 0
+        },
+        "dir": {
+          "type": "integer",
+          "minimum": 0,
+          "exclusiveMaximum": 360
+        }
+      }
+    },
+    "conditions": {
+      "type": "array",
+      "items": {
+        "enum": ["rain", "snow", "fog", "clear", "wind"]
+      },
+      "uniqueItems": true,
+      "maxItems": 3
+    }
+  }
+}
