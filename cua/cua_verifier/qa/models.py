@@ -114,8 +114,14 @@ class Challenges(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     setup: Text
-    allow: str = ""
-    judge_output: list[str] = Field(default_factory=list)
+    allow: str = Field(
+        default="",
+        description="Full-match regex of bash commands the Explorer may run in Stage B (required whenever the task enables --enable-bash).",
+    )
+    judge_output: list[str] = Field(
+        default_factory=list,
+        description="Regex patterns matching launcher --judge-bash-output whose stdout/stderr reach the Judge.",
+    )
     cases: list[Variant] = Field(min_length=2)
     gcovr_summary: str | None = None
 

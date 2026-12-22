@@ -476,6 +476,62 @@ def test_review_only_caching_model_switch_and_invalidation(
         json.loads((out / "report.json").read_text())["calibration_status"] == "SKIPPED"
     )
 
+    # Scoped desktop --criterion skips full-task discovery, narrows session criteria, and detects --enable-bash.
+    (sample_task / "tests/cua/cua_stage.sh").write_text(
+        "#!/bin/sh\ncua-verify run --enable-bash\n"
+    )
+    scoped_seen: list[tuple[list[str], bool]] = []
+    cov_called = False
+
+    async def fail_if_cov(*args, **kwargs):
+        nonlocal cov_called
+        cov_called = True
+        return _cov()
+
+    async def fake_scoped_visit(
+        model, session, archive_path, digest, directory, context, seconds, **kwargs
+    ):
+        scoped_seen.append(([c.id for c in session.criteria], kwargs["require_bash"]))
+        return SessionResult(
+            session_id=session.id,
+            output=SessionOutput(
+                effects=[
+                    Effect(
+                        criterion_id=session.criteria[0].id,
+                        frame=1,
+                        observed="ok",
+                        complete=True,
+                    )
+                ],
+                notes="ok",
+            ),
+            actions=[_frame(directory)],
+        )
+
+    monkeypatch.setattr("cua_verifier.qa.review.discover_coverage", fail_if_cov)
+    monkeypatch.setattr("cua_verifier.qa.review.visit_session", fake_scoped_visit)
+    out_scoped = tmp_path / "scoped_desktop"
+    assert (
+        qa_main(
+            [
+                "check",
+                str(sample_task),
+                "--model",
+                "m",
+                "--reference-image",
+                "d",
+                "--criterion",
+                "save_file",
+                "--review-only",
+                "--report",
+                str(out_scoped),
+            ]
+        )
+        == 0
+    )
+    assert cov_called is False
+    assert scoped_seen == [(["save_file"], True)]
+
 
 def test_partial_challenge_recovery_preserves_setups_and_disambiguates_ids(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

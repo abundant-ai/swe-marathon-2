@@ -317,6 +317,12 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
             stage_a.coverage = result
             _write_json_atomic(cov_file, result.model_dump_json(indent=2))
 
+    require_bash = (cfg.task / "tests/cua/cua_stage.sh").is_file() and (
+        "--enable-bash"
+        in (cfg.task / "tests/cua/cua_stage.sh").read_text(
+            encoding="utf-8", errors="replace"
+        )
+    )
     sem = asyncio.Semaphore(max(1, cfg.concurrency))
 
     async def run_session_job(index: int, session: SessionSpec) -> None:
@@ -384,6 +390,7 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
                     ctx,
                     per_session,
                     allow_propose=need_challenges and bool(missing_ch),
+                    require_bash=require_bash,
                 )
             except (UserError, ModelAPIError) as exc:
                 stage_a.session_errors[session.id] = (
@@ -409,7 +416,9 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
             stage_a.sessions[session.id] = result
             _write_json_atomic(s_file, result.model_dump_json(indent=2))
 
-    jobs = [run_coverage_job()]
+    jobs = []
+    if not (cfg.selected and cfg.digest):
+        jobs.append(run_coverage_job())
     if cfg.digest:
         jobs.extend(run_session_job(i, s) for i, s in enumerate(cfg.target_sessions, 1))
     await asyncio.gather(*jobs)
@@ -519,7 +528,7 @@ def _build_report(
     elif open_must_fix:
         review_status = "FAIL"
     elif (
-        stage_a.coverage is None
+        (not (cfg.selected and cfg.digest) and stage_a.coverage is None)
         or stage_a.coverage_error is not None
         or (
             cfg.digest
@@ -702,7 +711,13 @@ async def run_qa(
         return _blocked_report(f"Unknown criteria: {sorted(unknown)}")
 
     target_sessions = [
-        s
+        (
+            s.model_copy(
+                update={"criteria": [c for c in s.criteria if c.id in selected]}
+            )
+            if selected
+            else s
+        )
         for s in rubric.sessions
         if not selected or any(c.id in selected for c in s.criteria)
     ]
