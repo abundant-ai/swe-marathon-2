@@ -1,0 +1,62 @@
+schema_version = "1.4"
+artifacts = ["/app/counter", "/var/lib/fsmaint/out"]
+
+[task]
+name = "abundant/swe-m2_ai-research_closed-tokenizer-from-counts"
+description = "Build an exact offline token counter for a vendor's unpublished BPE tokenizer, v2, from its published predecessor, a corpus and a metered count endpoint that returns one integer per request."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+difficulty = "hard"
+category = "library_build"
+domain = "software engineering"
+field = "natural language processing"
+subfield = "tokenization"
+tags = ["tokenizer", "bpe", "unicode", "reverse-engineering", "active-learning"]
+difficulty_explanation = "v2 differs from the fully documented v1 by a set of small, interacting changes to normalisation-adjacent rules (combining marks, digit grouping, letter-digit joins, case splits, whitespace and indentation, emoji clusters, case markers in more scripts, conversation framing) and by about 32,000 vocabulary entries v1 lacks. The only window on v2 is an endpoint that returns a single count per request, under a fixed budget charged per call and per character, so every rule edge and every missing merge must be inferred from counts. Requests are real pages, source files, tables and conversations of up to about 7,900 tokens, sent in the habits of many client apps (CR LF line ends, decomposed text, trailing blanks, one message sent as several), where one wrong piece loses the exact match."
+solution_explanation = "The reference is the vendor's own v2 counter: NFC and CR LF normalisation, framing of turns with joined same-role messages and dropped trailing blanks, a hand-written pre-tokeniser implementing each v2 rule, case markers with simple lowercase mapping from the Unicode 16.0.0 tables, and byte-level BPE with the v2 rank table, with a piece cache for speed."
+verification_explanation = "The submitted counter is copied to a fresh machine and run without network on 2,500 requests drawn from held-back text (in each batch of 250, two rows repeat an earlier request of the batch): per kind (English prose, twelve languages, code, numbers and tables, chat text) 100, 240, 160, 120 and 120 requests in each of the short, medium and long classes, and 120 medium and 160 long sessions; system prompts and messages come in the client habits the brief lists, CR LF line ends and decomposed text included. The collect step refuses a tree over the brief's limits, counting every entry, every name of a file that has another name and the size of every name of a file wherever it is in the tree (inside paths it leaves out too), and every link copy. The copy is the checker's and read-only to the counter: each file and directory has the read and execute permission its owner had on the working machine, for every account, and no write permission. The counter runs in ten batches of 250, each a separate process started by its absolute path, as its own account, from a working directory that does not hold its data, within the limits the brief states. The checker is the subreaper of every process a batch starts, so a batch has ended by itself exactly when the checker has no child left. A batch is stopped when it is still running 240 seconds after the counter itself starts: the launch chain's last stage writes its own monotonic clock reading on a pipe it marks close-on-exec and then becomes the counter, so the counter starts between that reading and the moment the checker sees the pipe end, and the batch is never stopped for time before that moment plus 240 seconds. A batch is also stopped when its own use passes a limit: 3 GiB of memory (the resident memory, VmRSS, of each of its account's processes added up, each read from one status record of that process, plus its files under /dev/shm), or 2 GiB of disk or 100,000 files and directories (every name under its temporary directory, its entries in the other shared temporary places, which are closed to it, and its output). Both are measured from the batch's own processes and files alone, never from the machine's totals. The output is read once every process of the account has ended, so it holds exactly what the batch printed by its end or its stop: a batch that ended by itself is read whole, and in a stopped batch a last line without its line end has no count; within the limits, time and resources do not change the credit. Each printed count is compared with the endpoint's count: only the exact count earns credit (1); a near miss, anything else, or a missing or malformed line (anything but 1 to 12 decimal digits with spaces or tabs around them) earns 0, and a batch whose output has more non-blank lines than requests earns nothing. A kind's credit weights its short, medium and long exact rates 0.15, 0.30 and 0.55 (sessions: medium 0.35, long 0.65); W, the weighted exact share, is the sum over kinds with weights 8, 24, 22, 16, 12 and 18 percent, the traffic weighting the brief states, and the reward is max(0, W - 0.035) / 0.965, worked out exactly in rationals and written with every digit, so that it is above 0 exactly when W is above the 3.5% the brief sets as the least share of its traffic a counter must count exactly to be of use. The run is left unjudged (no reward) on a fault of the checking side rather than scored: the request sample or its expected counts not the pinned release, a counter that does not arrive intact, a collect step that fails on its own (as opposed to refusing a tree over the limits), a tree with entries of another account, a record of the count service's seal that is missing or shows a route not refused, a machine too slow for the step's time bound, a checker that cannot become the subreaper, shared temporary places that cannot be shown closed or absent, a launch chain that does not reach the counter or an exec that fails for a reason of the machine, a reading of the machine that fails or hangs before or during a batch, processes of the account that cannot all be ended after a batch, an output that cannot be read, a clean-up that does not end within its bound, or a machine short of disk room or files for a batch within its limits by more than what the counter's own earlier batches left behind (a batch that runs short only because of those is scored as stopped for disk). A counter that cannot be started for a reason of its own files is the submission's failure and earns 0. Every judged run also leaves score_raw.json beside the reward: the plain share of requests counted exactly (before weights and floor), with the exact counts per kind, length class and cell beside the near misses (within max(1, 0.5%) and within max(2, 2%), which earn nothing), and the reward formula's name and version (exact-cellweighted-floor0.035 v3). metrics.json, score_raw.json and the reward are published as one set: each is written in full under a temporary name first, and a failure on the way leaves none of them."
+expert_time_estimate_hours = 40
+open_internet_justification = "No phase of the work has network access. Only the two image builds fetch their pinned inputs: the base image, system packages, the Go and Rust toolchains, the regex wheel and the Unicode data files, each checked against its SHA-256."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[[agent.setup_begin]]
+command = "/usr/local/sbin/vendor-start"
+timeout_sec = 120
+
+[[agent.setup_complete]]
+command = "/usr/local/sbin/vendor-start"
+timeout_sec = 120
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 7800
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/lib/fsmaint/fsmaint-sweep"
+user = "root"
+timeout_sec = 600
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 1800
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
