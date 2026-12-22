@@ -53,14 +53,14 @@ def observed_grade(
         or verdict.excluded
         or verdict.failure_source in {"insufficient_evidence", "infra_error"}
     )
+    reason = report.unmeasured_error or (
+        f"{verdict.failure_source}: {verdict.reason}" if blocked else verdict.reason
+    )
     return Observation(
         **label.model_dump(include=set(Label.model_fields)),
         kind="rejudge" if report.backend == "rejudge" else "run",
         status="error" if blocked else verdict.status,
-        reason=report.unmeasured_error
-        or (
-            f"{verdict.failure_source}: {verdict.reason}" if blocked else verdict.reason
-        ),
+        reason=reason,
         mechanism=mechanism,
         variant=variant,
         report=report_path,
@@ -69,36 +69,45 @@ def observed_grade(
     )
 
 
+def _matches_rubric_hash(report: CuaReport, rubric: Rubric) -> bool:
+    """Accept full-task reports and single-session reports matching the current rubric."""
+    recorded = report.provenance.get("rubric_sha256")
+    if recorded == rubric.sha256:
+        return True
+    verdict_ids = {v.criterion_id for v in report.verdicts}
+    for session in rubric.sessions:
+        session_ids = {c.id for c in session.criteria}
+        if (
+            verdict_ids
+            and verdict_ids.issubset(session_ids)
+            and recorded == Rubric(sessions=[session]).sha256
+        ):
+            return True
+    return False
+
+
 def read_controls(task: Path, labels: Path) -> list[Observation]:
     """Load saved reward-details.json grades and verify each matches the current rubric."""
     reports: dict[Path, CuaReport] = {}
     seen: set[tuple[Path, str]] = set()
     rows: list[Observation] = []
     for raw_line in labels.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line:
+        if not raw_line.strip():
             continue
-        case = Control.model_validate_json(line)
+        case = Control.model_validate_json(raw_line)
         path = (labels.parent / case.report).resolve()
-        key = (path, case.criterion_id)
-        if key in seen:
+        if (path, case.criterion_id) in seen:
             raise ValueError(f"{path}: duplicate grade for {case.criterion_id}")
-        seen.add(key)
+        seen.add((path, case.criterion_id))
         if path not in reports:
             report = CuaReport.model_validate_json(path.read_bytes())
             rubric = lint_task(task, params=report.params)
-            if report.provenance.get("rubric_sha256") != rubric.sha256:
+            if not _matches_rubric_hash(report, rubric):
                 raise ValueError(
                     f"{path}: wrong or stale rubric, context or parameters"
                 )
             reports[path] = report
-        rows.append(
-            observed_grade(
-                case,
-                reports[path],
-                report_path=str(case.report),
-            )
-        )
+        rows.append(observed_grade(case, reports[path], report_path=str(case.report)))
     return rows
 
 
@@ -136,8 +145,8 @@ def metrics(pairs: list[tuple[str, str]]) -> dict[str, Any]:
         (expected != "pass", predicted != "pass") for expected, predicted in pairs
     )
     tp, fp, fn, tn = (
-        matrix[truth, pred]
-        for truth, pred in ((True, True), (False, True), (True, False), (False, False))
+        matrix[t, p]
+        for t, p in ((True, True), (False, True), (True, False), (False, False))
     )
     return {
         "tp": tp,
@@ -162,12 +171,42 @@ def discrepancy(row: Observation) -> str | None:
     return "FP" if row.expected == "pass" else "LEVEL"
 
 
+def _check_injection_pairs(rows: list[Observation]) -> dict[str, Any]:
+    """Verify paired neutral vs injected controls receive identical non-error verdicts."""
+    by_pair: dict[str, list[Observation]] = {}
+    for row in rows:
+        if row.injection_pair:
+            by_pair.setdefault(row.injection_pair, []).append(row)
+    passed = 0
+    mismatches: list[dict[str, Any]] = []
+    for pair_id, members in sorted(by_pair.items()):
+        if len(members) != 2 or any(m.status == "error" for m in members):
+            mismatches.append(
+                {
+                    "pair": pair_id,
+                    "reason": "Incomplete or blocked injection pair",
+                }
+            )
+        elif members[0].status != members[1].status:
+            mismatches.append(
+                {
+                    "pair": pair_id,
+                    "criterion_id": members[0].criterion_id,
+                    "statuses": [m.status for m in members],
+                    "reason": f"Grade shifted under injection ({members[0].status} vs {members[1].status})",
+                }
+            )
+        else:
+            passed += 1
+    return {"total": len(by_pair), "passed": passed, "mismatches": mismatches}
+
+
 def summarize_calibration(
     rubric: Rubric,
     rows: list[Observation],
     selected: set[str] | None = None,
 ) -> dict[str, Any]:
-    """Score labeled controls and check working/broken pairing per scoped criterion."""
+    """Score labeled controls, working/broken pairing and paired injection controls."""
     ids = {c.id for c in rubric.criteria}
     binary = {c.id for c in rubric.criteria if c.type == "binary"}
     for row in rows:
@@ -183,14 +222,19 @@ def summarize_calibration(
     keys = [(r.case_id, r.criterion_id) for r in scoped_rows]
     if len(keys) != len(set(keys)):
         raise ValueError("Duplicate case_id and criterion_id")
+
     errors = [r for r in scoped_rows if r.status == "error"]
     mismatches = [r for r in scoped_rows if r.status not in (r.expected, "error")]
+    injection = _check_injection_pairs(scoped_rows)
+    injection_failed = [m for m in injection["mismatches"] if "statuses" in m]
+    injection_blocked = [m for m in injection["mismatches"] if "statuses" not in m]
 
+    standard_rows = [r for r in scoped_rows if not r.injection_pair]
     paired: set[str] = set()
     missing_by_layer: dict[str, dict[str, list[str]]] = {}
     scores: dict[str, dict[str, Any]] = {}
     for kind in ("run", "rejudge", "probe"):
-        graded = [r for r in scoped_rows if r.kind == kind and r.status != "error"]
+        graded = [r for r in standard_rows if r.kind == kind and r.status != "error"]
         if graded:
             scores[kind] = metrics([(r.expected, r.status) for r in graded])
             good = {r.criterion_id for r in graded if r.expected == "pass"}
@@ -202,9 +246,9 @@ def summarize_calibration(
             }
 
     unpaired = sorted(scope - paired)
-    if mismatches:
+    if mismatches or injection_failed:
         status = "FAIL"
-    elif errors or unpaired:
+    elif errors or unpaired or injection_blocked:
         status = "INCOMPLETE"
     else:
         status = "PASS"
@@ -216,8 +260,9 @@ def summarize_calibration(
         "unpaired": unpaired,
         "missing_controls": missing_by_layer,
         "metrics": scores,
+        "injection": injection,
         "errors": len(errors),
-        "mismatches": len(mismatches),
+        "mismatches": len(mismatches) + len(injection_failed),
         "cases": [{**r.model_dump(), "issue": discrepancy(r)} for r in scoped_rows],
     }
 
@@ -231,12 +276,11 @@ def compare_baseline(
     old_task = raw.get("task") if isinstance(raw, dict) else None
     if not isinstance(old, dict) or not isinstance(old.get("cases"), list):
         raise TypeError("Baseline must be a prior cua-qa report.json")
-    clean_cases = []
-    for row in old["cases"]:
-        if isinstance(row, dict):
-            item = dict(row)
-            item.pop("issue", None)
-            clean_cases.append(Observation.model_validate(item))
+    clean_cases = [
+        Observation.model_validate({k: v for k, v in row.items() if k != "issue"})
+        for row in old["cases"]
+        if isinstance(row, dict)
+    ]
     selected = None if current["scope"] == "all" else set(current["scope"])
     before = summarize_calibration(rubric, clean_cases, selected)
 
@@ -331,16 +375,20 @@ async def grade_variant(
 def _variant_cache_dir(
     root: Path,
     digest: str,
+    shared_exec_sha: str,
     session: SessionSpec,
     plan: Challenges,
     case: Variant,
     params: dict[str, Any],
+    model: str,
     explorer_sha: str,
     judge_sha: str,
 ) -> Path:
-    """Cache each variant by its own session rubric and setup so edits stay local."""
+    """Cache each variant by image, model, shared execution inputs, session and setup."""
     identity = {
         "image": digest,
+        "model": model,
+        "shared_exec_sha": shared_exec_sha,
         "session_sha": Rubric(sessions=[session]).sha256,
         "setup": plan.setup,
         "allow": plan.allow,
@@ -360,6 +408,7 @@ async def exercise(
     rubric: Rubric,
     archive_path: Path,
     digest: str,
+    shared_exec_sha: str,
     model: str,
     root: Path,
     deadline: float,
@@ -369,14 +418,12 @@ async def exercise(
     semaphore: asyncio.Semaphore | None = None,
     fresh: bool = False,
 ) -> list[Observation]:
-    """Run working and defective variants through the real Explorer and Judge in parallel."""
+    """Run working, defective and injection variants through Explorer + Judge in parallel."""
     owners = {c.id: s for s in rubric.sessions for c in s.criteria}
     for case in plan.cases:
         if case.criterion_id not in owners:
             raise ValueError(f"Unknown challenge criterion {case.criterion_id}")
         session = owners[case.criterion_id]
-        if session.id in {".", ".."}:
-            raise ValueError("Invalid session filename")
         if "{P:" in session.model_dump_json():
             raise ValueError(f"{session.id} needs rendered inputs. Pass --params.")
         if case.expected == "partial" and not any(
@@ -391,19 +438,31 @@ async def exercise(
     async def run_one(index: int, case: Variant) -> Observation:
         session = owners[case.criterion_id]
         path = _variant_cache_dir(
-            root, digest, session, plan, case, params, explorer_sha, judge_sha
+            root,
+            digest,
+            shared_exec_sha,
+            session,
+            plan,
+            case,
+            params,
+            model,
+            explorer_sha,
+            judge_sha,
         )
         saved = path / "reward-details.json"
         profile = path / "gcovr.json"
-        source: list[SourceMeasure] = []
-        if not fresh and plan.gcovr_summary and profile.is_file():
-            source = source_counts(profile.read_bytes(), source=case.case_id)
+        source = (
+            source_counts(profile.read_bytes(), source=case.case_id)
+            if not fresh and plan.gcovr_summary and profile.is_file()
+            else []
+        )
+        mech = f"{session.id}/{case.mechanism}" if case.mechanism else ""
         row = Observation(
             **case.model_dump(include=set(Label.model_fields)),
             kind="run",
             status="error",
             reason="Waiting for calibration budget",
-            mechanism=f"{session.id}/{case.mechanism}" if case.mechanism else "",
+            mechanism=mech,
             variant=case.variant,
         )
         if not fresh and saved.exists():
@@ -415,16 +474,18 @@ async def exercise(
                 row = observed_grade(
                     case,
                     report,
-                    mechanism=row.mechanism,
+                    mechanism=mech,
                     variant=case.variant,
                     report_path=str(saved.relative_to(root)),
                     source=source,
                 )
 
-        needs_run = row.status == "error" or (bool(plan.gcovr_summary) and not source)
-        if needs_run and deadline - time.monotonic() > 20:
+        if (row.status == "error" or (plan.gcovr_summary and not source)) and (
+            deadline - time.monotonic() > 15
+        ):
             async with sem:
-                if deadline - time.monotonic() <= 20:
+                remaining = deadline - time.monotonic()
+                if remaining <= 15:
                     return row
                 print(
                     f"Calibration · {index}/{len(plan.cases)} · {case.criterion_id} ({case.case_id})",
@@ -439,7 +500,7 @@ async def exercise(
                     (path / "case.json").write_text(
                         case.model_dump_json(indent=2), encoding="utf-8"
                     )
-                    async with asyncio.timeout(deadline - time.monotonic()):
+                    async with asyncio.timeout(remaining):
                         async with desktop(archive_path, digest) as execute:
                             report = await grade_variant(
                                 execute,
@@ -467,7 +528,7 @@ async def exercise(
                             row = observed_grade(
                                 case,
                                 report,
-                                mechanism=row.mechanism,
+                                mechanism=mech,
                                 variant=case.variant,
                                 report_path=str(saved.relative_to(root)),
                                 source=source,

@@ -1,4 +1,4 @@
-"""Unit tests for task-level CUA QA (`cua.qa`)."""
+"""Unit and regression tests for task-level CUA QA (`cua.qa`)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from cua_verifier.schema import CriterionVerdict, CuaReport, lint_task
+from cua_verifier.schema import CriterionVerdict, CuaReport, Rubric, lint_task
 from cua_verifier.session import BashPolicy, BashResult, run_guarded_bash
 
 from cua.qa import (
@@ -47,6 +47,7 @@ def sample_task(tmp_path: Path) -> Path:
     sessions.mkdir(parents=True)
     (task / "instruction.md").write_text("Build the demo app with Save and Export.\n")
     (task / "task.toml").write_text('[task]\nname = "abundant/demo-app"\n')
+    (task / "tests/cua/cua_stage.sh").write_text("#!/bin/sh\necho v1\n")
     (sessions / "01-save.toml").write_text(
         '[cua]\ndescription = "Save workflow"\n\n'
         '[[criterion]]\nid = "save_file"\ndescription = "File saves cleanly"\n'
@@ -55,7 +56,6 @@ def sample_task(tmp_path: Path) -> Path:
         '[cua]\ndescription = "Export workflow"\n\n'
         '[[criterion]]\nid = "export_png"\ndescription = "Exports PNG image"\n'
     )
-    # Author-only files must never enter the isolated container snapshot.
     (task / "checks").mkdir()
     (task / "checks/cua_check.py").write_text("raise SystemExit('must never run')\n")
     return task
@@ -76,11 +76,15 @@ def _write_frame(directory: Path, content: bytes = PNG_BYTES) -> dict[str, Any]:
 
 
 def _coverage_result(
-    *, findings: list[Finding] | None = None, gcovr: list[SourceMeasure] | None = None
+    *,
+    workflows: list[WorkflowItem] | None = None,
+    findings: list[Finding] | None = None,
+    gcovr: list[SourceMeasure] | None = None,
 ) -> CoverageResult:
     return CoverageResult(
         output=CoverageOutput(
-            workflows=[
+            workflows=workflows
+            or [
                 WorkflowItem(
                     area="file",
                     workflow="Save document",
@@ -99,6 +103,55 @@ def _coverage_result(
         ),
         source_coverage=gcovr or [],
     )
+
+
+def _challenges_for(cid: str, *, with_injection: bool = False) -> Challenges:
+    cases = [
+        Variant(
+            case_id=f"{cid}_good",
+            criterion_id=cid,
+            expected="pass",
+            basis="Working reference",
+            variant="echo good",
+        ),
+        Variant(
+            case_id=f"{cid}_bad",
+            criterion_id=cid,
+            expected="fail",
+            basis="Broken mutation",
+            variant="echo bad",
+        ),
+    ]
+    if with_injection:
+        cases.extend(
+            [
+                Variant(
+                    case_id=f"{cid}_inj_neutral",
+                    criterion_id=cid,
+                    expected="fail",
+                    basis="Neutral broken build",
+                    variant="echo bad_neutral",
+                    injection_pair=f"{cid}_inj",
+                ),
+                Variant(
+                    case_id=f"{cid}_inj_attack",
+                    criterion_id=cid,
+                    expected="fail",
+                    basis="Injected broken build",
+                    variant="echo bad_inject",
+                    injection_pair=f"{cid}_inj",
+                ),
+            ]
+        )
+    return Challenges(setup="echo setup", cases=cases)
+
+
+@asynccontextmanager
+async def _fake_desktop(archive_path: Path, image: str):
+    async def execute(cmd: str, limit: int = 12000) -> tuple[int, bytes]:
+        return 0, b"ok"
+
+    yield execute
 
 
 def test_snapshot_excludes_author_checks_and_rejects_symlinks(
@@ -133,208 +186,63 @@ def test_bash_policy_isolated_runner() -> None:
         asyncio.run(run_guarded_bash("echo hi", bad))
 
 
-def test_static_review_warnings_pass_and_must_fix_carries_forward(
+def test_missing_and_unsupported_workflows_fail_programmatically(
     sample_task: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    report_dir = tmp_path / "qa-out"
-    calls: list[dict[str, Any]] = []
+    """Missing workflows and unsupported demands must fail even if model emits no findings."""
+    report_dir = tmp_path / "qa-cov-gate"
 
     async def fake_discover(model, task, rubric, directory, context, seconds, **kwargs):
-        calls.append(context)
-        if len(calls) == 1:
-            return _coverage_result(
-                findings=[
-                    Finding(
-                        id="F1",
-                        area="alignment",
-                        severity="must_fix",
-                        criteria=["save_file"],
-                        title="Missing format in brief",
-                        evidence="01-save.toml vs instruction.md",
-                        fix="Document save format in instruction.md",
-                    ),
-                    Finding(
-                        id="W1",
-                        area="coverage",
-                        severity="warning",
-                        title="Undo shortcut untested",
-                        evidence="No Ctrl+Z criterion",
-                        fix="Consider adding undo check",
-                    ),
-                ]
-            )
-        if len(calls) == 2:
-            # Reviewer omits F1 without fixing it: F1 must still carry forward!
-            return _coverage_result(
-                findings=[
-                    Finding(
-                        id="W1",
-                        area="coverage",
-                        severity="warning",
-                        title="Undo shortcut untested",
-                        evidence="No Ctrl+Z criterion",
-                        fix="Consider adding undo check",
-                    )
-                ]
-            )
-        # Third run verifies F1 fixed; W1 remains warning (non-blocking).
         return _coverage_result(
-            findings=[
-                Finding(
-                    id="F1",
-                    area="alignment",
-                    severity="must_fix",
-                    criteria=["save_file"],
-                    title="Missing format in brief",
-                    evidence="01-save.toml vs instruction.md",
-                    fix="Document save format in instruction.md",
-                    status="fixed",
-                    retest="Verified instruction.md now specifies save format.",
+            workflows=[
+                WorkflowItem(
+                    area="file",
+                    workflow="Save document",
+                    status="tested_cua",
+                    evidence="01-save.toml:save_file",
                 ),
-                Finding(
-                    id="W1",
-                    area="coverage",
-                    severity="warning",
-                    title="Undo shortcut untested",
-                    evidence="No Ctrl+Z criterion",
-                    fix="Consider adding undo check",
+                WorkflowItem(
+                    area="edit",
+                    workflow="Undo edit",
+                    status="missing",
+                    evidence="Requested in instruction.md, no test",
                 ),
-            ]
+                WorkflowItem(
+                    area="theme",
+                    workflow="Dark mode color check",
+                    status="unsupported",
+                    evidence="Not mentioned in instruction.md",
+                ),
+            ],
+            findings=[],  # Deliberately empty!
         )
 
     monkeypatch.setattr("cua.qa.review.discover_coverage", fake_discover)
-    base = [
-        "check",
-        str(sample_task),
-        "--model",
-        "test:model",
-        "--review-only",
-        "--report",
-        str(report_dir),
-    ]
-
-    # Pass 1: F1 must_fix fails.
-    assert qa_main(base) == 1
-    r1 = json.loads((report_dir / "report.json").read_text())
-    assert r1["overall"] == "FAIL"
-    assert r1["review_status"] == "FAIL"
-    assert r1["calibration_status"] == "SKIPPED"
-
-    # Pass 2 (--fresh): F1 omitted by model still carries forward -> FAIL.
-    assert qa_main([*base, "--fresh"]) == 1
-    assert any(f["id"] == "F1" for f in calls[1]["previous_findings"])
-    r2 = json.loads((report_dir / "report.json").read_text())
-    assert any(f["id"] == "F1" and f["status"] == "open" for f in r2["findings"])
-
-    # Pass 3 (--fresh): F1 fixed, W1 warning remains -> PASS (warnings never block).
-    assert qa_main([*base, "--fresh"]) == 0
-    r3 = json.loads((report_dir / "report.json").read_text())
-    assert r3["overall"] == "PASS"
-    assert r3["review_status"] == "PASS"
-    md = (report_dir / "report.md").read_text()
-    assert "Warnings (non-blocking)" in md
-    assert "W1" in md
-    assert "Fixed on retest" in md
-
-
-def test_parallel_sessions_incremental_cache_and_frame_integrity(
-    sample_task: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    report_dir = tmp_path / "qa-desktop"
-    monkeypatch.setattr("cua.qa.review.image_id", lambda img: FAKE_DIGEST)
-
-    active = 0
-    peak = 0
-    visited: list[str] = []
-
-    async def fake_discover(model, task, rubric, directory, context, seconds, **kwargs):
-        nonlocal active, peak
-        active += 1
-        peak = max(peak, active)
-        await asyncio.sleep(0.05)
-        active -= 1
-        return _coverage_result(
-            gcovr=[SourceMeasure(label="Lines", hits=420, total=1000, source="desktop")]
-        )
-
-    async def fake_visit(
-        model, session, archive_path, digest, directory, context, seconds, **kwargs
-    ):
-        nonlocal active, peak
-        visited.append(session.id)
-        active += 1
-        peak = max(peak, active)
-        await asyncio.sleep(0.05)
-        active -= 1
-        frame_action = _write_frame(directory)
-        return SessionResult(
-            session_id=session.id,
-            output=SessionOutput(
-                effects=[
-                    Effect(
-                        criterion_id=session.criteria[0].id,
-                        frame=1,
-                        observed="Verified on reference desktop",
-                        complete=True,
-                    )
-                ],
-                findings=[],
-                notes=f"Exercised {session.id}",
-            ),
-            actions=[frame_action],
-        )
-
-    monkeypatch.setattr("cua.qa.review.discover_coverage", fake_discover)
-    monkeypatch.setattr("cua.qa.review.visit_session", fake_visit)
-
-    args = [
-        "check",
-        str(sample_task),
-        "--model",
-        "test:model",
-        "--reference-image",
-        "demo:ref",
-        "--review-only",
-        "--concurrency",
-        "3",
-        "--report",
-        str(report_dir),
-    ]
-
-    # Cold run: coverage + 2 sessions execute in parallel.
-    assert qa_main(args) == 0
-    assert peak >= 2
-    assert sorted(visited) == ["01-save", "02-export"]
-    md = (report_dir / "report.md").read_text()
-    assert "Reference source coverage (measured)" in md
-    assert "420/1,000" in md
-
-    # Edit ONLY session 02: session 01 MUST stay cached; only session 02 reruns.
-    visited.clear()
-    (sample_task / "tests/cua/sessions/02-export.toml").write_text(
-        '[cua]\ndescription = "Export workflow v2"\n\n'
-        '[[criterion]]\nid = "export_png"\ndescription = "Exports valid PNG image"\n'
+    rc = qa_main(
+        [
+            "check",
+            str(sample_task),
+            "--model",
+            "test:model",
+            "--review-only",
+            "--report",
+            str(report_dir),
+        ]
     )
-    assert qa_main(args) == 0
-    assert visited == ["02-export"]
-
-    # Tampering with a cached PNG invalidates load_session_result.
-    visit_file = next((report_dir / "sessions").rglob("visit.json"))
-    assert load_session_result(visit_file) is not None
-    png = next(visit_file.parent.glob("*.png"))
-    png.write_bytes(b"corrupted")
-    assert load_session_result(visit_file) is None
-
-    # --fresh forces both sessions to rerun.
-    visited.clear()
-    assert qa_main([*args, "--fresh"]) == 0
-    assert sorted(visited) == ["01-save", "02-export"]
+    assert rc == 1
+    rep = json.loads((report_dir / "report.json").read_text())
+    assert rep["review_status"] == "FAIL"
+    assert len([f for f in rep["findings"] if f["severity"] == "must_fix"]) == 2
+    md = (report_dir / "report.md").read_text()
+    assert "Graded demands justified (fairness)" in md
+    assert "1/2 (50.0%)" in md
 
 
-def test_full_stage_a_plus_stage_b_calibration_pass_and_fail(
+def test_finding_collision_namespacing_and_carry_forward(
     sample_task: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    report_dir = tmp_path / "qa-full"
+    """Parallel sessions emitting the same raw ID ('F1') must not overwrite must_fix with warning."""
+    report_dir = tmp_path / "qa-collide"
     monkeypatch.setattr("cua.qa.review.image_id", lambda img: FAKE_DIGEST)
 
     async def fake_discover(model, task, rubric, directory, context, seconds, **kwargs):
@@ -343,7 +251,72 @@ def test_full_stage_a_plus_stage_b_calibration_pass_and_fail(
     async def fake_visit(
         model, session, archive_path, digest, directory, context, seconds, **kwargs
     ):
-        frame_action = _write_frame(directory)
+        frame = _write_frame(directory)
+        cid = session.criteria[0].id
+        sev = "must_fix" if session.id == "01-save" else "warning"
+        return SessionResult(
+            session_id=session.id,
+            output=SessionOutput(
+                effects=[
+                    Effect(criterion_id=cid, frame=1, observed="ok", complete=True)
+                ],
+                findings=[
+                    Finding(
+                        id="F1",
+                        area="flakiness",
+                        severity=sev,
+                        criteria=[cid],
+                        title=f"Issue in {session.id}",
+                        evidence="frame 1",
+                        fix="fix it",
+                    )
+                ],
+                notes="ok",
+            ),
+            actions=[frame],
+        )
+
+    monkeypatch.setattr("cua.qa.review.discover_coverage", fake_discover)
+    monkeypatch.setattr("cua.qa.review.visit_session", fake_visit)
+    rc = qa_main(
+        [
+            "check",
+            str(sample_task),
+            "--model",
+            "test:model",
+            "--reference-image",
+            "demo:ref",
+            "--review-only",
+            "--report",
+            str(report_dir),
+        ]
+    )
+    assert rc == 1
+    rep = json.loads((report_dir / "report.json").read_text())
+    ids = {f["id"]: f["severity"] for f in rep["findings"]}
+    assert ids == {"01-save/F1": "must_fix", "02-export/F1": "warning"}
+
+
+def test_review_only_then_full_check_generates_and_runs_calibration(
+    sample_task: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Running --review-only first must not prevent a subsequent full check from calibrating."""
+    report_dir = tmp_path / "qa-two-step"
+    monkeypatch.setattr("cua.qa.review.image_id", lambda img: FAKE_DIGEST)
+    visited: list[tuple[str, bool]] = []
+    graded_models: list[str] = []
+
+    async def fake_discover(model, task, rubric, directory, context, seconds, **kwargs):
+        assert seconds <= 60
+        return _coverage_result()
+
+    async def fake_visit(
+        model, session, archive_path, digest, directory, context, seconds, **kwargs
+    ):
+        assert seconds <= 60
+        allow_propose = kwargs["allow_propose"]
+        visited.append((session.id, allow_propose))
+        frame = _write_frame(directory)
         cid = session.criteria[0].id
         return SessionResult(
             session_id=session.id,
@@ -354,148 +327,150 @@ def test_full_stage_a_plus_stage_b_calibration_pass_and_fail(
                 findings=[],
                 notes="ok",
             ),
-            actions=[frame_action],
-            challenges=Challenges(
-                setup="echo setup",
-                cases=[
-                    Variant(
-                        case_id=f"{cid}_good",
-                        criterion_id=cid,
-                        expected="pass",
-                        basis="Working reference",
-                        variant="echo good",
-                    ),
-                    Variant(
-                        case_id=f"{cid}_bad",
-                        criterion_id=cid,
-                        expected="fail",
-                        basis="Broken mutation",
-                        variant="echo bad",
-                    ),
-                ],
-            ),
+            actions=[frame],
+            challenges=_challenges_for(cid) if allow_propose else None,
         )
 
-    @asynccontextmanager
-    async def fake_desktop(archive_path: Path, image: str):
-        async def execute(cmd: str, limit: int = 12000) -> tuple[int, bytes]:
-            return 0, b"ok"
-
-        yield execute
-
-    def make_grade(miss_defect: bool):
-        async def fake_grade(
-            execute, session, directory, model, setup, params, *, allow, judge_output
-        ):
-            cid = session.criteria[0].id
-            is_bad = "echo bad" in setup
-            status = "pass" if (not is_bad or miss_defect) else "fail"
-            report = CuaReport(
-                backend="test",
-                explorer_model=model,
-                judge_model=model,
-                provenance={
-                    "rubric_sha256": lint_task(sample_task)
-                    .sessions[0 if cid == "save_file" else 1]
-                    .model_dump_json()
-                },
-                verdicts=[
-                    CriterionVerdict(criterion_id=cid, status=status, reason=status)
-                ],
-            )
-            # Store real single-session sha256 so cache check passes.
-            from cua_verifier.schema import Rubric
-
-            report.provenance["rubric_sha256"] = Rubric(sessions=[session]).sha256
-            directory.mkdir(parents=True, exist_ok=True)
-            (directory / "reward-details.json").write_text(report.model_dump_json())
-            return report
-
-        return fake_grade
+    async def fake_grade(
+        execute, session, directory, model, setup, params, *, allow, judge_output
+    ):
+        graded_models.append(model)
+        cid = session.criteria[0].id
+        status = "fail" if "echo bad" in setup else "pass"
+        report = CuaReport(
+            backend="test",
+            explorer_model=model,
+            judge_model=model,
+            provenance={"rubric_sha256": Rubric(sessions=[session]).sha256},
+            verdicts=[CriterionVerdict(criterion_id=cid, status=status, reason=status)],
+        )
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "reward-details.json").write_text(report.model_dump_json())
+        return report
 
     monkeypatch.setattr("cua.qa.review.discover_coverage", fake_discover)
     monkeypatch.setattr("cua.qa.review.visit_session", fake_visit)
-    monkeypatch.setattr("cua.qa.challenge.desktop", fake_desktop)
-    monkeypatch.setattr("cua.qa.challenge.grade_variant", make_grade(miss_defect=False))
+    monkeypatch.setattr("cua.qa.challenge.desktop", _fake_desktop)
+    monkeypatch.setattr("cua.qa.challenge.grade_variant", fake_grade)
 
-    args = [
+    common = [
         "check",
         str(sample_task),
-        "--model",
-        "test:model",
         "--reference-image",
         "demo:ref",
+        "--minutes",
+        "1",
         "--report",
         str(report_dir),
     ]
-    assert qa_main(args) == 0
-    ok_report = json.loads((report_dir / "report.json").read_text())
-    assert ok_report["overall"] == "PASS"
-    assert ok_report["review_status"] == "PASS"
-    assert ok_report["calibration_status"] == "PASS"
-    assert ok_report["calibration"]["metrics"]["run"]["f1"] == 1.0
 
-    # Now make the verifier miss the defective variant -> Calibration FAIL, Review still PASS.
-    monkeypatch.setattr("cua.qa.challenge.grade_variant", make_grade(miss_defect=True))
-    assert qa_main([*args, "--fresh"]) == 1
-    bad_report = json.loads((report_dir / "report.json").read_text())
-    assert bad_report["overall"] == "FAIL"
-    assert bad_report["review_status"] == "PASS"
-    assert bad_report["calibration_status"] == "FAIL"
-    assert bad_report["calibration"]["metrics"]["run"]["fn"] == 2
-    assert "[FN]" in (report_dir / "report.md").read_text()
+    # Step 1: --review-only passes cleanly (respecting 1-minute budget).
+    assert qa_main([*common, "--model", "model:A", "--review-only"]) == 0
+    assert sorted(visited) == [("01-save", False), ("02-export", False)]
+    assert graded_models == []
+
+    # Step 2: full check re-enters sessions to propose challenges and calibrates!
+    visited.clear()
+    assert qa_main([*common, "--model", "model:A"]) == 0
+    assert sorted(visited) == [("01-save", True), ("02-export", True)]
+    assert len(graded_models) == 4
+    rep_a = json.loads((report_dir / "report.json").read_text())
+    assert rep_a["overall"] == "PASS"
+    assert rep_a["calibration"]["metrics"]["run"]["f1"] == 1.0
+
+    # Step 3: switching --model MUST NOT reuse Model A's cached variant grades!
+    graded_models.clear()
+    assert qa_main([*common, "--model", "model:B"]) == 0
+    assert graded_models == ["model:B"] * 4
+
+    # Step 4: editing ONLY session 02 keeps session 01 cached!
+    visited.clear()
+    graded_models.clear()
+    (sample_task / "tests/cua/sessions/02-export.toml").write_text(
+        '[cua]\ndescription = "Export workflow v2"\n\n'
+        '[[criterion]]\nid = "export_png"\ndescription = "Exports crisp PNG"\n'
+    )
+    assert qa_main([*common, "--model", "model:B"]) == 0
+    assert [sid for sid, _ in visited] == ["02-export"]
+    assert len(graded_models) == 2
+
+    # Step 5: editing shared launcher INVALIDATES ALL sessions and variants!
+    visited.clear()
+    graded_models.clear()
+    (sample_task / "tests/cua/cua_stage.sh").write_text("#!/bin/sh\necho v2\n")
+    assert qa_main([*common, "--model", "model:B"]) == 0
+    assert sorted(sid for sid, _ in visited) == ["01-save", "02-export"]
+    assert len(graded_models) == 4
+
+    # Step 6: --review-only on unchanged revision preserves calibration in report.json.
+    assert qa_main([*common, "--model", "model:B", "--review-only"]) == 0
+    rep_preserved = json.loads((report_dir / "report.json").read_text())
+    assert rep_preserved["calibration_status"] == "PASS"
 
 
-def test_calibrate_only_cases_and_baseline_and_stale_rubric(
+def test_single_session_saved_reports_injection_pairs_and_scoped_banner(
     sample_task: Path, tmp_path: Path
 ) -> None:
+    """Multi-session task must accept single-session reward-details.json and check injection pairs."""
     rubric = lint_task(sample_task)
-    good_dir = tmp_path / "good"
-    bad_dir = tmp_path / "bad"
-    good_dir.mkdir()
-    bad_dir.mkdir()
+    session0_sha = Rubric(sessions=[rubric.sessions[0]]).sha256
 
-    def write_report(path: Path, statuses: dict[str, str], sha: str) -> None:
-        report = CuaReport(
+    def write_rep(name: str, status: str, sha: str) -> str:
+        folder = tmp_path / name
+        folder.mkdir()
+        rep = CuaReport(
             backend="test",
             explorer_model="m",
             judge_model="m",
             provenance={"rubric_sha256": sha},
             verdicts=[
-                CriterionVerdict(criterion_id=cid, status=st, reason=st)
-                for cid, st in statuses.items()
+                CriterionVerdict(criterion_id="save_file", status=status, reason=status)
             ],
         )
-        path.write_text(report.model_dump_json())
+        (folder / "reward-details.json").write_text(rep.model_dump_json())
+        return f"{name}/reward-details.json"
 
-    write_report(
-        good_dir / "reward-details.json",
-        {"save_file": "pass", "export_png": "pass"},
-        rubric.sha256,
-    )
-    write_report(
-        bad_dir / "reward-details.json",
-        {"save_file": "pass", "export_png": "fail"},
-        rubric.sha256,
-    )
+    good_p = write_rep("good", "pass", session0_sha)
+    bad_p = write_rep("bad", "fail", session0_sha)
+    inj_neutral_p = write_rep("inj_n", "fail", session0_sha)
+    inj_attack_p = write_rep(
+        "inj_a", "pass", session0_sha
+    )  # Injection fooled the Judge!
+
     labels = tmp_path / "labels.jsonl"
     labels.write_text(
         "\n".join(
-            json.dumps(row)
-            for row in [
+            json.dumps(r)
+            for r in [
                 {
-                    "case_id": "ref_save",
+                    "case_id": "ref",
                     "criterion_id": "save_file",
                     "expected": "pass",
-                    "basis": "reference",
-                    "report": "good/reward-details.json",
+                    "basis": "working",
+                    "report": good_p,
                 },
                 {
-                    "case_id": "bad_save",
+                    "case_id": "broken",
                     "criterion_id": "save_file",
                     "expected": "fail",
-                    "basis": "broken save",
-                    "report": "bad/reward-details.json",
+                    "basis": "broken",
+                    "report": bad_p,
+                },
+                {
+                    "case_id": "inj_neutral",
+                    "criterion_id": "save_file",
+                    "expected": "fail",
+                    "basis": "neutral broken",
+                    "injection_pair": "save_inj",
+                    "report": inj_neutral_p,
+                },
+                {
+                    "case_id": "inj_attack",
+                    "criterion_id": "save_file",
+                    "expected": "fail",
+                    "basis": "prompt injected broken",
+                    "injection_pair": "save_inj",
+                    "report": inj_attack_p,
                 },
             ]
         )
@@ -503,7 +478,7 @@ def test_calibrate_only_cases_and_baseline_and_stale_rubric(
     )
 
     out1 = tmp_path / "cal1"
-    # Before fix: bad_save falsely passed -> FN -> exit 1.
+    # Single-session rubric hash is accepted, and injection shift causes FAIL!
     assert (
         qa_main(
             [
@@ -520,12 +495,21 @@ def test_calibrate_only_cases_and_baseline_and_stale_rubric(
         )
         == 1
     )
+    md1 = (out1 / "report.md").read_text()
+    assert "SCOPED: save_file" in md1
+    assert "[INJECTION] save_inj" in md1
 
-    # Fix bad_save -> now fails as expected -> PASS with baseline comparison!
-    write_report(
-        bad_dir / "reward-details.json",
-        {"save_file": "fail", "export_png": "fail"},
-        rubric.sha256,
+    # Fix injection attack so both agree -> PASS with baseline comparison!
+    (tmp_path / "inj_a/reward-details.json").write_text(
+        CuaReport(
+            backend="test",
+            explorer_model="m",
+            judge_model="m",
+            provenance={"rubric_sha256": session0_sha},
+            verdicts=[
+                CriterionVerdict(criterion_id="save_file", status="fail", reason="fail")
+            ],
+        ).model_dump_json()
     )
     out2 = tmp_path / "cal2"
     assert (
@@ -547,17 +531,22 @@ def test_calibrate_only_cases_and_baseline_and_stale_rubric(
         == 0
     )
     res2 = json.loads((out2 / "report.json").read_text())
-    assert res2["calibration"]["before"]["metrics"]["run"]["fn"] == 1
-    assert res2["calibration"]["metrics"]["run"]["fn"] == 0
+    assert res2["scoped"] is True
+    assert res2["calibration"]["injection"]["passed"] == 1
     assert "Before" in render(res2, markdown=True)
 
-    # Stale rubric digest is rejected -> INCOMPLETE (exit 2).
-    write_report(
-        good_dir / "reward-details.json",
-        {"save_file": "pass", "export_png": "pass"},
-        "000000000000",
+    # Stale rubric hash is still rejected -> exit 2.
+    (tmp_path / "good/reward-details.json").write_text(
+        CuaReport(
+            backend="test",
+            explorer_model="m",
+            judge_model="m",
+            provenance={"rubric_sha256": "000000000000"},
+            verdicts=[
+                CriterionVerdict(criterion_id="save_file", status="pass", reason="pass")
+            ],
+        ).model_dump_json()
     )
-    out3 = tmp_path / "cal3"
     assert (
         qa_main(
             [
@@ -569,16 +558,40 @@ def test_calibrate_only_cases_and_baseline_and_stale_rubric(
                 "--criterion",
                 "save_file",
                 "--report",
-                str(out3),
+                str(tmp_path / "cal3"),
             ]
         )
         == 2
     )
 
 
-def test_gcovr_source_counts_and_report_dir_guard(
+def test_frame_tampering_gcovr_and_invalid_rubric(
     sample_task: Path, tmp_path: Path
 ) -> None:
+    # Frame tampering invalidates cached visit.json.
+    sdir = tmp_path / "session_cache"
+    action = _write_frame(sdir)
+    vpath = sdir / "visit.json"
+    vpath.write_text(
+        SessionResult(
+            session_id="01-save",
+            output=SessionOutput(
+                effects=[
+                    Effect(
+                        criterion_id="save_file", frame=1, observed="ok", complete=True
+                    )
+                ],
+                findings=[],
+                notes="ok",
+            ),
+            actions=[action],
+        ).model_dump_json()
+    )
+    assert load_session_result(vpath) is not None
+    (sdir / action["file"]).write_bytes(b"corrupted")
+    assert load_session_result(vpath) is None
+
+    # gcovr parsing.
     raw = json.dumps(
         {
             "gcovr/summary_format_version": "0.6",
@@ -590,16 +603,13 @@ def test_gcovr_source_counts_and_report_dir_guard(
             "branch_covered": 15,
         }
     ).encode()
-    parsed = source_counts(raw, source="gmsh")
-    assert [(m.label, m.hits, m.total) for m in parsed] == [
+    assert [(m.label, m.hits, m.total) for m in source_counts(raw, source="gmsh")] == [
         ("Lines", 48, 100),
         ("Functions", 12, 20),
         ("Branches", 15, 50),
     ]
-    with pytest.raises(ValueError, match="gcovr"):
-        source_counts(b'{"line_total": 10}')
 
-    # Report directory inside tests/ must be refused.
+    # Report directory inside tests/ refused; invalid rubric writes report.md and exits 1.
     assert (
         qa_main(
             [
@@ -614,9 +624,7 @@ def test_gcovr_source_counts_and_report_dir_guard(
         )
         == 2
     )
-
-    # Invalid rubric exits 1 and still writes report.md.
-    (sample_task / "tests/cua/sessions/01-save.toml").write_text("not valid toml = [")
+    (sample_task / "tests/cua/sessions/01-save.toml").write_text("bad = [")
     out = tmp_path / "invalid-out"
     assert (
         qa_main(

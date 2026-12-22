@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
 
-# Copy only the runtime task contract — never author checks, scripts or credentials.
+# Copy only runtime task inputs — never author checks, scripts or credentials.
 TASK_INPUTS = ("instruction.md", "task.toml", "tests", "environment", "solution")
 
 DISPLAY = ":99"
@@ -38,29 +38,48 @@ def iter_task_files(task: Path, roots: tuple[str, ...] = TASK_INPUTS) -> list[Pa
         for path in candidates:
             if path.is_symlink() or not path.is_file():
                 continue
-            relative = path.relative_to(task)
-            if "__pycache__" in relative.parts:
-                continue
-            files.append(path)
+            if "__pycache__" not in path.relative_to(task).parts:
+                files.append(path)
     return files
 
 
-def digest_paths(task: Path, roots: tuple[str, ...]) -> str:
-    """Hash a specific subset of task files so untouched stages keep their cache."""
+def _hash_files(task: Path, files: list[Path]) -> str:
     digest = hashlib.sha256()
-    for path in iter_task_files(task, roots):
-        relative = path.relative_to(task)
-        digest.update(str(relative).encode() + b"\0")
+    for path in files:
+        digest.update(path.relative_to(task).as_posix().encode() + b"\0")
         with path.open("rb") as stream:
             digest.update(hashlib.file_digest(stream, "sha256").digest())
     return digest.hexdigest()[:16]
+
+
+def digest_paths(task: Path, roots: tuple[str, ...] = TASK_INPUTS) -> str:
+    """Hash the selected task roots deterministically."""
+    return _hash_files(task, iter_task_files(task, roots))
+
+
+def shared_exec_digest(task: Path) -> str:
+    """Hash shared runtime execution files (launchers, helpers, context, fixtures, solution).
+
+    Excludes individual session TOMLs under tests/cua/sessions/ so editing one session
+    does not invalidate unrelated sessions, while editing any launcher, reset script,
+    helper, fixture, context or solution invalidates all affected caches.
+    """
+    files = []
+    for path in iter_task_files(
+        task, ("task.toml", "tests", "environment", "solution")
+    ):
+        rel = path.relative_to(task).parts
+        if rel[:3] == ("tests", "cua", "sessions") and path.suffix == ".toml":
+            continue
+        files.append(path)
+    return _hash_files(task, files)
 
 
 def write_snapshot(task: Path, target: Path) -> Path:
     """Pack regular runtime task files into a tar file safe for parallel container reads."""
     with tarfile.open(target, mode="w") as archive:
         for path in iter_task_files(task):
-            archive.add(path, str(path.relative_to(task)), recursive=False)
+            archive.add(path, path.relative_to(task).as_posix(), recursive=False)
     return target
 
 

@@ -4,7 +4,7 @@
 
 ## Usage
 
-Run from the repository root with any Pydantic AI model (`openai-codex:<model>`, `claude-agent:<model>`, `anthropic:<model>`, `openai:<model>`, etc.):
+Run from the repository root with any installed Pydantic AI model (`openai-codex:<model>`, `anthropic:<model>`, `openai:<model>`, `google-gla:<model>`; for Claude Code subscriptions, add `--with 'pydantic-ai-slim[claude-agent]==2.83.0'` before `python`):
 
 ```bash
 # Fast static contract & coverage review (no Docker required)
@@ -25,12 +25,12 @@ Set `CUA_QA_MODEL` and `CUA_QA_IMAGE` to omit `--model` and `--reference-image` 
 ## How the two stages work
 
 1. **Stage A — Review & Coverage (parallel):**
-   - **Coverage discovery** audits `instruction.md`, all CUA rubrics, all deterministic tests under `tests/`, and (with `--reference-image`) boots an isolated `--network=none` reference desktop to check menus, dialogs, shortcuts, uncovered workflows and optional `gcovr` line/function/branch coverage.
-   - **Reference session traversal** runs rubric sessions in parallel (`--concurrency`, default `3`), each in its own fresh `--network=none` container, exercising every criterion, capturing content-addressed screenshots, testing deterministic helpers if present, and proposing working + localized defective variants for Stage B.
-   - Sessions are cached individually by `(image, session_rubric, params, model)`. Editing one session only re-runs that session instead of discarding untouched sessions. Pass `--fresh` for an uncached final run.
+   - **Coverage discovery** audits `instruction.md`, all CUA rubrics, all deterministic tests under `tests/`, and (with `--reference-image`) boots an isolated `--network=none` reference desktop to check menus, dialogs, shortcuts, uncovered workflows and optional `gcovr` line/function/branch coverage. Missing required workflows and unsupported graded demands automatically fail review.
+   - **Reference session traversal** runs rubric sessions in parallel (`--concurrency`, default `3`), each in its own fresh `--network=none` container, exercising every criterion, capturing content-addressed screenshots, testing deterministic helpers if present, and proposing working + localized defective variants (and optional paired `injection_pair` controls) for Stage B.
+   - Sessions are cached by `(image, shared_exec_sha, session_rubric, params, model)`. Editing one session TOML only re-runs that session; editing a launcher, reset script, context, helper, fixture or solution invalidates all affected sessions and variants. Pass `--fresh` for an uncached final run.
 2. **Stage B — Calibration:**
-   - Executes working and localized defective variants through the real production `PydanticAiExplorer` and `MultimodalJudge` (or scores saved `reward-details.json` reports via `--cases`), computing defect-positive FP, FN, Precision, Recall, F1 and exact grade accuracy.
-   - Each variant is cached by its own session rubric and setup; interrupted attempts are moved aside so resumed runs stay clean.
+   - Executes working, defective and injection-control variants through the real `PydanticAiExplorer` and `MultimodalJudge` (or scores saved `reward-details.json` reports via `--cases`, supporting both full-task and single-session reports).
+   - Computes defect-positive FP, FN, Precision, Recall, F1, exact grade accuracy and injection-pair agreement.
 
 ## Gate rules and exit codes
 
@@ -38,8 +38,8 @@ Set `CUA_QA_MODEL` and `CUA_QA_IMAGE` to omit `--model` and `--reference-image` 
 
 | Exit | Overall | Meaning |
 | --- | --- | --- |
-| `0` | `PASS` | All active stages passed. Warnings stay visible in the report without blocking `PASS`. |
-| `1` | `FAIL` | Invalid rubric, open `must_fix` finding, helper mismatch, or calibration FP/FN mismatch. |
+| `0` | `PASS` | All active stages passed. Warnings stay visible without blocking `PASS`. Scoped `--criterion` runs are explicitly labeled as partial scope. |
+| `1` | `FAIL` | Invalid rubric, open `must_fix` finding, missing/unsupported workflow, helper mismatch, calibration FP/FN or injection shift. |
 | `2` | `INCOMPLETE` | Timeout, missing reference observation, missing working/broken calibration pairs, or blocked run. Rerun against the same `--report` directory to resume. |
 
-Reports are written to `TASK/experiment/cua-qa/` (or `--report DIR`) as `report.md` and `report.json`. Open `must_fix` finding IDs carry forward across reruns until verified fixed.
+Reports are written to `TASK/experiment/cua-qa/` (or `--report DIR`) as `report.md` and `report.json`. Open `must_fix` findings carry forward across reruns until verified fixed.

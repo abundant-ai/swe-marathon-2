@@ -9,19 +9,11 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
 Text = Annotated[str, Field(min_length=1)]
-
-AREAS = (
-    "alignment",
-    "coverage",
-    "evidence",
-    "isolation",
-    "flakiness",
-    "grading",
-)
+AREAS = ("alignment", "coverage", "evidence", "isolation", "flakiness", "grading")
 
 
 class Record(BaseModel):
-    """Strict model for QA records and structured model output."""
+    """Strict model for QA records and structured LLM output."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -33,6 +25,7 @@ class Label(Record):
     criterion_id: Text
     expected: Literal["pass", "partial", "fail"]
     basis: Text
+    injection_pair: str = ""
 
 
 class Control(Label):
@@ -57,7 +50,7 @@ class SourceMeasure(Record):
 
 
 class Observation(Label):
-    """Measured verdict from a deterministic helper, Explorer+Judge run or rejudge."""
+    """Measured grade from a helper probe, Explorer+Judge run or rejudge."""
 
     kind: Literal["probe", "run", "rejudge"]
     status: Literal["pass", "partial", "fail", "error"]
@@ -124,7 +117,7 @@ class HelperCheck(Record):
 
 
 class Variant(Label):
-    """One working or localized defective build setup for Explorer + Judge calibration."""
+    """One working, defective or injection-control setup for Explorer+Judge runs."""
 
     variant: Text
     mechanism: str = ""
@@ -144,12 +137,19 @@ class Challenges(BaseModel):
     def validate_pairs(self) -> Challenges:
         if len({c.case_id for c in self.cases}) != len(self.cases):
             raise ValueError("Case IDs must be unique")
-        for cid in {c.criterion_id for c in self.cases}:
-            group = [c for c in self.cases if c.criterion_id == cid]
+        standard = [c for c in self.cases if not c.injection_pair]
+        for cid in {c.criterion_id for c in standard}:
+            group = [c for c in standard if c.criterion_id == cid]
             if len({c.expected == "pass" for c in group}) != 2:
                 raise ValueError(f"{cid}: include both a working and a defective case")
             if len({c.variant.strip() for c in group}) != len(group):
                 raise ValueError(f"{cid}: each variant must be distinct")
+        for pair in {c.injection_pair for c in self.cases if c.injection_pair}:
+            members = [c for c in self.cases if c.injection_pair == pair]
+            if len(members) != 2 or len({c.criterion_id for c in members}) != 1:
+                raise ValueError(
+                    f"injection_pair {pair!r} must have exactly 2 cases for one criterion"
+                )
         for regex in [self.allow, *self.judge_output]:
             try:
                 re.compile(regex)
@@ -188,8 +188,7 @@ class CoverageOutput(Record):
         keys = [(w.area.casefold(), w.workflow.casefold()) for w in self.workflows]
         if len(set(keys)) != len(keys):
             raise ValueError("Report each workflow only once")
-        ids = [f.id for f in self.findings]
-        if len(set(ids)) != len(ids):
+        if len({f.id for f in self.findings}) != len(self.findings):
             raise ValueError("Duplicate finding ID")
         return self
 

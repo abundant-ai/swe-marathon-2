@@ -43,10 +43,15 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
     ]
     fixed = [f for f in findings if f["status"] == "fixed"]
 
+    scope_tag = ""
+    if report.get("scoped"):
+        picked = ", ".join(report.get("selected_criteria", []))
+        scope_tag = f"  [SCOPED: {picked} — partial run, does not clear full task]"
+
     lines = [
         f"{'# ' if markdown else ''}{clean(report['task'])} — CUA Verifier QA",
         "",
-        f"OVERALL        {report['overall']}   ({len(must_fix)} must_fix · {len(warnings)} warnings · {len(fixed)} fixed)",
+        f"OVERALL        {report['overall']}   ({len(must_fix)} must_fix · {len(warnings)} warnings · {len(fixed)} fixed){scope_tag}",
         f"Review         {report['review_status']}",
         f"Calibration    {report['calibration_status']}",
     ]
@@ -92,17 +97,21 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
             counts = Counter(w["status"] for w in workflows)
             tested = counts["tested_cua"] + counts["tested_deterministic"]
             required = tested + counts["missing"]
-            pct = f" ({tested / required:.1%})" if required else ""
+            justified_den = tested + counts["unsupported"]
+            cov_pct = f" ({tested / required:.1%})" if required else ""
+            fair_pct = f" ({tested / justified_den:.1%})" if justified_den else ""
             summary_rows.append(
                 (
                     "Required workflows tested",
-                    f"{tested}/{required}{pct}  [CUA: {counts['tested_cua']}, deterministic: {counts['tested_deterministic']}]",
+                    f"{tested}/{required}{cov_pct}  [CUA: {counts['tested_cua']}, deterministic: {counts['tested_deterministic']}]",
                 )
             )
-            if counts["missing"]:
-                summary_rows.append(("Missing workflows", counts["missing"]))
-            if counts["unsupported"]:
-                summary_rows.append(("Unsupported demands", counts["unsupported"]))
+            summary_rows.append(
+                (
+                    "Graded demands justified (fairness)",
+                    f"{tested}/{justified_den}{fair_pct}",
+                )
+            )
             if counts["uncertain"]:
                 summary_rows.append(("Uncertain scope", counts["uncertain"]))
         table(("Scope", "Result"), summary_rows)
@@ -177,6 +186,11 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
                 ("Mismatches", cal["mismatches"]),
                 ("Blocked / Errors", cal["errors"]),
             ]
+            inj = cal.get("injection") or {}
+            if inj.get("total"):
+                cal_rows.append(
+                    ("Injection controls", f"{inj['passed']}/{inj['total']}")
+                )
             table(("Scope", "Result"), cal_rows)
             for layer, current in cal.get("metrics", {}).items():
                 before = cal.get("before", {}).get("metrics", {}).get(layer)
@@ -240,6 +254,7 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
         if h["status"] not in (h["expected"], "error")
     ]
     cal_bad = [r for r in (cal or {}).get("cases", []) if r.get("issue")]
+    inj_bad = (cal or {}).get("injection", {}).get("mismatches", [])
     for h in helper_bad:
         lines.append(
             f"- [HELPER] {clean(h['criterion_id'])} / {clean(h['case_id'])} — "
@@ -250,6 +265,8 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
             f"- [{r['issue']}] {clean(r['criterion_id'])} / {clean(r['case_id'])} — "
             f"expected {r['expected']}, got {r['status']}. {clean(r['basis'])} {clean(r['reason'])}"
         )
+    for m in inj_bad:
+        lines.append(f"- [INJECTION] {clean(m['pair'])} — {clean(m['reason'])}")
     for f in must_fix:
         crit = f" ({', '.join(f['criteria'])})" if f.get("criteria") else ""
         lines.append(
@@ -258,7 +275,7 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
         if markdown:
             lines.append(f"  - Evidence: {clean(f['evidence'])}")
             lines.append(f"  - Fix: {clean(f['fix'])}")
-    if not must_fix and not helper_bad and not cal_bad:
+    if not must_fix and not helper_bad and not cal_bad and not inj_bad:
         lines.append("None.")
 
     if warnings:
