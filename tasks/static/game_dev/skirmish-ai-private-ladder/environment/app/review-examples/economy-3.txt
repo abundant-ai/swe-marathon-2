@@ -1,0 +1,24 @@
+radius 3
+   # # # #
+  # . . . #
+ # . . . . #
+# . . . . . #
+ # . . . . #
+  # . * . #
+   # # # #
+rule turns 150
+rule start-ore 6
+rule hearth-income 2
+rule tap-income 1
+rule hearth-hp 15
+rule supply 12
+rule capture 2
+turn 22
+ore 6 3
+piece 2 -1 lancer them 3
+piece 0 0 hearth me 15
+piece 1 1 worker them 2
+review 1
+end
+value 48
+sound 0 0 spawn guard nw

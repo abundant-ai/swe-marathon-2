@@ -1,0 +1,16 @@
+[package]
+name = "judge"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "judge"
+path = "src/main.rs"
+
+[dependencies]
+arena = { path = "../arena" }
+veinfront = { path = "../engine" }
+
+[profile.release]
+opt-level = 3
