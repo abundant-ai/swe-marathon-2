@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+from cua.qa.agents import (
+    discover_coverage,
+    load_coverage_result,
+    load_session_result,
+    session_complete,
+    visit_session,
+)
 from cua.qa.challenge import (
     compare_baseline,
     exercise,
@@ -18,7 +25,6 @@ from cua.qa.models import (
     CoverageResult,
     Effect,
     Finding,
-    HelperCheck,
     Label,
     Observation,
     SessionOutput,
@@ -37,7 +43,6 @@ __all__ = [
     "CoverageResult",
     "Effect",
     "Finding",
-    "HelperCheck",
     "Label",
     "Observation",
     "SessionOutput",
@@ -46,12 +51,17 @@ __all__ = [
     "Variant",
     "WorkflowItem",
     "compare_baseline",
+    "discover_coverage",
     "exercise",
+    "load_coverage_result",
+    "load_session_result",
     "metrics",
     "observed_grade",
     "read_controls",
     "render",
     "run_qa",
+    "session_complete",
     "source_counts",
     "summarize_calibration",
+    "visit_session",
 ]

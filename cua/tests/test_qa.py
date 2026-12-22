@@ -402,6 +402,43 @@ def test_review_only_then_full_check_generates_and_runs_calibration(
     assert sorted(sid for sid, _ in visited) == ["01-save", "02-export"]
     assert len(graded_models) == 4
 
+    # Scoped --criterion review must NOT leak PASS into an unscoped --calibrate-only run.
+    scoped_dir = tmp_path / "scoped-leak"
+    assert (
+        qa_main(
+            [
+                "check",
+                str(sample_task),
+                "--model",
+                "model:B",
+                "--reference-image",
+                "demo:ref",
+                "--criterion",
+                "save_file",
+                "--minutes",
+                "1",
+                "--review-only",
+                "--report",
+                str(scoped_dir),
+            ]
+        )
+        == 0
+    )
+    assert (
+        qa_main(
+            [
+                "check",
+                str(sample_task),
+                "--calibrate-only",
+                "--report",
+                str(scoped_dir),
+            ]
+        )
+        == 2
+    )
+    unscoped_rep = json.loads((scoped_dir / "report.json").read_text())
+    assert unscoped_rep["review_status"] == "SKIPPED"
+
     # Step 6: --review-only on unchanged revision preserves calibration in report.json.
     assert qa_main([*common, "--model", "model:B", "--review-only"]) == 0
     rep_preserved = json.loads((report_dir / "report.json").read_text())

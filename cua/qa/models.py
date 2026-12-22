@@ -50,12 +50,11 @@ class SourceMeasure(Record):
 
 
 class Observation(Label):
-    """Measured grade from a helper probe, Explorer+Judge run or rejudge."""
+    """Measured grade from an Explorer+Judge run or rejudge."""
 
-    kind: Literal["probe", "run", "rejudge"]
+    kind: Literal["run", "rejudge"]
     status: Literal["pass", "partial", "fail", "error"]
     reason: str = ""
-    mechanism: str = ""
     variant: str = ""
     report: str | None = None
     source: list[SourceMeasure] = Field(default_factory=list)
@@ -104,23 +103,10 @@ class Effect(Record):
     complete: bool
 
 
-class HelperCheck(Record):
-    """One deterministic comparator/helper check executed inside the offline container."""
-
-    case_id: Text
-    criterion_id: Text
-    expected: Literal["pass", "partial", "fail"]
-    basis: Text
-    command: Text
-    status: Literal["pass", "partial", "fail", "error"]
-    reason: str = ""
-
-
 class Variant(Label):
     """One working, defective or injection-control setup for Explorer+Judge runs."""
 
     variant: Text
-    mechanism: str = ""
 
 
 class Challenges(BaseModel):
@@ -172,7 +158,6 @@ class SessionResult(Record):
     session_id: Text
     output: SessionOutput
     actions: list[dict] = Field(default_factory=list)
-    helper_checks: list[HelperCheck] = Field(default_factory=list)
     challenges: Challenges | None = None
 
 

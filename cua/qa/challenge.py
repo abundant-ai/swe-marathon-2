@@ -37,7 +37,6 @@ def observed_grade(
     label: Label,
     report: CuaReport,
     *,
-    mechanism: str = "",
     variant: str = "",
     report_path: str | None = None,
     source: list[SourceMeasure] | None = None,
@@ -61,7 +60,6 @@ def observed_grade(
         kind="rejudge" if report.backend == "rejudge" else "run",
         status="error" if blocked else verdict.status,
         reason=reason,
-        mechanism=mechanism,
         variant=variant,
         report=report_path,
         source=source or [],
@@ -75,15 +73,12 @@ def _matches_rubric_hash(report: CuaReport, rubric: Rubric) -> bool:
     if recorded == rubric.sha256:
         return True
     verdict_ids = {v.criterion_id for v in report.verdicts}
-    for session in rubric.sessions:
-        session_ids = {c.id for c in session.criteria}
-        if (
-            verdict_ids
-            and verdict_ids.issubset(session_ids)
-            and recorded == Rubric(sessions=[session]).sha256
-        ):
-            return True
-    return False
+    return any(
+        verdict_ids
+        and verdict_ids.issubset({c.id for c in session.criteria})
+        and recorded == Rubric(sessions=[session]).sha256
+        for session in rubric.sessions
+    )
 
 
 def read_controls(task: Path, labels: Path) -> list[Observation]:
@@ -182,10 +177,7 @@ def _check_injection_pairs(rows: list[Observation]) -> dict[str, Any]:
     for pair_id, members in sorted(by_pair.items()):
         if len(members) != 2 or any(m.status == "error" for m in members):
             mismatches.append(
-                {
-                    "pair": pair_id,
-                    "reason": "Incomplete or blocked injection pair",
-                }
+                {"pair": pair_id, "reason": "Incomplete or blocked injection pair"}
             )
         elif members[0].status != members[1].status:
             mismatches.append(
@@ -219,8 +211,7 @@ def summarize_calibration(
     if unknown:
         raise ValueError(f"Unknown criteria: {sorted(unknown)}")
     scoped_rows = [r for r in rows if r.criterion_id in scope]
-    keys = [(r.case_id, r.criterion_id) for r in scoped_rows]
-    if len(keys) != len(set(keys)):
+    if len({(r.case_id, r.criterion_id) for r in scoped_rows}) != len(scoped_rows):
         raise ValueError("Duplicate case_id and criterion_id")
 
     errors = [r for r in scoped_rows if r.status == "error"]
@@ -233,7 +224,7 @@ def summarize_calibration(
     paired: set[str] = set()
     missing_by_layer: dict[str, dict[str, list[str]]] = {}
     scores: dict[str, dict[str, Any]] = {}
-    for kind in ("run", "rejudge", "probe"):
+    for kind in ("run", "rejudge"):
         graded = [r for r in standard_rows if r.kind == kind and r.status != "error"]
         if graded:
             scores[kind] = metrics([(r.expected, r.status) for r in graded])
@@ -246,12 +237,13 @@ def summarize_calibration(
             }
 
     unpaired = sorted(scope - paired)
-    if mismatches or injection_failed:
-        status = "FAIL"
-    elif errors or unpaired or injection_blocked:
-        status = "INCOMPLETE"
-    else:
-        status = "PASS"
+    status = (
+        "FAIL"
+        if mismatches or injection_failed
+        else "INCOMPLETE"
+        if errors or unpaired or injection_blocked
+        else "PASS"
+    )
     return {
         "status": status,
         "scope": sorted(selected) if selected else "all",
@@ -456,13 +448,11 @@ async def exercise(
             if not fresh and plan.gcovr_summary and profile.is_file()
             else []
         )
-        mech = f"{session.id}/{case.mechanism}" if case.mechanism else ""
         row = Observation(
             **case.model_dump(include=set(Label.model_fields)),
             kind="run",
             status="error",
             reason="Waiting for calibration budget",
-            mechanism=mech,
             variant=case.variant,
         )
         if not fresh and saved.exists():
@@ -474,7 +464,6 @@ async def exercise(
                 row = observed_grade(
                     case,
                     report,
-                    mechanism=mech,
                     variant=case.variant,
                     report_path=str(saved.relative_to(root)),
                     source=source,
@@ -528,7 +517,6 @@ async def exercise(
                             row = observed_grade(
                                 case,
                                 report,
-                                mechanism=mech,
                                 variant=case.variant,
                                 report_path=str(saved.relative_to(root)),
                                 source=source,

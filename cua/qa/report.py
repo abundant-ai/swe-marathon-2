@@ -248,18 +248,8 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
 
     # ---- Findings ----
     section("Must fix (blocks PASS)")
-    helper_bad = [
-        h
-        for h in report.get("helper_checks", [])
-        if h["status"] not in (h["expected"], "error")
-    ]
     cal_bad = [r for r in (cal or {}).get("cases", []) if r.get("issue")]
     inj_bad = (cal or {}).get("injection", {}).get("mismatches", [])
-    for h in helper_bad:
-        lines.append(
-            f"- [HELPER] {clean(h['criterion_id'])} / {clean(h['case_id'])} — "
-            f"expected {h['expected']}, got {h['status']}. {clean(h['reason'])}"
-        )
     for r in cal_bad:
         lines.append(
             f"- [{r['issue']}] {clean(r['criterion_id'])} / {clean(r['case_id'])} — "
@@ -275,7 +265,7 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
         if markdown:
             lines.append(f"  - Evidence: {clean(f['evidence'])}")
             lines.append(f"  - Fix: {clean(f['fix'])}")
-    if not must_fix and not helper_bad and not cal_bad and not inj_bad:
+    if not must_fix and not cal_bad and not inj_bad:
         lines.append("None.")
 
     if warnings:
