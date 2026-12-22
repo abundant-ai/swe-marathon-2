@@ -1031,3 +1031,40 @@ def test_static_review_does_not_satisfy_desktop_and_must_fix_cannot_downgrade_un
     )
     rep4 = json.loads((report_dir / "report.json").read_text())
     assert rep4["review_status"] == "SKIPPED"
+
+    # Reverse direction: desktop calibration followed by static --review-only must NOT inherit desktop calibration!
+    rev_dir = tmp_path / "qa-reverse"
+    rev_dir.mkdir()
+    (rev_dir / "report.json").write_text(
+        json.dumps(
+            {
+                "task": sample_task.name,
+                "revision": rep3["revision"],
+                "params": {},
+                "model": "model:A",
+                "image": FAKE_DIGEST,
+                "selected_criteria": [],
+                "calibration_status": "PASS",
+                "calibration": {"status": "PASS", "cases": []},
+                "findings": [],
+            }
+        )
+    )
+    assert (
+        qa_main(
+            [
+                "check",
+                str(sample_task),
+                "--model",
+                "model:A",
+                "--review-only",
+                "--report",
+                str(rev_dir),
+            ]
+        )
+        == 0
+    )
+    rep5 = json.loads((rev_dir / "report.json").read_text())
+    assert rep5["review_mode"] == "static"
+    assert rep5["calibration_status"] == "SKIPPED"
+    assert "Review         PASS (static)" in (rev_dir / "report.md").read_text()

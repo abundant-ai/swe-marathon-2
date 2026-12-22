@@ -105,7 +105,7 @@ def _append_challenge_plans(
 
 
 def _prior_stage_compatible(cfg: _RunConfig) -> bool:
-    """Only reuse an unrun stage from report.json when config, scope and revision match."""
+    """Only reuse an unrun stage from report.json when config, mode, scope and revision match."""
     if cfg.fresh or cfg.prior_raw is None:
         return False
     if cfg.prior_raw.get("revision") != cfg.revision:
@@ -114,7 +114,7 @@ def _prior_stage_compatible(cfg: _RunConfig) -> bool:
         return False
     if cfg.model is not None and cfg.prior_raw.get("model") != cfg.model:
         return False
-    if cfg.digest is not None and cfg.prior_raw.get("image") != cfg.digest:
+    if cfg.prior_raw.get("image") != cfg.digest:
         return False
     prior_scope = cfg.prior_raw.get("selected_criteria", [])
     cur_scope = sorted(cfg.selected) if cfg.selected else []
@@ -601,6 +601,13 @@ def _build_report(
         "selected_criteria": sorted(cfg.selected) if cfg.selected else [],
         "overall": overall,
         "review_status": review_status,
+        "review_mode": (
+            cfg.prior_raw.get("review_mode")
+            if cfg.calibrate_only and same_rev
+            else ("desktop" if cfg.digest else "static")
+            if not cfg.calibrate_only
+            else None
+        ),
         "calibration_status": calibration_status,
         "lint_error": None,
         "coverage_error": stage_a.coverage_error,
