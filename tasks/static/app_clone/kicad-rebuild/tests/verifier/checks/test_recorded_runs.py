@@ -56,18 +56,23 @@ def replay(
         "USER": user,
         "LOGNAME": user,
     }
-    run = R.Run(
-        rec,
-        R.Limits(
-            env=env,
-            timeout=min(time_limit(test), left),
-            uid=uid,
-            gid=gid,
-            deadline=deadline,
-        ),
-        work_root=work,
-        program=f"{app}/bin/kicad-cli",
-    )
+    try:
+        run = R.Run(
+            rec,
+            R.Limits(
+                env=env,
+                timeout=min(time_limit(test), left),
+                uid=uid,
+                gid=gid,
+                deadline=deadline,
+            ),
+            work_root=work,
+            program=f"{app}/bin/kicad-cli",
+        )
+    except EvaluationError:
+        raise
+    except OSError as e:
+        return {n: (False, f"run failed: {type(e).__name__}") for n in test.checks}
     try:
         res = R.check(run, invariants=frozenset(test.invariants))
     except EvaluationError:

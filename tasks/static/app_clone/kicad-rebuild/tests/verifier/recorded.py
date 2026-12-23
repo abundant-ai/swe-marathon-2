@@ -13,8 +13,10 @@ import hashlib
 import json
 import os
 import re
+import selectors
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import time
@@ -48,17 +50,75 @@ TRANSIENT_LAUNCH_ERRNOS = frozenset(
 )
 LAUNCH_MAX_RETRIES = 4
 LAUNCH_BACKOFF_BASE = 0.05
+MAX_STREAM_BYTES = 64 << 20  # 64 MiB streaming capture cap per stdout/stderr stream
 
 
 def _chown_tree(root: str | os.PathLike, uid: int, gid: int) -> None:
-    os.chown(root, uid, gid, follow_symlinks=False)
-    for d, dirs, files in os.walk(root):
+    try:
+        os.chown(root, uid, gid, follow_symlinks=False)
+    except OSError:
+        return
+    if os.path.islink(root) or not os.path.isdir(root):
+        return
+    for d, dirs, files in os.walk(root, followlinks=False):
         for name in dirs + files:
             p = os.path.join(d, name)
             try:
                 os.chown(p, uid, gid, follow_symlinks=False)
-            except FileNotFoundError:
+            except OSError:
                 pass
+
+
+def _communicate_bounded(
+    p: subprocess.Popen,
+    timeout: float,
+    max_bytes: int = MAX_STREAM_BYTES,
+) -> tuple[bytes, bytes, bool, bool]:
+    """Capture stdout and stderr concurrently up to `max_bytes` each (draining any excess
+    without buffering it in memory) and wait for `p` within `timeout` seconds."""
+    end = time.monotonic() + timeout
+    bufs = [bytearray(), bytearray()]
+    truncated = [False, False]
+    streams = (p.stdout, p.stderr)
+    sel = selectors.DefaultSelector()
+    try:
+        for idx, stream in enumerate(streams):
+            if stream is not None:
+                os.set_blocking(stream.fileno(), False)
+                sel.register(stream, selectors.EVENT_READ, data=idx)
+        while sel.get_map():
+            rem = end - time.monotonic()
+            if rem <= 0:
+                raise subprocess.TimeoutExpired(p.args, timeout)
+            events = sel.select(timeout=rem)
+            if not events:
+                raise subprocess.TimeoutExpired(p.args, timeout)
+            for key, _ in events:
+                idx = key.data
+                try:
+                    chunk = os.read(key.fd, 65536)
+                except BlockingIOError:
+                    continue
+                if not chunk:
+                    sel.unregister(key.fileobj)
+                    key.fileobj.close()
+                    continue
+                if not truncated[idx]:
+                    keep = max_bytes - len(bufs[idx])
+                    if len(chunk) <= keep:
+                        bufs[idx].extend(chunk)
+                    else:
+                        if keep > 0:
+                            bufs[idx].extend(chunk[:keep])
+                        truncated[idx] = True
+        rem = max(0.0, end - time.monotonic())
+        p.wait(timeout=rem)
+    finally:
+        sel.close()
+        for stream in streams:
+            if stream is not None and not stream.closed:
+                stream.close()
+    return bytes(bufs[0]), bytes(bufs[1]), truncated[0], truncated[1]
 
 
 def _status_is_dead(status_path: str) -> bool:
@@ -194,13 +254,21 @@ def sha256(path: str) -> str:
 def tree(root: str) -> dict[str, str]:
     """{relative path: sha256} of the regular files under root, ignored files left out."""
     out = {}
-    for d, dirs, files in os.walk(root):
+    if os.path.islink(root) or not os.path.isdir(root):
+        return out
+    for d, dirs, files in os.walk(root, followlinks=False):
         dirs.sort()
         for f in sorted(files):
             p = os.path.join(d, f)
             rel = os.path.relpath(p, root)
-            if not IGNORED.search(rel) and os.path.isfile(p) and not os.path.islink(p):
-                out[rel] = sha256(p)
+            if IGNORED.search(rel):
+                continue
+            st = os.lstat(p)
+            if stat.S_ISREG(st.st_mode):
+                if st.st_size > C.MAX_FILE_BYTES:
+                    out[rel] = f"oversize:{st.st_size}"
+                else:
+                    out[rel] = sha256(p)
     return out
 
 
@@ -283,26 +351,44 @@ class Run:
     ):
         self.rec = rec
         self._uid = limits.uid
-        self.work = tempfile.mkdtemp(prefix="run-", dir=work_root)
+        try:
+            self.work = tempfile.mkdtemp(prefix="run-", dir=work_root)
+        except OSError as e:
+            raise EvaluationError(f"could not create run directory: {e}") from e
         try:
             os.chmod(self.work, 0o700)
             self.root = os.path.join(self.work, "p")
             os.makedirs(self.root)
             for rel, h in rec.input.items():
+                try:
+                    blob_data = read_blob(rec.blob(h))
+                except Exception as e:
+                    raise EvaluationError(
+                        f"recorded input {rel} of {rec.id} unreadable: {type(e).__name__}"
+                    ) from e
                 dst = os.path.join(self.root, rel)
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 with open(dst, "wb") as f:
-                    f.write(read_blob(rec.blob(h)))
+                    f.write(blob_data)
             self.before = tree(self.root)
             self.home = os.path.join(self.work, "home")
             tmp = os.path.join(self.work, "tmp")
             os.makedirs(self.home)
             os.makedirs(tmp)
+            for sub in (self.root, self.home, tmp):
+                os.chmod(sub, 0o700)
             if limits.uid is not None:
-                _chown_tree(self.work, limits.uid, limits.gid)
+                # Keep self.work owned by root:root (0711) so the candidate can traverse into
+                # p/home/tmp but cannot unlink or replace $PWD (self.root) with a symlink.
+                os.chmod(self.work, 0o711)
+                for sub in (self.root, self.home, tmp):
+                    _chown_tree(sub, limits.uid, limits.gid)
             env = {**limits.env, "HOME": self.home, "TMPDIR": tmp, "PWD": self.root}
             t0 = time.time()
             self.timed_out = False
+            self.out_truncated = False
+            self.err_truncated = False
+            self.fs_error: str | None = None
             run_timeout = limits.timeout
             if limits.deadline is not None:
                 rem = limits.deadline - t0
@@ -316,10 +402,17 @@ class Run:
                 p = self._spawn(program, rec.argv, env, limits)
             if p is not None:
                 try:
-                    self.out, self.err = p.communicate(timeout=run_timeout)
+                    (
+                        self.out,
+                        self.err,
+                        self.out_truncated,
+                        self.err_truncated,
+                    ) = _communicate_bounded(p, run_timeout, MAX_STREAM_BYTES)
                     self.rc = p.returncode if p.returncode >= 0 else 128 - p.returncode
                 except subprocess.TimeoutExpired:
                     self.timed_out, self.rc, self.out, self.err = True, None, b"", b""
+                    self.out_truncated = False
+                    self.err_truncated = False
                 finally:
                     try:
                         os.killpg(p.pid, signal.SIGKILL)
@@ -329,15 +422,21 @@ class Run:
                     if limits.uid is not None and os.geteuid() == 0:
                         kill_user(limits.uid)
                         clean_user_temp(limits.uid)
-                        _chown_tree(self.work, 0, 0)
+                        for sub in (self.root, self.home, tmp):
+                            _chown_tree(sub, 0, 0)
                         os.chmod(self.work, 0o700)
             elif limits.uid is not None and os.geteuid() == 0:
                 kill_user(limits.uid)
                 clean_user_temp(limits.uid)
-                _chown_tree(self.work, 0, 0)
+                for sub in (self.root, self.home, tmp):
+                    _chown_tree(sub, 0, 0)
                 os.chmod(self.work, 0o700)
             self.seconds = time.time() - t0
-            self.after = tree(self.root)
+            if not os.path.islink(self.root) and os.path.isdir(self.root):
+                self.after = tree(self.root)
+            else:
+                self.after = {}
+                self.fs_error = "run directory missing or replaced with symlink"
         except BaseException:
             self.close()
             raise
@@ -396,11 +495,21 @@ def check(
     names = rec.check_names()
     if run.timed_out:
         return {n: "timed out" for n in names}
+    if getattr(run, "fs_error", None):
+        return {n: run.fs_error for n in names}
     out = {}
     out["exit"] = (
         None if run.rc == rec.exit else f"exit code {rec.exit} expected, got {run.rc}"
     )
-    for stream, got in (("stdout", run.out), ("stderr", run.err)):
+    for stream, got, trunc in (
+        ("stdout", run.out, getattr(run, "out_truncated", False)),
+        ("stderr", run.err, getattr(run, "err_truncated", False)),
+    ):
+        if trunc:
+            out[stream] = (
+                f"{stream} exceeded maximum captured size ({MAX_STREAM_BYTES} bytes)"
+            )
+            continue
         d = C.compare_stream(
             getattr(rec, stream),
             got.decode("utf-8", "replace"),

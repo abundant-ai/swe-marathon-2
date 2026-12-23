@@ -38,31 +38,77 @@ ABS = 1e-6  # absolute tolerance, for coordinates near zero (millimetres or metr
 _STR = re.compile(r"'(?:[^']|'')*'")
 _REF = re.compile(r"#(\d+)")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
+_STEP_SPECIAL = re.compile(r"'|/\*")
 
 
-def _statements(section: str):
-    """The ;-terminated statements of a STEP section, strings respected."""
-    out, start, i, n = [], 0, 0, len(section)
+def _strip_step_comments(text: str) -> str | None:
+    """Remove STEP /* ... */ comments outside '...' string literals.
+    Returns None on unterminated comment or unterminated string literal."""
+    if "/*" not in text and "'" not in text:
+        return text
+    out: list[str] = []
+    pos = 0
+    n = len(text)
+    search = _STEP_SPECIAL.search
+    while pos < n:
+        m = search(text, pos)
+        if m is None:
+            out.append(text[pos:])
+            break
+        start = m.start()
+        if text[start] == "'":
+            j = start + 1
+            while j < n:
+                k = text.find("'", j)
+                if k < 0:
+                    return None
+                if k + 1 < n and text[k + 1] == "'":
+                    j = k + 2
+                    continue
+                j = k + 1
+                break
+            else:
+                return None
+            out.append(text[pos:j])
+            pos = j
+        else:
+            end = text.find("*/", start + 2)
+            if end < 0:
+                return None
+            out.append(text[pos:start])
+            out.append(" ")
+            pos = end + 2
+    return "".join(out)
+
+
+def _statements(section: str) -> list[str] | None:
+    """The ;-terminated statements of a STEP text, strings respected.
+    Returns None on unterminated string literal or non-whitespace trailing text without ';'."""
+    out: list[str] = []
+    start, i, n = 0, 0, len(section)
     while i < n:
         c = section[i]
         if c == "'":
             j = i + 1
             while j < n:
-                if section[j] == "'":
-                    if j + 1 < n and section[j + 1] == "'":
-                        j += 2
-                        continue
-                    break
-                j += 1
-            i = j + 1
+                k = section.find("'", j)
+                if k < 0:
+                    return None
+                if k + 1 < n and section[k + 1] == "'":
+                    j = k + 2
+                    continue
+                j = k + 1
+                break
+            else:
+                return None
+            i = j
             continue
         if c == ";":
             out.append(section[start:i].strip())
             start = i + 1
         i += 1
-    tail = section[start:].strip()
-    if tail:
-        out.append(tail)
+    if section[start:].strip():
+        return None
     return out
 
 
@@ -70,16 +116,30 @@ def step_graph(text: str) -> tuple[str, collections.Counter] | None:
     """(normalised header, multiset of entity hashes) of a STEP file; None if it is not one.
     An entity's hash covers its own text with every reference replaced by the referred
     entity's hash, so two files match when their entity graphs are the same."""
-    t = text.strip()
-    if not (t.startswith("ISO-10303-21;") and t.endswith("END-ISO-10303-21;")):
+    cleaned = _strip_step_comments(text)
+    if cleaned is None:
         return None
-    m = re.search(r"\bDATA\s*;(.*?)\bENDSEC\s*;", text, re.DOTALL)
-    h = re.search(r"\bHEADER\s*;(.*?)\bENDSEC\s*;", text, re.DOTALL)
-    if not m or not h:
+    stmts = _statements(cleaned)
+    if stmts is None or len(stmts) < 5:
         return None
-    header = re.sub(r"\s+", " ", _DATE.sub("<DATE>", h.group(1))).strip()
+    if (
+        stmts[0] != "ISO-10303-21"
+        or stmts[1] != "HEADER"
+        or stmts[-1] != "END-ISO-10303-21"
+    ):
+        return None
+    try:
+        h_end = stmts.index("ENDSEC", 2)
+    except ValueError:
+        return None
+    if h_end + 1 >= len(stmts) - 2 or stmts[h_end + 1] != "DATA":
+        return None
+    if stmts[-2] != "ENDSEC":
+        return None
+    header_raw = "; ".join(stmts[2:h_end]) + (";" if h_end > 2 else "")
+    header = re.sub(r"\s+", " ", _DATE.sub("<DATE>", header_raw)).strip()
     body: dict[str, str] = {}
-    for st in _statements(m.group(1)):
+    for st in stmts[h_end + 2 : -2]:
         k = re.match(r"#(\d+)\s*=\s*(.*)\Z", st, re.DOTALL)
         if not k or k.group(1) in body:  # not an entity, or one defined twice
             return None
@@ -181,6 +241,8 @@ def _glb(data: bytes):
             f"GLB header invalid (version {version}, length {length} of {len(data)})"
         )
     off, js, bin_ = 12, None, b""
+    chunk_idx = 0
+    seen_bin = False
     while off < len(data):
         if off + 8 > len(data):
             raise ValueError("GLB chunk header truncated")
@@ -188,10 +250,22 @@ def _glb(data: bytes):
         if off + 8 + n > len(data):
             raise ValueError("GLB chunk truncated")
         chunk = data[off + 8 : off + 8 + n]
-        if kind == b"JSON":
+        if chunk_idx == 0:
+            if kind != b"JSON":
+                raise ValueError("GLB chunk 0 must be JSON")
             js = json.loads(chunk.decode("utf-8").rstrip(" \0"))
+            if not isinstance(js, dict):
+                raise ValueError("GLB JSON chunk must be a JSON object")
+        elif kind == b"JSON":
+            raise ValueError("duplicate GLB JSON chunk")
         elif kind == b"BIN\0":
+            if chunk_idx != 1 or seen_bin:
+                raise ValueError(
+                    "GLB BIN chunk must be chunk 1 and appear at most once"
+                )
             bin_ = chunk
+            seen_bin = True
+        chunk_idx += 1
         off += 8 + n
     if js is None:
         raise ValueError("GLB without JSON")
@@ -1439,6 +1513,7 @@ def compare_3d_pdf(eb: bytes, gb: bytes) -> str | None:
 
 # ---------- rendered images ----------
 NOISE = 48  # levels (0-255) a channel may differ by: the ray tracer's sampling noise
+MAX_MAE = 8.0  # mean per-channel error (0-255): catches global shifts and posterization
 MAX_SHARE = 0.005  # share of pixels allowed beyond the noise (scattered speckle)
 BLOCK = 8
 MAX_IN_BLOCK = 32  # pixels beyond the noise in one 8x8 block: a local difference
@@ -1467,7 +1542,11 @@ def compare_image(eb: bytes, gb: bytes) -> str | None:
         return f"{fa} image expected, got {fb}"
     if a.shape != b.shape:
         return f"image of {a.shape[1]}x{a.shape[0]} px expected, got {b.shape[1]}x{b.shape[0]}"
-    bad = np.abs(a - b).max(axis=-1) > NOISE
+    diff = np.abs(a - b)
+    mae = float(diff.mean()) if diff.size else 0.0
+    if mae > MAX_MAE:
+        return f"image mean error {mae:.1f} exceeds {MAX_MAE:.1f}"
+    bad = diff.max(axis=-1) > NOISE
     share = float(bad.mean())
     if share > MAX_SHARE:
         return f"{share:.1%} of the image differs"

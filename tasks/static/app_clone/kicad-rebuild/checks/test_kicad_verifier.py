@@ -2018,3 +2018,545 @@ def test_easyeda_gr_arc_geometric_matching_and_large_bipartite_groups(tmp_path: 
         C.compare_invariant_file(multi_exp, str(p), "out/board.kicad_pcb", "/e", "/g")
         is None
     )
+
+
+# ---------- 10. Blind-audit hardening regressions ----------
+def test_run_keeps_work_0711_root_owned_and_rejects_symlink_root(tmp_path: Path):
+    rec, _ = _make_record(tmp_path, ["-c", "print('ok')"], exit_code=0, stdout="ok\n")
+    real_popen = subprocess.Popen
+    chowned: list[tuple[str, int, int]] = []
+    work_mode_during_run: list[int] = []
+    sub_modes_during_run: list[int] = []
+
+    def spy_chown(root, uid, gid):
+        chowned.append((str(root), uid, gid))
+
+    def fake_popen(cmd, **kwargs):
+        cwd = kwargs["cwd"]
+        work_dir = os.path.dirname(cwd)
+        work_mode_during_run.append(stat.S_IMODE(os.stat(work_dir).st_mode))
+        for sub in (cwd, kwargs["env"]["HOME"], kwargs["env"]["TMPDIR"]):
+            sub_modes_during_run.append(stat.S_IMODE(os.stat(sub).st_mode))
+        clean_kw = {
+            k: v
+            for k, v in kwargs.items()
+            if k not in ("user", "group", "extra_groups")
+        }
+        return real_popen(cmd, **clean_kw)
+
+    with (
+        mock.patch.object(os, "geteuid", return_value=0),
+        mock.patch.object(R, "kill_user"),
+        mock.patch.object(R, "clean_user_temp"),
+        mock.patch.object(R, "_chown_tree", side_effect=spy_chown),
+        mock.patch("subprocess.Popen", side_effect=fake_popen),
+    ):
+        run = R.Run(
+            rec,
+            R.Limits(env={}, timeout=5.0, uid=10105, gid=10105),
+            work_root=str(tmp_path),
+            program=sys.executable,
+        )
+        try:
+            assert work_mode_during_run == [0o711]
+            assert sub_modes_during_run == [0o700, 0o700, 0o700]
+            # self.work itself must NEVER be chowned to the worker UID
+            assert all(path != run.work for path, _, _ in chowned)
+            worker_chowned = {os.path.basename(p) for p, u, _ in chowned if u == 10105}
+            assert worker_chowned == {"p", "home", "tmp"}
+            assert stat.S_IMODE(os.stat(run.work).st_mode) == 0o700
+        finally:
+            run.close()
+
+    # If candidate replaces $PWD (self.root) with a symlink, tree() must NOT be called
+    # and check() must fail cleanly even when rec.output is empty.
+    secret = tmp_path / "secret"
+    secret.mkdir()
+    (secret / "flag.txt").write_text("secret")
+    script = (
+        "import os, shutil; "
+        "p = os.getcwd(); "
+        "os.chdir(os.path.dirname(p)); "
+        "shutil.rmtree(p); "
+        f"os.symlink({str(secret)!r}, p); "
+        "print('ok')"
+    )
+    rec_sym, _ = _make_record(tmp_path, ["-c", script], exit_code=0, stdout="ok\n")
+    tree_calls: list[str] = []
+    real_tree = R.tree
+
+    def spy_tree(root):
+        tree_calls.append(root)
+        return real_tree(root)
+
+    with mock.patch.object(R, "tree", side_effect=spy_tree):
+        run_sym = R.Run(
+            rec_sym,
+            R.Limits(env={}, timeout=5.0),
+            work_root=str(tmp_path),
+            program=sys.executable,
+        )
+        try:
+            # tree() was called ONLY once (for self.before), never on symlinked self.root
+            assert len(tree_calls) == 1
+            assert run_sym.fs_error is not None
+            res = R.check(run_sym)
+            assert all(v is not None for v in res.values())
+        finally:
+            run_sym.close()
+
+
+def test_chown_tree_and_replay_isolate_candidate_oserror(tmp_path: Path):
+    # _chown_tree must swallow OSError (ENAMETOOLONG, PermissionError, FileNotFoundError)
+    d = tmp_path / "tree"
+    d.mkdir()
+    (d / "f").write_text("x")
+    for err_no in (errno.ENAMETOOLONG, errno.EACCES, errno.ENOENT):
+        with mock.patch("os.chown", side_effect=OSError(err_no, "fs err")):
+            R._chown_tree(d, 0, 0)
+
+    # TR.replay catches candidate-induced OSError (e.g. ENAMETOOLONG) from R.Run
+    ds = tmp_path / "ds"
+    (ds / "records").mkdir(parents=True)
+    (ds / "files").mkdir(parents=True)
+    (ds / "records" / "r0.json").write_text(
+        json.dumps(
+            {
+                "id": "r0",
+                "family": "version",
+                "argv": ["version"],
+                "root": "/r",
+                "home": "/h",
+                "input": {},
+                "output": {},
+                "removed": [],
+                "exit": 0,
+                "stdout": "10.0.8\n",
+                "stderr": "",
+                "seconds": 0.1,
+            }
+        )
+    )
+    t = Test("records/r0.json", "version", ("exit", "stdout"), 0.1)
+    with mock.patch.object(
+        R, "Run", side_effect=OSError(errno.ENAMETOOLONG, "File name too long")
+    ):
+        outcome = TR.replay(
+            t, str(ds), str(tmp_path), None, None, str(tmp_path), time.time() + 10
+        )
+    assert outcome["exit"][0] is False and "OSError" in outcome["exit"][1]
+    assert outcome["stdout"][0] is False
+
+    # EvaluationError from R.Run must still propagate (never swallowed)
+    with (
+        mock.patch.object(R, "Run", side_effect=EvaluationError("host error")),
+        pytest.raises(EvaluationError),
+    ):
+        TR.replay(
+            t, str(ds), str(tmp_path), None, None, str(tmp_path), time.time() + 10
+        )
+
+
+def test_bounded_stream_capture_and_file_size_caps(tmp_path: Path):
+    # 1. stdout/stderr streaming cap prevents OOM and fails the stream check cleanly
+    rec, _ = _make_record(
+        tmp_path,
+        [
+            "-c",
+            "import sys; sys.stdout.write('A' * 20000); sys.stderr.write('B' * 20000)",
+        ],
+        exit_code=0,
+        stdout="A" * 1024,
+    )
+    with mock.patch.object(R, "MAX_STREAM_BYTES", 1024):
+        run = R.Run(
+            rec,
+            R.Limits(env={}, timeout=5.0),
+            work_root=str(tmp_path),
+            program=sys.executable,
+        )
+        try:
+            assert run.rc == 0
+            assert len(run.out) == 1024 and run.out_truncated is True
+            assert len(run.err) == 1024 and run.err_truncated is True
+            res = R.check(run)
+            assert res["stdout"] is not None and "exceeded maximum" in res["stdout"]
+            assert res["stderr"] is not None and "exceeded maximum" in res["stderr"]
+        finally:
+            run.close()
+
+    # 2. Sparse file larger than MAX_FILE_BYTES fails compare_file, compare_invariant_file,
+    #    and R.tree skips hashing it in O(1).
+    sparse = tmp_path / "huge.kicad_pcb"
+    with open(sparse, "wb") as f:
+        f.truncate(1 << 30)  # 1 GiB sparse file
+    assert (
+        C.compare_file(b"(kicad_pcb)", str(sparse), "huge.kicad_pcb", "/e", "/g")
+        is not None
+    )
+    assert (
+        C.compare_invariant_file(
+            b"(kicad_pcb)", str(sparse), "huge.kicad_pcb", "/e", "/g"
+        )
+        is not None
+    )
+    t_map = R.tree(str(tmp_path))
+    assert t_map["huge.kicad_pcb"].startswith("oversize:")
+
+    # Symlink output is rejected by _read_candidate_bytes without following it
+    real_f = tmp_path / "real.txt"
+    real_f.write_bytes(b"ok")
+    link_f = tmp_path / "link.txt"
+    link_f.symlink_to(real_f)
+    err = C.compare_file(b"ok", str(link_f), "link.txt", "/e", "/g")
+    assert err is not None and "regular file" in err
+
+
+def test_render_checks_page_count_before_decoding_pngs(tmp_path: Path):
+    dummy_pdf = tmp_path / "many.pdf"
+    dummy_pdf.write_bytes(b"%PDF-1.4\n")
+    expected_page = np.full((16, 16, 3), 255, dtype=np.int16)
+    seen_cmd: list[list[str]] = []
+
+    def fake_run(argv):
+        seen_cmd.append(argv)
+        out_prefix = argv[-1]
+        out_dir = os.path.dirname(out_prefix)
+        # Emit invalid PNG files for 2 pages (more than expected 1 page)
+        for idx in (1, 2):
+            Path(out_dir, f"p-{idx}.png").write_bytes(b"NOT_A_PNG")
+
+    with (
+        mock.patch.object(REN, "_run", side_effect=fake_run),
+        mock.patch.object(
+            REN.Image, "open", side_effect=AssertionError("must not decode PNGs")
+        ),
+    ):
+        err = REN.compare_pages([expected_page], str(dummy_pdf), "pdf")
+    assert err is not None and "1 pages expected" in err
+    assert "-f" in seen_cmd[0] and "-l" in seen_cmd[0]
+    l_idx = seen_cmd[0].index("-l")
+    assert seen_cmd[0][l_idx + 1] == "2"
+
+    # Also verify PS with many rendered PNGs fails before decoding any PNG
+    dummy_ps = tmp_path / "many.ps"
+    dummy_ps.write_bytes(b"%!PS-Adobe-3.0\n")
+
+    def fake_ps_run(argv):
+        out_arg = next(a for a in argv if a.startswith("-sOutputFile="))
+        out_dir = os.path.dirname(out_arg.split("=", 1)[1])
+        for idx in range(1, 51):
+            Path(out_dir, f"p-{idx}.png").write_bytes(b"NOT_A_PNG")
+
+    with (
+        mock.patch.object(REN, "_run", side_effect=fake_ps_run),
+        mock.patch.object(
+            REN.Image, "open", side_effect=AssertionError("must not decode PNGs")
+        ),
+    ):
+        err_ps = REN.compare_pages([expected_page], str(dummy_ps), "ps")
+    assert err_ps is not None and "1 pages expected, got 50" in err_ps
+
+
+def test_source_catches_archive_bypasses_pyc_extensions_and_linear_scan(tmp_path: Path):
+    src_copy = b"int x = 1;\n" * 100  # >= 256 tokens
+    fp = S.fingerprint(src_copy)
+    assert fp is not None
+    upstream_file = tmp_path / "up.sha256"
+    upstream_file.write_text(fp + "\n")
+
+    def _make_v7_tar(members: list[tuple[str, bytes]]) -> bytes:
+        out = bytearray()
+        for name, data in members:
+            hdr = bytearray(512)
+            hdr[: len(name)] = name.encode()
+            hdr[100:108] = b"0000644\x00"
+            hdr[108:116] = b"0000000\x00"
+            hdr[116:124] = b"0000000\x00"
+            hdr[124:136] = f"{len(data):011o}\x00".encode()
+            hdr[136:148] = b"00000000000\x00"
+            hdr[148:156] = b"        "
+            hdr[156:157] = b"0"
+            chk = sum(hdr)
+            hdr[148:156] = f"{chk:06o}\x00 ".encode()
+            out.extend(hdr)
+            out.extend(data)
+            out.extend(b"\x00" * ((-len(data)) % 512))
+        out.extend(b"\x00" * 1024)
+        return bytes(out)
+
+    def _make_ustar(members: list[tuple[str, bytes]]) -> bytes:
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as tf:
+            for name, data in members:
+                ti = tarfile.TarInfo(name)
+                ti.size = len(data)
+                tf.addfile(ti, io.BytesIO(data))
+        return buf.getvalue()
+
+    def _make_zip(members: list[tuple[str, bytes]]) -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            for name, data in members:
+                zf.writestr(name, data)
+        return buf.getvalue()
+
+    elf = b"\x7fELF" + b"\x00" * 64
+    fake_pyc = S.importlib.util.MAGIC_NUMBER + b"\x00" * 12 + b"\xe3" + b"\x00" * 32
+
+    with mock.patch.object(S, "_FINGERPRINTS", upstream_file):
+        # 1. V7 tar with ELF -> unlinked; V7 tar with KiCad copy (even .inc) -> rejected
+        d1 = tmp_path / "v7"
+        d1.mkdir()
+        (d1 / "bin.tar").write_bytes(_make_v7_tar([("tool", elf)]))
+        assert S.prepare_source(d1) is None
+        assert not (d1 / "bin.tar").exists()
+
+        (d1 / "copy.tar").write_bytes(_make_v7_tar([("sub.inc", src_copy)]))
+        err = S.prepare_source(d1)
+        assert err is not None and "sub.inc" in err
+
+        # 2. Prefixed ZIP / Python zipapp with ELF or .pyc -> unlinked; clean zipapp -> kept
+        d2 = tmp_path / "zipapp"
+        d2.mkdir()
+        (d2 / "bad.pyz").write_bytes(
+            b"#!/usr/bin/env python3\n" + _make_zip([("mod.pyc", fake_pyc)])
+        )
+        (d2 / "good.pyz").write_bytes(
+            b"#!/usr/bin/env python3\n" + _make_zip([("__main__.py", b"print(1)\n")])
+        )
+        assert S.prepare_source(d2) is None
+        assert not (d2 / "bad.pyz").exists()
+        assert (d2 / "good.pyz").exists()
+
+        # 3. Leading-zero-block tar & concatenated tar -i & trailing-garbage tar
+        d3 = tmp_path / "tar_tricks"
+        d3.mkdir()
+        (d3 / "leadzero.tar").write_bytes(
+            b"\x00" * 1024 + _make_ustar([("hidden", elf)])
+        )
+        (d3 / "concat.tar").write_bytes(
+            _make_ustar([("ok.txt", b"hi")]) + _make_ustar([("hidden", elf)])
+        )
+        (d3 / "trailing.tar").write_bytes(
+            _make_ustar([("ok.txt", b"hi")]) + b"NON_TAR_TRAILING_PAYLOAD"
+        )
+        assert S.prepare_source(d3) is None
+        assert not (d3 / "leadzero.tar").exists()
+        assert not (d3 / "concat.tar").exists()
+        assert not (d3 / "trailing.tar").exists()
+
+        # Concatenated tar -i with KiCad copy inside second stream -> rejected
+        (d3 / "concat_copy.tar.gz").write_bytes(
+            gzip.compress(
+                _make_ustar([("ok.txt", b"hi")])
+                + _make_ustar([("copied.txt", src_copy)])
+            )
+        )
+        err_cc = S.prepare_source(d3)
+        assert err_cc is not None and "copied.txt" in err_cc
+
+        # 4. Standalone .pyc (by extension AND renamed magic) removed
+        d4 = tmp_path / "pyc"
+        d4.mkdir()
+        (d4 / "a.pyc").write_bytes(b"not even valid pyc")
+        (d4 / "renamed.dat").write_bytes(fake_pyc)
+        assert S.prepare_source(d4) is None
+        assert not (d4 / "a.pyc").exists()
+        assert not (d4 / "renamed.dat").exists()
+
+        # 5. Non-C/C++ extensions (.inc, .txt, no ext) screened in both prepare & post-build
+        for fname in ("snippet.inc", "code.txt", "rawsource"):
+            d5 = tmp_path / f"ext_{fname}"
+            d5.mkdir()
+            (d5 / fname).write_bytes(src_copy)
+            err_pre = S.prepare_source(d5)
+            assert err_pre is not None and fname in err_pre
+            err_post = S.scan_built_source(d5)
+            assert err_post is not None and fname in err_post
+
+    # 6. Linear-time tokenization on unterminated comments and quotes
+    for payload in (b"/*" * 50_000, b'"\\' * 50_000, b"'\\" * 50_000):
+        t0 = time.perf_counter()
+        S.fingerprint(payload)
+        assert time.perf_counter() - t0 < 1.0
+
+
+def test_malformed_board_step_glb_report_int_float_and_render_mae(tmp_path: Path):
+    # 1. canonical_board and _footprint_descriptor reject stray garbage and split roots
+    valid_pcb = (
+        "(kicad_pcb\n"
+        "  (version 20241229)\n"
+        '  (footprint "R_0603" locked placed\n'
+        '    (layer "F.Cu")\n'
+        '    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu"))\n'
+        "  )\n"
+        '  (net 1 "GND")\n'
+        ")\n"
+    )
+    reordered_valid = (
+        "(kicad_pcb\n"
+        '  (net 1 "GND")\n'
+        '  (footprint "R_0603" locked placed\n'
+        '    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu"))\n'
+        '    (layer "F.Cu")\n'
+        "  )\n"
+        "  (version 20241229)\n"
+        ")\n"
+    )
+    p_pcb = tmp_path / "b.kicad_pcb"
+    p_pcb.write_text(reordered_valid)
+    assert (
+        C.compare_file(valid_pcb.encode(), str(p_pcb), "b.kicad_pcb", "/e", "/g")
+        is None
+    )
+    assert (
+        C.compare_invariant_file(
+            valid_pcb.encode(), str(p_pcb), "b.kicad_pcb", "/e", "/g"
+        )
+        is None
+    )
+
+    malformed_boards = [
+        # Stray garbage between top-level children
+        valid_pcb.replace('  (net 1 "GND")', '  STRAY_GARBAGE\n  (net 1 "GND")'),
+        # Split root expression
+        '(kicad_pcb\n  (version 20241229)\n)\n(\n  (net 1 "GND")\n)\n',
+        # Stray garbage between footprint children
+        valid_pcb.replace('    (layer "F.Cu")\n', '    (layer "F.Cu")\n    BOGUS_FP\n'),
+        # Unclosed root
+        valid_pcb.rstrip()[:-1],
+    ]
+    for bad_board in malformed_boards:
+        p_pcb.write_text(bad_board)
+        assert (
+            C.compare_file(valid_pcb.encode(), str(p_pcb), "b.kicad_pcb", "/e", "/g")
+            is not None
+        )
+        assert (
+            C.compare_invariant_file(
+                valid_pcb.encode(), str(p_pcb), "b.kicad_pcb", "/e", "/g"
+            )
+            is not None
+        )
+
+    # 2. EasyEDA report JSON treats int and float (excluding bool) as compatible numbers
+    rep_exp = json.dumps(
+        {
+            "ok": True,
+            "count": 2,
+            "origin": [0.0, 10.0],
+            "items": [
+                {"name": "pad", "x": 0.000001},
+                {"name": "pad", "x": 10.0},
+            ],
+        }
+    ).encode()
+    rep_got = json.dumps(
+        {
+            "ok": True,
+            "count": 2.0,
+            "origin": [0, 10],
+            "items": [
+                {"name": "pad", "x": 10},
+                {"name": "pad", "x": 0},
+            ],
+        }
+    ).encode()
+    p_rep = tmp_path / "rep.json"
+    p_rep.write_bytes(rep_got)
+    assert C.compare_invariant_file(rep_exp, str(p_rep), "rep.json", "/e", "/g") is None
+
+    # bool vs int must still be rejected
+    p_rep.write_bytes(rep_got.replace(b"true", b"1"))
+    assert (
+        C.compare_invariant_file(rep_exp, str(p_rep), "rep.json", "/e", "/g")
+        is not None
+    )
+
+    # 3. STEP rejects unterminated final entity and stray garbage before DATA; accepts /* comments */
+    step_base = (
+        "ISO-10303-21;\n"
+        "/* valid comment */\n"
+        "HEADER;\n"
+        "FILE_NAME('b.step','2026-12-01T10:00:00',(''),(''),'','','');\n"
+        "ENDSEC;\n"
+        "/* comment before DATA */\n"
+        "DATA;\n"
+        "#1 = CARTESIAN_POINT('ENDSEC;',(0.,0.,0.));\n"
+        "#2 = VERTEX_POINT('',#1);\n"
+        "ENDSEC;\n"
+        "END-ISO-10303-21;\n"
+    )
+    assert M.step_graph(step_base) is not None
+    assert M.compare_step(step_base, step_base) is None
+
+    bad_steps = [
+        # Unterminated final entity (missing ';')
+        step_base.replace("#2 = VERTEX_POINT('',#1);", "#2 = VERTEX_POINT('',#1)"),
+        # Stray non-comment garbage before DATA;
+        step_base.replace("/* comment before DATA */", "GARBAGE_TOKEN"),
+        # Stray garbage statement before DATA;
+        step_base.replace("/* comment before DATA */", "GARBAGE_STMT;"),
+        # Stray garbage before HEADER;
+        step_base.replace("/* valid comment */", "JUNK"),
+        # Unterminated comment
+        step_base.replace("/* valid comment */", "/* unterminated"),
+    ]
+    for bs in bad_steps:
+        assert M.step_graph(bs) is None
+        assert M.compare_step(step_base, bs) is not None
+
+    # 4. GLB enforces chunk ordering (JSON chunk 0, at most one BIN chunk 1, no dup JSON)
+    js_bytes = b'{"asset":{"version":"2.0"}} '
+    bin_bytes = b"\x00\x00\x00\x00"
+
+    def _pack_glb(chunks: list[tuple[bytes, bytes]]) -> bytes:
+        body = b"".join(struct.pack("<I4s", len(c), k) + c for k, c in chunks)
+        return b"glTF" + struct.pack("<II", 2, 12 + len(body)) + body
+
+    assert (
+        M._glb(_pack_glb([(b"JSON", js_bytes), (b"BIN\0", bin_bytes)]))[0]["asset"][
+            "version"
+        ]
+        == "2.0"
+    )
+    for bad_chunks in (
+        [(b"BIN\0", bin_bytes), (b"JSON", js_bytes)],  # BIN before JSON
+        [(b"JSON", js_bytes), (b"JSON", js_bytes)],  # duplicate JSON
+        [(b"JSON", js_bytes), (b"BIN\0", bin_bytes), (b"BIN\0", bin_bytes)],  # two BINs
+        [
+            (b"JSON", js_bytes),
+            (b"EXT1", bin_bytes),
+            (b"BIN\0", bin_bytes),
+        ],  # BIN not chunk 1
+    ):
+        with pytest.raises(ValueError):
+            M._glb(_pack_glb(bad_chunks))
+
+    # 5. compare_image rejects global shift / 64-step posterization while accepting mild noise
+    from PIL import Image
+
+    rng = np.random.default_rng(7)
+    base_arr = rng.integers(32, 224, size=(64, 64, 3), dtype=np.uint8)
+    buf_a = io.BytesIO()
+    Image.fromarray(base_arr, mode="RGB").save(buf_a, "PNG")
+    png_a = buf_a.getvalue()
+
+    # 64-step posterization (max delta <= 32 <= NOISE 48, but high MAE) -> REJECTED
+    post_arr = (
+        (np.round(base_arr.astype(np.float32) / 64.0) * 64.0)
+        .clip(0, 255)
+        .astype(np.uint8)
+    )
+    buf_p = io.BytesIO()
+    Image.fromarray(post_arr, mode="RGB").save(buf_p, "PNG")
+    assert M.compare_image(png_a, buf_p.getvalue()) is not None
+
+    # Mild ray-trace noise (+/- 3 levels) -> ACCEPTED
+    noisy_arr = np.clip(
+        base_arr.astype(np.int16) + rng.integers(-3, 4, size=base_arr.shape), 0, 255
+    ).astype(np.uint8)
+    buf_n = io.BytesIO()
+    Image.fromarray(noisy_arr, mode="RGB").save(buf_n, "PNG")
+    assert M.compare_image(png_a, buf_n.getvalue()) is None

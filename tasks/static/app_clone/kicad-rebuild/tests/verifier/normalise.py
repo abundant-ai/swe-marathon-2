@@ -115,27 +115,124 @@ def _own_id(item: str) -> str | None:
     return None
 
 
-def _sorted_items(text: str, depth: int) -> str:
+def _strict_top_items(
+    text: str,
+    *,
+    expected_head: str | None = None,
+    allow_head_atoms: bool = False,
+) -> list[tuple[int, int]] | None:
+    """Validate that `text` is a single balanced s-expression with no stray non-whitespace
+    tokens between child items or after the closing ')', and return `(start, end)` spans of
+    its direct child s-expressions, or `None` if malformed."""
+    n = len(text)
+    i = 0
+    while i < n and text[i].isspace():
+        i += 1
+    if i >= n or text[i] != "(":
+        return None
+    i += 1
+    if expected_head is not None:
+        if not text.startswith(expected_head, i):
+            return None
+        i += len(expected_head)
+        if i >= n or not (text[i].isspace() or text[i] in "()"):
+            return None
+    elif not allow_head_atoms:
+        # Read a single bare head symbol immediately after '('
+        j = i
+        while j < n and not text[j].isspace() and text[j] not in '()"':
+            j += 1
+        if j == i:
+            return None
+        i = j
+    items: list[tuple[int, int]] = []
+    depth = 1
+    start = 0
+    in_str = False
+    seen_child = False
+    root_closed = False
+    while i < n:
+        c = text[i]
+        if root_closed:
+            if not c.isspace():
+                return None
+        elif in_str:
+            if c == "\\":
+                i += 1
+                if i >= n:
+                    return None
+            elif c == '"':
+                in_str = False
+        elif depth == 1:
+            if c.isspace():
+                pass
+            elif c == "(":
+                depth = 2
+                start = i
+                seen_child = True
+            elif c == ")":
+                depth = 0
+                root_closed = True
+            elif c == '"':
+                if seen_child or not allow_head_atoms:
+                    return None
+                in_str = True
+            else:
+                if seen_child or not allow_head_atoms:
+                    return None
+        else:
+            if c == '"':
+                in_str = True
+            elif c == "(":
+                depth += 1
+            elif c == ")":
+                if depth == 2:
+                    items.append((start, i + 1))
+                depth -= 1
+        i += 1
+    if in_str or not root_closed or depth != 0:
+        return None
+    return items
+
+
+def _sorted_items(text: str, depth: int) -> str | None:
     """`text` (one s-expression) with its children sorted, ids masked; at depth 1 the children
     of each footprint too, and a teardrop zone's priority masked. A group's members, which are
-    ids, become the sorted list of what those items are (a hash of their canonical text)."""
-    items = _top_items(text)
+    ids, become the sorted list of what those items are (a hash of their canonical text).
+    Returns None if `text` is not a well-formed balanced s-expression."""
+    items = (
+        _strict_top_items(text, expected_head="kicad_pcb", allow_head_atoms=False)
+        if depth == 1
+        else _strict_top_items(text, allow_head_atoms=True)
+    )
+    if items is None:
+        return None
     if not items:
         return _masked(text)
     kids = [text[a:b] for a, b in items]
     if depth == 1:
         # Footprints get their own items sorted first, so that what an id names does not
         # depend on their order.
-        kids = [
-            _sorted_items(k, 2) if k.startswith(_SORTED_CHILDREN) else k for k in kids
-        ]
+        sorted_kids = []
+        for k in kids:
+            if k.startswith(_SORTED_CHILDREN):
+                sk = _sorted_items(k, 2)
+                if sk is None:
+                    return None
+                sorted_kids.append(sk)
+            else:
+                sorted_kids.append(k)
+        kids = sorted_kids
         raw = [text[a:b] for a, b in items]
         names = {}
         for r, k in zip(
             raw, kids
         ):  # what each id names: a board item or a footprint's item
             subs = [(r, k)] + (
-                [(r[a:b], r[a:b]) for a, b in _top_items(r)]
+                [
+                    (r[a:b], r[a:b])
+                    for a, b in (_strict_top_items(r, allow_head_atoms=True) or ())
+                ]
                 if r.startswith(_SORTED_CHILDREN)
                 else []
             )
@@ -179,8 +276,10 @@ def canonical_board(text: str) -> str:
     each run, with new random ids, and KiCad gives teardrop zones different priorities on each
     run. So the items of the board and of each footprint are sorted and their ids masked; a
     group's members are compared as the items they name, and teardrop priorities are masked.
-    Items still must match one for one, and each group must hold the same items."""
-    return _sorted_items(text, 1)
+    Items still must match one for one, and each group must hold the same items. Malformed
+    s-expressions are returned untouched so they never match a valid board."""
+    out = _sorted_items(text, 1)
+    return text if out is None else out
 
 
 # Violations for which KiCad reports whichever of several equivalent items its parallel search

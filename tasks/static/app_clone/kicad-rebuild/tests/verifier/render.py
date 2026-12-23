@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 
@@ -13,6 +14,24 @@ import numpy as np
 from PIL import Image
 
 from .contracts import EvaluationError
+
+MAX_PLOT_BYTES = 512 << 20  # 512 MiB cap on any candidate plot input file
+
+
+class PageCountMismatch(ValueError):
+    """Raised when a rendered plot has a different page count than expected."""
+
+    def __init__(self, expected: int, got: int, at_least: bool = False):
+        self.expected = expected
+        self.got = got
+        self.at_least = at_least
+        msg = (
+            f"{expected} pages expected, got at least {got}"
+            if at_least
+            else f"{expected} pages expected, got {got}"
+        )
+        super().__init__(msg)
+
 
 DPI = 100
 INK = 64  # levels (0-255) an antialiased edge pixel may differ by within 1 px
@@ -49,9 +68,24 @@ def _run(argv: list[str]) -> None:
         raise EvaluationError(f"renderer {argv[0]} could not be started: {e}") from e
 
 
-def pages(path: str, kind: str) -> list[np.ndarray]:
+def pages(
+    path: str,
+    kind: str,
+    *,
+    max_pages: int | None = None,
+    expected_pages: int | None = None,
+) -> list[np.ndarray]:
     """RGB images (height x width x 3) of the pages of an SVG, PDF or PS file; raises on
-    unreadable input, EvaluationError if a renderer cannot be started."""
+    unreadable input, PageCountMismatch if the page count does not match `expected_pages`
+    or exceeds `max_pages` (checked before decoding PNGs), or EvaluationError if a renderer
+    cannot be started."""
+    st = os.lstat(path)
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError("plot is not a regular file")
+    if st.st_size > MAX_PLOT_BYTES:
+        raise ValueError(
+            f"plot exceeds maximum size ({st.st_size} > {MAX_PLOT_BYTES} bytes)"
+        )
     with tempfile.TemporaryDirectory() as d:
         src = os.path.join(d, "in." + kind)
         shutil.copyfile(path, src)
@@ -59,6 +93,7 @@ def pages(path: str, kind: str) -> list[np.ndarray]:
             for x in (d, src):
                 os.chown(x, RENDER_UID, RENDER_UID)
         path = src
+        pdf_capped = False
         if kind == "svg":
             out = os.path.join(d, "p-1.png")
             _run(
@@ -76,7 +111,12 @@ def pages(path: str, kind: str) -> list[np.ndarray]:
                 ]
             )
         elif kind == "pdf":
-            _run(["pdftoppm", "-r", str(DPI), "-png", path, os.path.join(d, "p")])
+            cmd = ["pdftoppm", "-r", str(DPI)]
+            if max_pages is not None and max_pages >= 0:
+                cmd += ["-f", "1", "-l", str(max_pages + 1)]
+                pdf_capped = True
+            cmd += ["-png", path, os.path.join(d, "p")]
+            _run(cmd)
         elif kind == "ps":
             _run(
                 [
@@ -97,7 +137,21 @@ def pages(path: str, kind: str) -> list[np.ndarray]:
             (f for f in os.listdir(d) if f.endswith(".png")),
             key=lambda f: int(f.rsplit("-", 1)[1].split(".")[0]),
         )
-        return [_rgb(Image.open(os.path.join(d, f))) for f in files]
+        if expected_pages is not None and len(files) != expected_pages:
+            raise PageCountMismatch(
+                expected_pages,
+                len(files),
+                at_least=pdf_capped
+                and max_pages is not None
+                and len(files) > max_pages,
+            )
+        if max_pages is not None and len(files) > max_pages:
+            raise PageCountMismatch(max_pages, len(files), at_least=True)
+        out_pages: list[np.ndarray] = []
+        for f in files:
+            with Image.open(os.path.join(d, f)) as im:
+                out_pages.append(_rgb(im))
+        return out_pages
 
 
 def _rgb(im: Image.Image) -> np.ndarray:
@@ -261,7 +315,9 @@ def load_png(data: bytes) -> np.ndarray:
 def compare_pages(e: list[np.ndarray], got: str, kind: str) -> str | None:
     """None if the plot file `got` renders to the expected pages `e`, else the first difference."""
     try:
-        g = pages(got, kind)
+        g = pages(got, kind, max_pages=len(e), expected_pages=len(e))
+    except PageCountMismatch as x:
+        return str(x)
     except EvaluationError:
         raise
     except Exception as x:  # noqa: BLE001 - a submitted plot that cannot be rendered fails

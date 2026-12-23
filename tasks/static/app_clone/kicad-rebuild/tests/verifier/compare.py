@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+import stat
 import tarfile
 import tempfile
 import zipfile
@@ -17,7 +18,14 @@ from pathlib import Path
 
 from . import models, render
 from .contracts import EvaluationError
-from .normalise import _MEMBERS, _masked, _own_id, _top_items, canonical, normalise
+from .normalise import (
+    _MEMBERS,
+    _masked,
+    _own_id,
+    _strict_top_items,
+    canonical,
+    normalise,
+)
 
 PLOTS = {".svg": "svg", ".pdf": "pdf", ".ps": "ps"}
 IMAGES = (".png", ".jpg", ".jpeg")
@@ -302,6 +310,37 @@ def canonical_bytes(data: bytes, rel: str, root: str, home: str | None = None) -
     return data if t is None else t.encode()
 
 
+MAX_FILE_BYTES = 512 << 20  # 512 MiB cap on any candidate output file read
+
+
+def _read_candidate_bytes(
+    path: str, max_bytes: int = MAX_FILE_BYTES
+) -> tuple[bytes | None, str | None]:
+    """Read a candidate regular file up to `max_bytes` without following symlinks.
+    Returns `(data, None)` on success or `(None, error_message)` on rejection."""
+    try:
+        st = os.lstat(path)
+    except OSError as exc:
+        return None, f"unreadable output ({type(exc).__name__})"
+    if not stat.S_ISREG(st.st_mode):
+        return None, "not a regular file"
+    if st.st_size > max_bytes:
+        return None, f"file exceeds maximum size ({st.st_size} > {max_bytes} bytes)"
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(path, flags)
+    except OSError as exc:
+        return None, f"unreadable output ({type(exc).__name__})"
+    try:
+        with os.fdopen(fd, "rb") as f:
+            data = f.read(max_bytes + 1)
+    except OSError as exc:
+        return None, f"unreadable output ({type(exc).__name__})"
+    if len(data) > max_bytes:
+        return None, f"file exceeds maximum size (>{max_bytes} bytes)"
+    return data, None
+
+
 def compare_file(
     expected: bytes,
     got: str,
@@ -316,7 +355,9 @@ def compare_file(
     side's run folder and HOME (a STEP file also as an entity graph); zip archives member by
     member; images, GLB, gzip-compressed STEP, binary STL and PLY and 3D PDF by models.py; other
     files byte for byte."""
-    gb = Path(got).read_bytes()
+    gb, err = _read_candidate_bytes(got)
+    if err is not None:
+        return err
     if expected == gb:
         return None
     roots = (exp_root, got_root, exp_home, got_home)
@@ -456,7 +497,7 @@ def _bipartite_match(adj: list[list[int]], n_right: int) -> bool:
 def _is_arc_skeleton(skel: str) -> bool:
     """True iff `skel` is a 3-point arc item `(gr_arc|fp_arc|arc ...)` with exact
     coordinate placeholders `(start <C> <C>)`, `(mid <C> <C>)`, `(end <C> <C>)`."""
-    raw = skel[5:] if skel.startswith("item:") else skel
+    raw = skel.removeprefix("item:")
     if not _ARC_HEAD_RE.match(raw):
         return False
     matches = _ARC_COORD_PLACEHOLDER_RE.findall(raw)
@@ -560,10 +601,13 @@ def _match_arc_vectors(
 
 def _footprint_descriptor(
     chunk: str,
-) -> tuple[str, tuple[tuple[float, ...], dict[str, list[tuple[float, ...]]]]]:
+) -> tuple[str, tuple[tuple[float, ...], dict[str, list[tuple[float, ...]]]]] | None:
     """Build a coordinate-jitter-independent key and per-child-skeleton coordinate map for a
-    footprint, avoiding quantization-boundary sort flips on sibling children."""
-    sub_spans = _top_items(chunk)
+    footprint, avoiding quantization-boundary sort flips on sibling children. Returns None if
+    `chunk` is not a balanced s-expression or contains stray non-whitespace between children."""
+    sub_spans = _strict_top_items(chunk, allow_head_atoms=True)
+    if sub_spans is None:
+        return None
     if not sub_spans:
         skel, coords = _extract_coord_skeleton(chunk)
         return skel, (coords, {})
@@ -653,11 +697,17 @@ def _canonical_board_items_for_invariants(
     names: dict[str, str] = {}
     for r in raw_items:
         if r.startswith(_FP_PREFIXES):
-            fp_key, _ = _footprint_descriptor(_masked(r))
+            fp_desc = _footprint_descriptor(_masked(r))
+            if fp_desc is None:
+                return None
+            fp_key, _ = fp_desc
             fid = _own_id(r)
             if fid:
                 names[fid] = hashlib.sha1(fp_key.encode()).hexdigest()[:12]
-            for sa, sb in _top_items(r):
+            sub_spans = _strict_top_items(r, allow_head_atoms=True)
+            if sub_spans is None:
+                return None
+            for sa, sb in sub_spans:
                 sub = r[sa:sb]
                 sid = _own_id(sub)
                 if sid:
@@ -694,7 +744,10 @@ def _canonical_board_items_for_invariants(
             k = re.sub(r"\(priority \d+\)", "(priority <N>)", k)
         masked = _masked(k)
         if masked.startswith(_FP_PREFIXES):
-            fp_key, fp_data = _footprint_descriptor(masked)
+            fp_desc = _footprint_descriptor(masked)
+            if fp_desc is None:
+                return None
+            fp_key, fp_data = fp_desc
             out.append(("fp:" + fp_key, fp_data))
         else:
             skel, coords = _extract_coord_skeleton(masked)
@@ -848,8 +901,8 @@ def _report_template_key(v) -> str:
         )
     if isinstance(v, list):
         return json.dumps([_report_template_key(x) for x in v])
-    if isinstance(v, float):
-        return "<F>"
+    if _number(v):
+        return "<N>"
     return json.dumps(v)
 
 
@@ -860,18 +913,31 @@ def _is_numeric_list(lst: list) -> bool:
 
 
 def _report_tree_diff(a, b, path: str = "") -> str | None:
-    """Compare JSON import reports preserving exact booleans, integers, keys, list lengths,
-    ordered numeric coordinate arrays, and status strings while tolerating `_EASYEDA_COORD_TOL`
-    only on float values and 4+-decimal coordinates inside strings."""
+    """Compare JSON import reports preserving exact booleans, keys, list lengths,
+    ordered numeric coordinate arrays, and status strings while treating JSON int/float
+    (excluding bool) as compatible numeric types and tolerating `_EASYEDA_COORD_TOL`
+    on numeric coordinates and 4+-decimal coordinates inside strings."""
+    if _number(a) and _number(b):
+        if isinstance(a, int) and isinstance(b, int):
+            if a != b:
+                return f"{path or '/'}: expected {json.dumps(a)[:80]}, got {json.dumps(b)[:80]}"
+            return None
+        try:
+            ok = (
+                math.isfinite(a)
+                and math.isfinite(b)
+                and abs(a - b) <= _EASYEDA_COORD_TOL
+            )
+        except OverflowError:
+            ok = False
+        if not ok:
+            return f"{path or '/'}: expected {a}, got {b}"
+        return None
     if type(a) is not type(b):
         return f"{path or '/'}: expected {json.dumps(a)[:80]}, got {json.dumps(b)[:80]}"
-    if isinstance(a, (bool, int)) or a is None:
+    if isinstance(a, bool) or a is None:
         if a != b:
             return f"{path or '/'}: expected {json.dumps(a)[:80]}, got {json.dumps(b)[:80]}"
-        return None
-    if isinstance(a, float):
-        if not (math.isfinite(b) and abs(a - b) <= _EASYEDA_COORD_TOL):
-            return f"{path or '/'}: expected {a}, got {b}"
         return None
     if isinstance(a, str):
         if not _compare_report_string(a, b):
@@ -951,7 +1017,9 @@ def compare_invariant_file(
 ) -> str | None:
     """Compare observable semantic invariants for outputs whose exact coordinates vary across
     KiCad runs (such as EasyEDA Standard imports)."""
-    gb = Path(got).read_bytes()
+    gb, err = _read_candidate_bytes(got)
+    if err is not None:
+        return err
     if expected == gb:
         return None
     try:
