@@ -37,51 +37,20 @@ displays them as fringe plots, deformed shapes, animations and graphs.
 
 Everything the installed CalculiX does:
 
-- `ccx`'s command line (`ccx -i <job>`, `ccx <job>`, `-v`), with the same output on the same
-  stream (standard output or standard error) and the same exit codes, including for decks that
-  fail. While `ccx` solves, the progress text it prints (which names its solvers and counts their
-  iterations) is yours to word, as long as it does not contain the words `ERROR`, `WARNING` or
-  `*INFO`, which mark `ccx`'s messages. A message is the line with one of those words and the
-  lines after it up to the next blank line (at most 12 lines); its wording is not yours, but what
-  you print right after it is not part of it.
-- The input language: every keyword in the `ccx` manual with every parameter and data line,
-  `*INCLUDE`, comments and continuation lines, and the warnings and errors `ccx` prints for bad
-  input, worded as `ccx` words them.
-- Every element type in the manual (solid, shell, membrane, beam, truss, plane, axisymmetric,
-  spring, dashpot, mass, gap, network and fluid elements, and the user elements), every material
-  model (elasticity of every symmetry, plasticity with every hardening rule, creep, hyperelastic
-  and hyperfoam models, the built-in user materials, thermal and electromagnetic properties),
-  sections, orientations and transformations, constraints (equations, MPCs, ties, rigid bodies,
-  couplings) and contact (node-to-surface, surface-to-surface, mortar, with every surface
-  behaviour and friction).
-- Every procedure: linear and nonlinear static, frequency, buckling, cyclic symmetry, complex
-  frequency, modal and direct dynamics, steady-state dynamics, heat transfer, coupled and
-  uncoupled thermo-mechanics, thermal and fluid networks, radiation with view factors,
-  electromagnetics, CFD, sensitivity and optimisation, substructures and Green functions,
-  submodels, crack propagation, mesh refinement, model change and restarts.
-- Files written: `.dat` and `.frd` with every output request and option, and the other files
-  `ccx` writes for the user (`.mtx`, submodel and refined-mesh files, ...), with the same layout,
-  numbers and precision, in text or binary form as requested. Restart, `.eig` and view-factor
-  files must be written, but only need to work with your own `ccx`: a later run reads them in a
-  folder holding only its own input and those files. The status and convergence logs (`.sta`,
-  `.cvg`, and the CFD solver's `.fcv`), whose iteration counts and residuals depend on your
-  solvers, are yours to write or not, and so are the `.12d` file and a linear solver log named
-  `spooles.out`. Write nothing else in the folder a program runs in: no file or folder the
-  installed program does not write, and no change to the input files.
-- `cgx`: its command line options and modes (`-a`, `-b`, `-bg`, `-c`, `-foam`, `-ng`, `-step`,
-  `-stl`), every command in the `cgx` manual with its options (geometry, meshing with every
-  element type except tetrahedra, sets, the stack, loops and conditions,
-  reading every format it reads, `send` in every format and with every boundary-condition and load
-  option, datasets and their arithmetic, graphs, cuts, mapping), the text it prints for each
-  command, and the files it writes. Tetrahedral meshing is not part of the task: `cgx` hands it to the
-  external TetGen program, which is not installed here.
-- `cgx`'s graphics: the main window with the drawing area, the colour legend, the dataset and
-  file captions and the scale; fringe plots, deformed shapes, vector plots, animation, every
-  view mode and toggle, `hcpy` hardcopies in every format, drawn as `cgx` draws them.
-- `cgx`'s GUI: the main menu with the same entries, submenus and order, opening where `cgx`
-  opens it with entries of the same size; commands typed with the pointer in the window and
-  echoed to the parent terminal as `cgx` echoes them; the command line in the graphics window;
-  mouse rotation, zoom and panning; and every interactive `q` command with its keys.
+- `ccx`: every command-line option, keyword and analysis in its manual, matching exit codes and
+  `stdout`/`stderr` streams (including bad input and failing decks). Solver progress text is
+  yours to word if it omits `ERROR`, `WARNING` and `*INFO`; each such message (through the next
+  blank line, up to 12 lines) must match `ccx`, while text printed right after is not part of it.
+- Output files: `.dat`, `.frd` and all other user outputs (text or binary) must match layout,
+  numbers and precision. Restart, `.eig` and view-factor files must be written, but only need to
+  work with your own `ccx` in a folder holding only its input and those files. `.sta`, `.cvg`,
+  `.fcv`, `.12d` and `spooles.out` are optional. Write no other files or folders in the working
+  folder, and leave input files unchanged.
+- `cgx`: every command-line mode, command, format, output, drawing and `hcpy` hardcopy in its
+  manual, except tetrahedral meshing (TetGen is not installed). Match its GUI: main menu entries,
+  submenus, order, opening position and entry sizes; commands typed with the pointer in the
+  window and echoed to the parent terminal; the graphics-window command line; mouse rotation,
+  zoom and panning; and interactive `q` commands with their keys.
 
 ## Clean-room rules
 
