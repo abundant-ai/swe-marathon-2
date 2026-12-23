@@ -1,0 +1,55 @@
+schema_version = "1.4"
+artifacts = ["/app/analyzer", "/var/lib/analyzer-pack/out"]
+
+[task]
+name = "abundant/swe-m2_software-engineering_googlesql-2026-static-analyzer"
+description = "Write a native analyzer that gives GoogleSQL 2026.12.1's results for every statement of real analytics scripts and notebook sessions: the exact output columns and types of valid statements, and the exact position and message of the first error of invalid ones, including the syntax and functions added in 2026."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+keywords = ["googlesql", "sql", "static-analysis", "type-checking", "name-resolution", "diagnostics"]
+
+[metadata]
+reward_type = "continuous"
+difficulty = "hard"
+category = "library_build"
+domain = "software-engineering"
+field = "programming languages"
+subfield = "query analysis"
+tags = ["sql", "googlesql", "bigquery", "name-resolution", "type-coercion", "aggregation", "pipe-syntax", "diagnostics"]
+expert_time_estimate_hours = 320.0
+difficulty_explanation = "The analyzer has to make the GoogleSQL resolver's decisions statement by statement: name scoping across every join kind, UNNEST, correlated subqueries, CTEs including recursive ones, PIVOT and UNPIVOT, table-valued functions and pipe stages; aggregation, grouping sets and window validity; function signature matching over the functions of 22 documentation pages with implicit literal coercion and supertypes; STRUCT, ARRAY and MAP typing; positional, CORRESPONDING and BY NAME set operations; templated SQL functions checked at each call; and session state from TEMP tables, functions, aggregate functions and table functions. For valid statements it must print the exact column names and types (implicit names, value tables, nested types); for invalid ones it must pick the same first error in resolution order (about a third of the faulty statements have two or three mistakes, and the reported one is often not the first in the text), at the same line and column, with the same message text, whose type and operator spelling has its own rules. Over half of the weight is on statements that use a construct added in 2026 (cast operators, quantified comparisons, map functions and literals, JSON_EXISTS, ARRAY_REDUCE, NULLIF with a predicate, arrays of arrays, lambda arguments of SQL functions, new date and network functions), some of which the documentation does not describe and the brief specifies. Inputs are real-size scripts of up to several hundred lines against catalogs of up to 80 tables, and notebook sessions of 22 to 40 statements whose later statements depend on what earlier ones created or failed to create, so a mistake in one statement's result carries into others."
+solution_explanation = "The analyzer's behaviour is the defined ground truth of this task, so the reference solution is GoogleSQL's own analyzer. solve.sh installs the project's official execute_query release build for linux x86_64 (2026.12.1, unchanged; ATTRIBUTION.txt gives its source and digests) with gsqla, a short program that concatenates the catalog and the input into one session, runs execute_query in analyze mode with the brief's configuration (external product mode, every documented language feature plus the four extensions FEATURES.md specifies), splits the input into statements to know each start, and converts the tool's resolved-statement output into the brief's result lines: output columns with external type names, CREATE results, and errors with their positions moved back into the input file. A solver cannot take this route: the working image holds no GoogleSQL build, source or SQL library, and has no network."
+verification_explanation = "5,180 statements in 156 private files (scripts and notebook sessions over twelve private catalogs) are graded against results recorded from GoogleSQL 2026.12.1 three times; a file is kept only if the three recordings are identical. The delivered gsqla runs once per file as an unprivileged user from a read-only copy of /app/analyzer, with the limits INTERFACE.md states (20 s, 2 GB, 8 MB of output, 256 MB per written file, 512 processes), at most four at a time; a run that does not finish produces nothing. Lines are matched to statements by start; unreadable lines are skipped. A valid statement earns 1 for exactly the right kind and content (columns with names and types in order and the value-table flag, a table's columns, or a function's return type). An invalid statement counts only if the same statement without its error, which sits in another file, is reported ok, as the brief states; then it earns for the exact line and column, and for the exact first line of the message, compared word for word except the free parts MESSAGES.md marks and a trailing Did-you-mean suggestion. Families are weighted 5 (simple statements and plain-form error positions), 15 (other valid statements), 20 (error positions), 25 (error messages) and 35 (notebook sessions), each scored over its fixed number of statements. score_raw.json records the plain fraction of checks passed before weights, the counts per family and per tier, and the reward formula's name and version. A delivered folder whose file names or bytes contain a name of the private catalogs' objects scores 0, as the brief states. A fault of the check itself or of the machine writes no reward: a step around a run that fails twice, a process that cannot be ended, a failed collect step, a replaced output folder, a gold file whose digest is wrong, or the grading deadline."
+open_internet_justification = "No container of the task has network access while it runs: the set-up, the work and the runs of the delivered analyzer have none. Only the two image builds reach the network, to fetch their pinned base image and system packages."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 3600
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/lib/analyzer-pack/pack-analyzer"
+user = "root"
+timeout_sec = 600
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 4
+memory_mb = 12288
+storage_mb = 20480
+gpus = 0

@@ -1,0 +1,12 @@
+{"start":"3:1","status":"ok","kind":"query","columns":[{"name":"isbn","type":"STRING"},{"name":"title","type":"STRING"},{"name":"n_subjects","type":"INT64"}],"value_table":false}
+{"start":"7:1","status":"ok","kind":"query","columns":[{"name":"genre","type":"STRING"},{"name":"authors","type":"INT64"},{"name":"dearest","type":"NUMERIC"},{"name":"newest_titles","type":"ARRAY<STRING>"}],"value_table":false}
+{"start":"15:1","status":"ok","kind":"query","columns":[{"name":"isbn","type":"STRING"},{"name":"subject","type":"STRING"}],"value_table":false}
+{"start":"19:1","status":"ok","kind":"query","columns":[{"name":"title","type":"STRING"},{"name":"aisle","type":"STRING"},{"name":"slot","type":"INT64"}],"value_table":false}
+{"start":"24:1","status":"error","line":24,"column":25,"message":"Field name `row` does not exist in STRUCT<branch INT64, aisle STRING, slot INT64>"}
+{"start":"27:1","status":"error","line":27,"column":41,"message":"ORDER BY does not support expressions of type STRUCT<branch INT64, aisle STRING, slot INT64>"}
+{"start":"29:1","status":"ok","kind":"query","columns":[{"name":"author","type":"STRING"},{"name":"title","type":"STRING"},{"name":"nth_book","type":"INT64"}],"value_table":false}
+{"start":"36:1","status":"ok","kind":"query","columns":[{"name":"author","type":"STRING"},{"name":"title","type":"STRING"},{"name":"nth_book","type":"INT64"}],"value_table":false}
+{"start":"43:1","status":"ok","kind":"query","columns":[{"name":"genre","type":"STRING"},{"name":"year_text","type":"STRING"},{"name":"price","type":"FLOAT64"}],"value_table":false}
+{"start":"46:1","status":"error","line":46,"column":8,"message":"No matching signature for operator CASE; all THEN/ELSE arguments must be coercible to a common type but found: INT64, STRING; actual argument types (WHEN THEN) ELSE: (BOOL STRING) (BOOL STRING) INT64"}
+{"start":"49:1","status":"error","line":51,"column":10,"message":"ORDER BY clause expression references column list_price which is not visible after SELECT DISTINCT"}
+{"start":"53:1","status":"ok","kind":"query","columns":[{"name":"numbers","type":"ARRAY<NUMERIC>"}],"value_table":false}
