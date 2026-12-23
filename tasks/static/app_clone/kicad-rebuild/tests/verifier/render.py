@@ -134,18 +134,22 @@ def _background(a: np.ndarray) -> np.ndarray:
 def _stable_mask(a: np.ndarray) -> np.ndarray:
     """Pixels whose 5x5 neighbourhood in `a` is uniform within FLAT_VAR (stable interiors and
     backgrounds, at least 2 pixels away from any drawn edge so a 1 px shift or 1 px AA halo
-    does not touch them)."""
-    p = np.pad(a, ((2, 2), (2, 2), (0, 0)), mode="edge")
+    does not touch them). Computed via separable 1D 5-tap horizontal and vertical min/max."""
     h, w = a.shape[:2]
-    lo = a.copy()
-    hi = a.copy()
-    for dy in range(5):
-        for dx in range(5):
-            if dy == 2 and dx == 2:
-                continue
-            win = p[dy : dy + h, dx : dx + w]
-            np.minimum(lo, win, out=lo)
-            np.maximum(hi, win, out=hi)
+    ph = np.pad(a, ((0, 0), (2, 2), (0, 0)), mode="edge")
+    h_lo = ph[:, 0:w].copy()
+    h_hi = ph[:, 0:w].copy()
+    for dx in range(1, 5):
+        sl = ph[:, dx : dx + w]
+        np.minimum(h_lo, sl, out=h_lo)
+        np.maximum(h_hi, sl, out=h_hi)
+    pv_lo = np.pad(h_lo, ((2, 2), (0, 0), (0, 0)), mode="edge")
+    pv_hi = np.pad(h_hi, ((2, 2), (0, 0), (0, 0)), mode="edge")
+    lo = pv_lo[0:h, :].copy()
+    hi = pv_hi[0:h, :].copy()
+    for dy in range(1, 5):
+        np.minimum(lo, pv_lo[dy : dy + h, :], out=lo)
+        np.maximum(hi, pv_hi[dy : dy + h, :], out=hi)
     return (hi - lo).max(axis=-1) <= FLAT_VAR
 
 

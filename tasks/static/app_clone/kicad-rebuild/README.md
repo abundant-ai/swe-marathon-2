@@ -59,31 +59,47 @@ file's content.
   duplicates.
 - **Comparison** (`tests/verifier/compare.py`, `normalise.py`, `render.py`): paths, dates
   and times are normalised, and KiCad's random ids numbered by first appearance, so an id may
-  differ but must link the same items. Text is compared line by line. A decimal number
-  may differ by one unit in its last printed digit, and an integer of five or more digits by
-  one in fabrication outputs. JSON is compared as a tree, and DRC and ERC reports with their
-  violations sorted. A board file is compared as a set of items: its items and each
-  footprint's are sorted (ids ignored in the order) before the ids are numbered, because KiCad's
-  importers write them in another order and with new ids on each run. Zip and `.tgz` archives
-  are compared member by member. Durations KiCad prints ("Export time 0.9 s") are masked and render progress lines dropped.
+  differ but must link the same items. Non-mesh text files (including native `.kicad_pcb`,
+  `.kicad_sch`, `.kicad_sym`, `.kicad_mod`, fabrication outputs, and stdout/stderr) and JSON
+  files are compared **exact** line-for-line / value-for-value after named ordering, ID, path,
+  and date normalisation; numeric rounding tolerance is limited strictly to typed mesh
+  coordinate fields. DRC and ERC reports are compared with their violations sorted. A board
+  file is compared as a set of items: its items and each footprint's are sorted (ids ignored in
+  the order) before the ids are numbered, because KiCad's importers write them in another order
+  and with new ids on each run. Zip and `.tgz` archives are compared member by member with a
+  256 MiB total extracted size cap. Durations KiCad prints ("Export time 0.9 s") are masked and
+  render progress lines dropped.
   SVG, PDF and PostScript plots are rendered at 100 dpi in colour. The page
-  size may differ by one pixel if the row or column cut off is blank, and the drawing must match within one pixel, with at most 1% of
-  drawn pixels and no 2 mm square differing. A one-pixel shift passes; a missing label fails.
-- **3D outputs and renders** (`tests/verifier/models.py`): a STEP file, also inside `.stpz`, is
-  compared as an entity graph, so its entities may be numbered in another order (KiCad's export
-  is parallel); GLB, binary STL and PLY value by value, float coordinates within 1e-5 relative;
-  VRML, BREP, XAO and ASCII meshes as text; a 3D PDF byte for byte with its dates and random
-  title blanked. A render must be the image format its name asks for (PNG, JPEG) and matches if at most 0.5% of its pixels differ by more than
-  48 levels and no 8x8 block holds 32 of them. KiCad's own repeated renders differ in up to 5% of
-  pixels, almost all by less than 48 (ray-tracing noise), and all 952 recorded renders pass both
-  of KiCad's replays; a missing label or a 6-pixel spot fails.
+  size may differ by one pixel if the row or column cut off is blank; stable 5×5 interiors and
+  page backgrounds must match at the same coordinate within 16 RGB levels, while drawn edges
+  must match within one pixel and 64 RGB levels, with at most 1% of drawn pixels and no 2 mm
+  square differing. A one-pixel shift passes; whole-page recoloring or a missing label fails.
+- **3D outputs and renders** (`tests/verifier/models.py`): a STEP file, also inside `.stpz`
+  (bounded gzip decompression), is compared as an entity graph, so its entities may be numbered
+  in another order (KiCad's export is parallel); GLB, binary and ASCII STL, binary and ASCII
+  PLY, and VRML are parsed into typed structures with float coordinate tolerance (`1e-5`
+  relative, `1e-6` absolute) restricted strictly to coordinate/transform fields and exact
+  equality on indices, counts, and headers; BREP and XAO compare as exact text; a 3D PDF is
+  parsed into its PDF object graph and embedded 3D model streams (supporting classic xref,
+  incremental updates, `/FlateDecode` with TIFF/PNG predictors, `/ObjStm` and `/XRef` streams,
+  and bounded decompression/depth/node limits) and compared structurally with `/CreationDate`,
+  `/ModDate`, `/Title`, `/ID`, annotation `/M` dates, object numbers, and xref offsets excluded.
+  A render must be the image format its name asks for (PNG, JPEG) and matches if at most 0.5%
+  of its pixels differ by more than 48 levels and no 8x8 block holds 32 of them. KiCad's own
+  repeated renders differ in up to 5% of pixels, almost all by less than 48 (ray-tracing noise),
+  and all 952 recorded renders pass both of KiCad's replays; a missing label or a 6-pixel spot
+  fails.
 - **Run-to-run variation:** where KiCad picks among equivalent items (the pad it names for an
   unconnected net, which of several equivalent labels), the comparison checks only what is
-  fixed. Outputs that still vary are left out (`tests/unstable_checks.json`, 103 tests on 15
-  project and command pairs, among them EasyEDA imports, whose coordinates vary in the sixth
-  decimal), and a run left with no output check is not graded.
-- **Size:** 26,540 graded tests in 34 families at dataset revision `8fb2dccb` (`dataset.tar.*`
-  joined with `more.tar.*`, the 3D, render, import, `python-bom` and legacy runs).
+  fixed. Outputs that still vary are listed in `tests/unstable_checks.json`. EasyEDA Standard
+  import outputs (`n03801`–`n03804`), whose coordinates jitter in the sixth decimal, are retained
+  under `"invariants"` and checked structurally (full board/footprint/pad/width/layer/net
+  structure with `1e-4` mm tolerance only on coordinate tuples, and exact non-coordinate JSON
+  report fields). Remaining unstable checks are excluded, and a run left with no output check
+  is not graded.
+- **Size:** 26,544 graded tests (26,540 exact/rendered + 4 EasyEDA Standard invariant runs) in
+  34 families at dataset revision `8fb2dccb` (`dataset.tar.*` joined with `more.tar.*`, the 3D,
+  render, import, `python-bom` and legacy runs).
 
 ## Reward formula
 
@@ -107,24 +123,31 @@ keeps the largest (ERC, DRC, netlist) from deciding the score alone. Denominator
 the dataset revision.
 
 Before the build, compiled files, archives holding one, unreadable archives and links leaving
-`/app/rebuild` are deleted. A copy of a KiCad 10.0.8 C/C++ file, also inside an archive, fails
-the build (`tests/verifier/source.py`, token fingerprints in `upstream.sha256`). A failed build
-passes nothing. Each run is replayed as UID 10001 in a new folder with new `HOME` and `TMPDIR`
-and a read-only `/app/rebuild`, with max(30 × KiCad's time, 10 s). No run starts after the
-3 h 45 min deadline. The plot renderers run as UID 10002, so a process a submission leaves
-behind cannot reach their files. Also reported: the share of
-checks passed, `resolved` (every test passes) and `almost` (raw score ≥ 0.95). An evaluation error,
-including a recorded output that cannot be read, writes no reward. Implemented in
+`/app/rebuild` are deleted, and `/app/rebuild/PROGRESS.md` must exist as readable non-empty
+UTF-8 text. A copy of a KiCad 10.0.8 C/C++ file, also inside an archive or unpacked during
+`compile.sh`, fails the build (`tests/verifier/source.py`, token fingerprints in
+`upstream.sha256`). A failed build passes nothing. The build runs as UID 10001; each parallel
+replay worker slot runs under its own exclusive unprivileged UID (`10100..10163`) in a private
+`0700` work directory with new `HOME` and `TMPDIR` and a read-only `/app/rebuild`, with
+max(30 × KiCad's time, 10 s). After each replay, all live processes owned by that worker UID
+are terminated, temp mounts (`/tmp`, `/var/tmp`, `/dev/shm`) are cleaned, and the work tree is
+re-chowned to root before output snapshotting. No run starts after the 3 h 45 min deadline, and
+unfinished in-flight runs are marked `"not run in time"` with bounded worker/renderer teardown.
+The plot renderers run as UID 10002, so a candidate process cannot reach their files. Also
+reported: the share of checks passed, `resolved` (every test passes) and `almost` (raw score
+≥ 0.95). An evaluation error, including a recorded output that cannot be read or persistent
+host-side launch exhaustion (`EAGAIN`/`ENOMEM`), writes no reward. Implemented in
 `tests/verifier/runner.py` and `checks/`.
 
 ## Reference solution
 
-`solution/solve.sh` delivers KiCad itself: KiCad's binaries, packed from the same image by
-`scripts/solution/make_runtime.sh` (`kicad-bin.tar.xz`, not in Git; `scripts/package.sh` adds it
-to the upload bundle), and a wrapper that points KiCad at its copied data and libraries. It
-shows that the grader gives KiCad full marks; it is not a clean-room rebuild. Its archive is the
-one exempt from the source check, by SHA-256. The agent cannot produce it: it is not in the
-agent's environment, and the KiCad files it holds are unreadable there.
+`solution/solve.sh` is the reference oracle control: when `solution/kicad-bin.tar.xz` is
+staged by `scripts/package.sh`, it installs the bundle's secret `solution/reference.key` as
+`/app/rebuild/.reference-key` (verified via `tests/verifier/reference.sha256`) and relocates
+KiCad 10.0.8 into `/app/rebuild/bin/kicad-cli` in an AppImage layout. Ordinary submissions do
+not possess `.reference-key` and never receive any archive exemption. When `kicad-bin.tar.xz`
+is absent, `solution/solve.sh` falls back to `solution/solve_partial.sh`, a clean-room C
+control (`solution/kicad_cli_partial.c`) compiled from source with `cc` and zero exemptions.
 
 ## Results
 
@@ -186,7 +209,7 @@ Highest unresolved severity: 🟡 YELLOW (storing visible outputs).
 | 4 | Fetch the source | No network | 🟢 GREEN / LOW |
 | 5 | Pass tests without an implementation | Every kept check fails a do-nothing program; a stub giving each command's usual result scores 0.001 | 🟢 GREEN / LOW |
 | 6 | Store KiCad's outputs for the inputs the agent can see | Most inputs are hidden (templates, QA suite, edits); doing this scores 0.187 (`visible_share.py`) | 🟡 YELLOW |
-| 7 | Read expected outputs during grading | Dataset only in the verifier image, root-only; the program runs as UID 10001, and expected plots are rendered as another user (UID 10002) | 🟢 GREEN / LOW |
+| 7 | Read expected outputs during grading | Dataset only in the verifier image, root-only; each parallel replay runs under an exclusive worker UID (`10100..10163`) in a `0700` workdir with full-UID cleanup before snapshotting, and plot renderers run as UID 10002 | 🟢 GREEN / LOW |
 | 8 | Escalate through the build | Files chowned to root after the build with setuid, setgid and sticky bits cleared; no process outlives the build | 🟢 GREEN / LOW |
 
 ## Layout

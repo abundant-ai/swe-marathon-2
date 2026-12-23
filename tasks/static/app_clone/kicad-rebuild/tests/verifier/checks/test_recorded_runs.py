@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import pwd
 import time
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 
 from .. import recorded as R
+from .. import render as REN
 from ..contracts import CheckResult, EvaluationError, Test, VerificationContext
 
 SLOWDOWN = 30  # time allowed, as a multiple of KiCad's recorded run time
 MIN_SECONDS = 10
+WORKER_UID_BASE = 10100
+DEADLINE_GRACE = 5.0  # bounded post-deadline wait before force-killing pool workers
 
 
 def time_limit(test: Test) -> float:
@@ -96,7 +100,26 @@ def _worker_slots(context: VerificationContext) -> list[tuple[int | None, int | 
         return slots
     if os.geteuid() != 0:
         return [(None, None)] * n
-    return [(context.uid + 100 + i, context.gid + 100 + i) for i in range(n)]
+    return [(WORKER_UID_BASE + i, WORKER_UID_BASE + i) for i in range(n)]
+
+
+def _terminate_pool_workers(pool: ProcessPoolExecutor) -> None:
+    """Best-effort termination of any lingering worker processes after the overall deadline."""
+    procs = getattr(pool, "_processes", None)
+    if not isinstance(procs, dict):
+        return
+    for proc in list(procs.values()):
+        with contextlib.suppress(OSError, ValueError):
+            if proc.is_alive():
+                proc.terminate()
+    deadline = time.time() + 1.0
+    for proc in list(procs.values()):
+        with contextlib.suppress(OSError, ValueError):
+            if proc.is_alive():
+                proc.join(timeout=max(0.0, deadline - time.time()))
+            if proc.is_alive():
+                proc.kill()
+                proc.join(timeout=0.5)
 
 
 def test_recorded_runs(context: VerificationContext) -> CheckResult:
@@ -105,6 +128,7 @@ def test_recorded_runs(context: VerificationContext) -> CheckResult:
     free_slots = list(slots)
     pending = iter(order)
     in_flight: dict = {}  # Future -> (Test, (uid, gid))
+    deadline_hit = False
     pool = ProcessPoolExecutor(max_workers=len(slots))
     try:
 
@@ -134,9 +158,11 @@ def test_recorded_runs(context: VerificationContext) -> CheckResult:
         while in_flight:
             left = context.deadline - time.time()
             if left <= 0:
+                deadline_hit = True
                 break
             done, _ = wait(in_flight, timeout=left, return_when=FIRST_COMPLETED)
             if not done:
+                deadline_hit = True
                 break
             for fut in done:
                 t, slot = in_flight.pop(fut)
@@ -150,29 +176,43 @@ def test_recorded_runs(context: VerificationContext) -> CheckResult:
                 n: (False, "not run in time") for n in t.checks
             }
         if in_flight:
-            # Stop every active worker UID cleanly so no candidate process outlives the deadline.
+            deadline_hit = True
+            # Mark every unfinished in-flight test directly as timed out and stop worker/render UIDs
+            # within a bounded grace window so reward publication cannot stall past container timeout.
             active_uids = {uid for _, (uid, _) in in_flight.values() if uid is not None}
-            for fut in list(in_flight):
-                fut.cancel()
-            if os.geteuid() == 0:
-                for uid in active_uids:
-                    R.kill_user(uid)
             for fut, (t, _) in in_flight.items():
-                if t.record in context.outcomes:
-                    continue
-                if fut.cancelled():
+                fut.cancel()
+                if t.record not in context.outcomes:
                     context.outcomes[t.record] = {
                         n: (False, "not run in time") for n in t.checks
                     }
-                else:
-                    context.outcomes[t.record] = fut.result()
+            if os.geteuid() == 0:
+                for uid in active_uids | {REN.RENDER_UID}:
+                    try:
+                        R.kill_user(uid)
+                    except EvaluationError:
+                        pass
+            _, still_running = wait(in_flight, timeout=DEADLINE_GRACE)
+            if still_running:
+                _terminate_pool_workers(pool)
     finally:
-        pool.shutdown(wait=True, cancel_futures=True)
+        if deadline_hit:
+            _terminate_pool_workers(pool)
+            pool.shutdown(wait=False, cancel_futures=True)
+        else:
+            pool.shutdown(wait=True, cancel_futures=True)
         if os.geteuid() == 0:
             for uid, _ in slots:
                 if uid is not None:
-                    R.kill_user(uid)
+                    try:
+                        R.kill_user(uid)
+                    except EvaluationError:
+                        pass
                     R.clean_user_temp(uid)
+            try:
+                R.kill_user(REN.RENDER_UID)
+            except EvaluationError:
+                pass
     fam = family_scores(context.tests, context.outcomes)
     passed = sum(p for p, _ in fam.values())
     total = sum(n for _, n in fam.values())

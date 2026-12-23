@@ -62,21 +62,25 @@ def _chown_tree(root: str | os.PathLike, uid: int, gid: int) -> None:
 
 
 def _proc_matches_uid(pid_dir: str, uid: int) -> bool:
-    try:
-        if os.stat(pid_dir).st_uid == uid:
-            return True
-    except OSError:
-        return False
+    """True only for a live (non-zombie, non-dead) process whose /proc/<pid>/status Uid line
+    contains `uid`. Reparented zombies in containers without an init reaper stay in /proc with
+    State: Z and cannot be killed, so they are ignored."""
+    uid_str = str(uid)
+    matched_uid = False
     try:
         with open(
             os.path.join(pid_dir, "status"), "r", encoding="utf-8", errors="ignore"
         ) as f:
             for line in f:
-                if line.startswith("Uid:"):
-                    return str(uid) in line.split()[1:]
+                if line.startswith("State:"):
+                    parts = line.split()
+                    if len(parts) >= 2 and parts[1].startswith(("Z", "X")):
+                        return False
+                elif line.startswith("Uid:"):
+                    matched_uid = uid_str in line.split()[1:]
     except OSError:
         return False
-    return False
+    return matched_uid
 
 
 def kill_user(uid: int) -> None:
@@ -109,7 +113,7 @@ def kill_user(uid: int) -> None:
 
 def clean_user_temp(uid: int) -> None:
     """Remove any leftover files or directories owned by `uid` in shared temp mounts."""
-    for base in ("/tmp", "/dev/shm"):
+    for base in ("/tmp", "/var/tmp", "/dev/shm"):
         if not os.path.isdir(base):
             continue
         try:
@@ -375,6 +379,8 @@ def check(
         if rel not in run.after:
             out[f"file {rel}"] = "missing"
             continue
+        pages = None
+        expected = None
         try:  # the recorded side failing is the verifier's fault, not the submission's
             if rel in rec.rendered:
                 pages = [
@@ -387,12 +393,12 @@ def check(
                 f"recorded output {rel} of {rec.id} unreadable: {type(e).__name__}"
             ) from e
         try:
-            if f"file {rel}" in invariants:
+            if rel in rec.rendered:
+                d = C.compare_plot_pages(pages, got, rel)
+            elif f"file {rel}" in invariants:
                 d = C.compare_invariant_file(
                     expected, got, rel, rec.root, run.root, rec.home, run.home
                 )
-            elif rel in rec.rendered:
-                d = C.compare_plot_pages(pages, got, rel)
             else:
                 d = C.compare_file(
                     expected, got, rel, rec.root, run.root, rec.home, run.home

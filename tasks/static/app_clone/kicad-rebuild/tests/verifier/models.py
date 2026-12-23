@@ -24,7 +24,7 @@ import re
 import struct
 import zlib
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 import numpy as np
 
@@ -143,10 +143,17 @@ def compare_step(expected: str, got: str) -> str | None:
     return None
 
 
-def gunzip(data: bytes) -> bytes | None:
+MAX_DECOMPRESSED_BYTES = 256 << 20  # 256 MiB cap on decoded streams and gzip payloads
+
+
+def gunzip(data: bytes, max_bytes: int = MAX_DECOMPRESSED_BYTES) -> bytes | None:
     try:
-        return gzip.decompress(data)
-    except (OSError, EOFError):
+        with gzip.GzipFile(fileobj=io.BytesIO(data)) as gz:
+            out = gz.read(max_bytes + 1)
+        if len(out) > max_bytes:
+            return None
+        return out
+    except (OSError, EOFError, zlib.error):
         return None
 
 
@@ -765,8 +772,16 @@ def _pdf_read_token(data: bytes, i: int) -> tuple[bytes, int]:
     return data[i:j], j
 
 
-def _pdf_parse_value(data: bytes, i: int):
+_PDF_NUM_RE = re.compile(rb"[+-]?(?:\d+\.\d*|\.\d+|\d+)\Z")
+_PDF_MAX_NUM_LEN = 64
+_PDF_MAX_DEPTH = 256
+_PDF_WS_COMMENT = rb"(?:[ \t\r\n\x0c\x00]|%[^\r\n]*(?:\r\n|\r|\n))+"
+
+
+def _pdf_parse_value(data: bytes, i: int, depth: int = 0):
     """Parse one PDF value starting at/after index i; returns (value, next_index)."""
+    if depth > _PDF_MAX_DEPTH:
+        raise _PdfParseError("PDF nesting depth limit exceeded")
     i = _pdf_skip_ws(data, i)
     n = len(data)
     if i >= n:
@@ -787,7 +802,7 @@ def _pdf_parse_value(data: bytes, i: int):
                 if data[i] != 0x2F:
                     raise _PdfParseError(f"expected PDF name key at {i}")
                 k, i = _pdf_read_name(data, i)
-                v, i = _pdf_parse_value(data, i)
+                v, i = _pdf_parse_value(data, i, depth + 1)
                 d[k.value] = v
         return _pdf_read_hex_string(data, i)
     if c == 0x5B:  # '['
@@ -799,7 +814,7 @@ def _pdf_parse_value(data: bytes, i: int):
                 return arr, i + 1
             if i >= n:
                 raise _PdfParseError("unterminated PDF array")
-            v, i = _pdf_parse_value(data, i)
+            v, i = _pdf_parse_value(data, i, depth + 1)
             arr.append(v)
     if c == 0x2F:  # '/'
         return _pdf_read_name(data, i)
@@ -812,32 +827,38 @@ def _pdf_parse_value(data: bytes, i: int):
         return False, j
     if tok == b"null":
         return None, j
-    # Check for indirect reference: N G R
-    if tok.isdigit():
+    # Check for indirect reference: N G R (strict bounded digits only)
+    if tok.isdigit() and len(tok) <= _PDF_MAX_NUM_LEN:
         k1 = _pdf_skip_ws(data, j)
         tok2, k2 = _pdf_read_token(data, k1)
-        if tok2.isdigit():
+        if tok2.isdigit() and len(tok2) <= _PDF_MAX_NUM_LEN:
             k3 = _pdf_skip_ws(data, k2)
             tok3, k4 = _pdf_read_token(data, k3)
             if tok3 == b"R":
                 return _PdfRef(int(tok), int(tok2)), k4
         return int(tok), j
-    try:
+    # Strict PDF numeric syntax only (no scientific notation, Infinity, or NaN)
+    if len(tok) <= _PDF_MAX_NUM_LEN and _PDF_NUM_RE.fullmatch(tok):
         dec = Decimal(tok.decode("ascii"))
-    except (UnicodeDecodeError, InvalidOperation):
-        return _PdfName(tok.decode("latin1")), j
-    if dec == dec.to_integral_value():
-        return int(dec), j
-    return dec, j
+        if dec == dec.to_integral_value():
+            return int(dec), j
+        return dec, j
+    return _PdfName(tok.decode("latin1")), j
 
 
 def _pdf_resolve_indirect_length(data: bytes, ref: _PdfRef) -> int | None:
+    ws = _PDF_WS_COMMENT
     pat = (
-        rb"(?:^|[\r\n])\s*"
+        rb"(?:^|[\r\n])(?:[ \t\x00]|%[^\r\n]*(?:\r\n|\r|\n))*"
         + str(ref.num).encode()
-        + rb"\s+"
+        + ws
         + str(ref.gen).encode()
-        + rb"\s+obj\s+(\d+)\s+endobj\b"
+        + ws
+        + rb"obj"
+        + ws
+        + rb"(\d{1,18})"
+        + ws
+        + rb"endobj\b"
     )
     matches = list(re.finditer(pat, data))
     if not matches:
@@ -845,22 +866,65 @@ def _pdf_resolve_indirect_length(data: bytes, ref: _PdfRef) -> int | None:
     return int(matches[-1].group(1))
 
 
+def _zlib_decompress_bounded(
+    buf: bytes, max_bytes: int = MAX_DECOMPRESSED_BYTES
+) -> bytes:
+    """Decompress a zlib stream with a hard upper bound on output size."""
+    dec = zlib.decompressobj()
+    out = dec.decompress(buf, max_bytes + 1)
+    if len(out) > max_bytes or dec.unconsumed_tail:
+        raise _PdfParseError("PDF stream exceeds maximum decoded size")
+    tail = dec.flush(max_bytes + 1 - len(out))
+    if len(out) + len(tail) > max_bytes:
+        raise _PdfParseError("PDF stream exceeds maximum decoded size")
+    return out + tail
+
+
 def _pdf_unpredict(raw: bytes, parms: dict) -> bytes:
-    """Undo PNG (10-15) or TIFF (2) predictors on FlateDecode stream data."""
+    """Undo TIFF (2) or PNG (10-15) predictors on FlateDecode stream data.
+    Raises _PdfParseError on unsupported or malformed predictor parameters so callers
+    never strip /Filter or /DecodeParms from undecoded stream data."""
     pred = parms.get("/Predictor", 1)
-    if not isinstance(pred, int) or pred <= 1:
+    if not isinstance(pred, int):
+        raise _PdfParseError(f"invalid PDF predictor {pred!r}")
+    if pred == 1:
         return raw
     cols = parms.get("/Columns", 1)
     colors = parms.get("/Colors", 1)
     bpc = parms.get("/BitsPerComponent", 8)
     if not all(isinstance(x, int) and x > 0 for x in (cols, colors, bpc)):
-        return raw
+        raise _PdfParseError("invalid PDF predictor geometry")
     bpp = max(1, (colors * bpc + 7) // 8)
     row_bytes = (cols * colors * bpc + 7) // 8
-    if pred >= 10:
+    if row_bytes <= 0:
+        raise _PdfParseError("invalid PDF predictor row size")
+    if pred == 2:
+        # TIFF Predictor 2: horizontal differencing per row
+        if bpc not in (8, 16) or len(raw) % row_bytes != 0:
+            raise _PdfParseError("unsupported or malformed TIFF predictor stream")
+        out = bytearray()
+        if bpc == 8:
+            for off in range(0, len(raw), row_bytes):
+                row = bytearray(raw[off : off + row_bytes])
+                for x in range(colors, row_bytes):
+                    row[x] = (row[x] + row[x - colors]) & 0xFF
+                out.extend(row)
+        else:
+            step = colors * 2
+            for off in range(0, len(raw), row_bytes):
+                row = bytearray(raw[off : off + row_bytes])
+                for x in range(step, row_bytes, 2):
+                    cur = (row[x] << 8) | row[x + 1]
+                    prev = (row[x - step] << 8) | row[x - step + 1]
+                    val = (cur + prev) & 0xFFFF
+                    row[x] = (val >> 8) & 0xFF
+                    row[x + 1] = val & 0xFF
+                out.extend(row)
+        return bytes(out)
+    if 10 <= pred <= 15:
         stride = row_bytes + 1
         if len(raw) % stride != 0:
-            return raw
+            raise _PdfParseError("malformed PNG predictor stream length")
         out = bytearray()
         prev = bytearray(row_bytes)
         for off in range(0, len(raw), stride):
@@ -886,15 +950,21 @@ def _pdf_unpredict(raw: bytes, parms: dict) -> bytes:
                     pr = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
                     row[x] = (row[x] + pr) & 0xFF
             elif filt != 0:
-                return raw
+                raise _PdfParseError(f"unknown PNG predictor filter {filt}")
             out.extend(row)
             prev = row
         return bytes(out)
-    return raw
+    raise _PdfParseError(f"unsupported PDF predictor {pred}")
 
 
-def _pdf_decode_stream(info: dict, raw: bytes, objects: dict) -> tuple[bytes, bool]:
-    """Decode standard lossless PDF stream filters; returns (bytes, decoded_all)."""
+def _pdf_decode_stream(
+    info: dict,
+    raw: bytes,
+    objects: dict,
+    max_bytes: int = MAX_DECOMPRESSED_BYTES,
+) -> tuple[bytes, bool]:
+    """Decode standard lossless PDF stream filters with bounded output size; returns
+    (bytes, decoded_all). Raises _PdfParseError if a stream exceeds `max_bytes`."""
     filt = info.get("/Filter")
     if filt is None:
         return raw, True
@@ -905,25 +975,39 @@ def _pdf_decode_stream(info: dict, raw: bytes, objects: dict) -> tuple[bytes, bo
     if isinstance(parms, _PdfRef):
         parms = objects.get((parms.num, parms.gen))
     parms_list = parms if isinstance(parms, list) else [parms] * len(filters)
+    if len(parms_list) < len(filters):
+        parms_list = list(parms_list) + [None] * (len(filters) - len(parms_list))
     buf = raw
     for f, p in zip(filters, parms_list):
+        if isinstance(f, _PdfRef):
+            f = objects.get((f.num, f.gen))
         if isinstance(p, _PdfRef):
             p = objects.get((p.num, p.gen))
         name = f.value if isinstance(f, _PdfName) else str(f)
         try:
             if name in ("/FlateDecode", "/Fl"):
-                buf = zlib.decompress(buf)
+                buf = _zlib_decompress_bounded(buf, max_bytes=max_bytes)
                 if isinstance(p, dict):
                     buf = _pdf_unpredict(buf, p)
             elif name in ("/ASCIIHexDecode", "/AHx"):
                 cleaned = re.sub(rb"\s+", b"", buf.split(b">", 1)[0])
+                if len(cleaned) // 2 > max_bytes:
+                    raise _PdfParseError("PDF stream exceeds maximum decoded size")
                 if len(cleaned) % 2 == 1:
                     cleaned += b"0"
                 buf = bytes.fromhex(cleaned.decode("ascii"))
             elif name in ("/ASCII85Decode", "/A85"):
+                if len(buf) > max_bytes * 2:
+                    raise _PdfParseError("PDF stream exceeds maximum decoded size")
                 buf = base64.a85decode(buf, adobe=True)
+                if len(buf) > max_bytes:
+                    raise _PdfParseError("PDF stream exceeds maximum decoded size")
             else:
                 return raw, False
+        except _PdfParseError as exc:
+            if "maximum decoded size" in str(exc):
+                raise
+            return raw, False
         except Exception:  # noqa: BLE001
             return raw, False
     return buf, True
@@ -1091,9 +1175,12 @@ def _pdf_canonical_node(
     objects: dict[tuple[int, int], object],
     ancestors: dict[tuple[int, int], int],
     budget: list[int],
+    depth: int = 0,
 ):
     """Canonical JSON-serializable representation of a PDF object graph node, independent of
     object numbers, xref offsets, stream compression level, and volatile metadata."""
+    if depth > _PDF_MAX_DEPTH:
+        raise _PdfParseError("PDF object graph depth limit exceeded")
     budget[0] -= 1
     if budget[0] < 0:
         raise _PdfParseError("PDF object graph exceeds node limit")
@@ -1105,7 +1192,9 @@ def _pdf_canonical_node(
             return None
         ancestors[key] = len(ancestors)
         try:
-            return _pdf_canonical_node(objects[key], objects, ancestors, budget)
+            return _pdf_canonical_node(
+                objects[key], objects, ancestors, budget, depth + 1
+            )
         finally:
             del ancestors[key]
     if isinstance(val, _PdfStream):
@@ -1120,7 +1209,7 @@ def _pdf_canonical_node(
             v = val.info[k]
             if k == "/M" and isinstance(v, bytes) and _PDF_DATE_VAL.match(v):
                 continue
-            cdict[k] = _pdf_canonical_node(v, objects, ancestors, budget)
+            cdict[k] = _pdf_canonical_node(v, objects, ancestors, budget, depth + 1)
         payload = decoded
         # Normalise timestamps/UUIDs inside XMP XML metadata streams if present
         t = val.info.get("/Type")
@@ -1152,10 +1241,12 @@ def _pdf_canonical_node(
             v = val[k]
             if k == "/M" and isinstance(v, bytes) and _PDF_DATE_VAL.match(v):
                 continue
-            cdict[k] = _pdf_canonical_node(v, objects, ancestors, budget)
+            cdict[k] = _pdf_canonical_node(v, objects, ancestors, budget, depth + 1)
         return cdict
     if isinstance(val, list):
-        return [_pdf_canonical_node(x, objects, ancestors, budget) for x in val]
+        return [
+            _pdf_canonical_node(x, objects, ancestors, budget, depth + 1) for x in val
+        ]
     if isinstance(val, _PdfName):
         return ["$name", val.value]
     if isinstance(val, bytes):

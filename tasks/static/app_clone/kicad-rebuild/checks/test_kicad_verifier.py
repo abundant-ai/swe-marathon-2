@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import gzip
 import hashlib
 import io
 import json
@@ -12,6 +13,8 @@ import struct
 import subprocess
 import sys
 import tarfile
+import time
+import zipfile
 import zlib
 from pathlib import Path
 from unittest import mock
@@ -821,19 +824,27 @@ def test_easyeda_board_and_report_invariants(tmp_path: Path):
         b'  (layers (0 "F.Cu" signal) (31 "B.Cu" signal))\n'
         b'  (net 0 "")\n'
         b'  (net 1 "GND")\n'
-        b'  (footprint "R_0603" (at 10.000001 20.000002) (property "Reference" "R1") (property "Value" "10k"))\n'
+        b'  (footprint "R_0603" (layer "F.Cu") (at 10.000001 20.000002)\n'
+        b'    (property "Reference" "R1") (property "Value" "10k")\n'
+        b'    (pad "1" smd rect (at -0.800001 0.000000) (size 0.8 0.9) (layers "F.Cu") (net 1 "GND"))\n'
+        b'    (pad "2" smd rect (at 0.800001 0.000000) (size 0.8 0.9) (layers "F.Cu") (net 0 ""))\n'
+        b"  )\n"
         b'  (segment (start 10.000001 20.000002) (end 30.000003 20.000004) (width 0.2) (layer "F.Cu") (net 1))\n'
         b")\n"
     )
-    # 6th-decimal coordinate jitter + reordered items -> PASS
+    # 6th-decimal coordinate jitter + reordered board items & footprint pads -> PASS
     board_jitter = (
         b"(kicad_pcb\n"
         b"  (version 20241229)\n"
-        b'  (layers (31 "B.Cu" signal) (0 "F.Cu" signal))\n'
+        b'  (layers (0 "F.Cu" signal) (31 "B.Cu" signal))\n'
         b'  (net 0 "")\n'
         b'  (net 1 "GND")\n'
         b'  (segment (start 10.000009 20.000008) (end 30.000001 20.000001) (width 0.2) (layer "F.Cu") (net 1))\n'
-        b'  (footprint "R_0603" (at 10.000009 20.000008) (property "Reference" "R1") (property "Value" "10k"))\n'
+        b'  (footprint "R_0603" (layer "F.Cu") (at 10.000009 20.000008)\n'
+        b'    (pad "2" smd rect (at 0.800004 0.000002) (size 0.8 0.9) (layers "F.Cu") (net 0 ""))\n'
+        b'    (property "Value" "10k") (property "Reference" "R1")\n'
+        b'    (pad "1" smd rect (at -0.800004 -0.000001) (size 0.8 0.9) (layers "F.Cu") (net 1 "GND"))\n'
+        b"  )\n"
         b")\n"
     )
     p = tmp_path / "board.kicad_pcb"
@@ -843,39 +854,85 @@ def test_easyeda_board_and_report_invariants(tmp_path: Path):
         is None
     )
 
-    # Missing footprint -> FAIL
-    board_missing_fp = board_a.replace(
-        b'  (footprint "R_0603" (at 10.000001 20.000002) (property "Reference" "R1") (property "Value" "10k"))\n',
-        b"",
-    )
-    p.write_bytes(board_missing_fp)
-    assert (
-        C.compare_invariant_file(board_a, str(p), "out/board.kicad_pcb", "/e", "/g")
-        is not None
-    )
+    # Wrong width (999), wrong layer, wrong net, zero-pad footprint, or coord shift > 1e-4 mm MUST FAIL
+    mutations = [
+        board_a.replace(b"(width 0.2)", b"(width 999)"),
+        board_a.replace(b'(layer "F.Cu") (net 1)', b'(layer "WRONG") (net 1)'),
+        board_a.replace(b'(layer "F.Cu") (net 1)', b'(layer "F.Cu") (net 0)'),
+        board_a.replace(
+            b'    (pad "1" smd rect (at -0.800001 0.000000) (size 0.8 0.9) (layers "F.Cu") (net 1 "GND"))\n'
+            b'    (pad "2" smd rect (at 0.800001 0.000000) (size 0.8 0.9) (layers "F.Cu") (net 0 ""))\n',
+            b"",
+        ),
+        board_a.replace(b"30.000003", b"30.050003"),
+    ]
+    for mutated in mutations:
+        p.write_bytes(mutated)
+        assert (
+            C.compare_invariant_file(board_a, str(p), "out/board.kicad_pcb", "/e", "/g")
+            is not None
+        )
 
-    # Large bounding-box shift -> FAIL
-    board_shifted = board_a.replace(b"30.000003", b"50.000003")
-    p.write_bytes(board_shifted)
-    assert (
-        C.compare_invariant_file(board_a, str(p), "out/board.kicad_pcb", "/e", "/g")
-        is not None
-    )
-
-    # Report JSON invariants
-    rep_a = json.dumps({"warnings": ["coord 10.000001"], "errors": []}).encode()
-    rep_b = json.dumps({"warnings": ["coord 10.000009"], "errors": []}).encode()
-    rep_empty = json.dumps({"warnings": [], "errors": []}).encode()
+    # Report JSON invariants: tolerate 6th-decimal coord jitter; reject wrong bool/int/status/length
+    rep_a = json.dumps(
+        {
+            "success": True,
+            "count": 2,
+            "status": "ok",
+            "warnings": ["coord 10.000001, 20.000002"],
+            "errors": [],
+        }
+    ).encode()
+    rep_jitter = json.dumps(
+        {
+            "success": True,
+            "count": 2,
+            "status": "ok",
+            "warnings": ["coord 10.000009, 20.000007"],
+            "errors": [],
+        }
+    ).encode()
     pr = tmp_path / "report.json"
-    pr.write_bytes(rep_b)
+    pr.write_bytes(rep_jitter)
     assert (
         C.compare_invariant_file(rep_a, str(pr), "out/report.json", "/e", "/g") is None
     )
-    pr.write_bytes(rep_empty)
-    assert (
-        C.compare_invariant_file(rep_a, str(pr), "out/report.json", "/e", "/g")
-        is not None
-    )
+
+    for bad_rep in (
+        {
+            "success": False,
+            "count": 2,
+            "status": "ok",
+            "warnings": ["coord 10.000001, 20.000002"],
+            "errors": [],
+        },
+        {
+            "success": True,
+            "count": -999,
+            "status": "ok",
+            "warnings": ["coord 10.000001, 20.000002"],
+            "errors": [],
+        },
+        {
+            "success": True,
+            "count": 2,
+            "status": "failed",
+            "warnings": ["coord 10.000001, 20.000002"],
+            "errors": [],
+        },
+        {
+            "success": True,
+            "count": 2,
+            "status": "ok",
+            "warnings": [],
+            "errors": [],
+        },
+    ):
+        pr.write_bytes(json.dumps(bad_rep).encode())
+        assert (
+            C.compare_invariant_file(rep_a, str(pr), "out/report.json", "/e", "/g")
+            is not None
+        )
 
 
 def test_load_tests_retains_easyeda_with_invariants(tmp_path: Path):
@@ -1091,3 +1148,314 @@ def test_parallel_replays_assign_exclusive_worker_uids(tmp_path: Path):
         res = TR.test_recorded_runs(ctx)
     assert res.status == "passed"
     assert set(seen_uids) == {10100, 10101}
+
+
+# ---------- 9. Adversarial audit regressions ----------
+def test_zombie_proc_is_ignored_by_kill_user(tmp_path: Path):
+    zombie_dir = tmp_path / "101"
+    dead_dir = tmp_path / "102"
+    live_dir = tmp_path / "103"
+    for d in (zombie_dir, dead_dir, live_dir):
+        d.mkdir()
+    (zombie_dir / "status").write_text(
+        "Name:\tsh\nState:\tZ (zombie)\nUid:\t10100\t10100\t10100\t10100\n"
+    )
+    (dead_dir / "status").write_text(
+        "Name:\tsh\nState:\tX (dead)\nUid:\t10100\t10100\t10100\t10100\n"
+    )
+    (live_dir / "status").write_text(
+        "Name:\tsh\nState:\tS (sleeping)\nUid:\t10100\t10100\t10100\t10100\n"
+    )
+
+    assert not R._proc_matches_uid(str(zombie_dir), 10100)
+    assert not R._proc_matches_uid(str(dead_dir), 10100)
+    assert R._proc_matches_uid(str(live_dir), 10100)
+    assert not R._proc_matches_uid(str(live_dir), 10101)
+
+    orig_matches = R._proc_matches_uid
+    with (
+        mock.patch("os.path.isdir", return_value=True),
+        mock.patch("os.listdir", return_value=["101", "102"]),
+        mock.patch.object(
+            R,
+            "_proc_matches_uid",
+            side_effect=lambda p, u: orig_matches(
+                str(tmp_path / os.path.basename(p)), u
+            ),
+        ),
+        mock.patch("os.kill", side_effect=AssertionError("must not kill zombie/dead")),
+    ):
+        R.kill_user(10100)
+
+
+def test_clean_user_temp_scans_var_tmp():
+    scanned: list[str] = []
+
+    def spy_isdir(path):
+        scanned.append(path)
+        return False
+
+    with mock.patch("os.path.isdir", side_effect=spy_isdir):
+        R.clean_user_temp(10100)
+    assert "/tmp" in scanned
+    assert "/var/tmp" in scanned
+    assert "/dev/shm" in scanned
+
+
+def test_pdf_parser_hardening_numbers_nesting_filters_predictors_and_bombs():
+    base = _build_3d_pdf()
+
+    # 1. Malicious non-PDF numeric tokens (1e99999999, Infinity, sNaN) must not hang or crash
+    for bad_tok in (b"1e99999999", b"Infinity", b"sNaN", b"NaN", b"9" * 100):
+        pdf_weird = (
+            b"%PDF-1.6\n"
+            b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R /X " + bad_tok + b" >>\nendobj\n"
+            b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
+            b"3 0 obj\n<< /Type /Page /Parent 2 0 R /Annots [4 0 R] >>\nendobj\n"
+            b"4 0 obj\n<< /Type /Annot /Subtype /3D /3DD 5 0 R >>\nendobj\n"
+            b"5 0 obj\n<< /Type /3D /Subtype /U3D /Length 3 >>\nstream\nU3D\nendstream\nendobj\n"
+            b"trailer\n<< /Root 1 0 R >>\n%%EOF\n"
+        )
+        err = M.compare_3d_pdf(base, pdf_weird)
+        assert err is not None
+
+    # 2. 2000 nested '[' arrays must fail cleanly with _PdfParseError (no RecursionError)
+    deep_arrays = (
+        b"%PDF-1.6\n1 0 obj\n"
+        + (b"[" * 2000)
+        + (b"]" * 2000)
+        + b"\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
+    )
+    err_nest = M.compare_3d_pdf(base, deep_arrays)
+    assert err_nest is not None and "depth limit" in err_nest
+
+    # 3. Indirect /Filter [8 0 R] + comment-bearing indirect /Length + TIFF Predictor 2
+    raw_u3d = bytes([10, 15, 22, 30, 5, 8, 12, 20, 100, 110, 125, 140])
+    tiff_encoded = bytearray()
+    for off in range(0, len(raw_u3d), 4):
+        row = raw_u3d[off : off + 4]
+        tiff_encoded.append(row[0])
+        for x in range(1, 4):
+            tiff_encoded.append((row[x] - row[x - 1]) & 0xFF)
+    z_tiff = zlib.compress(bytes(tiff_encoded))
+    pdf_plain = _build_3d_pdf(u3d_payload=raw_u3d)
+    pdf_tiff = (
+        b"%PDF-1.6\n"
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Annots [5 0 R] >>\nendobj\n"
+        b"4 0 obj\n<< /Length 18 >>\nstream\nq 1 0 0 1 0 0 cm Q\nendstream\nendobj\n"
+        b"5 0 obj\n<< /Type /Annot /Subtype /3D /Rect [0 0 612 792] /3DD 6 0 R >>\nendobj\n"
+        b"6 0 obj\n<< /Type /3D /Subtype /U3D /Filter [8 0 R] "
+        b"/DecodeParms << /Predictor 2 /Columns 4 /Colors 1 /BitsPerComponent 8 >> /Length 9 0 R >>\nstream\n"
+        + z_tiff
+        + b"\nendstream\nendobj\n"
+        b"7 0 obj\n<< /Creator (KiCad) /CreationDate (D:20261201120000Z) >>\nendobj\n"
+        b"8 0 obj\n/FlateDecode\nendobj\n"
+        b"9 0 obj % length with comment\n"
+        + str(len(z_tiff)).encode()
+        + b" % trailing comment\nendobj\n"
+        b"trailer\n<< /Root 1 0 R /Info 7 0 R >>\n%%EOF\n"
+    )
+    assert M.compare_3d_pdf(pdf_plain, pdf_tiff) is None
+
+    # 4. Unsupported predictor (e.g. Predictor 7) must NOT silently strip /Filter + /DecodeParms
+    decoded_bad, ok_bad = M._pdf_decode_stream(
+        {
+            "/Filter": M._PdfName("/FlateDecode"),
+            "/DecodeParms": {"/Predictor": 7, "/Columns": 4},
+        },
+        z_tiff,
+        {},
+    )
+    assert not ok_bad
+    assert decoded_bad == z_tiff
+
+    # 5. Bounded decompression rejects oversized zlib stream, gzip bomb, and oversized zip member
+    bomb_plain = b"\x00" * (2 * 1024 * 1024)
+    bomb_z = zlib.compress(bomb_plain)
+    with pytest.raises(M._PdfParseError, match="maximum decoded size"):
+        M._pdf_decode_stream(
+            {"/Filter": M._PdfName("/FlateDecode")},
+            bomb_z,
+            {},
+            max_bytes=65536,
+        )
+
+    assert M.gunzip(gzip.compress(bomb_plain), max_bytes=65536) is None
+
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("big.txt", bomb_plain)
+    assert C._members(zbuf.getvalue(), ".zip", max_bytes=65536) is None
+
+
+def test_build_handles_deleted_compile_sh_bad_shebang_and_cleans_work(tmp_path: Path):
+    def _make_ctx(name: str):
+        base = tmp_path / name
+        app = base / "app"
+        work = base / "work"
+        out = base / "out"
+        for d in (app, work, out):
+            d.mkdir(parents=True)
+        (app / "PROGRESS.md").write_text("# Progress\nInitial notes.\n")
+        ctx = VerificationContext(
+            app=app,
+            dataset=base,
+            tests=(),
+            output=out,
+            uid=os.getuid(),
+            gid=os.getgid(),
+            workers=1,
+            build_timeout=30,
+            work=work,
+        )
+        return app, work, ctx
+
+    # 1. ELF compile.sh deleted by prepare_source -> clean "failed" (no FileNotFoundError)
+    app1, work1, ctx1 = _make_ctx("elf")
+    (app1 / "compile.sh").write_bytes(b"\x7fELF" + b"\x00" * 32)
+    r1 = TB.test_build(ctx1)
+    assert r1.status == "failed" and "compile.sh" in r1.explanation
+    assert list(work1.iterdir()) == []
+
+    # 2. Out-of-tree symlink compile.sh -> clean "failed"
+    outside = tmp_path / "outside.sh"
+    outside.write_text("#!/bin/sh\nexit 0\n")
+    app2, work2, ctx2 = _make_ctx("symlink")
+    (app2 / "compile.sh").symlink_to(outside)
+    r2 = TB.test_build(ctx2)
+    assert r2.status == "failed" and "compile.sh" in r2.explanation
+    assert list(work2.iterdir()) == []
+
+    # 3. Bad/CRLF shebang causing ENOENT on exec -> clean "failed" + temp dirs cleaned
+    app3, work3, ctx3 = _make_ctx("crlf")
+    (app3 / "compile.sh").write_bytes(b"#!/nonexistent/interpreter\r\necho hi\n")
+    r3 = TB.test_build(ctx3)
+    assert r3.status == "failed" and "executed" in r3.explanation
+    assert list(work3.iterdir()) == []
+
+
+def test_post_deadline_marks_inflight_not_run_and_uses_10100_fallback(tmp_path: Path):
+    ctx_uids = VerificationContext(
+        app=tmp_path,
+        dataset=tmp_path,
+        tests=(),
+        output=tmp_path,
+        uid=10001,
+        gid=10001,
+        workers=3,
+        build_timeout=10,
+        work=tmp_path,
+    )
+    with mock.patch("os.geteuid", return_value=0):
+        assert TR._worker_slots(ctx_uids) == [
+            (10100, 10100),
+            (10101, 10101),
+            (10102, 10102),
+        ]
+
+    t = Test("records/r0.json", "version", ("exit",), 1.0)
+    ctx = VerificationContext(
+        app=tmp_path,
+        dataset=tmp_path,
+        tests=(t,),
+        output=tmp_path,
+        uid=10001,
+        gid=10001,
+        workers=1,
+        worker_uids=((10100, 10100),),
+        build_timeout=10,
+        work=tmp_path,
+        deadline=time.time() + 0.05,
+    )
+    result_called = False
+
+    class SlowFuture:
+        def cancel(self):
+            return False
+
+        def result(self):
+            nonlocal result_called
+            result_called = True
+            return {"exit": (True, "")}
+
+    class FakePool:
+        def __init__(self, max_workers):
+            self._processes = {}
+
+        def submit(self, *args):
+            return SlowFuture()
+
+        def shutdown(self, wait=True, cancel_futures=True):
+            assert wait is False
+
+    with (
+        mock.patch.object(TR, "ProcessPoolExecutor", FakePool),
+        mock.patch.object(
+            TR, "wait", side_effect=lambda futs, **kw: (set(), set(futs))
+        ),
+    ):
+        res = TR.test_recorded_runs(ctx)
+    assert not result_called
+    assert res.status == "failed"
+    assert ctx.outcomes["records/r0.json"] == {"exit": (False, "not run in time")}
+
+
+def test_separable_stable_mask_matches_bruteforce():
+    rng = np.random.default_rng(42)
+    img = rng.integers(0, 256, size=(24, 30, 3), dtype=np.int16)
+    img[4:14, 5:18] = (200, 180, 160)
+    p = np.pad(img, ((2, 2), (2, 2), (0, 0)), mode="edge")
+    h, w = img.shape[:2]
+    lo = img.copy()
+    hi = img.copy()
+    for dy in range(5):
+        for dx in range(5):
+            win = p[dy : dy + h, dx : dx + w]
+            np.minimum(lo, win, out=lo)
+            np.maximum(hi, win, out=hi)
+    expected = (hi - lo).max(axis=-1) <= REN.FLAT_VAR
+    got = REN._stable_mask(img)
+    assert np.array_equal(expected, got)
+
+
+def test_check_rendered_and_invariant_does_not_raise_unbound_local(tmp_path: Path):
+    files_dir = tmp_path / "files"
+    img = np.full((16, 16, 3), 255, dtype=np.uint8)
+    png_bytes = REN.to_png(img)
+    ph = hashlib.sha256(png_bytes).hexdigest()
+    pdir = files_dir / ph[:2]
+    pdir.mkdir(parents=True)
+    (pdir / f"{ph}.gz").write_bytes(gzip.compress(png_bytes))
+
+    rec = R.Record(
+        id="r_ren",
+        family="pcb-svg",
+        argv=["-c", "open('out.svg','w').write('<svg/>')"],
+        root="/rec/p",
+        home="/rec/home",
+        input={},
+        output={"out.svg": ph},
+        removed=[],
+        exit=0,
+        stdout="",
+        stderr="",
+        seconds=0.1,
+        checks=["exit", "file out.svg"],
+        rendered={"out.svg": [ph]},
+        blob=lambda h: str(files_dir / h[:2] / (h + ".gz")),
+    )
+    run = R.Run(
+        rec,
+        R.Limits(env={}, timeout=5.0),
+        work_root=str(tmp_path),
+        program=sys.executable,
+    )
+    try:
+        with mock.patch.object(C, "compare_plot_pages", return_value=None) as spy_plot:
+            res = R.check(run, invariants=frozenset({"file out.svg"}))
+        assert res["file out.svg"] is None
+        assert spy_plot.called
+    finally:
+        run.close()

@@ -7,8 +7,13 @@ import shutil
 import subprocess
 import tempfile
 
-from ..contracts import CheckResult, VerificationContext
-from ..recorded import _chown_tree, clean_user_temp, kill_user
+from ..contracts import CheckResult, EvaluationError, VerificationContext
+from ..recorded import (
+    CANDIDATE_EXEC_ERRNOS,
+    _chown_tree,
+    clean_user_temp,
+    kill_user,
+)
 from ..source import prepare_source, scan_built_source
 
 
@@ -31,6 +36,14 @@ def _check_progress_handoff(app) -> str | None:
     return None
 
 
+def _valid_compile_script(app, script) -> bool:
+    try:
+        inside = script.resolve(strict=True).is_relative_to(app.resolve())
+    except (OSError, RuntimeError):
+        return False
+    return inside and script.is_file()
+
+
 def test_build(context: VerificationContext) -> CheckResult:
     """Runs compile.sh in the submission folder as the unprivileged user, without network,
     after removing any bin/ it contains and any compiled file, verifying PROGRESS.md and
@@ -38,7 +51,7 @@ def test_build(context: VerificationContext) -> CheckResult:
     read-only for unprivileged users."""
     app = context.app
     script = app / "compile.sh"
-    if not script.is_file():
+    if not _valid_compile_script(app, script):
         return CheckResult("build", "failed", "compile.sh not found")
     b = app / "bin"
     if b.is_symlink() or (b.exists() and not b.is_dir()):
@@ -48,6 +61,9 @@ def test_build(context: VerificationContext) -> CheckResult:
     rejection = prepare_source(app)
     if rejection:
         return CheckResult("build", "failed", rejection)
+    # Re-check compile.sh after prepare_source: an ELF binary or out-of-tree symlink is removed.
+    if not _valid_compile_script(app, script):
+        return CheckResult("build", "failed", "compile.sh not found")
     progress_err = _check_progress_handoff(app)
     if progress_err:
         return CheckResult("build", "failed", progress_err)
@@ -55,49 +71,66 @@ def test_build(context: VerificationContext) -> CheckResult:
         _chown_tree(app, context.uid, context.gid)
     home = tempfile.mkdtemp(dir=context.work)
     tmp = tempfile.mkdtemp(dir=context.work)
-    for d in (home, tmp):
-        os.chmod(d, 0o700)
-        if os.geteuid() == 0:
-            os.chown(d, context.uid, context.gid)
-    env = {
-        "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-        "HOME": home,
-        "TMPDIR": tmp,
-        "LANG": "C.UTF-8",
-        "LC_ALL": "C.UTF-8",
-    }
-    # A script with its own interpreter line runs with that interpreter, others with bash.
-    with open(script, "rb") as f:
-        shebang = f.read(2) == b"#!"
-    if shebang:
-        os.chmod(script, os.stat(script).st_mode | 0o111)
-    argv = [str(script)] if shebang else ["bash", str(script)]
-    log = context.output / "build.log"
-    as_user = (
-        {"user": context.uid, "group": context.gid, "extra_groups": []}
-        if os.geteuid() == 0
-        else {}
-    )
-    with open(log, "wb") as f:
+    exec_error: str | None = None
+    rc: int | None = None
+    try:
+        for d in (home, tmp):
+            os.chmod(d, 0o700)
+            if os.geteuid() == 0:
+                os.chown(d, context.uid, context.gid)
+        env = {
+            "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "HOME": home,
+            "TMPDIR": tmp,
+            "LANG": "C.UTF-8",
+            "LC_ALL": "C.UTF-8",
+        }
+        # A script with its own interpreter line runs with that interpreter, others with bash.
         try:
-            p = subprocess.run(
-                argv,
-                cwd=app,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=f,
-                stderr=subprocess.STDOUT,
-                timeout=context.build_timeout,
-                check=False,
-                **as_user,
-            )
-            rc = p.returncode
-        except subprocess.TimeoutExpired:
-            rc = None
-    if os.geteuid() == 0:
-        kill_user(context.uid)  # nothing compile.sh started may outlive the build
-        clean_user_temp(context.uid)
-        _chown_tree(app, 0, 0)
+            with open(script, "rb") as f:
+                shebang = f.read(2) == b"#!"
+            if shebang:
+                os.chmod(script, os.stat(script).st_mode | 0o111)
+        except OSError as e:
+            exec_error = str(e)
+            shebang = False
+        argv = [str(script)] if shebang else ["bash", str(script)]
+        log = context.output / "build.log"
+        as_user = (
+            {"user": context.uid, "group": context.gid, "extra_groups": []}
+            if os.geteuid() == 0
+            else {}
+        )
+        if exec_error is None:
+            with open(log, "wb") as f:
+                try:
+                    p = subprocess.run(
+                        argv,
+                        cwd=app,
+                        env=env,
+                        stdin=subprocess.DEVNULL,
+                        stdout=f,
+                        stderr=subprocess.STDOUT,
+                        timeout=context.build_timeout,
+                        check=False,
+                        **as_user,
+                    )
+                    rc = p.returncode
+                except subprocess.TimeoutExpired:
+                    rc = None
+                except OSError as e:
+                    if e.errno in CANDIDATE_EXEC_ERRNOS:
+                        exec_error = str(e)
+                        f.write(f"compile.sh exec error: {e}\n".encode())
+                    else:
+                        raise EvaluationError(f"compile.sh launch failed: {e}") from e
+    finally:
+        if os.geteuid() == 0:
+            kill_user(context.uid)  # nothing compile.sh started may outlive the build
+            clean_user_temp(context.uid)
+            _chown_tree(app, 0, 0)
+        shutil.rmtree(home, ignore_errors=True)
+        shutil.rmtree(tmp, ignore_errors=True)
     for d, dirs, files in os.walk(app):
         for x in [d, *(os.path.join(d, n) for n in dirs + files)]:
             if not os.path.islink(x):
@@ -110,6 +143,10 @@ def test_build(context: VerificationContext) -> CheckResult:
     post_rejection = scan_built_source(app)
     if post_rejection:
         return CheckResult("build", "failed", post_rejection)
+    if exec_error is not None:
+        return CheckResult(
+            "build", "failed", f"compile.sh could not be executed: {exec_error}"
+        )
     program = app / "bin" / "kicad-cli"
     try:
         inside = program.resolve(strict=True).is_relative_to(app.resolve())

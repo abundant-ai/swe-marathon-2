@@ -186,19 +186,44 @@ def _is_archive(rel: str) -> bool:
     return rel.lower().endswith((".zip", ".tgz", ".tar.gz"))
 
 
-def _members(data: bytes, rel: str = ".zip") -> dict[str, bytes] | None:
+MAX_ARCHIVE_BYTES = 256 << 20  # 256 MiB total extracted budget per zip/tgz output
+
+
+def _members(
+    data: bytes, rel: str = ".zip", max_bytes: int = MAX_ARCHIVE_BYTES
+) -> dict[str, bytes] | None:
     """{name: content} of the files of a zip or gzip-compressed tar archive (ODB++ writes
-    either); None if it is not one or holds two members of one name. The gzip header's time
-    does not matter."""
+    either); None if it is not one, holds two members of one name, or exceeds `max_bytes`
+    total extracted bytes. The gzip header's time does not matter."""
     try:
+        remaining = max_bytes
+        out: dict[str, bytes] = {}
         if rel.lower().endswith(".zip"):
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 infos = [i for i in z.infolist() if not i.is_dir()]
-                out = {i.filename: z.read(i) for i in infos}
+                for i in infos:
+                    if i.file_size > remaining:
+                        return None
+                    with z.open(i) as f:
+                        chunk = f.read(remaining + 1)
+                    if len(chunk) > remaining:
+                        return None
+                    remaining -= len(chunk)
+                    out[i.filename] = chunk
         else:
             with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
                 infos = [m for m in t.getmembers() if m.isfile()]
-                out = {m.name: t.extractfile(m).read() for m in infos}
+                for m in infos:
+                    if m.size > remaining:
+                        return None
+                    f = t.extractfile(m)
+                    if f is None:
+                        return None
+                    chunk = f.read(remaining + 1)
+                    if len(chunk) > remaining:
+                        return None
+                    remaining -= len(chunk)
+                    out[m.name] = chunk
         # an archive holding two members of one name is not a valid output
         return out if len(out) == len(infos) else None
     except (zipfile.BadZipFile, tarfile.TarError, OSError, EOFError):
@@ -317,101 +342,226 @@ def compare_stream(
     )
 
 
-_BOARD_COORD_RE = re.compile(
-    r"\((?:at|start|end|mid|xy|center)\s+([-+]?\d+(?:\.\d+)?)\s+([-+]?\d+(?:\.\d+)?)"
+_EASYEDA_COORD_RE = re.compile(
+    r"\((at|start|end|mid|xy|center)\s+"
+    r"([-+]?\d+(?:\.\d+)?)\s+([-+]?\d+(?:\.\d+)?)"
+    r"(?:\s+([-+]?\d+(?:\.\d+)?))?\)"
 )
-_FP_NAME_RE = re.compile(r'^\((?:footprint|module)\s+"([^"]*)"')
-_FP_PROP_RE = re.compile(r'\(property\s+"(Reference|Value)"\s+"([^"]*)"')
-_FP_TEXT_RE = re.compile(r'\(fp_text\s+(reference|value)\s+"([^"]*)"')
-_NET_RE = re.compile(r'^\(net\s+\d+\s+"([^"]*)"')
-_TAG_RE = re.compile(r"^\(\s*([A-Za-z0-9_]+)")
-_BOARD_BBOX_TOL = 0.1  # mm tolerance for EasyEDA coordinate jitter
+_EASYEDA_STR_FLOAT_RE = re.compile(r"[-+]?\d+\.\d{4,}")
+_EASYEDA_COORD_TOL = 1e-4  # mm tolerance for EasyEDA Standard coordinate jitter
+_FP_PREFIXES = ("(footprint", "(module")
 
 
-def _board_invariants(text: str) -> dict | None:
-    """Extract stable structural invariants from a KiCad .kicad_pcb s-expression."""
+def _extract_coord_skeleton(chunk: str) -> tuple[str, tuple[float, ...]]:
+    """Replace only coordinate tuples `(at|start|end|mid|xy|center x y [a])` with
+    placeholders while preserving all other fields (widths, layers, nets, pads, vias,
+    zones, properties) verbatim."""
+    coords: list[float] = []
+
+    def _sub(m: re.Match[str]) -> str:
+        coords.append(float(m.group(2)))
+        coords.append(float(m.group(3)))
+        if m.group(4) is not None:
+            coords.append(float(m.group(4)))
+            return f"({m.group(1)} <C> <C> <C>)"
+        return f"({m.group(1)} <C> <C>)"
+
+    skel = _EASYEDA_COORD_RE.sub(_sub, chunk)
+    return skel, tuple(coords)
+
+
+def _canonical_board_items_for_invariants(
+    text: str,
+) -> list[tuple[str, tuple[float, ...]]] | None:
+    """Return `(skeleton, coords)` for every top-level item of a `.kicad_pcb` after
+    applying the standard board canonicalisation (UUID masking, teardrop priority masking,
+    group member resolution, and coordinate-skeleton-stable footprint child sorting)."""
     if not text.lstrip().startswith("(kicad_pcb"):
         return None
-    items = _top_items(text)
+    board = canonical("board.kicad_pcb", text)
+    items = _top_items(board)
     if not items:
         return None
-    version = None
-    layers = None
-    nets: list[str] = []
-    tags: collections.Counter[str] = collections.Counter()
-    footprints: list[tuple[str, str, str]] = []
-    xs: list[float] = []
-    ys: list[float] = []
+    out: list[tuple[str, tuple[float, ...]]] = []
     for a, b in items:
-        chunk = text[a:b]
-        m = _TAG_RE.match(chunk)
-        if not m:
-            continue
-        tag = m.group(1)
-        tags[tag] += 1
-        if tag == "version":
-            version = re.sub(r"\s+", " ", chunk.strip())
-        elif tag == "layers":
-            layer_kids = [chunk[x:y] for x, y in _top_items(chunk)]
-            layers = sorted(re.sub(r"\s+", " ", k.strip()) for k in layer_kids)
-        elif tag == "net":
-            nm = _NET_RE.match(chunk)
-            if nm:
-                nets.append(nm.group(1))
-        elif tag in ("footprint", "module"):
-            fm = _FP_NAME_RE.match(chunk)
-            lib_id = fm.group(1) if fm else ""
-            props = dict(_FP_PROP_RE.findall(chunk))
-            if not props:
-                for k, v in _FP_TEXT_RE.findall(chunk):
-                    props[k.capitalize()] = v
-            footprints.append(
-                (lib_id, props.get("Reference", ""), props.get("Value", ""))
-            )
-        for cm in _BOARD_COORD_RE.finditer(chunk):
-            try:
-                xs.append(float(cm.group(1)))
-                ys.append(float(cm.group(2)))
-            except ValueError:
-                pass
-    bbox = (min(xs), min(ys), max(xs), max(ys)) if xs and ys else None
-    return {
-        "version": version,
-        "layers": layers,
-        "nets": sorted(nets),
-        "tags": dict(sorted(tags.items())),
-        "footprints": sorted(footprints),
-        "bbox": bbox,
-    }
+        chunk = board[a:b]
+        if chunk.startswith(_FP_PREFIXES):
+            # Re-sort footprint children by coordinate skeleton so 6th-decimal jitter
+            # cannot flip the relative order of sibling pads/graphics inside a footprint.
+            sub_spans = _top_items(chunk)
+            if sub_spans:
+                sub_entries = []
+                for sa, sb in sub_spans:
+                    s_skel, s_coords = _extract_coord_skeleton(chunk[sa:sb])
+                    q = tuple(round(c / _EASYEDA_COORD_TOL) for c in s_coords)
+                    sub_entries.append((s_skel, q, s_coords))
+                sub_entries.sort(key=lambda e: (e[0], e[1]))
+                head_skel, head_coords = _extract_coord_skeleton(
+                    chunk[: sub_spans[0][0]]
+                )
+                tail_skel, tail_coords = _extract_coord_skeleton(
+                    chunk[sub_spans[-1][1] :]
+                )
+                fp_skel = head_skel + "\n".join(e[0] for e in sub_entries) + tail_skel
+                fp_coords = (
+                    head_coords
+                    + tuple(c for e in sub_entries for c in e[2])
+                    + tail_coords
+                )
+                out.append((fp_skel, fp_coords))
+                continue
+        out.append(_extract_coord_skeleton(chunk))
+    return out
+
+
+def _match_coord_vectors(
+    exp_vecs: list[tuple[float, ...]], got_vecs: list[tuple[float, ...]]
+) -> bool:
+    """True if `exp_vecs` and `got_vecs` can be paired 1-to-1 within _EASYEDA_COORD_TOL."""
+    if len(exp_vecs) != len(got_vecs):
+        return False
+    if len(exp_vecs) == 1:
+        return len(exp_vecs[0]) == len(got_vecs[0]) and all(
+            abs(x - y) <= _EASYEDA_COORD_TOL for x, y in zip(exp_vecs[0], got_vecs[0])
+        )
+    # Fast path: sort by coordinates and check pairwise match
+    se = sorted(exp_vecs)
+    sg = sorted(got_vecs)
+    if all(
+        len(a) == len(b) and all(abs(x - y) <= _EASYEDA_COORD_TOL for x, y in zip(a, b))
+        for a, b in zip(se, sg)
+    ):
+        return True
+    # Fallback for boundary ties: greedy nearest-neighbor matching within tolerance
+    used = [False] * len(sg)
+    for a in se:
+        best_j = -1
+        best_d = _EASYEDA_COORD_TOL + 1.0
+        for j, b in enumerate(sg):
+            if used[j] or len(a) != len(b):
+                continue
+            d = max((abs(x - y) for x, y in zip(a, b)), default=0.0)
+            if d <= _EASYEDA_COORD_TOL and d < best_d:
+                best_d = d
+                best_j = j
+        if best_j < 0:
+            return False
+        used[best_j] = True
+    return True
 
 
 def compare_board_invariants(expected: str, got: str) -> str | None:
-    """Compare observable structural invariants of a KiCad PCB file (version, layers, nets,
-    element counts, footprint inventory, and coordinate bounding box)."""
-    ea = _board_invariants(expected)
-    ga = _board_invariants(got)
-    if ea is None:
+    """Compare a KiCad PCB preserving full board structure (footprints with pads, track
+    widths, layers, nets, vias, zones, properties) while allowing `_EASYEDA_COORD_TOL`
+    jitter only on coordinate tuples `(at|start|end|mid|xy|center)`."""
+    ei = _canonical_board_items_for_invariants(expected)
+    gi = _canonical_board_items_for_invariants(got)
+    if ei is None:
         return "content differs"
-    if ga is None:
+    if gi is None:
         return "not a valid KiCad PCB file"
-    for field in ("version", "layers", "nets", "tags", "footprints"):
-        if ea[field] != ga[field]:
-            return f"board {field} differs"
-    eb, gb = ea["bbox"], ga["bbox"]
-    if (eb is None) != (gb is None):
-        return "board geometry bounding box differs"
-    if (
-        eb is not None
-        and gb is not None
-        and any(abs(x - y) > _BOARD_BBOX_TOL for x, y in zip(eb, gb))
-    ):
-        return f"board bounding box {eb} expected, got {gb}"
+    exp_groups: dict[str, list[tuple[float, ...]]] = collections.defaultdict(list)
+    got_groups: dict[str, list[tuple[float, ...]]] = collections.defaultdict(list)
+    for skel, coords in ei:
+        exp_groups[skel].append(coords)
+    for skel, coords in gi:
+        got_groups[skel].append(coords)
+    if exp_groups.keys() != got_groups.keys():
+        missing = sorted(exp_groups.keys() - got_groups.keys())
+        extra = sorted(got_groups.keys() - exp_groups.keys())
+        sample = (missing or extra)[0][:120]
+        return f"board item structure differs ({sample!r})"
+    for skel in sorted(exp_groups):
+        if len(exp_groups[skel]) != len(got_groups[skel]):
+            return f"board item count differs for {skel[:100]!r}"
+        if not _match_coord_vectors(exp_groups[skel], got_groups[skel]):
+            return f"board item coordinates differ beyond {_EASYEDA_COORD_TOL} mm for {skel[:100]!r}"
     return None
 
 
+def _compare_report_string(a: str, b: str) -> bool:
+    """Exact string equality except 4+-decimal float coordinates may differ within
+    `_EASYEDA_COORD_TOL`."""
+    if a == b:
+        return True
+    ta = _EASYEDA_STR_FLOAT_RE.split(a)
+    tb = _EASYEDA_STR_FLOAT_RE.split(b)
+    if ta != tb:
+        return False
+    na = [float(x) for x in _EASYEDA_STR_FLOAT_RE.findall(a)]
+    nb = [float(x) for x in _EASYEDA_STR_FLOAT_RE.findall(b)]
+    return len(na) == len(nb) and all(
+        abs(x - y) <= _EASYEDA_COORD_TOL for x, y in zip(na, nb)
+    )
+
+
+def _report_sort_key(v) -> str:
+    if isinstance(v, str):
+        return _EASYEDA_STR_FLOAT_RE.sub("<F>", v)
+    if isinstance(v, dict):
+        return json.dumps(
+            {k: _report_sort_key(val) for k, val in sorted(v.items())},
+            sort_keys=True,
+        )
+    if isinstance(v, list):
+        return json.dumps([_report_sort_key(x) for x in v])
+    if isinstance(v, float):
+        return f"F:{round(v / _EASYEDA_COORD_TOL)}"
+    return json.dumps(v)
+
+
+def _report_tree_diff(a, b, path: str = "") -> str | None:
+    """Compare JSON import reports preserving exact booleans, integers, keys, list lengths,
+    and status strings while tolerating `_EASYEDA_COORD_TOL` only on float values and
+    4+-decimal coordinates inside strings."""
+    if type(a) is not type(b):
+        return f"{path or '/'}: expected {json.dumps(a)[:80]}, got {json.dumps(b)[:80]}"
+    if isinstance(a, (bool, int)) or a is None:
+        if a != b:
+            return f"{path or '/'}: expected {json.dumps(a)[:80]}, got {json.dumps(b)[:80]}"
+        return None
+    if isinstance(a, float):
+        if not (math.isfinite(b) and abs(a - b) <= _EASYEDA_COORD_TOL):
+            return f"{path or '/'}: expected {a}, got {b}"
+        return None
+    if isinstance(a, str):
+        if not _compare_report_string(a, b):
+            return f"{path or '/'}: expected {a[:80]!r}, got {b[:80]!r}"
+        return None
+    if isinstance(a, dict):
+        if a.keys() != b.keys():
+            return f"{path or '/'}: keys {sorted(a)[:8]} expected, got {sorted(b)[:8]}"
+        for k in sorted(a):
+            d = _report_tree_diff(a[k], b[k], f"{path}/{k}")
+            if d:
+                return d
+        return None
+    if isinstance(a, list):
+        if len(a) != len(b):
+            return f"{path or '/'}: {len(a)} items expected, got {len(b)}"
+        # Try direct order first; if coordinates jittered item order, match by masked sort key.
+        direct_err = None
+        for i, (x, y) in enumerate(zip(a, b)):
+            d = _report_tree_diff(x, y, f"{path}[{i}]")
+            if d:
+                direct_err = d
+                break
+        if direct_err is None:
+            return None
+        sa = sorted(a, key=_report_sort_key)
+        sb = sorted(b, key=_report_sort_key)
+        for i, (x, y) in enumerate(zip(sa, sb)):
+            d = _report_tree_diff(x, y, f"{path}[{i}]")
+            if d:
+                return d
+        return None
+    return None if a == b else f"{path or '/'}: differs"
+
+
 def compare_report_invariants(expected: str, got: str) -> str | None:
-    """Compare structural invariants of a JSON import report (valid JSON, matching schema keys,
-    value types, and list non-empty parity)."""
+    """Compare JSON import reports strictly on all non-coordinate scalars (booleans, counts,
+    status strings), keys, and list lengths while allowing `_EASYEDA_COORD_TOL` coordinate
+    jitter."""
     try:
         ej = json.loads(expected)
     except ValueError:
@@ -420,18 +570,7 @@ def compare_report_invariants(expected: str, got: str) -> str | None:
         gj = json.loads(got, parse_constant=_reject, object_pairs_hook=_unique)
     except ValueError:
         return "not valid JSON (or a key given twice)"
-    if type(ej) is not type(gj):
-        return f"report type {type(ej).__name__} expected, got {type(gj).__name__}"
-    if isinstance(ej, dict):
-        if ej.keys() != gj.keys():
-            return f"report keys {sorted(ej)[:8]} expected, got {sorted(gj)[:8]}"
-        for k in sorted(ej):
-            ev, gv = ej[k], gj[k]
-            if type(ev) is not type(gv):
-                return f"report/{k}: type {type(ev).__name__} expected, got {type(gv).__name__}"
-            if isinstance(ev, list) and bool(ev) != bool(gv):
-                return f"report/{k}: non-empty={bool(ev)} expected, got {bool(gv)}"
-    return None
+    return _report_tree_diff(ej, gj)
 
 
 def compare_invariant_file(
