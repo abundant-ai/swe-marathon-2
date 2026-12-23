@@ -38,12 +38,68 @@ _MEM_HEAD = re.compile(
     rb"^(\s*(?:usage\s*)?(?:[:=]\s*)?)[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?", re.I
 )
 _STEP_STR = rb"(?:'(?:''|[^'])*'|\$)"
+_PROG_LINE = re.compile(rb"(Running '|Usage:[ \t]+)([^\r\n']*)")
+_PROG_TOK = re.compile(rb"[^ \t]+")
+_GMSH_BASENAME = re.compile(rb"gmsh(?:[-_][\w.+-]+)?")
+_FILE_ARG_EXT = re.compile(rb"[A-Za-z][A-Za-z0-9_+-]*")
+_EXE_EXT = frozenset({b"bin", b"exe", b"sh", b"elf"})
 
 
 def _mask_memory_line(m: re.Match) -> bytes:
     rest = _MEM_VAL.sub(b"N", m.group(2))
     rest = _MEM_HEAD.sub(rb"\1N", rest)
     return m.group(1) + rest
+
+
+def _is_cli_arg_token(tok: bytes) -> bool:
+    if (
+        tok[:1] in (b"-", b"/", b"[", b"<", b'"', b"(")
+        or tok in (b".", b"..")
+        or tok.startswith((b"./", b"../"))
+        or tok.endswith(b"/")
+    ):
+        return True
+    base = tok.rsplit(b"/", 1)[-1]
+    dot = base.rfind(b".")
+    if dot > 0:
+        ext = base[dot + 1 :]
+        if _FILE_ARG_EXT.fullmatch(ext) and ext.lower() not in _EXE_EXT:
+            return True
+    return False
+
+
+def _mask_program_path(m: re.Match) -> bytes:
+    prefix, rest = m.group(1), m.group(2)
+    for fixed in (b"/usr/local/bin/gmsh", b"gmsh"):
+        n = len(fixed)
+        if rest.startswith(fixed) and (
+            len(rest) == n or rest[n : n + 1] in (b" ", b"\t")
+        ):
+            return prefix + b"GMSH_PREFIX/gmsh" + rest[n:]
+    if not rest.startswith(b"/app/rebuild/"):
+        return m.group(0)
+    tail = rest[len(b"/app/rebuild/") :]
+    if not tail or tail[:1] in (b" ", b"\t"):
+        return m.group(0)
+    it = _PROG_TOK.finditer(tail)
+    first = next(it)
+    exe_end = first.end()
+    tok0 = first.group(0)
+    have_gmsh = b"/" in tok0 and bool(
+        _GMSH_BASENAME.fullmatch(tok0.rsplit(b"/", 1)[-1])
+    )
+    for tm in it:
+        tok = tm.group(0)
+        if _is_cli_arg_token(tok):
+            break
+        if b"/" in tok:
+            base = tok.rsplit(b"/", 1)[-1]
+            is_gmsh = bool(_GMSH_BASENAME.fullmatch(base))
+            if have_gmsh and not is_gmsh:
+                break
+            exe_end = tm.end()
+            have_gmsh = is_gmsh
+    return prefix + b"GMSH_PREFIX/gmsh" + tail[exe_end:]
 
 
 MASKS = [
@@ -77,17 +133,7 @@ MASKS = [
     # paths of the program under test; the submission may keep its executable anywhere in its tree
     # (bin/gmsh may be a link or a launcher) and print that path where Gmsh prints its own: under
     # any name where Gmsh prints the program it was started as, or bare 'gmsh', under gmsh elsewhere
-    (re.compile(
-        rb"(Running '|Usage:[ \t]+)(?:"
-        rb"/app/rebuild/(?:[^'\n/\s]+/)*gmsh(?:-[\w.+-]+)?(?=$|[\s'])|"
-        rb"/app/rebuild/(?:[^'\n/\s]+/)*[^'\n/\s]+(?:[ \t]+[^'\n/\s/-][^'\n/\s]*)+/(?:[^'\n/\s]+/)*gmsh(?:-[\w.+-]+)?(?=$|[\s'])|"
-        rb"/app/rebuild/(?:[^'\n/\s]+/)+[^'\n/\s]+(?=$|[\s'])|"
-        rb"/app/rebuild/[^'\n/\s]+(?:[ \t]+[^'\n/\s/-][^'\n/\s]*)+/(?:[^'\n/\s]+/)*[^'\n/\s]+(?=$|[\s'])|"
-        rb"/app/rebuild/[^\s']+|"
-        rb"/usr/local/bin/gmsh(?=$|[\s'])|"
-        rb"gmsh(?=$|[\s'])"
-        rb")"
-    ), rb"\1GMSH_PREFIX/gmsh"),
+    (_PROG_LINE, _mask_program_path),
     (re.compile(rb"/app/rebuild(?:/[\w.+-]+)+/gmsh(?![\w.-])"), b"GMSH_PREFIX/gmsh"),
     (re.compile(rb"/usr/local/bin/gmsh(?![\w.-])"), b"GMSH_PREFIX/gmsh"),
     (re.compile(rb"/(?:opt/gold|app/rebuild)/(?:bin|lib)\b"), b"GMSH_PREFIX"),

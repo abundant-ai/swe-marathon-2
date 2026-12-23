@@ -561,6 +561,75 @@ def test_running_path_mask_preserves_subpath_cli_args(tmp_path):
     assert elapsed_ms < 50.0, f"mask() took {elapsed_ms:.2f}ms on spaced Running payload"
 
 
+def test_running_and_usage_nested_spaced_dirs_and_subpath_args(tmp_path):
+    import time
 
+    gold_flag = b"Info    : Running '/opt/gold/bin/gmsh -2' [Gmsh 4.15.2]\n"
+    gold_sub = b"Info    : Running '/opt/gold/bin/gmsh sub/t1.geo -2' [Gmsh 4.15.2]\n"
+    gold_usage = b"Usage: /opt/gold/bin/gmsh [options] [files]\n"
 
+    # Nested directories with spaces for arbitrary basenames (gmsh_cli, solver, gmsh)
+    for exe in (
+        b"/app/rebuild/build/Release Build/gmsh_cli",
+        b"/app/rebuild/build/Release Build/solver",
+        b"/app/rebuild/build/Release Build/gmsh",
+    ):
+        assert (
+            compare.mask(b"Running '" + exe + b" -2'")
+            == b"Running 'GMSH_PREFIX/gmsh -2'"
+        )
+        assert same(
+            tmp_path,
+            "<log>",
+            gold_flag,
+            b"Info    : Running '" + exe + b" -2' [Gmsh 4.15.2]\n",
+        )
+        assert same(
+            tmp_path,
+            "<log>",
+            gold_sub,
+            b"Info    : Running '" + exe + b" sub/t1.geo -2' [Gmsh 4.15.2]\n",
+        )
+        assert not same(
+            tmp_path,
+            "<log>",
+            gold_flag,
+            b"Info    : Running '" + exe + b" sub/t1.geo -2' [Gmsh 4.15.2]\n",
+        )
+        assert same(
+            tmp_path, "<log>", gold_usage, b"Usage: " + exe + b" [options] [files]\n"
+        )
 
+    # Top-level and spaced-dir solver followed by relative CLI path argument must preserve sub/t1.geo
+    for exe in (b"/app/rebuild/solver", b"/app/rebuild/my dir/solver"):
+        cand_sub = b"Info    : Running '" + exe + b" sub/t1.geo -2' [Gmsh 4.15.2]\n"
+        assert (
+            compare.mask(b"Running '" + exe + b" sub/t1.geo -2'")
+            == b"Running 'GMSH_PREFIX/gmsh sub/t1.geo -2'"
+        )
+        assert same(tmp_path, "<log>", gold_sub, cand_sub)
+        assert not same(tmp_path, "<log>", gold_flag, cand_sub)
+        assert not same(
+            tmp_path,
+            "<log>",
+            gold_sub,
+            b"Info    : Running '" + exe + b" sub/t2.geo -2' [Gmsh 4.15.2]\n",
+        )
+
+    # Zero ReDoS on 30 KB adversarial whitespace/slash strings
+    for payload in (
+        b"Running '/app/rebuild/" + b" " * 30000 + b"/",
+        b"Running '/app/rebuild/a" + b" " * 30000 + b"/",
+        b"Running '/app/rebuild/" + b"a " * 15000 + b"/",
+        b"Running '/app/rebuild/" + b"a/" * 15000 + b" ",
+        b"Running '/app/rebuild/" + b"a/ " * 10000,
+        b"Running '/app/rebuild/" + b"a/b " * 7500 + b"sub/t1.geo -2'",
+        b"Usage: " + b" " * 30000 + b"/app/rebuild/a",
+        b"Usage: /app/rebuild/" + b"a " * 15000 + b"/",
+    ):
+        t0 = time.perf_counter()
+        compare.mask(payload)
+        elapsed_ms = (time.perf_counter() - t0) * 1000
+        assert elapsed_ms < 50.0, (
+            f"mask() took {elapsed_ms:.2f}ms on 30 KB adversarial payload"
+        )
