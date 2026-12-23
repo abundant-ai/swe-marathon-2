@@ -290,7 +290,15 @@ def _is_archive_file(f, head: bytes, size: int) -> bool:
     )
 
 
-def _scan_tar(name: str, data: bytes, upstream: set, budget: _Budget, depth: int):
+def _scan_tar(
+    name: str,
+    data: bytes,
+    upstream: set,
+    budget: _Budget,
+    depth: int,
+    *,
+    charge_overhead: bool = False,
+):
     """Scan all tar streams inside `data` across any zero blocks (catching V7 tars,
     leading-zero-block tars, and concatenated tar -i streams) and reject non-zero trailing
     garbage after tar EOF."""
@@ -298,8 +306,11 @@ def _scan_tar(name: str, data: bytes, upstream: set, budget: _Budget, depth: int
     n = len(data)
     scanned_any = False
     while off < n:
+        zero_start = off
         while off + 512 <= n and data[off : off + 512] == _ZERO_BLOCK:
             off += 512
+        if charge_overhead and off > zero_start:
+            budget.take(off - zero_start)
         if off >= n:
             break
         if n - off < 512:
@@ -314,6 +325,8 @@ def _scan_tar(name: str, data: bytes, upstream: set, budget: _Budget, depth: int
                 if _is_archive_bytes(rem) and depth < _MAX_DEPTH:
                     _scan_archive(f"{name}<trailing>", rem, upstream, budget, depth + 1)
                 raise _Found("opaque", name)
+            if charge_overhead:
+                budget.take(len(rem))
             break
         if not _has_tar_header(data[off : off + 512]):
             rem = data[off:]
@@ -327,7 +340,11 @@ def _scan_tar(name: str, data: bytes, upstream: set, budget: _Budget, depth: int
                 _scan_archive(f"{name}<trailing>", rem, upstream, budget, depth + 1)
             raise _Found("opaque", name)
         with tarfile.open(fileobj=io.BytesIO(data[off:]), mode="r:") as t:
+            last_pos = 0
             for m in t:
+                if charge_overhead and m.offset_data > last_pos:
+                    budget.take(m.offset_data - last_pos)
+                    last_pos = m.offset_data
                 if m.isfile():
                     if m.size > budget.left:
                         raise _Found("opaque", m.name)
@@ -344,7 +361,11 @@ def _scan_tar(name: str, data: bytes, upstream: set, budget: _Budget, depth: int
                         budget,
                         depth,
                     )
+                    if charge_overhead:
+                        last_pos = max(last_pos, m.offset_data + len(member_data))
             step = t.offset
+            if charge_overhead and step > last_pos:
+                budget.take(step - last_pos)
         if step <= 0:
             raise _Found("opaque", name)
         off += step
@@ -353,7 +374,9 @@ def _scan_tar(name: str, data: bytes, upstream: set, budget: _Budget, depth: int
         raise _Found("opaque", name)
 
 
-def _decompress_bz2_or_xz(data: bytes, make_dec, max_bytes: int) -> tuple[bytes, bytes]:
+def _decompress_bz2_or_xz(
+    data: bytes, make_dec, max_bytes: int, *, skip_xz_padding: bool = False
+) -> tuple[bytes, bytes]:
     """Decompress one or more concatenated bz2/xz streams up to `max_bytes`.
     Returns `(decompressed, trailing_non_stream_bytes)`. Raises on corrupt first stream
     or if output exceeds `max_bytes`."""
@@ -387,6 +410,22 @@ def _decompress_bz2_or_xz(data: bytes, make_dec, max_bytes: int) -> tuple[bytes,
             return bytes(out), data[off:]
         streams += 1
         off = pos - len(dec.unused_data)
+        if (
+            skip_xz_padding
+            and off + 4 <= n
+            and data[off : off + 4] == b"\x00\x00\x00\x00"
+        ):
+            # Standard XZ stream padding (§2.2): zero or more 4-byte NUL multiples
+            # between or after XZ streams. Leave any non-multiple-of-4 NUL remainder
+            # so invalid padding or trailing payloads are still flagged.
+            pad_start = off
+            while off < n:
+                chunk_bytes = data[off : off + 65536]
+                nz = len(chunk_bytes) - len(chunk_bytes.lstrip(b"\x00"))
+                off += nz
+                if nz < len(chunk_bytes):
+                    break
+            off -= (off - pad_start) % 4
     return bytes(out), b""
 
 
@@ -432,11 +471,35 @@ def _decompress_stream(data: bytes, opener, max_bytes: int) -> tuple[bytes, byte
         return _decompress_bz2_or_xz(data, bz2.BZ2Decompressor, max_bytes)
     if opener is lzma.open:
         return _decompress_bz2_or_xz(
-            data, lambda: lzma.LZMADecompressor(format=lzma.FORMAT_XZ), max_bytes
+            data,
+            lambda: lzma.LZMADecompressor(format=lzma.FORMAT_XZ),
+            max_bytes,
+            skip_xz_padding=True,
         )
     if opener is gzip.open:
         return _decompress_gzip(data, max_bytes)
     raise ValueError(f"unsupported stream opener: {opener!r}")
+
+
+_MAX_SHEBANG_PREFIX_BYTES = 4096
+
+
+def _is_clean_shebang_prefix(prefix: bytes) -> bool:
+    """True for a short (<= 4 KiB), NUL-free, valid UTF-8 `#!` shell launcher prefix
+    (single-line or multi-line) preceding a ZIP archive."""
+    if not (
+        prefix.startswith(b"#!")
+        and len(prefix) <= _MAX_SHEBANG_PREFIX_BYTES
+        and b"\0" not in prefix
+    ):
+        return False
+    if b"\n" in prefix and not prefix.endswith(b"\n"):
+        return False
+    try:
+        prefix.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
 
 
 def _scan_member(name: str, data: bytes, upstream: set, budget: _Budget, depth: int):
@@ -467,7 +530,7 @@ def _scan_archive(name: str, data: bytes, upstream: set, budget: _Budget, depth:
             if len(inner) > budget.left:
                 raise _Found("opaque", name)
             if _is_tar_bytes(inner):
-                _scan_tar(name, inner, upstream, budget, depth)
+                _scan_tar(name, inner, upstream, budget, depth, charge_overhead=True)
             else:
                 inner_name = (
                     name.rsplit(".", 1)[0] if "." in PurePosixPath(name).name else name
@@ -538,17 +601,17 @@ def _scan_archive(name: str, data: bytes, upstream: set, budget: _Budget, depth:
                     if (
                         len(prefix) <= _MAX_SOURCE_BYTES
                         and b"\0" not in prefix[:512]
-                        and fingerprint(prefix) in upstream
+                        and (
+                            fingerprint(prefix) in upstream
+                            or (
+                                prefix.startswith(b"#!")
+                                and b"\n" in prefix
+                                and fingerprint(prefix.split(b"\n", 1)[1]) in upstream
+                            )
+                        )
                     ):
                         raise _Found("copy", name)
-                    is_shebang = (
-                        bool(infos)
-                        and prefix.startswith(b"#!")
-                        and len(prefix) <= 256
-                        and b"\0" not in prefix
-                        and prefix.count(b"\n") <= 1
-                        and (b"\n" not in prefix or prefix.endswith(b"\n"))
-                    )
+                    is_shebang = bool(infos) and _is_clean_shebang_prefix(prefix)
                     if not is_shebang:
                         raise _Found("opaque", name)
             return

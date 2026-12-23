@@ -269,20 +269,20 @@ def _sorted_items(
         for r, k in zip(
             raw, kids
         ):  # what each id names: a board item or a footprint's item
-            subs = [(r, k)] + (
+            is_sorted_child = r.startswith(_SORTED_CHILDREN)
+            subs = [(r, k, is_sorted_child)] + (
                 [
-                    (r[a:b], r[a:b])
+                    (r[a:b], r[a:b], False)
                     for a, b in (_strict_top_items(r, allow_head_atoms=True) or ())
                 ]
-                if r.startswith(_SORTED_CHILDREN)
+                if is_sorted_child
                 else []
             )
-            for own, body in subs:
+            for own, body, already_masked in subs:
                 i = _own_id(own)
                 if i:
-                    names[i] = hashlib.sha1(
-                        _masked(body, uuid_counts).encode()
-                    ).hexdigest()[:12]
+                    masked_body = body if already_masked else _masked(body, uuid_counts)
+                    names[i] = hashlib.sha1(masked_body.encode()).hexdigest()[:12]
 
         def members(m):
             ids = re.findall(r'"([^"]*)"', m.group(1))
@@ -311,7 +311,12 @@ def _sorted_items(
             else k
             for k in kids
         ]
-    kids = [_masked(k, uuid_counts) for k in kids]
+        kids = [
+            k if r.startswith(_SORTED_CHILDREN) else _masked(k, uuid_counts)
+            for r, k in zip(raw, kids)
+        ]
+    else:
+        kids = [_masked(k, uuid_counts) for k in kids]
     return text[: items[0][0]] + "\n".join(sorted(kids)) + text[items[-1][1] :]
 
 

@@ -202,22 +202,28 @@ def _is_archive(rel: str) -> bool:
 
 
 MAX_ARCHIVE_BYTES = 256 << 20  # 256 MiB total extracted budget per zip/tgz output
+MAX_ARCHIVE_MEMBERS = 100_000
 
 
 def _members(
-    data: bytes, rel: str = ".zip", max_bytes: int = MAX_ARCHIVE_BYTES
+    data: bytes,
+    rel: str = ".zip",
+    max_bytes: int = MAX_ARCHIVE_BYTES,
+    max_members: int = MAX_ARCHIVE_MEMBERS,
 ) -> dict[str, bytes] | None:
     """{name: content} of the files of a zip or gzip-compressed tar archive (ODB++ writes
     either); None if it is not one, holds two members of one name, or exceeds `max_bytes`
-    total extracted bytes. The gzip header's time does not matter."""
+    total extracted bytes or `max_members` entries. The gzip header's time does not matter."""
     try:
         remaining = max_bytes
         out: dict[str, bytes] = {}
         if rel.lower().endswith(".zip"):
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 infos = [i for i in z.infolist() if not i.is_dir()]
+                if len(infos) > max_members:
+                    return None
                 for i in infos:
-                    if i.file_size > remaining:
+                    if i.filename in out or i.file_size > remaining:
                         return None
                     with z.open(i) as f:
                         chunk = f.read(remaining + 1)
@@ -226,10 +232,18 @@ def _members(
                     remaining -= len(chunk)
                     out[i.filename] = chunk
         else:
-            with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
-                infos = [m for m in t.getmembers() if m.isfile()]
-                for m in infos:
-                    if m.size > remaining:
+            raw_tar = models.gunzip(data, max_bytes=max_bytes)
+            if raw_tar is None:
+                return None
+            seen_entries = 0
+            with tarfile.open(fileobj=io.BytesIO(raw_tar), mode="r:") as t:
+                for m in t:
+                    seen_entries += 1
+                    if seen_entries > max_members:
+                        return None
+                    if not m.isfile():
+                        continue
+                    if m.name in out or m.size > remaining:
                         return None
                     f = t.extractfile(m)
                     if f is None:
@@ -239,8 +253,7 @@ def _members(
                         return None
                     remaining -= len(chunk)
                     out[m.name] = chunk
-        # an archive holding two members of one name is not a valid output
-        return out if len(out) == len(infos) else None
+        return out
     except (zipfile.BadZipFile, tarfile.TarError, OSError, EOFError):
         return None
 
@@ -685,6 +698,10 @@ def _board_top_item_spans(text: str) -> list[tuple[int, int]] | None:
     return items
 
 
+_MAX_GROUP_EXPANSION_NODES = 100_000
+_MAX_GROUP_DEPTH = 32
+
+
 def _canonical_board_items_for_invariants(
     text: str,
 ) -> list[tuple[str, object]] | None:
@@ -712,6 +729,14 @@ def _canonical_board_items_for_invariants(
             if fp_desc is None:
                 return None
             fp_key, fp_data = fp_desc
+            fp_at = tuple(
+                coord
+                for cskel in sorted(fp_data[1])
+                if cskel.startswith("(at") and len(cskel) > 3 and cskel[3].isspace()
+                for cvec in sorted(fp_data[1][cskel])
+                for coord in cvec
+            )
+            parent_coords = fp_data[0] + fp_at
             fid = _own_id(r)
             if fid:
                 names[fid] = hashlib.sha1(fp_key.encode()).hexdigest()[:12]
@@ -730,7 +755,7 @@ def _canonical_board_items_for_invariants(
                     sub_tag = "sub_arc:" if _is_arc_skeleton(s_skel) else "sub:"
                     member_descs[sid] = (
                         f"{sub_tag}{fp_key}|{s_skel}",
-                        (fp_data[0], s_coords),
+                        (parent_coords, s_coords),
                     )
         elif not r.startswith("(group"):
             iid = _own_id(r)
@@ -772,24 +797,31 @@ def _canonical_board_items_for_invariants(
         if gid:
             group_by_id[gid] = (r, g_skel, g_coords)
 
+    group_budget = [_MAX_GROUP_EXPANSION_NODES]
+
     def _group_member_groups(
-        group_raw: str, ancestors: frozenset[str]
-    ) -> dict[str, list[object]]:
+        group_raw: str, ancestors: frozenset[str], depth: int = 0
+    ) -> dict[str, list[object]] | None:
+        if depth > _MAX_GROUP_DEPTH:
+            return None
         mg: dict[str, list[object]] = collections.defaultdict(list)
         for mm in _MEMBERS.finditer(group_raw):
             for raw_id in re.findall(r'"([^"]*)"', mm.group(1)):
+                group_budget[0] -= 1
+                if group_budget[0] < 0:
+                    return None
                 mid = raw_id.lower()
                 if mid in group_by_id:
                     if mid in ancestors:
                         mg["cycle"].append(())
                     else:
                         child_raw, child_skel, child_coords = group_by_id[mid]
-                        mg["group:" + child_skel].append(
-                            (
-                                child_coords,
-                                _group_member_groups(child_raw, ancestors | {mid}),
-                            )
+                        child_mg = _group_member_groups(
+                            child_raw, ancestors | {mid}, depth + 1
                         )
+                        if child_mg is None:
+                            return None
+                        mg["group:" + child_skel].append((child_coords, child_mg))
                 elif mid in member_descs:
                     mskel, mpayload = member_descs[mid]
                     mg[mskel].append(mpayload)
@@ -802,12 +834,10 @@ def _canonical_board_items_for_invariants(
         if idx in group_info_by_idx:
             g_skel, g_coords, gid = group_info_by_idx[idx]
             anc = frozenset({gid}) if gid else frozenset()
-            out.append(
-                (
-                    "group:" + g_skel,
-                    (g_coords, _group_member_groups(raw_items[idx], anc)),
-                )
-            )
+            mg = _group_member_groups(raw_items[idx], anc)
+            if mg is None:
+                return None
+            out.append(("group:" + g_skel, (g_coords, mg)))
             continue
         if k.startswith("(zone") and "(teardrop" in k:
             k = re.sub(r"\(priority \d+\)", "(priority <N>)", k)

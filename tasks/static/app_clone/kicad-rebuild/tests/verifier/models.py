@@ -632,7 +632,8 @@ def compare_ascii_ply(expected: str, got: str) -> str | None:
     return None
 
 
-_VRML_TOKEN = re.compile(r'#[^\n]*|"(?:\\.|[^"\\])*"|[\[\]{}]|[^\s,#\[\]{}"]+')
+_VRML_HEADER = re.compile(r"^\ufeff?\s*#VRML V2\.0(?:\s|$)")
+_VRML_TOKEN = re.compile(r'#[^\n]*|"(?:\\[\s\S]|[^"\\])*"|"|[\[\]{}]|[^\s,#\[\]{}"]+')
 _VRML_COORD_FIELDS = frozenset(
     {
         "point",
@@ -647,9 +648,10 @@ _VRML_COORD_FIELDS = frozenset(
 _FLOAT_TOKEN = re.compile(r"[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?\Z")
 
 
-def _vrml_tokens(text: str) -> list[tuple[str, bool]]:
+def _vrml_tokens(text: str) -> list[tuple[str, bool]] | None:
     """Tokenise VRML 2.0 text (ignoring comments and comma separators) and tag each token
-    with whether it belongs to a typed coordinate/transform field."""
+    with whether it belongs to a typed coordinate/transform field. Returns None on
+    unterminated quoted strings."""
     raw = [t for t in _VRML_TOKEN.findall(text) if not t.startswith("#")]
     out: list[tuple[str, bool]] = []
     # Track nesting of {...} and [...] and whether we are inside a coordinate field.
@@ -657,6 +659,8 @@ def _vrml_tokens(text: str) -> list[tuple[str, bool]]:
     in_coord_list = 0
     brace_stack: list[str | None] = []
     for tok in raw:
+        if tok == '"':
+            return None
         if tok == "{":
             brace_stack.append(in_field)
             in_field = None
@@ -693,12 +697,16 @@ def _vrml_tokens(text: str) -> list[tuple[str, bool]]:
 def compare_vrml(expected: str, got: str) -> str | None:
     """Compare VRML 2.0 files structurally: exact node/field/index tokens, float coordinate
     tolerance strictly inside typed geometry coordinate and transform fields."""
-    if not expected.lstrip().startswith("#VRML"):
+    if not _VRML_HEADER.match(expected):
         return "content differs"
-    if not got.lstrip().startswith("#VRML"):
-        return "not a VRML file"
+    if not _VRML_HEADER.match(got):
+        return "not a VRML 2.0 file"
     ea = _vrml_tokens(expected)
     ga = _vrml_tokens(got)
+    if ea is None:
+        return "content differs"
+    if ga is None:
+        return "invalid VRML file (unterminated string)"
     if len(ea) != len(ga):
         return f"VRML: {len(ea)} tokens expected, got {len(ga)}"
     for i, ((ta, is_coord_a), (tb, is_coord_b)) in enumerate(zip(ea, ga)):
@@ -1131,6 +1139,88 @@ def _pdf_decode_stream(
     return buf, True
 
 
+def _pdf_parse_xref_stream(
+    stm: _PdfStream,
+    objects: dict[tuple[int, int], object],
+    xref_state: dict[int, tuple[str, int, object, int]],
+    xref_entries: int,
+    xref_budget: list[int],
+    xseq: int,
+) -> int:
+    """Decode and apply a PDF 1.5+ `/Type /XRef` cross-reference stream (ISO 32000-1
+    §7.5.8) into `xref_state`, returning the updated total xref entry count."""
+    if not stm.data:
+        return xref_entries
+    w = stm.info.get("/W")
+    if not (
+        isinstance(w, list)
+        and len(w) == 3
+        and all(
+            isinstance(x, int) and not isinstance(x, bool) and 0 <= x <= 8 for x in w
+        )
+    ):
+        return xref_entries
+    w1, w2, w3 = w
+    entry_size = w1 + w2 + w3
+    if entry_size <= 0:
+        return xref_entries
+    decoded, ok = _pdf_decode_stream(
+        stm.info, stm.data, objects, max_bytes=xref_budget[0]
+    )
+    if not ok:
+        raise _PdfParseError("cannot decode PDF /XRef stream")
+    xref_budget[0] -= len(decoded)
+    if xref_budget[0] < 0:
+        raise _PdfParseError("PDF /XRef streams exceed maximum decoded size")
+    if len(decoded) < entry_size:
+        return xref_entries
+    idx_arr = stm.info.get("/Index")
+    subsections: list[tuple[int, int]] = []
+    if (
+        isinstance(idx_arr, list)
+        and len(idx_arr) >= 2
+        and len(idx_arr) % 2 == 0
+        and all(
+            isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in idx_arr
+        )
+    ):
+        for k in range(0, len(idx_arr), 2):
+            subsections.append((idx_arr[k], idx_arr[k + 1]))
+    else:
+        size_val = stm.info.get("/Size")
+        if (
+            isinstance(size_val, int)
+            and not isinstance(size_val, bool)
+            and size_val >= 0
+        ):
+            subsections.append((0, size_val))
+    pos = 0
+    for first_obj, cnt in subsections:
+        xref_entries += cnt
+        if xref_entries > _PDF_MAX_NODES:
+            raise _PdfParseError("PDF xref table exceeds entry limit")
+        for idx in range(cnt):
+            if pos + entry_size > len(decoded):
+                return xref_entries
+            f1 = int.from_bytes(decoded[pos : pos + w1], "big") if w1 else 1
+            pos += w1
+            f2 = int.from_bytes(decoded[pos : pos + w2], "big") if w2 else 0
+            pos += w2
+            f3 = int.from_bytes(decoded[pos : pos + w3], "big") if w3 else 0
+            pos += w3
+            obj_num = first_obj + idx
+            if f1 == 0:
+                xref_state[obj_num] = ("f", f3, None, xseq)
+            elif f1 == 1:
+                xref_state[obj_num] = ("n", f3, f2, xseq)
+            elif f1 == 2:
+                xref_state[obj_num] = ("c", 0, (f2, f3), xseq)
+            else:
+                # Per ISO 32000-1 §7.5.8.3, unknown entry types resolve to null.
+                xref_state[obj_num] = ("f", 0, None, xseq)
+    return xref_entries
+
+
 def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, object]]:
     """Parse a PDF byte stream into (indirect_objects, trailer_dict), handling classic xref
     tables, incremental updates, xref streams, and PDF 1.5+ object streams (/ObjStm)."""
@@ -1138,9 +1228,13 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
     if head_pos < 0 or head_pos > 1024:
         raise _PdfParseError("missing %PDF- header")
     objects: dict[tuple[int, int], object] = {}
+    obj_seq: dict[tuple[int, int], int] = {}
+    obj_by_offset: dict[tuple[int, int, int], object] = {}
     trailer: dict[str, object] = {}
-    xref_state: dict[int, tuple[str, int]] = {}
+    xref_state: dict[int, tuple[str, int, object, int]] = {}
     xref_entries = 0
+    xref_budget = [MAX_DECOMPRESSED_BYTES]
+    seq = 0
     i = head_pos
     n = len(data)
     while i < n:
@@ -1163,6 +1257,8 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
             continue
         # Parse classic xref tables to track free ('f') vs in-use ('n') object entries
         if data.startswith(b"xref", i) and (i + 4 >= n or data[i + 4] in _PDF_WS):
+            seq += 1
+            xref_seq = seq
             j = _pdf_skip_ws(data, i + 4)
             while j < n:
                 j = _pdf_skip_ws(data, j)
@@ -1195,6 +1291,7 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
                     if not (
                         t_off.isdigit()
                         and t_gen.isdigit()
+                        and len(t_off) <= _PDF_MAX_NUM_LEN
                         and len(t_gen) <= _PDF_MAX_NUM_LEN
                         and t_flag in (b"f", b"n")
                     ):
@@ -1203,6 +1300,8 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
                     xref_state[first_obj + idx] = (
                         "f" if t_flag == b"f" else "n",
                         int(t_gen),
+                        None if t_flag == b"f" else int(t_off),
+                        xref_seq,
                     )
                 if bad_entry:
                     break
@@ -1215,6 +1314,7 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
             _, i = _pdf_read_token(data, j)
             continue
         # Indirect object: N G obj ... endobj
+        obj_start = i
         tok1, j1 = _pdf_read_token(data, i)
         if tok1.isdigit():
             k1 = _pdf_skip_ws(data, j1)
@@ -1268,7 +1368,10 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
                     pos = _pdf_skip_ws(data, pos)
                     if data.startswith(b"endobj", pos):
                         pos += 6
+                    seq += 1
                     objects[(obj_num, gen_num)] = val
+                    obj_seq[(obj_num, gen_num)] = seq
+                    obj_by_offset[(obj_num, gen_num, obj_start)] = val
                     if (
                         isinstance(val, _PdfStream)
                         and isinstance(val.info.get("/Type"), _PdfName)
@@ -1277,6 +1380,9 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
                         for k in ("/Root", "/Info"):
                             if k in val.info:
                                 trailer[k] = val.info[k]
+                        xref_entries = _pdf_parse_xref_stream(
+                            val, objects, xref_state, xref_entries, xref_budget, seq
+                        )
                     i = pos
                     continue
         # Advance past unrecognized token or delimiter
@@ -1284,23 +1390,45 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
             i = j1
         else:
             i += 1
-    # Drop objects marked free ('f') or superseded generation in classic xref tables
+    # Reconcile uncompressed objects against classic xref tables and /XRef streams
     if xref_state:
         for obj_key in list(objects):
             obj_num, gen_num = obj_key
             state = xref_state.get(obj_num)
-            if state is not None and (state[0] == "f" or state[1] != gen_num):
+            if state is None:
+                continue
+            kind, xgen, xloc, xseq = state
+            if xseq < obj_seq.get(obj_key, 0):
+                continue
+            if kind == "f" or kind == "c":
                 del objects[obj_key]
-    # Unpack any PDF 1.5+ compressed object streams (/ObjStm)
+                obj_seq.pop(obj_key, None)
+            elif kind == "n":
+                if xgen != gen_num:
+                    del objects[obj_key]
+                    obj_seq.pop(obj_key, None)
+                elif isinstance(xloc, int):
+                    if (obj_num, gen_num, xloc) in obj_by_offset:
+                        objects[obj_key] = obj_by_offset[(obj_num, gen_num, xloc)]
+                    elif (
+                        head_pos
+                        and (obj_num, gen_num, head_pos + xloc) in obj_by_offset
+                    ):
+                        objects[obj_key] = obj_by_offset[
+                            (obj_num, gen_num, head_pos + xloc)
+                        ]
+    # Unpack PDF 1.5+ compressed object streams (/ObjStm) in file order so newer
+    # updates overwrite older definitions while respecting /XRef state
     objstms = [
-        v
-        for v in objects.values()
+        (key, v, obj_seq.get(key, 0))
+        for key, v in objects.items()
         if isinstance(v, _PdfStream)
         and isinstance(v.info.get("/Type"), _PdfName)
         and v.info["/Type"].value == "/ObjStm"
     ]
+    objstms.sort(key=lambda item: item[2])
     objstm_budget = MAX_DECOMPRESSED_BYTES
-    for stm in objstms:
+    for stm_key, stm, stm_seq in objstms:
         decoded, ok = _pdf_decode_stream(
             stm.info, stm.data, objects, max_bytes=objstm_budget
         )
@@ -1330,14 +1458,25 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
                 pairs.append((onum, ooff))
         for idx, (onum, ooff) in enumerate(pairs):
             state = xref_state.get(onum)
-            if state is not None and (state[0] == "f" or state[1] != 0):
+            if state is not None and state[3] >= stm_seq:
+                kind, _xgen, xloc, _xseq = state
+                if kind != "c":
+                    continue
+                if not (
+                    isinstance(xloc, tuple)
+                    and len(xloc) == 2
+                    and stm_key[0] == xloc[0]
+                    and idx == xloc[1]
+                ):
+                    continue
+            elif (onum, 0) in objects and obj_seq.get((onum, 0), 0) > stm_seq:
                 continue
-            if (onum, 0) not in objects:
-                end_off = (
-                    first + pairs[idx + 1][1] if idx + 1 < len(pairs) else len(decoded)
-                )
-                val, _ = _pdf_parse_value(decoded[:end_off], first + ooff)
-                objects[(onum, 0)] = val
+            end_off = (
+                first + pairs[idx + 1][1] if idx + 1 < len(pairs) else len(decoded)
+            )
+            val, _ = _pdf_parse_value(decoded[:end_off], first + ooff)
+            objects[(onum, 0)] = val
+            obj_seq[(onum, 0)] = stm_seq
     return objects, trailer
 
 
@@ -1657,7 +1796,18 @@ def compare_image(eb: bytes, gb: bytes) -> str | None:
         return f"{fa} image expected, got {fb}"
     if a.shape != b.shape:
         return f"image of {a.shape[1]}x{a.shape[0]} px expected, got {b.shape[1]}x{b.shape[0]}"
-    diff = np.abs(a - b)
+    # Compare RGBA images via compositing over both black and white plus direct alpha,
+    # so arbitrary invisible RGB channels under transparent (alpha == 0) pixels never
+    # trigger false rejections while opaque images behave identically to raw RGBA diffs.
+    alpha_a = a[..., 3:4] / 255.0
+    alpha_b = b[..., 3:4] / 255.0
+    black_a = a[..., :3] * alpha_a
+    black_b = b[..., :3] * alpha_b
+    white_a = black_a + 255.0 * (1.0 - alpha_a)
+    white_b = black_b + 255.0 * (1.0 - alpha_b)
+    rgb_diff = np.maximum(np.abs(black_a - black_b), np.abs(white_a - white_b))
+    alpha_diff = np.abs(a[..., 3:4] - b[..., 3:4])
+    diff = np.concatenate([rgb_diff, alpha_diff], axis=-1)
     mae = float(diff.mean()) if diff.size else 0.0
     if mae > MAX_MAE:
         return f"image mean error {mae:.1f} exceeds {MAX_MAE:.1f}"

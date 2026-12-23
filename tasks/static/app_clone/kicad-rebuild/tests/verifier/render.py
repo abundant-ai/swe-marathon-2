@@ -43,6 +43,8 @@ BLOCK = 8  # pixels (2 mm at 100 dpi): a block this size with ...
 MAX_IN_BLOCK = (
     6  # ... this many differing pixels is a local difference (a missing or wrong label)
 )
+MIN_INK_CHECK = 200  # minimum reference visible ink pixels before checking ink parity
+MIN_INK_RATIO = 0.5  # candidate must retain at least 50% of reference visible ink
 # The renderers parse submitted files; when the verifier runs as root they run as an
 # unprivileged user of their own on a private copy of the file. It is not the submission's user
 # (verify.UID): a process the submission left behind cannot read or change a renderer's files,
@@ -246,10 +248,17 @@ def compare_images(a: np.ndarray, b: np.ndarray, page: int = 1) -> str | None:
         )
     vis_a = _diff(a, bg_a) > COLOR_TOL
     vis_b = _diff(b, bg_b) > COLOR_TOL
-    if int(vis_a.sum()) >= MAX_IN_BLOCK and not vis_b.any():
+    n_vis_a = int(vis_a.sum())
+    n_vis_b = int(vis_b.sum())
+    if n_vis_a >= MAX_IN_BLOCK and not n_vis_b:
         return f"page {page}: blank page (expected visible drawing)"
-    if int(vis_b.sum()) >= MAX_IN_BLOCK and not vis_a.any():
+    if n_vis_b >= MAX_IN_BLOCK and not n_vis_a:
         return f"page {page}: unexpected drawing on blank page"
+    if n_vis_a >= MIN_INK_CHECK and n_vis_b < n_vis_a * MIN_INK_RATIO:
+        return (
+            f"page {page}: too little visible drawing "
+            f"({n_vis_b} ink pixels vs {n_vis_a} expected)"
+        )
     bad_color, n_stable = color_mismatch_map(a, b)
     if n_stable:
         color_share = float(bad_color.sum()) / n_stable
