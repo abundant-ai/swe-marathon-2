@@ -89,6 +89,19 @@ def _render_coverage(out: _Writer, report: dict[str, Any]) -> None:
                 f"{tested}/{required}{cov_pct}  [CUA: {counts['tested_cua']}, deterministic: {counts['tested_deterministic']}]",
             )
         )
+        if any(w.get("priority") == "secondary" for w in workflows):
+            core_w = [w for w in workflows if w.get("priority", "core") == "core"]
+            core_tested = sum(
+                w["status"] in ("tested_cua", "tested_deterministic") for w in core_w
+            )
+            core_req = core_tested + sum(w["status"] == "missing" for w in core_w)
+            if core_req:
+                rows.append(
+                    (
+                        "Core workflows tested",
+                        f"{core_tested}/{core_req} ({core_tested / core_req:.1%})",
+                    )
+                )
         rows.append(
             ("Graded demands justified (fairness)", f"{tested}/{justified}{fair_pct}")
         )
@@ -100,8 +113,17 @@ def _render_coverage(out: _Writer, report: dict[str, Any]) -> None:
         out.add(text if out.markdown else shorten(text, width=220, placeholder="…"))
     if out.markdown and workflows:
         out.table(
-            ("Area", "Workflow", "Status", "Evidence"),
-            [(w["area"], w["workflow"], w["status"], w["evidence"]) for w in workflows],
+            ("Area", "Workflow", "Priority", "Status", "Evidence"),
+            [
+                (
+                    w["area"],
+                    w["workflow"],
+                    w.get("priority", "core"),
+                    w["status"],
+                    w["evidence"],
+                )
+                for w in workflows
+            ],
         )
     if source_cov:
         out.section("Reference source coverage (measured)")

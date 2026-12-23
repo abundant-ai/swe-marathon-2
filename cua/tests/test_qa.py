@@ -239,6 +239,21 @@ def test_workflow_gating_fairness_and_finding_guards(
                 ]
             )
         return _cov(
+            workflows=[
+                WorkflowItem(
+                    area="file", workflow="Save", status="tested_cua", evidence="01"
+                ),
+                WorkflowItem(
+                    area="export", workflow="Export", status="tested_cua", evidence="02"
+                ),
+                WorkflowItem(
+                    area="cli",
+                    workflow="Print PID flag",
+                    status="missing",
+                    priority="secondary",
+                    evidence="niche flag",
+                ),
+            ],
             findings=[
                 _finding(
                     "coverage/LEAK1",
@@ -258,7 +273,7 @@ def test_workflow_gating_fairness_and_finding_guards(
                     status="fixed",
                     retest="verified",
                 ),
-            ]
+            ],
         )
 
     monkeypatch.setattr("cua_verifier.qa.review.discover_coverage", fake_discover)
@@ -297,8 +312,13 @@ def test_workflow_gating_fairness_and_finding_guards(
     rep = json.loads((out / "report.json").read_text())
     assert rep["review_status"] == "PASS"
     assert rep["review_mode"] == "static"
+    assert any(
+        f["severity"] == "warning" and "Print PID flag" in f["title"]
+        for f in rep["findings"]
+    )
     md_pass = (out / "report.md").read_text()
     assert "STATIC REVIEW  PASS" in md_pass
+    assert "Core workflows tested" in md_pass
     assert "Review         PASS (static)" in md_pass
 
     # Partial --calibrate-only never inherits static review PASS.

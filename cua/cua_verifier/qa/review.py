@@ -172,16 +172,19 @@ def _merge_findings(earlier: list[Finding], fresh: list[Finding]) -> list[Findin
 def _enforce_workflow_findings(
     workflows: list[WorkflowItem], findings: list[Finding]
 ) -> list[Finding]:
-    """Guarantee every missing workflow or unsupported demand produces a blocking must_fix."""
+    """Guarantee missing core workflows and unsupported demands block PASS; missing secondary stays a warning."""
     out = list(findings)
     for idx, item in enumerate(workflows, 1):
         if item.status not in ("missing", "unsupported"):
             continue
         is_missing = item.status == "missing"
         area = "coverage" if is_missing else "alignment"
+        severity = (
+            "warning" if is_missing and item.priority == "secondary" else "must_fix"
+        )
         already_covered = any(
             f.status == "open"
-            and f.severity == "must_fix"
+            and (f.severity == "must_fix" or f.severity == severity)
             and f.area == area
             and item.workflow.casefold() in f"{f.title} {f.evidence}".casefold()
             for f in out
@@ -192,7 +195,7 @@ def _enforce_workflow_findings(
             Finding(
                 id=f"coverage/{'missing' if is_missing else 'unsupported'}-{idx}",
                 area=area,
-                severity="must_fix",
+                severity=severity,
                 title=(
                     f"Missing check for {item.workflow}"
                     if is_missing

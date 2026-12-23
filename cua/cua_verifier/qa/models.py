@@ -91,6 +91,7 @@ class WorkflowItem(Record):
     status: Literal[
         "tested_cua", "tested_deterministic", "missing", "unsupported", "uncertain"
     ]
+    priority: Literal["core", "secondary"] = "core"
     evidence: Text
 
 
