@@ -832,9 +832,11 @@ def test_build_distinguishes_build_timeout_from_verifier_deadline(
 
 def test_tests_dockerfile_hf_retry_apt_retry_and_worker_uids() -> None:
     text = (TASK_DIR / "tests" / "Dockerfile").read_text()
+    fetch_text = (TASK_DIR / "tests" / "fetch_dataset.py").read_text()
     assert "--retries 5" in text and "--timeout 60" in text
-    assert "timeout -k 10 900" in text
-    assert "HF_HUB_DISABLE_XET=1" in text
+    assert "GIT_LFS_SKIP_SMUDGE=1" in text
+    assert "fetch_dataset.py" in text
+    assert "hf_xet.download_files" in fetch_text
     assert "Acquire::Retries=5" in text
     assert "Acquire::http::Timeout=30" in text
     assert "--fix-missing" in text

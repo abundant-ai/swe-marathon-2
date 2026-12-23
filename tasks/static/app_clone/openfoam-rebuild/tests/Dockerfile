@@ -2,23 +2,41 @@
 # Build context: this folder.
 
 # The tests, at a fixed revision of the dataset.
+# Fetch plain git files (records/, tests.jsonl, metadata) via a single shallow git fetch with
+# GIT_LFS_SKIP_SMUDGE=1, then materialize all LFS/Xet blobs directly from Xet CAS in resumable
+# batches via fetch_dataset.py (avoiding ~86k per-file /resolve/ HEAD requests that hit HF 429/504).
 FROM python:3.13-slim AS tests
 ARG DATASET=AdnanElAssadi/openfoam-rebuild-tests
 ARG DATASET_REVISION=d964394fb9767d35db436d547de6114b425ae90e
-RUN pip install --no-cache-dir --retries 5 --timeout 60 huggingface_hub==2.4.0 hf_xet==1.8.0 \
-    && for attempt in 1 2 3 4 5; do \
-        xet_env=""; \
-        if [ "$attempt" -gt 1 ]; then xet_env="HF_HUB_DISABLE_XET=1"; fi; \
-        if env HF_HUB_ETAG_TIMEOUT=60 HF_HUB_DOWNLOAD_TIMEOUT=120 $xet_env \
-            timeout -k 10 900 python3 -c "from huggingface_hub import snapshot_download; \
-snapshot_download('$DATASET', repo_type='dataset', revision='$DATASET_REVISION', local_dir='/data/openfoam-tests')"; then \
+COPY fetch_dataset.py /tmp/fetch_dataset.py
+RUN for attempt in 1 2 3 4 5; do \
+        if apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update \
+            && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y --fix-missing --no-install-recommends \
+                git ca-certificates; then \
             break; \
         fi; \
-        rm -rf /data/openfoam-tests/.cache; \
+        if [ "$attempt" -eq 5 ]; then exit 1; fi; \
+        sleep $((attempt * 5)); \
+    done \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir --retries 5 --timeout 60 huggingface_hub==2.4.0 hf_xet==1.8.0 \
+    && for attempt in 1 2 3 4 5; do \
+        rm -rf /data/openfoam-tests && mkdir -p /data/openfoam-tests \
+        && if (cd /data/openfoam-tests \
+            && git init -q \
+            && git remote add origin "https://huggingface.co/datasets/$DATASET" \
+            && env GIT_LFS_SKIP_SMUDGE=1 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60 \
+                timeout -k 10 300 git fetch --depth 1 origin "$DATASET_REVISION" \
+            && env GIT_LFS_SKIP_SMUDGE=1 git checkout -q FETCH_HEAD); then \
+            rm -rf /data/openfoam-tests/.git; \
+            break; \
+        fi; \
         if [ "$attempt" -eq 5 ]; then exit 1; fi; \
         sleep $((attempt * 10)); \
     done \
-    && rm -rf /data/openfoam-tests/.cache
+    && env DATASET="$DATASET" DATASET_REVISION="$DATASET_REVISION" DATASET_DIR=/data/openfoam-tests \
+        python3 /tmp/fetch_dataset.py \
+    && rm -rf /data/openfoam-tests/.cache /tmp/fetch_dataset.py
 
 # Same packages as the candidate's environment (environment/Dockerfile), so compile.sh builds the
 # same way; OpenFOAM itself is not installed.
