@@ -1,0 +1,334 @@
+#!/usr/bin/python3 -I
+"""Prepare /app for transfer and record the files and links left in it."""
+
+import hashlib
+import json
+import os
+import pwd
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from collections import deque
+
+TREE = b"/app"
+OUT = "/var/lib/sysmaint/out"
+USER = "dev"
+LIMIT_ENTRIES = 500_000
+SECONDS = 300
+READ_SIZE = 1 << 20
+
+
+class Stop(Exception):
+    """The submission could not be collected within the stated limits."""
+
+
+class UnsafeLink(Exception):
+    """A link cannot be resolved wholly inside the submission."""
+
+
+def process_status(pid):
+    """Read kernel credentials and state, including for exited leaders."""
+    try:
+        with open(f"/proc/{pid}/status", "rb") as stream:
+            fields = dict(line.split(b":", 1) for line in stream if b":" in line)
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    return set(map(int, fields[b"Uid"].split())), fields[b"State"].split()[0]
+
+
+def owned_processes(uid):
+    processes = {}
+    for name in os.listdir("/proc"):
+        if not name.isascii() or not name.isdigit():
+            continue
+        info = process_status(name)
+        if info is not None:
+            uids, state = info
+            if uid in uids:
+                # The leader can be a zombie while its thread group is alive.
+                processes[int(name)] = state
+    return processes
+
+
+def signal_all_as(pw):
+    """Signal from the unprivileged account so unrelated users stay untouched."""
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.setgroups([])
+            os.setgid(pw.pw_gid)
+            os.setuid(pw.pw_uid)
+            try:
+                os.kill(-1, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        except BaseException:  # noqa: BLE001 - the dropped helper must exit on every failure
+            os._exit(1)
+        os._exit(0)
+    _, status = os.waitpid(pid, 0)
+    if status != 0:
+        raise OSError("account process sweep failed")
+
+
+def stop_user(deadline):
+    pw = pwd.getpwnam(USER)
+    rounds = 0
+    quiet = False
+    while time.monotonic() < deadline:
+        if owned_processes(pw.pw_uid):
+            signal_all_as(pw)
+            rounds += 1
+            quiet = False
+        elif quiet:
+            return rounds
+        else:
+            quiet = True
+        time.sleep(0.1)
+    raise TimeoutError("could not confirm that the process groups were reaped")
+
+
+def check_deadline(deadline):
+    if time.monotonic() >= deadline:
+        raise TimeoutError("collection time limit reached")
+
+
+def remove(path, deadline):
+    """Remove an entry, including a directory tree, without following links."""
+    try:
+        os.unlink(path)
+        return
+    except FileNotFoundError:
+        return
+    except (IsADirectoryError, PermissionError):
+        pass
+    check_deadline(deadline)
+    try:
+        subprocess.run(
+            ["/bin/rm", "-rf", "--one-file-system", "--", path],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=max(0.001, deadline - time.monotonic()),
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise TimeoutError(
+            "collection time limit reached while removing an entry"
+        ) from error
+    if os.path.lexists(path):
+        raise Stop("an entry could not be removed")
+
+
+def relative_target(target):
+    """Accept absolute targets only when they start at the transferred tree."""
+    if target == TREE:
+        return b"."
+    if target.startswith(TREE + b"/"):
+        return target[len(TREE) + 1 :].lstrip(b"/") or b"."
+    raise UnsafeLink
+
+
+def check_link(path, deadline):
+    """Check expanded components without changing dangling or cyclic targets."""
+    current = []
+    pending = deque(os.path.relpath(path, TREE).split(b"/"))
+    followed = 0
+    while pending:
+        check_deadline(deadline)
+        part = pending.popleft()
+        if part in (b"", b"."):
+            continue
+        if part == b"..":
+            if not current:
+                raise UnsafeLink
+            current.pop()
+            continue
+        entry = os.path.join(TREE, *current, part)
+        try:
+            st = os.lstat(entry)
+        except (FileNotFoundError, NotADirectoryError):
+            # Keep checking the spelling of the unresolved suffix, without
+            # requiring a dangling link to have a present destination.
+            current.append(part)
+            continue
+        if stat.S_ISLNK(st.st_mode):
+            followed += 1
+            if followed > 40:
+                # Linux returns ELOOP before any further expansion.
+                return
+            target = os.readlink(entry)
+            try:
+                target.decode("utf-8")
+            except UnicodeDecodeError as error:
+                raise UnsafeLink from error
+            if target.startswith(b"/"):
+                target = relative_target(target)
+                current.clear()
+            pending.extendleft(reversed(target.split(b"/")))
+        else:
+            current.append(part)
+
+
+def relink(path, st, target):
+    """Change the anchor of an absolute link without simplifying components."""
+    parent_to_tree = os.path.relpath(TREE, os.path.dirname(path))
+    suffix = relative_target(target)
+    rel = suffix if parent_to_tree == b"." else os.path.join(parent_to_tree, suffix)
+    os.unlink(path)
+    os.symlink(rel, path)
+    os.lchown(path, st.st_uid, st.st_gid)
+
+
+def identity(st):
+    return (
+        st.st_dev,
+        st.st_ino,
+        st.st_mode,
+        st.st_size,
+        st.st_mtime_ns,
+        st.st_ctime_ns,
+    )
+
+
+def file_details(path, st, deadline):
+    """Hash the same regular inode seen by the walk without following links."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if not stat.S_ISREG(opened.st_mode) or identity(opened) != identity(st):
+            raise OSError("a collected entry changed during inspection")
+        digest = hashlib.sha256()
+        size = 0
+        while chunk := stream.read(READ_SIZE):
+            check_deadline(deadline)
+            digest.update(chunk)
+            size += len(chunk)
+        if size != st.st_size or identity(os.fstat(stream.fileno())) != identity(st):
+            raise OSError("a collected file changed while reading")
+    return {"kind": "file", "size": size, "sha256": digest.hexdigest()}
+
+
+def sweep(deadline, rec):
+    modes = rec["modes"]
+    done = rec["done"]
+    inventory = rec.setdefault("inventory", {})
+    stack = [TREE]
+    links = []
+    count = 0
+    root = os.lstat(TREE)
+    if not stat.S_ISDIR(root.st_mode):
+        raise OSError("the submission root is not a directory")
+    while stack:
+        directory = stack.pop()
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                count += 1
+                if count > LIMIT_ENTRIES:
+                    raise Stop(f"more than {LIMIT_ENTRIES} entries")
+                check_deadline(deadline)
+                path = entry.path
+                st = os.lstat(path)
+                if st.st_dev != root.st_dev:
+                    raise Stop("the submission crosses a filesystem boundary")
+                try:
+                    relative = os.path.relpath(path, TREE).decode("utf-8")
+                except UnicodeDecodeError:
+                    remove(path, deadline)
+                    done["name"] += 1
+                    continue
+                if stat.S_ISLNK(st.st_mode):
+                    links.append((path, relative, st))
+                elif stat.S_ISDIR(st.st_mode):
+                    inventory[relative] = {"kind": "directory"}
+                    stack.append(path)
+                elif stat.S_ISREG(st.st_mode):
+                    details = file_details(path, st, deadline)
+                    inventory[relative] = details
+                    modes[relative] = stat.S_IMODE(st.st_mode)
+                    rec["bytes"] += details["size"]
+                else:
+                    remove(path, deadline)
+                    done["special"] += 1
+
+    # Inspect links after removing non-transferable entries. Accepted absolute
+    # links are rebased without simplifying their path components.
+    for path, relative, st in links:
+        try:
+            check_link(path, deadline)
+        except UnsafeLink:
+            remove(path, deadline)
+            done["link_outside"] += 1
+            continue
+        target = os.readlink(path)
+        if target.startswith(b"/"):
+            relink(path, st, target)
+            target = os.readlink(path)
+            done["link_rewritten"] += 1
+        inventory[relative] = {"kind": "symlink", "target": target.decode("utf-8")}
+
+
+def write_receipt(name, payload):
+    data = (json.dumps(payload, sort_keys=True) + "\n").encode("utf-8")
+    stream = tempfile.NamedTemporaryFile(dir=OUT, delete=False)  # noqa: SIM115 - retain name for failure cleanup
+    try:
+        with stream:
+            os.fchmod(stream.fileno(), 0o644)
+            stream.write(data)
+        os.replace(stream.name, os.path.join(OUT, name))
+    finally:
+        try:
+            os.unlink(stream.name)
+        except FileNotFoundError:
+            pass
+    return hashlib.sha256(data).hexdigest()
+
+
+def main():
+    deadline = time.monotonic() + SECONDS
+    os.makedirs(OUT, exist_ok=True)
+    if not stat.S_ISDIR(os.lstat(OUT).st_mode):
+        raise OSError("the collection receipt path is not a directory")
+    for name in ("record.json", "modes.json", "inventory.json"):
+        try:
+            os.unlink(os.path.join(OUT, name))
+        except FileNotFoundError:
+            pass
+    os.chmod(OUT, 0o755)
+    rec = {
+        "modes": {},
+        "inventory": {},
+        "done": {"special": 0, "link_outside": 0, "link_rewritten": 0, "name": 0},
+        "bytes": 0,
+    }
+    problem = failure_kind = rounds = None
+    try:
+        rounds = stop_user(deadline)
+        sweep(deadline, rec)
+    except Stop as error:
+        problem, failure_kind = str(error), "submission"
+    except (OSError, KeyError, ValueError) as error:
+        print(f"collection failed: {type(error).__name__}", file=sys.stderr)
+        return 2
+    report = {
+        "version": 1,
+        "stop_rounds": rounds,
+        "removed": {k: v for k, v in rec["done"].items() if k != "link_rewritten"},
+        "rewritten": rec["done"]["link_rewritten"],
+        "problem": problem,
+        "failure_kind": failure_kind,
+        "files": len(rec["modes"]),
+        "bytes": rec["bytes"],
+        "entries": len(rec["inventory"]),
+    }
+    if problem is None:
+        report["modes_sha256"] = write_receipt("modes.json", rec["modes"])
+        report["inventory_sha256"] = write_receipt("inventory.json", rec["inventory"])
+    write_receipt("record.json", report)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

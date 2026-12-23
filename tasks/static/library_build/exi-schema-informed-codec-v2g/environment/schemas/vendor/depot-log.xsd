@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Event log uploaded by depot chargers once per shift. -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns="urn:example:depot:log:1" targetNamespace="urn:example:depot:log:1"
+           elementFormDefault="qualified">
+  <xs:simpleType name="ConnectorIdType">
+    <xs:restriction base="xs:unsignedByte">
+      <xs:minInclusive value="1"/>
+      <xs:maxInclusive value="8"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="SeverityType">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="info"/>
+      <xs:enumeration value="warning"/>
+      <xs:enumeration value="fault"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="FaultCodeType">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[A-Z]{2}[0-9]{3}"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:simpleType name="TemperatureType">
+    <xs:restriction base="xs:short">
+      <xs:minInclusive value="-40"/>
+      <xs:maxInclusive value="125"/>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:complexType name="MeterReadingType">
+    <xs:sequence>
+      <xs:element name="EnergyWh" type="xs:unsignedLong"/>
+      <xs:element name="PowerW" type="xs:decimal" minOccurs="0"/>
+    </xs:sequence>
+    <xs:attribute name="at" type="xs:dateTime" use="required"/>
+  </xs:complexType>
+  <xs:complexType name="EntryType">
+    <xs:sequence>
+      <xs:element name="Connector" type="ConnectorIdType"/>
+      <xs:choice>
+        <xs:element name="Fault" type="FaultCodeType"/>
+        <xs:element name="Reading" type="MeterReadingType"/>
+        <xs:element name="Note" type="xs:string"/>
+      </xs:choice>
+      <xs:element name="CabinetTemp" type="TemperatureType" minOccurs="0"/>
+    </xs:sequence>
+    <xs:attribute name="seq" type="xs:unsignedInt" use="required"/>
+    <xs:attribute name="severity" type="SeverityType"/>
+  </xs:complexType>
+  <xs:element name="ShiftLog">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="Depot" type="xs:token"/>
+        <xs:element name="Opened" type="xs:dateTime"/>
+        <xs:element name="Entry" type="EntryType" maxOccurs="unbounded"/>
+        <xs:element name="Closed" type="xs:dateTime" minOccurs="0"/>
+      </xs:sequence>
+      <xs:attribute name="charger" type="xs:string" use="required"/>
+      <xs:attribute name="firmware" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+</xs:schema>

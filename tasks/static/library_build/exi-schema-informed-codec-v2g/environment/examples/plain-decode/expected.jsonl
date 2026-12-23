@@ -1,0 +1,16 @@
+{"e": "SD"}
+{"e": "SE", "uri": "", "local": "status"}
+{"e": "SE", "uri": "", "local": "port"}
+{"e": "AT", "uri": "", "local": "n", "v": {"s": "1"}}
+{"e": "CH", "v": {"s": "idle"}}
+{"e": "EE"}
+{"e": "SE", "uri": "", "local": "port"}
+{"e": "AT", "uri": "", "local": "n", "v": {"s": "2"}}
+{"e": "CH", "v": {"s": "busy"}}
+{"e": "EE"}
+{"e": "SE", "uri": "", "local": "port"}
+{"e": "AT", "uri": "", "local": "n", "v": {"s": "3"}}
+{"e": "CH", "v": {"s": "idle"}}
+{"e": "EE"}
+{"e": "EE"}
+{"e": "ED"}

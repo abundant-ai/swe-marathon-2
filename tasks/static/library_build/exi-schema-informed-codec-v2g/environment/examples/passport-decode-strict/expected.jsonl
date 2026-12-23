@@ -1,0 +1,29 @@
+{"e": "SD"}
+{"e": "SE", "uri": "urn:example:battery:passport:2", "local": "Passport"}
+{"e": "AT", "uri": "", "local": "version", "v": {"s": "3"}}
+{"e": "SE", "uri": "urn:example:battery:passport:2", "local": "PackSerial"}
+{"e": "CH", "v": {"s": "0D00-00000001"}}
+{"e": "EE"}
+{"e": "SE", "uri": "urn:example:battery:passport:2", "local": "Chemistry"}
+{"e": "CH", "v": {"e": "LMFP"}}
+{"e": "EE"}
+{"e": "SE", "uri": "urn:example:battery:passport:2", "local": "NominalVoltage"}
+{"e": "CH", "v": {"d": "0.5"}}
+{"e": "EE"}
+{"e": "SE", "uri": "urn:example:battery:passport:2", "local": "Manufactured"}
+{"e": "CH", "v": {"t": "2027-12"}}
+{"e": "EE"}
+{"e": "SE", "uri": "urn:example:battery:passport:2", "local": "Module"}
+{"e": "AT", "uri": "", "local": "position", "v": {"i": "9"}}
+{"e": "SE", "uri": "urn:example:battery:passport:2", "local": "Serial"}
+{"e": "CH", "v": {"s": "0D00-00000009"}}
+{"e": "EE"}
+{"e": "SE", "uri": "urn:example:battery:passport:2", "local": "Cells"}
+{"e": "CH", "v": {"i": "1"}}
+{"e": "EE"}
+{"e": "SE", "uri": "urn:example:battery:passport:2", "local": "Capacity"}
+{"e": "CH", "v": {"f": "INF"}}
+{"e": "EE"}
+{"e": "EE"}
+{"e": "EE"}
+{"e": "ED"}

@@ -1,0 +1,1 @@
+/app/schemas/vendor/battery-passport.xsd

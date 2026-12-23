@@ -1,0 +1,35 @@
+{"e": "SD"}
+{"e": "SE", "uri": "urn:example:depot:log:1", "local": "ShiftLog"}
+{"e": "AT", "uri": "", "local": "charger", "v": {"s": "AC-02"}}
+{"e": "SE", "uri": "urn:example:depot:log:1", "local": "Depot"}
+{"e": "CH", "v": {"s": "Harbour"}}
+{"e": "EE"}
+{"e": "SE", "uri": "urn:example:depot:log:1", "local": "Opened"}
+{"e": "CH", "v": {"t": "2026-12-01T06:00:00Z"}}
+{"e": "EE"}
+{"e": "SE", "uri": "urn:example:depot:log:1", "local": "Entry"}
+{"e": "AT", "uri": "", "local": "seq", "v": {"i": "1"}}
+{"e": "SE", "uri": "urn:example:depot:log:1", "local": "Connector"}
+{"e": "CH", "v": {"i": "1"}}
+{"e": "EE"}
+{"e": "SE", "uri": "urn:example:depot:log:1", "local": "Reading"}
+{"e": "AT", "uri": "", "local": "at", "v": {"t": "2026-12-01T06:30:00Z"}}
+{"e": "SE", "uri": "urn:example:depot:log:1", "local": "EnergyWh"}
+{"e": "CH", "v": {"i": "1200"}}
+{"e": "EE"}
+{"e": "EE"}
+{"e": "EE"}
+{"e": "SE", "uri": "urn:example:depot:log:1", "local": "Entry"}
+{"e": "AT", "uri": "", "local": "seq", "v": {"i": "2"}}
+{"e": "SE", "uri": "urn:example:depot:log:1", "local": "Connector"}
+{"e": "CH", "v": {"i": "1"}}
+{"e": "EE"}
+{"e": "SE", "uri": "urn:example:depot:log:1", "local": "Reading"}
+{"e": "AT", "uri": "", "local": "at", "v": {"t": "2026-12-01T07:30:00Z"}}
+{"e": "SE", "uri": "urn:example:depot:log:1", "local": "EnergyWh"}
+{"e": "CH", "v": {"i": "8400"}}
+{"e": "EE"}
+{"e": "EE"}
+{"e": "EE"}
+{"e": "EE"}
+{"e": "ED"}
