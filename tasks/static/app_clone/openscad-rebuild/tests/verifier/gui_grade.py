@@ -40,7 +40,7 @@ from gui_sessions import SESSIONS  # noqa: E402
 MACHINE_KEYS = ("window/", "advanced/applicationFontFamily", "advanced/consoleFontFamily",
                 "advanced/customizerFontFamily", "editor/fontfamily", "printing/")
 SESSION_TIMEOUT = 300  # a session that runs longer is stopped
-GUI_BUDGET = 8400      # 2 h 20 m aggregate budget inside GUI_TIMEOUT = 9000 s
+GUI_BUDGET = 6000      # 1 h 40 m aggregate budget inside GUI_TIMEOUT = 6300 s
 DEADLINE = float("inf")
 RESOURCES = re.compile(r"/(?:usr/local|app/rebuild)/share/openscad")
 # Console lines that report an implementation's timings, caches and backup files.

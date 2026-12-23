@@ -25,12 +25,12 @@ DATA = Path("/data/openscad-tests")
 OUTPUT = Path("/logs/verifier")
 UID = 10001
 BUILD_TIMEOUT = 2 * 3600
-REPLAY_TIMEOUT = 3 * 3600 + 600  # 3 h replay budget + 10 m tail/reporting headroom
-GUI_TIMEOUT = 9000               # 2.5 h scripted GUI budget
+REPLAY_TIMEOUT = 3 * 3600 + 300  # 3 h replay budget + 5 m tail/reporting headroom
+GUI_TIMEOUT = 6300               # 1.75 h scripted GUI budget
 PY = "/opt/cmp/bin/python"
 GOLD = "/opt/gold/bin/openscad"  # timed beside the submission in the performance stage
-PERF_TIMEOUT = 2 * 3600
-CUA_TIMEOUT = 4 * 3600           # sum of all stages = 13.67 h < 14.5 h verifier timeout_sec
+PERF_TIMEOUT = 3600              # 1 h performance budget
+CUA_TIMEOUT = 2 * 3600           # sum of all stages = 9.83 h < 10 h verifier timeout_sec
 # Fixed weights of the two parts in the reward.
 W_DETERMINISTIC, W_UX = 0.8, 0.2
 RESERVE = OUTPUT / ".reward.reserve"

@@ -38,7 +38,7 @@ user = "dev"
 
 [environment]
 network_mode = "no-network"
-build_timeout_sec = 10800
+build_timeout_sec = 3600
 cpus = 16
 memory_mb = 65536  # agents run many parallel builds and geometry stress tests
 storage_mb = 102400
@@ -50,13 +50,13 @@ environment_mode = "separate"
 # The computer-use rubric stage calls the model API; nothing else is reachable.
 network_mode = "allowlist"
 allowed_hosts = ["api.anthropic.com"]
-timeout_sec = 52200  # stage limits total 13.67 h (build 2 h, replay 3.17 h, GUI 2.5 h, perf 2 h, CUA 4 h) with ~50 m headroom
+timeout_sec = 36000  # stage limits total 9.83 h (build 2 h, replay 3.08 h, GUI 1.75 h, perf 1 h, CUA 2 h) within 23 h platform cap
 user = "root"
 
 [verifier.environment]
 network_mode = "allowlist"
 allowed_hosts = ["api.anthropic.com"]
-build_timeout_sec = 10800
+build_timeout_sec = 3600
 cpus = 16
 memory_mb = 65536
 storage_mb = 102400

@@ -25,7 +25,7 @@ import nonet  # noqa: E402
 import safeio  # noqa: E402
 
 LIMIT_FACTOR, LIMIT_SLACK, TIMEOUT = 3.0, 0.5, 120
-PERF_BUDGET = 6600  # 1 h 50 m aggregate budget inside PERF_TIMEOUT = 7200 s
+PERF_BUDGET = 3300  # 55 m aggregate budget inside PERF_TIMEOUT = 3600 s
 DEADLINE = float("inf")
 RUN_AS = int(os.environ.get("OPENSCAD_RUN_AS", "0")) if os.geteuid() == 0 else 0
 SUB_XAUTH = os.environ.get("OPENSCAD_SUB_XAUTH", "")
