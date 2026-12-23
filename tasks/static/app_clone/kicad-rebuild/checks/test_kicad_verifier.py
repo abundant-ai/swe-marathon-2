@@ -22,10 +22,7 @@ from unittest import mock
 import numpy as np
 import pytest
 
-TASK_ROOT = Path(__file__).resolve().parents[1]
-TESTS_DIR = TASK_ROOT / "tests"
-if str(TESTS_DIR) not in sys.path:
-    sys.path.insert(0, str(TESTS_DIR))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 
 import verify as V
 from verifier import compare as C
@@ -36,6 +33,9 @@ from verifier import source as S
 from verifier.checks import test_build as TB
 from verifier.checks import test_recorded_runs as TR
 from verifier.contracts import EvaluationError, Test, VerificationContext
+
+TASK_ROOT = Path(__file__).resolve().parents[1]
+TESTS_DIR = TASK_ROOT / "tests"
 
 
 # ---------- helpers ----------
@@ -1658,3 +1658,23 @@ def test_source_zip_forged_file_size_respects_budget():
     ):
         S._scan_archive("test.zip", zbytes, set(), budget, 1)
     assert exc_info.value.kind == "opaque"
+
+
+def test_pdf_objstm_rejects_repeated_and_overlapping_offsets():
+    hdr = b"1 0 2 0\n"
+    body = b"[1 2 3]"
+    zraw = zlib.compress(hdr + body)
+    pdf = (
+        b"%PDF-1.6\n999 0 obj\n<< /Type /ObjStm /N 2 /First "
+        + str(len(hdr)).encode()
+        + b" /Filter /FlateDecode /Length "
+        + str(len(zraw)).encode()
+        + b" >>\nstream\n"
+        + zraw
+        + b"\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
+    )
+    with pytest.raises(M._PdfParseError):
+        M._parse_pdf(pdf)
+
+    # Also verify exact ASCII85 size bound without 1-byte overestimate
+    assert M._a85_decode_bounded(b"5sdq", max_bytes=3) == b"ABC"

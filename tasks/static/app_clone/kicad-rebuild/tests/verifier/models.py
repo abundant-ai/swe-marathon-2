@@ -298,7 +298,10 @@ def compare_glb(eb: bytes, gb: bytes, json_diff=None) -> str | None:
         gj, gbin = _glb(gb)
     except ValueError as x:
         return str(x)
-    strip = lambda j: json.loads(_DATE.sub("<DATE>", json.dumps(j)))
+
+    def strip(j):
+        return json.loads(_DATE.sub("<DATE>", json.dumps(j)))
+
     diff_fn = json_diff if json_diff is not None else _gltf_json_diff
     d = diff_fn(strip(ej), strip(gj))
     if d:
@@ -362,14 +365,14 @@ def compare_binary_ply(eb: bytes, gb: bytes) -> str | None:
     if he != hg:
         return "PLY header differs"
     header = he.decode("ascii", "replace").splitlines()
-    order = "<" if any("binary_little_endian" in l for l in header) else ">"
+    order = "<" if any("binary_little_endian" in line for line in header) else ">"
     be, bg = eb[len(he) :], gb[len(hg) :]
     if len(be) != len(bg):
         return f"PLY body of {len(be)} bytes expected, got {len(bg)}"
     # Fixed-size elements are compared field by field, floats within noise; the rest exactly.
     off, elems, cur = 0, [], None
-    for l in header:
-        w = l.split()
+    for line in header:
+        w = line.split()
         if w[:1] == ["element"]:
             cur = [w[1], int(w[2]), []]
             elems.append(cur)
@@ -971,7 +974,7 @@ def _a85_decode_bounded(buf: bytes, max_bytes: int = MAX_DECOMPRESSED_BYTES) -> 
         stripped = stripped[:end]
     z_count = stripped.count(b"z")
     other = len(stripped) - z_count
-    est = 4 * z_count + (other * 4 + 4) // 5
+    est = 4 * z_count + (other * 4) // 5
     if est > max_bytes:
         raise _PdfParseError("PDF stream exceeds maximum decoded size")
     out = base64.a85decode(stripped, adobe=False)
@@ -1168,16 +1171,23 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
             raise _PdfParseError("invalid PDF /ObjStm header bounds")
         hdr_pos = 0
         pairs = []
+        prev_ooff = -1
         for _ in range(count):
             onum, hdr_pos = _pdf_parse_value(decoded, hdr_pos)
             ooff, hdr_pos = _pdf_parse_value(decoded, hdr_pos)
             if isinstance(onum, int) and isinstance(ooff, int):
-                if ooff < 0 or not (0 <= first + ooff < len(decoded)):
-                    raise _PdfParseError("PDF /ObjStm offset out of bounds")
+                if ooff <= prev_ooff or not (0 <= first + ooff < len(decoded)):
+                    raise _PdfParseError(
+                        "PDF /ObjStm offset out of bounds or non-increasing"
+                    )
+                prev_ooff = ooff
                 pairs.append((onum, ooff))
-        for onum, ooff in pairs:
+        for idx, (onum, ooff) in enumerate(pairs):
             if (onum, 0) not in objects:
-                val, _ = _pdf_parse_value(decoded, first + ooff)
+                end_off = (
+                    first + pairs[idx + 1][1] if idx + 1 < len(pairs) else len(decoded)
+                )
+                val, _ = _pdf_parse_value(decoded[:end_off], first + ooff)
                 objects[(onum, 0)] = val
     return objects, trailer
 
