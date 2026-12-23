@@ -635,6 +635,15 @@ class TestCuaInspectAndModels(unittest.TestCase):
         self.assertEqual(rc2, 1)
         self.assertIn(b"DIFF:", out2)
 
+        sub_overflow = ref_msh.replace("0.0, 0.0, 0.0", "0.0, 0.0, 1.e400")
+        (self.sub / "all.msh").write_text(sub_overflow)
+        rc3, out3, _ = inspect_tool.run_inspect(
+            ["inspect", "meshcmp", str(self.sub / "all.msh"), str(self.ref / "all.msh")],
+            cwd=str(self.tmp), roots=self.roots,
+        )
+        self.assertEqual(rc3, 1, out3)
+        self.assertIn(b"DIFF:", out3)
+
     def test_ccx_log_reports_trusted_runs(self):
         log = self.obs / "ccx-runs.log"
         log.write_text("12:00:00 sub ccx -i job1 -> exit=0\n12:00:01 ref ccx -i job1 -> exit=0\n")

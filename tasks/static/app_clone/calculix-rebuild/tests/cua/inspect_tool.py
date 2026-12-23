@@ -5,6 +5,7 @@ Links are never followed (opened via directory fd + O_NOFOLLOW + regular-file ch
 TOOL: ls head tail cat wc diff cmp file identify md5sum grep imgcmp meshcmp ccx-log"""
 from __future__ import annotations
 
+import math
 import os
 import re
 import shutil
@@ -174,6 +175,8 @@ def _to_float(tok: str) -> float:
 
 
 def _floats_close(a: float, b: float) -> bool:
+    if not (math.isfinite(a) and math.isfinite(b)):
+        return False
     if a == b:
         return True
     return abs(a - b) <= max(_FLOAT_ATOL, _FLOAT_RTOL * max(abs(a), abs(b)))
