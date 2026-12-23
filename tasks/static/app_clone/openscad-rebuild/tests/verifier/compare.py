@@ -483,15 +483,21 @@ def _wrl_walk_nodes(
     if depth > 64:
         return
     if state is None:
-        state = {"saw_switch": False, "defs": {}, "use_count": 0}
+        state = {
+            "saw_switch": False,
+            "defs": {},
+            "use_count": 0,
+            "unsupported_prims": [],
+        }
     else:
         state.setdefault("defs", {})
         state.setdefault("use_count", 0)
+        state.setdefault("unsupported_prims", [])
     node_re = re.compile(
         r'"(?:\\.|[^"\\])*"'
         r'|\bDEF\s+([^\s,{}[\]"]+)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{'
         r'|\bUSE\s+([^\s,{}[\]"]+)'
-        r"|\b(Transform|Switch|IndexedFaceSet)\s*\{"
+        r"|\b(Transform|Switch|IndexedFaceSet|Sphere|Box|Cylinder|Cone)\s*\{"
     )
 
     def _handle_block(kind, body, next_active):
@@ -529,6 +535,8 @@ def _wrl_walk_nodes(
             if record_defs:
                 _wrl_collect_defs(body, state["defs"])
             out.append((body, cur_xform, dict(state["defs"])))
+        elif kind in ("Sphere", "Box", "Cylinder", "Cone"):
+            state["unsupported_prims"].append(kind)
         else:
             _wrl_walk_nodes(
                 body,
@@ -598,8 +606,16 @@ def load_wrl(b):
     t = b.decode("utf-8", "replace")
     clean = _wrl_strip_comments(t)
     blocks = []
-    state = {"saw_switch": False, "defs": {}, "use_count": 0}
+    state = {
+        "saw_switch": False,
+        "defs": {},
+        "use_count": 0,
+        "unsupported_prims": [],
+    }
     _wrl_walk_nodes(clean, np.eye(4, dtype=float), blocks, state)
+    if state["unsupported_prims"]:
+        prims = ", ".join(sorted(set(state["unsupported_prims"])))
+        raise ValueError(f"unsupported VRML geometry primitive(s): {prims}")
     pairs = []
     for blk, xform, defs_snap in blocks:
         mp = re.search(r"\bpoint\s*\[([^\]]*)\]", blk, re.DOTALL)
@@ -611,15 +627,17 @@ def load_wrl(b):
                 )
         mc = re.search(r"\bcoordIndex\s*\[([^\]]*)\]", blk, re.DOTALL)
         if mp and mc:
-            pairs.append((mp.group(1), mc.group(1), xform))
+            top_fields = _wrl_top_level_fields(blk)
+            ccw = not bool(re.search(r"\bccw\s+FALSE\b", top_fields))
+            pairs.append((mp.group(1), mc.group(1), xform, ccw))
     if not pairs and not state["saw_switch"]:
         eye = np.eye(4, dtype=float)
         for m in re.finditer(
             r"\bpoint\s*\[([^\]]*)\].*?\bcoordIndex\s*\[([^\]]*)\]", clean, re.DOTALL
         ):
-            pairs.append((m.group(1), m.group(2), eye))
+            pairs.append((m.group(1), m.group(2), eye, True))
     meshes = []
-    for pts_s, idx_s, xform in pairs:
+    for pts_s, idx_s, xform, ccw in pairs:
         pts_vals = [float(x) for x in re.split(r"[\s,]+", pts_s.strip()) if x]
         if not pts_vals:
             continue
@@ -629,12 +647,22 @@ def load_wrl(b):
         faces, cur = [], []
         for i in idx:
             if i == -1:
-                faces += [[cur[0], cur[k], cur[k + 1]] for k in range(1, len(cur) - 1)]
+                if ccw:
+                    faces += [
+                        [cur[0], cur[k], cur[k + 1]] for k in range(1, len(cur) - 1)
+                    ]
+                else:
+                    faces += [
+                        [cur[0], cur[k + 1], cur[k]] for k in range(1, len(cur) - 1)
+                    ]
                 cur = []
             else:
                 cur.append(i)
         if len(cur) >= 3:
-            faces += [[cur[0], cur[k], cur[k + 1]] for k in range(1, len(cur) - 1)]
+            if ccw:
+                faces += [[cur[0], cur[k], cur[k + 1]] for k in range(1, len(cur) - 1)]
+            else:
+                faces += [[cur[0], cur[k + 1], cur[k]] for k in range(1, len(cur) - 1)]
         meshes.append(trimesh.Trimesh(pts, faces, process=False))
     return trimesh.util.concatenate(meshes) if meshes else trimesh.Trimesh()
 

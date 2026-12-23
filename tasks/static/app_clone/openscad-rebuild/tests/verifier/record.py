@@ -81,6 +81,10 @@ def _is_summary_json(obj):
     )
 
 
+def _reject_json_constant(val):
+    raise ValueError(f"non-standard JSON constant: {val!r}")
+
+
 def normalise(b, name, unfill):
     """Text outputs: paths -> placeholders; summary JSON: drop timings."""
     ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
@@ -93,7 +97,7 @@ def normalise(b, name, unfill):
     t = unfill(t)
     if '"time"' in t:
         try:
-            j = json.loads(t)
+            j = json.loads(t, parse_constant=_reject_json_constant)
             if _is_summary_json(j):
                 j = {k: v for k, v in j.items() if k != "time"}
                 t = json.dumps(j, indent=1, sort_keys=True)

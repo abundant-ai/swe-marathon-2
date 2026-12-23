@@ -29,6 +29,7 @@ import os
 import pwd
 import re
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -141,9 +142,41 @@ def files_of(d, sub="files"):
     return r
 
 
+def _read_regular_file(path: str) -> tuple[bytes | None, str]:
+    """Read a regular non-symlink file safely without crashing on directories, symlinks, or FIFOs."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None, "missing"
+    except OSError as e:
+        return None, f"unreadable ({e})"
+    if stat.S_ISLNK(st.st_mode):
+        return None, "not a regular file (symlink)"
+    if not stat.S_ISREG(st.st_mode):
+        return None, "not a regular file"
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as e:
+        return None, f"unreadable ({e})"
+    try:
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return None, "not a regular file"
+            return f.read(), ""
+    except OSError as e:
+        return None, f"unreadable ({e})"
+
+
 def ini(path):
-    if not os.path.exists(path):
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
         return {}
+    except OSError:
+        return {"<unreadable>": "1"}
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        return {"<unreadable>": "1"}
     c = configparser.RawConfigParser(strict=False, interpolation=None)
     c.optionxform = str
     try:
@@ -246,21 +279,18 @@ def check(session, cp, gold, out, quit_ok):
         with open(os.path.join(gold, "state", n), "rb") as f:
             g = f.read()
         p = os.path.join(out, "state", n)
-        if not os.path.exists(p):
-            return False, "not captured"
-        with open(p, "rb") as f:
-            c = f.read()
+        c, err = _read_regular_file(p)
+        if c is None:
+            return False, "not captured" if err == "missing" else err
         return compare(
             n, normalise_state(session, n, g), normalise_state(session, n, c)
         )
     if cp.startswith("file:"):
         n = cp[5:]
         p = os.path.join(out, "files", n)
-        if os.path.exists(p):
-            with open(p, "rb") as f:
-                c = f.read()
-        else:
-            c = None
+        c, err = _read_regular_file(p)
+        if c is None and err != "missing":
+            return False, err
         with open(os.path.join(gold, "files", n), "rb") as f:
             g = f.read()
         return compare(n, g, c)

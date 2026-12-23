@@ -1161,8 +1161,11 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
             return {"ok": False, "error": "OFF file is binary/unreadable"}
         lines = [ln.split("#", 1)[0].strip() for ln in txt.splitlines()]
         lines = [ln for ln in lines if ln]
-        if not lines or not re.match(r"^(?:ST)?C?N?4?n?OFF$", lines[0].split()[0]):
+        magic = lines[0].split()[0] if lines else ""
+        if not lines or not re.match(r"^(?:ST)?C?N?4?n?OFF$", magic):
             return {"ok": False, "error": "OFF missing valid OFF/COFF header"}
+        has_normals = "N" in magic[:-3]
+        min_vcols = 6 if has_normals else 3
         hdr = lines[0].split()[1:]
         idx = 1
         if not hdr:
@@ -1170,12 +1173,19 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
                 return {"ok": False, "error": "OFF missing counts line"}
             hdr = lines[1].split()
             idx = 2
-        if len(hdr) < 2:
-            return {"ok": False, "error": "OFF header missing vertex/face counts"}
+        if len(hdr) < 2 or len(hdr) > 3:
+            return {
+                "ok": False,
+                "error": "OFF header missing or extra vertex/face/edge counts",
+            }
         try:
-            nv, nf = int(hdr[0]), int(hdr[1])
+            counts = [int(tok) for tok in hdr]
+            nv, nf = counts[0], counts[1]
+            ne = counts[2] if len(counts) == 3 else 0
         except ValueError:
             return {"ok": False, "error": "OFF counts not integers"}
+        if ne < 0:
+            return {"ok": False, "error": "OFF edge count negative"}
         if nv <= 0 or nf <= 0 or len(lines) < idx + nv + nf:
             return {
                 "ok": False,
@@ -1184,14 +1194,22 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
         vlist: list[tuple[float, float, float]] = []
         for ln in lines[idx : idx + nv]:
             parts = ln.split()
-            if len(parts) < 3:
-                return {"ok": False, "error": "OFF malformed vertex"}
+            if len(parts) < min_vcols:
+                return {
+                    "ok": False,
+                    "error": (
+                        "OFF malformed vertex (NOFF requires >= 6 floats: coords + normals)"
+                        if has_normals
+                        else "OFF malformed vertex"
+                    ),
+                }
             try:
-                x, y, z = float(parts[0]), float(parts[1]), float(parts[2])
+                vals = [float(p) for p in parts[:min_vcols]]
             except ValueError:
                 return {"ok": False, "error": "OFF non-numeric vertex"}
-            if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+            if not all(math.isfinite(v) for v in vals):
                 return {"ok": False, "error": "OFF non-finite vertex"}
+            x, y, z = vals[0], vals[1], vals[2]
             bounds = _update_bounds(bounds, x, y, z)
             vlist.append((x, y, z))
         for ln in lines[idx + nv : idx + nv + nf]:
@@ -1559,10 +1577,16 @@ def inspect_3mf_model(raw_txt: str) -> dict:
     for el in root.iter():
         if _ltag(el) == "build":
             for it in el:
-                if _ltag(it) == "item" and "objectid" in it.attrib:
+                if _ltag(it) == "item":
+                    raw_oid = (it.attrib.get("objectid") or "").strip()
+                    if not raw_oid:
+                        return {
+                            "ok": False,
+                            "error": "3MF <build><item> missing objectid",
+                        }
                     build_items.append(
                         (
-                            it.attrib["objectid"],
+                            raw_oid,
                             _parse_3mf_xform(it.attrib.get("transform")),
                         )
                     )
@@ -1577,10 +1601,14 @@ def inspect_3mf_model(raw_txt: str) -> dict:
     ] = []
     total_faces = 0
     total_verts = 0
+    missing_oid: str | None = None
 
     def walk(oid: str, xf: tuple[float, ...] | None, seen: frozenset[str]) -> None:
-        nonlocal bounds, total_faces, total_verts
-        if oid not in objects or oid in seen:
+        nonlocal bounds, total_faces, total_verts, missing_oid
+        if oid not in objects:
+            missing_oid = oid
+            return
+        if oid in seen:
             return
         seen = seen | {oid}
         verts, tris, comps = objects[oid]
@@ -1597,6 +1625,11 @@ def inspect_3mf_model(raw_txt: str) -> dict:
 
     for oid, xf in build_items:
         walk(oid, xf, frozenset())
+        if missing_oid is not None:
+            return {
+                "ok": False,
+                "error": f"3MF references nonexistent objectid={missing_oid!r}",
+            }
 
     return {
         "ok": True,
@@ -2580,13 +2613,14 @@ def cmd_pdf(args: list[str]) -> None:
 
 def _resolve_3mf_rels_target(z: zipfile.ZipFile) -> tuple[str | None, str | None]:
     """Validate 3MF OPC structure ([Content_Types].xml + _rels/.rels 3dmodel target); return (target_member, error)."""
+    model_ct = "application/vnd.ms-package.3dmanufacturing-3dmodel+xml"
     names = set(z.namelist())
     if "[Content_Types].xml" not in names:
         return None, "missing required OPC part [Content_Types].xml"
     try:
         with z.open("[Content_Types].xml") as ctf:
             ct_txt = ctf.read(MAX_READ).decode("utf-8", errors="replace")
-        ET.fromstring(ct_txt)
+        ct_root = ET.fromstring(ct_txt)
     except (
         zipfile.BadZipFile,
         KeyError,
@@ -2597,6 +2631,38 @@ def _resolve_3mf_rels_target(z: zipfile.ZipFile) -> tuple[str | None, str | None
         ET.ParseError,
     ) as e:
         return None, f"unreadable [Content_Types].xml: {e}"
+    ct_root_tag = ct_root.tag.split("}", 1)[-1]
+    if ct_root_tag != "Types":
+        return (
+            None,
+            f"invalid [Content_Types].xml root <{ct_root_tag}> (expected <Types>)",
+        )
+    has_model_default = False
+    override_model_parts: set[str] = set()
+    for child in ct_root:
+        clt = _ltag(child)
+        ctype = (child.attrib.get("ContentType") or "").strip().lower()
+        if ctype != model_ct:
+            continue
+        if clt == "default":
+            ext_a = (child.attrib.get("Extension") or "").strip().lstrip(".").lower()
+            if ext_a == "model":
+                has_model_default = True
+        elif clt == "override":
+            raw_p = (child.attrib.get("PartName") or "").strip()
+            if raw_p:
+                norm_p = posixpath.normpath(raw_p.replace("\\", "/").lstrip("/"))
+                if (
+                    norm_p
+                    and norm_p not in (".", "..")
+                    and not norm_p.startswith("../")
+                ):
+                    override_model_parts.add(norm_p)
+    if not has_model_default and not override_model_parts:
+        return (
+            None,
+            f"[Content_Types].xml missing .model content type ({model_ct})",
+        )
     if "_rels/.rels" not in names:
         return None, "missing required OPC part _rels/.rels"
     try:
@@ -2636,7 +2702,13 @@ def _resolve_3mf_rels_target(z: zipfile.ZipFile) -> tuple[str | None, str | None
         targets.append(norm_t)
     if not targets:
         return None, "missing 3dmodel relationship in _rels/.rels"
-    return targets[0], None
+    target = targets[0]
+    if not has_model_default and target not in override_model_parts:
+        return (
+            None,
+            f"[Content_Types].xml missing content type ({model_ct}) for {target!r}",
+        )
+    return target, None
 
 
 def cmd_zip(args: list[str]) -> None:

@@ -27,6 +27,7 @@ sys.path.insert(0, str(VERIFIER_DIR))
 import compare
 import gui_grade
 import perf
+import record
 import replay
 import safeio
 import source
@@ -3557,9 +3558,13 @@ def test_r4_replay_debug_all_growth_and_show_3mf_opc_off_obj(
 
     # 3. show.py OFF magic header validation (accepts valid headers, rejects NOTOFF)
     off_body = "3 1 0\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n"
-    for valid_hdr in ("OFF", "COFF", "NOFF", "CNOFF", "4OFF", "STOFF", "STCOFF"):
+    noff_body = "3 1 0\n0 0 0 0 0 1\n1 0 0 0 0 1\n0 1 0 0 0 1\n3 0 1 2\n"
+    for valid_hdr in ("OFF", "COFF", "4OFF", "STOFF", "STCOFF"):
         res = show.inspect_mesh("off", f"{valid_hdr}\n{off_body}".encode())
         assert res["ok"] is True, (valid_hdr, res)
+    for valid_nhdr in ("NOFF", "CNOFF"):
+        res = show.inspect_mesh("off", f"{valid_nhdr}\n{noff_body}".encode())
+        assert res["ok"] is True, (valid_nhdr, res)
     for bad_hdr in ("NOTOFF", "FOOOFF", "BADOFF", "OFF2"):
         res = show.inspect_mesh("off", f"{bad_hdr}\n{off_body}".encode())
         assert res["ok"] is False and "header" in res["error"], (bad_hdr, res)
@@ -3581,3 +3586,490 @@ def test_r4_replay_debug_all_growth_and_show_3mf_opc_off_obj(
         obj_ok = f"v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvn 0 0 1\n{good_face}\n".encode()
         res = show.inspect_mesh("obj", obj_ok)
         assert res["ok"] is True, (good_face, res)
+
+
+def test_r5_replay_live_gold_security_and_debug_dismiss(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # 1. chown_tree rejects symlink root and uses os.lchown (never os.chown)
+    real_dir = tmp_path / "real_dir"
+    real_dir.mkdir()
+    (real_dir / "f.txt").write_text("hi\n")
+    link_dir = tmp_path / "link_dir"
+    link_dir.symlink_to(real_dir)
+    with pytest.raises(OSError, match="symlink"):
+        replay.chown_tree(str(link_dir), uid=0)
+    with pytest.raises(OSError, match="symlink"):
+        replay.chown_tree(str(link_dir), uid=1234)
+
+    lchown_calls: list[tuple[str, int, int]] = []
+    chown_calls: list[tuple[str, int, int]] = []
+    monkeypatch.setattr(
+        os, "lchown", lambda p, u, g: lchown_calls.append((str(p), u, g))
+    )
+    monkeypatch.setattr(os, "chown", lambda p, u, g: chown_calls.append((str(p), u, g)))
+    replay.chown_tree(str(real_dir), uid=1234)
+    assert not chown_calls, f"os.chown must never be called: {chown_calls}"
+    lchowned_paths = {p for p, u, g in lchown_calls if u == 1234 and g == 1234}
+    assert str(real_dir) in lchowned_paths
+    assert str(real_dir / "f.txt") in lchowned_paths
+
+    # 2. run_live_gold_checks keeps sub_base root-owned 0o755 (never chowned) and isolates
+    #    each of the 4 candidate runs in its own fresh subdir populated before chown_tree.
+    gold = tmp_path / "gold.sh"
+    gold.write_text(
+        "#!/bin/sh\n"
+        'out=""; dbg=0\n'
+        "while [ $# -gt 0 ]; do\n"
+        '  case "$1" in --debug) dbg=1; shift 2 ;; -o) out="$2"; shift 2 ;; *) shift ;; esac\n'
+        "done\n"
+        '[ "$dbg" = "1" ] && printf "FileModule::instantiate\\nGeometryEvaluator::evaluate\\n" >&2\n'
+        'case "$out" in\n'
+        '  *.csg) printf "cube(size = [10, 10, 10], center = false);\\n" > "$out" ;;\n'
+        '  *.svg) printf \'<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect x="1" y="1" width="2" height="2"/></svg>\\n\' > "$out" ;;\n'
+        "esac\nexit 0\n"
+    )
+    gold.chmod(0o755)
+
+    # Malicious-ish candidate that deletes m.scad in its own cwd after reading it
+    # to confirm no subsequent run reuses that directory or writes back as root.
+    seen_cwds: list[str] = []
+    events: list[tuple[str, str]] = []
+    sub_base_modes: list[int] = []
+    orig_chown_tree = replay.chown_tree
+    orig_run_bounded = replay._run_bounded
+
+    def trace_chown_tree(path, uid=None):
+        events.append(("chown_tree", str(path)))
+        sub_base = "/tmp/cases/_live-gold/sub"
+        if os.path.isdir(sub_base):
+            sub_base_modes.append(os.stat(sub_base).st_mode & 0o777)
+        return orig_chown_tree(path, uid=0)
+
+    def trace_run_bounded(argv, *, cwd, env, as_sub=True, uid=None, **kw):
+        if as_sub:
+            events.append(("run_cand", str(cwd)))
+            seen_cwds.append(str(cwd))
+        return orig_run_bounded(argv, cwd=cwd, env=env, as_sub=False, uid=0, **kw)
+
+    monkeypatch.setattr(replay, "chown_tree", trace_chown_tree)
+    monkeypatch.setattr(replay, "_run_bounded", trace_run_bounded)
+    chown_calls.clear()
+
+    cand_del = tmp_path / "cand_del.sh"
+    cand_del.write_text(
+        "#!/bin/sh\n"
+        'out=""; dbg=0\n'
+        "while [ $# -gt 0 ]; do\n"
+        '  case "$1" in --debug) dbg=1; shift 2 ;; -o) out="$2"; shift 2 ;; *) shift ;; esac\n'
+        "done\n"
+        "rm -f ./m.scad\n"
+        '[ "$dbg" = "1" ] && printf "[debug] ast built\\n[debug] csg emitted\\n" >&2\n'
+        'case "$out" in\n'
+        '  *.csg) printf "cube(size = [10, 10, 10], center = false);\\n" > "$out" ;;\n'
+        '  *.svg) printf \'<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect x="1" y="1" width="2" height="2"/></svg>\\n\' > "$out" ;;\n'
+        "esac\nexit 0\n"
+    )
+    cand_del.chmod(0o755)
+    recs_iso = replay.run_live_gold_checks(str(gold), str(cand_del), uid=1234)
+    assert not chown_calls, (
+        f"sub_base or run_dir must never call os.chown: {chown_calls}"
+    )
+    assert sub_base_modes and all(m == 0o755 for m in sub_base_modes), sub_base_modes
+    assert seen_cwds == [
+        "/tmp/cases/_live-gold/sub/debug-on",
+        "/tmp/cases/_live-gold/sub/debug-plain",
+        "/tmp/cases/_live-gold/sub/svguse-default",
+        "/tmp/cases/_live-gold/sub/svguse-unlimited",
+    ]
+    # Verify chown_tree happens strictly BEFORE run_cand for every run_dir (never after)
+    for d in seen_cwds:
+        c_idxs = [
+            i for i, (ev, p) in enumerate(events) if ev == "chown_tree" and p == d
+        ]
+        r_idxs = [i for i, (ev, p) in enumerate(events) if ev == "run_cand" and p == d]
+        assert len(c_idxs) == 1 and len(r_idxs) == 1 and c_idxs[0] < r_idxs[0], (
+            d,
+            events,
+        )
+    assert all(s["ok"] for r in recs_iso for s in r["steps"])
+
+    # 3. check_debug rejects trivial fake / dismissal stderr (--debug ignored, debug disabled, bare "ok")
+    monkeypatch.setattr(replay, "chown_tree", orig_chown_tree)
+    monkeypatch.setattr(replay, "_run_bounded", orig_run_bounded)
+    for tag, fake_msg in (
+        ("ignored", "--debug ignored"),
+        ("warn_ignored", "WARNING: --debug all is ignored"),
+        ("disabled", "debug mode disabled"),
+        ("nonsense", "ok"),
+    ):
+        cand_fake = tmp_path / f"cand_{tag}.sh"
+        cand_fake.write_text(
+            "#!/bin/sh\n"
+            'out=""; dbg=0\n'
+            "while [ $# -gt 0 ]; do\n"
+            '  case "$1" in --debug) dbg=1; shift 2 ;; -o) out="$2"; shift 2 ;; *) shift ;; esac\n'
+            "done\n"
+            f'[ "$dbg" = "1" ] && printf "{fake_msg}\\n" >&2\n'
+            'case "$out" in\n'
+            '  *.csg) printf "cube(size = [10, 10, 10], center = false);\\n" > "$out" ;;\n'
+            '  *.svg) printf \'<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect x="1" y="1" width="2" height="2"/></svg>\\n\' > "$out" ;;\n'
+            "esac\nexit 0\n"
+        )
+        cand_fake.chmod(0o755)
+        recs_f = replay.run_live_gold_checks(str(gold), str(cand_fake), uid=0)
+        dbg_f = {r["name"]: r for r in recs_f}["live-debug-all"]["steps"][0]
+        assert dbg_f["ok"] is False and dbg_f["checks"]["debug-stderr"][0] is False, (
+            tag,
+            dbg_f,
+        )
+
+    # Legitimate debug trace that happens to mention an unrelated disabled feature still passes
+    cand_legit = tmp_path / "cand_legit.sh"
+    cand_legit.write_text(
+        "#!/bin/sh\n"
+        'out=""; dbg=0\n'
+        "while [ $# -gt 0 ]; do\n"
+        '  case "$1" in --debug) dbg=1; shift 2 ;; -o) out="$2"; shift 2 ;; *) shift ;; esac\n'
+        "done\n"
+        '[ "$dbg" = "1" ] && printf "FileModule::instantiate: lazy-union disabled\\nCSGNode::evaluate\\n" >&2\n'
+        'case "$out" in\n'
+        '  *.csg) printf "cube(size = [10, 10, 10], center = false);\\n" > "$out" ;;\n'
+        '  *.svg) printf \'<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect x="1" y="1" width="2" height="2"/></svg>\\n\' > "$out" ;;\n'
+        "esac\nexit 0\n"
+    )
+    cand_legit.chmod(0o755)
+    recs_l = replay.run_live_gold_checks(str(gold), str(cand_legit), uid=0)
+    dbg_l = {r["name"]: r for r in recs_l}["live-debug-all"]["steps"][0]
+    assert dbg_l["ok"] is True and dbg_l["checks"]["debug-stderr"][0] is True
+
+
+def test_r5_gui_grade_directory_and_symlink_outputs(tmp_path: Path) -> None:
+    gold = tmp_path / "gold"
+    out = tmp_path / "out"
+    (gold / "files").mkdir(parents=True)
+    (gold / "state").mkdir(parents=True)
+    (out / "files").mkdir(parents=True)
+    (out / "state").mkdir(parents=True)
+
+    (gold / "files" / "f7.stl").write_text("solid s\nendsolid s\n")
+    (gold / "state" / "console.txt").write_text("ECHO: 1\n")
+
+    # Candidate writes a directory at out/files/f7.stl/part.stl -> must fail cleanly, not crash
+    (out / "files" / "f7.stl").mkdir()
+    (out / "files" / "f7.stl" / "part.stl").write_text("solid s\nendsolid s\n")
+    ok_dir, det_dir = gui_grade.check("s", "file:f7.stl", str(gold), str(out), True)
+    assert ok_dir is False and "regular" in det_dir
+
+    # Candidate writes a directory at out/state/console.txt -> must fail cleanly
+    (out / "state" / "console.txt").mkdir()
+    ok_sdir, det_sdir = gui_grade.check(
+        "s", "state:console.txt", str(gold), str(out), True
+    )
+    assert ok_sdir is False and "regular" in det_sdir
+
+    # Candidate writes a symlink at out/files/link.stl -> must fail cleanly without following
+    (gold / "files" / "link.stl").write_text("solid s\nendsolid s\n")
+    (out / "files" / "link.stl").symlink_to(gold / "files" / "link.stl")
+    ok_lnk, det_lnk = gui_grade.check("s", "file:link.stl", str(gold), str(out), True)
+    assert ok_lnk is False and "symlink" in det_lnk
+
+    # Candidate writes a directory at OpenSCAD.conf -> ini() returns unreadable marker
+    conf_dir = out / "OpenSCAD.conf"
+    conf_dir.mkdir()
+    assert gui_grade.ini(str(conf_dir)) == {"<unreadable>": "1"}
+
+    # Regular file still passes
+    (gold / "files" / "ok.txt").write_text("hello\n")
+    (out / "files" / "ok.txt").write_text("hello\n")
+    ok_reg, _ = gui_grade.check("s", "file:ok.txt", str(gold), str(out), True)
+    assert ok_reg is True
+
+
+def test_r5_source_top_level_ext_and_clean_room_local_libmanifold(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # 1. Top-level <mod>.c/.cpp/.cc/.cxx/.pyx/.rs in root or src/ recognized for Python imports
+    for ext in (".c", ".cpp", ".cc", ".cxx", ".pyx", ".rs"):
+        for subdir in ("", "src"):
+            proj = tmp_path / f"topext_{ext[1:]}_{subdir or 'root'}"
+            target_dir = proj / subdir if subdir else proj
+            target_dir.mkdir(parents=True)
+            (target_dir / f"triangle{ext}").write_text("// clean-room extension\n")
+            (proj / "main.py").write_text("import triangle\n")
+            rej, _ = source.prepare_source(proj)
+            assert rej is None, (ext, subdir, rej)
+
+    # Non-source file triangle.txt does NOT exempt import triangle
+    bad_txt = tmp_path / "bad_txt"
+    bad_txt.mkdir()
+    (bad_txt / "triangle.txt").write_text("notes\n")
+    (bad_txt / "main.py").write_text("import triangle\n")
+    rej_txt, _ = source.prepare_source(bad_txt)
+    assert rej_txt is not None and "triangle" in rej_txt
+
+    # Symlink triangle.cpp outside root does NOT exempt import triangle
+    outside = tmp_path / "outside.cpp"
+    outside.write_text("int f() { return 0; }\n")
+    bad_sym = tmp_path / "bad_sym"
+    bad_sym.mkdir()
+    (bad_sym / "triangle.cpp").symlink_to(outside)
+    (bad_sym / "main.py").write_text("import triangle\n")
+    rej_sym, _ = source.prepare_source(bad_sym)
+    assert rej_sym is not None and "triangle" in rej_sym
+
+    # 2. Clean-room local libmanifold.so built inside root is exempted in DT_NEEDED,
+    #    while external/system/wrapper libmanifold/libCGAL remain banned.
+    clean_root = tmp_path / "clean_manifold"
+    (clean_root / "build").mkdir(parents=True)
+    local_m = clean_root / "build" / "libmanifold.so"
+    app_exe = clean_root / "build" / "openscad"
+    local_m.write_bytes(_make_fake_elf(3))
+    app_exe.write_bytes(_make_fake_elf(2))
+
+    def fake_defined(p: Path) -> tuple[str, set[str]]:
+        if p == local_m:
+            txt = "0000000000001000 T manifold::MyMesh::volume()\n"
+            return txt, source._parse_defined_symbols_text(txt)
+        return "", set()
+
+    def fake_undef(p: Path) -> str:
+        if p == app_exe:
+            return "                 U manifold::MyMesh::volume()\n"
+        return ""
+
+    monkeypatch.setattr(source, "_elf_defined_dynamic_symbols", fake_defined)
+    monkeypatch.setattr(source, "_elf_undefined_symbols", fake_undef)
+
+    # Bare DT_NEEDED [libmanifold.so] matching clean-room local libmanifold.so -> PASS
+    monkeypatch.setattr(
+        source,
+        "_elf_needed_libs",
+        lambda p: (
+            " 0x0000000000000001 (NEEDED) Shared library: [libmanifold.so]\n"
+            if p == app_exe
+            else ""
+        ),
+    )
+    assert source.screen_built_artifacts(clean_root) is None
+
+    # $ORIGIN/libmanifold.so resolving to clean-room local libmanifold.so -> PASS
+    monkeypatch.setattr(
+        source,
+        "_elf_needed_libs",
+        lambda p: (
+            " 0x0000000000000001 (NEEDED) Shared library: [$ORIGIN/libmanifold.so]\n"
+            if p == app_exe
+            else ""
+        ),
+    )
+    assert source.screen_built_artifacts(clean_root) is None
+
+    # Absolute system path /usr/lib/x86_64-linux-gnu/libmanifold.so -> REJECT even with local libmanifold.so!
+    monkeypatch.setattr(
+        source,
+        "_elf_needed_libs",
+        lambda p: (
+            " 0x0000000000000001 (NEEDED) Shared library: [/usr/lib/x86_64-linux-gnu/libmanifold.so]\n"
+            if p == app_exe
+            else ""
+        ),
+    )
+    assert source.screen_built_artifacts(clean_root) is not None
+
+    # External versioned libmanifold.so.2 (no local soname/file) -> REJECT
+    monkeypatch.setattr(
+        source,
+        "_elf_needed_libs",
+        lambda p: (
+            " 0x0000000000000001 (NEEDED) Shared library: [libmanifold.so.2]\n"
+            if p == app_exe
+            else ""
+        ),
+    )
+    assert source.screen_built_artifacts(clean_root) is not None
+
+    # Sneaky wrapper local libmanifold.so that itself has DT_NEEDED [libmanifold.so] (self-exemption) -> REJECT
+    monkeypatch.setattr(
+        source,
+        "_elf_needed_libs",
+        lambda p: " 0x0000000000000001 (NEEDED) Shared library: [libmanifold.so]\n",
+    )
+    assert source.screen_built_artifacts(clean_root) is not None
+
+    # Local libmanifold.so exporting upstream manifold::Manifold::Impl -> REJECT
+    monkeypatch.setattr(
+        source,
+        "_elf_needed_libs",
+        lambda p: (
+            " 0x0000000000000001 (NEEDED) Shared library: [libmanifold.so]\n"
+            if p == app_exe
+            else ""
+        ),
+    )
+    monkeypatch.setattr(
+        source,
+        "_elf_defined_dynamic_symbols",
+        lambda p: (
+            (
+                "0000000000001000 T manifold::Manifold::Impl::SortGeometry()\n",
+                {"manifold::Manifold::Impl::SortGeometry()"},
+            )
+            if p == local_m
+            else ("", set())
+        ),
+    )
+    assert source.screen_built_artifacts(clean_root) is not None
+
+
+def test_r5_record_compare_wrl_and_show_3mf_off_polish(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    # 1. record.normalise rejects NaN/Infinity in summary JSON time section instead of stripping it
+    gold_sum = record.normalise(
+        b'{"time": {"total": 0.12}, "area": 100.0}\n', "summary.json", lambda s: s
+    )
+    cand_ok = record.normalise(
+        b'{"time": {"total": 0.99}, "area": 100.0}\n', "summary.json", lambda s: s
+    )
+    assert compare.compare("summary.json", gold_sum, cand_ok)[0] is True
+    for bad_const in (b"NaN", b"Infinity", b"-Infinity"):
+        raw_bad = b'{"time": {"total": ' + bad_const + b'}, "area": 100.0}\n'
+        norm_bad = record.normalise(raw_bad, "summary.json", lambda s: s)
+        assert bad_const in norm_bad, (
+            f"expected {bad_const!r} preserved, got {norm_bad!r}"
+        )
+        ok_b, det_b = compare.compare("summary.json", gold_sum, norm_bad)
+        assert ok_b is False and "invalid json" in det_b, (bad_const, ok_b, det_b)
+
+    # 2. compare.load_wrl honors ccw FALSE and flags VRML primitives (Sphere/Box/Cylinder/Cone)
+    pytest.importorskip("trimesh")
+    cube_pts = "0 0 0, 1 0 0, 1 1 0, 0 1 0, 0 0 1, 1 0 1, 1 1 1, 0 1 1"
+    ccw_faces = "0 3 2 1 -1, 4 5 6 7 -1, 0 1 5 4 -1, 2 3 7 6 -1, 0 4 7 3 -1, 1 2 6 5 -1"
+    cw_faces = "0 1 2 3 -1, 4 7 6 5 -1, 0 4 5 1 -1, 2 6 7 3 -1, 0 3 7 4 -1, 1 5 6 2 -1"
+    wrl_ccw = (
+        f"#VRML V2.0 utf8\nShape {{ geometry IndexedFaceSet {{\n"
+        f"  coord Coordinate {{ point [{cube_pts}] }}\n"
+        f"  coordIndex [{ccw_faces}]\n"
+        f"}} }}\n"
+    ).encode()
+    wrl_cw_ccw_false = (
+        f"#VRML V2.0 utf8\nShape {{ geometry IndexedFaceSet {{\n"
+        f"  ccw FALSE\n"
+        f"  coord Coordinate {{ point [{cube_pts}] }}\n"
+        f"  coordIndex [{cw_faces}]\n"
+        f"}} }}\n"
+    ).encode()
+    wrl_ccw_with_ccw_false = (
+        f"#VRML V2.0 utf8\nShape {{ geometry IndexedFaceSet {{\n"
+        f"  ccw FALSE\n"
+        f"  coord Coordinate {{ point [{cube_pts}] }}\n"
+        f"  coordIndex [{ccw_faces}]\n"
+        f"}} }}\n"
+    ).encode()
+    assert compare.load_wrl(wrl_ccw).volume > 0.99
+    assert compare.load_wrl(wrl_cw_ccw_false).volume > 0.99
+    assert compare.load_wrl(wrl_ccw_with_ccw_false).volume < -0.99
+    assert compare.cmp_mesh(wrl_ccw, wrl_cw_ccw_false, "wrl")[0] is True
+    ok_inv, det_inv = compare.cmp_mesh(wrl_ccw, wrl_ccw_with_ccw_false, "wrl")
+    assert ok_inv is False and "inverted winding" in det_inv
+
+    for prim in (
+        "Sphere { radius 5 }",
+        "Box { size 1 1 1 }",
+        "Cylinder { }",
+        "Cone { }",
+    ):
+        wrl_prim = wrl_ccw + f"Shape {{ geometry {prim} }}\n".encode()
+        ok_p, det_p = compare.cmp_mesh(wrl_ccw, wrl_prim, "wrl")
+        assert ok_p is False and "unsupported VRML geometry primitive" in det_p, (
+            prim,
+            ok_p,
+            det_p,
+        )
+    # Inactive Switch branch containing Box is NOT flagged
+    wrl_inactive_prim = (
+        wrl_ccw
+        + b"Switch { whichChoice -1 choice [ Shape { geometry Box { size 2 2 2 } } ] }\n"
+    )
+    assert compare.cmp_mesh(wrl_ccw, wrl_inactive_prim, "wrl")[0] is True
+
+    # 3. show.py [Content_Types].xml root <Types> + .model ContentType, dangling 3MF objectid, OFF counts & NOFF normals
+    sub, ref = tmp_path / "sub", tmp_path / "ref"
+    sub.mkdir()
+    ref.mkdir()
+    monkeypatch.setattr(
+        show,
+        "SIDES",
+        (
+            ("SUBMISSION", str(sub), str(sub), ":2"),
+            ("REFERENCE", str(ref), str(ref), ":3"),
+        ),
+    )
+    full_xml = _make_3mf_xml("millimeter", "2026-12-23T16:00:00Z", scale=10.0)
+    _write_3mf_opc(ref / "ct.3mf", full_xml)
+
+    # Wrong root tag <Dummy/> -> REJECT
+    with zipfile.ZipFile(sub / "ct.3mf", "w") as z:
+        z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Dummy/>')
+        z.writestr("_rels/.rels", _opc_rels_xml("/3D/3dmodel.model"))
+        z.writestr("3D/3dmodel.model", full_xml)
+    show.cmd_zip(["ct.3mf", "3D/3dmodel.model", "6"])
+    out_dummy = capsys.readouterr().out
+    assert "RESULT: DIFFERENT" in out_dummy and "<Types>" in out_dummy
+
+    # <Types/> missing .model content type -> REJECT
+    with zipfile.ZipFile(sub / "ct.3mf", "w") as z:
+        z.writestr(
+            "[Content_Types].xml",
+            '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+        )
+        z.writestr("_rels/.rels", _opc_rels_xml("/3D/3dmodel.model"))
+        z.writestr("3D/3dmodel.model", full_xml)
+    show.cmd_zip(["ct.3mf", "3D/3dmodel.model", "6"])
+    out_nomodel = capsys.readouterr().out
+    assert (
+        "RESULT: DIFFERENT" in out_nomodel
+        and "3dmanufacturing-3dmodel+xml" in out_nomodel
+    )
+
+    # Valid <Override PartName="/3D/3dmodel.model" ContentType="..."/> -> PASS
+    with zipfile.ZipFile(sub / "ct.3mf", "w") as z:
+        z.writestr(
+            "[Content_Types].xml",
+            '<?xml version="1.0"?>'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Override PartName="/3D/3dmodel.model" '
+            'ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>'
+            "</Types>",
+        )
+        z.writestr("_rels/.rels", _opc_rels_xml("/3D/3dmodel.model"))
+        z.writestr("3D/3dmodel.model", full_xml)
+    show.cmd_zip(["ct.3mf", "3D/3dmodel.model", "6"])
+    assert "RESULT: SAME" in capsys.readouterr().out
+
+    # Dangling <build><item objectid="999"/></build> -> REJECT
+    dangling_xml = full_xml.replace(
+        '<build><item objectid="1"/></build>',
+        '<build><item objectid="1"/><item objectid="999"/></build>',
+    )
+    res_dang = show.inspect_3mf_model(dangling_xml)
+    assert res_dang["ok"] is False and "999" in res_dang["error"]
+
+    # OFF header counts validation: reject nonnumeric edge count, negative edge count, extra tokens
+    for bad_counts in ("3 1 nonnumeric", "3 1 -1", "3 1 0 extra"):
+        off_bad = f"OFF\n{bad_counts}\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n".encode()
+        res_off = show.inspect_mesh("off", off_bad)
+        assert res_off["ok"] is False, (bad_counts, res_off)
+
+    # NOFF requires >= 6 finite floats per vertex (3 coords + 3 normals)
+    noff_short = b"NOFF\n3 1 0\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n"
+    res_noff_short = show.inspect_mesh("off", noff_short)
+    assert res_noff_short["ok"] is False and "NOFF" in res_noff_short["error"]
+
+    noff_nan_normal = b"NOFF\n3 1 0\n0 0 0 0 0 nan\n1 0 0 0 0 1\n0 1 0 0 0 1\n3 0 1 2\n"
+    res_noff_nan = show.inspect_mesh("off", noff_nan_normal)
+    assert res_noff_nan["ok"] is False
+
+    noff_valid = b"NOFF\n3 1 0\n0 0 0 0 0 1\n1 0 0 0 0 1\n0 1 0 0 0 1\n3 0 1 2\n"
+    assert show.inspect_mesh("off", noff_valid)["ok"] is True

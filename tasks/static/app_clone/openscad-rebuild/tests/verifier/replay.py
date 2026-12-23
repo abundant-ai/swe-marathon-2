@@ -14,6 +14,7 @@ was stable. The reward is the mean over families of the share of steps passed.
 import argparse
 import collections
 import concurrent.futures as cf
+import errno
 import itertools
 import json
 import multiprocessing
@@ -155,12 +156,14 @@ def as_user(uid: int | None = None):
 
 
 def chown_tree(path, uid: int | None = None):
+    if os.path.islink(path):
+        raise OSError(errno.ELOOP, f"refusing to chown symlink: {path}")
     target = WORKER_UID if uid is None else uid
     if target:
-        for d, ds, fs in os.walk(path):
+        for d, ds, fs in os.walk(path, followlinks=False):
             for n in ds + fs:
                 os.lchown(os.path.join(d, n), target, target)
-        os.chown(path, target, target)
+        os.lchown(path, target, target)
         os.chmod(path, 0o700)
 
 
@@ -669,6 +672,24 @@ _DEBUG_ERR_RE = re.compile(
     r"\bunrecognized\b|"
     r"\b(?:unknown|unsupported|invalid)\s+(?:command[- ]line\s+)?(?:option|flag|argument)\b)"
 )
+_DEBUG_DISMISS_RE = re.compile(
+    r"(?i)(?:"
+    r"(?:--debug(?:[=\s]+\S+)?|\bdebug(?:\s+(?:mode|flag|option|output|logging|trace|all))?)"
+    r"\s*(?:is\s+|are\s+|was\s+|has\s+been\s+|:\s*|-\s*)?"
+    r"(?:ignored|disabled|unimplemented|not\s+implemented|not\s+supported|unsupported|no-?op|stub(?:bed)?)\b|"
+    r"\b(?:ignoring|ignored|disabling|disabled|skipping|unimplemented|unsupported)"
+    r"\s+(?:the\s+)?(?:--debug\b|debug(?:\s+(?:mode|flag|option|output|logging|trace|all))?\b)|"
+    r"^\s*(?:warning\s*:\s*)?(?:--debug\s+)?(?:ignored|disabled|unimplemented|no-?op)\s*\.?\s*$"
+    r")"
+)
+_DEBUG_TRACE_LIKE_RE = re.compile(
+    r"(?i)(?:"
+    r"\b(?:debug|trace)\b|"
+    r"::[A-Za-z_]\w*|"
+    r"\b(?:ast|csg|eval(?:uat\w*)?|pars\w*|compil\w*|instantiat\w*|render\w*|export\w*"
+    r"|geom\w*|polyhedr\w*|manifold|mesh|node|module|cube|tree|cache|visit\w*|scene)\b"
+    r")"
+)
 _DEBUG_ORDINARY_STDERR_RE = re.compile(
     r"(?i)^\s*(?:Total rendering time|Rendering finished|Geometries in cache|Geometry cache size"
     r"|CGAL Polyhedrons in cache|CGAL cache size|Used file cache size|Saved backup file"
@@ -676,19 +697,37 @@ _DEBUG_ORDINARY_STDERR_RE = re.compile(
 )
 
 
-def _ensure_live_dir(path: str, *, as_sub: bool, uid: int, mode: int = 0o700) -> None:
-    """Ensure a live-check directory exists as a real directory with expected mode/ownership."""
-    if os.path.islink(path) or (os.path.lexists(path) and not os.path.isdir(path)):
-        os.unlink(path)
-    os.makedirs(path, mode=mode, exist_ok=True)
-    os.chmod(path, mode)
-    if as_sub and uid:
-        os.chown(path, uid, uid)
+def _prepare_live_sub_dir(
+    run_dir: str, files: dict[str, bytes], uid: int
+) -> tuple[str, str | None]:
+    """Create a fresh candidate run_dir under root-owned sub_base, populate inputs, then hand to uid."""
+    home_dir = f"{run_dir}/home"
+    os.makedirs(run_dir, mode=0o700, exist_ok=False)
+    os.chmod(run_dir, 0o700)
+    os.makedirs(home_dir, mode=0o700, exist_ok=False)
+    os.chmod(home_dir, 0o700)
+    for rel_name, content in files.items():
+        with open(os.path.join(run_dir, rel_name), "wb") as fh:
+            fh.write(content)
+    xauth_dst = None
+    if SUB_XAUTH and os.path.isfile(SUB_XAUTH):
+        xauth_dst = os.path.join(home_dir, ".Xauthority")
+        shutil.copyfile(SUB_XAUTH, xauth_dst)
+        os.chmod(xauth_dst, 0o600)
+    chown_tree(run_dir, uid)
+    return home_dir, xauth_dst
 
 
-def _run_live_one(bin_path, argv, work_dir, home_dir, *, as_sub: bool, uid: int):
-    _ensure_live_dir(work_dir, as_sub=as_sub, uid=uid, mode=0o700)
-    _ensure_live_dir(home_dir, as_sub=as_sub, uid=uid, mode=0o700)
+def _run_live_one(
+    bin_path,
+    argv,
+    work_dir,
+    home_dir,
+    *,
+    as_sub: bool,
+    uid: int,
+    xauth_path: str | None = None,
+):
     env = {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "HOME": home_dir,
@@ -696,18 +735,8 @@ def _run_live_one(bin_path, argv, work_dir, home_dir, *, as_sub: bool, uid: int)
         "LANG": "C.UTF-8",
         "DISPLAY": os.environ.get("DISPLAY", ":7"),
     }
-    if as_sub and SUB_XAUTH and os.path.isfile(SUB_XAUTH):
-        xauth_dst = os.path.join(home_dir, ".Xauthority")
-        if os.path.lexists(xauth_dst):
-            if os.path.isdir(xauth_dst) and not os.path.islink(xauth_dst):
-                shutil.rmtree(xauth_dst, ignore_errors=True)
-            else:
-                os.unlink(xauth_dst)
-        shutil.copyfile(SUB_XAUTH, xauth_dst)
-        os.chmod(xauth_dst, 0o600)
-        if uid:
-            os.chown(xauth_dst, uid, uid)
-        env["XAUTHORITY"] = xauth_dst
+    if xauth_path:
+        env["XAUTHORITY"] = xauth_path
     return _run_bounded(
         [bin_path] + argv,
         cwd=work_dir,
@@ -725,28 +754,38 @@ def run_live_gold_checks(gold_bin: str, cand_bin: str, uid: int = RUN_AS) -> lis
         return records
 
     base_root = "/tmp/cases/_live-gold"
-    shutil.rmtree(base_root, ignore_errors=True)
+    if os.path.islink(base_root):
+        os.unlink(base_root)
+    else:
+        shutil.rmtree(base_root, ignore_errors=True)
     os.makedirs(base_root, mode=0o755, exist_ok=True)
     os.chmod(base_root, 0o755)
     gold_base = f"{base_root}/gold"
     sub_base = f"{base_root}/sub"
     os.makedirs(gold_base, mode=0o700, exist_ok=True)
     os.chmod(gold_base, 0o700)
-    os.makedirs(sub_base, mode=0o700, exist_ok=True)
-    if uid:
-        os.chown(sub_base, uid, uid)
-    os.chmod(sub_base, 0o700)
+    # Keep sub_base owned by root:root (0o755) so the unprivileged candidate cannot rename
+    # or pre-plant symlinks inside sub_base between runs.
+    os.makedirs(sub_base, mode=0o755, exist_ok=True)
+    os.chmod(sub_base, 0o755)
 
     # 1. --debug all on a minimal CSG export
     def check_debug():
-        g_dir, s_dir = f"{gold_base}/debug", f"{sub_base}/debug"
-        g_home, s_home = f"{g_dir}/home", f"{s_dir}/home"
-        for d in (g_dir, g_home, s_dir, s_home):
-            os.makedirs(d, exist_ok=True)
-        for d in (g_dir, s_dir):
-            with open(f"{d}/m.scad", "wb") as fh:
-                fh.write(b"cube(10);\n")
-        chown_tree(s_dir, uid)
+        g_dir = f"{gold_base}/debug"
+        g_home = f"{g_dir}/home"
+        for d in (g_dir, g_home):
+            os.makedirs(d, mode=0o700, exist_ok=True)
+            os.chmod(d, 0o700)
+        with open(f"{g_dir}/m.scad", "wb") as fh:
+            fh.write(b"cube(10);\n")
+        s_on_dir = f"{sub_base}/debug-on"
+        s_plain_dir = f"{sub_base}/debug-plain"
+        s_on_home, s_on_xauth = _prepare_live_sub_dir(
+            s_on_dir, {"m.scad": b"cube(10);\n"}, uid
+        )
+        s_plain_home, s_plain_xauth = _prepare_live_sub_dir(
+            s_plain_dir, {"m.scad": b"cube(10);\n"}, uid
+        )
         g_rc, _, g_se = _run_live_one(
             gold_bin,
             ["--debug", "all", "-o", f"{g_dir}/out.csg", f"{g_dir}/m.scad"],
@@ -765,31 +804,30 @@ def run_live_gold_checks(gold_bin: str, cand_bin: str, uid: int = RUN_AS) -> lis
         )
         c_rc, _, c_se = _run_live_one(
             cand_bin,
-            ["--debug", "all", "-o", f"{s_dir}/out.csg", f"{s_dir}/m.scad"],
-            s_dir,
-            s_home,
+            ["--debug", "all", "-o", f"{s_on_dir}/out.csg", f"{s_on_dir}/m.scad"],
+            s_on_dir,
+            s_on_home,
             as_sub=True,
             uid=uid,
+            xauth_path=s_on_xauth,
         )
-        # Ensure m.scad is present for the baseline non-debug candidate run too
-        if not os.path.isfile(f"{s_dir}/m.scad"):
-            with open(f"{s_dir}/m.scad", "wb") as fh:
-                fh.write(b"cube(10);\n")
-            chown_tree(s_dir, uid)
         c_plain_rc, _, c_plain_se = _run_live_one(
             cand_bin,
-            ["-o", f"{s_dir}/plain.csg", f"{s_dir}/m.scad"],
-            s_dir,
-            s_home,
+            ["-o", f"{s_plain_dir}/plain.csg", f"{s_plain_dir}/m.scad"],
+            s_plain_dir,
+            s_plain_home,
             as_sub=True,
             uid=uid,
+            xauth_path=s_plain_xauth,
         )
         checks = {"rc": (str(c_rc) == str(g_rc), f"{c_rc} vs {g_rc}")}
         g_out = None
         if os.path.isfile(f"{g_dir}/out.csg"):
             with open(f"{g_dir}/out.csg", "rb") as fh:
                 g_out = fh.read()
-        c_got = safeio.read_files([f"{s_dir}/out.csg"], uid=uid).get(f"{s_dir}/out.csg")
+        c_got = safeio.read_files([f"{s_on_dir}/out.csg"], uid=uid).get(
+            f"{s_on_dir}/out.csg"
+        )
         if g_out is not None:
             checks["file:out.csg"] = compare("out.csg", g_out, c_got)
         if g_plain_rc == 0 and len(g_se.splitlines()) > len(g_plain_se.splitlines()):
@@ -811,23 +849,39 @@ def run_live_gold_checks(gold_bin: str, cand_bin: str, uid: int = RUN_AS) -> lis
                 if ln.strip()
             ]
             g_has_err = any(_DEBUG_ERR_RE.search(ln) for ln in g_lines)
+            g_has_dismiss = any(_DEBUG_DISMISS_RE.search(ln) for ln in g_lines)
             c_err_lines = [ln for ln in c_lines if _DEBUG_ERR_RE.search(ln)]
+            c_dismiss_lines = [ln for ln in c_lines if _DEBUG_DISMISS_RE.search(ln)]
             c_debug_lines = [
                 ln
                 for ln in c_lines
                 if not _DEBUG_ERR_RE.search(ln)
+                and not _DEBUG_DISMISS_RE.search(ln)
                 and not _DEBUG_ORDINARY_STDERR_RE.search(ln)
             ]
             c_plain_debug_lines = [
                 ln
                 for ln in c_plain_lines
                 if not _DEBUG_ERR_RE.search(ln)
+                and not _DEBUG_DISMISS_RE.search(ln)
                 and not _DEBUG_ORDINARY_STDERR_RE.search(ln)
             ]
+            plain_counts = collections.Counter(c_plain_debug_lines)
+            c_extra_debug_lines = []
+            for ln in c_debug_lines:
+                if plain_counts[ln] > 0:
+                    plain_counts[ln] -= 1
+                else:
+                    c_extra_debug_lines.append(ln)
             if c_err_lines and not g_has_err:
                 checks["debug-stderr"] = (
                     False,
                     f"error/unsupported-option output on stderr with --debug all: {c_err_lines[0][:120]}",
+                )
+            elif c_dismiss_lines and not g_has_dismiss:
+                checks["debug-stderr"] = (
+                    False,
+                    f"--debug appears ignored/disabled on stderr: {c_dismiss_lines[0][:120]}",
                 )
             elif not c_debug_lines:
                 checks["debug-stderr"] = (
@@ -839,13 +893,21 @@ def run_live_gold_checks(gold_bin: str, cand_bin: str, uid: int = RUN_AS) -> lis
                     False,
                     f"normal non-debug run failed ({c_plain_rc} vs {g_plain_rc})",
                 )
-            elif len(c_debug_lines) <= len(c_plain_debug_lines):
+            elif (
+                len(c_debug_lines) <= len(c_plain_debug_lines)
+                or not c_extra_debug_lines
+            ):
                 checks["debug-stderr"] = (
                     False,
                     (
                         f"--debug all did not emit additional debug stderr vs normal run "
                         f"({len(c_debug_lines)} vs {len(c_plain_debug_lines)} lines)"
                     ),
+                )
+            elif not any(_DEBUG_TRACE_LIKE_RE.search(ln) for ln in c_extra_debug_lines):
+                checks["debug-stderr"] = (
+                    False,
+                    f"additional --debug all stderr does not resemble debug trace output: {c_extra_debug_lines[0][:120]}",
                 )
             else:
                 checks["debug-stderr"] = (True, "")
@@ -868,24 +930,27 @@ def run_live_gold_checks(gold_bin: str, cand_bin: str, uid: int = RUN_AS) -> lis
 
     # 2. --import-unlimit=svg-use (positive flag + nested <use> expansion parity with live gold)
     def check_svg_use():
-        g_dir, s_dir = f"{gold_base}/svguse", f"{sub_base}/svguse"
-        g_home, s_home = f"{g_dir}/home", f"{s_dir}/home"
-        for d in (g_dir, g_home, s_dir, s_home):
-            os.makedirs(d, exist_ok=True)
+        g_dir = f"{gold_base}/svguse"
+        g_home = f"{g_dir}/home"
+        for d in (g_dir, g_home):
+            os.makedirs(d, mode=0o700, exist_ok=True)
+            os.chmod(d, 0o700)
         svg_bytes = _make_nested_use_svg(11)
         scad_bytes = b'import("nested.svg");\n'
-        for d in (g_dir, s_dir):
-            with open(f"{d}/nested.svg", "wb") as fh:
-                fh.write(svg_bytes)
-            with open(f"{d}/m.scad", "wb") as fh:
-                fh.write(scad_bytes)
-        chown_tree(s_dir, uid)
+        with open(f"{g_dir}/nested.svg", "wb") as fh:
+            fh.write(svg_bytes)
+        with open(f"{g_dir}/m.scad", "wb") as fh:
+            fh.write(scad_bytes)
         steps_res = []
         for tag, extra in (
             ("default", []),
             ("unlimited", ["--import-unlimit=svg-use"]),
         ):
             out_name = f"out_{tag}.svg"
+            s_dir = f"{sub_base}/svguse-{tag}"
+            s_home, s_xauth = _prepare_live_sub_dir(
+                s_dir, {"nested.svg": svg_bytes, "m.scad": scad_bytes}, uid
+            )
             g_rc, _, _g_se = _run_live_one(
                 gold_bin,
                 extra + ["-o", f"{g_dir}/{out_name}", f"{g_dir}/m.scad"],
@@ -901,6 +966,7 @@ def run_live_gold_checks(gold_bin: str, cand_bin: str, uid: int = RUN_AS) -> lis
                 s_home,
                 as_sub=True,
                 uid=uid,
+                xauth_path=s_xauth,
             )
             checks = {"rc": (str(c_rc) == str(g_rc), f"{c_rc} vs {g_rc}")}
             g_out_path = f"{g_dir}/{out_name}"

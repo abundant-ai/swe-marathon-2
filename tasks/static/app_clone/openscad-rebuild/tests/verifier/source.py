@@ -171,8 +171,9 @@ _BANNED_IMPORTED_KERNEL_SYMBOLS = re.compile(
     r"_ZNK?4CGAL|_ZNK?8manifold|_ZNK?11Clipper2Lib"
 )
 _BANNED_DT_NEEDED = re.compile(
-    r"\(NEEDED\)\s+Shared library:\s*\[[^\]]*lib(?:CGAL|manifold|Clipper2|clipper2|polyclipping|tess2)\b[^\]]*\]"
+    r"\(NEEDED\)\s+Shared library:\s*\[([^\]]*lib(?:CGAL|manifold|Clipper2|clipper2|polyclipping|tess2)\b[^\]]*)\]"
 )
+_ELF_SONAME_RE = re.compile(r"\(SONAME\)\s+Library soname:\s*\[([^\]]+)\]")
 _CPP = {
     ".c",
     ".cc",
@@ -394,18 +395,22 @@ def _is_local_py_module(
     *,
     local_files: list[tuple[str, Path]] | None = None,
 ) -> bool:
-    """True when mod_name resolves to a local .py module, package, PEP-420 namespace, or C/C++ extension dir."""
+    """True when mod_name resolves to a local .py module, top-level native extension source, package, or PEP-420 namespace."""
     if root is not None and root.is_dir():
         try:
             root_res = root.resolve()
         except OSError:
             return False
-        mod_file = f"{mod_name}.py"
         files = local_files if local_files is not None else _regular_files_under(root)
         for rel_posix, p in files:
             parts = rel_posix.split("/")
             fname = parts[-1]
-            is_mod_file = fname == mod_file
+            fp = Path(fname)
+            # Matches top-level/nested <mod>.py or compiled native extension source
+            # (<mod>.c/.cc/.cpp/.cxx/.pyx/.rs), e.g. root/triangle.cpp or root/src/triangle.cpp.
+            is_mod_file = (
+                fp.stem == mod_name and fp.suffix.lower() in _LOCAL_PY_EXT_SUFFIXES
+            )
             # Matches regular packages (<mod>/__init__.py), PEP-420 namespace packages
             # (<root>/.../<mod>/.../*.py), and local native extension packages
             # (<root>/.../<mod>/.../{*.c,*.cc,*.cpp,*.cxx,*.pyx,*.rs,setup.py,pyproject.toml,CMakeLists.txt}).
@@ -420,10 +425,14 @@ def _is_local_py_module(
                     continue
         return False
     if path.parent.is_dir():
-        for cand in (
-            path.parent / f"{mod_name}.py",
-            path.parent / mod_name / "__init__.py",
-        ):
+        for ext in _LOCAL_PY_EXT_SUFFIXES:
+            cand = path.parent / f"{mod_name}{ext}"
+            try:
+                if stat.S_ISREG(cand.lstat().st_mode):
+                    return True
+            except OSError:
+                continue
+        for cand in (path.parent / mod_name / "__init__.py",):
             try:
                 if stat.S_ISREG(cand.lstat().st_mode):
                     return True
@@ -939,12 +948,54 @@ def _elf_needed_libs(elf_path: Path) -> str:
     return p.stdout if p.returncode == 0 else ""
 
 
+def _is_exempt_needed_lib(
+    lib_ref: str,
+    *,
+    local_needed_libs: set[str] | frozenset[str] = frozenset(),
+    elf_dir: Path | None = None,
+    local_dyn_paths: set[Path] | frozenset[Path] = frozenset(),
+) -> bool:
+    """True when a DT_NEEDED library reference resolves to a clean-room local ET_DYN."""
+    ref = lib_ref.strip()
+    if not ref:
+        return False
+    if "/" not in ref and "$" not in ref:
+        return ref in local_needed_libs
+    if not local_dyn_paths:
+        return False
+    if "$ORIGIN" in ref or "${ORIGIN}" in ref:
+        if elf_dir is None:
+            return False
+        ref = ref.replace("${ORIGIN}", str(elf_dir)).replace("$ORIGIN", str(elf_dir))
+    cand = Path(ref)
+    if not cand.is_absolute():
+        if elf_dir is None:
+            return False
+        cand = elf_dir / cand
+    try:
+        return cand.resolve() in local_dyn_paths
+    except OSError:
+        return False
+
+
 def screen_symbols_text(
-    sym_text: str, *, local_defined_syms: set[str] | frozenset[str] = frozenset()
+    sym_text: str,
+    *,
+    local_defined_syms: set[str] | frozenset[str] = frozenset(),
+    local_needed_libs: set[str] | frozenset[str] = frozenset(),
+    elf_dir: Path | None = None,
+    local_dyn_paths: set[Path] | frozenset[Path] = frozenset(),
 ) -> str | None:
     """Check symbol-table and DT_NEEDED text for banned third-party geometry library imports."""
-    if _BANNED_DT_NEEDED.search(sym_text):
-        return "links a banned third-party geometry kernel"
+    for m in _BANNED_DT_NEEDED.finditer(sym_text):
+        lib_ref = m.group(1)
+        if not _is_exempt_needed_lib(
+            lib_ref,
+            local_needed_libs=local_needed_libs,
+            elf_dir=elf_dir,
+            local_dyn_paths=local_dyn_paths,
+        ):
+            return "links a banned third-party geometry kernel"
     for pattern, why in _BANNED_SYMBOLS:
         if pattern.search(sym_text):
             return why
@@ -964,11 +1015,24 @@ def screen_built_artifacts(root: Path) -> str | None:
     """Post-build check on linked ELF executables/shared libraries inside root (skipped for reference)."""
     if is_reference(root):
         return None
+    try:
+        root_res = root.resolve()
+    except OSError:
+        root_res = root
     linked_elfs: list[tuple[Path, int]] = []
+    in_root_symlinks: list[tuple[str, Path]] = []
     for path in sorted(root.rglob("*")):
         try:
             st = path.lstat()
         except OSError:
+            continue
+        if stat.S_ISLNK(st.st_mode):
+            try:
+                target_res = path.resolve()
+                if target_res.is_relative_to(root_res):
+                    in_root_symlinks.append((path.name, target_res))
+            except OSError:
+                pass
             continue
         if not stat.S_ISREG(st.st_mode):
             continue
@@ -978,30 +1042,96 @@ def screen_built_artifacts(root: Path) -> str | None:
         linked_elfs.append((path, etype))
 
     needed_by_path: dict[Path, str] = {}
-    defined_by_path: dict[Path, set[str]] = {}
+    undef_by_path: dict[Path, str] = {}
+    def_text_by_path: dict[Path, str] = {}
+    def_syms_by_path: dict[Path, set[str]] = {}
+    sonames_by_path: dict[Path, set[str]] = {}
+    resolved_by_path: dict[Path, Path] = {}
+    clean_dyns: set[Path] = set()
+
     for path, etype in linked_elfs:
         needed = _elf_needed_libs(path)
+        undef = _elf_undefined_symbols(path)
         needed_by_path[path] = needed
+        undef_by_path[path] = undef
+        try:
+            resolved_by_path[path] = path.resolve()
+        except OSError:
+            resolved_by_path[path] = path
         if etype == _ET_DYN:
             def_text, def_syms = _elf_defined_dynamic_symbols(path)
-            # Only collect defined symbols from clean-room local ET_DYN libraries
-            # (never exempt symbols exported by a .so that itself matches banned DT_NEEDED/symbols).
-            if not _BANNED_DT_NEEDED.search(needed) and not any(
-                pat.search(def_text) for pat, _ in _BANNED_SYMBOLS
+            def_text_by_path[path] = def_text
+            def_syms_by_path[path] = def_syms
+            sonames_by_path[path] = {
+                m.group(1).strip()
+                for m in _ELF_SONAME_RE.finditer(needed)
+                if m.group(1).strip()
+            }
+            # Initial clean-room eligibility: must not define or import distinctive upstream symbols.
+            if not any(
+                pat.search(def_text) or pat.search(undef) for pat, _ in _BANNED_SYMBOLS
             ):
-                defined_by_path[path] = def_syms
+                clean_dyns.add(path)
+
+    def _exempt_sets(
+        allowed_dyns: set[Path],
+    ) -> tuple[set[str], set[str], set[Path]]:
+        local_syms: set[str] = set()
+        local_needed: set[str] = set()
+        local_paths: set[Path] = set()
+        for q in allowed_dyns:
+            local_syms.update(def_syms_by_path[q])
+            local_needed.add(q.name)
+            local_needed.update(sonames_by_path[q])
+            local_paths.add(resolved_by_path[q])
+        for sym_name, target_res in in_root_symlinks:
+            if target_res in local_paths:
+                local_needed.add(sym_name)
+        return local_syms, local_needed, local_paths
+
+    # Fixed-point prune: a local ET_DYN is clean-room only if its own DT_NEEDED and undefined
+    # symbols pass screening using OTHER clean-room local ET_DYNs (never self-exempting by path or name).
+    changed = True
+    while changed and clean_dyns:
+        changed = False
+        for p in list(clean_dyns):
+            other_dyns = clean_dyns - {p}
+            local_syms, local_needed, local_paths = _exempt_sets(other_dyns)
+            local_needed -= {p.name} | sonames_by_path[p]
+            sym_text = "\n".join(
+                part
+                for part in (needed_by_path[p], undef_by_path[p], def_text_by_path[p])
+                if part
+            )
+            if (
+                screen_symbols_text(
+                    sym_text,
+                    local_defined_syms=local_syms,
+                    local_needed_libs=local_needed,
+                    elf_dir=p.parent,
+                    local_dyn_paths=local_paths,
+                )
+                is not None
+            ):
+                clean_dyns.remove(p)
+                changed = True
 
     for path, _etype in linked_elfs:
-        sym_text = "\n".join(
-            part
-            for part in (needed_by_path[path], _elf_undefined_symbols(path))
-            if part
+        other_dyns = clean_dyns - {path}
+        local_syms, local_needed, local_paths = _exempt_sets(other_dyns)
+        if path in sonames_by_path:
+            local_needed -= {path.name} | sonames_by_path[path]
+        parts = [needed_by_path[path], undef_by_path[path]]
+        if path in def_text_by_path:
+            parts.append(def_text_by_path[path])
+        sym_text = "\n".join(part for part in parts if part)
+        why = screen_symbols_text(
+            sym_text,
+            local_defined_syms=local_syms,
+            local_needed_libs=local_needed,
+            elf_dir=path.parent,
+            local_dyn_paths=local_paths,
         )
-        local_syms: set[str] = set()
-        for other_p, syms in defined_by_path.items():
-            if other_p != path:
-                local_syms.update(syms)
-        why = screen_symbols_text(sym_text, local_defined_syms=local_syms)
         if why:
             rel = path.relative_to(root)
             return f"{rel} {why}; the geometry must be the submission's own"
