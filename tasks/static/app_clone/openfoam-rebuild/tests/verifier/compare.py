@@ -13,7 +13,7 @@ import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import numpy as np
@@ -59,6 +59,11 @@ def _numbers(
 ) -> None:
     """Compare equally shaped numeric data and update the shared result.
 
+    Called by `_walk` after checking array shapes and exact-integer paths.
+    Converts both inputs to float arrays; if either side contains an integer
+    too large to represent as a float (`OverflowError`), records a failure on
+    `res` instead of raising.
+
     Args:
         path: Location within the expected output.
         g: Reference values.
@@ -68,8 +73,12 @@ def _numbers(
         res: Accumulates the first mismatch or the measured spread.
         calibrating: Whether this compares two reference runs.
     """
-    g = np.asarray(g, dtype=float)
-    c = np.asarray(c, dtype=float)
+    try:
+        g = np.asarray(g, dtype=float)
+        c = np.asarray(c, dtype=float)
+    except OverflowError:
+        res.fail(path, "non-finite or out-of-range numeric value")
+        return
     both_nan = np.isnan(g) & np.isnan(c)
     same_inf = np.isinf(g) & (g == c)
     with np.errstate(invalid="ignore"):
@@ -112,7 +121,12 @@ def _walk(
         if g.is_int and not c.is_int and 0 < abs(g.value) < 1e6 and np.isnan(unit):
             unit = 10.0 ** (np.floor(np.log10(abs(g.value))) - 5)
         if np.isnan(unit) and g.is_int and path not in tols:
-            if Decimal(g.text) != Decimal(c.text):
+            try:
+                equal = Decimal(g.text) == Decimal(c.text)
+            except (InvalidOperation, ValueError):
+                res.fail(path, f"expected {g.text}, got {c.text}")
+                return
+            if not equal:
                 if calibrating:
                     res.spread(path, abs(g.value - c.value))
                     res.int_paths.add(path)

@@ -1,6 +1,8 @@
 """Text must match exactly; numbers may differ by one unit in the last printed digit, or by
 the tolerance set for their path."""
 
+from pathlib import Path
+
 from openfoam_verifier import compare as C
 
 FIELD = """FoamFile
@@ -226,3 +228,49 @@ def test_truncated_gzip_trailer_fails(tmp_path):
     res = C.compare_file(packed, truncated)
     assert not res.ok
     assert "not a valid OpenFOAM file" in res.mismatches[0]
+
+
+def test_extreme_exponent_against_integer_fails_cleanly(tmp_path: Path) -> None:
+    """Verify extreme candidate exponents fail without raising Decimal errors.
+
+    Covers both `compare_lines` and FoamFile dictionary comparisons when an
+    exact expected integer is compared against a candidate whose exponent
+    exceeds `Decimal` limits.
+
+    Args:
+        tmp_path: Pytest temporary directory for synthetic FoamFile inputs.
+    """
+    line_res = C.compare_lines(["0"], ["1e99999999999999999999"])
+    assert not line_res.ok
+    assert "1e99999999999999999999" in line_res.mismatches[0]
+
+    head = "FoamFile { version 2.0; format ascii; class dictionary; object d; }\n"
+    exp = tmp_path / "exp"
+    cand = tmp_path / "cand"
+    exp.write_text(head + "x 0;\n")
+    cand.write_text(head + "x 1e99999999999999999999;\n")
+    foam_res = C.compare_file(exp, cand)
+    assert not foam_res.ok
+    assert "expected 0, got 1e99999999999999999999" in foam_res.mismatches[0]
+
+
+def test_oversized_integer_array_against_float_array_fails_cleanly(
+    tmp_path: Path,
+) -> None:
+    """Verify huge integer arrays fail cleanly instead of raising OverflowError.
+
+    Covers FoamFile comparison when an expected float array is compared against
+    an object-dtype candidate array containing a Python integer larger than
+    IEEE-754 float64 range (`2**1050`).
+
+    Args:
+        tmp_path: Pytest temporary directory for synthetic FoamFile inputs.
+    """
+    head = "FoamFile { version 2.0; format ascii; class dictionary; object d; }\n"
+    exp = tmp_path / "exp"
+    cand = tmp_path / "cand"
+    exp.write_text(head + "a ( 1.0 );\n")
+    cand.write_text(head + f"a ( {2**1050} );\n")
+    res = C.compare_file(exp, cand)
+    assert not res.ok
+    assert "non-finite or out-of-range numeric value" in res.mismatches[0]
