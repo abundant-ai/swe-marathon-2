@@ -17,10 +17,11 @@ killed (cgx did not exit within QUIT_WAIT seconds of `quit`); `exit` holds cgx's
 after `quit` (or "none").
 
 Menus are GLUT pop-ups: hold the left button in the menu area, move to an entry,
-release. Opened at (20, 20), main entry k sits at y = 29 + 13 k; a submenu's entry j sits at
-y = 31 + 13 (k + j) (measured on the reference cgx).
+release. Opened at (20, 20) on the 1600x900x24 Xvfb display, the main popup is 173 px wide
+(x=20..192) with 17 px rows: main entry k is centred at y = 31 + 17 k; a submenu opens at
+x = 192 with entry j centred at y = 31 + 17 k + 2 + 17 j (measured on the reference cgx).
 """
-import argparse, hashlib, json, os, re, secrets, shutil, socket, struct, subprocess, tempfile, time
+import argparse, hashlib, json, os, secrets, shutil, socket, struct, subprocess, tempfile, time
 from pathlib import Path
 
 EXAMPLES = Path(os.environ.get("CGX_EXAMPLES", "/src/CalculiX/cgx_2.24/examples"))  # cgx examples folder
@@ -125,7 +126,12 @@ def safe_collect(work: Path, before: dict, out: Path, skip=()):
                 (out / f).write_bytes(src.read(MAX_COLLECT + 1))
     (out / "collided").write_text("".join(f + "\n" for f in collided))
 MAIN = {"Datasets": 0, "Viewing": 1, "Animate": 2, "Frame": 3, "Zoom": 4, "Center": 5, "Enquire": 6,
-        "Cut": 7, "Graph": 8, "Orientation": 9, "Hardcopy": 10, "Help": 11, "Toggle CommandLine": 12}
+        "Cut": 7, "Graph": 8, "Orientation": 9, "Hardcopy": 10, "Help": 11, "Toggle CommandLine": 12, "QUIT": 13}
+MAIN_Y0 = 31
+ROW_H = 17
+SUB_DY = 2
+MAIN_X = 80
+SUB_X = 225
 VIEWING = ["Show All Elements With Light", "Show Bad Elements", "FILL", "LINES", "DOTS", "Flip shell elements",
            "Toggle Culling Back/Front", "Toggle Illuminate Backface", "Toggle Model Edges", "Toggle Element Edges",
            "Toggle Surfaces/Volumes", "Toggle Move-Z/Zoom", "Toggle Background Color", "Toggle Vector-Plot",
@@ -204,6 +210,8 @@ SESSIONS = {
                     "actions": [("cmd", "prnt se"), ("hcpy", "m5"), ("cmd", "send all abq")]},
     "mode_foam": {"inputs": ["OpenFOAM/couette"], "args": ["-foam", "couette"],
                   "actions": [("cmd", "prnt se"), ("cmd", "ds 1 e 1"), ("hcpy", "m6"), ("cmd", "send all frd")]},
+    "mode_vtk": {"inputs": ["h:features/cgx_gap/cases/xg_read_vtk.vtk"], "args": ["-vtk", "xg_read_vtk.vtk"],
+                 "actions": [("cmd", "prnt se"), ("hcpy", "m7"), ("cmd", "send all abq")]},
     "orientation_menu": {
         "inputs": ["result.frd"], "args": ["result.frd"],
         "actions": [("cmd", "ds 1 e 1")] + [x for j in range(6) for x in (("menu", "Orientation", j), ("hcpy", f"f{j}"))]},
@@ -278,6 +286,11 @@ class Session:
         self.has_ds = True
         self.capture_errors = []
         self.display_failed = False
+        self.exited_early = False
+
+    def alive(self) -> bool:
+        """True while cgx is still running."""
+        return self.term is not None and self.term.poll() is None
 
     def xdo(self, *a):
         return subprocess.run(["xdotool", *map(str, a)], env=self.env, cwd=self.tools, capture_output=True,
@@ -308,7 +321,7 @@ class Session:
             if self.xvfb.poll() is not None:
                 self.display_failed = True
                 return False
-            r = self.xdo("search", "--name", r"^(cgx|CalculiX|.*\.(frd|fbd|inp|stp|stl|vol)|couette)")
+            r = self.xdo("search", "--name", r"^(cgx|CalculiX|.*\.(frd|fbd|inp|stp|stl|vol|vtk)|couette)")
             if self.xvfb.poll() is not None or "Can't open display" in (r.stderr or ""):
                 self.display_failed = True
                 return False
@@ -316,13 +329,9 @@ class Session:
             if ids:
                 self.wid = ids[0]; break
             if self.term.poll() is not None:
-                try:
-                    tlog = Path(self.log).read_text(errors="replace").lower()
-                except OSError:
-                    tlog = ""
-                if any(m in tlog for m in ("could not open display", "failed to open display",
-                                           "can't open display", "cannot open display",
-                                           "authorization required", "no protocol specified")):
+                # Xvfb was already verified ready and authenticated before launching cgx; do NOT
+                # trust candidate log strings like "cannot open display" to trigger a grader abort.
+                if self.xvfb.poll() is not None or self.xdo("getdisplaygeometry").returncode != 0:
                     self.display_failed = True
                 return False
             if last:
@@ -351,37 +360,49 @@ class Session:
             pass
         return None
 
-    def wait_quiescent(self, settle=0.4, poll=0.15, max_wait=3.0, before=None, stable=2):
+    def wait_quiescent(self, settle=0.4, poll=0.15, max_wait=3.0, before=None, stable=2) -> bool:
         """Wait at least `settle` s, then until `stable` consecutive polls `poll` s apart match
         the previous capture (and differ from `before` when given, bounded at `max_wait` s total),
-        so slower or two-stage GUI repaints settle before a checkpoint screenshot."""
+        so slower or two-stage GUI repaints settle before a checkpoint screenshot. Returns True
+        when the framebuffer stabilized, False if cgx exited early or the deadline expired while
+        the display was still changing."""
         t0 = time.monotonic()
         time.sleep(settle)
+        term = getattr(self, "term", None)
+        if term is not None and term.poll() is not None:
+            return False
         prev = self._frame_hash()
         same = 0
         while time.monotonic() - t0 < max_wait:
+            if term is not None and term.poll() is not None:
+                return False
             rem = max_wait - (time.monotonic() - t0)
             time.sleep(min(poll, max(0.0, rem)))
             cur = self._frame_hash()
             if prev is not None and cur == prev and (before is None or cur != before):
                 same += 1
                 if same >= stable:
-                    return
+                    return True
             else:
                 same = 0
             prev = cur
+        return prev is not None and self._frame_hash() == prev
 
     def menu(self, main, sub, shot=None):
         # without datasets (cgx -b on geometry) the main menu has no Datasets entry: shift up one
         k = MAIN[main] - (0 if self.has_ds else 1)
+        y_main = MAIN_Y0 + ROW_H * k
         b = self._frame_hash()
         self.xdo("mousemove", 20, 20); self.xdo("mousedown", 1); self.wait_quiescent(0.4, before=b)
         b = self._frame_hash()
-        self.xdo("mousemove", 60, 29 + 13 * k); self.wait_quiescent(0.5, before=b)
+        self.xdo("mousemove", MAIN_X, y_main); self.wait_quiescent(0.5, before=b)
         if sub is not None:
             j = VIEWING.index(sub) if isinstance(sub, str) else sub
+            y_sub = y_main + SUB_DY + ROW_H * j
+            # Enter the submenu horizontally first so the pointer does not cross sibling main rows
+            self.xdo("mousemove", SUB_X, y_main); time.sleep(0.1)
             b = self._frame_hash()
-            self.xdo("mousemove", 200, 31 + 13 * (k + j) + 6); self.wait_quiescent(0.5, before=b)
+            self.xdo("mousemove", SUB_X, y_sub); self.wait_quiescent(0.5, before=b)
         if shot:   # the menu (and submenu) as it is open, the chosen entry highlighted
             self.shot(shot)
         b = self._frame_hash()
@@ -409,26 +430,39 @@ class Session:
             time.sleep(1)
         self.capture_errors.append(Path(path).name)
 
-    def close(self):
-        """Type `quit` and wait up to QUIT_WAIT s for cgx to exit; then stop what is left.
-        Returns cgx's exit status, or None when it did not exit (it is then killed)."""
+    def close(self, via_menu: bool = False):
+        """Verify cgx is still alive, then send `quit` (or select main menu > QUIT when
+        via_menu=True) and wait up to QUIT_WAIT s for cgx to exit; then stop what is left.
+        Returns cgx's exit status, or None when it did not exit (it is then killed). Sets
+        self.exited_early=True if cgx had already exited before quit was requested."""
         code = None
         if self.term:
-            self.cmd("quit", 0)
-            t0 = time.monotonic()
-            deadline = t0 + QUIT_WAIT
-            retried = False
-            while True:
-                now = time.monotonic()
-                last = now >= deadline
-                if self.term.poll() is not None:
-                    code = self.term.returncode; break
-                if not retried and now - t0 >= QUIT_WAIT / 2:
+            if self.term.poll() is not None:
+                self.exited_early = True
+                code = self.term.returncode
+            else:
+                if via_menu:
+                    k = MAIN["QUIT"] - (0 if self.has_ds else 1)
+                    y_quit = MAIN_Y0 + ROW_H * k
+                    self.xdo("mousemove", 20, 20); self.xdo("mousedown", 1); time.sleep(0.3)
+                    self.xdo("mousemove", MAIN_X, y_quit); time.sleep(0.3)
+                    self.xdo("mouseup", 1)
+                else:
                     self.cmd("quit", 0)
-                    retried = True
-                if last:
-                    break
-                time.sleep(min(0.25, max(0.0, deadline - now)))
+                t0 = time.monotonic()
+                deadline = t0 + QUIT_WAIT
+                retried = False
+                while True:
+                    now = time.monotonic()
+                    last = now >= deadline
+                    if self.term.poll() is not None:
+                        code = self.term.returncode; break
+                    if not retried and now - t0 >= QUIT_WAIT / 2:
+                        self.cmd("quit", 0)
+                        retried = True
+                    if last:
+                        break
+                    time.sleep(min(0.25, max(0.0, deadline - now)))
         for p in (self.term, self.xvfb):
             if p and p.poll() is None:
                 p.terminate()
@@ -465,6 +499,9 @@ def run(name, out: Path, cgx, display):
         status = "display-error" if s.display_failed else "no-window"
     else:
         for i, act in enumerate(spec["actions"]):
+            if not s.alive():
+                status = "exited-early"
+                break
             kind = act[0]
             if kind == "cmd":
                 s.cmd(act[1], act[2] if len(act) > 2 else 1.5)
@@ -478,12 +515,21 @@ def run(name, out: Path, cgx, display):
                 s.wait_quiescent(0.8, max_wait=3.5, before=b)
             elif kind == "hcpy":
                 s.cmd(f"hcpy png {act[1]}", 2, visual=False)
+            if not s.alive():
+                status = "exited-early"
+                break
             s.shot(out / f"shot-{i:02d}.png") if kind in ("menu", "drag") else None
-        s.shot(out / "shot-final.png")
-    code = s.close()
+        if status == "ok":
+            if not s.alive():
+                status = "exited-early"
+            else:
+                s.shot(out / "shot-final.png")
+    code = s.close(via_menu=bool(spec.get("quit_via_menu")))
     shutil.rmtree(s.tools, ignore_errors=True)
     shutil.rmtree(s.auth_dir, ignore_errors=True)
-    if status == "ok" and code is None:
+    if status == "ok" and s.exited_early:
+        status = "exited-early"
+    elif status == "ok" and code is None:
         status = "killed"
     safe_collect(work, before, out)
     (out / "capture_errors").write_text("".join(n + "\n" for n in s.capture_errors))

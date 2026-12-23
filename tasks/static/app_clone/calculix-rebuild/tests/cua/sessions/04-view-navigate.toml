@@ -10,7 +10,7 @@ max_turns = 120
 id = "view_navigate"
 description = """
 Orientation, rotation, mouse drags and Frame move the view like the reference.
-Steps (do all of them, in both programs): start both on `result.frd`; hold open Orientation > +x (save held-menu shots), release and shot; `rot y`, shot; `rot u 30`, shot; then in each program `/cua/bin/at <sub|ref> drag:1:300,300:380,260` (left drag), shot; `drag:2:300,300:300,220` (middle), shot; `drag:3:300,300:360,360` (right), shot; hold open Frame (save held-menu shots), release and shot.
+Steps (do all of them, in both programs): start both on `result.frd`; hold open Orientation > +x (save held-menu shots), release and shot; `rot y`, shot; `rot u 30`, shot; then in each program `/cua/bin/at <sub|ref> drag:1:300,300:380,260` (left drag), shot; `drag:2:300,300:300,220` (middle), shot; `drag:3:300,300:360,360` (right), shot; hold open Frame (save held-menu shots), release and shot. (Note: `rot u 30` and mouse drags are cumulative state changes — never repeat them in place on a discrepancy; instead restart both programs and replay the prefix once, or restore the same known pre-action viewpoint before retrying, and continue only from the single-application state.)
 Grading: PASS requires: Orientation > +x, `rot y` and `rot u 30` give the same viewpoints as the reference; the left-, middle- and right-button drags, done with the same `/cua/bin/at` coordinates in both, change the view the same way (whatever that change is); Frame restores the same framing. PARTIAL if at least four of these seven match. FAIL otherwise.
 """
 type = "rubric"

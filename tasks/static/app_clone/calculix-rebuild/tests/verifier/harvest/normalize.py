@@ -1,31 +1,84 @@
-"""Masking of volatile output, shared by the recorder, the stability checks and (later) the grader.
+"""Masking of volatile output, shared by the recorder, the stability checks and the grader.
 
-Masked in place (preserving record presence and order): .frd header records DATE/TIME/COMPILETIME
-(also echoed by cgx as "record: ..."), cgx timings ("read in 0.0047 sec" -> "read in <t> sec") and
-ccx's thread counts ("Using up to 4 cpu(s)" -> "Using up to <n> cpu(s)").
-Dropped lines: ccx's build time ("You are using an executable made on ..."), ccx's "Total CalculiX
-Time", cgx's first line naming the host and kernel, cgx's "The HOME was detected:" line, the
-"DATE:" header line cgx's `graph` writes into its output files, the %%CreationDate line of
-PostScript hardcopies, and the shell's message when cgx calls an external tool that is not
-installed ("sh: 1: gnuplot: not found").
+Masking is scoped by output kind and name so global deletion rules never discard lines from
+unrelated files or streams (such as ccx stderr or scientific .frd/.mtx data files):
+- frd: ONLY 1UDATE/1UTIME/1UCOMPILETIME header records are masked in place (preserving record
+  presence and order).
+- mtx: returned unchanged.
+- ccx-stdout: stderr streams are returned unchanged; stdout drops ccx build-time and total-time
+  lines and masks thread counts ("Using up to <n> cpu(s)").
+- text: DATE: (cgx graph headers), %%CreationDate (PostScript), and FRD 1U header echoes are
+  masked IN PLACE (preserving line presence); host/HOME/external-viewer/timing lines are masked
+  only on stream outputs (stdout/stderr/terminal.log), never on .dat/.msh/.fbd data files.
 """
 import re
 
 FRD_VOLATILE = re.compile(rb"^((?:record:)?    1U(?:DATE|TIME|COMPILETIME)) .*(\r?\n?)$")
-DROP = re.compile(rb"^( ?Total CalculiX Time|on a .* machine, nodename "
-                  rb"| The HOME was detected:|DATE: |%%CreationDate|You are using an executable made on|sh: (\d+: )?\S+: not found)")
+DATE_VOLATILE = re.compile(rb"^(DATE:) .*(\r?\n?)$")
+PS_DATE_VOLATILE = re.compile(rb"^(%%CreationDate):?.*(\r?\n?)$")
+CCX_DROP = re.compile(rb"^( ?Total CalculiX Time|You are using an executable made on)")
+CGX_STREAM_DROP = re.compile(
+    rb"^(on a .* machine, nodename | The HOME was detected:|sh: (\d+: )?\S+: not found)"
+)
 TIMING = re.compile(rb"\b(read in|in) [0-9.]+(e[-+]?\d+)? sec\b")
 CPUS = re.compile(rb"(Using up to) \d+ (cpu)")
 
 
-def masked(b: bytes) -> bytes:
+def _is_stream_name(name: str | None) -> bool:
+    if name is None:
+        return True
+    base = name.split("@")[0]
+    return base in ("stdout", "stderr") or name == "terminal.log"
+
+
+def _is_stderr_name(name: str | None) -> bool:
+    return bool(name) and name.split("@")[0] == "stderr"
+
+
+def masked(b: bytes, *, kind: str | None = None, name: str | None = None) -> bytes:
+    if kind == "mtx":
+        return b
+    if kind == "frd":
+        out = []
+        for line in b.splitlines(keepends=True):
+            m = FRD_VOLATILE.match(line)
+            if m:
+                out.append(m.group(1) + b" <volatile>" + m.group(2))
+            else:
+                out.append(line)
+        return b"".join(out)
+    if kind == "ccx-stdout":
+        if _is_stderr_name(name):
+            return b
+        out = []
+        for line in b.splitlines(keepends=True):
+            if CCX_DROP.match(line):
+                continue
+            out.append(CPUS.sub(rb"\1 <n> \2", line))
+        return b"".join(out)
+    # text (or unspecified legacy default)
+    stream = _is_stream_name(name)
+    is_err = _is_stderr_name(name)
     out = []
-    for l in b.splitlines(keepends=True):
-        if DROP.match(l):
-            continue
-        m = FRD_VOLATILE.match(l)
+    for line in b.splitlines(keepends=True):
+        if stream:
+            if CGX_STREAM_DROP.match(line):
+                continue
+            if not is_err and CCX_DROP.match(line):
+                continue
+        m = FRD_VOLATILE.match(line)
         if m:
             out.append(m.group(1) + b" <volatile>" + m.group(2))
             continue
-        out.append(CPUS.sub(rb"\1 <n> \2", TIMING.sub(rb"\1 <t> sec", l)))
+        m = DATE_VOLATILE.match(line)
+        if m:
+            out.append(m.group(1) + b" <volatile>" + m.group(2))
+            continue
+        m = PS_DATE_VOLATILE.match(line)
+        if m:
+            out.append(m.group(1) + b" <volatile>" + m.group(2))
+            continue
+        if stream:
+            line = CPUS.sub(rb"\1 <n> \2", TIMING.sub(rb"\1 <t> sec", line))
+        out.append(line)
     return b"".join(out)

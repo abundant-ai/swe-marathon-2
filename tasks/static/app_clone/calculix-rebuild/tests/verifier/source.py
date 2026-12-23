@@ -473,37 +473,119 @@ def _packed_machine(path: Path, head: bytes) -> bool:
         return False
 
 
-def _is_tar(f) -> bool:
+def _is_zip(path: Path, head: bytes) -> bool:
+    import zipfile
+    if head.startswith(b"PK\x03\x04"):
+        return True
+    try:
+        return zipfile.is_zipfile(path)
+    except OSError:
+        return False
+
+
+def _is_tar(path: Path, f, head: bytes) -> bool:
+    import tarfile
     f.seek(257)
-    return f.read(5) == b"ustar"
+    if f.read(5) == b"ustar":
+        return True
+    if head.startswith(_PACKED):
+        return False
+    try:
+        return tarfile.is_tarfile(path)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def compiled(path: Path, f, head: bytes) -> bool:
     """A build product or precompiled code (deleted before compile.sh runs): native objects,
     executables and libraries, LLVM bitcode, WebAssembly, ar archives holding objects (a source-only
     archive is kept and screened), bytecode recognised by its content (Python .pyc, Java classes,
-    Erlang BEAM, Lua), and zip archives (.jar, .whl, ...) and tar archives (plain or gzip/bzip2/xz-
-    compressed) holding compiled members, and compiled files compressed on their own. A text file
-    is never deleted for its name."""
+    Erlang BEAM, Lua), and zip archives (.jar, .whl, ..., including prefixed zips) and tar archives
+    (plain, V7, or gzip/bzip2/xz-compressed) holding compiled members, and compiled files compressed
+    on their own. A text file is never deleted for its name."""
     if _machine(f, head) or head.startswith(b"!<thin>\n"):
         return True
     if head.startswith(b"!<arch>\n"):
         return _ar_has_objects(f)
     if path.suffix.lower() in (".pyc", ".pyo") and _python_bytecode(head):   # by content, not by name alone
         return True
-    if head.startswith(b"PK\x03\x04"):
+    if _is_zip(path, head):
         return _zip_has_compiled(path)
     if head.startswith(_PACKED):
         return _tar_has_compiled(path) or _packed_machine(path, head)
-    if _is_tar(f):
+    if _is_tar(path, f, head):
         return _tar_has_compiled(path)
     return False
 
 
+def _screen_archive(path: Path, f, head: bytes) -> str | None:
+    """Inspect text/source members inside source-only zip, tar (plain/V7/compressed), or standalone
+    compressed files so copied upstream code cannot hide inside an archive during prepare_source."""
+    import bz2
+    import gzip
+    import io
+    import tarfile
+    import zipfile
+
+    if _is_zip(path, head):
+        try:
+            with zipfile.ZipFile(path) as z:
+                total = 0
+                for info in z.infolist():
+                    if info.is_dir():
+                        continue
+                    total += info.file_size
+                    if total > MAX_TAR_BYTES or info.file_size > MAX_SCAN:
+                        return f"archive member {info.filename} too large to screen"
+                    data = z.read(info)
+                    found = screen_file(io.BytesIO(data), ("c", "f"))
+                    if found:
+                        return f"{info.filename} -> {found}"
+        except (zipfile.BadZipFile, OSError, ValueError):
+            pass
+        return None
+    if head.startswith(_PACKED) or _is_tar(path, f, head):
+        is_tar = False
+        try:
+            with tarfile.open(path, "r|*") as t:
+                total = 0
+                for m in t:
+                    is_tar = True
+                    if not m.isreg():
+                        continue
+                    total += m.size
+                    if total > MAX_TAR_BYTES or m.size > MAX_SCAN:
+                        return f"archive member {m.name} too large to screen"
+                    ef = t.extractfile(m)
+                    if ef is None:
+                        continue
+                    data = ef.read(MAX_SCAN + 1)
+                    if len(data) > MAX_SCAN:
+                        return f"archive member {m.name} too large to screen"
+                    found = screen_file(io.BytesIO(data), ("c", "f"))
+                    if found:
+                        return f"{m.name} -> {found}"
+        except Exception:  # noqa: BLE001
+            pass
+        if is_tar:
+            return None
+        if head.startswith(_PACKED):
+            opener = gzip.open if head.startswith(_PACKED[0]) else bz2.open if head.startswith(_PACKED[1]) else lzma.open
+            try:
+                with opener(path, "rb") as z:
+                    data = z.read(MAX_SCAN + 1)
+                if len(data) > MAX_SCAN:
+                    return "compressed file too large to screen"
+                return screen_file(io.BytesIO(data), ("c", "f"))
+            except Exception:  # noqa: BLE001
+                return None
+    return None
+
+
 def prepare_source(root: Path) -> tuple[str | None, int]:
     """Delete native build products and screen the source: every other file, whatever its name, read
-    as C and as Fortran (compile.sh may compile a file under another name and delete it). Returns
-    (rejection or None, deleted)."""
+    as C and as Fortran (including members inside source-only archives, since compile.sh may unpack
+    and delete them before scan_built_tree). Returns (rejection or None, deleted)."""
     reference = is_reference(root)
     deleted = 0
     for path in sorted(root.rglob("*")):
@@ -522,7 +604,7 @@ def prepare_source(root: Path) -> tuple[str | None, int]:
             f.seek(len(head))
             # a file over MAX_SCAN that compile.sh leaves fails scan_built_tree; one named as source is read anyway
             if not reference and (st.st_size <= MAX_SCAN or path.suffix.lower() in _C | _F):
-                found = screen_file(f, ("c", "f"))
+                found = screen_file(f, ("c", "f")) or _screen_archive(path, f, head)
                 if found:
                     return f"{rel} copies upstream CalculiX/SPOOLES/ARPACK code: {found}", deleted
     return None, deleted

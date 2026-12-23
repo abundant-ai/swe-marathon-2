@@ -26,12 +26,16 @@ runs in the foreground through `/cua/bin/run-submission-ccx -i <job>` and
 
 The submission runs on its own display, shown on the desktop as the window titled "SUBMISSION
 display" on the left half of the screen: its cgx window and its terminal ("SUBMISSION terminal")
-are inside it. The reference opens directly on the desktop: move its graphics window to the right
-half with `xdotool search --name` and `xdotool windowmove` (its terminal, "REFERENCE terminal",
-already opens on the right), so one screenshot shows both. Start new instances whenever a
-criterion needs a fresh state; stop the reference with `pkill -f '[/]cua/gold/bin/cgx'` and the
-submission with `/cua/bin/stop-submission`. Each program echoes typed commands, with their
-results, to its own terminal.
+are inside it. After every launch or restart of `cgx` (especially `-b geometry.fbd`, whose input
+file sets `wpos 348 72`), position BOTH graphics windows fully on their displays before taking
+evidence: move the submission graphics window to `(0, 0)` on `:2` (`DISPLAY=:2 xdotool search
+--onlyvisible --name '^CalculiX GraphiX' windowmove %@ 0 0`, or target its visible non-terminal
+window ID if titled differently) with `"SUBMISSION terminal"` below it at `(0, 676)`; move the
+reference graphics window to `(800, 0)` on `:1` with `"REFERENCE terminal"` below it at `(800, 676)`
+so one screenshot shows both cleanly. Start new instances whenever a criterion needs a fresh state;
+stop the reference with `pkill -f '[/]cua/gold/bin/cgx'` and the submission with
+`/cua/bin/stop-submission`. Each program echoes typed commands, with their results, to its own
+terminal.
 
 ## Input
 
@@ -62,11 +66,12 @@ program. Do nothing else between holding and releasing. The two shots together a
 comparison.
 
 The terminals show 14 lines. When output you compare is longer, make it all readable: enlarge
-both terminals and move them upward so the bottom is not clipped off-screen (`DISPLAY=:2 xdotool
-search --name "SUBMISSION terminal" windowsize %@ 790 420 windowmove %@ 0 440` and `DISPLAY=:1
-xdotool search --name "REFERENCE terminal" windowsize %@ 790 420 windowmove %@ 800 440`, restoring
-their original position and size afterward), or scroll each with Shift+Page_Up and shoot every
-part.
+both terminals, move them upward so the bottom is not clipped off-screen, AND raise them above
+the graphics windows (`DISPLAY=:2 xdotool search --name "SUBMISSION terminal" windowsize %@ 790 420
+windowmove %@ 0 440 windowraise %@` and `DISPLAY=:1 xdotool search --name "REFERENCE terminal"
+windowsize %@ 790 420 windowmove %@ 800 440 windowactivate %@`), save the terminal screenshot, and
+then restore their original size/position (`604 186` at `0 676` / `800 676`) and raise the graphics
+windows again before menu interaction, or scroll each with Shift+Page_Up and shoot every part.
 
 ## Evidence
 
@@ -117,11 +122,14 @@ and save a shot that shows why.
 
 When the two programs differ after a step, first make sure it is not your own slip (the command
 typed into the wrong window, a pick at another spot, a shot taken before the program redrew). For
-non-mutating view or query commands, repeat the step once in both programs and shoot again. For
-mutating commands (`copy`, `move`, `swep`, `mesh`) and state-changing toggles (such as Viewing
-menu toggles in `view_render`), do not repeat the action in place (that would duplicate entities
-or flip the toggle back); instead restart both programs cleanly and replay through the checkpoint
-so both execute each state change once. When a step shows nothing in either program, you most
+idempotent non-mutating view or query commands (`ds`, `prnt`, `rot x`, `rot y`, `frame`), repeat
+the step once in both programs and shoot again. For mutating commands (`copy`, `move`, `swep`,
+`mesh`), state-changing toggles (such as Viewing menu toggles in `view_render`), and cumulative
+relative transforms (relative rotations such as `rot u 30`, mouse drags, and `scal v`), do NOT
+repeat the action in place (that would duplicate entities, flip the toggle back, or compound the
+rotation/drag/scale); instead restart both programs cleanly and replay through the checkpoint
+(or restore the exact same known pre-action state in both) so both execute each cumulative change
+once. When a step shows nothing in either program, you most
 likely did it wrongly (pointer outside the drawing area, keys out of order): read the criterion
 again and retry before giving up; use your remaining turns.
 

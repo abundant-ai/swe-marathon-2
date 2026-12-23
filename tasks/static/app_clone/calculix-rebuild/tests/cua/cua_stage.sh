@@ -80,7 +80,7 @@ cat > /cua/bin/run-reference <<'EOF'
 #!/bin/sh
 cd "${PWD:-/cua/ref}"
 exec env -i PATH=/usr/bin:/bin DISPLAY="${DISPLAY:-:1}" HOME=/cua/home-ref LC_ALL=C.UTF-8 LANG=C.UTF-8 \
-  xterm -geometry 100x14+800+640 -T "REFERENCE terminal" -e /cua/gold/bin/cgx "$@"
+  xterm -geometry 100x14+800+676 -T "REFERENCE terminal" -e /cua/gold/bin/cgx "$@"
 EOF
 cat > /cua/bin/run-reference-ccx <<'EOF'
 #!/bin/sh
@@ -97,33 +97,70 @@ EOF
 # the root process.)
 cat > /cua/bin/at <<'EOF'
 #!/usr/bin/env python3
-"""at sub|ref STEP...: input to that program's cgx graphics window at window-relative pixels.
+"""at sub|ref [win:WID] STEP...: input to that program's cgx graphics window at window-relative pixels.
 STEP: move:X,Y  key:K  type:TEXT  click:B  down:B  up:B  drag:B:X1,Y1:X2,Y2  sleep:SEC"""
-import shutil, subprocess, sys, tempfile, time
+import re, shutil, subprocess, sys, tempfile, time
 if len(sys.argv) < 3 or sys.argv[1] not in ("sub", "ref"):
     sys.exit(__doc__)
+side = sys.argv[1]
+steps = sys.argv[2:]
+explicit_win = None
+if steps and steps[0].startswith("win:"):
+    explicit_win = steps[0].split(":", 1)[1].strip()
+    steps = steps[1:]
+    if not steps or not explicit_win.isdigit():
+        sys.exit(__doc__)
 tools = tempfile.mkdtemp(prefix="at-")          # private cwd and HOME for xdotool
 try:
-    env = {"PATH": "/usr/bin:/bin", "HOME": tools, "DISPLAY": ":2" if sys.argv[1] == "sub" else ":1"}
+    env = {"PATH": "/usr/bin:/bin", "HOME": tools, "DISPLAY": ":2" if side == "sub" else ":1"}
     def xdo(*a):
         return subprocess.run(["xdotool", *map(str, a)], env=env, cwd=tools, capture_output=True, text=True)
-    wins = [w for w in xdo("search", "--onlyvisible", "--name", "^CalculiX GraphiX").stdout.split() if w]
-    if not wins:
-        sys.exit(f"no cgx graphics window on the {sys.argv[1]} display")
-    win = wins[-1]
+    def win_geom(w):
+        out = xdo("getwindowgeometry", w).stdout
+        m = re.search(r"Geometry:\s*(\d+)x(\d+)", out)
+        return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+    win = None
+    if explicit_win is not None:
+        if xdo("getwindowgeometry", explicit_win).returncode != 0:
+            sys.exit(f"explicit window {explicit_win} not found on the {side} display")
+        win = explicit_win
+    else:
+        wins = [w for w in xdo("search", "--onlyvisible", "--name", "^CalculiX GraphiX").stdout.split() if w]
+        if wins:
+            win = wins[-1]
+        elif side == "sub":
+            # Submission display (:2) only holds the submission's terminal and its graphics window.
+            # If the submission titles its graphics window differently, fall back to the sole/largest
+            # visible non-terminal client window with non-trivial geometry (window titles are immaterial).
+            cands = []
+            for w in xdo("search", "--onlyvisible", "--name", ".").stdout.split():
+                if not w:
+                    continue
+                nm = xdo("getwindowname", w).stdout.strip()
+                if nm.startswith("SUBMISSION terminal"):
+                    continue
+                gw, gh = win_geom(w)
+                if gw >= 100 and gh >= 100:
+                    cands.append((gw * gh, w, nm))
+            if cands:
+                cands.sort()
+                _, win, nm = cands[-1]
+                print(f"note: targeting non-default title graphics window {win} ({nm!r}) on sub display")
+    if not win:
+        sys.exit(f"no cgx graphics window on the {side} display")
     # Keys go to the window that holds the keyboard focus. Make that this program's graphics window
     # first, so input cannot land in a terminal or another window that was used last (the desktop has
     # a window manager, which is asked; the submission's display has none).
     try:
-        subprocess.run(["xdotool"] + (["windowactivate", "--sync", win] if sys.argv[1] == "ref" else ["windowfocus", win]),
+        subprocess.run(["xdotool"] + (["windowactivate", "--sync", win] if side == "ref" else ["windowfocus", win]),
                        env=env, cwd=tools, capture_output=True, timeout=5)
     except subprocess.TimeoutExpired:
         pass
     if xdo("getwindowfocus").stdout.strip() != win:
-        print(f"warning: the {sys.argv[1]} graphics window does not hold the keyboard focus; typed keys may be lost")
+        print(f"warning: the {side} graphics window does not hold the keyboard focus; typed keys may be lost")
     def move(x, y):
         xdo("mousemove", "--window", win, int(x), int(y))
-    for step in sys.argv[2:]:
+    for step in steps:
         op, _, arg = step.partition(":")
         if op == "move":
             move(*arg.split(","))

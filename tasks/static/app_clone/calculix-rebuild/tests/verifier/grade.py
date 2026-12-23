@@ -27,30 +27,39 @@
 Writes <out_dir>/results.jsonl (per case: family, pass, first difference) and summary.json
 (per family: passed, total, share).
 """
-import argparse, json, os, queue, shutil, signal, stat, subprocess, sys, time
+import argparse, json, os, queue, resource, shutil, signal, stat, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "harvest"))
-from compare import FrdError, compare, gradable_binary, is_stream, output_kind  # noqa: E402
+from compare import FrdError, compare, gradable_binary, is_binary, is_stream, output_kind  # noqa: E402
 from nonet import install_best_effort  # noqa: E402
-from normalize import masked  # noqa: E402
 
 MAX_FILE = 256 * 2**20   # no run may write a larger file (also protects the verifier's disk); files are read whole
 MAX_TOTAL = 1024 * 2**20   # all files one program run writes, together (instruction); more: the case fails
 TOO_MUCH = "\0too much output"   # marker key in a case's outputs (never a file name)
 MAX_JOBS = 64   # concurrent cases, each run as its own user (--uid .. --uid + jobs - 1)
+_PRLIMIT = shutil.which("prlimit")
+_NONET_SCRIPT = str(HERE / "nonet.py")
 
 
-def _limits(use_nonet: bool = False):
+def _wrap_argv(argv: list[str], use_nonet: bool = False) -> tuple[list[str], object]:
+    """Apply RLIMIT_FSIZE and optional seccomp nonet via exec-wrapper binaries when available
+    (avoiding Python preexec_fn across multithreaded ThreadPoolExecutor workers). Falls back to
+    preexec_fn only when prlimit is unavailable (e.g. local macOS unit tests)."""
+    if _PRLIMIT:
+        wrapped = [_PRLIMIT, f"--fsize={MAX_FILE}", *argv]
+        if use_nonet and os.path.isfile(_NONET_SCRIPT):
+            wrapped = [sys.executable, "-I", _NONET_SCRIPT, "--best-effort", *wrapped]
+        return wrapped, None
+
     def _apply():
-        import resource
         resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_FILE, MAX_FILE))
         if use_nonet:
             install_best_effort()
-    return _apply
+    return argv, _apply
 
 
 MAX_ENTRIES = 100_000   # files and folders one case may leave; more is not inventoried: the case fails
@@ -105,31 +114,43 @@ def read_outputs(work: Path, base: dict, runs: int) -> dict:
             fd = os.open(work / k, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except OSError:
             continue
-        with os.fdopen(fd, "rb") as f:
-            if stat.S_ISREG(os.fstat(f.fileno()).st_mode):   # not replaced since the inventory
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):   # not replaced since the inventory (e.g. directory)
+                os.close(fd)
+                continue
+            with os.fdopen(fd, "rb") as f:
                 out[k] = f.read(MAX_FILE + 1)
+        except OSError:
+            continue
     return out
 
 
 def safe_copy(work: Path, src: str, dst: str, uid):
     """Copy one file inside a work folder the candidate owns, as root, without following links:
-    the source is opened with O_NOFOLLOW, the target is unlinked and created with O_EXCL."""
+    the source is opened with O_NOFOLLOW and checked with fstat(S_ISREG) before reading, and the
+    target is unlinked and created with O_EXCL."""
     if "/" in src or "/" in dst:
         return False
     try:   # non-blocking: a named pipe planted under the name must not stall the grader
         fi = os.open(work / src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return False
-    with os.fdopen(fi, "rb") as f:
-        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+    try:
+        if not stat.S_ISREG(os.fstat(fi).st_mode):
+            os.close(fi)
             return False
-        data = f.read(MAX_FILE + 1)
+        with os.fdopen(fi, "rb") as f:
+            data = f.read(MAX_FILE + 1)
+    except OSError:
+        return False
     if not data:
         return False
     try:
         os.unlink(work / dst)            # does not follow a link
     except FileNotFoundError:
         pass
+    except OSError:
+        return False
     try:
         fo = os.open(work / dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
     except OSError:
@@ -184,6 +205,11 @@ def run_case(case, bundle: Path, bindir: Path, uid, timeout, workroot: Path):
     for f in case.get("inputs", [f"{case['id']}.inp"]):
         shutil.copy(src / f, work / Path(f).name)
         staged.append(Path(f).name)
+    for fname, content in case.get("inline_files", {}).items():
+        if "/" in fname or fname in (".", ".."):
+            continue
+        (work / fname).write_text(content)
+        staged.append(fname)
     store = work.parent / (case["id"] + ".stash")   # root only: earlier runs' files while a later run works
     shutil.rmtree(store, ignore_errors=True)
     store.mkdir(mode=0o700)
@@ -199,96 +225,127 @@ def run_case(case, bundle: Path, bindir: Path, uid, timeout, workroot: Path):
     steps = case.get("steps", [{"job": case["id"]}])
     last = max(k for k, s in enumerate(steps) if "copy" not in s)
     handed, missing, too_much, nruns, deleted = [], None, None, 0, None
-    for k, st in enumerate(steps):
-        if "copy" in st:
-            # a file one run writes and a later run reads (restart, eigenmodes, view factors,
-            # sensitivities): it must exist and be non-empty, in the program's own format
-            if not safe_copy(work, st["copy"][0], st["copy"][1], uid) and missing is None:
-                missing = st["copy"][0]
-            handed.append(st["copy"][1])
-            continue
-        # Fresh HOME and TMPDIR for every independent program start (instruction: HOME is a new
-        # directory; multi-step handoffs communicate only through the designated handed-over files).
-        step_home = work.parent / f"{case['id']}.home.{k}"
-        step_tmp = work.parent / f"{case['id']}.tmp.{k}"
-        for d in (step_home, step_tmp):
-            shutil.rmtree(d, ignore_errors=True)
-            d.mkdir(mode=0o700)
-            if uid is not None:
-                os.chown(d, uid, uid)
-            else:
-                os.chmod(d, 0o700)
-        env = {"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(step_home), "TMPDIR": str(step_tmp),
-               "OMP_NUM_THREADS": "1", "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
-        moved = []
-        if handed:   # the later run starts with only its own inputs and the handed-over files
-            done = {f"{s_['job']}.inp" for s_ in steps[:k] if "job" in s_}
-            moved = stash(work, set(handed) | (set(staged) - done), store)
-        if "cgx" in st:
-            argv = [str(bindir / "cgx"), "-bg", st["cgx"]]
-        elif "ccx" in st:  # ccx with its own arguments (command-line forms: no -i, -v, none)
-            argv = [str(bindir / "ccx"), *st["ccx"]]
+    keep_home = bool(case.get("keep_home"))
+    shared_home = work.parent / f"{case['id']}.home.shared"
+    if keep_home:
+        shutil.rmtree(shared_home, ignore_errors=True)
+        shared_home.mkdir(mode=0o700)
+        if uid is not None:
+            os.chown(shared_home, uid, uid)
         else:
-            argv = [str(bindir / "ccx"), "-i", st["job"]]
-        kw = {"user": uid, "group": uid, "extra_groups": []} if uid is not None else {}
-        before = snapshot(work)
-        # own process group, killed as a whole after the step (other cases run in parallel). Output
-        # goes to files (size-limited by RLIMIT_FSIZE), never into the grader's memory unbounded.
-        logs = [work.parent / (case["id"] + s) for s in (".stdout", ".stderr")]
-        try:
-            fds = [os.open(l, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600) for l in logs]   # the gold's: root only
-            lo, le = os.fdopen(fds[0], "wb"), os.fdopen(fds[1], "wb")
-            with lo, le:
-                if uid is not None:
-                    for l in logs:
-                        os.chown(l, uid, uid)
-                try:
-                    p = subprocess.Popen(argv, cwd=work, env=env, stdout=lo, stderr=le,
-                                         stdin=subprocess.DEVNULL, start_new_session=True,
-                                         preexec_fn=_limits(use_nonet=uid is not None), **kw)
-                except OSError as e:
-                    p, rc, spawn_error = None, 127, str(e).encode()
-                if p is not None:
-                    try:
-                        p.wait(timeout=timeout)
-                        rc = p.returncode
-                    except subprocess.TimeoutExpired:
-                        rc = 124
-                    finally:
-                        try:
-                            os.killpg(p.pid, signal.SIGKILL)
-                        except ProcessLookupError:
-                            pass
-                        if p.poll() is None:
-                            p.wait()
-                kill_uid(uid)   # nothing of this run outlives it (the user is this case's alone)
-            nruns += 1
-            after = snapshot(work)
-            if before is None or after is None:
-                too_much = too_much or f"more than {MAX_ENTRIES} files and folders"
-            else:   # each program run may write at most MAX_TOTAL (instruction)
-                wrote = sum(v[1] for v in changes(before, after).values() if v[0] == "f")
-                if wrote > MAX_TOTAL:
-                    too_much = too_much or f"{wrote} bytes of files in one run"
-            unstash(work, moved, store)
-            # the input files are not the program's to remove (a rewritten one already counts as written)
-            gone = [f for f in staged if not os.path.lexists(work / f)]
-            if gone and deleted is None:
-                deleted = gone[0]
-            out_err = []
-            for l in logs:
-                with open(l, "rb") as lf:
-                    out_err.append(lf.read(MAX_FILE + 1))
-            out, err = out_err
-            for l in logs:
-                l.unlink()
-            if p is None:
-                err = spawn_error
-            if k != last:
-                runs[k] = (rc, out, err)
-        finally:
-            for d in (step_home, step_tmp):
+            os.chmod(shared_home, 0o700)
+    try:
+        for k, st in enumerate(steps):
+            if "copy" in st:
+                # a file one run writes and a later run reads (restart, eigenmodes, view factors,
+                # sensitivities): it must exist and be non-empty, in the program's own format
+                if not safe_copy(work, st["copy"][0], st["copy"][1], uid) and missing is None:
+                    missing = st["copy"][0]
+                handed.append(st["copy"][1])
+                continue
+            # Fresh HOME and TMPDIR for every independent program start (instruction: HOME is a new
+            # directory; multi-step handoffs communicate only through the designated handed-over files).
+            # Cases explicitly testing HOME/.cgx persistence within a single isolated test set keep_home.
+            step_home = shared_home if keep_home else work.parent / f"{case['id']}.home.{k}"
+            step_tmp = work.parent / f"{case['id']}.tmp.{k}"
+            for d in ((step_tmp,) if keep_home else (step_home, step_tmp)):
                 shutil.rmtree(d, ignore_errors=True)
+                d.mkdir(mode=0o700)
+                if uid is not None:
+                    os.chown(d, uid, uid)
+                else:
+                    os.chmod(d, 0o700)
+            env = {"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(step_home), "TMPDIR": str(step_tmp),
+                   "OMP_NUM_THREADS": "1", "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
+            moved = []
+            if handed:   # the later run starts with only its own inputs and the handed-over files
+                done = {f"{s_['job']}.inp" for s_ in steps[:k] if "job" in s_}
+                moved = stash(work, set(handed) | (set(staged) - done), store)
+            if "cgx" in st:
+                argv = [str(bindir / "cgx"), "-bg", st["cgx"]]
+            elif "cgx_argv" in st:  # cgx with its own arguments (usage, --version, launch modes)
+                argv = [str(bindir / "cgx"), *st["cgx_argv"]]
+            elif "ccx" in st:  # ccx with its own arguments (command-line forms: no -i, -v, none)
+                argv = [str(bindir / "ccx"), *st["ccx"]]
+            else:
+                argv = [str(bindir / "ccx"), "-i", st["job"]]
+            kw = {"user": uid, "group": uid, "extra_groups": []} if uid is not None else {}
+            before = snapshot(work)
+            # own process group, killed as a whole after the step (other cases run in parallel). Output
+            # goes to files (size-limited by RLIMIT_FSIZE), never into the grader's memory unbounded.
+            logs = [work.parent / (case["id"] + s) for s in (".stdout", ".stderr")]
+            stdin_path = work.parent / (case["id"] + ".stdin")
+            stdin_file = None
+            try:
+                if "stdin" in st and st["stdin"] is not None:
+                    stdin_data = st["stdin"].encode("utf-8") if isinstance(st["stdin"], str) else st["stdin"]
+                    sfd = os.open(stdin_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                    with os.fdopen(sfd, "wb") as sf:
+                        sf.write(stdin_data)
+                    if uid is not None:
+                        os.chown(stdin_path, uid, uid)
+                    stdin_file = open(stdin_path, "rb")
+                fds = [os.open(l, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600) for l in logs]   # the gold's: root only
+                lo, le = os.fdopen(fds[0], "wb"), os.fdopen(fds[1], "wb")
+                with lo, le:
+                    if uid is not None:
+                        for l in logs:
+                            os.chown(l, uid, uid)
+                    run_argv, preexec = _wrap_argv(argv, use_nonet=uid is not None)
+                    try:
+                        p = subprocess.Popen(run_argv, cwd=work, env=env, stdout=lo, stderr=le,
+                                             stdin=stdin_file if stdin_file is not None else subprocess.DEVNULL,
+                                             start_new_session=True,
+                                             preexec_fn=preexec, **kw)
+                    except OSError as e:
+                        p, rc, spawn_error = None, 127, str(e).encode()
+                    if p is not None:
+                        try:
+                            p.wait(timeout=timeout)
+                            rc = p.returncode
+                        except subprocess.TimeoutExpired:
+                            rc = 124
+                        finally:
+                            try:
+                                os.killpg(p.pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                            if p.poll() is None:
+                                p.wait()
+                    kill_uid(uid)   # nothing of this run outlives it (the user is this case's alone)
+                nruns += 1
+                after = snapshot(work)
+                if before is None or after is None:
+                    too_much = too_much or f"more than {MAX_ENTRIES} files and folders"
+                else:   # each program run may write at most MAX_TOTAL (instruction)
+                    wrote = sum(v[1] for v in changes(before, after).values() if v[0] == "f")
+                    if wrote > MAX_TOTAL:
+                        too_much = too_much or f"{wrote} bytes of files in one run"
+                unstash(work, moved, store)
+                # the input files are not the program's to remove (a rewritten one already counts as written)
+                gone = [f for f in staged if not os.path.lexists(work / f)]
+                if gone and deleted is None:
+                    deleted = gone[0]
+                out_err = []
+                for l in logs:
+                    with open(l, "rb") as lf:
+                        out_err.append(lf.read(MAX_FILE + 1))
+                out, err = out_err
+                for l in logs:
+                    l.unlink()
+                if p is None:
+                    err = spawn_error
+                if k != last:
+                    runs[k] = (rc, out, err)
+            finally:
+                if stdin_file is not None:
+                    stdin_file.close()
+                stdin_path.unlink(missing_ok=True)
+                for d in ((step_tmp,) if keep_home else (step_home, step_tmp)):
+                    shutil.rmtree(d, ignore_errors=True)
+    finally:
+        if keep_home:
+            shutil.rmtree(shared_home, ignore_errors=True)
     files = {PER_RUN: too_much.encode()} if too_much else read_outputs(work, base or {}, nruns)
     # Detect physical files in work whose name collides with synthetic stream keys before inserting streams.
     stream_collisions = sorted(n for n in files if is_stream(n))
@@ -367,6 +424,7 @@ def _grade_case(case, a, uid):
     if markers(fg):
         return gold_error(f"the gold: {markers(fg)}")
     graded = case.get("graded")
+    auto_graded: set[str] = set()
     if graded is None:  # fresh and live decks: the gold run twice decides what is graded
         rg2, fg2 = run_case(case, a.bundle, a.gold_bin, None, a.timeout, a.workroot)
         if rg2 != rg or rg in (124, 127) or rg < 0 or markers(fg2) or stalled(fg) or stalled(fg2):
@@ -374,9 +432,14 @@ def _grade_case(case, a, uid):
                               + (f", {stalled(fg) or stalled(fg2)} is a timeout" if stalled(fg) or stalled(fg2) else "")) \
                 if fixed else None
         graded = [n for n, b in fg.items() if gradable(n) and n in fg2 and (b.strip() or is_stream(n))
-                  and (b"\0" not in b[:65536] or gradable_binary(n, b))
+                  and (not is_binary(b) or gradable_binary(n, b))
                   and compare(n, b, fg2[n], output_kind(n, case))[0]]
-        if not [n for n in graded if not (n.split("@")[0] == "stderr" or n.startswith("rc@"))]:
+        if fixed:
+            has_usable = [n for n in graded if not (n.split("@")[0] == "stderr" or n.startswith("rc@"))]
+        else:
+            # Fresh solver decks must produce at least one stable non-stream result file (not stdout alone)
+            has_usable = [n for n in graded if not is_stream(n)]
+        if not has_usable:
             return gold_error("no stable output to grade") if fixed else None
         unstable = [n for n in case.get("require", []) if n not in graded]
         if unstable:
@@ -394,8 +457,32 @@ def _grade_case(case, a, uid):
             return gold_error(f"the gold's {stalled(fg)} is a timeout or a failed start")
         if rg != case.get("rc", rg) or missing:
             return gold_error(f"gold exit {rg} (recorded {case.get('rc')}), missing {missing[:3]}")
-        # an output the gold leaves empty (a file opened and never written) is not graded
+        # an output the gold leaves empty (a file opened and never written) is not content-graded
+        # (its emptiness parity is still enforced below via unexpected_nonempty)
         graded = [n for n in graded if is_stream(n) or fg[n].strip()] or graded
+        # Auto-promote any non-empty gradable public output the gold wrote that was omitted from
+        # the recorded list (e.g. VTU/MTX files or reproducible solver .dat/.frd outputs), after
+        # confirming stability over a second live gold run.
+        ungraded = [
+            n for n in sorted(fg)
+            if not is_stream(n) and not n.endswith("/")
+            and n not in graded
+            and gradable(n)
+            and not n.endswith(REQUIRED_PRIVATE)
+            and fg[n].strip()
+            and (not is_binary(fg[n]) or gradable_binary(n, fg[n]))
+        ]
+        if ungraded:
+            rg2, fg2 = run_case(case, a.bundle, a.gold_bin, None, a.timeout, a.workroot)
+            if rg2 == rg and not markers(fg2) and not stalled(fg2):
+                for n in ungraded:
+                    if n in fg2 and fg2[n].strip():
+                        try:
+                            if compare(n, fg[n], fg2[n], output_kind(n, case))[0]:
+                                graded.append(n)
+                                auto_graded.add(n)
+                        except FrdError:
+                            pass
     rc, fc = run_case(case, a.bundle, a.cand_bin, uid, a.timeout, a.workroot)
     res = {"id": case["id"], "family": case.get("family"), "pass": True, "detail": "ok"}
     bad = markers(fc)
@@ -416,6 +503,14 @@ def _grade_case(case, a, uid):
     if hollow:
         res.update({"pass": False, "detail": f"{hollow[0]} is empty"})
         return res
+    unexpected_nonempty = sorted(
+        n for n in fg if not is_stream(n) and not n.endswith("/")
+        and not optional(n) and not fg[n] and fc.get(n)
+    )
+    if unexpected_nonempty:
+        res.update({"pass": False, "detail": f"{unexpected_nonempty[0]} is not empty (gold left it empty)"})
+        return res
+    fg3_cache = None
     for name in graded:
         if name not in fc:
             res.update({"pass": False, "detail": f"{name} not written"})
@@ -424,6 +519,16 @@ def _grade_case(case, a, uid):
             ok, msg = compare(name, fg[name], fc[name], output_kind(name, case))
         except FrdError as e:
             return gold_error(f"the gold's {name} does not decode: {e}")
+        except (ValueError, OverflowError) as e:
+            ok, msg = False, f"invalid candidate numeric output: {e}"
+        if not ok and name in auto_graded:
+            # Verify on a 3rd gold run that an auto-promoted output is genuinely deterministic before
+            # failing the candidate (prevents rare gold nondeterminism from flaking oracle=1.0).
+            if fg3_cache is None:
+                rg3, fg3 = run_case(case, a.bundle, a.gold_bin, None, a.timeout, a.workroot)
+                fg3_cache = fg3 if (rg3 == rg and not markers(fg3) and not stalled(fg3)) else {}
+            if name not in fg3_cache or not compare(name, fg[name], fg3_cache[name], output_kind(name, case))[0]:
+                continue
         if not ok:
             res.update({"pass": False, "detail": f"{name}: {msg}"})
             return res

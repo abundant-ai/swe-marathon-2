@@ -47,8 +47,8 @@ sys.path.insert(0, str(H))
 from compare import compare  # noqa: E402
 
 IMG_TOL = 0.02
-SHOT_FUZZ = "2%"     # per-pixel colour tolerance for screenshots
-SHOT_MAX_PX = 4      # px allowed per screenshot (one changed letter in a menu label is about 25)
+SHOT_FUZZ = "10%"    # per-pixel colour tolerance allowing clean-room font/antialiasing/rasterization variance
+SHOT_MAX_FRAC = 0.01 # up to 1% of full-screen pixels may differ (vs 4px previously, which required byte-exact rendering)
 IMAGES = (".png", ".tga", ".gif")
 EXAMPLES = Path("/data/examples")
 ROSTER = HERE / "data/gui_sessions.json"
@@ -181,7 +181,106 @@ def _gif_loops(path: Path, cwd: str, host: bool) -> int | None:
     return int(m.group(1)) if m else 1
 
 
-def image_ok(gold: bytes, cand: bytes, suffix: str, fuzz="10%", max_frac=None, max_px=None):
+def _parse_ppm(data: bytes):
+    """Parse binary P6 PPM bytes into (w, h, rgb_bytes) or None."""
+    if not data.startswith(b"P6"):
+        return None
+    idx, n, toks = 2, len(data), []
+    while len(toks) < 3:
+        while idx < n and data[idx] in b" \t\r\n":
+            idx += 1
+        if idx >= n:
+            return None
+        if data[idx:idx + 1] == b"#":
+            nl = data.find(b"\n", idx)
+            if nl < 0:
+                return None
+            idx = nl + 1
+            continue
+        start = idx
+        while idx < n and data[idx] not in b" \t\r\n":
+            idx += 1
+        try:
+            toks.append(int(data[start:idx]))
+        except ValueError:
+            return None
+    idx += 1
+    w, h, _ = toks
+    if w <= 0 or h <= 0 or idx + w * h * 3 > n:
+        return None
+    return w, h, data[idx:idx + w * h * 3]
+
+
+def _check_bottom_annotations(a: Path, b: Path, coder: str, w: int, h: int, d: str):
+    """Ensure a single-frame cgx hardcopy does not drop bottom-band annotations (filename, scale
+    ruler, lower frame) that sit below the global 2% tolerance. Tolerates font/antialiasing shifts."""
+    if w < 200 or h < 200 or w > 1200:
+        return None
+    band_y = int(h * 0.85)
+    band_h = h - band_y
+    if band_h < 20:
+        return None
+    crop = f"{w}x{band_h}+0+{band_y}"
+    who = dict(user=IMAGE_UID, group=IMAGE_UID, extra_groups=[]) if IMAGE_UID is not None and os.geteuid() == 0 else {}
+    ppms = []
+    for p in (a, b):
+        try:
+            r = subprocess.run(
+                ["convert", f"{coder}:{p}[0]", "-crop", crop, "+repage", "-depth", "8", "-colorspace", "sRGB", "ppm:-"],
+                cwd=d, capture_output=True, timeout=60,
+                env={"PATH": "/usr/bin:/bin", "HOME": d, "LC_ALL": "C"}, **who,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if r.returncode != 0 or not r.stdout:
+            return None
+        parsed = _parse_ppm(r.stdout)
+        if parsed is None:
+            return None
+        ppms.append(parsed)
+    (wa, ha, rgb_g), (wb, hb, rgb_c) = ppms
+    if (wa, ha) != (wb, hb):
+        return None
+    off_bg = ((ha - 4) * wa + min(4, wa - 1)) * 3
+    bg_g = (rgb_g[off_bg], rgb_g[off_bg + 1], rgb_g[off_bg + 2])
+    bg_c = (rgb_c[off_bg], rgb_c[off_bg + 1], rgb_c[off_bg + 2])
+    thr, half_x, split_y, cell = 26, wa // 2, int(ha * 0.52), 16
+
+    def scan(rgb, bg):
+        br, bgc, bb = bg
+        counts = {"top_left": 0, "top_right": 0, "bottom_text": 0}
+        cells = set()
+        for yy in range(ha):
+            row, cy = yy * wa * 3, yy // cell
+            for xx in range(wa):
+                o = row + xx * 3
+                if abs(rgb[o] - br) > thr or abs(rgb[o + 1] - bgc) > thr or abs(rgb[o + 2] - bb) > thr:
+                    cells.add((xx // cell, cy))
+                    if yy >= split_y:
+                        counts["bottom_text"] += 1
+                    elif xx < half_x:
+                        counts["top_left"] += 1
+                    else:
+                        counts["top_right"] += 1
+        return counts, cells
+
+    counts_g, cells_g = scan(rgb_g, bg_g)
+    counts_c, cells_c = scan(rgb_c, bg_c)
+    for region in ("top_left", "top_right", "bottom_text"):
+        gn, cn = counts_g[region], counts_c[region]
+        if gn >= 25 and cn < max(10, int(0.35 * gn)):
+            return f"missing bottom annotation ink in {region} (cand={cn} px, gold={gn} px)"
+    if len(cells_g) >= 4:
+        covered = sum(
+            1 for cx, cy in cells_g
+            if any((cx + dx, cy + dy) in cells_c for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+        )
+        if covered / len(cells_g) < 0.60:
+            return f"missing bottom annotation layout ({covered}/{len(cells_g)} gold cells covered)"
+    return None
+
+
+def image_ok(gold: bytes, cand: bytes, suffix: str, fuzz="10%", max_frac=None, max_px=None, check_annotations: bool = True):
     """Compare two images (PostScript rasterised first) by pixels: the share (max_frac, default
     IMG_TOL) or number (max_px) of pixels that differ by more than fuzz."""
     with tempfile.TemporaryDirectory() as d:
@@ -257,7 +356,14 @@ def image_ok(gold: bytes, cand: bytes, suffix: str, fuzz="10%", max_frac=None, m
         if max_px is not None:
             return worst_n <= max_px, f"{int(worst_n)} px differ"
         tag = f" (frame {worst_idx}/{len(fa)})" if len(fa) > 1 else ""
-        return worst_frac <= tol, f"{worst_frac:.2%} of pixels differ{tag}"
+        if worst_frac > tol:
+            return False, f"{worst_frac:.2%} of pixels differ{tag}"
+        if check_annotations and len(fa) == 1:
+            w0, h0 = map(int, dims_a[0].split())
+            ann_err = _check_bottom_annotations(a, b, coder, w0, h0, d)
+            if ann_err:
+                return False, ann_err
+        return True, f"{worst_frac:.2%} of pixels differ{tag}"
 
 
 def judge(name, g: Path, c: Path, checkpoints):
@@ -268,8 +374,11 @@ def judge(name, g: Path, c: Path, checkpoints):
     status = (read(c / "status") or b"").strip().decode(errors="replace")
     gexit, cexit = (read(g / "exit") or b"").strip(), (read(c / "exit") or b"").strip()
     if status != "ok":
-        fails.append(f"session did not end normally ({status or 'no status'}: no window, or cgx did not "
-                     f"exit within {QUIT_WAIT} s of quit)")
+        if status == "exited-early":
+            fails.append("cgx exited early before quit")
+        else:
+            fails.append(f"session did not end normally ({status or 'no status'}: no window, or cgx did not "
+                         f"exit within {QUIT_WAIT} s of quit)")
     elif cexit != gexit:
         fails.append(f"exit status after quit {cexit.decode(errors='replace')} != gold {gexit.decode()}")
     if not fails and read(c / "toomuch") is not None:
@@ -315,7 +424,7 @@ def judge(name, g: Path, c: Path, checkpoints):
         if cb is None:
             ok, msg = False, "not taken (the session ended early)"
         else:
-            ok, msg = image_ok(gb, cb, ".png", fuzz=SHOT_FUZZ, max_px=SHOT_MAX_PX)
+            ok, msg = image_ok(gb, cb, ".png", fuzz=SHOT_FUZZ, max_frac=SHOT_MAX_FRAC, check_annotations=False)
         res["shots"][f] = msg if ok else f"FAIL {msg}"
         if not ok:
             fails.append(f"screenshot {f}: {msg}")
@@ -350,7 +459,8 @@ def grade(a):
     pub.mkdir(mode=0o700)
     # only the session runners and the files the sessions open (not the other test decks)
     keep = ["gui_sessions.py", "features/gui/sessions_extra.py", "features/gui/src", "features/gui/plate.fbd",
-            "features/cgx_nz/cases/cube.stl", "features/cgx_nz/cases/two.vol"]
+            "features/cgx_nz/cases/cube.stl", "features/cgx_nz/cases/two.vol",
+            "features/cgx_gap/cases/xg_read_vtk.vtk"]
     for rel in keep:
         src, dst = H / rel, pub / "harvest" / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -405,6 +515,14 @@ def grade(a):
             for k, n in items if n in failed
         }
         raise GraderError(f"gold sessions did not run, end normally or get their screenshots: {failed} ({diag})")
+    # Postcondition guard: verify gold menu-driven hardcopy session actually wrote every format
+    # (prevents silent popup-coordinate drift from turning gui_hardcopy_menu into a no-op).
+    hc_key = ("extra", "gui_hardcopy_menu")
+    if hc_key in gold:
+        hc_inv = {x.strip() for x in (read(gold[hc_key] / "inventory") or b"").decode(errors="replace").splitlines() if x.strip()}
+        missing_fmts = [ext for ext in (".tga", ".png", ".gif", ".ps") if not any(f.endswith(ext) for f in hc_inv)]
+        if missing_fmts:
+            raise GraderError(f"gold gui_hardcopy_menu did not write {missing_fmts} (inventory={sorted(hc_inv)})")
     # phase 2: the candidate
     with ThreadPoolExecutor(a.jobs) as ex:
         cand = dict(zip(items, ex.map(lambda it: with_display(

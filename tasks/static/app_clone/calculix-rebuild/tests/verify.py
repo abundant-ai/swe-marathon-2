@@ -29,6 +29,12 @@ UID = 10001
 # so that no run can reach another's files or processes (grade.py MAX_JOBS)
 RUN_UID, RUN_UIDS = 20001, 64
 BUILD_TIMEOUT = 2 * 3600
+GRADE_TIMEOUT = 3 * 3600
+GUI_TIMEOUT = 2 * 3600
+CUA_TIMEOUT = 2 * 3600
+PROGRESS_TIMEOUT = 1800
+# Overall internal deadline inside task.toml's 10h (36000 s) verifier timeout with a 30-min margin
+VERIFIER_BUDGET = 34200
 W_DETERMINISTIC, W_UX = 0.8, 0.2
 # PROGRESS.md (instruction: required handoff): missing, or without its three topics, costs this share
 PROGRESS_PENALTY = 0.05
@@ -186,9 +192,12 @@ def progress_check(snap: Path | None, pre_fail: dict | None, evidence: dict) -> 
     env = dict(os.environ)
     if not env.get("SSL_CERT_FILE") and Path("/etc/ssl/certs/ca-certificates.crt").is_file():
         env["SSL_CERT_FILE"] = "/etc/ssl/certs/ca-certificates.crt"
-    r = subprocess.run(["/opt/cua-venv/bin/python", str(HERE / "progress_judge.py"), str(snap), str(out),
-                        "--evidence", str(ev_path)],
-                       capture_output=True, text=True, timeout=3600, env=env)
+    try:
+        r = subprocess.run(["/opt/cua-venv/bin/python", str(HERE / "progress_judge.py"), str(snap), str(out),
+                            "--evidence", str(ev_path)],
+                           capture_output=True, text=True, timeout=PROGRESS_TIMEOUT, env=env)
+    except subprocess.TimeoutExpired:
+        raise EvaluationError(f"PROGRESS.md judge timed out after {PROGRESS_TIMEOUT} s") from None
     if r.returncode != 0:
         raise EvaluationError(f"PROGRESS.md judge failed: {r.stderr.strip()[-300:]}")
     v = json.loads(out.read_text())
@@ -247,31 +256,47 @@ def reset_shared_paths() -> None:
     os.chmod(x, 0o1777)
 
 
+def _budget(deadline: float | None, cap: int) -> int:
+    if deadline is None:
+        return cap
+    rem = int(deadline - time.monotonic())
+    if rem < 60:
+        raise EvaluationError("verifier overall deadline exceeded before stage could run")
+    return min(cap, rem)
+
+
 def run(cmd: list[str], log: str, timeout: int) -> None:
     with open(OUTPUT / log, "w") as f:
-        p = subprocess.run(
-            cmd, stdout=f, stderr=subprocess.STDOUT, timeout=timeout, check=False
-        )
+        try:
+            p = subprocess.run(
+                cmd, stdout=f, stderr=subprocess.STDOUT, timeout=timeout, check=False
+            )
+        except subprocess.TimeoutExpired:
+            kill_submission()
+            raise EvaluationError(
+                f"{Path(cmd[1]).name} timed out after {timeout} s; see {log}"
+            ) from None
     if p.returncode != 0:
         raise EvaluationError(
             f"{Path(cmd[1]).name} failed (exit {p.returncode}); see {log}"
         )
 
 
-def deterministic(jobs: int) -> dict:
+def deterministic(jobs: int, deadline: float | None = None) -> dict:
     """Batch cases (recorded families + fresh decks) and GUI sessions: share passed per family."""
     seed = random.SystemRandom().randrange(1, 2**31)
     reset_shared_paths()
     grade_out, gui_out = RUN / "grade", RUN / "gui"
     run([sys.executable, str(HERE / "verifier/grade.py"), str(HERE / "verifier/data/graded.jsonl"),
          str(DATA / "bundle"), str(grade_out), "--cand-bin", str(APP / "bin"), "--gold-bin", "/opt/gold/bin",
-         "--uid", str(RUN_UID), "--jobs", str(min(jobs, RUN_UIDS)), "--fresh-seed", str(seed)], "grade.log", 5 * 3600)
+         "--uid", str(RUN_UID), "--jobs", str(min(jobs, RUN_UIDS)), "--fresh-seed", str(seed)],
+        "grade.log", _budget(deadline, GRADE_TIMEOUT))
     kill_submission()   # nothing the candidate started may outlive the batch stage
     batch = json.load(open(grade_out / "summary.json"))   # read before the candidate runs again
     shutil.copy(grade_out / "results.jsonl", OUTPUT / "grade-results.jsonl")
     run([sys.executable, str(HERE / "verifier/gui_grade.py"), str(gui_out), "--cand-bin", str(APP / "bin"),
          "--gold-bin", "/opt/gold/bin", "--uid", str(RUN_UID), "--examples", str(DATA / "examples"),
-         "--jobs", str(min(4, jobs))], "gui.log", 3 * 3600)
+         "--jobs", str(min(4, jobs))], "gui.log", _budget(deadline, GUI_TIMEOUT))
     kill_submission()
     gui = json.loads((gui_out / "summary.json").read_text())
     shutil.copy(gui_out / "results.json", OUTPUT / "gui-results.json")
@@ -291,9 +316,14 @@ def deterministic(jobs: int) -> dict:
     }
 
 
-def cua() -> float:
+def cua(deadline: float | None = None) -> float:
     """The computer-use rubric (cua/cua_stage.sh). A grader failure raises."""
-    p = subprocess.run(["bash", str(HERE / "cua/cua_stage.sh")], timeout=5 * 3600, check=False)
+    tmo = _budget(deadline, CUA_TIMEOUT)
+    try:
+        p = subprocess.run(["bash", str(HERE / "cua/cua_stage.sh")], timeout=tmo, check=False)
+    except subprocess.TimeoutExpired:
+        kill_submission()
+        raise EvaluationError(f"CUA grader timed out after {tmo} s") from None
     if p.returncode != 0:
         raise EvaluationError("CUA grader failed")
     return float(json.loads((OUTPUT / "ux/reward.json").read_text())["reward"])
@@ -335,6 +365,7 @@ def main() -> int:
     (OUTPUT / "ux" / "reward-details.json").unlink(missing_ok=True)
     RESERVE.write_bytes(b" " * 4096)
     t0 = time.time()
+    deadline = time.monotonic() + VERIFIER_BUDGET
     report: dict = {}
     try:
         if os.geteuid() != 0:
@@ -373,9 +404,9 @@ def main() -> int:
         hide_public_reference_assets()
         report["build"] = {"ok": built, "detail": why}
         if built:
-            det = deterministic(processors())
+            det = deterministic(processors(), deadline=deadline)
             kill_submission()
-            ux = cua()
+            ux = cua(deadline=deadline)
             kill_submission()
         else:
             det, ux = {"families": {}, "score": 0.0, "detail": {}}, 0.0

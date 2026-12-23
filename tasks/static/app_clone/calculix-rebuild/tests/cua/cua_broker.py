@@ -66,7 +66,7 @@ def as_submission(cwd: str, env: list[str], argv: list[str]) -> list[str]:
 
 def submission_cgx_argv(cwd: str, args: list[str]) -> list[str]:
     return as_submission(cwd, SUB_ENV + ["DISPLAY=:2"],
-                         ["xterm", "-geometry", "100x14+0+640", "-T", "SUBMISSION terminal",
+                         ["xterm", "-geometry", "100x14+0+676", "-T", "SUBMISSION terminal",
                           "-e", "/app/rebuild/bin/cgx", *args])
 
 

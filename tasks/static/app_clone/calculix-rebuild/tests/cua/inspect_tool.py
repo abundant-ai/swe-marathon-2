@@ -24,6 +24,7 @@ MAX_BYTES = 256 * 2**20
 IMG_TOL = 0.02
 IMG_FUZZ = "10%"
 IMG_CODER = {".png": "png", ".tga": "tga", ".gif": "gif"}
+IMG_ENV_PATH = "/usr/bin:/bin"
 # Flags that could ask external tools (grep, diff, identify, ls) to follow symlinks or read arbitrary host paths.
 BLOCKED_FLAG_PREFIXES = (
     "-f", "--file", "--from-file", "--exclude-from", "-X",
@@ -43,9 +44,9 @@ def _is_disallowed_option(tool: str, arg: str) -> bool:
     return bool(tool == "grep" and re.match(r"^-[^-]*f", arg))
 
 
-def _open_confined_regular(root: str, name: str, max_bytes: int = MAX_BYTES) -> bytes | None:
+def _open_confined_regular(root: str, name: str, max_bytes: int = MAX_BYTES) -> tuple[bytes, os.stat_result] | None:
     """Open `name` directly inside `root` without following symlinks on either `root` or `name`.
-    Returns bytes, None if missing, or raises ValueError on confinement/type violation."""
+    Returns (bytes, stat_result), None if missing, or raises ValueError on confinement/type violation."""
     if not name or "/" in name or name in (".", ".."):
         raise ValueError(f"invalid file name: {name!r}")
     try:
@@ -63,7 +64,7 @@ def _open_confined_regular(root: str, name: str, max_bytes: int = MAX_BYTES) -> 
             st = os.fstat(fi.fileno())
             if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
                 raise ValueError(f"{root}/{name}: not a regular file, or larger than {max_bytes} bytes")
-            return fi.read(max_bytes + 1)
+            return fi.read(max_bytes + 1), st
     finally:
         os.close(dir_fd)
 
@@ -78,20 +79,27 @@ def _resolve_root_file(arg: str, cwd: str, roots: tuple[str, ...]) -> tuple[str,
 
 
 def _stage_file(arg: str, cwd: str, td: str, roots: tuple[str, ...]) -> tuple[str, bytes | None]:
-    """Copy a single confined file into `td/<side>/<name>`. Returns (relpath, bytes_or_None)."""
+    """Copy a single confined file into `td/<side>/<name>`, preserving original timestamps."""
     rf = _resolve_root_file(arg, cwd, roots)
     if rf is None:
         raise ValueError(f"inspect: {arg}: only files directly in {', '.join(roots)}")
     parent, name = rf
     side = os.path.basename(parent)
-    data = _open_confined_regular(parent, name)
+    opened = _open_confined_regular(parent, name)
     dst_dir = os.path.join(td, side)
     os.makedirs(dst_dir, exist_ok=True)
     rel = os.path.join(side, name)
-    if data is not None:
-        with open(os.path.join(td, rel), "wb") as fo:
+    if opened is not None:
+        data, st = opened
+        dst = os.path.join(td, rel)
+        with open(dst, "wb") as fo:
             fo.write(data)
-    return rel, data
+        try:
+            os.utime(dst, ns=(st.st_atime_ns, st.st_mtime_ns))
+        except OSError:
+            pass
+        return rel, data
+    return rel, None
 
 
 def _coder_arg(rel: str) -> str:
@@ -100,9 +108,128 @@ def _coder_arg(rel: str) -> str:
     return f"{coder}:{rel}" if coder else rel
 
 
+def _parse_ppm(data: bytes) -> tuple[int, int, bytes] | None:
+    """Parse binary P6 PPM bytes into (width, height, rgb_bytes)."""
+    if not data.startswith(b"P6"):
+        return None
+    idx = 2
+    n = len(data)
+    toks: list[int] = []
+    while len(toks) < 3:
+        while idx < n and data[idx] in b" \t\r\n":
+            idx += 1
+        if idx >= n:
+            return None
+        if data[idx:idx + 1] == b"#":
+            nl = data.find(b"\n", idx)
+            if nl < 0:
+                return None
+            idx = nl + 1
+            continue
+        start = idx
+        while idx < n and data[idx] not in b" \t\r\n":
+            idx += 1
+        try:
+            toks.append(int(data[start:idx]))
+        except ValueError:
+            return None
+    idx += 1  # single whitespace separator after maxval
+    w, h, _maxv = toks
+    if w <= 0 or h <= 0 or idx + w * h * 3 > n:
+        return None
+    return w, h, data[idx:idx + w * h * 3]
+
+
+def _bottom_annotation_check(img_a: str, img_b: str, coder: str, w: int, h: int, td: str, env: dict[str, str]) -> str | None:
+    """Check that the bottom annotation band (lower frame, scale ruler, filename) retains its
+    expected foreground regions. Allows font/antialiasing variations while rejecting erased or
+    missing annotations that fall below the whole-image 2% tolerance."""
+    if w < 200 or h < 200:
+        return None
+    band_y = int(h * 0.85)
+    band_h = h - band_y
+    if band_h < 20:
+        return None
+    crop = f"{w}x{band_h}+0+{band_y}"
+    ppms = []
+    for rel in (img_a, img_b):
+        try:
+            r = subprocess.run(
+                ["convert", f"{coder}:{rel}[0]", "-crop", crop, "+repage", "-depth", "8", "-colorspace", "sRGB", "ppm:-"],
+                check=False, cwd=td, capture_output=True, timeout=30, env=env,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if r.returncode != 0 or not r.stdout:
+            return None
+        parsed = _parse_ppm(r.stdout)
+        if parsed is None:
+            return None
+        ppms.append(parsed)
+    (wa, ha, rgb_a), (wb, hb, rgb_b) = ppms
+    if (wa, ha) != (wb, hb):
+        return None
+    # Sample background color from the bottom-left margin pixel of each image.
+    off_bg = ((ha - 4) * wa + min(4, wa - 1)) * 3
+    bg_a = (rgb_a[off_bg], rgb_a[off_bg + 1], rgb_a[off_bg + 2])
+    bg_b = (rgb_b[off_bg], rgb_b[off_bg + 1], rgb_b[off_bg + 2])
+    thr = 26
+    half_x = wa // 2
+    split_y = int(ha * 0.52)
+    cell = 16
+
+    def scan(rgb: bytes, bg: tuple[int, int, int]) -> tuple[dict[str, int], set[tuple[int, int]]]:
+        br, bgc, bb = bg
+        counts = {"top_left": 0, "top_right": 0, "bottom_text": 0}
+        cells: set[tuple[int, int]] = set()
+        for yy in range(ha):
+            row = yy * wa * 3
+            cy = yy // cell
+            for xx in range(wa):
+                o = row + xx * 3
+                if abs(rgb[o] - br) > thr or abs(rgb[o + 1] - bgc) > thr or abs(rgb[o + 2] - bb) > thr:
+                    cells.add((xx // cell, cy))
+                    if yy >= split_y:
+                        counts["bottom_text"] += 1
+                    elif xx < half_x:
+                        counts["top_left"] += 1
+                    else:
+                        counts["top_right"] += 1
+        return counts, cells
+
+    counts_a, cells_a = scan(rgb_a, bg_a)
+    counts_b, cells_b = scan(rgb_b, bg_b)
+    for region in ("top_left", "top_right", "bottom_text"):
+        ref_n = counts_b[region]
+        sub_n = counts_a[region]
+        if ref_n >= 25 and sub_n < max(10, int(0.35 * ref_n)):
+            return f"missing bottom annotation ink in {region} (sub={sub_n} px, ref={ref_n} px)"
+    if len(cells_b) >= 4:
+        covered = sum(
+            1 for cx, cy in cells_b
+            if any((cx + dx, cy + dy) in cells_a for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+        )
+        recall = covered / len(cells_b)
+        if recall < 0.60:
+            return f"missing bottom annotation layout ({covered}/{len(cells_b)} ref cells covered)"
+    return None
+
+
+def _gif_loop_count(rel: str, td: str, env: dict[str, str]) -> int | None:
+    r = subprocess.run(
+        ["identify", "-verbose", f"gif:{rel}"],
+        check=False, cwd=td, capture_output=True, text=True, timeout=60, env=env,
+    )
+    if r.returncode != 0:
+        return None
+    m = re.search(r"^\s*Iterations:\s*(\d+)\s*$", r.stdout, re.M)
+    return int(m.group(1)) if m else 1
+
+
 def run_imgcmp(args: list[str], cwd: str, td: str, roots: tuple[str, ...]) -> tuple[int, str]:
     """Validate both images with strict decoding and compare decoded pixels (same 10% fuzz / 2% tol
-    as gui_grade.py). Catches truncated images, wrong dimensions, and wrong/flat-color drawings."""
+    as gui_grade.py), all GIF frames/delays/loops, and bottom annotation presence. Catches truncated
+    images, wrong dimensions, missing annotations, and wrong/flat-color drawings."""
     if len(args) != 2:
         return 2, "usage: inspect imgcmp /cua/sub/FILE /cua/ref/FILE\n"
     rel_a, data_a = _stage_file(args[0], cwd, td, roots)
@@ -116,7 +243,7 @@ def run_imgcmp(args: list[str], cwd: str, td: str, roots: tuple[str, ...]) -> tu
         return 1, f"PIXEL_FAIL: unsupported image format {suf_a or '(none)'}\n"
     if suf_a != suf_b:
         return 1, f"PIXEL_FAIL: format mismatch {suf_a} != {suf_b}\n"
-    env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": td}
+    env = {"PATH": IMG_ENV_PATH, "LC_ALL": "C", "HOME": td}
     img_a, img_b = rel_a, rel_b
     coder = IMG_CODER.get(suf_a, "png")
     try:
@@ -130,42 +257,73 @@ def run_imgcmp(args: list[str], cwd: str, td: str, roots: tuple[str, ...]) -> tu
                 if r.returncode != 0 or not Path(td, dst_name).is_file():
                     return 1, f"PIXEL_FAIL: {src_rel} PostScript failed to render\n"
             img_a, img_b = "a.png", "b.png"
-        dims: list[tuple[str, int, int, int]] = []
+        id_fmt = "%m %w %h %T\n" if suf_a == ".gif" else "%m %w %h\n"
+        dims: list[tuple[str, int, int, int, list[tuple[int, int]], list[str]]] = []
         for label, rel in ((rel_a, img_a), (rel_b, img_b)):
             r = subprocess.run(
-                ["identify", "-regard-warnings", "+ping", "-format", "%m %w %h\n", f"{coder}:{rel}"],
+                ["identify", "-regard-warnings", "+ping", "-format", id_fmt, f"{coder}:{rel}"],
                 check=False, cwd=td, capture_output=True, text=True, timeout=60, env=env,
             )
             lines = [line.strip() for line in r.stdout.splitlines() if line.strip()]
             if r.returncode != 0 or not lines:
                 err = (r.stderr or r.stdout).strip().splitlines()[:2]
                 return 1, f"PIXEL_FAIL: {label} failed strict decode: {' | '.join(err)}\n"
-            parts = lines[0].split()
-            if len(parts) < 3:
-                return 1, f"PIXEL_FAIL: {label} unreadable geometry\n"
-            dims.append((parts[0], int(parts[1]), int(parts[2]), len(lines)))
-        (fmt_a, wa, ha, frames_a), (fmt_b, wb, hb, frames_b) = dims
+            frame_dims: list[tuple[int, int]] = []
+            delays: list[str] = []
+            fmt0 = ""
+            for ln in lines:
+                parts = ln.split()
+                if len(parts) < 3:
+                    return 1, f"PIXEL_FAIL: {label} unreadable geometry\n"
+                fmt0 = fmt0 or parts[0]
+                frame_dims.append((int(parts[1]), int(parts[2])))
+                delays.append(parts[3] if len(parts) > 3 else "0")
+            dims.append((fmt0, frame_dims[0][0], frame_dims[0][1], len(lines), frame_dims, delays))
+        (fmt_a, wa, ha, frames_a, fdims_a, delays_a), (fmt_b, wb, hb, frames_b, fdims_b, delays_b) = dims
         if frames_a != frames_b:
             return 1, f"PIXEL_DIFF: {rel_a} has {frames_a} frame(s) != {rel_b} {frames_b} frame(s)\n"
-        if (fmt_a, wa, ha) != (fmt_b, wb, hb):
+        if (fmt_a, fdims_a) != (fmt_b, fdims_b):
             return 1, f"PIXEL_DIFF: {rel_a} ({fmt_a} {wa}x{ha}) != {rel_b} ({fmt_b} {wb}x{hb})\n"
         if data_a == data_b:
             return 0, f"PIXEL_MATCH: {fmt_a} {wa}x{ha} 0 px differ (0.00%, byte-identical)\n"
-        r = subprocess.run(
-            ["compare", "-metric", "AE", "-fuzz", IMG_FUZZ, f"{coder}:{img_a}[0]", f"{coder}:{img_b}[0]", "null:"],
-            check=False, cwd=td, capture_output=True, text=True, timeout=60, env=env,
-        )
+        if suf_a == ".gif" and frames_a > 1:
+            if delays_a != delays_b:
+                return 1, f"PIXEL_DIFF: GIF frame delays {delays_a} != {delays_b}\n"
+            la = _gif_loop_count(img_a, td, env)
+            lb = _gif_loop_count(img_b, td, env)
+            if la is None or lb is None:
+                return 1, "PIXEL_FAIL: GIF metadata unreadable\n"
+            if la != lb:
+                return 1, f"PIXEL_DIFF: GIF loop count {la} != {lb}\n"
+        worst_px, worst_frac, worst_idx = 0.0, 0.0, 0
+        for idx in range(frames_a):
+            fw, fh = fdims_a[idx]
+            r = subprocess.run(
+                ["compare", "-metric", "AE", "-fuzz", IMG_FUZZ, f"{coder}:{img_a}[{idx}]", f"{coder}:{img_b}[{idx}]", "null:"],
+                check=False, cwd=td, capture_output=True, text=True, timeout=60, env=env,
+            )
+            tok = (r.stderr or "").strip().split()
+            try:
+                diff_px = float(tok[0])
+            except (IndexError, ValueError):
+                return 1, f"PIXEL_FAIL: compare error: {(r.stderr or r.stdout).strip()[:200]}\n"
+            frac = diff_px / max(1, fw * fh)
+            if frac > worst_frac:
+                worst_px, worst_frac, worst_idx = diff_px, frac, idx
     except subprocess.TimeoutExpired:
         return 1, "PIXEL_FAIL: timed out\n"
-    tok = (r.stderr or "").strip().split()
-    try:
-        diff_px = float(tok[0])
-    except (IndexError, ValueError):
-        return 1, f"PIXEL_FAIL: compare error: {(r.stderr or r.stdout).strip()[:200]}\n"
-    frac = diff_px / max(1, wa * ha)
-    verdict = "PIXEL_MATCH" if frac <= IMG_TOL else "PIXEL_DIFF"
-    return (0 if frac <= IMG_TOL else 1), (
-        f"{verdict}: {fmt_a} {wa}x{ha} {int(diff_px)} px differ ({frac:.2%}, fuzz={IMG_FUZZ}, tol={IMG_TOL:.0%})\n"
+    if worst_frac > IMG_TOL:
+        tag = f" frame {worst_idx}/{frames_a}" if frames_a > 1 else ""
+        return 1, (
+            f"PIXEL_DIFF: {fmt_a} {wa}x{ha}{tag} {int(worst_px)} px differ ({worst_frac:.2%}, fuzz={IMG_FUZZ}, tol={IMG_TOL:.0%})\n"
+        )
+    if frames_a == 1:
+        ann_err = _bottom_annotation_check(img_a, img_b, coder, wa, ha, td, env)
+        if ann_err:
+            return 1, f"PIXEL_DIFF: {fmt_a} {wa}x{ha} {ann_err}\n"
+    tag = f" ({frames_a} frames)" if frames_a > 1 else ""
+    return 0, (
+        f"PIXEL_MATCH: {fmt_a} {wa}x{ha}{tag} {int(worst_px)} px differ ({worst_frac:.2%}, fuzz={IMG_FUZZ}, tol={IMG_TOL:.0%})\n"
     )
 
 
@@ -190,18 +348,27 @@ def _is_float_section(hdr: str) -> bool:
     return hdr.startswith(("*NODE", "*CLOAD", "*BOUNDARY")) or hdr == ""
 
 
+def _allows_continuation(hdr: str) -> bool:
+    """Only *ELEMENT connectivity records span multiple lines via trailing commas; headerless
+    .bou/.frc files and *BOUNDARY/*CLOAD/*NODE records are one independent record per physical line
+    (a trailing comma in .bou like '1, 1, , ' indicates an omitted optional field, not a continuation)."""
+    return hdr.startswith("*ELEMENT")
+
+
 def _abq_sections(text: str) -> list[tuple[str, list[str]]]:
     """Parse an Abaqus/ccx mesh or BC file into (section_header, records).
     - *NSET / *ELSET sections yield individual integer/name tokens (immune to line breaks and
       trailing commas).
-    - Other sections join trailing-comma continuation lines while preserving field order."""
+    - *ELEMENT sections join trailing-comma continuation lines while preserving connectivity order.
+    - Other sections (*NODE, *BOUNDARY, *CLOAD, headerless .bou/.frc) emit one record per physical
+      line, preserving empty optional fields."""
     sections: list[tuple[str, list[str]]] = []
     cur_hdr = ""
     cur_recs: list[str] = []
     buf = ""
 
     def _norm_commas(s: str) -> str:
-        return re.sub(r"\s*,\s*", ", ", re.sub(r"\s+", " ", s).strip())
+        return re.sub(r"\s*,\s*", ", ", re.sub(r"\s+", " ", s).strip()).rstrip(" ")
 
     def flush_section() -> None:
         nonlocal cur_hdr, cur_recs, buf
@@ -223,10 +390,13 @@ def _abq_sections(text: str) -> list[tuple[str, list[str]]]:
         if _is_set_header(cur_hdr):
             cur_recs.extend(tok for tok in re.split(r"[,\s]+", line) if tok)
             continue
-        buf = f"{buf} {line}" if buf else line
-        if not line.endswith(","):
-            cur_recs.append(_norm_commas(buf))
-            buf = ""
+        if _allows_continuation(cur_hdr):
+            buf = f"{buf} {line}" if buf else line
+            if not line.endswith(","):
+                cur_recs.append(_norm_commas(buf))
+                buf = ""
+        else:
+            cur_recs.append(_norm_commas(line))
     flush_section()
     return sections
 
@@ -427,12 +597,12 @@ def run_ccx_log(ccx_log_path: str = DEFAULT_CCX_LOG) -> tuple[int, str]:
     """Show trusted solver launch exit records written by run-submission-ccx / run-reference-ccx."""
     parent, name = os.path.split(ccx_log_path)
     try:
-        data = _open_confined_regular(parent, name, max_bytes=1 << 20)
+        opened = _open_confined_regular(parent, name, max_bytes=1 << 20)
     except ValueError as e:
         return 1, f"ccx-log error: {e}\n"
-    if data is None or not data.strip():
+    if opened is None or not opened[0].strip():
         return 0, "(no ccx runs recorded yet)\n"
-    return 0, data.decode("utf-8", "replace")
+    return 0, opened[0].decode("utf-8", "replace")
 
 
 def run_inspect(argv: list[str], cwd: str | None = None, roots: tuple[str, ...] = DEFAULT_ROOTS,

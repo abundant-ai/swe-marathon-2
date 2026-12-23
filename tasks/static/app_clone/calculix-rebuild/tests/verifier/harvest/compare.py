@@ -88,6 +88,27 @@ def step_of(name: str, case: dict):
     return runs[-1] if runs else {}
 
 
+def _is_ascii_digits(s: str) -> bool:
+    return bool(s) and s.isascii() and s.isdigit()
+
+
+def _safe_int(s: str) -> int | None:
+    """Parse an ASCII integer token bounded in length so 5,000-digit or Unicode superscript
+    tokens never raise ValueError from Python's int_max_str_digits limit."""
+    t = s.strip()
+    if not t or len(t) > 64 or not t.isascii():
+        return None
+    if t[0] in "+-":
+        if len(t) == 1 or not t[1:].isdigit():
+            return None
+    elif not t.isdigit():
+        return None
+    try:
+        return int(t)
+    except ValueError:
+        return None
+
+
 def output_kind(name: str, case: dict) -> str:
     """How an output is compared: the graded case's "kinds" first, then the stream rules (a cgx
     run's terminal output and command-line cases graded whole are text, ccx's output is graded on
@@ -99,7 +120,7 @@ def output_kind(name: str, case: dict) -> str:
         return "text"
     if name.split("@")[0] in STREAMS:
         st = step_of(name, case)
-        return "text" if ("cgx" in st or case.get("stdout_kind") == "text") else "ccx-stdout"
+        return "text" if ("cgx" in st or "cgx_argv" in st or case.get("stdout_kind") == "text") else "ccx-stdout"
     return kind_of(name)
 
 
@@ -175,6 +196,14 @@ def _num_format_ok(gold_tok: str, cand_tok: str, strict_frd: bool = False,
         if not c_dot:
             return False
         return len(c_frac) >= len(g_frac)
+    if not strict_frd and g_dot and len(g_frac) > 0:
+        # Fixed-decimal outputs in text files: a trailing fractional zero (e.g. 1.200000 or
+        # 1.000000) or >=7 significant digits (beyond default C %.6g precision) proves the gold
+        # used fixed-decimal formatting rather than %g, so require matching decimal places.
+        if g_frac.endswith("0") or _sig_digits(g_int, g_frac) >= 7:
+            if not c_dot or c_exp:
+                return False
+            return len(c_frac) >= len(g_frac)
     return True
 
 
@@ -205,6 +234,31 @@ EIGV = "E I G E N V A L U E   O U T P U T"
 CLUSTER_RTOL = 1e-6   # eigenvalues closer than this (relative) form a degenerate cluster
 
 
+def _split_trailing_comma(tok: str) -> tuple[str, str]:
+    """Separate a single trailing comma from a token (e.g. '1.000000e+00,' -> ('1.000000e+00', ','))."""
+    if len(tok) > 1 and tok.endswith(","):
+        return tok[:-1], ","
+    return tok, ""
+
+
+def _eigen_clusters_in_block(lines, s, e):
+    """Parse one EIGENVALUE OUTPUT block into {mode number: cluster id}."""
+    out, cid, prev = {}, 0, None
+    for i in range(s, e):
+        l = lines[i]
+        t = _tokens(l)
+        ints = [_safe_int(x) for x in t if INT.match(x)]
+        ints = [x for x in ints if x is not None]
+        reals = [x for x in t if _is_real(x)]
+        if not ints or not reals or _safe_int(t[0]) is None:
+            continue
+        mode, ev = ints[-1], _to_float(reals[0])
+        if prev is None or abs(ev - prev) > CLUSTER_RTOL * max(abs(ev), abs(prev), 1e-30):
+            cid += 1
+        out[mode], prev = cid, ev
+    return out
+
+
 def _eigen_clusters(lines):
     """From each EIGENVALUE OUTPUT table: {mode number: cluster id} for every mode; modes with
     (relatively) equal eigenvalues share an id. Later tables overwrite earlier ones."""
@@ -219,11 +273,12 @@ def _eigen_clusters(lines):
                 in_table = False
                 continue
             t = _tokens(l)
-            ints = [x for x in t if INT.match(x)]
+            ints = [_safe_int(x) for x in t if INT.match(x)]
+            ints = [x for x in ints if x is not None]
             reals = [x for x in t if _is_real(x)]
-            if not ints or not reals or not INT.match(t[0]):
+            if not ints or not reals or _safe_int(t[0]) is None:
                 continue
-            mode, ev = int(ints[-1]), _to_float(reals[0])
+            mode, ev = ints[-1], _to_float(reals[0])
             if prev is None or abs(ev - prev) > CLUSTER_RTOL * max(abs(ev), abs(prev), 1e-30):
                 cid += 1
             out[mode], prev = cid, ev
@@ -236,7 +291,10 @@ def _rows(lines, s, e):
     for i in range(s, e):
         t = _tokens(lines[i])
         if t and INT.match(t[0]) and all(REAL.match(x) for x in t):
-            rows.append((i, int(t[0]), [_to_float(x) for x in t[1:]]))
+            m = _safe_int(t[0])
+            if m is None:
+                continue
+            rows.append((i, m, [_to_float(x) for x in t[1:]]))
     return rows
 
 
@@ -245,6 +303,8 @@ def _close(a, b, scale, block=None):
     numerical zero (scale <= ZERO) only need values of at most ZERO."""
     if a != a:                      # NaN in the gold: the candidate must have NaN there too
         return b != b
+    if not math.isfinite(b):
+        return a == b
     if scale != scale:              # a block containing NaN: compare the other values exactly-ish
         scale = abs(a)
     if block is not None and block == block:
@@ -262,10 +322,16 @@ def _spans(line):
 
 
 def _layout(i, a, b):
-    """Each token of the candidate's line starts or ends in the column the gold's does."""
+    """Each token of the candidate's line starts or ends in the column the gold's does, allowing
+    column shifts caused strictly by earlier variable-width numeric tokens on the same line
+    (e.g. accepted round-off zero or %g switchover formatting)."""
+    shift = 0
     for (s1, e1), (s2, e2) in zip(_spans(a), _spans(b)):
-        if s1 != s2 and e1 != e2:
+        if s1 != s2 and e1 != e2 and (s2 - shift) != s1 and (e2 - shift) != e1:
             return f"line {i + 1}: '{b[s2:e2]}' at columns {s2 + 1}-{e2}, gold '{a[s1:e1]}' at {s1 + 1}-{e1}"
+        base_a, _ = _split_trailing_comma(a[s1:e1])
+        if _is_real(base_a):
+            shift += (e2 - s2) - (e1 - s1)
     return None
 
 
@@ -280,7 +346,7 @@ def _modal_table(g, c, s, e, kind, clusters):
             if len(v) < 3:
                 return list(v)
             lead = 2 if len(v) >= 4 and len(v) % 2 == 0 else 1
-            pairs = [(v[k] ** 2 + v[k + 1] ** 2) ** 0.5 for k in range(lead, len(v) - 1, 2)]
+            pairs = [math.hypot(v[k], v[k + 1]) for k in range(lead, len(v) - 1, 2)]
             return [*v[:lead], *pairs]
         rg = [(i, m, mod(v)) for i, m, v in rg]
         rc = [(i, m, mod(v)) for i, m, v in rc]
@@ -312,30 +378,44 @@ def _modal_table(g, c, s, e, kind, clusters):
                     return False, f"line {items[0][0] + 1}: cluster column {k + 1} differs"
         else:
             for k in range(ncol):
-                sg = sum(vg[k] ** 2 for _, vg, _ in items)
-                sc = sum(vc[k] ** 2 for _, _, vc in items)
-                if not _close(sg, sc, scale[k] ** 2 * len(items)):
+                for i, _, vc in items:
+                    if not math.isfinite(vc[k]):
+                        return False, f"line {i + 1}: non-finite participation factor in column {k + 1}"
+                denom = max(scale[k], 1e-30)
+                try:
+                    sg = sum((vg[k] / denom) ** 2 for _, vg, _ in items)
+                    sc = sum((vc[k] / denom) ** 2 for _, _, vc in items)
+                except OverflowError:
+                    return False, f"line {items[0][0] + 1}: overflow in cluster column {k + 1}"
+                if not _close(sg, sc, float(len(items))):
                     return False, f"line {items[0][0] + 1}: cluster column {k + 1} differs"
     return True, "ok"
 
 
-def compare_text(gold: bytes, cand: bytes):
-    g = masked(gold).decode("latin-1").splitlines()
-    c = masked(cand).decode("latin-1").splitlines()
+def compare_text(gold: bytes, cand: bytes, name: str | None = None):
+    g = masked(gold, kind="text", name=name).decode("latin-1").splitlines()
+    c = masked(cand, kind="text", name=name).decode("latin-1").splitlines()
     if len(g) != len(c):
         return False, f"line count {len(c)} != {len(g)}"
     for i, (a, b) in enumerate(zip(g, c)):   # blank lines (block separators) must stay blank
         if not a.strip() and b.strip():
             return False, f"line {i + 1}: '{b.strip()[:40]}' where the gold has a blank line"
-    clusters = _eigen_clusters(g)
+    clusters = {}
+    in_eigv = False
     section = None
     for s, e in _blocks(g):
         head = " ".join(g[s:e])
+        if EIGV in head:
+            in_eigv = True
+            clusters = {}
         if PARTF in head and "F O R   M O D E" in head:
+            in_eigv = False
             section = "complex"
         elif PARTF in head:
+            in_eigv = False
             section = "partf"
         elif EFFM in head:
+            in_eigv = False
             section = "effm"
         elif section and _rows(g, s, e):
             ok, msg = _modal_table(g, c, s, e, section, clusters)
@@ -369,24 +449,55 @@ def compare_text(gold: bytes, cand: bytes):
             pass  # column headers between a section title and its rows
         else:
             section = None
+            if in_eigv:
+                if "S T E P" in head:
+                    in_eigv = False
+                else:
+                    blk_cl = _eigen_clusters_in_block(g, s, e)
+                    if blk_cl:
+                        clusters = blk_cl
         xmax, col = 0.0, {}
         for l in g[s:e]:
             for k, t in enumerate(_tokens(l)):
-                if _is_real(t):
-                    v = abs(_to_float(t))
+                bt, _ = _split_trailing_comma(t)
+                if _is_real(bt):
+                    v = abs(_to_float(bt))
                     xmax = max(xmax, v); col[k] = max(col.get(k, 0.0), v)
+                elif "," in t:
+                    for sub in t.split(","):
+                        if _is_real(sub):
+                            v = abs(_to_float(sub))
+                            xmax = max(xmax, v); col[k] = max(col.get(k, 0.0), v)
         for i in range(s, e):
             tg, tc = _tokens(g[i]), _tokens(c[i])
             if len(tg) != len(tc):
                 return False, f"line {i + 1}: {len(tc)} tokens != {len(tg)}"
             for k, (a, b) in enumerate(zip(tg, tc)):
-                if _is_real(a):
-                    if not REAL.match(b):
+                ba, ca = _split_trailing_comma(a)
+                bb, cb = _split_trailing_comma(b)
+                if ca == cb and _is_real(ba):
+                    if not REAL.match(bb):
                         return False, f"line {i + 1}: '{b}' is not a number (gold '{a}')"
-                    if not _num_format_ok(a, b, strict_frd=False, block_max=xmax):
+                    if not _num_format_ok(ba, bb, strict_frd=False, block_max=xmax):
                         return False, f"line {i + 1}: numeric format/precision of '{b}' does not match gold '{a}'"
-                    if not _close(_to_float(a), _to_float(b), col[k], xmax):
+                    if not _close(_to_float(ba), _to_float(bb), col[k], xmax):
                         return False, f"line {i + 1}: {b} vs gold {a} (column max {col[k]:.4g}, block max {xmax:.4g})"
+                elif a != b and "," in a and "," in b:
+                    fa, fb = a.split(","), b.split(",")
+                    if len(fa) != len(fb) or not any(_is_real(x) for x in fa):
+                        return False, f"line {i + 1}: '{b}' != gold '{a}'"
+                    for x, y in zip(fa, fb):
+                        if x == y:
+                            continue
+                        if _is_real(x):
+                            if not REAL.match(y):
+                                return False, f"line {i + 1}: '{y}' is not a number (gold '{x}')"
+                            if not _num_format_ok(x, y, strict_frd=False, block_max=xmax):
+                                return False, f"line {i + 1}: numeric format/precision of '{y}' does not match gold '{x}'"
+                            if not _close(_to_float(x), _to_float(y), col.get(k, xmax), xmax):
+                                return False, f"line {i + 1}: {y} vs gold {x} (column max {col.get(k, xmax):.4g}, block max {xmax:.4g})"
+                        else:
+                            return False, f"line {i + 1}: '{b}' != gold '{a}'"
                 elif a != b:
                     return False, f"line {i + 1}: '{b}' != gold '{a}'"
             bad = _layout(i, g[i], c[i])
@@ -401,7 +512,7 @@ def _frd_start(line):
     """Column where values start: 13 in the long format (I10 numbers, written by ccx), 8 in the
     short format (I5 numbers, written by cgx)."""
     f = line[3:13].strip()
-    return 13 if (f == "" or f.isdigit()) else 8
+    return 13 if (f == "" or _is_ascii_digits(f)) else 8
 
 
 def _frd_slots(line, width=12):
@@ -419,6 +530,8 @@ def _frd_fields(line, start=None, width=12):
 
 def _subspace_ok(G, C, scale):
     """Every candidate vector lies in span(G) and every gold vector in span(C), within TOL*scale."""
+    if any(not math.isfinite(x) for v in C for x in v):
+        return False
     def basis(V):
         Q = []
         for v in V:
@@ -464,9 +577,33 @@ def _subspace_ok(G, C, scale):
     return True
 
 
-def compare_frd(gold: bytes, cand: bytes):
-    g = masked(gold).decode("latin-1").splitlines()
-    c = masked(cand).decode("latin-1").splitlines()
+def _frd_unit_group(comp_name: str | None) -> str:
+    """Group FRD component names by physical unit family so mixed-unit datasets (such as
+    magnitude + phase angle in complex DISP/STRESS, or clearance + pressure in CONTACT, or
+    velocity + pressure + temperature in CFD) never let one unit's scale wash out another."""
+    if not comp_name:
+        return "default"
+    u = comp_name.upper()
+    if u.startswith("PHA") or u in ("PXX", "PYY", "PZZ", "PXY", "PYZ", "PZX"):
+        return "phase"
+    if u in ("COPEN", "CSLIP1", "CSLIP2") or u.startswith("CDIS"):
+        return "cdisp"
+    if u in ("CPRESS", "CSHEAR1", "CSHEAR2") or u.startswith("CSTR"):
+        return "cstress"
+    if u.startswith("CELS"):
+        return "cenergy"
+    if u in ("PS", "PT", "PRESS"):
+        return "press"
+    if u in ("T", "TEMP", "TS", "TT", "TSTATIC", "TTOTAL"):
+        return "temp"
+    if u in ("MACH",):
+        return "mach"
+    return "default"
+
+
+def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
+    g = masked(gold, kind="frd", name=name).decode("latin-1").splitlines()
+    c = masked(cand, kind="frd", name=name).decode("latin-1").splitlines()
     if len(g) != len(c):
         return False, f"line count {len(c)} != {len(g)}"
     # Walk both files: record lines must match; values are collected per block and compared after.
@@ -480,11 +617,16 @@ def compare_frd(gold: bytes, cand: bytes):
             ctx["modal"] = "MODAL" in a
             ctx["freq"] = _to_float(t[2]) if len(t) > 2 and REAL.match(t[2]) else None
         if a.startswith("    2C") or a.startswith(" -4"):
-            name = a.split()[1] if a.startswith(" -4") else "NODES"
-            cur = {"name": name, "modal": a.startswith(" -4") and ctx["modal"], "mode": ctx["mode"],
-                   "freq": ctx["freq"], "g": [], "c": [], "k": [], "line": i}
+            bname = a.split()[1] if a.startswith(" -4") else "NODES"
+            cur = {"name": bname, "modal": a.startswith(" -4") and ctx["modal"], "mode": ctx["mode"],
+                   "freq": ctx["freq"], "g": [], "c": [], "k": [], "comps": [], "line": i}
             col = 0
             blocks.append(cur); mode = "real"
+        elif mode == "real" and cur is not None and a.startswith(" -5"):
+            exist = a[33:38].strip()
+            if exist != "1":
+                toks = a.split()
+                cur["comps"].append(toks[1] if len(toks) > 1 else "")
         elif a.startswith("    3C"):
             mode = "exact"
         elif a.startswith(" -3"):
@@ -523,7 +665,7 @@ def compare_frd(gold: bytes, cand: bytes):
         bad = _layout(i, a, b)
         if bad:
             return False, bad
-    # non-modal blocks: values within TOL of the block's largest value
+    # non-modal blocks: values within TOL of component max + FLOOR of same-unit group max
     modal = {}
     for blk in blocks:
         xmax = max((abs(v) for v in blk["g"] if v == v), default=0.0)
@@ -531,13 +673,20 @@ def compare_frd(gold: bytes, cand: bytes):
             modal.setdefault(blk["name"], []).append(blk)
             continue
         cmax = {}
+        gmax = {}
+        comps = blk["comps"]
         for k, v in zip(blk["k"], blk["g"]):
             if v == v:
-                cmax[k] = max(cmax.get(k, 0.0), abs(v))
+                av = abs(v)
+                cmax[k] = max(cmax.get(k, 0.0), av)
+                ug = _frd_unit_group(comps[k] if k < len(comps) else None)
+                gmax[ug] = max(gmax.get(ug, 0.0), av)
         for k, x, y in zip(blk["k"], blk["g"], blk["c"]):
-            if not _close(x, y, cmax.get(k, xmax), xmax):
+            ug = _frd_unit_group(comps[k] if k < len(comps) else None)
+            grp_scale = gmax.get(ug, xmax)
+            if not _close(x, y, cmax.get(k, grp_scale), grp_scale):
                 return False, (f"block {blk['name']} at line {blk['line'] + 1}: {y:.6g} vs gold {x:.6g} "
-                               f"(component {k + 1} max {cmax.get(k, 0.0):.4g}, block max {xmax:.4g})")
+                               f"(component {k + 1} max {cmax.get(k, 0.0):.4g}, group max {grp_scale:.4g})")
     # modal blocks: per mode up to sign; modes with equal frequencies as subspaces
     for name, bl in modal.items():
         groups, prev = [], None
@@ -570,26 +719,25 @@ MSG_LINES = 12   # a message and the lines that continue it, at most
 
 
 # Fixed non-progress stream lines printed by ccx (banner, completion, usage, version) that are
-# outside solving progress and must appear on the same stream in order.
+# outside solving progress and must appear on the same stream in order. Decorative asterisk/rule
+# separator lines are intentionally excluded so custom solver progress formatting is never rejected.
 _CCX_NON_PROGRESS = re.compile(
     r"^(?:"
-    r"\*{20,}"
-    r"|CalculiX Version [0-9.]+.*"
+    r"CalculiX Version [0-9.]+.*"
     r"|CalculiX comes with ABSOLUTELY NO WARRANTY\..*"
     r"|software, and you are welcome to redistribute it under"
     r"|certain conditions, see gpl\.htm"
     r"|Job finished"
     r"|Usage:\s+CalculiX.*"
     r"|This is Version [0-9.]+.*"
-    r"|__{20,}"
     r")$"
 )
 
 
-def _split_ccx_stream(text: bytes):
+def _split_ccx_stream(text: bytes, name: str | None = None):
     """Split a masked ccx stream into (message_blocks, non_message_nonblank_lines)."""
     msgs, other, cur = [], [], None
-    for l in masked(text).decode("latin-1").splitlines():
+    for l in masked(text, kind="ccx-stdout", name=name).decode("latin-1").splitlines():
         if MSG.search(l):
             cur = [l.strip()]
             msgs.append(cur)
@@ -603,24 +751,24 @@ def _split_ccx_stream(text: bytes):
     return msgs, other
 
 
-def _messages(text: bytes):
+def _messages(text: bytes, name: str | None = None):
     """Message blocks: a line with ERROR, WARNING or *INFO and the non-blank lines after it that
     continue it (up to a blank line or the next message), as stripped lines."""
-    return _split_ccx_stream(text)[0]
+    return _split_ccx_stream(text, name=name)[0]
 
 
-def compare_ccx_stdout(gold: bytes, cand: bytes):
+def compare_ccx_stdout(gold: bytes, cand: bytes, name: str | None = None):
     """Compare a ccx output stream (stdout or stderr):
     1. Every gold ERROR/WARNING/*INFO message block must appear in order with all its lines; extra
        lines the candidate prints immediately after a gold block (progress text without a blank
        line) are ignored.
     2. If the gold stream has no non-blank lines after masking (e.g. stderr on normal runs), the
        candidate stream must also have no non-blank lines.
-    3. Fixed non-progress lines (startup banner, warranty notice, Job finished, footer rules,
+    3. Fixed non-progress lines (startup banner, warranty notice, Job finished,
        usage/version lines) must match in order on the same stream. Solving progress lines between
        them are exempt."""
-    g_msgs, g_other = _split_ccx_stream(gold)
-    c_msgs, c_other = _split_ccx_stream(cand)
+    g_msgs, g_other = _split_ccx_stream(gold, name=name)
+    c_msgs, c_other = _split_ccx_stream(cand, name=name)
     for i, (a, b) in enumerate(zip(g_msgs, c_msgs)):
         for k in range(len(a)):
             x = a[k] if k < len(a) else "(nothing)"
@@ -678,7 +826,7 @@ def _parse_vtu(data: bytes):
             return None
         try:
             open_tag = ET.fromstring(m_open.group(0)[:-1] + b"/>")
-        except ET.ParseError:
+        except (ET.ParseError, LookupError, UnicodeError, ValueError):
             return None
         enc = open_tag.attrib.get("encoding", "base64").strip().lower()
         if enc not in ("raw", "base64"):
@@ -701,7 +849,7 @@ def _parse_vtu(data: bytes):
         xml_bytes = data
     try:
         root = ET.fromstring(xml_bytes)
-    except ET.ParseError:
+    except (ET.ParseError, LookupError, UnicodeError, ValueError):
         return None
     if root.tag != "VTKFile" or root.attrib.get("type") != "UnstructuredGrid":
         return None
@@ -728,14 +876,21 @@ def _parse_vtu(data: bytes):
             if fmt == "ascii":
                 toks = (child.text or "").split()
                 try:
-                    vals = [int(t) if is_int else float(t) for t in toks]
+                    if is_int:
+                        vals = []
+                        for t in toks:
+                            iv = _safe_int(t)
+                            if iv is None:
+                                return None
+                            vals.append(iv)
+                    else:
+                        vals = [float(t) for t in toks]
                 except ValueError:
                     return None
                 arrays.append((meta, is_int, vals))
             elif fmt == "appended":
-                try:
-                    off = int(child.attrib["offset"])
-                except (KeyError, ValueError):
+                off = _safe_int(child.attrib.get("offset", ""))
+                if off is None:
                     return None
                 if off < 0 or off + hdr_size > len(raw):
                     return None
@@ -829,13 +984,17 @@ def frd_binary_to_text(data: bytes) -> bytes:
 
     def flag(l):
         f = l[73:75].strip()
-        return int(f) if f.lstrip("-").isdigit() else 0
+        v = _safe_int(f)
+        return v if v is not None else 0
 
     def count(l):
         f = l[24:36].strip()
-        if not f.isdigit():
+        if not _is_ascii_digits(f):
             raise FrdError(f"no record count in '{l.strip()}'")
-        return int(f)
+        v = _safe_int(f)
+        if v is None or v < 0:
+            raise FrdError(f"invalid record count in '{l.strip()}'")
+        return v
 
     def vals(nr, v):
         return f" -1{nr:10d}" + "".join(f"{x:12.5E}" for x in v)
@@ -867,9 +1026,11 @@ def frd_binary_to_text(data: bytes) -> bytes:
                 out.append(r)
                 if r.startswith(" -4"):
                     t = r.split()
-                    if len(t) < 3 or not t[2].isdigit():
+                    if len(t) < 3 or not _is_ascii_digits(t[2]):
                         raise FrdError(f"bad -4 record '{r.strip()}'")
-                    ncomp = int(t[2])
+                    ncomp = _safe_int(t[2])
+                    if ncomp is None:
+                        raise FrdError(f"bad -4 record '{r.strip()}'")
                 elif r.startswith(" -5"):
                     exist.append(r[33:38].strip())
                 elif not r.startswith(" -6"):
@@ -887,12 +1048,12 @@ def frd_binary_to_text(data: bytes) -> bytes:
 
 # ------------------------------------------------------------------ comma-aware mtx
 
-def compare_mtx(gold: bytes, cand: bytes):
+def compare_mtx(gold: bytes, cand: bytes, name: str | None = None):
     """Compare substructure matrix (.mtx) files: comma-separated rows (such as writesubmatrix.f
     format 108/109 where negative e20.13 values have no space after the comma) are split on ',',
     with integer DOF indices exact and float values compared via _close and _num_format_ok."""
-    g = masked(gold).decode("latin-1").splitlines()
-    c = masked(cand).decode("latin-1").splitlines()
+    g = masked(gold, kind="mtx", name=name).decode("latin-1").splitlines()
+    c = masked(cand, kind="mtx", name=name).decode("latin-1").splitlines()
     if len(g) != len(c):
         return False, f"line count {len(c)} != {len(g)}"
     xmax = 0.0
@@ -948,7 +1109,7 @@ def compare(name: str, gold: bytes, cand: bytes, kind: str = None):
     if kind == "vtu":
         return compare_vtu(gold, cand)
     if kind == "mtx":
-        return compare_mtx(gold, cand)
+        return compare_mtx(gold, cand, name=name)
     if is_binary(gold):
         if kind != "frd":
             return True, "binary (not graded)"
@@ -960,13 +1121,13 @@ def compare(name: str, gold: bytes, cand: bytes, kind: str = None):
             return False, "binary .frd blocks in another encoding (float/double) than the gold's"
         try:
             cand = frd_binary_to_text(cand) if is_binary(cand) else cand
-        except FrdError as e:
+        except (FrdError, ValueError, OverflowError) as e:
             return False, f"binary .frd does not decode: {e}"
     if kind == "frd":
-        return compare_frd(gold, cand)
+        return compare_frd(gold, cand, name=name)
     if kind == "ccx-stdout":
-        return compare_ccx_stdout(gold, cand)
-    return compare_text(gold, cand)
+        return compare_ccx_stdout(gold, cand, name=name)
+    return compare_text(gold, cand, name=name)
 
 
 def main():
