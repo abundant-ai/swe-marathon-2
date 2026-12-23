@@ -1161,8 +1161,8 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
             return {"ok": False, "error": "OFF file is binary/unreadable"}
         lines = [ln.split("#", 1)[0].strip() for ln in txt.splitlines()]
         lines = [ln for ln in lines if ln]
-        if not lines or not lines[0].split()[0].endswith("OFF"):
-            return {"ok": False, "error": "OFF missing OFF/COFF header"}
+        if not lines or not re.match(r"^(?:ST)?C?N?4?n?OFF$", lines[0].split()[0]):
+            return {"ok": False, "error": "OFF missing valid OFF/COFF header"}
         hdr = lines[0].split()[1:]
         idx = 1
         if not hdr:
@@ -1266,7 +1266,12 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
                 nv = len(vlist)
                 for tok in ftoks:
                     fields = tok.split("/")
-                    if len(fields) > 3 or not fields[0]:
+                    if (
+                        len(fields) > 3
+                        or not fields[0]
+                        or (len(fields) == 2 and not fields[1])
+                        or (len(fields) == 3 and not fields[2])
+                    ):
                         return {
                             "ok": False,
                             "error": f"OBJ malformed face token {tok!r}",
@@ -1274,7 +1279,7 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
                     try:
                         vi = int(fields[0])
                         vti = int(fields[1]) if len(fields) > 1 and fields[1] else None
-                        vni = int(fields[2]) if len(fields) > 2 and fields[2] else None
+                        vni = int(fields[2]) if len(fields) > 2 else None
                     except ValueError:
                         return {
                             "ok": False,
@@ -1644,8 +1649,10 @@ def _meshes_match(
     if mr.get("watertight") and not ms.get("watertight"):
         return (
             False,
-            f"mesh is not watertight (unpaired_half_edges={ms.get('unpaired_half_edges')}, "
-            f"duplicate_faces={ms.get('duplicate_faces')})",
+            (
+                f"mesh is not watertight (unpaired_half_edges={ms.get('unpaired_half_edges')}, "
+                f"duplicate_faces={ms.get('duplicate_faces')})"
+            ),
         )
     if mr.get("flux_ratio", 1.0) < 1e-3 and ms.get("flux_ratio", 0.0) > 1e-2:
         return (
@@ -1690,7 +1697,7 @@ def _dxf_expand_bulge(
     nx, ny = -dy / chord, dx / chord
     cx, cy = mx + nx * sag_offset, my + ny * sag_offset
     a0 = math.atan2(p0[1] - cy, p0[0] - cx)
-    steps = max(4, min(64, int(math.ceil(abs(theta) / (math.pi / n_seg)))))
+    steps = max(4, min(64, math.ceil(abs(theta) / (math.pi / n_seg))))
     pts = [
         (
             cx + radius * math.cos(a0 + theta * k / steps),
@@ -2040,7 +2047,7 @@ def inspect_dxf(data: bytes) -> dict:
                     a1 = math.radians(_f(d[51]))
                     if a1 <= a0:
                         a1 += 2 * math.pi
-                    steps = max(8, int(math.ceil((a1 - a0) / (math.pi / 32))))
+                    steps = max(8, math.ceil((a1 - a0) / (math.pi / 32)))
                     pts = [
                         (
                             cx + r * math.cos(a0 + (a1 - a0) * k / steps),
@@ -2124,8 +2131,10 @@ def _dxf_matches(
     ):
         return (
             False,
-            f"DXF geometry empty mismatch: submission entities={ds['entities']}/contours={ds['contours']} "
-            f"vs reference entities={dr['entities']}/contours={dr['contours']}",
+            (
+                f"DXF geometry empty mismatch: submission entities={ds['entities']}/contours={ds['contours']} "
+                f"vs reference entities={dr['entities']}/contours={dr['contours']}"
+            ),
         )
     if ds["bounds"] is None or dr["bounds"] is None:
         return ds["bounds"] == dr["bounds"], "both empty DXF"
@@ -2570,10 +2579,26 @@ def cmd_pdf(args: list[str]) -> None:
 
 
 def _resolve_3mf_rels_target(z: zipfile.ZipFile) -> tuple[str | None, str | None]:
-    """Validate _rels/.rels 3dmodel target if declared; return (target_member, error)."""
+    """Validate 3MF OPC structure ([Content_Types].xml + _rels/.rels 3dmodel target); return (target_member, error)."""
     names = set(z.namelist())
+    if "[Content_Types].xml" not in names:
+        return None, "missing required OPC part [Content_Types].xml"
+    try:
+        with z.open("[Content_Types].xml") as ctf:
+            ct_txt = ctf.read(MAX_READ).decode("utf-8", errors="replace")
+        ET.fromstring(ct_txt)
+    except (
+        zipfile.BadZipFile,
+        KeyError,
+        RuntimeError,
+        zlib.error,
+        EOFError,
+        OSError,
+        ET.ParseError,
+    ) as e:
+        return None, f"unreadable [Content_Types].xml: {e}"
     if "_rels/.rels" not in names:
-        return None, None
+        return None, "missing required OPC part _rels/.rels"
     try:
         with z.open("_rels/.rels") as rf:
             rels_txt = rf.read(MAX_READ).decode("utf-8", errors="replace")
@@ -2601,15 +2626,17 @@ def _resolve_3mf_rels_target(z: zipfile.ZipFile) -> tuple[str | None, str | None
         norm_t = posixpath.normpath(raw_t.replace("\\", "/").lstrip("/"))
         if not norm_t or norm_t in (".", "..") or norm_t.startswith("../"):
             return None, f"invalid 3dmodel Target {raw_t!r} in _rels/.rels"
+        if not norm_t.lower().endswith(".model"):
+            return None, f"3dmodel Target {raw_t!r} in _rels/.rels is not a .model part"
         if norm_t not in names:
             return (
                 None,
                 f"broken _rels/.rels 3dmodel Target {raw_t!r} (part {norm_t!r} missing from archive)",
             )
         targets.append(norm_t)
-    if targets:
-        return targets[0], None
-    return None, None
+    if not targets:
+        return None, "missing 3dmodel relationship in _rels/.rels"
+    return targets[0], None
 
 
 def cmd_zip(args: list[str]) -> None:

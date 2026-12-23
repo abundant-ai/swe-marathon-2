@@ -368,8 +368,24 @@ def test_show_titles_clip_tail_and_zip_3mf(tmp_path: Path, capsys, monkeypatch) 
     ns = 'xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06"'
     m1 = f'<model {ns} unit="inch" p:UUID="11111111-1111-1111-1111-111111111111"><resources/></model>'
     m2 = f'<model {ns} unit="inch" p:UUID="22222222-2222-2222-2222-222222222222"><resources/></model>'
+    _ct_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>'
+        "</Types>"
+    )
+    _rels_xml_box = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Target="/3D/3dmodel.model" Id="rel0" '
+        'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
+        "</Relationships>"
+    )
     for d, body in ((sub, m1), (ref, m2)):
         with zipfile.ZipFile(d / "box.3mf", "w") as z:
+            z.writestr("[Content_Types].xml", _ct_xml)
+            z.writestr("_rels/.rels", _rels_xml_box)
             z.writestr("3D/3dmodel.model", body)
     monkeypatch.setattr(
         show,
@@ -1254,6 +1270,39 @@ def _make_3mf_xml(
     )
 
 
+_OPC_CONTENT_TYPES_XML = (
+    '<?xml version="1.0" encoding="UTF-8"?>'
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+    '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>'
+    "</Types>"
+)
+
+
+def _opc_rels_xml(target: str = "/3D/3dmodel.model") -> str:
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        f'<Relationship Target="{target}" Id="rel0" '
+        'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
+        "</Relationships>"
+    )
+
+
+def _write_3mf_opc(
+    path: Path,
+    model_xml: str,
+    *,
+    model_path: str = "3D/3dmodel.model",
+    rels_target: str | None = None,
+    compression: int = zipfile.ZIP_STORED,
+) -> None:
+    with zipfile.ZipFile(path, "w", compression=compression) as z:
+        z.writestr("[Content_Types].xml", _OPC_CONTENT_TYPES_XML)
+        z.writestr("_rels/.rels", _opc_rels_xml(rels_target or f"/{model_path}"))
+        z.writestr(model_path, model_xml)
+
+
 def test_show_zip_3mf_ignores_creation_date_and_checks_unit_and_geom(
     tmp_path: Path, capsys, monkeypatch
 ) -> None:
@@ -1270,8 +1319,7 @@ def test_show_zip_3mf_ignores_creation_date_and_checks_unit_and_geom(
     )
 
     def write_3mf(d: Path, name: str, body: str) -> None:
-        with zipfile.ZipFile(d / name, "w") as z:
-            z.writestr("3D/3dmodel.model", body)
+        _write_3mf_opc(d / name, body)
 
     # Identical inch exports saved in different seconds MUST return SAME
     write_3mf(sub, "t.3mf", _make_3mf_xml("inch", "2026-12-23T16:37:26Z"))
@@ -1761,8 +1809,7 @@ def test_cgal_counts_clip_num_and_large_3mf_zip(
         "<resources>", pad_comment + "<resources>"
     )
     for d in (sub, ref):
-        with zipfile.ZipFile(d / "big.3mf", "w", compression=zipfile.ZIP_DEFLATED) as z:
-            z.writestr("3D/3dmodel.model", big_xml)
+        _write_3mf_opc(d / "big.3mf", big_xml, compression=zipfile.ZIP_DEFLATED)
     show.cmd_zip(["big.3mf", "3D/3dmodel.model", "4"])
     out = capsys.readouterr().out
     assert "RESULT: SAME" in out and "inch" in out
@@ -2482,10 +2529,8 @@ def test_r2_show_3mf_build_mesh_sanity_svg_paths_and_dxf(
     )
     info_eb = show.inspect_3mf_model(empty_build_xml)
     assert info_eb["ok"] is True and info_eb["faces"] == 0
-    with zipfile.ZipFile(sub / "b.3mf", "w") as z:
-        z.writestr("3D/3dmodel.model", empty_build_xml)
-    with zipfile.ZipFile(ref / "b.3mf", "w") as z:
-        z.writestr("3D/3dmodel.model", full_xml)
+    _write_3mf_opc(sub / "b.3mf", empty_build_xml)
+    _write_3mf_opc(ref / "b.3mf", full_xml)
     show.cmd_zip(["b.3mf", "3D/3dmodel.model", "6"])
     out = capsys.readouterr().out
     assert "RESULT: DIFFERENT" in out and "empty mismatch" in out
@@ -3006,11 +3051,13 @@ def test_r3_show_pdf_tol_obj_vtvn_3mf_rels_and_dxf_eof(
         )
 
     with zipfile.ZipFile(ref / "m.3mf", "w") as z:
+        z.writestr("[Content_Types].xml", _OPC_CONTENT_TYPES_XML)
         z.writestr("_rels/.rels", _rels_xml("/3D/3dmodel.model"))
         z.writestr("3D/3dmodel.model", full_xml)
 
     # Clean-room valid custom model path declared in _rels/.rels passes!
     with zipfile.ZipFile(sub / "m.3mf", "w") as z:
+        z.writestr("[Content_Types].xml", _OPC_CONTENT_TYPES_XML)
         z.writestr("_rels/.rels", _rels_xml("/3D/custom.model"))
         z.writestr("3D/custom.model", full_xml)
     show.cmd_zip(["m.3mf", "3D/3dmodel.model", "6"])
@@ -3018,6 +3065,7 @@ def test_r3_show_pdf_tol_obj_vtvn_3mf_rels_and_dxf_eof(
 
     # Broken _rels/.rels target fails EVEN when decoy 3D/3dmodel.model exists!
     with zipfile.ZipFile(sub / "m.3mf", "w") as z:
+        z.writestr("[Content_Types].xml", _OPC_CONTENT_TYPES_XML)
         z.writestr("_rels/.rels", _rels_xml("/3D/missing.model"))
         z.writestr("3D/3dmodel.model", full_xml)
     show.cmd_zip(["m.3mf", "3D/3dmodel.model", "6"])
@@ -3026,6 +3074,7 @@ def test_r3_show_pdf_tol_obj_vtvn_3mf_rels_and_dxf_eof(
 
     # _rels/.rels pointing to empty model fails EVEN when decoy 3D/3dmodel.model is valid!
     with zipfile.ZipFile(sub / "m.3mf", "w") as z:
+        z.writestr("[Content_Types].xml", _OPC_CONTENT_TYPES_XML)
         z.writestr("_rels/.rels", _rels_xml("/3D/actual.model"))
         z.writestr("3D/actual.model", empty_xml)
         z.writestr("3D/3dmodel.model", full_xml)
@@ -3056,3 +3105,479 @@ def test_r3_show_pdf_tol_obj_vtvn_3mf_rels_and_dxf_eof(
     )
     r_eb = show.inspect_dxf(dxf_eof_before_endsec)
     assert r_eb["ok"] is False and "ENDSEC" in r_eb["error"]
+
+
+def _make_fake_elf(e_type: int, *, big_endian: bool = False) -> bytes:
+    ei_data = 2 if big_endian else 1
+    e_type_bytes = e_type.to_bytes(2, "big" if big_endian else "little")
+    return (
+        b"\x7fELF" + bytes([2, ei_data, 1]) + b"\x00" * 9 + e_type_bytes + b"\x00" * 46
+    )
+
+
+def test_r4_source_elf_et_rel_local_so_py_ext_and_nested_archives(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import bz2
+    import gzip
+    import lzma
+    import tarfile
+
+    # 1. ET_REL (.o) files (both LE and BE) are skipped in screen_built_artifacts; ET_EXEC/ET_DYN are screened
+    build_dir = tmp_path / "build_et_rel"
+    (build_dir / "obj").mkdir(parents=True)
+    obj_le = build_dir / "obj" / "main.o"
+    obj_be = build_dir / "obj" / "be.o"
+    exe = build_dir / "openscad"
+    obj_le.write_bytes(_make_fake_elf(1, big_endian=False))
+    obj_be.write_bytes(_make_fake_elf(1, big_endian=True))
+    exe.write_bytes(_make_fake_elf(2, big_endian=False))
+
+    inspected: list[Path] = []
+
+    def fake_undef(p: Path) -> str:
+        inspected.append(p)
+        if p in (obj_le, obj_be):
+            return "                 U CGAL::Backend::volume()\n"
+        return "                 U printf\n"
+
+    monkeypatch.setattr(source, "_elf_needed_libs", lambda p: "")
+    monkeypatch.setattr(source, "_elf_undefined_symbols", fake_undef)
+    monkeypatch.setattr(source, "_elf_defined_dynamic_symbols", lambda p: ("", set()))
+    assert source.screen_built_artifacts(build_dir) is None
+    assert inspected == [exe]
+
+    # Big-endian ET_EXEC IS screened (not mis-parsed as ET_REL)
+    be_dir = tmp_path / "build_be_exec"
+    be_dir.mkdir()
+    be_exe = be_dir / "openscad_be"
+    be_exe.write_bytes(_make_fake_elf(2, big_endian=True))
+    monkeypatch.setattr(
+        source,
+        "_elf_undefined_symbols",
+        lambda p: "                 U CGAL::Backend::volume()\n",
+    )
+    rej_be = source.screen_built_artifacts(be_dir)
+    assert rej_be is not None and "openscad_be" in rej_be
+
+    # 2. Local clean-room ET_DYN (.so) exempts matching generic undefined symbols in ET_EXEC/ET_DYN
+    so_dir = tmp_path / "build_local_so"
+    so_dir.mkdir()
+    local_so = so_dir / "libgeom.so"
+    app_exe = so_dir / "openscad"
+    local_so.write_bytes(_make_fake_elf(3))
+    app_exe.write_bytes(_make_fake_elf(2))
+
+    def fake_defined(p: Path) -> tuple[str, set[str]]:
+        if p == local_so:
+            txt = (
+                "0000000000001000 T CGAL::Backend::volume()\n"
+                "0000000000001000 T _ZN4CGAL7Backend6volumeEv@@GEOM_1.0\n"
+            )
+            return txt, source._parse_defined_symbols_text(txt)
+        return "", set()
+
+    def fake_undef_so(p: Path) -> str:
+        if p == app_exe:
+            return (
+                "                 U CGAL::Backend::volume()@GEOM_1.0\n"
+                "    12: 0000000000000000     0 FUNC    GLOBAL DEFAULT  UND _ZN4CGAL7Backend6volumeEv@GEOM_1.0 (2)\n"
+            )
+        return ""
+
+    monkeypatch.setattr(
+        source,
+        "_elf_needed_libs",
+        lambda p: " (NEEDED) Shared library: [libgeom.so]\n" if p == app_exe else "",
+    )
+    monkeypatch.setattr(source, "_elf_defined_dynamic_symbols", fake_defined)
+    monkeypatch.setattr(source, "_elf_undefined_symbols", fake_undef_so)
+    assert source.screen_built_artifacts(so_dir) is None
+
+    # Unmatched undefined generic symbol NOT defined by local .so is still rejected
+    monkeypatch.setattr(
+        source,
+        "_elf_undefined_symbols",
+        lambda p: (
+            "                 U CGAL::Backend::external_only()\n"
+            if p == app_exe
+            else ""
+        ),
+    )
+    assert source.screen_built_artifacts(so_dir) is not None
+
+    # Banned DT_NEEDED is STILL unconditionally rejected even if a local .so defines the symbol
+    monkeypatch.setattr(
+        source,
+        "_elf_needed_libs",
+        lambda p: (
+            " 0x0000000000000001 (NEEDED) Shared library: [libCGAL.so.13]\n"
+            if p == app_exe
+            else ""
+        ),
+    )
+    monkeypatch.setattr(source, "_elf_undefined_symbols", fake_undef_so)
+    assert source.screen_built_artifacts(so_dir) is not None
+
+    # Distinctive upstream symbol in local .so is STILL unconditionally rejected
+    monkeypatch.setattr(source, "_elf_needed_libs", lambda p: "")
+    monkeypatch.setattr(
+        source,
+        "_elf_undefined_symbols",
+        lambda p: (
+            "                 U CGAL::Nef_polyhedron_3<int>::volume()\n"
+            if p == app_exe
+            else ""
+        ),
+    )
+    assert source.screen_built_artifacts(so_dir) is not None
+
+    # 3. Local Python C/C++/Cython/Rust extension directories recognized by _is_local_py_module
+    for mod, fname, body in (
+        ("triangle", "kernel.cpp", "int triangulate() { return 0; }\n"),
+        ("shapely", "CMakeLists.txt", "cmake_minimum_required(VERSION 3.16)\n"),
+        ("trimesh", "pyproject.toml", '[project]\nname = "trimesh"\n'),
+        ("pyclipper", "clip.pyx", "def clip(): return []\n"),
+        ("manifold3d", "lib.rs", "pub fn build() {}\n"),
+    ):
+        proj = tmp_path / f"pyext_{mod}"
+        (proj / mod).mkdir(parents=True)
+        (proj / mod / fname).write_text(body)
+        (proj / "main.py").write_text(f"from {mod}.kernel import fn\n")
+        rej, _ = source.prepare_source(proj)
+        assert rej is None, (
+            f"unexpected rejection for local extension {mod}/{fname}: {rej}"
+        )
+
+    # 4. Recursive nested-archive screening catches 2-level hidden ELF binaries & enforces depth/budget
+    elf_bytes = _make_fake_elf(2)
+
+    # 4a. .zip containing .tar.gz containing ELF
+    tar_gz_buf = io.BytesIO()
+    with tarfile.open(fileobj=tar_gz_buf, mode="w:gz") as tf:
+        ti = tarfile.TarInfo("bin/openscad")
+        ti.size = len(elf_bytes)
+        tf.addfile(ti, io.BytesIO(elf_bytes))
+    zip_of_tgz = tmp_path / "outer.zip"
+    with zipfile.ZipFile(zip_of_tgz, "w") as zf:
+        zf.writestr("inner.tar.gz", tar_gz_buf.getvalue())
+    hit = source._archive_contains_native(zip_of_tgz)
+    assert hit is not None and "inner.tar.gz" in hit and "bin/openscad" in hit
+
+    # 4b. .tar.gz containing .zip containing .xz containing ELF (3 levels)
+    xz_elf = lzma.compress(elf_bytes)
+    inner_zip_buf = io.BytesIO()
+    with zipfile.ZipFile(inner_zip_buf, "w") as zf:
+        zf.writestr("payload.xz", xz_elf)
+    tgz_of_zip = tmp_path / "outer.tar.gz"
+    with tarfile.open(tgz_of_zip, "w:gz") as tf:
+        zb = inner_zip_buf.getvalue()
+        ti = tarfile.TarInfo("nested.zip")
+        ti.size = len(zb)
+        tf.addfile(ti, io.BytesIO(zb))
+    hit2 = source._archive_contains_native(tgz_of_zip)
+    assert hit2 is not None and "nested.zip" in hit2 and "payload.xz" in hit2
+
+    # 4c. .zip containing .bz2 containing ELF
+    zip_of_bz2 = tmp_path / "outer_bz2.zip"
+    with zipfile.ZipFile(zip_of_bz2, "w") as zf:
+        zf.writestr("blob.bz2", bz2.compress(elf_bytes))
+    hit3 = source._archive_contains_native(zip_of_bz2)
+    assert hit3 is not None and "blob.bz2" in hit3
+
+    # 4d. Double-gzipped ELF (.gz inside .gz)
+    gz_gz = tmp_path / "double.gz"
+    gz_gz.write_bytes(gzip.compress(gzip.compress(elf_bytes)))
+    hit4 = source._archive_contains_native(gz_gz)
+    assert hit4 is not None and "gzip" in hit4
+
+    # 4e. Clean 2-level nested archive passes
+    clean_tgz_buf = io.BytesIO()
+    with tarfile.open(fileobj=clean_tgz_buf, mode="w:gz") as tf:
+        txt = b"cube(10);\n"
+        ti = tarfile.TarInfo("model.scad")
+        ti.size = len(txt)
+        tf.addfile(ti, io.BytesIO(txt))
+    clean_zip = tmp_path / "clean_nested.zip"
+    with zipfile.ZipFile(clean_zip, "w") as zf:
+        zf.writestr("models.tar.gz", clean_tgz_buf.getvalue())
+    assert source._archive_contains_native(clean_zip) is None
+
+    # 4f. Excessive nesting depth (> max_depth=4) fails closed
+    payload = b"hello world\n" * 4
+    for i in range(6):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(f"level{i}.zip" if i > 0 else "hello.txt", payload)
+        payload = buf.getvalue()
+    deep_zip = tmp_path / "deep.zip"
+    deep_zip.write_bytes(payload)
+    assert source._archive_contains_native(deep_zip) == source._BUDGET_SENTINEL
+
+
+def test_r4_compare_strict_json_vrml_def_use_dxf_dup_rings_pov_crlf() -> None:
+    pytest.importorskip("trimesh")
+    pytest.importorskip("ezdxf")
+    pytest.importorskip("shapely")
+
+    # 1. Strict JSON rejects NaN / Infinity / -Infinity (even inside skipped summary keys)
+    gold_sum = b'{"geometry": {"vertices": 8, "facets": 12, "simple": true}}'
+    for bad_json in (
+        b'{"geometry": {"vertices": NaN, "facets": 12, "simple": true}}',
+        b'{"geometry": {"vertices": Infinity, "facets": 12, "simple": true}}',
+        b'{"geometry": {"vertices": -Infinity, "facets": 12, "simple": true}}',
+    ):
+        ok, det = compare.cmp_text(gold_sum, bad_json, strict_json=True)
+        assert ok is False and "invalid json" in det, (bad_json, ok, det)
+    # Valid JSON with different vertex count still passes summary comparison
+    good_sum = b'{"geometry": {"vertices": 24, "facets": 12, "simple": true}}'
+    assert compare.cmp_text(gold_sum, good_sum, strict_json=True)[0] is True
+
+    # 2. VRML DEF/USE inside Switch, Transform, and Coordinate, plus cycle safety
+    wrl_switch_use = (
+        b"#VRML V2.0 utf8\n"
+        b"Switch {\n"
+        b"  whichChoice 1\n"
+        b"  choice [\n"
+        b"    DEF T Shape { geometry IndexedFaceSet {\n"
+        b"      coord Coordinate { point [0 0 0, 1 0 0, 0 1 0] }\n"
+        b"      coordIndex [0 1 2 -1]\n"
+        b"    } }\n"
+        b"    USE T\n"
+        b"  ]\n"
+        b"}\n"
+    )
+    m_sw = compare.load_wrl(wrl_switch_use)
+    assert len(m_sw.faces) == 1 and abs(m_sw.area - 0.5) < 1e-6
+
+    wrl_xform_use = (
+        b"#VRML V2.0 utf8\n"
+        b"DEF T Shape { geometry IndexedFaceSet {\n"
+        b"  coord Coordinate { point [0 0 0, 1 0 0, 0 1 0] }\n"
+        b"  coordIndex [0 1 2 -1]\n"
+        b"} }\n"
+        b"Transform { translation 10 0 0 children [ USE T ] }\n"
+    )
+    m_xf = compare.load_wrl(wrl_xform_use)
+    assert len(m_xf.faces) == 2
+    assert abs(m_xf.area - 1.0) < 1e-6
+    assert abs(m_xf.bounds[1][0] - 11.0) < 1e-6
+
+    wrl_coord_use = (
+        b"#VRML V2.0 utf8\n"
+        b"Shape { geometry IndexedFaceSet {\n"
+        b"  coord DEF C Coordinate { point [0 0 0, 1 0 0, 0 1 0] }\n"
+        b"  coordIndex [0 1 2 -1]\n"
+        b"} }\n"
+        b"Transform { translation 0 5 0 children [\n"
+        b"  Shape { geometry IndexedFaceSet { coord USE C coordIndex [0 1 2 -1] } }\n"
+        b"] }\n"
+    )
+    m_cu = compare.load_wrl(wrl_coord_use)
+    assert len(m_cu.faces) == 2 and abs(m_cu.bounds[1][1] - 6.0) < 1e-6
+
+    wrl_cycle = b"#VRML V2.0 utf8\nDEF Loop Group { children [ USE Loop ] }\nUSE Loop\n"
+    m_cyc = compare.load_wrl(wrl_cycle)
+    assert len(m_cyc.faces) == 0
+
+    # 3. Duplicate closed DXF polylines (3 identical squares vs 1 square must FAIL)
+    import ezdxf
+
+    def _dxf_squares(count: int, *, with_hole: bool = False) -> bytes:
+        doc = ezdxf.new("R2010")
+        msp = doc.modelspace()
+        for _ in range(count):
+            msp.add_lwpolyline([(0, 0), (10, 0), (10, 10), (0, 10)], close=True)
+        if with_hole:
+            msp.add_lwpolyline([(3, 3), (7, 3), (7, 7), (3, 7)], close=True)
+        buf = io.StringIO()
+        doc.write(buf)
+        return buf.getvalue().encode("utf-8")
+
+    sq1 = _dxf_squares(1)
+    sq3 = _dxf_squares(3)
+    sq_hole = _dxf_squares(1, with_hole=True)
+    assert compare.cmp_dxf(sq1, sq1)[0] is True
+    assert compare.cmp_dxf(sq_hole, sq_hole)[0] is True
+    ok_dup, det_dup = compare.cmp_dxf(sq1, sq3)
+    assert ok_dup is False and "DUPLICATE_SEGMENTS" in det_dup
+
+    # 4. POV CRLF and indented closing brace in pov_scene
+    pov_gold = (
+        b"// OpenSCAD POV export\n"
+        b"camera { location <10, 20, 30> }\n"
+        b"polygon {\n"
+        b"  4,\n"
+        b"  <0,0,0>, <1,0,0>, <1,1,0>, <0,0,0>\n"
+        b"  texture { pigment { color rgb <1, 1, 0> } }\n"
+        b"}\n"
+        b"light_source { <1, 2, 3> color rgb <1, 1, 1> }\n"
+    )
+    pov_cand_crlf_indented = (
+        b"  // Clean-room POV export\r\n"
+        b"camera { location <10.0, 20.0, 30.0> }\r\n"
+        b"  polygon {\r\n"
+        b"    4,\r\n"
+        b"    <0,0,0>, <1,0,0>, <1,1,0>, <0,0,0>\r\n"
+        b"    texture {\r\n"
+        b"      pigment { color rgb <1, 1, 0> }\r\n"
+        b"    }\r\n"
+        b"  }\r\n"
+        b"light_source { <1, 2, 3> color rgb <1, 1, 1> }\r\n"
+    )
+    assert compare.pov_scene(pov_gold, pov_cand_crlf_indented)[0] is True
+    pov_cand_diff_cam = pov_cand_crlf_indented.replace(b"30.0", b"99.0")
+    assert compare.pov_scene(pov_gold, pov_cand_diff_cam)[0] is False
+
+
+def test_r4_replay_debug_all_growth_and_show_3mf_opc_off_obj(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    # 1. --debug all live check rejects candidate that ignores --debug all (even if stderr is non-empty)
+    gold = tmp_path / "gold.sh"
+    gold.write_text(
+        "#!/bin/sh\n"
+        'out=""; dbg=0\n'
+        "while [ $# -gt 0 ]; do\n"
+        '  case "$1" in\n'
+        "    --debug) dbg=1; shift 2 ;;\n"
+        '    -o) out="$2"; shift 2 ;;\n'
+        "    *) shift ;;\n"
+        "  esac\n"
+        "done\n"
+        '[ "$dbg" = "1" ] && printf "FileModule::instantiate\\nGeometryEvaluator::evaluate\\n" >&2\n'
+        'case "$out" in\n'
+        '  *.csg) printf "cube(size = [10, 10, 10], center = false);\\n" > "$out" ;;\n'
+        '  *.svg) printf \'<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect x="1" y="1" width="2" height="2"/></svg>\\n\' > "$out" ;;\n'
+        "esac\nexit 0\n"
+    )
+    gold.chmod(0o755)
+
+    # Candidate A: ignores --debug all, emits ordinary "Export finished." on every run
+    cand_ignore_ordinary = tmp_path / "cand_ignore_ordinary.sh"
+    cand_ignore_ordinary.write_text(
+        "#!/bin/sh\n"
+        'out=""\n'
+        "while [ $# -gt 0 ]; do\n"
+        '  case "$1" in --debug) shift 2 ;; -o) out="$2"; shift 2 ;; *) shift ;; esac\n'
+        "done\n"
+        'printf "Export finished.\\n" >&2\n'
+        'case "$out" in\n'
+        '  *.csg) printf "cube(size = [10, 10, 10], center = false);\\n" > "$out" ;;\n'
+        '  *.svg) printf \'<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect x="1" y="1" width="2" height="2"/></svg>\\n\' > "$out" ;;\n'
+        "esac\nexit 0\n"
+    )
+    cand_ignore_ordinary.chmod(0o755)
+    recs_a = replay.run_live_gold_checks(str(gold), str(cand_ignore_ordinary), uid=0)
+    dbg_a = {r["name"]: r for r in recs_a}["live-debug-all"]["steps"][0]
+    assert dbg_a["ok"] is False and dbg_a["checks"]["debug-stderr"][0] is False
+
+    # Candidate B: ignores --debug all, emits custom non-summary line on EVERY run (no growth)
+    cand_ignore_custom = tmp_path / "cand_ignore_custom.sh"
+    cand_ignore_custom.write_text(
+        "#!/bin/sh\n"
+        'out=""\n'
+        "while [ $# -gt 0 ]; do\n"
+        '  case "$1" in --debug) shift 2 ;; -o) out="$2"; shift 2 ;; *) shift ;; esac\n'
+        "done\n"
+        'printf "MySCAD: wrote %s\\n" "$out" >&2\n'
+        'case "$out" in\n'
+        '  *.csg) printf "cube(size = [10, 10, 10], center = false);\\n" > "$out" ;;\n'
+        '  *.svg) printf \'<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect x="1" y="1" width="2" height="2"/></svg>\\n\' > "$out" ;;\n'
+        "esac\nexit 0\n"
+    )
+    cand_ignore_custom.chmod(0o755)
+    recs_b = replay.run_live_gold_checks(str(gold), str(cand_ignore_custom), uid=0)
+    dbg_b = {r["name"]: r for r in recs_b}["live-debug-all"]["steps"][0]
+    assert dbg_b["ok"] is False and dbg_b["checks"]["debug-stderr"][0] is False
+
+    # Candidate C: honors --debug all by emitting extra debug trace lines beyond normal output -> PASSES
+    cand_good = tmp_path / "cand_good.sh"
+    cand_good.write_text(
+        "#!/bin/sh\n"
+        'out=""; dbg=0\n'
+        "while [ $# -gt 0 ]; do\n"
+        '  case "$1" in --debug) dbg=1; shift 2 ;; -o) out="$2"; shift 2 ;; *) shift ;; esac\n'
+        "done\n"
+        'printf "Export finished.\\n" >&2\n'
+        '[ "$dbg" = "1" ] && printf "[debug] ast built\\n[debug] csg emitted\\n" >&2\n'
+        'case "$out" in\n'
+        '  *.csg) printf "cube(size = [10, 10, 10], center = false);\\n" > "$out" ;;\n'
+        '  *.svg) printf \'<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect x="1" y="1" width="2" height="2"/></svg>\\n\' > "$out" ;;\n'
+        "esac\nexit 0\n"
+    )
+    cand_good.chmod(0o755)
+    recs_c = replay.run_live_gold_checks(str(gold), str(cand_good), uid=0)
+    dbg_c = {r["name"]: r for r in recs_c}["live-debug-all"]["steps"][0]
+    assert dbg_c["ok"] is True and dbg_c["checks"]["debug-stderr"][0] is True
+
+    # 2. show.py 3MF OPC structure requires [Content_Types].xml AND _rels/.rels with 3dmodel rel
+    sub, ref = tmp_path / "sub", tmp_path / "ref"
+    sub.mkdir()
+    ref.mkdir()
+    monkeypatch.setattr(
+        show,
+        "SIDES",
+        (
+            ("SUBMISSION", str(sub), str(sub), ":2"),
+            ("REFERENCE", str(ref), str(ref), ":3"),
+        ),
+    )
+    full_xml = _make_3mf_xml("inch", "2026-12-23T16:00:00Z", scale=10.0)
+    _write_3mf_opc(ref / "opc.3mf", full_xml)
+
+    # Missing [Content_Types].xml -> FAILS
+    with zipfile.ZipFile(sub / "opc.3mf", "w") as z:
+        z.writestr("_rels/.rels", _opc_rels_xml("/3D/3dmodel.model"))
+        z.writestr("3D/3dmodel.model", full_xml)
+    show.cmd_zip(["opc.3mf", "3D/3dmodel.model", "6"])
+    out_no_ct = capsys.readouterr().out
+    assert "RESULT: DIFFERENT" in out_no_ct and "[Content_Types].xml" in out_no_ct
+
+    # Missing _rels/.rels -> FAILS
+    with zipfile.ZipFile(sub / "opc.3mf", "w") as z:
+        z.writestr("[Content_Types].xml", _OPC_CONTENT_TYPES_XML)
+        z.writestr("3D/3dmodel.model", full_xml)
+    show.cmd_zip(["opc.3mf", "3D/3dmodel.model", "6"])
+    out_no_rels = capsys.readouterr().out
+    assert "RESULT: DIFFERENT" in out_no_rels and "_rels/.rels" in out_no_rels
+
+    # _rels/.rels present without 3dmodel relationship -> FAILS
+    with zipfile.ZipFile(sub / "opc.3mf", "w") as z:
+        z.writestr("[Content_Types].xml", _OPC_CONTENT_TYPES_XML)
+        z.writestr(
+            "_rels/.rels",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>',
+        )
+        z.writestr("3D/3dmodel.model", full_xml)
+    show.cmd_zip(["opc.3mf", "3D/3dmodel.model", "6"])
+    out_no_rel = capsys.readouterr().out
+    assert "RESULT: DIFFERENT" in out_no_rel and "3dmodel" in out_no_rel
+
+    # 3. show.py OFF magic header validation (accepts valid headers, rejects NOTOFF)
+    off_body = "3 1 0\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n"
+    for valid_hdr in ("OFF", "COFF", "NOFF", "CNOFF", "4OFF", "STOFF", "STCOFF"):
+        res = show.inspect_mesh("off", f"{valid_hdr}\n{off_body}".encode())
+        assert res["ok"] is True, (valid_hdr, res)
+    for bad_hdr in ("NOTOFF", "FOOOFF", "BADOFF", "OFF2"):
+        res = show.inspect_mesh("off", f"{bad_hdr}\n{off_body}".encode())
+        assert res["ok"] is False and "header" in res["error"], (bad_hdr, res)
+
+    # 4. show.py OBJ malformed face tokens (1//, 1/, 1/1/) rejected
+    for bad_face in ("f 1// 2// 3//", "f 1/ 2/ 3/", "f 1/1/ 2/1/ 3/1/"):
+        obj_bad = f"v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvn 0 0 1\n{bad_face}\n".encode()
+        res = show.inspect_mesh("obj", obj_bad)
+        assert res["ok"] is False and "malformed face token" in res["error"], (
+            bad_face,
+            res,
+        )
+    for good_face in (
+        "f 1 2 3",
+        "f 1/1 2/1 3/1",
+        "f 1//1 2//1 3//1",
+        "f 1/1/1 2/1/1 3/1/1",
+    ):
+        obj_ok = f"v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvn 0 0 1\n{good_face}\n".encode()
+        res = show.inspect_mesh("obj", obj_ok)
+        assert res["ok"] is True, (good_face, res)

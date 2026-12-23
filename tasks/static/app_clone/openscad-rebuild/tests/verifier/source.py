@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import bz2
+import contextlib
 import gzip
 import hashlib
 import hmac
@@ -26,6 +27,7 @@ import re
 import stat
 import subprocess
 import tarfile
+import tempfile
 import zipfile
 import zlib
 from pathlib import Path
@@ -373,6 +375,18 @@ def _is_local_header(
     )
 
 
+_LOCAL_PY_EXT_SUFFIXES = frozenset({".py", ".c", ".cc", ".cpp", ".cxx", ".pyx", ".rs"})
+_LOCAL_PY_EXT_NAMES = frozenset({"setup.py", "pyproject.toml", "CMakeLists.txt"})
+
+
+def _is_local_py_source_file(fname: str) -> bool:
+    """True when fname is a Python or compiled C/C++/Cython/Rust extension source/build file."""
+    return (
+        fname in _LOCAL_PY_EXT_NAMES
+        or Path(fname).suffix.lower() in _LOCAL_PY_EXT_SUFFIXES
+    )
+
+
 def _is_local_py_module(
     mod_name: str,
     path: Path,
@@ -380,7 +394,7 @@ def _is_local_py_module(
     *,
     local_files: list[tuple[str, Path]] | None = None,
 ) -> bool:
-    """True when mod_name resolves to a local regular .py module, package, or PEP-420 namespace package."""
+    """True when mod_name resolves to a local .py module, package, PEP-420 namespace, or C/C++ extension dir."""
     if root is not None and root.is_dir():
         try:
             root_res = root.resolve()
@@ -390,10 +404,12 @@ def _is_local_py_module(
         files = local_files if local_files is not None else _regular_files_under(root)
         for rel_posix, p in files:
             parts = rel_posix.split("/")
-            is_mod_file = parts[-1] == mod_file
-            # Matches both regular packages (<mod>/__init__.py) and PEP-420 namespace packages
-            # (<root>/.../<mod>/.../*.py without __init__.py).
-            is_pkg_file = parts[-1].endswith(".py") and mod_name in parts[:-1]
+            fname = parts[-1]
+            is_mod_file = fname == mod_file
+            # Matches regular packages (<mod>/__init__.py), PEP-420 namespace packages
+            # (<root>/.../<mod>/.../*.py), and local native extension packages
+            # (<root>/.../<mod>/.../{*.c,*.cc,*.cpp,*.cxx,*.pyx,*.rs,setup.py,pyproject.toml,CMakeLists.txt}).
+            is_pkg_file = mod_name in parts[:-1] and _is_local_py_source_file(fname)
             if is_mod_file or is_pkg_file:
                 try:
                     if stat.S_ISREG(p.lstat().st_mode) and p.resolve().is_relative_to(
@@ -416,7 +432,9 @@ def _is_local_py_module(
         ns_dir = path.parent / mod_name
         try:
             if not ns_dir.is_symlink() and ns_dir.is_dir():
-                for cand in ns_dir.rglob("*.py"):
+                for cand in ns_dir.rglob("*"):
+                    if not _is_local_py_source_file(cand.name):
+                        continue
                     try:
                         if stat.S_ISREG(cand.lstat().st_mode):
                             return True
@@ -464,44 +482,152 @@ def _uses_qt_path_simplified(code_only: bytes) -> bool:
     return False
 
 
-def _archive_contains_native(
-    path: Path, *, max_scan_bytes: int = _MAX_ARCHIVE_SCAN_BYTES
-) -> str | None:
-    """Return member name if path is an archive or compressed stream holding a prebuilt native binary.
+_ARCHIVE_EXTS = frozenset(
+    {".zip", ".tar", ".tgz", ".tbz2", ".txz", ".gz", ".bz2", ".xz"}
+)
+_MAX_ARCHIVE_DEPTH = 4
 
-    Scans all archive members up to max_scan_bytes (fail-closed if budget is exceeded so unchecked
-    members are never silently accepted) and handles corrupt compressed streams gracefully.
-    """
+
+def _looks_like_tar_header(block: bytes) -> bool:
+    """True when a 512-byte block has a valid POSIX/V7 tar header checksum."""
+    if len(block) < 512 or block[0] == 0:
+        return False
+    chk_field = block[148:156].rstrip(b"\0 ").lstrip(b" ")
+    if not chk_field:
+        return False
     try:
-        st_size = path.stat().st_size
-    except OSError:
-        return None
+        stored = int(chk_field, 8)
+    except ValueError:
+        return False
+    unsigned_sum = sum(block[:148]) + 8 * 32 + sum(block[156:512])
+    if stored == unsigned_sum:
+        return True
+    signed_sum = (
+        sum(b if b < 128 else b - 256 for b in block[:148])
+        + 8 * 32
+        + sum(b if b < 128 else b - 256 for b in block[156:512])
+    )
+    return stored == signed_sum
+
+
+def _might_be_archive(head: bytes, name: str) -> bool:
+    """True when a member's magic bytes or suffix indicate a nested archive or compressed stream."""
+    if head.startswith((b"PK\x03\x04", b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00")):
+        return True
+    if len(head) >= 263 and head[257:262] == b"ustar":
+        return True
+    if len(head) >= 512 and _looks_like_tar_header(head):
+        return True
+    return Path(name).suffix.lower() in _ARCHIVE_EXTS
+
+
+@contextlib.contextmanager
+def _open_compressed(head: bytes, fobj):
+    if head.startswith(b"\x1f\x8b"):
+        with gzip.GzipFile(fileobj=fobj, mode="rb") as cf:
+            yield "<gzip-payload>", cf
+    elif head.startswith(b"BZh"):
+        with bz2.BZ2File(fobj, "rb") as cf:
+            yield "<bz2-payload>", cf
+    else:
+        with lzma.LZMAFile(fobj, "rb") as cf:
+            yield "<xz-payload>", cf
+
+
+def _spool_into(
+    spooled,
+    stream,
+    prefix: bytes,
+    budget: list[int],
+    *,
+    already_charged: int = 0,
+) -> tuple[int, bool]:
+    """Read prefix + stream into spooled file while enforcing budget.
+
+    Returns (total_bytes, budget_exceeded).
+    """
+    total = len(prefix)
+    charged = already_charged
+    if total > charged:
+        budget[0] -= total - charged
+        charged = total
+    if budget[0] < 0:
+        return total, True
+    spooled.write(prefix)
+    while True:
+        chunk = stream.read(65536)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > charged:
+            budget[0] -= total - charged
+            charged = total
+        if budget[0] < 0:
+            return total, True
+        spooled.write(chunk)
+    spooled.seek(0)
+    return total, False
+
+
+def _scan_archive_fileobj(
+    fobj,
+    st_size: int,
+    name: str,
+    *,
+    budget: list[int],
+    depth: int,
+    max_depth: int,
+) -> str | None:
     if st_size < 16:
         return None
     try:
-        with path.open("rb") as f:
-            head = f.read(16)
-            tail_off = max(0, st_size - 65560)
-            f.seek(tail_off)
-            tail = f.read(65560)
+        fobj.seek(0)
+        head = fobj.read(16)
+        tail_off = max(0, st_size - 65560)
+        fobj.seek(tail_off)
+        tail = fobj.read(65560)
     except OSError:
         return None
 
     # 1. ZIP archives (including prefixed / self-extracting ZIPs with EOCD PK\x05\x06)
     if head.startswith(b"PK\x03\x04") or b"PK\x05\x06" in tail:
         try:
-            with zipfile.ZipFile(path, "r") as zf:
-                scanned = 0
+            fobj.seek(0)
+            with zipfile.ZipFile(fobj, "r") as zf:
                 for info in zf.infolist():
                     if info.is_dir():
                         continue
-                    scanned += 4096
-                    if scanned > max_scan_bytes:
+                    budget[0] -= 4096
+                    if budget[0] < 0:
                         return _BUDGET_SENTINEL
                     try:
                         with zf.open(info, "r") as mf:
-                            if mf.read(8).startswith(_NATIVE):
+                            mhead = mf.read(512)
+                            if mhead.startswith(_NATIVE):
                                 return info.filename
+                            if _might_be_archive(mhead, info.filename):
+                                if depth >= max_depth:
+                                    return _BUDGET_SENTINEL
+                                with tempfile.SpooledTemporaryFile(
+                                    max_size=4 << 20
+                                ) as spooled:
+                                    nsz, over = _spool_into(
+                                        spooled, mf, mhead, budget, already_charged=4096
+                                    )
+                                    if over:
+                                        return _BUDGET_SENTINEL
+                                    hit = _scan_archive_fileobj(
+                                        spooled,
+                                        nsz,
+                                        info.filename,
+                                        budget=budget,
+                                        depth=depth + 1,
+                                        max_depth=max_depth,
+                                    )
+                                if hit is not None:
+                                    if hit == _BUDGET_SENTINEL:
+                                        return _BUDGET_SENTINEL
+                                    return f"{info.filename} -> {hit}"
                     except (
                         zipfile.BadZipFile,
                         zlib.error,
@@ -526,23 +652,50 @@ def _archive_contains_native(
 
     # 2. TAR archives (V7, ustar, GNU, and .tar.gz / .tar.bz2 / .tar.xz)
     is_compressed = head.startswith((b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00"))
-    suffix_l = path.suffix.lower()
+    suffix_l = Path(name).suffix.lower()
     maybe_tar = (
         is_compressed or suffix_l in (".tar", ".tgz", ".tbz2", ".txz") or st_size >= 512
     )
+    was_tar = False
     if maybe_tar:
         try:
-            with tarfile.open(path, "r:*") as tf:
-                scanned = 0
+            fobj.seek(0)
+            with tarfile.open(fileobj=fobj, mode="r:*") as tf:
                 for member in tf:
-                    scanned += 512 + max(0, member.size)
-                    if scanned > max_scan_bytes:
+                    was_tar = True
+                    charged_sz = max(0, member.size)
+                    budget[0] -= 512 + charged_sz
+                    if budget[0] < 0:
                         return _BUDGET_SENTINEL
                     if not member.isfile():
                         continue
                     ef = tf.extractfile(member)
-                    if ef is not None and ef.read(8).startswith(_NATIVE):
+                    if ef is None:
+                        continue
+                    mhead = ef.read(512)
+                    if mhead.startswith(_NATIVE):
                         return member.name
+                    if _might_be_archive(mhead, member.name):
+                        if depth >= max_depth:
+                            return _BUDGET_SENTINEL
+                        with tempfile.SpooledTemporaryFile(max_size=4 << 20) as spooled:
+                            nsz, over = _spool_into(
+                                spooled, ef, mhead, budget, already_charged=charged_sz
+                            )
+                            if over:
+                                return _BUDGET_SENTINEL
+                            hit = _scan_archive_fileobj(
+                                spooled,
+                                nsz,
+                                member.name,
+                                budget=budget,
+                                depth=depth + 1,
+                                max_depth=max_depth,
+                            )
+                        if hit is not None:
+                            if hit == _BUDGET_SENTINEL:
+                                return _BUDGET_SENTINEL
+                            return f"{member.name} -> {hit}"
         except (
             tarfile.TarError,
             zlib.error,
@@ -554,29 +707,81 @@ def _archive_contains_native(
         ):
             pass
 
-    # 3. Single-file compressed streams (.gz, .bz2, .xz) wrapping a native binary directly
-    if head.startswith(b"\x1f\x8b"):
+    # 3. Single-file compressed streams (.gz, .bz2, .xz) wrapping a native binary or nested archive
+    if not was_tar and is_compressed:
         try:
-            with gzip.open(path, "rb") as gf:
-                if gf.read(8).startswith(_NATIVE):
-                    return "<gzip-payload>"
-        except (OSError, zlib.error, EOFError, RuntimeError, ValueError):
-            pass
-    elif head.startswith(b"BZh"):
-        try:
-            with bz2.open(path, "rb") as bf:
-                if bf.read(8).startswith(_NATIVE):
-                    return "<bz2-payload>"
-        except (OSError, EOFError, RuntimeError, ValueError):
-            pass
-    elif head.startswith(b"\xfd7zXZ\x00"):
-        try:
-            with lzma.open(path, "rb") as xf:
-                if xf.read(8).startswith(_NATIVE):
-                    return "<xz-payload>"
-        except (OSError, lzma.LZMAError, EOFError, RuntimeError, ValueError):
+            fobj.seek(0)
+            with _open_compressed(head, fobj) as (tag, cf):
+                mhead = cf.read(512)
+                if mhead.startswith(_NATIVE):
+                    return tag
+                inner_name = (
+                    name[: -len(suffix_l)]
+                    if suffix_l in (".gz", ".bz2", ".xz")
+                    else tag
+                )
+                if _might_be_archive(mhead, inner_name):
+                    if depth >= max_depth:
+                        return _BUDGET_SENTINEL
+                    with tempfile.SpooledTemporaryFile(max_size=4 << 20) as spooled:
+                        nsz, over = _spool_into(
+                            spooled, cf, mhead, budget, already_charged=0
+                        )
+                        if over:
+                            return _BUDGET_SENTINEL
+                        hit = _scan_archive_fileobj(
+                            spooled,
+                            nsz,
+                            inner_name,
+                            budget=budget,
+                            depth=depth + 1,
+                            max_depth=max_depth,
+                        )
+                    if hit is not None:
+                        if hit == _BUDGET_SENTINEL:
+                            return _BUDGET_SENTINEL
+                        return f"{tag} -> {hit}"
+        except (
+            OSError,
+            zlib.error,
+            lzma.LZMAError,
+            EOFError,
+            RuntimeError,
+            ValueError,
+        ):
             pass
     return None
+
+
+def _archive_contains_native(
+    path: Path,
+    *,
+    max_scan_bytes: int = _MAX_ARCHIVE_SCAN_BYTES,
+    max_depth: int = _MAX_ARCHIVE_DEPTH,
+) -> str | None:
+    """Return member name if path is an archive or compressed stream holding a prebuilt native binary.
+
+    Recursively inspects nested archives up to max_depth and max_scan_bytes (fail-closed if budget
+    or nesting depth is exceeded so unchecked members are never silently accepted).
+    """
+    try:
+        st_size = path.stat().st_size
+    except OSError:
+        return None
+    if st_size < 16:
+        return None
+    try:
+        with path.open("rb") as f:
+            return _scan_archive_fileobj(
+                f,
+                st_size,
+                path.name,
+                budget=[max_scan_bytes],
+                depth=0,
+                max_depth=max_depth,
+            )
+    except OSError:
+        return None
 
 
 def banned_use(
@@ -623,6 +828,83 @@ def banned_use(
     return None
 
 
+_ET_REL = 1
+_ET_EXEC = 2
+_ET_DYN = 3
+_NM_DEFINED_LINE_RE = re.compile(r"^\s*(?:[0-9a-fA-F]+\s+)?([A-Za-z?])\s+(.+?)\s*$")
+_NM_UNDEF_SYM_RE = re.compile(r"^\s*[Uwv]\s+(.+?)\s*$")
+_READELF_UNDEF_SYM_RE = re.compile(r"\sUND\s+(.+?)\s*$")
+_SYM_VERSION_RE = re.compile(r"@@?[^@\s]+(?:\s+\(\d+\))?$")
+
+
+def _elf_type(path: Path) -> int | None:
+    """Return ELF e_type (1=ET_REL, 2=ET_EXEC, 3=ET_DYN, ...) honoring e_ident[5], or None."""
+    try:
+        with path.open("rb") as f:
+            hdr = f.read(18)
+    except OSError:
+        return None
+    if len(hdr) < 18 or hdr[:4] != b"\x7fELF":
+        return None
+    ei_data = hdr[5]
+    if ei_data == 1:
+        return int.from_bytes(hdr[16:18], "little")
+    if ei_data == 2:
+        return int.from_bytes(hdr[16:18], "big")
+    return None
+
+
+def _norm_sym_name(raw: str) -> str:
+    """Strip trailing ELF symbol version annotations (e.g. @VER, @@VER, @VER (2))."""
+    return _SYM_VERSION_RE.sub("", raw.strip()).strip()
+
+
+def _parse_defined_symbols_text(text: str) -> set[str]:
+    """Parse symbol names from `nm -D --defined-only [-C]` output."""
+    syms: set[str] = set()
+    for line in text.splitlines():
+        m = _NM_DEFINED_LINE_RE.match(line)
+        if not m:
+            continue
+        sym_type, raw_name = m.group(1), m.group(2)
+        if sym_type in ("U", "w", "v"):
+            continue
+        name = _norm_sym_name(raw_name)
+        if name:
+            syms.add(name)
+    return syms
+
+
+def _extract_undefined_symbol(line: str) -> str | None:
+    """Extract normalized symbol name from an undefined nm or readelf -Ws symbol line."""
+    m = _NM_UNDEF_SYM_RE.match(line)
+    if m:
+        return _norm_sym_name(m.group(1))
+    m = _READELF_UNDEF_SYM_RE.search(line)
+    if m:
+        return _norm_sym_name(m.group(1))
+    return None
+
+
+def _elf_defined_dynamic_symbols(elf_path: Path) -> tuple[str, set[str]]:
+    """Collect defined dynamic symbols (demangled and mangled) exported by a local ET_DYN ELF."""
+    chunks: list[str] = []
+    for cmd in (
+        ["nm", "-D", "--defined-only", "-C", str(elf_path)],
+        ["nm", "-D", "--defined-only", str(elf_path)],
+    ):
+        try:
+            p = subprocess.run(
+                cmd, capture_output=True, text=True, timeout=30, check=False
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if p.returncode == 0 and p.stdout.strip():
+            chunks.append(p.stdout)
+    combined = "\n".join(chunks)
+    return combined, _parse_defined_symbols_text(combined)
+
+
 def _elf_undefined_symbols(elf_path: Path) -> str:
     """Inspect both .dynsym and .symtab undefined symbols unconditionally (covers stripped & unstripped ELFs)."""
     chunks: list[str] = []
@@ -657,7 +939,9 @@ def _elf_needed_libs(elf_path: Path) -> str:
     return p.stdout if p.returncode == 0 else ""
 
 
-def screen_symbols_text(sym_text: str) -> str | None:
+def screen_symbols_text(
+    sym_text: str, *, local_defined_syms: set[str] | frozenset[str] = frozenset()
+) -> str | None:
     """Check symbol-table and DT_NEEDED text for banned third-party geometry library imports."""
     if _BANNED_DT_NEEDED.search(sym_text):
         return "links a banned third-party geometry kernel"
@@ -668,14 +952,19 @@ def screen_symbols_text(sym_text: str) -> str | None:
         if _UNDEFINED_SYM_LINE.search(line) and _BANNED_IMPORTED_KERNEL_SYMBOLS.search(
             line
         ):
+            if local_defined_syms:
+                sym_name = _extract_undefined_symbol(line)
+                if sym_name and sym_name in local_defined_syms:
+                    continue
             return "links a banned third-party geometry kernel"
     return None
 
 
 def screen_built_artifacts(root: Path) -> str | None:
-    """Post-build check on ELF executables/shared libraries inside root (skipped for reference)."""
+    """Post-build check on linked ELF executables/shared libraries inside root (skipped for reference)."""
     if is_reference(root):
         return None
+    linked_elfs: list[tuple[Path, int]] = []
     for path in sorted(root.rglob("*")):
         try:
             st = path.lstat()
@@ -683,19 +972,36 @@ def screen_built_artifacts(root: Path) -> str | None:
             continue
         if not stat.S_ISREG(st.st_mode):
             continue
-        try:
-            with path.open("rb") as f:
-                head = f.read(4)
-        except OSError:
+        etype = _elf_type(path)
+        if etype not in (_ET_EXEC, _ET_DYN):
             continue
-        if head != b"\x7fELF":
-            continue
+        linked_elfs.append((path, etype))
+
+    needed_by_path: dict[Path, str] = {}
+    defined_by_path: dict[Path, set[str]] = {}
+    for path, etype in linked_elfs:
+        needed = _elf_needed_libs(path)
+        needed_by_path[path] = needed
+        if etype == _ET_DYN:
+            def_text, def_syms = _elf_defined_dynamic_symbols(path)
+            # Only collect defined symbols from clean-room local ET_DYN libraries
+            # (never exempt symbols exported by a .so that itself matches banned DT_NEEDED/symbols).
+            if not _BANNED_DT_NEEDED.search(needed) and not any(
+                pat.search(def_text) for pat, _ in _BANNED_SYMBOLS
+            ):
+                defined_by_path[path] = def_syms
+
+    for path, _etype in linked_elfs:
         sym_text = "\n".join(
             part
-            for part in (_elf_needed_libs(path), _elf_undefined_symbols(path))
+            for part in (needed_by_path[path], _elf_undefined_symbols(path))
             if part
         )
-        why = screen_symbols_text(sym_text)
+        local_syms: set[str] = set()
+        for other_p, syms in defined_by_path.items():
+            if other_p != path:
+                local_syms.update(syms)
+        why = screen_symbols_text(sym_text, local_defined_syms=local_syms)
         if why:
             rel = path.relative_to(root)
             return f"{rel} {why}; the geometry must be the submission's own"

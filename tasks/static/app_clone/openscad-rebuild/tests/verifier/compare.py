@@ -170,6 +170,10 @@ def numbers_close(g, c, rel=1e-9, abs_=1e-12):
     return True
 
 
+def _reject_json_constant(val):
+    raise ValueError(f"non-standard JSON constant: {val!r}")
+
+
 def cmp_text(g, c, *, allow_numeric_tol=True, strict_json=False):
     g, c = TIMESTAMP.sub(b"timestamp = T", g), TIMESTAMP.sub(b"timestamp = T", c)
     g, c = _trace(g), _trace(c)
@@ -177,7 +181,7 @@ def cmp_text(g, c, *, allow_numeric_tol=True, strict_json=False):
         return True, "identical"
     if allow_numeric_tol:
         # Validate JSON strictly BEFORE numeric-tolerance text matching so invalid JSON
-        # literals like `8.` never pass as "numbers within tolerance".
+        # literals like `8.` or `NaN`/`Infinity` never pass.
         if strict_json or g.lstrip()[:1] in (b"{", b"["):
             try:
                 jg = json.loads(g)
@@ -188,14 +192,15 @@ def cmp_text(g, c, *, allow_numeric_tol=True, strict_json=False):
                 gold_is_json = True
             if gold_is_json:
                 try:
-                    jc = json.loads(c)
+                    jc = json.loads(c, parse_constant=_reject_json_constant)
                 except (ValueError, UnicodeDecodeError, RecursionError) as e:
                     return False, f"invalid json: {e}"
                 return (cmp_json(jg, jc, 1e-4), "json")
         if numbers_close(g, c):
             return True, "numbers within tolerance"
         try:
-            jg, jc = json.loads(g), json.loads(c)
+            jg = json.loads(g)
+            jc = json.loads(c, parse_constant=_reject_json_constant)
             return (cmp_json(jg, jc, 1e-4), "json")
         except (ValueError, UnicodeDecodeError, RecursionError):
             pass
@@ -381,7 +386,7 @@ def _wrl_parse_node_list(text, *, single=False):
         elif tok == "USE":
             i = skip_ws(i)
             _, i = read_ident(i)
-            items.append("")
+            items.append(text[start:i])
         else:
             if tok == "DEF":
                 i = skip_ws(i)
@@ -438,41 +443,150 @@ def _wrl_extract_switch_choices(body):
     return []
 
 
-def _wrl_walk_nodes(text, cur_xform, out, state=None):
-    """Recursively walk VRML2 Transform, Switch, and IndexedFaceSet blocks, composing transforms."""
+def _wrl_collect_defs(text, defs):
+    """Collect VRML2 `DEF <name> <NodeType> { ... }` bindings in lexical order without emitting geometry."""
     import re
 
+    def_re = re.compile(
+        r'"(?:\\.|[^"\\])*"|\bDEF\s+([^\s,{}[\]"]+)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{'
+    )
+    pos = 0
+    n = len(text)
+    while pos < n:
+        m = def_re.search(text, pos)
+        if not m:
+            break
+        def_name = m.group(1)
+        if def_name is None:
+            pos = m.end()
+            continue
+        open_pos = m.end() - 1
+        close_pos = _wrl_find_matching(text, open_pos, "{", "}")
+        defs[def_name] = text[m.start(2) : close_pos + 1]
+        _wrl_collect_defs(text[open_pos + 1 : close_pos], defs)
+        pos = close_pos + 1
+
+
+def _wrl_walk_nodes(
+    text,
+    cur_xform,
+    out,
+    state=None,
+    *,
+    active_uses=frozenset(),
+    depth=0,
+    record_defs=True,
+):
+    """Recursively walk VRML2 Transform, Switch, IndexedFaceSet, DEF, and USE blocks, composing transforms."""
+    import re
+
+    if depth > 64:
+        return
     if state is None:
-        state = {"saw_switch": False}
-    node_re = re.compile(r'"(?:\\.|[^"\\])*"|\b(Transform|Switch|IndexedFaceSet)\s*\{')
+        state = {"saw_switch": False, "defs": {}, "use_count": 0}
+    else:
+        state.setdefault("defs", {})
+        state.setdefault("use_count", 0)
+    node_re = re.compile(
+        r'"(?:\\.|[^"\\])*"'
+        r'|\bDEF\s+([^\s,{}[\]"]+)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{'
+        r'|\bUSE\s+([^\s,{}[\]"]+)'
+        r"|\b(Transform|Switch|IndexedFaceSet)\s*\{"
+    )
+
+    def _handle_block(kind, body, next_active):
+        if kind == "Transform":
+            child_xform = cur_xform @ _wrl_transform_matrix(body)
+            _wrl_walk_nodes(
+                body,
+                child_xform,
+                out,
+                state,
+                active_uses=next_active,
+                depth=depth + 1,
+                record_defs=record_defs,
+            )
+        elif kind == "Switch":
+            state["saw_switch"] = True
+            top = _wrl_top_level_fields(body)
+            m_wc = re.search(r"\bwhichChoice\s+([+-]?\d+)\b", top)
+            which = int(m_wc.group(1)) if m_wc else -1
+            choices = _wrl_extract_switch_choices(body)
+            for idx, ch in enumerate(choices):
+                if idx == which and ch:
+                    _wrl_walk_nodes(
+                        ch,
+                        cur_xform,
+                        out,
+                        state,
+                        active_uses=next_active,
+                        depth=depth + 1,
+                        record_defs=record_defs,
+                    )
+                elif record_defs and ch:
+                    _wrl_collect_defs(ch, state["defs"])
+        elif kind == "IndexedFaceSet":
+            if record_defs:
+                _wrl_collect_defs(body, state["defs"])
+            out.append((body, cur_xform, dict(state["defs"])))
+        else:
+            _wrl_walk_nodes(
+                body,
+                cur_xform,
+                out,
+                state,
+                active_uses=next_active,
+                depth=depth + 1,
+                record_defs=record_defs,
+            )
+
     pos = 0
     n = len(text)
     while pos < n:
         m = node_re.search(text, pos)
         if not m:
             break
-        kind = m.group(1)
-        if kind is None:
+        def_name, def_kind, use_name, kind = (
+            m.group(1),
+            m.group(2),
+            m.group(3),
+            m.group(4),
+        )
+        if def_name is not None:
+            open_pos = m.end() - 1
+            close_pos = _wrl_find_matching(text, open_pos, "{", "}")
+            body = text[open_pos + 1 : close_pos]
+            if record_defs:
+                state["defs"][def_name] = text[m.start(2) : close_pos + 1]
+            _handle_block(def_kind, body, active_uses | {def_name})
+            pos = close_pos + 1
+        elif use_name is not None:
+            target = state["defs"].get(use_name)
+            if (
+                target
+                and use_name not in active_uses
+                and depth < 64
+                and state["use_count"] < 50000
+            ):
+                state["use_count"] += 1
+                _wrl_walk_nodes(
+                    target,
+                    cur_xform,
+                    out,
+                    state,
+                    active_uses=active_uses | {use_name},
+                    depth=depth + 1,
+                    record_defs=False,
+                )
             pos = m.end()
-            continue
-        open_pos = m.end() - 1
-        close_pos = _wrl_find_matching(text, open_pos, "{", "}")
-        body = text[open_pos + 1 : close_pos]
-        if kind == "Transform":
-            child_xform = cur_xform @ _wrl_transform_matrix(body)
-            _wrl_walk_nodes(body, child_xform, out, state)
-        elif kind == "Switch":
-            state["saw_switch"] = True
-            top = _wrl_top_level_fields(body)
-            m_wc = re.search(r"\bwhichChoice\s+([+-]?\d+)\b", top)
-            which = int(m_wc.group(1)) if m_wc else -1
-            if which >= 0:
-                choices = _wrl_extract_switch_choices(body)
-                if which < len(choices) and choices[which]:
-                    _wrl_walk_nodes(choices[which], cur_xform, out, state)
+        elif kind is not None:
+            open_pos = m.end() - 1
+            close_pos = _wrl_find_matching(text, open_pos, "{", "}")
+            body = text[open_pos + 1 : close_pos]
+            _handle_block(kind, body, active_uses)
+            pos = close_pos + 1
         else:
-            out.append((body, cur_xform))
-        pos = close_pos + 1
+            pos = m.end()
 
 
 def load_wrl(b):
@@ -484,11 +598,17 @@ def load_wrl(b):
     t = b.decode("utf-8", "replace")
     clean = _wrl_strip_comments(t)
     blocks = []
-    state = {"saw_switch": False}
+    state = {"saw_switch": False, "defs": {}, "use_count": 0}
     _wrl_walk_nodes(clean, np.eye(4, dtype=float), blocks, state)
     pairs = []
-    for blk, xform in blocks:
+    for blk, xform, defs_snap in blocks:
         mp = re.search(r"\bpoint\s*\[([^\]]*)\]", blk, re.DOTALL)
+        if not mp:
+            mu = re.search(r'\bcoord\s+USE\s+([^\s,{}[\]"]+)', blk)
+            if mu and mu.group(1) in defs_snap:
+                mp = re.search(
+                    r"\bpoint\s*\[([^\]]*)\]", defs_snap[mu.group(1)], re.DOTALL
+                )
         mc = re.search(r"\bcoordIndex\s*\[([^\]]*)\]", blk, re.DOTALL)
         if mp and mc:
             pairs.append((mp.group(1), mc.group(1), xform))
@@ -525,7 +645,7 @@ def load_pov(b):
     import numpy as np
     import trimesh
 
-    t = b.decode("utf-8", "replace")
+    t = b.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
     pts, faces = [], []
     for m in re.finditer(r"polygon\s*\{\s*(\d+)\s*,(.*?)texture", t, re.DOTALL):
         vs = [
@@ -540,16 +660,39 @@ def load_pov(b):
     return trimesh.Trimesh(np.array(pts).reshape(-1, 3), faces, process=False)
 
 
+def _strip_pov_polygons(text):
+    """Remove balanced `polygon { ... }` blocks from normalized POV-Ray text."""
+    import re
+
+    out = []
+    pos = 0
+    n = len(text)
+    pat = re.compile(r'"(?:\\.|[^"\\])*"|\bpolygon\s*\{')
+    while pos < n:
+        m = pat.search(text, pos)
+        if not m:
+            out.append(text[pos:])
+            break
+        if m.group(0).startswith('"'):
+            out.append(text[pos : m.end()])
+            pos = m.end()
+            continue
+        out.append(text[pos : m.start()])
+        open_pos = m.end() - 1
+        close_pos = _wrl_find_matching(text, open_pos, "{", "}")
+        pos = close_pos + 1
+    return "".join(out)
+
+
 def pov_scene(g, c):
     """Everything in a POV file except the mesh polygons (camera, lights, materials, colours),
     with numbers compared to 1e-6 relative."""
     import re
 
     def toks(b):
-        t = re.sub(
-            r"polygon\s*\{.*?\n\}\n", "", b.decode("utf-8", "replace"), flags=re.DOTALL
-        )
-        t = "\n".join(l for l in t.splitlines() if not l.startswith("//"))
+        t = b.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
+        t = "\n".join(l for l in t.splitlines() if not l.lstrip().startswith("//"))
+        t = _strip_pov_polygons(t)
         return re.findall(r"-?\d+\.?\d*(?:[eE][+-]?\d+)?|[A-Za-z_]+|[^\s\w]", t)
 
     a, b = toks(g), toks(c)
@@ -1222,6 +1365,9 @@ def dxf_extract(b):
         geom_boundary.buffer(1e-5, quad_segs=2) if not geom_boundary.is_empty else None
     )
     geom_buf_prep = prep(geom_buf) if geom_buf is not None else None
+    open_count = 0
+    interior_count = 0
+    ring_interior = 0
     if line_segs:
         poly_boundary = (
             unary_union([p.boundary for p in polys]) if polys else unary_union([])
@@ -1232,8 +1378,6 @@ def dxf_extract(b):
             else None
         )
         poly_buf_prep = prep(poly_buf) if poly_buf is not None else None
-        open_count = 0
-        interior_count = 0
         for seg in line_segs:
             if poly_buf is None or (
                 not poly_buf_prep.covers(seg) and seg.difference(poly_buf).length > 1e-4
@@ -1247,41 +1391,45 @@ def dxf_extract(b):
             extras["OPEN_SEGMENTS"] += open_count
         if interior_count:
             extras["INTERIOR_SEGMENTS"] += interior_count
-        if (
-            not open_count
-            and not interior_count
-            and line_geom is not None
-            and not line_geom.is_empty
-        ):
-            total_line_len = sum(seg.length for seg in line_segs)
-            if total_line_len > line_geom.boundary.length * (1.0 + 1e-3) + 1e-4:
-                extras["DUPLICATE_SEGMENTS"] += 1
     if raw_rings:
-        ring_interior = 0
         for r, raw_r in zip(rings, raw_rings):
             # Check raw polyline ring segments BEFORE Polygon(...).buffer(0) strips retraced
             # zero-area excursions (e.g. (5,0)->(5,-50)->(5,0)) or collapsed rings.
-            has_extra = False
-            if raw_r.length > 1e-4 and (
-                geom_buf is None
-                or (
-                    not geom_buf_prep.covers(raw_r)
-                    and raw_r.difference(geom_buf).length > 1e-4
+            has_extra = (
+                raw_r.length > 1e-4
+                and (
+                    geom_buf is None
+                    or (
+                        not geom_buf_prep.covers(raw_r)
+                        and raw_r.difference(geom_buf).length > 1e-4
+                    )
                 )
-            ):
-                has_extra = True
-            elif not r.is_empty and (
-                geom_buf is None
-                or (
-                    not geom_buf_prep.covers(r.boundary)
-                    and r.boundary.difference(geom_buf).length > 1e-4
+            ) or (
+                not r.is_empty
+                and (
+                    geom_buf is None
+                    or (
+                        not geom_buf_prep.covers(r.boundary)
+                        and r.boundary.difference(geom_buf).length > 1e-4
+                    )
                 )
-            ):
-                has_extra = True
+            )
             if has_extra:
                 ring_interior += 1
         if ring_interior:
             extras["INTERIOR_SEGMENTS"] += ring_interior
+    if (
+        (line_segs or raw_rings)
+        and not open_count
+        and not interior_count
+        and not ring_interior
+        and not geom.is_empty
+    ):
+        total_drawn_len = sum(seg.length for seg in line_segs) + sum(
+            raw_r.length for raw_r in raw_rings
+        )
+        if total_drawn_len > geom_boundary.length * (1.0 + 1e-3) + 1e-4:
+            extras["DUPLICATE_SEGMENTS"] += 1
     return geom, dict(sorted(extras.items()))
 
 

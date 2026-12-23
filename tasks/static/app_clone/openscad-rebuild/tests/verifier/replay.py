@@ -669,6 +669,11 @@ _DEBUG_ERR_RE = re.compile(
     r"\bunrecognized\b|"
     r"\b(?:unknown|unsupported|invalid)\s+(?:command[- ]line\s+)?(?:option|flag|argument)\b)"
 )
+_DEBUG_ORDINARY_STDERR_RE = re.compile(
+    r"(?i)^\s*(?:Total rendering time|Rendering finished|Geometries in cache|Geometry cache size"
+    r"|CGAL Polyhedrons in cache|CGAL cache size|Used file cache size|Saved backup file"
+    r"|Compiling design|Compile and preview finished|Export finished)\b"
+)
 
 
 def _ensure_live_dir(path: str, *, as_sub: bool, uid: int, mode: int = 0o700) -> None:
@@ -766,6 +771,19 @@ def run_live_gold_checks(gold_bin: str, cand_bin: str, uid: int = RUN_AS) -> lis
             as_sub=True,
             uid=uid,
         )
+        # Ensure m.scad is present for the baseline non-debug candidate run too
+        if not os.path.isfile(f"{s_dir}/m.scad"):
+            with open(f"{s_dir}/m.scad", "wb") as fh:
+                fh.write(b"cube(10);\n")
+            chown_tree(s_dir, uid)
+        c_plain_rc, _, c_plain_se = _run_live_one(
+            cand_bin,
+            ["-o", f"{s_dir}/plain.csg", f"{s_dir}/m.scad"],
+            s_dir,
+            s_home,
+            as_sub=True,
+            uid=uid,
+        )
         checks = {"rc": (str(c_rc) == str(g_rc), f"{c_rc} vs {g_rc}")}
         g_out = None
         if os.path.isfile(f"{g_dir}/out.csg"):
@@ -785,18 +803,49 @@ def run_live_gold_checks(gold_bin: str, cand_bin: str, uid: int = RUN_AS) -> lis
                 for ln in TIMING.sub("", c_se.decode("utf-8", "replace")).splitlines()
                 if ln.strip()
             ]
+            c_plain_lines = [
+                ln.strip()
+                for ln in TIMING.sub(
+                    "", c_plain_se.decode("utf-8", "replace")
+                ).splitlines()
+                if ln.strip()
+            ]
             g_has_err = any(_DEBUG_ERR_RE.search(ln) for ln in g_lines)
             c_err_lines = [ln for ln in c_lines if _DEBUG_ERR_RE.search(ln)]
-            c_non_err_lines = [ln for ln in c_lines if not _DEBUG_ERR_RE.search(ln)]
+            c_debug_lines = [
+                ln
+                for ln in c_lines
+                if not _DEBUG_ERR_RE.search(ln)
+                and not _DEBUG_ORDINARY_STDERR_RE.search(ln)
+            ]
+            c_plain_debug_lines = [
+                ln
+                for ln in c_plain_lines
+                if not _DEBUG_ERR_RE.search(ln)
+                and not _DEBUG_ORDINARY_STDERR_RE.search(ln)
+            ]
             if c_err_lines and not g_has_err:
                 checks["debug-stderr"] = (
                     False,
                     f"error/unsupported-option output on stderr with --debug all: {c_err_lines[0][:120]}",
                 )
-            elif not c_non_err_lines:
+            elif not c_debug_lines:
                 checks["debug-stderr"] = (
                     False,
-                    "no non-error debug output on stderr with --debug all",
+                    "no debug trace output on stderr with --debug all",
+                )
+            elif c_plain_rc != g_plain_rc:
+                checks["debug-stderr"] = (
+                    False,
+                    f"normal non-debug run failed ({c_plain_rc} vs {g_plain_rc})",
+                )
+            elif len(c_debug_lines) <= len(c_plain_debug_lines):
+                checks["debug-stderr"] = (
+                    False,
+                    (
+                        f"--debug all did not emit additional debug stderr vs normal run "
+                        f"({len(c_debug_lines)} vs {len(c_plain_debug_lines)} lines)"
+                    ),
                 )
             else:
                 checks["debug-stderr"] = (True, "")
