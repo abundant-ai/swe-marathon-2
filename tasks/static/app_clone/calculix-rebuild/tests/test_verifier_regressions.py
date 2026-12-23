@@ -2814,5 +2814,240 @@ class TestRound4AuditRegressions(unittest.TestCase):
         self.assertEqual(rc_named, 0, out_named)
 
 
+class TestRound5AuditRegressions(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="r5-audit-"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    # ---- Codex R5 #1: concatenated multi-member .tar.gz/.tar.bz2/.tar.xz in source.py ----
+    def test_source_concatenated_multimember_compressed_tar(self):
+        import bz2
+        import gzip
+        import io
+        import lzma
+        import tarfile
+        import zipfile
+
+        def make_tar_bytes(entries: list[tuple[str, bytes]]) -> bytes:
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w") as tf:
+                for name, data in entries:
+                    ti = tarfile.TarInfo(name)
+                    ti.size = len(data)
+                    tf.addfile(ti, io.BytesIO(data))
+            return buf.getvalue()
+
+        clean_py = b"def helper():\n    return 1\n"
+        pyc_bytes = b"\xcb\x0d\r\n" + b"\x00" * 16
+        split_tar = make_tar_bytes([("clean.py", clean_py), ("helper.pyc", pyc_bytes)])
+        split_at = 1024  # boundary right after clean.py's header + 512-byte data block
+
+        root = self.tmp / "r5_multimember"
+        root.mkdir()
+
+        # 1. Split tar (clean.py + helper.pyc) across 2 concatenated gz / bz2 / xz members -> all deleted
+        for ext, comp in (("tar.gz", gzip.compress), ("tar.bz2", bz2.compress), ("tar.xz", lzma.compress)):
+            p = root / f"split_compiled.{ext}"
+            p.write_bytes(comp(split_tar[:split_at]) + comp(split_tar[split_at:]))
+        # Also test two separate .tar.gz archives concatenated (zero EOF blocks between them)
+        two_tars = (
+            gzip.compress(make_tar_bytes([("clean.py", clean_py)]))
+            + gzip.compress(make_tar_bytes([("helper.pyc", pyc_bytes)]))
+        )
+        p_two = root / "two_tars.tar.gz"
+        p_two.write_bytes(two_tars)
+        # Also test nested split .tar.gz inside a .zip
+        p_zip = root / "nested_split.zip"
+        with zipfile.ZipFile(p_zip, "w") as zf:
+            zf.writestr("inner.tar.gz", gzip.compress(split_tar[:split_at]) + gzip.compress(split_tar[split_at:]))
+
+        with mock.patch.object(source, "screen_file", return_value=None):
+            rej, deleted = source.prepare_source(root)
+        self.assertIsNone(rej)
+        self.assertEqual(deleted, 5)
+        self.assertEqual(list(root.iterdir()), [])
+
+        # 2. Split source-only tar (clean.c + copied upstream stolen.f) caught by _screen_archive & _screen_archive_bytes
+        clean_c = b"int clean_fn(void) { return 0; }\n"
+        stolen_f = b"      subroutine stolen_arpack()\n      return\n      end\n"
+        src_tar = make_tar_bytes([("clean.c", clean_c), ("stolen.f", stolen_f)])
+
+        for ext, comp in (("tar.gz", gzip.compress), ("tar.bz2", bz2.compress), ("tar.xz", lzma.compress)):
+            p_src = root / f"split_copied.{ext}"
+            p_src.write_bytes(comp(src_tar[:split_at]) + comp(src_tar[split_at:]))
+            with mock.patch.object(source, "screen_file",
+                                   side_effect=lambda f, langs: "dsaupd.f (10/10)" if f.read() == stolen_f else None):
+                rej_s, del_s = source.prepare_source(root)
+            self.assertIsNotNone(rej_s, ext)
+            self.assertIn("stolen.f", rej_s, ext)
+            self.assertEqual(del_s, 0, ext)
+            p_src.unlink()
+
+        # Nested inside a .zip -> caught by _screen_archive_bytes
+        p_zip_src = root / "nested_copied.zip"
+        with zipfile.ZipFile(p_zip_src, "w") as zf:
+            zf.writestr("pkg.tar.gz", gzip.compress(src_tar[:split_at]) + gzip.compress(src_tar[split_at:]))
+        with mock.patch.object(source, "screen_file",
+                               side_effect=lambda f, langs: "dsaupd.f (10/10)" if f.read() == stolen_f else None):
+            rej_z, del_z = source.prepare_source(root)
+        self.assertIsNotNone(rej_z)
+        self.assertIn("stolen.f", rej_z)
+        self.assertEqual(del_z, 0)
+        p_zip_src.unlink()
+
+        # 3. Clean concatenated multi-member .tar.gz is preserved
+        clean_tar = make_tar_bytes([("a.c", clean_c), ("b.c", clean_c)])
+        p_ok = root / "clean_multi.tar.gz"
+        p_ok.write_bytes(gzip.compress(clean_tar[:split_at]) + gzip.compress(clean_tar[split_at:]))
+        with mock.patch.object(source, "screen_file", return_value=None):
+            rej_ok, del_ok = source.prepare_source(root)
+        self.assertIsNone(rej_ok)
+        self.assertEqual(del_ok, 0)
+        self.assertTrue(p_ok.exists())
+
+    # ---- Codex R5 #3: cua_broker rewritten files not double-charged ----
+    def test_cua_broker_rewritten_files_no_double_charging(self):
+        import os
+
+        def make_broker(name: str):
+            base = self.tmp / name
+            cua_root = base / "cua"
+            sub_dir = cua_root / "sub"
+            ux_dir = base / "ux"
+            sub_dir.mkdir(parents=True)
+            ux_dir.mkdir(parents=True)
+            return cua_broker.Broker(str(ux_dir), cua_root=str(cua_root), sub_uid=os.getuid()), sub_dir, ux_dir
+
+        with mock.patch.object(cua_broker, "MAX_START_BYTES", 1000):
+            # (a) CGX writes 600 -> CCX runs -> CGX rewrites SAME 600 file (in-place + atomic replace) -> PASS
+            b1, sub1, ux1 = make_broker("rewrite_600")
+            with b1.quota_lock:
+                b1._account_quota_locked(cua_broker.submission_snapshot(b1.cua_root, b1.sub_uid))
+                r_cgx = {"op": "run-submission", "bytes": 0, "flagged": False, "paths": {}}
+                b1.active_runs.append(r_cgx)
+            mesh = sub1 / "mesh.msh"
+            mesh.write_bytes(b"A" * 600)
+            os.utime(mesh, ns=(1_000_000_000, 1_000_000_000))
+            with b1.quota_lock:
+                b1._account_quota_locked(cua_broker.submission_snapshot(b1.cua_root, b1.sub_uid))
+                r_ccx = {"op": "run-submission-ccx", "bytes": 0, "flagged": False, "paths": {}}
+                b1.active_runs.append(r_ccx)
+            (sub1 / "job.frd").write_bytes(b"B" * 100)
+            with b1.quota_lock:
+                b1._account_quota_locked(cua_broker.submission_snapshot(b1.cua_root, b1.sub_uid), owner=r_ccx)
+            # In-place rewrite of same 600-byte file with new mtime
+            mesh.write_bytes(b"C" * 600)
+            os.utime(mesh, ns=(2_000_000_000, 2_000_000_000))
+            with b1.quota_lock:
+                b1._account_quota_locked(cua_broker.submission_snapshot(b1.cua_root, b1.sub_uid))
+            # Atomic temp+rename replacement (new inode + new mtime, same 600 bytes)
+            tmp_mesh = sub1 / ".mesh.tmp"
+            tmp_mesh.write_bytes(b"D" * 600)
+            tmp_mesh.replace(mesh)
+            os.utime(mesh, ns=(3_000_000_000, 3_000_000_000))
+            with b1.quota_lock:
+                b1._account_quota_locked(cua_broker.submission_snapshot(b1.cua_root, b1.sub_uid), owner=r_cgx)
+            self.assertFalse((ux1 / "over_limit.txt").exists())
+            self.assertEqual(r_cgx["bytes"], 600)
+
+            # (b) Solo launch writing 1500 (> 1000) -> FAIL
+            b2, sub2, ux2 = make_broker("solo_1500")
+            with b2.quota_lock:
+                b2._account_quota_locked(cua_broker.submission_snapshot(b2.cua_root, b2.sub_uid))
+                r_solo = {"op": "run-submission", "bytes": 0, "flagged": False, "paths": {}}
+                b2.active_runs.append(r_solo)
+            (sub2 / "big.msh").write_bytes(b"S" * 1500)
+            with b2.quota_lock:
+                b2._account_quota_locked(cua_broker.submission_snapshot(b2.cua_root, b2.sub_uid), owner=r_solo)
+            self.assertTrue((ux2 / "over_limit.txt").exists())
+
+            # (c) CGX growing rewritten file past limit (600 -> 1100) -> FAIL
+            b3, sub3, ux3 = make_broker("rewrite_grow_1100")
+            with b3.quota_lock:
+                b3._account_quota_locked(cua_broker.submission_snapshot(b3.cua_root, b3.sub_uid))
+                r_g3 = {"op": "run-submission", "bytes": 0, "flagged": False, "paths": {}}
+                b3.active_runs.append(r_g3)
+            m3 = sub3 / "mesh.msh"
+            m3.write_bytes(b"A" * 600)
+            with b3.quota_lock:
+                b3._account_quota_locked(cua_broker.submission_snapshot(b3.cua_root, b3.sub_uid))
+                r_c3 = {"op": "run-submission-ccx", "bytes": 0, "flagged": False, "paths": {}}
+                b3.active_runs.append(r_c3)
+                b3._account_quota_locked(cua_broker.submission_snapshot(b3.cua_root, b3.sub_uid), owner=r_c3)
+            m3.write_bytes(b"E" * 1100)
+            with b3.quota_lock:
+                b3._account_quota_locked(cua_broker.submission_snapshot(b3.cua_root, b3.sub_uid), owner=r_g3)
+            self.assertTrue((ux3 / "over_limit.txt").exists())
+
+            # (d) Subsequent fresh launch rewriting a prior launch's 900-byte file to 1200 -> FAIL
+            b4, sub4, ux4 = make_broker("fresh_launch_rewrite_1200")
+            with b4.quota_lock:
+                b4._account_quota_locked(cua_broker.submission_snapshot(b4.cua_root, b4.sub_uid))
+                r1 = {"op": "run-submission-ccx", "bytes": 0, "flagged": False, "paths": {}}
+                b4.active_runs.append(r1)
+            f4 = sub4 / "out.frd"
+            f4.write_bytes(b"1" * 900)
+            with b4.quota_lock:
+                b4._account_quota_locked(cua_broker.submission_snapshot(b4.cua_root, b4.sub_uid), owner=r1)
+            self.assertFalse((ux4 / "over_limit.txt").exists())
+            with b4.quota_lock:
+                b4._account_quota_locked(cua_broker.submission_snapshot(b4.cua_root, b4.sub_uid))
+                r2 = {"op": "run-submission-ccx", "bytes": 0, "flagged": False, "paths": {}}
+                b4.active_runs.append(r2)
+            f4.write_bytes(b"2" * 1200)
+            with b4.quota_lock:
+                b4._account_quota_locked(cua_broker.submission_snapshot(b4.cua_root, b4.sub_uid), owner=r2)
+            self.assertTrue((ux4 / "over_limit.txt").exists())
+
+    # ---- Codex R5 #4: compare_vtu rejects commented <AppendedData>, misplaced <AppendedData>, and compressor= ----
+    def test_vtu_rejects_commented_appended_data_and_declared_compressor(self):
+        valid_vtu = _make_sample_vtu([0.0, 0.0, 0.0, 1.0, 0.0, 0.0], [0, 1])
+        self.assertIsNotNone(compare._parse_vtu(valid_vtu))
+        self.assertTrue(compare.compare_vtu(valid_vtu, valid_vtu)[0])
+
+        # 1. Commented-out <AppendedData> MUST be rejected (not matched via raw-bytes regex)
+        commented_vtu = valid_vtu.replace(
+            b'<AppendedData encoding="raw">',
+            b'<!-- <AppendedData encoding="raw">',
+        ).replace(
+            b"</AppendedData>",
+            b"</AppendedData> -->",
+        )
+        self.assertIsNone(compare._parse_vtu(commented_vtu))
+        ok_cmt, _ = compare.compare_vtu(valid_vtu, commented_vtu)
+        self.assertFalse(ok_cmt)
+
+        # 2. A harmless XML comment mentioning <AppendedData> BEFORE the real <AppendedData> STILL parses & passes
+        comment_before_real = valid_vtu.replace(
+            b'<AppendedData encoding="raw">',
+            b'<!-- dummy <AppendedData encoding="raw">_xxx</AppendedData> -->\n  <AppendedData encoding="raw">',
+            1,
+        )
+        self.assertIsNotNone(compare._parse_vtu(comment_before_real))
+        self.assertTrue(compare.compare_vtu(valid_vtu, comment_before_real)[0])
+
+        # 3. <AppendedData> nested inside <UnstructuredGrid> instead of direct child of <VTKFile> MUST be rejected
+        app_start = valid_vtu.index(b'  <AppendedData encoding="raw">')
+        app_end = valid_vtu.index(b"</AppendedData>") + len(b"</AppendedData>")
+        app_block = valid_vtu[app_start:app_end]
+        nested_vtu = (
+            valid_vtu[:app_start].replace(b"  </UnstructuredGrid>\n", app_block + b"\n  </UnstructuredGrid>\n")
+            + valid_vtu[app_end:]
+        )
+        self.assertIsNone(compare._parse_vtu(nested_vtu))
+
+        # 4. Declared compressor= attribute on <VTKFile> with uncompressed AppendedData payload MUST be rejected
+        comp_vtu = valid_vtu.replace(
+            b'header_type="UInt32">',
+            b'header_type="UInt32" compressor="vtkZLibDataCompressor">',
+            1,
+        )
+        self.assertIsNone(compare._parse_vtu(comp_vtu))
+        ok_comp, _ = compare.compare_vtu(valid_vtu, comp_vtu)
+        self.assertFalse(ok_comp)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -934,6 +934,12 @@ def _clip(msg: str, limit: int = MAX_DETAIL_CHARS) -> str:
     return msg[:limit - 3] + "..."
 
 
+_VTU_APPENDED_RE = re.compile(
+    rb"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>|(<AppendedData\b[^>]*>)",
+    re.DOTALL,
+)
+
+
 def _parse_vtu(data: bytes):
     """Parse a VTK XML UnstructuredGrid (.vtu) with optional raw AppendedData.
     Returns dict(pieces=..., arrays=[(meta, is_int, values), ...]) or None on invalid VTU."""
@@ -941,9 +947,16 @@ def _parse_vtu(data: bytes):
     import xml.etree.ElementTree as ET
     if not data or b"<VTKFile" not in data[:4096]:
         return None
-    m_open = re.search(rb"<AppendedData\b[^>]*>", data)
+    m_open = None
+    for m in _VTU_APPENDED_RE.finditer(data):
+        if m.group(1) is not None:
+            m_open = m
+            break
     raw = b""
+    has_appended = False
     if m_open:
+        if m_open.group(0).endswith(b"/>"):
+            return None
         m_close = re.search(rb"</AppendedData>", data[m_open.end():])
         if not m_close:
             return None
@@ -951,12 +964,14 @@ def _parse_vtu(data: bytes):
             open_tag = ET.fromstring(m_open.group(0)[:-1] + b"/>")
         except (ET.ParseError, LookupError, UnicodeError, ValueError):
             return None
+        if open_tag.tag != "AppendedData":
+            return None
         enc = open_tag.attrib.get("encoding", "base64").strip().lower()
         if enc not in ("raw", "base64"):
             return None
         inner = data[m_open.end():m_open.end() + m_close.start()]
         us = inner.find(b"_")
-        if us < 0:
+        if us < 0 or inner[:us].strip():
             return None
         payload = inner[us + 1:]
         if enc == "base64":
@@ -967,6 +982,7 @@ def _parse_vtu(data: bytes):
                 return None
         else:
             raw = payload
+        has_appended = True
         xml_bytes = data[:m_open.start()] + b"<AppendedData/>" + data[m_open.end() + m_close.end():]
     else:
         xml_bytes = data
@@ -975,6 +991,19 @@ def _parse_vtu(data: bytes):
     except (ET.ParseError, LookupError, UnicodeError, ValueError):
         return None
     if root.tag != "VTKFile" or root.attrib.get("type") != "UnstructuredGrid":
+        return None
+    if "compressor" in root.attrib:
+        return None
+    for el in root:
+        if el.tag not in ("UnstructuredGrid", "AppendedData"):
+            return None
+    appended_els = [el for el in root if el.tag == "AppendedData"]
+    if len(appended_els) != len(root.findall(".//AppendedData")):
+        return None
+    if has_appended:
+        if len(appended_els) != 1:
+            return None
+    elif appended_els:
         return None
     endian = ">" if root.attrib.get("byte_order") == "BigEndian" else "<"
     hdr_type = root.attrib.get("header_type", "UInt32")
@@ -1044,6 +1073,8 @@ def _parse_vtu(data: bytes):
                 total_values += len(vals)
                 arrays.append((meta, is_int, vals))
             elif fmt == "appended":
+                if not has_appended:
+                    return False
                 off = _safe_int(child.attrib.get("offset", ""))
                 if off is None:
                     return False

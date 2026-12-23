@@ -96,12 +96,19 @@ def submission_snapshot(root: str = CUA_ROOT, sub_uid: int = SUB_UID) -> dict[st
     return snap
 
 
+def modified_files(before: dict[str, tuple[int, int, int]] | None,
+                   after: dict[str, tuple[int, int, int]] | None) -> dict[str, int] | None:
+    """Files created or modified between `before` and `after`: relpath -> new size; None on overflow."""
+    if before is None or after is None:
+        return None
+    return {k: v[0] for k, v in after.items() if before.get(k) != v}
+
+
 def bytes_written(before: dict[str, tuple[int, int, int]] | None,
                   after: dict[str, tuple[int, int, int]] | None) -> int | None:
     """Total bytes in files created or modified between `before` and `after`; None on entry overflow."""
-    if before is None or after is None:
-        return None
-    return sum(v[0] for k, v in after.items() if before.get(k) != v)
+    changed = modified_files(before, after)
+    return None if changed is None else sum(changed.values())
 
 
 class Broker:
@@ -114,6 +121,7 @@ class Broker:
         self.quota_lock = threading.Lock()
         self.active_runs: list[dict] = []
         self.shared_bytes: int = 0
+        self.shared_paths: dict[str, int] = {}
         self.last_snap: dict[str, tuple[int, int, int]] | None = None
 
     def record_over_limit(self, msg: str) -> None:
@@ -123,14 +131,14 @@ class Broker:
     def _account_quota_locked(self, snap: dict[str, tuple[int, int, int]] | None,
                               owner: dict | None = None) -> None:
         """Account bytes written since `self.last_snap` without double-charging overlapping
-        launches:
-        - When a single launch is active, all bytes written during that interval belong strictly
-          to it and are enforced against MAX_START_BYTES (1 GiB).
-        - When multiple launches overlap, bytes written during the overlap go into
-          `self.shared_bytes` and are enforced against the sum of remaining budgets across the
-          active launches. When a launch exits (`owner is not None`), it absorbs up to its own
-          remaining budget from `self.shared_bytes`; any leftover unabsorbed bytes when down to
-          one active launch are provably attributable to that surviving launch."""
+        launches or in-place rewrites of files a launch already wrote:
+        - When a single launch is active, each modified path is charged only for net growth above
+          that launch's per-path high-water mark (`paths[k]`) and enforced against MAX_START_BYTES.
+        - When multiple launches overlap, net growth above the active/shared per-path high-water
+          mark goes into `self.shared_bytes` and is enforced against the sum of remaining budgets
+          across the active launches. When a launch exits (`owner is not None`), it absorbs up to
+          its own remaining budget from `self.shared_bytes`; any leftover unabsorbed bytes when
+          down to one active launch are provably attributable to that surviving launch."""
         target = owner if owner is not None else (self.active_runs[-1] if self.active_runs else None)
         if snap is None:
             if target is not None and not target["flagged"]:
@@ -141,23 +149,41 @@ class Broker:
                 self.active_runs.remove(owner)
                 if not self.active_runs:
                     self.shared_bytes = 0
+                    self.shared_paths.clear()
             return
         if self.active_runs and self.last_snap is not None:
-            wrote = bytes_written(self.last_snap, snap)
-            if wrote is None:
+            changed = modified_files(self.last_snap, snap)
+            if changed is None:
                 if target is not None and not target["flagged"]:
                     target["flagged"] = True
                     self.record_over_limit(
                         f"the submission left more than {MAX_ENTRIES} entries under {self.cua_root} during {target['op']}")
             elif len(self.active_runs) == 1:
                 sole = self.active_runs[0]
-                sole["bytes"] += wrote
+                paths = sole.setdefault("paths", {})
+                delta = 0
+                for k, sz in changed.items():
+                    prev = paths.get(k, 0)
+                    if sz > prev:
+                        delta += sz - prev
+                        paths[k] = sz
+                sole["bytes"] += delta
                 if sole["bytes"] > MAX_START_BYTES and not sole["flagged"]:
                     sole["flagged"] = True
                     self.record_over_limit(
                         f"a {sole['op']} start wrote {sole['bytes']} bytes of files (limit {MAX_START_BYTES} per start)")
             else:
-                self.shared_bytes += wrote
+                delta = 0
+                for k, sz in changed.items():
+                    prev = max(
+                        self.shared_paths.get(k, 0),
+                        *(r.setdefault("paths", {}).get(k, 0) for r in self.active_runs),
+                    )
+                    if sz > prev:
+                        delta += sz - prev
+                    if sz > self.shared_paths.get(k, 0):
+                        self.shared_paths[k] = sz
+                self.shared_bytes += delta
                 active_cap = sum(max(0, MAX_START_BYTES - r["bytes"]) for r in self.active_runs)
                 if self.shared_bytes > active_cap and target is not None and not target["flagged"]:
                     target["flagged"] = True
@@ -174,18 +200,20 @@ class Broker:
                 sole = self.active_runs[0]
                 sole["bytes"] += self.shared_bytes
                 self.shared_bytes = 0
+                self.shared_paths.clear()
                 if sole["bytes"] > MAX_START_BYTES and not sole["flagged"]:
                     sole["flagged"] = True
                     self.record_over_limit(
                         f"a {sole['op']} start wrote at least {sole['bytes']} bytes of files "
                         f"(limit {MAX_START_BYTES} per start)")
-            elif not self.active_runs:
-                if self.shared_bytes > 0 and not owner["flagged"]:
+            elif len(self.active_runs) <= 1:
+                if not self.active_runs and self.shared_bytes > 0 and not owner["flagged"]:
                     owner["flagged"] = True
                     self.record_over_limit(
                         f"overlapping starts exceeded the {MAX_START_BYTES} bytes-per-start limit "
                         f"by {self.shared_bytes} bytes")
                 self.shared_bytes = 0
+                self.shared_paths.clear()
 
     def infra_error(self, msg: str) -> None:
         with open(os.path.join(self.ux, "infra_error.txt"), "a") as f:
@@ -350,7 +378,7 @@ class Broker:
         with self.quota_lock:
             before = submission_snapshot(self.cua_root, self.sub_uid)
             self._account_quota_locked(before)
-            run_state = {"op": op, "bytes": 0, "flagged": False}
+            run_state = {"op": op, "bytes": 0, "flagged": False, "paths": {}}
             if before is None:
                 run_state["flagged"] = True
                 self.record_over_limit(

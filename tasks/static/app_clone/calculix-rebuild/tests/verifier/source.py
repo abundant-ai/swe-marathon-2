@@ -25,6 +25,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import lzma
@@ -676,11 +677,53 @@ def _zip_obj_has_compiled(fileobj, depth: int, budget: list[int]) -> bool:
     return False
 
 
+class _StreamLimitError(Exception):
+    pass
+
+
+class _BoundedStream:
+    """Wrap a sequential binary stream and raise _StreamLimitError once more than `limit` bytes are read."""
+
+    def __init__(self, f, limit: int) -> None:
+        self._f = f
+        self._limit = limit
+        self._seen = 0
+
+    def read(self, n: int = -1) -> bytes:
+        rem = self._limit - self._seen
+        if rem < 0:
+            raise _StreamLimitError()
+        cap = rem + 1
+        req = cap if (n is None or n < 0 or n > cap) else n
+        data = self._f.read(req)
+        self._seen += len(data)
+        if self._seen > self._limit:
+            raise _StreamLimitError()
+        return data
+
+
+@contextlib.contextmanager
+def _open_tar_stream(fileobj, head: bytes, limit: int | None = None):
+    """Open a plain or gzip/bzip2/xz-compressed tar stream. Compressed streams are decoded via
+    GzipFile/BZ2File/LZMAFile first so concatenated multi-member archives are read in full
+    instead of stopping at the first compressed member's EOF."""
+    import tarfile
+    cap = MAX_TAR_BYTES if limit is None else limit
+    if head.startswith(_PACKED):
+        with _open_packed_obj(fileobj, head) as decomp:
+            with tarfile.open(fileobj=_BoundedStream(decomp, cap), mode="r|", ignore_zeros=True) as t:
+                yield t
+    else:
+        with tarfile.open(fileobj=_BoundedStream(fileobj, cap), mode="r|", ignore_zeros=True) as t:
+            yield t
+
+
 def _tar_obj_has_compiled(fileobj, depth: int, budget: list[int]) -> tuple[bool, bool]:
     """Return (is_tar, has_compiled) for a plain or compressed tar stream."""
-    import tarfile
+    head = fileobj.read(8)
+    fileobj.seek(0)
     try:
-        with tarfile.open(fileobj=fileobj, mode="r|*") as t:
+        with _open_tar_stream(fileobj, head) as t:
             for m in t:
                 if m.offset_data + m.size > MAX_TAR_BYTES:
                     return True, True
@@ -690,6 +733,8 @@ def _tar_obj_has_compiled(fileobj, depth: int, budget: list[int]) -> tuple[bool,
                 if ef is not None and _stream_is_compiled(m.name, ef, depth, budget):
                     return True, True
         return True, False
+    except _StreamLimitError:
+        return True, True
     except Exception:   # noqa: BLE001 - not a tar archive, or a damaged one: nothing to unpack with tar
         return False, False
 
@@ -866,7 +911,6 @@ def _screen_archive_member(mname: str, mdata: bytes, depth: int, budget: list[in
 def _screen_archive_bytes(name: str, data: bytes, depth: int, budget: list[int]) -> str | None:
     """Recursively screen text/source members inside a nested zip, tar, or compressed stream."""
     import io
-    import tarfile
     import zipfile
 
     if _is_zip_bytes(data):
@@ -894,7 +938,7 @@ def _screen_archive_bytes(name: str, data: bytes, depth: int, budget: list[int])
     if data.startswith(_PACKED) or _is_tar_header(data):
         is_tar = False
         try:
-            with tarfile.open(fileobj=io.BytesIO(data), mode="r|*") as t:
+            with _open_tar_stream(io.BytesIO(data), data[:8]) as t:
                 for m in t:
                     is_tar = True
                     if not m.isreg():
@@ -909,6 +953,8 @@ def _screen_archive_bytes(name: str, data: bytes, depth: int, budget: list[int])
                     found = _screen_archive_member(m.name, mdata, depth, budget)
                     if found:
                         return found
+        except _StreamLimitError:
+            return "archive too large to screen"
         except Exception:  # noqa: BLE001
             pass
         if is_tar:
@@ -939,7 +985,6 @@ def _screen_archive(path: Path, f, head: bytes) -> str | None:
     import bz2
     import gzip
     import io
-    import tarfile
     import zipfile
 
     budget = [MAX_NESTED_BYTES]
@@ -972,7 +1017,7 @@ def _screen_archive(path: Path, f, head: bytes) -> str | None:
     if head.startswith(_PACKED) or _is_tar(path, f, head):
         is_tar = False
         try:
-            with tarfile.open(path, "r|*") as t:
+            with path.open("rb") as tf, _open_tar_stream(tf, head) as t:
                 total = 0
                 for m in t:
                     is_tar = True
@@ -990,6 +1035,8 @@ def _screen_archive(path: Path, f, head: bytes) -> str | None:
                     found = _screen_archive_member(m.name, data, 0, budget)
                     if found:
                         return found
+        except _StreamLimitError:
+            return "archive too large to screen"
         except Exception:  # noqa: BLE001
             pass
         if is_tar:
