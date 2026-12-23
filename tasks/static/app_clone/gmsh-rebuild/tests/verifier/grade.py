@@ -52,6 +52,7 @@ WORK, HOMES, CTRL = Path("/work"), Path("/tmp/case-homes"), Path("/tmp/gmsh-ctrl
 GOLD_TIMEOUT = 300
 CRASH = {"124", "134", "137", "139", "-9", "-6", "-11"}
 MAX_UNSTABLE = 0.03            # more unstable components than this voids the grading
+MAX_UNSTABLE_NO_SETARCH = 0.15 # allowance when sandbox blocks setarch -R (ASLR across gold A/B/C)
 MAX_DROPPED = 0.05             # nor more than this share of a family's cases dropped live
 FAMILY_ALIAS = {}              # family name in CASES -> reported family
 CAND_FSIZE = 4 * 2**30         # largest file the submission may write
@@ -777,7 +778,8 @@ def main() -> int:
     graded = [r for r in results if r["status"] == "graded"]
     n_comp = sum(r["components"] for r in graded)
     n_unst = sum(len(r.get("unstable", [])) for r in results if r["status"] in ("graded", "no-output"))
-    if not graded or n_unst > MAX_UNSTABLE * (n_comp + n_unst):
+    max_unstable = MAX_UNSTABLE if SETARCH_ON else MAX_UNSTABLE_NO_SETARCH
+    if not graded or n_unst > max_unstable * (n_comp + n_unst):
         raise GradingError(f"gold not reproducible: {n_unst} of {n_comp + n_unst} components differ between A and B")
     fams: dict[str, dict] = {}
     for r in results:
