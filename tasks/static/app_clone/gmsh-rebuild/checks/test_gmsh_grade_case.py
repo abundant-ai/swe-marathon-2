@@ -219,3 +219,210 @@ def test_no_harvest_case_ends_with_bare_trailing_ls():
     for p in (task / "tests/verifier/harvest/features").rglob("cmd"):
         s = p.read_text().strip()
         assert not re.search(r"(?<!done);\s*ls$", s), f"bare trailing '; ls' in {p}"
+
+
+def test_start_xvfb_with_retry_switches_display_and_rewrites_xauth(tmp_path, monkeypatch):
+    import pytest
+
+    auth_dir = tmp_path / "auth"
+    auth_dir.mkdir()
+    cand_auth = tmp_path / "home" / ".Xauthority"
+    cand_auth.parent.mkdir()
+
+    displays = iter([210, 211])
+    xauth_calls: list[tuple[Path, int, str]] = []
+    sleeps: list[float] = []
+
+    def fake_write_xauth(path: Path, disp: int, cookie: str, uid: int | None = None) -> None:
+        xauth_calls.append((path, disp, cookie))
+        path.write_text(f":{disp} {cookie}\n")
+
+    class FakeProc:
+        def __init__(self, rc):
+            self.returncode = rc
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            pass
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+    def fake_popen(cmd, stdout=None, stderr=None, **kw):
+        disp = int(cmd[1].lstrip(":"))
+        assert "-noreset" in cmd
+        if disp == 210:
+            stderr.write(b"Fatal server error: Server is already active for display 210\n")
+            stderr.flush()
+            return FakeProc(1)
+        return FakeProc(None)
+
+    class OkRun:
+        returncode = 0
+
+    real_exists = Path.exists
+
+    def fake_exists(self):
+        if str(self) == "/tmp/.X11-unix/X211":
+            return True
+        return real_exists(self)
+
+    monkeypatch.setattr(grade, "_write_xauth", fake_write_xauth)
+    monkeypatch.setattr(grade.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(grade.subprocess, "run", lambda *a, **kw: OkRun())
+    monkeypatch.setattr(grade.time, "sleep", lambda s: sleeps.append(s))
+    monkeypatch.setattr(Path, "exists", fake_exists)
+
+    proc, actual_disp, server_auth = grade._start_xvfb_with_retry(
+        auth_dir, cand_auth=cand_auth, prefix="srv", retries=3, alloc_display=lambda: next(displays),
+    )
+    assert isinstance(proc, FakeProc)
+    assert actual_disp == 211
+    assert server_auth == auth_dir / "srv_211.xauth"
+    assert not (auth_dir / "srv_210.xauth").exists()
+    assert server_auth.exists()
+    assert cand_auth.read_text().startswith(":211 ")
+    assert [(p.name, d) for p, d, _ in xauth_calls] == [
+        ("srv_210.xauth", 210), (".Xauthority", 210),
+        ("srv_211.xauth", 211), (".Xauthority", 211),
+    ]
+    assert sleeps == [0.3]
+
+    # When all attempts fail, GradingError must include the captured Xvfb stderr.
+    displays_fail = iter([300, 301])
+
+    def fake_popen_fail(cmd, stdout=None, stderr=None, **kw):
+        stderr.write(b"xkbcomp failed: transient error on startup\n")
+        stderr.flush()
+        return FakeProc(1)
+
+    monkeypatch.setattr(grade.subprocess, "Popen", fake_popen_fail)
+    with pytest.raises(grade.GradingError) as excinfo:
+        grade._start_xvfb_with_retry(
+            auth_dir, cand_auth=cand_auth, prefix="srv", retries=2, alloc_display=lambda: next(displays_fail),
+        )
+    msg = str(excinfo.value)
+    assert "Xvfb :301 exited with 1" in msg
+    assert "xkbcomp failed: transient error on startup" in msg
+    assert not (auth_dir / "srv_301.xauth").exists()
+    assert not (auth_dir / "srv_301.xauth.stderr").exists()
+    assert not cand_auth.exists()
+
+
+def test_stop_xvfb_terminates_before_killing():
+    import subprocess
+
+    class CleanProc:
+        def __init__(self):
+            self.calls: list[str] = []
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            self.calls.append("terminate")
+
+        def kill(self):
+            self.calls.append("kill")
+
+        def wait(self, timeout=None):
+            self.calls.append(f"wait:{timeout}")
+            return 0
+
+    clean = CleanProc()
+    grade._stop_xvfb(clean, 29998)
+    assert clean.calls == ["terminate", "wait:2"]
+
+    class StubbornProc(CleanProc):
+        def wait(self, timeout=None):
+            self.calls.append(f"wait:{timeout}")
+            if timeout is not None:
+                raise subprocess.TimeoutExpired(["Xvfb"], timeout)
+            return -9
+
+    stubborn = StubbornProc()
+    grade._stop_xvfb(stubborn, 29999)
+    assert stubborn.calls == ["terminate", "wait:2", "kill", "wait:None"]
+
+
+def test_next_display_wraps_cleanly(monkeypatch):
+    monkeypatch.setattr(grade, "_NEXT_DISPLAY", grade.CASE_DISPLAY_MAX)
+    assert grade._next_display() == grade.CASE_DISPLAY_MAX
+    assert grade._next_display() == grade.CASE_DISPLAY_MIN
+    assert grade._next_display() == grade.CASE_DISPLAY_MIN + 1
+
+
+def test_run_case_uses_fresh_display_per_candidate_gui_case(tmp_path, monkeypatch):
+    import queue
+
+    monkeypatch.setattr(grade, "WORK", tmp_path / "work")
+    monkeypatch.setattr(grade, "HOMES", tmp_path / "homes")
+    (tmp_path / "work").mkdir()
+    (tmp_path / "homes").mkdir()
+
+    c = tmp_path / "cases" / "f_gui" / "sample"
+    c.mkdir(parents=True)
+    (c / "cmd").write_text("true\n")
+    (c / "kind").write_text("gui\n")
+
+    seen_env_displays: list[str] = []
+    stopped_displays: list[int] = []
+    next_disps = iter([501, 502])
+
+    class FakeProc:
+        pid = 999999
+
+        def wait(self, timeout=None):
+            return 0
+
+    def fake_write_xauth(path, disp, cookie, uid=None):
+        path.write_text(f":{disp} {cookie}\n")
+
+    def fake_popen(cmd, env=None, **kw):
+        seen_env_displays.append(env["DISPLAY"])
+        return FakeProc()
+
+    monkeypatch.setattr(grade, "_next_display", lambda: next(next_disps))
+    monkeypatch.setattr(grade, "_write_xauth", fake_write_xauth)
+    monkeypatch.setattr(grade, "_start_xvfb", lambda d, af: FakeProc())
+    monkeypatch.setattr(grade, "_stop_xvfb", lambda p, d: stopped_displays.append(d))
+    monkeypatch.setattr(grade, "chown_tree", lambda *a, **kw: None)
+    monkeypatch.setattr(grade.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(grade, "collect", lambda *a, **kw: None)
+    monkeypatch.setattr(grade.os, "killpg", lambda *a, **kw: None)
+
+    q: queue.Queue = queue.Queue()
+    q.put(0)  # single concurrency slot token
+    grade.run_case(c, tmp_path / "tree", tmp_path / "out1", tmp_path / "prog", 10001, 10.0, q, auth_dir=tmp_path)
+    grade.run_case(c, tmp_path / "tree", tmp_path / "out2", tmp_path / "prog", 10001, 10.0, q, auth_dir=tmp_path)
+
+    assert seen_env_displays == [":501", ":502"]
+    assert stopped_displays == [501, 502]
+    assert q.get_nowait() == 0
+
+
+def test_kill_all_xvfb_waits_for_pgrep(monkeypatch):
+    calls: list[list[str]] = []
+    pgrep_rcs = iter([0, 0, 1])
+
+    class R:
+        def __init__(self, rc):
+            self.returncode = rc
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        if cmd[0] == "pgrep":
+            return R(next(pgrep_rcs))
+        return R(0)
+
+    monkeypatch.setattr(grade.subprocess, "run", fake_run)
+    monkeypatch.setattr(grade.time, "sleep", lambda s: None)
+
+    grade._kill_all_xvfb(timeout=5.0)
+    assert calls[0] == ["pkill", "-KILL", "-x", "Xvfb"]
+    assert calls[1:] == [["pgrep", "-x", "Xvfb"]] * 3

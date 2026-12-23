@@ -34,12 +34,14 @@ import platform
 import queue
 import secrets
 import shutil
-import tempfile
 import signal
 import stat
 import subprocess
 import sys
+import tempfile
+import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -59,10 +61,32 @@ NONET_ON = False                # set by --nonet (seccomp fallback when unshare 
 SETARCH_ON = True               # probed in main(): disabled when the sandbox refuses setarch -R
 CAND_CASE_BYTES = 6 * 2**30    # outputs kept per submission case
 DISPLAYS = 110
+CASE_DISPLAY_MIN = DISPLAYS + 100
+CASE_DISPLAY_MAX = 30000
+XVFB_RETRIES = 5
+_DISPLAY_LOCK = threading.Lock()
+_NEXT_DISPLAY = CASE_DISPLAY_MIN
 
 
 class GradingError(Exception):
     pass
+
+
+def _next_display() -> int:
+    """Allocate a fresh X display number, wrapping cleanly without immediate reuse."""
+    global _NEXT_DISPLAY
+    with _DISPLAY_LOCK:
+        disp = _NEXT_DISPLAY
+        _NEXT_DISPLAY = CASE_DISPLAY_MIN if disp >= CASE_DISPLAY_MAX else disp + 1
+        return disp
+
+
+def _read_tail(path: Path, limit: int = 1000) -> str:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+    return text[-limit:] if len(text) > limit else text
 
 
 def _write_xauth(path: Path, disp: int, cookie: str, uid: int | None = None) -> None:
@@ -85,13 +109,18 @@ def _start_xvfb(disp: int, auth_file: Path) -> subprocess.Popen:
     """Start one authenticated Xvfb display (no -ac) and wait until it answers."""
     Path(f"/tmp/.X{disp}-lock").unlink(missing_ok=True)
     Path(f"/tmp/.X11-unix/X{disp}").unlink(missing_ok=True)
-    p = subprocess.Popen(
-        ["Xvfb", f":{disp}", "-screen", "0", "1600x1000x24", "-nolisten", "tcp", "-auth", str(auth_file)],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
-    deadline = time.monotonic() + 60
-    xenv = {"PATH": "/usr/bin:/bin", "XAUTHORITY": str(auth_file)}
+    err_path = auth_file.parent / f"{auth_file.name}.stderr"
+    err_path.unlink(missing_ok=True)
+    p: subprocess.Popen | None = None
     try:
+        with open(err_path, "wb") as err_f:
+            p = subprocess.Popen(
+                ["Xvfb", f":{disp}", "-screen", "0", "1600x1000x24", "-nolisten", "tcp",
+                 "-noreset", "-auth", str(auth_file)],
+                stdout=subprocess.DEVNULL, stderr=err_f,
+            )
+        deadline = time.monotonic() + 60
+        xenv = {"PATH": "/usr/bin:/bin", "XAUTHORITY": str(auth_file)}
         while True:
             if p.poll() is not None:
                 raise GradingError(f"Xvfb :{disp} exited with {p.returncode}")
@@ -104,16 +133,74 @@ def _start_xvfb(disp: int, auth_file: Path) -> subprocess.Popen:
                 raise GradingError(f"Xvfb :{disp} did not answer within 60 s")
             time.sleep(0.15)
     except (GradingError, subprocess.TimeoutExpired) as e:
-        p.kill()
-        p.wait()
-        raise GradingError(str(e)) from e
+        if p is not None:
+            _stop_xvfb(p, disp)
+        detail = _read_tail(err_path)
+        msg = f"{e} (stderr: {detail})" if detail else str(e)
+        raise GradingError(msg) from e
+    finally:
+        err_path.unlink(missing_ok=True)
 
 
 def _stop_xvfb(p: subprocess.Popen, disp: int) -> None:
-    p.kill()
-    p.wait()
+    if p.poll() is None:
+        try:
+            p.terminate()
+        except ProcessLookupError:
+            pass
+        try:
+            p.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            try:
+                p.kill()
+            except ProcessLookupError:
+                pass
+            p.wait()
     Path(f"/tmp/.X{disp}-lock").unlink(missing_ok=True)
     Path(f"/tmp/.X11-unix/X{disp}").unlink(missing_ok=True)
+
+
+def _kill_all_xvfb(timeout: float = 5.0) -> None:
+    """Kill all running Xvfb processes and wait until none remain."""
+    subprocess.run(["pkill", "-KILL", "-x", "Xvfb"], check=False)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if subprocess.run(["pgrep", "-x", "Xvfb"], stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL, check=False).returncode != 0:
+            break
+        time.sleep(0.05)
+
+
+def _start_xvfb_with_retry(
+    auth_dir: Path,
+    cand_auth: Path | None = None,
+    prefix: str = "srv",
+    retries: int = XVFB_RETRIES,
+    alloc_display: Callable[[], int] | None = None,
+) -> tuple[subprocess.Popen, int, Path]:
+    """Start an authenticated Xvfb on a fresh display, retrying with new display numbers on transient failure."""
+    pick = alloc_display or _next_display
+    last_err: GradingError | None = None
+    attempts = max(1, retries)
+    for attempt in range(attempts):
+        disp = pick()
+        cookie = secrets.token_hex(16)
+        server_auth = auth_dir / f"{prefix}_{disp}.xauth"
+        try:
+            _write_xauth(server_auth, disp, cookie)
+            if cand_auth is not None:
+                _write_xauth(cand_auth, disp, cookie)
+            proc = _start_xvfb(disp, server_auth)
+            return proc, disp, server_auth
+        except GradingError as e:
+            server_auth.unlink(missing_ok=True)
+            last_err = e
+            if attempt + 1 < attempts:
+                time.sleep(0.3 * (attempt + 1))
+    if cand_auth is not None:
+        cand_auth.unlink(missing_ok=True)
+    assert last_err is not None
+    raise last_err
 
 
 def cases(root: Path) -> list[Path]:
@@ -126,17 +213,14 @@ def cid(c: Path) -> str:
 
 def start_displays(n: int, auth_dir: Path) -> tuple[list[tuple[subprocess.Popen, int]], dict[int, Path]]:
     """Start n pooled authenticated Xvfb displays (used for trusted gold phases)."""
-    subprocess.run(["pkill", "-x", "Xvfb"], check=False)
-    time.sleep(1)
+    _kill_all_xvfb()
     procs: list[tuple[subprocess.Popen, int]] = []
     auths: dict[int, Path] = {}
     try:
-        for i in range(n):
-            d = DISPLAYS + i
-            af = auth_dir / f"gold_{d}.xauth"
-            _write_xauth(af, d, secrets.token_hex(16))
+        for _ in range(n):
+            proc, d, af = _start_xvfb_with_retry(auth_dir, prefix="gold")
             auths[d] = af
-            procs.append((_start_xvfb(d, af), d))
+            procs.append((proc, d))
     except Exception:
         stop_displays(procs)
         raise
@@ -252,24 +336,27 @@ def run_case(c: Path, tree: Path, out: Path, prog: Path, uid: int | None, timeou
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "GMSH": str(prog / "bin/gmsh"), "HOME": str(home),
            "TMPDIR": str(home / "tmp"), "OMP_NUM_THREADS": "1", "PYTHONPATH": str(pydir or prog / "lib"),
            "LIBGL_ALWAYS_SOFTWARE": "1", "PYTHONDONTWRITEBYTECODE": "1", "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
-    disp = displays.get() if kind == "gui" else None
+    slot = displays.get() if kind == "gui" else None
     case_xvfb: subprocess.Popen | None = None
+    actual_disp: int | None = None
     server_auth: Path | None = None
     try:
-        if disp is not None:
-            env["DISPLAY"] = f":{disp}"
+        if slot is not None:
             if uid is not None:
-                # Per-case authenticated Xvfb (no -ac, fresh MIT-MAGIC-COOKIE-1) so concurrent
-                # candidate cases cannot access each other's displays and stale processes die cleanly.
-                cookie = secrets.token_hex(16)
-                server_auth = (auth_dir or dst) / f"srv_{disp}.xauth"
+                # Per-case authenticated Xvfb (no -ac, fresh MIT-MAGIC-COOKIE-1) on a fresh display
+                # number so concurrent candidate cases cannot access each other's displays and
+                # teardown never races with immediate display-number reuse.
                 cand_auth = home / ".Xauthority"
-                _write_xauth(server_auth, disp, cookie)
-                _write_xauth(cand_auth, disp, cookie)
-                case_xvfb = _start_xvfb(disp, server_auth)
+                case_xvfb, actual_disp, server_auth = _start_xvfb_with_retry(
+                    auth_dir or dst, cand_auth=cand_auth, prefix="srv",
+                )
+                env["DISPLAY"] = f":{actual_disp}"
                 env["XAUTHORITY"] = str(cand_auth)
-            elif gold_auths and disp in gold_auths:
-                env["XAUTHORITY"] = str(gold_auths[disp])
+            else:
+                actual_disp = slot
+                env["DISPLAY"] = f":{actual_disp}"
+                if gold_auths and actual_disp in gold_auths:
+                    env["XAUTHORITY"] = str(gold_auths[actual_disp])
         if uid is not None:
             chown_tree(w, uid)
             chown_tree(home, uid)
@@ -290,12 +377,12 @@ def run_case(c: Path, tree: Path, out: Path, prog: Path, uid: int | None, timeou
                 pass
             p.wait()
     finally:
-        if case_xvfb is not None and disp is not None:
-            _stop_xvfb(case_xvfb, disp)
+        if case_xvfb is not None and actual_disp is not None:
+            _stop_xvfb(case_xvfb, actual_disp)
         if server_auth is not None:
             server_auth.unlink(missing_ok=True)
-        if disp is not None:
-            displays.put(disp)
+        if slot is not None:
+            displays.put(slot)
     (dst / "rc").write_text(f"{rc}\n")
     (dst / "time").write_text(f"{time.time() - t0:.3f}\n")
     collect(w, since, dst, CAND_CASE_BYTES if uid is not None else None)
@@ -315,14 +402,15 @@ def phase(tag: str, todo: list[Path], tree: Path, out: Path, prog: Path, uid: in
     os.chmod(auth_dir, 0o700)
     xs: list[tuple[subprocess.Popen, int]] = []
     gold_auths: dict[int, Path] = {}
+    displays: queue.Queue = queue.Queue()
     if uid is None:
         xs, gold_auths = start_displays(jobs, auth_dir)
+        for _, d in xs:
+            displays.put(d)
     else:
-        subprocess.run(["pkill", "-x", "Xvfb"], check=False)
-        time.sleep(0.5)
-    displays: queue.Queue = queue.Queue()
-    for i in range(jobs):
-        displays.put(DISPLAYS + i)
+        _kill_all_xvfb()
+        for i in range(jobs):
+            displays.put(i)
     t0 = time.time()
     try:
         with ThreadPoolExecutor(jobs) as ex:
