@@ -7,6 +7,7 @@ import gzip
 import hashlib
 import io
 import json
+import math
 import os
 import stat
 import struct
@@ -1871,3 +1872,149 @@ def test_load_tests_excludes_unstable_shorted_drc_pair(tmp_path: Path):
     (ds / "tests.jsonl").write_text("\n".join(lines) + "\n")
     loaded = V.load_tests(ds)
     assert [t.record for t in loaded] == ["records/c00001.json"]
+
+
+def test_easyeda_gr_arc_geometric_matching_and_large_bipartite_groups(tmp_path: Path):
+    def _board_with_items(*items: str) -> bytes:
+        body = "\n".join(f"  {it}" for it in items)
+        return (
+            "(kicad_pcb\n"
+            "  (version 20241229)\n"
+            '  (layers (0 "F.Cu" signal) (44 "Edge.Cuts" user))\n'
+            '  (net 0 "")\n'
+            f"{body}\n"
+            ")\n"
+        ).encode()
+
+    def _gr_arc(
+        x1: float, y1: float, xm: float, ym: float, x2: float, y2: float
+    ) -> str:
+        return (
+            f"(gr_arc (start {x1:.6f} {y1:.6f}) (mid {xm:.6f} {ym:.6f}) "
+            f'(end {x2:.6f} {y2:.6f}) (stroke (width 0.254) (type default)) (layer "Edge.Cuts"))'
+        )
+
+    p = tmp_path / "arc_board.kicad_pcb"
+
+    # Base semicircle: center (10, 20), radius 5, endpoints (5, 20) and (15, 20), top bulge (y > 20)
+    base = _board_with_items(_gr_arc(5.0, 20.0, 10.0, 25.0, 15.0, 20.0))
+
+    # 1. Reversed (start, end) with same mid -> PASS
+    p.write_bytes(_board_with_items(_gr_arc(15.0, 20.0, 10.0, 25.0, 5.0, 20.0)))
+    assert (
+        C.compare_invariant_file(base, str(p), "out/board.kicad_pcb", "/e", "/g")
+        is None
+    )
+
+    # 2. Different mid sample along the exact same circular arc (forward & reversed) -> PASS
+    ang = math.radians(30.0)
+    mx, my = 10.0 + 5.0 * math.cos(ang), 20.0 + 5.0 * math.sin(ang)
+    for got_arc in (
+        _gr_arc(5.0, 20.0, mx, my, 15.0, 20.0),
+        _gr_arc(15.0004, 20.0002, mx, my, 4.9997, 19.9998),
+    ):
+        p.write_bytes(_board_with_items(got_arc))
+        assert (
+            C.compare_invariant_file(base, str(p), "out/board.kicad_pcb", "/e", "/g")
+            is None
+        )
+
+    # 3. Wrong radius (same endpoints & side, flatter bulge) -> FAIL
+    p.write_bytes(_board_with_items(_gr_arc(5.0, 20.0, 10.0, 23.0, 15.0, 20.0)))
+    assert (
+        C.compare_invariant_file(base, str(p), "out/board.kicad_pcb", "/e", "/g")
+        is not None
+    )
+
+    # 4. Wrong endpoints (shifted > 1e-3 mm) -> FAIL
+    p.write_bytes(_board_with_items(_gr_arc(5.0, 20.0, 10.0, 25.0, 15.005, 20.0)))
+    assert (
+        C.compare_invariant_file(base, str(p), "out/board.kicad_pcb", "/e", "/g")
+        is not None
+    )
+
+    # 5. Opposite-side bulge (same endpoints, center, and radius, mid on wrong side of chord) -> FAIL
+    p.write_bytes(_board_with_items(_gr_arc(5.0, 20.0, 10.0, 15.0, 15.0, 20.0)))
+    assert (
+        C.compare_invariant_file(base, str(p), "out/board.kicad_pcb", "/e", "/g")
+        is not None
+    )
+
+    # 6. Complementary major vs minor arc on the exact same circle -> FAIL
+    # Circle center (0, 0), radius 5, chord endpoints (3, 4) and (-3, 4).
+    minor_arc = _board_with_items(_gr_arc(3.0, 4.0, 0.0, 5.0, -3.0, 4.0))
+    p.write_bytes(_board_with_items(_gr_arc(3.0, 4.0, 0.0, -5.0, -3.0, 4.0)))
+    assert (
+        C.compare_invariant_file(minor_arc, str(p), "out/board.kicad_pcb", "/e", "/g")
+        is not None
+    )
+
+    # 7. Degenerate/collinear arc: mid within 1e-3 mm passes, shifted mid fails
+    collinear = _board_with_items(_gr_arc(0.0, 0.0, 5.0, 0.0, 10.0, 0.0))
+    p.write_bytes(_board_with_items(_gr_arc(10.0, 0.0, 5.0005, 0.0, 0.0, 0.0)))
+    assert (
+        C.compare_invariant_file(collinear, str(p), "out/board.kicad_pcb", "/e", "/g")
+        is None
+    )
+    p.write_bytes(_board_with_items(_gr_arc(0.0, 0.0, 6.0, 0.0, 10.0, 0.0)))
+    assert (
+        C.compare_invariant_file(collinear, str(p), "out/board.kicad_pcb", "/e", "/g")
+        is not None
+    )
+
+    # 8. Non-arc coordinate mismatches > 1e-4 mm (even < 1e-3 mm) STILL FAIL
+    seg_base = _board_with_items(
+        '(segment (start 10.000000 20.000000) (end 30.000000 20.000000) (width 0.2) (layer "F.Cu") (net 0))'
+    )
+    p.write_bytes(
+        _board_with_items(
+            '(segment (start 10.000000 20.000000) (end 30.000500 20.000000) (width 0.2) (layer "F.Cu") (net 0))'
+        )
+    )
+    assert (
+        C.compare_invariant_file(seg_base, str(p), "out/board.kicad_pcb", "/e", "/g")
+        is not None
+    )
+
+    # 9. Large group (> 128 items) defeating greedy nearest-neighbor passes via exact bipartite match
+    exp_vecs = [
+        (0.00000, 10.0),
+        (0.00001, 0.0),
+        (1.00000, 0.00000),
+        (1.00000, 0.00008),
+    ] + [(float(i), 0.0) for i in range(10, 210)]
+    got_vecs = [
+        (0.00000, 0.0),
+        (0.00002, 10.0),
+        (1.00000, 0.00002),
+        (1.00000, -0.00007),
+    ] + [(float(i), 0.0) for i in range(10, 210)]
+    assert len(exp_vecs) > 128
+    assert C._match_coord_vectors(exp_vecs, got_vecs) is True
+    # Shifting one element past 1e-4 mm in the large group must fail
+    bad_got = list(got_vecs)
+    bad_got[-1] = (209.0005, 0.0)
+    assert C._match_coord_vectors(exp_vecs, bad_got) is False
+
+    # 10. Multi-arc board group with mixed reversed endpoints and resampled mids -> PASS
+    multi_exp = _board_with_items(
+        _gr_arc(5.0, 20.0, 10.0, 25.0, 15.0, 20.0),
+        _gr_arc(30.0, 40.0, 35.0, 45.0, 40.0, 40.0),
+    )
+    p.write_bytes(
+        _board_with_items(
+            _gr_arc(
+                40.0,
+                40.0,
+                35.0 + 5.0 * math.cos(ang),
+                40.0 + 5.0 * math.sin(ang),
+                30.0,
+                40.0,
+            ),
+            _gr_arc(15.0, 20.0, mx, my, 5.0, 20.0),
+        )
+    )
+    assert (
+        C.compare_invariant_file(multi_exp, str(p), "out/board.kicad_pcb", "/e", "/g")
+        is None
+    )

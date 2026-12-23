@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 import collections
 import hashlib
 import io
@@ -350,7 +351,11 @@ _EASYEDA_COORD_RE = re.compile(
 )
 _EASYEDA_STR_FLOAT_RE = re.compile(r"[-+]?\d+\.\d{4,}")
 _EASYEDA_COORD_TOL = 1e-4  # mm tolerance for EasyEDA Standard coordinate jitter
+_EASYEDA_ARC_TOL = 1e-3  # mm tolerance (1 µm) for EasyEDA geometric arc matching
+_MAX_BIPARTITE_MATCH_SIZE = 4096
 _FP_PREFIXES = ("(footprint", "(module")
+_ARC_HEAD_RE = re.compile(r"^\((?:gr_arc|fp_arc|arc)(?:\s|$)")
+_ARC_COORD_PLACEHOLDER_RE = re.compile(r"\((at|start|end|mid|xy|center)((?:\s+<C>)+)\)")
 
 
 def _extract_coord_skeleton(chunk: str) -> tuple[str, tuple[float, ...]]:
@@ -372,27 +377,185 @@ def _extract_coord_skeleton(chunk: str) -> tuple[str, tuple[float, ...]]:
 
 
 def _bipartite_match(adj: list[list[int]], n_right: int) -> bool:
-    """Exact maximum bipartite matching (Kuhn's algorithm): True iff every left node can be
-    matched to a distinct right node."""
+    """Exact maximum bipartite matching (iterative Hopcroft-Karp): True iff every left
+    node can be matched to a distinct right node."""
     n_left = len(adj)
     if n_left != n_right:
         return False
-    match_r = [-1] * n_right
-
-    def _dfs(u: int, seen: list[bool]) -> bool:
-        for v in adj[u]:
-            if seen[v]:
-                continue
-            seen[v] = True
-            if match_r[v] == -1 or _dfs(match_r[v], seen):
-                match_r[v] = u
-                return True
-        return False
-
+    if n_left == 0:
+        return True
+    pair_u = [-1] * n_left
+    pair_v = [-1] * n_right
+    matched = 0
     for u in range(n_left):
-        if not _dfs(u, [False] * n_right):
+        for v in adj[u]:
+            if pair_v[v] == -1:
+                pair_u[u] = v
+                pair_v[v] = u
+                matched += 1
+                break
+    if matched == n_left:
+        return True
+    dist = [0] * n_left
+    while matched < n_left:
+        q: collections.deque[int] = collections.deque()
+        for u in range(n_left):
+            if pair_u[u] == -1:
+                dist[u] = 0
+                q.append(u)
+            else:
+                dist[u] = -1
+        found_dist = -1
+        while q:
+            u = q.popleft()
+            du = dist[u]
+            if found_dist != -1 and du >= found_dist:
+                continue
+            for v in adj[u]:
+                u2 = pair_v[v]
+                if u2 == -1:
+                    found_dist = du
+                elif dist[u2] == -1:
+                    dist[u2] = du + 1
+                    q.append(u2)
+        if found_dist == -1:
             return False
-    return True
+        iters = [0] * n_left
+        for start in range(n_left):
+            if pair_u[start] != -1:
+                continue
+            stack: list[int] = [start]
+            chosen_v: list[int] = []
+            while stack:
+                u = stack[-1]
+                idx = iters[u]
+                nbrs = adj[u]
+                if idx < len(nbrs):
+                    iters[u] = idx + 1
+                    v = nbrs[idx]
+                    u2 = pair_v[v]
+                    if u2 == -1:
+                        chosen_v.append(v)
+                        for pu, pv in zip(stack, chosen_v):
+                            pair_u[pu] = pv
+                            pair_v[pv] = pu
+                            dist[pu] = -1
+                        matched += 1
+                        break
+                    if dist[u2] == dist[u] + 1:
+                        chosen_v.append(v)
+                        stack.append(u2)
+                else:
+                    dist[u] = -1
+                    stack.pop()
+                    if chosen_v:
+                        chosen_v.pop()
+    return matched == n_left
+
+
+def _is_arc_skeleton(skel: str) -> bool:
+    """True iff `skel` is a 3-point arc item `(gr_arc|fp_arc|arc ...)` with exact
+    coordinate placeholders `(start <C> <C>)`, `(mid <C> <C>)`, `(end <C> <C>)`."""
+    raw = skel[5:] if skel.startswith("item:") else skel
+    if not _ARC_HEAD_RE.match(raw):
+        return False
+    matches = _ARC_COORD_PLACEHOLDER_RE.findall(raw)
+    return [tag for tag, _ in matches] == ["start", "mid", "end"] and all(
+        cs.count("<C>") == 2 for _, cs in matches
+    )
+
+
+def _pt_close(
+    ax: float, ay: float, bx: float, by: float, tol: float = _EASYEDA_ARC_TOL
+) -> bool:
+    return math.hypot(ax - bx, ay - by) <= tol
+
+
+def _circumcircle(
+    x1: float, y1: float, xm: float, ym: float, x2: float, y2: float
+) -> tuple[float, float, float] | None:
+    """Return `(cx, cy, r)` of the circle through `(x1, y1)`, `(xm, ym)`, `(x2, y2)`,
+    or `None` if the points are collinear or degenerate."""
+    bx, by = xm - x1, ym - y1
+    cx, cy = x2 - x1, y2 - y1
+    b2 = bx * bx + by * by
+    c2 = cx * cx + cy * cy
+    if b2 == 0.0 or c2 == 0.0:
+        return None
+    d = 2.0 * (bx * cy - by * cx)
+    if abs(d) <= 1e-12 * math.sqrt(b2 * c2):
+        return None
+    ux = (cy * b2 - by * c2) / d
+    uy = (bx * c2 - cx * b2) / d
+    ox, oy = x1 + ux, y1 + uy
+    r = math.hypot(ux, uy)
+    if not (math.isfinite(ox) and math.isfinite(oy) and math.isfinite(r)):
+        return None
+    return ox, oy, r
+
+
+def _cross2(ax: float, ay: float, bx: float, by: float, px: float, py: float) -> float:
+    return (bx - ax) * (py - ay) - (by - ay) * (px - ax)
+
+
+def _arcs_match(a: tuple[float, ...], b: tuple[float, ...]) -> bool:
+    """True iff two 3-point arcs `(x1, y1, xm, ym, x2, y2)` represent the exact same
+    geometric circular arc within `_EASYEDA_ARC_TOL` (1 µm)."""
+    if len(a) != 6 or len(b) != 6:
+        return False
+    x1, y1, xm, ym, x2, y2 = a
+    u1, v1, um, vm, u2, v2 = b
+    tol = _EASYEDA_ARC_TOL
+    endpoints_match = (
+        _pt_close(x1, y1, u1, v1, tol) and _pt_close(x2, y2, u2, v2, tol)
+    ) or (_pt_close(x1, y1, u2, v2, tol) and _pt_close(x2, y2, u1, v1, tol))
+    if not endpoints_match:
+        return False
+    if _pt_close(xm, ym, um, vm, tol):
+        return True
+    ca = _circumcircle(x1, y1, xm, ym, x2, y2)
+    cb = _circumcircle(u1, v1, um, vm, u2, v2)
+    if ca is None or cb is None:
+        return False
+    ox_a, oy_a, r_a = ca
+    ox_b, oy_b, r_b = cb
+    if not (_pt_close(ox_a, oy_a, ox_b, oy_b, tol) and abs(r_a - r_b) <= tol):
+        return False
+    sa = _cross2(x1, y1, x2, y2, xm, ym)
+    sa_other = _cross2(x1, y1, x2, y2, um, vm)
+    sb = _cross2(u1, v1, u2, v2, um, vm)
+    sb_other = _cross2(u1, v1, u2, v2, xm, ym)
+    return (sa * sa_other > 0.0) and (sb * sb_other > 0.0)
+
+
+def _match_arc_vectors(
+    exp_vecs: list[tuple[float, ...]], got_vecs: list[tuple[float, ...]]
+) -> bool:
+    """True iff `exp_vecs` and `got_vecs` can be paired 1-to-1 as geometrically
+    equivalent circular arcs within `_EASYEDA_ARC_TOL`."""
+    if len(exp_vecs) != len(got_vecs):
+        return False
+    if not exp_vecs:
+        return True
+    if any(len(v) != 6 for v in exp_vecs) or any(len(v) != 6 for v in got_vecs):
+        return _match_coord_vectors(exp_vecs, got_vecs)
+    if len(exp_vecs) == 1:
+        return _arcs_match(exp_vecs[0], got_vecs[0])
+    if len(exp_vecs) > _MAX_BIPARTITE_MATCH_SIZE:
+        return False
+    got_sorted = sorted(got_vecs, key=lambda v: min(v[0], v[4]))
+    got_keys = [min(v[0], v[4]) for v in got_sorted]
+    win = _EASYEDA_ARC_TOL + 1e-12
+    adj: list[list[int]] = []
+    for a in exp_vecs:
+        ka = min(a[0], a[4])
+        lo = bisect.bisect_left(got_keys, ka - win)
+        hi = bisect.bisect_right(got_keys, ka + win)
+        nbrs = [j for j in range(lo, hi) if _arcs_match(a, got_sorted[j])]
+        if not nbrs:
+            return False
+        adj.append(nbrs)
+    return _bipartite_match(adj, len(got_sorted))
 
 
 def _footprint_descriptor(
@@ -545,6 +708,8 @@ def _match_coord_vectors(
     """True if `exp_vecs` and `got_vecs` can be paired 1-to-1 within _EASYEDA_COORD_TOL."""
     if len(exp_vecs) != len(got_vecs):
         return False
+    if not exp_vecs:
+        return True
     if len(exp_vecs) == 1:
         return len(exp_vecs[0]) == len(got_vecs[0]) and all(
             abs(x - y) <= _EASYEDA_COORD_TOL for x, y in zip(exp_vecs[0], got_vecs[0])
@@ -557,8 +722,9 @@ def _match_coord_vectors(
         for a, b in zip(se, sg)
     ):
         return True
-    # Exact bipartite matching for small groups, greedy nearest-neighbor fallback for large ones
-    if len(se) <= 128:
+    if len(se) > _MAX_BIPARTITE_MATCH_SIZE:
+        return False
+    if any(not v for v in se) or any(not v for v in sg):
         adj = [
             [
                 j
@@ -569,21 +735,23 @@ def _match_coord_vectors(
             for a in se
         ]
         return _bipartite_match(adj, len(sg))
-    used = [False] * len(sg)
+    got_x = [b[0] for b in sg]
+    win = _EASYEDA_COORD_TOL + 1e-12
+    adj = []
     for a in se:
-        best_j = -1
-        best_d = _EASYEDA_COORD_TOL + 1.0
-        for j, b in enumerate(sg):
-            if used[j] or len(a) != len(b):
-                continue
-            d = max((abs(x - y) for x, y in zip(a, b)), default=0.0)
-            if d <= _EASYEDA_COORD_TOL and d < best_d:
-                best_d = d
-                best_j = j
-        if best_j < 0:
+        x0 = a[0]
+        lo = bisect.bisect_left(got_x, x0 - win)
+        hi = bisect.bisect_right(got_x, x0 + win)
+        nbrs = [
+            j
+            for j in range(lo, hi)
+            if len(a) == len(sg[j])
+            and all(abs(x - y) <= _EASYEDA_COORD_TOL for x, y in zip(a, sg[j]))
+        ]
+        if not nbrs:
             return False
-        used[best_j] = True
-    return True
+        adj.append(nbrs)
+    return _bipartite_match(adj, len(sg))
 
 
 def _footprints_match(
@@ -598,7 +766,12 @@ def _footprints_match(
         return False
     if eg.keys() != gg.keys():
         return False
-    return all(_match_coord_vectors(eg[k], gg[k]) for k in eg)
+    return all(
+        _match_arc_vectors(eg[k], gg[k])
+        if _is_arc_skeleton(k)
+        else _match_coord_vectors(eg[k], gg[k])
+        for k in eg
+    )
 
 
 def _match_footprints(exp_fps: list, got_fps: list) -> bool:
@@ -640,6 +813,9 @@ def compare_board_invariants(expected: str, got: str) -> str | None:
         if skel.startswith("fp:"):
             if not _match_footprints(exp_groups[skel], got_groups[skel]):
                 return f"footprint coordinates differ beyond {_EASYEDA_COORD_TOL} mm for {skel[:100]!r}"
+        elif _is_arc_skeleton(skel):
+            if not _match_arc_vectors(exp_groups[skel], got_groups[skel]):
+                return f"board item coordinates differ beyond {_EASYEDA_ARC_TOL} mm for {skel[:100]!r}"
         elif not _match_coord_vectors(exp_groups[skel], got_groups[skel]):
             return f"board item coordinates differ beyond {_EASYEDA_COORD_TOL} mm for {skel[:100]!r}"
     return None
