@@ -444,32 +444,43 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
     i = cid(c)
     fam = FAMILY_ALIAS.get(c.parent.name, c.parent.name)
     a, b, s = out / "goldA" / i, out / "goldB" / i, out / "cand" / i
+    has_c = (out / "goldC").is_dir()
+    gc = out / "goldC" / i
     ra, rb, rs = read(a / "rc"), read(b / "rc"), read(s / "rc")
+    rc_c = read(gc / "rc") if has_c else ra
     res = {"case": i, "family": fam, "rc": [ra, rb, rs], "gold_time": float(read(a / "time") or 0),
            "cand_time": float(read(s / "time") or 0)}
     if i in excluded["cases"]:
         return res | {"status": "excluded"}
-    if ra in CRASH or ra != rb or not ra:
+    if ra in CRASH or ra != rb or (has_c and rc_c != ra) or not ra:
         return res | {"status": "gold-unstable"}
     fa, fb, fs = outputs(a), outputs(b), outputs(s)
+    fc = outputs(gc) if has_c else fb
     skip = set(excluded["components"].get(i, [])) | set(excluded.get("layout_components", {}).get(i, []))
     comps, unstable, failed = [], [], []
     for name in sorted(fa):
         if name in skip:
             continue
-        if name not in fb or not same_file(name, fa[name], fb[name]):
+        if (
+            name not in fb
+            or not same_file(name, fa[name], fb[name])
+            or (has_c and (name not in fc or not same_file(name, fa[name], fc[name])))
+        ):
             unstable.append(name)
             continue
         comps.append(name)
         ok = name in fs and not (s / "TRUNCATED").exists() and (
-            same_file(name, fa[name], fs[name]) or same_file(name, fb[name], fs[name]))
+            same_file(name, fa[name], fs[name])
+            or same_file(name, fb[name], fs[name])
+            or (has_c and same_file(name, fc[name], fs[name]))
+        )
         if not ok:
             failed.append(name)
     # "The same files": a file only the submission wrote is a difference too. Each counts as one
     # failed component against the case's fixed number of components (those of the gold). Only
-    # where both gold runs wrote the same set of files, so the set itself is stable.
+    # where all gold runs wrote the same set of files, so the set itself is stable.
     extra = []
-    if set(fa) == set(fb) and not (s / "TRUNCATED").exists():
+    if set(fa) == set(fb) and (not has_c or set(fa) == set(fc)) and not (s / "TRUNCATED").exists():
         extra = [f"extra:{name}" for name in sorted(set(fs) - set(fa) - skip)]
     files = [n for n in fa if n != "<log>"]
     if not comps or (files and comps == ["<log>"]):
@@ -558,6 +569,9 @@ def main() -> int:
                 if cid(c) not in excluded["cases"] and read(a.out / "goldA" / cid(c) / "rc") not in CRASH]
         phase("gold B", live, a.tree, a.out / "goldB", a.gold, None, a.jobs, gold_t, aslr=True)
         live = [c for c in live if read(a.out / "goldA" / cid(c) / "rc") == read(a.out / "goldB" / cid(c) / "rc")]
+        if not SETARCH_ON:
+            phase("gold C", live, a.tree, a.out / "goldC", a.gold, None, a.jobs, gold_t, aslr=True)
+            live = [c for c in live if read(a.out / "goldA" / cid(c) / "rc") == read(a.out / "goldC" / cid(c) / "rc")]
         cand_t = {k: min(10 * GOLD_TIMEOUT, max(10.0, 10 * v)) for k, v in t.items()}
         phase("submission", live, a.tree, a.out / "cand", a.cand, a.uid, a.jobs, cand_t, nonet_script=nonet_script)
     finally:

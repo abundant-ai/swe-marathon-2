@@ -426,3 +426,33 @@ def test_kill_all_xvfb_waits_for_pgrep(monkeypatch):
     grade._kill_all_xvfb(timeout=5.0)
     assert calls[0] == ["pkill", "-KILL", "-x", "Xvfb"]
     assert calls[1:] == [["pgrep", "-x", "Xvfb"]] * 3
+
+
+def test_gold_c_catches_third_run_flake_without_excusing_wrong_candidate(tmp_path):
+    c = tmp_path / "fam" / "c"
+    c.mkdir(parents=True)
+    out = tmp_path / "out"
+    excluded = {"cases": set(), "components": {}}
+
+    def write_run(tag, rc, log, files):
+        d = out / tag / "fam__c"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "rc").write_text(rc + "\n")
+        (d / "log").write_text(log)
+        for n, body in files.items():
+            p = d / "files" / n
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(body)
+
+    # goldA == goldB on out.msh, goldC differs on <log> (ASLR flake) but agrees on out.msh
+    write_run("goldA", "0", "order A\n", {"out.msh": "mesh\n"})
+    write_run("goldB", "0", "order A\n", {"out.msh": "mesh\n"})
+    write_run("goldC", "0", "order B\n", {"out.msh": "mesh\n"})
+    write_run("cand", "0", "order B\n", {"out.msh": "mesh\n"})
+    r = grade.grade_case(c, out, excluded)
+    assert r["status"] == "graded" and r["score"] == 1.0 and r["unstable"] == ["<log>"]
+
+    # Wrong candidate on stable out.msh still fails cleanly
+    write_run("cand", "0", "order B\n", {"out.msh": "wrong\n"})
+    r2 = grade.grade_case(c, out, excluded)
+    assert r2["status"] == "graded" and r2["score"] == 0.0 and r2["failed"] == ["out.msh"]

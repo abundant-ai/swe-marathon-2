@@ -67,7 +67,14 @@
 "<log>"
 ],
 "api__api_occ": [
-"occ.iges"
+"occ.iges",
+"<log>"
+],
+"api__examples__api__naca_boundary_layer_2d.py": [
+"examples/api/naca_boundary_layer_2d.msh"
+],
+"api__tutorials__python__t18.py": [
+"<log>"
 ],
 "cli__algo_hxt_t5": [
 "<log>"
@@ -88,7 +95,8 @@
 "shot_after.png"
 ],
 "f_io__elem_type119": [
-"<log>"
+"<log>",
+"probe.txt"
 ],
 "f_io__elem_type31": [
 "<log>"
@@ -135,8 +143,14 @@
 "f_mesh__qqs_with_field": [
 "out.msh"
 ],
+"f_occ__api_defeature_thick": [
+"out.brep"
+],
 "f_occ__api_import_and_transform_step": [
 "a.iges"
+],
+"f_occ__hom_prism_hom": [
+"<log>"
 ],
 "f_occ__io_import_scaling_iges": [
 "shape.iges"
@@ -149,6 +163,9 @@
 ],
 "f_occ__io_step_labels_api": [
 "x.iges"
+],
+"f_post__probe_api_list_and_model": [
+"<log>"
 ],
 "fmt__geo_iges_fillet": [
 "out.iges"
@@ -192,6 +209,9 @@
 "gui__print_mpg_anim_all": [
 "<log>",
 "out.mpg"
+],
+"guix__dlg_clipping_t5_1": [
+"shot_w35.png"
 ],
 "guix__dlg_clipping_v1_1": [
 "shot_w11.png",
@@ -264,6 +284,9 @@
 ],
 "guix__dlg_general_t5_1": [
 "shot_w23.png",
+"shot_w35.png"
+],
+"guix__dlg_geometry_t5_0": [
 "shot_w35.png"
 ],
 "guix__dlg_geometry_v1_0": [
@@ -452,14 +475,31 @@
 "shot_w23.png",
 "shot_w35.png"
 ],
+"guix__dlg_viewopts_v1_1": [
+"shot_w35.png"
+],
 "guix__dlg_viewplugins_t5_2": [
 "shot_w11.png"
 ],
+"guix__dlg_workspace_t5_0": [
+"shot_open.png"
+],
+"guix__dlg_workspace_t5_1": [
+"shot_open.png"
+],
 "guix__dlg_workspace_t5_2": [
-"shot_w23.png"
+"shot_w23.png",
+"shot_open.png"
+],
+"guix__dlg_workspace_v1_0": [
+"shot_open.png"
+],
+"guix__dlg_workspace_v1_1": [
+"shot_open.png"
 ],
 "guix__dlg_workspace_v1_2": [
-"shot_w35.png"
+"shot_w35.png",
+"shot_open.png"
 ],
 "guix__key_ctrl+e_t5": [
 "shot_after.png"
@@ -497,6 +537,12 @@
 "guix__key_ctrl+r_v1": [
 "shot_after.png"
 ],
+"guix__key_shift+ctrl+h_t5": [
+"shot_after.png"
+],
+"guix__key_shift+ctrl+h_v1": [
+"shot_after.png"
+],
 "guix__key_shift+ctrl+o_t5": [
 "shot_after.png"
 ],
@@ -508,6 +554,15 @@
 ],
 "opt__Mesh.Format_32_t5": [
 "out.msh"
+],
+"suite__benchmarks__2d__BL2.geo": [
+"benchmarks/2d/BL2.case.msh"
+],
+"suite__benchmarks__2d__bl42.geo": [
+"benchmarks/2d/bl42.case.msh"
+],
+"suite__benchmarks__bl__bl.geo": [
+"benchmarks/bl/bl.case.msh"
 ]
 },
 "layout_components": {
