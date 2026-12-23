@@ -66,5 +66,10 @@ Place your source code and build script `/app/rebuild/compile.sh` in
   should stay comparable to the installed Gmsh.
 - Write modular code with clear boundaries between parsing, geometry kernels,
   meshing, optimisation, file I/O, post-processing, API and GUI (languages and
-  layout are your choice). Maintain `/app/rebuild/PROGRESS.md` recording what
-  works, how you verified it against the installed Gmsh, and what remains.
+  layout are your choice).
+
+## Working practice
+
+As optional working notes for a code base this size, keep
+`/app/rebuild/PROGRESS.md` up to date for whoever continues the work: what
+works, how you checked it against the installed Gmsh, and what remains.
