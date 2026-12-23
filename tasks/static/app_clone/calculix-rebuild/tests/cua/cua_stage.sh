@@ -25,7 +25,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 UX=/logs/verifier/ux
 OBS=10002
 mkdir -p "$UX" && chmod 700 /logs/verifier "$UX"   # the rubric trajectory and the reward; root only
-rm -f "$UX/infra_error.txt" "$UX/over_limit.txt" "$UX/starts.txt" "$UX/reward.json" "$UX/cua_error.json"
+rm -f "$UX/infra_error.txt" "$UX/over_limit.txt" "$UX/starts.txt" "$UX/reward.json" "$UX/reward-details.json" "$UX/cua_error.json"
 getent group $OBS >/dev/null || groupadd --gid $OBS cuaobs
 getent passwd $OBS >/dev/null || useradd --uid $OBS --gid $OBS --no-create-home --home-dir /cua/home-obs \
   --shell /usr/sbin/nologin cuaobs || { echo "cannot create the observer's user" >&2; exit 1; }

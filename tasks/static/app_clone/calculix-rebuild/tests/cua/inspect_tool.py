@@ -118,39 +118,44 @@ def run_imgcmp(args: list[str], cwd: str, td: str, roots: tuple[str, ...]) -> tu
     env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": td}
     img_a, img_b = rel_a, rel_b
     coder = IMG_CODER.get(suf_a, "png")
-    if suf_a == ".ps":
-        for src_rel, dst_name in ((rel_a, "a.png"), (rel_b, "b.png")):
+    try:
+        if suf_a == ".ps":
+            for src_rel, dst_name in ((rel_a, "a.png"), (rel_b, "b.png")):
+                r = subprocess.run(
+                    ["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=png16m", "-r72",
+                     f"-sOutputFile={dst_name}", src_rel],
+                    check=False, cwd=td, capture_output=True, text=True, timeout=60, env=env,
+                )
+                if r.returncode != 0 or not Path(td, dst_name).is_file():
+                    return 1, f"PIXEL_FAIL: {src_rel} PostScript failed to render\n"
+            img_a, img_b = "a.png", "b.png"
+        dims: list[tuple[str, int, int, int]] = []
+        for label, rel in ((rel_a, img_a), (rel_b, img_b)):
             r = subprocess.run(
-                ["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=png16m", "-r72",
-                 f"-sOutputFile={dst_name}", src_rel],
+                ["identify", "-regard-warnings", "+ping", "-format", "%m %w %h\n", f"{coder}:{rel}"],
                 check=False, cwd=td, capture_output=True, text=True, timeout=60, env=env,
             )
-            if r.returncode != 0 or not Path(td, dst_name).is_file():
-                return 1, f"PIXEL_FAIL: {src_rel} PostScript failed to render\n"
-        img_a, img_b = "a.png", "b.png"
-    dims: list[tuple[str, int, int]] = []
-    for label, rel in ((rel_a, img_a), (rel_b, img_b)):
+            lines = [line.strip() for line in r.stdout.splitlines() if line.strip()]
+            if r.returncode != 0 or not lines:
+                err = (r.stderr or r.stdout).strip().splitlines()[:2]
+                return 1, f"PIXEL_FAIL: {label} failed strict decode: {' | '.join(err)}\n"
+            parts = lines[0].split()
+            if len(parts) < 3:
+                return 1, f"PIXEL_FAIL: {label} unreadable geometry\n"
+            dims.append((parts[0], int(parts[1]), int(parts[2]), len(lines)))
+        (fmt_a, wa, ha, frames_a), (fmt_b, wb, hb, frames_b) = dims
+        if frames_a != frames_b:
+            return 1, f"PIXEL_DIFF: {rel_a} has {frames_a} frame(s) != {rel_b} {frames_b} frame(s)\n"
+        if (fmt_a, wa, ha) != (fmt_b, wb, hb):
+            return 1, f"PIXEL_DIFF: {rel_a} ({fmt_a} {wa}x{ha}) != {rel_b} ({fmt_b} {wb}x{hb})\n"
+        if data_a == data_b:
+            return 0, f"PIXEL_MATCH: {fmt_a} {wa}x{ha} 0 px differ (0.00%, byte-identical)\n"
         r = subprocess.run(
-            ["identify", "-regard-warnings", "+ping", "-format", "%m %w %h\n", f"{coder}:{rel}"],
+            ["compare", "-metric", "AE", "-fuzz", IMG_FUZZ, f"{coder}:{img_a}[0]", f"{coder}:{img_b}[0]", "null:"],
             check=False, cwd=td, capture_output=True, text=True, timeout=60, env=env,
         )
-        lines = [line.strip() for line in r.stdout.splitlines() if line.strip()]
-        if r.returncode != 0 or not lines:
-            err = (r.stderr or r.stdout).strip().splitlines()[:2]
-            return 1, f"PIXEL_FAIL: {label} failed strict decode: {' | '.join(err)}\n"
-        parts = lines[0].split()
-        if len(parts) < 3:
-            return 1, f"PIXEL_FAIL: {label} unreadable geometry\n"
-        dims.append((parts[0], int(parts[1]), int(parts[2])))
-    (fmt_a, wa, ha), (fmt_b, wb, hb) = dims
-    if (fmt_a, wa, ha) != (fmt_b, wb, hb):
-        return 1, f"PIXEL_DIFF: {rel_a} ({fmt_a} {wa}x{ha}) != {rel_b} ({fmt_b} {wb}x{hb})\n"
-    if data_a == data_b:
-        return 0, f"PIXEL_MATCH: {fmt_a} {wa}x{ha} 0 px differ (0.00%, byte-identical)\n"
-    r = subprocess.run(
-        ["compare", "-metric", "AE", "-fuzz", IMG_FUZZ, f"{coder}:{img_a}[0]", f"{coder}:{img_b}[0]", "null:"],
-        check=False, cwd=td, capture_output=True, text=True, timeout=60, env=env,
-    )
+    except subprocess.TimeoutExpired:
+        return 1, "PIXEL_FAIL: timed out\n"
     tok = (r.stderr or "").strip().split()
     try:
         diff_px = float(tok[0])
@@ -192,10 +197,13 @@ def _abq_sections(text: str) -> list[tuple[str, list[str]]]:
     cur_recs: list[str] = []
     buf = ""
 
+    def _norm_commas(s: str) -> str:
+        return re.sub(r"\s*,\s*", ", ", re.sub(r"\s+", " ", s).strip())
+
     def flush_section() -> None:
         nonlocal cur_hdr, cur_recs, buf
         if buf:
-            cur_recs.append(re.sub(r"\s+", " ", buf).strip())
+            cur_recs.append(_norm_commas(buf))
             buf = ""
         if cur_hdr or cur_recs:
             sections.append((cur_hdr, cur_recs))
@@ -207,14 +215,14 @@ def _abq_sections(text: str) -> list[tuple[str, list[str]]]:
             continue
         if line.startswith("*"):
             flush_section()
-            cur_hdr = re.sub(r"\s+", " ", line.upper())
+            cur_hdr = _norm_commas(line.upper())
             continue
         if _is_set_header(cur_hdr):
             cur_recs.extend(tok for tok in re.split(r"[,\s]+", line) if tok)
             continue
         buf = f"{buf} {line}" if buf else line
         if not line.endswith(","):
-            cur_recs.append(re.sub(r"\s+", " ", buf).strip())
+            cur_recs.append(_norm_commas(buf))
             buf = ""
     flush_section()
     return sections
@@ -296,14 +304,17 @@ def _match_record_bags(ra: list[str], rb: list[str], key_fn, eq_fn) -> tuple[boo
     return (not unmatched_a and not unmatched_b), unmatched_a[:3], unmatched_b[:3]
 
 
-_FBD_REORDERABLE = frozenset({
-    "pnt", "line", "lcmb", "gsur", "surf", "body", "seta", "setc", "seto", "valu", "nurl", "nurs", "shpe",
+# Independent entity-definition commands that may reorder within a block; seto/setc delimit set
+# scopes and stay order-sensitive commands.
+_FBD_NAMED_DEFS = frozenset({
+    "pnt", "line", "lcmb", "gsur", "surf", "body", "gbod", "valu", "nurl", "nurs", "shpe",
 })
+_FBD_REORDERABLE = _FBD_NAMED_DEFS | frozenset({"seta"})
 
 
 def _fbd_line_key(line: str) -> tuple[str, ...]:
     toks = line.split()
-    if len(toks) >= 2 and toks[0].lower() in ("pnt", "valu"):
+    if len(toks) >= 2 and toks[0].lower() in _FBD_NAMED_DEFS:
         return (toks[0].lower(), toks[1])
     return tuple(toks)
 

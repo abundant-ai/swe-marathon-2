@@ -273,9 +273,26 @@ class TestCompareAndNormalize(unittest.TestCase):
         # 2. Numerical-zero / round-off regime: 1.2345e-16 vs 0.0
         ok2, msg2 = compare.compare_text(b" 1   1.000000E+00  1.2345e-16\n", b" 1   1.000000E+00         0.0\n")
         self.assertTrue(ok2, msg2)
-        # 3. %g exponent switchover around 1e-4: 9.9999e-05 vs 0.000100001
+        # 3. %g exponent switchover around 1e-4: 9.9999e-05 vs 0.000100001 and 9.99999e-05 vs 0.0001
         ok3, msg3 = compare.compare_text(b" 1    9.9999e-05\n", b" 1   0.000100001\n")
         self.assertTrue(ok3, msg3)
+        ok4, msg4 = compare.compare_text(b" 1   9.99999e-05\n", b" 1        0.0001\n")
+        self.assertTrue(ok4, msg4)
+
+    def test_all_graded_mtx_entries_use_mtx_kind(self):
+        import json
+        graded_path = VERIFIER_DIR / "data" / "graded.jsonl"
+        mtx_count = 0
+        for raw in graded_path.read_text().splitlines():
+            if not raw.strip():
+                continue
+            row = json.loads(raw)
+            kinds = row.get("kinds", {})
+            for name in row.get("graded") or []:
+                if name.endswith(".mtx"):
+                    mtx_count += 1
+                    self.assertEqual(kinds.get(name), "mtx", f"{row['id']}: {name} must have kind 'mtx'")
+        self.assertGreaterEqual(mtx_count, 2)
 
     def test_mtx_comma_aware_comparator(self):
         gold = (
@@ -440,6 +457,23 @@ class TestGuiTimingAndPostScript(unittest.TestCase):
         self.assertEqual(len(gs_calls), 1)
         self.assertTrue(gs_calls[0][1])  # gold rasterized with host=True
 
+    def test_image_compare_uses_host_false_and_handles_timeout(self):
+        seen_hosts = []
+
+        def fake_tool(args, cwd, host=True):
+            if args[0] == "identify":
+                return mock.Mock(returncode=0, stdout="100 100\n", stderr="")
+            if args[0] == "compare":
+                seen_hosts.append(host)
+                return None  # simulated timeout on untrusted candidate image
+            raise AssertionError(args)
+
+        with mock.patch.object(gui_grade, "_tool", side_effect=fake_tool):
+            ok, msg = gui_grade.image_ok(b"GOLD", b"CAND", ".png")
+        self.assertEqual(seen_hosts, [False])
+        self.assertFalse(ok)
+        self.assertIn("unreadable", msg)
+
 
 class TestCuaInspectAndModels(unittest.TestCase):
     def setUp(self):
@@ -510,9 +544,34 @@ class TestCuaInspectAndModels(unittest.TestCase):
         )
         self.assertEqual(rc2b, 1)
 
-        # 3. FBD lcmb, setc reorderable + PNT float tolerance
-        ref_fbd = "PNT P1 -0.00000 1.00000 2.00000\nLCMB C1 + L1 + L2\nSETC S1\n"
-        sub_fbd = "SETC S1\nLCMB C1 + L1 + L2\nPNT P1 0.0 1.000001 2.0\n"
+        # 3. *NODE comma-spacing normalization (*NODE,NSET=NALL vs *NODE, NSET=NALL)
+        ref_msh = "*NODE,NSET=NALL\n1,0.0,0.0,0.0\n*ELEMENT,TYPE=C3D8,ELSET=EALL\n1,1,2,3,4,5,6,7,8\n"
+        sub_msh = "*NODE, NSET=NALL\n1, 0.0, 0.0, 0.0\n*ELEMENT, TYPE=C3D8, ELSET=EALL\n1, 1, 2, 3, 4, 5, 6, 7, 8\n"
+        (self.ref / "sp.msh").write_text(ref_msh)
+        (self.sub / "sp.msh").write_text(sub_msh)
+        rc_sp, out_sp, _ = inspect_tool.run_inspect(
+            ["inspect", "meshcmp", str(self.sub / "sp.msh"), str(self.ref / "sp.msh")],
+            cwd=str(self.tmp), roots=self.roots,
+        )
+        self.assertEqual(rc_sp, 0, out_sp)
+
+        # 4. FBD lcmb/gbod/shpe reorderable with float tolerance, while seto/setc preserve scope order
+        ref_fbd = (
+            "SETO S1\n"
+            "PNT P1 -0.00000 1.00000 2.00000\n"
+            "LCMB C1 + L1 + L2\n"
+            "GBOD B1 NORM + S1 + S2\n"
+            "SHPE SH1 PLN 0.0 0.0 0.0 0.0 0.0 1.0\n"
+            "SETC S1\n"
+        )
+        sub_fbd = (
+            "SETO S1\n"
+            "SHPE SH1 PLN 0.0 0.0 0.0 0.0 0.0 1.000001\n"
+            "GBOD B1 NORM + S1 + S2\n"
+            "LCMB C1 + L1 + L2\n"
+            "PNT P1 0.0 1.000001 2.0\n"
+            "SETC S1\n"
+        )
         (self.ref / "all.fbd").write_text(ref_fbd)
         (self.sub / "all.fbd").write_text(sub_fbd)
         rc3, out3, _ = inspect_tool.run_inspect(
@@ -520,6 +579,22 @@ class TestCuaInspectAndModels(unittest.TestCase):
             cwd=str(self.tmp), roots=self.roots,
         )
         self.assertEqual(rc3, 0, out3)
+
+        # Moving an entity outside seto..setc must fail
+        sub_bad_scope = (
+            "PNT P1 0.0 1.0 2.0\n"
+            "SETO S1\n"
+            "SHPE SH1 PLN 0.0 0.0 0.0 0.0 0.0 1.0\n"
+            "GBOD B1 NORM + S1 + S2\n"
+            "LCMB C1 + L1 + L2\n"
+            "SETC S1\n"
+        )
+        (self.sub / "all.fbd").write_text(sub_bad_scope)
+        rc3b, _, _ = inspect_tool.run_inspect(
+            ["inspect", "meshcmp", str(self.sub / "all.fbd"), str(self.ref / "all.fbd")],
+            cwd=str(self.tmp), roots=self.roots,
+        )
+        self.assertEqual(rc3b, 1)
 
     def test_meshcmp_handles_reordered_multiline_abq_and_detects_diffs(self):
         ref_msh = (
@@ -618,6 +693,30 @@ class TestCuaInspectAndModels(unittest.TestCase):
         self.assertEqual(rc3, 0)
         self.assertIn(b"PIXEL_MATCH", out3)
 
+        # Multi-frame candidate vs single-frame reference must fail
+        def fake_run_multiframe(cmd, **kw):
+            if cmd[0] == "identify" and "sub/v1.png" in cmd[-1]:
+                return mock.Mock(returncode=0, stdout="PNG 800 600\nPNG 800 600\n", stderr="")
+            return mock.Mock(returncode=0, stdout="PNG 800 600\n", stderr="")
+
+        with mock.patch("subprocess.run", side_effect=fake_run_multiframe):
+            rc4, out4, _ = inspect_tool.run_inspect(
+                ["inspect", "imgcmp", str(self.sub / "v1.png"), str(self.ref / "v1.png")],
+                cwd=str(self.tmp), roots=self.roots,
+            )
+        self.assertEqual(rc4, 1)
+        self.assertIn(b"frame(s)", out4)
+
+        # Timeout inside imgcmp must return PIXEL_FAIL cleanly
+        import subprocess as sp
+        with mock.patch("subprocess.run", side_effect=sp.TimeoutExpired("compare", 60)):
+            rc5, out5, _ = inspect_tool.run_inspect(
+                ["inspect", "imgcmp", str(self.sub / "v1.png"), str(self.ref / "v1.png")],
+                cwd=str(self.tmp), roots=self.roots,
+            )
+        self.assertEqual(rc5, 1)
+        self.assertIn(b"PIXEL_FAIL: timed out", out5)
+
     def test_mixed_models_have_curved_quadratic_shells_and_beam(self):
         deck = make_models.mixed(make_models.draw(42))
         nodes = {}
@@ -656,11 +755,31 @@ class TestCuaInspectAndModels(unittest.TestCase):
         self.assertIn("{P:eng_L}", s13)
         self.assertIn("{P:eng_face_nodes}", s13)
         self.assertNotIn("{P:L}", s13)
+        self.assertIn("inspect tail -n 5", s13)
+        self.assertNotIn("inspect tail -5", s13)
 
         cua_sh = (CUA_DIR / "cua_stage.sh").read_text()
         self.assertIn('--params-out "$UX/params.json"', cua_sh)
         self.assertIn('--params "$UX/params.json"', cua_sh)
         self.assertIn("shutil.rmtree(tools, ignore_errors=True)", cua_sh)
+        self.assertIn('"$UX/reward-details.json"', cua_sh)
+
+    def test_verify_cua_criteria_empty_when_voided(self):
+        import json
+
+        import verify
+        tmp_out = Path(tempfile.mkdtemp(prefix="verify-void-"))
+        try:
+            ux = tmp_out / "ux"
+            ux.mkdir()
+            (ux / "reward.json").write_text(json.dumps({"reward": 0.0, "voided": "display violation"}))
+            (ux / "reward-details.json").write_text(
+                json.dumps({"verdicts": [{"criterion_id": "open_results", "score": 1.0, "status": "PASS"}]})
+            )
+            with mock.patch.object(verify, "OUTPUT", tmp_out):
+                self.assertEqual(verify.cua_criteria(), {})
+        finally:
+            shutil.rmtree(tmp_out, ignore_errors=True)
 
 
 class TestPackagingAndContracts(unittest.TestCase):

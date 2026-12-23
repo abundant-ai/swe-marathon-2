@@ -151,9 +151,14 @@ def _num_format_ok(gold_tok: str, cand_tok: str, strict_frd: bool = False,
             return True
         if g_exp != c_exp and (c_dot or c_exp):
             # Near %g's exponent switchover (~1e-4 and ~1e+5..1e+7), allow fixed <-> scientific
-            # transition when the candidate preserves comparable significant digits.
+            # transition when the candidate preserves comparable significant digits or prints a
+            # trailing-zero-stripped exact transition value (e.g. 0.0001 vs 9.99999e-05).
             if 5e-5 <= g_val <= 2e-4 or 5e4 <= g_val <= 2e7:
-                return _sig_digits(c_int, c_frac) >= max(1, _sig_digits(g_int, g_frac) - 1)
+                if _sig_digits(c_int, c_frac) >= max(1, _sig_digits(g_int, g_frac) - 1):
+                    return True
+                if not c_exp and c_dot and abs(g_val - c_val) <= TOL * max(g_val, c_val):
+                    return True
+                return False
     if g_exp:
         if not c_exp or (g_dot and not c_dot):
             return False

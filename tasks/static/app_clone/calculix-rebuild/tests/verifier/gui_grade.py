@@ -245,7 +245,7 @@ def image_ok(gold: bytes, cand: bytes, suffix: str, fuzz="10%", max_frac=None, m
         worst_n, worst_frac, worst_idx = 0.0, 0.0, 0
         for idx, dims in enumerate(dims_a):
             sel = f"[{idx}]" if len(dims_a) > 1 else ""
-            r = _tool(["compare", "-metric", "AE", "-fuzz", fuzz, f"{coder}:{a}{sel}", f"{coder}:{b}{sel}", "null:"], d)
+            r = _tool(["compare", "-metric", "AE", "-fuzz", fuzz, f"{coder}:{a}{sel}", f"{coder}:{b}{sel}", "null:"], d, host=False)
             try:
                 n = float(r.stderr.split()[0])
             except (AttributeError, ValueError, IndexError):

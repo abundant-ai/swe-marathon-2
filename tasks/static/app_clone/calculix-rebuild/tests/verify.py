@@ -303,6 +303,11 @@ def cua_criteria() -> dict[str, float]:
     """Each CUA criterion's score (PASS 1, PARTIAL 0.5, FAIL 0), for metrics.json; empty if voided.
     A criterion the stage could not measure (left out of the CUA reward) is not listed."""
     try:
+        if json.loads((OUTPUT / "ux/reward.json").read_text()).get("voided"):
+            return {}
+    except (OSError, ValueError):
+        pass
+    try:
         verdicts = json.loads((OUTPUT / "ux/reward-details.json").read_text())["verdicts"]
     except (OSError, ValueError, KeyError):
         return {}
