@@ -952,7 +952,7 @@ def _pdf_parse_value(data: bytes, i: int, depth: int = 0):
 
 
 _PDF_INDIRECT_INT_RE = re.compile(
-    rb"(?:^|[\r\n])(?:[ \t\x00]|%[^\r\n]*(?:\r\n|\r|\n))*"
+    rb"(?:^|[\r\n])[ \t\x00]*"
     rb"(\d{1,18})"
     + _PDF_WS_COMMENT
     + rb"(\d{1,18})"
@@ -1953,41 +1953,53 @@ def _image(
     *,
     expected_format: str | None = None,
     expected_size: tuple[int, int] | None = None,
-) -> tuple[str | None, np.ndarray | None, tuple[int, int]]:
-    """Decode a PNG or JPEG file into `(format, RGBA pixels, (width, height))`. When
-    `expected_format` or `expected_size` is provided and does not match the image header,
-    returns `(format, None, size)` without allocating pixel buffers."""
+    expected_frames: int | None = None,
+) -> tuple[str | None, np.ndarray | None, tuple[int, int], int]:
+    """Decode a PNG or JPEG file into `(format, RGBA pixels, (width, height), n_frames)`.
+    When `expected_format`, `expected_size`, or `expected_frames` is provided and does not
+    match the image header, returns `(format, None, size, n_frames)` without allocating
+    pixel buffers."""
     from PIL import Image
 
     with Image.open(io.BytesIO(data)) as im:
         fmt = im.format
         size = im.size
+        n_frames = int(getattr(im, "n_frames", 1))
         if expected_format is not None and fmt != expected_format:
-            return fmt, None, size
+            return fmt, None, size, n_frames
         if expected_size is not None and size != expected_size:
-            return fmt, None, size
+            return fmt, None, size, n_frames
+        if expected_frames is not None and n_frames != expected_frames:
+            return fmt, None, size, n_frames
         im.load()
-        return fmt, np.asarray(im.convert("RGBA"), dtype=np.float32), size
+        return fmt, np.asarray(im.convert("RGBA"), dtype=np.float32), size, n_frames
 
 
 def compare_image(eb: bytes, gb: bytes) -> str | None:
     """None if two rendered images match within the ray tracer's noise."""
     try:
-        fa, a, size_a = _image(eb)
+        fa, a, size_a, frames_a = _image(eb)
         if a is None:
             raise ValueError("recorded image missing pixel data")
     except Exception as x:
         raise EvaluationError("recorded image cannot be decoded") from x
     try:
-        fb, b, size_b = _image(gb, expected_format=fa, expected_size=size_a)
+        fb, b, size_b, frames_b = _image(
+            gb,
+            expected_format=fa,
+            expected_size=size_a,
+            expected_frames=frames_a,
+        )
     except Exception:  # noqa: BLE001 - a submitted file that is not an image fails
         return "not an image"
     if fa != fb:
         return f"{fa} image expected, got {fb}"
-    if size_a != size_b or b is None:
+    if size_a != size_b:
         return (
             f"image of {size_a[0]}x{size_a[1]} px expected, got {size_b[0]}x{size_b[1]}"
         )
+    if frames_a != frames_b or b is None:
+        return f"{frames_a}-frame image expected, got {frames_b} frames"
     # Compare RGBA images via compositing over both black and white plus direct alpha,
     # so arbitrary invisible RGB channels under transparent (alpha == 0) pixels never
     # trigger false rejections while opaque images behave identically to raw RGBA diffs.

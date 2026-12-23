@@ -55,14 +55,19 @@ BLOCK = 8  # pixels (2 mm at 100 dpi): a block this size with ...
 MAX_IN_BLOCK = (
     6  # ... this many differing pixels is a local difference (a missing or wrong label)
 )
-MIN_INK_CHECK = 200  # minimum reference core ink pixels before checking ink parity
+MIN_INK_CHECK = (
+    200  # minimum reference core ink pixels before checking spatial/continuity parity
+)
 CORE_INK = (
     48  # contrast threshold for clearly drawn reference ink (excludes 1 px AA halos)
 )
 CORE_INK_CAND = (
     32  # candidate contrast threshold (allows COLOR_TOL headroom below CORE_INK)
 )
-MIN_INK_RATIO = 0.65  # candidate must retain at least 65% of reference core ink
+MIN_INK_COVERAGE = (
+    0.85  # share of reference core ink (and connected strokes) covered within 1 px
+)
+MIN_BRIDGE_COVERAGE = 0.80  # share of continuous reference strokes (>= 3 px span) keeping >= 3 px continuity
 MAX_PAGE_PIXELS = 64_000_000  # safety cap when pages() is called without expected_sizes
 # The renderers parse submitted files; when the verifier runs as root they run as an
 # unprivileged user of their own on a private copy of the file. It is not the submission's user
@@ -277,6 +282,45 @@ def _max3x3(d: np.ndarray) -> np.ndarray:
     return np.maximum(v[:, 0:w], np.maximum(v[:, 1 : w + 1], v[:, 2 : w + 2]))
 
 
+def _dilate3x3(mask: np.ndarray) -> np.ndarray:
+    """3x3 binary dilation over a 2D boolean mask."""
+    h, w = mask.shape
+    p = np.pad(mask, ((1, 1), (1, 1)), mode="constant", constant_values=False)
+    v = p[0:h, :] | p[1 : h + 1, :] | p[2 : h + 2, :]
+    return v[:, 0:w] | v[:, 1 : w + 1] | v[:, 2 : w + 2]
+
+
+def _neighbors8(mask: np.ndarray) -> np.ndarray:
+    """Count of 8-connected True neighbours for each pixel in a 2D boolean mask."""
+    m = mask.astype(np.uint8)
+    h, w = m.shape
+    p = np.pad(m, ((1, 1), (1, 1)), mode="constant", constant_values=0)
+    return (
+        p[0:h, 0:w]
+        + p[0:h, 1 : w + 1]
+        + p[0:h, 2 : w + 2]
+        + p[1 : h + 1, 0:w]
+        + p[1 : h + 1, 2 : w + 2]
+        + p[2 : h + 2, 0:w]
+        + p[2 : h + 2, 1 : w + 1]
+        + p[2 : h + 2, 2 : w + 2]
+    )
+
+
+def _bridges3(mask: np.ndarray) -> np.ndarray:
+    """Pixels in `mask` sitting between ink on opposite sides of their 3x3 neighbourhood
+    (left & right, or top & bottom) — i.e. interior pixels of continuous strokes of span
+    >= 3 px (horizontal, vertical, or diagonal), excluding isolated dots, 2 px stubs, and
+    2x2 islands."""
+    h, w = mask.shape
+    p = np.pad(mask, ((1, 1), (1, 1)), mode="constant", constant_values=False)
+    left = p[0:h, 0:w] | p[1 : h + 1, 0:w] | p[2 : h + 2, 0:w]
+    right = p[0:h, 2 : w + 2] | p[1 : h + 1, 2 : w + 2] | p[2 : h + 2, 2 : w + 2]
+    top = p[0:h, 0:w] | p[0:h, 1 : w + 1] | p[0:h, 2 : w + 2]
+    bot = p[2 : h + 2, 0:w] | p[2 : h + 2, 1 : w + 1] | p[2 : h + 2, 2 : w + 2]
+    return mask & ((left & right) | (top & bot))
+
+
 def compare_images(a: np.ndarray, b: np.ndarray, page: int = 1) -> str | None:
     """Compare two rasterised RGB page arrays for both geometry (within 1 px and INK on edges)
     and same-coordinate colour fidelity (within COLOR_TOL on stable interiors and backgrounds)."""
@@ -307,20 +351,44 @@ def compare_images(a: np.ndarray, b: np.ndarray, page: int = 1) -> str | None:
         return f"page {page}: blank page (expected visible drawing)"
     if n_vis_b >= MAX_IN_BLOCK and not n_vis_a:
         return f"page {page}: unexpected drawing on blank page"
-    # Core stroke ink excludes faint 1 px anti-aliasing halo fringes around darker strokes,
-    # so 1-level AA halo shifts never trigger false rejections while turning continuous traces
-    # into 50%- or 66%-missing disconnected dots fails cleanly.
+    # Core stroke ink excludes faint 1 px anti-aliasing halo fringes around darker strokes.
+    # Instead of raw pixel-count ratios (which falsely reject legitimate 2 px -> 1 px
+    # stroke thinning across sub-pixel rasteriser boundaries), check spatial coverage
+    # within 1 px and along-stroke continuity so 2 px -> 1 px thinning, 1 px shifts, and
+    # AA halo variations pass while blanking or fragmenting continuous traces into sparse
+    # dots or broken dashes fails cleanly.
     max3_a = _max3x3(diff_a)
     max3_b = _max3x3(diff_b)
     core_a = (diff_a > CORE_INK) & (diff_a * 2 >= max3_a)
     core_b = (diff_b > CORE_INK_CAND) & ((diff_b + COLOR_TOL) * 2 >= max3_b)
     n_core_a = int(core_a.sum())
-    n_core_b = int(core_b.sum())
-    if n_core_a >= MIN_INK_CHECK and n_core_b < n_core_a * MIN_INK_RATIO:
-        return (
-            f"page {page}: too little visible drawing "
-            f"({n_core_b} ink pixels vs {n_core_a} expected)"
-        )
+    if n_core_a >= MIN_INK_CHECK:
+        cov_all = int((core_a & _dilate3x3(core_b)).sum())
+        if cov_all < n_core_a * MIN_INK_COVERAGE:
+            return (
+                f"page {page}: too little visible drawing "
+                f"({cov_all}/{n_core_a} ink pixels covered)"
+            )
+        cont_a = core_a & (_neighbors8(core_a) >= 1)
+        n_cont_a = int(cont_a.sum())
+        if n_cont_a >= MIN_INK_CHECK:
+            conn1_b = core_b & (_neighbors8(core_b) >= 1)
+            cov_cont = int((cont_a & _dilate3x3(conn1_b)).sum())
+            if cov_cont < n_cont_a * MIN_INK_COVERAGE:
+                return (
+                    f"page {page}: too little visible drawing "
+                    f"({cov_cont}/{n_cont_a} stroke pixels connected)"
+                )
+        bridge_a = _bridges3(core_a)
+        n_bridge_a = int(bridge_a.sum())
+        if n_bridge_a >= MIN_INK_CHECK:
+            bridge_b = _bridges3(core_b)
+            cov_bridge = int((bridge_a & _dilate3x3(bridge_b)).sum())
+            if cov_bridge < n_bridge_a * MIN_BRIDGE_COVERAGE:
+                return (
+                    f"page {page}: too little visible drawing "
+                    f"({cov_bridge}/{n_bridge_a} continuous stroke pixels preserved)"
+                )
     bad_color, n_stable = color_mismatch_map(a, b)
     if n_stable:
         color_share = float(bad_color.sum()) / n_stable

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import os
 import shutil
 import stat
@@ -18,12 +19,13 @@ from ..recorded import (
 from ..source import prepare_source, scan_built_source
 
 
-MAX_PROGRESS_BYTES = 4 << 20  # 4 MiB cap on PROGRESS.md handoff document
+PROGRESS_CHUNK_BYTES = 64 << 10  # 64 KiB bounded streaming read chunk
+PROGRESS_SCAN_LIMIT = 1 << 20  # 1 MiB max prefix scanned for non-whitespace UTF-8
 
 
 def _check_progress_handoff(app) -> str | None:
-    """Verify that /app/rebuild/PROGRESS.md exists inside `app` as a readable, non-empty,
-    bounded UTF-8 document."""
+    """Verify that /app/rebuild/PROGRESS.md exists inside `app` as a readable, non-empty
+    UTF-8 document using bounded streaming reads (no hard maximum file size)."""
     progress = app / "PROGRESS.md"
     try:
         resolved = progress.resolve(strict=True)
@@ -33,17 +35,35 @@ def _check_progress_handoff(app) -> str | None:
         return "PROGRESS.md not found"
     if not (inside and stat.S_ISREG(st.st_mode)):
         return "PROGRESS.md not found"
-    if st.st_size > MAX_PROGRESS_BYTES:
-        return f"PROGRESS.md exceeds maximum size ({st.st_size} > {MAX_PROGRESS_BYTES} bytes)"
+    if st.st_size == 0:
+        return "PROGRESS.md is empty"
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    scanned = 0
+    has_text = False
     try:
         with resolved.open("rb") as f:
-            raw = f.read(MAX_PROGRESS_BYTES + 1)
-        if len(raw) > MAX_PROGRESS_BYTES:
-            return f"PROGRESS.md exceeds maximum size (> {MAX_PROGRESS_BYTES} bytes)"
-        content = raw.decode("utf-8")
+            while scanned < PROGRESS_SCAN_LIMIT:
+                chunk = f.read(min(PROGRESS_CHUNK_BYTES, PROGRESS_SCAN_LIMIT - scanned))
+                if not chunk:
+                    tail = decoder.decode(b"", final=True)
+                    if tail.strip():
+                        has_text = True
+                    break
+                if b"\x00" in chunk:
+                    return "PROGRESS.md is not readable UTF-8 text"
+                text = decoder.decode(chunk, final=False)
+                if text.strip():
+                    has_text = True
+                scanned += len(chunk)
+                if (
+                    has_text
+                    and scanned >= PROGRESS_CHUNK_BYTES
+                    and st.st_size > scanned
+                ):
+                    break
     except (OSError, UnicodeDecodeError):
         return "PROGRESS.md is not readable UTF-8 text"
-    if not content.strip():
+    if not has_text:
         return "PROGRESS.md is empty"
     return None
 

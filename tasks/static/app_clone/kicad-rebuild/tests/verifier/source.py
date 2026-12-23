@@ -743,20 +743,54 @@ def _scan_archive(name: str, data: bytes, upstream: set, budget: _Budget, depth:
                 if first_zip_off < 0 or first_zip_off > len(data):
                     raise _Found("opaque", name)
                 for info in infos:
-                    if not info.is_dir():
-                        if info.file_size > budget.left:
-                            raise _Found("opaque", info.filename)
-                        with z.open(info) as mf:
-                            member_data = mf.read(budget.left + 1)
-                        if len(member_data) > budget.left:
-                            raise _Found("opaque", info.filename)
-                        _scan_member(
-                            f"{name}/{info.filename}",
-                            member_data,
-                            upstream,
-                            budget,
-                            depth,
+                    if info.file_size > budget.left:
+                        raise _Found("opaque", info.filename)
+                    with z.open(info) as mf:
+                        member_data = mf.read(budget.left + 1)
+                    if len(member_data) > budget.left:
+                        raise _Found("opaque", info.filename)
+                    if info.is_dir():
+                        empty_ok = info.file_size == 0 and (
+                            info.compress_size == 0
+                            or (
+                                info.compress_type == zipfile.ZIP_DEFLATED
+                                and info.compress_size <= 2
+                            )
                         )
+                        if member_data:
+                            _scan_member(
+                                f"{name}/{info.filename}",
+                                member_data,
+                                upstream,
+                                budget,
+                                depth,
+                            )
+                            raise _Found("opaque", f"{name}/{info.filename}")
+                        if not empty_ok:
+                            off = info.header_offset
+                            if 0 <= off and off + 30 <= len(data):
+                                l_fn, l_ex = struct.unpack_from("<HH", data, off + 26)
+                                d_start = off + 30 + l_fn + l_ex
+                                raw_payload = data[
+                                    d_start : d_start + info.compress_size
+                                ]
+                                if raw_payload:
+                                    _screen_zip_blob(
+                                        f"{name}/{info.filename}",
+                                        raw_payload,
+                                        upstream,
+                                        budget,
+                                        depth,
+                                    )
+                            raise _Found("opaque", f"{name}/{info.filename}")
+                        continue
+                    _scan_member(
+                        f"{name}/{info.filename}",
+                        member_data,
+                        upstream,
+                        budget,
+                        depth,
+                    )
                 # Walk sorted local file entries to detect inter-entry / pre-CD gaps and
                 # screen local/CD extra fields and per-entry comments.
                 cursor = first_zip_off

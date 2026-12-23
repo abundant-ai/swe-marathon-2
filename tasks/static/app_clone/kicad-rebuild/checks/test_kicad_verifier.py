@@ -4074,4 +4074,340 @@ def test_source_zero_copy_tar_zip_gaps_bounded_reads_and_long_zipapp_launcher(
     with open(huge_prog, "wb") as f:
         f.truncate(40 << 30)  # 40 GiB sparse file
     err_prog = TB._check_progress_handoff(d_sparse)
-    assert err_prog is not None and "exceeds maximum size" in err_prog
+    assert err_prog is not None and "UTF-8" in err_prog
+
+
+# ---------- 14. Round-5 blind-audit hardening regressions ----------
+def test_render_stroke_thinning_passes_and_fragmentation_fails(tmp_path: Path):
+    blank = np.full((140, 140, 3), 255, dtype=np.int16)
+
+    # 1. Identical 2px-thick strokes thinned to 1px-thick strokes (covering both even-aligned
+    #    rows 20:22 and odd 2x2-boundary-straddling rows 39:41, plus vertical, diagonal,
+    #    light-grey, and 1px AA halo) MUST PASS.
+    thick_black = blank.copy()
+    thin_black = blank.copy()
+    for r in (20, 39, 60, 79):
+        thick_black[r : r + 2, 10:110] = (0, 0, 0)
+        thin_black[r + 1, 10:110] = (0, 0, 0)
+    assert REN.compare_images(thick_black, thin_black) is None
+
+    # 2px vertical & diagonal strokes thinned to 1px MUST PASS
+    thick_vd = blank.copy()
+    thin_vd = blank.copy()
+    for c in (20, 39, 60):
+        thick_vd[10:110, c : c + 2] = (0, 0, 0)
+        thin_vd[10:110, c] = (0, 0, 0)
+    for k in range(15, 115):
+        thick_vd[k, k : k + 2] = (0, 0, 0)
+        thin_vd[k, k] = (0, 0, 0)
+    assert REN.compare_images(thick_vd, thin_vd) is None
+
+    # 2px light-grey strokes (192, 192, 192) thinned to 1px (208, 208, 208) MUST PASS
+    thick_grey = blank.copy()
+    thin_grey = blank.copy()
+    for r in (20, 39, 60, 79):
+        thick_grey[r : r + 2, 10:110] = (192, 192, 192)
+        thin_grey[r, 10:110] = (208, 208, 208)
+    assert REN.compare_images(thick_grey, thin_grey) is None
+
+    # 2px black strokes with 1px AA halo thinned to 1px with AA halo shifted 238 -> 239 MUST PASS
+    ref_2px_aa = blank.copy()
+    cand_1px_aa = blank.copy()
+    for r in (20, 40, 60, 80):
+        ref_2px_aa[r : r + 2, 10:110] = (0, 0, 0)
+        ref_2px_aa[r - 1, 10:110] = (238, 238, 238)
+        ref_2px_aa[r + 2, 10:110] = (238, 238, 238)
+        cand_1px_aa[r, 10:110] = (0, 0, 0)
+        cand_1px_aa[r - 1, 10:110] = (239, 239, 239)
+        cand_1px_aa[r + 1, 10:110] = (239, 239, 239)
+    assert REN.compare_images(ref_2px_aa, cand_1px_aa) is None
+
+    # Real pdftoppm 0.721pt vs 0.719pt / 0.5px-shifted PDF strokes MUST PASS
+    if REN.shutil.which("pdftoppm"):
+
+        def _stroke_pdf(lw: float, y_off: float = 0.0) -> bytes:
+            lines = [f"{lw:.4f} w 0 0 0 RG"]
+            for y in (40, 80, 120, 160):
+                lines.append(f"20 {y + y_off:.4f} m 200 {y + y_off:.4f} l S")
+            stm = ("\n".join(lines) + "\n").encode()
+            objs = [
+                b"<< /Type /Catalog /Pages 2 0 R >>",
+                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 220 200] /Contents 4 0 R >>",
+                f"<< /Length {len(stm)} >>\nstream\n".encode() + stm + b"endstream",
+            ]
+            buf = bytearray(b"%PDF-1.4\n")
+            offs = []
+            for idx, body in enumerate(objs, 1):
+                offs.append(len(buf))
+                buf += f"{idx} 0 obj\n".encode() + body + b"\nendobj\n"
+            xref = len(buf)
+            buf += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+            for off in offs:
+                buf += f"{off:010d} 00000 n \n".encode()
+            buf += (
+                f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\n"
+                f"startxref\n{xref}\n%%EOF\n"
+            ).encode()
+            return bytes(buf)
+
+        p_ref = tmp_path / "stroke_ref.pdf"
+        p_cand = tmp_path / "stroke_cand.pdf"
+        p_ref.write_bytes(_stroke_pdf(1.081, 0.0))
+        p_cand.write_bytes(_stroke_pdf(0.719, 0.36))
+        ref_pages = REN.pages(str(p_ref), "pdf")
+        assert REN.compare_pages(ref_pages, str(p_cand), "pdf") is None
+
+    # 2. Fragmenting 1px or 2px continuous traces into 50%-missing dots, 66%-missing dots,
+    #    broken 2px dashes, 2x1 column dots, 2x2 islands, or blank page MUST FAIL.
+    assert REN.compare_images(thick_black, blank) is not None
+
+    dots_50 = blank.copy()
+    dots_66 = blank.copy()
+    col_dots = blank.copy()
+    dashes_2px = blank.copy()
+    islands_2x2 = blank.copy()
+    for r in (20, 39, 60, 79):
+        dots_50[r, 10:110:2] = (0, 0, 0)
+        dots_66[r, 10:110:3] = (0, 0, 0)
+        col_dots[r : r + 2, 10:110:2] = (0, 0, 0)
+        for x in range(10, 110, 4):
+            dashes_2px[r, x : x + 2] = (0, 0, 0)
+            islands_2x2[r : r + 2, x : x + 2] = (0, 0, 0)
+
+    for bad_cand in (dots_50, dots_66, col_dots, dashes_2px, islands_2x2):
+        err = REN.compare_images(thick_black, bad_cand)
+        assert err is not None and "too little visible drawing" in err
+
+    err_1px_dash = REN.compare_images(thin_black, dashes_2px)
+    assert err_1px_dash is not None and "too little visible drawing" in err_1px_dash
+
+    grey_dots_50 = blank.copy()
+    grey_dots_66 = blank.copy()
+    for r in (20, 39, 60, 79):
+        grey_dots_50[r, 10:110:2] = (192, 192, 192)
+        grey_dots_66[r, 10:110:3] = (192, 192, 192)
+    assert REN.compare_images(thick_grey, grey_dots_50) is not None
+    assert REN.compare_images(thick_grey, grey_dots_66) is not None
+
+
+def test_models_pdf_indirect_int_linear_and_apng_rejected():
+    from PIL import Image
+
+    # 1. _PDF_INDIRECT_INT_RE is O(N) on 100,000 comment lines (no O(N^2) ReDoS)
+    comment_flood = b"%\n" * 100_000 + b"% lead comment\n  12 0 obj\n42\nendobj\n"
+    t0 = time.perf_counter()
+    idx = M._pdf_index_indirect_ints(comment_flood)
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 0.1
+    assert idx == {(12, 0): 42}
+
+    # 2. compare_image rejects a multi-frame APNG against a static 1-frame PNG even when
+    #    frame 0 is pixel-identical, and rejects before calling im.load() on the APNG.
+    f1 = Image.fromarray(np.full((16, 16, 3), 240, dtype=np.uint8), mode="RGB")
+    f2 = Image.fromarray(np.full((16, 16, 3), 10, dtype=np.uint8), mode="RGB")
+    static_buf = io.BytesIO()
+    f1.save(static_buf, "PNG")
+    static_png = static_buf.getvalue()
+
+    apng_buf = io.BytesIO()
+    f1.save(apng_buf, "PNG", save_all=True, append_images=[f2])
+    apng_bytes = apng_buf.getvalue()
+
+    assert M.compare_image(static_png, static_png) is None
+
+    real_load = Image.Image.load
+    loaded_frames: list[int] = []
+
+    def spy_load(self):
+        loaded_frames.append(int(getattr(self, "n_frames", 1)))
+        if getattr(self, "n_frames", 1) > 1:
+            raise AssertionError("must reject APNG before decoding pixel buffers")
+        return real_load(self)
+
+    with mock.patch.object(Image.Image, "load", spy_load):
+        err_apng = M.compare_image(static_png, apng_bytes)
+    assert err_apng is not None and "1-frame image expected, got 2 frames" in err_apng
+    assert loaded_frames and all(n == 1 for n in loaded_frames)
+
+
+def test_source_zip_directory_entry_payload_scanned_and_rejected(tmp_path: Path):
+    src_copy = b"int x = 1;\n" * 100  # >= 256 tokens
+    fp = S.fingerprint(src_copy)
+    assert fp is not None
+    upstream_file = tmp_path / "up.sha256"
+    upstream_file.write_text(fp + "\n")
+
+    pyc_bytes = (
+        importlib.util.MAGIC_NUMBER
+        + struct.pack("<III", 0, 0, 0)
+        + b"\xe3"
+        + b"\x00" * 87
+    )
+    assert len(pyc_bytes) == 104
+
+    def _zip_with_dir_entry(
+        entry_name: str,
+        payload: bytes,
+        compress_type: int = zipfile.ZIP_STORED,
+    ) -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=compress_type) as zf:
+            zf.writestr("clean.txt", b"hello\n")
+            zi = zipfile.ZipInfo(entry_name)
+            zi.compress_type = compress_type
+            zf.writestr(zi, payload)
+        return buf.getvalue()
+
+    with mock.patch.object(S, "_FINGERPRINTS", upstream_file):
+        # 1. Legitimate empty stored and deflated directory entries PASS
+        d_ok = tmp_path / "zip_dir_ok"
+        d_ok.mkdir()
+        (d_ok / "stored_dir.zip").write_bytes(
+            _zip_with_dir_entry("subdir/", b"", zipfile.ZIP_STORED)
+        )
+        (d_ok / "deflated_dir.zip").write_bytes(
+            _zip_with_dir_entry("subdir/", b"", zipfile.ZIP_DEFLATED)
+        )
+        assert S.prepare_source(d_ok) is None
+        assert (d_ok / "stored_dir.zip").exists()
+        assert (d_ok / "deflated_dir.zip").exists()
+
+        # 2. Directory entry `payload/` holding 104 bytes of .pyc bytecode MUST be removed
+        d_pyc = tmp_path / "zip_dir_pyc"
+        d_pyc.mkdir()
+        (d_pyc / "pyc_dir.zip").write_bytes(
+            _zip_with_dir_entry("payload/", pyc_bytes, zipfile.ZIP_STORED)
+        )
+        (d_pyc / "pyc_dir_def.zip").write_bytes(
+            _zip_with_dir_entry("payload/", pyc_bytes, zipfile.ZIP_DEFLATED)
+        )
+        assert S.prepare_source(d_pyc) is None
+        assert not (d_pyc / "pyc_dir.zip").exists()
+        assert not (d_pyc / "pyc_dir_def.zip").exists()
+
+        # 3. Directory entry `payload/` holding non-empty benign bytes MUST be removed
+        d_benign = tmp_path / "zip_dir_benign"
+        d_benign.mkdir()
+        (d_benign / "sneaky_dir.zip").write_bytes(
+            _zip_with_dir_entry("payload/", b"hidden payload", zipfile.ZIP_STORED)
+        )
+        assert S.prepare_source(d_benign) is None
+        assert not (d_benign / "sneaky_dir.zip").exists()
+
+        # 4. Directory entry `payload/` holding an upstream KiCad copy MUST reject build
+        d_copy = tmp_path / "zip_dir_copy"
+        d_copy.mkdir()
+        (d_copy / "copy_dir.zip").write_bytes(
+            _zip_with_dir_entry("payload/", src_copy, zipfile.ZIP_DEFLATED)
+        )
+        err_copy = S.prepare_source(d_copy)
+        assert err_copy is not None and "copy of a KiCad source file" in err_copy
+
+        # 5. Spoofed directory entry with file_size == 0 but non-empty compress_size > 2
+        #    (raw stored bytes) MUST be rejected/removed (and copy inside rejects build)
+        def _spoofed_zero_size_dir(raw_bytes: bytes) -> bytes:
+            fname = b"payload/"
+            lh = (
+                struct.pack(
+                    "<4sHHHHHIIIHH",
+                    b"PK\x03\x04",
+                    20,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    len(raw_bytes),
+                    0,
+                    len(fname),
+                    0,
+                )
+                + fname
+                + raw_bytes
+            )
+            cd = (
+                struct.pack(
+                    "<4sHHHHHHIIIHHHHHII",
+                    b"PK\x01\x02",
+                    20,
+                    20,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    len(raw_bytes),
+                    0,
+                    len(fname),
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                )
+                + fname
+            )
+            eocd = struct.pack(
+                "<4sHHHHIIH", b"PK\x05\x06", 0, 0, 1, 1, len(cd), len(lh), 0
+            )
+            return lh + cd + eocd
+
+        d_spoof = tmp_path / "zip_dir_spoof"
+        d_spoof.mkdir()
+        (d_spoof / "spoof.zip").write_bytes(_spoofed_zero_size_dir(b"not-empty-blob"))
+        assert S.prepare_source(d_spoof) is None
+        assert not (d_spoof / "spoof.zip").exists()
+
+        d_spoof_copy = tmp_path / "zip_dir_spoof_copy"
+        d_spoof_copy.mkdir()
+        (d_spoof_copy / "spoof_copy.zip").write_bytes(_spoofed_zero_size_dir(src_copy))
+        err_sc = S.prepare_source(d_spoof_copy)
+        assert err_sc is not None and "copy of a KiCad source file" in err_sc
+
+
+def test_build_streaming_progress_handoff_accepts_large_and_rejects_sparse(
+    tmp_path: Path,
+):
+    # 1. Valid > 4 MiB PROGRESS.md (5 MiB) with a 3-byte UTF-8 char straddling the 64 KiB
+    #    chunk boundary MUST PASS without loading the entire file.
+    d_large = tmp_path / "large_progress"
+    d_large.mkdir()
+    prefix = (
+        b"# Progress\n" + b"a" * (TB.PROGRESS_CHUNK_BYTES - 12) + "—".encode("utf-8")
+    )
+    (d_large / "PROGRESS.md").write_bytes(prefix + b"x" * (5 << 20))
+    assert TB._check_progress_handoff(d_large) is None
+
+    # 2. Valid PROGRESS.md with 200 KiB of leading whitespace followed by text MUST PASS
+    d_ws_lead = tmp_path / "ws_lead_progress"
+    d_ws_lead.mkdir()
+    (d_ws_lead / "PROGRESS.md").write_bytes(b" \n" * (100 << 10) + b"# Real content\n")
+    assert TB._check_progress_handoff(d_ws_lead) is None
+
+    # 3. 40 GiB sparse PROGRESS.md MUST FAIL fast without OOM
+    d_sparse = tmp_path / "sparse_progress"
+    d_sparse.mkdir()
+    with open(d_sparse / "PROGRESS.md", "wb") as f:
+        f.truncate(40 << 30)
+    t0 = time.perf_counter()
+    err_sparse = TB._check_progress_handoff(d_sparse)
+    assert time.perf_counter() - t0 < 0.5
+    assert err_sparse is not None and "UTF-8" in err_sparse
+
+    # 4. > 1 MiB whitespace-only PROGRESS.md MUST FAIL as empty without reading whole file
+    d_ws_only = tmp_path / "ws_only_progress"
+    d_ws_only.mkdir()
+    (d_ws_only / "PROGRESS.md").write_bytes(b" " * (2 << 20))
+    err_ws = TB._check_progress_handoff(d_ws_only)
+    assert err_ws is not None and "empty" in err_ws
+
+    # 5. Exact 64 KiB file ending in a truncated UTF-8 lead byte MUST FAIL as invalid UTF-8
+    d_trunc = tmp_path / "trunc_utf8_progress"
+    d_trunc.mkdir()
+    (d_trunc / "PROGRESS.md").write_bytes(
+        b"# Progress\n" + b"a" * (TB.PROGRESS_CHUNK_BYTES - 12) + b"\xc3"
+    )
+    err_trunc = TB._check_progress_handoff(d_trunc)
+    assert err_trunc is not None and "UTF-8" in err_trunc
