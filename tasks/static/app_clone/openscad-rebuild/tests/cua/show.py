@@ -27,6 +27,7 @@ reads run under UID 10001 using JSON+base64 IPC (never pickle) and resolve every
 via dir_fd + O_NOFOLLOW relative to a trusted directory descriptor, completely separate from
 reference-side reads.
 """
+
 from __future__ import annotations
 
 import base64
@@ -46,7 +47,10 @@ import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 
-SIDES = (("SUBMISSION", "/cua/sub", "/cua/home-sub", ":2"), ("REFERENCE", "/cua/ref", "/cua/home-ref", ":3"))
+SIDES = (
+    ("SUBMISSION", "/cua/sub", "/cua/home-sub", ":2"),
+    ("REFERENCE", "/cua/ref", "/cua/home-ref", ":3"),
+)
 SUB_UID = int(os.environ.get("OPENSCAD_SUB_UID", "10001"))
 XAUTH = "/cua/x/root.xauth"
 MAX_READ = 4 << 20
@@ -56,19 +60,29 @@ CONF = ".config/OpenSCAD/OpenSCAD.conf"
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
 # Console lines that report an implementation's timings, caches and backup files. The scripted GUI
 # sessions leave them out of console text (gui_grade.py, CONSOLE_NOISE); `clip` does the same.
-NOISE = re.compile(r"^\s*(Total rendering time|Rendering finished|Geometries in cache|Geometry cache size"
-                   r"|CGAL Polyhedrons in cache|CGAL cache size|Saved backup file)")
-PLACES = (("/cua/home-sub", "{HOME}"), ("/cua/home-ref", "{HOME}"), ("/cua/sub", "{WORK}"), ("/cua/ref", "{WORK}"))
+NOISE = re.compile(
+    r"^\s*(Total rendering time|Rendering finished|Geometries in cache|Geometry cache size"
+    r"|CGAL Polyhedrons in cache|CGAL cache size|Saved backup file)"
+)
+# Tessellation-dependent mesh counts in console render summaries (matching gui_grade.py, CONSOLE_MESH_COUNTS).
+CONSOLE_MESH_COUNTS = re.compile(r"(?m)^(\s*(?:Vertices|Facets):\s*)\d+")
+PLACES = (
+    ("/cua/home-sub", "{HOME}"),
+    ("/cua/home-ref", "{HOME}"),
+    ("/cua/sub", "{WORK}"),
+    ("/cua/ref", "{WORK}"),
+)
 UUID_ATTR = re.compile(r'\b((?:[A-Za-z0-9_]+:)?UUID)="[0-9a-fA-F-]{36}"')
 
 
 def as_compared(text: str) -> tuple[str, int]:
-    """Clipboard text as `clip` compares it: without timing, cache and backup lines, and with each
-    program's own folders written as {WORK} and {HOME}. Also the number of lines left out."""
+    """Clipboard text as `clip` compares it: without timing, cache and backup lines, with
+    tessellation-dependent Vertices/Facets counts normalized, and with each program's own folders
+    written as {WORK} and {HOME}. Also the number of lines left out."""
     for path, name in PLACES:
         text = text.replace(path, name)
     rows = text.splitlines()
-    kept = [r for r in rows if not NOISE.match(r)]
+    kept = [CONSOLE_MESH_COUNTS.sub(r"\1N", r) for r in rows if not NOISE.match(r)]
     return "\n".join(kept), len(rows) - len(kept)
 
 
@@ -134,7 +148,9 @@ def _run_as_submission(fn, *args):
         raise OSError(f"invalid submission reader IPC value: {e}") from e
 
 
-def _split_safe_rel(rel: str, *, allow_root: bool = False) -> tuple[list[str] | None, str]:
+def _split_safe_rel(
+    rel: str, *, allow_root: bool = False
+) -> tuple[list[str] | None, str]:
     """Split a relative path into safe single components; reject absolute paths, NULs, and '..'."""
     if "\0" in rel or os.path.isabs(rel) or rel.startswith("/"):
         return None, "path must be relative and stay inside the working folder"
@@ -184,7 +200,9 @@ def _open_dir_confined(root: str, parts: list[str]) -> tuple[int | None, str]:
     return cur_fd, ""
 
 
-def _read_confined(root: str, rel: str, limit: int = MAX_READ) -> tuple[bytes | None, str, str | None]:
+def _read_confined(
+    root: str, rel: str, limit: int = MAX_READ
+) -> tuple[bytes | None, str, str | None]:
     """Read root/rel using dir_fd + O_NOFOLLOW at every component; regular files only."""
     parts, err = _split_safe_rel(rel, allow_root=False)
     if parts is None:
@@ -193,7 +211,9 @@ def _read_confined(root: str, rel: str, limit: int = MAX_READ) -> tuple[bytes | 
     if dir_fd is None:
         return None, err, None
     try:
-        fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+        fd = os.open(
+            parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd
+        )
     except OSError as e:
         if e.errno == errno.ELOOP:
             return None, "not shown: the path goes through a link", None
@@ -218,7 +238,9 @@ def _read_confined(root: str, rel: str, limit: int = MAX_READ) -> tuple[bytes | 
         return first, f"{st.st_size} bytes", h.hexdigest()
 
 
-def _list_confined(root: str, rel: str) -> tuple[list[tuple[str, str, int]] | None, str]:
+def _list_confined(
+    root: str, rel: str
+) -> tuple[list[tuple[str, str, int]] | None, str]:
     """Enumerate root/rel using dir_fd + O_NOFOLLOW at every component and lstat(dir_fd=...)."""
     parts, err = _split_safe_rel(rel, allow_root=True)
     if parts is None:
@@ -234,15 +256,24 @@ def _list_confined(root: str, rel: str) -> tuple[list[tuple[str, str, int]] | No
                 st = os.lstat(entry, dir_fd=dir_fd)
             except OSError:
                 continue
-            kind = ("dir" if stat.S_ISDIR(st.st_mode) else "link" if stat.S_ISLNK(st.st_mode)
-                    else "file" if stat.S_ISREG(st.st_mode) else "other")
+            kind = (
+                "dir"
+                if stat.S_ISDIR(st.st_mode)
+                else "link"
+                if stat.S_ISLNK(st.st_mode)
+                else "file"
+                if stat.S_ISREG(st.st_mode)
+                else "other"
+            )
             rows.append((entry, kind, st.st_size if kind == "file" else 0))
         return rows, ""
     finally:
         os.close(dir_fd)
 
 
-def read_submission(root: str, rel: str, limit: int = MAX_READ) -> tuple[bytes | None, str, str | None]:
+def read_submission(
+    root: str, rel: str, limit: int = MAX_READ
+) -> tuple[bytes | None, str, str | None]:
     """Read a submission file confined under SUB_UID and dir_fd + O_NOFOLLOW."""
     try:
         return _run_as_submission(_read_confined, root, rel, limit)
@@ -250,12 +281,16 @@ def read_submission(root: str, rel: str, limit: int = MAX_READ) -> tuple[bytes |
         return None, f"cannot open: {e}", None
 
 
-def read_reference(root: str, rel: str, limit: int = MAX_READ) -> tuple[bytes | None, str, str | None]:
+def read_reference(
+    root: str, rel: str, limit: int = MAX_READ
+) -> tuple[bytes | None, str, str | None]:
     """Read a reference file via dir_fd + O_NOFOLLOW, completely separate from submission reads."""
     return _read_confined(root, rel, limit)
 
 
-def list_submission(root: str, rel: str) -> tuple[list[tuple[str, str, int]] | None, str]:
+def list_submission(
+    root: str, rel: str
+) -> tuple[list[tuple[str, str, int]] | None, str]:
     """Enumerate a submission directory confined under SUB_UID and dir_fd + O_NOFOLLOW."""
     try:
         return _run_as_submission(_list_confined, root, rel)
@@ -263,18 +298,24 @@ def list_submission(root: str, rel: str) -> tuple[list[tuple[str, str, int]] | N
         return None, f"cannot list: {e}"
 
 
-def list_reference(root: str, rel: str) -> tuple[list[tuple[str, str, int]] | None, str]:
+def list_reference(
+    root: str, rel: str
+) -> tuple[list[tuple[str, str, int]] | None, str]:
     """Enumerate a reference directory via dir_fd + O_NOFOLLOW, separate from submission reads."""
     return _list_confined(root, rel)
 
 
-def read_side(side: str, root: str, rel: str, limit: int = MAX_READ) -> tuple[bytes | None, str, str | None]:
+def read_side(
+    side: str, root: str, rel: str, limit: int = MAX_READ
+) -> tuple[bytes | None, str, str | None]:
     if side == "SUBMISSION":
         return read_submission(root, rel, limit)
     return read_reference(root, rel, limit)
 
 
-def list_side(side: str, root: str, rel: str) -> tuple[list[tuple[str, str, int]] | None, str]:
+def list_side(
+    side: str, root: str, rel: str
+) -> tuple[list[tuple[str, str, int]] | None, str]:
     if side == "SUBMISSION":
         return list_submission(root, rel)
     return list_reference(root, rel)
@@ -290,13 +331,17 @@ def text_of(data: bytes) -> str | None:
     return data.decode("utf-8", errors="replace")
 
 
-def run_checked(cmd: list[str], display: str | None = None, timeout: float = 8) -> tuple[bool, str, str]:
+def run_checked(
+    cmd: list[str], display: str | None = None, timeout: float = 8
+) -> tuple[bool, str, str]:
     """Run a helper command and report (ok, stdout, error_detail)."""
     env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"}
     if display:
         env.update(DISPLAY=display, XAUTHORITY=XAUTH)
     try:
-        p = subprocess.run(cmd, env=env, capture_output=True, timeout=timeout, check=False)
+        p = subprocess.run(
+            cmd, env=env, capture_output=True, timeout=timeout, check=False
+        )
     except subprocess.TimeoutExpired:
         return False, "", "timeout"
     except OSError as e:
@@ -324,16 +369,25 @@ def head(text: str, lines: int, width: int = 200) -> str:
 def tail(text: str, lines: int, width: int = 200) -> str:
     rows = text.splitlines()
     if len(rows) > lines:
-        out = [f"... ({len(rows) - lines} earlier lines omitted)"] + [r[:width] for r in rows[-lines:]]
+        out = [f"... ({len(rows) - lines} earlier lines omitted)"] + [
+            r[:width] for r in rows[-lines:]
+        ]
     else:
         out = [r[:width] for r in rows]
     return "\n".join(out) if out else "(empty)"
 
 
 def differences(a: str, b: str, limit: int = 30) -> list[str]:
-    d = [ln[:200] for ln in difflib.unified_diff(a.splitlines(), b.splitlines(), "submission", "reference", n=0, lineterm="")
-         if not ln.startswith(("---", "+++", "@@"))]
-    return d[:limit] + ([f"... ({len(d) - limit} more differing lines)"] if len(d) > limit else [])
+    d = [
+        ln[:200]
+        for ln in difflib.unified_diff(
+            a.splitlines(), b.splitlines(), "submission", "reference", n=0, lineterm=""
+        )
+        if not ln.startswith(("---", "+++", "@@"))
+    ]
+    return d[:limit] + (
+        [f"... ({len(d) - limit} more differing lines)"] if len(d) > limit else []
+    )
 
 
 def result(same: bool, detail: str = "") -> None:
@@ -344,13 +398,21 @@ def result_status(status: str, detail: str = "") -> None:
     print(f"RESULT: {status}{' ' + detail if detail else ''}")
 
 
-def compare_texts(texts: list[str | None], lines: int, *, use_tail: bool = False, check_final_nl: bool = False) -> None:
+def compare_texts(
+    texts: list[str | None],
+    lines: int,
+    *,
+    use_tail: bool = False,
+    check_final_nl: bool = False,
+) -> None:
     excerpt = tail if use_tail else head
     for (name, *_), t in zip(SIDES, texts):
         nl_info = ""
         if check_final_nl and t is not None:
             nl_info = f", trailing_newline={'yes' if t.endswith(chr(10)) else 'no'}"
-        print(f"--- {name} ({'no text' if t is None else f'{len(t.splitlines())} lines{nl_info}'})")
+        print(
+            f"--- {name} ({'no text' if t is None else f'{len(t.splitlines())} lines{nl_info}'})"
+        )
         print(excerpt(t or "", lines))
     a, b = texts
     if a is None or b is None:
@@ -362,13 +424,19 @@ def compare_texts(texts: list[str | None], lines: int, *, use_tail: bool = False
         if not d and check_final_nl and a.endswith("\n") != b.endswith("\n"):
             result(False, "(trailing newline differs)")
         else:
-            result(False, "; lines only in the submission (-) and only in the reference (+):")
+            result(
+                False,
+                "; lines only in the submission (-) and only in the reference (+):",
+            )
             print("\n".join(d))
 
 
 def _composite_rgb(rgba, bg_rgba):
     from PIL import Image
-    return Image.alpha_composite(Image.new("RGBA", rgba.size, bg_rgba), rgba).convert("RGB")
+
+    return Image.alpha_composite(Image.new("RGBA", rgba.size, bg_rgba), rgba).convert(
+        "RGB"
+    )
 
 
 def decode_png(data: bytes):
@@ -391,6 +459,7 @@ def decode_png(data: bytes):
         return None, 0, f"PNG decode failed: {e}"
     try:
         import numpy as np
+
         arr = np.asarray(_composite_rgb(rgba, (255, 255, 255, 255)), dtype=int)
         bg = arr[0, 0]
         fg = int((np.abs(arr - bg).sum(axis=2) > 24).sum())
@@ -398,15 +467,22 @@ def decode_png(data: bytes):
         pct = (100.0 * fg / total) if total else 0.0
         alpha = np.asarray(rgba, dtype=int)[:, :, 3]
         min_a = int(alpha.min()) if alpha.size else 255
-        summary = (f"decoded PNG: {rgba.width}x{rgba.height} ({orig_mode}, frames={n_frames}, min_alpha={min_a}), "
-                   f"bg=({int(bg[0])},{int(bg[1])},{int(bg[2])}), foreground={fg}/{total} px ({pct:.1f}%)")
+        summary = (
+            f"decoded PNG: {rgba.width}x{rgba.height} ({orig_mode}, frames={n_frames}, min_alpha={min_a}), "
+            f"bg=({int(bg[0])},{int(bg[1])},{int(bg[2])}), foreground={fg}/{total} px ({pct:.1f}%)"
+        )
     except ImportError:
-        summary = f"decoded PNG: {rgba.width}x{rgba.height} ({orig_mode}, frames={n_frames})"
+        summary = (
+            f"decoded PNG: {rgba.width}x{rgba.height} ({orig_mode}, frames={n_frames})"
+        )
     return rgba, n_frames, summary
 
 
-def _compare_rgb_pair(sub_rgb, ref_rgb, *, iou_min: float, col_max: float) -> tuple[bool, str]:
+def _compare_rgb_pair(
+    sub_rgb, ref_rgb, *, iou_min: float, col_max: float
+) -> tuple[bool, str]:
     import numpy as np
+
     as_ = np.asarray(sub_rgb, dtype=int)
     ar = np.asarray(ref_rgb, dtype=int)
     bgs, bgr = as_[0, 0], ar[0, 0]
@@ -417,11 +493,17 @@ def _compare_rgb_pair(sub_rgb, ref_rgb, *, iou_min: float, col_max: float) -> tu
     if not union.any():
         return bg_diff <= col_max, f"both empty, bg_diff={bg_diff:.3f}"
     if mr.any() and not ms.any():
-        return False, f"submission PNG is blank while reference has {int(mr.sum())} foreground pixels"
+        return (
+            False,
+            f"submission PNG is blank while reference has {int(mr.sum())} foreground pixels",
+        )
     iou = float((ms & mr).sum()) / float(union.sum())
     col = float(np.abs(as_ - ar)[union].mean()) / 255.0
     ok = bg_diff <= col_max and iou >= iou_min and col <= col_max
-    return ok, f"fg_iou={iou:.4f} (min {iou_min:.2f}), colour_diff={col:.3f} (max {col_max:.2f}), bg_diff={bg_diff:.3f}"
+    return (
+        ok,
+        f"fg_iou={iou:.4f} (min {iou_min:.2f}), colour_diff={col:.3f} (max {col_max:.2f}), bg_diff={bg_diff:.3f}",
+    )
 
 
 def compare_png_bytes(
@@ -443,15 +525,30 @@ def compare_png_bytes(
             why.append(f"reference: {ref_info}")
         return False, "; ".join(why), sub_info, ref_info
     if ref_frames == 1 and sub_frames != 1:
-        return False, f"submission is multi-frame PNG ({sub_frames} frames) vs static reference", sub_info, ref_info
+        return (
+            False,
+            f"submission is multi-frame PNG ({sub_frames} frames) vs static reference",
+            sub_info,
+            ref_info,
+        )
     from PIL import Image
 
     sw, sh = sub_rgba.size
     rw, rh = ref_rgba.size
     resized_note = ""
     if (sw, sh) != (rw, rh):
-        if rw == 0 or rh == 0 or abs(sw - rw) / rw > size_tol or abs(sh - rh) / rh > size_tol:
-            return False, f"dimensions differ: {sw}x{sh} vs {rw}x{rh}", sub_info, ref_info
+        if (
+            rw == 0
+            or rh == 0
+            or abs(sw - rw) / rw > size_tol
+            or abs(sh - rh) / rh > size_tol
+        ):
+            return (
+                False,
+                f"dimensions differ: {sw}x{sh} vs {rw}x{rh}",
+                sub_info,
+                ref_info,
+            )
         sub_cmp = sub_rgba.resize((rw, rh), Image.Resampling.LANCZOS)
         resized_note = f" (resized {sw}x{sh}->{rw}x{rh})"
     else:
@@ -477,7 +574,9 @@ def compare_png_bytes(
     return True, f"{det_w}{resized_note}", sub_info, ref_info
 
 
-def _update_bounds(bounds: list[list[float]] | None, x: float, y: float, z: float) -> list[list[float]]:
+def _update_bounds(
+    bounds: list[list[float]] | None, x: float, y: float, z: float
+) -> list[list[float]]:
     if bounds is None:
         return [[x, x], [y, y], [z, z]]
     bounds[0][0] = min(bounds[0][0], x)
@@ -489,8 +588,11 @@ def _update_bounds(bounds: list[list[float]] | None, x: float, y: float, z: floa
     return bounds
 
 
-def _tri_area_vol(p0: tuple[float, float, float], p1: tuple[float, float, float],
-                  p2: tuple[float, float, float]) -> tuple[float, float]:
+def _tri_area_vol(
+    p0: tuple[float, float, float],
+    p1: tuple[float, float, float],
+    p2: tuple[float, float, float],
+) -> tuple[float, float]:
     e1x, e1y, e1z = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
     e2x, e2y, e2z = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
     cx = e1y * e2z - e1z * e2y
@@ -533,7 +635,10 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
                     vals = struct.unpack_from("<12f", data, off)
                     off += 50
                     if not all(math.isfinite(v) for v in vals):
-                        return {"ok": False, "error": "binary STL contains non-finite coordinates"}
+                        return {
+                            "ok": False,
+                            "error": "binary STL contains non-finite coordinates",
+                        }
                     p0 = (vals[3], vals[4], vals[5])
                     p1 = (vals[6], vals[7], vals[8])
                     p2 = (vals[9], vals[10], vals[11])
@@ -542,11 +647,20 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
                     da, dv = _tri_area_vol(p0, p1, p2)
                     total_area += da
                     total_vol += dv
-                return {"ok": True, "kind": "binary STL", "faces": ntris, "bounds": bounds,
-                        "area": total_area, "volume": total_vol}
+                return {
+                    "ok": True,
+                    "kind": "binary STL",
+                    "faces": ntris,
+                    "bounds": bounds,
+                    "area": total_area,
+                    "volume": total_vol,
+                }
         txt = text_of(data)
         if txt is None or not txt.lstrip().lower().startswith("solid"):
-            return {"ok": False, "error": "invalid STL (neither valid binary record length nor ASCII solid)"}
+            return {
+                "ok": False,
+                "error": "invalid STL (neither valid binary record length nor ASCII solid)",
+            }
         state = "start"
         faces = 0
         tri_verts: list[tuple[float, float, float]] = []
@@ -563,60 +677,109 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
             elif state == "solid":
                 if head_tok == "facet":
                     if len(parts) != 5 or parts[1].lower() != "normal":
-                        return {"ok": False, "error": f"malformed ASCII STL facet line: {s[:60]}"}
+                        return {
+                            "ok": False,
+                            "error": f"malformed ASCII STL facet line: {s[:60]}",
+                        }
                     try:
                         nvals = [float(parts[2]), float(parts[3]), float(parts[4])]
                     except ValueError:
-                        return {"ok": False, "error": f"non-numeric ASCII STL normal: {s[:60]}"}
+                        return {
+                            "ok": False,
+                            "error": f"non-numeric ASCII STL normal: {s[:60]}",
+                        }
                     if not all(math.isfinite(v) for v in nvals):
-                        return {"ok": False, "error": "ASCII STL contains non-finite normal"}
+                        return {
+                            "ok": False,
+                            "error": "ASCII STL contains non-finite normal",
+                        }
                     state = "facet"
                 elif head_tok == "endsolid":
                     state = "done"
                 else:
-                    return {"ok": False, "error": f"unexpected ASCII STL line outside facet: {s[:60]}"}
+                    return {
+                        "ok": False,
+                        "error": f"unexpected ASCII STL line outside facet: {s[:60]}",
+                    }
             elif state == "facet":
-                if len(parts) == 2 and parts[0].lower() == "outer" and parts[1].lower() == "loop":
+                if (
+                    len(parts) == 2
+                    and parts[0].lower() == "outer"
+                    and parts[1].lower() == "loop"
+                ):
                     tri_verts = []
                     state = "loop"
                 else:
-                    return {"ok": False, "error": f"ASCII STL expected 'outer loop', got: {s[:60]}"}
+                    return {
+                        "ok": False,
+                        "error": f"ASCII STL expected 'outer loop', got: {s[:60]}",
+                    }
             elif state == "loop":
                 if head_tok == "vertex":
                     if len(parts) != 4:
-                        return {"ok": False, "error": f"malformed ASCII STL vertex line: {s[:60]}"}
+                        return {
+                            "ok": False,
+                            "error": f"malformed ASCII STL vertex line: {s[:60]}",
+                        }
                     try:
                         x, y, z = float(parts[1]), float(parts[2]), float(parts[3])
                     except ValueError:
-                        return {"ok": False, "error": f"non-numeric ASCII STL vertex: {s[:60]}"}
+                        return {
+                            "ok": False,
+                            "error": f"non-numeric ASCII STL vertex: {s[:60]}",
+                        }
                     if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
-                        return {"ok": False, "error": "ASCII STL contains non-finite coordinates"}
+                        return {
+                            "ok": False,
+                            "error": "ASCII STL contains non-finite coordinates",
+                        }
                     bounds = _update_bounds(bounds, x, y, z)
                     tri_verts.append((x, y, z))
                 elif head_tok == "endloop" and len(parts) == 1:
                     if len(tri_verts) != 3:
-                        return {"ok": False, "error": f"ASCII STL facet has {len(tri_verts)} vertices (expected 3)"}
+                        return {
+                            "ok": False,
+                            "error": f"ASCII STL facet has {len(tri_verts)} vertices (expected 3)",
+                        }
                     da, dv = _tri_area_vol(tri_verts[0], tri_verts[1], tri_verts[2])
                     total_area += da
                     total_vol += dv
                     faces += 1
                     state = "after_loop"
                 else:
-                    return {"ok": False, "error": f"unexpected ASCII STL line in loop: {s[:60]}"}
+                    return {
+                        "ok": False,
+                        "error": f"unexpected ASCII STL line in loop: {s[:60]}",
+                    }
             elif state == "after_loop":
                 if head_tok == "endfacet" and len(parts) == 1:
                     state = "solid"
                 else:
-                    return {"ok": False, "error": f"ASCII STL expected 'endfacet', got: {s[:60]}"}
+                    return {
+                        "ok": False,
+                        "error": f"ASCII STL expected 'endfacet', got: {s[:60]}",
+                    }
             elif state == "done":
                 if head_tok == "solid":
                     state = "solid"
                 else:
-                    return {"ok": False, "error": f"trailing garbage after endsolid: {s[:60]}"}
+                    return {
+                        "ok": False,
+                        "error": f"trailing garbage after endsolid: {s[:60]}",
+                    }
         if state != "done" or faces == 0:
-            return {"ok": False, "error": f"ASCII STL incomplete or empty (state={state}, faces={faces})"}
-        return {"ok": True, "kind": "ASCII STL", "faces": faces, "bounds": bounds,
-                "area": total_area, "volume": total_vol}
+            return {
+                "ok": False,
+                "error": f"ASCII STL incomplete or empty (state={state}, faces={faces})",
+            }
+        return {
+            "ok": True,
+            "kind": "ASCII STL",
+            "faces": faces,
+            "bounds": bounds,
+            "area": total_area,
+            "volume": total_vol,
+        }
 
     if ext == "off":
         txt = text_of(data)
@@ -640,9 +803,12 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
         except ValueError:
             return {"ok": False, "error": "OFF counts not integers"}
         if nv <= 0 or nf <= 0 or len(lines) < idx + nv + nf:
-            return {"ok": False, "error": f"OFF truncated or empty (nv={nv}, nf={nf}, lines={len(lines) - idx})"}
+            return {
+                "ok": False,
+                "error": f"OFF truncated or empty (nv={nv}, nf={nf}, lines={len(lines) - idx})",
+            }
         vlist: list[tuple[float, float, float]] = []
-        for ln in lines[idx: idx + nv]:
+        for ln in lines[idx : idx + nv]:
             parts = ln.split()
             if len(parts) < 3:
                 return {"ok": False, "error": "OFF malformed vertex"}
@@ -654,21 +820,30 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
                 return {"ok": False, "error": "OFF non-finite vertex"}
             bounds = _update_bounds(bounds, x, y, z)
             vlist.append((x, y, z))
-        for ln in lines[idx + nv: idx + nv + nf]:
+        for ln in lines[idx + nv : idx + nv + nf]:
             parts = ln.split()
             try:
                 k = int(parts[0])
-                fidx = [int(p) for p in parts[1: 1 + k]]
+                fidx = [int(p) for p in parts[1 : 1 + k]]
             except (ValueError, IndexError):
                 return {"ok": False, "error": "OFF malformed face"}
             if k < 3 or len(fidx) != k or any(i < 0 or i >= nv for i in fidx):
                 return {"ok": False, "error": "OFF face index out of range"}
             for j in range(1, k - 1):
-                da, dv = _tri_area_vol(vlist[fidx[0]], vlist[fidx[j]], vlist[fidx[j + 1]])
+                da, dv = _tri_area_vol(
+                    vlist[fidx[0]], vlist[fidx[j]], vlist[fidx[j + 1]]
+                )
                 total_area += da
                 total_vol += dv
-        return {"ok": True, "kind": "OFF", "vertices": nv, "faces": nf, "bounds": bounds,
-                "area": total_area, "volume": total_vol}
+        return {
+            "ok": True,
+            "kind": "OFF",
+            "vertices": nv,
+            "faces": nf,
+            "bounds": bounds,
+            "area": total_area,
+            "volume": total_vol,
+        }
 
     if ext == "obj":
         txt = text_of(data)
@@ -701,26 +876,44 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
                 for tok in ftoks:
                     fields = tok.split("/")
                     if len(fields) > 3 or not fields[0]:
-                        return {"ok": False, "error": f"OBJ malformed face token {tok!r}"}
+                        return {
+                            "ok": False,
+                            "error": f"OBJ malformed face token {tok!r}",
+                        }
                     try:
                         vi = int(fields[0])
                         for extra_f in fields[1:]:
                             if extra_f:
                                 int(extra_f)
                     except ValueError:
-                        return {"ok": False, "error": f"OBJ malformed face token {tok!r}"}
+                        return {
+                            "ok": False,
+                            "error": f"OBJ malformed face token {tok!r}",
+                        }
                     if vi == 0 or (vi > 0 and vi > nv) or (vi < 0 and -vi > nv):
-                        return {"ok": False, "error": f"OBJ face index {vi} out of range (nv={nv})"}
+                        return {
+                            "ok": False,
+                            "error": f"OBJ face index {vi} out of range (nv={nv})",
+                        }
                     fidx.append(vi - 1 if vi > 0 else nv + vi)
                 for j in range(1, len(fidx) - 1):
-                    da, dv = _tri_area_vol(vlist[fidx[0]], vlist[fidx[j]], vlist[fidx[j + 1]])
+                    da, dv = _tri_area_vol(
+                        vlist[fidx[0]], vlist[fidx[j]], vlist[fidx[j + 1]]
+                    )
                     total_area += da
                     total_vol += dv
                 nf += 1
         if not vlist or nf == 0:
             return {"ok": False, "error": f"OBJ is empty (v={len(vlist)}, f={nf})"}
-        return {"ok": True, "kind": "OBJ", "vertices": len(vlist), "faces": nf, "bounds": bounds,
-                "area": total_area, "volume": total_vol}
+        return {
+            "ok": True,
+            "kind": "OBJ",
+            "vertices": len(vlist),
+            "faces": nf,
+            "bounds": bounds,
+            "area": total_area,
+            "volume": total_vol,
+        }
 
     return {"ok": False, "error": f"unsupported mesh extension .{ext}"}
 
@@ -729,7 +922,9 @@ def _fmt_bounds(b: list[list[float]]) -> str:
     return f"[{b[0][0]:.2f}..{b[0][1]:.2f}, {b[1][0]:.2f}..{b[1][1]:.2f}, {b[2][0]:.2f}..{b[2][1]:.2f}]"
 
 
-def _meshes_match(ms: dict, mr: dict, rel_bounds: float = 0.01, rel_geom: float = 0.02) -> tuple[bool, str]:
+def _meshes_match(
+    ms: dict, mr: dict, rel_bounds: float = 0.01, rel_geom: float = 0.02
+) -> tuple[bool, str]:
     a, b = ms["bounds"], mr["bounds"]
     diag = math.sqrt(sum((b[i][1] - b[i][0]) ** 2 for i in range(3))) or 1.0
     max_d = max(abs(a[i][j] - b[i][j]) for i in range(3) for j in range(2))
@@ -740,11 +935,14 @@ def _meshes_match(ms: dict, mr: dict, rel_bounds: float = 0.01, rel_geom: float 
     if abs(as_ - ar) > rel_geom * max(ar, 1e-9) + 1e-6:
         return False, f"surface area differs: {as_:.6g} vs {ar:.6g}"
     vs, vr = ms["volume"], mr["volume"]
-    if abs(abs(vs) - abs(vr)) > rel_geom * max(abs(vr), 1e-9) + 1e-6 * (diag ** 3):
+    if abs(abs(vs) - abs(vr)) > rel_geom * max(abs(vr), 1e-9) + 1e-6 * (diag**3):
         return False, f"volume differs: {abs(vs):.6g} vs {abs(vr):.6g}"
-    if abs(vr) > 1e-4 * (diag ** 3) and (vs * vr < 0):
+    if abs(vr) > 1e-4 * (diag**3) and (vs * vr < 0):
         return False, f"inverted winding: signed volume {vs:.6g} vs {vr:.6g}"
-    return True, f"bounds/area/volume match (area={as_:.6g}, vol={abs(vs):.6g}, max_bound_diff={max_d:.4g})"
+    return (
+        True,
+        f"bounds/area/volume match (area={as_:.6g}, vol={abs(vs):.6g}, max_bound_diff={max_d:.4g})",
+    )
 
 
 def cmd_titles(_: list[str]) -> None:
@@ -752,7 +950,9 @@ def cmd_titles(_: list[str]) -> None:
     errors: list[str] = []
     for name, _root, _home, disp in SIDES:
         print(f"--- {name}")
-        ok, out, err = run_checked(["xdotool", "search", "--onlyvisible", "--class", "openscad"], disp)
+        ok, out, err = run_checked(
+            ["xdotool", "search", "--onlyvisible", "--class", "openscad"], disp
+        )
         # xdotool search exits 1 with empty stderr when no matching window exists (clean empty result).
         if not ok and err != "exit 1":
             print(f"(display unavailable: {err})")
@@ -777,13 +977,22 @@ def cmd_titles(_: list[str]) -> None:
         result(names[0] == names[1], "(window titles)")
 
 
-def _do_clip(args: list[str], *, raw_mode: bool = False, use_tail: bool = False) -> None:
+def _do_clip(
+    args: list[str], *, raw_mode: bool = False, use_tail: bool = False
+) -> None:
     lines = int(args[0]) if args else 25
-    reads = [run_checked(["xclip", "-o", "-selection", "clipboard"], disp, timeout=5) for *_x, disp in SIDES]
-    failed = [(name, err) for (name, *_), (ok, _out, err) in zip(SIDES, reads) if not ok]
+    reads = [
+        run_checked(["xclip", "-o", "-selection", "clipboard"], disp, timeout=5)
+        for *_x, disp in SIDES
+    ]
+    failed = [
+        (name, err) for (name, *_), (ok, _out, err) in zip(SIDES, reads) if not ok
+    ]
     if failed:
         for (name, *_), (ok, out, err) in zip(SIDES, reads):
-            print(f"--- {name} ({'unavailable: ' + err if not ok else f'{len(out.splitlines())} lines'})")
+            print(
+                f"--- {name} ({'unavailable: ' + err if not ok else f'{len(out.splitlines())} lines'})"
+            )
             if ok:
                 print(head(out, lines))
         msg = ", ".join(f"{n}: {e}" for n, e in failed)
@@ -806,13 +1015,17 @@ def _do_clip(args: list[str], *, raw_mode: bool = False, use_tail: bool = False)
         texts.append(kept)
         dropped.append(n)
     if any(dropped):
-        print(f"(not compared: {dropped[0]} and {dropped[1]} lines about timings, caches and backup files, "
-              "which depend on the implementation)")
+        print(
+            f"(not compared: {dropped[0]} and {dropped[1]} lines about timings, caches and backup files, "
+            "which depend on the implementation)"
+        )
     if not (texts[0] or "").strip() and not (texts[1] or "").strip():
         for name, *_ in SIDES:
             print(f"--- {name} (0 lines)")
             print("(empty)")
-        result_status("EMPTY", "(both clipboards are empty after ignoring timing/cache lines)")
+        result_status(
+            "EMPTY", "(both clipboards are empty after ignoring timing/cache lines)"
+        )
         return
     if use_tail:
         # Compare ONLY the displayed normalized tail slice so earlier omitted console history
@@ -824,7 +1037,9 @@ def _do_clip(args: list[str], *, raw_mode: bool = False, use_tail: bool = False)
             omitted.append(max(0, len(rows) - lines))
             sliced.append("\n".join(rows[-lines:]) if rows else "")
         if any(omitted):
-            print(f"(tail comparison: omitted {omitted[0]} and {omitted[1]} earlier lines; comparing last {lines} lines)")
+            print(
+                f"(tail comparison: omitted {omitted[0]} and {omitted[1]} earlier lines; comparing last {lines} lines)"
+            )
         compare_texts(sliced, lines, use_tail=False)
         return
     compare_texts(texts, lines, use_tail=False)
@@ -874,7 +1089,13 @@ def cmd_file(args: list[str]) -> None:
             texts.append(None)
             continue
         try:
-            kind = subprocess.run(["file", "-b", "-"], input=data[:65536], capture_output=True, timeout=10, check=False)
+            kind = subprocess.run(
+                ["file", "-b", "-"],
+                input=data[:65536],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
             print(f"type: {kind.stdout.decode(errors='replace').strip()[:160]}")
         except (OSError, subprocess.TimeoutExpired):
             pass
@@ -897,8 +1118,10 @@ def cmd_file(args: list[str]) -> None:
         for label, m in (("SUBMISSION", ms), ("REFERENCE", mr)):
             if m["ok"]:
                 vpart = f", {m['vertices']} vertices" if "vertices" in m else ""
-                print(f"{label} mesh: valid {m['kind']}{vpart}, {m['faces']} faces, "
-                      f"area={m['area']:.6g}, vol={abs(m['volume']):.6g}, bounds={_fmt_bounds(m['bounds'])}")
+                print(
+                    f"{label} mesh: valid {m['kind']}{vpart}, {m['faces']} faces, "
+                    f"area={m['area']:.6g}, vol={abs(m['volume']):.6g}, bounds={_fmt_bounds(m['bounds'])}"
+                )
             else:
                 print(f"{label} mesh: INVALID ({m['error']})")
         if not ms["ok"] or not mr["ok"]:
@@ -948,7 +1171,10 @@ def cmd_ls(args: list[str]) -> None:
         if len(rows) > 80:
             print(f"... ({len(rows) - 80} more)")
         listings.append([(e, k) for e, k, _ in rows])
-    result(listings[0] is not None and listings[0] == listings[1], "(names; sizes are listed above)")
+    result(
+        listings[0] is not None and listings[0] == listings[1],
+        "(names; sizes are listed above)",
+    )
 
 
 def cmd_pdf(args: list[str]) -> None:
@@ -960,13 +1186,23 @@ def cmd_pdf(args: list[str]) -> None:
             infos.append(None)
             continue
         try:
-            p = subprocess.run(["pdfinfo", "-"], input=data, capture_output=True, timeout=10, check=False)
+            p = subprocess.run(
+                ["pdfinfo", "-"],
+                input=data,
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
         except (OSError, subprocess.TimeoutExpired) as e:
             print(f"(pdfinfo unavailable: {e})")
             infos.append(None)
             continue
         out = p.stdout.decode(errors="replace")
-        keep = [ln for ln in out.splitlines() if ln.split(":")[0] in ("Pages", "Page size", "Page rot", "PDF version")]
+        keep = [
+            ln
+            for ln in out.splitlines()
+            if ln.split(":")[0] in ("Pages", "Page size", "Page rot", "PDF version")
+        ]
         print("\n".join(keep) or "(pdfinfo could not read it)")
         infos.append([ln for ln in keep if ln.startswith(("Pages", "Page size"))])
     result(bool(infos[0]) and infos[0] == infos[1], "(pages and page size)")
@@ -989,7 +1225,14 @@ def cmd_zip(args: list[str]) -> None:
                 print("members: " + ", ".join(sorted(z.namelist())[:20]))
                 with z.open(member) as mf:
                     raw_txt = mf.read(MAX_READ).decode("utf-8", errors="replace")
-        except (zipfile.BadZipFile, KeyError, RuntimeError, zlib.error, EOFError, OSError) as e:
+        except (
+            zipfile.BadZipFile,
+            KeyError,
+            RuntimeError,
+            zlib.error,
+            EOFError,
+            OSError,
+        ) as e:
             print(f"(cannot read {member}: {type(e).__name__})")
             texts.append(None)
             units.append(None)
@@ -1017,7 +1260,11 @@ def cmd_grep(args: list[str]) -> None:
         data, info, _sha = read_side(name, root, rel)
         print(f"--- {name} {rel}: {info}")
         t = text_of(data) if data is not None else None
-        hits = [f"{n}: {ln[:200]}" for n, ln in enumerate((t or "").splitlines(), 1) if needle in ln]
+        hits = [
+            f"{n}: {ln[:200]}"
+            for n, ln in enumerate((t or "").splitlines(), 1)
+            if needle in ln
+        ]
         print("\n".join(hits[:20]) or "(no line contains it)")
         found.append(hits)
     result(found[0] == found[1] and bool(found[0]), "(matching lines)")
@@ -1037,17 +1284,29 @@ def cmd_conf(args: list[str]) -> None:
 
 
 def cmd_procs(_: list[str]) -> None:
-    counts = [len(run(["pgrep", "-u", str(SUB_UID)]).split()),
-              len(run(["pgrep", "-f", "^/opt/gold/bin/openscad"]).split())]
+    counts = [
+        len(run(["pgrep", "-u", str(SUB_UID)]).split()),
+        len(run(["pgrep", "-f", "^/opt/gold/bin/openscad"]).split()),
+    ]
     for (name, *_x), n in zip(SIDES, counts):
         print(f"--- {name}: {n} process(es)")
     result(counts[0] == counts[1], "(process counts)")
 
 
-COMMANDS = {"titles": (cmd_titles, 0, 0), "clip": (cmd_clip, 0, 1), "clip-raw": (cmd_clip_raw, 0, 1),
-            "clip-tail": (cmd_clip_tail, 0, 1), "file": (cmd_file, 1, 2), "png": (cmd_png, 1, 1),
-            "ls": (cmd_ls, 0, 1), "pdf": (cmd_pdf, 1, 1), "zip": (cmd_zip, 2, 3),
-            "grep": (cmd_grep, 2, 2), "conf": (cmd_conf, 0, 1), "procs": (cmd_procs, 0, 0)}
+COMMANDS = {
+    "titles": (cmd_titles, 0, 0),
+    "clip": (cmd_clip, 0, 1),
+    "clip-raw": (cmd_clip_raw, 0, 1),
+    "clip-tail": (cmd_clip_tail, 0, 1),
+    "file": (cmd_file, 1, 2),
+    "png": (cmd_png, 1, 1),
+    "ls": (cmd_ls, 0, 1),
+    "pdf": (cmd_pdf, 1, 1),
+    "zip": (cmd_zip, 2, 3),
+    "grep": (cmd_grep, 2, 2),
+    "conf": (cmd_conf, 0, 1),
+    "procs": (cmd_procs, 0, 0),
+}
 
 
 def main() -> int:

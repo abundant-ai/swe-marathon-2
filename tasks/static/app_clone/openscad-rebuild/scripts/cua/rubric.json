@@ -206,7 +206,7 @@
     "Design > Display CSG Tree shows the same text as the reference's (`/cua/bin/show clip-raw 80`).",
     "Design > Display CSG Products shows the same text as the reference's (`/cua/bin/show clip-raw 80`).",
     "After F6, Design > Check Validity prints the same console line as the reference's.",
-    "Design > Flush Caches then F6 prints the same console lines as the reference's, apart from the timing and cache lines."
+    "Design > Flush Caches then F6 prints the same console lines as the reference's, apart from the timing and cache lines (vertex and facet counts may differ)."
    ]
   },
   {

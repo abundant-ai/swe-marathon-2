@@ -1,4 +1,5 @@
 """Unit and regression tests for openscad-rebuild verifier, CUA helpers, and Dockerfiles."""
+
 from __future__ import annotations
 
 import importlib.util
@@ -42,7 +43,13 @@ def _load_show():
 show = _load_show()
 
 
-def _make_png(size=(64, 64), bg=(255, 255, 229), fg_box=(16, 16, 48, 48), fg_color=(70, 130, 180), compress_level=6) -> bytes:
+def _make_png(
+    size=(64, 64),
+    bg=(255, 255, 229),
+    fg_box=(16, 16, 48, 48),
+    fg_color=(70, 130, 180),
+    compress_level=6,
+) -> bytes:
     img = Image.new("RGB", size, bg)
     if fg_box is not None:
         px = img.load()
@@ -54,7 +61,9 @@ def _make_png(size=(64, 64), bg=(255, 255, 229), fg_box=(16, 16, 48, 48), fg_col
     return buf.getvalue()
 
 
-def _make_bmp(size=(64, 64), bg=(255, 255, 229), fg_box=(16, 16, 48, 48), fg_color=(70, 130, 180)) -> bytes:
+def _make_bmp(
+    size=(64, 64), bg=(255, 255, 229), fg_box=(16, 16, 48, 48), fg_color=(70, 130, 180)
+) -> bytes:
     img = Image.new("RGB", size, bg)
     px = img.load()
     for x in range(fg_box[0], fg_box[2]):
@@ -95,9 +104,16 @@ def test_show_confinement_blocks_symlinks_and_traversal(tmp_path: Path) -> None:
     assert data is None and sha is None and "link" in why
 
     # Parent traversal & absolute paths rejected
-    for bad in ("../ref/secret.txt", "nested/../../ref/secret.txt", str(secret), "ok\x00.txt"):
+    for bad in (
+        "../ref/secret.txt",
+        "nested/../../ref/secret.txt",
+        str(secret),
+        "ok\x00.txt",
+    ):
         data, why, sha = show.read_submission(str(sub), bad)
-        assert data is None and sha is None, f"expected rejection for {bad!r}, got {why!r}"
+        assert data is None and sha is None, (
+            f"expected rejection for {bad!r}, got {why!r}"
+        )
 
     # FIFO / non-regular file rejected
     fifo = sub / "pipe"
@@ -111,12 +127,16 @@ def test_show_confinement_blocks_symlinks_and_traversal(tmp_path: Path) -> None:
     rows, err = show.list_submission(str(sub), "../ref")
     assert rows is None and "inside" in err
     rows, err = show.list_submission(str(sub), ".")
-    assert rows is not None and any(e == "leaf_link.txt" and k == "link" for e, k, _ in rows)
+    assert rows is not None and any(
+        e == "leaf_link.txt" and k == "link" for e, k, _ in rows
+    )
 
 
 def test_show_submission_and_reference_reads_are_separate(tmp_path: Path) -> None:
     (tmp_path / "a.txt").write_text("abc")
-    with mock.patch.object(show, "_run_as_submission", wraps=show._run_as_submission) as spy:
+    with mock.patch.object(
+        show, "_run_as_submission", wraps=show._run_as_submission
+    ) as spy:
         data_sub, _, _ = show.read_side("SUBMISSION", str(tmp_path), "a.txt")
         assert data_sub == b"abc"
         assert spy.call_count == 1
@@ -126,7 +146,9 @@ def test_show_submission_and_reference_reads_are_separate(tmp_path: Path) -> Non
 
 
 # ------------------------------------------------------------------ show.py PNG & mesh & clip
-def _make_transparent_png(size=(64, 64), bg=(255, 255, 229), fg_box=(16, 16, 48, 48), fg_color=(70, 130, 180)) -> bytes:
+def _make_transparent_png(
+    size=(64, 64), bg=(255, 255, 229), fg_box=(16, 16, 48, 48), fg_color=(70, 130, 180)
+) -> bytes:
     img = Image.new("RGBA", size, (*bg, 255))
     px = img.load()
     for x in range(fg_box[0], fg_box[2]):
@@ -138,7 +160,9 @@ def _make_transparent_png(size=(64, 64), bg=(255, 255, 229), fg_box=(16, 16, 48,
     return buf.getvalue()
 
 
-def _make_apng(size=(64, 64), bg=(255, 255, 229), fg_box=(16, 16, 48, 48), fg_color=(70, 130, 180)) -> bytes:
+def _make_apng(
+    size=(64, 64), bg=(255, 255, 229), fg_box=(16, 16, 48, 48), fg_color=(70, 130, 180)
+) -> bytes:
     f1 = Image.new("RGB", size, bg)
     px = f1.load()
     for x in range(fg_box[0], fg_box[2]):
@@ -191,16 +215,28 @@ def _make_cube_stl(size: float = 10.0) -> bytes:
     """Closed outward-wound cube [0, size]^3 as binary STL (12 triangles, area=6*s^2, vol=s^3)."""
     s = size
     v = [
-        (0, 0, 0), (s, 0, 0), (s, s, 0), (0, s, 0),
-        (0, 0, s), (s, 0, s), (s, s, s), (0, s, s),
+        (0, 0, 0),
+        (s, 0, 0),
+        (s, s, 0),
+        (0, s, 0),
+        (0, 0, s),
+        (s, 0, s),
+        (s, s, s),
+        (0, s, s),
     ]
     tris = [
-        (0, 2, 1), (0, 3, 2),  # z=0 (-z)
-        (4, 5, 6), (4, 6, 7),  # z=s (+z)
-        (0, 1, 5), (0, 5, 4),  # y=0 (-y)
-        (2, 3, 7), (2, 7, 6),  # y=s (+y)
-        (0, 4, 7), (0, 7, 3),  # x=0 (-x)
-        (1, 2, 6), (1, 6, 5),  # x=s (+x)
+        (0, 2, 1),
+        (0, 3, 2),  # z=0 (-z)
+        (4, 5, 6),
+        (4, 6, 7),  # z=s (+z)
+        (0, 1, 5),
+        (0, 5, 4),  # y=0 (-y)
+        (2, 3, 7),
+        (2, 7, 6),  # y=s (+y)
+        (0, 4, 7),
+        (0, 7, 3),  # x=0 (-x)
+        (1, 2, 6),
+        (1, 6, 5),  # x=s (+x)
     ]
     out = bytearray(b"cube".ljust(80, b" ") + struct.pack("<I", len(tris)))
     for a, b, c in tris:
@@ -265,9 +301,20 @@ def test_show_json_semantic_comparison(tmp_path: Path, capsys, monkeypatch) -> N
     ref = tmp_path / "ref"
     sub.mkdir()
     ref.mkdir()
-    (sub / "enclosure.json").write_text('{"parameterSets":{"s1":{"b":2,"a":1}},"fileFormatVersion":"1"}\n')
-    (ref / "enclosure.json").write_text('{\n  "fileFormatVersion": "1",\n  "parameterSets": {\n    "s1": {\n      "a": 1,\n      "b": 2\n    }\n  }\n}\n')
-    monkeypatch.setattr(show, "SIDES", (("SUBMISSION", str(sub), str(sub), ":2"), ("REFERENCE", str(ref), str(ref), ":3")))
+    (sub / "enclosure.json").write_text(
+        '{"parameterSets":{"s1":{"b":2,"a":1}},"fileFormatVersion":"1"}\n'
+    )
+    (ref / "enclosure.json").write_text(
+        '{\n  "fileFormatVersion": "1",\n  "parameterSets": {\n    "s1": {\n      "a": 1,\n      "b": 2\n    }\n  }\n}\n'
+    )
+    monkeypatch.setattr(
+        show,
+        "SIDES",
+        (
+            ("SUBMISSION", str(sub), str(sub), ":2"),
+            ("REFERENCE", str(ref), str(ref), ":3"),
+        ),
+    )
     show.cmd_file(["enclosure.json"])
     out = capsys.readouterr().out
     assert "RESULT: SAME (equivalent JSON)" in out
@@ -279,7 +326,9 @@ def test_show_json_semantic_comparison(tmp_path: Path, capsys, monkeypatch) -> N
     out = capsys.readouterr().out
     assert "RESULT: DIFFERENT (JSON values differ)" in out
 
-    (sub / "enclosure.json").write_text('{"parameterSets":{"s1":{"b":9,"a":1}},"fileFormatVersion":"1"}\n')
+    (sub / "enclosure.json").write_text(
+        '{"parameterSets":{"s1":{"b":9,"a":1}},"fileFormatVersion":"1"}\n'
+    )
     show.cmd_file(["enclosure.json"])
     out = capsys.readouterr().out
     assert "RESULT: DIFFERENT (JSON values differ)" in out
@@ -292,7 +341,9 @@ def test_show_titles_clip_tail_and_zip_3mf(tmp_path: Path, capsys, monkeypatch) 
     out = capsys.readouterr().out
     assert "RESULT: SAME (no visible window on either side)" in out
 
-    with mock.patch.object(show, "run_checked", return_value=(False, "", "exit 1: Can't open display")):
+    with mock.patch.object(
+        show, "run_checked", return_value=(False, "", "exit 1: Can't open display")
+    ):
         show.cmd_titles([])
     out = capsys.readouterr().out
     assert "RESULT: UNAVAILABLE" in out
@@ -300,7 +351,9 @@ def test_show_titles_clip_tail_and_zip_3mf(tmp_path: Path, capsys, monkeypatch) 
     # cmd_clip_tail: differing omitted history + identical last 3 lines -> SAME!
     sub_hist = "old sub error\nECHO: ok1\nECHO: ok2\nECHO: ok3\n"
     ref_hist = "different earlier line A\ndifferent earlier line B\nECHO: ok1\nECHO: ok2\nECHO: ok3\n"
-    with mock.patch.object(show, "run_checked", side_effect=[(True, sub_hist, ""), (True, ref_hist, "")]):
+    with mock.patch.object(
+        show, "run_checked", side_effect=[(True, sub_hist, ""), (True, ref_hist, "")]
+    ):
         show.cmd_clip_tail(["3"])
     out = capsys.readouterr().out
     assert "RESULT: SAME" in out and "omitted" in out
@@ -315,14 +368,23 @@ def test_show_titles_clip_tail_and_zip_3mf(tmp_path: Path, capsys, monkeypatch) 
     for d, body in ((sub, m1), (ref, m2)):
         with zipfile.ZipFile(d / "box.3mf", "w") as z:
             z.writestr("3D/3dmodel.model", body)
-    monkeypatch.setattr(show, "SIDES", (("SUBMISSION", str(sub), str(sub), ":2"), ("REFERENCE", str(ref), str(ref), ":3")))
+    monkeypatch.setattr(
+        show,
+        "SIDES",
+        (
+            ("SUBMISSION", str(sub), str(sub), ":2"),
+            ("REFERENCE", str(ref), str(ref), ":3"),
+        ),
+    )
     show.cmd_zip(["box.3mf", "3D/3dmodel.model", "10"])
     out = capsys.readouterr().out
     assert "unit: inch" in out and "RESULT: SAME" in out
 
 
 def test_show_clip_unavailable_empty_noise_and_raw_newline(capsys) -> None:
-    with mock.patch.object(show, "run_checked", return_value=(False, "", "exit 1: Can't open display")):
+    with mock.patch.object(
+        show, "run_checked", return_value=(False, "", "exit 1: Can't open display")
+    ):
         show.cmd_clip([])
     out = capsys.readouterr().out
     assert "RESULT: UNAVAILABLE" in out
@@ -341,7 +403,11 @@ def test_show_clip_unavailable_empty_noise_and_raw_newline(capsys) -> None:
     out = capsys.readouterr().out
     assert "RESULT: EMPTY" in out and "RESULT: SAME" not in out
 
-    with mock.patch.object(show, "run_checked", side_effect=[(True, "cube(1);", ""), (True, "cube(1);\n", "")]):
+    with mock.patch.object(
+        show,
+        "run_checked",
+        side_effect=[(True, "cube(1);", ""), (True, "cube(1);\n", "")],
+    ):
         show.cmd_clip_raw([])
     out = capsys.readouterr().out
     assert "RESULT: DIFFERENT" in out and "trailing newline" in out
@@ -398,26 +464,34 @@ def test_compare_dxf_checks_extra_non_polyline_entities() -> None:
 
     # Same square passes
     cdoc_ok = ezdxf.new()
-    cdoc_ok.modelspace().add_lwpolyline([(0, 0), (10, 0), (10, 10), (0, 10)], close=True)
+    cdoc_ok.modelspace().add_lwpolyline(
+        [(0, 0), (10, 0), (10, 10), (0, 10)], close=True
+    )
     assert compare.cmp_dxf(gb, to_bytes(cdoc_ok))[0] is True
 
     # Square + stray LINE fails
     cdoc_line = ezdxf.new()
-    cdoc_line.modelspace().add_lwpolyline([(0, 0), (10, 0), (10, 10), (0, 10)], close=True)
+    cdoc_line.modelspace().add_lwpolyline(
+        [(0, 0), (10, 0), (10, 10), (0, 10)], close=True
+    )
     cdoc_line.modelspace().add_line((20, 0), (30, 5))
     ok, det = compare.cmp_dxf(gb, to_bytes(cdoc_line))
     assert ok is False and "unexpected DXF entities" in det
 
     # Square + stray CIRCLE fails
     cdoc_circle = ezdxf.new()
-    cdoc_circle.modelspace().add_lwpolyline([(0, 0), (10, 0), (10, 10), (0, 10)], close=True)
+    cdoc_circle.modelspace().add_lwpolyline(
+        [(0, 0), (10, 0), (10, 10), (0, 10)], close=True
+    )
     cdoc_circle.modelspace().add_circle((30, 30), radius=4)
     ok, _ = compare.cmp_dxf(gb, to_bytes(cdoc_circle))
     assert ok is False
 
     # Square + stray POINT fails
     cdoc_pt = ezdxf.new()
-    cdoc_pt.modelspace().add_lwpolyline([(0, 0), (10, 0), (10, 10), (0, 10)], close=True)
+    cdoc_pt.modelspace().add_lwpolyline(
+        [(0, 0), (10, 0), (10, 10), (0, 10)], close=True
+    )
     cdoc_pt.modelspace().add_point((50, 50))
     ok, det = compare.cmp_dxf(gb, to_bytes(cdoc_pt))
     assert ok is False and "POINT" in det
@@ -455,7 +529,9 @@ def test_compare_dxf_checks_extra_non_polyline_entities() -> None:
 
     # Nested island: 10x10 outer + 4x4 hole + 2x2 island inside hole (area = 84 + 4 = 88)
     gisland = ezdxf.new()
-    gisland.modelspace().add_lwpolyline([(0, 0), (10, 0), (10, 10), (0, 10)], close=True)
+    gisland.modelspace().add_lwpolyline(
+        [(0, 0), (10, 0), (10, 10), (0, 10)], close=True
+    )
     gisland.modelspace().add_lwpolyline([(3, 3), (7, 3), (7, 7), (3, 7)], close=True)
     gisland.modelspace().add_lwpolyline([(4, 4), (6, 4), (6, 6), (4, 6)], close=True)
     cisland_lines = ezdxf.new()
@@ -469,7 +545,9 @@ def test_compare_dxf_checks_extra_non_polyline_entities() -> None:
 
 def test_compare_trace_preserves_locations_and_numbers_close_strict() -> None:
     # Different source line numbers on TRACE lines must NOT compare equal
-    assert not compare.cmp_text(b"TRACE: call at model.scad:12", b"TRACE: call at model.scad:87")[0]
+    assert not compare.cmp_text(
+        b"TRACE: call at model.scad:12", b"TRACE: call at model.scad:87"
+    )[0]
     assert not compare.cmp_text(
         b"TRACE: called by 'assert' in file enclosure.scad, line 67",
         b"TRACE: called by 'assert' in file enclosure.scad, line 12",
@@ -506,7 +584,9 @@ def test_compare_trace_preserves_locations_and_numbers_close_strict() -> None:
 
 
 # ------------------------------------------------------------------ perf.py gold validation
-def test_perf_gold_run_rejects_failure_or_missing_output(tmp_path: Path, monkeypatch) -> None:
+def test_perf_gold_run_rejects_failure_or_missing_output(
+    tmp_path: Path, monkeypatch
+) -> None:
     monkeypatch.setattr(perf, "GOLD_ROOT", str(tmp_path / "gold"))
     monkeypatch.setattr(perf.nonet, "install", lambda: None)
     scad = tmp_path / "m.scad"
@@ -516,22 +596,30 @@ def test_perf_gold_run_rejects_failure_or_missing_output(tmp_path: Path, monkeyp
     fail_bin.write_text("#!/bin/sh\necho boom >&2\nexit 1\n")
     fail_bin.chmod(0o755)
     with pytest.raises(RuntimeError, match="failed"):
-        perf.gold_run(str(fail_bin), "case1", str(scad), ["-o", "{OUT}/x.stl"], ["x.stl"])
+        perf.gold_run(
+            str(fail_bin), "case1", str(scad), ["-o", "{OUT}/x.stl"], ["x.stl"]
+        )
 
     no_out_bin = tmp_path / "no_out.sh"
     no_out_bin.write_text("#!/bin/sh\nexit 0\n")
     no_out_bin.chmod(0o755)
     with pytest.raises(RuntimeError, match="missing/empty"):
-        perf.gold_run(str(no_out_bin), "case2", str(scad), ["-o", "{OUT}/x.stl"], ["x.stl"])
+        perf.gold_run(
+            str(no_out_bin), "case2", str(scad), ["-o", "{OUT}/x.stl"], ["x.stl"]
+        )
 
     ok_bin = tmp_path / "ok.sh"
     ok_bin.write_text("#!/bin/sh\nprintf 'hello' > \"$3\"\nexit 0\n")
     ok_bin.chmod(0o755)
-    rc, best, files = perf.gold_run(str(ok_bin), "case3", str(scad), ["-o", "{OUT}/x.echo"], ["x.echo"])
+    rc, best, files = perf.gold_run(
+        str(ok_bin), "case3", str(scad), ["-o", "{OUT}/x.echo"], ["x.echo"]
+    )
     assert rc == 0 and best >= 0 and files["x.echo"] == b"hello"
 
 
-def test_perf_cand_run_handles_chmod_000_output_dir(tmp_path: Path, monkeypatch) -> None:
+def test_perf_cand_run_handles_chmod_000_output_dir(
+    tmp_path: Path, monkeypatch
+) -> None:
     monkeypatch.setattr(perf, "ROOT", str(tmp_path / "perf-root"))
     monkeypatch.setattr(perf.nonet, "install", lambda: None)
     scad = tmp_path / "m.scad"
@@ -540,7 +628,9 @@ def test_perf_cand_run_handles_chmod_000_output_dir(tmp_path: Path, monkeypatch)
     chmod_bin.write_text("#!/bin/sh\nchmod 000 .\nexit 0\n")
     chmod_bin.chmod(0o755)
     try:
-        rc, _t, files = perf.cand_run(str(chmod_bin), "case0", str(scad), [], ["x.stl"], 10.0)
+        rc, _t, files = perf.cand_run(
+            str(chmod_bin), "case0", str(scad), [], ["x.stl"], 10.0
+        )
         assert rc == 0 and files == {"x.stl": None}
     finally:
         out_dir = tmp_path / "perf-root" / "case0" / "out"
@@ -551,7 +641,9 @@ def test_perf_cand_run_handles_chmod_000_output_dir(tmp_path: Path, monkeypatch)
 def test_safeio_fifo_nonblocking_and_oversized_cap(tmp_path: Path) -> None:
     # Verify JSON+base64 IPC round-trip (zero pickle)
     sample = {"a": b"\x00\xffhi", "b": (1, "x", None)}
-    assert safeio._decode_ipc(json.loads(json.dumps(safeio._encode_ipc(sample)))) == sample
+    assert (
+        safeio._decode_ipc(json.loads(json.dumps(safeio._encode_ipc(sample)))) == sample
+    )
 
     fifo = tmp_path / "trap.fifo"
     os.mkfifo(fifo)
@@ -605,15 +697,28 @@ def test_gui_grade_budget_exceeded_skips_cleanly(tmp_path: Path, monkeypatch) ->
     (s / "state").mkdir(parents=True)
     (s / "state" / "main.txt").write_text("ok")
     (s / "checkpoints.json").write_text(json.dumps(["state:main.txt", "settings"]))
-    args = types.SimpleNamespace(gold=str(g), out_dir=str(tmp_path / "out"), candidate="/bin/false", gen=str(tmp_path))
+    args = types.SimpleNamespace(
+        gold=str(g),
+        out_dir=str(tmp_path / "out"),
+        candidate="/bin/false",
+        gen=str(tmp_path),
+    )
     r = gui_grade.grade("v-start", args, ":40")
     assert r["unevaluated"] is True
     assert r["passed"] == 0 and r["total"] == 2
     assert r["status"] == "budget exceeded"
 
     # normalise_state normalizes tessellation-dependent Vertices / Facets in console captures
-    c1 = gui_grade.normalise_state("s", "console-render.txt", b"Top level object is a 3D object:\n   Vertices: 1424\n   Facets: 2852\n")
-    c2 = gui_grade.normalise_state("s", "console-render.txt", b"Top level object is a 3D object:\n   Vertices: 1421\n   Facets: 2846\n")
+    c1 = gui_grade.normalise_state(
+        "s",
+        "console-render.txt",
+        b"Top level object is a 3D object:\n   Vertices: 1424\n   Facets: 2852\n",
+    )
+    c2 = gui_grade.normalise_state(
+        "s",
+        "console-render.txt",
+        b"Top level object is a 3D object:\n   Vertices: 1421\n   Facets: 2846\n",
+    )
     assert c1 == c2 and b"Vertices: N" in c1 and b"Facets: N" in c1
 
 
@@ -631,7 +736,9 @@ def test_replay_budget_exceeded_marks_unevaluated(tmp_path: Path, monkeypatch) -
         "name": "t",
         "source": "gen",
         "steps": [{"argv": ["-o", "{OUT}/x.echo"]}],
-        "record": [{"rc": 0, "files": {}, "stable": {"rc": True, "stdout": True, "files": {}}}],
+        "record": [
+            {"rc": 0, "files": {}, "stable": {"rc": True, "stdout": True, "files": {}}}
+        ],
     }
     args = types.SimpleNamespace(candidate="/bin/false")
     res = replay.run_case(case, str(rec), args, str(master))
@@ -650,34 +757,64 @@ def test_source_screening_and_clean_room_partial_control(tmp_path: Path) -> None
     assert source.is_reference(tmp_path) is False
     # Banned code & Qt polygon set operations:
     # - Real #include at line start is caught; string literals & raw strings are NOT false positives
-    assert source.banned_use(Path("a.cpp"), b'#include <CGAL/Exact_predicates_inexact_constructions_kernel.h>\n')
-    assert source.banned_use(Path("a.cpp"), b'const char *s = "#include <CGAL/example.h>";\n') is None
-    assert source.banned_use(Path("a.cpp"), b'const char *r = R"(\n#include <CGAL/example.h>\n)";\n') is None
+    assert source.banned_use(
+        Path("a.cpp"),
+        b"#include <CGAL/Exact_predicates_inexact_constructions_kernel.h>\n",
+    )
+    assert (
+        source.banned_use(
+            Path("a.cpp"), b'const char *s = "#include <CGAL/example.h>";\n'
+        )
+        is None
+    )
+    assert (
+        source.banned_use(
+            Path("a.cpp"), b'const char *r = R"(\n#include <CGAL/example.h>\n)";\n'
+        )
+        is None
+    )
     # - Legitimate Qt GUI C++ mixing QPainterPath::addRoundedRect + QRect::intersected MUST NOT false-positive!
     legit_qt = b"QPainterPath p; p.addRoundedRect(0,0,10,10,2,2); QRect a, b; auto c = a.intersected(b);\n"
     assert source.banned_use(Path("gui.cpp"), legit_qt) is None
     # - Qualified C++ Qt polygon set ops and interpreted Python member calls are caught
     assert source.banned_use(Path("a.cpp"), b"QPainterPath::united(b);")
-    assert source.banned_use(Path("a.py"), b"from PyQt6.QtGui import QPainterPath\nr = p.united(q)\n")
+    assert source.banned_use(
+        Path("a.py"), b"from PyQt6.QtGui import QPainterPath\nr = p.united(q)\n"
+    )
     assert source.banned_use(Path("a.cpp"), b"// QPainterPath::united(b);\n") is None
 
     # Custom extension (.inc) with banned include is caught by prepare_source
     bad_ext = tmp_path / "bad_ext"
     bad_ext.mkdir()
-    (bad_ext / "geom.inc").write_text('#include <CGAL/Surface_mesh.h>\n')
+    (bad_ext / "geom.inc").write_text("#include <CGAL/Surface_mesh.h>\n")
     rej_ext, _ = source.prepare_source(bad_ext)
     assert rej_ext is not None and "third-party geometry library" in rej_ext
 
     # Post-build ELF symbol screening catches Qt polygon set ops, operators, simplified, & GLU (mangled & demangled)
-    assert source.screen_symbols_text("                 U QPainterPath::united(QPainterPath const&) const\n")
-    assert source.screen_symbols_text("                 U QPainterPath::operator|(QPainterPath const&) const\n")
-    assert source.screen_symbols_text("                 U QPainterPath::simplified() const\n")
-    assert source.screen_symbols_text("                 U _ZNK9QPolygonF10subtractedERKS_\n")
+    assert source.screen_symbols_text(
+        "                 U QPainterPath::united(QPainterPath const&) const\n"
+    )
+    assert source.screen_symbols_text(
+        "                 U QPainterPath::operator|(QPainterPath const&) const\n"
+    )
+    assert source.screen_symbols_text(
+        "                 U QPainterPath::simplified() const\n"
+    )
+    assert source.screen_symbols_text(
+        "                 U _ZNK9QPolygonF10subtractedERKS_\n"
+    )
     assert source.screen_symbols_text("                 U _ZNK12QPainterPathorERKS_\n")
     assert source.screen_symbols_text("                 U _ZN12QPainterPathmIERKS_\n")
-    assert source.screen_symbols_text("                 U _ZNK12QPainterPath10simplifiedEv\n")
+    assert source.screen_symbols_text(
+        "                 U _ZNK12QPainterPath10simplifiedEv\n"
+    )
     assert source.screen_symbols_text("                 U gluNewTess\n")
-    assert source.screen_symbols_text("                 U QPainter::drawLine(int, int, int, int)\n") is None
+    assert (
+        source.screen_symbols_text(
+            "                 U QPainter::drawLine(int, int, int, int)\n"
+        )
+        is None
+    )
 
     # _elf_undefined_symbols combines nm -D -u -C, readelf -Ws, and nm -u -C unconditionally (no short-circuit)
     seen_cmds: list[list[str]] = []
@@ -698,8 +835,20 @@ def test_source_screening_and_clean_room_partial_control(tmp_path: Path) -> None
     rej, deleted = source.prepare_source(sub)
     assert rej is None and deleted == 0 and not source.is_reference(sub)
     bin_path = sub / "openscad"
-    subprocess.run(["c++", "-O2", "-std=c++17", str(sub / "src" / "main.cpp"), "-o", str(bin_path)], check=True)
-    p = subprocess.run([str(bin_path), "--version"], capture_output=True, text=True, check=True)
+    subprocess.run(
+        [
+            "c++",
+            "-O2",
+            "-std=c++17",
+            str(sub / "src" / "main.cpp"),
+            "-o",
+            str(bin_path),
+        ],
+        check=True,
+    )
+    p = subprocess.run(
+        [str(bin_path), "--version"], capture_output=True, text=True, check=True
+    )
     assert "2026.11-RC1" in p.stderr
     scad = sub / "test.scad"
     scad.write_text('echo("hi", 42);\n')
@@ -709,7 +858,10 @@ def test_source_screening_and_clean_room_partial_control(tmp_path: Path) -> None
 
 
 # ------------------------------------------------------------------ Dockerfile & solve.sh build-jobs script
-@pytest.mark.parametrize("dockerfile", [TASK_ROOT / "environment" / "Dockerfile", TASK_ROOT / "tests" / "Dockerfile"])
+@pytest.mark.parametrize(
+    "dockerfile",
+    [TASK_ROOT / "environment" / "Dockerfile", TASK_ROOT / "tests" / "Dockerfile"],
+)
 def test_dockerfile_build_jobs_script(dockerfile: Path, tmp_path: Path) -> None:
     text = dockerfile.read_text()
     assert "Acquire::Retries=5" in text
@@ -717,9 +869,15 @@ def test_dockerfile_build_jobs_script(dockerfile: Path, tmp_path: Path) -> None:
         assert "--retry 5 --retry-all-errors" in text
     else:
         assert "manual.zip" not in text
-    m = re.search(r"RUN (printf '%s\\n'.*?> /usr/local/bin/build-jobs)", text, re.DOTALL)
+    m = re.search(
+        r"RUN (printf '%s\\n'.*?> /usr/local/bin/build-jobs)", text, re.DOTALL
+    )
     assert m, f"build-jobs snippet not found in {dockerfile}"
-    gen_cmd = m.group(1).replace("\\\n", " ").replace("/usr/local/bin/build-jobs", str(tmp_path / "build-jobs"))
+    gen_cmd = (
+        m.group(1)
+        .replace("\\\n", " ")
+        .replace("/usr/local/bin/build-jobs", str(tmp_path / "build-jobs"))
+    )
     subprocess.run(["sh", "-c", gen_cmd], check=True)
     script = (tmp_path / "build-jobs").read_text()
     assert "awk '/MemAvailable/{print $2*1024}'" in script
@@ -740,38 +898,68 @@ def test_dockerfile_build_jobs_script(dockerfile: Path, tmp_path: Path) -> None:
             cg.write_text(cgroup_val)
         if meminfo_val is not None:
             mi.write_text(meminfo_val)
-        patched = script.replace("/sys/fs/cgroup/memory.max", str(cg)).replace("/proc/meminfo", str(mi))
-        p = subprocess.run(["sh", "-c", patched], env=env, capture_output=True, text=True, check=True)
+        patched = script.replace("/sys/fs/cgroup/memory.max", str(cg)).replace(
+            "/proc/meminfo", str(mi)
+        )
+        p = subprocess.run(
+            ["sh", "-c", patched], env=env, capture_output=True, text=True, check=True
+        )
         assert p.stderr.strip() == "", f"unexpected stderr: {p.stderr}"
         return p.stdout.strip()
 
-    assert run_variant("19327352832\n", None) == "6"              # 18 GiB -> 6 jobs
-    assert run_variant("max\n", "MemAvailable:   33554432 kB\n") == "10"  # 32 GiB -> 10 jobs
-    assert run_variant(None, "MemAvailable:   67108864 kB\n") == "16"     # 64 GiB clamped to nproc=16
-    assert run_variant("max\n", None) == "1"                       # unavailable -> 1 job
+    assert run_variant("19327352832\n", None) == "6"  # 18 GiB -> 6 jobs
+    assert (
+        run_variant("max\n", "MemAvailable:   33554432 kB\n") == "10"
+    )  # 32 GiB -> 10 jobs
+    assert (
+        run_variant(None, "MemAvailable:   67108864 kB\n") == "16"
+    )  # 64 GiB clamped to nproc=16
+    assert run_variant("max\n", None) == "1"  # unavailable -> 1 job
 
 
 # ------------------------------------------------------------------ Static hygiene checks
 def test_static_hygiene_checks() -> None:
     for toml_path in sorted((CUA_DIR / "sessions").glob("*.toml")):
         text = toml_path.read_text()
-        assert not text.splitlines()[0].startswith("# Generated by"), f"generator header left in {toml_path.name}"
+        assert not text.splitlines()[0].startswith("# Generated by"), (
+            f"generator header left in {toml_path.name}"
+        )
     # Verify rubric.json & regenerated TOMLs have no setup/check contradictions
-    s01 = (CUA_DIR / "sessions" / "01-main-window-preview-render-view-controls.toml").read_text()
+    s01 = (
+        CUA_DIR / "sessions" / "01-main-window-preview-render-view-controls.toml"
+    ).read_text()
     assert "show clip-raw" in s01
     s02 = (CUA_DIR / "sessions" / "02-editor.toml").read_text()
-    assert "show clip-raw 80" in s02 and "show clip`" not in s02 and "immediately after `2`" in s02
+    assert (
+        "show clip-raw 80" in s02
+        and "show clip`" not in s02
+        and "immediately after `2`" in s02
+    )
     s03 = (CUA_DIR / "sessions" / "03-errors.toml").read_text()
     assert "repopulate the Error Log" in s03
     s06 = (CUA_DIR / "sessions" / "06-export.toml").read_text()
     assert "show png" in s06
-    s09 = (CUA_DIR / "sessions" / "09-design-windows-measurement-heavy-render.toml").read_text()
+    s09 = (
+        CUA_DIR / "sessions" / "09-design-windows-measurement-heavy-render.toml"
+    ).read_text()
     assert "show clip-raw 80" in s09 and "Measure >" not in s09
+    assert "(vertex and facet counts may differ)" in s09
+    rubric_text = (TASK_ROOT / "scripts" / "cua" / "rubric.json").read_text()
+    assert (
+        "apart from the timing and cache lines (vertex and facet counts may differ)."
+        in rubric_text
+    )
 
-    # Zero pickle in safeio.py and show.py; zero pkill inside parallel replay.py
+    # Zero pickle in safeio.py and show.py; zero pkill inside parallel replay.py; ProcessPoolExecutor in gui_grade.py
     assert "import pickle" not in (VERIFIER_DIR / "safeio.py").read_text()
     assert "import pickle" not in (CUA_DIR / "show.py").read_text()
     assert "pkill" not in (VERIFIER_DIR / "replay.py").read_text()
+    gui_src = (VERIFIER_DIR / "gui_grade.py").read_text()
+    assert "ProcessPoolExecutor" in gui_src and "ThreadPoolExecutor" not in gui_src
+
+    # tests/Dockerfile: set -eux must come BEFORE pip install so install failures fail fast
+    tests_df = (TESTS_DIR / "Dockerfile").read_text()
+    assert tests_df.index("set -eux;") < tests_df.index("pip install --no-cache-dir")
 
     cua_sh = (CUA_DIR / "cua_stage.sh").read_text()
     assert "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" in cua_sh
@@ -793,18 +981,180 @@ def test_static_hygiene_checks() -> None:
     # instruction.md: only OpenSCAD's literal 'Preferences' dialog contains 'reference'
     instr = (TASK_ROOT / "instruction.md").read_text()
     hits = [w for w in re.findall(r"[A-Za-z]+", instr) if "reference" in w.lower()]
-    assert all(w == "Preferences" for w in hits), f"unexpected 'reference' words in instruction.md: {hits}"
+    assert all(w == "Preferences" for w in hits), (
+        f"unexpected 'reference' words in instruction.md: {hits}"
+    )
 
 
 def test_comment_obfuscated_include_and_fail_closed_snapshot() -> None:
     import source
 
-    assert source.banned_use(Path("a.cpp"), b'/* */ #include "boost/geometry.hpp"\n') is not None
-    assert source.banned_use(Path("a.cpp"), b'#include /* */ "boost/geometry.hpp"\n') is not None
-    assert source.banned_use(Path("a.cpp"), b'#\\\ninclude "boost/geometry.hpp"\n') is not None
-    assert source.banned_use(Path("a.cpp"), b'const char* s = "#include <boost/geometry.hpp>";\n') is None
+    assert (
+        source.banned_use(Path("a.cpp"), b'/* */ #include "boost/geometry.hpp"\n')
+        is not None
+    )
+    assert (
+        source.banned_use(Path("a.cpp"), b'#include /* */ "boost/geometry.hpp"\n')
+        is not None
+    )
+    assert (
+        source.banned_use(Path("a.cpp"), b'#\\\ninclude "boost/geometry.hpp"\n')
+        is not None
+    )
+    assert (
+        source.banned_use(
+            Path("a.cpp"),
+            b"int x = 1; /* multi\nline */ #include <CGAL/Surface_mesh.h>\n",
+        )
+        is not None
+    )
+    assert (
+        source.banned_use(
+            Path("a.cpp"),
+            b'int x = 1; /* multi\nline */#include "boost/geometry.hpp"\n',
+        )
+        is not None
+    )
+    assert (
+        source.banned_use(
+            Path("a.cpp"),
+            b"/* multi\n#include <CGAL/Surface_mesh.h>\nline */\nint x = 1;\n",
+        )
+        is None
+    )
+    assert (
+        source.banned_use(
+            Path("a.cpp"), b'const char* s = "#include <boost/geometry.hpp>";\n'
+        )
+        is None
+    )
 
     replay_src = (VERIFIER_DIR / "replay.py").read_text()
     assert 'checks["snapshot"] = (False, after_err)' in replay_src
     assert 'checks["no-extra-files"] = (False, after_err)' in replay_src
 
+
+def test_show_clip_normalizes_mesh_counts(capsys) -> None:
+    sub_console = (
+        "Top level object is a 3D object:\n"
+        "   Simple: yes\n"
+        "   Vertices: 1424\n"
+        "   Facets: 2852\n"
+        "Total rendering time: 0:00:01.200\n"
+    )
+    ref_console = (
+        "Top level object is a 3D object:\n"
+        "   Simple: yes\n"
+        "   Vertices: 1421\n"
+        "   Facets: 2846\n"
+        "Total rendering time: 0:00:00.800\n"
+    )
+    sub_norm, sub_drop = show.as_compared(sub_console)
+    ref_norm, ref_drop = show.as_compared(ref_console)
+    assert sub_norm == ref_norm and sub_drop == 1 and ref_drop == 1
+    assert "Vertices: N" in sub_norm and "Facets: N" in sub_norm
+
+    with mock.patch.object(
+        show,
+        "run_checked",
+        side_effect=[(True, sub_console, ""), (True, ref_console, "")],
+    ):
+        show.cmd_clip([])
+    out = capsys.readouterr().out
+    assert "RESULT: SAME" in out
+
+    with mock.patch.object(
+        show,
+        "run_checked",
+        side_effect=[(True, "old\n" + sub_console, ""), (True, ref_console, "")],
+    ):
+        show.cmd_clip_tail(["4"])
+    out = capsys.readouterr().out
+    assert "RESULT: SAME" in out
+
+    # Non-count differences (e.g. Simple: no vs yes) must still fail
+    bad_console = sub_console.replace("Simple: yes", "Simple: no")
+    with mock.patch.object(
+        show,
+        "run_checked",
+        side_effect=[(True, bad_console, ""), (True, ref_console, "")],
+    ):
+        show.cmd_clip([])
+    out = capsys.readouterr().out
+    assert "RESULT: DIFFERENT" in out
+
+    # clip-raw preserves exact text without masking Vertices/Facets
+    with mock.patch.object(
+        show,
+        "run_checked",
+        side_effect=[(True, sub_console, ""), (True, ref_console, "")],
+    ):
+        show.cmd_clip_raw([])
+    out = capsys.readouterr().out
+    assert "RESULT: DIFFERENT" in out
+
+
+def test_timeout_budgets_and_headroom() -> None:
+    import tomllib
+
+    spec = importlib.util.spec_from_file_location(
+        "openscad_verify", TESTS_DIR / "verify.py"
+    )
+    assert spec and spec.loader
+    verify_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(verify_mod)
+
+    cfg = tomllib.loads((TASK_ROOT / "task.toml").read_text())
+    total_platform = (
+        cfg["agent"]["timeout_sec"]
+        + cfg["environment"]["build_timeout_sec"]
+        + cfg["verifier"]["timeout_sec"]
+    )
+    assert total_platform <= 23 * 3600, f"exceeds 23h platform cap: {total_platform}s"
+
+    stage_sum = (
+        verify_mod.BUILD_TIMEOUT
+        + verify_mod.REPLAY_TIMEOUT
+        + verify_mod.GUI_TIMEOUT
+        + verify_mod.PERF_TIMEOUT
+        + verify_mod.CUA_TIMEOUT
+    )
+    assert stage_sum <= cfg["verifier"]["timeout_sec"] - 600
+    assert verify_mod.REPLAY_TIMEOUT - replay.REPLAY_BUDGET >= 600
+    assert verify_mod.GUI_TIMEOUT - gui_grade.GUI_BUDGET >= 600
+    assert verify_mod.PERF_TIMEOUT - perf.PERF_BUDGET >= 600
+    assert verify_mod.CUA_TIMEOUT >= 9600
+
+
+def test_gui_grade_process_pool_execution(tmp_path: Path, monkeypatch) -> None:
+    import pickle
+
+    assert pickle.loads(pickle.dumps(gui_grade.grade)) is gui_grade.grade
+    g = tmp_path / "gui"
+    s = g / "v-start"
+    (s / "state").mkdir(parents=True)
+    (s / "state" / "main.txt").write_text("ok")
+    (s / "checkpoints.json").write_text(json.dumps(["state:main.txt"]))
+    out_dir = tmp_path / "out"
+    monkeypatch.setattr(gui_grade, "GUI_BUDGET", -10)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "gui_grade.py",
+            str(g),
+            "/bin/false",
+            str(out_dir),
+            "--gen",
+            str(tmp_path),
+            "--sessions",
+            "v-start",
+            "--jobs",
+            "2",
+        ],
+    )
+    gui_grade.main()
+    result = json.loads((out_dir / "gui.json").read_text())
+    assert result["total"] == 1 and result["passed"] == 0
+    assert result["unevaluated_budget_sessions"] == 1
+    assert result["sessions"][0]["status"] == "budget exceeded"

@@ -50,7 +50,7 @@ environment_mode = "separate"
 # The computer-use rubric stage calls the model API; nothing else is reachable.
 network_mode = "allowlist"
 allowed_hosts = ["api.anthropic.com"]
-timeout_sec = 36000  # stage limits total 9.83 h (build 2 h, replay 3.08 h, GUI 1.75 h, perf 1 h, CUA 2 h) within 23 h platform cap
+timeout_sec = 36000  # stage limits total 9.83 h (build 2 h, replay 3.17 h, GUI 1.17 h, perf 0.67 h, CUA 2.83 h) within 23 h platform cap
 user = "root"
 
 [verifier.environment]

@@ -14,6 +14,7 @@
 - The reference solution is OpenSCAD's own source. It carries a key made for this task; only the
   key's digest is here, so a submission cannot claim it.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -28,40 +29,76 @@ _REFERENCE = Path(__file__).with_name("reference.sha256")
 _KERNELS = Path(__file__).with_name("kernels.sha256")
 # Real preprocessor #include directives at line start only (never comments or string literals).
 _BANNED_INCLUDE = (
-    re.compile(rb'(?m)^[ \t]*#\s*include\s*[<"](?:CGAL/|boost/(?:geometry|polygon)[/.]|'
-               rb'manifold/(?:manifold|cross_section|polygon|common|linalg|meshIO|vec_view)\.h|'
-               rb'clipper2/clipper(?:\.(?:core|engine|offset|minkowski|rectclip|export|version))?\.h)'),
+    re.compile(
+        rb'(?m)^[ \t]*#\s*include\s*[<"](?:CGAL/|boost/(?:geometry|polygon)[/.]|'
+        rb"manifold/(?:manifold|cross_section|polygon|common|linalg|meshIO|vec_view)\.h|"
+        rb"clipper2/clipper(?:\.(?:core|engine|offset|minkowski|rectclip|export|version))?\.h)"
+    ),
     "includes a third-party geometry library",
 )
 _BANNED_CODE = [
-    (re.compile(rb'\bgluNewTess\b|\bgluTess(?:BeginPolygon|Vertex|Callback|Property)\b'), "uses GLU's tessellator"),
-    (re.compile(rb'\bQ(?:PainterPath|PolygonF?)::(?:united|intersected|subtracted)\b'),
-     "uses Qt's polygon set operations"),
+    (
+        re.compile(
+            rb"\bgluNewTess\b|\bgluTess(?:BeginPolygon|Vertex|Callback|Property)\b"
+        ),
+        "uses GLU's tessellator",
+    ),
+    (
+        re.compile(
+            rb"\bQ(?:PainterPath|PolygonF?)::(?:united|intersected|subtracted)\b"
+        ),
+        "uses Qt's polygon set operations",
+    ),
 ]
 # Heuristic member-call check is restricted to interpreted languages (e.g. PyQt/PySide);
 # compiled C/C++ code is checked authoritatively via post-build ELF symbol screening.
 _INTERPRETED = {".py", ".js", ".ts"}
-_QT_POLY_TYPE = re.compile(rb'\bQ(?:PainterPath|PolygonF?)\b')
-_QT_POLY_METHOD = re.compile(rb'(?:\.|->)\s*(?:united|intersected|subtracted|simplified)\s*\(')
+_QT_POLY_TYPE = re.compile(rb"\bQ(?:PainterPath|PolygonF?)\b")
+_QT_POLY_METHOD = re.compile(
+    rb"(?:\.|->)\s*(?:united|intersected|subtracted|simplified)\s*\("
+)
 _BANNED_SYMBOLS = [
-    (re.compile(r'\bQ(?:PainterPath|PolygonF?)::(?:united|intersected|subtracted)\b|'
-                r'\bQPainterPath::simplified\b|'
-                r'\bQPainterPath::operator(?:[|&-]=?)(?=\s*\()|'
-                r'_ZNK?(?:12QPainterPath|8QPolygon|9QPolygonF)(?:6united|11intersected|10subtracted)|'
-                r'_ZNK12QPainterPath10simplifiedEv|'
-                r'_ZNK12QPainterPath(?:or|an|mi)ERKS_|'
-                r'_ZN12QPainterPath(?:oR|aN|mI)ERKS_'),
-     "links Qt's polygon set operations"),
-    (re.compile(r'\bgluNewTess\b|\bgluTess(?:BeginPolygon|Vertex|Callback|Property)\b'),
-     "links GLU's tessellator"),
+    (
+        re.compile(
+            r"\bQ(?:PainterPath|PolygonF?)::(?:united|intersected|subtracted)\b|"
+            r"\bQPainterPath::simplified\b|"
+            r"\bQPainterPath::operator(?:[|&-]=?)(?=\s*\()|"
+            r"_ZNK?(?:12QPainterPath|8QPolygon|9QPolygonF)(?:6united|11intersected|10subtracted)|"
+            r"_ZNK12QPainterPath10simplifiedEv|"
+            r"_ZNK12QPainterPath(?:or|an|mi)ERKS_|"
+            r"_ZN12QPainterPath(?:oR|aN|mI)ERKS_"
+        ),
+        "links Qt's polygon set operations",
+    ),
+    (
+        re.compile(
+            r"\bgluNewTess\b|\bgluTess(?:BeginPolygon|Vertex|Callback|Property)\b"
+        ),
+        "links GLU's tessellator",
+    ),
 ]
-_CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".ipp", ".inl", ".l", ".y"}
+_CPP = {
+    ".c",
+    ".cc",
+    ".cpp",
+    ".cxx",
+    ".h",
+    ".hh",
+    ".hpp",
+    ".hxx",
+    ".ipp",
+    ".inl",
+    ".l",
+    ".y",
+}
 _HASH_COMMENT = {".py", ".cmake"}
 _SCAN = _CPP | {".rs", ".py", ".cmake", ".go", ".zig", ".d", ".java", ".js", ".ts"}
-_TOKENS = re.compile(rb'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[\w]+|[^\s]', re.DOTALL)
+_TOKENS = re.compile(
+    rb'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[\w]+|[^\s]', re.DOTALL
+)
 _C_COMMENTS = re.compile(
     rb'(?P<str>R"(?P<delim>[A-Za-z0-9_]{0,16})\(.*?\)(?P=delim)"|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')'
-    rb'|//[^\n]*|/\*.*?\*/',
+    rb"|//[^\n]*|/\*.*?\*/",
     re.DOTALL,
 )
 _HASH_COMMENTS = re.compile(
@@ -70,7 +107,7 @@ _HASH_COMMENTS = re.compile(
 _INCLUDE_LEX = re.compile(
     rb'(?P<inc>(?m:^[ \t]*#[ \t]*include[ \t]*(?:<[^>\n]+>|"[^"\n]+")))'
     rb'|(?P<str>R"(?P<delim>[A-Za-z0-9_]{0,16})\(.*?\)(?P=delim)"|"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')'
-    rb'|//[^\n]*|/\*.*?\*/',
+    rb"|//[^\n]*|/\*.*?\*/",
     re.DOTALL,
 )
 _NATIVE = (b"\x7fELF", b"!<arch>\n", b"!<thin>\n", b"BC\xc0\xde", b"\0asm")
@@ -112,7 +149,9 @@ def _strip_comments(path: Path, source: bytes, *, strip_strings: bool) -> bytes:
     def repl(m: re.Match[bytes]) -> bytes:
         if m.group("str") is not None:
             return b'""' if strip_strings else m.group("str")
-        return b" "
+        # Preserve line breaks from multiline /* ... */ comments so directives on the next line stay at line start.
+        nl = m.group(0).count(b"\n")
+        return b"\n" * nl if nl else b" "
 
     return pat.sub(repl, source)
 
@@ -127,7 +166,8 @@ def _strip_for_includes(path: Path, source: bytes) -> bytes:
             return m.group("inc")
         if m.group("str") is not None:
             return b'""'
-        return b" "
+        nl = m.group(0).count(b"\n")
+        return b"\n" * nl if nl else b" "
 
     return _INCLUDE_LEX.sub(repl, no_comments)
 
@@ -142,7 +182,11 @@ def banned_use(path: Path, source: bytes, *, check_code: bool = True) -> str | N
     for pattern, why in _BANNED_CODE:
         if pattern.search(code_only):
             return why
-    if path.suffix.lower() in _INTERPRETED and _QT_POLY_TYPE.search(code_only) and _QT_POLY_METHOD.search(code_only):
+    if (
+        path.suffix.lower() in _INTERPRETED
+        and _QT_POLY_TYPE.search(code_only)
+        and _QT_POLY_METHOD.search(code_only)
+    ):
         return "uses Qt's polygon set operations"
     return None
 
@@ -156,7 +200,9 @@ def _elf_undefined_symbols(elf_path: Path) -> str:
         ["nm", "-u", "-C", str(elf_path)],
     ):
         try:
-            p = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+            p = subprocess.run(
+                cmd, capture_output=True, text=True, timeout=30, check=False
+            )
         except (OSError, subprocess.TimeoutExpired):
             continue
         if p.returncode == 0 and p.stdout.strip():
@@ -201,7 +247,11 @@ def prepare_source(root: Path) -> tuple[str | None, int]:
     """Delete native build products and screen the source. Returns (rejection or None, deleted)."""
     reference = is_reference(root)
     upstream = set() if reference else set(_FINGERPRINTS.read_text().split())
-    kernels = set() if reference or not _KERNELS.is_file() else set(_KERNELS.read_text().split())
+    kernels = (
+        set()
+        if reference or not _KERNELS.is_file()
+        else set(_KERNELS.read_text().split())
+    )
     deleted = 0
     for path in sorted(root.rglob("*")):
         st = path.lstat()
@@ -231,11 +281,22 @@ def prepare_source(root: Path) -> tuple[str | None, int]:
             if suffix in _CPP:
                 fp = fingerprint(source)
                 if fp in upstream:
-                    return f"source matches an upstream OpenSCAD implementation file: {rel}", deleted
+                    return (
+                        f"source matches an upstream OpenSCAD implementation file: {rel}",
+                        deleted,
+                    )
                 if fp in kernels:
-                    return f"source matches a file of a third-party geometry kernel: {rel}", deleted
+                    return (
+                        f"source matches a file of a third-party geometry kernel: {rel}",
+                        deleted,
+                    )
             # Scan ALL non-binary text files (any extension) for banned includes and code usage.
-            why = banned_use(path, source, check_code=(suffix in _SCAN or b"glu" in source))
+            why = banned_use(
+                path, source, check_code=(suffix in _SCAN or b"glu" in source)
+            )
             if why:
-                return f"{rel} {why}; the geometry must be the submission's own", deleted
+                return (
+                    f"{rel} {why}; the geometry must be the submission's own",
+                    deleted,
+                )
     return None, deleted

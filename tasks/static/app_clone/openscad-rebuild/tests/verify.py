@@ -25,12 +25,14 @@ DATA = Path("/data/openscad-tests")
 OUTPUT = Path("/logs/verifier")
 UID = 10001
 BUILD_TIMEOUT = 2 * 3600
-REPLAY_TIMEOUT = 3 * 3600 + 300  # 3 h replay budget + 5 m tail/reporting headroom
-GUI_TIMEOUT = 6300               # 1.75 h scripted GUI budget
+REPLAY_TIMEOUT = (
+    3 * 3600 + 600
+)  # 3 h replay budget + 10 m post-deadline headroom (11400 s)
+GUI_TIMEOUT = 4200  # 1 h scripted GUI budget + 10 m post-deadline headroom
 PY = "/opt/cmp/bin/python"
 GOLD = "/opt/gold/bin/openscad"  # timed beside the submission in the performance stage
-PERF_TIMEOUT = 3600              # 1 h performance budget
-CUA_TIMEOUT = 2 * 3600           # sum of all stages = 9.83 h < 10 h verifier timeout_sec
+PERF_TIMEOUT = 2400  # 30 m performance budget + 10 m post-deadline headroom
+CUA_TIMEOUT = 10200  # 2 h 50 m CUA budget; sum of all stages = 35400 s < 36000 s (10 h)
 # Fixed weights of the two parts in the reward.
 W_DETERMINISTIC, W_UX = 0.8, 0.2
 RESERVE = OUTPUT / ".reward.reserve"
@@ -38,33 +40,54 @@ RESERVE = OUTPUT / ".reward.reserve"
 GRADE = Path("/var/lib/openscad-grade")
 # Folders under /tmp the stages share with the submission, made afresh by root before each stage.
 SHARED = ("/tmp/cases", "/tmp/cases-master", "/tmp/gui", "/tmp/perf", "/tmp/perf-in")
-EXPECTED_FAMILIES = frozenset({
-    "command-line",
-    "customizer",
-    "export-2d",
-    "export-3d",
-    "import",
-    "language",
-    "render",
-    "gui-design",
-    "gui-editor",
-    "gui-files",
-    "gui-panels",
-    "gui-view",
-    "performance",
-})
+EXPECTED_FAMILIES = frozenset(
+    {
+        "command-line",
+        "customizer",
+        "export-2d",
+        "export-3d",
+        "import",
+        "language",
+        "render",
+        "gui-design",
+        "gui-editor",
+        "gui-files",
+        "gui-panels",
+        "gui-view",
+        "performance",
+    }
+)
 
 
 def start_xvfb(display: str, auth_file: Path) -> subprocess.Popen:
     """Start an authenticated Xvfb server with a fresh MIT-MAGIC-COOKIE-1."""
     auth_file.unlink(missing_ok=True)
     subprocess.run(
-        ["xauth", "-q", "-f", str(auth_file), "add", display, ".", secrets.token_hex(16)],
+        [
+            "xauth",
+            "-q",
+            "-f",
+            str(auth_file),
+            "add",
+            display,
+            ".",
+            secrets.token_hex(16),
+        ],
         check=True,
     )
     os.chmod(auth_file, 0o600)
     return subprocess.Popen(
-        ["Xvfb", display, "-screen", "0", "1280x1024x24", "-auth", str(auth_file), "-nolisten", "tcp"],
+        [
+            "Xvfb",
+            display,
+            "-screen",
+            "0",
+            "1280x1024x24",
+            "-auth",
+            str(auth_file),
+            "-nolisten",
+            "tcp",
+        ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -232,7 +255,11 @@ def clean_tmp_submission() -> None:
     keep_socks = {"X7", "X8"}
     try:
         for entry in os.listdir("/tmp"):
-            if entry.startswith(".X") and entry.endswith("-lock") and entry not in keep_locks:
+            if (
+                entry.startswith(".X")
+                and entry.endswith("-lock")
+                and entry not in keep_locks
+            ):
                 _rm_path_force(os.path.join("/tmp", entry))
     except OSError:
         pass
@@ -355,9 +382,13 @@ def deterministic(jobs: int, sub_xauth: Path, gold_xauth: Path) -> dict:
         | {"performance": {k: perf[k] for k in ("passed", "total", "share")}}
     )
     missing = EXPECTED_FAMILIES - set(detail)
-    empty = [f for f in EXPECTED_FAMILIES if f in detail and detail[f].get("total", 0) <= 0]
+    empty = [
+        f for f in EXPECTED_FAMILIES if f in detail and detail[f].get("total", 0) <= 0
+    ]
     if missing or empty:
-        raise EvaluationError(f"incomplete deterministic suite: missing={sorted(missing)} empty={sorted(empty)}")
+        raise EvaluationError(
+            f"incomplete deterministic suite: missing={sorted(missing)} empty={sorted(empty)}"
+        )
     families = {f: detail[f]["share"] for f in sorted(EXPECTED_FAMILIES)}
     return {
         "families": families,

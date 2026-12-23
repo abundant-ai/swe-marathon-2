@@ -66,7 +66,8 @@ only. It does not read your notes or the output of any other command. So:
   newlines) or `/cua/bin/show clip` / `/cua/bin/show clip-tail` (for console text). `clip` and
   `clip-tail` leave out the console lines that report timings, cache contents and
   sizes, and backup files (`Total rendering time`, `Rendering finished`, `Geometries in cache`,
-  `Geometry cache size`, `CGAL Polyhedrons in cache`, `CGAL cache size`, `Saved backup file`):
+  `Geometry cache size`, `CGAL Polyhedrons in cache`, `CGAL cache size`, `Saved backup file`),
+  and normalize tessellation-dependent `Vertices:` / `Facets:` counts to `N`:
   those depend on the implementation and are not a difference between the programs, in the
   tool's output or in a screenshot. If a clipboard command prints `RESULT: UNAVAILABLE` or
   `RESULT: EMPTY`, the copy did not succeed; re-copy and re-run it.
