@@ -951,24 +951,38 @@ def _pdf_parse_value(data: bytes, i: int, depth: int = 0):
     return _PdfName(tok.decode("latin1")), j
 
 
-def _pdf_resolve_indirect_length(data: bytes, ref: _PdfRef) -> int | None:
-    ws = _PDF_WS_COMMENT
-    pat = (
-        rb"(?:^|[\r\n])(?:[ \t\x00]|%[^\r\n]*(?:\r\n|\r|\n))*"
-        + str(ref.num).encode()
-        + ws
-        + str(ref.gen).encode()
-        + ws
-        + rb"obj"
-        + ws
-        + rb"(\d{1,18})"
-        + ws
-        + rb"endobj\b"
-    )
-    matches = list(re.finditer(pat, data))
-    if not matches:
-        return None
-    return int(matches[-1].group(1))
+_PDF_INDIRECT_INT_RE = re.compile(
+    rb"(?:^|[\r\n])(?:[ \t\x00]|%[^\r\n]*(?:\r\n|\r|\n))*"
+    rb"(\d{1,18})"
+    + _PDF_WS_COMMENT
+    + rb"(\d{1,18})"
+    + _PDF_WS_COMMENT
+    + rb"obj"
+    + _PDF_WS_COMMENT
+    + rb"(\d{1,18})"
+    + _PDF_WS_COMMENT
+    + rb"endobj\b"
+)
+_PDF_MAX_XREF_CHAIN = 256
+
+
+def _pdf_index_indirect_ints(data: bytes) -> dict[tuple[int, int], int]:
+    """Pre-index all indirect integer objects `(num, gen) -> int` in one linear pass,
+    retaining the last occurrence of each `(num, gen)`."""
+    index: dict[tuple[int, int], int] = {}
+    for m in _PDF_INDIRECT_INT_RE.finditer(data):
+        index[(int(m.group(1)), int(m.group(2)))] = int(m.group(3))
+    return index
+
+
+def _pdf_resolve_indirect_length(
+    data: bytes,
+    ref: _PdfRef,
+    cache: dict[tuple[int, int], int] | None = None,
+) -> int | None:
+    if cache is not None:
+        return cache.get((ref.num, ref.gen))
+    return _pdf_index_indirect_ints(data).get((ref.num, ref.gen))
 
 
 def _zlib_decompress_bounded(
@@ -1223,7 +1237,8 @@ def _pdf_parse_xref_stream(
 
 def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, object]]:
     """Parse a PDF byte stream into (indirect_objects, trailer_dict), handling classic xref
-    tables, incremental updates, xref streams, and PDF 1.5+ object streams (/ObjStm)."""
+    tables, incremental updates, startxref /Prev chains, xref streams, and PDF 1.5+ object
+    streams (/ObjStm)."""
     head_pos = data.find(b"%PDF-")
     if head_pos < 0 or head_pos > 1024:
         raise _PdfParseError("missing %PDF- header")
@@ -1232,6 +1247,16 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
     obj_by_offset: dict[tuple[int, int, int], object] = {}
     trailer: dict[str, object] = {}
     xref_state: dict[int, tuple[str, int, object, int]] = {}
+    classic_xrefs: dict[
+        int, tuple[dict[int, tuple[str, int, object]], dict[str, object], int]
+    ] = {}
+    xref_streams: dict[int, tuple[_PdfStream, int]] = {}
+    linear_xref_sections: list[tuple[str, object, dict[str, object], int]] = []
+    linear_trailers: list[dict[str, object]] = []
+    indirect_ints: dict[tuple[int, int], int] | None = None
+    last_startxref: int | None = None
+    last_startxref_pos = -1
+    last_xref_or_trailer_pos = -1
     xref_entries = 0
     xref_budget = [MAX_DECOMPRESSED_BYTES]
     seq = 0
@@ -1241,24 +1266,26 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
         i = _pdf_skip_ws(data, i)
         if i >= n:
             break
-        # Classic trailer dictionary
+        # Standalone classic trailer dictionary
         if data.startswith(b"trailer", i) and (
             i + 7 >= n or data[i + 7] in _PDF_WS or data[i + 7] in _PDF_DELIMS
         ):
+            tpos = i
             j = _pdf_skip_ws(data, i + 7)
             if j + 1 < n and data[j : j + 2] == b"<<":
                 td, i = _pdf_parse_value(data, j)
                 if isinstance(td, dict):
-                    for k, v in td.items():
-                        if k in ("/Root", "/Info"):
-                            trailer[k] = v
+                    linear_trailers.append(td)
+                    last_xref_or_trailer_pos = max(last_xref_or_trailer_pos, tpos)
                 continue
             i += 7
             continue
         # Parse classic xref tables to track free ('f') vs in-use ('n') object entries
         if data.startswith(b"xref", i) and (i + 4 >= n or data[i + 4] in _PDF_WS):
+            xref_pos = i
             seq += 1
             xref_seq = seq
+            sec_entries: dict[int, tuple[str, int, object]] = {}
             j = _pdf_skip_ws(data, i + 4)
             while j < n:
                 j = _pdf_skip_ws(data, j)
@@ -1297,21 +1324,39 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
                     ):
                         bad_entry = True
                         break
-                    xref_state[first_obj + idx] = (
+                    sec_entries[first_obj + idx] = (
                         "f" if t_flag == b"f" else "n",
                         int(t_gen),
                         None if t_flag == b"f" else int(t_off),
-                        xref_seq,
                     )
                 if bad_entry:
                     break
-            nxt = data.find(b"trailer", i + 4)
-            i = nxt if nxt >= 0 else n
+            td_dict: dict[str, object] = {}
+            j = _pdf_skip_ws(data, j)
+            if not data.startswith(b"trailer", j):
+                nxt = data.find(b"trailer", j)
+                j = nxt if nxt >= 0 else n
+            if j < n and data.startswith(b"trailer", j):
+                tj = _pdf_skip_ws(data, j + 7)
+                if tj + 1 < n and data[tj : tj + 2] == b"<<":
+                    parsed_td, i = _pdf_parse_value(data, tj)
+                    if isinstance(parsed_td, dict):
+                        td_dict = parsed_td
+                else:
+                    i = j + 7
+            else:
+                i = n
+            classic_xrefs[xref_pos] = (sec_entries, td_dict, xref_seq)
+            linear_xref_sections.append(("classic", sec_entries, td_dict, xref_seq))
+            last_xref_or_trailer_pos = max(last_xref_or_trailer_pos, xref_pos)
             continue
         if data.startswith(b"startxref", i) and (i + 9 >= n or data[i + 9] in _PDF_WS):
-            # Advance past startxref + offset integer
+            sx_pos = i
             j = _pdf_skip_ws(data, i + 9)
-            _, i = _pdf_read_token(data, j)
+            sx_tok, i = _pdf_read_token(data, j)
+            if sx_tok.isdigit() and len(sx_tok) <= _PDF_MAX_NUM_LEN:
+                last_startxref = int(sx_tok)
+                last_startxref_pos = sx_pos
             continue
         # Indirect object: N G obj ... endobj
         obj_start = i
@@ -1338,7 +1383,11 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
                             spos += 1
                         length = val.get("/Length")
                         if isinstance(length, _PdfRef):
-                            length = _pdf_resolve_indirect_length(data, length)
+                            if indirect_ints is None:
+                                indirect_ints = _pdf_index_indirect_ints(data)
+                            length = _pdf_resolve_indirect_length(
+                                data, length, cache=indirect_ints
+                            )
                         raw_stream = None
                         if (
                             isinstance(length, int)
@@ -1377,11 +1426,10 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
                         and isinstance(val.info.get("/Type"), _PdfName)
                         and val.info["/Type"].value == "/XRef"
                     ):
-                        for k in ("/Root", "/Info"):
-                            if k in val.info:
-                                trailer[k] = val.info[k]
-                        xref_entries = _pdf_parse_xref_stream(
-                            val, objects, xref_state, xref_entries, xref_budget, seq
+                        xref_streams[obj_start] = (val, seq)
+                        linear_xref_sections.append(("stream", val, val.info, seq))
+                        last_xref_or_trailer_pos = max(
+                            last_xref_or_trailer_pos, obj_start
                         )
                     i = pos
                     continue
@@ -1390,33 +1438,149 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
             i = j1
         else:
             i += 1
-    # Reconcile uncompressed objects against classic xref tables and /XRef streams
-    if xref_state:
-        for obj_key in list(objects):
-            obj_num, gen_num = obj_key
-            state = xref_state.get(obj_num)
-            if state is None:
+
+    def _lookup_xref(off: int):
+        for cand in (off, head_pos + off if head_pos else -1):
+            if cand < 0 or cand >= n:
                 continue
-            kind, xgen, xloc, xseq = state
-            if xseq < obj_seq.get(obj_key, 0):
+            for pos_cand in (cand, _pdf_skip_ws(data, cand)):
+                if pos_cand in classic_xrefs:
+                    sec_entries, td_dict, xseq = classic_xrefs[pos_cand]
+                    return ("classic", pos_cand, sec_entries, td_dict, xseq)
+                if pos_cand in xref_streams:
+                    stm, xseq = xref_streams[pos_cand]
+                    return ("stream", pos_cand, stm, stm.info, xseq)
+        return None
+
+    use_active_chain = False
+    if (
+        last_startxref is not None
+        and last_startxref_pos > last_xref_or_trailer_pos
+        and _lookup_xref(last_startxref) is not None
+    ):
+        use_active_chain = True
+        chain = []
+        visited_xrefs: set[int] = set()
+        cur_off: int | None = last_startxref
+        while cur_off is not None:
+            if len(chain) >= _PDF_MAX_XREF_CHAIN:
+                raise _PdfParseError("PDF xref /Prev chain exceeds depth limit")
+            node = _lookup_xref(cur_off)
+            if node is None:
+                raise _PdfParseError(
+                    f"PDF xref /Prev offset {cur_off} does not point to a valid xref section"
+                )
+            _kind, real_off, _payload, td_dict, _xseq = node
+            if real_off in visited_xrefs:
+                raise _PdfParseError("cycle in PDF xref /Prev chain")
+            visited_xrefs.add(real_off)
+            chain.append(node)
+            prev = td_dict.get("/Prev")
+            if prev is None:
+                cur_off = None
+            elif isinstance(prev, int) and not isinstance(prev, bool) and prev >= 0:
+                cur_off = prev
+            else:
+                raise _PdfParseError("invalid PDF /Prev offset")
+        chain_entries = 0
+        for step_idx, (kind, _real_off, payload, td_dict, _xseq) in enumerate(
+            reversed(chain), 1
+        ):
+            for k in ("/Root", "/Info"):
+                if k in td_dict:
+                    trailer[k] = td_dict[k]
+            if kind == "classic":
+                for onum, (ekind, egen, eloc) in payload.items():
+                    xref_state[onum] = (ekind, egen, eloc, step_idx)
+                xref_stm_off = td_dict.get("/XRefStm")
+                if (
+                    isinstance(xref_stm_off, int)
+                    and not isinstance(xref_stm_off, bool)
+                    and xref_stm_off >= 0
+                ):
+                    stm_node = _lookup_xref(xref_stm_off)
+                    if stm_node is not None and stm_node[0] == "stream":
+                        chain_entries = _pdf_parse_xref_stream(
+                            stm_node[2],
+                            objects,
+                            xref_state,
+                            chain_entries,
+                            xref_budget,
+                            step_idx,
+                        )
+            else:
+                chain_entries = _pdf_parse_xref_stream(
+                    payload,
+                    objects,
+                    xref_state,
+                    chain_entries,
+                    xref_budget,
+                    step_idx,
+                )
+        active_objects: dict[tuple[int, int], object] = {}
+        active_seq: dict[tuple[int, int], int] = {}
+        for onum, (ekind, egen, eloc, xseq) in xref_state.items():
+            if ekind != "n" or not isinstance(eloc, int):
                 continue
-            if kind == "f" or kind == "c":
-                del objects[obj_key]
-                obj_seq.pop(obj_key, None)
-            elif kind == "n":
-                if xgen != gen_num:
+            found = None
+            for cand_off in (eloc, head_pos + eloc if head_pos else -1):
+                if cand_off < 0 or cand_off >= n:
+                    continue
+                if (onum, egen, cand_off) in obj_by_offset:
+                    found = obj_by_offset[(onum, egen, cand_off)]
+                    break
+                ws_off = _pdf_skip_ws(data, cand_off)
+                if (onum, egen, ws_off) in obj_by_offset:
+                    found = obj_by_offset[(onum, egen, ws_off)]
+                    break
+            if found is not None:
+                active_objects[(onum, egen)] = found
+                active_seq[(onum, egen)] = xseq
+        objects = active_objects
+        obj_seq = active_seq
+    else:
+        for td_dict in linear_trailers:
+            for k in ("/Root", "/Info"):
+                if k in td_dict:
+                    trailer[k] = td_dict[k]
+        for kind, payload, td_dict, xseq in linear_xref_sections:
+            for k in ("/Root", "/Info"):
+                if k in td_dict:
+                    trailer[k] = td_dict[k]
+            if kind == "classic":
+                for onum, (ekind, egen, eloc) in payload.items():
+                    xref_state[onum] = (ekind, egen, eloc, xseq)
+            else:
+                xref_entries = _pdf_parse_xref_stream(
+                    payload, objects, xref_state, xref_entries, xref_budget, xseq
+                )
+        # Reconcile uncompressed objects against classic xref tables and /XRef streams
+        if xref_state:
+            for obj_key in list(objects):
+                obj_num, gen_num = obj_key
+                state = xref_state.get(obj_num)
+                if state is None:
+                    continue
+                kind, xgen, xloc, xseq = state
+                if xseq < obj_seq.get(obj_key, 0):
+                    continue
+                if kind == "f" or kind == "c":
                     del objects[obj_key]
                     obj_seq.pop(obj_key, None)
-                elif isinstance(xloc, int):
-                    if (obj_num, gen_num, xloc) in obj_by_offset:
-                        objects[obj_key] = obj_by_offset[(obj_num, gen_num, xloc)]
-                    elif (
-                        head_pos
-                        and (obj_num, gen_num, head_pos + xloc) in obj_by_offset
-                    ):
-                        objects[obj_key] = obj_by_offset[
-                            (obj_num, gen_num, head_pos + xloc)
-                        ]
+                elif kind == "n":
+                    if xgen != gen_num:
+                        del objects[obj_key]
+                        obj_seq.pop(obj_key, None)
+                    elif isinstance(xloc, int):
+                        if (obj_num, gen_num, xloc) in obj_by_offset:
+                            objects[obj_key] = obj_by_offset[(obj_num, gen_num, xloc)]
+                        elif (
+                            head_pos
+                            and (obj_num, gen_num, head_pos + xloc) in obj_by_offset
+                        ):
+                            objects[obj_key] = obj_by_offset[
+                                (obj_num, gen_num, head_pos + xloc)
+                            ]
     # Unpack PDF 1.5+ compressed object streams (/ObjStm) in file order so newer
     # updates overwrite older definitions while respecting /XRef state
     objstms = [
@@ -1458,7 +1622,18 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
                 pairs.append((onum, ooff))
         for idx, (onum, ooff) in enumerate(pairs):
             state = xref_state.get(onum)
-            if state is not None and state[3] >= stm_seq:
+            if use_active_chain:
+                if state is None:
+                    continue
+                kind, _xgen, xloc, _xseq = state
+                if kind != "c" or not (
+                    isinstance(xloc, tuple)
+                    and len(xloc) == 2
+                    and stm_key[0] == xloc[0]
+                    and idx == xloc[1]
+                ):
+                    continue
+            elif state is not None and state[3] >= stm_seq:
                 kind, _xgen, xloc, _xseq = state
                 if kind != "c":
                     continue
@@ -1474,7 +1649,7 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
             end_off = (
                 first + pairs[idx + 1][1] if idx + 1 < len(pairs) else len(decoded)
             )
-            val, _ = _pdf_parse_value(decoded[:end_off], first + ooff)
+            val, _ = _pdf_parse_value(decoded[first + ooff : end_off], 0)
             objects[(onum, 0)] = val
             obj_seq[(onum, 0)] = stm_seq
     return objects, trailer
@@ -1773,29 +1948,46 @@ BLOCK = 8
 MAX_IN_BLOCK = 32  # pixels beyond the noise in one 8x8 block: a local difference
 
 
-def _image(data: bytes) -> tuple[str, np.ndarray]:
-    """(format, RGBA pixels) of a PNG or JPEG file."""
+def _image(
+    data: bytes,
+    *,
+    expected_format: str | None = None,
+    expected_size: tuple[int, int] | None = None,
+) -> tuple[str | None, np.ndarray | None, tuple[int, int]]:
+    """Decode a PNG or JPEG file into `(format, RGBA pixels, (width, height))`. When
+    `expected_format` or `expected_size` is provided and does not match the image header,
+    returns `(format, None, size)` without allocating pixel buffers."""
     from PIL import Image
 
-    im = Image.open(io.BytesIO(data))
-    im.load()
-    return im.format, np.asarray(im.convert("RGBA"), dtype=np.float32)
+    with Image.open(io.BytesIO(data)) as im:
+        fmt = im.format
+        size = im.size
+        if expected_format is not None and fmt != expected_format:
+            return fmt, None, size
+        if expected_size is not None and size != expected_size:
+            return fmt, None, size
+        im.load()
+        return fmt, np.asarray(im.convert("RGBA"), dtype=np.float32), size
 
 
 def compare_image(eb: bytes, gb: bytes) -> str | None:
     """None if two rendered images match within the ray tracer's noise."""
     try:
-        fa, a = _image(eb)
+        fa, a, size_a = _image(eb)
+        if a is None:
+            raise ValueError("recorded image missing pixel data")
     except Exception as x:
         raise EvaluationError("recorded image cannot be decoded") from x
     try:
-        fb, b = _image(gb)
+        fb, b, size_b = _image(gb, expected_format=fa, expected_size=size_a)
     except Exception:  # noqa: BLE001 - a submitted file that is not an image fails
         return "not an image"
     if fa != fb:
         return f"{fa} image expected, got {fb}"
-    if a.shape != b.shape:
-        return f"image of {a.shape[1]}x{a.shape[0]} px expected, got {b.shape[1]}x{b.shape[0]}"
+    if size_a != size_b or b is None:
+        return (
+            f"image of {size_a[0]}x{size_a[1]} px expected, got {size_b[0]}x{size_b[1]}"
+        )
     # Compare RGBA images via compositing over both black and white plus direct alpha,
     # so arbitrary invisible RGB channels under transparent (alpha == 0) pixels never
     # trigger false rejections while opaque images behave identically to raw RGBA diffs.

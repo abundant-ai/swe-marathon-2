@@ -3363,14 +3363,14 @@ def test_source_xz_padding_multiline_zipapp_and_compressed_tar_budget(tmp_path: 
         (d_za / "good_launcher.pyz").write_bytes(launcher + clean_zip)
         (d_za / "pyc_launcher.pyz").write_bytes(launcher + bad_pyc_zip)
         (d_za / "non_utf8.pyz").write_bytes(b"#!/bin/sh\n\xff\xfe\n" + clean_zip)
-        (d_za / "oversized.pyz").write_bytes(
-            b"#!/bin/sh\n# " + b"a" * 5000 + b"\n" + clean_zip
+        (d_za / "long_license.pyz").write_bytes(
+            b"#!/bin/sh\n" + (b"# Copyright notice line\n" * 410) + clean_zip
         )
         assert S.prepare_source(d_za) is None
         assert (d_za / "good_launcher.pyz").exists()
         assert not (d_za / "pyc_launcher.pyz").exists()
         assert not (d_za / "non_utf8.pyz").exists()
-        assert not (d_za / "oversized.pyz").exists()
+        assert (d_za / "long_license.pyz").exists()
 
         # Upstream copy hidden in multi-line launcher prefix MUST reject build
         d_za_copy = tmp_path / "launcher_copy"
@@ -3436,3 +3436,642 @@ def test_render_rejects_sparse_dots_ink_loss():
         aa_ref[row - 1, 10:110] = (210, 210, 210)
     # Candidate without the 1px halo still retains 400/800 = 50% ink -> PASSES
     assert REN.compare_images(aa_ref, black_ref) is None
+
+
+# ---------- 13. Round-4 blind-audit hardening regressions ----------
+def test_render_aa_halo_shift_passes_and_half_dots_fail():
+    blank = np.full((120, 120, 3), 255, dtype=np.int16)
+
+    # 1. 4 unchanged black traces with 1px AA halo on BOTH sides shifting 238 -> 239 (1 level!)
+    #    MUST PASS (must not count faint AA halo pixels in ink parity).
+    ref_aa_238 = blank.copy()
+    cand_aa_239 = blank.copy()
+    for row in (20, 40, 60, 80):
+        ref_aa_238[row, 10:110] = (0, 0, 0)
+        ref_aa_238[row - 1, 10:110] = (238, 238, 238)
+        ref_aa_238[row + 1, 10:110] = (238, 238, 238)
+        cand_aa_239[row, 10:110] = (0, 0, 0)
+        cand_aa_239[row - 1, 10:110] = (239, 239, 239)
+        cand_aa_239[row + 1, 10:110] = (239, 239, 239)
+    assert REN.compare_images(ref_aa_238, cand_aa_239) is None
+
+    # Even heavier 1px AA halo (200, 200, 200) on BOTH sides removed cleanly -> MUST PASS
+    ref_heavy_aa = blank.copy()
+    black_ref = blank.copy()
+    for row in (20, 40, 60, 80):
+        black_ref[row, 10:110] = (0, 0, 0)
+        ref_heavy_aa[row, 10:110] = (0, 0, 0)
+        ref_heavy_aa[row - 1, 10:110] = (200, 200, 200)
+        ref_heavy_aa[row + 1, 10:110] = (200, 200, 200)
+    assert REN.compare_images(ref_heavy_aa, black_ref) is None
+
+    # 2. 4 continuous black traces turned into 50%-missing disconnected dots (every 2nd pixel kept)
+    #    MUST FAIL cleanly!
+    black_half_dots = blank.copy()
+    for row in (20, 40, 60, 80):
+        black_half_dots[row, 10:110:2] = (0, 0, 0)
+    err_half = REN.compare_images(black_ref, black_half_dots)
+    assert err_half is not None and "too little visible drawing" in err_half
+
+    # 50%-missing black dots with faint (220, 220, 220) filler between dots MUST STILL FAIL
+    black_half_filler = black_half_dots.copy()
+    for row in (20, 40, 60, 80):
+        black_half_filler[row, 11:110:2] = (220, 220, 220)
+    err_filler = REN.compare_images(black_ref, black_half_filler)
+    assert err_filler is not None and "too little visible drawing" in err_filler
+
+    # 3. 4 continuous light-grey traces (192, 192, 192) turned into 50%-missing dots MUST FAIL,
+    #    while shifting uniformly lighter within COLOR_TOL (192 -> 208) MUST PASS
+    grey_ref = blank.copy()
+    grey_half = blank.copy()
+    grey_lighter = blank.copy()
+    for row in (20, 40, 60, 80):
+        grey_ref[row, 10:110] = (192, 192, 192)
+        grey_half[row, 10:110:2] = (192, 192, 192)
+        grey_lighter[row, 10:110] = (208, 208, 208)
+    err_grey_half = REN.compare_images(grey_ref, grey_half)
+    assert err_grey_half is not None and "too little visible drawing" in err_grey_half
+    assert REN.compare_images(grey_ref, grey_lighter) is None
+
+
+def test_pre_dimension_image_check_and_ps_page_cap(tmp_path: Path):
+    from PIL import Image
+
+    def _png_chunk(ctype: bytes, payload: bytes) -> bytes:
+        crc = zlib.crc32(ctype + payload) & 0xFFFFFFFF
+        return (
+            struct.pack(">I", len(payload)) + ctype + payload + struct.pack(">I", crc)
+        )
+
+    # Minimal valid PNG header declaring 13,300 x 13,300 RGB (176.89 MP < Pillow MAX_IMAGE_PIXELS)
+    # without actually allocating any pixel data.
+    ihdr = struct.pack(">IIBBBBB", 13300, 13300, 8, 2, 0, 0, 0)
+    huge_png = (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"IDAT", zlib.compress(b"\x00"))
+        + _png_chunk(b"IEND", b"")
+    )
+
+    small_buf = io.BytesIO()
+    Image.fromarray(np.full((16, 16, 3), 255, dtype=np.uint8), mode="RGB").save(
+        small_buf, "PNG"
+    )
+    small_png = small_buf.getvalue()
+
+    jpeg_buf = io.BytesIO()
+    Image.fromarray(np.full((16, 16, 3), 255, dtype=np.uint8), mode="RGB").save(
+        jpeg_buf, "JPEG"
+    )
+    small_jpeg = jpeg_buf.getvalue()
+
+    # 1. models.compare_image rejects 13,300x13,300 PNG and wrong format BEFORE im.load()
+    real_load = Image.Image.load
+    load_sizes: list[tuple[int, int]] = []
+
+    def spy_load(self):
+        load_sizes.append(self.size)
+        if self.size[0] > 1000 or self.size[1] > 1000:
+            raise AssertionError("must not decode oversized image pixels")
+        return real_load(self)
+
+    with mock.patch.object(Image.Image, "load", spy_load):
+        err_dim = M.compare_image(small_png, huge_png)
+        assert err_dim is not None and "16x16 px expected, got 13300x13300" in err_dim
+        err_fmt = M.compare_image(small_png, small_jpeg)
+        assert err_fmt is not None and "PNG image expected, got JPEG" in err_fmt
+    assert all(w <= 16 and h <= 16 for w, h in load_sizes)
+
+    # 2. render.compare_pages rejects 13,300x13,300 rendered PNG BEFORE calling _rgb/load
+    dummy_pdf = tmp_path / "huge_page.pdf"
+    dummy_pdf.write_bytes(b"%PDF-1.4\n")
+    expected_page = np.full((16, 16, 3), 255, dtype=np.int16)
+
+    def fake_pdf_run(argv):
+        out_dir = os.path.dirname(argv[-1])
+        Path(out_dir, "p-1.png").write_bytes(huge_png)
+
+    with (
+        mock.patch.object(REN, "_run", side_effect=fake_pdf_run),
+        mock.patch.object(
+            REN, "_rgb", side_effect=AssertionError("must not decode oversized PNG")
+        ),
+    ):
+        err_rdim = REN.compare_pages([expected_page], str(dummy_pdf), "pdf")
+    assert (
+        err_rdim is not None and "size 16x16 px expected, got 13300x13300" in err_rdim
+    )
+
+    # 3. PostScript gs invocation passes page cap (-dFirstPage/-dLastPage + EndPage guard)
+    dummy_ps = tmp_path / "bomb.ps"
+    dummy_ps.write_bytes(b"%!PS-Adobe-3.0\n1 1 1000000 { pop showpage } for\n")
+    seen_ps_cmd: list[list[str]] = []
+
+    def spy_ps_run(argv):
+        seen_ps_cmd.append(argv)
+        out_arg = next(a for a in argv if a.startswith("-sOutputFile="))
+        out_dir = os.path.dirname(out_arg.split("=", 1)[1])
+        Path(out_dir, "p-1.png").write_bytes(small_png)
+        Path(out_dir, "p-2.png").write_bytes(small_png)
+
+    with mock.patch.object(REN, "_run", side_effect=spy_ps_run):
+        err_ps_mock = REN.compare_pages([expected_page], str(dummy_ps), "ps")
+    assert err_ps_mock is not None and "1 pages expected, got at least 2" in err_ps_mock
+    assert "-dFirstPage=1" in seen_ps_cmd[0]
+    assert "-dLastPage=2" in seen_ps_cmd[0]
+    assert any("EndPage" in arg for arg in seen_ps_cmd[0])
+
+    # If real Ghostscript is installed, verify a 1,000,000-page PS bomb fails fast
+    if REN.shutil.which("gs"):
+        t0 = time.perf_counter()
+        err_ps_real = REN.compare_pages([expected_page], str(dummy_ps), "ps")
+        assert time.perf_counter() - t0 < 3.0
+        assert (
+            err_ps_real is not None
+            and "1 pages expected, got at least 2" in err_ps_real
+        )
+
+
+def test_models_pdf_objstm_linear_cached_length_and_startxref_prev_chain():
+    # 1. O(N) /ObjStm parsing: 5,000 entries inside one /ObjStm completes quickly
+    n_objs = 5000
+    hdr_parts = []
+    body_parts = []
+    off = 0
+    for idx in range(n_objs):
+        onum = 100 + idx
+        body = f"<< /K {idx} >>".encode()
+        hdr_parts.append(f"{onum} {off}".encode())
+        body_parts.append(body)
+        off += len(body) + 1
+    hdr = b" ".join(hdr_parts) + b"\n"
+    stm_comp = zlib.compress(hdr + b"\n".join(body_parts))
+    big_objstm_pdf = (
+        b"%PDF-1.6\n"
+        + f"10 0 obj\n<< /Type /ObjStm /N {n_objs} /First {len(hdr)} /Filter /FlateDecode /Length {len(stm_comp)} >>\nstream\n".encode()
+        + stm_comp
+        + b"\nendstream\nendobj\n"
+        + b"trailer\n<< /Root 100 0 R >>\n%%EOF\n"
+    )
+    t0 = time.perf_counter()
+    objs, _ = M._parse_pdf(big_objstm_pdf)
+    assert time.perf_counter() - t0 < 2.0
+    assert (100, 0) in objs and (100 + n_objs - 1, 0) in objs
+
+    # 2. Cached indirect /Length resolution: 500 streams index indirect ints only ONCE
+    parts = [b"%PDF-1.6\n"]
+    for idx in range(1, 501):
+        len_id = 1000 + idx
+        parts.append(
+            f"{idx} 0 obj\n<< /Length {len_id} 0 R >>\nstream\nabc\nendstream\nendobj\n".encode()
+        )
+        parts.append(f"{len_id} 0 obj\n3\nendobj\n".encode())
+    parts.append(b"trailer\n<< /Root 1 0 R >>\n%%EOF\n")
+    many_streams_pdf = b"".join(parts)
+
+    index_calls = 0
+    real_indexer = M._pdf_index_indirect_ints
+
+    def spy_indexer(data: bytes):
+        nonlocal index_calls
+        index_calls += 1
+        return real_indexer(data)
+
+    with mock.patch.object(M, "_pdf_index_indirect_ints", side_effect=spy_indexer):
+        t0 = time.perf_counter()
+        parsed_streams, _ = M._parse_pdf(many_streams_pdf)
+        assert time.perf_counter() - t0 < 1.0
+    assert index_calls == 1
+    assert isinstance(parsed_streams[(500, 0)], M._PdfStream)
+    assert parsed_streams[(500, 0)].data == b"abc"
+
+    # 3. Active startxref / /Prev chain skips abandoned intermediate revisions
+    base = _build_3d_pdf()
+    xref1_pos = base.find(b"\nxref\n") + 1
+    assert xref1_pos > 0 and base[xref1_pos : xref1_pos + 5] == b"xref\n"
+
+    # Abandoned intermediate Revision 2 overwrites Page 3 with 999x999 and frees 3D stream obj 6
+    abandoned_obj3_off = len(base)
+    abandoned_obj3 = (
+        b"3 0 obj\n"
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 999 999] /Contents 4 0 R /Annots [5 0 R] >>\n"
+        b"endobj\n"
+    )
+    xref2_pos = abandoned_obj3_off + len(abandoned_obj3)
+    abandoned_rev2 = (
+        abandoned_obj3
+        + f"xref\n3 1\n{abandoned_obj3_off:010d} 00000 n \n6 1\n0000000000 00001 f \n".encode()
+        + f"trailer\n<< /Size 8 /Root 1 0 R /Info 7 0 R /Prev {xref1_pos} >>\nstartxref\n{xref2_pos}\n%%EOF\n".encode()
+    )
+
+    # Case A: Active Revision 3 updates Info (obj 7) and points /Prev directly back to xref1
+    # (skipping abandoned Revision 2!). Must still match `base`!
+    rev3_obj7_off = len(base) + len(abandoned_rev2)
+    rev3_obj7 = (
+        b"7 0 obj\n<< /Creator (KiCad) /CreationDate (D:20261202120000Z) >>\nendobj\n"
+    )
+    xref3_pos = rev3_obj7_off + len(rev3_obj7)
+    active_rev3 = (
+        rev3_obj7
+        + f"xref\n7 1\n{rev3_obj7_off:010d} 00000 n \n".encode()
+        + f"trailer\n<< /Size 8 /Root 1 0 R /Info 7 0 R /Prev {xref1_pos} >>\nstartxref\n{xref3_pos}\n%%EOF\n".encode()
+    )
+    pdf_skip_abandoned = base + abandoned_rev2 + active_rev3
+    assert M.compare_3d_pdf(base, pdf_skip_abandoned) is None
+
+    # Sanity: stopping at Revision 2 MUST fail (since Revision 2 freed obj 6 & mutated MediaBox)
+    assert M.compare_3d_pdf(base, base + abandoned_rev2) is not None
+
+    # Case B: Rollback final startxref pointing directly back to xref1 abandons Revision 2
+    pdf_rollback = base + abandoned_rev2 + f"startxref\n{xref1_pos}\n%%EOF\n".encode()
+    assert M.compare_3d_pdf(base, pdf_rollback) is None
+
+    # Case C: Cycle in /Prev chain fails cleanly without infinite loop
+    cyc_xref_pos = len(base)
+    pdf_cycle = (
+        base
+        + b"xref\n7 1\n0000000000 00001 f \n"
+        + f"trailer\n<< /Size 8 /Root 1 0 R /Prev {cyc_xref_pos} >>\nstartxref\n{cyc_xref_pos}\n%%EOF\n".encode()
+    )
+    err_cyc = M.compare_3d_pdf(base, pdf_cycle)
+    assert err_cyc is not None and "invalid 3D PDF" in err_cyc
+
+
+def test_board_linear_group_digests_fp_parent_placement_sheet_paths_and_odb_tar(
+    tmp_path: Path,
+):
+    # 1. O(G + E) group digest resolution: 10,000 groups + a 2-cycle finishes fast
+    g_lines = [
+        "(kicad_pcb",
+        "  (version 20241229)",
+        '  (group "cyc0" (uuid "00000000-0000-0000-0000-000000000000") (members "00000000-0000-0000-0000-000000000001"))',
+        '  (group "cyc1" (uuid "00000000-0000-0000-0000-000000000001") (members "00000000-0000-0000-0000-000000000000"))',
+    ]
+    for idx in range(2, 10_000):
+        g_lines.append(
+            f'  (group "g{idx}" (uuid "00000000-0000-0000-0000-{idx:012d}") (members))'
+        )
+    g_lines.append(")")
+    many_groups_pcb = "\n".join(g_lines) + "\n"
+
+    t0 = time.perf_counter()
+    canon_mg = N.canonical_board(many_groups_pcb)
+    t_norm = time.perf_counter() - t0
+    assert t_norm < 2.0
+    assert "<CYCLE:" in canon_mg
+
+    t0 = time.perf_counter()
+    inv_mg = C._canonical_board_items_for_invariants(many_groups_pcb)
+    t_inv = time.perf_counter() - t0
+    assert t_inv < 2.0
+    assert inv_mg is not None
+
+    # 2. Footprint child parent placement in normalise.py: swapped_pad and swapped_arc
+    #    MUST FAIL ordinary compare_file just like compare_invariant_file!
+    sub_bind_exp = (
+        b"(kicad_pcb\n"
+        b"  (version 20241229)\n"
+        b'  (footprint "R_0603" (layer "F.Cu") (at 10.000000 10.000000)\n'
+        b'    (uuid "11111111-1111-1111-1111-111111111111")\n'
+        b'    (pad "1" smd rect (at -0.8 0) (size 0.9 0.9) (layers "F.Cu") '
+        b'(uuid "11111111-1111-1111-1111-111111111112"))\n'
+        b'    (fp_arc (start 0 1) (mid 1 0) (end 0 -1) (layer "F.SilkS") '
+        b'(uuid "11111111-1111-1111-1111-111111111113"))\n'
+        b"  )\n"
+        b'  (footprint "R_0603" (layer "F.Cu") (at 50.000000 50.000000)\n'
+        b'    (uuid "22222222-2222-2222-2222-222222222221")\n'
+        b'    (pad "1" smd rect (at -0.8 0) (size 0.9 0.9) (layers "F.Cu") '
+        b'(uuid "22222222-2222-2222-2222-222222222222"))\n'
+        b'    (fp_arc (start 0 1) (mid 1 0) (end 0 -1) (layer "F.SilkS") '
+        b'(uuid "22222222-2222-2222-2222-222222222223"))\n'
+        b"  )\n"
+        b'  (group "g_sub" (uuid "33333333-3333-3333-3333-333333333333") '
+        b'(members "11111111-1111-1111-1111-111111111112" "11111111-1111-1111-1111-111111111113"))\n'
+        b")\n"
+    )
+    p_pcb = tmp_path / "ord_sub.kicad_pcb"
+    # Fresh UUIDs on the exact same footprint still PASS
+    fresh_ok = sub_bind_exp.replace(
+        b"11111111-1111-1111-1111-111111111112",
+        b"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+    ).replace(
+        b"11111111-1111-1111-1111-111111111113",
+        b"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+    )
+    p_pcb.write_bytes(fresh_ok)
+    assert (
+        C.compare_file(sub_bind_exp, str(p_pcb), "board.kicad_pcb", "/e", "/g") is None
+    )
+
+    swapped_pad = sub_bind_exp.replace(
+        b'(members "11111111-1111-1111-1111-111111111112" "11111111-1111-1111-1111-111111111113")',
+        b'(members "22222222-2222-2222-2222-222222222222" "11111111-1111-1111-1111-111111111113")',
+    )
+    p_pcb.write_bytes(swapped_pad)
+    assert (
+        C.compare_file(sub_bind_exp, str(p_pcb), "board.kicad_pcb", "/e", "/g")
+        is not None
+    )
+
+    swapped_arc = sub_bind_exp.replace(
+        b'(members "11111111-1111-1111-1111-111111111112" "11111111-1111-1111-1111-111111111113")',
+        b'(members "11111111-1111-1111-1111-111111111112" "22222222-2222-2222-2222-222222222223")',
+    )
+    p_pcb.write_bytes(swapped_arc)
+    assert (
+        C.compare_file(sub_bind_exp, str(p_pcb), "board.kicad_pcb", "/e", "/g")
+        is not None
+    )
+
+    # 3. Hierarchical sheet-path distinctness: collapsing two footprints onto one symbol UUID
+    #    MUST FAIL in both compare_file and compare_invariant_file, while fresh UUIDs PASS
+    sheet_exp = (
+        b"(kicad_pcb\n"
+        b"  (version 20241229)\n"
+        b'  (footprint "R_0603" (layer "F.Cu") (at 10 10)\n'
+        b'    (uuid "11111111-1111-1111-1111-111111111111")\n'
+        b'    (path "/99999999-9999-9999-9999-999999999999/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")\n'
+        b"  )\n"
+        b'  (footprint "R_0603" (layer "F.Cu") (at 20 10)\n'
+        b'    (uuid "22222222-2222-2222-2222-222222222222")\n'
+        b'    (path "/99999999-9999-9999-9999-999999999999/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")\n'
+        b"  )\n"
+        b")\n"
+    )
+    sheet_fresh = (
+        sheet_exp.replace(
+            b"99999999-9999-9999-9999-999999999999",
+            b"88888888-8888-8888-8888-888888888888",
+        )
+        .replace(
+            b"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+            b"cccccccc-cccc-cccc-cccc-cccccccccccc",
+        )
+        .replace(
+            b"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+            b"dddddddd-dddd-dddd-dddd-dddddddddddd",
+        )
+    )
+    p_pcb.write_bytes(sheet_fresh)
+    assert C.compare_file(sheet_exp, str(p_pcb), "board.kicad_pcb", "/e", "/g") is None
+    assert (
+        C.compare_invariant_file(sheet_exp, str(p_pcb), "board.kicad_pcb", "/e", "/g")
+        is None
+    )
+
+    sheet_collapsed = sheet_exp.replace(
+        b"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+        b"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+    )
+    p_pcb.write_bytes(sheet_collapsed)
+    assert (
+        C.compare_file(sheet_exp, str(p_pcb), "board.kicad_pcb", "/e", "/g") is not None
+    )
+    assert (
+        C.compare_invariant_file(sheet_exp, str(p_pcb), "board.kicad_pcb", "/e", "/g")
+        is not None
+    )
+
+    # Literal <DUP_PATH:2> spoofing must also fail
+    sheet_spoof = sheet_exp.replace(
+        b"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", b"<DUP_PATH:2>"
+    )
+    p_pcb.write_bytes(sheet_spoof)
+    assert (
+        C.compare_file(sheet_exp, str(p_pcb), "board.kicad_pcb", "/e", "/g") is not None
+    )
+
+    # 4. ODB++ tar rejects symlinks, hardlinks, and duplicate member paths (still allowing dirs)
+    def _tgz_from_infos(entries: list[tuple[tarfile.TarInfo, bytes | None]]) -> bytes:
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as tf:
+            for ti, payload in entries:
+                if payload is not None:
+                    ti.size = len(payload)
+                    tf.addfile(ti, io.BytesIO(payload))
+                else:
+                    tf.addfile(ti)
+        return gzip.compress(buf.getvalue())
+
+    dir_ti = tarfile.TarInfo("layers/top/")
+    dir_ti.type = tarfile.DIRTYPE
+    reg_ti = tarfile.TarInfo("layers/top/features")
+    valid_odb = _tgz_from_infos([(dir_ti, None), (reg_ti, b"data")])
+    assert C._members(valid_odb, ".tgz") == {"layers/top/features": b"data"}
+
+    sym_ti = tarfile.TarInfo("layers/top/features")
+    sym_ti.type = tarfile.SYMTYPE
+    sym_ti.linkname = "../bottom/features"
+    sym_odb = _tgz_from_infos([(dir_ti, None), (sym_ti, None)])
+    assert C._members(sym_odb, ".tgz") is None
+
+    lnk_ti = tarfile.TarInfo("layers/top/features")
+    lnk_ti.type = tarfile.LNKTYPE
+    lnk_ti.linkname = "layers/bottom/features"
+    lnk_odb = _tgz_from_infos([(dir_ti, None), (lnk_ti, None)])
+    assert C._members(lnk_odb, ".tgz") is None
+
+    dup_a = tarfile.TarInfo("layers/top/features")
+    dup_b = tarfile.TarInfo("./layers/top/features")
+    dup_odb = _tgz_from_infos([(dup_a, b"x"), (dup_b, b"y")])
+    assert C._members(dup_odb, ".tgz") is None
+
+    # File colliding with a directory name must also be rejected
+    dir_collide = tarfile.TarInfo("layers/top")
+    dir_collide.type = tarfile.DIRTYPE
+    file_collide = tarfile.TarInfo("layers/top")
+    collide_odb = _tgz_from_infos([(dir_collide, None), (file_collide, b"x")])
+    assert C._members(collide_odb, ".tgz") is None
+
+
+def test_source_zero_copy_tar_zip_gaps_bounded_reads_and_long_zipapp_launcher(
+    tmp_path: Path,
+):
+    src_copy = b"int x = 1;\n" * 100  # >= 256 tokens
+    fp = S.fingerprint(src_copy)
+    assert fp is not None
+    upstream_file = tmp_path / "up.sha256"
+    upstream_file.write_text(fp + "\n")
+    elf = b"\x7fELF" + b"\x00" * 64
+
+    # 1. Zero-copy _scan_tar: 2,000 concatenated tiny tar streams run in linear time
+    one_stream = io.BytesIO()
+    with tarfile.open(fileobj=one_stream, mode="w", format=tarfile.USTAR_FORMAT) as tf:
+        ti = tarfile.TarInfo("a.txt")
+        ti.size = 2
+        tf.addfile(ti, io.BytesIO(b"ok"))
+    tiny_tar = one_stream.getvalue()
+    concat_2000 = tiny_tar * 2000
+    t0 = time.perf_counter()
+    S._scan_tar("many.tar", concat_2000, set(), S._Budget(), 1)
+    assert time.perf_counter() - t0 < 2.0
+
+    # 2. ZIP gap / extra / comment / trailing-bytes / data-descriptor screening
+    def _build_zip_with_gap(
+        *,
+        inter_gap: bytes = b"",
+        pre_cd_gap: bytes = b"",
+        extra: bytes = b"",
+        comment: bytes = b"",
+        trailing: bytes = b"",
+        use_data_descriptor: bool = False,
+    ) -> bytes:
+        entries = [(b"a.txt", b"hello"), (b"b.txt", b"world")]
+        local_parts = bytearray()
+        cd_parts = bytearray()
+        for idx, (fname, payload) in enumerate(entries):
+            if idx == 1 and inter_gap:
+                local_parts.extend(inter_gap)
+            lh_off = len(local_parts)
+            crc = zlib.crc32(payload) & 0xFFFFFFFF
+            flags = 0x08 if use_data_descriptor else 0
+            hdr_crc = 0 if use_data_descriptor else crc
+            hdr_sz = 0 if use_data_descriptor else len(payload)
+            ent_extra = extra if idx == 0 else b""
+            ent_comment = comment if idx == 0 else b""
+            local_parts.extend(
+                struct.pack(
+                    "<4sHHHHHIIIHH",
+                    b"PK\x03\x04",
+                    20,
+                    flags,
+                    0,
+                    0,
+                    0,
+                    hdr_crc,
+                    hdr_sz,
+                    hdr_sz,
+                    len(fname),
+                    len(ent_extra),
+                )
+                + fname
+                + ent_extra
+                + payload
+            )
+            if use_data_descriptor:
+                local_parts.extend(
+                    struct.pack(
+                        "<4sIII", b"PK\x07\x08", crc, len(payload), len(payload)
+                    )
+                )
+            cd_parts.extend(
+                struct.pack(
+                    "<4sHHHHHHIIIHHHHHII",
+                    b"PK\x01\x02",
+                    20,
+                    20,
+                    flags,
+                    0,
+                    0,
+                    0,
+                    crc,
+                    len(payload),
+                    len(payload),
+                    len(fname),
+                    len(ent_extra),
+                    len(ent_comment),
+                    0,
+                    0,
+                    0,
+                    lh_off,
+                )
+                + fname
+                + ent_extra
+                + ent_comment
+            )
+        if pre_cd_gap:
+            local_parts.extend(pre_cd_gap)
+        cd_off = len(local_parts)
+        eocd = struct.pack(
+            "<4sHHHHIIH",
+            b"PK\x05\x06",
+            0,
+            0,
+            len(entries),
+            len(entries),
+            len(cd_parts),
+            cd_off,
+            0,
+        )
+        return bytes(local_parts) + bytes(cd_parts) + eocd + trailing
+
+    with mock.patch.object(S, "_FINGERPRINTS", upstream_file):
+        # Valid ZIP with streaming data descriptors passes cleanly
+        d_dd = tmp_path / "zip_dd"
+        d_dd.mkdir()
+        (d_dd / "streamed.zip").write_bytes(
+            _build_zip_with_gap(use_data_descriptor=True)
+        )
+        assert S.prepare_source(d_dd) is None
+        assert (d_dd / "streamed.zip").exists()
+
+        # Inter-entry gap, pre-CD gap, and trailing bytes with benign/ELF data -> unlinked
+        d_gaps = tmp_path / "zip_gaps"
+        d_gaps.mkdir()
+        (d_gaps / "inter.zip").write_bytes(_build_zip_with_gap(inter_gap=b"HIDDEN"))
+        (d_gaps / "precd.zip").write_bytes(_build_zip_with_gap(pre_cd_gap=elf))
+        (d_gaps / "trail.zip").write_bytes(_build_zip_with_gap(trailing=elf))
+        extra_elf = struct.pack("<HH", 0x9999, len(elf)) + elf
+        (d_gaps / "extra_elf.zip").write_bytes(_build_zip_with_gap(extra=extra_elf))
+        assert S.prepare_source(d_gaps) is None
+        assert not (d_gaps / "inter.zip").exists()
+        assert not (d_gaps / "precd.zip").exists()
+        assert not (d_gaps / "trail.zip").exists()
+        assert not (d_gaps / "extra_elf.zip").exists()
+
+        # Upstream KiCad copy hidden in inter-entry gap, pre-CD gap, extra sub-record,
+        # or entry comment MUST reject the build as a copy
+        for label, blob in (
+            ("inter_copy.zip", _build_zip_with_gap(inter_gap=src_copy)),
+            ("precd_copy.zip", _build_zip_with_gap(pre_cd_gap=src_copy)),
+            (
+                "extra_copy.zip",
+                _build_zip_with_gap(
+                    extra=struct.pack("<HH", 0x9999, len(src_copy)) + src_copy
+                ),
+            ),
+            ("comment_copy.zip", _build_zip_with_gap(comment=src_copy)),
+        ):
+            d_one = tmp_path / f"zip_{label}"
+            d_one.mkdir()
+            (d_one / label).write_bytes(blob)
+            err = S.prepare_source(d_one)
+            assert err is not None and "copy of a KiCad source file" in err
+
+        # 3. Clean source zipapp with 410-line license comment header PASSES,
+        #    while hiding an upstream copy inside it REJECTS
+        zbuf = io.BytesIO()
+        with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("__main__.py", b"print('ok')\n")
+        clean_zip = zbuf.getvalue()
+        long_hdr = b"#!/bin/sh\n" + (
+            b"# SPDX-License-Identifier: MIT -- long header line\n" * 410
+        )
+        assert len(long_hdr) > 16_000
+        d_long = tmp_path / "long_zipapp"
+        d_long.mkdir()
+        (d_long / "tool.pyz").write_bytes(long_hdr + clean_zip)
+        assert S.prepare_source(d_long) is None
+        assert (d_long / "tool.pyz").exists()
+
+        d_long_copy = tmp_path / "long_zipapp_copy"
+        d_long_copy.mkdir()
+        (d_long_copy / "bad.pyz").write_bytes(
+            b"#!/bin/sh\n" + src_copy + b"\n" + clean_zip
+        )
+        err_lc = S.prepare_source(d_long_copy)
+        assert err_lc is not None and "bad.pyz" in err_lc
+
+    # 4. Bounded .reference-key and PROGRESS.md reads reject 40 GiB sparse files without OOM
+    d_sparse = tmp_path / "sparse_app"
+    d_sparse.mkdir()
+    huge_key = d_sparse / ".reference-key"
+    with open(huge_key, "wb") as f:
+        f.truncate(40 << 30)  # 40 GiB sparse file
+    assert S.is_reference(d_sparse) is False
+
+    huge_prog = d_sparse / "PROGRESS.md"
+    with open(huge_prog, "wb") as f:
+        f.truncate(40 << 30)  # 40 GiB sparse file
+    err_prog = TB._check_progress_handoff(d_sparse)
+    assert err_prog is not None and "exceeds maximum size" in err_prog

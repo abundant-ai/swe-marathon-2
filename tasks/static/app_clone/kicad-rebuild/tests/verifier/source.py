@@ -25,6 +25,7 @@ import io
 import lzma
 import re
 import stat
+import struct
 import tarfile
 import zipfile
 import zlib
@@ -290,6 +291,58 @@ def _is_archive_file(f, head: bytes, size: int) -> bool:
     )
 
 
+class _MemoryViewReader(io.RawIOBase):
+    """Zero-copy seekable reader over a memoryview slice (avoids BytesIO buffer copies)."""
+
+    def __init__(self, view: memoryview):
+        self._view = view
+        self._pos = 0
+        self._len = len(view)
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self._pos
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        if whence == io.SEEK_SET:
+            new_pos = offset
+        elif whence == io.SEEK_CUR:
+            new_pos = self._pos + offset
+        elif whence == io.SEEK_END:
+            new_pos = self._len + offset
+        else:
+            raise ValueError(f"invalid whence: {whence}")
+        if new_pos < 0:
+            raise ValueError("negative seek position")
+        self._pos = new_pos
+        return self._pos
+
+    def readinto(self, b) -> int:
+        if self._pos >= self._len:
+            return 0
+        mv = memoryview(b).cast("B")
+        n = min(len(mv), self._len - self._pos)
+        mv[:n] = self._view[self._pos : self._pos + n]
+        self._pos += n
+        return n
+
+    def read(self, size: int = -1) -> bytes:
+        if self._pos >= self._len:
+            return b""
+        if size is None or size < 0:
+            end = self._len
+        else:
+            end = min(self._len, self._pos + size)
+        chunk = self._view[self._pos : end].tobytes()
+        self._pos = end
+        return chunk
+
+
 def _scan_tar(
     name: str,
     data: bytes,
@@ -301,20 +354,21 @@ def _scan_tar(
 ):
     """Scan all tar streams inside `data` across any zero blocks (catching V7 tars,
     leading-zero-block tars, and concatenated tar -i streams) and reject non-zero trailing
-    garbage after tar EOF."""
+    garbage after tar EOF without copying suffixes."""
     off = 0
     n = len(data)
+    view = memoryview(data)
     scanned_any = False
     while off < n:
         zero_start = off
-        while off + 512 <= n and data[off : off + 512] == _ZERO_BLOCK:
+        while off + 512 <= n and view[off : off + 512] == _ZERO_BLOCK:
             off += 512
         if charge_overhead and off > zero_start:
             budget.take(off - zero_start)
         if off >= n:
             break
         if n - off < 512:
-            rem = data[off:]
+            rem = view[off:].tobytes()
             if any(rem):
                 if (
                     len(rem) <= _MAX_SOURCE_BYTES
@@ -328,8 +382,8 @@ def _scan_tar(
             if charge_overhead:
                 budget.take(len(rem))
             break
-        if not _has_tar_header(data[off : off + 512]):
-            rem = data[off:]
+        if not _has_tar_header(view[off : off + 512].tobytes()):
+            rem = view[off:].tobytes()
             if (
                 len(rem) <= _MAX_SOURCE_BYTES
                 and b"\0" not in rem[:512]
@@ -339,7 +393,7 @@ def _scan_tar(
             if _is_archive_bytes(rem) and depth < _MAX_DEPTH:
                 _scan_archive(f"{name}<trailing>", rem, upstream, budget, depth + 1)
             raise _Found("opaque", name)
-        with tarfile.open(fileobj=io.BytesIO(data[off:]), mode="r:") as t:
+        with tarfile.open(fileobj=_MemoryViewReader(view[off:]), mode="r:") as t:
             last_pos = 0
             for m in t:
                 if charge_overhead and m.offset_data > last_pos:
@@ -481,17 +535,15 @@ def _decompress_stream(data: bytes, opener, max_bytes: int) -> tuple[bytes, byte
     raise ValueError(f"unsupported stream opener: {opener!r}")
 
 
-_MAX_SHEBANG_PREFIX_BYTES = 4096
+_MAX_SHEBANG_PREFIX_BYTES = _MAX_SOURCE_BYTES
 
 
 def _is_clean_shebang_prefix(prefix: bytes) -> bool:
-    """True for a short (<= 4 KiB), NUL-free, valid UTF-8 `#!` shell launcher prefix
-    (single-line or multi-line) preceding a ZIP archive."""
-    if not (
-        prefix.startswith(b"#!")
-        and len(prefix) <= _MAX_SHEBANG_PREFIX_BYTES
-        and b"\0" not in prefix
-    ):
+    """True for a NUL-free, valid UTF-8 `#!` shell launcher prefix (single-line or
+    multi-line, bounded by `_MAX_SHEBANG_PREFIX_BYTES` / `_MAX_SOURCE_BYTES`) preceding
+    a ZIP archive."""
+    limit = min(_MAX_SHEBANG_PREFIX_BYTES, _MAX_SOURCE_BYTES)
+    if not (prefix.startswith(b"#!") and len(prefix) <= limit and b"\0" not in prefix):
         return False
     if b"\n" in prefix and not prefix.endswith(b"\n"):
         return False
@@ -500,6 +552,136 @@ def _is_clean_shebang_prefix(prefix: bytes) -> bool:
     except UnicodeDecodeError:
         return False
     return True
+
+
+def _screen_zip_blob(
+    label: str,
+    blob: bytes,
+    upstream: set,
+    budget: _Budget,
+    depth: int,
+    *,
+    reject_archive: bool = True,
+) -> None:
+    """Screen an auxiliary ZIP byte region (gap, comment, extra field, trailing bytes)
+    for compiled files, upstream KiCad copies, or nested archives."""
+    if not blob:
+        return
+    if _is_compiled(label, blob[:512]):
+        raise _Found("compiled", label)
+    if (
+        len(blob) <= _MAX_SOURCE_BYTES
+        and b"\0" not in blob[:512]
+        and fingerprint(blob) in upstream
+    ):
+        raise _Found("copy", label)
+    if _is_archive_bytes(blob):
+        if depth < _MAX_DEPTH:
+            _scan_archive(label, blob, upstream, budget, depth + 1)
+        if reject_archive:
+            raise _Found("opaque", label)
+
+
+def _screen_zip_extra(
+    label: str, extra: bytes, upstream: set, budget: _Budget, depth: int
+) -> None:
+    """Screen both a raw ZIP extra field and each `<header_id, data_size>` sub-record
+    payload inside it."""
+    if not extra:
+        return
+    _screen_zip_blob(label, extra, upstream, budget, depth)
+    pos = 0
+    n = len(extra)
+    while pos + 4 <= n:
+        _hid, dlen = struct.unpack_from("<HH", extra, pos)
+        end = pos + 4 + dlen
+        if end > n:
+            break
+        sub = extra[pos + 4 : end]
+        if sub:
+            _screen_zip_blob(label, sub, upstream, budget, depth)
+        pos = end
+
+
+def _zip_entry_end(data: bytes, info: zipfile.ZipInfo) -> tuple[int, bytes]:
+    """Compute the exact end offset of a ZIP local file entry (including local header,
+    local filename, local extra field, compressed data, and verified optional data
+    descriptor when bit 3 is set), returning `(entry_end, local_extra)`."""
+    off = info.header_offset
+    n = len(data)
+    if off < 0 or off + 30 > n or data[off : off + 4] != _ZIP:
+        raise ValueError("invalid ZIP local file header")
+    l_flags = struct.unpack_from("<H", data, off + 6)[0]
+    l_fname_len, l_extra_len = struct.unpack_from("<HH", data, off + 26)
+    extra_start = off + 30 + l_fname_len
+    data_start = extra_start + l_extra_len
+    data_end = data_start + info.compress_size
+    if data_end > n:
+        raise ValueError("ZIP local entry exceeds archive length")
+    local_extra = data[extra_start:data_start]
+    entry_end = data_end
+    if (info.flag_bits & 0x08) or (l_flags & 0x08):
+        if data_end + 4 <= n and data[data_end : data_end + 4] == b"PK\x07\x08":
+            if data_end + 16 <= n:
+                crc, csz, usz = struct.unpack_from("<III", data, data_end + 4)
+                if (
+                    crc == info.CRC
+                    and csz == info.compress_size
+                    and usz == info.file_size
+                ):
+                    entry_end = data_end + 16
+            if entry_end == data_end and data_end + 24 <= n:
+                crc, csz, usz = struct.unpack_from("<IQQ", data, data_end + 4)
+                if (
+                    crc == info.CRC
+                    and csz == info.compress_size
+                    and usz == info.file_size
+                ):
+                    entry_end = data_end + 24
+        else:
+            if data_end + 12 <= n:
+                crc, csz, usz = struct.unpack_from("<III", data, data_end)
+                if (
+                    crc == info.CRC
+                    and csz == info.compress_size
+                    and usz == info.file_size
+                ):
+                    entry_end = data_end + 12
+            if entry_end == data_end and data_end + 20 <= n:
+                crc, csz, usz = struct.unpack_from("<IQQ", data, data_end)
+                if (
+                    crc == info.CRC
+                    and csz == info.compress_size
+                    and usz == info.file_size
+                ):
+                    entry_end = data_end + 20
+    return entry_end, local_extra
+
+
+def _zip_eocd_end(data: bytes, start_dir: int, num_entries: int) -> int | None:
+    """Walk the ZIP Central Directory from `start_dir` across `num_entries` headers and
+    optional ZIP64 records to the exact end offset of the EOCD record, or None on mismatch."""
+    pos = start_dir
+    n = len(data)
+    for _ in range(num_entries):
+        if pos + 46 > n or data[pos : pos + 4] != b"PK\x01\x02":
+            return None
+        fname_len, extra_len, comment_len = struct.unpack_from("<HHH", data, pos + 28)
+        pos += 46 + fname_len + extra_len + comment_len
+        if pos > n:
+            return None
+    if pos + 12 <= n and data[pos : pos + 4] == b"PK\x06\x06":
+        rec_size = struct.unpack_from("<Q", data, pos + 4)[0]
+        pos += 12 + rec_size
+        if pos > n:
+            return None
+    if pos + 20 <= n and data[pos : pos + 4] == b"PK\x06\x07":
+        pos += 20
+    if pos + 22 > n or data[pos : pos + 4] != _ZIP_EOCD:
+        return None
+    eocd_comment_len = struct.unpack_from("<H", data, pos + 20)[0]
+    end = pos + 22 + eocd_comment_len
+    return end if end <= n else None
 
 
 def _scan_member(name: str, data: bytes, upstream: set, budget: _Budget, depth: int):
@@ -575,20 +757,62 @@ def _scan_archive(name: str, data: bytes, upstream: set, budget: _Budget, depth:
                             budget,
                             depth,
                         )
-                if z.comment:
-                    if _is_compiled(name, z.comment[:512]):
-                        raise _Found("compiled", name)
-                    if (
-                        len(z.comment) <= _MAX_SOURCE_BYTES
-                        and b"\0" not in z.comment[:512]
-                        and fingerprint(z.comment) in upstream
-                    ):
-                        raise _Found("copy", name)
-                    if _is_archive_bytes(z.comment):
-                        _scan_archive(
-                            f"{name}<comment>", z.comment, upstream, budget, depth + 1
-                        )
+                # Walk sorted local file entries to detect inter-entry / pre-CD gaps and
+                # screen local/CD extra fields and per-entry comments.
+                cursor = first_zip_off
+                for info in sorted(infos, key=lambda item: item.header_offset):
+                    if info.header_offset < cursor:
                         raise _Found("opaque", name)
+                    if info.header_offset > cursor:
+                        gap = data[cursor : info.header_offset]
+                        _screen_zip_blob(f"{name}<gap>", gap, upstream, budget, depth)
+                        raise _Found("opaque", name)
+                    entry_end, local_extra = _zip_entry_end(data, info)
+                    if entry_end > z.start_dir:
+                        raise _Found("opaque", name)
+                    _screen_zip_extra(
+                        f"{name}/{info.filename}<extra>",
+                        local_extra,
+                        upstream,
+                        budget,
+                        depth,
+                    )
+                    if info.extra:
+                        _screen_zip_extra(
+                            f"{name}/{info.filename}<extra>",
+                            info.extra,
+                            upstream,
+                            budget,
+                            depth,
+                        )
+                    if info.comment:
+                        _screen_zip_blob(
+                            f"{name}/{info.filename}<comment>",
+                            info.comment,
+                            upstream,
+                            budget,
+                            depth,
+                        )
+                    cursor = entry_end
+                if cursor > z.start_dir:
+                    raise _Found("opaque", name)
+                if cursor < z.start_dir:
+                    gap = data[cursor : z.start_dir]
+                    _screen_zip_blob(f"{name}<gap>", gap, upstream, budget, depth)
+                    raise _Found("opaque", name)
+                eocd_end = _zip_eocd_end(data, z.start_dir, len(infos))
+                if eocd_end is None:
+                    raise _Found("opaque", name)
+                if eocd_end < len(data):
+                    trail = data[eocd_end:]
+                    _screen_zip_blob(
+                        f"{name}<trailing>", trail, upstream, budget, depth
+                    )
+                    raise _Found("opaque", name)
+                if z.comment:
+                    _screen_zip_blob(
+                        f"{name}<comment>", z.comment, upstream, budget, depth
+                    )
                 if first_zip_off > 0:
                     prefix = data[:first_zip_off]
                     if _is_compiled(name, prefix[:512]):
@@ -621,16 +845,32 @@ def _scan_archive(name: str, data: bytes, upstream: set, budget: _Budget, depth:
         raise _Found("opaque", name)
 
 
+_MAX_REFERENCE_KEY_BYTES = 4096
+
+
 def is_reference(root: Path) -> bool:
-    """True only when `root/.reference-key` is a regular file whose SHA-256 matches
+    """True only when `root/.reference-key` is a small regular file whose SHA-256 matches
     `tests/verifier/reference.sha256`. Ordinary submissions never possess this key."""
     key = root / ".reference-key"
-    if not _REFERENCE.is_file() or key.is_symlink() or not key.is_file():
+    if not _REFERENCE.is_file():
+        return False
+    try:
+        st = key.lstat()
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode) or st.st_size > _MAX_REFERENCE_KEY_BYTES:
         return False
     expected = _REFERENCE.read_text(encoding="ascii").strip()
     if not expected:
         return False
-    actual = hashlib.sha256(key.read_bytes()).hexdigest()
+    try:
+        with key.open("rb") as f:
+            raw = f.read(_MAX_REFERENCE_KEY_BYTES + 1)
+    except OSError:
+        return False
+    if len(raw) > _MAX_REFERENCE_KEY_BYTES:
+        return False
+    actual = hashlib.sha256(raw).hexdigest()
     return hmac.compare_digest(actual, expected)
 
 

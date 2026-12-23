@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 
@@ -17,18 +18,29 @@ from ..recorded import (
 from ..source import prepare_source, scan_built_source
 
 
+MAX_PROGRESS_BYTES = 4 << 20  # 4 MiB cap on PROGRESS.md handoff document
+
+
 def _check_progress_handoff(app) -> str | None:
-    """Verify that /app/rebuild/PROGRESS.md exists inside `app` as a readable, non-empty
-    UTF-8 document."""
+    """Verify that /app/rebuild/PROGRESS.md exists inside `app` as a readable, non-empty,
+    bounded UTF-8 document."""
     progress = app / "PROGRESS.md"
     try:
-        inside = progress.resolve(strict=True).is_relative_to(app.resolve())
+        resolved = progress.resolve(strict=True)
+        inside = resolved.is_relative_to(app.resolve())
+        st = resolved.stat()
     except (OSError, RuntimeError):
-        inside = False
-    if not (inside and progress.is_file()):
         return "PROGRESS.md not found"
+    if not (inside and stat.S_ISREG(st.st_mode)):
+        return "PROGRESS.md not found"
+    if st.st_size > MAX_PROGRESS_BYTES:
+        return f"PROGRESS.md exceeds maximum size ({st.st_size} > {MAX_PROGRESS_BYTES} bytes)"
     try:
-        content = progress.read_text(encoding="utf-8")
+        with resolved.open("rb") as f:
+            raw = f.read(MAX_PROGRESS_BYTES + 1)
+        if len(raw) > MAX_PROGRESS_BYTES:
+            return f"PROGRESS.md exceeds maximum size (> {MAX_PROGRESS_BYTES} bytes)"
+        content = raw.decode("utf-8")
     except (OSError, UnicodeDecodeError):
         return "PROGRESS.md is not readable UTF-8 text"
     if not content.strip():

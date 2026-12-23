@@ -85,7 +85,8 @@ _SORTED_CHILDREN = ("(footprint", "(module")
 # and old (tstamp ...); not text strings that happen to look like one.
 _ID_FIELD = re.compile(r"\((?:uuid|tstamp|path|members)\b[^()]*")
 _OWN_ID_FIELD = re.compile(r"\((?:uuid|tstamp)\b[^()]*")
-_PLACEHOLDER_ID = re.compile(r"<(?:ID\d*|DUP_ID:\d+)>")
+_PATH_FIELD = re.compile(r"\(path\b[^()]*")
+_PLACEHOLDER_ID = re.compile(r"<(?:ID\d*|DUP_ID:\d+|DUP_PATH:\d+)>")
 _PLACEHOLDER_PRIORITY = re.compile(r"\(priority\s+<N>\)")
 
 
@@ -97,13 +98,29 @@ def _has_placeholder_token(text: str) -> bool:
     return bool(_PLACEHOLDER_PRIORITY.search(text))
 
 
-def _count_own_uuids(text: str) -> collections.Counter[str]:
-    """Count occurrences of each UUID across all `(uuid ...)` and `(tstamp ...)` fields."""
-    counts: collections.Counter[str] = collections.Counter()
+def _count_own_uuids(
+    text: str,
+) -> tuple[
+    collections.Counter[str], collections.Counter[str], collections.Counter[str]
+]:
+    """Count occurrences of each UUID across `(uuid ...)`/`(tstamp ...)` fields, plus
+    per-UUID and per-full-path counts across `(path ...)` fields so collapsing distinct
+    footprints onto the same schematic symbol UUID is detected while fresh UUIDs and
+    shared hierarchical sheet prefixes still match."""
+    own_counts: collections.Counter[str] = collections.Counter()
     for m in _OWN_ID_FIELD.finditer(text):
         for u in _ID.findall(m.group(0)):
-            counts[u.lower()] += 1
-    return counts
+            own_counts[u.lower()] += 1
+    path_uuid_counts: collections.Counter[str] = collections.Counter()
+    path_full_counts: collections.Counter[str] = collections.Counter()
+    for m in _PATH_FIELD.finditer(text):
+        chunk = m.group(0)
+        uuids = _ID.findall(chunk)
+        if uuids:
+            for u in uuids:
+                path_uuid_counts[u.lower()] += 1
+            path_full_counts["/".join(u.lower() for u in uuids)] += 1
+    return own_counts, path_uuid_counts, path_full_counts
 
 
 def number_ids(text: str) -> str:
@@ -121,18 +138,60 @@ def number_ids(text: str) -> str:
     return _ID_FIELD.sub(one, text)
 
 
-def _masked(item: str, uuid_counts: collections.Counter[str] | None = None) -> str:
+def _masked(
+    item: str,
+    uuid_counts: (
+        tuple[
+            collections.Counter[str],
+            collections.Counter[str],
+            collections.Counter[str],
+        ]
+        | collections.Counter[str]
+        | None
+    ) = None,
+) -> str:
+    if isinstance(uuid_counts, tuple):
+        own_counts, path_uuid_counts, path_full_counts = uuid_counts
+    else:
+        own_counts, path_uuid_counts, path_full_counts = uuid_counts, None, None
+
     def one(m: re.Match[str]) -> str:
-        chunk = m.group(0).replace("<ID", "<RAW_ID").replace("<DUP_ID", "<RAW_DUP_ID")
-        if uuid_counts is not None and chunk.startswith(("(uuid", "(tstamp")):
+        chunk = (
+            m.group(0)
+            .replace("<ID", "<RAW_ID")
+            .replace("<DUP_ID", "<RAW_DUP_ID")
+            .replace("<DUP_PATH", "<RAW_DUP_PATH")
+        )
+        if own_counts is not None and chunk.startswith(("(uuid", "(tstamp")):
             return _ID.sub(
                 lambda i: (
                     "<ID>"
-                    if uuid_counts.get(i.group(0).lower(), 1) <= 1
-                    else f"<DUP_ID:{uuid_counts[i.group(0).lower()]}>"
+                    if own_counts.get(i.group(0).lower(), 1) <= 1
+                    else f"<DUP_ID:{own_counts[i.group(0).lower()]}>"
                 ),
                 chunk,
             )
+        if path_uuid_counts is not None and chunk.startswith("(path"):
+            uuids = _ID.findall(chunk)
+            if not uuids:
+                return chunk
+            full_key = "/".join(u.lower() for u in uuids)
+            full_cnt = (
+                path_full_counts.get(full_key, 1) if path_full_counts is not None else 1
+            )
+            last_idx = len(uuids) - 1
+            seen = [0]
+
+            def sub_path_uuid(i: re.Match[str]) -> str:
+                idx = seen[0]
+                seen[0] += 1
+                cnt = path_uuid_counts.get(i.group(0).lower(), 1)
+                tok = "<ID>" if cnt <= 1 else f"<DUP_ID:{cnt}>"
+                if idx == last_idx and full_cnt > 1:
+                    return f"{tok}<DUP_PATH:{full_cnt}>"
+                return tok
+
+            return _ID.sub(sub_path_uuid, chunk)
         return _ID.sub("<ID>", chunk)
 
     return _ID_FIELD.sub(one, item)
@@ -230,8 +289,168 @@ def _strict_top_items(
     return items
 
 
+def _tarjan_sccs(nodes: list[int], adj: dict[int, list[int]]) -> list[list[int]]:
+    """Iterative Tarjan's SCC algorithm returning components in reverse topological order
+    (each component appears after all components it depends on), in O(V + E) time."""
+    index_counter = 0
+    indices: dict[int, int] = {}
+    lowlink: dict[int, int] = {}
+    on_stack: set[int] = set()
+    tarjan_stack: list[int] = []
+    sccs: list[list[int]] = []
+
+    for start in nodes:
+        if start in indices:
+            continue
+        indices[start] = lowlink[start] = index_counter
+        index_counter += 1
+        tarjan_stack.append(start)
+        on_stack.add(start)
+        call_stack: list[tuple[int, int]] = [(start, 0)]
+        while call_stack:
+            v, ei = call_stack[-1]
+            nbrs = adj[v]
+            if ei < len(nbrs):
+                call_stack[-1] = (v, ei + 1)
+                w = nbrs[ei]
+                if w not in indices:
+                    indices[w] = lowlink[w] = index_counter
+                    index_counter += 1
+                    tarjan_stack.append(w)
+                    on_stack.add(w)
+                    call_stack.append((w, 0))
+                elif w in on_stack:
+                    if indices[w] < lowlink[v]:
+                        lowlink[v] = indices[w]
+            else:
+                call_stack.pop()
+                if call_stack:
+                    parent = call_stack[-1][0]
+                    if lowlink[v] < lowlink[parent]:
+                        lowlink[parent] = lowlink[v]
+                if lowlink[v] == indices[v]:
+                    comp: list[int] = []
+                    while True:
+                        w = tarjan_stack.pop()
+                        on_stack.remove(w)
+                        comp.append(w)
+                        if w == v:
+                            break
+                    sccs.append(comp)
+    return sccs
+
+
+def _resolve_group_digests(
+    groups: list[tuple[int, str]],
+    kids: list[str],
+    names: dict[str, str],
+    digest_fn,
+) -> None:
+    """Resolve nested `(group ...)` member digests in O(G + E) time using iterative Tarjan
+    SCC condensation, breaking cycles deterministically without O(G^2) fixed-point scans."""
+    if not groups:
+        return
+    gid_by_idx: dict[int, str | None] = {}
+    idx_by_gid: dict[str, int] = {}
+    raw_by_idx: dict[int, str] = {}
+    for idx, r in groups:
+        raw_by_idx[idx] = r
+        gid = _own_id(r)
+        gid_by_idx[idx] = gid
+        if gid:
+            idx_by_gid[gid] = idx
+
+    nodes = [idx for idx, _ in groups]
+    adj: dict[int, list[int]] = {}
+    for idx, r in groups:
+        nbrs: list[int] = []
+        for mm in _MEMBERS.finditer(r):
+            for raw_id in re.findall(r'"([^"]*)"', mm.group(1)):
+                target = idx_by_gid.get(raw_id.lower())
+                if target is not None:
+                    nbrs.append(target)
+        adj[idx] = nbrs
+
+    for scc in _tarjan_sccs(nodes, adj):
+        is_cyclic = len(scc) > 1 or (scc[0] in adj[scc[0]])
+        if not is_cyclic:
+            idx = scc[0]
+            r = raw_by_idx[idx]
+            resolved = _MEMBERS.sub(
+                lambda m: (
+                    "(members "
+                    + " ".join(
+                        sorted(
+                            names.get(i.lower(), "?")
+                            for i in re.findall(r'"([^"]*)"', m.group(1))
+                        )
+                    )
+                    + ")"
+                ),
+                r,
+            )
+            kids[idx] = resolved
+            gid = gid_by_idx[idx]
+            if gid:
+                names[gid] = digest_fn(resolved)
+        else:
+            scc_gids = {gid_by_idx[u] for u in scc if gid_by_idx[u]}
+            pass1: dict[str, str] = {}
+            for idx in scc:
+                r = raw_by_idx[idx]
+                resolved1 = _MEMBERS.sub(
+                    lambda m: (
+                        "(members "
+                        + " ".join(
+                            sorted(
+                                "<CYCLE>"
+                                if i.lower() in scc_gids
+                                else names.get(i.lower(), "?")
+                                for i in re.findall(r'"([^"]*)"', m.group(1))
+                            )
+                        )
+                        + ")"
+                    ),
+                    r,
+                )
+                gid = gid_by_idx[idx]
+                if gid:
+                    pass1[gid] = digest_fn(resolved1)
+            for idx in scc:
+                r = raw_by_idx[idx]
+                resolved2 = _MEMBERS.sub(
+                    lambda m: (
+                        "(members "
+                        + " ".join(
+                            sorted(
+                                f"<CYCLE:{pass1[i.lower()]}>"
+                                if i.lower() in pass1
+                                else names.get(i.lower(), "?")
+                                for i in re.findall(r'"([^"]*)"', m.group(1))
+                            )
+                        )
+                        + ")"
+                    ),
+                    r,
+                )
+                kids[idx] = resolved2
+                gid = gid_by_idx[idx]
+                if gid:
+                    names[gid] = digest_fn(resolved2)
+
+
 def _sorted_items(
-    text: str, depth: int, uuid_counts: collections.Counter[str] | None = None
+    text: str,
+    depth: int,
+    uuid_counts: (
+        tuple[
+            collections.Counter[str],
+            collections.Counter[str],
+            collections.Counter[str],
+        ]
+        | collections.Counter[str]
+        | None
+    ) = None,
 ) -> str | None:
     """`text` (one s-expression) with its children sorted, ids masked; at depth 1 the children
     of each footprint too, and a teardrop zone's priority masked. A group's members, which are
@@ -270,41 +489,33 @@ def _sorted_items(
             raw, kids
         ):  # what each id names: a board item or a footprint's item
             is_sorted_child = r.startswith(_SORTED_CHILDREN)
-            subs = [(r, k, is_sorted_child)] + (
+            parent_tag = (
+                hashlib.sha1(k.encode()).hexdigest()[:12] if is_sorted_child else ""
+            )
+            subs = [(r, k, is_sorted_child, "")] + (
                 [
-                    (r[a:b], r[a:b], False)
+                    (r[a:b], r[a:b], False, parent_tag)
                     for a, b in (_strict_top_items(r, allow_head_atoms=True) or ())
                 ]
                 if is_sorted_child
                 else []
             )
-            for own, body, already_masked in subs:
+            for own, body, already_masked, ptag in subs:
                 i = _own_id(own)
                 if i:
                     masked_body = body if already_masked else _masked(body, uuid_counts)
-                    names[i] = hashlib.sha1(masked_body.encode()).hexdigest()[:12]
-
-        def members(m):
-            ids = re.findall(r'"([^"]*)"', m.group(1))
-            return (
-                "(members "
-                + " ".join(sorted(names.get(i.lower(), "?") for i in ids))
-                + ")"
-            )
+                    payload = f"{ptag}|{masked_body}" if ptag else masked_body
+                    names[i] = hashlib.sha1(payload.encode()).hexdigest()[:12]
 
         groups = [(i, r) for i, r in enumerate(raw) if r.startswith("(group")]
-        for _ in range(len(groups) + 1):  # groups of groups, resolved until stable
-            before = dict(names)
-            for i, r in groups:
-                kids[i] = _MEMBERS.sub(members, r)
-                gid = _own_id(r)
-                if gid:
-                    digest = hashlib.sha1(
-                        _masked(kids[i], uuid_counts).encode()
-                    ).hexdigest()
-                    names[gid] = digest[:12]
-            if names == before:
-                break
+        _resolve_group_digests(
+            groups,
+            kids,
+            names,
+            lambda resolved: hashlib.sha1(
+                _masked(resolved, uuid_counts).encode()
+            ).hexdigest()[:12],
+        )
         kids = [
             re.sub(r"\(priority \d+\)", "(priority <N>)", k)
             if k.startswith("(zone") and "(teardrop" in k

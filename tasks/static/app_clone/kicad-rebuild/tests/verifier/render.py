@@ -33,6 +33,18 @@ class PageCountMismatch(ValueError):
         super().__init__(msg)
 
 
+class PageSizeMismatch(ValueError):
+    """Raised when a rendered plot page has different dimensions than expected."""
+
+    def __init__(self, page: int, expected: tuple[int, int], got: tuple[int, int]):
+        self.page = page
+        self.expected = expected
+        self.got = got
+        super().__init__(
+            f"page {page}: size {expected[0]}x{expected[1]} px expected, got {got[0]}x{got[1]}"
+        )
+
+
 DPI = 100
 INK = 64  # levels (0-255) an antialiased edge pixel may differ by within 1 px
 COLOR_TOL = 16  # levels (0-255) a stable interior or background pixel may differ by at the same coordinate
@@ -43,8 +55,15 @@ BLOCK = 8  # pixels (2 mm at 100 dpi): a block this size with ...
 MAX_IN_BLOCK = (
     6  # ... this many differing pixels is a local difference (a missing or wrong label)
 )
-MIN_INK_CHECK = 200  # minimum reference visible ink pixels before checking ink parity
-MIN_INK_RATIO = 0.5  # candidate must retain at least 50% of reference visible ink
+MIN_INK_CHECK = 200  # minimum reference core ink pixels before checking ink parity
+CORE_INK = (
+    48  # contrast threshold for clearly drawn reference ink (excludes 1 px AA halos)
+)
+CORE_INK_CAND = (
+    32  # candidate contrast threshold (allows COLOR_TOL headroom below CORE_INK)
+)
+MIN_INK_RATIO = 0.65  # candidate must retain at least 65% of reference core ink
+MAX_PAGE_PIXELS = 64_000_000  # safety cap when pages() is called without expected_sizes
 # The renderers parse submitted files; when the verifier runs as root they run as an
 # unprivileged user of their own on a private copy of the file. It is not the submission's user
 # (verify.UID): a process the submission left behind cannot read or change a renderer's files,
@@ -76,11 +95,13 @@ def pages(
     *,
     max_pages: int | None = None,
     expected_pages: int | None = None,
+    expected_sizes: list[tuple[int, int]] | None = None,
 ) -> list[np.ndarray]:
     """RGB images (height x width x 3) of the pages of an SVG, PDF or PS file; raises on
     unreadable input, PageCountMismatch if the page count does not match `expected_pages`
-    or exceeds `max_pages` (checked before decoding PNGs), or EvaluationError if a renderer
-    cannot be started."""
+    or exceeds `max_pages` (checked before decoding PNGs), PageSizeMismatch if a rendered
+    PNG header's dimensions do not match `expected_sizes` (checked before decoding pixels),
+    or EvaluationError if a renderer cannot be started."""
     st = os.lstat(path)
     if not stat.S_ISREG(st.st_mode):
         raise ValueError("plot is not a regular file")
@@ -95,7 +116,7 @@ def pages(
             for x in (d, src):
                 os.chown(x, RENDER_UID, RENDER_UID)
         path = src
-        pdf_capped = False
+        capped = False
         if kind == "svg":
             out = os.path.join(d, "p-1.png")
             _run(
@@ -116,23 +137,32 @@ def pages(
             cmd = ["pdftoppm", "-r", str(DPI)]
             if max_pages is not None and max_pages >= 0:
                 cmd += ["-f", "1", "-l", str(max_pages + 1)]
-                pdf_capped = True
+                capped = True
             cmd += ["-png", path, os.path.join(d, "p")]
             _run(cmd)
         elif kind == "ps":
-            _run(
-                [
-                    "gs",
-                    "-q",
-                    "-dSAFER",
-                    "-dBATCH",
-                    "-dNOPAUSE",
-                    "-sDEVICE=png16m",
-                    f"-r{DPI}",
-                    f"-sOutputFile={d}/p-%d.png",
-                    path,
+            cmd = [
+                "gs",
+                "-q",
+                "-dSAFER",
+                "-dBATCH",
+                "-dNOPAUSE",
+                "-sDEVICE=png16m",
+                f"-r{DPI}",
+                f"-sOutputFile={d}/p-%d.png",
+            ]
+            if max_pages is not None and max_pages >= 0:
+                cap = max_pages + 1
+                cmd += [
+                    "-dFirstPage=1",
+                    f"-dLastPage={cap}",
+                    "-c",
+                    f"<</EndPage {{ exch dup {cap} ge {{ pop pop quit }} if pop 2 ne }}>> setpagedevice",
+                    "-f",
                 ]
-            )
+                capped = True
+            cmd.append(path)
+            _run(cmd)
         else:
             raise ValueError(kind)
         files = sorted(
@@ -143,15 +173,28 @@ def pages(
             raise PageCountMismatch(
                 expected_pages,
                 len(files),
-                at_least=pdf_capped
+                at_least=capped
                 and max_pages is not None
-                and len(files) > max_pages,
+                and len(files) == max_pages + 1,
             )
         if max_pages is not None and len(files) > max_pages:
             raise PageCountMismatch(max_pages, len(files), at_least=True)
         out_pages: list[np.ndarray] = []
-        for f in files:
+        for idx, f in enumerate(files):
             with Image.open(os.path.join(d, f)) as im:
+                if im.format != "PNG":
+                    raise ValueError(
+                        f"rendered page {idx + 1} is not PNG ({im.format})"
+                    )
+                gw, gh = im.size
+                if expected_sizes is not None and idx < len(expected_sizes):
+                    ew, eh = expected_sizes[idx]
+                    if abs(eh - gh) > 1 or abs(ew - gw) > 1:
+                        raise PageSizeMismatch(idx + 1, (ew, eh), (gw, gh))
+                elif gw * gh > MAX_PAGE_PIXELS:
+                    raise ValueError(
+                        f"page {idx + 1}: size {gw}x{gh} px exceeds pixel limit"
+                    )
                 out_pages.append(_rgb(im))
         return out_pages
 
@@ -226,6 +269,14 @@ def mismatch_map(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, int]:
     return bad, int(drawn.sum())
 
 
+def _max3x3(d: np.ndarray) -> np.ndarray:
+    """Separable 3x3 maximum filter over a 2D contrast array."""
+    h, w = d.shape
+    p = np.pad(d, ((1, 1), (1, 1)), mode="edge")
+    v = np.maximum(p[0:h, :], np.maximum(p[1 : h + 1, :], p[2 : h + 2, :]))
+    return np.maximum(v[:, 0:w], np.maximum(v[:, 1 : w + 1], v[:, 2 : w + 2]))
+
+
 def compare_images(a: np.ndarray, b: np.ndarray, page: int = 1) -> str | None:
     """Compare two rasterised RGB page arrays for both geometry (within 1 px and INK on edges)
     and same-coordinate colour fidelity (within COLOR_TOL on stable interiors and backgrounds)."""
@@ -246,18 +297,29 @@ def compare_images(a: np.ndarray, b: np.ndarray, page: int = 1) -> str | None:
             f"page {page}: background colour differs "
             f"(expected {tuple(int(c) for c in bg_a)}, got {tuple(int(c) for c in bg_b)})"
         )
-    vis_a = _diff(a, bg_a) > COLOR_TOL
-    vis_b = _diff(b, bg_b) > COLOR_TOL
+    diff_a = _diff(a, bg_a)
+    diff_b = _diff(b, bg_b)
+    vis_a = diff_a > COLOR_TOL
+    vis_b = diff_b > COLOR_TOL
     n_vis_a = int(vis_a.sum())
     n_vis_b = int(vis_b.sum())
     if n_vis_a >= MAX_IN_BLOCK and not n_vis_b:
         return f"page {page}: blank page (expected visible drawing)"
     if n_vis_b >= MAX_IN_BLOCK and not n_vis_a:
         return f"page {page}: unexpected drawing on blank page"
-    if n_vis_a >= MIN_INK_CHECK and n_vis_b < n_vis_a * MIN_INK_RATIO:
+    # Core stroke ink excludes faint 1 px anti-aliasing halo fringes around darker strokes,
+    # so 1-level AA halo shifts never trigger false rejections while turning continuous traces
+    # into 50%- or 66%-missing disconnected dots fails cleanly.
+    max3_a = _max3x3(diff_a)
+    max3_b = _max3x3(diff_b)
+    core_a = (diff_a > CORE_INK) & (diff_a * 2 >= max3_a)
+    core_b = (diff_b > CORE_INK_CAND) & ((diff_b + COLOR_TOL) * 2 >= max3_b)
+    n_core_a = int(core_a.sum())
+    n_core_b = int(core_b.sum())
+    if n_core_a >= MIN_INK_CHECK and n_core_b < n_core_a * MIN_INK_RATIO:
         return (
             f"page {page}: too little visible drawing "
-            f"({n_vis_b} ink pixels vs {n_vis_a} expected)"
+            f"({n_core_b} ink pixels vs {n_core_a} expected)"
         )
     bad_color, n_stable = color_mismatch_map(a, b)
     if n_stable:
@@ -346,8 +408,14 @@ def load_png(data: bytes) -> np.ndarray:
 def compare_pages(e: list[np.ndarray], got: str, kind: str) -> str | None:
     """None if the plot file `got` renders to the expected pages `e`, else the first difference."""
     try:
-        g = pages(got, kind, max_pages=len(e), expected_pages=len(e))
-    except PageCountMismatch as x:
+        g = pages(
+            got,
+            kind,
+            max_pages=len(e),
+            expected_pages=len(e),
+            expected_sizes=[(a.shape[1], a.shape[0]) for a in e],
+        )
+    except (PageCountMismatch, PageSizeMismatch) as x:
         return str(x)
     except EvaluationError:
         raise

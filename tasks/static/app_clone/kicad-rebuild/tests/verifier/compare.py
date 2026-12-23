@@ -14,7 +14,7 @@ import stat
 import tarfile
 import tempfile
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from . import models, render
 from .contracts import EvaluationError
@@ -24,6 +24,7 @@ from .normalise import (
     _has_placeholder_token,
     _masked,
     _own_id,
+    _resolve_group_digests,
     _strict_top_items,
     canonical,
     normalise,
@@ -219,10 +220,20 @@ def _members(
         out: dict[str, bytes] = {}
         if rel.lower().endswith(".zip"):
             with zipfile.ZipFile(io.BytesIO(data)) as z:
-                infos = [i for i in z.infolist() if not i.is_dir()]
-                if len(infos) > max_members:
+                all_infos = z.infolist()
+                if len(all_infos) > max_members:
                     return None
-                for i in infos:
+                seen_paths: set[str] = set()
+                for i in all_infos:
+                    mode = i.external_attr >> 16
+                    if mode and stat.S_ISLNK(mode):
+                        return None
+                    norm = PurePosixPath(i.filename).as_posix()
+                    if norm in seen_paths:
+                        return None
+                    seen_paths.add(norm)
+                    if i.is_dir():
+                        continue
                     if i.filename in out or i.file_size > remaining:
                         return None
                     with z.open(i) as f:
@@ -236,13 +247,20 @@ def _members(
             if raw_tar is None:
                 return None
             seen_entries = 0
+            seen_paths = set()
             with tarfile.open(fileobj=io.BytesIO(raw_tar), mode="r:") as t:
                 for m in t:
                     seen_entries += 1
                     if seen_entries > max_members:
                         return None
-                    if not m.isfile():
+                    norm = PurePosixPath(m.name).as_posix()
+                    if norm in seen_paths:
+                        return None
+                    seen_paths.add(norm)
+                    if m.isdir():
                         continue
+                    if not m.isfile():
+                        return None
                     if m.name in out or m.size > remaining:
                         return None
                     f = t.extractfile(m)
@@ -769,24 +787,16 @@ def _canonical_board_items_for_invariants(
                 names[iid] = hashlib.sha1(skel.encode()).hexdigest()[:12]
                 member_descs[iid] = ("item:" + skel, coords)
 
-    def _resolve_members(m: re.Match[str]) -> str:
-        ids = re.findall(r'"([^"]*)"', m.group(1))
-        return (
-            "(members " + " ".join(sorted(names.get(i.lower(), "?") for i in ids)) + ")"
-        )
-
     kids = list(raw_items)
     groups = [(idx, r) for idx, r in enumerate(raw_items) if r.startswith("(group")]
-    for _ in range(len(groups) + 1):
-        before = dict(names)
-        for idx, r in groups:
-            kids[idx] = _MEMBERS.sub(_resolve_members, r)
-            gid = _own_id(r)
-            if gid:
-                g_skel, _ = _extract_coord_skeleton(_masked(kids[idx], uuid_counts))
-                names[gid] = hashlib.sha1(g_skel.encode()).hexdigest()[:12]
-        if names == before:
-            break
+    _resolve_group_digests(
+        groups,
+        kids,
+        names,
+        lambda resolved: hashlib.sha1(
+            _extract_coord_skeleton(_masked(resolved, uuid_counts))[0].encode()
+        ).hexdigest()[:12],
+    )
 
     group_by_id: dict[str, tuple[str, str, tuple[float, ...]]] = {}
     group_info_by_idx: dict[int, tuple[str, tuple[float, ...], str | None]] = {}
