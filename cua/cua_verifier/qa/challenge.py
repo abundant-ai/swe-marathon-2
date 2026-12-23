@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -316,7 +316,7 @@ def compare_baseline(
 class TaskRunConfig:
     """Task-level CUA execution settings parsed from tests/cua/cua_stage.sh."""
 
-    policy: Policy = Policy()
+    policy: Policy = field(default_factory=Policy)
     judge_output_max_chars: int = 12_000
     reset_cmd: str | None = None
 

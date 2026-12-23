@@ -1888,6 +1888,7 @@ def test_long_params_json_x11_punctuation_and_transient_status_regex() -> None:
     assert retry.is_transient(RuntimeError("HTTP 503 Service Unavailable"))
     assert retry.is_transient(RuntimeError("status_code=429 too many requests"))
     import ssl
+
     import httpx
 
     assert retry.is_transient(httpx.ReadError("unexpected EOF"))
