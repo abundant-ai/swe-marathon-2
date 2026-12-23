@@ -394,3 +394,170 @@ def test_gzipped_non_foam_files_compare_decompressed_content(tmp_path: Path) -> 
     foam_gz.write_bytes(gzip.compress(foam_bytes))
     foam_double_gz.write_bytes(gzip.compress(gzip.compress(foam_bytes)))
     assert not C.compare_file(foam_gz, foam_double_gz).ok
+
+
+def test_candidate_size_and_gunzip_cap_prevents_oom(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Oversized uncompressed, gzipped, or token-bomb candidate files fail cleanly before OOM."""
+    import gzip
+
+    assert C._candidate_cap(100) == 16 << 20
+    assert C._candidate_cap(20 << 20) == 320 << 20
+    assert C._candidate_cap(100 << 20) == 512 << 20
+    assert C._candidate_cap(600 << 20) == 1200 << 20
+
+    monkeypatch.setattr(C, "MIN_CANDIDATE_CAP_BYTES", 2048)
+    monkeypatch.setattr(C, "MAX_CANDIDATE_FOAM_BYTES", 8192)
+
+    ref = field(tmp_path, "ref", "1.5 2.25 3")
+    big = tmp_path / "big"
+    big.write_text(
+        ref.read_text().replace("3(1.5 2.25 3)", "5000(" + "0 " * 5000 + ")")
+    )
+    res_big = C.compare_file(ref, big)
+    assert not res_big.ok and "output file too large" in res_big.mismatches[0]
+
+    # Gzipped candidate exceeding the relative uncompressed cap fails cleanly in _gunzip.
+    ref_gz = tmp_path / "ref.gz"
+    bomb_gz = tmp_path / "bomb.gz"
+    ref_gz.write_bytes(gzip.compress(ref.read_bytes()))
+    bomb_gz.write_bytes(gzip.compress(b"FoamFile { }\n" + b"0 " * 10000))
+    res_gz = C.compare_file(ref_gz, bomb_gz)
+    assert not res_gz.ok and "compressed content too large" in res_gz.mismatches[0]
+
+    # Raw text file exceeding cap fails cleanly.
+    raw_ref = tmp_path / "raw_ref.txt"
+    raw_big = tmp_path / "raw_big.txt"
+    raw_ref.write_text("x 1.0\n")
+    raw_big.write_text("x 1.0\n" * 2000)
+    res_raw = C.compare_file(raw_ref, raw_big)
+    assert not res_raw.ok and "output file too large" in res_raw.mismatches[0]
+
+    # Token-count cap bounds parse amplification even under the byte cap.
+    import pytest
+    from openfoam_verifier import foamfile as ff
+
+    with pytest.raises(ff.ParseError, match="too many tokens"):
+        ff.parse(
+            b"FoamFile { format ascii; class scalarField; }\n500(" + b"0 " * 500 + b")",
+            max_tokens=100,
+        )
+
+
+def test_binary_foamfile_rejects_ascii_list_payload(tmp_path: Path) -> None:
+    """A format-binary FoamFile with ASCII list numbers fails parsing instead of matching binary."""
+    import struct
+
+    import pytest
+    from openfoam_verifier import foamfile as ff
+
+    bin_hdr = (
+        b"FoamFile\n{\n    version     2.0;\n    format      binary;\n"
+        b'    class       scalarField;\n    arch        "LSB;label=32;scalar=64";\n'
+        b"    object      p;\n}\n"
+    )
+    real_bin = tmp_path / "real_bin"
+    fake_ascii_in_bin = tmp_path / "fake_ascii_in_bin"
+    real_bin.write_bytes(bin_hdr + b"2(" + struct.pack("<dd", 1.5, 2.25) + b")\n")
+    fake_ascii_in_bin.write_bytes(bin_hdr + b"2(1.5 2.25)\n")
+
+    assert C.compare_file(real_bin, real_bin).ok
+    with pytest.raises(ff.ParseError, match="invalid binary scalar list"):
+        ff.parse(fake_ascii_in_bin.read_bytes())
+    res = C.compare_file(real_bin, fake_ascii_in_bin)
+    assert not res.ok and "not a valid OpenFOAM file" in res.mismatches[0]
+
+    # Hybrid binary volScalarField (ASCII header + dimensions + boundaryField, binary internalField) passes.
+    vol_hdr = (
+        b"FoamFile\n{\n    version     2.0;\n    format      binary;\n"
+        b'    class       volScalarField;\n    arch        "LSB;label=32;scalar=64";\n'
+        b"    object      p;\n}\n"
+        b"dimensions      [0 2 -2 0 0 0 0];\n"
+    )
+    vol_tail = (
+        b";\nboundaryField\n{\n    inlet\n    {\n        type fixedValue;\n"
+        b"        value uniform 0;\n    }\n}\n"
+    )
+    vol_good = tmp_path / "vol_good"
+    vol_bad = tmp_path / "vol_bad"
+    vol_good.write_bytes(
+        vol_hdr
+        + b"internalField   nonuniform List<scalar> 2("
+        + struct.pack("<dd", 1.5, 2.25)
+        + b")"
+        + vol_tail
+    )
+    vol_bad.write_bytes(
+        vol_hdr + b"internalField   nonuniform List<scalar> 2(1.5 2.25)" + vol_tail
+    )
+    assert C.compare_file(vol_good, vol_good).ok
+    res_vol = C.compare_file(vol_good, vol_bad)
+    assert not res_vol.ok and "not a valid OpenFOAM file" in res_vol.mismatches[0]
+
+    # Untyped list of dicts in a format-binary file (polyBoundaryMesh) still parses as ASCII.
+    bnd = tmp_path / "boundary"
+    bnd.write_text(
+        "FoamFile { version 2.0; format binary; class polyBoundaryMesh; object boundary; }\n"
+        "2(\n    inlet { type patch; nFaces 10; startFace 0; }\n"
+        "    outlet { type patch; nFaces 10; startFace 10; }\n)\n"
+    )
+    assert C.compare_file(bnd, bnd).ok
+
+
+def test_celltable_and_fvsolution_dictionary_reordering(tmp_path: Path) -> None:
+    """Numerically-keyed dicts (cellTable) and semicolon-terminated subdicts (fvSolution) parse and reorder."""
+    from openfoam_verifier import foamfile as ff
+
+    cell_table_a = (
+        "FoamFile { version 2.0; format ascii; class dictionary; object cellTable; }\n"
+        "1\n{\n    Label fluid;\n    MaterialType fluid;\n}\n"
+        "2\n{\n    Label solid;\n    MaterialType solid;\n}\n"
+    )
+    cell_table_b = (
+        "FoamFile { version 2.0; format ascii; class dictionary; object cellTable; }\n"
+        "2\n{\n    MaterialType solid;\n    Label solid;\n}\n"
+        "1\n{\n    MaterialType fluid;\n    Label fluid;\n}\n"
+    )
+    cell_table_bad = cell_table_b.replace("Label solid;", "Label gas;")
+    assert isinstance(ff.parse(cell_table_a.encode()), ff.Dict)
+    cta, ctb, ctbad = tmp_path / "cta", tmp_path / "ctb", tmp_path / "ctbad"
+    cta.write_text(cell_table_a)
+    ctb.write_text(cell_table_b)
+    ctbad.write_text(cell_table_bad)
+    assert C.compare_file(cta, ctb).ok
+    assert not C.compare_file(cta, ctbad).ok
+
+    # Also verify non-'dictionary' class cellTable with numeric subdict keys.
+    ct_custom_a = tmp_path / "ct_custom_a"
+    ct_custom_b = tmp_path / "ct_custom_b"
+    ct_custom_a.write_text(
+        cell_table_a.replace("class dictionary;", "class cellTable;")
+    )
+    ct_custom_b.write_text(
+        cell_table_b.replace("class dictionary;", "class cellTable;")
+    )
+    assert C.compare_file(ct_custom_a, ct_custom_b).ok
+
+    fv_sol_a = (
+        "FoamFile { version 2.0; format ascii; class dictionary; object fvSolution; }\n"
+        "solvers\n{\n"
+        "    p\n    {\n        solver PCG;\n        tolerance 1e-06;\n    };\n"
+        "    U\n    {\n        solver smoothSolver;\n        relTol 0.1;\n    };\n"
+        "};\n"
+    )
+    fv_sol_b = (
+        "FoamFile { version 2.0; format ascii; class dictionary; object fvSolution; }\n"
+        "solvers\n{\n"
+        "    U\n    {\n        relTol 0.1;\n        solver smoothSolver;\n    }\n"
+        "    p\n    {\n        tolerance 1e-06;\n        solver PCG;\n    };\n"
+        "}\n"
+    )
+    fv_sol_bad = fv_sol_b.replace("solver PCG;", "solver GAMG;")
+    assert isinstance(ff.parse(fv_sol_a.encode()), ff.Dict)
+    fva, fvb, fvbad = tmp_path / "fva", tmp_path / "fvb", tmp_path / "fvbad"
+    fva.write_text(fv_sol_a)
+    fvb.write_text(fv_sol_b)
+    fvbad.write_text(fv_sol_bad)
+    assert C.compare_file(fva, fvb).ok
+    assert not C.compare_file(fva, fvbad).ok

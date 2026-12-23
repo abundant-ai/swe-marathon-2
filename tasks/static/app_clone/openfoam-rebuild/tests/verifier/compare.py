@@ -26,6 +26,28 @@ _NUM = re.compile(
 )
 _BINARY_REL = 1e-12
 MAX_REPORTED = 20
+MAX_CANDIDATE_FOAM_BYTES = 512 << 20
+MIN_CANDIDATE_CAP_BYTES = 16 << 20
+
+
+def _candidate_cap(ref_size: int) -> int:
+    """Upper bound on candidate file size relative to the trusted reference size."""
+    if ref_size >= MAX_CANDIDATE_FOAM_BYTES:
+        return max(ref_size * 2, MAX_CANDIDATE_FOAM_BYTES)
+    return min(MAX_CANDIDATE_FOAM_BYTES, max(MIN_CANDIDATE_CAP_BYTES, 16 * ref_size))
+
+
+def _count_nodes(node: Any) -> int:
+    """Approximate token/element count of a trusted parsed FoamFile tree."""
+    if isinstance(node, ff.Arr):
+        return 1 + int(node.data.size)
+    if isinstance(node, ff.Dict):
+        return 1 + sum(
+            1 + sum(_count_nodes(x) for x in vals) for _, vals in node.entries
+        )
+    if isinstance(node, ff.Seq):
+        return 1 + sum(_count_nodes(x) for x in node.items)
+    return 1
 
 
 @dataclass
@@ -148,6 +170,14 @@ def _walk(
     if isinstance(g, ff.Arr) and isinstance(c, ff.Arr):
         if g.data.shape != c.data.shape:
             res.fail(path, f"list of shape {g.data.shape} expected, got {c.data.shape}")
+            return
+        if (g.texts is None) != (c.texts is None):
+            res.fail(
+                path,
+                "binary list expected, got ascii list"
+                if g.texts is None
+                else "ascii list expected, got binary list",
+            )
             return
         if g.is_int and (c.is_int or g.texts is None) and path not in tols:
             if not np.array_equal(g.data.astype(object), c.data.astype(object)):
@@ -369,8 +399,9 @@ def _compare_foam(
     *,
     decompress: bool = False,
 ) -> Result:
+    max_tokens = max(1_000_000, 8 * _count_nodes(g))
     try:
-        c = ff.parse(cd, decompress=decompress)
+        c = ff.parse(cd, decompress=decompress, max_tokens=max_tokens)
     except ff.ParseError as e:
         res.fail(prefix, f"not a valid OpenFOAM file: {e}")
         return res
@@ -408,10 +439,11 @@ def compare_file(
     res = res or Result()
     with open(exp_path, "rb") as f:
         gd = f.read()
+    cand_size = os.path.getsize(cand_path)
     with open(cand_path, "rb") as f:
-        cd = f.read()
+        cd_head = f.read(2)
     gd_gz = gd[:2] == _GZIP
-    cd_gz = cd[:2] == _GZIP
+    cd_gz = cd_head == _GZIP
     if gd_gz:
         if not cd_gz:
             res.fail(prefix, "expected compressed")
@@ -419,12 +451,25 @@ def compare_file(
         try:
             gd_raw = ff._gunzip(gd)
         except ff.ParseError:
+            if cand_size != len(gd):
+                res.fail(prefix, "differs (compared byte for byte)")
+                return res
+            with open(cand_path, "rb") as f:
+                cd = f.read()
             if gd != cd:
                 res.fail(prefix, "differs (compared byte for byte)")
             return res
         is_foam = _is_foam(gd_raw)
+        cap = _candidate_cap(len(gd_raw))
+        compressed_cap = max(cap * 2, MIN_CANDIDATE_CAP_BYTES)
+        if cand_size > compressed_cap:
+            label = "not a valid OpenFOAM file" if is_foam else "invalid gzip file"
+            res.fail(prefix, f"{label}: compressed content too large")
+            return res
+        with open(cand_path, "rb") as f:
+            cd = f.read()
         try:
-            cd_raw = ff._gunzip(cd)
+            cd_raw = ff._gunzip(cd, max_bytes=cap)
         except ff.ParseError as e:
             label = "not a valid OpenFOAM file" if is_foam else "invalid gzip file"
             res.fail(prefix, f"{label}: {e}")
@@ -438,6 +483,7 @@ def compare_file(
                 g, cd_raw, tols, res, prefix, calibrating, decompress=False
             )
         return _compare_raw(gd_raw, cd_raw, tols, res, prefix, calibrating)
+    cap = _candidate_cap(len(gd))
     if _is_foam(gd):
         if cd_gz:
             res.fail(prefix, "expected uncompressed")
@@ -445,10 +491,36 @@ def compare_file(
         try:
             g = ff.parse(gd, decompress=False)
         except ff.ParseError:
+            if cand_size != len(gd):
+                res.fail(prefix, "differs (compared byte for byte)")
+                return res
+            with open(cand_path, "rb") as f:
+                cd = f.read()
             if gd != cd:
                 res.fail(prefix, "differs (compared byte for byte)")
             return res
+        if cand_size > cap:
+            res.fail(
+                prefix,
+                f"not a valid OpenFOAM file: output file too large ({cand_size} bytes > {cap} byte limit)",
+            )
+            return res
+        with open(cand_path, "rb") as f:
+            cd = f.read()
         return _compare_foam(g, cd, tols, res, prefix, calibrating, decompress=False)
+    if cand_size > cap:
+        try:
+            gd.decode("utf-8")
+        except UnicodeDecodeError:
+            res.fail(prefix, "binary file differs")
+        else:
+            res.fail(
+                prefix,
+                f"output file too large ({cand_size} bytes > {cap} byte limit)",
+            )
+        return res
+    with open(cand_path, "rb") as f:
+        cd = f.read()
     return _compare_raw(gd, cd, tols, res, prefix, calibrating)
 
 
@@ -456,7 +528,11 @@ def list_files(root, ignore=(), onerror=None) -> list[str]:
     out = []
     for d, dirs, files in os.walk(root, onerror=onerror):
         dirs.sort()
-        for f in sorted(files):
+        entries = list(files)
+        for name in dirs:
+            if os.path.islink(os.path.join(d, name)):
+                entries.append(name)
+        for f in sorted(entries):
             rel = os.path.relpath(os.path.join(d, f), root)
             if not any(re.fullmatch(p, rel) for p in ignore):
                 out.append(rel)

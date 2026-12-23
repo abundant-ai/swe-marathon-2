@@ -319,3 +319,23 @@ def test_deeply_nested_candidate_dir_and_chown_enametoolong_fail_cleanly(
     res = replay(dataset, body)
     assert failing(res) == set(CHECKS)
     assert "files:" in res["stdout"][1] or "unreadable" in res["files"][1]
+
+
+def test_unexpected_directory_symlink_fails_files_gate(dataset) -> None:
+    """Creating a bogus directory symlink (including a self-loop) fails the files gate."""
+    res_dir_link = replay(dataset, GOOD + "ln -s system latest\n")
+    assert failing(res_dir_link) == set(CHECKS)
+    assert "latest" in res_dir_link["files"][1]
+
+    res_loop_link = replay(dataset, GOOD + "ln -s . loop\n")
+    assert failing(res_loop_link) == set(CHECKS)
+    assert "loop" in res_loop_link["files"][1]
+
+    # An expected directory symlink recorded in output still passes.
+    root, record = dataset
+    rec_with_link = {
+        **record,
+        "output": {**record["output"], "latest": "link:system"},
+    }
+    res_expected = replay((root, rec_with_link), GOOD + "ln -s system latest\n")
+    assert failing(res_expected) == set()

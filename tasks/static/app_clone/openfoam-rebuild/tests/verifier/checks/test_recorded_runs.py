@@ -7,6 +7,7 @@ import os
 import pwd
 import time
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from concurrent.futures.process import BrokenProcessPool
 
 from .. import recorded as R
 from ..contracts import CheckResult, EvaluationError, Test, VerificationContext
@@ -205,7 +206,12 @@ def test_recorded_runs(context: VerificationContext) -> CheckResult:
                 t, slot, need = in_flight.pop(fut)
                 free_slots.append(slot)
                 free_cpus += need
-                context.outcomes[t.record] = fut.result()
+                try:
+                    context.outcomes[t.record] = fut.result()
+                except BrokenProcessPool as exc:
+                    raise EvaluationError(
+                        f"replay worker terminated unexpectedly while running {t.record}: {exc}"
+                    ) from exc
             fill()
 
         if in_flight:

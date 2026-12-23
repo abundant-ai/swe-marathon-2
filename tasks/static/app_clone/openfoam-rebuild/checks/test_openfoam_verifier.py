@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
+import bz2
 import errno
 import gzip
 import hashlib
 import importlib.util
 import io
 import json
+import lzma
 import os
 import re
+import struct
 import tarfile
 import time
 import tomllib
 import zipfile
 from concurrent.futures import Future
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 import pytest
@@ -892,6 +896,418 @@ def test_prepare_source_strips_pycache_from_source_archive_and_scans_all_members
     )
     rej = S.prepare_source(masked_app)
     assert rej is not None and "upstream" in rej
+
+
+def test_prepare_source_tar_containing_zip_and_polyglots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Valid TARs containing ZIPs are scanned as TAR; tar+zip and zip+zip polyglots are handled."""
+    upstream_src = "".join(
+        f"scalar f{i}(scalar x) {{ return x * {i} + 1; }}\n" for i in range(40)
+    )
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text(S.fingerprint(upstream_src.encode()) + "\n")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    def make_zip(entries: list[tuple[str, bytes]]) -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for k, v in entries:
+                z.writestr(k, v)
+        return buf.getvalue()
+
+    # 1. Valid TAR containing a clean ZIP member passes and stays intact.
+    clean_app = tmp_path / "tar_clean_zip"
+    clean_app.mkdir()
+    clean_tar = clean_app / "bundle.tar"
+    clean_tar.write_bytes(
+        _make_tar_bytes(
+            [
+                ("src/main.py", b"print('ok')\n"),
+                ("deps/clean.zip", make_zip([("lib.py", b"x = 1\n")])),
+            ]
+        )
+    )
+    assert S.prepare_source(clean_app) is None
+    assert clean_tar.exists()
+
+    # 2. Valid TAR containing a ZIP with stale .pyc + clean file strips .pyc from inner ZIP.
+    mixed_app = tmp_path / "tar_mixed_zip"
+    mixed_app.mkdir()
+    mixed_tar = mixed_app / "bundle.tar"
+    mixed_tar.write_bytes(
+        _make_tar_bytes(
+            [
+                ("src/main.py", b"print('ok')\n"),
+                (
+                    "deps/mixed.zip",
+                    make_zip(
+                        [
+                            ("lib.py", b"x = 2\n"),
+                            ("stale.pyc", importlib.util.MAGIC_NUMBER + b"\x00" * 16),
+                        ]
+                    ),
+                ),
+            ]
+        )
+    )
+    assert S.prepare_source(mixed_app) is None
+    assert mixed_tar.exists()
+    with tarfile.open(mixed_tar, "r:") as t:
+        inner_zip = t.extractfile("deps/mixed.zip").read()
+    with zipfile.ZipFile(io.BytesIO(inner_zip), "r") as z:
+        assert z.namelist() == ["lib.py"]
+
+    # 3. Valid TAR containing a ZIP with upstream source rejects as upstream copy.
+    copy_app = tmp_path / "tar_copy_zip"
+    copy_app.mkdir()
+    (copy_app / "bundle.tar").write_bytes(
+        _make_tar_bytes(
+            [
+                ("src/main.py", b"print('ok')\n"),
+                ("deps/bad.zip", make_zip([("copy.C", upstream_src.encode())])),
+            ]
+        )
+    )
+    rej = S.prepare_source(copy_app)
+    assert rej is not None and "upstream" in rej
+
+    # 4. mixed.tar + tiny.zip polyglot is parsed as TAR first and rejected on trailing ZIP bytes.
+    poly_app = tmp_path / "tar_plus_zip_polyglot"
+    poly_app.mkdir()
+    poly_tar = _make_tar_bytes(
+        [("ok.py", b"x = 1\n"), ("prog", b"\x7fELF" + b"\x00" * 64)]
+    )
+    tiny_zip = make_zip([("a.txt", b"hi\n")])
+    (poly_app / "poly.tar").write_bytes(poly_tar + tiny_zip)
+    rej = S.prepare_source(poly_app)
+    assert rej is not None and "unsupported or unreadable archive" in rej
+
+    # 5. Prefixed ZIP whose prefix is itself a mixed ZIP propagates the rewritten cleaned prefix.
+    zip_prefix_app = tmp_path / "zip_prefix_rewrite"
+    zip_prefix_app.mkdir()
+    mixed_prefix_zip = b"#!/usr/bin/env python3\n" + make_zip(
+        [("ok1.py", b"x = 1\n"), ("elf", b"\x7fELF" + b"\x00" * 64)]
+    )
+    outer_zip = make_zip([("ok2.py", b"y = 2\n")])
+    target_pyz = zip_prefix_app / "nested.pyz"
+    target_pyz.write_bytes(mixed_prefix_zip + outer_zip)
+    assert S.prepare_source(zip_prefix_app) is None
+    assert target_pyz.exists()
+    assert b"\x7fELF" not in target_pyz.read_bytes()
+
+    # 6. Zip with non-archive binary (NUL-containing) prefix after shebang is rejected.
+    bin_prefix_app = tmp_path / "zip_bin_prefix"
+    bin_prefix_app.mkdir()
+    (bin_prefix_app / "sneaky.pyz").write_bytes(
+        b"#!/bin/sh\n" + b"\x00" * 16 + b"\x7fELF" + outer_zip
+    )
+    rej = S.prepare_source(bin_prefix_app)
+    assert rej is not None and "unsupported or unreadable archive" in rej
+
+
+def test_prepare_source_legacy_lzma_and_stream_trailing_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Legacy .lzma is screened and trailing non-stream bytes after bz2/xz/lzma/gz are rejected."""
+    upstream_src = "".join(
+        f"scalar f{i}(scalar x) {{ return x * {i} + 1; }}\n" for i in range(40)
+    )
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text(S.fingerprint(upstream_src.encode()) + "\n")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    # Clean legacy .lzma and .tar.lzma pass.
+    clean_app = tmp_path / "lzma_clean"
+    clean_app.mkdir()
+    clean_lzma = clean_app / "data.lzma"
+    clean_lzma.write_bytes(
+        lzma.compress(b"int clean() { return 0; }\n", format=lzma.FORMAT_ALONE)
+    )
+    clean_tlz = clean_app / "src.tar.lzma"
+    clean_tlz.write_bytes(
+        lzma.compress(
+            _make_tar_bytes([("ok.C", b"int a = 1;\n")]), format=lzma.FORMAT_ALONE
+        )
+    )
+    assert S.prepare_source(clean_app) is None
+    assert clean_lzma.exists() and clean_tlz.exists()
+
+    # Upstream source in legacy .lzma (even renamed) is caught.
+    for fname in ("copy.C.lzma", "renamed.dat"):
+        app = tmp_path / f"lzma_copy_{fname}"
+        app.mkdir()
+        (app / fname).write_bytes(
+            lzma.compress(upstream_src.encode(), format=lzma.FORMAT_ALONE)
+        )
+        rej = S.prepare_source(app)
+        assert rej is not None and "upstream" in rej
+
+    # ELF binary inside legacy .lzma is removed as compiled.
+    elf_app = tmp_path / "lzma_elf"
+    elf_app.mkdir()
+    elf_file = elf_app / "prog.lzma"
+    elf_file.write_bytes(
+        lzma.compress(b"\x7fELF" + b"\x00" * 64, format=lzma.FORMAT_ALONE)
+    )
+    assert S.prepare_source(elf_app) is None
+    assert not elf_file.exists()
+
+    # Trailing non-stream bytes after bz2, xz, legacy lzma, and gzip (including NULs) are rejected.
+    trailing_cases = [
+        ("trail.bz2", bz2.compress(b"ok\n") + b"\x7fELF" + b"\x00" * 16),
+        (
+            "trail.xz",
+            lzma.compress(b"ok\n", format=lzma.FORMAT_XZ) + b"\x7fELF" + b"\x00" * 16,
+        ),
+        (
+            "trail.lzma",
+            lzma.compress(b"ok\n", format=lzma.FORMAT_ALONE)
+            + b"\x7fELF"
+            + b"\x00" * 16,
+        ),
+        ("trail_nul.gz", gzip.compress(b"ok\n") + b"\x00" * 8),
+    ]
+    for fname, raw in trailing_cases:
+        app = tmp_path / f"trailing_{fname}"
+        app.mkdir()
+        (app / fname).write_bytes(raw)
+        rej = S.prepare_source(app)
+        assert rej is not None and "unsupported or unreadable archive" in rej, (
+            f"{fname} should reject trailing bytes"
+        )
+
+    # Legitimate concatenated multi-member bz2/xz streams pass when clean and catch copies in member 2.
+    multi_app = tmp_path / "multi_clean"
+    multi_app.mkdir()
+    (multi_app / "ok.bz2").write_bytes(bz2.compress(b"a\n") + bz2.compress(b"b\n"))
+    (multi_app / "ok.xz").write_bytes(
+        lzma.compress(b"a\n", format=lzma.FORMAT_XZ)
+        + lzma.compress(b"b\n", format=lzma.FORMAT_XZ)
+    )
+    assert S.prepare_source(multi_app) is None
+
+    multi_copy_app = tmp_path / "multi_copy"
+    multi_copy_app.mkdir()
+    (multi_copy_app / "sneaky.bz2").write_bytes(
+        bz2.compress(b"// header\n") + bz2.compress(upstream_src.encode())
+    )
+    rej = S.prepare_source(multi_copy_app)
+    assert rej is not None and "upstream" in rej
+
+
+def _make_gzip_with_meta(
+    payload: bytes, *, extra: bytes = b"", comment: bytes = b""
+) -> bytes:
+    base = bytearray(gzip.compress(payload))
+    flg = base[3]
+    hdr_insert = bytearray()
+    if extra:
+        flg |= 0x04
+        hdr_insert += struct.pack("<H", len(extra)) + extra
+    if comment:
+        flg |= 0x10
+        hdr_insert += comment + b"\x00"
+    base[3] = flg
+    return bytes(base[:10]) + bytes(hdr_insert) + bytes(base[10:])
+
+
+def test_prepare_source_archive_gaps_metadata_and_zstd_skippable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ZIP gaps/trailing/comments/extras, Zstd skippable payloads, GZIP meta, and TAR PAX are screened."""
+    upstream_src = "".join(
+        f"scalar f{i}(scalar x) {{ return x * {i} + 1; }}\n" for i in range(40)
+    )
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text(S.fingerprint(upstream_src.encode()) + "\n")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    # 1. ZIP with unreferenced gap before central directory is rejected.
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w") as z:
+        z.writestr("a.txt", b"hello\n")
+    raw_zip = bytearray(zbuf.getvalue())
+    cd_pos = raw_zip.index(b"PK\x01\x02")
+    eocd_pos = raw_zip.index(b"PK\x05\x06")
+    gap_payload = b"\x7fELF" + b"\x00" * 32
+    cd_offset_old = struct.unpack_from("<I", raw_zip, eocd_pos + 16)[0]
+    gapped_zip = (
+        bytes(raw_zip[:cd_pos])
+        + gap_payload
+        + bytes(raw_zip[cd_pos : eocd_pos + 16])
+        + struct.pack("<I", cd_offset_old + len(gap_payload))
+        + bytes(raw_zip[eocd_pos + 20 :])
+    )
+    gap_app = tmp_path / "zip_gap"
+    gap_app.mkdir()
+    (gap_app / "gap.zip").write_bytes(gapped_zip)
+    rej = S.prepare_source(gap_app)
+    assert rej is not None and "unsupported or unreadable archive" in rej
+
+    # 2. ZIP with trailing bytes after EOCD is rejected.
+    trail_zip_app = tmp_path / "zip_trail"
+    trail_zip_app.mkdir()
+    (trail_zip_app / "trail.zip").write_bytes(
+        bytes(raw_zip) + b"\x7fELF" + b"\x00" * 16
+    )
+    rej = S.prepare_source(trail_zip_app)
+    assert rej is not None and "unsupported or unreadable archive" in rej
+
+    # 3. ZIP with upstream source in archive comment or unknown extra field is caught.
+    zcomment_app = tmp_path / "zip_comment_copy"
+    zcomment_app.mkdir()
+    zcbuf = io.BytesIO()
+    with zipfile.ZipFile(zcbuf, "w") as z:
+        z.writestr("a.txt", b"ok\n")
+        z.comment = upstream_src.encode()
+    (zcomment_app / "c.zip").write_bytes(zcbuf.getvalue())
+    rej = S.prepare_source(zcomment_app)
+    assert rej is not None and "upstream" in rej
+
+    zextra_app = tmp_path / "zip_extra_evil"
+    zextra_app.mkdir()
+    zebuf = io.BytesIO()
+    with zipfile.ZipFile(zebuf, "w") as z:
+        zi = zipfile.ZipInfo("a.txt")
+        hidden = b"\x7fELF" + b"\x00" * 32
+        zi.extra = struct.pack("<HH", 0xCAFE, len(hidden)) + hidden
+        z.writestr(zi, b"ok\n")
+    (zextra_app / "e.zip").write_bytes(zebuf.getvalue())
+    rej = S.prepare_source(zextra_app)
+    assert rej is not None and "unsupported or unreadable archive" in rej
+
+    # Standard safe ZIP extra (0x5455 Extended Timestamp) + short ASCII comment still passes.
+    zsafe_app = tmp_path / "zip_safe_meta"
+    zsafe_app.mkdir()
+    zsbuf = io.BytesIO()
+    with zipfile.ZipFile(zsbuf, "w") as z:
+        zi = zipfile.ZipInfo("a.txt")
+        zi.extra = struct.pack("<HHBI", 0x5455, 5, 1, 1700000000)
+        zi.comment = b"clean entry"
+        z.writestr(zi, b"ok\n")
+        z.comment = b"clean archive"
+    (zsafe_app / "safe.zip").write_bytes(zsbuf.getvalue())
+    assert S.prepare_source(zsafe_app) is None
+
+    # 4. Zstd skippable frames with non-zero payload (leading or trailing) are rejected.
+    skip_payload = b"\x50\x2a\x4d\x18" + struct.pack("<I", 8) + b"\x7fELF1234"
+    for label, blob in (
+        ("lead", skip_payload + _compress_zstd(b"ok\n")),
+        ("trail", _compress_zstd(b"ok\n") + skip_payload),
+    ):
+        app = tmp_path / f"zstd_skip_{label}"
+        app.mkdir()
+        (app / "s.zst").write_bytes(blob)
+        rej = S.prepare_source(app)
+        assert rej is not None and "unsupported or unreadable archive" in rej
+
+    # 5. GZIP FCOMMENT and FEXTRA are screened/rejected.
+    gz_fcomment_copy = tmp_path / "gz_fcomment_copy"
+    gz_fcomment_copy.mkdir()
+    (gz_fcomment_copy / "c.gz").write_bytes(
+        _make_gzip_with_meta(b"ok\n", comment=upstream_src.encode())
+    )
+    rej = S.prepare_source(gz_fcomment_copy)
+    assert rej is not None and "upstream" in rej
+
+    gz_fextra_app = tmp_path / "gz_fextra"
+    gz_fextra_app.mkdir()
+    (gz_fextra_app / "e.gz").write_bytes(
+        _make_gzip_with_meta(b"ok\n", extra=b"\x7fELF" + b"\x00" * 16)
+    )
+    rej = S.prepare_source(gz_fextra_app)
+    assert rej is not None and "unsupported or unreadable archive" in rej
+
+    # 6. TAR PAX extra headers are screened/rejected.
+    pax_copy_app = tmp_path / "tar_pax_copy"
+    pax_copy_app.mkdir()
+    pbuf = io.BytesIO()
+    with tarfile.open(fileobj=pbuf, mode="w:", format=tarfile.PAX_FORMAT) as t:
+        info = tarfile.TarInfo("ok.txt")
+        info.size = 3
+        info.pax_headers = {"comment": upstream_src}
+        t.addfile(info, io.BytesIO(b"ok\n"))
+    (pax_copy_app / "p.tar").write_bytes(pbuf.getvalue())
+    rej = S.prepare_source(pax_copy_app)
+    assert rej is not None and "upstream" in rej
+
+    pax_xattr_app = tmp_path / "tar_pax_xattr"
+    pax_xattr_app.mkdir()
+    xbuf = io.BytesIO()
+    with tarfile.open(
+        fileobj=xbuf,
+        mode="w:",
+        format=tarfile.PAX_FORMAT,
+        pax_headers={"SCHILY.xattr.user.blob": "hidden-data"},
+    ) as t:
+        info = tarfile.TarInfo("ok.txt")
+        info.size = 3
+        t.addfile(info, io.BytesIO(b"ok\n"))
+    (pax_xattr_app / "x.tar").write_bytes(xbuf.getvalue())
+    rej = S.prepare_source(pax_xattr_app)
+    assert rej is not None and "unsupported or unreadable archive" in rej
+
+
+def test_prepare_source_charges_tar_zero_block_and_framing_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Zero-padded tar.gz streams count their framing/zero blocks against archive_budget."""
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text("")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+    monkeypatch.setattr(S, "_MAX_UNPACKED", 32768)
+
+    # Each tar.gz has only a 3-byte member payload but 16 KiB of leading zero blocks + 10 KiB tar framing.
+    # Two of them total > 52 KiB unpacked, which must exceed the 32 KiB total archive budget.
+    app = tmp_path / "zero_pad_budget"
+    app.mkdir()
+    padded_tar = b"\x00" * 16384 + _make_tar_bytes([("a.txt", b"ok\n")])
+    gz_blob = gzip.compress(padded_tar)
+    (app / "p1.tar.gz").write_bytes(gz_blob)
+    (app / "p2.tar.gz").write_bytes(gz_blob)
+    rej = S.prepare_source(app)
+    assert rej is not None and "unsupported or unreadable archive" in rej
+
+
+def test_recorded_runs_broken_process_pool_raises_evaluation_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A crashed worker process surfaces cleanly as EvaluationError referencing the case."""
+
+    class CrashingPool:
+        def __init__(self, max_workers: int):
+            self._processes = {}
+
+        def submit(self, fn, *args):
+            f: Future = Future()
+            f.set_exception(BrokenProcessPool("worker killed"))
+            return f
+
+        def shutdown(self, wait: bool = True, cancel_futures: bool = False):
+            pass
+
+    monkeypatch.setattr(RR, "ProcessPoolExecutor", CrashingPool)
+    tests = (Case("records/boom.json", "s", "p", ("stdout",), (), {}, 1.0, 1),)
+    ctx = VerificationContext(
+        app=tmp_path,
+        dataset=tmp_path,
+        tests=tests,
+        output=tmp_path,
+        uid=10001,
+        gid=10001,
+        workers=1,
+        worker_uids=((10100, 10100),),
+        build_timeout=10,
+        deadline=time.time() + 60.0,
+        work=tmp_path,
+    )
+    with pytest.raises(EvaluationError, match="records/boom.json"):
+        RR.test_recorded_runs(ctx)
 
 
 # ---- test_build bad compile.sh handling ----

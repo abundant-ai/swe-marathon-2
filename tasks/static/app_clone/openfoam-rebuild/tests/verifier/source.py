@@ -13,8 +13,10 @@ import lzma
 import re
 import shutil
 import stat
+import struct
 import tarfile
 import zipfile
+import zlib
 from pathlib import Path, PurePosixPath
 
 _FINGERPRINTS = Path(__file__).with_name("upstream.sha256")
@@ -40,23 +42,45 @@ _MAX_UNPACKED = 4 << 30  # bound unpacked archive bytes against zip-bombs
 _MAX_DEPTH = 3
 _COMPILED = (b"\x7fELF", b"!<arch>\n", b"!<thin>\n", b"BC\xc0\xde", b"\0asm")
 _BYTECODE_SUFFIXES = frozenset({".pyc", ".pyo"})
+_LZMA_SUFFIXES = frozenset({".lzma", ".tlz"})
 _PYC_MAGIC = importlib.util.MAGIC_NUMBER
-_STREAMS = {
-    b"\x1f\x8b\x08": gzip.open,
-    b"\xfd7zXZ\x00": lzma.open,
-    b"BZh": bz2.open,
-}
-_STREAM_COMPRESSORS = {
-    gzip.open: gzip.compress,
-    lzma.open: lzma.compress,
-    bz2.open: bz2.compress,
-}
+_GZIP_MAGIC = b"\x1f\x8b\x08"
+_XZ_MAGIC = b"\xfd7zXZ\x00"
 _BZIP2 = re.compile(rb"BZh[1-9](1AY&SY|\x17rE8P\x90)")
 _ZSTD = b"\x28\xb5\x2f\xfd"
 _OPAQUE = (b"7z\xbc\xaf\x27\x1c", b"Rar!\x1a\x07")
 _ZIP = b"PK\x03\x04"
 _ZERO_BLOCK = b"\x00" * 512
 _ZERO_CHUNK = b"\x00" * 65536
+_SAFE_ZIP_EXTRA_IDS = frozenset(
+    {
+        0x0001,  # ZIP64 extended information
+        0x000A,  # NTFS timestamps
+        0x000D,  # UNIX
+        0x5455,  # Extended timestamp
+        0x5855,  # Info-ZIP Unix
+        0x6375,  # Info-ZIP Unicode comment
+        0x7075,  # Info-ZIP Unicode path
+        0x7855,  # Info-ZIP Unix (type 2)
+        0x7875,  # Info-ZIP New Unix
+    }
+)
+_SAFE_PAX_KEYS = frozenset(
+    {
+        "atime",
+        "charset",
+        "ctime",
+        "gid",
+        "gname",
+        "hdrcharset",
+        "linkpath",
+        "mtime",
+        "path",
+        "size",
+        "uid",
+        "uname",
+    }
+)
 
 try:
     from compression import zstd as _stdlib_zstd
@@ -110,45 +134,113 @@ def _is_bytecode(name: str, head: bytes) -> bool:
     )
 
 
-def _stream(data: bytes):
-    for magic, opener in _STREAMS.items():
-        if data.startswith(magic) and (
-            opener is not bz2.open or _BZIP2.match(data[:10])
-        ):
-            return opener
+def _stream_kind(data: bytes) -> str | None:
+    if data.startswith(_GZIP_MAGIC):
+        return "gzip"
+    if data.startswith(_XZ_MAGIC):
+        return "xz"
+    if data.startswith(b"BZh") and _BZIP2.match(data[:10]):
+        return "bz2"
     return None
+
+
+def _is_lzma_alone_header(head: bytes) -> bool:
+    """True if `head` matches a standard legacy .lzma (FORMAT_ALONE) header."""
+    if len(head) < 14:
+        return False
+    props, dsize, usize = struct.unpack_from("<BIQ", head, 0)
+    if props >= 225 or head[13] != 0:
+        return False
+    if usize != 0xFFFFFFFFFFFFFFFF and usize > (1 << 38):
+        return False
+    return 4096 <= dsize <= (1536 << 20)
+
+
+def _is_lzma_alone_bytes(data: bytes, name: str = "") -> bool:
+    """True for legacy .lzma streams (including renamed or tiny-dict streams)."""
+    if name and PurePosixPath(name).suffix.lower() in _LZMA_SUFFIXES:
+        return True
+    if _is_lzma_alone_header(data):
+        return True
+    if len(data) < 14:
+        return False
+    props, dsize, usize = struct.unpack_from("<BIQ", data, 0)
+    if props >= 225 or data[13] != 0 or dsize >= 4096:
+        return False
+    if usize != 0xFFFFFFFFFFFFFFFF and (usize == 0 or usize > (1 << 38)):
+        return False
+    try:
+        dec = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE)
+        dec.decompress(data, max_length=65536)
+        return dec.eof and not dec.unused_data
+    except lzma.LZMAError:
+        return False
+
+
+def _is_zstd_skippable(head: bytes) -> bool:
+    return len(head) >= 4 and head[1:4] == b"\x2a\x4d\x18" and 0x50 <= head[0] <= 0x5F
 
 
 def _is_zstd(head: bytes) -> bool:
     """True for standard Zstandard frames or Zstandard skippable frames."""
-    if head.startswith(_ZSTD):
-        return True
-    return len(head) >= 4 and head[1:4] == b"\x2a\x4d\x18" and 0x50 <= head[0] <= 0x5F
+    return head.startswith(_ZSTD) or _is_zstd_skippable(head)
 
 
 def _read_zstd(data: bytes, limit: int) -> bytes:
-    """Decompress Zstandard frames up to `limit` bytes; raise on truncation or missing decoder."""
-    if _stdlib_zstd is not None:
-        with _stdlib_zstd.open(io.BytesIO(data), "rb") as f:
-            return f.read(limit)
-    if _thirdparty_zstd is not None:
-        with _thirdparty_zstd.ZstdDecompressor().stream_reader(
-            io.BytesIO(data), read_across_frames=True
-        ) as reader:
-            out = reader.read(limit)
-        if len(out) >= limit:
-            return out
-        # Output fit within the bound; verify every frame reached EOF without trailing garbage.
-        view = memoryview(data)
-        verified = bytearray()
-        while view:
-            d = _thirdparty_zstd.ZstdDecompressor().decompressobj()
-            verified.extend(d.decompress(view))
+    """Decompress Zstandard frames up to `limit` bytes; reject non-zero skippable frames,
+    trailing garbage, truncation, or missing decoder."""
+    if _stdlib_zstd is None and _thirdparty_zstd is None:
+        raise _Found("opaque", "")
+    view = memoryview(data)
+    verified = bytearray()
+    while view:
+        if len(view) < 4:
+            raise EOFError("truncated zstd stream")
+        head4 = bytes(view[:4])
+        if _is_zstd_skippable(head4):
+            if len(view) < 8:
+                raise EOFError("truncated zstd skippable frame")
+            skip_size = struct.unpack_from("<I", view, 4)[0]
+            if 8 + skip_size > len(view):
+                raise EOFError("truncated zstd skippable frame")
+            if skip_size > 0:
+                raise _Found("opaque", "")
+            view = view[8:]
+            continue
+        if head4 != _ZSTD:
+            raise ValueError("trailing non-zstd data")
+        remaining = limit - len(verified)
+        if remaining <= 0:
+            raise _Found("opaque", "")
+        if _stdlib_zstd is not None:
+            d = _stdlib_zstd.ZstdDecompressor()
+            chunk = d.decompress(view, max_length=remaining)
+            while not d.eof and not d.needs_input and len(chunk) < remaining:
+                more = d.decompress(b"", max_length=remaining - len(chunk))
+                if not more:
+                    break
+                chunk += more
+            if len(chunk) >= remaining and not d.eof:
+                return bytes(verified) + chunk
             if not d.eof:
                 raise EOFError("truncated zstd stream")
+            verified.extend(chunk)
             view = memoryview(d.unused_data)
-        return bytes(verified)
-    raise _Found("opaque", "")
+        else:
+            # Bound single-frame expansion before full-frame decompressobj verification.
+            with _thirdparty_zstd.ZstdDecompressor().stream_reader(
+                io.BytesIO(view), read_across_frames=False
+            ) as reader:
+                probe = reader.read(remaining)
+            if len(probe) >= remaining:
+                return bytes(verified) + probe
+            d = _thirdparty_zstd.ZstdDecompressor().decompressobj()
+            chunk = d.decompress(view)
+            if not d.eof:
+                raise EOFError("truncated zstd stream")
+            verified.extend(chunk)
+            view = memoryview(d.unused_data)
+    return bytes(verified)
 
 
 def _compress_zstd(data: bytes) -> bytes:
@@ -157,6 +249,179 @@ def _compress_zstd(data: bytes) -> bytes:
     if _thirdparty_zstd is not None:
         return _thirdparty_zstd.ZstdCompressor().compress(data)
     raise _Found("opaque", "")
+
+
+def _read_gzip(
+    name: str,
+    data: bytes,
+    limit: int,
+    upstream: set[str],
+    budget: _Budget,
+    depth: int,
+) -> bytes:
+    """Strictly decode concatenated RFC 1952 gzip members, inspecting FEXTRA/FCOMMENT
+    and rejecting trailing non-gzip bytes."""
+    if not data:
+        raise EOFError("empty gzip stream")
+    view = memoryview(data)
+    parts: list[bytes] = []
+    total = 0
+    while view:
+        if len(view) < 10 or bytes(view[:3]) != _GZIP_MAGIC:
+            raise ValueError("invalid or trailing non-gzip data")
+        flg = view[3]
+        if flg & 0xE0:
+            raise ValueError("reserved gzip header flags set")
+        off = 10
+        if flg & 0x04:  # FEXTRA
+            if off + 2 > len(view):
+                raise EOFError("truncated gzip FEXTRA")
+            xlen = struct.unpack_from("<H", view, off)[0]
+            off += 2
+            if off + xlen > len(view):
+                raise EOFError("truncated gzip FEXTRA")
+            extra = bytes(view[off : off + xlen])
+            off += xlen
+            if extra:
+                _scan_aux_bytes(
+                    f"{name}#fextra",
+                    extra,
+                    upstream,
+                    budget,
+                    depth,
+                    reject_nonempty=True,
+                )
+        if flg & 0x08:  # FNAME
+            nul = bytes(view[off:]).find(b"\x00")
+            if nul < 0:
+                raise EOFError("unterminated gzip FNAME")
+            fname = bytes(view[off : off + nul])
+            off += nul + 1
+            if len(fname) > 4096:
+                _scan_aux_bytes(
+                    f"{name}#fname",
+                    fname,
+                    upstream,
+                    budget,
+                    depth,
+                    reject_nonempty=True,
+                )
+        if flg & 0x10:  # FCOMMENT
+            nul = bytes(view[off:]).find(b"\x00")
+            if nul < 0:
+                raise EOFError("unterminated gzip FCOMMENT")
+            comment = bytes(view[off : off + nul])
+            off += nul + 1
+            if comment:
+                _scan_aux_bytes(
+                    f"{name}#fcomment",
+                    comment,
+                    upstream,
+                    budget,
+                    depth,
+                    reject_nonempty=True,
+                )
+        remaining = limit - total
+        if remaining <= 0:
+            raise _Found("opaque", name)
+        z = zlib.decompressobj(zlib.MAX_WBITS | 16)
+        chunk = z.decompress(view, remaining)
+        if len(chunk) >= remaining and (z.unconsumed_tail or not z.eof):
+            raise _Found("opaque", name)
+        tail = z.flush()
+        if not z.eof:
+            raise EOFError("truncated gzip member")
+        total += len(chunk) + len(tail)
+        if total >= limit:
+            raise _Found("opaque", name)
+        if chunk:
+            parts.append(chunk)
+        if tail:
+            parts.append(tail)
+        view = memoryview(z.unused_data)
+    return b"".join(parts)
+
+
+def _read_bz2(data: bytes, limit: int) -> bytes:
+    """Strictly decode concatenated bzip2 streams and reject trailing non-bzip2 bytes."""
+    if not data:
+        raise EOFError("empty bzip2 stream")
+    view = memoryview(data)
+    parts: list[bytes] = []
+    total = 0
+    while view:
+        if not _BZIP2.match(bytes(view[:10])):
+            raise ValueError("invalid or trailing non-bzip2 data")
+        remaining = limit - total
+        if remaining <= 0:
+            raise _Found("opaque", "")
+        d = bz2.BZ2Decompressor()
+        chunk = d.decompress(view, max_length=remaining)
+        while not d.eof and not d.needs_input and len(chunk) < remaining:
+            more = d.decompress(b"", max_length=remaining - len(chunk))
+            if not more:
+                break
+            chunk += more
+        total += len(chunk)
+        if total >= limit:
+            raise _Found("opaque", "")
+        if not d.eof:
+            raise EOFError("truncated bzip2 stream")
+        if chunk:
+            parts.append(chunk)
+        view = memoryview(d.unused_data)
+    return b"".join(parts)
+
+
+def _read_xz(data: bytes, limit: int) -> bytes:
+    """Strictly decode concatenated XZ streams and reject trailing non-XZ bytes."""
+    if not data:
+        raise EOFError("empty xz stream")
+    view = memoryview(data)
+    parts: list[bytes] = []
+    total = 0
+    while view:
+        if bytes(view[:6]) != _XZ_MAGIC:
+            raise ValueError("invalid or trailing non-xz data")
+        remaining = limit - total
+        if remaining <= 0:
+            raise _Found("opaque", "")
+        d = lzma.LZMADecompressor(format=lzma.FORMAT_XZ)
+        chunk = d.decompress(view, max_length=remaining)
+        while not d.eof and not d.needs_input and len(chunk) < remaining:
+            more = d.decompress(b"", max_length=remaining - len(chunk))
+            if not more:
+                break
+            chunk += more
+        total += len(chunk)
+        if total >= limit:
+            raise _Found("opaque", "")
+        if not d.eof:
+            raise EOFError("truncated xz stream")
+        if chunk:
+            parts.append(chunk)
+        view = memoryview(d.unused_data)
+    return b"".join(parts)
+
+
+def _read_lzma_alone(data: bytes, limit: int) -> bytes:
+    """Strictly decode a single legacy .lzma (FORMAT_ALONE) stream with no trailing bytes."""
+    if not data:
+        raise EOFError("empty lzma stream")
+    d = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE)
+    chunk = d.decompress(data, max_length=limit)
+    while not d.eof and not d.needs_input and len(chunk) < limit:
+        more = d.decompress(b"", max_length=limit - len(chunk))
+        if not more:
+            break
+        chunk += more
+    if len(chunk) >= limit:
+        raise _Found("opaque", "")
+    if not d.eof:
+        raise EOFError("truncated lzma stream")
+    if d.unused_data:
+        raise ValueError("trailing bytes after lzma stream")
+    return chunk
 
 
 def _in_pycache(name: str) -> bool:
@@ -220,13 +485,14 @@ def _has_leading_zero_tar(stream: io.BufferedReader) -> bool:
         buf = buf[aligned:]
 
 
-def _is_archive_bytes(data: bytes) -> bool:
+def _is_archive_bytes(data: bytes, name: str = "") -> bool:
     head = data[:512]
     return (
         head.startswith((_ZIP, *_OPAQUE))
         or _is_zstd(head)
-        or _stream(head) is not None
+        or _stream_kind(head) is not None
         or _is_tar_bytes(data)
+        or _is_lzma_alone_bytes(data, name)
         or zipfile.is_zipfile(io.BytesIO(data))
     )
 
@@ -235,17 +501,26 @@ def _is_archive(head: bytes) -> bool:
     return _is_archive_bytes(head)
 
 
-def _is_archive_stream(head: bytes, stream: io.BufferedReader) -> bool:
+def _is_archive_stream(head: bytes, stream: io.BufferedReader, name: str = "") -> bool:
     if (
         head.startswith((_ZIP, *_OPAQUE))
         or _is_zstd(head)
-        or _stream(head) is not None
+        or _stream_kind(head) is not None
         or _is_tar_header(head)
+        or _is_lzma_alone_header(head)
+        or (name and PurePosixPath(name).suffix.lower() in _LZMA_SUFFIXES)
     ):
         return True
     try:
         if head == _ZERO_BLOCK and _has_leading_zero_tar(stream):
             return True
+        if len(head) >= 14 and head[0] < 225 and head[13] == 0:
+            _, dsize, usize = struct.unpack_from("<BIQ", head, 0)
+            if dsize < 4096 and (usize == 0xFFFFFFFFFFFFFFFF or 0 < usize <= (1 << 38)):
+                stream.seek(0)
+                sample = stream.read(65536)
+                if _is_lzma_alone_bytes(sample):
+                    return True
         return zipfile.is_zipfile(stream)
     finally:
         stream.seek(len(head))
@@ -268,6 +543,101 @@ def _clone_tarinfo(info: tarfile.TarInfo) -> tarfile.TarInfo:
     return cloned
 
 
+def _scan_aux_bytes(
+    name: str,
+    data: bytes,
+    upstream: set[str],
+    budget: _Budget,
+    depth: int,
+    *,
+    reject_nonempty: bool = False,
+) -> None:
+    """Inspect archive metadata, gaps, or trailing bytes for copies, binaries, or hidden archives."""
+    if not data:
+        return
+    budget.take(len(data))
+    if upstream and len(data) <= _MAX_SOURCE_BYTES and fingerprint(data) in upstream:
+        raise _Found("copy", name)
+    if data.startswith(_COMPILED) or _is_bytecode(name, data[:8]):
+        raise _Found("opaque" if reject_nonempty else "compiled", name)
+    if _is_archive_bytes(data):
+        try:
+            cleaned = _scan_archive(name, data, upstream, budget, depth + 1)
+        except _Found as found:
+            if found.kind == "copy":
+                raise
+            raise _Found("opaque" if reject_nonempty else found.kind, name) from None
+        if cleaned is not None or reject_nonempty:
+            raise _Found("opaque", name)
+    if reject_nonempty:
+        raise _Found("opaque", name)
+
+
+def _scan_zip_comment(
+    name: str, comment: bytes, upstream: set[str], budget: _Budget, depth: int
+) -> None:
+    if not comment:
+        return
+    _scan_aux_bytes(name, comment, upstream, budget, depth, reject_nonempty=False)
+    if len(comment) > 256 or any(
+        b < 32 and b not in (9, 10, 13) or b > 126 for b in comment
+    ):
+        raise _Found("opaque", name)
+
+
+def _scan_zip_extra(
+    name: str, extra: bytes, upstream: set[str], budget: _Budget, depth: int
+) -> None:
+    if not extra:
+        return
+    budget.take(len(extra))
+    if upstream and len(extra) <= _MAX_SOURCE_BYTES and fingerprint(extra) in upstream:
+        raise _Found("copy", name)
+    if extra.startswith(_COMPILED) or _is_bytecode(name, extra[:8]):
+        raise _Found("opaque", name)
+    pos = 0
+    total = len(extra)
+    while pos < total:
+        if pos + 4 > total:
+            raise _Found("opaque", name)
+        header_id, sub_len = struct.unpack_from("<HH", extra, pos)
+        pos += 4
+        if pos + sub_len > total:
+            raise _Found("opaque", name)
+        payload = extra[pos : pos + sub_len]
+        pos += sub_len
+        max_len = 512 if header_id in (0x6375, 0x7075) else 64
+        if header_id not in _SAFE_ZIP_EXTRA_IDS or sub_len > max_len:
+            _scan_aux_bytes(
+                f"{name}#0x{header_id:04x}",
+                payload,
+                upstream,
+                budget,
+                depth,
+                reject_nonempty=True,
+            )
+
+
+def _check_pax_headers(
+    name: str,
+    headers: dict[str, str],
+    upstream: set[str],
+    budget: _Budget,
+    depth: int,
+) -> None:
+    for key, val in headers.items():
+        raw = val.encode("utf-8", "surrogateescape")
+        if key not in _SAFE_PAX_KEYS or len(raw) > 4096:
+            _scan_aux_bytes(
+                f"{name}#pax:{key}",
+                raw,
+                upstream,
+                budget,
+                depth,
+                reject_nonempty=True,
+            )
+
+
 def _scan_member(
     name: str, data: bytes, upstream: set[str], budget: _Budget, depth: int
 ) -> bytes | None:
@@ -276,7 +646,7 @@ def _scan_member(
         raise _Found("compiled", name)
     if upstream and len(data) <= _MAX_SOURCE_BYTES and fingerprint(data) in upstream:
         raise _Found("copy", name)
-    if _is_archive_bytes(data):
+    if _is_archive_bytes(data, name):
         return _scan_archive(name, data, upstream, budget, depth + 1)
     return None
 
@@ -286,12 +656,58 @@ def _scan_zip_bytes(
 ) -> bytes | None:
     with zipfile.ZipFile(io.BytesIO(data), "r") as z:
         infos = z.infolist()
-        prefix_end = min(
-            (info.header_offset for info in infos),
-            default=max(0, data.rfind(b"PK\x05\x06")),
-        )
+        start_dir = z.start_dir
+        endrec = zipfile._EndRecData(io.BytesIO(data))
+        if not endrec or start_dir < 0 or start_dir > len(data):
+            raise _Found("opaque", name)
+        eocd_loc = endrec[zipfile._ECD_LOCATION]
+        cd_size = endrec[zipfile._ECD_SIZE]
+        cd_end = start_dir + cd_size
+        if cd_end > eocd_loc or eocd_loc > len(data):
+            raise _Found("opaque", name)
+        if cd_end < eocd_loc:
+            _scan_aux_bytes(
+                f"{name}#cd-gap",
+                data[cd_end:eocd_loc],
+                upstream,
+                budget,
+                depth,
+                reject_nonempty=True,
+            )
+        if data[eocd_loc : eocd_loc + 4] == b"PK\x05\x06":
+            comment_len = struct.unpack_from("<H", data, eocd_loc + 20)[0]
+            eocd_end = eocd_loc + 22 + comment_len
+        elif data[eocd_loc : eocd_loc + 4] == b"PK\x06\x06":
+            zip64_size = struct.unpack_from("<Q", data, eocd_loc + 4)[0]
+            std_eocd = eocd_loc + 12 + zip64_size + 20
+            if (
+                std_eocd + 22 > len(data)
+                or data[std_eocd : std_eocd + 4] != b"PK\x05\x06"
+            ):
+                raise _Found("opaque", name)
+            comment_len = struct.unpack_from("<H", data, std_eocd + 20)[0]
+            eocd_end = std_eocd + 22 + comment_len
+        else:
+            raise _Found("opaque", name)
+        if eocd_end > len(data):
+            raise _Found("opaque", name)
+        if eocd_end < len(data):
+            _scan_aux_bytes(
+                f"{name}#trailing",
+                data[eocd_end:],
+                upstream,
+                budget,
+                depth,
+                reject_nonempty=True,
+            )
+        _scan_zip_comment(f"{name}#comment", z.comment, upstream, budget, depth)
+
+        prefix_end = min((info.header_offset for info in infos), default=start_dir)
+        if prefix_end < 0 or prefix_end > start_dir:
+            raise _Found("opaque", name)
         prefix = data[:prefix_end] if prefix_end > 0 else b""
         compiled_prefix = False
+        prefix_changed = False
         if prefix:
             budget.take(len(prefix))
             if prefix.startswith(_COMPILED) or _is_bytecode(name, prefix[:8]):
@@ -304,12 +720,128 @@ def _scan_zip_bytes(
                 raise _Found("copy", name)
             elif _is_archive_bytes(prefix):
                 try:
-                    _scan_archive(f"{name}#prefix", prefix, upstream, budget, depth + 1)
+                    prefix_cleaned = _scan_archive(
+                        f"{name}#prefix", prefix, upstream, budget, depth + 1
+                    )
                 except _Found as found:
                     if found.kind == "compiled":
                         compiled_prefix = True
                     else:
                         raise
+                else:
+                    if prefix_cleaned is not None:
+                        prefix = prefix_cleaned
+                        prefix_changed = True
+            elif b"\x00" in prefix:
+                raise _Found("opaque", name)
+
+        # Verify local header spans against start_dir: no overlaps, no unreferenced gaps,
+        # and inspect both local and central directory extra/comment metadata.
+        spans: list[tuple[int, int]] = []
+        total_compressed = 0
+        for info in sorted(infos, key=lambda x: x.header_offset):
+            off = info.header_offset
+            if off < prefix_end or off + 30 > start_dir or data[off : off + 4] != _ZIP:
+                raise _Found("opaque", name)
+            local_hdr = struct.unpack_from("<HHHHHIIIHH", data, off + 4)
+            flag_bits = local_hdr[1]
+            fname_len = local_hdr[8]
+            local_extra_len = local_hdr[9]
+            local_extra_start = off + 30 + fname_len
+            local_extra_end = local_extra_start + local_extra_len
+            data_end = local_extra_end + info.compress_size
+            if local_extra_end > start_dir or data_end > start_dir:
+                raise _Found("opaque", name)
+            _scan_zip_extra(
+                f"{name}/{info.filename}#local-extra",
+                data[local_extra_start:local_extra_end],
+                upstream,
+                budget,
+                depth,
+            )
+            _scan_zip_extra(
+                f"{name}/{info.filename}#extra",
+                info.extra,
+                upstream,
+                budget,
+                depth,
+            )
+            _scan_zip_comment(
+                f"{name}/{info.filename}#comment",
+                info.comment,
+                upstream,
+                budget,
+                depth,
+            )
+            span_end = data_end
+            if flag_bits & 0x08:
+                if (
+                    data_end + 16 <= start_dir
+                    and data[data_end : data_end + 4] == b"PK\x07\x08"
+                ):
+                    crc, csz, usz = struct.unpack_from("<III", data, data_end + 4)
+                    if (
+                        crc == info.CRC
+                        and csz == (info.compress_size & 0xFFFFFFFF)
+                        and usz == (info.file_size & 0xFFFFFFFF)
+                    ):
+                        span_end = data_end + 16
+                    elif data_end + 24 <= start_dir:
+                        crc, csz64, usz64 = struct.unpack_from(
+                            "<IQQ", data, data_end + 4
+                        )
+                        if (
+                            crc == info.CRC
+                            and csz64 == info.compress_size
+                            and usz64 == info.file_size
+                        ):
+                            span_end = data_end + 24
+                elif data_end + 12 <= start_dir:
+                    crc, csz, usz = struct.unpack_from("<III", data, data_end)
+                    if (
+                        crc == info.CRC
+                        and csz == (info.compress_size & 0xFFFFFFFF)
+                        and usz == (info.file_size & 0xFFFFFFFF)
+                    ):
+                        span_end = data_end + 12
+                    elif data_end + 20 <= start_dir:
+                        crc, csz64, usz64 = struct.unpack_from("<IQQ", data, data_end)
+                        if (
+                            crc == info.CRC
+                            and csz64 == info.compress_size
+                            and usz64 == info.file_size
+                        ):
+                            span_end = data_end + 20
+            spans.append((off, span_end))
+            total_compressed += info.compress_size
+
+        cursor = prefix_end
+        for s_start, s_end in spans:
+            if s_start < cursor:
+                raise _Found("opaque", name)
+            if s_start > cursor:
+                _scan_aux_bytes(
+                    f"{name}#gap",
+                    data[cursor:s_start],
+                    upstream,
+                    budget,
+                    depth,
+                    reject_nonempty=True,
+                )
+            cursor = s_end
+        if cursor < start_dir:
+            _scan_aux_bytes(
+                f"{name}#gap",
+                data[cursor:start_dir],
+                upstream,
+                budget,
+                depth,
+                reject_nonempty=True,
+            )
+        framing = max(0, (len(data) - prefix_end) - total_compressed)
+        if framing:
+            budget.take(framing)
+
         bad_indices: set[int] = set()
         replacements: dict[int, bytes] = {}
         has_clean_file = False
@@ -336,7 +868,7 @@ def _scan_zip_bytes(
                 replacements[idx] = cleaned
         if compiled_prefix:
             raise _Found("compiled", name)
-        if not bad_indices and not replacements:
+        if not bad_indices and not replacements and not prefix_changed:
             return None
         if not has_clean_file:
             raise _Found("compiled", name)
@@ -367,20 +899,35 @@ def _scan_tar_bytes(
     replacements: dict[tuple[int, int], bytes] = {}
     has_clean_file = False
     while pos < total:
+        zero_start = pos
         while pos + 512 <= total and data[pos : pos + 512] == _ZERO_BLOCK:
             pos += 512
+        if pos > zero_start:
+            budget.take(pos - zero_start)
         if pos >= total:
             break
         if total - pos < 512:
             if any(data[pos:]):
                 raise _Found("opaque", name)
+            budget.take(total - pos)
             break
         stream = io.BytesIO(memoryview(data)[pos:])
         with tarfile.open(fileobj=stream, mode="r:", ignore_zeros=False) as t:
+            if t.pax_headers:
+                _check_pax_headers(name, t.pax_headers, upstream, budget, depth)
             found_member = False
+            charged_in_stream = 0
             for member_idx, m in enumerate(t):
                 found_member = True
                 saw_tar = True
+                if m.pax_headers:
+                    _check_pax_headers(
+                        f"{name}/{m.name}", m.pax_headers, upstream, budget, depth
+                    )
+                pad = (-m.size) % 512 if m.isfile() else 0
+                frame = 512 + pad
+                budget.take(frame)
+                charged_in_stream += frame
                 if m.isfile():
                     if m.size > budget.left:
                         raise _Found("opaque", m.name)
@@ -390,6 +937,7 @@ def _scan_tar_bytes(
                     member_data = ef.read(budget.left + 1)
                     if len(member_data) > budget.left:
                         raise _Found("opaque", m.name)
+                    charged_in_stream += len(member_data)
                     try:
                         cleaned = _scan_member(
                             f"{name}/{m.name}", member_data, upstream, budget, depth
@@ -404,6 +952,9 @@ def _scan_tar_bytes(
                         replacements[(stream_idx, member_idx)] = cleaned
             if not found_member or t.offset <= 0:
                 raise _Found("opaque", name)
+            overhead = t.offset - charged_in_stream
+            if overhead > 0:
+                budget.take(overhead)
             pos += t.offset
             stream_idx += 1
     if not saw_tar:
@@ -446,6 +997,24 @@ def _scan_tar_bytes(
     return out_buf.getvalue()
 
 
+def _scan_stream_payload(
+    name: str,
+    inner: bytes,
+    upstream: set[str],
+    budget: _Budget,
+    depth: int,
+    compressor,
+) -> bytes | None:
+    if len(inner) > budget.left:
+        raise _Found("opaque", name)
+    if _is_tar_bytes(inner):
+        cleaned = _scan_tar_bytes(name, inner, upstream, budget, depth)
+        return None if cleaned is None else compressor(cleaned)
+    inner_name = name.rsplit(".", 1)[0] if "." in PurePosixPath(name).name else name
+    cleaned = _scan_member(inner_name, inner, upstream, budget, depth)
+    return None if cleaned is None else compressor(cleaned)
+
+
 def _scan_archive(
     name: str, data: bytes, upstream: set[str], budget: _Budget, depth: int
 ) -> bytes | None:
@@ -458,37 +1027,41 @@ def _scan_archive(
     if depth > _MAX_DEPTH or data.startswith(_OPAQUE):
         raise _Found("opaque", name)
     try:
-        if data.startswith(_ZIP) or zipfile.is_zipfile(io.BytesIO(data)):
-            return _scan_zip_bytes(name, data, upstream, budget, depth)
         if _is_zstd(data[:4]):
             inner = _read_zstd(data, budget.left + 1)
-            if len(inner) > budget.left:
-                raise _Found("opaque", name)
-            if _is_tar_bytes(inner):
-                cleaned = _scan_tar_bytes(name, inner, upstream, budget, depth)
-                return None if cleaned is None else _compress_zstd(cleaned)
-            inner_name = (
-                name.rsplit(".", 1)[0] if "." in PurePosixPath(name).name else name
+            return _scan_stream_payload(
+                name, inner, upstream, budget, depth, _compress_zstd
             )
-            cleaned = _scan_member(inner_name, inner, upstream, budget, depth)
-            return None if cleaned is None else _compress_zstd(cleaned)
-        opener = _stream(data)
-        if opener is not None:
-            with opener(io.BytesIO(data)) as f:
-                inner = f.read(budget.left + 1)
-            if len(inner) > budget.left:
-                raise _Found("opaque", name)
-            compressor = _STREAM_COMPRESSORS[opener]
-            if _is_tar_bytes(inner):
-                cleaned = _scan_tar_bytes(name, inner, upstream, budget, depth)
-                return None if cleaned is None else compressor(cleaned)
-            inner_name = (
-                name.rsplit(".", 1)[0] if "." in PurePosixPath(name).name else name
+        kind = _stream_kind(data)
+        if kind == "gzip":
+            inner = _read_gzip(name, data, budget.left + 1, upstream, budget, depth)
+            return _scan_stream_payload(
+                name, inner, upstream, budget, depth, gzip.compress
             )
-            cleaned = _scan_member(inner_name, inner, upstream, budget, depth)
-            return None if cleaned is None else compressor(cleaned)
+        if kind == "xz":
+            inner = _read_xz(data, budget.left + 1)
+            return _scan_stream_payload(
+                name, inner, upstream, budget, depth, lzma.compress
+            )
+        if kind == "bz2":
+            inner = _read_bz2(data, budget.left + 1)
+            return _scan_stream_payload(
+                name, inner, upstream, budget, depth, bz2.compress
+            )
         if _is_tar_bytes(data):
             return _scan_tar_bytes(name, data, upstream, budget, depth)
+        if _is_lzma_alone_bytes(data, name):
+            inner = _read_lzma_alone(data, budget.left + 1)
+            return _scan_stream_payload(
+                name,
+                inner,
+                upstream,
+                budget,
+                depth,
+                lambda b: lzma.compress(b, format=lzma.FORMAT_ALONE),
+            )
+        if data.startswith(_ZIP) or zipfile.is_zipfile(io.BytesIO(data)):
+            return _scan_zip_bytes(name, data, upstream, budget, depth)
     except _Found:
         raise
     except Exception:  # noqa: BLE001 - unreadable or malformed archive rejects the build
@@ -539,7 +1112,7 @@ def prepare_source(root: Path) -> str | None:
             head = stream.read(512)
             if head.startswith(_COMPILED) or _is_bytecode(path.name, head):
                 is_compiled = True
-            elif _is_archive_stream(head, stream):
+            elif _is_archive_stream(head, stream, path.name):
                 is_archive = True
                 if st.st_size <= archive_budget.left:
                     stream.seek(0)
