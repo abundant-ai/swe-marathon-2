@@ -88,7 +88,7 @@ SUMMARY_NOISE = re.compile(
     r"|Compiling design|Compile and preview finished)"
 )
 SUMMARY_MESH_COUNTS = re.compile(
-    r"(?m)^(\s*(?:Vertices|Facets|Triangles|Halfedges|Edges|Halffacets):\s*)\d+"
+    r"(?m)^(\s*(?:Vertices|Facets|Triangles|Halfedges|Edges|Halffacets):)\s*\d+"
 )
 CLI_STDERR_NOISE = re.compile(
     r"^\s*(Total rendering time|Rendering finished|Geometries in cache|Geometry cache size"
@@ -124,7 +124,7 @@ def normalise_summary_stderr(text: str) -> str:
     """Normalise human-readable --summary stderr lines (dropping timing/cache noise and mesh counts)."""
     text = TIMING.sub("", text)
     kept = [
-        SUMMARY_MESH_COUNTS.sub(r"\1N", ln.rstrip())
+        SUMMARY_MESH_COUNTS.sub(r"\1 N", ln.rstrip())
         for ln in text.splitlines()
         if ln.strip() and not SUMMARY_NOISE.match(ln)
     ]
@@ -193,7 +193,7 @@ def normalise_cli_stderr(text: str) -> str:
     """Normalise CLI stderr (help/version/errors): drop blank/timing/cache lines, normalize mesh counts."""
     text = TIMING.sub("", text)
     kept = [
-        SUMMARY_MESH_COUNTS.sub(r"\1N", ln.rstrip())
+        SUMMARY_MESH_COUNTS.sub(r"\1 N", ln.rstrip())
         for ln in text.splitlines()
         if ln.strip() and not CLI_STDERR_NOISE.match(ln)
     ]
@@ -493,22 +493,51 @@ def run_case(case, rec_dir, args, master):
         else:
             g_out = b""
         # 3MF and PDF bytes vary between runs of the gold; they are compared by content
-        fmt = None  # the last --export-format names what stdout holds when -o - is used
+        fmt = None  # the last --export-format names what -o targets (and -o - stdout) hold
         stdout_is_export = False
-        for i, x in enumerate(argv):
+        export_outputs: set[str] = set()
+        idx = 0
+        while idx < len(argv):
+            x = argv[idx]
             if x.startswith("--export-format="):
                 fmt = x.split("=", 1)[1]
-            elif x == "--export-format" and i + 1 < len(argv):
-                fmt = argv[i + 1]
-            elif (x == "-o" and i + 1 < len(argv) and argv[i + 1] == "-") or x == "-o-":
-                stdout_is_export = True
+            elif x == "--export-format" and idx + 1 < len(argv):
+                fmt = argv[idx + 1]
+                idx += 1
+            elif x == "-o" and idx + 1 < len(argv):
+                target = argv[idx + 1]
+                if target == "-":
+                    stdout_is_export = True
+                else:
+                    abs_t = (
+                        target if os.path.isabs(target) else os.path.join(out, target)
+                    )
+                    export_outputs.add(unfill(os.path.normpath(abs_t)))
+                idx += 1
+            elif x.startswith("-o") and len(x) > 2:
+                target = x[2:]
+                if target == "-":
+                    stdout_is_export = True
+                else:
+                    abs_t = (
+                        target if os.path.isabs(target) else os.path.join(out, target)
+                    )
+                    export_outputs.add(unfill(os.path.normpath(abs_t)))
+            elif x.startswith("--o="):
+                target = x.split("=", 1)[1]
+                if target == "-":
+                    stdout_is_export = True
+                else:
+                    abs_t = (
+                        target if os.path.isabs(target) else os.path.join(out, target)
+                    )
+                    export_outputs.add(unfill(os.path.normpath(abs_t)))
+            idx += 1
+        fmt_norm = fmt.lower() if fmt and re.fullmatch(r"[A-Za-z0-9]+", fmt) else None
         stdout_is_json = g_out.lstrip()[:1] == b"{"
         out_name = (
-            f"stdout.{fmt.lower()}"
-            if stdout_is_export
-            and not stdout_is_json
-            and fmt
-            and re.fullmatch(r"[A-Za-z0-9]+", fmt)
+            f"stdout.{fmt_norm}"
+            if stdout_is_export and not stdout_is_json and fmt_norm
             else "stdout"
         )
         if stab["stdout"] or g_out[:2] == b"PK" or g_out[:5] == b"%PDF-":
@@ -580,13 +609,21 @@ def run_case(case, rec_dir, args, master):
         except OSError:
             got = {}
         for f in gold["files"]:
-            if not stab["files"].get(f, True) and not f.endswith((".3mf", ".pdf")):
+            cp = fill(f)
+            is_o_out = unfill(os.path.normpath(cp)) in export_outputs
+            cmp_name = f"{f}.{fmt_norm}" if (is_o_out and fmt_norm) else f
+            if not stab["files"].get(f, True) and not cmp_name.endswith(
+                (".3mf", ".pdf")
+            ):
                 continue  # unstable on the gold: not graded
             with open(f"{gold_files}/{si}/outputs/{f}", "rb") as fh:
                 g = fh.read()
-            cp = fill(f)
-            c = normalise(got[cp], cp, unfill) if got.get(cp) is not None else None
-            checks["file:" + f] = compare(f, g, c)
+            c = (
+                normalise(got[cp], cmp_name, unfill)
+                if got.get(cp) is not None
+                else None
+            )
+            checks["file:" + f] = compare(cmp_name, g, c)
         extra = sorted(
             w
             for w in written - set(gold["files"])

@@ -36,7 +36,9 @@ SUMMARY_TOP_KEYS = frozenset(
 )
 SUMMARY_DICT_KEYS = frozenset({"time", "cache", "camera", "geometry", "bounding_box"})
 # summary JSON: counts inside geometry that depend on the triangulation, not on the shape
-SUMMARY_GEOM_SKIP = frozenset({"vertices", "facets"})
+SUMMARY_GEOM_SKIP = frozenset(
+    {"vertices", "facets", "edges", "halfedges", "halffacets", "triangles"}
+)
 SUMMARY_TOP_SKIP = frozenset({"cache", "time"})
 # Backwards-compatible constant name
 KERNEL_KEYS = {"vertices", "facets", "cache"}
@@ -209,31 +211,149 @@ def load_mesh(b, ext):
     return trimesh.load(io.BytesIO(b), file_type=ext, force="mesh", process=False)
 
 
-def _wrl_extract_blocks(text):
-    """Extract IndexedFaceSet bodies (comments stripped) so point/coordIndex can appear in either order."""
+def _wrl_strip_comments(text):
+    """Strip VRML # comments outside double-quoted strings."""
     import re
 
-    clean = re.sub(r"#[^\n]*", "", text)
-    blocks = []
+    return re.sub(
+        r'"(?:\\.|[^"\\])*"|#[^\n]*',
+        lambda m: m.group(0) if m.group(0).startswith('"') else "",
+        text,
+    )
+
+
+def _wrl_find_matching(text, open_pos, open_ch, close_ch):
+    """Return index of matching close_ch for open_ch at open_pos, skipping quoted strings."""
+    depth = 1
+    i = open_pos + 1
+    n = len(text)
+    in_str = False
+    while i < n and depth > 0:
+        ch = text[i]
+        if in_str:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch == open_ch:
+            depth += 1
+        elif ch == close_ch:
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return n
+
+
+def _wrl_top_level_fields(body):
+    """Return text of a VRML node body with nested {...} and [...] blocks blanked out."""
+    out = []
+    i = 0
+    n = len(body)
+    in_str = False
+    while i < n:
+        ch = body[i]
+        if in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(body[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+            i += 1
+        elif ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+        elif ch == "{":
+            i = _wrl_find_matching(body, i, "{", "}") + 1
+            out.append(" ")
+        elif ch == "[":
+            i = _wrl_find_matching(body, i, "[", "]") + 1
+            out.append(" ")
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def _wrl_rot_mat(rx, ry, rz, angle):
+    import numpy as np
+
+    norm = math.sqrt(rx * rx + ry * ry + rz * rz)
+    if norm == 0.0 or angle == 0.0:
+        return np.eye(4, dtype=float)
+    ux, uy, uz = rx / norm, ry / norm, rz / norm
+    c = math.cos(angle)
+    s = math.sin(angle)
+    t = 1.0 - c
+    m = np.eye(4, dtype=float)
+    m[0, :3] = [t * ux * ux + c, t * ux * uy - s * uz, t * ux * uz + s * uy]
+    m[1, :3] = [t * ux * uy + s * uz, t * uy * uy + c, t * uy * uz - s * ux]
+    m[2, :3] = [t * ux * uz - s * uy, t * uy * uz + s * ux, t * uz * uz + c]
+    return m
+
+
+def _wrl_transform_matrix(body):
+    """Build 4x4 affine matrix for a VRML2 Transform node: T * C * R * SR * S * SR^-1 * C^-1."""
+    import re
+
+    import numpy as np
+
+    top = _wrl_top_level_fields(body)
+    fnum = r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?"
+    sep = r"[\s,]+"
+
+    def grab(name, count):
+        pat = rf"\b{name}\s+(" + sep.join([fnum] * count) + r")\b"
+        m = re.search(pat, top)
+        if not m:
+            return None
+        return [float(x) for x in re.split(r"[\s,]+", m.group(1).strip()) if x]
+
+    tr = grab("translation", 3) or [0.0, 0.0, 0.0]
+    rot = grab("rotation", 4) or [0.0, 0.0, 1.0, 0.0]
+    sc = grab("scale", 3) or [1.0, 1.0, 1.0]
+    ctr = grab("center", 3) or [0.0, 0.0, 0.0]
+    sor = grab("scaleOrientation", 4) or [0.0, 0.0, 1.0, 0.0]
+
+    t_mat = np.eye(4, dtype=float)
+    t_mat[:3, 3] = tr
+    c_mat = np.eye(4, dtype=float)
+    c_mat[:3, 3] = ctr
+    c_inv = np.eye(4, dtype=float)
+    c_inv[:3, 3] = [-v for v in ctr]
+    r_mat = _wrl_rot_mat(*rot)
+    sr_mat = _wrl_rot_mat(*sor)
+    sr_inv = _wrl_rot_mat(sor[0], sor[1], sor[2], -sor[3])
+    s_mat = np.diag([sc[0], sc[1], sc[2], 1.0])
+    return t_mat @ c_mat @ r_mat @ sr_mat @ s_mat @ sr_inv @ c_inv
+
+
+def _wrl_walk_nodes(text, cur_xform, out):
+    """Recursively walk VRML2 Transform and IndexedFaceSet blocks, composing transforms."""
+    import re
+
+    node_re = re.compile(r"\b(Transform|IndexedFaceSet)\s*\{")
     pos = 0
-    while True:
-        m = re.search(r"\bIndexedFaceSet\s*\{", clean[pos:])
+    n = len(text)
+    while pos < n:
+        m = node_re.search(text, pos)
         if not m:
             break
-        start = pos + m.end()
-        depth = 1
-        i = start
-        n = len(clean)
-        while i < n and depth > 0:
-            ch = clean[i]
-            if ch == "{":
-                depth += 1
-            elif ch == "}":
-                depth -= 1
-            i += 1
-        blocks.append(clean[start : i - 1])
-        pos = i
-    return clean, blocks
+        open_pos = m.end() - 1
+        close_pos = _wrl_find_matching(text, open_pos, "{", "}")
+        body = text[open_pos + 1 : close_pos]
+        if m.group(1) == "Transform":
+            child_xform = cur_xform @ _wrl_transform_matrix(body)
+            _wrl_walk_nodes(body, child_xform, out)
+        else:
+            out.append((body, cur_xform))
+        pos = close_pos + 1
 
 
 def load_wrl(b):
@@ -243,24 +363,28 @@ def load_wrl(b):
     import trimesh
 
     t = b.decode("utf-8", "replace")
-    clean, blocks = _wrl_extract_blocks(t)
+    clean = _wrl_strip_comments(t)
+    blocks = []
+    _wrl_walk_nodes(clean, np.eye(4, dtype=float), blocks)
     pairs = []
-    for blk in blocks:
+    for blk, xform in blocks:
         mp = re.search(r"\bpoint\s*\[([^\]]*)\]", blk, re.DOTALL)
         mc = re.search(r"\bcoordIndex\s*\[([^\]]*)\]", blk, re.DOTALL)
         if mp and mc:
-            pairs.append((mp.group(1), mc.group(1)))
+            pairs.append((mp.group(1), mc.group(1), xform))
     if not pairs:
+        eye = np.eye(4, dtype=float)
         for m in re.finditer(
             r"\bpoint\s*\[([^\]]*)\].*?\bcoordIndex\s*\[([^\]]*)\]", clean, re.DOTALL
         ):
-            pairs.append((m.group(1), m.group(2)))
+            pairs.append((m.group(1), m.group(2), eye))
     meshes = []
-    for pts_s, idx_s in pairs:
+    for pts_s, idx_s, xform in pairs:
         pts_vals = [float(x) for x in re.split(r"[\s,]+", pts_s.strip()) if x]
         if not pts_vals:
             continue
-        pts = np.array(pts_vals).reshape(-1, 3)
+        pts = np.array(pts_vals, dtype=float).reshape(-1, 3)
+        pts = (pts @ xform[:3, :3].T) + xform[:3, 3]
         idx = [int(x) for x in re.split(r"[\s,]+", idx_s.strip()) if x]
         faces, cur = [], []
         for i in idx:
@@ -516,13 +640,18 @@ def colours_3mf(b):
                         for t in mch:
                             if _ltag(t) == "triangle":
                                 tpid = t.attrib.get("pid", opid)
-                                tp1 = t.attrib.get("p1", opidx if tpid == opid else "0")
+                                default_p1 = opidx if tpid == opid else "0"
+                                tp1 = t.attrib.get("p1", default_p1)
+                                tp2 = t.attrib.get("p2", tp1)
+                                tp3 = t.attrib.get("p3", tp1)
                                 tris.append(
                                     (
                                         int(t.attrib["v1"]),
                                         int(t.attrib["v2"]),
                                         int(t.attrib["v3"]),
                                         lookup(tpid, tp1),
+                                        lookup(tpid, tp2),
+                                        lookup(tpid, tp3),
                                     )
                                 )
                 verts = (
@@ -550,9 +679,6 @@ def colours_3mf(b):
                             _parse_3mf_transform(it.attrib.get("transform")),
                         )
                     )
-    if not build_items:
-        build_items = [(oid, np.eye(4, dtype=float)) for oid in objects]
-
     area_by_col = {}
     wctr_by_col = {}
 
@@ -565,19 +691,35 @@ def colours_3mf(b):
         if verts is not None and len(verts) and tris:
             ones = np.ones((len(verts), 1), dtype=float)
             tv = (np.hstack([verts, ones]) @ xform)[:, :3]
-            for v1, v2, v3, tcol in tris:
-                col = tcol or obj_col
-                if col is None:
+            for v1, v2, v3, tc1, tc2, tc3 in tris:
+                c1 = tc1 or obj_col
+                c2 = tc2 or obj_col
+                c3 = tc3 or obj_col
+                if c1 is None and c2 is None and c3 is None:
                     continue
                 p0, p1, p2 = tv[v1], tv[v2], tv[v3]
                 a = 0.5 * float(np.linalg.norm(np.cross(p1 - p0, p2 - p0)))
                 if a <= 0.0:
                     continue
-                area_by_col[col] = area_by_col.get(col, 0.0) + a
-                ctr = (p0 + p1 + p2) / 3.0
-                wctr_by_col[col] = (
-                    wctr_by_col.get(col, np.zeros(3, dtype=float)) + a * ctr
-                )
+                if c1 == c2 == c3 and c1 is not None:
+                    area_by_col[c1] = area_by_col.get(c1, 0.0) + a
+                    ctr = (p0 + p1 + p2) / 3.0
+                    wctr_by_col[c1] = (
+                        wctr_by_col.get(c1, np.zeros(3, dtype=float)) + a * ctr
+                    )
+                else:
+                    a3 = a / 3.0
+                    for ci, wi in (
+                        (c1, (2.0 * p0 + p1 + p2) * 0.25),
+                        (c2, (p0 + 2.0 * p1 + p2) * 0.25),
+                        (c3, (p0 + p1 + 2.0 * p2) * 0.25),
+                    ):
+                        if ci is None:
+                            continue
+                        area_by_col[ci] = area_by_col.get(ci, 0.0) + a3
+                        wctr_by_col[ci] = (
+                            wctr_by_col.get(ci, np.zeros(3, dtype=float)) + a3 * wi
+                        )
         for cid, cx in comps:
             walk(cid, cx @ xform, obj_col, seen)
 
@@ -627,6 +769,22 @@ def colours_match(cg, cc, tol=1e-3):
     return all(abs(cg[k] - cc[k]) <= tol for k in cg)
 
 
+_AMF_UNIT_TO_MM = {
+    "millimeter": 1.0,
+    "mm": 1.0,
+    "inch": 25.4,
+    "in": 25.4,
+    "foot": 304.8,
+    "ft": 304.8,
+    "meter": 1000.0,
+    "m": 1000.0,
+    "micron": 0.001,
+    "micrometer": 0.001,
+    "centimeter": 10.0,
+    "cm": 10.0,
+}
+
+
 def load_amf(b):
     import xml.etree.ElementTree as ET
 
@@ -634,13 +792,17 @@ def load_amf(b):
     import trimesh
 
     root = ET.fromstring(b)
+    unit = (root.attrib.get("unit") or "millimeter").strip().lower()
+    if unit not in _AMF_UNIT_TO_MM:
+        raise ValueError(f"unsupported AMF unit: {unit!r}")
+    scale = _AMF_UNIT_TO_MM[unit]
     meshes = []
     for mesh in (el for el in root.iter() if _ltag(el) == "mesh"):
         pts_list = []
         for c in (el for el in mesh.iter() if _ltag(el) == "coordinates"):
             by_tag = {_ltag(ch): ch.text for ch in c}
             pts_list.append([float(by_tag[k]) for k in ("x", "y", "z")])
-        pts = np.array(pts_list, dtype=float).reshape(-1, 3)
+        pts = np.array(pts_list, dtype=float).reshape(-1, 3) * scale
         faces = []
         for t in (el for el in mesh.iter() if _ltag(el) == "triangle"):
             by_tag = {_ltag(ch): ch.text for ch in t}
@@ -881,6 +1043,7 @@ def dxf_extract(b):
         else:
             extras[etype] += 1
     line_geom = None
+    polys = []
     if line_segs:
         polys = [p.buffer(0) for p in polygonize(line_segs) if not p.is_empty]
         if polys:
@@ -899,15 +1062,6 @@ def dxf_extract(b):
                 if depth % 2 == 0:
                     kept.append(p)
             line_geom = unary_union(kept) if kept else None
-        boundary = (
-            unary_union([p.boundary for p in polys]) if polys else unary_union([])
-        )
-        open_count = 0
-        for seg in line_segs:
-            if boundary.is_empty or seg.difference(boundary.buffer(1e-5)).length > 1e-4:
-                open_count += 1
-        if open_count:
-            extras["OPEN_SEGMENTS"] += open_count
     # even-odd: symmetric difference of all rings, then combine with even-odd polygonized line faces
     acc = None
     for r in rings:
@@ -915,6 +1069,47 @@ def dxf_extract(b):
     if line_geom is not None and not line_geom.is_empty:
         acc = line_geom if acc is None else acc.symmetric_difference(line_geom)
     geom = acc if acc is not None else unary_union([])
+    geom_boundary = geom.boundary if not geom.is_empty else unary_union([])
+    if line_segs:
+        poly_boundary = (
+            unary_union([p.boundary for p in polys]) if polys else unary_union([])
+        )
+        open_count = 0
+        interior_count = 0
+        for seg in line_segs:
+            if (
+                poly_boundary.is_empty
+                or seg.difference(poly_boundary.buffer(1e-5)).length > 1e-4
+            ):
+                open_count += 1
+            elif (
+                geom_boundary.is_empty
+                or seg.difference(geom_boundary.buffer(1e-5)).length > 1e-4
+            ):
+                interior_count += 1
+        if open_count:
+            extras["OPEN_SEGMENTS"] += open_count
+        if interior_count:
+            extras["INTERIOR_SEGMENTS"] += interior_count
+        if (
+            not open_count
+            and not interior_count
+            and line_geom is not None
+            and not line_geom.is_empty
+        ):
+            total_line_len = sum(seg.length for seg in line_segs)
+            if total_line_len > line_geom.boundary.length * (1.0 + 1e-3) + 1e-4:
+                extras["DUPLICATE_SEGMENTS"] += 1
+    if rings:
+        ring_interior = 0
+        for r in rings:
+            if not r.is_empty and (
+                geom_boundary.is_empty
+                or r.boundary.difference(geom_boundary.buffer(1e-5)).length > 1e-4
+            ):
+                ring_interior += 1
+        if ring_interior:
+            extras["INTERIOR_SEGMENTS"] += ring_interior
     return geom, dict(sorted(extras.items()))
 
 
@@ -975,8 +1170,137 @@ def _parse_svg_dim(raw):
     return val, unit
 
 
-_SVG_PATH_CMD_RE = __import__("re").compile(r"[MmLlHhVvCcSsQqTtAa]")
+_SVG_PATH_TOKEN_RE = __import__("re").compile(
+    r"[MmLlHhVvCcSsQqTtAaZz]|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?"
+)
 _SVG_NUM_RE = __import__("re").compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
+
+
+def _svg_path_has_geometry(d):
+    """True only when an SVG path contains a drawing command with non-zero geometric span."""
+    tokens = _SVG_PATH_TOKEN_RE.findall(d)
+    if not tokens:
+        return False
+    cx = cy = sx = sy = 0.0
+    has_pt = False
+    cmd = None
+    i = 0
+    n = len(tokens)
+    while i < n:
+        tok = tokens[i]
+        if len(tok) == 1 and tok.isalpha():
+            cmd = tok
+            i += 1
+            if cmd in ("Z", "z"):
+                cx, cy = sx, sy
+                cmd = None
+            continue
+        if cmd is None:
+            return False
+        try:
+            if cmd in ("M", "m"):
+                if i + 1 >= n:
+                    break
+                x, y = float(tokens[i]), float(tokens[i + 1])
+                i += 2
+                if not (math.isfinite(x) and math.isfinite(y)):
+                    return False
+                if cmd == "m" and has_pt:
+                    cx += x
+                    cy += y
+                else:
+                    cx, cy = x, y
+                sx, sy = cx, cy
+                has_pt = True
+                # Per SVG spec, additional coordinate pairs after M/m are implicit L/l
+                cmd = "l" if cmd == "m" else "L"
+            elif cmd in ("L", "l", "T", "t"):
+                if i + 1 >= n:
+                    break
+                x, y = float(tokens[i]), float(tokens[i + 1])
+                i += 2
+                if not (math.isfinite(x) and math.isfinite(y)):
+                    return False
+                nx, ny = (cx + x, cy + y) if cmd.islower() else (x, y)
+                if has_pt and (nx != cx or ny != cy):
+                    return True
+                cx, cy = nx, ny
+                has_pt = True
+            elif cmd in ("H", "h"):
+                x = float(tokens[i])
+                i += 1
+                if not math.isfinite(x):
+                    return False
+                nx = cx + x if cmd == "h" else x
+                if has_pt and nx != cx:
+                    return True
+                cx = nx
+                has_pt = True
+            elif cmd in ("V", "v"):
+                y = float(tokens[i])
+                i += 1
+                if not math.isfinite(y):
+                    return False
+                ny = cy + y if cmd == "v" else y
+                if has_pt and ny != cy:
+                    return True
+                cy = ny
+                has_pt = True
+            elif cmd in ("C", "c"):
+                if i + 5 >= n:
+                    break
+                vals = [float(tokens[i + k]) for k in range(6)]
+                i += 6
+                if not all(math.isfinite(v) for v in vals):
+                    return False
+                pts = (
+                    [
+                        (cx + vals[0], cy + vals[1]),
+                        (cx + vals[2], cy + vals[3]),
+                        (cx + vals[4], cy + vals[5]),
+                    ]
+                    if cmd == "c"
+                    else [(vals[0], vals[1]), (vals[2], vals[3]), (vals[4], vals[5])]
+                )
+                if has_pt and any(px != cx or py != cy for px, py in pts):
+                    return True
+                cx, cy = pts[-1]
+                has_pt = True
+            elif cmd in ("S", "s", "Q", "q"):
+                if i + 3 >= n:
+                    break
+                vals = [float(tokens[i + k]) for k in range(4)]
+                i += 4
+                if not all(math.isfinite(v) for v in vals):
+                    return False
+                pts = (
+                    [(cx + vals[0], cy + vals[1]), (cx + vals[2], cy + vals[3])]
+                    if cmd.islower()
+                    else [(vals[0], vals[1]), (vals[2], vals[3])]
+                )
+                if has_pt and any(px != cx or py != cy for px, py in pts):
+                    return True
+                cx, cy = pts[-1]
+                has_pt = True
+            elif cmd in ("A", "a"):
+                if i + 6 >= n:
+                    break
+                vals = [float(tokens[i + k]) for k in range(7)]
+                i += 7
+                if not all(math.isfinite(v) for v in vals):
+                    return False
+                nx, ny = (
+                    (cx + vals[5], cy + vals[6]) if cmd == "a" else (vals[5], vals[6])
+                )
+                if has_pt and (nx != cx or ny != cy):
+                    return True
+                cx, cy = nx, ny
+                has_pt = True
+            else:
+                return False
+        except ValueError:
+            return False
+    return False
 
 
 def _svg_el_has_geometry(el):
@@ -984,10 +1308,13 @@ def _svg_el_has_geometry(el):
     if tag not in _SVG_DRAW_TAGS:
         return False
     if tag == "path":
-        d = el.attrib.get("d", "")
-        return bool(_SVG_PATH_CMD_RE.search(d) and _SVG_NUM_RE.search(d))
+        return _svg_path_has_geometry(el.attrib.get("d", ""))
     if tag in ("polygon", "polyline"):
-        return len(_SVG_NUM_RE.findall(el.attrib.get("points", ""))) >= 4
+        nums = [float(x) for x in _SVG_NUM_RE.findall(el.attrib.get("points", ""))]
+        if len(nums) < 4:
+            return False
+        pts = [(nums[k], nums[k + 1]) for k in range(0, len(nums) - 1, 2)]
+        return len(set(pts)) >= 2
     if tag == "rect":
         w, _ = _parse_svg_dim(el.attrib.get("width"))
         h, _ = _parse_svg_dim(el.attrib.get("height"))

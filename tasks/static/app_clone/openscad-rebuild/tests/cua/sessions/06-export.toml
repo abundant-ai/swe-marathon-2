@@ -60,7 +60,7 @@ weight = 0.111111
 [[criterion]]
 id = "export.7"
 description = """
-[Exports, their options dialogs and the written files. Setup: `enclosure.scad` and `nameplate.scad` (copies in `/cua/sub` and `/cua/ref`). Inspect written files with `/cua/bin/show file`, `show png`, `show zip` and `show pdf`.] Exporting DXF writes a DXF in both; `show file` shows the same DXF section header lines in each.
+[Exports, their options dialogs and the written files. Setup: `enclosure.scad` and `nameplate.scad` (copies in `/cua/sub` and `/cua/ref`). Inspect written files with `/cua/bin/show file`, `show png`, `show zip` and `show pdf`.] Exporting DXF writes a valid non-empty DXF in both; `/cua/bin/show file` confirms both DXF files have matching 2D bounds, area and perimeter.
 """
 type = "binary"
 weight = 0.111111

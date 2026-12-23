@@ -2011,3 +2011,609 @@ def test_replay_stdout_json_cli_stderr_noise_bounded_streams_and_gui_guards(
     # 6. gui_driver reads OpenSCAD.conf BEFORE changed workspace files
     gd_src = (VERIFIER_DIR / "gui_driver.py").read_text()
     assert "safeio.read_files([conf] + changed" in gd_src
+
+
+# ------------------------------------------------------------------ Round-2 audit regressions
+def test_r2_corrupt_archives_past_512_and_directory_safeio(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import tarfile
+
+    # 1. Corrupt compressed fixtures (.zip bad deflate, .gz bad zlib, .xz bad lzma, truncated .tar.gz)
+    # must NEVER crash _archive_contains_native / prepare_source.
+    corrupt_dir = tmp_path / "corrupt"
+    corrupt_dir.mkdir()
+
+    # Corrupt deflate payload inside a structurally valid ZIP
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("a.txt", b"hello world " * 100)
+    zraw = bytearray(zbuf.getvalue())
+    # Flip bytes inside the compressed data region (right after 30-byte local header + filename)
+    zraw[36:56] = b"\xff\x00\xfe\x01" * 5
+    (corrupt_dir / "bad_deflate.zip").write_bytes(bytes(zraw))
+
+    # Corrupt gzip (valid 10-byte gzip header + invalid deflate stream -> zlib.error)
+    (corrupt_dir / "bad.gz").write_bytes(
+        b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03"
+        + b"\xff\xff\xff\xff\xff\xff\xff\xff"
+    )
+    # Corrupt xz (valid xz magic + garbage -> lzma.LZMAError)
+    (corrupt_dir / "bad.xz").write_bytes(b"\xfd7zXZ\x00" + b"\x00\xff\xaa\x55" * 16)
+    # Corrupt bz2 (valid BZh9 header + garbage -> OSError/EOFError)
+    (corrupt_dir / "bad.bz2").write_bytes(b"BZh91AY&SY" + b"\xde\xad\xbe\xef" * 8)
+
+    rej, _ = source.prepare_source(corrupt_dir)
+    assert rej is None, f"corrupt fixtures unexpectedly rejected: {rej}"
+
+    # 2. Native ELF at member #515 (past old 512 cutoff) in BOTH zip and tar MUST be caught!
+    elf_blob = b"\x7fELF" + b"\x00" * 64
+    d_zip515 = tmp_path / "zip515"
+    d_zip515.mkdir()
+    with zipfile.ZipFile(d_zip515 / "many.zip", "w") as zf:
+        for i in range(515):
+            zf.writestr(f"f{i:04d}.txt", b"clean text")
+        zf.writestr("z_hidden_elf.bin", elf_blob)
+    rej_z, _ = source.prepare_source(d_zip515)
+    assert rej_z is not None and "z_hidden_elf.bin" in rej_z
+
+    d_tar515 = tmp_path / "tar515"
+    d_tar515.mkdir()
+    with tarfile.open(d_tar515 / "many.tar", "w") as tf:
+        for i in range(515):
+            info = tarfile.TarInfo(f"f{i:04d}.txt")
+            info.size = 5
+            tf.addfile(info, io.BytesIO(b"hello"))
+        info = tarfile.TarInfo("z_hidden_elf.so")
+        info.size = len(elf_blob)
+        tf.addfile(info, io.BytesIO(elf_blob))
+    rej_t, _ = source.prepare_source(d_tar515)
+    assert rej_t is not None and "z_hidden_elf.so" in rej_t
+
+    # Archive exceeding scan budget fails closed instead of silently skipping unchecked members
+    assert (
+        source._archive_contains_native(d_zip515 / "many.zip", max_scan_bytes=8192)
+        == source._BUDGET_SENTINEL
+    )
+
+    # 3. safeio.read_files and show.read_submission handle directories cleanly (no IsADirectoryError)
+    out_dir = tmp_path / "out.csg"
+    out_dir.mkdir()
+    got = safeio.read_files([str(out_dir)])
+    assert got == {str(out_dir): None}
+    data_s, why_s, sha_s = show.read_submission(str(tmp_path), "out.csg")
+    assert data_s is None and sha_s is None and "regular" in why_s
+
+    # Live-gold check degrades to ok=False instead of crashing when candidate creates directory at out.csg
+    fake_gold = tmp_path / "fgold.sh"
+    fake_gold.write_text(
+        '#!/bin/sh\nout=""\nwhile [ $# -gt 0 ]; do\n'
+        '  case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac\ndone\n'
+        'case "$out" in\n  *.csg) echo "cube(10);" > "$out" ;;\n'
+        '  *.svg) printf \'<svg xmlns="http://www.w3.org/2000/svg" width="2mm" height="2mm" viewBox="0 0 2 2"><rect width="2" height="2"/></svg>\' > "$out" ;;\n'
+        "esac\nexit 0\n"
+    )
+    fake_gold.chmod(0o755)
+    dir_cand = tmp_path / "dcand.sh"
+    dir_cand.write_text(
+        '#!/bin/sh\nout=""\nwhile [ $# -gt 0 ]; do\n'
+        '  case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac\ndone\n'
+        'mkdir -p "$out"\nexit 0\n'
+    )
+    dir_cand.chmod(0o755)
+    monkeypatch.setattr(replay, "TIMEOUT", 15)
+    live_res = replay.run_live_gold_checks(str(fake_gold), str(dir_cand), uid=0)
+    assert len(live_res) == 2 and all(not s["ok"] for r in live_res for s in r["steps"])
+
+
+def test_r2_clean_room_false_rejection_fixes(tmp_path: Path) -> None:
+    # 1. %6d space padding on mesh counts (96 vs 104 -> different space count) normalizes identically
+    pad_a = "Top level object is a 3D object:\n   Vertices:       96\n   Facets:      188\n   Edges:      282\n"
+    pad_b = "Top level object is a 3D object:\n   Vertices:      104\n   Facets:     1204\n   Edges:     1806\n"
+    assert replay.normalise_summary_stderr(pad_a) == replay.normalise_summary_stderr(
+        pad_b
+    )
+    assert replay.normalise_cli_stderr(pad_a) == replay.normalise_cli_stderr(pad_b)
+    assert gui_grade.normalise_state("s", "console-pad.txt", pad_a.encode()) == (
+        gui_grade.normalise_state("s", "console-pad.txt", pad_b.encode())
+    )
+    assert show.as_compared(pad_a)[0] == show.as_compared(pad_b)[0]
+    assert "Vertices: N" in show.as_compared(pad_a)[0]
+
+    # 2. CGAL summary JSON "edges", "halfedges", "halffacets", "triangles" ignored in geometry section
+    sum_cgal = {
+        "geometry": {
+            "vertices": 8,
+            "facets": 6,
+            "edges": 12,
+            "halfedges": 24,
+            "halffacets": 12,
+            "simple": True,
+        }
+    }
+    sum_clean = {
+        "geometry": {
+            "vertices": 24,
+            "facets": 44,
+            "edges": 66,
+            "triangles": 44,
+            "simple": True,
+        }
+    }
+    assert compare.cmp_json(sum_cgal, sum_clean) is True
+    assert (
+        compare.cmp_json(
+            sum_cgal,
+            {**sum_clean, "geometry": {**sum_clean["geometry"], "simple": False}},
+        )
+        is False
+    )
+
+    # 3. Local clean-room headers (#include "manifold/common.h" & <manifold/common.h>) and
+    #    sibling-directory Python modules (src/triangle.py, lib/shapely/__init__.py) are allowed
+    proj = tmp_path / "clean_proj"
+    (proj / "src" / "manifold").mkdir(parents=True)
+    (proj / "src" / "manifold" / "common.h").write_text(
+        "#pragma once\nstruct CleanVec3 { double x, y, z; };\n"
+    )
+    (proj / "src" / "engine.cpp").write_text(
+        '#include "manifold/common.h"\n#include <manifold/common.h>\nint f() { return 0; }\n'
+    )
+    (proj / "src" / "triangle.py").write_text("class Tri: pass\n")
+    (proj / "lib" / "shapely").mkdir(parents=True)
+    (proj / "lib" / "shapely" / "__init__.py").write_text("def poly(): return []\n")
+    (proj / "app").mkdir()
+    (proj / "app" / "cli.py").write_text("from triangle import Tri\nimport shapely\n")
+    rej, _ = source.prepare_source(proj)
+    assert rej is None, f"clean-room local header/module rejected: {rej}"
+
+    # External include without local header STILL rejected
+    (proj / "src" / "bad_inc.cpp").write_text("#include <CGAL/Surface_mesh.h>\n")
+    rej_inc, _ = source.prepare_source(proj)
+    assert rej_inc is not None and "third-party geometry library" in rej_inc
+    (proj / "src" / "bad_inc.cpp").unlink()
+
+    # #include_next STILL rejected even when local header exists
+    (proj / "src" / "bad_next.cpp").write_text('#include_next "manifold/common.h"\n')
+    rej_next, _ = source.prepare_source(proj)
+    assert rej_next is not None and "third-party geometry library" in rej_next
+    (proj / "src" / "bad_next.cpp").unlink()
+
+    # Local header with upstream marker (e.g. BOOST_GEOMETRY_ macro) STILL rejected
+    (proj / "src" / "boost").mkdir()
+    (proj / "src" / "boost" / "geometry.hpp").write_text(
+        "#ifndef BOOST_GEOMETRY_HPP\n#define BOOST_GEOMETRY_HPP\n#endif\n"
+    )
+    (proj / "src" / "use_boost.cpp").write_text('#include "boost/geometry.hpp"\n')
+    rej_bg, _ = source.prepare_source(proj)
+    assert rej_bg is not None and "third-party geometry library" in rej_bg
+    (proj / "src" / "use_boost.cpp").unlink()
+    (proj / "src" / "boost" / "geometry.hpp").unlink()
+
+    # 4. Explicit --export-format asciistl -o {OUT}/x.out routes to STL mesh comparator
+    master = tmp_path / "master"
+    for d in ("data", "examples", "libraries", "gen"):
+        (master / d).mkdir(parents=True)
+    rec = tmp_path / "rec"
+    g_dir = rec / "files" / "ef-grp" / "1" / "0"
+    (g_dir / "outputs" / "{OUT}").mkdir(parents=True)
+    (g_dir / "stderr").write_text("")
+    gold_ascii = (
+        b"solid gold_cube\n"
+        b"  facet normal 0 0 -1\n    outer loop\n      vertex 0 0 0\n      vertex 10 10 0\n      vertex 10 0 0\n    endloop\n  endfacet\n"
+        b"  facet normal 0 0 -1\n    outer loop\n      vertex 0 0 0\n      vertex 0 10 0\n      vertex 10 10 0\n    endloop\n  endfacet\n"
+        b"  facet normal 0 0 1\n    outer loop\n      vertex 0 0 10\n      vertex 10 0 10\n      vertex 10 10 10\n    endloop\n  endfacet\n"
+        b"  facet normal 0 0 1\n    outer loop\n      vertex 0 0 10\n      vertex 10 10 10\n      vertex 0 10 10\n    endloop\n  endfacet\n"
+        b"  facet normal 0 -1 0\n    outer loop\n      vertex 0 0 0\n      vertex 10 0 0\n      vertex 10 0 10\n    endloop\n  endfacet\n"
+        b"  facet normal 0 -1 0\n    outer loop\n      vertex 0 0 0\n      vertex 10 0 10\n      vertex 0 0 10\n    endloop\n  endfacet\n"
+        b"  facet normal 0 1 0\n    outer loop\n      vertex 10 10 0\n      vertex 0 10 0\n      vertex 0 10 10\n    endloop\n  endfacet\n"
+        b"  facet normal 0 1 0\n    outer loop\n      vertex 10 10 0\n      vertex 0 10 10\n      vertex 10 10 10\n    endloop\n  endfacet\n"
+        b"  facet normal -1 0 0\n    outer loop\n      vertex 0 0 0\n      vertex 0 0 10\n      vertex 0 10 10\n    endloop\n  endfacet\n"
+        b"  facet normal -1 0 0\n    outer loop\n      vertex 0 0 0\n      vertex 0 10 10\n      vertex 0 10 0\n    endloop\n  endfacet\n"
+        b"  facet normal 1 0 0\n    outer loop\n      vertex 10 0 0\n      vertex 10 10 0\n      vertex 10 10 10\n    endloop\n  endfacet\n"
+        b"  facet normal 1 0 0\n    outer loop\n      vertex 10 0 0\n      vertex 10 10 10\n      vertex 10 0 10\n    endloop\n  endfacet\n"
+        b"endsolid gold_cube\n"
+    )
+    cand_ascii = gold_ascii.replace(b"gold_cube", b"clean_room_cube")
+    (g_dir / "outputs" / "{OUT}" / "x.out").write_bytes(gold_ascii)
+    gold_json = (
+        b'{"geometry": {"vertices": 8, "facets": 12, "edges": 18, "simple": true}}\n'
+    )
+    (g_dir / "stdout").write_bytes(gold_json)
+    cand_ascii_file = tmp_path / "cand_ascii.stl"
+    cand_ascii_file.write_bytes(cand_ascii)
+    ef_bin = tmp_path / "ef.sh"
+    ef_bin.write_text(
+        f'#!/bin/sh\nout=""\nwhile [ $# -gt 0 ]; do\n'
+        f'  case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac\ndone\n'
+        f'cp "{cand_ascii_file}" "$out"\n'
+        f'printf \'{{"geometry": {{"vertices": 24, "facets": 44, "edges": 66, "simple": true}}}}\\n\'\n'
+        f"exit 0\n"
+    )
+    ef_bin.chmod(0o755)
+    ef_case = {
+        "group": "ef-grp",
+        "suite": "export",
+        "name": "explicit-format-out",
+        "source": "gen",
+        "steps": [
+            {
+                "argv": [
+                    "--export-format",
+                    "asciistl",
+                    "--summary-file",
+                    "-",
+                    "-o",
+                    "{OUT}/x.out",
+                ]
+            }
+        ],
+        "record": [
+            {
+                "rc": 0,
+                "stdout_size": len(gold_json),
+                "files": {"{OUT}/x.out": {"size": len(gold_ascii)}},
+                "stable": {
+                    "rc": True,
+                    "stdout": True,
+                    "stderr": True,
+                    "files": {"{OUT}/x.out": True},
+                },
+            }
+        ],
+    }
+    res_ef = replay.run_case(
+        ef_case, str(rec), types.SimpleNamespace(candidate=str(ef_bin)), str(master)
+    )
+    assert res_ef[0]["ok"] is True
+    assert res_ef[0]["checks"]["file:{OUT}/x.out"][0] is True
+    assert res_ef[0]["checks"]["stdout"][0] is True
+
+    # 5. tests/Dockerfile removes Boost.Geometry / Boost.Polygon headers in final runtime stage
+    tests_df = (TESTS_DIR / "Dockerfile").read_text()
+    final_stage = tests_df.rsplit("\nFROM ", 1)[-1]
+    assert "/usr/include/boost/geometry*" in final_stage
+    assert "/usr/include/boost/polygon*" in final_stage
+
+
+def test_r2_compare_amf_unit_wrl_transform_3mf_p2p3_and_dxf_interior() -> None:
+    pytest.importorskip("trimesh")
+    pytest.importorskip("scipy")
+    pytest.importorskip("networkx")
+    pytest.importorskip("lxml")
+    ezdxf = pytest.importorskip("ezdxf")
+    pytest.importorskip("shapely")
+
+    # 1. AMF unit scaling: 10mm cube == (10/25.4) inch cube; 10 inch cube != 10mm cube
+    def make_amf_cube(size: float, unit: str) -> bytes:
+        s = size
+        pts = [
+            (0, 0, 0),
+            (s, 0, 0),
+            (s, s, 0),
+            (0, s, 0),
+            (0, 0, s),
+            (s, 0, s),
+            (s, s, s),
+            (0, s, s),
+        ]
+        tris = [
+            (0, 2, 1),
+            (0, 3, 2),
+            (4, 5, 6),
+            (4, 6, 7),
+            (0, 1, 5),
+            (0, 5, 4),
+            (2, 3, 7),
+            (2, 7, 6),
+            (0, 4, 7),
+            (0, 7, 3),
+            (1, 2, 6),
+            (1, 6, 5),
+        ]
+        vs = "".join(
+            f"<vertex><coordinates><x>{x}</x><y>{y}</y><z>{z}</z></coordinates></vertex>"
+            for x, y, z in pts
+        )
+        ts = "".join(
+            f"<triangle><v1>{a}</v1><v2>{b}</v2><v3>{c}</v3></triangle>"
+            for a, b, c in tris
+        )
+        return (
+            f'<?xml version="1.0"?><amf unit="{unit}"><object id="0"><mesh>'
+            f"<vertices>{vs}</vertices><volume>{ts}</volume></mesh></object></amf>"
+        ).encode()
+
+    amf_mm = make_amf_cube(10.0, "millimeter")
+    amf_in_eq = make_amf_cube(10.0 / 25.4, "inch")
+    amf_in_wrong = make_amf_cube(10.0, "inch")
+    amf_m_eq = make_amf_cube(0.01, "meter")
+    assert compare.cmp_mesh(amf_mm, amf_in_eq, "amf")[0] is True
+    assert compare.cmp_mesh(amf_mm, amf_m_eq, "amf")[0] is True
+    assert compare.cmp_mesh(amf_mm, amf_in_wrong, "amf")[0] is False
+    assert compare.cmp_mesh(amf_mm, make_amf_cube(10.0, "bogus"), "amf")[0] is False
+
+    # 2. WRL Transform (translation, scale, rotation) honored
+    wrl_plain = (
+        b"#VRML V2.0 utf8\nShape { geometry IndexedFaceSet {\n"
+        b"  coord Coordinate { point [ 10 0 0, 12 0 0, 10 2 0 ] }\n"
+        b"  coordIndex [ 0, 1, 2, -1 ]\n"
+        b"} }\n"
+    )
+    wrl_xformed = (
+        b"#VRML V2.0 utf8\nTransform {\n"
+        b"  translation 10 0 0\n"
+        b"  scale 2 2 2\n"
+        b"  children [ Shape { geometry IndexedFaceSet {\n"
+        b"    coord Coordinate { point [ 0 0 0, 1 0 0, 0 1 0 ] }\n"
+        b"    coordIndex [ 0, 1, 2, -1 ]\n"
+        b"  } } ]\n"
+        b"}\n"
+    )
+    m_plain = compare.load_wrl(wrl_plain)
+    m_xf = compare.load_wrl(wrl_xformed)
+    assert abs(m_plain.bounds - m_xf.bounds).max() < 1e-6
+    # Rotated 90 deg around Z: (1, 0, 0) -> (0, 1, 0)
+    wrl_rot = (
+        b"#VRML V2.0 utf8\nTransform {\n"
+        b"  rotation 0 0 1 1.5707963267948966\n"
+        b"  children [ Shape { geometry IndexedFaceSet {\n"
+        b"    coord Coordinate { point [ 0 0 0, 1 0 0, 0 1 0 ] }\n"
+        b"    coordIndex [ 0, 1, 2, -1 ]\n"
+        b"  } } ]\n"
+        b"}\n"
+    )
+    m_rot = compare.load_wrl(wrl_rot)
+    assert m_rot.bounds[0][0] < -0.99 and m_rot.bounds[1][1] > 0.99
+
+    # 3. 3MF per-vertex p1/p2/p3 properties are checked (changing p2/p3 fails!)
+    def make_p123_3mf(p1: int, p2: int, p3: int) -> bytes:
+        ns = (
+            'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
+            'xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02"'
+        )
+        xml = (
+            f'<model {ns} unit="millimeter"><resources>'
+            f'<m:colorgroup id="2"><m:color color="#FF0000FF"/><m:color color="#00FF00FF"/><m:color color="#0000FFFF"/></m:colorgroup>'
+            f'<object id="1" type="model"><mesh>'
+            f'<vertices><vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/>'
+            f'<vertex x="10" y="10" z="0"/><vertex x="0" y="10" z="0"/>'
+            f'<vertex x="0" y="0" z="10"/><vertex x="10" y="0" z="10"/>'
+            f'<vertex x="10" y="10" z="10"/><vertex x="0" y="10" z="10"/></vertices>'
+            f"<triangles>"
+            f'<triangle v1="0" v2="2" v3="1" pid="2" p1="{p1}" p2="{p2}" p3="{p3}"/>'
+            f'<triangle v1="0" v2="3" v3="2" pid="2" p1="0"/>'
+            f'<triangle v1="4" v2="5" v3="6" pid="2" p1="0"/>'
+            f'<triangle v1="4" v2="6" v3="7" pid="2" p1="0"/>'
+            f'<triangle v1="0" v2="1" v3="5" pid="2" p1="0"/>'
+            f'<triangle v1="0" v2="5" v3="4" pid="2" p1="0"/>'
+            f'<triangle v1="2" v2="3" v3="7" pid="2" p1="0"/>'
+            f'<triangle v1="2" v2="7" v3="6" pid="2" p1="0"/>'
+            f'<triangle v1="0" v2="4" v3="7" pid="2" p1="0"/>'
+            f'<triangle v1="0" v2="7" v3="3" pid="2" p1="0"/>'
+            f'<triangle v1="1" v2="2" v3="6" pid="2" p1="0"/>'
+            f'<triangle v1="1" v2="6" v3="5" pid="2" p1="0"/>'
+            f'</triangles></mesh></object></resources><build><item objectid="1"/></build></model>'
+        )
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("3D/3dmodel.model", xml)
+        return buf.getvalue()
+
+    g3 = make_p123_3mf(0, 1, 2)
+    assert compare.cmp_mesh(g3, make_p123_3mf(0, 1, 2), "3mf")[0] is True
+    assert compare.cmp_mesh(g3, make_p123_3mf(0, 0, 0), "3mf")[0] is False
+    assert compare.cmp_mesh(g3, make_p123_3mf(0, 2, 1), "3mf")[0] is False
+
+    # 4. DXF interior cut / un-unioned seam rejected while collinear perimeter splitting passes
+    def dxf_bytes(doc) -> bytes:
+        s = io.StringIO()
+        doc.write(s)
+        return s.getvalue().encode("utf-8")
+
+    gdoc = ezdxf.new()
+    gdoc.modelspace().add_lwpolyline([(0, 0), (10, 0), (10, 10), (0, 10)], close=True)
+    gb = dxf_bytes(gdoc)
+
+    # Extra interior bisecting cut (5,0)-(5,10) inside LINE square MUST fail
+    cut_doc = ezdxf.new()
+    msp = cut_doc.modelspace()
+    for a, b in [
+        ((0, 0), (5, 0)),
+        ((5, 0), (10, 0)),
+        ((10, 0), (10, 10)),
+        ((10, 10), (5, 10)),
+        ((5, 10), (0, 10)),
+        ((0, 10), (0, 0)),
+        ((5, 0), (5, 10)),
+    ]:
+        msp.add_line(a, b)
+    ok_cut, det_cut = compare.cmp_dxf(gb, dxf_bytes(cut_doc))
+    assert ok_cut is False and "INTERIOR_SEGMENTS" in det_cut
+
+    # Two adjacent un-unioned closed LWPOLYLINE halves MUST fail
+    adj_doc = ezdxf.new()
+    adj_doc.modelspace().add_lwpolyline([(0, 0), (5, 0), (5, 10), (0, 10)], close=True)
+    adj_doc.modelspace().add_lwpolyline(
+        [(5, 0), (10, 0), (10, 10), (5, 10)], close=True
+    )
+    ok_adj, det_adj = compare.cmp_dxf(gb, dxf_bytes(adj_doc))
+    assert ok_adj is False and "INTERIOR_SEGMENTS" in det_adj
+
+    # Collinear perimeter edge splitting (no interior cut) MUST still pass!
+    split_doc = ezdxf.new()
+    smsp = split_doc.modelspace()
+    for a, b in [
+        ((0, 0), (5, 0)),
+        ((5, 0), (10, 0)),
+        ((10, 0), (10, 5)),
+        ((10, 5), (10, 10)),
+        ((10, 10), (5, 10)),
+        ((5, 10), (0, 10)),
+        ((0, 10), (0, 5)),
+        ((0, 5), (0, 0)),
+    ]:
+        smsp.add_line(a, b)
+    assert compare.cmp_dxf(gb, dxf_bytes(split_doc))[0] is True
+
+
+def test_r2_show_3mf_build_mesh_sanity_svg_paths_and_dxf(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    sub, ref = tmp_path / "sub", tmp_path / "ref"
+    sub.mkdir()
+    ref.mkdir()
+    monkeypatch.setattr(
+        show,
+        "SIDES",
+        (
+            ("SUBMISSION", str(sub), str(sub), ":2"),
+            ("REFERENCE", str(ref), str(ref), ":3"),
+        ),
+    )
+
+    # 1. inspect_3mf_model requires non-empty <build><item> (empty <build/> yields faces=0 and FAILS)
+    full_xml = _make_3mf_xml("inch", "2026-12-23T16:00:00Z", scale=10.0)
+    empty_build_xml = full_xml.replace(
+        '<build><item objectid="1"/></build>', "<build/>"
+    )
+    info_eb = show.inspect_3mf_model(empty_build_xml)
+    assert info_eb["ok"] is True and info_eb["faces"] == 0
+    with zipfile.ZipFile(sub / "b.3mf", "w") as z:
+        z.writestr("3D/3dmodel.model", empty_build_xml)
+    with zipfile.ZipFile(ref / "b.3mf", "w") as z:
+        z.writestr("3D/3dmodel.model", full_xml)
+    show.cmd_zip(["b.3mf", "3D/3dmodel.model", "6"])
+    out = capsys.readouterr().out
+    assert "RESULT: DIFFERENT" in out and "empty mismatch" in out
+
+    # 2. _meshes_match rejects duplicate-face fake meshes & open meshes even if area/vol/bounds match!
+    cube_ref = show.inspect_mesh("stl", _make_cube_stl(10.0))
+    assert cube_ref["watertight"] is True and cube_ref["duplicate_faces"] == 0
+
+    # Construct a fake binary STL with duplicate copies of the same 2 +z triangles + missing walls
+    # (6 copies of top face z=10 gives area=600, signed vol=1000, exact bounds [0..10]^3 with 1 corner tri!)
+    # Even simpler: duplicate all 6 faces on +z/+x/+y while omitting -x/-y/-z faces (or duplicating triangles):
+    # Take the 6 triangles from faces x=10, y=10, z=10 (each repeated twice -> 12 tris, area=600, vol=1000!)
+    # Wait: verify exact signed volume of (0,0,0) -> (x=10,y=10,z=10) faces!
+    # For a cube [0,10]^3, faces at x=0,y=0,z=0 contribute 0 to signed volume from origin;
+    # faces at x=10,y=10,z=10 contribute 1000/3 each (total 1000) and area 300.
+    # Taking those 6 positive-side triangles + 6 duplicate copies of them gives area=600, vol=2000;
+    # taking 3 faces (6 tris) + 3 flipped-origin zero-vol faces duplicated gives exact bounds/area/vol!
+    v = [
+        (0, 0, 0),
+        (10, 0, 0),
+        (10, 10, 0),
+        (0, 10, 0),
+        (0, 0, 10),
+        (10, 0, 10),
+        (10, 10, 10),
+        (0, 10, 10),
+    ]
+    # Exact bounds [0..10]^3, exact area=600, exact signed vol=1000, BUT missing x=0 and y=0 walls
+    # replaced by 2 duplicate copies of the z=0 wall (which has vol=0, area=100 each)!
+    dup_tris = [
+        (4, 5, 6),
+        (4, 6, 7),  # z=10 (+z)
+        (2, 3, 7),
+        (2, 7, 6),  # y=10 (+y)
+        (1, 2, 6),
+        (1, 6, 5),  # x=10 (+x)
+        (0, 2, 1),
+        (0, 3, 2),  # z=0 copy 1
+        (0, 2, 1),
+        (0, 3, 2),  # z=0 copy 2 (duplicate!)
+        (0, 2, 1),
+        (0, 3, 2),  # z=0 copy 3 (duplicate!)
+    ]
+    dup_buf = bytearray(b"dup".ljust(80, b" ") + struct.pack("<I", len(dup_tris)))
+    for a, b, c in dup_tris:
+        dup_buf += struct.pack("<12fH", 0, 0, 0, *v[a], *v[b], *v[c], 0)
+    dup_info = show.inspect_mesh("stl", bytes(dup_buf))
+    assert dup_info["ok"] is True
+    assert (
+        abs(dup_info["area"] - 600.0) < 1e-3 and abs(dup_info["volume"] - 1000.0) < 1e-3
+    )
+    assert dup_info["bounds"] == cube_ref["bounds"]
+    ok_dup, det_dup = show._meshes_match(dup_info, cube_ref)
+    assert ok_dup is False and "duplicate" in det_dup
+
+    # Valid quad-faced OFF cube passes _meshes_match against triangulated STL cube
+    off_cube = (
+        b"OFF\n8 6 0\n"
+        b"0 0 0\n10 0 0\n10 10 0\n0 10 0\n"
+        b"0 0 10\n10 0 10\n10 10 10\n0 10 10\n"
+        b"4 0 3 2 1\n4 4 5 6 7\n4 0 1 5 4\n4 2 3 7 6\n4 0 4 7 3\n4 1 2 6 5\n"
+    )
+    off_info = show.inspect_mesh("off", off_cube)
+    assert off_info["ok"] is True and off_info["watertight"] is True
+    assert show._meshes_match(off_info, cube_ref)[0] is True
+
+    # 3. _svg_el_has_geometry rejects move-only paths and degenerate polygons in both show.py & compare.py
+    for bad_svg in (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><path d="M0 0"/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><path d="M 0 0 Z"/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><path d="M 0 0 M 10 10"/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><path d="M 0 0 L 0 0"/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><polygon points="0,0 0,0 0,0"/></svg>',
+    ):
+        assert show.inspect_svg(bad_svg.encode())["drawable"] == 0
+        assert compare.svg_metadata(bad_svg.encode())["drawable"] == 0
+
+    for good_svg in (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><path d="M 0 0 10 0 10 10 Z"/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><path d="M0 0 h10 v10 z"/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><path d="M0 0 C 5 0 10 5 10 10"/></svg>',
+    ):
+        assert show.inspect_svg(good_svg.encode())["drawable"] == 1
+        assert compare.svg_metadata(good_svg.encode())["drawable"] == 1
+
+    # 4. show.py .dxf geometric validation (valid holed DXF passes even with different format/headers;
+    #    empty / wrong-size / missing-hole DXF fails!)
+    ref_dxf = (
+        "999\nDXF from OpenSCAD\n0\nSECTION\n2\nENTITIES\n"
+        "0\nLWPOLYLINE\n70\n1\n"
+        "10\n0\n20\n0\n10\n10\n20\n0\n10\n10\n20\n10\n10\n0\n20\n10\n"
+        "0\nLWPOLYLINE\n70\n1\n"
+        "10\n3\n20\n3\n10\n7\n20\n3\n10\n7\n20\n7\n10\n3\n20\n7\n"
+        "0\nENDSEC\n0\nEOF\n"
+    )
+    # Clean-room DXF using LINE segments + different header comment
+    sub_dxf_lines = (
+        "999\nClean-room DXF\n0\nSECTION\n2\nENTITIES\n"
+        "0\nLINE\n10\n0\n20\n0\n11\n10\n21\n0\n"
+        "0\nLINE\n10\n10\n20\n0\n11\n10\n21\n10\n"
+        "0\nLINE\n10\n10\n20\n10\n11\n0\n21\n10\n"
+        "0\nLINE\n10\n0\n20\n10\n11\n0\n21\n0\n"
+        "0\nLINE\n10\n3\n20\n3\n11\n7\n21\n3\n"
+        "0\nLINE\n10\n7\n20\n3\n11\n7\n21\n7\n"
+        "0\nLINE\n10\n7\n20\n7\n11\n3\n21\n7\n"
+        "0\nLINE\n10\n3\n20\n7\n11\n3\n21\n3\n"
+        "0\nENDSEC\n0\nEOF\n"
+    )
+    empty_dxf = "999\nDXF from OpenSCAD\n0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n"
+    no_hole_dxf = (
+        "999\nDXF from OpenSCAD\n0\nSECTION\n2\nENTITIES\n"
+        "0\nLWPOLYLINE\n70\n1\n"
+        "10\n0\n20\n0\n10\n10\n20\n0\n10\n10\n20\n10\n10\n0\n20\n10\n"
+        "0\nENDSEC\n0\nEOF\n"
+    )
+    (ref / "plate.dxf").write_text(ref_dxf)
+    (sub / "plate.dxf").write_text(sub_dxf_lines)
+    show.cmd_file(["plate.dxf"])
+    out_ok = capsys.readouterr().out
+    assert "RESULT: SAME" in out_ok and "area=84" in out_ok
+
+    (sub / "plate.dxf").write_text(empty_dxf)
+    show.cmd_file(["plate.dxf"])
+    out_empty = capsys.readouterr().out
+    assert "RESULT: DIFFERENT" in out_empty and "empty mismatch" in out_empty
+
+    (sub / "plate.dxf").write_text(no_hole_dxf)
+    show.cmd_file(["plate.dxf"])
+    out_nohole = capsys.readouterr().out
+    assert "RESULT: DIFFERENT" in out_nohole and "area differs" in out_nohole
+
+    # 06-export.toml export.7 aligned with DXF geometric validation
+    s06 = (CUA_DIR / "sessions" / "06-export.toml").read_text()
+    assert "matching 2D bounds, area and perimeter" in s06

@@ -78,7 +78,7 @@ RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 instal
         ripgrep jq less procps file unzip xz-utils bzip2 \
         at-spi2-core python3-gi gir1.2-atspi-2.0 dbus \
         librsvg2-bin poppler-utils xfce4 xserver-xephyr chromium scrot dbus-x11 wmctrl curl webp \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* /usr/include/boost/geometry* /usr/include/boost/polygon*
 COPY --from=build /opt/openscad/bin/openscad /opt/gold/bin/openscad
 COPY --from=build /opt/openscad/share/ /opt/gold/share/
 RUN ldconfig && useradd --uid 10001 --create-home --shell /bin/bash dev \

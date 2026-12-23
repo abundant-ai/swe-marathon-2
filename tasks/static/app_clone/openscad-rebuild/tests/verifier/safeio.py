@@ -90,14 +90,30 @@ def _read(path, limit: int = MAX_READ):
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return None
-    with os.fdopen(fd, "rb") as f:
-        st = os.fstat(f.fileno())
-        if not stat.S_ISREG(st.st_mode) or st.st_size > limit:
-            return None
-        data = f.read(limit + 1)
-        if len(data) > limit:
-            return None
-        return data
+    try:
+        st = os.fstat(fd)
+    except OSError:
+        os.close(fd)
+        return None
+    if not stat.S_ISREG(st.st_mode) or st.st_size > limit:
+        os.close(fd)
+        return None
+    try:
+        f = os.fdopen(fd, "rb")
+    except OSError:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        return None
+    try:
+        with f:
+            data = f.read(limit + 1)
+            if len(data) > limit:
+                return None
+            return data
+    except OSError:
+        return None
 
 
 def _read_many(paths, limit: int, max_total: int):

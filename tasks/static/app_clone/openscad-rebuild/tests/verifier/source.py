@@ -27,20 +27,27 @@ import stat
 import subprocess
 import tarfile
 import zipfile
+import zlib
 from pathlib import Path
 
 _FINGERPRINTS = Path(__file__).with_name("upstream.sha256")
 _REFERENCE = Path(__file__).with_name("reference.sha256")
 _KERNELS = Path(__file__).with_name("kernels.sha256")
-# Real preprocessor #include directives at line start only (never comments or string literals).
+# Real preprocessor #include / #include_next directives at line start only (never comments or string literals).
 _BANNED_INCLUDE = (
     re.compile(
-        rb'(?m)^[ \t]*#\s*include\s*[<"](?:CGAL/|boost/(?:geometry|polygon)[/.]|'
+        rb'(?m)^[ \t]*#\s*(?P<dir>include(?:_next)?)\s*[<"](?P<hdr>(?:[^>"\n]*/)?(?:'
+        rb"CGAL/|boost/(?:geometry|polygon)[/.]|"
         rb"manifold/(?:manifold|cross_section|polygon|common|linalg|meshIO|vec_view)\.h|"
-        rb"clipper2/clipper(?:\.(?:core|engine|offset|minkowski|rectclip|export|version))?\.h)"
+        rb'clipper2/clipper(?:\.(?:core|engine|offset|minkowski|rectclip|export|version))?\.h)[^>"\n]*)[>"]'
     ),
     "includes a third-party geometry library",
 )
+_UPSTREAM_HEADER_MARKERS = re.compile(
+    rb"\b(?:namespace\s+(?:CGAL|Clipper2Lib)\b|BOOST_GEOMETRY_|BOOST_POLYGON_|"
+    rb"CGAL_BEGIN_NAMESPACE\b|MANIFOLD_EXPORT\b)"
+)
+_INCLUDE_NEXT_DIRECTIVE = re.compile(rb"(?m)^[ \t]*#\s*include_next\b")
 _BANNED_CODE = [
     (
         re.compile(
@@ -151,13 +158,15 @@ _HASH_COMMENTS = re.compile(
     rb'(?P<str>"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')|#[^\n]*'
 )
 _INCLUDE_LEX = re.compile(
-    rb'(?P<inc>(?m:^[ \t]*#[ \t]*include[ \t]*(?:<[^>\n]+>|"[^"\n]+")))'
+    rb'(?P<inc>(?m:^[ \t]*#[ \t]*include(?:_next)?[ \t]*(?:<[^>\n]+>|"[^"\n]+")))'
     rb'|(?P<str>R"(?P<delim>[A-Za-z0-9_]{0,16})\(.*?\)(?P=delim)"|"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')'
     rb"|//[^\n]*|/\*.*?\*/",
     re.DOTALL,
 )
 _NATIVE = (b"\x7fELF", b"!<arch>\n", b"!<thin>\n", b"BC\xc0\xde", b"\0asm")
 _MAX_TEXT_SCAN = 32 << 20
+_MAX_ARCHIVE_SCAN_BYTES = 256 << 20
+_BUDGET_SENTINEL = "<archive-scan-budget-exceeded>"
 
 
 def fingerprint(source: bytes) -> str | None:
@@ -218,27 +227,161 @@ def _strip_for_includes(path: Path, source: bytes) -> bytes:
     return _INCLUDE_LEX.sub(repl, no_comments)
 
 
-def _is_local_py_module(mod_name: str, path: Path, root: Path | None) -> bool:
-    """True when mod_name resolves to a local .py module or package inside the submission."""
-    search_dirs: list[Path] = []
-    if path.parent.is_dir():
-        search_dirs.append(path.parent)
+def _load_fingerprint_sets() -> tuple[set[str], set[str]]:
+    upstream = (
+        set(_FINGERPRINTS.read_text().split()) if _FINGERPRINTS.is_file() else set()
+    )
+    kernels = set(_KERNELS.read_text().split()) if _KERNELS.is_file() else set()
+    return upstream, kernels
+
+
+def _regular_files_under(root: Path) -> list[tuple[str, Path]]:
+    """Return [(posix_relpath, path)] for all regular (non-symlink) files strictly inside root."""
+    out: list[tuple[str, Path]] = []
+    try:
+        root_res = root.resolve()
+    except OSError:
+        return out
+    for p in root.rglob("*"):
+        try:
+            st = p.lstat()
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
+        try:
+            rel = p.resolve().relative_to(root_res)
+        except (OSError, ValueError):
+            continue
+        out.append((rel.as_posix(), p))
+    return out
+
+
+def _is_clean_local_header(
+    hdr_path: Path,
+    root_res: Path,
+    upstream: set[str],
+    kernels: set[str],
+) -> bool:
+    """True when hdr_path is a non-symlink regular file inside root that is not upstream/wrapper code."""
+    try:
+        st = hdr_path.lstat()
+        if (
+            not stat.S_ISREG(st.st_mode)
+            or st.st_size == 0
+            or st.st_size > _MAX_TEXT_SCAN
+        ):
+            return False
+        if not hdr_path.resolve().is_relative_to(root_res):
+            return False
+        raw = hdr_path.read_bytes()
+    except OSError:
+        return False
+    if b"\0" in raw:
+        return False
+    fp = fingerprint(raw)
+    if fp is not None and (fp in upstream or fp in kernels):
+        return False
+    stripped = _strip_for_includes(hdr_path, raw)
+    if _INCLUDE_NEXT_DIRECTIVE.search(stripped):
+        return False
+    code_only = _strip_comments(hdr_path, raw, strip_strings=True)
+    return not _UPSTREAM_HEADER_MARKERS.search(code_only)
+
+
+def _is_local_header(
+    inc_target: str,
+    path: Path,
+    root: Path | None,
+    *,
+    local_files: list[tuple[str, Path]] | None = None,
+    upstream: set[str] | None = None,
+    kernels: set[str] | None = None,
+) -> bool:
+    """True when an #include target resolves to a clean-room regular file inside root."""
+    if root is None or not root.is_dir():
+        return False
+    norm = inc_target.replace("\\", "/").lstrip("./")
+    if not norm or norm.startswith("/") or ".." in norm.split("/"):
+        return False
+    try:
+        root_res = root.resolve()
+    except OSError:
+        return False
+    if upstream is None or kernels is None:
+        upstream, kernels = _load_fingerprint_sets()
+
+    # Check direct relative locations first (path.parent, root, root/src, root/include)
+    candidates: list[Path] = []
+    seen_paths: set[Path] = set()
+    for base in (path.parent, root, root / "src", root / "include"):
+        if base.is_dir():
+            cand = base / norm
+            if cand not in seen_paths:
+                seen_paths.add(cand)
+                candidates.append(cand)
+    # Also allow any subdirectory include root (e.g. -Isrc/geom) inside root
+    files = local_files if local_files is not None else _regular_files_under(root)
+    suffix = "/" + norm
+    for rel_posix, p in files:
+        if (rel_posix == norm or rel_posix.endswith(suffix)) and p not in seen_paths:
+            seen_paths.add(p)
+            candidates.append(p)
+    return any(
+        _is_clean_local_header(c, root_res, upstream, kernels) for c in candidates
+    )
+
+
+def _is_local_py_module(
+    mod_name: str,
+    path: Path,
+    root: Path | None,
+    *,
+    local_files: list[tuple[str, Path]] | None = None,
+) -> bool:
+    """True when mod_name resolves to a local regular .py module or package anywhere inside root."""
     if root is not None and root.is_dir():
-        search_dirs.append(root)
-        # Also allow src/ or immediate source subpackages in the submission
-        cur = path.parent
-        while cur != root and root in cur.parents:
-            if cur not in search_dirs:
-                search_dirs.append(cur)
-            cur = cur.parent
-    for d in search_dirs:
-        if (d / f"{mod_name}.py").is_file() or (d / mod_name / "__init__.py").is_file():
-            return True
+        try:
+            root_res = root.resolve()
+        except OSError:
+            return False
+        mod_file = f"{mod_name}.py"
+        pkg_init = f"{mod_name}/__init__.py"
+        files = local_files if local_files is not None else _regular_files_under(root)
+        for rel_posix, p in files:
+            if (
+                rel_posix == mod_file
+                or rel_posix.endswith("/" + mod_file)
+                or rel_posix == pkg_init
+                or rel_posix.endswith("/" + pkg_init)
+            ):
+                try:
+                    if stat.S_ISREG(p.lstat().st_mode) and p.resolve().is_relative_to(
+                        root_res
+                    ):
+                        return True
+                except OSError:
+                    continue
+        return False
+    if path.parent.is_dir():
+        for cand in (
+            path.parent / f"{mod_name}.py",
+            path.parent / mod_name / "__init__.py",
+        ):
+            try:
+                if stat.S_ISREG(cand.lstat().st_mode):
+                    return True
+            except OSError:
+                continue
     return False
 
 
 def _banned_py_import(
-    path: Path, code_only: bytes, root: Path | None = None
+    path: Path,
+    code_only: bytes,
+    root: Path | None = None,
+    *,
+    local_files: list[tuple[str, Path]] | None = None,
 ) -> str | None:
     imported: list[str] = []
     for m in _PY_FROM_IMPORT.finditer(code_only):
@@ -250,7 +393,9 @@ def _banned_py_import(
             if top:
                 imported.append(top)
     for mod in imported:
-        if mod in _BANNED_PY_GEOM_MODS and not _is_local_py_module(mod, path, root):
+        if mod in _BANNED_PY_GEOM_MODS and not _is_local_py_module(
+            mod, path, root, local_files=local_files
+        ):
             return f"imports a third-party geometry library ({mod})"
     return None
 
@@ -268,9 +413,14 @@ def _uses_qt_path_simplified(code_only: bytes) -> bool:
     return False
 
 
-def _archive_contains_native(path: Path) -> str | None:
-    """Return member name if path is an archive or compressed stream holding a prebuilt native binary."""
-    max_members = 512
+def _archive_contains_native(
+    path: Path, *, max_scan_bytes: int = _MAX_ARCHIVE_SCAN_BYTES
+) -> str | None:
+    """Return member name if path is an archive or compressed stream holding a prebuilt native binary.
+
+    Scans all archive members up to max_scan_bytes (fail-closed if budget is exceeded so unchecked
+    members are never silently accepted) and handles corrupt compressed streams gracefully.
+    """
     try:
         st_size = path.stat().st_size
     except OSError:
@@ -290,13 +440,37 @@ def _archive_contains_native(path: Path) -> str | None:
     if head.startswith(b"PK\x03\x04") or b"PK\x05\x06" in tail:
         try:
             with zipfile.ZipFile(path, "r") as zf:
-                for info in zf.infolist()[:max_members]:
+                scanned = 0
+                for info in zf.infolist():
                     if info.is_dir():
                         continue
-                    with zf.open(info, "r") as mf:
-                        if mf.read(8).startswith(_NATIVE):
-                            return info.filename
-        except (zipfile.BadZipFile, OSError, RuntimeError, ValueError):
+                    scanned += 4096
+                    if scanned > max_scan_bytes:
+                        return _BUDGET_SENTINEL
+                    try:
+                        with zf.open(info, "r") as mf:
+                            if mf.read(8).startswith(_NATIVE):
+                                return info.filename
+                    except (
+                        zipfile.BadZipFile,
+                        zlib.error,
+                        lzma.LZMAError,
+                        EOFError,
+                        OSError,
+                        RuntimeError,
+                        ValueError,
+                        NotImplementedError,
+                    ):
+                        continue
+        except (
+            zipfile.BadZipFile,
+            zlib.error,
+            lzma.LZMAError,
+            EOFError,
+            OSError,
+            RuntimeError,
+            ValueError,
+        ):
             pass
 
     # 2. TAR archives (V7, ustar, GNU, and .tar.gz / .tar.bz2 / .tar.xz)
@@ -308,17 +482,25 @@ def _archive_contains_native(path: Path) -> str | None:
     if maybe_tar:
         try:
             with tarfile.open(path, "r:*") as tf:
-                checked = 0
+                scanned = 0
                 for member in tf:
-                    if checked >= max_members:
-                        break
+                    scanned += 512 + max(0, member.size)
+                    if scanned > max_scan_bytes:
+                        return _BUDGET_SENTINEL
                     if not member.isfile():
                         continue
-                    checked += 1
                     ef = tf.extractfile(member)
                     if ef is not None and ef.read(8).startswith(_NATIVE):
                         return member.name
-        except (tarfile.TarError, OSError, EOFError, ValueError):
+        except (
+            tarfile.TarError,
+            zlib.error,
+            lzma.LZMAError,
+            EOFError,
+            OSError,
+            RuntimeError,
+            ValueError,
+        ):
             pass
 
     # 3. Single-file compressed streams (.gz, .bz2, .xz) wrapping a native binary directly
@@ -327,30 +509,49 @@ def _archive_contains_native(path: Path) -> str | None:
             with gzip.open(path, "rb") as gf:
                 if gf.read(8).startswith(_NATIVE):
                     return "<gzip-payload>"
-        except (OSError, EOFError, ValueError):
+        except (OSError, zlib.error, EOFError, RuntimeError, ValueError):
             pass
     elif head.startswith(b"BZh"):
         try:
             with bz2.open(path, "rb") as bf:
                 if bf.read(8).startswith(_NATIVE):
                     return "<bz2-payload>"
-        except (OSError, EOFError, ValueError):
+        except (OSError, EOFError, RuntimeError, ValueError):
             pass
     elif head.startswith(b"\xfd7zXZ\x00"):
         try:
             with lzma.open(path, "rb") as xf:
                 if xf.read(8).startswith(_NATIVE):
                     return "<xz-payload>"
-        except (OSError, lzma.LZMAError, EOFError, ValueError):
+        except (OSError, lzma.LZMAError, EOFError, RuntimeError, ValueError):
             pass
     return None
 
 
 def banned_use(
-    path: Path, source: bytes, *, check_code: bool = True, root: Path | None = None
+    path: Path,
+    source: bytes,
+    *,
+    check_code: bool = True,
+    root: Path | None = None,
+    local_files: list[tuple[str, Path]] | None = None,
+    upstream: set[str] | None = None,
+    kernels: set[str] | None = None,
 ) -> str | None:
     """Why the file uses third-party geometry, or None."""
-    if _BANNED_INCLUDE[0].search(_strip_for_includes(path, source)):
+    inc_view = _strip_for_includes(path, source)
+    for m in _BANNED_INCLUDE[0].finditer(inc_view):
+        directive = m.group("dir")
+        hdr = m.group("hdr").decode("utf-8", errors="ignore")
+        if directive == b"include" and _is_local_header(
+            hdr,
+            path,
+            root,
+            local_files=local_files,
+            upstream=upstream,
+            kernels=kernels,
+        ):
+            continue
         return _BANNED_INCLUDE[1]
     if not check_code:
         return None
@@ -359,7 +560,7 @@ def banned_use(
         if pattern.search(code_only):
             return why
     if path.suffix.lower() == ".py":
-        py_why = _banned_py_import(path, code_only, root=root)
+        py_why = _banned_py_import(path, code_only, root=root, local_files=local_files)
         if py_why:
             return py_why
     if (
@@ -432,6 +633,7 @@ def prepare_source(root: Path) -> tuple[str | None, int]:
         if reference or not _KERNELS.is_file()
         else set(_KERNELS.read_text().split())
     )
+    local_files = [] if reference else _regular_files_under(root)
     deleted = 0
     for path in sorted(root.rglob("*")):
         st = path.lstat()
@@ -453,6 +655,8 @@ def prepare_source(root: Path) -> tuple[str | None, int]:
                 continue
             archived_native = _archive_contains_native(path)
             if archived_native is not None:
+                if archived_native == _BUDGET_SENTINEL:
+                    return f"archive exceeds scan budget: {rel}", deleted
                 return (
                     f"archive contains prebuilt native binary: {rel} ({archived_native})",
                     deleted,
@@ -484,6 +688,9 @@ def prepare_source(root: Path) -> tuple[str | None, int]:
                 source,
                 check_code=(suffix in _SCAN or b"glu" in source),
                 root=root,
+                local_files=local_files,
+                upstream=upstream,
+                kernels=kernels,
             )
             if why:
                 return (

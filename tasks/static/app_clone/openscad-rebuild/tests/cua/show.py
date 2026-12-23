@@ -31,6 +31,7 @@ reference-side reads.
 from __future__ import annotations
 
 import base64
+import collections
 import difflib
 import errno
 import hashlib
@@ -67,7 +68,7 @@ NOISE = re.compile(
 )
 # Tessellation-dependent mesh counts in console render summaries (matching gui_grade.py, CONSOLE_MESH_COUNTS).
 CONSOLE_MESH_COUNTS = re.compile(
-    r"(?m)^(\s*(?:Vertices|Facets|Triangles|Halfedges|Edges|Halffacets):\s*)\d+"
+    r"(?m)^(\s*(?:Vertices|Facets|Triangles|Halfedges|Edges|Halffacets):)\s*\d+"
 )
 _QUOTED_OR_NUM = re.compile(
     r'(?P<str>"(?:\\.|[^"\\])*")|(?P<num>(?<![A-Za-z0-9_])-?\d+\.?\d*(?:[eE][-+]?\d+)?(?![A-Za-z0-9_]))'
@@ -113,8 +114,136 @@ SVG_DIM_RE = re.compile(
 SVG_DRAW_TAGS = frozenset(
     {"path", "polygon", "polyline", "rect", "circle", "ellipse", "line"}
 )
-SVG_PATH_CMD_RE = re.compile(r"[MmLlHhVvCcSsQqTtAa]")
+SVG_PATH_TOKEN_RE = re.compile(
+    r"[MmLlHhVvCcSsQqTtAaZz]|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?"
+)
 SVG_NUM_RE = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
+
+
+def _svg_path_has_geometry(d: str) -> bool:
+    """True only when an SVG path contains a drawing command with non-zero geometric span."""
+    tokens = SVG_PATH_TOKEN_RE.findall(d)
+    if not tokens:
+        return False
+    cx = cy = sx = sy = 0.0
+    has_pt = False
+    cmd: str | None = None
+    i = 0
+    n = len(tokens)
+    while i < n:
+        tok = tokens[i]
+        if len(tok) == 1 and tok.isalpha():
+            cmd = tok
+            i += 1
+            if cmd in ("Z", "z"):
+                cx, cy = sx, sy
+                cmd = None
+            continue
+        if cmd is None:
+            return False
+        try:
+            if cmd in ("M", "m"):
+                if i + 1 >= n:
+                    break
+                x, y = float(tokens[i]), float(tokens[i + 1])
+                i += 2
+                if not (math.isfinite(x) and math.isfinite(y)):
+                    return False
+                if cmd == "m" and has_pt:
+                    cx += x
+                    cy += y
+                else:
+                    cx, cy = x, y
+                sx, sy = cx, cy
+                has_pt = True
+                cmd = "l" if cmd == "m" else "L"
+            elif cmd in ("L", "l", "T", "t"):
+                if i + 1 >= n:
+                    break
+                x, y = float(tokens[i]), float(tokens[i + 1])
+                i += 2
+                if not (math.isfinite(x) and math.isfinite(y)):
+                    return False
+                nx, ny = (cx + x, cy + y) if cmd.islower() else (x, y)
+                if has_pt and (nx != cx or ny != cy):
+                    return True
+                cx, cy = nx, ny
+                has_pt = True
+            elif cmd in ("H", "h"):
+                x = float(tokens[i])
+                i += 1
+                if not math.isfinite(x):
+                    return False
+                nx = cx + x if cmd == "h" else x
+                if has_pt and nx != cx:
+                    return True
+                cx = nx
+                has_pt = True
+            elif cmd in ("V", "v"):
+                y = float(tokens[i])
+                i += 1
+                if not math.isfinite(y):
+                    return False
+                ny = cy + y if cmd == "v" else y
+                if has_pt and ny != cy:
+                    return True
+                cy = ny
+                has_pt = True
+            elif cmd in ("C", "c"):
+                if i + 5 >= n:
+                    break
+                vals = [float(tokens[i + k]) for k in range(6)]
+                i += 6
+                if not all(math.isfinite(v) for v in vals):
+                    return False
+                pts = (
+                    [
+                        (cx + vals[0], cy + vals[1]),
+                        (cx + vals[2], cy + vals[3]),
+                        (cx + vals[4], cy + vals[5]),
+                    ]
+                    if cmd == "c"
+                    else [(vals[0], vals[1]), (vals[2], vals[3]), (vals[4], vals[5])]
+                )
+                if has_pt and any(px != cx or py != cy for px, py in pts):
+                    return True
+                cx, cy = pts[-1]
+                has_pt = True
+            elif cmd in ("S", "s", "Q", "q"):
+                if i + 3 >= n:
+                    break
+                vals = [float(tokens[i + k]) for k in range(4)]
+                i += 4
+                if not all(math.isfinite(v) for v in vals):
+                    return False
+                pts = (
+                    [(cx + vals[0], cy + vals[1]), (cx + vals[2], cy + vals[3])]
+                    if cmd.islower()
+                    else [(vals[0], vals[1]), (vals[2], vals[3])]
+                )
+                if has_pt and any(px != cx or py != cy for px, py in pts):
+                    return True
+                cx, cy = pts[-1]
+                has_pt = True
+            elif cmd in ("A", "a"):
+                if i + 6 >= n:
+                    break
+                vals = [float(tokens[i + k]) for k in range(7)]
+                i += 7
+                if not all(math.isfinite(v) for v in vals):
+                    return False
+                nx, ny = (
+                    (cx + vals[5], cy + vals[6]) if cmd == "a" else (vals[5], vals[6])
+                )
+                if has_pt and (nx != cx or ny != cy):
+                    return True
+                cx, cy = nx, ny
+                has_pt = True
+            else:
+                return False
+        except ValueError:
+            return False
+    return False
 
 
 def _svg_el_has_geometry(el: ET.Element) -> bool:
@@ -122,10 +251,13 @@ def _svg_el_has_geometry(el: ET.Element) -> bool:
     if tag not in SVG_DRAW_TAGS:
         return False
     if tag == "path":
-        d = el.attrib.get("d", "")
-        return bool(SVG_PATH_CMD_RE.search(d) and SVG_NUM_RE.search(d))
+        return _svg_path_has_geometry(el.attrib.get("d", ""))
     if tag in ("polygon", "polyline"):
-        return len(SVG_NUM_RE.findall(el.attrib.get("points", ""))) >= 4
+        nums = [float(x) for x in SVG_NUM_RE.findall(el.attrib.get("points", ""))]
+        if len(nums) < 4:
+            return False
+        pts = [(nums[k], nums[k + 1]) for k in range(0, len(nums) - 1, 2)]
+        return len(set(pts)) >= 2
     if tag == "rect":
         w, _ = _parse_svg_dim(el.attrib.get("width"))
         h, _ = _parse_svg_dim(el.attrib.get("height"))
@@ -153,7 +285,7 @@ def as_compared(text: str) -> tuple[str, int]:
     for path, name in PLACES:
         text = text.replace(path, name)
     rows = text.splitlines()
-    kept = [CONSOLE_MESH_COUNTS.sub(r"\1N", r) for r in rows if not NOISE.match(r)]
+    kept = [CONSOLE_MESH_COUNTS.sub(r"\1 N", r) for r in rows if not NOISE.match(r)]
     return "\n".join(kept), len(rows) - len(kept)
 
 
@@ -293,10 +425,23 @@ def _read_confined(
         return None, f"cannot open: {e.strerror}", None
     finally:
         os.close(dir_fd)
-    with os.fdopen(fd, "rb") as f:
-        st = os.fstat(f.fileno())
-        if not stat.S_ISREG(st.st_mode):
-            return None, "not a regular file", None
+    try:
+        st = os.fstat(fd)
+    except OSError as e:
+        os.close(fd)
+        return None, f"cannot stat: {e.strerror}", None
+    if not stat.S_ISREG(st.st_mode):
+        os.close(fd)
+        return None, "not a regular file", None
+    try:
+        f = os.fdopen(fd, "rb")
+    except OSError as e:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        return None, f"cannot open: {e.strerror}", None
+    with f:
         h, first, seen = hashlib.sha256(), b"", 0
         while seen < MAX_HASH:
             block = f.read(1 << 20)
@@ -727,11 +872,137 @@ def _json_strict_equal(a, b) -> bool:
     return type(a) is type(b) and a == b
 
 
+def _analyze_triangles(
+    tris: list[
+        tuple[
+            tuple[float, float, float],
+            tuple[float, float, float],
+            tuple[float, float, float],
+        ]
+    ],
+    bounds: list[list[float]] | None,
+) -> dict:
+    """Compute surface area, signed volume, topology sanity (duplicate faces, watertightness,
+    normal flux closedness), area-weighted centroid, and 6-axis directional projected areas."""
+    if not tris or bounds is None:
+        return {
+            "area": 0.0,
+            "volume": 0.0,
+            "unique_faces": 0,
+            "duplicate_faces": 0,
+            "degenerate_faces": 0,
+            "unpaired_half_edges": 0,
+            "watertight": False,
+            "flux_ratio": 0.0,
+            "area_centroid": None,
+            "dir_area": (0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        }
+    diag = math.sqrt(sum((bounds[i][1] - bounds[i][0]) ** 2 for i in range(3))) or 1.0
+    eps = max(diag * 1e-5, 1e-7)
+    area_eps = 1e-12 * diag * diag
+
+    def qpt(p: tuple[float, float, float]) -> tuple[int, int, int]:
+        return (round(p[0] / eps), round(p[1] / eps), round(p[2] / eps))
+
+    total_area = 0.0
+    total_vol = 0.0
+    flux_x = flux_y = flux_z = 0.0
+    cx_sum = cy_sum = cz_sum = 0.0
+    dir_pos = [0.0, 0.0, 0.0]
+    dir_neg = [0.0, 0.0, 0.0]
+    seen_faces: set[tuple[tuple[int, int, int], ...]] = set()
+    duplicate_faces = 0
+    degenerate_faces = 0
+    half_edges: collections.Counter[
+        tuple[tuple[int, int, int], tuple[int, int, int]]
+    ] = collections.Counter()
+
+    for p0, p1, p2 in tris:
+        e1x, e1y, e1z = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+        e2x, e2y, e2z = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
+        nx = 0.5 * (e1y * e2z - e1z * e2y)
+        ny = 0.5 * (e1z * e2x - e1x * e2z)
+        nz = 0.5 * (e1x * e2y - e1y * e2x)
+        da = math.sqrt(nx * nx + ny * ny + nz * nz)
+        vx = p1[1] * p2[2] - p1[2] * p2[1]
+        vy = p1[2] * p2[0] - p1[0] * p2[2]
+        vz = p1[0] * p2[1] - p1[1] * p2[0]
+        dv = (p0[0] * vx + p0[1] * vy + p0[2] * vz) / 6.0
+        total_area += da
+        total_vol += dv
+        flux_x += nx
+        flux_y += ny
+        flux_z += nz
+        if da > 0.0:
+            cx_sum += da * (p0[0] + p1[0] + p2[0]) / 3.0
+            cy_sum += da * (p0[1] + p1[1] + p2[1]) / 3.0
+            cz_sum += da * (p0[2] + p1[2] + p2[2]) / 3.0
+            for idx_axis, ncomp in enumerate((nx, ny, nz)):
+                if ncomp >= 0.0:
+                    dir_pos[idx_axis] += ncomp
+                else:
+                    dir_neg[idx_axis] -= ncomp
+        q0, q1, q2 = qpt(p0), qpt(p1), qpt(p2)
+        if q0 == q1 or q1 == q2 or q0 == q2 or da <= area_eps:
+            degenerate_faces += 1
+            continue
+        fkey = tuple(sorted((q0, q1, q2)))
+        if fkey in seen_faces:
+            duplicate_faces += 1
+        else:
+            seen_faces.add(fkey)
+        half_edges[(q0, q1)] += 1
+        half_edges[(q1, q2)] += 1
+        half_edges[(q2, q0)] += 1
+
+    unpaired = 0
+    visited_edges: set[tuple[tuple[int, int, int], tuple[int, int, int]]] = set()
+    for u, v in half_edges:
+        ekey = (u, v) if u <= v else (v, u)
+        if ekey in visited_edges:
+            continue
+        visited_edges.add(ekey)
+        unpaired += abs(half_edges[(u, v)] - half_edges[(v, u)])
+
+    flux_norm = math.sqrt(flux_x * flux_x + flux_y * flux_y + flux_z * flux_z)
+    flux_ratio = flux_norm / total_area if total_area > 0.0 else 0.0
+    area_centroid = (
+        (cx_sum / total_area, cy_sum / total_area, cz_sum / total_area)
+        if total_area > 0.0
+        else None
+    )
+    unique_faces = len(seen_faces)
+    return {
+        "area": total_area,
+        "volume": total_vol,
+        "unique_faces": unique_faces,
+        "duplicate_faces": duplicate_faces,
+        "degenerate_faces": degenerate_faces,
+        "unpaired_half_edges": unpaired,
+        "watertight": unique_faces >= 4 and duplicate_faces == 0 and unpaired == 0,
+        "flux_ratio": flux_ratio,
+        "area_centroid": area_centroid,
+        "dir_area": (
+            dir_pos[0],
+            dir_neg[0],
+            dir_pos[1],
+            dir_neg[1],
+            dir_pos[2],
+            dir_neg[2],
+        ),
+    }
+
+
 def inspect_mesh(ext: str, data: bytes) -> dict:
     """Validate STL, OFF, or OBJ mesh records, finite coordinates, face indices, area, volume, and bounds."""
     bounds: list[list[float]] | None = None
-    total_area = 0.0
-    total_vol = 0.0
+    tris: list[
+        tuple[
+            tuple[float, float, float],
+            tuple[float, float, float],
+            tuple[float, float, float],
+        ]
+    ] = []
     if ext == "stl":
         if len(data) >= 84:
             ntris = struct.unpack_from("<I", data, 80)[0]
@@ -752,16 +1023,13 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
                     p2 = (vals[9], vals[10], vals[11])
                     for p in (p0, p1, p2):
                         bounds = _update_bounds(bounds, p[0], p[1], p[2])
-                    da, dv = _tri_area_vol(p0, p1, p2)
-                    total_area += da
-                    total_vol += dv
+                    tris.append((p0, p1, p2))
                 return {
                     "ok": True,
                     "kind": "binary STL",
                     "faces": ntris,
                     "bounds": bounds,
-                    "area": total_area,
-                    "volume": total_vol,
+                    **_analyze_triangles(tris, bounds),
                 }
         txt = text_of(data)
         if txt is None or not txt.lstrip().lower().startswith("solid"):
@@ -849,9 +1117,7 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
                             "ok": False,
                             "error": f"ASCII STL facet has {len(tri_verts)} vertices (expected 3)",
                         }
-                    da, dv = _tri_area_vol(tri_verts[0], tri_verts[1], tri_verts[2])
-                    total_area += da
-                    total_vol += dv
+                    tris.append((tri_verts[0], tri_verts[1], tri_verts[2]))
                     faces += 1
                     state = "after_loop"
                 else:
@@ -885,8 +1151,7 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
             "kind": "ASCII STL",
             "faces": faces,
             "bounds": bounds,
-            "area": total_area,
-            "volume": total_vol,
+            **_analyze_triangles(tris, bounds),
         }
 
     if ext == "off":
@@ -938,19 +1203,14 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
             if k < 3 or len(fidx) != k or any(i < 0 or i >= nv for i in fidx):
                 return {"ok": False, "error": "OFF face index out of range"}
             for j in range(1, k - 1):
-                da, dv = _tri_area_vol(
-                    vlist[fidx[0]], vlist[fidx[j]], vlist[fidx[j + 1]]
-                )
-                total_area += da
-                total_vol += dv
+                tris.append((vlist[fidx[0]], vlist[fidx[j]], vlist[fidx[j + 1]]))
         return {
             "ok": True,
             "kind": "OFF",
             "vertices": nv,
             "faces": nf,
             "bounds": bounds,
-            "area": total_area,
-            "volume": total_vol,
+            **_analyze_triangles(tris, bounds),
         }
 
     if ext == "obj":
@@ -1005,11 +1265,7 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
                         }
                     fidx.append(vi - 1 if vi > 0 else nv + vi)
                 for j in range(1, len(fidx) - 1):
-                    da, dv = _tri_area_vol(
-                        vlist[fidx[0]], vlist[fidx[j]], vlist[fidx[j + 1]]
-                    )
-                    total_area += da
-                    total_vol += dv
+                    tris.append((vlist[fidx[0]], vlist[fidx[j]], vlist[fidx[j + 1]]))
                 nf += 1
         if not vlist or nf == 0:
             return {"ok": False, "error": f"OBJ is empty (v={len(vlist)}, f={nf})"}
@@ -1019,8 +1275,7 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
             "vertices": len(vlist),
             "faces": nf,
             "bounds": bounds,
-            "area": total_area,
-            "volume": total_vol,
+            **_analyze_triangles(tris, bounds),
         }
 
     return {"ok": False, "error": f"unsupported mesh extension .{ext}"}
@@ -1270,17 +1525,20 @@ def inspect_3mf_model(raw_txt: str) -> dict:
                             _parse_3mf_xform(it.attrib.get("transform")),
                         )
                     )
-    if not build_items:
-        build_items = [(oid, None) for oid in objects]
 
     bounds: list[list[float]] | None = None
-    total_area = 0.0
-    total_vol = 0.0
+    inst_tris: list[
+        tuple[
+            tuple[float, float, float],
+            tuple[float, float, float],
+            tuple[float, float, float],
+        ]
+    ] = []
     total_faces = 0
     total_verts = 0
 
     def walk(oid: str, xf: tuple[float, ...] | None, seen: frozenset[str]) -> None:
-        nonlocal bounds, total_area, total_vol, total_faces, total_verts
+        nonlocal bounds, total_faces, total_verts
         if oid not in objects or oid in seen:
             return
         seen = seen | {oid}
@@ -1291,9 +1549,7 @@ def inspect_3mf_model(raw_txt: str) -> dict:
             for p in tverts:
                 bounds = _update_bounds(bounds, p[0], p[1], p[2])
             for v1, v2, v3 in tris:
-                da, dv = _tri_area_vol(tverts[v1], tverts[v2], tverts[v3])
-                total_area += da
-                total_vol += dv
+                inst_tris.append((tverts[v1], tverts[v2], tverts[v3]))
                 total_faces += 1
         for cid, cx in comps:
             walk(cid, _compose_3mf_xform(cx, xf), seen)
@@ -1305,11 +1561,11 @@ def inspect_3mf_model(raw_txt: str) -> dict:
         "ok": True,
         "unit": unit,
         "meta": meta,
+        "build_items": len(build_items),
         "vertices": total_verts,
         "faces": total_faces,
         "bounds": bounds,
-        "area": total_area,
-        "volume": total_vol,
+        **_analyze_triangles(inst_tris, bounds),
     }
 
 
@@ -1339,9 +1595,513 @@ def _meshes_match(
         return False, f"volume differs: {abs(vs):.6g} vs {abs(vr):.6g}"
     if abs(vr) > 1e-4 * (diag**3) and (vs * vr < 0):
         return False, f"inverted winding: signed volume {vs:.6g} vs {vr:.6g}"
+    if mr.get("duplicate_faces", 0) == 0 and ms.get("duplicate_faces", 0) > 0:
+        return (
+            False,
+            f"mesh has {ms['duplicate_faces']} duplicate face(s) (unique={ms.get('unique_faces')}, total={ms.get('faces')})",
+        )
+    if mr.get("unique_faces", 0) >= 4 and ms.get("unique_faces", 0) < 4:
+        return (
+            False,
+            f"mesh has too few unique faces ({ms.get('unique_faces')} vs {mr.get('unique_faces')})",
+        )
+    if mr.get("watertight") and not ms.get("watertight"):
+        return (
+            False,
+            f"mesh is not watertight (unpaired_half_edges={ms.get('unpaired_half_edges')}, "
+            f"duplicate_faces={ms.get('duplicate_faces')})",
+        )
+    if mr.get("flux_ratio", 1.0) < 1e-3 and ms.get("flux_ratio", 0.0) > 1e-2:
+        return (
+            False,
+            f"mesh is not closed (normal flux ratio={ms['flux_ratio']:.4f})",
+        )
+    cs, cr = ms.get("area_centroid"), mr.get("area_centroid")
+    if cs is not None and cr is not None:
+        cdist = math.sqrt(sum((cs[i] - cr[i]) ** 2 for i in range(3)))
+        if cdist > 0.02 * diag + 1e-4:
+            return False, f"surface centroid differs: dist={cdist:.4g}"
+    ds, dr = ms.get("dir_area"), mr.get("dir_area")
+    if ds is not None and dr is not None:
+        dtol = rel_geom * max(ar, 1e-9) + 1e-6
+        if any(abs(x - y) > dtol for x, y in zip(ds, dr)):
+            return False, "directional surface area distribution differs"
     return (
         True,
         f"bounds/area/volume match (area={as_:.6g}, vol={abs(vs):.6g}, max_bound_diff={max_d:.4g})",
+    )
+
+
+# ------------------------------------------------------------------ stdlib DXF inspection
+def _dxf_expand_bulge(
+    p0: tuple[float, float], p1: tuple[float, float], bulge: float, n_seg: int = 16
+) -> list[tuple[float, float]]:
+    """Sample intermediate points along a DXF bulge circular arc from p0 to p1 (excluding p0, including p1)."""
+    if abs(bulge) <= 1e-9:
+        return [p1]
+    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+    chord = math.hypot(dx, dy)
+    if chord <= 1e-12:
+        return [p1]
+    theta = 4.0 * math.atan(bulge)
+    sin_half = math.sin(theta * 0.5)
+    if abs(sin_half) <= 1e-12:
+        return [p1]
+    radius = chord / (2.0 * abs(sin_half))
+    # Distance from midpoint of chord to arc center along left normal
+    sag_offset = (chord * 0.5) * (1.0 - bulge * bulge) / (2.0 * bulge)
+    mx, my = 0.5 * (p0[0] + p1[0]), 0.5 * (p0[1] + p1[1])
+    nx, ny = -dy / chord, dx / chord
+    cx, cy = mx + nx * sag_offset, my + ny * sag_offset
+    a0 = math.atan2(p0[1] - cy, p0[0] - cx)
+    steps = max(4, min(64, int(math.ceil(abs(theta) / (math.pi / n_seg)))))
+    pts = [
+        (
+            cx + radius * math.cos(a0 + theta * k / steps),
+            cy + radius * math.sin(a0 + theta * k / steps),
+        )
+        for k in range(1, steps)
+    ]
+    pts.append(p1)
+    return pts
+
+
+def _dxf_poly_area(ring: list[tuple[float, float]]) -> float:
+    n = len(ring)
+    if n < 3:
+        return 0.0
+    s = 0.0
+    for i in range(n):
+        x0, y0 = ring[i]
+        x1, y1 = ring[(i + 1) % n]
+        s += x0 * y1 - x1 * y0
+    return abs(0.5 * s)
+
+
+def _dxf_ring_perimeter(ring: list[tuple[float, float]]) -> float:
+    n = len(ring)
+    if n < 2:
+        return 0.0
+    return sum(
+        math.hypot(ring[(i + 1) % n][0] - ring[i][0], ring[(i + 1) % n][1] - ring[i][1])
+        for i in range(n)
+    )
+
+
+def _dxf_point_in_ring(
+    pt: tuple[float, float], ring: list[tuple[float, float]]
+) -> bool:
+    px, py = pt
+    inside = False
+    n = len(ring)
+    for i in range(n):
+        x0, y0 = ring[i]
+        x1, y1 = ring[(i + 1) % n]
+        if (y0 > py) != (y1 > py):
+            x_int = x0 + (py - y0) * (x1 - x0) / (y1 - y0)
+            if px < x_int:
+                inside = not inside
+    return inside
+
+
+def _dxf_ring_interior_point(
+    ring: list[tuple[float, float]],
+) -> tuple[float, float] | None:
+    """Return a point strictly inside a simple 2D polygon using horizontal scanline bisection."""
+    ys = sorted({p[1] for p in ring})
+    if len(ys) < 2:
+        return None
+    y_scan = 0.5 * (ys[0] + ys[1])
+    xs: list[float] = []
+    n = len(ring)
+    for i in range(n):
+        x0, y0 = ring[i]
+        x1, y1 = ring[(i + 1) % n]
+        if (y0 > y_scan) != (y1 > y_scan):
+            xs.append(x0 + (y_scan - y0) * (x1 - x0) / (y1 - y0))
+    if len(xs) < 2:
+        return ring[0]
+    xs.sort()
+    return (0.5 * (xs[0] + xs[1]), y_scan)
+
+
+def _dxf_stitch_segments(
+    segs: list[tuple[tuple[float, float], tuple[float, float]]],
+) -> tuple[list[list[tuple[float, float]]], int]:
+    """Assemble connected 2D line segments into closed rings; return (rings, open_segment_count)."""
+    if not segs:
+        return [], 0
+    eps = 1e-5
+
+    def q(p: tuple[float, float]) -> tuple[int, int]:
+        return (round(p[0] / eps), round(p[1] / eps))
+
+    adj: dict[tuple[int, int], list[int]] = collections.defaultdict(list)
+    qsegs: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    for i, (p0, p1) in enumerate(segs):
+        a, b = q(p0), q(p1)
+        qsegs.append((a, b))
+        adj[a].append(i)
+        adj[b].append(i)
+
+    used = [False] * len(segs)
+    rings: list[list[tuple[float, float]]] = []
+    open_count = 0
+    for i in range(len(segs)):
+        if used[i]:
+            continue
+        a, b = qsegs[i]
+        if a == b:
+            used[i] = True
+            open_count += 1
+            continue
+        # Only trace simple degree-2 loops cleanly; non-cycle or branching edges count as open
+        used[i] = True
+        chain_pts = [segs[i][0], segs[i][1]]
+        start_q, cur_q = a, b
+        chain_ids = [i]
+        closed = False
+        while True:
+            if cur_q == start_q and len(chain_ids) >= 3:
+                closed = True
+                break
+            nxt = [ei for ei in adj[cur_q] if not used[ei]]
+            if not nxt:
+                break
+            ei = nxt[0]
+            used[ei] = True
+            chain_ids.append(ei)
+            ea, eb = qsegs[ei]
+            if ea == cur_q:
+                chain_pts.append(segs[ei][1])
+                cur_q = eb
+            else:
+                chain_pts.append(segs[ei][0])
+                cur_q = ea
+        if closed:
+            rings.append(chain_pts[:-1])
+        else:
+            open_count += len(chain_ids)
+    return rings, open_count
+
+
+def inspect_dxf(data: bytes) -> dict:
+    """Pure-stdlib ASCII DXF parser validating ENTITIES, 2D bounds, even-odd area, and perimeter."""
+    txt = text_of(data)
+    if txt is None:
+        return {"ok": False, "error": "DXF is binary/unreadable"}
+    lines = txt.splitlines()
+    if len(lines) < 4:
+        return {"ok": False, "error": "DXF file is too short"}
+    pairs: list[tuple[int, str]] = []
+    idx = 0
+    n = len(lines)
+    while idx + 1 < n:
+        c_raw = lines[idx].strip()
+        val = lines[idx + 1].strip()
+        idx += 2
+        if not c_raw:
+            continue
+        try:
+            code = int(c_raw)
+        except ValueError:
+            return {"ok": False, "error": f"invalid DXF group code {c_raw!r}"}
+        pairs.append((code, val))
+
+    # Locate ENTITIES section
+    ent_start = ent_end = -1
+    i = 0
+    while i < len(pairs):
+        if (
+            pairs[i] == (0, "SECTION")
+            and i + 1 < len(pairs)
+            and pairs[i + 1] == (2, "ENTITIES")
+        ):
+            ent_start = i + 2
+            j = ent_start
+            while j < len(pairs) and pairs[j] != (0, "ENDSEC"):
+                j += 1
+            ent_end = j
+            break
+        i += 1
+    if ent_start < 0 or ent_end < 0:
+        return {"ok": False, "error": "DXF missing ENTITIES section"}
+
+    rings: list[list[tuple[float, float]]] = []
+    segs: list[tuple[tuple[float, float], tuple[float, float]]] = []
+    extras: collections.Counter[str] = collections.Counter()
+    entity_count = 0
+
+    def _f(v: str) -> float:
+        x = float(v)
+        if not math.isfinite(x):
+            raise ValueError("non-finite coordinate")
+        return x
+
+    def _add_poly(
+        verts_with_bulge: list[tuple[float, float, float]], closed_flag: bool
+    ) -> None:
+        if len(verts_with_bulge) < 2:
+            extras["DEGENERATE_POLY"] += 1
+            return
+        pts_raw = [(x, y) for x, y, _ in verts_with_bulge]
+        is_closed = closed_flag or (
+            len(pts_raw) >= 4
+            and math.hypot(
+                pts_raw[0][0] - pts_raw[-1][0], pts_raw[0][1] - pts_raw[-1][1]
+            )
+            <= 1e-5
+        )
+        if (
+            is_closed
+            and len(pts_raw) >= 4
+            and math.hypot(
+                pts_raw[0][0] - pts_raw[-1][0], pts_raw[0][1] - pts_raw[-1][1]
+            )
+            <= 1e-5
+        ):
+            verts_with_bulge = verts_with_bulge[:-1]
+        if len(verts_with_bulge) < 2:
+            extras["DEGENERATE_POLY"] += 1
+            return
+        expanded: list[tuple[float, float]] = [
+            (verts_with_bulge[0][0], verts_with_bulge[0][1])
+        ]
+        nv = len(verts_with_bulge)
+        edge_count = nv if is_closed else nv - 1
+        for k in range(edge_count):
+            x0, y0, b0 = verts_with_bulge[k]
+            x1, y1, _ = verts_with_bulge[(k + 1) % nv]
+            seg_pts = _dxf_expand_bulge((x0, y0), (x1, y1), b0)
+            expanded.extend(seg_pts)
+        if is_closed:
+            if (
+                len(expanded) >= 2
+                and math.hypot(
+                    expanded[0][0] - expanded[-1][0], expanded[0][1] - expanded[-1][1]
+                )
+                <= 1e-5
+            ):
+                expanded = expanded[:-1]
+            if len(expanded) >= 3:
+                rings.append(expanded)
+            else:
+                extras["DEGENERATE_POLY"] += 1
+        else:
+            for k in range(len(expanded) - 1):
+                segs.append((expanded[k], expanded[k + 1]))
+
+    # Parse entities sequentially
+    p_idx = ent_start
+    try:
+        while p_idx < ent_end:
+            code, val = pairs[p_idx]
+            if code != 0:
+                p_idx += 1
+                continue
+            etype = val.upper()
+            p_idx += 1
+            # Collect this entity's pairs up to next code 0
+            epairs: list[tuple[int, str]] = []
+            while p_idx < ent_end and pairs[p_idx][0] != 0:
+                epairs.append(pairs[p_idx])
+                p_idx += 1
+            if etype == "LWPOLYLINE":
+                entity_count += 1
+                closed_flag = False
+                vlist: list[tuple[float, float, float]] = []
+                cur_x: float | None = None
+                cur_y: float | None = None
+                cur_b = 0.0
+                for c, v in epairs:
+                    if c == 70:
+                        closed_flag = bool(int(float(v)) & 1)
+                    elif c == 10:
+                        if cur_x is not None and cur_y is not None:
+                            vlist.append((cur_x, cur_y, cur_b))
+                            cur_y = None
+                            cur_b = 0.0
+                        cur_x = _f(v)
+                    elif c == 20:
+                        cur_y = _f(v)
+                    elif c == 42:
+                        cur_b = _f(v)
+                if cur_x is not None and cur_y is not None:
+                    vlist.append((cur_x, cur_y, cur_b))
+                _add_poly(vlist, closed_flag)
+            elif etype == "POLYLINE":
+                entity_count += 1
+                closed_flag = any(
+                    c == 70 and bool(int(float(v)) & 1) for c, v in epairs
+                )
+                vlist = []
+                while p_idx < ent_end:
+                    if pairs[p_idx] == (0, "SEQEND"):
+                        p_idx += 1
+                        while p_idx < ent_end and pairs[p_idx][0] != 0:
+                            p_idx += 1
+                        break
+                    if pairs[p_idx][0] == 0 and pairs[p_idx][1].upper() == "VERTEX":
+                        p_idx += 1
+                        vx = vy = None
+                        vb = 0.0
+                        while p_idx < ent_end and pairs[p_idx][0] != 0:
+                            vc, vv = pairs[p_idx]
+                            if vc == 10:
+                                vx = _f(vv)
+                            elif vc == 20:
+                                vy = _f(vv)
+                            elif vc == 42:
+                                vb = _f(vv)
+                            p_idx += 1
+                        if vx is not None and vy is not None:
+                            vlist.append((vx, vy, vb))
+                    else:
+                        break
+                _add_poly(vlist, closed_flag)
+            elif etype == "LINE":
+                entity_count += 1
+                d = {c: v for c, v in epairs}
+                if all(k in d for k in (10, 20, 11, 21)):
+                    segs.append(((_f(d[10]), _f(d[20])), (_f(d[11]), _f(d[21]))))
+                else:
+                    extras["LINE"] += 1
+            elif etype == "CIRCLE":
+                entity_count += 1
+                d = {c: v for c, v in epairs}
+                if all(k in d for k in (10, 20, 40)):
+                    cx, cy, r = _f(d[10]), _f(d[20]), abs(_f(d[40]))
+                    if r > 0:
+                        rings.append(
+                            [
+                                (
+                                    cx + r * math.cos(2 * math.pi * k / 64),
+                                    cy + r * math.sin(2 * math.pi * k / 64),
+                                )
+                                for k in range(64)
+                            ]
+                        )
+                    else:
+                        extras["CIRCLE"] += 1
+                else:
+                    extras["CIRCLE"] += 1
+            elif etype == "ARC":
+                entity_count += 1
+                d = {c: v for c, v in epairs}
+                if all(k in d for k in (10, 20, 40, 50, 51)):
+                    cx, cy, r = _f(d[10]), _f(d[20]), abs(_f(d[40]))
+                    a0 = math.radians(_f(d[50]))
+                    a1 = math.radians(_f(d[51]))
+                    if a1 <= a0:
+                        a1 += 2 * math.pi
+                    steps = max(8, int(math.ceil((a1 - a0) / (math.pi / 32))))
+                    pts = [
+                        (
+                            cx + r * math.cos(a0 + (a1 - a0) * k / steps),
+                            cy + r * math.sin(a0 + (a1 - a0) * k / steps),
+                        )
+                        for k in range(steps + 1)
+                    ]
+                    for k in range(len(pts) - 1):
+                        segs.append((pts[k], pts[k + 1]))
+                else:
+                    extras["ARC"] += 1
+            elif etype not in ("SEQEND", "VERTEX"):
+                entity_count += 1
+                extras[etype] += 1
+    except ValueError as e:
+        return {"ok": False, "error": f"malformed DXF entity: {e}"}
+
+    stitched_rings, open_segs = _dxf_stitch_segments(segs)
+    rings.extend(stitched_rings)
+    if open_segs:
+        extras["OPEN_SEGMENTS"] += open_segs
+
+    min_x = min_y = float("inf")
+    max_x = max_y = float("-inf")
+    for r in rings:
+        for x, y in r:
+            min_x = min(min_x, x)
+            max_x = max(max_x, x)
+            min_y = min(min_y, y)
+            max_y = max(max_y, y)
+    for p0, p1 in segs:
+        for x, y in (p0, p1):
+            min_x = min(min_x, x)
+            max_x = max(max_x, x)
+            min_y = min(min_y, y)
+            max_y = max(max_y, y)
+    bounds2d = (
+        [min_x, max_x, min_y, max_y]
+        if math.isfinite(min_x) and math.isfinite(min_y)
+        else None
+    )
+
+    # Even-odd net 2D area over closed rings
+    net_area = 0.0
+    if rings:
+        r_areas = [_dxf_poly_area(r) for r in rings]
+        r_pts = [_dxf_ring_interior_point(r) for r in rings]
+        for i, (r_area, pt) in enumerate(zip(r_areas, r_pts)):
+            if r_area <= 0.0 or pt is None:
+                continue
+            depth = sum(
+                1
+                for j, other in enumerate(rings)
+                if j != i and r_areas[j] > r_area and _dxf_point_in_ring(pt, other)
+            )
+            net_area += r_area if (depth % 2 == 0) else -r_area
+        net_area = abs(net_area)
+
+    perimeter = sum(_dxf_ring_perimeter(r) for r in rings)
+    return {
+        "ok": True,
+        "entities": entity_count,
+        "contours": len(rings),
+        "bounds": bounds2d,
+        "area": net_area,
+        "perimeter": perimeter,
+        "extras": dict(sorted(extras.items())),
+    }
+
+
+def _dxf_matches(
+    ds: dict, dr: dict, rel_bounds: float = 0.01, rel_geom: float = 0.02
+) -> tuple[bool, str]:
+    if ds["extras"] != dr["extras"]:
+        return (
+            False,
+            f"unexpected DXF entities: submission={ds['extras']} vs reference={dr['extras']}",
+        )
+    if (ds["contours"] > 0) != (dr["contours"] > 0) or (ds["entities"] > 0) != (
+        dr["entities"] > 0
+    ):
+        return (
+            False,
+            f"DXF geometry empty mismatch: submission entities={ds['entities']}/contours={ds['contours']} "
+            f"vs reference entities={dr['entities']}/contours={dr['contours']}",
+        )
+    if ds["bounds"] is None or dr["bounds"] is None:
+        return ds["bounds"] == dr["bounds"], "both empty DXF"
+    a, b = ds["bounds"], dr["bounds"]
+    diag = math.hypot(b[1] - b[0], b[3] - b[2]) or 1.0
+    max_d = max(abs(x - y) for x, y in zip(a, b))
+    btol = rel_bounds * diag + 1e-4
+    if max_d > btol:
+        return False, f"DXF bounds differ: max_bound_diff={max_d:.4g} (tol {btol:.4g})"
+    if abs(ds["area"] - dr["area"]) > rel_geom * max(dr["area"], 1e-9) + 1e-4:
+        return False, f"DXF area differs: {ds['area']:.6g} vs {dr['area']:.6g}"
+    if (
+        abs(ds["perimeter"] - dr["perimeter"])
+        > rel_geom * max(dr["perimeter"], 1e-9) + 1e-4
+    ):
+        return (
+            False,
+            f"DXF perimeter differs: {ds['perimeter']:.6g} vs {dr['perimeter']:.6g}",
+        )
+    return (
+        True,
+        f"bounds/area/perimeter match (area={ds['area']:.6g}, perimeter={ds['perimeter']:.6g}, max_bound_diff={max_d:.4g})",
     )
 
 
@@ -1490,7 +2250,11 @@ def cmd_png(args: list[str]) -> None:
 def cmd_file(args: list[str]) -> None:
     rel, lines = args[0], int(args[1]) if len(args) > 1 else 12
     ext = rel.rsplit(".", 1)[-1].lower() if "." in rel else ""
-    read_lim = MAX_BINARY_READ if ext in ("png", "stl", "off", "obj") else MAX_READ
+    read_lim = (
+        MAX_BINARY_READ
+        if ext in ("png", "stl", "off", "obj", "dxf", "svg")
+        else MAX_READ
+    )
     texts: list[str | None] = []
     datas: list[bytes | None] = []
     sums: list[str | None] = []
@@ -1563,6 +2327,28 @@ def cmd_file(args: list[str]) -> None:
             return
         ok_s, sdetail = _svg_matches(ms, mr)
         result(ok_s, f"({sdetail})")
+        return
+    if ext == "dxf":
+        ds = inspect_dxf(datas[0])
+        dr = inspect_dxf(datas[1])
+        for label, d in (("SUBMISSION", ds), ("REFERENCE", dr)):
+            if d["ok"]:
+                bpart = (
+                    f"[{d['bounds'][0]:.2f}..{d['bounds'][1]:.2f}, {d['bounds'][2]:.2f}..{d['bounds'][3]:.2f}]"
+                    if d["bounds"] is not None
+                    else "none"
+                )
+                print(
+                    f"{label} DXF: valid DXF, {d['entities']} entities ({d['contours']} closed contours), "
+                    f"area={d['area']:.6g}, perimeter={d['perimeter']:.6g}, bounds={bpart}"
+                )
+            else:
+                print(f"{label} DXF: INVALID ({d['error']})")
+        if not ds["ok"] or not dr["ok"]:
+            result(False, "(invalid DXF)")
+            return
+        ok_d, ddetail = _dxf_matches(ds, dr)
+        result(ok_d, f"(valid DXF geometry; {ddetail})")
         return
     if ext == "json" and texts[0] is not None and texts[1] is not None:
         try:
