@@ -157,10 +157,10 @@ output of `/cua/bin/inspect` commands. It does not read your notes.
   without pipes, redirection, `;` or `&&`. Only then does the judge read its output. Long output is
   shortened automatically, keeping its start and end (so never rely on raw `diff` alone for large
   files—use `numdiff`).
-- Use `bash` only to start, place and stop the programs and to inspect files the programs wrote
-  under `/cua`. Other commands that read files under `/cua/sub` are refused. Do not read anything
-  under `/app/rebuild`. Do not create or edit the files a criterion checks; only the programs may
-  write them.
+- Use `bash` only to start, place and stop the programs, run `/cua/bin/drag X1 Y1 X2 Y2 BUTTON` for
+  slow drags, and inspect files the programs wrote under `/cua`. Other commands that read files
+  under `/cua/sub` are refused. Do not read anything under `/app/rebuild`. Do not create or edit the
+  files a criterion checks; only the programs may write them.
 - Do every listed step of each criterion in both programs: a step that was not performed is
   missing evidence. Do not spend more than 55 turns on any one criterion; leave a criterion's
   remaining steps only when the submission clearly cannot do them.

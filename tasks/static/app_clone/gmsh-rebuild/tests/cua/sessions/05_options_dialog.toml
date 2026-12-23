@@ -30,7 +30,8 @@ a way level 1 does not describe; or the screenshots and command output do not sh
 meeting the conditions (a step was not done, or no screenshot follows the action).
 ''',
   '''
-Only this case: (1) holds but the recombined mesh or its numbers differ.
+Only this case: (1) holds, but the recombined mesh or its numbers fail beyond the clean-room
+allowances in the description.
 ''',
   '''
 Every condition is shown to hold for the submission and to match the reference.

@@ -124,3 +124,86 @@ def test_resolve_confined_ignores_non_path_args_even_under_cua_cwd(tmp_path, mon
     monkeypatch.chdir(tmp_path)
     assert inspect_tool.main(["grep", "sub", str(sub / "heatsink.geo")]) == 0
     assert "sub mesh" in capsys.readouterr().out
+
+
+def test_msh41_summary_flags_corrupt_elements_and_partitions():
+    def build_msh(elem_row="1 1 2 3 4", total_elems=1, part_section=""):
+        parts = [
+            "$MeshFormat", "4.1 0 8", "$EndMeshFormat",
+            *(part_section.splitlines() if part_section else []),
+            "$Nodes", "1 4 1 4", "3 1 0 4", "1", "2", "3", "4",
+            "0 0 0", "1 0 0", "0 1 0", "0 0 1", "$EndNodes",
+            "$Elements", f"1 {total_elems} 1 1", "3 1 4 1", elem_row, "$EndElements",
+        ]
+        return ("\n".join(parts) + "\n").encode()
+
+    good = inspect_tool._msh41_summary(build_msh())
+    assert good is not None and good["valid"] is True and good["status"] == "VALID"
+
+    bad_ref = inspect_tool._msh41_summary(build_msh(elem_row="1 1 2 3 999999999"))
+    assert bad_ref is not None and bad_ref["valid"] is False and bad_ref["status"] == "INVALID"
+    assert any("999999999" in e for e in bad_ref["errors"])
+
+    bad_arity = inspect_tool._msh41_summary(build_msh(elem_row="1 1 2 3"))
+    assert bad_arity is not None and bad_arity["valid"] is False and bad_arity["status"] == "INVALID"
+
+    bad_count = inspect_tool._msh41_summary(build_msh(total_elems=5))
+    assert bad_count is not None and bad_count["valid"] is False and bad_count["status"] == "INVALID"
+
+    bad_part = inspect_tool._msh41_summary(build_msh(
+        part_section="$PartitionedEntities\n3\n0\n0 0 0 1\n1 3 1 1 99 0 0 0 1 1 1 0 0\n$EndPartitionedEntities"
+    ))
+    assert bad_part is not None and bad_part["valid"] is False and bad_part["status"] == "INVALID"
+    assert any("partition id 99" in e for e in bad_part["errors"])
+
+
+def test_numdiff_opt_preserves_recent_and_default_file_names(tmp_path):
+    a = tmp_path / "a.opt"
+    b = tmp_path / "b.opt"
+    a.write_text(
+        'General.DefaultFileName = "/cua/sub/heatsink.geo";\n'
+        'General.RecentFile0 = "/cua/sub/heatsink.geo";\n'
+        'General.RecentFile1 = "/cua/sub/bracket.step";\n'
+    )
+    b.write_text(
+        'General.DefaultFileName = "/cua/ref/heatsink.geo";\n'
+        'General.RecentFile0 = "/cua/ref/heatsink.geo";\n'
+        'General.RecentFile1 = "/cua/ref/bracket.step";\n'
+    )
+    rc, _ = inspect_tool.numdiff_files(a, b, opt_mode=True)
+    assert rc == 0
+
+    swapped = tmp_path / "swapped.opt"
+    swapped.write_text(
+        'General.DefaultFileName = "/cua/ref/heatsink.geo";\n'
+        'General.RecentFile0 = "/cua/ref/bracket.step";\n'
+        'General.RecentFile1 = "/cua/ref/heatsink.geo";\n'
+    )
+    rc2, _ = inspect_tool.numdiff_files(a, swapped, opt_mode=True)
+    assert rc2 == 1
+
+    wrong_default = tmp_path / "wrong_default.opt"
+    wrong_default.write_text(b.read_text().replace("heatsink.geo", "other.geo", 1))
+    rc3, _ = inspect_tool.numdiff_files(a, wrong_default, opt_mode=True)
+    assert rc3 == 1
+
+
+def test_numdiff_pos_quotes_literal_and_rejects_fortran_d(tmp_path):
+    p1 = tmp_path / "a.pos"
+    p2 = tmp_path / "b.pos"
+    p1.write_text('View "step 1.0" {\nSP(0,0,0){1.0};\n};\n')
+    p2.write_text('View "step 1.0000001" {\nSP(0,0,0){1.0};\n};\n')
+    rc, _ = inspect_tool.numdiff_files(p1, p2)
+    assert rc == 1
+
+    p3 = tmp_path / "fortran.pos"
+    p3.write_text('View "step 1.0" {\nSP(0,0,0){1.0D+00};\n};\n')
+    rc2, _ = inspect_tool.numdiff_files(p1, p3)
+    assert rc2 == 1
+
+    # Fortran D exponents remain supported on .unv files
+    u1, u2 = tmp_path / "a.unv", tmp_path / "b.unv"
+    u1.write_text("  1.0000000000000000D+00\n")
+    u2.write_text("  1.0000000001000000D+00\n")
+    rc3, _ = inspect_tool.numdiff_files(u1, u2)
+    assert rc3 == 0

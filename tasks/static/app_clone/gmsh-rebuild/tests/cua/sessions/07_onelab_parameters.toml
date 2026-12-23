@@ -31,7 +31,8 @@ describe; or the screenshots and command output do not show the submission meeti
 step was not done, or no screenshot follows the action).
 ''',
   '''
-Only this case: the parameters are listed alike but the rebuilt model or its mesh differ.
+Only this case: the parameters are listed alike, but the rebuilt model or its mesh fail beyond the
+clean-room allowances in the description.
 ''',
   '''
 Every condition is shown to hold for the submission and to match the reference.

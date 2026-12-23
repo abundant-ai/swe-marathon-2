@@ -39,7 +39,9 @@ MAX_STDOUT = 1 << 20
 MAX_STDERR = 1 << 16
 MAX_NUMDIFF_BYTES = 64 * (1 << 20)
 
-NUM_RX = re.compile(rb"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+|[dD][+-]\d+)?")
+NUM_RX_STD = re.compile(rb"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+NUM_RX_UNV = re.compile(rb"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+|[dD][+-]\d+)?")
+QUOTE_RX = re.compile(rb'"(?:\\.|[^"\\])*"')
 WHOLE_RX = re.compile(rb"[-+]?\d+")
 REL_TOL = 1e-6
 ABS_TOL = 1e-12
@@ -47,6 +49,7 @@ ABS_TOL = 1e-12
 _STEP_STR = rb"(?:'(?:''|[^'])*'|\$)"
 _MASK_RULES = [
     (re.compile(rb"/cua/(?:sub|ref|models)/"), b"/cua/SIDE/"),
+    (re.compile(rb"/cua/home-(?:sub|ref)/"), b"/cua/home-SIDE/"),
     (re.compile(rb"/(?:opt/gold|app/rebuild)/(?:bin|lib)\b"), b"GMSH_PREFIX"),
     (re.compile(rb"\((Wall|CPU)[^)]*\)"), b"(TIME)"),
     (re.compile(rb"(Started|Stopped) on .*"), rb"\1 on DATE"),
@@ -64,10 +67,8 @@ _OPT_VOLATILE_LINE = re.compile(
     rb"General\.\w*(?:Position|Width|Height)\w*|"
     rb"General\.ExecutableFileName|"
     rb"General\.Build(?:Options|Info)|"
-    rb"General\.RecentFile\d*|"
     rb"General\.OptionsFileName|"
     rb"General\.SessionFileName|"
-    rb"General\.DefaultFileName|"
     rb"Mesh\.CpuTime|"
     rb"Mesh\.Nb\w+|"
     rb"Mesh\.(?:Min|Avg)Quality|"
@@ -160,8 +161,16 @@ def _mask_bytes(data: bytes) -> bytes:
     return data
 
 
+_MSH_ARITY = {
+    1: 2, 2: 3, 3: 4, 4: 4, 5: 8, 6: 6, 7: 5, 8: 3, 9: 6, 10: 9,
+    11: 10, 12: 27, 13: 18, 14: 14, 15: 1, 16: 8, 17: 20, 18: 15,
+    19: 13, 20: 9, 21: 10, 22: 12, 23: 15, 24: 15, 25: 21, 26: 4,
+    27: 5, 28: 6, 29: 20, 30: 35, 31: 56,
+}
+
+
 def _msh41_summary(data: bytes) -> dict | None:
-    """Extract compact structural/geometric summary from an ASCII MSH 4.1 file."""
+    """Extract and validate a compact structural/geometric summary from an ASCII MSH 4.1 file."""
     if not data.startswith(b"$MeshFormat\n4.1 0 "):
         return None
     lines = data.decode("utf-8", "replace").splitlines()
@@ -171,6 +180,7 @@ def _msh41_summary(data: bytes) -> dict | None:
     curved_edges = 0
     checked_edges = 0
     n_partitions = 0
+    errors: list[str] = []
     i = 0
     try:
         while i < len(lines):
@@ -183,56 +193,119 @@ def _msh41_summary(data: bytes) -> dict | None:
                     parts = lines[i].strip().split(None, 2)
                     phys.append((int(parts[0]), int(parts[1]), parts[2].strip('"')))
                     i += 1
+                if lines[i].strip() != "$EndPhysicalNames":
+                    errors.append("missing $EndPhysicalNames")
             elif ln == "$PartitionedEntities":
                 i += 1
                 n_partitions = int(lines[i].strip())
+                if n_partitions < 1:
+                    errors.append(f"invalid partition count {n_partitions}")
+                i += 1
+                n_ghost = int(lines[i].strip())
+                if n_ghost < 0:
+                    errors.append(f"invalid ghost count {n_ghost}")
+                i += 1 + max(0, n_ghost)
+                counts = [int(v) for v in lines[i].split()]
+                if len(counts) != 4 or any(c < 0 for c in counts):
+                    errors.append("invalid $PartitionedEntities counts header")
+                else:
+                    i += 1
+                    total_pent = sum(counts)
+                    if total_pent == 0:
+                        errors.append("empty $PartitionedEntities table")
+                    for dim, cnt in enumerate(counts):
+                        for _ in range(cnt):
+                            vals = lines[i].split()
+                            # tag, parentDim, parentTag, numPartitions, part[0..numPartitions-1], ...
+                            npart = int(vals[3])
+                            if npart < 1:
+                                errors.append("partitioned entity has zero partitions")
+                            for p_idx in range(npart):
+                                pid = int(vals[4 + p_idx])
+                                if not 1 <= pid <= n_partitions:
+                                    errors.append(f"partition id {pid} outside 1..{n_partitions}")
+                            i += 1
+                    if lines[i].strip() != "$EndPartitionedEntities":
+                        errors.append("missing $EndPartitionedEntities")
             elif ln == "$Nodes":
                 i += 1
-                nb_blocks = int(lines[i].split()[0])
+                hdr = [int(v) for v in lines[i].split()]
+                nb_blocks, total_nodes, min_tag, max_tag = hdr[0], hdr[1], hdr[2], hdr[3]
                 i += 1
+                parsed_nodes = 0
                 for _ in range(nb_blocks):
-                    n = int(lines[i].split()[3])
+                    bparts = [int(v) for v in lines[i].split()]
+                    n = bparts[3]
                     i += 1
                     tags = [int(lines[i + k]) for k in range(n)]
                     i += n
                     for k, tag in enumerate(tags):
-                        x, y, z = map(float, lines[i + k].split()[:3])
-                        nodes[tag] = (x, y, z)
+                        coords = [float(v) for v in lines[i + k].split()[:3]]
+                        if len(coords) != 3 or not all(math.isfinite(c) for c in coords):
+                            errors.append(f"invalid coordinates for node {tag}")
+                            continue
+                        if not (min_tag <= tag <= max_tag):
+                            errors.append(f"node tag {tag} outside [{min_tag}, {max_tag}]")
+                        nodes[tag] = (coords[0], coords[1], coords[2])
+                        parsed_nodes += 1
                     i += n
+                if parsed_nodes != total_nodes or len(nodes) != total_nodes:
+                    errors.append(f"$Nodes count mismatch: parsed {parsed_nodes}/{len(nodes)} vs header {total_nodes}")
+                if lines[i].strip() != "$EndNodes":
+                    errors.append("missing $EndNodes")
             elif ln == "$Elements":
                 i += 1
-                nb_blocks = int(lines[i].split()[0])
+                hdr = [int(v) for v in lines[i].split()]
+                nb_blocks, total_elems, min_tag, max_tag = hdr[0], hdr[1], hdr[2], hdr[3]
                 i += 1
+                parsed_elems = 0
                 for _ in range(nb_blocks):
-                    parts = lines[i].split()
-                    etype, n = int(parts[2]), int(parts[3])
+                    parts = [int(v) for v in lines[i].split()]
+                    etype, n = parts[2], parts[3]
                     elem_counts[etype] = elem_counts.get(etype, 0) + n
+                    expected_arity = _MSH_ARITY.get(etype)
                     i += 1
-                    # For order-2 triangles (type 9) or tets (type 11), check if mid-edge nodes curve
-                    if etype in (9, 11):
-                        for k in range(n):
-                            vals = [int(v) for v in lines[i + k].split()]
-                            ns = vals[1:]
+                    for k in range(n):
+                        vals = [int(v) for v in lines[i + k].split()]
+                        if len(vals) < 2:
+                            errors.append(f"truncated element row in type {etype}")
+                            continue
+                        etag, ns = vals[0], vals[1:]
+                        if not (min_tag <= etag <= max_tag):
+                            errors.append(f"element tag {etag} outside [{min_tag}, {max_tag}]")
+                        if expected_arity is not None and len(ns) != expected_arity:
+                            errors.append(f"element {etag} type {etype} arity {len(ns)} != {expected_arity}")
+                        bad_ref = next((nid for nid in ns if nid not in nodes), None)
+                        if bad_ref is not None:
+                            errors.append(f"element {etag} references missing node {bad_ref}")
+                        elif etype in (9, 11):
                             pairs = ((0, 1, 3), (1, 2, 4), (2, 0, 5)) if etype == 9 else ((0, 1, 4), (1, 2, 5), (2, 0, 6))
                             for a, b, m in pairs:
-                                if m < len(ns) and ns[a] in nodes and ns[b] in nodes and ns[m] in nodes:
-                                    pa, pb, pm = nodes[ns[a]], nodes[ns[b]], nodes[ns[m]]
-                                    mid = tuple((pa[d] + pb[d]) * 0.5 for d in range(3))
-                                    elen = math.dist(pa, pb)
-                                    if elen > 1e-12:
-                                        checked_edges += 1
-                                        if math.dist(pm, mid) > 1e-4 * elen:
-                                            curved_edges += 1
+                                pa, pb, pm = nodes[ns[a]], nodes[ns[b]], nodes[ns[m]]
+                                mid = tuple((pa[d] + pb[d]) * 0.5 for d in range(3))
+                                elen = math.dist(pa, pb)
+                                if elen > 1e-12:
+                                    checked_edges += 1
+                                    if math.dist(pm, mid) > 1e-4 * elen:
+                                        curved_edges += 1
+                        parsed_elems += 1
                     i += n
+                if parsed_elems != total_elems:
+                    errors.append(f"$Elements count mismatch: parsed {parsed_elems} vs header {total_elems}")
+                if lines[i].strip() != "$EndElements":
+                    errors.append("missing $EndElements")
             i += 1
-    except (ValueError, IndexError):
-        return None
-    if not nodes:
-        return None
-    xs = [p[0] for p in nodes.values()]
-    ys = [p[1] for p in nodes.values()]
-    zs = [p[2] for p in nodes.values()]
+    except (ValueError, IndexError) as e:
+        return {"valid": False, "status": "INVALID", "errors": [f"parse error: {e}"]}
+    if not nodes or not elem_counts:
+        errors.append("missing nodes or elements")
+    xs = [p[0] for p in nodes.values()] if nodes else [0.0]
+    ys = [p[1] for p in nodes.values()] if nodes else [0.0]
+    zs = [p[2] for p in nodes.values()] if nodes else [0.0]
     return {
+        "valid": not errors,
+        "status": "VALID" if not errors else "INVALID",
+        "errors": errors[:5],
         "nodes": len(nodes),
         "elements_by_type": dict(sorted(elem_counts.items())),
         "physical_names": phys,
@@ -242,6 +315,23 @@ def _msh41_summary(data: bytes) -> dict | None:
         "curved_mid_edges": curved_edges,
         "checked_mid_edges": checked_edges,
     }
+
+
+def _line_template_and_nums(line: bytes, num_rx: re.Pattern[bytes]) -> tuple[list[bytes], list[bytes]]:
+    """Split a line into literal chunks (keeping double-quoted strings intact) and unquoted numeric tokens."""
+    chunks: list[bytes] = []
+    nums: list[bytes] = []
+    pos = 0
+    for qm in QUOTE_RX.finditer(line):
+        seg = line[pos:qm.start()]
+        chunks.extend(num_rx.split(seg))
+        nums.extend(num_rx.findall(seg))
+        chunks.append(qm.group(0))
+        pos = qm.end()
+    tail = line[pos:]
+    chunks.extend(num_rx.split(tail))
+    nums.extend(num_rx.findall(tail))
+    return chunks, nums
 
 
 def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tuple[int, str]:
@@ -256,6 +346,8 @@ def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tup
         return 0, f"OK: exact match ({nlines} lines, {len(a)} bytes)\n"
 
     is_opt = opt_mode or path_sub.suffix.lower() == ".opt" or path_ref.suffix.lower() == ".opt"
+    is_unv = path_sub.suffix.lower() == ".unv" or path_ref.suffix.lower() == ".unv"
+    num_rx = NUM_RX_UNV if is_unv else NUM_RX_STD
     ma, mb = _mask_bytes(a), _mask_bytes(b)
     lines_a = ma.splitlines()
     lines_b = mb.splitlines()
@@ -277,7 +369,9 @@ def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tup
         la, lb = lines_a[idx], lines_b[idx]
         if la == lb:
             continue
-        if NUM_RX.split(la) != NUM_RX.split(lb):
+        tpl_a, nums_a = _line_template_and_nums(la, num_rx)
+        tpl_b, nums_b = _line_template_and_nums(lb, num_rx)
+        if tpl_a != tpl_b or len(nums_a) != len(nums_b):
             bad_lines += 1
             if len(samples) < 3:
                 samples.append(
@@ -289,7 +383,7 @@ def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tup
         line_ok = True
         line_tok_diffs = 0
         line_reason = ""
-        for x, y in zip(NUM_RX.findall(la), NUM_RX.findall(lb)):
+        for x, y in zip(nums_a, nums_b):
             if x == y:
                 continue
             wx, wy = WHOLE_RX.fullmatch(x), WHOLE_RX.fullmatch(y)
@@ -300,8 +394,12 @@ def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tup
                     break
                 continue
             try:
-                fx = float(x.replace(b"D", b"e").replace(b"d", b"e"))
-                fy = float(y.replace(b"D", b"e").replace(b"d", b"e"))
+                if is_unv:
+                    fx = float(x.replace(b"D", b"e").replace(b"d", b"e"))
+                    fy = float(y.replace(b"D", b"e").replace(b"d", b"e"))
+                else:
+                    fx = float(x)
+                    fy = float(y)
             except ValueError:
                 line_ok = False
                 line_reason = f"unparseable float ({x.decode()} vs {y.decode()})"

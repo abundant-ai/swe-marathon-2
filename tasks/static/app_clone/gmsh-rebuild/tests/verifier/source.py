@@ -184,13 +184,15 @@ def check_binaries(root: Path, programs: list[Path]) -> str | None:
         return f"cannot screen the build: {e}"
 
 
-def _own_libraries(root: Path, programs: list[Path]) -> set[str]:
-    """Names under which the build's own verified ELF libraries can be needed: only regular ELF
-    files built inside root, their SONAMEs, and symlinks inside root resolving strictly to one of
-    those verified ELF files (a dummy non-ELF file or outside symlink never exempts a library)."""
+def _own_library_index(root: Path, programs: list[Path]) -> tuple[dict[Path, set[str]], dict[Path, str]]:
+    """Index verified regular ELF libraries inside root by their containing directory:
+    maps dir -> set of library file/symlink/SONAME names located in that directory.
+    Dummy non-ELF files, outside symlinks, and decoy subdirs not on a binary's search path
+    are never exempted."""
     resolved_root = root.resolve()
     elf_resolved: set[Path] = set()
-    names: set[str] = set()
+    by_dir: dict[Path, set[str]] = {}
+    dyns: dict[Path, str] = {}
     for prog in programs:
         try:
             rp = prog.resolve(strict=True)
@@ -199,23 +201,54 @@ def _own_libraries(root: Path, programs: list[Path]) -> set[str]:
         if not rp.is_relative_to(resolved_root) or not stat.S_ISREG(rp.lstat().st_mode):
             continue
         elf_resolved.add(rp)
-        names.add(prog.name)
-        names.update(re.findall(r"\(SONAME\)\s+[^\[]*\[([^\]]+)\]", _inspect(["readelf", "-d", "-W", str(prog)])))
+        dyn = _inspect(["readelf", "-d", "-W", str(prog)])
+        dyns[prog] = dyn
+        bucket = by_dir.setdefault(rp.parent, set())
+        bucket.add(rp.name)
+        bucket.update(re.findall(r"\(SONAME\)\s+[^\[]*\[([^\]]+)\]", dyn))
     for p in root.rglob("*"):
         try:
             if stat.S_ISLNK(p.lstat().st_mode):
                 target = p.resolve(strict=True)
                 if target in elf_resolved:
-                    names.add(p.name)
+                    parent = p.parent.resolve()
+                    if parent.is_relative_to(resolved_root):
+                        by_dir.setdefault(parent, set()).add(p.name)
         except (OSError, RuntimeError):
             continue
+    return by_dir, dyns
+
+
+def _own_libraries_for(root: Path, prog: Path, dyn: str, by_dir: dict[Path, set[str]]) -> set[str]:
+    """Return internal library names reachable from `prog` via its directory, root/lib,
+    or its DT_RPATH / DT_RUNPATH entries that resolve inside `root`."""
+    resolved_root = root.resolve()
+    prog_dir = prog.resolve().parent
+    search_dirs: set[Path] = {prog_dir, (resolved_root / "lib").resolve()}
+    for raw in re.findall(r"\((?:RPATH|RUNPATH)\)\s+[^\[]*\[([^\]]+)\]", dyn):
+        for entry in raw.split(":"):
+            if not entry:
+                continue
+            expanded = entry.replace("${ORIGIN}", str(prog_dir)).replace("$ORIGIN", str(prog_dir))
+            try:
+                cand = Path(expanded).resolve()
+            except OSError:
+                continue
+            if cand.is_relative_to(resolved_root):
+                search_dirs.add(cand)
+    names: set[str] = set()
+    for d in search_dirs:
+        names.update(by_dir.get(d, ()))
     return names
 
 
 def _check_binaries(root: Path, programs: list[Path]) -> str | None:
-    own = _own_libraries(root, programs)
+    by_dir, dyns = _own_library_index(root, programs)
     for prog in programs:
-        dyn = _inspect(["readelf", "-d", "-W", str(prog)])
+        dyn = dyns.get(prog)
+        if dyn is None:
+            dyn = _inspect(["readelf", "-d", "-W", str(prog)])
+        own = _own_libraries_for(root, prog, dyn, by_dir)
         needed = " ".join(n for n in re.findall(r"\((?:NEEDED|AUXILIARY|FILTER)\)\s+[^\[]*\[([^\]]+)\]", dyn)
                           if n not in own)
         m = _LIBS.search(needed)

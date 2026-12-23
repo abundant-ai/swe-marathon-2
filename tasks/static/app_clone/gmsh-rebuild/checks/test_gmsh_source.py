@@ -77,3 +77,35 @@ def test_symbol_names_are_diagnostic_not_rejection(tmp_path, monkeypatch):
     # But it is surfaced in diagnostic warnings
     warns = source.symbol_warnings(root, [prog])
     assert len(warns) == 1 and "METIS_PartGraphKway" in warns[0]
+
+
+def test_own_libraries_blocks_decoy_subdir_not_in_rpath(tmp_path, monkeypatch):
+    root = tmp_path / "rebuild"
+    prog = root / "bin" / "gmsh"
+    decoy = root / "decoy" / "libmetis.so.5"
+    custom = root / "custom" / "libmetis.so.5"
+    for p in (prog, decoy, custom):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"\x7fELF" + b"\x00" * 16)
+
+    # Without RPATH/RUNPATH pointing to decoy, decoy ELF must NOT exempt libmetis.so.5
+    def fake_no_rpath(args):
+        if args[0] == "readelf" and args[-1] == str(prog):
+            return " 0x0000000000000001 (NEEDED) Shared library: [libmetis.so.5]\n"
+        return ""
+
+    monkeypatch.setattr(source, "_inspect", fake_no_rpath)
+    err = source.check_binaries(root, [prog, decoy])
+    assert err is not None and "libmetis" in err
+
+    # With $ORIGIN/../custom in RUNPATH, an internal ELF in custom/ IS exempted
+    def fake_with_rpath(args):
+        if args[0] == "readelf" and args[-1] == str(prog):
+            return (
+                " 0x0000000000000001 (NEEDED) Shared library: [libmetis.so.5]\n"
+                " 0x000000000000001d (RUNPATH) Library runpath: [$ORIGIN/../custom]\n"
+            )
+        return ""
+
+    monkeypatch.setattr(source, "_inspect", fake_with_rpath)
+    assert source.check_binaries(root, [prog, custom]) is None

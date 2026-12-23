@@ -82,7 +82,8 @@ A script error deep in a real model.
 
 All of these must hold: (1) File > Open of broken.geo (a plate with four holes, an error on line
 {P:broken_line}) shows the same error indicator/prefix in the fixed-width status line and the same
-complete error message naming line {P:broken_line} in Tools > Message Console in both; (2) what was
+complete error message naming line {P:broken_line} in Tools > Message Console in both (ignore
+startup build-host, build-options, FLTK and PETSc banner lines in the console); (2) what was
 defined before the error (the plate outline and the four holes) is drawn alike in both; (3) both
 keep running and then open heatsink.geo normally.
 

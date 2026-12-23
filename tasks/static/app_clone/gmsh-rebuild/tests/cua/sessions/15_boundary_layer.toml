@@ -25,7 +25,8 @@ both); zoom onto the cylinder the same way in both (wheel down over the cylinder
 move pointer off the center point so no tooltip obstructs the mesh) (screenshot both); Tools >
 Statistics, Update (screenshot both); Mesh > Define > Size fields, select the BoundaryLayer field
 (screenshot both with the options list at its top, then both scrolled to its last entry, and then
-click the PointsList field and press End in both for a shot revealing any clipped right suffix).
+click the PointsList field and press Home for a shot showing the left prefix followed by End in both
+for a shot revealing any clipped right suffix).
 '''
 levels = [
   '''
@@ -34,7 +35,8 @@ describe; or the screenshots and command output do not show the submission meeti
 step was not done, or no screenshot follows the action).
 ''',
   '''
-Only this case: the parameters are listed alike but the meshed layer or its numbers differ.
+Only this case: the parameters are listed alike, but the meshed layer or its numbers fail beyond the
+clean-room allowances in the description.
 ''',
   '''
 Every condition is shown to hold for the submission and to match the reference.

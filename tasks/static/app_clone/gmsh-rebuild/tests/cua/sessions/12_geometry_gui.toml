@@ -16,7 +16,9 @@ once the Point dialog is closed with 'q'); (2) adding the four lines by clicking
 volume in both; (4) `/cua/bin/inspect diff /cua/sub/new.geo /cua/ref/new.geo` shows the same
 appended commands.
 
-Steps, the same in both programs: start both on `new.geo`; in each: Geometry > Elementary entities >
+Steps, the same in both programs: start both on `new.geo` (if retrying after adding any point, run
+`/cua/bin/reset` first so `new.geo` is restored blank in both folders, not just `stop-all`); in
+each: Geometry > Elementary entities >
 Add > Point (screenshot both dialogs), enter the four points {P:points} (X, Y; Z = 0, using a brief
 deliberate click on Add for each point; verify all four points were added before continuing), then
 move the pointer into the graphics area and press 'q' in both to dismiss the Point dialog and
