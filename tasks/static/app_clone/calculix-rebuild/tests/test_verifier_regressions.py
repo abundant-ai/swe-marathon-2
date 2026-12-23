@@ -1285,5 +1285,499 @@ class TestQAHardeningRegressions(unittest.TestCase):
         self.assertIn("windowmove %@ 0 0", s17)
 
 
+class TestRound2AuditRegressions(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="r2-audit-"))
+        self.sub = self.tmp / "sub"
+        self.ref = self.tmp / "ref"
+        self.models = self.tmp / "models"
+        for d in (self.sub, self.ref, self.models):
+            d.mkdir()
+        self.roots = (str(self.sub), str(self.ref), str(self.models))
+
+    def tearDown(self):
+        # Restore permissions before rmtree in case a test created 0000/0700 entries.
+        for p in sorted(self.tmp.rglob("*"), reverse=True):
+            try:
+                if not p.is_symlink():
+                    p.chmod(0o700 if p.is_dir() else 0o600)
+            except OSError:
+                pass
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    # ---- R2 #1: grade.py nonet.py readable outside 0700 /tests ----
+    def test_dockerfile_installs_world_readable_nonet_after_chmod(self):
+        df = (TESTS_DIR / "Dockerfile").read_text()
+        chmod_idx = df.index("chmod -R go-rwx /tests")
+        install_idx = df.index("install -m 644 /tests/verifier/nonet.py /usr/local/lib/calculix-nonet.py")
+        self.assertGreater(install_idx, chmod_idx)
+
+    def test_grade_stages_world_readable_nonet_outside_private_tests(self):
+        import os
+        import stat
+        priv_tests = self.tmp / "priv_tests"
+        priv_tests.mkdir(mode=0o700)
+        priv_nonet = priv_tests / "nonet.py"
+        priv_nonet.write_text("# nonet stub\n")
+        priv_nonet.chmod(0o600)
+        workroot = self.tmp / "work"
+        workroot.mkdir(mode=0o755)
+        missing_installed = self.tmp / "no-such-installed-nonet.py"
+
+        with mock.patch.object(grade, "_NONET_INSTALLED", missing_installed), \
+             mock.patch.object(grade, "_NONET_SOURCE", priv_nonet), \
+             mock.patch.object(grade, "_PRLIMIT", "/usr/bin/prlimit"):
+            # Without workroot, private 0700/0600 source must NOT be returned.
+            self.assertIsNone(grade._stage_nonet_script(None))
+            # With workroot, nonet.py is staged outside priv_tests with world-read bits (0o444).
+            staged = grade._stage_nonet_script(workroot)
+            self.assertIsNotNone(staged)
+            staged_path = Path(staged)
+            self.assertEqual(staged_path.parent, workroot)
+            self.assertNotEqual(staged_path, priv_nonet)
+            mode = stat.S_IMODE(os.lstat(staged_path).st_mode)
+            self.assertEqual(mode & 0o444, 0o444)
+            wrapped, preexec = grade._wrap_argv(["/app/rebuild/bin/ccx"], use_nonet=True, nonet_script=staged)
+            self.assertIsNone(preexec)
+            self.assertIn(staged, wrapped)
+            self.assertNotIn(str(priv_nonet), wrapped)
+
+    # ---- R2 #3: verify.py build() when /app/rebuild/bin is a regular file ----
+    def test_verify_build_handles_regular_file_named_bin(self):
+        import verify
+        app = self.tmp / "app_rebuild"
+        out = self.tmp / "out"
+        app.mkdir()
+        out.mkdir()
+        (app / "compile.sh").write_text("#!/bin/sh\necho oops > bin\nexit 1\n")
+
+        def fake_run(cmd, **kw):
+            if cmd[:2] == ["bash", "compile.sh"]:
+                (app / "bin").write_text("not a dir\n")
+                return mock.Mock(returncode=1)
+            return mock.Mock(returncode=0)
+
+        with mock.patch.object(verify, "APP", app), \
+             mock.patch.object(verify, "OUTPUT", out), \
+             mock.patch.object(verify, "prepare_source", return_value=(None, 0)), \
+             mock.patch.object(verify, "kill_submission"), \
+             mock.patch("os.chown"), \
+             mock.patch("subprocess.run", side_effect=fake_run):
+            ok, why = verify.build()
+        self.assertFalse(ok)
+        self.assertIn("compile.sh exit 1", why)
+
+        # Also when compile.sh exits 0 after creating a regular file named bin
+        def fake_run_ok(cmd, **kw):
+            if cmd[:2] == ["bash", "compile.sh"]:
+                (app / "bin").write_text("not a dir\n")
+                return mock.Mock(returncode=0)
+            return mock.Mock(returncode=0)
+
+        with mock.patch.object(verify, "APP", app), \
+             mock.patch.object(verify, "OUTPUT", out), \
+             mock.patch.object(verify, "prepare_source", return_value=(None, 0)), \
+             mock.patch.object(verify, "kill_submission"), \
+             mock.patch("os.chown"), \
+             mock.patch("subprocess.run", side_effect=fake_run_ok):
+            ok2, why2 = verify.build()
+        self.assertFalse(ok2)
+        self.assertIn("was not built", why2)
+
+    # ---- R2 #4, #5: source.py unsupported ZIP compression + magic-byte archive screening ----
+    def test_source_zstd_zip_no_crash_and_linker_script_preserved_while_elf_deleted(self):
+        import io
+        import tarfile
+        import zipfile
+
+        root = self.tmp / "src_tree"
+        root.mkdir()
+
+        # 1. ZIPs with unsupported compression (method 9 Deflate64 -> NotImplementedError; method 93 Zstd) must NOT crash
+        for method in (9, 93):
+            bad_zip = root / f"method_{method}.zip"
+            with zipfile.ZipFile(bad_zip, "w", compression=zipfile.ZIP_STORED) as zf:
+                zf.writestr("hello.txt", b"hello world\n")
+            raw = bytearray(bad_zip.read_bytes())
+            lfh_off = raw.index(b"PK\x03\x04")
+            cd_off = raw.index(b"PK\x01\x02")
+            struct.pack_into("<H", raw, lfh_off + 8, method)
+            struct.pack_into("<H", raw, cd_off + 10, method)
+            bad_zip.write_bytes(bytes(raw))
+
+            with mock.patch.object(source, "screen_file", return_value=None):
+                rej, deleted = source.prepare_source(root)
+            self.assertIsNone(rej)
+            self.assertEqual(deleted, 0)
+            self.assertTrue(bad_zip.exists())
+            bad_zip.unlink()
+
+        # 2. Plain-text GNU linker script named libnumerics.so inside tar.gz and zip must NOT delete the archive
+        ld_script = b"/* GNU ld script */\nGROUP ( -lblas -llapack )\n"
+        tgz_ld = root / "vendor_ld.tar.gz"
+        with tarfile.open(tgz_ld, "w:gz") as tf:
+            ti = tarfile.TarInfo("libnumerics.so")
+            ti.size = len(ld_script)
+            tf.addfile(ti, io.BytesIO(ld_script))
+        zip_ld = root / "vendor_ld.zip"
+        with zipfile.ZipFile(zip_ld, "w") as zf:
+            zf.writestr("libnumerics.so", ld_script)
+
+        with mock.patch.object(source, "screen_file", return_value=None):
+            rej2, del2 = source.prepare_source(root)
+        self.assertIsNone(rej2)
+        self.assertEqual(del2, 0)
+        self.assertTrue(tgz_ld.exists())
+        self.assertTrue(zip_ld.exists())
+        tgz_ld.unlink()
+        zip_ld.unlink()
+
+        # 3. Genuine ELF / ar-with-objects / COFF / Mach-O inside zip or tar.gz MUST still be deleted
+        elf_bytes = b"\x7fELF" + b"\x00" * 64
+        ar_obj = b"!<arch>\n" + b"foo.o/          0           0     0     100644  4         `\n" + b"\x7fELF"
+        coff_obj = b"\x64\x86" + b"\x00" * 62
+
+        zip_elf = root / "has_elf.zip"
+        with zipfile.ZipFile(zip_elf, "w") as zf:
+            zf.writestr("libnumerics.so", elf_bytes)
+        tgz_ar = root / "has_ar.tar.gz"
+        with tarfile.open(tgz_ar, "w:gz") as tf:
+            ti = tarfile.TarInfo("libfoo.a")
+            ti.size = len(ar_obj)
+            tf.addfile(ti, io.BytesIO(ar_obj))
+        zip_coff = root / "has_coff.zip"
+        with zipfile.ZipFile(zip_coff, "w") as zf:
+            zf.writestr("helper.o", coff_obj)
+
+        with mock.patch.object(source, "screen_file", return_value=None):
+            rej3, del3 = source.prepare_source(root)
+        self.assertIsNone(rej3)
+        self.assertEqual(del3, 3)
+        self.assertFalse(zip_elf.exists())
+        self.assertFalse(tgz_ar.exists())
+        self.assertFalse(zip_coff.exists())
+
+    # ---- R2 #2: gui_grade.py internal deadline stops retries and yields partial score ----
+    def test_gui_grade_respects_internal_budget_and_yields_partial_score(self):
+        import json
+        import verify
+        self.assertLessEqual(gui_grade.GUI_BUDGET, verify.GUI_TIMEOUT - 900)
+
+        # Verify judge() reports budget-exceeded cleanly without GraderError
+        gdir, cdir = self.tmp / "g_b", self.tmp / "c_b"
+        gdir.mkdir()
+        cdir.mkdir()
+        (gdir / "status").write_text("ok\n")
+        (gdir / "exit").write_text("0\n")
+        gui_grade._mark_budget_exceeded(self.tmp / "cand_mark", "sess1")
+        res = gui_grade.judge("sess1", gdir, self.tmp / "cand_mark" / "sess1" / "r1", [])
+        self.assertFalse(res["pass"])
+        self.assertIn("budget exceeded", res["detail"])
+
+        # Verify grade() stops serial retries cleanly when budget is exhausted and writes summary.json
+        out = self.tmp / "gui_out"
+        roster_path = self.tmp / "roster.json"
+        roster_path.write_text(json.dumps({
+            "graded": ["s_pass", "s_slow"],
+            "excluded": {},
+            "screenshots": {"s_pass": [], "s_slow": []},
+        }))
+        fake_h = self.tmp / "fake_h"
+        fake_ex = self.tmp / "fake_ex"
+        for rel in ("gui_sessions.py", "features/gui/sessions_extra.py", "features/gui/src/a",
+                    "features/gui/plate.fbd", "features/cgx_nz/cases/cube.stl",
+                    "features/cgx_nz/cases/two.vol", "features/cgx_gap/cases/xg_read_vtk.vtk"):
+            p = fake_h / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("stub\n")
+        fake_ex.mkdir()
+
+        cand_calls = []
+
+        def fake_run_session(kind, name, target_out, cgx, display, uid, timeout=1800, budget_limited=False):
+            rdir = target_out / name / "r1"
+            rdir.mkdir(parents=True, exist_ok=True)
+            (rdir / "capture_errors").write_text("\n")
+            (rdir / "inventory").write_text("\n")
+            if uid is None:
+                (rdir / "status").write_text("ok\n")
+                (rdir / "exit").write_text("0\n")
+                return rdir
+            cand_calls.append(name)
+            if name == "s_pass":
+                (rdir / "status").write_text("ok\n")
+                (rdir / "exit").write_text("0\n")
+            else:
+                (rdir / "status").write_text("no-window\n")
+                (rdir / "exit").write_text("none\n")
+            return rdir
+
+        # Simulate monotonic clock advancing past budget before solo retries begin
+        t_calls = [0]
+
+        def fake_mono():
+            t_calls[0] += 1
+            # 1st call: gui_deadline init (t=0, deadline=100)
+            # 2nd & 3rd calls: phase 2 launches (t=10, 20 -> rem >= 60)
+            # 4th+ calls: retry check (t=95 -> rem=5 < 60, stops serial retry!)
+            return {1: 0.0, 2: 10.0, 3: 20.0}.get(t_calls[0], 95.0)
+
+        args = mock.Mock(
+            out=out, cand_bin=self.tmp / "cand_bin", gold_bin=self.tmp / "gold_bin",
+            uid=20001, examples=fake_ex, jobs=1, roster=roster_path, all_shots=False, budget=100,
+        )
+        pub_tmp = self.tmp / "gui_pub"
+        work_tmp = self.tmp / "gui_work"
+        x11_tmp = self.tmp / "x11"
+        orig_path = gui_grade.Path
+
+        def redirect_path(p, *a):
+            s = str(p)
+            if s == "/tmp/gui-pub":
+                return pub_tmp
+            if s == "/tmp/gui-work":
+                return work_tmp
+            if s == "/tmp/.X11-unix":
+                return x11_tmp
+            return orig_path(p, *a)
+
+        with mock.patch.object(gui_grade, "H", fake_h), \
+             mock.patch.object(gui_grade, "EXAMPLES", fake_ex), \
+             mock.patch.object(gui_grade, "Path", side_effect=redirect_path), \
+             mock.patch.object(gui_grade, "sessions", return_value=[("base", "s_pass"), ("base", "s_slow")]), \
+             mock.patch.object(gui_grade, "run_session", side_effect=fake_run_session), \
+             mock.patch.object(gui_grade.time, "monotonic", side_effect=fake_mono), \
+             mock.patch("os.chown"), \
+             mock.patch("os.chmod"), \
+             mock.patch("subprocess.run"):
+            gui_grade.grade(args)
+
+        summary = json.loads((out / "summary.json").read_text())
+        self.assertEqual(summary["total"], 2)
+        self.assertEqual(summary["passed"], 1)
+        self.assertAlmostEqual(summary["share"], 0.5)
+        # s_slow must NOT have been retried serially after budget expired
+        self.assertEqual(cand_calls, ["s_pass", "s_slow"])
+
+    # ---- R2 #7: CUA owner-only 0600 submission outputs ----
+    def test_cua_broker_allow_sub_read_and_inspect_fallback(self):
+        import os
+        import stat
+        cua_root = self.tmp / "cua_root"
+        sub_dir = cua_root / "sub"
+        ref_dir = cua_root / "ref"
+        ux_dir = self.tmp / "ux"
+        for d in (sub_dir, ref_dir, ux_dir):
+            d.mkdir(parents=True)
+
+        # 1. Broker._allow_sub_read adds o+r to a 0600 regular file owned by sub_uid
+        out_f = sub_dir / "atomic.dat"
+        out_f.write_text("RESULT 42\n")
+        out_f.chmod(0o600)
+        broker = cua_broker.Broker(str(ux_dir), cua_root=str(cua_root), sub_uid=os.getuid())
+        ok, msg = broker._allow_sub_read("atomic.dat")
+        self.assertTrue(ok, msg)
+        self.assertEqual(stat.S_IMODE(out_f.lstat().st_mode) & 0o004, 0o004)
+
+        # 2. Broker rejects symlinks, path traversal, directories, and wrong owner
+        (ref_dir / "secret.dat").write_text("SECRET\n")
+        (sub_dir / "link.dat").symlink_to(ref_dir / "secret.dat")
+        (sub_dir / "adir").mkdir()
+        self.assertFalse(broker._allow_sub_read("link.dat")[0])
+        self.assertFalse(broker._allow_sub_read("../ref/secret.dat")[0])
+        self.assertFalse(broker._allow_sub_read("adir")[0])
+        other_broker = cua_broker.Broker(str(ux_dir), cua_root=str(cua_root), sub_uid=os.getuid() + 1)
+        self.assertFalse(other_broker._allow_sub_read("atomic.dat")[0])
+
+        # 3. inspect_tool falls back to broker on PermissionError ONLY for sub root, never ref
+        sub_priv = self.sub / "priv.dat"
+        ref_priv = self.ref / "priv.dat"
+        sub_priv.write_text("SUB_OK\n")
+        ref_priv.write_text("REF_SECRET\n")
+        sub_priv.chmod(0o000)
+        ref_priv.chmod(0o000)
+        called = []
+
+        def fake_allow(name, sock_path=inspect_tool.BROKER_SOCKET):
+            called.append(name)
+            (self.sub / name).chmod(0o644)
+            return True
+
+        with mock.patch.object(inspect_tool, "_broker_allow_sub_read", side_effect=fake_allow):
+            rc_sub, out_sub, err_sub = inspect_tool.run_inspect(
+                ["inspect", "cat", str(sub_priv)], cwd=str(self.tmp), roots=self.roots,
+            )
+            self.assertEqual(rc_sub, 0, err_sub)
+            self.assertEqual(out_sub, b"SUB_OK\n")
+            self.assertEqual(called, ["priv.dat"])
+
+            # Ref file must NOT invoke broker fallback
+            rc_ref, out_ref, _ = inspect_tool.run_inspect(
+                ["inspect", "cat", str(ref_priv)], cwd=str(self.tmp), roots=self.roots,
+            )
+            self.assertEqual(rc_ref, 2)
+            self.assertNotIn(b"REF_SECRET", out_ref)
+            self.assertEqual(called, ["priv.dat"])
+
+    # ---- R2 #12: CUA meshcmp .fbd dependency order ----
+    def test_meshcmp_fbd_rejects_reversed_dependency_order_allows_independent_reorder(self):
+        ref_fbd = (
+            "PNT P1 0 0 0\n"
+            "PNT P2 1 0 0\n"
+            "PNT P3 1 1 0\n"
+            "PNT P4 0 1 0\n"
+            "LINE L1 P1 P2 4\n"
+            "LINE L2 P2 P3 4\n"
+            "LINE L3 P3 P4 4\n"
+            "LINE L4 P4 P1 4\n"
+            "GSUR S1 + BLEND + L1 + L2 + L3 + L4\n"
+            "SETA TOP l L1 L3\n"
+        )
+        # Reordering independent points and independent lines while preserving define-before-use -> PASS
+        sub_ok = (
+            "PNT P4 0 1 0\n"
+            "PNT P3 1 1 0\n"
+            "PNT P2 1 0 0\n"
+            "PNT P1 0 0 0\n"
+            "LINE L4 P4 P1 4\n"
+            "LINE L3 P3 P4 4\n"
+            "LINE L2 P2 P3 4\n"
+            "LINE L1 P1 P2 4\n"
+            "GSUR S1 + BLEND + L1 + L2 + L3 + L4\n"
+            "SETA TOP l L1 L3\n"
+        )
+        # Reversed dependency order (GSUR before LINE before PNT) -> FAIL
+        sub_rev = "\n".join(reversed(ref_fbd.splitlines())) + "\n"
+        # SETA referencing LINE before LINE is defined -> FAIL
+        sub_seta_early = (
+            "PNT P1 0 0 0\nPNT P2 1 0 0\nPNT P3 1 1 0\nPNT P4 0 1 0\n"
+            "SETA TOP l L1 L3\n"
+            "LINE L1 P1 P2 4\nLINE L2 P2 P3 4\nLINE L3 P3 P4 4\nLINE L4 P4 P1 4\n"
+            "GSUR S1 + BLEND + L1 + L2 + L3 + L4\n"
+        )
+        (self.ref / "plate.fbd").write_text(ref_fbd)
+        (self.sub / "plate.fbd").write_text(sub_ok)
+        rc_ok, out_ok, _ = inspect_tool.run_inspect(
+            ["inspect", "meshcmp", str(self.sub / "plate.fbd"), str(self.ref / "plate.fbd")],
+            cwd=str(self.tmp), roots=self.roots,
+        )
+        self.assertEqual(rc_ok, 0, out_ok)
+
+        for bad_name, bad_txt in (("rev", sub_rev), ("seta_early", sub_seta_early)):
+            (self.sub / "plate.fbd").write_text(bad_txt)
+            rc_b, out_b, _ = inspect_tool.run_inspect(
+                ["inspect", "meshcmp", str(self.sub / "plate.fbd"), str(self.ref / "plate.fbd")],
+                cwd=str(self.tmp), roots=self.roots,
+            )
+            self.assertEqual(rc_b, 1, f"{bad_name} should fail: {out_b}")
+            self.assertIn(b"dependency order", out_b)
+
+    # ---- R2 #11: VTU Piece outside UnstructuredGrid rejected ----
+    def test_vtu_rejects_piece_outside_unstructured_grid(self):
+        good = _make_sample_vtu([0.0, 0.0, 0.0, 1.0, 0.0, 0.0], [0, 1])
+        self.assertIsNotNone(compare._parse_vtu(good))
+
+        # Piece directly under VTKFile (missing UnstructuredGrid)
+        no_grid = good.replace(b"<UnstructuredGrid>", b"").replace(b"</UnstructuredGrid>", b"")
+        self.assertIsNone(compare._parse_vtu(no_grid))
+        self.assertFalse(compare.compare_vtu(good, no_grid)[0])
+
+        # Empty UnstructuredGrid with Piece placed as sibling outside UnstructuredGrid
+        sibling_piece = good.replace(b"<UnstructuredGrid>", b"<UnstructuredGrid/>").replace(b"</UnstructuredGrid>", b"")
+        self.assertIsNone(compare._parse_vtu(sibling_piece))
+        self.assertFalse(compare.compare_vtu(good, sibling_piece)[0])
+
+    # ---- R2 #13: gui_sessions.safe_collect records deletions when work dir emptied ----
+    def test_gui_safe_collect_records_deleted_inputs_when_dir_is_empty(self):
+        work = self.tmp / "gui_work"
+        out = self.tmp / "gui_out"
+        work.mkdir()
+        out.mkdir()
+        (work / "result.frd").write_text("9999\n")
+        (work / "geometry.fbd").write_text("pnt p1 0 0 0\n")
+        before = gui_sessions.snapshot(work)
+        # Candidate deletes all staged inputs, leaving an empty directory
+        (work / "result.frd").unlink()
+        (work / "geometry.fbd").unlink()
+        gui_sessions.safe_collect(work, before, out)
+        inv = (out / "inventory").read_text().splitlines()
+        self.assertIn("(deleted) result.frd", inv)
+        self.assertIn("(deleted) geometry.fbd", inv)
+
+        # Entry overflow (snapshot -> None) writes toomuch without false deletions
+        out2 = self.tmp / "gui_out2"
+        out2.mkdir()
+        with mock.patch.object(gui_sessions, "snapshot", return_value=None):
+            gui_sessions.safe_collect(work, before, out2)
+        self.assertTrue((out2 / "toomuch").exists())
+        self.assertEqual((out2 / "inventory").read_text(), "")
+
+    # ---- R2 #10: modal sign consistency across linear fields ----
+    def test_frd_modal_sign_consistency_across_fields(self):
+        def make_modal_frd(disp_s: float, stress_s: float, strain_s: float, ener_val: float = 2.5) -> bytes:
+            return (
+                "    1Cmodal\n"
+                "    1PSTEP                         2           1           1\n"
+                "    1PMODE                         1\n"
+                "  100CL  101 1.00000E+02          1                     0    1MODAL      1\n"
+                " -4  DISP        4    1\n"
+                " -5  D1          1    2    1    0\n"
+                " -5  D2          1    2    2    0\n"
+                " -5  D3          1    2    3    0\n"
+                " -5  ALL         1    2    0    0    1ALL\n"
+                f" -1         1{1.0 * disp_s:12.5E}{2.0 * disp_s:12.5E}{3.0 * disp_s:12.5E}\n"
+                " -3\n"
+                "    1PSTEP                         3           1           1\n"
+                "    1PMODE                         1\n"
+                "  100CL  101 1.00000E+02          1                     0    1MODAL      1\n"
+                " -4  STRESS      6    1\n"
+                " -5  SXX         1    4    1    1\n"
+                " -5  SYY         1    4    2    2\n"
+                " -5  SZZ         1    4    3    3\n"
+                " -5  SXY         1    4    1    2\n"
+                " -5  SYZ         1    4    2    3\n"
+                " -5  SZX         1    4    3    1\n"
+                f" -1         1{10.0 * stress_s:12.5E}{20.0 * stress_s:12.5E}{30.0 * stress_s:12.5E}"
+                f"{4.0 * stress_s:12.5E}{5.0 * stress_s:12.5E}{6.0 * stress_s:12.5E}\n"
+                " -3\n"
+                "    1PSTEP                         4           1           1\n"
+                "    1PMODE                         1\n"
+                "  100CL  101 1.00000E+02          1                     0    1MODAL      1\n"
+                " -4  TOSTRAIN    6    1\n"
+                " -5  EXX         1    4    1    1\n"
+                " -5  EYY         1    4    2    2\n"
+                " -5  EZZ         1    4    3    3\n"
+                " -5  EXY         1    4    1    2\n"
+                " -5  EYZ         1    4    2    3\n"
+                " -5  EZX         1    4    3    1\n"
+                f" -1         1{0.1 * strain_s:12.5E}{0.2 * strain_s:12.5E}{0.3 * strain_s:12.5E}"
+                f"{0.04 * strain_s:12.5E}{0.05 * strain_s:12.5E}{0.06 * strain_s:12.5E}\n"
+                " -3\n"
+                "    1PSTEP                         5           1           1\n"
+                "    1PMODE                         1\n"
+                "  100CL  101 1.00000E+02          1                     0    1MODAL      1\n"
+                " -4  ENER        1    1\n"
+                " -5  ENER        1    1    1    0\n"
+                f" -1         1{ener_val:12.5E}\n"
+                " -3\n"
+                " 9999\n"
+            ).encode("ascii")
+
+        gold = make_modal_frd(1.0, 1.0, 1.0)
+        # Same sign -> PASS
+        self.assertTrue(compare.compare_frd(gold, make_modal_frd(1.0, 1.0, 1.0))[0])
+        # Consistently flipped eigenvector (-DISP, -STRESS, -TOSTRAIN) with positive ENER -> PASS
+        ok_flip, msg_flip = compare.compare_frd(gold, make_modal_frd(-1.0, -1.0, -1.0, ener_val=2.5))
+        self.assertTrue(ok_flip, msg_flip)
+        # Inconsistent sign (+DISP, -STRESS, +TOSTRAIN) -> FAIL
+        ok_bad, msg_bad = compare.compare_frd(gold, make_modal_frd(1.0, -1.0, 1.0))
+        self.assertFalse(ok_bad)
+        self.assertIn("inconsistent eigenvector sign", msg_bad)
+        # Inconsistent sign (-DISP, -STRESS, +TOSTRAIN) -> FAIL
+        ok_bad2, msg_bad2 = compare.compare_frd(gold, make_modal_frd(-1.0, -1.0, 1.0))
+        self.assertFalse(ok_bad2)
+        self.assertIn("inconsistent eigenvector sign", msg_bad2)
+
+
 if __name__ == "__main__":
     unittest.main()

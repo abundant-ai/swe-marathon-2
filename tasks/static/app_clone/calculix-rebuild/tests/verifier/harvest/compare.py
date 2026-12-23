@@ -601,6 +601,13 @@ def _frd_unit_group(comp_name: str | None) -> str:
     return "default"
 
 
+# Linear real modal fields that all flip sign together when a non-degenerate eigenvector flips sign
+# (even/quadratic/nonnegative fields like ENER, ERROR, ERR or complex MAG/PHA fields are excluded).
+_MODAL_LINEAR_FIELDS = frozenset({
+    "DISP", "STRESS", "TOSTRAIN", "MESTRAIN", "ELSTRAIN", "FORC", "ZZS", "VELO", "ACCEL",
+})
+
+
 def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
     g = masked(gold, kind="frd", name=name).decode("latin-1").splitlines()
     c = masked(cand, kind="frd", name=name).decode("latin-1").splitlines()
@@ -608,8 +615,11 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
         return False, f"line count {len(c)} != {len(g)}"
     # Walk both files: record lines must match; values are collected per block and compared after.
     blocks, cur, mode = [], None, None
-    ctx = {"modal": False, "mode": None, "freq": None}
+    ctx = {"modal": False, "mode": None, "freq": None, "step": None}
     for i, (a, b) in enumerate(zip(g, c)):
+        if a.startswith("    1PSTEP"):
+            t = a.split()
+            ctx["step"] = t[3] if len(t) >= 4 else None
         if a.startswith("    1PMODE"):
             ctx["mode"] = a.split()[-1]
         if a.startswith("  100C"):
@@ -619,7 +629,7 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
         if a.startswith("    2C") or a.startswith(" -4"):
             bname = a.split()[1] if a.startswith(" -4") else "NODES"
             cur = {"name": bname, "modal": a.startswith(" -4") and ctx["modal"], "mode": ctx["mode"],
-                   "freq": ctx["freq"], "g": [], "c": [], "k": [], "comps": [], "line": i}
+                   "step": ctx["step"], "freq": ctx["freq"], "g": [], "c": [], "k": [], "comps": [], "line": i}
             col = 0
             blocks.append(cur); mode = "real"
         elif mode == "real" and cur is not None and a.startswith(" -5"):
@@ -687,12 +697,14 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
             if not _close(x, y, cmax.get(k, grp_scale), grp_scale):
                 return False, (f"block {blk['name']} at line {blk['line'] + 1}: {y:.6g} vs gold {x:.6g} "
                                f"(component {k + 1} max {cmax.get(k, 0.0):.4g}, group max {grp_scale:.4g})")
-    # modal blocks: per mode up to sign; modes with equal frequencies as subspaces
+    # modal blocks: per mode up to sign (consistent across linear fields of the same non-degenerate
+    # mode); modes with equal frequencies as subspaces
+    mode_signs: dict[tuple, set[int]] = {}
     for name, bl in modal.items():
         groups, prev = [], None
         for blk in bl:
             f = blk["freq"]
-            if prev is not None and f is not None and prev is not None and \
+            if prev is not None and f is not None and \
                     abs(f - prev) <= CLUSTER_RTOL * max(abs(f), abs(prev), 1e-30) and groups:
                 groups[-1].append(blk)
             else:
@@ -706,6 +718,17 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
                 flip = all(_close(x, -y, scale) for x, y in zip(blk["g"], blk["c"]))
                 if not (same or flip):
                     return False, f"mode block {name} at line {blk['line'] + 1} differs (also with sign flipped)"
+                is_complex = any(c.upper().startswith(("MAG", "PHA")) for c in blk["comps"])
+                if name in _MODAL_LINEAR_FIELDS and not is_complex and blk["mode"] is not None:
+                    allowed = ({1} if same else set()) | ({-1} if flip else set())
+                    mkey = (blk["step"], blk["mode"],
+                            f"{blk['freq']:.6e}" if blk["step"] is None and blk["freq"] is not None else None)
+                    prev_signs = mode_signs.get(mkey, {1, -1})
+                    joined = prev_signs & allowed
+                    if not joined:
+                        return False, (f"mode {blk['mode']} block {name} at line {blk['line'] + 1} "
+                                       "has inconsistent eigenvector sign across fields")
+                    mode_signs[mkey] = joined
             elif not _subspace_ok([b["g"] for b in grp], [b["c"] for b in grp], scale):
                 return False, f"degenerate modes {name} at line {grp[0]['line'] + 1}: subspaces differ"
     return True, "ok"
@@ -857,11 +880,18 @@ def _parse_vtu(data: bytes):
     hdr_type = root.attrib.get("header_type", "UInt32")
     hdr_code = "Q" if hdr_type == "UInt64" else "I"
     hdr_size = struct.calcsize(endian + hdr_code)
+    grids = [el for el in root if el.tag == "UnstructuredGrid"]
+    if len(grids) != 1:
+        return None
+    grid = grids[0]
+    grid_pieces = [el for el in grid if el.tag == "Piece"]
+    if len(grid_pieces) != len(root.findall(".//Piece")):
+        return None
     pieces = []
     arrays = []
-    for piece in root.findall(".//Piece"):
+    for piece in grid_pieces:
         pieces.append((piece.attrib.get("NumberOfPoints"), piece.attrib.get("NumberOfCells")))
-    for parent in root.iter():
+    for parent in grid.iter():
         for child in parent:
             if child.tag != "DataArray":
                 continue
@@ -903,6 +933,8 @@ def _parse_vtu(data: bytes):
                 arrays.append((meta, is_int, vals))
             else:
                 return None
+    if len(arrays) != len(root.findall(".//DataArray")):
+        return None
     return {"pieces": pieces, "arrays": arrays}
 
 

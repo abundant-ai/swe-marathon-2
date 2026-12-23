@@ -27,7 +27,7 @@
 Writes <out_dir>/results.jsonl (per case: family, pass, first difference) and summary.json
 (per family: passed, total, share).
 """
-import argparse, json, os, queue, resource, shutil, signal, stat, subprocess, sys, time
+import argparse, json, os, queue, resource, shutil, signal, stat, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -42,17 +42,83 @@ MAX_TOTAL = 1024 * 2**20   # all files one program run writes, together (instruc
 TOO_MUCH = "\0too much output"   # marker key in a case's outputs (never a file name)
 MAX_JOBS = 64   # concurrent cases, each run as its own user (--uid .. --uid + jobs - 1)
 _PRLIMIT = shutil.which("prlimit")
-_NONET_SCRIPT = str(HERE / "nonet.py")
+_NONET_INSTALLED = Path("/usr/local/lib/calculix-nonet.py")
+_NONET_SOURCE = HERE / "nonet.py"
 
 
-def _wrap_argv(argv: list[str], use_nonet: bool = False) -> tuple[list[str], object]:
+def _is_world_readable(path: Path) -> bool:
+    """True when `path` is a regular world-readable file and every ancestor directory is traversable."""
+    try:
+        st = path.lstat()
+        if not stat.S_ISREG(st.st_mode) or not (st.st_mode & stat.S_IROTH):
+            return False
+        cur = path.parent
+        while True:
+            dst = cur.stat()
+            if not (dst.st_mode & stat.S_IXOTH):
+                return False
+            if cur.parent == cur:
+                break
+            cur = cur.parent
+        return True
+    except OSError:
+        return False
+
+
+def _stage_nonet_script(workroot: Path | None = None) -> str | None:
+    """Return a path to nonet.py that unprivileged worker UIDs (20001+) can read even when /tests
+    is chmod 0700: prefer the world-readable installed copy /usr/local/lib/calculix-nonet.py, else
+    atomically stage a 0644 copy into workroot/.nonet.py (inside 0755 root-owned workroot)."""
+    if _is_world_readable(_NONET_INSTALLED):
+        return str(_NONET_INSTALLED)
+    if workroot is not None and _NONET_SOURCE.is_file():
+        try:
+            workroot.mkdir(parents=True, exist_ok=True)
+            if os.geteuid() == 0:
+                os.chmod(workroot, 0o755)
+            target = workroot / ".nonet.py"
+            try:
+                tst = target.lstat()
+                if stat.S_ISREG(tst.st_mode) and (tst.st_mode & 0o444) == 0o444:
+                    return str(target)
+            except OSError:
+                pass
+            tmp = workroot / f".nonet.{os.getpid()}.{threading.get_ident()}.tmp"
+            data = _NONET_SOURCE.read_bytes()
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(data)
+                os.chmod(tmp, 0o644)
+                if os.geteuid() == 0:
+                    os.chown(tmp, 0, 0)
+                os.replace(tmp, target)
+            except OSError:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
+            return str(target)
+        except OSError:
+            pass
+    if _is_world_readable(_NONET_SOURCE):
+        return str(_NONET_SOURCE)
+    return None
+
+
+_NONET_SCRIPT = _stage_nonet_script(None)
+
+
+def _wrap_argv(argv: list[str], use_nonet: bool = False, nonet_script: str | None = None) -> tuple[list[str], object]:
     """Apply RLIMIT_FSIZE and optional seccomp nonet via exec-wrapper binaries when available
     (avoiding Python preexec_fn across multithreaded ThreadPoolExecutor workers). Falls back to
     preexec_fn only when prlimit is unavailable (e.g. local macOS unit tests)."""
     if _PRLIMIT:
         wrapped = [_PRLIMIT, f"--fsize={MAX_FILE}", *argv]
-        if use_nonet and os.path.isfile(_NONET_SCRIPT):
-            wrapped = [sys.executable, "-I", _NONET_SCRIPT, "--best-effort", *wrapped]
+        script = nonet_script if nonet_script is not None else _NONET_SCRIPT
+        if use_nonet and script and os.path.isfile(script):
+            wrapped = [sys.executable, "-I", script, "--best-effort", *wrapped]
         return wrapped, None
 
     def _apply():
@@ -291,7 +357,14 @@ def run_case(case, bundle: Path, bindir: Path, uid, timeout, workroot: Path):
                     if uid is not None:
                         for l in logs:
                             os.chown(l, uid, uid)
-                    run_argv, preexec = _wrap_argv(argv, use_nonet=uid is not None)
+                    nonet_script = None
+                    if uid is not None:
+                        nonet_script = (
+                            _NONET_SCRIPT
+                            if (_NONET_SCRIPT and _is_world_readable(Path(_NONET_SCRIPT)))
+                            else _stage_nonet_script(workroot)
+                        )
+                    run_argv, preexec = _wrap_argv(argv, use_nonet=uid is not None, nonet_script=nonet_script)
                     try:
                         p = subprocess.Popen(run_argv, cwd=work, env=env, stdout=lo, stderr=le,
                                              stdin=stdin_file if stdin_file is not None else subprocess.DEVNULL,
@@ -571,6 +644,8 @@ def main():
     a.out.mkdir(mode=0o700, parents=True); a.workroot.mkdir(parents=True)
     os.chmod(a.out, 0o700)   # results and gold details: root only
     os.chmod(a.workroot, 0o755)
+    global _NONET_SCRIPT
+    _NONET_SCRIPT = _stage_nonet_script(a.workroot)
     cases = [json.loads(l) for l in a.graded.read_text().splitlines() if l.strip()]
     # command-line forms (no recorded outputs: graded by two live gold runs, like fresh decks)
     cli = HERE / "harvest/data/cli.jsonl"

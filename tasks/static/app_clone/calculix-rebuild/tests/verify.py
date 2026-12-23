@@ -112,18 +112,25 @@ def build() -> tuple[bool, str]:
     ) -> bool:  # resolves (links allowed) to a regular executable inside /app/rebuild
         try:
             t = p.resolve(strict=True)
-        except (FileNotFoundError, RuntimeError):
+            st = t.lstat()
+        except (OSError, RuntimeError):
             return False
         return (
             t.is_relative_to(APP.resolve())
-            and stat.S_ISREG(t.lstat().st_mode)
+            and stat.S_ISREG(st.st_mode)
             and os.access(t, os.X_OK)
         )
+
+    def _is_link(p: Path) -> bool:
+        try:
+            return p.is_symlink()
+        except OSError:
+            return False
 
     outside = [
         p
         for p in PROGRAMS
-        if (APP / "bin" / p).is_symlink() and not real_program(APP / "bin" / p)
+        if _is_link(APP / "bin" / p) and not real_program(APP / "bin" / p)
     ]
     if ok and outside:
         ok, why = False, f"bin/{outside[0]} links outside /app/rebuild or to nothing"
@@ -294,9 +301,11 @@ def deterministic(jobs: int, deadline: float | None = None) -> dict:
     kill_submission()   # nothing the candidate started may outlive the batch stage
     batch = json.load(open(grade_out / "summary.json"))   # read before the candidate runs again
     shutil.copy(grade_out / "results.jsonl", OUTPUT / "grade-results.jsonl")
+    gui_tmo = _budget(deadline, GUI_TIMEOUT)
+    gui_budget = max(300, gui_tmo - 900) if gui_tmo > 900 else max(60, gui_tmo - 60)
     run([sys.executable, str(HERE / "verifier/gui_grade.py"), str(gui_out), "--cand-bin", str(APP / "bin"),
          "--gold-bin", "/opt/gold/bin", "--uid", str(RUN_UID), "--examples", str(DATA / "examples"),
-         "--jobs", str(min(4, jobs))], "gui.log", _budget(deadline, GUI_TIMEOUT))
+         "--jobs", str(min(4, jobs)), "--budget", str(gui_budget)], "gui.log", gui_tmo)
     kill_submission()
     gui = json.loads((gui_out / "summary.json").read_text())
     shutil.copy(gui_out / "results.json", OUTPUT / "gui-results.json")

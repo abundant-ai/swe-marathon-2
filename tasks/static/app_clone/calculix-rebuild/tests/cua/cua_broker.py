@@ -29,6 +29,7 @@ import os
 import select
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -223,8 +224,48 @@ class Broker:
         except OSError:
             pass
 
+    def _allow_sub_read(self, name: str) -> tuple[bool, str]:
+        """Make a submission-owned regular file directly in <cua_root>/sub readable by the observer
+        (e.g. files created 0600 via mkstemp + atomic rename). Uses O_NOFOLLOW + fchmod on the open
+        fd so symlinks, directories, FIFOs, and non-submission-owned files are never touched."""
+        if not name or "/" in name or name in (".", ".."):
+            return False, "invalid file name"
+        sub_dir = os.path.join(self.cua_root, "sub")
+        try:
+            dir_fd = os.open(sub_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError as e:
+            return False, f"cannot open sub dir: {e.strerror}"
+        try:
+            try:
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+            except OSError as e:
+                return False, f"cannot open {name}: {e.strerror}"
+            try:
+                st = os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode):
+                    return False, "not a regular file"
+                if st.st_uid != self.sub_uid:
+                    return False, "not owned by submission"
+                if st.st_size > 256 * 2**20:
+                    return False, "file too large"
+                os.fchmod(fd, (st.st_mode & 0o7777) | 0o004)
+                return True, "ok"
+            finally:
+                os.close(fd)
+        finally:
+            os.close(dir_fd)
+
     def run(self, req: dict, conn: socket.socket, fin: int, fout: int, ferr: int) -> int:
         op, args, cwd = req.get("op"), [str(a) for a in req.get("args", [])], str(req.get("cwd") or "/cua/sub")
+        if op == "allow-sub-read":
+            if len(args) != 1:
+                os.write(ferr, b"usage: allow-sub-read NAME\n")
+                return 2
+            ok, msg = self._allow_sub_read(args[0])
+            if not ok:
+                os.write(ferr, f"allow-sub-read: {msg}\n".encode())
+                return 1
+            return 0
         if op == "stop-submission":
             subprocess.run(["pkill", "-KILL", "-u", str(self.sub_uid)], capture_output=True)
             with self.quota_lock:

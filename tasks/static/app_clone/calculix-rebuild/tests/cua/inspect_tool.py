@@ -5,10 +5,13 @@ Links are never followed (opened via directory fd + O_NOFOLLOW + regular-file ch
 TOOL: ls head tail cat wc diff cmp file identify md5sum grep imgcmp meshcmp ccx-log"""
 from __future__ import annotations
 
+import array
+import json
 import math
 import os
 import re
 import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -20,6 +23,7 @@ STANDARD_TOOLS = {"ls", "head", "tail", "cat", "wc", "diff", "cmp", "file", "ide
 ALL_TOOLS = STANDARD_TOOLS | {"imgcmp", "meshcmp", "ccx-log"}
 DEFAULT_ROOTS = ("/cua/sub", "/cua/ref", "/cua/models")
 DEFAULT_CCX_LOG = "/cua/home-obs/ccx-runs.log"
+BROKER_SOCKET = "/cua/broker/sock"
 MAX_BYTES = 256 * 2**20
 IMG_TOL = 0.02
 IMG_FUZZ = "10%"
@@ -44,8 +48,36 @@ def _is_disallowed_option(tool: str, arg: str) -> bool:
     return bool(tool == "grep" and re.match(r"^-[^-]*f", arg))
 
 
-def _open_confined_regular(root: str, name: str, max_bytes: int = MAX_BYTES) -> tuple[bytes, os.stat_result] | None:
+def _broker_allow_sub_read(name: str, sock_path: str = BROKER_SOCKET) -> bool:
+    """Ask the root CUA broker to add o+r on a submission-owned 0600 regular file in /cua/sub."""
+    if not name or "/" in name or name in (".", "..") or not os.path.exists(sock_path):
+        return False
+    devnull = os.open(os.devnull, os.O_RDWR)
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.settimeout(5.0)
+        s.connect(sock_path)
+        payload = json.dumps({"op": "allow-sub-read", "args": [name], "cwd": "/cua/sub"}).encode()
+        s.sendmsg([payload], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [devnull, devnull, devnull]).tobytes())])
+        buf = b""
+        while True:
+            chunk = s.recv(4096)
+            if not chunk:
+                break
+            buf += chunk
+        return int(json.loads(buf.decode()).get("rc", 1)) == 0
+    except (OSError, ValueError, KeyError):
+        return False
+    finally:
+        s.close()
+        os.close(devnull)
+
+
+def _open_confined_regular(root: str, name: str, max_bytes: int = MAX_BYTES,
+                           sub_root: str = DEFAULT_ROOTS[0]) -> tuple[bytes, os.stat_result] | None:
     """Open `name` directly inside `root` without following symlinks on either `root` or `name`.
+    For `/cua/sub`, falls back to the root CUA broker when the submission wrote an owner-only 0600
+    regular file (e.g. via mkstemp + atomic rename).
     Returns (bytes, stat_result), None if missing, or raises ValueError on confinement/type violation."""
     if not name or "/" in name or name in (".", ".."):
         raise ValueError(f"invalid file name: {name!r}")
@@ -58,6 +90,16 @@ def _open_confined_regular(root: str, name: str, max_bytes: int = MAX_BYTES) -> 
             fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
         except FileNotFoundError:
             return None
+        except PermissionError as e:
+            if root == sub_root and _broker_allow_sub_read(name):
+                try:
+                    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+                except FileNotFoundError:
+                    return None
+                except OSError as e2:
+                    raise ValueError(f"{root}/{name}: {e2.strerror} (links are not followed)") from e2
+            else:
+                raise ValueError(f"{root}/{name}: {e.strerror} (links are not followed)") from e
         except OSError as e:
             raise ValueError(f"{root}/{name}: {e.strerror} (links are not followed)") from e
         with os.fdopen(fd, "rb") as fi:
@@ -85,7 +127,7 @@ def _stage_file(arg: str, cwd: str, td: str, roots: tuple[str, ...]) -> tuple[st
         raise ValueError(f"inspect: {arg}: only files directly in {', '.join(roots)}")
     parent, name = rf
     side = os.path.basename(parent)
-    opened = _open_confined_regular(parent, name)
+    opened = _open_confined_regular(parent, name, sub_root=roots[0] if roots else DEFAULT_ROOTS[0])
     dst_dir = os.path.join(td, side)
     os.makedirs(dst_dir, exist_ok=True)
     rel = os.path.join(side, name)
@@ -515,9 +557,83 @@ def _fbd_lines_match(la: str, lb: str) -> bool:
     return True
 
 
+_FBD_DEF_NAMESPACE = {
+    "valu": "valu",
+    "pnt": "pnt",
+    "line": "line",
+    "lcmb": "line",
+    "nurl": "line",
+    "shpe": "shpe",
+    "nurs": "shpe",
+    "surf": "surf",
+    "gsur": "surf",
+    "body": "body",
+    "gbod": "body",
+}
+_FBD_SETA_NS = {"p": "pnt", "l": "line", "c": "line", "s": "surf", "b": "body", "S": "shpe", "v": "valu"}
+
+
+def _fbd_dependency_violation(text: str) -> str | None:
+    """Verify define-before-use dependency order in an .fbd file: every entity defined in the file
+    that is referenced by a later geometry/set command (line -> pnt, lcmb -> line, surf/gsur -> line/shpe,
+    body/gbod -> surf, seta -> entity) must be defined before it is referenced."""
+    parsed: list[tuple[int, list[str]]] = []
+    all_defined: set[tuple[str, str]] = set()
+    for lineno, raw in enumerate(text.splitlines(), 1):
+        s = re.sub(r"\s+", " ", raw.strip())
+        if not s or s.startswith("#"):
+            continue
+        toks = s.split(" ")
+        parsed.append((lineno, toks))
+        head = toks[0].lower()
+        ns = _FBD_DEF_NAMESPACE.get(head)
+        if ns and len(toks) >= 2:
+            all_defined.add((ns, toks[1]))
+    seen: set[tuple[str, str]] = set()
+    for lineno, toks in parsed:
+        head = toks[0].lower()
+        refs: list[tuple[str, str]] = []
+        if head == "pnt":
+            refs = [("valu", t) for t in toks[2:]]
+        elif head == "line":
+            refs = [("pnt", t) for t in toks[2:5] if not _REAL_RE.match(t)]
+            refs += [("valu", t) for t in toks[2:]]
+        elif head == "lcmb":
+            refs = [("line", t) for t in toks[2:] if t not in ("+", "-", "ADD")]
+        elif head == "nurl":
+            refs = [("pnt", t) for t in toks[2:] if t not in ("+", "-", "ADD")]
+        elif head == "shpe":
+            refs = [("pnt", t) for t in toks[3:] if not _REAL_RE.match(t)]
+        elif head == "nurs":
+            refs = [(ns, t) for t in toks[2:] if t not in ("+", "-", "ADD") for ns in ("pnt", "line")]
+        elif head == "surf":
+            refs = [(ns, t) for t in toks[2:] if t.lower() not in ("+", "-", "add", "blend") for ns in ("line", "shpe")]
+        elif head == "gsur":
+            if len(toks) > 3 and toks[3].lower() != "blend":
+                refs.append(("shpe", toks[3]))
+            refs += [("line", t) for t in toks[4:] if t not in ("+", "-", "ADD")]
+        elif head == "body":
+            refs = [("surf", t) for t in toks[2:] if t not in ("+", "-", "ADD")]
+        elif head == "gbod":
+            refs = [("surf", t) for t in toks[3:] if t not in ("+", "-", "ADD")]
+        elif head == "seta" and len(toks) >= 4:
+            ns = _FBD_SETA_NS.get(toks[2])
+            if ns:
+                refs = [(ns, t) for t in toks[3:]]
+        for ref in refs:
+            if ref in all_defined and ref not in seen:
+                label = f"{toks[0]} {toks[1]}" if len(toks) >= 2 else toks[0]
+                return f"line {lineno}: '{label}' references {ref[0]} '{ref[1]}' before it is defined"
+        ns = _FBD_DEF_NAMESPACE.get(head)
+        if ns and len(toks) >= 2:
+            seen.add((ns, toks[1]))
+    return None
+
+
 def _compare_fbd(text_a: str, text_b: str) -> tuple[int, str]:
     """Compare .fbd files: independent entity-definition blocks may permute while preserving
-    multiplicity and allowing float tolerance on coordinates; order-sensitive commands stay in order."""
+    multiplicity, define-before-use dependency order, and float tolerance on coordinates;
+    order-sensitive commands stay in order."""
     def split_blocks(text: str) -> list[tuple[str, object]]:
         blocks: list[tuple[str, object]] = []
         bag: list[str] = []
@@ -550,6 +666,10 @@ def _compare_fbd(text_a: str, text_b: str) -> tuple[int, str]:
             ok, only_a, only_b = _match_record_bags(list(va), list(vb), _fbd_line_key, _fbd_lines_match)
             if not ok:
                 return 1, f"DIFF: entity block {idx} differs; sub_only={only_a} ref_only={only_b}\n"
+    if _fbd_dependency_violation(text_b) is None:
+        dep_err = _fbd_dependency_violation(text_a)
+        if dep_err:
+            return 1, f"DIFF: fbd dependency order: {dep_err}\n"
     return 0, f"MATCH: equivalent fbd records (reordered within independent blocks, {len(ba)} blocks)\n"
 
 

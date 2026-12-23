@@ -130,5 +130,7 @@ COPY --from=gold /pub/tests /app/tests
 COPY test.sh verify.py progress_judge.py /tests/
 COPY verifier/ /tests/verifier/
 COPY cua/ /tests/cua/
-RUN chmod -R go-rwx /tests /data /opt/gold && chmod 700 /tests/test.sh && chmod -R a+rX,go-w /app/docs /app/tests
+RUN chmod -R go-rwx /tests /data /opt/gold && chmod 700 /tests/test.sh \
+ && install -m 644 /tests/verifier/nonet.py /usr/local/lib/calculix-nonet.py \
+ && chmod -R a+rX,go-w /app/docs /app/tests
 WORKDIR /app

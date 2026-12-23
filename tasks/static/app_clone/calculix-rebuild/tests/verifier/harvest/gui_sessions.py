@@ -97,12 +97,13 @@ def safe_collect(work: Path, before: dict, out: Path, skip=()):
     harness's own files are written, before `status` and `exit`."""
     import stat
     snap = snapshot(work)
-    if snap is None:
+    overflowed = snap is None
+    if overflowed:
         (out / "toomuch").write_text(f"more than {MAX_ENTRIES} entries\n")
         snap = {}
     ch = {k: v for k, v in snap.items() if k.split("/")[0] not in skip
           and (k not in before if v[0] == "d" else before.get(k) != v)}
-    gone = sorted(k for k in before if k not in snap and k.split("/")[0] not in skip) if snap else []
+    gone = [] if overflowed else sorted(k for k in before if k not in snap and k.split("/")[0] not in skip)
     (out / "inventory").write_text("".join(k + ("/" if v[0] == "d" else "") + "\n" for k, v in sorted(ch.items()))
                                    + "".join(f"(deleted) {k}\n" for k in gone))
     total = sum(v[1] for v in ch.values() if v[0] == "f")
@@ -302,7 +303,9 @@ class Session:
         prog = f"{self.cgx} {' '.join(args)}"
         if RUN_AS:
             nonet_prefix = ""
-            for cand_nonet in (Path("/tests/verifier/nonet.py"), Path(__file__).resolve().parents[1] / "nonet.py"):
+            for cand_nonet in (Path("/usr/local/lib/calculix-nonet.py"),
+                               Path("/tests/verifier/nonet.py"),
+                               Path(__file__).resolve().parents[1] / "nonet.py"):
                 if cand_nonet.is_file():
                     nonet_prefix = f"python3 -I {cand_nonet} --best-effort "
                     break

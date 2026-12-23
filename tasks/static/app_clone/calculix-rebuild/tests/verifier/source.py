@@ -374,7 +374,19 @@ def is_reference(root: Path) -> bool:
     return hashlib.sha256(key.read_bytes()).hexdigest() == _REFERENCE.read_text().strip()
 
 
-_MACHINE = (b"\x7fELF", b"BC\xc0\xde", b"\0asm", b"\xca\xfe\xba\xbe", b"\x1bLua")
+_MACHINE = (
+    b"\x7fELF",
+    b"BC\xc0\xde",
+    b"\0asm",
+    b"\xca\xfe\xba\xbe",
+    b"\xbe\xba\xfe\xca",
+    b"\xfe\xed\xfa\xce",
+    b"\xce\xfa\xed\xfe",
+    b"\xfe\xed\xfa\xcf",
+    b"\xcf\xfa\xed\xfe",
+    b"\x1bLua",
+)
+_COFF_OBJ_MAGIC = (b"\x64\x86", b"\x4c\x01", b"\x64\xaa")   # x86_64, i386, arm64 COFF objects
 
 
 def _pe(f) -> bool:
@@ -407,34 +419,119 @@ def _machine(f, head: bytes) -> bool:
 def _python_bytecode(head: bytes) -> bool:
     """A CPython .pyc header: a two-byte magic number followed by \\r\\n."""
     return len(head) >= 4 and head[2:4] == b"\r\n" and head[:2] != b"\r\n"
-_ZIP_COMPILED = re.compile(rb"\.(pyc|pyo|class|so|o|a|dll|dylib|beam)$", re.I)
 
 
-def _ar_has_objects(f) -> bool:
-    """An ar archive holding a compiled member (or a symbol table): a library, not a source archive."""
-    f.seek(8)
-    while True:
-        h = f.read(60)
+def _skip_stream(f, n: int) -> None:
+    """Advance `f` by `n` bytes, supporting both seekable and streaming BinaryIO."""
+    if n <= 0:
+        return
+    if hasattr(f, "seekable") and f.seekable():
+        f.seek(n, 1)
+        return
+    rem = n
+    while rem > 0:
+        chunk = f.read(min(rem, 65536))
+        if not chunk:
+            break
+        rem -= len(chunk)
+
+
+def _ar_has_objects_from_stream(f, already_read: bytes = b"") -> bool:
+    """An ar archive holding a compiled member (or a symbol table): works on seekable files and
+    non-seekable archive streams alike (`already_read` holds bytes already read after the 8-byte
+    '!<arch>\\n' header)."""
+    buf = already_read
+
+    def take(k: int) -> bytes:
+        nonlocal buf
+        if len(buf) >= k:
+            out, buf = buf[:k], buf[k:]
+            return out
+        out = buf + f.read(k - len(buf))
+        buf = b""
+        return out
+
+    def skip(k: int) -> None:
+        nonlocal buf
+        if k <= len(buf):
+            buf = buf[k:]
+            return
+        rem = k - len(buf)
+        buf = b""
+        _skip_stream(f, rem)
+
+    scanned = 0
+    while scanned < MAX_TAR_BYTES:
+        h = take(60)
         if len(h) < 60:
             return False
         name, size = h[:16].strip(), h[48:58].strip()
         if not size.isdigit():
             return True                      # not a well-formed archive: treat as a library
         n = int(size)
-        data = f.read(min(n, 8))
-        if (name in (b"/", b"//", b"/SYM64/", b"__.SYMDEF", b"__.SYMDEF SORTED") and name != b"//") \
-                or data.startswith(_MACHINE + (b"MZ",)) or name.rstrip(b"/").endswith((b".o", b".obj")):
+        data = take(min(n, 8))
+        if (name in (b"/", b"/SYM64/", b"__.SYMDEF", b"__.SYMDEF SORTED")
+                or data.startswith(_MACHINE + (b"MZ",))
+                or name.rstrip(b"/").endswith((b".o", b".obj"))):
             return True
-        f.seek(n - len(data) + (n & 1), 1)
+        step = n - len(data) + (n & 1)
+        skip(step)
+        scanned += 60 + len(data) + step
+    return True
+
+
+def _ar_has_objects(f) -> bool:
+    """An ar archive holding a compiled member (or a symbol table): a library, not a source archive."""
+    f.seek(8)
+    return _ar_has_objects_from_stream(f)
+
+
+def _stream_is_compiled(name: str, f) -> bool:
+    """Inspect magic bytes of a file/archive member stream (ELF, ar-with-objects, thin ar, LLVM
+    bitcode, WebAssembly, Mach-O, Java class, Windows PE/COFF, Erlang BEAM, Lua, Python .pyc).
+    Plain-text files (e.g. a GNU linker script named libnumerics.so) are never flagged."""
+    head = f.read(64)
+    if not head:
+        return False
+    if head.startswith(_MACHINE) or head.startswith(b"!<thin>\n"):
+        return True
+    if head.startswith(b"!<arch>\n"):
+        return _ar_has_objects_from_stream(f, head[8:])
+    if head.startswith(b"FOR1") and len(head) >= 12 and head[8:12] == b"BEAM":
+        return True
+    if head.startswith(b"MZ") and len(head) >= 0x40:
+        off = int.from_bytes(head[0x3C:0x40], "little")
+        if off < len(head):
+            if head[off:off + 4] == b"PE\0\0":
+                return True
+        elif off <= 1 << 20:
+            _skip_stream(f, off - len(head))
+            if f.read(4) == b"PE\0\0":
+                return True
+    suf = Path(name).suffix.lower()
+    if suf in (".pyc", ".pyo") and _python_bytecode(head):
+        return True
+    if suf in (".o", ".obj") and len(head) >= 2 and head[:2] in _COFF_OBJ_MAGIC:
+        return True
+    return False
 
 
 def _zip_has_compiled(path: Path) -> bool:
     import zipfile
     try:
         with zipfile.ZipFile(path) as z:
-            return any(_ZIP_COMPILED.search(i.filename.encode()) for i in z.infolist())
-    except (zipfile.BadZipFile, OSError, ValueError):
+            for info in z.infolist():
+                if info.is_dir():
+                    continue
+                try:
+                    with z.open(info, "r") as member:
+                        if _stream_is_compiled(info.filename, member):
+                            return True
+                except Exception:   # noqa: BLE001 - unsupported compression (e.g. Zstd/Deflate64), encrypted, or corrupt member
+                    continue
+    except Exception:   # noqa: BLE001 - malformed or unsupported zip archive
         return False
+    return False
 
 
 _PACKED = (b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00")   # gzip, bzip2, xz
@@ -442,9 +539,8 @@ MAX_TAR_BYTES = 4 * 2**30   # of an archive's unpacked length walked through; a 
 
 
 def _tar_has_compiled(path: Path) -> bool:
-    """A tar archive, plain or gzip/bzip2/xz-compressed, holding a compiled member: one named like
-    a compiled file (as in zip archives) or starting like machine code or a library. Read as a
-    stream: nothing is unpacked to disk."""
+    """A tar archive, plain or gzip/bzip2/xz-compressed, holding a compiled member recognised by
+    its magic bytes (never by name alone). Read as a stream: nothing is unpacked to disk."""
     import tarfile
     try:
         with tarfile.open(path, "r|*") as t:
@@ -453,9 +549,8 @@ def _tar_has_compiled(path: Path) -> bool:
                     return True
                 if not m.isreg():
                     continue
-                if _ZIP_COMPILED.search(m.name.encode()):
-                    return True
-                if t.extractfile(m).read(8).startswith(_MACHINE + (b"!<arch>\n", b"!<thin>\n")):
+                ef = t.extractfile(m)
+                if ef is not None and _stream_is_compiled(m.name, ef):
                     return True
     except Exception:   # noqa: BLE001 - not a tar archive, or a damaged one: nothing to unpack with tar
         return False
@@ -468,7 +563,7 @@ def _packed_machine(path: Path, head: bytes) -> bool:
     opener = gzip.open if head.startswith(_PACKED[0]) else bz2.open if head.startswith(_PACKED[1]) else lzma.open
     try:
         with opener(path, "rb") as z:
-            return z.read(8).startswith(_MACHINE + (b"!<arch>\n", b"!<thin>\n"))
+            return _stream_is_compiled(path.stem, z)
     except Exception:   # noqa: BLE001 - not what its first bytes say
         return False
 
@@ -537,11 +632,14 @@ def _screen_archive(path: Path, f, head: bytes) -> str | None:
                     total += info.file_size
                     if total > MAX_TAR_BYTES or info.file_size > MAX_SCAN:
                         return f"archive member {info.filename} too large to screen"
-                    data = z.read(info)
+                    try:
+                        data = z.read(info)
+                    except Exception:   # noqa: BLE001 - unsupported compression (e.g. Zstd/Deflate64), encrypted, or corrupt member
+                        continue
                     found = screen_file(io.BytesIO(data), ("c", "f"))
                     if found:
                         return f"{info.filename} -> {found}"
-        except (zipfile.BadZipFile, OSError, ValueError):
+        except Exception:   # noqa: BLE001 - malformed or unsupported zip archive
             pass
         return None
     if head.startswith(_PACKED) or _is_tar(path, f, head):

@@ -54,6 +54,7 @@ EXAMPLES = Path("/data/examples")
 ROSTER = HERE / "data/gui_sessions.json"
 QUIT_WAIT = 10   # gui_sessions.QUIT_WAIT
 MAX_READ = 256 * 2**20   # the batch limit; a larger file counts as not written
+GUI_BUDGET = 6300   # internal deadline inside verify.py's GUI_TIMEOUT=7200s (15 min headroom)
 
 
 class GraderError(Exception):
@@ -105,7 +106,17 @@ def free_display(display: str):
             pass
 
 
-def run_session(kind, name, out: Path, cgx: Path, display: str, uid):
+def _mark_budget_exceeded(out: Path, name: str) -> Path:
+    rdir = out / name / "r1"
+    rdir.mkdir(parents=True, exist_ok=True)
+    (rdir / "status").write_text("budget-exceeded\n")
+    (rdir / "exit").write_text("none\n")
+    (rdir / "capture_errors").write_text("\n")
+    return rdir
+
+
+def run_session(kind, name, out: Path, cgx: Path, display: str, uid, timeout: float = 1800,
+                budget_limited: bool = False):
     """Run one session (harness as root; cgx as uid if given). Returns its result folder."""
     free_display(display)
     for d in (name, name + ".home"):   # the session's work folder and cgx's HOME
@@ -121,10 +132,15 @@ def run_session(kind, name, out: Path, cgx: Path, display: str, uid):
     # own process group (X server, xterm, cgx), killed as a whole: other sessions run in parallel
     p = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          start_new_session=True)
+    hit_budget = False
     try:
-        log, _ = p.communicate(timeout=1800)
+        log, _ = p.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        log = b"runner timed out"   # the harness's own limit: see infra() in main
+        if budget_limited:
+            hit_budget = True
+            log = b"budget exceeded"
+        else:
+            log = b"runner timed out"   # the harness's own limit: see infra() in main
     finally:
         try:
             os.killpg(p.pid, signal.SIGKILL)
@@ -136,6 +152,8 @@ def run_session(kind, name, out: Path, cgx: Path, display: str, uid):
     (out / f"{name}.runner.log").write_bytes((log or b"")[-20000:])
     for d in (name, name + ".home"):   # the session's work folder and cgx's HOME
         shutil.rmtree(Path("/tmp/gui-work") / d, ignore_errors=True)
+    if hit_budget:
+        return _mark_budget_exceeded(out, name)
     return out / name / "r1"
 
 
@@ -376,6 +394,8 @@ def judge(name, g: Path, c: Path, checkpoints):
     if status != "ok":
         if status == "exited-early":
             fails.append("cgx exited early before quit")
+        elif status == "budget-exceeded":
+            fails.append("GUI grading time budget exceeded before session completed")
         else:
             fails.append(f"session did not end normally ({status or 'no status'}: no window, or cgx did not "
                          f"exit within {QUIT_WAIT} s of quit)")
@@ -441,6 +461,7 @@ def main():
     ap.add_argument("--examples", type=Path)
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--roster", type=Path, default=ROSTER)
+    ap.add_argument("--budget", type=int, default=GUI_BUDGET, help="internal wall-clock budget in seconds")
     ap.add_argument("--all-shots", action="store_true", help="grade every checkpoint the gold wrote")
     a = ap.parse_args()
     try:
@@ -495,6 +516,7 @@ def grade(a):
             return fn(item, f":{40 + k}", uids[k])
         finally:
             displays.put(k)
+    gui_deadline = time.monotonic() + getattr(a, "budget", GUI_BUDGET)
     # phase 1: the gold, alone (retry any session that hit a transient Xvfb/capture/quit flake once alone on :40)
     with ThreadPoolExecutor(a.jobs) as ex:
         gold = dict(zip(items, ex.map(lambda it: with_display(
@@ -523,10 +545,16 @@ def grade(a):
         missing_fmts = [ext for ext in (".tga", ".png", ".gif", ".ps") if not any(f.endswith(ext) for f in hc_inv)]
         if missing_fmts:
             raise GraderError(f"gold gui_hardcopy_menu did not write {missing_fmts} (inventory={sorted(hc_inv)})")
-    # phase 2: the candidate
+    # phase 2: the candidate (bounded by gui_deadline so slow/broken candidates yield a partial score cleanly)
+    def _run_cand(i, d, u):
+        rem = gui_deadline - time.monotonic()
+        if rem < 60:
+            return _mark_budget_exceeded(cand_dir, i[1])
+        return run_session(i[0], i[1], cand_dir, a.cand_bin / "cgx", d, u,
+                           timeout=min(1800, rem), budget_limited=rem < 1800)
+
     with ThreadPoolExecutor(a.jobs) as ex:
-        cand = dict(zip(items, ex.map(lambda it: with_display(
-            lambda i, d, u: run_session(i[0], i[1], cand_dir, a.cand_bin / "cgx", d, u), it), items)))
+        cand = dict(zip(items, ex.map(lambda it: with_display(_run_cand, it), items)))
     # a session whose X server did not start, or whose screenshots the harness could not take, is
     # the grader's failure, not the candidate's: run it again alone, and stop with a grader error
     # if that happens again
@@ -537,15 +565,24 @@ def grade(a):
                 or st == b"display-error"
                 or bool((read(cand_dir / n / "r1" / "capture_errors") or b"").strip()))
     for k, n in [it for it in items if infra(it[1])]:
-        cand[(k, n)] = run_session(k, n, cand_dir, a.cand_bin / "cgx", ":40", uids[0])
+        rem = gui_deadline - time.monotonic()
+        if rem < 60:
+            break
+        cand[(k, n)] = run_session(k, n, cand_dir, a.cand_bin / "cgx", ":40", uids[0],
+                                   timeout=min(1800, rem), budget_limited=rem < 1800)
         if infra(n):
             raise GraderError(f"session {n}: the X server did not start, a screenshot could not be taken "
                               "or the session's runner timed out")
     # also give any session that missed START_WAIT/QUIT_WAIT under 4-way load one clean solo retry
-    # on :40 (still enforcing the exact public time limits; if it fails alone, it fails normally)
+    # on :40 (still enforcing the exact public time limits; if it fails alone, it fails normally),
+    # stopping before gui_deadline so retries on a slow/broken candidate never blow GUI_TIMEOUT
     for k, n in [it for it in items if not infra(it[1])
                  and (read(cand[it] / "status") or b"").strip() in (b"no-window", b"killed")]:
-        cand[(k, n)] = run_session(k, n, cand_dir, a.cand_bin / "cgx", ":40", uids[0])
+        rem = gui_deadline - time.monotonic()
+        if rem < 60:
+            break
+        cand[(k, n)] = run_session(k, n, cand_dir, a.cand_bin / "cgx", ":40", uids[0],
+                                   timeout=min(1800, rem), budget_limited=rem < 1800)
         if infra(n):
             raise GraderError(f"session {n}: the X server did not start, a screenshot could not be taken "
                               "or the session's runner timed out")
