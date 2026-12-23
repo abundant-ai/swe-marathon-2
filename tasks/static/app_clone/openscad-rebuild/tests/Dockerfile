@@ -8,9 +8,19 @@ ARG TESTS_IMAGE=tests
 FROM python:3.13-slim AS tests
 ARG DATASET=AdnanElAssadi/openscad-rebuild-tests
 ARG DATASET_REVISION=9c1abce774579b3a04c20a50aff1babe91b07802
-RUN pip install --no-cache-dir huggingface_hub==2.4.0 hf_xet==1.8.0 \
-    && python -c "from huggingface_hub import snapshot_download; \
-snapshot_download('$DATASET', repo_type='dataset', revision='$DATASET_REVISION', local_dir='/dl')" \
+RUN pip install --no-cache-dir --retries 5 --timeout 60 huggingface_hub==2.4.0 hf_xet==1.8.0 \
+    && set -eux; \
+       for attempt in 1 2 3 4 5; do \
+         xet=""; [ "$attempt" -gt 1 ] && xet="HF_HUB_DISABLE_XET=1"; \
+         if env $xet HF_HUB_ETAG_TIMEOUT=60 HF_HUB_DOWNLOAD_TIMEOUT=120 \
+           timeout -k 10 900 python3 -c "from huggingface_hub import snapshot_download; \
+snapshot_download('$DATASET', repo_type='dataset', revision='$DATASET_REVISION', local_dir='/dl')"; then \
+           break; \
+         fi; \
+         rm -rf /dl/.cache; \
+         if [ "$attempt" -eq 5 ]; then exit 1; fi; \
+         sleep $((attempt * 10)); \
+       done \
     && mkdir -p /data && cat /dl/dataset.tar.[0-9]* | tar xf - -C /data \
     && mv /data/dataset /data/openscad-tests && rm -rf /dl
 
