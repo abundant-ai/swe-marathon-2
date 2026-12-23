@@ -48,7 +48,10 @@ GUI_TIMEOUT = 4200  # 1 h scripted GUI budget + 10 m post-deadline headroom
 PY = "/opt/cmp/bin/python"
 GOLD = "/opt/gold/bin/openscad"  # timed beside the submission in the performance stage
 PERF_TIMEOUT = 2400  # 30 m performance budget + 10 m post-deadline headroom
-CUA_TIMEOUT = 10200  # 2 h 50 m CUA budget; sum of all stages = 35400 s < 36000 s (10 h)
+# Shared overall internal budget inside task.toml's 10 h (36000 s) verifier limit (20 m margin).
+VERIFIER_BUDGET = 34800
+# CUA gets up to 6 h of whatever budget remains after build + deterministic stages finish.
+CUA_TIMEOUT = 6 * 3600
 # Fixed weights of the two parts in the reward.
 W_DETERMINISTIC, W_UX = 0.8, 0.2
 RESERVE = OUTPUT / ".reward.reserve"
@@ -418,12 +421,20 @@ def deterministic(jobs: int, sub_xauth: Path, gold_xauth: Path) -> dict:
     }
 
 
-def cua() -> float:
+def _stage_timeout(deadline: float, cap: int) -> int:
+    """Return a stage subprocess timeout bounded by both `cap` and the shared `deadline`."""
+    remaining = int(deadline - time.monotonic())
+    if remaining <= 0:
+        raise EvaluationError("overall verifier budget exhausted before stage started")
+    return min(cap, remaining)
+
+
+def cua(timeout: int = CUA_TIMEOUT) -> float:
     """The computer-use rubric (cua/cua_stage.sh). A grader failure raises."""
     if os.environ.get("OPENSCAD_CUA", "on") == "off":  # authoring runs only
         return float("nan")
     p = subprocess.run(
-        ["bash", str(HERE / "cua/cua_stage.sh")], timeout=CUA_TIMEOUT, check=False
+        ["bash", str(HERE / "cua/cua_stage.sh")], timeout=timeout, check=False
     )
     if p.returncode != 0:
         raise EvaluationError("CUA grader failed")
@@ -446,6 +457,7 @@ def main() -> int:
     # which needs no space, so a submission that fills the disk cannot block the reward.
     RESERVE.write_bytes(b" " * 4096)
     t0 = time.time()
+    deadline = time.monotonic() + VERIFIER_BUDGET
     report: dict = {}
     try:
         if os.geteuid() != 0:
@@ -473,7 +485,7 @@ def main() -> int:
                 det = deterministic(processors(), sub_xauth, gold_xauth)
                 kill_submission()
                 clean_tmp_submission()
-                ux = cua()
+                ux = cua(_stage_timeout(deadline, CUA_TIMEOUT))
                 kill_submission()
             else:
                 det = {"families": {}, "score": 0.0, "detail": {}}

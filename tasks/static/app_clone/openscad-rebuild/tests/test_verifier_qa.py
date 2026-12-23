@@ -1148,18 +1148,14 @@ def test_timeout_budgets_and_headroom() -> None:
     )
     assert total_platform <= 23 * 3600, f"exceeds 23h platform cap: {total_platform}s"
 
-    stage_sum = (
-        verify_mod.BUILD_TIMEOUT
-        + verify_mod.REPLAY_TIMEOUT
-        + verify_mod.GUI_TIMEOUT
-        + verify_mod.PERF_TIMEOUT
-        + verify_mod.CUA_TIMEOUT
-    )
-    assert stage_sum <= cfg["verifier"]["timeout_sec"] - 600
+    assert verify_mod.VERIFIER_BUDGET <= cfg["verifier"]["timeout_sec"] - 600
     assert verify_mod.REPLAY_TIMEOUT - replay.REPLAY_BUDGET >= 600
     assert verify_mod.GUI_TIMEOUT - gui_grade.GUI_BUDGET >= 600
     assert verify_mod.PERF_TIMEOUT - perf.PERF_BUDGET >= 600
-    assert verify_mod.CUA_TIMEOUT >= 9600
+    assert verify_mod.CUA_TIMEOUT >= 18000
+    stage_sh = (TASK_ROOT / "tests/cua/cua_stage.sh").read_text()
+    assert "--defect-reruns" not in stage_sh
+    assert "--evidence-reruns 1" in stage_sh
 
 
 def test_gui_grade_process_pool_execution(tmp_path: Path, monkeypatch) -> None:
