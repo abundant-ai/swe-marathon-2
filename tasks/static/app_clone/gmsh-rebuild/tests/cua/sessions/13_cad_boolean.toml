@@ -26,7 +26,9 @@ object, 'e', click Volume 2's center marker as tool, 'e', 'q' (screenshot both s
 plate); Tools > Options > Geometry > Visibility: set Label type = Elementary tag and check curve
 labels, then close/move Options clear of the drawing; Geometry > Elementary entities > Fillet: set
 Radius = {P:fillet_r}, click the bored volume, 'e', click the top circle of the bore (same numeric
-tag in both; screenshot both with the selected bore edge visible before pressing 'e'), then press
+tag in both; move the pointer into blank graphics space in each view so no hover tooltip obscures
+the selected bore edge, then screenshot both with the selected edge visible before pressing 'e'),
+then press
 'e' and 'q' (screenshot both showing the filleted bore); Tools > Statistics, Update (screenshot
 both); `/cua/bin/inspect tail -4 /cua/sub/parts.geo`, `/cua/bin/inspect tail -4 /cua/ref/parts.geo`,
 and `/cua/bin/inspect diff /cua/sub/parts.geo /cua/ref/parts.geo`.

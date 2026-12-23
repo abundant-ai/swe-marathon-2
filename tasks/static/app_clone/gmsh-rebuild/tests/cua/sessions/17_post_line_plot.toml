@@ -19,7 +19,8 @@ the same colour strip and curves.
 
 Steps, the same in both programs: start both on `beam.msh`; File > Merge beam_stress.msh; Tools >
 Plugins, select CutParametric, choose the stress view, set the fields as given, click a label or
-press Tab to commit the last field, then press Run and verify a new third view (View [2]) appears in
+press Tab to commit the last field (screenshot both showing the selected source view and committed
+plugin fields right before Run), then press Run and verify a new third view (View [2]) appears in
 the Post-processing tree, not just preview sample markers (screenshot both showing View [2] in the
 tree); in the new view's options, General: Plot type = 2D space (screenshot both); Range mode =
 Custom, Min = 0, Max = {P:range_max}, Enter (screenshot both); Map tab (do one program at a time so

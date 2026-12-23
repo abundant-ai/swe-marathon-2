@@ -21,8 +21,10 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
 import stat
 import subprocess
+import tempfile
 from pathlib import Path
 
 _FINGERPRINTS = Path(__file__).with_name("upstream.sha256")
@@ -281,3 +283,159 @@ def symbol_warnings(root: Path, programs: list[Path]) -> list[str]:
         except Uninspectable:
             continue
     return warnings
+
+
+# Documented out-of-scope C API symbol (instruction.md: gmsh.model.occ.importShapesNativePointer)
+_EXCLUDED_C_ABI_SYMBOLS = {"gmshModelOccImportShapesNativePointer"}
+_GMSH_API_DECL_RX = re.compile(r"\bGMSH_API\b[^;{}]*?\b(gmsh[A-Za-z0-9_]+)\s*\(", re.DOTALL)
+
+
+def _defined_dynsyms(lib_path: Path) -> set[str]:
+    out = _inspect(["nm", "-D", "--defined-only", str(lib_path)])
+    syms: set[str] = set()
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[-2] not in ("U", "u"):
+            syms.add(parts[-1].split("@", 1)[0])
+    return syms
+
+
+def required_c_abi_symbols(header_path: Path | None = None, gold_lib: Path | None = None) -> set[str]:
+    """Return required public gmshc.h C ABI function names (excluding documented out-of-scope symbols)."""
+    if header_path is not None and header_path.is_file():
+        text = header_path.read_text(encoding="utf-8", errors="replace")
+        syms = set(_GMSH_API_DECL_RX.findall(text))
+        return syms - _EXCLUDED_C_ABI_SYMBOLS
+    if gold_lib is not None and gold_lib.is_file():
+        syms = {s for s in _defined_dynsyms(gold_lib) if s.startswith("gmsh") and not s.startswith("gmsh_")}
+        return syms - _EXCLUDED_C_ABI_SYMBOLS
+    return set()
+
+
+def check_c_abi_exports(
+    lib_path: Path,
+    header_path: Path | None = None,
+    gold_lib: Path | None = None,
+) -> str | None:
+    """Verify libgmsh.so.4.15 exports every required public C ABI symbol from gmshc.h."""
+    try:
+        required = required_c_abi_symbols(header_path, gold_lib)
+        if not required:
+            return None
+        exported = _defined_dynsyms(lib_path)
+    except Uninspectable as e:
+        return f"cannot inspect C ABI exports of {lib_path.name}: {e}"
+    missing = sorted(required - exported)
+    if missing:
+        sample = ", ".join(missing[:10])
+        more = f" (+{len(missing) - 10} more)" if len(missing) > 10 else ""
+        return f"{lib_path.name} missing {len(missing)} required C ABI export(s): {sample}{more}"
+    return None
+
+
+_C_ABI_SMOKE_SRC = r"""
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+#ifdef USE_GMSHC_H
+#include "gmshc.h"
+#else
+void gmshInitialize(int argc, char **argv, const int readConfigFiles, const int run, int *ierr);
+void gmshFinalize(int *ierr);
+void *gmshMalloc(const size_t n);
+void gmshFree(void *p);
+void gmshModelAdd(const char *name, int *ierr);
+int gmshModelGeoAddPoint(const double x, const double y, const double z, const double meshSize, const int tag, int *ierr);
+void gmshModelGeoSynchronize(int *ierr);
+void gmshModelGetEntities(int **dimTags, size_t *dimTags_n, const int dim, int *ierr);
+void gmshOptionGetNumber(const char *name, double *value, int *ierr);
+#endif
+
+int main(void) {
+    int ierr = 0;
+    gmshInitialize(0, NULL, 0, 0, &ierr);
+    if (ierr != 0) { fprintf(stderr, "gmshInitialize ierr=%d\n", ierr); return 10; }
+
+    unsigned char *buf = (unsigned char *)gmshMalloc(64);
+    if (!buf) { fprintf(stderr, "gmshMalloc returned NULL\n"); return 11; }
+    memset(buf, 0x5a, 64);
+    if (buf[0] != 0x5a || buf[63] != 0x5a) { fprintf(stderr, "gmshMalloc memory mismatch\n"); return 12; }
+    gmshFree(buf);
+
+    gmshModelAdd("c_abi_smoke", &ierr);
+    if (ierr != 0) { fprintf(stderr, "gmshModelAdd ierr=%d\n", ierr); return 13; }
+
+    int pt = gmshModelGeoAddPoint(0.0, 0.0, 0.0, 0.1, 1, &ierr);
+    if (ierr != 0 || pt != 1) { fprintf(stderr, "gmshModelGeoAddPoint pt=%d ierr=%d\n", pt, ierr); return 14; }
+
+    gmshModelGeoSynchronize(&ierr);
+    if (ierr != 0) { fprintf(stderr, "gmshModelGeoSynchronize ierr=%d\n", ierr); return 15; }
+
+    int *dt = NULL;
+    size_t dt_n = 0;
+    gmshModelGetEntities(&dt, &dt_n, 0, &ierr);
+    if (ierr != 0 || dt_n != 2 || !dt || dt[0] != 0 || dt[1] != 1) {
+        fprintf(stderr, "gmshModelGetEntities dt_n=%zu ierr=%d\n", dt_n, ierr);
+        return 16;
+    }
+    gmshFree(dt);
+
+    double opt_val = 0.0;
+    gmshOptionGetNumber("Mesh.NoSuchOption", &opt_val, &ierr);
+    if (ierr == 0) { fprintf(stderr, "expected non-zero ierr on unknown option\n"); return 17; }
+
+    ierr = 0;
+    gmshFinalize(&ierr);
+    if (ierr != 0) { fprintf(stderr, "gmshFinalize ierr=%d\n", ierr); return 18; }
+    return 0;
+}
+"""
+
+
+def check_c_abi_client(
+    app: Path,
+    header_path: Path | None = None,
+    uid: int | None = None,
+    net_prefix: list[str] | None = None,
+) -> str | None:
+    """Compile and run a minimal native C client against app/lib/libgmsh.so.4.15 as an unprivileged user."""
+    cc = shutil.which("cc") or shutil.which("gcc")
+    if not cc:
+        return None
+    lib_dir = (app / "lib").resolve()
+    lib_file = (app / "lib/libgmsh.so.4.15").resolve()
+    if not lib_file.is_file():
+        return "lib/libgmsh.so.4.15 missing for C ABI client test"
+    td = Path(tempfile.mkdtemp(prefix="gmsh-cabi_", dir="/tmp"))
+    try:
+        os.chmod(td, 0o755)
+        src = td / "client.c"
+        exe = td / "client"
+        src.write_text(_C_ABI_SMOKE_SRC)
+        cflags = [cc, "-O0", str(src), "-o", str(exe), f"-L{lib_dir}", f"-Wl,-rpath,{lib_dir}", f"-l:{lib_file.name}"]
+        if header_path is not None and header_path.is_file():
+            shutil.copyfile(header_path, td / "gmshc.h")
+            cflags.extend(["-DUSE_GMSHC_H", f"-I{td}"])
+        comp = subprocess.run(cflags, capture_output=True, text=True, timeout=60,
+                              env={"PATH": "/usr/local/bin:/usr/bin:/bin", "LC_ALL": "C"})
+        if comp.returncode != 0:
+            return f"C ABI client link/compile failed: {comp.stderr.strip()[:300]}"
+        os.chmod(exe, 0o755)
+        run_home = td / "home"
+        run_home.mkdir()
+        if uid is not None and os.geteuid() == 0:
+            os.chown(run_home, uid, uid)
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(run_home), "TMPDIR": str(run_home),
+               "OMP_NUM_THREADS": "1", "LC_ALL": "C.UTF-8"}
+        kw = dict(user=uid, group=uid, extra_groups=[]) if (uid is not None and os.geteuid() == 0) else {}
+        cmd = [*(net_prefix or []), str(exe)]
+        try:
+            r = subprocess.run(cmd, cwd=run_home, env=env, capture_output=True, text=True, timeout=30, **kw)
+        except subprocess.TimeoutExpired:
+            return "C ABI client timed out"
+        if r.returncode != 0:
+            detail = (r.stderr or r.stdout).strip()[:300]
+            return f"C ABI client failed (rc={r.returncode}): {detail}"
+        return None
+    finally:
+        shutil.rmtree(td, ignore_errors=True)

@@ -16,8 +16,9 @@ diff`; synonymous valid `.geo` syntax that produces the exact same structured gr
 (2) Mesh > 2D then draws an exact regular grid of {P:nx}-1 by {P:ny}-1 quadrangles in the inlet
 block (surface 1) in both; (3) Tools > Statistics shows matching numbers of nodes, triangles and
 quadrangles in both (for an independent clean-room 2D mesher, the structured inlet block must still
-have the exact ({P:nx}-1)x({P:ny}-1) quad count while unstructured triangle/node counts on surface 2
-may be comparable).
+display the exact ({P:nx}-1)x({P:ny}-1) quad grid in the zoomed inlet shot, while unstructured
+channel triangle/node counts and cylinder boundary-layer quads on surface 2 may be comparable within
+~2x of reference).
 
 Steps, the same in both programs: start both on `duct.geo`; Tools > Options > Geometry > Visibility:
 set Label type = Elementary tag and turn curve labels on; Mesh > Define > Transfinite > Curve: set

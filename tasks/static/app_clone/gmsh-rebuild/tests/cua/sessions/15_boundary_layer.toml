@@ -24,9 +24,11 @@ Enter, then Growth ratio = {P:bl_ratio}, Enter, the same way in both; Mesh > 2D 
 both); zoom onto the cylinder the same way in both (wheel down over the cylinder, same notches, then
 move pointer off the center point so no tooltip obstructs the mesh) (screenshot both); Tools >
 Statistics, Update (screenshot both); Mesh > Define > Size fields, select the BoundaryLayer field
-(screenshot both with the options list at its top, then both scrolled to its last entry, and then
-click the PointsList field and press Home for a shot showing the left prefix followed by End in both
-for a shot revealing any clipped right suffix).
+(screenshot both with the options list at its top, then both scrolled to its last entry; widen only
+the two Size fields dialogs equally—without resizing the main windows—until the entire PointsList
+string is legible in one shot, or if any part remains clipped, click PointsList and capture
+overlapping fixed cursor steps from Home through End so every character of PointsList is shown in
+both).
 '''
 levels = [
   '''

@@ -109,3 +109,64 @@ def test_own_libraries_blocks_decoy_subdir_not_in_rpath(tmp_path, monkeypatch):
 
     monkeypatch.setattr(source, "_inspect", fake_with_rpath)
     assert source.check_binaries(root, [prog, custom]) is None
+
+
+def test_c_abi_exports_detects_missing_symbols_and_exempts_native_pointer(tmp_path, monkeypatch):
+    header = tmp_path / "gmshc.h"
+    header.write_text(
+        "GMSH_API void gmshInitialize(int argc, char **argv, const int readConfigFiles, const int run, int *ierr);\n"
+        "GMSH_API void *gmshMalloc(const size_t n);\n"
+        "GMSH_API void gmshFree(void *p);\n"
+        "GMSH_API void gmshModelOccImportShapesNativePointer(const void *shape, int **outDimTags, size_t *outDimTags_n, const int highestDimOnly, int *ierr);\n"
+    )
+    lib = tmp_path / "libgmsh.so.4.15"
+    lib.write_bytes(b"\x7fELF" + b"\x00" * 16)
+
+    req = source.required_c_abi_symbols(header_path=header)
+    assert req == {"gmshInitialize", "gmshMalloc", "gmshFree"}
+
+    # Missing gmshMalloc -> fails
+    monkeypatch.setattr(
+        source, "_inspect",
+        lambda args: "0000000000001000 T gmshInitialize\n0000000000001020 T gmshFree\n",
+    )
+    err = source.check_c_abi_exports(lib, header_path=header)
+    assert err is not None and "gmshMalloc" in err
+
+    # All required symbols present (native pointer omitted) -> passes
+    monkeypatch.setattr(
+        source, "_inspect",
+        lambda args: "0000000000001000 T gmshInitialize\n0000000000001010 T gmshMalloc\n0000000000001020 T gmshFree\n",
+    )
+    assert source.check_c_abi_exports(lib, header_path=header) is None
+
+
+def test_c_abi_client_exercises_shared_library(tmp_path):
+    import shutil
+    import subprocess
+    import sys
+
+    cc = shutil.which("cc") or shutil.which("gcc")
+    if not cc or sys.platform != "linux":
+        return
+    app = tmp_path / "rebuild"
+    (app / "lib").mkdir(parents=True)
+    mock_c = tmp_path / "mock.c"
+    mock_c.write_text(
+        "#include <stdlib.h>\n"
+        "void gmshInitialize(int a, char **b, int c, int d, int *ierr) { *ierr = 0; }\n"
+        "void gmshFinalize(int *ierr) { *ierr = 0; }\n"
+        "void *gmshMalloc(size_t n) { return malloc(n); }\n"
+        "void gmshFree(void *p) { free(p); }\n"
+        "void gmshModelAdd(const char *name, int *ierr) { (void)name; *ierr = 0; }\n"
+        "int gmshModelGeoAddPoint(double x, double y, double z, double lc, int tag, int *ierr) { *ierr = 0; return tag; }\n"
+        "void gmshModelGeoSynchronize(int *ierr) { *ierr = 0; }\n"
+        "void gmshModelGetEntities(int **dt, size_t *n, int dim, int *ierr) {\n"
+        "  (void)dim; int *p = malloc(2 * sizeof(int)); p[0] = 0; p[1] = 1; *dt = p; *n = 2; *ierr = 0;\n"
+        "}\n"
+        "void gmshOptionGetNumber(const char *name, double *v, int *ierr) { (void)name; *v = 0; *ierr = 1; }\n"
+    )
+    lib_out = app / "lib" / "libgmsh.so.4.15"
+    subprocess.run([cc, "-shared", "-fPIC", str(mock_c), "-o", str(lib_out)], check=True)
+    assert source.check_c_abi_client(app) is None
+

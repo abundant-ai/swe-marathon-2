@@ -16,10 +16,13 @@ status bar with its buttons and message line; (2) File, Tools and Window list th
 the same order with the same shortcuts; (3) expanding Geometry and Mesh in the tree shows the same
 sub-entries.
 
-Steps, the same in both programs: start both on `bracket.step`; screenshot both; open File, Tools
-and Window in each (screenshot each open menu in both); expand Geometry and Mesh in each tree;
-screenshot both; then set an oblique view via Tools > Manipulator (Rotation X = -60, Z = 30, Enter)
-in both and screenshot both so the upright, bolt holes and rounded inner corner are clearly visible.
+Steps, the same in both programs: start both on `bracket.step`; screenshot both at the default
+unmodified layout; open File, Tools and Window in each (screenshot each open menu in both); set an
+oblique view via Tools > Manipulator (Rotation X = -60, Z = 30, Enter) in both and screenshot both
+at default viewport width so the upright, bolt holes and rounded inner corner are clearly visible;
+then expand Geometry and Mesh in each tree and drag both internal tree dividers right equally
+(without resizing either main window) until every expanded Geometry and Mesh sub-entry name is
+completely visible without right-clipping, and screenshot both.
 '''
 levels = [
   '''

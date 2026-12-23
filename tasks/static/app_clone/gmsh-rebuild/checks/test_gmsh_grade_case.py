@@ -456,3 +456,118 @@ def test_gold_c_catches_third_run_flake_without_excusing_wrong_candidate(tmp_pat
     write_run("cand", "0", "order B\n", {"out.msh": "wrong\n"})
     r2 = grade.grade_case(c, out, excluded)
     assert r2["status"] == "graded" and r2["score"] == 0.0 and r2["failed"] == ["out.msh"]
+
+
+def test_deleted_and_gmsh_rcs_components_are_graded(tmp_path):
+    out = tmp_path / "out"
+    for tag in ("goldA", "goldB", "cand"):
+        d = out / tag / "f_gui__file_delete"
+        (d / "files").mkdir(parents=True)
+        (d / "rc").write_text("0\n")
+        (d / "time").write_text("1.0\n")
+        (d / "log").write_text("deleted\n")
+        (d / "files" / "shot_deleted.png").write_bytes(b"PNG")
+    (out / "goldA" / "f_gui__file_delete" / "deleted").write_text("sq.geo\n")
+    (out / "goldB" / "f_gui__file_delete" / "deleted").write_text("sq.geo\n")
+    c = tmp_path / "cases" / "f_gui" / "file_delete"
+    c.mkdir(parents=True)
+
+    # Candidate failed to delete sq.geo -> <deleted> fails!
+    r_keep = grade.grade_case(c, out, EMPTY)
+    assert r_keep["status"] == "graded" and "<deleted>" in r_keep["failed"] and r_keep["score"] < 1.0
+
+    # Candidate deleted sq.geo -> full credit
+    (out / "cand" / "f_gui__file_delete" / "deleted").write_text("sq.geo\n")
+    r_del = grade.grade_case(c, out, EMPTY)
+    assert r_del["status"] == "graded" and r_del["score"] == 1.0
+
+    # Multi-command gmsh_rcs: earlier command failing is caught even when final rc == 0
+    for tag, rcs in (("goldA", "0\n0\n"), ("goldB", "0\n0\n"), ("cand", "1\n0\n")):
+        d = out / tag / "fmt__msh_t1"
+        (d / "files").mkdir(parents=True)
+        (d / "rc").write_text("0\n")
+        (d / "time").write_text("1.0\n")
+        (d / "log").write_text("ok\n")
+        (d / "gmsh_rcs").write_text(rcs)
+        (d / "files" / "out.msh").write_text("mesh\n")
+    c2 = tmp_path / "cases" / "fmt" / "msh_t1"
+    c2.mkdir(parents=True)
+    r_rc = grade.grade_case(c2, out, EMPTY)
+    assert r_rc["status"] == "graded" and "<gmsh_rcs>" in r_rc["failed"] and r_rc["score"] < 1.0
+
+
+def test_grade_case_isolates_candidate_comparison_exceptions(tmp_path, monkeypatch):
+    out = tmp_path / "out"
+    for tag in ("goldA", "goldB", "cand"):
+        run(out, tag, *GOLD)
+    c = tmp_path / "cases" / "fam" / "case"
+    c.mkdir(parents=True)
+
+    real_same = grade.same_file
+
+    def flaky_same(name, pa, pb):
+        if name == "out.msh" and "/cand/" in str(pb):
+            raise ValueError("malformed numeric payload")
+        return real_same(name, pa, pb)
+
+    monkeypatch.setattr(grade, "same_file", flaky_same)
+    r = grade.grade_case(c, out, EMPTY)
+    assert r["status"] == "graded" and r["failed"] == ["out.msh"] and abs(r["score"] - 2 / 3) < 1e-12
+
+
+def test_write_diffs_handles_non_utf8_filenames(tmp_path):
+    out = tmp_path / "out"
+    for tag in ("goldA", "goldB", "cand"):
+        run(out, tag, "0", "ok\n", {"a.txt": "hello\n"})
+    bad_name = "bad_\udcff.msh"
+    results = [{
+        "case": "fam__case", "family": "fam", "status": "graded",
+        "rc": ["0", "0", "0"], "failed": [f"extra:{bad_name}"],
+    }]
+    dst = tmp_path / "diffs.txt"
+    grade.write_diffs(results, out, dst)
+    text = dst.read_text(encoding="utf-8")
+    assert "fam__case" in text and "extra:bad_" in text
+
+
+def test_phys_remove_and_gui_shots_and_h_digest():
+    import importlib.util
+    import json
+    import sys
+
+    task = Path(__file__).resolve().parents[1]
+    gui_dir = task / "tests/verifier/harvest/features/gui"
+    # QA-05: phys_remove_curve and phys_remove_surface must select Remove ([58, 128]), not Add ([58, 110])
+    for name, expected_sub in (("phys_remove_curve", [108, 164]), ("phys_remove_surface", [108, 182])):
+        steps = json.loads((gui_dir / name / "steps.json").read_text())["steps"]
+        clicks = [s["click"] for s in steps if "click" in s]
+        assert [58, 128] in clicks and [58, 110] not in clicks, (name, clicks)
+        assert expected_sub in clicks, (name, clicks)
+
+    # QA-13: every GUI feature session must capture at least one screenshot
+    for d in sorted(gui_dir.iterdir()):
+        sf = d / "steps.json"
+        if sf.is_file():
+            steps = json.loads(sf.read_text())["steps"]
+            assert any("shot" in st for st in steps), f"{d.name} has no shot step"
+
+    # QA-09: _h.py digest must distinguish shape (transposes) and ordering (permutations)
+    fake_gmsh = type(sys)("gmsh")
+    old_gmsh = sys.modules.get("gmsh")
+    sys.modules["gmsh"] = fake_gmsh
+    try:
+        spec = importlib.util.spec_from_file_location("_h_test", task / "tests/verifier/harvest/api/_h.py")
+        h_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(h_mod)
+        arr = [float(k) for k in range(1, 21)]
+        perm = list(reversed(arr))
+        assert h_mod.dig(arr) != h_mod.dig(perm)
+        mat = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+        mat_t = [[1.0, 4.0], [2.0, 5.0], [3.0, 6.0]]
+        assert h_mod.dig(mat) != h_mod.dig(mat_t)
+    finally:
+        if old_gmsh is None:
+            sys.modules.pop("gmsh", None)
+        else:
+            sys.modules["gmsh"] = old_gmsh
+

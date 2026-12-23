@@ -13,16 +13,18 @@ joint, three overlapping solids): (1) after opening, Tools > Statistics shows th
 points, curves, surfaces and volumes in both; (2) Geometry > Elementary entities > Coherence changes
 those numbers the same way in both (the overlaps are split into separate volumes sharing their
 faces); (3) Mesh > 3D then gives matching (or, for an independent clean-room 3D mesher, comparable
-conforming) numbers of nodes, triangles and tetrahedra in both, and Tools > Visibility (Elementary
-entities, scrolled to the bottom with horizontal scrollbar at the left) lists the exact same Volume
-types and numbers in both; (4) `/cua/bin/inspect diff /cua/sub/assembly.geo /cua/ref/assembly.geo`
+conforming within ~2x of reference) numbers of nodes, triangles and tetrahedra in both (on Tools >
+Statistics > Mesh), and Tools > Visibility (Elementary entities, horizontal scrollbar at the left)
+lists the exact same Volume types and numbers at the top of the list (Volume 1–4) and matching final
+rows at the bottom in both; (4) `/cua/bin/inspect diff /cua/sub/assembly.geo /cua/ref/assembly.geo`
 shows the same appended Coherence command.
 
 Steps, the same in both programs: start both on `assembly.geo`; Tools > Statistics (screenshot
 both); Geometry > Elementary entities > Coherence once in each; Update the statistics (screenshot
-both); Mesh > 3D once (screenshot both); Tools > Statistics, Update (screenshot both); Tools >
-Visibility > List > Elementary entities, keep the horizontal scrollbar at the left and scroll
-vertically to the bottom so all Volume types and numbers are visible (screenshot both);
+both); Mesh > 3D once (screenshot both); Tools > Statistics > Mesh, press Update (screenshot both);
+Tools > Visibility > List > Elementary entities, keep the horizontal scrollbar at the left and
+screenshot both at the top of the list showing all Volume types and numbers, then scroll vertically
+to the very bottom and screenshot both showing the final entity rows;
 `/cua/bin/inspect diff /cua/sub/assembly.geo /cua/ref/assembly.geo`.
 '''
 levels = [
@@ -54,9 +56,11 @@ partitioning into {P:nparts} parts colours the mesh into {P:nparts} distinct con
 in both (matching the reference, or for an independent clean-room graph partitioner {P:nparts}
 balanced contiguous regions distinctly coloured by partition); (3) File > Save Mesh writes
 bracket.msh files verified across the entire file with `/cua/bin/inspect cmp` and `/cua/bin/inspect
-numdiff` (identical / within tolerance, or for an independent clean-room partitioner a valid MSH 4.1
-file with `partitions = {P:nparts}` in `$PartitionedEntities` and matching bounding box in the
-`numdiff` MSH summary); (4) Mesh > Unpartition restores the unpartitioned drawing in both.
+numdiff` (identical / within tolerance, or for an independent clean-room partitioner a structurally
+valid MSH 4.1 file with `valid: True`, `partitions = {P:nparts}` in `$PartitionedEntities`, matching
+bounding box, all `{P:nparts}` partitions non-empty in `partition_elem_counts`, balanced with
+`partition_balance_ratio <= 2.0`, and contiguous in `partition_components` in the `numdiff` MSH
+summary); (4) Mesh > Unpartition restores the unpartitioned drawing in both.
 
 Steps, the same in both programs: start both on `bracket.step`; Tools > Options > Mesh > General:
 Element size factor = {P:size_factor}, Enter; Mesh > 3D once; Mesh > Partition (screenshot both

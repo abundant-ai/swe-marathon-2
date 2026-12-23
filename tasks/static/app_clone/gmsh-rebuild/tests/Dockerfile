@@ -53,7 +53,7 @@ RUN rm -rf /b/rel
 COPY verifier/harvest/ /h/
 RUN GOLD_GMSH=/opt/gmsh/bin/gmsh python3 /h/gen_cases.py /src/gmsh /data/cases \
  && mkdir -p /data/tree /data/api && cp -a /src/gmsh/tutorials /src/gmsh/examples /src/gmsh/benchmarks /data/tree/ \
- && cp /src/gmsh/api/gmsh.py /data/api/
+ && cp /src/gmsh/api/gmsh.py /src/gmsh/api/gmshc.h /data/api/
 
 # ---------------------------------------------------------------- verifier image
 FROM debian:trixie

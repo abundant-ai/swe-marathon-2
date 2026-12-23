@@ -239,3 +239,63 @@ def test_status_bar_mask_leaves_buttons_unmasked():
     x0, y0 = map(int, coords[0].split(","))
     x1, y1 = map(int, coords[1].split(","))
     assert x0 >= 255 and x1 <= 860 and 670 <= y0 < y1 <= 700
+
+
+def test_msh_inp_unv_reject_float_in_integer_fields(tmp_path):
+    msh_ref = (
+        b"$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        b"$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n"
+        b"0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+        b"$Elements\n1 1 1 1\n3 1 4 1\n1 1 2 3 4\n$EndElements\n"
+    )
+    # Floating-point round-off in coordinates is accepted
+    msh_coord = msh_ref.replace(b"1 0 0\n", b"0.9999999999999999 1e-16 0\n")
+    assert same(tmp_path, "out.msh", msh_ref, msh_coord)
+    # Invalid float in element tag or connectivity ID must be rejected
+    assert not same(tmp_path, "out.msh", msh_ref, msh_ref.replace(b"1 1 2 3 4", b"1.00000001 1 2 3 4"))
+    assert not same(tmp_path, "out.msh", msh_ref, msh_ref.replace(b"1 1 2 3 4", b"1 0.9999999 2 3 4"))
+
+    inp_ref = b"*NODE\n1, 0, 0, 0\n2, 1, 0, 0\n*ELEMENT, type=T3D2\n1, 1, 2\n"
+    assert not same(tmp_path, "out.inp", inp_ref, inp_ref.replace(b"1, 1, 2", b"1.00000001, 1, 2"))
+
+    unv_ref = b"    -1\n  2411\n1 1 1 11\n0 0 0\n    -1\n    -1\n  2412\n1 11 1 1 1 2\n1 2\n    -1\n"
+    assert not same(tmp_path, "out.unv", unv_ref, unv_ref.replace(b"1 2\n", b"1.00000001 2\n"))
+
+
+def test_5000_digit_integer_does_not_crash(tmp_path):
+    big = b"9" * 5000 + b"\n"
+    assert not same(tmp_path, "out.txt", b"1\n", big)
+    assert same(tmp_path, "out.txt", big, b"+" + big)
+    assert not same(tmp_path, "out.txt", b"1.0\n", b"1." + b"0" * 2000 + b"1\n")
+
+
+def test_truncated_binary_stl_returns_false_cleanly(tmp_path):
+    v = [0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0]
+    good = b"Created by Gmsh".ljust(80, b" ") + struct.pack("<I", 1) + struct.pack("<12f", *v) + b"\x00\x00"
+    truncated = good[:-10]
+    assert not same(tmp_path, "out.stl", good, truncated)
+    assert not same(tmp_path, "out.stl", truncated, good)
+
+
+def test_memory_mask_linear_time_no_redos():
+    import time
+
+    payload = b"Info : Memory usage: " + b"1" * 5000 + b"\n"
+    t0 = time.monotonic()
+    out = compare.mask(payload)
+    elapsed = time.monotonic() - t0
+    assert elapsed < 0.2, f"mask() took {elapsed:.3f}s on 5000-digit memory line"
+    assert out.startswith(b"Info : Memory usage: N")
+
+
+def test_relative_dot_slash_path_normalized(tmp_path):
+    assert same(tmp_path, "<log>", b"Info    : Reading 't1.geo'...\n", b"Info    : Reading './t1.geo'...\n")
+    assert not same(tmp_path, "<log>", b"Info    : Reading 't1.geo'...\n", b"Info    : Reading '../t1.geo'...\n")
+
+
+def test_synthetic_deleted_and_gmsh_rcs_exact_only(tmp_path):
+    assert same(tmp_path, "<deleted>", b"sq.geo\n", b"sq.geo\n")
+    assert not same(tmp_path, "<deleted>", b"sq1.geo\n", b"sq1.00000001.geo\n")
+    assert same(tmp_path, "<gmsh_rcs>", b"0\n0\n", b"0\n0\n")
+    assert not same(tmp_path, "<gmsh_rcs>", b"0\n0\n", b"1\n0\n")
+

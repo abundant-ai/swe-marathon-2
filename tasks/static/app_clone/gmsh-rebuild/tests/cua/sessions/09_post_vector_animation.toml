@@ -55,17 +55,21 @@ and 3 (loads 2, 3 and 4), each drawn alike (the beam's colouring changing with t
 same scale-bar values as the reference; (2) the view's options (General tab) show the same time step
 index as the drawing; (3) stepping back three times with Previous returns to index 0; (4) pressing
 Play advances time steps across three unevenly spaced shots (e.g. ~0.25 s and ~0.6 s apart, showing
-at least two distinct step indices per program so a ~0.4 s loop cannot alias; the two programs need
-not land on the same step while playing), and pressing Play again stops animation so two shots
-~1.0 s apart remain on the same step in both.
+at least two distinct step indices per program so a ~0.4 s loop cannot alias—resample at an
+irregular ~0.17 s interval if two playing shots happen to alias; the two programs need not land on
+the same step while playing), and pressing Play again stops animation so three stopped screenshots
+taken at irregular offsets (immediately `t=0`, ~0.17 s later, and ~1.0 s after that, preventing
+periodic aliasing) all remain on the exact same step index and beam colouring with the Play/Stop
+transport button in its stopped state in both.
 
 Steps, the same in both programs: start both on `beam.msh`; step forward with the status bar's Next
 animation button three times, screenshot both after each step; open the view's options, General tab
 (screenshot both showing index 3); click Previous three times to return to index 0 (screenshot
 both); press Play in both, take three unevenly spaced screenshots (~0.25 s and ~0.6 s apart) while
-playing (confirming at least two distinct displayed step indices in each program), then press Play
-again to stop and take two screenshots ~1.0 s apart (confirming the displayed step stays fixed in
-both).
+playing (confirming at least two distinct displayed step indices in each program, resampling at
+~0.17 s if needed), then press Play again to stop and take three screenshots at irregular intervals
+(immediately, ~0.17 s later, and ~1.0 s after that, confirming the displayed step and colouring stay
+fixed across all three stopped shots and the transport button shows stopped in both).
 '''
 levels = [
   '''

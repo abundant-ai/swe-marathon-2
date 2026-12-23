@@ -5,8 +5,8 @@
 - Opens every path component via dir_fd + O_NOFOLLOW + O_NONBLOCK so root never follows a
   symlink or opens a FIFO/device planted by the submission.
 - Runs external tools (diff, cmp, head, tail, cat, wc, file, identify, compare, md5sum,
-  sha256sum, grep, ls) and the built-in full-file numeric comparator (numdiff) on private copies
-  inside a non-listable temp directory as INSPECT_UID (10002).
+  sha256sum, grep, ls) and built-in full-file comparators (numdiff, xcheck, imgcheck) on
+  private copies inside a non-listable temp directory as INSPECT_UID (10002).
 - Supports `inspect ls /cua/ref` and `inspect ls /cua/sub` safely without exposing /cua/ref to
   the submission or failing with Permission denied.
 - Marks truncated stdout explicitly when output exceeds 1 MiB.
@@ -18,14 +18,16 @@ import os
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 
 TOOLS = {
     "diff", "cmp", "head", "tail", "cat", "wc", "file", "identify",
-    "compare", "md5sum", "sha256sum", "grep", "ls", "numdiff",
+    "compare", "md5sum", "sha256sum", "grep", "ls", "numdiff", "xcheck", "imgcheck",
 }
 ALLOWED_ROOTS = {
     "sub": "/cua/sub",
@@ -38,9 +40,10 @@ MAX_FILE_BYTES = 1 << 30
 MAX_STDOUT = 1 << 20
 MAX_STDERR = 1 << 16
 MAX_NUMDIFF_BYTES = 64 * (1 << 20)
+MAX_NUM_TOKEN_LEN = 1024
 
-NUM_RX_STD = re.compile(rb"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
-NUM_RX_UNV = re.compile(rb"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+|[dD][+-]\d+)?")
+NUM_RX_STD = re.compile(rb"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?")
+NUM_RX_UNV = re.compile(rb"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+|[dD][+-]\d+)?")
 QUOTE_RX = re.compile(rb'"(?:\\.|[^"\\])*"')
 WHOLE_RX = re.compile(rb"[-+]?\d+")
 REL_TOL = 1e-6
@@ -57,24 +60,36 @@ _MASK_RULES = [
     (re.compile(rb"(FILE_NAME\s*\(\s*)" + _STEP_STR + rb"(\s*,\s*)" + _STEP_STR + rb"(\s*,.*?\)\s*;)", re.DOTALL), rb"\1'PATH'\2'DATE'\3"),
     (re.compile(rb"(General\.Build(?:Options|Info)\s*=\s*)(['\"])[^'\"\n]*\2"), rb"\1\2MASKED\2"),
     (re.compile(rb"(ExecutableFileName\s*=\s*)(['\"])[^'\"\n]*\2"), rb"\1\2GMSH_EXE\2"),
-    (re.compile(rb"(Mesh\.CpuTime\s*=\s*)[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"), rb"\1TIME"),
+    (re.compile(rb"(Mesh\.CpuTime\s*=\s*)[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"), rb"\1TIME"),
     (re.compile(rb"CreationDate[^\n]*"), b"CreationDate MASKED"),
 ]
 
+# Strictly window/dialog geometry and runtime build metadata keys (never user drawing/mesh/print settings).
 _OPT_VOLATILE_LINE = re.compile(
     rb"^\s*(?:"
-    rb"General\.Graphics\w*|"
-    rb"General\.\w*(?:Position|Width|Height)\w*|"
+    rb"General\.Graphics(?:Position[XY]|Width|Height)|"
+    rb"General\.(?:Menu|Message|Option|Plugin|Statistics|Visibility|Clipping|Manipulator|"
+    rb"Fltk|Field|FileChooser|Solver|Extra|HighOrderTools|Quadqs)\w*(?:Position[XY]|Width|Height)|"
+    rb"General\.Position[XY]|"
     rb"General\.ExecutableFileName|"
     rb"General\.Build(?:Options|Info)|"
-    rb"General\.OptionsFileName|"
-    rb"General\.SessionFileName|"
-    rb"Mesh\.CpuTime|"
-    rb"Mesh\.Nb\w+|"
-    rb"Mesh\.(?:Min|Avg)Quality|"
-    rb"[\w.]*(?:Position|Width|Height)\b"
+    rb"Mesh\.CpuTime"
     rb")\s*="
 )
+
+# Mesh statistics keys exempt ONLY on the independent clean-room mesher branch.
+_OPT_MESH_STAT_LINE = re.compile(
+    rb"^\s*(?:Mesh\.Nb\w+|Mesh\.(?:Min|Avg|Max)Quality)\s*="
+)
+
+
+def _norm_int_token(tok: bytes) -> bytes:
+    """Normalize a signed integer token without unbounded int() conversion."""
+    neg = tok.startswith(b"-")
+    digits = tok.lstrip(b"+-").lstrip(b"0")
+    if not digits:
+        return b"0"
+    return (b"-" + digits) if neg else digits
 
 
 def _resolve_confined(arg: str, cwd: str) -> tuple[str, list[str]] | None:
@@ -168,17 +183,146 @@ _MSH_ARITY = {
     27: 5, 28: 6, 29: 20, 30: 35, 31: 56,
 }
 
+_MSH_DIM = {
+    15: 0,
+    1: 1, 8: 1, 26: 1, 27: 1, 28: 1,
+    2: 2, 3: 2, 9: 2, 10: 2, 16: 2, 20: 2, 21: 2, 22: 2, 23: 2, 24: 2, 25: 2,
+    4: 3, 5: 3, 6: 3, 7: 3, 11: 3, 12: 3, 13: 3, 14: 3, 17: 3, 18: 3, 19: 3, 29: 3, 30: 3, 31: 3,
+}
 
-def _msh41_summary(data: bytes) -> dict | None:
-    """Extract and validate a compact structural/geometric summary from an ASCII MSH 4.1 file."""
+# Gmsh official second-order edge-to-midnode index triples (corner_a, corner_b, mid_node).
+_SECOND_ORDER_EDGES: dict[int, tuple[tuple[int, int, int], ...]] = {
+    8: ((0, 1, 2),),
+    9: ((0, 1, 3), (1, 2, 4), (2, 0, 5)),
+    10: ((0, 1, 4), (1, 2, 5), (2, 3, 6), (3, 0, 7)),
+    16: ((0, 1, 4), (1, 2, 5), (2, 3, 6), (3, 0, 7)),
+    11: ((0, 1, 4), (1, 2, 5), (2, 0, 6), (3, 0, 7), (2, 3, 8), (3, 1, 9)),
+}
+
+# Primary corner faces for face-adjacency connected-component analysis.
+_ELEM_FACES: dict[int, tuple[tuple[int, ...], ...]] = {
+    2: ((0, 1), (1, 2), (2, 0)),
+    9: ((0, 1), (1, 2), (2, 0)),
+    3: ((0, 1), (1, 2), (2, 3), (3, 0)),
+    10: ((0, 1), (1, 2), (2, 3), (3, 0)),
+    16: ((0, 1), (1, 2), (2, 3), (3, 0)),
+    4: ((0, 1, 2), (0, 1, 3), (1, 2, 3), (0, 2, 3)),
+    11: ((0, 1, 2), (0, 1, 3), (1, 2, 3), (0, 2, 3)),
+    5: ((0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)),
+    12: ((0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)),
+    17: ((0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)),
+    6: ((0, 1, 2), (3, 4, 5), (0, 1, 4, 3), (1, 2, 5, 4), (2, 0, 3, 5)),
+    13: ((0, 1, 2), (3, 4, 5), (0, 1, 4, 3), (1, 2, 5, 4), (2, 0, 3, 5)),
+    18: ((0, 1, 2), (3, 4, 5), (0, 1, 4, 3), (1, 2, 5, 4), (2, 0, 3, 5)),
+    7: ((0, 1, 2, 3), (0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)),
+    14: ((0, 1, 2, 3), (0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)),
+    19: ((0, 1, 2, 3), (0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)),
+}
+
+
+def _tri_area(p0: tuple[float, float, float], p1: tuple[float, float, float], p2: tuple[float, float, float]) -> float:
+    ax, ay, az = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+    bx, by, bz = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
+    cx = ay * bz - az * by
+    cy = az * bx - ax * bz
+    cz = ax * by - ay * bx
+    return 0.5 * math.sqrt(cx * cx + cy * cy + cz * cz)
+
+
+def _tet_vol(
+    p0: tuple[float, float, float],
+    p1: tuple[float, float, float],
+    p2: tuple[float, float, float],
+    p3: tuple[float, float, float],
+) -> float:
+    ax, ay, az = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+    bx, by, bz = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
+    cx, cy, cz = p3[0] - p0[0], p3[1] - p0[1], p3[2] - p0[2]
+    det = ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)
+    return abs(det) / 6.0
+
+
+def _elem_measure(etype: int, ns: list[int], nodes: dict[int, tuple[float, float, float]]) -> float:
+    if etype in (1, 8, 26, 27, 28):
+        return math.dist(nodes[ns[0]], nodes[ns[1]])
+    if etype in (2, 9, 20, 21, 22, 23, 24, 25):
+        return _tri_area(nodes[ns[0]], nodes[ns[1]], nodes[ns[2]])
+    if etype in (3, 10, 16):
+        p0, p1, p2, p3 = nodes[ns[0]], nodes[ns[1]], nodes[ns[2]], nodes[ns[3]]
+        return _tri_area(p0, p1, p2) + _tri_area(p0, p2, p3)
+    if etype in (4, 11, 29, 30, 31):
+        return _tet_vol(nodes[ns[0]], nodes[ns[1]], nodes[ns[2]], nodes[ns[3]])
+    if etype in (5, 12, 17):
+        p = [nodes[ns[k]] for k in range(8)]
+        return (
+            _tet_vol(p[0], p[1], p[3], p[4])
+            + _tet_vol(p[1], p[2], p[3], p[6])
+            + _tet_vol(p[1], p[4], p[5], p[6])
+            + _tet_vol(p[3], p[4], p[6], p[7])
+            + _tet_vol(p[1], p[3], p[4], p[6])
+        )
+    if etype in (6, 13, 18):
+        p = [nodes[ns[k]] for k in range(6)]
+        return _tet_vol(p[0], p[1], p[2], p[3]) + _tet_vol(p[1], p[2], p[3], p[4]) + _tet_vol(p[2], p[3], p[4], p[5])
+    if etype in (7, 14, 19):
+        p = [nodes[ns[k]] for k in range(5)]
+        return _tet_vol(p[0], p[1], p[2], p[4]) + _tet_vol(p[0], p[2], p[3], p[4])
+    return 0.0
+
+
+def _count_face_components(elements: list[tuple[int, list[int]]]) -> int:
+    """Count face-connected components (or edge-connected for 2D) among a list of (etype, nodes)."""
+    n = len(elements)
+    if n <= 1:
+        return n
+    parent = list(range(n))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+
+    face_owner: dict[tuple[int, ...], int] = {}
+    for idx, (etype, ns) in enumerate(elements):
+        faces = _ELEM_FACES.get(etype)
+        if not faces:
+            continue
+        for f in faces:
+            key = tuple(sorted(ns[k] for k in f))
+            prev = face_owner.get(key)
+            if prev is None:
+                face_owner[key] = idx
+            else:
+                union(prev, idx)
+    return len({find(i) for i in range(n)})
+
+
+def _parse_msh41_full(data: bytes) -> dict | None:
+    """Parse and validate an ASCII MSH 4.1 file, returning both summary and parsed mesh data."""
     if not data.startswith(b"$MeshFormat\n4.1 0 "):
         return None
     lines = data.decode("utf-8", "replace").splitlines()
     phys: list[tuple[int, int, str]] = []
+    phys_lookup: dict[tuple[int, int], str] = {}
+    entity_phys: dict[tuple[int, int], tuple[int, ...]] = {}
+    part_owners: dict[tuple[int, int], tuple[int, ...]] = {}
+    part_phys: dict[tuple[int, int], tuple[int, ...]] = {}
     nodes: dict[int, tuple[float, float, float]] = {}
     elem_counts: dict[int, int] = {}
-    curved_edges = 0
-    checked_edges = 0
+    elements_by_dim: dict[int, list[tuple[int, list[int]]]] = {}
+    part_dim_elems: dict[tuple[int, int], list[tuple[int, list[int]]]] = {}
+    phys_stats: dict[tuple[int, int], list] = {}  # (dim, ptag) -> [count, measure, bbox_or_None]
+    edge_midnode: dict[tuple[int, int], int] = {}
+    boundary_edges: set[tuple[int, int]] = set()
+    curved_boundary_edges: set[tuple[int, int]] = set()
+    all_checked_edges: set[tuple[int, int]] = set()
+    all_curved_edges: set[tuple[int, int]] = set()
     n_partitions = 0
     errors: list[str] = []
     i = 0
@@ -191,7 +335,10 @@ def _msh41_summary(data: bytes) -> dict | None:
                 i += 1
                 for _ in range(cnt):
                     parts = lines[i].strip().split(None, 2)
-                    phys.append((int(parts[0]), int(parts[1]), parts[2].strip('"')))
+                    pdim, ptag, pname = int(parts[0]), int(parts[1]), parts[2].strip('"')
+                    phys.append((pdim, ptag, pname))
+                    phys_lookup[(pdim, ptag)] = pname
+                    phys_stats[(pdim, ptag)] = [0, 0.0, None]
                     i += 1
                 if lines[i].strip() != "$EndPhysicalNames":
                     errors.append("missing $EndPhysicalNames")
@@ -205,7 +352,7 @@ def _msh41_summary(data: bytes) -> dict | None:
                     for dim, cnt in enumerate(counts):
                         for _ in range(cnt):
                             vals = lines[i].split()
-                            int(vals[0])
+                            etag_ent = int(vals[0])
                             n_coords = 3 if dim == 0 else 6
                             coords = [float(v) for v in vals[1:1 + n_coords]]
                             if len(coords) != n_coords or not all(math.isfinite(c) for c in coords):
@@ -215,9 +362,11 @@ def _msh41_summary(data: bytes) -> dict | None:
                             if n_phys < 0:
                                 errors.append(f"invalid physical tag count in $Entities dim {dim}")
                             pos += 1
+                            ptags = []
                             for _ in range(n_phys):
-                                int(vals[pos])
+                                ptags.append(int(vals[pos]))
                                 pos += 1
+                            entity_phys[(dim, etag_ent)] = tuple(ptags)
                             if dim > 0:
                                 n_bnd = int(vals[pos])
                                 if n_bnd < 0:
@@ -257,17 +406,57 @@ def _msh41_summary(data: bytes) -> dict | None:
                     for dim, cnt in enumerate(counts):
                         for _ in range(cnt):
                             vals = lines[i].split()
-                            # tag, parentDim, parentTag, numPartitions, part[0..numPartitions-1], ...
-                            int(vals[0])
-                            int(vals[1])
-                            int(vals[2])
+                            etag_ent = int(vals[0])
+                            parent_dim = int(vals[1])
+                            parent_tag = int(vals[2])
                             npart = int(vals[3])
                             if npart < 1:
                                 errors.append("partitioned entity has zero partitions")
+                            pids = []
                             for p_idx in range(npart):
                                 pid = int(vals[4 + p_idx])
                                 if not 1 <= pid <= n_partitions:
                                     errors.append(f"partition id {pid} outside 1..{n_partitions}")
+                                pids.append(pid)
+                            part_owners[(dim, etag_ent)] = tuple(pids)
+                            pos = 4 + npart
+                            n_coords = 3 if dim == 0 else 6
+                            if pos + n_coords >= len(vals):
+                                errors.append(f"truncated $PartitionedEntities row in dim {dim}")
+                                i += 1
+                                continue
+                            pcoords = [float(v) for v in vals[pos:pos + n_coords]]
+                            if not all(math.isfinite(c) for c in pcoords):
+                                errors.append(f"invalid coordinates in $PartitionedEntities dim {dim}")
+                            pos += n_coords
+                            n_phys = int(vals[pos])
+                            if n_phys < 0 or pos + 1 + n_phys > len(vals):
+                                errors.append(f"invalid physical tag count in $PartitionedEntities dim {dim}")
+                                i += 1
+                                continue
+                            pos += 1
+                            ptags = [int(vals[pos + k]) for k in range(n_phys)]
+                            pos += n_phys
+                            if dim > 0:
+                                if pos >= len(vals):
+                                    errors.append(f"missing bounding tag count in $PartitionedEntities dim {dim}")
+                                    i += 1
+                                    continue
+                                n_bnd = int(vals[pos])
+                                if n_bnd < 0 or pos + 1 + n_bnd > len(vals):
+                                    errors.append(f"invalid bounding tag count in $PartitionedEntities dim {dim}")
+                                    i += 1
+                                    continue
+                                pos += 1
+                                for k in range(n_bnd):
+                                    int(vals[pos + k])
+                                pos += n_bnd
+                            if pos != len(vals):
+                                errors.append(f"unexpected trailing tokens in $PartitionedEntities dim {dim}")
+                            if ptags:
+                                part_phys[(dim, etag_ent)] = tuple(ptags)
+                            elif (parent_dim, parent_tag) in entity_phys:
+                                part_phys[(dim, etag_ent)] = entity_phys[(parent_dim, parent_tag)]
                             i += 1
                     if lines[i].strip() != "$EndPartitionedEntities":
                         errors.append("missing $EndPartitionedEntities")
@@ -304,11 +493,17 @@ def _msh41_summary(data: bytes) -> dict | None:
                 i += 1
                 parsed_elems = 0
                 seen_etags: set[int] = set()
+                seen_conn: set[tuple[int, tuple[int, ...]]] = set()
                 for _ in range(nb_blocks):
                     parts = [int(v) for v in lines[i].split()]
-                    etype, n = parts[2], parts[3]
+                    edim, etag_ent, etype, n = parts[0], parts[1], parts[2], parts[3]
                     elem_counts[etype] = elem_counts.get(etype, 0) + n
                     expected_arity = _MSH_ARITY.get(etype)
+                    elem_dim = _MSH_DIM.get(etype, edim)
+                    block_ptags = part_phys.get((edim, etag_ent))
+                    if block_ptags is None:
+                        block_ptags = entity_phys.get((edim, etag_ent), ())
+                    block_owners = part_owners.get((edim, etag_ent), ())
                     i += 1
                     for k in range(n):
                         vals = [int(v) for v in lines[i + k].split()]
@@ -329,16 +524,104 @@ def _msh41_summary(data: bytes) -> dict | None:
                         bad_ref = next((nid for nid in ns if nid not in nodes), None)
                         if bad_ref is not None:
                             errors.append(f"element {etag} references missing node {bad_ref}")
-                        elif etype in (9, 11):
-                            pairs = ((0, 1, 3), (1, 2, 4), (2, 0, 5)) if etype == 9 else ((0, 1, 4), (1, 2, 5), (2, 0, 6))
-                            for a, b, m in pairs:
-                                pa, pb, pm = nodes[ns[a]], nodes[ns[b]], nodes[ns[m]]
-                                mid = tuple((pa[d] + pb[d]) * 0.5 for d in range(3))
-                                elen = math.dist(pa, pb)
-                                if elen > 1e-12:
-                                    checked_edges += 1
-                                    if math.dist(pm, mid) > 1e-4 * elen:
-                                        curved_edges += 1
+                        elif expected_arity is None or len(ns) == expected_arity:
+                            ckey = (etype, tuple(sorted(ns)))
+                            if ckey in seen_conn:
+                                errors.append(f"duplicate element connectivity for element {etag} type {etype}")
+                            else:
+                                seen_conn.add(ckey)
+                            # Degeneracy checks for lines, triangles, and tetrahedra
+                            if etype in (1, 8):
+                                if math.dist(nodes[ns[0]], nodes[ns[1]]) <= 1e-15:
+                                    errors.append(f"degenerate line element {etag}")
+                            elif etype in (2, 9):
+                                p0, p1, p2 = nodes[ns[0]], nodes[ns[1]], nodes[ns[2]]
+                                me = max(math.dist(p0, p1), math.dist(p1, p2), math.dist(p2, p0))
+                                area = _tri_area(p0, p1, p2)
+                                if me <= 1e-15 or area <= 1e-12 * (me * me):
+                                    errors.append(f"degenerate triangle element {etag} (area={area:.3e})")
+                            elif etype in (4, 11):
+                                p0, p1, p2, p3 = nodes[ns[0]], nodes[ns[1]], nodes[ns[2]], nodes[ns[3]]
+                                me = max(
+                                    math.dist(p0, p1), math.dist(p1, p2), math.dist(p2, p0),
+                                    math.dist(p0, p3), math.dist(p1, p3), math.dist(p2, p3),
+                                )
+                                vol = _tet_vol(p0, p1, p2, p3)
+                                if me <= 1e-15 or vol <= 1e-12 * (me * me * me):
+                                    errors.append(f"degenerate tetrahedron element {etag} (vol={vol:.3e})")
+
+                            # Second-order edge-to-midnode validation across ALL edges (including all 6 of type 11)
+                            so_edges = _SECOND_ORDER_EDGES.get(etype)
+                            if so_edges:
+                                mids = [
+                                    tuple((nodes[ns[a]][d] + nodes[ns[b]][d]) * 0.5 for d in range(3))
+                                    for a, b, _ in so_edges
+                                ]
+                                for e_idx, (a, b, m) in enumerate(so_edges):
+                                    na, nb, nm = ns[a], ns[b], ns[m]
+                                    ekey = (na, nb) if na < nb else (nb, na)
+                                    prev_m = edge_midnode.get(ekey)
+                                    if prev_m is None:
+                                        edge_midnode[ekey] = nm
+                                    elif prev_m != nm:
+                                        errors.append(
+                                            f"inconsistent mid-edge node for edge {ekey}: {nm} vs {prev_m}"
+                                        )
+                                    pa, pb, pm = nodes[na], nodes[nb], nodes[nm]
+                                    mid = mids[e_idx]
+                                    elen = math.dist(pa, pb)
+                                    if elen > 1e-12:
+                                        d_own = math.dist(pm, mid)
+                                        # A valid mid-edge node cannot sit significantly closer to another edge's midpoint
+                                        if len(mids) > 1 and d_own > 0.1 * elen:
+                                            min_other = min(
+                                                math.dist(pm, mids[o_idx])
+                                                for o_idx in range(len(mids))
+                                                if o_idx != e_idx
+                                            )
+                                            if min_other + 1e-9 < 0.5 * d_own:
+                                                errors.append(
+                                                    f"element {etag} type {etype} misplaced mid-edge node {nm}"
+                                                )
+                                        all_checked_edges.add(ekey)
+                                        is_curved = d_own > 1e-4 * elen
+                                        if is_curved:
+                                            all_curved_edges.add(ekey)
+                                        if etype in (8, 9, 10, 16):
+                                            boundary_edges.add(ekey)
+                                            if is_curved:
+                                                curved_boundary_edges.add(ekey)
+
+                            elements_by_dim.setdefault(elem_dim, []).append((etype, ns))
+                            if n_partitions > 0 and block_owners:
+                                for pid in block_owners:
+                                    part_dim_elems.setdefault((elem_dim, pid), []).append((etype, ns))
+                            if block_ptags:
+                                meas = _elem_measure(etype, ns, nodes)
+                                for pt in block_ptags:
+                                    st_entry = phys_stats.get((edim, pt))
+                                    if st_entry is not None:
+                                        st_entry[0] += 1
+                                        st_entry[1] += meas
+                                        bb = st_entry[2]
+                                        for nid in ns:
+                                            x, y, z = nodes[nid]
+                                            if bb is None:
+                                                bb = [x, y, z, x, y, z]
+                                            else:
+                                                if x < bb[0]:
+                                                    bb[0] = x
+                                                if y < bb[1]:
+                                                    bb[1] = y
+                                                if z < bb[2]:
+                                                    bb[2] = z
+                                                if x > bb[3]:
+                                                    bb[3] = x
+                                                if y > bb[4]:
+                                                    bb[4] = y
+                                                if z > bb[5]:
+                                                    bb[5] = z
+                                        st_entry[2] = bb
                         parsed_elems += 1
                     i += n
                 if parsed_elems != total_elems:
@@ -347,13 +630,37 @@ def _msh41_summary(data: bytes) -> dict | None:
                     errors.append("missing $EndElements")
             i += 1
     except (ValueError, IndexError) as e:
-        return {"valid": False, "status": "INVALID", "errors": [f"parse error: {e}"]}
+        return {"summary": {"valid": False, "status": "INVALID", "errors": [f"parse error: {e}"]}, "nodes": {}, "elements_by_dim": {}}
+
     if not nodes or not elem_counts:
         errors.append("missing nodes or elements")
+
+    # Partition ownership & connectivity check on highest-dimension elements
+    part_elem_counts: dict[int, int] = {}
+    part_balance_ratio: float | None = None
+    part_components: dict[int, int] = {}
+    if n_partitions > 0 and elements_by_dim:
+        max_dim = max(elements_by_dim)
+        empty_parts = []
+        for pid in range(1, n_partitions + 1):
+            pele = part_dim_elems.get((max_dim, pid), [])
+            part_elem_counts[pid] = len(pele)
+            if not pele:
+                empty_parts.append(pid)
+            else:
+                part_components[pid] = _count_face_components(pele)
+        if empty_parts:
+            errors.append(f"partition(s) own 0 dim-{max_dim} elements: {empty_parts}")
+        else:
+            vals_c = list(part_elem_counts.values())
+            part_balance_ratio = round(max(vals_c) / min(vals_c), 4) if min(vals_c) > 0 else None
+
     xs = [p[0] for p in nodes.values()] if nodes else [0.0]
     ys = [p[1] for p in nodes.values()] if nodes else [0.0]
     zs = [p[2] for p in nodes.values()] if nodes else [0.0]
-    return {
+    curved_cnt = len(curved_boundary_edges) if boundary_edges else len(all_curved_edges)
+    checked_cnt = len(boundary_edges) if boundary_edges else len(all_checked_edges)
+    summary: dict[str, object] = {
         "valid": not errors,
         "status": "VALID" if not errors else "INVALID",
         "errors": errors[:5],
@@ -363,17 +670,60 @@ def _msh41_summary(data: bytes) -> dict | None:
         "partitions": n_partitions,
         "bbox": [round(min(xs), 6), round(min(ys), 6), round(min(zs), 6),
                  round(max(xs), 6), round(max(ys), 6), round(max(zs), 6)],
-        "curved_mid_edges": curved_edges,
-        "checked_mid_edges": checked_edges,
+        "curved_mid_edges": curved_cnt,
+        "checked_mid_edges": checked_cnt,
     }
+    if phys:
+        pg_out: dict[str, dict[str, object]] = {}
+        for pdim, ptag, pname in phys:
+            cnt, meas, bb = phys_stats.get((pdim, ptag), [0, 0.0, None])
+            pg_out[pname] = {
+                "dim": pdim,
+                "tag": ptag,
+                "elements": cnt,
+                "measure": round(meas, 8),
+                "bbox": [round(v, 6) for v in bb] if bb is not None else None,
+            }
+        summary["physical_groups"] = pg_out
+    if n_partitions > 0:
+        summary["partition_elem_counts"] = part_elem_counts
+        summary["partition_balance_ratio"] = part_balance_ratio
+        summary["partition_components"] = part_components
+    return {"summary": summary, "nodes": nodes, "elements_by_dim": elements_by_dim}
 
 
-def _inp_summary(path: Path) -> dict[str, object]:
-    """Validate Abaqus .inp node definitions and element node references."""
-    nodes: set[int] = set()
-    elems = 0
+def _msh41_summary(data: bytes) -> dict | None:
+    """Extract and validate a compact structural/geometric summary from an ASCII MSH 4.1 file."""
+    parsed = _parse_msh41_full(data)
+    return None if parsed is None else parsed["summary"]
+
+
+_INP_ARITY: dict[str, int] = {
+    "T3D2": 2, "T2D2": 2, "B31": 2, "B21": 2, "T3D3": 3, "B32": 3,
+    "S3": 3, "S3R": 3, "CPS3": 3, "CPE3": 3, "STRI3": 3, "DS3": 3,
+    "S6": 6, "CPS6": 6, "CPE6": 6, "STRI65": 6,
+    "S4": 4, "S4R": 4, "CPS4": 4, "CPE4": 4, "DS4": 4,
+    "S8": 8, "S8R": 8, "CPS8": 8, "CPE8": 8,
+    "C3D4": 4, "DC3D4": 4, "C3D10": 10, "DC3D10": 10,
+    "C3D5": 5, "C3D6": 6, "C3D15": 15, "C3D8": 8, "C3D8R": 8, "C3D20": 20,
+}
+
+_UNV_ARITY: dict[int, int] = {
+    11: 2, 21: 2, 22: 3, 24: 3,
+    41: 3, 91: 3, 42: 6, 92: 6,
+    44: 4, 94: 4, 45: 8, 95: 8,
+    111: 4, 118: 10, 112: 6, 113: 15, 115: 8, 116: 20,
+}
+
+
+def _parse_inp_full(path: Path) -> dict:
+    """Parse and validate Abaqus .inp nodes (with coordinates) and elements."""
+    nodes: dict[int, tuple[float, float, float]] = {}
+    elements: list[tuple[str, list[int]]] = []
+    seen_conn: set[tuple[str, tuple[int, ...]]] = set()
     errors: list[str] = []
     section = ""
+    el_type = ""
     try:
         for raw in path.read_text("utf-8", "replace").splitlines():
             ln = raw.strip()
@@ -381,30 +731,89 @@ def _inp_summary(path: Path) -> dict[str, object]:
                 continue
             if ln.startswith("*"):
                 section = ln.upper()
+                if section.startswith("*ELEMENT"):
+                    m = re.search(r"TYPE\s*=\s*([A-Z0-9_]+)", section)
+                    el_type = m.group(1) if m else ""
                 continue
             parts = [p.strip() for p in ln.split(",") if p.strip()]
-            if section.startswith("*NODE") and len(parts) >= 4:
-                nodes.add(int(parts[0]))
-            elif section.startswith("*ELEMENT") and len(parts) >= 2:
-                elems += 1
+            if section.startswith("*NODE"):
+                if len(parts) < 4:
+                    errors.append(f"malformed *NODE row: {ln[:60]}")
+                    continue
+                nid = int(parts[0])
+                coords = (float(parts[1]), float(parts[2]), float(parts[3]))
+                if not all(math.isfinite(c) for c in coords):
+                    errors.append(f"invalid coordinates for node {nid}")
+                else:
+                    nodes[nid] = coords
+            elif section.startswith("*ELEMENT"):
+                if len(parts) < 3:
+                    errors.append(f"malformed/truncated *ELEMENT row: {ln[:60]}")
+                    continue
                 int(parts[0])
                 ns = [int(p) for p in parts[1:]]
+                exp_arity = _INP_ARITY.get(el_type)
+                if exp_arity is not None and len(ns) != exp_arity:
+                    errors.append(f"element {parts[0]} type {el_type} arity {len(ns)} != {exp_arity}")
                 if len(set(ns)) != len(ns):
                     errors.append(f"element {parts[0]} repeated nodes")
                 bad = next((nid for nid in ns if nid not in nodes), None)
                 if bad is not None:
                     errors.append(f"element {parts[0]} missing node {bad}")
+                else:
+                    ckey = (el_type, tuple(sorted(ns)))
+                    if ckey in seen_conn:
+                        errors.append(f"duplicate element connectivity for {parts[0]} type {el_type}")
+                    else:
+                        seen_conn.add(ckey)
+                    if el_type in ("C3D4", "DC3D4", "C3D10", "DC3D10") and len(ns) >= 4:
+                        p0, p1, p2, p3 = nodes[ns[0]], nodes[ns[1]], nodes[ns[2]], nodes[ns[3]]
+                        me = max(
+                            math.dist(p0, p1), math.dist(p1, p2), math.dist(p2, p0),
+                            math.dist(p0, p3), math.dist(p1, p3), math.dist(p2, p3),
+                        )
+                        vol = _tet_vol(p0, p1, p2, p3)
+                        if me <= 1e-15 or vol <= 1e-12 * (me * me * me):
+                            errors.append(f"degenerate tetrahedron {parts[0]} (vol={vol:.3e})")
+                    elif el_type in ("S3", "S3R", "CPS3", "CPE3", "STRI3", "DS3", "S6", "CPS6", "CPE6") and len(ns) >= 3:
+                        p0, p1, p2 = nodes[ns[0]], nodes[ns[1]], nodes[ns[2]]
+                        me = max(math.dist(p0, p1), math.dist(p1, p2), math.dist(p2, p0))
+                        area = _tri_area(p0, p1, p2)
+                        if me <= 1e-15 or area <= 1e-12 * (me * me):
+                            errors.append(f"degenerate triangle {parts[0]} (area={area:.3e})")
+                    elements.append((el_type, ns))
     except ValueError as e:
         errors.append(f"parse error: {e}")
-    if not nodes or not elems:
+    if not nodes or not elements:
         errors.append("missing nodes or elements")
-    return {"valid": not errors, "status": "VALID" if not errors else "INVALID", "nodes": len(nodes), "elements": elems, "errors": errors[:5]}
+    bbox = None
+    if nodes:
+        xs = [p[0] for p in nodes.values()]
+        ys = [p[1] for p in nodes.values()]
+        zs = [p[2] for p in nodes.values()]
+        bbox = [round(min(xs), 6), round(min(ys), 6), round(min(zs), 6),
+                round(max(xs), 6), round(max(ys), 6), round(max(zs), 6)]
+    summary: dict[str, object] = {
+        "valid": not errors,
+        "status": "VALID" if not errors else "INVALID",
+        "nodes": len(nodes),
+        "elements": len(elements),
+        "bbox": bbox,
+        "errors": errors[:5],
+    }
+    return {"summary": summary, "nodes": nodes, "elements": elements}
 
 
-def _unv_summary(path: Path) -> dict[str, object]:
-    """Validate I-DEAS .unv dataset 2411 nodes and 2412 element node references."""
-    nodes: set[int] = set()
-    elems = 0
+def _inp_summary(path: Path) -> dict[str, object]:
+    """Validate Abaqus .inp node definitions and element node references."""
+    return _parse_inp_full(path)["summary"]
+
+
+def _parse_unv_full(path: Path) -> dict:
+    """Parse and validate I-DEAS .unv dataset 2411 nodes (with coordinates) and 2412 elements."""
+    nodes: dict[int, tuple[float, float, float]] = {}
+    elements: list[tuple[int, list[int]]] = []
+    seen_conn: set[tuple[int, tuple[int, ...]]] = set()
     errors: list[str] = []
     lines = path.read_text("utf-8", "replace").splitlines()
     i, n = 0, len(lines)
@@ -416,15 +825,23 @@ def _unv_summary(path: Path) -> dict[str, object]:
                 if ds == "2411":
                     while i < n and lines[i].strip() != "-1":
                         hdr = lines[i].split()
-                        if hdr:
-                            nodes.add(int(hdr[0]))
+                        if hdr and i + 1 < n:
+                            nid = int(hdr[0])
+                            c_toks = lines[i + 1].replace("D", "e").replace("d", "e").split()
+                            if len(c_toks) >= 3:
+                                coords = (float(c_toks[0]), float(c_toks[1]), float(c_toks[2]))
+                                if all(math.isfinite(c) for c in coords):
+                                    nodes[nid] = coords
+                                else:
+                                    errors.append(f"invalid coordinates for node {nid}")
+                            else:
+                                errors.append(f"truncated coordinates for node {nid}")
                         i += 2
                 elif ds == "2412":
                     while i < n and lines[i].strip() != "-1":
                         hdr = lines[i].split()
                         if len(hdr) >= 6:
                             el_id, etype, nn = int(hdr[0]), int(hdr[1]), int(hdr[5])
-                            elems += 1
                             i += 1
                             if etype in (11, 21, 22, 23, 24):  # beam elements have 1 extra property line
                                 i += 1
@@ -432,6 +849,11 @@ def _unv_summary(path: Path) -> dict[str, object]:
                             while len(ns) < nn and i < n and lines[i].strip() != "-1":
                                 ns.extend(int(v) for v in lines[i].split())
                                 i += 1
+                            if nn < 2:
+                                errors.append(f"element {el_id} type {etype} invalid arity {nn}")
+                            exp_arity = _UNV_ARITY.get(etype)
+                            if exp_arity is not None and nn != exp_arity:
+                                errors.append(f"element {el_id} type {etype} arity {nn} != {exp_arity}")
                             if len(ns) != nn:
                                 errors.append(f"element {el_id} arity {len(ns)} != {nn}")
                             if len(set(ns)) != len(ns):
@@ -439,7 +861,30 @@ def _unv_summary(path: Path) -> dict[str, object]:
                             bad = next((nid for nid in ns if nid not in nodes), None)
                             if bad is not None:
                                 errors.append(f"element {el_id} missing node {bad}")
+                            else:
+                                ckey = (etype, tuple(sorted(ns)))
+                                if ckey in seen_conn:
+                                    errors.append(f"duplicate element connectivity for {el_id} type {etype}")
+                                else:
+                                    seen_conn.add(ckey)
+                                if etype in (111, 118) and len(ns) >= 4:
+                                    p0, p1, p2, p3 = nodes[ns[0]], nodes[ns[1]], nodes[ns[2]], nodes[ns[3]]
+                                    me = max(
+                                        math.dist(p0, p1), math.dist(p1, p2), math.dist(p2, p0),
+                                        math.dist(p0, p3), math.dist(p1, p3), math.dist(p2, p3),
+                                    )
+                                    vol = _tet_vol(p0, p1, p2, p3)
+                                    if me <= 1e-15 or vol <= 1e-12 * (me * me * me):
+                                        errors.append(f"degenerate tetrahedron {el_id} (vol={vol:.3e})")
+                                elif etype in (41, 91, 42, 92) and len(ns) >= 3:
+                                    p0, p1, p2 = nodes[ns[0]], nodes[ns[1]], nodes[ns[2]]
+                                    me = max(math.dist(p0, p1), math.dist(p1, p2), math.dist(p2, p0))
+                                    area = _tri_area(p0, p1, p2)
+                                    if me <= 1e-15 or area <= 1e-12 * (me * me):
+                                        errors.append(f"degenerate triangle {el_id} (area={area:.3e})")
+                                elements.append((etype, ns))
                         else:
+                            errors.append(f"malformed 2412 header: {lines[i][:60]}")
                             i += 1
                 else:
                     while i < n and lines[i].strip() != "-1":
@@ -447,9 +892,394 @@ def _unv_summary(path: Path) -> dict[str, object]:
             i += 1
     except ValueError as e:
         errors.append(f"parse error: {e}")
-    if not nodes or not elems:
+    if not nodes or not elements:
         errors.append("missing nodes or elements")
-    return {"valid": not errors, "status": "VALID" if not errors else "INVALID", "nodes": len(nodes), "elements": elems, "errors": errors[:5]}
+    bbox = None
+    if nodes:
+        xs = [p[0] for p in nodes.values()]
+        ys = [p[1] for p in nodes.values()]
+        zs = [p[2] for p in nodes.values()]
+        bbox = [round(min(xs), 6), round(min(ys), 6), round(min(zs), 6),
+                round(max(xs), 6), round(max(ys), 6), round(max(zs), 6)]
+    summary: dict[str, object] = {
+        "valid": not errors,
+        "status": "VALID" if not errors else "INVALID",
+        "nodes": len(nodes),
+        "elements": len(elements),
+        "bbox": bbox,
+        "errors": errors[:5],
+    }
+    return {"summary": summary, "nodes": nodes, "elements": elements}
+
+
+def _unv_summary(path: Path) -> dict[str, object]:
+    """Validate I-DEAS .unv dataset 2411 nodes and 2412 element node references."""
+    return _parse_unv_full(path)["summary"]
+
+
+def _inp_elem_dim(el_type: str, arity: int) -> int:
+    t = el_type.upper()
+    if t.startswith(("C3D", "DC3D")):
+        return 3
+    if t.startswith(("CPS", "CPE", "S3", "S4", "S6", "S8", "STRI", "DS3", "DS4")):
+        return 2
+    if t.startswith(("T3D", "T2D", "B3", "B2")):
+        return 1
+    if arity in (4, 5, 6, 8, 10, 15, 20):
+        return 3
+    return 2 if arity == 3 else 1
+
+
+def _unv_elem_dim(etype: int) -> int:
+    if etype in (111, 112, 113, 114, 115, 116, 117, 118):
+        return 3
+    if etype in (41, 42, 44, 45, 91, 92, 94, 95):
+        return 2
+    if etype in (11, 21, 22, 23, 24):
+        return 1
+    return 0
+
+
+def xcheck_files(path_msh: Path, path_other: Path) -> tuple[int, str]:
+    """Verify that an exported .inp or .unv file faithfully matches the candidate's own .msh mesh."""
+    ext = path_other.suffix.lower()
+    if ext not in (".inp", ".unv"):
+        return 2, f"ERROR: xcheck supports .inp or .unv as second argument, got {path_other.name}\n"
+    msh = _parse_msh41_full(path_msh.read_bytes())
+    if msh is None or not msh["summary"]["valid"]:
+        return 1, f"DIFF: xcheck failed — MSH file invalid: {None if msh is None else msh['summary']}\n"
+    other = _parse_inp_full(path_other) if ext == ".inp" else _parse_unv_full(path_other)
+    if not other["summary"]["valid"]:
+        return 1, f"DIFF: xcheck failed — {ext} file invalid: {other['summary']}\n"
+
+    msh_nodes: dict[int, tuple[float, float, float]] = msh["nodes"]
+    other_nodes: dict[int, tuple[float, float, float]] = other["nodes"]
+    msh_bb = msh["summary"]["bbox"]
+    other_bb = other["summary"]["bbox"]
+    diag = max(
+        1e-9,
+        math.dist((msh_bb[0], msh_bb[1], msh_bb[2]), (msh_bb[3], msh_bb[4], msh_bb[5])),
+    )
+    coord_tol = max(1e-7, 1e-5 * diag)
+    if any(abs(a - b) > coord_tol for a, b in zip(msh_bb, other_bb)):
+        return 1, (
+            f"DIFF: xcheck bbox mismatch between {path_msh.name} and {path_other.name}\n"
+            f"  msh bbox: {msh_bb}\n"
+            f"  {ext} bbox: {other_bb}\n"
+        )
+
+    # Map every node in other -> MSH node ID (fast direct tag check, fallback to spatial hash)
+    cell = max(1e-6, coord_tol * 10.0)
+    grid: dict[tuple[int, int, int], list[int]] | None = None
+    node_map: dict[int, int] = {}
+    unmatched_nodes = 0
+    for oid, op in other_nodes.items():
+        mp = msh_nodes.get(oid)
+        if mp is not None and math.dist(op, mp) <= coord_tol:
+            node_map[oid] = oid
+            continue
+        if grid is None:
+            grid = {}
+            for mid, p in msh_nodes.items():
+                key = (int(math.floor(p[0] / cell)), int(math.floor(p[1] / cell)), int(math.floor(p[2] / cell)))
+                grid.setdefault(key, []).append(mid)
+        gx, gy, gz = int(math.floor(op[0] / cell)), int(math.floor(op[1] / cell)), int(math.floor(op[2] / cell))
+        found = None
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    for mid in grid.get((gx + dx, gy + dy, gz + dz), ()):
+                        if math.dist(op, msh_nodes[mid]) <= coord_tol:
+                            found = mid
+                            break
+                    if found is not None:
+                        break
+                if found is not None:
+                    break
+            if found is not None:
+                break
+        if found is None:
+            unmatched_nodes += 1
+        else:
+            node_map[oid] = found
+
+    if unmatched_nodes:
+        return 1, (
+            f"DIFF: xcheck failed — {unmatched_nodes} of {len(other_nodes)} {ext} nodes have no matching MSH node "
+            f"within tol={coord_tol:.3e}\n"
+        )
+
+    # Check element connectivity against MSH elements
+    msh_by_dim: dict[int, list[tuple[int, list[int]]]] = msh["elements_by_dim"]
+    max_dim = max(msh_by_dim)
+    msh_sets_all: set[tuple[int, ...]] = {
+        tuple(sorted(ns)) for elist in msh_by_dim.values() for _, ns in elist
+    }
+    msh_sets_top: set[tuple[int, ...]] = {
+        tuple(sorted(ns)) for _, ns in msh_by_dim[max_dim]
+    }
+    other_top_matched = 0
+    unmatched_elems = 0
+    for etype, ns in other["elements"]:
+        mapped = tuple(sorted(node_map[nid] for nid in ns))
+        if mapped not in msh_sets_all:
+            unmatched_elems += 1
+        else:
+            edim = _inp_elem_dim(etype, len(ns)) if ext == ".inp" else _unv_elem_dim(etype)
+            if edim == max_dim and mapped in msh_sets_top:
+                other_top_matched += 1
+
+    expected_top = len(msh_sets_top)
+    if unmatched_elems or other_top_matched != expected_top:
+        return 1, (
+            f"DIFF: xcheck connectivity mismatch between {path_msh.name} and {path_other.name}\n"
+            f"  unmatched_{ext}_elements: {unmatched_elems}\n"
+            f"  dim-{max_dim} matched: {other_top_matched} vs expected {expected_top}\n"
+            f"  msh_nodes={len(msh_nodes)}, {ext}_nodes={len(other_nodes)}\n"
+        )
+
+    return 0, (
+        f"OK: xcheck passed ({path_other.name} matches {path_msh.name}: "
+        f"{len(other_nodes)}/{len(msh_nodes)} nodes matched within {coord_tol:.2e}, "
+        f"all {other_top_matched} dim-{max_dim} elements and {len(other['elements'])} total elements verified, "
+        f"bbox={other_bb})\n"
+    )
+
+
+def _decode_png_pure(data: bytes) -> tuple[int, int, bytes] | None:
+    """Decode non-interlaced 8-bit PNG (RGB/RGBA/L/LA/PLTE) to (width, height, rgb_bytes) using stdlib only."""
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return None
+    pos = 8
+    w = h = bit_depth = color_type = interlace = 0
+    palette: bytes = b""
+    idat = bytearray()
+    while pos + 8 <= len(data):
+        length = struct.unpack(">I", data[pos:pos + 4])[0]
+        ctype = data[pos + 4:pos + 8]
+        chunk = data[pos + 8:pos + 8 + length]
+        pos += 12 + length
+        if ctype == b"IHDR" and len(chunk) == 13:
+            w, h, bit_depth, color_type, comp, filt, interlace = struct.unpack(">IIBBBBB", chunk)
+            if comp != 0 or filt != 0 or interlace != 0 or bit_depth != 8:
+                return None
+        elif ctype == b"PLTE":
+            palette = chunk
+        elif ctype == b"IDAT":
+            idat.extend(chunk)
+        elif ctype == b"IEND":
+            break
+    if w <= 0 or h <= 0 or w * h > 16_000_000:
+        return None
+    bpp_map = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+    bpp = bpp_map.get(color_type)
+    if bpp is None or (color_type == 3 and not palette):
+        return None
+    try:
+        raw = zlib.decompress(bytes(idat))
+    except zlib.error:
+        return None
+    stride = w * bpp
+    if len(raw) < h * (stride + 1):
+        return None
+    prev = bytearray(stride)
+    out = bytearray(w * h * 3)
+    out_pos = 0
+    raw_pos = 0
+    for _ in range(h):
+        ftype = raw[raw_pos]
+        raw_pos += 1
+        row = bytearray(raw[raw_pos:raw_pos + stride])
+        raw_pos += stride
+        if ftype == 1:  # Sub
+            for j in range(bpp, stride):
+                row[j] = (row[j] + row[j - bpp]) & 0xFF
+        elif ftype == 2:  # Up
+            for j in range(stride):
+                row[j] = (row[j] + prev[j]) & 0xFF
+        elif ftype == 3:  # Average
+            for j in range(stride):
+                left = row[j - bpp] if j >= bpp else 0
+                row[j] = (row[j] + ((left + prev[j]) >> 1)) & 0xFF
+        elif ftype == 4:  # Paeth
+            for j in range(stride):
+                a = row[j - bpp] if j >= bpp else 0
+                b = prev[j]
+                c = prev[j - bpp] if j >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                row[j] = (row[j] + pr) & 0xFF
+        elif ftype != 0:
+            return None
+        prev = row
+        if color_type == 2:  # RGB
+            out[out_pos:out_pos + stride] = row
+            out_pos += stride
+        elif color_type == 6:  # RGBA
+            for x in range(w):
+                k = x * 4
+                out[out_pos] = row[k]
+                out[out_pos + 1] = row[k + 1]
+                out[out_pos + 2] = row[k + 2]
+                out_pos += 3
+        elif color_type == 0:  # Grayscale
+            for x in range(w):
+                v = row[x]
+                out[out_pos] = v
+                out[out_pos + 1] = v
+                out[out_pos + 2] = v
+                out_pos += 3
+        elif color_type == 4:  # Grayscale + Alpha
+            for x in range(w):
+                v = row[x * 2]
+                out[out_pos] = v
+                out[out_pos + 1] = v
+                out[out_pos + 2] = v
+                out_pos += 3
+        elif color_type == 3:  # Palette
+            for x in range(w):
+                idx = row[x] * 3
+                out[out_pos:out_pos + 3] = palette[idx:idx + 3]
+                out_pos += 3
+    return w, h, bytes(out)
+
+
+def _decode_image_rgb(path: Path) -> tuple[int, int, bytes] | None:
+    data = path.read_bytes()
+    res = _decode_png_pure(data)
+    if res is not None:
+        return res
+    try:
+        id_r = subprocess.run(["identify", "-format", "%w %h\n", str(path)], capture_output=True, text=True, timeout=30)
+        if id_r.returncode != 0:
+            return None
+        w, h = map(int, id_r.stdout.strip().splitlines()[0].split())
+        cv_r = subprocess.run(
+            ["convert", str(path), "-alpha", "remove", "-depth", "8", "rgb:-"],
+            capture_output=True, timeout=30,
+        )
+        if cv_r.returncode != 0 or len(cv_r.stdout) != w * h * 3:
+            return None
+        return w, h, cv_r.stdout
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return None
+
+
+def imgcheck_files(path_sub: Path, path_ref: Path) -> tuple[int, str]:
+    """Compare two exported PNGs by dimensions, non-blank silhouette bbox/IoU, and coarse 16x16 color parity."""
+    dec_a = _decode_image_rgb(path_sub)
+    dec_b = _decode_image_rgb(path_ref)
+    if dec_a is None or dec_b is None:
+        return 1, f"DIFF: imgcheck failed — unreadable image (sub={dec_a is not None}, ref={dec_b is not None})\n"
+    wa, ha, rgba = dec_a
+    wb, hb, rgbb = dec_b
+    if (wa, ha) != (wb, hb):
+        return 1, f"DIFF: imgcheck dimension mismatch (sub={wa}x{ha} vs ref={wb}x{hb})\n"
+
+    def bg_color(rgb: bytes, w: int, h: int) -> tuple[int, int, int]:
+        corners = [
+            rgb[0:3],
+            rgb[(w - 1) * 3:w * 3],
+            rgb[(h - 1) * w * 3:((h - 1) * w + 1) * 3],
+            rgb[(w * h - 1) * 3:w * h * 3],
+        ]
+        return tuple(sorted(c[ch] for c in corners)[1] for ch in range(3))  # type: ignore[return-value]
+
+    bga, bgb = bg_color(rgba, wa, ha), bg_color(rgbb, wb, hb)
+    fg_a = fg_b = inter = union = 0
+    bba = [wa, ha, -1, -1]
+    bbb = [wb, hb, -1, -1]
+    grid_n = 16
+    cell_a = [[0, 0, 0, 0] for _ in range(grid_n * grid_n)]
+    cell_b = [[0, 0, 0, 0] for _ in range(grid_n * grid_n)]
+
+    idx = 0
+    for y in range(ha):
+        gy = (y * grid_n) // ha
+        for x in range(wa):
+            ra, ga, ba = rgba[idx], rgba[idx + 1], rgba[idx + 2]
+            rb, gb, bb = rgbb[idx], rgbb[idx + 1], rgbb[idx + 2]
+            idx += 3
+            is_a = abs(ra - bga[0]) > 12 or abs(ga - bga[1]) > 12 or abs(ba - bga[2]) > 12
+            is_b = abs(rb - bgb[0]) > 12 or abs(gb - bgb[1]) > 12 or abs(bb - bgb[2]) > 12
+            if is_a:
+                fg_a += 1
+                if x < bba[0]:
+                    bba[0] = x
+                if y < bba[1]:
+                    bba[1] = y
+                if x > bba[2]:
+                    bba[2] = x
+                if y > bba[3]:
+                    bba[3] = y
+            if is_b:
+                fg_b += 1
+                if x < bbb[0]:
+                    bbb[0] = x
+                if y < bbb[1]:
+                    bbb[1] = y
+                if x > bbb[2]:
+                    bbb[2] = x
+                if y > bbb[3]:
+                    bbb[3] = y
+            if is_a and is_b:
+                inter += 1
+            if is_a or is_b:
+                union += 1
+            ci = gy * grid_n + (x * grid_n) // wa
+            ca = cell_a[ci]
+            ca[0] += ra
+            ca[1] += ga
+            ca[2] += ba
+            ca[3] += 1
+            cb = cell_b[ci]
+            cb[0] += rb
+            cb[1] += gb
+            cb[2] += bb
+            cb[3] += 1
+
+    total = wa * ha
+    fg_frac_a = fg_a / total
+    fg_frac_b = fg_b / total
+    iou = (inter / union) if union else 1.0
+    if fg_a and fg_b:
+        max_shift = max(
+            abs(bba[0] - bbb[0]) / wa,
+            abs(bba[2] - bbb[2]) / wa,
+            abs(bba[1] - bbb[1]) / ha,
+            abs(bba[3] - bbb[3]) / ha,
+        )
+    else:
+        max_shift = 0.0 if (fg_a == 0 and fg_b == 0) else 1.0
+
+    mae_sum = 0.0
+    mae_cnt = 0
+    for ca, cb in zip(cell_a, cell_b):
+        if ca[3] and cb[3]:
+            for ch in range(3):
+                mae_sum += abs(ca[ch] / ca[3] - cb[ch] / cb[3])
+            mae_cnt += 3
+    coarse_mae = (mae_sum / mae_cnt) if mae_cnt else 0.0
+
+    reasons = []
+    if fg_frac_b >= 0.01 and fg_frac_a < 0.005:
+        reasons.append(f"submission image appears blank (fg_frac={fg_frac_a:.4f})")
+    if iou < 0.88:
+        reasons.append(f"silhouette_iou={iou:.4f} < 0.88")
+    if max_shift > 0.04:
+        reasons.append(f"max_bbox_shift={max_shift:.4f} > 0.04")
+    if coarse_mae > 18.0:
+        reasons.append(f"coarse_rgb_mae={coarse_mae:.2f} > 18.0")
+
+    metrics = (
+        f"size={wa}x{ha}, fg_frac_sub={fg_frac_a:.4f}, fg_frac_ref={fg_frac_b:.4f}, "
+        f"bbox_sub={bba}, bbox_ref={bbb}, silhouette_iou={iou:.4f}, "
+        f"max_bbox_shift={max_shift:.4f}, coarse_rgb_mae={coarse_mae:.2f}"
+    )
+    if reasons:
+        return 1, f"DIFF: imgcheck failed ({'; '.join(reasons)}; {metrics})\n"
+    return 0, f"OK: imgcheck passed ({metrics})\n"
 
 
 def _line_template_and_nums(line: bytes, num_rx: re.Pattern[bytes]) -> tuple[list[bytes], list[bytes]]:
@@ -498,6 +1328,7 @@ def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tup
     max_rel = 0.0
     max_abs = 0.0
     bad_lines = 0
+    mesh_stat_bad = 0
     samples: list[str] = []
 
     for idx in range(min(n_a, n_b)):
@@ -508,7 +1339,9 @@ def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tup
         tpl_b, nums_b = _line_template_and_nums(lb, num_rx)
         if tpl_a != tpl_b or len(nums_a) != len(nums_b):
             bad_lines += 1
-            if len(samples) < 3:
+            if is_opt and _OPT_MESH_STAT_LINE.match(la) and _OPT_MESH_STAT_LINE.match(lb):
+                mesh_stat_bad += 1
+            if len(samples) < 5:
                 samples.append(
                     f"  line {idx + 1}: structure/text mismatch\n"
                     f"    sub: {la.decode('utf-8', 'replace')[:160]}\n"
@@ -523,11 +1356,15 @@ def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tup
                 continue
             wx, wy = WHOLE_RX.fullmatch(x), WHOLE_RX.fullmatch(y)
             if wx and wy:
-                if int(x) != int(y):
+                if _norm_int_token(x) != _norm_int_token(y):
                     line_ok = False
-                    line_reason = f"integer mismatch ({x.decode()} vs {y.decode()})"
+                    line_reason = f"integer mismatch ({x[:40].decode()} vs {y[:40].decode()})"
                     break
                 continue
+            if len(x) > MAX_NUM_TOKEN_LEN or len(y) > MAX_NUM_TOKEN_LEN:
+                line_ok = False
+                line_reason = "numeric token exceeds length limit"
+                break
             try:
                 if is_unv:
                     fx = float(x.replace(b"D", b"e").replace(b"d", b"e"))
@@ -537,18 +1374,18 @@ def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tup
                     fy = float(y)
             except ValueError:
                 line_ok = False
-                line_reason = f"unparseable float ({x.decode()} vs {y.decode()})"
+                line_reason = f"unparseable float ({x[:40].decode()} vs {y[:40].decode()})"
                 break
             if (wx or wy) and fx == fy and fx != 0.0:
                 line_ok = False
-                line_reason = f"integer/float format mismatch ({x.decode()} vs {y.decode()})"
+                line_reason = f"integer/float format mismatch ({x[:40].decode()} vs {y[:40].decode()})"
                 break
             abs_err = abs(fx - fy)
             scale = max(abs(fx), abs(fy))
             rel_err = abs_err / scale if scale > 0 else abs_err
             if not (math.isfinite(fx) and math.isfinite(fy) and abs_err <= max(ABS_TOL, REL_TOL * scale)):
                 line_ok = False
-                line_reason = f"float out of tolerance ({x.decode()} vs {y.decode()}, abs={abs_err:.3e}, rel={rel_err:.3e})"
+                line_reason = f"float out of tolerance ({x[:40].decode()} vs {y[:40].decode()}, abs={abs_err:.3e}, rel={rel_err:.3e})"
                 break
             line_tok_diffs += 1
             max_abs = max(max_abs, abs_err)
@@ -559,7 +1396,9 @@ def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tup
                 tol_tokens += line_tok_diffs
         else:
             bad_lines += 1
-            if len(samples) < 3:
+            if is_opt and _OPT_MESH_STAT_LINE.match(la) and _OPT_MESH_STAT_LINE.match(lb):
+                mesh_stat_bad += 1
+            if len(samples) < 5:
                 samples.append(
                     f"  line {idx + 1}: {line_reason}\n"
                     f"    sub: {la.decode('utf-8', 'replace')[:160]}\n"
@@ -568,6 +1407,11 @@ def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tup
 
     if n_a != n_b:
         bad_lines += abs(n_a - n_b)
+        extra_lines = lines_a[n_b:] if n_a > n_b else lines_b[n_a:]
+        side_lbl = "sub-only" if n_a > n_b else "ref-only"
+        for k, eln in enumerate(extra_lines[:3]):
+            if len(samples) < 5:
+                samples.append(f"  {side_lbl} line {min(n_a, n_b) + k + 1}: {eln.decode('utf-8', 'replace')[:160]}")
 
     if bad_lines == 0:
         sa, sb = _msh41_summary(a), _msh41_summary(b)
@@ -599,6 +1443,16 @@ def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tup
             f"all structure and integers exact)\n"
         )
 
+    if is_opt and n_a == n_b and bad_lines == mesh_stat_bad:
+        out = [
+            (
+                f"DIFF (mesh-stats-only): {mesh_stat_bad} mesh-stat difference(s), 0 nonvolatile option mismatch(es) "
+                f"(exempt only for independent clean-room meshers; {n_a} lines compared)"
+            ),
+        ]
+        out.extend(samples)
+        return 1, "\n".join(out) + "\n"
+
     out = [
         (
             f"DIFF: {bad_lines} mismatched line(s) (sub={n_a} lines, ref={n_b} lines; "
@@ -620,13 +1474,10 @@ def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tup
     return 1, "\n".join(out) + "\n"
 
 
-def _run_numdiff_as_unpriv(td: str, staged_args: list[str], opt_mode: bool) -> tuple[int, bytes, bytes]:
-    """Run numdiff on staged files as INSPECT_UID (never parsing submission files as root)."""
+def _run_builtin_as_unpriv(td: str, worker: str, staged_args: list[str], extra_flags: list[str] | None = None) -> tuple[int, bytes, bytes]:
+    """Run a built-in comparator worker on staged files as INSPECT_UID (never parsing submission files as root)."""
     script = os.path.abspath(__file__)
-    cmd = [sys.executable, "-I", script, "__numdiff_worker__"]
-    if opt_mode:
-        cmd.append("--opt")
-    cmd.extend(staged_args)
+    cmd = [sys.executable, "-I", script, worker, *(extra_flags or []), *staged_args]
     if os.geteuid() == 0:
         cmd = [
             "setpriv", f"--reuid={INSPECT_UID}", f"--regid={INSPECT_UID}", "--clear-groups",
@@ -645,6 +1496,20 @@ def main(argv: list[str] | None = None) -> int:
             sys.stderr.write("usage: inspect numdiff [--opt] FILE1 FILE2\n")
             return 2
         rc, text = numdiff_files(Path(files[0]), Path(files[1]), opt_mode=opt_mode)
+        sys.stdout.write(text)
+        return rc
+    if argv and argv[0] == "__xcheck_worker__":
+        if len(argv) != 3:
+            sys.stderr.write("usage: inspect xcheck MSH_FILE OTHER_FILE\n")
+            return 2
+        rc, text = xcheck_files(Path(argv[1]), Path(argv[2]))
+        sys.stdout.write(text)
+        return rc
+    if argv and argv[0] == "__imgcheck_worker__":
+        if len(argv) != 3:
+            sys.stderr.write("usage: inspect imgcheck SUB_PNG REF_PNG\n")
+            return 2
+        rc, text = imgcheck_files(Path(argv[1]), Path(argv[2]))
         sys.stdout.write(text)
         return rc
 
@@ -723,7 +1588,17 @@ def main(argv: list[str] | None = None) -> int:
             if len(staged_args) != 2:
                 sys.stderr.write("usage: inspect numdiff [--opt] FILE1 FILE2\n")
                 return 2
-            rc, out, err = _run_numdiff_as_unpriv(td, staged_args, opt_mode)
+            rc, out, err = _run_builtin_as_unpriv(td, "__numdiff_worker__", staged_args, ["--opt"] if opt_mode else None)
+        elif tool == "xcheck":
+            if len(staged_args) != 2:
+                sys.stderr.write("usage: inspect xcheck MSH_FILE OTHER_FILE\n")
+                return 2
+            rc, out, err = _run_builtin_as_unpriv(td, "__xcheck_worker__", staged_args)
+        elif tool == "imgcheck":
+            if len(staged_args) != 2:
+                sys.stderr.write("usage: inspect imgcheck SUB_PNG REF_PNG\n")
+                return 2
+            rc, out, err = _run_builtin_as_unpriv(td, "__imgcheck_worker__", staged_args)
         else:
             cmd = [tool, *staged_args]
             if os.geteuid() == 0:

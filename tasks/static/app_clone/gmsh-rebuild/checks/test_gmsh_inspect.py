@@ -49,11 +49,18 @@ def test_inspect_ls_works_on_ref_and_sub_without_following_symlinks(tmp_path, mo
 
 
 def test_numdiff_catches_interior_coordinate_and_connectivity_errors(tmp_path):
-    # Build a synthetic MSH 4.1 order-2 file with 1000 nodes
+    # Build a synthetic MSH 4.1 order-2 file with 1000 nodes and a valid non-degenerate 10-node tet
     lines = ["$MeshFormat", "4.1 0 8", "$EndMeshFormat", "$PhysicalNames", "1", '3 1 "sink"', "$EndPhysicalNames"]
     lines += ["$Nodes", "1 1000 1 1000", "3 1 0 1000"]
     lines += [str(i) for i in range(1, 1001)]
-    for i in range(1, 1001):
+    tet_coords = [
+        (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0),
+        (0.5, 0.0, 0.0), (0.5, 0.5, 0.0), (0.0, 0.5, 0.0),
+        (0.0, 0.0, 0.5), (0.0, 0.5, 0.5), (0.5, 0.0, 0.5),
+    ]
+    for x, y, z in tet_coords:
+        lines.append(f"{x:.16f} {y:.16f} {z:.16f}")
+    for i in range(11, 1001):
         lines.append(f"{i * 0.001:.16f} {i * 0.002:.16f} {i * 0.003:.16f}")
     lines += ["$EndNodes", "$Elements", "1 1 1 1", "3 1 11 1", "1 1 2 3 4 5 6 7 8 9 10", "$EndElements"]
     ref_text = "\n".join(lines) + "\n"
@@ -95,20 +102,34 @@ def test_numdiff_opt_ignores_volatile_window_and_cputime_keys(tmp_path):
     a.write_text(
         "General.GraphicsWidth = 800;\nGeneral.PositionX = 50;\nMesh.CpuTime = 0.289;\n"
         "Mesh.NbNodes = 1200;\nMesh.NbTriangles = 500;\nMesh.MinQuality = 0.41;\nMesh.AvgQuality = 0.85;\n"
-        'General.BuildOptions = "64Bit OCC";\nMesh.Algorithm = 6;\n'
+        'General.BuildOptions = "64Bit OCC";\nGeneral.OptionsFileName = ".gmsh-options";\n'
+        "Mesh.LineWidth = 1;\nMesh.Algorithm = 6;\n"
     )
     b.write_text(
         "General.GraphicsWidth = 810;\nGeneral.PositionX = 900;\nMesh.CpuTime = 0.512;\n"
-        "Mesh.NbNodes = 1280;\nMesh.NbTriangles = 540;\nMesh.MinQuality = 0.45;\nMesh.AvgQuality = 0.87;\n"
-        'General.BuildOptions = "64Bit Clean";\nMesh.Algorithm = 6;\n'
+        "Mesh.NbNodes = 1200;\nMesh.NbTriangles = 500;\nMesh.MinQuality = 0.41;\nMesh.AvgQuality = 0.85;\n"
+        'General.BuildOptions = "64Bit Clean";\nGeneral.OptionsFileName = ".gmsh-options";\n'
+        "Mesh.LineWidth = 1;\nMesh.Algorithm = 6;\n"
     )
     rc, msg = inspect_tool.numdiff_files(a, b, opt_mode=True)
     assert rc == 0 and msg.startswith("OK:")
 
-    c = tmp_path / "c.opt"
-    c.write_text(b.read_text().replace("Mesh.Algorithm = 6;", "Mesh.Algorithm = 5;"))
-    rc2, msg2 = inspect_tool.numdiff_files(a, c, opt_mode=True)
-    assert rc2 == 1 and "DIFF:" in msg2
+    # Mesh stats differences are explicitly surfaced as mesh-stats-only (exempt only on clean-room branch)
+    b_stats = tmp_path / "b_stats.opt"
+    b_stats.write_text(b.read_text().replace("Mesh.NbNodes = 1200;", "Mesh.NbNodes = 1280;"))
+    rc_st, msg_st = inspect_tool.numdiff_files(a, b_stats, opt_mode=True)
+    assert rc_st == 1 and "DIFF (mesh-stats-only):" in msg_st
+
+    # Nonvolatile keys (Mesh.LineWidth, General.OptionsFileName, Mesh.Algorithm) must NEVER be dropped
+    for old, new in [
+        ("Mesh.Algorithm = 6;", "Mesh.Algorithm = 5;"),
+        ("Mesh.LineWidth = 1;", "Mesh.LineWidth = 8;"),
+        ('General.OptionsFileName = ".gmsh-options";', 'General.OptionsFileName = "other.cfg";'),
+    ]:
+        c = tmp_path / f"c_{abs(hash(new))}.opt"
+        c.write_text(b.read_text().replace(old, new))
+        rc2, msg2 = inspect_tool.numdiff_files(a, c, opt_mode=True)
+        assert rc2 == 1 and msg2.startswith("DIFF:") and "mesh-stats-only" not in msg2
 
 
 def test_resolve_confined_ignores_non_path_args_even_under_cua_cwd(tmp_path, monkeypatch, capsys):
@@ -323,4 +344,253 @@ def test_numdiff_rejects_float_for_int_and_validates_inp_unv_and_msh_dups(tmp_pa
     unv_flt.write_text(unv_ref.read_text().replace("1431 2 3", "1431.00001 2 3"))
     rc_unv, _ = inspect_tool.numdiff_files(unv_flt, unv_ref)
     assert rc_unv == 1
+
+
+def _make_o2_tet_msh(swap_last_two=False, swap_5_6=False, curve_boundary=False, include_tri=True):
+    nodes = [
+        (1, 0.0, 0.0, 0.0), (2, 1.0, 0.0, 0.0), (3, 0.0, 1.0, 0.0), (4, 0.0, 0.0, 1.0),
+        (5, 0.5, 0.0, 0.0 if not curve_boundary else -0.05),  # edge (1,2)
+        (6, 0.5, 0.5, 0.0),  # edge (2,3)
+        (7, 0.0, 0.5, 0.0),  # edge (3,1)
+        (8, 0.0, 0.0, 0.5),  # edge (4,1)
+        (9, 0.0, 0.5, 0.5),  # edge (3,4)
+        (10, 0.5, 0.0, 0.5),  # edge (4,2)
+    ]
+    tet = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    if swap_last_two:
+        tet[8], tet[9] = tet[9], tet[8]
+    if swap_5_6:
+        tet[4], tet[5] = tet[5], tet[4]
+    parts = [
+        "$MeshFormat", "4.1 0 8", "$EndMeshFormat",
+        "$Nodes", f"1 {len(nodes)} 1 {len(nodes)}", f"3 1 0 {len(nodes)}",
+        *[str(nid) for nid, *_ in nodes],
+        *[f"{x} {y} {z}" for _, x, y, z in nodes],
+        "$EndNodes",
+    ]
+    if include_tri:
+        parts += [
+            "$Elements", "2 2 1 2",
+            "2 1 9 1", "1 1 2 3 5 6 7",
+            "3 1 11 1", "2 " + " ".join(map(str, tet)),
+            "$EndElements",
+        ]
+    else:
+        parts += [
+            "$Elements", "1 1 1 1",
+            "3 1 11 1", "1 " + " ".join(map(str, tet)),
+            "$EndElements",
+        ]
+    return ("\n".join(parts) + "\n").encode()
+
+
+def test_msh41_type11_swapped_midedge_and_surface_curvature():
+    # Valid linear order-2 mesh
+    lin = inspect_tool._msh41_summary(_make_o2_tet_msh())
+    assert lin["valid"] is True and lin["curved_mid_edges"] == 0
+
+    # Valid curved surface mesh reports curved_mid_edges == 1
+    curv = inspect_tool._msh41_summary(_make_o2_tet_msh(curve_boundary=True))
+    assert curv["valid"] is True and curv["curved_mid_edges"] == 1
+
+    # Swapping last two mid-edge nodes of type-11 tet (e2e-msh-order2) -> INVALID
+    bad_tail = inspect_tool._msh41_summary(_make_o2_tet_msh(swap_last_two=True, include_tri=False))
+    assert bad_tail["valid"] is False and any("misplaced" in e for e in bad_tail["errors"])
+
+    # Swapping tokens 5 & 6 of interior tet while keeping surface triangle linear (mesh3d-mid-edge-validation)
+    # -> INVALID (inconsistent shared edge) AND curved_mid_edges stays 0!
+    bad_inner = inspect_tool._msh41_summary(_make_o2_tet_msh(swap_5_6=True, include_tri=True))
+    assert bad_inner["valid"] is False and bad_inner["curved_mid_edges"] == 0
+    assert any("inconsistent" in e for e in bad_inner["errors"])
+
+
+def test_msh41_degenerate_duplicate_and_truncated_partition_checks():
+    # Zero-volume tet (coincident coordinates)
+    degen = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n"
+        "0 0 0\n0 0 0\n0 0 0\n0 0 0\n$EndNodes\n"
+        "$Elements\n1 1 1 1\n3 1 4 1\n1 1 2 3 4\n$EndElements\n"
+    ).encode()
+    s_deg = inspect_tool._msh41_summary(degen)
+    assert s_deg["valid"] is False and any("degenerate tetrahedron" in e for e in s_deg["errors"])
+
+    # Duplicate element connectivity
+    dup_el = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+        "$Elements\n1 2 1 2\n3 1 4 2\n1 1 2 3 4\n2 1 2 3 4\n$EndElements\n"
+    ).encode()
+    s_dup = inspect_tool._msh41_summary(dup_el)
+    assert s_dup["valid"] is False and any("duplicate element connectivity" in e for e in s_dup["errors"])
+
+    # Truncated $PartitionedEntities row
+    trunc_part = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$PartitionedEntities\n1\n0\n0 0 0 1\n1 3 1 1 1\n$EndPartitionedEntities\n"
+        "$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+        "$Elements\n1 1 1 1\n3 1 4 1\n1 1 2 3 4\n$EndElements\n"
+    ).encode()
+    s_tp = inspect_tool._msh41_summary(trunc_part)
+    assert s_tp["valid"] is False and any("truncated $PartitionedEntities" in e for e in s_tp["errors"])
+
+
+def test_msh41_physical_group_membership_and_partition_ownership():
+    # Physical groups: sink (tet vol=1/6), contact (z=0 tri area=0.5), convection (empty when reassigned!)
+    def make_phys_msh(contact_ptag=2):
+        return (
+            "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+            '$PhysicalNames\n3\n2 2 "contact"\n2 3 "convection"\n3 1 "sink"\n$EndPhysicalNames\n'
+            "$Entities\n0 0 2 1\n"
+            f"1 0 0 0 1 1 0 1 {contact_ptag} 0\n"
+            "2 0 0 0 1 1 1 1 3 0\n"
+            "1 0 0 0 1 1 1 1 1 0\n"
+            "$EndEntities\n"
+            "$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n"
+            "0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+            "$Elements\n3 3 1 3\n"
+            "2 1 2 1\n1 1 2 3\n"
+            "2 2 2 1\n2 1 2 4\n"
+            "3 1 4 1\n3 1 2 3 4\n"
+            "$EndElements\n"
+        ).encode()
+
+    ok_s = inspect_tool._msh41_summary(make_phys_msh(2))
+    assert ok_s["valid"] is True
+    assert ok_s["physical_groups"]["contact"]["elements"] == 1
+    assert abs(ok_s["physical_groups"]["contact"]["measure"] - 0.5) < 1e-6
+    assert ok_s["physical_groups"]["contact"]["bbox"][2] == 0.0 and ok_s["physical_groups"]["contact"]["bbox"][5] == 0.0
+    assert abs(ok_s["physical_groups"]["sink"]["measure"] - (1.0 / 6.0)) < 1e-6
+
+    empty_contact = inspect_tool._msh41_summary(make_phys_msh(3))
+    assert empty_contact["physical_groups"]["contact"]["elements"] == 0
+    assert empty_contact["physical_groups"]["contact"]["measure"] == 0.0
+
+    # Partition ownership: 5-part header with all tets assigned to partition 1 -> INVALID
+    part_bad = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$PartitionedEntities\n5\n0\n0 0 0 2\n"
+        "1 3 1 1 1 0 0 0 1 1 1 0 0\n"
+        "2 3 1 1 1 0 0 0 1 1 1 0 0\n"
+        "$EndPartitionedEntities\n"
+        "$Nodes\n1 5 1 5\n3 1 0 5\n1\n2\n3\n4\n5\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n0 0 -1\n$EndNodes\n"
+        "$Elements\n2 2 1 2\n"
+        "3 1 4 1\n1 1 2 3 4\n"
+        "3 2 4 1\n2 1 2 3 5\n"
+        "$EndElements\n"
+    ).encode()
+    s_pb = inspect_tool._msh41_summary(part_bad)
+    assert s_pb["valid"] is False and any("own 0 dim-3 elements" in e for e in s_pb["errors"])
+
+    # Valid 2-part balanced mesh -> VALID with counts, balance=1.0, and 1 component per partition
+    part_ok = part_bad.replace(b"$PartitionedEntities\n5\n", b"$PartitionedEntities\n2\n").replace(
+        b"2 3 1 1 1 0 0 0 1 1 1 0 0", b"2 3 1 1 2 0 0 0 1 1 1 0 0"
+    )
+    s_po = inspect_tool._msh41_summary(part_ok)
+    assert s_po["valid"] is True
+    assert s_po["partition_elem_counts"] == {1: 1, 2: 1}
+    assert s_po["partition_balance_ratio"] == 1.0
+    assert s_po["partition_components"] == {1: 1, 2: 1}
+
+
+def test_inp_unv_strict_validation_and_xcheck(tmp_path):
+    # 1-node C3D4 and malformed *NODE in INP must be rejected
+    bad_c3d4 = tmp_path / "bad_c3d4.inp"
+    bad_c3d4.write_text("*NODE\n1, 0, 0, 0\n*ELEMENT, type=C3D4\n1, 1\n")
+    assert not inspect_tool._inp_summary(bad_c3d4)["valid"]
+
+    bad_node = tmp_path / "bad_node.inp"
+    bad_node.write_text("*NODE\n1, 0\n2, 1, 0, 0\n3, 0, 1, 0\n*ELEMENT, type=S3\n1, 1, 2, 3\n")
+    assert not inspect_tool._inp_summary(bad_node)["valid"]
+
+    # Valid MSH + renumbered INP + UNV pass xcheck; 10x scaled fails xcheck
+    msh_p = tmp_path / "mesh.msh"
+    msh_p.write_text(
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+        "$Elements\n1 1 1 1\n3 1 4 1\n1 1 2 3 4\n$EndElements\n"
+    )
+    inp_ok = tmp_path / "mesh.inp"
+    inp_ok.write_text(
+        "*NODE\n10, 0, 0, 0\n20, 1, 0, 0\n30, 0, 1, 0\n40, 0, 0, 1\n"
+        "*ELEMENT, type=C3D4\n1, 10, 20, 30, 40\n"
+    )
+    rc_inp, msg_inp = inspect_tool.xcheck_files(msh_p, inp_ok)
+    assert rc_inp == 0 and "OK: xcheck passed" in msg_inp
+
+    inp_scaled = tmp_path / "scaled.inp"
+    inp_scaled.write_text(
+        "*NODE\n10, 0, 0, 0\n20, 10, 0, 0\n30, 0, 10, 0\n40, 0, 0, 10\n"
+        "*ELEMENT, type=C3D4\n1, 10, 20, 30, 40\n"
+    )
+    rc_sc, msg_sc = inspect_tool.xcheck_files(msh_p, inp_scaled)
+    assert rc_sc == 1 and "bbox mismatch" in msg_sc
+
+    unv_ok = tmp_path / "mesh.unv"
+    unv_ok.write_text(
+        "    -1\n  2411\n"
+        "1 1 1 11\n0.0D+00 0.0D+00 0.0D+00\n"
+        "2 1 1 11\n1.0D+00 0.0D+00 0.0D+00\n"
+        "3 1 1 11\n0.0D+00 1.0D+00 0.0D+00\n"
+        "4 1 1 11\n0.0D+00 0.0D+00 1.0D+00\n"
+        "    -1\n    -1\n  2412\n1 111 1 1 1 4\n1 2 3 4\n    -1\n"
+    )
+    rc_unv, msg_unv = inspect_tool.xcheck_files(msh_p, unv_ok)
+    assert rc_unv == 0 and "OK: xcheck passed" in msg_unv
+
+
+def _write_rgb_png(path: Path, w: int, h: int, pixel_fn) -> None:
+    import struct
+    import zlib
+
+    def chunk(ctype: bytes, payload: bytes) -> bytes:
+        return struct.pack(">I", len(payload)) + ctype + payload + struct.pack(">I", zlib.crc32(ctype + payload) & 0xFFFFFFFF)
+
+    rows = bytearray()
+    for y in range(h):
+        rows.append(0)
+        for x in range(w):
+            r, g, b = pixel_fn(x, y)
+            rows.extend((r, g, b))
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(rows))) + chunk(b"IEND", b"")
+    path.write_bytes(data)
+
+
+def test_imgcheck_validates_dimensions_blank_and_silhouette(tmp_path):
+    ref_p = tmp_path / "ref.png"
+    sub_ok = tmp_path / "sub_ok.png"
+    sub_blank = tmp_path / "sub_blank.png"
+    sub_shift = tmp_path / "sub_shift.png"
+    sub_small = tmp_path / "sub_small.png"
+
+    _write_rgb_png(ref_p, 64, 64, lambda x, y: (40, 120, 200) if (16 <= x < 48 and 16 <= y < 48) else (255, 255, 255))
+    # Same silhouette with slightly different interior shading (simulating independent mesh lines) -> PASS
+    _write_rgb_png(
+        sub_ok, 64, 64,
+        lambda x, y: (30, 110, 190) if (16 <= x < 48 and 16 <= y < 48 and (x + y) % 5 == 0)
+        else ((40, 120, 200) if (16 <= x < 48 and 16 <= y < 48) else (255, 255, 255)),
+    )
+    _write_rgb_png(sub_blank, 64, 64, lambda x, y: (255, 255, 255))
+    _write_rgb_png(sub_shift, 64, 64, lambda x, y: (40, 120, 200) if (2 <= x < 34 and 2 <= y < 34) else (255, 255, 255))
+    _write_rgb_png(sub_small, 32, 32, lambda x, y: (40, 120, 200))
+
+    rc0, msg0 = inspect_tool.imgcheck_files(sub_ok, ref_p)
+    assert rc0 == 0 and "OK: imgcheck passed" in msg0
+    assert inspect_tool.imgcheck_files(sub_blank, ref_p)[0] == 1
+    assert inspect_tool.imgcheck_files(sub_shift, ref_p)[0] == 1
+    assert inspect_tool.imgcheck_files(sub_small, ref_p)[0] == 1
+
+
+def test_numdiff_handles_5000_digit_integer_without_crashing(tmp_path):
+    a, b = tmp_path / "a.txt", tmp_path / "b.txt"
+    a.write_text("1\n")
+    b.write_text("9" * 5000 + "\n")
+    rc, msg = inspect_tool.numdiff_files(a, b)
+    assert rc == 1 and "integer mismatch" in msg
+
 

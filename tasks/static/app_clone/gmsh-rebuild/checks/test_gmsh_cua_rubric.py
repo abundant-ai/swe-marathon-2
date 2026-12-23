@@ -144,6 +144,10 @@ def test_judge_accepts_numdiff():
     (judged,) = _stage_option("judge-bash-output")
     assert re.search(judged, "/cua/bin/inspect numdiff /cua/sub/bracket_o2.msh /cua/ref/bracket_o2.msh")
     assert re.search(judged, "/cua/bin/inspect numdiff --opt /cua/sub/heatsink.geo.opt /cua/ref/heatsink.geo.opt")
+    assert re.search(judged, "/cua/bin/inspect xcheck /cua/sub/bracket.msh /cua/sub/bracket.inp")
+    assert re.search(judged, "/cua/bin/inspect imgcheck /cua/sub/bracket.png /cua/ref/bracket.png")
+    assert re.search(judged, "/cua/bin/inspect grep '$PhysicalNames' /cua/sub/heatsink.msh")
+    assert not re.search(judged, "/cua/bin/inspect grep '$PhysicalNames' /cua/sub/a; echo ok")
     assert not re.search(judged, "/cua/bin/inspect numdiff /cua/sub/a /cua/ref/a\recho ok")
 
 

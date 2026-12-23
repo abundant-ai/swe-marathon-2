@@ -46,7 +46,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from compare import same_file  # noqa: E402
+from compare import INSPECT_UID, same_file  # noqa: E402
 
 WORK, HOMES = Path("/work"), Path("/tmp/case-homes")
 GOLD_TIMEOUT = 300
@@ -66,6 +66,9 @@ CASE_DISPLAY_MAX = 30000
 XVFB_RETRIES = 5
 _DISPLAY_LOCK = threading.Lock()
 _NEXT_DISPLAY = CASE_DISPLAY_MIN
+_GUI_SESSION_PREFIX = "python3 gui_session.py steps.json -- "
+_MAX_RC_LOG_BYTES = 65536
+_MAX_DIFF_BYTES = 256 * 1024
 
 
 class GradingError(Exception):
@@ -177,6 +180,8 @@ def _start_xvfb_with_retry(
     prefix: str = "srv",
     retries: int = XVFB_RETRIES,
     alloc_display: Callable[[], int] | None = None,
+    ctrl_auth: Path | None = None,
+    ctrl_uid: int | None = None,
 ) -> tuple[subprocess.Popen, int, Path]:
     """Start an authenticated Xvfb on a fresh display, retrying with new display numbers on transient failure."""
     pick = alloc_display or _next_display
@@ -190,6 +195,8 @@ def _start_xvfb_with_retry(
             _write_xauth(server_auth, disp, cookie)
             if cand_auth is not None:
                 _write_xauth(cand_auth, disp, cookie)
+            if ctrl_auth is not None:
+                _write_xauth(ctrl_auth, disp, cookie, uid=ctrl_uid)
             proc = _start_xvfb(disp, server_auth)
             return proc, disp, server_auth
         except GradingError as e:
@@ -199,6 +206,8 @@ def _start_xvfb_with_retry(
                 time.sleep(0.3 * (attempt + 1))
     if cand_auth is not None:
         cand_auth.unlink(missing_ok=True)
+    if ctrl_auth is not None:
+        ctrl_auth.unlink(missing_ok=True)
     assert last_err is not None
     raise last_err
 
@@ -241,13 +250,36 @@ def chown_tree(root: Path, uid: int, gid: int | None = None) -> None:
     os.chown(root, uid, uid if gid is None else gid, follow_symlinks=False)
 
 
-def collect(w: Path, since: float, dst: Path, limit: int | None) -> None:
-    """Copy every regular file under w changed since `since`. The submission's processes may still
-    be changing w: it is walked through directory descriptors and every file opened relative to
-    its directory without following links, so a directory swapped for a link is never entered."""
+def _snapshot_files(w: Path) -> set[str]:
+    """Record relative paths of all regular files under w without following symlinks."""
+    found: set[str] = set()
+    for dirpath, _, filenames, dfd in os.fwalk(w, follow_symlinks=False):
+        for n in filenames:
+            try:
+                st = os.lstat(n, dir_fd=dfd)
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode):
+                found.add(str(Path(dirpath).relative_to(w) / n))
+    return found
+
+
+def collect(w: Path, since: float, dst: Path, limit: int | None,
+            initial_files: set[str] | None = None) -> None:
+    """Copy every regular file under w changed since `since`, and record deleted/renamed-away
+    staged input files. Walked through directory descriptors without following symlinks."""
     total = 0
-    for dirpath, _, filenames, dfd in os.fwalk(w, follow_symlinks=False):   # lazily: dfd lives one step
+    present_entries: set[str] = set()
+    truncated = False
+    for dirpath, dirnames, filenames, dfd in os.fwalk(w, follow_symlinks=False):   # lazily: dfd lives one step
+        rel_dir = Path(dirpath).relative_to(w)
+        for d in dirnames:
+            present_entries.add(str(rel_dir / d))
         for n in sorted(filenames):
+            rel_s = str(rel_dir / n)
+            present_entries.add(rel_s)
+            if truncated:
+                continue
             try:
                 fd = os.open(n, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
             except OSError:
@@ -259,11 +291,53 @@ def collect(w: Path, since: float, dst: Path, limit: int | None) -> None:
                 total += st.st_size
                 if limit is not None and total > limit:
                     (dst / "TRUNCATED").write_text("outputs over the size limit\n")
-                    return
-                rel = Path(dirpath).relative_to(w) / n
+                    truncated = True
+                    continue
+                rel = rel_dir / n
                 (dst / "files" / rel.parent).mkdir(parents=True, exist_ok=True)
                 with open(dst / "files" / rel, "wb") as fo:
                     shutil.copyfileobj(fi, fo)
+    if initial_files is not None and not truncated:
+        deleted = sorted(initial_files - present_entries)
+        if deleted:
+            (dst / "deleted").write_text("\n".join(deleted) + "\n", encoding="utf-8", errors="replace")
+
+
+def stage_gmsh_wrapper() -> Path:
+    """Create a root-owned wrapper for $GMSH that records every invocation's exit code in
+    $GMSH_RC_LOG without altering argv[0], environment, stdout, stderr, or exit status."""
+    d = Path(tempfile.mkdtemp(prefix="gmsh-wrap_", dir="/tmp"))
+    os.chmod(d, 0o755)
+    p = d / "gmsh"
+    p.write_text(
+        "#!/bin/sh\n"
+        "_r=\"$GMSH_REAL\"\n"
+        "_l=\"$GMSH_RC_LOG\"\n"
+        "(unset GMSH_REAL GMSH_RC_LOG; exec \"$_r\" \"$@\")\n"
+        "_rc=$?\n"
+        "[ -n \"$_l\" ] && printf '%s\\n' \"$_rc\" >> \"$_l\" 2>/dev/null || true\n"
+        "exit \"$_rc\"\n"
+    )
+    os.chmod(p, 0o755)
+    return p
+
+
+def _collect_rc_log(rc_log: Path, dst: Path) -> None:
+    """Safely read a per-case multi-invocation exit-code log (without following symlinks)."""
+    try:
+        fd = os.open(rc_log, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return
+    try:
+        with os.fdopen(fd, "rb") as fi:
+            st = os.fstat(fi.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_size > _MAX_RC_LOG_BYTES:
+                return
+            lines = [ln.strip() for ln in fi.read().decode("utf-8", "replace").splitlines() if ln.strip()]
+    except OSError:
+        return
+    if len(lines) >= 2:
+        (dst / "gmsh_rcs").write_text("\n".join(lines) + "\n")
 
 
 def stage_api(tag: str, prog: Path, stock_py: Path) -> Path:
@@ -316,30 +390,55 @@ def setarch_works(uid: int | None = None, netns: bool = False, nonet_script: Pat
 def run_case(c: Path, tree: Path, out: Path, prog: Path, uid: int | None, timeout: float,
              displays: queue.Queue, aslr: bool = False, pydir: Path | None = None,
              gold_auths: dict[int, Path] | None = None, auth_dir: Path | None = None,
-             nonet_script: Path | None = None) -> None:
+             nonet_script: Path | None = None, gmsh_wrapper: Path | None = None) -> None:
     i = cid(c)
-    w, home = WORK / i, HOMES / i
+    suffix = f"_{secrets.token_hex(6)}" if uid is not None else ""
+    w, home = WORK / f"{i}{suffix}", HOMES / f"{i}{suffix}"
     for d in (w, home):
         shutil.rmtree(d, ignore_errors=True)
-    shutil.copytree(c, w, symlinks=True, ignore=shutil.ignore_patterns("cmd", "kind", "tree"))
+    kind = (c / "kind").read_text().strip()
+    script = (c / "cmd").read_text().strip()
+    # Isolate gui_session.py, steps.json, and screenshots outside candidate-writable storage when
+    # running as root for an unprivileged submission so the candidate cannot alter the driver or shots.
+    isolated_gui = (
+        kind == "gui"
+        and uid is not None
+        and os.geteuid() == 0
+        and script.startswith(_GUI_SESSION_PREFIX)
+        and (c / "gui_session.py").is_file()
+        and (c / "steps.json").is_file()
+    )
+    ignore_pats = ["cmd", "kind", "tree"]
+    if isolated_gui:
+        ignore_pats.extend(["gui_session.py", "steps.json"])
+    shutil.copytree(c, w, symlinks=True, ignore=shutil.ignore_patterns(*ignore_pats))
     if (c / "tree").is_file():
         b = (c / "tree").read_text().strip()
         shutil.copytree(tree / b, w / b, symlinks=True, dirs_exist_ok=True)
+    initial_files = _snapshot_files(w)
     (home / "tmp").mkdir(parents=True)
     if uid is not None:
-        # Keep home owned by root:root 0700 while waiting for displays and writing .Xauthority
+        # Keep home and w owned by root:root 0700 while waiting for displays and writing .Xauthority
         # so no lingering candidate process can swap .Xauthority for a symlink before chown.
+        os.chmod(w, 0o700)
         os.chmod(home, 0o700)
     dst = out / i
     dst.mkdir(parents=True)
-    kind = (c / "kind").read_text().strip()
+    rc_log: Path | None = None
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "GMSH": str(prog / "bin/gmsh"), "HOME": str(home),
            "TMPDIR": str(home / "tmp"), "OMP_NUM_THREADS": "1", "PYTHONPATH": str(pydir or prog / "lib"),
            "LIBGL_ALWAYS_SOFTWARE": "1", "PYTHONDONTWRITEBYTECODE": "1", "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
+    if kind == "cli" and gmsh_wrapper is not None:
+        rc_log = home / ".gmsh_rc_log"
+        env["GMSH"] = str(gmsh_wrapper)
+        env["GMSH_REAL"] = str(prog / "bin/gmsh")
+        env["GMSH_RC_LOG"] = str(rc_log)
     slot = displays.get() if kind == "gui" else None
     case_xvfb: subprocess.Popen | None = None
     actual_disp: int | None = None
     server_auth: Path | None = None
+    ctrl_dir: Path | None = None
+    shot_dir: Path | None = None
     try:
         if slot is not None:
             if uid is not None:
@@ -347,8 +446,20 @@ def run_case(c: Path, tree: Path, out: Path, prog: Path, uid: int | None, timeou
                 # number so concurrent candidate cases cannot access each other's displays and
                 # teardown never races with immediate display-number reuse.
                 cand_auth = home / ".Xauthority"
+                ctrl_auth: Path | None = None
+                if isolated_gui:
+                    ctrl_dir = dst / "_ctrl"
+                    ctrl_dir.mkdir(mode=0o711)
+                    shot_dir = ctrl_dir / "shots"
+                    shot_dir.mkdir(mode=0o700)
+                    os.chown(shot_dir, INSPECT_UID, INSPECT_UID)
+                    ctrl_auth = ctrl_dir / "ctrl.xauth"
+                xvfb_kw: dict = {"cand_auth": cand_auth, "prefix": "srv"}
+                if ctrl_auth is not None:
+                    xvfb_kw["ctrl_auth"] = ctrl_auth
+                    xvfb_kw["ctrl_uid"] = INSPECT_UID
                 case_xvfb, actual_disp, server_auth = _start_xvfb_with_retry(
-                    auth_dir or dst, cand_auth=cand_auth, prefix="srv",
+                    auth_dir or dst, **xvfb_kw,
                 )
                 env["DISPLAY"] = f":{actual_disp}"
                 env["XAUTHORITY"] = str(cand_auth)
@@ -360,11 +471,24 @@ def run_case(c: Path, tree: Path, out: Path, prog: Path, uid: int | None, timeou
         if uid is not None:
             chown_tree(w, uid)
             chown_tree(home, uid)
-        cmd = case_cmd((c / "cmd").read_text(), uid, aslr, nonet_script=nonet_script)
+        if isolated_gui and ctrl_dir is not None and shot_dir is not None:
+            child_script = script[len(_GUI_SESSION_PREFIX):]
+            child_argv = case_cmd(child_script, uid, aslr, nonet_script=nonet_script)
+            cmd = [
+                sys.executable, "-I", str(c / "gui_session.py"),
+                "--child-uid", str(uid),
+                "--driver-uid", str(INSPECT_UID),
+                "--shot-dir", str(shot_dir),
+                "--ctrl-xauth", str(ctrl_dir / "ctrl.xauth"),
+                str(c / "steps.json"), "--", *child_argv,
+            ]
+            kw = {}
+        else:
+            cmd = case_cmd((c / "cmd").read_text(), uid, aslr, nonet_script=nonet_script)
+            kw = dict(user=uid, group=uid, extra_groups=[]) if uid is not None else {}
         since = time.time() - 1
         t0 = time.time()
         with open(dst / "log", "wb") as log:
-            kw = dict(user=uid, group=uid, extra_groups=[]) if uid is not None else {}
             p = subprocess.Popen(cmd, cwd=w, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                  start_new_session=True, **kw)
             try:
@@ -385,7 +509,16 @@ def run_case(c: Path, tree: Path, out: Path, prog: Path, uid: int | None, timeou
             displays.put(slot)
     (dst / "rc").write_text(f"{rc}\n")
     (dst / "time").write_text(f"{time.time() - t0:.3f}\n")
-    collect(w, since, dst, CAND_CASE_BYTES if uid is not None else None)
+    if rc_log is not None:
+        _collect_rc_log(rc_log, dst)
+    collect(w, since, dst, CAND_CASE_BYTES if uid is not None else None, initial_files=initial_files)
+    if shot_dir is not None and shot_dir.is_dir():
+        (dst / "files").mkdir(parents=True, exist_ok=True)
+        for sf in sorted(shot_dir.iterdir()):
+            if sf.is_file() and not sf.is_symlink():
+                shutil.copyfile(sf, dst / "files" / sf.name)
+    if ctrl_dir is not None:
+        shutil.rmtree(ctrl_dir, ignore_errors=True)
     shutil.rmtree(w, ignore_errors=True)
     shutil.rmtree(home, ignore_errors=True)
 
@@ -395,9 +528,10 @@ def phase(tag: str, todo: list[Path], tree: Path, out: Path, prog: Path, uid: in
           nonet_script: Path | None = None) -> None:
     out.mkdir(parents=True, exist_ok=False)
     os.chmod(out, 0o700)
-    WORK.mkdir(exist_ok=True); os.chmod(WORK, 0o755)
-    HOMES.mkdir(exist_ok=True); os.chmod(HOMES, 0o755)
+    WORK.mkdir(exist_ok=True); os.chmod(WORK, 0o711)
+    HOMES.mkdir(exist_ok=True); os.chmod(HOMES, 0o711)
     pydir = stage_api(out.name, prog, stock_py)
+    gmsh_wrapper = stage_gmsh_wrapper()
     auth_dir = Path(tempfile.mkdtemp(prefix=f"gmsh-xauth-{out.name}_", dir="/run" if Path("/run").is_dir() else "/tmp"))
     os.chmod(auth_dir, 0o700)
     xs: list[tuple[subprocess.Popen, int]] = []
@@ -413,16 +547,24 @@ def phase(tag: str, todo: list[Path], tree: Path, out: Path, prog: Path, uid: in
             displays.put(i)
     t0 = time.time()
     try:
-        with ThreadPoolExecutor(jobs) as ex:
-            for f in [ex.submit(run_case, c, tree, out, prog, uid, timeouts[cid(c)], displays, aslr, pydir,
-                                gold_auths, auth_dir, nonet_script) for c in todo]:
+        ex = ThreadPoolExecutor(jobs)
+        try:
+            futs = [ex.submit(run_case, c, tree, out, prog, uid, timeouts[cid(c)], displays, aslr, pydir,
+                              gold_auths, auth_dir, nonet_script, gmsh_wrapper) for c in todo]
+            for f in futs:
                 f.result()
+        except BaseException:
+            ex.shutdown(wait=True, cancel_futures=True)
+            raise
+        else:
+            ex.shutdown(wait=True)
     finally:
         if uid is not None:
             subprocess.run(["pkill", "-KILL", "-u", str(uid)], check=False)
         stop_displays(xs)
         shutil.rmtree(auth_dir, ignore_errors=True)
         shutil.rmtree(pydir, ignore_errors=True)
+        shutil.rmtree(gmsh_wrapper.parent, ignore_errors=True)
     print(f"{tag}: {len(todo)} cases in {time.time() - t0:.0f} s", flush=True)
 
 
@@ -430,6 +572,10 @@ def outputs(run: Path) -> dict[str, Path]:
     d = run / "files"
     out = {str(p.relative_to(d)): p for p in d.rglob("*") if p.is_file() and not p.is_symlink()} if d.is_dir() else {}
     out["<log>"] = run / "log"
+    if (run / "deleted").is_file():
+        out["<deleted>"] = run / "deleted"
+    if (run / "gmsh_rcs").is_file():
+        out["<gmsh_rcs>"] = run / "gmsh_rcs"
     return out
 
 
@@ -458,6 +604,12 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
     fc = outputs(gc) if has_c else fb
     skip = set(excluded["components"].get(i, [])) | set(excluded.get("layout_components", {}).get(i, []))
     comps, unstable, failed = [], [], []
+    def _cand_same(comp_name: str, gold_path: Path, cand_path: Path) -> bool:
+        try:
+            return same_file(comp_name, gold_path, cand_path)
+        except (ValueError, OverflowError, UnicodeError, OSError):
+            return False
+
     for name in sorted(fa):
         if name in skip:
             continue
@@ -470,9 +622,9 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
             continue
         comps.append(name)
         ok = name in fs and not (s / "TRUNCATED").exists() and (
-            same_file(name, fa[name], fs[name])
-            or same_file(name, fb[name], fs[name])
-            or (has_c and same_file(name, fc[name], fs[name]))
+            _cand_same(name, fa[name], fs[name])
+            or _cand_same(name, fb[name], fs[name])
+            or (has_c and _cand_same(name, fc[name], fs[name]))
         )
         if not ok:
             failed.append(name)
@@ -482,12 +634,12 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
     extra = []
     if set(fa) == set(fb) and (not has_c or set(fa) == set(fc)) and not (s / "TRUNCATED").exists():
         extra = [f"extra:{name}" for name in sorted(set(fs) - set(fa) - skip)]
-    files = [n for n in fa if n != "<log>"]
-    if not comps or (files and comps == ["<log>"]):
+    files = [n for n in fa if n not in ("<log>", "<gmsh_rcs>")]
+    if not comps or (files and set(comps) <= {"<log>", "<gmsh_rcs>"}):
         # nothing left to compare, or only the terminal output of a case made to check files or
         # screenshots (all excluded or unstable): the case is not graded on its log alone
         return res | {"status": "no-output", "unstable": unstable}
-    graded_files = [n for n in comps if n != "<log>"]
+    graded_files = [n for n in comps if n not in ("<log>", "<gmsh_rcs>")]
     no_file = bool(graded_files) and all(n in failed for n in graded_files)
     failed += extra
     if rs != ra:
@@ -503,7 +655,7 @@ def write_diffs(results: list[dict], out: Path, dst: Path, per_family: int = 4, 
     import difflib
     from compare import BINARY, HDF5_EXT, hdf5_dumps, is_text, mask
     seen: dict[str, int] = {}
-    with open(dst, "w") as fo:
+    with open(dst, "w", encoding="utf-8", errors="replace") as fo:
         for r in results:
             if r["status"] != "graded" or not r["failed"] or seen.get(r["family"], 0) >= per_family:
                 continue
@@ -514,21 +666,35 @@ def write_diffs(results: list[dict], out: Path, dst: Path, per_family: int = 4, 
                     continue
                 if name.startswith("extra:"):
                     fo.write("(written only by the submission)\n"); continue
-                pa = out / "goldA" / r["case"] / ("log" if name == "<log>" else f"files/{name}")
-                ps = out / "cand" / r["case"] / ("log" if name == "<log>" else f"files/{name}")
+                if name == "<log>":
+                    sub_rel = "log"
+                elif name == "<deleted>":
+                    sub_rel = "deleted"
+                elif name == "<gmsh_rcs>":
+                    sub_rel = "gmsh_rcs"
+                else:
+                    sub_rel = f"files/{name}"
+                pa = out / "goldA" / r["case"] / sub_rel
+                ps = out / "cand" / r["case"] / sub_rel
                 if not ps.is_file():
                     fo.write("(missing in the submission's outputs)\n"); continue
-                a, b = pa.read_bytes(), ps.read_bytes()
                 if Path(name).suffix.lower() in HDF5_EXT:
                     try:
                         rcs, (a, b) = hdf5_dumps(pa, ps)
                     except (subprocess.SubprocessError, OSError) as e:
                         fo.write(f"(h5dump failed: {e})\n"); continue
                     fo.write(f"(HDF5: h5dump exit {rcs[0]} / {rcs[1]}; masked dumps below)\n")
-                elif name != "<log>" and (not is_text(name, a) or BINARY.search(a) or BINARY.search(b)):
-                    at = next((k for k in range(min(len(a), len(b))) if a[k] != b[k]), min(len(a), len(b)))
-                    fo.write(f"(binary or image: {len(a)} vs {len(b)} bytes; first difference at byte {at})\n")
-                    continue
+                    a, b = a[:_MAX_DIFF_BYTES], b[:_MAX_DIFF_BYTES]
+                else:
+                    sa, sb = pa.stat().st_size, ps.stat().st_size
+                    with pa.open("rb") as fa:
+                        a = fa.read(_MAX_DIFF_BYTES)
+                    with ps.open("rb") as fs:
+                        b = fs.read(_MAX_DIFF_BYTES)
+                    if name != "<log>" and (not is_text(name, a) or BINARY.search(a) or BINARY.search(b)):
+                        at = next((k for k in range(min(len(a), len(b))) if a[k] != b[k]), min(len(a), len(b)))
+                        fo.write(f"(binary or image: {sa} vs {sb} bytes; first difference at byte {at})\n")
+                        continue
                 d = difflib.unified_diff(mask(a).decode("utf-8", "replace").splitlines(),
                                          mask(b).decode("utf-8", "replace").splitlines(), "gold", "submission", n=1, lineterm="")
                 for k, line in enumerate(d):

@@ -37,3 +37,24 @@ def test_chown_tree_leaves_link_targets_alone(tmp_path):
     before = os.stat(outside)
     grade.chown_tree(root, os.getuid(), os.getgid())   # as the owner: no privileges needed, links not followed
     assert os.stat(outside).st_mtime == before.st_mtime and os.stat(root).st_uid == os.getuid()
+
+
+def test_collect_records_deleted_and_renamed_input_files(tmp_path):
+    w, dst = tmp_path / "w", tmp_path / "dst"
+    w.mkdir(); dst.mkdir()
+    (w / "sq.geo").write_text("Point(1) = {0,0,0};\n")
+    initial = grade._snapshot_files(w)
+    assert initial == {"sq.geo"}
+
+    # Rename sq.geo -> renamed.geo
+    (w / "sq.geo").rename(w / "renamed.geo")
+    grade.collect(w, time.time() - 60, dst, None, initial_files=initial)
+    assert (dst / "deleted").read_text() == "sq.geo\n"
+    assert (dst / "files" / "renamed.geo").is_file()
+
+    # Replacing with a symlink does NOT count as deleted
+    dst2 = tmp_path / "dst2"; dst2.mkdir()
+    (w / "sq.geo").symlink_to(w / "renamed.geo")
+    grade.collect(w, time.time() - 60, dst2, None, initial_files=initial)
+    assert not (dst2 / "deleted").exists()
+

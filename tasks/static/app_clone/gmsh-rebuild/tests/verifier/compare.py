@@ -32,10 +32,10 @@ import tempfile
 from pathlib import Path
 
 _MEM_VAL = re.compile(
-    rb"0x[0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*(?:[KMGT]i?[Bb]|bytes)\b"
+    rb"\b0x[0-9a-fA-F]+\b|(?:\b\d+(?:\.\d*)?|(?<![0-9.])\.\d+)(?:[eE][-+]?\d+)?\s*(?:[KMGT]i?[Bb]|bytes)\b"
 )
 _MEM_HEAD = re.compile(
-    rb"^(\s*(?:usage\s*)?[:=]?\s*)[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", re.I
+    rb"^(\s*(?:usage\s*)?[:=]?\s*)[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?", re.I
 )
 _STEP_STR = rb"(?:'(?:''|[^'])*'|\$)"
 
@@ -59,19 +59,21 @@ MASKS = [
     # preserving author, organization, preprocessor version, originating system and authorization
     (re.compile(rb"(FILE_NAME\s*\(\s*)" + _STEP_STR + rb"(\s*,\s*)" + _STEP_STR + rb"(\s*,.*?\)\s*;)", re.S),
      rb"\1'PATH'\2'DATE'\3"),
-    (re.compile(rb"\b[\d.]+(e[-+]?\d+)? sec\.?"), b"N sec"),             # "created in 0.03 sec."
+    (re.compile(rb"\b\d+(?:\.\d*)?(?:e[-+]?\d+)? sec\.?"), b"N sec"),             # "created in 0.03 sec."
     (re.compile(rb"\(\d+(\.\d+)? [A-Za-z]+/s\)"), b"(RATE)"),           # "(379384 tets/s)"
-    (re.compile(rb"(Info\s*:\s*t[A-Z][A-Za-z0-9]*\s*=\s*)[\d.]+(?:[eE][-+]?\d+)?"), rb"\1TIME"),  # HXT phase timings
+    (re.compile(rb"(Info\s*:\s*t[A-Z][A-Za-z0-9]*\s*=\s*)\d+(?:\.\d*)?(?:[eE][-+]?\d+)?"), rb"\1TIME"),  # HXT phase timings
     (re.compile(rb"CreationDate[^\n]*"), b"CreationDate MASKED"),        # SVG, PDF, EPS/PS headers
     (re.compile(rb"(Build date|Build host|Packager|Packaged by|Build options)\s*:[^\n]*"), rb"\1 : MASKED"),
     (re.compile(rb"(General\.Build(?:Options|Info)\s*=\s*)(['\"])[^'\"\n]*\2"), rb"\1\2MASKED\2"),
-    (re.compile(rb"(Mesh\.CpuTime\s*=\s*)[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"), rb"\1TIME"),
+    (re.compile(rb"(Mesh\.CpuTime\s*=\s*)[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"), rb"\1TIME"),
     (re.compile(rb"\"?/(?:opt/gold/lib|app/rebuild/lib|tmp/gmsh-api-\w+)/gmsh\.py\"?"), b"GMSH_PY"),  # tracebacks
     # General.ExecutableFileName is the path of whatever runs the code (the program, or the Python
     # that loaded the library): any value, in an option file or printed by a script
     (re.compile(rb"(ExecutableFileName = )(['\"])[^'\"\n]*\2"), rb"\1\2GMSH_EXE\2"),
-    # a file of the case's working folder may be named in full or relative to that folder
+    # a file of the case's working folder may be named in full or relative to it (including './file')
     (re.compile(rb"/work/[\w.+-]+/"), b""),
+    (re.compile(rb"(?<=['\"\s(])\./(?=[\w.+-])"), b""),
+    (re.compile(rb"/tmp/case-homes/[\w.+-]+/"), b"/tmp/case-homes/CASE/"),
     # paths of the program under test; the submission may keep its executable anywhere in its tree
     # (bin/gmsh may be a link or a launcher) and print that path where Gmsh prints its own: under
     # any name where Gmsh prints the program it was started as, or bare 'gmsh', under gmsh elsewhere
@@ -84,8 +86,9 @@ TEXT_EXT = {".eps", ".ps", ".pgf", ".geo", ".msh", ".pos", ".geo_unrolled", ".op
             ".inp", ".mesh", ".bdf", ".p3d", ".wrl", ".ply2", ".obj", ".off", ".dat", ".txt", ".csv", ".x3d",
             ".svg", ".tex", ".stp", ".step", ".igs", ".iges", ".log", ".json", ".py", ".m", ".su2", ".key",
             ".neu", ".diff", ".ir3", ".brep", ".xao", ".rad", ".celum", ".tochnog", ".ply", ".off"}
-NUM = re.compile(rb"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+|[dD][+-]\d+)?")
+NUM = re.compile(rb"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+|[dD][+-]\d+)?")
 WHOLE = re.compile(rb"[-+]?\d+")
+MAX_NUM_TOKEN_LEN = 1024
 REL_TOL, ABS_TOL = 1e-6, 1e-12
 PIXEL_SHARE, FUZZ = 0.001, "2%"
 NUMERIC_MAX = 64 * 2**20       # larger text files must match after masking (no number-by-number pass)
@@ -115,7 +118,7 @@ class _Pair:
         self.a, self.b, self.pos, self.o, self.zt = a, b, pos, order, {4: "I", 8: "Q"}[size_t]
 
     def _take(self, n: int) -> tuple[bytes, bytes]:
-        if n < 0 or self.pos + n > len(self.a):
+        if n < 0 or self.pos + n > len(self.a) or self.pos + n > len(self.b):
             raise _Differ("truncated")
         x, y = self.a[self.pos:self.pos + n], self.b[self.pos:self.pos + n]
         self.pos += n
@@ -253,13 +256,15 @@ def msh_close(a: bytes, b: bytes) -> bool:
 
 def stl_close(a: bytes, b: bytes) -> bool:
     """Binary STL (one or more solids): headers, counts and attributes equal, facets within tolerance."""
+    if len(a) != len(b):
+        return False
     try:
         r = _Pair(a, b, 0, "<")
         while r.pos < len(a):
             r.same(80)
             for _ in range(r.ints(1, "I")[0]):
                 r.reals(12, "f"); r.same(2)
-        return len(a) == len(b)
+        return True
     except _Differ:
         return False
 
@@ -285,6 +290,269 @@ def is_text(name: str, data: bytes) -> bool:
     return Path(name).suffix.lower() in TEXT_EXT or (b"\0" not in data[:4096] and len(data) < 50_000_000)
 
 
+def _norm_int_token(tok: bytes) -> bytes:
+    """Normalize a signed integer token without unbounded int() conversion."""
+    neg = tok.startswith(b"-")
+    digits = tok.lstrip(b"+-").lstrip(b"0")
+    if not digits:
+        return b"0"
+    return (b"-" + digits) if neg else digits
+
+
+def _exact_int_pair(ta: bytes, tb: bytes) -> bool:
+    return bool(WHOLE.fullmatch(ta) and WHOLE.fullmatch(tb) and _norm_int_token(ta) == _norm_int_token(tb))
+
+
+def _msh_ascii_integers_exact(a: bytes, b: bytes) -> bool:
+    """Enforce exact integer syntax and equality on integer-bearing fields of ASCII MSH files."""
+    if not (a.startswith(b"$MeshFormat\n") or b.startswith(b"$MeshFormat\n")):
+        return True
+    la, lb = a.splitlines(), b.splitlines()
+    if len(la) != len(lb):
+        return False
+    n = len(la)
+    i = 0
+    ver = 4.1
+    try:
+        while i < n:
+            sa, sb = la[i].strip(), lb[i].strip()
+            if sa != sb:
+                # Could be a line with numeric differences outside recognized section headers
+                if sa.startswith(b"$") or sb.startswith(b"$"):
+                    return False
+                i += 1
+                continue
+            if sa == b"$MeshFormat":
+                i += 1
+                if i < n:
+                    ta, tb = la[i].split(), lb[i].split()
+                    if len(ta) != len(tb) or len(ta) < 3:
+                        return False
+                    ver = float(ta[0])
+                    if not (_exact_int_pair(ta[1], tb[1]) and _exact_int_pair(ta[2], tb[2])):
+                        return False
+                i += 1
+                continue
+            if sa == b"$PhysicalNames":
+                i += 1
+                if i >= n:
+                    return False
+                ca, cb = la[i].strip(), lb[i].strip()
+                if not _exact_int_pair(ca, cb):
+                    return False
+                cnt = int(ca)
+                i += 1
+                for _ in range(cnt):
+                    if i >= n:
+                        return False
+                    ta, tb = la[i].split(None, 2), lb[i].split(None, 2)
+                    if len(ta) < 2 or len(tb) < 2 or not (_exact_int_pair(ta[0], tb[0]) and _exact_int_pair(ta[1], tb[1])):
+                        return False
+                    i += 1
+                continue
+            if sa == b"$Entities":
+                i += 1
+                if i >= n:
+                    return False
+                ha, hb = la[i].split(), lb[i].split()
+                if len(ha) != 4 or len(hb) != 4 or not all(_exact_int_pair(x, y) for x, y in zip(ha, hb)):
+                    return False
+                counts = [int(v) for v in ha]
+                i += 1
+                for dim, cnt in enumerate(counts):
+                    ncoord = 3 if (dim == 0 and ver >= 4.1) else 6
+                    for _ in range(cnt):
+                        if i >= n:
+                            return False
+                        ta, tb = la[i].split(), lb[i].split()
+                        if len(ta) != len(tb) or len(ta) < 1 + ncoord + 1:
+                            return False
+                        if not _exact_int_pair(ta[0], tb[0]):
+                            return False
+                        for x, y in zip(ta[1 + ncoord:], tb[1 + ncoord:]):
+                            if not _exact_int_pair(x, y):
+                                return False
+                        i += 1
+                continue
+            if sa == b"$PartitionedEntities":
+                i += 1
+                if i >= n or not _exact_int_pair(la[i].strip(), lb[i].strip()):
+                    return False
+                i += 1
+                if i >= n or not _exact_int_pair(la[i].strip(), lb[i].strip()):
+                    return False
+                nghost = int(la[i].strip())
+                i += 1
+                for _ in range(max(0, nghost)):
+                    if i >= n:
+                        return False
+                    ta, tb = la[i].split(), lb[i].split()
+                    if len(ta) != len(tb) or not all(_exact_int_pair(x, y) for x, y in zip(ta, tb)):
+                        return False
+                    i += 1
+                if i >= n:
+                    return False
+                ha, hb = la[i].split(), lb[i].split()
+                if len(ha) != 4 or len(hb) != 4 or not all(_exact_int_pair(x, y) for x, y in zip(ha, hb)):
+                    return False
+                counts = [int(v) for v in ha]
+                i += 1
+                for dim, cnt in enumerate(counts):
+                    ncoord = 3 if (dim == 0 and ver >= 4.1) else 6
+                    for _ in range(cnt):
+                        if i >= n:
+                            return False
+                        ta, tb = la[i].split(), lb[i].split()
+                        if len(ta) != len(tb) or len(ta) < 4:
+                            return False
+                        if not all(_exact_int_pair(x, y) for x, y in zip(ta[:4], tb[:4])):
+                            return False
+                        npart = int(ta[3])
+                        p_end = 4 + npart
+                        if len(ta) < p_end or not all(_exact_int_pair(x, y) for x, y in zip(ta[4:p_end], tb[4:p_end])):
+                            return False
+                        if len(ta) > p_end + ncoord:
+                            for x, y in zip(ta[p_end + ncoord:], tb[p_end + ncoord:]):
+                                if not _exact_int_pair(x, y):
+                                    return False
+                        i += 1
+                continue
+            if sa == b"$Nodes":
+                i += 1
+                if i >= n:
+                    return False
+                ha, hb = la[i].split(), lb[i].split()
+                if len(ha) != len(hb) or not all(_exact_int_pair(x, y) for x, y in zip(ha, hb)):
+                    return False
+                if ver >= 4.0:
+                    nb_blocks = int(ha[0])
+                    i += 1
+                    for _ in range(nb_blocks):
+                        if i >= n:
+                            return False
+                        ba, bb = la[i].split(), lb[i].split()
+                        if len(ba) != len(bb) or len(ba) < 4 or not all(_exact_int_pair(x, y) for x, y in zip(ba, bb)):
+                            return False
+                        nn = int(ba[3])
+                        i += 1
+                        if ver >= 4.1:
+                            for _ in range(nn):
+                                if i >= n or not _exact_int_pair(la[i].strip(), lb[i].strip()):
+                                    return False
+                                i += 1
+                            i += nn  # coordinate lines
+                        else:
+                            for _ in range(nn):
+                                if i >= n:
+                                    return False
+                                ta, tb = la[i].split(), lb[i].split()
+                                if not ta or not tb or not _exact_int_pair(ta[0], tb[0]):
+                                    return False
+                                i += 1
+                else:
+                    nn = int(ha[0])
+                    i += 1
+                    for _ in range(nn):
+                        if i >= n:
+                            return False
+                        ta, tb = la[i].split(), lb[i].split()
+                        if not ta or not tb or not _exact_int_pair(ta[0], tb[0]):
+                            return False
+                        i += 1
+                continue
+            if sa in (b"$Elements", b"$GhostElements"):
+                end_tok = b"$End" + sa[1:]
+                i += 1
+                while i < n and la[i].strip() != end_tok:
+                    ta, tb = la[i].split(), lb[i].split()
+                    if len(ta) != len(tb) or not all(_exact_int_pair(x, y) for x, y in zip(ta, tb)):
+                        return False
+                    i += 1
+                continue
+            if sa == b"$Periodic":
+                i += 1
+                while i < n and la[i].strip() != b"$EndPeriodic":
+                    ta, tb = la[i].split(), lb[i].split()
+                    if ta and ta[0] == b"Affine":
+                        i += 1
+                        continue
+                    if len(ta) != len(tb) or not all(_exact_int_pair(x, y) for x, y in zip(ta, tb)):
+                        return False
+                    i += 1
+                continue
+            i += 1
+    except (ValueError, IndexError):
+        return False
+    return True
+
+
+def _inp_integers_exact(a: bytes, b: bytes) -> bool:
+    """Enforce exact integer syntax and equality on node IDs and element connectivity in .inp files."""
+    la, lb = a.splitlines(), b.splitlines()
+    if len(la) != len(lb):
+        return False
+    sec = b""
+    for ra, rb in zip(la, lb):
+        sa, sb = ra.strip(), rb.strip()
+        if not sa or sa.startswith(b"**"):
+            continue
+        if sa.startswith(b"*"):
+            sec = sa.upper()
+            continue
+        pa = [p.strip() for p in sa.split(b",") if p.strip()]
+        pb = [p.strip() for p in sb.split(b",") if p.strip()]
+        if len(pa) != len(pb):
+            return False
+        if sec.startswith(b"*NODE") and pa:
+            if not _exact_int_pair(pa[0], pb[0]):
+                return False
+        elif sec.startswith(b"*ELEMENT"):
+            if not all(_exact_int_pair(x, y) for x, y in zip(pa, pb)):
+                return False
+    return True
+
+
+def _unv_integers_exact(a: bytes, b: bytes) -> bool:
+    """Enforce exact integer syntax and equality on dataset 2411 headers and 2412 elements in .unv files."""
+    la, lb = a.splitlines(), b.splitlines()
+    if len(la) != len(lb):
+        return False
+    n = len(la)
+    i = 0
+    while i < n:
+        if la[i].strip() == b"-1" and i + 1 < n:
+            ds = la[i + 1].strip()
+            i += 2
+            if ds == b"2411":
+                while i < n and la[i].strip() != b"-1":
+                    ta, tb = la[i].split(), lb[i].split()
+                    if len(ta) != len(tb) or not all(_exact_int_pair(x, y) for x, y in zip(ta, tb)):
+                        return False
+                    i += 2
+            elif ds == b"2412":
+                while i < n and la[i].strip() != b"-1":
+                    ta, tb = la[i].split(), lb[i].split()
+                    if len(ta) != len(tb) or not all(_exact_int_pair(x, y) for x, y in zip(ta, tb)):
+                        return False
+                    i += 1
+            else:
+                while i < n and la[i].strip() != b"-1":
+                    i += 1
+        i += 1
+    return True
+
+
+def _mesh_integer_fields_exact(name: str, a: bytes, b: bytes) -> bool:
+    ext = Path(name).suffix.lower()
+    if ext == ".msh":
+        return _msh_ascii_integers_exact(a, b)
+    if ext == ".inp":
+        return _inp_integers_exact(a, b)
+    if ext == ".unv":
+        return _unv_integers_exact(a, b)
+    return True
+
+
 def numbers_close(a: bytes, b: bytes) -> bool:
     """Same text once numbers are taken out, and every pair of numbers within tolerance. Two
     whole numbers (tags, counts, indices) must be equal: the tolerance is for reals, and at
@@ -297,9 +565,11 @@ def numbers_close(a: bytes, b: bytes) -> bool:
             continue
         wx, wy = WHOLE.fullmatch(x), WHOLE.fullmatch(y)
         if wx and wy:
-            if int(x) != int(y):   # "-0" and "0" are the same number (a zero that drifted in sign)
+            if _norm_int_token(x) != _norm_int_token(y):   # "-0" and "0" are the same number
                 return False
             continue
+        if len(x) > MAX_NUM_TOKEN_LEN or len(y) > MAX_NUM_TOKEN_LEN:
+            return False
         try:
             fx = float(x.replace(b"D", b"e").replace(b"d", b"e"))
             fy = float(y.replace(b"D", b"e").replace(b"d", b"e"))
@@ -472,10 +742,25 @@ def same_hdf5(pa: Path, pb: Path) -> bool:
     return dumps[0] == dumps[1] or (max(map(len, dumps)) <= NUMERIC_MAX and numbers_close(*dumps))
 
 
+def _same_bytes_stream(pa: Path, pb: Path) -> bool:
+    with pa.open("rb") as fa, pb.open("rb") as fb:
+        while True:
+            ca, cb = fa.read(1 << 20), fb.read(1 << 20)
+            if ca != cb:
+                return False
+            if not ca:
+                return True
+
+
 def same_file(name: str, pa: Path, pb: Path) -> bool:
+    sa, sb = pa.stat().st_size, pb.stat().st_size
+    if sa > MAX_EXPANDED or sb > MAX_EXPANDED:
+        return sa == sb and _same_bytes_stream(pa, pb)
     a, b = pa.read_bytes(), pb.read_bytes()
     if a == b:
         return True
+    if name in ("<deleted>", "<gmsh_rcs>"):
+        return False
     ext = Path(name).suffix.lower()
     if ext == ".yuv":
         return same_yuv(a, b)
@@ -496,5 +781,9 @@ def same_file(name: str, pa: Path, pb: Path) -> bool:
         return ext in BINARY_FORMATS and BINARY_FORMATS[ext](a, b)
     if name == "<log>" or is_text(name, a):
         ma, mb = mask(a), mask(b)
-        return ma == mb or (max(len(ma), len(mb)) <= NUMERIC_MAX and numbers_close(ma, mb))
+        if ma == mb:
+            return True
+        if max(len(ma), len(mb)) <= NUMERIC_MAX and numbers_close(ma, mb):
+            return _mesh_integer_fields_exact(name, ma, mb)
+        return False
     return False

@@ -18,10 +18,12 @@ steps ('Done meshing 1D', 'Done meshing 2D', 'Done meshing 3D', 'Done meshing or
 Set order 2 updates the statistics in both (adding mid-edge nodes while preserving element counts);
 (5) File > Export of the order-2 mesh to `bracket_o2.msh` (MSH 4.1 ASCII) writes files verified
 across the entire file with `/cua/bin/inspect cmp` and `/cua/bin/inspect numdiff`: either identical
-/ within numeric tolerance, or (for an independent clean-room 3D mesher) a valid MSH 4.1 ASCII
-order-2 mesh with matching bounding box, comparable element counts of types 9 (6-node tris) and 11
-(10-node tets), and curved mid-edge nodes on the curved CAD surfaces (`curved_mid_edges > 0` in the
-`numdiff` MSH summary).
+/ within numeric tolerance, or (for an independent clean-room 3D mesher) a structurally valid MSH 4.1
+ASCII order-2 mesh (`valid: True` in the `numdiff` MSH summary, verifying all six type-11
+tetrahedron edges, shared-edge midnode consistency, and non-degenerate elements) with matching
+bounding box, comparable element counts (within ~2x of reference) of types 9 (6-node tris) and 11
+(10-node tets), and curved mid-edge nodes on the curved CAD surfaces (`curved_mid_edges > 0` on
+unique boundary/surface edges in the `numdiff` MSH summary).
 
 Steps, the same in both programs: start both on `bracket.step`; Tools > Options > Mesh > General:
 Element size factor = {P:size_factor}, Enter; in each tree: Mesh > 1D, 2D, 3D once each (screenshot

@@ -13,7 +13,8 @@ All of these must hold, on heatsink.geo: (1) Mesh > Define > Size fields lists t
 {P:box_vin}, VOut = 1, XMin = 0, XMax = {P:box_xmax}, YMin = 0, YMax = 0.04, ZMin = 0, ZMax = 0.05,
 applied) and a Min field over fields 2 and 3 set as background field and applied, then Mesh > 2D,
 visibly refines the same fins/region in both (seen clearly in the unobstructed Y side view); (3)
-Tools > Statistics then shows matching (or, for an independent clean-room 2D mesher, comparable)
+Tools > Statistics then shows matching (or, for an independent clean-room 2D mesher, comparable
+counts within ~2x of reference alongside the required fine mesh on the Box-covered fins and base)
 numbers of nodes and triangles in both.
 
 Steps, the same in both programs: start both on `heatsink.geo` (if retrying after `New > Box`, run

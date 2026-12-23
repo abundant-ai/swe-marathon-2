@@ -12,7 +12,8 @@ All of these must hold, on heatsink.geo: (1) the tree shows the Parameters group
 parameters (fin count, fin height, fin thickness, mesh size), values, ranges and widgets in both;
 (2) changing the fin count to {P:heatsink_nfin_new} and pressing Enter rebuilds the model with that
 many fins immediately in both; (3) Mesh > 3D then gives matching (or, for an independent clean-room
-3D mesher, comparable non-degenerate) statistics (nodes, triangles, tetrahedra) in both.
+3D mesher, comparable non-degenerate counts within ~2x of reference with positive minimum quality)
+statistics (nodes, triangles, tetrahedra) in both.
 
 Steps, the same in both programs: start both on `heatsink.geo`; leave Parameters expanded if already
 open (or expand it) and widen both internal tree panes equally using the vertical splitter — without

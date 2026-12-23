@@ -206,7 +206,7 @@ DISPLAY=:1 ANTHROPIC_API_KEY="${GMSH_CUA_API_KEY:?GMSH_CUA_API_KEY is not set}" 
   --reset-cmd /cua/bin/reset --enable-bash \
   --block-pattern '/app/rebuild|rebuild/bin::refused: start the submission with /cua/bin/run-submission' \
   --block-pattern "^(?=[\\s\\S]*(/cua/sub|sub/))[\\s\\S]*(?<!/cua/bin/inspect )(?<![\\w/.-])($READERS)(?![\\w/.-])::refused: read files under /cua/sub with /cua/bin/inspect TOOL FILE... (e.g. /cua/bin/inspect diff /cua/sub/out.msh /cua/ref/out.msh)" \
-  --judge-bash-output '^\s*/cua/bin/inspect [^;&|<>`$\n\r]+$' \
+  --judge-bash-output '^\s*/cua/bin/inspect (?:[^;&|<>`$\x27\n\r]|\x27[^\x27;&|<>`\n\r]*\x27)+$' \
   --evidence-reruns 1 \
   --explorer-model anthropic:claude-opus-5-5 --judge-model anthropic:claude-opus-5-5 \
   --timeout-s 2700 --infra-retries 5 --rate-limit-backoff-s 180 --transient-backoff-s 30 \

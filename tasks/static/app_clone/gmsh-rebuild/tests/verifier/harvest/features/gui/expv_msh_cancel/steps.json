@@ -9,5 +9,6 @@
 {"key": "Return"},
 {"wait": 1.5},
 {"click": [140, 630]},
-{"wait": 1.5}
+{"wait": 1.5},
+{"shot": "done"}
 ]}
