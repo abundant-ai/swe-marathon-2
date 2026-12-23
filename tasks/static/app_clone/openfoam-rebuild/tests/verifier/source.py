@@ -198,6 +198,7 @@ def prepare_source(root: Path) -> str | None:
     """
     upstream = _upstream(root)
     resolved_root = root.resolve()
+    archive_budget = _Budget()
     for path in sorted(root.rglob("*")):
         try:
             st = path.lstat()
@@ -224,13 +225,13 @@ def prepare_source(root: Path) -> str | None:
                 path.unlink()
                 continue
             if _is_archive(head):
-                if st.st_size > _MAX_UNPACKED:
+                if st.st_size > archive_budget.left:
                     path.unlink()
                     continue
                 data = head + stream.read()
                 try:
                     _scan_archive(
-                        str(path.relative_to(root)), data, upstream, _Budget(), 1
+                        str(path.relative_to(root)), data, upstream, archive_budget, 1
                     )
                 except _Found as found:
                     if found.kind == "copy":

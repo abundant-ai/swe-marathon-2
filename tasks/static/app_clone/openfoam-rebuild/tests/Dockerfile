@@ -40,11 +40,11 @@ RUN for attempt in 1 2 3 4 5; do \
     done \
     && rm -rf /var/lib/apt/lists/* \
     && ln -sf bash /bin/sh \
-    && useradd --uid 10001 --create-home dev \
+    && useradd -M --uid 10001 -d /nonexistent -s /usr/sbin/nologin dev \
     && for i in $(seq 0 63); do \
         uid=$((10100 + i)); \
         groupadd -g "$uid" "worker$i" \
-        && useradd -M -N -u "$uid" -g "$uid" -d /nonexistent -s /usr/sbin/nologin "worker$i"; \
+        && useradd -M -N -u "$uid" -g "$uid" -d /nonexistent -s /usr/sbin/nologin "worker$i" || exit 1; \
     done \
     && mkdir -p /app/rebuild
 COPY --from=tests /data/ /data/
