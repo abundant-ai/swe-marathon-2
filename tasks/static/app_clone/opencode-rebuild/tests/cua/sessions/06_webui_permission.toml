@@ -1,0 +1,19 @@
+[cua]
+max_turns = 90
+
+[[criterion]]
+id = "webui_permission_and_diff"
+weight = 1.0
+type = "rubric"
+description = '''
+Approving a permission-gated shell tool call in the embedded Web UI executes the command and reflects the workspace change cleanly.
+
+All of these must hold: (1) submitting "Run permission shell check" in `demo_perm` shows a pending permission approval UI in the browser; (2) clicking Approve executes the shell command and shows the completed tool result; (3) `/cua/bin/inspect demo_perm/approved.txt` reports `MATCH: SAME` containing `{P:perm_marker}`.
+
+Steps: `/cua/bin/reset`; launch both Web UIs on `demo_perm`; submit "Run permission shell check"; screenshot permission prompt; click Approve; screenshot completion; run `/cua/bin/inspect demo_perm/approved.txt`.
+'''
+levels = [
+  "No higher level applies: permission prompt never shows in Web UI, approval fails, or approved.txt is missing.",
+  "Permission approval writes approved.txt, but UI feedback or state update differs materially.",
+  "Permission dialog, approval flow, and `/cua/bin/inspect demo_perm/approved.txt` all match the reference.",
+]

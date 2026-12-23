@@ -1,0 +1,19 @@
+[cua]
+max_turns = 80
+
+[[criterion]]
+id = "tui_rich_markdown_render"
+weight = 1.0
+type = "rubric"
+description = '''
+Streaming rich markdown containing LaTeX math and a Mermaid diagram renders cleanly in the TUI without broken escapes or layout corruption.
+
+All of these must hold: (1) submitting "Show math and diagram" displays the response in the session timeline; (2) both the math formula and Mermaid block render legibly without raw ANSI garbage or crashes; (3) exiting via Ctrl+C closes the TUI cleanly.
+
+Steps: `/cua/bin/reset`; launch both TUIs on `demo_app`; submit "Show math and diagram" in both; screenshot rendered output; exit cleanly.
+'''
+levels = [
+  "No higher level applies: TUI crashes, hangs, or fails to display the response.",
+  "Response displays, but diagram or math rendering is severely broken compared to the reference.",
+  "Markdown, math, diagram rendering, and clean exit match the reference.",
+]

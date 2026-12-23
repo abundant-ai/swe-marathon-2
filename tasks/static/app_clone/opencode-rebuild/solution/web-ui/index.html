@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OpenCode</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div id="root">
+    <aside id="sidebar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span class="brand-name">OpenCode</span>
+        <span id="version-badge" class="badge">v2.6.6</span>
+      </div>
+      <div class="sidebar-actions">
+        <button id="new-session-btn" type="button" class="btn-primary">+ New Session</button>
+      </div>
+      <div class="section-label">Sessions</div>
+      <ul id="session-list" class="session-list"></ul>
+    </aside>
+    <main id="workspace">
+      <header id="topbar">
+        <div class="header-left">
+          <h1 id="session-title">OpenCode Session</h1>
+          <span id="session-status" class="status-pill">Ready</span>
+        </div>
+        <div class="header-right">
+          <label for="agent-select" class="sr-only">Agent</label>
+          <select id="agent-select" class="select" aria-label="Agent selector"></select>
+          <label for="model-select" class="sr-only">Model</label>
+          <select id="model-select" class="select" aria-label="Model selector"></select>
+          <button id="diff-toggle-btn" type="button" class="btn-secondary">Git Diff</button>
+        </div>
+      </header>
+      <section id="diff-panel" class="diff-panel hidden" aria-label="Git Diff Viewer">
+        <div class="diff-panel-header">
+          <span>Workspace &amp; Session Diff</span>
+          <button id="diff-refresh-btn" type="button" class="btn-secondary">Refresh Diff</button>
+        </div>
+        <pre id="diff-content" class="diff-content">No file changes detected.</pre>
+      </section>
+      <div id="permission-banner" class="permission-banner hidden" role="alert">
+        <div class="permission-header">Permission Required</div>
+        <div id="permission-detail" class="permission-detail"></div>
+        <div class="permission-actions">
+          <button id="perm-once-btn" type="button" class="btn-approve">Allow Once</button>
+          <button id="perm-always-btn" type="button" class="btn-secondary">Always Allow</button>
+          <button id="perm-reject-btn" type="button" class="btn-danger">Reject</button>
+        </div>
+      </div>
+      <section id="messages" class="messages" aria-live="polite"></section>
+      <form id="composer" class="composer">
+        <textarea
+          id="prompt-input"
+          rows="2"
+          placeholder="Ask OpenCode anything... (Enter to send, Shift+Enter for newline)"
+          aria-label="Message prompt"
+        ></textarea>
+        <button id="send-btn" type="submit" class="btn-primary">Send</button>
+      </form>
+    </main>
+  </div>
+  <script type="module" src="/boot.js"></script>
+</body>
+</html>

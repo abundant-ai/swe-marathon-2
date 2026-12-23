@@ -1,0 +1,19 @@
+[cua]
+max_turns = 100
+
+[[criterion]]
+id = "webui_reload_persistence"
+weight = 1.0
+type = "rubric"
+description = '''
+Reloading the embedded Web UI after a full server restart preserves the active session list, message transcript, and rendered state from SQLite persistence without losing data.
+
+All of these must hold: (1) creating and prompting a session in the Web UI shows the streamed response cleanly; (2) running `/cua/bin/restart-servers demo_app` (which restarts both servers while preserving SQLite data and opens fresh browser contexts) restores the same session and transcript from SQLite persistence; (3) no error overlay or broken layout appears after restart and reload.
+
+Steps: `/cua/bin/reset`; launch both Web UIs on `demo_app`; send "Fix app.py" and wait for completion (screenshot); run `/cua/bin/restart-servers demo_app` to restart both servers and reopen fresh browser windows (screenshot); verify the session and reply remain visible.
+'''
+levels = [
+  "No higher level applies: session or transcript vanishes on reload, or page errors out.",
+  "Session survives reload, but active view or message formatting degrades noticeably.",
+  "Session list, transcript, and clean UI all persist across reload just like the reference.",
+]
