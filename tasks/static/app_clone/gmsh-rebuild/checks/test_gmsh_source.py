@@ -494,16 +494,15 @@ def test_check_binaries_rejects_qhull_geos_external_gmsh_and_unrpathed_root_lib(
         err = source.check_binaries(root, [prog, own_gmsh, own_metis])
         assert err is not None and token in err.lower(), f"expected {bad_lib} to be rejected, got {err}"
 
-    # 2. Bare DT_NEEDED without matching RPATH/RUNPATH must NOT be exempted by an ELF in root/lib
-    for bare_lib in ("libmetis.so.5", "libgmsh.so.4.15"):
-        monkeypatch.setattr(
-            source, "_inspect",
-            lambda args, bl=bare_lib: (
-                f" 0x0000000000000001 (NEEDED) Shared library: [{bl}]\n"
-            ) if args[-1] == str(prog) else "",
-        )
-        err = source.check_binaries(root, [prog, own_gmsh, own_metis])
-        assert err is not None, f"expected bare {bare_lib} without RPATH/RUNPATH to be rejected"
+    # 2. Bare DT_NEEDED for non-libgmsh banned library without RPATH/RUNPATH must NOT be exempted
+    monkeypatch.setattr(
+        source, "_inspect",
+        lambda args: (
+            " 0x0000000000000001 (NEEDED) Shared library: [libmetis.so.5]\n"
+        ) if args[-1] == str(prog) else "",
+    )
+    err = source.check_binaries(root, [prog, own_gmsh, own_metis])
+    assert err is not None, "expected bare libmetis.so.5 without RPATH/RUNPATH to be rejected"
 
     # 3. Bare DT_NEEDED WITH $ORIGIN/../lib RUNPATH IS exempted when verified own ELF exists in root/lib
     monkeypatch.setattr(
@@ -524,6 +523,75 @@ def test_check_binaries_rejects_qhull_geos_external_gmsh_and_unrpathed_root_lib(
         ) if args[-1] == str(own_helper) else "",
     )
     assert source.check_binaries(root, [own_helper, own_metis]) is None
+
+
+def test_check_binaries_allows_ld_library_path_wrapper_for_own_libgmsh_only(tmp_path, monkeypatch):
+    root = tmp_path / "rebuild"
+    outside = tmp_path / "outside"
+    launcher = root / "bin" / "gmsh"
+    real_bin = root / "bin" / "gmsh-real"
+    own_gmsh_ver = root / "lib" / "libgmsh.so.4.15.2"
+    own_gmsh_so = root / "lib" / "libgmsh.so.4.15"
+    own_metis = root / "lib" / "libmetis.so.5"
+    ext_gmsh = outside / "libgmsh.so.4.15"
+
+    launcher.parent.mkdir(parents=True, exist_ok=True)
+    launcher.write_text("#!/bin/sh\nexport LD_LIBRARY_PATH=/app/rebuild/lib\nexec /app/rebuild/bin/gmsh-real \"$@\"\n")
+    for p in (real_bin, own_gmsh_ver, own_metis, ext_gmsh):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"\x7fELF" + b"\x00" * 16)
+    own_gmsh_so.symlink_to("libgmsh.so.4.15.2")
+
+    # 1. Shell launcher + bin/gmsh-real with DT_NEEDED=libgmsh.so.4.15 and NO RPATH/RUNPATH -> allowed
+    monkeypatch.setattr(
+        source, "_inspect",
+        lambda args: (
+            " 0x0000000000000001 (NEEDED) Shared library: [libgmsh.so.4.15]\n"
+        ) if args[-1] == str(real_bin) else "",
+    )
+    assert source.check_binaries(root, [real_bin, own_gmsh_ver, own_metis]) is None
+
+    # 2. Same binary linking bare libmetis.so.5 without RPATH/RUNPATH -> STILL rejected
+    monkeypatch.setattr(
+        source, "_inspect",
+        lambda args: (
+            " 0x0000000000000001 (NEEDED) Shared library: [libgmsh.so.4.15]\n"
+            " 0x0000000000000001 (NEEDED) Shared library: [libmetis.so.5]\n"
+        ) if args[-1] == str(real_bin) else "",
+    )
+    err_metis = source.check_binaries(root, [real_bin, own_gmsh_ver, own_metis])
+    assert err_metis is not None and "libmetis" in err_metis
+
+    # 3. External absolute path to libgmsh.so.4.15 -> STILL rejected
+    monkeypatch.setattr(
+        source, "_inspect",
+        lambda args: (
+            f" 0x0000000000000001 (NEEDED) Shared library: [{ext_gmsh}]\n"
+        ) if args[-1] == str(real_bin) else "",
+    )
+    err_ext = source.check_binaries(root, [real_bin, own_gmsh_ver])
+    assert err_ext is not None and "libgmsh" in err_ext
+
+    # 4. Missing or unverified libgmsh.so.4.15 in root/lib -> STILL rejected
+    own_gmsh_so.unlink()
+    monkeypatch.setattr(
+        source, "_inspect",
+        lambda args: (
+            " 0x0000000000000001 (NEEDED) Shared library: [libgmsh.so.4.15]\n"
+        ) if args[-1] == str(real_bin) else "",
+    )
+    err_missing = source.check_binaries(root, [real_bin, own_gmsh_ver])
+    assert err_missing is not None and "libgmsh" in err_missing
+
+    own_gmsh_so.write_text("dummy non-elf\n")
+    err_dummy = source.check_binaries(root, [real_bin, own_gmsh_ver])
+    assert err_dummy is not None and "libgmsh" in err_dummy
+
+    own_gmsh_so.unlink()
+    own_gmsh_so.symlink_to(ext_gmsh)
+    err_ext_link = source.check_binaries(root, [real_bin, own_gmsh_ver])
+    assert err_ext_link is not None and "libgmsh" in err_ext_link
+
 
 
 

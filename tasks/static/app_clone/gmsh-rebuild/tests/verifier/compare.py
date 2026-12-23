@@ -35,7 +35,7 @@ _MEM_VAL = re.compile(
     rb"\b0x[0-9a-fA-F]+\b|(?:\b\d+(?:\.\d*)?|(?<![0-9.])\.\d+)(?:[eE][-+]?\d+)?\s*(?:[KMGT]i?[Bb]|bytes)\b"
 )
 _MEM_HEAD = re.compile(
-    rb"^(\s*(?:usage\s*)?[:=]?\s*)[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?", re.I
+    rb"^(\s*(?:usage\s*)?(?:[:=]\s*)?)[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?", re.I
 )
 _STEP_STR = rb"(?:'(?:''|[^'])*'|\$)"
 
@@ -80,7 +80,9 @@ MASKS = [
     (re.compile(
         rb"(Running '|Usage:[ \t]+)(?:"
         rb"/app/rebuild/(?:[^'\n/\s]+/)*gmsh(?:-[\w.+-]+)?(?=$|[\s'])|"
-        rb"/app/rebuild/(?:[^'\n/\s]+(?:[ \t]+[^'\n/\s/-][^'\n/\s]*)*\/)+[^'\n/\s]+(?=$|[\s'])|"
+        rb"/app/rebuild/(?:[^'\n/\s]+/)*[^'\n/\s]+(?:[ \t]+[^'\n/\s/-][^'\n/\s]*)+/(?:[^'\n/\s]+/)*gmsh(?:-[\w.+-]+)?(?=$|[\s'])|"
+        rb"/app/rebuild/(?:[^'\n/\s]+/)+[^'\n/\s]+(?=$|[\s'])|"
+        rb"/app/rebuild/[^'\n/\s]+(?:[ \t]+[^'\n/\s/-][^'\n/\s]*)+/(?:[^'\n/\s]+/)*[^'\n/\s]+(?=$|[\s'])|"
         rb"/app/rebuild/[^\s']+|"
         rb"/usr/local/bin/gmsh(?=$|[\s'])|"
         rb"gmsh(?=$|[\s'])"

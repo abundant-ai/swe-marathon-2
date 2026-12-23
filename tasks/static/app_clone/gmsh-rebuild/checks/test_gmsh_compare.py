@@ -510,5 +510,57 @@ def test_inp_nset_elset_and_vtk_points_reject_non_integer_floats(tmp_path):
         assert compare._vtk_ascii_integers_exact(data, data), f"false rejection on {vf}"
 
 
+def test_memory_usage_whitespace_mask_linear_time():
+    import time
+
+    for payload in (
+        b"Memory usage" + b" " * 16000 + b"X",
+        b"Memory" + b" " * 16000 + b"X",
+        b"Memory" + b" " * 8000 + b"usage" + b" " * 8000 + b"X",
+    ):
+        t0 = time.perf_counter()
+        out = compare.mask(payload)
+        elapsed_ms = (time.perf_counter() - t0) * 1000
+        assert out == payload
+        assert elapsed_ms < 50.0, f"mask() took {elapsed_ms:.2f}ms on whitespace memory payload"
+
+    # Valid memory header variants still mask their leading number
+    assert compare.mask(b"Memory usage: 12.5") == b"Memory usage: N"
+    assert compare.mask(b"Memory usage 12.5") == b"Memory usage N"
+    assert compare.mask(b"Memory: 12.5") == b"Memory: N"
+    assert compare.mask(b"Memory 12.5") == b"Memory N"
+
+
+def test_running_path_mask_preserves_subpath_cli_args(tmp_path):
+    import time
+
+    assert compare.mask(b"Running '/app/rebuild/bin/solver sub/t1.geo -2'") == (
+        b"Running 'GMSH_PREFIX/gmsh sub/t1.geo -2'"
+    )
+    assert compare.mask(b"Running '/app/rebuild/Release Build/gmsh sub/t1.geo -2'") == (
+        b"Running 'GMSH_PREFIX/gmsh sub/t1.geo -2'"
+    )
+    assert compare.mask(b"Running '/app/rebuild/my dir/solver -2'") == (
+        b"Running 'GMSH_PREFIX/gmsh -2'"
+    )
+    assert compare.mask(b"Running '/app/rebuild/my dir/solver sub/t1.geo -2'") == (
+        b"Running 'GMSH_PREFIX/gmsh sub/t1.geo -2'"
+    )
+
+    gold_sub = b"Info    : Running '/opt/gold/bin/gmsh sub/t1.geo -2' [Gmsh 4.15.2]\n"
+    assert same(tmp_path, "<log>", gold_sub, b"Info    : Running '/app/rebuild/bin/solver sub/t1.geo -2' [Gmsh 4.15.2]\n")
+    assert same(tmp_path, "<log>", gold_sub, b"Info    : Running '/app/rebuild/Release Build/gmsh sub/t1.geo -2' [Gmsh 4.15.2]\n")
+    assert not same(tmp_path, "<log>", gold_sub, b"Info    : Running '/app/rebuild/bin/solver sub/t2.geo -2' [Gmsh 4.15.2]\n")
+    assert not same(tmp_path, "<log>", gold_sub, b"Info    : Running '/app/rebuild/Release Build/gmsh sub/t2.geo -2' [Gmsh 4.15.2]\n")
+    assert not same(tmp_path, "<log>", b"Info    : Running '/opt/gold/bin/gmsh -2' [Gmsh 4.15.2]\n",
+                    b"Info    : Running '/app/rebuild/bin/solver sub/t1.geo -2' [Gmsh 4.15.2]\n")
+
+    t0 = time.perf_counter()
+    compare.mask(b"Running '/app/rebuild/" + b" " * 10000 + b"/")
+    elapsed_ms = (time.perf_counter() - t0) * 1000
+    assert elapsed_ms < 50.0, f"mask() took {elapsed_ms:.2f}ms on spaced Running payload"
+
+
+
 
 

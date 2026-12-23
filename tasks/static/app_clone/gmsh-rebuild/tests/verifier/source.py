@@ -826,11 +826,16 @@ def _own_library_index(root: Path, programs: list[Path]) -> tuple[dict[Path, set
     return by_dir, dyns
 
 
+_OWN_GMSH_LIB_RX = re.compile(r"^libgmsh[^/]*\.so(?:\.[^/]*)?$")
+
+
 def _own_libraries_for(root: Path, prog: Path, dyn: str, by_dir: dict[Path, set[str]]) -> set[str]:
     """Return internal loadable library entries reachable from `prog` via its
     DT_RPATH / DT_RUNPATH entries inside `root` (or `root/lib` when `prog` itself
-    lives inside `root/lib`), or absolute DT_NEEDED/AUXILIARY/FILTER paths resolving
-    strictly inside `root` to an actual verified own ELF library."""
+    lives inside `root/lib`), verified own `libgmsh*.so*` deliverables inside
+    `root/lib` (supporting `LD_LIBRARY_PATH=/app/rebuild/lib` wrapper launchers),
+    or absolute DT_NEEDED/AUXILIARY/FILTER paths resolving strictly inside `root`
+    to an actual verified own ELF library."""
     resolved_root = root.resolve()
     prog_dir = prog.resolve().parent
     lib_dir = (resolved_root / "lib").resolve()
@@ -849,6 +854,9 @@ def _own_libraries_for(root: Path, prog: Path, dyn: str, by_dir: dict[Path, set[
     names: set[str] = set()
     for d in search_dirs:
         names.update(by_dir.get(d, ()))
+    for name in by_dir.get(lib_dir, ()):
+        if _OWN_GMSH_LIB_RX.match(name):
+            names.add(name)
     for entry in re.findall(r"\((?:NEEDED|AUXILIARY|FILTER)\)\s+[^\[]*\[([^\]]+)\]", dyn):
         expanded = entry.replace("${ORIGIN}", str(prog_dir)).replace("$ORIGIN", str(prog_dir))
         if expanded.startswith("/"):
