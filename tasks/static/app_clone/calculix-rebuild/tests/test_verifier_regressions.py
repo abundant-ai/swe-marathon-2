@@ -3049,5 +3049,220 @@ class TestRound5AuditRegressions(unittest.TestCase):
         self.assertFalse(ok_comp)
 
 
+class TestRound6AuditRegressions(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="r6-audit-"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    # ---- Gemini R6 #1: _VTU_APPENDED_RE linear-time (no ReDoS on unclosed tokens) ----
+    def test_vtu_appended_regex_linear_no_redos(self):
+        import time
+
+        cases = [
+            b"<VTKFile" + b"<!--" * 8000,
+            b"<VTKFile" + b"<AppendedData " * 8000,
+            b"<VTKFile" + b"<![CDATA[" * 8000,
+            b"<VTKFile" + b"<?" * 8000,
+        ]
+        for payload in cases:
+            t0 = time.perf_counter()
+            res = compare._parse_vtu(payload)
+            elapsed = time.perf_counter() - t0
+            self.assertIsNone(res)
+            self.assertLess(elapsed, 0.1, f"ReDoS regression: took {elapsed * 1000:.2f} ms")
+
+        # Valid VTU with comment before real <AppendedData> still parses cleanly
+        valid_vtu = _make_sample_vtu([0.0, 0.0, 0.0, 1.0, 0.0, 0.0], [0, 1])
+        self.assertIsNotNone(compare._parse_vtu(valid_vtu))
+
+    # ---- Codex R6 #3: _parse_vtu only accepts UInt32 / UInt64 header_type (or omitted -> UInt32) ----
+    def test_vtu_rejects_invalid_header_type(self):
+        valid_vtu = _make_sample_vtu([0.0, 0.0, 0.0, 1.0, 0.0, 0.0], [0, 1])
+        self.assertIsNotNone(compare._parse_vtu(valid_vtu))
+
+        # Omitted header_type defaults to UInt32
+        omitted_vtu = valid_vtu.replace(b' header_type="UInt32"', b"", 1)
+        self.assertIsNotNone(compare._parse_vtu(omitted_vtu))
+        self.assertTrue(compare.compare_vtu(valid_vtu, omitted_vtu)[0])
+
+        # Valid UInt64 header_type with 8-byte length prefixes parses & matches
+        coords = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+        conn = [0, 1]
+        blobs = (
+            struct.pack(f"<{len(coords)}d", *coords),
+            struct.pack(f"<{len(conn)}i", *conn),
+            struct.pack("<1i", len(conn)),
+            struct.pack("<1B", 12),
+        )
+        chunks, offsets, cur = [], [], 0
+        for blob in blobs:
+            offsets.append(cur)
+            hdr = struct.pack("<Q", len(blob))
+            chunks.append(hdr + blob)
+            cur += len(hdr) + len(blob)
+        u64_xml = (
+            '<?xml version="1.0"?>\n'
+            '<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian" header_type="UInt64">\n'
+            '  <UnstructuredGrid>\n'
+            '    <Piece NumberOfPoints="2" NumberOfCells="1">\n'
+            '      <FieldData>\n'
+            '        <DataArray type="Float64" Name="TimeValue_0" NumberOfComponents="1" format="ascii">\n'
+            '          0\n'
+            '        </DataArray>\n'
+            '      </FieldData>\n'
+            '      <Points>\n'
+            f'        <DataArray type="Float64" NumberOfComponents="3" format="appended" offset="{offsets[0]}"/>\n'
+            '      </Points>\n'
+            '      <Cells>\n'
+            f'        <DataArray type="Int32" Name="connectivity" format="appended" offset="{offsets[1]}"/>\n'
+            f'        <DataArray type="Int32" Name="offsets" format="appended" offset="{offsets[2]}"/>\n'
+            f'        <DataArray type="UInt8" Name="types" format="appended" offset="{offsets[3]}"/>\n'
+            '      </Cells>\n'
+            '    </Piece>\n'
+            '  </UnstructuredGrid>\n'
+            '  <AppendedData encoding="raw">\n_'
+        ).encode("ascii") + b"".join(chunks) + b"\n  </AppendedData>\n</VTKFile>\n"
+        self.assertIsNotNone(compare._parse_vtu(u64_xml))
+        self.assertTrue(compare.compare_vtu(valid_vtu, u64_xml)[0])
+
+        # Invalid header_type values must be rejected
+        for bad_hdr in (b"Int64", b"Invalid", b"UInt16", b""):
+            bad_vtu = valid_vtu.replace(b'header_type="UInt32"', b'header_type="' + bad_hdr + b'"', 1)
+            self.assertIsNone(compare._parse_vtu(bad_vtu), f"expected None for header_type={bad_hdr!r}")
+            self.assertFalse(compare.compare_vtu(valid_vtu, bad_vtu)[0], f"expected False for {bad_hdr!r}")
+
+    # ---- Codex R6 #1: ignore_zeros=True must not classify non-tar compressed files as clean tars ----
+    def test_source_non_tar_compressed_bytecode_deleted(self):
+        import bz2
+        import gzip
+        import io
+        import lzma
+        import tarfile
+        import zipfile
+
+        pyc_bytes = b"\xcb\x0d\r\n" + b"\x00" * 16
+        elf_bytes = b"\x7fELF" + b"\x00" * 64
+        clean_c = b"int clean_fn(void) { return 0; }\n"
+
+        # Direct check: _tar_obj_has_compiled returns (False, False) on non-tar compressed bytecode
+        for comp in (gzip.compress, bz2.compress, lzma.compress):
+            self.assertEqual(
+                source._tar_obj_has_compiled(io.BytesIO(comp(pyc_bytes)), 0, [source.MAX_NESTED_BYTES]),
+                (False, False),
+            )
+
+        root = self.tmp / "r6_nontar"
+        root.mkdir()
+
+        # 1. Top-level .pyc.gz / .pyc.bz2 / .pyc.xz and ELF .so.gz -> all deleted
+        for ext, comp in (("gz", gzip.compress), ("bz2", bz2.compress), ("xz", lzma.compress)):
+            (root / f"mod.pyc.{ext}").write_bytes(comp(pyc_bytes))
+        (root / "libfoo.so.gz").write_bytes(gzip.compress(elf_bytes))
+        # Clean non-tar compressed C source and clean real .tar.gz must be preserved
+        clean_gz = root / "helper.c.gz"
+        clean_gz.write_bytes(gzip.compress(clean_c))
+        clean_tgz = root / "clean.tar.gz"
+        with tarfile.open(clean_tgz, "w:gz") as tf:
+            ti = tarfile.TarInfo("src/clean.c")
+            ti.size = len(clean_c)
+            tf.addfile(ti, io.BytesIO(clean_c))
+
+        with mock.patch.object(source, "screen_file", return_value=None):
+            rej, deleted = source.prepare_source(root)
+        self.assertIsNone(rej)
+        self.assertEqual(deleted, 4)
+        self.assertTrue(clean_gz.exists())
+        self.assertTrue(clean_tgz.exists())
+        for ext in ("gz", "bz2", "xz"):
+            self.assertFalse((root / f"mod.pyc.{ext}").exists())
+        self.assertFalse((root / "libfoo.so.gz").exists())
+
+        # 2. Nested .pyc.gz / .pyc.bz2 / .pyc.xz inside a .zip -> zip deleted via _packed_obj_has_compiled
+        for ext, comp in (("gz", gzip.compress), ("bz2", bz2.compress), ("xz", lzma.compress)):
+            zp = root / f"nested_pyc_{ext}.zip"
+            with zipfile.ZipFile(zp, "w") as zf:
+                zf.writestr(f"pkg/mod.pyc.{ext}", comp(pyc_bytes))
+        with mock.patch.object(source, "screen_file", return_value=None):
+            rej_z, del_z = source.prepare_source(root)
+        self.assertIsNone(rej_z)
+        self.assertEqual(del_z, 3)
+        for ext in ("gz", "bz2", "xz"):
+            self.assertFalse((root / f"nested_pyc_{ext}.zip").exists())
+
+    # ---- Codex R6 #2: cua_broker preserves shared_paths high-water marks on unabsorbed transfer ----
+    def test_cua_broker_preserves_shared_paths_on_unabsorbed_transfer(self):
+        import os
+
+        base = self.tmp / "r6_shared_paths"
+        cua_root = base / "cua"
+        sub_dir = cua_root / "sub"
+        ux_dir = base / "ux"
+        sub_dir.mkdir(parents=True)
+        ux_dir.mkdir(parents=True)
+        broker = cua_broker.Broker(str(ux_dir), cua_root=str(cua_root), sub_uid=os.getuid())
+
+        with mock.patch.object(cua_broker, "MAX_START_BYTES", 1000):
+            # Start CGX and write pre.msh (300 bytes) before CCX overlaps
+            with broker.quota_lock:
+                broker._account_quota_locked(cua_broker.submission_snapshot(broker.cua_root, broker.sub_uid))
+                r_cgx = {"op": "run-submission", "bytes": 0, "flagged": False, "paths": {}}
+                broker.active_runs.append(r_cgx)
+            pre = sub_dir / "pre.msh"
+            pre.write_bytes(b"P" * 300)
+            os.utime(pre, ns=(1_000_000_000, 1_000_000_000))
+
+            # Start overlapping CCX
+            with broker.quota_lock:
+                broker._account_quota_locked(cua_broker.submission_snapshot(broker.cua_root, broker.sub_uid))
+                r_ccx = {"op": "run-submission-ccx", "bytes": 0, "flagged": False, "paths": {}}
+                broker.active_runs.append(r_ccx)
+            self.assertEqual(r_cgx["bytes"], 300)
+
+            # During overlap: write mesh.msh (650), job.frd (650), and shrink pre.msh to 100
+            # shared_bytes = 1300; when CCX exits it absorbs 1000 and transfers 300 to r_cgx (total 600 <= 1000)
+            mesh = sub_dir / "mesh.msh"
+            mesh.write_bytes(b"M" * 650)
+            os.utime(mesh, ns=(1_000_000_000, 1_000_000_000))
+            (sub_dir / "job.frd").write_bytes(b"J" * 650)
+            pre.write_bytes(b"P" * 100)
+            os.utime(pre, ns=(2_000_000_000, 2_000_000_000))
+            with broker.quota_lock:
+                broker._account_quota_locked(
+                    cua_broker.submission_snapshot(broker.cua_root, broker.sub_uid), owner=r_ccx
+                )
+
+            self.assertEqual(r_cgx["bytes"], 600)
+            self.assertEqual(broker.shared_paths, {})
+            # High-water marks merged via max(existing, shared_sz)
+            self.assertEqual(r_cgx["paths"]["sub/mesh.msh"], 650)
+            self.assertEqual(r_cgx["paths"]["sub/pre.msh"], 300)
+            self.assertFalse((ux_dir / "over_limit.txt").exists())
+
+            # Rewriting mesh.msh in-place and via atomic replace at same size (650) must NOT double-charge
+            mesh.write_bytes(b"N" * 650)
+            os.utime(mesh, ns=(3_000_000_000, 3_000_000_000))
+            with broker.quota_lock:
+                broker._account_quota_locked(cua_broker.submission_snapshot(broker.cua_root, broker.sub_uid))
+            tmp_mesh = sub_dir / ".mesh.tmp"
+            tmp_mesh.write_bytes(b"O" * 650)
+            tmp_mesh.replace(mesh)
+            os.utime(mesh, ns=(4_000_000_000, 4_000_000_000))
+            with broker.quota_lock:
+                broker._account_quota_locked(cua_broker.submission_snapshot(broker.cua_root, broker.sub_uid))
+            self.assertEqual(r_cgx["bytes"], 600)
+            self.assertFalse((ux_dir / "over_limit.txt").exists())
+
+            # Growing mesh.msh past the high-water mark (650 -> 1150, +500 -> 1100 > 1000) MUST still flag
+            mesh.write_bytes(b"Z" * 1150)
+            os.utime(mesh, ns=(5_000_000_000, 5_000_000_000))
+            with broker.quota_lock:
+                broker._account_quota_locked(
+                    cua_broker.submission_snapshot(broker.cua_root, broker.sub_uid), owner=r_cgx
+                )
+            self.assertTrue((ux_dir / "over_limit.txt").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

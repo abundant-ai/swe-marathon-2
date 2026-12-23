@@ -722,9 +722,11 @@ def _tar_obj_has_compiled(fileobj, depth: int, budget: list[int]) -> tuple[bool,
     """Return (is_tar, has_compiled) for a plain or compressed tar stream."""
     head = fileobj.read(8)
     fileobj.seek(0)
+    saw_member = 0
     try:
         with _open_tar_stream(fileobj, head) as t:
             for m in t:
+                saw_member += 1
                 if m.offset_data + m.size > MAX_TAR_BYTES:
                     return True, True
                 if not m.isreg():
@@ -732,7 +734,7 @@ def _tar_obj_has_compiled(fileobj, depth: int, budget: list[int]) -> tuple[bool,
                 ef = t.extractfile(m)
                 if ef is not None and _stream_is_compiled(m.name, ef, depth, budget):
                     return True, True
-        return True, False
+        return saw_member > 0, False
     except _StreamLimitError:
         return True, True
     except Exception:   # noqa: BLE001 - not a tar archive, or a damaged one: nothing to unpack with tar

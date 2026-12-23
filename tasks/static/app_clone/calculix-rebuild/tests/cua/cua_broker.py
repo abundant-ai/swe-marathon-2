@@ -199,6 +199,10 @@ class Broker:
             if len(self.active_runs) == 1 and self.shared_bytes > 0:
                 sole = self.active_runs[0]
                 sole["bytes"] += self.shared_bytes
+                paths = sole.setdefault("paths", {})
+                for k, sz in self.shared_paths.items():
+                    if sz > paths.get(k, 0):
+                        paths[k] = sz
                 self.shared_bytes = 0
                 self.shared_paths.clear()
                 if sole["bytes"] > MAX_START_BYTES and not sole["flagged"]:

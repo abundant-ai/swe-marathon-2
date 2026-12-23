@@ -935,7 +935,7 @@ def _clip(msg: str, limit: int = MAX_DETAIL_CHARS) -> str:
 
 
 _VTU_APPENDED_RE = re.compile(
-    rb"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>|(<AppendedData\b[^>]*>)",
+    rb"<!--.*?(?:-->|\Z)|<!\[CDATA\[.*?(?:\]\]>|\Z)|<\?.*?(?:\?>|\Z)|(<AppendedData\b[^<>]*>)",
     re.DOTALL,
 )
 
@@ -1007,7 +1007,12 @@ def _parse_vtu(data: bytes):
         return None
     endian = ">" if root.attrib.get("byte_order") == "BigEndian" else "<"
     hdr_type = root.attrib.get("header_type", "UInt32")
-    hdr_code = "Q" if hdr_type == "UInt64" else "I"
+    if hdr_type == "UInt32":
+        hdr_code = "I"
+    elif hdr_type == "UInt64":
+        hdr_code = "Q"
+    else:
+        return None
     hdr_size = struct.calcsize(endian + hdr_code)
     grids = [el for el in root if el.tag == "UnstructuredGrid"]
     if len(grids) != 1:
