@@ -55,7 +55,8 @@ _ZERO_CHUNK = b"\x00" * 65536
 _CHUNK_INIT = 512
 _CHUNK_SIZE = 65536
 _MAX_COMMENT_BYTES = 4096
-_MAX_GZIP_FEXTRA_BYTES = 256
+_MAX_EMPTY_ZIP_DIR_BYTES = 64
+_ZIP_ZSTANDARD = getattr(zipfile, "ZIP_ZSTANDARD", 93)
 _SAFE_TAR_REG_TYPES = frozenset({tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.CONTTYPE})
 _SAFE_TAR_TYPES = _SAFE_TAR_REG_TYPES | frozenset(
     {tarfile.DIRTYPE, tarfile.SYMTYPE, tarfile.LNKTYPE}
@@ -924,11 +925,8 @@ def _parse_gzip_fextra_subfields(extra: bytes) -> list[bytes] | None:
 def _scan_gzip_fextra(
     name: str, extra: bytes, upstream: set[str], budget: _Budget, depth: int
 ) -> None:
-    """Allow small (<= 256 B) clean RFC 1952 FEXTRA metadata; reject large or suspicious payloads."""
+    """Allow clean RFC 1952 FEXTRA metadata (up to the uint16 XLEN bound); reject suspicious payloads."""
     if not extra:
-        return
-    if len(extra) > _MAX_GZIP_FEXTRA_BYTES:
-        _scan_aux_bytes(name, extra, upstream, budget, depth, reject_nonempty=True)
         return
     try:
         _scan_aux_bytes(name, extra, upstream, budget, depth, reject_nonempty=False)
@@ -1061,6 +1059,67 @@ def _scan_member(
     if _is_archive_bytes(data, name, budget=budget):
         return _scan_archive(name, data, upstream, budget, depth + 1)
     return None
+
+
+def _is_valid_empty_zip_dir_stream(compress_type: int, comp_bytes: bytes) -> bool:
+    """True iff `comp_bytes` is a bounded, valid empty compressed stream with no trailing bytes."""
+    if len(comp_bytes) > _MAX_EMPTY_ZIP_DIR_BYTES:
+        return False
+    try:
+        if compress_type == zipfile.ZIP_STORED:
+            return comp_bytes == b""
+        if compress_type == zipfile.ZIP_DEFLATED:
+            zd = zlib.decompressobj(-zlib.MAX_WBITS)
+            return (
+                not zd.decompress(comp_bytes, 1)
+                and zd.eof
+                and not zd.unused_data
+                and not zd.flush()
+            )
+        if compress_type == zipfile.ZIP_BZIP2:
+            bd = bz2.BZ2Decompressor()
+            return (
+                not bd.decompress(comp_bytes, max_length=1)
+                and bd.eof
+                and not bd.unused_data
+            )
+        if compress_type == zipfile.ZIP_LZMA:
+            if len(comp_bytes) < 9:
+                return False
+            _, _, props_len = struct.unpack_from("<BBH", comp_bytes, 0)
+            if props_len != 5 or 4 + props_len >= len(comp_bytes):
+                return False
+            props = lzma._decode_filter_properties(
+                lzma.FILTER_LZMA1, comp_bytes[4 : 4 + props_len]
+            )
+            ld = lzma.LZMADecompressor(format=lzma.FORMAT_RAW, filters=[props])
+            return (
+                not ld.decompress(comp_bytes[4 + props_len :], max_length=1)
+                and ld.eof
+                and not ld.unused_data
+            )
+        if compress_type == _ZIP_ZSTANDARD:
+            if not comp_bytes.startswith(_ZSTD):
+                return False
+            if _stdlib_zstd is not None:
+                zsd = _stdlib_zstd.ZstdDecompressor()
+                return (
+                    not zsd.decompress(comp_bytes, max_length=1)
+                    and zsd.eof
+                    and not zsd.unused_data
+                )
+            if _thirdparty_zstd is not None:
+                dctx = _thirdparty_zstd.ZstdDecompressor()
+                if dctx.decompress(comp_bytes, max_output_size=1):
+                    return False
+                zsd = dctx.decompressobj()
+                return (
+                    not zsd.decompress(comp_bytes) and zsd.eof and not zsd.unused_data
+                )
+            return False
+    except Exception:  # noqa: BLE001 - corrupt stream falls through to strict rejection
+        return False
+    return False
 
 
 def _match_data_descriptor(
@@ -1295,6 +1354,21 @@ def _scan_zip_bytes(
                 if info.file_size > budget.left:
                     raise _Found("opaque", info.filename)
                 if info.file_size != 0 or info.compress_size != 0:
+                    if (
+                        info.file_size == 0
+                        and info.CRC == 0
+                        and info.compress_size <= _MAX_EMPTY_ZIP_DIR_BYTES
+                    ):
+                        off = info.header_offset
+                        fname_len, local_extra_len = struct.unpack_from(
+                            "<HH", data, off + 26
+                        )
+                        comp_start = off + 30 + fname_len + local_extra_len
+                        comp_bytes = data[comp_start : comp_start + info.compress_size]
+                        if _is_valid_empty_zip_dir_stream(
+                            info.compress_type, comp_bytes
+                        ):
+                            continue
                     with z.open(info) as mf:
                         dir_data = mf.read(budget.left + 1)
                     if len(dir_data) > budget.left:
@@ -1308,21 +1382,7 @@ def _scan_zip_bytes(
                             depth,
                             reject_nonempty=True,
                         )
-                    if (
-                        info.file_size != 0
-                        or info.compress_type != zipfile.ZIP_DEFLATED
-                        or info.compress_size > 16
-                    ):
-                        raise _Found("opaque", info.filename)
-                    off = info.header_offset
-                    fname_len, local_extra_len = struct.unpack_from(
-                        "<HH", data, off + 26
-                    )
-                    comp_start = off + 30 + fname_len + local_extra_len
-                    comp_bytes = data[comp_start : comp_start + info.compress_size]
-                    zd = zlib.decompressobj(-zlib.MAX_WBITS)
-                    if zd.decompress(comp_bytes, 1) or not zd.eof or zd.unused_data:
-                        raise _Found("opaque", info.filename)
+                    raise _Found("opaque", info.filename)
                 continue
             if info.file_size > budget.left:
                 raise _Found("opaque", info.filename)

@@ -568,6 +568,12 @@ def unit(t: str, float_field: bool = False) -> float:
     value = abs(float(t))
     if re.fullmatch(r"[-+]?\d+", t):
         return FLOAT_ZERO if (value == 0 and float_field) else math.nan
+    if re.fullmatch(r"[-+]?\d+\.", t):
+        if value == 0:
+            return FLOAT_ZERO
+        if value < 1e6:
+            return 10.0 ** (math.floor(math.log10(value)) - 5)
+        return math.nan
     if not math.isfinite(value):
         return math.nan
     exponent = -_decimals(t)

@@ -30,6 +30,7 @@ _TIME_MEM = re.compile(
     r"(?<![\d.])\d+(?:\.\d+)? s, \d+ kB\b"
 )  # "VTK mesh topology: 0.01 s, 313228 kB"
 _MEMORY = re.compile(r"\b\d+ kB\b")  # "Initial memory 319096 kB"
+_HOME_USER_DIR = re.compile(r"<home>/OpenFOAM/[A-Za-z0-9._-]+-(v\d+)(?![A-Za-z0-9._-])")
 _STACK = "[stack trace]"  # OpenFOAM's crash trace: frames of the C++ build, to the second "====" line
 # Where the program is installed: OpenFOAM prints its own files, e.g. 'Reading
 # "/opt/openfoam/etc/thermoData/thermoData"'. A submission lives in /app/rebuild and keeps its
@@ -130,6 +131,7 @@ def normalise(
         line = _MEMORY.sub("<memory> kB", line)
         if home:  # first: the home folder may lie inside the folder holding the case
             line = line.replace(home.rstrip("/"), "<home>")
+        line = _HOME_USER_DIR.sub(r"<home>/OpenFOAM/<user>-\1", line)
         if case_dir:
             line = line.replace(case_dir.rstrip("/"), "<case>")
             # some programs print the folder holding the case and the case name separately

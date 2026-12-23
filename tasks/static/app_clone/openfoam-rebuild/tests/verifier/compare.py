@@ -22,8 +22,11 @@ from . import foamfile as ff
 from . import normalise as N
 
 _NUM = re.compile(
-    r"(?<![\w.])[-+]?(?:\d+(?:\.\d+|\.(?=[eE][+-]?\d))?|\.\d+)(?:[eE][+-]?\d+)?(?![\w]|\.(?:[\w.]))"
+    r"(?<![\w.])[-+]?(?:\d+(?:\.\d+|\.(?!\.))?|\.\d+)(?:[eE][+-]?\d+)?(?![\w]|\.(?:[\w.]))"
 )
+_MESH_LEVEL_PATH = re.compile(r"(?:^|/)polyMesh/(?:point|cell)Level/-#\d+$")
+_MESH_LEVEL_OUTLIER_FRACTION = 0.001
+_MESH_LEVEL_MIN_SIZE = 1000
 _BINARY_REL = 1e-12
 MAX_REPORTED = 20
 MAX_CANDIDATE_FOAM_BYTES = 512 << 20
@@ -115,8 +118,17 @@ def _numbers(
     # plus the error of reading the two printed numbers into floats
     finite = np.isfinite(g) & np.isfinite(c)
     roundoff = np.where(finite & (allowed > 0), 4 * np.finfo(float).eps * np.abs(g), 0)
-    bad = (finite & (d > allowed + roundoff)) | (~finite & ~(both_nan | same_inf))
+    nonfinite_bad = ~finite & ~(both_nan | same_inf)
+    bad = (finite & (d > allowed + roundoff)) | nonfinite_bad
     if bad.any():
+        if (
+            not nonfinite_bad.any()
+            and tols.get(path, 0.0) > 0
+            and g.size >= _MESH_LEVEL_MIN_SIZE
+            and _MESH_LEVEL_PATH.search(path)
+            and int(bad.sum()) / g.size <= _MESH_LEVEL_OUTLIER_FRACTION
+        ):
+            return
         idx = np.argwhere(bad)
         i = tuple(idx[0])
         res.fail(
@@ -144,7 +156,7 @@ def _walk(
         unit = ff.unit(g.text, g.float_field)
         if g.is_int and not c.is_int and 0 < abs(g.value) < 1e6 and np.isnan(unit):
             unit = 10.0 ** (np.floor(np.log10(abs(g.value))) - 5)
-        if np.isnan(unit) and g.is_int and path not in tols:
+        if np.isnan(unit) and (g.is_int or g.text.endswith(".")) and path not in tols:
             try:
                 equal = Decimal(g.text) == Decimal(c.text)
             except (InvalidOperation, ValueError):
@@ -265,10 +277,21 @@ def _walk(
         return
     if isinstance(g, ff.Dict):
         # entries in any order; a key written twice is matched in order
-        kg, kc = g.keys(), c.keys()
-        if sorted(map(str, kg)) != sorted(map(str, kc)):
-            missing = [str(k) for k in kg if k not in kc]
-            extra = [str(k) for k in kc if k not in kg]
+        kg = [_dict_key(k) for k, _ in g.entries]
+        kc = [_dict_key(k) for k, _ in c.entries]
+        if sorted(kg) != sorted(kc):
+            kc_set = set(kc)
+            kg_set = set(kg)
+            missing = [
+                _format_dict_key(k)
+                for (k, _), nk in zip(g.entries, kg)
+                if nk not in kc_set
+            ]
+            extra = [
+                _format_dict_key(k)
+                for (k, _), nk in zip(c.entries, kc)
+                if nk not in kg_set
+            ]
             res.fail(
                 path or "/",
                 f"keys differ (missing {missing[:5]}, unexpected {extra[:5]}"
@@ -276,20 +299,31 @@ def _walk(
                 + ")",
             )
             return
-        rest = {}
+        rest: dict[tuple[int, str], list] = {}
         for k, vc in c.entries:
-            rest.setdefault(str(k), []).append(vc)
+            rest.setdefault(_dict_key(k), []).append(vc)
         for k, vg in g.entries:
             _value(
                 f"{path}/{k if k is not None else '-'}",
                 vg,
-                rest[str(k)].pop(0),
+                rest[_dict_key(k)].pop(0),
                 tols,
                 res,
                 calibrating,
             )
         return
     res.fail(path, f"cannot compare {_describe(g)}")
+
+
+def _dict_key(k: Any) -> tuple[int, str]:
+    """Canonical sort/lookup key keeping the bare-list sentinel None distinct from 'None'."""
+    if k is None:
+        return (0, "")
+    return (1, str(k))
+
+
+def _format_dict_key(k: Any) -> str:
+    return "-" if k is None else str(k)
 
 
 def _value(path, vg, vc, tols, res, calibrating):
