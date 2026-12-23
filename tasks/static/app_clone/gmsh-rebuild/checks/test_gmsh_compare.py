@@ -299,3 +299,62 @@ def test_synthetic_deleted_and_gmsh_rcs_exact_only(tmp_path):
     assert same(tmp_path, "<gmsh_rcs>", b"0\n0\n", b"0\n0\n")
     assert not same(tmp_path, "<gmsh_rcs>", b"0\n0\n", b"1\n0\n")
 
+
+def test_msh41_periodic_affine_16_and_msh30_entities_and_nodedata_vtk(tmp_path):
+    # MSH 4.1 $Periodic uses `16 <16 floats>` (not `Affine <16 floats>`)
+    msh41_per = (
+        b"$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        b"$Periodic\n1\n0 1 2\n"
+        b"16 1 0 0 0 0 1 0 0 0 0 1 1 0 0 0 1\n"
+        b"1\n1 2\n$EndPeriodic\n"
+    )
+    msh41_per_tol = msh41_per.replace(
+        b"16 1 0 0 0 0 1 0 0 0 0 1 1 0 0 0 1",
+        b"16 0.9999999999999999 1e-16 0 0 0 1 0 0 0 0 1 1 0 0 0 1",
+    )
+    assert same(tmp_path, "per41.msh", msh41_per, msh41_per_tol)
+    assert not same(tmp_path, "per41.msh", msh41_per, msh41_per.replace(b"\n1 2\n", b"\n1.00000001 2\n"))
+    assert not same(tmp_path, "per41.msh", msh41_per, msh41_per.replace(b"16 1 ", b"16.00000001 1 "))
+
+    # MSH 3.0 $Entities has no bounding-box floats (e.g., vertex line `1 0`)
+    msh30 = (
+        b"$MeshFormat\n3 0 8\n$EndMeshFormat\n"
+        b"$Entities\n2 1 0 0\n1 0\n2 0\n1 2 1 2 0\n$EndEntities\n"
+        b"$Nodes\n2\n1 0 0 0 1 0\n2 1 0 0 2 0\n$EndNodes\n"
+        b"$Elements\n1\n1 1 1 2 1 2\n$EndElements\n"
+    )
+    assert same(tmp_path, "m3.msh", msh30, msh30.replace(b"2 1 0 0 2 0", b"2 0.9999999999999999 0 0 2 0"))
+    assert not same(tmp_path, "m3.msh", msh30, msh30.replace(b"1 2 1 2 0", b"1.00000001 2 1 2 0"))
+
+    # $NodeData / $ElementNodeData: float tolerance on values, exact integers on IDs
+    nd = (
+        b"$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        b'$NodeData\n1\n"T"\n1\n0\n3\n0\n1\n2\n1 0.5\n2 1.0\n$EndNodeData\n'
+    )
+    assert same(tmp_path, "nd.msh", nd, nd.replace(b"1 0.5\n", b"1 0.5000000001\n"))
+    assert not same(tmp_path, "nd.msh", nd, nd.replace(b"1 0.5\n", b"1.00000001 0.5\n"))
+
+    # ASCII VTK: float tolerance on POINTS, exact integers on CELLS / CELL_TYPES
+    vtk = (
+        b"# vtk DataFile Version 2.0\ntest\nASCII\nDATASET UNSTRUCTURED_GRID\n"
+        b"POINTS 2 double\n0 0 0\n1 0 0\n"
+        b"CELLS 1 3\n2 0 1\nCELL_TYPES 1\n3\n"
+    )
+    assert same(tmp_path, "a.vtk", vtk, vtk.replace(b"1 0 0\n", b"0.9999999999999999 0 0\n"))
+    assert not same(tmp_path, "a.vtk", vtk, vtk.replace(b"2 0 1\n", b"2 0 1.00000001\n"))
+    assert not same(tmp_path, "a.vtk", vtk, vtk.replace(b"CELL_TYPES 1\n3\n", b"CELL_TYPES 1\n3.00000001\n"))
+
+
+def test_multimember_gzip_and_trailing_garbage(tmp_path):
+    import gzip
+
+    single = gzip.compress(b"<svg><g/></svg>\n", mtime=0)
+    multi_same = gzip.compress(b"<svg>", mtime=1) + gzip.compress(b"<g/></svg>\n", mtime=2)
+    multi_extra = gzip.compress(b"<svg><g/></svg>\n", mtime=1) + gzip.compress(b"<!-- extra -->", mtime=2)
+    trailing_junk = single + b"not-gzip-junk"
+
+    assert same(tmp_path, "o.svgz", single, multi_same)
+    assert not same(tmp_path, "o.svgz", single, multi_extra)
+    assert not same(tmp_path, "o.svgz", single, trailing_junk)
+
+

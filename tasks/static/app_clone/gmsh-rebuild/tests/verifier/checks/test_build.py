@@ -11,9 +11,9 @@ from pathlib import Path
 from ..contracts import CheckResult, VerificationContext
 from ..harness import NETNS, kill_user, netns_works, nonet_works, stage_nonet
 from ..source import (
+    c_abi_export_stats,
     check_binaries,
     check_c_abi_client,
-    check_c_abi_exports,
     elf_files,
     prepare_source,
     scan_built_tree,
@@ -38,15 +38,16 @@ def test_build(context: VerificationContext) -> CheckResult:
     files are deleted and the source is screened; then the built tree is screened (the stock gmsh.py
     is staged separately for every case by grade.stage_api). Passes when bin/gmsh and
     lib/libgmsh.so.4.15 are built, as files or links resolving inside the submission."""
-    ok, why = _build(context)
+    ok, why, metrics = _build(context)
     kill_user(context.uid)
-    return CheckResult("build", "passed" if ok else "failed", why)
+    return CheckResult("build", "passed" if ok else "failed", why, metrics)
 
 
-def _build(context: VerificationContext) -> tuple[bool, str]:
+def _build(context: VerificationContext) -> tuple[bool, str, dict[str, float]]:
     app, uid = context.app, context.uid
+    metrics: dict[str, float] = {}
     if not (app / "compile.sh").is_file():
-        return False, "compile.sh missing"
+        return False, "compile.sh missing", metrics
     if (app / "bin").is_symlink() or (app / "bin").is_file():
         (app / "bin").unlink()
     elif (app / "bin").is_dir():
@@ -55,7 +56,7 @@ def _build(context: VerificationContext) -> tuple[bool, str]:
     if deleted:
         print(f"deleted {deleted} prebuilt native files from the submission", flush=True)
     if rejection:
-        return False, rejection
+        return False, rejection, metrics
     subprocess.run(["chown", "-R", f"{uid}:{uid}", str(app)], check=True)
     home = Path("/tmp/build-home")
     shutil.rmtree(home, ignore_errors=True)
@@ -104,23 +105,43 @@ def _build(context: VerificationContext) -> tuple[bool, str]:
         if ok:
             header_p = context.data / "api/gmshc.h"
             gold_lib = context.gold / LIBRARY
-            abi_err = check_c_abi_exports(
+            # Full C ABI export coverage is recorded and scored proportionally in the api family
+            # (test_cases) rather than zeroing out all CLI/GUI/CUA scoring on a partial build.
+            abi_stats = c_abi_export_stats(
                 (app / LIBRARY).resolve(),
                 header_path=header_p if header_p.is_file() else None,
                 gold_lib=gold_lib if gold_lib.is_file() else None,
             )
-            if abi_err is None:
+            context.report["c_abi_exports"] = {
+                "required": abi_stats["required"],
+                "exported": abi_stats["exported"],
+                "coverage": abi_stats["coverage"],
+                "missing_count": len(abi_stats["missing"]),
+                "missing_sample": abi_stats["missing"][:15],
+                "error": abi_stats["error"],
+            }
+            metrics["c_abi_export_coverage"] = float(abi_stats["coverage"])
+            if abi_stats["error"]:
+                ok, why = False, str(abi_stats["error"])
+            else:
+                if abi_stats["missing"]:
+                    sample = ", ".join(abi_stats["missing"][:10])
+                    print(
+                        f"C ABI export coverage: {abi_stats['exported']}/{abi_stats['required']} "
+                        f"(missing {len(abi_stats['missing'])}: {sample})",
+                        flush=True,
+                    )
                 abi_err = check_c_abi_client(
                     app,
                     header_path=header_p if header_p.is_file() else None,
                     uid=uid,
                     net_prefix=net_prefix,
                 )
-            if abi_err:
-                ok, why = False, abi_err
+                if abi_err:
+                    ok, why = False, abi_err
         if ok:
             why += "; built " + ", ".join(r for r, b in ((PROGRAM, prog), (LIBRARY, lib)) if b)
-        return ok, why
+        return ok, why, metrics
     finally:
         if nonet_script is not None:
             shutil.rmtree(nonet_script.parent, ignore_errors=True)

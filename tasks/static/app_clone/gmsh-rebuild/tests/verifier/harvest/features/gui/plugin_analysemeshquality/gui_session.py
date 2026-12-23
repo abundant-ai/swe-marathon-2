@@ -46,12 +46,13 @@ def _parse_args(argv):
 
 opts, cmd = _parse_args(sys.argv[1:])
 steps = json.loads(opts.steps_file.read_text())
+shot_dir = opts.shot_dir.resolve()
 is_root = os.geteuid() == 0
-driver_kw = (
-    dict(user=opts.driver_uid, group=opts.driver_uid, extra_groups=[])
-    if (opts.driver_uid is not None and is_root)
-    else {}
-)
+driver_kw = {}
+if opts.driver_uid is not None:
+    driver_kw["cwd"] = "/"
+    if is_root:
+        driver_kw.update(user=opts.driver_uid, group=opts.driver_uid, extra_groups=[])
 child_kw = (
     dict(user=opts.child_uid, group=opts.child_uid, extra_groups=[])
     if (opts.child_uid is not None and is_root)
@@ -60,6 +61,15 @@ child_kw = (
 driver_env = dict(os.environ)
 if opts.ctrl_xauth is not None:
     driver_env["XAUTHORITY"] = str(opts.ctrl_xauth)
+if opts.driver_uid is not None:
+    driver_home = (opts.ctrl_xauth.resolve().parent if opts.ctrl_xauth is not None else shot_dir.parent) / "home"
+    if not driver_home.exists():
+        driver_home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if is_root:
+            os.chown(driver_home, opts.driver_uid, opts.driver_uid)
+            os.chmod(driver_home, 0o700)
+    driver_env["HOME"] = str(driver_home)
+    driver_env["TMPDIR"] = str(driver_home)
 
 
 def xdo(*a, check_log=False):
@@ -143,7 +153,7 @@ for i, s in enumerate(step_list):
         time.sleep(s["wait"])
     elif "shot" in s:
         time.sleep(0.3)
-        shot_path = opts.shot_dir / f"shot_{s['shot']}.png"
+        shot_path = shot_dir / f"shot_{s['shot']}.png"
         ir = subprocess.run(["import", "-window", "root", str(shot_path)], capture_output=True, env=driver_env, **driver_kw)
         if ir.returncode != 0 or not shot_path.is_file() or shot_path.stat().st_size == 0:
             print(f"{i} shot failed ({s['shot']}): rc={ir.returncode}", flush=True)

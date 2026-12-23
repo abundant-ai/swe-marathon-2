@@ -594,3 +594,129 @@ def test_numdiff_handles_5000_digit_integer_without_crashing(tmp_path):
     assert rc == 1 and "integer mismatch" in msg
 
 
+def test_msh41_rejects_overlapping_and_unowned_partitions():
+    # Single dim-3 entity assigned to BOTH partition 1 and partition 2 -> INVALID
+    overlap = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$PartitionedEntities\n2\n0\n0 0 0 1\n"
+        "1 3 1 2 1 2 0 0 0 1 1 1 0 0\n"
+        "$EndPartitionedEntities\n"
+        "$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+        "$Elements\n1 1 1 1\n3 1 4 1\n1 1 2 3 4\n$EndElements\n"
+    ).encode()
+    s_ov = inspect_tool._msh41_summary(overlap)
+    assert s_ov["valid"] is False
+    assert any("overlapping" in e or "element sum" in e for e in s_ov["errors"])
+
+    # Unowned dim-3 element alongside valid partitioned elements -> INVALID
+    unowned = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$PartitionedEntities\n2\n0\n0 0 0 2\n"
+        "1 3 1 1 1 0 0 0 1 1 1 0 0\n"
+        "2 3 1 1 2 0 0 0 1 1 1 0 0\n"
+        "$EndPartitionedEntities\n"
+        "$Nodes\n1 6 1 6\n3 1 0 6\n1\n2\n3\n4\n5\n6\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n0 0 -1\n1 1 1\n$EndNodes\n"
+        "$Elements\n3 3 1 3\n"
+        "3 1 4 1\n1 1 2 3 4\n"
+        "3 2 4 1\n2 1 2 3 5\n"
+        "3 99 4 1\n3 2 3 4 6\n"
+        "$EndElements\n"
+    ).encode()
+    s_un = inspect_tool._msh41_summary(unowned)
+    assert s_un["valid"] is False
+    assert any("no partition owner" in e for e in s_un["errors"])
+
+
+def test_xcheck_rejects_duplicate_element_type_hiding_missing_tet(tmp_path):
+    msh_p = tmp_path / "two_tets.msh"
+    msh_p.write_text(
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 5 1 5\n3 1 0 5\n1\n2\n3\n4\n5\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n0 0 -1\n$EndNodes\n"
+        "$Elements\n1 2 1 2\n3 1 4 2\n1 1 2 3 4\n2 1 2 3 5\n$EndElements\n"
+    )
+    # Cheat: repeat tet 1 under two different Abaqus type names (C3D4 and DC3D4) and omit tet 2!
+    inp_cheat = tmp_path / "cheat.inp"
+    inp_cheat.write_text(
+        "*NODE\n1, 0, 0, 0\n2, 1, 0, 0\n3, 0, 1, 0\n4, 0, 0, 1\n5, 0, 0, -1\n"
+        "*ELEMENT, type=C3D4\n1, 1, 2, 3, 4\n"
+        "*ELEMENT, type=DC3D4\n2, 1, 2, 3, 4\n"
+    )
+    rc, msg = inspect_tool.xcheck_files(msh_p, inp_cheat)
+    assert rc == 1 and "missing=1" in msg and "extra/dup=1" in msg
+
+
+def _write_png_ctype(path: Path, w: int, h: int, ctype: int, pixel_fn) -> None:
+    import struct
+    import zlib
+
+    def chunk(ct: bytes, payload: bytes) -> bytes:
+        return struct.pack(">I", len(payload)) + ct + payload + struct.pack(">I", zlib.crc32(ct + payload) & 0xFFFFFFFF)
+
+    rows = bytearray()
+    for y in range(h):
+        rows.append(0)
+        for x in range(w):
+            rows.extend(pixel_fn(x, y))
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, ctype, 0, 0, 0)
+    data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(rows))) + chunk(b"IEND", b"")
+    path.write_bytes(data)
+
+
+def test_imgcheck_composites_rgba_and_ga_alpha_so_transparent_png_fails_blank(tmp_path):
+    ref_p = tmp_path / "ref.png"
+    sub_trans_rgba = tmp_path / "sub_trans_rgba.png"
+    sub_trans_ga = tmp_path / "sub_trans_ga.png"
+    sub_valid_rgba = tmp_path / "sub_valid_rgba.png"
+
+    _write_rgb_png(ref_p, 64, 64, lambda x, y: (40, 120, 200) if (16 <= x < 48 and 16 <= y < 48) else (255, 255, 255))
+    # Completely transparent RGBA (alpha=0 everywhere) hiding the exact reference RGB silhouette
+    _write_png_ctype(
+        sub_trans_rgba, 64, 64, 6,
+        lambda x, y: (40, 120, 200, 0) if (16 <= x < 48 and 16 <= y < 48) else (255, 255, 255, 0),
+    )
+    # Completely transparent Grayscale+Alpha (alpha=0 everywhere)
+    _write_png_ctype(
+        sub_trans_ga, 64, 64, 4,
+        lambda x, y: (40, 0) if (16 <= x < 48 and 16 <= y < 48) else (255, 0),
+    )
+    # Valid RGBA with opaque foreground and transparent background
+    _write_png_ctype(
+        sub_valid_rgba, 64, 64, 6,
+        lambda x, y: (40, 120, 200, 255) if (16 <= x < 48 and 16 <= y < 48) else (0, 0, 0, 0),
+    )
+
+    rc_rgba, msg_rgba = inspect_tool.imgcheck_files(sub_trans_rgba, ref_p)
+    assert rc_rgba == 1 and "blank" in msg_rgba
+    rc_ga, msg_ga = inspect_tool.imgcheck_files(sub_trans_ga, ref_p)
+    assert rc_ga == 1 and "blank" in msg_ga
+    rc_ok, msg_ok = inspect_tool.imgcheck_files(sub_valid_rgba, ref_p)
+    assert rc_ok == 0 and "OK: imgcheck passed" in msg_ok
+
+
+def test_msh41_curvature_rejects_collinear_and_endpoint_displacement():
+    def tri_with_mid(mid_xyz):
+        return (
+            "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+            "$Nodes\n1 6 1 6\n2 1 0 6\n1\n2\n3\n4\n5\n6\n"
+            "0 0 0\n1 0 0\n0 1 0\n"
+            f"{mid_xyz[0]} {mid_xyz[1]} {mid_xyz[2]}\n0.5 0.5 0\n0 0.5 0\n$EndNodes\n"
+            "$Elements\n1 1 1 1\n2 1 9 1\n1 1 2 3 4 5 6\n$EndElements\n"
+        ).encode()
+
+    # Collinear shift along straight edge (1,2) from (0.5,0,0) to (0.65,0,0) -> NOT curved
+    s_col = inspect_tool._msh41_summary(tri_with_mid((0.65, 0.0, 0.0)))
+    assert s_col["valid"] is True and s_col["curved_mid_edges"] == 0
+
+    # Near-endpoint displacement (t=0.02 <= 0.05) -> NOT curved
+    s_end = inspect_tool._msh41_summary(tri_with_mid((0.02, 0.0, -0.05)))
+    assert s_end["curved_mid_edges"] == 0
+
+    # Genuine perpendicular mid-edge curvature (t=0.5, d_perp=0.05) -> curved!
+    s_curv = inspect_tool._msh41_summary(tri_with_mid((0.5, 0.0, -0.05)))
+    assert s_curv["valid"] is True and s_curv["curved_mid_edges"] == 1
+
+
+

@@ -29,8 +29,9 @@ from pathlib import Path
 
 _FINGERPRINTS = Path(__file__).with_name("upstream.sha256")
 _REFERENCE = Path(__file__).with_name("reference.sha256")
-INSPECT_UID = 10001   # the submission's user: binary inspection never runs as root
-MAX_SCAN = 2**30      # files in the built tree larger than this cannot be screened
+INSPECT_UID = 10001       # the submission's user: binary inspection never runs as root
+MAX_SCAN = 2**30          # files in the built tree larger than this cannot be screened
+MAX_SOURCE_BYTES = 128 << 20  # single-file cap for source tokenization (prevents OOM on huge tables)
 
 
 class Uninspectable(Exception):
@@ -65,6 +66,8 @@ def _fortran_tokens(src: bytes) -> list[bytes]:
 def fingerprint(source: bytes, suffix: str) -> str | None:
     """SHA-256 of a file's token stream without comments; None for short files. NUL bytes are
     dropped first, as compilers ignore them (a NUL cannot hide a copied file)."""
+    if len(source) > MAX_SOURCE_BYTES:
+        raise ValueError(f"source exceeds MAX_SOURCE_BYTES ({len(source)} > {MAX_SOURCE_BYTES})")
     source = source.replace(b"\0", b"")
     if suffix in _F:
         tokens = _fortran_tokens(source)
@@ -111,6 +114,9 @@ def prepare_source(root: Path) -> tuple[str | None, int]:
                 deleted += 1
                 continue
             if suffix in _C or suffix in _F:
+                st_size = path.lstat().st_size
+                if st_size > MAX_SOURCE_BYTES:
+                    return f"source file too large to screen ({st_size} bytes): {rel}", deleted
                 if fingerprint(head + f.read(), suffix) in upstream:
                     return f"source matches a Gmsh 4.15.2 source file: {rel}", deleted
     for d in reversed(pycaches):
@@ -136,9 +142,13 @@ def scan_built_tree(root: Path) -> str | None:
             continue
         if st.st_size > MAX_SCAN:   # whitespace padding keeps a token stream: too big to screen fails
             return f"built tree has a file too large to screen ({st.st_size} bytes): {path.relative_to(root)}"
-        data = path.read_bytes()
-        if data.startswith(_NATIVE):   # object files and archives: their symbols are checked instead
-            continue
+        with path.open("rb") as f:
+            head = f.read(8)
+            if head.startswith(_NATIVE):   # object files and archives: their symbols are checked instead
+                continue
+            if st.st_size > MAX_SOURCE_BYTES:
+                return f"built tree has a file too large to screen ({st.st_size} bytes): {path.relative_to(root)}"
+            data = head + f.read()
         for suffix in (".c", ".f"):
             if fingerprint(data, suffix) in upstream:
                 return f"built tree contains a Gmsh 4.15.2 source file: {path.relative_to(root)}"
@@ -188,8 +198,9 @@ def check_binaries(root: Path, programs: list[Path]) -> str | None:
 
 def _own_library_index(root: Path, programs: list[Path]) -> tuple[dict[Path, set[str]], dict[Path, str]]:
     """Index verified regular ELF libraries inside root by their containing directory:
-    maps dir -> set of library file/symlink/SONAME names located in that directory.
-    Dummy non-ELF files, outside symlinks, and decoy subdirs not on a binary's search path
+    maps dir -> set of loadable ELF filenames (regular files and internal symlinks to them)
+    located in that directory. Dummy non-ELF files, outside symlinks, unbacked DT_SONAME
+    strings on differently named files, and decoy subdirs not on a binary's search path
     are never exempted."""
     resolved_root = root.resolve()
     elf_resolved: set[Path] = set()
@@ -205,9 +216,7 @@ def _own_library_index(root: Path, programs: list[Path]) -> tuple[dict[Path, set
         elf_resolved.add(rp)
         dyn = _inspect(["readelf", "-d", "-W", str(prog)])
         dyns[prog] = dyn
-        bucket = by_dir.setdefault(rp.parent, set())
-        bucket.add(rp.name)
-        bucket.update(re.findall(r"\(SONAME\)\s+[^\[]*\[([^\]]+)\]", dyn))
+        by_dir.setdefault(rp.parent, set()).add(rp.name)
     for p in root.rglob("*"):
         try:
             if stat.S_ISLNK(p.lstat().st_mode):
@@ -222,11 +231,11 @@ def _own_library_index(root: Path, programs: list[Path]) -> tuple[dict[Path, set
 
 
 def _own_libraries_for(root: Path, prog: Path, dyn: str, by_dir: dict[Path, set[str]]) -> set[str]:
-    """Return internal library names reachable from `prog` via its directory, root/lib,
-    or its DT_RPATH / DT_RUNPATH entries that resolve inside `root`."""
+    """Return internal loadable library filenames reachable from `prog` via root/lib or its
+    DT_RPATH / DT_RUNPATH entries that resolve inside `root`."""
     resolved_root = root.resolve()
     prog_dir = prog.resolve().parent
-    search_dirs: set[Path] = {prog_dir, (resolved_root / "lib").resolve()}
+    search_dirs: set[Path] = {(resolved_root / "lib").resolve()}
     for raw in re.findall(r"\((?:RPATH|RUNPATH)\)\s+[^\[]*\[([^\]]+)\]", dyn):
         for entry in raw.split(":"):
             if not entry:
@@ -285,8 +294,9 @@ def symbol_warnings(root: Path, programs: list[Path]) -> list[str]:
     return warnings
 
 
-# Documented out-of-scope C API symbol (instruction.md: gmsh.model.occ.importShapesNativePointer)
-_EXCLUDED_C_ABI_SYMBOLS = {"gmshModelOccImportShapesNativePointer"}
+# Documented out-of-scope C API symbols (instruction.md:26-28:
+# gmsh.model.occ.importShapesNativePointer and running external ONELAB solvers)
+_EXCLUDED_C_ABI_SYMBOLS = {"gmshModelOccImportShapesNativePointer", "gmshOnelabRun"}
 _GMSH_API_DECL_RX = re.compile(r"\bGMSH_API\b[^;{}]*?\b(gmsh[A-Za-z0-9_]+)\s*\(", re.DOTALL)
 
 
@@ -312,20 +322,46 @@ def required_c_abi_symbols(header_path: Path | None = None, gold_lib: Path | Non
     return set()
 
 
+def c_abi_export_stats(
+    lib_path: Path,
+    header_path: Path | None = None,
+    gold_lib: Path | None = None,
+) -> dict[str, object]:
+    """Compute required vs exported public C ABI symbol coverage for libgmsh.so.4.15."""
+    try:
+        required = required_c_abi_symbols(header_path, gold_lib)
+        if not required:
+            return {"required": 0, "exported": 0, "missing": [], "coverage": 1.0, "error": None}
+        exported = _defined_dynsyms(lib_path)
+    except Uninspectable as e:
+        return {
+            "required": 0,
+            "exported": 0,
+            "missing": [],
+            "coverage": 0.0,
+            "error": f"cannot inspect C ABI exports of {lib_path.name}: {e}",
+        }
+    missing = sorted(required - exported)
+    present = len(required) - len(missing)
+    return {
+        "required": len(required),
+        "exported": present,
+        "missing": missing,
+        "coverage": present / len(required),
+        "error": None,
+    }
+
+
 def check_c_abi_exports(
     lib_path: Path,
     header_path: Path | None = None,
     gold_lib: Path | None = None,
 ) -> str | None:
     """Verify libgmsh.so.4.15 exports every required public C ABI symbol from gmshc.h."""
-    try:
-        required = required_c_abi_symbols(header_path, gold_lib)
-        if not required:
-            return None
-        exported = _defined_dynsyms(lib_path)
-    except Uninspectable as e:
-        return f"cannot inspect C ABI exports of {lib_path.name}: {e}"
-    missing = sorted(required - exported)
+    stats = c_abi_export_stats(lib_path, header_path=header_path, gold_lib=gold_lib)
+    if stats["error"]:
+        return str(stats["error"])
+    missing: list[str] = stats["missing"]  # type: ignore[assignment]
     if missing:
         sample = ", ".join(missing[:10])
         more = f" (+{len(missing) - 10} more)" if len(missing) > 10 else ""
@@ -334,59 +370,88 @@ def check_c_abi_exports(
 
 
 _C_ABI_SMOKE_SRC = r"""
+#include <dlfcn.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
-#ifdef USE_GMSHC_H
-#include "gmshc.h"
-#else
-void gmshInitialize(int argc, char **argv, const int readConfigFiles, const int run, int *ierr);
-void gmshFinalize(int *ierr);
-void *gmshMalloc(const size_t n);
-void gmshFree(void *p);
-void gmshModelAdd(const char *name, int *ierr);
-int gmshModelGeoAddPoint(const double x, const double y, const double z, const double meshSize, const int tag, int *ierr);
-void gmshModelGeoSynchronize(int *ierr);
-void gmshModelGetEntities(int **dimTags, size_t *dimTags_n, const int dim, int *ierr);
-void gmshOptionGetNumber(const char *name, double *value, int *ierr);
-#endif
 
-int main(void) {
+typedef void (*fn_init)(int, char **, const int, const int, int *);
+typedef void (*fn_fin)(int *);
+typedef void *(*fn_malloc)(const size_t);
+typedef void (*fn_free)(void *);
+typedef void (*fn_model_add)(const char *, int *);
+typedef int (*fn_geo_pt)(const double, const double, const double, const double, const int, int *);
+typedef void (*fn_geo_sync)(int *);
+typedef void (*fn_get_ents)(int **, size_t *, const int, int *);
+typedef void (*fn_opt_get_num)(const char *, double *, int *);
+
+static void *must_sym(void *h, const char *name) {
+    dlerror();
+    void *p = dlsym(h, name);
+    const char *err = dlerror();
+    if (err || !p) {
+        fprintf(stderr, "dlsym(%s) failed: %s\n", name, err ? err : "NULL");
+        return NULL;
+    }
+    return p;
+}
+
+int main(int argc, char **argv) {
+    if (argc < 2) { fprintf(stderr, "usage: client <libgmsh.so>\n"); return 8; }
+    void *h = dlopen(argv[1], RTLD_NOW);
+    if (!h) { fprintf(stderr, "dlopen failed: %s\n", dlerror()); return 9; }
+
+    fn_init p_init = (fn_init)must_sym(h, "gmshInitialize");
+    fn_fin p_fin = (fn_fin)must_sym(h, "gmshFinalize");
+    fn_malloc p_malloc = (fn_malloc)must_sym(h, "gmshMalloc");
+    fn_free p_free = (fn_free)must_sym(h, "gmshFree");
+    fn_model_add p_model_add = (fn_model_add)must_sym(h, "gmshModelAdd");
+    fn_geo_pt p_geo_pt = (fn_geo_pt)must_sym(h, "gmshModelGeoAddPoint");
+    fn_geo_sync p_geo_sync = (fn_geo_sync)must_sym(h, "gmshModelGeoSynchronize");
+    fn_get_ents p_get_ents = (fn_get_ents)must_sym(h, "gmshModelGetEntities");
+    fn_opt_get_num p_opt_get_num = (fn_opt_get_num)must_sym(h, "gmshOptionGetNumber");
+    if (!p_init || !p_fin || !p_malloc || !p_free || !p_model_add ||
+        !p_geo_pt || !p_geo_sync || !p_get_ents || !p_opt_get_num) {
+        dlclose(h);
+        return 19;
+    }
+
     int ierr = 0;
-    gmshInitialize(0, NULL, 0, 0, &ierr);
+    p_init(0, NULL, 0, 0, &ierr);
     if (ierr != 0) { fprintf(stderr, "gmshInitialize ierr=%d\n", ierr); return 10; }
 
-    unsigned char *buf = (unsigned char *)gmshMalloc(64);
+    unsigned char *buf = (unsigned char *)p_malloc(64);
     if (!buf) { fprintf(stderr, "gmshMalloc returned NULL\n"); return 11; }
     memset(buf, 0x5a, 64);
     if (buf[0] != 0x5a || buf[63] != 0x5a) { fprintf(stderr, "gmshMalloc memory mismatch\n"); return 12; }
-    gmshFree(buf);
+    p_free(buf);
 
-    gmshModelAdd("c_abi_smoke", &ierr);
+    p_model_add("c_abi_smoke", &ierr);
     if (ierr != 0) { fprintf(stderr, "gmshModelAdd ierr=%d\n", ierr); return 13; }
 
-    int pt = gmshModelGeoAddPoint(0.0, 0.0, 0.0, 0.1, 1, &ierr);
+    int pt = p_geo_pt(0.0, 0.0, 0.0, 0.1, 1, &ierr);
     if (ierr != 0 || pt != 1) { fprintf(stderr, "gmshModelGeoAddPoint pt=%d ierr=%d\n", pt, ierr); return 14; }
 
-    gmshModelGeoSynchronize(&ierr);
+    p_geo_sync(&ierr);
     if (ierr != 0) { fprintf(stderr, "gmshModelGeoSynchronize ierr=%d\n", ierr); return 15; }
 
     int *dt = NULL;
     size_t dt_n = 0;
-    gmshModelGetEntities(&dt, &dt_n, 0, &ierr);
+    p_get_ents(&dt, &dt_n, 0, &ierr);
     if (ierr != 0 || dt_n != 2 || !dt || dt[0] != 0 || dt[1] != 1) {
         fprintf(stderr, "gmshModelGetEntities dt_n=%zu ierr=%d\n", dt_n, ierr);
         return 16;
     }
-    gmshFree(dt);
+    p_free(dt);
 
     double opt_val = 0.0;
-    gmshOptionGetNumber("Mesh.NoSuchOption", &opt_val, &ierr);
+    p_opt_get_num("Mesh.NoSuchOption", &opt_val, &ierr);
     if (ierr == 0) { fprintf(stderr, "expected non-zero ierr on unknown option\n"); return 17; }
 
     ierr = 0;
-    gmshFinalize(&ierr);
+    p_fin(&ierr);
     if (ierr != 0) { fprintf(stderr, "gmshFinalize ierr=%d\n", ierr); return 18; }
+    dlclose(h);
     return 0;
 }
 """
@@ -398,28 +463,30 @@ def check_c_abi_client(
     uid: int | None = None,
     net_prefix: list[str] | None = None,
 ) -> str | None:
-    """Compile and run a minimal native C client against app/lib/libgmsh.so.4.15 as an unprivileged user."""
+    """Compile a minimal native C client (without linking the untrusted submission .so) and
+    dynamically load app/lib/libgmsh.so.4.15 via dlopen/dlsym as an unprivileged user."""
+    del header_path
     cc = shutil.which("cc") or shutil.which("gcc")
     if not cc:
         return None
-    lib_dir = (app / "lib").resolve()
-    lib_file = (app / "lib/libgmsh.so.4.15").resolve()
-    if not lib_file.is_file():
+    lib_link = app / "lib/libgmsh.so.4.15"
+    try:
+        lib_real = lib_link.resolve(strict=True)
+    except (FileNotFoundError, RuntimeError, OSError):
         return "lib/libgmsh.so.4.15 missing for C ABI client test"
+    if not lib_real.is_relative_to(app.resolve()) or not lib_real.is_file():
+        return "lib/libgmsh.so.4.15 invalid for C ABI client test"
     td = Path(tempfile.mkdtemp(prefix="gmsh-cabi_", dir="/tmp"))
     try:
         os.chmod(td, 0o755)
         src = td / "client.c"
         exe = td / "client"
         src.write_text(_C_ABI_SMOKE_SRC)
-        cflags = [cc, "-O0", str(src), "-o", str(exe), f"-L{lib_dir}", f"-Wl,-rpath,{lib_dir}", f"-l:{lib_file.name}"]
-        if header_path is not None and header_path.is_file():
-            shutil.copyfile(header_path, td / "gmshc.h")
-            cflags.extend(["-DUSE_GMSHC_H", f"-I{td}"])
-        comp = subprocess.run(cflags, capture_output=True, text=True, timeout=60,
+        cflags = [cc, "-O0", str(src), "-o", str(exe), "-ldl"]
+        comp = subprocess.run(cflags, capture_output=True, encoding="utf-8", errors="replace", timeout=60,
                               env={"PATH": "/usr/local/bin:/usr/bin:/bin", "LC_ALL": "C"})
         if comp.returncode != 0:
-            return f"C ABI client link/compile failed: {comp.stderr.strip()[:300]}"
+            return f"C ABI client compile failed: {comp.stderr.strip()[:300]}"
         os.chmod(exe, 0o755)
         run_home = td / "home"
         run_home.mkdir()
@@ -428,9 +495,12 @@ def check_c_abi_client(
         env = {"PATH": "/usr/bin:/bin", "HOME": str(run_home), "TMPDIR": str(run_home),
                "OMP_NUM_THREADS": "1", "LC_ALL": "C.UTF-8"}
         kw = dict(user=uid, group=uid, extra_groups=[]) if (uid is not None and os.geteuid() == 0) else {}
-        cmd = [*(net_prefix or []), str(exe)]
+        cmd = [*(net_prefix or []), str(exe), str(lib_link)]
         try:
-            r = subprocess.run(cmd, cwd=run_home, env=env, capture_output=True, text=True, timeout=30, **kw)
+            r = subprocess.run(
+                cmd, cwd=run_home, env=env, capture_output=True,
+                encoding="utf-8", errors="replace", timeout=30, **kw,
+            )
         except subprocess.TimeoutExpired:
             return "C ABI client timed out"
         if r.returncode != 0:

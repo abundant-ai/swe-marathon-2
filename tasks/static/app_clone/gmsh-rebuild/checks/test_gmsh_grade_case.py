@@ -571,3 +571,177 @@ def test_phys_remove_and_gui_shots_and_h_digest():
         else:
             sys.modules["gmsh"] = old_gmsh
 
+
+def test_gui_session_staged_identically_for_gold_and_candidate_and_ctrl_under_0711(tmp_path, monkeypatch):
+    import queue
+
+    ctrl_root = tmp_path / "gmsh-ctrl"
+    monkeypatch.setattr(grade, "WORK", tmp_path / "work")
+    monkeypatch.setattr(grade, "HOMES", tmp_path / "homes")
+    monkeypatch.setattr(grade, "CTRL", ctrl_root)
+    (tmp_path / "work").mkdir()
+    (tmp_path / "homes").mkdir()
+
+    c = tmp_path / "cases" / "f_gui" / "file_open"
+    c.mkdir(parents=True)
+    (c / "cmd").write_text("python3 gui_session.py steps.json -- $GMSH sq.geo\n")
+    (c / "kind").write_text("gui\n")
+    (c / "gui_session.py").write_text("# driver\n")
+    (c / "steps.json").write_text('{"steps": [{"shot": "s0"}]}\n')
+    (c / "sq.geo").write_text("Point(1) = {0,0,0};\n")
+
+    observed: dict[str, dict] = {}
+    chowned: list[tuple[Path, int]] = []
+
+    class FakeProc:
+        pid = 999999
+
+        def wait(self, timeout=None):
+            return 0
+
+    def fake_write_xauth(path, disp, cookie, uid=None):
+        path.write_text(f":{disp} {cookie}\n")
+
+    def fake_chown_tree(root, uid, gid=None):
+        chowned.append((root, uid))
+
+    def make_popen(tag):
+        def fake_popen(cmd, cwd=None, env=None, **kw):
+            w_files = sorted(p.name for p in Path(cwd).iterdir())
+            shot_dir = Path(cmd[cmd.index("--shot-dir") + 1])
+            (shot_dir / "shot_s0.png").write_bytes(b"PNGDATA")
+            observed[tag] = {"cmd": cmd, "w_files": w_files, "shot_dir": shot_dir}
+            return FakeProc()
+        return fake_popen
+
+    monkeypatch.setattr(grade, "_write_xauth", fake_write_xauth)
+    monkeypatch.setattr(grade, "_start_xvfb", lambda d, af: FakeProc())
+    monkeypatch.setattr(grade, "_stop_xvfb", lambda p, d: None)
+    monkeypatch.setattr(grade, "chown_tree", fake_chown_tree)
+    monkeypatch.setattr(grade.os, "chown", lambda *a, **kw: None)
+    monkeypatch.setattr(grade.os, "killpg", lambda *a, **kw: None)
+
+    # 1. Gold run (uid=None)
+    monkeypatch.setattr(grade.subprocess, "Popen", make_popen("gold"))
+    q: queue.Queue = queue.Queue()
+    q.put(110)
+    grade.run_case(c, tmp_path / "tree", tmp_path / "out_gold", tmp_path / "prog", None, 10.0, q, auth_dir=tmp_path)
+
+    # 2. Candidate isolated_gui run (uid=10001, root)
+    monkeypatch.setattr(grade.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(grade.subprocess, "Popen", make_popen("cand"))
+    q2: queue.Queue = queue.Queue()
+    q2.put(0)
+    grade.run_case(c, tmp_path / "tree", tmp_path / "out_cand", tmp_path / "prog", 10001, 10.0, q2, auth_dir=tmp_path)
+
+    # Both gold and candidate see identical file lists in w (no gui_session.py or steps.json)
+    assert observed["gold"]["w_files"] == ["sq.geo"]
+    assert observed["cand"]["w_files"] == ["sq.geo"]
+    assert str(c / "gui_session.py") in observed["gold"]["cmd"]
+    assert str(c / "gui_session.py") in observed["cand"]["cmd"]
+    # Candidate ctrl_dir was staged under 0711 CTRL (NOT under 0700 out_cand) and cleaned up afterwards
+    cand_shot_dir = observed["cand"]["shot_dir"]
+    assert cand_shot_dir.is_relative_to(ctrl_root)
+    assert (ctrl_root.stat().st_mode & 0o777) == 0o711
+    assert not cand_shot_dir.parent.exists()
+    assert any(p == cand_shot_dir.parent and u == grade.INSPECT_UID for p, u in chowned)
+    # Screenshots copied into dst/files on both sides
+    assert (tmp_path / "out_gold" / "f_gui__file_open" / "files" / "shot_s0.png").read_bytes() == b"PNGDATA"
+    assert (tmp_path / "out_cand" / "f_gui__file_open" / "files" / "shot_s0.png").read_bytes() == b"PNGDATA"
+
+
+def test_gui_session_driver_env_uses_driver_home_and_root_cwd(tmp_path):
+    import json
+    import os
+    import subprocess
+    import sys
+
+    task = Path(__file__).resolve().parents[1]
+    drv = task / "tests/verifier/harvest/gui_session.py"
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    log_file = tmp_path / "driver_calls.jsonl"
+    (fake_bin / "xdotool").write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        f"with open({str(log_file)!r}, 'a') as f:\n"
+        "    f.write(json.dumps({'tool': 'xdotool', 'args': sys.argv[1:], 'cwd': os.getcwd(), "
+        "'home': os.environ.get('HOME'), 'tmp': os.environ.get('TMPDIR'), 'xauth': os.environ.get('XAUTHORITY')}) + '\\n')\n"
+        "if sys.argv[1] == 'search':\n"
+        "    print('12345')\n"
+        "elif sys.argv[1] == 'getwindowgeometry':\n"
+        "    print('WIDTH=800\\nHEIGHT=600')\n"
+    )
+    (fake_bin / "import").write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        "from pathlib import Path\n"
+        f"with open({str(log_file)!r}, 'a') as f:\n"
+        "    f.write(json.dumps({'tool': 'import', 'args': sys.argv[1:], 'cwd': os.getcwd(), "
+        "'home': os.environ.get('HOME'), 'tmp': os.environ.get('TMPDIR'), 'xauth': os.environ.get('XAUTHORITY')}) + '\\n')\n"
+        "Path(sys.argv[-1]).write_bytes(b'PNG')\n"
+    )
+    os.chmod(fake_bin / "xdotool", 0o755)
+    os.chmod(fake_bin / "import", 0o755)
+
+    ctrl_dir = tmp_path / "ctrl"
+    shot_dir = ctrl_dir / "shots"
+    shot_dir.mkdir(parents=True)
+    ctrl_xauth = ctrl_dir / "ctrl.xauth"
+    ctrl_xauth.write_text("cookie")
+    steps = tmp_path / "steps.json"
+    steps.write_text(json.dumps({"settle": 0.0, "steps": [{"shot": "ok"}]}))
+    work = tmp_path / "work"
+    work.mkdir()
+    cand_home = tmp_path / "cand_home"
+    cand_home.mkdir()
+    env = dict(os.environ)
+    env["PATH"] = f"{fake_bin}:{env.get('PATH', '/usr/bin:/bin')}"
+    env["HOME"] = str(cand_home)
+    env["TMPDIR"] = str(cand_home)
+    env["XAUTHORITY"] = str(cand_home / ".Xauthority")
+
+    r = subprocess.run(
+        [
+            sys.executable, "-I", str(drv),
+            "--driver-uid", "10002",
+            "--shot-dir", str(shot_dir),
+            "--ctrl-xauth", str(ctrl_xauth),
+            str(steps), "--", sys.executable, "-c", "import time; time.sleep(0.5)",
+        ],
+        cwd=work, env=env, capture_output=True, text=True, timeout=15,
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (shot_dir / "shot_ok.png").read_bytes() == b"PNG"
+    calls = [json.loads(ln) for ln in log_file.read_text().splitlines()]
+    assert any(c["tool"] == "xdotool" for c in calls)
+    assert any(c["tool"] == "import" for c in calls)
+    expected_dhome = str((ctrl_dir / "home").resolve())
+    for c in calls:
+        assert c["cwd"] == "/"
+        assert Path(c["home"]).resolve() == Path(expected_dhome)
+        assert Path(c["tmp"]).resolve() == Path(expected_dhome)
+        assert c["xauth"] == str(ctrl_xauth)
+
+
+def test_harvest_scripts_and_tests_in_sync_and_excluded_json_valid():
+    import json
+
+    task = Path(__file__).resolve().parents[1]
+    src_h = task / "scripts/harvest"
+    dst_h = task / "tests/verifier/harvest"
+    for rel in ("gen_cases.py", "gui_session.py", "api/_h.py"):
+        assert (src_h / rel).read_bytes() == (dst_h / rel).read_bytes(), f"{rel} out of sync"
+    master_drv = (dst_h / "gui_session.py").read_bytes()
+    for copy in (dst_h / "features").rglob("gui_session.py"):
+        assert copy.read_bytes() == master_drv, f"stale gui_session.py in {copy}"
+        rel = copy.relative_to(dst_h)
+        assert (src_h / rel).read_bytes() == master_drv, f"stale scripts/harvest copy {rel}"
+
+    excl = json.loads((task / "tests/verifier/data/excluded.json").read_text())
+    comps = excl["components"]
+    assert "shot_end.png" in comps["f_gui__mesh_highorder_generate"]
+    assert "shot_w11.png" in comps["guix__dlg_viewopts_t5_0"]
+    assert "shot_w23.png" in comps["guix__dlg_visibility_v1_1"]
+
+

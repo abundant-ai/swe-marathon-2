@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-SHARED = ["/work", "/tmp/case-homes", "/tmp/.X11-unix"]
+SHARED = ["/work", "/tmp/case-homes", "/tmp/gmsh-ctrl", "/tmp/.X11-unix"]
 
 
 def processors() -> int:

@@ -48,7 +48,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from compare import INSPECT_UID, same_file  # noqa: E402
 
-WORK, HOMES = Path("/work"), Path("/tmp/case-homes")
+WORK, HOMES, CTRL = Path("/work"), Path("/tmp/case-homes"), Path("/tmp/gmsh-ctrl")
 GOLD_TIMEOUT = 300
 CRASH = {"124", "134", "137", "139", "-9", "-6", "-11"}
 MAX_UNSTABLE = 0.03            # more unstable components than this voids the grading
@@ -398,18 +398,18 @@ def run_case(c: Path, tree: Path, out: Path, prog: Path, uid: int | None, timeou
         shutil.rmtree(d, ignore_errors=True)
     kind = (c / "kind").read_text().strip()
     script = (c / "cmd").read_text().strip()
-    # Isolate gui_session.py, steps.json, and screenshots outside candidate-writable storage when
-    # running as root for an unprivileged submission so the candidate cannot alter the driver or shots.
-    isolated_gui = (
+    # Exclude gui_session.py and steps.json from w for BOTH gold and candidate runs so FLTK's
+    # File Chooser sees the exact same file list on both sides. When running as root for an
+    # unprivileged submission, also isolate driver credentials and shots under 0711 CTRL.
+    is_gui_session = (
         kind == "gui"
-        and uid is not None
-        and os.geteuid() == 0
         and script.startswith(_GUI_SESSION_PREFIX)
         and (c / "gui_session.py").is_file()
         and (c / "steps.json").is_file()
     )
+    isolated_gui = is_gui_session and uid is not None and os.geteuid() == 0
     ignore_pats = ["cmd", "kind", "tree"]
-    if isolated_gui:
+    if is_gui_session:
         ignore_pats.extend(["gui_session.py", "steps.json"])
     shutil.copytree(c, w, symlinks=True, ignore=shutil.ignore_patterns(*ignore_pats))
     if (c / "tree").is_file():
@@ -440,87 +440,112 @@ def run_case(c: Path, tree: Path, out: Path, prog: Path, uid: int | None, timeou
     ctrl_dir: Path | None = None
     shot_dir: Path | None = None
     try:
-        if slot is not None:
+        try:
+            if slot is not None:
+                if uid is not None:
+                    # Per-case authenticated Xvfb (no -ac, fresh MIT-MAGIC-COOKIE-1) on a fresh display
+                    # number so concurrent candidate cases cannot access each other's displays and
+                    # teardown never races with immediate display-number reuse.
+                    cand_auth = home / ".Xauthority"
+                    ctrl_auth: Path | None = None
+                    if isolated_gui:
+                        CTRL.mkdir(parents=True, exist_ok=True)
+                        if os.geteuid() == 0:
+                            os.chown(CTRL, 0, 0)
+                        os.chmod(CTRL, 0o711)
+                        ctrl_dir = Path(tempfile.mkdtemp(prefix=f"{i}_", dir=CTRL))
+                        os.chmod(ctrl_dir, 0o700)
+                        shot_dir = ctrl_dir / "shots"
+                        shot_dir.mkdir(mode=0o700)
+                        driver_home = ctrl_dir / "home"
+                        driver_home.mkdir(mode=0o700)
+                        ctrl_auth = ctrl_dir / "ctrl.xauth"
+                    elif is_gui_session:
+                        shot_dir = dst / "_shots"
+                        shot_dir.mkdir(mode=0o700)
+                    xvfb_kw: dict = {"cand_auth": cand_auth, "prefix": "srv"}
+                    if ctrl_auth is not None:
+                        xvfb_kw["ctrl_auth"] = ctrl_auth
+                        xvfb_kw["ctrl_uid"] = INSPECT_UID
+                    case_xvfb, actual_disp, server_auth = _start_xvfb_with_retry(
+                        auth_dir or dst, **xvfb_kw,
+                    )
+                    if isolated_gui and ctrl_dir is not None:
+                        chown_tree(ctrl_dir, INSPECT_UID)
+                    env["DISPLAY"] = f":{actual_disp}"
+                    env["XAUTHORITY"] = str(cand_auth)
+                else:
+                    actual_disp = slot
+                    env["DISPLAY"] = f":{actual_disp}"
+                    if gold_auths and actual_disp in gold_auths:
+                        env["XAUTHORITY"] = str(gold_auths[actual_disp])
+                    if is_gui_session:
+                        shot_dir = dst / "_shots"
+                        shot_dir.mkdir(mode=0o700)
             if uid is not None:
-                # Per-case authenticated Xvfb (no -ac, fresh MIT-MAGIC-COOKIE-1) on a fresh display
-                # number so concurrent candidate cases cannot access each other's displays and
-                # teardown never races with immediate display-number reuse.
-                cand_auth = home / ".Xauthority"
-                ctrl_auth: Path | None = None
-                if isolated_gui:
-                    ctrl_dir = dst / "_ctrl"
-                    ctrl_dir.mkdir(mode=0o711)
-                    shot_dir = ctrl_dir / "shots"
-                    shot_dir.mkdir(mode=0o700)
-                    os.chown(shot_dir, INSPECT_UID, INSPECT_UID)
-                    ctrl_auth = ctrl_dir / "ctrl.xauth"
-                xvfb_kw: dict = {"cand_auth": cand_auth, "prefix": "srv"}
-                if ctrl_auth is not None:
-                    xvfb_kw["ctrl_auth"] = ctrl_auth
-                    xvfb_kw["ctrl_uid"] = INSPECT_UID
-                case_xvfb, actual_disp, server_auth = _start_xvfb_with_retry(
-                    auth_dir or dst, **xvfb_kw,
-                )
-                env["DISPLAY"] = f":{actual_disp}"
-                env["XAUTHORITY"] = str(cand_auth)
+                chown_tree(w, uid)
+                chown_tree(home, uid)
+            if is_gui_session and shot_dir is not None:
+                child_script = script[len(_GUI_SESSION_PREFIX):]
+                child_argv = case_cmd(child_script, uid, aslr, nonet_script=nonet_script)
+                if isolated_gui and ctrl_dir is not None:
+                    cmd = [
+                        sys.executable, "-I", str(c / "gui_session.py"),
+                        "--child-uid", str(uid),
+                        "--driver-uid", str(INSPECT_UID),
+                        "--shot-dir", str(shot_dir),
+                        "--ctrl-xauth", str(ctrl_dir / "ctrl.xauth"),
+                        str(c / "steps.json"), "--", *child_argv,
+                    ]
+                    kw = {}
+                else:
+                    cmd = [
+                        sys.executable, "-I", str(c / "gui_session.py"),
+                        "--shot-dir", str(shot_dir),
+                        str(c / "steps.json"), "--", *child_argv,
+                    ]
+                    kw = dict(user=uid, group=uid, extra_groups=[]) if uid is not None else {}
             else:
-                actual_disp = slot
-                env["DISPLAY"] = f":{actual_disp}"
-                if gold_auths and actual_disp in gold_auths:
-                    env["XAUTHORITY"] = str(gold_auths[actual_disp])
-        if uid is not None:
-            chown_tree(w, uid)
-            chown_tree(home, uid)
-        if isolated_gui and ctrl_dir is not None and shot_dir is not None:
-            child_script = script[len(_GUI_SESSION_PREFIX):]
-            child_argv = case_cmd(child_script, uid, aslr, nonet_script=nonet_script)
-            cmd = [
-                sys.executable, "-I", str(c / "gui_session.py"),
-                "--child-uid", str(uid),
-                "--driver-uid", str(INSPECT_UID),
-                "--shot-dir", str(shot_dir),
-                "--ctrl-xauth", str(ctrl_dir / "ctrl.xauth"),
-                str(c / "steps.json"), "--", *child_argv,
-            ]
-            kw = {}
-        else:
-            cmd = case_cmd((c / "cmd").read_text(), uid, aslr, nonet_script=nonet_script)
-            kw = dict(user=uid, group=uid, extra_groups=[]) if uid is not None else {}
-        since = time.time() - 1
-        t0 = time.time()
-        with open(dst / "log", "wb") as log:
-            p = subprocess.Popen(cmd, cwd=w, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                 start_new_session=True, **kw)
-            try:
-                rc = p.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                rc = 124
-            try:
-                os.killpg(p.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            p.wait()
+                cmd = case_cmd((c / "cmd").read_text(), uid, aslr, nonet_script=nonet_script)
+                kw = dict(user=uid, group=uid, extra_groups=[]) if uid is not None else {}
+            since = time.time() - 1
+            t0 = time.time()
+            with open(dst / "log", "wb") as log:
+                p = subprocess.Popen(cmd, cwd=w, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                     start_new_session=True, **kw)
+                try:
+                    rc = p.wait(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    rc = 124
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                p.wait()
+        finally:
+            if case_xvfb is not None and actual_disp is not None:
+                _stop_xvfb(case_xvfb, actual_disp)
+            if server_auth is not None:
+                server_auth.unlink(missing_ok=True)
+            if slot is not None:
+                displays.put(slot)
+        (dst / "rc").write_text(f"{rc}\n")
+        (dst / "time").write_text(f"{time.time() - t0:.3f}\n")
+        if rc_log is not None:
+            _collect_rc_log(rc_log, dst)
+        collect(w, since, dst, CAND_CASE_BYTES if uid is not None else None, initial_files=initial_files)
+        if shot_dir is not None and shot_dir.is_dir():
+            (dst / "files").mkdir(parents=True, exist_ok=True)
+            for sf in sorted(shot_dir.iterdir()):
+                if sf.is_file() and not sf.is_symlink():
+                    shutil.copyfile(sf, dst / "files" / sf.name)
     finally:
-        if case_xvfb is not None and actual_disp is not None:
-            _stop_xvfb(case_xvfb, actual_disp)
-        if server_auth is not None:
-            server_auth.unlink(missing_ok=True)
-        if slot is not None:
-            displays.put(slot)
-    (dst / "rc").write_text(f"{rc}\n")
-    (dst / "time").write_text(f"{time.time() - t0:.3f}\n")
-    if rc_log is not None:
-        _collect_rc_log(rc_log, dst)
-    collect(w, since, dst, CAND_CASE_BYTES if uid is not None else None, initial_files=initial_files)
-    if shot_dir is not None and shot_dir.is_dir():
-        (dst / "files").mkdir(parents=True, exist_ok=True)
-        for sf in sorted(shot_dir.iterdir()):
-            if sf.is_file() and not sf.is_symlink():
-                shutil.copyfile(sf, dst / "files" / sf.name)
-    if ctrl_dir is not None:
-        shutil.rmtree(ctrl_dir, ignore_errors=True)
-    shutil.rmtree(w, ignore_errors=True)
-    shutil.rmtree(home, ignore_errors=True)
+        if ctrl_dir is not None:
+            shutil.rmtree(ctrl_dir, ignore_errors=True)
+        elif shot_dir is not None:
+            shutil.rmtree(shot_dir, ignore_errors=True)
+        shutil.rmtree(w, ignore_errors=True)
+        shutil.rmtree(home, ignore_errors=True)
 
 
 def phase(tag: str, todo: list[Path], tree: Path, out: Path, prog: Path, uid: int | None, jobs: int,
@@ -528,8 +553,12 @@ def phase(tag: str, todo: list[Path], tree: Path, out: Path, prog: Path, uid: in
           nonet_script: Path | None = None) -> None:
     out.mkdir(parents=True, exist_ok=False)
     os.chmod(out, 0o700)
-    WORK.mkdir(exist_ok=True); os.chmod(WORK, 0o711)
-    HOMES.mkdir(exist_ok=True); os.chmod(HOMES, 0o711)
+    WORK.mkdir(exist_ok=True)
+    os.chmod(WORK, 0o711)
+    HOMES.mkdir(exist_ok=True)
+    os.chmod(HOMES, 0o711)
+    CTRL.mkdir(exist_ok=True)
+    os.chmod(CTRL, 0o711)
     pydir = stage_api(out.name, prog, stock_py)
     gmsh_wrapper = stage_gmsh_wrapper()
     auth_dir = Path(tempfile.mkdtemp(prefix=f"gmsh-xauth-{out.name}_", dir="/run" if Path("/run").is_dir() else "/tmp"))

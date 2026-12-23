@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import zlib
+from collections import Counter
 from pathlib import Path
 
 TOOLS = {
@@ -317,6 +318,8 @@ def _parse_msh41_full(data: bytes) -> dict | None:
     elem_counts: dict[int, int] = {}
     elements_by_dim: dict[int, list[tuple[int, list[int]]]] = {}
     part_dim_elems: dict[tuple[int, int], list[tuple[int, list[int]]]] = {}
+    dim_multi_owned: dict[int, int] = {}
+    dim_unowned: dict[int, int] = {}
     phys_stats: dict[tuple[int, int], list] = {}  # (dim, ptag) -> [count, measure, bbox_or_None]
     edge_midnode: dict[tuple[int, int], int] = {}
     boundary_edges: set[tuple[int, int]] = set()
@@ -418,6 +421,8 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                                 if not 1 <= pid <= n_partitions:
                                     errors.append(f"partition id {pid} outside 1..{n_partitions}")
                                 pids.append(pid)
+                            if len(set(pids)) != len(pids):
+                                errors.append(f"duplicate partition ids for entity ({dim}, {etag_ent})")
                             part_owners[(dim, etag_ent)] = tuple(pids)
                             pos = 4 + npart
                             n_coords = 3 if dim == 0 else 6
@@ -569,7 +574,9 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                                         )
                                     pa, pb, pm = nodes[na], nodes[nb], nodes[nm]
                                     mid = mids[e_idx]
-                                    elen = math.dist(pa, pb)
+                                    dx, dy, dz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
+                                    elen2 = dx * dx + dy * dy + dz * dz
+                                    elen = math.sqrt(elen2)
                                     if elen > 1e-12:
                                         d_own = math.dist(pm, mid)
                                         # A valid mid-edge node cannot sit significantly closer to another edge's midpoint
@@ -584,7 +591,16 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                                                     f"element {etag} type {etype} misplaced mid-edge node {nm}"
                                                 )
                                         all_checked_edges.add(ekey)
-                                        is_curved = d_own > 1e-4 * elen
+                                        # Measure perpendicular distance from line segment (pa, pb) and require
+                                        # interior projection (0.05 < t < 0.95) so collinear or endpoint
+                                        # displacement on a straight edge is never counted as curved.
+                                        vx, vy, vz = pm[0] - pa[0], pm[1] - pa[1], pm[2] - pa[2]
+                                        t = (vx * dx + vy * dy + vz * dz) / elen2
+                                        px, py, pz = pa[0] + t * dx, pa[1] + t * dy, pa[2] + t * dz
+                                        d_perp = math.sqrt(
+                                            (pm[0] - px) ** 2 + (pm[1] - py) ** 2 + (pm[2] - pz) ** 2
+                                        )
+                                        is_curved = (0.05 < t < 0.95) and (d_perp > 1e-4 * elen)
                                         if is_curved:
                                             all_curved_edges.add(ekey)
                                         if etype in (8, 9, 10, 16):
@@ -593,9 +609,14 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                                                 curved_boundary_edges.add(ekey)
 
                             elements_by_dim.setdefault(elem_dim, []).append((etype, ns))
-                            if n_partitions > 0 and block_owners:
-                                for pid in block_owners:
-                                    part_dim_elems.setdefault((elem_dim, pid), []).append((etype, ns))
+                            if n_partitions > 0:
+                                if not block_owners:
+                                    dim_unowned[elem_dim] = dim_unowned.get(elem_dim, 0) + 1
+                                else:
+                                    if len(block_owners) > 1:
+                                        dim_multi_owned[elem_dim] = dim_multi_owned.get(elem_dim, 0) + 1
+                                    for pid in block_owners:
+                                        part_dim_elems.setdefault((elem_dim, pid), []).append((etype, ns))
                             if block_ptags:
                                 meas = _elem_measure(etype, ns, nodes)
                                 for pt in block_ptags:
@@ -641,6 +662,12 @@ def _parse_msh41_full(data: bytes) -> dict | None:
     part_components: dict[int, int] = {}
     if n_partitions > 0 and elements_by_dim:
         max_dim = max(elements_by_dim)
+        if dim_multi_owned.get(max_dim, 0) > 0:
+            errors.append(
+                f"{dim_multi_owned[max_dim]} dim-{max_dim} element(s) assigned to multiple overlapping partitions"
+            )
+        if dim_unowned.get(max_dim, 0) > 0:
+            errors.append(f"{dim_unowned[max_dim]} dim-{max_dim} element(s) have no partition owner")
         empty_parts = []
         for pid in range(1, n_partitions + 1):
             pele = part_dim_elems.get((max_dim, pid), [])
@@ -649,6 +676,10 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                 empty_parts.append(pid)
             else:
                 part_components[pid] = _count_face_components(pele)
+        total_top = len(elements_by_dim[max_dim])
+        assigned_top = sum(part_elem_counts.values())
+        if assigned_top != total_top:
+            errors.append(f"partition dim-{max_dim} element sum {assigned_top} != total {total_top}")
         if empty_parts:
             errors.append(f"partition(s) own 0 dim-{max_dim} elements: {empty_parts}")
         else:
@@ -1009,16 +1040,17 @@ def xcheck_files(path_msh: Path, path_other: Path) -> tuple[int, str]:
             f"within tol={coord_tol:.3e}\n"
         )
 
-    # Check element connectivity against MSH elements
+    # Check element connectivity 1-to-1 against MSH top-dim elements (multiset match so duplicate
+    # element-type names cannot hide a missing element).
     msh_by_dim: dict[int, list[tuple[int, list[int]]]] = msh["elements_by_dim"]
     max_dim = max(msh_by_dim)
     msh_sets_all: set[tuple[int, ...]] = {
         tuple(sorted(ns)) for elist in msh_by_dim.values() for _, ns in elist
     }
-    msh_sets_top: set[tuple[int, ...]] = {
+    msh_top_counts: Counter[tuple[int, ...]] = Counter(
         tuple(sorted(ns)) for _, ns in msh_by_dim[max_dim]
-    }
-    other_top_matched = 0
+    )
+    other_top_counts: Counter[tuple[int, ...]] = Counter()
     unmatched_elems = 0
     for etype, ns in other["elements"]:
         mapped = tuple(sorted(node_map[nid] for nid in ns))
@@ -1026,15 +1058,19 @@ def xcheck_files(path_msh: Path, path_other: Path) -> tuple[int, str]:
             unmatched_elems += 1
         else:
             edim = _inp_elem_dim(etype, len(ns)) if ext == ".inp" else _unv_elem_dim(etype)
-            if edim == max_dim and mapped in msh_sets_top:
-                other_top_matched += 1
+            if edim == max_dim:
+                other_top_counts[mapped] += 1
 
-    expected_top = len(msh_sets_top)
-    if unmatched_elems or other_top_matched != expected_top:
+    expected_top = sum(msh_top_counts.values())
+    other_top_matched = sum((msh_top_counts & other_top_counts).values())
+    missing_top = sum((msh_top_counts - other_top_counts).values())
+    extra_top = sum((other_top_counts - msh_top_counts).values())
+    if unmatched_elems or other_top_counts != msh_top_counts:
         return 1, (
             f"DIFF: xcheck connectivity mismatch between {path_msh.name} and {path_other.name}\n"
             f"  unmatched_{ext}_elements: {unmatched_elems}\n"
-            f"  dim-{max_dim} matched: {other_top_matched} vs expected {expected_top}\n"
+            f"  dim-{max_dim} matched: {other_top_matched} vs expected {expected_top} "
+            f"(missing={missing_top}, extra/dup={extra_top})\n"
             f"  msh_nodes={len(msh_nodes)}, {ext}_nodes={len(other_nodes)}\n"
         )
 
@@ -1046,13 +1082,18 @@ def xcheck_files(path_msh: Path, path_other: Path) -> tuple[int, str]:
     )
 
 
-def _decode_png_pure(data: bytes) -> tuple[int, int, bytes] | None:
-    """Decode non-interlaced 8-bit PNG (RGB/RGBA/L/LA/PLTE) to (width, height, rgb_bytes) using stdlib only."""
+def _decode_png_pure(
+    data: bytes,
+    bg: tuple[int, int, int] = (255, 255, 255),
+) -> tuple[int, int, bytes] | None:
+    """Decode non-interlaced 8-bit PNG (RGB/RGBA/L/LA/PLTE) to (width, height, rgb_bytes) using
+    stdlib only, compositing any alpha channel over `bg` so transparent pixels appear as background."""
     if not data.startswith(b"\x89PNG\r\n\x1a\n"):
         return None
     pos = 8
     w = h = bit_depth = color_type = interlace = 0
     palette: bytes = b""
+    trns: bytes = b""
     idat = bytearray()
     while pos + 8 <= len(data):
         length = struct.unpack(">I", data[pos:pos + 4])[0]
@@ -1065,6 +1106,8 @@ def _decode_png_pure(data: bytes) -> tuple[int, int, bytes] | None:
                 return None
         elif ctype == b"PLTE":
             palette = chunk
+        elif ctype == b"tRNS":
+            trns = chunk
         elif ctype == b"IDAT":
             idat.extend(chunk)
         elif ctype == b"IEND":
@@ -1082,6 +1125,7 @@ def _decode_png_pure(data: bytes) -> tuple[int, int, bytes] | None:
     stride = w * bpp
     if len(raw) < h * (stride + 1):
         return None
+    bg_r, bg_g, bg_b = bg
     prev = bytearray(stride)
     out = bytearray(w * h * 3)
     out_pos = 0
@@ -1116,12 +1160,23 @@ def _decode_png_pure(data: bytes) -> tuple[int, int, bytes] | None:
         if color_type == 2:  # RGB
             out[out_pos:out_pos + stride] = row
             out_pos += stride
-        elif color_type == 6:  # RGBA
+        elif color_type == 6:  # RGBA (composite over bg)
             for x in range(w):
                 k = x * 4
-                out[out_pos] = row[k]
-                out[out_pos + 1] = row[k + 1]
-                out[out_pos + 2] = row[k + 2]
+                alpha = row[k + 3]
+                if alpha == 255:
+                    out[out_pos] = row[k]
+                    out[out_pos + 1] = row[k + 1]
+                    out[out_pos + 2] = row[k + 2]
+                elif alpha == 0:
+                    out[out_pos] = bg_r
+                    out[out_pos + 1] = bg_g
+                    out[out_pos + 2] = bg_b
+                else:
+                    inv = 255 - alpha
+                    out[out_pos] = (row[k] * alpha + bg_r * inv + 127) // 255
+                    out[out_pos + 1] = (row[k + 1] * alpha + bg_g * inv + 127) // 255
+                    out[out_pos + 2] = (row[k + 2] * alpha + bg_b * inv + 127) // 255
                 out_pos += 3
         elif color_type == 0:  # Grayscale
             for x in range(w):
@@ -1130,24 +1185,52 @@ def _decode_png_pure(data: bytes) -> tuple[int, int, bytes] | None:
                 out[out_pos + 1] = v
                 out[out_pos + 2] = v
                 out_pos += 3
-        elif color_type == 4:  # Grayscale + Alpha
+        elif color_type == 4:  # Grayscale + Alpha (composite over bg)
             for x in range(w):
-                v = row[x * 2]
-                out[out_pos] = v
-                out[out_pos + 1] = v
-                out[out_pos + 2] = v
+                v, alpha = row[x * 2], row[x * 2 + 1]
+                if alpha == 255:
+                    out[out_pos] = v
+                    out[out_pos + 1] = v
+                    out[out_pos + 2] = v
+                elif alpha == 0:
+                    out[out_pos] = bg_r
+                    out[out_pos + 1] = bg_g
+                    out[out_pos + 2] = bg_b
+                else:
+                    inv = 255 - alpha
+                    out[out_pos] = (v * alpha + bg_r * inv + 127) // 255
+                    out[out_pos + 1] = (v * alpha + bg_g * inv + 127) // 255
+                    out[out_pos + 2] = (v * alpha + bg_b * inv + 127) // 255
                 out_pos += 3
-        elif color_type == 3:  # Palette
+        elif color_type == 3:  # Palette (with optional tRNS alpha)
             for x in range(w):
-                idx = row[x] * 3
-                out[out_pos:out_pos + 3] = palette[idx:idx + 3]
+                pidx = row[x]
+                idx = pidx * 3
+                r, g, b = palette[idx], palette[idx + 1], palette[idx + 2]
+                alpha = trns[pidx] if pidx < len(trns) else 255
+                if alpha == 255:
+                    out[out_pos] = r
+                    out[out_pos + 1] = g
+                    out[out_pos + 2] = b
+                elif alpha == 0:
+                    out[out_pos] = bg_r
+                    out[out_pos + 1] = bg_g
+                    out[out_pos + 2] = bg_b
+                else:
+                    inv = 255 - alpha
+                    out[out_pos] = (r * alpha + bg_r * inv + 127) // 255
+                    out[out_pos + 1] = (g * alpha + bg_g * inv + 127) // 255
+                    out[out_pos + 2] = (b * alpha + bg_b * inv + 127) // 255
                 out_pos += 3
     return w, h, bytes(out)
 
 
-def _decode_image_rgb(path: Path) -> tuple[int, int, bytes] | None:
+def _decode_image_rgb(
+    path: Path,
+    bg: tuple[int, int, int] = (255, 255, 255),
+) -> tuple[int, int, bytes] | None:
     data = path.read_bytes()
-    res = _decode_png_pure(data)
+    res = _decode_png_pure(data, bg=bg)
     if res is not None:
         return res
     try:
@@ -1155,8 +1238,9 @@ def _decode_image_rgb(path: Path) -> tuple[int, int, bytes] | None:
         if id_r.returncode != 0:
             return None
         w, h = map(int, id_r.stdout.strip().splitlines()[0].split())
+        bg_s = f"rgb({bg[0]},{bg[1]},{bg[2]})"
         cv_r = subprocess.run(
-            ["convert", str(path), "-alpha", "remove", "-depth", "8", "rgb:-"],
+            ["convert", str(path), "-background", bg_s, "-alpha", "remove", "-depth", "8", "rgb:-"],
             capture_output=True, timeout=30,
         )
         if cv_r.returncode != 0 or len(cv_r.stdout) != w * h * 3:
@@ -1168,15 +1252,6 @@ def _decode_image_rgb(path: Path) -> tuple[int, int, bytes] | None:
 
 def imgcheck_files(path_sub: Path, path_ref: Path) -> tuple[int, str]:
     """Compare two exported PNGs by dimensions, non-blank silhouette bbox/IoU, and coarse 16x16 color parity."""
-    dec_a = _decode_image_rgb(path_sub)
-    dec_b = _decode_image_rgb(path_ref)
-    if dec_a is None or dec_b is None:
-        return 1, f"DIFF: imgcheck failed — unreadable image (sub={dec_a is not None}, ref={dec_b is not None})\n"
-    wa, ha, rgba = dec_a
-    wb, hb, rgbb = dec_b
-    if (wa, ha) != (wb, hb):
-        return 1, f"DIFF: imgcheck dimension mismatch (sub={wa}x{ha} vs ref={wb}x{hb})\n"
-
     def bg_color(rgb: bytes, w: int, h: int) -> tuple[int, int, int]:
         corners = [
             rgb[0:3],
@@ -1186,7 +1261,19 @@ def imgcheck_files(path_sub: Path, path_ref: Path) -> tuple[int, str]:
         ]
         return tuple(sorted(c[ch] for c in corners)[1] for ch in range(3))  # type: ignore[return-value]
 
-    bga, bgb = bg_color(rgba, wa, ha), bg_color(rgbb, wb, hb)
+    dec_b = _decode_image_rgb(path_ref)
+    if dec_b is None:
+        return 1, "DIFF: imgcheck failed — unreadable image (sub=False, ref=False)\n"
+    wb, hb, rgbb = dec_b
+    bgb = bg_color(rgbb, wb, hb)
+    dec_a = _decode_image_rgb(path_sub, bg=bgb)
+    if dec_a is None:
+        return 1, "DIFF: imgcheck failed — unreadable image (sub=False, ref=True)\n"
+    wa, ha, rgba = dec_a
+    if (wa, ha) != (wb, hb):
+        return 1, f"DIFF: imgcheck dimension mismatch (sub={wa}x{ha} vs ref={wb}x{hb})\n"
+
+    bga = bg_color(rgba, wa, ha)
     fg_a = fg_b = inter = union = 0
     bba = [wa, ha, -1, -1]
     bbb = [wb, hb, -1, -1]

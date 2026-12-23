@@ -359,20 +359,31 @@ def _msh_ascii_integers_exact(a: bytes, b: bytes) -> bool:
                     return False
                 counts = [int(v) for v in ha]
                 i += 1
-                for dim, cnt in enumerate(counts):
-                    ncoord = 3 if (dim == 0 and ver >= 4.1) else 6
-                    for _ in range(cnt):
+                if ver < 4.0:
+                    # MSH 2.x (-save_topology) / MSH 3.0 $Entities has no bounding-box floats:
+                    # every token on every entity line is an integer.
+                    for _ in range(sum(counts)):
                         if i >= n:
                             return False
                         ta, tb = la[i].split(), lb[i].split()
-                        if len(ta) != len(tb) or len(ta) < 1 + ncoord + 1:
+                        if len(ta) != len(tb) or not ta or not all(_exact_int_pair(x, y) for x, y in zip(ta, tb)):
                             return False
-                        if not _exact_int_pair(ta[0], tb[0]):
-                            return False
-                        for x, y in zip(ta[1 + ncoord:], tb[1 + ncoord:]):
-                            if not _exact_int_pair(x, y):
-                                return False
                         i += 1
+                else:
+                    for dim, cnt in enumerate(counts):
+                        ncoord = 3 if (dim == 0 and ver >= 4.1) else 6
+                        for _ in range(cnt):
+                            if i >= n:
+                                return False
+                            ta, tb = la[i].split(), lb[i].split()
+                            if len(ta) != len(tb) or len(ta) < 1 + ncoord + 1:
+                                return False
+                            if not _exact_int_pair(ta[0], tb[0]):
+                                return False
+                            for x, y in zip(ta[1 + ncoord:], tb[1 + ncoord:]):
+                                if not _exact_int_pair(x, y):
+                                    return False
+                            i += 1
                 continue
             if sa == b"$PartitionedEntities":
                 i += 1
@@ -473,10 +484,41 @@ def _msh_ascii_integers_exact(a: bytes, b: bytes) -> bool:
                 i += 1
                 while i < n and la[i].strip() != b"$EndPeriodic":
                     ta, tb = la[i].split(), lb[i].split()
-                    if ta and ta[0] == b"Affine":
+                    if ta and tb and ta[0] == b"Affine" and tb[0] == b"Affine":
+                        i += 1
+                        continue
+                    if len(ta) == 17 and len(tb) == 17 and ta[0] == b"16" and tb[0] == b"16":
                         i += 1
                         continue
                     if len(ta) != len(tb) or not all(_exact_int_pair(x, y) for x, y in zip(ta, tb)):
+                        return False
+                    i += 1
+                continue
+            if sa in (b"$NodeData", b"$ElementData", b"$ElementNodeData"):
+                end_tok = b"$End" + sa[1:]
+                id_cols = 2 if sa == b"$ElementNodeData" else 1
+                i += 1
+                if i >= n or not _exact_int_pair(la[i].strip(), lb[i].strip()):
+                    return False
+                n_str = int(la[i].strip())
+                i += 1 + max(0, n_str)
+                if i >= n or not _exact_int_pair(la[i].strip(), lb[i].strip()):
+                    return False
+                n_real = int(la[i].strip())
+                i += 1 + max(0, n_real)
+                if i >= n or not _exact_int_pair(la[i].strip(), lb[i].strip()):
+                    return False
+                n_int = int(la[i].strip())
+                i += 1
+                for _ in range(max(0, n_int)):
+                    if i >= n or not _exact_int_pair(la[i].strip(), lb[i].strip()):
+                        return False
+                    i += 1
+                while i < n and la[i].strip() != end_tok:
+                    ta, tb = la[i].split(), lb[i].split()
+                    if len(ta) != len(tb) or len(ta) < id_cols:
+                        return False
+                    if not all(_exact_int_pair(ta[k], tb[k]) for k in range(id_cols)):
                         return False
                     i += 1
                 continue
@@ -542,6 +584,66 @@ def _unv_integers_exact(a: bytes, b: bytes) -> bool:
     return True
 
 
+def _vtk_ascii_integers_exact(a: bytes, b: bytes) -> bool:
+    """Enforce exact integer syntax and equality on ASCII VTK connectivity and cell-type sections."""
+    if not (a.startswith(b"# vtk DataFile") and b.startswith(b"# vtk DataFile")):
+        return True
+    la, lb = a.splitlines(), b.splitlines()
+    if len(la) != len(lb) or len(la) < 4:
+        return False
+    if la[2].strip().upper() != b"ASCII" or lb[2].strip().upper() != b"ASCII":
+        return True
+    n = len(la)
+    i = 3
+    try:
+        while i < n:
+            ta, tb = la[i].split(), lb[i].split()
+            if not ta:
+                i += 1
+                continue
+            kw = ta[0].upper()
+            if kw in (b"CELLS", b"VERTICES", b"LINES", b"POLYGONS", b"TRIANGLE_STRIPS") and len(ta) >= 3:
+                if len(ta) != len(tb) or not (_exact_int_pair(ta[1], tb[1]) and _exact_int_pair(ta[2], tb[2])):
+                    return False
+                need = int(ta[2])
+                i += 1
+                seen = 0
+                while i < n and seen < need:
+                    ra, rb = la[i].split(), lb[i].split()
+                    if len(ra) != len(rb):
+                        return False
+                    if not ra:
+                        i += 1
+                        continue
+                    if not all(_exact_int_pair(x, y) for x, y in zip(ra, rb)):
+                        return False
+                    seen += len(ra)
+                    i += 1
+                continue
+            if kw == b"CELL_TYPES" and len(ta) >= 2:
+                if len(ta) != len(tb) or not _exact_int_pair(ta[1], tb[1]):
+                    return False
+                need = int(ta[1])
+                i += 1
+                seen = 0
+                while i < n and seen < need:
+                    ra, rb = la[i].split(), lb[i].split()
+                    if len(ra) != len(rb):
+                        return False
+                    if not ra:
+                        i += 1
+                        continue
+                    if not all(_exact_int_pair(x, y) for x, y in zip(ra, rb)):
+                        return False
+                    seen += len(ra)
+                    i += 1
+                continue
+            i += 1
+    except (ValueError, IndexError):
+        return False
+    return True
+
+
 def _mesh_integer_fields_exact(name: str, a: bytes, b: bytes) -> bool:
     ext = Path(name).suffix.lower()
     if ext == ".msh":
@@ -550,6 +652,8 @@ def _mesh_integer_fields_exact(name: str, a: bytes, b: bytes) -> bool:
         return _inp_integers_exact(a, b)
     if ext == ".unv":
         return _unv_integers_exact(a, b)
+    if ext == ".vtk":
+        return _vtk_ascii_integers_exact(a, b)
     return True
 
 
@@ -711,10 +815,27 @@ def same_pdf(pa: Path, pb: Path) -> bool:
 
 def _gunzip(data: bytes) -> bytes | None:
     import zlib
+    if not data:
+        return None
+    chunks: list[bytes] = []
+    total = 0
+    rem = data
     try:
-        d = zlib.decompressobj(16 + zlib.MAX_WBITS)
-        out = d.decompress(data, MAX_EXPANDED)
-        return None if d.unconsumed_tail or not d.eof else out   # cut short (no trailer) is not a gzip file
+        while rem:
+            d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            budget = MAX_EXPANDED - total + 1
+            part = d.decompress(rem, budget)
+            tail = d.flush()
+            if d.unconsumed_tail or not d.eof:
+                return None   # cut short (no trailer) or over MAX_EXPANDED
+            total += len(part) + len(tail)
+            if total > MAX_EXPANDED:
+                return None
+            chunks.append(part)
+            if tail:
+                chunks.append(tail)
+            rem = d.unused_data
+        return b"".join(chunks)
     except zlib.error:
         return None
 

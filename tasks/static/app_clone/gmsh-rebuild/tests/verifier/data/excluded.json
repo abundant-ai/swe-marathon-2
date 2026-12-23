@@ -94,6 +94,9 @@
 "f_gui__expv_svg_opts": [
 "shot_after.png"
 ],
+"f_gui__mesh_highorder_generate": [
+"shot_end.png"
+],
 "f_io__elem_type119": [
 "<log>",
 "probe.txt"
@@ -475,11 +478,17 @@
 "shot_w23.png",
 "shot_w35.png"
 ],
+"guix__dlg_viewopts_t5_0": [
+"shot_w11.png"
+],
 "guix__dlg_viewopts_v1_1": [
 "shot_w35.png"
 ],
 "guix__dlg_viewplugins_t5_2": [
 "shot_w11.png"
+],
+"guix__dlg_visibility_v1_1": [
+"shot_w23.png"
 ],
 "guix__dlg_workspace_t5_0": [
 "shot_open.png"
