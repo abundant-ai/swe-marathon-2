@@ -157,3 +157,65 @@ def test_adapt_levelset_3d_mmg_has_invariant_checker():
 def test_io_step_header_preserves_file_name_and_exit_status():
     cmd = (Path(__file__).resolve().parents[1] / "tests/verifier/harvest/features/occ/io_step_header/cmd").read_text()
     assert "grep -v" not in cmd and "FILE_NAME" not in cmd and "&&" in cmd
+
+
+def test_run_case_writes_xauth_before_chowning_home(tmp_path, monkeypatch):
+    import queue
+
+    events: list[tuple[str, str]] = []
+    monkeypatch.setattr(grade, "WORK", tmp_path / "work")
+    monkeypatch.setattr(grade, "HOMES", tmp_path / "homes")
+    (tmp_path / "work").mkdir()
+    (tmp_path / "homes").mkdir()
+
+    c = tmp_path / "cases" / "f_gui" / "sample"
+    c.mkdir(parents=True)
+    (c / "cmd").write_text("true\n")
+    (c / "kind").write_text("gui\n")
+
+    def fake_write_xauth(path, disp, cookie, uid=None):
+        events.append(("xauth", path.name))
+        path.write_text("cookie")
+
+    def fake_chown(root, uid, gid=None):
+        events.append(("chown", root.parent.name))
+
+    class FakeProc:
+        pid = 999999
+
+        def wait(self, timeout=None):
+            return 0
+
+    def fake_popen(*a, **kw):
+        events.append(("popen", ""))
+        return FakeProc()
+
+    monkeypatch.setattr(grade, "_write_xauth", fake_write_xauth)
+    monkeypatch.setattr(grade, "_start_xvfb", lambda d, af: FakeProc())
+    monkeypatch.setattr(grade, "_stop_xvfb", lambda p, d: None)
+    monkeypatch.setattr(grade, "chown_tree", fake_chown)
+    monkeypatch.setattr(grade.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(grade, "collect", lambda *a, **kw: None)
+    monkeypatch.setattr(grade.os, "killpg", lambda *a, **kw: None)
+
+    q: queue.Queue = queue.Queue()
+    q.put(110)
+    grade.run_case(c, tmp_path / "tree", tmp_path / "out", tmp_path / "prog", 10001, 10.0, q, auth_dir=tmp_path)
+
+    xauth_indices = [i for i, (ev, _) in enumerate(events) if ev == "xauth"]
+    chown_home_indices = [i for i, (ev, p) in enumerate(events) if ev == "chown" and p == "homes"]
+    popen_indices = [i for i, (ev, _) in enumerate(events) if ev == "popen"]
+    assert xauth_indices and chown_home_indices and popen_indices
+    assert max(xauth_indices) < min(chown_home_indices) < min(popen_indices)
+
+
+def test_no_harvest_case_ends_with_bare_trailing_ls():
+    import re
+
+    task = Path(__file__).resolve().parents[1]
+    for rel in ("scripts/harvest/gen_cases.py", "tests/verifier/harvest/gen_cases.py"):
+        text = (task / rel).read_text()
+        assert not re.search(r";\s*ls['\"]", text), f"bare trailing '; ls' found in {rel}"
+    for p in (task / "tests/verifier/harvest/features").rglob("cmd"):
+        s = p.read_text().strip()
+        assert not re.search(r"(?<!done);\s*ls$", s), f"bare trailing '; ls' in {p}"

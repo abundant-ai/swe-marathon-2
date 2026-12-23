@@ -16,7 +16,9 @@ tolerance, or for an independent clean-room 3D mesher a valid MSH 4.1 order-2 me
 same three physical groups in $PhysicalNames and matching bounding box in the `numdiff` MSH
 summary); (3) File > Save Model Options writes the same heatsink.geo.opt in both, verified with
 `/cua/bin/inspect numdiff --opt` (window geometry, General.Graphics*/ *Position*/ *Width/Height,
-and volatile runtime counters such as Mesh.CpuTime and build/memory info may differ); (4) toggling a
+volatile runtime counters such as Mesh.CpuTime and build/memory info, and for independent clean-room
+3D meshers mesh-count/quality statistics such as Mesh.Nb* and Mesh.MinQuality/Mesh.AvgQuality may
+differ); (4) toggling a
 user preference (Geometry > Visibility > Curves off), choosing File > Save Options As Default,
 quitting cleanly and relaunching on a different model (`bracket.step`, without resetting HOME)
 preserves both that preference (Curves still unchecked) and the saved user session (heatsink.geo

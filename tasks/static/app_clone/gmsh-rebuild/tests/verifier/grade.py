@@ -66,15 +66,19 @@ class GradingError(Exception):
 
 
 def _write_xauth(path: Path, disp: int, cookie: str, uid: int | None = None) -> None:
-    """Write a single-display MIT-MAGIC-COOKIE-1 Xauthority file."""
+    """Write a single-display MIT-MAGIC-COOKIE-1 Xauthority file without following symlinks."""
     path.unlink(missing_ok=True)
     r = subprocess.run(["xauth", "-q", "-f", str(path), "add", f":{disp}", ".", cookie],
                        capture_output=True, text=True, timeout=15)
     if r.returncode != 0:
         raise GradingError(f"xauth failed for :{disp}: {r.stderr.strip()}")
-    if uid is not None:
-        os.chown(path, uid, uid)
-    os.chmod(path, 0o600)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        os.fchmod(fd, 0o600)
+        if uid is not None:
+            os.fchown(fd, uid, uid)
+    finally:
+        os.close(fd)
 
 
 def _start_xvfb(disp: int, auth_file: Path) -> subprocess.Popen:
@@ -239,8 +243,9 @@ def run_case(c: Path, tree: Path, out: Path, prog: Path, uid: int | None, timeou
         shutil.copytree(tree / b, w / b, symlinks=True, dirs_exist_ok=True)
     (home / "tmp").mkdir(parents=True)
     if uid is not None:
-        chown_tree(w, uid)
-        chown_tree(home, uid)
+        # Keep home owned by root:root 0700 while waiting for displays and writing .Xauthority
+        # so no lingering candidate process can swap .Xauthority for a symlink before chown.
+        os.chmod(home, 0o700)
     dst = out / i
     dst.mkdir(parents=True)
     kind = (c / "kind").read_text().strip()
@@ -260,11 +265,14 @@ def run_case(c: Path, tree: Path, out: Path, prog: Path, uid: int | None, timeou
                 server_auth = (auth_dir or dst) / f"srv_{disp}.xauth"
                 cand_auth = home / ".Xauthority"
                 _write_xauth(server_auth, disp, cookie)
-                _write_xauth(cand_auth, disp, cookie, uid=uid)
+                _write_xauth(cand_auth, disp, cookie)
                 case_xvfb = _start_xvfb(disp, server_auth)
                 env["XAUTHORITY"] = str(cand_auth)
             elif gold_auths and disp in gold_auths:
                 env["XAUTHORITY"] = str(gold_auths[disp])
+        if uid is not None:
+            chown_tree(w, uid)
+            chown_tree(home, uid)
         cmd = case_cmd((c / "cmd").read_text(), uid, aslr, nonet_script=nonet_script)
         since = time.time() - 1
         t0 = time.time()

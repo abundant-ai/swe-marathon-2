@@ -137,6 +137,7 @@ def test_stage_exports_ssl_cert_file_and_installs_nonet():
     assert "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" in STAGE
     assert "/cua/bin/nonet.py" in STAGE
     assert "inspect_tool.py" in STAGE
+    assert "iptables -C OUTPUT" in STAGE and "ip6tables -C OUTPUT" in STAGE
 
 
 def test_judge_accepts_numdiff():

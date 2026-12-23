@@ -20,8 +20,12 @@ a matching file verified with `cmp`/`numdiff` (for an independent clean-room 3D 
 file with datasets 2411 and 2412 matching its 3D mesh); (4) File > Export to `bracket.png` writes a
 valid PNG of the same pixel dimensions (confirmed with `identify`) whose rendered view matches the
 reference: `/cua/bin/inspect compare -metric AE -fuzz 8% /cua/sub/bracket.png /cua/ref/bracket.png
-null:` reports at most 5% of `width * height` pixels different (allowing minor anti-aliasing and
-edge-smoothing differences on dense wireframes, while rejecting blank, clipped or wrong views).
+null:` reports at most 5% of `width * height` pixels different as the fast path for identical meshes
+(allowing minor anti-aliasing and edge-smoothing differences on dense wireframes), or for an
+independent clean-room 3D mesher whose valid unstructured mesh places interior edges at slightly
+different pixels, the exported PNG has the exact same `identify` dimensions and visual parity with
+the reference (matching silhouette, camera/orientation, shading and mesh density, consistent with
+the pre-export GUI screenshot, while rejecting blank, clipped or wrong views).
 
 Steps, the same in both programs: start both on `bracket.step`; Tools > Options > Mesh > General:
 Element size factor = {P:size_factor}, Enter; Mesh > 3D once in each (screenshot both); File >

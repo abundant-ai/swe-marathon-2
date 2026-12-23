@@ -13,8 +13,11 @@ All of these must hold, on duct.geo: (1) Mesh > Define > Transfinite > Curve wit
 and right), then Transfinite > Surface on surface 1 and Mesh > Define > Recombine on surface 1,
 appends the equivalent Transfinite and Recombine commands to duct.geo in both (`/cua/bin/inspect
 diff`; synonymous valid `.geo` syntax that produces the exact same structured grid is acceptable);
-(2) Mesh > 2D then draws a regular grid of {P:nx}-1 by {P:ny}-1 quadrangles in the inlet block in
-both; (3) Tools > Statistics shows the same numbers of nodes, triangles and quadrangles in both.
+(2) Mesh > 2D then draws an exact regular grid of {P:nx}-1 by {P:ny}-1 quadrangles in the inlet
+block (surface 1) in both; (3) Tools > Statistics shows matching numbers of nodes, triangles and
+quadrangles in both (for an independent clean-room 2D mesher, the structured inlet block must still
+have the exact ({P:nx}-1)x({P:ny}-1) quad count while unstructured triangle/node counts on surface 2
+may be comparable).
 
 Steps, the same in both programs: start both on `duct.geo`; Tools > Options > Geometry > Visibility:
 set Label type = Elementary tag and turn curve labels on; Mesh > Define > Transfinite > Curve: set
@@ -33,7 +36,7 @@ meeting the conditions (a step was not done, or no screenshot follows the action
   '''
 Only this case: the regular grid of {P:nx}-1 by {P:ny}-1 quadrangles is drawn alike in the inlet
 block, but the appended commands in duct.geo are not equivalent or one or more of the three named
-counts (nodes, triangles, quadrangles) differ.
+counts (nodes, triangles, quadrangles) differ beyond the clean-room allowances in the description.
 ''',
   '''
 Every condition is shown to hold for the submission and to match the reference.

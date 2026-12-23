@@ -94,10 +94,12 @@ def test_numdiff_opt_ignores_volatile_window_and_cputime_keys(tmp_path):
     b = tmp_path / "b.opt"
     a.write_text(
         "General.GraphicsWidth = 800;\nGeneral.PositionX = 50;\nMesh.CpuTime = 0.289;\n"
+        "Mesh.NbNodes = 1200;\nMesh.NbTriangles = 500;\nMesh.MinQuality = 0.41;\nMesh.AvgQuality = 0.85;\n"
         'General.BuildOptions = "64Bit OCC";\nMesh.Algorithm = 6;\n'
     )
     b.write_text(
         "General.GraphicsWidth = 810;\nGeneral.PositionX = 900;\nMesh.CpuTime = 0.512;\n"
+        "Mesh.NbNodes = 1280;\nMesh.NbTriangles = 540;\nMesh.MinQuality = 0.45;\nMesh.AvgQuality = 0.87;\n"
         'General.BuildOptions = "64Bit Clean";\nMesh.Algorithm = 6;\n'
     )
     rc, msg = inspect_tool.numdiff_files(a, b, opt_mode=True)
@@ -107,3 +109,18 @@ def test_numdiff_opt_ignores_volatile_window_and_cputime_keys(tmp_path):
     c.write_text(b.read_text().replace("Mesh.Algorithm = 6;", "Mesh.Algorithm = 5;"))
     rc2, msg2 = inspect_tool.numdiff_files(a, c, opt_mode=True)
     assert rc2 == 1 and "DIFF:" in msg2
+
+
+def test_resolve_confined_ignores_non_path_args_even_under_cua_cwd(tmp_path, monkeypatch, capsys):
+    sub, _, _ = _setup_sandbox(tmp_path, monkeypatch)
+    # Non-path tokens like grep patterns or ImageMagick args must never resolve via cwd
+    for token in ("sub", "ref", "models", "AE", "8%", "20", "null:"):
+        assert inspect_tool._resolve_confined(token, str(tmp_path)) is None
+        assert inspect_tool._resolve_confined(token, str(sub)) is None
+    # Explicit '.' / '..' are still treated as paths and confined
+    assert inspect_tool._resolve_confined(".", str(sub)) == ("sub", [])
+    # End-to-end: `inspect grep sub /cua/sub/heatsink.geo` works when cwd is parent of sub
+    (sub / "heatsink.geo").write_text("// sub mesh\nPoint(1) = {0,0,0};\n")
+    monkeypatch.chdir(tmp_path)
+    assert inspect_tool.main(["grep", "sub", str(sub / "heatsink.geo")]) == 0
+    assert "sub mesh" in capsys.readouterr().out

@@ -33,7 +33,8 @@ show the submission meeting the conditions (a step was not done, or no screensho
 action).
 ''',
   '''
-Only this case: (1) holds but Coherence or the mesh differ.
+Only this case: (1) holds, but Coherence fails or the mesh differs beyond the clean-room allowances
+in the description.
 ''',
   '''
 Every condition is shown to hold for the submission and to match the reference.
@@ -71,7 +72,8 @@ not describe; or the screenshots and command output do not show the submission m
 conditions (a step was not done, or no screenshot follows the action).
 ''',
   '''
-Only this case: the dialog and the colouring match but the saved file differs.
+Only this case: the dialog and the colouring match, but the saved file fails beyond the clean-room
+allowances in the description.
 ''',
   '''
 Every condition is shown to hold for the submission and to match the reference.

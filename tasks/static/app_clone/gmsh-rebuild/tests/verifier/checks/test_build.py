@@ -28,8 +28,8 @@ def real_file(app: Path, p: Path, executable: bool) -> bool:
 def test_build(context: VerificationContext) -> CheckResult:
     """compile.sh as the agent's user, without network, within two hours, after prebuilt native
     files are deleted and the source is screened; then the built tree is screened (the stock gmsh.py
-    is staged separately for every case by grade.stage_api). Passes when bin/gmsh or
-    lib/libgmsh.so.4.15 is built, as a file or a link resolving inside the submission."""
+    is staged separately for every case by grade.stage_api). Passes when bin/gmsh and
+    lib/libgmsh.so.4.15 are built, as files or links resolving inside the submission."""
     ok, why = _build(context)
     kill_user(context.uid)
     return CheckResult("build", "passed" if ok else "failed", why)

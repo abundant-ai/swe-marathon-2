@@ -263,7 +263,7 @@ def gen_fmt():
     for vname, v in VIEWS.items():
         for pf in range(0, 11):
             case("fmt", f"view_fmt{pf}_{vname}",
-                 f'$GMSH {v.name} -0 -nopopup -string "PostProcessing.Format={pf};" -o out.pos ; ls', [v])
+                 f'$GMSH {v.name} -0 -nopopup -string "PostProcessing.Format={pf};" -o out.pos; rc=$?; ls; exit $rc', [v])
         for ext in ["pos", "msh", "txt", "x3d", "stl", "vtk"]:
             case("fmt", f"view_ext_{ext}_{vname}", f"$GMSH {v.name} -0 -nopopup -o out.{ext}", [v])
 

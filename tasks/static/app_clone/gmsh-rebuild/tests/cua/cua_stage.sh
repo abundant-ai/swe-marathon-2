@@ -56,7 +56,7 @@ if setpriv --reuid=10001 --regid=10001 --clear-groups unshare --user --map-curre
   NS="unshare --user --map-current-user --net --"
 elif setpriv --reuid=10001 --regid=10001 --clear-groups python3 -I /cua/bin/nonet.py true 2>/dev/null; then
   NS="python3 -I /cua/bin/nonet.py"
-elif ! iptables -C OUTPUT ! -o lo -m owner --uid-owner 10001 -j REJECT 2>/dev/null; then
+elif ! { iptables -C OUTPUT ! -o lo -m owner --uid-owner 10001 -j REJECT 2>/dev/null && ip6tables -C OUTPUT ! -o lo -m owner --uid-owner 10001 -j REJECT 2>/dev/null; }; then
   echo "refused: the submission's network cannot be cut here" >&2; exit 1
 fi
 setsid setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i PATH=/usr/bin:/bin DISPLAY=:2 \

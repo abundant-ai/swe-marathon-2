@@ -41,8 +41,8 @@ show the submission meeting the conditions (a step was not done, or no screensho
 action).
 ''',
   '''
-Only this case: a 3D mesh appears and looks alike but some numbers differ or the order-2 files
-differ.
+Only this case: a 3D mesh appears and looks alike, but the statistics or order-2 export fail beyond
+the clean-room allowances in the description.
 ''',
   '''
 Every condition is shown to hold for the submission and to match the reference.
@@ -75,12 +75,14 @@ view); then Mesh > Optimize 3D (Netgen) once in each tree, press Update in the s
 '''
 levels = [
   '''
-No higher level applies: quality numbers are missing or differ; or a condition fails in a way level
-1 does not describe; or the screenshots and command output do not show the submission meeting the
-conditions (a step was not done, or no screenshot follows the action).
+No higher level applies: quality numbers are missing or fail beyond the clean-room allowances in the
+description; or a condition fails in a way level 1 does not describe; or the screenshots and command
+output do not show the submission meeting the conditions (a step was not done, or no screenshot
+follows the action).
 ''',
   '''
-Only this case: (1) holds but the plot or the optimisation differ.
+Only this case: (1) holds, but the plot or the optimisation fail beyond the clean-room allowances in
+the description.
 ''',
   '''
 Every condition is shown to hold for the submission and to match the reference.

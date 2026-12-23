@@ -69,6 +69,8 @@ _OPT_VOLATILE_LINE = re.compile(
     rb"General\.SessionFileName|"
     rb"General\.DefaultFileName|"
     rb"Mesh\.CpuTime|"
+    rb"Mesh\.Nb\w+|"
+    rb"Mesh\.(?:Min|Avg)Quality|"
     rb"[\w.]*(?:Position|Width|Height)\b"
     rb")\s*="
 )
@@ -76,10 +78,14 @@ _OPT_VOLATILE_LINE = re.compile(
 
 def _resolve_confined(arg: str, cwd: str) -> tuple[str, list[str]] | None:
     """If `arg` targets a path under ALLOWED_ROOTS, return (side, relative_parts).
-    Raises ValueError if `arg` looks like a path escaping ALLOWED_ROOTS."""
+    Non-path arguments (grep patterns, compare metric/fuzz values) without `/` and not
+    `.`/`..` return None without consulting cwd. Raises ValueError if a path argument
+    escapes ALLOWED_ROOTS."""
     if arg == "null:":
         return None
-    looks_like_path = arg.startswith("/") or ".." in arg.split("/") or "/" in arg
+    looks_like_path = arg.startswith("/") or "/" in arg or arg in (".", "..")
+    if not looks_like_path:
+        return None
     norm = os.path.normpath(os.path.join(cwd, arg))
     for side, root in ALLOWED_ROOTS.items():
         root_norm = os.path.normpath(root)
@@ -91,9 +97,7 @@ def _resolve_confined(arg: str, cwd: str) -> tuple[str, list[str]] | None:
             if any(p == ".." for p in parts):
                 raise ValueError(f"inspect: invalid path: {arg}")
             return side, parts
-    if looks_like_path:
-        raise ValueError(f"inspect: path outside /cua/{{sub,ref,models}} is not allowed: {arg}")
-    return None
+    raise ValueError(f"inspect: path outside /cua/{{sub,ref,models}} is not allowed: {arg}")
 
 
 def _open_dir_confined(side: str, parts: list[str]) -> int:
