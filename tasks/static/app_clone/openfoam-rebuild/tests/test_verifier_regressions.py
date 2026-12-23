@@ -425,25 +425,29 @@ def test_foamfile_dict_bare_list_none_sentinel_distinct_from_literal_none(
 # ---- 6. Trailing-decimal float notation in compare_lines ----
 
 
-def test_compare_lines_accepts_trailing_decimal_floats_safely() -> None:
-    """Trailing-decimal floats (1. vs 1.0, 2. vs 2.0) match while sentence-ending ints stay strict."""
-    assert C.compare_lines(["1."], ["1.0"]).ok
-    assert C.compare_lines(["1.0"], ["1."]).ok
-    assert C.compare_lines(["2."], ["2.0"]).ok
-    assert C.compare_lines(["2.0"], ["2."]).ok
-    assert C.compare_lines(["0."], ["0.0"]).ok
-    assert C.compare_lines(["0.0"], ["0."]).ok
-    assert C.compare_lines(["x = -3., y = 1."], ["x = -3.0, y = 1.0"]).ok
+def test_compare_lines_sentence_periods_and_exponent_floats() -> None:
+    """Exponent trailing-decimal floats (1.e-05) match while sentence-ending periods stay punctuation."""
+    assert C.compare_lines(["p = 1.e-05"], ["p = 1e-05"]).ok
+    assert C.compare_lines(["p = 1e-05"], ["p = 1.e-05"]).ok
+    assert C.compare_lines(
+        ["Maximum Courant number is 1."], ["Maximum Courant number is 1.0."]
+    ).ok
+    assert C.compare_lines(
+        ["Maximum Courant number is 1.0."], ["Maximum Courant number is 1."]
+    ).ok
 
-    # Sentence-ending integers and distinct values must still fail.
+    # Sentence-ending integers (including 6+ digits) must remain exact integers.
+    assert not C.compare_lines(
+        ["Number of cells: 125000."], ["Number of cells: 125001."]
+    ).ok
+    assert C.compare_lines(
+        ["Number of cells: 125000."], ["Number of cells: 125000."]
+    ).ok
     assert not C.compare_lines(["Found 2."], ["Found 3."]).ok
     assert C.compare_lines(["Found 2."], ["Found 2."]).ok
     assert not C.compare_lines(["Found 10."], ["Found 11."]).ok
     assert not C.compare_lines(["n 10"], ["n 11."]).ok
-    assert not C.compare_lines(["0."], ["1."]).ok
-    assert not C.compare_lines(["1."], ["1.1"]).ok
     assert not C.compare_lines(["9007199254740993."], ["9007199254740992."]).ok
-    assert C.compare_lines(["9007199254740993."], ["9007199254740993.0"]).ok
 
     # Existing decimal + sentence period and non-numeric dotted tokens stay intact.
     assert C.compare_lines(["Time = 0.005."], ["Time = 0.006."]).ok

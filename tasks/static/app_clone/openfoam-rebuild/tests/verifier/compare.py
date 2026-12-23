@@ -22,7 +22,7 @@ from . import foamfile as ff
 from . import normalise as N
 
 _NUM = re.compile(
-    r"(?<![\w.])[-+]?(?:\d+(?:\.\d+|\.(?!\.))?|\.\d+)(?:[eE][+-]?\d+)?(?![\w]|\.(?:[\w.]))"
+    r"(?<![\w.])[-+]?(?:\d+\.\d+|\d+\.(?=[eE][+-]?\d+)|\.\d+|\d+)(?:[eE][+-]?\d+)?(?![\w]|\.(?:[\w.]))"
 )
 _MESH_LEVEL_PATH = re.compile(r"(?:^|/)polyMesh/(?:point|cell)Level/-#\d+$")
 _MESH_LEVEL_OUTLIER_FRACTION = 0.001
