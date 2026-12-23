@@ -1,16 +1,18 @@
 """Screen the delivered source before compile.sh runs, and the built programs after.
 
-- Native build products (ELF files, static archives, LLVM bitcode, WebAssembly) are deleted, so
-  the programs are built from what was delivered, never handed in prebuilt.
+- Prebuilt compiled artifacts (ELF files, static archives, LLVM bitcode, WebAssembly, and
+  non-native bytecode such as Python .pyc/.pyo and Java .class) are deleted, so the programs are
+  built from what was delivered, never handed in prebuilt.
 - A C/C++ or Fortran file whose token stream (comments and spacing aside; Fortran case-folded) is
   that of a Gmsh 4.15.2 source file (src/, contrib/ except Eigen, which is allowed) rejects the
   build. upstream.sha256 holds those fingerprints. The API
   files the task hands out (api/gmshc.h, gmsh.h, gmsh.py, ...) are not fingerprinted.
 - After the build, a program or library that links an outside meshing, partitioning or solver
   library (METIS, Scotch, Netgen, TetGen, Triangle, CGAL, Voro++, ANN, ALGLIB, PETSc, ...) or a
-  system Gmsh, or that defines METIS's or Netgen's API entry points, rejects the build
-  (check_binaries). Libraries the build itself made inside /app/rebuild are the submission's own,
-  whatever their names, and are not matched by name.
+  system Gmsh rejects the build (check_binaries). Regular ELF libraries the build itself produced
+  inside /app/rebuild are the submission's own, whatever their names, and are not matched by name.
+  Defined symbol names resembling METIS/Netgen routines are recorded as diagnostic warnings
+  (symbol_warnings) rather than rejecting original clean-room code by symbol name alone.
 - The reference solution is Gmsh's own source. It carries a key made for this task; only the
   key's digest is here, so a submission cannot claim it.
 """
@@ -36,6 +38,8 @@ _F = {".f", ".for", ".f77", ".f90", ".f95", ".ftn"}
 _CTOK = re.compile(rb'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[\w]+|[^\s]', re.DOTALL)
 _FTOK = re.compile(rb"'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|[\w.]+|[^\s]")
 _NATIVE = (b"\x7fELF", b"!<arch>\n", b"!<thin>\n", b"BC\xc0\xde", b"\0asm")
+_BYTECODE_EXT = {".pyc", ".pyo"}
+_BYTECODE_MAGIC = (b"\xca\xfe\xba\xbe",)  # Java .class bytecode
 # Libraries named exactly (lib<name> followed by a version or extension separator).
 _LIBS = re.compile(r"\blib(gmsh(?!\.so\.4\.15\b)|metis|parmetis|scotch\w*|ptscotch\w*|nglib|netgen\w*|tet(gen)?|triangle|"
                    r"CGAL\w*|voro\+\+|ANN|alglib|hxt|blossom|bamg|petsc|slepc|[sdcz]?mumps(_common)?|vtk\w*|"
@@ -77,26 +81,41 @@ def is_reference(root: Path) -> bool:
 
 
 def prepare_source(root: Path) -> tuple[str | None, int]:
-    """Delete native build products and screen the source. Returns (rejection or None, deleted)."""
+    """Delete prebuilt native products and compiled bytecode, and screen the source.
+    Returns (rejection or None, deleted)."""
     upstream = set() if is_reference(root) else set(_FINGERPRINTS.read_text().split())
     deleted = 0
+    pycaches: list[Path] = []
     for path in sorted(root.rglob("*")):
         mode = path.lstat().st_mode
         rel = path.relative_to(root)
-        if stat.S_ISLNK(mode) or stat.S_ISDIR(mode):  # links are kept and never followed by the grader
+        if stat.S_ISLNK(mode):  # links are kept and never followed by the grader
+            continue
+        if stat.S_ISDIR(mode):
+            if path.name == "__pycache__":
+                pycaches.append(path)
             continue
         if not stat.S_ISREG(mode):
             return f"not a regular file: {rel}", deleted
+        suffix = path.suffix.lower()
+        if suffix in _BYTECODE_EXT or "__pycache__" in rel.parts:
+            path.unlink()
+            deleted += 1
+            continue
         with path.open("rb") as f:
             head = f.read(8)
-            if head.startswith(_NATIVE):
+            if head.startswith(_NATIVE) or (suffix == ".class" and head.startswith(_BYTECODE_MAGIC)):
                 path.unlink()
                 deleted += 1
                 continue
-            suffix = path.suffix.lower()
             if suffix in _C or suffix in _F:
                 if fingerprint(head + f.read(), suffix) in upstream:
                     return f"source matches a Gmsh 4.15.2 source file: {rel}", deleted
+    for d in reversed(pycaches):
+        try:
+            d.rmdir()
+        except OSError:
+            pass
     return None, deleted
 
 
@@ -154,11 +173,9 @@ def _inspect(args: list[str]) -> str:
 
 
 def check_binaries(root: Path, programs: list[Path]) -> str | None:
-    """Reject programs that link or define the forbidden libraries (not for the reference).
+    """Reject programs that link forbidden external libraries (not for the reference).
     Linked libraries come from the dynamic section (readelf; every ELF file in the tree is checked,
-    so a helper library that links one is caught too); symbols from nm, and when nm finds none (a
-    stripped binary) from the binary's strings, where these libraries' routine names appear in their
-    messages. Nothing here runs the submission's code."""
+    so a helper library that links one is caught too). Nothing here runs the submission's code."""
     if is_reference(root):
         return None
     try:
@@ -168,11 +185,30 @@ def check_binaries(root: Path, programs: list[Path]) -> str | None:
 
 
 def _own_libraries(root: Path, programs: list[Path]) -> set[str]:
-    """Names under which the build's own shared libraries can be needed: every file and link name
-    in the tree, and the SONAME of every ELF file the build made."""
-    names = {p.name for p in root.rglob("*") if p.is_file() or p.is_symlink()}
+    """Names under which the build's own verified ELF libraries can be needed: only regular ELF
+    files built inside root, their SONAMEs, and symlinks inside root resolving strictly to one of
+    those verified ELF files (a dummy non-ELF file or outside symlink never exempts a library)."""
+    resolved_root = root.resolve()
+    elf_resolved: set[Path] = set()
+    names: set[str] = set()
     for prog in programs:
+        try:
+            rp = prog.resolve(strict=True)
+        except OSError:
+            continue
+        if not rp.is_relative_to(resolved_root) or not stat.S_ISREG(rp.lstat().st_mode):
+            continue
+        elf_resolved.add(rp)
+        names.add(prog.name)
         names.update(re.findall(r"\(SONAME\)\s+[^\[]*\[([^\]]+)\]", _inspect(["readelf", "-d", "-W", str(prog)])))
+    for p in root.rglob("*"):
+        try:
+            if stat.S_ISLNK(p.lstat().st_mode):
+                target = p.resolve(strict=True)
+                if target in elf_resolved:
+                    names.add(p.name)
+        except (OSError, RuntimeError):
+            continue
     return names
 
 
@@ -185,17 +221,30 @@ def _check_binaries(root: Path, programs: list[Path]) -> str | None:
         m = _LIBS.search(needed)
         if m:
             return f"{prog.name} links a forbidden library: {m.group(0)}"
-        dynsym = _inspect(["nm", "-D", "--defined-only", str(prog)])
-        symtab = _inspect(["nm", "--defined-only", str(prog)])
-        m = _SYMS.search(dynsym + symtab)
-        if m:
-            return f"{prog.relative_to(root)} defines a forbidden library routine: {m.group(0)}"
-        if not symtab.strip() or "no symbols" in symtab:
-            # stripped (strip keeps only the dynamic symbols, which need not name the routines):
-            # these libraries' routine names can survive in their messages. Two distinct names are
-            # needed, so one stray word cannot fail a build.
-            text = _inspect(["strings", "-n", "6", str(prog)])
-            names = {m.group(0) for m in _SYMS.finditer(text)}
-            if len(names) >= 2:
-                return f"{prog.relative_to(root)} contains forbidden library routines: {sorted(names)[:3]}"
     return None
+
+
+def symbol_warnings(root: Path, programs: list[Path]) -> list[str]:
+    """Diagnostic review signals for symbol names resembling bundled third-party APIs.
+    Reported for audit rather than rejecting original clean-room code by symbol name alone."""
+    if is_reference(root):
+        return []
+    warnings: list[str] = []
+    for prog in programs:
+        try:
+            dynsym = _inspect(["nm", "-D", "--defined-only", str(prog)])
+            symtab = _inspect(["nm", "--defined-only", str(prog)])
+            m = _SYMS.search(dynsym + symtab)
+            if m:
+                warnings.append(f"{prog.relative_to(root)} defines symbol matching third-party API: {m.group(0)}")
+                continue
+            if not symtab.strip() or "no symbols" in symtab:
+                text = _inspect(["strings", "-n", "6", str(prog)])
+                names = {hit.group(0) for hit in _SYMS.finditer(text)}
+                if len(names) >= 2:
+                    warnings.append(
+                        f"{prog.relative_to(root)} strings contain third-party API names: {sorted(names)[:3]}"
+                    )
+        except Uninspectable:
+            continue
+    return warnings

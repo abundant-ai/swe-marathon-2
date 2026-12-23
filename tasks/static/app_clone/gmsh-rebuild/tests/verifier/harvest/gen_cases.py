@@ -120,7 +120,7 @@ def gen_cli():
     # files and views
     case("cli", "merge_views", "$GMSH t1.geo view1.pos view2.pos -2 -nopopup -o out.msh", [t(1), VIEWS["v1"], VIEWS["v2"]])
     case("cli", "combine", "$GMSH view1.pos view1.pos -combine -nopopup -0 -o out.pos", [VIEWS["v1"]])
-    case("cli", "convert", "$GMSH -convert view1.pos view5.msh -nopopup; ls", [VIEWS["v1"], VIEWS["v5"]])
+    case("cli", "convert", "$GMSH -convert view1.pos view5.msh -nopopup; rc=$?; ls; exit $rc", [VIEWS["v1"], VIEWS["v5"]])
     case("cli", "new", "$GMSH t1.geo -new t5.geo -2 -nopopup -o out.msh", [t(1), t(5)])
     case("cli", "merge", "$GMSH t1.geo -merge view1.pos -2 -nopopup -o out.msh", [t(1), VIEWS["v1"]])
     case("cli", "open", "$GMSH -open t1.geo -2 -nopopup -o out.msh", [t(1)])

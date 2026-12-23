@@ -6,10 +6,11 @@ changed in its working folder. Two outputs match when:
 - text (meshes, scripts, logs, SVG/EPS/...): equal after masking run times, dates, rates, memory
   figures, temporary paths, build details and the path of gmsh.py; or the same once numbers are
   ignored, with every number within a relative 1e-6 (absolute 1e-12 near zero);
-- images (PNG, JPEG, GIF, PPM, ...): same size, and at most 0.1 % of pixels differ by more than
-  2 % of the colour range (ImageMagick `compare -fuzz 2% -metric AE`); whole-screen GUI
-  screenshots (shot_*.png) have the main window's status bar (rows 670-700, the wall/CPU times)
-  blanked first;
+- images (PNG, JPEG, GIF, PPM, ...): same size (and frame count for multi-frame GIFs), and at most
+  0.1 % of pixels per frame differ by more than 2 % of the colour range (ImageMagick `compare
+  -fuzz 2% -metric AE`); whole-screen GUI screenshots (shot_*.png) have only the main window's
+  status-bar message text region (the wall/CPU times, leaving status buttons unmasked) blanked;
+- raw YUV images (.yuv): same length, at most 0.1 % of samples differ by more than 2 % of range;
 - PDF: rendered by Ghostscript (72 dpi), the same number of pages, each page as an image;
 - .svgz/.epsz: decompressed, then as text;
 - CGNS/MED (HDF5): `h5dump` text dumps compared as text;
@@ -30,22 +31,41 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+_MEM_VAL = re.compile(
+    rb"0x[0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*(?:[KMGT]i?[Bb]|bytes)\b"
+)
+_MEM_HEAD = re.compile(
+    rb"^(\s*(?:usage\s*)?[:=]?\s*)[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", re.I
+)
+_STEP_STR = rb"(?:'(?:''|[^'])*'|\$)"
+
+
+def _mask_memory_line(m: re.Match) -> bytes:
+    rest = _MEM_VAL.sub(b"N", m.group(2))
+    rest = _MEM_HEAD.sub(rb"\1N", rest)
+    return m.group(1) + rest
+
+
 MASKS = [
     (re.compile(rb"\((Wall|CPU)[^)]*\)"), b"(TIME)"),
     (re.compile(rb"(Started|Stopped) on .*"), rb"\1 on DATE"),
     (re.compile(rb"\b\d+(\.\d+)?(e[-+]?\d+)? ?s(econds)?\b"), b"Ns"),
-    # memory figures change from run to run: the numbers after the word are masked, the words kept
-    # (an API script's "total memory > 0: True" keeps its answer)
-    (re.compile(rb"([Mm]emory)([^\n]*)"),
-     lambda m: m.group(1) + re.sub(rb"0x[0-9a-fA-F]+|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", b"N", m.group(2))),
+    # memory figures change from run to run: mask memory sizes, addresses and leading memory
+    # numbers without clobbering unrelated trailing counts or words
+    (re.compile(rb"([Mm]emory)([^\n]*)"), _mask_memory_line),
     (re.compile(rb"\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d [\d:]{8} \d{4}\b"), b"DATE"),
     (re.compile(rb"/(?:private/var/folders/[^/]+/[^/]+/T|tmp)/tmp[._]?\w+"), b"/tmp/X"),
-    (re.compile(rb"FILE_NAME\(.*?\);", re.S), b"FILE_NAME(MASKED);"),   # STEP header time stamp
+    # STEP FILE_NAME: normalize only argument 1 (file path/name) and argument 2 (timestamp),
+    # preserving author, organization, preprocessor version, originating system and authorization
+    (re.compile(rb"(FILE_NAME\s*\(\s*)" + _STEP_STR + rb"(\s*,\s*)" + _STEP_STR + rb"(\s*,.*?\)\s*;)", re.S),
+     rb"\1'PATH'\2'DATE'\3"),
     (re.compile(rb"\b[\d.]+(e[-+]?\d+)? sec\.?"), b"N sec"),             # "created in 0.03 sec."
     (re.compile(rb"\(\d+(\.\d+)? [A-Za-z]+/s\)"), b"(RATE)"),           # "(379384 tets/s)"
-    (re.compile(rb"(Info\s*:\s*t[A-Za-z]+\s*=\s*)[\d.]+"), rb"\1TIME"),       # HXT phase timings
+    (re.compile(rb"(Info\s*:\s*t[A-Z][A-Za-z0-9]*\s*=\s*)[\d.]+(?:[eE][-+]?\d+)?"), rb"\1TIME"),  # HXT phase timings
     (re.compile(rb"CreationDate[^\n]*"), b"CreationDate MASKED"),        # SVG, PDF, EPS/PS headers
     (re.compile(rb"(Build date|Build host|Packager|Packaged by|Build options)\s*:[^\n]*"), rb"\1 : MASKED"),
+    (re.compile(rb"(General\.Build(?:Options|Info)\s*=\s*)(['\"])[^'\"\n]*\2"), rb"\1\2MASKED\2"),
+    (re.compile(rb"(Mesh\.CpuTime\s*=\s*)[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"), rb"\1TIME"),
     (re.compile(rb"\"?/(?:opt/gold/lib|app/rebuild/lib|tmp/gmsh-api-\w+)/gmsh\.py\"?"), b"GMSH_PY"),  # tracebacks
     # General.ExecutableFileName is the path of whatever runs the code (the program, or the Python
     # that loaded the library): any value, in an option file or printed by a script
@@ -54,22 +74,24 @@ MASKS = [
     (re.compile(rb"/work/[\w.+-]+/"), b""),
     # paths of the program under test; the submission may keep its executable anywhere in its tree
     # (bin/gmsh may be a link or a launcher) and print that path where Gmsh prints its own: under
-    # any name where Gmsh prints the program it was started as, under the name gmsh elsewhere
-    (re.compile(rb"(Running '|Usage:\s+)/app/rebuild/[^\s']+"), rb"\1GMSH_PREFIX/gmsh"),
+    # any name where Gmsh prints the program it was started as, or bare 'gmsh', under gmsh elsewhere
+    (re.compile(rb"(Running '|Usage:\s+)(?:/app/rebuild/[^\s']+|gmsh(?=$|[\s']))"), rb"\1GMSH_PREFIX/gmsh"),
     (re.compile(rb"/app/rebuild(?:/[\w.+-]+)+/gmsh(?![\w.-])"), b"GMSH_PREFIX/gmsh"),
     (re.compile(rb"/(?:opt/gold|app/rebuild)/(?:bin|lib)\b"), b"GMSH_PREFIX"),
 ]
-IMG_EXT = {".png", ".jpg", ".jpeg", ".gif", ".ppm", ".pnm", ".pgm", ".bmp", ".tga", ".yuv"}
+IMG_EXT = {".png", ".jpg", ".jpeg", ".gif", ".ppm", ".pnm", ".pgm", ".bmp", ".tga"}
 TEXT_EXT = {".eps", ".ps", ".pgf", ".geo", ".msh", ".pos", ".geo_unrolled", ".opt", ".vtk", ".stl", ".unv",
             ".inp", ".mesh", ".bdf", ".p3d", ".wrl", ".ply2", ".obj", ".off", ".dat", ".txt", ".csv", ".x3d",
             ".svg", ".tex", ".stp", ".step", ".igs", ".iges", ".log", ".json", ".py", ".m", ".su2", ".key",
             ".neu", ".diff", ".ir3", ".brep", ".xao", ".rad", ".celum", ".tochnog", ".ply", ".off"}
-NUM = re.compile(rb"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+NUM = re.compile(rb"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+|[dD][+-]\d+)?")
 WHOLE = re.compile(rb"[-+]?\d+")
 REL_TOL, ABS_TOL = 1e-6, 1e-12
 PIXEL_SHARE, FUZZ = 0.001, "2%"
 NUMERIC_MAX = 64 * 2**20       # larger text files must match after masking (no number-by-number pass)
-STATUS_BAR = "rectangle 0,670 1600,700"
+# Only the status-bar message text region inside the default 800x650 main window at (50,50),
+# keeping all status-bar buttons (x=50..255) and adjacent dialogs (x>850) unmasked
+STATUS_BAR = "rectangle 260,674 850,698"
 
 
 def mask(b: bytes) -> bytes:
@@ -279,12 +301,14 @@ def numbers_close(a: bytes, b: bytes) -> bool:
                 return False
             continue
         try:
-            fx, fy = float(x), float(y)
+            fx = float(x.replace(b"D", b"e").replace(b"d", b"e"))
+            fy = float(y.replace(b"D", b"e").replace(b"d", b"e"))
         except ValueError:
             return False
-        if (wx or wy) and fx == fy:
-            # the same value, written as a whole number on one side only ("2" against "2.0" or "2e0"):
-            # a different format, not round-off, which always changes the value
+        if (wx or wy) and fx == fy and fx != 0.0:
+            # a nonzero whole number written as a real on one side only ("2" against "2.0" or "2e0"):
+            # a different format, not round-off; zero ("0" against "0.0" or "-0.0") is allowed since
+            # floating-point coordinates landing on zero may format either way
             return False
         # fail closed: an overflow (1e999 -> inf) or nan never matches a different number
         if not (math.isfinite(fx) and math.isfinite(fy)
@@ -329,14 +353,15 @@ class _Box:
 
 
 def _ae_in(box: _Box, ia: str, ib: str, blank: bool) -> tuple[int, int] | None:
-    """(differing pixels, total pixels) of two images in the box, or None if not comparable."""
+    """(differing pixels, total pixels) of two single-frame images in the box, or None if not comparable."""
     if blank:
         for src in (ia, ib):
             box.run(["convert", src, "-fill", "black", "-draw", STATUS_BAR, src], check=True)
-    size = box.run(["identify", "-format", "%w %h\n", ia], text=True, check=True).stdout.split()
-    size_b = box.run(["identify", "-format", "%w %h\n", ib], text=True, check=True).stdout.split()
-    if size[:2] != size_b[:2]:
+    lines_a = box.run(["identify", "-format", "%w %h\n", ia], text=True, check=True).stdout.strip().splitlines()
+    lines_b = box.run(["identify", "-format", "%w %h\n", ib], text=True, check=True).stdout.strip().splitlines()
+    if not lines_a or lines_a != lines_b:
         return None
+    size = lines_a[0].split()
     r = box.run(["compare", "-fuzz", FUZZ, "-metric", "AE", ia, ib, "null:"], text=True)
     return int(float(r.stderr.strip().split()[0])), int(size[0]) * int(size[1])
 
@@ -345,12 +370,52 @@ def same_image(pa: Path, pb: Path) -> bool:
     if pa.read_bytes() == pb.read_bytes():
         return True
     ext = Path(pa).suffix.lower()
+    blank = Path(pa).name.startswith("shot_")
     try:
         with _Box({f"a{ext}": pa, f"b{ext}": pb}) as box:
-            r = _ae_in(box, f"a{ext}", f"b{ext}", Path(pa).name.startswith("shot_"))
-        return r is not None and r[0] <= PIXEL_SHARE * r[1]
+            fa, fb = f"a{ext}", f"b{ext}"
+            lines_a = box.run(["identify", "-format", "%w %h\n", fa], text=True, check=True).stdout.strip().splitlines()
+            lines_b = box.run(["identify", "-format", "%w %h\n", fb], text=True, check=True).stdout.strip().splitlines()
+            if not lines_a or lines_a != lines_b:
+                return False
+            if len(lines_a) > 1:
+                # Multi-frame image (e.g. animated GIF): coalesce and check every frame
+                for tag, src in (("a", fa), ("b", fb)):
+                    box.run(["convert", src, "-coalesce", f"{tag}_f-%04d.png"], check=True)
+                frames_a = sorted(x for x in os.listdir(box.td) if x.startswith("a_f-"))
+                frames_b = sorted(x for x in os.listdir(box.td) if x.startswith("b_f-"))
+                if len(frames_a) != len(frames_b) or len(frames_a) != len(lines_a):
+                    return False
+                for pfa, pfb in zip(frames_a, frames_b):
+                    r = _ae_in(box, pfa, pfb, blank)
+                    if r is None or r[0] > PIXEL_SHARE * r[1]:
+                        return False
+                return True
+            r = _ae_in(box, fa, fb, blank)
+            return r is not None and r[0] <= PIXEL_SHARE * r[1]
     except (subprocess.SubprocessError, OSError, ValueError, IndexError):
         return False
+
+
+def same_yuv(a: bytes, b: bytes) -> bool:
+    """Raw YUV or YUV4MPEG2 comparison: same size (and Y4M header), at most PIXEL_SHARE of
+    samples differing by more than 2% of 255 (5 levels)."""
+    if a == b:
+        return True
+    if not a or len(a) != len(b):
+        return False
+    if a.startswith(b"YUV4MPEG2") or b.startswith(b"YUV4MPEG2"):
+        ka, kb = a.find(b"\n"), b.find(b"\n")
+        if ka < 0 or ka != kb or a[:ka] != b[:kb]:
+            return False
+    max_diff = int(PIXEL_SHARE * len(a))
+    diff = 0
+    for x, y in zip(a, b):
+        if x != y and abs(x - y) > 5:
+            diff += 1
+            if diff > max_diff:
+                return False
+    return True
 
 
 def same_pdf(pa: Path, pb: Path) -> bool:
@@ -412,6 +477,8 @@ def same_file(name: str, pa: Path, pb: Path) -> bool:
     if a == b:
         return True
     ext = Path(name).suffix.lower()
+    if ext == ".yuv":
+        return same_yuv(a, b)
     if ext in IMG_EXT:
         return same_image(pa, pb)
     if ext == ".pdf":

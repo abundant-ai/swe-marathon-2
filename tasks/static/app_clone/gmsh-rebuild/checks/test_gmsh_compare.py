@@ -128,3 +128,114 @@ def test_binary_vtk(tmp_path):
     q = list(p); q[0] = 0.1 * (1 + 1e-12)
     assert same(tmp_path, "out.vtk", vtk(p, (0, 1)), vtk(q, (0, 1)))
     assert not same(tmp_path, "out.vtk", vtk(p, (0, 1)), vtk(p, (1, 0)))
+
+
+def test_step_file_name_preserves_nonvolatile_metadata(tmp_path):
+    a = b"FILE_NAME('shape.step','2020-01-01T00:00:00',('someone'),('org'),'pp 1','harvest','none');\n"
+    b = b"FILE_NAME('/work/c/shape.step','2026-12-23T06:00:00',('someone'),('org'),'pp 1','harvest','none');\n"
+    assert same(tmp_path, "shape.step", a, b)
+    # multiline STEP FILE_NAME
+    ml_a = b"FILE_NAME(\n  'a.step',\n  '2020-01-01T00:00:00',\n  ('Author'),\n  ('Org'),\n  'OCC 7.8',\n  'Gmsh',\n  'None');\n"
+    ml_b = b"FILE_NAME(\n  'b.step',\n  '2026-12-23T06:00:00',\n  ('Author'),\n  ('Org'),\n  'OCC 7.8',\n  'Gmsh',\n  'None');\n"
+    assert same(tmp_path, "shape.step", ml_a, ml_b)
+    # changing nonvolatile metadata must fail
+    wrong_org = b"FILE_NAME('shape.step','2026-12-23T06:00:00',('someone'),('WRONG'),'pp 1','harvest','none');\n"
+    wrong_sys = b"FILE_NAME('shape.step','2026-12-23T06:00:00',('someone'),('org'),'pp 1','other','none');\n"
+    assert not same(tmp_path, "shape.step", a, wrong_org)
+    assert not same(tmp_path, "shape.step", a, wrong_sys)
+
+
+def test_bare_gmsh_usage_and_running_masked(tmp_path):
+    gold_u = b"Usage: /opt/gold/bin/gmsh [options] [files]\n"
+    assert same(tmp_path, "<log>", gold_u, b"Usage: gmsh [options] [files]\n")
+    assert not same(tmp_path, "<log>", gold_u, b"Usage: gmsh-wrong [options] [files]\n")
+    gold_r = b"Info : Running '/opt/gold/bin/gmsh t1.geo -2' [Gmsh 4.15.2]\n"
+    assert same(tmp_path, "<log>", gold_r, b"Info : Running 'gmsh t1.geo -2' [Gmsh 4.15.2]\n")
+
+
+def test_hxt_timing_mask_does_not_hide_counts(tmp_path):
+    assert same(tmp_path, "<log>", b"Info : tTet = 0.012\n", b"Info : tTet = 0.456\n")
+    assert not same(tmp_path, "<log>", b"Info : triangles = 123\n", b"Info : triangles = 999\n")
+    assert not same(tmp_path, "<log>", b"Info : tets = 10\n", b"Info : tets = 20\n")
+
+
+def test_memory_mask_preserves_trailing_counts(tmp_path):
+    assert same(tmp_path, "<log>", b"Info : Memory 50.5Mb, 404 nodes\n", b"Info : Memory 99.1Mb, 404 nodes\n")
+    assert not same(tmp_path, "<log>", b"Info : Memory 50.5Mb, 404 nodes\n", b"Info : Memory 50.5Mb, 999 nodes\n")
+
+
+def test_opt_build_options_and_cputime_masked(tmp_path):
+    a = b'General.BuildOptions = "64Bit OpenCASCADE";\nMesh.CpuTime = 0.221;\nMesh.Algorithm = 6;\n'
+    b = b'General.BuildOptions = "64Bit CleanRoom";\nMesh.CpuTime = 1.987;\nMesh.Algorithm = 6;\n'
+    assert same(tmp_path, "o.opt", a, b)
+    c = b'General.BuildOptions = "64Bit CleanRoom";\nMesh.CpuTime = 1.987;\nMesh.Algorithm = 5;\n'
+    assert not same(tmp_path, "o.opt", a, c)
+
+
+def test_unv_fortran_d_exponent_and_zero_formatting(tmp_path):
+    assert same(tmp_path, "o.unv", b"  1.0000000000000000D+00  2.5000000000000000D-01\n",
+                b"  9.9999999999999989D-01  2.5000000100000000D-01\n")
+    assert not same(tmp_path, "o.unv", b"  2.5000000000000000D-01\n", b"  2.6000000000000000D-01\n")
+    assert not same(tmp_path, "<log>", b"Mesh 3D\n", b"Mesh 2D\n")
+    # 0 vs 0.0 / -0.0 is allowed; nonzero whole vs float remains rejected
+    assert same(tmp_path, "o.msh", b"1 0 0.5\n", b"1 0.0 0.5\n")
+    assert same(tmp_path, "o.msh", b"1 0 0.5\n", b"1 -0.0 0.5\n")
+    assert not same(tmp_path, "o.msh", b"2 0 0.5\n", b"2.0 0 0.5\n")
+
+
+def test_yuv_comparison(tmp_path):
+    base = bytes([100] * 2000)
+    near = bytes([102] * 2000)
+    one_outlier = bytes([250]) + bytes([100] * 1999)
+    many_outliers = bytes([250] * 10) + bytes([100] * 1990)
+    assert same(tmp_path, "f.yuv", base, near)
+    assert same(tmp_path, "f.yuv", base, one_outlier)
+    assert not same(tmp_path, "f.yuv", base, many_outliers)
+    assert not same(tmp_path, "f.yuv", base, base[:-1])
+
+
+def test_multiframe_gif_checks_all_frames(tmp_path, monkeypatch):
+    class FakeProc:
+        def __init__(self, stdout="", stderr="", returncode=0):
+            self.stdout, self.stderr, self.returncode = stdout, stderr, returncode
+
+    class FakeBox:
+        def __init__(self, files):
+            self.td = str(tmp_path / "box")
+            Path(self.td).mkdir(exist_ok=True)
+            self.frame_diffs = {"a_f-0000.png": "0\n", "a_f-0001.png": "500\n"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def run(self, argv, **kw):
+            if argv[0] == "identify":
+                if argv[-1].endswith(".gif"):
+                    return FakeProc(stdout="10 10\n10 10\n")
+                return FakeProc(stdout="10 10\n")
+            if argv[0] == "convert" and "-coalesce" in argv:
+                tag = argv[-1].split("_")[0]
+                for i in range(2):
+                    (Path(self.td) / f"{tag}_f-{i:04d}.png").write_bytes(b"p")
+                return FakeProc()
+            if argv[0] == "compare":
+                return FakeProc(stderr=self.frame_diffs.get(argv[5], "0\n"))
+            return FakeProc()
+
+    monkeypatch.setattr(compare, "_Box", FakeBox)
+    pa, pb = tmp_path / "a.gif", tmp_path / "b.gif"
+    pa.write_bytes(b"GIF89a_1")
+    pb.write_bytes(b"GIF89a_2")
+    # Frame 1 has 500 differing pixels out of 100 -> must fail even though frame 0 had 0 diffs!
+    assert not compare.same_image(pa, pb)
+
+
+def test_status_bar_mask_leaves_buttons_unmasked():
+    # Status-bar controls sit at x=50..255; STATUS_BAR must start at x >= 260 and end <= 850
+    coords = compare.STATUS_BAR.split()[1:]
+    x0, y0 = map(int, coords[0].split(","))
+    x1, y1 = map(int, coords[1].split(","))
+    assert x0 >= 255 and x1 <= 860 and 670 <= y0 < y1 <= 700

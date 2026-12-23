@@ -131,3 +131,29 @@ def test_setarch_works_handles_eperm_and_missing_binary(monkeypatch):
 
     monkeypatch.setattr(grade.subprocess, "run", lambda *a, **kw: R(0))
     assert grade.setarch_works(None, False) is True
+
+
+def test_case_cmd_uses_nonet_fallback_when_netns_off(tmp_path):
+    nonet_p = tmp_path / "nonet.py"
+    cmd = grade.case_cmd("echo hi", uid=10001, aslr=False, netns=False, setarch=False, nonet_script=nonet_p)
+    assert cmd[0] == "/usr/bin/prlimit"
+    assert str(nonet_p) in cmd and "unshare" not in cmd
+
+
+def test_nonet_program_generates_bpf_filter():
+    from gmsh_verifier import nonet
+    if nonet.platform.machine() in nonet.ARCH:
+        code, count = nonet.program()
+        assert count > 0 and len(code) == count * 8
+
+
+def test_adapt_levelset_3d_mmg_has_invariant_checker():
+    root = Path(__file__).resolve().parents[1] / "tests/verifier/harvest/features/mesh/adapt_levelset_3d_mmg"
+    assert (root / "check_adapt.py").is_file()
+    cmd = (root / "cmd").read_text()
+    assert "check_adapt.py" in cmd and "&&" in cmd
+
+
+def test_io_step_header_preserves_file_name_and_exit_status():
+    cmd = (Path(__file__).resolve().parents[1] / "tests/verifier/harvest/features/occ/io_step_header/cmd").read_text()
+    assert "grep -v" not in cmd and "FILE_NAME" not in cmd and "&&" in cmd

@@ -8,17 +8,18 @@ import subprocess
 import sys
 
 from ..contracts import CheckResult, EvaluationError, VerificationContext
-from ..harness import kill_user, netns_works, reset_shared_paths
+from ..harness import kill_user, netns_works, nonet_works, reset_shared_paths
 
 
 def test_cases(context: VerificationContext) -> CheckResult:
     reset_shared_paths(context.run, context.uid)
     out = context.run / "grade"
     v = context.here / "verifier"
+    net_flag = ["--netns"] if netns_works(context.uid) else (["--nonet"] if nonet_works(context.uid) else [])
     cmd = [sys.executable, str(v / "grade.py"), str(context.data / "cases"), str(context.data / "tree"), str(out),
            "--cand", str(context.app), "--gold", str(context.gold), "--uid", str(context.uid),
            "--jobs", str(min(16, context.workers)), "--excluded", str(v / "data/excluded.json"),
-           *(["--netns"] if netns_works(context.uid) else [])]
+           *net_flag]
     log = context.output / "grade.log"
     try:
         with open(log, "w") as f:

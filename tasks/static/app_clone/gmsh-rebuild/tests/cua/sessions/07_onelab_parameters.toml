@@ -10,14 +10,19 @@ A parameter study through ONELAB.
 
 All of these must hold, on heatsink.geo: (1) the tree shows the Parameters group with the same four
 parameters (fin count, fin height, fin thickness, mesh size), values, ranges and widgets in both;
-(2) changing the fin count to {P:heatsink_nfin_new} rebuilds the model with that many fins in both;
-(3) Mesh > 3D then gives the same statistics (nodes, triangles, tetrahedra) in both.
+(2) changing the fin count to {P:heatsink_nfin_new} and pressing Enter rebuilds the model with that
+many fins immediately in both; (3) Mesh > 3D then gives matching (or, for an independent clean-room
+3D mesher, comparable non-degenerate) statistics (nodes, triangles, tetrahedra) in both.
 
-Steps, the same in both programs: start both on `heatsink.geo`; expand Parameters in each
-(screenshot both); click the range button (':') next to each numeric parameter to show its min : max
-: step, in both (screenshot both); set Fin count = {P:heatsink_nfin_new} with the same widget in
-each, press Enter (and Run once if the model has not been rebuilt; do the same in both) (screenshot
-both); Mesh > 3D once; Tools > Statistics (screenshot both).
+Steps, the same in both programs: start both on `heatsink.geo`; leave Parameters expanded if already
+open (or expand it) and widen both internal tree panes equally using the vertical splitter — without
+resizing either main window — until all four labels and default values are legible (screenshot
+both); click the range button (':') next to each numeric parameter in turn to show its min : max :
+step, cancelling between rows (screenshot each in both); set Fin count = {P:heatsink_nfin_new} with
+the same widget in each, press Enter, wait for redraw and screenshot both BEFORE pressing Run (so
+Enter-triggered rebuild is directly observed; only if a program did not rebuild on Enter, press Run
+in both afterwards to proceed to meshing); Mesh > 3D once; Tools > Statistics, Update (screenshot
+both).
 '''
 levels = [
   '''

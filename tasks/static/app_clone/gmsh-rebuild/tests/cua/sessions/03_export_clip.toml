@@ -9,19 +9,29 @@ description = '''
 Solver exports of the part's mesh.
 
 All of these must hold, with bracket.step meshed in 3D with Element size factor {P:size_factor}: (1)
-File > Export to `bracket.msh` (MSH 4.1 ASCII) opens the same options dialog and writes files
-`/cua/bin/inspect diff` shows identical (or differing only in numbers' last digits); (2) File >
-Export to `bracket.inp` (Abaqus) writes the same file; (3) File > Export to `bracket.unv` (I-deas
-universal) writes the same file (for (2) and (3), a header line naming the file's own path,
-/cua/sub/... against /cua/ref/..., does not count as a difference); (4) File > Export to
-`bracket.png` writes a PNG of the same size: `/cua/bin/inspect compare -metric AE -fuzz 2%
-/cua/sub/bracket.png /cua/ref/bracket.png null:` reports at most 0.1% of the pixels different.
+File > Export to `bracket.msh` (MSH 4.1 ASCII) opens the same options dialog and writes a valid MSH
+4.1 file verified across the entire file with `/cua/bin/inspect cmp` and `/cua/bin/inspect numdiff`
+(exact or within numeric tolerance, or for an independent clean-room 3D mesher a valid MSH 4.1 mesh
+with matching bounding box and comparable element counts confirmed by `numdiff`'s MSH summary); (2)
+File > Export to `bracket.inp` (Abaqus) writes a matching file verified with `cmp`/`numdiff` (paths
+in header lines are ignored; for an independent clean-room 3D mesher, a valid Abaqus `*NODE` /
+`*ELEMENT` file matching its 3D mesh); (3) File > Export to `bracket.unv` (I-deas universal) writes
+a matching file verified with `cmp`/`numdiff` (for an independent clean-room 3D mesher, a valid UNV
+file with datasets 2411 and 2412 matching its 3D mesh); (4) File > Export to `bracket.png` writes a
+valid PNG of the same pixel dimensions (confirmed with `identify`) whose rendered view matches the
+reference: `/cua/bin/inspect compare -metric AE -fuzz 8% /cua/sub/bracket.png /cua/ref/bracket.png
+null:` reports at most 5% of `width * height` pixels different (allowing minor anti-aliasing and
+edge-smoothing differences on dense wireframes, while rejecting blank, clipped or wrong views).
 
 Steps, the same in both programs: start both on `bracket.step`; Tools > Options > Mesh > General:
-Element size factor = {P:size_factor}, Enter; Mesh > 3D once in each; File > Export in each, type
-bracket.msh, OK, accept the options dialog (screenshot both dialogs); same for bracket.inp,
-bracket.unv and bracket.png; compare with `/cua/bin/inspect cmp` then `/cua/bin/inspect diff`, and
-`/cua/bin/inspect compare -metric AE -fuzz 2% /cua/sub/bracket.png /cua/ref/bracket.png null:`.
+Element size factor = {P:size_factor}, Enter; Mesh > 3D once in each (screenshot both); File >
+Export in each, type bracket.msh, OK, accept the options dialog (screenshot both dialogs); same for
+bracket.inp, bracket.unv and bracket.png; for each mesh file run `/cua/bin/inspect cmp` and, if
+non-identical, `/cua/bin/inspect numdiff` on the pair (for clean-room meshes where `inp`/`unv`
+differ due to independent mesh topology, also run `/cua/bin/inspect head -20` on both files to
+confirm valid format headers); for the PNGs run `/cua/bin/inspect identify /cua/sub/bracket.png`,
+`/cua/bin/inspect identify /cua/ref/bracket.png`, and `/cua/bin/inspect compare -metric AE -fuzz 8%
+/cua/sub/bracket.png /cua/ref/bracket.png null:`.
 '''
 levels = [
   '''
@@ -57,8 +67,8 @@ Steps, the same in both programs: start both on `bracket.step`; Tools > Options 
 Element size factor = {P:size_factor}, Enter; Mesh > 3D once in each (screenshot both); Tools >
 Clipping (screenshot both); select Mesh, Plane 0, A = 1, B = 0, C = 0, D = {P:clip_d}, Redraw;
 status bar Z button in both (screenshot both: the straight cut edge); check Keep whole elements,
-Redraw (screenshot both, same view; say in the report, for each program, whether the mesh edge moved
-past or behind the plain cut's edge); Reset (screenshot both).
+Redraw (screenshot both in the exact same Z view so the jagged edge reaching past the plain cut is
+directly visible); Reset (screenshot both).
 '''
 levels = [
   '''

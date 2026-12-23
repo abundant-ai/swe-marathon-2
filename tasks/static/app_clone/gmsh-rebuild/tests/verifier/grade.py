@@ -14,16 +14,13 @@ address randomization on, so outputs that depend on memory layout show up as uns
 submission (UID, `setarch -R` when enabled). Gold B and
 the submission skip cases gold A already rules out (listed, crashing or timing out). A phase's outputs are kept under OUT,
 which only root can enter; working folders are removed after each case. Grading (per case):
-  - not graded: cases the harvest found unreproducible or crashing (FILE), cases where the gold
-    crashes, times out or exits differently in A and B, cases left with no output to compare,
-    and cases that wrote files or screenshots of which none is left to compare (never graded on
-    their terminal output alone);
-    more than 5 % of a family's listed-as-gradable cases dropped live voids the grading;
+  - not graded: excluded cases listed in FILE, cases where the gold crashes, times out or exits
+    differently in A and B, cases left with no output to compare, and cases that wrote files or
+    screenshots of which none is left to compare (never graded on their terminal output alone);
+    more than 5 % of a family's gradable cases dropped live voids the grading;
   - the exit code is a gate: a case whose exit code differs from the gold's scores 0;
-  - components: the terminal output and every file the gold wrote, minus those FILE
-    lists for the case (unreproducible in the harvest, or layout-dependent: the reference
-    solution, Gmsh's own code built separately, differs there) and those that differ between A
-    and B (counted as unstable);
+  - components: the terminal output and every file the gold wrote, minus components listed in FILE
+    as excluded for the case and those that differ between A and B (counted as unstable);
   - a component passes when the submission's output matches gold A's or gold B's (compare.py);
     with the exit code right, the case's score is the share of its components that pass.
 Family share = mean case score; written to OUT/summary.json with per-case results.jsonl.
@@ -35,6 +32,7 @@ import json
 import os
 import platform
 import queue
+import secrets
 import shutil
 import tempfile
 import signal
@@ -57,6 +55,7 @@ FAMILY_ALIAS = {}              # family name in CASES -> reported family
 CAND_FSIZE = 4 * 2**30         # largest file the submission may write
 NETNS = ["unshare", "--user", "--map-current-user", "--net", "--"]   # as harness.NETNS
 NETNS_ON = False                # set by --netns
+NONET_ON = False                # set by --nonet (seccomp fallback when unshare --net unavailable)
 SETARCH_ON = True               # probed in main(): disabled when the sandbox refuses setarch -R
 CAND_CASE_BYTES = 6 * 2**30    # outputs kept per submission case
 DISPLAYS = 110
@@ -64,6 +63,53 @@ DISPLAYS = 110
 
 class GradingError(Exception):
     pass
+
+
+def _write_xauth(path: Path, disp: int, cookie: str, uid: int | None = None) -> None:
+    """Write a single-display MIT-MAGIC-COOKIE-1 Xauthority file."""
+    path.unlink(missing_ok=True)
+    r = subprocess.run(["xauth", "-q", "-f", str(path), "add", f":{disp}", ".", cookie],
+                       capture_output=True, text=True, timeout=15)
+    if r.returncode != 0:
+        raise GradingError(f"xauth failed for :{disp}: {r.stderr.strip()}")
+    if uid is not None:
+        os.chown(path, uid, uid)
+    os.chmod(path, 0o600)
+
+
+def _start_xvfb(disp: int, auth_file: Path) -> subprocess.Popen:
+    """Start one authenticated Xvfb display (no -ac) and wait until it answers."""
+    Path(f"/tmp/.X{disp}-lock").unlink(missing_ok=True)
+    Path(f"/tmp/.X11-unix/X{disp}").unlink(missing_ok=True)
+    p = subprocess.Popen(
+        ["Xvfb", f":{disp}", "-screen", "0", "1600x1000x24", "-nolisten", "tcp", "-auth", str(auth_file)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    deadline = time.monotonic() + 60
+    xenv = {"PATH": "/usr/bin:/bin", "XAUTHORITY": str(auth_file)}
+    try:
+        while True:
+            if p.poll() is not None:
+                raise GradingError(f"Xvfb :{disp} exited with {p.returncode}")
+            if Path(f"/tmp/.X11-unix/X{disp}").exists() and subprocess.run(
+                    ["xdpyinfo", "-display", f":{disp}"], env=xenv,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    timeout=20, check=False).returncode == 0:
+                return p
+            if time.monotonic() > deadline:
+                raise GradingError(f"Xvfb :{disp} did not answer within 60 s")
+            time.sleep(0.15)
+    except (GradingError, subprocess.TimeoutExpired) as e:
+        p.kill()
+        p.wait()
+        raise GradingError(str(e)) from e
+
+
+def _stop_xvfb(p: subprocess.Popen, disp: int) -> None:
+    p.kill()
+    p.wait()
+    Path(f"/tmp/.X{disp}-lock").unlink(missing_ok=True)
+    Path(f"/tmp/.X11-unix/X{disp}").unlink(missing_ok=True)
 
 
 def cases(root: Path) -> list[Path]:
@@ -74,42 +120,28 @@ def cid(c: Path) -> str:
     return f"{c.parent.name}__{c.name}"
 
 
-def start_displays(n: int) -> list[subprocess.Popen]:
+def start_displays(n: int, auth_dir: Path) -> tuple[list[tuple[subprocess.Popen, int]], dict[int, Path]]:
+    """Start n pooled authenticated Xvfb displays (used for trusted gold phases)."""
     subprocess.run(["pkill", "-x", "Xvfb"], check=False)
     time.sleep(1)
-    procs = []
-    for i in range(n):
-        d = DISPLAYS + i
-        Path(f"/tmp/.X{d}-lock").unlink(missing_ok=True)
-        procs.append(subprocess.Popen(["Xvfb", f":{d}", "-screen", "0", "1600x1000x24", "-nolisten", "tcp", "-ac"],
-                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-    # a display is handed to cases only once its server answers; one that does not come up is the
-    # grader's failure, never a case's
-    deadline = time.monotonic() + 60
+    procs: list[tuple[subprocess.Popen, int]] = []
+    auths: dict[int, Path] = {}
     try:
-        for i, p in enumerate(procs):
+        for i in range(n):
             d = DISPLAYS + i
-            while True:
-                if p.poll() is not None:
-                    raise GradingError(f"Xvfb :{d} exited with {p.returncode}")
-                if Path(f"/tmp/.X11-unix/X{d}").exists() and subprocess.run(
-                        ["xdpyinfo", "-display", f":{d}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                        timeout=20, check=False).returncode == 0:
-                    break
-                if time.monotonic() > deadline:
-                    raise GradingError(f"Xvfb :{d} did not answer within 60 s")
-                time.sleep(0.25)
-    except (GradingError, subprocess.TimeoutExpired) as e:
+            af = auth_dir / f"gold_{d}.xauth"
+            _write_xauth(af, d, secrets.token_hex(16))
+            auths[d] = af
+            procs.append((_start_xvfb(d, af), d))
+    except Exception:
         stop_displays(procs)
-        raise GradingError(str(e)) from e
-    return procs
+        raise
+    return procs, auths
 
 
-def stop_displays(procs: list[subprocess.Popen]) -> None:
-    for p in procs:
-        p.kill()
-    for p in procs:
-        p.wait()
+def stop_displays(procs: list[tuple[subprocess.Popen, int]]) -> None:
+    for p, d in procs:
+        _stop_xvfb(p, d)
 
 
 def chown_tree(root: Path, uid: int, gid: int | None = None) -> None:
@@ -157,21 +189,34 @@ def stage_api(tag: str, prog: Path, stock_py: Path) -> Path:
     return d
 
 
+def stage_nonet_script() -> Path:
+    """Copy nonet.py into a root-owned, world-readable temp folder so uid 10001 can run it."""
+    d = Path(tempfile.mkdtemp(prefix="gmsh-nonet_", dir="/tmp"))
+    os.chmod(d, 0o755)
+    p = d / "nonet.py"
+    shutil.copyfile(Path(__file__).with_name("nonet.py"), p)
+    os.chmod(p, 0o644)
+    return p
+
+
 def case_cmd(script: str, uid: int | None, aslr: bool, netns: bool | None = None,
-             setarch: bool | None = None) -> list[str]:
+             setarch: bool | None = None, nonet_script: Path | None = None) -> list[str]:
     cmd = ["/bin/bash", "-c", script]
     if not aslr and (SETARCH_ON if setarch is None else setarch):
         cmd = ["/usr/bin/setarch", platform.machine(), "-R", *cmd]
-    if uid is not None and (NETNS_ON if netns is None else netns):   # no network: a namespace of its own (harness.NETNS)
-        cmd = [*NETNS, *cmd]
-    if uid is not None:   # file size and core limits (prlimit: no preexec_fn in a threaded grader)
+    if uid is not None:
+        if NETNS_ON if netns is None else netns:   # no network: a namespace of its own (harness.NETNS)
+            cmd = [*NETNS, *cmd]
+        elif nonet_script is not None:             # seccomp fallback when unshare --net is unavailable
+            cmd = [sys.executable, "-I", str(nonet_script), *cmd]
+        # file size and core limits (prlimit: no preexec_fn in a threaded grader)
         cmd = ["/usr/bin/prlimit", f"--fsize={CAND_FSIZE}", "--core=0", "--", *cmd]
     return cmd
 
 
-def setarch_works(uid: int | None = None, netns: bool = False) -> bool:
+def setarch_works(uid: int | None = None, netns: bool = False, nonet_script: Path | None = None) -> bool:
     """Whether `setarch -R` succeeds under the phase's wrappers (some sandboxes block personality(2))."""
-    cmd = case_cmd("true", uid, aslr=False, netns=netns, setarch=True)
+    cmd = case_cmd("true", uid, aslr=False, netns=netns, setarch=True, nonet_script=nonet_script)
     kw = dict(user=uid, group=uid, extra_groups=[]) if uid is not None else {}
     try:
         r = subprocess.run(cmd, capture_output=True, timeout=15, **kw)
@@ -181,7 +226,9 @@ def setarch_works(uid: int | None = None, netns: bool = False) -> bool:
 
 
 def run_case(c: Path, tree: Path, out: Path, prog: Path, uid: int | None, timeout: float,
-             displays: queue.Queue, aslr: bool = False, pydir: Path | None = None) -> None:
+             displays: queue.Queue, aslr: bool = False, pydir: Path | None = None,
+             gold_auths: dict[int, Path] | None = None, auth_dir: Path | None = None,
+             nonet_script: Path | None = None) -> None:
     i = cid(c)
     w, home = WORK / i, HOMES / i
     for d in (w, home):
@@ -201,12 +248,26 @@ def run_case(c: Path, tree: Path, out: Path, prog: Path, uid: int | None, timeou
            "TMPDIR": str(home / "tmp"), "OMP_NUM_THREADS": "1", "PYTHONPATH": str(pydir or prog / "lib"),
            "LIBGL_ALWAYS_SOFTWARE": "1", "PYTHONDONTWRITEBYTECODE": "1", "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
     disp = displays.get() if kind == "gui" else None
-    if disp is not None:
-        env["DISPLAY"] = f":{disp}"
-    cmd = case_cmd((c / "cmd").read_text(), uid, aslr)
-    since = time.time() - 1
-    t0 = time.time()
+    case_xvfb: subprocess.Popen | None = None
+    server_auth: Path | None = None
     try:
+        if disp is not None:
+            env["DISPLAY"] = f":{disp}"
+            if uid is not None:
+                # Per-case authenticated Xvfb (no -ac, fresh MIT-MAGIC-COOKIE-1) so concurrent
+                # candidate cases cannot access each other's displays and stale processes die cleanly.
+                cookie = secrets.token_hex(16)
+                server_auth = (auth_dir or dst) / f"srv_{disp}.xauth"
+                cand_auth = home / ".Xauthority"
+                _write_xauth(server_auth, disp, cookie)
+                _write_xauth(cand_auth, disp, cookie, uid=uid)
+                case_xvfb = _start_xvfb(disp, server_auth)
+                env["XAUTHORITY"] = str(cand_auth)
+            elif gold_auths and disp in gold_auths:
+                env["XAUTHORITY"] = str(gold_auths[disp])
+        cmd = case_cmd((c / "cmd").read_text(), uid, aslr, nonet_script=nonet_script)
+        since = time.time() - 1
+        t0 = time.time()
         with open(dst / "log", "wb") as log:
             kw = dict(user=uid, group=uid, extra_groups=[]) if uid is not None else {}
             p = subprocess.Popen(cmd, cwd=w, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
@@ -221,6 +282,10 @@ def run_case(c: Path, tree: Path, out: Path, prog: Path, uid: int | None, timeou
                 pass
             p.wait()
     finally:
+        if case_xvfb is not None and disp is not None:
+            _stop_xvfb(case_xvfb, disp)
+        if server_auth is not None:
+            server_auth.unlink(missing_ok=True)
         if disp is not None:
             displays.put(disp)
     (dst / "rc").write_text(f"{rc}\n")
@@ -231,25 +296,37 @@ def run_case(c: Path, tree: Path, out: Path, prog: Path, uid: int | None, timeou
 
 
 def phase(tag: str, todo: list[Path], tree: Path, out: Path, prog: Path, uid: int | None, jobs: int,
-          timeouts: dict[str, float], aslr: bool = False, stock_py: Path = Path("/data/api/gmsh.py")) -> None:
+          timeouts: dict[str, float], aslr: bool = False, stock_py: Path = Path("/data/api/gmsh.py"),
+          nonet_script: Path | None = None) -> None:
     out.mkdir(parents=True, exist_ok=False)
     os.chmod(out, 0o700)
     WORK.mkdir(exist_ok=True); os.chmod(WORK, 0o755)
     HOMES.mkdir(exist_ok=True); os.chmod(HOMES, 0o755)
     pydir = stage_api(out.name, prog, stock_py)
-    xs = start_displays(jobs)
+    auth_dir = Path(tempfile.mkdtemp(prefix=f"gmsh-xauth-{out.name}_", dir="/run" if Path("/run").is_dir() else "/tmp"))
+    os.chmod(auth_dir, 0o700)
+    xs: list[tuple[subprocess.Popen, int]] = []
+    gold_auths: dict[int, Path] = {}
+    if uid is None:
+        xs, gold_auths = start_displays(jobs, auth_dir)
+    else:
+        subprocess.run(["pkill", "-x", "Xvfb"], check=False)
+        time.sleep(0.5)
     displays: queue.Queue = queue.Queue()
     for i in range(jobs):
         displays.put(DISPLAYS + i)
     t0 = time.time()
     try:
         with ThreadPoolExecutor(jobs) as ex:
-            for f in [ex.submit(run_case, c, tree, out, prog, uid, timeouts[cid(c)], displays, aslr, pydir) for c in todo]:
+            for f in [ex.submit(run_case, c, tree, out, prog, uid, timeouts[cid(c)], displays, aslr, pydir,
+                                gold_auths, auth_dir, nonet_script) for c in todo]:
                 f.result()
     finally:
         if uid is not None:
             subprocess.run(["pkill", "-KILL", "-u", str(uid)], check=False)
         stop_displays(xs)
+        shutil.rmtree(auth_dir, ignore_errors=True)
+        shutil.rmtree(pydir, ignore_errors=True)
     print(f"{tag}: {len(todo)} cases in {time.time() - t0:.0f} s", flush=True)
 
 
@@ -360,29 +437,36 @@ def main() -> int:
     ap.add_argument("--uid", type=int, required=True); ap.add_argument("--jobs", type=int, default=8)
     ap.add_argument("--excluded", type=Path, required=True)
     ap.add_argument("--netns", action="store_true", help="run the submission's cases in a network namespace")
+    ap.add_argument("--nonet", action="store_true", help="run the submission's cases under seccomp nonet.py")
     ap.add_argument("--families", nargs="*", help="authoring: grade only these families")
     a = ap.parse_args()
-    global NETNS_ON, SETARCH_ON
+    global NETNS_ON, NONET_ON, SETARCH_ON
     NETNS_ON = a.netns
-    SETARCH_ON = setarch_works(None, False) and setarch_works(a.uid, NETNS_ON)
-    if not SETARCH_ON:
-        print("setarch -R unavailable in this sandbox; running gold A and submission with ASLR", flush=True)
-    a.out.mkdir(parents=True, exist_ok=True); os.chmod(a.out, 0o700)
-    excluded = json.loads(a.excluded.read_text())
-    excluded["cases"] = set(excluded["cases"])
-    todo = [c for c in cases(a.cases) if not a.families or c.parent.name in a.families]
-    if not todo:
-        raise GradingError("no cases")
-    slow_first = sorted(todo, key=lambda c: (not c.parent.name == "suite", "benchmarks" not in c.name, cid(c)))
-    gold_t = {cid(c): GOLD_TIMEOUT for c in todo}
-    phase("gold A", slow_first, a.tree, a.out / "goldA", a.gold, None, a.jobs, gold_t)
-    t = {cid(c): float(read(a.out / "goldA" / cid(c) / "time") or GOLD_TIMEOUT) for c in todo}
-    live = [c for c in sorted(todo, key=lambda c: -t[cid(c)])
-            if cid(c) not in excluded["cases"] and read(a.out / "goldA" / cid(c) / "rc") not in CRASH]
-    phase("gold B", live, a.tree, a.out / "goldB", a.gold, None, a.jobs, gold_t, aslr=True)
-    live = [c for c in live if read(a.out / "goldA" / cid(c) / "rc") == read(a.out / "goldB" / cid(c) / "rc")]
-    cand_t = {k: min(10 * GOLD_TIMEOUT, max(10.0, 10 * v)) for k, v in t.items()}
-    phase("submission", live, a.tree, a.out / "cand", a.cand, a.uid, a.jobs, cand_t)
+    NONET_ON = a.nonet and not a.netns
+    nonet_script = stage_nonet_script() if NONET_ON else None
+    try:
+        SETARCH_ON = setarch_works(None, False) and setarch_works(a.uid, NETNS_ON, nonet_script)
+        if not SETARCH_ON:
+            print("setarch -R unavailable in this sandbox; running gold A and submission with ASLR", flush=True)
+        a.out.mkdir(parents=True, exist_ok=True); os.chmod(a.out, 0o700)
+        excluded = json.loads(a.excluded.read_text())
+        excluded["cases"] = set(excluded["cases"])
+        todo = [c for c in cases(a.cases) if not a.families or c.parent.name in a.families]
+        if not todo:
+            raise GradingError("no cases")
+        slow_first = sorted(todo, key=lambda c: (not c.parent.name == "suite", "benchmarks" not in c.name, cid(c)))
+        gold_t = {cid(c): GOLD_TIMEOUT for c in todo}
+        phase("gold A", slow_first, a.tree, a.out / "goldA", a.gold, None, a.jobs, gold_t)
+        t = {cid(c): float(read(a.out / "goldA" / cid(c) / "time") or GOLD_TIMEOUT) for c in todo}
+        live = [c for c in sorted(todo, key=lambda c: -t[cid(c)])
+                if cid(c) not in excluded["cases"] and read(a.out / "goldA" / cid(c) / "rc") not in CRASH]
+        phase("gold B", live, a.tree, a.out / "goldB", a.gold, None, a.jobs, gold_t, aslr=True)
+        live = [c for c in live if read(a.out / "goldA" / cid(c) / "rc") == read(a.out / "goldB" / cid(c) / "rc")]
+        cand_t = {k: min(10 * GOLD_TIMEOUT, max(10.0, 10 * v)) for k, v in t.items()}
+        phase("submission", live, a.tree, a.out / "cand", a.cand, a.uid, a.jobs, cand_t, nonet_script=nonet_script)
+    finally:
+        if nonet_script is not None:
+            shutil.rmtree(nonet_script.parent, ignore_errors=True)
     with ThreadPoolExecutor(a.jobs) as ex:
         results = list(ex.map(lambda c: grade_case(c, a.out, excluded), todo))
     graded = [r for r in results if r["status"] == "graded"]

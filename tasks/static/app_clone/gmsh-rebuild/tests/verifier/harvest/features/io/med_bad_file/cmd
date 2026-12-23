@@ -1,1 +1,1 @@
-$GMSH in.med -0 -nopopup -o out.msh ; $GMSH in.med -0 -nopopup -format msh22 -o out22.msh ; rm -f *.med *.cgns
+$GMSH in.med -0 -nopopup -o out.msh ; $GMSH in.med -0 -nopopup -format msh22 -o out22.msh; rc=$?; rm -f *.med *.cgns; exit $rc

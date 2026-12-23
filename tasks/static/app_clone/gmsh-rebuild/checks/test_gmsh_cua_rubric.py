@@ -131,3 +131,21 @@ def test_rate_limits_wait_minutes():
     """The org's rate limit is shared with other runs: back off for minutes, not seconds."""
     assert float(re.search(r"--rate-limit-backoff-s (\d+)", STAGE).group(1)) >= 180
     assert int(re.search(r"--infra-retries (\d+)", STAGE).group(1)) >= 5
+
+
+def test_stage_exports_ssl_cert_file_and_installs_nonet():
+    assert "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" in STAGE
+    assert "/cua/bin/nonet.py" in STAGE
+    assert "inspect_tool.py" in STAGE
+
+
+def test_judge_accepts_numdiff():
+    (judged,) = _stage_option("judge-bash-output")
+    assert re.search(judged, "/cua/bin/inspect numdiff /cua/sub/bracket_o2.msh /cua/ref/bracket_o2.msh")
+    assert re.search(judged, "/cua/bin/inspect numdiff --opt /cua/sub/heatsink.geo.opt /cua/ref/heatsink.geo.opt")
+    assert not re.search(judged, "/cua/bin/inspect numdiff /cua/sub/a /cua/ref/a\recho ok")
+
+
+def test_instruction_has_no_forbidden_reference_word():
+    text = (CUA.parents[1] / "instruction.md").read_text()
+    assert "reference" not in text.lower()

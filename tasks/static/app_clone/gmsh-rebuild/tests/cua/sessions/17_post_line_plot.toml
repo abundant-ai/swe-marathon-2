@@ -18,8 +18,10 @@ the view's Map tab recolours the curve the same way in both, and both colour-map
 the same colour strip and curves.
 
 Steps, the same in both programs: start both on `beam.msh`; File > Merge beam_stress.msh; Tools >
-Plugins, select CutParametric, choose the stress view, set the fields as given, Run (screenshot
-both); in the new view's options, General: Plot type = 2D space (screenshot both); Range mode =
+Plugins, select CutParametric, choose the stress view, set the fields as given, click a label or
+press Tab to commit the last field, then press Run and verify a new third view (View [2]) appears in
+the Post-processing tree, not just preview sample markers (screenshot both showing View [2] in the
+tree); in the new view's options, General: Plot type = 2D space (screenshot both); Range mode =
 Custom, Min = 0, Max = {P:range_max}, Enter (screenshot both); Map tab (do one program at a time so
 its dialog has keyboard focus): click the tab's label (focusing the dialog without clicking inside
 the editor), move the pointer over the colour-map editor without clicking in it, and press one digit
@@ -34,7 +36,7 @@ not describe; or the screenshots and command output do not show the submission m
 conditions (a step was not done, or no screenshot follows the action).
 ''',
   '''
-Only this case: the plugin view matches but one of (2)-(4) differs.
+Only this case: the plugin view matches, and after settled redraws exactly one of (2)-(4) differs.
 ''',
   '''
 Every condition is shown to hold for the submission and to match the reference.

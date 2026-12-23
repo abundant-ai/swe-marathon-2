@@ -174,13 +174,14 @@ Save View[0] "{os.path.join(out, 'beam_stress.msh')}";
               "Physical Curve(\"clamped\") = {4};"]
     open(os.path.join(out, "broken.geo"), "w").write("\n".join(lines) + "\n")
 
-    # --- parts.geo: a flange blank (plate + through-hole tool); the GUI bores it and fillets an edge
+    # --- parts.geo: a flange blank (plate + through-hole tool); the GUI bores it and fillets an edge.
+    # Place the cylinder slightly off-center so Box(1) and Cylinder(2) have distinct volume center markers.
     Lp, Wp, Tp = r2(rnd.uniform(0.8, 1.2)), r2(rnd.uniform(0.5, 0.8)), r2(rnd.uniform(0.1, 0.2))
     Rh = r2(rnd.uniform(0.1, 0.16))
     parts = f"""// Flange blank: the bore and the edge fillet are made interactively.
 SetFactory("OpenCASCADE");
 Box(1) = {{0, 0, 0, {Lp}, {Wp}, {Tp}}};
-Cylinder(2) = {{{r2(Lp / 2)}, {r2(Wp / 2)}, -0.1, 0, 0, {r2(Tp + 0.2)}, {Rh}}};
+Cylinder(2) = {{{r2(Lp * 0.62)}, {r2(Wp * 0.56)}, -0.1, 0, 0, {r2(Tp + 0.2)}, {Rh}}};
 """
     open(os.path.join(out, "parts.geo"), "w").write(parts)
     run(gmsh, out, "parts.geo", "-0", "-o", os.path.join(src, "parts_check.geo_unrolled"))

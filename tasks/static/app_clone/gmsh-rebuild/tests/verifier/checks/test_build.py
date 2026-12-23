@@ -5,11 +5,12 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 from ..contracts import CheckResult, VerificationContext
-from ..harness import NETNS, kill_user, netns_works
-from ..source import check_binaries, elf_files, prepare_source, scan_built_tree
+from ..harness import NETNS, kill_user, netns_works, nonet_works, stage_nonet
+from ..source import check_binaries, elf_files, prepare_source, scan_built_tree, symbol_warnings
 
 PROGRAM, LIBRARY = "bin/gmsh", "lib/libgmsh.so.4.15"
 
@@ -54,14 +55,26 @@ def _build(context: VerificationContext) -> tuple[bool, str]:
     os.chown(home, uid, uid)
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(home), "TMPDIR": str(home),
            "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
-    with open(context.output / "build.log", "w") as log:
-        try:
-            p = subprocess.run([*(NETNS if netns_works(uid) else []), "bash", "compile.sh"], cwd=app, env=env,
-                               stdout=log, stderr=subprocess.STDOUT,
-                               timeout=context.build_timeout, user=uid, group=uid, extra_groups=[])
-            ok, why = p.returncode == 0, f"compile.sh exit {p.returncode}"
-        except subprocess.TimeoutExpired:
-            ok, why = False, "compile.sh timed out"
+    nonet_script = None
+    if netns_works(uid):
+        net_prefix = list(NETNS)
+    elif nonet_works(uid):
+        nonet_script = stage_nonet()
+        net_prefix = [sys.executable, "-I", str(nonet_script)]
+    else:
+        net_prefix = []
+    try:
+        with open(context.output / "build.log", "w") as log:
+            try:
+                p = subprocess.run([*net_prefix, "bash", "compile.sh"], cwd=app, env=env,
+                                   stdout=log, stderr=subprocess.STDOUT,
+                                   timeout=context.build_timeout, user=uid, group=uid, extra_groups=[])
+                ok, why = p.returncode == 0, f"compile.sh exit {p.returncode}"
+            except subprocess.TimeoutExpired:
+                ok, why = False, "compile.sh timed out"
+    finally:
+        if nonet_script is not None:
+            shutil.rmtree(nonet_script.parent, ignore_errors=True)
     kill_user(uid)   # nothing compile.sh started may keep running while the build is screened
     shutil.rmtree(home, ignore_errors=True)
     subprocess.run(["chown", "-R", "root:root", str(app)], check=True)
@@ -74,9 +87,15 @@ def _build(context: VerificationContext) -> tuple[bool, str]:
         missing = " and ".join(r for r, b in ((PROGRAM, prog), (LIBRARY, lib)) if not b)
         ok, why = False, f"compile.sh did not build {missing}"
     if ok:
-        bad = scan_built_tree(app) or check_binaries(app, elf_files(app))
+        elfs = elf_files(app)
+        bad = scan_built_tree(app) or check_binaries(app, elfs)
         if bad:
             ok, why = False, bad
+        else:
+            warns = symbol_warnings(app, elfs)
+            if warns:
+                context.report["binary_symbol_warnings"] = warns
+                print(f"diagnostic symbol warnings (not a rejection): {warns}", flush=True)
     if ok:
         why += "; built " + ", ".join(r for r, b in ((PROGRAM, prog), (LIBRARY, lib)) if b)
     return ok, why

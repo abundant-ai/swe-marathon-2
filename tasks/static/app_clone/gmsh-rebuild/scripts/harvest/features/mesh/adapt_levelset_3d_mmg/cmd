@@ -1,1 +1,1 @@
-$GMSH case.geo -parse_and_exit -nopopup
+$GMSH case.geo -parse_and_exit -nopopup && python3 check_adapt.py > stats.txt
