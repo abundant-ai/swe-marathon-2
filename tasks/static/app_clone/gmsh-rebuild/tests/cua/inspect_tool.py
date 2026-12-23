@@ -195,6 +195,42 @@ def _msh41_summary(data: bytes) -> dict | None:
                     i += 1
                 if lines[i].strip() != "$EndPhysicalNames":
                     errors.append("missing $EndPhysicalNames")
+            elif ln == "$Entities":
+                i += 1
+                counts = [int(v) for v in lines[i].split()]
+                if len(counts) != 4 or any(c < 0 for c in counts):
+                    errors.append("invalid $Entities counts header")
+                else:
+                    i += 1
+                    for dim, cnt in enumerate(counts):
+                        for _ in range(cnt):
+                            vals = lines[i].split()
+                            int(vals[0])
+                            n_coords = 3 if dim == 0 else 6
+                            coords = [float(v) for v in vals[1:1 + n_coords]]
+                            if len(coords) != n_coords or not all(math.isfinite(c) for c in coords):
+                                errors.append(f"invalid coordinates in $Entities dim {dim}")
+                            pos = 1 + n_coords
+                            n_phys = int(vals[pos])
+                            if n_phys < 0:
+                                errors.append(f"invalid physical tag count in $Entities dim {dim}")
+                            pos += 1
+                            for _ in range(n_phys):
+                                int(vals[pos])
+                                pos += 1
+                            if dim > 0:
+                                n_bnd = int(vals[pos])
+                                if n_bnd < 0:
+                                    errors.append(f"invalid bounding tag count in $Entities dim {dim}")
+                                pos += 1
+                                for _ in range(n_bnd):
+                                    int(vals[pos])
+                                    pos += 1
+                            if pos != len(vals):
+                                errors.append(f"unexpected trailing tokens in $Entities dim {dim}")
+                            i += 1
+                    if lines[i].strip() != "$EndEntities":
+                        errors.append("missing $EndEntities")
             elif ln == "$PartitionedEntities":
                 i += 1
                 n_partitions = int(lines[i].strip())
@@ -204,7 +240,12 @@ def _msh41_summary(data: bytes) -> dict | None:
                 n_ghost = int(lines[i].strip())
                 if n_ghost < 0:
                     errors.append(f"invalid ghost count {n_ghost}")
-                i += 1 + max(0, n_ghost)
+                i += 1
+                for _ in range(max(0, n_ghost)):
+                    gvals = [int(v) for v in lines[i].split()]
+                    if len(gvals) != 2:
+                        errors.append("invalid ghost entity row in $PartitionedEntities")
+                    i += 1
                 counts = [int(v) for v in lines[i].split()]
                 if len(counts) != 4 or any(c < 0 for c in counts):
                     errors.append("invalid $PartitionedEntities counts header")
@@ -217,6 +258,9 @@ def _msh41_summary(data: bytes) -> dict | None:
                         for _ in range(cnt):
                             vals = lines[i].split()
                             # tag, parentDim, parentTag, numPartitions, part[0..numPartitions-1], ...
+                            int(vals[0])
+                            int(vals[1])
+                            int(vals[2])
                             npart = int(vals[3])
                             if npart < 1:
                                 errors.append("partitioned entity has zero partitions")
@@ -343,6 +387,7 @@ def _inp_summary(path: Path) -> dict[str, object]:
                 nodes.add(int(parts[0]))
             elif section.startswith("*ELEMENT") and len(parts) >= 2:
                 elems += 1
+                int(parts[0])
                 ns = [int(p) for p in parts[1:]]
                 if len(set(ns)) != len(ns):
                     errors.append(f"element {parts[0]} repeated nodes")
@@ -378,7 +423,7 @@ def _unv_summary(path: Path) -> dict[str, object]:
                     while i < n and lines[i].strip() != "-1":
                         hdr = lines[i].split()
                         if len(hdr) >= 6:
-                            etype, nn = int(hdr[1]), int(hdr[5])
+                            el_id, etype, nn = int(hdr[0]), int(hdr[1]), int(hdr[5])
                             elems += 1
                             i += 1
                             if etype in (11, 21, 22, 23, 24):  # beam elements have 1 extra property line
@@ -388,10 +433,12 @@ def _unv_summary(path: Path) -> dict[str, object]:
                                 ns.extend(int(v) for v in lines[i].split())
                                 i += 1
                             if len(ns) != nn:
-                                errors.append(f"element {hdr[0]} arity {len(ns)} != {nn}")
+                                errors.append(f"element {el_id} arity {len(ns)} != {nn}")
+                            if len(set(ns)) != len(ns):
+                                errors.append(f"element {el_id} repeated nodes")
                             bad = next((nid for nid in ns if nid not in nodes), None)
                             if bad is not None:
-                                errors.append(f"element {hdr[0]} missing node {bad}")
+                                errors.append(f"element {el_id} missing node {bad}")
                         else:
                             i += 1
                 else:
@@ -492,9 +539,9 @@ def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tup
                 line_ok = False
                 line_reason = f"unparseable float ({x.decode()} vs {y.decode()})"
                 break
-            if (wx or wy) and not (fx == 0.0 and fy == 0.0):
+            if (wx or wy) and fx == fy and fx != 0.0:
                 line_ok = False
-                line_reason = f"integer/float mismatch ({x.decode()} vs {y.decode()})"
+                line_reason = f"integer/float format mismatch ({x.decode()} vs {y.decode()})"
                 break
             abs_err = abs(fx - fy)
             scale = max(abs(fx), abs(fy))
@@ -523,6 +570,29 @@ def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tup
         bad_lines += abs(n_a - n_b)
 
     if bad_lines == 0:
+        sa, sb = _msh41_summary(a), _msh41_summary(b)
+        if (sa is not None and not sa["valid"]) or (sb is not None and sb["valid"] and sa is None):
+            return 1, (
+                f"DIFF: MSH 4.1 structural validation failed ({n_a} lines)\n"
+                f"  msh_summary sub: {sa}\n"
+                f"  msh_summary ref: {sb}\n"
+            )
+        if path_sub.suffix.lower() == ".inp" or path_ref.suffix.lower() == ".inp":
+            ia, ib = _inp_summary(path_sub), _inp_summary(path_ref)
+            if ib["valid"] and not ia["valid"]:
+                return 1, (
+                    f"DIFF: INP structural validation failed ({n_a} lines)\n"
+                    f"  inp_summary sub: {ia}\n"
+                    f"  inp_summary ref: {ib}\n"
+                )
+        elif path_sub.suffix.lower() == ".unv" or path_ref.suffix.lower() == ".unv":
+            ua, ub = _unv_summary(path_sub), _unv_summary(path_ref)
+            if ub["valid"] and not ua["valid"]:
+                return 1, (
+                    f"DIFF: UNV structural validation failed ({n_a} lines)\n"
+                    f"  unv_summary sub: {ua}\n"
+                    f"  unv_summary ref: {ub}\n"
+                )
         return 0, (
             f"OK: within numeric tolerance ({n_a} lines; {tol_tokens} float tokens on {tol_lines} lines "
             f"within rel={REL_TOL:g}/abs={ABS_TOL:g}; max_rel_err={max_rel:.3e}, max_abs_err={max_abs:.3e}; "

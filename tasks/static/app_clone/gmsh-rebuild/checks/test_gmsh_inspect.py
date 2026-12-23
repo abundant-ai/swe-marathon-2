@@ -209,29 +209,118 @@ def test_numdiff_pos_quotes_literal_and_rejects_fortran_d(tmp_path):
     assert rc3 == 0
 
 
-def test_numdiff_rejects_float_for_int_and_validates_inp_unv_and_msh_dups(tmp_path):
-    a, b = tmp_path / "a.msh", tmp_path / "b.msh"
-    good = (
+def test_numdiff_accepts_float_roundoff_near_integers(tmp_path):
+    # .pos file (e.g. iso.pos): 0 vs 1e-16 / 1.3877787807814457e-17 and 1 vs 0.9999999999999999
+    pos_sub, pos_ref = tmp_path / "sub.pos", tmp_path / "ref.pos"
+    pos_ref.write_text('View "iso" {\nST(0,0,1,1,0,0,0,1,0){0,1,1};\n};\n')
+    pos_sub.write_text(
+        'View "iso" {\nST(1.3877787807814457e-17,1e-16,0.9999999999999999,1,0,0,0,1,0){1e-16,0.9999999999999999,1};\n};\n'
+    )
+    rc, msg = inspect_tool.numdiff_files(pos_sub, pos_ref)
+    assert rc == 0 and msg.startswith("OK:")
+
+    # .opt file: float round-off near 0 and 1 passes, but exact nonzero int vs float ("2" vs "2.0") fails
+    opt_sub, opt_ref = tmp_path / "sub.opt", tmp_path / "ref.opt"
+    opt_ref.write_text("General.TranslationX = 0;\nGeneral.ScaleX = 1;\nMesh.Algorithm = 2;\n")
+    opt_sub.write_text("General.TranslationX = 1e-16;\nGeneral.ScaleX = 0.9999999999999999;\nMesh.Algorithm = 2;\n")
+    rc_opt, _ = inspect_tool.numdiff_files(opt_sub, opt_ref, opt_mode=True)
+    assert rc_opt == 0
+
+    opt_fmt = tmp_path / "fmt.opt"
+    opt_fmt.write_text("General.TranslationX = 0;\nGeneral.ScaleX = 1;\nMesh.Algorithm = 2.0;\n")
+    rc_fmt, msg_fmt = inspect_tool.numdiff_files(opt_fmt, opt_ref, opt_mode=True)
+    assert rc_fmt == 1 and "integer/float format mismatch" in msg_fmt
+
+    # MSH 4.1 coordinate lines: 0 vs 1e-16 and 1 vs 0.9999999999999999 pass
+    msh_ref = (
         "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Entities\n1 0 0 1\n1 0 0 0 0\n1 0 0 0 1 1 1 0 0\n$EndEntities\n"
         "$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n"
         "0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
         "$Elements\n1 1 1 1\n3 1 4 1\n1 1 2 3 4\n$EndElements\n"
     )
-    a.write_text(good.replace("1 1 2 3 4", "1 1.0000001 2 3 4"))
-    b.write_text(good)
-    rc, _ = inspect_tool.numdiff_files(a, b)
-    assert rc == 1
+    msh_sub = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Entities\n1 0 0 1\n1 1e-16 0 0 0\n1 1.3877787807814457e-17 0 0 0.9999999999999999 1 1 0 0\n$EndEntities\n"
+        "$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n"
+        "1e-16 0 0\n0.9999999999999999 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+        "$Elements\n1 1 1 1\n3 1 4 1\n1 1 2 3 4\n$EndElements\n"
+    )
+    f_sub, f_ref = tmp_path / "coord_sub.msh", tmp_path / "coord_ref.msh"
+    f_sub.write_text(msh_sub)
+    f_ref.write_text(msh_ref)
+    rc_msh, msg_msh = inspect_tool.numdiff_files(f_sub, f_ref)
+    assert rc_msh == 0 and msg_msh.startswith("OK:")
 
+
+def test_numdiff_rejects_float_for_int_and_validates_inp_unv_and_msh_dups(tmp_path):
+    a, b = tmp_path / "a.msh", tmp_path / "b.msh"
+    good = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 4 1 1431\n3 1 0 4\n1431\n2\n3\n4\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+        "$Elements\n1 1 1 1\n3 1 4 1\n1 1431 2 3 4\n$EndElements\n"
+    )
+    a.write_text(good.replace("1 1431 2 3 4", "1 1431.00001 2 3 4"))
+    b.write_text(good)
+    rc, msg = inspect_tool.numdiff_files(a, b)
+    assert rc == 1 and "msh_summary sub:" in msg
+
+    # Float-for-int in $Entities tag also fails cleanly
+    ent_good = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Entities\n1 0 0 0\n1431 0 0 0 0\n$EndEntities\n"
+        "$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+        "$Elements\n1 1 1 1\n3 1 4 1\n1 1 2 3 4\n$EndElements\n"
+    )
+    ea, eb = tmp_path / "ent_a.msh", tmp_path / "ent_b.msh"
+    ea.write_text(ent_good.replace("1431 0 0 0 0", "1431.00001 0 0 0 0"))
+    eb.write_text(ent_good)
+    rc_ent, _ = inspect_tool.numdiff_files(ea, eb)
+    assert rc_ent == 1
+
+    # Repeated node tags in MSH, INP, and UNV are rejected
     dup = tmp_path / "dup.msh"
-    dup.write_text(good.replace("1 1 2 3 4", "1 1 1 1 1"))
+    dup.write_text(good.replace("1 1431 2 3 4", "1 1431 1431 3 4"))
     s = inspect_tool._msh41_summary(dup.read_bytes())
-    assert s is not None and not s["valid"]
+    assert s is not None and not s["valid"] and any("repeated" in e for e in s["errors"])
 
     inp_bad = tmp_path / "bad.inp"
     inp_bad.write_text("*NODE\n1, 0, 0, 0\n2, 1, 0, 0\n*ELEMENT, type=T3D2\n1, 1, 999\n")
     assert not inspect_tool._inp_summary(inp_bad)["valid"]
 
+    inp_dup = tmp_path / "dup.inp"
+    inp_dup.write_text("*NODE\n1, 0, 0, 0\n2, 1, 0, 0\n*ELEMENT, type=T3D2\n1, 1, 1\n")
+    s_inp = inspect_tool._inp_summary(inp_dup)
+    assert not s_inp["valid"] and any("repeated" in e for e in s_inp["errors"])
+
+    inp_ref = tmp_path / "ref.inp"
+    inp_ref.write_text("*NODE\n1431, 0, 0, 0\n2, 1, 0, 0\n*ELEMENT, type=T3D2\n1, 1431, 2\n")
+    inp_flt = tmp_path / "flt.inp"
+    inp_flt.write_text("*NODE\n1431, 0, 0, 0\n2, 1, 0, 0\n*ELEMENT, type=T3D2\n1, 1431.00001, 2\n")
+    rc_inp, _ = inspect_tool.numdiff_files(inp_flt, inp_ref)
+    assert rc_inp == 1
+
     unv_bad = tmp_path / "bad.unv"
     unv_bad.write_text("    -1\n  2411\n1 1 1 11\n0 0 0\n    -1\n    -1\n  2412\n1 91 1 1 1 3\n1 2 999\n    -1\n")
     assert not inspect_tool._unv_summary(unv_bad)["valid"]
+
+    unv_dup = tmp_path / "dup.unv"
+    unv_dup.write_text(
+        "    -1\n  2411\n1 1 1 11\n0 0 0\n2 1 1 11\n1 0 0\n    -1\n"
+        "    -1\n  2412\n1 91 1 1 1 3\n1 1 2\n    -1\n"
+    )
+    s_unv = inspect_tool._unv_summary(unv_dup)
+    assert not s_unv["valid"] and any("repeated" in e for e in s_unv["errors"])
+
+    unv_ref = tmp_path / "ref.unv"
+    unv_ref.write_text(
+        "    -1\n  2411\n1431 1 1 11\n0 0 0\n2 1 1 11\n1 0 0\n3 1 1 11\n0 1 0\n    -1\n"
+        "    -1\n  2412\n1 91 1 1 1 3\n1431 2 3\n    -1\n"
+    )
+    unv_flt = tmp_path / "flt.unv"
+    unv_flt.write_text(unv_ref.read_text().replace("1431 2 3", "1431.00001 2 3"))
+    rc_unv, _ = inspect_tool.numdiff_files(unv_flt, unv_ref)
+    assert rc_unv == 1
 
