@@ -173,22 +173,32 @@ def run(name, out: Path, cgx, display):
         status = "display-error" if s.display_failed else "no-window"
     else:
         for i, act in enumerate(spec["actions"]):
+            if not s.display_alive():
+                status = "display-error"
+                break
             if not s.alive():
-                status = "exited-early"
+                status = "display-error" if (not s.display_alive() or s.xdo("getdisplaygeometry").returncode != 0) else "exited-early"
                 break
             do(s, act, out, i)
+            if not s.display_alive():
+                status = "display-error"
+                break
             if not s.alive():
-                status = "exited-early"
+                status = "display-error" if (not s.display_alive() or s.xdo("getdisplaygeometry").returncode != 0) else "exited-early"
                 break
         if status == "ok":
-            if not s.alive():
-                status = "exited-early"
+            if not s.display_alive():
+                status = "display-error"
+            elif not s.alive():
+                status = "display-error" if (not s.display_alive() or s.xdo("getdisplaygeometry").returncode != 0) else "exited-early"
             else:
                 s.shot(out / "shot-final.png")
     code = s.close(via_menu=bool(spec.get("quit_via_menu")))
     shutil.rmtree(s.tools, ignore_errors=True)
     shutil.rmtree(s.auth_dir, ignore_errors=True)
-    if status == "ok" and s.exited_early:
+    if s.display_failed:
+        status = "display-error"
+    elif status == "ok" and s.exited_early:
         status = "exited-early"
     elif status == "ok" and code is None:
         status = "killed"

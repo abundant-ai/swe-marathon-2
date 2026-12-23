@@ -262,6 +262,7 @@ class Session:
         self.env = dict(PATH=os.environ["PATH"], DISPLAY=display, XAUTHORITY=str(self.xauth), HOME=self.tools)
         self.display, self.work = display, work
         self.home = home or work   # cgx's HOME (new_home)
+        self.display_failed = False
         self.xvfb = subprocess.Popen(
             ["Xvfb", display, "-screen", "0", "1600x900x24", "-nolisten", "tcp",
              "-auth", str(self.xauth), "-fbdir", self.tools],
@@ -299,9 +300,23 @@ class Session:
         """True while cgx is still running."""
         return self.term is not None and self.term.poll() is None
 
+    def display_alive(self) -> bool:
+        """True while the harness Xvfb server is still healthy."""
+        if getattr(self, "display_failed", False):
+            return False
+        xvfb = getattr(self, "xvfb", None)
+        if xvfb is not None and xvfb.poll() is not None:
+            self.display_failed = True
+            return False
+        return True
+
     def xdo(self, *a):
-        return subprocess.run(["xdotool", *map(str, a)], env=self.env, cwd=self.tools, capture_output=True,
-                              text=True)
+        r = subprocess.run(["xdotool", *map(str, a)], env=self.env, cwd=self.tools, capture_output=True,
+                           text=True)
+        xvfb = getattr(self, "xvfb", None)
+        if (xvfb is not None and xvfb.poll() is not None) or "Can't open display" in (r.stderr or ""):
+            self.display_failed = True
+        return r
 
     def start(self, args):
         # cgx is started directly (no terminal emulator): its output goes to the log file, and no
@@ -380,10 +395,14 @@ class Session:
         term = getattr(self, "term", None)
         if term is not None and term.poll() is not None:
             return False
+        if not self.display_alive():
+            return False
         prev = self._frame_hash()
         same = 0
         while time.monotonic() - t0 < max_wait:
             if term is not None and term.poll() is not None:
+                return False
+            if not self.display_alive():
                 return False
             rem = max_wait - (time.monotonic() - t0)
             time.sleep(min(poll, max(0.0, rem)))
@@ -436,6 +455,8 @@ class Session:
             except subprocess.TimeoutExpired:
                 pass
             Path(path).unlink(missing_ok=True)
+            if getattr(self, "xvfb", None) is not None and self.xvfb.poll() is not None:
+                self.display_failed = True
             time.sleep(1)
         self.capture_errors.append(Path(path).name)
 
@@ -472,6 +493,9 @@ class Session:
                     if last:
                         break
                     time.sleep(min(0.25, max(0.0, deadline - now)))
+        xvfb = getattr(self, "xvfb", None)
+        if xvfb is not None and xvfb.poll() is not None:
+            self.display_failed = True
         for p in (self.term, self.xvfb):
             if p and p.poll() is None:
                 p.terminate()
@@ -508,8 +532,11 @@ def run(name, out: Path, cgx, display):
         status = "display-error" if s.display_failed else "no-window"
     else:
         for i, act in enumerate(spec["actions"]):
+            if not s.display_alive():
+                status = "display-error"
+                break
             if not s.alive():
-                status = "exited-early"
+                status = "display-error" if (not s.display_alive() or s.xdo("getdisplaygeometry").returncode != 0) else "exited-early"
                 break
             kind = act[0]
             if kind == "cmd":
@@ -524,19 +551,26 @@ def run(name, out: Path, cgx, display):
                 s.wait_quiescent(0.8, max_wait=3.5, before=b)
             elif kind == "hcpy":
                 s.cmd(f"hcpy png {act[1]}", 2, visual=False)
+            if not s.display_alive():
+                status = "display-error"
+                break
             if not s.alive():
-                status = "exited-early"
+                status = "display-error" if (not s.display_alive() or s.xdo("getdisplaygeometry").returncode != 0) else "exited-early"
                 break
             s.shot(out / f"shot-{i:02d}.png") if kind in ("menu", "drag") else None
         if status == "ok":
-            if not s.alive():
-                status = "exited-early"
+            if not s.display_alive():
+                status = "display-error"
+            elif not s.alive():
+                status = "display-error" if (not s.display_alive() or s.xdo("getdisplaygeometry").returncode != 0) else "exited-early"
             else:
                 s.shot(out / "shot-final.png")
     code = s.close(via_menu=bool(spec.get("quit_via_menu")))
     shutil.rmtree(s.tools, ignore_errors=True)
     shutil.rmtree(s.auth_dir, ignore_errors=True)
-    if status == "ok" and s.exited_early:
+    if s.display_failed:
+        status = "display-error"
+    elif status == "ok" and s.exited_early:
         status = "exited-early"
     elif status == "ok" and code is None:
         status = "killed"

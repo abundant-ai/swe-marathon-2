@@ -116,7 +116,7 @@ def _wrap_argv(argv: list[str], use_nonet: bool = False, nonet_script: str | Non
     (avoiding Python preexec_fn across multithreaded ThreadPoolExecutor workers). Falls back to
     preexec_fn only when prlimit is unavailable (e.g. local macOS unit tests)."""
     if _PRLIMIT:
-        wrapped = [_PRLIMIT, f"--fsize={MAX_FILE}", *argv]
+        wrapped = [_PRLIMIT, f"--fsize={MAX_FILE}", "--", *argv]
         script = nonet_script if nonet_script is not None else _NONET_SCRIPT
         if use_nonet and script and os.path.isfile(script):
             wrapped = [sys.executable, "-I", script, "--best-effort", *wrapped]
@@ -732,6 +732,11 @@ def main():
                "expected_families": expected_families, "fresh_procedures": fresh_procs}
     (a.out / "summary.json").write_text(json.dumps(summary, indent=1))
     print(json.dumps({k: v for k, v in summary.items() if k != "families"}))
+    if summary["passed"] < summary["cases"]:
+        failures = [r for r in results if not r["pass"]]
+        print(f"FAILED CASES ({len(failures)} total, showing first {min(20, len(failures))}):", file=sys.stderr)
+        for r in failures[:20]:
+            print(f"  {r['id']} [{r.get('family')}]: {_clip_detail(str(r.get('detail', '')), 200)}", file=sys.stderr)
     # grader failures: the gold did not reproduce its recording, or no fresh case could be graded
     if gold_errors:
         print(f"GRADER ERROR: {len(gold_errors)} recorded cases not reproduced by the gold, e.g. "

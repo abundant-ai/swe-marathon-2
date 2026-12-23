@@ -3684,5 +3684,500 @@ class TestRound8AuditRegressions(unittest.TestCase):
             self.assertTrue((ux4 / "over_limit.txt").exists())
 
 
+class TestForensicAndGuiInfraFixes(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="forensic-fix-"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    # ---- Fix 1: cli_cgx_sys_enable require list ----
+    def test_cli_cgx_sys_enable_requires_only_out2(self):
+        import json
+
+        cli_path = HARVEST_DIR / "data" / "cli.jsonl"
+        rows = {
+            r["id"]: r
+            for r in (json.loads(line) for line in cli_path.read_text().splitlines() if line.strip())
+        }
+        self.assertIn("cli_cgx_sys_enable", rows)
+        self.assertEqual(rows["cli_cgx_sys_enable"]["require"], ["out2.txt"])
+
+    # ---- Fix 2a: CONTACT cdisp floored by step DISP max, decoupled from CPRESS ----
+    def test_frd_contact_cdisp_floored_by_disp_and_decoupled_from_cpress(self):
+        def make_frd(copen: float, cpress: float = 1.0e8) -> bytes:
+            return (
+                "    1Ccontact\n"
+                "    1PSTEP                         1           1           1\n"
+                "  100CL  101 1.00000E+00           1                     0    1           1\n"
+                " -4  DISP        4    1\n"
+                " -5  D1          1    2    1    0\n"
+                " -5  D2          1    2    2    0\n"
+                " -5  D3          1    2    3    0\n"
+                " -5  ALL         1    2    0    0    1ALL\n"
+                f" -1         1{1.0:12.5E}{0.0:12.5E}{0.0:12.5E}\n"
+                " -3\n"
+                "    1PSTEP                         1           1           1\n"
+                "  100CL  101 1.00000E+00           1                     0    1           1\n"
+                " -4  CONTACT     6    1\n"
+                " -5  COPEN       1    4    1    1\n"
+                " -5  CSLIP1      1    4    2    2\n"
+                " -5  CSLIP2      1    4    3    3\n"
+                " -5  CPRESS      1    4    1    2\n"
+                " -5  CSHEAR1     1    4    2    3\n"
+                " -5  CSHEAR2     1    4    3    1\n"
+                f" -1         1{copen:12.5E}{0.0:12.5E}{0.0:12.5E}{cpress:12.5E}{0.0:12.5E}{0.0:12.5E}\n"
+                " -3\n"
+                " 9999\n"
+            ).encode("ascii")
+
+        g = make_frd(0.0)
+        # Round-off 1e-5 <= FLOOR * DISP(1.0) = 1e-4 passes even when gold COPEN == 0
+        ok_noise, msg_noise = compare.compare_frd(g, make_frd(1.0e-5))
+        self.assertTrue(ok_noise, msg_noise)
+        # 1e-2 > FLOOR * DISP(1.0) MUST fail even though CPRESS = 1e8 (FLOOR * CPRESS = 1e4)
+        ok_big, _ = compare.compare_frd(g, make_frd(1.0e-2))
+        self.assertFalse(ok_big)
+
+    # ---- Fix 2b: Non-modal PSTRESS / PCONTAC zero-mag phase flip & -90/+270 wrap ----
+    def test_frd_nonmodal_polar_phase_zero_mag_and_wrap(self):
+        def make_pstress(m1: float, p1: float, m2: float, p2: float) -> bytes:
+            return (
+                "    1Cpstress\n"
+                "    1PSTEP                         1           1           1\n"
+                "  100CL  101 1.00000E+01           2                     0    1           1\n"
+                " -4  PSTRESS    12    1\n"
+                " -5  MXX         1    4    1    1\n"
+                " -5  MYY         1    4    2    2\n"
+                " -5  MZZ         1    4    3    3\n"
+                " -5  MXY         1    4    1    2\n"
+                " -5  MYZ         1    4    2    3\n"
+                " -5  MZX         1    4    3    1\n"
+                " -5  PXX         1    4    1    1\n"
+                " -5  PYY         1    4    2    2\n"
+                " -5  PZZ         1    4    3    3\n"
+                " -5  PXY         1    4    1    2\n"
+                " -5  PYZ         1    4    2    3\n"
+                " -5  PZX         1    4    3    1\n"
+                f" -1         1{m1:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}\n"
+                f" -2          {p1:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}\n"
+                f" -1         2{m2:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}\n"
+                f" -2          {p2:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}\n"
+                " -3\n"
+                " 9999\n"
+            ).encode("ascii")
+
+        g = make_pstress(0.0, 90.0, 100.0, -90.0)
+        # Zero-mag phase flip (+90 -> -90) and non-zero branch cut (-90 -> +270) both pass
+        ok_good, msg_good = compare.compare_frd(g, make_pstress(1.0e-12, -90.0, 100.0, 270.0))
+        self.assertTrue(ok_good, msg_good)
+        # Genuine 180 deg phase error on non-zero mag must fail
+        ok_bad, _ = compare.compare_frd(g, make_pstress(0.0, -90.0, 100.0, 90.0))
+        self.assertFalse(ok_bad)
+
+    # ---- Fix 3a/3b/3c: Complex-conjugate modal sign + MSTRESS/MSTRAIN sign flip ----
+    def test_frd_modal_complex_conjugate_and_mstress_mstrain(self):
+        for inc in ("MSTRESS", "MSTRAIN", "THSTRAIN", "NDTEMP", "FLUX", "RFL",
+                    "EMFE", "EMFEI", "EMFB", "EMFBI", "ELPOT", "CURR"):
+            self.assertIn(inc, compare._MODAL_LINEAR_FIELDS)
+        for im in ("DISPI", "STRESSI", "TOSTRAII", "MESTRAII", "FORCI", "CONTACTI", "ZZSTRI", "EMFEI", "EMFBI"):
+            self.assertIn(im, compare._MODAL_IMAG_FIELDS)
+
+        def make_cmplx_modal(sd: float, ss: float, sdi: float, ssi: float, sm: float) -> bytes:
+            return (
+                "    1Ccmplx\n"
+                "    1PSTEP                         1           1           1\n"
+                "    1PMODE                         1\n"
+                "  100CL  101 1.00000E+02           1                     2    1MODAL      1\n"
+                " -4  DISP        4    1\n"
+                " -5  D1          1    2    1    0\n"
+                " -5  D2          1    2    2    0\n"
+                " -5  D3          1    2    3    0\n"
+                " -5  ALL         1    2    0    0    1ALL\n"
+                f" -1         1{1.0 * sd:12.5E}{0.0:12.5E}{0.0:12.5E}\n"
+                " -3\n"
+                "    1PSTEP                         1           1           1\n"
+                "    1PMODE                         1\n"
+                "  100CL  101 1.00000E+02           1                     2    1MODAL      1\n"
+                " -4  STRESS      6    1\n"
+                " -5  SXX         1    4    1    1\n"
+                " -5  SYY         1    4    2    2\n"
+                " -5  SZZ         1    4    3    3\n"
+                " -5  SXY         1    4    1    2\n"
+                " -5  SYZ         1    4    2    3\n"
+                " -5  SZX         1    4    3    1\n"
+                f" -1         1{2.0 * ss:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}\n"
+                " -3\n"
+                "    1PSTEP                         1           1           1\n"
+                "    1PMODE                         1\n"
+                "  100CL  101 1.00000E+02           1                     2    1MODAL      1\n"
+                " -4  MSTRESS     6    1\n"
+                " -5  MAG1        1    4    1    1\n"
+                " -5  MAG2        1    4    2    2\n"
+                " -5  MAG3        1    4    3    3\n"
+                " -5  MAG4        1    4    1    2\n"
+                " -5  MAG5        1    4    2    3\n"
+                " -5  MAG6        1    4    3    1\n"
+                f" -1         1{3.0 * sm:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}\n"
+                " -3\n"
+                "    1PSTEP                         1           1           1\n"
+                "    1PMODE                         1\n"
+                "  100CL  101 1.00000E+02           1                     2    1MODAL      1\n"
+                " -4  DISPI       4    1\n"
+                " -5  D1          1    2    1    0\n"
+                " -5  D2          1    2    2    0\n"
+                " -5  D3          1    2    3    0\n"
+                " -5  ALL         1    2    0    0    1ALL\n"
+                f" -1         1{4.0 * sdi:12.5E}{0.0:12.5E}{0.0:12.5E}\n"
+                " -3\n"
+                "    1PSTEP                         1           1           1\n"
+                "    1PMODE                         1\n"
+                "  100CL  101 1.00000E+02           1                     2    1MODAL      1\n"
+                " -4  STRESSI     6    1\n"
+                " -5  SXX         1    4    1    1\n"
+                " -5  SYY         1    4    2    2\n"
+                " -5  SZZ         1    4    3    3\n"
+                " -5  SXY         1    4    1    2\n"
+                " -5  SYZ         1    4    2    3\n"
+                " -5  SZX         1    4    3    1\n"
+                f" -1         1{5.0 * ssi:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}\n"
+                " -3\n"
+                " 9999\n"
+            ).encode("ascii")
+
+        g = make_cmplx_modal(1, 1, 1, 1, 1)
+        # Complex-conjugate (vr, -vi) passes; MSTRESS with MAG* comps flips with real part
+        ok_conj, msg_conj = compare.compare_frd(g, make_cmplx_modal(1, 1, -1, -1, 1))
+        self.assertTrue(ok_conj, msg_conj)
+        ok_all_neg, msg_all_neg = compare.compare_frd(g, make_cmplx_modal(-1, -1, 1, 1, -1))
+        self.assertTrue(ok_all_neg, msg_all_neg)
+        # Mixed signs within real (MSTRESS opposite to DISP) must fail
+        ok_mix_real, msg_mix_real = compare.compare_frd(g, make_cmplx_modal(1, 1, -1, -1, -1))
+        self.assertFalse(ok_mix_real)
+        self.assertIn("inconsistent eigenvector sign", msg_mix_real)
+        # Mixed signs within imag (DISPI vs STRESSI) must fail
+        ok_mix_imag, msg_mix_imag = compare.compare_frd(g, make_cmplx_modal(1, 1, 1, -1, 1))
+        self.assertFalse(ok_mix_imag)
+        self.assertIn("inconsistent eigenvector sign", msg_mix_imag)
+
+    # ---- Fix 3d: Quadratic negative ENER degenerate sum ----
+    def test_frd_degenerate_ener_allows_extrapolated_negative_when_gold_negative(self):
+        def make_deg_ener(a1: float, a2: float, b1: float, b2: float) -> bytes:
+            return (
+                "    1Cenerneg\n"
+                "    1PSTEP                         1           1           1\n"
+                "    1PMODE                         1\n"
+                "  100CL  101 1.00000E+02           2                     2    1MODAL      1\n"
+                " -4  ENER        1    1\n"
+                " -5  ENER        1    1    1    0\n"
+                f" -1         1{a1:12.5E}\n"
+                f" -1         2{a2:12.5E}\n"
+                " -3\n"
+                "    1PSTEP                         1           1           1\n"
+                "    1PMODE                         2\n"
+                "  100CL  102 1.00000E+02           2                     2    2MODAL      1\n"
+                " -4  ENER        1    1\n"
+                " -5  ENER        1    1    1    0\n"
+                f" -1         1{b1:12.5E}\n"
+                f" -1         2{b2:12.5E}\n"
+                " -3\n"
+                " 9999\n"
+            ).encode("ascii")
+
+        # Gold has extrapolated negative corner -0.2 at node 1 (sum = 0.3), positive at node 2 (sum = 3.0)
+        g = make_deg_ener(-0.2, 2.0, 0.5, 1.0)
+        ok_rot, msg_rot = compare.compare_frd(g, make_deg_ener(-0.3, 1.5, 0.6, 1.5))
+        self.assertTrue(ok_rot, msg_rot)
+        # Huge cancellation (-50, +50.3) must still be rejected
+        self.assertFalse(compare.compare_frd(g, make_deg_ener(-50.0, 1.5, 50.3, 1.5))[0])
+        # Wrong sum must be rejected
+        self.assertFalse(compare.compare_frd(g, make_deg_ener(-0.2, 1.5, 0.9, 1.5))[0])
+
+    # ---- Fix 3e: Modal len(grp)==1 PDISP uniform 0/180 shift & MDISP negation+180 ----
+    def test_frd_modal_polar_and_mdisp(self):
+        def make_modal_pdisp(m1: float, p1: float, m2: float, p2: float) -> bytes:
+            return (
+                "    1Cmpdisp\n"
+                "    1PSTEP                         1           1           1\n"
+                "    1PMODE                         1\n"
+                "  100CL  101 1.00000E+02           2                     2    1MODAL      1\n"
+                " -4  PDISP       6    1\n"
+                " -5  MAG1        1   12    1    0    0\n"
+                " -5  MAG2        1   12    2    0    0\n"
+                " -5  MAG3        1   12    3    0    0\n"
+                " -5  PHA1        1   12    4    0    0\n"
+                " -5  PHA2        1   12    5    0    0\n"
+                " -5  PHA3        1   12    6    0    0\n"
+                f" -1         1{m1:12.5E}{0.0:12.5E}{0.0:12.5E}{p1:12.5E}{90.0:12.5E}{0.0:12.5E}\n"
+                f" -1         2{m2:12.5E}{0.0:12.5E}{0.0:12.5E}{p2:12.5E}{-90.0:12.5E}{0.0:12.5E}\n"
+                " -3\n"
+                " 9999\n"
+            ).encode("ascii")
+
+        gp = make_modal_pdisp(1.0, 30.0, 2.0, -90.0)
+        # Uniform 0 deg with wrap (-90 -> 270) passes
+        self.assertTrue(compare.compare_frd(gp, make_modal_pdisp(1.0, 30.0, 2.0, 270.0))[0])
+        # Uniform 180 deg shift (v -> -v) passes
+        self.assertTrue(compare.compare_frd(gp, make_modal_pdisp(1.0, -150.0, 2.0, 90.0))[0])
+        # Mixed 0 deg and 180 deg shift on non-zero magnitudes fails
+        self.assertFalse(compare.compare_frd(gp, make_modal_pdisp(1.0, 30.0, 2.0, 90.0))[0])
+
+        def make_modal_mdisp(x1: float, a1: float, x2: float, a2: float) -> bytes:
+            return (
+                "    1Cmmdisp\n"
+                "    1PSTEP                         1           1           1\n"
+                "    1PMODE                         1\n"
+                "  100CL  101 1.00000E+02           2                     2    1MODAL      1\n"
+                " -4  MDISP       4    1\n"
+                " -5  DX          1    2    1    0\n"
+                " -5  DY          1    2    2    0\n"
+                " -5  DZ          1    2    3    0\n"
+                " -5  ANG         1    1    1    0\n"
+                f" -1         1{x1:12.5E}{0.0:12.5E}{0.0:12.5E}{a1:12.5E}\n"
+                f" -1         2{x2:12.5E}{0.0:12.5E}{0.0:12.5E}{a2:12.5E}\n"
+                " -3\n"
+                " 9999\n"
+            ).encode("ascii")
+
+        gm = make_modal_mdisp(1.0e-3, 30.0, 0.0, 45.0)
+        # Exact + zero-disp node ANG ignored
+        self.assertTrue(compare.compare_frd(gm, make_modal_mdisp(1.0e-3, 30.0, 0.0, -120.0))[0])
+        # Negated vector + 180 deg shifted ANG passes
+        self.assertTrue(compare.compare_frd(gm, make_modal_mdisp(-1.0e-3, 210.0, 0.0, 12.0))[0])
+        # Negated vector WITHOUT 180 deg shift fails
+        self.assertFalse(compare.compare_frd(gm, make_modal_mdisp(-1.0e-3, 30.0, 0.0, 45.0))[0])
+        # 180 deg shift WITHOUT negated vector fails
+        self.assertFalse(compare.compare_frd(gm, make_modal_mdisp(1.0e-3, 210.0, 0.0, 45.0))[0])
+
+    # ---- Fix 4: normalize.py masks personal config file '<HOME>/.cgx' on text streams ----
+    def test_normalize_masks_personal_config_path_on_streams_only(self):
+        import normalize
+
+        raw = b"WARNING: could not open personal config file '/work/cli_cgx_sys_enable.home.shared/.cgx'\n"
+        masked_stream = normalize.masked(raw, kind="text", name="stdout")
+        self.assertEqual(masked_stream, b"WARNING: could not open personal config file '<HOME>/.cgx'\n")
+        masked_dat = normalize.masked(raw, kind="text", name="job.dat")
+        self.assertEqual(masked_dat, raw)
+
+    # ---- Fix 5: _modal_table scale <= ZERO & _num_format_ok 10^k straddle ----
+    def test_modal_table_zero_scale_and_num_format_power_of_ten_straddle(self):
+        g_lines = [
+            "     1   0.0000000E+00   0.0000000E+00",
+            "     2   0.0000000E+00   0.0000000E+00",
+        ]
+        c_ok = [
+            "     1   1.0000000E-15   0.0000000E+00",
+            "     2  -1.0000000E-15   0.0000000E+00",
+        ]
+        c_bad = [
+            "     1   1.0000000E-03   0.0000000E+00",
+            "     2   0.0000000E+00   0.0000000E+00",
+        ]
+        clusters = {1: 1, 2: 1}
+        ok1, msg1 = compare._modal_table(g_lines, c_ok, 0, 2, "partf", clusters)
+        self.assertTrue(ok1, msg1)
+        ok2, _ = compare._modal_table(g_lines, c_bad, 0, 2, "partf", clusters)
+        self.assertFalse(ok2)
+
+        # 10^k straddle (9.99999999 vs 10.0000001) keeps >= sig digits and passes
+        self.assertTrue(compare._num_format_ok("9.99999999", "10.0000001", strict_frd=False))
+        self.assertTrue(compare._num_format_ok("9.99999999", "10.00000001", strict_frd=False))
+        # Genuine precision truncation still fails
+        self.assertFalse(compare._num_format_ok("9.99999999", "10.00", strict_frd=False))
+
+    # ---- Fix 6: grade.py prlimit '--' separator + stderr failure summary ----
+    def test_grade_prlimit_double_dash_and_stderr_failure_cap(self):
+        import io
+        import json
+
+        with mock.patch.object(grade, "_PRLIMIT", "/usr/bin/prlimit"):
+            wrapped, preexec = grade._wrap_argv(["/opt/gold/bin/ccx", "-v"], use_nonet=False)
+        self.assertIsNone(preexec)
+        self.assertEqual(wrapped, ["/usr/bin/prlimit", f"--fsize={grade.MAX_FILE}", "--", "/opt/gold/bin/ccx", "-v"])
+
+        graded_file = self.tmp / "graded.jsonl"
+        rows = [{"id": f"c{i:02d}", "family": "suite", "graded": ["a.dat"]} for i in range(25)]
+        graded_file.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+        out_dir = self.tmp / "out"
+        workroot = self.tmp / "work"
+        bundle = self.tmp / "bundle"
+        bundle.mkdir()
+
+        def fake_grade_case(case, a, lock):
+            return {"id": case["id"], "family": case.get("family"), "pass": False, "detail": f"diff in {case['id']}"}
+
+        stderr_buf = io.StringIO()
+        stdout_buf = io.StringIO()
+        argv = [
+            "grade.py", str(graded_file), str(bundle), str(out_dir),
+            "--cand-bin", str(self.tmp), "--gold-bin", str(self.tmp),
+            "--workroot", str(workroot), "--jobs", "1",
+        ]
+        with mock.patch.object(sys, "argv", argv), \
+             mock.patch.object(grade, "grade_case", side_effect=fake_grade_case), \
+             mock.patch("sys.stderr", stderr_buf), \
+             mock.patch("sys.stdout", stdout_buf):
+            grade.main()
+
+        err_lines = stderr_buf.getvalue().splitlines()
+        self.assertTrue(any("FAILED CASES (25" in line or "FAILED CASES (38" in line for line in err_lines), err_lines)
+        item_lines = [line for line in err_lines if line.startswith("  ")]
+        self.assertEqual(len(item_lines), 20)
+
+    # ---- Fix 7: Late GUI infrastructure failures raise GraderError, not candidate fail ----
+    def test_gui_late_infra_failures_raise_grader_error(self):
+        import json
+
+        # 7a. judge() raises GraderError on unresolved display-error, missing status, or capture_errors
+        gdir, cdir = self.tmp / "g7", self.tmp / "c7"
+        gdir.mkdir()
+        cdir.mkdir()
+        (gdir / "status").write_text("ok\n")
+        (gdir / "exit").write_text("0\n")
+        (gdir / "inventory").write_text("\n")
+
+        (cdir / "status").write_text("display-error\n")
+        with self.assertRaises(gui_grade.GraderError):
+            gui_grade.judge("s1", gdir, cdir, [])
+
+        (cdir / "status").unlink()
+        with self.assertRaises(gui_grade.GraderError):
+            gui_grade.judge("s1", gdir, cdir, [])
+
+        (cdir / "status").write_text("ok\n")
+        (cdir / "exit").write_text("0\n")
+        (cdir / "capture_errors").write_text("shot-final.png\n")
+        with self.assertRaises(gui_grade.GraderError):
+            gui_grade.judge("s1", gdir, cdir, [])
+
+        # 7b. judge() comparing harness screenshots uses trusted_cand=True -> GraderError on compare timeout
+        (cdir / "capture_errors").write_text("\n")
+        (cdir / "inventory").write_text("\n")
+        (gdir / "shot-final.png").write_bytes(b"GOLD_SHOT")
+        (cdir / "shot-final.png").write_bytes(b"CAND_SHOT")
+        with mock.patch.object(gui_grade, "_tool", side_effect=[
+            mock.Mock(returncode=0, stdout="100 100\n", stderr=""),
+            mock.Mock(returncode=0, stdout="100 100\n", stderr=""),
+            gui_grade.GraderError("compare timed out twice comparing images"),
+        ]):
+            with self.assertRaises(gui_grade.GraderError):
+                gui_grade.judge("s1", gdir, cdir, ["shot-final.png"])
+
+        # 7c. Late Xvfb death during gui_sessions.Session.xdo marks display_failed=True
+        sess = object.__new__(gui_sessions.Session)
+        sess.env = {}
+        sess.tools = str(self.tmp)
+        sess.display_failed = False
+        sess.xvfb = mock.Mock(poll=mock.Mock(return_value=-9))
+        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=1, stdout="", stderr="Error: Can't open display")):
+            sess.xdo("mousemove", 10, 10)
+        self.assertTrue(sess.display_failed)
+        self.assertFalse(sess.display_alive())
+
+        # 7d. gui_grade.grade() raises GraderError when infra() triggers late with rem < 60 (cannot retry)
+        out = self.tmp / "gui_out"
+        roster_path = self.tmp / "roster.json"
+        roster_path.write_text(json.dumps({
+            "graded": ["s_infra"],
+            "excluded": {},
+            "screenshots": {"s_infra": []},
+        }))
+        fake_h = self.tmp / "fake_h"
+        fake_ex = self.tmp / "fake_ex"
+        for rel in ("gui_sessions.py", "features/gui/sessions_extra.py", "features/gui/src/a",
+                    "features/gui/plate.fbd", "features/cgx_nz/cases/cube.stl",
+                    "features/cgx_nz/cases/two.vol", "features/cgx_gap/cases/xg_read_vtk.vtk"):
+            p = fake_h / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("stub\n")
+        fake_ex.mkdir()
+
+        def fake_run_session(kind, name, target_out, cgx, display, uid, timeout=1800, budget_limited=False):
+            rdir = target_out / name / "r1"
+            rdir.mkdir(parents=True, exist_ok=True)
+            (rdir / "capture_errors").write_text("\n")
+            (rdir / "inventory").write_text("\n")
+            if uid is None:
+                (rdir / "status").write_text("ok\n")
+                (rdir / "exit").write_text("0\n")
+            else:
+                (rdir / "status").write_text("display-error\n")
+                (rdir / "exit").write_text("none\n")
+            return rdir
+
+        t_calls = [0]
+
+        def fake_mono():
+            t_calls[0] += 1
+            return {1: 0.0, 2: 10.0}.get(t_calls[0], 95.0)
+
+        args = mock.Mock(
+            out=out, cand_bin=self.tmp / "cand_bin", gold_bin=self.tmp / "gold_bin",
+            uid=20001, examples=fake_ex, jobs=1, roster=roster_path, all_shots=False, budget=100,
+        )
+        pub_tmp, work_tmp, x11_tmp = self.tmp / "pub7", self.tmp / "work7", self.tmp / "x117"
+        orig_path = gui_grade.Path
+
+        def redirect_path(p, *a):
+            s = str(p)
+            if s == "/tmp/gui-pub":
+                return pub_tmp
+            if s == "/tmp/gui-work":
+                return work_tmp
+            if s == "/tmp/.X11-unix":
+                return x11_tmp
+            return orig_path(p, *a)
+
+        with mock.patch.object(gui_grade, "H", fake_h), \
+             mock.patch.object(gui_grade, "EXAMPLES", fake_ex), \
+             mock.patch.object(gui_grade, "Path", side_effect=redirect_path), \
+             mock.patch.object(gui_grade, "sessions", return_value=[("base", "s_infra")]), \
+             mock.patch.object(gui_grade, "run_session", side_effect=fake_run_session), \
+             mock.patch.object(gui_grade.time, "monotonic", side_effect=fake_mono), \
+             mock.patch("os.chown"), \
+             mock.patch("os.chmod"), \
+             mock.patch("subprocess.run"):
+            with self.assertRaises(gui_grade.GraderError):
+                gui_grade.grade(args)
+
+        # 7e. Infra failure whose solo retry hits budget-exceeded MUST still raise GraderError
+        retry_calls = [0]
+
+        def fake_run_retry_budget(kind, name, target_out, cgx, display, uid, timeout=1800, budget_limited=False):
+            rdir = target_out / name / "r1"
+            rdir.mkdir(parents=True, exist_ok=True)
+            (rdir / "capture_errors").write_text("\n")
+            (rdir / "inventory").write_text("\n")
+            if uid is None:
+                (rdir / "status").write_text("ok\n")
+                (rdir / "exit").write_text("0\n")
+                return rdir
+            retry_calls[0] += 1
+            if retry_calls[0] == 1:
+                (rdir / "status").write_text("display-error\n")
+                (rdir / "exit").write_text("none\n")
+            else:
+                (rdir / "status").write_text("budget-exceeded\n")
+                (rdir / "exit").write_text("none\n")
+            return rdir
+
+        args2 = mock.Mock(
+            out=self.tmp / "gui_out2", cand_bin=self.tmp / "cand_bin", gold_bin=self.tmp / "gold_bin",
+            uid=20001, examples=fake_ex, jobs=1, roster=roster_path, all_shots=False, budget=1000,
+        )
+        with mock.patch.object(gui_grade, "H", fake_h), \
+             mock.patch.object(gui_grade, "EXAMPLES", fake_ex), \
+             mock.patch.object(gui_grade, "Path", side_effect=redirect_path), \
+             mock.patch.object(gui_grade, "sessions", return_value=[("base", "s_infra")]), \
+             mock.patch.object(gui_grade, "run_session", side_effect=fake_run_retry_budget), \
+             mock.patch.object(gui_grade.time, "monotonic", return_value=0.0), \
+             mock.patch("os.chown"), \
+             mock.patch("os.chmod"), \
+             mock.patch("subprocess.run"):
+            with self.assertRaises(gui_grade.GraderError):
+                gui_grade.grade(args2)
+        self.assertEqual(retry_calls[0], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

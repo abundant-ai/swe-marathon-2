@@ -185,6 +185,8 @@ def _tool(args, cwd, host=True):
                                   env={"PATH": "/usr/bin:/bin", "HOME": cwd, "LC_ALL": "C"}, **who)
         except subprocess.TimeoutExpired:
             pass
+        except OSError as e:
+            raise GraderError(f"{args[0]} failed to launch: {e}") from None
     if host:
         raise GraderError(f"{args[0]} timed out twice comparing images")
     return None
@@ -298,9 +300,11 @@ def _check_bottom_annotations(a: Path, b: Path, coder: str, w: int, h: int, d: s
     return None
 
 
-def image_ok(gold: bytes, cand: bytes, suffix: str, fuzz="10%", max_frac=None, max_px=None, check_annotations: bool = True):
+def image_ok(gold: bytes, cand: bytes, suffix: str, fuzz="10%", max_frac=None, max_px=None,
+             check_annotations: bool = True, trusted_cand: bool = False):
     """Compare two images (PostScript rasterised first) by pixels: the share (max_frac, default
-    IMG_TOL) or number (max_px) of pixels that differ by more than fuzz."""
+    IMG_TOL) or number (max_px) of pixels that differ by more than fuzz. Set trusted_cand=True
+    for harness-captured screenshots so late image-tool timeouts/errors raise GraderError."""
     with tempfile.TemporaryDirectory() as d:
         if IMAGE_UID is not None and os.geteuid() == 0:
             os.chown(d, IMAGE_UID, IMAGE_UID)
@@ -320,7 +324,7 @@ def image_ok(gold: bytes, cand: bytes, suffix: str, fuzz="10%", max_frac=None, m
             ra = _tool(["identify", "-format", fmt, f"{coder}:{a_img}"], d, host=True)
             fa = [l.strip() for l in (ra.stdout if ra else "").splitlines() if l.strip()]
             if not fa:
-                raise RuntimeError(f"gold image unreadable ({a_img.name})")
+                raise GraderError(f"gold image unreadable ({a_img.name})")
             if gold == cand:
                 return True, "0 px differ" if max_px is not None else "0.00% of pixels differ"
             _tool(["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=png16m", "-r72",
@@ -332,12 +336,14 @@ def image_ok(gold: bytes, cand: bytes, suffix: str, fuzz="10%", max_frac=None, m
             ra = _tool(["identify", "-format", fmt, f"{coder}:{a}"], d, host=True)
             fa = [l.strip() for l in (ra.stdout if ra else "").splitlines() if l.strip()]
             if not fa:
-                raise RuntimeError(f"gold image unreadable ({a.name})")
+                raise GraderError(f"gold image unreadable ({a.name})")
             if gold == cand:
                 return True, "0 px differ" if max_px is not None else "0.00% of pixels differ"
-        rb = _tool(["identify", "-format", fmt, f"{coder}:{b}"], d, host=False)   # the candidate's file
+        rb = _tool(["identify", "-format", fmt, f"{coder}:{b}"], d, host=trusted_cand)
         fb = [l.strip() for l in (rb.stdout if rb else "").splitlines() if l.strip()]
         if not fb:
+            if trusted_cand:
+                raise GraderError(f"harness screenshot unreadable ({b.name})")
             return False, "image unreadable"
         if len(fa) != len(fb):
             return False, f"{len(fb)} frames != gold {len(fa)}"
@@ -353,7 +359,7 @@ def image_ok(gold: bytes, cand: bytes, suffix: str, fuzz="10%", max_frac=None, m
             la = _gif_loops(a, d, host=True)
             lb = _gif_loops(b, d, host=False)
             if la is None:
-                raise RuntimeError(f"gold GIF metadata unreadable ({a.name})")
+                raise GraderError(f"gold GIF metadata unreadable ({a.name})")
             if lb is None:
                 return False, "GIF metadata unreadable"
             if la != lb:
@@ -362,10 +368,13 @@ def image_ok(gold: bytes, cand: bytes, suffix: str, fuzz="10%", max_frac=None, m
         worst_n, worst_frac, worst_idx = 0.0, 0.0, 0
         for idx, dims in enumerate(dims_a):
             sel = f"[{idx}]" if len(dims_a) > 1 else ""
-            r = _tool(["compare", "-metric", "AE", "-fuzz", fuzz, f"{coder}:{a}{sel}", f"{coder}:{b}{sel}", "null:"], d, host=False)
+            r = _tool(["compare", "-metric", "AE", "-fuzz", fuzz, f"{coder}:{a}{sel}", f"{coder}:{b}{sel}", "null:"],
+                      d, host=trusted_cand)
             try:
                 n = float(r.stderr.split()[0])
             except (AttributeError, ValueError, IndexError):
+                if trusted_cand:
+                    raise GraderError(f"compare failed on harness screenshot ({b.name})") from None
                 return False, f"frame {idx} unreadable" if len(dims_a) > 1 else "image unreadable"
             w, h = map(int, dims.split())
             frac = n / (w * h)
@@ -390,6 +399,12 @@ def judge(name, g: Path, c: Path, checkpoints):
     res = {"session": name, "pass": True, "detail": "ok", "shots": {}}
     fails = []
     status = (read(c / "status") or b"").strip().decode(errors="replace")
+    cap_errs = (read(c / "capture_errors") or b"").strip().decode(errors="replace")
+    if status == "display-error" or not status or cap_errs:
+        raise GraderError(
+            f"session {name}: unresolved GUI infrastructure failure "
+            f"(status={status or 'missing'}, capture_errors={cap_errs or 'none'})"
+        )
     gexit, cexit = (read(g / "exit") or b"").strip(), (read(c / "exit") or b"").strip()
     if status != "ok":
         if status == "exited-early":
@@ -444,7 +459,8 @@ def judge(name, g: Path, c: Path, checkpoints):
         if cb is None:
             ok, msg = False, "not taken (the session ended early)"
         else:
-            ok, msg = image_ok(gb, cb, ".png", fuzz=SHOT_FUZZ, max_frac=SHOT_MAX_FRAC, check_annotations=False)
+            ok, msg = image_ok(gb, cb, ".png", fuzz=SHOT_FUZZ, max_frac=SHOT_MAX_FRAC,
+                               check_annotations=False, trusted_cand=True)
         res["shots"][f] = msg if ok else f"FAIL {msg}"
         if not ok:
             fails.append(f"screenshot {f}: {msg}")
@@ -561,16 +577,18 @@ def grade(a):
     def infra(n):
         log = read(cand_dir / f"{n}.runner.log") or b""
         st = (read(cand_dir / n / "r1" / "status") or b"").strip()
-        return (b"did not start" in log or log.strip() == b"runner timed out"
+        return (not st
+                or b"did not start" in log
+                or log.strip() == b"runner timed out"
                 or st == b"display-error"
                 or bool((read(cand_dir / n / "r1" / "capture_errors") or b"").strip()))
     for k, n in [it for it in items if infra(it[1])]:
         rem = gui_deadline - time.monotonic()
         if rem < 60:
-            break
+            raise GraderError(f"session {n}: GUI infrastructure failure could not be retried before budget expired")
         cand[(k, n)] = run_session(k, n, cand_dir, a.cand_bin / "cgx", ":40", uids[0],
                                    timeout=min(1800, rem), budget_limited=rem < 1800)
-        if infra(n):
+        if infra(n) or (read(cand[(k, n)] / "status") or b"").strip() == b"budget-exceeded":
             raise GraderError(f"session {n}: the X server did not start, a screenshot could not be taken "
                               "or the session's runner timed out")
     # also give any session that missed START_WAIT/QUIT_WAIT under 4-way load one clean solo retry

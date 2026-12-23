@@ -22,6 +22,7 @@ CGX_STREAM_DROP = re.compile(
 )
 TIMING = re.compile(rb"\b(read in|in) [0-9.]+(e[-+]?\d+)? sec\b")
 CPUS = re.compile(rb"(Using up to) \d+ (cpu)")
+CGX_CONFIG_PATH = re.compile(rb"(personal config file ')[^']+(/\.cgx')")
 # Never drop a line that also carries a mandatory solver diagnostic.
 DIAG_KEEP = re.compile(rb"(?<![A-Za-z])(?:ERROR|WARNING)(?![A-Za-z])|\*INFO(?![A-Za-z])")
 
@@ -82,5 +83,6 @@ def masked(b: bytes, *, kind: str | None = None, name: str | None = None) -> byt
             continue
         if stream:
             line = CPUS.sub(rb"\1 <n> \2", TIMING.sub(rb"\1 <t> sec", line))
+            line = CGX_CONFIG_PATH.sub(rb"\1<HOME>\2", line)
         out.append(line)
     return b"".join(out)

@@ -195,7 +195,7 @@ def _num_format_ok(gold_tok: str, cand_tok: str, strict_frd: bool = False,
     if strict_frd and g_dot:
         if not c_dot:
             return False
-        return len(c_frac) >= len(g_frac)
+        return len(c_frac) >= len(g_frac) or (not c_exp and _sig_digits(c_int, c_frac) >= _sig_digits(g_int, g_frac))
     if not strict_frd and g_dot and len(g_frac) > 0:
         # Fixed-decimal outputs in text files: a trailing fractional zero (e.g. 1.200000 or
         # 1.000000) or >=7 significant digits (beyond default C %.6g precision) proves the gold
@@ -203,7 +203,7 @@ def _num_format_ok(gold_tok: str, cand_tok: str, strict_frd: bool = False,
         if g_frac.endswith("0") or _sig_digits(g_int, g_frac) >= 7:
             if not c_dot or c_exp:
                 return False
-            return len(c_frac) >= len(g_frac)
+            return len(c_frac) >= len(g_frac) or _sig_digits(c_int, c_frac) >= _sig_digits(g_int, g_frac)
     return True
 
 
@@ -381,6 +381,10 @@ def _modal_table(g, c, s, e, kind, clusters):
                 for i, _, vc in items:
                     if not math.isfinite(vc[k]):
                         return False, f"line {i + 1}: non-finite participation factor in column {k + 1}"
+                if scale[k] <= ZERO:
+                    if any(abs(vc[k]) > ZERO for _, _, vc in items):
+                        return False, f"line {items[0][0] + 1}: cluster column {k + 1} differs"
+                    continue
                 denom = max(scale[k], 1e-30)
                 try:
                     sg = sum((vg[k] / denom) ** 2 for _, vg, _ in items)
@@ -577,18 +581,51 @@ def _subspace_ok(G, C, scale):
     return True
 
 
+_PHASE_COMPS = frozenset({
+    "PXX", "PYY", "PZZ", "PXY", "PYZ", "PZX",
+    "POPEN", "PSLIP1", "PSLIP2", "PPRESS", "PSHEAR1", "PSHEAR2",
+})
+
+
+def _is_phase_comp(comp_name: str | None) -> bool:
+    if not comp_name:
+        return False
+    u = comp_name.upper()
+    return u.startswith("PHA") or u in _PHASE_COMPS
+
+
+def _polar_n_mag(comps: list[str]) -> int | None:
+    """For paired polar FRD blocks (PDISP, PSTRESS, PCONTAC, PFORC, PNDTEMP) whose first half
+    are magnitudes and second half are phase angles, return the number of magnitude components."""
+    if len(comps) >= 2 and len(comps) % 2 == 0:
+        half = len(comps) // 2
+        if all(not _is_phase_comp(c) for c in comps[:half]) and all(_is_phase_comp(c) for c in comps[half:]):
+            return half
+    return None
+
+
+def _phase_close(gold_deg: float, cand_deg: float, shift: float = 0.0) -> bool:
+    """Compare phase angles in degrees modulo 360 (with optional uniform shift, e.g. 180 deg)."""
+    if gold_deg != gold_deg:
+        return cand_deg != cand_deg
+    if not math.isfinite(gold_deg) or not math.isfinite(cand_deg):
+        return gold_deg == cand_deg
+    diff = abs((gold_deg + shift - cand_deg + 180.0) % 360.0 - 180.0)
+    return diff <= TOL * 360.0 + FLOOR * 360.0
+
+
 def _frd_unit_group(comp_name: str | None) -> str:
     """Group FRD component names by physical unit family so mixed-unit datasets (such as
     magnitude + phase angle in complex DISP/STRESS, or clearance + pressure in CONTACT, or
     velocity + pressure + temperature in CFD) never let one unit's scale wash out another."""
     if not comp_name:
         return "default"
-    u = comp_name.upper()
-    if u.startswith("PHA") or u in ("PXX", "PYY", "PZZ", "PXY", "PYZ", "PZX"):
+    if _is_phase_comp(comp_name):
         return "phase"
-    if u in ("COPEN", "CSLIP1", "CSLIP2") or u.startswith("CDIS"):
+    u = comp_name.upper()
+    if u in ("COPEN", "CSLIP1", "CSLIP2", "MOPEN", "MSLIP1", "MSLIP2") or u.startswith("CDIS"):
         return "cdisp"
-    if u in ("CPRESS", "CSHEAR1", "CSHEAR2") or u.startswith("CSTR"):
+    if u in ("CPRESS", "CSHEAR1", "CSHEAR2", "MPRESS", "MSHEAR1", "MSHEAR2") or u.startswith("CSTR"):
         return "cstress"
     if u.startswith("CELS"):
         return "cenergy"
@@ -604,15 +641,102 @@ def _frd_unit_group(comp_name: str | None) -> str:
 # Linear real/imaginary modal fields (actual ccx/src/frd.c -4 block names) that all flip sign
 # together when a non-degenerate eigenvector flips sign; even/quadratic/non-negative/magnitude-phase
 # blocks (ENER, CELS, ERROR, ERRORI, HERROR, HERRORI, PE, PDISP, PSTRESS, PCONTAC, PFORC,
-# MDISP, MSTRESS, MSTRAIN) are intentionally excluded.
+# MDISP) are intentionally excluded.
 _MODAL_LINEAR_FIELDS = frozenset({
     "DISP", "STRESS", "TOSTRAIN", "MESTRAIN", "ELSTRAIN", "FORC", "ZZSTR", "VELO", "ACCE",
     "STRNEG", "STRMID", "STRPOS", "CONTACT",
+    "MSTRESS", "MSTRAIN", "THSTRAIN", "NDTEMP", "FLUX", "RFL",
+    "EMFE", "EMFEI", "EMFB", "EMFBI", "ELPOT", "CURR",
     "DISPI", "STRESSI", "TOSTRAII", "MESTRAII", "FORCI", "CONTACTI", "ZZSTRI",
+})
+_MODAL_IMAG_FIELDS = frozenset({
+    "DISPI", "STRESSI", "TOSTRAII", "MESTRAII", "FORCI", "CONTACTI", "ZZSTRI", "EMFEI", "EMFBI",
 })
 # Pure quadratic non-negative modal energy fields whose elementwise sum across an orthonormal
 # degenerate mode group is invariant under orthogonal eigenvector rotations.
 _MODAL_QUAD_SUM_FIELDS = frozenset({"ENER", "CELS"})
+
+
+def _modal_polar_ok(blk: dict, n_mag: int, scale: float, step_disp_scale: dict[tuple, float]) -> bool:
+    """Validate a non-degenerate modal polar block (PDISP, PSTRESS, PCONTAC, PFORC, PNDTEMP):
+    magnitudes match within their unit-group scale, and non-zero-magnitude phases match modulo 360
+    up to a uniform 0 deg or 180 deg shift across the block (under v -> -v)."""
+    comps = blk["comps"]
+    gmax: dict[str, float] = {}
+    for k, v in zip(blk["k"], blk["g"]):
+        if v == v:
+            ug = _frd_unit_group(comps[k] if k < len(comps) else None)
+            gmax[ug] = max(gmax.get(ug, 0.0), abs(v))
+    dkey = (blk["step"], blk["hid"], blk["mode"], blk["kode"])
+    disp_scale = step_disp_scale.get(dkey, 0.0)
+    shift0_ok = True
+    shift180_ok = True
+    for idx, (k, x, y) in enumerate(zip(blk["k"], blk["g"], blk["c"])):
+        if k < n_mag:
+            ug = _frd_unit_group(comps[k] if k < len(comps) else None)
+            mag_group_scale = max(gmax.get("cdisp", 0.0), disp_scale) if ug == "cdisp" else gmax.get(ug, scale)
+            if not _close(x, y, mag_group_scale):
+                return False
+        else:
+            if idx < n_mag or blk["k"][idx - n_mag] != k - n_mag:
+                return False
+            mag_k = k - n_mag
+            mag_ug = _frd_unit_group(comps[mag_k] if mag_k < len(comps) else None)
+            mag_group_scale = max(gmax.get("cdisp", 0.0), disp_scale) if mag_ug == "cdisp" else gmax.get(mag_ug, scale)
+            g_mag = blk["g"][idx - n_mag]
+            c_mag = blk["c"][idx - n_mag]
+            mag_thresh = max(ZERO, FLOOR * mag_group_scale) if mag_group_scale == mag_group_scale else ZERO
+            if (x == x and math.isfinite(g_mag) and math.isfinite(c_mag)
+                    and abs(g_mag) <= mag_thresh and abs(c_mag) <= mag_thresh):
+                if not math.isfinite(y):
+                    return False
+                continue
+            if not _phase_close(x, y, 0.0):
+                shift0_ok = False
+            if not _phase_close(x, y, 180.0):
+                shift180_ok = False
+            if not (shift0_ok or shift180_ok):
+                return False
+    return shift0_ok or shift180_ok
+
+
+def _modal_mdisp_ok(blk: dict) -> bool:
+    """Validate a non-degenerate modal MDISP block (DX, DY, DZ, ANG): allow either exact match
+    or (DX, DY, DZ) negated together with ANG shifted by 180 deg mod 360 (ignoring ANG when
+    |(DX, DY, DZ)| <= max(ZERO, FLOOR * disp_scale))."""
+    g, c, ks = blk["g"], blk["c"], blk["k"]
+    if len(g) % 4 != 0:
+        return False
+    disp_scale = max((abs(v) for k, v in zip(ks, g) if k < 3 and v == v), default=0.0)
+    norm_thresh = max(ZERO, FLOOR * disp_scale)
+    same_ok = True
+    flip_ok = True
+    for base in range(0, len(g), 4):
+        if ks[base:base + 4] != [0, 1, 2, 3]:
+            return False
+        gx, gy, gz, ga = g[base:base + 4]
+        cx, cy, cz, ca = c[base:base + 4]
+        vec_same = _close(gx, cx, disp_scale) and _close(gy, cy, disp_scale) and _close(gz, cz, disp_scale)
+        vec_flip = _close(gx, -cx, disp_scale) and _close(gy, -cy, disp_scale) and _close(gz, -cz, disp_scale)
+        if not (vec_same or vec_flip):
+            return False
+        g_fin = math.isfinite(gx) and math.isfinite(gy) and math.isfinite(gz)
+        c_fin = math.isfinite(cx) and math.isfinite(cy) and math.isfinite(cz)
+        if ga == ga and g_fin and c_fin and math.hypot(gx, gy, gz) <= norm_thresh and math.hypot(cx, cy, cz) <= norm_thresh:
+            if not math.isfinite(ca):
+                return False
+            ang_same = True
+            ang_flip = True
+        else:
+            ang_same = _phase_close(ga, ca, 0.0)
+            ang_flip = _phase_close(ga, ca, 180.0)
+        if not (vec_same and ang_same):
+            same_ok = False
+        if not (vec_flip and ang_flip):
+            flip_ok = False
+        if not (same_ok or flip_ok):
+            return False
+    return same_ok or flip_ok
 
 
 def _even_degenerate_ok(name: str, grp: list[dict], scale: float) -> bool:
@@ -645,23 +769,27 @@ def _even_degenerate_ok(name: str, grp: list[dict], scale: float) -> bool:
 
     if all(_augment(i, [False] * k) for i in range(k)):
         return True
-    # Quadratic non-negative energy fields (ENER, CELS): under an orthogonal rotation of a
-    # degenerate eigenspace, every entry stays non-negative and the group sum is invariant.
+    # Quadratic energy fields (ENER, CELS): under an orthogonal rotation of a degenerate
+    # eigenspace, the elementwise group sum is invariant. Quadratic elements legitimately
+    # extrapolate small negative corner values (< -tol), so enforce non-negativity only when
+    # gold itself is non-negative, while always bounding candidate magnitudes.
     if name in _MODAL_QUAD_SUM_FIELDS:
         n = len(grp[0]["g"])
         if not all(len(b["g"]) == n and len(b["c"]) == n for b in grp):
             return False
         tol = TOL * max(scale, 1e-30)
+        grp_scale = scale * k
+        if not all(math.isfinite(y) and abs(y) <= grp_scale * (1.0 + TOL) + ZERO for b in grp for y in b["c"]):
+            return False
         if all(x >= -tol for b in grp for x in b["g"]):
             if not all(y >= -tol for b in grp for y in b["c"]):
                 return False
-            grp_scale = scale * k
-            for idx in range(n):
-                g_sum = sum(b["g"][idx] for b in grp)
-                c_sum = sum(b["c"][idx] for b in grp)
-                if not _close(g_sum, c_sum, max(abs(g_sum), scale), grp_scale):
-                    return False
-            return True
+        for idx in range(n):
+            g_sum = sum(b["g"][idx] for b in grp)
+            c_sum = sum(b["c"][idx] for b in grp)
+            if not _close(g_sum, c_sum, max(abs(g_sum), scale), grp_scale):
+                return False
+        return True
     return False
 
 
@@ -750,6 +878,16 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
         bad = _layout(i, a, b)
         if bad:
             return False, bad
+    # Track per-(step, hid, mode, kode) DISP/DISPI max magnitude so CONTACT/CONTACTI cdisp
+    # components (COPEN, CSLIP1, CSLIP2, CDIS*) stay decoupled from CPRESS while still getting
+    # FLOOR * step_disp_scale against cross-LAPACK round-off noise.
+    step_disp_scale: dict[tuple, float] = {}
+    for blk in blocks:
+        if blk["name"] in ("DISP", "DISPI"):
+            dkey = (blk["step"], blk["hid"], blk["mode"], blk["kode"])
+            dmax = max((abs(v) for v in blk["g"] if v == v), default=0.0)
+            if dmax > step_disp_scale.get(dkey, 0.0):
+                step_disp_scale[dkey] = dmax
     # non-modal blocks: values within TOL of component max + FLOOR of same-unit group max
     modal = {}
     for blk in blocks:
@@ -766,9 +904,31 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
                 cmax[k] = max(cmax.get(k, 0.0), av)
                 ug = _frd_unit_group(comps[k] if k < len(comps) else None)
                 gmax[ug] = max(gmax.get(ug, 0.0), av)
-        for k, x, y in zip(blk["k"], blk["g"], blk["c"]):
+        dkey = (blk["step"], blk["hid"], blk["mode"], blk["kode"])
+        disp_scale = step_disp_scale.get(dkey, 0.0)
+        n_mag = _polar_n_mag(comps)
+        for idx, (k, x, y) in enumerate(zip(blk["k"], blk["g"], blk["c"])):
             ug = _frd_unit_group(comps[k] if k < len(comps) else None)
-            grp_scale = gmax.get(ug, xmax)
+            if n_mag is not None and k >= n_mag and idx >= n_mag and blk["k"][idx - n_mag] == k - n_mag:
+                mag_k = k - n_mag
+                mag_ug = _frd_unit_group(comps[mag_k] if mag_k < len(comps) else None)
+                mag_group_scale = (
+                    max(gmax.get("cdisp", 0.0), disp_scale) if mag_ug == "cdisp" else gmax.get(mag_ug, xmax)
+                )
+                g_mag = blk["g"][idx - n_mag]
+                c_mag = blk["c"][idx - n_mag]
+                mag_thresh = max(ZERO, FLOOR * mag_group_scale) if mag_group_scale == mag_group_scale else ZERO
+                if (x == x and math.isfinite(g_mag) and math.isfinite(c_mag)
+                        and abs(g_mag) <= mag_thresh and abs(c_mag) <= mag_thresh):
+                    if not math.isfinite(y):
+                        return False, (f"block {blk['name']} at line {blk['line'] + 1}: "
+                                       f"non-finite phase {y} for component {k + 1}")
+                    continue
+                if not _phase_close(x, y):
+                    return False, (f"block {blk['name']} at line {blk['line'] + 1}: phase {y:.6g} vs gold {x:.6g} "
+                                   f"(component {k + 1})")
+                continue
+            grp_scale = max(gmax.get("cdisp", 0.0), disp_scale) if ug == "cdisp" else gmax.get(ug, xmax)
             if not _close(x, y, cmax.get(k, grp_scale), grp_scale):
                 return False, (f"block {blk['name']} at line {blk['line'] + 1}: {y:.6g} vs gold {x:.6g} "
                                f"(component {k + 1} max {cmax.get(k, 0.0):.4g}, group max {grp_scale:.4g})")
@@ -788,25 +948,34 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
                 groups.append([blk])
             prev, prev_ctx = f, bctx
         for grp in groups:
-            scale = max((abs(v) for blk in grp for v in blk["g"]), default=0.0)
-            is_complex = any(
-                c.upper().startswith(("MAG", "PHA"))
-                for blk in grp for c in blk["comps"]
-            )
+            scale = max((abs(v) for blk in grp for v in blk["g"] if v == v), default=0.0)
+            is_complex = any(_is_phase_comp(c) for blk in grp for c in blk["comps"])
             is_linear = (name in _MODAL_LINEAR_FIELDS) and not is_complex
             if len(grp) == 1:
                 blk = grp[0]
-                same = all(_close(x, y, scale) for x, y in zip(blk["g"], blk["c"]))
                 if not is_linear:
+                    comps = blk["comps"]
+                    n_mag = _polar_n_mag(comps) if is_complex else None
+                    if n_mag is not None:
+                        if not _modal_polar_ok(blk, n_mag, scale, step_disp_scale):
+                            return False, f"mode block {name} at line {blk['line'] + 1} differs"
+                        continue
+                    if name == "MDISP" and len(comps) == 4 and comps[3].upper() == "ANG":
+                        if not _modal_mdisp_ok(blk):
+                            return False, f"mode block {name} at line {blk['line'] + 1} differs"
+                        continue
+                    same = all(_close(x, y, scale) for x, y in zip(blk["g"], blk["c"]))
                     if not same:
                         return False, f"mode block {name} at line {blk['line'] + 1} differs"
                     continue
+                same = all(_close(x, y, scale) for x, y in zip(blk["g"], blk["c"]))
                 flip = all(_close(x, -y, scale) for x, y in zip(blk["g"], blk["c"]))
                 if not (same or flip):
                     return False, f"mode block {name} at line {blk['line'] + 1} differs (also with sign flipped)"
                 if blk["mode"] is not None or blk["kode"] is not None:
                     allowed = ({1} if same else set()) | ({-1} if flip else set())
-                    mkey = (blk["step"], blk["hid"], blk["mode"], blk["kode"])
+                    mkey = (blk["step"], blk["hid"], blk["mode"], blk["kode"],
+                            "imag" if name in _MODAL_IMAG_FIELDS else "real")
                     prev_signs = mode_signs.get(mkey, {1, -1})
                     joined = prev_signs & allowed
                     if not joined:
