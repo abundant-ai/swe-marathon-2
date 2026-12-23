@@ -719,4 +719,167 @@ def test_msh41_curvature_rejects_collinear_and_endpoint_displacement():
     assert s_curv["valid"] is True and s_curv["curved_mid_edges"] == 1
 
 
+def test_msh41_rejects_collapsed_midedge_coincident_with_corner():
+    def tri_with_mid(mid_xyz):
+        return (
+            "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+            "$Nodes\n1 6 1 6\n2 1 0 6\n1\n2\n3\n4\n5\n6\n"
+            "0 0 0\n1 0 0\n0 1 0\n"
+            f"{mid_xyz[0]} {mid_xyz[1]} {mid_xyz[2]}\n0.5 0.5 0\n0 0.5 0\n$EndNodes\n"
+            "$Elements\n1 1 1 1\n2 1 9 1\n1 1 2 3 4 5 6\n$EndElements\n"
+        ).encode()
+
+    # Coincident with corner (t=0.0), near start (t=0.02), near end (t=0.98) -> ALL INVALID
+    for pt in ((0.0, 0.0, 0.0), (0.02, 0.0, 0.0), (0.98, 0.0, 0.0)):
+        s = inspect_tool._msh41_summary(tri_with_mid(pt))
+        assert s is not None and s["valid"] is False
+        assert any("collapsed/degenerate mid-edge" in e for e in s["errors"])
+
+
+def test_xcheck_inp_rejects_unknown_type_duplicate_labels_and_inverted_tets(tmp_path):
+    msh_p = tmp_path / "tet.msh"
+    msh_p.write_text(
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+        "$Elements\n1 1 1 1\n3 1 4 1\n1 1 2 3 4\n$EndElements\n"
+    )
+
+    # Unknown Abaqus element type -> INVALID
+    inp_unk = tmp_path / "unk.inp"
+    inp_unk.write_text(
+        "*NODE\n1, 0, 0, 0\n2, 1, 0, 0\n3, 0, 1, 0\n4, 0, 0, 1\n"
+        "*ELEMENT, type=FOOBAR99\n1, 1, 2, 3, 4\n"
+    )
+    s_unk = inspect_tool._inp_summary(inp_unk)
+    assert not s_unk["valid"] and any("unknown Abaqus element type" in e for e in s_unk["errors"])
+    assert inspect_tool.xcheck_files(msh_p, inp_unk)[0] == 1
+
+    # Duplicate element label -> INVALID
+    inp_dup_id = tmp_path / "dup_id.inp"
+    inp_dup_id.write_text(
+        "*NODE\n1, 0, 0, 0\n2, 1, 0, 0\n3, 0, 1, 0\n4, 0, 0, 1\n"
+        "*ELEMENT, type=CPS3\n1, 1, 2, 3\n"
+        "*ELEMENT, type=C3D4\n1, 1, 2, 3, 4\n"
+    )
+    s_dup = inspect_tool._inp_summary(inp_dup_id)
+    assert not s_dup["valid"] and any("duplicate element label" in e for e in s_dup["errors"])
+
+    # Inverted tetrahedron (swapped nodes 2 and 3 -> negative signed volume) -> INVALID
+    inp_inv = tmp_path / "inv.inp"
+    inp_inv.write_text(
+        "*NODE\n1, 0, 0, 0\n2, 1, 0, 0\n3, 0, 1, 0\n4, 0, 0, 1\n"
+        "*ELEMENT, type=C3D4\n1, 1, 3, 2, 4\n"
+    )
+    s_inv = inspect_tool._inp_summary(inp_inv)
+    assert not s_inv["valid"] and any("inverted tetrahedron" in e for e in s_inv["errors"])
+    assert inspect_tool.xcheck_files(msh_p, inp_inv)[0] == 1
+
+    # Valid multi-line C3D20 element (Gmsh writeINP wraps after 16 items with trailing comma) -> VALID
+    inp_hex20 = tmp_path / "hex20.inp"
+    node_lines = [f"{i}, {i % 3}, {(i // 3) % 3}, {i // 9}" for i in range(1, 21)]
+    inp_hex20.write_text(
+        "*NODE\n" + "\n".join(node_lines) + "\n"
+        "*ELEMENT, type=C3D20, ELSET=Volume1\n"
+        "1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,\n"
+        "16, 17, 18, 19, 20\n"
+    )
+    s_hex = inspect_tool._inp_summary(inp_hex20)
+    assert s_hex["valid"] is True and s_hex["elements"] == 1
+
+
+def _write_png_with_trns(path: Path, w: int, h: int, ctype: int, trns: bytes, pixel_fn) -> None:
+    import struct
+    import zlib
+
+    def chunk(ct: bytes, payload: bytes) -> bytes:
+        return struct.pack(">I", len(payload)) + ct + payload + struct.pack(">I", zlib.crc32(ct + payload) & 0xFFFFFFFF)
+
+    rows = bytearray()
+    for y in range(h):
+        rows.append(0)
+        for x in range(w):
+            rows.extend(pixel_fn(x, y))
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, ctype, 0, 0, 0)
+    data = (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"tRNS", trns)
+        + chunk(b"IDAT", zlib.compress(bytes(rows)))
+        + chunk(b"IEND", b"")
+    )
+    path.write_bytes(data)
+
+
+def test_imgcheck_applies_trns_for_rgb_and_grayscale_png(tmp_path):
+    import struct
+
+    ref_p = tmp_path / "ref.png"
+    _write_rgb_png(ref_p, 64, 64, lambda x, y: (40, 120, 200) if (16 <= x < 48 and 16 <= y < 48) else (255, 255, 255))
+
+    # RGB (color_type=2) where foreground color (40,120,200) is marked transparent via 6-byte tRNS -> appears BLANK
+    rgb_trans_fg = tmp_path / "rgb_trans_fg.png"
+    _write_png_with_trns(
+        rgb_trans_fg, 64, 64, 2, struct.pack(">HHH", 40, 120, 200),
+        lambda x, y: (40, 120, 200) if (16 <= x < 48 and 16 <= y < 48) else (255, 255, 255),
+    )
+    rc_rgb_blank, msg_rgb_blank = inspect_tool.imgcheck_files(rgb_trans_fg, ref_p)
+    assert rc_rgb_blank == 1 and "blank" in msg_rgb_blank
+
+    # RGB with transparent background key (0,0,0) and opaque foreground (40,120,200) -> PASSES
+    rgb_trans_bg = tmp_path / "rgb_trans_bg.png"
+    _write_png_with_trns(
+        rgb_trans_bg, 64, 64, 2, struct.pack(">HHH", 0, 0, 0),
+        lambda x, y: (40, 120, 200) if (16 <= x < 48 and 16 <= y < 48) else (0, 0, 0),
+    )
+    rc_rgb_ok, _ = inspect_tool.imgcheck_files(rgb_trans_bg, ref_p)
+    assert rc_rgb_ok == 0
+
+    # Grayscale (color_type=0) where foreground gray (40) is marked transparent via 2-byte tRNS -> appears BLANK
+    gray_trans_fg = tmp_path / "gray_trans_fg.png"
+    _write_png_with_trns(
+        gray_trans_fg, 64, 64, 0, struct.pack(">H", 40),
+        lambda x, y: (40,) if (16 <= x < 48 and 16 <= y < 48) else (255,),
+    )
+    rc_gray_blank, msg_gray_blank = inspect_tool.imgcheck_files(gray_trans_fg, ref_p)
+    assert rc_gray_blank == 1 and "blank" in msg_gray_blank
+
+
+def test_numdiff_opt_splits_multistatement_lines_before_volatile_filter(tmp_path):
+    ref_opt = tmp_path / "ref.opt"
+    ref_opt.write_text(
+        'General.GraphicsWidth = 800;\n'
+        'Mesh.Algorithm = 6;\n'
+        'General.OptionsFileName = "a;b.opt";\n'
+    )
+
+    # Hiding a changed nonvolatile key after a volatile key on the same line must FAIL
+    sub_cheat = tmp_path / "sub_cheat.opt"
+    sub_cheat.write_text(
+        'General.GraphicsWidth = 850; Mesh.Algorithm = 5;\n'
+        'General.OptionsFileName = "a;b.opt";\n'
+    )
+    rc_cheat, msg_cheat = inspect_tool.numdiff_files(sub_cheat, ref_opt, opt_mode=True)
+    assert rc_cheat == 1 and "DIFF:" in msg_cheat and "Mesh.Algorithm = 5;" in msg_cheat
+
+    # Same nonvolatile key on same line as volatile key -> strips only volatile statement -> PASSES
+    sub_ok = tmp_path / "sub_ok.opt"
+    sub_ok.write_text(
+        'General.GraphicsWidth = 850; Mesh.Algorithm = 6;\n'
+        'General.OptionsFileName = "a;b.opt";\n'
+    )
+    rc_ok, _ = inspect_tool.numdiff_files(sub_ok, ref_opt, opt_mode=True)
+    assert rc_ok == 0
+
+    # Semicolon inside quoted string must not split or hide a string mismatch
+    sub_str = tmp_path / "sub_str.opt"
+    sub_str.write_text(
+        'General.GraphicsWidth = 850; Mesh.Algorithm = 6;\n'
+        'General.OptionsFileName = "a;c.opt";\n'
+    )
+    rc_str, _ = inspect_tool.numdiff_files(sub_str, ref_opt, opt_mode=True)
+    assert rc_str == 1
+
+
+
 

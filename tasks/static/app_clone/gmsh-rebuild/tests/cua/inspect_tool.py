@@ -230,7 +230,7 @@ def _tri_area(p0: tuple[float, float, float], p1: tuple[float, float, float], p2
     return 0.5 * math.sqrt(cx * cx + cy * cy + cz * cz)
 
 
-def _tet_vol(
+def _tet_signed_vol(
     p0: tuple[float, float, float],
     p1: tuple[float, float, float],
     p2: tuple[float, float, float],
@@ -240,7 +240,16 @@ def _tet_vol(
     bx, by, bz = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
     cx, cy, cz = p3[0] - p0[0], p3[1] - p0[1], p3[2] - p0[2]
     det = ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)
-    return abs(det) / 6.0
+    return det / 6.0
+
+
+def _tet_vol(
+    p0: tuple[float, float, float],
+    p1: tuple[float, float, float],
+    p2: tuple[float, float, float],
+    p3: tuple[float, float, float],
+) -> float:
+    return abs(_tet_signed_vol(p0, p1, p2, p3))
 
 
 def _elem_measure(etype: int, ns: list[int], nodes: dict[int, tuple[float, float, float]]) -> float:
@@ -593,9 +602,19 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                                         all_checked_edges.add(ekey)
                                         # Measure perpendicular distance from line segment (pa, pb) and require
                                         # interior projection (0.05 < t < 0.95) so collinear or endpoint
-                                        # displacement on a straight edge is never counted as curved.
+                                        # displacement on a straight edge is never counted as curved, and
+                                        # collapsed mid-edge nodes coincident with an endpoint fail validity.
                                         vx, vy, vz = pm[0] - pa[0], pm[1] - pa[1], pm[2] - pa[2]
                                         t = (vx * dx + vy * dy + vz * dz) / elen2
+                                        if (
+                                            t <= 0.05
+                                            or t >= 0.95
+                                            or math.dist(pm, pa) < 1e-6 * elen
+                                            or math.dist(pm, pb) < 1e-6 * elen
+                                        ):
+                                            errors.append(
+                                                f"element {etag} type {etype} collapsed/degenerate mid-edge node {nm} (t={t:.3f})"
+                                            )
                                         px, py, pz = pa[0] + t * dx, pa[1] + t * dy, pa[2] + t * dz
                                         d_perp = math.sqrt(
                                             (pm[0] - px) ** 2 + (pm[1] - py) ** 2 + (pm[2] - pz) ** 2
@@ -731,12 +750,14 @@ def _msh41_summary(data: bytes) -> dict | None:
 
 _INP_ARITY: dict[str, int] = {
     "T3D2": 2, "T2D2": 2, "B31": 2, "B21": 2, "T3D3": 3, "B32": 3,
-    "S3": 3, "S3R": 3, "CPS3": 3, "CPE3": 3, "STRI3": 3, "DS3": 3,
-    "S6": 6, "CPS6": 6, "CPE6": 6, "STRI65": 6,
-    "S4": 4, "S4R": 4, "CPS4": 4, "CPE4": 4, "DS4": 4,
-    "S8": 8, "S8R": 8, "CPS8": 8, "CPE8": 8,
+    "S3": 3, "S3R": 3, "CPS3": 3, "CPE3": 3, "C2D3": 3, "M3D3": 3, "STRI3": 3, "DS3": 3,
+    "S6": 6, "CPS6": 6, "CPE6": 6, "C2D6": 6, "M3D6": 6, "STRI65": 6,
+    "S4": 4, "S4R": 4, "CPS4": 4, "CPS4R": 4, "CPE4": 4, "CPE4R": 4, "C2D4": 4, "M3D4": 4, "DS4": 4,
+    "S8": 8, "S8R": 8, "CPS8": 8, "CPS8R": 8, "CPE8": 8, "CPE8R": 8, "C2D8": 8, "M3D8": 8, "M3D9": 9,
     "C3D4": 4, "DC3D4": 4, "C3D10": 10, "DC3D10": 10,
-    "C3D5": 5, "C3D6": 6, "C3D15": 15, "C3D8": 8, "C3D8R": 8, "C3D20": 20,
+    "C3D5": 5, "C3D13": 13,
+    "C3D6": 6, "DC3D6": 6, "C3D15": 15, "DC3D15": 15,
+    "C3D8": 8, "C3D8R": 8, "DC3D8": 8, "C3D20": 20, "C3D20R": 20, "DC3D20": 20, "C3D27": 27,
 }
 
 _UNV_ARITY: dict[int, int] = {
@@ -751,23 +772,83 @@ def _parse_inp_full(path: Path) -> dict:
     """Parse and validate Abaqus .inp nodes (with coordinates) and elements."""
     nodes: dict[int, tuple[float, float, float]] = {}
     elements: list[tuple[str, list[int]]] = []
+    seen_el_ids: set[int] = set()
     seen_conn: set[tuple[str, tuple[int, ...]]] = set()
     errors: list[str] = []
     section = ""
     el_type = ""
+    pending_el_row = ""
+    reported_bad_types: set[str] = set()
+
+    def _consume_element_row(row_text: str) -> None:
+        parts = [p.strip() for p in row_text.split(",") if p.strip()]
+        if len(parts) < 3:
+            errors.append(f"malformed/truncated *ELEMENT row: {row_text[:60]}")
+            return
+        el_id = int(parts[0])
+        if el_id in seen_el_ids:
+            errors.append(f"duplicate element label {el_id}")
+        else:
+            seen_el_ids.add(el_id)
+        ns = [int(p) for p in parts[1:]]
+        exp_arity = _INP_ARITY.get(el_type)
+        if exp_arity is None:
+            if el_type not in reported_bad_types:
+                errors.append(f"unknown Abaqus element type {el_type!r}")
+                reported_bad_types.add(el_type)
+            return
+        if len(ns) != exp_arity:
+            errors.append(f"element {el_id} type {el_type} arity {len(ns)} != {exp_arity}")
+        if len(set(ns)) != len(ns):
+            errors.append(f"element {el_id} repeated nodes")
+        bad = next((nid for nid in ns if nid not in nodes), None)
+        if bad is not None:
+            errors.append(f"element {el_id} missing node {bad}")
+        else:
+            ckey = (el_type, tuple(sorted(ns)))
+            if ckey in seen_conn:
+                errors.append(f"duplicate element connectivity for {el_id} type {el_type}")
+            else:
+                seen_conn.add(ckey)
+            if el_type in ("C3D4", "DC3D4", "C3D10", "DC3D10") and len(ns) >= 4:
+                p0, p1, p2, p3 = nodes[ns[0]], nodes[ns[1]], nodes[ns[2]], nodes[ns[3]]
+                me = max(
+                    math.dist(p0, p1), math.dist(p1, p2), math.dist(p2, p0),
+                    math.dist(p0, p3), math.dist(p1, p3), math.dist(p2, p3),
+                )
+                svol = _tet_signed_vol(p0, p1, p2, p3)
+                vol = abs(svol)
+                if me <= 1e-15 or vol <= 1e-12 * (me * me * me):
+                    errors.append(f"degenerate tetrahedron {el_id} (vol={vol:.3e})")
+                elif svol < 0.0:
+                    errors.append(f"inverted tetrahedron {el_id} (signed_vol={svol:.3e})")
+            elif el_type in ("S3", "S3R", "CPS3", "CPE3", "C2D3", "M3D3", "STRI3", "DS3", "S6", "CPS6", "CPE6", "C2D6", "M3D6", "STRI65") and len(ns) >= 3:
+                p0, p1, p2 = nodes[ns[0]], nodes[ns[1]], nodes[ns[2]]
+                me = max(math.dist(p0, p1), math.dist(p1, p2), math.dist(p2, p0))
+                area = _tri_area(p0, p1, p2)
+                if me <= 1e-15 or area <= 1e-12 * (me * me):
+                    errors.append(f"degenerate triangle {el_id} (area={area:.3e})")
+            elements.append((el_type, ns))
+
     try:
         for raw in path.read_text("utf-8", "replace").splitlines():
             ln = raw.strip()
             if not ln or ln.startswith("**"):
                 continue
             if ln.startswith("*"):
+                if pending_el_row:
+                    _consume_element_row(pending_el_row)
+                    pending_el_row = ""
                 section = ln.upper()
                 if section.startswith("*ELEMENT"):
                     m = re.search(r"TYPE\s*=\s*([A-Z0-9_]+)", section)
                     el_type = m.group(1) if m else ""
+                    if el_type not in _INP_ARITY and el_type not in reported_bad_types:
+                        errors.append(f"unknown Abaqus element type {el_type!r}")
+                        reported_bad_types.add(el_type)
                 continue
-            parts = [p.strip() for p in ln.split(",") if p.strip()]
             if section.startswith("*NODE"):
+                parts = [p.strip() for p in ln.split(",") if p.strip()]
                 if len(parts) < 4:
                     errors.append(f"malformed *NODE row: {ln[:60]}")
                     continue
@@ -778,41 +859,14 @@ def _parse_inp_full(path: Path) -> dict:
                 else:
                     nodes[nid] = coords
             elif section.startswith("*ELEMENT"):
-                if len(parts) < 3:
-                    errors.append(f"malformed/truncated *ELEMENT row: {ln[:60]}")
+                combined = f"{pending_el_row} {ln}".strip() if pending_el_row else ln
+                if ln.endswith(","):
+                    pending_el_row = combined
                     continue
-                int(parts[0])
-                ns = [int(p) for p in parts[1:]]
-                exp_arity = _INP_ARITY.get(el_type)
-                if exp_arity is not None and len(ns) != exp_arity:
-                    errors.append(f"element {parts[0]} type {el_type} arity {len(ns)} != {exp_arity}")
-                if len(set(ns)) != len(ns):
-                    errors.append(f"element {parts[0]} repeated nodes")
-                bad = next((nid for nid in ns if nid not in nodes), None)
-                if bad is not None:
-                    errors.append(f"element {parts[0]} missing node {bad}")
-                else:
-                    ckey = (el_type, tuple(sorted(ns)))
-                    if ckey in seen_conn:
-                        errors.append(f"duplicate element connectivity for {parts[0]} type {el_type}")
-                    else:
-                        seen_conn.add(ckey)
-                    if el_type in ("C3D4", "DC3D4", "C3D10", "DC3D10") and len(ns) >= 4:
-                        p0, p1, p2, p3 = nodes[ns[0]], nodes[ns[1]], nodes[ns[2]], nodes[ns[3]]
-                        me = max(
-                            math.dist(p0, p1), math.dist(p1, p2), math.dist(p2, p0),
-                            math.dist(p0, p3), math.dist(p1, p3), math.dist(p2, p3),
-                        )
-                        vol = _tet_vol(p0, p1, p2, p3)
-                        if me <= 1e-15 or vol <= 1e-12 * (me * me * me):
-                            errors.append(f"degenerate tetrahedron {parts[0]} (vol={vol:.3e})")
-                    elif el_type in ("S3", "S3R", "CPS3", "CPE3", "STRI3", "DS3", "S6", "CPS6", "CPE6") and len(ns) >= 3:
-                        p0, p1, p2 = nodes[ns[0]], nodes[ns[1]], nodes[ns[2]]
-                        me = max(math.dist(p0, p1), math.dist(p1, p2), math.dist(p2, p0))
-                        area = _tri_area(p0, p1, p2)
-                        if me <= 1e-15 or area <= 1e-12 * (me * me):
-                            errors.append(f"degenerate triangle {parts[0]} (area={area:.3e})")
-                    elements.append((el_type, ns))
+                pending_el_row = ""
+                _consume_element_row(combined)
+        if pending_el_row:
+            _consume_element_row(pending_el_row)
     except ValueError as e:
         errors.append(f"parse error: {e}")
     if not nodes or not elements:
@@ -952,11 +1006,11 @@ def _inp_elem_dim(el_type: str, arity: int) -> int:
     t = el_type.upper()
     if t.startswith(("C3D", "DC3D")):
         return 3
-    if t.startswith(("CPS", "CPE", "S3", "S4", "S6", "S8", "STRI", "DS3", "DS4")):
+    if t.startswith(("CPS", "CPE", "C2D", "M3D", "S3", "S4", "S6", "S8", "STRI", "DS3", "DS4")):
         return 2
     if t.startswith(("T3D", "T2D", "B3", "B2")):
         return 1
-    if arity in (4, 5, 6, 8, 10, 15, 20):
+    if arity in (4, 5, 6, 8, 10, 13, 15, 20, 27):
         return 3
     return 2 if arity == 3 else 1
 
@@ -1126,6 +1180,8 @@ def _decode_png_pure(
     if len(raw) < h * (stride + 1):
         return None
     bg_r, bg_g, bg_b = bg
+    trns_gray = struct.unpack(">H", trns)[0] if (color_type == 0 and len(trns) == 2) else None
+    trns_rgb = struct.unpack(">HHH", trns) if (color_type == 2 and len(trns) == 6) else None
     prev = bytearray(stride)
     out = bytearray(w * h * 3)
     out_pos = 0
@@ -1157,9 +1213,24 @@ def _decode_png_pure(
         elif ftype != 0:
             return None
         prev = row
-        if color_type == 2:  # RGB
-            out[out_pos:out_pos + stride] = row
-            out_pos += stride
+        if color_type == 2:  # RGB (with optional 6-byte tRNS key)
+            if trns_rgb is not None:
+                tr_r, tr_g, tr_b = trns_rgb
+                for x in range(w):
+                    k = x * 3
+                    r, g, b = row[k], row[k + 1], row[k + 2]
+                    if r == tr_r and g == tr_g and b == tr_b:
+                        out[out_pos] = bg_r
+                        out[out_pos + 1] = bg_g
+                        out[out_pos + 2] = bg_b
+                    else:
+                        out[out_pos] = r
+                        out[out_pos + 1] = g
+                        out[out_pos + 2] = b
+                    out_pos += 3
+            else:
+                out[out_pos:out_pos + stride] = row
+                out_pos += stride
         elif color_type == 6:  # RGBA (composite over bg)
             for x in range(w):
                 k = x * 4
@@ -1178,12 +1249,17 @@ def _decode_png_pure(
                     out[out_pos + 1] = (row[k + 1] * alpha + bg_g * inv + 127) // 255
                     out[out_pos + 2] = (row[k + 2] * alpha + bg_b * inv + 127) // 255
                 out_pos += 3
-        elif color_type == 0:  # Grayscale
+        elif color_type == 0:  # Grayscale (with optional 2-byte tRNS key)
             for x in range(w):
                 v = row[x]
-                out[out_pos] = v
-                out[out_pos + 1] = v
-                out[out_pos + 2] = v
+                if trns_gray is not None and v == trns_gray:
+                    out[out_pos] = bg_r
+                    out[out_pos + 1] = bg_g
+                    out[out_pos + 2] = bg_b
+                else:
+                    out[out_pos] = v
+                    out[out_pos + 1] = v
+                    out[out_pos + 2] = v
                 out_pos += 3
         elif color_type == 4:  # Grayscale + Alpha (composite over bg)
             for x in range(w):
@@ -1386,6 +1462,46 @@ def _line_template_and_nums(line: bytes, num_rx: re.Pattern[bytes]) -> tuple[lis
     return chunks, nums
 
 
+def _split_opt_line(line: bytes) -> list[bytes]:
+    """Split a `.opt` line on `;` outside string literals and comments so volatile-key
+    filtering strips only the volatile statement, never sibling statements on the same line."""
+    stmts: list[bytes] = []
+    start = 0
+    in_quote: int | None = None
+    escaped = False
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if in_quote is not None:
+            if escaped:
+                escaped = False
+            elif ch == 92:  # '\\'
+                escaped = True
+            elif ch == in_quote:
+                in_quote = None
+        else:
+            if ch in (34, 39):  # '"' or "'"
+                in_quote = ch
+            elif ch == 47 and i + 1 < n and line[i + 1] == 47:  # '//'
+                break
+            elif ch == 47 and i + 1 < n and line[i + 1] == 42:  # '/*'
+                end_c = line.find(b"*/", i + 2)
+                if end_c < 0:
+                    break
+                i = end_c + 2
+                continue
+            elif ch == 59:  # ';'
+                seg = line[start:i + 1]
+                stmts.append(seg.strip() if start > 0 else seg)
+                start = i + 1
+        i += 1
+    tail = line[start:]
+    if tail.strip() or not stmts:
+        stmts.append(tail.strip() if start > 0 else tail)
+    return stmts
+
+
 def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tuple[int, str]:
     """Full-file structural + exact-integer + tolerant-float comparator.
     Returns (exit_code, report_text)."""
@@ -1404,8 +1520,8 @@ def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tup
     lines_a = ma.splitlines()
     lines_b = mb.splitlines()
     if is_opt:
-        lines_a = [ln for ln in lines_a if not _OPT_VOLATILE_LINE.match(ln)]
-        lines_b = [ln for ln in lines_b if not _OPT_VOLATILE_LINE.match(ln)]
+        lines_a = [s for ln in lines_a for s in _split_opt_line(ln) if not _OPT_VOLATILE_LINE.match(s)]
+        lines_b = [s for ln in lines_b for s in _split_opt_line(ln) if not _OPT_VOLATILE_LINE.match(s)]
         if lines_a == lines_b:
             return 0, f"OK: exact match after ignoring volatile .opt window/runtime keys ({len(lines_a)} lines compared)\n"
 

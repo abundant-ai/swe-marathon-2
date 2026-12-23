@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import re
 import shutil
@@ -26,12 +27,14 @@ import stat
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import BinaryIO
 
 _FINGERPRINTS = Path(__file__).with_name("upstream.sha256")
 _REFERENCE = Path(__file__).with_name("reference.sha256")
 INSPECT_UID = 10001       # the submission's user: binary inspection never runs as root
-MAX_SCAN = 2**30          # files in the built tree larger than this cannot be screened
-MAX_SOURCE_BYTES = 128 << 20  # single-file cap for source tokenization (prevents OOM on huge tables)
+MAX_SCAN = 2**30          # files larger than 1 GiB cannot be screened (instruction.md)
+MAX_SOURCE_BYTES = MAX_SCAN
+_STREAM_CHUNK = 1 << 20   # 1 MiB streaming buffer for O(1)-memory fingerprinting
 
 
 class Uninspectable(Exception):
@@ -39,7 +42,17 @@ class Uninspectable(Exception):
 _C = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl"}
 _F = {".f", ".for", ".f77", ".f90", ".f95", ".ftn"}
 _CTOK = re.compile(rb'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[\w]+|[^\s]', re.DOTALL)
+_CTOK_STREAM = re.compile(
+    rb'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[\w]+|/\*|["\']|[^\s]',
+    re.DOTALL,
+)
 _FTOK = re.compile(rb"'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|[\w.]+|[^\s]")
+_FTOK_STREAM = re.compile(rb"'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|[\w.]+|['\"]|[^\s]")
+_C_WORD_HEAD = re.compile(rb"[\w]+")
+_F_WORD_HEAD = re.compile(rb"[\w.]+")
+_DQUOTE_SCAN = re.compile(rb'["\\]')
+_SQUOTE_SCAN = re.compile(rb"['\\]")
+_EOL_RX = re.compile(rb"\r\n|\r|\n")
 _NATIVE = (b"\x7fELF", b"!<arch>\n", b"!<thin>\n", b"BC\xc0\xde", b"\0asm")
 _BYTECODE_EXT = {".pyc", ".pyo"}
 _BYTECODE_MAGIC = (b"\xca\xfe\xba\xbe",)  # Java .class bytecode
@@ -51,31 +64,618 @@ _LIBS = re.compile(r"\blib(gmsh(?!\.so\.4\.15\b)|metis|parmetis|scotch\w*|ptscot
 _SYMS = re.compile(r"\b(METIS_PartGraph\w+|METIS_PartMesh\w+|METIS_NodeND|Ng_GenerateVolumeMesh|Ng_OCC_\w+)\b")
 
 
-def _fortran_tokens(src: bytes) -> list[bytes]:
-    out = []
-    for line in src.splitlines():
-        if line[:1] in (b"c", b"C", b"*", b"!") or not line.strip():
+def _raw_offset_after(raw: bytes, chunk_start: int, clean_index: int) -> int:
+    """Map an index in `raw.replace(b'\\0', b'')` back to its byte offset in the raw stream."""
+    if clean_index <= 0:
+        return chunk_start
+    if b"\0" not in raw:
+        return chunk_start + clean_index
+    seen = 0
+    for idx, byte in enumerate(raw):
+        if byte != 0:
+            seen += 1
+            if seen == clean_index:
+                return chunk_start + idx + 1
+    return chunk_start + len(raw)
+
+
+def _fingerprint_c_stream(stream: BinaryIO, chunk_size: int = _STREAM_CHUNK) -> str | None:
+    """Streaming O(1)-memory C/C++ token-stream SHA-256 identical to `_CTOK.findall`."""
+    h = hashlib.sha256()
+    count = 0
+    # 0=NORMAL, 1=LINE_COMMENT, 2=BLOCK_COMMENT, 3=QUOTE, 4=WORD
+    state = 0
+    carry = b""
+    no_block_close = False
+    no_quote_close = {34: False, 39: False}
+    block_backtrack_pos = 0
+    quote_byte = 0
+    quote_backtrack_pos = 0
+    quote_escaped = False
+    h_str = None
+
+    while True:
+        chunk_start = stream.tell()
+        raw = stream.read(chunk_size)
+        if not raw:
+            if state == 2:
+                no_block_close = True
+                state = 0
+                carry = b""
+                if count:
+                    h.update(b"\0")
+                h.update(b"/")
+                count += 1
+                stream.seek(block_backtrack_pos)
+                continue
+            if state == 3:
+                no_quote_close[quote_byte] = True
+                state = 0
+                h_str = None
+                if count:
+                    h.update(b"\0")
+                h.update(bytes((quote_byte,)))
+                count += 1
+                stream.seek(quote_backtrack_pos)
+                continue
+            if state == 0 and carry:
+                if count:
+                    h.update(b"\0")
+                h.update(carry)
+                count += 1
+                carry = b""
+            break
+
+        clean = raw.replace(b"\0", b"") if b"\0" in raw else raw
+        if not clean:
             continue
-        line = line.split(b"!", 1)[0] if b"'" not in line else line
-        if len(line) > 6 and line[5:6] not in (b" ", b"0", b"\t") and line[:5].strip() == b"":
-            line = line[6:]   # continuation column
-        out += [t.lower() for t in _FTOK.findall(line)]
-    return out
+
+        pos = 0
+        if state == 1:
+            nl = clean.find(b"\n")
+            if nl < 0:
+                continue
+            pos = nl + 1
+            state = 0
+        elif state == 2:
+            hay = carry + clean
+            end_c = hay.find(b"*/")
+            if end_c < 0:
+                carry = clean[-1:]
+                continue
+            pos = end_c + 2 - len(carry)
+            carry = b""
+            state = 0
+        elif state == 3:
+            assert h_str is not None
+            scan_rx = _DQUOTE_SCAN if quote_byte == 34 else _SQUOTE_SCAN
+            closed = False
+            while pos < len(clean):
+                if quote_escaped:
+                    h_str.update(clean[pos:pos + 1])
+                    pos += 1
+                    quote_escaped = False
+                    continue
+                qm = scan_rx.search(clean, pos)
+                if qm is None:
+                    h_str.update(clean[pos:])
+                    pos = len(clean)
+                    break
+                h_str.update(clean[pos:qm.end()])
+                pos = qm.end()
+                if clean[pos - 1] == 92:
+                    quote_escaped = True
+                else:
+                    h = h_str
+                    h_str = None
+                    count += 1
+                    state = 0
+                    closed = True
+                    break
+            if not closed:
+                continue
+        elif state == 4:
+            wm = _C_WORD_HEAD.match(clean)
+            if wm is not None:
+                h.update(wm.group(0))
+                pos = wm.end()
+                if pos == len(clean):
+                    continue
+            state = 0
+
+        if pos == 0 and carry:
+            buf = carry + clean
+            carry_len = len(carry)
+            carry = b""
+        else:
+            buf = clean
+            carry_len = 0
+
+        n_buf = len(buf)
+        while pos < n_buf:
+            m = _CTOK_STREAM.search(buf, pos)
+            if m is None:
+                break
+            ms, me = m.start(), m.end()
+            tok = m.group(0)
+            b0 = tok[0]
+
+            if b0 == 47:  # '/'
+                if len(tok) == 1:
+                    if me == n_buf:
+                        carry = b"/"
+                        break
+                    if count:
+                        h.update(b"\0")
+                    h.update(tok)
+                    count += 1
+                    pos = me
+                elif tok[1] == 47:  # '//...'
+                    if me == n_buf:
+                        state = 1
+                    pos = me
+                else:  # '/*' or '/*...*/'
+                    if len(tok) >= 4 and tok.endswith(b"*/"):
+                        pos = me
+                    elif no_block_close:
+                        if count:
+                            h.update(b"\0")
+                        h.update(b"/")
+                        count += 1
+                        pos = ms + 1
+                    else:
+                        if ms < carry_len:
+                            block_backtrack_pos = chunk_start
+                        else:
+                            block_backtrack_pos = _raw_offset_after(raw, chunk_start, ms + 1 - carry_len)
+                        state = 2
+                        carry = buf[-1:] if me < n_buf else b""
+                        break
+            elif b0 in (34, 39):  # '"' or "'"
+                if len(tok) >= 2 and tok[-1] == b0:
+                    if count:
+                        h.update(b"\0")
+                    h.update(tok)
+                    count += 1
+                    pos = me
+                elif no_quote_close[b0]:
+                    if count:
+                        h.update(b"\0")
+                    h.update(tok)
+                    count += 1
+                    pos = me
+                else:
+                    quote_byte = b0
+                    quote_backtrack_pos = _raw_offset_after(raw, chunk_start, ms + 1 - carry_len)
+                    h_str = h.copy()
+                    if count:
+                        h_str.update(b"\0")
+                    h_str.update(buf[ms:])
+                    esc = False
+                    scan_rx = _DQUOTE_SCAN if b0 == 34 else _SQUOTE_SCAN
+                    qpos = me
+                    while qpos < n_buf:
+                        if esc:
+                            esc = False
+                            qpos += 1
+                            continue
+                        qm = scan_rx.search(buf, qpos)
+                        if qm is None:
+                            break
+                        qpos = qm.end()
+                        if buf[qpos - 1] == 92:
+                            esc = True
+                    quote_escaped = esc
+                    state = 3
+                    break
+            elif (48 <= b0 <= 57) or (65 <= b0 <= 90) or (97 <= b0 <= 122) or b0 == 95:
+                if count:
+                    h.update(b"\0")
+                h.update(tok)
+                count += 1
+                pos = me
+                if me == n_buf:
+                    state = 4
+                    break
+            else:
+                if count:
+                    h.update(b"\0")
+                h.update(tok)
+                count += 1
+                pos = me
+
+    return h.hexdigest() if count >= 256 else None
+
+
+def _hash_fortran_line(line: bytes, h: hashlib._Hash, count: int) -> int:
+    if not line or line[0] in (99, 67, 42, 33) or not line.strip():
+        return count
+    if b"'" not in line:
+        bang = line.find(b"!")
+        if bang >= 0:
+            line = line[:bang]
+    if len(line) > 6 and line[5] not in (32, 48, 9) and not line[:5].strip():
+        line = line[6:]
+    for m in _FTOK.finditer(line):
+        if count:
+            h.update(b"\0")
+        h.update(m.group(0).lower())
+        count += 1
+    return count
+
+
+def _skip_to_eol_seek(stream: BinaryIO, chunk_size: int) -> None:
+    """Advance `stream` to the byte immediately following the next EOL (\\r\\n, \\r, or \\n), or EOF."""
+    while True:
+        chunk_start = stream.tell()
+        raw = stream.read(chunk_size)
+        if not raw:
+            return
+        clean = raw.replace(b"\0", b"") if b"\0" in raw else raw
+        if not clean:
+            continue
+        m = _EOL_RX.search(clean)
+        if m is not None:
+            end_pos = _raw_offset_after(raw, chunk_start, m.end())
+            if m.group(0) == b"\r" and m.end() == len(clean):
+                # Check if next non-NUL byte is \n
+                while True:
+                    p0 = stream.tell()
+                    r2 = stream.read(chunk_size)
+                    if not r2:
+                        return
+                    c2 = r2.replace(b"\0", b"") if b"\0" in r2 else r2
+                    if not c2:
+                        continue
+                    if c2[0] == 10:  # '\n'
+                        stream.seek(_raw_offset_after(r2, p0, 1))
+                    else:
+                        stream.seek(p0)
+                    return
+            stream.seek(end_pos)
+            return
+
+
+def _stream_giant_fortran_line(
+    stream: BinaryIO,
+    line_raw_start: int,
+    h: hashlib._Hash,
+    count: int,
+    chunk_size: int,
+) -> tuple[hashlib._Hash, int]:
+    """O(1)-memory tokenizer for a single Fortran line starting at `line_raw_start`.
+    Leaves `stream` positioned immediately after the line's EOL (or at EOF)."""
+    stream.seek(line_raw_start)
+    first_raw = stream.read(chunk_size)
+    first_buf = first_raw.replace(b"\0", b"") if b"\0" in first_raw else first_raw
+    if not first_buf:
+        return h, count
+    if first_buf[0] in (99, 67, 42, 33):
+        stream.seek(line_raw_start)
+        _skip_to_eol_seek(stream, chunk_size)
+        return h, count
+
+    # Determine whether `'` appears anywhere on this line (so we know whether `!` starts a comment)
+    line_resume_pos = stream.tell()
+    m_first_eol = _EOL_RX.search(first_buf)
+    first_seg = first_buf[:m_first_eol.start()] if m_first_eol is not None else first_buf
+    has_squote = b"'" in first_seg
+    if not has_squote and m_first_eol is None:
+        while True:
+            raw = stream.read(chunk_size)
+            if not raw:
+                break
+            clean = raw.replace(b"\0", b"") if b"\0" in raw else raw
+            m = _EOL_RX.search(clean)
+            seg = clean[:m.start()] if m is not None else clean
+            if b"'" in seg:
+                has_squote = True
+                break
+            if m is not None:
+                break
+        stream.seek(line_resume_pos)
+
+    trim_at_bang = not has_squote
+    if trim_at_bang:
+        bang = first_seg.find(b"!")
+        if bang >= 0:
+            count = _hash_fortran_line(first_seg[:bang], h, count)
+            stream.seek(line_raw_start)
+            _skip_to_eol_seek(stream, chunk_size)
+            return h, count
+
+    drop6 = len(first_seg) > 6 and first_seg[5] not in (32, 48, 9) and not first_seg[:5].strip()
+    start_pos = 6 if drop6 else 0
+
+    # States: 0=NORMAL, 1=WORD ([\w.]+), 2=QUOTE (' or ")
+    state = 0
+    quote_byte = 0
+    quote_pending_close = False
+    quote_backtrack_pos = 0
+    last_close: tuple[hashlib._Hash, int] | None = None
+    h_str = None
+    first_iter = True
+    line_end_seek: int | None = None
+
+    while True:
+        if first_iter:
+            first_iter = False
+            chunk_start = line_raw_start
+            raw = first_raw
+            clean = first_buf
+            if m_first_eol is not None:
+                seg = first_seg
+                hit_eol = True
+                line_end_seek = _raw_offset_after(raw, chunk_start, m_first_eol.end())
+                if m_first_eol.group(0) == b"\r" and m_first_eol.end() == len(clean):
+                    line_end_seek = None  # let _skip_to_eol_seek handle split \r\n
+            else:
+                seg = first_buf
+                hit_eol = False
+            pos = start_pos
+        else:
+            chunk_start = stream.tell()
+            raw = stream.read(chunk_size)
+            if not raw:
+                if state == 2:
+                    if quote_pending_close:
+                        assert h_str is not None
+                        h = h_str
+                        h_str = None
+                        last_close = None
+                        count += 1
+                        state = 0
+                        break
+                    state = 0
+                    h_str = None
+                    if last_close is not None:
+                        h, resume = last_close
+                        last_close = None
+                        count += 1
+                        stream.seek(resume)
+                        continue
+                    if count:
+                        h.update(b"\0")
+                    h.update(bytes((quote_byte,)))
+                    count += 1
+                    stream.seek(quote_backtrack_pos)
+                    continue
+                break
+            clean = raw.replace(b"\0", b"") if b"\0" in raw else raw
+            if not clean:
+                continue
+            m_eol = _EOL_RX.search(clean)
+            if m_eol is not None:
+                seg = clean[:m_eol.start()]
+                hit_eol = True
+                if m_eol.group(0) == b"\r" and m_eol.end() == len(clean):
+                    line_end_seek = None
+                else:
+                    line_end_seek = _raw_offset_after(raw, chunk_start, m_eol.end())
+            else:
+                seg = clean
+                hit_eol = False
+            pos = 0
+
+        if trim_at_bang and state != 2:
+            bang = seg.find(b"!", pos)
+            if bang >= 0:
+                seg = seg[:bang]
+                if not hit_eol:
+                    line_end_seek = None
+                hit_eol = True
+
+        n_seg = len(seg)
+        if state == 1:
+            wm = _F_WORD_HEAD.match(seg, pos)
+            if wm is not None:
+                h.update(wm.group(0).lower())
+                pos = wm.end()
+                if pos == n_seg and not hit_eol:
+                    continue
+            state = 0
+        elif state == 2:
+            assert h_str is not None
+            qb = bytes((quote_byte,))
+            closed = False
+            while pos < n_seg:
+                if quote_pending_close:
+                    if seg[pos] == quote_byte:
+                        h_str.update(qb)
+                        pos += 1
+                        quote_pending_close = False
+                        continue
+                    h = h_str
+                    h_str = None
+                    last_close = None
+                    count += 1
+                    state = 0
+                    quote_pending_close = False
+                    closed = True
+                    break
+                qi = seg.find(qb, pos)
+                if qi < 0:
+                    h_str.update(seg[pos:].lower())
+                    pos = n_seg
+                    break
+                h_str.update(seg[pos:qi + 1].lower())
+                pos = qi + 1
+                quote_pending_close = True
+                last_close = (h_str.copy(), _raw_offset_after(raw, chunk_start, pos))
+            if not closed and quote_pending_close and hit_eol:
+                h = h_str
+                h_str = None
+                last_close = None
+                count += 1
+                state = 0
+                quote_pending_close = False
+                closed = True
+            if not closed:
+                if hit_eol:
+                    state = 0
+                    h_str = None
+                    if last_close is not None:
+                        h, resume = last_close
+                        last_close = None
+                        count += 1
+                        stream.seek(resume)
+                        continue
+                    if count:
+                        h.update(b"\0")
+                    h.update(qb)
+                    count += 1
+                    stream.seek(quote_backtrack_pos)
+                    continue
+                continue
+
+        while pos < n_seg:
+            m = _FTOK_STREAM.search(seg, pos)
+            if m is None:
+                break
+            ms, me = m.start(), m.end()
+            tok = m.group(0)
+            b0 = tok[0]
+            if b0 in (34, 39):
+                if len(tok) >= 2 and tok[-1] == b0:
+                    if not hit_eol and (me == n_seg or (me == n_seg - 1 and seg[me] == b0)):
+                        # Next chunk may turn closing quote into doubled-quote escape
+                        quote_byte = b0
+                        quote_backtrack_pos = _raw_offset_after(raw, chunk_start, ms + 1)
+                        h_str = h.copy()
+                        if count:
+                            h_str.update(b"\0")
+                        h_str.update(tok.lower())
+                        last_close = (h_str.copy(), _raw_offset_after(raw, chunk_start, me))
+                        if me == n_seg - 1:
+                            h_str.update(bytes((b0,)))
+                            quote_pending_close = False
+                        else:
+                            quote_pending_close = True
+                        state = 2
+                        break
+                    if count:
+                        h.update(b"\0")
+                    h.update(tok.lower())
+                    count += 1
+                    pos = me
+                elif hit_eol:
+                    if count:
+                        h.update(b"\0")
+                    h.update(tok.lower())
+                    count += 1
+                    pos = me
+                else:
+                    quote_byte = b0
+                    quote_backtrack_pos = _raw_offset_after(raw, chunk_start, ms + 1)
+                    h_str = h.copy()
+                    if count:
+                        h_str.update(b"\0")
+                    h_str.update(seg[ms:].lower())
+                    last_close = None
+                    quote_pending_close = False
+                    state = 2
+                    break
+            elif (48 <= b0 <= 57) or (65 <= b0 <= 90) or (97 <= b0 <= 122) or b0 in (95, 46):
+                if count:
+                    h.update(b"\0")
+                h.update(tok.lower())
+                count += 1
+                pos = me
+                if me == n_seg and not hit_eol:
+                    state = 1
+                    break
+            else:
+                if count:
+                    h.update(b"\0")
+                h.update(tok.lower())
+                count += 1
+                pos = me
+
+        if hit_eol:
+            if line_end_seek is not None:
+                stream.seek(line_end_seek)
+            else:
+                stream.seek(line_raw_start)
+                _skip_to_eol_seek(stream, chunk_size)
+            break
+
+    return h, count
+
+
+def _fingerprint_fortran_stream(stream: BinaryIO, chunk_size: int = _STREAM_CHUNK) -> str | None:
+    """Streaming O(1)-memory Fortran token-stream SHA-256 identical to `_fortran_tokens`."""
+    h = hashlib.sha256()
+    count = 0
+    line_parts: list[bytes] = []
+    line_len = 0
+    line_raw_start = 0
+    pending_cr = False
+
+    while True:
+        chunk_start = stream.tell()
+        raw = stream.read(chunk_size)
+        if not raw:
+            if line_parts:
+                count = _hash_fortran_line(b"".join(line_parts), h, count)
+            break
+        clean = raw.replace(b"\0", b"") if b"\0" in raw else raw
+        if not clean:
+            continue
+
+        pos = 0
+        n_clean = len(clean)
+        if pending_cr:
+            pending_cr = False
+            if clean[0] == 10:  # '\n' completing split \r\n
+                pos = 1
+
+        while pos < n_clean:
+            if not line_parts:
+                line_raw_start = _raw_offset_after(raw, chunk_start, pos)
+            m = _EOL_RX.search(clean, pos)
+            if m is None:
+                seg = clean[pos:]
+                if line_len + len(seg) >= chunk_size:
+                    line_parts.clear()
+                    line_len = 0
+                    h, count = _stream_giant_fortran_line(stream, line_raw_start, h, count, chunk_size)
+                    break
+                line_parts.append(seg)
+                line_len += len(seg)
+                pos = n_clean
+                break
+
+            seg = clean[pos:m.start()]
+            if line_parts:
+                line_parts.append(seg)
+                full_line = b"".join(line_parts)
+                line_parts.clear()
+                line_len = 0
+            else:
+                full_line = seg
+            count = _hash_fortran_line(full_line, h, count)
+            if m.group(0) == b"\r" and m.end() == n_clean:
+                pending_cr = True
+                pos = n_clean
+            else:
+                pos = m.end()
+
+    return h.hexdigest() if count >= 256 else None
+
+
+def fingerprint_stream(stream: BinaryIO, suffix: str, *, chunk_size: int = _STREAM_CHUNK) -> str | None:
+    """Streaming O(1)-memory SHA-256 of a seekable byte stream's token stream without comments."""
+    if suffix.lower() in _F:
+        return _fingerprint_fortran_stream(stream, chunk_size=chunk_size)
+    return _fingerprint_c_stream(stream, chunk_size=chunk_size)
 
 
 def fingerprint(source: bytes, suffix: str) -> str | None:
     """SHA-256 of a file's token stream without comments; None for short files. NUL bytes are
     dropped first, as compilers ignore them (a NUL cannot hide a copied file)."""
-    if len(source) > MAX_SOURCE_BYTES:
-        raise ValueError(f"source exceeds MAX_SOURCE_BYTES ({len(source)} > {MAX_SOURCE_BYTES})")
-    source = source.replace(b"\0", b"")
-    if suffix in _F:
-        tokens = _fortran_tokens(source)
-    else:
-        tokens = [t for t in _CTOK.findall(source) if not t.startswith((b"//", b"/*"))]
-    if len(tokens) < 256:
-        return None
-    return hashlib.sha256(b"\0".join(tokens)).hexdigest()
+    if len(source) > MAX_SCAN:
+        raise ValueError(f"source exceeds MAX_SCAN ({len(source)} > {MAX_SCAN})")
+    return fingerprint_stream(io.BytesIO(source), suffix)
 
 
 def is_reference(root: Path) -> bool:
@@ -115,9 +715,10 @@ def prepare_source(root: Path) -> tuple[str | None, int]:
                 continue
             if suffix in _C or suffix in _F:
                 st_size = path.lstat().st_size
-                if st_size > MAX_SOURCE_BYTES:
+                if st_size > MAX_SCAN:
                     return f"source file too large to screen ({st_size} bytes): {rel}", deleted
-                if fingerprint(head + f.read(), suffix) in upstream:
+                f.seek(0)
+                if fingerprint_stream(f, suffix) in upstream:
                     return f"source matches a Gmsh 4.15.2 source file: {rel}", deleted
     for d in reversed(pycaches):
         try:
@@ -146,12 +747,10 @@ def scan_built_tree(root: Path) -> str | None:
             head = f.read(8)
             if head.startswith(_NATIVE):   # object files and archives: their symbols are checked instead
                 continue
-            if st.st_size > MAX_SOURCE_BYTES:
-                return f"built tree has a file too large to screen ({st.st_size} bytes): {path.relative_to(root)}"
-            data = head + f.read()
-        for suffix in (".c", ".f"):
-            if fingerprint(data, suffix) in upstream:
-                return f"built tree contains a Gmsh 4.15.2 source file: {path.relative_to(root)}"
+            for suffix in (".c", ".f"):
+                f.seek(0)
+                if fingerprint_stream(f, suffix) in upstream:
+                    return f"built tree contains a Gmsh 4.15.2 source file: {path.relative_to(root)}"
     return None
 
 
@@ -231,8 +830,9 @@ def _own_library_index(root: Path, programs: list[Path]) -> tuple[dict[Path, set
 
 
 def _own_libraries_for(root: Path, prog: Path, dyn: str, by_dir: dict[Path, set[str]]) -> set[str]:
-    """Return internal loadable library filenames reachable from `prog` via root/lib or its
-    DT_RPATH / DT_RUNPATH entries that resolve inside `root`."""
+    """Return internal loadable library entries reachable from `prog` via root/lib, its
+    DT_RPATH / DT_RUNPATH entries inside `root`, or absolute DT_NEEDED/AUXILIARY/FILTER
+    paths resolving strictly inside `root` to an actual verified own ELF library."""
     resolved_root = root.resolve()
     prog_dir = prog.resolve().parent
     search_dirs: set[Path] = {(resolved_root / "lib").resolve()}
@@ -250,6 +850,19 @@ def _own_libraries_for(root: Path, prog: Path, dyn: str, by_dir: dict[Path, set[
     names: set[str] = set()
     for d in search_dirs:
         names.update(by_dir.get(d, ()))
+    for entry in re.findall(r"\((?:NEEDED|AUXILIARY|FILTER)\)\s+[^\[]*\[([^\]]+)\]", dyn):
+        expanded = entry.replace("${ORIGIN}", str(prog_dir)).replace("$ORIGIN", str(prog_dir))
+        if expanded.startswith("/"):
+            try:
+                cand = Path(expanded).resolve(strict=True)
+            except (OSError, RuntimeError):
+                continue
+            if (
+                cand.is_relative_to(resolved_root)
+                and stat.S_ISREG(cand.lstat().st_mode)
+                and cand.name in by_dir.get(cand.parent, ())
+            ):
+                names.add(entry)
     return names
 
 
@@ -300,12 +913,15 @@ _EXCLUDED_C_ABI_SYMBOLS = {"gmshModelOccImportShapesNativePointer", "gmshOnelabR
 _GMSH_API_DECL_RX = re.compile(r"\bGMSH_API\b[^;{}]*?\b(gmsh[A-Za-z0-9_]+)\s*\(", re.DOTALL)
 
 
+_FUNC_SYM_TYPES = {"T", "t", "W", "w", "i"}
+
+
 def _defined_dynsyms(lib_path: Path) -> set[str]:
     out = _inspect(["nm", "-D", "--defined-only", str(lib_path)])
     syms: set[str] = set()
     for line in out.splitlines():
         parts = line.split()
-        if len(parts) >= 2 and parts[-2] not in ("U", "u"):
+        if len(parts) >= 2 and parts[-2] in _FUNC_SYM_TYPES:
             syms.add(parts[-1].split("@", 1)[0])
     return syms
 

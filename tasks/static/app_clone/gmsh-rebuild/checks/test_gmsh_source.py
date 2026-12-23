@@ -203,7 +203,9 @@ def test_c_abi_client_dlopen_handles_symlink_and_non_utf8(tmp_path):
 
 
 def test_source_fingerprinting_caps_large_files_without_oom(tmp_path, monkeypatch):
-    monkeypatch.setattr(source, "MAX_SOURCE_BYTES", 1024)
+    assert source.MAX_SCAN == 2**30
+    assert source.MAX_SOURCE_BYTES == source.MAX_SCAN
+    monkeypatch.setattr(source, "MAX_SCAN", 1024)
     src_dir = tmp_path / "src"
     src_dir.mkdir()
     (src_dir / "huge.c").write_bytes(b"1 " * 1000)
@@ -212,13 +214,160 @@ def test_source_fingerprinting_caps_large_files_without_oom(tmp_path, monkeypatc
 
     built_dir = tmp_path / "built"
     built_dir.mkdir()
-    # Native ELF larger than MAX_SOURCE_BYTES (but <= MAX_SCAN) is skipped by scan_built_tree
-    (built_dir / "libgmsh.so.4.15").write_bytes(b"\x7fELF" + b"\x00" * 2048)
-    assert source.scan_built_tree(built_dir) is None
-    # Non-native text file larger than MAX_SOURCE_BYTES is rejected without tokenizing
+    # Any file larger than MAX_SCAN is rejected by scan_built_tree
     (built_dir / "table.txt").write_bytes(b"1 " * 1000)
     rej2 = source.scan_built_tree(built_dir)
     assert rej2 is not None and "too large to screen" in rej2
+
+
+def test_streaming_fingerprint_matches_reference_and_uses_o1_memory():
+    import hashlib
+    import io
+    import tracemalloc
+
+    # Verify streaming tokenizer produces identical SHA-256 across tiny chunk boundaries
+    c_src = (
+        b"/* block comment */ // line comment\n"
+        + b'const char *s = "escaped \\" quote";\n'
+        + b"int arr[] = {" + b", ".join(str(i).encode() for i in range(400)) + b"};\n"
+    )
+    f_src = (
+        b"C Fortran comment\n"
+        + b"      character*20 s\n"
+        + b"      s = 'it''s fine' ! keep after quote\n"
+        + b"     +  // 'more'\n"
+        + b"".join(f"      x({i}) = {i}.0 ! trailing comment\n".encode() for i in range(1, 120))
+    )
+    ref_c_toks = [t for t in source._CTOK.findall(c_src) if not t.startswith((b"//", b"/*"))]
+    expected_c = hashlib.sha256(b"\0".join(ref_c_toks)).hexdigest()
+    assert source.fingerprint(c_src, ".c") == expected_c
+    assert source.fingerprint_stream(io.BytesIO(c_src), ".c", chunk_size=13) == expected_c
+
+    f_hash_full = source.fingerprint(f_src, ".f")
+    assert f_hash_full is not None
+    assert source.fingerprint_stream(io.BytesIO(f_src), ".f", chunk_size=13) == f_hash_full
+
+    # Verify O(1) memory on a 16 MiB virtual stream (no full-file read or token list allocation)
+    class VirtualTableStream:
+        def __init__(self, chunk: bytes, repeats: int):
+            self._chunk = chunk
+            self._total = len(chunk) * repeats
+            self._pos = 0
+
+        def tell(self) -> int:
+            return self._pos
+
+        def seek(self, pos: int) -> int:
+            self._pos = max(0, min(pos, self._total))
+            return self._pos
+
+        def read(self, n: int = -1) -> bytes:
+            if self._pos >= self._total:
+                return b""
+            if n < 0:
+                n = self._total - self._pos
+            end = min(self._total, self._pos + n)
+            clen = len(self._chunk)
+            out = bytearray()
+            cur = self._pos
+            while cur < end:
+                off = cur % clen
+                take = min(end - cur, clen - off)
+                out.extend(self._chunk[off:off + take])
+                cur += take
+            self._pos = end
+            return bytes(out)
+
+    vstream = VirtualTableStream(b"int v = 123456;\n" * 64, 4096)  # 4 MiB (16x chunk size)
+    tracemalloc.start()
+    try:
+        digest = source.fingerprint_stream(vstream, ".c", chunk_size=262144)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert digest is not None
+    assert peak < 2 << 20, f"streaming fingerprint peak memory {peak} bytes exceeded 2 MiB"
+
+
+def test_own_libraries_allows_absolute_dt_needed_inside_root_and_blocks_outside(tmp_path, monkeypatch):
+    root = tmp_path / "rebuild"
+    outside = tmp_path / "outside"
+    prog = root / "bin" / "gmsh"
+    own_lib = root / "lib" / "libgmsh.so"
+    dummy_lib = root / "lib" / "libmetis.so.5"
+    ext_lib = outside / "libgmsh.so"
+    ext_link = root / "lib" / "libgmsh_ext.so"
+    for p in (prog, own_lib, ext_lib):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"\x7fELF" + b"\x00" * 16)
+    dummy_lib.write_text("not an elf\n")
+    ext_link.symlink_to(ext_lib)
+
+    # Absolute DT_NEEDED pointing to verified own ELF inside root -> allowed
+    monkeypatch.setattr(
+        source, "_inspect",
+        lambda args: f" 0x0000000000000001 (NEEDED) Shared library: [{own_lib}]\n" if args[-1] == str(prog) else "",
+    )
+    assert source.check_binaries(root, [prog, own_lib]) is None
+
+    # Absolute DT_NEEDED pointing to dummy non-ELF file inside root -> rejected
+    monkeypatch.setattr(
+        source, "_inspect",
+        lambda args: f" 0x0000000000000001 (NEEDED) Shared library: [{dummy_lib}]\n" if args[-1] == str(prog) else "",
+    )
+    err_dummy = source.check_binaries(root, [prog, own_lib])
+    assert err_dummy is not None and "libmetis" in err_dummy
+
+    # Absolute DT_NEEDED pointing outside root (directly or via symlink) -> rejected
+    for bad_target in (ext_lib, ext_link):
+        monkeypatch.setattr(
+            source, "_inspect",
+            lambda args, tgt=bad_target: f" 0x0000000000000001 (NEEDED) Shared library: [{tgt}]\n" if args[-1] == str(prog) else "",
+        )
+        err_ext = source.check_binaries(root, [prog, own_lib])
+        assert err_ext is not None and "libgmsh" in err_ext
+
+
+def test_c_abi_exports_requires_function_symbol_types(tmp_path, monkeypatch):
+    header = tmp_path / "gmshc.h"
+    header.write_text(
+        "GMSH_API void gmshInitialize(int argc, char **argv, const int readConfigFiles, const int run, int *ierr);\n"
+        "GMSH_API void *gmshMalloc(const size_t n);\n"
+        "GMSH_API void gmshFree(void *p);\n"
+        "GMSH_API void gmshFinalize(int *ierr);\n"
+        "GMSH_API void gmshClear(int *ierr);\n"
+    )
+    lib = tmp_path / "libgmsh.so.4.15"
+    lib.write_bytes(b"\x7fELF" + b"\x00" * 16)
+
+    # Function symbol types (T, t, W, w, i) all accepted
+    monkeypatch.setattr(
+        source, "_inspect",
+        lambda args: (
+            "0000000000001000 T gmshInitialize\n"
+            "0000000000001010 t gmshMalloc\n"
+            "0000000000001020 W gmshFree\n"
+            "0000000000001030 w gmshFinalize\n"
+            "0000000000001040 i gmshClear\n"
+        ),
+    )
+    assert source.check_c_abi_exports(lib, header_path=header) is None
+
+    # Data/BSS symbol types (B, b, D, d, R, r) must be rejected as missing C ABI exports
+    monkeypatch.setattr(
+        source, "_inspect",
+        lambda args: (
+            "0000000000002000 B gmshInitialize\n"
+            "0000000000002010 b gmshMalloc\n"
+            "0000000000002020 D gmshFree\n"
+            "0000000000002030 d gmshFinalize\n"
+            "0000000000002040 R gmshClear\n"
+        ),
+    )
+    st = source.c_abi_export_stats(lib, header_path=header)
+    assert st["exported"] == 0 and st["required"] == 5 and st["coverage"] == 0.0
+    err = source.check_c_abi_exports(lib, header_path=header)
+    assert err is not None and "missing 5" in err
 
 
 def test_check_binaries_rejects_unbacked_decoy_soname(tmp_path, monkeypatch):

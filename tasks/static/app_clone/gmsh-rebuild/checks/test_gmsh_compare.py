@@ -358,3 +358,97 @@ def test_multimember_gzip_and_trailing_garbage(tmp_path):
     assert not same(tmp_path, "o.svgz", single, trailing_junk)
 
 
+def test_gunzip_rejects_gzip_bomb_before_flush(monkeypatch):
+    import gzip
+    import zlib
+
+    bomb = gzip.compress(b"\x00" * (2 << 20), mtime=0)  # 2 MiB payload compressed to ~2 KiB
+    monkeypatch.setattr(compare, "MAX_EXPANDED", 65536)
+
+    orig_decompressobj = zlib.decompressobj
+    flush_called = False
+
+    class GuardedDecompressor:
+        def __init__(self, wbits):
+            self._d = orig_decompressobj(wbits)
+
+        def decompress(self, data, max_length=0):
+            return self._d.decompress(data, max_length)
+
+        def flush(self, *args, **kwargs):
+            nonlocal flush_called
+            flush_called = True
+            return self._d.flush(*args, **kwargs)
+
+        @property
+        def unconsumed_tail(self):
+            return self._d.unconsumed_tail
+
+        @property
+        def eof(self):
+            return self._d.eof
+
+        @property
+        def unused_data(self):
+            return self._d.unused_data
+
+    monkeypatch.setattr(zlib, "decompressobj", GuardedDecompressor)
+    assert compare._gunzip(bomb) is None
+    assert not flush_called
+
+
+def test_msh1_parametric_nodes_and_msh3_entity_tags_exact_ints(tmp_path):
+    # MSH 1 ($NOD/$ELM): float tolerance on coordinates, exact integers on node IDs and $ELM
+    msh1 = (
+        b"$NOD\n2\n1 0 0 0\n2 1 0 0\n$ENDNOD\n"
+        b"$ELM\n1\n1 1 1 1 2 1 2\n$ENDELM\n"
+    )
+    assert same(tmp_path, "m1.msh", msh1, msh1.replace(b"2 1 0 0", b"2 0.9999999999999999 0 0"))
+    assert not same(tmp_path, "m1.msh", msh1, msh1.replace(b"2 1 0 0", b"2.00000001 1 0 0"))
+    assert not same(tmp_path, "m1.msh", msh1, msh1.replace(b"1 1 1 1 2 1 2", b"1 1 1 1 2 1 2.00000001"))
+
+    # MSH 2 $ParametricNodes: exact integers on node ID, entity dim, entity tag; float tolerance on xyz & u/v
+    msh2_param = (
+        b"$MeshFormat\n2.2 0 8\n$EndMeshFormat\n"
+        b"$ParametricNodes\n2\n"
+        b"1 0 0 0 0 1\n"
+        b"2 1 0 0 1 2 0.5\n"
+        b"$EndParametricNodes\n"
+        b"$Elements\n1\n1 1 2 1 1 1 2\n$EndElements\n"
+    )
+    assert same(tmp_path, "p2.msh", msh2_param, msh2_param.replace(b"0.5", b"0.5000000001"))
+    assert not same(tmp_path, "p2.msh", msh2_param, msh2_param.replace(b"2 1 0 0 1 2 0.5", b"2.00000001 1 0 0 1 2 0.5"))
+    assert not same(tmp_path, "p2.msh", msh2_param, msh2_param.replace(b"2 1 0 0 1 2 0.5", b"2 1 0 0 1 2.00000001 0.5"))
+
+    # MSH 3 $Nodes: exact integers on node ID, entity tag, entity dim; float tolerance on xyz & u
+    msh3 = (
+        b"$MeshFormat\n3 0 8\n$EndMeshFormat\n"
+        b"$Nodes\n2\n"
+        b"1 0 0 0 1 0\n"
+        b"2 1 0 0 2 1 0.5\n"
+        b"$EndNodes\n"
+        b"$Elements\n1\n1 1 1 2 1 2\n$EndElements\n"
+    )
+    assert same(tmp_path, "m3p.msh", msh3, msh3.replace(b"0.5", b"0.5000000001"))
+    assert not same(tmp_path, "m3p.msh", msh3, msh3.replace(b"2 1 0 0 2 1 0.5", b"2 1 0 0 2.00000001 1 0.5"))
+    assert not same(tmp_path, "m3p.msh", msh3, msh3.replace(b"2 1 0 0 2 1 0.5", b"2 1 0 0 2 1.00000001 0.5"))
+
+
+def test_usr_local_bin_gmsh_and_spaces_in_rebuild_path_masked(tmp_path):
+    gold_run = b"Info    : Running '/opt/gold/bin/gmsh t1.geo -2 -o out.msh' [Gmsh 4.15.2]\n"
+    assert same(tmp_path, "<log>", gold_run, b"Info    : Running '/usr/local/bin/gmsh t1.geo -2 -o out.msh' [Gmsh 4.15.2]\n")
+    assert same(tmp_path, "<log>", gold_run, b"Info    : Running '/app/rebuild/my build/bin/gmsh t1.geo -2 -o out.msh' [Gmsh 4.15.2]\n")
+    assert same(tmp_path, "<log>", gold_run, b"Info    : Running '/app/rebuild/my dir/gmsh-core t1.geo -2 -o out.msh' [Gmsh 4.15.2]\n")
+    # CLI args must still be compared (never swallowed by space-tolerant path rule)
+    assert not same(tmp_path, "<log>", gold_run, b"Info    : Running '/app/rebuild/my build/bin/gmsh t2.geo -2 -o out.msh' [Gmsh 4.15.2]\n")
+    assert not same(tmp_path, "<log>", gold_run, b"Info    : Running '/app/rebuild/libexec/foo /tmp/bar/gmsh t1.geo -2 -o out.msh' [Gmsh 4.15.2]\n")
+    # Usage and standalone /usr/local/bin/gmsh
+    gold_use = b"Usage: /opt/gold/bin/gmsh [options] [files]\n"
+    assert same(tmp_path, "<log>", gold_use, b"Usage: /usr/local/bin/gmsh [options] [files]\n")
+    assert same(tmp_path, "<log>", gold_use, b"Usage: /app/rebuild/my dir/gmsh [options] [files]\n")
+    assert same(tmp_path, "<log>", b"Info : Reading '/opt/gold/bin/gmsh'\n", b"Info : Reading '/usr/local/bin/gmsh'\n")
+    # /usr/bin/gmsh remains unmasked
+    assert not same(tmp_path, "<log>", gold_run, b"Info    : Running '/usr/bin/gmsh t1.geo -2 -o out.msh' [Gmsh 4.15.2]\n")
+
+
+

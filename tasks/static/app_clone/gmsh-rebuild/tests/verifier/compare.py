@@ -77,8 +77,9 @@ MASKS = [
     # paths of the program under test; the submission may keep its executable anywhere in its tree
     # (bin/gmsh may be a link or a launcher) and print that path where Gmsh prints its own: under
     # any name where Gmsh prints the program it was started as, or bare 'gmsh', under gmsh elsewhere
-    (re.compile(rb"(Running '|Usage:\s+)(?:/app/rebuild/[^\s']+|gmsh(?=$|[\s']))"), rb"\1GMSH_PREFIX/gmsh"),
+    (re.compile(rb"(Running '|Usage:\s+)(?:/app/rebuild/(?:(?:[^'\n/\s]|\s+(?![/-]))+/)*?gmsh(?:-[\w.+-]+)?(?=$|[\s'])|/app/rebuild/[^\s']+|/usr/local/bin/gmsh(?=$|[\s'])|gmsh(?=$|[\s']))"), rb"\1GMSH_PREFIX/gmsh"),
     (re.compile(rb"/app/rebuild(?:/[\w.+-]+)+/gmsh(?![\w.-])"), b"GMSH_PREFIX/gmsh"),
+    (re.compile(rb"/usr/local/bin/gmsh(?![\w.-])"), b"GMSH_PREFIX/gmsh"),
     (re.compile(rb"/(?:opt/gold|app/rebuild)/(?:bin|lib)\b"), b"GMSH_PREFIX"),
 ]
 IMG_EXT = {".png", ".jpg", ".jpeg", ".gif", ".ppm", ".pnm", ".pgm", ".bmp", ".tga"}
@@ -305,14 +306,15 @@ def _exact_int_pair(ta: bytes, tb: bytes) -> bool:
 
 def _msh_ascii_integers_exact(a: bytes, b: bytes) -> bool:
     """Enforce exact integer syntax and equality on integer-bearing fields of ASCII MSH files."""
-    if not (a.startswith(b"$MeshFormat\n") or b.startswith(b"$MeshFormat\n")):
+    msh_starts = (b"$MeshFormat\n", b"$MeshFormat\r\n", b"$NOD\n", b"$NOD\r\n")
+    if not (a.startswith(msh_starts) or b.startswith(msh_starts)):
         return True
     la, lb = a.splitlines(), b.splitlines()
     if len(la) != len(lb):
         return False
     n = len(la)
     i = 0
-    ver = 4.1
+    ver = 1.0 if a.startswith((b"$NOD\n", b"$NOD\r\n")) else 4.1
     try:
         while i < n:
             sa, sb = la[i].strip(), lb[i].strip()
@@ -428,14 +430,14 @@ def _msh_ascii_integers_exact(a: bytes, b: bytes) -> bool:
                                     return False
                         i += 1
                 continue
-            if sa == b"$Nodes":
+            if sa in (b"$Nodes", b"$NOD", b"$ParametricNodes"):
                 i += 1
                 if i >= n:
                     return False
                 ha, hb = la[i].split(), lb[i].split()
-                if len(ha) != len(hb) or not all(_exact_int_pair(x, y) for x, y in zip(ha, hb)):
+                if len(ha) != len(hb) or not ha or not all(_exact_int_pair(x, y) for x, y in zip(ha, hb)):
                     return False
-                if ver >= 4.0:
+                if sa == b"$Nodes" and ver >= 4.0:
                     nb_blocks = int(ha[0])
                     i += 1
                     for _ in range(nb_blocks):
@@ -467,12 +469,20 @@ def _msh_ascii_integers_exact(a: bytes, b: bytes) -> bool:
                         if i >= n:
                             return False
                         ta, tb = la[i].split(), lb[i].split()
-                        if not ta or not tb or not _exact_int_pair(ta[0], tb[0]):
+                        if len(ta) != len(tb) or not ta or not _exact_int_pair(ta[0], tb[0]):
                             return False
+                        if sa == b"$ParametricNodes" and len(ta) >= 6:
+                            if not (_exact_int_pair(ta[4], tb[4]) and _exact_int_pair(ta[5], tb[5])):
+                                return False
+                        elif sa == b"$Nodes" and 3.0 <= ver < 4.0:
+                            if len(ta) >= 5 and not _exact_int_pair(ta[4], tb[4]):
+                                return False
+                            if len(ta) >= 6 and not _exact_int_pair(ta[5], tb[5]):
+                                return False
                         i += 1
                 continue
-            if sa in (b"$Elements", b"$GhostElements"):
-                end_tok = b"$End" + sa[1:]
+            if sa in (b"$Elements", b"$GhostElements", b"$ELM"):
+                end_tok = b"$ENDELM" if sa == b"$ELM" else (b"$End" + sa[1:])
                 i += 1
                 while i < n and la[i].strip() != end_tok:
                     ta, tb = la[i].split(), lb[i].split()
@@ -825,13 +835,14 @@ def _gunzip(data: bytes) -> bytes | None:
             d = zlib.decompressobj(16 + zlib.MAX_WBITS)
             budget = MAX_EXPANDED - total + 1
             part = d.decompress(rem, budget)
-            tail = d.flush()
-            if d.unconsumed_tail or not d.eof:
+            total += len(part)
+            if total > MAX_EXPANDED or d.unconsumed_tail or not d.eof:
                 return None   # cut short (no trailer) or over MAX_EXPANDED
-            total += len(part) + len(tail)
+            chunks.append(part)
+            tail = d.flush(MAX_EXPANDED - total + 1)
+            total += len(tail)
             if total > MAX_EXPANDED:
                 return None
-            chunks.append(part)
             if tail:
                 chunks.append(tail)
             rem = d.unused_data
