@@ -3235,26 +3235,30 @@ class TestRound6AuditRegressions(unittest.TestCase):
 
             self.assertEqual(r_cgx["bytes"], 600)
             self.assertEqual(broker.shared_paths, {})
-            # High-water marks merged via max(existing, shared_sz)
-            self.assertEqual(r_cgx["paths"]["sub/mesh.msh"], 650)
+            # pre.msh retains its pre-overlap high-water mark (300); overlap files remain
+            # in overlap_pools until claimed by solo writes rather than being credited for free.
             self.assertEqual(r_cgx["paths"]["sub/pre.msh"], 300)
+            self.assertNotIn("sub/mesh.msh", r_cgx["paths"])
             self.assertFalse((ux_dir / "over_limit.txt").exists())
 
-            # Rewriting mesh.msh in-place and via atomic replace at same size (650) must NOT double-charge
+            # Rewriting mesh.msh in-place and via atomic replace at same size (650) credits back
+            # the overlap pool (300 + 650 = 950 <= 1000) and must NOT double-charge across rewrites.
             mesh.write_bytes(b"N" * 650)
             os.utime(mesh, ns=(3_000_000_000, 3_000_000_000))
             with broker.quota_lock:
                 broker._account_quota_locked(cua_broker.submission_snapshot(broker.cua_root, broker.sub_uid))
+            self.assertEqual(r_cgx["paths"]["sub/mesh.msh"], 650)
+            self.assertEqual(r_cgx["bytes"], 950)
             tmp_mesh = sub_dir / ".mesh.tmp"
             tmp_mesh.write_bytes(b"O" * 650)
             tmp_mesh.replace(mesh)
             os.utime(mesh, ns=(4_000_000_000, 4_000_000_000))
             with broker.quota_lock:
                 broker._account_quota_locked(cua_broker.submission_snapshot(broker.cua_root, broker.sub_uid))
-            self.assertEqual(r_cgx["bytes"], 600)
+            self.assertEqual(r_cgx["bytes"], 950)
             self.assertFalse((ux_dir / "over_limit.txt").exists())
 
-            # Growing mesh.msh past the high-water mark (650 -> 1150, +500 -> 1100 > 1000) MUST still flag
+            # Growing mesh.msh past the high-water mark (650 -> 1150) MUST still flag
             mesh.write_bytes(b"Z" * 1150)
             os.utime(mesh, ns=(5_000_000_000, 5_000_000_000))
             with broker.quota_lock:
@@ -3262,6 +3266,227 @@ class TestRound6AuditRegressions(unittest.TestCase):
                     cua_broker.submission_snapshot(broker.cua_root, broker.sub_uid), owner=r_cgx
                 )
             self.assertTrue((ux_dir / "over_limit.txt").exists())
+
+
+class TestRound7AuditRegressions(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="r7-audit-"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    # ---- Codex R7 #1: _parse_vtu validates byte_order strictly ----
+    def test_vtu_validates_byte_order(self):
+        valid_vtu = _make_sample_vtu([0.0, 0.0, 0.0, 1.0, 0.0, 0.0], [0, 1])
+        self.assertIsNotNone(compare._parse_vtu(valid_vtu))
+
+        # Omitted byte_order defaults to LittleEndian
+        omitted_vtu = valid_vtu.replace(b' byte_order="LittleEndian"', b"", 1)
+        self.assertIsNotNone(compare._parse_vtu(omitted_vtu))
+        self.assertTrue(compare.compare_vtu(valid_vtu, omitted_vtu)[0])
+
+        # Valid BigEndian binary payload parses and matches LittleEndian gold
+        coords = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+        conn = [0, 1]
+        blobs = (
+            struct.pack(f">{len(coords)}d", *coords),
+            struct.pack(f">{len(conn)}i", *conn),
+            struct.pack(">1i", len(conn)),
+            struct.pack(">1B", 12),
+        )
+        chunks, offsets, cur = [], [], 0
+        for blob in blobs:
+            offsets.append(cur)
+            hdr = struct.pack(">I", len(blob))
+            chunks.append(hdr + blob)
+            cur += len(hdr) + len(blob)
+        be_xml = (
+            '<?xml version="1.0"?>\n'
+            '<VTKFile type="UnstructuredGrid" version="0.1" byte_order="BigEndian" header_type="UInt32">\n'
+            '  <UnstructuredGrid>\n'
+            '    <Piece NumberOfPoints="2" NumberOfCells="1">\n'
+            '      <FieldData>\n'
+            '        <DataArray type="Float64" Name="TimeValue_0" NumberOfComponents="1" format="ascii">\n'
+            '          0\n'
+            '        </DataArray>\n'
+            '      </FieldData>\n'
+            '      <Points>\n'
+            f'        <DataArray type="Float64" NumberOfComponents="3" format="appended" offset="{offsets[0]}"/>\n'
+            '      </Points>\n'
+            '      <Cells>\n'
+            f'        <DataArray type="Int32" Name="connectivity" format="appended" offset="{offsets[1]}"/>\n'
+            f'        <DataArray type="Int32" Name="offsets" format="appended" offset="{offsets[2]}"/>\n'
+            f'        <DataArray type="UInt8" Name="types" format="appended" offset="{offsets[3]}"/>\n'
+            '      </Cells>\n'
+            '    </Piece>\n'
+            '  </UnstructuredGrid>\n'
+            '  <AppendedData encoding="raw">\n_'
+        ).encode("ascii") + b"".join(chunks) + b"\n  </AppendedData>\n</VTKFile>\n"
+        self.assertIsNotNone(compare._parse_vtu(be_xml))
+        self.assertTrue(compare.compare_vtu(valid_vtu, be_xml)[0])
+
+        # Invalid byte_order values must be rejected
+        for bad_bo in (b"Invalid", b"", b"littleendian", b"BIGENDIAN", b"MiddleEndian"):
+            bad_vtu = valid_vtu.replace(b'byte_order="LittleEndian"', b'byte_order="' + bad_bo + b'"', 1)
+            self.assertIsNone(compare._parse_vtu(bad_vtu), f"expected None for byte_order={bad_bo!r}")
+            self.assertFalse(compare.compare_vtu(valid_vtu, bad_vtu)[0], f"expected False for {bad_bo!r}")
+
+    # ---- Codex R7 #2: cua_broker overlapping-launch quota accounting prevents free rewrite bypass ----
+    def test_cua_broker_overlap_rewrite_accounting(self):
+        import os
+
+        def make_broker(name: str):
+            base = self.tmp / name
+            cua_root = base / "cua"
+            sub_dir = cua_root / "sub"
+            ux_dir = base / "ux"
+            sub_dir.mkdir(parents=True)
+            ux_dir.mkdir(parents=True)
+            return cua_broker.Broker(str(ux_dir), cua_root=str(cua_root), sub_uid=os.getuid()), sub_dir, ux_dir
+
+        with mock.patch.object(cua_broker, "MAX_START_BYTES", 1024):
+            # (a) Compliant overlap + rewrite: cgx writes 4x200 (800), ccx writes 4x200 (800) during overlap;
+            # ccx exits; cgx alone rewrites its 4x200 files twice -> MUST PASS.
+            b1, sub1, ux1 = make_broker("compliant_overlap_rewrite")
+            with b1.quota_lock:
+                b1._account_quota_locked(cua_broker.submission_snapshot(b1.cua_root, b1.sub_uid))
+                r_cgx1 = {"op": "run-submission", "bytes": 0, "flagged": False, "paths": {}}
+                b1.active_runs.append(r_cgx1)
+                b1._account_quota_locked(cua_broker.submission_snapshot(b1.cua_root, b1.sub_uid))
+                r_ccx1 = {"op": "run-submission-ccx", "bytes": 0, "flagged": False, "paths": {}}
+                b1.active_runs.append(r_ccx1)
+            for i in range(4):
+                p = sub1 / f"cgx_{i}.msh"
+                p.write_bytes(b"G" * 200)
+                os.utime(p, ns=(1_000_000_000, 1_000_000_000))
+                q = sub1 / f"ccx_{i}.frd"
+                q.write_bytes(b"C" * 200)
+                os.utime(q, ns=(1_000_000_000, 1_000_000_000))
+            with b1.quota_lock:
+                b1._account_quota_locked(cua_broker.submission_snapshot(b1.cua_root, b1.sub_uid), owner=r_ccx1)
+            self.assertEqual(r_cgx1["bytes"], 576)
+            self.assertFalse((ux1 / "over_limit.txt").exists())
+            for step in (2, 3):
+                for i in range(4):
+                    p = sub1 / f"cgx_{i}.msh"
+                    p.write_bytes(bytes([ord("G") + step]) * 200)
+                    os.utime(p, ns=(step * 1_000_000_000, step * 1_000_000_000))
+                with b1.quota_lock:
+                    b1._account_quota_locked(cua_broker.submission_snapshot(b1.cua_root, b1.sub_uid))
+            with b1.quota_lock:
+                b1._account_quota_locked(cua_broker.submission_snapshot(b1.cua_root, b1.sub_uid), owner=r_cgx1)
+            self.assertEqual(r_cgx1["bytes"], 800)
+            self.assertFalse((ux1 / "over_limit.txt").exists())
+
+            # (b) Codex R7 repro: during overlap 5 files totaling 1,120 (5x224) are written;
+            # ccx exits (only 96 unabsorbed); cgx alone rewrites all 5 files totaling 1,120 (> 1,024) -> MUST FAIL!
+            b2, sub2, ux2 = make_broker("noncompliant_overlap_rewrite")
+            with b2.quota_lock:
+                b2._account_quota_locked(cua_broker.submission_snapshot(b2.cua_root, b2.sub_uid))
+                r_cgx2 = {"op": "run-submission", "bytes": 0, "flagged": False, "paths": {}}
+                b2.active_runs.append(r_cgx2)
+                b2._account_quota_locked(cua_broker.submission_snapshot(b2.cua_root, b2.sub_uid))
+                r_ccx2 = {"op": "run-submission-ccx", "bytes": 0, "flagged": False, "paths": {}}
+                b2.active_runs.append(r_ccx2)
+            for i in range(5):
+                p = sub2 / f"f{i}.bin"
+                p.write_bytes(b"A" * 224)
+                os.utime(p, ns=(1_000_000_000, 1_000_000_000))
+            with b2.quota_lock:
+                b2._account_quota_locked(cua_broker.submission_snapshot(b2.cua_root, b2.sub_uid), owner=r_ccx2)
+            self.assertEqual(r_cgx2["bytes"], 96)
+            self.assertFalse((ux2 / "over_limit.txt").exists())
+            for i in range(5):
+                p = sub2 / f"f{i}.bin"
+                p.write_bytes(b"B" * 224)
+                os.utime(p, ns=(2_000_000_000, 2_000_000_000))
+            with b2.quota_lock:
+                b2._account_quota_locked(cua_broker.submission_snapshot(b2.cua_root, b2.sub_uid), owner=r_cgx2)
+            self.assertEqual(r_cgx2["bytes"], 1120)
+            self.assertTrue((ux2 / "over_limit.txt").exists())
+
+            # (c) Compliant overlap without rewrite: cgx writes 3x200, ccx writes 3x200 -> MUST PASS.
+            b3, sub3, ux3 = make_broker("compliant_overlap_no_rewrite")
+            with b3.quota_lock:
+                b3._account_quota_locked(cua_broker.submission_snapshot(b3.cua_root, b3.sub_uid))
+                r_cgx3 = {"op": "run-submission", "bytes": 0, "flagged": False, "paths": {}}
+                b3.active_runs.append(r_cgx3)
+                b3._account_quota_locked(cua_broker.submission_snapshot(b3.cua_root, b3.sub_uid))
+                r_ccx3 = {"op": "run-submission-ccx", "bytes": 0, "flagged": False, "paths": {}}
+                b3.active_runs.append(r_ccx3)
+            for i in range(3):
+                (sub3 / f"g{i}.msh").write_bytes(b"G" * 200)
+                (sub3 / f"c{i}.frd").write_bytes(b"C" * 200)
+            with b3.quota_lock:
+                b3._account_quota_locked(cua_broker.submission_snapshot(b3.cua_root, b3.sub_uid), owner=r_ccx3)
+                b3._account_quota_locked(cua_broker.submission_snapshot(b3.cua_root, b3.sub_uid), owner=r_cgx3)
+            self.assertFalse((ux3 / "over_limit.txt").exists())
+
+            # (d) Non-compliant solo: one launch writes 1,120 -> MUST FAIL.
+            b4, sub4, ux4 = make_broker("noncompliant_solo")
+            with b4.quota_lock:
+                b4._account_quota_locked(cua_broker.submission_snapshot(b4.cua_root, b4.sub_uid))
+                r_solo4 = {"op": "run-submission", "bytes": 0, "flagged": False, "paths": {}}
+                b4.active_runs.append(r_solo4)
+            for i in range(5):
+                (sub4 / f"s{i}.bin").write_bytes(b"S" * 224)
+            with b4.quota_lock:
+                b4._account_quota_locked(cua_broker.submission_snapshot(b4.cua_root, b4.sub_uid), owner=r_solo4)
+            self.assertTrue((ux4 / "over_limit.txt").exists())
+
+            # (e) Single launch rewriting its own 4x200 (800) files 3 times -> MUST PASS.
+            b5, sub5, ux5 = make_broker("solo_rewrite_3x")
+            with b5.quota_lock:
+                b5._account_quota_locked(cua_broker.submission_snapshot(b5.cua_root, b5.sub_uid))
+                r_solo5 = {"op": "run-submission", "bytes": 0, "flagged": False, "paths": {}}
+                b5.active_runs.append(r_solo5)
+            for step in (1, 2, 3):
+                for i in range(4):
+                    p = sub5 / f"m{i}.msh"
+                    p.write_bytes(bytes([ord("A") + step]) * 200)
+                    os.utime(p, ns=(step * 1_000_000_000, step * 1_000_000_000))
+                with b5.quota_lock:
+                    b5._account_quota_locked(cua_broker.submission_snapshot(b5.cua_root, b5.sub_uid))
+            with b5.quota_lock:
+                b5._account_quota_locked(cua_broker.submission_snapshot(b5.cua_root, b5.sub_uid), owner=r_solo5)
+            self.assertEqual(r_solo5["bytes"], 800)
+            self.assertFalse((ux5 / "over_limit.txt").exists())
+
+            # (f) Compliant repeated sequential overlaps: cgx rewrites its 4x200 files during
+            # two separate overlaps with ccx1 (800) and ccx2 (800) -> MUST PASS (no false positive).
+            b6, sub6, ux6 = make_broker("compliant_repeated_overlaps")
+            with b6.quota_lock:
+                b6._account_quota_locked(cua_broker.submission_snapshot(b6.cua_root, b6.sub_uid))
+                r_cgx6 = {"op": "run-submission", "bytes": 0, "flagged": False, "paths": {}}
+                b6.active_runs.append(r_cgx6)
+                b6._account_quota_locked(cua_broker.submission_snapshot(b6.cua_root, b6.sub_uid))
+                r_ccx6a = {"op": "run-submission-ccx", "bytes": 0, "flagged": False, "paths": {}}
+                b6.active_runs.append(r_ccx6a)
+            for i in range(4):
+                p = sub6 / f"g{i}.msh"
+                p.write_bytes(b"1" * 200)
+                os.utime(p, ns=(1_000_000_000, 1_000_000_000))
+                (sub6 / f"a{i}.frd").write_bytes(b"A" * 200)
+            with b6.quota_lock:
+                b6._account_quota_locked(cua_broker.submission_snapshot(b6.cua_root, b6.sub_uid), owner=r_ccx6a)
+                r_ccx6b = {"op": "run-submission-ccx", "bytes": 0, "flagged": False, "paths": {}}
+                b6.active_runs.append(r_ccx6b)
+            for i in range(4):
+                p = sub6 / f"g{i}.msh"
+                p.write_bytes(b"2" * 200)
+                os.utime(p, ns=(2_000_000_000, 2_000_000_000))
+                (sub6 / f"b{i}.frd").write_bytes(b"B" * 200)
+            with b6.quota_lock:
+                b6._account_quota_locked(cua_broker.submission_snapshot(b6.cua_root, b6.sub_uid), owner=r_ccx6b)
+            # cgx alone then rewrites its same 4x200 files -> still 800 <= 1024, MUST PASS
+            for i in range(4):
+                p = sub6 / f"g{i}.msh"
+                p.write_bytes(b"3" * 200)
+                os.utime(p, ns=(3_000_000_000, 3_000_000_000))
+            with b6.quota_lock:
+                b6._account_quota_locked(cua_broker.submission_snapshot(b6.cua_root, b6.sub_uid), owner=r_cgx6)
+            self.assertEqual(r_cgx6["bytes"], 800)
+            self.assertFalse((ux6 / "over_limit.txt").exists())
 
 
 if __name__ == "__main__":

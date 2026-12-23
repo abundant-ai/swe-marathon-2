@@ -122,7 +122,53 @@ class Broker:
         self.active_runs: list[dict] = []
         self.shared_bytes: int = 0
         self.shared_paths: dict[str, int] = {}
+        self.shared_contrib: dict[str, int] = {}
+        self.shared_absorbed_cap: int = 0
         self.last_snap: dict[str, tuple[int, int, int]] | None = None
+
+    def _clear_shared_locked(self) -> None:
+        self.shared_bytes = 0
+        self.shared_paths.clear()
+        self.shared_contrib.clear()
+        self.shared_absorbed_cap = 0
+
+    @staticmethod
+    def _overlap_lower_bound(pools: list[dict], exclude: dict[str, int] | None = None) -> int:
+        """Tight lower bound on bytes a run must have written across its unabsorbed overlap
+        pools without double-counting paths shared across pools (or covered by `exclude`)."""
+        unabs_list: list[int] = []
+        key_sum: dict[str, int] = {}
+        key_max: dict[str, int] = {}
+        for pool in pools:
+            if exclude:
+                eff_contrib: dict[str, int] = {}
+                for k, c in pool["contrib"].items():
+                    rem = c - exclude.get(k, 0)
+                    if rem > 0:
+                        eff_contrib[k] = rem
+            else:
+                eff_contrib = pool["contrib"]
+            unabs = sum(eff_contrib.values()) - pool["absorbed_cap"]
+            if unabs <= 0:
+                continue
+            unabs_list.append(unabs)
+            for k, c in eff_contrib.items():
+                if c > 0:
+                    key_sum[k] = key_sum.get(k, 0) + c
+                    if c > key_max.get(k, 0):
+                        key_max[k] = c
+        if not unabs_list:
+            return 0
+        dup = sum(key_sum[k] - key_max[k] for k in key_sum)
+        return max(max(unabs_list), sum(unabs_list) - dup)
+
+    @classmethod
+    def _run_bytes(cls, run: dict, exclude: dict[str, int] | None = None) -> int:
+        direct = sum(run.get("paths", {}).values())
+        pools = run.get("overlap_pools", ())
+        if not pools:
+            return direct
+        return direct + cls._overlap_lower_bound(pools, exclude=exclude)
 
     def record_over_limit(self, msg: str) -> None:
         with open(os.path.join(self.ux, "over_limit.txt"), "a") as f:
@@ -133,12 +179,15 @@ class Broker:
         """Account bytes written since `self.last_snap` without double-charging overlapping
         launches or in-place rewrites of files a launch already wrote:
         - When a single launch is active, each modified path is charged only for net growth above
-          that launch's per-path high-water mark (`paths[k]`) and enforced against MAX_START_BYTES.
+          that launch's per-path high-water mark (`paths[k]`). Any overlap-pool contribution on
+          that path is credited back so rewriting an overlap file once does not double-charge,
+          while rewriting files totaling > MAX_START_BYTES alone is still provably charged.
         - When multiple launches overlap, net growth above the active/shared per-path high-water
-          mark goes into `self.shared_bytes` and is enforced against the sum of remaining budgets
+          mark goes into `self.shared_contrib` and is enforced against the sum of remaining budgets
           across the active launches. When a launch exits (`owner is not None`), it absorbs up to
-          its own remaining budget from `self.shared_bytes`; any leftover unabsorbed bytes when
-          down to one active launch are provably attributable to that surviving launch."""
+          its own remaining budget from `self.shared_contrib`; any unabsorbed overlap pool when
+          down to one active launch is attached to the surviving launch (`overlap_pools`) rather
+          than blindly crediting every shared path as paid."""
         target = owner if owner is not None else (self.active_runs[-1] if self.active_runs else None)
         if snap is None:
             if target is not None and not target["flagged"]:
@@ -148,8 +197,7 @@ class Broker:
             if owner is not None and owner in self.active_runs:
                 self.active_runs.remove(owner)
                 if not self.active_runs:
-                    self.shared_bytes = 0
-                    self.shared_paths.clear()
+                    self._clear_shared_locked()
             return
         if self.active_runs and self.last_snap is not None:
             changed = modified_files(self.last_snap, snap)
@@ -161,30 +209,45 @@ class Broker:
             elif len(self.active_runs) == 1:
                 sole = self.active_runs[0]
                 paths = sole.setdefault("paths", {})
-                delta = 0
+                pools = sole.setdefault("overlap_pools", [])
                 for k, sz in changed.items():
                     prev = paths.get(k, 0)
                     if sz > prev:
-                        delta += sz - prev
+                        inc = sz - prev
                         paths[k] = sz
-                sole["bytes"] += delta
+                        if pools:
+                            # Since paths[k] is now directly charged for `inc` bytes above its
+                            # previous solo high-water mark, credit up to `inc` bytes on path `k`
+                            # from every overlap pool independently (the same bytes written on `k`
+                            # cannot be double-charged across sequential overlaps).
+                            for pool in pools:
+                                c = pool["contrib"].get(k, 0)
+                                if c > 0:
+                                    if c <= inc:
+                                        del pool["contrib"][k]
+                                    else:
+                                        pool["contrib"][k] = c - inc
+                            pools[:] = [p for p in pools if sum(p["contrib"].values()) > p["absorbed_cap"]]
+                sole["bytes"] = self._run_bytes(sole)
                 if sole["bytes"] > MAX_START_BYTES and not sole["flagged"]:
                     sole["flagged"] = True
                     self.record_over_limit(
                         f"a {sole['op']} start wrote {sole['bytes']} bytes of files (limit {MAX_START_BYTES} per start)")
             else:
-                delta = 0
                 for k, sz in changed.items():
                     prev = max(
                         self.shared_paths.get(k, 0),
                         *(r.setdefault("paths", {}).get(k, 0) for r in self.active_runs),
                     )
                     if sz > prev:
-                        delta += sz - prev
+                        self.shared_contrib[k] = self.shared_contrib.get(k, 0) + (sz - prev)
                     if sz > self.shared_paths.get(k, 0):
                         self.shared_paths[k] = sz
-                self.shared_bytes += delta
-                active_cap = sum(max(0, MAX_START_BYTES - r["bytes"]) for r in self.active_runs)
+                self.shared_bytes = max(0, sum(self.shared_contrib.values()) - self.shared_absorbed_cap)
+                active_cap = sum(
+                    max(0, MAX_START_BYTES - self._run_bytes(r, exclude=self.shared_contrib))
+                    for r in self.active_runs
+                )
                 if self.shared_bytes > active_cap and target is not None and not target["flagged"]:
                     target["flagged"] = True
                     self.record_over_limit(
@@ -192,32 +255,35 @@ class Broker:
                         f"wrote {self.shared_bytes} shared bytes exceeding remaining budget {active_cap}")
         self.last_snap = snap
         if owner is not None:
-            absorb = min(self.shared_bytes, max(0, MAX_START_BYTES - owner["bytes"]))
-            self.shared_bytes -= absorb
+            owner_rem = max(0, MAX_START_BYTES - self._run_bytes(owner, exclude=self.shared_contrib))
+            absorb = min(self.shared_bytes, owner_rem)
+            self.shared_absorbed_cap += absorb
+            self.shared_bytes = max(0, sum(self.shared_contrib.values()) - self.shared_absorbed_cap)
             if owner in self.active_runs:
                 self.active_runs.remove(owner)
-            if len(self.active_runs) == 1 and self.shared_bytes > 0:
+            if len(self.active_runs) == 1:
                 sole = self.active_runs[0]
-                sole["bytes"] += self.shared_bytes
-                paths = sole.setdefault("paths", {})
-                for k, sz in self.shared_paths.items():
-                    if sz > paths.get(k, 0):
-                        paths[k] = sz
-                self.shared_bytes = 0
-                self.shared_paths.clear()
+                if self.shared_bytes > 0:
+                    sole.setdefault("overlap_pools", []).append({
+                        "contrib": dict(self.shared_contrib),
+                        "absorbed_cap": self.shared_absorbed_cap,
+                    })
+                self._clear_shared_locked()
+                sole["bytes"] = self._run_bytes(sole)
                 if sole["bytes"] > MAX_START_BYTES and not sole["flagged"]:
                     sole["flagged"] = True
                     self.record_over_limit(
                         f"a {sole['op']} start wrote at least {sole['bytes']} bytes of files "
                         f"(limit {MAX_START_BYTES} per start)")
-            elif len(self.active_runs) <= 1:
-                if not self.active_runs and self.shared_bytes > 0 and not owner["flagged"]:
+            elif not self.active_runs:
+                if self.shared_bytes > 0 and not owner["flagged"]:
                     owner["flagged"] = True
                     self.record_over_limit(
                         f"overlapping starts exceeded the {MAX_START_BYTES} bytes-per-start limit "
                         f"by {self.shared_bytes} bytes")
-                self.shared_bytes = 0
-                self.shared_paths.clear()
+                self._clear_shared_locked()
+            elif self.shared_bytes == 0:
+                self._clear_shared_locked()
 
     def infra_error(self, msg: str) -> None:
         with open(os.path.join(self.ux, "infra_error.txt"), "a") as f:
@@ -382,7 +448,7 @@ class Broker:
         with self.quota_lock:
             before = submission_snapshot(self.cua_root, self.sub_uid)
             self._account_quota_locked(before)
-            run_state = {"op": op, "bytes": 0, "flagged": False, "paths": {}}
+            run_state = {"op": op, "bytes": 0, "flagged": False, "paths": {}, "overlap_pools": []}
             if before is None:
                 run_state["flagged"] = True
                 self.record_over_limit(

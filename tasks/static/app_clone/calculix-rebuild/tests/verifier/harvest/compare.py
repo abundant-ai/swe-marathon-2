@@ -1005,7 +1005,13 @@ def _parse_vtu(data: bytes):
             return None
     elif appended_els:
         return None
-    endian = ">" if root.attrib.get("byte_order") == "BigEndian" else "<"
+    byte_order = root.attrib.get("byte_order", "LittleEndian")
+    if byte_order == "LittleEndian":
+        endian = "<"
+    elif byte_order == "BigEndian":
+        endian = ">"
+    else:
+        return None
     hdr_type = root.attrib.get("header_type", "UInt32")
     if hdr_type == "UInt32":
         hdr_code = "I"
