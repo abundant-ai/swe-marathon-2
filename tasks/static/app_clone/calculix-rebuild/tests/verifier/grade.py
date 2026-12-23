@@ -522,10 +522,23 @@ def grade_case(case, a, lock):
         a.uids.put(uid)
 
 
+MAX_DETAIL_CHARS = 512
+
+
+def _clip_detail(msg: str, limit: int = MAX_DETAIL_CHARS) -> str:
+    if len(msg) <= limit:
+        return msg
+    return msg[:limit - 3] + "..."
+
+
 def _grade_case(case, a, uid):
     fixed = case.get("family") == "cli" or case.get("live")   # graded live, but must be gradable
+
     def gold_error(msg):
-        return {"id": case["id"], "family": case.get("family"), "pass": None, "gold_error": msg}
+        return {"id": case["id"], "family": case.get("family"), "pass": None, "gold_error": _clip_detail(msg)}
+
+    def fail(detail):
+        return {"id": case["id"], "family": case.get("family"), "pass": False, "detail": _clip_detail(detail)}
     # the gold and the candidate share /work/<id>; one at a time per case
     rg, fg = run_case(case, a.bundle, a.gold_bin, None, a.timeout, a.workroot)
     if markers(fg):
@@ -597,34 +610,28 @@ def _grade_case(case, a, uid):
     res = {"id": case["id"], "family": case.get("family"), "pass": True, "detail": "ok"}
     bad = markers(fc)
     if bad:
-        res.update({"pass": False, "detail": bad})
-        return res
+        return fail(bad)
     if rc != rg:
-        res.update({"pass": False, "detail": f"exit code {rc}, gold {rg}"})
-        return res
+        return fail(f"exit code {rc}, gold {rg}")
     # every file the gold writes must be written (also those not compared: unstable values)
     absent = sorted(n for n in fg if not is_stream(n) and n not in fc
                     and (not optional(n) or n.endswith(REQUIRED_PRIVATE)))
     if absent:
-        res.update({"pass": False, "detail": f"{absent[0]} not written"})
-        return res
+        return fail(f"{absent[0]} not written")
     hollow = sorted(n for n in fg if not is_stream(n) and not n.endswith("/")
                     and not optional(n) and fg[n] and not fc.get(n))
     if hollow:
-        res.update({"pass": False, "detail": f"{hollow[0]} is empty"})
-        return res
+        return fail(f"{hollow[0]} is empty")
     unexpected_nonempty = sorted(
         n for n in fg if not is_stream(n) and not n.endswith("/")
         and not optional(n) and not fg[n] and fc.get(n)
     )
     if unexpected_nonempty:
-        res.update({"pass": False, "detail": f"{unexpected_nonempty[0]} is not empty (gold left it empty)"})
-        return res
+        return fail(f"{unexpected_nonempty[0]} is not empty (gold left it empty)")
     fg3_cache = None
     for name in graded:
         if name not in fc:
-            res.update({"pass": False, "detail": f"{name} not written"})
-            return res
+            return fail(f"{name} not written")
         try:
             ok, msg = compare(name, fg[name], fc[name], output_kind(name, case))
         except FrdError as e:
@@ -640,12 +647,11 @@ def _grade_case(case, a, uid):
             if name not in fg3_cache or not compare(name, fg[name], fg3_cache[name], output_kind(name, case))[0]:
                 continue
         if not ok:
-            res.update({"pass": False, "detail": f"{name}: {msg}"})
-            return res
+            return fail(f"{name}: {msg}")
     extra = sorted(n for n in fc if not is_stream(n) and n not in fg and not optional(n))
     if extra:
-        res.update({"pass": False, "detail": f"wrote {_safe_name(extra[0])}, which the gold does not write"
-                                              + (f" (and {len(extra) - 1} more)" if len(extra) > 1 else "")})
+        return fail(f"wrote {_safe_name(extra[0])}, which the gold does not write"
+                    + (f" (and {len(extra) - 1} more)" if len(extra) > 1 else ""))
     return res
 
 

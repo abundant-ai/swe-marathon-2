@@ -113,6 +113,7 @@ class Broker:
         self.lock = threading.Lock()
         self.quota_lock = threading.Lock()
         self.active_runs: list[dict] = []
+        self.shared_bytes: int = 0
         self.last_snap: dict[str, tuple[int, int, int]] | None = None
 
     def record_over_limit(self, msg: str) -> None:
@@ -121,30 +122,70 @@ class Broker:
 
     def _account_quota_locked(self, snap: dict[str, tuple[int, int, int]] | None,
                               owner: dict | None = None) -> None:
-        """Attribute bytes written since `self.last_snap` to `owner` (the exiting run, or the most
-        recently started active run) and enforce the strict MAX_START_BYTES (1 GiB) per-launch
-        limit without inflating quotas by concurrent overlap count."""
+        """Account bytes written since `self.last_snap` without double-charging overlapping
+        launches:
+        - When a single launch is active, all bytes written during that interval belong strictly
+          to it and are enforced against MAX_START_BYTES (1 GiB).
+        - When multiple launches overlap, bytes written during the overlap go into
+          `self.shared_bytes` and are enforced against the sum of remaining budgets across the
+          active launches. When a launch exits (`owner is not None`), it absorbs up to its own
+          remaining budget from `self.shared_bytes`; any leftover unabsorbed bytes when down to
+          one active launch are provably attributable to that surviving launch."""
         target = owner if owner is not None else (self.active_runs[-1] if self.active_runs else None)
         if snap is None:
             if target is not None and not target["flagged"]:
                 target["flagged"] = True
                 self.record_over_limit(
                     f"the submission left more than {MAX_ENTRIES} entries under {self.cua_root} during {target['op']}")
+            if owner is not None and owner in self.active_runs:
+                self.active_runs.remove(owner)
+                if not self.active_runs:
+                    self.shared_bytes = 0
             return
-        if target is not None and self.last_snap is not None:
+        if self.active_runs and self.last_snap is not None:
             wrote = bytes_written(self.last_snap, snap)
             if wrote is None:
-                if not target["flagged"]:
+                if target is not None and not target["flagged"]:
                     target["flagged"] = True
                     self.record_over_limit(
                         f"the submission left more than {MAX_ENTRIES} entries under {self.cua_root} during {target['op']}")
+            elif len(self.active_runs) == 1:
+                sole = self.active_runs[0]
+                sole["bytes"] += wrote
+                if sole["bytes"] > MAX_START_BYTES and not sole["flagged"]:
+                    sole["flagged"] = True
+                    self.record_over_limit(
+                        f"a {sole['op']} start wrote {sole['bytes']} bytes of files (limit {MAX_START_BYTES} per start)")
             else:
-                target["bytes"] += wrote
-                if target["bytes"] > MAX_START_BYTES and not target["flagged"]:
+                self.shared_bytes += wrote
+                active_cap = sum(max(0, MAX_START_BYTES - r["bytes"]) for r in self.active_runs)
+                if self.shared_bytes > active_cap and target is not None and not target["flagged"]:
                     target["flagged"] = True
                     self.record_over_limit(
-                        f"a {target['op']} start wrote {target['bytes']} bytes of files (limit {MAX_START_BYTES} per start)")
+                        f"overlapping submission starts ({len(self.active_runs)} active, latest {target['op']}) "
+                        f"wrote {self.shared_bytes} shared bytes exceeding remaining budget {active_cap}")
         self.last_snap = snap
+        if owner is not None:
+            absorb = min(self.shared_bytes, max(0, MAX_START_BYTES - owner["bytes"]))
+            self.shared_bytes -= absorb
+            if owner in self.active_runs:
+                self.active_runs.remove(owner)
+            if len(self.active_runs) == 1 and self.shared_bytes > 0:
+                sole = self.active_runs[0]
+                sole["bytes"] += self.shared_bytes
+                self.shared_bytes = 0
+                if sole["bytes"] > MAX_START_BYTES and not sole["flagged"]:
+                    sole["flagged"] = True
+                    self.record_over_limit(
+                        f"a {sole['op']} start wrote at least {sole['bytes']} bytes of files "
+                        f"(limit {MAX_START_BYTES} per start)")
+            elif not self.active_runs:
+                if self.shared_bytes > 0 and not owner["flagged"]:
+                    owner["flagged"] = True
+                    self.record_over_limit(
+                        f"overlapping starts exceeded the {MAX_START_BYTES} bytes-per-start limit "
+                        f"by {self.shared_bytes} bytes")
+                self.shared_bytes = 0
 
     def infra_error(self, msg: str) -> None:
         with open(os.path.join(self.ux, "infra_error.txt"), "a") as f:
@@ -353,8 +394,6 @@ class Broker:
             with self.quota_lock:
                 after = submission_snapshot(self.cua_root, self.sub_uid)
                 self._account_quota_locked(after, owner=run_state)
-                if run_state in self.active_runs:
-                    self.active_runs.remove(run_state)
 
 
 def serve(path: str, ux: str) -> None:

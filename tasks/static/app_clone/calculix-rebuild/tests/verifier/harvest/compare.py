@@ -485,21 +485,21 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                 elif a != b and "," in a and "," in b:
                     fa, fb = a.split(","), b.split(",")
                     if len(fa) != len(fb) or not any(_is_real(x) for x in fa):
-                        return False, f"line {i + 1}: '{b}' != gold '{a}'"
+                        return False, _clip(f"line {i + 1}: '{_clip(b, 200)}' != gold '{_clip(a, 200)}'")
                     for x, y in zip(fa, fb):
                         if x == y:
                             continue
                         if _is_real(x):
                             if not REAL.match(y):
-                                return False, f"line {i + 1}: '{y}' is not a number (gold '{x}')"
+                                return False, _clip(f"line {i + 1}: '{_clip(y, 200)}' is not a number (gold '{_clip(x, 200)}')")
                             if not _num_format_ok(x, y, strict_frd=False, block_max=xmax):
-                                return False, f"line {i + 1}: numeric format/precision of '{y}' does not match gold '{x}'"
+                                return False, _clip(f"line {i + 1}: numeric format/precision of '{_clip(y, 200)}' does not match gold '{_clip(x, 200)}'")
                             if not _close(_to_float(x), _to_float(y), col.get(k, xmax), xmax):
-                                return False, f"line {i + 1}: {y} vs gold {x} (column max {col.get(k, xmax):.4g}, block max {xmax:.4g})"
+                                return False, _clip(f"line {i + 1}: {y} vs gold {x} (column max {col.get(k, xmax):.4g}, block max {xmax:.4g})")
                         else:
-                            return False, f"line {i + 1}: '{b}' != gold '{a}'"
+                            return False, _clip(f"line {i + 1}: '{_clip(b, 200)}' != gold '{_clip(a, 200)}'")
                 elif a != b:
-                    return False, f"line {i + 1}: '{b}' != gold '{a}'"
+                    return False, _clip(f"line {i + 1}: '{_clip(b, 200)}' != gold '{_clip(a, 200)}'")
             bad = _layout(i, g[i], c[i])
             if bad:
                 return False, bad
@@ -601,11 +601,68 @@ def _frd_unit_group(comp_name: str | None) -> str:
     return "default"
 
 
-# Linear real modal fields that all flip sign together when a non-degenerate eigenvector flips sign
-# (even/quadratic/nonnegative fields like ENER, ERROR, ERR or complex MAG/PHA fields are excluded).
+# Linear real/imaginary modal fields (actual ccx/src/frd.c -4 block names) that all flip sign
+# together when a non-degenerate eigenvector flips sign; even/quadratic/non-negative/magnitude-phase
+# blocks (ENER, CELS, ERROR, ERRORI, HERROR, HERRORI, PE, PDISP, PSTRESS, PCONTAC, PFORC,
+# MDISP, MSTRESS, MSTRAIN) are intentionally excluded.
 _MODAL_LINEAR_FIELDS = frozenset({
-    "DISP", "STRESS", "TOSTRAIN", "MESTRAIN", "ELSTRAIN", "FORC", "ZZS", "VELO", "ACCEL",
+    "DISP", "STRESS", "TOSTRAIN", "MESTRAIN", "ELSTRAIN", "FORC", "ZZSTR", "VELO", "ACCE",
+    "STRNEG", "STRMID", "STRPOS", "CONTACT",
+    "DISPI", "STRESSI", "TOSTRAII", "MESTRAII", "FORCI", "CONTACTI", "ZZSTRI",
 })
+# Pure quadratic non-negative modal energy fields whose elementwise sum across an orthonormal
+# degenerate mode group is invariant under orthogonal eigenvector rotations.
+_MODAL_QUAD_SUM_FIELDS = frozenset({"ENER", "CELS"})
+
+
+def _even_degenerate_ok(name: str, grp: list[dict], scale: float) -> bool:
+    """Validate an even/non-linear/complex-magnitude modal field across a degenerate group
+    (len(grp) > 1) without allowing -1 sign reversal."""
+    if any(not math.isfinite(y) for blk in grp for y in blk["c"]):
+        return False
+    # Fast path: exact per-mode match in order.
+    if all(_close(x, y, scale) for blk in grp for x, y in zip(blk["g"], blk["c"])):
+        return True
+    # Unsigned bijection (mode permutation only, never sign-flipped).
+    k = len(grp)
+    adj = [
+        [j for j in range(k)
+         if len(grp[i]["g"]) == len(grp[j]["c"])
+         and all(_close(x, y, scale) for x, y in zip(grp[i]["g"], grp[j]["c"]))]
+        for i in range(k)
+    ]
+    match_c = [-1] * k
+
+    def _augment(u: int, seen: list[bool]) -> bool:
+        for v in adj[u]:
+            if seen[v]:
+                continue
+            seen[v] = True
+            if match_c[v] == -1 or _augment(match_c[v], seen):
+                match_c[v] = u
+                return True
+        return False
+
+    if all(_augment(i, [False] * k) for i in range(k)):
+        return True
+    # Quadratic non-negative energy fields (ENER, CELS): under an orthogonal rotation of a
+    # degenerate eigenspace, every entry stays non-negative and the group sum is invariant.
+    if name in _MODAL_QUAD_SUM_FIELDS:
+        n = len(grp[0]["g"])
+        if not all(len(b["g"]) == n and len(b["c"]) == n for b in grp):
+            return False
+        tol = TOL * max(scale, 1e-30)
+        if all(x >= -tol for b in grp for x in b["g"]):
+            if not all(y >= -tol for b in grp for y in b["c"]):
+                return False
+            grp_scale = scale * k
+            for idx in range(n):
+                g_sum = sum(b["g"][idx] for b in grp)
+                c_sum = sum(b["c"][idx] for b in grp)
+                if not _close(g_sum, c_sum, max(abs(g_sum), scale), grp_scale):
+                    return False
+            return True
+    return False
 
 
 def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
@@ -683,13 +740,13 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
             continue
         ta, tb = a.split(), b.split()
         if len(ta) != len(tb):
-            return False, f"line {i + 1}: '{b.strip()}' != gold '{a.strip()}'"
+            return False, _clip(f"line {i + 1}: '{_clip(b.strip(), 200)}' != gold '{_clip(a.strip(), 200)}'")
         for x, y in zip(ta, tb):
             if _is_real(x) and FRDNUM.match(y):
                 if not _close(_to_float(x), _to_float(y), abs(_to_float(x))):
-                    return False, f"line {i + 1}: {y} vs gold {x}"
+                    return False, _clip(f"line {i + 1}: {y} vs gold {x}")
             elif x != y:
-                return False, f"line {i + 1}: '{b.strip()}' != gold '{a.strip()}'"
+                return False, _clip(f"line {i + 1}: '{_clip(b.strip(), 200)}' != gold '{_clip(a.strip(), 200)}'")
         bad = _layout(i, a, b)
         if bad:
             return False, bad
@@ -732,10 +789,13 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
             prev, prev_ctx = f, bctx
         for grp in groups:
             scale = max((abs(v) for blk in grp for v in blk["g"]), default=0.0)
+            is_complex = any(
+                c.upper().startswith(("MAG", "PHA"))
+                for blk in grp for c in blk["comps"]
+            )
+            is_linear = (name in _MODAL_LINEAR_FIELDS) and not is_complex
             if len(grp) == 1:
                 blk = grp[0]
-                is_complex = any(c.upper().startswith(("MAG", "PHA")) for c in blk["comps"])
-                is_linear = (name in _MODAL_LINEAR_FIELDS) and not is_complex
                 same = all(_close(x, y, scale) for x, y in zip(blk["g"], blk["c"]))
                 if not is_linear:
                     if not same:
@@ -753,8 +813,12 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
                         return False, (f"mode {blk['mode'] or blk['kode']} block {name} at line {blk['line'] + 1} "
                                        "has inconsistent eigenvector sign across fields")
                     mode_signs[mkey] = joined
-            elif not _subspace_ok([b["g"] for b in grp], [b["c"] for b in grp], scale):
-                return False, f"degenerate modes {name} at line {grp[0]['line'] + 1}: subspaces differ"
+            elif is_linear:
+                if not _subspace_ok([b["g"] for b in grp], [b["c"] for b in grp], scale):
+                    return False, f"degenerate modes {name} at line {grp[0]['line'] + 1}: subspaces differ"
+            else:
+                if not _even_degenerate_ok(name, grp, scale):
+                    return False, f"degenerate modes {name} at line {grp[0]['line'] + 1} differ"
     return True, "ok"
 
 
@@ -821,24 +885,24 @@ def compare_ccx_stdout(gold: bytes, cand: bytes, name: str | None = None):
             x = a[k] if k < len(a) else "(nothing)"
             y = b[k] if k < len(b) else "(nothing)"
             if x != y:
-                return False, f"message {i + 1}, line {k + 1}: '{y}' != gold '{x}'"
+                return False, _clip(f"message {i + 1}, line {k + 1}: '{_clip(y, 200)}' != gold '{_clip(x, 200)}'")
     if len(g_msgs) != len(c_msgs):
         return False, f"{len(c_msgs)} messages != {len(g_msgs)}"
     # Empty gold stream (e.g. normal stderr): candidate must not emit stray text on this stream.
     if not g_msgs and not g_other:
         if c_other:
-            return False, f"unexpected output on empty stream: '{c_other[0][:80]}'"
+            return False, _clip(f"unexpected output on empty stream: '{_clip(c_other[0], 80)}'")
         return True, "ok"
     g_fixed = [l for l in g_other if _CCX_NON_PROGRESS.match(l)]
     c_fixed = [l for l in c_other if _CCX_NON_PROGRESS.match(l)]
     if g_fixed or c_fixed:
         for i, (a, b) in enumerate(zip(g_fixed, c_fixed)):
             if a != b:
-                return False, f"non-progress line {i + 1}: '{b}' != gold '{a}'"
+                return False, _clip(f"non-progress line {i + 1}: '{_clip(b, 200)}' != gold '{_clip(a, 200)}'")
         if len(g_fixed) != len(c_fixed):
             if len(c_fixed) < len(g_fixed):
-                return False, f"missing non-progress line: '{g_fixed[len(c_fixed)]}'"
-            return False, f"extra non-progress line: '{c_fixed[len(g_fixed)]}'"
+                return False, _clip(f"missing non-progress line: '{_clip(g_fixed[len(c_fixed)], 200)}'")
+            return False, _clip(f"extra non-progress line: '{_clip(c_fixed[len(g_fixed)], 200)}'")
     return True, "ok"
 
 
@@ -858,8 +922,16 @@ _VTU_STRUCT = {
 }
 
 
-_VTU_SECTIONS = frozenset({"Points", "Cells", "PointData", "CellData"})
+_VTU_PIECE_SECTIONS = frozenset({"Points", "Cells", "PointData", "CellData"})
+_VTU_SECTIONS = _VTU_PIECE_SECTIONS | frozenset({"FieldData"})
 MAX_VTU_VALUES = 20_000_000   # cumulative decoded values per VTU (blocks appended-data OOM bombs)
+MAX_DETAIL_CHARS = 512        # cap comparator diagnostic strings against multi-MiB banner bombs
+
+
+def _clip(msg: str, limit: int = MAX_DETAIL_CHARS) -> str:
+    if len(msg) <= limit:
+        return msg
+    return msg[:limit - 3] + "..."
 
 
 def _parse_vtu(data: bytes):
@@ -912,73 +984,93 @@ def _parse_vtu(data: bytes):
     if len(grids) != 1:
         return None
     grid = grids[0]
+    for el in grid:
+        if el.tag not in ("Piece", "FieldData"):
+            return None
     grid_pieces = [el for el in grid if el.tag == "Piece"]
+    grid_field_data = [el for el in grid if el.tag == "FieldData"]
     if len(grid_pieces) != len(root.findall(".//Piece")):
         return None
-    # Points, Cells, PointData, CellData must be direct children of a <Piece> inside <UnstructuredGrid>.
-    valid_sections = 0
+    # Points, Cells, PointData, CellData must be direct children of a <Piece> inside <UnstructuredGrid>;
+    # FieldData may be a direct child of <UnstructuredGrid> (VTK spec) or of <Piece> (cgx write2vtu.c).
+    valid_piece_sections = 0
+    valid_field_data = len(grid_field_data)
     for piece in grid_pieces:
         for sec in piece:
-            if sec.tag in _VTU_SECTIONS:
-                valid_sections += 1
-    total_sections = sum(len(root.findall(f".//{tag}")) for tag in _VTU_SECTIONS)
-    if valid_sections != total_sections:
+            if sec.tag in _VTU_PIECE_SECTIONS:
+                valid_piece_sections += 1
+            elif sec.tag == "FieldData":
+                valid_field_data += 1
+            else:
+                return None
+    total_piece_sections = sum(len(root.findall(f".//{tag}")) for tag in _VTU_PIECE_SECTIONS)
+    if valid_piece_sections != total_piece_sections:
+        return None
+    if valid_field_data != len(root.findall(".//FieldData")):
         return None
     pieces = []
     arrays = []
     total_values = 0
+
+    def _parse_section(piece_idx, section) -> bool:
+        nonlocal total_values
+        for child in section:
+            if child.tag != "DataArray":
+                continue
+            dtype = child.attrib.get("type", "")
+            if dtype not in _VTU_STRUCT:
+                return False
+            code, is_int = _VTU_STRUCT[dtype]
+            fmt = child.attrib.get("format", "ascii")
+            name = child.attrib.get("Name", "")
+            ncomp = child.attrib.get("NumberOfComponents", "1")
+            meta = (piece_idx, section.tag, name, dtype, ncomp, fmt)
+            if fmt == "ascii":
+                toks = (child.text or "").split()
+                if len(toks) > MAX_VTU_VALUES - total_values:
+                    return False
+                try:
+                    if is_int:
+                        vals = []
+                        for t in toks:
+                            iv = _safe_int(t)
+                            if iv is None:
+                                return False
+                            vals.append(iv)
+                    else:
+                        vals = [float(t) for t in toks]
+                except ValueError:
+                    return False
+                total_values += len(vals)
+                arrays.append((meta, is_int, vals))
+            elif fmt == "appended":
+                off = _safe_int(child.attrib.get("offset", ""))
+                if off is None:
+                    return False
+                if off < 0 or off + hdr_size > len(raw):
+                    return False
+                nbytes = struct.unpack_from(endian + hdr_code, raw, off)[0]
+                item_sz = struct.calcsize(endian + code)
+                if nbytes % item_sz != 0 or off + hdr_size + nbytes > len(raw):
+                    return False
+                cnt = nbytes // item_sz
+                if cnt > MAX_VTU_VALUES - total_values:
+                    return False
+                vals = list(struct.unpack_from(f"{endian}{cnt}{code}", raw, off + hdr_size))
+                total_values += cnt
+                arrays.append((meta, is_int, vals))
+            else:
+                return False
+        return True
+
+    for fd_sec in grid_field_data:
+        if not _parse_section(None, fd_sec):
+            return None
     for piece_idx, piece in enumerate(grid_pieces):
         pieces.append((piece.attrib.get("NumberOfPoints"), piece.attrib.get("NumberOfCells")))
         for section in piece:
-            if section.tag not in _VTU_SECTIONS:
+            if not _parse_section(piece_idx, section):
                 return None
-            for child in section:
-                if child.tag != "DataArray":
-                    continue
-                dtype = child.attrib.get("type", "")
-                if dtype not in _VTU_STRUCT:
-                    return None
-                code, is_int = _VTU_STRUCT[dtype]
-                fmt = child.attrib.get("format", "ascii")
-                name = child.attrib.get("Name", "")
-                ncomp = child.attrib.get("NumberOfComponents", "1")
-                meta = (piece_idx, section.tag, name, dtype, ncomp, fmt)
-                if fmt == "ascii":
-                    toks = (child.text or "").split()
-                    if len(toks) > MAX_VTU_VALUES - total_values:
-                        return None
-                    try:
-                        if is_int:
-                            vals = []
-                            for t in toks:
-                                iv = _safe_int(t)
-                                if iv is None:
-                                    return None
-                                vals.append(iv)
-                        else:
-                            vals = [float(t) for t in toks]
-                    except ValueError:
-                        return None
-                    total_values += len(vals)
-                    arrays.append((meta, is_int, vals))
-                elif fmt == "appended":
-                    off = _safe_int(child.attrib.get("offset", ""))
-                    if off is None:
-                        return None
-                    if off < 0 or off + hdr_size > len(raw):
-                        return None
-                    nbytes = struct.unpack_from(endian + hdr_code, raw, off)[0]
-                    item_sz = struct.calcsize(endian + code)
-                    if nbytes % item_sz != 0 or off + hdr_size + nbytes > len(raw):
-                        return None
-                    cnt = nbytes // item_sz
-                    if cnt > MAX_VTU_VALUES - total_values:
-                        return None
-                    vals = list(struct.unpack_from(f"{endian}{cnt}{code}", raw, off + hdr_size))
-                    total_values += cnt
-                    arrays.append((meta, is_int, vals))
-                else:
-                    return None
     if len(arrays) != len(root.findall(".//DataArray")):
         return None
     return {"pieces": pieces, "arrays": arrays}
@@ -1182,8 +1274,7 @@ def compare_mtx(gold: bytes, cand: bytes, name: str | None = None):
     return True, "ok"
 
 
-def compare(name: str, gold: bytes, cand: bytes, kind: str = None):
-    """-> (ok, detail). Private binary files compare as ok (not graded); .frd and .vtu are decoded."""
+def _compare_raw(name: str, gold: bytes, cand: bytes, kind: str = None):
     kind = kind or kind_of(name)
     if kind == "vtu":
         return compare_vtu(gold, cand)
@@ -1207,6 +1298,12 @@ def compare(name: str, gold: bytes, cand: bytes, kind: str = None):
     if kind == "ccx-stdout":
         return compare_ccx_stdout(gold, cand, name=name)
     return compare_text(gold, cand, name=name)
+
+
+def compare(name: str, gold: bytes, cand: bytes, kind: str = None):
+    """-> (ok, detail). Private binary files compare as ok (not graded); .frd and .vtu are decoded."""
+    ok, detail = _compare_raw(name, gold, cand, kind)
+    return ok, _clip(detail)
 
 
 def main():

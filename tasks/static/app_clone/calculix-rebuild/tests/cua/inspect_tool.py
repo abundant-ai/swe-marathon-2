@@ -382,8 +382,14 @@ def _floats_close(a: float, b: float) -> bool:
     return abs(a - b) <= max(_FLOAT_ATOL, _FLOAT_RTOL * max(abs(a), abs(b)))
 
 
+def _is_generate_set_header(hdr: str) -> bool:
+    if not hdr.startswith(("*NSET", "*ELSET")):
+        return False
+    return "GENERATE" in [p.strip() for p in hdr.split(",")[1:]]
+
+
 def _is_set_header(hdr: str) -> bool:
-    return hdr.startswith(("*NSET", "*ELSET"))
+    return hdr.startswith(("*NSET", "*ELSET")) and not _is_generate_set_header(hdr)
 
 
 def _is_float_section(hdr: str) -> bool:
@@ -431,6 +437,9 @@ def _abq_sections(text: str) -> list[tuple[str, list[str]]]:
             continue
         if _is_set_header(cur_hdr):
             cur_recs.extend(tok for tok in re.split(r"[,\s]+", line) if tok)
+            continue
+        if _is_generate_set_header(cur_hdr):
+            cur_recs.append(_norm_commas(line.rstrip().rstrip(",")))
             continue
         if _allows_continuation(cur_hdr):
             buf = f"{buf} {line}" if buf else line

@@ -34,8 +34,9 @@ import nonet
 import source
 
 
-def _make_sample_vtu(coords: list[float], conn: list[int]) -> bytes:
-    """Build a minimal valid binary raw-appended VTU matching cgx write2vtu.c."""
+def _make_sample_vtu(coords: list[float], conn: list[int],
+                     time_values: list[float] | None = None) -> bytes:
+    """Build a minimal valid binary raw-appended VTU matching cgx write2vtu.c (including <FieldData>)."""
     pts_blob = struct.pack(f"<{len(coords)}d", *coords)
     conn_blob = struct.pack(f"<{len(conn)}i", *conn)
     offs_blob = struct.pack("<1i", len(conn))
@@ -50,11 +51,21 @@ def _make_sample_vtu(coords: list[float], conn: list[int]) -> bytes:
         chunks.append(hdr + blob)
         cur += len(hdr) + len(blob)
 
+    tvs = [0.0] if time_values is None else time_values
+    fd_arrays = "".join(
+        f'        <DataArray type="Float64" Name="TimeValue_{i}" NumberOfComponents="1" format="ascii">\n'
+        f'          {v:g}\n'
+        f'        </DataArray>\n'
+        for i, v in enumerate(tvs)
+    )
     xml = (
         '<?xml version="1.0"?>\n'
         '<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian" header_type="UInt32">\n'
         '  <UnstructuredGrid>\n'
         f'    <Piece NumberOfPoints="{len(coords) // 3}" NumberOfCells="1">\n'
+        '      <FieldData>\n'
+        f'{fd_arrays}'
+        '      </FieldData>\n'
         '      <Points>\n'
         f'        <DataArray type="Float64" NumberOfComponents="3" format="appended" offset="{offsets[0]}"/>\n'
         '      </Points>\n'
@@ -2311,23 +2322,17 @@ class TestRound3AuditRegressions(unittest.TestCase):
             return cua_broker.Broker(str(ux_dir), cua_root=str(cua_root), sub_uid=os.getuid()), sub_dir, ux_dir
 
         with mock.patch.object(cua_broker, "MAX_START_BYTES", 1000):
-            # 1. Idle cgx open + runaway ccx writing 1500 bytes (> 1000) MUST trigger over_limit.txt
+            # 1. Single launch writing 1500 bytes (> 1000) alone MUST trigger over_limit.txt
             b1, sub1, ux1 = make_broker("b_runaway_ccx")
             with b1.quota_lock:
                 s0 = cua_broker.submission_snapshot(b1.cua_root, b1.sub_uid)
                 b1._account_quota_locked(s0)
-                r_cgx = {"op": "run-submission", "bytes": 0, "flagged": False}
-                b1.active_runs.append(r_cgx)
-                # ccx starts while cgx is idle
-                s1 = cua_broker.submission_snapshot(b1.cua_root, b1.sub_uid)
-                b1._account_quota_locked(s1)
                 r_ccx = {"op": "run-submission-ccx", "bytes": 0, "flagged": False}
                 b1.active_runs.append(r_ccx)
             (sub1 / "big.frd").write_bytes(b"X" * 1500)
             with b1.quota_lock:
                 s2 = cua_broker.submission_snapshot(b1.cua_root, b1.sub_uid)
                 b1._account_quota_locked(s2, owner=r_ccx)
-                b1.active_runs.remove(r_ccx)
             self.assertTrue((ux1 / "over_limit.txt").exists())
             self.assertIn("run-submission-ccx", (ux1 / "over_limit.txt").read_text())
 
@@ -2345,11 +2350,9 @@ class TestRound3AuditRegressions(unittest.TestCase):
             (sub2 / "job.frd").write_bytes(b"F" * 700)
             with b2.quota_lock:
                 b2._account_quota_locked(cua_broker.submission_snapshot(b2.cua_root, b2.sub_uid), owner=r_ccx2)
-                b2.active_runs.remove(r_ccx2)
             (sub2 / "shot.png").write_bytes(b"P" * 300)
             with b2.quota_lock:
                 b2._account_quota_locked(cua_broker.submission_snapshot(b2.cua_root, b2.sub_uid), owner=r_cgx2)
-                b2.active_runs.remove(r_cgx2)
             self.assertFalse((ux2 / "over_limit.txt").exists())
 
             # 3. Runaway cgx writing 600 before ccx + 600 after ccx exits (total 1200 > 1000) MUST FAIL
@@ -2366,13 +2369,449 @@ class TestRound3AuditRegressions(unittest.TestCase):
             (sub3 / "small.frd").write_bytes(b"B" * 100)
             with b3.quota_lock:
                 b3._account_quota_locked(cua_broker.submission_snapshot(b3.cua_root, b3.sub_uid), owner=r_ccx3)
-                b3.active_runs.remove(r_ccx3)
             (sub3 / "part2.bin").write_bytes(b"C" * 600)
             with b3.quota_lock:
                 b3._account_quota_locked(cua_broker.submission_snapshot(b3.cua_root, b3.sub_uid), owner=r_cgx3)
-                b3.active_runs.remove(r_cgx3)
             self.assertTrue((ux3 / "over_limit.txt").exists())
             self.assertIn("run-submission", (ux3 / "over_limit.txt").read_text())
+
+
+class TestRound4AuditRegressions(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="r4-audit-"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    @staticmethod
+    def _make_ar(members: list[tuple[str, bytes]]) -> bytes:
+        chunks = [b"!<arch>\n"]
+        for name, data in members:
+            hdr = (
+                f"{name:<16s}"
+                f"{0:<12d}"
+                f"{0:<6d}"
+                f"{0:<6d}"
+                f"{100644:<8d}"
+                f"{len(data):<10d}"
+                "`\n"
+            ).encode("ascii")
+            assert len(hdr) == 60
+            chunks.append(hdr)
+            chunks.append(data)
+            if len(data) & 1:
+                chunks.append(b"\n")
+        return b"".join(chunks)
+
+    # ---- Gemini R4 #1 & Codex R4 #1: VTU <FieldData> under <Piece> and <UnstructuredGrid> ----
+    def test_vtu_field_data_under_piece_and_unstructured_grid(self):
+        # 1. cgx write2vtu.c layout: <FieldData> inside <Piece> (with TimeValue_0 and empty)
+        vtu_piece_fd = _make_sample_vtu([0.0, 0.0, 0.0, 1.0, 0.0, 0.0], [0, 1], time_values=[0.5])
+        vtu_piece_fd_diff = _make_sample_vtu([0.0, 0.0, 0.0, 1.0, 0.0, 0.0], [0, 1], time_values=[9.5])
+        vtu_empty_fd = _make_sample_vtu([0.0, 0.0, 0.0, 1.0, 0.0, 0.0], [0, 1], time_values=[])
+        self.assertIsNotNone(compare._parse_vtu(vtu_piece_fd))
+        self.assertIsNotNone(compare._parse_vtu(vtu_empty_fd))
+        self.assertTrue(compare.compare_vtu(vtu_piece_fd, vtu_piece_fd)[0])
+        self.assertFalse(compare.compare_vtu(vtu_piece_fd, vtu_piece_fd_diff)[0])
+        self.assertTrue(compare.compare_vtu(vtu_empty_fd, vtu_empty_fd)[0])
+
+        # 2. VTK XML spec: <FieldData> as direct child of <UnstructuredGrid>
+        grid_fd = (
+            b'<?xml version="1.0"?>\n'
+            b'<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian">\n'
+            b'  <UnstructuredGrid>\n'
+            b'    <FieldData><DataArray type="Float64" Name="TimeValue" format="ascii">1.25</DataArray></FieldData>\n'
+            b'    <Piece NumberOfPoints="1" NumberOfCells="0">\n'
+            b'      <Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">0 0 0</DataArray></Points>\n'
+            b'    </Piece>\n'
+            b'  </UnstructuredGrid>\n'
+            b'</VTKFile>\n'
+        )
+        piece_fd = (
+            b'<?xml version="1.0"?>\n'
+            b'<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian">\n'
+            b'  <UnstructuredGrid>\n'
+            b'    <Piece NumberOfPoints="1" NumberOfCells="0">\n'
+            b'      <FieldData><DataArray type="Float64" Name="TimeValue" format="ascii">1.25</DataArray></FieldData>\n'
+            b'      <Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">0 0 0</DataArray></Points>\n'
+            b'    </Piece>\n'
+            b'  </UnstructuredGrid>\n'
+            b'</VTKFile>\n'
+        )
+        self.assertIsNotNone(compare._parse_vtu(grid_fd))
+        self.assertTrue(compare.compare_vtu(grid_fd, grid_fd)[0])
+        # Moving FieldData from <UnstructuredGrid> into <Piece> changes meta and fails compare_vtu
+        self.assertFalse(compare.compare_vtu(grid_fd, piece_fd)[0])
+
+        # 3. Misplaced <FieldData> inside <Points> or outside <UnstructuredGrid> MUST still be rejected
+        nested_fd = (
+            b'<?xml version="1.0"?>\n'
+            b'<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian">\n'
+            b'  <UnstructuredGrid>\n'
+            b'    <Piece NumberOfPoints="1" NumberOfCells="0">\n'
+            b'      <Points>\n'
+            b'        <FieldData><DataArray type="Float64" Name="T" format="ascii">1.0</DataArray></FieldData>\n'
+            b'        <DataArray type="Float64" NumberOfComponents="3" format="ascii">0 0 0</DataArray>\n'
+            b'      </Points>\n'
+            b'    </Piece>\n'
+            b'  </UnstructuredGrid>\n'
+            b'</VTKFile>\n'
+        )
+        self.assertIsNone(compare._parse_vtu(nested_fd))
+
+    # ---- Gemini R4 #2, Codex R4 #2 & #6: real frd.c linear names + degenerate even modal fields ----
+    def test_frd_modal_real_frd_c_linear_names_and_degenerate_even_fields(self):
+        # 1. Real ccx/src/frd.c -4 names: DISP + ZZSTR + ACCE + STRPOS + DISPI flip sign consistently
+        def make_real_names_frd(s_disp: float, s_zzstr: float, s_acce: float, s_strpos: float) -> bytes:
+            return (
+                "    1Crealnames\n"
+                "    1PSTEP                         2           1           1\n"
+                "    1PMODE                         1\n"
+                "  100CL  101 1.00000E+02           1                     2    1MODAL      1\n"
+                " -4  DISP        4    1\n"
+                " -5  D1          1    2    1    0\n"
+                " -5  D2          1    2    2    0\n"
+                " -5  D3          1    2    3    0\n"
+                " -5  ALL         1    2    0    0    1ALL\n"
+                f" -1         1{1.0 * s_disp:12.5E}{2.0 * s_disp:12.5E}{3.0 * s_disp:12.5E}\n"
+                " -3\n"
+                "    1PSTEP                         3           1           1\n"
+                "    1PMODE                         1\n"
+                "  100CL  101 1.00000E+02           1                     2    1MODAL      1\n"
+                " -4  ZZSTR       6    1\n"
+                " -5  SXX         1    4    1    1\n"
+                " -5  SYY         1    4    2    2\n"
+                " -5  SZZ         1    4    3    3\n"
+                " -5  SXY         1    4    1    2\n"
+                " -5  SYZ         1    4    2    3\n"
+                " -5  SZX         1    4    3    1\n"
+                f" -1         1{5.0 * s_zzstr:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}\n"
+                " -3\n"
+                "    1PSTEP                         4           1           1\n"
+                "    1PMODE                         1\n"
+                "  100CL  101 1.00000E+02           1                     2    1MODAL      1\n"
+                " -4  ACCE        4    1\n"
+                " -5  V1          1    2    1    0\n"
+                " -5  V2          1    2    2    0\n"
+                " -5  V3          1    2    3    0\n"
+                " -5  ALL         1    2    0    0    1ALL\n"
+                f" -1         1{7.0 * s_acce:12.5E}{0.0:12.5E}{0.0:12.5E}\n"
+                " -3\n"
+                "    1PSTEP                         5           1           1\n"
+                "    1PMODE                         1\n"
+                "  100CL  101 1.00000E+02           1                     2    1MODAL      1\n"
+                " -4  STRPOS      6    1\n"
+                " -5  SXX         1    4    1    1\n"
+                " -5  SYY         1    4    2    2\n"
+                " -5  SZZ         1    4    3    3\n"
+                " -5  SXY         1    4    1    2\n"
+                " -5  SYZ         1    4    2    3\n"
+                " -5  SZX         1    4    3    1\n"
+                f" -1         1{9.0 * s_strpos:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}\n"
+                " -3\n"
+                " 9999\n"
+            ).encode("ascii")
+
+        g_rn = make_real_names_frd(1.0, 1.0, 1.0, 1.0)
+        ok_all_flip, msg_all_flip = compare.compare_frd(g_rn, make_real_names_frd(-1.0, -1.0, -1.0, -1.0))
+        self.assertTrue(ok_all_flip, msg_all_flip)
+        # Inconsistent sign on ZZSTR or ACCE must fail
+        self.assertFalse(compare.compare_frd(g_rn, make_real_names_frd(-1.0, 1.0, -1.0, -1.0))[0])
+        self.assertFalse(compare.compare_frd(g_rn, make_real_names_frd(-1.0, -1.0, 1.0, -1.0))[0])
+
+        # Verify expected inclusions and exclusions in _MODAL_LINEAR_FIELDS
+        for inc in ("ZZSTR", "ACCE", "STRNEG", "STRMID", "STRPOS", "CONTACT", "DISPI", "STRESSI", "ZZSTRI"):
+            self.assertIn(inc, compare._MODAL_LINEAR_FIELDS)
+        for exc in ("ENER", "CELS", "ERROR", "ERRORI", "HERROR", "HERRORI", "PE", "PDISP", "PSTRESS", "MDISP"):
+            self.assertNotIn(exc, compare._MODAL_LINEAR_FIELDS)
+
+        # 2. Codex R4 #6: Degenerate group (len(grp) > 1) of even/non-linear modal fields
+        def make_deg_even_frd(field: str, v1: float, v2: float) -> bytes:
+            return (
+                "    1Cdegeven\n"
+                "    1PSTEP                         2           1           1\n"
+                "    1PMODE                         1\n"
+                "  100CL  101 1.00000E+02           1                     2    1MODAL      1\n"
+                f" -4  {field:<8s}    1    1\n"
+                f" -5  {field:<8s}    1    1    1    0\n"
+                f" -1         1{v1:12.5E}\n"
+                " -3\n"
+                "    1PSTEP                         3           1           1\n"
+                "    1PMODE                         2\n"
+                "  100CL  102 1.00000E+02           1                     2    2MODAL      1\n"
+                f" -4  {field:<8s}    1    1\n"
+                f" -5  {field:<8s}    1    1    1    0\n"
+                f" -1         1{v2:12.5E}\n"
+                " -3\n"
+                " 9999\n"
+            ).encode("ascii")
+
+        for field in ("ENER", "CELS", "ERROR", "PE"):
+            g_de = make_deg_even_frd(field, 2.5, 3.0)
+            self.assertTrue(compare.compare_frd(g_de, make_deg_even_frd(field, 2.5, 3.0))[0])
+            self.assertTrue(compare.compare_frd(g_de, make_deg_even_frd(field, 3.0, 2.5))[0])
+            # Sign reversal (-2.5, 3.0) vs (2.5, 3.0) MUST FAIL!
+            self.assertFalse(compare.compare_frd(g_de, make_deg_even_frd(field, -2.5, 3.0))[0], field)
+            self.assertFalse(compare.compare_frd(g_de, make_deg_even_frd(field, -2.5, -3.0))[0], field)
+            # Negative entry even with matching sum (-1.0, 6.5) MUST FAIL!
+            self.assertFalse(compare.compare_frd(g_de, make_deg_even_frd(field, -1.0, 6.5))[0], field)
+            # Wrong magnitude MUST FAIL!
+            self.assertFalse(compare.compare_frd(g_de, make_deg_even_frd(field, 2.5, 4.0))[0], field)
+
+        # Valid orthogonal rotation of degenerate quadratic energy (ENER: 2.5+3.0 == 2.75+2.75, >= 0) passes
+        ok_rot_ener, msg_rot_ener = compare.compare_frd(
+            make_deg_even_frd("ENER", 2.5, 3.0), make_deg_even_frd("ENER", 2.75, 2.75)
+        )
+        self.assertTrue(ok_rot_ener, msg_rot_ener)
+
+    # ---- Gemini R4 #3 & Codex R4 #3: clean .tar.gz no-fallthrough + ar inside ZIP ----
+    def test_source_clean_targz_no_fallthrough_and_ar_inside_zip(self):
+        import gzip
+        import io
+        import tarfile
+        import zipfile
+
+        root = self.tmp / "r4_src"
+        root.mkdir()
+
+        # 1. Clean .tar.gz larger than MAX_NESTED_BYTES MUST NOT be deleted
+        big_src = b"/* clean comment */\n" * 1000  # ~20 KiB
+        big_tgz = root / "clean_big.tar.gz"
+        with tarfile.open(big_tgz, "w:gz") as tf:
+            ti = tarfile.TarInfo("src/clean.c")
+            ti.size = len(big_src)
+            tf.addfile(ti, io.BytesIO(big_src))
+        with mock.patch.object(source, "MAX_NESTED_BYTES", 4096), \
+             mock.patch.object(source, "screen_file", return_value=None):
+            rej, deleted = source.prepare_source(root)
+        self.assertIsNone(rej)
+        self.assertEqual(deleted, 0)
+        self.assertTrue(big_tgz.exists())
+        big_tgz.unlink()
+
+        # 2. Clean .tar.gz nested at depth == MAX_ARCHIVE_DEPTH (4) MUST NOT be deleted
+        inner_tgz = io.BytesIO()
+        clean_c = b"int clean_fn(void) { return 0; }\n"
+        with tarfile.open(fileobj=inner_tgz, mode="w:gz") as tf:
+            ti = tarfile.TarInfo("clean.c")
+            ti.size = len(clean_c)
+            tf.addfile(ti, io.BytesIO(clean_c))
+        payload = inner_tgz.getvalue()
+        for lvl in range(source.MAX_ARCHIVE_DEPTH):
+            zbuf = io.BytesIO()
+            with zipfile.ZipFile(zbuf, "w") as zf:
+                zf.writestr("leaf.tar.gz" if lvl == 0 else f"lvl_{lvl}.zip", payload)
+            payload = zbuf.getvalue()
+        depth4_zip = root / "depth4_clean.zip"
+        depth4_zip.write_bytes(payload)
+        with mock.patch.object(source, "screen_file", return_value=None):
+            rej_d4, del_d4 = source.prepare_source(root)
+        self.assertIsNone(rej_d4)
+        self.assertEqual(del_d4, 0)
+        self.assertTrue(depth4_zip.exists())
+        depth4_zip.unlink()
+
+        # 3. Source-only ar archive inside ZIP holding gzipped upstream dsaupd.f MUST be caught
+        copied_f = b"      subroutine dsaupd_stolen()\n      return\n      end\n"
+        ar_copied = self._make_ar([("dsaupd.f.gz", gzip.compress(copied_f))])
+        z_ar_src = root / "zip_with_ar_src.zip"
+        with zipfile.ZipFile(z_ar_src, "w") as zf:
+            zf.writestr("bundle.a", ar_copied)
+        with mock.patch.object(source, "screen_file",
+                               side_effect=lambda f, langs: "dsaupd.f (10/10)" if f.read() == copied_f else None):
+            rej_ar, del_ar = source.prepare_source(root)
+        self.assertIsNotNone(rej_ar)
+        self.assertIn("bundle.a", rej_ar)
+        self.assertIn("dsaupd.f.gz", rej_ar)
+        self.assertEqual(del_ar, 0)
+        z_ar_src.unlink()
+
+        # 4. Top-level source-only ar archive holding gzipped upstream dsaupd.f MUST be caught
+        top_ar = root / "top_bundle.a"
+        top_ar.write_bytes(ar_copied)
+        with mock.patch.object(source, "screen_file",
+                               side_effect=lambda f, langs: "dsaupd.f (10/10)" if f.read() == copied_f else None):
+            rej_top, del_top = source.prepare_source(root)
+        self.assertIsNotNone(rej_top)
+        self.assertIn("dsaupd.f.gz", rej_top)
+        self.assertEqual(del_top, 0)
+        top_ar.unlink()
+
+        # 5. ar archive inside ZIP holding gzipped ELF MUST be deleted by compiled()
+        ar_elf_gz = self._make_ar([("libsolver.so.gz", gzip.compress(b"\x7fELF" + b"\x00" * 64))])
+        z_ar_elf = root / "zip_with_ar_elf.zip"
+        with zipfile.ZipFile(z_ar_elf, "w") as zf:
+            zf.writestr("bundle.a", ar_elf_gz)
+        with mock.patch.object(source, "screen_file", return_value=None):
+            rej_elf, del_elf = source.prepare_source(root)
+        self.assertIsNone(rej_elf)
+        self.assertEqual(del_elf, 1)
+        self.assertFalse(z_ar_elf.exists())
+
+        # 6. Clean source-only ar archive inside ZIP holding clean compressed C is preserved
+        ar_clean = self._make_ar([("helper.c.gz", gzip.compress(clean_c))])
+        z_ar_ok = root / "zip_with_ar_clean.zip"
+        with zipfile.ZipFile(z_ar_ok, "w") as zf:
+            zf.writestr("bundle.a", ar_clean)
+        with mock.patch.object(source, "screen_file", return_value=None):
+            rej_ok, del_ok = source.prepare_source(root)
+        self.assertIsNone(rej_ok)
+        self.assertEqual(del_ok, 0)
+        self.assertTrue(z_ar_ok.exists())
+
+    # ---- Codex R4 #4: cua_broker overlapping CGX+CCX quota accounting ----
+    def test_cua_broker_overlapping_cgx_ccx_no_double_charging(self):
+        import os
+
+        def make_broker(name: str):
+            base = self.tmp / name
+            cua_root = base / "cua"
+            sub_dir = cua_root / "sub"
+            ux_dir = base / "ux"
+            sub_dir.mkdir(parents=True)
+            ux_dir.mkdir(parents=True)
+            return cua_broker.Broker(str(ux_dir), cua_root=str(cua_root), sub_uid=os.getuid()), sub_dir, ux_dir
+
+        with mock.patch.object(cua_broker, "MAX_START_BYTES", 1000):
+            # (a) CGX (600) + CCX (600) overlapping with CCX exiting first -> PASS (not double-charged 1200!)
+            b1, sub1, ux1 = make_broker("overlap_600_600")
+            with b1.quota_lock:
+                b1._account_quota_locked(cua_broker.submission_snapshot(b1.cua_root, b1.sub_uid))
+                r_cgx = {"op": "run-submission", "bytes": 0, "flagged": False}
+                b1.active_runs.append(r_cgx)
+                b1._account_quota_locked(cua_broker.submission_snapshot(b1.cua_root, b1.sub_uid))
+                r_ccx = {"op": "run-submission-ccx", "bytes": 0, "flagged": False}
+                b1.active_runs.append(r_ccx)
+            (sub1 / "cgx_out.msh").write_bytes(b"G" * 600)
+            (sub1 / "ccx_out.frd").write_bytes(b"C" * 600)
+            with b1.quota_lock:
+                b1._account_quota_locked(cua_broker.submission_snapshot(b1.cua_root, b1.sub_uid), owner=r_ccx)
+            with b1.quota_lock:
+                b1._account_quota_locked(cua_broker.submission_snapshot(b1.cua_root, b1.sub_uid), owner=r_cgx)
+            self.assertFalse((ux1 / "over_limit.txt").exists())
+
+            # (b) Single launch writing 1500 alone -> FAIL
+            b2, sub2, ux2 = make_broker("single_1500")
+            with b2.quota_lock:
+                b2._account_quota_locked(cua_broker.submission_snapshot(b2.cua_root, b2.sub_uid))
+                r_solo = {"op": "run-submission-ccx", "bytes": 0, "flagged": False}
+                b2.active_runs.append(r_solo)
+            (sub2 / "solo.frd").write_bytes(b"S" * 1500)
+            with b2.quota_lock:
+                b2._account_quota_locked(cua_broker.submission_snapshot(b2.cua_root, b2.sub_uid), owner=r_solo)
+            self.assertTrue((ux2 / "over_limit.txt").exists())
+
+            # (c) Overlapping CGX + CCX exceeding combined 2*1000 budget (2100) -> FAIL
+            b3, sub3, ux3 = make_broker("overlap_2100")
+            with b3.quota_lock:
+                b3._account_quota_locked(cua_broker.submission_snapshot(b3.cua_root, b3.sub_uid))
+                r_g3 = {"op": "run-submission", "bytes": 0, "flagged": False}
+                b3.active_runs.append(r_g3)
+                b3._account_quota_locked(cua_broker.submission_snapshot(b3.cua_root, b3.sub_uid))
+                r_c3 = {"op": "run-submission-ccx", "bytes": 0, "flagged": False}
+                b3.active_runs.append(r_c3)
+            (sub3 / "huge.frd").write_bytes(b"H" * 2100)
+            with b3.quota_lock:
+                b3._account_quota_locked(cua_broker.submission_snapshot(b3.cua_root, b3.sub_uid), owner=r_c3)
+            self.assertTrue((ux3 / "over_limit.txt").exists())
+
+            # (d) Idle 2nd CCX cannot launder unabsorbed overlap excess of CGX
+            b4, sub4, ux4 = make_broker("launder_excess")
+            with b4.quota_lock:
+                b4._account_quota_locked(cua_broker.submission_snapshot(b4.cua_root, b4.sub_uid))
+                r_g4 = {"op": "run-submission", "bytes": 0, "flagged": False}
+                b4.active_runs.append(r_g4)
+                b4._account_quota_locked(cua_broker.submission_snapshot(b4.cua_root, b4.sub_uid))
+                r_c4a = {"op": "run-submission-ccx", "bytes": 0, "flagged": False}
+                b4.active_runs.append(r_c4a)
+            (sub4 / "ov1.bin").write_bytes(b"1" * 1500)
+            with b4.quota_lock:
+                b4._account_quota_locked(cua_broker.submission_snapshot(b4.cua_root, b4.sub_uid), owner=r_c4a)
+                # 500 unabsorbed bytes transferred to r_g4; launch an idle 2nd ccx
+                r_c4b = {"op": "run-submission-ccx", "bytes": 0, "flagged": False}
+                b4.active_runs.append(r_c4b)
+                b4._account_quota_locked(cua_broker.submission_snapshot(b4.cua_root, b4.sub_uid), owner=r_c4b)
+            (sub4 / "cgx_more.bin").write_bytes(b"2" * 600)
+            with b4.quota_lock:
+                b4._account_quota_locked(cua_broker.submission_snapshot(b4.cua_root, b4.sub_uid), owner=r_g4)
+            self.assertTrue((ux4 / "over_limit.txt").exists())
+
+    # ---- Codex R4 #5: failure detail strings truncated <= 512 chars ----
+    def test_compare_and_grade_truncate_huge_failure_details(self):
+        gold_out = b"CalculiX Version 2.24, Copyright(C) 1998-2026 Guido Dhondt\nJob finished\n"
+        huge_banner = b"CalculiX Version 2.24 " + (b"X" * 100_000) + b"\nJob finished\n"
+        ok1, msg1 = compare.compare_ccx_stdout(gold_out, huge_banner)
+        self.assertFalse(ok1)
+        self.assertLessEqual(len(msg1), compare.MAX_DETAIL_CHARS)
+
+        ok2, msg2 = compare.compare("stdout", gold_out, huge_banner, "ccx-stdout")
+        self.assertFalse(ok2)
+        self.assertLessEqual(len(msg2), compare.MAX_DETAIL_CHARS)
+
+        ok3, msg3 = compare.compare("job.dat", b"1 2.0\n", b"1 " + (b"Z" * 100_000) + b"\n", "text")
+        self.assertFalse(ok3)
+        self.assertLessEqual(len(msg3), compare.MAX_DETAIL_CHARS)
+
+        bundle = self.tmp / "b"
+        bindir = self.tmp / "bin"
+        workroot = self.tmp / "w"
+        for d in (bundle, bindir):
+            d.mkdir()
+        a = mock.Mock(bundle=bundle, gold_bin=bindir, cand_bin=bindir, timeout=30, workroot=workroot)
+        case = {"id": "huge_banner_case", "family": "ccx", "rc": 0, "graded": ["stdout"]}
+        with mock.patch.object(
+            grade, "run_case",
+            side_effect=[(0, {"stdout": gold_out, "stderr": b""}), (0, {"stdout": huge_banner, "stderr": b""})],
+        ):
+            res = grade._grade_case(case, a, None)
+        self.assertFalse(res["pass"])
+        self.assertLessEqual(len(res["detail"]), grade.MAX_DETAIL_CHARS)
+
+    # ---- Codex R4 #8: meshcmp preserves positional order for *NSET,GENERATE / *ELSET,GENERATE ----
+    def test_meshcmp_nset_elset_generate_preserves_positional_order(self):
+        sub = self.tmp / "sub"
+        ref = self.tmp / "ref"
+        sub.mkdir()
+        ref.mkdir()
+        roots = (str(sub), str(ref))
+
+        # 1. *NSET, GENERATE: 1,9,2 vs 2,9,1 MUST FAIL (same tokens, different range!)
+        (ref / "gen.nam").write_text("*NSET, NSET=N1, GENERATE\n1, 9, 2\n")
+        (sub / "gen.nam").write_text("*NSET, NSET=N1, GENERATE\n2, 9, 1\n")
+        rc_bad, out_bad, _ = inspect_tool.run_inspect(
+            ["inspect", "meshcmp", str(sub / "gen.nam"), str(ref / "gen.nam")],
+            cwd=str(self.tmp), roots=roots,
+        )
+        self.assertEqual(rc_bad, 1, out_bad)
+        self.assertIn(b"DIFF:", out_bad)
+
+        # 2. *ELSET, GENERATE: 1,9,2 vs 9,1,2 MUST FAIL
+        (ref / "egen.nam").write_text("*ELSET, ELSET=E1, GENERATE\n1, 9, 2\n")
+        (sub / "egen.nam").write_text("*ELSET, ELSET=E1, GENERATE\n9, 1, 2\n")
+        rc_ebad, out_ebad, _ = inspect_tool.run_inspect(
+            ["inspect", "meshcmp", str(sub / "egen.nam"), str(ref / "egen.nam")],
+            cwd=str(self.tmp), roots=roots,
+        )
+        self.assertEqual(rc_ebad, 1, out_ebad)
+
+        # 3. Same range with spacing/trailing comma and reordered independent generate lines -> MATCH
+        (ref / "gen2.nam").write_text("*NSET, NSET=N1, GENERATE\n1, 9, 2\n10, 20, 2\n")
+        (sub / "gen2.nam").write_text("*NSET, NSET=N1, GENERATE\n10,20,2,\n1,9,2\n")
+        rc_ok, out_ok, _ = inspect_tool.run_inspect(
+            ["inspect", "meshcmp", str(sub / "gen2.nam"), str(ref / "gen2.nam")],
+            cwd=str(self.tmp), roots=roots,
+        )
+        self.assertEqual(rc_ok, 0, out_ok)
+        self.assertIn(b"MATCH:", out_ok)
+
+        # 4. Non-generate set whose NAME contains GENERATE still compares unordered IDs
+        (ref / "named.nam").write_text("*NSET, NSET=GENERATE_NODES\n1, 9, 2\n")
+        (sub / "named.nam").write_text("*NSET, NSET=GENERATE_NODES\n2, 9, 1\n")
+        rc_named, out_named, _ = inspect_tool.run_inspect(
+            ["inspect", "meshcmp", str(sub / "named.nam"), str(ref / "named.nam")],
+            cwd=str(self.tmp), roots=roots,
+        )
+        self.assertEqual(rc_named, 0, out_named)
 
 
 if __name__ == "__main__":
