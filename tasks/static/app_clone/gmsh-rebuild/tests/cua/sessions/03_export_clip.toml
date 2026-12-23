@@ -74,19 +74,22 @@ mesh in both.
 
 Steps, the same in both programs: start both on `bracket.step`; Tools > Options > Mesh > General:
 Element size factor = {P:size_factor}, Enter; Mesh > 3D once in each (screenshot both); Tools >
-Clipping (screenshot both); select Mesh, Plane 0, A = 1, B = 0, C = 0, D = {P:clip_d}, Redraw;
+Clipping (screenshot both, including a shot with the Plane selector expanded showing Plane 0-5);
+select Mesh, Plane 0, A = 1, B = 0, C = 0, D = {P:clip_d}, Redraw;
 status bar Z button in both (screenshot both: the straight cut edge); check Keep whole elements,
 Redraw (screenshot both in the exact same Z view so the jagged edge reaching past the plain cut is
 directly visible); Reset (screenshot both).
 '''
 levels = [
   '''
-No higher level applies: the window does not open or nothing is cut; or a condition fails in a way
-level 1 does not describe; or the screenshots and command output do not show the submission meeting
-the conditions (a step was not done, or no screenshot follows the action).
+No higher level applies: the window does not open, or no visible initial cut is performed (condition
+2 fails); or a condition fails in a way level 1 does not describe; or the screenshots and command
+output do not show the submission meeting the conditions (a step was not done, or no screenshot
+follows the action).
 ''',
   '''
-Only this case: the window matches, but a cut fails beyond the clean-room allowances in the
+Only this case: the window matches and the initial plain cut in (2) visibly removes the expected
+part, but Keep whole elements (3) or Reset (4) fails beyond the clean-room allowances in the
 description.
 ''',
   '''

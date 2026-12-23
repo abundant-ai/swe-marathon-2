@@ -259,6 +259,7 @@ def _msh41_summary(data: bytes) -> dict | None:
                 nb_blocks, total_elems, min_tag, max_tag = hdr[0], hdr[1], hdr[2], hdr[3]
                 i += 1
                 parsed_elems = 0
+                seen_etags: set[int] = set()
                 for _ in range(nb_blocks):
                     parts = [int(v) for v in lines[i].split()]
                     etype, n = parts[2], parts[3]
@@ -271,10 +272,16 @@ def _msh41_summary(data: bytes) -> dict | None:
                             errors.append(f"truncated element row in type {etype}")
                             continue
                         etag, ns = vals[0], vals[1:]
+                        if etag in seen_etags:
+                            errors.append(f"duplicate element tag {etag}")
+                        else:
+                            seen_etags.add(etag)
                         if not (min_tag <= etag <= max_tag):
                             errors.append(f"element tag {etag} outside [{min_tag}, {max_tag}]")
                         if expected_arity is not None and len(ns) != expected_arity:
                             errors.append(f"element {etag} type {etype} arity {len(ns)} != {expected_arity}")
+                        if len(set(ns)) != len(ns):
+                            errors.append(f"element {etag} type {etype} has repeated node tags")
                         bad_ref = next((nid for nid in ns if nid not in nodes), None)
                         if bad_ref is not None:
                             errors.append(f"element {etag} references missing node {bad_ref}")
@@ -315,6 +322,87 @@ def _msh41_summary(data: bytes) -> dict | None:
         "curved_mid_edges": curved_edges,
         "checked_mid_edges": checked_edges,
     }
+
+
+def _inp_summary(path: Path) -> dict[str, object]:
+    """Validate Abaqus .inp node definitions and element node references."""
+    nodes: set[int] = set()
+    elems = 0
+    errors: list[str] = []
+    section = ""
+    try:
+        for raw in path.read_text("utf-8", "replace").splitlines():
+            ln = raw.strip()
+            if not ln or ln.startswith("**"):
+                continue
+            if ln.startswith("*"):
+                section = ln.upper()
+                continue
+            parts = [p.strip() for p in ln.split(",") if p.strip()]
+            if section.startswith("*NODE") and len(parts) >= 4:
+                nodes.add(int(parts[0]))
+            elif section.startswith("*ELEMENT") and len(parts) >= 2:
+                elems += 1
+                ns = [int(p) for p in parts[1:]]
+                if len(set(ns)) != len(ns):
+                    errors.append(f"element {parts[0]} repeated nodes")
+                bad = next((nid for nid in ns if nid not in nodes), None)
+                if bad is not None:
+                    errors.append(f"element {parts[0]} missing node {bad}")
+    except ValueError as e:
+        errors.append(f"parse error: {e}")
+    if not nodes or not elems:
+        errors.append("missing nodes or elements")
+    return {"valid": not errors, "status": "VALID" if not errors else "INVALID", "nodes": len(nodes), "elements": elems, "errors": errors[:5]}
+
+
+def _unv_summary(path: Path) -> dict[str, object]:
+    """Validate I-DEAS .unv dataset 2411 nodes and 2412 element node references."""
+    nodes: set[int] = set()
+    elems = 0
+    errors: list[str] = []
+    lines = path.read_text("utf-8", "replace").splitlines()
+    i, n = 0, len(lines)
+    try:
+        while i < n:
+            if lines[i].strip() == "-1" and i + 1 < n:
+                ds = lines[i + 1].strip()
+                i += 2
+                if ds == "2411":
+                    while i < n and lines[i].strip() != "-1":
+                        hdr = lines[i].split()
+                        if hdr:
+                            nodes.add(int(hdr[0]))
+                        i += 2
+                elif ds == "2412":
+                    while i < n and lines[i].strip() != "-1":
+                        hdr = lines[i].split()
+                        if len(hdr) >= 6:
+                            etype, nn = int(hdr[1]), int(hdr[5])
+                            elems += 1
+                            i += 1
+                            if etype in (11, 21, 22, 23, 24):  # beam elements have 1 extra property line
+                                i += 1
+                            ns: list[int] = []
+                            while len(ns) < nn and i < n and lines[i].strip() != "-1":
+                                ns.extend(int(v) for v in lines[i].split())
+                                i += 1
+                            if len(ns) != nn:
+                                errors.append(f"element {hdr[0]} arity {len(ns)} != {nn}")
+                            bad = next((nid for nid in ns if nid not in nodes), None)
+                            if bad is not None:
+                                errors.append(f"element {hdr[0]} missing node {bad}")
+                        else:
+                            i += 1
+                else:
+                    while i < n and lines[i].strip() != "-1":
+                        i += 1
+            i += 1
+    except ValueError as e:
+        errors.append(f"parse error: {e}")
+    if not nodes or not elems:
+        errors.append("missing nodes or elements")
+    return {"valid": not errors, "status": "VALID" if not errors else "INVALID", "nodes": len(nodes), "elements": elems, "errors": errors[:5]}
 
 
 def _line_template_and_nums(line: bytes, num_rx: re.Pattern[bytes]) -> tuple[list[bytes], list[bytes]]:
@@ -404,9 +492,9 @@ def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tup
                 line_ok = False
                 line_reason = f"unparseable float ({x.decode()} vs {y.decode()})"
                 break
-            if (wx or wy) and fx == fy and fx != 0.0:
+            if (wx or wy) and not (fx == 0.0 and fy == 0.0):
                 line_ok = False
-                line_reason = f"integer/float format mismatch ({x.decode()} vs {y.decode()})"
+                line_reason = f"integer/float mismatch ({x.decode()} vs {y.decode()})"
                 break
             abs_err = abs(fx - fy)
             scale = max(abs(fx), abs(fy))
@@ -448,11 +536,17 @@ def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tup
         ),
     ]
     out.extend(samples)
-    # Include compact MSH 4.1 structural summary when comparing MSH files
+    # Include compact structural summary when comparing MSH, INP, or UNV files
     sa, sb = _msh41_summary(a), _msh41_summary(b)
     if sa is not None or sb is not None:
         out.append(f"  msh_summary sub: {sa}")
         out.append(f"  msh_summary ref: {sb}")
+    elif path_sub.suffix.lower() == ".inp" or path_ref.suffix.lower() == ".inp":
+        out.append(f"  inp_summary sub: {_inp_summary(path_sub)}")
+        out.append(f"  inp_summary ref: {_inp_summary(path_ref)}")
+    elif path_sub.suffix.lower() == ".unv" or path_ref.suffix.lower() == ".unv":
+        out.append(f"  unv_summary sub: {_unv_summary(path_sub)}")
+        out.append(f"  unv_summary ref: {_unv_summary(path_ref)}")
     return 1, "\n".join(out) + "\n"
 
 

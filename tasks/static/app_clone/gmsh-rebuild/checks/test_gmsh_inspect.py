@@ -207,3 +207,31 @@ def test_numdiff_pos_quotes_literal_and_rejects_fortran_d(tmp_path):
     u2.write_text("  1.0000000001000000D+00\n")
     rc3, _ = inspect_tool.numdiff_files(u1, u2)
     assert rc3 == 0
+
+
+def test_numdiff_rejects_float_for_int_and_validates_inp_unv_and_msh_dups(tmp_path):
+    a, b = tmp_path / "a.msh", tmp_path / "b.msh"
+    good = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+        "$Elements\n1 1 1 1\n3 1 4 1\n1 1 2 3 4\n$EndElements\n"
+    )
+    a.write_text(good.replace("1 1 2 3 4", "1 1.0000001 2 3 4"))
+    b.write_text(good)
+    rc, _ = inspect_tool.numdiff_files(a, b)
+    assert rc == 1
+
+    dup = tmp_path / "dup.msh"
+    dup.write_text(good.replace("1 1 2 3 4", "1 1 1 1 1"))
+    s = inspect_tool._msh41_summary(dup.read_bytes())
+    assert s is not None and not s["valid"]
+
+    inp_bad = tmp_path / "bad.inp"
+    inp_bad.write_text("*NODE\n1, 0, 0, 0\n2, 1, 0, 0\n*ELEMENT, type=T3D2\n1, 1, 999\n")
+    assert not inspect_tool._inp_summary(inp_bad)["valid"]
+
+    unv_bad = tmp_path / "bad.unv"
+    unv_bad.write_text("    -1\n  2411\n1 1 1 11\n0 0 0\n    -1\n    -1\n  2412\n1 91 1 1 1 3\n1 2 999\n    -1\n")
+    assert not inspect_tool._unv_summary(unv_bad)["valid"]
+
