@@ -48,7 +48,8 @@ only. It does not read your notes or the output of any other command. So:
 
       /cua/bin/show titles                 # titles and sizes of each program's windows
       /cua/bin/show clip [LINES]           # clipboard text of each program, and the differences (console)
-      /cua/bin/show clip-raw [LINES]       # exact clipboard text incl. final newline (editor text)
+      /cua/bin/show clip-raw [LINES]       # exact clipboard text incl. final newline (editor/AST text)
+      /cua/bin/show clip-num [LINES]       # exact structure with float tolerance (CSG tree/products)
       /cua/bin/show clip-tail [LINES]      # last LINES of each clipboard (latest console block)
       /cua/bin/show file PATH [LINES]      # a written file: size, type, mesh/PNG/SVG/JSON validation, lines
       /cua/bin/show png PATH               # decode both PNGs and compare dimensions and pixels tolerantly
@@ -68,7 +69,7 @@ only. It does not read your notes or the output of any other command. So:
   sizes, and backup files (`Total rendering time`, `Rendering finished`, `Geometries in cache`,
   `Geometry cache size`, `CGAL Polyhedrons in cache`, `CGAL cache size`, `Used file cache size`,
   `Saved backup file`), and normalize tessellation-dependent `Vertices:` / `Facets:` /
-  `Triangles:` counts to `N`: those depend on the implementation and are not a difference between
+  `Triangles:` / `Halfedges:` / `Edges:` / `Halffacets:` counts to `N`: those depend on the implementation and are not a difference between
   the programs, in the tool's output or in a screenshot. If a clipboard command prints
   `RESULT: UNAVAILABLE` or `RESULT: EMPTY`, the copy did not succeed; re-copy and re-run it.
 - Other `bash` commands are permitted only for:

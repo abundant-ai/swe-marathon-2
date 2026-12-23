@@ -58,7 +58,9 @@ CONSOLE_NOISE = re.compile(
     r"|CGAL Polyhedrons in cache|CGAL cache size|Used file cache size|Saved backup file)"
 )
 # Tessellation-dependent mesh counts in console render summaries (consistent with compare.py JSON masking).
-CONSOLE_MESH_COUNTS = re.compile(r"(?m)^(\s*(?:Vertices|Facets|Triangles):\s*)\d+")
+CONSOLE_MESH_COUNTS = re.compile(
+    r"(?m)^(\s*(?:Vertices|Facets|Triangles|Halfedges|Edges|Halffacets):\s*)\d+"
+)
 RUN_AS = int(os.environ.get("OPENSCAD_RUN_AS", "0")) if os.geteuid() == 0 else 0
 WORKER_UID = RUN_AS
 
@@ -324,7 +326,8 @@ def grade(session, args, display, deadline=None):
     if os.path.exists(status_path):
         with open(status_path) as f:
             status_text = f.read()
-        st = status_text.split()[0]
+        parts = status_text.split()
+        st = parts[0] if parts else "empty"
     else:
         status_text, st = "", "missing"
     if st == "grader-error:":

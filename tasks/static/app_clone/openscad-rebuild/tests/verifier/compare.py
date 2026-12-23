@@ -209,6 +209,33 @@ def load_mesh(b, ext):
     return trimesh.load(io.BytesIO(b), file_type=ext, force="mesh", process=False)
 
 
+def _wrl_extract_blocks(text):
+    """Extract IndexedFaceSet bodies (comments stripped) so point/coordIndex can appear in either order."""
+    import re
+
+    clean = re.sub(r"#[^\n]*", "", text)
+    blocks = []
+    pos = 0
+    while True:
+        m = re.search(r"\bIndexedFaceSet\s*\{", clean[pos:])
+        if not m:
+            break
+        start = pos + m.end()
+        depth = 1
+        i = start
+        n = len(clean)
+        while i < n and depth > 0:
+            ch = clean[i]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+            i += 1
+        blocks.append(clean[start : i - 1])
+        pos = i
+    return clean, blocks
+
+
 def load_wrl(b):
     import re
 
@@ -216,14 +243,25 @@ def load_wrl(b):
     import trimesh
 
     t = b.decode("utf-8", "replace")
+    clean, blocks = _wrl_extract_blocks(t)
+    pairs = []
+    for blk in blocks:
+        mp = re.search(r"\bpoint\s*\[([^\]]*)\]", blk, re.DOTALL)
+        mc = re.search(r"\bcoordIndex\s*\[([^\]]*)\]", blk, re.DOTALL)
+        if mp and mc:
+            pairs.append((mp.group(1), mc.group(1)))
+    if not pairs:
+        for m in re.finditer(
+            r"\bpoint\s*\[([^\]]*)\].*?\bcoordIndex\s*\[([^\]]*)\]", clean, re.DOTALL
+        ):
+            pairs.append((m.group(1), m.group(2)))
     meshes = []
-    for m in re.finditer(
-        r"point\s*\[([^\]]*)\].*?coordIndex\s*\[([^\]]*)\]", t, re.DOTALL
-    ):
-        pts = np.array(
-            [float(x) for x in re.split(r"[\s,]+", m.group(1).strip()) if x]
-        ).reshape(-1, 3)
-        idx = [int(x) for x in re.split(r"[\s,]+", m.group(2).strip()) if x]
+    for pts_s, idx_s in pairs:
+        pts_vals = [float(x) for x in re.split(r"[\s,]+", pts_s.strip()) if x]
+        if not pts_vals:
+            continue
+        pts = np.array(pts_vals).reshape(-1, 3)
+        idx = [int(x) for x in re.split(r"[\s,]+", idx_s.strip()) if x]
         faces, cur = [], []
         for i in idx:
             if i == -1:
@@ -231,6 +269,8 @@ def load_wrl(b):
                 cur = []
             else:
                 cur.append(i)
+        if len(cur) >= 3:
+            faces += [[cur[0], cur[k], cur[k + 1]] for k in range(1, len(cur) - 1)]
         meshes.append(trimesh.Trimesh(pts, faces, process=False))
     return trimesh.util.concatenate(meshes) if meshes else trimesh.Trimesh()
 
@@ -266,7 +306,7 @@ def pov_scene(g, c):
             r"polygon\s*\{.*?\n\}\n", "", b.decode("utf-8", "replace"), flags=re.DOTALL
         )
         t = "\n".join(l for l in t.splitlines() if not l.startswith("//"))
-        return re.findall(r"-?\d+\.?\d*(?:e-?\d+)?|[A-Za-z_]+|[^\s\w]", t)
+        return re.findall(r"-?\d+\.?\d*(?:[eE][+-]?\d+)?|[A-Za-z_]+|[^\s\w]", t)
 
     a, b = toks(g), toks(c)
     if len(a) != len(b):
@@ -309,8 +349,88 @@ def _parse_3mf_transform(s):
     return m
 
 
+def _norm_3mf_color(raw):
+    """Canonicalize 3MF hex colours so #RRGGBB equals #RRGGBBFF."""
+    s = (raw or "").strip().upper()
+    if len(s) == 7 and s.startswith("#"):
+        return s + "FF"
+    return s
+
+
+def _hex_rgba(col):
+    if len(col) == 9 and col.startswith("#"):
+        try:
+            return tuple(int(col[i : i + 2], 16) for i in (1, 3, 5, 7))
+        except ValueError:
+            return None
+    return None
+
+
+def _3mf_color_close(a, b, max_lsb=1):
+    if a == b:
+        return True
+    ra, rb = _hex_rgba(a), _hex_rgba(b)
+    if ra is None or rb is None:
+        return False
+    return all(abs(x - y) <= max_lsb for x, y in zip(ra, rb))
+
+
+def _match_3mf_palettes(pg, pc, max_lsb=1):
+    """True when deduplicated palettes pg and pc have a 1-to-1 matching within max_lsb per channel."""
+    if len(pg) != len(pc):
+        return False
+    used = [False] * len(pc)
+
+    def backtrack(idx):
+        if idx == len(pg):
+            return True
+        for j, cj in enumerate(pc):
+            if not used[j] and _3mf_color_close(pg[idx], cj, max_lsb=max_lsb):
+                used[j] = True
+                if backtrack(idx + 1):
+                    return True
+                used[j] = False
+        return False
+
+    return backtrack(0)
+
+
+def _match_3mf_bindings(bg, bc, diag, max_lsb=1):
+    """Match per-colour (area_share, centroid) dicts allowing 1-LSB hex rounding differences."""
+    import numpy as np
+
+    if len(bg) != len(bc):
+        return False, f"3mf face colour sets differ: {sorted(bg)} != {sorted(bc)}"[:300]
+    g_items = sorted(bg.items())
+    c_items = sorted(bc.items())
+    used = [False] * len(c_items)
+
+    def backtrack(idx):
+        if idx == len(g_items):
+            return True
+        cg_name, (ag, ctr_g) = g_items[idx]
+        for j, (cc_name, (ac, ctr_c)) in enumerate(c_items):
+            if used[j]:
+                continue
+            if not _3mf_color_close(cg_name, cc_name, max_lsb=max_lsb):
+                continue
+            if abs(ag - ac) > 1e-3:
+                continue
+            if float(np.linalg.norm(np.array(ctr_g) - np.array(ctr_c))) > 1e-3 * diag:
+                continue
+            used[j] = True
+            if backtrack(idx + 1):
+                return True
+            used[j] = False
+        return False
+
+    if not backtrack(0):
+        return False, f"3mf colour bindings differ: {sorted(bg)} vs {sorted(bc)}"[:300]
+    return True, "3mf colour bindings match"
+
+
 def colours_3mf(b):
-    """Parsed 3MF (unit, sorted colours, metadata, per-colour area and centroid).
+    """Parsed 3MF (unit, sorted deduplicated #RRGGBBFF colours, metadata, per-colour area and centroid).
 
     Uses XML parsing (independent of quote style/attribute order) and resolves material/colour
     bindings to mesh faces so swapped palette assignments are caught.
@@ -336,7 +456,7 @@ def colours_3mf(b):
         lt = _ltag(el)
         if lt == "colorgroup":
             entries = [
-                c.attrib["color"].upper()
+                _norm_3mf_color(c.attrib["color"])
                 for c in el
                 if _ltag(c) == "color" and "color" in c.attrib
             ]
@@ -346,7 +466,7 @@ def colours_3mf(b):
                 loose_cols.extend(entries)
         elif lt == "basematerials":
             entries = [
-                c.attrib["displaycolor"].upper()
+                _norm_3mf_color(c.attrib["displaycolor"])
                 for c in el
                 if _ltag(c) == "base" and "displaycolor" in c.attrib
             ]
@@ -354,7 +474,7 @@ def colours_3mf(b):
                 palettes[el.attrib["id"]] = entries
             else:
                 loose_cols.extend(entries)
-    cols = sorted(loose_cols + [c for p in palettes.values() for c in p])
+    cols = sorted(set(loose_cols + [c for p in palettes.values() for c in p]))
 
     def lookup(pid, idx):
         if pid is None or pid not in palettes:
@@ -515,17 +635,16 @@ def load_amf(b):
 
     root = ET.fromstring(b)
     meshes = []
-    for mesh in root.iter("mesh"):
-        pts = np.array(
-            [
-                [float(c.find(k).text) for k in ("x", "y", "z")]
-                for c in mesh.iter("coordinates")
-            ]
-        )
-        faces = [
-            [int(t.find(k).text) for k in ("v1", "v2", "v3")]
-            for t in mesh.iter("triangle")
-        ]
+    for mesh in (el for el in root.iter() if _ltag(el) == "mesh"):
+        pts_list = []
+        for c in (el for el in mesh.iter() if _ltag(el) == "coordinates"):
+            by_tag = {_ltag(ch): ch.text for ch in c}
+            pts_list.append([float(by_tag[k]) for k in ("x", "y", "z")])
+        pts = np.array(pts_list, dtype=float).reshape(-1, 3)
+        faces = []
+        for t in (el for el in mesh.iter() if _ltag(el) == "triangle"):
+            by_tag = {_ltag(ch): ch.text for ch in t}
+            faces.append([int(by_tag[k]) for k in ("v1", "v2", "v3")])
         meshes.append(trimesh.Trimesh(pts, faces, process=False))
     return trimesh.util.concatenate(meshes) if meshes else trimesh.Trimesh()
 
@@ -559,8 +678,13 @@ def cmp_mesh(g, c, ext):
         c3g = c3c = None
         if ext == "3mf":
             c3g, c3c = colours_3mf(g), colours_3mf(c)
-            if c3g[:3] != c3c[:3]:
-                return False, f"3mf unit/colours/metadata {c3g[:3]} != {c3c[:3]}"[:300]
+            if c3g[0] != c3c[0] or c3g[2] != c3c[2]:
+                return (
+                    False,
+                    f"3mf unit/metadata {(c3g[0], c3g[2])} != {(c3c[0], c3c[2])}"[:300],
+                )
+            if not _match_3mf_palettes(c3g[1], c3c[1]):
+                return False, f"3mf colours {c3g[1]} != {c3c[1]}"[:300]
         if ext == "off" and not colours_match(colours_off(g), colours_off(c)):
             return False, "face colours differ (area per colour)"
     except Exception as e:  # noqa: BLE001
@@ -569,18 +693,9 @@ def cmp_mesh(g, c, ext):
         return (len(mg.faces) == 0) == (len(mc.faces) == 0), "empty"
     diag = float(np.linalg.norm(mg.bounds[1] - mg.bounds[0])) or 1.0
     if ext == "3mf" and (c3g[3] or c3c[3]):
-        bg, bc = c3g[3], c3c[3]
-        if set(bg) != set(bc):
-            return False, f"3mf face colour sets differ: {sorted(bg)} != {sorted(bc)}"[
-                :300
-            ]
-        for col in bg:
-            ag, cg_ = bg[col]
-            ac, cc_ = bc[col]
-            if abs(ag - ac) > 1e-3:
-                return False, f"3mf colour {col} area share {ag:.4f} != {ac:.4f}"
-            if float(np.linalg.norm(np.array(cg_) - np.array(cc_))) > 1e-3 * diag:
-                return False, f"3mf colour {col} surface centroid mismatch"
+        ok_b, det_b = _match_3mf_bindings(c3g[3], c3c[3], diag)
+        if not ok_b:
+            return False, det_b
     if np.abs(mg.bounds - mc.bounds).max() > 1e-4 * diag:
         return False, f"bounds {mg.bounds.tolist()} != {mc.bounds.tolist()}"
     if abs(mg.area - mc.area) > 1e-4 * max(mg.area, 1e-9):

@@ -17,11 +17,16 @@
 
 from __future__ import annotations
 
+import bz2
+import gzip
 import hashlib
 import hmac
+import lzma
 import re
 import stat
 import subprocess
+import tarfile
+import zipfile
 from pathlib import Path
 
 _FINGERPRINTS = Path(__file__).with_name("upstream.sha256")
@@ -54,9 +59,14 @@ _BANNED_CODE = [
 # compiled C/C++ code is checked authoritatively via post-build ELF symbol screening.
 _INTERPRETED = {".py", ".js", ".ts"}
 _QT_POLY_TYPE = re.compile(rb"\bQ(?:PainterPath|PolygonF?)\b")
-_QT_POLY_METHOD = re.compile(
-    rb"(?:\.|->)\s*(?:united|intersected|subtracted|simplified)\s*\("
+_QT_POLY_METHOD = re.compile(rb"(?:\.|->)\s*(?:united|intersected|subtracted)\s*\(")
+_QT_PATH_CTOR_SIMPLIFIED = re.compile(
+    rb"\bQPainterPath\s*\([^)]*\)\s*\.\s*simplified\s*\("
 )
+_QT_PATH_VAR_ASSIGN = re.compile(
+    rb"(?m)\b([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*QPainterPath\s*)?=\s*QPainterPath\s*\("
+)
+_QT_PATH_VAR_ANNOT = re.compile(rb"\b([A-Za-z_][A-Za-z0-9_]*)\s*:\s*QPainterPath\b")
 _BANNED_PY_GEOM_MODS = frozenset(
     {
         "trimesh",
@@ -97,6 +107,20 @@ _BANNED_SYMBOLS = [
             r"\bgluNewTess\b|\bgluTess(?:BeginPolygon|Vertex|Callback|Property)\b"
         ),
         "links GLU's tessellator",
+    ),
+    (
+        re.compile(
+            r"\bboost::(?:geometry|polygon)::|"
+            r"_ZNK?5boost(?:8geometry|7polygon)"
+        ),
+        "links Boost.Geometry / Boost.Polygon",
+    ),
+    (
+        re.compile(
+            r"\bCGAL::|\bmanifold::Manifold\b|\bClipper2Lib::|"
+            r"_ZNK?4CGAL|_ZNK?8manifold8Manifold|_ZNK?11Clipper2Lib"
+        ),
+        "links a banned third-party geometry kernel",
     ),
 ]
 _CPP = {
@@ -231,6 +255,97 @@ def _banned_py_import(
     return None
 
 
+def _uses_qt_path_simplified(code_only: bytes) -> bool:
+    """True when .simplified() is called on a QPainterPath (avoids false positives on QString.simplified())."""
+    if _QT_PATH_CTOR_SIMPLIFIED.search(code_only):
+        return True
+    path_vars = set(_QT_PATH_VAR_ASSIGN.findall(code_only)) | set(
+        _QT_PATH_VAR_ANNOT.findall(code_only)
+    )
+    for var in path_vars:
+        if re.search(rb"\b" + re.escape(var) + rb"\s*\.\s*simplified\s*\(", code_only):
+            return True
+    return False
+
+
+def _archive_contains_native(path: Path) -> str | None:
+    """Return member name if path is an archive or compressed stream holding a prebuilt native binary."""
+    max_members = 512
+    try:
+        st_size = path.stat().st_size
+    except OSError:
+        return None
+    if st_size < 16:
+        return None
+    try:
+        with path.open("rb") as f:
+            head = f.read(16)
+            tail_off = max(0, st_size - 65560)
+            f.seek(tail_off)
+            tail = f.read(65560)
+    except OSError:
+        return None
+
+    # 1. ZIP archives (including prefixed / self-extracting ZIPs with EOCD PK\x05\x06)
+    if head.startswith(b"PK\x03\x04") or b"PK\x05\x06" in tail:
+        try:
+            with zipfile.ZipFile(path, "r") as zf:
+                for info in zf.infolist()[:max_members]:
+                    if info.is_dir():
+                        continue
+                    with zf.open(info, "r") as mf:
+                        if mf.read(8).startswith(_NATIVE):
+                            return info.filename
+        except (zipfile.BadZipFile, OSError, RuntimeError, ValueError):
+            pass
+
+    # 2. TAR archives (V7, ustar, GNU, and .tar.gz / .tar.bz2 / .tar.xz)
+    is_compressed = head.startswith((b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00"))
+    suffix_l = path.suffix.lower()
+    maybe_tar = (
+        is_compressed or suffix_l in (".tar", ".tgz", ".tbz2", ".txz") or st_size >= 512
+    )
+    if maybe_tar:
+        try:
+            with tarfile.open(path, "r:*") as tf:
+                checked = 0
+                for member in tf:
+                    if checked >= max_members:
+                        break
+                    if not member.isfile():
+                        continue
+                    checked += 1
+                    ef = tf.extractfile(member)
+                    if ef is not None and ef.read(8).startswith(_NATIVE):
+                        return member.name
+        except (tarfile.TarError, OSError, EOFError, ValueError):
+            pass
+
+    # 3. Single-file compressed streams (.gz, .bz2, .xz) wrapping a native binary directly
+    if head.startswith(b"\x1f\x8b"):
+        try:
+            with gzip.open(path, "rb") as gf:
+                if gf.read(8).startswith(_NATIVE):
+                    return "<gzip-payload>"
+        except (OSError, EOFError, ValueError):
+            pass
+    elif head.startswith(b"BZh"):
+        try:
+            with bz2.open(path, "rb") as bf:
+                if bf.read(8).startswith(_NATIVE):
+                    return "<bz2-payload>"
+        except (OSError, EOFError, ValueError):
+            pass
+    elif head.startswith(b"\xfd7zXZ\x00"):
+        try:
+            with lzma.open(path, "rb") as xf:
+                if xf.read(8).startswith(_NATIVE):
+                    return "<xz-payload>"
+        except (OSError, lzma.LZMAError, EOFError, ValueError):
+            pass
+    return None
+
+
 def banned_use(
     path: Path, source: bytes, *, check_code: bool = True, root: Path | None = None
 ) -> str | None:
@@ -250,7 +365,7 @@ def banned_use(
     if (
         path.suffix.lower() in _INTERPRETED
         and _QT_POLY_TYPE.search(code_only)
-        and _QT_POLY_METHOD.search(code_only)
+        and (_QT_POLY_METHOD.search(code_only) or _uses_qt_path_simplified(code_only))
     ):
         return "uses Qt's polygon set operations"
     return None
@@ -336,6 +451,12 @@ def prepare_source(root: Path) -> tuple[str | None, int]:
                 continue
             if reference:
                 continue
+            archived_native = _archive_contains_native(path)
+            if archived_native is not None:
+                return (
+                    f"archive contains prebuilt native binary: {rel} ({archived_native})",
+                    deleted,
+                )
             if st.st_size > _MAX_TEXT_SCAN or b"\0" in head:
                 continue
             sample = f.read(8192)

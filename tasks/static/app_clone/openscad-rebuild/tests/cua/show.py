@@ -54,6 +54,7 @@ SIDES = (
 SUB_UID = int(os.environ.get("OPENSCAD_SUB_UID", "10001"))
 XAUTH = "/cua/x/root.xauth"
 MAX_READ = 4 << 20
+MAX_ZIP_MEMBER_READ = 32 << 20
 MAX_BINARY_READ = 64 << 20
 MAX_HASH = 1 << 30
 CONF = ".config/OpenSCAD/OpenSCAD.conf"
@@ -65,7 +66,13 @@ NOISE = re.compile(
     r"|CGAL Polyhedrons in cache|CGAL cache size|Used file cache size|Saved backup file)"
 )
 # Tessellation-dependent mesh counts in console render summaries (matching gui_grade.py, CONSOLE_MESH_COUNTS).
-CONSOLE_MESH_COUNTS = re.compile(r"(?m)^(\s*(?:Vertices|Facets|Triangles):\s*)\d+")
+CONSOLE_MESH_COUNTS = re.compile(
+    r"(?m)^(\s*(?:Vertices|Facets|Triangles|Halfedges|Edges|Halffacets):\s*)\d+"
+)
+_QUOTED_OR_NUM = re.compile(
+    r'(?P<str>"(?:\\.|[^"\\])*")|(?P<num>(?<![A-Za-z0-9_])-?\d+\.?\d*(?:[eE][-+]?\d+)?(?![A-Za-z0-9_]))'
+)
+_PURE_INT = re.compile(r"^-?\d+$")
 PLACES = (
     ("/cua/home-sub", "{HOME}"),
     ("/cua/home-ref", "{HOME}"),
@@ -462,12 +469,47 @@ def result_status(status: str, detail: str = "") -> None:
     print(f"RESULT: {status}{' ' + detail if detail else ''}")
 
 
+def _split_unquoted_numbers(text: str) -> tuple[list[str], list[str]]:
+    chunks: list[str] = []
+    nums: list[str] = []
+    pos = 0
+    for m in _QUOTED_OR_NUM.finditer(text):
+        if m.group("num") is not None:
+            chunks.append(text[pos : m.start()])
+            nums.append(m.group("num"))
+            pos = m.end()
+    chunks.append(text[pos:])
+    return chunks, nums
+
+
+def text_numbers_close(a: str, b: str, rel: float = 1e-6, abs_: float = 1e-9) -> bool:
+    """True when text matches outside unquoted floats (pure integers and quoted strings match exact)."""
+    ta, na = _split_unquoted_numbers(a)
+    tb, nb = _split_unquoted_numbers(b)
+    if ta != tb or len(na) != len(nb):
+        return False
+    for x, y in zip(na, nb):
+        if x == y:
+            continue
+        if _PURE_INT.match(x) and _PURE_INT.match(y):
+            return False
+        fx, fy = float(x), float(y)
+        if not (math.isfinite(fx) and math.isfinite(fy)):
+            if fx != fy or math.isnan(fx):
+                return False
+            continue
+        if abs(fx - fy) > max(abs_, rel * max(abs(fx), abs(fy))):
+            return False
+    return True
+
+
 def compare_texts(
     texts: list[str | None],
     lines: int,
     *,
     use_tail: bool = False,
     check_final_nl: bool = False,
+    float_tol: bool = False,
 ) -> None:
     excerpt = tail if use_tail else head
     for (name, *_), t in zip(SIDES, texts):
@@ -483,6 +525,8 @@ def compare_texts(
         result(False, "(one side has no text)")
     elif a == b:
         result(True)
+    elif float_tol and text_numbers_close(a, b):
+        result(True, "(floats within tolerance)")
     else:
         d = differences(a, b)
         if not d and check_final_nl and a.endswith("\n") != b.endswith("\n"):
@@ -1334,7 +1378,11 @@ def cmd_titles(_: list[str]) -> None:
 
 
 def _do_clip(
-    args: list[str], *, raw_mode: bool = False, use_tail: bool = False
+    args: list[str],
+    *,
+    raw_mode: bool = False,
+    use_tail: bool = False,
+    float_tol: bool = False,
 ) -> None:
     lines = int(args[0]) if args else 25
     reads = [
@@ -1362,7 +1410,13 @@ def _do_clip(
         result_status("EMPTY", "(both clipboards are empty; copy content first)")
         return
     if raw_mode:
-        compare_texts(raw_texts, lines, use_tail=use_tail, check_final_nl=True)
+        compare_texts(
+            raw_texts,
+            lines,
+            use_tail=use_tail,
+            check_final_nl=not float_tol,
+            float_tol=float_tol,
+        )
         return
     texts: list[str | None] = []
     dropped = []
@@ -1407,6 +1461,10 @@ def cmd_clip(args: list[str]) -> None:
 
 def cmd_clip_raw(args: list[str]) -> None:
     _do_clip(args, raw_mode=True, use_tail=False)
+
+
+def cmd_clip_num(args: list[str]) -> None:
+    _do_clip(args, raw_mode=True, use_tail=False, float_tol=True)
 
 
 def cmd_clip_tail(args: list[str]) -> None:
@@ -1654,7 +1712,8 @@ def cmd_zip(args: list[str]) -> None:
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 print("members: " + ", ".join(sorted(z.namelist())[:20]))
                 with z.open(member) as mf:
-                    raw_txt = mf.read(MAX_READ).decode("utf-8", errors="replace")
+                    limit = MAX_ZIP_MEMBER_READ if is_3mf_model else MAX_READ
+                    raw_txt = mf.read(limit).decode("utf-8", errors="replace")
         except (
             zipfile.BadZipFile,
             KeyError,
@@ -1800,6 +1859,7 @@ COMMANDS = {
     "titles": (cmd_titles, 0, 0),
     "clip": (cmd_clip, 0, 1),
     "clip-raw": (cmd_clip_raw, 0, 1),
+    "clip-num": (cmd_clip_num, 0, 1),
     "clip-tail": (cmd_clip_tail, 0, 1),
     "file": (cmd_file, 1, 2),
     "png": (cmd_png, 1, 1),

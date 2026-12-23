@@ -1700,3 +1700,318 @@ def test_compare_mesh_fast_path_and_shuffled_triangles() -> None:
     # Different cube size MUST still fail
     cube_big = _make_cube_stl(12.0)
     assert compare.cmp_mesh(cube, cube_big, "stl")[0] is False
+
+
+def test_cgal_counts_clip_num_and_large_3mf_zip(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    # CGAL summary lines (Halfedges, Edges, Halffacets) normalized in show.py and gui_grade.py
+    cgal_a = (
+        "Top level object is a 3D object:\n"
+        "   Simple: yes\n"
+        "   Vertices: 8\n"
+        "   Halfedges: 24\n"
+        "   Edges: 12\n"
+        "   Halffacets: 12\n"
+        "   Facets: 6\n"
+    )
+    cgal_b = (
+        "Top level object is a 3D object:\n"
+        "   Simple: yes\n"
+        "   Vertices: 16\n"
+        "   Halfedges: 48\n"
+        "   Edges: 24\n"
+        "   Halffacets: 24\n"
+        "   Facets: 12\n"
+    )
+    assert show.as_compared(cgal_a)[0] == show.as_compared(cgal_b)[0]
+    assert gui_grade.normalise_state(
+        "s", "console-cgal.txt", cgal_a.encode()
+    ) == gui_grade.normalise_state("s", "console-cgal.txt", cgal_b.encode())
+
+    # show clip-num tolerates small unquoted float jitter but catches integer/sign changes
+    csg_ref = "multmatrix([[1, 0, 0, 0], [0, 1, 0, -3.8e-17]]) {\n  linear_extrude(height = 6) circle(r = 10.000001);\n}\n"
+    csg_ok = "multmatrix([[1, 0, 0, 0], [0, 1, 0, 0]]) {\n  linear_extrude(height = 6) circle(r = 10.0);\n}\n"
+    csg_bad_int = csg_ok.replace("height = 6", "height = 8")
+    with mock.patch.object(
+        show, "run_checked", side_effect=[(True, csg_ok, ""), (True, csg_ref, "")]
+    ):
+        show.cmd_clip_num(["80"])
+    assert "RESULT: SAME" in capsys.readouterr().out
+    with mock.patch.object(
+        show, "run_checked", side_effect=[(True, csg_bad_int, ""), (True, csg_ref, "")]
+    ):
+        show.cmd_clip_num(["80"])
+    assert "RESULT: DIFFERENT" in capsys.readouterr().out
+
+    # show cmd_zip reads >4 MiB decompressed 3MF .model XML cleanly (cap >= 32 MiB)
+    assert show.MAX_ZIP_MEMBER_READ >= 32 << 20
+    sub, ref = tmp_path / "sub", tmp_path / "ref"
+    sub.mkdir()
+    ref.mkdir()
+    monkeypatch.setattr(
+        show,
+        "SIDES",
+        (
+            ("SUBMISSION", str(sub), str(sub), ":2"),
+            ("REFERENCE", str(ref), str(ref), ":3"),
+        ),
+    )
+    pad_comment = "<!-- " + ("x" * (4 * 1024 * 1024 + 1024)) + " -->"
+    big_xml = _make_3mf_xml("inch", "2026-12-23T16:00:00Z").replace(
+        "<resources>", pad_comment + "<resources>"
+    )
+    for d in (sub, ref):
+        with zipfile.ZipFile(d / "big.3mf", "w", compression=zipfile.ZIP_DEFLATED) as z:
+            z.writestr("3D/3dmodel.model", big_xml)
+    show.cmd_zip(["big.3mf", "3D/3dmodel.model", "4"])
+    out = capsys.readouterr().out
+    assert "RESULT: SAME" in out and "inch" in out
+
+
+def test_compare_3mf_colors_amf_ns_wrl_comments_and_pov_exp() -> None:
+    pytest.importorskip("trimesh")
+    pytest.importorskip("scipy")
+    pytest.importorskip("networkx")
+    pytest.importorskip("lxml")
+
+    # 3MF colors: #RRGGBB == #RRGGBBFF, duplicate palette entries deduped, 1-LSB rounding accepted, >1 LSB rejected
+    def make_colored_3mf(colors: list[str]) -> bytes:
+        ns = (
+            'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
+            'xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02"'
+        )
+        cg = "".join(f'<m:color color="{c}"/>' for c in colors)
+        xml = (
+            f'<model {ns} unit="millimeter"><resources>'
+            f'<m:colorgroup id="2">{cg}</m:colorgroup>'
+            f'<object id="1" type="model" pid="2" pindex="0"><mesh>'
+            f'<vertices><vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/>'
+            f'<vertex x="10" y="10" z="0"/><vertex x="0" y="10" z="0"/>'
+            f'<vertex x="0" y="0" z="10"/><vertex x="10" y="0" z="10"/>'
+            f'<vertex x="10" y="10" z="10"/><vertex x="0" y="10" z="10"/></vertices>'
+            f'<triangles><triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="3" v3="2"/>'
+            f'<triangle v1="4" v2="5" v3="6"/><triangle v1="4" v2="6" v3="7"/>'
+            f'<triangle v1="0" v2="1" v3="5"/><triangle v1="0" v2="5" v3="4"/>'
+            f'<triangle v1="2" v2="3" v3="7"/><triangle v1="2" v2="7" v3="6"/>'
+            f'<triangle v1="0" v2="4" v3="7"/><triangle v1="0" v2="7" v3="3"/>'
+            f'<triangle v1="1" v2="2" v3="6"/><triangle v1="1" v2="6" v3="5"/></triangles>'
+            f'</mesh></object></resources><build><item objectid="1"/></build></model>'
+        )
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("3D/3dmodel.model", xml)
+        return buf.getvalue()
+
+    g3 = make_colored_3mf(["#FF8040FF"])
+    c3_rgb6_dup = make_colored_3mf(["#ff8040", "#FF8040FF"])
+    c3_1lsb = make_colored_3mf(["#FE813FFF"])
+    c3_bad = make_colored_3mf(["#F08040FF"])
+    assert compare.cmp_mesh(g3, c3_rgb6_dup, "3mf")[0] is True
+    assert compare.cmp_mesh(g3, c3_1lsb, "3mf")[0] is True
+    assert compare.cmp_mesh(g3, c3_bad, "3mf")[0] is False
+
+    # AMF with default XML namespace parses vertices & faces cleanly
+    amf_ns = (
+        b'<?xml version="1.0"?><amf xmlns="http://amf.example/ns" unit="millimeter">'
+        b'<object id="0"><mesh><vertices>'
+        b"<vertex><coordinates><x>0</x><y>0</y><z>0</z></coordinates></vertex>"
+        b"<vertex><coordinates><x>1</x><y>0</y><z>0</z></coordinates></vertex>"
+        b"<vertex><coordinates><x>0</x><y>1</y><z>0</z></coordinates></vertex>"
+        b"</vertices><volume><triangle><v1>0</v1><v2>1</v2><v3>2</v3></triangle></volume>"
+        b"</mesh></object></amf>"
+    )
+    m_amf = compare.load_amf(amf_ns)
+    assert len(m_amf.faces) == 1 and len(m_amf.vertices) == 3
+
+    # WRL with # comments and coordIndex BEFORE point
+    wrl_rev = (
+        b"#VRML V2.0 utf8\nShape { geometry IndexedFaceSet {\n"
+        b"  # indices come before points\n"
+        b"  coordIndex [ 0, 1, 2, -1 ] # comment with [brackets]\n"
+        b"  coord Coordinate { point [ 0 0 0, 1 0 0, 0 1 0 ] }\n"
+        b"} }\n"
+    )
+    m_wrl = compare.load_wrl(wrl_rev)
+    assert len(m_wrl.faces) == 1 and len(m_wrl.vertices) == 3
+
+    # POV scene handles uppercase E and explicit + sign
+    pov_a = b"camera { location <1.0E+02, 2.5e-01, 0> }\n"
+    pov_b = b"camera { location <100.0, 0.25, 0> }\n"
+    assert compare.pov_scene(pov_a, pov_b)[0] is True
+
+
+def test_source_qt_simplified_fp_archives_and_boost_symbols(tmp_path: Path) -> None:
+    # QPainterPath + QString.simplified() in .py must NOT false-positive
+    ok_py = b"from PyQt6.QtGui import QPainterPath\np = QPainterPath()\np.addRect(0,0,1,1)\ns = label.text().simplified()\n"
+    assert source.banned_use(Path("ui.py"), ok_py) is None
+    # Actual QPainterPath.simplified() IS caught
+    bad_py = b"from PyQt6.QtGui import QPainterPath\np = QPainterPath()\nq = p.simplified()\n"
+    assert source.banned_use(Path("ui.py"), bad_py) is not None
+
+    # Boost.Geometry / Boost.Polygon / CGAL / Manifold / Clipper2 ELF symbols caught
+    assert source.screen_symbols_text(" U _ZN5boost8geometry5union_Ev\n") is not None
+    assert source.screen_symbols_text(" U boost::polygon::assign()\n") is not None
+    assert source.screen_symbols_text(" U _ZN4CGAL10Nef_polyEv\n") is not None
+
+    # Archived prebuilt ELF inside V7 tar, .tar.gz, prefixed SFX zip, and raw .gz are ALL rejected
+    import gzip
+    import tarfile
+
+    elf_blob = b"\x7fELF" + b"\x00" * 64
+
+    # 1. V7 tar archive
+    d1 = tmp_path / "v7tar"
+    d1.mkdir()
+    with tarfile.open(d1 / "pkg.dat", "w", format=tarfile.USTAR_FORMAT) as tf:
+        info = tarfile.TarInfo("lib.so")
+        info.size = len(elf_blob)
+        tf.addfile(info, io.BytesIO(elf_blob))
+    # Strip ustar magic to create genuine V7 tar (recompute checksum)
+    raw_tar = bytearray((d1 / "pkg.dat").read_bytes())
+    raw_tar[257:265] = b"\x00" * 8
+    raw_tar[148:156] = b"        "
+    chk = sum(raw_tar[:512])
+    raw_tar[148:156] = f"{chk:06o}\x00 ".encode("ascii")
+    (d1 / "pkg.dat").write_bytes(bytes(raw_tar))
+    rej1, _ = source.prepare_source(d1)
+    assert rej1 is not None and "prebuilt native binary" in rej1
+
+    # 2. Prefixed SFX zip
+    d2 = tmp_path / "sfxzip"
+    d2.mkdir()
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w") as zf:
+        zf.writestr("bin/openscad", elf_blob)
+    (d2 / "bundle.bin").write_bytes(b"#!/bin/sh\nexit 0\n" + zbuf.getvalue())
+    rej2, _ = source.prepare_source(d2)
+    assert rej2 is not None and "prebuilt native binary" in rej2
+
+    # 3. Single-file gzip payload
+    d3 = tmp_path / "gzelf"
+    d3.mkdir()
+    (d3 / "blob.gz").write_bytes(gzip.compress(elf_blob))
+    rej3, _ = source.prepare_source(d3)
+    assert rej3 is not None and "prebuilt native binary" in rej3
+
+
+def test_replay_stdout_json_cli_stderr_noise_bounded_streams_and_gui_guards(
+    tmp_path: Path, monkeypatch
+) -> None:
+    master = tmp_path / "master"
+    for d in ("data", "examples", "libraries", "gen"):
+        (master / d).mkdir(parents=True)
+    rec = tmp_path / "rec"
+
+    # 1. --summary-file - with -o file.stl --export-format binstl compares stdout as JSON (not binstl!)
+    g_sf = rec / "files" / "sf-grp" / "1" / "0"
+    (g_sf / "outputs" / "{OUT}").mkdir(parents=True)
+    (g_sf / "stderr").write_text("")
+    gold_json = b'{"geometry": {"vertices": 8, "facets": 12, "simple": true}}\n'
+    (g_sf / "stdout").write_bytes(gold_json)
+    cube = _make_cube_stl(10.0)
+    (g_sf / "outputs" / "{OUT}" / "x.stl").write_bytes(cube)
+    sf_bin = tmp_path / "sf.sh"
+    sf_bin.write_text(
+        f'#!/bin/sh\ncp "{g_sf / "outputs" / "{OUT}" / "x.stl"}" "$6"\n'
+        'printf \'{"geometry": {"vertices": 24, "facets": 44, "simple": true}}\\n\'\nexit 0\n'
+    )
+    sf_bin.chmod(0o755)
+    sf_case = {
+        "group": "sf-grp",
+        "suite": "summary",
+        "name": "summary-binstl",
+        "source": "gen",
+        "steps": [
+            {
+                "argv": [
+                    "--export-format",
+                    "binstl",
+                    "--summary-file",
+                    "-",
+                    "-o",
+                    "{OUT}/x.stl",
+                ]
+            }
+        ],
+        "record": [
+            {
+                "rc": 0,
+                "stdout_size": len(gold_json),
+                "files": {"{OUT}/x.stl": {"size": len(cube)}},
+                "stable": {
+                    "rc": True,
+                    "stdout": True,
+                    "stderr": True,
+                    "files": {"{OUT}/x.stl": True},
+                },
+            }
+        ],
+    }
+    res_sf = replay.run_case(
+        sf_case, str(rec), types.SimpleNamespace(candidate=str(sf_bin)), str(master)
+    )
+    assert res_sf[0]["ok"] is True and res_sf[0]["checks"]["stdout"][0] is True
+
+    # 2. Non-zero CLI stderr strips cache/mesh-count lines while preserving real error text
+    norm_g = replay.normalise_cli_stderr(
+        "Geometries in cache: 2\nVertices: 8\nERROR: Current top level object is not a 3D object.\n"
+    )
+    norm_c = replay.normalise_cli_stderr(
+        "Geometries in cache: 99\nVertices: 40\nERROR: Current top level object is not a 3D object.\n"
+    )
+    assert norm_g == norm_c and "ERROR: Current top level object" in norm_g
+
+    # 3. _run_bounded caps huge stdout/stderr streams cleanly without OOM
+    flood_bin = tmp_path / "flood.sh"
+    flood_bin.write_text(
+        '#!/bin/sh\npython3 -c \'import sys; sys.stdout.buffer.write(b"A"*200000); sys.stderr.buffer.write(b"B"*200000)\'\n'
+    )
+    flood_bin.chmod(0o755)
+    rc_f, so_f, se_f = replay._run_bounded(
+        [str(flood_bin)],
+        cwd=str(tmp_path),
+        env={"PATH": os.environ["PATH"]},
+        max_stdout=4096,
+        max_stderr=2048,
+        as_sub=False,
+        uid=0,
+    )
+    assert rc_f == 0 and len(so_f) == 4096 and len(se_f) == 2048
+
+    # 4. perf.timed kills process group on timeout and caps stderr
+    monkeypatch.setattr(perf.nonet, "install", lambda: None)
+    hang_p = tmp_path / "hang_p.sh"
+    hang_p.write_text("#!/bin/sh\n(sleep 30) </dev/null &\nwait\n")
+    hang_p.chmod(0o755)
+    rc_pt, _dt, _err = perf.timed(
+        [str(hang_p)], str(tmp_path), {"PATH": os.environ["PATH"]}, 0.3, user=False
+    )
+    assert rc_pt == "timeout"
+
+    # 5. gui_grade handles empty status file without IndexError
+    g_dir = tmp_path / "gui_empty_status"
+    (g_dir / "v-start" / "state").mkdir(parents=True)
+    (g_dir / "v-start" / "state" / "main.txt").write_text("ok")
+    (g_dir / "v-start" / "checkpoints.json").write_text(json.dumps(["state:main.txt"]))
+    out_dir = tmp_path / "gui_out"
+    (out_dir / "runs" / "v-start").mkdir(parents=True)
+    (out_dir / "runs" / "v-start" / "status").write_text("   \n")
+    fake_proc = types.SimpleNamespace(pid=999999, wait=lambda timeout=None: 0)
+    with mock.patch.object(gui_grade.subprocess, "Popen", return_value=fake_proc):
+        r_es = gui_grade.grade(
+            "v-start",
+            types.SimpleNamespace(
+                gold=str(g_dir),
+                out_dir=str(out_dir),
+                candidate="/bin/true",
+                gen=str(tmp_path),
+            ),
+            ":40",
+            deadline=float("inf"),
+        )
+    assert r_es["status"] == "empty"
+
+    # 6. gui_driver reads OpenSCAD.conf BEFORE changed workspace files
+    gd_src = (VERIFIER_DIR / "gui_driver.py").read_text()
+    assert "safeio.read_files([conf] + changed" in gd_src

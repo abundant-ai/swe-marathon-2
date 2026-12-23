@@ -5,7 +5,7 @@ description = """
 This session tests only the checks below; other sessions test the rest. Budget: about 35 turns on `design_windows` (5 checks); about 30 turns on `measurement` (3 checks); about 65 turns on `heavy_render` (4 checks).
 
 Setup for each criterion (each check's id starts with its criterion's id):
-- `design_windows` (AST, CSG tree and CSG products windows, validity check): `gear.scad` after F5. To compare a window's text, press Ctrl+A then Ctrl+C in it in each program and run `/cua/bin/show clip-raw 80` (or `/cua/bin/show clip-tail` for console output).
+- `design_windows` (AST, CSG tree and CSG products windows, validity check): `gear.scad` after F5. To compare AST text, press Ctrl+A then Ctrl+C in it in each program and run `/cua/bin/show clip-raw 80`; for CSG Tree and CSG Products (which contain computed floating-point transforms), use `/cua/bin/show clip-num 80`; for console output use `/cua/bin/show clip-tail`.
 - `measurement` (Measuring distances and angles): `enclosure.scad` after F6; hide the Editor dock (Window > Hide Editor), choose View > Top and invoke View > View All (`Ctrl+Shift+V`) identically in both programs at the same window size so the entire enclosure is clearly visible on screen.
 - `heavy_render` (A heavy render: progress, cancelling, responsiveness): `heavy.scad` (about 25 s to render). Keep the Editor dock visible for `heavy_render.1`, `heavy_render.2` and `heavy_render.3`. The progress count and how far a render gets before a cancel depend on timing: compare what is shown, not the numbers. Test cancelling in each program on its own: Design > Flush Caches, then F6, then click the cancel button within one or two seconds, and wait until the progress indicator disappears before copying the terminal console block (cancellation can take several seconds to unwind; if a render finishes anyway, repeat once in that program). For the responsiveness check, save a shot of the open menu, of the closed menu and of the moved editor cursor, each taken while the progress bar is still showing in that program; if the render ends first, flush the caches, press F6 and do the rest. For `heavy_render.4`, after F6 finishes, hide the Editor dock and invoke View > View All (`Ctrl+Shift+V`) identically in both so the full perforated sphere and surrounding star fins are visible.
 """
@@ -22,7 +22,7 @@ weight = 0.100000
 [[criterion]]
 id = "design_windows.2"
 description = """
-[AST, CSG tree and CSG products windows, validity check. Setup: `gear.scad` after F5. To compare a window's text, press Ctrl+A then Ctrl+C in it in each program and run `/cua/bin/show clip-raw 80` (or `/cua/bin/show clip-tail` for console output).] Design > Display CSG Tree shows the same text as the reference's (`/cua/bin/show clip-raw 80`).
+[AST, CSG tree and CSG products windows, validity check. Setup: `gear.scad` after F5.] Design > Display CSG Tree shows the same text as the reference's (`/cua/bin/show clip-num 80`; normal floating-point formatting differences within tolerance are allowed).
 """
 type = "binary"
 weight = 0.100000
@@ -30,7 +30,7 @@ weight = 0.100000
 [[criterion]]
 id = "design_windows.3"
 description = """
-[AST, CSG tree and CSG products windows, validity check. Setup: `gear.scad` after F5. To compare a window's text, press Ctrl+A then Ctrl+C in it in each program and run `/cua/bin/show clip-raw 80` (or `/cua/bin/show clip-tail` for console output).] Design > Display CSG Products shows the same text as the reference's (`/cua/bin/show clip-raw 80`).
+[AST, CSG tree and CSG products windows, validity check. Setup: `gear.scad` after F5.] Design > Display CSG Products shows the same text as the reference's (`/cua/bin/show clip-num 80`; normal floating-point formatting differences within tolerance are allowed).
 """
 type = "binary"
 weight = 0.100000

@@ -13,7 +13,9 @@ case's times and checks. --gold-only times the gold alone (calibration).
 import argparse
 import json
 import os
+import selectors
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -25,6 +27,7 @@ from compare import compare
 from perf_cases import CASES, inputs, source
 
 LIMIT_FACTOR, LIMIT_SLACK, TIMEOUT = 3.0, 0.5, 120
+MAX_STDERR_BYTES = 64 << 10  # 64 KiB cap prevents infinite-logging OOM
 PERF_BUDGET = 1800  # 30 m candidate-execution budget inside PERF_TIMEOUT = 2400 s (600 s headroom)
 PERF_WALL_CAP = 2100  # hard wall-clock safety cap inside PERF_TIMEOUT = 2400 s
 DEADLINE = float("inf")
@@ -38,7 +41,7 @@ ROOT, INPUTS = "/tmp/perf", "/tmp/perf-in"
 GOLD_ROOT = os.environ.get("PERF_GOLD_ROOT", "/var/lib/openscad-grade/perf-gold")
 
 
-def env_for(home, display=None, xauth=None):
+def env_for(home, display=None, xauth=None, tmpdir=None):
     e = {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "HOME": home,
@@ -48,6 +51,8 @@ def env_for(home, display=None, xauth=None):
     }
     if xauth:
         e["XAUTHORITY"] = xauth
+    if tmpdir:
+        e["TMPDIR"] = tmpdir
     return e
 
 
@@ -63,37 +68,94 @@ def timed(argv, cwd, env, timeout, user):
         else {"preexec_fn": nonet.install}
     )
     t = time.monotonic()
-    err = ""
+    err_buf = bytearray()
+    proc = None
+    sel = selectors.DefaultSelector()
     try:
-        p = subprocess.run(
+        proc = subprocess.Popen(
             argv,
             cwd=cwd,
             env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             stdin=subprocess.DEVNULL,
-            timeout=timeout,
-            check=False,
+            start_new_session=True,
             **kw,
         )
-        rc = p.returncode
-        err = (p.stderr or b"").decode("utf-8", errors="replace").strip()[:300]
-    except subprocess.TimeoutExpired:
-        rc = "timeout"
+        assert proc.stderr is not None
+        os.set_blocking(proc.stderr.fileno(), False)
+        sel.register(proc.stderr, selectors.EVENT_READ)
+        deadline = t + timeout
+        timed_out = False
+        while sel.get_map():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                timed_out = True
+                break
+            for key, _ in sel.select(min(left, 0.2)):
+                fd = key.fileobj.fileno()
+                try:
+                    chunk = os.read(fd, 65536)
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    chunk = b""
+                if not chunk:
+                    sel.unregister(key.fileobj)
+                    continue
+                rem = MAX_STDERR_BYTES - len(err_buf)
+                if rem > 0:
+                    err_buf.extend(chunk[:rem])
+        if timed_out:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            rc = "timeout"
+        else:
+            left = max(0.1, deadline - time.monotonic())
+            try:
+                proc.wait(timeout=left)
+                rc = proc.returncode
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+                rc = "timeout"
+        err = err_buf.decode("utf-8", errors="replace").strip()[:300]
     except OSError as e:
         rc = f"exec-error {e.errno}"
         err = str(e)[:300]
+    finally:
+        sel.close()
+        if proc is not None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            if proc.stderr is not None:
+                try:
+                    proc.stderr.close()
+                except OSError:
+                    pass
+            if proc.poll() is None:
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
     return rc, time.monotonic() - t, err
 
 
 def fresh(path, owner):
     shutil.rmtree(path, ignore_errors=True)
     os.makedirs(path)
-    for sub in ("out", "home"):
+    for sub in ("out", "home", "tmp"):
         os.makedirs(f"{path}/{sub}")
     if owner:
-        for d in (path, f"{path}/out", f"{path}/home"):
+        for d in (path, f"{path}/out", f"{path}/home", f"{path}/tmp"):
             os.chown(d, owner, owner)
+        os.chmod(path, 0o700)
 
 
 def gold_run(gold, name, scad, args, outputs):
@@ -127,8 +189,8 @@ def gold_run(gold, name, scad, args, outputs):
     return rc, best, files
 
 
-def cand_run(cand, name, scad, args, outputs, limit):
-    d = f"{ROOT}/{name}"
+def cand_run(cand, name, scad, args, outputs, limit, attempt=0):
+    d = f"{ROOT}/{name}-try{attempt}"
     fresh(d, RUN_AS)
     sub_xauth = ""
     if SUB_XAUTH and os.path.isfile(SUB_XAUTH):
@@ -141,7 +203,7 @@ def cand_run(cand, name, scad, args, outputs, limit):
     rc, t, _err = timed(
         argv,
         f"{d}/out",
-        env_for(f"{d}/home", xauth=sub_xauth),
+        env_for(f"{d}/home", xauth=sub_xauth, tmpdir=f"{d}/tmp"),
         min(TIMEOUT, limit * 2 + 5),
         user=True,
     )
@@ -150,7 +212,9 @@ def cand_run(cand, name, scad, args, outputs, limit):
         got = safeio.read_files([f"{d}/out/{n}" for n in outputs])
     except OSError:
         got = {}
-    return rc, t, {n: got.get(f"{d}/out/{n}") for n in outputs}
+    out_files = {n: got.get(f"{d}/out/{n}") for n in outputs}
+    shutil.rmtree(d, ignore_errors=True)
+    return rc, t, out_files
 
 
 def main():
@@ -211,7 +275,26 @@ def main():
             continue
         best, checks = None, {}
         for attempt in range(2):
-            rc, t, files = cand_run(a.candidate, name, scad, args, outputs, limit)
+            if attempt > 0 and RUN_AS:
+                subprocess.run(["pkill", "-KILL", "-u", str(RUN_AS)], check=False)
+                for base in ("/tmp", "/var/tmp", "/dev/shm"):
+                    if os.path.isdir(base):
+                        subprocess.run(
+                            [
+                                "find",
+                                base,
+                                "-mindepth",
+                                "1",
+                                "-xdev",
+                                "-uid",
+                                str(RUN_AS),
+                                "-delete",
+                            ],
+                            check=False,
+                        )
+            rc, t, files = cand_run(
+                a.candidate, name, scad, args, outputs, limit, attempt=attempt
+            )
             cand_elapsed += t
             best = t if best is None else min(best, t)
             checks = {"rc": [str(rc) == str(g_rc), f"{rc} vs {g_rc}"]}

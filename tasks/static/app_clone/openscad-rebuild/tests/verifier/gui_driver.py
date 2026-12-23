@@ -692,7 +692,8 @@ def main():
         if kind == stat.S_IFREG and before.get(os.path.relpath(f, work)) != mtime
     ]
     conf = f"{home}/.config/OpenSCAD/OpenSCAD.conf"
-    got = safeio.read_files(changed + [conf], uid=run_as)
+    # Read OpenSCAD.conf FIRST so large workspace exports cannot starve it via MAX_TOTAL_READ.
+    got = safeio.read_files([conf] + changed, uid=run_as)
     for full in changed:
         if got.get(full) is not None:
             dst = f"{out}/files/{os.path.relpath(full, work)}"

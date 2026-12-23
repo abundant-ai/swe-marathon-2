@@ -20,10 +20,12 @@ import multiprocessing
 import os
 import pwd
 import re
+import selectors
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -85,7 +87,15 @@ SUMMARY_NOISE = re.compile(
     r"|CGAL Polyhedrons in cache|CGAL cache size|Used file cache size|Saved backup file"
     r"|Compiling design|Compile and preview finished)"
 )
-SUMMARY_MESH_COUNTS = re.compile(r"(?m)^(\s*(?:Vertices|Facets|Triangles):\s*)\d+")
+SUMMARY_MESH_COUNTS = re.compile(
+    r"(?m)^(\s*(?:Vertices|Facets|Triangles|Halfedges|Edges|Halffacets):\s*)\d+"
+)
+CLI_STDERR_NOISE = re.compile(
+    r"^\s*(Total rendering time|Rendering finished|Geometries in cache|Geometry cache size"
+    r"|CGAL Polyhedrons in cache|CGAL cache size|Used file cache size|Saved backup file)"
+)
+MAX_STDOUT_BYTES = 64 << 20
+MAX_STDERR_BYTES = 8 << 20
 CACHE_SUMMARY_LINE = re.compile(
     r"(?m)^\s*(?:Geometries in cache|Geometry cache size|CGAL Polyhedrons in cache|CGAL cache size):"
 )
@@ -177,6 +187,122 @@ def schemes_sorted(text):
                 + ls[j:]
             )
     return text
+
+
+def normalise_cli_stderr(text: str) -> str:
+    """Normalise CLI stderr (help/version/errors): drop blank/timing/cache lines, normalize mesh counts."""
+    text = TIMING.sub("", text)
+    kept = [
+        SUMMARY_MESH_COUNTS.sub(r"\1N", ln.rstrip())
+        for ln in text.splitlines()
+        if ln.strip() and not CLI_STDERR_NOISE.match(ln)
+    ]
+    return schemes_sorted("\n".join(kept))
+
+
+def _run_bounded(
+    argv: list[str],
+    *,
+    cwd: str,
+    env: dict[str, str],
+    input_bytes: bytes = b"",
+    timeout: float = TIMEOUT,
+    max_stdout: int = MAX_STDOUT_BYTES,
+    max_stderr: int = MAX_STDERR_BYTES,
+    as_sub: bool = True,
+    uid: int | None = None,
+) -> tuple[int | str, bytes, bytes]:
+    """Run argv in its own process group with bounded stdout/stderr capture and deadlock-free timeout."""
+    stdin_fh = None
+    proc = None
+    sel = selectors.DefaultSelector()
+    out_buf = bytearray()
+    err_buf = bytearray()
+    try:
+        if input_bytes:
+            stdin_fh = tempfile.TemporaryFile()  # noqa: SIM115
+            stdin_fh.write(input_bytes)
+            stdin_fh.seek(0)
+            stdin_arg = stdin_fh
+        else:
+            stdin_arg = subprocess.DEVNULL
+        kw = as_user(uid) if as_sub else {}
+        proc = subprocess.Popen(
+            argv,
+            cwd=cwd,
+            env=env,
+            stdin=stdin_arg,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+            **kw,
+        )
+        assert proc.stdout is not None and proc.stderr is not None
+        os.set_blocking(proc.stdout.fileno(), False)
+        os.set_blocking(proc.stderr.fileno(), False)
+        sel.register(proc.stdout, selectors.EVENT_READ, (out_buf, max_stdout))
+        sel.register(proc.stderr, selectors.EVENT_READ, (err_buf, max_stderr))
+        deadline = time.monotonic() + timeout
+        timed_out = False
+        while sel.get_map():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                timed_out = True
+                break
+            events = sel.select(min(left, 0.2))
+            for key, _ in events:
+                buf, cap = key.data
+                fd = key.fileobj.fileno()
+                try:
+                    chunk = os.read(fd, 65536)
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    chunk = b""
+                if not chunk:
+                    sel.unregister(key.fileobj)
+                    continue
+                rem = cap - len(buf)
+                if rem > 0:
+                    buf.extend(chunk[:rem])
+        if timed_out:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            return "timeout", bytes(out_buf), bytes(err_buf)
+        left = max(0.1, deadline - time.monotonic())
+        try:
+            proc.wait(timeout=left)
+            return proc.returncode, bytes(out_buf), bytes(err_buf)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            return "timeout", bytes(out_buf), bytes(err_buf)
+    except OSError as e:
+        return f"exec-error {e.errno}", b"", b""
+    finally:
+        sel.close()
+        if proc is not None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            for stream in (proc.stdout, proc.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+            if proc.poll() is None:
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+        if stdin_fh is not None:
+            stdin_fh.close()
 
 
 def run_case(case, rec_dir, args, master):
@@ -285,50 +411,15 @@ def run_case(case, rec_dir, args, master):
             if data is None:
                 rc, so, se = "stdin refused", b"", b""
                 break
-            proc = None
-            try:
-                proc = subprocess.Popen(
-                    [args.candidate] + argv,
-                    cwd=out,
-                    env=env,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    start_new_session=True,
-                    **as_user(WORKER_UID),
-                )
-                try:
-                    so, se = proc.communicate(input=data, timeout=TIMEOUT)
-                    rc = proc.returncode
-                except subprocess.TimeoutExpired:
-                    try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    try:
-                        so, se = proc.communicate(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        for stream in (proc.stdin, proc.stdout, proc.stderr):
-                            if stream is not None:
-                                try:
-                                    stream.close()
-                                except OSError:
-                                    pass
-                        so, se = b"", b""
-                    rc = "timeout"
-            except OSError as e:
-                rc, so, se = f"exec-error {e.errno}", b"", b""
-            finally:
-                if proc is not None:
-                    try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    if proc.poll() is None:
-                        try:
-                            proc.wait(timeout=5)
-                        except subprocess.TimeoutExpired:
-                            pass
+            rc, so, se = _run_bounded(
+                [args.candidate] + argv,
+                cwd=out,
+                env=env,
+                input_bytes=data,
+                timeout=TIMEOUT,
+                as_sub=True,
+                uid=WORKER_UID,
+            )
             if XFAIL not in se:
                 break
             time.sleep(1)
@@ -402,15 +493,22 @@ def run_case(case, rec_dir, args, master):
         else:
             g_out = b""
         # 3MF and PDF bytes vary between runs of the gold; they are compared by content
-        fmt = None  # the last --export-format names what stdout holds
+        fmt = None  # the last --export-format names what stdout holds when -o - is used
+        stdout_is_export = False
         for i, x in enumerate(argv):
             if x.startswith("--export-format="):
                 fmt = x.split("=", 1)[1]
             elif x == "--export-format" and i + 1 < len(argv):
                 fmt = argv[i + 1]
+            elif (x == "-o" and i + 1 < len(argv) and argv[i + 1] == "-") or x == "-o-":
+                stdout_is_export = True
+        stdout_is_json = g_out.lstrip()[:1] == b"{"
         out_name = (
             f"stdout.{fmt.lower()}"
-            if fmt and re.fullmatch(r"[A-Za-z0-9]+", fmt)
+            if stdout_is_export
+            and not stdout_is_json
+            and fmt
+            and re.fullmatch(r"[A-Za-z0-9]+", fmt)
             else "stdout"
         )
         if stab["stdout"] or g_out[:2] == b"PK" or g_out[:5] == b"%PDF-":
@@ -439,15 +537,11 @@ def run_case(case, rec_dir, args, master):
             and gold_stderr_raw is not None
         ):
             # the command line's own text (help, version, argument errors, import-unlimit diagnostics)
-            # is on stderr; other stderr lines (cache sizes, system details) vary with the machine
-            def lines(t):  # the recording keeps no blank lines
-                return schemes_sorted(
-                    "\n".join(l.rstrip() for l in t.splitlines() if l.strip())
-                )
-
-            ge = TIMING.sub("", gold_stderr_raw)
+            # is on stderr; strip volatile cache/timing lines and normalize mesh counts
             checks["stderr"] = compare(
-                "stderr.txt", lines(ge).encode(), lines(err).encode()
+                "stderr.txt",
+                normalise_cli_stderr(gold_stderr_raw).encode(),
+                normalise_cli_stderr(err).encode(),
             )
         # Quiet mode (-q / --quiet): when gold emitted no non-timing stderr, candidate must also stay quiet
         is_quiet = any(a in ("-q", "--quiet") for a in st["argv"])
@@ -548,51 +642,14 @@ def _run_live_one(bin_path, argv, work_dir, home_dir, *, as_sub: bool, uid: int)
         if uid:
             os.chown(xauth_dst, uid, uid)
         env["XAUTHORITY"] = xauth_dst
-    kw = as_user(uid) if as_sub else {}
-    proc = None
-    try:
-        proc = subprocess.Popen(
-            [bin_path] + argv,
-            cwd=work_dir,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-            **kw,
-        )
-        try:
-            so, se = proc.communicate(timeout=TIMEOUT)
-            return proc.returncode, so, se
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            try:
-                so, se = proc.communicate(timeout=5)
-            except subprocess.TimeoutExpired:
-                for stream in (proc.stdin, proc.stdout, proc.stderr):
-                    if stream is not None:
-                        try:
-                            stream.close()
-                        except OSError:
-                            pass
-                so, se = b"", b""
-            return "timeout", so, se
-    except OSError as e:
-        return f"exec-error {e.errno}", b"", b""
-    finally:
-        if proc is not None:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            if proc.poll() is None:
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    pass
+    return _run_bounded(
+        [bin_path] + argv,
+        cwd=work_dir,
+        env=env,
+        timeout=TIMEOUT,
+        as_sub=as_sub,
+        uid=uid,
+    )
 
 
 def run_live_gold_checks(gold_bin: str, cand_bin: str, uid: int = RUN_AS) -> list[dict]:
