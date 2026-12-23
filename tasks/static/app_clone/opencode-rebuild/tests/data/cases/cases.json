@@ -2968,9 +2968,7 @@
               "cwd": "${WORK}"
             }
           },
-          "check_contains": [
-            "${acp_sid}"
-          ]
+          "check_session_id_in_list": "${acp_sid}"
         },
         {
           "request": {

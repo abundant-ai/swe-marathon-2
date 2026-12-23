@@ -831,7 +831,7 @@ def build_cases() -> list[dict[str, Any]]:
             },
             {
                 "request": {"jsonrpc": "2.0", "id": 4, "method": "session/list", "params": {"cwd": "${WORK}"}},
-                "check_contains": ["${acp_sid}"],
+                "check_session_id_in_list": "${acp_sid}",
             },
             {
                 "request": {"jsonrpc": "2.0", "id": 5, "method": "session/load", "params": {"sessionId": "${acp_sid}", "cwd": "${WORK}", "mcpServers": []}},

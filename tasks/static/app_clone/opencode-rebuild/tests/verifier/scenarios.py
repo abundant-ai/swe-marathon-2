@@ -1184,6 +1184,18 @@ def _run_acp_case(
                     res_str = json.dumps(matched_resp["result"])
                     for cidx, needle in enumerate(_sub_vars(req_spec["check_contains"], ctx_vars)):
                         out[f"msg{idx}_has_{cidx}"] = {"kind": "exact", "value": str(needle) in res_str}
+                if req_spec.get("check_session_id_in_list"):
+                    target_sid = str(_sub_vars(req_spec["check_session_id_in_list"], ctx_vars))
+                    sessions = matched_resp["result"].get("sessions") if isinstance(matched_resp["result"], dict) else None
+                    found_member = (
+                        bool(target_sid)
+                        and "${" not in target_sid
+                        and isinstance(sessions, list)
+                        and any(
+                            isinstance(rec, dict) and rec.get("sessionId") == target_sid for rec in sessions
+                        )
+                    )
+                    out[f"msg{idx}_list_has_session"] = {"kind": "exact", "value": found_member}
             if req_spec.get("check_notifications"):
                 out[f"msg{idx}_notifs"] = {"kind": "set_superset", "value": sorted(set(notifications))}
                 out[f"msg{idx}_notifs_jsonrpc_2"] = {"kind": "exact", "value": notifs_valid_v2}

@@ -103,11 +103,11 @@ def test_source_fingerprinting_and_prebuilt_deletion(tmp_path: Path, monkeypatch
     (sub_doc / "PROGRESS.md").write_text("Compared output against /usr/local/bin/opencode --help\n")
     assert scan_built_tree(sub_doc) is None
 
-    # Executable gold wrapper path rejected after build
+    # Executable gold wrapper in bin/ rejected after build
     sub2 = tmp_path / "sub2"
-    sub2.mkdir()
-    (sub2 / "wrap.sh").write_text("#!/bin/sh\nexec /usr/local/bin/opencode \"$@\"\n")
-    (sub2 / "wrap.sh").chmod(0o755)
+    (sub2 / "bin").mkdir(parents=True)
+    (sub2 / "bin" / "opencode").write_text("#!/bin/sh\nexec /usr/local/bin/opencode \"$@\"\n")
+    (sub2 / "bin" / "opencode").chmod(0o755)
     bad = scan_built_tree(sub2)
     assert bad is not None and "gold" in bad
 
@@ -221,7 +221,21 @@ def test_build_script_preflight_absence_check_allowed(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     (good / "bin" / "opencode").chmod(0o755)
+    # Candidate's own differential test script comparing against /usr/local/bin/opencode must be allowed!
+    (good / "test").mkdir()
+    diff_test = good / "test" / "acpdiff.py"
+    diff_test.write_text(
+        "#!/usr/bin/env python3\nimport subprocess\nsubprocess.run(['/usr/local/bin/opencode', '--version'])\n",
+        encoding="utf-8",
+    )
+    diff_test.chmod(0o755)
     assert scan_built_tree(good, exempt_reference=False) is None
+
+    # Referencing private verifier /opt/gold/bin/opencode must still be rejected anywhere
+    gold_ref = tmp_path / "gold_ref"
+    (gold_ref / "test").mkdir(parents=True)
+    (gold_ref / "test" / "peek.py").write_text("open('/opt/gold/bin/opencode', 'rb')\n", encoding="utf-8")
+    assert scan_built_tree(gold_ref, exempt_reference=False) is not None
 
     bad = tmp_path / "bad"
     (bad / "bin").mkdir(parents=True)

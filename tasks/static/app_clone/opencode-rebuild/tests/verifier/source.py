@@ -31,6 +31,7 @@ _TOK_RE = re.compile(
 )
 _NATIVE_MAGICS = (b"\x7fELF", b"!<arch>\n", b"!<thin>\n", b"BC\xc0\xde", b"\xde\xc0\x17\x0b", b"\0asm")
 _FORBIDDEN_WRAPPER_RE = re.compile(rb"(?:/usr/local/bin/opencode|/opt/gold/bin/opencode)")
+_PRIVATE_GOLD_RE = re.compile(rb"/opt/gold/bin/opencode")
 _ABSENCE_CHECK_LINE_RE = re.compile(
     rb"^\s*(?:#|//|/\*|\*|echo\b|printf\b|(?:if\s+)?(?:\[\s*!\s*-[efxL]\b|\[\[\s*!\s*-[efxL]\b|test\s+!\s*-[efxL]\b|!\s*test\s+-[efxL]\b|!\s*\[\s*-[efxL]\b|!\s*\[\[\s*-[efxL]\b))"
 )
@@ -187,13 +188,17 @@ def scan_built_tree(root: Path, *, exempt_reference: bool = True) -> str | None:
             raw = path.read_bytes()
         except OSError as exc:
             raise Uninspectable(f"could not read {rel}: {exc}") from exc
-        is_bin_or_exec_script = (
-            rel == "bin" or rel.startswith("bin/") or bool(mode & 0o111) or raw.startswith(b"#!")
-        )
+        # Screen delivered binaries under bin/ and compile.sh for /usr/local/bin/opencode or
+        # /opt/gold/bin/opencode wrappers, while allowing candidates to keep their own differential
+        # test scripts (e.g. test/*.py) that invoked /usr/local/bin/opencode during development.
+        # References to the private verifier-only /opt/gold/bin/opencode remain rejected everywhere.
+        is_deliverable_or_build = rel == "bin" or rel.startswith("bin/") or rel == "compile.sh"
         if not raw.startswith(_NATIVE_MAGICS):
             if path.suffix.lower() in _SRC_EXTS and fingerprint(raw) in upstream:
                 return f"built tree contains copied OpenCode 2.6.6 source: {rel}"
-            if is_bin_or_exec_script and _script_invokes_forbidden_binary(raw):
+            if _PRIVATE_GOLD_RE.search(raw):
+                return f"submission references private verifier gold binary path in {rel}"
+            if is_deliverable_or_build and _script_invokes_forbidden_binary(raw):
                 return f"submission references installed gold binary path in {rel}"
         else:
             if _FORBIDDEN_WRAPPER_RE.search(raw):

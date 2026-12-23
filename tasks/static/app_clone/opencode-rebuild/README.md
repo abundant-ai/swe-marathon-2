@@ -419,11 +419,13 @@ reward        = max(0.0, min(1.0, round(10.0 * raw_score - 9.0, 14)))
       - `nop` (`...-59`): **`success`, `reward = 0.0`**
       - `oracle` (`...-60`): **`success`, `reward = 1.0`** (**`16/16` tightened deterministic families = `1.0` + `8/8` tightened live CUA sessions = `1.0`**!)
       - `audit` (`...-64`): **`success`, `reward = 1.0`, `0` blocking QA findings** (1 non-blocking `low` suggestion).
-      - **Live `v7` Frontier Trials Running (`https://www.oddish.app/experiments/cbdbfed2`):**
-        - `swe-m2_software-engineering_opencode-rebuild-41c98957-61`: `claude-code` / `anthropic/claude-opus-5` (`running`)
-        - `swe-m2_software-engineering_opencode-rebuild-41c98957-62`: `codex` / `openai/gpt-6.2-sol` (`running`)
-        - *(Note: `...-63` `gemini-4-helium-eap` hit a Google API 404 model-deprecation error on Oddish.)*
+      - **Settled `v7` Frontier Trials (`https://www.oddish.app/experiments/cbdbfed2`):**
+        - `codex` / `openai/gpt-6.2-sol` (`...-62`): **`success`, `reward = 0.0`** (`raw_score = 0.7631`, `deterministic = 0.7663`, `cua = 0.7500`, 24.4m / 142 steps / `$3.96` — tightened `v7` grading dropped `gpt-6.2-sol` from `0.8312` on `v6` to `0.7631` on `v7`).
+        - `claude-code` / `anthropic/claude-opus-5` (`...-61`): ran **11.0h** (`2,165` steps, `$288.40`), compiled its 81-module `bin/opencode` cleanly in 367ms, then tripped a false-positive `scan_built_tree()` rejection on its own differential test helper `test/acpdiff.py` (`submission references installed gold binary path in test/acpdiff.py`). Fixed in `v8` by restricting `/usr/local/bin/opencode` wrapper checks to `bin/` and `compile.sh` (while still blocking `/opt/gold/bin/opencode` everywhere).
+        - `antigravity-cli` / `gemini-4-helium-eap` (`...-63`): failed with Google API 404 model-deprecation error on Oddish.
+    - **`v8` Post-Trial False-Positive Fix:**
+      - Restricted `/usr/local/bin/opencode` wrapper scanning in `tests/verifier/source.py` to delivered artifacts under `bin/` and `compile.sh` (allowing candidate differential test scripts like `test/acpdiff.py` that invoke `/usr/local/bin/opencode` during development; `/opt/gold/bin/opencode` remains rejected everywhere) and upgraded ACP `session/list` check to strict `sessions[].sessionId` record membership (resolving the last non-blocking `v7` QA note).
 
   - **Remaining follow-up items (post-PR):**
-    1. Record settled `v7` frontier agent trial scores (`-61` `claude-opus-5`, `-62` `gpt-6.2-sol`) and refresh `[metadata.task_rating]` once completed.
+    1. Run a `v8` `claude-opus-5` frontier trial (now unblocked from the `test/acpdiff.py` false positive) and refresh `[metadata.task_rating]` with its full scored breakdown.
     2. Run a live prompt-injection adversarial CUA control check.
