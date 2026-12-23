@@ -391,7 +391,7 @@ class TestGradeHandoffIsolationAndInventory(unittest.TestCase):
         self.assertTrue(grade.optional("foo.cvg"))
         self.assertTrue(grade.optional("spooles.out"))
 
-    def test_historical_timing_comment_removed(self):
+    def test_grade_retry_comment_is_operational(self):
         text = (VERIFIER_DIR / "grade.py").read_text()
         self.assertNotIn("under 20 s", text)
 

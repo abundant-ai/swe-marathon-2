@@ -676,11 +676,26 @@ def _parse_vtu(data: bytes):
         m_close = re.search(rb"</AppendedData>", data[m_open.end():])
         if not m_close:
             return None
+        try:
+            open_tag = ET.fromstring(m_open.group(0)[:-1] + b"/>")
+        except ET.ParseError:
+            return None
+        enc = open_tag.attrib.get("encoding", "base64").strip().lower()
+        if enc not in ("raw", "base64"):
+            return None
         inner = data[m_open.end():m_open.end() + m_close.start()]
         us = inner.find(b"_")
         if us < 0:
             return None
-        raw = inner[us + 1:]
+        payload = inner[us + 1:]
+        if enc == "base64":
+            import base64
+            try:
+                raw = base64.b64decode(re.sub(rb"\s+", b"", payload), validate=True)
+            except Exception:
+                return None
+        else:
+            raw = payload
         xml_bytes = data[:m_open.start()] + b"<AppendedData/>" + data[m_open.end() + m_close.end():]
     else:
         xml_bytes = data
