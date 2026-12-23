@@ -20,6 +20,7 @@
 # the submission needs root: cua_broker.py does that on the observer's request (the /cua/bin
 # launchers). Screenshots, the judge and all model calls stay in the root process.
 set -uo pipefail
+[ -z "${SSL_CERT_FILE:-}" ] && [ -f /etc/ssl/certs/ca-certificates.crt ] && export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 here=$(cd "$(dirname "$0")" && pwd)
 UX=/logs/verifier/ux
 OBS=10002
@@ -32,6 +33,8 @@ getent passwd $OBS >/dev/null || useradd --uid $OBS --gid $OBS --no-create-home 
 rm -rf /cua && mkdir -p /cua/models /cua/sub /cua/ref /cua/home-sub /cua/home-ref /cua/home-obs /cua/bin \
   /cua/gold/bin /cua/broker
 chmod 755 /cua /cua/bin /cua/models
+[ -r /data/examples/result.frd ] && [ -r /data/examples/geometry.fbd ] \
+  || { echo "required upstream examples missing under /data/examples" >&2; exit 1; }
 cp /data/examples/result.frd /data/examples/geometry.fbd /cua/models/
 cp /cua/models/* /cua/sub/; cp /cua/models/* /cua/ref/
 chmod 644 /cua/models/* /cua/sub/* /cua/ref/*   # /data is root-only: the copies keep its 0600 otherwise
@@ -48,11 +51,14 @@ cp /opt/gold/bin/cgx /opt/gold/bin/ccx /cua/gold/bin/ && chown -R root:$OBS /cua
   && chmod 710 /cua/gold /cua/gold/bin /cua/gold/bin/cgx /cua/gold/bin/ccx \
   || { echo "cannot install the reference binaries" >&2; exit 1; }
 # The submission's tree stays root's and unwritable; only the submission's group may enter it (the
-# observer could otherwise run the submission as itself).
+# observer could otherwise run the submission as itself). Also hide /app/tests and /app/docs from
+# runtime submission processes (defense-in-depth alongside verify.py).
 chown root:10001 /app/rebuild && chmod 750 /app/rebuild
+for p in /app/tests /app/docs; do [ -e "$p" ] && [ ! -L "$p" ] && chown root:root "$p" && chmod 700 "$p"; done
 # The broker: root, reachable by root and the observer's group only.
 chown root:$OBS /cua/broker && chmod 750 /cua/broker
 cp "$here/cua_broker.py" /cua/bin/cua-call
+install -m 644 "$here/../verifier/nonet.py" /cua/bin/nonet.py
 # Launchers. cgx reads its command line from the terminal it was started in, so each program opens
 # with its own xterm. The submission runs as its own user, with nothing of this environment (no
 # credentials), on the nested display (the broker starts it); the reference as the observer, on the
@@ -78,7 +84,10 @@ exec env -i PATH=/usr/bin:/bin DISPLAY="${DISPLAY:-:1}" HOME=/cua/home-ref LC_AL
 EOF
 cat > /cua/bin/run-reference-ccx <<'EOF'
 #!/bin/sh
-exec env -i PATH=/usr/bin:/bin HOME=/cua/home-ref LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 /cua/gold/bin/ccx "$@"
+env -i PATH=/usr/bin:/bin HOME=/cua/home-ref LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 /cua/gold/bin/ccx "$@"
+rc=$?
+printf '%s ref ccx %s -> exit=%s\n' "$(date +%H:%M:%S)" "$*" "$rc" >> /cua/home-obs/ccx-runs.log
+exit $rc
 EOF
 # Exact pointer and key input in one program's graphics window, at window-relative pixels, so the
 # same pick or menu lands on the same spot in both programs:
@@ -138,62 +147,15 @@ for step in sys.argv[2:]:
 g = " ".join(xdo("getwindowgeometry", win).stdout.split())
 print(f"done in window {win}: {g}")
 EOF
-# File evidence for the judge: /cua/bin/inspect TOOL [options] FILE... runs a read-only tool on
-# files directly in /cua/sub, /cua/ref or /cua/models. Each file is opened without following links
-# (a link the submission plants cannot stand in for another file), must be a regular file, and is
-# copied into a private folder of the observer's first; the tool runs on the copies. The judge
-# reads the output of an inspect command run on its own, and of no other command.
-cat > /cua/bin/inspect <<'EOF'
-#!/usr/bin/python3 -I
-"""inspect TOOL [options] FILE...: a read-only tool on files directly in /cua/sub, /cua/ref or
-/cua/models (shown as sub/NAME, ref/NAME, models/NAME). Links are not followed.
-TOOL: ls head tail cat wc diff cmp file identify md5sum grep"""
-import os, shutil, stat, subprocess, sys, tempfile
-TOOLS = {"ls", "head", "tail", "cat", "wc", "diff", "cmp", "file", "identify", "md5sum", "grep"}
-ROOTS = ("/cua/sub", "/cua/ref", "/cua/models")
-MAX = 256 * 2**20
-if len(sys.argv) < 3 or sys.argv[1] not in TOOLS:
-    sys.exit(__doc__)
-td = tempfile.mkdtemp(prefix="inspect.", dir=os.environ.get("HOME") or None)
-args, rc = [], 0
-try:
-    for a in sys.argv[2:]:
-        p = os.path.normpath(os.path.join(os.getcwd(), a))
-        parent, name = os.path.split(p)
-        if a.startswith("-") or not ("/" in a or os.path.lexists(p)):
-            args.append(a)                       # an option, a number or a pattern
-        elif p in ROOTS and sys.argv[1] == "ls":
-            args.append(p)                       # a listing of the folder itself: names and sizes only
-        elif parent in ROOTS and name:
-            side = os.path.basename(parent)
-            os.makedirs(os.path.join(td, side), exist_ok=True)
-            args.append(os.path.join(side, name))
-            try:
-                fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            except FileNotFoundError:
-                continue                         # the tool reports the missing file itself
-            except OSError as e:
-                sys.exit(f"inspect: {a}: {e.strerror} (links are not followed)")
-            with os.fdopen(fd, "rb") as fi:
-                st = os.fstat(fi.fileno())
-                if not stat.S_ISREG(st.st_mode) or st.st_size > MAX:
-                    sys.exit(f"inspect: {a}: not a regular file, or larger than {MAX} bytes")
-                with open(os.path.join(td, side, name), "wb") as fo:
-                    shutil.copyfileobj(fi, fo)
-        else:
-            sys.exit(f"inspect: {a}: only files directly in {', '.join(ROOTS)}")
-    try:
-        r = subprocess.run([sys.argv[1], *args], cwd=td, capture_output=True, timeout=60, stdin=subprocess.DEVNULL,
-                           env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8", "HOME": td})
-        sys.stdout.buffer.write(r.stdout[:1 << 20]); sys.stderr.buffer.write(r.stderr[:1 << 16])
-        rc = r.returncode
-    except subprocess.TimeoutExpired:
-        print("inspect: timed out", file=sys.stderr); rc = 124
-finally:
-    shutil.rmtree(td, ignore_errors=True)
-sys.exit(rc)
-EOF
-chmod 755 /cua/bin/*
+# File evidence for the judge: /cua/bin/inspect TOOL [options] FILE... runs a confined read-only
+# tool on files directly in /cua/sub, /cua/ref or /cua/models (opened via directory fd + O_NOFOLLOW
+# + regular-file check, copied into a private folder first). Also provides imgcmp (strict PNG/PS
+# decode + pixel comparison), meshcmp (record-aware mesh/BC/FBD comparison) and ccx-log (trusted
+# solver launch exit codes). The judge reads the output of an inspect command run on its own.
+install -m 755 "$here/inspect_tool.py" /cua/bin/inspect
+chmod 755 /cua/bin/run-submission /cua/bin/run-submission-ccx /cua/bin/stop-submission \
+  /cua/bin/run-reference /cua/bin/run-reference-ccx /cua/bin/at /cua/bin/cua-call /cua/bin/inspect
+chmod 644 /cua/bin/nonet.py
 python3 "$here/make_models.py" /cua/models || { echo "model generation failed" >&2; exit 1; }
 cp -n /cua/models/* /cua/sub/; cp -n /cua/models/* /cua/ref/; chmod 644 /cua/sub/* /cua/ref/*
 chown $OBS:$OBS /cua/sub/* /cua/ref/*
@@ -257,6 +219,7 @@ as_obs 'env | grep -qiE "key|token|secret|password|credential"' && leaks="$leaks
 # and as the submission's user: the reference not runnable, its own tree not writable
 as_sub() { setpriv --reuid=10001 --regid=10001 --clear-groups --no-new-privs env -i PATH=/usr/bin:/bin /bin/sh -c "$1"; }
 as_sub 'test -x /cua/gold/bin/cgx || test -x /cua/gold/bin/ccx || test -r /cua/gold/bin/cgx' && leaks="$leaks (the reference runnable by the submission)"
+as_sub 'test -r /app/tests || test -r /app/docs' && leaks="$leaks (/app/tests or /app/docs readable by the submission)"
 as_sub 'test -w /app/rebuild || test -w /app/rebuild/bin' && leaks="$leaks (/app/rebuild writable by the submission)"
 as_sub 'test -x /app/rebuild/bin/cgx' || leaks="$leaks (the submission cannot run its own cgx)"
 echo "observer_uid=$OBS observer_confinement=${leaks:-ok}" >> "$UX/isolation.txt"

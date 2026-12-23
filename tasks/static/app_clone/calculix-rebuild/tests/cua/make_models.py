@@ -85,9 +85,9 @@ def mixed(p: dict) -> str:
     nodes, elems, sets = [], [], {}
     def node(x, y, z):
         nodes.append((x, y, z)); return len(nodes)
-    def mid(i, j):
+    def mid(i, j, dx=0.0, dy=0.0, dz=0.0):
         (x1, y1, z1), (x2, y2, z2) = nodes[i - 1], nodes[j - 1]
-        return node((x1 + x2) / 2, (y1 + y2) / 2, (z1 + z2) / 2)
+        return node((x1 + x2) / 2 + dx, (y1 + y2) / 2 + dy, (z1 + z2) / 2 + dz)
     x0 = 0.0
     def block(x, quad):
         c = [node(x, 0, 0), node(x + a, 0, 0), node(x + a, a, 0), node(x, a, 0),
@@ -109,17 +109,22 @@ def mixed(p: dict) -> str:
     def quad4(x, quad):
         c = [node(x, 0, 0), node(x + a, 0, 0), node(x + a, a, 0), node(x, a, 0)]
         if quad:
-            c += [mid(c[i], c[j]) for i, j in ((0, 1), (1, 2), (2, 3), (3, 0))]
+            # Bow midside nodes smoothly outward and upward so quadratic curvature is unmistakable.
+            bow = 0.15 * a
+            offsets = ((0.0, -bow, bow), (bow, 0.0, bow), (0.0, bow, bow), (-bow, 0.0, bow))
+            c += [mid(c[i], c[j], *off) for (i, j), off in zip(((0, 1), (1, 2), (2, 3), (3, 0)), offsets)]
         return c
     def tri(x, quad):
         c = [node(x, 0, 0), node(x + a, 0, 0), node(x, a, 0)]
         if quad:
-            c += [mid(c[i], c[j]) for i, j in ((0, 1), (1, 2), (2, 0))]
+            bow = 0.15 * a
+            offsets = ((0.0, -bow, bow), (0.12 * a, 0.12 * a, bow), (-bow, 0.0, bow))
+            c += [mid(c[i], c[j], *off) for (i, j), off in zip(((0, 1), (1, 2), (2, 0)), offsets)]
         return c
     def beam(x, quad):
         c = [node(x, 0, 0)]
         if quad:
-            c.append(node(x + a / 2, a / 2, 0))
+            c.append(node(x + a / 2, a / 2, 0.2 * a))
         c.append(node(x + a, a, 0))
         return c
     shapes = [("C3D8", block, False), ("C3D20", block, True), ("C3D6", wedge, False), ("C3D15", wedge, True),

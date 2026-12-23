@@ -46,7 +46,9 @@ def is_binary(b: bytes) -> bool:
 
 
 def gradable_binary(name: str, b: bytes) -> bool:
-    """A binary output that is compared: an .frd file that decodes."""
+    """A binary output that is compared: an .frd or .vtu file that decodes."""
+    if name.endswith(".vtu"):
+        return _parse_vtu(b) is not None
     if not name.endswith(".frd"):
         return False
     try:
@@ -61,6 +63,8 @@ def kind_of(name: str) -> str:
         return "ccx-stdout"
     if name.endswith(".frd"):
         return "frd"
+    if name.endswith(".vtu"):
+        return "vtu"
     return "text"
 
 
@@ -101,6 +105,47 @@ def output_kind(name: str, case: dict) -> str:
 
 def _tokens(line):
     return line.split()
+
+
+def _num_parts(tok: str):
+    """Return (int_digits, frac_digits, has_dot, has_exp) for a numeric token, or None."""
+    s = tok.strip()
+    if not s or not REAL.match(s):
+        return None
+    if s[0] in "+-":
+        s = s[1:]
+    m = re.match(r"^(\d*)(?:\.(\d*))?(?:([eEdD])[-+]?\d+)?$", s)
+    if not m:
+        return None
+    int_p, frac_p, exp_p = m.group(1) or "", m.group(2), m.group(3)
+    return int_p, (frac_p or ""), frac_p is not None, exp_p is not None
+
+
+def _num_format_ok(gold_tok: str, cand_tok: str, strict_frd: bool = False) -> bool:
+    """Verify the candidate preserves numeric notation and printed precision of the gold token.
+    Allows Fortran 0.XXXXXXE+01 vs C X.XXXXXE+00 normalization while rejecting truncated decimal
+    places (e.g. 3 digits where gold prints 5) or bare integers where gold prints scientific/real."""
+    gs, cs = gold_tok.strip(), cand_tok.strip()
+    if gs == cs:
+        return True
+    gp, cp = _num_parts(gs), _num_parts(cs)
+    if gp is None or cp is None:
+        return True
+    g_int, g_frac, g_dot, g_exp = gp
+    c_int, c_frac, c_dot, c_exp = cp
+    if g_exp:
+        if not c_exp or (g_dot and not c_dot):
+            return False
+        # Allow 1 fewer fractional digit only when gold uses Fortran 0.xxxxE+yy and cand uses C x.xxxE+yy
+        g_leading_zero = (g_int == "0" or g_int == "") and any(ch != "0" for ch in g_frac)
+        c_leading_nonzero = bool(c_int) and c_int != "0"
+        min_frac = len(g_frac) - (1 if g_leading_zero and c_leading_nonzero else 0)
+        return len(c_frac) >= min_frac
+    if strict_frd and g_dot:
+        if not c_dot:
+            return False
+        return len(c_frac) >= len(g_frac)
+    return True
 
 
 def _is_real(t):
@@ -308,6 +353,8 @@ def compare_text(gold: bytes, cand: bytes):
                 if _is_real(a):
                     if not REAL.match(b):
                         return False, f"line {i + 1}: '{b}' is not a number (gold '{a}')"
+                    if not _num_format_ok(a, b, strict_frd=False):
+                        return False, f"line {i + 1}: numeric format/precision of '{b}' does not match gold '{a}'"
                     if not _close(_to_float(a), _to_float(b), col[k], xmax):
                         return False, f"line {i + 1}: {b} vs gold {a} (column max {col[k]:.4g}, block max {xmax:.4g})"
                 elif a != b:
@@ -421,9 +468,11 @@ def compare_frd(gold: bytes, cand: bytes):
                 return False, f"line {i + 1}: values not in the gold's columns"
             if len(fa) != len(fb):
                 return False, f"line {i + 1}: {len(fb)} values != {len(fa)}"
-            for x, y in zip(fa, fb):   # each value spelled so that cgx reads all of it
+            for x, y in zip(fa, fb):   # each value spelled so that cgx reads all of it, with gold precision
                 if not FRDNUM.match(y.strip()) and y.strip() != x.strip():
                     return False, f"line {i + 1}: '{y.strip()}' is not a number cgx reads whole"
+                if not _num_format_ok(x, y, strict_frd=True):
+                    return False, f"line {i + 1}: precision/format of '{y.strip()}' does not match gold '{x.strip()}'"
             try:
                 cur["g"] += [float(x) for x in fa]; cur["c"] += [float(y) for y in fb]
             except ValueError:
@@ -490,33 +539,201 @@ MSG = re.compile(r"(?<![A-Za-z])(?:ERROR|WARNING)(?![A-Za-z])|\*INFO(?![A-Za-z])
 MSG_LINES = 12   # a message and the lines that continue it, at most
 
 
-def _messages(text: bytes):
-    """Message blocks: a line with ERROR, WARNING or *INFO and the non-blank lines after it that
-    continue it (up to a blank line or the next message), as stripped lines."""
-    out, cur = [], None
+# Fixed non-progress stream lines printed by ccx (banner, completion, usage, version) that are
+# outside solving progress and must appear on the same stream in order.
+_CCX_NON_PROGRESS = re.compile(
+    r"^(?:"
+    r"\*{20,}"
+    r"|CalculiX Version [0-9.]+.*"
+    r"|CalculiX comes with ABSOLUTELY NO WARRANTY\..*"
+    r"|software, and you are welcome to redistribute it under"
+    r"|certain conditions, see gpl\.htm"
+    r"|Job finished"
+    r"|Usage:\s+CalculiX.*"
+    r"|This is Version [0-9.]+.*"
+    r"|__{20,}"
+    r")$"
+)
+
+
+def _split_ccx_stream(text: bytes):
+    """Split a masked ccx stream into (message_blocks, non_message_nonblank_lines)."""
+    msgs, other, cur = [], [], None
     for l in masked(text).decode("latin-1").splitlines():
         if MSG.search(l):
             cur = [l.strip()]
-            out.append(cur)
+            msgs.append(cur)
         elif cur is not None and l.strip() and len(cur) < MSG_LINES:
             cur.append(l.strip())
         else:
             cur = None
-    return out
+            s = l.strip()
+            if s:
+                other.append(s)
+    return msgs, other
+
+
+def _messages(text: bytes):
+    """Message blocks: a line with ERROR, WARNING or *INFO and the non-blank lines after it that
+    continue it (up to a blank line or the next message), as stripped lines."""
+    return _split_ccx_stream(text)[0]
 
 
 def compare_ccx_stdout(gold: bytes, cand: bytes):
-    """Each of the gold's messages must be printed with all its lines; lines the candidate prints
-    right after them (its own progress text, without a blank line between) are not compared."""
-    g, c = _messages(gold), _messages(cand)
-    for i, (a, b) in enumerate(zip(g, c)):
+    """Compare a ccx output stream (stdout or stderr):
+    1. Every gold ERROR/WARNING/*INFO message block must appear in order with all its lines; extra
+       lines the candidate prints immediately after a gold block (progress text without a blank
+       line) are ignored.
+    2. If the gold stream has no non-blank lines after masking (e.g. stderr on normal runs), the
+       candidate stream must also have no non-blank lines.
+    3. Fixed non-progress lines (startup banner, warranty notice, Job finished, footer rules,
+       usage/version lines) must match in order on the same stream. Solving progress lines between
+       them are exempt."""
+    g_msgs, g_other = _split_ccx_stream(gold)
+    c_msgs, c_other = _split_ccx_stream(cand)
+    for i, (a, b) in enumerate(zip(g_msgs, c_msgs)):
         for k in range(len(a)):
             x = a[k] if k < len(a) else "(nothing)"
             y = b[k] if k < len(b) else "(nothing)"
             if x != y:
                 return False, f"message {i + 1}, line {k + 1}: '{y}' != gold '{x}'"
-    if len(g) != len(c):
-        return False, f"{len(c)} messages != {len(g)}"
+    if len(g_msgs) != len(c_msgs):
+        return False, f"{len(c_msgs)} messages != {len(g_msgs)}"
+    # Empty gold stream (e.g. normal stderr): candidate must not emit stray text on this stream.
+    if not g_msgs and not g_other:
+        if c_other:
+            return False, f"unexpected output on empty stream: '{c_other[0][:80]}'"
+        return True, "ok"
+    g_fixed = [l for l in g_other if _CCX_NON_PROGRESS.match(l)]
+    c_fixed = [l for l in c_other if _CCX_NON_PROGRESS.match(l)]
+    if g_fixed or c_fixed:
+        for i, (a, b) in enumerate(zip(g_fixed, c_fixed)):
+            if a != b:
+                return False, f"non-progress line {i + 1}: '{b}' != gold '{a}'"
+        if len(g_fixed) != len(c_fixed):
+            if len(c_fixed) < len(g_fixed):
+                return False, f"missing non-progress line: '{g_fixed[len(c_fixed)]}'"
+            return False, f"extra non-progress line: '{c_fixed[len(g_fixed)]}'"
+    return True, "ok"
+
+
+# ------------------------------------------------------------------ binary/xml vtu
+
+_VTU_STRUCT = {
+    "Float64": ("d", False),
+    "Float32": ("f", False),
+    "Int32": ("i", True),
+    "UInt32": ("I", True),
+    "Int64": ("q", True),
+    "UInt64": ("Q", True),
+    "Int16": ("h", True),
+    "UInt16": ("H", True),
+    "Int8": ("b", True),
+    "UInt8": ("B", True),
+}
+
+
+def _parse_vtu(data: bytes):
+    """Parse a VTK XML UnstructuredGrid (.vtu) with optional raw AppendedData.
+    Returns dict(pieces=..., arrays=[(path, meta, is_int, values), ...]) or None on invalid VTU."""
+    import struct
+    import xml.etree.ElementTree as ET
+    if not data or b"<VTKFile" not in data[:4096]:
+        return None
+    m_open = re.search(rb"<AppendedData\b[^>]*>", data)
+    raw = b""
+    if m_open:
+        m_close = re.search(rb"</AppendedData>", data[m_open.end():])
+        if not m_close:
+            return None
+        inner = data[m_open.end():m_open.end() + m_close.start()]
+        us = inner.find(b"_")
+        if us < 0:
+            return None
+        raw = inner[us + 1:]
+        xml_bytes = data[:m_open.start()] + b"<AppendedData/>" + data[m_open.end() + m_close.end():]
+    else:
+        xml_bytes = data
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError:
+        return None
+    if root.tag != "VTKFile" or root.attrib.get("type") != "UnstructuredGrid":
+        return None
+    endian = ">" if root.attrib.get("byte_order") == "BigEndian" else "<"
+    hdr_type = root.attrib.get("header_type", "UInt32")
+    hdr_code = "Q" if hdr_type == "UInt64" else "I"
+    hdr_size = struct.calcsize(endian + hdr_code)
+    pieces = []
+    arrays = []
+    for piece in root.findall(".//Piece"):
+        pieces.append((piece.attrib.get("NumberOfPoints"), piece.attrib.get("NumberOfCells")))
+    for parent in root.iter():
+        for child in parent:
+            if child.tag != "DataArray":
+                continue
+            dtype = child.attrib.get("type", "")
+            if dtype not in _VTU_STRUCT:
+                return None
+            code, is_int = _VTU_STRUCT[dtype]
+            fmt = child.attrib.get("format", "ascii")
+            name = child.attrib.get("Name", "")
+            ncomp = child.attrib.get("NumberOfComponents", "1")
+            meta = (parent.tag, name, dtype, ncomp, fmt)
+            if fmt == "ascii":
+                toks = (child.text or "").split()
+                try:
+                    vals = [int(t) if is_int else float(t) for t in toks]
+                except ValueError:
+                    return None
+                arrays.append((meta, is_int, vals))
+            elif fmt == "appended":
+                try:
+                    off = int(child.attrib["offset"])
+                except (KeyError, ValueError):
+                    return None
+                if off < 0 or off + hdr_size > len(raw):
+                    return None
+                nbytes = struct.unpack_from(endian + hdr_code, raw, off)[0]
+                item_sz = struct.calcsize(endian + code)
+                if nbytes % item_sz != 0 or off + hdr_size + nbytes > len(raw):
+                    return None
+                cnt = nbytes // item_sz
+                vals = list(struct.unpack_from(f"{endian}{cnt}{code}", raw, off + hdr_size))
+                arrays.append((meta, is_int, vals))
+            else:
+                return None
+    return {"pieces": pieces, "arrays": arrays}
+
+
+def compare_vtu(gold: bytes, cand: bytes):
+    """Compare two VTK XML UnstructuredGrid (.vtu) files structurally and numerically."""
+    if not cand:
+        return False, "empty VTU file"
+    g = _parse_vtu(gold)
+    if g is None:
+        return False, "gold VTU does not parse"
+    c = _parse_vtu(cand)
+    if c is None:
+        return False, "VTU does not parse"
+    if g["pieces"] != c["pieces"]:
+        return False, f"VTU pieces {c['pieces']} != gold {g['pieces']}"
+    if len(g["arrays"]) != len(c["arrays"]):
+        return False, f"VTU has {len(c['arrays'])} DataArrays != gold {len(g['arrays'])}"
+    for (gm, g_int, gv), (cm, _c_int, cv) in zip(g["arrays"], c["arrays"]):
+        if gm != cm:
+            return False, f"VTU DataArray {cm} != gold {gm}"
+        if len(gv) != len(cv):
+            return False, f"VTU DataArray {gm[1] or gm[0]} length {len(cv)} != gold {len(gv)}"
+        if g_int:
+            for idx, (x, y) in enumerate(zip(gv, cv)):
+                if x != y:
+                    return False, f"VTU DataArray {gm[1] or gm[0]}[{idx}] {y} != gold {x}"
+        else:
+            top = max((abs(x) for x in gv if x == x), default=0.0)
+            for idx, (x, y) in enumerate(zip(gv, cv)):
+                if not _close(x, y, top, top):
+                    return False, f"VTU DataArray {gm[1] or gm[0]}[{idx}] {y:.6g} vs gold {x:.6g} (max {top:.4g})"
     return True, "ok"
 
 
@@ -624,8 +841,10 @@ def frd_binary_to_text(data: bytes) -> bytes:
 
 
 def compare(name: str, gold: bytes, cand: bytes, kind: str = None):
-    """-> (ok, detail). Binary files compare as ok (not graded)."""
+    """-> (ok, detail). Private binary files compare as ok (not graded); .frd and .vtu are decoded."""
     kind = kind or kind_of(name)
+    if kind == "vtu":
+        return compare_vtu(gold, cand)
     if is_binary(gold):
         if kind != "frd":
             return True, "binary (not graded)"
@@ -649,7 +868,7 @@ def compare(name: str, gold: bytes, cand: bytes, kind: str = None):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("gold", type=Path); ap.add_argument("cand", type=Path)
-    ap.add_argument("--kind", choices=["frd", "text", "ccx-stdout"])
+    ap.add_argument("--kind", choices=["frd", "text", "ccx-stdout", "vtu"])
     a = ap.parse_args()
     ok, msg = compare(a.gold.name, a.gold.read_bytes(), a.cand.read_bytes(), a.kind)
     print("ok" if ok else f"DIFF: {msg}")

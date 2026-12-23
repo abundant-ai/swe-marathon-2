@@ -6,26 +6,36 @@
 FROM debian:trixie AS gold
 ARG JOBS=8
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      build-essential gfortran cmake curl ca-certificates bzip2 python3 \
-      libgl-dev libglu1-mesa-dev libx11-dev libxi-dev libxmu-dev libxext-dev libxt-dev \
-    && rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+    apt_opts="-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"; \
+    for attempt in 1 2 3 4 5; do \
+      if apt-get $apt_opts update && apt-get $apt_opts install -y --no-install-recommends --fix-missing \
+        build-essential gfortran cmake curl ca-certificates bzip2 python3 \
+        libgl-dev libglu1-mesa-dev libx11-dev libxi-dev libxmu-dev libxext-dev libxt-dev; then \
+        break; \
+      fi; \
+      if [ "$attempt" -eq 5 ]; then exit 1; fi; \
+      sleep $((attempt * 5)); \
+    done; \
+    rm -rf /var/lib/apt/lists/*
 WORKDIR /dl
 # Official CalculiX 2.24 sources (sha256 pinned, from www.dhondt.de).
 # LAPACK and arpack-ng come from GitHub release archives (dependencies, no git history), hence provenance-okay.
-RUN curl -fsSLO http://www.dhondt.de/ccx_2.24.src.tar.bz2 \
- && curl -fsSLO http://www.dhondt.de/ccx_2.24.test.tar.bz2 \
- && curl -fsSLO http://www.dhondt.de/ccx_2.24.fluidtest.tar.bz2 \
- && curl -fsSLO http://www.dhondt.de/ccx_2.24.SPOOLEScorrection.tar.bz2 \
- && curl -fsSLO http://www.dhondt.de/ccx_2.24.htm.tar.bz2 \
- && curl -fsSLO http://www.dhondt.de/cgx_2.24.all.tar.bz2 \
- && curl -fsSLO http://www.dhondt.de/cgx_2.24.exa.tar.bz2 \
- && curl -fsSLO http://www.dhondt.de/cgx_2.24.htm.tar.bz2 \
- && curl -fsSL -o spooles.2.2.tgz https://www.netlib.org/linalg/spooles/spooles.2.2.tgz \
+RUN set -eux; \
+    CURL_FLAGS="--retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 30 --max-time 300 -fsSL"; \
+    curl $CURL_FLAGS -O http://www.dhondt.de/ccx_2.24.src.tar.bz2 \
+ && curl $CURL_FLAGS -O http://www.dhondt.de/ccx_2.24.test.tar.bz2 \
+ && curl $CURL_FLAGS -O http://www.dhondt.de/ccx_2.24.fluidtest.tar.bz2 \
+ && curl $CURL_FLAGS -O http://www.dhondt.de/ccx_2.24.SPOOLEScorrection.tar.bz2 \
+ && curl $CURL_FLAGS -O http://www.dhondt.de/ccx_2.24.htm.tar.bz2 \
+ && curl $CURL_FLAGS -O http://www.dhondt.de/cgx_2.24.all.tar.bz2 \
+ && curl $CURL_FLAGS -O http://www.dhondt.de/cgx_2.24.exa.tar.bz2 \
+ && curl $CURL_FLAGS -O http://www.dhondt.de/cgx_2.24.htm.tar.bz2 \
+ && curl $CURL_FLAGS -o spooles.2.2.tgz https://www.netlib.org/linalg/spooles/spooles.2.2.tgz \
  # provenance-okay
- && curl -fsSL -o lapack-3.12.1.tar.gz https://github.com/Reference-LAPACK/lapack/archive/refs/tags/v3.12.1.tar.gz \
+ && curl $CURL_FLAGS -o lapack-3.12.1.tar.gz https://github.com/Reference-LAPACK/lapack/archive/refs/tags/v3.12.1.tar.gz \
  # provenance-okay
- && curl -fsSL -o arpack-ng-3.9.1.tar.gz https://github.com/opencollab/arpack-ng/archive/refs/tags/3.9.1.tar.gz \
+ && curl $CURL_FLAGS -o arpack-ng-3.9.1.tar.gz https://github.com/opencollab/arpack-ng/archive/refs/tags/v3.9.1.tar.gz \
  && printf '%s\n' \
   '99fb4f9b0ec19b100a914c3a097ea1e7f0c22f715b96338acc4a66b63306a2e2  ccx_2.24.src.tar.bz2' \
   '788bfafbfd2bf334af567b317decdd528129ecdcf7036a070cfd39076631531d  ccx_2.24.test.tar.bz2' \
@@ -83,20 +93,36 @@ FROM debian:trixie
 ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 LANG=C.UTF-8
 # Same packages as the agent's environment, plus the CUA stage's desktop (a window manager, Xephyr)
 # and the central CUA runtime (cua-verify, the repository's cua/ package, release cua-v0.1.1).
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      build-essential gfortran g++ cmake ninja-build make pkg-config git ca-certificates \
-      python3 python3-venv rustc cargo \
-      libblas-dev liblapack-dev \
-      libgl-dev libglu1-mesa-dev freeglut3-dev libx11-dev libxi-dev libxmu-dev libxext-dev libxt-dev \
-      libgl1-mesa-dri xvfb xauth xterm xdotool x11-utils imagemagick \
-      perl bzip2 xz-utils vim-tiny file less procps binutils ghostscript xserver-xephyr xrestop x11-xserver-utils iptables \
-      xfwm4 scrot dbus-x11 dbus-daemon wmctrl curl webp \
-    && rm -rf /var/lib/apt/lists/*
-RUN useradd --uid 10001 --create-home --shell /bin/bash dev && mkdir -p /app/rebuild \
-    && python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-dir \
+RUN set -eux; \
+    apt_opts="-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"; \
+    for attempt in 1 2 3 4 5; do \
+      if apt-get $apt_opts update && apt-get $apt_opts install -y --no-install-recommends --fix-missing \
+        build-essential gfortran g++ cmake ninja-build make pkg-config git ca-certificates \
+        python3 python3-venv rustc cargo \
+        libblas-dev liblapack-dev \
+        libgl-dev libglu1-mesa-dev freeglut3-dev libx11-dev libxi-dev libxmu-dev libxext-dev libxt-dev \
+        libgl1-mesa-dri xvfb xauth xterm xdotool x11-utils imagemagick \
+        perl bzip2 xz-utils vim-tiny file less procps binutils ghostscript xserver-xephyr xrestop x11-xserver-utils iptables \
+        xfwm4 scrot dbus-x11 dbus-daemon wmctrl curl webp; then \
+        break; \
+      fi; \
+      if [ "$attempt" -eq 5 ]; then exit 1; fi; \
+      sleep $((attempt * 5)); \
+    done; \
+    rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+    useradd --uid 10001 --create-home --shell /bin/bash dev && mkdir -p /app/rebuild; \
+    python3 -m venv /opt/cua-venv; \
+    for attempt in 1 2 3 4 5; do \
+      if /opt/cua-venv/bin/pip install --no-cache-dir --retries 5 --timeout 60 \
         "cua-verifier[logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.1/cua_verifier-0.1.1-py3-none-any.whl" \
-        "pydantic-ai-slim==2.80.0" "anthropic==2.19.0" "pydantic==2.14.4" "httpx==0.29.0" \
-    && /opt/cua-venv/bin/pip freeze > /opt/cua-venv/requirements-freeze.txt
+        "pydantic-ai-slim==2.80.0" "anthropic==2.19.0" "pydantic==2.14.4" "httpx==0.29.0"; then \
+        break; \
+      fi; \
+      if [ "$attempt" -eq 5 ]; then exit 1; fi; \
+      sleep $((attempt * 5)); \
+    done; \
+    /opt/cua-venv/bin/pip freeze > /opt/cua-venv/requirements-freeze.txt
 COPY --from=gold /opt/calculix/bin/ /opt/gold/bin/
 COPY --from=gold /data/ /data/
 COPY --from=gold /pub/docs /app/docs

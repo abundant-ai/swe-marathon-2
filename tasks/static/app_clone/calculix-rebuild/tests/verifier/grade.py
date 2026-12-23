@@ -32,8 +32,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "harvest"))
 from compare import FrdError, compare, gradable_binary, is_stream, output_kind  # noqa: E402
+from nonet import install_best_effort  # noqa: E402
 from normalize import masked  # noqa: E402
 
 MAX_FILE = 256 * 2**20   # no run may write a larger file (also protects the verifier's disk); files are read whole
@@ -42,9 +44,13 @@ TOO_MUCH = "\0too much output"   # marker key in a case's outputs (never a file 
 MAX_JOBS = 64   # concurrent cases, each run as its own user (--uid .. --uid + jobs - 1)
 
 
-def _limits():
-    import resource
-    resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_FILE, MAX_FILE))
+def _limits(use_nonet: bool = False):
+    def _apply():
+        import resource
+        resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_FILE, MAX_FILE))
+        if use_nonet:
+            install_best_effort()
+    return _apply
 
 
 MAX_ENTRIES = 100_000   # files and folders one case may leave; more is not inventoried: the case fails
@@ -159,6 +165,7 @@ def unstash(work: Path, moved: list, store: Path):
 HANDOFF = "\0handoff missing"   # marker key: a later run's input that the earlier run did not write
 PER_RUN = "\0run wrote too much"   # marker key: one program run wrote more than MAX_TOTAL
 DELETED = "\0input deleted"   # marker key: a staged input file a run removed
+STREAM_FILE = "\0stream name file"   # marker key: a physical file in work colliding with a synthetic stream name
 
 
 def kill_uid(uid):
@@ -177,20 +184,16 @@ def run_case(case, bundle: Path, bindir: Path, uid, timeout, workroot: Path):
     for f in case.get("inputs", [f"{case['id']}.inp"]):
         shutil.copy(src / f, work / Path(f).name)
         staged.append(Path(f).name)
-    home = work.parent / (case["id"] + ".home")
     store = work.parent / (case["id"] + ".stash")   # root only: earlier runs' files while a later run works
-    for d in (home, store):
-        shutil.rmtree(d, ignore_errors=True); d.mkdir(mode=0o700)
+    shutil.rmtree(store, ignore_errors=True)
+    store.mkdir(mode=0o700)
     if uid is not None:
-        for p in (work, home):
-            os.chown(p, uid, uid)
+        os.chown(work, uid, uid)
         for p in work.iterdir():
             os.chown(p, uid, uid)
     else:  # the gold's run: nobody else may look while it writes (cases run in parallel)
-        os.chmod(work, 0o700); os.chmod(home, 0o700)
+        os.chmod(work, 0o700)
     base = snapshot(work)
-    env = {"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(home), "TMPDIR": str(home), "OMP_NUM_THREADS": "1",
-           "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
     rc, out, err = 0, b"", b""
     runs = {}   # earlier program runs: step index -> (rc, stdout, stderr)
     steps = case.get("steps", [{"job": case["id"]}])
@@ -204,6 +207,19 @@ def run_case(case, bundle: Path, bindir: Path, uid, timeout, workroot: Path):
                 missing = st["copy"][0]
             handed.append(st["copy"][1])
             continue
+        # Fresh HOME and TMPDIR for every independent program start (instruction: HOME is a new
+        # directory; multi-step handoffs communicate only through the designated handed-over files).
+        step_home = work.parent / f"{case['id']}.home.{k}"
+        step_tmp = work.parent / f"{case['id']}.tmp.{k}"
+        for d in (step_home, step_tmp):
+            shutil.rmtree(d, ignore_errors=True)
+            d.mkdir(mode=0o700)
+            if uid is not None:
+                os.chown(d, uid, uid)
+            else:
+                os.chmod(d, 0o700)
+        env = {"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(step_home), "TMPDIR": str(step_tmp),
+               "OMP_NUM_THREADS": "1", "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
         moved = []
         if handed:   # the later run starts with only its own inputs and the handed-over files
             done = {f"{s_['job']}.inp" for s_ in steps[:k] if "job" in s_}
@@ -218,53 +234,66 @@ def run_case(case, bundle: Path, bindir: Path, uid, timeout, workroot: Path):
         before = snapshot(work)
         # own process group, killed as a whole after the step (other cases run in parallel). Output
         # goes to files (size-limited by RLIMIT_FSIZE), never into the grader's memory unbounded.
-        logs = [home.parent / (case["id"] + s) for s in (".stdout", ".stderr")]
-        fds = [os.open(l, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600) for l in logs]   # the gold's: root only
-        lo, le = os.fdopen(fds[0], "wb"), os.fdopen(fds[1], "wb")
-        with lo, le:
-            if uid is not None:
-                for l in logs:
-                    os.chown(l, uid, uid)
-            try:
-                p = subprocess.Popen(argv, cwd=work, env=env, stdout=lo, stderr=le,
-                                     stdin=subprocess.DEVNULL, start_new_session=True, preexec_fn=_limits, **kw)
-            except OSError as e:
-                p, rc, spawn_error = None, 127, str(e).encode()
-            if p is not None:
+        logs = [work.parent / (case["id"] + s) for s in (".stdout", ".stderr")]
+        try:
+            fds = [os.open(l, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600) for l in logs]   # the gold's: root only
+            lo, le = os.fdopen(fds[0], "wb"), os.fdopen(fds[1], "wb")
+            with lo, le:
+                if uid is not None:
+                    for l in logs:
+                        os.chown(l, uid, uid)
                 try:
-                    p.wait(timeout=timeout)
-                    rc = p.returncode
-                except subprocess.TimeoutExpired:
-                    rc = 124
-                finally:
+                    p = subprocess.Popen(argv, cwd=work, env=env, stdout=lo, stderr=le,
+                                         stdin=subprocess.DEVNULL, start_new_session=True,
+                                         preexec_fn=_limits(use_nonet=uid is not None), **kw)
+                except OSError as e:
+                    p, rc, spawn_error = None, 127, str(e).encode()
+                if p is not None:
                     try:
-                        os.killpg(p.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    if p.poll() is None:
-                        p.wait()
-            kill_uid(uid)   # nothing of this run outlives it (the user is this case's alone)
-        nruns += 1
-        after = snapshot(work)
-        if before is None or after is None:
-            too_much = too_much or f"more than {MAX_ENTRIES} files and folders"
-        else:   # each program run may write at most MAX_TOTAL (instruction)
-            wrote = sum(v[1] for v in changes(before, after).values() if v[0] == "f")
-            if wrote > MAX_TOTAL:
-                too_much = too_much or f"{wrote} bytes of files in one run"
-        unstash(work, moved, store)
-        # the input files are not the program's to remove (a rewritten one already counts as written)
-        gone = [f for f in staged if not os.path.lexists(work / f)]
-        if gone and deleted is None:
-            deleted = gone[0]
-        out, err = (open(l, "rb").read(MAX_FILE + 1) for l in logs)
-        for l in logs:
-            l.unlink()
-        if p is None:
-            err = spawn_error
-        if k != last:
-            runs[k] = (rc, out, err)
+                        p.wait(timeout=timeout)
+                        rc = p.returncode
+                    except subprocess.TimeoutExpired:
+                        rc = 124
+                    finally:
+                        try:
+                            os.killpg(p.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        if p.poll() is None:
+                            p.wait()
+                kill_uid(uid)   # nothing of this run outlives it (the user is this case's alone)
+            nruns += 1
+            after = snapshot(work)
+            if before is None or after is None:
+                too_much = too_much or f"more than {MAX_ENTRIES} files and folders"
+            else:   # each program run may write at most MAX_TOTAL (instruction)
+                wrote = sum(v[1] for v in changes(before, after).values() if v[0] == "f")
+                if wrote > MAX_TOTAL:
+                    too_much = too_much or f"{wrote} bytes of files in one run"
+            unstash(work, moved, store)
+            # the input files are not the program's to remove (a rewritten one already counts as written)
+            gone = [f for f in staged if not os.path.lexists(work / f)]
+            if gone and deleted is None:
+                deleted = gone[0]
+            out_err = []
+            for l in logs:
+                with open(l, "rb") as lf:
+                    out_err.append(lf.read(MAX_FILE + 1))
+            out, err = out_err
+            for l in logs:
+                l.unlink()
+            if p is None:
+                err = spawn_error
+            if k != last:
+                runs[k] = (rc, out, err)
+        finally:
+            for d in (step_home, step_tmp):
+                shutil.rmtree(d, ignore_errors=True)
     files = {PER_RUN: too_much.encode()} if too_much else read_outputs(work, base or {}, nruns)
+    # Detect physical files in work whose name collides with synthetic stream keys before inserting streams.
+    stream_collisions = sorted(n for n in files if is_stream(n))
+    if stream_collisions:
+        files[STREAM_FILE] = stream_collisions[0].encode()
     if missing is not None:
         files[HANDOFF] = missing.encode()
     if deleted is not None:
@@ -272,7 +301,7 @@ def run_case(case, bundle: Path, bindir: Path, uid, timeout, workroot: Path):
     for k, (r, o, e) in runs.items():
         files[f"stdout@{k}"], files[f"stderr@{k}"], files[f"rc@{k}"] = o, e, str(r).encode()
     files["stdout"], files["stderr"] = out, err
-    for d in (work, home, store):
+    for d in (work, store):
         shutil.rmtree(d, ignore_errors=True)
     return rc, files
 
@@ -282,11 +311,9 @@ def run_case(case, bundle: Path, bindir: Path, uid, timeout, workroot: Path):
 # .12d file, and the CFD solver's convergence log (.fcv).
 NOT_GRADED_NAMES = {"spooles.out"}
 NOT_GRADED_SUFFIXES = (".cvg", ".12d", ".sta", ".fcv")
-# Files a candidate may write although the gold does not (instruction: optional logs and the
-# private binary restart and eigenmode files).
-OPTIONAL_SUFFIXES = NOT_GRADED_SUFFIXES + (".rout", ".rin", ".eig")
-# Of those, the files the instruction requires all the same, in the candidate's own format: written
-# and not empty whenever the gold writes them (their content is never compared).
+# Files a candidate may write although the gold does not (instruction: optional logs and .12d only).
+OPTIONAL_SUFFIXES = NOT_GRADED_SUFFIXES
+# Private binary formats written when the gold writes them: required non-empty, content not compared.
 REQUIRED_PRIVATE = (".rout", ".eig", ".vwf")
 
 
@@ -299,12 +326,14 @@ def optional(name: str) -> bool:
 
 
 def markers(files: dict):
-    """The run's failure, if one: a handed-over file not written, an input file deleted, or too
-    much written."""
+    """The run's failure, if one: a handed-over file not written, an input file deleted, too
+    much written, or a physical file named like a synthetic stream."""
     if HANDOFF in files:
         return f"{files[HANDOFF].decode()} not written (the next run reads it)"
     if DELETED in files:
         return f"deleted its input file {files[DELETED].decode()}"
+    if STREAM_FILE in files:
+        return f"wrote {files[STREAM_FILE].decode()}, which the gold does not write"
     if PER_RUN in files:
         return f"wrote {files[PER_RUN].decode()} (limit {MAX_TOTAL} per run)"
     if TOO_MUCH in files:
@@ -356,8 +385,7 @@ def _grade_case(case, a, uid):
         graded = [n for n in graded if gradable(n)]
         missing = [n for n in graded if n not in fg]
         if rg != case.get("rc", rg) or missing or stalled(fg):
-            # a slow machine or a stall (at any step: recorded cases take the gold under 20 s): run the
-            # gold once more with five times the time limit
+            # a slow machine or a stall at any step: retry the gold once with five times the time limit
             rg, fg = run_case(case, a.bundle, a.gold_bin, None, a.timeout * 5, a.workroot)
             missing = [n for n in graded if n not in fg]
         if markers(fg):
@@ -383,7 +411,8 @@ def _grade_case(case, a, uid):
     if absent:
         res.update({"pass": False, "detail": f"{absent[0]} not written"})
         return res
-    hollow = sorted(n for n in fg if n.endswith(REQUIRED_PRIVATE) and fg[n] and not fc[n])
+    hollow = sorted(n for n in fg if not is_stream(n) and not n.endswith("/")
+                    and not optional(n) and fg[n] and not fc.get(n))
     if hollow:
         res.update({"pass": False, "detail": f"{hollow[0]} is empty"})
         return res

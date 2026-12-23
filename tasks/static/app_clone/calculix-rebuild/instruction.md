@@ -112,7 +112,8 @@ file a run writes may exceed 256 MiB (nor all retained files one start of a prog
 area, together, 1 GiB). When `cgx` is driven as a GUI, its window should appear within 20 seconds of starting, menus
 and redraws after an interactive action should settle within 3 seconds, and it should exit within
 10 seconds of `quit`. No file in `/app/rebuild` may exceed 1 GiB after
-`compile.sh` has run. You choose the languages, structure and names.
+`compile.sh` has run. Organize the codebase cleanly into focused modules; you choose the languages,
+layout and names.
 
 Keep `/app/rebuild/PROGRESS.md` up to date for whoever continues the work: which keywords,
 elements, procedures, commands and GUI features work, how you checked them against the installed

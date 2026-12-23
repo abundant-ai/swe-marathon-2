@@ -50,12 +50,16 @@ CUA_ROOT = "/cua"
 # launchers this broker replaces.
 SUB_ENV = ["PATH=/usr/bin:/bin", "HOME=/cua/home-sub", "LC_ALL=C.UTF-8", "LANG=C.UTF-8", "OMP_NUM_THREADS=1"]
 _ENTER = 'cd "$1" || { echo "cannot enter $1 as the submission'"'"'s user: start it from /cua/sub" >&2; exit 126; }; shift; exec "$@"'
+NONET_BIN = "/cua/bin/nonet.py"
+CCX_RUNS_LOG = "/cua/home-obs/ccx-runs.log"
 
 
 def as_submission(cwd: str, env: list[str], argv: list[str]) -> list[str]:
-    """argv run as the submission's user with only `env`, after it enters `cwd` itself (with its
-    own permissions, so a folder it may not read stays closed)."""
-    return ["prlimit", f"--fsize={256 * 2**20}",   # the instruction's per-file limit, as in the batch runs
+    """argv run as the submission's user with only `env` and seccomp network isolation (when
+    supported), after it enters `cwd` itself (with its own permissions, so a folder it may not
+    read stays closed)."""
+    prefix = ["/usr/bin/python3", "-I", NONET_BIN, "--best-effort"] if os.path.isfile(NONET_BIN) else []
+    return [*prefix, "prlimit", f"--fsize={256 * 2**20}",   # the instruction's per-file limit, as in the batch runs
             "setpriv", f"--reuid={SUB_UID}", f"--regid={SUB_UID}", "--clear-groups",
             "env", "-i", *env, "/bin/sh", "-c", _ENTER, "sh", cwd, *argv]
 
@@ -203,6 +207,22 @@ class Broker:
             pass
         conn.close()
 
+    def _record_ccx_run(self, args: list[str], rc: int) -> None:
+        """Append a trusted completion line to the observer-owned CCX run log (unwritable by sub)."""
+        try:
+            parent = os.path.dirname(CCX_RUNS_LOG)
+            if os.path.isdir(parent):
+                fd = os.open(CCX_RUNS_LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+                try:
+                    if os.geteuid() == 0:
+                        os.fchown(fd, OBS_UID, OBS_UID)
+                    arg_s = " ".join(args)
+                    os.write(fd, f"{time.strftime('%H:%M:%S')} sub ccx {arg_s} -> exit={rc}\n".encode())
+                finally:
+                    os.close(fd)
+        except OSError:
+            pass
+
     def run(self, req: dict, conn: socket.socket, fin: int, fout: int, ferr: int) -> int:
         op, args, cwd = req.get("op"), [str(a) for a in req.get("args", [])], str(req.get("cwd") or "/cua/sub")
         if op == "stop-submission":
@@ -255,6 +275,7 @@ class Broker:
                         pass
                     proc.wait()
                     os.write(ferr, f"ccx stopped after {RUN_LIMIT_SEC} s\n".encode())
+                    self._record_ccx_run(args, 124)
                     return 124
                 r, _, _ = select.select([conn], [], [], 0.2)
                 if r:
@@ -269,7 +290,10 @@ class Broker:
                             pass
                         proc.wait()
                         break
-            return proc.returncode if proc.returncode >= 0 else 128 - proc.returncode
+            rc = proc.returncode if proc.returncode >= 0 else 128 - proc.returncode
+            if op == "run-submission-ccx":
+                self._record_ccx_run(args, rc)
+            return rc
         finally:
             with self.quota_lock:
                 after = submission_snapshot(self.cua_root, self.sub_uid)

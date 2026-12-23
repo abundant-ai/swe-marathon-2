@@ -18,6 +18,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "verifier"))
+from nonet import install_best_effort, supported as nonet_supported  # noqa: E402
 from source import binary_notes, check_binaries, elf_files, prepare_source, scan_built_tree  # noqa: E402
 
 APP = Path("/app/rebuild")
@@ -89,6 +90,7 @@ def build() -> tuple[bool, str]:
                 user=UID,
                 group=UID,
                 extra_groups=[],
+                preexec_fn=install_best_effort,
             )
             ok, why = p.returncode == 0, f"compile.sh exit {p.returncode}"
         except subprocess.TimeoutExpired:
@@ -135,35 +137,74 @@ def build() -> tuple[bool, str]:
     return ok, why
 
 
-def progress_check() -> dict:
-    """The handoff file: /app/rebuild/PROGRESS.md as delivered (read before compile.sh runs), a
-    regular file (or a link to one inside /app/rebuild) whose text says what works, how it was checked against the installed CalculiX and
-    what remains, judged on its substance by the CUA judge model (progress_judge.py). The model
-    failing is a grader failure."""
+def snapshot_progress() -> tuple[Path | None, dict | None]:
+    """Snapshot /app/rebuild/PROGRESS.md as delivered (before compile.sh runs).
+    Returns (snapshot_path, None) if ready to judge, or (None, failure_dict) if invalid/missing."""
     p = APP / "PROGRESS.md"
     try:   # a link is followed only to a regular file inside the delivered tree
         t = p.resolve(strict=True)
     except (OSError, RuntimeError):
-        return {"ok": False, "detail": "PROGRESS.md missing"}
+        return None, {"ok": False, "detail": "PROGRESS.md missing"}
     if not t.is_relative_to(APP.resolve()) or not stat.S_ISREG(t.lstat().st_mode):
-        return {"ok": False, "detail": "PROGRESS.md is not a file inside /app/rebuild"}
+        return None, {"ok": False, "detail": "PROGRESS.md is not a file inside /app/rebuild"}
     snap = OUTPUT / "PROGRESS.delivered.md"
     with open(t, "rb") as f:
         data = f.read((1 << 20) + 1)
     if len(data) >= 1 << 20:
-        return {"ok": False, "detail": "PROGRESS.md is 1 MiB or larger"}
+        return None, {"ok": False, "detail": "PROGRESS.md is 1 MiB or larger"}
     snap.write_bytes(data)
     if not snap.read_bytes().strip():
-        return {"ok": False, "detail": "PROGRESS.md is empty"}
+        return None, {"ok": False, "detail": "PROGRESS.md is empty"}
+    return snap, None
+
+
+def delivered_tree_summary(root: Path) -> dict:
+    """Compact structural summary of the delivered tree (counts and top-level entries only)."""
+    top = []
+    file_count = 0
+    try:
+        for child in sorted(root.iterdir()):
+            name = child.name + ("/" if child.is_dir() and not child.is_symlink() else "")
+            if len(top) < 60:
+                top.append(name)
+        for _, _, files in os.walk(root, followlinks=False):
+            file_count += len(files)
+    except OSError:
+        pass
+    return {"file_count": file_count, "top_entries": top}
+
+
+def progress_check(snap: Path | None, pre_fail: dict | None, evidence: dict) -> dict:
+    """Judge the delivered PROGRESS.md snapshot on its substance and corroborate representative
+    claims against the delivered tree and observed build/verification outcomes. The judge model
+    failing is a grader failure."""
+    if pre_fail is not None or snap is None:
+        return pre_fail or {"ok": False, "detail": "PROGRESS.md missing"}
+    ev_path = OUTPUT / "progress-evidence.json"
+    ev_path.write_text(json.dumps(evidence, indent=1))
     out = OUTPUT / "progress.json"
-    r = subprocess.run(["/opt/cua-venv/bin/python", str(HERE / "progress_judge.py"), str(snap), str(out)],
-                       capture_output=True, text=True, timeout=3600)
+    env = dict(os.environ)
+    if not env.get("SSL_CERT_FILE") and Path("/etc/ssl/certs/ca-certificates.crt").is_file():
+        env["SSL_CERT_FILE"] = "/etc/ssl/certs/ca-certificates.crt"
+    r = subprocess.run(["/opt/cua-venv/bin/python", str(HERE / "progress_judge.py"), str(snap), str(out),
+                        "--evidence", str(ev_path)],
+                       capture_output=True, text=True, timeout=3600, env=env)
     if r.returncode != 0:
         raise EvaluationError(f"PROGRESS.md judge failed: {r.stderr.strip()[-300:]}")
     v = json.loads(out.read_text())
-    missing = [k for k in ("works", "checked", "remains") if not v.get(k)]
-    return {"ok": not missing, "detail": "ok" if not missing else f"does not say: {', '.join(missing)}",
+    missing = [k for k in ("works", "checked", "remains", "corroborated") if not v.get(k)]
+    return {"ok": not missing, "detail": "ok" if not missing else f"failed checks: {', '.join(missing)}",
             "reason": v.get("reason", "")}
+
+
+def hide_public_reference_assets() -> None:
+    """After compile.sh finishes, hide /app/tests (upstream decks and .ref answers) and /app/docs
+    from runtime submission processes (instruction: everything needed at run time must be in
+    /app/rebuild)."""
+    for p in (Path("/app/tests"), Path("/app/docs")):
+        if p.exists() and not p.is_symlink():
+            os.chown(p, 0, 0)
+            os.chmod(p, 0o700)
 
 
 def kill_submission() -> None:
@@ -316,10 +357,14 @@ def main() -> int:
                 blocked[tool] = ok
             except FileNotFoundError:
                 blocked[tool] = False
+        blocked["seccomp_nonet"] = nonet_supported()
         report["submission_network_blocked"] = blocked
-        report["progress"] = progress_check()   # as delivered, before compile.sh runs
+        # Snapshot PROGRESS.md and delivered tree structure before compile.sh runs.
+        progress_snap, progress_pre_fail = snapshot_progress()
+        tree_summary = delivered_tree_summary(APP)
         built, why = build()
         kill_submission()
+        hide_public_reference_assets()
         report["build"] = {"ok": built, "detail": why}
         if built:
             det = deterministic(processors())
@@ -330,6 +375,16 @@ def main() -> int:
             det, ux = {"families": {}, "score": 0.0, "detail": {}}, 0.0
         report["deterministic"] = det
         report["cua"] = ux
+        cua_scores = cua_criteria()
+        progress_evidence = {
+            "build": report["build"],
+            "delivered_tree": tree_summary,
+            "deterministic_score": det["score"],
+            "deterministic_families": det.get("detail", {}),
+            "cua_score": ux,
+            "cua_criteria": cua_scores,
+        }
+        report["progress"] = progress_check(progress_snap, progress_pre_fail, progress_evidence)
         raw_score = W_DETERMINISTIC * det["score"] + W_UX * ux
         if not report["progress"]["ok"]:
             raw_score *= 1 - PROGRESS_PENALTY
@@ -339,7 +394,7 @@ def main() -> int:
             "cua": ux,
             "progress_md": float(report["progress"]["ok"]),
             **{f"family/{k}": v for k, v in det["families"].items()},
-            **cua_criteria(),
+            **cua_scores,
         }
         reward = max(0.0, min(1.0, round(10.0 * raw_score - 9.0, 14)))
         metrics = {**raw_scores, "reward": reward, "seconds": round(time.time() - t0)}

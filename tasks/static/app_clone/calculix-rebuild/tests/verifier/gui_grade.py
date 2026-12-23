@@ -193,20 +193,31 @@ def image_ok(gold: bytes, cand: bytes, suffix: str, fuzz="10%", max_frac=None, m
         for x in (a, b):
             os.chmod(x, 0o644)
         coder = CODER.get(suffix, "png")
+        fmt = "%w %h %T\n" if suffix == ".gif" else "%w %h\n"
         if suffix == ".ps":
-            for x in (a, b):
-                _tool(["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=png16m", "-r72",
-                       f"-sOutputFile={x}.png", str(x)], d, host=False)
-            a, b = Path(f"{a}.png"), Path(f"{b}.png")
+            # Validate the trusted gold PostScript once (host=True), then accept byte-identical
+            # candidate PostScript directly without invoking a second Ghostscript rasterization.
+            _tool(["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=png16m", "-r72",
+                   f"-sOutputFile={a}.png", str(a)], d, host=True)
+            a_img = Path(f"{a}.png")
+            ra = _tool(["identify", "-format", fmt, f"{coder}:{a_img}"], d, host=True)
+            fa = [l.strip() for l in (ra.stdout if ra else "").splitlines() if l.strip()]
+            if not fa:
+                raise RuntimeError(f"gold image unreadable ({a_img.name})")
+            if gold == cand:
+                return True, "0 px differ" if max_px is not None else "0.00% of pixels differ"
+            _tool(["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=png16m", "-r72",
+                   f"-sOutputFile={b}.png", str(b)], d, host=False)
+            a, b = a_img, Path(f"{b}.png")
             if not b.exists():
                 return False, "PostScript does not render"
-        fmt = "%w %h %T\n" if suffix == ".gif" else "%w %h\n"
-        ra = _tool(["identify", "-format", fmt, f"{coder}:{a}"], d)
-        fa = [l.strip() for l in (ra.stdout if ra else "").splitlines() if l.strip()]
-        if not fa:
-            raise RuntimeError(f"gold image unreadable ({a.name})")
-        if gold == cand:
-            return True, "0 px differ" if max_px is not None else "0.00% of pixels differ"
+        else:
+            ra = _tool(["identify", "-format", fmt, f"{coder}:{a}"], d, host=True)
+            fa = [l.strip() for l in (ra.stdout if ra else "").splitlines() if l.strip()]
+            if not fa:
+                raise RuntimeError(f"gold image unreadable ({a.name})")
+            if gold == cand:
+                return True, "0 px differ" if max_px is not None else "0.00% of pixels differ"
         rb = _tool(["identify", "-format", fmt, f"{coder}:{b}"], d, host=False)   # the candidate's file
         fb = [l.strip() for l in (rb.stdout if rb else "").splitlines() if l.strip()]
         if not fb:

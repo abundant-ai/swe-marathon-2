@@ -613,24 +613,81 @@ def _gold_samples(gold: Path) -> dict[str, list[bytes]]:
     return out
 
 
+def _rpath_dirs(prog: Path, dyn: str) -> list[Path]:
+    """Search directories declared by DT_RPATH / DT_RUNPATH, with $ORIGIN expanded."""
+    origin = str(prog.parent)
+    out: list[Path] = []
+    for raw in re.findall(r"\((?:RPATH|RUNPATH)\)\s+[^\[]*\[([^\]]+)\]", dyn):
+        for entry in raw.split(":"):
+            if not entry:
+                continue
+            expanded = entry.replace("${ORIGIN}", origin).replace("$ORIGIN", origin)
+            out.append(Path(expanded))
+    return out
+
+
+def _internal_elf_aliases(root: Path, prog_set: set[Path]) -> dict[str, set[Path]]:
+    """Every basename inside root (regular ELF or internal symlink) whose resolved target is a
+    screened regular ELF in prog_set."""
+    resolved_root = root.resolve()
+    aliases: dict[str, set[Path]] = {}
+    for p in sorted(root.rglob("*")):
+        try:
+            st = p.lstat()
+            if not (stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)):
+                continue
+            target = p.resolve(strict=True)
+        except (OSError, RuntimeError):
+            continue
+        if target in prog_set and target.is_relative_to(resolved_root):
+            aliases.setdefault(p.name, set()).add(target)
+    return aliases
+
+
+def _resolves_internally(prog: Path, lib: str, dyn: str, root: Path, prog_set: set[Path],
+                         aliases: dict[str, set[Path]]) -> bool:
+    """True when a DT_NEEDED/AUXILIARY/FILTER entry resolves to a screened regular ELF inside root
+    (following internal SONAME symlinks under the binary's RPATH/RUNPATH or internal tree)."""
+    resolved_root = root.resolve()
+    if "/" in lib:
+        cand = Path(lib) if Path(lib).is_absolute() else prog.parent / lib
+        try:
+            target = cand.resolve(strict=True)
+        except (OSError, RuntimeError):
+            return False
+        return target in prog_set and target.is_relative_to(resolved_root)
+    for d in _rpath_dirs(prog, dyn):
+        cand = d / lib
+        if cand.exists() or cand.is_symlink():
+            try:
+                target = cand.resolve(strict=True)
+            except (OSError, RuntimeError):
+                return False
+            return target in prog_set and target.is_relative_to(resolved_root)
+    return lib in aliases
+
+
 def check_binaries(root: Path, programs: list[Path], gold: Path = GOLD) -> str | None:
     """Reject programs that link a forbidden solver library or contain an installed CalculiX
     program (not for the reference). Linked libraries come from the dynamic section (readelf; every
     ELF file in the tree is checked, so a helper library that links one is caught too); a library
-    named like a forbidden package that the build made in the tree is the submission's own. A gold
-    program decoded from some text form by compile.sh is found by its bytes. Routine names
-    alone never reject (binary_notes). Nothing here runs the submission's code."""
+    named like a forbidden package that the build made in the tree (including via an internal
+    SONAME symlink to a screened ELF inside the tree) is the submission's own. A gold program
+    decoded from some text form by compile.sh is found by its bytes. Routine names alone never
+    reject (binary_notes). Nothing here runs the submission's code."""
     if is_reference(root):
         return None
-    # libraries the build made from the submission's own source (screened above): their names are
-    # the submission's choice, so one named like a forbidden package is not that package
-    own = {p.name for p in programs}
+    # libraries the build made from the submission's own source (screened above), including
+    # internal SONAME symlinks pointing to them: their names are the submission's choice, so one
+    # named like a forbidden package is not that package
+    prog_set = {p.resolve() for p in programs}
+    aliases = _internal_elf_aliases(root, prog_set)
     try:
         for prog in programs:
             dyn = _inspect(["readelf", "-d", "-W", str(prog)])
             for lib in re.findall(r"\((?:NEEDED|AUXILIARY|FILTER)\)\s+[^\[]*\[([^\]]+)\]", dyn):
                 base = lib.rsplit("/", 1)[-1]   # the library's own file name, e.g. libarpack.so.2
-                if _LIBS.search(base) and base not in own:
+                if _LIBS.search(base) and not _resolves_internally(prog, lib, dyn, root, prog_set, aliases):
                     return f"{prog.relative_to(root)} links a forbidden library from outside its tree: {lib}"
     except Uninspectable as e:
         return f"cannot screen the build: {e}"
