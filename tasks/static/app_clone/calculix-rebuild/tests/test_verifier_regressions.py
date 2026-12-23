@@ -1779,5 +1779,601 @@ class TestRound2AuditRegressions(unittest.TestCase):
         self.assertIn("inconsistent eigenvector sign", msg_bad2)
 
 
+class TestRound3AuditRegressions(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="r3-audit-"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    # ---- Gemini R3 #1: auto_graded strictly restricted to (.vtu, .mtx) ----
+    def test_grade_auto_graded_restricted_to_vtu_and_mtx(self):
+        bundle = self.tmp / "bundle"
+        workroot = self.tmp / "work"
+        gold_bin = self.tmp / "gold_bin"
+        cand_bin = self.tmp / "cand_bin"
+        for d in (bundle, gold_bin, cand_bin):
+            d.mkdir()
+        a = mock.Mock(bundle=bundle, gold_bin=gold_bin, cand_bin=cand_bin, timeout=30, workroot=workroot)
+
+        # 1. Recorded case omitting unstable .dat/.frd must NOT trigger 2nd gold run or auto-promote them
+        case_excl = {"id": "unstable_dat_case", "family": "ccx", "rc": 0, "graded": ["stdout", "stderr"]}
+        gold_out = (0, {"stdout": b"Job finished\n", "stderr": b"", "job.dat": b"1 2.0\n", "job.frd": b"9999\n"})
+        cand_diff = (0, {"stdout": b"Job finished\n", "stderr": b"", "job.dat": b"1 9.0\n", "job.frd": b"9999\n"})
+        calls = []
+
+        def fake_run_case(case, bdl, bindir, uid, tmo, wr):
+            calls.append(bindir)
+            return gold_out if bindir == gold_bin else cand_diff
+
+        with mock.patch.object(grade, "run_case", side_effect=fake_run_case):
+            res = grade._grade_case(case_excl, a, None)
+        self.assertTrue(res["pass"], res)
+        self.assertEqual(calls, [gold_bin, cand_bin])  # exactly 1 gold run, 1 cand run
+
+        # 2. Recorded case omitting newly supported .mtx MUST auto-promote after 2nd gold run
+        case_mtx = {"id": "submatrix_case", "family": "ccx", "rc": 0, "graded": ["stdout", "stderr"]}
+        mtx_gold = b"         5,    1,         5,    1, 0.2500000000000E+05\n"
+        mtx_bad = b"         5,    1,         5,    1, 0.9900000000000E+05\n"
+        gold_mtx = (0, {"stdout": b"Job finished\n", "stderr": b"", "job.mtx": mtx_gold})
+        cand_mtx_bad = (0, {"stdout": b"Job finished\n", "stderr": b"", "job.mtx": mtx_bad})
+        with mock.patch.object(grade, "run_case", side_effect=[gold_mtx, gold_mtx, cand_mtx_bad, gold_mtx]):
+            res_bad = grade._grade_case(case_mtx, a, None)
+        self.assertFalse(res_bad["pass"])
+        self.assertIn("job.mtx", res_bad["detail"])
+
+    # ---- Codex R3 #1: grade.py GRADE_BUDGET deadline yields clean partial score ----
+    def test_grade_internal_budget_yields_partial_score(self):
+        import json
+        import verify
+
+        self.assertLessEqual(grade.GRADE_BUDGET, verify.GRADE_TIMEOUT - 900)
+        verify_src = (TESTS_DIR / "verify.py").read_text()
+        self.assertIn('"--budget"', verify_src)
+
+        graded_file = self.tmp / "graded.jsonl"
+        graded_file.write_text(
+            json.dumps({"id": "c1", "family": "ccx", "rc": 0, "graded": ["stdout"]}) + "\n"
+            + json.dumps({"id": "c2", "family": "ccx", "rc": 0, "graded": ["stdout"]}) + "\n"
+        )
+        bundle = self.tmp / "bundle"
+        out = self.tmp / "grade_out"
+        workroot = self.tmp / "grade_work"
+        cand_bin = self.tmp / "cand_bin"
+        gold_bin = self.tmp / "gold_bin"
+        for d in (bundle, cand_bin, gold_bin):
+            d.mkdir()
+
+        run_calls = []
+
+        def fake_run_case(case, bdl, bindir, uid, tmo, wr):
+            run_calls.append((case["id"], bindir == cand_bin))
+            return 0, {"stdout": b"Job finished\n", "stderr": b""}
+
+        # Clock: 1st call initializes deadline=100; c1 runs under deadline; subsequent checks exceed deadline
+        mono_calls = [0]
+
+        def fake_mono():
+            mono_calls[0] += 1
+            return {1: 0.0, 2: 10.0, 3: 20.0, 4: 30.0}.get(mono_calls[0], 150.0)
+
+        argv = [
+            "grade.py", str(graded_file), str(bundle), str(out),
+            "--cand-bin", str(cand_bin), "--gold-bin", str(gold_bin),
+            "--jobs", "1", "--workroot", str(workroot), "--budget", "100",
+        ]
+        with mock.patch.object(sys, "argv", argv), \
+             mock.patch.object(grade, "run_case", side_effect=fake_run_case), \
+             mock.patch.object(grade, "kill_uid"), \
+             mock.patch.object(grade.time, "monotonic", side_effect=fake_mono):
+            grade.main()
+
+        summary = json.loads((out / "summary.json").read_text())
+        self.assertEqual(summary["gold_errors"], 0)
+        self.assertGreater(summary["budget_exceeded"], 0)
+        self.assertEqual(summary["families"]["ccx"]["passed"], 1)
+        self.assertEqual(summary["families"]["ccx"]["total"], 2)
+        self.assertAlmostEqual(summary["families"]["ccx"]["share"], 0.5)
+        self.assertIn("cli", summary["families"])
+        # Only c1 should have actually run gold + cand; c2 and cli cases must have been skipped by budget
+        self.assertEqual(run_calls, [("c1", False), ("c1", True)])
+
+    # ---- Codex R3 #3: non-UTF-8 candidate filenames must not raise UnicodeEncodeError ----
+    def test_grade_non_utf8_filename_no_unicode_error(self):
+        bundle = self.tmp / "bundle"
+        bindir = self.tmp / "bin"
+        workroot = self.tmp / "work"
+        for d in (bundle, bindir):
+            d.mkdir()
+        (bundle / "t1.inp").write_text("*HEADING\n")
+        stub = bindir / "ccx"
+        stub.write_text("#!/bin/sh\nexit 0\n")
+        stub.chmod(0o755)
+        case = {"id": "t1", "family": "ccx", "rc": 0, "inputs": ["t1.inp"], "steps": [{"job": "t1"}], "graded": ["stdout"]}
+
+        # Simulate POSIX surrogate-escaped non-UTF-8 filename b"stdout@\xff" returned by read_outputs
+        with mock.patch.object(grade, "read_outputs", return_value={"stdout@\udcff": b"sneaky"}):
+            rc, files = grade.run_case(case, bundle, bindir, None, 30, workroot)
+        self.assertEqual(rc, 0)
+        self.assertEqual(files[grade.STREAM_FILE], b"stdout@\xff")
+        msg = grade.markers(files)
+        self.assertIsNotNone(msg)
+        self.assertIn("stdout@", msg)
+
+        # Also test non-stream extra file with invalid UTF-8 bytes in _grade_case
+        a = mock.Mock(bundle=bundle, gold_bin=bindir, cand_bin=bindir, timeout=30, workroot=workroot)
+        with mock.patch.object(
+            grade, "run_case",
+            side_effect=[
+                (0, {"stdout": b"", "stderr": b""}),
+                (0, {"stdout": b"", "stderr": b"", "bad\udcff.dat": b"x"}),
+            ],
+        ):
+            res = grade._grade_case(case, a, None)
+        self.assertFalse(res["pass"])
+        self.assertIn("bad", res["detail"])
+        res["detail"].encode("utf-8")  # must be valid UTF-8
+
+    # ---- Codex R3 #7: replacing a staged regular file with a directory is detected ----
+    def test_file_to_dir_replacement_detected_in_grade_and_gui(self):
+        # 1. grade.py changes() and run_case()
+        bundle = self.tmp / "bundle"
+        bindir = self.tmp / "bin"
+        workroot = self.tmp / "work"
+        for d in (bundle, bindir):
+            d.mkdir()
+        (bundle / "t1.inp").write_text("*HEADING\n")
+        stub = bindir / "ccx"
+        stub.write_text("#!/bin/sh\nrm -f t1.inp && mkdir t1.inp\n")
+        stub.chmod(0o755)
+        case = {"id": "t1", "inputs": ["t1.inp"], "steps": [{"job": "t1"}]}
+        _, files = grade.run_case(case, bundle, bindir, None, 30, workroot)
+        self.assertIn(grade.DELETED, files)
+        self.assertEqual(files[grade.DELETED], b"t1.inp")
+        self.assertIn("t1.inp/", files)
+        self.assertIn("deleted its input file t1.inp", grade.markers(files))
+
+        # Direct changes() check: file -> dir is a change; existing dir -> dir is NOT a change
+        before = {"a.inp": ("f", 10, 100, 1), "subdir": ("d", 64, 100, 2)}
+        after = {"a.inp": ("d", 64, 200, 3), "subdir": ("d", 128, 200, 2)}
+        ch = grade.changes(before, after)
+        self.assertIn("a.inp", ch)
+        self.assertNotIn("subdir", ch)
+
+        # 2. gui_sessions.safe_collect()
+        gwork = self.tmp / "gui_work"
+        gout = self.tmp / "gui_out"
+        gwork.mkdir()
+        gout.mkdir()
+        (gwork / "result.frd").write_text("9999\n")
+        (gwork / "couette").mkdir()
+        snap_before = gui_sessions.snapshot(gwork)
+        (gwork / "result.frd").unlink()
+        (gwork / "result.frd").mkdir()
+        (gwork / "couette" / "extra.txt").write_text("ok\n")
+        gui_sessions.safe_collect(gwork, snap_before, gout)
+        inv = (gout / "inventory").read_text().splitlines()
+        self.assertIn("result.frd/", inv)
+        self.assertIn("(deleted) result.frd", inv)
+        self.assertIn("couette/extra.txt", inv)
+        self.assertNotIn("couette/", inv)
+        self.assertNotIn("(deleted) couette", inv)
+
+    # ---- Gemini R3 #2, #3 & Codex R3 #8: 1PHID/kode, *BUCKLE, even modal fields ----
+    def test_frd_modal_1phid_kode_buckle_and_even_fields(self):
+        # 1. 1PHID + kode: two harmonic indices (hid=0, hid=1) with same step=1, mode=1, freq=100.0
+        def make_cyclic_modal(d0: float, s0: float, d1: float, s1: float,
+                              v0=(1.0, 0.0, 0.0), v1=(0.0, 1.0, 0.0)) -> bytes:
+            return (
+                "    1Ccyc\n"
+                "    1PSTEP                         2           1           1\n"
+                "    1PHID                          0\n"
+                "    1PMODE                         1\n"
+                "  100CL  101 1.00000E+02           1                     2    1MODAL      1\n"
+                " -4  DISP        4    1\n"
+                " -5  D1          1    2    1    0\n"
+                " -5  D2          1    2    2    0\n"
+                " -5  D3          1    2    3    0\n"
+                " -5  ALL         1    2    0    0    1ALL\n"
+                f" -1         1{v0[0] * d0:12.5E}{v0[1] * d0:12.5E}{v0[2] * d0:12.5E}\n"
+                " -3\n"
+                "    1PSTEP                         3           1           1\n"
+                "    1PHID                          0\n"
+                "    1PMODE                         1\n"
+                "  100CL  101 1.00000E+02           1                     2    1MODAL      1\n"
+                " -4  STRESS      6    1\n"
+                " -5  SXX         1    4    1    1\n"
+                " -5  SYY         1    4    2    2\n"
+                " -5  SZZ         1    4    3    3\n"
+                " -5  SXY         1    4    1    2\n"
+                " -5  SYZ         1    4    2    3\n"
+                " -5  SZX         1    4    3    1\n"
+                f" -1         1{10.0 * s0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}\n"
+                " -3\n"
+                "    1PSTEP                         4           2           1\n"
+                "    1PHID                          1\n"
+                "    1PMODE                         1\n"
+                "  100CL  102 1.00000E+02           1                     2    2MODAL      1\n"
+                " -4  DISP        4    1\n"
+                " -5  D1          1    2    1    0\n"
+                " -5  D2          1    2    2    0\n"
+                " -5  D3          1    2    3    0\n"
+                " -5  ALL         1    2    0    0    1ALL\n"
+                f" -1         1{v1[0] * d1:12.5E}{v1[1] * d1:12.5E}{v1[2] * d1:12.5E}\n"
+                " -3\n"
+                "    1PSTEP                         5           2           1\n"
+                "    1PHID                          1\n"
+                "    1PMODE                         1\n"
+                "  100CL  102 1.00000E+02           1                     2    2MODAL      1\n"
+                " -4  STRESS      6    1\n"
+                " -5  SXX         1    4    1    1\n"
+                " -5  SYY         1    4    2    2\n"
+                " -5  SZZ         1    4    3    3\n"
+                " -5  SXY         1    4    1    2\n"
+                " -5  SYZ         1    4    2    3\n"
+                " -5  SZX         1    4    3    1\n"
+                f" -1         1{0.0:12.5E}{20.0 * s1:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}\n"
+                " -3\n"
+                " 9999\n"
+            ).encode("ascii")
+
+        g_cyc = make_cyclic_modal(1.0, 1.0, 1.0, 1.0)
+        # Independent consistent sign flip on hid=1 passes
+        ok_ind, msg_ind = compare.compare_frd(g_cyc, make_cyclic_modal(1.0, 1.0, -1.0, -1.0))
+        self.assertTrue(ok_ind, msg_ind)
+        # Inconsistent sign within hid=1 fails
+        ok_inc, msg_inc = compare.compare_frd(g_cyc, make_cyclic_modal(1.0, 1.0, -1.0, 1.0))
+        self.assertFalse(ok_inc)
+        self.assertIn("inconsistent eigenvector sign", msg_inc)
+        # Mixing hid=0 and hid=1 by a 45-degree rotation must FAIL (not grouped into one degenerate cluster!)
+        c45 = 0.70710678
+        ok_mix, _ = compare.compare_frd(
+            g_cyc, make_cyclic_modal(1.0, 1.0, 1.0, 1.0, v0=(c45, c45, 0.0), v1=(-c45, c45, 0.0)),
+        )
+        self.assertFalse(ok_mix)
+
+        # 2. *BUCKLE (ictype=4 in cols 57-58): preload (freq=0) NOT modal; load_factor!=0 IS modal
+        def make_buckle_frd(pre_s: float, d_s: float, st_s: float,
+                            v1=(1.0, 0.0, 0.0), v2=None) -> bytes:
+            lines = [
+                "    1Cbuckle",
+                "    1PSTEP                         1           1           1",
+                "  100CL  101 0.00000E+00           1                     4    1           1",
+                " -4  DISP        4    1",
+                " -5  D1          1    2    1    0",
+                " -5  D2          1    2    2    0",
+                " -5  D3          1    2    3    0",
+                " -5  ALL         1    2    0    0    1ALL",
+                f" -1         1{5.0 * pre_s:12.5E}{0.0:12.5E}{0.0:12.5E}",
+                " -3",
+                "    1PSTEP                         2           1           1",
+                "  100CL  102 1.25000E+01           1                     4    2           1",
+                " -4  DISP        4    1",
+                " -5  D1          1    2    1    0",
+                " -5  D2          1    2    2    0",
+                " -5  D3          1    2    3    0",
+                " -5  ALL         1    2    0    0    1ALL",
+                f" -1         1{v1[0] * d_s:12.5E}{v1[1] * d_s:12.5E}{v1[2] * d_s:12.5E}",
+                " -3",
+                "    1PSTEP                         3           1           1",
+                "  100CL  102 1.25000E+01           1                     4    2           1",
+                " -4  STRESS      6    1",
+                " -5  SXX         1    4    1    1",
+                " -5  SYY         1    4    2    2",
+                " -5  SZZ         1    4    3    3",
+                " -5  SXY         1    4    1    2",
+                " -5  SYZ         1    4    2    3",
+                " -5  SZX         1    4    3    1",
+                f" -1         1{10.0 * st_s:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}{0.0:12.5E}",
+                " -3",
+            ]
+            if v2 is not None:
+                lines += [
+                    "    1PSTEP                         4           2           1",
+                    "  100CL  103 1.25000E+01           1                     4    3           1",
+                    " -4  DISP        4    1",
+                    " -5  D1          1    2    1    0",
+                    " -5  D2          1    2    2    0",
+                    " -5  D3          1    2    3    0",
+                    " -5  ALL         1    2    0    0    1ALL",
+                    f" -1         1{v2[0]:12.5E}{v2[1]:12.5E}{v2[2]:12.5E}",
+                    " -3",
+                ]
+            lines.append(" 9999\n")
+            return "\n".join(lines).encode("ascii")
+
+        g_bkl = make_buckle_frd(1.0, 1.0, 1.0)
+        # Consistent eigenvector sign flip on buckling mode passes
+        ok_bkl_flip, msg_bkl_flip = compare.compare_frd(g_bkl, make_buckle_frd(1.0, -1.0, -1.0))
+        self.assertTrue(ok_bkl_flip, msg_bkl_flip)
+        # Inconsistent sign between buckling DISP and STRESS fails
+        ok_bkl_inc, msg_bkl_inc = compare.compare_frd(g_bkl, make_buckle_frd(1.0, -1.0, 1.0))
+        self.assertFalse(ok_bkl_inc)
+        self.assertIn("inconsistent eigenvector sign", msg_bkl_inc)
+        # Preload block (freq == 0.0) sign flip MUST fail
+        self.assertFalse(compare.compare_frd(g_bkl, make_buckle_frd(-1.0, 1.0, 1.0))[0])
+        # Degenerate buckling pair allows orthogonal rotation
+        g_bkl_deg = make_buckle_frd(1.0, 1.0, 1.0, v1=(1.0, 0.0, 0.0), v2=(0.0, 1.0, 0.0))
+        c_bkl_deg = make_buckle_frd(1.0, 1.0, 1.0, v1=(c45, c45, 0.0), v2=(-c45, c45, 0.0))
+        ok_bkl_deg, msg_bkl_deg = compare.compare_frd(g_bkl_deg, c_bkl_deg)
+        self.assertTrue(ok_bkl_deg, msg_bkl_deg)
+
+        # 3. Codex R3 #8: Even/non-linear modal fields (ENER, ERROR) MUST NOT accept -1 sign flip
+        def make_even_modal(field: str, val: float) -> bytes:
+            return (
+                "    1Ceven\n"
+                "    1PSTEP                         2           1           1\n"
+                "    1PMODE                         1\n"
+                "  100CL  101 1.00000E+02           1                     2    1MODAL      1\n"
+                f" -4  {field:<8s}    1    1\n"
+                f" -5  {field:<8s}    1    1    1    0\n"
+                f" -1         1{val:12.5E}\n"
+                " -3\n"
+                " 9999\n"
+            ).encode("ascii")
+
+        for field in ("ENER", "ERROR"):
+            g_ev = make_even_modal(field, 2.5)
+            self.assertTrue(compare.compare_frd(g_ev, make_even_modal(field, 2.5))[0])
+            ok_neg, _ = compare.compare_frd(g_ev, make_even_modal(field, -2.5))
+            self.assertFalse(ok_neg, f"{field} must reject negated value -2.5 vs +2.5")
+
+    # ---- Codex R3 #2 & #5: VTU section nesting under Piece + appended-data OOM budget ----
+    def test_vtu_piece_nesting_and_oom_value_budget(self):
+        good = _make_sample_vtu([0.0, 0.0, 0.0, 1.0, 0.0, 0.0], [0, 1])
+        self.assertIsNotNone(compare._parse_vtu(good))
+
+        # 1. Points placed directly under UnstructuredGrid (outside Piece) MUST be rejected
+        outside_points = (
+            b'<?xml version="1.0"?>\n'
+            b'<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian">\n'
+            b'  <UnstructuredGrid>\n'
+            b'    <Piece NumberOfPoints="1" NumberOfCells="0"/>\n'
+            b'    <Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">0 0 0</DataArray></Points>\n'
+            b'  </UnstructuredGrid>\n'
+            b'</VTKFile>\n'
+        )
+        self.assertIsNone(compare._parse_vtu(outside_points))
+
+        # 2. Moving a DataArray from Piece 1 to Piece 0 MUST fail compare_vtu
+        two_piece_g = (
+            b'<?xml version="1.0"?>\n'
+            b'<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian">\n'
+            b'  <UnstructuredGrid>\n'
+            b'    <Piece NumberOfPoints="1" NumberOfCells="0">\n'
+            b'      <Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">0 0 0</DataArray></Points>\n'
+            b'    </Piece>\n'
+            b'    <Piece NumberOfPoints="1" NumberOfCells="0">\n'
+            b'      <Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">1 0 0</DataArray></Points>\n'
+            b'      <PointData><DataArray type="Float64" Name="S" format="ascii">5.0</DataArray></PointData>\n'
+            b'    </Piece>\n'
+            b'  </UnstructuredGrid>\n'
+            b'</VTKFile>\n'
+        )
+        two_piece_moved = (
+            b'<?xml version="1.0"?>\n'
+            b'<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian">\n'
+            b'  <UnstructuredGrid>\n'
+            b'    <Piece NumberOfPoints="1" NumberOfCells="0">\n'
+            b'      <Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">0 0 0</DataArray></Points>\n'
+            b'      <PointData><DataArray type="Float64" Name="S" format="ascii">5.0</DataArray></PointData>\n'
+            b'    </Piece>\n'
+            b'    <Piece NumberOfPoints="1" NumberOfCells="0">\n'
+            b'      <Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">1 0 0</DataArray></Points>\n'
+            b'    </Piece>\n'
+            b'  </UnstructuredGrid>\n'
+            b'</VTKFile>\n'
+        )
+        self.assertTrue(compare.compare_vtu(two_piece_g, two_piece_g)[0])
+        self.assertFalse(compare.compare_vtu(two_piece_g, two_piece_moved)[0])
+
+        # 3. Appended-data OOM bomb: many DataArrays aliasing one blob exceeding MAX_VTU_VALUES -> returns None cleanly
+        blob = b"\x01" * 100
+        hdr_blob = struct.pack("<I", len(blob)) + blob
+        da_tags = "\n".join(
+            f'        <DataArray type="UInt8" Name="a{i}" format="appended" offset="0"/>'
+            for i in range(15)
+        )
+        bomb = (
+            '<?xml version="1.0"?>\n'
+            '<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian" header_type="UInt32">\n'
+            '  <UnstructuredGrid>\n'
+            '    <Piece NumberOfPoints="100" NumberOfCells="0">\n'
+            '      <PointData>\n'
+            f'{da_tags}\n'
+            '      </PointData>\n'
+            '    </Piece>\n'
+            '  </UnstructuredGrid>\n'
+            '  <AppendedData encoding="raw">\n_'
+        ).encode("ascii") + hdr_blob + b"\n  </AppendedData>\n</VTKFile>\n"
+        self.assertIsNotNone(compare._parse_vtu(bomb))  # 1500 values < 20_000_000
+        with mock.patch.object(compare, "MAX_VTU_VALUES", 1000):
+            self.assertIsNone(compare._parse_vtu(bomb))  # 1500 > 1000 rejected cleanly
+
+    # ---- Codex R3 #9: normalize.py never drops lines containing ERROR/WARNING/*INFO ----
+    def test_normalize_preserves_diagnostics_on_dropped_lines(self):
+        import normalize
+
+        normal = (
+            b"You are using an executable made on Mon Jan 1 2026\n"
+            b"Total CalculiX Time: 0.012345\n"
+            b"Job finished\n"
+        )
+        self.assertEqual(normalize.masked(normal, kind="ccx-stdout", name="stdout"), b"Job finished\n")
+
+        for diag in (
+            b"Total CalculiX Time: 0.01 *ERROR in input\n",
+            b"You are using an executable made on Mon WARNING: bad matrix\n",
+            b"You are using an executable made on Mon *INFO reading step\n",
+        ):
+            out_ccx = normalize.masked(diag, kind="ccx-stdout", name="stdout")
+            self.assertEqual(out_ccx, diag)
+            out_txt = normalize.masked(diag, kind="text", name="stdout")
+            self.assertEqual(out_txt, diag)
+
+        cgx_diag = b" The HOME was detected: /tmp ERROR: missing rc\n"
+        self.assertEqual(normalize.masked(cgx_diag, kind="text", name="terminal.log"), cgx_diag)
+
+    # ---- Codex R3 #6: source.py recursive nested-archive inspection ----
+    def test_source_recursive_nested_archives(self):
+        import gzip
+        import io
+        import tarfile
+        import zipfile
+
+        root = self.tmp / "nested_src"
+        root.mkdir()
+
+        # 1. ZIP -> .gz -> .pyc must be deleted by compiled()
+        pyc_gz = gzip.compress(b"\xcb\x0d\r\n" + b"\x00" * 16)
+        z_pyc = root / "outer_pyc.zip"
+        with zipfile.ZipFile(z_pyc, "w") as zf:
+            zf.writestr("mod.pyc.gz", pyc_gz)
+
+        # 2. ZIP -> .tar -> ELF must be deleted by compiled()
+        tar_buf = io.BytesIO()
+        elf_bytes = b"\x7fELF" + b"\x00" * 64
+        with tarfile.open(fileobj=tar_buf, mode="w") as tf:
+            ti = tarfile.TarInfo("libsolver.so")
+            ti.size = len(elf_bytes)
+            tf.addfile(ti, io.BytesIO(elf_bytes))
+        z_tar_elf = root / "outer_tar_elf.zip"
+        with zipfile.ZipFile(z_tar_elf, "w") as zf:
+            zf.writestr("inner.tar", tar_buf.getvalue())
+
+        # 3. Double-gzipped ELF must be deleted by compiled()
+        dbl_gz = root / "lib.so.gz.gz"
+        dbl_gz.write_bytes(gzip.compress(gzip.compress(elf_bytes)))
+
+        with mock.patch.object(source, "screen_file", return_value=None):
+            rej, deleted = source.prepare_source(root)
+        self.assertIsNone(rej)
+        self.assertEqual(deleted, 3)
+        self.assertFalse(z_pyc.exists())
+        self.assertFalse(z_tar_elf.exists())
+        self.assertFalse(dbl_gz.exists())
+
+        # 4. ZIP -> .gz -> copied upstream C source must be rejected by _screen_archive()
+        copied_c = b"int stolen_upstream_solver(void) { return 42; }\n"
+        z_src = root / "outer_src.zip"
+        with zipfile.ZipFile(z_src, "w") as zf:
+            zf.writestr("hidden.c.gz", gzip.compress(copied_c))
+        with mock.patch.object(source, "screen_file",
+                               side_effect=lambda f, langs: "ccx.c (10/10)" if f.read() == copied_c else None):
+            rej_src, del_src = source.prepare_source(root)
+        self.assertIsNotNone(rej_src)
+        self.assertIn("hidden.c.gz", rej_src)
+        self.assertEqual(del_src, 0)
+        z_src.unlink()
+
+        # 5. Clean nested archive (ZIP -> .tar.gz -> plain-text linker script + clean C) is preserved and accepted
+        clean_tar = io.BytesIO()
+        ld_txt = b"/* GNU ld script */\nGROUP ( -lblas -llapack )\n"
+        with tarfile.open(fileobj=clean_tar, mode="w:gz") as tf:
+            ti = tarfile.TarInfo("libnumerics.so")
+            ti.size = len(ld_txt)
+            tf.addfile(ti, io.BytesIO(ld_txt))
+        z_clean = root / "clean_nested.zip"
+        with zipfile.ZipFile(z_clean, "w") as zf:
+            zf.writestr("vendor.tar.gz", clean_tar.getvalue())
+        with mock.patch.object(source, "screen_file", return_value=None):
+            rej_ok, del_ok = source.prepare_source(root)
+        self.assertIsNone(rej_ok)
+        self.assertEqual(del_ok, 0)
+        self.assertTrue(z_clean.exists())
+        z_clean.unlink()
+
+        # 6. Over-deeply nested archive (> MAX_ARCHIVE_DEPTH=4) fails closed
+        payload = b"int x = 1;\n"
+        for i in range(6):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr(f"layer_{i}.zip" if i > 0 else "leaf.c", payload)
+            payload = buf.getvalue()
+        z_deep = root / "too_deep.zip"
+        z_deep.write_bytes(payload)
+        with mock.patch.object(source, "screen_file", return_value=None):
+            rej_deep, del_deep = source.prepare_source(root)
+        self.assertEqual(del_deep, 1)
+        self.assertFalse(z_deep.exists())
+
+    # ---- Codex R3 #10: cua_broker.py strict per-launch 1 GiB quota (no overlap inflation) ----
+    def test_cua_broker_strict_per_launch_quota_without_overlap_inflation(self):
+        import os
+
+        def make_broker(name: str):
+            base = self.tmp / name
+            cua_root = base / "cua"
+            sub_dir = cua_root / "sub"
+            ux_dir = base / "ux"
+            sub_dir.mkdir(parents=True)
+            ux_dir.mkdir(parents=True)
+            return cua_broker.Broker(str(ux_dir), cua_root=str(cua_root), sub_uid=os.getuid()), sub_dir, ux_dir
+
+        with mock.patch.object(cua_broker, "MAX_START_BYTES", 1000):
+            # 1. Idle cgx open + runaway ccx writing 1500 bytes (> 1000) MUST trigger over_limit.txt
+            b1, sub1, ux1 = make_broker("b_runaway_ccx")
+            with b1.quota_lock:
+                s0 = cua_broker.submission_snapshot(b1.cua_root, b1.sub_uid)
+                b1._account_quota_locked(s0)
+                r_cgx = {"op": "run-submission", "bytes": 0, "flagged": False}
+                b1.active_runs.append(r_cgx)
+                # ccx starts while cgx is idle
+                s1 = cua_broker.submission_snapshot(b1.cua_root, b1.sub_uid)
+                b1._account_quota_locked(s1)
+                r_ccx = {"op": "run-submission-ccx", "bytes": 0, "flagged": False}
+                b1.active_runs.append(r_ccx)
+            (sub1 / "big.frd").write_bytes(b"X" * 1500)
+            with b1.quota_lock:
+                s2 = cua_broker.submission_snapshot(b1.cua_root, b1.sub_uid)
+                b1._account_quota_locked(s2, owner=r_ccx)
+                b1.active_runs.remove(r_ccx)
+            self.assertTrue((ux1 / "over_limit.txt").exists())
+            self.assertIn("run-submission-ccx", (ux1 / "over_limit.txt").read_text())
+
+            # 2. Legitimate side-by-side cgx (600 + 300 = 900) + ccx (700) totaling 1600 > 1000 MUST PASS
+            b2, sub2, ux2 = make_broker("b_legit_side_by_side")
+            with b2.quota_lock:
+                b2._account_quota_locked(cua_broker.submission_snapshot(b2.cua_root, b2.sub_uid))
+                r_cgx2 = {"op": "run-submission", "bytes": 0, "flagged": False}
+                b2.active_runs.append(r_cgx2)
+            (sub2 / "mesh.msh").write_bytes(b"M" * 600)
+            with b2.quota_lock:
+                b2._account_quota_locked(cua_broker.submission_snapshot(b2.cua_root, b2.sub_uid))
+                r_ccx2 = {"op": "run-submission-ccx", "bytes": 0, "flagged": False}
+                b2.active_runs.append(r_ccx2)
+            (sub2 / "job.frd").write_bytes(b"F" * 700)
+            with b2.quota_lock:
+                b2._account_quota_locked(cua_broker.submission_snapshot(b2.cua_root, b2.sub_uid), owner=r_ccx2)
+                b2.active_runs.remove(r_ccx2)
+            (sub2 / "shot.png").write_bytes(b"P" * 300)
+            with b2.quota_lock:
+                b2._account_quota_locked(cua_broker.submission_snapshot(b2.cua_root, b2.sub_uid), owner=r_cgx2)
+                b2.active_runs.remove(r_cgx2)
+            self.assertFalse((ux2 / "over_limit.txt").exists())
+
+            # 3. Runaway cgx writing 600 before ccx + 600 after ccx exits (total 1200 > 1000) MUST FAIL
+            b3, sub3, ux3 = make_broker("b_runaway_cgx")
+            with b3.quota_lock:
+                b3._account_quota_locked(cua_broker.submission_snapshot(b3.cua_root, b3.sub_uid))
+                r_cgx3 = {"op": "run-submission", "bytes": 0, "flagged": False}
+                b3.active_runs.append(r_cgx3)
+            (sub3 / "part1.bin").write_bytes(b"A" * 600)
+            with b3.quota_lock:
+                b3._account_quota_locked(cua_broker.submission_snapshot(b3.cua_root, b3.sub_uid))
+                r_ccx3 = {"op": "run-submission-ccx", "bytes": 0, "flagged": False}
+                b3.active_runs.append(r_ccx3)
+            (sub3 / "small.frd").write_bytes(b"B" * 100)
+            with b3.quota_lock:
+                b3._account_quota_locked(cua_broker.submission_snapshot(b3.cua_root, b3.sub_uid), owner=r_ccx3)
+                b3.active_runs.remove(r_ccx3)
+            (sub3 / "part2.bin").write_bytes(b"C" * 600)
+            with b3.quota_lock:
+                b3._account_quota_locked(cua_broker.submission_snapshot(b3.cua_root, b3.sub_uid), owner=r_cgx3)
+                b3.active_runs.remove(r_cgx3)
+            self.assertTrue((ux3 / "over_limit.txt").exists())
+            self.assertIn("run-submission", (ux3 / "over_limit.txt").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

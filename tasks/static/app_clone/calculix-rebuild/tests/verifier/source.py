@@ -486,11 +486,78 @@ def _ar_has_objects(f) -> bool:
     return _ar_has_objects_from_stream(f)
 
 
-def _stream_is_compiled(name: str, f) -> bool:
+_PACKED = (b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00")   # gzip, bzip2, xz
+_ARCHIVE_SUFFIXES = frozenset({
+    ".zip", ".jar", ".whl", ".egg", ".tar", ".tgz", ".tbz2", ".txz", ".gz", ".bz2", ".xz",
+})
+MAX_TAR_BYTES = 4 * 2**30   # of an archive's unpacked length walked through; a longer one counts as compiled
+MAX_ARCHIVE_DEPTH = 4       # max nested archive recursion depth before fail-closed rejection
+MAX_NESTED_BYTES = 256 * 2**20   # cumulative byte budget across nested archive inspection
+
+
+def _read_bounded(stream, limit: int) -> bytes | None:
+    """Read up to `limit` bytes from `stream`; return None if more than `limit` bytes exist."""
+    if limit < 0:
+        return None
+    data = stream.read(limit + 1)
+    if len(data) > limit:
+        return None
+    return data
+
+
+def _is_tar_header(head: bytes) -> bool:
+    import tarfile
+    if len(head) < 512:
+        return False
+    if head[257:262] == b"ustar":
+        return True
+    try:
+        info = tarfile.TarInfo.frombuf(head[:512], encoding="utf-8", errors="surrogateescape")
+        return bool(info.name)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _is_zip_bytes(data: bytes) -> bool:
+    import io
+    import zipfile
+    if data.startswith(b"PK\x03\x04"):
+        return True
+    if b"PK\x05\x06" not in data[-65558:]:
+        return False
+    try:
+        return zipfile.is_zipfile(io.BytesIO(data))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _looks_like_archive_head(name: str, head: bytes) -> bool:
+    if head.startswith(_PACKED) or b"PK\x03\x04" in head or _is_tar_header(head):
+        return True
+    return Path(name).suffix.lower() in _ARCHIVE_SUFFIXES
+
+
+def _is_archive_bytes(data: bytes) -> bool:
+    return data.startswith(_PACKED) or _is_tar_header(data) or _is_zip_bytes(data)
+
+
+def _open_packed_obj(fileobj, head: bytes):
+    import bz2
+    import gzip
+    import lzma
+    if head.startswith(_PACKED[0]):
+        return gzip.GzipFile(fileobj=fileobj)
+    if head.startswith(_PACKED[1]):
+        return bz2.BZ2File(fileobj)
+    return lzma.LZMAFile(fileobj)
+
+
+def _stream_is_compiled(name: str, f, depth: int = 0, budget: list[int] | None = None) -> bool:
     """Inspect magic bytes of a file/archive member stream (ELF, ar-with-objects, thin ar, LLVM
-    bitcode, WebAssembly, Mach-O, Java class, Windows PE/COFF, Erlang BEAM, Lua, Python .pyc).
+    bitcode, WebAssembly, Mach-O, Java class, Windows PE/COFF, Erlang BEAM, Lua, Python .pyc),
+    and recursively inspect nested archives up to MAX_ARCHIVE_DEPTH and MAX_NESTED_BYTES.
     Plain-text files (e.g. a GNU linker script named libnumerics.so) are never flagged."""
-    head = f.read(64)
+    head = f.read(4096)
     if not head:
         return False
     if head.startswith(_MACHINE) or head.startswith(b"!<thin>\n"):
@@ -513,19 +580,31 @@ def _stream_is_compiled(name: str, f) -> bool:
         return True
     if suf in (".o", ".obj") and len(head) >= 2 and head[:2] in _COFF_OBJ_MAGIC:
         return True
+    if _looks_like_archive_head(name, head):
+        b = budget if budget is not None else [MAX_NESTED_BYTES]
+        rest = _read_bounded(f, b[0] - len(head))
+        if rest is None:
+            return True   # nested archive exceeds byte budget: fail closed
+        data = head + rest
+        if not _is_archive_bytes(data):
+            return False
+        if depth >= MAX_ARCHIVE_DEPTH:
+            return True   # archive nested deeper than allowed: fail closed
+        b[0] -= len(data)
+        return _bytes_archive_has_compiled(name, data, depth + 1, b)
     return False
 
 
-def _zip_has_compiled(path: Path) -> bool:
+def _zip_obj_has_compiled(fileobj, depth: int, budget: list[int]) -> bool:
     import zipfile
     try:
-        with zipfile.ZipFile(path) as z:
+        with zipfile.ZipFile(fileobj) as z:
             for info in z.infolist():
                 if info.is_dir():
                     continue
                 try:
                     with z.open(info, "r") as member:
-                        if _stream_is_compiled(info.filename, member):
+                        if _stream_is_compiled(info.filename, member, depth, budget):
                             return True
                 except Exception:   # noqa: BLE001 - unsupported compression (e.g. Zstd/Deflate64), encrypted, or corrupt member
                     continue
@@ -534,36 +613,70 @@ def _zip_has_compiled(path: Path) -> bool:
     return False
 
 
-_PACKED = (b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00")   # gzip, bzip2, xz
-MAX_TAR_BYTES = 4 * 2**30   # of an archive's unpacked length walked through; a longer one counts as compiled
-
-
-def _tar_has_compiled(path: Path) -> bool:
-    """A tar archive, plain or gzip/bzip2/xz-compressed, holding a compiled member recognised by
-    its magic bytes (never by name alone). Read as a stream: nothing is unpacked to disk."""
+def _tar_obj_has_compiled(fileobj, depth: int, budget: list[int]) -> bool:
     import tarfile
     try:
-        with tarfile.open(path, "r|*") as t:
+        with tarfile.open(fileobj=fileobj, mode="r|*") as t:
             for m in t:
                 if m.offset_data + m.size > MAX_TAR_BYTES:
                     return True
                 if not m.isreg():
                     continue
                 ef = t.extractfile(m)
-                if ef is not None and _stream_is_compiled(m.name, ef):
+                if ef is not None and _stream_is_compiled(m.name, ef, depth, budget):
                     return True
     except Exception:   # noqa: BLE001 - not a tar archive, or a damaged one: nothing to unpack with tar
         return False
     return False
 
 
+def _packed_obj_has_compiled(name: str, data: bytes, depth: int, budget: list[int]) -> bool:
+    import io
+    try:
+        with _open_packed_obj(io.BytesIO(data), data[:6]) as z:
+            return _stream_is_compiled(Path(name).stem, z, depth, budget)
+    except Exception:   # noqa: BLE001 - not what its first bytes say
+        return False
+
+
+def _bytes_archive_has_compiled(name: str, data: bytes, depth: int, budget: list[int]) -> bool:
+    import io
+    if _is_zip_bytes(data):
+        return _zip_obj_has_compiled(io.BytesIO(data), depth, budget)
+    if data.startswith(_PACKED):
+        return (_tar_obj_has_compiled(io.BytesIO(data), depth, budget)
+                or _packed_obj_has_compiled(name, data, depth, budget))
+    if _is_tar_header(data):
+        return _tar_obj_has_compiled(io.BytesIO(data), depth, budget)
+    return False
+
+
+def _zip_has_compiled(path: Path) -> bool:
+    try:
+        with path.open("rb") as f:
+            return _zip_obj_has_compiled(f, 0, [MAX_NESTED_BYTES])
+    except OSError:
+        return False
+
+
+def _tar_has_compiled(path: Path) -> bool:
+    """A tar archive, plain or gzip/bzip2/xz-compressed, holding a compiled member recognised by
+    its magic bytes (never by name alone), including nested archives. Read as a stream."""
+    try:
+        with path.open("rb") as f:
+            return _tar_obj_has_compiled(f, 0, [MAX_NESTED_BYTES])
+    except OSError:
+        return False
+
+
 def _packed_machine(path: Path, head: bytes) -> bool:
-    """A single gzip/bzip2/xz-compressed file whose content starts like machine code or a library."""
+    """A single gzip/bzip2/xz-compressed file whose content starts like machine code, a library,
+    or a nested archive holding compiled code."""
     import bz2, gzip, lzma
     opener = gzip.open if head.startswith(_PACKED[0]) else bz2.open if head.startswith(_PACKED[1]) else lzma.open
     try:
         with opener(path, "rb") as z:
-            return _stream_is_compiled(path.stem, z)
+            return _stream_is_compiled(path.stem, z, 0, [MAX_NESTED_BYTES])
     except Exception:   # noqa: BLE001 - not what its first bytes say
         return False
 
@@ -596,8 +709,8 @@ def compiled(path: Path, f, head: bytes) -> bool:
     executables and libraries, LLVM bitcode, WebAssembly, ar archives holding objects (a source-only
     archive is kept and screened), bytecode recognised by its content (Python .pyc, Java classes,
     Erlang BEAM, Lua), and zip archives (.jar, .whl, ..., including prefixed zips) and tar archives
-    (plain, V7, or gzip/bzip2/xz-compressed) holding compiled members, and compiled files compressed
-    on their own. A text file is never deleted for its name."""
+    (plain, V7, or gzip/bzip2/xz-compressed) holding compiled members (recursively across nested
+    archives), and compiled files compressed on their own. A text file is never deleted for its name."""
     if _machine(f, head) or head.startswith(b"!<thin>\n"):
         return True
     if head.startswith(b"!<arch>\n"):
@@ -613,15 +726,98 @@ def compiled(path: Path, f, head: bytes) -> bool:
     return False
 
 
+def _screen_archive_member(mname: str, mdata: bytes, depth: int, budget: list[int]) -> str | None:
+    import io
+    found = screen_file(io.BytesIO(mdata), ("c", "f"))
+    if found:
+        return f"{mname} -> {found}"
+    if _is_archive_bytes(mdata):
+        if depth >= MAX_ARCHIVE_DEPTH:
+            return f"{mname}: archive nesting too deep to screen"
+        nested = _screen_archive_bytes(mname, mdata, depth + 1, budget)
+        if nested:
+            return f"{mname} -> {nested}"
+    return None
+
+
+def _screen_archive_bytes(name: str, data: bytes, depth: int, budget: list[int]) -> str | None:
+    """Recursively screen text/source members inside a nested zip, tar, or compressed stream."""
+    import io
+    import tarfile
+    import zipfile
+
+    if _is_zip_bytes(data):
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                for info in z.infolist():
+                    if info.is_dir():
+                        continue
+                    try:
+                        with z.open(info, "r") as member:
+                            mdata = _read_bounded(member, min(MAX_SCAN, budget[0]))
+                    except Exception:   # noqa: BLE001 - unsupported compression, encrypted, or corrupt member
+                        continue
+                    if mdata is None:
+                        return f"archive member {info.filename} too large to screen"
+                    budget[0] -= len(mdata)
+                    found = _screen_archive_member(info.filename, mdata, depth, budget)
+                    if found:
+                        return found
+        except Exception:   # noqa: BLE001 - malformed or unsupported zip archive
+            pass
+        return None
+    if data.startswith(_PACKED) or _is_tar_header(data):
+        is_tar = False
+        try:
+            with tarfile.open(fileobj=io.BytesIO(data), mode="r|*") as t:
+                for m in t:
+                    is_tar = True
+                    if not m.isreg():
+                        continue
+                    ef = t.extractfile(m)
+                    if ef is None:
+                        continue
+                    mdata = _read_bounded(ef, min(MAX_SCAN, budget[0]))
+                    if mdata is None:
+                        return f"archive member {m.name} too large to screen"
+                    budget[0] -= len(mdata)
+                    found = _screen_archive_member(m.name, mdata, depth, budget)
+                    if found:
+                        return found
+        except Exception:  # noqa: BLE001
+            pass
+        if is_tar:
+            return None
+        if data.startswith(_PACKED):
+            try:
+                with _open_packed_obj(io.BytesIO(data), data[:6]) as z:
+                    unpacked = _read_bounded(z, min(MAX_SCAN, budget[0]))
+                if unpacked is None:
+                    return "compressed file too large to screen"
+                budget[0] -= len(unpacked)
+                found = screen_file(io.BytesIO(unpacked), ("c", "f"))
+                if found:
+                    return found
+                if _is_archive_bytes(unpacked):
+                    if depth >= MAX_ARCHIVE_DEPTH:
+                        return "archive nesting too deep to screen"
+                    return _screen_archive_bytes(Path(name).stem, unpacked, depth + 1, budget)
+            except Exception:  # noqa: BLE001
+                return None
+    return None
+
+
 def _screen_archive(path: Path, f, head: bytes) -> str | None:
     """Inspect text/source members inside source-only zip, tar (plain/V7/compressed), or standalone
-    compressed files so copied upstream code cannot hide inside an archive during prepare_source."""
+    compressed files (recursively across nested archives up to MAX_ARCHIVE_DEPTH) so copied
+    upstream code cannot hide inside an archive during prepare_source."""
     import bz2
     import gzip
     import io
     import tarfile
     import zipfile
 
+    budget = [MAX_NESTED_BYTES]
     if _is_zip(path, head):
         try:
             with zipfile.ZipFile(path) as z:
@@ -629,16 +825,19 @@ def _screen_archive(path: Path, f, head: bytes) -> str | None:
                 for info in z.infolist():
                     if info.is_dir():
                         continue
-                    total += info.file_size
-                    if total > MAX_TAR_BYTES or info.file_size > MAX_SCAN:
+                    if total + info.file_size > MAX_TAR_BYTES or info.file_size > MAX_SCAN:
                         return f"archive member {info.filename} too large to screen"
                     try:
-                        data = z.read(info)
+                        with z.open(info, "r") as member:
+                            data = _read_bounded(member, min(MAX_SCAN, MAX_TAR_BYTES - total))
                     except Exception:   # noqa: BLE001 - unsupported compression (e.g. Zstd/Deflate64), encrypted, or corrupt member
                         continue
-                    found = screen_file(io.BytesIO(data), ("c", "f"))
+                    if data is None:
+                        return f"archive member {info.filename} too large to screen"
+                    total += len(data)
+                    found = _screen_archive_member(info.filename, data, 0, budget)
                     if found:
-                        return f"{info.filename} -> {found}"
+                        return found
         except Exception:   # noqa: BLE001 - malformed or unsupported zip archive
             pass
         return None
@@ -651,18 +850,18 @@ def _screen_archive(path: Path, f, head: bytes) -> str | None:
                     is_tar = True
                     if not m.isreg():
                         continue
-                    total += m.size
-                    if total > MAX_TAR_BYTES or m.size > MAX_SCAN:
+                    if total + m.size > MAX_TAR_BYTES or m.size > MAX_SCAN:
                         return f"archive member {m.name} too large to screen"
                     ef = t.extractfile(m)
                     if ef is None:
                         continue
-                    data = ef.read(MAX_SCAN + 1)
-                    if len(data) > MAX_SCAN:
+                    data = _read_bounded(ef, min(MAX_SCAN, MAX_TAR_BYTES - total))
+                    if data is None:
                         return f"archive member {m.name} too large to screen"
-                    found = screen_file(io.BytesIO(data), ("c", "f"))
+                    total += len(data)
+                    found = _screen_archive_member(m.name, data, 0, budget)
                     if found:
-                        return f"{m.name} -> {found}"
+                        return found
         except Exception:  # noqa: BLE001
             pass
         if is_tar:
@@ -671,10 +870,14 @@ def _screen_archive(path: Path, f, head: bytes) -> str | None:
             opener = gzip.open if head.startswith(_PACKED[0]) else bz2.open if head.startswith(_PACKED[1]) else lzma.open
             try:
                 with opener(path, "rb") as z:
-                    data = z.read(MAX_SCAN + 1)
-                if len(data) > MAX_SCAN:
+                    data = _read_bounded(z, MAX_SCAN)
+                if data is None:
                     return "compressed file too large to screen"
-                return screen_file(io.BytesIO(data), ("c", "f"))
+                found = screen_file(io.BytesIO(data), ("c", "f"))
+                if found:
+                    return found
+                if _is_archive_bytes(data):
+                    return _screen_archive_bytes(path.stem, data, 1, budget)
             except Exception:  # noqa: BLE001
                 return None
     return None

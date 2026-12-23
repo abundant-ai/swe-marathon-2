@@ -22,6 +22,8 @@ CGX_STREAM_DROP = re.compile(
 )
 TIMING = re.compile(rb"\b(read in|in) [0-9.]+(e[-+]?\d+)? sec\b")
 CPUS = re.compile(rb"(Using up to) \d+ (cpu)")
+# Never drop a line that also carries a mandatory solver diagnostic.
+DIAG_KEEP = re.compile(rb"(?<![A-Za-z])(?:ERROR|WARNING)(?![A-Za-z])|\*INFO(?![A-Za-z])")
 
 
 def _is_stream_name(name: str | None) -> bool:
@@ -52,7 +54,7 @@ def masked(b: bytes, *, kind: str | None = None, name: str | None = None) -> byt
             return b
         out = []
         for line in b.splitlines(keepends=True):
-            if CCX_DROP.match(line):
+            if CCX_DROP.match(line) and not DIAG_KEEP.search(line):
                 continue
             out.append(CPUS.sub(rb"\1 <n> \2", line))
         return b"".join(out)
@@ -61,7 +63,7 @@ def masked(b: bytes, *, kind: str | None = None, name: str | None = None) -> byt
     is_err = _is_stderr_name(name)
     out = []
     for line in b.splitlines(keepends=True):
-        if stream:
+        if stream and not DIAG_KEEP.search(line):
             if CGX_STREAM_DROP.match(line):
                 continue
             if not is_err and CCX_DROP.match(line):

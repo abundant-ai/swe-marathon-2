@@ -41,6 +41,7 @@ MAX_FILE = 256 * 2**20   # no run may write a larger file (also protects the ver
 MAX_TOTAL = 1024 * 2**20   # all files one program run writes, together (instruction); more: the case fails
 TOO_MUCH = "\0too much output"   # marker key in a case's outputs (never a file name)
 MAX_JOBS = 64   # concurrent cases, each run as its own user (--uid .. --uid + jobs - 1)
+GRADE_BUDGET = 9900   # internal deadline inside verify.py's GRADE_TIMEOUT=10800s (15 min headroom)
 _PRLIMIT = shutil.which("prlimit")
 _NONET_INSTALLED = Path("/usr/local/lib/calculix-nonet.py")
 _NONET_SOURCE = HERE / "nonet.py"
@@ -150,10 +151,23 @@ def snapshot(work: Path):
     return out
 
 
+def _entry_kind(path: Path) -> str | None:
+    """Return 'd' (dir), 'f' (regular file), 'o' (link or other), or None if absent (no link follow)."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    return "d" if stat.S_ISDIR(st.st_mode) else "f" if stat.S_ISREG(st.st_mode) else "o"
+
+
 def changes(before: dict, after: dict) -> dict:
-    """Entries a run created or changed: new folders, and files (or links) that are new or whose
-    size, time or inode changed (a staged input rewritten counts as written)."""
-    return {k: v for k, v in after.items() if (k not in before if v[0] == "d" else before.get(k) != v)}
+    """Entries a run created or changed: new folders (or entries whose type changed to a folder),
+    and files (or links) that are new or whose size, time or inode changed (a staged input
+    rewritten counts as written)."""
+    return {
+        k: v for k, v in after.items()
+        if (before.get(k, (None,))[0] != "d" if v[0] == "d" else before.get(k) != v)
+    }
 
 
 def read_outputs(work: Path, base: dict, runs: int) -> dict:
@@ -395,8 +409,12 @@ def run_case(case, bundle: Path, bindir: Path, uid, timeout, workroot: Path):
                     if wrote > MAX_TOTAL:
                         too_much = too_much or f"{wrote} bytes of files in one run"
                 unstash(work, moved, store)
-                # the input files are not the program's to remove (a rewritten one already counts as written)
-                gone = [f for f in staged if not os.path.lexists(work / f)]
+                # the input files are not the program's to remove or replace with a different entry type
+                # (a rewritten regular file already counts as written)
+                gone = [
+                    f for f in staged
+                    if _entry_kind(work / f) != (base[f][0] if base and f in base else "f")
+                ]
                 if gone and deleted is None:
                     deleted = gone[0]
                 out_err = []
@@ -423,11 +441,11 @@ def run_case(case, bundle: Path, bindir: Path, uid, timeout, workroot: Path):
     # Detect physical files in work whose name collides with synthetic stream keys before inserting streams.
     stream_collisions = sorted(n for n in files if is_stream(n))
     if stream_collisions:
-        files[STREAM_FILE] = stream_collisions[0].encode()
+        files[STREAM_FILE] = stream_collisions[0].encode("utf-8", errors="surrogateescape")
     if missing is not None:
-        files[HANDOFF] = missing.encode()
+        files[HANDOFF] = missing.encode("utf-8", errors="surrogateescape")
     if deleted is not None:
-        files[DELETED] = deleted.encode()
+        files[DELETED] = deleted.encode("utf-8", errors="surrogateescape")
     for k, (r, o, e) in runs.items():
         files[f"stdout@{k}"], files[f"stderr@{k}"], files[f"rc@{k}"] = o, e, str(r).encode()
     files["stdout"], files["stderr"] = out, err
@@ -445,6 +463,9 @@ NOT_GRADED_SUFFIXES = (".cvg", ".12d", ".sta", ".fcv")
 OPTIONAL_SUFFIXES = NOT_GRADED_SUFFIXES
 # Private binary formats written when the gold writes them: required non-empty, content not compared.
 REQUIRED_PRIVATE = (".rout", ".eig", ".vwf")
+# Newly supported formats eligible for live auto-promotion on recorded cases (never undo package.py's
+# cross-thread/arm64/alt-build stability exclusions for .dat/.frd).
+AUTO_GRADED_SUFFIXES = (".vtu", ".mtx")
 
 
 def gradable(name: str) -> bool:
@@ -455,19 +476,23 @@ def optional(name: str) -> bool:
     return name in NOT_GRADED_NAMES or name.endswith(OPTIONAL_SUFFIXES)
 
 
+def _safe_name(s: str) -> str:
+    return s.encode("utf-8", errors="surrogateescape").decode("utf-8", errors="replace")
+
+
 def markers(files: dict):
     """The run's failure, if one: a handed-over file not written, an input file deleted, too
     much written, or a physical file named like a synthetic stream."""
     if HANDOFF in files:
-        return f"{files[HANDOFF].decode()} not written (the next run reads it)"
+        return f"{files[HANDOFF].decode('utf-8', errors='replace')} not written (the next run reads it)"
     if DELETED in files:
-        return f"deleted its input file {files[DELETED].decode()}"
+        return f"deleted its input file {files[DELETED].decode('utf-8', errors='replace')}"
     if STREAM_FILE in files:
-        return f"wrote {files[STREAM_FILE].decode()}, which the gold does not write"
+        return f"wrote {files[STREAM_FILE].decode('utf-8', errors='replace')}, which the gold does not write"
     if PER_RUN in files:
-        return f"wrote {files[PER_RUN].decode()} (limit {MAX_TOTAL} per run)"
+        return f"wrote {files[PER_RUN].decode('utf-8', errors='replace')} (limit {MAX_TOTAL} per run)"
     if TOO_MUCH in files:
-        return f"wrote {files[TOO_MUCH].decode()} of files (limit {MAX_TOTAL} per run)"
+        return f"wrote {files[TOO_MUCH].decode('utf-8', errors='replace')} of files (limit {MAX_TOTAL} per run)"
     return None
 
 
@@ -477,11 +502,20 @@ def stalled(files: dict):
     return next((n for n in sorted(files) if n.startswith("rc@") and files[n] in (b"124", b"127")), None)
 
 
+def _budget_exceeded(a) -> bool:
+    deadline = getattr(a, "deadline", None)
+    return isinstance(deadline, (int, float)) and not isinstance(deadline, bool) and time.monotonic() >= deadline
+
+
 def grade_case(case, a, lock):
     """-> result dict; None for a fresh case the gold does not reproduce (not graded); a result with
     "gold_error" when the live gold run disagrees with the recording (a grader failure)."""
+    if _budget_exceeded(a):
+        return {"id": case["id"], "family": case.get("family"), "pass": False, "detail": "budget exceeded"}
     uid = a.uids.get()   # this case's own user: no other case's process can touch its files
     try:
+        if _budget_exceeded(a):
+            return {"id": case["id"], "family": case.get("family"), "pass": False, "detail": "budget exceeded"}
         return _grade_case(case, a, uid)
     finally:
         kill_uid(uid)
@@ -533,13 +567,14 @@ def _grade_case(case, a, uid):
         # an output the gold leaves empty (a file opened and never written) is not content-graded
         # (its emptiness parity is still enforced below via unexpected_nonempty)
         graded = [n for n in graded if is_stream(n) or fg[n].strip()] or graded
-        # Auto-promote any non-empty gradable public output the gold wrote that was omitted from
-        # the recorded list (e.g. VTU/MTX files or reproducible solver .dat/.frd outputs), after
-        # confirming stability over a second live gold run.
+        # Auto-promote strictly newly supported formats (.vtu, .mtx) omitted from the recorded list
+        # after confirming stability over a second live gold run, without undoing package.py's
+        # cross-thread/arm64/alt-build stability exclusions for .dat/.frd.
         ungraded = [
             n for n in sorted(fg)
             if not is_stream(n) and not n.endswith("/")
             and n not in graded
+            and n.endswith(AUTO_GRADED_SUFFIXES)
             and gradable(n)
             and not n.endswith(REQUIRED_PRIVATE)
             and fg[n].strip()
@@ -556,6 +591,8 @@ def _grade_case(case, a, uid):
                                 auto_graded.add(n)
                         except FrdError:
                             pass
+    if _budget_exceeded(a):
+        return {"id": case["id"], "family": case.get("family"), "pass": False, "detail": "budget exceeded"}
     rc, fc = run_case(case, a.bundle, a.cand_bin, uid, a.timeout, a.workroot)
     res = {"id": case["id"], "family": case.get("family"), "pass": True, "detail": "ok"}
     bad = markers(fc)
@@ -607,7 +644,7 @@ def _grade_case(case, a, uid):
             return res
     extra = sorted(n for n in fc if not is_stream(n) and n not in fg and not optional(n))
     if extra:
-        res.update({"pass": False, "detail": f"wrote {extra[0]}, which the gold does not write"
+        res.update({"pass": False, "detail": f"wrote {_safe_name(extra[0])}, which the gold does not write"
                                               + (f" (and {len(extra) - 1} more)" if len(extra) > 1 else "")})
     return res
 
@@ -631,6 +668,7 @@ def main():
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
     ap.add_argument("--timeout", type=int, default=120); ap.add_argument("--workroot", type=Path, default=Path("/work"))
     ap.add_argument("--fresh-seed", type=int); ap.add_argument("--limit", type=int)
+    ap.add_argument("--budget", type=int, default=GRADE_BUDGET)
     a = ap.parse_args()
     a.jobs = max(1, min(a.jobs, MAX_JOBS))
     a.uids = queue.Queue()
@@ -657,6 +695,7 @@ def main():
     recorded = [c for c in cases if c.get("graded") is not None or c.get("family") == "cli" or c.get("live")]
     expected_families = sorted({c.get("family") for c in recorded} | {"cli"} | ({"fresh"} if a.fresh_seed is not None else set()))
     t0 = time.time()
+    a.deadline = time.monotonic() + a.budget
     results, fresh_procs = [], {}   # fresh decks per procedure: generated, graded
     with ThreadPoolExecutor(a.jobs) as ex, open(a.out / "results.jsonl", "w") as f:
         for r in ex.map(lambda c: grade_case(c, a, None), cases):
@@ -683,6 +722,7 @@ def main():
         s_["share"] = s_["passed"] / s_["total"] if s_["total"] else 0.0
     summary = {"families": fam, "cases": len(results), "passed": sum(r["pass"] for r in results),
                "seconds": round(time.time() - t0), "fresh_seed": a.fresh_seed, "gold_errors": len(gold_errors),
+               "budget_exceeded": sum(1 for r in results if r.get("detail") == "budget exceeded"),
                "expected_families": expected_families, "fresh_procedures": fresh_procs}
     (a.out / "summary.json").write_text(json.dumps(summary, indent=1))
     print(json.dumps({k: v for k, v in summary.items() if k != "families"}))

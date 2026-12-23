@@ -615,21 +615,38 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
         return False, f"line count {len(c)} != {len(g)}"
     # Walk both files: record lines must match; values are collected per block and compared after.
     blocks, cur, mode = [], None, None
-    ctx = {"modal": False, "mode": None, "freq": None, "step": None}
+    ctx = {"modal": False, "mode": None, "freq": None, "step": None, "hid": None, "kode": None}
     for i, (a, b) in enumerate(zip(g, c)):
         if a.startswith("    1PSTEP"):
             t = a.split()
             ctx["step"] = t[3] if len(t) >= 4 else None
+        if a.startswith("    1PHID"):
+            t = a.split()
+            ctx["hid"] = t[-1] if len(t) >= 2 else None
         if a.startswith("    1PMODE"):
-            ctx["mode"] = a.split()[-1]
+            t = a.split()
+            ctx["mode"] = t[-1] if len(t) >= 2 else None
         if a.startswith("  100C"):
             t = a.split()
-            ctx["modal"] = "MODAL" in a
-            ctx["freq"] = _to_float(t[2]) if len(t) > 2 and REAL.match(t[2]) else None
+            val_s = a[12:24].strip() if len(a) >= 24 else ""
+            if REAL.match(val_s):
+                freq = _to_float(val_s)
+            elif len(t) > 2 and REAL.match(t[2]):
+                freq = _to_float(t[2])
+            else:
+                freq = None
+            ictype = a[56:58].strip() if len(a) >= 58 else ""
+            kode_raw = a[58:63].strip() if len(a) >= 63 else ""
+            kode = kode_raw if _safe_int(kode_raw) is not None else (a[7:12].strip() or (t[1] if len(t) > 1 else None))
+            is_buckle = ictype == "4" and freq is not None and math.isfinite(freq) and freq != 0.0
+            ctx["modal"] = ("MODAL" in a) or is_buckle
+            ctx["freq"] = freq
+            ctx["kode"] = kode
         if a.startswith("    2C") or a.startswith(" -4"):
             bname = a.split()[1] if a.startswith(" -4") else "NODES"
             cur = {"name": bname, "modal": a.startswith(" -4") and ctx["modal"], "mode": ctx["mode"],
-                   "step": ctx["step"], "freq": ctx["freq"], "g": [], "c": [], "k": [], "comps": [], "line": i}
+                   "step": ctx["step"], "hid": ctx["hid"], "kode": ctx["kode"], "freq": ctx["freq"],
+                   "g": [], "c": [], "k": [], "comps": [], "line": i}
             col = 0
             blocks.append(cur); mode = "real"
         elif mode == "real" and cur is not None and a.startswith(" -5"):
@@ -641,6 +658,7 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
             mode = "exact"
         elif a.startswith(" -3"):
             mode, cur = None, None
+            ctx = {"modal": False, "mode": None, "freq": None, "step": None, "hid": None, "kode": None}
         if mode == "real" and a.startswith((" -1", " -2")):
             k0 = _frd_start(a)
             if a[:k0] != b[:k0]:
@@ -698,35 +716,41 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
                 return False, (f"block {blk['name']} at line {blk['line'] + 1}: {y:.6g} vs gold {x:.6g} "
                                f"(component {k + 1} max {cmax.get(k, 0.0):.4g}, group max {grp_scale:.4g})")
     # modal blocks: per mode up to sign (consistent across linear fields of the same non-degenerate
-    # mode); modes with equal frequencies as subspaces
+    # mode; even/non-linear fields such as ENER/ERROR never allow sign reversal); modes with equal
+    # frequencies within the same (step, hid) as subspaces
     mode_signs: dict[tuple, set[int]] = {}
     for name, bl in modal.items():
-        groups, prev = [], None
+        groups, prev, prev_ctx = [], None, None
         for blk in bl:
             f = blk["freq"]
-            if prev is not None and f is not None and \
-                    abs(f - prev) <= CLUSTER_RTOL * max(abs(f), abs(prev), 1e-30) and groups:
+            bctx = (blk["step"], blk["hid"])
+            if (prev is not None and f is not None and bctx == prev_ctx
+                    and abs(f - prev) <= CLUSTER_RTOL * max(abs(f), abs(prev), 1e-30) and groups):
                 groups[-1].append(blk)
             else:
                 groups.append([blk])
-            prev = f
+            prev, prev_ctx = f, bctx
         for grp in groups:
             scale = max((abs(v) for blk in grp for v in blk["g"]), default=0.0)
             if len(grp) == 1:
                 blk = grp[0]
+                is_complex = any(c.upper().startswith(("MAG", "PHA")) for c in blk["comps"])
+                is_linear = (name in _MODAL_LINEAR_FIELDS) and not is_complex
                 same = all(_close(x, y, scale) for x, y in zip(blk["g"], blk["c"]))
+                if not is_linear:
+                    if not same:
+                        return False, f"mode block {name} at line {blk['line'] + 1} differs"
+                    continue
                 flip = all(_close(x, -y, scale) for x, y in zip(blk["g"], blk["c"]))
                 if not (same or flip):
                     return False, f"mode block {name} at line {blk['line'] + 1} differs (also with sign flipped)"
-                is_complex = any(c.upper().startswith(("MAG", "PHA")) for c in blk["comps"])
-                if name in _MODAL_LINEAR_FIELDS and not is_complex and blk["mode"] is not None:
+                if blk["mode"] is not None or blk["kode"] is not None:
                     allowed = ({1} if same else set()) | ({-1} if flip else set())
-                    mkey = (blk["step"], blk["mode"],
-                            f"{blk['freq']:.6e}" if blk["step"] is None and blk["freq"] is not None else None)
+                    mkey = (blk["step"], blk["hid"], blk["mode"], blk["kode"])
                     prev_signs = mode_signs.get(mkey, {1, -1})
                     joined = prev_signs & allowed
                     if not joined:
-                        return False, (f"mode {blk['mode']} block {name} at line {blk['line'] + 1} "
+                        return False, (f"mode {blk['mode'] or blk['kode']} block {name} at line {blk['line'] + 1} "
                                        "has inconsistent eigenvector sign across fields")
                     mode_signs[mkey] = joined
             elif not _subspace_ok([b["g"] for b in grp], [b["c"] for b in grp], scale):
@@ -834,9 +858,13 @@ _VTU_STRUCT = {
 }
 
 
+_VTU_SECTIONS = frozenset({"Points", "Cells", "PointData", "CellData"})
+MAX_VTU_VALUES = 20_000_000   # cumulative decoded values per VTU (blocks appended-data OOM bombs)
+
+
 def _parse_vtu(data: bytes):
     """Parse a VTK XML UnstructuredGrid (.vtu) with optional raw AppendedData.
-    Returns dict(pieces=..., arrays=[(path, meta, is_int, values), ...]) or None on invalid VTU."""
+    Returns dict(pieces=..., arrays=[(meta, is_int, values), ...]) or None on invalid VTU."""
     import struct
     import xml.etree.ElementTree as ET
     if not data or b"<VTKFile" not in data[:4096]:
@@ -887,52 +915,70 @@ def _parse_vtu(data: bytes):
     grid_pieces = [el for el in grid if el.tag == "Piece"]
     if len(grid_pieces) != len(root.findall(".//Piece")):
         return None
+    # Points, Cells, PointData, CellData must be direct children of a <Piece> inside <UnstructuredGrid>.
+    valid_sections = 0
+    for piece in grid_pieces:
+        for sec in piece:
+            if sec.tag in _VTU_SECTIONS:
+                valid_sections += 1
+    total_sections = sum(len(root.findall(f".//{tag}")) for tag in _VTU_SECTIONS)
+    if valid_sections != total_sections:
+        return None
     pieces = []
     arrays = []
-    for piece in grid_pieces:
+    total_values = 0
+    for piece_idx, piece in enumerate(grid_pieces):
         pieces.append((piece.attrib.get("NumberOfPoints"), piece.attrib.get("NumberOfCells")))
-    for parent in grid.iter():
-        for child in parent:
-            if child.tag != "DataArray":
-                continue
-            dtype = child.attrib.get("type", "")
-            if dtype not in _VTU_STRUCT:
+        for section in piece:
+            if section.tag not in _VTU_SECTIONS:
                 return None
-            code, is_int = _VTU_STRUCT[dtype]
-            fmt = child.attrib.get("format", "ascii")
-            name = child.attrib.get("Name", "")
-            ncomp = child.attrib.get("NumberOfComponents", "1")
-            meta = (parent.tag, name, dtype, ncomp, fmt)
-            if fmt == "ascii":
-                toks = (child.text or "").split()
-                try:
-                    if is_int:
-                        vals = []
-                        for t in toks:
-                            iv = _safe_int(t)
-                            if iv is None:
-                                return None
-                            vals.append(iv)
-                    else:
-                        vals = [float(t) for t in toks]
-                except ValueError:
+            for child in section:
+                if child.tag != "DataArray":
+                    continue
+                dtype = child.attrib.get("type", "")
+                if dtype not in _VTU_STRUCT:
                     return None
-                arrays.append((meta, is_int, vals))
-            elif fmt == "appended":
-                off = _safe_int(child.attrib.get("offset", ""))
-                if off is None:
+                code, is_int = _VTU_STRUCT[dtype]
+                fmt = child.attrib.get("format", "ascii")
+                name = child.attrib.get("Name", "")
+                ncomp = child.attrib.get("NumberOfComponents", "1")
+                meta = (piece_idx, section.tag, name, dtype, ncomp, fmt)
+                if fmt == "ascii":
+                    toks = (child.text or "").split()
+                    if len(toks) > MAX_VTU_VALUES - total_values:
+                        return None
+                    try:
+                        if is_int:
+                            vals = []
+                            for t in toks:
+                                iv = _safe_int(t)
+                                if iv is None:
+                                    return None
+                                vals.append(iv)
+                        else:
+                            vals = [float(t) for t in toks]
+                    except ValueError:
+                        return None
+                    total_values += len(vals)
+                    arrays.append((meta, is_int, vals))
+                elif fmt == "appended":
+                    off = _safe_int(child.attrib.get("offset", ""))
+                    if off is None:
+                        return None
+                    if off < 0 or off + hdr_size > len(raw):
+                        return None
+                    nbytes = struct.unpack_from(endian + hdr_code, raw, off)[0]
+                    item_sz = struct.calcsize(endian + code)
+                    if nbytes % item_sz != 0 or off + hdr_size + nbytes > len(raw):
+                        return None
+                    cnt = nbytes // item_sz
+                    if cnt > MAX_VTU_VALUES - total_values:
+                        return None
+                    vals = list(struct.unpack_from(f"{endian}{cnt}{code}", raw, off + hdr_size))
+                    total_values += cnt
+                    arrays.append((meta, is_int, vals))
+                else:
                     return None
-                if off < 0 or off + hdr_size > len(raw):
-                    return None
-                nbytes = struct.unpack_from(endian + hdr_code, raw, off)[0]
-                item_sz = struct.calcsize(endian + code)
-                if nbytes % item_sz != 0 or off + hdr_size + nbytes > len(raw):
-                    return None
-                cnt = nbytes // item_sz
-                vals = list(struct.unpack_from(f"{endian}{cnt}{code}", raw, off + hdr_size))
-                arrays.append((meta, is_int, vals))
-            else:
-                return None
     if len(arrays) != len(root.findall(".//DataArray")):
         return None
     return {"pieces": pieces, "arrays": arrays}
@@ -955,17 +1001,18 @@ def compare_vtu(gold: bytes, cand: bytes):
     for (gm, g_int, gv), (cm, _c_int, cv) in zip(g["arrays"], c["arrays"]):
         if gm != cm:
             return False, f"VTU DataArray {cm} != gold {gm}"
+        label = gm[2] or gm[1]
         if len(gv) != len(cv):
-            return False, f"VTU DataArray {gm[1] or gm[0]} length {len(cv)} != gold {len(gv)}"
+            return False, f"VTU DataArray {label} length {len(cv)} != gold {len(gv)}"
         if g_int:
             for idx, (x, y) in enumerate(zip(gv, cv)):
                 if x != y:
-                    return False, f"VTU DataArray {gm[1] or gm[0]}[{idx}] {y} != gold {x}"
+                    return False, f"VTU DataArray {label}[{idx}] {y} != gold {x}"
         else:
             top = max((abs(x) for x in gv if x == x), default=0.0)
             for idx, (x, y) in enumerate(zip(gv, cv)):
                 if not _close(x, y, top, top):
-                    return False, f"VTU DataArray {gm[1] or gm[0]}[{idx}] {y:.6g} vs gold {x:.6g} (max {top:.4g})"
+                    return False, f"VTU DataArray {label}[{idx}] {y:.6g} vs gold {x:.6g} (max {top:.4g})"
     return True, "ok"
 
 

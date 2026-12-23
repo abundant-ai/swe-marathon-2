@@ -294,10 +294,13 @@ def deterministic(jobs: int, deadline: float | None = None) -> dict:
     seed = random.SystemRandom().randrange(1, 2**31)
     reset_shared_paths()
     grade_out, gui_out = RUN / "grade", RUN / "gui"
+    grade_tmo = _budget(deadline, GRADE_TIMEOUT)
+    grade_budget = max(300, grade_tmo - 900) if grade_tmo > 900 else max(60, grade_tmo - 60)
     run([sys.executable, str(HERE / "verifier/grade.py"), str(HERE / "verifier/data/graded.jsonl"),
          str(DATA / "bundle"), str(grade_out), "--cand-bin", str(APP / "bin"), "--gold-bin", "/opt/gold/bin",
-         "--uid", str(RUN_UID), "--jobs", str(min(jobs, RUN_UIDS)), "--fresh-seed", str(seed)],
-        "grade.log", _budget(deadline, GRADE_TIMEOUT))
+         "--uid", str(RUN_UID), "--jobs", str(min(jobs, RUN_UIDS)), "--fresh-seed", str(seed),
+         "--budget", str(grade_budget)],
+        "grade.log", grade_tmo)
     kill_submission()   # nothing the candidate started may outlive the batch stage
     batch = json.load(open(grade_out / "summary.json"))   # read before the candidate runs again
     shutil.copy(grade_out / "results.jsonl", OUTPUT / "grade-results.jsonl")

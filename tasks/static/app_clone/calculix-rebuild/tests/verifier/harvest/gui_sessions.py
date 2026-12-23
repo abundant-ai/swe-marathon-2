@@ -101,9 +101,15 @@ def safe_collect(work: Path, before: dict, out: Path, skip=()):
     if overflowed:
         (out / "toomuch").write_text(f"more than {MAX_ENTRIES} entries\n")
         snap = {}
-    ch = {k: v for k, v in snap.items() if k.split("/")[0] not in skip
-          and (k not in before if v[0] == "d" else before.get(k) != v)}
-    gone = [] if overflowed else sorted(k for k in before if k not in snap and k.split("/")[0] not in skip)
+    ch = {
+        k: v for k, v in snap.items()
+        if k.split("/")[0] not in skip
+        and (before.get(k, (None,))[0] != "d" if v[0] == "d" else before.get(k) != v)
+    }
+    gone = [] if overflowed else sorted(
+        k for k, bv in before.items()
+        if k.split("/")[0] not in skip and (k not in snap or snap[k][0] != bv[0])
+    )
     (out / "inventory").write_text("".join(k + ("/" if v[0] == "d" else "") + "\n" for k, v in sorted(ch.items()))
                                    + "".join(f"(deleted) {k}\n" for k in gone))
     total = sum(v[1] for v in ch.values() if v[0] == "f")

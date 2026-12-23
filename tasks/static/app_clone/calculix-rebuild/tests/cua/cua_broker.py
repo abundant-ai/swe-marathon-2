@@ -113,24 +113,38 @@ class Broker:
         self.lock = threading.Lock()
         self.quota_lock = threading.Lock()
         self.active_runs: list[dict] = []
+        self.last_snap: dict[str, tuple[int, int, int]] | None = None
 
     def record_over_limit(self, msg: str) -> None:
         with open(os.path.join(self.ux, "over_limit.txt"), "a") as f:
             f.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
 
-    def _check_run_quota_locked(self, run_state: dict, snap: dict[str, tuple[int, int, int]] | None) -> None:
-        if run_state["flagged"]:
+    def _account_quota_locked(self, snap: dict[str, tuple[int, int, int]] | None,
+                              owner: dict | None = None) -> None:
+        """Attribute bytes written since `self.last_snap` to `owner` (the exiting run, or the most
+        recently started active run) and enforce the strict MAX_START_BYTES (1 GiB) per-launch
+        limit without inflating quotas by concurrent overlap count."""
+        target = owner if owner is not None else (self.active_runs[-1] if self.active_runs else None)
+        if snap is None:
+            if target is not None and not target["flagged"]:
+                target["flagged"] = True
+                self.record_over_limit(
+                    f"the submission left more than {MAX_ENTRIES} entries under {self.cua_root} during {target['op']}")
             return
-        wrote = bytes_written(run_state["before"], snap)
-        limit = MAX_START_BYTES * run_state["overlap"]
-        if wrote is None:
-            run_state["flagged"] = True
-            self.record_over_limit(
-                f"the submission left more than {MAX_ENTRIES} entries under {self.cua_root} during {run_state['op']}")
-        elif wrote > limit:
-            run_state["flagged"] = True
-            self.record_over_limit(
-                f"a {run_state['op']} start wrote {wrote} bytes of files (limit {limit} for {run_state['overlap']} concurrent start(s))")
+        if target is not None and self.last_snap is not None:
+            wrote = bytes_written(self.last_snap, snap)
+            if wrote is None:
+                if not target["flagged"]:
+                    target["flagged"] = True
+                    self.record_over_limit(
+                        f"the submission left more than {MAX_ENTRIES} entries under {self.cua_root} during {target['op']}")
+            else:
+                target["bytes"] += wrote
+                if target["bytes"] > MAX_START_BYTES and not target["flagged"]:
+                    target["flagged"] = True
+                    self.record_over_limit(
+                        f"a {target['op']} start wrote {target['bytes']} bytes of files (limit {MAX_START_BYTES} per start)")
+        self.last_snap = snap
 
     def infra_error(self, msg: str) -> None:
         with open(os.path.join(self.ux, "infra_error.txt"), "a") as f:
@@ -270,8 +284,7 @@ class Broker:
             subprocess.run(["pkill", "-KILL", "-u", str(self.sub_uid)], capture_output=True)
             with self.quota_lock:
                 snap = submission_snapshot(self.cua_root, self.sub_uid)
-                for r in self.active_runs:
-                    self._check_run_quota_locked(r, snap)
+                self._account_quota_locked(snap)
             os.write(fout, b"stopped the submission's programs\n")
             return 0
         if op == "run-submission":
@@ -295,11 +308,12 @@ class Broker:
             os.close(fd)
         with self.quota_lock:
             before = submission_snapshot(self.cua_root, self.sub_uid)
-            # Check any already-active run before widening its overlap count for this new start.
-            for r in self.active_runs:
-                self._check_run_quota_locked(r, before)
-                r["overlap"] += 1
-            run_state = {"op": op, "before": before, "overlap": len(self.active_runs) + 1, "flagged": False}
+            self._account_quota_locked(before)
+            run_state = {"op": op, "bytes": 0, "flagged": False}
+            if before is None:
+                run_state["flagged"] = True
+                self.record_over_limit(
+                    f"the submission left more than {MAX_ENTRIES} entries under {self.cua_root} before {op}")
             self.active_runs.append(run_state)
         try:
             proc = subprocess.Popen(argv, stdin=fin, stdout=fout, stderr=ferr, cwd="/", start_new_session=True,
@@ -338,7 +352,7 @@ class Broker:
         finally:
             with self.quota_lock:
                 after = submission_snapshot(self.cua_root, self.sub_uid)
-                self._check_run_quota_locked(run_state, after)
+                self._account_quota_locked(after, owner=run_state)
                 if run_state in self.active_runs:
                     self.active_runs.remove(run_state)
 
