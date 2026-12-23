@@ -61,12 +61,27 @@ def _chown_tree(root: str | os.PathLike, uid: int, gid: int) -> None:
                 pass
 
 
+def _status_is_dead(status_path: str) -> bool:
+    try:
+        with open(status_path, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                if line.startswith("State:"):
+                    parts = line.split()
+                    return len(parts) >= 2 and parts[1].startswith(("Z", "X"))
+    except OSError:
+        return True
+    return False
+
+
 def _proc_matches_uid(pid_dir: str, uid: int) -> bool:
-    """True only for a live (non-zombie, non-dead) process whose /proc/<pid>/status Uid line
-    contains `uid`. Reparented zombies in containers without an init reaper stay in /proc with
-    State: Z and cannot be killed, so they are ignored."""
+    """True only for a live process whose /proc/<pid>/status Uid line contains `uid`.
+    Single-thread zombies (State: Z/X with Threads: 1, or all task threads Z/X) are ignored,
+    whereas a multithreaded process whose thread-group leader exited (State: Z with live
+    worker threads, Threads > 1) still matches so kill_user terminates it."""
     uid_str = str(uid)
     matched_uid = False
+    is_dead_leader = False
+    threads = 1
     try:
         with open(
             os.path.join(pid_dir, "status"), "r", encoding="utf-8", errors="ignore"
@@ -75,12 +90,32 @@ def _proc_matches_uid(pid_dir: str, uid: int) -> bool:
                 if line.startswith("State:"):
                     parts = line.split()
                     if len(parts) >= 2 and parts[1].startswith(("Z", "X")):
-                        return False
+                        is_dead_leader = True
+                elif line.startswith("Threads:"):
+                    parts = line.split()
+                    if len(parts) >= 2 and parts[1].isdigit():
+                        threads = int(parts[1])
                 elif line.startswith("Uid:"):
                     matched_uid = uid_str in line.split()[1:]
     except OSError:
         return False
-    return matched_uid
+    if not matched_uid:
+        return False
+    if not is_dead_leader:
+        return True
+    if threads <= 1:
+        return False
+    task_dir = os.path.join(pid_dir, "task")
+    try:
+        tids = [t for t in os.listdir(task_dir) if t.isdigit()]
+    except OSError:
+        # Cannot inspect task threads when Threads > 1: assume live worker threads remain.
+        return True
+    if not tids:
+        return True
+    return any(
+        not _status_is_dead(os.path.join(task_dir, tid, "status")) for tid in tids
+    )
 
 
 def kill_user(uid: int) -> None:

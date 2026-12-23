@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import collections
+import hashlib
 import io
 import json
 import math
@@ -15,7 +16,7 @@ from pathlib import Path
 
 from . import models, render
 from .contracts import EvaluationError
-from .normalise import _top_items, canonical, normalise
+from .normalise import _MEMBERS, _masked, _own_id, _top_items, canonical, normalise
 
 PLOTS = {".svg": "svg", ".pdf": "pdf", ".ps": "ps"}
 IMAGES = (".png", ".jpg", ".jpeg")
@@ -370,47 +371,116 @@ def _extract_coord_skeleton(chunk: str) -> tuple[str, tuple[float, ...]]:
     return skel, tuple(coords)
 
 
+def _bipartite_match(adj: list[list[int]], n_right: int) -> bool:
+    """Exact maximum bipartite matching (Kuhn's algorithm): True iff every left node can be
+    matched to a distinct right node."""
+    n_left = len(adj)
+    if n_left != n_right:
+        return False
+    match_r = [-1] * n_right
+
+    def _dfs(u: int, seen: list[bool]) -> bool:
+        for v in adj[u]:
+            if seen[v]:
+                continue
+            seen[v] = True
+            if match_r[v] == -1 or _dfs(match_r[v], seen):
+                match_r[v] = u
+                return True
+        return False
+
+    for u in range(n_left):
+        if not _dfs(u, [False] * n_right):
+            return False
+    return True
+
+
+def _footprint_descriptor(
+    chunk: str,
+) -> tuple[str, tuple[tuple[float, ...], dict[str, list[tuple[float, ...]]]]]:
+    """Build a coordinate-jitter-independent key and per-child-skeleton coordinate map for a
+    footprint, avoiding quantization-boundary sort flips on sibling children."""
+    sub_spans = _top_items(chunk)
+    if not sub_spans:
+        skel, coords = _extract_coord_skeleton(chunk)
+        return skel, (coords, {})
+    head_skel, head_coords = _extract_coord_skeleton(chunk[: sub_spans[0][0]])
+    tail_skel, tail_coords = _extract_coord_skeleton(chunk[sub_spans[-1][1] :])
+    child_groups: dict[str, list[tuple[float, ...]]] = collections.defaultdict(list)
+    child_skels: list[str] = []
+    for sa, sb in sub_spans:
+        s_skel, s_coords = _extract_coord_skeleton(chunk[sa:sb])
+        child_skels.append(s_skel)
+        child_groups[s_skel].append(s_coords)
+    key = head_skel + "\n".join(sorted(child_skels)) + tail_skel
+    return key, (head_coords + tail_coords, dict(child_groups))
+
+
 def _canonical_board_items_for_invariants(
     text: str,
-) -> list[tuple[str, tuple[float, ...]]] | None:
-    """Return `(skeleton, coords)` for every top-level item of a `.kicad_pcb` after
-    applying the standard board canonicalisation (UUID masking, teardrop priority masking,
-    group member resolution, and coordinate-skeleton-stable footprint child sorting)."""
+) -> list[tuple[str, object]] | None:
+    """Return `(skeleton_key, payload)` for every top-level item of a `.kicad_pcb` with UUIDs
+    and teardrop priorities masked, group member hashes computed over coordinate-masked
+    skeletons (so 6th-decimal jitter never perturbs group hashes), and footprint children
+    grouped by exact skeleton without quantization-boundary sorting."""
     if not text.lstrip().startswith("(kicad_pcb"):
         return None
-    board = canonical("board.kicad_pcb", text)
-    items = _top_items(board)
-    if not items:
+    spans = _top_items(text)
+    if not spans:
         return None
-    out: list[tuple[str, tuple[float, ...]]] = []
-    for a, b in items:
-        chunk = board[a:b]
-        if chunk.startswith(_FP_PREFIXES):
-            # Re-sort footprint children by coordinate skeleton so 6th-decimal jitter
-            # cannot flip the relative order of sibling pads/graphics inside a footprint.
-            sub_spans = _top_items(chunk)
-            if sub_spans:
-                sub_entries = []
-                for sa, sb in sub_spans:
-                    s_skel, s_coords = _extract_coord_skeleton(chunk[sa:sb])
-                    q = tuple(round(c / _EASYEDA_COORD_TOL) for c in s_coords)
-                    sub_entries.append((s_skel, q, s_coords))
-                sub_entries.sort(key=lambda e: (e[0], e[1]))
-                head_skel, head_coords = _extract_coord_skeleton(
-                    chunk[: sub_spans[0][0]]
-                )
-                tail_skel, tail_coords = _extract_coord_skeleton(
-                    chunk[sub_spans[-1][1] :]
-                )
-                fp_skel = head_skel + "\n".join(e[0] for e in sub_entries) + tail_skel
-                fp_coords = (
-                    head_coords
-                    + tuple(c for e in sub_entries for c in e[2])
-                    + tail_coords
-                )
-                out.append((fp_skel, fp_coords))
-                continue
-        out.append(_extract_coord_skeleton(chunk))
+    raw_items = [text[a:b] for a, b in spans]
+
+    # Compute coordinate-invariant hashes for every board/footprint item UUID so `(group ...)`
+    # member sets do not flip when member coordinates jitter by 1e-6 mm.
+    names: dict[str, str] = {}
+    for r in raw_items:
+        if r.startswith(_FP_PREFIXES):
+            fp_key, _ = _footprint_descriptor(_masked(r))
+            fid = _own_id(r)
+            if fid:
+                names[fid] = hashlib.sha1(fp_key.encode()).hexdigest()[:12]
+            for sa, sb in _top_items(r):
+                sub = r[sa:sb]
+                sid = _own_id(sub)
+                if sid:
+                    s_skel, _ = _extract_coord_skeleton(_masked(sub))
+                    names[sid] = hashlib.sha1(s_skel.encode()).hexdigest()[:12]
+        else:
+            iid = _own_id(r)
+            if iid:
+                skel, _ = _extract_coord_skeleton(_masked(r))
+                names[iid] = hashlib.sha1(skel.encode()).hexdigest()[:12]
+
+    def _resolve_members(m: re.Match[str]) -> str:
+        ids = re.findall(r'"([^"]*)"', m.group(1))
+        return (
+            "(members " + " ".join(sorted(names.get(i.lower(), "?") for i in ids)) + ")"
+        )
+
+    kids = list(raw_items)
+    groups = [(idx, r) for idx, r in enumerate(raw_items) if r.startswith("(group")]
+    for _ in range(len(groups) + 1):
+        before = dict(names)
+        for idx, r in groups:
+            kids[idx] = _MEMBERS.sub(_resolve_members, r)
+            gid = _own_id(r)
+            if gid:
+                g_skel, _ = _extract_coord_skeleton(_masked(kids[idx]))
+                names[gid] = hashlib.sha1(g_skel.encode()).hexdigest()[:12]
+        if names == before:
+            break
+
+    out: list[tuple[str, object]] = []
+    for k in kids:
+        if k.startswith("(zone") and "(teardrop" in k:
+            k = re.sub(r"\(priority \d+\)", "(priority <N>)", k)
+        masked = _masked(k)
+        if masked.startswith(_FP_PREFIXES):
+            fp_key, fp_data = _footprint_descriptor(masked)
+            out.append(("fp:" + fp_key, fp_data))
+        else:
+            skel, coords = _extract_coord_skeleton(masked)
+            out.append(("item:" + skel, coords))
     return out
 
 
@@ -432,7 +502,18 @@ def _match_coord_vectors(
         for a, b in zip(se, sg)
     ):
         return True
-    # Fallback for boundary ties: greedy nearest-neighbor matching within tolerance
+    # Exact bipartite matching for small groups, greedy nearest-neighbor fallback for large ones
+    if len(se) <= 128:
+        adj = [
+            [
+                j
+                for j, b in enumerate(sg)
+                if len(a) == len(b)
+                and all(abs(x - y) <= _EASYEDA_COORD_TOL for x, y in zip(a, b))
+            ]
+            for a in se
+        ]
+        return _bipartite_match(adj, len(sg))
     used = [False] * len(sg)
     for a in se:
         best_j = -1
@@ -450,9 +531,36 @@ def _match_coord_vectors(
     return True
 
 
+def _footprints_match(
+    efp: tuple[tuple[float, ...], dict[str, list[tuple[float, ...]]]],
+    gfp: tuple[tuple[float, ...], dict[str, list[tuple[float, ...]]]],
+) -> bool:
+    ec, eg = efp
+    gc, gg = gfp
+    if len(ec) != len(gc) or any(
+        abs(x - y) > _EASYEDA_COORD_TOL for x, y in zip(ec, gc)
+    ):
+        return False
+    if eg.keys() != gg.keys():
+        return False
+    return all(_match_coord_vectors(eg[k], gg[k]) for k in eg)
+
+
+def _match_footprints(exp_fps: list, got_fps: list) -> bool:
+    if len(exp_fps) != len(got_fps):
+        return False
+    if len(exp_fps) == 1:
+        return _footprints_match(exp_fps[0], got_fps[0])
+    adj = [
+        [j for j, gfp in enumerate(got_fps) if _footprints_match(efp, gfp)]
+        for efp in exp_fps
+    ]
+    return _bipartite_match(adj, len(got_fps))
+
+
 def compare_board_invariants(expected: str, got: str) -> str | None:
     """Compare a KiCad PCB preserving full board structure (footprints with pads, track
-    widths, layers, nets, vias, zones, properties) while allowing `_EASYEDA_COORD_TOL`
+    widths, layers, nets, vias, zones, groups, properties) while allowing `_EASYEDA_COORD_TOL`
     jitter only on coordinate tuples `(at|start|end|mid|xy|center)`."""
     ei = _canonical_board_items_for_invariants(expected)
     gi = _canonical_board_items_for_invariants(got)
@@ -460,12 +568,12 @@ def compare_board_invariants(expected: str, got: str) -> str | None:
         return "content differs"
     if gi is None:
         return "not a valid KiCad PCB file"
-    exp_groups: dict[str, list[tuple[float, ...]]] = collections.defaultdict(list)
-    got_groups: dict[str, list[tuple[float, ...]]] = collections.defaultdict(list)
-    for skel, coords in ei:
-        exp_groups[skel].append(coords)
-    for skel, coords in gi:
-        got_groups[skel].append(coords)
+    exp_groups: dict[str, list] = collections.defaultdict(list)
+    got_groups: dict[str, list] = collections.defaultdict(list)
+    for skel, payload in ei:
+        exp_groups[skel].append(payload)
+    for skel, payload in gi:
+        got_groups[skel].append(payload)
     if exp_groups.keys() != got_groups.keys():
         missing = sorted(exp_groups.keys() - got_groups.keys())
         extra = sorted(got_groups.keys() - exp_groups.keys())
@@ -474,7 +582,10 @@ def compare_board_invariants(expected: str, got: str) -> str | None:
     for skel in sorted(exp_groups):
         if len(exp_groups[skel]) != len(got_groups[skel]):
             return f"board item count differs for {skel[:100]!r}"
-        if not _match_coord_vectors(exp_groups[skel], got_groups[skel]):
+        if skel.startswith("fp:"):
+            if not _match_footprints(exp_groups[skel], got_groups[skel]):
+                return f"footprint coordinates differ beyond {_EASYEDA_COORD_TOL} mm for {skel[:100]!r}"
+        elif not _match_coord_vectors(exp_groups[skel], got_groups[skel]):
             return f"board item coordinates differ beyond {_EASYEDA_COORD_TOL} mm for {skel[:100]!r}"
     return None
 
@@ -495,25 +606,32 @@ def _compare_report_string(a: str, b: str) -> bool:
     )
 
 
-def _report_sort_key(v) -> str:
+def _report_template_key(v) -> str:
+    """Coordinate-free template key for grouping unordered report list entries."""
     if isinstance(v, str):
         return _EASYEDA_STR_FLOAT_RE.sub("<F>", v)
     if isinstance(v, dict):
         return json.dumps(
-            {k: _report_sort_key(val) for k, val in sorted(v.items())},
+            {k: _report_template_key(val) for k, val in sorted(v.items())},
             sort_keys=True,
         )
     if isinstance(v, list):
-        return json.dumps([_report_sort_key(x) for x in v])
+        return json.dumps([_report_template_key(x) for x in v])
     if isinstance(v, float):
-        return f"F:{round(v / _EASYEDA_COORD_TOL)}"
+        return "<F>"
     return json.dumps(v)
+
+
+def _is_numeric_list(lst: list) -> bool:
+    return bool(lst) and all(
+        isinstance(x, (int, float)) and not isinstance(x, bool) for x in lst
+    )
 
 
 def _report_tree_diff(a, b, path: str = "") -> str | None:
     """Compare JSON import reports preserving exact booleans, integers, keys, list lengths,
-    and status strings while tolerating `_EASYEDA_COORD_TOL` only on float values and
-    4+-decimal coordinates inside strings."""
+    ordered numeric coordinate arrays, and status strings while tolerating `_EASYEDA_COORD_TOL`
+    only on float values and 4+-decimal coordinates inside strings."""
     if type(a) is not type(b):
         return f"{path or '/'}: expected {json.dumps(a)[:80]}, got {json.dumps(b)[:80]}"
     if isinstance(a, (bool, int)) or a is None:
@@ -539,21 +657,39 @@ def _report_tree_diff(a, b, path: str = "") -> str | None:
     if isinstance(a, list):
         if len(a) != len(b):
             return f"{path or '/'}: {len(a)} items expected, got {len(b)}"
-        # Try direct order first; if coordinates jittered item order, match by masked sort key.
+        # Try direct order first. Numeric coordinate lists (e.g. [x, y]) must stay ordered.
         direct_err = None
         for i, (x, y) in enumerate(zip(a, b)):
             d = _report_tree_diff(x, y, f"{path}[{i}]")
             if d:
                 direct_err = d
                 break
-        if direct_err is None:
-            return None
-        sa = sorted(a, key=_report_sort_key)
-        sb = sorted(b, key=_report_sort_key)
-        for i, (x, y) in enumerate(zip(sa, sb)):
-            d = _report_tree_diff(x, y, f"{path}[{i}]")
-            if d:
-                return d
+        if direct_err is None or _is_numeric_list(a) or _is_numeric_list(b):
+            return direct_err
+        # For unordered lists of dicts/strings, group by coordinate-masked template and match
+        # within each template group by exact bipartite matching.
+        eg: dict[str, list] = collections.defaultdict(list)
+        gg: dict[str, list] = collections.defaultdict(list)
+        for item in a:
+            eg[_report_template_key(item)].append(item)
+        for item in b:
+            gg[_report_template_key(item)].append(item)
+        if eg.keys() != gg.keys():
+            return direct_err
+        for key in sorted(eg):
+            ea, ga = eg[key], gg[key]
+            if len(ea) != len(ga):
+                return direct_err
+            adj = [
+                [
+                    j
+                    for j, g_item in enumerate(ga)
+                    if _report_tree_diff(e_item, g_item) is None
+                ]
+                for e_item in ea
+            ]
+            if not _bipartite_match(adj, len(ga)):
+                return direct_err
         return None
     return None if a == b else f"{path or '/'}: differs"
 

@@ -1459,3 +1459,202 @@ def test_check_rendered_and_invariant_does_not_raise_unbound_local(tmp_path: Pat
         assert spy_plot.called
     finally:
         run.close()
+
+
+def test_zombie_thread_group_leader_with_live_threads_still_matches(tmp_path: Path):
+    # 1. Single-thread zombie (Threads: 1) -> ignored
+    z1 = tmp_path / "201"
+    z1.mkdir()
+    (z1 / "status").write_text(
+        "Name:\tsh\nState:\tZ (zombie)\nThreads:\t1\nUid:\t10100\t10100\t10100\t10100\n"
+    )
+    assert not R._proc_matches_uid(str(z1), 10100)
+
+    # 2. Zombie leader with Threads: 2 and no readable task dir -> matches (live worker assumed)
+    z2 = tmp_path / "202"
+    z2.mkdir()
+    (z2 / "status").write_text(
+        "Name:\tworker\nState:\tZ (zombie)\nThreads:\t2\nUid:\t10100\t10100\t10100\t10100\n"
+    )
+    assert R._proc_matches_uid(str(z2), 10100)
+
+    # 3. Zombie leader with Threads: 2 and one live task thread -> matches
+    (z2 / "task" / "202").mkdir(parents=True)
+    (z2 / "task" / "203").mkdir(parents=True)
+    (z2 / "task" / "202" / "status").write_text("State:\tZ (zombie)\n")
+    (z2 / "task" / "203" / "status").write_text("State:\tR (running)\n")
+    assert R._proc_matches_uid(str(z2), 10100)
+
+    # 4. Zombie leader with Threads: 2 where ALL task threads are Z/X -> ignored
+    (z2 / "task" / "203" / "status").write_text("State:\tZ (zombie)\n")
+    assert not R._proc_matches_uid(str(z2), 10100)
+
+
+def test_pdf_oom_and_bounds_vectors():
+    base = _build_3d_pdf()
+
+    # 2a. Empty stream returns b"", huge /Columns rejected BEFORE allocating prev bytearray
+    assert M._pdf_unpredict(b"", {"/Predictor": 12, "/Columns": 10**9}) == b""
+    with pytest.raises(M._PdfParseError, match="row size"):
+        M._pdf_unpredict(b"\x00\x00", {"/Predictor": 12, "/Columns": 10**9})
+
+    # 2b. ASCII85 'z' 4x expansion rejected BEFORE base64.a85decode is called
+    with (
+        mock.patch("base64.a85decode", side_effect=AssertionError("must not decode")),
+        pytest.raises(M._PdfParseError, match="maximum decoded size"),
+    ):
+        M._pdf_decode_stream(
+            {"/Filter": M._PdfName("/ASCII85Decode")},
+            b"z" * 20_000 + b"~>",
+            {},
+            max_bytes=65_536,
+        )
+
+    # 2c. 500 references to one compressed stream decode it only ONCE via stream_cache
+    payload = b"U3D\x00" + b"A" * 1024
+    z_payload = zlib.compress(payload)
+    refs = b" ".join([b"4 0 R"] * 500)
+    many_refs_pdf = (
+        b"%PDF-1.6\n"
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Extra [" + refs + b"] >>\nendobj\n"
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /Annots [<< /Type /Annot /Subtype /3D /3DD 4 0 R >>] >>\nendobj\n"
+        b"4 0 obj\n<< /Type /3D /Subtype /U3D /Filter /FlateDecode /Length "
+        + str(len(z_payload)).encode()
+        + b" >>\nstream\n"
+        + z_payload
+        + b"\nendstream\nendobj\n"
+        b"trailer\n<< /Root 1 0 R >>\n%%EOF\n"
+    )
+    orig_decode = M._pdf_decode_stream
+    decode_calls = {"n": 0}
+
+    def spy_decode(*args, **kwargs):
+        decode_calls["n"] += 1
+        return orig_decode(*args, **kwargs)
+
+    with mock.patch.object(M, "_pdf_decode_stream", side_effect=spy_decode):
+        doc = M._canonical_pdf_doc(many_refs_pdf)
+    assert decode_calls["n"] == 1
+    assert doc["root"]["/Extra"][0]["len"] == len(payload)
+
+    # Cumulative stream budget across distinct streams rejects oversized total
+    with (
+        mock.patch.object(M, "MAX_DECOMPRESSED_BYTES", 512),
+        pytest.raises(M._PdfParseError, match="maximum decoded size"),
+    ):
+        M._canonical_pdf_doc(many_refs_pdf)
+
+    # 3. Oversized object number and out-of-bounds /ObjStm offset fail cleanly as _PdfParseError
+    huge_oid = (
+        b"%PDF-1.6\n"
+        + b"9" * 100
+        + b" 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
+    )
+    err_oid = M.compare_3d_pdf(base, huge_oid)
+    assert err_oid is not None and "invalid 3D PDF" in err_oid
+
+    bad_objstm_body = zlib.compress(b"1 99999\n<< >>")
+    bad_objstm_pdf = (
+        b"%PDF-1.6\n"
+        b"10 0 obj\n<< /Type /ObjStm /N 1 /First 8 /Filter /FlateDecode /Length "
+        + str(len(bad_objstm_body)).encode()
+        + b" >>\nstream\n"
+        + bad_objstm_body
+        + b"\nendstream\nendobj\n"
+        b"trailer\n<< /Root 1 0 R >>\n%%EOF\n"
+    )
+    err_stm = M.compare_3d_pdf(base, bad_objstm_pdf)
+    assert err_stm is not None and "invalid 3D PDF" in err_stm
+
+
+def test_easyeda_group_footprint_quantize_boundary_and_report_lists(tmp_path: Path):
+    # Footprint with two identical-skeleton sibling lines straddling 0.00005 boundary + a group
+    board_a = (
+        b"(kicad_pcb\n"
+        b"  (version 20241229)\n"
+        b'  (layers (0 "F.Cu" signal))\n'
+        b'  (net 1 "GND")\n'
+        b'  (footprint "R_0603" (layer "F.Cu") (at 10.000000 20.000000)\n'
+        b'    (uuid "11111111-1111-1111-1111-111111111111")\n'
+        b'    (fp_line (start 0.000049 0.000000) (end 1.000000 0.000000) (stroke (width 0.12)) (layer "F.SilkS"))\n'
+        b'    (fp_line (start 0.000051 1.000000) (end 1.000000 1.000000) (stroke (width 0.12)) (layer "F.SilkS"))\n'
+        b"  )\n"
+        b'  (segment (start 10.000001 20.000001) (end 30.000001 20.000001) (width 0.2) (layer "F.Cu") (net 1) (uuid "22222222-2222-2222-2222-222222222222"))\n'
+        b'  (group "g1" (uuid "33333333-3333-3333-3333-333333333333") (members "11111111-1111-1111-1111-111111111111" "22222222-2222-2222-2222-222222222222"))\n'
+        b")\n"
+    )
+    board_b = (
+        b"(kicad_pcb\n"
+        b"  (version 20241229)\n"
+        b'  (layers (0 "F.Cu" signal))\n'
+        b'  (net 1 "GND")\n'
+        b'  (segment (start 10.000003 20.000002) (end 30.000004 20.000003) (width 0.2) (layer "F.Cu") (net 1) (uuid "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"))\n'
+        b'  (footprint "R_0603" (layer "F.Cu") (at 10.000002 20.000001)\n'
+        b'    (uuid "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")\n'
+        b'    (fp_line (start 0.000049 1.000001) (end 1.000001 1.000001) (stroke (width 0.12)) (layer "F.SilkS"))\n'
+        b'    (fp_line (start 0.000051 0.000001) (end 1.000001 0.000001) (stroke (width 0.12)) (layer "F.SilkS"))\n'
+        b"  )\n"
+        b'  (group "g1" (uuid "cccccccc-cccc-cccc-cccc-cccccccccccc") (members "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb" "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"))\n'
+        b")\n"
+    )
+    p = tmp_path / "gboard.kicad_pcb"
+    p.write_bytes(board_b)
+    assert (
+        C.compare_invariant_file(board_a, str(p), "out/board.kicad_pcb", "/e", "/g")
+        is None
+    )
+
+    # Mutating a grouped segment's width must still fail
+    p.write_bytes(board_b.replace(b"(width 0.2)", b"(width 0.5)"))
+    assert (
+        C.compare_invariant_file(board_a, str(p), "out/board.kicad_pcb", "/e", "/g")
+        is not None
+    )
+
+    # Report JSON: numeric coordinate lists must stay ordered; reversed same-template strings match
+    pr = tmp_path / "rep.json"
+    rep_coords = json.dumps({"bbox": [10.0, 20.0]}).encode()
+    pr.write_bytes(json.dumps({"bbox": [20.0, 10.0]}).encode())
+    assert (
+        C.compare_invariant_file(rep_coords, str(pr), "out/report.json", "/e", "/g")
+        is not None
+    )
+
+    rep_strs = json.dumps(
+        {"warnings": ["at 10.000001, 20.000001", "at 50.000001, 60.000001"]}
+    ).encode()
+    pr.write_bytes(
+        json.dumps(
+            {"warnings": ["at 50.000002, 60.000002", "at 10.000002, 20.000002"]}
+        ).encode()
+    )
+    assert (
+        C.compare_invariant_file(rep_strs, str(pr), "out/report.json", "/e", "/g")
+        is None
+    )
+
+
+def test_source_zip_forged_file_size_respects_budget():
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("bomb.txt", b"A" * 4096)
+    zbytes = zbuf.getvalue()
+
+    budget = S._Budget()
+    budget.left = 1024
+
+    orig_infolist = zipfile.ZipFile.infolist
+
+    def forged_infolist(self):
+        infos = orig_infolist(self)
+        for info in infos:
+            info.file_size = 0  # forged tiny central-directory size
+        return infos
+
+    with (
+        mock.patch.object(zipfile.ZipFile, "infolist", forged_infolist),
+        pytest.raises(S._Found) as exc_info,
+    ):
+        S._scan_archive("test.zip", zbytes, set(), budget, 1)
+    assert exc_info.value.kind == "opaque"

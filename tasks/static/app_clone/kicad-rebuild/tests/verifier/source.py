@@ -131,9 +131,13 @@ def _scan_archive(name: str, data: bytes, upstream: set, budget: _Budget, depth:
                     if not info.is_dir():
                         if info.file_size > budget.left:
                             raise _Found("opaque", info.filename)
+                        with z.open(info) as mf:
+                            member_data = mf.read(budget.left + 1)
+                        if len(member_data) > budget.left:
+                            raise _Found("opaque", info.filename)
                         _scan_member(
                             f"{name}/{info.filename}",
-                            z.read(info),
+                            member_data,
                             upstream,
                             budget,
                             depth,
@@ -146,9 +150,15 @@ def _scan_archive(name: str, data: bytes, upstream: set, budget: _Budget, depth:
                         if m.isfile():
                             if m.size > budget.left:
                                 raise _Found("opaque", m.name)
+                            ef = t.extractfile(m)
+                            if ef is None:
+                                continue
+                            member_data = ef.read(budget.left + 1)
+                            if len(member_data) > budget.left:
+                                raise _Found("opaque", m.name)
                             _scan_member(
                                 f"{name}/{m.name}",
-                                t.extractfile(m).read(),
+                                member_data,
                                 upstream,
                                 budget,
                                 depth,
