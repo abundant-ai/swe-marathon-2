@@ -1,0 +1,729 @@
+"""Regression tests for OpenFOAM verifier isolation, source screening, build handling, and hygiene."""
+
+from __future__ import annotations
+
+import errno
+import gzip
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import re
+import tarfile
+import time
+import tomllib
+import zipfile
+from concurrent.futures import Future
+from pathlib import Path
+
+import pytest
+from openfoam_verifier import recorded as R
+from openfoam_verifier import source as S
+from openfoam_verifier.checks import test_build as B
+from openfoam_verifier.checks import test_recorded_runs as RR
+from openfoam_verifier.contracts import EvaluationError, VerificationContext
+from openfoam_verifier.contracts import Test as Case
+
+TASK_DIR = Path(__file__).resolve().parents[1]
+
+
+# ---- Worker UID isolation & zombie/multithread-safe kill_user ----
+
+
+def test_worker_slots_distinct_and_rejects_duplicates(tmp_path: Path) -> None:
+    ctx = VerificationContext(
+        app=tmp_path,
+        dataset=tmp_path,
+        tests=(),
+        output=tmp_path,
+        uid=10001,
+        gid=10001,
+        workers=3,
+        build_timeout=10,
+        work=tmp_path,
+        worker_uids=((10100, 10100), (10101, 10101), (10102, 10102)),
+    )
+    assert RR._worker_slots(ctx) == [(10100, 10100), (10101, 10101), (10102, 10102)]
+
+    dup = VerificationContext(
+        app=tmp_path,
+        dataset=tmp_path,
+        tests=(),
+        output=tmp_path,
+        uid=10001,
+        gid=10001,
+        workers=2,
+        build_timeout=10,
+        work=tmp_path,
+        worker_uids=((10100, 10100), (10100, 10100)),
+    )
+    with pytest.raises(EvaluationError, match="duplicate worker UIDs"):
+        RR._worker_slots(dup)
+
+
+def test_proc_matches_uid_handles_single_and_multithreaded_zombies(
+    tmp_path: Path,
+) -> None:
+    # Live process matching uid -> True
+    live = tmp_path / "100"
+    live.mkdir()
+    (live / "status").write_text(
+        "Name:\tprog\nState:\tS (sleeping)\nThreads:\t1\nUid:\t10100\t10100\t10100\t10100\n"
+    )
+    assert R._proc_matches_uid(str(live), 10100) is True
+    assert R._proc_matches_uid(str(live), 10101) is False
+
+    # Single-threaded zombie -> False (do not hang kill_user)
+    zombie = tmp_path / "101"
+    zombie.mkdir()
+    (zombie / "status").write_text(
+        "Name:\tprog\nState:\tZ (zombie)\nThreads:\t1\nUid:\t10100\t10100\t10100\t10100\n"
+    )
+    assert R._proc_matches_uid(str(zombie), 10100) is False
+
+    # Dead single-threaded process -> False
+    dead = tmp_path / "102"
+    dead.mkdir()
+    (dead / "status").write_text(
+        "Name:\tprog\nState:\tX (dead)\nThreads:\t1\nUid:\t10100\t10100\t10100\t10100\n"
+    )
+    assert R._proc_matches_uid(str(dead), 10100) is False
+
+    # Multithreaded process whose leader is Z but worker thread is alive -> True
+    mt_alive = tmp_path / "103"
+    (mt_alive / "task" / "103").mkdir(parents=True)
+    (mt_alive / "task" / "104").mkdir(parents=True)
+    (mt_alive / "status").write_text(
+        "Name:\tmt\nState:\tZ (zombie)\nThreads:\t2\nUid:\t10100\t10100\t10100\t10100\n"
+    )
+    (mt_alive / "task" / "103" / "status").write_text("State:\tZ (zombie)\n")
+    (mt_alive / "task" / "104" / "status").write_text("State:\tR (running)\n")
+    assert R._proc_matches_uid(str(mt_alive), 10100) is True
+
+    # Multithreaded process whose leader and all threads are zombies -> False
+    (mt_alive / "task" / "104" / "status").write_text("State:\tZ (zombie)\n")
+    assert R._proc_matches_uid(str(mt_alive), 10100) is False
+
+    # Multithreaded zombie leader with missing/empty task dir -> conservatively True
+    mt_unreadable = tmp_path / "105"
+    mt_unreadable.mkdir()
+    (mt_unreadable / "status").write_text(
+        "Name:\tmt\nState:\tZ (zombie)\nThreads:\t3\nUid:\t10100\t10100\t10100\t10100\n"
+    )
+    assert R._proc_matches_uid(str(mt_unreadable), 10100) is True
+
+
+def test_kill_user_kills_live_and_ignores_single_thread_zombie(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = {"live_alive": True}
+    killed: list[tuple[int, int]] = []
+
+    monkeypatch.setattr(R.os.path, "isdir", lambda p: p == "/proc")
+    monkeypatch.setattr(R.os, "listdir", lambda p: ["1", "200", "201", "self"])
+    monkeypatch.setattr(R.os, "getpid", lambda: 1)
+
+    def fake_matches(pid_dir: str, uid: int) -> bool:
+        if pid_dir == "/proc/200":
+            return state["live_alive"]
+        return False  # 201 is a zombie already filtered by _proc_matches_uid
+
+    def fake_kill(pid: int, sig: int) -> None:
+        killed.append((pid, sig))
+        if pid == 200:
+            state["live_alive"] = False
+
+    monkeypatch.setattr(R, "_proc_matches_uid", fake_matches)
+    monkeypatch.setattr(R.os, "kill", fake_kill)
+    monkeypatch.setattr(R.time, "sleep", lambda _: None)
+
+    R.kill_user(10100)
+    assert killed == [(200, R.signal.SIGKILL)]
+
+
+def test_clean_user_temp_removes_only_matching_uid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tmp_dir = tmp_path / "tmp"
+    tmp_dir.mkdir()
+    mine_file = tmp_dir / "mine.txt"
+    mine_file.write_text("x")
+    mine_dir = tmp_dir / "minedir"
+    mine_dir.mkdir()
+    (mine_dir / "nested").write_text("y")
+    other_file = tmp_dir / "other.txt"
+    other_file.write_text("z")
+
+    my_uid = os.getuid()
+    real_scandir = os.scandir
+
+    class FakeEntry:
+        def __init__(self, entry: os.DirEntry):
+            self._e = entry
+            self.path = entry.path
+
+        def stat(self, follow_symlinks: bool = False):
+            st = self._e.stat(follow_symlinks=follow_symlinks)
+            fake_uid = my_uid if "mine" in self._e.name else my_uid + 1
+            return os.stat_result(
+                (
+                    st.st_mode,
+                    st.st_ino,
+                    st.st_dev,
+                    st.st_nlink,
+                    fake_uid,
+                    st.st_gid,
+                    st.st_size,
+                    st.st_atime,
+                    st.st_mtime,
+                    st.st_ctime,
+                )
+            )
+
+        def is_dir(self, follow_symlinks: bool = False) -> bool:
+            return self._e.is_dir(follow_symlinks=follow_symlinks)
+
+    def fake_scandir(path):
+        if path == "/tmp":
+
+            class FakeScandir:
+                def __init__(self):
+                    self._cm = real_scandir(str(tmp_dir))
+
+                def __enter__(self):
+                    return (FakeEntry(e) for e in self._cm.__enter__())
+
+                def __exit__(self, *args):
+                    return self._cm.__exit__(*args)
+
+            return FakeScandir()
+        return real_scandir(path)
+
+    monkeypatch.setattr(R.os.path, "isdir", lambda p: p == "/tmp")
+    monkeypatch.setattr(R.os, "scandir", fake_scandir)
+
+    R.clean_user_temp(my_uid)
+    assert not mine_file.exists()
+    assert not mine_dir.exists()
+    assert other_file.exists()
+
+
+def test_run_0700_workdir_and_root_rechown_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events: list[tuple] = []
+    rec = R.Record(
+        command={
+            "root": "/tmp/run/case",
+            "cwd": ".",
+            "program": "true",
+            "args": [],
+            "host": "h",
+            "home": "/home/dev",
+        },
+        input={},
+        output={},
+        removed=set(),
+        exit=0,
+        stdout="",
+        stderr="",
+        blob=lambda h: "",
+    )
+
+    monkeypatch.setattr(R.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(
+        R, "_chown_tree", lambda root, uid, gid: events.append(("chown", uid, gid))
+    )
+    monkeypatch.setattr(R, "kill_user", lambda uid: events.append(("kill_user", uid)))
+    monkeypatch.setattr(
+        R, "clean_user_temp", lambda uid: events.append(("clean_temp", uid))
+    )
+
+    real_popen = R.subprocess.Popen
+
+    def fake_popen(cmd, **kwargs):
+        events.append(("spawn", kwargs.get("user"), kwargs.get("group")))
+        kwargs.pop("user", None)
+        kwargs.pop("group", None)
+        kwargs.pop("extra_groups", None)
+        return real_popen(cmd, **kwargs)
+
+    monkeypatch.setattr(R.subprocess, "Popen", fake_popen)
+
+    run = R.Run(
+        rec,
+        R.Limits(env={"PATH": "/usr/bin:/bin"}, timeout=5.0, uid=10105, gid=10105),
+        work_root=str(tmp_path),
+    )
+    try:
+        assert os.stat(run.work).st_mode & 0o777 == 0o700
+        assert events == [
+            ("chown", 10105, 10105),
+            ("spawn", 10105, 10105),
+            ("kill_user", 10105),
+            ("clean_temp", 10105),
+            ("chown", 0, 0),
+        ]
+    finally:
+        run.close()
+
+
+def test_run_spawn_retries_transient_oserror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = 0
+    real_popen = R.subprocess.Popen
+
+    def flaky_popen(cmd, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls < 3:
+            raise OSError(errno.EAGAIN, "Resource temporarily unavailable")
+        return real_popen(cmd, **kwargs)
+
+    monkeypatch.setattr(R.subprocess, "Popen", flaky_popen)
+    monkeypatch.setattr(R.time, "sleep", lambda _: None)
+
+    rec = R.Record(
+        command={
+            "root": "/tmp/run/case",
+            "cwd": ".",
+            "program": "true",
+            "args": [],
+            "host": "h",
+            "home": "/home/dev",
+        },
+        input={},
+        output={},
+        removed=set(),
+        exit=0,
+        stdout="",
+        stderr="",
+        blob=lambda h: "",
+    )
+    run = R.Run(
+        rec,
+        R.Limits(env={"PATH": "/usr/bin:/bin"}, timeout=5.0),
+        work_root=str(tmp_path),
+    )
+    try:
+        assert calls == 3
+        assert run.rc == 0
+    finally:
+        run.close()
+
+
+def test_check_rejects_case_root_replaced_with_symlink(tmp_path: Path) -> None:
+    files = tmp_path / "files"
+    data = b"ok\n"
+    h = hashlib.sha256(data).hexdigest()
+    (files / h[:2]).mkdir(parents=True)
+    (files / h[:2] / h).write_bytes(data)
+
+    rec = R.Record(
+        command={
+            "root": "/tmp/run/case",
+            "cwd": ".",
+            "program": "true",
+            "args": [],
+            "host": "h",
+            "home": "/home/dev",
+        },
+        input={},
+        output={"out.txt": h},
+        removed=set(),
+        exit=0,
+        stdout="",
+        stderr="",
+        blob=lambda digest: str(files / digest[:2] / digest),
+    )
+    run = R.Run(
+        rec,
+        R.Limits(env={"PATH": "/usr/bin:/bin"}, timeout=5.0),
+        work_root=str(tmp_path),
+    )
+    try:
+        decoy = tmp_path / "decoy"
+        decoy.mkdir()
+        (decoy / "out.txt").write_bytes(data)
+        os.rmdir(run.root)
+        os.symlink(decoy, run.root)
+        res = R.check(run)
+        assert not res["files"].ok
+        assert not res["file out.txt"].ok
+    finally:
+        run.close()
+
+
+def test_recorded_runs_exclusive_worker_slots_and_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify at most one in-flight replay per worker UID slot and clean deadline teardown."""
+    active_uids: set[int] = set()
+    seen_uids: list[int] = []
+
+    class FakePool:
+        def __init__(self, max_workers: int):
+            self.max_workers = max_workers
+            self._processes = {}
+            self.shutdown_calls: list[tuple[bool, bool]] = []
+
+        def submit(self, fn, test, dataset, app, uid, gid, work, deadline):
+            assert uid not in active_uids, f"UID {uid} scheduled concurrently!"
+            active_uids.add(uid)
+            seen_uids.append(uid)
+            f: Future = Future()
+            f.set_result({c: (True, "") for c in test.checks})
+            active_uids.remove(uid)
+            return f
+
+        def shutdown(self, wait: bool = True, cancel_futures: bool = False):
+            self.shutdown_calls.append((wait, cancel_futures))
+
+    monkeypatch.setattr(RR, "ProcessPoolExecutor", FakePool)
+    tests = tuple(
+        Case(f"r{i}", "s", "p", ("stdout",), (), {}, float(i + 1), 1) for i in range(5)
+    )
+    ctx = VerificationContext(
+        app=tmp_path,
+        dataset=tmp_path,
+        tests=tests,
+        output=tmp_path,
+        uid=10001,
+        gid=10001,
+        workers=2,
+        worker_uids=((10100, 10100), (10101, 10101)),
+        build_timeout=10,
+        deadline=time.time() + 60.0,
+        work=tmp_path,
+    )
+    res = RR.test_recorded_runs(ctx)
+    assert res.status == "passed"
+    assert set(seen_uids) <= {10100, 10101}
+    assert len(ctx.outcomes) == 5
+
+    # Now test already-expired deadline marks all tests cleanly without hanging
+    ctx_expired = VerificationContext(
+        app=tmp_path,
+        dataset=tmp_path,
+        tests=tests,
+        output=tmp_path,
+        uid=10001,
+        gid=10001,
+        workers=2,
+        worker_uids=((10100, 10100), (10101, 10101)),
+        build_timeout=10,
+        deadline=time.time() - 1.0,
+        work=tmp_path,
+    )
+    res_exp = RR.test_recorded_runs(ctx_expired)
+    assert res_exp.status == "failed"
+    assert len(ctx_expired.outcomes) == 5
+    assert all(
+        msg == "not run in time"
+        for out in ctx_expired.outcomes.values()
+        for ok, msg in out.values()
+        if not ok
+    )
+
+
+def test_recorded_runs_deadline_terminates_hanging_in_flight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An in-flight future that outlives the deadline is marked timed out and pool stops."""
+    terminated: list[bool] = []
+
+    class HangingPool:
+        def __init__(self, max_workers: int):
+            self._processes = {}
+            self.shutdown_wait: bool | None = None
+
+        def submit(self, fn, *args):
+            return Future()  # never completes
+
+        def shutdown(self, wait: bool = True, cancel_futures: bool = False):
+            self.shutdown_wait = wait
+
+    monkeypatch.setattr(RR, "ProcessPoolExecutor", HangingPool)
+    monkeypatch.setattr(RR, "DEADLINE_GRACE", 0.05)
+    monkeypatch.setattr(
+        RR, "_terminate_pool_workers", lambda pool: terminated.append(True)
+    )
+
+    tests = (Case("r0", "s", "p", ("stdout",), (), {}, 1.0, 1),)
+    ctx = VerificationContext(
+        app=tmp_path,
+        dataset=tmp_path,
+        tests=tests,
+        output=tmp_path,
+        uid=10001,
+        gid=10001,
+        workers=1,
+        worker_uids=((10100, 10100),),
+        build_timeout=10,
+        deadline=time.time() + 0.05,
+        work=tmp_path,
+    )
+    res = RR.test_recorded_runs(ctx)
+    assert res.status == "failed"
+    assert ctx.outcomes["r0"] == {"stdout": (False, "not run in time")}
+    assert terminated
+
+
+# ---- Source screening: .pyc/__pycache__ stripping & zip-bomb bounds ----
+
+
+def test_prepare_source_strips_pyc_and_pycache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text("")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "main.py").write_text("print('hi')\n")
+    (app / "stray.pyc").write_bytes(b"\x00\x00\x00\x00fake")
+    (app / "legacy.pyo").write_bytes(b"\x00\x00\x00\x00fake")
+    (app / "disguised.dat").write_bytes(importlib.util.MAGIC_NUMBER + b"\x00" * 16)
+    cache = app / "pkg" / "__pycache__"
+    cache.mkdir(parents=True)
+    (cache / "mod.cpython-313.pyc").write_bytes(
+        importlib.util.MAGIC_NUMBER + b"\x00" * 16
+    )
+    (app / "pkg" / "mod.py").write_text("x = 1\n")
+
+    assert S.prepare_source(app) is None
+    assert (app / "main.py").is_file()
+    assert (app / "pkg" / "mod.py").is_file()
+    assert not (app / "stray.pyc").exists()
+    assert not (app / "legacy.pyo").exists()
+    assert not (app / "disguised.dat").exists()
+    assert not cache.exists()
+
+
+def test_prepare_source_bounds_zip_and_gzip_bombs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text("")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+    monkeypatch.setattr(S, "_MAX_UNPACKED", 1024)
+
+    app = tmp_path / "app"
+    app.mkdir()
+
+    # Zip bomb: compresses 64 KiB of zeros into a tiny zip exceeding 1024-byte budget
+    zpath = app / "bomb.zip"
+    with zipfile.ZipFile(zpath, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("huge.txt", b"A" * 65536)
+
+    # Gzip bomb: compresses 64 KiB of zeros exceeding 1024-byte budget
+    gzpath = app / "bomb.gz"
+    gzpath.write_bytes(gzip.compress(b"B" * 65536))
+
+    # Tar.gz bomb: compressed tar member exceeding 1024-byte budget
+    tgzpath = app / "bomb.tar.gz"
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        payload = b"C" * 65536
+        info = tarfile.TarInfo("big.txt")
+        info.size = len(payload)
+        t.addfile(info, io.BytesIO(payload))
+    tgzpath.write_bytes(buf.getvalue())
+
+    # Small clean archive should remain intact
+    ok_zip = app / "small.zip"
+    with zipfile.ZipFile(ok_zip, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("readme.txt", b"clean data\n")
+
+    assert S.prepare_source(app) is None
+    assert not zpath.exists()
+    assert not gzpath.exists()
+    assert not tgzpath.exists()
+    assert ok_zip.exists()
+
+
+def test_prepare_source_rejects_upstream_copy_inside_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    upstream_src = "".join(
+        f"scalar f{i}(scalar x) {{ return x * {i} + 1; }}\n" for i in range(40)
+    )
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text(S.fingerprint(upstream_src.encode()) + "\n")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    app = tmp_path / "app"
+    app.mkdir()
+    zpath = app / "bundle.zip"
+    with zipfile.ZipFile(zpath, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("hidden.txt", upstream_src)
+
+    rejection = S.prepare_source(app)
+    assert rejection is not None and "upstream" in rejection
+
+
+# ---- test_build bad compile.sh handling ----
+
+
+def _make_build_ctx(tmp_path: Path, app: Path) -> VerificationContext:
+    out = tmp_path / "out"
+    out.mkdir(exist_ok=True)
+    work = tmp_path / "work"
+    work.mkdir(exist_ok=True)
+    return VerificationContext(
+        app=app,
+        dataset=tmp_path,
+        tests=(),
+        output=out,
+        uid=os.getuid(),
+        gid=os.getgid(),
+        workers=1,
+        build_timeout=10,
+        work=work,
+    )
+
+
+def test_build_elf_compile_sh_fails_cleanly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text("")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "compile.sh").write_bytes(b"\x7fELF" + bytes(64))
+    res = B.test_build(_make_build_ctx(tmp_path, app))
+    assert res.status == "failed"
+    assert "compile.sh not found" in res.explanation
+
+
+def test_build_out_of_tree_symlink_compile_sh_fails_cleanly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text("")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    outside = tmp_path / "outside.sh"
+    outside.write_text("#!/bin/bash\nexit 0\n")
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "compile.sh").symlink_to(outside)
+    res = B.test_build(_make_build_ctx(tmp_path, app))
+    assert res.status == "failed"
+
+
+def test_build_bad_shebang_compile_sh_fails_cleanly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text("")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "compile.sh").write_text("#!/nonexistent/openfoam-interp\necho hi\n")
+    res = B.test_build(_make_build_ctx(tmp_path, app))
+    assert res.status == "failed"
+    assert "could not be executed" in res.explanation
+
+
+def test_build_valid_compile_sh_succeeds_and_cleans_temp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text("")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "compile.sh").write_text(
+        "#!/bin/bash\nset -eu\nmkdir -p bin\nprintf '#!/bin/sh\\necho ok\\n' > bin/foamDictionary\nchmod 755 bin/foamDictionary\n"
+    )
+    ctx = _make_build_ctx(tmp_path, app)
+    res = B.test_build(ctx)
+    assert res.status == "passed"
+    assert res.metrics["programs_built"] == 1.0
+    assert list(ctx.work.iterdir()) == []
+
+
+# ---- Dockerfile hardening, task.toml budget, solve.sh wrappers & prompt hygiene ----
+
+
+def test_tests_dockerfile_hf_retry_apt_retry_and_worker_uids() -> None:
+    text = (TASK_DIR / "tests" / "Dockerfile").read_text()
+    assert "--retries 5" in text and "--timeout 60" in text
+    assert "timeout -k 10 900" in text
+    assert "HF_HUB_DISABLE_XET=1" in text
+    assert "Acquire::Retries=5" in text
+    assert "Acquire::http::Timeout=30" in text
+    assert "--fix-missing" in text
+    assert "10100" in text and "worker$i" in text
+
+
+def test_environment_dockerfile_clean_provenance_and_retries() -> None:
+    text = (TASK_DIR / "environment" / "Dockerfile").read_text()
+    assert "provenance-okay" not in text
+    assert "OPENFOAM_TAG=OpenFOAM-v2606" in text
+    assert "OPENFOAM_COMMIT=481094fdf34f11ed6d0d603ee59a858a0124236d" in text
+    assert "rev-parse HEAD" in text
+    assert text.count("Acquire::Retries=5") >= 4
+    assert "--fix-missing" in text
+    assert "GIT_HTTP_LOW_SPEED_LIMIT" in text
+
+
+def test_task_toml_timeouts_fit_within_23h_limit() -> None:
+    cfg = tomllib.loads((TASK_DIR / "task.toml").read_text())
+    total = (
+        cfg["agent"]["timeout_sec"]
+        + cfg["environment"]["build_timeout_sec"]
+        + cfg["verifier"]["environment"]["build_timeout_sec"]
+        + cfg["verifier"]["timeout_sec"]
+    )
+    assert total <= 23 * 3600
+
+
+def test_solve_sh_wraps_install_bin_helpers_and_documents_oracle() -> None:
+    text = (TASK_DIR / "solution" / "solve.sh").read_text()
+    assert "install/platforms/current/bin/*" in text
+    assert "install/bin/*" in text
+    assert "oracle" in text.lower()
+    assert "solve_partial.sh" in text
+
+
+def test_instruction_md_has_no_forbidden_substrings() -> None:
+    text = (TASK_DIR / "instruction.md").read_text().lower()
+    forbidden = (
+        "reference",
+        "grader",
+        "verifier",
+        "reward",
+        "oracle",
+        "oddish",
+        "harbor",
+        "harness",
+        "scoring",
+        "private",
+        "hidden",
+    )
+    found = [w for w in forbidden if w in text]
+    assert found == [], f"forbidden substrings in instruction.md: {found}"
+    # Also ensure no broken markdown or stray json/code fence issues
+    assert not re.search(r"provenance-okay", text)
+    # Confirm verify.py constants stay aligned with task.toml
+    verify_py = (TASK_DIR / "tests" / "verify.py").read_text()
+    assert "DEADLINE = 5.75 * 3600" in verify_py
+    assert "WORKER_UID_BASE = 10100" in verify_py
+    # Ensure JSON serialization sanity check doesn't fail on empty report
+    assert json.loads('{"ok": true}')["ok"] is True

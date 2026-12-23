@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
-from concurrent.futures import ProcessPoolExecutor
+import pwd
+import time
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 
 from .. import recorded as R
 from ..contracts import CheckResult, EvaluationError, Test, VerificationContext
@@ -13,14 +16,31 @@ SLOWDOWN = (
 )
 MIN_SECONDS = 10  # and at least ten seconds
 GATES = ("exit", "files")  # what every check of a run also requires
+WORKER_UID_BASE = 10100
+DEADLINE_GRACE = 5.0  # bounded post-deadline wait before force-killing pool workers
 
 
 def time_limit(test: Test) -> float:
     return max(SLOWDOWN * test.seconds, MIN_SECONDS)
 
 
+def _worker_name(uid: int | None) -> str:
+    if uid is None:
+        return "dev"
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return f"worker{uid}"
+
+
 def replay(
-    test: Test, dataset: str, app: str, uid: int | None, gid: int | None, work: str
+    test: Test,
+    dataset: str,
+    app: str,
+    uid: int | None,
+    gid: int | None,
+    work: str,
+    deadline: float | None = None,
 ) -> dict[str, tuple[bool, str]]:
     """Score the kept checks for a run that demonstrates recorded behaviour.
 
@@ -31,10 +51,17 @@ def replay(
         uid: Execution user, or None during local regression checks.
         gid: Execution group for that user.
         work: Parent for isolated case directories.
+        deadline: Optional overall verifier cutoff (epoch seconds).
 
     Returns:
         Outcome and first mismatch per kept check. Infrastructure errors propagate.
     """
+    timeout = time_limit(test)
+    if deadline is not None:
+        left = deadline - time.time()
+        if left <= 0:
+            return {n: (False, "not run in time") for n in test.checks}
+        timeout = min(timeout, left)
     rec = R.Record.load(
         os.path.join(dataset, test.record), os.path.join(dataset, "files")
     )
@@ -43,17 +70,18 @@ def replay(
         for rel, blob in rec.files(part).items():
             if not os.path.isfile(blob):
                 raise EvaluationError(f"dataset incomplete: {test.record} {part} {rel}")
+    user = _worker_name(uid)
     env = {
         "PATH": f"{app}/bin:/usr/local/bin:/usr/bin:/bin",
         "LANG": "C.UTF-8",
         "LC_ALL": "C.UTF-8",
-        "USER": "dev",
-        "LOGNAME": "dev",
+        "USER": user,
+        "LOGNAME": user,
         "PMIX_MCA_psec": "none",
     }  # as in the candidate's environment (environment/Dockerfile)
     run = R.Run(
         rec,
-        R.Limits(env=env, timeout=time_limit(test), uid=uid, gid=gid),
+        R.Limits(env=env, timeout=timeout, uid=uid, gid=gid),
         work_root=work,
     )
     try:
@@ -74,26 +102,143 @@ def replay(
     return out
 
 
+def _worker_slots(context: VerificationContext) -> list[tuple[int | None, int | None]]:
+    """Distinct (uid, gid) execution identities, one per concurrent replay worker slot."""
+    n = max(1, context.workers)
+    if context.worker_uids:
+        slots = list(context.worker_uids[:n])
+        if len({uid for uid, _ in slots}) != len(slots):
+            raise EvaluationError(
+                "duplicate worker UIDs configured for parallel replay"
+            )
+        return slots
+    if os.geteuid() != 0:
+        return [(None, None)] * n
+    return [(WORKER_UID_BASE + i, WORKER_UID_BASE + i) for i in range(n)]
+
+
+def _terminate_pool_workers(pool: ProcessPoolExecutor) -> None:
+    """Best-effort termination of any lingering worker processes after the overall deadline."""
+    procs = getattr(pool, "_processes", None)
+    if not isinstance(procs, dict):
+        return
+    for proc in list(procs.values()):
+        with contextlib.suppress(OSError, ValueError):
+            if proc.is_alive():
+                proc.terminate()
+    deadline = time.time() + 1.0
+    for proc in list(procs.values()):
+        with contextlib.suppress(OSError, ValueError):
+            if proc.is_alive():
+                proc.join(timeout=max(0.0, deadline - time.time()))
+            if proc.is_alive():
+                proc.kill()
+                proc.join(timeout=0.5)
+
+
 def test_recorded_runs(context: VerificationContext) -> CheckResult:
     total = sum(len(t.checks) for t in context.tests)
     # longest first, so a long run does not start last; a parallel run gets the processors it uses
     order = sorted(context.tests, key=lambda t: -t.seconds)
-    jobs = [
-        (
-            t.processes,
-            replay,
-            t,
-            str(context.dataset),
-            str(context.app),
-            context.uid,
-            context.gid,
-            str(context.work),
-        )
-        for t in order
-    ]
-    with ProcessPoolExecutor(max_workers=context.workers) as pool:
-        for i, out in R.run_packed(pool, jobs, context.workers):
-            context.outcomes[order[i].record] = out
+    slots = _worker_slots(context)
+    cpus = max(1, context.workers)
+    free_slots = list(slots)
+    free_cpus = cpus
+    nxt = 0
+    in_flight: dict = {}  # Future -> (Test, (uid, gid), cpu_need)
+    force_stop = False
+    pool = ProcessPoolExecutor(max_workers=len(slots))
+    try:
+
+        def fill() -> None:
+            nonlocal nxt, free_cpus
+            while nxt < len(order) and free_slots:
+                if context.deadline is not None and time.time() >= context.deadline:
+                    return
+                need = min(max(1, order[nxt].processes), cpus)
+                if need > free_cpus:
+                    return
+                t = order[nxt]
+                nxt += 1
+                slot = free_slots.pop(0)
+                free_cpus -= need
+                uid, gid = slot
+                fut = pool.submit(
+                    replay,
+                    t,
+                    str(context.dataset),
+                    str(context.app),
+                    uid,
+                    gid,
+                    str(context.work),
+                    context.deadline,
+                )
+                in_flight[fut] = (t, slot, need)
+
+        fill()
+        while in_flight:
+            wait_timeout = None
+            if context.deadline is not None:
+                left = context.deadline - time.time()
+                if left <= 0:
+                    force_stop = True
+                    break
+                wait_timeout = left
+            done, _ = wait(in_flight, timeout=wait_timeout, return_when=FIRST_COMPLETED)
+            if not done:
+                force_stop = True
+                break
+            for fut in done:
+                t, slot, need = in_flight.pop(fut)
+                free_slots.append(slot)
+                free_cpus += need
+                context.outcomes[t.record] = fut.result()
+            fill()
+
+        # Any remaining unsubmitted tests missed the overall deadline.
+        for t in order[nxt:]:
+            context.outcomes[t.record] = {
+                n: (False, "not run in time") for n in t.checks
+            }
+        if in_flight:
+            force_stop = True
+            # Mark unfinished in-flight tests as timed out and reap worker UIDs within a bounded
+            # grace window so reward.json publication cannot stall past the container timeout.
+            active_uids = {
+                uid for _, (uid, _), _ in in_flight.values() if uid is not None
+            }
+            for fut, (t, _, _) in in_flight.items():
+                fut.cancel()
+                if t.record not in context.outcomes:
+                    context.outcomes[t.record] = {
+                        n: (False, "not run in time") for n in t.checks
+                    }
+            if os.geteuid() == 0:
+                for uid in active_uids:
+                    try:
+                        R.kill_user(uid)
+                    except EvaluationError:
+                        pass
+            _, still_running = wait(in_flight, timeout=DEADLINE_GRACE)
+            if still_running:
+                _terminate_pool_workers(pool)
+    except BaseException:
+        force_stop = True
+        raise
+    finally:
+        if force_stop:
+            _terminate_pool_workers(pool)
+            pool.shutdown(wait=False, cancel_futures=True)
+        else:
+            pool.shutdown(wait=True, cancel_futures=True)
+        if os.geteuid() == 0:
+            for uid, _ in slots:
+                if uid is not None:
+                    try:
+                        R.kill_user(uid)
+                    except EvaluationError:
+                        pass
+                    R.clean_user_temp(uid)
     passed = sum(ok for out in context.outcomes.values() for ok, _ in out.values())
     resolved_tests = sum(
         all(ok for ok, _ in out.values()) for out in context.outcomes.values()

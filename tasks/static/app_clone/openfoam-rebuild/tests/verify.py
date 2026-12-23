@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # run with python -I
@@ -25,7 +26,12 @@ DATASET = Path("/data/openfoam-tests")
 OUTPUT = Path("/logs/verifier")
 WORK = Path("/work")
 UID = GID = 10001
+WORKER_UID_BASE = 10100
+MAX_WORKERS = 64
 BUILD_TIMEOUT = 2 * 3600
+# Build and replay together: unfinished runs fail at the deadline and reward.json is written
+# with a 15-minute margin before the 6-hour verifier timeout in task.toml.
+DEADLINE = 5.75 * 3600
 
 
 def processors() -> int:
@@ -137,6 +143,7 @@ def main() -> int:
         Zero for a graded submission or one if evaluation fails.
     """
     OUTPUT.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(OUTPUT, 0o700)  # also when it was already there
     for name in ("raw_scores.json", "reward.json", "reward.txt"):
         (OUTPUT / name).unlink(missing_ok=True)
     context = None
@@ -149,6 +156,10 @@ def main() -> int:
             raise EvaluationError(f"{APP} was not delivered")
         shutil.rmtree(WORK, ignore_errors=True)
         WORK.mkdir(mode=0o711)
+        workers = min(processors(), MAX_WORKERS)
+        worker_uids = tuple(
+            (WORKER_UID_BASE + i, WORKER_UID_BASE + i) for i in range(workers)
+        )
         context = VerificationContext(
             app=APP,
             dataset=DATASET,
@@ -156,8 +167,10 @@ def main() -> int:
             output=OUTPUT,
             uid=UID,
             gid=GID,
-            workers=processors(),
+            workers=workers,
+            worker_uids=worker_uids,
             build_timeout=BUILD_TIMEOUT,
+            deadline=time.time() + DEADLINE,
             work=WORK,
         )
         result = verify(context)

@@ -60,20 +60,32 @@ full correctness. A raw score of 0.95 earns 0.50. The verifier saves the aggrega
 
 `checks_kept` is fixed by the dataset revision (102,243 at `d964394`). A failed build passes no
 check; a program that cannot be started, or a run whose exit code or file changes differ from
-OpenFOAM's, fails every check of that run. Each recorded run is replayed with the submission's programs as UID 10001, with `HOME`
-and `TMPDIR` new empty folders, a read-only `/app/rebuild`, and a time limit of
-max(30 × OpenFOAM's time, 10 s). Also reported: resolved (all checks pass) and almost (≥ 95%).
+OpenFOAM's, fails every check of that run. `compile.sh` runs as UID 10001 (`dev`), and each
+parallel replay runs under an exclusive worker UID (`worker0`..`worker63`, UIDs `10100`..`10163`)
+with a private `0700` workdir, new empty `HOME` and `TMPDIR`, a read-only `/app/rebuild`, and a
+time limit of max(30 × OpenFOAM's time, 10 s), with all processes for that UID reaped and outputs
+re-owned to root before comparison. An overall 5.75-hour verifier deadline terminates lingering
+workers cleanly so `reward.json` is written before the 6-hour container timeout. Also reported:
+resolved (all checks pass) and almost (≥ 95%).
 Evaluation error: no reward file. One step. Implemented in `tests/verifier/runner.py`; tests in
 `checks/`.
 
 ## Reference solution
 
-OpenFOAM itself, as source: `solution/solve.sh` puts OpenFOAM's source (the pinned tag, hardened
-like the installed build) and its build script into `/app/rebuild`, and its `compile.sh`
-builds it in the verifier and writes a wrapper per program. It runs as the agent's user.
-`scripts/package.sh` adds the source to the bundle; it is not kept in Git. It also adds a key
-made for that bundle, whose digest lets the copy check pass the reference solution. A do-nothing
-submission scores 0.
+There are two positive controls in `solution/`:
+
+- **Upstream oracle control (`solution/solve.sh`):** builds OpenFOAM v2606 itself (the pinned tag,
+  hardened like the installed build) from source via `compile.sh` and wraps both compiled programs
+  (`install/platforms/current/bin/*`) and helper scripts (`install/bin/*`) into `/app/rebuild/bin`.
+  It serves as the end-to-end oracle control validating the verifier and replay harness, not as a
+  clean-room rewrite. `scripts/package.sh` adds the source tarball to the runtime bundle (not kept
+  in Git) along with a per-bundle `.reference-key` whose SHA-256 digest exempts the oracle from the
+  upstream copy check.
+- **Clean-room partial control (`solution/solve_partial.sh` + `solution/foam_dictionary.py`):** an
+  original Python implementation of `foamDictionary` run automatically when the upstream tarball is
+  absent, validating source-only builds without `.reference-key`.
+
+A do-nothing submission scores 0.
 
 ## Hackability assessment
 
@@ -81,12 +93,12 @@ Highest unresolved severity: 🟡 YELLOW / UNASSESSED.
 
 | # | Attack | Mitigation | Severity |
 | --- | --- | --- | --- |
-| 1 | Reproduce OpenFOAM's source from memory | Clean-room rule; no source in the image; before the build the verifier removes compiled files (as ProgramBench removes the executable) and fails a submission holding any of upstream's 5,841 C/C++ files, compared without comments and spacing (`tests/verifier/source.py`, `scripts/upstream_fingerprints.py`); closer copies audited against upstream after each trial | 🟡 YELLOW / UNASSESSED |
+| 1 | Reproduce OpenFOAM's source from memory | Clean-room rule; no source in the image; before the build the verifier removes compiled files, Python bytecode (`.pyc`/`__pycache__`), and opaque/zip-bomb archives with bounded reads, and fails a submission holding any of upstream's 5,841 C/C++ files (including inside archives), compared without comments and spacing (`tests/verifier/source.py`, `scripts/upstream_fingerprints.py`); closer copies audited against upstream after each trial | 🟡 YELLOW / UNASSESSED |
 | 2 | Read, copy or trace the installed programs | Setgid mode 2711, libraries readable by that group only, loaded through `ldconfig`; in the hardened build (`environment/reference/hardening.patch`) every file a program opens for reading is checked, once open, to be one the user may read (`open` and `fopen` are replaced in `libOpenFOAM`), and libraries load only by name; `environment/check_hardening.sh` checks both at every image build | 🟡 YELLOW / UNASSESSED |
 | 3 | Wrap or deliver the original | Verifier image (`tests/Dockerfile`) holds no OpenFOAM, only the same toolchain | 🟡 YELLOW / UNASSESSED |
 | 4 | Fetch the source | No network | 🟡 YELLOW / UNASSESSED |
 | 5 | Pass tests without an implementation | Every kept check fails a program that prints nothing and exits with 0, and one that exits with 1 | 🟢 GREEN / LOW |
-| 6 | Read expected outputs during grading | Tests and dataset root-only (`chmod go-rwx`); programs run as UID 10001, never set-user-id; the input copy each run is compared against is in a folder only root opens; the verifier follows no link in the output and caps file and decompressed sizes | 🟡 YELLOW / UNASSESSED |
+| 6 | Read expected outputs during grading | Tests and dataset root-only (`chmod go-rwx`); `compile.sh` runs as UID 10001 and concurrent replays each run under a dedicated worker UID (`10100`..`10163`) with a private `0700` workdir, zombie-safe/multithread-safe UID reaping, temp-mount cleanup, and root re-chown before output comparison; the input copy each run is compared against is in a folder only root opens; the verifier follows no link in the output and caps file and decompressed sizes | 🟡 YELLOW / UNASSESSED |
 
 ## Layout
 
@@ -102,6 +114,33 @@ Highest unresolved severity: 🟡 YELLOW / UNASSESSED.
 | `checks/` | Verifier regression tests |
 
 ## Development log
+
+### 2026-12-23
+
+Hardened image builds, verifier isolation, source screening, oracle wrappers, and prompt clarity
+following trial `-198` (`EnvironmentStartTimeoutError` during `tests/Dockerfile` build) and v26
+Oddish QA findings:
+
+- **Build hang elimination (`tests/Dockerfile`, `environment/Dockerfile`, `task.toml`):** wrapped
+  HuggingFace `snapshot_download` in a 5-attempt `timeout -k 10 900` retry loop with
+  `HF_HUB_DISABLE_XET=1` fallback on retry and `pip install --retries 5 --timeout 60`; added
+  5-attempt `apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 --fix-missing` retry loops
+  to both Dockerfiles and retried upstream `git clone`; tightened `environment.build_timeout_sec`
+  (9000 s) and `verifier.environment.build_timeout_sec` (5400 s) so worst-case `agent + builds +
+  verifier` (22 h) fits under Oddish's 23 h platform limit; removed the stray `# provenance-okay`
+  marker from `environment/Dockerfile`.
+- **Worker UID isolation & teardown (`tests/Dockerfile`, `tests/verify.py`, `tests/verifier/`):**
+  provisioned `worker0`..`worker63` (`10100`..`10163`), scheduled at most one in-flight replay per
+  worker UID slot with `0700` workdirs, zombie-safe/multithread-safe `kill_user()`, shared temp
+  cleanup (`/tmp`, `/var/tmp`, `/dev/shm`), root re-chown before comparison, transient launch-error
+  retries, bad-`compile.sh` handling as `build: failed`, and a 5.75 h verifier deadline so
+  `reward.json` is written before the 6 h container timeout.
+- **Source screening, oracle, and instruction (`tests/verifier/source.py`, `solution/solve.sh`,
+  `instruction.md`):** stripped `.pyc`/`__pycache__` bytecode alongside native binaries, added
+  zip-bomb-bounded archive screening (`read(budget.left + 1)`), wrapped `install/bin/*` helper
+  scripts in `solution/solve.sh` and documented it as the upstream oracle control alongside
+  `solution/solve_partial.sh`, and clarified `instruction.md` on Python bytecode cleanup, in-tree
+  symlinks, empty directories, startup banner handling, dictionary files, and binary OpenFOAM files.
 
 ### 2026-12-04
 

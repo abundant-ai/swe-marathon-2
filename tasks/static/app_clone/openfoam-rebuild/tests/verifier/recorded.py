@@ -26,7 +26,8 @@ from . import compare as C
 from . import normalise as N
 from .contracts import EvaluationError
 
-_LAUNCH_ERRORS = frozenset(
+# Popen OSError codes caused by a defective candidate executable (scored as candidate failure).
+CANDIDATE_EXEC_ERRNOS = frozenset(
     {
         errno.ENOENT,
         errno.EACCES,
@@ -39,11 +40,145 @@ _LAUNCH_ERRORS = frozenset(
         errno.ETXTBSY,
     }
 )
+_LAUNCH_ERRORS = CANDIDATE_EXEC_ERRNOS
+# Transient host-side launch errors retried briefly before aborting via EvaluationError.
+TRANSIENT_LAUNCH_ERRNOS = frozenset(
+    {
+        errno.EAGAIN,
+        errno.ENOMEM,
+        errno.ENFILE,
+        errno.EMFILE,
+        errno.EINTR,
+    }
+)
+LAUNCH_MAX_RETRIES = 4
+LAUNCH_BACKOFF_BASE = 0.05
 
 LOGS = [r"(.*/)?log\..*"]
 MPIRUN = "/usr/bin/mpirun"
 MAX_FILE_BYTES = 4 << 30  # a written file larger than this is not compared
 RECORDING_HOME = "/home/dev"  # HOME of the user the tests were recorded as, where a record does not say
+
+
+def _chown_tree(root: str | os.PathLike, uid: int, gid: int) -> None:
+    os.chown(root, uid, gid, follow_symlinks=False)
+    for d, dirs, files in os.walk(root):
+        for name in dirs + files:
+            p = os.path.join(d, name)
+            try:
+                os.chown(p, uid, gid, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+
+
+def _status_is_dead(status_path: str) -> bool:
+    try:
+        with open(status_path, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                if line.startswith("State:"):
+                    parts = line.split()
+                    return len(parts) >= 2 and parts[1].startswith(("Z", "X"))
+    except OSError:
+        return True
+    return False
+
+
+def _proc_matches_uid(pid_dir: str, uid: int) -> bool:
+    """True only for a live process whose /proc/<pid>/status Uid line contains `uid`.
+    Single-thread zombies (State: Z/X with Threads: 1, or all task threads Z/X) are ignored,
+    whereas a multithreaded process whose thread-group leader exited (State: Z with live
+    worker threads, Threads > 1) still matches so kill_user terminates it."""
+    uid_str = str(uid)
+    matched_uid = False
+    is_dead_leader = False
+    threads = 1
+    try:
+        with open(
+            os.path.join(pid_dir, "status"), "r", encoding="utf-8", errors="ignore"
+        ) as f:
+            for line in f:
+                if line.startswith("State:"):
+                    parts = line.split()
+                    if len(parts) >= 2 and parts[1].startswith(("Z", "X")):
+                        is_dead_leader = True
+                elif line.startswith("Threads:"):
+                    parts = line.split()
+                    if len(parts) >= 2 and parts[1].isdigit():
+                        threads = int(parts[1])
+                elif line.startswith("Uid:"):
+                    matched_uid = uid_str in line.split()[1:]
+    except OSError:
+        return False
+    if not matched_uid:
+        return False
+    if not is_dead_leader:
+        return True
+    if threads <= 1:
+        return False
+    task_dir = os.path.join(pid_dir, "task")
+    try:
+        tids = [t for t in os.listdir(task_dir) if t.isdigit()]
+    except OSError:
+        # Cannot inspect task threads when Threads > 1: assume live worker threads remain.
+        return True
+    if not tids:
+        return True
+    return any(
+        not _status_is_dead(os.path.join(task_dir, tid, "status")) for tid in tids
+    )
+
+
+def kill_user(uid: int) -> None:
+    """SIGKILL every live process owned by `uid` (including setsid daemons and grandchildren),
+    waiting until none remain in /proc."""
+    if not os.path.isdir("/proc"):
+        return
+    self_pid = os.getpid()
+    for _ in range(100):
+        pids = []
+        try:
+            entries = os.listdir("/proc")
+        except OSError:
+            return
+        for d in entries:
+            if d.isdigit():
+                pid = int(d)
+                if pid != self_pid and _proc_matches_uid(f"/proc/{d}", uid):
+                    pids.append(pid)
+        if not pids:
+            return
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        time.sleep(0.05)
+    raise EvaluationError(f"could not stop all processes for uid {uid}")
+
+
+def clean_user_temp(uid: int) -> None:
+    """Remove any leftover files or directories owned by `uid` in shared temp mounts."""
+    for base in ("/tmp", "/var/tmp", "/dev/shm"):
+        if not os.path.isdir(base):
+            continue
+        try:
+            with os.scandir(base) as it:
+                for entry in it:
+                    try:
+                        st = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if st.st_uid != uid:
+                        continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            shutil.rmtree(entry.path, ignore_errors=True)
+                        else:
+                            os.unlink(entry.path)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
 
 
 def processes(program, args):
@@ -130,87 +265,126 @@ class Limits:
 
 
 class Run:
-    """Sets up the recorded input in a new folder and runs the command there."""
+    """Sets up the recorded input in a new private 0700 folder and runs the command there
+    under an isolated worker UID, then reaps all processes and re-owns the folder to root."""
 
     def __init__(self, rec: Record, limits: Limits, work_root=None):
         self.rec = rec
+        self._uid = limits.uid
         self.work = tempfile.mkdtemp(prefix="run-", dir=work_root)
-        self.root = os.path.join(self.work, os.path.basename(rec.command["root"]))
-        for rel, h in rec.input.items():
-            if h is None:
-                os.makedirs(os.path.join(self.root, rel), exist_ok=True)
-            elif h.startswith("link:"):
-                os.makedirs(
-                    os.path.dirname(os.path.join(self.root, rel)), exist_ok=True
-                )
-                os.symlink(h[5:], os.path.join(self.root, rel))
-        for rel, src in rec.files("input").items():
-            dst = os.path.join(self.root, rel)
-            if os.path.lexists(dst):
-                continue
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            shutil.copyfile(src, dst)
-            os.chmod(dst, 0o755 if os.path.basename(rel).startswith("All") else 0o644)
-        os.makedirs(self.root, exist_ok=True)
-        # the input as set up, kept where the program cannot reach it (a folder only root opens)
-        self.private = tempfile.mkdtemp(prefix="before-", dir=work_root)
-        self.before = os.path.join(self.private, "case")
-        shutil.copytree(self.root, self.before, symlinks=True)
-        cwd = os.path.normpath(os.path.join(self.root, rec.command["cwd"]))
-        os.makedirs(cwd, exist_ok=True)
-        home, tmp = os.path.join(self.work, ".home"), os.path.join(self.work, ".tmp")
-        self.home = home
-        os.makedirs(home)
-        os.makedirs(tmp)
-        if limits.uid is not None:
-            os.chmod(self.work, 0o755)
-            for top in (self.root, home, tmp):
-                os.chown(top, limits.uid, limits.gid, follow_symlinks=False)
-                for d, dirs, fs in os.walk(top):
-                    for x in (os.path.join(d, f) for f in dirs + fs):
-                        os.chown(x, limits.uid, limits.gid, follow_symlinks=False)
-        env = {**limits.env, "HOME": home, "TMPDIR": tmp, "PWD": cwd}
-        t0 = time.time()
-        self.timed_out = False
+        self.private: str | None = None
         try:
+            os.chmod(self.work, 0o700)
+            self.root = os.path.join(self.work, os.path.basename(rec.command["root"]))
+            for rel, h in rec.input.items():
+                if h is None:
+                    os.makedirs(os.path.join(self.root, rel), exist_ok=True)
+                elif h.startswith("link:"):
+                    os.makedirs(
+                        os.path.dirname(os.path.join(self.root, rel)), exist_ok=True
+                    )
+                    os.symlink(h[5:], os.path.join(self.root, rel))
+            for rel, src in rec.files("input").items():
+                dst = os.path.join(self.root, rel)
+                if os.path.lexists(dst):
+                    continue
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copyfile(src, dst)
+                os.chmod(
+                    dst, 0o755 if os.path.basename(rel).startswith("All") else 0o644
+                )
+            os.makedirs(self.root, exist_ok=True)
+            # the input as set up, kept where the program cannot reach it (a folder only root opens)
+            self.private = tempfile.mkdtemp(prefix="before-", dir=work_root)
+            self.before = os.path.join(self.private, "case")
+            shutil.copytree(self.root, self.before, symlinks=True)
+            cwd = os.path.normpath(os.path.join(self.root, rec.command["cwd"]))
+            os.makedirs(cwd, exist_ok=True)
+            home, tmp = (
+                os.path.join(self.work, ".home"),
+                os.path.join(self.work, ".tmp"),
+            )
+            self.home = home
+            os.makedirs(home)
+            os.makedirs(tmp)
+            if limits.uid is not None:
+                _chown_tree(self.work, limits.uid, limits.gid)
+            env = {**limits.env, "HOME": home, "TMPDIR": tmp, "PWD": cwd}
+            t0 = time.time()
+            self.timed_out = False
             # mpirun is the system's, never one of the submission's programs
             program = rec.command["program"]
             if program == "mpirun":
                 program = MPIRUN
-            p = subprocess.Popen(
-                [program, *rec.command["args"]],
-                cwd=cwd,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                user=limits.uid,
-                group=limits.gid,
-                extra_groups=[] if limits.uid is not None else None,
-                start_new_session=True,
-            )
-        except OSError as e:  # program missing or not executable
-            if e.errno not in _LAUNCH_ERRORS:
-                raise EvaluationError(f"failed to launch {program!r}: {e}") from e
-            self.rc, self.out, self.err = None, b"", str(e).encode()
-        else:
-            try:
-                self.out, self.err = p.communicate(timeout=limits.timeout)
-                # a program killed by signal N: the shell reports 128+N, Python -N
-                self.rc = p.returncode if p.returncode >= 0 else 128 - p.returncode
-            except subprocess.TimeoutExpired:
-                self.timed_out, self.rc, self.out, self.err = True, None, b"", b""
-            finally:  # the program and anything it started
+            p = self._spawn(program, rec.command["args"], cwd, env, limits)
+            if p is not None:
                 try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                p.wait()
-        self.seconds = time.time() - t0
+                    self.out, self.err = p.communicate(timeout=limits.timeout)
+                    # a program killed by signal N: the shell reports 128+N, Python -N
+                    self.rc = p.returncode if p.returncode >= 0 else 128 - p.returncode
+                except subprocess.TimeoutExpired:
+                    self.timed_out, self.rc, self.out, self.err = True, None, b"", b""
+                finally:  # the program and anything it started
+                    try:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    p.wait()
+                    if limits.uid is not None and os.geteuid() == 0:
+                        kill_user(limits.uid)
+                        clean_user_temp(limits.uid)
+                        _chown_tree(self.work, 0, 0)
+                        os.chmod(self.work, 0o700)
+            elif limits.uid is not None and os.geteuid() == 0:
+                kill_user(limits.uid)
+                clean_user_temp(limits.uid)
+                _chown_tree(self.work, 0, 0)
+                os.chmod(self.work, 0o700)
+            self.seconds = time.time() - t0
+        except BaseException:
+            self.close()
+            raise
+
+    def _spawn(
+        self, program: str, args: list, cwd: str, env: dict, limits: Limits
+    ) -> subprocess.Popen | None:
+        """Spawn the candidate process, distinguishing candidate execution defects from
+        transient host launch failures (retried briefly before raising EvaluationError)."""
+        for attempt in range(LAUNCH_MAX_RETRIES + 1):
+            try:
+                return subprocess.Popen(
+                    [program, *args],
+                    cwd=cwd,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    user=limits.uid,
+                    group=limits.gid,
+                    extra_groups=[] if limits.uid is not None else None,
+                    start_new_session=True,
+                )
+            except OSError as e:
+                if e.errno in CANDIDATE_EXEC_ERRNOS:
+                    self.rc, self.out, self.err = None, b"", str(e).encode()
+                    return None
+                if e.errno in TRANSIENT_LAUNCH_ERRNOS and attempt < LAUNCH_MAX_RETRIES:
+                    time.sleep(LAUNCH_BACKOFF_BASE * (2**attempt))
+                    continue
+                raise EvaluationError(f"failed to launch {program!r}: {e}") from e
+        raise EvaluationError(f"failed to launch {program!r} after retries")
 
     def close(self):
-        shutil.rmtree(self.work, ignore_errors=True)
-        shutil.rmtree(self.private, ignore_errors=True)
+        if self._uid is not None and os.geteuid() == 0:
+            try:
+                kill_user(self._uid)
+                clean_user_temp(self._uid)
+            except EvaluationError:
+                pass
+        if getattr(self, "work", None):
+            shutil.rmtree(self.work, ignore_errors=True)
+        if getattr(self, "private", None):
+            shutil.rmtree(self.private, ignore_errors=True)
 
 
 def check(run: Run, tols=None, masked=(), calibrating=False, host=None):
@@ -247,6 +421,11 @@ def check(run: Run, tols=None, masked=(), calibrating=False, host=None):
         C.compare_lines(
             g, c, tols, checks[stream], prefix=f"{stream} ", calibrating=calibrating
         )
+    if os.path.islink(run.root) or not os.path.isdir(run.root):
+        checks["files"].fail("case", "case directory was removed or replaced by a link")
+        for rel in expected:
+            checks[f"file {rel}"].fail(rel, "missing")
+        return checks
     after = C.list_files(run.root, ignore=LOGS)
     before = set(C.list_files(run.before, ignore=LOGS))
     links = rec.links("output")

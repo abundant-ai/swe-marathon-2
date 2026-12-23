@@ -47,9 +47,11 @@ class VerificationContext:
     dataset: Path  # tests.jsonl, records/, files/
     tests: tuple[Test, ...]
     output: Path  # report and reward
-    uid: int  # unprivileged user that builds and runs the submission
+    uid: int  # unprivileged user that builds the submission
     gid: int
     workers: int
     build_timeout: float
     work: Path  # scratch space for case folders
+    worker_uids: tuple[tuple[int, int], ...] = ()  # distinct (uid, gid) per replay slot
+    deadline: float | None = None  # overall verifier cutoff (epoch seconds)
     outcomes: dict = field(default_factory=dict)  # record -> {check: [passed, message]}
