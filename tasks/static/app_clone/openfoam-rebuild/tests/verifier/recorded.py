@@ -128,13 +128,32 @@ def _proc_matches_uid(pid_dir: str, uid: int) -> bool:
     )
 
 
-def kill_user(uid: int) -> None:
+def _proc_diag(pid: int) -> str:
+    state = comm = threads = "?"
+    try:
+        with open(f"/proc/{pid}/status", "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                if line.startswith("Name:"):
+                    comm = line.split(":", 1)[1].strip()
+                elif line.startswith("State:"):
+                    state = line.split(":", 1)[1].strip()
+                elif line.startswith("Threads:"):
+                    threads = line.split(":", 1)[1].strip()
+    except OSError:
+        return f"{pid}(gone)"
+    return f"{pid}({comm}, state={state}, threads={threads})"
+
+
+def kill_user(uid: int, timeout: float = 60.0) -> None:
     """SIGKILL every live process owned by `uid` (including setsid daemons and grandchildren),
-    waiting until none remain in /proc."""
+    waiting up to `timeout` seconds until none remain in /proc."""
     if not os.path.isdir("/proc"):
         return
     self_pid = os.getpid()
-    for _ in range(100):
+    deadline = time.monotonic() + timeout
+    attempt = 0
+    pids: list[int] = []
+    while True:
         pids = []
         try:
             entries = os.listdir("/proc")
@@ -152,8 +171,12 @@ def kill_user(uid: int) -> None:
                 os.kill(pid, signal.SIGKILL)
             except OSError:
                 pass
-        time.sleep(0.05)
-    raise EvaluationError(f"could not stop all processes for uid {uid}")
+        if time.monotonic() >= deadline:
+            break
+        attempt += 1
+        time.sleep(0.05 if attempt <= 20 else 0.1)
+    detail = ", ".join(_proc_diag(pid) for pid in pids[:8])
+    raise EvaluationError(f"could not stop all processes for uid {uid}: {detail}")
 
 
 def clean_user_temp(uid: int) -> None:
