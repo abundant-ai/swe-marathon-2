@@ -81,7 +81,9 @@ RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 instal
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /opt/openscad/bin/openscad /opt/gold/bin/openscad
 COPY --from=build /opt/openscad/share/ /opt/gold/share/
-RUN ldconfig && useradd --uid 10001 --create-home --shell /bin/bash dev && mkdir -p /app/rebuild \
+RUN ldconfig && useradd --uid 10001 --create-home --shell /bin/bash dev \
+    && for i in $(seq 1 16); do useradd --uid $((10001 + i)) --no-create-home --shell /usr/sbin/nologin "subw$i"; done \
+    && mkdir -p /app/rebuild \
     && python3 -m venv /opt/cmp && /opt/cmp/bin/pip install --no-cache-dir \
         numpy==2.2.6 trimesh==4.6.10 shapely==2.1.1 ezdxf==1.4.2 pillow==11.2.1 rtree==1.4.0 \
         scipy==1.15.3 networkx==3.5 lxml==5.4.0 charset-normalizer==3.4.2 \
@@ -91,5 +93,5 @@ COPY --from=dataset /data/ /data/
 COPY test.sh verify.py /tests/
 COPY verifier/ /tests/verifier/
 COPY cua/ /tests/cua/
-RUN chmod -R go-rwx /tests /data /opt/gold && chmod 700 /tests/test.sh
+RUN chmod -R go-rwx /tests /data /opt/gold /opt/cmp /opt/cua-venv && chmod 700 /tests/test.sh
 WORKDIR /app

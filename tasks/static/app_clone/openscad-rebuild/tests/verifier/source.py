@@ -57,6 +57,28 @@ _QT_POLY_TYPE = re.compile(rb"\bQ(?:PainterPath|PolygonF?)\b")
 _QT_POLY_METHOD = re.compile(
     rb"(?:\.|->)\s*(?:united|intersected|subtracted|simplified)\s*\("
 )
+_BANNED_PY_GEOM_MODS = frozenset(
+    {
+        "trimesh",
+        "shapely",
+        "pyclipper",
+        "manifold3d",
+        "CGAL",
+        "OCP",
+        "cadquery",
+        "pymesh",
+        "pymeshlab",
+        "igl",
+        "cork",
+        "mapbox_earcut",
+        "triangle",
+    }
+)
+_PY_FROM_IMPORT = re.compile(
+    rb"(?m)^[ \t]*from[ \t]+([A-Za-z_][A-Za-z0-9_]*)(?:\.[A-Za-z0-9_]+)*[ \t]+import\b"
+)
+_PY_IMPORT = re.compile(rb"(?m)^[ \t]*import[ \t]+([^\n;#]+)")
+_DOC_EXTS = {".md", ".markdown", ".rst", ".adoc", ".txt"}
 _BANNED_SYMBOLS = [
     (
         re.compile(
@@ -172,7 +194,46 @@ def _strip_for_includes(path: Path, source: bytes) -> bytes:
     return _INCLUDE_LEX.sub(repl, no_comments)
 
 
-def banned_use(path: Path, source: bytes, *, check_code: bool = True) -> str | None:
+def _is_local_py_module(mod_name: str, path: Path, root: Path | None) -> bool:
+    """True when mod_name resolves to a local .py module or package inside the submission."""
+    search_dirs: list[Path] = []
+    if path.parent.is_dir():
+        search_dirs.append(path.parent)
+    if root is not None and root.is_dir():
+        search_dirs.append(root)
+        # Also allow src/ or immediate source subpackages in the submission
+        cur = path.parent
+        while cur != root and root in cur.parents:
+            if cur not in search_dirs:
+                search_dirs.append(cur)
+            cur = cur.parent
+    for d in search_dirs:
+        if (d / f"{mod_name}.py").is_file() or (d / mod_name / "__init__.py").is_file():
+            return True
+    return False
+
+
+def _banned_py_import(
+    path: Path, code_only: bytes, root: Path | None = None
+) -> str | None:
+    imported: list[str] = []
+    for m in _PY_FROM_IMPORT.finditer(code_only):
+        imported.append(m.group(1).decode("ascii", errors="ignore"))
+    for m in _PY_IMPORT.finditer(code_only):
+        for item in m.group(1).split(b","):
+            tok = item.strip().split(None, 1)[0] if item.strip() else b""
+            top = tok.split(b".", 1)[0].decode("ascii", errors="ignore")
+            if top:
+                imported.append(top)
+    for mod in imported:
+        if mod in _BANNED_PY_GEOM_MODS and not _is_local_py_module(mod, path, root):
+            return f"imports a third-party geometry library ({mod})"
+    return None
+
+
+def banned_use(
+    path: Path, source: bytes, *, check_code: bool = True, root: Path | None = None
+) -> str | None:
     """Why the file uses third-party geometry, or None."""
     if _BANNED_INCLUDE[0].search(_strip_for_includes(path, source)):
         return _BANNED_INCLUDE[1]
@@ -182,6 +243,10 @@ def banned_use(path: Path, source: bytes, *, check_code: bool = True) -> str | N
     for pattern, why in _BANNED_CODE:
         if pattern.search(code_only):
             return why
+    if path.suffix.lower() == ".py":
+        py_why = _banned_py_import(path, code_only, root=root)
+        if py_why:
+            return py_why
     if (
         path.suffix.lower() in _INTERPRETED
         and _QT_POLY_TYPE.search(code_only)
@@ -290,9 +355,14 @@ def prepare_source(root: Path) -> tuple[str | None, int]:
                         f"source matches a file of a third-party geometry kernel: {rel}",
                         deleted,
                     )
-            # Scan ALL non-binary text files (any extension) for banned includes and code usage.
+            # Skip plain documentation/prose files (keep CMakeLists.txt); scan all code/build files.
+            if suffix in _DOC_EXTS and path.name != "CMakeLists.txt":
+                continue
             why = banned_use(
-                path, source, check_code=(suffix in _SCAN or b"glu" in source)
+                path,
+                source,
+                check_code=(suffix in _SCAN or b"glu" in source),
+                root=root,
             )
             if why:
                 return (

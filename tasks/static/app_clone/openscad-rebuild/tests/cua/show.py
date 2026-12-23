@@ -62,10 +62,10 @@ PNG_SIG = b"\x89PNG\r\n\x1a\n"
 # sessions leave them out of console text (gui_grade.py, CONSOLE_NOISE); `clip` does the same.
 NOISE = re.compile(
     r"^\s*(Total rendering time|Rendering finished|Geometries in cache|Geometry cache size"
-    r"|CGAL Polyhedrons in cache|CGAL cache size|Saved backup file)"
+    r"|CGAL Polyhedrons in cache|CGAL cache size|Used file cache size|Saved backup file)"
 )
 # Tessellation-dependent mesh counts in console render summaries (matching gui_grade.py, CONSOLE_MESH_COUNTS).
-CONSOLE_MESH_COUNTS = re.compile(r"(?m)^(\s*(?:Vertices|Facets):\s*)\d+")
+CONSOLE_MESH_COUNTS = re.compile(r"(?m)^(\s*(?:Vertices|Facets|Triangles):\s*)\d+")
 PLACES = (
     ("/cua/home-sub", "{HOME}"),
     ("/cua/home-ref", "{HOME}"),
@@ -73,6 +73,70 @@ PLACES = (
     ("/cua/ref", "{WORK}"),
 )
 UUID_ATTR = re.compile(r'\b((?:[A-Za-z0-9_]+:)?UUID)="[0-9a-fA-F-]{36}"')
+VOLATILE_3MF_META = re.compile(
+    r'(<metadata\b[^>]*\bname="(?:CreationDate|ModificationDate)"[^>]*>)[^<]*(</metadata>)',
+    re.IGNORECASE,
+)
+SESSION_HELPER_COMMS = frozenset(
+    {
+        "dbus-launch",
+        "dbus-daemon",
+        "at-spi-bus-launcher",
+        "at-spi2-registryd",
+        "dconf-service",
+        "gvfsd",
+        "gpg-agent",
+        "xdg-desktop-portal",
+        "xdg-document-portal",
+        "xdg-permission-store",
+    }
+)
+SVG_UNIT_TO_MM = {
+    "mm": 1.0,
+    "cm": 10.0,
+    "in": 25.4,
+    "pt": 25.4 / 72.0,
+    "pc": 25.4 / 6.0,
+    "px": 25.4 / 96.0,
+    "": None,
+}
+SVG_DIM_RE = re.compile(
+    r"^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*([a-zA-Z%]*)\s*$"
+)
+SVG_DRAW_TAGS = frozenset(
+    {"path", "polygon", "polyline", "rect", "circle", "ellipse", "line"}
+)
+SVG_PATH_CMD_RE = re.compile(r"[MmLlHhVvCcSsQqTtAa]")
+SVG_NUM_RE = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
+
+
+def _svg_el_has_geometry(el: ET.Element) -> bool:
+    tag = _ltag(el)
+    if tag not in SVG_DRAW_TAGS:
+        return False
+    if tag == "path":
+        d = el.attrib.get("d", "")
+        return bool(SVG_PATH_CMD_RE.search(d) and SVG_NUM_RE.search(d))
+    if tag in ("polygon", "polyline"):
+        return len(SVG_NUM_RE.findall(el.attrib.get("points", ""))) >= 4
+    if tag == "rect":
+        w, _ = _parse_svg_dim(el.attrib.get("width"))
+        h, _ = _parse_svg_dim(el.attrib.get("height"))
+        return w is not None and h is not None and w > 0 and h > 0
+    if tag == "circle":
+        r, _ = _parse_svg_dim(el.attrib.get("r"))
+        return r is not None and r > 0
+    if tag == "ellipse":
+        rx, _ = _parse_svg_dim(el.attrib.get("rx"))
+        ry, _ = _parse_svg_dim(el.attrib.get("ry"))
+        return rx is not None and ry is not None and rx > 0 and ry > 0
+    if tag == "line":
+        x1, _ = _parse_svg_dim(el.attrib.get("x1", "0"))
+        y1, _ = _parse_svg_dim(el.attrib.get("y1", "0"))
+        x2, _ = _parse_svg_dim(el.attrib.get("x2", "0"))
+        y2, _ = _parse_svg_dim(el.attrib.get("y2", "0"))
+        return None not in (x1, y1, x2, y2) and (x1 != x2 or y1 != y2)
+    return False
 
 
 def as_compared(text: str) -> tuple[str, int]:
@@ -918,6 +982,298 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
     return {"ok": False, "error": f"unsupported mesh extension .{ext}"}
 
 
+def _ltag(el: ET.Element) -> str:
+    return el.tag.split("}", 1)[-1].lower()
+
+
+def _parse_svg_dim(raw: str | None) -> tuple[float | None, str | None]:
+    if raw is None:
+        return None, None
+    m = SVG_DIM_RE.match(raw)
+    if not m:
+        return None, None
+    val = float(m.group(1))
+    if not math.isfinite(val):
+        return None, None
+    unit = m.group(2).lower()
+    if unit in SVG_UNIT_TO_MM and SVG_UNIT_TO_MM[unit] is not None:
+        return val * SVG_UNIT_TO_MM[unit], "mm"
+    return val, unit
+
+
+def inspect_svg(data: bytes) -> dict:
+    """Parse SVG root physical dimensions, viewBox, and drawable vector element counts."""
+    txt = text_of(data)
+    if txt is None:
+        return {"ok": False, "error": "SVG is binary/unreadable"}
+    try:
+        root = ET.fromstring(txt)
+    except ET.ParseError as e:
+        return {"ok": False, "error": f"unparseable SVG XML: {e}"}
+    if _ltag(root) != "svg":
+        return {
+            "ok": False,
+            "error": f"root element is <{_ltag(root)}>, expected <svg>",
+        }
+    w_raw = root.attrib.get("width")
+    h_raw = root.attrib.get("height")
+    vb_raw = root.attrib.get("viewBox")
+    w_val, w_unit = _parse_svg_dim(w_raw)
+    h_val, h_unit = _parse_svg_dim(h_raw)
+    vb: list[float] | None = None
+    if vb_raw is not None:
+        parts = re.split(r"[\s,]+", vb_raw.strip())
+        if len(parts) == 4:
+            try:
+                vals = [float(p) for p in parts]
+                if all(math.isfinite(v) for v in vals):
+                    vb = vals
+            except ValueError:
+                vb = None
+    draw_count = sum(1 for el in root.iter() if _svg_el_has_geometry(el))
+    return {
+        "ok": True,
+        "width_raw": w_raw,
+        "height_raw": h_raw,
+        "width": (w_val, w_unit),
+        "height": (h_val, h_unit),
+        "viewBox": vb,
+        "viewBox_raw": vb_raw,
+        "drawable": draw_count,
+    }
+
+
+def _svg_matches(ms: dict, mr: dict, tol: float = 1e-3) -> tuple[bool, str]:
+    for axis in ("width", "height"):
+        sv, su = ms[axis]
+        rv, ru = mr[axis]
+        if (sv is None) != (rv is None) or su != ru:
+            return (
+                False,
+                f"SVG {axis} differs: {ms[axis + '_raw']!r} vs {mr[axis + '_raw']!r}",
+            )
+        if sv is not None and rv is not None and abs(sv - rv) > tol * max(1.0, abs(rv)):
+            return (
+                False,
+                f"SVG {axis} differs: {ms[axis + '_raw']!r} vs {mr[axis + '_raw']!r}",
+            )
+    if (ms["viewBox"] is None) != (mr["viewBox"] is None):
+        return (
+            False,
+            f"SVG viewBox differs: {ms['viewBox_raw']!r} vs {mr['viewBox_raw']!r}",
+        )
+    if ms["viewBox"] is not None and mr["viewBox"] is not None:
+        scale = max(1.0, abs(mr["viewBox"][2]), abs(mr["viewBox"][3]))
+        if any(abs(a - b) > tol * scale for a, b in zip(ms["viewBox"], mr["viewBox"])):
+            return (
+                False,
+                f"SVG viewBox differs: {ms['viewBox_raw']!r} vs {mr['viewBox_raw']!r}",
+            )
+    if (ms["drawable"] > 0) != (mr["drawable"] > 0):
+        return (
+            False,
+            f"SVG drawable count mismatch: {ms['drawable']} vs {mr['drawable']}",
+        )
+    return (
+        True,
+        (
+            f"SVG dimensions/viewBox match (width={ms['width_raw']!r}, height={ms['height_raw']!r}, "
+            f"viewBox={ms['viewBox_raw']!r}, drawable={ms['drawable']})"
+        ),
+    )
+
+
+def _apply_3mf_xform(
+    pt: tuple[float, float, float], xform: tuple[float, ...] | None
+) -> tuple[float, float, float]:
+    if not xform or len(xform) != 12:
+        return pt
+    x, y, z = pt
+    return (
+        x * xform[0] + y * xform[3] + z * xform[6] + xform[9],
+        x * xform[1] + y * xform[4] + z * xform[7] + xform[10],
+        x * xform[2] + y * xform[5] + z * xform[8] + xform[11],
+    )
+
+
+def _compose_3mf_xform(
+    a: tuple[float, ...] | None, b: tuple[float, ...] | None
+) -> tuple[float, ...] | None:
+    if a is None:
+        return b
+    if b is None:
+        return a
+    # Row-vector composition: (p * a) * b
+    m = [0.0] * 12
+    for r in range(3):
+        for c in range(3):
+            m[r * 3 + c] = sum(a[r * 3 + k] * b[k * 3 + c] for k in range(3))
+    for c in range(3):
+        m[9 + c] = a[9] * b[c] + a[10] * b[3 + c] + a[11] * b[6 + c] + b[9 + c]
+    return tuple(m)
+
+
+def _parse_3mf_xform(raw: str | None) -> tuple[float, ...] | None:
+    if not raw:
+        return None
+    parts = raw.split()
+    if len(parts) != 12:
+        return None
+    try:
+        vals = tuple(float(v) for v in parts)
+    except ValueError:
+        return None
+    return vals if all(math.isfinite(v) for v in vals) else None
+
+
+def inspect_3mf_model(raw_txt: str) -> dict:
+    """Parse 3MF .model XML for unit, non-volatile metadata, and mesh geometry."""
+    try:
+        root = ET.fromstring(raw_txt)
+    except ET.ParseError as e:
+        return {"ok": False, "error": f"unparseable XML: {e}"}
+    if _ltag(root) != "model":
+        return {
+            "ok": False,
+            "error": f"root element is <{_ltag(root)}>, expected <model>",
+        }
+    unit = root.attrib.get("unit", "millimeter")
+    meta = sorted(
+        (el.attrib.get("name", ""), (el.text or "").strip())
+        for el in root.iter()
+        if _ltag(el) == "metadata"
+        and el.attrib.get("name", "").lower()
+        not in ("creationdate", "modificationdate")
+    )
+    objects: dict[
+        str,
+        tuple[
+            list[tuple[float, float, float]],
+            list[tuple[int, int, int]],
+            list[tuple[str, tuple[float, ...] | None]],
+        ],
+    ] = {}
+    for el in root.iter():
+        if _ltag(el) != "object" or "id" not in el.attrib:
+            continue
+        oid = el.attrib["id"]
+        verts: list[tuple[float, float, float]] = []
+        tris: list[tuple[int, int, int]] = []
+        comps: list[tuple[str, tuple[float, ...] | None]] = []
+        for ch in el:
+            clt = _ltag(ch)
+            if clt == "mesh":
+                for mch in ch:
+                    mlt = _ltag(mch)
+                    if mlt == "vertices":
+                        for v in mch:
+                            if _ltag(v) == "vertex":
+                                try:
+                                    x = float(v.attrib["x"])
+                                    y = float(v.attrib["y"])
+                                    z = float(v.attrib["z"])
+                                except (KeyError, ValueError):
+                                    return {
+                                        "ok": False,
+                                        "error": "malformed 3MF vertex",
+                                    }
+                                if not (
+                                    math.isfinite(x)
+                                    and math.isfinite(y)
+                                    and math.isfinite(z)
+                                ):
+                                    return {
+                                        "ok": False,
+                                        "error": "non-finite 3MF vertex",
+                                    }
+                                verts.append((x, y, z))
+                    elif mlt == "triangles":
+                        for t in mch:
+                            if _ltag(t) == "triangle":
+                                try:
+                                    v1 = int(t.attrib["v1"])
+                                    v2 = int(t.attrib["v2"])
+                                    v3 = int(t.attrib["v3"])
+                                except (KeyError, ValueError):
+                                    return {
+                                        "ok": False,
+                                        "error": "malformed 3MF triangle",
+                                    }
+                                tris.append((v1, v2, v3))
+            elif clt == "components":
+                for c in ch:
+                    if _ltag(c) == "component" and "objectid" in c.attrib:
+                        comps.append(
+                            (
+                                c.attrib["objectid"],
+                                _parse_3mf_xform(c.attrib.get("transform")),
+                            )
+                        )
+        nv = len(verts)
+        for v1, v2, v3 in tris:
+            if not (0 <= v1 < nv and 0 <= v2 < nv and 0 <= v3 < nv):
+                return {"ok": False, "error": "3MF triangle index out of range"}
+        objects[oid] = (verts, tris, comps)
+
+    build_items: list[tuple[str, tuple[float, ...] | None]] = []
+    for el in root.iter():
+        if _ltag(el) == "build":
+            for it in el:
+                if _ltag(it) == "item" and "objectid" in it.attrib:
+                    build_items.append(
+                        (
+                            it.attrib["objectid"],
+                            _parse_3mf_xform(it.attrib.get("transform")),
+                        )
+                    )
+    if not build_items:
+        build_items = [(oid, None) for oid in objects]
+
+    bounds: list[list[float]] | None = None
+    total_area = 0.0
+    total_vol = 0.0
+    total_faces = 0
+    total_verts = 0
+
+    def walk(oid: str, xf: tuple[float, ...] | None, seen: frozenset[str]) -> None:
+        nonlocal bounds, total_area, total_vol, total_faces, total_verts
+        if oid not in objects or oid in seen:
+            return
+        seen = seen | {oid}
+        verts, tris, comps = objects[oid]
+        if verts and tris:
+            tverts = [_apply_3mf_xform(p, xf) for p in verts]
+            total_verts += len(tverts)
+            for p in tverts:
+                bounds = _update_bounds(bounds, p[0], p[1], p[2])
+            for v1, v2, v3 in tris:
+                da, dv = _tri_area_vol(tverts[v1], tverts[v2], tverts[v3])
+                total_area += da
+                total_vol += dv
+                total_faces += 1
+        for cid, cx in comps:
+            walk(cid, _compose_3mf_xform(cx, xf), seen)
+
+    for oid, xf in build_items:
+        walk(oid, xf, frozenset())
+
+    return {
+        "ok": True,
+        "unit": unit,
+        "meta": meta,
+        "vertices": total_verts,
+        "faces": total_faces,
+        "bounds": bounds,
+        "area": total_area,
+        "volume": total_vol,
+    }
+
+
+def _normalise_3mf_excerpt(raw_txt: str) -> str:
+    txt = UUID_ATTR.sub(r'\1="{UUID}"', raw_txt)
+    return VOLATILE_3MF_META.sub(r"\1{TIMESTAMP}\2", txt)
+
+
 def _fmt_bounds(b: list[list[float]]) -> str:
     return f"[{b[0][0]:.2f}..{b[0][1]:.2f}, {b[1][0]:.2f}..{b[1][1]:.2f}, {b[2][0]:.2f}..{b[2][1]:.2f}]"
 
@@ -1133,6 +1489,23 @@ def cmd_file(args: list[str]) -> None:
         ok_m, mdetail = _meshes_match(ms, mr)
         result(ok_m, f"(valid {ms['kind']} meshes; {mdetail})")
         return
+    if ext == "svg":
+        ms = inspect_svg(datas[0])
+        mr = inspect_svg(datas[1])
+        for label, m in (("SUBMISSION", ms), ("REFERENCE", mr)):
+            if m["ok"]:
+                print(
+                    f"{label} SVG: width={m['width_raw']!r}, height={m['height_raw']!r}, "
+                    f"viewBox={m['viewBox_raw']!r}, drawable={m['drawable']}"
+                )
+            else:
+                print(f"{label} SVG: INVALID ({m['error']})")
+        if not ms["ok"] or not mr["ok"]:
+            result(False, "(invalid SVG)")
+            return
+        ok_s, sdetail = _svg_matches(ms, mr)
+        result(ok_s, f"({sdetail})")
+        return
     if ext == "json" and texts[0] is not None and texts[1] is not None:
         try:
             js = json.loads(texts[0])
@@ -1177,11 +1550,38 @@ def cmd_ls(args: list[str]) -> None:
     )
 
 
+def _raster_pdf_first_page(data: bytes) -> tuple[bytes | None, str]:
+    """Render page 1 of a PDF to PNG bytes via pdftoppm so blank/mismatched PDFs are caught."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as td:
+        src = os.path.join(td, "in.pdf")
+        out_prefix = os.path.join(td, "page")
+        with open(src, "wb") as f:
+            f.write(data)
+        try:
+            p = subprocess.run(
+                ["pdftoppm", "-png", "-r", "50", "-singlefile", src, out_prefix],
+                capture_output=True,
+                timeout=30,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return None, f"pdftoppm unavailable: {e}"
+        out_png = out_prefix + ".png"
+        if p.returncode != 0 or not os.path.isfile(out_png):
+            return None, f"pdftoppm failed (exit {p.returncode})"
+        with open(out_png, "rb") as f:
+            return f.read(), ""
+
+
 def cmd_pdf(args: list[str]) -> None:
     infos = []
+    datas: list[bytes | None] = []
     for name, root, _home, _disp in SIDES:
         data, info, _sha = read_side(name, root, args[0], MAX_BINARY_READ)
         print(f"--- {name} {args[0]}: {info}")
+        datas.append(data)
         if data is None:
             infos.append(None)
             continue
@@ -1201,24 +1601,54 @@ def cmd_pdf(args: list[str]) -> None:
         keep = [
             ln
             for ln in out.splitlines()
-            if ln.split(":")[0] in ("Pages", "Page size", "Page rot", "PDF version")
+            if ln.split(":")[0]
+            in (
+                "Pages",
+                "Page size",
+                "Page rot",
+                "PDF version",
+                "Title",
+                "Author",
+                "Subject",
+                "Keywords",
+            )
         ]
         print("\n".join(keep) or "(pdfinfo could not read it)")
         infos.append([ln for ln in keep if ln.startswith(("Pages", "Page size"))])
-    result(bool(infos[0]) and infos[0] == infos[1], "(pages and page size)")
+    if not bool(infos[0]) or infos[0] != infos[1]:
+        result(False, "(pages and page size)")
+        return
+    # Also rasterize page 1 and compare rendered content so blank PDFs with matching page size fail.
+    if datas[0] is not None and datas[1] is not None:
+        png_sub, err_sub = _raster_pdf_first_page(datas[0])
+        png_ref, err_ref = _raster_pdf_first_page(datas[1])
+        if png_sub is not None and png_ref is not None:
+            ok_p, detail_p, sub_info, ref_info = compare_png_bytes(
+                png_sub, png_ref, iou_min=0.90, col_max=0.08
+            )
+            print(f"SUBMISSION page 1 {sub_info}")
+            print(f"REFERENCE  page 1 {ref_info}")
+            result(ok_p, f"(pages, page size, and rendered page 1: {detail_p})")
+            return
+        if png_ref is not None and png_sub is None:
+            result(False, f"(submission PDF page 1 failed to render: {err_sub})")
+            return
+        if err_sub or err_ref:
+            print(f"(page 1 render skipped: sub={err_sub!r}, ref={err_ref!r})")
+    result(True, "(pages and page size)")
 
 
 def cmd_zip(args: list[str]) -> None:
     rel, member, lines = args[0], args[1], int(args[2]) if len(args) > 2 else 12
     is_3mf_model = rel.lower().endswith(".3mf") and member.lower().endswith(".model")
     texts: list[str | None] = []
-    units: list[str | None] = []
+    models: list[dict | None] = []
     for name, root, _home, _disp in SIDES:
         data, info, _sha = read_side(name, root, rel, MAX_BINARY_READ)
         print(f"--- {name} {rel}: {info}")
         if data is None:
             texts.append(None)
-            units.append(None)
+            models.append(None)
             continue
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as z:
@@ -1235,21 +1665,54 @@ def cmd_zip(args: list[str]) -> None:
         ) as e:
             print(f"(cannot read {member}: {type(e).__name__})")
             texts.append(None)
-            units.append(None)
+            models.append(None)
             continue
         if is_3mf_model:
-            try:
-                root_el = ET.fromstring(raw_txt)
-                unit = root_el.attrib.get("unit", "millimeter")
-                print(f"unit: {unit}")
-                units.append(unit)
-            except ET.ParseError:
-                print("unit: (unparseable XML)")
-                units.append(None)
-            raw_txt = UUID_ATTR.sub(r'\1="{UUID}"', raw_txt)
+            info_3mf = inspect_3mf_model(raw_txt)
+            models.append(info_3mf)
+            if info_3mf["ok"]:
+                bpart = (
+                    f", bounds={_fmt_bounds(info_3mf['bounds'])}"
+                    if info_3mf["bounds"] is not None
+                    else ""
+                )
+                print(
+                    f"unit: {info_3mf['unit']}, faces={info_3mf['faces']}, "
+                    f"area={info_3mf['area']:.6g}, vol={abs(info_3mf['volume']):.6g}{bpart}"
+                )
+            else:
+                print(f"unit: (INVALID 3MF model: {info_3mf['error']})")
+            raw_txt = _normalise_3mf_excerpt(raw_txt)
         texts.append(raw_txt)
     if is_3mf_model:
-        print(f"3MF units: submission={units[0]!r}, reference={units[1]!r}")
+        sub_m = models[0] if len(models) > 0 else None
+        ref_m = models[1] if len(models) > 1 else None
+        sub_u = sub_m["unit"] if sub_m and sub_m.get("ok") else None
+        ref_u = ref_m["unit"] if ref_m and ref_m.get("ok") else None
+        print(f"3MF units: submission={sub_u!r}, reference={ref_u!r}")
+        for (name, *_), t in zip(SIDES, texts):
+            print(
+                f"--- {name} excerpt ({'no text' if t is None else f'{len(t.splitlines())} lines'})"
+            )
+            print(head(t or "", lines))
+        if not sub_m or not ref_m or not sub_m.get("ok") or not ref_m.get("ok"):
+            result(False, "(missing or invalid 3MF model XML)")
+            return
+        if sub_u != ref_u:
+            result(False, f"(3MF unit differs: {sub_u!r} vs {ref_u!r})")
+            return
+        if (sub_m["faces"] > 0) != (ref_m["faces"] > 0):
+            result(
+                False,
+                f"(3MF geometry empty mismatch: submission faces={sub_m['faces']} vs reference faces={ref_m['faces']})",
+            )
+            return
+        if ref_m["faces"] > 0 and sub_m["bounds"] and ref_m["bounds"]:
+            ok_g, gdetail = _meshes_match(sub_m, ref_m)
+            result(ok_g, f"(3MF unit={sub_u!r}; {gdetail})")
+            return
+        result(True, f"(3MF unit={sub_u!r})")
+        return
     compare_texts(texts, lines)
 
 
@@ -1283,11 +1746,51 @@ def cmd_conf(args: list[str]) -> None:
     result(found[0] == found[1] and bool(found[0]), "(the listed lines)")
 
 
+def count_live_app_procs(ps_output: str, sub_uid: int = SUB_UID) -> tuple[int, int]:
+    """Count live, non-zombie application processes symmetrically on SUBMISSION and REFERENCE.
+
+    Excludes dead/zombie processes (stat starting with 'Z' or 'X') on both sides and ignores
+    unrelated desktop/session helper daemons owned by sub_uid (e.g. dbus-daemon, dbus-launch).
+    """
+    sub_count = 0
+    ref_count = 0
+    for raw_line in ps_output.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        parts = line.split(None, 4)
+        if len(parts) < 5:
+            continue
+        _pid_s, uid_s, stat_s, comm, cmdline = parts
+        try:
+            uid = int(uid_s)
+        except ValueError:
+            continue
+        if not stat_s or stat_s[0] in ("Z", "X"):
+            continue
+        argv0 = cmdline.split(None, 1)[0]
+        if uid == sub_uid:
+            if (
+                comm in SESSION_HELPER_COMMS
+                or os.path.basename(argv0) in SESSION_HELPER_COMMS
+            ):
+                continue
+            sub_count += 1
+        elif argv0 == "/opt/gold/bin/openscad" or cmdline.startswith(
+            "/opt/gold/bin/openscad "
+        ):
+            ref_count += 1
+    return sub_count, ref_count
+
+
 def cmd_procs(_: list[str]) -> None:
-    counts = [
-        len(run(["pgrep", "-u", str(SUB_UID)]).split()),
-        len(run(["pgrep", "-f", "^/opt/gold/bin/openscad"]).split()),
-    ]
+    ok, out, err = run_checked(["ps", "-eo", "pid=,uid=,stat=,comm=,args="])
+    if not ok:
+        for name, *_x in SIDES:
+            print(f"--- {name}: (unavailable: {err})")
+        result_status("UNAVAILABLE", f"(process query failed: {err})")
+        return
+    counts = list(count_live_app_procs(out, SUB_UID))
     for (name, *_x), n in zip(SIDES, counts):
         print(f"--- {name}: {n} process(es)")
     result(counts[0] == counts[1], "(process counts)")

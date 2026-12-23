@@ -419,17 +419,40 @@ def test_show_clip_unavailable_empty_noise_and_raw_newline(capsys) -> None:
     assert "line 50" in out and "omitted 45 and 45 earlier lines" in out
 
 
-def test_show_procs_uses_uid_only(capsys) -> None:
-    cmds: list[list[str]] = []
+def test_show_procs_excludes_zombies_and_session_helpers(capsys) -> None:
+    # Zombies (Z/Zs/X) and session daemons (dbus-launch, dbus-daemon, at-spi) are ignored symmetrically,
+    # while live non-openscad submission processes ARE still counted.
+    ps_dead_and_dbus = (
+        "  101 10001 Z    openscad        [openscad] <defunct>\n"
+        "  102 10001 Zs   dbus-daemon     [dbus-daemon] <defunct>\n"
+        "  103 10001 S    dbus-launch     /usr/bin/dbus-launch --exit-with-session\n"
+        "  104 10001 Ss   dbus-daemon     /usr/bin/dbus-daemon --fork --print-pid\n"
+        "  105     0 Z    openscad        /opt/gold/bin/openscad solid.scad"
+    )
+    assert show.count_live_app_procs(ps_dead_and_dbus, 10001) == (0, 0)
 
-    def fake_run(cmd, *_a, **_kw):
-        cmds.append(cmd)
-        return "123\n"
+    ps_both_live = (
+        ps_dead_and_dbus
+        + "\n  201 10001 Sl   python3         /usr/bin/python3 /app/rebuild/main.py solid.scad\n"
+        + "  202     0 Sl   openscad        /opt/gold/bin/openscad solid.scad\n"
+    )
+    assert show.count_live_app_procs(ps_both_live, 10001) == (1, 1)
 
-    with mock.patch.object(show, "run", side_effect=fake_run):
+    with mock.patch.object(
+        show, "run_checked", return_value=(True, ps_dead_and_dbus, "")
+    ):
         show.cmd_procs([])
-    capsys.readouterr()
-    assert cmds[0] == ["pgrep", "-u", str(show.SUB_UID)]
+    out = capsys.readouterr().out
+    assert "SUBMISSION: 0 process(es)" in out
+    assert "REFERENCE: 0 process(es)" in out
+    assert "RESULT: SAME (process counts)" in out
+
+    with mock.patch.object(show, "run_checked", return_value=(True, ps_both_live, "")):
+        show.cmd_procs([])
+    out = capsys.readouterr().out
+    assert "SUBMISSION: 1 process(es)" in out
+    assert "REFERENCE: 1 process(es)" in out
+    assert "RESULT: SAME (process counts)" in out
 
 
 # ------------------------------------------------------------------ compare.py PNG, DXF, TRACE, numbers_close
@@ -937,18 +960,24 @@ def test_static_hygiene_checks() -> None:
     )
     s03 = (CUA_DIR / "sessions" / "03-errors.toml").read_text()
     assert "repopulate the Error Log" in s03
+    s04 = (CUA_DIR / "sessions" / "04-design-from-scratch.toml").read_text()
+    assert "/cua/bin/show titles" in s04
+    assert "Home" in s04 and "End" in s04
+    assert "Triangles" in s04
     s06 = (CUA_DIR / "sessions" / "06-export.toml").read_text()
-    assert "show png" in s06
+    assert "show png" in s06 and "and a round trip" not in s06 and "STL (ascii)" in s06
+    s08 = (CUA_DIR / "sessions" / "08-files-tabs.toml").read_text()
+    assert (
+        "at least two tabs" in s08
+        and "Save All" in s08
+        and "Automatic Reload and Preview" in s08
+    )
     s09 = (
         CUA_DIR / "sessions" / "09-design-windows-measurement-heavy-render.toml"
     ).read_text()
     assert "show clip-raw 80" in s09 and "Measure >" not in s09
     assert "(vertex and facet counts may differ)" in s09
-    rubric_text = (TASK_ROOT / "scripts" / "cua" / "rubric.json").read_text()
-    assert (
-        "apart from the timing and cache lines (vertex and facet counts may differ)."
-        in rubric_text
-    )
+    assert "View > View All" in s09
 
     # Zero pickle in safeio.py and show.py; zero pkill inside parallel replay.py; ProcessPoolExecutor in gui_grade.py
     assert "import pickle" not in (VERIFIER_DIR / "safeio.py").read_text()
@@ -957,11 +986,18 @@ def test_static_hygiene_checks() -> None:
     gui_src = (VERIFIER_DIR / "gui_grade.py").read_text()
     assert "ProcessPoolExecutor" in gui_src and "ThreadPoolExecutor" not in gui_src
 
-    # tests/Dockerfile: set -eux must come BEFORE pip install so install failures fail fast
+    # tests/Dockerfile: set -eux before pip install, verifier venvs root-only, worker UIDs created
     tests_df = (TESTS_DIR / "Dockerfile").read_text()
     assert tests_df.index("set -eux;") < tests_df.index("pip install --no-cache-dir")
+    assert "/opt/cmp" in tests_df and "/opt/cua-venv" in tests_df
+    assert "chmod -R go-rwx /tests /data /opt/gold /opt/cmp /opt/cua-venv" in tests_df
+    assert "subw$i" in tests_df
 
     cua_sh = (CUA_DIR / "cua_stage.sh").read_text()
+    assert "/usr/bin/python3 -I /cua/bin/nonet.py" in cua_sh
+    assert "/opt/cmp/bin/python" not in cua_sh
+    assert "--block-pattern '/data/openscad-tests::" in cua_sh
+    assert "--block-pattern '/tests/::" in cua_sh
     assert "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" in cua_sh
     assert "--infra-retries 5" in cua_sh
     assert "--rate-limit-backoff-s 180" in cua_sh
@@ -1158,3 +1194,509 @@ def test_gui_grade_process_pool_execution(tmp_path: Path, monkeypatch) -> None:
     assert result["total"] == 1 and result["passed"] == 0
     assert result["unevaluated_budget_sessions"] == 1
     assert result["sessions"][0]["status"] == "budget exceeded"
+
+
+# ------------------------------------------------------------------ QA hardening regressions
+def test_show_console_cache_and_triangles_normalization() -> None:
+    sub = (
+        "WARNING: x\n"
+        "Used file cache size: 1 files\n"
+        "Top level object is a 3D PolySet:\n"
+        "   Convex: no\n"
+        "   Triangles: 62\n"
+    )
+    ref = (
+        "WARNING: x\n"
+        "Top level object is a 3D PolySet:\n"
+        "   Convex: no\n"
+        "   Triangles: 60\n"
+    )
+    sn, sd = show.as_compared(sub)
+    rn, rd = show.as_compared(ref)
+    assert sn == rn and sd == 1 and rd == 0
+    assert "Triangles: N" in sn and "Used file cache size" not in sn
+
+    # gui_grade.normalise_state matches the exact same normalization
+    g1 = gui_grade.normalise_state("s", "console-1.txt", sub.encode())
+    g2 = gui_grade.normalise_state("s", "console-1.txt", ref.encode())
+    assert g1 == g2 and b"Triangles: N" in g1 and b"Used file cache size" not in g1
+
+
+def _make_3mf_xml(
+    unit: str, created: str, scale: float = 1.0, empty: bool = False
+) -> str:
+    ns = (
+        'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
+        'xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06"'
+    )
+    meta = f'<metadata name="CreationDate">{created}</metadata>'
+    if empty:
+        return f'<model {ns} unit="{unit}">{meta}<resources/></model>'
+    s = scale
+    verts = (
+        f'<vertex x="0" y="0" z="0"/><vertex x="{s}" y="0" z="0"/>'
+        f'<vertex x="{s}" y="{s}" z="0"/><vertex x="0" y="{s}" z="0"/>'
+        f'<vertex x="0" y="0" z="{s}"/><vertex x="{s}" y="0" z="{s}"/>'
+        f'<vertex x="{s}" y="{s}" z="{s}"/><vertex x="0" y="{s}" z="{s}"/>'
+    )
+    tris = (
+        '<triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="3" v3="2"/>'
+        '<triangle v1="4" v2="5" v3="6"/><triangle v1="4" v2="6" v3="7"/>'
+        '<triangle v1="0" v2="1" v3="5"/><triangle v1="0" v2="5" v3="4"/>'
+        '<triangle v1="2" v2="3" v3="7"/><triangle v1="2" v2="7" v3="6"/>'
+        '<triangle v1="0" v2="4" v3="7"/><triangle v1="0" v2="7" v3="3"/>'
+        '<triangle v1="1" v2="2" v3="6"/><triangle v1="1" v2="6" v3="5"/>'
+    )
+    return (
+        f'<model {ns} unit="{unit}">{meta}'
+        f'<resources><object id="1" type="model"><mesh><vertices>{verts}</vertices>'
+        f"<triangles>{tris}</triangles></mesh></object></resources>"
+        f'<build><item objectid="1"/></build></model>'
+    )
+
+
+def test_show_zip_3mf_ignores_creation_date_and_checks_unit_and_geom(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    sub, ref = tmp_path / "sub", tmp_path / "ref"
+    sub.mkdir()
+    ref.mkdir()
+    monkeypatch.setattr(
+        show,
+        "SIDES",
+        (
+            ("SUBMISSION", str(sub), str(sub), ":2"),
+            ("REFERENCE", str(ref), str(ref), ":3"),
+        ),
+    )
+
+    def write_3mf(d: Path, name: str, body: str) -> None:
+        with zipfile.ZipFile(d / name, "w") as z:
+            z.writestr("3D/3dmodel.model", body)
+
+    # Identical inch exports saved in different seconds MUST return SAME
+    write_3mf(sub, "t.3mf", _make_3mf_xml("inch", "2026-12-23T16:37:26Z"))
+    write_3mf(ref, "t.3mf", _make_3mf_xml("inch", "2026-12-23T16:37:28Z"))
+    show.cmd_zip(["t.3mf", "3D/3dmodel.model", "6"])
+    out = capsys.readouterr().out
+    assert "3MF units: submission='inch', reference='inch'" in out
+    assert "RESULT: SAME" in out
+
+    # Wrong unit MUST fail
+    write_3mf(sub, "u.3mf", _make_3mf_xml("millimeter", "2026-12-23T16:37:26Z"))
+    write_3mf(ref, "u.3mf", _make_3mf_xml("inch", "2026-12-23T16:37:26Z"))
+    show.cmd_zip(["u.3mf", "3D/3dmodel.model", "6"])
+    out = capsys.readouterr().out
+    assert "RESULT: DIFFERENT" in out and "unit differs" in out
+
+    # Empty 3MF with matching unit MUST fail against non-empty reference
+    write_3mf(sub, "e.3mf", _make_3mf_xml("inch", "2026-12-23T16:37:26Z", empty=True))
+    write_3mf(ref, "e.3mf", _make_3mf_xml("inch", "2026-12-23T16:37:26Z", empty=False))
+    show.cmd_zip(["e.3mf", "3D/3dmodel.model", "6"])
+    out = capsys.readouterr().out
+    assert "RESULT: DIFFERENT" in out and "empty mismatch" in out
+
+    # Missing/corrupt member on submission handled cleanly without IndexError
+    (sub / "bad.3mf").write_bytes(b"not a zip")
+    write_3mf(ref, "bad.3mf", _make_3mf_xml("inch", "2026-12-23T16:37:26Z"))
+    show.cmd_zip(["bad.3mf", "3D/3dmodel.model", "6"])
+    out = capsys.readouterr().out
+    assert "RESULT: DIFFERENT" in out
+
+
+def test_show_svg_and_pdf_reject_empty_or_blank(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    sub, ref = tmp_path / "sub", tmp_path / "ref"
+    sub.mkdir()
+    ref.mkdir()
+    monkeypatch.setattr(
+        show,
+        "SIDES",
+        (
+            ("SUBMISSION", str(sub), str(sub), ":2"),
+            ("REFERENCE", str(ref), str(ref), ":3"),
+        ),
+    )
+
+    good_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" '
+        'viewBox="-61 -21 122 42"><path d="M 0 0 L 10 0 L 10 10 Z"/></svg>\n'
+    )
+    empty_path_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" '
+        'viewBox="-61 -21 122 42"><path/></svg>\n'
+    )
+    wrong_dim_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="244mm" height="42mm" '
+        'viewBox="-61 -21 122 42"><path d="M 0 0 L 10 0 L 10 10 Z"/></svg>\n'
+    )
+
+    # Matching dimensions + non-empty path passes
+    (sub / "n.svg").write_text(good_svg)
+    (ref / "n.svg").write_text(good_svg)
+    show.cmd_file(["n.svg"])
+    assert "RESULT: SAME" in capsys.readouterr().out
+
+    # Empty <path/> MUST fail
+    (sub / "n.svg").write_text(empty_path_svg)
+    show.cmd_file(["n.svg"])
+    out = capsys.readouterr().out
+    assert "RESULT: DIFFERENT" in out and "drawable count mismatch" in out
+
+    # Wrong width MUST fail
+    (sub / "n.svg").write_text(wrong_dim_svg)
+    show.cmd_file(["n.svg"])
+    out = capsys.readouterr().out
+    assert "RESULT: DIFFERENT" in out and "width differs" in out
+
+    # cmd_pdf rejects blank submission PDF even when Pages and Page size match
+    (sub / "p.pdf").write_bytes(b"%PDF-1.4 blank")
+    (ref / "p.pdf").write_bytes(b"%PDF-1.4 drawn")
+    fake_pdfinfo = types.SimpleNamespace(
+        returncode=0, stdout=b"Pages:          1\nPage size:      842 x 595 pts (A4)\n"
+    )
+    blank_png = _make_png(fg_box=None)
+    drawn_png = _make_png()
+    with (
+        mock.patch.object(show.subprocess, "run", return_value=fake_pdfinfo),
+        mock.patch.object(
+            show,
+            "_raster_pdf_first_page",
+            side_effect=[(blank_png, ""), (drawn_png, "")],
+        ),
+    ):
+        show.cmd_pdf(["p.pdf"])
+    out = capsys.readouterr().out
+    assert "RESULT: DIFFERENT" in out and "blank" in out
+
+
+def test_compare_svg_dimensions_dxf_open_and_bulge_and_pdf_metadata() -> None:
+    ezdxf = pytest.importorskip("ezdxf")
+    pytest.importorskip("shapely")
+
+    # SVG: 20 mm vs 1 mm square MUST fail metadata check even before rasterization
+    svg_20 = (
+        b'<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="20mm" '
+        b'viewBox="0 0 20 20"><rect x="0" y="0" width="20" height="20"/></svg>'
+    )
+    svg_1 = (
+        b'<svg xmlns="http://www.w3.org/2000/svg" width="1mm" height="1mm" '
+        b'viewBox="0 0 1 1"><rect x="0" y="0" width="1" height="1"/></svg>'
+    )
+    svg_2cm = (
+        b'<svg xmlns="http://www.w3.org/2000/svg" width="2cm" height="2cm" '
+        b'viewBox="0 0 20 20"><rect x="0" y="0" width="20" height="20"/></svg>'
+    )
+    svg_empty_path = (
+        b'<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="20mm" '
+        b'viewBox="0 0 20 20"><path/></svg>'
+    )
+    assert compare.cmp_svg_metadata(svg_20, svg_1)[0] is False
+    assert compare.cmp_svg_metadata(svg_20, svg_2cm)[0] is True
+    assert compare.cmp_svg_metadata(svg_20, svg_empty_path)[0] is False
+
+    # DXF: open LWPOLYLINE (closed=False, 4 distinct vertices) MUST fail with OPEN_SEGMENTS
+    def to_bytes(doc) -> bytes:
+        s = io.StringIO()
+        doc.write(s)
+        return s.getvalue().encode("utf-8")
+
+    gdoc = ezdxf.new()
+    gdoc.modelspace().add_lwpolyline([(0, 0), (10, 0), (10, 10), (0, 10)], close=True)
+    odoc = ezdxf.new()
+    odoc.modelspace().add_lwpolyline([(0, 0), (10, 0), (10, 10), (0, 10)], close=False)
+    ok_open, det_open = compare.cmp_dxf(to_bytes(gdoc), to_bytes(odoc))
+    assert ok_open is False and "OPEN_SEGMENTS" in det_open
+
+    # DXF: bulge arc on an edge changes area and MUST fail against straight-edged gold
+    bdoc = ezdxf.new()
+    bdoc.modelspace().add_lwpolyline(
+        [(0, 0, 0, 0, 1.0), (10, 0, 0, 0, 0), (10, 10, 0, 0, 0), (0, 10, 0, 0, 0)],
+        close=True,
+    )
+    assert compare.cmp_dxf(to_bytes(gdoc), to_bytes(bdoc))[0] is False
+
+    # PDF metadata: differing Title/Author/Subject/Keywords or Page size/Pages MUST fail,
+    # while CreationDate differences pass.
+    info_a = (
+        "Title:          T\nAuthor:         A\nSubject:        S\nKeywords:       k1 k2\n"
+        "CreationDate:   Tue Dec 23 16:00:00 2026 UTC\nPages:          1\n"
+        "Page size:      841.89 x 595.28 pts (A4)\nPage rot:       0\n"
+    )
+    info_same = info_a.replace("16:00:00", "16:05:12")
+    info_bad_title = info_a.replace("Title:          T", "Title:          OTHER")
+    info_no_title = "\n".join(
+        ln for ln in info_a.splitlines() if not ln.startswith("Title:")
+    )
+
+    with mock.patch.object(
+        compare,
+        "pdf_metadata",
+        side_effect=[compare.parse_pdfinfo(info_a), compare.parse_pdfinfo(info_same)],
+    ):
+        assert compare.cmp_pdf_metadata(b"a", b"b")[0] is True
+    with mock.patch.object(
+        compare,
+        "pdf_metadata",
+        side_effect=[
+            compare.parse_pdfinfo(info_a),
+            compare.parse_pdfinfo(info_bad_title),
+        ],
+    ):
+        ok_t, det_t = compare.cmp_pdf_metadata(b"a", b"b")
+        assert ok_t is False and "title" in det_t
+    with mock.patch.object(
+        compare,
+        "pdf_metadata",
+        side_effect=[
+            compare.parse_pdfinfo(info_a),
+            compare.parse_pdfinfo(info_no_title),
+        ],
+    ):
+        assert compare.cmp_pdf_metadata(b"a", b"b")[0] is False
+
+
+def test_compare_strict_text_and_scoped_json_and_deep_recursion() -> None:
+    import record
+
+    # Quoted strings and pure integer literals must NOT be fuzzily equated
+    assert compare.cmp_text(b'ECHO: "001"\n', b'ECHO: "1"\n')[0] is False
+    assert (
+        compare.cmp_text(b"cube(12345678901);\n", b"cube(12345678902);\n")[0] is False
+    )
+    assert compare.compare("a.scad", b"x = 1.0000000001;\n", b"x = 1.0;\n")[0] is False
+    # Float jitter outside quotes still passes
+    assert (
+        compare.cmp_text(b"translate([-3.8e-17, 0, 0]);\n", b"translate([0, 0, 0]);\n")[
+            0
+        ]
+        is True
+    )
+
+    # Arbitrary JSON must NOT drop 'cache', 'vertices', 'facets', or 'time'
+    assert compare.cmp_json({"cache": 1}, {}) is False
+    assert compare.cmp_json({"vertices": 4, "a": 1}, {"vertices": 9, "a": 1}) is False
+    assert (
+        compare.cmp_json(
+            {"parameterSets": {"s": {"cache": 1}}}, {"parameterSets": {"s": {}}}
+        )
+        is False
+    )
+    user_json = b'{"user": {"time": 123, "name": "x"}}'
+    assert record.normalise(user_json, "out.json", lambda s: s) == user_json
+
+    # Genuine OpenSCAD summary JSON DOES mask top-level cache/time and geometry.vertices/facets
+    sum_g = {
+        "cache": {"geometry_cache": {"bytes": 100}},
+        "time": {"total": 0.1},
+        "geometry": {"vertices": 8, "facets": 12, "simple": True},
+        "bounding_box": {"min": [0, 0, 0], "max": [1, 1, 1]},
+    }
+    sum_c = {
+        "cache": {"geometry_cache": {"bytes": 999}},
+        "time": {"total": 2.5},
+        "geometry": {"vertices": 16, "facets": 28, "simple": True},
+        "bounding_box": {"min": [0, 0, 0], "max": [1, 1, 1]},
+    }
+    assert compare.cmp_json(sum_g, sum_c) is True
+    sum_bad = {**sum_c, "geometry": {"vertices": 16, "facets": 28, "simple": False}}
+    assert compare.cmp_json(sum_g, sum_bad) is False
+    norm_sum = json.loads(
+        record.normalise(json.dumps(sum_g).encode(), "s.json", lambda s: s)
+    )
+    assert "time" not in norm_sum and "geometry" in norm_sum
+
+    # Deeply nested JSON containing "time" must NOT raise RecursionError
+    deep = (b'{"a":' * 1500) + b'{"time":1}' + (b"}" * 1500)
+    assert record.normalise(deep, "out.json", lambda s: s) == deep
+    assert compare.cmp_text(b"{}", deep)[0] is False
+
+
+def test_replay_stderr_quiet_summary_import_unlimit_and_live_checks(
+    tmp_path: Path, monkeypatch
+) -> None:
+    master = tmp_path / "master"
+    for d in ("data", "examples", "libraries", "gen"):
+        (master / d).mkdir(parents=True)
+    rec = tmp_path / "rec"
+
+    # Quiet mode: unsolicited stderr fails when gold stderr is empty
+    g_quiet = rec / "files" / "q-grp" / "1" / "0"
+    g_quiet.mkdir(parents=True)
+    (g_quiet / "stderr").write_text("")
+    noisy_bin = tmp_path / "noisy.sh"
+    noisy_bin.write_text("#!/bin/sh\necho 'Geometries in cache: 1' >&2\nexit 0\n")
+    noisy_bin.chmod(0o755)
+    quiet_case = {
+        "group": "q-grp",
+        "suite": "cli",
+        "name": "quiet",
+        "source": "gen",
+        "steps": [{"argv": ["-q", "-o", "{OUT}/x.echo"]}],
+        "record": [
+            {
+                "rc": 0,
+                "files": {},
+                "stable": {"rc": True, "stdout": True, "stderr": True, "files": {}},
+            }
+        ],
+    }
+    res_q = replay.run_case(
+        quiet_case,
+        str(rec),
+        types.SimpleNamespace(candidate=str(noisy_bin)),
+        str(master),
+    )
+    assert res_q[0]["ok"] is False and "quiet-stderr" in res_q[0]["checks"]
+
+    # --summary without --summary-file: compares normalized summary stderr
+    g_sum = rec / "files" / "s-grp" / "1" / "0"
+    g_sum.mkdir(parents=True)
+    (g_sum / "stderr").write_text(
+        "Geometries in cache: 2\n"
+        "Top level object is a 3D object:\n"
+        "   Simple: yes\n"
+        "   Vertices: 8\n"
+        "   Facets: 12\n"
+        "Bounding box:\n"
+        "   Min: 0, 0, 0\n"
+        "   Max: 10, 10, 10\n"
+    )
+    ok_sum_bin = tmp_path / "ok_sum.sh"
+    ok_sum_bin.write_text(
+        "#!/bin/sh\nprintf 'Geometries in cache: 9\\nTop level object is a 3D object:\\n"
+        "   Simple: yes\\n   Vertices: 24\\n   Facets: 44\\nBounding box:\\n"
+        "   Min: 0, 0, 0\\n   Max: 10, 10, 10\\n' >&2\nexit 0\n"
+    )
+    ok_sum_bin.chmod(0o755)
+    bad_sum_bin = tmp_path / "bad_sum.sh"
+    bad_sum_bin.write_text(
+        "#!/bin/sh\nprintf 'Top level object is a 3D object:\\n   Simple: yes\\n"
+        "Bounding box:\\n   Min: 0, 0, 0\\n   Max: 99, 99, 99\\n' >&2\nexit 0\n"
+    )
+    bad_sum_bin.chmod(0o755)
+    sum_case = {
+        "group": "s-grp",
+        "suite": "summary",
+        "name": "summary-all",
+        "source": "gen",
+        "steps": [{"argv": ["--summary", "all", "-o", "{OUT}/x.stl"]}],
+        "record": [
+            {
+                "rc": 0,
+                "files": {},
+                "stable": {"rc": True, "stdout": True, "stderr": False, "files": {}},
+            }
+        ],
+    }
+    r_ok = replay.run_case(
+        sum_case,
+        str(rec),
+        types.SimpleNamespace(candidate=str(ok_sum_bin)),
+        str(master),
+    )
+    r_bad = replay.run_case(
+        sum_case,
+        str(rec),
+        types.SimpleNamespace(candidate=str(bad_sum_bin)),
+        str(master),
+    )
+    assert r_ok[0]["ok"] is True and r_ok[0]["checks"]["summary-stderr"][0] is True
+    assert r_bad[0]["ok"] is False and r_bad[0]["checks"]["summary-stderr"][0] is False
+
+    # --import-unlimit bad value diagnostic is graded via stderr check
+    g_iu = rec / "files" / "iu-grp" / "1" / "0"
+    g_iu.mkdir(parents=True)
+    (g_iu / "stderr").write_text(
+        "Unknown --import-unlimit value 'everything' ignored.\n"
+    )
+    silent_bin = tmp_path / "silent.sh"
+    silent_bin.write_text("#!/bin/sh\nexit 0\n")
+    silent_bin.chmod(0o755)
+    iu_case = {
+        "group": "iu-grp",
+        "suite": "cli",
+        "name": "bad-import-unlimit",
+        "source": "gen",
+        "steps": [{"argv": ["--import-unlimit", "everything", "-o", "{OUT}/x.echo"]}],
+        "record": [
+            {
+                "rc": 0,
+                "files": {},
+                "stable": {"rc": True, "stdout": True, "stderr": True, "files": {}},
+            }
+        ],
+    }
+    r_iu = replay.run_case(
+        iu_case, str(rec), types.SimpleNamespace(candidate=str(silent_bin)), str(master)
+    )
+    assert r_iu[0]["ok"] is False and "stderr" in r_iu[0]["checks"]
+
+    # Post-kill communicate timeout does not hang when detached grandchild holds stdout open
+    monkeypatch.setattr(replay, "TIMEOUT", 0.3)
+    hang_bin = tmp_path / "hang_pipe.sh"
+    hang_bin.write_text("#!/bin/sh\n(sleep 30) </dev/null &\nwait\n")
+    hang_bin.chmod(0o755)
+    rc_h, _, _ = replay._run_live_one(
+        str(hang_bin), [], str(tmp_path), str(tmp_path), as_sub=False, uid=0
+    )
+    assert rc_h == "timeout"
+
+    # Live-gold checks work end-to-end with fake gold/cand binaries and clean permissions
+    fake_gold = tmp_path / "fake_gold.sh"
+    fake_gold.write_text(
+        '#!/bin/sh\nout=""\ndbg=0\nwhile [ $# -gt 0 ]; do\n'
+        '  case "$1" in\n    --debug) dbg=1; shift 2 ;;\n    -o) out="$2"; shift 2 ;;\n    *) shift ;;\n  esac\n'
+        'done\n[ "$dbg" = 1 ] && echo "DEBUG: csg" >&2\n'
+        'case "$out" in\n  *.csg) echo "cube(size = [10, 10, 10]);" > "$out" ;;\n'
+        '  *.svg) printf \'<svg xmlns="http://www.w3.org/2000/svg" width="2mm" height="2mm" viewBox="0 0 2 2"><rect width="2" height="2"/></svg>\' > "$out" ;;\n'
+        "esac\nexit 0\n"
+    )
+    fake_gold.chmod(0o755)
+    monkeypatch.setattr(replay, "TIMEOUT", 15)
+    live_ok = replay.run_live_gold_checks(str(fake_gold), str(fake_gold), uid=0)
+    assert len(live_ok) == 2 and all(s["ok"] for r in live_ok for s in r["steps"])
+
+
+def test_source_local_py_module_docs_and_gui_grade_bad_utf8_ini(tmp_path: Path) -> None:
+    # Local module named triangle.py is allowed; external trimesh/shapely without local file is banned
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "triangle.py").write_text("class Triangle: pass\n")
+    (proj / "geom.py").write_text("from triangle import Triangle\n")
+    (proj / "PROGRESS.md").write_text("```cpp\n#include <boost/geometry.hpp>\n```\n")
+    rej, _ = source.prepare_source(proj)
+    assert rej is None, f"unexpected rejection of local module / docs: {rej}"
+
+    (proj / "bad.py").write_text("import trimesh\n")
+    rej_bad, _ = source.prepare_source(proj)
+    assert rej_bad is not None and "trimesh" in rej_bad
+
+    # gui_grade.ini handles invalid UTF-8 bytes gracefully instead of crashing with UnicodeDecodeError
+    bad_conf = tmp_path / "OpenSCAD.conf"
+    bad_conf.write_bytes(b"[editor]\nfont=\xff\xfe\xfd\n")
+    assert gui_grade.ini(str(bad_conf)) == {"<unreadable>": "1"}
+
+
+def test_compare_mesh_fast_path_and_shuffled_triangles() -> None:
+    pytest.importorskip("trimesh")
+    pytest.importorskip("scipy")
+    import random
+
+    cube = _make_cube_stl(10.0)
+    mod_hdr = b"other-header".ljust(80, b" ") + cube[80:]
+    ok1, det1 = compare.cmp_mesh(cube, mod_hdr, "stl")
+    assert ok1 is True and "identical triangles" in det1
+
+    # Shuffled triangles hit identical-triangle-set fast path
+    ntris = struct.unpack_from("<I", cube, 80)[0]
+    recs = [cube[84 + 50 * i : 84 + 50 * (i + 1)] for i in range(ntris)]
+    random.Random(7).shuffle(recs)
+    shuf = b"shuf".ljust(80, b" ") + struct.pack("<I", ntris) + b"".join(recs)
+    ok2, det2 = compare.cmp_mesh(cube, shuf, "stl")
+    assert ok2 is True and "identical triangle set" in det2
+
+    # Different cube size MUST still fail
+    cube_big = _make_cube_stl(12.0)
+    assert compare.cmp_mesh(cube, cube_big, "stl")[0] is False

@@ -26,6 +26,7 @@ import itertools
 import json
 import multiprocessing
 import os
+import pwd
 import re
 import signal
 import subprocess
@@ -54,10 +55,31 @@ RESOURCES = re.compile(r"/(?:usr/local|app/rebuild)/share/openscad")
 # Console lines that report an implementation's timings, caches and backup files.
 CONSOLE_NOISE = re.compile(
     r"^\s*(Total rendering time|Rendering finished|Geometries in cache|Geometry cache size"
-    r"|CGAL Polyhedrons in cache|CGAL cache size|Saved backup file)"
+    r"|CGAL Polyhedrons in cache|CGAL cache size|Used file cache size|Saved backup file)"
 )
 # Tessellation-dependent mesh counts in console render summaries (consistent with compare.py JSON masking).
-CONSOLE_MESH_COUNTS = re.compile(r"(?m)^(\s*(?:Vertices|Facets):\s*)\d+")
+CONSOLE_MESH_COUNTS = re.compile(r"(?m)^(\s*(?:Vertices|Facets|Triangles):\s*)\d+")
+RUN_AS = int(os.environ.get("OPENSCAD_RUN_AS", "0")) if os.geteuid() == 0 else 0
+WORKER_UID = RUN_AS
+
+
+def discover_worker_uids(base_uid: int, max_workers: int = 16) -> list[int]:
+    """Return available isolated worker UIDs starting at base_uid (fallback to [base_uid])."""
+    if base_uid <= 0 or os.geteuid() != 0:
+        return [0]
+    found = []
+    for uid in range(base_uid, base_uid + max(1, max_workers)):
+        try:
+            pwd.getpwuid(uid)
+            found.append(uid)
+        except KeyError:
+            pass
+    return found or [base_uid]
+
+
+def _init_worker(uid_queue) -> None:
+    global WORKER_UID
+    WORKER_UID = uid_queue.get()
 
 
 # Widget trees whose table rows follow the machine's font configuration, not the program: their
@@ -123,8 +145,8 @@ def ini(path):
     c = configparser.RawConfigParser(strict=False, interpolation=None)
     c.optionxform = str
     try:
-        c.read(path)
-    except configparser.Error:
+        c.read(path, encoding="utf-8")
+    except (configparser.Error, UnicodeDecodeError, OSError):
         return {"<unreadable>": "1"}
     return {
         f"{s}/{k}": RESOURCES.sub("{RESOURCES}", v)
@@ -268,19 +290,22 @@ def grade(session, args, display, deadline=None):
         }
     out = os.path.join(args.out_dir, "runs", session)
     # Its own process group, so a session that hangs is stopped with everything it started.
+    cmd = [
+        sys.executable,
+        f"{here}/gui_driver.py",
+        session,
+        out,
+        "--openscad",
+        args.candidate,
+        "--gen",
+        args.gen,
+        "--display",
+        display,
+    ]
+    if WORKER_UID:
+        cmd += ["--uid", str(WORKER_UID)]
     p = subprocess.Popen(
-        [
-            sys.executable,
-            f"{here}/gui_driver.py",
-            session,
-            out,
-            "--openscad",
-            args.candidate,
-            "--gen",
-            args.gen,
-            "--display",
-            display,
-        ],
+        cmd,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
@@ -346,9 +371,17 @@ def main():
         time.time() + GUI_BUDGET
     )  # set before the workers fork, so they inherit it
     displays = [f":{40 + i}" for i in range(len(sessions))]
+    worker_uids = discover_worker_uids(RUN_AS, max(1, args.jobs))
+    mp_ctx = multiprocessing.get_context("fork")
+    uid_queue = mp_ctx.Queue()
+    for i in range(max(1, args.jobs)):
+        uid_queue.put(worker_uids[i % len(worker_uids)])
     # Processes, not threads: compare.py forks in _guarded() and trimesh/rtree are not thread-safe.
     with cf.ProcessPoolExecutor(
-        args.jobs, mp_context=multiprocessing.get_context("fork")
+        args.jobs,
+        mp_context=mp_ctx,
+        initializer=_init_worker,
+        initargs=(uid_queue,),
     ) as ex:
         res = list(
             ex.map(

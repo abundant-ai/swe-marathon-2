@@ -63,7 +63,7 @@ cat > /cua/bin/run-submission <<EOF
 #!/bin/sh
 # The submission on screen :2, as the agent's user, with nothing of this environment and no network.
 /cua/bin/nested 2 SUBMISSION 0
-exec /opt/cmp/bin/python -I /cua/bin/nonet.py setpriv --reuid=10001 --regid=10001 --clear-groups \\
+exec /usr/bin/python3 -I /cua/bin/nonet.py setpriv --reuid=10001 --regid=10001 --clear-groups \\
   env -i PATH=/usr/bin:/bin DISPLAY=:2 XAUTHORITY=/cua/home-sub/.Xauthority HOME=/cua/home-sub \\
   LC_ALL=C.UTF-8 LANG=C.UTF-8 /app/rebuild/bin/openscad "\$@"
 EOF
@@ -138,6 +138,10 @@ ANTHROPIC_API_KEY="$OPENSCAD_CUA_API_KEY" /opt/cua-venv/bin/cua-verify run \
   --judge-bash-output '^/cua/bin/show( [A-Za-z0-9_.,:=/@%+-]+)*$' --judge-bash-output-chars 6000 \
   --evidence-reruns 2 --defect-reruns 1 \
   --block-pattern '/app/rebuild::start the submission with /cua/bin/run-submission; its files are not evidence' \
+  --block-pattern '/data/openscad-tests::recorded verifier data are off-limits to the explorer' \
+  --block-pattern '/tests/::verifier source files are off-limits to the explorer' \
+  --block-pattern '/opt/cmp::verifier comparison environment is off-limits to the explorer' \
+  --block-pattern '/opt/cua-venv::verifier runtime is off-limits to the explorer' \
   --explorer-model anthropic:claude-opus-5-5 --judge-model anthropic:claude-opus-5-5 \
   --timeout-s 3600 --infra-retries 5 --rate-limit-backoff-s 180 --transient-backoff-s 30 \
   --trace-name swem2.openscad-rebuild.test_accuracy.jugde.cua_rubric

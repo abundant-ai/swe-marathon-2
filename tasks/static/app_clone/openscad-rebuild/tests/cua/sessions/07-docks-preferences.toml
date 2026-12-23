@@ -2,13 +2,13 @@
 description = """
 ## This session
 
-This session tests only the checks below; other sessions test the rest. Budget: about 60 turns on `docks` (5 checks); about 85 turns on `preferences` (7 checks).
+This session tests only the checks below; other sessions test the rest. Budget: about 65 turns on `docks` (6 checks); about 95 turns on `preferences` (8 checks).
 
 Setup for each criterion (each check's id starts with its criterion's id):
-- `docks` (Error log, font list, colour list and viewport control): `project/main.scad` after F5.
-- `preferences` (Preferences pages, defaults, effects and persistence): Edit > Preferences in both.
+- `docks` (Error log, font list, colour list, viewport control and library info): `project/main.scad` after F5.
+- `preferences` (Preferences pages, defaults, effects, persistence and backend switching): Edit > Preferences in both.
 """
-max_turns = 160
+max_turns = 175
 
 [[criterion]]
 id = "docks.1"
@@ -16,7 +16,7 @@ description = """
 [Error log, font list, colour list and viewport control. Setup: `project/main.scad` after F5.] Window > Error Log shows the same columns, the same rows and the same Show filter as the reference's; filtering to ERROR hides the warning rows (empty table in both), and then filtering to WARNING restores both warning rows identically in both.
 """
 type = "binary"
-weight = 0.150000
+weight = 0.125000
 
 [[criterion]]
 id = "docks.2"
@@ -24,7 +24,7 @@ description = """
 [Error log, font list, colour list and viewport control. Setup: `project/main.scad` after F5.] Window > Font List shows the same columns and filter fields; filtering for `Liberation Mono` shows the same rows (their order follows the font configuration and may differ).
 """
 type = "binary"
-weight = 0.150000
+weight = 0.125000
 
 [[criterion]]
 id = "docks.3"
@@ -32,15 +32,15 @@ description = """
 [Error log, font list, colour list and viewport control. Setup: `project/main.scad` after F5.] Window > Color List shows the colour swatches with the same filter, sort and selection controls; filtering for `steel` shows the same colours.
 """
 type = "binary"
-weight = 0.150000
+weight = 0.125000
 
 [[criterion]]
 id = "docks.4"
 description = """
-[Error log, font list, colour list and viewport control. Setup: `project/main.scad` after F5.] Window > Viewport Control shows the same groups of camera fields; entering the same rotation in both moves the view the same way.
+[Error log, font list, colour list and viewport control. Setup: `project/main.scad` after F5.] Window > Viewport Control shows the same groups of camera fields; entering the same rotation and the same distance in both moves and zooms the view the same way (verify via status bar or `Edit > Copy Viewport Distance` and `/cua/bin/show clip-raw`).
 """
 type = "binary"
-weight = 0.150000
+weight = 0.125000
 
 [[criterion]]
 id = "docks.5"
@@ -48,7 +48,15 @@ description = """
 [Error log, font list, colour list and viewport control. Setup: `project/main.scad` after F5.] The docks can be closed and reopened from the Window menu in both, which shows their checked state like the reference's.
 """
 type = "binary"
-weight = 0.150000
+weight = 0.125000
+
+[[criterion]]
+id = "docks.6"
+description = """
+[Error log, font list, colour list, viewport control and library info. Setup: `project/main.scad` after F5.] Help > Library Info opens a dialog titled `Lib & Build Info — OpenSCAD` in both (`/cua/bin/show titles`) displaying non-empty library and build information (exact library versions may differ for a clean-room implementation).
+"""
+type = "binary"
+weight = 0.125000
 
 [[criterion]]
 id = "preferences.1"
@@ -56,7 +64,7 @@ description = """
 [Preferences pages, defaults, effects and persistence. Setup: Edit > Preferences in both.] The pages are 3D View, Editor, 3D Print, Advanced, Axes, Buttons, Mouse and Dialogs in that order, in both.
 """
 type = "binary"
-weight = 0.071429
+weight = 0.062500
 
 [[criterion]]
 id = "preferences.2"
@@ -64,7 +72,7 @@ description = """
 [Preferences pages, defaults, effects and persistence. Setup: Edit > Preferences in both.] 3D View and Editor pages show the same groups, labels, controls and defaults as the reference's (name each control).
 """
 type = "binary"
-weight = 0.071429
+weight = 0.062500
 
 [[criterion]]
 id = "preferences.3"
@@ -72,7 +80,7 @@ description = """
 [Preferences pages, defaults, effects and persistence. Setup: Edit > Preferences in both.] 3D Print, Advanced and Axes pages show the same groups, labels, controls and defaults as the reference's.
 """
 type = "binary"
-weight = 0.071429
+weight = 0.062500
 
 [[criterion]]
 id = "preferences.4"
@@ -80,7 +88,7 @@ description = """
 [Preferences pages, defaults, effects and persistence. Setup: Edit > Preferences in both.] Buttons, Mouse and Dialogs pages show the same groups, labels, controls and defaults as the reference's.
 """
 type = "binary"
-weight = 0.071429
+weight = 0.062500
 
 [[criterion]]
 id = "preferences.5"
@@ -88,7 +96,7 @@ description = """
 [Preferences pages, defaults, effects and persistence. Setup: Edit > Preferences in both.] Choosing the colour scheme `Sunset` changes the 3D view at once, as in the reference.
 """
 type = "binary"
-weight = 0.071429
+weight = 0.062500
 
 [[criterion]]
 id = "preferences.6"
@@ -96,7 +104,7 @@ description = """
 [Preferences pages, defaults, effects and persistence. Setup: Edit > Preferences in both.] Changing the editor font size changes the editor at once, as in the reference.
 """
 type = "binary"
-weight = 0.071429
+weight = 0.062500
 
 [[criterion]]
 id = "preferences.7"
@@ -104,4 +112,12 @@ description = """
 [Preferences pages, defaults, effects and persistence. Setup: Edit > Preferences in both.] After quitting both programs cleanly (verify zero running processes with `/cua/bin/show procs`) and restarting both without resetting their homes, the Sunset colour scheme and changed editor font size are kept and visibly applied in both.
 """
 type = "binary"
-weight = 0.071429
+weight = 0.062500
+
+[[criterion]]
+id = "preferences.8"
+description = """
+[Preferences pages, defaults, effects, persistence and backend switching. Setup: Edit > Preferences in both.] In Edit > Preferences > Advanced, switching the 3D rendering backend from Manifold to CGAL, closing Preferences, and pressing F6 on `solid.scad` persists the CGAL setting (`/cua/bin/show conf backend`) and produces the same CGAL render summary lines in the console as the reference (`/cua/bin/show clip-tail 10`, apart from timings and vertex/facet counts).
+"""
+type = "binary"
+weight = 0.062500

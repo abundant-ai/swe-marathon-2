@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Compare one output of a submission with the gold's, by format.
 
 compare(name, gold_bytes, cand_bytes) -> (ok: bool, detail: str)
@@ -14,6 +13,7 @@ compare(name, gold_bytes, cand_bytes) -> (ok: bool, detail: str)
   png: same size; foreground IoU >= 0.97 and mean colour difference <= 0.06 over the union
 Thresholds: the gold against itself and against its CGAL backend passes, other models fail.
 """
+
 import io
 import json
 import math
@@ -22,14 +22,23 @@ import subprocess
 import tempfile
 import zipfile
 
+
 class GraderError(RuntimeError):
     """Failure inside the grader itself (not a candidate mismatch)."""
 
 
 TEXT = {"echo", "ast", "csg", "term", "param", "deps", "scad", "pov", "txt"}
+EXACT_TEXT = {"scad", "deps"}
 MESH = {"stl", "off", "obj", "wrl", "amf", "3mf", "pov", "asciistl", "binstl"}
-# summary JSON: counts that depend on the triangulation, not on the shape
-# and the cache section (sizes of an implementation's caches)
+# summary JSON: top-level sections emitted by OpenSCAD --summary-file
+SUMMARY_TOP_KEYS = frozenset(
+    {"time", "cache", "camera", "geometry", "bounding_box", "area"}
+)
+SUMMARY_DICT_KEYS = frozenset({"time", "cache", "camera", "geometry", "bounding_box"})
+# summary JSON: counts inside geometry that depend on the triangulation, not on the shape
+SUMMARY_GEOM_SKIP = frozenset({"vertices", "facets"})
+SUMMARY_TOP_SKIP = frozenset({"cache", "time"})
+# Backwards-compatible constant name
 KERNEL_KEYS = {"vertices", "facets", "cache"}
 
 
@@ -37,22 +46,56 @@ def ext_of(name):
     return name.rsplit(".", 1)[-1].lower() if "." in name else ""
 
 
+def is_summary_json(obj):
+    """True when obj has the schema of OpenSCAD's --summary-file JSON output."""
+    if not isinstance(obj, dict) or not obj:
+        return False
+    keys = set(obj.keys())
+    if not keys <= SUMMARY_TOP_KEYS:
+        return False
+    for k in keys & SUMMARY_DICT_KEYS:
+        if not isinstance(obj[k], dict):
+            return False
+    if "area" in obj and not isinstance(obj["area"], (int, float, dict)):
+        return False
+    return not ("area" in obj and isinstance(obj["area"], bool))
+
+
 # ------------------------------------------------------------------ text / json
-def cmp_json(a, b, rel=1e-6):
-    if isinstance(a, bool) or isinstance(b, bool):  # bool is an int in Python, not in JSON
+def _cmp_json_inner(a, b, rel=1e-6, *, skip_keys=frozenset()):
+    if isinstance(a, bool) or isinstance(
+        b, bool
+    ):  # bool is an int in Python, not in JSON
         return type(a) is type(b) and a == b
-    if type(a) is not type(b) and not (isinstance(a, (int, float)) and isinstance(b, (int, float))):
+    if type(a) is not type(b) and not (
+        isinstance(a, (int, float)) and isinstance(b, (int, float))
+    ):
         return False
     if isinstance(a, dict):
-        ka, kb = a.keys() - KERNEL_KEYS, b.keys() - KERNEL_KEYS
-        return ka == kb and all(cmp_json(a[k], b[k], rel) for k in ka)
+        ka, kb = a.keys() - skip_keys, b.keys() - skip_keys
+        return ka == kb and all(_cmp_json_inner(a[k], b[k], rel) for k in ka)
     if isinstance(a, list):
-        return len(a) == len(b) and all(cmp_json(x, y, rel) for x, y in zip(a, b))
+        return len(a) == len(b) and all(
+            _cmp_json_inner(x, y, rel) for x, y in zip(a, b)
+        )
     if isinstance(a, float) or isinstance(b, float):
         if not (math.isfinite(a) and math.isfinite(b)):
             return a == b and not math.isnan(a)
         return abs(a - b) <= rel * max(1.0, abs(a), abs(b))
     return a == b
+
+
+def cmp_json(a, b, rel=1e-6):
+    if is_summary_json(a) and is_summary_json(b):
+        ka, kb = a.keys() - SUMMARY_TOP_SKIP, b.keys() - SUMMARY_TOP_SKIP
+        if ka != kb:
+            return False
+        for k in ka:
+            sk = SUMMARY_GEOM_SKIP if k == "geometry" else frozenset()
+            if not _cmp_json_inner(a[k], b[k], rel, skip_keys=sk):
+                return False
+        return True
+    return _cmp_json_inner(a, b, rel)
 
 
 # import()/surface() in CSG and AST dumps print the imported file's modification time
@@ -71,6 +114,10 @@ TRACE_RECURSION_CALL = __import__("re").compile(
 NUMBER = __import__("re").compile(
     rb"(?<![A-Za-z0-9_])-?\d+\.?\d*(?:[eE][-+]?\d+)?(?![A-Za-z0-9_])"
 )
+_QUOTED_OR_NUM = __import__("re").compile(
+    rb'(?P<str>"(?:\\.|[^"\\])*")|(?P<num>(?<![A-Za-z0-9_])-?\d+\.?\d*(?:[eE][-+]?\d+)?(?![A-Za-z0-9_]))'
+)
+_PURE_INT = __import__("re").compile(rb"^-?\d+$")
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
@@ -84,14 +131,33 @@ def _trace(b):
     return b
 
 
+def _split_unquoted_numbers(b):
+    """Split bytes into (template_chunks, numeric_tokens), leaving quoted strings verbatim."""
+    chunks = []
+    nums = []
+    pos = 0
+    for m in _QUOTED_OR_NUM.finditer(b):
+        if m.group("num") is not None:
+            chunks.append(b[pos : m.start()])
+            nums.append(m.group("num"))
+            pos = m.end()
+    chunks.append(b[pos:])
+    return chunks, nums
+
+
 def numbers_close(g, c, rel=1e-9, abs_=1e-12):
-    """Same text outside standalone numbers, same count of numbers, and numbers within tolerance."""
-    if NUMBER.split(g) != NUMBER.split(c):
-        return False
-    ng, nc = NUMBER.findall(g), NUMBER.findall(c)
-    if len(ng) != len(nc):
+    """Same text outside unquoted float numbers; quoted strings and pure integers match exactly."""
+    tg, ng = _split_unquoted_numbers(g)
+    tc, nc = _split_unquoted_numbers(c)
+    if tg != tc or len(ng) != len(nc):
         return False
     for x, y in zip(ng, nc):
+        if x == y:
+            continue
+        # Pure integer literals (no decimal point or exponent) must match verbatim so e.g.
+        # 12345678901 != 12345678902 and 001 != 1; float-vs-int (like -3.8e-17 vs 0) uses tol.
+        if _PURE_INT.match(x) and _PURE_INT.match(y):
+            return False
         fx, fy = float(x), float(y)
         if not (math.isfinite(fx) and math.isfinite(fy)):
             if fx != fy or math.isnan(fx):
@@ -102,19 +168,23 @@ def numbers_close(g, c, rel=1e-9, abs_=1e-12):
     return True
 
 
-def cmp_text(g, c):
+def cmp_text(g, c, *, allow_numeric_tol=True):
     g, c = TIMESTAMP.sub(b"timestamp = T", g), TIMESTAMP.sub(b"timestamp = T", c)
     g, c = _trace(g), _trace(c)
     if g == c:
         return True, "identical"
-    if numbers_close(g, c):
-        return True, "numbers within tolerance"
-    try:
-        jg, jc = json.loads(g), json.loads(c)
-        return (cmp_json(jg, jc, 1e-4), "json")
-    except (ValueError, UnicodeDecodeError):
-        pass
-    gl, cl = g.decode("utf-8", "replace").splitlines(), c.decode("utf-8", "replace").splitlines()
+    if allow_numeric_tol:
+        if numbers_close(g, c):
+            return True, "numbers within tolerance"
+        try:
+            jg, jc = json.loads(g), json.loads(c)
+            return (cmp_json(jg, jc, 1e-4), "json")
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            pass
+    gl, cl = (
+        g.decode("utf-8", "replace").splitlines(),
+        c.decode("utf-8", "replace").splitlines(),
+    )
     for i, (x, y) in enumerate(zip(gl, cl)):
         if x != y:
             return False, f"line {i + 1}: {x[:80]!r} != {y[:80]!r}"
@@ -124,6 +194,7 @@ def cmp_text(g, c):
 # ------------------------------------------------------------------ meshes
 def load_mesh(b, ext):
     import trimesh
+
     if ext in ("asciistl", "binstl"):
         ext = "stl"
     if ext == "pov":
@@ -140,12 +211,18 @@ def load_mesh(b, ext):
 
 def load_wrl(b):
     import re
+
     import numpy as np
     import trimesh
+
     t = b.decode("utf-8", "replace")
     meshes = []
-    for m in re.finditer(r"point\s*\[([^\]]*)\].*?coordIndex\s*\[([^\]]*)\]", t, re.S):
-        pts = np.array([float(x) for x in re.split(r"[\s,]+", m.group(1).strip()) if x]).reshape(-1, 3)
+    for m in re.finditer(
+        r"point\s*\[([^\]]*)\].*?coordIndex\s*\[([^\]]*)\]", t, re.DOTALL
+    ):
+        pts = np.array(
+            [float(x) for x in re.split(r"[\s,]+", m.group(1).strip()) if x]
+        ).reshape(-1, 3)
         idx = [int(x) for x in re.split(r"[\s,]+", m.group(2).strip()) if x]
         faces, cur = [], []
         for i in idx:
@@ -160,12 +237,17 @@ def load_wrl(b):
 
 def load_pov(b):
     import re
+
     import numpy as np
     import trimesh
+
     t = b.decode("utf-8", "replace")
     pts, faces = [], []
-    for m in re.finditer(r"polygon\s*\{\s*(\d+)\s*,(.*?)texture", t, re.S):
-        vs = [tuple(float(x) for x in v.split(",")) for v in re.findall(r"<([^>]*)>", m.group(2))]
+    for m in re.finditer(r"polygon\s*\{\s*(\d+)\s*,(.*?)texture", t, re.DOTALL):
+        vs = [
+            tuple(float(x) for x in v.split(","))
+            for v in re.findall(r"<([^>]*)>", m.group(2))
+        ]
         if vs and vs[0] == vs[-1]:
             vs = vs[:-1]
         base = len(pts)
@@ -178,10 +260,14 @@ def pov_scene(g, c):
     """Everything in a POV file except the mesh polygons (camera, lights, materials, colours),
     with numbers compared to 1e-6 relative."""
     import re
+
     def toks(b):
-        t = re.sub(r"polygon\s*\{.*?\n\}\n", "", b.decode("utf-8", "replace"), flags=re.S)
+        t = re.sub(
+            r"polygon\s*\{.*?\n\}\n", "", b.decode("utf-8", "replace"), flags=re.DOTALL
+        )
         t = "\n".join(l for l in t.splitlines() if not l.startswith("//"))
         return re.findall(r"-?\d+\.?\d*(?:e-?\d+)?|[A-Za-z_]+|[^\s\w]", t)
+
     a, b = toks(g), toks(c)
     if len(a) != len(b):
         return False, f"pov scene: {len(a)} tokens != {len(b)}"
@@ -190,7 +276,11 @@ def pov_scene(g, c):
             continue
         try:
             fx, fy = float(x), float(y)
-            if math.isfinite(fx) and math.isfinite(fy) and abs(fx - fy) <= 1e-6 * max(1.0, abs(fx)):
+            if (
+                math.isfinite(fx)
+                and math.isfinite(fy)
+                and abs(fx - fy) <= 1e-6 * max(1.0, abs(fx))
+            ):
                 continue
         except ValueError:
             pass
@@ -204,6 +294,7 @@ def _ltag(el):
 
 def _parse_3mf_transform(s):
     import numpy as np
+
     if not s:
         return np.eye(4, dtype=float)
     vals = [float(x) for x in s.split()]
@@ -225,7 +316,9 @@ def colours_3mf(b):
     bindings to mesh faces so swapped palette assignments are caught.
     """
     import xml.etree.ElementTree as ET
+
     import numpy as np
+
     z = zipfile.ZipFile(io.BytesIO(b))
     model = next(n for n in z.namelist() if n.lower().endswith(".model"))
     root = ET.fromstring(z.read(model))
@@ -233,20 +326,30 @@ def colours_3mf(b):
     meta = sorted(
         (el.attrib.get("name", ""), el.text or "")
         for el in root.iter()
-        if _ltag(el) == "metadata" and el.attrib.get("name", "").lower() not in ("creationdate", "modificationdate")
+        if _ltag(el) == "metadata"
+        and el.attrib.get("name", "").lower()
+        not in ("creationdate", "modificationdate")
     )
     palettes = {}
     loose_cols = []
     for el in root.iter():
         lt = _ltag(el)
         if lt == "colorgroup":
-            entries = [c.attrib["color"].upper() for c in el if _ltag(c) == "color" and "color" in c.attrib]
+            entries = [
+                c.attrib["color"].upper()
+                for c in el
+                if _ltag(c) == "color" and "color" in c.attrib
+            ]
             if "id" in el.attrib:
                 palettes[el.attrib["id"]] = entries
             else:
                 loose_cols.extend(entries)
         elif lt == "basematerials":
-            entries = [c.attrib["displaycolor"].upper() for c in el if _ltag(c) == "base" and "displaycolor" in c.attrib]
+            entries = [
+                c.attrib["displaycolor"].upper()
+                for c in el
+                if _ltag(c) == "base" and "displaycolor" in c.attrib
+            ]
             if "id" in el.attrib:
                 palettes[el.attrib["id"]] = entries
             else:
@@ -282,18 +385,38 @@ def colours_3mf(b):
                     if mlt == "vertices":
                         for v in mch:
                             if _ltag(v) == "vertex":
-                                vs.append((float(v.attrib["x"]), float(v.attrib["y"]), float(v.attrib["z"])))
+                                vs.append(
+                                    (
+                                        float(v.attrib["x"]),
+                                        float(v.attrib["y"]),
+                                        float(v.attrib["z"]),
+                                    )
+                                )
                     elif mlt == "triangles":
                         for t in mch:
                             if _ltag(t) == "triangle":
                                 tpid = t.attrib.get("pid", opid)
                                 tp1 = t.attrib.get("p1", opidx if tpid == opid else "0")
-                                tris.append((int(t.attrib["v1"]), int(t.attrib["v2"]), int(t.attrib["v3"]), lookup(tpid, tp1)))
-                verts = np.array(vs, dtype=float) if vs else np.zeros((0, 3), dtype=float)
+                                tris.append(
+                                    (
+                                        int(t.attrib["v1"]),
+                                        int(t.attrib["v2"]),
+                                        int(t.attrib["v3"]),
+                                        lookup(tpid, tp1),
+                                    )
+                                )
+                verts = (
+                    np.array(vs, dtype=float) if vs else np.zeros((0, 3), dtype=float)
+                )
             elif clt == "components":
                 for c in ch:
                     if _ltag(c) == "component" and "objectid" in c.attrib:
-                        comps.append((c.attrib["objectid"], _parse_3mf_transform(c.attrib.get("transform"))))
+                        comps.append(
+                            (
+                                c.attrib["objectid"],
+                                _parse_3mf_transform(c.attrib.get("transform")),
+                            )
+                        )
         objects[oid] = (verts, tris, opid, opidx, comps)
 
     build_items = []
@@ -301,7 +424,12 @@ def colours_3mf(b):
         if _ltag(el) == "build":
             for it in el:
                 if _ltag(it) == "item" and "objectid" in it.attrib:
-                    build_items.append((it.attrib["objectid"], _parse_3mf_transform(it.attrib.get("transform"))))
+                    build_items.append(
+                        (
+                            it.attrib["objectid"],
+                            _parse_3mf_transform(it.attrib.get("transform")),
+                        )
+                    )
     if not build_items:
         build_items = [(oid, np.eye(4, dtype=float)) for oid in objects]
 
@@ -327,7 +455,9 @@ def colours_3mf(b):
                     continue
                 area_by_col[col] = area_by_col.get(col, 0.0) + a
                 ctr = (p0 + p1 + p2) / 3.0
-                wctr_by_col[col] = wctr_by_col.get(col, np.zeros(3, dtype=float)) + a * ctr
+                wctr_by_col[col] = (
+                    wctr_by_col.get(col, np.zeros(3, dtype=float)) + a * ctr
+                )
         for cid, cx in comps:
             walk(cid, cx @ xform, obj_col, seen)
 
@@ -346,6 +476,7 @@ def colours_off(b):
     """Share of the surface area per face colour of a COFF/OFF with colours ({} when plain).
     Area, not face counts, so a different triangulation of the same coloured surface matches."""
     import numpy as np
+
     lines = [l.split("#")[0].split() for l in b.decode("utf-8", "replace").splitlines()]
     lines = [l for l in lines if l]
     if not lines or not lines[0][0].endswith("OFF"):
@@ -353,14 +484,18 @@ def colours_off(b):
     head = lines[0][1:] or lines[1]
     off = 1 if lines[0][1:] else 2
     nv, nf = int(head[0]), int(head[1])
-    verts = np.array([[float(x) for x in l[:3]] for l in lines[off: off + nv]] or [[0, 0, 0]])
+    verts = np.array(
+        [[float(x) for x in l[:3]] for l in lines[off : off + nv]] or [[0, 0, 0]]
+    )
     area = {}
-    for l in lines[off + nv: off + nv + nf]:
+    for l in lines[off + nv : off + nv + nf]:
         n = int(l[0])
         if len(l) > n + 1:
-            col = tuple(round(float(v), 3) for v in l[n + 1:])
-            p = verts[[int(i) for i in l[1:n + 1]]]
-            a = 0.5 * np.linalg.norm(sum(np.cross(p[0] - p[k], p[0] - p[k + 1]) for k in range(1, n - 1)))
+            col = tuple(round(float(v), 3) for v in l[n + 1 :])
+            p = verts[[int(i) for i in l[1 : n + 1]]]
+            a = 0.5 * np.linalg.norm(
+                sum(np.cross(p[0] - p[k], p[0] - p[k + 1]) for k in range(1, n - 1))
+            )
             area[col] = area.get(col, 0.0) + float(a)
     total = sum(area.values()) or 1.0
     return {k: v / total for k, v in area.items()}
@@ -374,13 +509,23 @@ def colours_match(cg, cc, tol=1e-3):
 
 def load_amf(b):
     import xml.etree.ElementTree as ET
+
     import numpy as np
     import trimesh
+
     root = ET.fromstring(b)
     meshes = []
     for mesh in root.iter("mesh"):
-        pts = np.array([[float(c.find(k).text) for k in ("x", "y", "z")] for c in mesh.iter("coordinates")])
-        faces = [[int(t.find(k).text) for k in ("v1", "v2", "v3")] for t in mesh.iter("triangle")]
+        pts = np.array(
+            [
+                [float(c.find(k).text) for k in ("x", "y", "z")]
+                for c in mesh.iter("coordinates")
+            ]
+        )
+        faces = [
+            [int(t.find(k).text) for k in ("v1", "v2", "v3")]
+            for t in mesh.iter("triangle")
+        ]
         meshes.append(trimesh.Trimesh(pts, faces, process=False))
     return trimesh.util.concatenate(meshes) if meshes else trimesh.Trimesh()
 
@@ -395,6 +540,7 @@ def stl_kind(b):
 def cmp_mesh(g, c, ext):
     import numpy as np
     import trimesh
+
     if ext in ("stl", "asciistl", "binstl") and stl_kind(g) != stl_kind(c):
         return False, f"{stl_kind(c)} STL, the gold wrote {stl_kind(g)}"
     try:
@@ -425,7 +571,9 @@ def cmp_mesh(g, c, ext):
     if ext == "3mf" and (c3g[3] or c3c[3]):
         bg, bc = c3g[3], c3c[3]
         if set(bg) != set(bc):
-            return False, f"3mf face colour sets differ: {sorted(bg)} != {sorted(bc)}"[:300]
+            return False, f"3mf face colour sets differ: {sorted(bg)} != {sorted(bc)}"[
+                :300
+            ]
         for col in bg:
             ag, cg_ = bg[col]
             ac, cc_ = bc[col]
@@ -438,16 +586,88 @@ def cmp_mesh(g, c, ext):
     if abs(mg.area - mc.area) > 1e-4 * max(mg.area, 1e-9):
         return False, f"area {mg.area:.6g} != {mc.area:.6g}"
     vg, vc = abs(mg.volume), abs(mc.volume)
-    if abs(vg - vc) > 1e-4 * max(vg, 1e-9) + 1e-9 * diag ** 3:
+    if abs(vg - vc) > 1e-4 * max(vg, 1e-9) + 1e-9 * diag**3:
         return False, f"volume {vg:.6g} != {vc:.6g}"
-    if abs(mg.volume) > 1e-6 * diag ** 3 and (mg.volume * mc.volume < 0):
-        return False, f"inverted winding (signed volume {mg.volume:.6g} vs {mc.volume:.6g})"
+    if abs(mg.volume) > 1e-6 * diag**3 and (mg.volume * mc.volume < 0):
+        return (
+            False,
+            f"inverted winding (signed volume {mg.volume:.6g} vs {mc.volume:.6g})",
+        )
 
-    def one_way(a, b):
-        pts = np.vstack([a.vertices, trimesh.sample.sample_surface(a, 3000, seed=1)[0]])
-        _, d, _ = trimesh.proximity.closest_point(b, pts)
-        return float(d.max())
-    h = max(one_way(mg, mc), one_way(mc, mg)) / diag
+    # Fast path for identical decoded geometry (e.g. different STL binary header or facet/vertex
+    # ordering): avoids building heavy R-trees over 100k+ triangles when surfaces are identical.
+    if len(mg.faces) == len(mc.faces):
+        tg, tc = mg.triangles, mc.triangles
+        if np.array_equal(tg, tc):
+            return True, "hausdorff 0.00e+00 (identical triangles)"
+
+        # Canonicalize each triangle's 3 vertices up to cyclic rotation (preserves winding), then sort.
+        def _canon_tris(tris):
+            flat = np.round(tris, 7) + 0.0  # canonicalize -0.0 -> +0.0
+            a, b, c = flat[:, 0], flat[:, 1], flat[:, 2]
+
+            def _lt3(p, q):
+                return (p[:, 0] < q[:, 0]) | (
+                    (p[:, 0] == q[:, 0])
+                    & (
+                        (p[:, 1] < q[:, 1])
+                        | ((p[:, 1] == q[:, 1]) & (p[:, 2] < q[:, 2]))
+                    )
+                )
+
+            # Rotate each triangle cyclically (preserving winding) so its smallest vertex is first
+            b_lt_a = _lt3(b, a)
+            m01 = np.where(b_lt_a[:, None], b, a)
+            c_lt_m = _lt3(c, m01)
+            r0 = np.concatenate([a, b, c], axis=1)
+            r1 = np.concatenate([b, c, a], axis=1)
+            r2 = np.concatenate([c, a, b], axis=1)
+            best = np.where(c_lt_m[:, None], r2, np.where(b_lt_a[:, None], r1, r0))
+            best = np.ascontiguousarray(best)
+            bv = best.view(np.dtype((np.void, best.dtype.itemsize * 9))).ravel()
+            return np.sort(bv)
+
+        if np.array_equal(_canon_tris(tg), _canon_tris(tc)):
+            return True, "hausdorff 0.00e+00 (identical triangle set)"
+
+    from scipy.spatial import cKDTree
+
+    tol = 1e-3 * diag
+    vg_uniq = np.unique(mg.vertices, axis=0)
+    vc_uniq = np.unique(mc.vertices, axis=0)
+
+    def one_way(a_verts, a_mesh, b_verts, b_mesh):
+        samples = trimesh.sample.sample_surface(a_mesh, 3000, seed=1)[0]
+        pts = np.vstack([a_verts, samples]) if len(a_verts) else samples
+        if len(pts) == 0:
+            return 0.0
+        # Exact upper bound: dist(p, surface(B)) <= dist(p, vertices(B)). Any point within tol
+        # of a vertex of B is guaranteed within tol of B's surface without R-tree queries.
+        vdist, _ = cKDTree(b_verts).query(pts)
+        far_mask = vdist > tol
+        if not np.any(far_mask):
+            return float(vdist.max())
+        near_max = float(vdist[~far_mask].max()) if np.any(~far_mask) else 0.0
+        far_pts = pts[far_mask]
+        far_order = np.argsort(-vdist[far_mask])
+        far_pts = far_pts[far_order]
+        max_d = near_max
+        batch_size = 4096
+        for start in range(0, len(far_pts), batch_size):
+            _, d, _ = trimesh.proximity.closest_point(
+                b_mesh, far_pts[start : start + batch_size]
+            )
+            bmax = float(d.max())
+            max_d = max(max_d, bmax)
+            if max_d > tol:
+                return max_d
+        return max_d
+
+    h1 = one_way(vg_uniq, mg, vc_uniq, mc) / diag
+    if h1 > 1e-3:
+        return False, f"hausdorff {h1:.2e}"
+    h2 = one_way(vc_uniq, mc, vg_uniq, mg) / diag
+    h = max(h1, h2)
     return h <= 1e-3, f"hausdorff {h:.2e}"
 
 
@@ -455,6 +675,8 @@ def cmp_mesh(g, c, ext):
 def dxf_extract(b):
     """Extract 2D polygon geometry and any extra/non-polygonized modelspace entities from DXF."""
     import collections
+    import itertools
+
     import ezdxf
     from shapely.geometry import LineString, Polygon
     from shapely.ops import polygonize, unary_union
@@ -469,43 +691,75 @@ def dxf_extract(b):
     for e in doc.modelspace():
         etype = e.dxftype()
         if etype == "LWPOLYLINE":
-            pts = [(float(p[0]), float(p[1])) for p in e.get_points()]
-            if len(pts) >= 3:
+            if getattr(e, "has_arc", False):
+                pts = [(float(p.x), float(p.y)) for p in e.flattening(distance=1e-2)]
+            else:
+                pts = [(float(p[0]), float(p[1])) for p in e.get_points()]
+            is_closed = bool(e.closed) or (
+                len(pts) >= 4
+                and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) <= 1e-5
+            )
+            if is_closed and len(pts) >= 3:
                 rings.append(Polygon(pts).buffer(0))
-            elif len(pts) == 2:
-                line_segs.append(LineString(pts))
+            elif len(pts) >= 2:
+                for p0, p1 in itertools.pairwise(pts):
+                    line_segs.append(LineString([p0, p1]))
             else:
                 extras[etype] += 1
         elif etype == "POLYLINE":
-            pts = [(float(v.dxf.location[0]), float(v.dxf.location[1])) for v in e.vertices]
-            if len(pts) >= 3:
+            has_bulge = any(
+                abs(float(getattr(v.dxf, "bulge", 0.0))) > 1e-9 for v in e.vertices
+            )
+            if has_bulge and hasattr(e, "flattening"):
+                pts = [(float(p.x), float(p.y)) for p in e.flattening(distance=1e-2)]
+            else:
+                pts = [
+                    (float(v.dxf.location[0]), float(v.dxf.location[1]))
+                    for v in e.vertices
+                ]
+            is_closed = bool(e.is_closed) or (
+                len(pts) >= 4
+                and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) <= 1e-5
+            )
+            if is_closed and len(pts) >= 3:
                 rings.append(Polygon(pts).buffer(0))
-            elif len(pts) == 2:
-                line_segs.append(LineString(pts))
+            elif len(pts) >= 2:
+                for p0, p1 in itertools.pairwise(pts):
+                    line_segs.append(LineString([p0, p1]))
             else:
                 extras[etype] += 1
         elif etype == "CIRCLE":
             cx, cy = float(e.dxf.center.x), float(e.dxf.center.y)
             r = abs(float(e.dxf.radius))
             if r > 0:
-                pts = [(cx + r * math.cos(2 * math.pi * i / 64), cy + r * math.sin(2 * math.pi * i / 64))
-                       for i in range(64)]
+                pts = [
+                    (
+                        cx + r * math.cos(2 * math.pi * i / 64),
+                        cy + r * math.sin(2 * math.pi * i / 64),
+                    )
+                    for i in range(64)
+                ]
                 rings.append(Polygon(pts).buffer(0))
             else:
                 extras[etype] += 1
         elif etype == "LINE":
             s, t = e.dxf.start, e.dxf.end
-            line_segs.append(LineString([(float(s.x), float(s.y)), (float(t.x), float(t.y))]))
+            line_segs.append(
+                LineString([(float(s.x), float(s.y)), (float(t.x), float(t.y))])
+            )
         elif etype in ("ARC", "ELLIPSE", "SPLINE"):
             try:
                 pts = [(float(p.x), float(p.y)) for p in e.flattening(distance=1e-2)]
             except Exception:  # noqa: BLE001
                 extras[etype] += 1
                 continue
-            if len(pts) >= 3 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) <= 1e-4:
+            if (
+                len(pts) >= 3
+                and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) <= 1e-4
+            ):
                 rings.append(Polygon(pts).buffer(0))
             elif len(pts) >= 2:
-                for p0, p1 in zip(pts, pts[1:]):
+                for p0, p1 in itertools.pairwise(pts):
                     line_segs.append(LineString([p0, p1]))
             else:
                 extras[etype] += 1
@@ -522,11 +776,17 @@ def dxf_extract(b):
             kept = []
             for i, p in enumerate(polys):
                 pt = p.representative_point()
-                depth = sum(1 for j, ext_j in enumerate(exteriors) if j != i and ext_j.contains(pt))
+                depth = sum(
+                    1
+                    for j, ext_j in enumerate(exteriors)
+                    if j != i and ext_j.contains(pt)
+                )
                 if depth % 2 == 0:
                     kept.append(p)
             line_geom = unary_union(kept) if kept else None
-        boundary = unary_union([p.boundary for p in polys]) if polys else unary_union([])
+        boundary = (
+            unary_union([p.boundary for p in polys]) if polys else unary_union([])
+        )
         open_count = 0
         for seg in line_segs:
             if boundary.is_empty or seg.difference(boundary.buffer(1e-5)).length > 1e-4:
@@ -565,24 +825,275 @@ def cmp_dxf(g, c):
     return d <= 1e-4 * pg.area, f"symdiff {d:.3g} of {pg.area:.3g}"
 
 
+_SVG_UNIT_TO_MM = {
+    "mm": 1.0,
+    "cm": 10.0,
+    "in": 25.4,
+    "pt": 25.4 / 72.0,
+    "pc": 25.4 / 6.0,
+    "px": 25.4 / 96.0,
+    "": None,
+}
+_SVG_DIM_RE = __import__("re").compile(
+    r"^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*([a-zA-Z%]*)\s*$"
+)
+_SVG_DRAW_TAGS = frozenset(
+    {"path", "polygon", "polyline", "rect", "circle", "ellipse", "line"}
+)
+_PDF_SIZE_RE = __import__("re").compile(
+    r"([+-]?\d+(?:\.\d+)?)\s*x\s*([+-]?\d+(?:\.\d+)?)\s*pts"
+)
+
+
+def _parse_svg_dim(raw):
+    if raw is None:
+        return None, None
+    m = _SVG_DIM_RE.match(raw)
+    if not m:
+        return None, None
+    val = float(m.group(1))
+    if not math.isfinite(val):
+        return None, None
+    unit = m.group(2).lower()
+    if unit in _SVG_UNIT_TO_MM and _SVG_UNIT_TO_MM[unit] is not None:
+        return val * _SVG_UNIT_TO_MM[unit], "mm"
+    return val, unit
+
+
+_SVG_PATH_CMD_RE = __import__("re").compile(r"[MmLlHhVvCcSsQqTtAa]")
+_SVG_NUM_RE = __import__("re").compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
+
+
+def _svg_el_has_geometry(el):
+    tag = _ltag(el)
+    if tag not in _SVG_DRAW_TAGS:
+        return False
+    if tag == "path":
+        d = el.attrib.get("d", "")
+        return bool(_SVG_PATH_CMD_RE.search(d) and _SVG_NUM_RE.search(d))
+    if tag in ("polygon", "polyline"):
+        return len(_SVG_NUM_RE.findall(el.attrib.get("points", ""))) >= 4
+    if tag == "rect":
+        w, _ = _parse_svg_dim(el.attrib.get("width"))
+        h, _ = _parse_svg_dim(el.attrib.get("height"))
+        return w is not None and h is not None and w > 0 and h > 0
+    if tag == "circle":
+        r, _ = _parse_svg_dim(el.attrib.get("r"))
+        return r is not None and r > 0
+    if tag == "ellipse":
+        rx, _ = _parse_svg_dim(el.attrib.get("rx"))
+        ry, _ = _parse_svg_dim(el.attrib.get("ry"))
+        return rx is not None and ry is not None and rx > 0 and ry > 0
+    if tag == "line":
+        x1, _ = _parse_svg_dim(el.attrib.get("x1", "0"))
+        y1, _ = _parse_svg_dim(el.attrib.get("y1", "0"))
+        x2, _ = _parse_svg_dim(el.attrib.get("x2", "0"))
+        y2, _ = _parse_svg_dim(el.attrib.get("y2", "0"))
+        return None not in (x1, y1, x2, y2) and (x1 != x2 or y1 != y2)
+    return False
+
+
+def svg_metadata(b):
+    """Extract physical dimensions, viewBox, and non-empty vector/image element counts from an SVG."""
+    import re
+    import xml.etree.ElementTree as ET
+
+    root = ET.fromstring(b)
+    if _ltag(root) != "svg":
+        raise ValueError(f"root tag is <{_ltag(root)}>, expected <svg>")
+    w = _parse_svg_dim(root.attrib.get("width"))
+    h = _parse_svg_dim(root.attrib.get("height"))
+    vb_raw = root.attrib.get("viewBox")
+    vb = None
+    if vb_raw is not None:
+        parts = re.split(r"[\s,]+", vb_raw.strip())
+        if len(parts) != 4:
+            raise ValueError(f"invalid SVG viewBox: {vb_raw!r}")
+        vb = [float(p) for p in parts]
+        if not all(math.isfinite(v) for v in vb):
+            raise ValueError(f"non-finite SVG viewBox: {vb_raw!r}")
+    draw_count = sum(1 for el in root.iter() if _svg_el_has_geometry(el))
+    image_count = sum(1 for el in root.iter() if _ltag(el) == "image")
+    return {
+        "width": w,
+        "height": h,
+        "width_raw": root.attrib.get("width"),
+        "height_raw": root.attrib.get("height"),
+        "viewBox": vb,
+        "viewBox_raw": vb_raw,
+        "drawable": draw_count,
+        "images": image_count,
+    }
+
+
+def cmp_svg_metadata(g, c, tol=1e-3):
+    try:
+        mg = svg_metadata(g)
+    except Exception as e:  # noqa: BLE001
+        return None, f"gold SVG metadata unreadable ({e})"
+    try:
+        mc = svg_metadata(c)
+    except Exception as e:  # noqa: BLE001
+        return False, f"candidate SVG metadata unreadable: {e}"
+    for axis in ("width", "height"):
+        gv, gu = mg[axis]
+        cv, cu = mc[axis]
+        if (gv is None) != (cv is None) or gu != cu:
+            return False, f"svg {axis} {mc[axis + '_raw']!r} != {mg[axis + '_raw']!r}"
+        if gv is not None and cv is not None and abs(gv - cv) > tol * max(1.0, abs(gv)):
+            return False, f"svg {axis} {mc[axis + '_raw']!r} != {mg[axis + '_raw']!r}"
+    if (mg["viewBox"] is None) != (mc["viewBox"] is None):
+        return False, f"svg viewBox {mc['viewBox_raw']!r} != {mg['viewBox_raw']!r}"
+    if mg["viewBox"] is not None and mc["viewBox"] is not None:
+        scale = max(1.0, abs(mg["viewBox"][2]), abs(mg["viewBox"][3]))
+        if any(abs(a - b) > tol * scale for a, b in zip(mg["viewBox"], mc["viewBox"])):
+            return False, f"svg viewBox {mc['viewBox_raw']!r} != {mg['viewBox_raw']!r}"
+    if mg["images"] == 0 and mc["images"] > 0:
+        return False, "svg contains embedded raster <image> where gold is vector-only"
+    if (mg["drawable"] > 0) != (mc["drawable"] > 0):
+        return (
+            False,
+            f"svg vector element count {mc['drawable']} vs gold {mg['drawable']}",
+        )
+    return True, "svg metadata ok"
+
+
+def parse_pdfinfo(text):
+    """Parse pdfinfo stdout into normalized page count, page size, rotation, and metadata fields."""
+    info = {
+        "pages": None,
+        "page_size": None,
+        "page_rot": None,
+        "title": "",
+        "author": "",
+        "subject": "",
+        "keywords": "",
+    }
+    for ln in text.splitlines():
+        if ":" not in ln:
+            continue
+        k, v = ln.split(":", 1)
+        k = k.strip().lower()
+        v = v.strip()
+        if k == "pages":
+            try:
+                info["pages"] = int(v)
+            except ValueError:
+                pass
+        elif k == "page size":
+            m = _PDF_SIZE_RE.search(v)
+            if m:
+                info["page_size"] = (float(m.group(1)), float(m.group(2)))
+        elif k == "page rot":
+            try:
+                info["page_rot"] = int(v)
+            except ValueError:
+                pass
+        elif k in ("title", "author", "subject", "keywords"):
+            info[k] = v
+    return info
+
+
+def pdf_metadata(b):
+    p = subprocess.run(
+        ["pdfinfo", "-"], input=b, capture_output=True, timeout=30, check=True
+    )
+    return parse_pdfinfo(p.stdout.decode("utf-8", errors="replace"))
+
+
+def cmp_pdf_metadata(g, c, size_tol_pts=0.5):
+    try:
+        mg = pdf_metadata(g)
+    except subprocess.TimeoutExpired as e:
+        raise GraderError(f"gold pdfinfo timed out: {e}") from e
+    except Exception as e:  # noqa: BLE001
+        return None, f"gold pdfinfo unreadable ({e})"
+    try:
+        mc = pdf_metadata(c)
+    except Exception as e:  # noqa: BLE001
+        return False, f"candidate pdfinfo unreadable: {e}"
+    if mg["pages"] != mc["pages"]:
+        return False, f"pdf pages {mc['pages']} != {mg['pages']}"
+    if (mg["page_size"] is None) != (mc["page_size"] is None):
+        return False, f"pdf page size {mc['page_size']} != {mg['page_size']}"
+    if (
+        mg["page_size"] is not None
+        and mc["page_size"] is not None
+        and (
+            abs(mg["page_size"][0] - mc["page_size"][0]) > size_tol_pts
+            or abs(mg["page_size"][1] - mc["page_size"][1]) > size_tol_pts
+        )
+    ):
+        return False, f"pdf page size {mc['page_size']} != {mg['page_size']}"
+    if mg["page_rot"] != mc["page_rot"]:
+        return False, f"pdf page rotation {mc['page_rot']} != {mg['page_rot']}"
+    for field in ("title", "author", "subject", "keywords"):
+        if mg[field] != mc[field]:
+            return False, f"pdf {field} {mc[field]!r} != {mg[field]!r}"
+    return True, "pdf metadata ok"
+
+
 def raster(b, ext, w=600):
     from PIL import Image
+
     with tempfile.TemporaryDirectory() as td:
         src = os.path.join(td, "in." + ext)
-        open(src, "wb").write(b)
+        with open(src, "wb") as fh:
+            fh.write(b)
         if ext == "svg":
-            subprocess.run(["rsvg-convert", "-w", str(w), "-b", "#808080", "-o", f"{td}/o.png", src],
-                           check=True, capture_output=True, timeout=60)
+            subprocess.run(
+                [
+                    "rsvg-convert",
+                    "-w",
+                    str(w),
+                    "-b",
+                    "#808080",
+                    "-o",
+                    f"{td}/o.png",
+                    src,
+                ],
+                check=True,
+                capture_output=True,
+                timeout=60,
+            )
             p = f"{td}/o.png"
         else:
-            subprocess.run(["pdftoppm", "-png", "-r", "50", "-singlefile", src, f"{td}/o"],
-                           check=True, capture_output=True, timeout=60)
+            subprocess.run(
+                ["pdftoppm", "-png", "-r", "50", "-singlefile", src, f"{td}/o"],
+                check=True,
+                capture_output=True,
+                timeout=60,
+            )
             p = f"{td}/o.png"
         return Image.open(p).convert("RGB").copy()
 
 
+def raster_pdf_pages(b):
+    """Render every page of a PDF to RGB PIL Images in page order."""
+    import re
+
+    from PIL import Image
+
+    with tempfile.TemporaryDirectory() as td:
+        src = os.path.join(td, "in.pdf")
+        with open(src, "wb") as fh:
+            fh.write(b)
+        subprocess.run(
+            ["pdftoppm", "-png", "-r", "50", src, f"{td}/o"],
+            check=True,
+            capture_output=True,
+            timeout=60,
+        )
+        pngs = [f for f in os.listdir(td) if f.startswith("o-") and f.endswith(".png")]
+        pngs.sort(key=lambda fn: int(re.search(r"(\d+)\.png$", fn).group(1)))
+        if not pngs:
+            raise ValueError("pdftoppm produced no pages")
+        return [Image.open(os.path.join(td, fn)).convert("RGB").copy() for fn in pngs]
+
+
 def fg_mask(img, thr=24):
     import numpy as np
+
     a = np.asarray(img).astype(int)
     bg = a[0, 0]
     return np.abs(a - bg).sum(axis=2) > thr, a
@@ -590,6 +1101,7 @@ def fg_mask(img, thr=24):
 
 def cmp_image(ig, ic, iou_min, col_max):
     import numpy as np
+
     if ig.size != ic.size:
         return False, f"size {ig.size} != {ic.size}"
     mg, ag = fg_mask(ig)
@@ -607,25 +1119,58 @@ def cmp_image(ig, ic, iou_min, col_max):
 
 
 def cmp_raster(g, c, ext):
-    ig = None
+    if ext == "svg":
+        ok_m, det_m = cmp_svg_metadata(g, c)
+        if ok_m is False:
+            return False, det_m
+        ig = None
+        for attempt in range(2):
+            try:
+                ig = raster(g, ext)
+                break
+            except subprocess.TimeoutExpired as e:
+                if attempt == 1:
+                    raise GraderError(f"gold {ext} rasterization timed out: {e}") from e
+            except Exception as e:  # noqa: BLE001
+                return g == c, f"gold unreadable ({e})"
+        try:
+            ic = raster(c, ext)
+        except Exception as e:  # noqa: BLE001
+            return False, f"unreadable: {e}"
+        return cmp_image(ig, ic, 0.99, 0.05)
+
+    # PDF: verify page count, physical page size, rotation, and requested metadata, then every page
+    ok_m, det_m = cmp_pdf_metadata(g, c)
+    if ok_m is False:
+        return False, det_m
+    pgs_g = None
     for attempt in range(2):
         try:
-            ig = raster(g, ext)
+            pgs_g = raster_pdf_pages(g)
             break
         except subprocess.TimeoutExpired as e:
             if attempt == 1:
-                raise GraderError(f"gold {ext} rasterization timed out: {e}") from e
+                raise GraderError(f"gold pdf rasterization timed out: {e}") from e
         except Exception as e:  # noqa: BLE001
             return g == c, f"gold unreadable ({e})"
     try:
-        ic = raster(c, ext)
+        pgs_c = raster_pdf_pages(c)
     except Exception as e:  # noqa: BLE001
         return False, f"unreadable: {e}"
-    return cmp_image(ig, ic, 0.99, 0.05)
+    if len(pgs_g) != len(pgs_c):
+        return False, f"pdf page count {len(pgs_c)} != {len(pgs_g)}"
+    last_det = "pdf ok"
+    for idx, (ig, ic) in enumerate(zip(pgs_g, pgs_c), 1):
+        ok_p, det_p = cmp_image(ig, ic, 0.99, 0.05)
+        if not ok_p:
+            return False, f"page {idx}: {det_p}"
+        last_det = det_p
+    return True, last_det
 
 
 def _decode_png_rgba(b, label):
     from PIL import Image
+
     if not b.startswith(PNG_SIGNATURE):
         return None, 0, f"{label}: not a PNG (missing PNG signature)"
     try:
@@ -641,6 +1186,7 @@ def _decode_png_rgba(b, label):
 
 def _composite_rgb(rgba, bg_rgba):
     from PIL import Image
+
     bg = Image.new("RGBA", rgba.size, bg_rgba)
     return Image.alpha_composite(bg, rgba).convert("RGB")
 
@@ -653,7 +1199,10 @@ def cmp_png(g, c):
     if ig_rgba is None:
         raise GraderError(err_g)
     if g_frames == 1 and c_frames != 1:
-        return False, f"candidate: animated/multi-frame PNG ({c_frames} frames) vs static gold"
+        return (
+            False,
+            f"candidate: animated/multi-frame PNG ({c_frames} frames) vs static gold",
+        )
     # Composite over both white and black backgrounds so transparent pixels (e.g. alpha=0) cannot pass.
     ok_w, det_w = cmp_image(
         _composite_rgb(ig_rgba, (255, 255, 255, 255)),
@@ -690,6 +1239,7 @@ COMPARE_TIMEOUT = 120
 def _guarded(fn, *a):
     """Run fn in a forked child with a time limit; return its (ok, detail)."""
     import pickle
+
     r, w = os.pipe()
     pid = os.fork()
     if pid == 0:
@@ -707,6 +1257,7 @@ def _guarded(fn, *a):
     import select
     import signal
     import time
+
     buf, deadline = b"", time.time() + COMPARE_TIMEOUT
     while True:
         left = deadline - time.time()
@@ -756,10 +1307,14 @@ def _compare(name, g, c):
         return cmp_raster(g, c, ext)
     if ext == "png":
         return cmp_png(g, c)
+    if ext in EXACT_TEXT:
+        return cmp_text(g, c, allow_numeric_tol=False)
     return cmp_text(g, c)
 
 
 if __name__ == "__main__":
     import sys
+
     a, b = sys.argv[1], sys.argv[2]
-    print(compare(os.path.basename(a), open(a, "rb").read(), open(b, "rb").read()))
+    with open(a, "rb") as fa, open(b, "rb") as fb:
+        print(compare(os.path.basename(a), fa.read(), fb.read()))

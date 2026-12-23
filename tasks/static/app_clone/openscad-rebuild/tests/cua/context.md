@@ -50,11 +50,11 @@ only. It does not read your notes or the output of any other command. So:
       /cua/bin/show clip [LINES]           # clipboard text of each program, and the differences (console)
       /cua/bin/show clip-raw [LINES]       # exact clipboard text incl. final newline (editor text)
       /cua/bin/show clip-tail [LINES]      # last LINES of each clipboard (latest console block)
-      /cua/bin/show file PATH [LINES]      # a written file: size, type, mesh/PNG validation, lines
+      /cua/bin/show file PATH [LINES]      # a written file: size, type, mesh/PNG/SVG/JSON validation, lines
       /cua/bin/show png PATH               # decode both PNGs and compare dimensions and pixels tolerantly
       /cua/bin/show ls [PATH]              # the files in each working folder
       /cua/bin/show pdf PATH               # pages and page size of a PDF
-      /cua/bin/show zip PATH MEMBER        # first lines of one member of a zip (a 3MF)
+      /cua/bin/show zip PATH MEMBER        # inspect one member of a zip (3MF unit + geometry validation)
       /cua/bin/show grep TEXT PATH         # the lines containing TEXT
       /cua/bin/show conf [TEXT]            # each program's saved settings
       /cua/bin/show procs                  # how many processes of each program run
@@ -66,15 +66,28 @@ only. It does not read your notes or the output of any other command. So:
   newlines) or `/cua/bin/show clip` / `/cua/bin/show clip-tail` (for console text). `clip` and
   `clip-tail` leave out the console lines that report timings, cache contents and
   sizes, and backup files (`Total rendering time`, `Rendering finished`, `Geometries in cache`,
-  `Geometry cache size`, `CGAL Polyhedrons in cache`, `CGAL cache size`, `Saved backup file`),
-  and normalize tessellation-dependent `Vertices:` / `Facets:` counts to `N`:
-  those depend on the implementation and are not a difference between the programs, in the
-  tool's output or in a screenshot. If a clipboard command prints `RESULT: UNAVAILABLE` or
-  `RESULT: EMPTY`, the copy did not succeed; re-copy and re-run it.
-- Use other `bash` commands only to start, place and stop the two programs. Do not read anything
-  under `/app/rebuild`. Do not create or edit the files or settings a check is about; only the
-  programs may write them (except when a criterion explicitly instructs appending a comment line
-  on disk to test File > Reload).
+  `Geometry cache size`, `CGAL Polyhedrons in cache`, `CGAL cache size`, `Used file cache size`,
+  `Saved backup file`), and normalize tessellation-dependent `Vertices:` / `Facets:` /
+  `Triangles:` counts to `N`: those depend on the implementation and are not a difference between
+  the programs, in the tool's output or in a screenshot. If a clipboard command prints
+  `RESULT: UNAVAILABLE` or `RESULT: EMPTY`, the copy did not succeed; re-copy and re-run it.
+- Other `bash` commands are permitted only for:
+  1. starting, placing, focusing and stopping the two programs (`/cua/bin/run-submission`,
+     `/cua/bin/run-reference`, `/cua/bin/activate`, `pkill`),
+  2. narrowly scoped `xdotool` window, focus, keyboard and mouse input actions on `:2` and `:3`
+     (`search`, `windowsize`, `windowmove`, `windowfocus`, `mousemove`, `mousedown`, `mouseup`,
+     `click`, `key`, `type`) so identical gestures and typing are sent to both programs, and
+  3. appending the requested line to a model file on disk ONLY when a check explicitly instructs
+     an on-disk edit (for testing Reload or Automatic Reload and Preview).
+  Do not read anything under `/app/rebuild`, `/data/openscad-tests`, `/tests`, `/opt/cmp` or
+  `/opt/cua-venv`. Do not create or edit any other files or settings a check is about; only the
+  programs may write them. Judge-visible evidence comes strictly from `/cua/bin/show` and
+  `save_shot`.
+- Narrow-screen framing: each nested screen is 796x836, so the 3D view is narrow when the Editor
+  dock is open. Whenever a check needs the full 3D/2D model or lid label visible (and after
+  capturing default framing if the check asks for it), hide the Editor dock (Window > Hide Editor)
+  or apply matched `View > View All` (`Ctrl+Shift+V`) / zoom-out actions identically in both
+  programs so the full subject is visible on both sides.
 - If the submission does not start or shows no window, show that with `/cua/bin/show titles`
   and `/cua/bin/show procs`, and move on.
 - NONCE in a check is a value you choose yourself at that moment (not one written here or in the

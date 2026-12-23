@@ -2,12 +2,12 @@
 description = """
 ## This session
 
-This session tests only the checks below; other sessions test the rest. Budget: about 100 turns on `files_tabs` (7 checks).
+This session tests only the checks below; other sessions test the rest. Budget: about 130 turns on `files_tabs` (9 checks).
 
 Setup for each criterion (each check's id starts with its criterion's id):
-- `files_tabs` (Welcome screen, tabs, recent files, reload and unsaved changes): Start each program without a file.
+- `files_tabs` (Welcome screen, tabs, recent files, reload, auto-reload, save all and unsaved changes): Start each program without a file.
 """
-max_turns = 115
+max_turns = 145
 
 [[criterion]]
 id = "files_tabs.1"
@@ -15,7 +15,7 @@ description = """
 [Welcome screen, tabs, recent files, reload and unsaved changes. Setup: Start each program without a file.] The welcome screen shows the same parts (recent files, examples, New / Open / Help) as the reference's.
 """
 type = "binary"
-weight = 0.107143
+weight = 0.083333
 
 [[criterion]]
 id = "files_tabs.2"
@@ -23,7 +23,7 @@ description = """
 [Welcome screen, tabs, recent files, reload and unsaved changes. Setup: Start each program without a file.] New, type a comment line so the untitled tab is not reused, then Open of `gear.scad` and `vase.scad` give three tabs named like the reference's; Ctrl+Tab cycles them the same way.
 """
 type = "binary"
-weight = 0.107143
+weight = 0.083333
 
 [[criterion]]
 id = "files_tabs.3"
@@ -31,7 +31,7 @@ description = """
 [Welcome screen, tabs, recent files, reload and unsaved changes. Setup: Start each program without a file.] File > Recent Files lists the opened files in the same order as the reference's.
 """
 type = "binary"
-weight = 0.107143
+weight = 0.083333
 
 [[criterion]]
 id = "files_tabs.4"
@@ -39,28 +39,44 @@ description = """
 [Welcome screen, tabs, recent files, reload and unsaved changes. Setup: Start each program without a file.] With Design > Automatic Reload and Preview switched off in both, appending `// NONCE` (a token you choose now) to `/cua/sub/gear.scad` and `/cua/ref/gear.scad` on disk (`/cua/bin/show grep NONCE gear.scad`) leaves the open editors unchanged until File > Reload, which loads the new line identically in both (`/cua/bin/show clip-raw 60`).
 """
 type = "binary"
-weight = 0.107143
+weight = 0.083333
 
 [[criterion]]
 id = "files_tabs.5"
 description = """
-[Welcome screen, tabs, recent files, reload and unsaved changes. Setup: Start each program without a file.] Closing a modified tab asks with the same text and buttons as the reference's dialog; Cancel keeps the tab.
+[Welcome screen, tabs, recent files, reload and unsaved changes. Setup: Start each program without a file.] With at least two tabs open in the same main window (open a second tab via Ctrl+N if needed), selecting a modified tab and pressing Ctrl+W opens the close-tab dialog with the same text and buttons (`Save`, `Discard`, `Cancel`) as the reference's; Cancel closes the dialog and retains the modified tab in both.
 """
 type = "binary"
-weight = 0.107143
+weight = 0.083333
 
 [[criterion]]
 id = "files_tabs.6"
 description = """
-[Welcome screen, tabs, recent files, reload and unsaved changes. Setup: Start each program without a file.] Quitting with unsaved changes asks the same question as the reference's; Discard quits.
+[Welcome screen, tabs, recent files, reload and unsaved changes. Setup: Start each program without a file.] Quitting with unsaved changes asks the same question as the reference's; Discard quits cleanly (`/cua/bin/show titles` and `/cua/bin/show procs` confirm zero windows and zero running application processes).
 """
 type = "binary"
-weight = 0.107143
+weight = 0.083333
 
 [[criterion]]
 id = "files_tabs.7"
 description = """
-[Welcome screen, tabs, recent files, reload and unsaved changes. Setup: Start each program without a file.] File > New Window opens a second main window in both.
+[Welcome screen, tabs, recent files, reload and unsaved changes. Setup: Start each program without a file.] File > New Window opens a second main window in both (`/cua/bin/show titles`).
 """
 type = "binary"
-weight = 0.107143
+weight = 0.083333
+
+[[criterion]]
+id = "files_tabs.8"
+description = """
+[Welcome screen, tabs, recent files, reload, auto-reload, save all and unsaved changes. Setup: Start each program without a file.] Save All across modified tabs: open `gear.scad` and `vase.scad`, edit both (e.g. append `// NONCE2`), and invoke File > Save All; both files on disk contain `NONCE2` (`/cua/bin/show grep NONCE2 gear.scad` and `/cua/bin/show grep NONCE2 vase.scad`) and neither tab remains marked modified (`/cua/bin/show titles`).
+"""
+type = "binary"
+weight = 0.083333
+
+[[criterion]]
+id = "files_tabs.9"
+description = """
+[Welcome screen, tabs, recent files, reload, auto-reload, save all and unsaved changes. Setup: Start each program without a file.] Automatic Reload and Preview: with Design > Automatic Reload and Preview checked (enabled) on `gear.scad` in both, appending `echo("NONCE3");` to `/cua/sub/gear.scad` and `/cua/ref/gear.scad` on disk (`/cua/bin/show grep NONCE3 gear.scad`) automatically updates the open editor text (`/cua/bin/show clip-raw 60`) and triggers preview emitting `ECHO: "NONCE3"` in the console (`/cua/bin/show clip-tail 10`) without invoking Reload or F5.
+"""
+type = "binary"
+weight = 0.083333

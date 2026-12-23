@@ -25,9 +25,8 @@ from compare import compare
 from perf_cases import CASES, inputs, source
 
 LIMIT_FACTOR, LIMIT_SLACK, TIMEOUT = 3.0, 0.5, 120
-PERF_BUDGET = (
-    1800  # 30 m aggregate budget inside PERF_TIMEOUT = 2400 s (600 s headroom)
-)
+PERF_BUDGET = 1800  # 30 m candidate-execution budget inside PERF_TIMEOUT = 2400 s (600 s headroom)
+PERF_WALL_CAP = 2100  # hard wall-clock safety cap inside PERF_TIMEOUT = 2400 s
 DEADLINE = float("inf")
 RUN_AS = int(os.environ.get("OPENSCAD_RUN_AS", "0")) if os.geteuid() == 0 else 0
 SUB_XAUTH = os.environ.get("OPENSCAD_SUB_XAUTH", "")
@@ -176,12 +175,14 @@ def main():
             fh.write(b)
         os.chmod(f"{INPUTS}/{n}", 0o644)
     results, passed, unevaluated_budget_cases = {}, 0, 0
+    cand_elapsed = 0.0
+    compare_elapsed = 0.0
     t0 = time.time()
     global DEADLINE
-    DEADLINE = t0 + PERF_BUDGET
+    DEADLINE = t0 + PERF_WALL_CAP
     for name in names:
         _, _, args, outputs = CASES[name]
-        if not a.gold_only and time.time() > DEADLINE:
+        if not a.gold_only and (cand_elapsed > PERF_BUDGET or time.time() > DEADLINE):
             unevaluated_budget_cases += 1
             results[name] = {
                 "ok": False,
@@ -211,11 +212,14 @@ def main():
         best, checks = None, {}
         for attempt in range(2):
             rc, t, files = cand_run(a.candidate, name, scad, args, outputs, limit)
+            cand_elapsed += t
             best = t if best is None else min(best, t)
             checks = {"rc": [str(rc) == str(g_rc), f"{rc} vs {g_rc}"]}
+            t_cmp = time.monotonic()
             for f in outputs:
                 ok, why = compare(f, g_files.get(f, b""), files.get(f))
                 checks["file:" + f] = [bool(ok), str(why)[:300]]
+            compare_elapsed += time.monotonic() - t_cmp
             correct = all(v[0] for v in checks.values())
             if not correct or best <= limit or rc == "timeout":
                 break
@@ -239,6 +243,8 @@ def main():
         "share": round(share, 4),
         "unevaluated_budget_cases": unevaluated_budget_cases,
         "seconds": round(time.time() - t0),
+        "candidate_seconds": round(cand_elapsed, 2),
+        "compare_seconds": round(compare_elapsed, 2),
         "cases": results,
     }
     with open(f"{a.out_dir}/perf.json", "w") as fh:

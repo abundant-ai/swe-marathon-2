@@ -6,7 +6,7 @@ This session tests only the checks below; other sessions test the rest. Budget: 
 
 Setup for each criterion (each check's id starts with its criterion's id):
 - `main_window` (Main window, toolbars, menus and status bar): Open `enclosure.scad` in both programs.
-- `preview_render` (Preview, render and display modes on realistic models): `enclosure.scad`, then `gear.scad`, `vase.scad` and `modifiers.scad` (open each in both).
+- `preview_render` (Preview, render and display modes on realistic models): `enclosure.scad`, then `gear.scad`, `vase.scad` and `modifiers.scad` (open each in both). Capture default F5 framing first on `enclosure.scad`, then hide the Editor dock (Window > Hide Editor) and invoke `View > View All` (`Ctrl+Shift+V`) identically in both programs so the full box, lid with `SENSOR-01`, gears, vases and modifiers are completely visible at 796x836.
 - `view_controls` (Camera presets, display toggles, mouse and viewport copies): `gear.scad` after F5. Perform each action identically in both (same keys; drags and scrolls with `xdotool` at the same point of each 3D view, same distances).
 """
 max_turns = 155
@@ -78,7 +78,7 @@ weight = 0.093750
 [[criterion]]
 id = "preview_render.1"
 description = """
-[Preview, render and display modes on realistic models. Setup: `enclosure.scad`, then `gear.scad`, `vase.scad` and `modifiers.scad` (open each in both).] F5 on `enclosure.scad`: the box (steel blue) and the lid beside it (lighter blue, with the white `SENSOR-01` label) look like the reference's, with the same framing, background and axes.
+[Preview, render and display modes on realistic models. Setup: `enclosure.scad`, then `gear.scad`, `vase.scad` and `modifiers.scad` (open each in both).] F5 on `enclosure.scad`: capture default framing first, then hide the Editor dock and invoke `View > View All` identically in both so the full box (steel blue) and the lid beside it (lighter blue, with the white `SENSOR-01` label) are completely visible and look like the reference's, with the same framing, background and axes.
 """
 type = "binary"
 weight = 0.125000
@@ -174,7 +174,7 @@ weight = 0.093750
 [[criterion]]
 id = "view_controls.5"
 description = """
-[Camera presets, display toggles, mouse and viewport copies. Setup: `gear.scad` after F5. Perform each action identically in both (same keys; drags and scrolls with `xdotool` at the same point of each 3D view, same distances).] After the same number of scroll-wheel steps in both, the status bar's distance is the same as the reference's (within 2 %).
+[Camera presets, display toggles, mouse and viewport copies. Setup: `gear.scad` after F5. Perform each action identically in both (same keys; drags and scrolls with `xdotool` at the same point of each 3D view, same distances).] After the same number of scroll-wheel steps in both, the viewport distance is the same as the reference's (within 2 %, verified from the status bar or, if narrow-width status text is clipped, via `Edit > Copy Viewport Distance` and `/cua/bin/show clip-raw`).
 """
 type = "binary"
 weight = 0.093750

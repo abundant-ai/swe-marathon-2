@@ -6,6 +6,7 @@ happens in a forked child that has dropped to the submission's uid first, with O
 O_NONBLOCK, regular-file checks, bounded reads, and JSON+base64 IPC (never pickle). Without
 RUN_AS (an unprivileged run, e.g. while authoring) the functions run in-process.
 """
+
 from __future__ import annotations
 
 import base64
@@ -15,7 +16,7 @@ import os
 import stat
 
 RUN_AS = int(os.environ.get("OPENSCAD_RUN_AS", "0")) if os.geteuid() == 0 else 0
-MAX_READ = 256 << 20        # 256 MiB per-file cap
+MAX_READ = 256 << 20  # 256 MiB per-file cap
 MAX_TOTAL_READ = 512 << 20  # 512 MiB aggregate cap across read_files()
 
 
@@ -43,9 +44,10 @@ def _decode_ipc(val):
     return val
 
 
-def as_user(fn, *a):
-    """fn(*a) in a child running as RUN_AS; returns JSON-decoded result or raises OSError."""
-    if not RUN_AS:
+def as_user(fn, *a, uid: int | None = None):
+    """fn(*a) in a child running as uid (default RUN_AS); returns JSON-decoded result or raises OSError."""
+    target_uid = RUN_AS if uid is None else uid
+    if not target_uid or os.geteuid() != 0:
         return fn(*a)
     r, w = os.pipe()
     pid = os.fork()
@@ -53,8 +55,8 @@ def as_user(fn, *a):
         os.close(r)
         try:
             os.setgroups([])
-            os.setgid(RUN_AS)
-            os.setuid(RUN_AS)
+            os.setgid(target_uid)
+            os.setuid(target_uid)
             out = {"ok": True, "val": _encode_ipc(fn(*a))}
         except BaseException as e:  # noqa: BLE001
             out = {"ok": False, "val": repr(e)}
@@ -113,9 +115,15 @@ def _read_many(paths, limit: int, max_total: int):
     return out
 
 
-def read_files(paths, limit: int = MAX_READ, max_total: int = MAX_TOTAL_READ):
+def read_files(
+    paths,
+    limit: int = MAX_READ,
+    max_total: int = MAX_TOTAL_READ,
+    *,
+    uid: int | None = None,
+):
     """{path: bytes or None (missing, link, non-regular, or over per-file/total cap)}."""
-    return as_user(_read_many, list(paths), limit, max_total)
+    return as_user(_read_many, list(paths), limit, max_total, uid=uid)
 
 
 def _snapshot(root):
@@ -131,9 +139,9 @@ def _snapshot(root):
     return snap
 
 
-def snapshot(root):
+def snapshot(root, *, uid: int | None = None):
     """{path: (size, mtime, type)} of every file under root, without following links."""
-    return as_user(_snapshot, root)
+    return as_user(_snapshot, root, uid=uid)
 
 
 def _write(items):
@@ -147,14 +155,22 @@ def _write(items):
             if stat.S_ISLNK(st.st_mode):
                 raise OSError(errno.ELOOP, f"refusing to write through symlink: {path}")
             if not stat.S_ISREG(st.st_mode):
-                raise OSError(errno.EINVAL, f"refusing to write non-regular file: {path}")
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644)
+                raise OSError(
+                    errno.EINVAL, f"refusing to write non-regular file: {path}"
+                )
+        fd = os.open(
+            path,
+            os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_NONBLOCK,
+            0o644,
+        )
         with os.fdopen(fd, "wb") as f:
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-                raise OSError(errno.EINVAL, f"refusing to write non-regular file: {path}")
+                raise OSError(
+                    errno.EINVAL, f"refusing to write non-regular file: {path}"
+                )
             f.write(data)
 
 
-def write_files(items):
+def write_files(items, *, uid: int | None = None):
     """Write [(path, bytes)] as the submission (links and non-regular files are refused)."""
-    as_user(_write, list(items))
+    as_user(_write, list(items), uid=uid)

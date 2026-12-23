@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import pwd
 import secrets
 import shutil
 import subprocess
@@ -24,6 +25,21 @@ APP = Path("/app/rebuild")
 DATA = Path("/data/openscad-tests")
 OUTPUT = Path("/logs/verifier")
 UID = 10001
+MAX_WORKER_UIDS = 17  # UID 10001 (dev) + optional subw1..subw16 (10002..10017)
+
+
+def submission_uids() -> list[int]:
+    """All submission/worker UIDs configured on this host (at least [UID])."""
+    found = [UID]
+    for u in range(UID + 1, UID + MAX_WORKER_UIDS):
+        try:
+            pwd.getpwuid(u)
+            found.append(u)
+        except KeyError:
+            pass
+    return found
+
+
 BUILD_TIMEOUT = 2 * 3600
 REPLAY_TIMEOUT = (
     3 * 3600 + 600
@@ -235,22 +251,24 @@ def _rm_path_force(path: str) -> None:
 
 
 def clean_tmp_submission() -> None:
-    """Remove UID-10001 files in /tmp, /var/tmp, /dev/shm and stale non-:7/:8 X lock/socket paths."""
+    """Remove submission/worker UID files in /tmp, /var/tmp, /dev/shm and stale non-:7/:8 X lock/socket paths."""
+    uids = submission_uids()
     for base in ("/tmp", "/var/tmp", "/dev/shm"):
         if os.path.isdir(base):
-            subprocess.run(
-                [
-                    "find",
-                    base,
-                    "-mindepth",
-                    "1",
-                    "-xdev",
-                    "-uid",
-                    str(UID),
-                    "-delete",
-                ],
-                check=False,
-            )
+            for u in uids:
+                subprocess.run(
+                    [
+                        "find",
+                        base,
+                        "-mindepth",
+                        "1",
+                        "-xdev",
+                        "-uid",
+                        str(u),
+                        "-delete",
+                    ],
+                    check=False,
+                )
     keep_locks = {".X7-lock", ".X8-lock"}
     keep_socks = {"X7", "X8"}
     try:
@@ -275,7 +293,8 @@ def clean_tmp_submission() -> None:
 
 def kill_submission() -> None:
     """End every process the submission left behind (between stages, so none outlives its stage)."""
-    subprocess.run(["pkill", "-KILL", "-u", str(UID)], check=False)
+    for u in submission_uids():
+        subprocess.run(["pkill", "-KILL", "-u", str(u)], check=False)
     time.sleep(1)
 
 
@@ -322,6 +341,8 @@ def deterministic(jobs: int, sub_xauth: Path, gold_xauth: Path) -> dict:
             str(tree / "examples"),
             "--gen",
             str(tree / "gen"),
+            "--gold",
+            GOLD,
             "--jobs",
             str(jobs),
         ],
@@ -431,6 +452,10 @@ def main() -> int:
             raise EvaluationError(
                 "the verifier must start as root to run the submission as another user"
             )
+        # Defense-in-depth: keep verifier-only Python geometry environments root-only.
+        for priv_dir in ("/opt/cmp", "/opt/cua-venv"):
+            if os.path.isdir(priv_dir):
+                os.chmod(priv_dir, 0o700)
         if not DATA.is_dir():
             raise EvaluationError(f"{DATA} missing")
         if not APP.is_dir():
