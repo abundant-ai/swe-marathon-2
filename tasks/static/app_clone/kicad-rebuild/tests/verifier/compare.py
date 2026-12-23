@@ -577,7 +577,9 @@ def _cross2(ax: float, ay: float, bx: float, by: float, px: float, py: float) ->
 
 def _arcs_match(a: tuple[float, ...], b: tuple[float, ...]) -> bool:
     """True iff two 3-point arcs `(x1, y1, xm, ym, x2, y2)` represent the exact same
-    geometric circular arc within `_EASYEDA_ARC_TOL` (1 µm)."""
+    geometric circular arc within `_EASYEDA_ARC_TOL` (1 µm), evaluated in curve space
+    (point-to-arc distance) rather than circumcenter/radius space so shallow large-radius
+    arcs remain well-conditioned."""
     if len(a) != 6 or len(b) != 6:
         return False
     x1, y1, xm, ym, x2, y2 = a
@@ -596,8 +598,12 @@ def _arcs_match(a: tuple[float, ...], b: tuple[float, ...]) -> bool:
         return False
     ox_a, oy_a, r_a = ca
     ox_b, oy_b, r_b = cb
-    if not (_pt_close(ox_a, oy_a, ox_b, oy_b, tol) and abs(r_a - r_b) <= tol):
+    if abs(math.hypot(um - ox_a, vm - oy_a) - r_a) > tol:
         return False
+    if abs(math.hypot(xm - ox_b, ym - oy_b) - r_b) > tol:
+        return False
+    # Check both midpoints lie on the same side of the chord (same minor/major arc branch)
+    # and the arc midpoint of each lies within tol of the other circle as well.
     sa = _cross2(x1, y1, x2, y2, xm, ym)
     sa_other = _cross2(x1, y1, x2, y2, um, vm)
     sb = _cross2(u1, v1, u2, v2, um, vm)
