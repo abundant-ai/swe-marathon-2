@@ -53,13 +53,14 @@ _F_WORD_HEAD = re.compile(rb"[\w.]+")
 _DQUOTE_SCAN = re.compile(rb'["\\]')
 _SQUOTE_SCAN = re.compile(rb"['\\]")
 _EOL_RX = re.compile(rb"\r\n|\r|\n")
+_FORTRAN_LINE_RX = re.compile(rb"[^\r\n]+")
 _NATIVE = (b"\x7fELF", b"!<arch>\n", b"!<thin>\n", b"BC\xc0\xde", b"\0asm")
 _BYTECODE_EXT = {".pyc", ".pyo"}
 _BYTECODE_MAGIC = (b"\xca\xfe\xba\xbe",)  # Java .class bytecode
 # Libraries named exactly (lib<name> followed by a version or extension separator).
-_LIBS = re.compile(r"\blib(gmsh(?!\.so\.4\.15\b)|metis|parmetis|scotch\w*|ptscotch\w*|nglib|netgen\w*|tet(gen)?|triangle|"
+_LIBS = re.compile(r"\blib(gmsh|metis|parmetis|scotch\w*|ptscotch\w*|nglib|netgen\w*|tet(gen)?|triangle|"
                    r"CGAL\w*|voro\+\+|ANN|alglib|hxt|blossom|bamg|petsc|slepc|[sdcz]?mumps(_common)?|vtk\w*|"
-                   r"openvdb|geogram|cinolib|fTetWild|quadwild)(?=[.\-_0-9]|$)", re.I)
+                   r"openvdb|geogram|cinolib|fTetWild|quadwild|qhull\w*|geos\w*)(?=[.\-_0-9]|$)", re.I)
 # Entry points distinctive of METIS, Netgen's nglib, Voro++, ANN, ALGLIB and HXT.
 _SYMS = re.compile(r"\b(METIS_PartGraph\w+|METIS_PartMesh\w+|METIS_NodeND|Ng_GenerateVolumeMesh|Ng_OCC_\w+)\b")
 
@@ -70,13 +71,17 @@ def _raw_offset_after(raw: bytes, chunk_start: int, clean_index: int) -> int:
         return chunk_start
     if b"\0" not in raw:
         return chunk_start + clean_index
-    seen = 0
-    for idx, byte in enumerate(raw):
-        if byte != 0:
-            seen += 1
-            if seen == clean_index:
-                return chunk_start + idx + 1
-    return chunk_start + len(raw)
+    hi = len(raw)
+    if hi - raw.count(b"\0") < clean_index:
+        return chunk_start + hi
+    lo = clean_index
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if mid - raw.count(b"\0", 0, mid) < clean_index:
+            lo = mid + 1
+        else:
+            hi = mid
+    return chunk_start + lo
 
 
 def _fingerprint_c_stream(stream: BinaryIO, chunk_size: int = _STREAM_CHUNK) -> str | None:
@@ -126,7 +131,7 @@ def _fingerprint_c_stream(stream: BinaryIO, chunk_size: int = _STREAM_CHUNK) -> 
                 carry = b""
             break
 
-        clean = raw.replace(b"\0", b"") if b"\0" in raw else raw
+        clean = raw.translate(None, b"\0") if b"\0" in raw else raw
         if not clean:
             continue
 
@@ -311,7 +316,7 @@ def _skip_to_eol_seek(stream: BinaryIO, chunk_size: int) -> None:
         raw = stream.read(chunk_size)
         if not raw:
             return
-        clean = raw.replace(b"\0", b"") if b"\0" in raw else raw
+        clean = raw.translate(None, b"\0") if b"\0" in raw else raw
         if not clean:
             continue
         m = _EOL_RX.search(clean)
@@ -324,7 +329,7 @@ def _skip_to_eol_seek(stream: BinaryIO, chunk_size: int) -> None:
                     r2 = stream.read(chunk_size)
                     if not r2:
                         return
-                    c2 = r2.replace(b"\0", b"") if b"\0" in r2 else r2
+                    c2 = r2.translate(None, b"\0") if b"\0" in r2 else r2
                     if not c2:
                         continue
                     if c2[0] == 10:  # '\n'
@@ -347,7 +352,7 @@ def _stream_giant_fortran_line(
     Leaves `stream` positioned immediately after the line's EOL (or at EOF)."""
     stream.seek(line_raw_start)
     first_raw = stream.read(chunk_size)
-    first_buf = first_raw.replace(b"\0", b"") if b"\0" in first_raw else first_raw
+    first_buf = first_raw.translate(None, b"\0") if b"\0" in first_raw else first_raw
     if not first_buf:
         return h, count
     if first_buf[0] in (99, 67, 42, 33):
@@ -365,7 +370,7 @@ def _stream_giant_fortran_line(
             raw = stream.read(chunk_size)
             if not raw:
                 break
-            clean = raw.replace(b"\0", b"") if b"\0" in raw else raw
+            clean = raw.translate(None, b"\0") if b"\0" in raw else raw
             m = _EOL_RX.search(clean)
             seg = clean[:m.start()] if m is not None else clean
             if b"'" in seg:
@@ -441,7 +446,7 @@ def _stream_giant_fortran_line(
                     stream.seek(quote_backtrack_pos)
                     continue
                 break
-            clean = raw.replace(b"\0", b"") if b"\0" in raw else raw
+            clean = raw.translate(None, b"\0") if b"\0" in raw else raw
             if not clean:
                 continue
             m_eol = _EOL_RX.search(clean)
@@ -609,7 +614,6 @@ def _fingerprint_fortran_stream(stream: BinaryIO, chunk_size: int = _STREAM_CHUN
     line_parts: list[bytes] = []
     line_len = 0
     line_raw_start = 0
-    pending_cr = False
 
     while True:
         chunk_start = stream.tell()
@@ -618,23 +622,24 @@ def _fingerprint_fortran_stream(stream: BinaryIO, chunk_size: int = _STREAM_CHUN
             if line_parts:
                 count = _hash_fortran_line(b"".join(line_parts), h, count)
             break
-        clean = raw.replace(b"\0", b"") if b"\0" in raw else raw
+        clean = raw.translate(None, b"\0") if b"\0" in raw else raw
         if not clean:
             continue
 
-        pos = 0
         n_clean = len(clean)
-        if pending_cr:
-            pending_cr = False
-            if clean[0] == 10:  # '\n' completing split \r\n
-                pos = 1
+        if line_parts and clean[0] in (10, 13):
+            count = _hash_fortran_line(b"".join(line_parts), h, count)
+            line_parts.clear()
+            line_len = 0
+        if not clean.strip(b"\r\n"):
+            continue
 
-        while pos < n_clean:
-            if not line_parts:
-                line_raw_start = _raw_offset_after(raw, chunk_start, pos)
-            m = _EOL_RX.search(clean, pos)
-            if m is None:
-                seg = clean[pos:]
+        for m in _FORTRAN_LINE_RX.finditer(clean):
+            ms, me = m.start(), m.end()
+            seg = m.group(0)
+            if me == n_clean:
+                if not line_parts:
+                    line_raw_start = _raw_offset_after(raw, chunk_start, ms)
                 if line_len + len(seg) >= chunk_size:
                     line_parts.clear()
                     line_len = 0
@@ -642,10 +647,7 @@ def _fingerprint_fortran_stream(stream: BinaryIO, chunk_size: int = _STREAM_CHUN
                     break
                 line_parts.append(seg)
                 line_len += len(seg)
-                pos = n_clean
                 break
-
-            seg = clean[pos:m.start()]
             if line_parts:
                 line_parts.append(seg)
                 full_line = b"".join(line_parts)
@@ -654,11 +656,6 @@ def _fingerprint_fortran_stream(stream: BinaryIO, chunk_size: int = _STREAM_CHUN
             else:
                 full_line = seg
             count = _hash_fortran_line(full_line, h, count)
-            if m.group(0) == b"\r" and m.end() == n_clean:
-                pending_cr = True
-                pos = n_clean
-            else:
-                pos = m.end()
 
     return h.hexdigest() if count >= 256 else None
 
@@ -830,12 +827,14 @@ def _own_library_index(root: Path, programs: list[Path]) -> tuple[dict[Path, set
 
 
 def _own_libraries_for(root: Path, prog: Path, dyn: str, by_dir: dict[Path, set[str]]) -> set[str]:
-    """Return internal loadable library entries reachable from `prog` via root/lib, its
-    DT_RPATH / DT_RUNPATH entries inside `root`, or absolute DT_NEEDED/AUXILIARY/FILTER
-    paths resolving strictly inside `root` to an actual verified own ELF library."""
+    """Return internal loadable library entries reachable from `prog` via its
+    DT_RPATH / DT_RUNPATH entries inside `root` (or `root/lib` when `prog` itself
+    lives inside `root/lib`), or absolute DT_NEEDED/AUXILIARY/FILTER paths resolving
+    strictly inside `root` to an actual verified own ELF library."""
     resolved_root = root.resolve()
     prog_dir = prog.resolve().parent
-    search_dirs: set[Path] = {(resolved_root / "lib").resolve()}
+    lib_dir = (resolved_root / "lib").resolve()
+    search_dirs: set[Path] = {lib_dir} if prog_dir == lib_dir else set()
     for raw in re.findall(r"\((?:RPATH|RUNPATH)\)\s+[^\[]*\[([^\]]+)\]", dyn):
         for entry in raw.split(":"):
             if not entry:

@@ -451,4 +451,64 @@ def test_usr_local_bin_gmsh_and_spaces_in_rebuild_path_masked(tmp_path):
     assert not same(tmp_path, "<log>", gold_run, b"Info    : Running '/usr/bin/gmsh t1.geo -2 -o out.msh' [Gmsh 4.15.2]\n")
 
 
+def test_running_path_mask_no_redos_and_arbitrary_basename_with_spaces(tmp_path):
+    import time
+
+    # Adversarial space-heavy inputs must complete in linear time (no catastrophic backtracking)
+    for payload in (
+        b"Running '/app/rebuild/" + b" " * 10000 + b"/",
+        b"Running '/app/rebuild/a" + b" " * 10000 + b"/",
+        b"Running '/app/rebuild/" + b"a " * 5000 + b"/",
+    ):
+        t0 = time.perf_counter()
+        compare.mask(payload)
+        elapsed_ms = (time.perf_counter() - t0) * 1000
+        assert elapsed_ms < 50.0, f"mask() took {elapsed_ms:.2f}ms on adversarial path"
+
+    # Arbitrary executable basename under spaced /app/rebuild/... directories masks identically to gold
+    gold_run = b"Info    : Running '/opt/gold/bin/gmsh t1.geo -2 -o out.msh' [Gmsh 4.15.2]\n"
+    assert same(tmp_path, "<log>", gold_run, b"Info    : Running '/app/rebuild/my dir/solver t1.geo -2 -o out.msh' [Gmsh 4.15.2]\n")
+    assert not same(tmp_path, "<log>", gold_run, b"Info    : Running '/app/rebuild/my dir/solver t2.geo -2 -o out.msh' [Gmsh 4.15.2]\n")
+    gold_use = b"Usage: /opt/gold/bin/gmsh [options] [files]\n"
+    assert same(tmp_path, "<log>", gold_use, b"Usage: /app/rebuild/my dir/solver [options] [files]\n")
+
+    # Relative path CLI argument after standard /app/rebuild/bin/gmsh must NOT be swallowed
+    gold_sub = b"Info    : Running '/opt/gold/bin/gmsh sub/t1.geo -2' [Gmsh 4.15.2]\n"
+    assert same(tmp_path, "<log>", gold_sub, b"Info    : Running '/app/rebuild/bin/gmsh sub/t1.geo -2' [Gmsh 4.15.2]\n")
+    assert not same(tmp_path, "<log>", b"Info    : Running '/opt/gold/bin/gmsh -2' [Gmsh 4.15.2]\n",
+                    b"Info    : Running '/app/rebuild/bin/gmsh sub/t1.geo -2' [Gmsh 4.15.2]\n")
+
+
+def test_inp_nset_elset_and_vtk_points_reject_non_integer_floats(tmp_path):
+    inp = (
+        b"*NODE\n1, 0, 0, 0\n2, 1, 0, 0\n"
+        b"*ELEMENT, type=T3D2, ELSET=Line1\n1, 1, 2\n"
+        b"*NSET, NSET=Boundary\n1, 2\n"
+        b"*ELSET, ELSET=AllElems\n1\n"
+        b"*ELSET, ELSET=GroupRef\nLine1\n"
+    )
+    assert same(tmp_path, "m.inp", inp, inp.replace(b"2, 1, 0, 0", b"2, 0.9999999999999999, 0, 0"))
+    assert not same(tmp_path, "m.inp", inp, inp.replace(b"*NSET, NSET=Boundary\n1, 2\n", b"*NSET, NSET=Boundary\n1.0000001, 2\n"))
+    assert not same(tmp_path, "m.inp", inp, inp.replace(b"*ELSET, ELSET=AllElems\n1\n", b"*ELSET, ELSET=AllElems\n1.0000001\n"))
+
+    vtk = (
+        b"# vtk DataFile Version 2.0\ntest\nASCII\nDATASET UNSTRUCTURED_GRID\n"
+        b"POINTS 2 double\n0 0 0\n1 0 0\n"
+        b"CELLS 1 3\n2 0 1\nCELL_TYPES 1\n3\n"
+        b"POINT_DATA 2\nSCALARS s double 1\nLOOKUP_TABLE default\n0.0\n1.0\n"
+    )
+    assert same(tmp_path, "m.vtk", vtk, vtk.replace(b"1.0\n", b"1.0000000001\n"))
+    assert not same(tmp_path, "m.vtk", vtk, vtk.replace(b"POINTS 2 double", b"POINTS 2.0000001 double"))
+    assert not same(tmp_path, "m.vtk", vtk, vtk.replace(b"POINT_DATA 2", b"POINT_DATA 2.0000001"))
+
+    # Verify 0 false rejections across all bundled .vtk fixtures
+    harvest_dir = Path(__file__).resolve().parents[1] / "tests/verifier/harvest"
+    vtk_fixtures = sorted(harvest_dir.rglob("*.vtk"))
+    assert vtk_fixtures
+    for vf in vtk_fixtures:
+        data = vf.read_bytes()
+        assert compare._vtk_ascii_integers_exact(data, data), f"false rejection on {vf}"
+
+
+
 

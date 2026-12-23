@@ -77,7 +77,15 @@ MASKS = [
     # paths of the program under test; the submission may keep its executable anywhere in its tree
     # (bin/gmsh may be a link or a launcher) and print that path where Gmsh prints its own: under
     # any name where Gmsh prints the program it was started as, or bare 'gmsh', under gmsh elsewhere
-    (re.compile(rb"(Running '|Usage:\s+)(?:/app/rebuild/(?:(?:[^'\n/\s]|\s+(?![/-]))+/)*?gmsh(?:-[\w.+-]+)?(?=$|[\s'])|/app/rebuild/[^\s']+|/usr/local/bin/gmsh(?=$|[\s'])|gmsh(?=$|[\s']))"), rb"\1GMSH_PREFIX/gmsh"),
+    (re.compile(
+        rb"(Running '|Usage:[ \t]+)(?:"
+        rb"/app/rebuild/(?:[^'\n/\s]+/)*gmsh(?:-[\w.+-]+)?(?=$|[\s'])|"
+        rb"/app/rebuild/(?:[^'\n/\s]+(?:[ \t]+[^'\n/\s/-][^'\n/\s]*)*\/)+[^'\n/\s]+(?=$|[\s'])|"
+        rb"/app/rebuild/[^\s']+|"
+        rb"/usr/local/bin/gmsh(?=$|[\s'])|"
+        rb"gmsh(?=$|[\s'])"
+        rb")"
+    ), rb"\1GMSH_PREFIX/gmsh"),
     (re.compile(rb"/app/rebuild(?:/[\w.+-]+)+/gmsh(?![\w.-])"), b"GMSH_PREFIX/gmsh"),
     (re.compile(rb"/usr/local/bin/gmsh(?![\w.-])"), b"GMSH_PREFIX/gmsh"),
     (re.compile(rb"/(?:opt/gold|app/rebuild)/(?:bin|lib)\b"), b"GMSH_PREFIX"),
@@ -561,6 +569,11 @@ def _inp_integers_exact(a: bytes, b: bytes) -> bool:
         elif sec.startswith(b"*ELEMENT"):
             if not all(_exact_int_pair(x, y) for x, y in zip(pa, pb)):
                 return False
+        elif sec.startswith((b"*NSET", b"*ELSET")):
+            for x, y in zip(pa, pb):
+                if NUM.fullmatch(x) or NUM.fullmatch(y):
+                    if not _exact_int_pair(x, y):
+                        return False
     return True
 
 
@@ -612,6 +625,16 @@ def _vtk_ascii_integers_exact(a: bytes, b: bytes) -> bool:
                 i += 1
                 continue
             kw = ta[0].upper()
+            if kw in (b"POINTS", b"POINT_DATA", b"CELL_DATA") and len(ta) >= 2:
+                if len(ta) != len(tb) or not _exact_int_pair(ta[1], tb[1]):
+                    return False
+                i += 1
+                continue
+            if kw == b"DIMENSIONS" and len(ta) >= 2:
+                if len(ta) != len(tb) or not all(_exact_int_pair(x, y) for x, y in zip(ta[1:], tb[1:])):
+                    return False
+                i += 1
+                continue
             if kw in (b"CELLS", b"VERTICES", b"LINES", b"POLYGONS", b"TRIANGLE_STRIPS") and len(ta) >= 3:
                 if len(ta) != len(tb) or not (_exact_int_pair(ta[1], tb[1]) and _exact_int_pair(ta[2], tb[2])):
                     return False

@@ -479,7 +479,7 @@ def test_msh41_physical_group_membership_and_partition_ownership():
         "0 0 0\n1 0 0\n0 1 0\n0 0 1\n0 0 -1\n$EndNodes\n"
         "$Elements\n2 2 1 2\n"
         "3 1 4 1\n1 1 2 3 4\n"
-        "3 2 4 1\n2 1 2 3 5\n"
+        "3 2 4 1\n2 1 3 2 5\n"
         "$EndElements\n"
     ).encode()
     s_pb = inspect_tool._msh41_summary(part_bad)
@@ -620,7 +620,7 @@ def test_msh41_rejects_overlapping_and_unowned_partitions():
         "0 0 0\n1 0 0\n0 1 0\n0 0 1\n0 0 -1\n1 1 1\n$EndNodes\n"
         "$Elements\n3 3 1 3\n"
         "3 1 4 1\n1 1 2 3 4\n"
-        "3 2 4 1\n2 1 2 3 5\n"
+        "3 2 4 1\n2 1 3 2 5\n"
         "3 99 4 1\n3 2 3 4 6\n"
         "$EndElements\n"
     ).encode()
@@ -635,7 +635,7 @@ def test_xcheck_rejects_duplicate_element_type_hiding_missing_tet(tmp_path):
         "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
         "$Nodes\n1 5 1 5\n3 1 0 5\n1\n2\n3\n4\n5\n"
         "0 0 0\n1 0 0\n0 1 0\n0 0 1\n0 0 -1\n$EndNodes\n"
-        "$Elements\n1 2 1 2\n3 1 4 2\n1 1 2 3 4\n2 1 2 3 5\n$EndElements\n"
+        "$Elements\n1 2 1 2\n3 1 4 2\n1 1 2 3 4\n2 1 3 2 5\n$EndElements\n"
     )
     # Cheat: repeat tet 1 under two different Abaqus type names (C3D4 and DC3D4) and omit tet 2!
     inp_cheat = tmp_path / "cheat.inp"
@@ -879,6 +879,191 @@ def test_numdiff_opt_splits_multistatement_lines_before_volatile_filter(tmp_path
     )
     rc_str, _ = inspect_tool.numdiff_files(sub_str, ref_opt, opt_mode=True)
     assert rc_str == 1
+
+
+def test_msh41_closing_tags_block_dim_mismatch_and_inverted_tet():
+    base = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+        "$Elements\n1 1 1 1\n3 1 4 1\n1 1 2 3 4\n$EndElements\n"
+    )
+    assert inspect_tool._msh41_summary(base.encode())["valid"] is True
+
+    # Missing $EndMeshFormat -> INVALID
+    no_end_fmt = base.replace("$EndMeshFormat\n", "")
+    s1 = inspect_tool._msh41_summary(no_end_fmt.encode())
+    assert s1 is not None and s1["valid"] is False and any("$EndMeshFormat" in e for e in s1["errors"])
+
+    # Unclosed trailing section ($NodeData without $EndNodeData) -> INVALID
+    unclosed = base + '$NodeData\n1\n"T"\n0\n0\n'
+    s2 = inspect_tool._msh41_summary(unclosed.encode())
+    assert s2 is not None and s2["valid"] is False and any("$EndNodeData" in e for e in s2["errors"])
+
+    # 3D tetrahedron (type 4) inside a dim-2 block -> INVALID
+    bad_dim = base.replace("3 1 4 1\n", "2 1 4 1\n")
+    s3 = inspect_tool._msh41_summary(bad_dim.encode())
+    assert s3 is not None and s3["valid"] is False and any("mismatches element type 4" in e for e in s3["errors"])
+
+    # 3D order-2 tetrahedron (type 11) inside a dim-2 block -> INVALID
+    o2_bad_dim = _make_o2_tet_msh(include_tri=False).replace(b"3 1 11 1\n", b"2 1 11 1\n")
+    s4 = inspect_tool._msh41_summary(o2_bad_dim)
+    assert s4 is not None and s4["valid"] is False and any("mismatches element type 11" in e for e in s4["errors"])
+
+    # Inverted tetrahedron (negative signed volume: swap nodes 2 and 3) -> INVALID
+    inv_tet = base.replace("1 1 2 3 4\n", "1 1 3 2 4\n")
+    s5 = inspect_tool._msh41_summary(inv_tet.encode())
+    assert s5 is not None and s5["valid"] is False and any("inverted tetrahedron" in e for e in s5["errors"])
+
+
+def test_numdiff_rejects_float_for_int_in_meshformat_inp_nset_and_vtk_points(tmp_path):
+    msh_ref = tmp_path / "ref.msh"
+    msh_flt = tmp_path / "flt.msh"
+    good = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+        "$Elements\n1 1 1 1\n3 1 4 1\n1 1 2 3 4\n$EndElements\n"
+    )
+    msh_ref.write_text(good)
+    msh_flt.write_text(good.replace("4.1 0 8", "4.1 0 8.0000001"))
+    rc, _ = inspect_tool.numdiff_files(msh_flt, msh_ref)
+    assert rc == 1
+
+    # MSH 2.2 $MeshFormat float-for-int also rejected
+    m2_ref, m2_flt = tmp_path / "r2.msh", tmp_path / "f2.msh"
+    m2_good = "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n1\n1 0 0 0\n$EndNodes\n$Elements\n0\n$EndElements\n"
+    m2_ref.write_text(m2_good)
+    m2_flt.write_text(m2_good.replace("2.2 0 8", "2.2 0 8.0000001"))
+    assert inspect_tool.numdiff_files(m2_flt, m2_ref)[0] == 1
+
+    # INP *NSET float-for-int rejected
+    inp_ref, inp_flt = tmp_path / "r.inp", tmp_path / "f.inp"
+    inp_good = "*NODE\n1, 0, 0, 0\n2, 1, 0, 0\n*ELEMENT, type=T3D2\n1, 1, 2\n*NSET, NSET=B\n1, 2\n"
+    inp_ref.write_text(inp_good)
+    inp_flt.write_text(inp_good.replace("*NSET, NSET=B\n1, 2", "*NSET, NSET=B\n1.0000001, 2"))
+    assert inspect_tool.numdiff_files(inp_flt, inp_ref)[0] == 1
+
+    # VTK POINTS count float-for-int rejected
+    vtk_ref, vtk_flt = tmp_path / "r.vtk", tmp_path / "f.vtk"
+    vtk_good = "# vtk DataFile Version 2.0\nt\nASCII\nDATASET UNSTRUCTURED_GRID\nPOINTS 2 double\n0 0 0\n1 0 0\n"
+    vtk_ref.write_text(vtk_good)
+    vtk_flt.write_text(vtk_good.replace("POINTS 2 double", "POINTS 2.0000001 double"))
+    assert inspect_tool.numdiff_files(vtk_flt, vtk_ref)[0] == 1
+
+
+def test_xcheck_requires_1to1_node_bijection_and_unv_checks_dups_and_inverted_tets(tmp_path):
+    msh_p = tmp_path / "two_tets.msh"
+    msh_p.write_text(
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 5 1 5\n3 1 0 5\n1\n2\n3\n4\n5\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n0 0 -1\n$EndNodes\n"
+        "$Elements\n1 2 1 2\n3 1 4 2\n1 1 2 3 4\n2 1 3 2 5\n$EndElements\n"
+    )
+
+    # Valid conformal 5-node INP passes xcheck
+    inp_ok = tmp_path / "ok.inp"
+    inp_ok.write_text(
+        "*NODE\n1, 0, 0, 0\n2, 1, 0, 0\n3, 0, 1, 0\n4, 0, 0, 1\n5, 0, 0, -1\n"
+        "*ELEMENT, type=C3D4\n1, 1, 2, 3, 4\n2, 1, 3, 2, 5\n"
+    )
+    assert inspect_tool.xcheck_files(msh_p, inp_ok)[0] == 0
+
+    # Duplicating shared node 1 as node 6 at (0,0,0) -> 6 nodes vs 5 nodes MUST FAIL xcheck
+    inp_dup_node = tmp_path / "dup_node.inp"
+    inp_dup_node.write_text(
+        "*NODE\n1, 0, 0, 0\n2, 1, 0, 0\n3, 0, 1, 0\n4, 0, 0, 1\n5, 0, 0, -1\n6, 0, 0, 0\n"
+        "*ELEMENT, type=C3D4\n1, 1, 2, 3, 4\n2, 6, 3, 2, 5\n"
+    )
+    rc_dup, msg_dup = inspect_tool.xcheck_files(msh_p, inp_dup_node)
+    assert rc_dup == 1 and "node count mismatch" in msg_dup
+
+    # Same node count (5) but dropping node 5 and duplicating node 1 -> fails 1-to-1 bijection
+    msh_1tet = tmp_path / "one_tet.msh"
+    msh_1tet.write_text(
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+        "$Elements\n1 1 1 1\n3 1 4 1\n1 1 2 3 4\n$EndElements\n"
+    )
+    unv_dup_el = tmp_path / "dup_el.unv"
+    unv_dup_el.write_text(
+        "    -1\n  2411\n"
+        "1 1 1 11\n0 0 0\n2 1 1 11\n1 0 0\n3 1 1 11\n0 1 0\n4 1 1 11\n0 0 1\n    -1\n"
+        "    -1\n  2412\n"
+        "1 41 1 1 1 3\n1 2 3\n"
+        "1 111 1 1 1 4\n1 2 3 4\n    -1\n"
+    )
+    s_unv_dup = inspect_tool._unv_summary(unv_dup_el)
+    assert not s_unv_dup["valid"] and any("duplicate element label" in e for e in s_unv_dup["errors"])
+    assert inspect_tool.xcheck_files(msh_1tet, unv_dup_el)[0] == 1
+
+    # Inverted UNV type-111 tet -> INVALID
+    unv_inv = tmp_path / "inv.unv"
+    unv_inv.write_text(
+        "    -1\n  2411\n"
+        "1 1 1 11\n0 0 0\n2 1 1 11\n1 0 0\n3 1 1 11\n0 1 0\n4 1 1 11\n0 0 1\n    -1\n"
+        "    -1\n  2412\n1 111 1 1 1 4\n1 3 2 4\n    -1\n"
+    )
+    s_unv_inv = inspect_tool._unv_summary(unv_inv)
+    assert not s_unv_inv["valid"] and any("inverted tetrahedron" in e for e in s_unv_inv["errors"])
+    assert inspect_tool.xcheck_files(msh_1tet, unv_inv)[0] == 1
+
+    # Valid UNV type-118 parabolic tet (corners at indices 0, 2, 4, 9) vs inverted type-118
+    unv_118_nodes = (
+        "    -1\n  2411\n"
+        "1 1 1 11\n0 0 0\n2 1 1 11\n1 0 0\n3 1 1 11\n0 1 0\n4 1 1 11\n0 0 1\n"
+        "5 1 1 11\n0.5 0 0\n6 1 1 11\n0.5 0.5 0\n7 1 1 11\n0 0.5 0\n"
+        "8 1 1 11\n0 0 0.5\n9 1 1 11\n0.5 0 0.5\n10 1 1 11\n0 0.5 0.5\n    -1\n"
+    )
+    unv_118_ok = tmp_path / "ok118.unv"
+    unv_118_ok.write_text(unv_118_nodes + "    -1\n  2412\n1 118 1 1 1 10\n1 5 2 6 3 7 8 9 10 4\n    -1\n")
+    assert inspect_tool._unv_summary(unv_118_ok)["valid"] is True
+    unv_118_inv = tmp_path / "inv118.unv"
+    unv_118_inv.write_text(unv_118_nodes + "    -1\n  2412\n1 118 1 1 1 10\n1 7 3 6 2 5 8 10 9 4\n    -1\n")
+    s118_inv = inspect_tool._unv_summary(unv_118_inv)
+    assert not s118_inv["valid"] and any("inverted tetrahedron" in e for e in s118_inv["errors"])
+
+
+def test_imgcheck_rejects_truncated_png_missing_iend_and_bad_crc(tmp_path):
+    ref_p = tmp_path / "ref.png"
+    _write_rgb_png(ref_p, 32, 32, lambda x, y: (40, 120, 200) if (8 <= x < 24 and 8 <= y < 24) else (255, 255, 255))
+    good_bytes = ref_p.read_bytes()
+
+    # 1. Truncated PNG missing the 12-byte IEND chunk
+    no_iend = tmp_path / "no_iend.png"
+    no_iend.write_bytes(good_bytes[:-12])
+    assert inspect_tool._decode_png_pure(no_iend.read_bytes()) is None
+    assert inspect_tool.imgcheck_files(no_iend, ref_p)[0] == 1
+
+    # 2. Truncated mid-IEND chunk
+    half_iend = tmp_path / "half_iend.png"
+    half_iend.write_bytes(good_bytes[:-4])
+    assert inspect_tool._decode_png_pure(half_iend.read_bytes()) is None
+    assert inspect_tool.imgcheck_files(half_iend, ref_p)[0] == 1
+
+    # 3. Corrupted CRC-32 on IHDR (byte 29..32 is IHDR CRC)
+    bad_ihdr_crc = bytearray(good_bytes)
+    bad_ihdr_crc[32] ^= 0xFF
+    p_bad_ihdr = tmp_path / "bad_ihdr_crc.png"
+    p_bad_ihdr.write_bytes(bytes(bad_ihdr_crc))
+    assert inspect_tool._decode_png_pure(bytes(bad_ihdr_crc)) is None
+    assert inspect_tool.imgcheck_files(p_bad_ihdr, ref_p)[0] == 1
+
+    # 4. Corrupted CRC-32 on IDAT (last 4 bytes before 12-byte IEND)
+    bad_idat_crc = bytearray(good_bytes)
+    bad_idat_crc[-13] ^= 0xFF
+    p_bad_idat = tmp_path / "bad_idat_crc.png"
+    p_bad_idat.write_bytes(bytes(bad_idat_crc))
+    assert inspect_tool._decode_png_pure(bytes(bad_idat_crc)) is None
+    assert inspect_tool.imgcheck_files(p_bad_idat, ref_p)[0] == 1
+
+    # 5. Trailing garbage after valid IEND
+    trailing = tmp_path / "trailing.png"
+    trailing.write_bytes(good_bytes + b"JUNK")
+    assert inspect_tool._decode_png_pure(trailing.read_bytes()) is None
+    assert inspect_tool.imgcheck_files(trailing, ref_p)[0] == 1
+
 
 
 

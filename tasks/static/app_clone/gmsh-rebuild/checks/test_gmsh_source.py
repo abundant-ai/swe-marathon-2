@@ -447,3 +447,83 @@ def test_cases_scales_api_family_by_c_abi_coverage_without_zeroing_other_familie
     assert res.status == "failed"
 
 
+def test_fortran_streaming_nul_chunk_linear_time_and_preserves_detection():
+    import io
+    import time
+
+    nul_lines = b"\0\n" * 500_000
+    t0 = time.perf_counter()
+    digest = source.fingerprint(nul_lines, ".f")
+    elapsed_ms = (time.perf_counter() - t0) * 1000
+    assert digest is None
+    assert elapsed_ms < 50.0, f"Fortran NUL scan took {elapsed_ms:.2f}ms"
+
+    # NUL bytes injected inside actual Fortran code must still produce the exact same fingerprint
+    f_src = b"".join(f"      x({i}) = {i}.0 ! comment\n".encode() for i in range(1, 140))
+    f_with_nuls = b"\0".join(bytes((b,)) for b in f_src)
+    expected = source.fingerprint(f_src, ".f")
+    assert expected is not None
+    assert source.fingerprint(f_with_nuls, ".f") == expected
+    assert source.fingerprint_stream(io.BytesIO(f_with_nuls), ".f", chunk_size=31) == expected
+
+
+def test_check_binaries_rejects_qhull_geos_external_gmsh_and_unrpathed_root_lib(tmp_path, monkeypatch):
+    root = tmp_path / "rebuild"
+    prog = root / "bin" / "gmsh"
+    own_gmsh = root / "lib" / "libgmsh.so.4.15"
+    own_metis = root / "lib" / "libmetis.so.5"
+    own_helper = root / "lib" / "libhelper.so"
+    for p in (prog, own_gmsh, own_metis, own_helper):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"\x7fELF" + b"\x00" * 16)
+
+    # 1. Forbidden external libraries: qhull, geos, and external /usr/lib/libgmsh.so.4.15
+    for bad_lib, token in (
+        ("libqhull_r.so.8.0", "libqhull"),
+        ("libgeos_c.so.1", "libgeos"),
+        ("/usr/lib/libgmsh.so.4.15", "libgmsh"),
+        ("/usr/lib/x86_64-linux-gnu/libgmsh.so.4.15", "libgmsh"),
+    ):
+        monkeypatch.setattr(
+            source, "_inspect",
+            lambda args, bl=bad_lib: (
+                f" 0x0000000000000001 (NEEDED) Shared library: [{bl}]\n"
+                " 0x000000000000001d (RUNPATH) Library runpath: [$ORIGIN/../lib]\n"
+            ) if args[-1] == str(prog) else "",
+        )
+        err = source.check_binaries(root, [prog, own_gmsh, own_metis])
+        assert err is not None and token in err.lower(), f"expected {bad_lib} to be rejected, got {err}"
+
+    # 2. Bare DT_NEEDED without matching RPATH/RUNPATH must NOT be exempted by an ELF in root/lib
+    for bare_lib in ("libmetis.so.5", "libgmsh.so.4.15"):
+        monkeypatch.setattr(
+            source, "_inspect",
+            lambda args, bl=bare_lib: (
+                f" 0x0000000000000001 (NEEDED) Shared library: [{bl}]\n"
+            ) if args[-1] == str(prog) else "",
+        )
+        err = source.check_binaries(root, [prog, own_gmsh, own_metis])
+        assert err is not None, f"expected bare {bare_lib} without RPATH/RUNPATH to be rejected"
+
+    # 3. Bare DT_NEEDED WITH $ORIGIN/../lib RUNPATH IS exempted when verified own ELF exists in root/lib
+    monkeypatch.setattr(
+        source, "_inspect",
+        lambda args: (
+            " 0x0000000000000001 (NEEDED) Shared library: [libgmsh.so.4.15]\n"
+            " 0x0000000000000001 (NEEDED) Shared library: [libmetis.so.5]\n"
+            " 0x000000000000001d (RUNPATH) Library runpath: [$ORIGIN/../lib]\n"
+        ) if args[-1] == str(prog) else "",
+    )
+    assert source.check_binaries(root, [prog, own_gmsh, own_metis]) is None
+
+    # 4. A binary living directly inside root/lib can reference sibling own ELFs in root/lib
+    monkeypatch.setattr(
+        source, "_inspect",
+        lambda args: (
+            " 0x0000000000000001 (NEEDED) Shared library: [libmetis.so.5]\n"
+        ) if args[-1] == str(own_helper) else "",
+    )
+    assert source.check_binaries(root, [own_helper, own_metis]) is None
+
+
+

@@ -315,7 +315,7 @@ def _count_face_components(elements: list[tuple[int, list[int]]]) -> int:
 
 def _parse_msh41_full(data: bytes) -> dict | None:
     """Parse and validate an ASCII MSH 4.1 file, returning both summary and parsed mesh data."""
-    if not data.startswith(b"$MeshFormat\n4.1 0 "):
+    if not data.startswith((b"$MeshFormat\n4.1 0 ", b"$MeshFormat\r\n4.1 0 ")):
         return None
     lines = data.decode("utf-8", "replace").splitlines()
     phys: list[tuple[int, int, str]] = []
@@ -336,12 +336,31 @@ def _parse_msh41_full(data: bytes) -> dict | None:
     all_checked_edges: set[tuple[int, int]] = set()
     all_curved_edges: set[tuple[int, int]] = set()
     n_partitions = 0
+    saw_mesh_format = False
     errors: list[str] = []
     i = 0
     try:
         while i < len(lines):
             ln = lines[i].strip()
-            if ln == "$PhysicalNames":
+            if ln == "$MeshFormat":
+                saw_mesh_format = True
+                i += 1
+                mf = lines[i].split()
+                if (
+                    len(mf) != 3
+                    or mf[0] != "4.1"
+                    or not WHOLE_RX.fullmatch(mf[1].encode())
+                    or not WHOLE_RX.fullmatch(mf[2].encode())
+                    or int(mf[1]) != 0
+                    or int(mf[2]) not in (4, 8)
+                ):
+                    errors.append(f"invalid $MeshFormat header: {lines[i].strip()[:60]}")
+                i += 1
+                if i >= len(lines) or lines[i].strip() != "$EndMeshFormat":
+                    errors.append("missing $EndMeshFormat")
+                    if i < len(lines) and lines[i].strip().startswith("$"):
+                        continue
+            elif ln == "$PhysicalNames":
                 i += 1
                 cnt = int(lines[i].strip())
                 i += 1
@@ -493,6 +512,8 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                             continue
                         if not (min_tag <= tag <= max_tag):
                             errors.append(f"node tag {tag} outside [{min_tag}, {max_tag}]")
+                        if tag in nodes:
+                            errors.append(f"duplicate node tag {tag}")
                         nodes[tag] = (coords[0], coords[1], coords[2])
                         parsed_nodes += 1
                     i += n
@@ -514,6 +535,12 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                     elem_counts[etype] = elem_counts.get(etype, 0) + n
                     expected_arity = _MSH_ARITY.get(etype)
                     elem_dim = _MSH_DIM.get(etype, edim)
+                    if edim not in (0, 1, 2, 3):
+                        errors.append(f"invalid $Elements entity dim {edim}")
+                    elif etype in _MSH_DIM and _MSH_DIM[etype] != edim:
+                        errors.append(
+                            f"$Elements block entity dim {edim} mismatches element type {etype} (expected dim {_MSH_DIM[etype]})"
+                        )
                     block_ptags = part_phys.get((edim, etag_ent))
                     if block_ptags is None:
                         block_ptags = entity_phys.get((edim, etag_ent), ())
@@ -560,9 +587,12 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                                     math.dist(p0, p1), math.dist(p1, p2), math.dist(p2, p0),
                                     math.dist(p0, p3), math.dist(p1, p3), math.dist(p2, p3),
                                 )
-                                vol = _tet_vol(p0, p1, p2, p3)
+                                svol = _tet_signed_vol(p0, p1, p2, p3)
+                                vol = abs(svol)
                                 if me <= 1e-15 or vol <= 1e-12 * (me * me * me):
                                     errors.append(f"degenerate tetrahedron element {etag} (vol={vol:.3e})")
+                                elif svol < 0.0:
+                                    errors.append(f"inverted tetrahedron element {etag} (signed_vol={svol:.3e})")
 
                             # Second-order edge-to-midnode validation across ALL edges (including all 6 of type 11)
                             so_edges = _SECOND_ORDER_EDGES.get(etype)
@@ -666,12 +696,37 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                     i += n
                 if parsed_elems != total_elems:
                     errors.append(f"$Elements count mismatch: parsed {parsed_elems} vs header {total_elems}")
-                if lines[i].strip() != "$EndElements":
+                if i >= len(lines) or lines[i].strip() != "$EndElements":
                     errors.append("missing $EndElements")
+                    if i < len(lines) and lines[i].strip().startswith("$"):
+                        continue
+            elif ln.startswith("$"):
+                if ln.startswith("$End"):
+                    errors.append(f"unexpected closing tag {ln}")
+                else:
+                    end_tag = f"$End{ln[1:]}"
+                    i += 1
+                    closed = False
+                    while i < len(lines):
+                        cur = lines[i].strip()
+                        if cur == end_tag:
+                            closed = True
+                            break
+                        if cur.startswith("$"):
+                            errors.append(f"missing {end_tag} before {cur}")
+                            break
+                        i += 1
+                    if not closed:
+                        if i >= len(lines):
+                            errors.append(f"missing {end_tag}")
+                        else:
+                            continue
             i += 1
     except (ValueError, IndexError) as e:
         return {"summary": {"valid": False, "status": "INVALID", "errors": [f"parse error: {e}"]}, "nodes": {}, "elements_by_dim": {}}
 
+    if not saw_mesh_format:
+        errors.append("missing $MeshFormat")
     if not nodes or not elem_counts:
         errors.append("missing nodes or elements")
 
@@ -856,6 +911,8 @@ def _parse_inp_full(path: Path) -> dict:
                 coords = (float(parts[1]), float(parts[2]), float(parts[3]))
                 if not all(math.isfinite(c) for c in coords):
                     errors.append(f"invalid coordinates for node {nid}")
+                elif nid in nodes:
+                    errors.append(f"duplicate node label {nid}")
                 else:
                     nodes[nid] = coords
             elif section.startswith("*ELEMENT"):
@@ -898,6 +955,7 @@ def _parse_unv_full(path: Path) -> dict:
     """Parse and validate I-DEAS .unv dataset 2411 nodes (with coordinates) and 2412 elements."""
     nodes: dict[int, tuple[float, float, float]] = {}
     elements: list[tuple[int, list[int]]] = []
+    seen_el_ids: set[int] = set()
     seen_conn: set[tuple[int, tuple[int, ...]]] = set()
     errors: list[str] = []
     lines = path.read_text("utf-8", "replace").splitlines()
@@ -915,10 +973,12 @@ def _parse_unv_full(path: Path) -> dict:
                             c_toks = lines[i + 1].replace("D", "e").replace("d", "e").split()
                             if len(c_toks) >= 3:
                                 coords = (float(c_toks[0]), float(c_toks[1]), float(c_toks[2]))
-                                if all(math.isfinite(c) for c in coords):
-                                    nodes[nid] = coords
-                                else:
+                                if not all(math.isfinite(c) for c in coords):
                                     errors.append(f"invalid coordinates for node {nid}")
+                                elif nid in nodes:
+                                    errors.append(f"duplicate node label {nid}")
+                                else:
+                                    nodes[nid] = coords
                             else:
                                 errors.append(f"truncated coordinates for node {nid}")
                         i += 2
@@ -927,6 +987,10 @@ def _parse_unv_full(path: Path) -> dict:
                         hdr = lines[i].split()
                         if len(hdr) >= 6:
                             el_id, etype, nn = int(hdr[0]), int(hdr[1]), int(hdr[5])
+                            if el_id in seen_el_ids:
+                                errors.append(f"duplicate element label {el_id}")
+                            else:
+                                seen_el_ids.add(el_id)
                             i += 1
                             if etype in (11, 21, 22, 23, 24):  # beam elements have 1 extra property line
                                 i += 1
@@ -952,17 +1016,22 @@ def _parse_unv_full(path: Path) -> dict:
                                     errors.append(f"duplicate element connectivity for {el_id} type {etype}")
                                 else:
                                     seen_conn.add(ckey)
-                                if etype in (111, 118) and len(ns) >= 4:
-                                    p0, p1, p2, p3 = nodes[ns[0]], nodes[ns[1]], nodes[ns[2]], nodes[ns[3]]
+                                if (etype == 111 and len(ns) >= 4) or (etype == 118 and len(ns) >= 10):
+                                    c_idx = (0, 1, 2, 3) if etype == 111 else (0, 2, 4, 9)
+                                    p0, p1, p2, p3 = (nodes[ns[k]] for k in c_idx)
                                     me = max(
                                         math.dist(p0, p1), math.dist(p1, p2), math.dist(p2, p0),
                                         math.dist(p0, p3), math.dist(p1, p3), math.dist(p2, p3),
                                     )
-                                    vol = _tet_vol(p0, p1, p2, p3)
+                                    svol = _tet_signed_vol(p0, p1, p2, p3)
+                                    vol = abs(svol)
                                     if me <= 1e-15 or vol <= 1e-12 * (me * me * me):
                                         errors.append(f"degenerate tetrahedron {el_id} (vol={vol:.3e})")
-                                elif etype in (41, 91, 42, 92) and len(ns) >= 3:
-                                    p0, p1, p2 = nodes[ns[0]], nodes[ns[1]], nodes[ns[2]]
+                                    elif svol < 0.0:
+                                        errors.append(f"inverted tetrahedron {el_id} (signed_vol={svol:.3e})")
+                                elif (etype in (41, 91) and len(ns) >= 3) or (etype in (42, 92) and len(ns) >= 5):
+                                    c_idx3 = (0, 1, 2) if etype in (41, 91) else (0, 2, 4)
+                                    p0, p1, p2 = (nodes[ns[k]] for k in c_idx3)
                                     me = max(math.dist(p0, p1), math.dist(p1, p2), math.dist(p2, p0))
                                     area = _tri_area(p0, p1, p2)
                                     if me <= 1e-15 or area <= 1e-12 * (me * me):
@@ -1053,15 +1122,23 @@ def xcheck_files(path_msh: Path, path_other: Path) -> tuple[int, str]:
             f"  {ext} bbox: {other_bb}\n"
         )
 
-    # Map every node in other -> MSH node ID (fast direct tag check, fallback to spatial hash)
+    if len(other_nodes) != len(msh_nodes):
+        return 1, (
+            f"DIFF: xcheck node count mismatch between {path_msh.name} and {path_other.name} "
+            f"({ext}_nodes={len(other_nodes)} != msh_nodes={len(msh_nodes)})\n"
+        )
+
+    # Bijectively map every node in other -> unique MSH node ID (fast direct tag check, fallback to spatial hash)
     cell = max(1e-6, coord_tol * 10.0)
     grid: dict[tuple[int, int, int], list[int]] | None = None
     node_map: dict[int, int] = {}
+    used_mids: set[int] = set()
     unmatched_nodes = 0
     for oid, op in other_nodes.items():
         mp = msh_nodes.get(oid)
-        if mp is not None and math.dist(op, mp) <= coord_tol:
+        if mp is not None and oid not in used_mids and math.dist(op, mp) <= coord_tol:
             node_map[oid] = oid
+            used_mids.add(oid)
             continue
         if grid is None:
             grid = {}
@@ -1070,28 +1147,27 @@ def xcheck_files(path_msh: Path, path_other: Path) -> tuple[int, str]:
                 grid.setdefault(key, []).append(mid)
         gx, gy, gz = int(math.floor(op[0] / cell)), int(math.floor(op[1] / cell)), int(math.floor(op[2] / cell))
         found = None
+        best_dist = coord_tol + 1.0
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):
                 for dz in (-1, 0, 1):
                     for mid in grid.get((gx + dx, gy + dy, gz + dz), ()):
-                        if math.dist(op, msh_nodes[mid]) <= coord_tol:
+                        if mid in used_mids:
+                            continue
+                        d = math.dist(op, msh_nodes[mid])
+                        if d <= coord_tol and d < best_dist:
                             found = mid
-                            break
-                    if found is not None:
-                        break
-                if found is not None:
-                    break
-            if found is not None:
-                break
+                            best_dist = d
         if found is None:
             unmatched_nodes += 1
         else:
             node_map[oid] = found
+            used_mids.add(found)
 
-    if unmatched_nodes:
+    if unmatched_nodes or len(used_mids) != len(msh_nodes):
         return 1, (
-            f"DIFF: xcheck failed — {unmatched_nodes} of {len(other_nodes)} {ext} nodes have no matching MSH node "
-            f"within tol={coord_tol:.3e}\n"
+            f"DIFF: xcheck failed — {unmatched_nodes} of {len(other_nodes)} {ext} nodes have no unique matching MSH node "
+            f"(matched {len(used_mids)}/{len(msh_nodes)} within tol={coord_tol:.3e})\n"
         )
 
     # Check element connectivity 1-to-1 against MSH top-dim elements (multiset match so duplicate
@@ -1136,20 +1212,61 @@ def xcheck_files(path_msh: Path, path_other: Path) -> tuple[int, str]:
     )
 
 
+def _validate_png_chunks(data: bytes) -> bool:
+    """Verify PNG signature, chunk bounds, CRC-32 checksums, IHDR first, IDAT present, and IEND termination."""
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return False
+    pos = 8
+    n = len(data)
+    saw_ihdr = False
+    saw_idat = False
+    saw_iend = False
+    first = True
+    while pos < n:
+        if pos + 12 > n:
+            return False
+        length = struct.unpack(">I", data[pos:pos + 4])[0]
+        end = pos + 12 + length
+        if end > n:
+            return False
+        ctype = data[pos + 4:pos + 8]
+        chunk = data[pos + 8:pos + 8 + length]
+        crc = struct.unpack(">I", data[pos + 8 + length:end])[0]
+        if (zlib.crc32(ctype + chunk) & 0xFFFFFFFF) != crc:
+            return False
+        pos = end
+        if first:
+            if ctype != b"IHDR" or length != 13:
+                return False
+            saw_ihdr = True
+            first = False
+        elif ctype == b"IHDR":
+            return False
+        elif ctype == b"IDAT":
+            saw_idat = True
+        elif ctype == b"IEND":
+            if length != 0 or pos != n:
+                return False
+            saw_iend = True
+            break
+    return saw_ihdr and saw_idat and saw_iend
+
+
 def _decode_png_pure(
     data: bytes,
     bg: tuple[int, int, int] = (255, 255, 255),
 ) -> tuple[int, int, bytes] | None:
     """Decode non-interlaced 8-bit PNG (RGB/RGBA/L/LA/PLTE) to (width, height, rgb_bytes) using
     stdlib only, compositing any alpha channel over `bg` so transparent pixels appear as background."""
-    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+    if not _validate_png_chunks(data):
         return None
     pos = 8
     w = h = bit_depth = color_type = interlace = 0
     palette: bytes = b""
     trns: bytes = b""
     idat = bytearray()
-    while pos + 8 <= len(data):
+    saw_iend = False
+    while pos + 12 <= len(data):
         length = struct.unpack(">I", data[pos:pos + 4])[0]
         ctype = data[pos + 4:pos + 8]
         chunk = data[pos + 8:pos + 8 + length]
@@ -1165,19 +1282,20 @@ def _decode_png_pure(
         elif ctype == b"IDAT":
             idat.extend(chunk)
         elif ctype == b"IEND":
+            saw_iend = True
             break
-    if w <= 0 or h <= 0 or w * h > 16_000_000:
+    if not saw_iend or w <= 0 or h <= 0 or w * h > 16_000_000:
         return None
     bpp_map = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
     bpp = bpp_map.get(color_type)
-    if bpp is None or (color_type == 3 and not palette):
+    if bpp is None or (color_type == 3 and (not palette or len(palette) % 3 != 0)):
         return None
     try:
         raw = zlib.decompress(bytes(idat))
     except zlib.error:
         return None
     stride = w * bpp
-    if len(raw) < h * (stride + 1):
+    if len(raw) != h * (stride + 1):
         return None
     bg_r, bg_g, bg_b = bg
     trns_gray = struct.unpack(">H", trns)[0] if (color_type == 0 and len(trns) == 2) else None
@@ -1279,9 +1397,12 @@ def _decode_png_pure(
                     out[out_pos + 2] = (v * alpha + bg_b * inv + 127) // 255
                 out_pos += 3
         elif color_type == 3:  # Palette (with optional tRNS alpha)
+            pal_len = len(palette)
             for x in range(w):
                 pidx = row[x]
                 idx = pidx * 3
+                if idx + 2 >= pal_len:
+                    return None
                 r, g, b = palette[idx], palette[idx + 1], palette[idx + 2]
                 alpha = trns[pidx] if pidx < len(trns) else 255
                 if alpha == 255:
@@ -1306,6 +1427,8 @@ def _decode_image_rgb(
     bg: tuple[int, int, int] = (255, 255, 255),
 ) -> tuple[int, int, bytes] | None:
     data = path.read_bytes()
+    if data.startswith(b"\x89PNG\r\n\x1a\n") and not _validate_png_chunks(data):
+        return None
     res = _decode_png_pure(data, bg=bg)
     if res is not None:
         return res
@@ -1502,6 +1625,383 @@ def _split_opt_line(line: bytes) -> list[bytes]:
     return stmts
 
 
+def _exact_int_pair(ta: bytes, tb: bytes) -> bool:
+    return bool(WHOLE_RX.fullmatch(ta) and WHOLE_RX.fullmatch(tb) and _norm_int_token(ta) == _norm_int_token(tb))
+
+
+def _msh_ascii_integers_exact(a: bytes, b: bytes) -> bool:
+    """Enforce exact integer syntax and equality on integer-bearing fields of ASCII MSH files."""
+    msh_starts = (b"$MeshFormat\n", b"$MeshFormat\r\n", b"$NOD\n", b"$NOD\r\n")
+    if not (a.startswith(msh_starts) or b.startswith(msh_starts)):
+        return True
+    la, lb = a.splitlines(), b.splitlines()
+    if len(la) != len(lb):
+        return False
+    n = len(la)
+    i = 0
+    ver = 1.0 if a.startswith((b"$NOD\n", b"$NOD\r\n")) else 4.1
+    try:
+        while i < n:
+            sa, sb = la[i].strip(), lb[i].strip()
+            if sa != sb:
+                if sa.startswith(b"$") or sb.startswith(b"$"):
+                    return False
+                i += 1
+                continue
+            if sa == b"$MeshFormat":
+                i += 1
+                if i < n:
+                    ta, tb = la[i].split(), lb[i].split()
+                    if len(ta) != len(tb) or len(ta) < 3:
+                        return False
+                    ver = float(ta[0])
+                    if not (_exact_int_pair(ta[1], tb[1]) and _exact_int_pair(ta[2], tb[2])):
+                        return False
+                i += 1
+                continue
+            if sa == b"$PhysicalNames":
+                i += 1
+                if i >= n or not _exact_int_pair(la[i].strip(), lb[i].strip()):
+                    return False
+                cnt = int(la[i].strip())
+                i += 1
+                for _ in range(cnt):
+                    if i >= n:
+                        return False
+                    ta, tb = la[i].split(None, 2), lb[i].split(None, 2)
+                    if len(ta) < 2 or len(tb) < 2 or not (_exact_int_pair(ta[0], tb[0]) and _exact_int_pair(ta[1], tb[1])):
+                        return False
+                    i += 1
+                continue
+            if sa == b"$Entities":
+                i += 1
+                if i >= n:
+                    return False
+                ha, hb = la[i].split(), lb[i].split()
+                if len(ha) != 4 or len(hb) != 4 or not all(_exact_int_pair(x, y) for x, y in zip(ha, hb)):
+                    return False
+                counts = [int(v) for v in ha]
+                i += 1
+                if ver < 4.0:
+                    for _ in range(sum(counts)):
+                        if i >= n:
+                            return False
+                        ta, tb = la[i].split(), lb[i].split()
+                        if len(ta) != len(tb) or not ta or not all(_exact_int_pair(x, y) for x, y in zip(ta, tb)):
+                            return False
+                        i += 1
+                else:
+                    for dim, cnt in enumerate(counts):
+                        ncoord = 3 if (dim == 0 and ver >= 4.1) else 6
+                        for _ in range(cnt):
+                            if i >= n:
+                                return False
+                            ta, tb = la[i].split(), lb[i].split()
+                            if len(ta) != len(tb) or len(ta) < 1 + ncoord + 1:
+                                return False
+                            if not _exact_int_pair(ta[0], tb[0]):
+                                return False
+                            for x, y in zip(ta[1 + ncoord:], tb[1 + ncoord:]):
+                                if not _exact_int_pair(x, y):
+                                    return False
+                            i += 1
+                continue
+            if sa == b"$PartitionedEntities":
+                i += 1
+                if i >= n or not _exact_int_pair(la[i].strip(), lb[i].strip()):
+                    return False
+                i += 1
+                if i >= n or not _exact_int_pair(la[i].strip(), lb[i].strip()):
+                    return False
+                nghost = int(la[i].strip())
+                i += 1
+                for _ in range(max(0, nghost)):
+                    if i >= n:
+                        return False
+                    ta, tb = la[i].split(), lb[i].split()
+                    if len(ta) != len(tb) or not all(_exact_int_pair(x, y) for x, y in zip(ta, tb)):
+                        return False
+                    i += 1
+                if i >= n:
+                    return False
+                ha, hb = la[i].split(), lb[i].split()
+                if len(ha) != 4 or len(hb) != 4 or not all(_exact_int_pair(x, y) for x, y in zip(ha, hb)):
+                    return False
+                counts = [int(v) for v in ha]
+                i += 1
+                for dim, cnt in enumerate(counts):
+                    ncoord = 3 if (dim == 0 and ver >= 4.1) else 6
+                    for _ in range(cnt):
+                        if i >= n:
+                            return False
+                        ta, tb = la[i].split(), lb[i].split()
+                        if len(ta) != len(tb) or len(ta) < 4:
+                            return False
+                        if not all(_exact_int_pair(x, y) for x, y in zip(ta[:4], tb[:4])):
+                            return False
+                        npart = int(ta[3])
+                        p_end = 4 + npart
+                        if len(ta) < p_end or not all(_exact_int_pair(x, y) for x, y in zip(ta[4:p_end], tb[4:p_end])):
+                            return False
+                        if len(ta) > p_end + ncoord:
+                            for x, y in zip(ta[p_end + ncoord:], tb[p_end + ncoord:]):
+                                if not _exact_int_pair(x, y):
+                                    return False
+                        i += 1
+                continue
+            if sa in (b"$Nodes", b"$NOD", b"$ParametricNodes"):
+                i += 1
+                if i >= n:
+                    return False
+                ha, hb = la[i].split(), lb[i].split()
+                if len(ha) != len(hb) or not ha or not all(_exact_int_pair(x, y) for x, y in zip(ha, hb)):
+                    return False
+                if sa == b"$Nodes" and ver >= 4.0:
+                    nb_blocks = int(ha[0])
+                    i += 1
+                    for _ in range(nb_blocks):
+                        if i >= n:
+                            return False
+                        ba, bb = la[i].split(), lb[i].split()
+                        if len(ba) != len(bb) or len(ba) < 4 or not all(_exact_int_pair(x, y) for x, y in zip(ba, bb)):
+                            return False
+                        nn = int(ba[3])
+                        i += 1
+                        if ver >= 4.1:
+                            for _ in range(nn):
+                                if i >= n or not _exact_int_pair(la[i].strip(), lb[i].strip()):
+                                    return False
+                                i += 1
+                            i += nn
+                        else:
+                            for _ in range(nn):
+                                if i >= n:
+                                    return False
+                                ta, tb = la[i].split(), lb[i].split()
+                                if not ta or not tb or not _exact_int_pair(ta[0], tb[0]):
+                                    return False
+                                i += 1
+                else:
+                    nn = int(ha[0])
+                    i += 1
+                    for _ in range(nn):
+                        if i >= n:
+                            return False
+                        ta, tb = la[i].split(), lb[i].split()
+                        if len(ta) != len(tb) or not ta or not _exact_int_pair(ta[0], tb[0]):
+                            return False
+                        if sa == b"$ParametricNodes" and len(ta) >= 6:
+                            if not (_exact_int_pair(ta[4], tb[4]) and _exact_int_pair(ta[5], tb[5])):
+                                return False
+                        elif sa == b"$Nodes" and 3.0 <= ver < 4.0:
+                            if len(ta) >= 5 and not _exact_int_pair(ta[4], tb[4]):
+                                return False
+                            if len(ta) >= 6 and not _exact_int_pair(ta[5], tb[5]):
+                                return False
+                        i += 1
+                continue
+            if sa in (b"$Elements", b"$GhostElements", b"$ELM"):
+                end_tok = b"$ENDELM" if sa == b"$ELM" else (b"$End" + sa[1:])
+                i += 1
+                while i < n and la[i].strip() != end_tok:
+                    ta, tb = la[i].split(), lb[i].split()
+                    if len(ta) != len(tb) or not all(_exact_int_pair(x, y) for x, y in zip(ta, tb)):
+                        return False
+                    i += 1
+                continue
+            if sa == b"$Periodic":
+                i += 1
+                while i < n and la[i].strip() != b"$EndPeriodic":
+                    ta, tb = la[i].split(), lb[i].split()
+                    if ta and tb and ta[0] == b"Affine" and tb[0] == b"Affine":
+                        i += 1
+                        continue
+                    if len(ta) == 17 and len(tb) == 17 and ta[0] == b"16" and tb[0] == b"16":
+                        i += 1
+                        continue
+                    if len(ta) != len(tb) or not all(_exact_int_pair(x, y) for x, y in zip(ta, tb)):
+                        return False
+                    i += 1
+                continue
+            if sa in (b"$NodeData", b"$ElementData", b"$ElementNodeData"):
+                end_tok = b"$End" + sa[1:]
+                id_cols = 2 if sa == b"$ElementNodeData" else 1
+                i += 1
+                if i >= n or not _exact_int_pair(la[i].strip(), lb[i].strip()):
+                    return False
+                n_str = int(la[i].strip())
+                i += 1 + max(0, n_str)
+                if i >= n or not _exact_int_pair(la[i].strip(), lb[i].strip()):
+                    return False
+                n_real = int(la[i].strip())
+                i += 1 + max(0, n_real)
+                if i >= n or not _exact_int_pair(la[i].strip(), lb[i].strip()):
+                    return False
+                n_int = int(la[i].strip())
+                i += 1
+                for _ in range(max(0, n_int)):
+                    if i >= n or not _exact_int_pair(la[i].strip(), lb[i].strip()):
+                        return False
+                    i += 1
+                while i < n and la[i].strip() != end_tok:
+                    ta, tb = la[i].split(), lb[i].split()
+                    if len(ta) != len(tb) or len(ta) < id_cols:
+                        return False
+                    if not all(_exact_int_pair(ta[k], tb[k]) for k in range(id_cols)):
+                        return False
+                    i += 1
+                continue
+            i += 1
+    except (ValueError, IndexError):
+        return False
+    return True
+
+
+def _inp_integers_exact(a: bytes, b: bytes) -> bool:
+    """Enforce exact integer syntax and equality on node IDs, elements, and *NSET/*ELSET IDs in .inp files."""
+    la, lb = a.splitlines(), b.splitlines()
+    if len(la) != len(lb):
+        return False
+    sec = b""
+    for ra, rb in zip(la, lb):
+        sa, sb = ra.strip(), rb.strip()
+        if not sa or sa.startswith(b"**"):
+            continue
+        if sa.startswith(b"*"):
+            sec = sa.upper()
+            continue
+        pa = [p.strip() for p in sa.split(b",") if p.strip()]
+        pb = [p.strip() for p in sb.split(b",") if p.strip()]
+        if len(pa) != len(pb):
+            return False
+        if sec.startswith(b"*NODE") and pa:
+            if not _exact_int_pair(pa[0], pb[0]):
+                return False
+        elif sec.startswith(b"*ELEMENT"):
+            if not all(_exact_int_pair(x, y) for x, y in zip(pa, pb)):
+                return False
+        elif sec.startswith((b"*NSET", b"*ELSET")):
+            for x, y in zip(pa, pb):
+                if NUM_RX_STD.fullmatch(x) or NUM_RX_STD.fullmatch(y):
+                    if not _exact_int_pair(x, y):
+                        return False
+    return True
+
+
+def _unv_integers_exact(a: bytes, b: bytes) -> bool:
+    """Enforce exact integer syntax and equality on dataset 2411 headers and 2412 elements in .unv files."""
+    la, lb = a.splitlines(), b.splitlines()
+    if len(la) != len(lb):
+        return False
+    n = len(la)
+    i = 0
+    while i < n:
+        if la[i].strip() == b"-1" and i + 1 < n:
+            ds = la[i + 1].strip()
+            i += 2
+            if ds == b"2411":
+                while i < n and la[i].strip() != b"-1":
+                    ta, tb = la[i].split(), lb[i].split()
+                    if len(ta) != len(tb) or not all(_exact_int_pair(x, y) for x, y in zip(ta, tb)):
+                        return False
+                    i += 2
+            elif ds == b"2412":
+                while i < n and la[i].strip() != b"-1":
+                    ta, tb = la[i].split(), lb[i].split()
+                    if len(ta) != len(tb) or not all(_exact_int_pair(x, y) for x, y in zip(ta, tb)):
+                        return False
+                    i += 1
+            else:
+                while i < n and la[i].strip() != b"-1":
+                    i += 1
+        i += 1
+    return True
+
+
+def _vtk_ascii_integers_exact(a: bytes, b: bytes) -> bool:
+    """Enforce exact integer syntax and equality on ASCII VTK headers, connectivity, and cell-type sections."""
+    if not (a.startswith(b"# vtk DataFile") and b.startswith(b"# vtk DataFile")):
+        return True
+    la, lb = a.splitlines(), b.splitlines()
+    if len(la) != len(lb) or len(la) < 4:
+        return False
+    if la[2].strip().upper() != b"ASCII" or lb[2].strip().upper() != b"ASCII":
+        return True
+    n = len(la)
+    i = 3
+    try:
+        while i < n:
+            ta, tb = la[i].split(), lb[i].split()
+            if not ta:
+                i += 1
+                continue
+            kw = ta[0].upper()
+            if kw in (b"POINTS", b"POINT_DATA", b"CELL_DATA") and len(ta) >= 2:
+                if len(ta) != len(tb) or not _exact_int_pair(ta[1], tb[1]):
+                    return False
+                i += 1
+                continue
+            if kw == b"DIMENSIONS" and len(ta) >= 2:
+                if len(ta) != len(tb) or not all(_exact_int_pair(x, y) for x, y in zip(ta[1:], tb[1:])):
+                    return False
+                i += 1
+                continue
+            if kw in (b"CELLS", b"VERTICES", b"LINES", b"POLYGONS", b"TRIANGLE_STRIPS") and len(ta) >= 3:
+                if len(ta) != len(tb) or not (_exact_int_pair(ta[1], tb[1]) and _exact_int_pair(ta[2], tb[2])):
+                    return False
+                need = int(ta[2])
+                i += 1
+                seen = 0
+                while i < n and seen < need:
+                    ra, rb = la[i].split(), lb[i].split()
+                    if len(ra) != len(rb):
+                        return False
+                    if not ra:
+                        i += 1
+                        continue
+                    if not all(_exact_int_pair(x, y) for x, y in zip(ra, rb)):
+                        return False
+                    seen += len(ra)
+                    i += 1
+                continue
+            if kw == b"CELL_TYPES" and len(ta) >= 2:
+                if len(ta) != len(tb) or not _exact_int_pair(ta[1], tb[1]):
+                    return False
+                need = int(ta[1])
+                i += 1
+                seen = 0
+                while i < n and seen < need:
+                    ra, rb = la[i].split(), lb[i].split()
+                    if len(ra) != len(rb):
+                        return False
+                    if not ra:
+                        i += 1
+                        continue
+                    if not all(_exact_int_pair(x, y) for x, y in zip(ra, rb)):
+                        return False
+                    seen += len(ra)
+                    i += 1
+                continue
+            i += 1
+    except (ValueError, IndexError):
+        return False
+    return True
+
+
+def _mesh_integer_fields_exact(path_sub: Path, path_ref: Path, a: bytes, b: bytes) -> bool:
+    exts = {path_sub.suffix.lower(), path_ref.suffix.lower()}
+    msh_starts = (b"$MeshFormat\n", b"$MeshFormat\r\n", b"$NOD\n", b"$NOD\r\n")
+    if ".msh" in exts or a.startswith(msh_starts) or b.startswith(msh_starts):
+        return _msh_ascii_integers_exact(a, b)
+    if ".inp" in exts:
+        return _inp_integers_exact(a, b)
+    if ".unv" in exts:
+        return _unv_integers_exact(a, b)
+    if ".vtk" in exts or a.startswith(b"# vtk DataFile") or b.startswith(b"# vtk DataFile"):
+        return _vtk_ascii_integers_exact(a, b)
+    return True
+
+
 def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tuple[int, str]:
     """Full-file structural + exact-integer + tolerant-float comparator.
     Returns (exit_code, report_text)."""
@@ -1617,6 +2117,12 @@ def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tup
                 samples.append(f"  {side_lbl} line {min(n_a, n_b) + k + 1}: {eln.decode('utf-8', 'replace')[:160]}")
 
     if bad_lines == 0:
+        if not _mesh_integer_fields_exact(path_sub, path_ref, ma, mb):
+            return 1, (
+                f"DIFF: float-for-integer or exact integer field mismatch ({n_a} lines)\n"
+                f"  msh_summary sub: {_msh41_summary(a)}\n"
+                f"  msh_summary ref: {_msh41_summary(b)}\n"
+            )
         sa, sb = _msh41_summary(a), _msh41_summary(b)
         if (sa is not None and not sa["valid"]) or (sb is not None and sb["valid"] and sa is None):
             return 1, (
