@@ -117,8 +117,11 @@ def _strip_comments(path: Path, source: bytes, *, strip_strings: bool) -> bytes:
     return pat.sub(repl, source)
 
 
-def _strip_for_includes(source: bytes) -> bytes:
+def _strip_for_includes(path: Path, source: bytes) -> bytes:
     """Keep line-start #include directives while stripping comments and string literals."""
+    spliced = re.sub(rb"\\\r?\n", b"", source)
+    no_comments = _strip_comments(path, spliced, strip_strings=False)
+
     def repl(m: re.Match[bytes]) -> bytes:
         if m.group("inc") is not None:
             return m.group("inc")
@@ -126,12 +129,12 @@ def _strip_for_includes(source: bytes) -> bytes:
             return b'""'
         return b" "
 
-    return _INCLUDE_LEX.sub(repl, source)
+    return _INCLUDE_LEX.sub(repl, no_comments)
 
 
 def banned_use(path: Path, source: bytes, *, check_code: bool = True) -> str | None:
     """Why the file uses third-party geometry, or None."""
-    if _BANNED_INCLUDE[0].search(_strip_for_includes(source)):
+    if _BANNED_INCLUDE[0].search(_strip_for_includes(path, source)):
         return _BANNED_INCLUDE[1]
     if not check_code:
         return None

@@ -71,9 +71,14 @@ def as_user(fn, *a):
         msg = json.loads(buf.decode("utf-8"))
     except (ValueError, UnicodeDecodeError) as e:
         raise OSError(f"invalid child IPC payload: {e}") from e
+    if not isinstance(msg, dict):
+        raise OSError("invalid child IPC payload: expected object")
     if not msg.get("ok"):
         raise OSError(str(msg.get("val", "child failed")))
-    return _decode_ipc(msg.get("val"))
+    try:
+        return _decode_ipc(msg.get("val"))
+    except (ValueError, TypeError) as e:
+        raise OSError(f"invalid child IPC value: {e}") from e
 
 
 def _read(path, limit: int = MAX_READ):

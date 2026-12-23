@@ -222,12 +222,16 @@ def run_case(case, rec_dir, args, master):
             continue
         err = TIMING.sub("", unfill(se.decode("utf-8", "replace")))
         msgs = "\n".join(l for l in err.splitlines() if MESSAGE.match(l))
+        after_err: str | None = None
         try:
             after = safeio.snapshot(work)
-        except OSError:
+        except OSError as e:
             after = {}
+            after_err = f"post-step snapshot failed: {e}"
         written = {unfill(p_) for p_, v in after.items() if before.get(p_) != v and not p_.startswith(home)}
         checks = {}
+        if after_err is not None:
+            checks["snapshot"] = (False, after_err)
         stab = gold["stable"]
         if stab["rc"]:
             checks["rc"] = (str(rc) == str(gold["rc"]), f"{rc} vs {gold['rc']}")
@@ -271,7 +275,10 @@ def run_case(case, rec_dir, args, master):
             checks["file:" + f] = compare(f, g, c)
         extra = sorted(w for w in written - set(gold["files"]) if not w.startswith("{DATA}/") and "/home/" not in w)
         if stab.get("same_file_set", True):
-            checks["no-extra-files"] = (not extra, ", ".join(extra)[:200])
+            if after_err is not None:
+                checks["no-extra-files"] = (False, after_err)
+            else:
+                checks["no-extra-files"] = (not extra, ", ".join(extra)[:200])
         ok = all(v[0] for v in checks.values())
         results.append({"ok": ok, "graded": gold.get("graded", True), "checks": {k: [bool(v[0]), str(v[1])[:300]] for k, v in checks.items()}})
     shutil.rmtree(work, ignore_errors=True)

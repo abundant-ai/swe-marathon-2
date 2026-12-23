@@ -23,12 +23,12 @@ VERIFIER_DIR = TESTS_DIR / "verifier"
 CUA_DIR = TESTS_DIR / "cua"
 
 sys.path.insert(0, str(VERIFIER_DIR))
-import compare  # noqa: E402
-import gui_grade  # noqa: E402
-import perf  # noqa: E402
-import replay  # noqa: E402
-import safeio  # noqa: E402
-import source  # noqa: E402
+import compare
+import gui_grade
+import perf
+import replay
+import safeio
+import source
 
 
 def _load_show():
@@ -717,7 +717,7 @@ def test_dockerfile_build_jobs_script(dockerfile: Path, tmp_path: Path) -> None:
         assert "--retry 5 --retry-all-errors" in text
     else:
         assert "manual.zip" not in text
-    m = re.search(r"RUN (printf '%s\\n'.*?> /usr/local/bin/build-jobs)", text, re.S)
+    m = re.search(r"RUN (printf '%s\\n'.*?> /usr/local/bin/build-jobs)", text, re.DOTALL)
     assert m, f"build-jobs snippet not found in {dockerfile}"
     gen_cmd = m.group(1).replace("\\\n", " ").replace("/usr/local/bin/build-jobs", str(tmp_path / "build-jobs"))
     subprocess.run(["sh", "-c", gen_cmd], check=True)
@@ -794,3 +794,17 @@ def test_static_hygiene_checks() -> None:
     instr = (TASK_ROOT / "instruction.md").read_text()
     hits = [w for w in re.findall(r"[A-Za-z]+", instr) if "reference" in w.lower()]
     assert all(w == "Preferences" for w in hits), f"unexpected 'reference' words in instruction.md: {hits}"
+
+
+def test_comment_obfuscated_include_and_fail_closed_snapshot() -> None:
+    import source
+
+    assert source.banned_use(Path("a.cpp"), b'/* */ #include "boost/geometry.hpp"\n') is not None
+    assert source.banned_use(Path("a.cpp"), b'#include /* */ "boost/geometry.hpp"\n') is not None
+    assert source.banned_use(Path("a.cpp"), b'#\\\ninclude "boost/geometry.hpp"\n') is not None
+    assert source.banned_use(Path("a.cpp"), b'const char* s = "#include <boost/geometry.hpp>";\n') is None
+
+    replay_src = (VERIFIER_DIR / "replay.py").read_text()
+    assert 'checks["snapshot"] = (False, after_err)' in replay_src
+    assert 'checks["no-extra-files"] = (False, after_err)' in replay_src
+

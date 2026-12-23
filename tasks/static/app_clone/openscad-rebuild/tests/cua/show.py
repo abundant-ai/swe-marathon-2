@@ -124,9 +124,14 @@ def _run_as_submission(fn, *args):
         msg = json.loads(buf.decode("utf-8"))
     except (ValueError, UnicodeDecodeError) as e:
         raise OSError(f"invalid submission reader IPC payload: {e}") from e
+    if not isinstance(msg, dict):
+        raise OSError("invalid submission reader IPC payload: expected object")
     if not msg.get("ok"):
         raise OSError(str(msg.get("val", "confined submission reader failed")))
-    return _decode_ipc(msg.get("val"))
+    try:
+        return _decode_ipc(msg.get("val"))
+    except (ValueError, TypeError) as e:
+        raise OSError(f"invalid submission reader IPC value: {e}") from e
 
 
 def _split_safe_rel(rel: str, *, allow_root: bool = False) -> tuple[list[str] | None, str]:
@@ -475,18 +480,12 @@ def compare_png_bytes(
 def _update_bounds(bounds: list[list[float]] | None, x: float, y: float, z: float) -> list[list[float]]:
     if bounds is None:
         return [[x, x], [y, y], [z, z]]
-    if x < bounds[0][0]:
-        bounds[0][0] = x
-    if x > bounds[0][1]:
-        bounds[0][1] = x
-    if y < bounds[1][0]:
-        bounds[1][0] = y
-    if y > bounds[1][1]:
-        bounds[1][1] = y
-    if z < bounds[2][0]:
-        bounds[2][0] = z
-    if z > bounds[2][1]:
-        bounds[2][1] = z
+    bounds[0][0] = min(bounds[0][0], x)
+    bounds[0][1] = max(bounds[0][1], x)
+    bounds[1][0] = min(bounds[1][0], y)
+    bounds[1][1] = max(bounds[1][1], y)
+    bounds[2][0] = min(bounds[2][0], z)
+    bounds[2][1] = max(bounds[2][1], z)
     return bounds
 
 
