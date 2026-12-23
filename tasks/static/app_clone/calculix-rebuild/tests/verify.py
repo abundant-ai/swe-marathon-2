@@ -31,7 +31,7 @@ RUN_UID, RUN_UIDS = 20001, 64
 BUILD_TIMEOUT = 2 * 3600
 GRADE_TIMEOUT = 3 * 3600
 GUI_TIMEOUT = 2 * 3600
-CUA_TIMEOUT = 2 * 3600
+CUA_TIMEOUT = 5 * 3600  # capped dynamically by _budget(deadline, CUA_TIMEOUT) inside VERIFIER_BUDGET
 PROGRESS_TIMEOUT = 1800
 # Overall internal deadline inside task.toml's 10h (36000 s) verifier timeout with a 30-min margin
 VERIFIER_BUDGET = 34200
