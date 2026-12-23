@@ -36,7 +36,7 @@ RUN set -eux; \
  # provenance-okay
  && curl $CURL_FLAGS -o lapack-3.12.1.tar.gz https://github.com/Reference-LAPACK/lapack/archive/refs/tags/v3.12.1.tar.gz \
  # provenance-okay
- && curl $CURL_FLAGS -o arpack-ng-3.9.1.tar.gz https://github.com/opencollab/arpack-ng/archive/refs/tags/v3.9.1.tar.gz \
+ && curl $CURL_FLAGS -o arpack-ng-3.9.1.tar.gz https://github.com/opencollab/arpack-ng/archive/refs/tags/3.9.1.tar.gz \
  && printf '%s\n' \
   'aacf7a861a3612f742171dfbe6e3dbecf4b1b59ddd1188f3a45fd51b25639005  ccx_2.24.src.tar.bz2' \
   '788bfafbfd2bf334af567b317decdd528129ecdcf7036a070cfd39076631531d  ccx_2.24.test.tar.bz2' \
