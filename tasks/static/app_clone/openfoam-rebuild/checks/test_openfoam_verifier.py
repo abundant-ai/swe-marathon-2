@@ -1964,3 +1964,451 @@ def test_prepare_source_multimember_decompression_is_linear_time(
     assert elapsed < 3.0, (
         f"multi-member archive screening took too long ({elapsed:.2f}s)"
     )
+
+
+# ---- Round-4 audit regressions ----
+
+
+def test_fingerprint_is_linear_time_and_token_equivalent() -> None:
+    """fingerprint() avoids O(N^2) backtracking on unclosed /*, ", ' while preserving digests."""
+    old_re = re.compile(
+        rb'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[\w]+|[^\s]',
+        re.DOTALL,
+    )
+
+    def old_fingerprint(src: bytes) -> str | None:
+        if b"\0" in src:
+            return None
+        toks = [t for t in old_re.findall(src) if not t.startswith((b"//", b"/*"))]
+        if len(toks) < 256:
+            return None
+        return hashlib.sha256(b"\0".join(toks)).hexdigest()
+
+    samples = [
+        b"".join(
+            f"/* block {i} */ scalar f{i}(scalar x) {{ const char* s = \"a\\\"b\"; char c = '\\''; return x + {i}; }} // tail\n".encode()
+            for i in range(40)
+        ),
+        b"int a = 1;\n" * 100 + b"/* unclosed comment with ' and \" inside",
+        b"int a = 1;\n" * 100 + b'"unclosed string \\" with /* comment */',
+        b"int a = 1;\n" * 100 + b"'unclosed char \\' with /*/ slash",
+    ]
+    for sample in samples:
+        assert S.fingerprint(sample) == old_fingerprint(sample)
+
+    adversarial = [
+        b"/*" * 40000,
+        b'"' + b'\\"' * 40000,
+        b"'" + b"\\'" * 40000,
+        (b'/* "\\"' + b" '\\'") * 15000,
+    ]
+    t0 = time.monotonic()
+    for blob in adversarial:
+        digest = S.fingerprint(blob)
+        assert digest is not None
+    elapsed = time.monotonic() - t0
+    assert elapsed < 2.0, f"fingerprint() took too long ({elapsed:.2f}s)"
+
+
+def test_scan_tar_bytes_zero_copy_linear_time_on_concatenated_streams(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Concatenated tar streams scan and rewrite in O(N) time without O(N^2) BytesIO suffix copies."""
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text("")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    def single_stream(member_name: str, payload: bytes) -> bytes:
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:") as t:
+            info = tarfile.TarInfo(member_name)
+            info.size = len(payload)
+            t.addfile(info, io.BytesIO(payload))
+        # Strip standard 10 KiB trailing zero pad down to the 2-block EOF marker (2048 B total).
+        raw = buf.getvalue()
+        return raw[:1024] + b"\x00" * 1024
+
+    unit_clean = single_stream("ok.txt", b"ok\n")
+    unit_pyc = single_stream("stale.pyc", importlib.util.MAGIC_NUMBER + b"\x00" * 16)
+    concat_blob = unit_clean * 2000 + unit_pyc + unit_clean * 500
+
+    app = tmp_path / "concat_tar_linear"
+    app.mkdir()
+    tar_path = app / "many.tar"
+    tar_path.write_bytes(concat_blob)
+
+    t0 = time.monotonic()
+    assert S.prepare_source(app) is None
+    elapsed = time.monotonic() - t0
+    assert elapsed < 3.0, (
+        f"concatenated tar scan/rewrite took too long ({elapsed:.2f}s)"
+    )
+    assert tar_path.exists()
+    with tarfile.open(tar_path, "r:") as t:
+        names = t.getnames()
+    assert len(names) == 2500
+    assert "stale.pyc" not in names
+
+
+def test_prepare_source_bounds_unnamed_lzma_probe_ram_and_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unnamed .lzma probe uses 64 KiB max_length, shares probe budget, and catches unnamed bombs."""
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text("")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    # 1. Verify probe never passes max_length > _CHUNK_SIZE (64 KiB) even with 4 GiB default budget.
+    seen_max_lengths: list[int] = []
+    real_dec_cls = lzma.LZMADecompressor
+
+    class TrackingDecompressor:
+        def __init__(self, *args, **kwargs):
+            self._inner = real_dec_cls(*args, **kwargs)
+
+        def decompress(self, data, max_length=-1):
+            seen_max_lengths.append(max_length)
+            return self._inner.decompress(data, max_length=max_length)
+
+        def __getattr__(self, item):
+            return getattr(self._inner, item)
+
+    monkeypatch.setattr(S.lzma, "LZMADecompressor", TrackingDecompressor)
+    app_track = tmp_path / "lzma_chunk_cap"
+    app_track.mkdir()
+    (app_track / "unnamed.dat").write_bytes(
+        lzma.compress(b"A" * 200_000, format=lzma.FORMAT_ALONE)
+    )
+    assert S.prepare_source(app_track) is None
+    assert seen_max_lengths and max(seen_max_lengths) <= S._CHUNK_SIZE
+    monkeypatch.setattr(S.lzma, "LZMADecompressor", real_dec_cls)
+
+    # 2. With tight _MAX_UNPACKED: unnamed .lzma bomb (top-level and nested in tar) is rejected,
+    # while a clean unnamed .lzma under the limit still passes without probe double-charging.
+    monkeypatch.setattr(S, "_MAX_UNPACKED", 16384)
+
+    ok_app = tmp_path / "lzma_unnamed_ok"
+    ok_app.mkdir()
+    (ok_app / "clean.dat").write_bytes(
+        lzma.compress(b"B" * 12000, format=lzma.FORMAT_ALONE)
+    )
+    assert S.prepare_source(ok_app) is None
+
+    bomb_bytes = lzma.compress(b"\x00" * 65536, format=lzma.FORMAT_ALONE)
+    bomb_app = tmp_path / "lzma_unnamed_bomb"
+    bomb_app.mkdir()
+    (bomb_app / "bomb.bin").write_bytes(bomb_bytes)
+    rej = S.prepare_source(bomb_app)
+    assert rej is not None and "unsupported or unreadable archive" in rej
+
+    nested_app = tmp_path / "lzma_nested_bomb"
+    nested_app.mkdir()
+    (nested_app / "wrap.tar").write_bytes(_make_tar_bytes([("inner.bin", bomb_bytes)]))
+    rej_nested = S.prepare_source(nested_app)
+    assert rej_nested is not None and "unsupported or unreadable archive" in rej_nested
+
+    # 3. Shared probe budget bounds cumulative work across multiple truncated LZMA-looking blobs.
+    trunc_blob = lzma.compress(b"\x00" * 65536, format=lzma.FORMAT_ALONE)
+    # Truncate so each individual file fails EOF after decoding ~8 KiB.
+    # Find a prefix that decodes between 2 KiB and 12 KiB without reaching EOF.
+    chosen = None
+    for cut in range(20, len(trunc_blob)):
+        cand = trunc_blob[:cut]
+        d = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE)
+        try:
+            out = d.decompress(cand, max_length=12000)
+        except lzma.LZMAError:
+            continue
+        if not d.eof and len(out) >= 4000:
+            chosen = cand
+            break
+    assert chosen is not None
+    multi_trunc = tmp_path / "lzma_shared_probe_budget"
+    multi_trunc.mkdir()
+    for i in range(10):
+        (multi_trunc / f"fake_{i:02d}.bin").write_bytes(chosen)
+    rej_probe = S.prepare_source(multi_trunc)
+    assert rej_probe is not None and "unsupported or unreadable archive" in rej_probe
+
+
+def test_prepare_source_pax_tar_rewrite_drops_stale_size_header(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rewriting a PAX tar member whose size shrinks strips stale PAX 'size' so tar stays valid."""
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text("")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w") as z:
+        z.writestr("lib.py", b"x = 42\n")
+        z.writestr("stale.pyc", importlib.util.MAGIC_NUMBER + b"\x00" * 2048)
+    inner_zip = zbuf.getvalue()
+
+    tbuf = io.BytesIO()
+    with tarfile.open(fileobj=tbuf, mode="w:", format=tarfile.PAX_FORMAT) as t:
+        info1 = tarfile.TarInfo("deps/mixed.zip")
+        info1.size = len(inner_zip)
+        info1.pax_headers = {"size": str(len(inner_zip)), "comment": "clean pax"}
+        t.addfile(info1, io.BytesIO(inner_zip))
+
+        tail_payload = b"int tail_fn() { return 7; }\n"
+        info2 = tarfile.TarInfo("src/tail.C")
+        info2.size = len(tail_payload)
+        t.addfile(info2, io.BytesIO(tail_payload))
+
+    app = tmp_path / "pax_rewrite"
+    app.mkdir()
+    tar_path = app / "bundle.tar"
+    tar_path.write_bytes(tbuf.getvalue())
+
+    assert S.prepare_source(app) is None
+    assert tar_path.exists()
+    with tarfile.open(tar_path, "r:") as t:
+        members = {m.name: m for m in t.getmembers()}
+        assert list(members.keys()) == ["deps/mixed.zip", "src/tail.C"]
+        rewritten_zip = t.extractfile(members["deps/mixed.zip"]).read()
+        assert len(rewritten_zip) == members["deps/mixed.zip"].size
+        assert len(rewritten_zip) < len(inner_zip)
+        assert "size" not in members["deps/mixed.zip"].pax_headers
+        assert t.extractfile(members["src/tail.C"]).read() == tail_payload
+    with zipfile.ZipFile(io.BytesIO(rewritten_zip), "r") as z:
+        assert z.namelist() == ["lib.py"]
+        assert z.read("lib.py") == b"x = 42\n"
+
+
+def test_prepare_source_screens_zip_directory_entry_payloads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ZIP directory entries with non-empty or trailing payloads are screened/rejected."""
+    upstream_src = "".join(
+        f"scalar f{i}(scalar x) {{ return x * {i} + 1; }}\n" for i in range(40)
+    )
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text(S.fingerprint(upstream_src.encode()) + "\n")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    # 1. Clean empty directories (both STORED and DEFLATED) pass.
+    clean_app = tmp_path / "zip_clean_dirs"
+    clean_app.mkdir()
+    zclean = io.BytesIO()
+    with zipfile.ZipFile(zclean, "w") as z:
+        zi_stored = zipfile.ZipInfo("stored_dir/")
+        zi_stored.compress_type = zipfile.ZIP_STORED
+        z.writestr(zi_stored, b"")
+        zi_defl = zipfile.ZipInfo("defl_dir/")
+        zi_defl.compress_type = zipfile.ZIP_DEFLATED
+        z.writestr(zi_defl, b"")
+        z.writestr("stored_dir/a.txt", b"ok\n")
+    (clean_app / "clean.zip").write_bytes(zclean.getvalue())
+    assert S.prepare_source(clean_app) is None
+
+    # 2. Directory entry carrying upstream source is rejected as upstream copy.
+    copy_app = tmp_path / "zip_dir_copy"
+    copy_app.mkdir()
+    zcopy = io.BytesIO()
+    with zipfile.ZipFile(zcopy, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("src/", upstream_src.encode())
+        z.writestr("ok.txt", b"ok\n")
+    (copy_app / "copy.zip").write_bytes(zcopy.getvalue())
+    rej_copy = S.prepare_source(copy_app)
+    assert rej_copy is not None and "upstream" in rej_copy
+
+    # 3. Directory entry carrying ELF or arbitrary non-empty payload is rejected as opaque.
+    for label, payload in (
+        ("elf", b"\x7fELF" + b"\x00" * 32),
+        ("text", b"hidden payload\n"),
+    ):
+        app = tmp_path / f"zip_dir_{label}"
+        app.mkdir()
+        zbuf = io.BytesIO()
+        with zipfile.ZipFile(zbuf, "w") as z:
+            z.writestr("evil/", payload)
+            z.writestr("ok.txt", b"ok\n")
+        (app / "bad.zip").write_bytes(zbuf.getvalue())
+        rej = S.prepare_source(app)
+        assert rej is not None and "unsupported or unreadable archive" in rej
+
+    # 4. Deflated directory entry with file_size=0 and hidden trailing bytes after empty deflate.
+    sneaky_app = tmp_path / "zip_dir_deflate_trail"
+    sneaky_app.mkdir()
+    fname = b"sneaky/"
+    comp = b"\x03\x00\x7fELF1234"  # valid empty deflate + 8 hidden bytes
+    lh = (
+        struct.pack(
+            "<4sHHHHHIIIHH",
+            b"PK\x03\x04",
+            20,
+            0,
+            zipfile.ZIP_DEFLATED,
+            0,
+            0,
+            0,
+            len(comp),
+            0,
+            len(fname),
+            0,
+        )
+        + fname
+        + comp
+    )
+    cd = (
+        struct.pack(
+            "<4sHHHHHHIIIHHHHHII",
+            b"PK\x01\x02",
+            20,
+            20,
+            0,
+            zipfile.ZIP_DEFLATED,
+            0,
+            0,
+            0,
+            len(comp),
+            0,
+            len(fname),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        )
+        + fname
+    )
+    eocd = struct.pack("<4sHHHHIIH", b"PK\x05\x06", 0, 0, 1, 1, len(cd), len(lh), 0)
+    (sneaky_app / "sneaky.zip").write_bytes(lh + cd + eocd)
+    rej_sneaky = S.prepare_source(sneaky_app)
+    assert rej_sneaky is not None and "unsupported or unreadable archive" in rej_sneaky
+
+
+def test_prepare_source_tar_checksum_allows_cpp_with_ustar_at_offset_257(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CFD C++ source containing 'ustar' at byte 257 is not misclassified as an opaque tar."""
+    upstream_src = "".join(
+        f"scalar f{i}(scalar x) {{ return x * {i} + 1; }}\n" for i in range(40)
+    )
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text(S.fingerprint(upstream_src.encode()) + "\n")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    prefix = b"// wall function implementation\n"
+    pad = b" " * (257 - len(prefix) - len(b"constexpr double "))
+    cpp_src = (
+        prefix
+        + pad
+        + b"constexpr double ustar = 0.25;\n"
+        + b"double yPlus(double y, double nu) { return y * ustar / nu; }\n" * 10
+    )
+    assert cpp_src[257:262] == b"ustar"
+    assert len(cpp_src) >= 512
+
+    app = tmp_path / "cpp_ustar"
+    app.mkdir()
+    src_file = app / "wallFunction.C"
+    src_file.write_bytes(cpp_src)
+    assert S.prepare_source(app) is None
+    assert src_file.read_bytes() == cpp_src
+
+    # Upstream copy with 'ustar' inside a leading comment at offset 257 is still caught as copy.
+    comment_prefix = b"// "
+    comment_pad = b"x" * (257 - len(comment_prefix))
+    upstream_with_ustar = (
+        comment_prefix + comment_pad + b"ustar\n" + upstream_src.encode()
+    )
+    assert upstream_with_ustar[257:262] == b"ustar"
+    copy_app = tmp_path / "cpp_ustar_copy"
+    copy_app.mkdir()
+    (copy_app / "wallFunction.C").write_bytes(upstream_with_ustar)
+    rej = S.prepare_source(copy_app)
+    assert rej is not None and "upstream" in rej
+
+
+def test_prepare_source_xz_stream_padding_and_small_clean_gzip_fextra(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Legal 4-byte XZ stream padding and small clean gzip FEXTRA pass; bad forms reject."""
+    upstream_src = "".join(
+        f"scalar f{i}(scalar x) {{ return x * {i} + 1; }}\n" for i in range(40)
+    )
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text(S.fingerprint(upstream_src.encode()) + "\n")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    xz1 = lzma.compress(b"part1\n", format=lzma.FORMAT_XZ)
+    xz2 = lzma.compress(b"part2\n", format=lzma.FORMAT_XZ)
+
+    # 1. Legal 4-byte and 8-byte XZ NUL stream padding between and after streams passes.
+    xz_ok_app = tmp_path / "xz_pad_ok"
+    xz_ok_app.mkdir()
+    (xz_ok_app / "padded.xz").write_bytes(
+        xz1 + b"\x00\x00\x00\x00" + xz2 + b"\x00\x00\x00\x00\x00\x00\x00\x00"
+    )
+    assert S.prepare_source(xz_ok_app) is None
+
+    # Upstream copy in stream 2 after legal 4-byte padding is still caught.
+    xz_copy_app = tmp_path / "xz_pad_copy"
+    xz_copy_app.mkdir()
+    (xz_copy_app / "copy.xz").write_bytes(
+        lzma.compress(b"// header\n", format=lzma.FORMAT_XZ)
+        + b"\x00\x00\x00\x00"
+        + lzma.compress(upstream_src.encode(), format=lzma.FORMAT_XZ)
+    )
+    rej_xz_copy = S.prepare_source(xz_copy_app)
+    assert rej_xz_copy is not None and "upstream" in rej_xz_copy
+
+    # Illegal non-multiple-of-4 NUL padding or trailing ELF after 4-byte NUL padding rejects.
+    for label, blob in (
+        ("nul1", xz1 + b"\x00"),
+        ("nul3", xz1 + b"\x00\x00\x00"),
+        ("nul5", xz1 + b"\x00" * 5),
+        ("pad_then_elf", xz1 + b"\x00\x00\x00\x00\x7fELF" + b"\x00" * 8),
+    ):
+        app = tmp_path / f"xz_bad_{label}"
+        app.mkdir()
+        (app / "bad.xz").write_bytes(blob)
+        rej = S.prepare_source(app)
+        assert rej is not None and "unsupported or unreadable archive" in rej, label
+
+    # 2. Small clean gzip FEXTRA (bgzip RFC 1952 subfield and short UTF-8 metadata) passes.
+    gz_ok_app = tmp_path / "gz_fextra_ok"
+    gz_ok_app.mkdir()
+    (gz_ok_app / "bgz.gz").write_bytes(
+        _make_gzip_with_meta(b"ok\n", extra=b"BC\x02\x00\x1b\x00")
+    )
+    (gz_ok_app / "ascii.gz").write_bytes(
+        _make_gzip_with_meta(b"ok\n", extra=b"creator=openfoam-test")
+    )
+    assert S.prepare_source(gz_ok_app) is None
+
+    # Large, binary-garbage, embedded-ELF-subfield, or upstream-copy FEXTRA rejects.
+    gz_bad_cases = [
+        ("oversized", _make_gzip_with_meta(b"ok\n", extra=b"a" * 257), "unsupported"),
+        (
+            "subfield_elf",
+            _make_gzip_with_meta(b"ok\n", extra=b"XX\x14\x00\x7fELF" + b"\x00" * 16),
+            "unsupported",
+        ),
+        (
+            "binary_garbage",
+            _make_gzip_with_meta(b"ok\n", extra=b"\xff\xfe\xfd\x00" * 8),
+            "unsupported",
+        ),
+        (
+            "upstream_copy",
+            _make_gzip_with_meta(b"ok\n", extra=upstream_src.encode()),
+            "upstream",
+        ),
+    ]
+    for label, blob, expected_msg in gz_bad_cases:
+        app = tmp_path / f"gz_fextra_bad_{label}"
+        app.mkdir()
+        (app / "bad.gz").write_bytes(blob)
+        rej = S.prepare_source(app)
+        assert rej is not None and expected_msg in rej, label

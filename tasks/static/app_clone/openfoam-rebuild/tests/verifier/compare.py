@@ -22,7 +22,7 @@ from . import foamfile as ff
 from . import normalise as N
 
 _NUM = re.compile(
-    r"(?<![\w.])[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?(?![\w]|\.(?:[\w.]))"
+    r"(?<![\w.])[-+]?(?:\d+(?:\.\d+|\.(?=[eE][+-]?\d))?|\.\d+)(?:[eE][+-]?\d+)?(?![\w]|\.(?:[\w.]))"
 )
 _BINARY_REL = 1e-12
 MAX_REPORTED = 20
@@ -194,23 +194,44 @@ def _walk(
             return
         if g.texts is not None:
             units = np.nan_to_num(g.texts)
+            g_num: np.ndarray = g.data
+            c_num: np.ndarray = c.data
             if c.texts is not None:
                 # An expected integer written by the candidate as a decimal has
                 # a six-significant-digit allowance only below one million.
-                magnitude = np.abs(g.data.astype(float))
                 decimal = np.isnan(g.texts) & ~np.isnan(c.texts)
-                relaxed = decimal & (magnitude > 0) & (magnitude < 1e6)
-                units[relaxed] = 10.0 ** (np.floor(np.log10(magnitude[relaxed])) - 5)
+                relaxed = np.zeros_like(decimal)
+                if decimal.any():
+                    for idx in np.argwhere(decimal):
+                        ti = tuple(idx)
+                        val = abs(g.data[ti])
+                        if 0 < val < 1e6:
+                            relaxed[ti] = True
+                            units[ti] = 10.0 ** (np.floor(np.log10(float(val))) - 5)
                 exact = np.isnan(g.texts) & ~relaxed
-                if (
-                    path not in tols
-                    and not calibrating
-                    and not np.array_equal(
+                if path not in tols and exact.any():
+                    if not np.array_equal(
                         g.data[exact].astype(object), c.data[exact].astype(object)
-                    )
-                ):
-                    res.fail(path, "integer list differs")
-                    return
+                    ):
+                        if calibrating:
+                            res.spread(
+                                path,
+                                float(
+                                    np.abs(
+                                        g.data[exact].astype(object)
+                                        - c.data[exact].astype(object)
+                                    ).max()
+                                ),
+                            )
+                            res.int_paths.add(path)
+                        else:
+                            res.fail(path, "integer list differs")
+                            return
+                    if g.data.dtype == object or c.data.dtype == object:
+                        g_num = np.where(exact, 0.0, g.data)
+                        c_num = np.where(exact, 0.0, c.data)
+            _numbers(path, g_num, c_num, units, tols, res, calibrating)
+            return
         elif g.is_int:
             units = 0.0
         else:
@@ -378,6 +399,10 @@ def _compare_raw(
     prefix: str,
     calibrating: bool,
 ) -> Result:
+    if b"\x00" in gd or b"\x00" in cd:
+        if gd != cd:
+            res.fail(prefix, "binary file differs")
+        return res
     try:
         gt, ct = gd.decode("utf-8"), cd.decode("utf-8")
     except UnicodeDecodeError:
@@ -509,6 +534,9 @@ def compare_file(
             cd = f.read()
         return _compare_foam(g, cd, tols, res, prefix, calibrating, decompress=False)
     if cand_size > cap:
+        if b"\x00" in gd:
+            res.fail(prefix, "binary file differs")
+            return res
         try:
             gd.decode("utf-8")
         except UnicodeDecodeError:

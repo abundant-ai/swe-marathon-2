@@ -668,3 +668,78 @@ def test_foamfile_gunzip_multimember_is_linear_time() -> None:
     elapsed = time.monotonic() - t0
     assert out == b"FoamFile { }\n"
     assert elapsed < 2.0, f"_gunzip took too long ({elapsed:.2f}s)"
+
+
+def test_trailing_dot_scientific_notation_matches_without_relaxing_integers() -> None:
+    """Scientific notation like 1.e-05 matches 1e-05 while sentence-ending integers stay exact."""
+    assert C.compare_lines(["p = 1.e-05"], ["p = 1e-05"]).ok
+    assert C.compare_lines(["p = 1e-05"], ["p = 1.e-05"]).ok
+    assert C.compare_lines(["p = 1.e-05"], ["p = 1.00001e-05"]).ok
+    assert C.compare_lines(["p = 1.E+05"], ["p = 1e+05"]).ok
+    assert not C.compare_lines(["p = 1.e-05"], ["p = 2.e-05"]).ok
+    assert not C.compare_lines(["p = 1.e-05"], ["p = 2e-05"]).ok
+    # Trailing dot without exponent digits after an integer must remain exact text.
+    assert not C.compare_lines(["Found 2."], ["Found 3."]).ok
+    assert C.compare_lines(["Found 2."], ["Found 2."]).ok
+    assert not C.compare_lines(["tag 1.e"], ["tag 2.e"]).ok
+
+
+def test_nul_containing_binary_files_compare_byte_for_byte(tmp_path: Path) -> None:
+    """Files with NUL bytes (e.g. binary STL) are never compared with text numeric tolerance."""
+    import gzip
+
+    ref = tmp_path / "ref.stl"
+    same = tmp_path / "same.stl"
+    diff = tmp_path / "diff.stl"
+    payload = b"solid\x00" + b"\x00" * 74 + b"1.5"
+    ref.write_bytes(payload)
+    same.write_bytes(payload)
+    diff.write_bytes(b"solid\x00" + b"\x00" * 74 + b"1.6")
+
+    assert C.compare_file(ref, same).ok
+    res = C.compare_file(ref, diff)
+    assert not res.ok and "binary file differs" in res.mismatches[0]
+
+    # Same protection applies after gunzipping .stl.gz files.
+    ref_gz = tmp_path / "ref.stl.gz"
+    diff_gz = tmp_path / "diff.stl.gz"
+    ref_gz.write_bytes(gzip.compress(payload))
+    diff_gz.write_bytes(gzip.compress(b"solid\x00" + b"\x00" * 74 + b"1.6"))
+    res_gz = C.compare_file(ref_gz, diff_gz)
+    assert not res_gz.ok and "binary file differs" in res_gz.mismatches[0]
+
+
+def test_mixed_numeric_lists_preserve_large_integer_precision(tmp_path: Path) -> None:
+    """Mixed integer/float FoamFile lists do not lose precision on integers above 2^53."""
+    head = "FoamFile { version 2.0; format ascii; class dictionary; object d; }\n"
+
+    def write(name: str, body: str) -> Path:
+        p = tmp_path / name
+        p.write_text(head + body)
+        return p
+
+    ref = write("ref", "coeffs (9007199254740992 0.5);\n")
+    diff_int = write("diff_int", "coeffs (9007199254740993 0.5);\n")
+    diff_float_ok = write("diff_float_ok", "coeffs (9007199254740992 0.6);\n")
+    diff_float_bad = write("diff_float_bad", "coeffs (9007199254740992 0.9);\n")
+
+    assert not C.compare_file(ref, diff_int).ok
+    assert not C.compare_file(
+        diff_int, write("float_cand", "coeffs (9007199254740992.0 0.5);\n")
+    ).ok
+    assert C.compare_file(ref, diff_float_ok).ok
+    assert not C.compare_file(ref, diff_float_bad).ok
+
+    # 2D stacked mixed lists (int64 row + float64 row) also preserve large integer precision.
+    ref_2d = write("ref_2d", "rows ((9007199254740992 1) (0.5 2.0));\n")
+    diff_2d = write("diff_2d", "rows ((9007199254740993 1) (0.5 2.0));\n")
+    assert C.compare_file(ref_2d, ref_2d).ok
+    assert not C.compare_file(ref_2d, diff_2d).ok
+
+    # Huge (> float64 max) integer inside a mixed list compares cleanly without OverflowError.
+    huge = 2**1050
+    ref_huge = write("ref_huge", f"coeffs ({huge} 0.5);\n")
+    same_huge = write("same_huge", f"coeffs ({huge} 0.6);\n")
+    diff_huge = write("diff_huge", f"coeffs ({huge + 1} 0.5);\n")
+    assert C.compare_file(ref_huge, same_huge).ok
+    assert not C.compare_file(ref_huge, diff_huge).ok

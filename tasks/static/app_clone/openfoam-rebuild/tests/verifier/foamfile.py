@@ -552,6 +552,7 @@ def _decimals(t: str) -> int:
 
 
 FLOAT_ZERO = 1e-15
+_EXACT_FLOAT_INT = 1 << 53
 
 
 def unit(t: str, float_field: bool = False) -> float:
@@ -590,20 +591,40 @@ def _as_array(kind: str, items: list) -> Arr | Seq:
     if kind == "(" and items:
         if all(isinstance(x, Num) for x in items):
             integral = all(x.is_int for x in items)
+            if integral:
+                data = np.array([int(x.text) for x in items])
+            elif any(x.is_int and abs(x.value) >= _EXACT_FLOAT_INT for x in items):
+                data = np.array(
+                    [int(x.text) if x.is_int else x.value for x in items],
+                    dtype=object,
+                )
+            else:
+                data = np.array([x.value for x in items])
             return Arr(
-                np.array(
-                    [int(x.text) for x in items]
-                    if integral
-                    else [x.value for x in items]
-                ),
+                data,
                 integral and not any(x.float_field for x in items),
                 np.array([unit(x.text, x.float_field) for x in items]),
             )
         if all(isinstance(x, Arr) and x.data.ndim == 1 for x in items):
             k = len(items[0].data)
             if k and all(len(x.data) == k for x in items):
+                has_float = any(x.data.dtype.kind == "f" for x in items)
+                has_large_int = any(
+                    x.data.dtype.kind in "iu"
+                    and bool(
+                        np.any(
+                            (x.data >= _EXACT_FLOAT_INT) | (x.data <= -_EXACT_FLOAT_INT)
+                        )
+                    )
+                    for x in items
+                )
+                arrays = (
+                    [x.data.astype(object) for x in items]
+                    if has_float and has_large_int
+                    else [x.data for x in items]
+                )
                 return Arr(
-                    np.stack([x.data for x in items]),
+                    np.stack(arrays),
                     all(x.is_int for x in items),
                     np.stack([x.texts for x in items]),
                 )
