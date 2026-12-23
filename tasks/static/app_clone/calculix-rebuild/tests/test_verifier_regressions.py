@@ -3233,29 +3233,29 @@ class TestRound6AuditRegressions(unittest.TestCase):
                     cua_broker.submission_snapshot(broker.cua_root, broker.sub_uid), owner=r_ccx
                 )
 
-            self.assertEqual(r_cgx["bytes"], 600)
+            self.assertEqual(r_cgx["bytes"], 400)
             self.assertEqual(broker.shared_paths, {})
-            # pre.msh retains its pre-overlap high-water mark (300); overlap files remain
+            # pre.msh is reconciled down to its live retained size (100); overlap files remain
             # in overlap_pools until claimed by solo writes rather than being credited for free.
-            self.assertEqual(r_cgx["paths"]["sub/pre.msh"], 300)
+            self.assertEqual(r_cgx["paths"]["sub/pre.msh"], 100)
             self.assertNotIn("sub/mesh.msh", r_cgx["paths"])
             self.assertFalse((ux_dir / "over_limit.txt").exists())
 
             # Rewriting mesh.msh in-place and via atomic replace at same size (650) credits back
-            # the overlap pool (300 + 650 = 950 <= 1000) and must NOT double-charge across rewrites.
+            # the overlap pool (100 + 650 = 750 <= 1000) and must NOT double-charge across rewrites.
             mesh.write_bytes(b"N" * 650)
             os.utime(mesh, ns=(3_000_000_000, 3_000_000_000))
             with broker.quota_lock:
                 broker._account_quota_locked(cua_broker.submission_snapshot(broker.cua_root, broker.sub_uid))
             self.assertEqual(r_cgx["paths"]["sub/mesh.msh"], 650)
-            self.assertEqual(r_cgx["bytes"], 950)
+            self.assertEqual(r_cgx["bytes"], 750)
             tmp_mesh = sub_dir / ".mesh.tmp"
             tmp_mesh.write_bytes(b"O" * 650)
             tmp_mesh.replace(mesh)
             os.utime(mesh, ns=(4_000_000_000, 4_000_000_000))
             with broker.quota_lock:
                 broker._account_quota_locked(cua_broker.submission_snapshot(broker.cua_root, broker.sub_uid))
-            self.assertEqual(r_cgx["bytes"], 950)
+            self.assertEqual(r_cgx["bytes"], 750)
             self.assertFalse((ux_dir / "over_limit.txt").exists())
 
             # Growing mesh.msh past the high-water mark (650 -> 1150) MUST still flag
@@ -3487,6 +3487,201 @@ class TestRound7AuditRegressions(unittest.TestCase):
                 b6._account_quota_locked(cua_broker.submission_snapshot(b6.cua_root, b6.sub_uid), owner=r_cgx6)
             self.assertEqual(r_cgx6["bytes"], 800)
             self.assertFalse((ux6 / "over_limit.txt").exists())
+
+
+class TestRound8AuditRegressions(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="r8-audit-"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _make_broker(self, name: str):
+        import os
+
+        base = self.tmp / name
+        cua_root = base / "cua"
+        sub_dir = cua_root / "sub"
+        ux_dir = base / "ux"
+        sub_dir.mkdir(parents=True)
+        ux_dir.mkdir(parents=True)
+        return cua_broker.Broker(str(ux_dir), cua_root=str(cua_root), sub_uid=os.getuid()), sub_dir, ux_dir
+
+    # ---- Codex R8 #1: _overlap_lower_bound is monotone on repeated/bridge overlap groups ----
+    def test_cua_broker_overlap_lower_bound_monotone_on_repeated_and_bridge_pools(self):
+        import os
+
+        with mock.patch.object(cua_broker, "MAX_START_BYTES", 1024):
+            # Exact Codex R8 #1 repro: three sequential overlaps on path groups X, X, Y
+            # (each 7x200 = 1400, cap 1024 -> 376 unabsorbed) plus 2x200 = 400 solo files ->
+            # lower bound MUST be 752 + 400 = 1152 > 1024 and MUST flag!
+            b, sub, ux = self._make_broker("r8_repeated_x_x_y")
+            with b.quota_lock:
+                b._account_quota_locked(cua_broker.submission_snapshot(b.cua_root, b.sub_uid))
+                r_cgx = {"op": "run-submission", "bytes": 0, "flagged": False, "paths": {}, "overlap_pools": []}
+                b.active_runs.append(r_cgx)
+
+            # Overlap 1 on path group X (7 x 200 = 1400)
+            with b.quota_lock:
+                b._account_quota_locked(cua_broker.submission_snapshot(b.cua_root, b.sub_uid))
+                r_ccx1 = {"op": "run-submission-ccx", "bytes": 0, "flagged": False, "paths": {}, "overlap_pools": []}
+                b.active_runs.append(r_ccx1)
+            for i in range(7):
+                p = sub / f"x_{i}.bin"
+                p.write_bytes(b"1" * 200)
+                os.utime(p, ns=(1_000_000_000, 1_000_000_000))
+            with b.quota_lock:
+                b._account_quota_locked(cua_broker.submission_snapshot(b.cua_root, b.sub_uid), owner=r_ccx1)
+            self.assertEqual(r_cgx["bytes"], 376)
+
+            # Overlap 2 repeating path group X (7 x 200 = 1400 rewritten)
+            with b.quota_lock:
+                b._account_quota_locked(cua_broker.submission_snapshot(b.cua_root, b.sub_uid))
+                r_ccx2 = {"op": "run-submission-ccx", "bytes": 0, "flagged": False, "paths": {}, "overlap_pools": []}
+                b.active_runs.append(r_ccx2)
+            for i in range(7):
+                p = sub / f"x_{i}.bin"
+                p.write_bytes(b"2" * 200)
+                os.utime(p, ns=(2_000_000_000, 2_000_000_000))
+            with b.quota_lock:
+                b._account_quota_locked(cua_broker.submission_snapshot(b.cua_root, b.sub_uid), owner=r_ccx2)
+            self.assertEqual(r_cgx["bytes"], 376)
+
+            # Overlap 3 on disjoint path group Y (7 x 200 = 1400) -> lower bound MUST rise to 752
+            with b.quota_lock:
+                b._account_quota_locked(cua_broker.submission_snapshot(b.cua_root, b.sub_uid))
+                r_ccx3 = {"op": "run-submission-ccx", "bytes": 0, "flagged": False, "paths": {}, "overlap_pools": []}
+                b.active_runs.append(r_ccx3)
+            for i in range(7):
+                p = sub / f"y_{i}.bin"
+                p.write_bytes(b"3" * 200)
+                os.utime(p, ns=(3_000_000_000, 3_000_000_000))
+            with b.quota_lock:
+                b._account_quota_locked(cua_broker.submission_snapshot(b.cua_root, b.sub_uid), owner=r_ccx3)
+            self.assertEqual(r_cgx["bytes"], 752)
+            self.assertFalse((ux / "over_limit.txt").exists())
+
+            # CGX solo writes 2 x 200 = 400 -> 752 + 400 = 1152 > 1024 -> MUST FLAG!
+            for i in range(2):
+                (sub / f"solo_{i}.bin").write_bytes(b"S" * 200)
+            with b.quota_lock:
+                b._account_quota_locked(cua_broker.submission_snapshot(b.cua_root, b.sub_uid), owner=r_cgx)
+            self.assertGreaterEqual(r_cgx["bytes"], 1152)
+            self.assertTrue((ux / "over_limit.txt").exists())
+
+        # Bridge-pool monotonicity: a higher-unabsorbed bridge pool touching 1 file from each
+        # of 6 disjoint pools (6 x 176 = 1056) must NEVER reduce the bound in either order.
+        disjoint = [
+            {"contrib": {f"p{p}_{i}": 200 for i in range(6)}, "absorbed_cap": 1024}
+            for p in range(6)
+        ]
+        bridge = {
+            "contrib": {**{f"p{p}_0": 200 for p in range(6)}, "extra": 200},
+            "absorbed_cap": 1024,
+        }
+        self.assertEqual(cua_broker.Broker._overlap_lower_bound(disjoint), 1056)
+        self.assertGreaterEqual(cua_broker.Broker._overlap_lower_bound([bridge, *disjoint]), 1056)
+        self.assertGreaterEqual(cua_broker.Broker._overlap_lower_bound([*disjoint, bridge]), 1056)
+
+        # Triangle fractional overlap: 3 pairs over {a, b, c} (each 200, cap 100 -> u=300) -> exact 450.
+        tri = [
+            {"contrib": {"a": 200, "b": 200}, "absorbed_cap": 100},
+            {"contrib": {"b": 200, "c": 200}, "absorbed_cap": 100},
+            {"contrib": {"c": 200, "a": 200}, "absorbed_cap": 100},
+        ]
+        self.assertEqual(cua_broker.Broker._overlap_lower_bound(tri), 450)
+
+    # ---- Codex R8 #2: deleted & truncated temporary files free quota (retained-file semantics) ----
+    def test_cua_broker_reconciles_deleted_and_truncated_temp_files(self):
+        with mock.patch.object(cua_broker, "MAX_START_BYTES", 1024):
+            # (a) Exact Codex R8 #2 repro: write 3x200 temp files (600), delete all 3, write
+            # 3 differently named 200-byte files (600) -> retained never > 600 -> MUST PASS!
+            b1, sub1, ux1 = self._make_broker("r8_deleted_temps_pass")
+            with b1.quota_lock:
+                b1._account_quota_locked(cua_broker.submission_snapshot(b1.cua_root, b1.sub_uid))
+                r1 = {"op": "run-submission", "bytes": 0, "flagged": False, "paths": {}, "overlap_pools": []}
+                b1.active_runs.append(r1)
+            for i in range(3):
+                (sub1 / f"tmp_{i}.dat").write_bytes(b"T" * 200)
+            with b1.quota_lock:
+                b1._account_quota_locked(cua_broker.submission_snapshot(b1.cua_root, b1.sub_uid))
+            self.assertEqual(r1["bytes"], 600)
+            self.assertFalse((ux1 / "over_limit.txt").exists())
+            for i in range(3):
+                (sub1 / f"tmp_{i}.dat").unlink()
+            for i in range(3):
+                (sub1 / f"out_{i}.dat").write_bytes(b"O" * 200)
+            with b1.quota_lock:
+                b1._account_quota_locked(cua_broker.submission_snapshot(b1.cua_root, b1.sub_uid), owner=r1)
+            self.assertEqual(r1["bytes"], 600)
+            self.assertFalse((ux1 / "over_limit.txt").exists())
+
+            # (b) Retaining > 1024 at a snapshot BEFORE deleting later MUST still be flagged!
+            b2, sub2, ux2 = self._make_broker("r8_peak_over_then_delete_fails")
+            with b2.quota_lock:
+                b2._account_quota_locked(cua_broker.submission_snapshot(b2.cua_root, b2.sub_uid))
+                r2 = {"op": "run-submission", "bytes": 0, "flagged": False, "paths": {}, "overlap_pools": []}
+                b2.active_runs.append(r2)
+            for i in range(6):
+                (sub2 / f"big_{i}.dat").write_bytes(b"B" * 200)
+            with b2.quota_lock:
+                b2._account_quota_locked(cua_broker.submission_snapshot(b2.cua_root, b2.sub_uid))
+            self.assertTrue((ux2 / "over_limit.txt").exists())
+            for i in range(3):
+                (sub2 / f"big_{i}.dat").unlink()
+            with b2.quota_lock:
+                b2._account_quota_locked(cua_broker.submission_snapshot(b2.cua_root, b2.sub_uid), owner=r2)
+            self.assertTrue((ux2 / "over_limit.txt").exists())
+
+            # (c) Deleting overlap-pool files frees unabsorbed overlap quota.
+            b3, sub3, ux3 = self._make_broker("r8_deleted_overlap_temps_pass")
+            with b3.quota_lock:
+                b3._account_quota_locked(cua_broker.submission_snapshot(b3.cua_root, b3.sub_uid))
+                r_cgx3 = {"op": "run-submission", "bytes": 0, "flagged": False, "paths": {}, "overlap_pools": []}
+                b3.active_runs.append(r_cgx3)
+                b3._account_quota_locked(cua_broker.submission_snapshot(b3.cua_root, b3.sub_uid))
+                r_ccx3 = {"op": "run-submission-ccx", "bytes": 0, "flagged": False, "paths": {}, "overlap_pools": []}
+                b3.active_runs.append(r_ccx3)
+            for i in range(7):
+                (sub3 / f"ov_{i}.tmp").write_bytes(b"V" * 200)
+            with b3.quota_lock:
+                b3._account_quota_locked(cua_broker.submission_snapshot(b3.cua_root, b3.sub_uid), owner=r_ccx3)
+            self.assertEqual(r_cgx3["bytes"], 376)
+            for i in range(4):
+                (sub3 / f"ov_{i}.tmp").unlink()
+            for i in range(4):
+                (sub3 / f"fin_{i}.dat").write_bytes(b"F" * 200)
+            with b3.quota_lock:
+                b3._account_quota_locked(cua_broker.submission_snapshot(b3.cua_root, b3.sub_uid), owner=r_cgx3)
+            self.assertEqual(r_cgx3["bytes"], 800)
+            self.assertFalse((ux3 / "over_limit.txt").exists())
+
+            # (d) 3-way overlap: deleting files absorbed by an already-exited run clamps
+            # shared_absorbed_cap so the dead run cannot absorb subsequent new writes.
+            b4, sub4, ux4 = self._make_broker("r8_three_way_absorbed_cap_clamp")
+            with b4.quota_lock:
+                b4._account_quota_locked(cua_broker.submission_snapshot(b4.cua_root, b4.sub_uid))
+                r_g4 = {"op": "run-submission", "bytes": 0, "flagged": False, "paths": {}, "overlap_pools": []}
+                r_c4a = {"op": "run-submission-ccx", "bytes": 0, "flagged": False, "paths": {}, "overlap_pools": []}
+                r_c4b = {"op": "run-submission-ccx", "bytes": 0, "flagged": False, "paths": {}, "overlap_pools": []}
+                b4.active_runs.extend([r_g4, r_c4a, r_c4b])
+            for i in range(6):
+                (sub4 / f"old_{i}.bin").write_bytes(b"A" * 200)  # 1200 total
+            with b4.quota_lock:
+                # r_c4a exits and absorbs 1024; 176 remains shared across r_g4 & r_c4b
+                b4._account_quota_locked(cua_broker.submission_snapshot(b4.cua_root, b4.sub_uid), owner=r_c4a)
+            self.assertEqual(b4.shared_absorbed_cap, 1024)
+            # Delete 5 of the 6 old files (only 200 bytes left from before r_c4a exited),
+            # then write 10 new files totaling 2000 bytes (200 + 2000 = 2200; dead r_c4a
+            # can only account for the remaining 200, so 2000 <= 2048 passes, while writing
+            # 2100 MUST flag since r_g4 + r_c4b only have 2048 combined budget!).
+            for i in range(5):
+                (sub4 / f"old_{i}.bin").unlink()
+            for i in range(11):
+                (sub4 / f"new_{i}.bin").write_bytes(b"N" * 200)  # 2200 > 2048
+            with b4.quota_lock:
+                b4._account_quota_locked(cua_broker.submission_snapshot(b4.cua_root, b4.sub_uid), owner=r_c4b)
+            self.assertTrue((ux4 / "over_limit.txt").exists())
 
 
 if __name__ == "__main__":

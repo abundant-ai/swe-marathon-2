@@ -133,34 +133,134 @@ class Broker:
         self.shared_absorbed_cap = 0
 
     @staticmethod
-    def _overlap_lower_bound(pools: list[dict], exclude: dict[str, int] | None = None) -> int:
-        """Tight lower bound on bytes a run must have written across its unabsorbed overlap
-        pools without double-counting paths shared across pools (or covered by `exclude`)."""
-        unabs_list: list[int] = []
-        key_sum: dict[str, int] = {}
-        key_max: dict[str, int] = {}
+    def _eval_overlap_dual(us: list[int], shared_keys: list[list[tuple[int, int]]],
+                           weights: list[int], scale: int) -> tuple[int, list[int]]:
+        """Evaluate exact integer-scaled Lagrangian dual D(weights / scale) * scale and its
+        supergradient for the overlap-pool lower-bound LP. For any integer weights in [0, scale],
+        val // scale is a proven lower bound on the run's retained bytes across the pools."""
+        val = sum(weights[i] * us[i] for i in range(len(us)))
+        grad = list(us)
+        for entries in shared_keys:
+            r = len(entries)
+            ws = [0] * r
+            w = 0
+            for j in range(r - 1, -1, -1):
+                w += weights[entries[j][1]]
+                ws[j] = w
+            prev_e = 0
+            cum_pen = 0
+            for j in range(r):
+                e_j, idx_j = entries[j]
+                de = e_j - prev_e
+                prev_e = e_j
+                if ws[j] > scale:
+                    val += (scale - ws[j]) * de
+                    cum_pen += de
+                elif ws[j] == scale:
+                    cum_pen += de // 2
+                grad[idx_j] -= cum_pen
+        return val, grad
+
+    @classmethod
+    def _overlap_lower_bound(cls, pools: list[dict], exclude: dict[str, int] | None = None) -> int:
+        """Tight, sound lower bound on bytes a run must have retained across its unabsorbed
+        overlap pools without double-counting paths shared across pools (or covered by `exclude`)."""
+        active: list[tuple[dict[str, int], int, int]] = []
+        seen: set[tuple[int, tuple[tuple[str, int], ...]]] = set()
         for pool in pools:
             if exclude:
-                eff_contrib: dict[str, int] = {}
-                for k, c in pool["contrib"].items():
-                    rem = c - exclude.get(k, 0)
-                    if rem > 0:
-                        eff_contrib[k] = rem
+                eff = {k: rem for k, c in pool["contrib"].items() if (rem := c - exclude.get(k, 0)) > 0}
             else:
-                eff_contrib = pool["contrib"]
-            unabs = sum(eff_contrib.values()) - pool["absorbed_cap"]
-            if unabs <= 0:
-                continue
-            unabs_list.append(unabs)
-            for k, c in eff_contrib.items():
-                if c > 0:
-                    key_sum[k] = key_sum.get(k, 0) + c
-                    if c > key_max.get(k, 0):
-                        key_max[k] = c
-        if not unabs_list:
+                eff = {k: c for k, c in pool["contrib"].items() if c > 0}
+            cap = pool["absorbed_cap"]
+            u = sum(eff.values()) - cap
+            if u > 0:
+                sig = (cap, tuple(sorted(eff.items())))
+                if sig not in seen:
+                    seen.add(sig)
+                    active.append((eff, cap, u))
+        if not active:
             return 0
-        dup = sum(key_sum[k] - key_max[k] for k in key_sum)
-        return max(max(unabs_list), sum(unabs_list) - dup)
+        if len(active) == 1:
+            return active[0][2]
+
+        # 1. Greedy max-u disjoint-keys bound: for each chosen pool on unused keys R_i = P_i \ U,
+        # sum_{k in R_i} x_k >= sum_{k in R_i} eff[k] - absorbed_cap = u_i, and chosen R_i are
+        # pairwise disjoint, so adding repeated/duplicate pools never lowers the bound.
+        used: set[str] = set()
+        rem_pools = [(eff, cap) for eff, cap, _ in active]
+        greedy_max = 0
+        while rem_pools:
+            best_idx = -1
+            best_u = 0
+            best_rem: dict[str, int] = {}
+            for idx, (eff, cap) in enumerate(rem_pools):
+                rem = {k: v for k, v in eff.items() if k not in used}
+                u = sum(rem.values()) - cap
+                if u > best_u:
+                    best_idx = idx
+                    best_u = u
+                    best_rem = rem
+            if best_idx < 0:
+                break
+            greedy_max += best_u
+            used.update(best_rem)
+            rem_pools.pop(best_idx)
+
+        # 2. Chronological disjoint-keys bound (append-monotone across sequential overlaps).
+        used = set()
+        greedy_chrono = 0
+        for eff, cap, _ in active:
+            rem = {k: v for k, v in eff.items() if k not in used}
+            u = sum(rem.values()) - cap
+            if u > 0:
+                greedy_chrono += u
+                used.update(rem)
+
+        best = max(greedy_max, greedy_chrono)
+
+        # 3. Exact integer-scaled Lagrangian dual bound via projected subgradient ascent
+        # (handles bridge/fractional overlap graphs with zero floating-point rounding risk).
+        key_entries: dict[str, list[tuple[int, int]]] = {}
+        for i, (eff, _cap, _u) in enumerate(active):
+            for k, v in eff.items():
+                key_entries.setdefault(k, []).append((v, i))
+        shared_keys = [sorted(lst) for lst in key_entries.values() if len(lst) > 1]
+        if not shared_keys:
+            return sum(u for _, _, u in active)
+
+        scale = 1024
+        m = len(active)
+        us = [u for _, _, u in active]
+        best_scaled = best * scale
+        weights = [scale // 2] * m
+        w_sum = [0] * m
+        avg_count = 0
+        steps = 80
+        burn_in = 20
+        for step in range(steps):
+            val, grad = cls._eval_overlap_dual(us, shared_keys, weights, scale)
+            if val > best_scaled:
+                best_scaled = val
+            if step >= burn_in:
+                avg_count += 1
+                for i in range(m):
+                    w_sum[i] += weights[i]
+            max_g = max((abs(g) for g in grad), default=0)
+            if max_g == 0:
+                break
+            step_size = max(1, (scale * 2) // (step + 3))
+            for i in range(m):
+                if grad[i] > 0:
+                    weights[i] = min(scale, weights[i] + max(1, (grad[i] * step_size) // max_g))
+                elif grad[i] < 0:
+                    weights[i] = max(0, weights[i] - max(1, (-grad[i] * step_size) // max_g))
+        if avg_count > 0:
+            w_avg = [min(scale, max(0, s // avg_count)) for s in w_sum]
+            val_avg, _ = cls._eval_overlap_dual(us, shared_keys, w_avg, scale)
+            if val_avg > best_scaled:
+                best_scaled = val_avg
+        return max(best, best_scaled // scale)
 
     @classmethod
     def _run_bytes(cls, run: dict, exclude: dict[str, int] | None = None) -> int:
@@ -174,16 +274,71 @@ class Broker:
         with open(os.path.join(self.ux, "over_limit.txt"), "a") as f:
             f.write(f"{time.strftime('%H:%M:%S')} {msg}\n")
 
+    def _reconcile_retained_locked(self, snap: dict[str, tuple[int, int, int]]) -> None:
+        """Reconcile tracked per-run and shared retained byte counts against the current live
+        snapshot `snap`: deleted files free their quota and truncated files are clamped to their
+        retained size so deleted temporary files never cause false quota rejections."""
+        for r in self.active_runs:
+            paths = r.setdefault("paths", {})
+            for k in list(paths):
+                entry = snap.get(k)
+                if entry is None or entry[0] <= 0:
+                    del paths[k]
+                elif paths[k] > entry[0]:
+                    paths[k] = entry[0]
+            pools = r.get("overlap_pools")
+            if pools:
+                kept: list[dict] = []
+                for pool in pools:
+                    contrib = pool["contrib"]
+                    for k in list(contrib):
+                        entry = snap.get(k)
+                        rem_cap = 0 if entry is None else max(0, entry[0] - paths.get(k, 0))
+                        if rem_cap <= 0:
+                            del contrib[k]
+                        elif contrib[k] > rem_cap:
+                            contrib[k] = rem_cap
+                    if sum(contrib.values()) > pool["absorbed_cap"]:
+                        kept.append(pool)
+                pools[:] = kept
+            r["bytes"] = self._run_bytes(r)
+
+        for k in list(self.shared_paths):
+            entry = snap.get(k)
+            if entry is None or entry[0] <= 0:
+                del self.shared_paths[k]
+            elif self.shared_paths[k] > entry[0]:
+                self.shared_paths[k] = entry[0]
+
+        for k in list(self.shared_contrib):
+            entry = snap.get(k)
+            if entry is None or entry[0] <= 0:
+                del self.shared_contrib[k]
+            else:
+                max_run_path = max((r.get("paths", {}).get(k, 0) for r in self.active_runs), default=0)
+                rem_cap = max(0, entry[0] - max_run_path)
+                if rem_cap <= 0:
+                    del self.shared_contrib[k]
+                elif self.shared_contrib[k] > rem_cap:
+                    self.shared_contrib[k] = rem_cap
+
+        shared_total = sum(self.shared_contrib.values())
+        if self.shared_absorbed_cap > shared_total:
+            self.shared_absorbed_cap = shared_total
+        self.shared_bytes = max(0, shared_total - self.shared_absorbed_cap)
+
     def _account_quota_locked(self, snap: dict[str, tuple[int, int, int]] | None,
                               owner: dict | None = None) -> None:
-        """Account bytes written since `self.last_snap` without double-charging overlapping
-        launches or in-place rewrites of files a launch already wrote:
+        """Account retained bytes written since `self.last_snap` without double-charging
+        overlapping launches, in-place rewrites, or deleted temporary files:
+        - At each snapshot, tracked per-run paths, overlap pools, and shared state are reconciled
+          against `snap` (pruning deleted files and clamping truncated files to retained size).
         - When a single launch is active, each modified path is charged only for net growth above
-          that launch's per-path high-water mark (`paths[k]`). Any overlap-pool contribution on
+          that launch's retained per-path byte count (`paths[k]`). Any overlap-pool contribution on
           that path is credited back so rewriting an overlap file once does not double-charge,
           while rewriting files totaling > MAX_START_BYTES alone is still provably charged.
-        - When multiple launches overlap, net growth above the active/shared per-path high-water
-          mark goes into `self.shared_contrib` and is enforced against the sum of remaining budgets
+        - When multiple launches overlap, net growth above the active/shared retained per-path
+          size goes into `self.shared_contrib` and is enforced against the sum of remaining budgets
           across the active launches. When a launch exits (`owner is not None`), it absorbs up to
           its own remaining budget from `self.shared_contrib`; any unabsorbed overlap pool when
           down to one active launch is attached to the surviving launch (`overlap_pools`) rather
@@ -199,6 +354,7 @@ class Broker:
                 if not self.active_runs:
                     self._clear_shared_locked()
             return
+        self._reconcile_retained_locked(snap)
         if self.active_runs and self.last_snap is not None:
             changed = modified_files(self.last_snap, snap)
             if changed is None:
