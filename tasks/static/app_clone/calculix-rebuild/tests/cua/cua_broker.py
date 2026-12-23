@@ -349,8 +349,8 @@ class Broker:
                 target["flagged"] = True
                 self.record_over_limit(
                     f"the submission left more than {MAX_ENTRIES} entries under {self.cua_root} during {target['op']}")
-            if owner is not None and owner in self.active_runs:
-                self.active_runs.remove(owner)
+            if owner is not None:
+                self.active_runs[:] = [r for r in self.active_runs if r is not owner]
                 if not self.active_runs:
                     self._clear_shared_locked()
             return
@@ -415,8 +415,7 @@ class Broker:
             absorb = min(self.shared_bytes, owner_rem)
             self.shared_absorbed_cap += absorb
             self.shared_bytes = max(0, sum(self.shared_contrib.values()) - self.shared_absorbed_cap)
-            if owner in self.active_runs:
-                self.active_runs.remove(owner)
+            self.active_runs[:] = [r for r in self.active_runs if r is not owner]
             if len(self.active_runs) == 1:
                 sole = self.active_runs[0]
                 if self.shared_bytes > 0:
