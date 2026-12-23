@@ -19,7 +19,7 @@ FROM ${TESTS_IMAGE} AS dataset
 # The gold, built exactly as in environment/Dockerfile.
 FROM debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS build
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
         bison build-essential cmake ca-certificates curl flex gettext git lib3mf-dev \
         libboost-program-options-dev libboost-regex-dev libboost-system-dev libcairo2-dev libcgal-dev \
         libdouble-conversion-dev libeigen3-dev libfontconfig-dev libfreetype-dev libgl1-mesa-dev \
@@ -40,15 +40,16 @@ RUN git clone --depth 1 --branch openscad-2026.11-RC1 --recurse-submodules --sha
 # layer never carries another machine's count.
 RUN printf '%s\n' '#!/bin/sh' \
       'm=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)' \
-      '[ "$m" = max ] && m=$(awk "/MemAvailable/{print \\$2*1024}" /proc/meminfo)' \
-      'j=$(( m / 3221225472 )); [ "$j" -lt 1 ] && j=1; [ "$j" -gt "$(nproc)" ] && j=$(nproc); echo "$j"' \
+      'case "$m" in ""|*[!0-9]*) m=$(awk '\''/MemAvailable/{print $2*1024}'\'' /proc/meminfo 2>/dev/null || echo 0) ;; esac' \
+      'case "$m" in ""|*[!0-9]*) m=0 ;; esac' \
+      'n=$(nproc); j=$(( m / 3221225472 )); [ "$j" -lt 1 ] && j=1; [ "$j" -gt "$n" ] && j=$n; echo "$j"' \
       > /usr/local/bin/build-jobs && chmod +x /usr/local/bin/build-jobs && build-jobs
 RUN cmake -S /src -B /b -G Ninja -DCMAKE_BUILD_TYPE=Release -DEXPERIMENTAL=OFF -DENABLE_PYTHON=OFF \
         -DUSE_CCACHE=OFF -DENABLE_TESTS=OFF -DOPENSCAD_VERSION=2026.11-RC1 -DOPENSCAD_COMMIT=2127234 \
         -DCMAKE_INSTALL_PREFIX=/opt/openscad \
     && cmake --build /b -j"$(build-jobs)" && cmake --install /b
 # The offline manual (what Help > Offline Documentation downloads) and the man page.
-RUN curl -sSfL -o /manual.zip https://files.openscad.org/documentation/manual.zip \
+RUN curl -sSfL --retry 5 --retry-all-errors --retry-delay 5 -o /manual.zip https://files.openscad.org/documentation/manual.zip \
     && echo "416829294ffedc0785fef03afc5d6cb528c5fa2ec22bb1d08cf5d27e8ab25076  /manual.zip" | sha256sum -c \
     && mkdir -p /docs/manual && unzip -q /manual.zip -d /docs/manual \
     && sed -e "s/@OPENSCAD_VERSION@/2026.11-RC1/g" /src/doc/openscad.1.in > /docs/openscad.1
@@ -58,7 +59,7 @@ ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 LANG=C.UTF-8
 # Same packages as the agent's environment, so compile.sh builds the same way, plus the comparison
 # tools (librsvg, poppler), the desktop Computer1 drives (XFCE, Chromium) and the nested X servers
 # (Xephyr) the two programs run in during the CUA stage.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
         build-essential cmake ninja-build pkg-config git bison flex gettext ca-certificates \
         lib3mf-dev libboost-program-options-dev libboost-regex-dev libboost-system-dev libcairo2-dev \
         libdouble-conversion-dev libeigen3-dev libfontconfig-dev libfreetype-dev \

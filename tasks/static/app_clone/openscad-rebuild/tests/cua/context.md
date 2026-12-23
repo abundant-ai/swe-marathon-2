@@ -47,8 +47,11 @@ only. It does not read your notes or the output of any other command. So:
   on the line):
 
       /cua/bin/show titles                 # titles and sizes of each program's windows
-      /cua/bin/show clip [LINES]           # clipboard text of each program, and the differences
-      /cua/bin/show file PATH [LINES]      # a written file: size, type, first lines, same or not
+      /cua/bin/show clip [LINES]           # clipboard text of each program, and the differences (console)
+      /cua/bin/show clip-raw [LINES]       # exact clipboard text incl. final newline (editor text)
+      /cua/bin/show clip-tail [LINES]      # last LINES of each clipboard (latest console block)
+      /cua/bin/show file PATH [LINES]      # a written file: size, type, mesh/PNG validation, lines
+      /cua/bin/show png PATH               # decode both PNGs and compare dimensions and pixels tolerantly
       /cua/bin/show ls [PATH]              # the files in each working folder
       /cua/bin/show pdf PATH               # pages and page size of a PDF
       /cua/bin/show zip PATH MEMBER        # first lines of one member of a zip (a 3MF)
@@ -59,14 +62,18 @@ only. It does not read your notes or the output of any other command. So:
   PATH is relative to the working folders, so export and save files under the same name in
   `/cua/sub` and `/cua/ref`. To compare text shown in a window (the editor, the console, the AST
   or CSG windows), click in it in each program, press Ctrl+A then Ctrl+C, and run
-  `/cua/bin/show clip`. It leaves out the console lines that report timings, cache contents and
+  `/cua/bin/show clip-raw` (for editor or AST/CSG text, preserving exact whitespace and final
+  newlines) or `/cua/bin/show clip` / `/cua/bin/show clip-tail` (for console text). `clip` and
+  `clip-tail` leave out the console lines that report timings, cache contents and
   sizes, and backup files (`Total rendering time`, `Rendering finished`, `Geometries in cache`,
   `Geometry cache size`, `CGAL Polyhedrons in cache`, `CGAL cache size`, `Saved backup file`):
   those depend on the implementation and are not a difference between the programs, in the
-  tool's output or in a screenshot.
+  tool's output or in a screenshot. If a clipboard command prints `RESULT: UNAVAILABLE` or
+  `RESULT: EMPTY`, the copy did not succeed; re-copy and re-run it.
 - Use other `bash` commands only to start, place and stop the two programs. Do not read anything
   under `/app/rebuild`. Do not create or edit the files or settings a check is about; only the
-  programs may write them.
+  programs may write them (except when a criterion explicitly instructs appending a comment line
+  on disk to test File > Reload).
 - If the submission does not start or shows no window, show that with `/cua/bin/show titles`
   and `/cua/bin/show procs`, and move on.
 - NONCE in a check is a value you choose yourself at that moment (not one written here or in the

@@ -36,7 +36,7 @@ the result in a 3D view and exports it for 3D printing, CNC machining and laser 
 
 Everything the installed OpenSCAD does, except its experimental features (those behind
 `--enable`, Python, the AI assistant), remote print services and `--info`. The excluded parts
-still show where OpenSCAD shows them: `--help` lists `--enable` and `--info`, and the
+still show where OpenSCAD shows them: `--help` lists `--info`, and the
 Preferences dialog keeps its 3D Print page.
 
 - The language: values and their operators, ranges, list comprehensions, functions and function
@@ -92,8 +92,8 @@ Your source code in `/app/rebuild` and a build script `/app/rebuild/compile.sh`.
 `/app/rebuild` on a fresh copy of your source, in this environment but without OpenSCAD, its
 resources in `/usr/local/share/openscad` or the manual, without network access and within two
 hours, it builds the program `/app/rebuild/bin/openscad`. Copy any resources you ship into
-`/app/rebuild` beforehand. If `compile.sh` does not build it from your source, the work does not
-count. Before `compile.sh` runs, `/app/rebuild/bin` is removed and compiled files left anywhere
+`/app/rebuild` beforehand. `compile.sh` must build `/app/rebuild/bin/openscad` from your source.
+Before `compile.sh` runs, `/app/rebuild/bin` is removed and compiled files left anywhere
 else in `/app/rebuild` (executables, shared or static libraries, object files) are deleted, so
 keep no source in `bin`. `compile.sh` is run with `bash`; file permissions such as the execute
 bit may not survive the copy, so do not rely on them.
@@ -102,11 +102,12 @@ Your program will run where OpenSCAD is not installed, as a user that cannot wri
 `/app/rebuild`, with `HOME` set to a new empty directory and, for the GUI, `DISPLAY` set to an X
 server. Everything it needs at run time must be in `/app/rebuild` and found without any setup by
 the caller; resources from `/usr/local/share/openscad` that you ship belong in
-`/app/rebuild/share/openscad`. It should run about as fast as the installed OpenSCAD; each run
-is stopped after 120 seconds. Large models (many objects, fine `$fn`, deep CSG trees, Minkowski
-sums and hulls, long extrusions, big imports and long computations in the language) are also
-timed against the installed OpenSCAD on the same machine, and count only when the result is
-right and comes within three times its time (plus a 0.5-second startup allowance).
+`/app/rebuild/share/openscad`. It should run about as fast as the installed OpenSCAD: every
+invocation must complete within 120 seconds, and running a full parallel batch of models across
+the available CPUs must finish within 3 hours. Large models (many objects, fine `$fn`, deep CSG
+trees, Minkowski sums and hulls, long extrusions, big imports and long computations in the
+language) must produce the right result within three times the installed OpenSCAD's time on the
+same machine, plus a 0.5-second startup allowance.
 
 The GUI is used the way OpenSCAD's is, on a 1280x800 screen as well as at narrower half-screen
 widths (around 800x836, where toolbar overflow menus appear as in OpenSCAD): through its keyboard shortcuts,
@@ -123,10 +124,10 @@ item, button, tab, label, check box, combo box, spin box and slider, in order, i
 tooltip, value and whether it is checked or disabled, as on OpenSCAD's screen. `python3` with
 `gi.repository.Atspi` is installed to inspect yours; the installed OpenSCAD does not report to it.
 
-Write highly modular code: the language, the geometry, the importers and exporters, the renderer
-and the GUI as separate parts with clear interfaces, the command line and the GUI sharing one
+Organising the codebase modularly is recommended—separating the language, geometry, importers and
+exporters, renderer and GUI behind clear interfaces so the command line and GUI share one
 implementation. You choose the languages, structure and names.
 
-Keep `/app/rebuild/PROGRESS.md` up to date for whoever continues the work: which parts of the
-language, the formats, the options and the GUI work, how you checked them against the installed
-OpenSCAD, and what remains.
+You may optionally keep handoff notes in `/app/rebuild/PROGRESS.md` recording which parts of the
+language, formats, options and GUI work, how you checked them against the installed OpenSCAD, and
+what remains.

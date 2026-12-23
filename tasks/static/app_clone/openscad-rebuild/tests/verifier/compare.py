@@ -59,20 +59,39 @@ def cmp_json(a, b, rel=1e-6):
 TIMESTAMP = __import__("re").compile(rb"timestamp = -?\d+")
 
 
-# TRACE lines report recursion depth and frame counts, which depend on the stack size
-TRACE_NUM = __import__("re").compile(rb"(?m)^(TRACE:.*)$")
-NUMBER = __import__("re").compile(rb"-?\d+\.?\d*(?:[eE][-+]?\d+)?")
+# TRACE lines report skipped recursion frame counts (and recursion-counter arguments when stack
+# overflow occurs), which depend on the machine stack size. Normalize only those volatile fields
+# and preserve all diagnostic filenames, line numbers, and non-recursion arguments.
+TRACE_EXCLUDED_FRAMES = __import__("re").compile(
+    rb"(?m)^(TRACE:\s+\*\*\*\s+Excluding\s+)\d+(\s+frames\s+\*\*\*)"
+)
+TRACE_RECURSION_CALL = __import__("re").compile(
+    rb"(?m)^(TRACE:\s+call of '[^(']+\()([^')]*)(\)')"
+)
+NUMBER = __import__("re").compile(
+    rb"(?<![A-Za-z0-9_])-?\d+\.?\d*(?:[eE][-+]?\d+)?(?![A-Za-z0-9_])"
+)
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 def _trace(b):
-    return TRACE_NUM.sub(lambda m: NUMBER.sub(b"N", m.group(1)), b)
+    b = TRACE_EXCLUDED_FRAMES.sub(rb"\g<1>N\g<2>", b)
+    if b"Recursion detected" in b:
+        b = TRACE_RECURSION_CALL.sub(
+            lambda m: m.group(1) + NUMBER.sub(b"N", m.group(2)) + m.group(3),
+            b,
+        )
+    return b
 
 
 def numbers_close(g, c, rel=1e-9, abs_=1e-12):
-    """Same text once every number is replaced, and the numbers within tolerance."""
-    if NUMBER.sub(b"#", g) != NUMBER.sub(b"#", c):
+    """Same text outside standalone numbers, same count of numbers, and numbers within tolerance."""
+    if NUMBER.split(g) != NUMBER.split(c):
         return False
-    for x, y in zip(NUMBER.findall(g), NUMBER.findall(c)):
+    ng, nc = NUMBER.findall(g), NUMBER.findall(c)
+    if len(ng) != len(nc):
+        return False
+    for x, y in zip(ng, nc):
         fx, fy = float(x), float(y)
         if not (math.isfinite(fx) and math.isfinite(fy)):
             if fx != fy or math.isnan(fx):
@@ -433,40 +452,99 @@ def cmp_mesh(g, c, ext):
 
 
 # ------------------------------------------------------------------ 2D
-def dxf_polys(b):
+def dxf_extract(b):
+    """Extract 2D polygon geometry and any extra/non-polygonized modelspace entities from DXF."""
+    import collections
     import ezdxf
-    from shapely.geometry import Polygon
-    from shapely.ops import unary_union
+    from shapely.geometry import LineString, Polygon
+    from shapely.ops import polygonize, unary_union
+
     with tempfile.NamedTemporaryFile(suffix=".dxf") as f:
         f.write(b)
         f.flush()
         doc = ezdxf.readfile(f.name)
     rings = []
+    line_segs = []
+    extras = collections.Counter()
     for e in doc.modelspace():
-        if e.dxftype() == "LWPOLYLINE":
-            pts = [(p[0], p[1]) for p in e.get_points()]
-        elif e.dxftype() == "POLYLINE":
-            pts = [(v.dxf.location[0], v.dxf.location[1]) for v in e.vertices]
+        etype = e.dxftype()
+        if etype == "LWPOLYLINE":
+            pts = [(float(p[0]), float(p[1])) for p in e.get_points()]
+            if len(pts) >= 3:
+                rings.append(Polygon(pts).buffer(0))
+            elif len(pts) == 2:
+                line_segs.append(LineString(pts))
+            else:
+                extras[etype] += 1
+        elif etype == "POLYLINE":
+            pts = [(float(v.dxf.location[0]), float(v.dxf.location[1])) for v in e.vertices]
+            if len(pts) >= 3:
+                rings.append(Polygon(pts).buffer(0))
+            elif len(pts) == 2:
+                line_segs.append(LineString(pts))
+            else:
+                extras[etype] += 1
+        elif etype == "CIRCLE":
+            cx, cy = float(e.dxf.center.x), float(e.dxf.center.y)
+            r = abs(float(e.dxf.radius))
+            if r > 0:
+                pts = [(cx + r * math.cos(2 * math.pi * i / 64), cy + r * math.sin(2 * math.pi * i / 64))
+                       for i in range(64)]
+                rings.append(Polygon(pts).buffer(0))
+            else:
+                extras[etype] += 1
+        elif etype == "LINE":
+            s, t = e.dxf.start, e.dxf.end
+            line_segs.append(LineString([(float(s.x), float(s.y)), (float(t.x), float(t.y))]))
+        elif etype in ("ARC", "ELLIPSE", "SPLINE"):
+            try:
+                pts = [(float(p.x), float(p.y)) for p in e.flattening(distance=1e-2)]
+            except Exception:  # noqa: BLE001
+                extras[etype] += 1
+                continue
+            if len(pts) >= 3 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) <= 1e-4:
+                rings.append(Polygon(pts).buffer(0))
+            elif len(pts) >= 2:
+                for p0, p1 in zip(pts, pts[1:]):
+                    line_segs.append(LineString([p0, p1]))
+            else:
+                extras[etype] += 1
         else:
-            continue
-        if len(pts) >= 3:
-            rings.append(Polygon(pts).buffer(0))
+            extras[etype] += 1
+    if line_segs:
+        polys = [p.buffer(0) for p in polygonize(line_segs) if not p.is_empty]
+        rings.extend(polys)
+        boundary = unary_union([p.boundary for p in polys]) if polys else unary_union([])
+        open_count = 0
+        for seg in line_segs:
+            if boundary.is_empty or seg.difference(boundary.buffer(1e-5)).length > 1e-4:
+                open_count += 1
+        if open_count:
+            extras["OPEN_SEGMENTS"] += open_count
     # even-odd: symmetric difference of all rings
     acc = None
     for r in rings:
         acc = r if acc is None else acc.symmetric_difference(r)
-    return acc if acc is not None else unary_union([])
+    geom = acc if acc is not None else unary_union([])
+    return geom, dict(sorted(extras.items()))
+
+
+def dxf_polys(b):
+    geom, _extras = dxf_extract(b)
+    return geom
 
 
 def cmp_dxf(g, c):
     try:
-        pg = dxf_polys(g)
+        pg, eg = dxf_extract(g)
     except Exception as e:  # noqa: BLE001
         return g == c, f"gold unreadable ({e})"
     try:
-        pc = dxf_polys(c)
+        pc, ec = dxf_extract(c)
     except Exception as e:  # noqa: BLE001
         return False, f"unreadable: {e}"
+    if ec != eg:
+        return False, f"unexpected DXF entities: candidate={ec} vs gold={eg}"
     if pg.is_empty or pc.is_empty:
         return pg.is_empty == pc.is_empty, "empty"
     d = pg.symmetric_difference(pc).area
@@ -511,7 +589,7 @@ def cmp_image(ig, ic, iou_min, col_max):
         return True, "both empty"
     iou = (mg & mc).sum() / union.sum()
     col = np.abs(ag - ac)[union].mean() / 255.0
-    return (iou >= iou_min and col <= col_max), f"iou {iou:.4f} colour {col:.3f}"
+    return bool(iou >= iou_min and col <= col_max), f"iou {iou:.4f} colour {col:.3f}"
 
 
 def cmp_raster(g, c, ext):
@@ -532,13 +610,27 @@ def cmp_raster(g, c, ext):
     return cmp_image(ig, ic, 0.99, 0.05)
 
 
-def cmp_png(g, c):
+def _decode_png_rgb(b, label):
     from PIL import Image
+    if not b.startswith(PNG_SIGNATURE):
+        return None, f"{label}: not a PNG (missing PNG signature)"
     try:
-        ic = Image.open(io.BytesIO(c)).convert("RGB")
+        img = Image.open(io.BytesIO(b))
+        if img.format != "PNG":
+            return None, f"{label}: not a PNG (format={img.format!r})"
+        img.load()
+        return img.convert("RGB"), ""
     except Exception as e:  # noqa: BLE001
-        return False, f"unreadable: {e}"
-    ig = Image.open(io.BytesIO(g)).convert("RGB")
+        return None, f"{label}: unreadable PNG ({e})"
+
+
+def cmp_png(g, c):
+    ic, err_c = _decode_png_rgb(c, "candidate")
+    if ic is None:
+        return False, err_c
+    ig, err_g = _decode_png_rgb(g, "gold")
+    if ig is None:
+        raise GraderError(err_g)
     return cmp_image(ig, ic, 0.97, 0.06)
 
 

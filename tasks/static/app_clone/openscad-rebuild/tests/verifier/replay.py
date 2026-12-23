@@ -145,9 +145,10 @@ def run_case(case, rec_dir, args, master):
             env["XAUTHORITY"] = sub_xauth
         env.update({k: fill(v) for k, v in st.get("env", {}).items()})
         before = safeio.snapshot(work)
+        budget_exceeded = False
         for attempt in range(3):
             if time.time() > DEADLINE:
-                rc, so, se = "replay time limit", b"", b""
+                budget_exceeded = True
                 break
             # stdin is read as the submission (no links followed), like every input in its folder
             data = safeio.read_files([fill(st["stdin"])])[fill(st["stdin"])] if st.get("stdin") else b""
@@ -176,6 +177,17 @@ def run_case(case, rec_dir, args, master):
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
             if probe.returncode != 0:
                 raise RuntimeError(f"X server unavailable for {case['group']} step {si}")
+        if budget_exceeded:
+            # Aggregate 3-hour batch budget exhausted before invoking this step: classify as
+            # unevaluated due to stage time budget rather than fabricating stream mismatches.
+            results.append({
+                "ok": False,
+                "graded": gold.get("graded", True),
+                "unevaluated": True,
+                "reason": "aggregate replay time budget exceeded",
+                "checks": {"budget": [False, "aggregate replay time budget exceeded"]},
+            })
+            continue
         err = TIMING.sub("", unfill(se.decode("utf-8", "replace")))
         msgs = "\n".join(l for l in err.splitlines() if MESSAGE.match(l))
         after = safeio.snapshot(work)
@@ -249,6 +261,7 @@ def main():
     shutil.rmtree(master, ignore_errors=True)
     build_tree(master, args.data, None, args.examples, args.gen)
     fam = collections.defaultdict(lambda: [0, 0])
+    unevaluated_budget_steps = 0
     t0 = time.time()
     global DEADLINE
     DEADLINE = t0 + REPLAY_BUDGET  # set before the workers fork, so they inherit it
@@ -261,6 +274,8 @@ def main():
             for r in res:
                 if not r["graded"]:  # passed by a do-nothing program, or kept only as input
                     continue
+                if r.get("unevaluated"):
+                    unevaluated_budget_steps += 1
                 fam[f][0] += r["ok"]
                 fam[f][1] += 1
             fo.write(json.dumps({"group": case["group"], "suite": case["suite"], "name": case["name"],
@@ -269,6 +284,7 @@ def main():
     reward = sum(shares.values()) / len(shares) if shares else 0.0
     summary = {"reward": reward, "families": {f: {"passed": c, "total": t, "share": round(c / t, 4)}
                                               for f, (c, t) in sorted(fam.items())},
+               "unevaluated_budget_steps": unevaluated_budget_steps,
                "seconds": round(time.time() - t0)}
     json.dump(summary, open(f"{args.out_dir}/summary.json", "w"), indent=1)
     print(json.dumps(summary, indent=1))

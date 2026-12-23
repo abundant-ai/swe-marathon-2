@@ -1,16 +1,23 @@
 #!/bin/bash
-# Reference solution: OpenSCAD 2026.11-RC1 itself. Its source (tag openscad-2026.11-RC1, commit
-# 2127234b37d7, with the Manifold and Clipper2 submodules, without tests and documentation)
-# goes into the submission with the CGAL 6.0.1 headers it was built against (CGAL's release
-# tarball; the environment has no CGAL), and compile.sh builds it the way environment/Dockerfile
-# builds the installed program, into bin/openscad and share/openscad.
+# Upstream oracle verifier control: builds OpenSCAD 2026.11-RC1 itself (tag openscad-2026.11-RC1,
+# commit 2127234b37d7, with the Manifold and Clipper2 submodules and CGAL 6.0.1 headers) to verify
+# verifier plumbing and oracle parity (reward 1.0). Because upstream OpenSCAD and CGAL are banned
+# for ordinary submissions, this control installs .reference-key whose SHA-256 digest is verified
+# against tests/verifier/reference.sha256 without weakening screening of ordinary submissions.
+#
+# For a clean-room source-only control that passes the exact ordinary build, source-screening, and
+# dependency checks with no .reference-key exemption, see solution/solve_partial.sh (used as
+# fallback if openscad-src.tar.xz is absent).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
+if [[ ! -f "$here/openscad-src.tar.xz" ]]; then
+  exec bash "$here/solve_partial.sh"
+fi
 mkdir -p /app/rebuild
 rm -rf /app/rebuild/openscad /app/rebuild/CGAL-6.0.1
 tar -xJf "$here/openscad-src.tar.xz" -C /app/rebuild
 tar -xJf "$here/cgal-6.0.1.tar.xz" -C /app/rebuild
-install -m 644 "$here/reference.key" /app/rebuild/.reference-key  # passes the copy check
+install -m 644 "$here/reference.key" /app/rebuild/.reference-key  # SHA-256 verified oracle control key
 
 cat > /app/rebuild/compile.sh <<'EOF'
 #!/bin/bash

@@ -49,6 +49,16 @@ CONSOLE_NOISE = re.compile(r"^\s*(Total rendering time|Rendering finished|Geomet
 # table cells are compared as a set (sorted within each run of consecutive cells).
 UNORDERED_TREES = ("tree-fonts", "tree-prefs-3d")  # fontconfig's order; the colour schemes' folder order
 
+# Pinned expected GUI checkpoint counts per family for the shipped dataset revision.
+# Any missing session or checkpoint raises RuntimeError (-> EvaluationError in verify.py).
+EXPECTED_FAMILY_CHECKPOINTS = {
+    "gui-design": 174,
+    "gui-editor": 85,
+    "gui-files": 120,
+    "gui-panels": 116,
+    "gui-view": 246,
+}
+
 
 def normalise_state(session, name, data):
     """A capture as compared: session paths and resource paths as placeholders; for console text,
@@ -107,13 +117,53 @@ def preset_of(session):
 
 
 def checkpoints_of(gold_dir):
-    """The session's graded checkpoints from checkpoints.json, or all recorded outputs."""
+    """The session's graded checkpoints from checkpoints.json (required; must be non-empty)."""
     p = os.path.join(gold_dir, "checkpoints.json")
-    if os.path.exists(p):
-        return json.load(open(p))
-    cps = [f"state:{n}" for n in sorted(files_of(gold_dir, "state"))]
-    cps += [f"file:{n}" for n in sorted(files_of(gold_dir))]
-    return cps + (["files"] if files_of(gold_dir) else []) + ["settings"]
+    if not os.path.isfile(p):
+        raise RuntimeError(f"missing checkpoints.json in gold session directory: {gold_dir}")
+    cps = json.load(open(p))
+    if not isinstance(cps, list) or not cps:
+        raise RuntimeError(f"empty or invalid checkpoints.json in gold session directory: {gold_dir}")
+    return cps
+
+
+def validate_gold_manifest(gold_root, sessions, *, strict_totals=True):
+    """Validate discovered GUI sessions and their declared checkpoints against the pinned manifest."""
+    if not sessions:
+        raise RuntimeError(f"no GUI sessions found under {gold_root}")
+    if strict_totals:
+        unknown = sorted(
+            d for d in os.listdir(gold_root)
+            if os.path.isdir(os.path.join(gold_root, d)) and d != "_baseline" and d not in SESSIONS
+        )
+        if unknown:
+            raise RuntimeError(f"unknown GUI session directories in {gold_root}: {unknown}")
+    fam_totals = {f: 0 for f in EXPECTED_FAMILY_CHECKPOINTS}
+    for session in sessions:
+        if session not in SESSIONS or not SESSIONS[session].get("family"):
+            raise RuntimeError(f"GUI session not in pinned SESSIONS registry: {session}")
+        gdir = os.path.join(gold_root, session)
+        if not os.path.isdir(gdir):
+            raise RuntimeError(f"missing gold GUI session directory: {session}")
+        cps = checkpoints_of(gdir)
+        for cp in cps:
+            if cp.startswith("state:"):
+                art = os.path.join(gdir, "state", cp[6:])
+                if not os.path.isfile(art):
+                    raise RuntimeError(f"{session}: missing gold checkpoint artifact {cp}")
+            elif cp.startswith("file:"):
+                art = os.path.join(gdir, "files", cp[5:])
+                if not os.path.isfile(art):
+                    raise RuntimeError(f"{session}: missing gold checkpoint artifact {cp}")
+            elif cp not in ("files", "settings"):
+                raise RuntimeError(f"{session}: unknown checkpoint type {cp!r}")
+        fam = SESSIONS[session]["family"]
+        fam_totals[fam] = fam_totals.get(fam, 0) + len(cps)
+    if strict_totals and fam_totals != EXPECTED_FAMILY_CHECKPOINTS:
+        raise RuntimeError(
+            f"GUI checkpoint manifest mismatch: got {fam_totals}, expected {EXPECTED_FAMILY_CHECKPOINTS}"
+        )
+    return fam_totals
 
 
 def check(session, cp, gold, out, quit_ok):
@@ -179,9 +229,10 @@ def main():
     ap.add_argument("--sessions", default="")
     ap.add_argument("--jobs", type=int, default=4)
     args = ap.parse_args()
-    sessions = args.sessions.split(",") if args.sessions else sorted(
+    sessions = [s for s in args.sessions.split(",") if s] if args.sessions else sorted(
         s for s in os.listdir(args.gold) if os.path.isdir(os.path.join(args.gold, s)) and s in SESSIONS
         and SESSIONS[s]["family"])
+    validate_gold_manifest(args.gold, sessions, strict_totals=not bool(args.sessions))
     os.makedirs(args.out_dir, exist_ok=True)
     with cf.ThreadPoolExecutor(args.jobs) as ex:
         res = list(ex.map(lambda p: grade(p[1], args, f":{40 + p[0]}"), enumerate(sessions)))

@@ -47,15 +47,18 @@ def timed(argv, cwd, env, timeout, user):
     kw = {"user": RUN_AS, "group": RUN_AS, "extra_groups": [], "preexec_fn": nonet.install} if user and RUN_AS \
         else {"preexec_fn": nonet.install}
     t = time.monotonic()
+    err = ""
     try:
         p = subprocess.run(argv, cwd=cwd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                            stdin=subprocess.DEVNULL, timeout=timeout, **kw)
         rc = p.returncode
+        err = (p.stderr or b"").decode("utf-8", errors="replace").strip()[:300]
     except subprocess.TimeoutExpired:
         rc = "timeout"
     except OSError as e:
         rc = f"exec-error {e.errno}"
-    return rc, time.monotonic() - t
+        err = str(e)[:300]
+    return rc, time.monotonic() - t, err
 
 
 def fresh(path, owner):
@@ -68,16 +71,21 @@ def fresh(path, owner):
             os.chown(d, owner, owner)
 
 
-def gold_run(gold, name, scad, args):
-    """The gold's outputs and its best of two times."""
+def gold_run(gold, name, scad, args, outputs):
+    """The gold's outputs and its best of two times; raises on failed or incomplete gold runs."""
     best, files, rc = None, {}, None
-    for _ in range(2):
+    for attempt in range(2):
         d = f"{GOLD_ROOT}/{name}"
         fresh(d, 0)
         argv = [gold, scad] + [a.replace("{OUT}", f"{d}/out") for a in args]
-        rc, t = timed(argv, f"{d}/out", env_for(f"{d}/home", GOLD_DISPLAY, GOLD_XAUTH), TIMEOUT, user=False)
+        rc, t, err = timed(argv, f"{d}/out", env_for(f"{d}/home", GOLD_DISPLAY, GOLD_XAUTH), TIMEOUT, user=False)
+        if rc != 0:
+            raise RuntimeError(f"gold performance run {name} attempt {attempt + 1} failed (rc={rc}): {err}")
         best = t if best is None else min(best, t)
         files = {f: open(f"{d}/out/{f}", "rb").read() for f in os.listdir(f"{d}/out")}
+        missing = [f for f in outputs if f not in files or len(files[f]) == 0]
+        if missing:
+            raise RuntimeError(f"gold performance run {name} attempt {attempt + 1} missing/empty outputs: {missing}")
     return rc, best, files
 
 
@@ -92,7 +100,7 @@ def cand_run(cand, name, scad, args, limit):
         if RUN_AS:
             os.chown(sub_xauth, RUN_AS, RUN_AS)
     argv = [cand, scad] + [a.replace("{OUT}", f"{d}/out") for a in args]
-    rc, t = timed(argv, f"{d}/out", env_for(f"{d}/home", xauth=sub_xauth), min(TIMEOUT, limit * 2 + 5), user=True)
+    rc, t, _err = timed(argv, f"{d}/out", env_for(f"{d}/home", xauth=sub_xauth), min(TIMEOUT, limit * 2 + 5), user=True)
     names = safeio.as_user(lambda p: sorted(os.listdir(p)), f"{d}/out") if os.path.isdir(f"{d}/out") else []
     got = safeio.read_files([f"{d}/out/{n}" for n in names])
     return rc, t, {n: got[f"{d}/out/{n}"] for n in names}
@@ -122,7 +130,9 @@ def main():
         scad = f"{INPUTS}/{name}.scad"
         open(scad, "w").write(source(name).replace("{IN}", INPUTS))
         os.chmod(scad, 0o644)
-        g_rc, g_t, g_files = gold_run(a.gold, name, scad, args)
+        g_rc, g_t, g_files = gold_run(a.gold, name, scad, args, outputs)
+        if g_rc != 0 or any(f not in g_files or not g_files[f] for f in outputs):
+            raise RuntimeError(f"gold performance run {name} invalid: rc={g_rc}, files={sorted(g_files)}")
         limit = LIMIT_FACTOR * g_t + LIMIT_SLACK
         r = {"gold_rc": g_rc, "gold_seconds": round(g_t, 3), "limit": round(limit, 3)}
         if a.gold_only:

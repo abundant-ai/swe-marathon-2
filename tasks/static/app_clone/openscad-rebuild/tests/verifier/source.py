@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import re
 import stat
 from pathlib import Path
@@ -33,6 +34,8 @@ _BANNED_INCLUDE = (
 )
 _BANNED_CODE = [
     (re.compile(rb'\bgluNewTess\b|\bgluTess(?:BeginPolygon|Vertex|Callback|Property)\b'), "uses GLU's tessellator"),
+    (re.compile(rb'\bQ(?:PainterPath|PolygonF?)::(?:united|intersected|subtracted)\b'),
+     "uses Qt's polygon set operations"),
 ]
 _CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".ipp", ".inl", ".l", ".y"}
 _HASH_COMMENT = {".py", ".cmake"}
@@ -54,10 +57,21 @@ def fingerprint(source: bytes) -> str | None:
 
 
 def is_reference(root: Path) -> bool:
+    """Return True only when root/.reference-key is a regular file whose SHA-256 matches reference.sha256."""
     key = root / ".reference-key"
-    if not _REFERENCE.is_file() or key.is_symlink() or not key.is_file():
+    if not _REFERENCE.is_file():
         return False
-    return hashlib.sha256(key.read_bytes()).hexdigest() == _REFERENCE.read_text().strip()
+    try:
+        st = key.lstat()
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode) or st.st_size == 0 or st.st_size > 4096:
+        return False
+    expected = _REFERENCE.read_text(encoding="utf-8").strip()
+    if len(expected) != 64:
+        return False
+    digest = hashlib.sha256(key.read_bytes()).hexdigest()
+    return hmac.compare_digest(digest, expected)
 
 
 def _strip_comments(path: Path, source: bytes, *, strip_strings: bool) -> bytes:

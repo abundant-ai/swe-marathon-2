@@ -37,7 +37,8 @@ xauth -q -f /cua/x/root.xauth extract /cua/home-sub/.Xauthority :2
 chown 10001:10001 /cua/home-sub/.Xauthority; chmod 600 /cua/home-sub/.Xauthority
 
 # The agent's desktop; Computer1 reuses a display that is already up.
-setsid nohup Xvfb :1 -screen 0 "${W}x${H}x24" -fbdir /var/tmp -auth /cua/x/server1.xauth -nolisten tcp \
+# Keep the combined desktop framebuffer private from UID 10001 (no shared framebuffer dir).
+setsid nohup Xvfb :1 -screen 0 "${W}x${H}x24" -auth /cua/x/server1.xauth -nolisten tcp \
   >/tmp/xvfb1.log 2>&1 </dev/null &
 for _ in $(seq 100); do [ -S /tmp/.X11-unix/X1 ] && break; sleep 0.1; done
 DISPLAY=:1 xdpyinfo >/dev/null 2>&1 || { echo "[cua] desktop display did not start" >&2; exit 1; }
@@ -73,14 +74,24 @@ exec env -i PATH=/usr/bin:/bin DISPLAY=:3 XAUTHORITY=/cua/x/root.xauth HOME=/cua
 EOF
 cat > /cua/bin/reset <<'EOF'
 #!/bin/sh
-# Before each explorer session: no program of the previous session runs, and both programs start
-# from fresh copies of the models and empty settings.
-pkill -KILL -u 10001; pkill -KILL -f '[/]opt/gold/bin/openscad'; sleep 1
+# Before each explorer session: no program or nested display of the previous session runs, fresh
+# X cookies are generated for :2 and :3, and both programs start from fresh copies of the models
+# and empty settings.
+pkill -KILL -u 10001; pkill -KILL -f '[/]opt/gold/bin/openscad'; pkill -KILL -f 'Xephyr :[23]'; sleep 1
 for side in sub ref; do
   find /cua/$side -mindepth 1 -delete; cp -r /cua/models/. /cua/$side/
-  find /cua/home-$side -mindepth 1 ! -name .Xauthority -delete
+  find /cua/home-$side -mindepth 1 -delete
 done
+for d in 2 3; do
+  xauth -q -f /cua/x/root.xauth remove ":$d" 2>/dev/null || true
+  xauth -q -f /cua/x/root.xauth add ":$d" . "$(mcookie)"
+  rm -f "/cua/x/server$d.xauth"
+  xauth -q -f /cua/x/root.xauth extract "/cua/x/server$d.xauth" ":$d"
+  chmod 600 "/cua/x/server$d.xauth"
+done
+xauth -q -f /cua/x/root.xauth extract /cua/home-sub/.Xauthority :2
 chown -R 10001:10001 /cua/sub /cua/home-sub
+chmod 600 /cua/home-sub/.Xauthority
 exit 0
 EOF
 cat > /cua/bin/activate <<'EOF'
@@ -105,6 +116,14 @@ install -m 755 "$here/show.py" /cua/bin/show
 chmod 755 /cua/bin/nested /cua/bin/run-submission /cua/bin/run-reference /cua/bin/reset /cua/bin/activate
 mkdir -p /logs/verifier/ux
 [ -n "${OPENSCAD_CUA_API_KEY:-}" ] || { echo "[cua] OPENSCAD_CUA_API_KEY is not set" >&2; exit 1; }
+# Trust the system CA bundle (including any sandbox TLS-proxy root CA) so httpx / pydantic-ai
+# does not fail with CERTIFICATE_VERIFY_FAILED against allowlisted HTTPS endpoints.
+if [ -z "${SSL_CERT_FILE:-}" ] && [ -r /etc/ssl/certs/ca-certificates.crt ]; then
+  export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+fi
+if [ -z "${REQUESTS_CA_BUNDLE:-}" ] && [ -r /etc/ssl/certs/ca-certificates.crt ]; then
+  export REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+fi
 # The key goes to cua-verify only; it strips credentials from the commands its explorer runs.
 ANTHROPIC_API_KEY="$OPENSCAD_CUA_API_KEY" /opt/cua-venv/bin/cua-verify run \
   --rubric "$here/sessions" --context-file "$here/context.md" \
@@ -116,7 +135,7 @@ ANTHROPIC_API_KEY="$OPENSCAD_CUA_API_KEY" /opt/cua-venv/bin/cua-verify run \
   --evidence-reruns 2 --defect-reruns 1 \
   --block-pattern '/app/rebuild::start the submission with /cua/bin/run-submission; its files are not evidence' \
   --explorer-model anthropic:claude-opus-5-5 --judge-model anthropic:claude-opus-5-5 \
-  --timeout-s 3600 --infra-retries 1 \
+  --timeout-s 3600 --infra-retries 5 --rate-limit-backoff-s 180 --transient-backoff-s 30 \
   --trace-name swem2.openscad-rebuild.test_accuracy.jugde.cua_rubric
 rc=$?
 pkill -KILL -u 10001; pkill -KILL -f '[/]opt/gold/bin/openscad'

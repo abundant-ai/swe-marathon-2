@@ -25,9 +25,12 @@ DATA = Path("/data/openscad-tests")
 OUTPUT = Path("/logs/verifier")
 UID = 10001
 BUILD_TIMEOUT = 2 * 3600
+REPLAY_TIMEOUT = 3 * 3600 + 600  # 3 h replay budget + 10 m tail/reporting headroom
+GUI_TIMEOUT = 9000               # 2.5 h scripted GUI budget
 PY = "/opt/cmp/bin/python"
 GOLD = "/opt/gold/bin/openscad"  # timed beside the submission in the performance stage
 PERF_TIMEOUT = 2 * 3600
+CUA_TIMEOUT = 4 * 3600           # sum of all stages = 13.67 h < 14.5 h verifier timeout_sec
 # Fixed weights of the two parts in the reward.
 W_DETERMINISTIC, W_UX = 0.8, 0.2
 RESERVE = OUTPUT / ".reward.reserve"
@@ -245,7 +248,7 @@ def deterministic(jobs: int, sub_xauth: Path, gold_xauth: Path) -> dict:
             str(jobs),
         ],
         "replay.log",
-        4 * 3600,
+        REPLAY_TIMEOUT,
         env_extra=x_env,
     )
     fresh_stage()
@@ -262,7 +265,7 @@ def deterministic(jobs: int, sub_xauth: Path, gold_xauth: Path) -> dict:
             str(min(4, jobs)),
         ],
         "gui.log",
-        3 * 3600,
+        GUI_TIMEOUT,
     )
     fresh_stage()
     run(
@@ -310,7 +313,7 @@ def cua() -> float:
     if os.environ.get("OPENSCAD_CUA", "on") == "off":  # authoring runs only
         return float("nan")
     p = subprocess.run(
-        ["bash", str(HERE / "cua/cua_stage.sh")], timeout=4 * 3600, check=False
+        ["bash", str(HERE / "cua/cua_stage.sh")], timeout=CUA_TIMEOUT, check=False
     )
     if p.returncode != 0:
         raise EvaluationError("CUA grader failed")
