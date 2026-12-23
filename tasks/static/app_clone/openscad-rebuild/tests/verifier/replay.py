@@ -168,8 +168,11 @@ def run_case(case, rec_dir, args, master):
                 break
             time.sleep(1)
         else:
-            # The message is the submission's to print; only the grader's own probe of the display
-            # decides whether the X server is down (a grader failure) or the step simply failed.
+            # The message is the submission's to print; clear any lingering submission clients
+            # before probing the display so a straggler cannot starve Xvfb during the probe.
+            if RUN_AS:
+                subprocess.run(["pkill", "-KILL", "-u", str(RUN_AS)], check=False)
+                time.sleep(0.5)
             probe_env = {"DISPLAY": env["DISPLAY"], "PATH": "/usr/bin:/bin"}
             if SUB_XAUTH and os.path.isfile(SUB_XAUTH):
                 probe_env["XAUTHORITY"] = SUB_XAUTH

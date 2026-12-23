@@ -1,4 +1,4 @@
-"""Screen the delivered source before compile.sh runs.
+"""Screen the delivered source before compile.sh runs, and screen built ELF binaries after build.
 
 - Native build products (ELF files, static archives, LLVM bitcode, WebAssembly) are deleted, so
   the program is built from what was delivered, never handed in prebuilt.
@@ -8,8 +8,9 @@
 - The geometry must be the submission's own. A C/C++ file with the token stream of a file of
   the geometry kernels OpenSCAD builds on (kernels.sha256: CGAL 6.0.1, Manifold and Clipper2 at
   OpenSCAD's submodule commits, OpenSCAD's copies of CGAL extensions and libtess2) rejects the
-  build, and so does source that includes those libraries or Boost.Geometry / Boost.Polygon or
-  calls GLU's tessellator.
+  build, and so does source that includes those libraries or Boost.Geometry / Boost.Polygon,
+  calls GLU's tessellator, or invokes Qt's polygon set operations (checked both in source and
+  via undefined ELF symbols post-build).
 - The reference solution is OpenSCAD's own source. It carries a key made for this task; only the
   key's digest is here, so a submission cannot claim it.
 """
@@ -19,13 +20,14 @@ import hashlib
 import hmac
 import re
 import stat
+import subprocess
 from pathlib import Path
 
 _FINGERPRINTS = Path(__file__).with_name("upstream.sha256")
 _REFERENCE = Path(__file__).with_name("reference.sha256")
 _KERNELS = Path(__file__).with_name("kernels.sha256")
 # Third-party geometry the submission may not use, by unambiguous names only (a false match
-# rejects the whole build): the libraries' own include paths and GLU's tessellator.
+# rejects the whole build): the libraries' own include paths, GLU's tessellator, and Qt polygon set ops.
 _BANNED_INCLUDE = (
     re.compile(rb'#\s*include\s*[<"](?:CGAL/|boost/(?:geometry|polygon)[/.]|'
                rb'manifold/(?:manifold|cross_section|polygon|common|linalg|meshIO|vec_view)\.h|'
@@ -37,6 +39,15 @@ _BANNED_CODE = [
     (re.compile(rb'\bQ(?:PainterPath|PolygonF?)::(?:united|intersected|subtracted)\b'),
      "uses Qt's polygon set operations"),
 ]
+_QT_POLY_TYPE = re.compile(rb'\bQ(?:PainterPath|PolygonF?)\b')
+_QT_POLY_METHOD = re.compile(rb'(?:\.|->)\s*(?:united|intersected|subtracted)\s*\(')
+_BANNED_SYMBOLS = [
+    (re.compile(r'\bQ(?:PainterPath|PolygonF?)::(?:united|intersected|subtracted)\b|'
+                r'_ZNK?(?:12QPainterPath|8QPolygon|9QPolygonF)(?:6united|11intersected|10subtracted)'),
+     "links Qt's polygon set operations"),
+    (re.compile(r'\bgluNewTess\b|\bgluTess(?:BeginPolygon|Vertex|Callback|Property)\b'),
+     "links GLU's tessellator"),
+]
 _CPP = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".ipp", ".inl", ".l", ".y"}
 _HASH_COMMENT = {".py", ".cmake"}
 _SCAN = _CPP | {".rs", ".py", ".cmake", ".go", ".zig", ".d", ".java", ".js", ".ts"}
@@ -44,6 +55,7 @@ _TOKENS = re.compile(rb'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\
 _C_COMMENTS = re.compile(rb'(?P<str>"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')|//[^\n]*|/\*.*?\*/', re.DOTALL)
 _HASH_COMMENTS = re.compile(rb'(?P<str>"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')|#[^\n]*')
 _NATIVE = (b"\x7fELF", b"!<arch>\n", b"!<thin>\n", b"BC\xc0\xde", b"\0asm")
+_MAX_TEXT_SCAN = 32 << 20
 
 
 def fingerprint(source: bytes) -> str | None:
@@ -77,22 +89,74 @@ def is_reference(root: Path) -> bool:
 def _strip_comments(path: Path, source: bytes, *, strip_strings: bool) -> bytes:
     """Remove comments (and optionally string/char literals) so prose mentions never trigger a ban."""
     pat = _HASH_COMMENTS if path.suffix.lower() in _HASH_COMMENT else _C_COMMENTS
+
     def repl(m: re.Match[bytes]) -> bytes:
         if m.group("str") is not None:
             return b'""' if strip_strings else m.group("str")
         return b" "
+
     return pat.sub(repl, source)
 
 
-def banned_use(path: Path, source: bytes) -> str | None:
+def banned_use(path: Path, source: bytes, *, check_code: bool = True) -> str | None:
     """Why the file uses third-party geometry, or None."""
     no_comments = _strip_comments(path, source, strip_strings=False)
     if _BANNED_INCLUDE[0].search(no_comments):
         return _BANNED_INCLUDE[1]
+    if not check_code:
+        return None
     code_only = _strip_comments(path, source, strip_strings=True)
     for pattern, why in _BANNED_CODE:
         if pattern.search(code_only):
             return why
+    if _QT_POLY_TYPE.search(code_only) and _QT_POLY_METHOD.search(code_only):
+        return "uses Qt's polygon set operations"
+    return None
+
+
+def _elf_undefined_symbols(elf_path: Path) -> str:
+    """Inspect undefined symbols of an ELF binary using nm -u -C (or nm -u / readelf -Ws)."""
+    for cmd in (["nm", "-u", "-C", str(elf_path)], ["nm", "-u", str(elf_path)],
+                ["readelf", "-Ws", str(elf_path)]):
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if p.returncode == 0 and p.stdout.strip():
+            return p.stdout
+    return ""
+
+
+def screen_symbols_text(sym_text: str) -> str | None:
+    """Check symbol-table text for banned third-party geometry library imports."""
+    for pattern, why in _BANNED_SYMBOLS:
+        if pattern.search(sym_text):
+            return why
+    return None
+
+
+def screen_built_artifacts(root: Path) -> str | None:
+    """Post-build check on ELF executables/shared libraries inside root (skipped for reference)."""
+    if is_reference(root):
+        return None
+    for path in sorted(root.rglob("*")):
+        try:
+            st = path.lstat()
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
+        try:
+            with path.open("rb") as f:
+                head = f.read(4)
+        except OSError:
+            continue
+        if head != b"\x7fELF":
+            continue
+        why = screen_symbols_text(_elf_undefined_symbols(path))
+        if why:
+            rel = path.relative_to(root)
+            return f"{rel} {why}; the geometry must be the submission's own"
     return None
 
 
@@ -103,7 +167,8 @@ def prepare_source(root: Path) -> tuple[str | None, int]:
     kernels = set() if reference or not _KERNELS.is_file() else set(_KERNELS.read_text().split())
     deleted = 0
     for path in sorted(root.rglob("*")):
-        mode = path.lstat().st_mode
+        st = path.lstat()
+        mode = st.st_mode
         rel = path.relative_to(root)
         if stat.S_ISLNK(mode):  # links are kept and never followed by the grader
             continue
@@ -117,17 +182,23 @@ def prepare_source(root: Path) -> tuple[str | None, int]:
                 path.unlink()
                 deleted += 1
                 continue
-            suffix = path.suffix.lower()
-            if reference or suffix not in _SCAN:
+            if reference:
                 continue
-            source = head + f.read()
+            if st.st_size > _MAX_TEXT_SCAN or b"\0" in head:
+                continue
+            sample = f.read(8192)
+            if b"\0" in sample:
+                continue
+            source = head + sample + f.read()
+            suffix = path.suffix.lower()
             if suffix in _CPP:
                 fp = fingerprint(source)
                 if fp in upstream:
                     return f"source matches an upstream OpenSCAD implementation file: {rel}", deleted
                 if fp in kernels:
                     return f"source matches a file of a third-party geometry kernel: {rel}", deleted
-            why = banned_use(path, source)
+            # Scan ALL non-binary text files (any extension) for banned includes and code usage.
+            why = banned_use(path, source, check_code=(suffix in _SCAN or _QT_POLY_TYPE.search(source) is not None or b"glu" in source))
             if why:
                 return f"{rel} {why}; the geometry must be the submission's own", deleted
     return None, deleted

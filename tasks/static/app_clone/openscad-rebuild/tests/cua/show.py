@@ -31,6 +31,7 @@ import difflib
 import errno
 import hashlib
 import io
+import json
 import math
 import os
 import pickle
@@ -428,9 +429,26 @@ def _update_bounds(bounds: list[list[float]] | None, x: float, y: float, z: floa
     return bounds
 
 
+def _tri_area_vol(p0: tuple[float, float, float], p1: tuple[float, float, float],
+                  p2: tuple[float, float, float]) -> tuple[float, float]:
+    e1x, e1y, e1z = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+    e2x, e2y, e2z = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
+    cx = e1y * e2z - e1z * e2y
+    cy = e1z * e2x - e1x * e2z
+    cz = e1x * e2y - e1y * e2x
+    area = 0.5 * math.sqrt(cx * cx + cy * cy + cz * cz)
+    vx = p1[1] * p2[2] - p1[2] * p2[1]
+    vy = p1[2] * p2[0] - p1[0] * p2[2]
+    vz = p1[0] * p2[1] - p1[1] * p2[0]
+    vol = (p0[0] * vx + p0[1] * vy + p0[2] * vz) / 6.0
+    return area, vol
+
+
 def inspect_mesh(ext: str, data: bytes) -> dict:
-    """Validate STL, OFF, or OBJ mesh records, finite coordinates, face indices, and bounds."""
+    """Validate STL, OFF, or OBJ mesh records, finite coordinates, face indices, area, volume, and bounds."""
     bounds: list[list[float]] | None = None
+    total_area = 0.0
+    total_vol = 0.0
     if ext == "stl":
         if len(data) >= 84:
             ntris = struct.unpack_from("<I", data, 80)[0]
@@ -443,15 +461,22 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
                     off += 50
                     if not all(math.isfinite(v) for v in vals):
                         return {"ok": False, "error": "binary STL contains non-finite coordinates"}
-                    for k in (3, 6, 9):
-                        bounds = _update_bounds(bounds, vals[k], vals[k + 1], vals[k + 2])
-                return {"ok": True, "kind": "binary STL", "faces": ntris, "bounds": bounds}
+                    p0 = (vals[3], vals[4], vals[5])
+                    p1 = (vals[6], vals[7], vals[8])
+                    p2 = (vals[9], vals[10], vals[11])
+                    for p in (p0, p1, p2):
+                        bounds = _update_bounds(bounds, p[0], p[1], p[2])
+                    da, dv = _tri_area_vol(p0, p1, p2)
+                    total_area += da
+                    total_vol += dv
+                return {"ok": True, "kind": "binary STL", "faces": ntris, "bounds": bounds,
+                        "area": total_area, "volume": total_vol}
         txt = text_of(data)
         if txt is None or not txt.lstrip().lower().startswith("solid"):
             return {"ok": False, "error": "invalid STL (neither valid binary record length nor ASCII solid)"}
         if "endsolid" not in txt.lower():
             return {"ok": False, "error": "ASCII STL missing endsolid"}
-        verts = 0
+        verts: list[tuple[float, float, float]] = []
         for line in txt.splitlines():
             s = line.strip()
             if s.lower().startswith("vertex "):
@@ -465,10 +490,15 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
                 if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
                     return {"ok": False, "error": "ASCII STL contains non-finite coordinates"}
                 bounds = _update_bounds(bounds, x, y, z)
-                verts += 1
-        if verts == 0 or verts % 3 != 0:
-            return {"ok": False, "error": f"ASCII STL has invalid vertex count {verts}"}
-        return {"ok": True, "kind": "ASCII STL", "faces": verts // 3, "bounds": bounds}
+                verts.append((x, y, z))
+        if not verts or len(verts) % 3 != 0:
+            return {"ok": False, "error": f"ASCII STL has invalid vertex count {len(verts)}"}
+        for i in range(0, len(verts), 3):
+            da, dv = _tri_area_vol(verts[i], verts[i + 1], verts[i + 2])
+            total_area += da
+            total_vol += dv
+        return {"ok": True, "kind": "ASCII STL", "faces": len(verts) // 3, "bounds": bounds,
+                "area": total_area, "volume": total_vol}
 
     if ext == "off":
         txt = text_of(data)
@@ -493,6 +523,7 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
             return {"ok": False, "error": "OFF counts not integers"}
         if nv <= 0 or nf <= 0 or len(lines) < idx + nv + nf:
             return {"ok": False, "error": f"OFF truncated or empty (nv={nv}, nf={nf}, lines={len(lines) - idx})"}
+        vlist: list[tuple[float, float, float]] = []
         for ln in lines[idx: idx + nv]:
             parts = ln.split()
             if len(parts) < 3:
@@ -504,6 +535,7 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
             if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
                 return {"ok": False, "error": "OFF non-finite vertex"}
             bounds = _update_bounds(bounds, x, y, z)
+            vlist.append((x, y, z))
         for ln in lines[idx + nv: idx + nv + nf]:
             parts = ln.split()
             try:
@@ -513,13 +545,19 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
                 return {"ok": False, "error": "OFF malformed face"}
             if k < 3 or len(fidx) != k or any(i < 0 or i >= nv for i in fidx):
                 return {"ok": False, "error": "OFF face index out of range"}
-        return {"ok": True, "kind": "OFF", "vertices": nv, "faces": nf, "bounds": bounds}
+            for j in range(1, k - 1):
+                da, dv = _tri_area_vol(vlist[fidx[0]], vlist[fidx[j]], vlist[fidx[j + 1]])
+                total_area += da
+                total_vol += dv
+        return {"ok": True, "kind": "OFF", "vertices": nv, "faces": nf, "bounds": bounds,
+                "area": total_area, "volume": total_vol}
 
     if ext == "obj":
         txt = text_of(data)
         if txt is None:
             return {"ok": False, "error": "OBJ file is binary/unreadable"}
-        nv = nf = 0
+        vlist = []
+        nf = 0
         for line in txt.splitlines():
             s = line.strip()
             if s.startswith("v "):
@@ -533,11 +571,13 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
                 if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
                     return {"ok": False, "error": "OBJ non-finite vertex"}
                 bounds = _update_bounds(bounds, x, y, z)
-                nv += 1
+                vlist.append((x, y, z))
             elif s.startswith("f "):
                 parts = s.split()[1:]
                 if len(parts) < 3:
                     return {"ok": False, "error": "OBJ face has fewer than 3 vertices"}
+                fidx = []
+                nv = len(vlist)
                 for tok in parts:
                     try:
                         vi = int(tok.split("/", 1)[0])
@@ -545,10 +585,16 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
                         return {"ok": False, "error": f"OBJ malformed face token {tok!r}"}
                     if vi == 0 or (vi > 0 and vi > nv) or (vi < 0 and -vi > nv):
                         return {"ok": False, "error": f"OBJ face index {vi} out of range (nv={nv})"}
+                    fidx.append(vi - 1 if vi > 0 else nv + vi)
+                for j in range(1, len(fidx) - 1):
+                    da, dv = _tri_area_vol(vlist[fidx[0]], vlist[fidx[j]], vlist[fidx[j + 1]])
+                    total_area += da
+                    total_vol += dv
                 nf += 1
-        if nv == 0 or nf == 0:
-            return {"ok": False, "error": f"OBJ is empty (v={nv}, f={nf})"}
-        return {"ok": True, "kind": "OBJ", "vertices": nv, "faces": nf, "bounds": bounds}
+        if not vlist or nf == 0:
+            return {"ok": False, "error": f"OBJ is empty (v={len(vlist)}, f={nf})"}
+        return {"ok": True, "kind": "OBJ", "vertices": len(vlist), "faces": nf, "bounds": bounds,
+                "area": total_area, "volume": total_vol}
 
     return {"ok": False, "error": f"unsupported mesh extension .{ext}"}
 
@@ -557,11 +603,22 @@ def _fmt_bounds(b: list[list[float]]) -> str:
     return f"[{b[0][0]:.2f}..{b[0][1]:.2f}, {b[1][0]:.2f}..{b[1][1]:.2f}, {b[2][0]:.2f}..{b[2][1]:.2f}]"
 
 
-def _bounds_close(a: list[list[float]], b: list[list[float]], rel: float = 0.01) -> tuple[bool, str]:
+def _meshes_match(ms: dict, mr: dict, rel_bounds: float = 0.01, rel_geom: float = 0.02) -> tuple[bool, str]:
+    a, b = ms["bounds"], mr["bounds"]
     diag = math.sqrt(sum((b[i][1] - b[i][0]) ** 2 for i in range(3))) or 1.0
     max_d = max(abs(a[i][j] - b[i][j]) for i in range(3) for j in range(2))
-    tol = rel * diag + 1e-4
-    return max_d <= tol, f"max_bound_diff={max_d:.4g} (tol {tol:.4g}, diag {diag:.4g})"
+    btol = rel_bounds * diag + 1e-4
+    if max_d > btol:
+        return False, f"bounds differ: max_bound_diff={max_d:.4g} (tol {btol:.4g})"
+    as_, ar = ms["area"], mr["area"]
+    if abs(as_ - ar) > rel_geom * max(ar, 1e-9) + 1e-6:
+        return False, f"surface area differs: {as_:.6g} vs {ar:.6g}"
+    vs, vr = ms["volume"], mr["volume"]
+    if abs(abs(vs) - abs(vr)) > rel_geom * max(abs(vr), 1e-9) + 1e-6 * (diag ** 3):
+        return False, f"volume differs: {abs(vs):.6g} vs {abs(vr):.6g}"
+    if abs(vr) > 1e-4 * (diag ** 3) and (vs * vr < 0):
+        return False, f"inverted winding: signed volume {vs:.6g} vs {vr:.6g}"
+    return True, f"bounds/area/volume match (area={as_:.6g}, vol={abs(vs):.6g}, max_bound_diff={max_d:.4g})"
 
 
 def cmd_titles(_: list[str]) -> None:
@@ -612,6 +669,12 @@ def _do_clip(args: list[str], *, raw_mode: bool = False, use_tail: bool = False)
     if any(dropped):
         print(f"(not compared: {dropped[0]} and {dropped[1]} lines about timings, caches and backup files, "
               "which depend on the implementation)")
+    if not (texts[0] or "").strip() and not (texts[1] or "").strip():
+        for name, *_ in SIDES:
+            print(f"--- {name} (0 lines)")
+            print("(empty)")
+        result_status("EMPTY", "(both clipboards are empty after ignoring timing/cache lines)")
+        return
     compare_texts(texts, lines, use_tail=use_tail)
 
 
@@ -659,9 +722,9 @@ def cmd_file(args: list[str]) -> None:
             texts.append(None)
             continue
         try:
-            kind = subprocess.run(["file", "-b", "-"], input=data[:65536], capture_output=True, check=False)
+            kind = subprocess.run(["file", "-b", "-"], input=data[:65536], capture_output=True, timeout=10, check=False)
             print(f"type: {kind.stdout.decode(errors='replace').strip()[:160]}")
-        except OSError:
+        except (OSError, subprocess.TimeoutExpired):
             pass
         t = text_of(data)
         texts.append(t)
@@ -682,7 +745,8 @@ def cmd_file(args: list[str]) -> None:
         for label, m in (("SUBMISSION", ms), ("REFERENCE", mr)):
             if m["ok"]:
                 vpart = f", {m['vertices']} vertices" if "vertices" in m else ""
-                print(f"{label} mesh: valid {m['kind']}{vpart}, {m['faces']} faces, bounds={_fmt_bounds(m['bounds'])}")
+                print(f"{label} mesh: valid {m['kind']}{vpart}, {m['faces']} faces, "
+                      f"area={m['area']:.6g}, vol={abs(m['volume']):.6g}, bounds={_fmt_bounds(m['bounds'])}")
             else:
                 print(f"{label} mesh: INVALID ({m['error']})")
         if not ms["ok"] or not mr["ok"]:
@@ -691,8 +755,23 @@ def cmd_file(args: list[str]) -> None:
         if ms["kind"] != mr["kind"]:
             result(False, f"(mesh format differs: {ms['kind']} vs {mr['kind']})")
             return
-        ok_b, bdetail = _bounds_close(ms["bounds"], mr["bounds"])
-        result(ok_b, f"(valid {ms['kind']} meshes; {bdetail})")
+        ok_m, mdetail = _meshes_match(ms, mr)
+        result(ok_m, f"(valid {ms['kind']} meshes; {mdetail})")
+        return
+    if ext == "json" and texts[0] is not None and texts[1] is not None:
+        try:
+            js = json.loads(texts[0])
+            jr = json.loads(texts[1])
+        except ValueError as e:
+            result(False, f"(invalid JSON: {e})")
+            return
+        if js == jr:
+            result(True, "(equivalent JSON)")
+        else:
+            result(False, "(JSON values differ)")
+            ps = json.dumps(js, indent=2, sort_keys=True)
+            pr = json.dumps(jr, indent=2, sort_keys=True)
+            print("\n".join(differences(ps, pr, 15)))
         return
     if sums[0] == sums[1]:
         result(True, "(byte for byte)")
@@ -729,8 +808,8 @@ def cmd_pdf(args: list[str]) -> None:
             infos.append(None)
             continue
         try:
-            p = subprocess.run(["pdfinfo", "-"], input=data, capture_output=True, check=False)
-        except OSError as e:
+            p = subprocess.run(["pdfinfo", "-"], input=data, capture_output=True, timeout=10, check=False)
+        except (OSError, subprocess.TimeoutExpired) as e:
             print(f"(pdfinfo unavailable: {e})")
             infos.append(None)
             continue
@@ -753,7 +832,8 @@ def cmd_zip(args: list[str]) -> None:
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 print("members: " + ", ".join(sorted(z.namelist())[:20]))
-                texts.append(z.read(member)[:MAX_READ].decode("utf-8", errors="replace"))
+                with z.open(member) as mf:
+                    texts.append(mf.read(MAX_READ).decode("utf-8", errors="replace"))
         except (zipfile.BadZipFile, KeyError, RuntimeError) as e:
             print(f"(cannot read {member}: {type(e).__name__})")
             texts.append(None)
@@ -787,7 +867,7 @@ def cmd_conf(args: list[str]) -> None:
 
 
 def cmd_procs(_: list[str]) -> None:
-    counts = [len(run(["pgrep", "-u", str(SUB_UID), "-f", "openscad"]).split()),
+    counts = [len(run(["pgrep", "-u", str(SUB_UID)]).split()),
               len(run(["pgrep", "-f", "^/opt/gold/bin/openscad"]).split())]
     for (name, *_x), n in zip(SIDES, counts):
         print(f"--- {name}: {n} process(es)")

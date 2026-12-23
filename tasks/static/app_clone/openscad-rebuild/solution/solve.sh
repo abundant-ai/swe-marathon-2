@@ -28,8 +28,9 @@ cd "$(dirname "$0")"
 find openscad -type f \( -name '*.sh' -o -name '*.py' \) -exec chmod u+x {} +
 # One job per CPU, at most one per 3 GB of memory (a CGAL unit needs ~2.5 GB to compile).
 m=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)
-[ "$m" = max ] && m=$(awk '/MemAvailable/{print $2*1024}' /proc/meminfo)
-j=$(( m / 3221225472 )); [ "$j" -lt 1 ] && j=1; [ "$j" -gt "$(nproc)" ] && j=$(nproc)
+case "$m" in ""|*[!0-9]*) m=$(awk '/MemAvailable/{print $2*1024}' /proc/meminfo 2>/dev/null || echo 0) ;; esac
+case "$m" in ""|*[!0-9]*) m=0 ;; esac
+n=$(nproc); j=$(( m / 3221225472 )); [ "$j" -lt 1 ] && j=1; [ "$j" -gt "$n" ] && j=$n
 # The installed program was built in /src and /b against CGAL in /usr/include (paths CGAL's error
 # messages quote); the same paths go into this build's strings.
 map="-ffile-prefix-map=$PWD/openscad=/src -ffile-prefix-map=$PWD/build=/b -ffile-prefix-map=$PWD/CGAL-6.0.1/include=/usr/include"

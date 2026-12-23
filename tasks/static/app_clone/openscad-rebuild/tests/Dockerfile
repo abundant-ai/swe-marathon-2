@@ -48,11 +48,6 @@ RUN cmake -S /src -B /b -G Ninja -DCMAKE_BUILD_TYPE=Release -DEXPERIMENTAL=OFF -
         -DUSE_CCACHE=OFF -DENABLE_TESTS=OFF -DOPENSCAD_VERSION=2026.11-RC1 -DOPENSCAD_COMMIT=2127234 \
         -DCMAKE_INSTALL_PREFIX=/opt/openscad \
     && cmake --build /b -j"$(build-jobs)" && cmake --install /b
-# The offline manual (what Help > Offline Documentation downloads) and the man page.
-RUN curl -sSfL --retry 5 --retry-all-errors --retry-delay 5 -o /manual.zip https://files.openscad.org/documentation/manual.zip \
-    && echo "416829294ffedc0785fef03afc5d6cb528c5fa2ec22bb1d08cf5d27e8ab25076  /manual.zip" | sha256sum -c \
-    && mkdir -p /docs/manual && unzip -q /manual.zip -d /docs/manual \
-    && sed -e "s/@OPENSCAD_VERSION@/2026.11-RC1/g" /src/doc/openscad.1.in > /docs/openscad.1
 
 FROM debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
 ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 LANG=C.UTF-8

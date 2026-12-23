@@ -28,6 +28,7 @@ import re
 import signal
 import subprocess
 import sys
+import time
 
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
@@ -39,6 +40,8 @@ from gui_sessions import SESSIONS  # noqa: E402
 MACHINE_KEYS = ("window/", "advanced/applicationFontFamily", "advanced/consoleFontFamily",
                 "advanced/customizerFontFamily", "editor/fontfamily", "printing/")
 SESSION_TIMEOUT = 300  # a session that runs longer is stopped
+GUI_BUDGET = 8400      # 2 h 20 m aggregate budget inside GUI_TIMEOUT = 9000 s
+DEADLINE = float("inf")
 RESOURCES = re.compile(r"/(?:usr/local|app/rebuild)/share/openscad")
 # Console lines that report an implementation's timings, caches and backup files.
 CONSOLE_NOISE = re.compile(r"^\s*(Total rendering time|Rendering finished|Geometries in cache|Geometry cache size"
@@ -193,6 +196,18 @@ def check(session, cp, gold, out, quit_ok):
 
 
 def grade(session, args, display):
+    gold = os.path.join(args.gold, session)
+    if time.time() > DEADLINE:
+        cps = checkpoints_of(gold)
+        return {
+            "session": session,
+            "family": SESSIONS[session]["family"],
+            "status": "budget exceeded",
+            "unevaluated": True,
+            "passed": 0,
+            "total": len(cps),
+            "checks": {cp: [False, "aggregate GUI time budget exceeded"] for cp in cps},
+        }
     out = os.path.join(args.out_dir, "runs", session)
     # Its own process group, so a session that hangs is stopped with everything it started.
     p = subprocess.Popen([sys.executable, f"{here}/gui_driver.py", session, out, "--openscad", args.candidate,
@@ -208,7 +223,6 @@ def grade(session, args, display):
         except ProcessLookupError:
             pass
         p.wait()
-    gold = os.path.join(args.gold, session)
     st = open(f"{out}/status").read().split()[0] if os.path.exists(f"{out}/status") else "missing"
     if st == "grader-error:":
         raise RuntimeError(open(f"{out}/status").read().strip())
@@ -234,9 +248,12 @@ def main():
         and SESSIONS[s]["family"])
     validate_gold_manifest(args.gold, sessions, strict_totals=not bool(args.sessions))
     os.makedirs(args.out_dir, exist_ok=True)
+    global DEADLINE
+    DEADLINE = time.time() + GUI_BUDGET
     with cf.ThreadPoolExecutor(args.jobs) as ex:
         res = list(ex.map(lambda p: grade(p[1], args, f":{40 + p[0]}"), enumerate(sessions)))
     fams = {}
+    unevaluated_budget_sessions = sum(1 for r in res if r.get("unevaluated"))
     for r in res:
         f = fams.setdefault(r["family"], {"passed": 0, "total": 0})
         f["passed"] += r["passed"]
@@ -244,7 +261,8 @@ def main():
     for f in fams.values():
         f["share"] = f["passed"] / f["total"] if f["total"] else 0.0
     passed, total = sum(r["passed"] for r in res), sum(r["total"] for r in res)
-    json.dump({"passed": passed, "total": total, "share": passed / total if total else 0.0, "families": fams,
+    json.dump({"passed": passed, "total": total, "share": passed / total if total else 0.0,
+               "unevaluated_budget_sessions": unevaluated_budget_sessions, "families": fams,
                "sessions": res}, open(f"{args.out_dir}/gui.json", "w"), indent=1)
     print(f"gui checkpoints passed {passed}/{total}")
     for name, f in sorted(fams.items()):

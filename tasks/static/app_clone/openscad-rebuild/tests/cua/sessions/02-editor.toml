@@ -12,7 +12,7 @@ max_turns = 135
 [[criterion]]
 id = "editor.1"
 description = """
-[Editing: highlighting, folding, find and replace, comments, nudging, undo. Setup: `enclosure.scad`. To compare the editors' text, press Ctrl+A then Ctrl+C in each editor and run `/cua/bin/show clip`.] Keywords, built-in modules, numbers, strings, comments and the customizer comments are coloured the same way as in the reference, with line numbers and folding markers like the reference's.
+[Editing: highlighting, folding, find and replace, comments, nudging, undo. Setup: `enclosure.scad`. To compare the editors' text, press Ctrl+A then Ctrl+C in each editor and run `/cua/bin/show clip-raw 80`.] Keywords, built-in modules, numbers, strings, comments and the customizer comments are coloured the same way as in the reference, with line numbers and folding markers like the reference's.
 """
 type = "binary"
 weight = 0.125000
@@ -20,7 +20,7 @@ weight = 0.125000
 [[criterion]]
 id = "editor.2"
 description = """
-[Editing: highlighting, folding, find and replace, comments, nudging, undo. Setup: `enclosure.scad`. To compare the editors' text, press Ctrl+A then Ctrl+C in each editor and run `/cua/bin/show clip`.] Folding the `shell` module (its marker in the margin) hides its body like the reference's, and unfolding restores it.
+[Editing: highlighting, folding, find and replace, comments, nudging, undo. Setup: `enclosure.scad`. To compare the editors' text, press Ctrl+A then Ctrl+C in each editor and run `/cua/bin/show clip-raw 80`.] Folding the `shell` module (its marker in the margin) hides its body like the reference's, and unfolding restores it.
 """
 type = "binary"
 weight = 0.125000
@@ -28,7 +28,7 @@ weight = 0.125000
 [[criterion]]
 id = "editor.3"
 description = """
-[Editing: highlighting, folding, find and replace, comments, nudging, undo. Setup: `enclosure.scad`. To compare the editors' text, press Ctrl+A then Ctrl+C in each editor and run `/cua/bin/show clip`.] Changing `inner_width = 60` to NONCE (a whole number from 35 to 140 you choose now) and pressing F5 updates the model and the ECHO line shows the outer width NONCE + 4 in both.
+[Editing: highlighting, folding, find and replace, comments, nudging, undo. Setup: `enclosure.scad`. To compare the editors' text, press Ctrl+A then Ctrl+C in each editor and run `/cua/bin/show clip-raw 80`.] Changing `inner_width = 60` to NONCE (a whole number from 35 to 140 you choose now) and pressing F5 updates the model and the ECHO line shows the outer width NONCE + 4 in both.
 """
 type = "binary"
 weight = 0.125000
@@ -36,7 +36,7 @@ weight = 0.125000
 [[criterion]]
 id = "editor.4"
 description = """
-[Editing: highlighting, folding, find and replace, comments, nudging, undo. Setup: `enclosure.scad`. To compare the editors' text, press Ctrl+A then Ctrl+C in each editor and run `/cua/bin/show clip`.] Find and Replace (Ctrl+Alt+F): replacing every `SteelBlue` with `Tomato` turns the box tomato-red after F5, and the find bar shows the same fields and buttons as the reference's.
+[Editing: highlighting, folding, find and replace, comments, nudging, undo. Setup: `enclosure.scad`. To compare the editors' text, press Ctrl+A then Ctrl+C in each editor and run `/cua/bin/show clip-raw 80`.] Find and Replace (Ctrl+Alt+F): replacing every `SteelBlue` with `Tomato` turns the box tomato-red after F5, and the find bar shows the same fields and buttons as the reference's.
 """
 type = "binary"
 weight = 0.125000
@@ -60,7 +60,7 @@ weight = 0.125000
 [[criterion]]
 id = "editor.7"
 description = """
-[Editing: highlighting, folding, find and replace, comments, nudging, undo. Setup: `enclosure.scad`. To compare the editors' text, press Ctrl+A then Ctrl+C in each editor and run `/cua/bin/show clip`.] Alt+Up twice with the cursor in the number of `wall = 2` gives the same number as the reference (nudging).
+[Editing: highlighting, folding, find and replace, comments, nudging, undo. Setup: `enclosure.scad`. To compare the editors' text, press Ctrl+A then Ctrl+C in each editor and run `/cua/bin/show clip-raw 80`.] Alt+Up twice with the cursor in the number of `wall = 2` gives the same number as the reference (nudging).
 """
 type = "binary"
 weight = 0.125000

@@ -511,9 +511,21 @@ def dxf_extract(b):
                 extras[etype] += 1
         else:
             extras[etype] += 1
+    line_geom = None
     if line_segs:
         polys = [p.buffer(0) for p in polygonize(line_segs) if not p.is_empty]
-        rings.extend(polys)
+        if polys:
+            # polygonize() returns minimal planar faces (outer ring AND its hole face). Apply
+            # even-odd nesting depth over each face's exterior so holes are excluded rather than
+            # filled back in by symmetric_difference.
+            exteriors = [Polygon(p.exterior) for p in polys]
+            kept = []
+            for i, p in enumerate(polys):
+                pt = p.representative_point()
+                depth = sum(1 for j, ext_j in enumerate(exteriors) if j != i and ext_j.contains(pt))
+                if depth % 2 == 0:
+                    kept.append(p)
+            line_geom = unary_union(kept) if kept else None
         boundary = unary_union([p.boundary for p in polys]) if polys else unary_union([])
         open_count = 0
         for seg in line_segs:
@@ -521,10 +533,12 @@ def dxf_extract(b):
                 open_count += 1
         if open_count:
             extras["OPEN_SEGMENTS"] += open_count
-    # even-odd: symmetric difference of all rings
+    # even-odd: symmetric difference of all rings, then combine with even-odd polygonized line faces
     acc = None
     for r in rings:
         acc = r if acc is None else acc.symmetric_difference(r)
+    if line_geom is not None and not line_geom.is_empty:
+        acc = line_geom if acc is None else acc.symmetric_difference(line_geom)
     geom = acc if acc is not None else unary_union([])
     return geom, dict(sorted(extras.items()))
 

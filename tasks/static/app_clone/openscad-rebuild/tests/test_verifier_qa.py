@@ -26,6 +26,7 @@ import compare  # noqa: E402
 import gui_grade  # noqa: E402
 import perf  # noqa: E402
 import replay  # noqa: E402
+import safeio  # noqa: E402
 import source  # noqa: E402
 
 
@@ -151,15 +152,47 @@ def test_show_png_pixel_comparison() -> None:
     assert not ok
 
 
+def _make_cube_stl(size: float = 10.0) -> bytes:
+    """Closed outward-wound cube [0, size]^3 as binary STL (12 triangles, area=6*s^2, vol=s^3)."""
+    s = size
+    v = [
+        (0, 0, 0), (s, 0, 0), (s, s, 0), (0, s, 0),
+        (0, 0, s), (s, 0, s), (s, s, s), (0, s, s),
+    ]
+    tris = [
+        (0, 2, 1), (0, 3, 2),  # z=0 (-z)
+        (4, 5, 6), (4, 6, 7),  # z=s (+z)
+        (0, 1, 5), (0, 5, 4),  # y=0 (-y)
+        (2, 3, 7), (2, 7, 6),  # y=s (+y)
+        (0, 4, 7), (0, 7, 3),  # x=0 (-x)
+        (1, 2, 6), (1, 6, 5),  # x=s (+x)
+    ]
+    out = bytearray(b"cube".ljust(80, b" ") + struct.pack("<I", len(tris)))
+    for a, b, c in tris:
+        out += struct.pack("<12fH", 0, 0, 0, *v[a], *v[b], *v[c], 0)
+    return bytes(out)
+
+
 def test_show_mesh_validation() -> None:
-    # Valid 1-triangle binary STL
-    tri = struct.pack("<12fH", 0, 0, 1, 0, 0, 0, 10, 0, 0, 0, 10, 0, 0)
-    binstl = b"test".ljust(80, b" ") + struct.pack("<I", 1) + tri
-    info = show.inspect_mesh("stl", binstl)
-    assert info["ok"] and info["kind"] == "binary STL" and info["faces"] == 1
+    cube = _make_cube_stl(10.0)
+    info = show.inspect_mesh("stl", cube)
+    assert info["ok"] and info["kind"] == "binary STL" and info["faces"] == 12
+    assert abs(info["area"] - 600.0) < 1e-3 and abs(info["volume"] - 1000.0) < 1e-3
+
+    # Degenerate 1-triangle mesh spanning exact same bounding box [0..10]^3 MUST FAIL area/volume check!
+    degen_tri = struct.pack("<12fH", 0, 0, 1, 0, 0, 0, 10, 10, 10, 10, 0, 0, 0)
+    degen_stl = b"fake".ljust(80, b" ") + struct.pack("<I", 1) + degen_tri
+    dinfo = show.inspect_mesh("stl", degen_stl)
+    assert dinfo["ok"] and dinfo["bounds"] == info["bounds"]
+    ok_m, detail_m = show._meshes_match(dinfo, info)
+    assert not ok_m and ("area" in detail_m or "volume" in detail_m)
+
+    # Matching cube passes _meshes_match
+    ok_same, _ = show._meshes_match(info, info)
+    assert ok_same
 
     # Truncated binary STL fails
-    assert not show.inspect_mesh("stl", binstl[:-5])["ok"]
+    assert not show.inspect_mesh("stl", cube[:-5])["ok"]
 
     # Valid OFF and invalid face index OFF
     off_ok = b"OFF\n3 1 0\n0 0 0\n10 0 0\n0 10 0\n3 0 1 2\n"
@@ -174,7 +207,25 @@ def test_show_mesh_validation() -> None:
     assert not show.inspect_mesh("obj", obj_bad)["ok"]
 
 
-def test_show_clip_unavailable_empty_and_raw_newline(capsys) -> None:
+def test_show_json_semantic_comparison(tmp_path: Path, capsys, monkeypatch) -> None:
+    sub = tmp_path / "sub"
+    ref = tmp_path / "ref"
+    sub.mkdir()
+    ref.mkdir()
+    (sub / "enclosure.json").write_text('{"parameterSets":{"s1":{"b":2,"a":1}},"fileFormatVersion":"1"}\n')
+    (ref / "enclosure.json").write_text('{\n  "fileFormatVersion": "1",\n  "parameterSets": {\n    "s1": {\n      "a": 1,\n      "b": 2\n    }\n  }\n}\n')
+    monkeypatch.setattr(show, "SIDES", (("SUBMISSION", str(sub), str(sub), ":2"), ("REFERENCE", str(ref), str(ref), ":3")))
+    show.cmd_file(["enclosure.json"])
+    out = capsys.readouterr().out
+    assert "RESULT: SAME (equivalent JSON)" in out
+
+    (sub / "enclosure.json").write_text('{"parameterSets":{"s1":{"b":9,"a":1}},"fileFormatVersion":"1"}\n')
+    show.cmd_file(["enclosure.json"])
+    out = capsys.readouterr().out
+    assert "RESULT: DIFFERENT (JSON values differ)" in out
+
+
+def test_show_clip_unavailable_empty_noise_and_raw_newline(capsys) -> None:
     with mock.patch.object(show, "run_checked", return_value=(False, "", "exit 1: Can't open display")):
         show.cmd_clip([])
     out = capsys.readouterr().out
@@ -187,6 +238,13 @@ def test_show_clip_unavailable_empty_and_raw_newline(capsys) -> None:
     assert "RESULT: EMPTY" in out
     assert "RESULT: SAME" not in out
 
+    # Noise-only clipboards must report EMPTY after stripping, not SAME
+    noise = "Total rendering time: 0:00:01.000\nRendering finished.\n"
+    with mock.patch.object(show, "run_checked", return_value=(True, noise, "")):
+        show.cmd_clip([])
+    out = capsys.readouterr().out
+    assert "RESULT: EMPTY" in out and "RESULT: SAME" not in out
+
     with mock.patch.object(show, "run_checked", side_effect=[(True, "cube(1);", ""), (True, "cube(1);\n", "")]):
         show.cmd_clip_raw([])
     out = capsys.readouterr().out
@@ -197,6 +255,19 @@ def test_show_clip_unavailable_empty_and_raw_newline(capsys) -> None:
         show.cmd_clip_tail(["5"])
     out = capsys.readouterr().out
     assert "line 50" in out and "earlier lines omitted" in out
+
+
+def test_show_procs_uses_uid_only(capsys) -> None:
+    cmds: list[list[str]] = []
+
+    def fake_run(cmd, *_a, **_kw):
+        cmds.append(cmd)
+        return "123\n"
+
+    with mock.patch.object(show, "run", side_effect=fake_run):
+        show.cmd_procs([])
+    capsys.readouterr()
+    assert cmds[0] == ["pgrep", "-u", str(show.SUB_UID)]
 
 
 # ------------------------------------------------------------------ compare.py PNG, DXF, TRACE, numbers_close
@@ -259,6 +330,41 @@ def test_compare_dxf_checks_extra_non_polyline_entities() -> None:
     msp.add_line((10, 10), (0, 10))
     msp.add_line((0, 10), (0, 0))
     assert compare.cmp_dxf(gb, to_bytes(cdoc_lines_sq))[0] is True
+
+    # REGRESSION: 10x10 square with 4x4 hole as LWPOLYLINE vs LINE segments MUST preserve hole (area=84)
+    def add_rect_lines(msp_, x0, y0, x1, y1):
+        msp_.add_line((x0, y0), (x1, y0))
+        msp_.add_line((x1, y0), (x1, y1))
+        msp_.add_line((x1, y1), (x0, y1))
+        msp_.add_line((x0, y1), (x0, y0))
+
+    ghole = ezdxf.new()
+    ghole.modelspace().add_lwpolyline([(0, 0), (10, 0), (10, 10), (0, 10)], close=True)
+    ghole.modelspace().add_lwpolyline([(3, 3), (7, 3), (7, 7), (3, 7)], close=True)
+    ghole_b = to_bytes(ghole)
+
+    chole_lines = ezdxf.new()
+    add_rect_lines(chole_lines.modelspace(), 0, 0, 10, 10)
+    add_rect_lines(chole_lines.modelspace(), 3, 3, 7, 7)
+    chole_b = to_bytes(chole_lines)
+    geom_l, extras_l = compare.dxf_extract(chole_b)
+    assert extras_l == {} and abs(geom_l.area - 84.0) < 1e-6
+    assert compare.cmp_dxf(ghole_b, chole_b)[0] is True
+    # Solid 10x10 without hole must FAIL against holed gold
+    assert compare.cmp_dxf(ghole_b, to_bytes(cdoc_lines_sq))[0] is False
+
+    # Nested island: 10x10 outer + 4x4 hole + 2x2 island inside hole (area = 84 + 4 = 88)
+    gisland = ezdxf.new()
+    gisland.modelspace().add_lwpolyline([(0, 0), (10, 0), (10, 10), (0, 10)], close=True)
+    gisland.modelspace().add_lwpolyline([(3, 3), (7, 3), (7, 7), (3, 7)], close=True)
+    gisland.modelspace().add_lwpolyline([(4, 4), (6, 4), (6, 6), (4, 6)], close=True)
+    cisland_lines = ezdxf.new()
+    add_rect_lines(cisland_lines.modelspace(), 0, 0, 10, 10)
+    add_rect_lines(cisland_lines.modelspace(), 3, 3, 7, 7)
+    add_rect_lines(cisland_lines.modelspace(), 4, 4, 6, 6)
+    geom_i, extras_i = compare.dxf_extract(to_bytes(cisland_lines))
+    assert extras_i == {} and abs(geom_i.area - 88.0) < 1e-6
+    assert compare.cmp_dxf(to_bytes(gisland), to_bytes(cisland_lines))[0] is True
 
 
 def test_compare_trace_preserves_locations_and_numbers_close_strict() -> None:
@@ -325,6 +431,42 @@ def test_perf_gold_run_rejects_failure_or_missing_output(tmp_path: Path, monkeyp
     assert rc == 0 and best >= 0 and files["x.echo"] == b"hello"
 
 
+def test_perf_cand_run_handles_chmod_000_output_dir(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(perf, "ROOT", str(tmp_path / "perf-root"))
+    monkeypatch.setattr(perf.nonet, "install", lambda: None)
+    scad = tmp_path / "m.scad"
+    scad.write_text("cube(1);\n")
+    chmod_bin = tmp_path / "chmod0.sh"
+    chmod_bin.write_text("#!/bin/sh\nchmod 000 .\nexit 0\n")
+    chmod_bin.chmod(0o755)
+    try:
+        rc, _t, files = perf.cand_run(str(chmod_bin), "case0", str(scad), [], 10.0)
+        assert rc == 0 and files == {}
+    finally:
+        out_dir = tmp_path / "perf-root" / "case0" / "out"
+        if out_dir.exists():
+            out_dir.chmod(0o755)
+
+
+def test_safeio_fifo_nonblocking_and_oversized_cap(tmp_path: Path) -> None:
+    fifo = tmp_path / "trap.fifo"
+    os.mkfifo(fifo)
+    # Must NOT block on FIFO for read or write
+    res = safeio.read_files([str(fifo)])
+    assert res[str(fifo)] is None
+    with pytest.raises(OSError):
+        safeio.write_files([(str(fifo), b"nope")])
+
+    # Oversized file returns None while normal file succeeds
+    small = tmp_path / "small.bin"
+    big = tmp_path / "big.bin"
+    small.write_bytes(b"a" * 512)
+    big.write_bytes(b"b" * 2048)
+    got = safeio.read_files([str(small), str(big)], limit=1024)
+    assert got[str(small)] == b"a" * 512
+    assert got[str(big)] is None
+
+
 # ------------------------------------------------------------------ gui_grade.py pinned manifest
 def test_gui_grade_manifest_validation(tmp_path: Path) -> None:
     g = tmp_path / "gui"
@@ -342,6 +484,20 @@ def test_gui_grade_manifest_validation(tmp_path: Path) -> None:
     gui_grade.validate_gold_manifest(str(g), ["v-start"], strict_totals=False)
     with pytest.raises(RuntimeError, match="manifest mismatch"):
         gui_grade.validate_gold_manifest(str(g), ["v-start"], strict_totals=True)
+
+
+def test_gui_grade_budget_exceeded_skips_cleanly(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(gui_grade, "DEADLINE", 0.0)
+    g = tmp_path / "gui"
+    s = g / "v-start"
+    (s / "state").mkdir(parents=True)
+    (s / "state" / "main.txt").write_text("ok")
+    (s / "checkpoints.json").write_text(json.dumps(["state:main.txt", "settings"]))
+    args = types.SimpleNamespace(gold=str(g), out_dir=str(tmp_path / "out"), candidate="/bin/false", gen=str(tmp_path))
+    r = gui_grade.grade("v-start", args, ":40")
+    assert r["unevaluated"] is True
+    assert r["passed"] == 0 and r["total"] == 2
+    assert r["status"] == "budget exceeded"
 
 
 # ------------------------------------------------------------------ replay.py aggregate budget
@@ -375,10 +531,25 @@ def test_source_screening_and_clean_room_partial_control(tmp_path: Path) -> None
     assert source.is_reference(tmp_path) is False
     (tmp_path / ".reference-key").write_text("wrong-key")
     assert source.is_reference(tmp_path) is False
-    # Banned code & Qt polygon set operations
+    # Banned code & Qt polygon set operations (qualified + member calls + custom header extension)
     assert source.banned_use(Path("a.cpp"), b'#include <CGAL/Exact_predicates_inexact_constructions_kernel.h>\n')
     assert source.banned_use(Path("a.cpp"), b"QPainterPath::united(b);")
+    assert source.banned_use(Path("a.cpp"), b"QPainterPath p, q; auto r = p.united(q);")
+    assert source.banned_use(Path("a.cpp"), b"QPolygonF *p; auto r = p->subtracted(q);")
     assert source.banned_use(Path("a.cpp"), b"// QPainterPath::united(b);\n") is None
+
+    # Custom extension (.inc) with banned include is caught by prepare_source
+    bad_ext = tmp_path / "bad_ext"
+    bad_ext.mkdir()
+    (bad_ext / "geom.inc").write_text('#include <CGAL/Surface_mesh.h>\n')
+    rej_ext, _ = source.prepare_source(bad_ext)
+    assert rej_ext is not None and "third-party geometry library" in rej_ext
+
+    # Post-build ELF symbol screening catches Qt polygon set ops & GLU tessellator (mangled & demangled)
+    assert source.screen_symbols_text("                 U QPainterPath::united(QPainterPath const&) const\n")
+    assert source.screen_symbols_text("                 U _ZNK9QPolygonF10subtractedERKS_\n")
+    assert source.screen_symbols_text("                 U gluNewTess\n")
+    assert source.screen_symbols_text("                 U QPainter::drawLine(int, int, int, int)\n") is None
 
     # Clean-room partial control passes prepare_source with zero .reference-key and builds cleanly
     sub = tmp_path / "partial"
@@ -398,12 +569,15 @@ def test_source_screening_and_clean_room_partial_control(tmp_path: Path) -> None
     assert out_echo.read_text().strip() == 'ECHO: "hi", 42'
 
 
-# ------------------------------------------------------------------ Dockerfile build-jobs script
+# ------------------------------------------------------------------ Dockerfile & solve.sh build-jobs script
 @pytest.mark.parametrize("dockerfile", [TASK_ROOT / "environment" / "Dockerfile", TASK_ROOT / "tests" / "Dockerfile"])
 def test_dockerfile_build_jobs_script(dockerfile: Path, tmp_path: Path) -> None:
     text = dockerfile.read_text()
     assert "Acquire::Retries=5" in text
-    assert "--retry 5 --retry-all-errors" in text
+    if dockerfile.parent.name == "environment":
+        assert "--retry 5 --retry-all-errors" in text
+    else:
+        assert "manual.zip" not in text
     m = re.search(r"RUN (printf '%s\\n'.*?> /usr/local/bin/build-jobs)", text, re.S)
     assert m, f"build-jobs snippet not found in {dockerfile}"
     gen_cmd = m.group(1).replace("\\\n", " ").replace("/usr/local/bin/build-jobs", str(tmp_path / "build-jobs"))
@@ -441,14 +615,33 @@ def test_dockerfile_build_jobs_script(dockerfile: Path, tmp_path: Path) -> None:
 # ------------------------------------------------------------------ Static hygiene checks
 def test_static_hygiene_checks() -> None:
     for toml_path in sorted((CUA_DIR / "sessions").glob("*.toml")):
-        first_line = toml_path.read_text().splitlines()[0]
-        assert not first_line.startswith("# Generated by"), f"generator header left in {toml_path.name}"
+        text = toml_path.read_text()
+        assert not text.splitlines()[0].startswith("# Generated by"), f"generator header left in {toml_path.name}"
+    # Verify rubric.json & regenerated TOMLs have no setup/check contradictions
+    s02 = (CUA_DIR / "sessions" / "02-editor.toml").read_text()
+    assert "show clip-raw 80" in s02 and "show clip`" not in s02
+    s06 = (CUA_DIR / "sessions" / "06-export.toml").read_text()
+    assert "show png" in s06
+    s09 = (CUA_DIR / "sessions" / "09-design-windows-measurement-heavy-render.toml").read_text()
+    assert "show clip-raw 80" in s09 and "Measure >" not in s09
+
     cua_sh = (CUA_DIR / "cua_stage.sh").read_text()
     assert "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" in cua_sh
     assert "--infra-retries 5" in cua_sh
     assert "--rate-limit-backoff-s 180" in cua_sh
     assert "--transient-backoff-s 30" in cua_sh
     assert "-fbdir /var/tmp" not in cua_sh
+    assert "/tmp/xvfb1.log" not in cua_sh and "/tmp/xephyr" not in cua_sh
+    assert "/cua/x/xvfb1.log" in cua_sh and "/cua/x/xephyr" in cua_sh
+
+    solve_sh = (TASK_ROOT / "solution" / "solve.sh").read_text()
+    assert 'case "$m" in ""|*[!0-9]*)' in solve_sh
+
     task_toml = (TASK_ROOT / "task.toml").read_text()
     assert "harbor_report" not in task_toml
     assert "experiment/" not in task_toml
+
+    # instruction.md: only OpenSCAD's literal 'Preferences' dialog contains 'reference'
+    instr = (TASK_ROOT / "instruction.md").read_text()
+    hits = [w for w in re.findall(r"[A-Za-z]+", instr) if "reference" in w.lower()]
+    assert all(w == "Preferences" for w in hits), f"unexpected 'reference' words in instruction.md: {hits}"

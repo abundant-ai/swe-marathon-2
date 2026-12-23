@@ -25,6 +25,8 @@ import nonet  # noqa: E402
 import safeio  # noqa: E402
 
 LIMIT_FACTOR, LIMIT_SLACK, TIMEOUT = 3.0, 0.5, 120
+PERF_BUDGET = 6600  # 1 h 50 m aggregate budget inside PERF_TIMEOUT = 7200 s
+DEADLINE = float("inf")
 RUN_AS = int(os.environ.get("OPENSCAD_RUN_AS", "0")) if os.geteuid() == 0 else 0
 SUB_XAUTH = os.environ.get("OPENSCAD_SUB_XAUTH", "")
 GOLD_DISPLAY = os.environ.get("OPENSCAD_GOLD_DISPLAY", os.environ.get("DISPLAY", ":7"))
@@ -101,9 +103,12 @@ def cand_run(cand, name, scad, args, limit):
             os.chown(sub_xauth, RUN_AS, RUN_AS)
     argv = [cand, scad] + [a.replace("{OUT}", f"{d}/out") for a in args]
     rc, t, _err = timed(argv, f"{d}/out", env_for(f"{d}/home", xauth=sub_xauth), min(TIMEOUT, limit * 2 + 5), user=True)
-    names = safeio.as_user(lambda p: sorted(os.listdir(p)), f"{d}/out") if os.path.isdir(f"{d}/out") else []
-    got = safeio.read_files([f"{d}/out/{n}" for n in names])
-    return rc, t, {n: got[f"{d}/out/{n}"] for n in names}
+    try:
+        names = safeio.as_user(lambda p: sorted(os.listdir(p)), f"{d}/out") if os.path.isdir(f"{d}/out") else []
+        got = safeio.read_files([f"{d}/out/{n}" for n in names])
+    except OSError:
+        names, got = [], {}
+    return rc, t, {n: got.get(f"{d}/out/{n}") for n in names}
 
 
 def main():
@@ -123,10 +128,21 @@ def main():
     for n, b in inputs().items():
         open(f"{INPUTS}/{n}", "wb").write(b)
         os.chmod(f"{INPUTS}/{n}", 0o644)
-    results, passed = {}, 0
+    results, passed, unevaluated_budget_cases = {}, 0, 0
     t0 = time.time()
+    global DEADLINE
+    DEADLINE = t0 + PERF_BUDGET
     for name in names:
         _, _, args, outputs = CASES[name]
+        if not a.gold_only and time.time() > DEADLINE:
+            unevaluated_budget_cases += 1
+            results[name] = {
+                "ok": False,
+                "unevaluated": True,
+                "checks": {"budget": [False, "aggregate performance time budget exceeded"]},
+            }
+            print(name, "FAIL aggregate performance time budget exceeded", flush=True)
+            continue
         scad = f"{INPUTS}/{name}.scad"
         open(scad, "w").write(source(name).replace("{IN}", INPUTS))
         os.chmod(scad, 0o644)
@@ -160,6 +176,7 @@ def main():
         subprocess.run(["pkill", "-KILL", "-u", str(RUN_AS)], check=False) if RUN_AS else None
     share = passed / len(names) if names else 0.0
     summary = {"family": "performance", "passed": passed, "total": len(names), "share": round(share, 4),
+               "unevaluated_budget_cases": unevaluated_budget_cases,
                "seconds": round(time.time() - t0), "cases": results}
     json.dump(summary, open(f"{a.out_dir}/perf.json", "w"), indent=1)
     print(json.dumps({k: v for k, v in summary.items() if k != "cases"}))

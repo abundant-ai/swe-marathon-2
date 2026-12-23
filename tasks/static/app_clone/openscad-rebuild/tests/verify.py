@@ -18,7 +18,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "verifier"))
 import nonet
-from source import prepare_source
+from source import prepare_source, screen_built_artifacts
 
 APP = Path("/app/rebuild")
 DATA = Path("/data/openscad-tests")
@@ -131,10 +131,10 @@ def build() -> tuple[bool, str]:
             why = f"compile.sh exit {p.returncode}"
         except subprocess.TimeoutExpired:
             ok, why = False, "compile.sh timed out"
-    # From here on the submission cannot change itself: /app/rebuild becomes root's, and so does
-    # anything else the build left owned by its user (a link from /app/rebuild into /tmp would
-    # otherwise keep part of the program writable between stages).
+    # From here on the submission cannot change itself: delete any UID-10001 files left in
+    # /tmp, /var/tmp, or /dev/shm (preventing log/lock squatting), then lock /app/rebuild to root.
     kill_submission()
+    clean_tmp_submission()
     subprocess.run(["chown", "-R", "root:root", str(APP)], check=True)
     subprocess.run(["chmod", "-R", "go-w,a+rX", str(APP)], check=True)
     subprocess.run(
@@ -193,7 +193,52 @@ def build() -> tuple[bool, str]:
         ok, why = False, "bin/openscad not built"
     if ok and not binary.resolve().is_relative_to(APP.resolve()):
         ok, why = False, "bin/openscad must be a program inside /app/rebuild"
+    if ok:
+        sym_rej = screen_built_artifacts(APP)
+        if sym_rej:
+            ok, why = False, sym_rej
     return ok, why
+
+
+def clean_tmp_submission() -> None:
+    """Remove UID-10001 files in /tmp, /var/tmp, /dev/shm and stale non-:7/:8 X lock/socket files."""
+    for base in ("/tmp", "/var/tmp", "/dev/shm"):
+        if os.path.isdir(base):
+            subprocess.run(
+                [
+                    "find",
+                    base,
+                    "-mindepth",
+                    "1",
+                    "-xdev",
+                    "-uid",
+                    str(UID),
+                    "-delete",
+                ],
+                check=False,
+            )
+    keep_locks = {".X7-lock", ".X8-lock"}
+    keep_socks = {"X7", "X8"}
+    try:
+        for entry in os.listdir("/tmp"):
+            if entry.startswith(".X") and entry.endswith("-lock") and entry not in keep_locks:
+                try:
+                    os.unlink(os.path.join("/tmp", entry))
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    x11_unix = "/tmp/.X11-unix"
+    if os.path.isdir(x11_unix):
+        try:
+            for entry in os.listdir(x11_unix):
+                if entry.startswith("X") and entry not in keep_socks:
+                    try:
+                        os.unlink(os.path.join(x11_unix, entry))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
 
 
 def kill_submission() -> None:
@@ -218,8 +263,9 @@ def run(cmd: list[str], log: str, timeout: int, env_extra: dict | None = None) -
 
 
 def fresh_stage() -> None:
-    """Before a stage: no submission process left, the shared folders made anew by root."""
+    """Before a stage: no submission process or /tmp clutter left, shared folders made anew by root."""
     kill_submission()
+    clean_tmp_submission()
     for d in SHARED:
         subprocess.run(["rm", "-rf", "--one-file-system", d], check=False)
     for d in ("/tmp/cases", "/tmp/gui"):
@@ -381,14 +427,19 @@ def main() -> int:
         }
         reward = max(0.0, min(1.0, round(10.0 * raw_score - 9.0, 14)))
         metrics = {**raw_scores, "reward": reward, "seconds": round(time.time() - t0)}
-        (OUTPUT / "report.json").write_text(json.dumps(report, indent=1))
-        (OUTPUT / "metrics.json").write_text(json.dumps(metrics, indent=1))
-        (OUTPUT / "raw_scores.json").write_text(
-            json.dumps(raw_scores, allow_nan=False) + "\n"
-        )
+        # Publish the pre-reserved reward.json first so ENOSPC on large auxiliary reports cannot lose it.
         with open(RESERVE, "r+b") as f:
             f.write(json.dumps({"reward": reward}).encode().ljust(4096, b" "))
         RESERVE.rename(OUTPUT / "reward.json")
+        for fname, payload in (
+            ("raw_scores.json", json.dumps(raw_scores, allow_nan=False) + "\n"),
+            ("metrics.json", json.dumps(metrics, indent=1)),
+            ("report.json", json.dumps(report, indent=1)),
+        ):
+            try:
+                (OUTPUT / fname).write_text(payload)
+            except OSError as exc:
+                print(f"warning: could not write {fname}: {exc}", file=sys.stderr)
         print(json.dumps(metrics))
         return 0
     except Exception as e:  # noqa: BLE001
