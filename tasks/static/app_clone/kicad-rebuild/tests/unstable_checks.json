@@ -18,6 +18,12 @@
   ]
  },
  "checks": {
+  "records/c08309.json": [
+   "file out/drc.json"
+  ],
+  "records/c08310.json": [
+   "file out/drc.rpt"
+  ],
   "records/c10544.json": [
    "file out/erc.json",
    "stdout"

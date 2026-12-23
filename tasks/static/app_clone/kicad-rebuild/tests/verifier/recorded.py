@@ -267,6 +267,7 @@ class Limits:
     timeout: float
     uid: int | None = None
     gid: int | None = None
+    deadline: float | None = None
 
 
 class Run:
@@ -302,10 +303,20 @@ class Run:
             env = {**limits.env, "HOME": self.home, "TMPDIR": tmp, "PWD": self.root}
             t0 = time.time()
             self.timed_out = False
-            p = self._spawn(program, rec.argv, env, limits)
+            run_timeout = limits.timeout
+            if limits.deadline is not None:
+                rem = limits.deadline - t0
+                if rem <= 0:
+                    self.timed_out, self.rc, self.out, self.err = True, None, b"", b""
+                    p = None
+                else:
+                    run_timeout = min(run_timeout, rem)
+                    p = self._spawn(program, rec.argv, env, limits)
+            else:
+                p = self._spawn(program, rec.argv, env, limits)
             if p is not None:
                 try:
-                    self.out, self.err = p.communicate(timeout=limits.timeout)
+                    self.out, self.err = p.communicate(timeout=run_timeout)
                     self.rc = p.returncode if p.returncode >= 0 else 128 - p.returncode
                 except subprocess.TimeoutExpired:
                     self.timed_out, self.rc, self.out, self.err = True, None, b"", b""

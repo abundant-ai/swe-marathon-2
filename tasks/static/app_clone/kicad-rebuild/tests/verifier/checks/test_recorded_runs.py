@@ -58,7 +58,13 @@ def replay(
     }
     run = R.Run(
         rec,
-        R.Limits(env=env, timeout=min(time_limit(test), left), uid=uid, gid=gid),
+        R.Limits(
+            env=env,
+            timeout=min(time_limit(test), left),
+            uid=uid,
+            gid=gid,
+            deadline=deadline,
+        ),
         work_root=work,
         program=f"{app}/bin/kicad-cli",
     )
@@ -128,7 +134,7 @@ def test_recorded_runs(context: VerificationContext) -> CheckResult:
     free_slots = list(slots)
     pending = iter(order)
     in_flight: dict = {}  # Future -> (Test, (uid, gid))
-    deadline_hit = False
+    force_shutdown = False
     pool = ProcessPoolExecutor(max_workers=len(slots))
     try:
 
@@ -158,11 +164,9 @@ def test_recorded_runs(context: VerificationContext) -> CheckResult:
         while in_flight:
             left = context.deadline - time.time()
             if left <= 0:
-                deadline_hit = True
                 break
             done, _ = wait(in_flight, timeout=left, return_when=FIRST_COMPLETED)
             if not done:
-                deadline_hit = True
                 break
             for fut in done:
                 t, slot = in_flight.pop(fut)
@@ -176,27 +180,46 @@ def test_recorded_runs(context: VerificationContext) -> CheckResult:
                 n: (False, "not run in time") for n in t.checks
             }
         if in_flight:
-            deadline_hit = True
-            # Mark every unfinished in-flight test directly as timed out and stop worker/render UIDs
-            # within a bounded grace window so reward publication cannot stall past container timeout.
-            active_uids = {uid for _, (uid, _) in in_flight.values() if uid is not None}
-            for fut, (t, _) in in_flight.items():
-                fut.cancel()
-                if t.record not in context.outcomes:
+            # Harvest futures already finished at the deadline and cancel queued ones
+            # before allowing active workers a bounded grace window to finish post-run
+            # verification/rendering (still-running candidate processes time out at
+            # context.deadline via Limits.deadline).
+            for fut in list(in_flight):
+                if getattr(fut, "done", lambda: False)():
+                    t, _ = in_flight.pop(fut)
+                    context.outcomes[t.record] = fut.result()
+                elif fut.cancel():
+                    t, _ = in_flight.pop(fut)
                     context.outcomes[t.record] = {
                         n: (False, "not run in time") for n in t.checks
                     }
-            if os.geteuid() == 0:
-                for uid in active_uids | {REN.RENDER_UID}:
-                    try:
-                        R.kill_user(uid)
-                    except EvaluationError:
-                        pass
-            _, still_running = wait(in_flight, timeout=DEADLINE_GRACE)
+        if in_flight:
+            done_grace, still_running = wait(in_flight, timeout=DEADLINE_GRACE)
+            for fut in done_grace:
+                t, _ = in_flight.pop(fut)
+                context.outcomes[t.record] = fut.result()
             if still_running:
+                force_shutdown = True
+                active_uids = {
+                    uid
+                    for fut in still_running
+                    for _, (uid, _) in (in_flight[fut],)
+                    if uid is not None
+                }
+                for fut in still_running:
+                    t, _ = in_flight.pop(fut)
+                    context.outcomes[t.record] = {
+                        n: (False, "not run in time") for n in t.checks
+                    }
+                if os.geteuid() == 0:
+                    for uid in active_uids | {REN.RENDER_UID}:
+                        try:
+                            R.kill_user(uid)
+                        except EvaluationError:
+                            pass
                 _terminate_pool_workers(pool)
     finally:
-        if deadline_hit:
+        if force_shutdown or in_flight:
             _terminate_pool_workers(pool)
             pool.shutdown(wait=False, cancel_futures=True)
         else:

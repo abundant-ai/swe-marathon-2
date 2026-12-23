@@ -1678,3 +1678,196 @@ def test_pdf_objstm_rejects_repeated_and_overlapping_offsets():
 
     # Also verify exact ASCII85 size bound without 1-byte overestimate
     assert M._a85_decode_bounded(b"5sdq", max_bytes=3) == b"ABC"
+
+
+def test_board_invariants_reject_unclosed_and_malformed_root_sexpr(tmp_path: Path):
+    valid = b'(kicad_pcb\n  (version 20241229)\n  (net 1 "GND")\n)\n'
+    bad_inputs = [
+        # Unclosed root expression (missing final ')')
+        b'(kicad_pcb\n  (version 20241229)\n  (net 1 "GND")\n',
+        # Extra trailing token after root ')'
+        valid + b"trailing_garbage\n",
+        # Second root expression after root ')'
+        valid + b"(kicad_pcb (version 20241229))\n",
+        # Invalid prefix token before root '('
+        b"junk " + valid,
+        # Wrong root head sharing prefix
+        b'(kicad_pcb_extra\n  (version 20241229)\n  (net 1 "GND")\n)\n',
+        # Invalid bare token at depth 1 inside root
+        b'(kicad_pcb\n  bogus\n  (version 20241229)\n  (net 1 "GND")\n)\n',
+        # Unterminated string literal
+        b'(kicad_pcb\n  (version 20241229)\n  (net 1 "GND)\n)\n',
+    ]
+    p = tmp_path / "bad.kicad_pcb"
+    for payload in bad_inputs:
+        assert C._canonical_board_items_for_invariants(payload.decode()) is None
+        p.write_bytes(payload)
+        err = C.compare_invariant_file(valid, str(p), "out/board.kicad_pcb", "/e", "/g")
+        assert err is not None, f"malformed board unexpectedly passed: {payload!r}"
+
+
+def test_post_deadline_harvests_completed_and_only_kills_stuck_uids(tmp_path: Path):
+    t_done = Test("records/r_done.json", "version", ("exit",), 1.0)
+    t_grace = Test("records/r_grace.json", "version", ("exit",), 1.0)
+    t_stuck = Test("records/r_stuck.json", "version", ("exit",), 1.0)
+    ctx = VerificationContext(
+        app=tmp_path,
+        dataset=tmp_path,
+        tests=(t_done, t_grace, t_stuck),
+        output=tmp_path,
+        uid=10001,
+        gid=10001,
+        workers=3,
+        worker_uids=((10100, 10100), (10101, 10101), (10102, 10102)),
+        build_timeout=10,
+        work=tmp_path,
+        deadline=time.time() + 0.05,
+    )
+
+    class MockFuture:
+        def __init__(self, record: str, *, already_done: bool, result_val):
+            self.record = record
+            self._done = already_done
+            self._result = result_val
+
+        def done(self):
+            return self._done
+
+        def cancel(self):
+            return False
+
+        def result(self):
+            return self._result
+
+    futs_by_rec: dict[str, MockFuture] = {}
+
+    class FakePool:
+        def __init__(self, max_workers):
+            self._processes = {}
+
+        def submit(self, fn, test, *args):
+            fut = MockFuture(
+                test.record,
+                already_done=(test.record == "records/r_done.json"),
+                result_val={"exit": (True, "")},
+            )
+            futs_by_rec[test.record] = fut
+            return fut
+
+        def shutdown(self, wait=True, cancel_futures=True):
+            assert wait is False
+
+    wait_calls = {"n": 0}
+
+    def fake_wait(futs, timeout=None, return_when=None):
+        wait_calls["n"] += 1
+        if wait_calls["n"] == 1:
+            # Overall deadline reached with all 3 still in in_flight
+            return set(), set(futs)
+        # Grace wait: r_grace completes cleanly, r_stuck remains stuck
+        grace_fut = futs_by_rec["records/r_grace.json"]
+        stuck_fut = futs_by_rec["records/r_stuck.json"]
+        assert futs_by_rec["records/r_done.json"] not in futs
+        return {grace_fut}, {stuck_fut}
+
+    killed_before_finally: list[int] = []
+
+    def spy_kill(uid):
+        killed_before_finally.append(uid)
+
+    with (
+        mock.patch.object(TR, "ProcessPoolExecutor", FakePool),
+        mock.patch.object(TR, "wait", side_effect=fake_wait),
+        mock.patch("os.geteuid", return_value=0),
+        mock.patch.object(R, "kill_user", side_effect=spy_kill),
+        mock.patch.object(R, "clean_user_temp"),
+    ):
+        res = TR.test_recorded_runs(ctx)
+
+    assert res.status == "failed"
+    assert ctx.outcomes["records/r_done.json"] == {"exit": (True, "")}
+    assert ctx.outcomes["records/r_grace.json"] == {"exit": (True, "")}
+    assert ctx.outcomes["records/r_stuck.json"] == {"exit": (False, "not run in time")}
+    # First kill batch (post-grace) must target only stuck UID (10102) + RENDER_UID, not 10100/10101
+    assert set(killed_before_finally[:2]) == {10102, REN.RENDER_UID}
+
+    # Verify Run respects Limits.deadline already expired without spawning candidate
+    rec, _ = _make_record(tmp_path, ["version"])
+    with mock.patch("subprocess.Popen", side_effect=AssertionError("must not spawn")):
+        run = R.Run(
+            rec,
+            R.Limits(env={}, timeout=10.0, deadline=time.time() - 1.0),
+            work_root=str(tmp_path),
+        )
+        try:
+            assert run.timed_out is True
+            assert R.check(run)["exit"] == "timed out"
+        finally:
+            run.close()
+
+
+def test_load_tests_excludes_unstable_shorted_drc_pair(tmp_path: Path):
+    ds = tmp_path / "ds"
+    (ds / "records").mkdir(parents=True)
+    lines = []
+    for cid, rel in (("c08309", "out/drc.json"), ("c08310", "out/drc.rpt")):
+        (ds / "records" / f"{cid}.json").write_text(
+            json.dumps(
+                {
+                    "id": cid,
+                    "family": "drc",
+                    "argv": ["pcb", "drc", "-o", rel, "b.kicad_pcb"],
+                    "root": "/r",
+                    "home": "/h",
+                    "input": {},
+                    "output": {rel: "aa"},
+                    "removed": [],
+                    "exit": 0,
+                    "stdout": "",
+                    "stderr": "",
+                    "seconds": 1.0,
+                }
+            )
+        )
+        lines.append(
+            json.dumps(
+                {
+                    "record": f"records/{cid}.json",
+                    "family": "drc",
+                    "checks": ["exit", "stdout", "stderr", "files", f"file {rel}"],
+                    "seconds": 1.0,
+                }
+            )
+        )
+    # Include one stable record so load_tests does not raise "dataset has no tests"
+    (ds / "records" / "c00001.json").write_text(
+        json.dumps(
+            {
+                "id": "c00001",
+                "family": "drc",
+                "argv": ["pcb", "drc", "-o", "out/drc.json", "b.kicad_pcb"],
+                "root": "/r",
+                "home": "/h",
+                "input": {},
+                "output": {"out/drc.json": "bb"},
+                "removed": [],
+                "exit": 0,
+                "stdout": "",
+                "stderr": "",
+                "seconds": 0.5,
+            }
+        )
+    )
+    lines.append(
+        json.dumps(
+            {
+                "record": "records/c00001.json",
+                "family": "drc",
+                "checks": ["exit", "file out/drc.json"],
+                "seconds": 0.5,
+            }
+        )
+    )
+    (ds / "tests.jsonl").write_text("\n".join(lines) + "\n")
+    loaded = V.load_tests(ds)
+    assert [t.record for t in loaded] == ["records/c00001.json"]

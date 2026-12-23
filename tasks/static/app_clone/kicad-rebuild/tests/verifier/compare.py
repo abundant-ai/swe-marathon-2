@@ -416,6 +416,63 @@ def _footprint_descriptor(
     return key, (head_coords + tail_coords, dict(child_groups))
 
 
+def _board_top_item_spans(text: str) -> list[tuple[int, int]] | None:
+    """Validate that `text` is a single balanced `(kicad_pcb ...)` s-expression with no
+    invalid prefix, depth-1 bare tokens, or trailing tokens, and return `(start, end)` spans
+    of its direct child s-expressions."""
+    n = len(text)
+    i = 0
+    while i < n and text[i].isspace():
+        i += 1
+    head = "(kicad_pcb"
+    if not text.startswith(head, i):
+        return None
+    i += len(head)
+    if i >= n or not (text[i].isspace() or text[i] == "("):
+        return None
+    items: list[tuple[int, int]] = []
+    depth = 1
+    start = 0
+    in_str = False
+    root_closed = False
+    while i < n:
+        c = text[i]
+        if root_closed:
+            if not c.isspace():
+                return None
+        elif in_str:
+            if c == "\\":
+                i += 1
+                if i >= n:
+                    return None
+            elif c == '"':
+                in_str = False
+        elif depth == 1:
+            if c.isspace():
+                pass
+            elif c == "(":
+                depth = 2
+                start = i
+            elif c == ")":
+                depth = 0
+                root_closed = True
+            else:
+                return None
+        else:
+            if c == '"':
+                in_str = True
+            elif c == "(":
+                depth += 1
+            elif c == ")":
+                if depth == 2:
+                    items.append((start, i + 1))
+                depth -= 1
+        i += 1
+    if in_str or not root_closed or depth != 0 or not items:
+        return None
+    return items
+
+
 def _canonical_board_items_for_invariants(
     text: str,
 ) -> list[tuple[str, object]] | None:
@@ -423,10 +480,8 @@ def _canonical_board_items_for_invariants(
     and teardrop priorities masked, group member hashes computed over coordinate-masked
     skeletons (so 6th-decimal jitter never perturbs group hashes), and footprint children
     grouped by exact skeleton without quantization-boundary sorting."""
-    if not text.lstrip().startswith("(kicad_pcb"):
-        return None
-    spans = _top_items(text)
-    if not spans:
+    spans = _board_top_item_spans(text)
+    if spans is None:
         return None
     raw_items = [text[a:b] for a, b in spans]
 

@@ -97,7 +97,7 @@ file's content.
   structure with `1e-4` mm tolerance only on coordinate tuples, and exact non-coordinate JSON
   report fields). Remaining unstable checks are excluded, and a run left with no output check
   is not graded.
-- **Size:** 26,544 graded tests (26,540 exact/rendered + 4 EasyEDA Standard invariant runs) in
+- **Size:** 26,542 graded tests (26,538 exact/rendered + 4 EasyEDA Standard invariant runs) in
   34 families at dataset revision `8fb2dccb` (`dataset.tar.*` joined with `more.tar.*`, the 3D,
   render, import, `python-bom` and legacy runs).
 
@@ -239,7 +239,8 @@ Addressed the Oddish v26 QA findings across the verifier, prompt, Dockerfiles, a
 - **Launch error classification (`tests/verifier/recorded.py`):** separated candidate exec defects (`ENOEXEC`, `ENOENT`, `EACCES`) from transient host launch errors (`EAGAIN`, `ENOMEM`), retrying transient errors before raising `EvaluationError`.
 - **Source gate, handoff, and controls (`tests/verifier/source.py`, `test_build.py`, `solution/`):** gated `ORACLE_ARCHIVES` behind a cryptographic `.reference-key` matched against `tests/verifier/reference.sha256` (ordinary submissions never receive the exemption and also undergo post-build source scanning), added a readable non-empty `PROGRESS.md` check at build intake, added a clean-room `solution/solve_partial.sh` + `solution/kicad_cli_partial.c` control that compiles from source with zero exemption, and kept `solution/solve.sh` as the trusted `.reference-key` oracle control (since KiCad 10.0.8's full C++ build dependencies are not installed in the offline images and exceed the 2-hour build budget).
 - **EasyEDA invariants, prompt hygiene, metadata, licenses, and build retries:** retained EasyEDA Standard import tests (`n03801`–`n03804`) under semantic board/report invariants in `tests/unstable_checks.json`, removed evaluation-credit clauses from `instruction.md`, removed the undelivered `harbor_report` pointer from `task.toml`, bundled the full MIT license text for OpenSTM in `environment/samples/import/easyedapro/`, and added `Acquire::Retries=5` / download retries to both Dockerfiles.
-- **Local validation:** added 35 unit and regression tests in `checks/test_kicad_verifier.py` (`pytest` 35/35 passing, `ruff check` and `ruff format --check` clean on all modified files). Live container / Oddish oracle rerun pending upload.
+- **Post-v27 oracle and QA polish (`tests/unstable_checks.json`, `compare.py`, `recorded.py`, `test_recorded_runs.py`):** excluded `records/c08309.json` (`out/drc.json`) and its identical-board sibling `records/c08310.json` (`out/drc.rpt`) where `edit:move_footprint` shorts BGA `U1` onto copper pours so upstream KiCad nondeterministically picks different net names from the shorted cluster in `unconnected_items`; tightened `_canonical_board_items_for_invariants` to validate a single balanced `(kicad_pcb ...)` root s-expression with no prefix, depth-1 bare, or trailing tokens; and refined post-deadline replay shutdown to enforce `Limits.deadline` on candidate commands while harvesting already-completed / grace-completed workers before killing `REN.RENDER_UID` and still-running candidate UIDs.
+- **Local validation:** added unit and regression tests in `checks/test_kicad_verifier.py` (`pytest` passing, `ruff check` and `ruff format --check` clean on all modified files). Live container / Oddish oracle rerun pending upload.
 
 ### 2026-12-04
 
