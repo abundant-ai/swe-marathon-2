@@ -4,6 +4,7 @@ lock file."""
 
 from __future__ import annotations
 
+import collections
 import hashlib
 import re
 
@@ -83,6 +84,26 @@ _SORTED_CHILDREN = ("(footprint", "(module")
 # Where a board holds generated ids: its items' (uuid ...), sheet (path ...), group (members ...)
 # and old (tstamp ...); not text strings that happen to look like one.
 _ID_FIELD = re.compile(r"\((?:uuid|tstamp|path|members)\b[^()]*")
+_OWN_ID_FIELD = re.compile(r"\((?:uuid|tstamp)\b[^()]*")
+_PLACEHOLDER_ID = re.compile(r"<(?:ID\d*|DUP_ID:\d+)>")
+_PLACEHOLDER_PRIORITY = re.compile(r"\(priority\s+<N>\)")
+
+
+def _has_placeholder_token(text: str) -> bool:
+    """True if `text` already contains literal verifier placeholder tokens inside an id
+    field or teardrop priority (which must never be allowed to spoof masked output)."""
+    if any(_PLACEHOLDER_ID.search(m.group(0)) for m in _ID_FIELD.finditer(text)):
+        return True
+    return bool(_PLACEHOLDER_PRIORITY.search(text))
+
+
+def _count_own_uuids(text: str) -> collections.Counter[str]:
+    """Count occurrences of each UUID across all `(uuid ...)` and `(tstamp ...)` fields."""
+    counts: collections.Counter[str] = collections.Counter()
+    for m in _OWN_ID_FIELD.finditer(text):
+        for u in _ID.findall(m.group(0)):
+            counts[u.lower()] += 1
+    return counts
 
 
 def number_ids(text: str) -> str:
@@ -92,15 +113,29 @@ def number_ids(text: str) -> str:
     ids: dict[str, str] = {}
 
     def one(m):
+        chunk = m.group(0).replace("<ID", "<RAW_ID")
         return _ID.sub(
-            lambda i: ids.setdefault(i.group(0).lower(), f"<ID{len(ids)}>"), m.group(0)
+            lambda i: ids.setdefault(i.group(0).lower(), f"<ID{len(ids)}>"), chunk
         )
 
     return _ID_FIELD.sub(one, text)
 
 
-def _masked(item: str) -> str:
-    return _ID_FIELD.sub(lambda m: _ID.sub("<ID>", m.group(0)), item)
+def _masked(item: str, uuid_counts: collections.Counter[str] | None = None) -> str:
+    def one(m: re.Match[str]) -> str:
+        chunk = m.group(0).replace("<ID", "<RAW_ID").replace("<DUP_ID", "<RAW_DUP_ID")
+        if uuid_counts is not None and chunk.startswith(("(uuid", "(tstamp")):
+            return _ID.sub(
+                lambda i: (
+                    "<ID>"
+                    if uuid_counts.get(i.group(0).lower(), 1) <= 1
+                    else f"<DUP_ID:{uuid_counts[i.group(0).lower()]}>"
+                ),
+                chunk,
+            )
+        return _ID.sub("<ID>", chunk)
+
+    return _ID_FIELD.sub(one, item)
 
 
 _MEMBERS = re.compile(r'\(members((?:\s+"[^"]*")*)\s*\)')
@@ -195,11 +230,17 @@ def _strict_top_items(
     return items
 
 
-def _sorted_items(text: str, depth: int) -> str | None:
+def _sorted_items(
+    text: str, depth: int, uuid_counts: collections.Counter[str] | None = None
+) -> str | None:
     """`text` (one s-expression) with its children sorted, ids masked; at depth 1 the children
     of each footprint too, and a teardrop zone's priority masked. A group's members, which are
     ids, become the sorted list of what those items are (a hash of their canonical text).
     Returns None if `text` is not a well-formed balanced s-expression."""
+    if depth == 1:
+        if _has_placeholder_token(text):
+            return None
+        uuid_counts = _count_own_uuids(text)
     items = (
         _strict_top_items(text, expected_head="kicad_pcb", allow_head_atoms=False)
         if depth == 1
@@ -208,7 +249,7 @@ def _sorted_items(text: str, depth: int) -> str | None:
     if items is None:
         return None
     if not items:
-        return _masked(text)
+        return _masked(text, uuid_counts)
     kids = [text[a:b] for a, b in items]
     if depth == 1:
         # Footprints get their own items sorted first, so that what an id names does not
@@ -216,7 +257,7 @@ def _sorted_items(text: str, depth: int) -> str | None:
         sorted_kids = []
         for k in kids:
             if k.startswith(_SORTED_CHILDREN):
-                sk = _sorted_items(k, 2)
+                sk = _sorted_items(k, 2, uuid_counts)
                 if sk is None:
                     return None
                 sorted_kids.append(sk)
@@ -239,7 +280,9 @@ def _sorted_items(text: str, depth: int) -> str | None:
             for own, body in subs:
                 i = _own_id(own)
                 if i:
-                    names[i] = hashlib.sha1(_masked(body).encode()).hexdigest()[:12]
+                    names[i] = hashlib.sha1(
+                        _masked(body, uuid_counts).encode()
+                    ).hexdigest()[:12]
 
         def members(m):
             ids = re.findall(r'"([^"]*)"', m.group(1))
@@ -256,7 +299,9 @@ def _sorted_items(text: str, depth: int) -> str | None:
                 kids[i] = _MEMBERS.sub(members, r)
                 gid = _own_id(r)
                 if gid:
-                    digest = hashlib.sha1(_masked(kids[i]).encode()).hexdigest()
+                    digest = hashlib.sha1(
+                        _masked(kids[i], uuid_counts).encode()
+                    ).hexdigest()
                     names[gid] = digest[:12]
             if names == before:
                 break
@@ -266,7 +311,7 @@ def _sorted_items(text: str, depth: int) -> str | None:
             else k
             for k in kids
         ]
-    kids = [_masked(k) for k in kids]
+    kids = [_masked(k, uuid_counts) for k in kids]
     return text[: items[0][0]] + "\n".join(sorted(kids)) + text[items[-1][1] :]
 
 
@@ -278,6 +323,8 @@ def canonical_board(text: str) -> str:
     group's members are compared as the items they name, and teardrop priorities are masked.
     Items still must match one for one, and each group must hold the same items. Malformed
     s-expressions are returned untouched so they never match a valid board."""
+    if _has_placeholder_token(text):
+        return "\0invalid-placeholder\n" + text
     out = _sorted_items(text, 1)
     return text if out is None else out
 
@@ -316,7 +363,8 @@ def _sort_json_report(j):
     of NET_VIOLATIONS reduced to their net."""
     import json
 
-    key = lambda v: json.dumps(v, sort_keys=True)
+    def key(v):
+        return json.dumps(v, sort_keys=True)
 
     def fix(lst):
         for v in lst:
@@ -357,7 +405,7 @@ def _sort_text_report(text: str) -> str:
     out, blocks, i = [], [], 0
 
     def flush():
-        out.extend(l for b in sorted(blocks) for l in b)
+        out.extend(line for b in sorted(blocks) for line in b)
         blocks.clear()
 
     while i < len(lines):
@@ -365,13 +413,15 @@ def _sort_text_report(text: str) -> str:
             j = i + 1
             while j < len(lines) and lines[j].startswith((" ", "\t")):
                 j += 1
-            head = [l for l in lines[i:j] if not l.lstrip().startswith("@(")]
-            items = [l for l in lines[i:j] if l.lstrip().startswith("@(")]
+            head = [line for line in lines[i:j] if not line.lstrip().startswith("@(")]
+            items = [line for line in lines[i:j] if line.lstrip().startswith("@(")]
             if lines[i].startswith(tuple(f"[{t}]" for t in NET_VIOLATIONS)):
                 head[0] = _ACTUAL.sub(")", head[0])
-                items = ["    @ " + _net(l.split("): ", 1)[-1]) for l in items]
+                items = ["    @ " + _net(line.split("): ", 1)[-1]) for line in items]
             elif lines[i].startswith(tuple(f"[{t}]" for t in BRIDGE_VIOLATIONS)):
-                items = [l if "Mask" in l else "    @ <bridged item>" for l in items]
+                items = [
+                    line if "Mask" in line else "    @ <bridged item>" for line in items
+                ]
             items = sorted(items)
             blocks.append(tuple(head + items))
             i = j

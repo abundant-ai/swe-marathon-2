@@ -39,6 +39,26 @@ _STR = re.compile(r"'(?:[^']|'')*'")
 _REF = re.compile(r"#(\d+)")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
 _STEP_SPECIAL = re.compile(r"'|/\*")
+_STEP_PUNCT_WS = re.compile(r"\s*([(),=;])\s*")
+
+
+def _normalise_step_ws(text: str) -> str:
+    """Normalise insignificant STEP whitespace outside '...' string literals so line-wrapped
+    entities compare equal while preserving spaces inside single-quoted strings."""
+    parts = _STR.split(text)
+    strings = _STR.findall(text)
+    out: list[str] = []
+    for i, p in enumerate(parts):
+        p = re.sub(r"\s+", " ", p)
+        p = _STEP_PUNCT_WS.sub(r"\1", p)
+        if i == 0:
+            p = p.lstrip()
+        if i == len(parts) - 1:
+            p = p.rstrip()
+        out.append(p)
+        if i < len(strings):
+            out.append(strings[i])
+    return "".join(out)
 
 
 def _strip_step_comments(text: str) -> str | None:
@@ -137,13 +157,13 @@ def step_graph(text: str) -> tuple[str, collections.Counter] | None:
     if stmts[-2] != "ENDSEC":
         return None
     header_raw = "; ".join(stmts[2:h_end]) + (";" if h_end > 2 else "")
-    header = re.sub(r"\s+", " ", _DATE.sub("<DATE>", header_raw)).strip()
+    header = _normalise_step_ws(_DATE.sub("<DATE>", header_raw))
     body: dict[str, str] = {}
     for st in stmts[h_end + 2 : -2]:
         k = re.match(r"#(\d+)\s*=\s*(.*)\Z", st, re.DOTALL)
         if not k or k.group(1) in body:  # not an entity, or one defined twice
             return None
-        body[k.group(1)] = re.sub(r"\s+", " ", k.group(2)).strip()
+        body[k.group(1)] = _normalise_step_ws(k.group(2))
     refs = {n: _REF.findall(_STR.sub("''", t)) for n, t in body.items()}
     memo: dict[str, str] = {}
     on_path: set[str] = set()
@@ -1119,6 +1139,8 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
         raise _PdfParseError("missing %PDF- header")
     objects: dict[tuple[int, int], object] = {}
     trailer: dict[str, object] = {}
+    xref_state: dict[int, tuple[str, int]] = {}
+    xref_entries = 0
     i = head_pos
     n = len(data)
     while i < n:
@@ -1139,8 +1161,51 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
                 continue
             i += 7
             continue
-        # Skip xref / startxref sections cleanly
+        # Parse classic xref tables to track free ('f') vs in-use ('n') object entries
         if data.startswith(b"xref", i) and (i + 4 >= n or data[i + 4] in _PDF_WS):
+            j = _pdf_skip_ws(data, i + 4)
+            while j < n:
+                j = _pdf_skip_ws(data, j)
+                if j >= n or data.startswith(b"trailer", j):
+                    break
+                tok_first, j1 = _pdf_read_token(data, j)
+                k1 = _pdf_skip_ws(data, j1)
+                tok_cnt, j2 = _pdf_read_token(data, k1)
+                if not (
+                    tok_first.isdigit()
+                    and tok_cnt.isdigit()
+                    and len(tok_first) <= _PDF_MAX_NUM_LEN
+                    and len(tok_cnt) <= _PDF_MAX_NUM_LEN
+                ):
+                    break
+                first_obj = int(tok_first)
+                cnt = int(tok_cnt)
+                xref_entries += cnt
+                if xref_entries > _PDF_MAX_NODES:
+                    raise _PdfParseError("PDF xref table exceeds entry limit")
+                j = j2
+                bad_entry = False
+                for idx in range(cnt):
+                    j = _pdf_skip_ws(data, j)
+                    t_off, j = _pdf_read_token(data, j)
+                    j = _pdf_skip_ws(data, j)
+                    t_gen, j = _pdf_read_token(data, j)
+                    j = _pdf_skip_ws(data, j)
+                    t_flag, j = _pdf_read_token(data, j)
+                    if not (
+                        t_off.isdigit()
+                        and t_gen.isdigit()
+                        and len(t_gen) <= _PDF_MAX_NUM_LEN
+                        and t_flag in (b"f", b"n")
+                    ):
+                        bad_entry = True
+                        break
+                    xref_state[first_obj + idx] = (
+                        "f" if t_flag == b"f" else "n",
+                        int(t_gen),
+                    )
+                if bad_entry:
+                    break
             nxt = data.find(b"trailer", i + 4)
             i = nxt if nxt >= 0 else n
             continue
@@ -1219,6 +1284,13 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
             i = j1
         else:
             i += 1
+    # Drop objects marked free ('f') or superseded generation in classic xref tables
+    if xref_state:
+        for obj_key in list(objects):
+            obj_num, gen_num = obj_key
+            state = xref_state.get(obj_num)
+            if state is not None and (state[0] == "f" or state[1] != gen_num):
+                del objects[obj_key]
     # Unpack any PDF 1.5+ compressed object streams (/ObjStm)
     objstms = [
         v
@@ -1257,6 +1329,9 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
                 prev_ooff = ooff
                 pairs.append((onum, ooff))
         for idx, (onum, ooff) in enumerate(pairs):
+            state = xref_state.get(onum)
+            if state is not None and (state[0] == "f" or state[1] != 0):
+                continue
             if (onum, 0) not in objects:
                 end_off = (
                     first + pairs[idx + 1][1] if idx + 1 < len(pairs) else len(decoded)
@@ -1282,6 +1357,13 @@ def _pdf_has_3d(objects: dict[tuple[int, int], object]) -> bool:
 
 
 _PDF_MAX_NODES = 200_000
+_PDF_MAX_PAYLOAD_BYTES = 64 << 20  # 64 MiB cap on emitted canonical strings/names/keys
+
+
+def _pdf_charge_payload(payload_budget: list[int], n: int) -> None:
+    payload_budget[0] -= n
+    if payload_budget[0] < 0:
+        raise _PdfParseError("PDF canonical payload exceeds maximum decoded size")
 
 
 def _pdf_canonical_node(
@@ -1293,6 +1375,7 @@ def _pdf_canonical_node(
     stream_cache: dict[tuple[int, int] | int, tuple[bool, int, str]] | None = None,
     stream_budget: list[int] | None = None,
     obj_key: tuple[int, int] | None = None,
+    payload_budget: list[int] | None = None,
 ):
     """Canonical JSON-serializable representation of a PDF object graph node, independent of
     object numbers, xref offsets, stream compression level, and volatile metadata."""
@@ -1300,6 +1383,8 @@ def _pdf_canonical_node(
         stream_cache = {}
     if stream_budget is None:
         stream_budget = [MAX_DECOMPRESSED_BYTES]
+    if payload_budget is None:
+        payload_budget = [min(MAX_DECOMPRESSED_BYTES, _PDF_MAX_PAYLOAD_BYTES)]
     if depth > _PDF_MAX_DEPTH:
         raise _PdfParseError("PDF object graph depth limit exceeded")
     budget[0] -= 1
@@ -1322,6 +1407,7 @@ def _pdf_canonical_node(
                 stream_cache,
                 stream_budget,
                 obj_key=key,
+                payload_budget=payload_budget,
             )
         finally:
             del ancestors[key]
@@ -1367,8 +1453,16 @@ def _pdf_canonical_node(
             v = val.info[k]
             if k == "/M" and isinstance(v, bytes) and _PDF_DATE_VAL.match(v):
                 continue
+            _pdf_charge_payload(payload_budget, len(k))
             cdict[k] = _pdf_canonical_node(
-                v, objects, ancestors, budget, depth + 1, stream_cache, stream_budget
+                v,
+                objects,
+                ancestors,
+                budget,
+                depth + 1,
+                stream_cache,
+                stream_budget,
+                payload_budget=payload_budget,
             )
         return {
             "$stream": True,
@@ -1384,20 +1478,38 @@ def _pdf_canonical_node(
             v = val[k]
             if k == "/M" and isinstance(v, bytes) and _PDF_DATE_VAL.match(v):
                 continue
+            _pdf_charge_payload(payload_budget, len(k))
             cdict[k] = _pdf_canonical_node(
-                v, objects, ancestors, budget, depth + 1, stream_cache, stream_budget
+                v,
+                objects,
+                ancestors,
+                budget,
+                depth + 1,
+                stream_cache,
+                stream_budget,
+                payload_budget=payload_budget,
             )
         return cdict
     if isinstance(val, list):
         return [
             _pdf_canonical_node(
-                x, objects, ancestors, budget, depth + 1, stream_cache, stream_budget
+                x,
+                objects,
+                ancestors,
+                budget,
+                depth + 1,
+                stream_cache,
+                stream_budget,
+                payload_budget=payload_budget,
             )
             for x in val
         ]
     if isinstance(val, _PdfName):
+        _pdf_charge_payload(payload_budget, len(val.value))
         return ["$name", val.value]
     if isinstance(val, bytes):
+        encoded_len = ((len(val) + 2) // 3) * 4
+        _pdf_charge_payload(payload_budget, encoded_len)
         return ["$bytes", base64.b64encode(val).decode("ascii")]
     if isinstance(val, Decimal):
         norm = val.normalize()
@@ -1424,6 +1536,7 @@ def _canonical_pdf_doc(data: bytes) -> dict:
     budget = [_PDF_MAX_NODES]
     stream_cache: dict[tuple[int, int] | int, tuple[bool, int, str]] = {}
     stream_budget = [MAX_DECOMPRESSED_BYTES]
+    payload_budget = [min(MAX_DECOMPRESSED_BYTES, _PDF_MAX_PAYLOAD_BYTES)]
     doc: dict[str, object] = {
         "root": _pdf_canonical_node(
             trailer["/Root"],
@@ -1432,6 +1545,7 @@ def _canonical_pdf_doc(data: bytes) -> dict:
             budget,
             stream_cache=stream_cache,
             stream_budget=stream_budget,
+            payload_budget=payload_budget,
         ),
     }
     if "/Info" in trailer:
@@ -1442,6 +1556,7 @@ def _canonical_pdf_doc(data: bytes) -> dict:
             budget,
             stream_cache=stream_cache,
             stream_budget=stream_budget,
+            payload_budget=payload_budget,
         )
         if isinstance(info, dict) and info:
             doc["info"] = info

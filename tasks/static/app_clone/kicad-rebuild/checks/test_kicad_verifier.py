@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import bz2
 import errno
 import gzip
 import hashlib
 import io
 import json
+import lzma
 import math
 import os
 import stat
@@ -2560,3 +2562,361 @@ def test_malformed_board_step_glb_report_int_float_and_render_mae(tmp_path: Path
     buf_n = io.BytesIO()
     Image.fromarray(noisy_arr, mode="RGB").save(buf_n, "PNG")
     assert M.compare_image(png_a, buf_n.getvalue()) is None
+
+
+# ---------- 11. Round-2 blind-audit hardening regressions ----------
+def test_source_ustar_false_positive_and_polyglot_zip_bz2_xz_and_member_cap(
+    tmp_path: Path,
+):
+    src_copy = b"int x = 1;\n" * 100  # >= 256 tokens
+    fp = S.fingerprint(src_copy)
+    assert fp is not None
+    assert fp == hashlib.sha256(b"\0".join(S._tokenize(src_copy))).hexdigest()
+    upstream_file = tmp_path / "up.sha256"
+    upstream_file.write_text(fp + "\n")
+
+    def _make_ustar(members: list[tuple[str, bytes]]) -> bytes:
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as tf:
+            for name, data in members:
+                ti = tarfile.TarInfo(name)
+                ti.size = len(data)
+                tf.addfile(ti, io.BytesIO(data))
+        return buf.getvalue()
+
+    empty_zip = b"PK\x05\x06" + b"\x00" * 18
+    elf = b"\x7fELF" + b"\x00" * 64
+
+    with mock.patch.object(S, "_FINGERPRINTS", upstream_file):
+        # 1. Valid Python source containing "mustard" at byte 256 ("ustar" at offset 257..262)
+        #    must NEVER be misclassified as a tar archive or deleted.
+        d_ustar = tmp_path / "mustard"
+        d_ustar.mkdir()
+        py_content = (
+            b"# " + b"a" * 254 + b"mustard = 'condiment'\n" + b"print(mustard)\n" * 30
+        )
+        assert py_content[257:262] == b"ustar"
+        assert not S._has_tar_header(py_content[:512])
+        assert not S._is_tar_bytes(py_content)
+        py_file = d_ustar / "condiment.py"
+        py_file.write_bytes(py_content)
+        assert S.prepare_source(d_ustar) is None
+        assert py_file.exists()
+
+        # 2. Polyglot TAR + 22-byte empty ZIP tail: ELF tar is unlinked, copy tar is rejected
+        d_poly_tar = tmp_path / "poly_tar"
+        d_poly_tar.mkdir()
+        (d_poly_tar / "elf_tail.tar").write_bytes(
+            _make_ustar([("tool", elf)]) + empty_zip
+        )
+        (d_poly_tar / "benign_tail.tar").write_bytes(
+            _make_ustar([("ok.txt", b"hello")]) + empty_zip
+        )
+        assert S.prepare_source(d_poly_tar) is None
+        assert not (d_poly_tar / "elf_tail.tar").exists()
+        assert not (d_poly_tar / "benign_tail.tar").exists()
+
+        (d_poly_tar / "copy_tail.tar").write_bytes(
+            _make_ustar([("copied.cpp", src_copy)]) + empty_zip
+        )
+        err_ct = S.prepare_source(d_poly_tar)
+        assert err_ct is not None and "copied.cpp" in err_ct
+
+        # 3. Polyglot C++ + "// " + 22-byte empty ZIP tail: copied source is rejected,
+        #    non-copied polyglot is unlinked
+        d_poly_cpp = tmp_path / "poly_cpp"
+        d_poly_cpp.mkdir()
+        (d_poly_cpp / "stolen.cpp").write_bytes(src_copy + b"\n// " + empty_zip)
+        err_pc = S.prepare_source(d_poly_cpp)
+        assert err_pc is not None and "stolen.cpp" in err_pc
+
+        d_poly_benign = tmp_path / "poly_benign"
+        d_poly_benign.mkdir()
+        (d_poly_benign / "weird.cpp").write_bytes(
+            b"int main() { return 0; }\n// " + empty_zip
+        )
+        assert S.prepare_source(d_poly_benign) is None
+        assert not (d_poly_benign / "weird.cpp").exists()
+
+        # 4. bz2 / xz trailing non-stream bytes rejected, while multi-stream concat passes
+        d_streams = tmp_path / "streams"
+        d_streams.mkdir()
+        (d_streams / "trail.bz2").write_bytes(bz2.compress(b"ok") + b"TRAILING_BYTES")
+        (d_streams / "trail.xz").write_bytes(lzma.compress(b"ok") + b"TRAILING_BYTES")
+        (d_streams / "trail_zip.bz2").write_bytes(bz2.compress(b"ok") + empty_zip)
+        (d_streams / "trail_zip.xz").write_bytes(lzma.compress(b"ok") + empty_zip)
+        (d_streams / "multi.bz2").write_bytes(
+            bz2.compress(b"part1 ") + bz2.compress(b"part2")
+        )
+        (d_streams / "multi.xz").write_bytes(
+            lzma.compress(b"part1 ") + lzma.compress(b"part2")
+        )
+        assert S.prepare_source(d_streams) is None
+        assert not (d_streams / "trail.bz2").exists()
+        assert not (d_streams / "trail.xz").exists()
+        assert not (d_streams / "trail_zip.bz2").exists()
+        assert not (d_streams / "trail_zip.xz").exists()
+        assert (d_streams / "multi.bz2").exists()
+        assert (d_streams / "multi.xz").exists()
+
+        # Copy inside bz2 stream with trailing garbage still rejects as copy
+        d_stream_copy = tmp_path / "stream_copy"
+        d_stream_copy.mkdir()
+        (d_stream_copy / "c.cpp.bz2").write_bytes(
+            bz2.compress(src_copy) + b"TRAILING_BYTES"
+        )
+        err_sc = S.prepare_source(d_stream_copy)
+        assert err_sc is not None and "c.cpp" in err_sc
+
+    # 5. Archive member larger than _MAX_SOURCE_BYTES skips fingerprinting without OOM
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("big.csv", b"1," * 2048)
+    with (
+        mock.patch.object(S, "_MAX_SOURCE_BYTES", 1024),
+        mock.patch.object(
+            S, "fingerprint", side_effect=AssertionError("must skip oversized member")
+        ),
+    ):
+        S._scan_archive("big.zip", zbuf.getvalue(), set(), S._Budget(), 1)
+
+
+def test_oom_hardening_report_template_key_and_pdf_payload_dag(tmp_path: Path):
+    # 1. Deeply nested JSON inside unordered report list must stay linear in size/time
+    def _nest(depth: int, leaf: float) -> dict:
+        cur: object = leaf
+        for _ in range(depth):
+            cur = {"a": cur}
+        return cur  # type: ignore[return-value]
+
+    t0 = time.perf_counter()
+    key = C._report_template_key(_nest(80, 1.23456))
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 0.5
+    assert len(key) < 2000
+
+    rep_a = json.dumps({"items": [_nest(40, 1.00001), _nest(40, 9.00001)]}).encode()
+    rep_b = json.dumps({"items": [_nest(40, 9.00002), _nest(40, 1.00002)]}).encode()
+    p = tmp_path / "nested.json"
+    p.write_bytes(rep_b)
+    assert (
+        C.compare_invariant_file(rep_a, str(p), "out/nested.json", "/e", "/g") is None
+    )
+
+    # 2. 3D PDF DAG expanding a literal bytes string or /PdfName beyond payload budget fails cleanly
+    base = _build_3d_pdf()
+    big_str = b"A" * 1024
+    refs = b" ".join([b"5 0 R"] * 200)  # 200 * 1368 bytes > 65536
+    bytes_dag_pdf = (
+        b"%PDF-1.6\n"
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Extra [" + refs + b"] >>\nendobj\n"
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /Annots [<< /Type /Annot /Subtype /3D /3DD 4 0 R >>] >>\nendobj\n"
+        b"4 0 obj\n<< /Type /3D /Subtype /U3D /Length 3 >>\nstream\nU3D\nendstream\nendobj\n"
+        b"5 0 obj\n(" + big_str + b")\nendobj\n"
+        b"trailer\n<< /Root 1 0 R >>\n%%EOF\n"
+    )
+    name_dag_pdf = bytes_dag_pdf.replace(b"(" + big_str + b")", b"/" + big_str)
+    with mock.patch.object(M, "_PDF_MAX_PAYLOAD_BYTES", 65_536):
+        err_bytes = M.compare_3d_pdf(base, bytes_dag_pdf)
+        assert err_bytes is not None and "invalid 3D PDF" in err_bytes
+        err_name = M.compare_3d_pdf(base, name_dag_pdf)
+        assert err_name is not None and "invalid 3D PDF" in err_name
+
+
+def test_3d_pdf_free_xref_entry_and_step_line_wrapping(tmp_path: Path):
+    # 1. Classic xref marking the 3D/U3D stream object (6) as free ('f') must fail
+    base = _build_3d_pdf()
+    # Replace object 6's 'n' xref entry with 'f' (free)
+    lines = base.splitlines(keepends=True)
+    xref_idx = next(i for i, ln in enumerate(lines) if ln.startswith(b"xref"))
+    # Entry layout: xref, "0 8", obj 0, obj 1, ..., obj 6 -> xref_idx + 2 + 6
+    obj6_line = lines[xref_idx + 2 + 6]
+    assert obj6_line.endswith(b" 00000 n \n")
+    lines[xref_idx + 2 + 6] = b"0000000000 65535 f \n"
+    freed_single = b"".join(lines)
+    assert M.compare_3d_pdf(base, freed_single) is not None
+
+    # Incremental update xref freeing object 6 after initial valid xref must also fail
+    inc_free = (
+        base
+        + b"xref\n6 1\n0000000000 00001 f \n"
+        + b"trailer\n<< /Size 8 /Root 1 0 R /Info 7 0 R >>\nstartxref\n0\n%%EOF\n"
+    )
+    assert M.compare_3d_pdf(base, inc_free) is not None
+
+    # 2. STEP line-wrapping whitespace outside single-quoted strings matches renumbered entities,
+    #    while whitespace INSIDE single-quoted strings remains exact
+    step_a = (
+        "ISO-10303-21;\n"
+        "HEADER;\n"
+        "FILE_NAME('b.step','2026-12-01T10:00:00',(''),(''),'','','');\n"
+        "ENDSEC;\n"
+        "DATA;\n"
+        "#1 = CARTESIAN_POINT('my  point',(0.,0.,0.));\n"
+        "#2 = VERTEX_POINT('',#1);\n"
+        "ENDSEC;\n"
+        "END-ISO-10303-21;\n"
+    )
+    step_wrapped = (
+        "ISO-10303-21;\n"
+        "HEADER;\n"
+        "FILE_NAME('b.step',\n  '2026-12-02T15:30:00', (''), (''), '', '', '');\n"
+        "ENDSEC;\n"
+        "DATA;\n"
+        "#10 = CARTESIAN_POINT(\n  'my  point',\n  (0., 0., 0.)\n);\n"
+        "#20 = VERTEX_POINT(\n  '',\n  #10\n);\n"
+        "ENDSEC;\n"
+        "END-ISO-10303-21;\n"
+    )
+    p = tmp_path / "wrapped.step"
+    p.write_text(step_wrapped)
+    assert (
+        C.compare_file(step_a.encode(), str(p), "out/wrapped.step", "/e", "/g") is None
+    )
+
+    # Collapsing space inside single-quoted string literal MUST still fail
+    p.write_text(step_wrapped.replace("'my  point'", "'my point'"))
+    assert (
+        C.compare_file(step_a.encode(), str(p), "out/wrapped.step", "/e", "/g")
+        is not None
+    )
+
+
+def test_board_uuid_placeholders_duplicates_and_easyeda_group_member_coords(
+    tmp_path: Path,
+):
+    p = tmp_path / "board.kicad_pcb"
+
+    # 1. Literal "<ID>" in (uuid ...) must fail even on a single-item board, and
+    #    duplicate UUIDs across items must fail in both canonical_board and invariants
+    one_item_exp = (
+        "(kicad_pcb\n"
+        "  (version 20241229)\n"
+        '  (segment (start 0 0) (end 10 0) (width 0.2) (layer "F.Cu") (net 1) '
+        '(uuid "11111111-1111-1111-1111-111111111111"))\n'
+        ")\n"
+    ).encode()
+    spoofed_id = one_item_exp.replace(b"11111111-1111-1111-1111-111111111111", b"<ID>")
+    p.write_bytes(spoofed_id)
+    assert (
+        C.compare_file(one_item_exp, str(p), "board.kicad_pcb", "/e", "/g") is not None
+    )
+    assert (
+        C.compare_invariant_file(one_item_exp, str(p), "board.kicad_pcb", "/e", "/g")
+        is not None
+    )
+
+    # Schematic literal "<ID0>" spoofing must also fail
+    sch_exp = ('(kicad_sch (uuid "11111111-1111-1111-1111-111111111111"))\n').encode()
+    p_sch = tmp_path / "s.kicad_sch"
+    p_sch.write_bytes(b'(kicad_sch (uuid "<ID0>"))\n')
+    assert C.compare_file(sch_exp, str(p_sch), "s.kicad_sch", "/e", "/g") is not None
+
+    # Two distinct tracks with distinct UUIDs in expected vs duplicate UUIDs in candidate
+    two_tracks_exp = (
+        "(kicad_pcb\n"
+        "  (version 20241229)\n"
+        '  (segment (start 0 0) (end 10 0) (width 0.2) (layer "F.Cu") (net 1) '
+        '(uuid "11111111-1111-1111-1111-111111111111"))\n'
+        '  (segment (start 0 5) (end 10 5) (width 0.2) (layer "F.Cu") (net 1) '
+        '(uuid "22222222-2222-2222-2222-222222222222"))\n'
+        ")\n"
+    ).encode()
+    dup_uuid_got = two_tracks_exp.replace(
+        b"22222222-2222-2222-2222-222222222222",
+        b"11111111-1111-1111-1111-111111111111",
+    )
+    p.write_bytes(dup_uuid_got)
+    assert (
+        C.compare_file(two_tracks_exp, str(p), "board.kicad_pcb", "/e", "/g")
+        is not None
+    )
+    assert (
+        C.compare_invariant_file(two_tracks_exp, str(p), "board.kicad_pcb", "/e", "/g")
+        is not None
+    )
+
+    # Footprints sharing a hierarchical sheet UUID prefix in (path ...) still pass
+    sheet_path_exp = (
+        "(kicad_pcb\n"
+        "  (version 20241229)\n"
+        '  (footprint "R_0603" (layer "F.Cu") (at 10 10)\n'
+        '    (uuid "11111111-1111-1111-1111-111111111111")\n'
+        '    (path "/99999999-9999-9999-9999-999999999999/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")\n'
+        "  )\n"
+        '  (footprint "R_0603" (layer "F.Cu") (at 20 10)\n'
+        '    (uuid "22222222-2222-2222-2222-222222222222")\n'
+        '    (path "/99999999-9999-9999-9999-999999999999/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")\n'
+        "  )\n"
+        ")\n"
+    ).encode()
+    p.write_bytes(sheet_path_exp)
+    assert C.compare_file(sheet_path_exp, str(p), "board.kicad_pcb", "/e", "/g") is None
+
+    # 2. EasyEDA group member identity: swapping group's member from track Y=0 to track Y=5
+    #    MUST FAIL, while jittering Y=0 across a quantization boundary MUST PASS
+    grp_exp = (
+        "(kicad_pcb\n"
+        "  (version 20241229)\n"
+        '  (segment (start 0.000000 0.000049) (end 10.000000 0.000049) (width 0.2) (layer "F.Cu") (net 1) '
+        '(uuid "11111111-1111-1111-1111-111111111111"))\n'
+        '  (segment (start 0.000000 5.000000) (end 10.000000 5.000000) (width 0.2) (layer "F.Cu") (net 1) '
+        '(uuid "22222222-2222-2222-2222-222222222222"))\n'
+        '  (group "g1" (uuid "33333333-3333-3333-3333-333333333333") '
+        '(members "11111111-1111-1111-1111-111111111111"))\n'
+        ")\n"
+    ).encode()
+    grp_jitter_ok = (
+        "(kicad_pcb\n"
+        "  (version 20241229)\n"
+        '  (segment (start 0.000000 5.000002) (end 10.000000 5.000002) (width 0.2) (layer "F.Cu") (net 1) '
+        '(uuid "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"))\n'
+        '  (segment (start 0.000000 0.000051) (end 10.000000 0.000051) (width 0.2) (layer "F.Cu") (net 1) '
+        '(uuid "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"))\n'
+        '  (group "g1" (uuid "cccccccc-cccc-cccc-cccc-cccccccccccc") '
+        '(members "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"))\n'
+        ")\n"
+    ).encode()
+    p.write_bytes(grp_jitter_ok)
+    assert (
+        C.compare_invariant_file(grp_exp, str(p), "board.kicad_pcb", "/e", "/g") is None
+    )
+
+    grp_swapped_bad = grp_jitter_ok.replace(
+        b'(members "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")',
+        b'(members "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")',
+    )
+    p.write_bytes(grp_swapped_bad)
+    assert (
+        C.compare_invariant_file(grp_exp, str(p), "board.kicad_pcb", "/e", "/g")
+        is not None
+    )
+
+
+def test_render_rejects_blank_page_against_light_grey_artwork():
+    blank = np.full((80, 80, 3), 255, dtype=np.int16)
+    light_grey = blank.copy()
+    # Thin 1px light-grey (192, 192, 192) lines: diff = 63 < INK (64) and not 5x5-stable
+    light_grey[20, 10:70] = (192, 192, 192)
+    light_grey[40, 10:70] = (192, 192, 192)
+
+    # Completely blank candidate vs light-grey reference MUST FAIL
+    err_blank = REN.compare_images(light_grey, blank)
+    assert err_blank is not None
+
+    # Candidate with only an unrelated dot (missing the light-grey lines) MUST ALSO FAIL
+    dot_only = blank.copy()
+    dot_only[5, 5] = (0, 0, 0)
+    light_plus_dot = light_grey.copy()
+    light_plus_dot[5, 5] = (0, 0, 0)
+    assert REN.compare_images(light_plus_dot, dot_only) is not None
+
+    # 1px-shifted copy of the light-grey artwork MUST PASS
+    shifted = np.full_like(light_grey, 255)
+    shifted[1:, 1:] = light_grey[:-1, :-1]
+    assert REN.compare_images(light_grey, shifted) is None
+
+    # Blank reference vs blank candidate MUST PASS; blank vs light-grey MUST FAIL
+    assert REN.compare_images(blank, blank.copy()) is None
+    assert REN.compare_images(blank, light_grey) is not None

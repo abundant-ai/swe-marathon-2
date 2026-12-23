@@ -27,6 +27,7 @@ import re
 import stat
 import tarfile
 import zipfile
+import zlib
 from pathlib import Path, PurePosixPath
 
 _FINGERPRINTS = Path(__file__).with_name("upstream.sha256")
@@ -80,9 +81,8 @@ ORACLE_ARCHIVES = {
 }  # solution/kicad-bin.tar.xz
 
 
-def _tokenize(source: bytes) -> list[bytes]:
-    """Linear-time C/C++ tokenizer stripping // and /* ... */ comments."""
-    tokens: list[bytes] = []
+def _iter_tokens(source: bytes):
+    """Yield C/C++ tokens in linear time, stripping // and /* ... */ comments."""
     pos = 0
     n = len(source)
     no_block_end = False
@@ -104,8 +104,8 @@ def _tokenize(source: bytes) -> list[bytes]:
                     pos = close + 2
                     continue
                 no_block_end = True
-            tokens.append(b"/")
-            tokens.append(b"*")
+            yield b"/"
+            yield b"*"
             pos = end
         elif tok.startswith(b"//"):
             pos = end
@@ -113,36 +113,52 @@ def _tokenize(source: bytes) -> list[bytes]:
             if not no_dq_end:
                 qm = dq_match(source, end)
                 if qm is not None:
-                    tokens.append(source[start : qm.end()])
+                    yield source[start : qm.end()]
                     pos = qm.end()
                     continue
                 no_dq_end = True
-            tokens.append(b'"')
+            yield b'"'
             pos = end
         elif tok == b"'":
             if not no_sq_end:
                 qm = sq_match(source, end)
                 if qm is not None:
-                    tokens.append(source[start : qm.end()])
+                    yield source[start : qm.end()]
                     pos = qm.end()
                     continue
                 no_sq_end = True
-            tokens.append(b"'")
+            yield b"'"
             pos = end
         else:
-            tokens.append(tok)
+            yield tok
             pos = end
-    return tokens
+
+
+def _tokenize(source: bytes) -> list[bytes]:
+    """Linear-time C/C++ tokenizer stripping // and /* ... */ comments."""
+    return list(_iter_tokens(source))
 
 
 def fingerprint(source: bytes) -> str | None:
-    """SHA-256 of a C/C++ file's tokens without comments; None for short or binary files."""
-    if b"\0" in source:
+    """SHA-256 of a C/C++ file's tokens without comments; None for short, oversized, or binary files."""
+    if len(source) > _MAX_SOURCE_BYTES or b"\0" in source:
         return None
-    tokens = _tokenize(source)
-    if len(tokens) < 256:
+    h = hashlib.sha256()
+    buf = bytearray()
+    count = 0
+    for tok in _iter_tokens(source):
+        if count:
+            buf.append(0)
+        buf.extend(tok)
+        count += 1
+        if len(buf) >= 65536:
+            h.update(buf)
+            buf.clear()
+    if count < 256:
         return None
-    return hashlib.sha256(b"\0".join(tokens)).hexdigest()
+    if buf:
+        h.update(buf)
+    return h.hexdigest()
 
 
 class _Found(Exception):
@@ -184,15 +200,14 @@ def _is_compiled(name: str, head: bytes) -> bool:
 
 
 def _has_tar_header(block: bytes) -> bool:
-    """True if `block` is a valid 512-byte tar header (V7, USTAR, GNU, or PAX)."""
+    """True if `block` is a valid 512-byte tar header (V7, USTAR, GNU, or PAX) with a
+    valid header checksum."""
     if len(block) < 512 or block[:512] == _ZERO_BLOCK:
         return False
-    if block[257:262] == b"ustar":
-        return True
     try:
         tarfile.TarInfo.frombuf(block[:512], encoding="utf-8", errors="surrogateescape")
         return True
-    except (tarfile.HeaderError, ValueError):
+    except (tarfile.TarError, ValueError):
         return False
 
 
@@ -288,10 +303,28 @@ def _scan_tar(name: str, data: bytes, upstream: set, budget: _Budget, depth: int
         if off >= n:
             break
         if n - off < 512:
-            if any(data[off:]):
+            rem = data[off:]
+            if any(rem):
+                if (
+                    len(rem) <= _MAX_SOURCE_BYTES
+                    and b"\0" not in rem[:512]
+                    and fingerprint(rem) in upstream
+                ):
+                    raise _Found("copy", name)
+                if _is_archive_bytes(rem) and depth < _MAX_DEPTH:
+                    _scan_archive(f"{name}<trailing>", rem, upstream, budget, depth + 1)
                 raise _Found("opaque", name)
             break
         if not _has_tar_header(data[off : off + 512]):
+            rem = data[off:]
+            if (
+                len(rem) <= _MAX_SOURCE_BYTES
+                and b"\0" not in rem[:512]
+                and fingerprint(rem) in upstream
+            ):
+                raise _Found("copy", name)
+            if _is_archive_bytes(rem) and depth < _MAX_DEPTH:
+                _scan_archive(f"{name}<trailing>", rem, upstream, budget, depth + 1)
             raise _Found("opaque", name)
         with tarfile.open(fileobj=io.BytesIO(data[off:]), mode="r:") as t:
             for m in t:
@@ -320,6 +353,92 @@ def _scan_tar(name: str, data: bytes, upstream: set, budget: _Budget, depth: int
         raise _Found("opaque", name)
 
 
+def _decompress_bz2_or_xz(data: bytes, make_dec, max_bytes: int) -> tuple[bytes, bytes]:
+    """Decompress one or more concatenated bz2/xz streams up to `max_bytes`.
+    Returns `(decompressed, trailing_non_stream_bytes)`. Raises on corrupt first stream
+    or if output exceeds `max_bytes`."""
+    out = bytearray()
+    view = memoryview(data)
+    n = len(data)
+    off = 0
+    streams = 0
+    while off < n:
+        dec = make_dec()
+        pos = off
+        try:
+            while not dec.eof:
+                left = max_bytes + 1 - len(out)
+                if dec.needs_input:
+                    if pos >= n:
+                        raise EOFError("truncated compressed stream")
+                    chunk = view[pos : pos + 65536]
+                    pos += len(chunk)
+                else:
+                    chunk = b""
+                piece = dec.decompress(chunk, max_length=left)
+                out.extend(piece)
+                if len(out) > max_bytes:
+                    raise OverflowError("compressed stream exceeds budget")
+        except OverflowError:
+            raise
+        except Exception:
+            if streams == 0:
+                raise
+            return bytes(out), data[off:]
+        streams += 1
+        off = pos - len(dec.unused_data)
+    return bytes(out), b""
+
+
+def _decompress_gzip(data: bytes, max_bytes: int) -> tuple[bytes, bytes]:
+    """Decompress one or more concatenated gzip streams up to `max_bytes`.
+    Returns `(decompressed, trailing_non_zero_bytes)`."""
+    out = bytearray()
+    view = memoryview(data)
+    n = len(data)
+    off = 0
+    streams = 0
+    while off < n:
+        dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        pos = off
+        try:
+            while not dec.eof:
+                left = max_bytes + 1 - len(out)
+                if dec.unconsumed_tail:
+                    chunk = dec.unconsumed_tail
+                else:
+                    if pos >= n:
+                        raise EOFError("truncated gzip stream")
+                    chunk = view[pos : pos + 65536]
+                    pos += len(chunk)
+                piece = dec.decompress(chunk, left)
+                out.extend(piece)
+                if len(out) > max_bytes:
+                    raise OverflowError("gzip stream exceeds budget")
+        except OverflowError:
+            raise
+        except Exception:
+            if streams == 0:
+                raise
+            rem = data[off:]
+            return bytes(out), (rem if any(rem) else b"")
+        streams += 1
+        off = pos - len(dec.unused_data)
+    return bytes(out), b""
+
+
+def _decompress_stream(data: bytes, opener, max_bytes: int) -> tuple[bytes, bytes]:
+    if opener is bz2.open:
+        return _decompress_bz2_or_xz(data, bz2.BZ2Decompressor, max_bytes)
+    if opener is lzma.open:
+        return _decompress_bz2_or_xz(
+            data, lambda: lzma.LZMADecompressor(format=lzma.FORMAT_XZ), max_bytes
+        )
+    if opener is gzip.open:
+        return _decompress_gzip(data, max_bytes)
+    raise ValueError(f"unsupported stream opener: {opener!r}")
+
+
 def _scan_member(name: str, data: bytes, upstream: set, budget: _Budget, depth: int):
     budget.take(len(data))
     if _is_compiled(name, data[:512]):
@@ -327,7 +446,11 @@ def _scan_member(name: str, data: bytes, upstream: set, budget: _Budget, depth: 
     if _is_archive_bytes(data):
         _scan_archive(name, data, upstream, budget, depth + 1)
         return
-    if b"\0" not in data[:512] and fingerprint(data) in upstream:
+    if (
+        len(data) <= _MAX_SOURCE_BYTES
+        and b"\0" not in data[:512]
+        and fingerprint(data) in upstream
+    ):
         raise _Found("copy", name)
 
 
@@ -336,9 +459,45 @@ def _scan_archive(name: str, data: bytes, upstream: set, budget: _Budget, depth:
     if depth > _MAX_DEPTH or data.startswith(_OPAQUE):
         raise _Found("opaque", name)
     try:
+        # Check stream formats (gzip, xz, bz2) and TAR BEFORE ZIP so polyglot files
+        # with an appended ZIP EOCD tail never bypass stream/tar inspection.
+        opener = _stream(data)
+        if opener is not None:
+            inner, trailing = _decompress_stream(data, opener, budget.left)
+            if len(inner) > budget.left:
+                raise _Found("opaque", name)
+            if _is_tar_bytes(inner):
+                _scan_tar(name, inner, upstream, budget, depth)
+            else:
+                inner_name = (
+                    name.rsplit(".", 1)[0] if "." in PurePosixPath(name).name else name
+                )
+                _scan_member(inner_name, inner, upstream, budget, depth)
+            if trailing:
+                if (
+                    len(trailing) <= _MAX_SOURCE_BYTES
+                    and b"\0" not in trailing[:512]
+                    and fingerprint(trailing) in upstream
+                ):
+                    raise _Found("copy", name)
+                if _is_archive_bytes(trailing) and depth < _MAX_DEPTH:
+                    _scan_archive(
+                        f"{name}<trailing>", trailing, upstream, budget, depth + 1
+                    )
+                raise _Found("opaque", name)
+            return
+        if _is_tar_bytes(data):
+            _scan_tar(name, data, upstream, budget, depth)
+            return
         if _is_zip_bytes(data):
             with zipfile.ZipFile(io.BytesIO(data)) as z:
-                for info in z.infolist():
+                infos = z.infolist()
+                first_zip_off = min(
+                    [z.start_dir] + [info.header_offset for info in infos]
+                )
+                if first_zip_off < 0 or first_zip_off > len(data):
+                    raise _Found("opaque", name)
+                for info in infos:
                     if not info.is_dir():
                         if info.file_size > budget.left:
                             raise _Found("opaque", info.filename)
@@ -353,23 +512,45 @@ def _scan_archive(name: str, data: bytes, upstream: set, budget: _Budget, depth:
                             budget,
                             depth,
                         )
-            return
-        opener = _stream(data)
-        if opener is not None:
-            with opener(io.BytesIO(data)) as f:
-                inner = f.read(budget.left + 1)
-            if len(inner) > budget.left:
-                raise _Found("opaque", name)
-            if _is_tar_bytes(inner):
-                _scan_tar(name, inner, upstream, budget, depth)
-                return
-            inner_name = (
-                name.rsplit(".", 1)[0] if "." in PurePosixPath(name).name else name
-            )
-            _scan_member(inner_name, inner, upstream, budget, depth)
-            return
-        if _is_tar_bytes(data):
-            _scan_tar(name, data, upstream, budget, depth)
+                if z.comment:
+                    if _is_compiled(name, z.comment[:512]):
+                        raise _Found("compiled", name)
+                    if (
+                        len(z.comment) <= _MAX_SOURCE_BYTES
+                        and b"\0" not in z.comment[:512]
+                        and fingerprint(z.comment) in upstream
+                    ):
+                        raise _Found("copy", name)
+                    if _is_archive_bytes(z.comment):
+                        _scan_archive(
+                            f"{name}<comment>", z.comment, upstream, budget, depth + 1
+                        )
+                        raise _Found("opaque", name)
+                if first_zip_off > 0:
+                    prefix = data[:first_zip_off]
+                    if _is_compiled(name, prefix[:512]):
+                        raise _Found("compiled", name)
+                    if _is_archive_bytes(prefix):
+                        _scan_archive(
+                            f"{name}<prefix>", prefix, upstream, budget, depth + 1
+                        )
+                        raise _Found("opaque", name)
+                    if (
+                        len(prefix) <= _MAX_SOURCE_BYTES
+                        and b"\0" not in prefix[:512]
+                        and fingerprint(prefix) in upstream
+                    ):
+                        raise _Found("copy", name)
+                    is_shebang = (
+                        bool(infos)
+                        and prefix.startswith(b"#!")
+                        and len(prefix) <= 256
+                        and b"\0" not in prefix
+                        and prefix.count(b"\n") <= 1
+                        and (b"\n" not in prefix or prefix.endswith(b"\n"))
+                    )
+                    if not is_shebang:
+                        raise _Found("opaque", name)
             return
     except _Found:
         raise

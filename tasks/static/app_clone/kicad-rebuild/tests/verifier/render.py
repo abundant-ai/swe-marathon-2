@@ -244,6 +244,12 @@ def compare_images(a: np.ndarray, b: np.ndarray, page: int = 1) -> str | None:
             f"page {page}: background colour differs "
             f"(expected {tuple(int(c) for c in bg_a)}, got {tuple(int(c) for c in bg_b)})"
         )
+    vis_a = _diff(a, bg_a) > COLOR_TOL
+    vis_b = _diff(b, bg_b) > COLOR_TOL
+    if int(vis_a.sum()) >= MAX_IN_BLOCK and not vis_b.any():
+        return f"page {page}: blank page (expected visible drawing)"
+    if int(vis_b.sum()) >= MAX_IN_BLOCK and not vis_a.any():
+        return f"page {page}: unexpected drawing on blank page"
     bad_color, n_stable = color_mismatch_map(a, b)
     if n_stable:
         color_share = float(bad_color.sum()) / n_stable
@@ -254,6 +260,22 @@ def compare_images(a: np.ndarray, b: np.ndarray, page: int = 1) -> str | None:
             y, x = np.unravel_index(np.argmax(bad_color), bad_color.shape)
             return (
                 f"page {page}: interior colour differs locally ({worst_color} pixels in a "
+                f"2 mm square, first near {x * 25.4 / DPI:.0f} mm, {y * 25.4 / DPI:.0f} mm)"
+            )
+    stable_b = _stable_mask(b)
+    n_stable_b = int(stable_b.sum())
+    if n_stable_b:
+        missing_on_flat = (
+            stable_b & (_diff(a, b) > COLOR_TOL) & (_nearest(a, b) > COLOR_TOL)
+        )
+        flat_share = float(missing_on_flat.sum()) / n_stable_b
+        if flat_share > MAX_COLOR_MISMATCH:
+            return f"page {page}: {flat_share:.1%} of page artwork is missing"
+        worst_flat = worst_block(missing_on_flat)
+        if worst_flat >= MAX_IN_BLOCK:
+            y, x = np.unravel_index(np.argmax(missing_on_flat), missing_on_flat.shape)
+            return (
+                f"page {page}: drawing differs locally ({worst_flat} pixels in a "
                 f"2 mm square, first near {x * 25.4 / DPI:.0f} mm, {y * 25.4 / DPI:.0f} mm)"
             )
     bad, n = mismatch_map(a, b)

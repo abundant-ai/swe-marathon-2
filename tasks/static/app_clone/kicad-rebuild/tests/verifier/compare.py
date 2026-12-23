@@ -20,6 +20,8 @@ from . import models, render
 from .contracts import EvaluationError
 from .normalise import (
     _MEMBERS,
+    _count_own_uuids,
+    _has_placeholder_token,
     _masked,
     _own_id,
     _strict_top_items,
@@ -97,9 +99,12 @@ def _unique(pairs):
 def compare_json(expected: str, got: str) -> str | None:
     try:
         b = json.loads(got, parse_constant=_reject, object_pairs_hook=_unique)
-    except ValueError:
+    except (ValueError, RecursionError):
         return "not valid JSON (or a key given twice)"
-    return _tree_diff(json.loads(expected), b)
+    try:
+        return _tree_diff(json.loads(expected), b)
+    except RecursionError:
+        return "JSON nesting depth exceeded"
 
 
 def plot_kind(rel: str) -> str | None:
@@ -685,25 +690,32 @@ def _canonical_board_items_for_invariants(
 ) -> list[tuple[str, object]] | None:
     """Return `(skeleton_key, payload)` for every top-level item of a `.kicad_pcb` with UUIDs
     and teardrop priorities masked, group member hashes computed over coordinate-masked
-    skeletons (so 6th-decimal jitter never perturbs group hashes), and footprint children
-    grouped by exact skeleton without quantization-boundary sorting."""
+    skeletons (so 6th-decimal jitter never perturbs group hashes), exact geometric payloads
+    attached to every group's members (so swapping members across different positions fails),
+    and footprint children grouped by exact skeleton without quantization-boundary sorting."""
+    if _has_placeholder_token(text):
+        return None
     spans = _board_top_item_spans(text)
     if spans is None:
         return None
+    uuid_counts = _count_own_uuids(text)
     raw_items = [text[a:b] for a, b in spans]
 
-    # Compute coordinate-invariant hashes for every board/footprint item UUID so `(group ...)`
-    # member sets do not flip when member coordinates jitter by 1e-6 mm.
+    # Compute coordinate-invariant hashes AND exact geometric descriptors for every
+    # board/footprint item UUID so `(group ...)` member hashes never flip on coordinate
+    # jitter while group matching still enforces member coordinates within tolerance.
     names: dict[str, str] = {}
+    member_descs: dict[str, tuple[str, object]] = {}
     for r in raw_items:
         if r.startswith(_FP_PREFIXES):
-            fp_desc = _footprint_descriptor(_masked(r))
+            fp_desc = _footprint_descriptor(_masked(r, uuid_counts))
             if fp_desc is None:
                 return None
-            fp_key, _ = fp_desc
+            fp_key, fp_data = fp_desc
             fid = _own_id(r)
             if fid:
                 names[fid] = hashlib.sha1(fp_key.encode()).hexdigest()[:12]
+                member_descs[fid] = ("fp:" + fp_key, fp_data)
             sub_spans = _strict_top_items(r, allow_head_atoms=True)
             if sub_spans is None:
                 return None
@@ -711,13 +723,26 @@ def _canonical_board_items_for_invariants(
                 sub = r[sa:sb]
                 sid = _own_id(sub)
                 if sid:
-                    s_skel, _ = _extract_coord_skeleton(_masked(sub))
+                    s_skel, s_coords = _extract_coord_skeleton(
+                        _masked(sub, uuid_counts)
+                    )
                     names[sid] = hashlib.sha1(s_skel.encode()).hexdigest()[:12]
-        else:
+                    sub_tag = "sub_arc:" if _is_arc_skeleton(s_skel) else "sub:"
+                    member_descs[sid] = (
+                        f"{sub_tag}{fp_key}|{s_skel}",
+                        (fp_data[0], s_coords),
+                    )
+        elif not r.startswith("(group"):
             iid = _own_id(r)
             if iid:
-                skel, _ = _extract_coord_skeleton(_masked(r))
+                item_r = (
+                    re.sub(r"\(priority \d+\)", "(priority <N>)", r)
+                    if r.startswith("(zone") and "(teardrop" in r
+                    else r
+                )
+                skel, coords = _extract_coord_skeleton(_masked(item_r, uuid_counts))
                 names[iid] = hashlib.sha1(skel.encode()).hexdigest()[:12]
+                member_descs[iid] = ("item:" + skel, coords)
 
     def _resolve_members(m: re.Match[str]) -> str:
         ids = re.findall(r'"([^"]*)"', m.group(1))
@@ -733,16 +758,60 @@ def _canonical_board_items_for_invariants(
             kids[idx] = _MEMBERS.sub(_resolve_members, r)
             gid = _own_id(r)
             if gid:
-                g_skel, _ = _extract_coord_skeleton(_masked(kids[idx]))
+                g_skel, _ = _extract_coord_skeleton(_masked(kids[idx], uuid_counts))
                 names[gid] = hashlib.sha1(g_skel.encode()).hexdigest()[:12]
         if names == before:
             break
 
+    group_by_id: dict[str, tuple[str, str, tuple[float, ...]]] = {}
+    group_info_by_idx: dict[int, tuple[str, tuple[float, ...], str | None]] = {}
+    for idx, r in groups:
+        g_skel, g_coords = _extract_coord_skeleton(_masked(kids[idx], uuid_counts))
+        gid = _own_id(r)
+        group_info_by_idx[idx] = (g_skel, g_coords, gid)
+        if gid:
+            group_by_id[gid] = (r, g_skel, g_coords)
+
+    def _group_member_groups(
+        group_raw: str, ancestors: frozenset[str]
+    ) -> dict[str, list[object]]:
+        mg: dict[str, list[object]] = collections.defaultdict(list)
+        for mm in _MEMBERS.finditer(group_raw):
+            for raw_id in re.findall(r'"([^"]*)"', mm.group(1)):
+                mid = raw_id.lower()
+                if mid in group_by_id:
+                    if mid in ancestors:
+                        mg["cycle"].append(())
+                    else:
+                        child_raw, child_skel, child_coords = group_by_id[mid]
+                        mg["group:" + child_skel].append(
+                            (
+                                child_coords,
+                                _group_member_groups(child_raw, ancestors | {mid}),
+                            )
+                        )
+                elif mid in member_descs:
+                    mskel, mpayload = member_descs[mid]
+                    mg[mskel].append(mpayload)
+                else:
+                    mg["?"].append(())
+        return dict(mg)
+
     out: list[tuple[str, object]] = []
-    for k in kids:
+    for idx, k in enumerate(kids):
+        if idx in group_info_by_idx:
+            g_skel, g_coords, gid = group_info_by_idx[idx]
+            anc = frozenset({gid}) if gid else frozenset()
+            out.append(
+                (
+                    "group:" + g_skel,
+                    (g_coords, _group_member_groups(raw_items[idx], anc)),
+                )
+            )
+            continue
         if k.startswith("(zone") and "(teardrop" in k:
             k = re.sub(r"\(priority \d+\)", "(priority <N>)", k)
-        masked = _masked(k)
+        masked = _masked(k, uuid_counts)
         if masked.startswith(_FP_PREFIXES):
             fp_desc = _footprint_descriptor(masked)
             if fp_desc is None:
@@ -832,11 +901,91 @@ def _match_footprints(exp_fps: list, got_fps: list) -> bool:
         return False
     if len(exp_fps) == 1:
         return _footprints_match(exp_fps[0], got_fps[0])
+    if len(exp_fps) > _MAX_BIPARTITE_MATCH_SIZE:
+        return False
     adj = [
         [j for j, gfp in enumerate(got_fps) if _footprints_match(efp, gfp)]
         for efp in exp_fps
     ]
     return _bipartite_match(adj, len(got_fps))
+
+
+def _match_sub_items(exp_subs: list, got_subs: list, *, is_arc: bool) -> bool:
+    if len(exp_subs) != len(got_subs):
+        return False
+    if not exp_subs:
+        return True
+    if not is_arc:
+        return _match_coord_vectors(
+            [a + b for a, b in exp_subs], [a + b for a, b in got_subs]
+        )
+
+    def _sub_arc_eq(e_sub, g_sub) -> bool:
+        ef, ea = e_sub
+        gf, ga = g_sub
+        return (
+            len(ef) == len(gf)
+            and all(abs(x - y) <= _EASYEDA_COORD_TOL for x, y in zip(ef, gf))
+            and _arcs_match(ea, ga)
+        )
+
+    if len(exp_subs) == 1:
+        return _sub_arc_eq(exp_subs[0], got_subs[0])
+    if len(exp_subs) > _MAX_BIPARTITE_MATCH_SIZE:
+        return False
+    adj = [
+        [j for j, gs in enumerate(got_subs) if _sub_arc_eq(es, gs)] for es in exp_subs
+    ]
+    return _bipartite_match(adj, len(got_subs))
+
+
+def _groups_match(
+    eg: tuple[tuple[float, ...], dict[str, list]],
+    gg: tuple[tuple[float, ...], dict[str, list]],
+) -> bool:
+    ec, em = eg
+    gc, gm = gg
+    if len(ec) != len(gc) or any(
+        abs(x - y) > _EASYEDA_COORD_TOL for x, y in zip(ec, gc)
+    ):
+        return False
+    if em.keys() != gm.keys():
+        return False
+    for k in em:
+        ev, gv = em[k], gm[k]
+        if len(ev) != len(gv):
+            return False
+        if k.startswith("fp:"):
+            if not _match_footprints(ev, gv):
+                return False
+        elif k.startswith("group:"):
+            if not _match_groups(ev, gv):
+                return False
+        elif k.startswith("sub_arc:"):
+            if not _match_sub_items(ev, gv, is_arc=True):
+                return False
+        elif k.startswith("sub:"):
+            if not _match_sub_items(ev, gv, is_arc=False):
+                return False
+        elif _is_arc_skeleton(k):
+            if not _match_arc_vectors(ev, gv):
+                return False
+        elif not _match_coord_vectors(ev, gv):
+            return False
+    return True
+
+
+def _match_groups(exp_grps: list, got_grps: list) -> bool:
+    if len(exp_grps) != len(got_grps):
+        return False
+    if len(exp_grps) == 1:
+        return _groups_match(exp_grps[0], got_grps[0])
+    if len(exp_grps) > _MAX_BIPARTITE_MATCH_SIZE:
+        return False
+    adj = [
+        [j for j, gg in enumerate(got_grps) if _groups_match(eg, gg)] for eg in exp_grps
+    ]
+    return _bipartite_match(adj, len(got_grps))
 
 
 def compare_board_invariants(expected: str, got: str) -> str | None:
@@ -866,6 +1015,9 @@ def compare_board_invariants(expected: str, got: str) -> str | None:
         if skel.startswith("fp:"):
             if not _match_footprints(exp_groups[skel], got_groups[skel]):
                 return f"footprint coordinates differ beyond {_EASYEDA_COORD_TOL} mm for {skel[:100]!r}"
+        elif skel.startswith("group:"):
+            if not _match_groups(exp_groups[skel], got_groups[skel]):
+                return f"group member coordinates differ beyond {_EASYEDA_COORD_TOL} mm for {skel[:100]!r}"
         elif _is_arc_skeleton(skel):
             if not _match_arc_vectors(exp_groups[skel], got_groups[skel]):
                 return f"board item coordinates differ beyond {_EASYEDA_ARC_TOL} mm for {skel[:100]!r}"
@@ -891,19 +1043,41 @@ def _compare_report_string(a: str, b: str) -> bool:
 
 
 def _report_template_key(v) -> str:
-    """Coordinate-free template key for grouping unordered report list entries."""
-    if isinstance(v, str):
-        return _EASYEDA_STR_FLOAT_RE.sub("<F>", v)
-    if isinstance(v, dict):
-        return json.dumps(
-            {k: _report_template_key(val) for k, val in sorted(v.items())},
-            sort_keys=True,
-        )
-    if isinstance(v, list):
-        return json.dumps([_report_template_key(x) for x in v])
-    if _number(v):
-        return "<N>"
-    return json.dumps(v)
+    """Linear-size, non-recursive coordinate-free template key for grouping unordered
+    report list entries without exponential JSON escaping."""
+    parts: list[str] = []
+    stack: list[tuple[int, object]] = [(0, v)]
+    while stack:
+        op, cur = stack.pop()
+        if op == 1:
+            parts.append(cur)  # type: ignore[arg-type]
+            continue
+        if isinstance(cur, str):
+            parts.append(json.dumps(_EASYEDA_STR_FLOAT_RE.sub("<F>", cur)))
+        elif _number(cur):
+            parts.append("#")
+        elif isinstance(cur, bool) or cur is None:
+            parts.append(json.dumps(cur))
+        elif isinstance(cur, dict):
+            parts.append("{")
+            items = sorted(cur.items())
+            stack.append((1, "}"))
+            for idx in range(len(items) - 1, -1, -1):
+                k, val = items[idx]
+                stack.append((0, val))
+                stack.append((1, json.dumps(k) + ":"))
+                if idx > 0:
+                    stack.append((1, ","))
+        elif isinstance(cur, list):
+            parts.append("[")
+            stack.append((1, "]"))
+            for idx in range(len(cur) - 1, -1, -1):
+                stack.append((0, cur[idx]))
+                if idx > 0:
+                    stack.append((1, ","))
+        else:
+            parts.append(json.dumps(cur))
+    return "".join(parts)
 
 
 def _is_numeric_list(lst: list) -> bool:
@@ -1001,9 +1175,12 @@ def compare_report_invariants(expected: str, got: str) -> str | None:
         return "content differs"
     try:
         gj = json.loads(got, parse_constant=_reject, object_pairs_hook=_unique)
-    except ValueError:
+    except (ValueError, RecursionError):
         return "not valid JSON (or a key given twice)"
-    return _report_tree_diff(ej, gj)
+    try:
+        return _report_tree_diff(ej, gj)
+    except RecursionError:
+        return "JSON nesting depth exceeded"
 
 
 def compare_invariant_file(
