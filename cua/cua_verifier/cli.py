@@ -575,8 +575,22 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _use_system_ca_bundle() -> None:
+    """Prefer the OS CA bundle when present so sandbox proxy roots are trusted."""
+    if os.environ.get("SSL_CERT_FILE") or os.environ.get("SSL_CERT_DIR"):
+        return
+    for bundle in (
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+    ):
+        if Path(bundle).is_file():
+            os.environ["SSL_CERT_FILE"] = bundle
+            return
+
+
 def main(argv: list[str] | None = None) -> int:
     """Validate CLI inputs before starting any model calls and return the exit code."""
+    _use_system_ca_bundle()
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "check":

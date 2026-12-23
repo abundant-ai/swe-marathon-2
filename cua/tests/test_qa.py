@@ -429,7 +429,16 @@ def test_review_only_caching_model_switch_and_invalidation(
         )
 
     async def fake_grade(
-        execute, session, directory, model, setup, params, *, allow, judge_output
+        execute,
+        session,
+        directory,
+        model,
+        setup,
+        params,
+        *,
+        allow,
+        judge_output,
+        run_config=None,
     ):
         graded.append(model)
         cid = session.criteria[0].id
@@ -594,7 +603,16 @@ def test_partial_challenge_recovery_preserves_setups_and_disambiguates_ids(
         )
 
     async def fake_grade(
-        execute, session, directory, model, setup, params, *, allow, judge_output
+        execute,
+        session,
+        directory,
+        model,
+        setup,
+        params,
+        *,
+        allow,
+        judge_output,
+        run_config=None,
     ):
         setups.append(setup)
         st = "fail" if "echo bad" in setup else "pass"
@@ -936,3 +954,30 @@ def test_frame_tampering_gcovr_and_invalid_rubric(
         == 1
     )
     assert json.loads((out / "report.json").read_text())["review_status"] == "FAIL"
+
+
+def test_task_run_config_reads_production_cua_stage_policy(tmp_path: Path) -> None:
+    from cua_verifier.qa.challenge import task_run_config
+
+    stage = tmp_path / "tests/cua/cua_stage.sh"
+    stage.parent.mkdir(parents=True)
+    stage.write_text(
+        """#!/usr/bin/env bash
+ANTHROPIC_API_KEY="$KEY" /opt/cua-venv/bin/cua-verify run \\
+  --rubric "$here/sessions" --reset-cmd /cua/bin/reset \\
+  --judge-bash-output '^/cua/bin/(show|inspect)( .*)?$' \\
+  --block-pattern '/app/rebuild::start via launcher; files are not evidence' \\
+  --evidence-reruns 2 --defect-reruns 1 \\
+  --unmeasured exclude --max-unmeasured-weight 0 \\
+  --judge-bash-output-chars 6000 --timeout-s 3600
+""",
+        encoding="utf-8",
+    )
+    cfg = task_run_config(tmp_path)
+    assert cfg.policy.evidence_reruns == 2
+    assert cfg.policy.defect_reruns == 1
+    assert cfg.policy.unmeasured == "exclude"
+    assert cfg.policy.max_unmeasured_weight == 0.0
+    assert cfg.policy.timeout_s == 3600.0
+    assert cfg.judge_output_max_chars == 6000
+    assert cfg.reset_cmd == "/cua/bin/reset"

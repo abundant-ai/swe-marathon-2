@@ -29,6 +29,7 @@ from cua_verifier.qa.challenge import (
     exercise,
     read_controls,
     summarize_calibration,
+    task_run_config,
 )
 from cua_verifier.qa.desktop import (
     digest_paths,
@@ -466,6 +467,7 @@ async def _run_stage_b(
         return rows, "Running challenge variants requires --model"
 
     cal_sem = asyncio.Semaphore(max(1, cfg.concurrency))
+    run_cfg = task_run_config(cfg.task)
 
     async def run_plan(plan: Challenges) -> list[Observation]:
         nonlocal error
@@ -483,6 +485,7 @@ async def _run_stage_b(
                 concurrency=cfg.concurrency,
                 semaphore=cal_sem,
                 fresh=cfg.fresh,
+                run_config=run_cfg,
             )
         except ValueError as exc:
             error = str(exc)

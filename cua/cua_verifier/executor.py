@@ -6,11 +6,14 @@ import asyncio
 import json
 import re
 import shutil
+import ssl
 import time
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
+
+import httpx
 
 from cua_verifier.explorer import CuaExplorer
 from cua_verifier.judge import MultimodalJudge, aggregate_verdicts, majority_decided
@@ -39,6 +42,13 @@ _TRANSIENT_MARKERS = (
     "Overloaded",
     "Server disconnected",
     "Connection reset",
+    "SSLError",
+    "TLSV1",
+    "EOF occurred in violation of protocol",
+    "ConnectError",
+    "RemoteProtocolError",
+    "ReadError",
+    "WriteError",
 )
 _TRANSIENT_STATUS_RE = re.compile(r"(?<!:)\b(?:429|502|503|529)\b")
 _RATE_LIMIT_MARKERS = ("RateLimitError", "ModelRateLimitError", "rate_limit")
@@ -67,12 +77,24 @@ class RetryPolicy:
     def is_transient(self, exc: Exception) -> bool:
         if isinstance(exc, _NON_RETRYABLE_TYPES):
             return False
-        if isinstance(exc, (TimeoutError, SessionDeadError)):
-            return True
-        text = f"{type(exc).__name__}: {exc}"
-        return any(marker in text for marker in _TRANSIENT_MARKERS) or bool(
-            _TRANSIENT_STATUS_RE.search(text)
-        )
+        seen: set[int] = set()
+        cur: BaseException | None = exc
+        while cur is not None and id(cur) not in seen:
+            seen.add(id(cur))
+            if isinstance(cur, ssl.SSLCertVerificationError):
+                return False
+            if isinstance(
+                cur,
+                (TimeoutError, SessionDeadError, ssl.SSLError, httpx.TransportError),
+            ):
+                return True
+            text = f"{type(cur).__name__}: {cur}"
+            if any(marker in text for marker in _TRANSIENT_MARKERS) or bool(
+                _TRANSIENT_STATUS_RE.search(text)
+            ):
+                return True
+            cur = cur.__cause__ or cur.__context__
+        return False
 
     def delay_for(self, exc: Exception, attempt: int) -> float:
         text = f"{type(exc).__name__}: {exc}"

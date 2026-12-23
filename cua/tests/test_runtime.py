@@ -1887,6 +1887,17 @@ def test_long_params_json_x11_punctuation_and_transient_status_regex() -> None:
     )
     assert retry.is_transient(RuntimeError("HTTP 503 Service Unavailable"))
     assert retry.is_transient(RuntimeError("status_code=429 too many requests"))
+    import ssl
+    import httpx
+
+    assert retry.is_transient(httpx.ReadError("unexpected EOF"))
+    assert retry.is_transient(ssl.SSLEOFError("EOF occurred in violation of protocol"))
+    wrapped_tls = RuntimeError("request failed")
+    wrapped_tls.__cause__ = ssl.SSLEOFError("unexpected eof")
+    assert retry.is_transient(wrapped_tls)
+    assert not retry.is_transient(
+        ssl.SSLCertVerificationError("self-signed certificate in certificate chain")
+    )
 
 
 def test_judge_visible_bash_output_reaches_judge_only_for_marked_commands(

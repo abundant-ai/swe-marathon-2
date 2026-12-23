@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 from collections import Counter
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -311,6 +312,121 @@ def compare_baseline(
     return {key: before[key] for key in ("metrics", "mismatches", "errors")}
 
 
+@dataclass(frozen=True)
+class TaskRunConfig:
+    """Task-level CUA execution settings parsed from tests/cua/cua_stage.sh."""
+
+    policy: Policy = Policy()
+    judge_output_max_chars: int = 12_000
+    reset_cmd: str | None = None
+
+    def cache_dict(self) -> dict[str, Any]:
+        return {
+            "samples": self.policy.samples,
+            "judge_samples": self.policy.judge_samples,
+            "on_turn_limit": self.policy.on_turn_limit,
+            "evidence_reruns": self.policy.evidence_reruns,
+            "defect_reruns": self.policy.defect_reruns,
+            "unmeasured": self.policy.unmeasured,
+            "max_unmeasured_weight": self.policy.max_unmeasured_weight,
+            "judge_output_max_chars": self.judge_output_max_chars,
+            "reset_cmd": self.reset_cmd,
+        }
+
+
+def task_run_config(task: Path) -> TaskRunConfig:
+    """Read production execution policy flags from tests/cua/cua_stage.sh when present."""
+    stage = task / "tests/cua/cua_stage.sh"
+    if not stage.is_file():
+        return TaskRunConfig()
+    text = re.sub(r"\\\r?\n", " ", stage.read_text(encoding="utf-8", errors="replace"))
+    match = re.search(r"cua-verify\s+run\b([^\n]*)", text)
+    if not match:
+        return TaskRunConfig()
+    try:
+        tokens = shlex.split(match.group(1))
+    except ValueError:
+        return TaskRunConfig()
+    for stop in (";", "&&", "||", "|", "&"):
+        if stop in tokens:
+            tokens = tokens[: tokens.index(stop)]
+
+    def _flag_val(name: str) -> str | None:
+        for i, tok in enumerate(tokens):
+            if tok == name and i + 1 < len(tokens):
+                return tokens[i + 1]
+            if tok.startswith(name + "="):
+                return tok.split("=", 1)[1]
+        return None
+
+    def _int(name: str, default: int, *, minimum: int = 0) -> int:
+        raw = _flag_val(name)
+        if raw is None or "$" in raw:
+            return default
+        try:
+            return max(minimum, int(raw))
+        except ValueError:
+            return default
+
+    def _float(name: str, default: float, *, minimum: float = 0.0) -> float:
+        raw = _flag_val(name)
+        if raw is None or "$" in raw:
+            return default
+        try:
+            return max(minimum, float(raw))
+        except ValueError:
+            return default
+
+    defaults = Policy()
+    unmeasured_raw = _flag_val("--unmeasured")
+    unmeasured = (
+        unmeasured_raw if unmeasured_raw in ("fail", "exclude") else defaults.unmeasured
+    )
+    on_turn_raw = _flag_val("--on-turn-limit")
+    on_turn = (
+        on_turn_raw if on_turn_raw in ("judge", "error") else defaults.on_turn_limit
+    )
+    reset_raw = _flag_val("--reset-cmd")
+    reset_cmd = reset_raw if reset_raw and "$" not in reset_raw else None
+
+    policy = Policy(
+        samples=_int("--samples", defaults.samples, minimum=1),
+        judge_samples=_int("--judge-samples", defaults.judge_samples, minimum=1),
+        timeout_s=_float("--timeout-s", defaults.timeout_s, minimum=60.0),
+        on_turn_limit=on_turn,
+        evidence_reruns=_int("--evidence-reruns", defaults.evidence_reruns, minimum=0),
+        defect_reruns=_int("--defect-reruns", defaults.defect_reruns, minimum=0),
+        unmeasured=unmeasured,
+        max_unmeasured_weight=_float(
+            "--max-unmeasured-weight", defaults.max_unmeasured_weight, minimum=0.0
+        ),
+    )
+    return TaskRunConfig(
+        policy=policy,
+        judge_output_max_chars=_int("--judge-bash-output-chars", 12_000, minimum=1),
+        reset_cmd=reset_cmd,
+    )
+
+
+class _ContainerTarget(AppTarget):
+    """Desktop AppTarget whose reset() runs inside the isolated QA container."""
+
+    def __init__(self, execute: Any, reset_cmd: str | None = None, **kwargs: Any):
+        super().__init__(**kwargs)
+        self._execute = execute
+        self._container_reset_cmd = reset_cmd
+        self._resets = 0
+
+    async def reset(self) -> None:
+        self._resets += 1
+        if self._resets == 1 or not self._container_reset_cmd:
+            return
+        cmd = self._container_reset_cmd
+        await self._execute(
+            f"if [ -x {shlex.quote(cmd)} ]; then {shlex.quote(cmd)}; fi"
+        )
+
+
 async def grade_variant(
     execute,
     session: SessionSpec,
@@ -321,10 +437,19 @@ async def grade_variant(
     *,
     allow: str,
     judge_output: list[str],
+    run_config: TaskRunConfig | None = None,
 ) -> CuaReport:
     """Run the production Explorer and Judge against one isolated offline desktop."""
+    cfg = run_config or TaskRunConfig()
     pattern = re.compile(allow)
-    target = AppTarget(kind="desktop", display=DISPLAY, width=1680, height=950)
+    target = _ContainerTarget(
+        execute,
+        reset_cmd=cfg.reset_cmd,
+        kind="desktop",
+        display=DISPLAY,
+        width=1680,
+        height=950,
+    )
     await execute(DISPLAY_START)
     rc, output = await execute("set -eo pipefail\n" + setup)
     if rc:
@@ -345,17 +470,19 @@ async def grade_variant(
     async def shell(text: str, timeout: float) -> BashResult:
         try:
             async with asyncio.timeout(min(timeout, 60)):
-                rc_sh, raw = await execute(text, 12001)
+                rc_sh, raw = await execute(text, cfg.judge_output_max_chars + 1)
         except TimeoutError:
             return BashResult("", "Command timed out", 124)
+        limit = cfg.judge_output_max_chars
         return BashResult(
-            raw[:12000].decode(errors="replace"), "", rc_sh, truncated=len(raw) > 12000
+            raw[:limit].decode(errors="replace"), "", rc_sh, truncated=len(raw) > limit
         )
 
     policy = BashPolicy(
         enabled=bool(allow),
         runner=shell,
         judge_output_patterns=judge_output,
+        judge_output_max_chars=cfg.judge_output_max_chars,
         validator=lambda cmd, cwd: (
             None
             if pattern.fullmatch(cmd.strip())
@@ -375,7 +502,7 @@ async def grade_variant(
         directory,
         explorer=explorer,
         judge=MultimodalJudge(model),
-        policy=Policy(),
+        policy=cfg.policy,
         params=params,
     )
     write_reward_outputs(report, directory)
@@ -393,8 +520,10 @@ def _variant_cache_dir(
     model: str,
     explorer_sha: str,
     judge_sha: str,
+    run_config: TaskRunConfig | None = None,
 ) -> Path:
-    """Cache each variant by image, model, shared execution inputs, session and setup."""
+    """Cache each variant by image, model, shared execution inputs, policy, session and setup."""
+    cfg = run_config or TaskRunConfig()
     identity = {
         "image": digest,
         "model": model,
@@ -408,6 +537,7 @@ def _variant_cache_dir(
         "params": params,
         "explorer_sha": explorer_sha,
         "judge_sha": judge_sha,
+        "run_config": cfg.cache_dict(),
     }
     key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:16]
     return root / "variants" / key
@@ -427,6 +557,7 @@ async def exercise(
     concurrency: int = 3,
     semaphore: asyncio.Semaphore | None = None,
     fresh: bool = False,
+    run_config: TaskRunConfig | None = None,
 ) -> list[Observation]:
     """Run working, defective and injection variants through Explorer + Judge in parallel."""
     owners = {c.id: s for s in rubric.sessions for c in s.criteria}
@@ -441,6 +572,7 @@ async def exercise(
         ):
             raise ValueError(f"{case.criterion_id} has no partial grade")
 
+    effective_cfg = run_config or TaskRunConfig()
     explorer_sha = PydanticAiExplorer(model).system_prompt_sha256
     judge_sha = MultimodalJudge(model).system_prompt_sha256
     sem = semaphore or asyncio.Semaphore(max(1, concurrency))
@@ -458,6 +590,7 @@ async def exercise(
             model,
             explorer_sha,
             judge_sha,
+            run_config=effective_cfg,
         )
         saved = path / "reward-details.json"
         profile = path / "gcovr.json"
@@ -507,6 +640,17 @@ async def exercise(
                     (path / "case.json").write_text(
                         case.model_dump_json(indent=2), encoding="utf-8"
                     )
+                    variant_cfg = TaskRunConfig(
+                        policy=replace(
+                            effective_cfg.policy,
+                            timeout_s=min(
+                                effective_cfg.policy.timeout_s,
+                                max(60.0, remaining),
+                            ),
+                        ),
+                        judge_output_max_chars=effective_cfg.judge_output_max_chars,
+                        reset_cmd=effective_cfg.reset_cmd,
+                    )
                     async with asyncio.timeout(remaining):
                         async with desktop(archive_path, digest) as execute:
                             report = await grade_variant(
@@ -518,6 +662,7 @@ async def exercise(
                                 params,
                                 allow=plan.allow,
                                 judge_output=plan.judge_output,
+                                run_config=variant_cfg,
                             )
                             if plan.gcovr_summary:
                                 rc_cov, raw_cov = await execute(
