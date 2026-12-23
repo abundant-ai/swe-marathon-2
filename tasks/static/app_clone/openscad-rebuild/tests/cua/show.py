@@ -39,6 +39,7 @@ import io
 import json
 import math
 import os
+import posixpath
 import re
 import stat
 import struct
@@ -1218,6 +1219,8 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
         if txt is None:
             return {"ok": False, "error": "OBJ file is binary/unreadable"}
         vlist = []
+        nvt = 0
+        nvn = 0
         nf = 0
         for raw_line in txt.splitlines():
             s = raw_line.split("#", 1)[0].strip()
@@ -1235,6 +1238,26 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
                     return {"ok": False, "error": "OBJ non-finite vertex"}
                 bounds = _update_bounds(bounds, x, y, z)
                 vlist.append((x, y, z))
+            elif parts[0] == "vt":
+                if len(parts) < 2:
+                    return {"ok": False, "error": "OBJ malformed texcoord"}
+                try:
+                    tcoords = [float(c) for c in parts[1:]]
+                except ValueError:
+                    return {"ok": False, "error": "OBJ non-numeric texcoord"}
+                if not all(math.isfinite(c) for c in tcoords):
+                    return {"ok": False, "error": "OBJ non-finite texcoord"}
+                nvt += 1
+            elif parts[0] == "vn":
+                if len(parts) < 4:
+                    return {"ok": False, "error": "OBJ malformed normal"}
+                try:
+                    nx, ny, nz = float(parts[1]), float(parts[2]), float(parts[3])
+                except ValueError:
+                    return {"ok": False, "error": "OBJ non-numeric normal"}
+                if not (math.isfinite(nx) and math.isfinite(ny) and math.isfinite(nz)):
+                    return {"ok": False, "error": "OBJ non-finite normal"}
+                nvn += 1
             elif parts[0] == "f":
                 ftoks = parts[1:]
                 if len(ftoks) < 3:
@@ -1250,9 +1273,8 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
                         }
                     try:
                         vi = int(fields[0])
-                        for extra_f in fields[1:]:
-                            if extra_f:
-                                int(extra_f)
+                        vti = int(fields[1]) if len(fields) > 1 and fields[1] else None
+                        vni = int(fields[2]) if len(fields) > 2 and fields[2] else None
                     except ValueError:
                         return {
                             "ok": False,
@@ -1262,6 +1284,20 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
                         return {
                             "ok": False,
                             "error": f"OBJ face index {vi} out of range (nv={nv})",
+                        }
+                    if vti is not None and (
+                        vti == 0 or (vti > 0 and vti > nvt) or (vti < 0 and -vti > nvt)
+                    ):
+                        return {
+                            "ok": False,
+                            "error": f"OBJ texcoord index {vti} out of range (nvt={nvt})",
+                        }
+                    if vni is not None and (
+                        vni == 0 or (vni > 0 and vni > nvn) or (vni < 0 and -vni > nvn)
+                    ):
+                        return {
+                            "ok": False,
+                            "error": f"OBJ normal index {vni} out of range (nvn={nvn})",
                         }
                     fidx.append(vi - 1 if vi > 0 else nv + vi)
                 for j in range(1, len(fidx) - 1):
@@ -1808,24 +1844,34 @@ def inspect_dxf(data: bytes) -> dict:
             return {"ok": False, "error": f"invalid DXF group code {c_raw!r}"}
         pairs.append((code, val))
 
-    # Locate ENTITIES section
+    # Locate ENTITIES section and require proper ENDSEC and EOF termination
     ent_start = ent_end = -1
     i = 0
     while i < len(pairs):
         if (
-            pairs[i] == (0, "SECTION")
+            pairs[i][0] == 0
+            and pairs[i][1].upper() == "SECTION"
             and i + 1 < len(pairs)
-            and pairs[i + 1] == (2, "ENTITIES")
+            and pairs[i + 1][0] == 2
+            and pairs[i + 1][1].upper() == "ENTITIES"
         ):
             ent_start = i + 2
             j = ent_start
-            while j < len(pairs) and pairs[j] != (0, "ENDSEC"):
+            while j < len(pairs):
+                if pairs[j][0] == 0 and pairs[j][1].upper() == "ENDSEC":
+                    ent_end = j
+                    break
+                if pairs[j][0] == 0 and pairs[j][1].upper() == "EOF":
+                    break
                 j += 1
-            ent_end = j
             break
         i += 1
-    if ent_start < 0 or ent_end < 0:
+    if ent_start < 0:
         return {"ok": False, "error": "DXF missing ENTITIES section"}
+    if ent_end < 0:
+        return {"ok": False, "error": "DXF ENTITIES section missing ENDSEC"}
+    if ent_end >= len(pairs) - 1 or pairs[-1][0] != 0 or pairs[-1][1].upper() != "EOF":
+        return {"ok": False, "error": "DXF missing EOF"}
 
     rings: list[list[tuple[float, float]]] = []
     segs: list[tuple[tuple[float, float], tuple[float, float]]] = []
@@ -2419,8 +2465,37 @@ def _raster_pdf_first_page(data: bytes) -> tuple[bytes | None, str]:
             return f.read(), ""
 
 
+PDF_SIZE_RE = re.compile(r"([+-]?\d+(?:\.\d+)?)\s*x\s*([+-]?\d+(?:\.\d+)?)\s*pts")
+
+
+def _parse_pdfinfo_summary(out: str) -> dict | None:
+    """Parse Pages (int) and Page size (w, h in pts) from pdfinfo stdout."""
+    pages: int | None = None
+    page_size: tuple[float, float] | None = None
+    for ln in out.splitlines():
+        if ":" not in ln:
+            continue
+        k, v = ln.split(":", 1)
+        k = k.strip().lower()
+        v = v.strip()
+        if k == "pages":
+            try:
+                pages = int(v)
+            except ValueError:
+                pass
+        elif k == "page size":
+            m = PDF_SIZE_RE.search(v)
+            if m:
+                w, h = float(m.group(1)), float(m.group(2))
+                if math.isfinite(w) and math.isfinite(h):
+                    page_size = (w, h)
+    if pages is None or page_size is None:
+        return None
+    return {"pages": pages, "page_size": page_size}
+
+
 def cmd_pdf(args: list[str]) -> None:
-    infos = []
+    infos: list[dict | None] = []
     datas: list[bytes | None] = []
     for name, root, _home, _disp in SIDES:
         data, info, _sha = read_side(name, root, args[0], MAX_BINARY_READ)
@@ -2458,9 +2533,21 @@ def cmd_pdf(args: list[str]) -> None:
             )
         ]
         print("\n".join(keep) or "(pdfinfo could not read it)")
-        infos.append([ln for ln in keep if ln.startswith(("Pages", "Page size"))])
-    if not bool(infos[0]) or infos[0] != infos[1]:
+        infos.append(_parse_pdfinfo_summary(out) if p.returncode == 0 else None)
+    sub_pdf, ref_pdf = infos[0], infos[1]
+    if sub_pdf is None or ref_pdf is None:
         result(False, "(pages and page size)")
+        return
+    if sub_pdf["pages"] != ref_pdf["pages"]:
+        result(False, f"(pages differ: {sub_pdf['pages']} vs {ref_pdf['pages']})")
+        return
+    sw, sh = sub_pdf["page_size"]
+    rw, rh = ref_pdf["page_size"]
+    if abs(sw - rw) > 0.5 or abs(sh - rh) > 0.5:
+        result(
+            False,
+            f"(page size differs: {sw:g}x{sh:g} pts vs {rw:g}x{rh:g} pts)",
+        )
         return
     # Also rasterize page 1 and compare rendered content so blank PDFs with matching page size fail.
     if datas[0] is not None and datas[1] is not None:
@@ -2482,6 +2569,49 @@ def cmd_pdf(args: list[str]) -> None:
     result(True, "(pages and page size)")
 
 
+def _resolve_3mf_rels_target(z: zipfile.ZipFile) -> tuple[str | None, str | None]:
+    """Validate _rels/.rels 3dmodel target if declared; return (target_member, error)."""
+    names = set(z.namelist())
+    if "_rels/.rels" not in names:
+        return None, None
+    try:
+        with z.open("_rels/.rels") as rf:
+            rels_txt = rf.read(MAX_READ).decode("utf-8", errors="replace")
+        root = ET.fromstring(rels_txt)
+    except (
+        zipfile.BadZipFile,
+        KeyError,
+        RuntimeError,
+        zlib.error,
+        EOFError,
+        OSError,
+        ET.ParseError,
+    ) as e:
+        return None, f"unreadable _rels/.rels: {e}"
+    targets: list[str] = []
+    for el in root.iter():
+        if _ltag(el) != "relationship":
+            continue
+        rtype = (el.attrib.get("Type") or el.attrib.get("type") or "").strip().lower()
+        if "schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel" not in rtype:
+            continue
+        raw_t = (el.attrib.get("Target") or el.attrib.get("target") or "").strip()
+        if not raw_t:
+            return None, "empty 3dmodel Target in _rels/.rels"
+        norm_t = posixpath.normpath(raw_t.replace("\\", "/").lstrip("/"))
+        if not norm_t or norm_t in (".", "..") or norm_t.startswith("../"):
+            return None, f"invalid 3dmodel Target {raw_t!r} in _rels/.rels"
+        if norm_t not in names:
+            return (
+                None,
+                f"broken _rels/.rels 3dmodel Target {raw_t!r} (part {norm_t!r} missing from archive)",
+            )
+        targets.append(norm_t)
+    if targets:
+        return targets[0], None
+    return None, None
+
+
 def cmd_zip(args: list[str]) -> None:
     rel, member, lines = args[0], args[1], int(args[2]) if len(args) > 2 else 12
     is_3mf_model = rel.lower().endswith(".3mf") and member.lower().endswith(".model")
@@ -2497,7 +2627,17 @@ def cmd_zip(args: list[str]) -> None:
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 print("members: " + ", ".join(sorted(z.namelist())[:20]))
-                with z.open(member) as mf:
+                target_member = member
+                if is_3mf_model:
+                    rels_target, rels_err = _resolve_3mf_rels_target(z)
+                    if rels_err is not None:
+                        print(f"(INVALID 3MF _rels/.rels: {rels_err})")
+                        texts.append(None)
+                        models.append({"ok": False, "error": rels_err})
+                        continue
+                    if rels_target is not None:
+                        target_member = rels_target
+                with z.open(target_member) as mf:
                     limit = MAX_ZIP_MEMBER_READ if is_3mf_model else MAX_READ
                     raw_txt = mf.read(limit).decode("utf-8", errors="replace")
         except (

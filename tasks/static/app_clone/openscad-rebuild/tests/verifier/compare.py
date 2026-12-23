@@ -170,12 +170,28 @@ def numbers_close(g, c, rel=1e-9, abs_=1e-12):
     return True
 
 
-def cmp_text(g, c, *, allow_numeric_tol=True):
+def cmp_text(g, c, *, allow_numeric_tol=True, strict_json=False):
     g, c = TIMESTAMP.sub(b"timestamp = T", g), TIMESTAMP.sub(b"timestamp = T", c)
     g, c = _trace(g), _trace(c)
     if g == c:
         return True, "identical"
     if allow_numeric_tol:
+        # Validate JSON strictly BEFORE numeric-tolerance text matching so invalid JSON
+        # literals like `8.` never pass as "numbers within tolerance".
+        if strict_json or g.lstrip()[:1] in (b"{", b"["):
+            try:
+                jg = json.loads(g)
+            except (ValueError, UnicodeDecodeError, RecursionError):
+                jg = None
+                gold_is_json = False
+            else:
+                gold_is_json = True
+            if gold_is_json:
+                try:
+                    jc = json.loads(c)
+                except (ValueError, UnicodeDecodeError, RecursionError) as e:
+                    return False, f"invalid json: {e}"
+                return (cmp_json(jg, jc, 1e-4), "json")
         if numbers_close(g, c):
             return True, "numbers within tolerance"
         try:
@@ -334,23 +350,126 @@ def _wrl_transform_matrix(body):
     return t_mat @ c_mat @ r_mat @ sr_mat @ s_mat @ sr_inv @ c_inv
 
 
-def _wrl_walk_nodes(text, cur_xform, out):
-    """Recursively walk VRML2 Transform and IndexedFaceSet blocks, composing transforms."""
+def _wrl_parse_node_list(text, *, single=False):
+    """Split a VRML2 MFNode list (or single SFNode) into top-level node slices."""
+    items = []
+    n = len(text)
+    i = 0
+
+    def skip_ws(k):
+        while k < n and text[k] in " \t\r\n,":
+            k += 1
+        return k
+
+    def read_ident(k):
+        start = k
+        while k < n and text[k] not in ' \t\r\n,{}[]"':
+            k += 1
+        return text[start:k], k
+
+    while i < n:
+        i = skip_ws(i)
+        if i >= n:
+            break
+        start = i
+        tok, i = read_ident(i)
+        if not tok:
+            i += 1
+            continue
+        if tok == "NULL":
+            items.append("")
+        elif tok == "USE":
+            i = skip_ws(i)
+            _, i = read_ident(i)
+            items.append("")
+        else:
+            if tok == "DEF":
+                i = skip_ws(i)
+                _, i = read_ident(i)
+                i = skip_ws(i)
+                _, i = read_ident(i)
+            i = skip_ws(i)
+            if i < n and text[i] == "{":
+                close_pos = _wrl_find_matching(text, i, "{", "}")
+                items.append(text[start : close_pos + 1])
+                i = close_pos + 1
+            else:
+                continue
+        if single:
+            break
+    return items
+
+
+def _wrl_extract_switch_choices(body):
+    """Extract ordered top-level node slices from a VRML2 Switch node's choice field."""
+    n = len(body)
+    i = 0
+    in_str = False
+    while i < n:
+        ch = body[i]
+        if in_str:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+            i += 1
+        elif ch == '"':
+            in_str = True
+            i += 1
+        elif ch == "{":
+            i = _wrl_find_matching(body, i, "{", "}") + 1
+        elif ch == "[":
+            i = _wrl_find_matching(body, i, "[", "]") + 1
+        elif (
+            body.startswith("choice", i)
+            and (i == 0 or not (body[i - 1].isalnum() or body[i - 1] == "_"))
+            and (i + 6 >= n or not (body[i + 6].isalnum() or body[i + 6] == "_"))
+        ):
+            j = i + 6
+            while j < n and body[j] in " \t\r\n,":
+                j += 1
+            if j < n and body[j] == "[":
+                close_b = _wrl_find_matching(body, j, "[", "]")
+                return _wrl_parse_node_list(body[j + 1 : close_b], single=False)
+            return _wrl_parse_node_list(body[j:], single=True)
+        else:
+            i += 1
+    return []
+
+
+def _wrl_walk_nodes(text, cur_xform, out, state=None):
+    """Recursively walk VRML2 Transform, Switch, and IndexedFaceSet blocks, composing transforms."""
     import re
 
-    node_re = re.compile(r"\b(Transform|IndexedFaceSet)\s*\{")
+    if state is None:
+        state = {"saw_switch": False}
+    node_re = re.compile(r'"(?:\\.|[^"\\])*"|\b(Transform|Switch|IndexedFaceSet)\s*\{')
     pos = 0
     n = len(text)
     while pos < n:
         m = node_re.search(text, pos)
         if not m:
             break
+        kind = m.group(1)
+        if kind is None:
+            pos = m.end()
+            continue
         open_pos = m.end() - 1
         close_pos = _wrl_find_matching(text, open_pos, "{", "}")
         body = text[open_pos + 1 : close_pos]
-        if m.group(1) == "Transform":
+        if kind == "Transform":
             child_xform = cur_xform @ _wrl_transform_matrix(body)
-            _wrl_walk_nodes(body, child_xform, out)
+            _wrl_walk_nodes(body, child_xform, out, state)
+        elif kind == "Switch":
+            state["saw_switch"] = True
+            top = _wrl_top_level_fields(body)
+            m_wc = re.search(r"\bwhichChoice\s+([+-]?\d+)\b", top)
+            which = int(m_wc.group(1)) if m_wc else -1
+            if which >= 0:
+                choices = _wrl_extract_switch_choices(body)
+                if which < len(choices) and choices[which]:
+                    _wrl_walk_nodes(choices[which], cur_xform, out, state)
         else:
             out.append((body, cur_xform))
         pos = close_pos + 1
@@ -365,14 +484,15 @@ def load_wrl(b):
     t = b.decode("utf-8", "replace")
     clean = _wrl_strip_comments(t)
     blocks = []
-    _wrl_walk_nodes(clean, np.eye(4, dtype=float), blocks)
+    state = {"saw_switch": False}
+    _wrl_walk_nodes(clean, np.eye(4, dtype=float), blocks, state)
     pairs = []
     for blk, xform in blocks:
         mp = re.search(r"\bpoint\s*\[([^\]]*)\]", blk, re.DOTALL)
         mc = re.search(r"\bcoordIndex\s*\[([^\]]*)\]", blk, re.DOTALL)
         if mp and mc:
             pairs.append((mp.group(1), mc.group(1), xform))
-    if not pairs:
+    if not pairs and not state["saw_switch"]:
         eye = np.eye(4, dtype=float)
         for m in re.finditer(
             r"\bpoint\s*\[([^\]]*)\].*?\bcoordIndex\s*\[([^\]]*)\]", clean, re.DOTALL
@@ -949,6 +1069,22 @@ def cmp_mesh(g, c, ext):
 
 
 # ------------------------------------------------------------------ 2D
+def _symdiff_balanced(geoms):
+    """Associative balanced pairwise symmetric_difference reduction (O(N log N) overlays)."""
+    items = [g for g in geoms if g is not None and not g.is_empty]
+    if not items:
+        return None
+    while len(items) > 1:
+        nxt = []
+        for i in range(0, len(items), 2):
+            if i + 1 < len(items):
+                nxt.append(items[i].symmetric_difference(items[i + 1]))
+            else:
+                nxt.append(items[i])
+        items = nxt
+    return items[0]
+
+
 def dxf_extract(b):
     """Extract 2D polygon geometry and any extra/non-polygonized modelspace entities from DXF."""
     import collections
@@ -957,14 +1093,22 @@ def dxf_extract(b):
     import ezdxf
     from shapely.geometry import LineString, Polygon
     from shapely.ops import polygonize, unary_union
+    from shapely.prepared import prep
 
     with tempfile.NamedTemporaryFile(suffix=".dxf") as f:
         f.write(b)
         f.flush()
         doc = ezdxf.readfile(f.name)
     rings = []
+    raw_rings = []
     line_segs = []
     extras = collections.Counter()
+
+    def _add_ring(pts):
+        rings.append(Polygon(pts).buffer(0))
+        closed_pts = pts if pts[0] == pts[-1] else [*pts, pts[0]]
+        raw_rings.append(LineString(closed_pts))
+
     for e in doc.modelspace():
         etype = e.dxftype()
         if etype == "LWPOLYLINE":
@@ -977,7 +1121,7 @@ def dxf_extract(b):
                 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) <= 1e-5
             )
             if is_closed and len(pts) >= 3:
-                rings.append(Polygon(pts).buffer(0))
+                _add_ring(pts)
             elif len(pts) >= 2:
                 for p0, p1 in itertools.pairwise(pts):
                     line_segs.append(LineString([p0, p1]))
@@ -999,7 +1143,7 @@ def dxf_extract(b):
                 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) <= 1e-5
             )
             if is_closed and len(pts) >= 3:
-                rings.append(Polygon(pts).buffer(0))
+                _add_ring(pts)
             elif len(pts) >= 2:
                 for p0, p1 in itertools.pairwise(pts):
                     line_segs.append(LineString([p0, p1]))
@@ -1016,7 +1160,7 @@ def dxf_extract(b):
                     )
                     for i in range(64)
                 ]
-                rings.append(Polygon(pts).buffer(0))
+                _add_ring(pts)
             else:
                 extras[etype] += 1
         elif etype == "LINE":
@@ -1034,7 +1178,7 @@ def dxf_extract(b):
                 len(pts) >= 3
                 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) <= 1e-4
             ):
-                rings.append(Polygon(pts).buffer(0))
+                _add_ring(pts)
             elif len(pts) >= 2:
                 for p0, p1 in itertools.pairwise(pts):
                     line_segs.append(LineString([p0, p1]))
@@ -1051,40 +1195,52 @@ def dxf_extract(b):
             # even-odd nesting depth over each face's exterior so holes are excluded rather than
             # filled back in by symmetric_difference.
             exteriors = [Polygon(p.exterior) for p in polys]
+            ext_bounds = [e.bounds for e in exteriors]
+            ext_preps = [prep(e) for e in exteriors]
             kept = []
             for i, p in enumerate(polys):
                 pt = p.representative_point()
+                px, py = pt.x, pt.y
                 depth = sum(
                     1
-                    for j, ext_j in enumerate(exteriors)
-                    if j != i and ext_j.contains(pt)
+                    for j, (bx0, by0, bx1, by1) in enumerate(ext_bounds)
+                    if j != i
+                    and bx0 <= px <= bx1
+                    and by0 <= py <= by1
+                    and ext_preps[j].contains(pt)
                 )
                 if depth % 2 == 0:
                     kept.append(p)
             line_geom = unary_union(kept) if kept else None
-    # even-odd: symmetric difference of all rings, then combine with even-odd polygonized line faces
-    acc = None
-    for r in rings:
-        acc = r if acc is None else acc.symmetric_difference(r)
+    # even-odd: balanced pairwise symmetric difference of all rings, then combine with line faces
+    acc = _symdiff_balanced(rings)
     if line_geom is not None and not line_geom.is_empty:
         acc = line_geom if acc is None else acc.symmetric_difference(line_geom)
     geom = acc if acc is not None else unary_union([])
     geom_boundary = geom.boundary if not geom.is_empty else unary_union([])
+    geom_buf = (
+        geom_boundary.buffer(1e-5, quad_segs=2) if not geom_boundary.is_empty else None
+    )
+    geom_buf_prep = prep(geom_buf) if geom_buf is not None else None
     if line_segs:
         poly_boundary = (
             unary_union([p.boundary for p in polys]) if polys else unary_union([])
         )
+        poly_buf = (
+            poly_boundary.buffer(1e-5, quad_segs=2)
+            if not poly_boundary.is_empty
+            else None
+        )
+        poly_buf_prep = prep(poly_buf) if poly_buf is not None else None
         open_count = 0
         interior_count = 0
         for seg in line_segs:
-            if (
-                poly_boundary.is_empty
-                or seg.difference(poly_boundary.buffer(1e-5)).length > 1e-4
+            if poly_buf is None or (
+                not poly_buf_prep.covers(seg) and seg.difference(poly_buf).length > 1e-4
             ):
                 open_count += 1
-            elif (
-                geom_boundary.is_empty
-                or seg.difference(geom_boundary.buffer(1e-5)).length > 1e-4
+            elif geom_buf is None or (
+                not geom_buf_prep.covers(seg) and seg.difference(geom_buf).length > 1e-4
             ):
                 interior_count += 1
         if open_count:
@@ -1100,13 +1256,29 @@ def dxf_extract(b):
             total_line_len = sum(seg.length for seg in line_segs)
             if total_line_len > line_geom.boundary.length * (1.0 + 1e-3) + 1e-4:
                 extras["DUPLICATE_SEGMENTS"] += 1
-    if rings:
+    if raw_rings:
         ring_interior = 0
-        for r in rings:
-            if not r.is_empty and (
-                geom_boundary.is_empty
-                or r.boundary.difference(geom_boundary.buffer(1e-5)).length > 1e-4
+        for r, raw_r in zip(rings, raw_rings):
+            # Check raw polyline ring segments BEFORE Polygon(...).buffer(0) strips retraced
+            # zero-area excursions (e.g. (5,0)->(5,-50)->(5,0)) or collapsed rings.
+            has_extra = False
+            if raw_r.length > 1e-4 and (
+                geom_buf is None
+                or (
+                    not geom_buf_prep.covers(raw_r)
+                    and raw_r.difference(geom_buf).length > 1e-4
+                )
             ):
+                has_extra = True
+            elif not r.is_empty and (
+                geom_buf is None
+                or (
+                    not geom_buf_prep.covers(r.boundary)
+                    and r.boundary.difference(geom_buf).length > 1e-4
+                )
+            ):
+                has_extra = True
+            if has_extra:
                 ring_interior += 1
         if ring_interior:
             extras["INTERIOR_SEGMENTS"] += ring_interior
@@ -1751,6 +1923,8 @@ def _compare(name, g, c):
         return cmp_png(g, c)
     if ext in EXACT_TEXT:
         return cmp_text(g, c, allow_numeric_tol=False)
+    if ext in ("json", "param"):
+        return cmp_text(g, c, strict_json=True)
     return cmp_text(g, c)
 
 

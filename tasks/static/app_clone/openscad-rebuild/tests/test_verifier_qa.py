@@ -288,7 +288,10 @@ def test_show_mesh_validation() -> None:
     assert not show.inspect_mesh("off", off_bad)["ok"]
 
     # Valid OBJ (with tabs and comments), out-of-range OBJ, and bad face sub-index (1/abc)
-    obj_ok = b"# comment\nv\t0 0 0\nv 10\t0 0\nv 0 10 0\nf\t1//1 2//1 3//1 # inline\n"
+    obj_ok = (
+        b"# comment\nv\t0 0 0\nv 10\t0 0\nv 0 10 0\nvn 0 0 1\n"
+        b"f\t1//1 2//1 3//1 # inline\n"
+    )
     obj_bad = b"v 0 0 0\nv 10 0 0\nv 0 10 0\nf 1 2 5\n"
     obj_bad_tok = b"v 0 0 0\nv 10 0 0\nv 0 10 0\nf 1/abc 2 3\n"
     assert show.inspect_mesh("obj", obj_ok)["ok"]
@@ -2617,3 +2620,439 @@ def test_r2_show_3mf_build_mesh_sanity_svg_paths_and_dxf(
     # 06-export.toml export.7 aligned with DXF geometric validation
     s06 = (CUA_DIR / "sessions" / "06-export.toml").read_text()
     assert "matching 2D bounds, area and perimeter" in s06
+
+
+def test_r3_compare_dxf_perf_excursion_json_strict_and_wrl_switch() -> None:
+    pytest.importorskip("trimesh")
+    ezdxf = pytest.importorskip("ezdxf")
+    pytest.importorskip("shapely")
+    import time
+
+    def dxf_bytes(doc) -> bytes:
+        s = io.StringIO()
+        doc.write(s)
+        return s.getvalue().encode("utf-8")
+
+    # 1. DXF retraced zero-area excursion on closed LWPOLYLINE rejected before buffer(0) strips it
+    gdoc = ezdxf.new()
+    gdoc.modelspace().add_lwpolyline([(0, 0), (10, 0), (10, 10), (0, 10)], close=True)
+    gb = dxf_bytes(gdoc)
+
+    excursion_doc = ezdxf.new()
+    excursion_doc.modelspace().add_lwpolyline(
+        [(0, 0), (5, 0), (5, -50), (5, 0), (10, 0), (10, 10), (0, 10)], close=True
+    )
+    ok_exc, det_exc = compare.cmp_dxf(gb, dxf_bytes(excursion_doc))
+    assert ok_exc is False and "INTERIOR_SEGMENTS" in det_exc
+
+    # Inward zero-area retraced excursion also rejected
+    inward_doc = ezdxf.new()
+    inward_doc.modelspace().add_lwpolyline(
+        [(0, 0), (5, 0), (5, 5), (5, 0), (10, 0), (10, 10), (0, 10)], close=True
+    )
+    ok_inw, det_inw = compare.cmp_dxf(gb, dxf_bytes(inward_doc))
+    assert ok_inw is False and "INTERIOR_SEGMENTS" in det_inw
+
+    # Collapsed zero-area spike ring alongside valid square also rejected
+    spike_doc = ezdxf.new()
+    spike_doc.modelspace().add_lwpolyline(
+        [(0, 0), (10, 0), (10, 10), (0, 10)], close=True
+    )
+    spike_doc.modelspace().add_lwpolyline([(5, 0), (5, -50), (5, 0)], close=True)
+    ok_spk, det_spk = compare.cmp_dxf(gb, dxf_bytes(spike_doc))
+    assert ok_spk is False and "INTERIOR_SEGMENTS" in det_spk
+
+    # 2. DXF performance: 150 disjoint closed rings + 600 LINE segments run fast via hoisted buffer + prep + balanced symdiff
+    big_doc = ezdxf.new()
+    bmsp = big_doc.modelspace()
+    for idx in range(150):
+        x0 = (idx % 15) * 4.0
+        y0 = (idx // 15) * 4.0
+        bmsp.add_lwpolyline(
+            [(x0, y0), (x0 + 2, y0), (x0 + 2, y0 + 2), (x0, y0 + 2)], close=True
+        )
+    for idx in range(150):
+        x0 = (idx % 15) * 4.0
+        y0 = 60.0 + (idx // 15) * 4.0
+        pts = [(x0, y0), (x0 + 2, y0), (x0 + 2, y0 + 2), (x0, y0 + 2)]
+        for k in range(4):
+            bmsp.add_line(pts[k], pts[(k + 1) % 4])
+    big_b = dxf_bytes(big_doc)
+    t0 = time.monotonic()
+    geom_big, extras_big = compare.dxf_extract(big_b)
+    elapsed = time.monotonic() - t0
+    assert extras_big == {}
+    assert abs(geom_big.area - 300 * 4.0) < 1e-3
+    assert elapsed < 5.0, f"dxf_extract too slow: {elapsed:.2f}s"
+
+    # 3. Invalid JSON `8.` rejected on .json, .param, and JSON stdout (never passes via numbers_close)
+    ok_j1, det_j1 = compare.compare("out.json", b'{"a": 8.0}\n', b'{"a": 8.}\n')
+    assert ok_j1 is False and "invalid json" in det_j1
+    ok_j2, det_j2 = compare.compare(
+        "out.param",
+        b'{"parameters": [{"initial": 8.0}]}\n',
+        b'{"parameters": [{"initial": 8.}]}\n',
+    )
+    assert ok_j2 is False and "invalid json" in det_j2
+    ok_j3, det_j3 = compare.compare("stdout", b'{"area": 8.0}\n', b'{"area": 8.}\n')
+    assert ok_j3 is False and "invalid json" in det_j3
+    ok_j4, det_j4 = compare.compare("out.json", b"8.0\n", b"8.\n")
+    assert ok_j4 is False and "invalid json" in det_j4
+    # Valid JSON within tolerance still passes
+    assert compare.compare("out.json", b'{"a": 8.0}\n', b'{"a": 8.00001}\n')[0] is True
+
+    # 4. VRML Switch honors whichChoice (-1 / omitted / out-of-range hide geometry; N selects only N)
+    wrl_hidden = (
+        b"#VRML V2.0 utf8\nSwitch {\n"
+        b"  whichChoice -1\n"
+        b"  choice [\n"
+        b"    Shape { geometry IndexedFaceSet {\n"
+        b"      coord Coordinate { point [ 0 0 0, 10 0 0, 0 10 0 ] }\n"
+        b"      coordIndex [ 0, 1, 2, -1 ]\n"
+        b"    } }\n"
+        b"  ]\n"
+        b"}\n"
+    )
+    assert len(compare.load_wrl(wrl_hidden).faces) == 0
+
+    wrl_default_hidden = (
+        b"#VRML V2.0 utf8\nSwitch {\n"
+        b"  choice [ Shape { geometry IndexedFaceSet {\n"
+        b"    coord Coordinate { point [ 0 0 0, 10 0 0, 0 10 0 ] }\n"
+        b"    coordIndex [ 0, 1, 2, -1 ]\n"
+        b"  } } ]\n"
+        b"}\n"
+    )
+    assert len(compare.load_wrl(wrl_default_hidden).faces) == 0
+
+    wrl_select_1 = (
+        b"#VRML V2.0 utf8\nTransform {\n"
+        b"  translation 10 0 0\n"
+        b"  children [ Switch {\n"
+        b"    whichChoice 1\n"
+        b"    choice [\n"
+        b"      Shape { geometry IndexedFaceSet {\n"
+        b"        coord Coordinate { point [ 0 0 0, 1 0 0, 0 1 0 ] }\n"
+        b"        coordIndex [ 0, 1, 2, -1 ]\n"
+        b"      } }\n"
+        b"      DEF Chosen Shape { geometry IndexedFaceSet {\n"
+        b"        coord Coordinate { point [ 0 0 0, 5 0 0, 0 5 0 ] }\n"
+        b"        coordIndex [ 0, 1, 2, -1 ]\n"
+        b"      } }\n"
+        b"    ]\n"
+        b"  } ]\n"
+        b"}\n"
+    )
+    m_sel = compare.load_wrl(wrl_select_1)
+    assert len(m_sel.faces) == 1
+    assert abs(m_sel.bounds[0][0] - 10.0) < 1e-6
+    assert abs(m_sel.bounds[1][0] - 15.0) < 1e-6
+
+
+def test_r3_source_clean_room_symbols_and_pep420_namespace(tmp_path: Path) -> None:
+    # 1. Clean-room defined symbols in readelf -Ws are NOT falsely rejected
+    clean_defined = (
+        "    12: 0000000000001200    48 FUNC    GLOBAL DEFAULT   14 _ZN4CGAL7Backend6volumeEv\n"
+        "    13: 0000000000001240    48 FUNC    GLOBAL DEFAULT   14 CGAL::Backend::volume()\n"
+        "    14: 0000000000001280    48 FUNC    GLOBAL DEFAULT   14 manifold::Manifold::volume()\n"
+        "    15: 00000000000012c0    48 FUNC    GLOBAL DEFAULT   14 _ZNK8manifold8Manifold6volumeEv\n"
+        "    16: 0000000000001300    48 FUNC    GLOBAL DEFAULT   14 Clipper2Lib::Path::area()\n"
+    )
+    assert source.screen_symbols_text(clean_defined) is None
+
+    # 2. Undefined/imported dynamic symbols and DT_NEEDED for third-party kernels ARE rejected
+    assert (
+        source.screen_symbols_text("                 U CGAL::Backend::volume()\n")
+        is not None
+    )
+    assert (
+        source.screen_symbols_text("                 U manifold::Manifold::volume()\n")
+        is not None
+    )
+    assert (
+        source.screen_symbols_text("                 U _ZN11Clipper2Lib4Path4areaEv\n")
+        is not None
+    )
+    assert (
+        source.screen_symbols_text(
+            "    42: 0000000000000000     0 FUNC    GLOBAL DEFAULT  UND _ZN8manifold8ManifoldC1Ev\n"
+        )
+        is not None
+    )
+    assert (
+        source.screen_symbols_text(
+            " 0x0000000000000001 (NEEDED)             Shared library: [libCGAL.so.13]\n"
+        )
+        is not None
+    )
+    assert (
+        source.screen_symbols_text(
+            " 0x0000000000000001 (NEEDED)             Shared library: [libmanifold.so.2]\n"
+        )
+        is not None
+    )
+    assert (
+        source.screen_symbols_text(
+            " 0x0000000000000001 (NEEDED)             Shared library: [libClipper2.so.1]\n"
+        )
+        is not None
+    )
+
+    # 3. Distinctive upstream statically-linked signatures and Boost.Geometry/Polygon ARE rejected
+    for upstream_sym in (
+        "    20: 0000000000002000    64 FUNC    GLOBAL DEFAULT   14 CGAL::Nef_polyhedron_3<int>::volume()\n",
+        "    21: 0000000000002040    64 FUNC    GLOBAL DEFAULT   14 _ZN4CGAL12Surface_meshIiEC1Ev\n",
+        "    22: 0000000000002080    64 FUNC    GLOBAL DEFAULT   14 CGAL::Exact_predicates_exact_constructions_kernel\n",
+        "    23: 00000000000020c0    64 FUNC    GLOBAL DEFAULT   14 manifold::Manifold::Impl::SortGeometry()\n",
+        "    24: 0000000000002100    64 FUNC    GLOBAL DEFAULT   14 Clipper2Lib::Clipper64::Execute()\n",
+        "    25: 0000000000002140    64 FUNC    GLOBAL DEFAULT   14 boost::geometry::union_()\n",
+        "    26: 0000000000002180    64 FUNC    GLOBAL DEFAULT   14 _ZN5boost7polygon6assignEv\n",
+    ):
+        assert source.screen_symbols_text(upstream_sym) is not None, upstream_sym
+
+    # 4. PEP-420 namespace package (directory with .py files and NO __init__.py) is recognized as local
+    proj = tmp_path / "pep420"
+    (proj / "src" / "triangle").mkdir(parents=True)
+    (proj / "src" / "triangle" / "earcut.py").write_text(
+        "def triangulate(p): return []\n"
+    )
+    (proj / "src" / "main.py").write_text(
+        "from triangle.earcut import triangulate\nimport triangle\n"
+    )
+    rej, _ = source.prepare_source(proj)
+    assert rej is None
+
+    # A directory with NO .py files does NOT count as a local PEP-420 package
+    bad_ns = tmp_path / "bad_ns"
+    (bad_ns / "triangle").mkdir(parents=True)
+    (bad_ns / "triangle" / "README.md").write_text("not a python package\n")
+    (bad_ns / "main.py").write_text("import triangle\n")
+    rej_bad, _ = source.prepare_source(bad_ns)
+    assert rej_bad is not None and "triangle" in rej_bad
+
+
+def test_r3_replay_live_home_recreate_and_debug_error_stderr(
+    tmp_path: Path, monkeypatch
+) -> None:
+    gold = tmp_path / "gold.sh"
+    gold.write_text(
+        "#!/bin/sh\n"
+        'out=""; dbg=0; unlim=0\n'
+        "while [ $# -gt 0 ]; do\n"
+        '  case "$1" in\n'
+        "    --debug) dbg=1; shift 2 ;;\n"
+        "    --import-unlimit=svg-use) unlim=1; shift ;;\n"
+        '    -o) out="$2"; shift 2 ;;\n'
+        "    *) shift ;;\n"
+        "  esac\n"
+        "done\n"
+        'if [ "$dbg" = "1" ]; then\n'
+        '  printf "cube(size = [10, 10, 10], center = false);\\n" > "$out"\n'
+        '  printf "FileModule::instantiate\\nGeometryEvaluator::evaluate\\n" >&2\n'
+        'elif [ -n "$out" ]; then\n'
+        '  case "$out" in\n'
+        '    *.csg) printf "cube(size = [10, 10, 10], center = false);\\n" > "$out" ;;\n'
+        '    *.svg) printf \'<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect x="1" y="1" width="2" height="2"/></svg>\\n\' > "$out" ;;\n'
+        "  esac\n"
+        "fi\n"
+        "exit 0\n"
+    )
+    gold.chmod(0o755)
+
+    # Candidate 1: deletes $HOME during invocation 1 of SVG live check AND emits only an ERROR line on --debug all
+    cand = tmp_path / "cand.sh"
+    cand.write_text(
+        "#!/bin/sh\n"
+        'out=""; dbg=0\n'
+        "while [ $# -gt 0 ]; do\n"
+        '  case "$1" in\n'
+        "    --debug) dbg=1; shift 2 ;;\n"
+        '    -o) out="$2"; shift 2 ;;\n'
+        "    *) shift ;;\n"
+        "  esac\n"
+        "done\n"
+        'rm -rf "$HOME"\n'
+        'if [ "$dbg" = "1" ]; then\n'
+        '  printf "cube(size = [10, 10, 10], center = false);\\n" > "$out"\n'
+        '  printf "ERROR: unrecognized option --debug\\n" >&2\n'
+        'elif [ -n "$out" ]; then\n'
+        '  printf \'<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect x="1" y="1" width="2" height="2"/></svg>\\n\' > "$out"\n'
+        "fi\n"
+        "exit 0\n"
+    )
+    cand.chmod(0o755)
+
+    fake_xauth = tmp_path / "sub.xauth"
+    fake_xauth.write_bytes(b"fake-xauth-cookie")
+    monkeypatch.setattr(replay, "SUB_XAUTH", str(fake_xauth))
+
+    # Must NOT raise FileNotFoundError when copying .Xauthority on SVG step 2 after step 1 deleted $HOME!
+    recs = replay.run_live_gold_checks(str(gold), str(cand), uid=0)
+    by_name = {r["name"]: r for r in recs}
+    assert by_name["live-debug-all"]["steps"][0]["ok"] is False
+    assert by_name["live-debug-all"]["steps"][0]["checks"]["debug-stderr"][0] is False
+    # SVG live check completed both steps without crashing even though step 1 deleted $HOME
+    assert len(by_name["live-import-unlimit-svg-use"]["steps"]) == 2
+
+    # Candidate 2: emits "unknown option" / "unsupported option" without ERROR: prefix -> also fails debug-stderr
+    for bad_msg in (
+        "unknown option '--debug'",
+        "unsupported option: --debug",
+        "unrecognized flag --debug",
+    ):
+        cand_err = tmp_path / "cand_err.sh"
+        cand_err.write_text(
+            "#!/bin/sh\n"
+            'out=""; dbg=0\n'
+            "while [ $# -gt 0 ]; do\n"
+            '  case "$1" in\n'
+            "    --debug) dbg=1; shift 2 ;;\n"
+            '    -o) out="$2"; shift 2 ;;\n'
+            "    *) shift ;;\n"
+            "  esac\n"
+            "done\n"
+            'if [ "$dbg" = "1" ]; then\n'
+            '  printf "cube(size = [10, 10, 10], center = false);\\n" > "$out"\n'
+            f'  printf "{bad_msg}\\n" >&2\n'
+            "fi\n"
+            "exit 0\n"
+        )
+        cand_err.chmod(0o755)
+        recs_err = replay.run_live_gold_checks(str(gold), str(cand_err), uid=0)
+        dbg_step = {r["name"]: r for r in recs_err}["live-debug-all"]["steps"][0]
+        assert (
+            dbg_step["ok"] is False and dbg_step["checks"]["debug-stderr"][0] is False
+        )
+
+
+def test_r3_show_pdf_tol_obj_vtvn_3mf_rels_and_dxf_eof(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    sub, ref = tmp_path / "sub", tmp_path / "ref"
+    sub.mkdir()
+    ref.mkdir()
+    monkeypatch.setattr(
+        show,
+        "SIDES",
+        (
+            ("SUBMISSION", str(sub), str(sub), ":2"),
+            ("REFERENCE", str(ref), str(ref), ":3"),
+        ),
+    )
+
+    # 1. cmd_pdf numeric page-size tolerance (within 0.5 pts passes; > 0.5 pts or wrong page count fails)
+    (sub / "p.pdf").write_bytes(b"%PDF-1.4 sub")
+    (ref / "p.pdf").write_bytes(b"%PDF-1.4 ref")
+    drawn_png = _make_png()
+    pdf_sub_close = types.SimpleNamespace(
+        returncode=0, stdout=b"Pages:          1\nPage size:      841.9 x 595.3 pts\n"
+    )
+    pdf_ref_a4 = types.SimpleNamespace(
+        returncode=0,
+        stdout=b"Pages:          1\nPage size:      841.89 x 595.28 pts (A4)\n",
+    )
+    with (
+        mock.patch.object(
+            show.subprocess, "run", side_effect=[pdf_sub_close, pdf_ref_a4]
+        ),
+        mock.patch.object(
+            show,
+            "_raster_pdf_first_page",
+            side_effect=[(drawn_png, ""), (drawn_png, "")],
+        ),
+    ):
+        show.cmd_pdf(["p.pdf"])
+    assert "RESULT: SAME" in capsys.readouterr().out
+
+    pdf_sub_far = types.SimpleNamespace(
+        returncode=0, stdout=b"Pages:          1\nPage size:      843.0 x 595.28 pts\n"
+    )
+    with mock.patch.object(
+        show.subprocess, "run", side_effect=[pdf_sub_far, pdf_ref_a4]
+    ):
+        show.cmd_pdf(["p.pdf"])
+    out_far = capsys.readouterr().out
+    assert "RESULT: DIFFERENT" in out_far and "page size differs" in out_far
+
+    # 2. OBJ vt/vn index bounds validation
+    obj_valid = (
+        b"v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvn 0 0 1\nf 1/1/1 2/2/1 3/-1/-1\n"
+    )
+    assert show.inspect_mesh("obj", obj_valid)["ok"] is True
+
+    obj_bad_vt = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1/1/1 2/1/1 3/1/1\n"
+    res_vt = show.inspect_mesh("obj", obj_bad_vt)
+    assert res_vt["ok"] is False and "texcoord index" in res_vt["error"]
+
+    obj_bad_vn = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nf 1/1/2 2/1/1 3/1/1\n"
+    res_vn = show.inspect_mesh("obj", obj_bad_vn)
+    assert res_vn["ok"] is False and "normal index" in res_vn["error"]
+
+    obj_zero_vn = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nf 1//0 2//1 3//1\n"
+    res_zvn = show.inspect_mesh("obj", obj_zero_vn)
+    assert res_zvn["ok"] is False and "normal index" in res_zvn["error"]
+
+    # 3. 3MF _rels/.rels target validation (valid custom target passes; broken target & decoy fail)
+    full_xml = _make_3mf_xml("inch", "2026-12-23T16:00:00Z", scale=10.0)
+    empty_xml = full_xml.replace('<build><item objectid="1"/></build>', "<build/>")
+
+    def _rels_xml(target: str) -> str:
+        return (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            f'<Relationship Target="{target}" Id="rel0" '
+            'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
+            "</Relationships>"
+        )
+
+    with zipfile.ZipFile(ref / "m.3mf", "w") as z:
+        z.writestr("_rels/.rels", _rels_xml("/3D/3dmodel.model"))
+        z.writestr("3D/3dmodel.model", full_xml)
+
+    # Clean-room valid custom model path declared in _rels/.rels passes!
+    with zipfile.ZipFile(sub / "m.3mf", "w") as z:
+        z.writestr("_rels/.rels", _rels_xml("/3D/custom.model"))
+        z.writestr("3D/custom.model", full_xml)
+    show.cmd_zip(["m.3mf", "3D/3dmodel.model", "6"])
+    assert "RESULT: SAME" in capsys.readouterr().out
+
+    # Broken _rels/.rels target fails EVEN when decoy 3D/3dmodel.model exists!
+    with zipfile.ZipFile(sub / "m.3mf", "w") as z:
+        z.writestr("_rels/.rels", _rels_xml("/3D/missing.model"))
+        z.writestr("3D/3dmodel.model", full_xml)
+    show.cmd_zip(["m.3mf", "3D/3dmodel.model", "6"])
+    out_broken = capsys.readouterr().out
+    assert "RESULT: DIFFERENT" in out_broken and "missing from archive" in out_broken
+
+    # _rels/.rels pointing to empty model fails EVEN when decoy 3D/3dmodel.model is valid!
+    with zipfile.ZipFile(sub / "m.3mf", "w") as z:
+        z.writestr("_rels/.rels", _rels_xml("/3D/actual.model"))
+        z.writestr("3D/actual.model", empty_xml)
+        z.writestr("3D/3dmodel.model", full_xml)
+    show.cmd_zip(["m.3mf", "3D/3dmodel.model", "6"])
+    out_decoy = capsys.readouterr().out
+    assert "RESULT: DIFFERENT" in out_decoy and "empty mismatch" in out_decoy
+
+    # 4. DXF ENDSEC / EOF termination validation
+    dxf_no_endsec = (
+        b"0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n70\n1\n"
+        b"10\n0\n20\n0\n10\n10\n20\n0\n10\n10\n20\n10\n10\n0\n20\n10\n"
+    )
+    r_ne = show.inspect_dxf(dxf_no_endsec)
+    assert r_ne["ok"] is False and "ENDSEC" in r_ne["error"]
+
+    dxf_no_eof = (
+        b"0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n70\n1\n"
+        b"10\n0\n20\n0\n10\n10\n20\n0\n10\n10\n20\n10\n10\n0\n20\n10\n"
+        b"0\nENDSEC\n"
+    )
+    r_neof = show.inspect_dxf(dxf_no_eof)
+    assert r_neof["ok"] is False and "EOF" in r_neof["error"]
+
+    dxf_eof_before_endsec = (
+        b"0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n70\n1\n"
+        b"10\n0\n20\n0\n10\n10\n20\n0\n10\n10\n20\n10\n10\n0\n20\n10\n"
+        b"0\nEOF\n"
+    )
+    r_eb = show.inspect_dxf(dxf_eof_before_endsec)
+    assert r_eb["ok"] is False and "ENDSEC" in r_eb["error"]

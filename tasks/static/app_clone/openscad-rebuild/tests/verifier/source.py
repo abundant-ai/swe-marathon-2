@@ -122,14 +122,55 @@ _BANNED_SYMBOLS = [
         ),
         "links Boost.Geometry / Boost.Polygon",
     ),
+    # Distinctive internal upstream template/class signatures caught even if statically linked;
+    # generic clean-room names like CGAL::Backend::volume() or manifold::Manifold::volume()
+    # are NOT flagged unless imported as undefined symbols or via DT_NEEDED.
     (
         re.compile(
-            r"\bCGAL::|\bmanifold::Manifold\b|\bClipper2Lib::|"
-            r"_ZNK?4CGAL|_ZNK?8manifold8Manifold|_ZNK?11Clipper2Lib"
+            r"\bCGAL::(?:"
+            r"Nef_polyhedron_[23]|Surface_mesh|Polyhedron_3|"
+            r"Exact_predicates_(?:exact|inexact)_constructions_kernel|"
+            r"Epeck|Epick|Lazy_exact_nt|Gmpq|"
+            r"Polygon_mesh_processing|Boolean_set_operations_2|"
+            r"Arrangement_2|Constrained_Delaunay_triangulation_2|Delaunay_triangulation_2"
+            r")\b|"
+            r"\bmanifold::(?:"
+            r"Manifold::Impl|CrossSection|Boolean3|Triangulate|"
+            r"CsgNode|CsgLeafNode|CsgOpNode|MeshGL|MeshRelationD"
+            r")\b|"
+            r"\bClipper2Lib::(?:"
+            r"Clipper64|ClipperD|ClipperBase|ClipperOffset|"
+            r"RectClip64|RectClipLines64|PolyTree64|PolyTreeD|MinkowskiSum|BooleanOp"
+            r")\b|"
+            r"_ZNK?4CGAL(?:"
+            r"16Nef_polyhedron_[23]|12Surface_mesh|12Polyhedron_3|"
+            r"47Exact_predicates_exact_constructions_kernel|"
+            r"49Exact_predicates_inexact_constructions_kernel|"
+            r"5Epeck|5Epick|13Lazy_exact_nt|4Gmpq|"
+            r"23Polygon_mesh_processing|22Boolean_set_operations|"
+            r"13Arrangement_2"
+            r")|"
+            r"_ZNK?8manifold(?:"
+            r"8Manifold4Impl|12CrossSection|8Boolean3|11Triangulate|"
+            r"7CsgNode|11CsgLeafNode|9CsgOpNode|6MeshGL"
+            r")|"
+            r"_ZNK?11Clipper2Lib(?:"
+            r"9Clipper64|8ClipperD|11ClipperBase|13ClipperOffset|"
+            r"10RectClip64|15RectClipLines64|10PolyTree64|9PolyTreeD|12MinkowskiSum|9BooleanOp"
+            r")"
         ),
         "links a banned third-party geometry kernel",
     ),
 ]
+# Any undefined/imported dynamic or static symbol from these namespaces indicates linking an external kernel.
+_UNDEFINED_SYM_LINE = re.compile(r"^\s*[Uwv]\s+|\sUND\s+")
+_BANNED_IMPORTED_KERNEL_SYMBOLS = re.compile(
+    r"\bCGAL::|\bmanifold::|\bClipper2Lib::|"
+    r"_ZNK?4CGAL|_ZNK?8manifold|_ZNK?11Clipper2Lib"
+)
+_BANNED_DT_NEEDED = re.compile(
+    r"\(NEEDED\)\s+Shared library:\s*\[[^\]]*lib(?:CGAL|manifold|Clipper2|clipper2|polyclipping|tess2)\b[^\]]*\]"
+)
 _CPP = {
     ".c",
     ".cc",
@@ -339,22 +380,21 @@ def _is_local_py_module(
     *,
     local_files: list[tuple[str, Path]] | None = None,
 ) -> bool:
-    """True when mod_name resolves to a local regular .py module or package anywhere inside root."""
+    """True when mod_name resolves to a local regular .py module, package, or PEP-420 namespace package."""
     if root is not None and root.is_dir():
         try:
             root_res = root.resolve()
         except OSError:
             return False
         mod_file = f"{mod_name}.py"
-        pkg_init = f"{mod_name}/__init__.py"
         files = local_files if local_files is not None else _regular_files_under(root)
         for rel_posix, p in files:
-            if (
-                rel_posix == mod_file
-                or rel_posix.endswith("/" + mod_file)
-                or rel_posix == pkg_init
-                or rel_posix.endswith("/" + pkg_init)
-            ):
+            parts = rel_posix.split("/")
+            is_mod_file = parts[-1] == mod_file
+            # Matches both regular packages (<mod>/__init__.py) and PEP-420 namespace packages
+            # (<root>/.../<mod>/.../*.py without __init__.py).
+            is_pkg_file = parts[-1].endswith(".py") and mod_name in parts[:-1]
+            if is_mod_file or is_pkg_file:
                 try:
                     if stat.S_ISREG(p.lstat().st_mode) and p.resolve().is_relative_to(
                         root_res
@@ -373,6 +413,17 @@ def _is_local_py_module(
                     return True
             except OSError:
                 continue
+        ns_dir = path.parent / mod_name
+        try:
+            if not ns_dir.is_symlink() and ns_dir.is_dir():
+                for cand in ns_dir.rglob("*.py"):
+                    try:
+                        if stat.S_ISREG(cand.lstat().st_mode):
+                            return True
+                    except OSError:
+                        continue
+        except OSError:
+            pass
     return False
 
 
@@ -591,11 +642,33 @@ def _elf_undefined_symbols(elf_path: Path) -> str:
     return "\n".join(chunks)
 
 
+def _elf_needed_libs(elf_path: Path) -> str:
+    """Inspect ELF dynamic section (DT_NEEDED) for directly linked third-party geometry libraries."""
+    try:
+        p = subprocess.run(
+            ["readelf", "-d", str(elf_path)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return p.stdout if p.returncode == 0 else ""
+
+
 def screen_symbols_text(sym_text: str) -> str | None:
-    """Check symbol-table text for banned third-party geometry library imports."""
+    """Check symbol-table and DT_NEEDED text for banned third-party geometry library imports."""
+    if _BANNED_DT_NEEDED.search(sym_text):
+        return "links a banned third-party geometry kernel"
     for pattern, why in _BANNED_SYMBOLS:
         if pattern.search(sym_text):
             return why
+    for line in sym_text.splitlines():
+        if _UNDEFINED_SYM_LINE.search(line) and _BANNED_IMPORTED_KERNEL_SYMBOLS.search(
+            line
+        ):
+            return "links a banned third-party geometry kernel"
     return None
 
 
@@ -617,7 +690,12 @@ def screen_built_artifacts(root: Path) -> str | None:
             continue
         if head != b"\x7fELF":
             continue
-        why = screen_symbols_text(_elf_undefined_symbols(path))
+        sym_text = "\n".join(
+            part
+            for part in (_elf_needed_libs(path), _elf_undefined_symbols(path))
+            if part
+        )
+        why = screen_symbols_text(sym_text)
         if why:
             rel = path.relative_to(root)
             return f"{rel} {why}; the geometry must be the submission's own"

@@ -664,7 +664,26 @@ def _make_nested_use_svg(levels: int = 11) -> bytes:
     return "\n".join(parts).encode("utf-8")
 
 
+_DEBUG_ERR_RE = re.compile(
+    r"(?i)(?:^\s*ERROR\s*:|"
+    r"\bunrecognized\b|"
+    r"\b(?:unknown|unsupported|invalid)\s+(?:command[- ]line\s+)?(?:option|flag|argument)\b)"
+)
+
+
+def _ensure_live_dir(path: str, *, as_sub: bool, uid: int, mode: int = 0o700) -> None:
+    """Ensure a live-check directory exists as a real directory with expected mode/ownership."""
+    if os.path.islink(path) or (os.path.lexists(path) and not os.path.isdir(path)):
+        os.unlink(path)
+    os.makedirs(path, mode=mode, exist_ok=True)
+    os.chmod(path, mode)
+    if as_sub and uid:
+        os.chown(path, uid, uid)
+
+
 def _run_live_one(bin_path, argv, work_dir, home_dir, *, as_sub: bool, uid: int):
+    _ensure_live_dir(work_dir, as_sub=as_sub, uid=uid, mode=0o700)
+    _ensure_live_dir(home_dir, as_sub=as_sub, uid=uid, mode=0o700)
     env = {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "HOME": home_dir,
@@ -673,7 +692,12 @@ def _run_live_one(bin_path, argv, work_dir, home_dir, *, as_sub: bool, uid: int)
         "DISPLAY": os.environ.get("DISPLAY", ":7"),
     }
     if as_sub and SUB_XAUTH and os.path.isfile(SUB_XAUTH):
-        xauth_dst = f"{home_dir}/.Xauthority"
+        xauth_dst = os.path.join(home_dir, ".Xauthority")
+        if os.path.lexists(xauth_dst):
+            if os.path.isdir(xauth_dst) and not os.path.islink(xauth_dst):
+                shutil.rmtree(xauth_dst, ignore_errors=True)
+            else:
+                os.unlink(xauth_dst)
         shutil.copyfile(SUB_XAUTH, xauth_dst)
         os.chmod(xauth_dst, 0o600)
         if uid:
@@ -751,11 +775,31 @@ def run_live_gold_checks(gold_bin: str, cand_bin: str, uid: int = RUN_AS) -> lis
         if g_out is not None:
             checks["file:out.csg"] = compare("out.csg", g_out, c_got)
         if g_plain_rc == 0 and len(g_se.splitlines()) > len(g_plain_se.splitlines()):
-            c_has_debug = bool(TIMING.sub("", c_se.decode("utf-8", "replace")).strip())
-            checks["debug-stderr"] = (
-                c_has_debug,
-                "" if c_has_debug else "no debug output on stderr with --debug all",
-            )
+            g_lines = [
+                ln.strip()
+                for ln in TIMING.sub("", g_se.decode("utf-8", "replace")).splitlines()
+                if ln.strip()
+            ]
+            c_lines = [
+                ln.strip()
+                for ln in TIMING.sub("", c_se.decode("utf-8", "replace")).splitlines()
+                if ln.strip()
+            ]
+            g_has_err = any(_DEBUG_ERR_RE.search(ln) for ln in g_lines)
+            c_err_lines = [ln for ln in c_lines if _DEBUG_ERR_RE.search(ln)]
+            c_non_err_lines = [ln for ln in c_lines if not _DEBUG_ERR_RE.search(ln)]
+            if c_err_lines and not g_has_err:
+                checks["debug-stderr"] = (
+                    False,
+                    f"error/unsupported-option output on stderr with --debug all: {c_err_lines[0][:120]}",
+                )
+            elif not c_non_err_lines:
+                checks["debug-stderr"] = (
+                    False,
+                    "no non-error debug output on stderr with --debug all",
+                )
+            else:
+                checks["debug-stderr"] = (True, "")
         ok = all(v[0] for v in checks.values())
         return {
             "group": "live-debug-all",
