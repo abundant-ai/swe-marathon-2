@@ -18,10 +18,10 @@ _TESTS_DIR = Path(__file__).resolve().parent
 if str(_TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(_TESTS_DIR))
 
-from verifier import compare as C
-from verifier import foamfile as ff
-from verifier import normalise as N
-from verifier import source as S
+from verifier import compare as C  # noqa: E402
+from verifier import foamfile as ff  # noqa: E402
+from verifier import normalise as N  # noqa: E402
+from verifier import source as S  # noqa: E402
 
 
 def _make_gzip_with_fextra(payload: bytes, extra: bytes) -> bytes:

@@ -2376,7 +2376,7 @@ def test_prepare_source_xz_stream_padding_and_small_clean_gzip_fextra(
         rej = S.prepare_source(app)
         assert rej is not None and "unsupported or unreadable archive" in rej, label
 
-    # 2. Small clean gzip FEXTRA (bgzip RFC 1952 subfield and short UTF-8 metadata) passes.
+    # 2. Clean gzip FEXTRA (bgzip RFC 1952 subfield, short and >256 B UTF-8 metadata) passes.
     gz_ok_app = tmp_path / "gz_fextra_ok"
     gz_ok_app.mkdir()
     (gz_ok_app / "bgz.gz").write_bytes(
@@ -2385,11 +2385,13 @@ def test_prepare_source_xz_stream_padding_and_small_clean_gzip_fextra(
     (gz_ok_app / "ascii.gz").write_bytes(
         _make_gzip_with_meta(b"ok\n", extra=b"creator=openfoam-test")
     )
+    (gz_ok_app / "large_clean.gz").write_bytes(
+        _make_gzip_with_meta(b"ok\n", extra=b"a" * 257)
+    )
     assert S.prepare_source(gz_ok_app) is None
 
-    # Large, binary-garbage, embedded-ELF-subfield, or upstream-copy FEXTRA rejects.
+    # Binary-garbage, embedded-ELF-subfield, or upstream-copy FEXTRA rejects.
     gz_bad_cases = [
-        ("oversized", _make_gzip_with_meta(b"ok\n", extra=b"a" * 257), "unsupported"),
         (
             "subfield_elf",
             _make_gzip_with_meta(b"ok\n", extra=b"XX\x14\x00\x7fELF" + b"\x00" * 16),
