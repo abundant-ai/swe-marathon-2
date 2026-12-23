@@ -107,18 +107,34 @@ _CLASS_TYPE = {
 
 _SPACE = b" \t\r\n\f\v"
 _NUM_RE = re.compile(rb"[-+]?(\d+\.?\d*([eE][-+]?\d+)?|\.\d+([eE][-+]?\d+)?)")
+_MAX_BLOCK_DEPTH = 2
+_GUNZIP_CHUNK_INIT = 512
+_GUNZIP_CHUNK_MAX = 65536
 
 
 class _Reader:
-    def __init__(self, data: bytes, *, max_tokens: int | None = None):
+    def __init__(
+        self,
+        data: bytes,
+        *,
+        max_tokens: int | None = None,
+        _token_budget: list[int] | None = None,
+        _depth: int = 0,
+    ):
         self.b = data
         self.i = 0
         self.binary = False
         self.label_bytes = 4
         self.scalar_bytes = 8
         self.file_class = None
-        self.max_tokens = max_tokens
-        self._tokens = 0
+        self.header = Dict()
+        self._depth = _depth
+        if _token_budget is not None:
+            self._token_budget: list[int] | None = _token_budget
+        elif max_tokens is not None:
+            self._token_budget = [max_tokens]
+        else:
+            self._token_budget = None
 
     # ---- lexing ----
     def skip(self):
@@ -148,9 +164,9 @@ class _Reader:
         b, n = self.b, len(self.b)
         if self.i >= n:
             return None
-        if self.max_tokens is not None:
-            self._tokens += 1
-            if self._tokens > self.max_tokens:
+        if self._token_budget is not None:
+            self._token_budget[0] -= 1
+            if self._token_budget[0] < 0:
                 raise ParseError("file has too many tokens")
         c = b[self.i : self.i + 1]
         if c in (b"(", b")", b"{", b"}", b"[", b"]", b";"):
@@ -224,7 +240,7 @@ class _Reader:
         """Assuming next token is '{', return True if the braced body looks like a dictionary
         rather than a uniform list N{value}."""
         saved = self.i
-        saved_tokens = self._tokens
+        saved_budget = self._token_budget[0] if self._token_budget is not None else None
         try:
             if self.token() != b"{":
                 return False
@@ -248,7 +264,8 @@ class _Reader:
             return False
         finally:
             self.i = saved
-            self._tokens = saved_tokens
+            if self._token_budget is not None and saved_budget is not None:
+                self._token_budget[0] = saved_budget
 
     def _starts_bare_list(self) -> bool:
         """True if the next top-level construct is a bare list (e.g. (...), N(...), N{val})
@@ -256,10 +273,12 @@ class _Reader:
         c = self.peek()
         if c == b"(":
             return True
+        if self.file_class in {"dictionary", "IOdictionary"}:
+            return False
         if not _NUM_RE.match(self.b, self.i):
             return False
         saved = self.i
-        saved_tokens = self._tokens
+        saved_budget = self._token_budget[0] if self._token_budget is not None else None
         try:
             tok = self.token()
             if not isinstance(tok, Num):
@@ -268,18 +287,14 @@ class _Reader:
             if nxt == b"(":
                 return True
             if nxt == b"{":
-                if self.file_class in {"dictionary", "IOdictionary"}:
-                    return False
                 if _class_type(self.file_class) is not None:
                     return True
                 return not self._brace_looks_like_dict()
-            return self.file_class not in {"dictionary", "IOdictionary"} and nxt in (
-                b"",
-                b";",
-            )
+            return nxt in (b"", b";")
         finally:
             self.i = saved
-            self._tokens = saved_tokens
+            if self._token_budget is not None and saved_budget is not None:
+                self._token_budget[0] = saved_budget
 
     def parse_file(self) -> Dict:
         top = Dict()
@@ -306,6 +321,8 @@ class _Reader:
     def blocks(self) -> list:
         """Collated file: one sized block per processor. Blocks without their own header take
         the format and class of the file's data.format and data.class."""
+        if self._depth >= _MAX_BLOCK_DEPTH:
+            raise ParseError("nested decomposedBlockData too deep")
         out = []
         hdr = self.header
         ctx = {
@@ -329,7 +346,15 @@ class _Reader:
             if len(raw) != size or self.b[self.i + size : self.i + size + 1] != b")":
                 raise ParseError("collated block truncated")
             self.i += size + 1
-            out.append(parse(raw, ctx))
+            out.append(
+                parse(
+                    raw,
+                    ctx,
+                    decompress=False,
+                    _token_budget=self._token_budget,
+                    _depth=self._depth + 1,
+                )
+            )
 
     def read_header(self, value):
         d = value[0] if value and isinstance(value[0], Dict) else None
@@ -589,7 +614,7 @@ MAX_GUNZIPPED = 4 << 30
 
 
 def _gunzip(data: bytes, *, max_bytes: int | None = None) -> bytes:
-    """Decode one or more concatenated RFC 1952 gzip members for the FOAM reader.
+    """Decode one or more concatenated RFC 1952 gzip members in O(N) time for the FOAM reader.
 
     Args:
         data: Encoded bytes.
@@ -602,30 +627,41 @@ def _gunzip(data: bytes, *, max_bytes: int | None = None) -> bytes:
     if not data:
         raise ParseError("truncated gzip data")
     limit = MAX_GUNZIPPED if max_bytes is None else min(MAX_GUNZIPPED, max_bytes)
-    view = data
+    mv = memoryview(data)
+    n = len(data)
+    pos = 0
     parts: list[bytes] = []
     total = 0
-    while view:
-        remaining = limit - total
+    while pos < n:
         z = zlib.decompressobj(zlib.MAX_WBITS | 16)
+        step = _GUNZIP_CHUNK_INIT
         try:
-            # Pass remaining + 1 (always >= 1) because max_length=0 is unlimited in zlib.
-            chunk = z.decompress(view, remaining + 1)
-            if len(chunk) > remaining or z.unconsumed_tail:
-                raise ParseError("compressed content too large")
+            while not z.eof:
+                if pos >= n:
+                    raise ParseError("truncated gzip data")
+                chunk_in = mv[pos : pos + step]
+                pos += len(chunk_in)
+                if step < _GUNZIP_CHUNK_MAX:
+                    step = min(_GUNZIP_CHUNK_MAX, step * 2)
+                remaining = limit - total
+                # Pass remaining + 1 (always >= 1) because max_length=0 is unlimited in zlib.
+                out = z.decompress(chunk_in, remaining + 1)
+                if out:
+                    total += len(out)
+                    parts.append(out)
+                if total > limit or z.unconsumed_tail:
+                    raise ParseError("compressed content too large")
             tail = z.flush()
         except zlib.error as exc:
             raise ParseError("invalid gzip data") from exc
-        total += len(chunk) + len(tail)
+        if tail:
+            total += len(tail)
+            parts.append(tail)
         if total > limit:
             raise ParseError("compressed content too large")
         if not z.eof:
             raise ParseError("truncated gzip data")
-        if chunk:
-            parts.append(chunk)
-        if tail:
-            parts.append(tail)
-        view = z.unused_data
+        pos -= len(z.unused_data)
     return b"".join(parts)
 
 
@@ -636,10 +672,12 @@ def parse(
     decompress: bool = True,
     max_bytes: int | None = None,
     max_tokens: int | None = None,
+    _token_budget: list[int] | None = None,
+    _depth: int = 0,
 ) -> Dict:
     if decompress and data[:2] == b"\x1f\x8b":
         data = _gunzip(data, max_bytes=max_bytes)
-    r = _Reader(data, max_tokens=max_tokens)
+    r = _Reader(data, max_tokens=max_tokens, _token_budget=_token_budget, _depth=_depth)
     for k, v in (context or {}).items():
         setattr(r, k, v)
     return r.parse_file()

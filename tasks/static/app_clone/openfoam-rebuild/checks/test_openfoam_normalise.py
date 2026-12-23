@@ -145,3 +145,28 @@ def test_from_and_time_mem_avoid_quadratic_backtracking():
     elapsed = time.monotonic() - t0
     assert elapsed < 1.0, f"normalise took too long ({elapsed:.2f}s)"
     assert len(out) == 3
+
+
+def test_unterminated_banner_does_not_discard_following_output():
+    """Only properly closed banners are stripped; unterminated /*---- lines keep all output."""
+    unterminated = "/*------------------------\nImportant result: 42\nEnd\n"
+    assert N.normalise(unterminated) == [
+        "/*------------------------",
+        "Important result: 42",
+        "End",
+    ]
+
+    # An unterminated /*---- before a real terminated banner keeps the lines before the real banner.
+    mixed = f"/*------------------------\nKept line\n{BANNER}\nEnd\n"
+    assert N.normalise(mixed) == [
+        "/*------------------------",
+        "Kept line",
+        "End",
+    ]
+
+    # A single-line comment ending with */ is not treated as a multi-line banner opener.
+    single = "/*------------------------*/\nKept line\n"
+    assert N.normalise(single) == [
+        "/*------------------------*/",
+        "Kept line",
+    ]

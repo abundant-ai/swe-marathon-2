@@ -22,7 +22,7 @@ from . import foamfile as ff
 from . import normalise as N
 
 _NUM = re.compile(
-    r"(?<![\w.])[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?(?![\w]|\.(?:[\w.]))"
+    r"(?<![\w.])[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?(?![\w]|\.(?:[\w.]))"
 )
 _BINARY_REL = 1e-12
 MAX_REPORTED = 20
@@ -533,8 +533,9 @@ def list_files(root, ignore=(), onerror=None) -> list[str]:
             if os.path.islink(os.path.join(d, name)):
                 entries.append(name)
         for f in sorted(entries):
-            rel = os.path.relpath(os.path.join(d, f), root)
-            if not any(re.fullmatch(p, rel) for p in ignore):
+            full = os.path.join(d, f)
+            rel = os.path.relpath(full, root).replace(os.sep, "/")
+            if os.path.islink(full) or not any(re.fullmatch(p, rel) for p in ignore):
                 out.append(rel)
     return out
 

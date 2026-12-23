@@ -561,3 +561,110 @@ def test_celltable_and_fvsolution_dictionary_reordering(tmp_path: Path) -> None:
     fvbad.write_text(fv_sol_bad)
     assert C.compare_file(fva, fvb).ok
     assert not C.compare_file(fva, fvbad).ok
+
+
+def test_dictionary_numeric_keys_followed_by_lists_reorder(tmp_path: Path) -> None:
+    """In class dictionary/IOdictionary, numeric keys with list values parse as dict entries."""
+    from openfoam_verifier import foamfile as ff
+
+    for cls in ("dictionary", "IOdictionary"):
+        hdr = f"FoamFile {{ version 2.0; format ascii; class {cls}; object d; }}\n"
+        txt_a = hdr + "1 (1 2 3);\n2 (4 5 6);\n"
+        txt_b = hdr + "2 (4 5 6);\n1 (1 2 3);\n"
+        txt_bad = hdr + "2 (4 5 7);\n1 (1 2 3);\n"
+
+        parsed = ff.parse(txt_a.encode())
+        assert isinstance(parsed, ff.Dict)
+        assert parsed.keys() == ["FoamFile", "1", "2"]
+
+        fa, fb, fbad = (
+            tmp_path / f"{cls}_a",
+            tmp_path / f"{cls}_b",
+            tmp_path / f"{cls}_bad",
+        )
+        fa.write_text(txt_a)
+        fb.write_text(txt_b)
+        fbad.write_text(txt_bad)
+        assert C.compare_file(fa, fb).ok
+        assert not C.compare_file(fa, fbad).ok
+
+
+def test_sentence_ending_period_after_integer_stays_exact() -> None:
+    """Sentence-ending periods after integers keep the integer exact while floats stay tolerant."""
+    assert not C.compare_lines(["Found 2."], ["Found 3."]).ok
+    assert not C.compare_lines(["Found 2. Next"], ["Found 3. Next"]).ok
+    assert C.compare_lines(["Found 2. Next"], ["Found 2. Next"]).ok
+    assert C.compare_lines(["Residual = 0.0124."], ["Residual = 0.0123."]).ok
+    assert C.compare_lines(["Residual = 0.0124. Next"], ["Residual = 0.0123. Next"]).ok
+
+
+def test_decomposed_block_data_propagates_caps_and_bounds_depth(
+    tmp_path: Path,
+) -> None:
+    """decomposedBlockData blocks inherit decompress=False, shared max_tokens, and depth limit."""
+    import gzip
+
+    import pytest
+    from openfoam_verifier import foamfile as ff
+
+    def wrap_block(payload: bytes) -> bytes:
+        return (
+            b"FoamFile { version 2.0; format ascii; class decomposedBlockData; "
+            b"data.format ascii; data.class dictionary; object p; }\n"
+            + f"{len(payload)}(".encode()
+            + payload
+            + b")\n"
+        )
+
+    # 1. Clean 1-level and 2-level decomposedBlockData parse normally.
+    leaf = b"x 1;\n"
+    level1 = wrap_block(leaf)
+    level2 = wrap_block(level1)
+    assert isinstance(ff.parse(level1, decompress=False), ff.Dict)
+    assert isinstance(ff.parse(level2, decompress=False), ff.Dict)
+
+    # 2. Nested decomposedBlockData beyond depth 2 raises ParseError.
+    level3 = wrap_block(level2)
+    with pytest.raises(ff.ParseError, match="nested decomposedBlockData too deep"):
+        ff.parse(level3, decompress=False)
+
+    # 3. Gzipped block inside uncompressed decomposedBlockData must NOT decompress.
+    gz_block = gzip.compress(b"x " + b"0 " * 50000 + b";\n")
+    with_gz_block = wrap_block(gz_block)
+    with pytest.raises(ff.ParseError):
+        ff.parse(with_gz_block, decompress=False)
+    with pytest.raises(ff.ParseError):
+        ff.parse(with_gz_block, decompress=True)
+
+    ref_file = tmp_path / "ref_collated"
+    cand_file = tmp_path / "cand_collated"
+    ref_file.write_bytes(level1)
+    cand_file.write_bytes(with_gz_block)
+    res = C.compare_file(ref_file, cand_file)
+    assert not res.ok and "not a valid OpenFOAM file" in res.mismatches[0]
+
+    # 4. Shared max_tokens counter is enforced cumulatively across all blocks.
+    block = b"a 1; b 2; c 3; d 4;\n"  # 12 tokens per block
+    many_blocks = (
+        b"FoamFile { version 2.0; format ascii; class decomposedBlockData; "
+        b"data.format ascii; data.class dictionary; object p; }\n"
+        + (f"{len(block)}(".encode() + block + b")\n")
+        * 20
+    )
+    with pytest.raises(ff.ParseError, match="too many tokens"):
+        ff.parse(many_blocks, decompress=False, max_tokens=80)
+
+
+def test_foamfile_gunzip_multimember_is_linear_time() -> None:
+    """80k concatenated empty gzip members decode in linear time via foamfile._gunzip."""
+    import gzip
+    import time
+
+    from openfoam_verifier import foamfile as ff
+
+    blob = gzip.compress(b"") * 80000 + gzip.compress(b"FoamFile { }\n")
+    t0 = time.monotonic()
+    out = ff._gunzip(blob)
+    elapsed = time.monotonic() - t0
+    assert out == b"FoamFile { }\n"
+    assert elapsed < 2.0, f"_gunzip took too long ({elapsed:.2f}s)"

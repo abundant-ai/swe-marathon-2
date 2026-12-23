@@ -1499,3 +1499,468 @@ def test_instruction_md_has_no_forbidden_substrings() -> None:
     assert "WORKER_UID_BASE = 10100" in verify_py
     # Ensure JSON serialization sanity check doesn't fail on empty report
     assert json.loads('{"ok": true}')["ok"] is True
+
+
+# ---- Round-3 audit regressions: legacy lzma, UTF-8 comments, tar typeflags, ZIP64, O(N) decode ----
+
+
+def test_prepare_source_does_not_reject_binary_files_matching_lzma_header(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ordinary uncompressed binary files whose leading bytes resemble an LZMA header pass."""
+    upstream_src = "".join(
+        f"scalar f{i}(scalar x) {{ return x * {i} + 1; }}\n" for i in range(40)
+    )
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text(S.fingerprint(upstream_src.encode()) + "\n")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    app = tmp_path / "binary_ok"
+    app.mkdir()
+    samples = {
+        "mesh.bin": b"mesh\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+        + b"\x01\x02\x03\x04" * 16,
+        "foam.bin": b"FOAM\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+        + b"header-data" * 8,
+        "ints.bin": struct.pack("<4i", 1, 2, 3, 0) + b"\x00" * 64,
+        "ints_exact.bin": struct.pack("<4i", 1, 2, 3, 0),
+    }
+    for fname, raw in samples.items():
+        (app / fname).write_bytes(raw)
+    # Also embed the same ordinary binary blobs inside a tar archive.
+    (app / "assets.tar").write_bytes(_make_tar_bytes(list(samples.items())))
+
+    assert S.prepare_source(app) is None
+    for fname in samples:
+        assert (app / fname).exists()
+    assert (app / "assets.tar").exists()
+
+    # Renamed genuine legacy .lzma streams are still detected and screened.
+    renamed_copy = tmp_path / "renamed_lzma_copy"
+    renamed_copy.mkdir()
+    (renamed_copy / "blob.bin").write_bytes(
+        lzma.compress(upstream_src.encode(), format=lzma.FORMAT_ALONE)
+    )
+    rej = S.prepare_source(renamed_copy)
+    assert rej is not None and "upstream" in rej
+
+    renamed_elf = tmp_path / "renamed_lzma_elf"
+    renamed_elf.mkdir()
+    elf_blob = renamed_elf / "blob.bin"
+    elf_blob.write_bytes(
+        lzma.compress(b"\x7fELF" + b"\x00" * 64, format=lzma.FORMAT_ALONE)
+    )
+    assert S.prepare_source(renamed_elf) is None
+    assert not elf_blob.exists()
+
+    # Explicit .lzma/.tlz suffix with corrupt content still rejects as unreadable archive.
+    bad_lzma = tmp_path / "bad_lzma"
+    bad_lzma.mkdir()
+    (bad_lzma / "broken.lzma").write_bytes(
+        b"mesh\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00bad"
+    )
+    rej_bad = S.prepare_source(bad_lzma)
+    assert rej_bad is not None and "unsupported or unreadable archive" in rej_bad
+
+
+def test_prepare_source_allows_clean_utf8_comments_and_rejects_bad_comments(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Small valid UTF-8 metadata comments pass in PAX, GZIP, and ZIP; bad/oversized ones fail."""
+    upstream_src = "".join(
+        f"scalar f{i}(scalar x) {{ return x * {i} + 1; }}\n" for i in range(40)
+    )
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text(S.fingerprint(upstream_src.encode()) + "\n")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    utf8_comment = "Built by José — commit 0123456789abcdef\n"
+
+    # 1. Clean UTF-8 comments in TAR PAX (global + member), GZIP FCOMMENT, and ZIP pass.
+    clean_app = tmp_path / "clean_comments"
+    clean_app.mkdir()
+
+    pbuf = io.BytesIO()
+    with tarfile.open(
+        fileobj=pbuf,
+        mode="w:",
+        format=tarfile.PAX_FORMAT,
+        pax_headers={"comment": "481094fdf34f11ed6d0d603ee59a858a0124236d"},
+    ) as t:
+        info = tarfile.TarInfo("ok.txt")
+        info.size = 3
+        info.pax_headers = {"comment": utf8_comment}
+        t.addfile(info, io.BytesIO(b"ok\n"))
+    (clean_app / "git_archive.tar").write_bytes(pbuf.getvalue())
+
+    (clean_app / "note.gz").write_bytes(
+        _make_gzip_with_meta(b"ok\n", comment=utf8_comment.encode("utf-8"))
+    )
+
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w") as z:
+        zi = zipfile.ZipInfo("ok.txt")
+        zi.comment = utf8_comment.encode("utf-8")
+        z.writestr(zi, b"ok\n")
+        z.comment = utf8_comment.encode("utf-8")
+    (clean_app / "note.zip").write_bytes(zbuf.getvalue())
+
+    assert S.prepare_source(clean_app) is None
+
+    # 2. Oversized (> 4096 bytes), binary/non-UTF-8, NUL, or ELF comments are rejected.
+    bad_cases: list[tuple[str, str, bytes]] = []
+    # Oversized GZIP FCOMMENT
+    bad_cases.append(
+        ("gz_big", "c.gz", _make_gzip_with_meta(b"ok\n", comment=b"x" * 4097))
+    )
+    # Non-UTF-8 GZIP FCOMMENT
+    bad_cases.append(
+        ("gz_nonutf8", "c.gz", _make_gzip_with_meta(b"ok\n", comment=b"\xff\xfe\xfd"))
+    )
+    # ELF in GZIP FCOMMENT
+    bad_cases.append(
+        (
+            "gz_elf",
+            "c.gz",
+            _make_gzip_with_meta(b"ok\n", comment=b"\x7fELF" + b"A" * 16),
+        )
+    )
+    # Oversized ZIP comment
+    zbig = io.BytesIO()
+    with zipfile.ZipFile(zbig, "w") as z:
+        z.writestr("a.txt", b"ok\n")
+        z.comment = b"a" * 4097
+    bad_cases.append(("zip_big", "c.zip", zbig.getvalue()))
+    # NUL byte in ZIP comment
+    znul = io.BytesIO()
+    with zipfile.ZipFile(znul, "w") as z:
+        z.writestr("a.txt", b"ok\n")
+        z.comment = b"ok\x00hidden"
+    bad_cases.append(("zip_nul", "c.zip", znul.getvalue()))
+    # Non-UTF-8 ZIP comment
+    zbin = io.BytesIO()
+    with zipfile.ZipFile(zbin, "w") as z:
+        z.writestr("a.txt", b"ok\n")
+        z.comment = b"\x80\x81\x82"
+    bad_cases.append(("zip_nonutf8", "c.zip", zbin.getvalue()))
+    # Oversized PAX comment
+    pbig = io.BytesIO()
+    with tarfile.open(
+        fileobj=pbig,
+        mode="w:",
+        format=tarfile.PAX_FORMAT,
+        pax_headers={"comment": "a" * 4097},
+    ) as t:
+        info = tarfile.TarInfo("a.txt")
+        info.size = 3
+        t.addfile(info, io.BytesIO(b"ok\n"))
+    bad_cases.append(("pax_big", "c.tar", pbig.getvalue()))
+    # NUL in PAX comment
+    pnul = io.BytesIO()
+    with tarfile.open(
+        fileobj=pnul,
+        mode="w:",
+        format=tarfile.PAX_FORMAT,
+        pax_headers={"comment": "ok\x00hidden"},
+    ) as t:
+        info = tarfile.TarInfo("a.txt")
+        info.size = 3
+        t.addfile(info, io.BytesIO(b"ok\n"))
+    bad_cases.append(("pax_nul", "c.tar", pnul.getvalue()))
+
+    for label, fname, blob in bad_cases:
+        app = tmp_path / f"bad_comment_{label}"
+        app.mkdir()
+        (app / fname).write_bytes(blob)
+        rej = S.prepare_source(app)
+        assert rej is not None and "unsupported or unreadable archive" in rej, (
+            f"{label} should be rejected"
+        )
+
+
+def _patch_tar_header(raw: bytes, *, typeflag: bytes, size: int | None = None) -> bytes:
+    buf = bytearray(raw)
+    buf[156:157] = typeflag
+    if size is not None:
+        buf[124:136] = f"{size:011o}\x00".encode("ascii")
+    buf[148:156] = b"        "
+    chksum = sum(buf[:512])
+    buf[148:156] = f"{chksum:06o}\x00 ".encode("ascii")
+    return bytes(buf)
+
+
+def test_prepare_source_rejects_unknown_tar_typeflags_and_sparse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TAR members with sparse/unknown typeflags or non-regular members with size > 0 reject."""
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text("")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    base_tar = _make_tar_bytes([("hidden", b"\x7fELF" + b"\x00" * 64)])
+    for label, typeflag in (
+        ("sparse", tarfile.GNUTYPE_SPARSE),
+        ("vendor_Z", b"Z"),
+        ("vendor_A", b"A"),
+        ("dir_with_payload", tarfile.DIRTYPE),
+        ("symlink_with_payload", tarfile.SYMTYPE),
+    ):
+        app = tmp_path / f"tar_{label}"
+        app.mkdir()
+        (app / "evil.tar").write_bytes(_patch_tar_header(base_tar, typeflag=typeflag))
+        rej = S.prepare_source(app)
+        assert rej is not None and "unsupported or unreadable archive" in rej, (
+            f"{label} must be rejected as opaque"
+        )
+
+    # Clean tar with dir, symlink, hardlink (size=0), and regular file passes.
+    clean_app = tmp_path / "tar_clean_types"
+    clean_app.mkdir()
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:") as t:
+        d = tarfile.TarInfo("sub/")
+        d.type = tarfile.DIRTYPE
+        t.addfile(d)
+        f = tarfile.TarInfo("sub/a.txt")
+        f.size = 3
+        t.addfile(f, io.BytesIO(b"ok\n"))
+        s = tarfile.TarInfo("sub/s")
+        s.type = tarfile.SYMTYPE
+        s.linkname = "a.txt"
+        t.addfile(s)
+        h = tarfile.TarInfo("sub/h")
+        h.type = tarfile.LNKTYPE
+        h.linkname = "sub/a.txt"
+        t.addfile(h)
+    (clean_app / "clean.tar").write_bytes(buf.getvalue())
+    assert S.prepare_source(clean_app) is None
+
+
+def _build_zip64_with_ext_sector(
+    ext: bytes, *, zip64_size_override: int | None = None
+) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("a.txt", b"hello\n")
+    raw = buf.getvalue()
+    cd_pos = raw.index(b"PK\x01\x02")
+    eocd_pos = raw.index(b"PK\x05\x06")
+    cd_bytes = raw[cd_pos:eocd_pos]
+    rec_size = 44 + len(ext) if zip64_size_override is None else zip64_size_override
+    zip64_eocd = (
+        struct.pack(
+            "<4sQHHIIQQQQ",
+            b"PK\x06\x06",
+            rec_size,
+            45,
+            45,
+            0,
+            0,
+            1,
+            1,
+            len(cd_bytes),
+            cd_pos,
+        )
+        + ext
+    )
+    zip64_locator = struct.pack("<4sIQI", b"PK\x06\x07", 0, eocd_pos, 1)
+    std_eocd = struct.pack(
+        "<4sHHHHIIH",
+        b"PK\x05\x06",
+        0,
+        0,
+        0xFFFF,
+        0xFFFF,
+        0xFFFFFFFF,
+        0xFFFFFFFF,
+        0,
+    )
+    return raw[:eocd_pos] + zip64_eocd + zip64_locator + std_eocd
+
+
+def _build_streaming_zip64_empty_file() -> bytes:
+    """Build a valid ZIP64 archive with a streaming empty entry (24-byte PK\\x07\\x08 descriptor)."""
+    fname = b"empty.txt"
+    zip64_extra = struct.pack("<HHQQ", 0x0001, 16, 0, 0)
+    local_hdr = (
+        struct.pack(
+            "<4sHHHHHIIIHH",
+            b"PK\x03\x04",
+            45,
+            0x0008,  # data descriptor flag
+            zipfile.ZIP_STORED,
+            0,
+            0,
+            0,
+            0,
+            0,
+            len(fname),
+            len(zip64_extra),
+        )
+        + fname
+        + zip64_extra
+    )
+    data_desc = struct.pack("<4sIQQ", b"PK\x07\x08", 0, 0, 0)
+    # Second entry after empty.txt to verify alignment with next local header too.
+    fname2 = b"ok.txt"
+    payload2 = b"hi\n"
+    crc2 = zipfile.crc32(payload2) & 0xFFFFFFFF
+    local_hdr2_off = len(local_hdr) + len(data_desc)
+    local_hdr2 = (
+        struct.pack(
+            "<4sHHHHHIIIHH",
+            b"PK\x03\x04",
+            20,
+            0,
+            zipfile.ZIP_STORED,
+            0,
+            0,
+            crc2,
+            len(payload2),
+            len(payload2),
+            len(fname2),
+            0,
+        )
+        + fname2
+        + payload2
+    )
+    cd_off = local_hdr2_off + len(local_hdr2)
+    cd1 = (
+        struct.pack(
+            "<4sHHHHHHIIIHHHHHII",
+            b"PK\x01\x02",
+            45,
+            45,
+            0x0008,
+            zipfile.ZIP_STORED,
+            0,
+            0,
+            0,
+            0,
+            0,
+            len(fname),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        )
+        + fname
+    )
+    cd2 = (
+        struct.pack(
+            "<4sHHHHHHIIIHHHHHII",
+            b"PK\x01\x02",
+            20,
+            20,
+            0,
+            zipfile.ZIP_STORED,
+            0,
+            0,
+            crc2,
+            len(payload2),
+            len(payload2),
+            len(fname2),
+            0,
+            0,
+            0,
+            0,
+            0,
+            local_hdr2_off,
+        )
+        + fname2
+    )
+    cd = cd1 + cd2
+    eocd = struct.pack("<4sHHHHIIH", b"PK\x05\x06", 0, 0, 2, 2, len(cd), cd_off, 0)
+    return local_hdr + data_desc + local_hdr2 + cd + eocd
+
+
+def test_prepare_source_zip64_extensible_sector_and_streaming_empty_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ZIP64 extensible data sectors are screened/rejected; streaming ZIP64 empty files pass."""
+    upstream_src = "".join(
+        f"scalar f{i}(scalar x) {{ return x * {i} + 1; }}\n" for i in range(40)
+    )
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text(S.fingerprint(upstream_src.encode()) + "\n")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    # 1. Clean ZIP64 with empty extensible data sector passes.
+    clean_z64 = tmp_path / "z64_clean"
+    clean_z64.mkdir()
+    (clean_z64 / "clean.zip").write_bytes(_build_zip64_with_ext_sector(b""))
+    assert S.prepare_source(clean_z64) is None
+
+    # 2. ZIP64 with hidden ELF / opaque extensible data sector is rejected.
+    ext_elf = tmp_path / "z64_ext_elf"
+    ext_elf.mkdir()
+    (ext_elf / "elf.zip").write_bytes(
+        _build_zip64_with_ext_sector(b"\x7fELF" + b"\x00" * 32)
+    )
+    rej = S.prepare_source(ext_elf)
+    assert rej is not None and "unsupported or unreadable archive" in rej
+
+    # 3. ZIP64 with upstream source in extensible data sector is caught as copy.
+    ext_copy = tmp_path / "z64_ext_copy"
+    ext_copy.mkdir()
+    (ext_copy / "copy.zip").write_bytes(
+        _build_zip64_with_ext_sector(upstream_src.encode())
+    )
+    rej_copy = S.prepare_source(ext_copy)
+    assert rej_copy is not None and "upstream" in rej_copy
+
+    # 4. Malformed ZIP64 with zip64_size < 44 is rejected.
+    bad_z64_size = tmp_path / "z64_bad_size"
+    bad_z64_size.mkdir()
+    (bad_z64_size / "bad.zip").write_bytes(
+        _build_zip64_with_ext_sector(b"", zip64_size_override=20)
+    )
+    rej_bad_size = S.prepare_source(bad_z64_size)
+    assert (
+        rej_bad_size is not None and "unsupported or unreadable archive" in rej_bad_size
+    )
+
+    # 5. Streaming ZIP64 empty file with 24-byte PK\x07\x08 descriptor passes (no false #gap).
+    stream_app = tmp_path / "z64_stream_empty"
+    stream_app.mkdir()
+    stream_zip = _build_streaming_zip64_empty_file()
+    with zipfile.ZipFile(io.BytesIO(stream_zip), "r") as z:
+        assert z.read("empty.txt") == b""
+        assert z.read("ok.txt") == b"hi\n"
+    (stream_app / "stream.zip").write_bytes(stream_zip)
+    assert S.prepare_source(stream_app) is None
+
+
+def test_prepare_source_multimember_decompression_is_linear_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Many concatenated empty gzip/zstd/bz2/xz members decode in O(N) time without quadratic copies."""
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text("")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    app = tmp_path / "multimember_linear"
+    app.mkdir()
+    (app / "many.gz").write_bytes(gzip.compress(b"") * 15000 + gzip.compress(b"ok\n"))
+    (app / "many.zst").write_bytes(
+        _compress_zstd(b"") * 10000 + _compress_zstd(b"ok\n")
+    )
+    (app / "many.bz2").write_bytes(bz2.compress(b"") * 3000 + bz2.compress(b"ok\n"))
+    (app / "many.xz").write_bytes(
+        lzma.compress(b"", format=lzma.FORMAT_XZ) * 2000
+        + lzma.compress(b"ok\n", format=lzma.FORMAT_XZ)
+    )
+
+    t0 = time.monotonic()
+    assert S.prepare_source(app) is None
+    elapsed = time.monotonic() - t0
+    assert elapsed < 3.0, (
+        f"multi-member archive screening took too long ({elapsed:.2f}s)"
+    )

@@ -78,11 +78,22 @@ def normalise(
     install_re = _install(install) if install else None
     host_re = re.compile(rf"\b{re.escape(host)}\b") if host else None
     lines = text.replace("\r\n", "\n").replace("\x00", "").split("\n")
+    banner_end: dict[int, int] = {}
+    open_banner: int | None = None
+    for idx, line in enumerate(lines):
+        if _BANNER_TOP.match(line) and "*/" not in line:
+            open_banner = idx
+        elif open_banner is not None and _BANNER_END.match(line):
+            banner_end[open_banner] = idx
+            open_banner = None
     out = []
-    in_banner = False
     in_stack = 0  # "=====" lines of the stack trace seen so far
     in_timings = False
-    for line in lines:
+    idx = 0
+    n_lines = len(lines)
+    while idx < n_lines:
+        line = lines[idx]
+        idx += 1
         if in_timings:
             m = _TIMING.match(line)
             if m:
@@ -101,12 +112,8 @@ def normalise(
                 if in_stack > 2:
                     in_stack = 0
             continue
-        if _BANNER_TOP.match(line):
-            in_banner = True
-            continue
-        if in_banner:
-            if _BANNER_END.match(line):
-                in_banner = False
+        if (idx - 1) in banner_end:
+            idx = banner_end[idx - 1] + 1
             continue
         if (
             _DROP.match(line)

@@ -56,7 +56,7 @@ TRANSIENT_LAUNCH_ERRNOS = frozenset(
 LAUNCH_MAX_RETRIES = 4
 LAUNCH_BACKOFF_BASE = 0.05
 
-LOGS = [r"(.*/)?log\..*"]
+LOGS = [r"(.*/)?log\.[^/]*"]
 MPIRUN = "/usr/bin/mpirun"
 MAX_FILE_BYTES = 4 << 30  # a written file larger than this is not compared
 MAX_STREAM_BYTES = (

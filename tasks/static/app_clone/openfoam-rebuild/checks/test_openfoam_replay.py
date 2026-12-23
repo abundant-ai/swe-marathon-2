@@ -119,6 +119,27 @@ def test_exit_code_counts_where_its_own_check_was_dropped(dataset):
 
 def test_log_files_are_ignored(dataset):
     assert failing(replay(dataset, GOOD + "echo noise > log.prog\n")) == set()
+    assert (
+        failing(replay(dataset, GOOD + "mkdir -p sub && echo noise > sub/log.prog\n"))
+        == set()
+    )
+
+
+def test_log_directory_cannot_hide_extra_files(dataset):
+    """Files inside a log.* directory or symlinks named log.* must fail the files gate."""
+    res_dir = replay(dataset, GOOD + "mkdir -p log.mesh && echo x > log.mesh/points\n")
+    assert failing(res_dir) == set(CHECKS)
+    assert "log.mesh/points" in res_dir["files"][1]
+
+    res_nested = replay(
+        dataset, GOOD + "mkdir -p sub/log.foo && echo x > sub/log.foo/bar\n"
+    )
+    assert failing(res_nested) == set(CHECKS)
+    assert "sub/log.foo/bar" in res_nested["files"][1]
+
+    res_symlink = replay(dataset, GOOD + "ln -s system log.dir\n")
+    assert failing(res_symlink) == set(CHECKS)
+    assert "log.dir" in res_symlink["files"][1]
 
 
 def test_timeout_fails_every_check(dataset, monkeypatch):
