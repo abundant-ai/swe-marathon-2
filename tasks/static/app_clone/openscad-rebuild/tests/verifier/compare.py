@@ -624,28 +624,54 @@ def cmp_raster(g, c, ext):
     return cmp_image(ig, ic, 0.99, 0.05)
 
 
-def _decode_png_rgb(b, label):
+def _decode_png_rgba(b, label):
     from PIL import Image
     if not b.startswith(PNG_SIGNATURE):
-        return None, f"{label}: not a PNG (missing PNG signature)"
+        return None, 0, f"{label}: not a PNG (missing PNG signature)"
     try:
         img = Image.open(io.BytesIO(b))
         if img.format != "PNG":
-            return None, f"{label}: not a PNG (format={img.format!r})"
+            return None, 0, f"{label}: not a PNG (format={img.format!r})"
+        n_frames = int(getattr(img, "n_frames", 1))
         img.load()
-        return img.convert("RGB"), ""
+        return img.convert("RGBA"), n_frames, ""
     except Exception as e:  # noqa: BLE001
-        return None, f"{label}: unreadable PNG ({e})"
+        return None, 0, f"{label}: unreadable PNG ({e})"
+
+
+def _composite_rgb(rgba, bg_rgba):
+    from PIL import Image
+    bg = Image.new("RGBA", rgba.size, bg_rgba)
+    return Image.alpha_composite(bg, rgba).convert("RGB")
 
 
 def cmp_png(g, c):
-    ic, err_c = _decode_png_rgb(c, "candidate")
-    if ic is None:
+    ic_rgba, c_frames, err_c = _decode_png_rgba(c, "candidate")
+    if ic_rgba is None:
         return False, err_c
-    ig, err_g = _decode_png_rgb(g, "gold")
-    if ig is None:
+    ig_rgba, g_frames, err_g = _decode_png_rgba(g, "gold")
+    if ig_rgba is None:
         raise GraderError(err_g)
-    return cmp_image(ig, ic, 0.97, 0.06)
+    if g_frames == 1 and c_frames != 1:
+        return False, f"candidate: animated/multi-frame PNG ({c_frames} frames) vs static gold"
+    # Composite over both white and black backgrounds so transparent pixels (e.g. alpha=0) cannot pass.
+    ok_w, det_w = cmp_image(
+        _composite_rgb(ig_rgba, (255, 255, 255, 255)),
+        _composite_rgb(ic_rgba, (255, 255, 255, 255)),
+        0.97,
+        0.06,
+    )
+    if not ok_w:
+        return False, f"on-white: {det_w}"
+    ok_b, det_b = cmp_image(
+        _composite_rgb(ig_rgba, (0, 0, 0, 255)),
+        _composite_rgb(ic_rgba, (0, 0, 0, 255)),
+        0.97,
+        0.06,
+    )
+    if not ok_b:
+        return False, f"on-black: {det_b}"
+    return True, det_w
 
 
 # ------------------------------------------------------------------ dispatch

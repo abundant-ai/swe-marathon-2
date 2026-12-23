@@ -198,7 +198,7 @@ weight = 0.093750
 [[criterion]]
 id = "view_controls.8"
 description = """
-[Camera presets, display toggles, mouse and viewport copies. Setup: `gear.scad` after F5. Perform each action identically in both (same keys; drags and scrolls with `xdotool` at the same point of each 3D view, same distances).] Edit > Copy Viewport Rotation, Translation and Distance put the same text on the clipboard as the reference's (run `/cua/bin/show clip` after each copy).
+[Camera presets, display toggles, mouse and viewport copies. Setup: `gear.scad` after F5. Perform each action identically in both (same keys; drags and scrolls with `xdotool` at the same point of each 3D view, same distances).] Edit > Copy Viewport Rotation, Translation and Distance put the same text on the clipboard as the reference's (run `/cua/bin/show clip-raw` after each copy).
 """
 type = "binary"
 weight = 0.093750

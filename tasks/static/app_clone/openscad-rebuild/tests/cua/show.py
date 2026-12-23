@@ -10,10 +10,11 @@ subcommand prints the submission's side, the reference's side and a RESULT line.
                               cache and backup lines left out; folders as {WORK}, {HOME})
   show clip-raw [LINES]       exact clipboard text of each program (preserves final newline and
                               whitespace; no console-noise filtering; use for editor text)
-  show clip-tail [LINES]      like clip, showing the last LINES lines of each clipboard
+  show clip-tail [LINES]      like clip, comparing and showing only the last LINES lines
   show file PATH [LINES]      a file each program wrote: size, type, first lines, decoded PNG
-                              pixel comparison for .png, mesh validation for .stl/.off/.obj
-  show png PATH               decode both PNGs, verify format/dimensions, compare pixels tolerantly
+                              pixel comparison for .png, mesh validation for .stl/.off/.obj,
+                              semantic JSON comparison for .json
+  show png PATH               decode both PNGs, verify format/dimensions/alpha, compare pixels
   show ls [PATH]              the files in each program's working folder (or a subfolder)
   show pdf PATH               page count and page size of a PDF from each program
   show zip PATH MEMBER [LINES]  first lines of one member of a zip (3MF) from each program
@@ -22,11 +23,13 @@ subcommand prints the submission's side, the reference's side and a RESULT line.
   show procs                  how many processes of each program are running
 
 PATH is relative to the working folders /cua/sub and /cua/ref. Submission-side enumeration and
-reads run under UID 10001 and resolve every path component via dir_fd + O_NOFOLLOW relative to
-a trusted directory descriptor, completely separate from reference-side reads.
+reads run under UID 10001 using JSON+base64 IPC (never pickle) and resolve every path component
+via dir_fd + O_NOFOLLOW relative to a trusted directory descriptor, completely separate from
+reference-side reads.
 """
 from __future__ import annotations
 
+import base64
 import difflib
 import errno
 import hashlib
@@ -34,13 +37,14 @@ import io
 import json
 import math
 import os
-import pickle
 import re
 import stat
 import struct
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 
 SIDES = (("SUBMISSION", "/cua/sub", "/cua/home-sub", ":2"), ("REFERENCE", "/cua/ref", "/cua/home-ref", ":3"))
 SUB_UID = int(os.environ.get("OPENSCAD_SUB_UID", "10001"))
@@ -55,6 +59,7 @@ PNG_SIG = b"\x89PNG\r\n\x1a\n"
 NOISE = re.compile(r"^\s*(Total rendering time|Rendering finished|Geometries in cache|Geometry cache size"
                    r"|CGAL Polyhedrons in cache|CGAL cache size|Saved backup file)")
 PLACES = (("/cua/home-sub", "{HOME}"), ("/cua/home-ref", "{HOME}"), ("/cua/sub", "{WORK}"), ("/cua/ref", "{WORK}"))
+UUID_ATTR = re.compile(r'\b((?:[A-Za-z0-9_]+:)?UUID)="[0-9a-fA-F-]{36}"')
 
 
 def as_compared(text: str) -> tuple[str, int]:
@@ -67,8 +72,32 @@ def as_compared(text: str) -> tuple[str, int]:
     return "\n".join(kept), len(rows) - len(kept)
 
 
+def _encode_ipc(val):
+    if isinstance(val, bytes):
+        return {"__b64__": base64.b64encode(val).decode("ascii")}
+    if isinstance(val, tuple):
+        return {"__tuple__": [_encode_ipc(x) for x in val]}
+    if isinstance(val, list):
+        return [_encode_ipc(x) for x in val]
+    if isinstance(val, dict):
+        return {str(k): _encode_ipc(v) for k, v in val.items()}
+    return val
+
+
+def _decode_ipc(val):
+    if isinstance(val, dict):
+        if len(val) == 1 and "__b64__" in val:
+            return base64.b64decode(val["__b64__"])
+        if len(val) == 1 and "__tuple__" in val:
+            return tuple(_decode_ipc(x) for x in val["__tuple__"])
+        return {k: _decode_ipc(v) for k, v in val.items()}
+    if isinstance(val, list):
+        return [_decode_ipc(x) for x in val]
+    return val
+
+
 def _run_as_submission(fn, *args):
-    """Run fn(*args) in a forked child dropped to SUB_UID when running as root."""
+    """Run fn(*args) in a forked child dropped to SUB_UID using JSON+base64 IPC (never pickle)."""
     if os.geteuid() != 0 or SUB_UID <= 0:
         return fn(*args)
     r, w = os.pipe()
@@ -79,11 +108,11 @@ def _run_as_submission(fn, *args):
             os.setgroups([])
             os.setgid(SUB_UID)
             os.setuid(SUB_UID)
-            payload = (True, fn(*args))
+            payload = {"ok": True, "val": _encode_ipc(fn(*args))}
         except BaseException as e:  # noqa: BLE001
-            payload = (False, f"{type(e).__name__}: {e}")
+            payload = {"ok": False, "val": f"{type(e).__name__}: {e}"}
         with os.fdopen(w, "wb") as f:
-            f.write(pickle.dumps(payload))
+            f.write(json.dumps(payload).encode("utf-8"))
         os._exit(0)
     os.close(w)
     with os.fdopen(r, "rb") as f:
@@ -91,10 +120,13 @@ def _run_as_submission(fn, *args):
     os.waitpid(pid, 0)
     if not buf:
         raise OSError("confined submission reader terminated unexpectedly")
-    ok, val = pickle.loads(buf)
-    if not ok:
-        raise OSError(val)
-    return val
+    try:
+        msg = json.loads(buf.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as e:
+        raise OSError(f"invalid submission reader IPC payload: {e}") from e
+    if not msg.get("ok"):
+        raise OSError(str(msg.get("val", "confined submission reader failed")))
+    return _decode_ipc(msg.get("val"))
 
 
 def _split_safe_rel(rel: str, *, allow_root: bool = False) -> tuple[list[str] | None, str]:
@@ -329,35 +361,62 @@ def compare_texts(texts: list[str | None], lines: int, *, use_tail: bool = False
             print("\n".join(d))
 
 
+def _composite_rgb(rgba, bg_rgba):
+    from PIL import Image
+    return Image.alpha_composite(Image.new("RGBA", rgba.size, bg_rgba), rgba).convert("RGB")
+
+
 def decode_png(data: bytes):
-    """Verify PNG container signature/format and fully decode to RGB Image + summary string."""
+    """Verify PNG container signature/format/single-frame and fully decode to RGBA Image + summary."""
     if not data.startswith(PNG_SIG):
-        return None, "not a PNG (missing 8-byte PNG signature)"
+        return None, 0, "not a PNG (missing 8-byte PNG signature)"
     try:
         from PIL import Image
     except ImportError:
-        return None, "PIL unavailable to decode PNG"
+        return None, 0, "PIL unavailable to decode PNG"
     try:
         img = Image.open(io.BytesIO(data))
         if img.format != "PNG":
-            return None, f"not a PNG (detected format {img.format!r})"
+            return None, 0, f"not a PNG (detected format {img.format!r})"
+        n_frames = int(getattr(img, "n_frames", 1))
         orig_mode = img.mode
         img.load()
-        rgb = img.convert("RGB")
+        rgba = img.convert("RGBA")
     except Exception as e:  # noqa: BLE001
-        return None, f"PNG decode failed: {e}"
+        return None, 0, f"PNG decode failed: {e}"
     try:
         import numpy as np
-        arr = np.asarray(rgb, dtype=int)
+        arr = np.asarray(_composite_rgb(rgba, (255, 255, 255, 255)), dtype=int)
         bg = arr[0, 0]
         fg = int((np.abs(arr - bg).sum(axis=2) > 24).sum())
         total = arr.shape[0] * arr.shape[1]
         pct = (100.0 * fg / total) if total else 0.0
-        summary = (f"decoded PNG: {rgb.width}x{rgb.height} ({orig_mode}), "
+        alpha = np.asarray(rgba, dtype=int)[:, :, 3]
+        min_a = int(alpha.min()) if alpha.size else 255
+        summary = (f"decoded PNG: {rgba.width}x{rgba.height} ({orig_mode}, frames={n_frames}, min_alpha={min_a}), "
                    f"bg=({int(bg[0])},{int(bg[1])},{int(bg[2])}), foreground={fg}/{total} px ({pct:.1f}%)")
     except ImportError:
-        summary = f"decoded PNG: {rgb.width}x{rgb.height} ({orig_mode})"
-    return rgb, summary
+        summary = f"decoded PNG: {rgba.width}x{rgba.height} ({orig_mode}, frames={n_frames})"
+    return rgba, n_frames, summary
+
+
+def _compare_rgb_pair(sub_rgb, ref_rgb, *, iou_min: float, col_max: float) -> tuple[bool, str]:
+    import numpy as np
+    as_ = np.asarray(sub_rgb, dtype=int)
+    ar = np.asarray(ref_rgb, dtype=int)
+    bgs, bgr = as_[0, 0], ar[0, 0]
+    bg_diff = float(np.abs(bgs - bgr).max()) / 255.0
+    ms = np.abs(as_ - bgs).sum(axis=2) > 24
+    mr = np.abs(ar - bgr).sum(axis=2) > 24
+    union = ms | mr
+    if not union.any():
+        return bg_diff <= col_max, f"both empty, bg_diff={bg_diff:.3f}"
+    if mr.any() and not ms.any():
+        return False, f"submission PNG is blank while reference has {int(mr.sum())} foreground pixels"
+    iou = float((ms & mr).sum()) / float(union.sum())
+    col = float(np.abs(as_ - ar)[union].mean()) / 255.0
+    ok = bg_diff <= col_max and iou >= iou_min and col <= col_max
+    return ok, f"fg_iou={iou:.4f} (min {iou_min:.2f}), colour_diff={col:.3f} (max {col_max:.2f}), bg_diff={bg_diff:.3f}"
 
 
 def compare_png_bytes(
@@ -368,47 +427,49 @@ def compare_png_bytes(
     col_max: float = 0.08,
     size_tol: float = 0.05,
 ) -> tuple[bool, str, str, str]:
-    """Decode and compare two exported PNGs by format, dimensions, and tolerant pixel metrics."""
-    sub_img, sub_info = decode_png(sub_data)
-    ref_img, ref_info = decode_png(ref_data)
-    if sub_img is None or ref_img is None:
+    """Decode and compare two exported PNGs by format, frame count, dimensions, alpha, and pixels."""
+    sub_rgba, sub_frames, sub_info = decode_png(sub_data)
+    ref_rgba, ref_frames, ref_info = decode_png(ref_data)
+    if sub_rgba is None or ref_rgba is None:
         why = []
-        if sub_img is None:
+        if sub_rgba is None:
             why.append(f"submission: {sub_info}")
-        if ref_img is None:
+        if ref_rgba is None:
             why.append(f"reference: {ref_info}")
         return False, "; ".join(why), sub_info, ref_info
-    import numpy as np
+    if ref_frames == 1 and sub_frames != 1:
+        return False, f"submission is multi-frame PNG ({sub_frames} frames) vs static reference", sub_info, ref_info
     from PIL import Image
 
-    sw, sh = sub_img.size
-    rw, rh = ref_img.size
+    sw, sh = sub_rgba.size
+    rw, rh = ref_rgba.size
     resized_note = ""
     if (sw, sh) != (rw, rh):
         if rw == 0 or rh == 0 or abs(sw - rw) / rw > size_tol or abs(sh - rh) / rh > size_tol:
             return False, f"dimensions differ: {sw}x{sh} vs {rw}x{rh}", sub_info, ref_info
-        sub_cmp = sub_img.resize((rw, rh), Image.Resampling.LANCZOS)
+        sub_cmp = sub_rgba.resize((rw, rh), Image.Resampling.LANCZOS)
         resized_note = f" (resized {sw}x{sh}->{rw}x{rh})"
     else:
-        sub_cmp = sub_img
+        sub_cmp = sub_rgba
 
-    as_ = np.asarray(sub_cmp, dtype=int)
-    ar = np.asarray(ref_img, dtype=int)
-    bgs, bgr = as_[0, 0], ar[0, 0]
-    bg_diff = float(np.abs(bgs - bgr).max()) / 255.0
-    ms = np.abs(as_ - bgs).sum(axis=2) > 24
-    mr = np.abs(ar - bgr).sum(axis=2) > 24
-    union = ms | mr
-    if not union.any():
-        ok = bg_diff <= col_max
-        return ok, f"both empty, bg_diff={bg_diff:.3f}{resized_note}", sub_info, ref_info
-    if mr.any() and not ms.any():
-        return False, f"submission PNG is blank while reference has {int(mr.sum())} foreground pixels{resized_note}", sub_info, ref_info
-    iou = float((ms & mr).sum()) / float(union.sum())
-    col = float(np.abs(as_ - ar)[union].mean()) / 255.0
-    ok = bg_diff <= col_max and iou >= iou_min and col <= col_max
-    detail = f"fg_iou={iou:.4f} (min {iou_min:.2f}), colour_diff={col:.3f} (max {col_max:.2f}), bg_diff={bg_diff:.3f}{resized_note}"
-    return ok, detail, sub_info, ref_info
+    # Composite RGBA over both white and black backgrounds so transparent PNGs cannot bypass comparison.
+    ok_w, det_w = _compare_rgb_pair(
+        _composite_rgb(sub_cmp, (255, 255, 255, 255)),
+        _composite_rgb(ref_rgba, (255, 255, 255, 255)),
+        iou_min=iou_min,
+        col_max=col_max,
+    )
+    if not ok_w:
+        return False, f"on-white: {det_w}{resized_note}", sub_info, ref_info
+    ok_b, det_b = _compare_rgb_pair(
+        _composite_rgb(sub_cmp, (0, 0, 0, 255)),
+        _composite_rgb(ref_rgba, (0, 0, 0, 255)),
+        iou_min=iou_min,
+        col_max=col_max,
+    )
+    if not ok_b:
+        return False, f"on-black: {det_b}{resized_note}", sub_info, ref_info
+    return True, f"{det_w}{resized_note}", sub_info, ref_info
 
 
 def _update_bounds(bounds: list[list[float]] | None, x: float, y: float, z: float) -> list[list[float]]:
@@ -444,6 +505,19 @@ def _tri_area_vol(p0: tuple[float, float, float], p1: tuple[float, float, float]
     return area, vol
 
 
+def _json_strict_equal(a, b) -> bool:
+    """Strict JSON structural equality where bool is never equal to int (true != 1, false != 0)."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_json_strict_equal(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_json_strict_equal(x, y) for x, y in zip(a, b))
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return a == b
+    return type(a) is type(b) and a == b
+
+
 def inspect_mesh(ext: str, data: bytes) -> dict:
     """Validate STL, OFF, or OBJ mesh records, finite coordinates, face indices, area, volume, and bounds."""
     bounds: list[list[float]] | None = None
@@ -474,30 +548,75 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
         txt = text_of(data)
         if txt is None or not txt.lstrip().lower().startswith("solid"):
             return {"ok": False, "error": "invalid STL (neither valid binary record length nor ASCII solid)"}
-        if "endsolid" not in txt.lower():
-            return {"ok": False, "error": "ASCII STL missing endsolid"}
-        verts: list[tuple[float, float, float]] = []
-        for line in txt.splitlines():
-            s = line.strip()
-            if s.lower().startswith("vertex "):
-                parts = s.split()
-                if len(parts) != 4:
-                    return {"ok": False, "error": f"malformed ASCII STL vertex line: {s[:60]}"}
-                try:
-                    x, y, z = float(parts[1]), float(parts[2]), float(parts[3])
-                except ValueError:
-                    return {"ok": False, "error": f"non-numeric ASCII STL vertex: {s[:60]}"}
-                if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
-                    return {"ok": False, "error": "ASCII STL contains non-finite coordinates"}
-                bounds = _update_bounds(bounds, x, y, z)
-                verts.append((x, y, z))
-        if not verts or len(verts) % 3 != 0:
-            return {"ok": False, "error": f"ASCII STL has invalid vertex count {len(verts)}"}
-        for i in range(0, len(verts), 3):
-            da, dv = _tri_area_vol(verts[i], verts[i + 1], verts[i + 2])
-            total_area += da
-            total_vol += dv
-        return {"ok": True, "kind": "ASCII STL", "faces": len(verts) // 3, "bounds": bounds,
+        state = "start"
+        faces = 0
+        tri_verts: list[tuple[float, float, float]] = []
+        for raw_line in txt.splitlines():
+            s = raw_line.strip()
+            if not s:
+                continue
+            parts = s.split()
+            head_tok = parts[0].lower()
+            if state == "start":
+                if head_tok != "solid":
+                    return {"ok": False, "error": "ASCII STL must start with solid"}
+                state = "solid"
+            elif state == "solid":
+                if head_tok == "facet":
+                    if len(parts) != 5 or parts[1].lower() != "normal":
+                        return {"ok": False, "error": f"malformed ASCII STL facet line: {s[:60]}"}
+                    try:
+                        nvals = [float(parts[2]), float(parts[3]), float(parts[4])]
+                    except ValueError:
+                        return {"ok": False, "error": f"non-numeric ASCII STL normal: {s[:60]}"}
+                    if not all(math.isfinite(v) for v in nvals):
+                        return {"ok": False, "error": "ASCII STL contains non-finite normal"}
+                    state = "facet"
+                elif head_tok == "endsolid":
+                    state = "done"
+                else:
+                    return {"ok": False, "error": f"unexpected ASCII STL line outside facet: {s[:60]}"}
+            elif state == "facet":
+                if len(parts) == 2 and parts[0].lower() == "outer" and parts[1].lower() == "loop":
+                    tri_verts = []
+                    state = "loop"
+                else:
+                    return {"ok": False, "error": f"ASCII STL expected 'outer loop', got: {s[:60]}"}
+            elif state == "loop":
+                if head_tok == "vertex":
+                    if len(parts) != 4:
+                        return {"ok": False, "error": f"malformed ASCII STL vertex line: {s[:60]}"}
+                    try:
+                        x, y, z = float(parts[1]), float(parts[2]), float(parts[3])
+                    except ValueError:
+                        return {"ok": False, "error": f"non-numeric ASCII STL vertex: {s[:60]}"}
+                    if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+                        return {"ok": False, "error": "ASCII STL contains non-finite coordinates"}
+                    bounds = _update_bounds(bounds, x, y, z)
+                    tri_verts.append((x, y, z))
+                elif head_tok == "endloop" and len(parts) == 1:
+                    if len(tri_verts) != 3:
+                        return {"ok": False, "error": f"ASCII STL facet has {len(tri_verts)} vertices (expected 3)"}
+                    da, dv = _tri_area_vol(tri_verts[0], tri_verts[1], tri_verts[2])
+                    total_area += da
+                    total_vol += dv
+                    faces += 1
+                    state = "after_loop"
+                else:
+                    return {"ok": False, "error": f"unexpected ASCII STL line in loop: {s[:60]}"}
+            elif state == "after_loop":
+                if head_tok == "endfacet" and len(parts) == 1:
+                    state = "solid"
+                else:
+                    return {"ok": False, "error": f"ASCII STL expected 'endfacet', got: {s[:60]}"}
+            elif state == "done":
+                if head_tok == "solid":
+                    state = "solid"
+                else:
+                    return {"ok": False, "error": f"trailing garbage after endsolid: {s[:60]}"}
+        if state != "done" or faces == 0:
+            return {"ok": False, "error": f"ASCII STL incomplete or empty (state={state}, faces={faces})"}
+        return {"ok": True, "kind": "ASCII STL", "faces": faces, "bounds": bounds,
                 "area": total_area, "volume": total_vol}
 
     if ext == "off":
@@ -558,10 +677,12 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
             return {"ok": False, "error": "OBJ file is binary/unreadable"}
         vlist = []
         nf = 0
-        for line in txt.splitlines():
-            s = line.strip()
-            if s.startswith("v "):
-                parts = s.split()
+        for raw_line in txt.splitlines():
+            s = raw_line.split("#", 1)[0].strip()
+            if not s:
+                continue
+            parts = s.split()
+            if parts[0] == "v":
                 if len(parts) < 4:
                     return {"ok": False, "error": "OBJ malformed vertex"}
                 try:
@@ -572,15 +693,21 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
                     return {"ok": False, "error": "OBJ non-finite vertex"}
                 bounds = _update_bounds(bounds, x, y, z)
                 vlist.append((x, y, z))
-            elif s.startswith("f "):
-                parts = s.split()[1:]
-                if len(parts) < 3:
+            elif parts[0] == "f":
+                ftoks = parts[1:]
+                if len(ftoks) < 3:
                     return {"ok": False, "error": "OBJ face has fewer than 3 vertices"}
                 fidx = []
                 nv = len(vlist)
-                for tok in parts:
+                for tok in ftoks:
+                    fields = tok.split("/")
+                    if len(fields) > 3 or not fields[0]:
+                        return {"ok": False, "error": f"OBJ malformed face token {tok!r}"}
                     try:
-                        vi = int(tok.split("/", 1)[0])
+                        vi = int(fields[0])
+                        for extra_f in fields[1:]:
+                            if extra_f:
+                                int(extra_f)
                     except ValueError:
                         return {"ok": False, "error": f"OBJ malformed face token {tok!r}"}
                     if vi == 0 or (vi > 0 and vi > nv) or (vi < 0 and -vi > nv):
@@ -622,11 +749,19 @@ def _meshes_match(ms: dict, mr: dict, rel_bounds: float = 0.01, rel_geom: float 
 
 
 def cmd_titles(_: list[str]) -> None:
-    names = []
+    names: list[list[str] | None] = []
+    errors: list[str] = []
     for name, _root, _home, disp in SIDES:
         print(f"--- {name}")
+        ok, out, err = run_checked(["xdotool", "search", "--onlyvisible", "--class", "openscad"], disp)
+        # xdotool search exits 1 with empty stderr when no matching window exists (clean empty result).
+        if not ok and err != "exit 1":
+            print(f"(display unavailable: {err})")
+            errors.append(f"{name}: {err}")
+            names.append(None)
+            continue
         mine = []
-        for wid in run(["xdotool", "search", "--onlyvisible", "--class", "openscad"], disp).split():
+        for wid in out.split():
             title = run(["xdotool", "getwindowname", wid], disp).strip()
             geo = " ".join(run(["xdotool", "getwindowgeometry", wid], disp).split()[2:])
             if title:
@@ -635,7 +770,12 @@ def cmd_titles(_: list[str]) -> None:
         if not mine:
             print("(no visible window)")
         names.append(sorted(mine))
-    result(names[0] == names[1] and bool(names[0]), "(window titles)")
+    if errors:
+        result_status("UNAVAILABLE", f"(window query failed: {', '.join(errors)})")
+    elif names[0] == names[1] and not names[0]:
+        result(True, "(no visible window on either side)")
+    else:
+        result(names[0] == names[1], "(window titles)")
 
 
 def _do_clip(args: list[str], *, raw_mode: bool = False, use_tail: bool = False) -> None:
@@ -675,7 +815,20 @@ def _do_clip(args: list[str], *, raw_mode: bool = False, use_tail: bool = False)
             print("(empty)")
         result_status("EMPTY", "(both clipboards are empty after ignoring timing/cache lines)")
         return
-    compare_texts(texts, lines, use_tail=use_tail)
+    if use_tail:
+        # Compare ONLY the displayed normalized tail slice so earlier omitted console history
+        # does not cause a false mismatch on identical latest runs.
+        sliced: list[str | None] = []
+        omitted = []
+        for t in texts:
+            rows = (t or "").splitlines()
+            omitted.append(max(0, len(rows) - lines))
+            sliced.append("\n".join(rows[-lines:]) if rows else "")
+        if any(omitted):
+            print(f"(tail comparison: omitted {omitted[0]} and {omitted[1]} earlier lines; comparing last {lines} lines)")
+        compare_texts(sliced, lines, use_tail=False)
+        return
+    compare_texts(texts, lines, use_tail=False)
 
 
 def cmd_clip(args: list[str]) -> None:
@@ -765,7 +918,7 @@ def cmd_file(args: list[str]) -> None:
         except ValueError as e:
             result(False, f"(invalid JSON: {e})")
             return
-        if js == jr:
+        if _json_strict_equal(js, jr):
             result(True, "(equivalent JSON)")
         else:
             result(False, "(JSON values differ)")
@@ -822,21 +975,39 @@ def cmd_pdf(args: list[str]) -> None:
 
 def cmd_zip(args: list[str]) -> None:
     rel, member, lines = args[0], args[1], int(args[2]) if len(args) > 2 else 12
+    is_3mf_model = rel.lower().endswith(".3mf") and member.lower().endswith(".model")
     texts: list[str | None] = []
+    units: list[str | None] = []
     for name, root, _home, _disp in SIDES:
         data, info, _sha = read_side(name, root, rel, MAX_BINARY_READ)
         print(f"--- {name} {rel}: {info}")
         if data is None:
             texts.append(None)
+            units.append(None)
             continue
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 print("members: " + ", ".join(sorted(z.namelist())[:20]))
                 with z.open(member) as mf:
-                    texts.append(mf.read(MAX_READ).decode("utf-8", errors="replace"))
-        except (zipfile.BadZipFile, KeyError, RuntimeError) as e:
+                    raw_txt = mf.read(MAX_READ).decode("utf-8", errors="replace")
+        except (zipfile.BadZipFile, KeyError, RuntimeError, zlib.error, EOFError, OSError) as e:
             print(f"(cannot read {member}: {type(e).__name__})")
             texts.append(None)
+            units.append(None)
+            continue
+        if is_3mf_model:
+            try:
+                root_el = ET.fromstring(raw_txt)
+                unit = root_el.attrib.get("unit", "millimeter")
+                print(f"unit: {unit}")
+                units.append(unit)
+            except ET.ParseError:
+                print("unit: (unparseable XML)")
+                units.append(None)
+            raw_txt = UUID_ATTR.sub(r'\1="{UUID}"', raw_txt)
+        texts.append(raw_txt)
+    if is_3mf_model:
+        print(f"3MF units: submission={units[0]!r}, reference={units[1]!r}")
     compare_texts(texts, lines)
 
 

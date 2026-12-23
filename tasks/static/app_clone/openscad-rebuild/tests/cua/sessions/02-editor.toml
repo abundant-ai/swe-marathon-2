@@ -60,7 +60,7 @@ weight = 0.125000
 [[criterion]]
 id = "editor.7"
 description = """
-[Editing: highlighting, folding, find and replace, comments, nudging, undo. Setup: `enclosure.scad`. To compare the editors' text, press Ctrl+A then Ctrl+C in each editor and run `/cua/bin/show clip-raw 80`.] Alt+Up twice with the cursor in the number of `wall = 2` gives the same number as the reference (nudging).
+[Editing: highlighting, folding, find and replace, comments, nudging, undo. Setup: `enclosure.scad`. To compare the editors' text, press Ctrl+A then Ctrl+C in each editor and run `/cua/bin/show clip-raw 80`.] With the caret placed immediately after `2` (before `;`) in `wall = 2;` and no text selected, pressing Alt+Up twice gives the same number as the reference (nudging).
 """
 type = "binary"
 weight = 0.125000

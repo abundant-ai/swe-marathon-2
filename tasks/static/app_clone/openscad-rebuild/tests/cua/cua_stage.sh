@@ -38,7 +38,7 @@ chown 10001:10001 /cua/home-sub/.Xauthority; chmod 600 /cua/home-sub/.Xauthority
 
 # The agent's desktop; Computer1 reuses a display that is already up.
 # Keep the combined desktop framebuffer private from UID 10001 (no shared framebuffer dir).
-rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
+rm -rf /tmp/.X1-lock /tmp/.X11-unix/X1
 setsid nohup Xvfb :1 -screen 0 "${W}x${H}x24" -auth /cua/x/server1.xauth -nolisten tcp \
   >/cua/x/xvfb1.log 2>&1 </dev/null &
 for _ in $(seq 100); do [ -S /tmp/.X11-unix/X1 ] && break; sleep 0.1; done
@@ -51,7 +51,7 @@ cat > /cua/bin/nested <<EOF
 n=\$1; title=\$2; x=\$3
 export XAUTHORITY=/cua/x/root.xauth
 if ! DISPLAY=:\$n xdpyinfo >/dev/null 2>&1; then
-  rm -f "/tmp/.X\${n}-lock" "/tmp/.X11-unix/X\${n}"
+  rm -rf "/tmp/.X\${n}-lock" "/tmp/.X11-unix/X\${n}"
   DISPLAY=:1 setsid nohup Xephyr :\$n -screen ${NW}x${NH} -title "\$title" -auth /cua/x/server\$n.xauth \\
     -nolisten tcp -no-host-grab >/cua/x/xephyr\$n.log 2>&1 </dev/null &
   for _ in \$(seq 100); do DISPLAY=:\$n xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
@@ -80,7 +80,8 @@ cat > /cua/bin/reset <<'EOF'
 # X cookies are generated for :2 and :3, and both programs start from fresh copies of the models
 # and empty settings.
 pkill -KILL -u 10001; pkill -KILL -f '[/]opt/gold/bin/openscad'; pkill -KILL -f 'Xephyr :[23]'; sleep 1
-rm -f /tmp/.X2-lock /tmp/.X3-lock /tmp/.X11-unix/X2 /tmp/.X11-unix/X3
+rm -rf /tmp/.X2-lock /tmp/.X3-lock /tmp/.X11-unix/X2 /tmp/.X11-unix/X3
+find /tmp /var/tmp /dev/shm -mindepth 1 -xdev -uid 10001 -delete 2>/dev/null || true
 for side in sub ref; do
   find /cua/$side -mindepth 1 -delete; cp -r /cua/models/. /cua/$side/
   find /cua/home-$side -mindepth 1 -delete

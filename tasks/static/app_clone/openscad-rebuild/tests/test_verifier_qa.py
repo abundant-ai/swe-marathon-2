@@ -10,6 +10,7 @@ import struct
 import subprocess
 import sys
 import types
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -125,6 +126,30 @@ def test_show_submission_and_reference_reads_are_separate(tmp_path: Path) -> Non
 
 
 # ------------------------------------------------------------------ show.py PNG & mesh & clip
+def _make_transparent_png(size=(64, 64), bg=(255, 255, 229), fg_box=(16, 16, 48, 48), fg_color=(70, 130, 180)) -> bytes:
+    img = Image.new("RGBA", size, (*bg, 255))
+    px = img.load()
+    for x in range(fg_box[0], fg_box[2]):
+        for y in range(fg_box[1], fg_box[3]):
+            px[x, y] = (*fg_color, 255)
+    img.putalpha(0)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _make_apng(size=(64, 64), bg=(255, 255, 229), fg_box=(16, 16, 48, 48), fg_color=(70, 130, 180)) -> bytes:
+    f1 = Image.new("RGB", size, bg)
+    px = f1.load()
+    for x in range(fg_box[0], fg_box[2]):
+        for y in range(fg_box[1], fg_box[3]):
+            px[x, y] = fg_color
+    f2 = Image.new("RGB", size, (10, 10, 10))
+    buf = io.BytesIO()
+    f1.save(buf, format="PNG", save_all=True, append_images=[f2], duration=100, loop=0)
+    return buf.getvalue()
+
+
 def test_show_png_pixel_comparison() -> None:
     ref_png = _make_png(compress_level=9)
     sub_same_diff_bytes = _make_png(compress_level=1)
@@ -136,6 +161,16 @@ def test_show_png_pixel_comparison() -> None:
     blank_png = _make_png(fg_box=None)
     ok, detail, _, _ = show.compare_png_bytes(blank_png, ref_png)
     assert not ok and "blank" in detail
+
+    # Transparent PNG (alpha=0 over matching RGB) MUST FAIL!
+    trans_png = _make_transparent_png()
+    ok, detail, _, _ = show.compare_png_bytes(trans_png, ref_png)
+    assert not ok, f"transparent PNG unexpectedly passed: {detail}"
+
+    # Multi-frame animated PNG MUST FAIL against static reference!
+    apng = _make_apng()
+    ok, detail, _, _ = show.compare_png_bytes(apng, ref_png)
+    assert not ok and "multi-frame" in detail
 
     # Wrong shape PNG fails!
     wrong_png = _make_png(fg_box=(2, 2, 18, 18), fg_color=(200, 30, 30))
@@ -194,17 +229,35 @@ def test_show_mesh_validation() -> None:
     # Truncated binary STL fails
     assert not show.inspect_mesh("stl", cube[:-5])["ok"]
 
+    # ASCII STL: proper facet/loop structure passes; bare vertex lines without facet fail
+    ascii_ok = (
+        b"solid t\n"
+        b"  facet normal 0 0 1\n"
+        b"    outer loop\n"
+        b"      vertex 0 0 0\n"
+        b"      vertex 10 0 0\n"
+        b"      vertex 0 10 0\n"
+        b"    endloop\n"
+        b"  endfacet\n"
+        b"endsolid t\n"
+    )
+    ascii_bare = b"solid t\nvertex 0 0 0\nvertex 10 0 0\nvertex 0 10 0\nendsolid t\n"
+    assert show.inspect_mesh("stl", ascii_ok)["ok"]
+    assert not show.inspect_mesh("stl", ascii_bare)["ok"]
+
     # Valid OFF and invalid face index OFF
     off_ok = b"OFF\n3 1 0\n0 0 0\n10 0 0\n0 10 0\n3 0 1 2\n"
     off_bad = b"OFF\n3 1 0\n0 0 0\n10 0 0\n0 10 0\n3 0 1 9\n"
     assert show.inspect_mesh("off", off_ok)["ok"]
     assert not show.inspect_mesh("off", off_bad)["ok"]
 
-    # Valid OBJ and out-of-range OBJ
-    obj_ok = b"v 0 0 0\nv 10 0 0\nv 0 10 0\nf 1 2 3\n"
+    # Valid OBJ (with tabs and comments), out-of-range OBJ, and bad face sub-index (1/abc)
+    obj_ok = b"# comment\nv\t0 0 0\nv 10\t0 0\nv 0 10 0\nf\t1//1 2//1 3//1 # inline\n"
     obj_bad = b"v 0 0 0\nv 10 0 0\nv 0 10 0\nf 1 2 5\n"
+    obj_bad_tok = b"v 0 0 0\nv 10 0 0\nv 0 10 0\nf 1/abc 2 3\n"
     assert show.inspect_mesh("obj", obj_ok)["ok"]
     assert not show.inspect_mesh("obj", obj_bad)["ok"]
+    assert not show.inspect_mesh("obj", obj_bad_tok)["ok"]
 
 
 def test_show_json_semantic_comparison(tmp_path: Path, capsys, monkeypatch) -> None:
@@ -219,10 +272,53 @@ def test_show_json_semantic_comparison(tmp_path: Path, capsys, monkeypatch) -> N
     out = capsys.readouterr().out
     assert "RESULT: SAME (equivalent JSON)" in out
 
+    # Strict bool vs int check: true != 1 and false != 0
+    (sub / "bools.json").write_text('{"flag": 1}\n')
+    (ref / "bools.json").write_text('{"flag": true}\n')
+    show.cmd_file(["bools.json"])
+    out = capsys.readouterr().out
+    assert "RESULT: DIFFERENT (JSON values differ)" in out
+
     (sub / "enclosure.json").write_text('{"parameterSets":{"s1":{"b":9,"a":1}},"fileFormatVersion":"1"}\n')
     show.cmd_file(["enclosure.json"])
     out = capsys.readouterr().out
     assert "RESULT: DIFFERENT (JSON values differ)" in out
+
+
+def test_show_titles_clip_tail_and_zip_3mf(tmp_path: Path, capsys, monkeypatch) -> None:
+    # cmd_titles: clean empty windows on both sides -> SAME; X display error -> UNAVAILABLE
+    with mock.patch.object(show, "run_checked", return_value=(False, "", "exit 1")):
+        show.cmd_titles([])
+    out = capsys.readouterr().out
+    assert "RESULT: SAME (no visible window on either side)" in out
+
+    with mock.patch.object(show, "run_checked", return_value=(False, "", "exit 1: Can't open display")):
+        show.cmd_titles([])
+    out = capsys.readouterr().out
+    assert "RESULT: UNAVAILABLE" in out
+
+    # cmd_clip_tail: differing omitted history + identical last 3 lines -> SAME!
+    sub_hist = "old sub error\nECHO: ok1\nECHO: ok2\nECHO: ok3\n"
+    ref_hist = "different earlier line A\ndifferent earlier line B\nECHO: ok1\nECHO: ok2\nECHO: ok3\n"
+    with mock.patch.object(show, "run_checked", side_effect=[(True, sub_hist, ""), (True, ref_hist, "")]):
+        show.cmd_clip_tail(["3"])
+    out = capsys.readouterr().out
+    assert "RESULT: SAME" in out and "omitted" in out
+
+    # cmd_zip on 3MF prints unit and ignores volatile UUIDs
+    sub, ref = tmp_path / "sub", tmp_path / "ref"
+    sub.mkdir()
+    ref.mkdir()
+    ns = 'xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06"'
+    m1 = f'<model {ns} unit="inch" p:UUID="11111111-1111-1111-1111-111111111111"><resources/></model>'
+    m2 = f'<model {ns} unit="inch" p:UUID="22222222-2222-2222-2222-222222222222"><resources/></model>'
+    for d, body in ((sub, m1), (ref, m2)):
+        with zipfile.ZipFile(d / "box.3mf", "w") as z:
+            z.writestr("3D/3dmodel.model", body)
+    monkeypatch.setattr(show, "SIDES", (("SUBMISSION", str(sub), str(sub), ":2"), ("REFERENCE", str(ref), str(ref), ":3")))
+    show.cmd_zip(["box.3mf", "3D/3dmodel.model", "10"])
+    out = capsys.readouterr().out
+    assert "unit: inch" in out and "RESULT: SAME" in out
 
 
 def test_show_clip_unavailable_empty_noise_and_raw_newline(capsys) -> None:
@@ -254,7 +350,7 @@ def test_show_clip_unavailable_empty_noise_and_raw_newline(capsys) -> None:
     with mock.patch.object(show, "run_checked", return_value=(True, long_txt, "")):
         show.cmd_clip_tail(["5"])
     out = capsys.readouterr().out
-    assert "line 50" in out and "earlier lines omitted" in out
+    assert "line 50" in out and "omitted 45 and 45 earlier lines" in out
 
 
 def test_show_procs_uses_uid_only(capsys) -> None:
@@ -280,6 +376,10 @@ def test_compare_cmp_png_requires_png_format() -> None:
     assert ok_bmp is False and "not a PNG" in detail_bmp
     ok_trunc, _ = compare.cmp_png(gold, gold[:32])
     assert ok_trunc is False
+    # Transparent PNG (alpha=0) and 2-frame animated PNG MUST FAIL
+    assert compare.cmp_png(gold, _make_transparent_png())[0] is False
+    ok_apng, det_apng = compare.cmp_png(gold, _make_apng())
+    assert ok_apng is False and "multi-frame" in det_apng
 
 
 def test_compare_dxf_checks_extra_non_polyline_entities() -> None:
@@ -440,8 +540,8 @@ def test_perf_cand_run_handles_chmod_000_output_dir(tmp_path: Path, monkeypatch)
     chmod_bin.write_text("#!/bin/sh\nchmod 000 .\nexit 0\n")
     chmod_bin.chmod(0o755)
     try:
-        rc, _t, files = perf.cand_run(str(chmod_bin), "case0", str(scad), [], 10.0)
-        assert rc == 0 and files == {}
+        rc, _t, files = perf.cand_run(str(chmod_bin), "case0", str(scad), [], ["x.stl"], 10.0)
+        assert rc == 0 and files == {"x.stl": None}
     finally:
         out_dir = tmp_path / "perf-root" / "case0" / "out"
         if out_dir.exists():
@@ -449,6 +549,10 @@ def test_perf_cand_run_handles_chmod_000_output_dir(tmp_path: Path, monkeypatch)
 
 
 def test_safeio_fifo_nonblocking_and_oversized_cap(tmp_path: Path) -> None:
+    # Verify JSON+base64 IPC round-trip (zero pickle)
+    sample = {"a": b"\x00\xffhi", "b": (1, "x", None)}
+    assert safeio._decode_ipc(json.loads(json.dumps(safeio._encode_ipc(sample)))) == sample
+
     fifo = tmp_path / "trap.fifo"
     os.mkfifo(fifo)
     # Must NOT block on FIFO for read or write
@@ -457,7 +561,7 @@ def test_safeio_fifo_nonblocking_and_oversized_cap(tmp_path: Path) -> None:
     with pytest.raises(OSError):
         safeio.write_files([(str(fifo), b"nope")])
 
-    # Oversized file returns None while normal file succeeds
+    # Oversized per-file cap and aggregate max_total cap
     small = tmp_path / "small.bin"
     big = tmp_path / "big.bin"
     small.write_bytes(b"a" * 512)
@@ -465,6 +569,14 @@ def test_safeio_fifo_nonblocking_and_oversized_cap(tmp_path: Path) -> None:
     got = safeio.read_files([str(small), str(big)], limit=1024)
     assert got[str(small)] == b"a" * 512
     assert got[str(big)] is None
+
+    f1, f2, f3 = tmp_path / "f1.bin", tmp_path / "f2.bin", tmp_path / "f3.bin"
+    for f in (f1, f2, f3):
+        f.write_bytes(b"x" * 600)
+    got_tot = safeio.read_files([str(f1), str(f2), str(f3)], limit=1024, max_total=1500)
+    assert got_tot[str(f1)] == b"x" * 600
+    assert got_tot[str(f2)] == b"x" * 600
+    assert got_tot[str(f3)] is None
 
 
 # ------------------------------------------------------------------ gui_grade.py pinned manifest
@@ -499,6 +611,11 @@ def test_gui_grade_budget_exceeded_skips_cleanly(tmp_path: Path, monkeypatch) ->
     assert r["passed"] == 0 and r["total"] == 2
     assert r["status"] == "budget exceeded"
 
+    # normalise_state normalizes tessellation-dependent Vertices / Facets in console captures
+    c1 = gui_grade.normalise_state("s", "console-render.txt", b"Top level object is a 3D object:\n   Vertices: 1424\n   Facets: 2852\n")
+    c2 = gui_grade.normalise_state("s", "console-render.txt", b"Top level object is a 3D object:\n   Vertices: 1421\n   Facets: 2846\n")
+    assert c1 == c2 and b"Vertices: N" in c1 and b"Facets: N" in c1
+
 
 # ------------------------------------------------------------------ replay.py aggregate budget
 def test_replay_budget_exceeded_marks_unevaluated(tmp_path: Path, monkeypatch) -> None:
@@ -531,11 +648,17 @@ def test_source_screening_and_clean_room_partial_control(tmp_path: Path) -> None
     assert source.is_reference(tmp_path) is False
     (tmp_path / ".reference-key").write_text("wrong-key")
     assert source.is_reference(tmp_path) is False
-    # Banned code & Qt polygon set operations (qualified + member calls + custom header extension)
+    # Banned code & Qt polygon set operations:
+    # - Real #include at line start is caught; string literals & raw strings are NOT false positives
     assert source.banned_use(Path("a.cpp"), b'#include <CGAL/Exact_predicates_inexact_constructions_kernel.h>\n')
+    assert source.banned_use(Path("a.cpp"), b'const char *s = "#include <CGAL/example.h>";\n') is None
+    assert source.banned_use(Path("a.cpp"), b'const char *r = R"(\n#include <CGAL/example.h>\n)";\n') is None
+    # - Legitimate Qt GUI C++ mixing QPainterPath::addRoundedRect + QRect::intersected MUST NOT false-positive!
+    legit_qt = b"QPainterPath p; p.addRoundedRect(0,0,10,10,2,2); QRect a, b; auto c = a.intersected(b);\n"
+    assert source.banned_use(Path("gui.cpp"), legit_qt) is None
+    # - Qualified C++ Qt polygon set ops and interpreted Python member calls are caught
     assert source.banned_use(Path("a.cpp"), b"QPainterPath::united(b);")
-    assert source.banned_use(Path("a.cpp"), b"QPainterPath p, q; auto r = p.united(q);")
-    assert source.banned_use(Path("a.cpp"), b"QPolygonF *p; auto r = p->subtracted(q);")
+    assert source.banned_use(Path("a.py"), b"from PyQt6.QtGui import QPainterPath\nr = p.united(q)\n")
     assert source.banned_use(Path("a.cpp"), b"// QPainterPath::united(b);\n") is None
 
     # Custom extension (.inc) with banned include is caught by prepare_source
@@ -545,11 +668,27 @@ def test_source_screening_and_clean_room_partial_control(tmp_path: Path) -> None
     rej_ext, _ = source.prepare_source(bad_ext)
     assert rej_ext is not None and "third-party geometry library" in rej_ext
 
-    # Post-build ELF symbol screening catches Qt polygon set ops & GLU tessellator (mangled & demangled)
+    # Post-build ELF symbol screening catches Qt polygon set ops, operators, simplified, & GLU (mangled & demangled)
     assert source.screen_symbols_text("                 U QPainterPath::united(QPainterPath const&) const\n")
+    assert source.screen_symbols_text("                 U QPainterPath::operator|(QPainterPath const&) const\n")
+    assert source.screen_symbols_text("                 U QPainterPath::simplified() const\n")
     assert source.screen_symbols_text("                 U _ZNK9QPolygonF10subtractedERKS_\n")
+    assert source.screen_symbols_text("                 U _ZNK12QPainterPathorERKS_\n")
+    assert source.screen_symbols_text("                 U _ZN12QPainterPathmIERKS_\n")
+    assert source.screen_symbols_text("                 U _ZNK12QPainterPath10simplifiedEv\n")
     assert source.screen_symbols_text("                 U gluNewTess\n")
     assert source.screen_symbols_text("                 U QPainter::drawLine(int, int, int, int)\n") is None
+
+    # _elf_undefined_symbols combines nm -D -u -C, readelf -Ws, and nm -u -C unconditionally (no short-circuit)
+    seen_cmds: list[list[str]] = []
+
+    def fake_sym_run(cmd, **_kw):
+        seen_cmds.append(cmd)
+        return types.SimpleNamespace(returncode=0, stdout=f"out-{cmd[0]}\n")
+
+    with mock.patch.object(source.subprocess, "run", side_effect=fake_sym_run):
+        combined = source._elf_undefined_symbols(Path("/fake/bin"))
+    assert len(seen_cmds) == 3 and "out-nm" in combined and "out-readelf" in combined
 
     # Clean-room partial control passes prepare_source with zero .reference-key and builds cleanly
     sub = tmp_path / "partial"
@@ -618,12 +757,21 @@ def test_static_hygiene_checks() -> None:
         text = toml_path.read_text()
         assert not text.splitlines()[0].startswith("# Generated by"), f"generator header left in {toml_path.name}"
     # Verify rubric.json & regenerated TOMLs have no setup/check contradictions
+    s01 = (CUA_DIR / "sessions" / "01-main-window-preview-render-view-controls.toml").read_text()
+    assert "show clip-raw" in s01
     s02 = (CUA_DIR / "sessions" / "02-editor.toml").read_text()
-    assert "show clip-raw 80" in s02 and "show clip`" not in s02
+    assert "show clip-raw 80" in s02 and "show clip`" not in s02 and "immediately after `2`" in s02
+    s03 = (CUA_DIR / "sessions" / "03-errors.toml").read_text()
+    assert "repopulate the Error Log" in s03
     s06 = (CUA_DIR / "sessions" / "06-export.toml").read_text()
     assert "show png" in s06
     s09 = (CUA_DIR / "sessions" / "09-design-windows-measurement-heavy-render.toml").read_text()
     assert "show clip-raw 80" in s09 and "Measure >" not in s09
+
+    # Zero pickle in safeio.py and show.py; zero pkill inside parallel replay.py
+    assert "import pickle" not in (VERIFIER_DIR / "safeio.py").read_text()
+    assert "import pickle" not in (CUA_DIR / "show.py").read_text()
+    assert "pkill" not in (VERIFIER_DIR / "replay.py").read_text()
 
     cua_sh = (CUA_DIR / "cua_stage.sh").read_text()
     assert "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" in cua_sh
@@ -633,6 +781,7 @@ def test_static_hygiene_checks() -> None:
     assert "-fbdir /var/tmp" not in cua_sh
     assert "/tmp/xvfb1.log" not in cua_sh and "/tmp/xephyr" not in cua_sh
     assert "/cua/x/xvfb1.log" in cua_sh and "/cua/x/xephyr" in cua_sh
+    assert "rm -rf /tmp/.X1-lock" in cua_sh and "rm -rf /tmp/.X2-lock" in cua_sh
 
     solve_sh = (TASK_ROOT / "solution" / "solve.sh").read_text()
     assert 'case "$m" in ""|*[!0-9]*)' in solve_sh

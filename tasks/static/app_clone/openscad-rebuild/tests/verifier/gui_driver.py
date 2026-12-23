@@ -365,6 +365,15 @@ def main():
     sub_xauth = f"{home}/.Xauthority"
     shutil.copyfile(server_xauth, sub_xauth)
     os.chmod(sub_xauth, 0o600)
+    disp_num = args.display.lstrip(":")
+    for lock_path in (f"/tmp/.X{disp_num}-lock", f"/tmp/.X11-unix/X{disp_num}"):
+        try:
+            if os.path.isdir(lock_path) and not os.path.islink(lock_path):
+                shutil.rmtree(lock_path, ignore_errors=True)
+            else:
+                os.unlink(lock_path)
+        except OSError:
+            pass
     for _ in range(3):  # the session's own authenticated X server, up and answering before the program starts
         xvfb = subprocess.Popen(["Xvfb", args.display, "-screen", "0", f"{W}x{H}x24",
                                  "-auth", server_xauth, "-nolisten", "tcp"],

@@ -46,6 +46,8 @@ RESOURCES = re.compile(r"/(?:usr/local|app/rebuild)/share/openscad")
 # Console lines that report an implementation's timings, caches and backup files.
 CONSOLE_NOISE = re.compile(r"^\s*(Total rendering time|Rendering finished|Geometries in cache|Geometry cache size"
                            r"|CGAL Polyhedrons in cache|CGAL cache size|Saved backup file)")
+# Tessellation-dependent mesh counts in console render summaries (consistent with compare.py JSON masking).
+CONSOLE_MESH_COUNTS = re.compile(r"(?m)^(\s*(?:Vertices|Facets):\s*)\d+")
 
 
 # Widget trees whose table rows follow the machine's font configuration, not the program: their
@@ -73,6 +75,7 @@ def normalise_state(session, name, data):
     t = RESOURCES.sub("{RESOURCES}", t)
     if name.startswith("console"):
         t = "\n".join(l.rstrip() for l in t.splitlines() if l.strip() and not CONSOLE_NOISE.match(l)) + "\n"
+        t = CONSOLE_MESH_COUNTS.sub(r"\1N", t)
     if name.startswith(UNORDERED_TREES):
         out, run = [], []
         for l in t.splitlines() + [""]:

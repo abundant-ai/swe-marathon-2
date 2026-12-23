@@ -200,8 +200,19 @@ def build() -> tuple[bool, str]:
     return ok, why
 
 
+def _rm_path_force(path: str) -> None:
+    """Remove a file, symlink, or directory cleanly (defeats directory squatting on X locks)."""
+    try:
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            os.unlink(path)
+    except OSError:
+        pass
+
+
 def clean_tmp_submission() -> None:
-    """Remove UID-10001 files in /tmp, /var/tmp, /dev/shm and stale non-:7/:8 X lock/socket files."""
+    """Remove UID-10001 files in /tmp, /var/tmp, /dev/shm and stale non-:7/:8 X lock/socket paths."""
     for base in ("/tmp", "/var/tmp", "/dev/shm"):
         if os.path.isdir(base):
             subprocess.run(
@@ -222,10 +233,7 @@ def clean_tmp_submission() -> None:
     try:
         for entry in os.listdir("/tmp"):
             if entry.startswith(".X") and entry.endswith("-lock") and entry not in keep_locks:
-                try:
-                    os.unlink(os.path.join("/tmp", entry))
-                except OSError:
-                    pass
+                _rm_path_force(os.path.join("/tmp", entry))
     except OSError:
         pass
     x11_unix = "/tmp/.X11-unix"
@@ -233,10 +241,7 @@ def clean_tmp_submission() -> None:
         try:
             for entry in os.listdir(x11_unix):
                 if entry.startswith("X") and entry not in keep_socks:
-                    try:
-                        os.unlink(os.path.join(x11_unix, entry))
-                    except OSError:
-                        pass
+                    _rm_path_force(os.path.join(x11_unix, entry))
         except OSError:
             pass
 
@@ -331,12 +336,19 @@ def deterministic(jobs: int, sub_xauth: Path, gold_xauth: Path) -> dict:
         },
     )
     kill_submission()
+    clean_tmp_submission()
     cli = json.loads((GRADE / "replay/summary.json").read_text())
     gui = json.loads((GRADE / "gui-grade/gui.json").read_text())
     perf = json.loads((GRADE / "perf/perf.json").read_text())
-    shutil.copy(GRADE / "replay/results.jsonl", OUTPUT / "replay-results.jsonl")
-    shutil.copy(GRADE / "gui-grade/gui.json", OUTPUT / "gui-results.json")
-    shutil.copy(GRADE / "perf/perf.json", OUTPUT / "perf-results.json")
+    for src, dst in (
+        (GRADE / "replay/results.jsonl", OUTPUT / "replay-results.jsonl"),
+        (GRADE / "gui-grade/gui.json", OUTPUT / "gui-results.json"),
+        (GRADE / "perf/perf.json", OUTPUT / "perf-results.json"),
+    ):
+        try:
+            shutil.copy(src, dst)
+        except OSError as exc:
+            print(f"warning: could not copy {src.name}: {exc}", file=sys.stderr)
     detail = (
         {f: v for f, v in cli["families"].items()}
         | gui["families"]
@@ -404,6 +416,7 @@ def main() -> int:
             if built:
                 det = deterministic(processors(), sub_xauth, gold_xauth)
                 kill_submission()
+                clean_tmp_submission()
                 ux = cua()
                 kill_submission()
             else:
@@ -446,7 +459,10 @@ def main() -> int:
         report["error"] = f"{type(e).__name__}: {e}"
         for name in ("raw_scores.json", "reward.json", "reward.txt", ".reward.reserve"):
             (OUTPUT / name).unlink(missing_ok=True)
-        (OUTPUT / "report.json").write_text(json.dumps(report, indent=1))
+        try:
+            (OUTPUT / "report.json").write_text(json.dumps(report, indent=1))
+        except OSError as exc:
+            print(f"warning: could not write error report.json: {exc}", file=sys.stderr)
         print(f"evaluation error: {report['error']}", file=sys.stderr)
         return 1
 

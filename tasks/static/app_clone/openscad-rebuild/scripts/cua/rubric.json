@@ -48,7 +48,7 @@
     "After the same number of scroll-wheel steps in both, the status bar's distance is the same as the reference's (within 2 %).",
     "After the same right-button (pan) drag in both, the status bar's translation is the same as the reference's (within 2 %).",
     "View All and Reset View (both in the View menu; Reset View has no shortcut) give the same status bar values as the reference's.",
-    "Edit > Copy Viewport Rotation, Translation and Distance put the same text on the clipboard as the reference's (run `/cua/bin/show clip` after each copy)."
+    "Edit > Copy Viewport Rotation, Translation and Distance put the same text on the clipboard as the reference's (run `/cua/bin/show clip-raw` after each copy)."
    ]
   },
   {
@@ -63,7 +63,7 @@
     "Find and Replace (Ctrl+Alt+F): replacing every `SteelBlue` with `Tomato` turns the box tomato-red after F5, and the find bar shows the same fields and buttons as the reference's.",
     "Selecting the three lines starting at `module rounded_rect` and pressing Ctrl+D, then re-selecting those same three lines (after any Ctrl+A/C capture) and pressing Ctrl+Shift+D, gives the same non-empty editor text as the reference after each step (`show clip-raw 80`).",
     "Selecting the three lines starting at `module rounded_rect`, applying Edit > Indent, then re-selecting those same three lines and applying Edit > Unindent gives the same non-empty editor text as the reference after each step (`show clip-raw 80`).",
-    "Alt+Up twice with the cursor in the number of `wall = 2` gives the same number as the reference (nudging).",
+    "With the caret placed immediately after `2` (before `;`) in `wall = 2;` and no text selected, pressing Alt+Up twice gives the same number as the reference (nudging).",
     "On a fresh `enclosure.scad`, after the two Alt+Up nudges on `wall = 2`, Undo twice back to the start and Redo once give the same non-empty editor text as the reference (`show clip-raw 80`)."
    ]
   },
@@ -75,7 +75,7 @@
    "checks": [
     "F5 on `project/main.scad`: the console shows the same non-empty warnings as the reference's, with the same wording, file names and line numbers (the overwritten `count` in params.scad, the unknown variable in parts.scad), and the same ECHO lines (`/cua/bin/show clip-tail`).",
     "Window > Error Log lists the same rows (group, file, line, message) as the reference's.",
-    "Both navigation paths work identically to the reference: clicking the `parts.scad` warning's file link in the console opens `parts.scad` at line 17 in the editor, and after closing the `parts.scad` tab, double-clicking its row in the Error Log also opens `parts.scad` at line 17 in the editor.",
+    "Both navigation paths work identically to the reference: clicking the `parts.scad` warning's file link in the console opens `parts.scad` at line 17 in the editor; then after closing the `parts.scad` tab, returning to `main.scad` and pressing F5 to repopulate the Error Log, double-clicking the `parts.scad` warning row in the Error Log also opens `parts.scad` at line 17 in the editor.",
     "Adding a last line `cube(NONCE` (NONCE a number you choose now, the parenthesis left open) to `main.scad` and pressing F5 gives the same parser error message and line number as the reference, and marks the line in the editor the same way.",
     "Removing the broken line and pressing F5 gives a clean preview again in both, with the same latest console output as before the error (`/cua/bin/show clip-tail`).",
     "In `enclosure.scad`, setting `inner_width = 10` and pressing F5 fails the assertion with the same ERROR and TRACE lines as the reference's.",

@@ -20,6 +20,7 @@ import multiprocessing
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -144,35 +145,63 @@ def run_case(case, rec_dir, args, master):
         if SUB_XAUTH and os.path.isfile(SUB_XAUTH):
             env["XAUTHORITY"] = sub_xauth
         env.update({k: fill(v) for k, v in st.get("env", {}).items()})
-        before = safeio.snapshot(work)
+        try:
+            before = safeio.snapshot(work)
+        except OSError as e:
+            results.append({"ok": False, "graded": gold.get("graded", True),
+                            "checks": {"snapshot": [False, str(e)[:300]]}})
+            continue
         budget_exceeded = False
         for attempt in range(3):
             if time.time() > DEADLINE:
                 budget_exceeded = True
                 break
             # stdin is read as the submission (no links followed), like every input in its folder
-            data = safeio.read_files([fill(st["stdin"])])[fill(st["stdin"])] if st.get("stdin") else b""
+            try:
+                data = safeio.read_files([fill(st["stdin"])])[fill(st["stdin"])] if st.get("stdin") else b""
+            except OSError:
+                data = None
             if data is None:
                 rc, so, se = "stdin refused", b"", b""
                 break
+            proc = None
             try:
-                p = subprocess.run([args.candidate] + argv, cwd=out, env=env, input=data,
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIMEOUT,
-                                   **as_user())
-                rc, so, se = p.returncode, p.stdout, p.stderr
-            except subprocess.TimeoutExpired as e:
-                rc, so, se = "timeout", e.stdout or b"", e.stderr or b""
+                proc = subprocess.Popen(
+                    [args.candidate] + argv,
+                    cwd=out,
+                    env=env,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    start_new_session=True,
+                    **as_user(),
+                )
+                try:
+                    so, se = proc.communicate(input=data, timeout=TIMEOUT)
+                    rc = proc.returncode
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    so, se = proc.communicate()
+                    rc = "timeout"
             except OSError as e:
                 rc, so, se = f"exec-error {e.errno}", b"", b""
+            finally:
+                if proc is not None:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    if proc.poll() is None:
+                        proc.wait()
             if XFAIL not in se:
                 break
             time.sleep(1)
         else:
-            # The message is the submission's to print; clear any lingering submission clients
-            # before probing the display so a straggler cannot starve Xvfb during the probe.
-            if RUN_AS:
-                subprocess.run(["pkill", "-KILL", "-u", str(RUN_AS)], check=False)
-                time.sleep(0.5)
+            # Probe the display without killing sibling parallel workers; this step's own process
+            # group was already cleaned up in finally above.
             probe_env = {"DISPLAY": env["DISPLAY"], "PATH": "/usr/bin:/bin"}
             if SUB_XAUTH and os.path.isfile(SUB_XAUTH):
                 probe_env["XAUTHORITY"] = SUB_XAUTH
@@ -193,7 +222,10 @@ def run_case(case, rec_dir, args, master):
             continue
         err = TIMING.sub("", unfill(se.decode("utf-8", "replace")))
         msgs = "\n".join(l for l in err.splitlines() if MESSAGE.match(l))
-        after = safeio.snapshot(work)
+        try:
+            after = safeio.snapshot(work)
+        except OSError:
+            after = {}
         written = {unfill(p_) for p_, v in after.items() if before.get(p_) != v and not p_.startswith(home)}
         checks = {}
         stab = gold["stable"]
@@ -226,7 +258,10 @@ def run_case(case, rec_dir, args, master):
                 return schemes_sorted("\n".join(l.rstrip() for l in t.splitlines() if l.strip()))
             ge = TIMING.sub("", open(f"{gold_files}/{si}/stderr").read())
             checks["stderr"] = compare("stderr.txt", lines(ge).encode(), lines(err).encode())
-        got = safeio.read_files([fill(f) for f in gold["files"]])
+        try:
+            got = safeio.read_files([fill(f) for f in gold["files"]])
+        except OSError:
+            got = {}
         for f in gold["files"]:
             if not stab["files"].get(f, True) and not f.endswith((".3mf", ".pdf")):
                 continue  # unstable on the gold: not graded

@@ -28,7 +28,7 @@ weight = 0.142857
 [[criterion]]
 id = "errors.3"
 description = """
-[Warnings and errors across included files, the error log and jumping to them. Setup: `project/main.scad` (includes `params.scad`, uses `parts.scad`), then `enclosure.scad`.] Both navigation paths work identically to the reference: clicking the `parts.scad` warning's file link in the console opens `parts.scad` at line 17 in the editor, and after closing the `parts.scad` tab, double-clicking its row in the Error Log also opens `parts.scad` at line 17 in the editor.
+[Warnings and errors across included files, the error log and jumping to them. Setup: `project/main.scad` (includes `params.scad`, uses `parts.scad`), then `enclosure.scad`.] Both navigation paths work identically to the reference: clicking the `parts.scad` warning's file link in the console opens `parts.scad` at line 17 in the editor; then after closing the `parts.scad` tab, returning to `main.scad` and pressing F5 to repopulate the Error Log, double-clicking the `parts.scad` warning row in the Error Log also opens `parts.scad` at line 17 in the editor.
 """
 type = "binary"
 weight = 0.142857

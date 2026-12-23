@@ -91,7 +91,7 @@ def gold_run(gold, name, scad, args, outputs):
     return rc, best, files
 
 
-def cand_run(cand, name, scad, args, limit):
+def cand_run(cand, name, scad, args, outputs, limit):
     d = f"{ROOT}/{name}"
     fresh(d, RUN_AS)
     sub_xauth = ""
@@ -103,12 +103,12 @@ def cand_run(cand, name, scad, args, limit):
             os.chown(sub_xauth, RUN_AS, RUN_AS)
     argv = [cand, scad] + [a.replace("{OUT}", f"{d}/out") for a in args]
     rc, t, _err = timed(argv, f"{d}/out", env_for(f"{d}/home", xauth=sub_xauth), min(TIMEOUT, limit * 2 + 5), user=True)
+    # Read only the declared outputs (never unbounded extra files written by the candidate).
     try:
-        names = safeio.as_user(lambda p: sorted(os.listdir(p)), f"{d}/out") if os.path.isdir(f"{d}/out") else []
-        got = safeio.read_files([f"{d}/out/{n}" for n in names])
+        got = safeio.read_files([f"{d}/out/{n}" for n in outputs])
     except OSError:
-        names, got = [], {}
-    return rc, t, {n: got.get(f"{d}/out/{n}") for n in names}
+        got = {}
+    return rc, t, {n: got.get(f"{d}/out/{n}") for n in outputs}
 
 
 def main():
@@ -158,7 +158,7 @@ def main():
             continue
         best, checks = None, {}
         for attempt in range(2):
-            rc, t, files = cand_run(a.candidate, name, scad, args, limit)
+            rc, t, files = cand_run(a.candidate, name, scad, args, outputs, limit)
             best = t if best is None else min(best, t)
             checks = {"rc": [str(rc) == str(g_rc), f"{rc} vs {g_rc}"]}
             for f in outputs:
