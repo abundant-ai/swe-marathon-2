@@ -7,8 +7,18 @@ FROM python:3.13-slim AS tests
 ARG DATASET=AdnanElAssadi/kicad-rebuild-tests
 ARG DATASET_REVISION=8fb2dccb1c73050a6b3b51316f644df9e67ac446
 RUN pip install --no-cache-dir --retries 5 --timeout 60 huggingface_hub==2.4.0 hf_xet==1.8.0 \
-    && python -c "import time; from huggingface_hub import snapshot_download; \
-exec('''for attempt in range(5):\n    try:\n        snapshot_download('$DATASET', repo_type='dataset', revision='$DATASET_REVISION', local_dir='/dl')\n        break\n    except Exception:\n        if attempt == 4:\n            raise\n        time.sleep(5 * (attempt + 1))\n''')" \
+    && set -eux; \
+       for attempt in 1 2 3 4 5; do \
+         xet=""; [ "$attempt" -gt 1 ] && xet="HF_HUB_DISABLE_XET=1"; \
+         if env $xet HF_HUB_ETAG_TIMEOUT=60 HF_HUB_DOWNLOAD_TIMEOUT=120 \
+           timeout -k 10 900 python3 -c "from huggingface_hub import snapshot_download; \
+snapshot_download('$DATASET', repo_type='dataset', revision='$DATASET_REVISION', local_dir='/dl')"; then \
+           break; \
+         fi; \
+         rm -rf /dl/.cache; \
+         if [ "$attempt" -eq 5 ]; then exit 1; fi; \
+         sleep $((attempt * 10)); \
+       done \
     && mkdir -p /data /more && cat /dl/dataset.tar.[0-9]* | tar xf - -C /data \
     && mv /data/dataset /data/kicad-tests \
     && cat /dl/more.tar.[0-9]* | tar xf - -C /more \
