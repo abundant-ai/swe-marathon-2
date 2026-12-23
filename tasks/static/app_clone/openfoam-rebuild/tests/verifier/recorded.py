@@ -7,10 +7,12 @@ the program wrote.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import math
 import os
+import selectors
 import shutil
 import signal
 import socket
@@ -57,18 +59,86 @@ LAUNCH_BACKOFF_BASE = 0.05
 LOGS = [r"(.*/)?log\..*"]
 MPIRUN = "/usr/bin/mpirun"
 MAX_FILE_BYTES = 4 << 30  # a written file larger than this is not compared
+MAX_STREAM_BYTES = (
+    64 << 20
+)  # cap captured stdout/stderr per stream to prevent worker OOM
 RECORDING_HOME = "/home/dev"  # HOME of the user the tests were recorded as, where a record does not say
 
 
 def _chown_tree(root: str | os.PathLike, uid: int, gid: int) -> None:
-    os.chown(root, uid, gid, follow_symlinks=False)
+    try:
+        os.chown(root, uid, gid, follow_symlinks=False)
+    except OSError:
+        return
     for d, dirs, files in os.walk(root):
         for name in dirs + files:
             p = os.path.join(d, name)
             try:
                 os.chown(p, uid, gid, follow_symlinks=False)
-            except FileNotFoundError:
+            except OSError:
                 pass
+
+
+def _communicate_bounded(
+    p: subprocess.Popen, timeout: float, max_bytes: int
+) -> tuple[bytes, bytes, str | None]:
+    """Read stdout and stderr from `p` up to `max_bytes` per stream within `timeout`.
+
+    Returns:
+        (stdout_bytes, stderr_bytes, exceeded_stream_name_or_None).
+    Raises:
+        subprocess.TimeoutExpired: If `p` does not finish within `timeout`.
+    """
+    deadline = time.monotonic() + timeout
+    chunks: dict[str, list[bytes]] = {"stdout": [], "stderr": []}
+    sizes: dict[str, int] = {"stdout": 0, "stderr": 0}
+    sel = selectors.DefaultSelector()
+    try:
+        for name, pipe in (("stdout", p.stdout), ("stderr", p.stderr)):
+            if pipe is not None:
+                os.set_blocking(pipe.fileno(), False)
+                sel.register(pipe, selectors.EVENT_READ, data=name)
+        while sel.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(p.args, timeout)
+            events = sel.select(timeout=remaining)
+            if not events:
+                raise subprocess.TimeoutExpired(p.args, timeout)
+            for key, _ in events:
+                name = key.data
+                pipe = key.fileobj
+                try:
+                    chunk = os.read(pipe.fileno(), 65536)
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    chunk = b""
+                if not chunk:
+                    sel.unregister(pipe)
+                    pipe.close()
+                    continue
+                sizes[name] += len(chunk)
+                if sizes[name] > max_bytes:
+                    return b"", b"", name
+                chunks[name].append(chunk)
+        if p.poll() is None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(p.args, timeout)
+            p.wait(timeout=remaining)
+        return b"".join(chunks["stdout"]), b"".join(chunks["stderr"]), None
+    finally:
+        for key in list(sel.get_map().values()):
+            with contextlib.suppress(Exception):
+                sel.unregister(key.fileobj)
+            with contextlib.suppress(OSError):
+                key.fileobj.close()
+        sel.close()
+        for pipe in (p.stdout, p.stderr):
+            if pipe is not None and not pipe.closed:
+                with contextlib.suppress(OSError):
+                    pipe.close()
 
 
 def _status_is_dead(status_path: str) -> bool:
@@ -335,6 +405,12 @@ class Run:
             env = {**limits.env, "HOME": home, "TMPDIR": tmp, "PWD": cwd}
             t0 = time.time()
             self.timed_out = False
+            self.fs_error: str | None = None
+            stream_limit = max(
+                MAX_STREAM_BYTES,
+                len(rec.stdout.encode("utf-8")),
+                len(rec.stderr.encode("utf-8")),
+            )
             # mpirun is the system's, never one of the submission's programs
             program = rec.command["program"]
             if program == "mpirun":
@@ -342,9 +418,21 @@ class Run:
             p = self._spawn(program, rec.command["args"], cwd, env, limits)
             if p is not None:
                 try:
-                    self.out, self.err = p.communicate(timeout=limits.timeout)
-                    # a program killed by signal N: the shell reports 128+N, Python -N
-                    self.rc = p.returncode if p.returncode >= 0 else 128 - p.returncode
+                    out, err, exceeded = _communicate_bounded(
+                        p, limits.timeout, stream_limit
+                    )
+                    if exceeded is not None:
+                        self.rc = None
+                        self.out = b""
+                        self.err = (
+                            f"{exceeded} exceeded {stream_limit} byte capture limit"
+                        ).encode()
+                    else:
+                        self.out, self.err = out, err
+                        # a program killed by signal N: the shell reports 128+N, Python -N
+                        self.rc = (
+                            p.returncode if p.returncode >= 0 else 128 - p.returncode
+                        )
                 except subprocess.TimeoutExpired:
                     self.timed_out, self.rc, self.out, self.err = True, None, b"", b""
                 finally:  # the program and anything it started
@@ -356,13 +444,19 @@ class Run:
                     if limits.uid is not None and os.geteuid() == 0:
                         kill_user(limits.uid)
                         clean_user_temp(limits.uid)
-                        _chown_tree(self.work, 0, 0)
-                        os.chmod(self.work, 0o700)
+                        try:
+                            _chown_tree(self.work, 0, 0)
+                            os.chmod(self.work, 0o700)
+                        except OSError as e:
+                            self.fs_error = str(e)
             elif limits.uid is not None and os.geteuid() == 0:
                 kill_user(limits.uid)
                 clean_user_temp(limits.uid)
-                _chown_tree(self.work, 0, 0)
-                os.chmod(self.work, 0o700)
+                try:
+                    _chown_tree(self.work, 0, 0)
+                    os.chmod(self.work, 0o700)
+                except OSError as e:
+                    self.fs_error = str(e)
             self.seconds = time.time() - t0
         except BaseException:
             self.close()
@@ -444,17 +538,28 @@ def check(run: Run, tols=None, masked=(), calibrating=False, host=None):
         C.compare_lines(
             g, c, tols, checks[stream], prefix=f"{stream} ", calibrating=calibrating
         )
+    if getattr(run, "fs_error", None):
+        checks["files"].fail(
+            "case", f"filesystem error in case directory: {run.fs_error}"
+        )
     if os.path.islink(run.root) or not os.path.isdir(run.root):
         checks["files"].fail("case", "case directory was removed or replaced by a link")
         for rel in expected:
             checks[f"file {rel}"].fail(rel, "missing")
         return checks
-    after = C.list_files(run.root, ignore=LOGS)
+    walk_errors: list[OSError] = []
+    after = C.list_files(run.root, ignore=LOGS, onerror=walk_errors.append)
+    if walk_errors:
+        checks["files"].fail("case", f"unreadable case directory: {walk_errors[0]}")
     before = set(C.list_files(run.before, ignore=LOGS))
     links = rec.links("output")
     for rel, target in links.items():
         got = os.path.join(run.root, rel)
-        if not os.path.islink(got) or os.readlink(got) != target:
+        try:
+            ok_link = os.path.islink(got) and os.readlink(got) == target
+        except OSError:
+            ok_link = False
+        if not ok_link:
             checks["files"].fail(rel, f"symbolic link to {target!r} expected")
     for rel in after:
         if rel in expected or rel in links:
@@ -470,7 +575,13 @@ def check(run: Run, tols=None, masked=(), calibrating=False, host=None):
         )
     for rel, src in expected.items():
         got = os.path.join(run.root, rel)
-        if not os.path.lexists(got):
+        try:
+            exists = os.path.lexists(got)
+        except OSError as e:
+            checks["files"].fail(rel, f"unreadable output path: {e}")
+            checks[f"file {rel}"].fail(rel, f"unreadable output path: {e}")
+            continue
+        if not exists:
             checks["files"].fail(rel, "missing")
             checks[f"file {rel}"].fail(rel, "missing")
             continue
@@ -478,7 +589,13 @@ def check(run: Run, tols=None, masked=(), calibrating=False, host=None):
             checks["files"].fail(rel, "not a regular file")
             checks[f"file {rel}"].fail(rel, "not a regular file")
             continue
-        if os.path.getsize(got) > MAX_FILE_BYTES:
+        try:
+            size = os.path.getsize(got)
+        except OSError as e:
+            checks["files"].fail(rel, f"unreadable output file: {e}")
+            checks[f"file {rel}"].fail(rel, f"unreadable output file: {e}")
+            continue
+        if size > MAX_FILE_BYTES:
             checks[f"file {rel}"].fail(rel, "larger than any file OpenFOAM writes here")
             continue
         C.compare_file(src, got, tols, checks[f"file {rel}"], rel, calibrating)
@@ -488,24 +605,32 @@ def check(run: Run, tols=None, masked=(), calibrating=False, host=None):
 def _regular(root, rel):
     """A regular file, reached without a link on the way: the verifier reads as root and
     follows no link, in the case root, the file's name, or the folders above it."""
-    if os.path.islink(root):
-        return False
-    path = root
-    for part in rel.split("/"):
-        path = os.path.join(path, part)
-        if os.path.islink(path):
+    try:
+        if os.path.islink(root):
             return False
-    return stat.S_ISREG(os.lstat(path).st_mode)
+        path = root
+        for part in rel.split("/"):
+            path = os.path.join(path, part)
+            if os.path.islink(path):
+                return False
+        return stat.S_ISREG(os.lstat(path).st_mode)
+    except OSError:
+        return False
 
 
 def _same(root, before, rel):
     """rel under root (written by the program) is still rel under before (the input as set up)."""
     a, b = os.path.join(root, rel), os.path.join(before, rel)
-    if os.path.islink(a) or os.path.islink(b):
-        return (
-            os.path.islink(a) and os.path.islink(b) and os.readlink(a) == os.readlink(b)
-        )
-    if not _regular(root, rel) or os.path.getsize(a) != os.path.getsize(b):
+    try:
+        if os.path.islink(a) or os.path.islink(b):
+            return (
+                os.path.islink(a)
+                and os.path.islink(b)
+                and os.readlink(a) == os.readlink(b)
+            )
+        if not _regular(root, rel) or os.path.getsize(a) != os.path.getsize(b):
+            return False
+        with open(a, "rb") as f, open(b, "rb") as g:
+            return f.read() == g.read()
+    except OSError:
         return False
-    with open(a, "rb") as f, open(b, "rb") as g:
-        return f.read() == g.read()

@@ -11,7 +11,7 @@ _BANNER_TOP = re.compile(r"^/\*-{20,}")
 _BANNER_END = re.compile(r"^\\\*-{20,}\*/\s*$")
 _DROP = re.compile(r"^(Date|Time|PID)\s*:")
 _CLOCK = re.compile(r"^\s*ExecutionTime\s*=.*ClockTime\s*=.*$")
-_FROM = re.compile(r"^\s+From (?:.*\(.*\)|\S+)\s*(?:const)?\s*$")
+_FROM_PREFIX = re.compile(r"^\s+From ")
 _IN_FILE = re.compile(
     r"^\s+in file \S+ at line \d+\.?\s*$"
 )  # errors end the line with ".", warnings do not
@@ -27,7 +27,7 @@ _DURATION = re.compile(
 _TIMINGS = "Timings:"  # renumberMesh: a step's run time on each line that follows
 _TIMING = re.compile(r"^(\s+\S[^:]*:)\s*[-+.\deE]+\s*$")  # "    read mesh   : 0.0082"
 _TIME_MEM = re.compile(
-    r"\b[\d.]+ s, \d+ kB\b"
+    r"(?<![\d.])\d+(?:\.\d+)? s, \d+ kB\b"
 )  # "VTK mesh topology: 0.01 s, 313228 kB"
 _MEMORY = re.compile(r"\b\d+ kB\b")  # "Initial memory 319096 kB"
 _STACK = "[stack trace]"  # OpenFOAM's crash trace: frames of the C++ build, to the second "====" line
@@ -46,6 +46,25 @@ def _install(roots: tuple[str, ...]):
     return re.compile(rf"(?:{alt})\b(?:/[^\s\"']*)?")
 
 
+def _is_from_line(line: str) -> bool:
+    """Linear-time equivalent of ``^\\s+From (?:.*\\(.*\\)|\\S+)\\s*(?:const)?\\s*$``."""
+    m = _FROM_PREFIX.match(line)
+    if m is None:
+        return False
+    rest = line[m.end() :].rstrip()
+    candidates = [rest]
+    if rest.endswith("const"):
+        candidates.append(rest[:-5].rstrip())
+    for s in candidates:
+        if not s:
+            continue
+        if s.endswith(")") and "(" in s[:-1]:
+            return True
+        if not any(ch.isspace() for ch in s):
+            return True
+    return False
+
+
 def normalise(
     text: str,
     *,
@@ -57,6 +76,7 @@ def normalise(
     """Output lines with run-specific content removed or replaced by <case>, <root> (the folder
     holding the case), <home>, <host>, <install>."""
     install_re = _install(install) if install else None
+    host_re = re.compile(rf"\b{re.escape(host)}\b") if host else None
     lines = text.replace("\r\n", "\n").replace("\x00", "").split("\n")
     out = []
     in_banner = False
@@ -95,7 +115,7 @@ def normalise(
             or _FRAME.match(line)
         ):
             continue
-        if _FROM.match(line):
+        if _is_from_line(line):
             continue
         line = _ELAPSED.sub("in <time> s", line)
         line = _DURATION.sub(r"\1 <time>", line)
@@ -107,8 +127,8 @@ def normalise(
             line = line.replace(case_dir.rstrip("/"), "<case>")
             # some programs print the folder holding the case and the case name separately
             line = line.replace(os.path.dirname(case_dir.rstrip("/")), "<root>")
-        if host:
-            line = re.sub(rf"\b{re.escape(host)}\b", "<host>", line)
+        if host_re:
+            line = host_re.sub("<host>", line)
         if install_re:
             line = install_re.sub("<install>", line)
         out.append(line.rstrip())

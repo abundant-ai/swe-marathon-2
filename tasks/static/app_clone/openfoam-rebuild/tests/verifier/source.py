@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import bz2
+import copy
 import gzip
 import hashlib
 import hmac
@@ -45,10 +46,17 @@ _STREAMS = {
     b"\xfd7zXZ\x00": lzma.open,
     b"BZh": bz2.open,
 }
+_STREAM_COMPRESSORS = {
+    gzip.open: gzip.compress,
+    lzma.open: lzma.compress,
+    bz2.open: bz2.compress,
+}
 _BZIP2 = re.compile(rb"BZh[1-9](1AY&SY|\x17rE8P\x90)")
 _ZSTD = b"\x28\xb5\x2f\xfd"
 _OPAQUE = (b"7z\xbc\xaf\x27\x1c", b"Rar!\x1a\x07")
 _ZIP = b"PK\x03\x04"
+_ZERO_BLOCK = b"\x00" * 512
+_ZERO_CHUNK = b"\x00" * 65536
 
 try:
     from compression import zstd as _stdlib_zstd
@@ -143,112 +151,349 @@ def _read_zstd(data: bytes, limit: int) -> bytes:
     raise _Found("opaque", "")
 
 
+def _compress_zstd(data: bytes) -> bytes:
+    if _stdlib_zstd is not None:
+        return _stdlib_zstd.compress(data)
+    if _thirdparty_zstd is not None:
+        return _thirdparty_zstd.ZstdCompressor().compress(data)
+    raise _Found("opaque", "")
+
+
+def _in_pycache(name: str) -> bool:
+    return "__pycache__" in PurePosixPath(name).parts
+
+
+def _is_tar_header(block: bytes) -> bool:
+    """True if a 512-byte block has ustar magic or a valid POSIX/GNU/V7 tar checksum."""
+    if len(block) < 512:
+        return False
+    if block[257:262] == b"ustar":
+        return True
+    try:
+        tarfile.TarInfo.frombuf(block[:512], encoding="utf-8", errors="surrogateescape")
+        return True
+    except tarfile.HeaderError:
+        return False
+
+
+def _is_tar_bytes(data: bytes) -> bool:
+    """True if `data` is a tar stream (USTAR/GNU/PAX/V7), including leading zero blocks."""
+    if len(data) < 512:
+        return False
+    if _is_tar_header(data[:512]):
+        return True
+    if data[:512] != _ZERO_BLOCK:
+        return False
+    pos = 512
+    total = len(data)
+    while pos + 512 <= total and data[pos : pos + 512] == _ZERO_BLOCK:
+        pos += 512
+    return pos + 512 <= total and _is_tar_header(data[pos : pos + 512])
+
+
 def _is_tar(head: bytes) -> bool:
-    return len(head) >= 262 and head[257:262] == b"ustar"
+    return _is_tar_bytes(head)
 
 
-def _is_archive(head: bytes) -> bool:
+def _has_leading_zero_tar(stream: io.BufferedReader) -> bool:
+    """True if a stream starting with 512 zero bytes has a valid tar header after zero blocks."""
+    stream.seek(0)
+    buf = b""
+    saw_zero = False
+    while True:
+        chunk = stream.read(65536)
+        if not chunk:
+            return False
+        if not buf and len(chunk) == 65536 and chunk == _ZERO_CHUNK:
+            saw_zero = True
+            continue
+        buf += chunk
+        aligned = (len(buf) // 512) * 512
+        pos = 0
+        while pos < aligned:
+            block = buf[pos : pos + 512]
+            if block == _ZERO_BLOCK:
+                saw_zero = True
+                pos += 512
+                continue
+            return saw_zero and _is_tar_header(block)
+        buf = buf[aligned:]
+
+
+def _is_archive_bytes(data: bytes) -> bool:
+    head = data[:512]
     return (
         head.startswith((_ZIP, *_OPAQUE))
         or _is_zstd(head)
         or _stream(head) is not None
-        or _is_tar(head)
+        or _is_tar_bytes(data)
+        or zipfile.is_zipfile(io.BytesIO(data))
     )
+
+
+def _is_archive(head: bytes) -> bool:
+    return _is_archive_bytes(head)
+
+
+def _is_archive_stream(head: bytes, stream: io.BufferedReader) -> bool:
+    if (
+        head.startswith((_ZIP, *_OPAQUE))
+        or _is_zstd(head)
+        or _stream(head) is not None
+        or _is_tar_header(head)
+    ):
+        return True
+    try:
+        if head == _ZERO_BLOCK and _has_leading_zero_tar(stream):
+            return True
+        return zipfile.is_zipfile(stream)
+    finally:
+        stream.seek(len(head))
+
+
+def _clone_zipinfo(info: zipfile.ZipInfo) -> zipfile.ZipInfo:
+    cloned = zipfile.ZipInfo(filename=info.filename, date_time=info.date_time)
+    cloned.compress_type = info.compress_type
+    cloned.comment = info.comment
+    cloned.extra = info.extra
+    cloned.create_system = info.create_system
+    cloned.external_attr = info.external_attr
+    return cloned
+
+
+def _clone_tarinfo(info: tarfile.TarInfo) -> tarfile.TarInfo:
+    cloned = copy.copy(info)
+    cloned.offset = 0
+    cloned.offset_data = 0
+    return cloned
 
 
 def _scan_member(
     name: str, data: bytes, upstream: set[str], budget: _Budget, depth: int
-) -> None:
+) -> bytes | None:
     budget.take(len(data))
     if data.startswith(_COMPILED) or _is_bytecode(name, data[:8]):
         raise _Found("compiled", name)
     if upstream and len(data) <= _MAX_SOURCE_BYTES and fingerprint(data) in upstream:
         raise _Found("copy", name)
-    if _is_archive(data[:512]):
-        _scan_archive(name, data, upstream, budget, depth + 1)
+    if _is_archive_bytes(data):
+        return _scan_archive(name, data, upstream, budget, depth + 1)
+    return None
+
+
+def _scan_zip_bytes(
+    name: str, data: bytes, upstream: set[str], budget: _Budget, depth: int
+) -> bytes | None:
+    with zipfile.ZipFile(io.BytesIO(data), "r") as z:
+        infos = z.infolist()
+        prefix_end = min(
+            (info.header_offset for info in infos),
+            default=max(0, data.rfind(b"PK\x05\x06")),
+        )
+        prefix = data[:prefix_end] if prefix_end > 0 else b""
+        compiled_prefix = False
+        if prefix:
+            budget.take(len(prefix))
+            if prefix.startswith(_COMPILED) or _is_bytecode(name, prefix[:8]):
+                compiled_prefix = True
+            elif (
+                upstream
+                and len(prefix) <= _MAX_SOURCE_BYTES
+                and fingerprint(prefix) in upstream
+            ):
+                raise _Found("copy", name)
+            elif _is_archive_bytes(prefix):
+                try:
+                    _scan_archive(f"{name}#prefix", prefix, upstream, budget, depth + 1)
+                except _Found as found:
+                    if found.kind == "compiled":
+                        compiled_prefix = True
+                    else:
+                        raise
+        bad_indices: set[int] = set()
+        replacements: dict[int, bytes] = {}
+        has_clean_file = False
+        for idx, info in enumerate(infos):
+            if info.is_dir():
+                continue
+            if info.file_size > budget.left:
+                raise _Found("opaque", info.filename)
+            with z.open(info) as mf:
+                member_data = mf.read(budget.left + 1)
+            if len(member_data) > budget.left:
+                raise _Found("opaque", info.filename)
+            try:
+                cleaned = _scan_member(
+                    f"{name}/{info.filename}", member_data, upstream, budget, depth
+                )
+            except _Found as found:
+                if found.kind == "compiled":
+                    bad_indices.add(idx)
+                    continue
+                raise
+            has_clean_file = True
+            if cleaned is not None:
+                replacements[idx] = cleaned
+        if compiled_prefix:
+            raise _Found("compiled", name)
+        if not bad_indices and not replacements:
+            return None
+        if not has_clean_file:
+            raise _Found("compiled", name)
+        out_buf = io.BytesIO()
+        if prefix:
+            out_buf.write(prefix)
+        with zipfile.ZipFile(out_buf, "w") as zout:
+            for idx, info in enumerate(infos):
+                if idx in bad_indices or _in_pycache(info.filename):
+                    continue
+                cloned = _clone_zipinfo(info)
+                if info.is_dir():
+                    zout.writestr(cloned, b"")
+                else:
+                    payload = replacements[idx] if idx in replacements else z.read(info)
+                    zout.writestr(cloned, payload)
+        return out_buf.getvalue()
 
 
 def _scan_tar_bytes(
     name: str, data: bytes, upstream: set[str], budget: _Budget, depth: int
-) -> None:
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as t:
-        for m in t:
-            if m.isfile():
-                if m.size > budget.left:
-                    raise _Found("opaque", m.name)
-                ef = t.extractfile(m)
-                if ef is None:
-                    continue
-                member_data = ef.read(budget.left + 1)
-                if len(member_data) > budget.left:
-                    raise _Found("opaque", m.name)
-                _scan_member(f"{name}/{m.name}", member_data, upstream, budget, depth)
+) -> bytes | None:
+    pos = 0
+    total = len(data)
+    saw_tar = False
+    stream_idx = 0
+    bad_keys: set[tuple[int, int]] = set()
+    replacements: dict[tuple[int, int], bytes] = {}
+    has_clean_file = False
+    while pos < total:
+        while pos + 512 <= total and data[pos : pos + 512] == _ZERO_BLOCK:
+            pos += 512
+        if pos >= total:
+            break
+        if total - pos < 512:
+            if any(data[pos:]):
+                raise _Found("opaque", name)
+            break
+        stream = io.BytesIO(memoryview(data)[pos:])
+        with tarfile.open(fileobj=stream, mode="r:", ignore_zeros=False) as t:
+            found_member = False
+            for member_idx, m in enumerate(t):
+                found_member = True
+                saw_tar = True
+                if m.isfile():
+                    if m.size > budget.left:
+                        raise _Found("opaque", m.name)
+                    ef = t.extractfile(m)
+                    if ef is None:
+                        continue
+                    member_data = ef.read(budget.left + 1)
+                    if len(member_data) > budget.left:
+                        raise _Found("opaque", m.name)
+                    try:
+                        cleaned = _scan_member(
+                            f"{name}/{m.name}", member_data, upstream, budget, depth
+                        )
+                    except _Found as found:
+                        if found.kind == "compiled":
+                            bad_keys.add((stream_idx, member_idx))
+                            continue
+                        raise
+                    has_clean_file = True
+                    if cleaned is not None:
+                        replacements[(stream_idx, member_idx)] = cleaned
+            if not found_member or t.offset <= 0:
+                raise _Found("opaque", name)
+            pos += t.offset
+            stream_idx += 1
+    if not saw_tar:
+        raise _Found("opaque", name)
+    if not bad_keys and not replacements:
+        return None
+    if not has_clean_file:
+        raise _Found("compiled", name)
+    # Second pass: rewrite the tar stream omitting compiled/bytecode members.
+    out_buf = io.BytesIO()
+    with tarfile.open(fileobj=out_buf, mode="w:", format=tarfile.PAX_FORMAT) as tout:
+        pos = 0
+        stream_idx = 0
+        while pos < total:
+            while pos + 512 <= total and data[pos : pos + 512] == _ZERO_BLOCK:
+                pos += 512
+            if pos >= total or total - pos < 512:
+                break
+            stream = io.BytesIO(memoryview(data)[pos:])
+            with tarfile.open(fileobj=stream, mode="r:", ignore_zeros=False) as t:
+                for member_idx, m in enumerate(t):
+                    key = (stream_idx, member_idx)
+                    if key in bad_keys or _in_pycache(m.name):
+                        continue
+                    cloned = _clone_tarinfo(m)
+                    if m.isfile():
+                        if key in replacements:
+                            payload = replacements[key]
+                        else:
+                            ef = t.extractfile(m)
+                            if ef is None:
+                                continue
+                            payload = ef.read()
+                        cloned.size = len(payload)
+                        tout.addfile(cloned, io.BytesIO(payload))
+                    else:
+                        tout.addfile(cloned)
+                pos += t.offset
+                stream_idx += 1
+    return out_buf.getvalue()
 
 
 def _scan_archive(
     name: str, data: bytes, upstream: set[str], budget: _Budget, depth: int
-) -> None:
-    """Scan an archive with bounded reads; raise _Found on binaries, copies, or bombs."""
+) -> bytes | None:
+    """Scan an archive with bounded reads; raise _Found on binaries, copies, or bombs.
+
+    Returns:
+        None if the archive is clean and may be kept verbatim, or replacement archive bytes
+        if compiled/bytecode members were stripped while retaining clean source members.
+    """
     if depth > _MAX_DEPTH or data.startswith(_OPAQUE):
         raise _Found("opaque", name)
     try:
-        if data.startswith(_ZIP):
-            with zipfile.ZipFile(io.BytesIO(data)) as z:
-                for info in z.infolist():
-                    if not info.is_dir():
-                        if info.file_size > budget.left:
-                            raise _Found("opaque", info.filename)
-                        with z.open(info) as mf:
-                            member_data = mf.read(budget.left + 1)
-                        if len(member_data) > budget.left:
-                            raise _Found("opaque", info.filename)
-                        _scan_member(
-                            f"{name}/{info.filename}",
-                            member_data,
-                            upstream,
-                            budget,
-                            depth,
-                        )
-            return
+        if data.startswith(_ZIP) or zipfile.is_zipfile(io.BytesIO(data)):
+            return _scan_zip_bytes(name, data, upstream, budget, depth)
         if _is_zstd(data[:4]):
             inner = _read_zstd(data, budget.left + 1)
             if len(inner) > budget.left:
                 raise _Found("opaque", name)
-            if _is_tar(inner[:512]):
-                try:
-                    _scan_tar_bytes(name, inner, upstream, budget, depth)
-                    return
-                except tarfile.ReadError:
-                    pass
+            if _is_tar_bytes(inner):
+                cleaned = _scan_tar_bytes(name, inner, upstream, budget, depth)
+                return None if cleaned is None else _compress_zstd(cleaned)
             inner_name = (
                 name.rsplit(".", 1)[0] if "." in PurePosixPath(name).name else name
             )
-            _scan_member(inner_name, inner, upstream, budget, depth)
-            return
+            cleaned = _scan_member(inner_name, inner, upstream, budget, depth)
+            return None if cleaned is None else _compress_zstd(cleaned)
         opener = _stream(data)
         if opener is not None:
             with opener(io.BytesIO(data)) as f:
                 inner = f.read(budget.left + 1)
             if len(inner) > budget.left:
                 raise _Found("opaque", name)
-            if _is_tar(inner[:512]):
-                try:
-                    _scan_tar_bytes(name, inner, upstream, budget, depth)
-                    return
-                except tarfile.ReadError:
-                    pass
+            compressor = _STREAM_COMPRESSORS[opener]
+            if _is_tar_bytes(inner):
+                cleaned = _scan_tar_bytes(name, inner, upstream, budget, depth)
+                return None if cleaned is None else compressor(cleaned)
             inner_name = (
                 name.rsplit(".", 1)[0] if "." in PurePosixPath(name).name else name
             )
-            _scan_member(inner_name, inner, upstream, budget, depth)
-            return
-        if _is_tar(data[:512]):
-            _scan_tar_bytes(name, data, upstream, budget, depth)
-            return
+            cleaned = _scan_member(inner_name, inner, upstream, budget, depth)
+            return None if cleaned is None else compressor(cleaned)
+        if _is_tar_bytes(data):
+            return _scan_tar_bytes(name, data, upstream, budget, depth)
     except _Found:
         raise
     except Exception:  # noqa: BLE001 - unreadable or malformed archive rejects the build
         raise _Found("opaque", name)
+    return None
 
 
 def prepare_source(root: Path) -> str | None:
@@ -286,31 +531,42 @@ def prepare_source(root: Path) -> str | None:
             continue
         if not stat.S_ISREG(mode):
             return f"expected a regular source file: {path.relative_to(root)}"
+        is_compiled = False
+        is_archive = False
+        data: bytes | None = None
+        content: bytes | None = None
         with path.open("rb") as stream:
             head = stream.read(512)
             if head.startswith(_COMPILED) or _is_bytecode(path.name, head):
+                is_compiled = True
+            elif _is_archive_stream(head, stream):
+                is_archive = True
+                if st.st_size <= archive_budget.left:
+                    stream.seek(0)
+                    data = stream.read()
+            elif upstream and st.st_size <= _MAX_SOURCE_BYTES:
+                content = head + stream.read()
+        if is_compiled:
+            path.unlink()
+            continue
+        if is_archive:
+            rel = str(path.relative_to(root))
+            if data is None:
+                return f"unsupported or unreadable archive: {rel}"
+            try:
+                cleaned = _scan_archive(rel, data, upstream, archive_budget, 1)
+            except _Found as found:
+                if found.kind == "copy":
+                    return f"source matches an upstream OpenFOAM implementation: {found.name}"
+                if found.kind == "opaque":
+                    return f"unsupported or unreadable archive: {found.name or rel}"
                 path.unlink()
-                continue
-            if _is_archive(head):
-                rel = str(path.relative_to(root))
-                if st.st_size > archive_budget.left:
-                    return f"unsupported or unreadable archive: {rel}"
-                data = head + stream.read()
-                try:
-                    _scan_archive(rel, data, upstream, archive_budget, 1)
-                except _Found as found:
-                    if found.kind == "copy":
-                        return f"source matches an upstream OpenFOAM implementation: {found.name}"
-                    if found.kind == "opaque":
-                        return f"unsupported or unreadable archive: {found.name or rel}"
-                    path.unlink()
-                continue
-            if (
-                upstream
-                and st.st_size <= _MAX_SOURCE_BYTES
-                and _copied(path, head + stream.read(), upstream)
-            ):
-                return f"source matches an upstream OpenFOAM implementation: {path.relative_to(root)}"
+            else:
+                if cleaned is not None:
+                    path.write_bytes(cleaned)
+            continue
+        if content is not None and _copied(path, content, upstream):
+            return f"source matches an upstream OpenFOAM implementation: {path.relative_to(root)}"
     return None
 
 

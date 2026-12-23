@@ -21,7 +21,9 @@ import numpy as np
 from . import foamfile as ff
 from . import normalise as N
 
-_NUM = re.compile(r"(?<![\w.])[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?(?![\w.])")
+_NUM = re.compile(
+    r"(?<![\w.])[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?(?![\w]|\.(?:[\w.]))"
+)
 _BINARY_REL = 1e-12
 MAX_REPORTED = 20
 
@@ -266,6 +268,19 @@ def skeleton(line: str) -> str:
     return _NUM.sub("#", line)
 
 
+def _split_line(line: str) -> tuple[list[str], list[str]]:
+    """Split a line into literal non-numeric slices and matched numeric tokens."""
+    literals: list[str] = []
+    nums: list[str] = []
+    pos = 0
+    for m in _NUM.finditer(line):
+        literals.append(line[pos : m.start()])
+        nums.append(m.group())
+        pos = m.end()
+    literals.append(line[pos:])
+    return literals, nums
+
+
 def compare_lines(
     expected: list[str],
     cand: list[str],
@@ -286,14 +301,16 @@ def compare_lines(
         )
         return res
     for n, (lg, lc) in enumerate(zip(expected, cand), 1):
-        sg, sc = skeleton(lg), skeleton(lc)
-        if sg != sc:
+        lg_lits, lg_nums = _split_line(lg)
+        lc_lits, lc_nums = _split_line(lc)
+        if lg_lits != lc_lits or len(lg_nums) != len(lc_nums):
             res.fail(f"{prefix}line {n}", f"expected {lg!r}, got {lc!r}")
             continue
-        for k, (mg, mc) in enumerate(zip(_NUM.finditer(lg), _NUM.finditer(lc))):
+        sg = "#".join(lg_lits)
+        for k, (tg, tc) in enumerate(zip(lg_nums, lc_nums, strict=True)):
             key = f"{prefix}{sg}#{k}"
-            g = ff.Num(float(mg.group()), mg.group())
-            c = ff.Num(float(mc.group()), mc.group())
+            g = ff.Num(float(tg), tg)
+            c = ff.Num(float(tc), tc)
             sub = Result()
             _walk(key, g, c, tols, sub, calibrating)
             for p, d in sub.spreads.items():
@@ -307,7 +324,7 @@ def compare_lines(
 
 def _first_diff(a, b):
     for i, (x, y) in enumerate(zip(a, b), 1):
-        if skeleton(x) != skeleton(y):
+        if _split_line(x)[0] != _split_line(y)[0]:
             return f"; first difference at line {i}: expected {x!r}, got {y!r}"
     i = min(len(a), len(b))
     return f"; first extra line {i + 1}: {(a if len(a) > len(b) else b)[i]!r}"
@@ -320,10 +337,50 @@ _GZIP = b"\x1f\x8b"
 
 
 def _is_foam(data: bytes) -> bool:
-    head = data[:4096]
-    if head[:2] == _GZIP:
-        return True
-    return b"FoamFile" in head
+    return b"FoamFile" in data[:4096]
+
+
+def _compare_raw(
+    gd: bytes,
+    cd: bytes,
+    tols: Mapping[str, float],
+    res: Result,
+    prefix: str,
+    calibrating: bool,
+) -> Result:
+    try:
+        gt, ct = gd.decode("utf-8"), cd.decode("utf-8")
+    except UnicodeDecodeError:
+        if gd != cd:
+            res.fail(prefix, "binary file differs")
+        return res
+    gl = [N.strip_dates(x) for x in gt.split("\n")]
+    cl = [N.strip_dates(x) for x in ct.split("\n")]
+    return compare_lines(gl, cl, tols, res, prefix + ":", calibrating)
+
+
+def _compare_foam(
+    g: ff.Dict,
+    cd: bytes,
+    tols: Mapping[str, float],
+    res: Result,
+    prefix: str,
+    calibrating: bool,
+    *,
+    decompress: bool = False,
+) -> Result:
+    try:
+        c = ff.parse(cd, decompress=decompress)
+    except ff.ParseError as e:
+        res.fail(prefix, f"not a valid OpenFOAM file: {e}")
+        return res
+    except (
+        Exception  # noqa: BLE001 - The submission wrote these bytes.
+    ) as e:  # e.g. brackets nested too deep to read, a number of 5,000 digits
+        res.fail(prefix, f"not a valid OpenFOAM file: {type(e).__name__}")
+        return res
+    _walk(prefix, g, c, tols, res, calibrating)
+    return res
 
 
 def compare_file(
@@ -353,45 +410,51 @@ def compare_file(
         gd = f.read()
     with open(cand_path, "rb") as f:
         cd = f.read()
-    if _is_foam(gd):
-        if (gd[:2] == _GZIP) != (cd[:2] == _GZIP):
-            res.fail(
-                prefix,
-                "expected compressed" if gd[:2] == _GZIP else "expected uncompressed",
-            )
+    gd_gz = gd[:2] == _GZIP
+    cd_gz = cd[:2] == _GZIP
+    if gd_gz:
+        if not cd_gz:
+            res.fail(prefix, "expected compressed")
             return res
         try:
-            g = ff.parse(gd)
+            gd_raw = ff._gunzip(gd)
         except ff.ParseError:
             if gd != cd:
                 res.fail(prefix, "differs (compared byte for byte)")
             return res
+        is_foam = _is_foam(gd_raw)
         try:
-            c = ff.parse(cd)
+            cd_raw = ff._gunzip(cd)
         except ff.ParseError as e:
-            res.fail(prefix, f"not a valid OpenFOAM file: {e}")
+            label = "not a valid OpenFOAM file" if is_foam else "invalid gzip file"
+            res.fail(prefix, f"{label}: {e}")
             return res
-        except (
-            Exception  # noqa: BLE001 - The submission wrote these bytes.
-        ) as e:  # e.g. brackets nested too deep to read, a number of 5,000 digits
-            res.fail(prefix, f"not a valid OpenFOAM file: {type(e).__name__}")
+        if is_foam:
+            try:
+                g = ff.parse(gd_raw, decompress=False)
+            except ff.ParseError:
+                return _compare_raw(gd_raw, cd_raw, tols, res, prefix, calibrating)
+            return _compare_foam(
+                g, cd_raw, tols, res, prefix, calibrating, decompress=False
+            )
+        return _compare_raw(gd_raw, cd_raw, tols, res, prefix, calibrating)
+    if _is_foam(gd):
+        if cd_gz:
+            res.fail(prefix, "expected uncompressed")
             return res
-        _walk(prefix, g, c, tols, res, calibrating)
-        return res
-    try:
-        gt, ct = gd.decode("utf-8"), cd.decode("utf-8")
-    except UnicodeDecodeError:
-        if gd != cd:
-            res.fail(prefix, "binary file differs")
-        return res
-    gl = [N.strip_dates(x) for x in gt.split("\n")]
-    cl = [N.strip_dates(x) for x in ct.split("\n")]
-    return compare_lines(gl, cl, tols, res, prefix + ":", calibrating)
+        try:
+            g = ff.parse(gd, decompress=False)
+        except ff.ParseError:
+            if gd != cd:
+                res.fail(prefix, "differs (compared byte for byte)")
+            return res
+        return _compare_foam(g, cd, tols, res, prefix, calibrating, decompress=False)
+    return _compare_raw(gd, cd, tols, res, prefix, calibrating)
 
 
-def list_files(root, ignore=()) -> list[str]:
+def list_files(root, ignore=(), onerror=None) -> list[str]:
     out = []
-    for d, dirs, files in os.walk(root):
+    for d, dirs, files in os.walk(root, onerror=onerror):
         dirs.sort()
         for f in sorted(files):
             rel = os.path.relpath(os.path.join(d, f), root)

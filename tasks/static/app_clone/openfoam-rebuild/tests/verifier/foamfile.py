@@ -254,6 +254,8 @@ class _Reader:
                 raise ParseError("malformed collated block")
             self.i += 1
             size = int(n.value)
+            if size < 0:
+                raise ParseError(f"negative collated block size: {size}")
             raw = self.b[self.i : self.i + size]
             if len(raw) != size or self.b[self.i + size : self.i + size + 1] != b")":
                 raise ParseError("collated block truncated")
@@ -417,11 +419,13 @@ class _Reader:
         (OpenFOAM writes some lists as text in binary files)."""
         if typ not in _NCOMP:
             return None
+        if n < 0:
+            raise ParseError(f"negative binary list length: {n}")
         self.skip()
         start = self.i + 1
         dt, k = self._dtype(typ), _NCOMP[typ]
         end = start + n * k * dt.itemsize
-        if self.b[end : end + 1] != b")":
+        if end < start or end >= len(self.b) or self.b[end : end + 1] != b")":
             return None
         self.i = end + 1
         a = np.frombuffer(self.b[start:end], dtype=dt).astype(
@@ -509,32 +513,46 @@ MAX_GUNZIPPED = 4 << 30
 
 
 def _gunzip(data: bytes) -> bytes:
-    """Decode one gzip file for the FOAM reader.
+    """Decode one or more concatenated RFC 1952 gzip members for the FOAM reader.
 
     Args:
         data: Encoded bytes.
     Returns:
         Uncompressed content within the configured size limit.
     Raises:
-        ParseError: The stream is invalid or too large.
+        ParseError: The stream is invalid, truncated, or exceeds MAX_GUNZIPPED.
     """
-    z = zlib.decompressobj(zlib.MAX_WBITS | 16)
-    try:
-        out = z.decompress(data, MAX_GUNZIPPED)
-        if z.unconsumed_tail:
-            raise ParseError("compressed content too large")
-        tail = z.flush()
-    except zlib.error as exc:
-        raise ParseError("invalid gzip data") from exc
-    if len(out) + len(tail) > MAX_GUNZIPPED:
-        raise ParseError("compressed content too large")
-    if not z.eof:
+    if not data:
         raise ParseError("truncated gzip data")
-    return out + tail
+    view = data
+    parts: list[bytes] = []
+    total = 0
+    while view:
+        remaining = MAX_GUNZIPPED - total
+        z = zlib.decompressobj(zlib.MAX_WBITS | 16)
+        try:
+            # Pass remaining + 1 (always >= 1) because max_length=0 is unlimited in zlib.
+            chunk = z.decompress(view, remaining + 1)
+            if len(chunk) > remaining or z.unconsumed_tail:
+                raise ParseError("compressed content too large")
+            tail = z.flush()
+        except zlib.error as exc:
+            raise ParseError("invalid gzip data") from exc
+        total += len(chunk) + len(tail)
+        if total > MAX_GUNZIPPED:
+            raise ParseError("compressed content too large")
+        if not z.eof:
+            raise ParseError("truncated gzip data")
+        if chunk:
+            parts.append(chunk)
+        if tail:
+            parts.append(tail)
+        view = z.unused_data
+    return b"".join(parts)
 
 
-def parse(data: bytes, context: dict | None = None) -> Dict:
-    if data[:2] == b"\x1f\x8b":
+def parse(data: bytes, context: dict | None = None, *, decompress: bool = True) -> Dict:
+    if decompress and data[:2] == b"\x1f\x8b":
         data = _gunzip(data)
     r = _Reader(data)
     for k, v in (context or {}).items():

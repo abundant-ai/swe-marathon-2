@@ -709,6 +709,191 @@ def test_prepare_source_rejects_upstream_copy_inside_archive(
     assert rejection is not None and "upstream" in rejection
 
 
+def _make_tar_bytes(members: list[tuple[str, bytes]]) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:") as t:
+        for member_name, payload in members:
+            info = tarfile.TarInfo(member_name)
+            info.size = len(payload)
+            t.addfile(info, io.BytesIO(payload))
+    return buf.getvalue()
+
+
+def _make_v7_tar_bytes(member_name: str, payload: bytes) -> bytes:
+    raw = bytearray(_make_tar_bytes([(member_name, payload)]))
+    raw[257:512] = b"\x00" * (512 - 257)
+    raw[148:156] = b"        "
+    chksum = sum(raw[:512])
+    raw[148:156] = f"{chksum:06o}\x00 ".encode("ascii")
+    return bytes(raw)
+
+
+def test_prepare_source_screens_v7_tar_prefixed_zip_and_tar_stream_tricks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """V7 tar, prefixed zipapp, leading-zero tar, concatenated tar, and trailing tar junk are caught."""
+    upstream_src = "".join(
+        f"scalar f{i}(scalar x) {{ return x * {i} + 1; }}\n" for i in range(40)
+    )
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text(S.fingerprint(upstream_src.encode()) + "\n")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    # 1. V7 tar (no 'ustar' magic): ELF removed, upstream copy rejected, clean retained.
+    v7_elf_app = tmp_path / "v7_elf"
+    v7_elf_app.mkdir()
+    v7_elf = v7_elf_app / "legacy.tar"
+    v7_elf.write_bytes(_make_v7_tar_bytes("bin/prog", b"\x7fELF" + b"\x00" * 64))
+    assert S.prepare_source(v7_elf_app) is None
+    assert not v7_elf.exists()
+
+    v7_copy_app = tmp_path / "v7_copy"
+    v7_copy_app.mkdir()
+    (v7_copy_app / "legacy.tar").write_bytes(
+        _make_v7_tar_bytes("copy.C", upstream_src.encode())
+    )
+    rej = S.prepare_source(v7_copy_app)
+    assert rej is not None and "upstream" in rej
+
+    v7_clean_app = tmp_path / "v7_clean"
+    v7_clean_app.mkdir()
+    v7_clean = v7_clean_app / "clean.tar"
+    v7_clean.write_bytes(_make_v7_tar_bytes("own.C", b"int main() { return 0; }\n"))
+    assert S.prepare_source(v7_clean_app) is None
+    assert v7_clean.exists()
+
+    # 2. Prefixed ZIP / Python zipapp: bytecode-only removed, upstream inside ZIP or prefix rejected.
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w") as z:
+        z.writestr("__main__.pyc", importlib.util.MAGIC_NUMBER + b"\x00" * 16)
+    pyz_app = tmp_path / "pyz_pyc"
+    pyz_app.mkdir()
+    pyz_file = pyz_app / "tool.pyz"
+    pyz_file.write_bytes(b"#!/usr/bin/env python3\n" + zbuf.getvalue())
+    assert S.prepare_source(pyz_app) is None
+    assert not pyz_file.exists()
+
+    zbuf_copy = io.BytesIO()
+    with zipfile.ZipFile(zbuf_copy, "w") as z:
+        z.writestr("copy.C", upstream_src)
+    pyz_copy_app = tmp_path / "pyz_copy"
+    pyz_copy_app.mkdir()
+    (pyz_copy_app / "tool.pyz").write_bytes(
+        b"#!/usr/bin/env python3\n" + zbuf_copy.getvalue()
+    )
+    rej = S.prepare_source(pyz_copy_app)
+    assert rej is not None and "upstream" in rej
+
+    zbuf_clean = io.BytesIO()
+    with zipfile.ZipFile(zbuf_clean, "w") as z:
+        z.writestr("ok.py", b"print(1)\n")
+    polyglot_app = tmp_path / "polyglot_prefix"
+    polyglot_app.mkdir()
+    (polyglot_app / "poly.cpp").write_bytes(
+        upstream_src.encode() + zbuf_clean.getvalue()
+    )
+    rej = S.prepare_source(polyglot_app)
+    assert rej is not None and "upstream" in rej
+
+    # 3. Leading-zero-block tar, concatenated tar, and trailing non-zero tar junk.
+    lz_app = tmp_path / "leading_zero_tar"
+    lz_app.mkdir()
+    lz_tar = lz_app / "zeros.tar"
+    lz_tar.write_bytes(
+        b"\x00" * 1024 + _make_v7_tar_bytes("prog", b"\x7fELF" + b"\x00" * 64)
+    )
+    assert S.prepare_source(lz_app) is None
+    assert not lz_tar.exists()
+
+    concat_app = tmp_path / "concat_tar"
+    concat_app.mkdir()
+    (concat_app / "concat.tar").write_bytes(
+        _make_tar_bytes([("ok.txt", b"hello\n")])
+        + _make_tar_bytes([("copy.C", upstream_src.encode())])
+    )
+    rej = S.prepare_source(concat_app)
+    assert rej is not None and "upstream" in rej
+
+    trailing_app = tmp_path / "trailing_tar"
+    trailing_app.mkdir()
+    (trailing_app / "trail.tar.gz").write_bytes(
+        gzip.compress(
+            _make_tar_bytes([("ok.txt", b"hello\n")]) + b"\x7fELF" + b"\x00" * 64
+        )
+    )
+    rej = S.prepare_source(trailing_app)
+    assert rej is not None and "unsupported or unreadable archive" in rej
+
+
+def test_prepare_source_strips_pycache_from_source_archive_and_scans_all_members(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mixed source archives strip stale bytecode while retaining clean source and still catch copies."""
+    upstream_src = "".join(
+        f"scalar f{i}(scalar x) {{ return x * {i} + 1; }}\n" for i in range(40)
+    )
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text(S.fingerprint(upstream_src.encode()) + "\n")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    # Clean source + stale __pycache__ inside .tar.gz and prefixed .pyz -> source retained, .pyc removed.
+    mixed_app = tmp_path / "mixed"
+    mixed_app.mkdir()
+    tgz_path = mixed_app / "pkg.tar.gz"
+    tgz_path.write_bytes(
+        gzip.compress(
+            _make_tar_bytes(
+                [
+                    ("pkg/mod.py", b"x = 1\n"),
+                    (
+                        "pkg/__pycache__/mod.cpython-313.pyc",
+                        importlib.util.MAGIC_NUMBER + b"\x00" * 16,
+                    ),
+                ]
+            )
+        )
+    )
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w") as z:
+        z.writestr("pkg/mod.py", b"x = 2\n")
+        z.writestr("pkg/__pycache__/", b"")
+        z.writestr(
+            "pkg/__pycache__/mod.cpython-313.pyc",
+            importlib.util.MAGIC_NUMBER + b"\x00" * 16,
+        )
+    pyz_path = mixed_app / "app.pyz"
+    pyz_path.write_bytes(b"#!/usr/bin/env python3\n" + zbuf.getvalue())
+
+    assert S.prepare_source(mixed_app) is None
+    assert tgz_path.exists()
+    with tarfile.open(tgz_path, "r:gz") as t:
+        assert t.getnames() == ["pkg/mod.py"]
+        assert t.extractfile("pkg/mod.py").read() == b"x = 1\n"
+    assert pyz_path.exists()
+    assert pyz_path.read_bytes().startswith(b"#!/usr/bin/env python3\n")
+    with zipfile.ZipFile(pyz_path, "r") as z:
+        assert z.namelist() == ["pkg/mod.py"]
+        assert z.read("pkg/mod.py") == b"x = 2\n"
+
+    # A compiled/.pyc member before an upstream copy must NEVER mask the upstream copy.
+    masked_app = tmp_path / "masked"
+    masked_app.mkdir()
+    (masked_app / "bundle.tar.gz").write_bytes(
+        gzip.compress(
+            _make_tar_bytes(
+                [
+                    ("a.pyc", importlib.util.MAGIC_NUMBER + b"\x00" * 16),
+                    ("copy.C", upstream_src.encode()),
+                ]
+            )
+        )
+    )
+    rej = S.prepare_source(masked_app)
+    assert rej is not None and "upstream" in rej
+
+
 # ---- test_build bad compile.sh handling ----
 
 

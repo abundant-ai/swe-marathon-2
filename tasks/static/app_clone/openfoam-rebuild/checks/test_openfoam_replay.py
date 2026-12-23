@@ -232,3 +232,90 @@ def test_host_launch_oserror_raises_evaluation_error(dataset, monkeypatch):
     monkeypatch.setattr(R.subprocess, "Popen", boom)
     with pytest.raises(EvaluationError):
         replay(dataset, GOOD)
+
+
+def test_bounded_stream_capture_caps_infinite_stdout_and_stderr(
+    dataset, monkeypatch
+) -> None:
+    """Excessive stdout or stderr fails the run cleanly without OOM or full timeout."""
+    monkeypatch.setattr(R, "MAX_STREAM_BYTES", 4096)
+    monkeypatch.setattr(runs, "MIN_SECONDS", 5)
+
+    out_res = replay(dataset, "yes spam\n", timeout=5.0)
+    assert failing(out_res) == set(CHECKS)
+    assert "stdout exceeded" in out_res["stdout"][1]
+
+    err_res = replay(dataset, "yes spam >&2\n", timeout=5.0)
+    assert failing(err_res) == set(CHECKS)
+    assert "stderr exceeded" in err_res["stderr"][1]
+
+
+def test_deeply_nested_candidate_dir_and_chown_enametoolong_fail_cleanly(
+    dataset, tmp_path, monkeypatch
+) -> None:
+    """ENAMETOOLONG from deeply nested candidate directories fails the case cleanly."""
+    import errno
+
+    # 1. _chown_tree itself tolerates ENAMETOOLONG without raising.
+    target = tmp_path / "tree"
+    (target / "sub").mkdir(parents=True)
+
+    def fake_chown(path, uid, gid, *, follow_symlinks=False):
+        if str(path).endswith("sub"):
+            raise OSError(errno.ENAMETOOLONG, "File name too long")
+
+    monkeypatch.setattr(R.os, "chown", fake_chown)
+    R._chown_tree(target, 0, 0)
+
+    # 2. Run.__init__ catches OSError during post-run teardown and fails files cleanly.
+    root, record = dataset
+    rec_path = root / "records" / "r_chown.json"
+    rec_path.write_text(
+        json.dumps(
+            {**record, "command": {**record["command"], "program": program(root, GOOD)}}
+        )
+    )
+    rec = R.Record.load(str(rec_path), str(root / "files"))
+    chown_calls = 0
+
+    def fail_on_rechown(_root, uid, _gid):
+        nonlocal chown_calls
+        chown_calls += 1
+        if uid == 0:
+            raise OSError(errno.ENAMETOOLONG, "File name too long")
+
+    real_popen = R.subprocess.Popen
+
+    def no_user_popen(cmd, **kwargs):
+        kwargs.pop("user", None)
+        kwargs.pop("group", None)
+        kwargs.pop("extra_groups", None)
+        return real_popen(cmd, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(R.os, "geteuid", lambda: 0)
+        mp.setattr(R, "_chown_tree", fail_on_rechown)
+        mp.setattr(R, "kill_user", lambda _uid: None)
+        mp.setattr(R, "clean_user_temp", lambda _uid: None)
+        mp.setattr(R.subprocess, "Popen", no_user_popen)
+        run = R.Run(
+            rec,
+            R.Limits(env={"PATH": "/usr/bin:/bin"}, timeout=5.0, uid=10105, gid=10105),
+            work_root=str(root),
+        )
+        try:
+            assert chown_calls == 2
+            assert run.fs_error is not None and "File name too long" in run.fs_error
+            checks = R.check(run)
+            assert not checks["files"].ok
+        finally:
+            run.close()
+
+    # 3. A candidate creating a directory tree deeper than PATH_MAX fails cleanly (not EvaluationError).
+    body = (
+        GOOD
+        + 'python3 -c \'import os\nfor _ in range(300):\n os.mkdir("aaaaaaaaaaaaaaa"); os.chdir("aaaaaaaaaaaaaaa")\n\'\n'
+    )
+    res = replay(dataset, body)
+    assert failing(res) == set(CHECKS)
+    assert "files:" in res["stdout"][1] or "unreadable" in res["files"][1]

@@ -274,3 +274,123 @@ def test_oversized_integer_array_against_float_array_fails_cleanly(
     res = C.compare_file(exp, cand)
     assert not res.ok
     assert "non-finite or out-of-range numeric value" in res.mismatches[0]
+
+
+def test_literal_hash_cannot_bypass_numeric_comparison() -> None:
+    """Literal '#' characters must never match numeric slots in compare_lines."""
+    assert not C.compare_lines(["value = 1.25"], ["value = #"]).ok
+    assert not C.compare_lines(["# 1.25"], ["1.25 #"]).ok
+    assert not C.compare_lines(["1.25 # 2.50"], ["# 1.25 #"]).ok
+    assert C.compare_lines(["# 1.25"], ["# 1.26"]).ok
+    diff = C.compare_lines(["x = 1.25", "end"], ["x = #"])
+    assert not diff.ok and "first difference at line 1" in diff.mismatches[0]
+
+
+def test_terminal_punctuation_preserves_numeric_tolerance() -> None:
+    """Sentence-ending periods keep numeric tolerance without breaking versions or IPs."""
+    assert C.compare_lines(["Residual = 0.0124."], ["Residual = 0.0123."]).ok
+    assert not C.compare_lines(["Residual = 0.0124."], ["Residual = 0.0129."]).ok
+    assert not C.compare_lines(["Residual = 0.0124."], ["Residual = 0.0124"]).ok
+    assert C.compare_lines(["Tol = 1.2e-5. Next"], ["Tol = 1.20001e-5. Next"]).ok
+    # Version numbers, IPs, dotted filenames, and ranges remain exact text.
+    assert not C.compare_lines(["OpenFOAM 2.0.1"], ["OpenFOAM 2.0.2"]).ok
+    assert not C.compare_lines(["host 192.168.1.1"], ["host 192.168.1.2"]).ok
+    assert not C.compare_lines(["mesh 1.2.stl"], ["mesh 1.3.stl"]).ok
+    assert not C.compare_lines(["range 1..5"], ["range 2..5"]).ok
+
+
+def test_negative_binary_list_length_fails_without_looping(tmp_path: Path) -> None:
+    """Negative binary list lengths must raise ParseError instead of rewinding the cursor."""
+    import pytest
+    from openfoam_verifier import foamfile as ff
+
+    header = (
+        b'FoamFile { class labelList; format binary; arch "LSB;label=32;scalar=64"; }\n'
+    )
+    # Include ')' before '-1(' so the old code rewound self.i into an infinite loop.
+    malformed = header + b"/* ) */ -1(\x00\x00\x00\x00)\n"
+    with pytest.raises(ff.ParseError, match="negative binary list length"):
+        ff.parse(malformed)
+
+    ref = tmp_path / "ref"
+    bad = tmp_path / "bad"
+    ref.write_text(LABELS.format(values="0 1 2 3"))
+    bad.write_bytes(malformed)
+    res = C.compare_file(ref, bad)
+    assert not res.ok
+    assert "not a valid OpenFOAM file" in res.mismatches[0]
+
+
+def test_multimember_gzip_foamfile_and_size_cap(tmp_path: Path, monkeypatch) -> None:
+    """RFC 1952 multi-member gzip streams decompress completely while enforcing MAX_GUNZIPPED."""
+    import gzip
+
+    import pytest
+    from openfoam_verifier import foamfile as ff
+
+    text = FIELD.format(values="1.5 2.25 3", wall="zeroGradient").encode()
+    split = len(text) // 2
+    single = tmp_path / "single.gz"
+    multi = tmp_path / "multi.gz"
+    single.write_bytes(gzip.compress(text, mtime=100))
+    multi.write_bytes(
+        gzip.compress(text[:split], mtime=200) + gzip.compress(text[split:], mtime=300)
+    )
+    assert C.compare_file(single, multi).ok
+    assert C.compare_file(multi, single).ok
+
+    # Truncated second member or trailing garbage must fail cleanly.
+    bad_tail = tmp_path / "bad_tail.gz"
+    bad_tail.write_bytes(gzip.compress(text[:split]) + b"garbage")
+    res_bad = C.compare_file(single, bad_tail)
+    assert not res_bad.ok and "not a valid OpenFOAM file" in res_bad.mismatches[0]
+
+    # Enforced across all members combined (including when remaining budget reaches 0).
+    monkeypatch.setattr(ff, "MAX_GUNZIPPED", 64)
+    over = gzip.compress(b"A" * 64) + gzip.compress(b"B")
+    with pytest.raises(ff.ParseError, match="compressed content too large"):
+        ff._gunzip(over)
+    exact = gzip.compress(b"A" * 64) + gzip.compress(b"")
+    assert ff._gunzip(exact) == b"A" * 64
+
+
+def test_gzipped_non_foam_files_compare_decompressed_content(tmp_path: Path) -> None:
+    """Non-FoamFile .gz outputs compare decompressed text/bytes rather than raw gzip bytes."""
+    import gzip
+
+    stl_ref = b"solid box\n  facet normal 0 0 1\n    vertex 0.0124 0 0\n  endfacet\nendsolid box\n"
+    stl_ok = b"solid box\n  facet normal 0 0 1\n    vertex 0.0123 0 0\n  endfacet\nendsolid box\n"
+    stl_bad = b"solid box\n  facet normal 0 0 1\n    vertex 0.0199 0 0\n  endfacet\nendsolid box\n"
+
+    ref_gz = tmp_path / "ref.stl.gz"
+    ok_gz = tmp_path / "ok.stl.gz"
+    bad_gz = tmp_path / "bad.stl.gz"
+    trunc_gz = tmp_path / "trunc.stl.gz"
+    ref_gz.write_bytes(gzip.compress(stl_ref, mtime=100, compresslevel=1))
+    ok_gz.write_bytes(gzip.compress(stl_ok, mtime=999999, compresslevel=9))
+    bad_gz.write_bytes(gzip.compress(stl_bad, mtime=999999))
+    trunc_gz.write_bytes(gzip.compress(stl_ref)[:-4])
+
+    assert C.compare_file(ref_gz, ok_gz).ok
+    assert not C.compare_file(ref_gz, bad_gz).ok
+    res_trunc = C.compare_file(ref_gz, trunc_gz)
+    assert not res_trunc.ok and "invalid gzip file" in res_trunc.mismatches[0]
+
+    # Binary (non-UTF-8) .vtk.gz compares exact decompressed bytes despite gzip header diffs.
+    bin_payload = b"\x00\xff\xfe\x80binary-vtk-data"
+    bin_ref = tmp_path / "ref.vtk.gz"
+    bin_same = tmp_path / "same.vtk.gz"
+    bin_diff = tmp_path / "diff.vtk.gz"
+    bin_ref.write_bytes(gzip.compress(bin_payload, mtime=1))
+    bin_same.write_bytes(gzip.compress(bin_payload, mtime=2))
+    bin_diff.write_bytes(gzip.compress(bin_payload + b"\x01", mtime=2))
+    assert C.compare_file(bin_ref, bin_same).ok
+    assert not C.compare_file(bin_ref, bin_diff).ok
+
+    # Double-gzipped FoamFile must not silently pass.
+    foam_bytes = FIELD.format(values="1.5 2.25 3", wall="zeroGradient").encode()
+    foam_gz = tmp_path / "p.gz"
+    foam_double_gz = tmp_path / "p_double.gz"
+    foam_gz.write_bytes(gzip.compress(foam_bytes))
+    foam_double_gz.write_bytes(gzip.compress(gzip.compress(foam_bytes)))
+    assert not C.compare_file(foam_gz, foam_double_gz).ok

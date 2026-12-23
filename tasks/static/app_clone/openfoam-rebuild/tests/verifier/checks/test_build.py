@@ -152,16 +152,24 @@ def test_build(context: VerificationContext) -> CheckResult:
         )
     # root's, readable by everyone, executable by everyone where the owner could execute it,
     # never set-user-id, set-group-id, or sticky
-    for d, dirs, files in os.walk(app):
+    walk_errors: list[OSError] = []
+    for d, dirs, files in os.walk(app, onerror=walk_errors.append):
         for x in [d, *(os.path.join(d, n) for n in dirs + files)]:
-            if not os.path.islink(x):
-                mode = os.stat(x).st_mode
-                os.chmod(
-                    x,
-                    mode & 0o755
-                    | 0o444
-                    | (0o111 if os.path.isdir(x) or mode & 0o100 else 0),
-                )
+            try:
+                if not os.path.islink(x):
+                    mode = os.stat(x).st_mode
+                    os.chmod(
+                        x,
+                        mode & 0o755
+                        | 0o444
+                        | (0o111 if os.path.isdir(x) or mode & 0o100 else 0),
+                    )
+            except OSError as e:
+                walk_errors.append(e)
+    if walk_errors:
+        return CheckResult(
+            "build", "failed", f"unreadable build output path: {walk_errors[0]}"
+        )
     rejection = copied_source(app)
     if rejection:
         return CheckResult("build", "failed", rejection)

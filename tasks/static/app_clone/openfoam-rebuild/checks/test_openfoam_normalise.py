@@ -123,3 +123,25 @@ def test_renumber_timings_are_ignored():
         "",
         "    nCells : 400",
     ]
+
+
+def test_from_and_time_mem_avoid_quadratic_backtracking():
+    import time
+
+    assert N.normalise("    From void Foam::foo() const   ") == []
+    assert N.normalise("    From Foam::bar") == []
+    assert N.normalise("    From a b const") == ["    From a b const"]
+    assert N.normalise("    From    const") == ["    From    const"]
+
+    adversarial = "\n".join(
+        [
+            "    From a" + " " * 50000 + "!",
+            "    From " + "() " * 25000 + "!",
+            "1." * 25000,
+        ]
+    )
+    t0 = time.monotonic()
+    out = N.normalise(adversarial)
+    elapsed = time.monotonic() - t0
+    assert elapsed < 1.0, f"normalise took too long ({elapsed:.2f}s)"
+    assert len(out) == 3
