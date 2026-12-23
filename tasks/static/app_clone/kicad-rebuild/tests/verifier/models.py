@@ -880,7 +880,7 @@ def _pdf_read_token(data: bytes, i: int) -> tuple[bytes, int]:
 _PDF_NUM_RE = re.compile(rb"[+-]?(?:\d+\.\d*|\.\d+|\d+)\Z")
 _PDF_MAX_NUM_LEN = 64
 _PDF_MAX_DEPTH = 256
-_PDF_WS_COMMENT = rb"(?:[ \t\r\n\x0c\x00]|%[^\r\n]*(?:\r\n|\r|\n))+"
+_PDF_WS_COMMENT = rb"(?:[ \t\r\n\x0c\x00]|%[^\r\n]*[\r\n])+"
 
 
 def _pdf_parse_value(data: bytes, i: int, depth: int = 0):

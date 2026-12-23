@@ -4411,3 +4411,290 @@ def test_build_streaming_progress_handoff_accepts_large_and_rejects_sparse(
     )
     err_trunc = TB._check_progress_handoff(d_trunc)
     assert err_trunc is not None and "UTF-8" in err_trunc
+
+
+# ---------- 15. Round-6 blind-audit hardening regressions ----------
+def test_models_pdf_ws_comment_crlf_no_exponential_redos():
+    # Exact Gemini R6 #1 repro: 5000 CRLF comment lines after "\n1" followed by mismatch "X\n"
+    # must finish in linear time (< 10 ms), never O(2^n) backtracking.
+    payload = b"\n1" + b"%\r\n" * 5000 + b"X\n"
+    t0 = time.perf_counter()
+    idx = M._pdf_index_indirect_ints(payload)
+    elapsed = time.perf_counter() - t0
+    assert idx == {}
+    assert elapsed < 0.05
+
+    # Valid indirect integer object separated by CRLF/CR/LF comments still parses cleanly
+    valid = b"%PDF-1.6\r\n12%c1\r\n0%c2\robj%c3\n42%c4\r\nendobj\r\n"
+    assert M._pdf_index_indirect_ints(valid) == {(12, 0): 42}
+
+
+def test_source_tar_unknown_typeflag_payload_scanned_and_rejected(tmp_path: Path):
+    src_copy = b"int x = 1;\n" * 100  # >= 256 tokens
+    fp = S.fingerprint(src_copy)
+    assert fp is not None
+    upstream_file = tmp_path / "up.sha256"
+    upstream_file.write_text(fp + "\n")
+
+    elf = b"\x7fELF" + b"\x00" * 60
+
+    def _tar_with_typeflag(
+        member_name: str, payload: bytes, typeflag: bytes = b"Z"
+    ) -> bytes:
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as tf:
+            ti = tarfile.TarInfo(member_name)
+            ti.size = len(payload)
+            tf.addfile(ti, io.BytesIO(payload))
+        raw = bytearray(buf.getvalue())
+        # Patch typeflag byte (offset 156) and recompute ustar header checksum (bytes 148..156)
+        raw[156:157] = typeflag
+        raw[148:156] = b"        "
+        chk = sum(raw[:512])
+        raw[148:156] = f"{chk:06o}\x00 ".encode("ascii")
+        return bytes(raw)
+
+    # Nested ZIP holding upstream KiCad copy inside an unknown-typeflag tar member
+    nested_zip_buf = io.BytesIO()
+    with zipfile.ZipFile(nested_zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("copy.cpp", src_copy)
+    nested_zip = nested_zip_buf.getvalue()
+
+    with mock.patch.object(S, "_FINGERPRINTS", upstream_file):
+        # 1. Unknown typeflag 'Z' holding upstream KiCad copy -> rejects build as copy
+        d_copy = tmp_path / "tar_z_copy"
+        d_copy.mkdir()
+        (d_copy / "z_copy.tar").write_bytes(_tar_with_typeflag("leak.cpp", src_copy))
+        err_copy = S.prepare_source(d_copy)
+        assert err_copy is not None and "copy of a KiCad source file" in err_copy
+
+        # 2. Unknown typeflag 'Z' holding nested archive with KiCad copy -> rejects build as copy
+        d_nested = tmp_path / "tar_z_nested"
+        d_nested.mkdir()
+        (d_nested / "z_nested.tar").write_bytes(
+            _tar_with_typeflag("inner.zip", nested_zip)
+        )
+        err_nested = S.prepare_source(d_nested)
+        assert err_nested is not None and "copy of a KiCad source file" in err_nested
+
+        # 3. Unknown typeflag 'Z' holding ELF or benign bytes -> archive removed
+        d_bin = tmp_path / "tar_z_bin"
+        d_bin.mkdir()
+        (d_bin / "z_elf.tar").write_bytes(_tar_with_typeflag("prog", elf))
+        (d_bin / "z_benign.tar").write_bytes(
+            _tar_with_typeflag("note.txt", b"hello world\n")
+        )
+        assert S.prepare_source(d_bin) is None
+        assert not (d_bin / "z_elf.tar").exists()
+        assert not (d_bin / "z_benign.tar").exists()
+
+        # 4. Oversized unknown typeflag member respects _Budget -> raises opaque
+        budget = S._Budget()
+        budget.left = 32
+        with pytest.raises(S._Found) as exc_info:
+            S._scan_archive(
+                "big.tar",
+                _tar_with_typeflag("big.bin", b"A" * 128),
+                set(),
+                budget,
+                1,
+            )
+        assert exc_info.value.kind == "opaque"
+
+        # 5. Normal TAR with zero-size directory and symlink entries still PASSES
+        d_ok = tmp_path / "tar_ok"
+        d_ok.mkdir()
+        ok_buf = io.BytesIO()
+        with tarfile.open(fileobj=ok_buf, mode="w") as tf:
+            dinfo = tarfile.TarInfo("dir/")
+            dinfo.type = tarfile.DIRTYPE
+            tf.addfile(dinfo)
+            sinfo = tarfile.TarInfo("link")
+            sinfo.type = tarfile.SYMTYPE
+            sinfo.linkname = "dir"
+            tf.addfile(sinfo)
+            finfo = tarfile.TarInfo("dir/hello.txt")
+            body = b"hello\n"
+            finfo.size = len(body)
+            tf.addfile(finfo, io.BytesIO(body))
+        (d_ok / "clean.tar").write_bytes(ok_buf.getvalue())
+        assert S.prepare_source(d_ok) is None
+        assert (d_ok / "clean.tar").exists()
+
+
+def test_source_zip_empty_dir_all_compressions_pass_and_hidden_payload_rejected(
+    tmp_path: Path,
+):
+    src_copy = b"int x = 1;\n" * 100  # >= 256 tokens
+    fp = S.fingerprint(src_copy)
+    assert fp is not None
+    upstream_file = tmp_path / "up.sha256"
+    upstream_file.write_text(fp + "\n")
+
+    def _empty_dir_zip(ctype: int, **kw) -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=ctype, **kw) as zf:
+            zf.writestr("subdir/", b"")
+            zf.writestr("subdir/readme.txt", b"ok\n")
+        return buf.getvalue()
+
+    def _crafted_dir_zip(
+        ctype: int, raw_compressed: bytes, file_size: int = 0
+    ) -> bytes:
+        fname = b"subdir/"
+        lh = (
+            struct.pack(
+                "<4sHHHHHIIIHH",
+                b"PK\x03\x04",
+                20,
+                0,
+                ctype,
+                0,
+                0,
+                0,
+                len(raw_compressed),
+                file_size,
+                len(fname),
+                0,
+            )
+            + fname
+            + raw_compressed
+        )
+        cd = (
+            struct.pack(
+                "<4sHHHHHHIIIHHHHHII",
+                b"PK\x01\x02",
+                20,
+                20,
+                0,
+                ctype,
+                0,
+                0,
+                0,
+                len(raw_compressed),
+                file_size,
+                len(fname),
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            )
+            + fname
+        )
+        eocd = struct.pack("<4sHHHHIIH", b"PK\x05\x06", 0, 0, 1, 1, len(cd), len(lh), 0)
+        return lh + cd + eocd
+
+    with mock.patch.object(S, "_FINGERPRINTS", upstream_file):
+        # 1. Legitimate empty directory entries across ZIP_DEFLATED(compresslevel=0),
+        #    ZIP_BZIP2, ZIP_LZMA, and ZIP_ZSTANDARD (when available) MUST PASS.
+        d_ok = tmp_path / "zip_dir_methods_ok"
+        d_ok.mkdir()
+        cases = [
+            ("def0.zip", zipfile.ZIP_DEFLATED, {"compresslevel": 0}),
+            ("bz2.zip", zipfile.ZIP_BZIP2, {}),
+            ("lzma.zip", zipfile.ZIP_LZMA, {}),
+        ]
+        if hasattr(zipfile, "ZIP_ZSTANDARD"):
+            cases.append(("zstd.zip", zipfile.ZIP_ZSTANDARD, {}))
+        for fname, ctype, kw in cases:
+            (d_ok / fname).write_bytes(_empty_dir_zip(ctype, **kw))
+        assert S.prepare_source(d_ok) is None
+        for fname, _, _ in cases:
+            assert (d_ok / fname).exists(), f"{fname} should have been preserved"
+
+        # 2. Trailing junk appended after a valid empty DEFLATE stream in a dir entry
+        #    MUST be rejected (removed as opaque, or reject build if it hides a KiCad copy).
+        d_junk = tmp_path / "zip_dir_trailing_junk"
+        d_junk.mkdir()
+        (d_junk / "junk.zip").write_bytes(
+            _crafted_dir_zip(zipfile.ZIP_DEFLATED, b"\x03\x00HIDDEN_JUNK")
+        )
+        # Bloated empty deflate stream (> 64 bytes of empty stored blocks) -> removed
+        bloated_empty = b"\x00\x00\x00\xff\xff" * 15 + b"\x03\x00"
+        (d_junk / "bloated.zip").write_bytes(
+            _crafted_dir_zip(zipfile.ZIP_DEFLATED, bloated_empty)
+        )
+        assert S.prepare_source(d_junk) is None
+        assert not (d_junk / "junk.zip").exists()
+        assert not (d_junk / "bloated.zip").exists()
+
+        # Trailing upstream KiCad copy right after valid empty DEFLATE stream -> rejects build
+        d_tcopy = tmp_path / "zip_dir_trailing_copy"
+        d_tcopy.mkdir()
+        (d_tcopy / "tcopy.zip").write_bytes(
+            _crafted_dir_zip(zipfile.ZIP_DEFLATED, b"\x03\x00" + src_copy)
+        )
+        err_tcopy = S.prepare_source(d_tcopy)
+        assert err_tcopy is not None and "copy of a KiCad source file" in err_tcopy
+
+        # Non-empty compressed payload inside ZIP_BZIP2 / ZIP_LZMA dir entry -> rejected
+        for label, ctype in (
+            ("bz2_pay.zip", zipfile.ZIP_BZIP2),
+            ("lzma_pay.zip", zipfile.ZIP_LZMA),
+        ):
+            d_pay = tmp_path / f"zip_{label}"
+            d_pay.mkdir()
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", compression=ctype) as zf:
+                zf.writestr("subdir/", b"hidden payload")
+            (d_pay / label).write_bytes(buf.getvalue())
+            assert S.prepare_source(d_pay) is None
+            assert not (d_pay / label).exists()
+
+
+def test_render_200px_trace_dashed_fragmentation_fails():
+    # Exact Codex R6 #2 repro: two 1px traces of length 100 have core_a.sum() == 200
+    # and bridge_a.sum() == 196; 2px dashed fragmentation (b[:, 12:110:3] = 255) MUST FAIL.
+    a = np.full((80, 140, 3), 255, dtype=np.int16)
+    a[20, 10:110] = 0
+    a[40, 10:110] = 0
+    b = a.copy()
+    b[:, 12:110:3] = 255
+    err = REN.compare_images(a, b)
+    assert err is not None and "too little visible drawing" in err
+
+    # 2px -> 1px thinning of the same two 100px traces MUST STILL PASS
+    thick = np.full((80, 140, 3), 255, dtype=np.int16)
+    thick[20:22, 10:110] = 0
+    thick[40:42, 10:110] = 0
+    assert REN.compare_images(thick, a) is None
+
+
+def test_build_progress_handoff_streams_entire_file_for_utf8_and_whitespace(
+    tmp_path: Path,
+):
+    # Exact Codex R6 #1 repros:
+    # 1. Invalid UTF-8 bytes after the first 64 KiB MUST FAIL
+    d_bad_late = tmp_path / "prog_bad_late_utf8"
+    d_bad_late.mkdir()
+    (d_bad_late / "PROGRESS.md").write_bytes(
+        b"# Progress\n" + b"a" * (TB.PROGRESS_CHUNK_BYTES + 1024) + b"\xff\xfe"
+    )
+    err_bad = TB._check_progress_handoff(d_bad_late)
+    assert err_bad is not None and "UTF-8" in err_bad
+
+    # 2. NUL byte after the first 64 KiB MUST FAIL
+    d_nul_late = tmp_path / "prog_nul_late"
+    d_nul_late.mkdir()
+    (d_nul_late / "PROGRESS.md").write_bytes(
+        b"# Progress\n" + b"a" * (TB.PROGRESS_CHUNK_BYTES + 1024) + b"\x00tail"
+    )
+    err_nul = TB._check_progress_handoff(d_nul_late)
+    assert err_nul is not None and "UTF-8" in err_nul
+
+    # 3. Truncated UTF-8 lead byte at EOF after the first 64 KiB MUST FAIL
+    d_trunc_late = tmp_path / "prog_trunc_late"
+    d_trunc_late.mkdir()
+    (d_trunc_late / "PROGRESS.md").write_bytes(
+        b"# Progress\n" + b"a" * (TB.PROGRESS_CHUNK_BYTES + 1024) + b"\xc3"
+    )
+    err_trunc = TB._check_progress_handoff(d_trunc_late)
+    assert err_trunc is not None and "UTF-8" in err_trunc
+
+    # 4. > 1 MiB of leading whitespace followed by valid non-whitespace text MUST PASS
+    d_ws_1m = tmp_path / "prog_ws_1m_then_text"
+    d_ws_1m.mkdir()
+    (d_ws_1m / "PROGRESS.md").write_bytes(b" " * (1 << 20) + b"x")
+    assert TB._check_progress_handoff(d_ws_1m) is None

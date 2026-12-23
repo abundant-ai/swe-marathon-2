@@ -417,6 +417,24 @@ def _scan_tar(
                     )
                     if charge_overhead:
                         last_pos = max(last_pos, m.offset_data + len(member_data))
+                elif m.size > 0:
+                    if m.size > budget.left:
+                        raise _Found("opaque", f"{name}/{m.name}")
+                    data_start = off + m.offset_data
+                    data_end = data_start + m.size
+                    if m.offset_data < 0 or data_end > n:
+                        raise _Found("opaque", f"{name}/{m.name}")
+                    member_data = view[data_start:data_end].tobytes()
+                    _scan_member(
+                        f"{name}/{m.name}",
+                        member_data,
+                        upstream,
+                        budget,
+                        depth,
+                    )
+                    raise _Found("opaque", f"{name}/{m.name}")
+                elif m.size < 0:
+                    raise _Found("opaque", f"{name}/{m.name}")
             step = t.offset
             if charge_overhead and step > last_pos:
                 budget.take(step - last_pos)
@@ -684,6 +702,83 @@ def _zip_eocd_end(data: bytes, start_dir: int, num_entries: int) -> int | None:
     return end if end <= n else None
 
 
+_ZIP_ZSTANDARD = getattr(zipfile, "ZIP_ZSTANDARD", 93)
+_MAX_EMPTY_ZIP_DIR_COMPRESSED = 64
+
+
+def _check_empty_zip_dir_stream(
+    info: zipfile.ZipInfo, raw: bytes
+) -> tuple[bool, bytes]:
+    """Verify that a zero-size ZIP directory entry's raw compressed payload is a valid,
+    unbloated empty stream with no trailing junk. Returns `(is_valid, trailing_bytes)`."""
+    if info.file_size != 0 or len(raw) != info.compress_size:
+        return False, b""
+    if info.compress_size == 0:
+        return True, b""
+    ctype = info.compress_type
+    if ctype == zipfile.ZIP_STORED:
+        return False, b""
+    try:
+        if ctype == zipfile.ZIP_DEFLATED:
+            dec = zlib.decompressobj(-zlib.MAX_WBITS)
+            out = dec.decompress(raw, 1)
+            if not out and not dec.unconsumed_tail:
+                out += dec.flush(1)
+            unused = dec.unused_data
+            valid = (
+                len(raw) <= _MAX_EMPTY_ZIP_DIR_COMPRESSED
+                and out == b""
+                and dec.eof
+                and not dec.unconsumed_tail
+                and not unused
+            )
+            return valid, unused
+        if ctype == zipfile.ZIP_BZIP2:
+            dec = bz2.BZ2Decompressor()
+            out = dec.decompress(raw, max_length=1)
+            unused = dec.unused_data
+            valid = (
+                len(raw) <= _MAX_EMPTY_ZIP_DIR_COMPRESSED
+                and out == b""
+                and dec.eof
+                and not unused
+            )
+            return valid, unused
+        if ctype == zipfile.ZIP_LZMA:
+            if len(raw) < 4:
+                return False, b""
+            prop_len = struct.unpack_from("<H", raw, 2)[0]
+            if 4 + prop_len > len(raw):
+                return False, b""
+            props = raw[4 : 4 + prop_len]
+            dec = lzma.LZMADecompressor(
+                format=lzma.FORMAT_RAW,
+                filters=[lzma._decode_filter_properties(lzma.FILTER_LZMA1, props)],
+            )
+            out = dec.decompress(raw[4 + prop_len :], max_length=1)
+            unused = dec.unused_data
+            valid = (
+                len(raw) <= _MAX_EMPTY_ZIP_DIR_COMPRESSED and out == b"" and not unused
+            )
+            return valid, unused
+        if ctype == _ZIP_ZSTANDARD:
+            from compression import zstd  # Python 3.14+ stdlib
+
+            dec = zstd.ZstdDecompressor()
+            out = dec.decompress(raw, max_length=1)
+            unused = dec.unused_data
+            valid = (
+                len(raw) <= _MAX_EMPTY_ZIP_DIR_COMPRESSED
+                and out == b""
+                and dec.eof
+                and not unused
+            )
+            return valid, unused
+    except Exception:
+        return False, b""
+    return False, b""
+
+
 def _scan_member(name: str, data: bytes, upstream: set, budget: _Budget, depth: int):
     budget.take(len(data))
     if _is_compiled(name, data[:512]):
@@ -750,13 +845,6 @@ def _scan_archive(name: str, data: bytes, upstream: set, budget: _Budget, depth:
                     if len(member_data) > budget.left:
                         raise _Found("opaque", info.filename)
                     if info.is_dir():
-                        empty_ok = info.file_size == 0 and (
-                            info.compress_size == 0
-                            or (
-                                info.compress_type == zipfile.ZIP_DEFLATED
-                                and info.compress_size <= 2
-                            )
-                        )
                         if member_data:
                             _scan_member(
                                 f"{name}/{info.filename}",
@@ -766,22 +854,34 @@ def _scan_archive(name: str, data: bytes, upstream: set, budget: _Budget, depth:
                                 depth,
                             )
                             raise _Found("opaque", f"{name}/{info.filename}")
+                        raw_payload = b""
+                        off = info.header_offset
+                        if 0 <= off and off + 30 <= len(data):
+                            l_fn, l_ex = struct.unpack_from("<HH", data, off + 26)
+                            d_start = off + 30 + l_fn + l_ex
+                            d_end = d_start + info.compress_size
+                            if d_end <= len(data):
+                                raw_payload = data[d_start:d_end]
+                        empty_ok, trailing_dir = _check_empty_zip_dir_stream(
+                            info, raw_payload
+                        )
                         if not empty_ok:
-                            off = info.header_offset
-                            if 0 <= off and off + 30 <= len(data):
-                                l_fn, l_ex = struct.unpack_from("<HH", data, off + 26)
-                                d_start = off + 30 + l_fn + l_ex
-                                raw_payload = data[
-                                    d_start : d_start + info.compress_size
-                                ]
-                                if raw_payload:
-                                    _screen_zip_blob(
-                                        f"{name}/{info.filename}",
-                                        raw_payload,
-                                        upstream,
-                                        budget,
-                                        depth,
-                                    )
+                            if trailing_dir:
+                                _screen_zip_blob(
+                                    f"{name}/{info.filename}",
+                                    trailing_dir,
+                                    upstream,
+                                    budget,
+                                    depth,
+                                )
+                            if raw_payload:
+                                _screen_zip_blob(
+                                    f"{name}/{info.filename}",
+                                    raw_payload,
+                                    upstream,
+                                    budget,
+                                    depth,
+                                )
                             raise _Found("opaque", f"{name}/{info.filename}")
                         continue
                     _scan_member(

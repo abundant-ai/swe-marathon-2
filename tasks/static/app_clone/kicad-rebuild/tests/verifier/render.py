@@ -58,6 +58,9 @@ MAX_IN_BLOCK = (
 MIN_INK_CHECK = (
     200  # minimum reference core ink pixels before checking spatial/continuity parity
 )
+MIN_STROKE_CHECK = (
+    MIN_INK_CHECK // 4
+)  # minimum connected/bridge stroke pixels (inside a page with >= MIN_INK_CHECK core ink) before checking stroke continuity
 CORE_INK = (
     48  # contrast threshold for clearly drawn reference ink (excludes 1 px AA halos)
 )
@@ -371,7 +374,7 @@ def compare_images(a: np.ndarray, b: np.ndarray, page: int = 1) -> str | None:
             )
         cont_a = core_a & (_neighbors8(core_a) >= 1)
         n_cont_a = int(cont_a.sum())
-        if n_cont_a >= MIN_INK_CHECK:
+        if n_cont_a >= MIN_STROKE_CHECK:
             conn1_b = core_b & (_neighbors8(core_b) >= 1)
             cov_cont = int((cont_a & _dilate3x3(conn1_b)).sum())
             if cov_cont < n_cont_a * MIN_INK_COVERAGE:
@@ -381,7 +384,7 @@ def compare_images(a: np.ndarray, b: np.ndarray, page: int = 1) -> str | None:
                 )
         bridge_a = _bridges3(core_a)
         n_bridge_a = int(bridge_a.sum())
-        if n_bridge_a >= MIN_INK_CHECK:
+        if n_bridge_a >= MIN_STROKE_CHECK:
             bridge_b = _bridges3(core_b)
             cov_bridge = int((bridge_a & _dilate3x3(bridge_b)).sum())
             if cov_bridge < n_bridge_a * MIN_BRIDGE_COVERAGE:

@@ -19,13 +19,12 @@ from ..recorded import (
 from ..source import prepare_source, scan_built_source
 
 
-PROGRESS_CHUNK_BYTES = 64 << 10  # 64 KiB bounded streaming read chunk
-PROGRESS_SCAN_LIMIT = 1 << 20  # 1 MiB max prefix scanned for non-whitespace UTF-8
+PROGRESS_CHUNK_BYTES = 64 << 10  # 64 KiB streaming read chunk (O(1) RAM)
 
 
 def _check_progress_handoff(app) -> str | None:
     """Verify that /app/rebuild/PROGRESS.md exists inside `app` as a readable, non-empty
-    UTF-8 document using bounded streaming reads (no hard maximum file size)."""
+    UTF-8 document using O(1)-memory streaming reads across the entire file."""
     progress = app / "PROGRESS.md"
     try:
         resolved = progress.resolve(strict=True)
@@ -38,12 +37,11 @@ def _check_progress_handoff(app) -> str | None:
     if st.st_size == 0:
         return "PROGRESS.md is empty"
     decoder = codecs.getincrementaldecoder("utf-8")()
-    scanned = 0
     has_text = False
     try:
         with resolved.open("rb") as f:
-            while scanned < PROGRESS_SCAN_LIMIT:
-                chunk = f.read(min(PROGRESS_CHUNK_BYTES, PROGRESS_SCAN_LIMIT - scanned))
+            while True:
+                chunk = f.read(PROGRESS_CHUNK_BYTES)
                 if not chunk:
                     tail = decoder.decode(b"", final=True)
                     if tail.strip():
@@ -52,15 +50,8 @@ def _check_progress_handoff(app) -> str | None:
                 if b"\x00" in chunk:
                     return "PROGRESS.md is not readable UTF-8 text"
                 text = decoder.decode(chunk, final=False)
-                if text.strip():
+                if not has_text and text.strip():
                     has_text = True
-                scanned += len(chunk)
-                if (
-                    has_text
-                    and scanned >= PROGRESS_CHUNK_BYTES
-                    and st.st_size > scanned
-                ):
-                    break
     except (OSError, UnicodeDecodeError):
         return "PROGRESS.md is not readable UTF-8 text"
     if not has_text:
