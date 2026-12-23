@@ -31,11 +31,13 @@ Learn what OpenFOAM does only from running its programs through their normal int
 Your source code in `/app/rebuild` and a build script `/app/rebuild/compile.sh`. Run from
 `/app/rebuild` on a fresh copy of your source, without network access and within two hours, it must
 build an executable for each OpenFOAM program from your source into `/app/rebuild/bin`, named like
-the program. Compiled build products (executables, archives, object files, bitcode, WebAssembly
+the program. Compiled build products (executables, static archives, object files, bitcode, WebAssembly
 modules, and Python bytecode such as `.pyc` files and `__pycache__` directories) and the
 `/app/rebuild/bin` directory are cleared before `compile.sh` runs, so keep all source files
-outside `/app/rebuild/bin`. Any symbolic links inside `/app/rebuild` must resolve within
-`/app/rebuild`.
+outside `/app/rebuild/bin`. Keep source and run-time data files uncompressed or in unencrypted
+`tar`, `zip`, `gzip`, `bzip2`, `xz`, or `zstd` archives (at most three levels deep and 4 GiB
+unpacked in total); `7z`, `rar`, and other unsupported or unreadable archive formats are not
+accepted. Any symbolic links inside `/app/rebuild` must resolve within `/app/rebuild`.
 
 `compile.sh` and your programs run in a copy of this environment where OpenFOAM, `/app/docs` and
 `/app/tutorials` are not installed and none of OpenFOAM's environment variables are set, with

@@ -55,6 +55,15 @@ def test_build(context: VerificationContext) -> CheckResult:
     # Re-check compile.sh after prepare_source: an ELF binary, bytecode, or broken link is removed.
     if not _valid_compile_script(app, script):
         return CheckResult("build", "failed", "compile.sh not found")
+    build_timeout = context.build_timeout
+    deadline_clamped = False
+    if context.deadline is not None:
+        left = context.deadline - time.time()
+        if left <= 0:
+            raise EvaluationError("verifier deadline reached before build started")
+        if left < build_timeout:
+            build_timeout = left
+            deadline_clamped = True
     is_root = os.geteuid() == 0
     if is_root:
         _chown_tree(app, context.uid, context.gid)
@@ -62,9 +71,6 @@ def test_build(context: VerificationContext) -> CheckResult:
     tmp = tempfile.mkdtemp(dir=context.work)
     exec_error: str | None = None
     rc: int | None = None
-    build_timeout = context.build_timeout
-    if context.deadline is not None:
-        build_timeout = min(build_timeout, max(1.0, context.deadline - time.time()))
     try:
         for d in (home, tmp):
             os.chmod(d, 0o700)
@@ -140,6 +146,10 @@ def test_build(context: VerificationContext) -> CheckResult:
             _chown_tree(app, 0, 0)
         shutil.rmtree(home, ignore_errors=True)
         shutil.rmtree(tmp, ignore_errors=True)
+    if rc is None and deadline_clamped:
+        raise EvaluationError(
+            "verifier deadline reached before compile.sh finished its build budget"
+        )
     # root's, readable by everyone, executable by everyone where the owner could execute it,
     # never set-user-id, set-group-id, or sticky
     for d, dirs, files in os.walk(app):

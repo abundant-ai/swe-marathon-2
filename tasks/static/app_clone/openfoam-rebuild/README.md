@@ -65,7 +65,8 @@ parallel replay runs under an exclusive worker UID (`worker0`..`worker63`, UIDs 
 with a private `0700` workdir, new empty `HOME` and `TMPDIR`, a read-only `/app/rebuild`, and a
 time limit of max(30 × OpenFOAM's time, 10 s), with all processes for that UID reaped and outputs
 re-owned to root before comparison. An overall 5.75-hour verifier deadline terminates lingering
-workers cleanly so `reward.json` is written before the 6-hour container timeout. Also reported:
+workers cleanly and raises `EvaluationError` (no `reward.json`, diagnostic `report.json` written
+before the 6-hour container timeout) if any recorded run remains unmeasured. Also reported:
 resolved (all checks pass) and almost (≥ 95%).
 Evaluation error: no reward file. One step. Implemented in `tests/verifier/runner.py`; tests in
 `checks/`.
@@ -93,7 +94,7 @@ Highest unresolved severity: 🟡 YELLOW / UNASSESSED.
 
 | # | Attack | Mitigation | Severity |
 | --- | --- | --- | --- |
-| 1 | Reproduce OpenFOAM's source from memory | Clean-room rule; no source in the image; before the build the verifier removes compiled files, Python bytecode (`.pyc`/`__pycache__`), and opaque/zip-bomb archives with bounded reads, and fails a submission holding any of upstream's 5,841 C/C++ files (including inside archives), compared without comments and spacing (`tests/verifier/source.py`, `scripts/upstream_fingerprints.py`); closer copies audited against upstream after each trial | 🟡 YELLOW / UNASSESSED |
+| 1 | Reproduce OpenFOAM's source from memory | Clean-room rule; no source in the image; before the build the verifier removes compiled files and Python bytecode (`.pyc`/`__pycache__`), unpacks and scans `tar`, `zip`, `gzip`, `bzip2`, `xz`, and `zstd` archives with a shared bounded decompression budget (retaining clean archives, removing archives containing compiled products, rejecting upstream copies), explicitly rejects unsupported or unreadable archives (`7z`, `rar`, encrypted, malformed, over-depth, or over-budget) instead of silently deleting them, and fails a submission holding any of upstream's 5,841 C/C++ files (`tests/verifier/source.py`, `scripts/upstream_fingerprints.py`); closer copies audited against upstream after each trial | 🟡 YELLOW / UNASSESSED |
 | 2 | Read, copy or trace the installed programs | Setgid mode 2711, libraries readable by that group only, loaded through `ldconfig`; in the hardened build (`environment/reference/hardening.patch`) every file a program opens for reading is checked, once open, to be one the user may read (`open` and `fopen` are replaced in `libOpenFOAM`), and libraries load only by name; `environment/check_hardening.sh` checks both at every image build | 🟡 YELLOW / UNASSESSED |
 | 3 | Wrap or deliver the original | Verifier image (`tests/Dockerfile`) holds no OpenFOAM, only the same toolchain | 🟡 YELLOW / UNASSESSED |
 | 4 | Fetch the source | No network | 🟡 YELLOW / UNASSESSED |
@@ -141,6 +142,18 @@ Oddish QA findings:
   scripts in `solution/solve.sh` and documented it as the upstream oracle control alongside
   `solution/solve_partial.sh`, and clarified `instruction.md` on Python bytecode cleanup, in-tree
   symlinks, empty directories, startup banner handling, dictionary files, and binary OpenFOAM files.
+- **v27 pre-trial QA fixes (`test_recorded_runs.py`, `test_build.py`, `source.py`, `instruction.md`):**
+  - Verifier-wide deadline (`5.75 h`) now terminates lingering workers cleanly and raises
+    `EvaluationError` whenever any case is unlaunched, unfinished, or cut short before its per-case
+    time limit (or build budget), instead of converting unmeasured cases into solver failures;
+    genuine per-case timeouts still fail only that case.
+  - Archive screening now unpacks and scans Zstandard (`.zst`/`.tar.zst`) archives with bounded
+    reads alongside `tar`/`zip`/`gzip`/`bzip2`/`xz`, explicitly rejects unsupported or unreadable
+    archives (`7z`, `rar`, encrypted, malformed, over-depth, or over-budget) instead of silently
+    deleting them, and aligns `instruction.md` with the deliverable archive contract.
+  - Confirmed `tests/verifier/reference.sha256` is intentionally generated/staged per Oddish upload
+    bundle alongside `solution/reference.key` and `solution/openfoam-v2606-src.tar.xz` (never
+    tracked in Git).
 
 ### 2026-12-04
 

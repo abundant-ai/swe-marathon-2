@@ -40,10 +40,25 @@ _MAX_DEPTH = 3
 _COMPILED = (b"\x7fELF", b"!<arch>\n", b"!<thin>\n", b"BC\xc0\xde", b"\0asm")
 _BYTECODE_SUFFIXES = frozenset({".pyc", ".pyo"})
 _PYC_MAGIC = importlib.util.MAGIC_NUMBER
-_STREAMS = {b"\x1f\x8b": gzip.open, b"\xfd7zXZ\x00": lzma.open, b"BZh": bz2.open}
+_STREAMS = {
+    b"\x1f\x8b\x08": gzip.open,
+    b"\xfd7zXZ\x00": lzma.open,
+    b"BZh": bz2.open,
+}
 _BZIP2 = re.compile(rb"BZh[1-9](1AY&SY|\x17rE8P\x90)")
-_OPAQUE = (b"\x28\xb5\x2f\xfd", b"7z\xbc\xaf\x27\x1c", b"Rar!\x1a\x07")
+_ZSTD = b"\x28\xb5\x2f\xfd"
+_OPAQUE = (b"7z\xbc\xaf\x27\x1c", b"Rar!\x1a\x07")
 _ZIP = b"PK\x03\x04"
+
+try:
+    from compression import zstd as _stdlib_zstd
+except ImportError:
+    _stdlib_zstd = None
+
+try:
+    import zstandard as _thirdparty_zstd
+except ImportError:
+    _thirdparty_zstd = None
 _TOKENS = re.compile(
     rb'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[\w]+|[^\s]', re.DOTALL
 )
@@ -96,13 +111,48 @@ def _stream(data: bytes):
     return None
 
 
+def _is_zstd(head: bytes) -> bool:
+    """True for standard Zstandard frames or Zstandard skippable frames."""
+    if head.startswith(_ZSTD):
+        return True
+    return len(head) >= 4 and head[1:4] == b"\x2a\x4d\x18" and 0x50 <= head[0] <= 0x5F
+
+
+def _read_zstd(data: bytes, limit: int) -> bytes:
+    """Decompress Zstandard frames up to `limit` bytes; raise on truncation or missing decoder."""
+    if _stdlib_zstd is not None:
+        with _stdlib_zstd.open(io.BytesIO(data), "rb") as f:
+            return f.read(limit)
+    if _thirdparty_zstd is not None:
+        with _thirdparty_zstd.ZstdDecompressor().stream_reader(
+            io.BytesIO(data), read_across_frames=True
+        ) as reader:
+            out = reader.read(limit)
+        if len(out) >= limit:
+            return out
+        # Output fit within the bound; verify every frame reached EOF without trailing garbage.
+        view = memoryview(data)
+        verified = bytearray()
+        while view:
+            d = _thirdparty_zstd.ZstdDecompressor().decompressobj()
+            verified.extend(d.decompress(view))
+            if not d.eof:
+                raise EOFError("truncated zstd stream")
+            view = memoryview(d.unused_data)
+        return bytes(verified)
+    raise _Found("opaque", "")
+
+
 def _is_tar(head: bytes) -> bool:
     return len(head) >= 262 and head[257:262] == b"ustar"
 
 
 def _is_archive(head: bytes) -> bool:
     return (
-        head.startswith((_ZIP, *_OPAQUE)) or _stream(head) is not None or _is_tar(head)
+        head.startswith((_ZIP, *_OPAQUE))
+        or _is_zstd(head)
+        or _stream(head) is not None
+        or _is_tar(head)
     )
 
 
@@ -160,6 +210,21 @@ def _scan_archive(
                             depth,
                         )
             return
+        if _is_zstd(data[:4]):
+            inner = _read_zstd(data, budget.left + 1)
+            if len(inner) > budget.left:
+                raise _Found("opaque", name)
+            if _is_tar(inner[:512]):
+                try:
+                    _scan_tar_bytes(name, inner, upstream, budget, depth)
+                    return
+                except tarfile.ReadError:
+                    pass
+            inner_name = (
+                name.rsplit(".", 1)[0] if "." in PurePosixPath(name).name else name
+            )
+            _scan_member(inner_name, inner, upstream, budget, depth)
+            return
         opener = _stream(data)
         if opener is not None:
             with opener(io.BytesIO(data)) as f:
@@ -182,19 +247,21 @@ def _scan_archive(
             return
     except _Found:
         raise
-    except Exception:  # noqa: BLE001 - unreadable or malformed archive is removed
+    except Exception:  # noqa: BLE001 - unreadable or malformed archive rejects the build
         raise _Found("opaque", name)
 
 
 def prepare_source(root: Path) -> str | None:
-    """Remove native build products, Python bytecode and unreadable archives, and screen source.
+    """Remove native build products and Python bytecode, and screen source and archives.
 
     Args:
         root: Delivered source tree, before the build user can run any command.
 
     Returns:
-        A build rejection for copied upstream code or unsupported special files.
-        Otherwise returns None. Regular scripts and in-tree source links are retained.
+        A build rejection for copied upstream code, unsupported/unreadable archives,
+        or unsupported special files. Otherwise returns None. Regular scripts, clean
+        supported archives (tar, zip, gzip, bzip2, xz, zstd), and in-tree source links
+        are retained.
     """
     upstream = _upstream(root)
     resolved_root = root.resolve()
@@ -225,17 +292,17 @@ def prepare_source(root: Path) -> str | None:
                 path.unlink()
                 continue
             if _is_archive(head):
+                rel = str(path.relative_to(root))
                 if st.st_size > archive_budget.left:
-                    path.unlink()
-                    continue
+                    return f"unsupported or unreadable archive: {rel}"
                 data = head + stream.read()
                 try:
-                    _scan_archive(
-                        str(path.relative_to(root)), data, upstream, archive_budget, 1
-                    )
+                    _scan_archive(rel, data, upstream, archive_budget, 1)
                 except _Found as found:
                     if found.kind == "copy":
                         return f"source matches an upstream OpenFOAM implementation: {found.name}"
+                    if found.kind == "opaque":
+                        return f"unsupported or unreadable archive: {found.name or rel}"
                     path.unlink()
                 continue
             if (

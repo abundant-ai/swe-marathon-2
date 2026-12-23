@@ -403,7 +403,7 @@ def test_recorded_runs_exclusive_worker_slots_and_deadline(
     assert set(seen_uids) <= {10100, 10101}
     assert len(ctx.outcomes) == 5
 
-    # Now test already-expired deadline marks all tests cleanly without hanging
+    # Now test already-expired deadline raises EvaluationError instead of marking cases failed
     ctx_expired = VerificationContext(
         app=tmp_path,
         dataset=tmp_path,
@@ -417,21 +417,15 @@ def test_recorded_runs_exclusive_worker_slots_and_deadline(
         deadline=time.time() - 1.0,
         work=tmp_path,
     )
-    res_exp = RR.test_recorded_runs(ctx_expired)
-    assert res_exp.status == "failed"
-    assert len(ctx_expired.outcomes) == 5
-    assert all(
-        msg == "not run in time"
-        for out in ctx_expired.outcomes.values()
-        for ok, msg in out.values()
-        if not ok
-    )
+    with pytest.raises(EvaluationError, match="5 of 5 recorded runs unmeasured"):
+        RR.test_recorded_runs(ctx_expired)
+    assert ctx_expired.outcomes == {}
 
 
 def test_recorded_runs_deadline_terminates_hanging_in_flight(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An in-flight future that outlives the deadline is marked timed out and pool stops."""
+    """An in-flight future that outlives the deadline terminates the pool and raises EvaluationError."""
     terminated: list[bool] = []
 
     class HangingPool:
@@ -465,10 +459,83 @@ def test_recorded_runs_deadline_terminates_hanging_in_flight(
         deadline=time.time() + 0.05,
         work=tmp_path,
     )
-    res = RR.test_recorded_runs(ctx)
-    assert res.status == "failed"
-    assert ctx.outcomes["r0"] == {"stdout": (False, "not run in time")}
+    with pytest.raises(EvaluationError, match="1 of 1 recorded runs unmeasured"):
+        RR.test_recorded_runs(ctx)
+    assert ctx.outcomes == {}
     assert terminated
+
+
+def test_replay_distinguishes_per_case_timeout_from_verifier_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A genuine per-case timeout fails checks; a verifier-deadline cutoff raises EvaluationError."""
+    dataset = tmp_path / "dataset"
+    (dataset / "files").mkdir(parents=True)
+    rec_path = dataset / "case.json"
+    rec_path.write_text(
+        json.dumps(
+            {
+                "command": {
+                    "root": "/tmp/run/case",
+                    "cwd": ".",
+                    "program": "sleep",
+                    "args": ["5"],
+                    "host": "h",
+                    "home": "/home/dev",
+                },
+                "input": {},
+                "output": {},
+                "removed": [],
+                "exit": 0,
+                "stdout": "",
+                "stderr": "",
+            }
+        )
+    )
+    app = tmp_path / "app"
+    (app / "bin").mkdir(parents=True)
+    work = tmp_path / "work"
+    work.mkdir()
+    case = Case("case.json", "s", "sleep", ("stdout",), (), {}, 0.1, 1)
+
+    # 1. Expired deadline -> EvaluationError before spawning
+    with pytest.raises(EvaluationError, match="verifier deadline reached"):
+        RR.replay(
+            case,
+            str(dataset),
+            str(app),
+            None,
+            None,
+            str(work),
+            deadline=time.time() - 1.0,
+        )
+
+    # 2. Deadline tighter than per-case time_limit(case) -> EvaluationError on timeout
+    monkeypatch.setattr(RR, "time_limit", lambda _t: 5.0)
+    with pytest.raises(EvaluationError, match="verifier deadline reached"):
+        RR.replay(
+            case,
+            str(dataset),
+            str(app),
+            None,
+            None,
+            str(work),
+            deadline=time.time() + 0.15,
+        )
+
+    # 3. Genuine per-case timeout (deadline well beyond per-case limit) -> failed checks
+    monkeypatch.setattr(RR, "time_limit", lambda _t: 0.15)
+    out = RR.replay(
+        case,
+        str(dataset),
+        str(app),
+        None,
+        None,
+        str(work),
+        deadline=time.time() + 60.0,
+    )
+    assert out["stdout"][0] is False
+    assert "timed out" in out["stdout"][1]
 
 
 # ---- Source screening: .pyc/__pycache__ stripping & zip-bomb bounds ----
@@ -504,47 +571,121 @@ def test_prepare_source_strips_pyc_and_pycache(
     assert not cache.exists()
 
 
-def test_prepare_source_bounds_zip_and_gzip_bombs(
+def _compress_zstd(payload: bytes) -> bytes:
+    if S._stdlib_zstd is not None:
+        return S._stdlib_zstd.compress(payload)
+    assert S._thirdparty_zstd is not None
+    return S._thirdparty_zstd.ZstdCompressor().compress(payload)
+
+
+def test_prepare_source_bounds_zip_gzip_and_zstd_bombs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fp = tmp_path / "upstream.sha256"
     fp.write_text("")
     monkeypatch.setattr(S, "_FINGERPRINTS", fp)
     monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
-    monkeypatch.setattr(S, "_MAX_UNPACKED", 1024)
+    monkeypatch.setattr(S, "_MAX_UNPACKED", 16384)
 
-    app = tmp_path / "app"
-    app.mkdir()
+    # Clean small archives (zip, zst, tar.zst) are scanned and retained
+    clean_app = tmp_path / "clean"
+    clean_app.mkdir()
+    ok_zip = clean_app / "small.zip"
+    with zipfile.ZipFile(ok_zip, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("readme.txt", b"clean data\n")
+    ok_zst = clean_app / "table.zst"
+    ok_zst.write_bytes(_compress_zstd(b"0.0 1.0 2.0\n"))
+    tbuf = io.BytesIO()
+    with tarfile.open(fileobj=tbuf, mode="w:") as t:
+        payload = b"int clean_fn() { return 0; }\n"
+        info = tarfile.TarInfo("src.cpp")
+        info.size = len(payload)
+        t.addfile(info, io.BytesIO(payload))
+    ok_tzst = clean_app / "src.tar.zst"
+    ok_tzst.write_bytes(_compress_zstd(tbuf.getvalue()))
 
-    # Zip bomb: compresses 64 KiB of zeros into a tiny zip exceeding 1024-byte budget
-    zpath = app / "bomb.zip"
-    with zipfile.ZipFile(zpath, "w", compression=zipfile.ZIP_DEFLATED) as z:
+    assert S.prepare_source(clean_app) is None
+    assert ok_zip.exists()
+    assert ok_zst.exists()
+    assert ok_tzst.exists()
+
+    # Zip bomb, gzip bomb, tar.gz bomb, and zstd bomb explicitly reject without silent deletion
+    bomb_cases: list[tuple[str, bytes]] = []
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as z:
         z.writestr("huge.txt", b"A" * 65536)
-
-    # Gzip bomb: compresses 64 KiB of zeros exceeding 1024-byte budget
-    gzpath = app / "bomb.gz"
-    gzpath.write_bytes(gzip.compress(b"B" * 65536))
-
-    # Tar.gz bomb: compressed tar member exceeding 1024-byte budget
-    tgzpath = app / "bomb.tar.gz"
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+    bomb_cases.append(("bomb.zip", zbuf.getvalue()))
+    bomb_cases.append(("bomb.gz", gzip.compress(b"B" * 65536)))
+    tgzbuf = io.BytesIO()
+    with tarfile.open(fileobj=tgzbuf, mode="w:gz") as t:
         payload = b"C" * 65536
         info = tarfile.TarInfo("big.txt")
         info.size = len(payload)
         t.addfile(info, io.BytesIO(payload))
-    tgzpath.write_bytes(buf.getvalue())
+    bomb_cases.append(("bomb.tar.gz", tgzbuf.getvalue()))
+    bomb_cases.append(("bomb.zst", _compress_zstd(b"D" * 65536)))
 
-    # Small clean archive should remain intact
-    ok_zip = app / "small.zip"
-    with zipfile.ZipFile(ok_zip, "w", compression=zipfile.ZIP_DEFLATED) as z:
-        z.writestr("readme.txt", b"clean data\n")
+    for fname, raw in bomb_cases:
+        app = tmp_path / f"case_{fname}"
+        app.mkdir()
+        target = app / fname
+        target.write_bytes(raw)
+        rejection = S.prepare_source(app)
+        assert (
+            rejection is not None and "unsupported or unreadable archive" in rejection
+        )
+        assert target.exists(), f"{fname} should be rejected, not silently unlinked"
 
-    assert S.prepare_source(app) is None
-    assert not zpath.exists()
-    assert not gzpath.exists()
-    assert not tgzpath.exists()
-    assert ok_zip.exists()
+
+def test_prepare_source_zstd_upstream_compiled_and_opaque_formats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    upstream_src = "".join(
+        f"scalar f{i}(scalar x) {{ return x * {i} + 1; }}\n" for i in range(40)
+    )
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text(S.fingerprint(upstream_src.encode()) + "\n")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    # Upstream source smuggled inside .zst or .tar.zst is rejected
+    zst_copy_app = tmp_path / "zst_copy"
+    zst_copy_app.mkdir()
+    (zst_copy_app / "hidden.cpp.zst").write_bytes(_compress_zstd(upstream_src.encode()))
+    rejection = S.prepare_source(zst_copy_app)
+    assert rejection is not None and "upstream" in rejection
+
+    # Upstream source inside .zst prefixed with a Zstandard skippable frame is also caught
+    skippable_app = tmp_path / "zst_skip"
+    skippable_app.mkdir()
+    skippable = b"\x50\x2a\x4d\x18\x00\x00\x00\x00" + _compress_zstd(
+        upstream_src.encode()
+    )
+    (skippable_app / "skip.zst").write_bytes(skippable)
+    rejection_skip = S.prepare_source(skippable_app)
+    assert rejection_skip is not None
+
+    # Compiled ELF binary inside .zst is removed as a compiled build product
+    zst_elf_app = tmp_path / "zst_elf"
+    zst_elf_app.mkdir()
+    elf_zst = zst_elf_app / "prog.zst"
+    elf_zst.write_bytes(_compress_zstd(b"\x7fELF" + b"\x00" * 64))
+    assert S.prepare_source(zst_elf_app) is None
+    assert not elf_zst.exists()
+
+    # Corrupt/truncated .zst, .7z, and .rar explicitly reject the build without silently unlinking
+    for name, payload in (
+        ("corrupt.zst", b"\x28\xb5\x2f\xfdGARBAGE"),
+        ("data.7z", b"7z\xbc\xaf\x27\x1c" + b"\x00" * 32),
+        ("data.rar", b"Rar!\x1a\x07\x00" + b"\x00" * 32),
+    ):
+        app = tmp_path / f"opaque_{name}"
+        app.mkdir()
+        f = app / name
+        f.write_bytes(payload)
+        rej = S.prepare_source(app)
+        assert rej is not None and "unsupported or unreadable archive" in rej
+        assert f.exists(), f"{name} must not be silently unlinked"
 
 
 def test_prepare_source_rejects_upstream_copy_inside_archive(
@@ -656,6 +797,34 @@ def test_build_valid_compile_sh_succeeds_and_cleans_temp(
     assert res.status == "passed"
     assert res.metrics["programs_built"] == 1.0
     assert list(ctx.work.iterdir()) == []
+
+
+def test_build_distinguishes_build_timeout_from_verifier_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text("")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "compile.sh").write_text("#!/bin/bash\nsleep 5\n")
+
+    # Verifier deadline tighter than build_timeout -> EvaluationError
+    ctx_deadline = _make_build_ctx(tmp_path, app)
+    ctx_deadline.build_timeout = 10.0
+    ctx_deadline.deadline = time.time() + 0.15
+    with pytest.raises(EvaluationError, match="verifier deadline reached"):
+        B.test_build(ctx_deadline)
+
+    # Genuine build_timeout expiry (ample verifier deadline) -> CheckResult("build", "failed", ...)
+    ctx_build = _make_build_ctx(tmp_path, app)
+    ctx_build.build_timeout = 0.15
+    ctx_build.deadline = time.time() + 60.0
+    res = B.test_build(ctx_build)
+    assert res.status == "failed"
+    assert "did not finish" in res.explanation
 
 
 # ---- Dockerfile hardening, task.toml budget, solve.sh wrappers & prompt hygiene ----

@@ -56,12 +56,18 @@ def replay(
     Returns:
         Outcome and first mismatch per kept check. Infrastructure errors propagate.
     """
-    timeout = time_limit(test)
+    full_timeout = time_limit(test)
+    timeout = full_timeout
+    deadline_clamped = False
     if deadline is not None:
         left = deadline - time.time()
         if left <= 0:
-            return {n: (False, "not run in time") for n in test.checks}
-        timeout = min(timeout, left)
+            raise EvaluationError(
+                f"verifier deadline reached before starting {test.record}"
+            )
+        if left < full_timeout:
+            timeout = left
+            deadline_clamped = True
     rec = R.Record.load(
         os.path.join(dataset, test.record), os.path.join(dataset, "files")
     )
@@ -85,6 +91,10 @@ def replay(
         work_root=work,
     )
     try:
+        if run.timed_out and deadline_clamped:
+            raise EvaluationError(
+                f"verifier deadline reached while running {test.record}"
+            )
         res = R.check(run, test.tolerances, test.masked)
     finally:
         run.close()
@@ -177,17 +187,20 @@ def test_recorded_runs(context: VerificationContext) -> CheckResult:
 
         fill()
         while in_flight:
-            wait_timeout = None
             if context.deadline is not None:
                 left = context.deadline - time.time()
                 if left <= 0:
-                    force_stop = True
-                    break
-                wait_timeout = left
-            done, _ = wait(in_flight, timeout=wait_timeout, return_when=FIRST_COMPLETED)
-            if not done:
-                force_stop = True
-                break
+                    done = {f for f in in_flight if f.done()}
+                    if not done:
+                        force_stop = True
+                        break
+                else:
+                    done, _ = wait(in_flight, timeout=left, return_when=FIRST_COMPLETED)
+                    if not done:
+                        force_stop = True
+                        break
+            else:
+                done, _ = wait(in_flight, return_when=FIRST_COMPLETED)
             for fut in done:
                 t, slot, need = in_flight.pop(fut)
                 free_slots.append(slot)
@@ -195,24 +208,15 @@ def test_recorded_runs(context: VerificationContext) -> CheckResult:
                 context.outcomes[t.record] = fut.result()
             fill()
 
-        # Any remaining unsubmitted tests missed the overall deadline.
-        for t in order[nxt:]:
-            context.outcomes[t.record] = {
-                n: (False, "not run in time") for n in t.checks
-            }
         if in_flight:
             force_stop = True
-            # Mark unfinished in-flight tests as timed out and reap worker UIDs within a bounded
-            # grace window so reward.json publication cannot stall past the container timeout.
+            # Reap unfinished in-flight workers within a bounded grace window so
+            # EvaluationError and report.json can be written before the container timeout.
             active_uids = {
                 uid for _, (uid, _), _ in in_flight.values() if uid is not None
             }
-            for fut, (t, _, _) in in_flight.items():
+            for fut in in_flight:
                 fut.cancel()
-                if t.record not in context.outcomes:
-                    context.outcomes[t.record] = {
-                        n: (False, "not run in time") for n in t.checks
-                    }
             if os.geteuid() == 0:
                 for uid in active_uids:
                     try:
@@ -222,6 +226,12 @@ def test_recorded_runs(context: VerificationContext) -> CheckResult:
             _, still_running = wait(in_flight, timeout=DEADLINE_GRACE)
             if still_running:
                 _terminate_pool_workers(pool)
+
+        unmeasured = len(order) - len(context.outcomes)
+        if unmeasured > 0:
+            raise EvaluationError(
+                f"verifier deadline reached with {unmeasured} of {len(order)} recorded runs unmeasured"
+            )
     except BaseException:
         force_stop = True
         raise

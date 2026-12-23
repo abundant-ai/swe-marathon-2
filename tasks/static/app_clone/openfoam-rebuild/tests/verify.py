@@ -29,8 +29,9 @@ UID = GID = 10001
 WORKER_UID_BASE = 10100
 MAX_WORKERS = 64
 BUILD_TIMEOUT = 2 * 3600
-# Build and replay together: unfinished runs fail at the deadline and reward.json is written
-# with a 15-minute margin before the 6-hour verifier timeout in task.toml.
+# Build and replay together: if the overall deadline is reached before every case is measured,
+# lingering workers are terminated cleanly and EvaluationError is raised (no reward file) with a
+# 15-minute margin before the 6-hour verifier timeout in task.toml.
 DEADLINE = 5.75 * 3600
 
 
