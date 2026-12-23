@@ -331,7 +331,12 @@ class Session:
         self.xdo("windowmove", self.wid, 0, 0); time.sleep(1.5)
         return True
 
-    def cmd(self, text, wait=1.5, visual=True):
+    _NON_VISUAL_CMDS = ("prnt", "send", "seta", "elty", "asgn", "save", "hcpy", "quit")
+
+    def cmd(self, text, wait=1.5, visual=None):
+        if visual is None:
+            head = text.lstrip().split(None, 1)[0].lower() if text.strip() else ""
+            visual = head not in self._NON_VISUAL_CMDS
         b = self._frame_hash() if visual and wait > 0 else None
         self.xdo("mousemove", 450, 300); self.xdo("type", "--delay", 20, text); self.xdo("key", "Return")
         if wait > 0:

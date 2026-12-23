@@ -99,53 +99,56 @@ cat > /cua/bin/at <<'EOF'
 #!/usr/bin/env python3
 """at sub|ref STEP...: input to that program's cgx graphics window at window-relative pixels.
 STEP: move:X,Y  key:K  type:TEXT  click:B  down:B  up:B  drag:B:X1,Y1:X2,Y2  sleep:SEC"""
-import subprocess, sys, tempfile, time
+import shutil, subprocess, sys, tempfile, time
 if len(sys.argv) < 3 or sys.argv[1] not in ("sub", "ref"):
     sys.exit(__doc__)
-tools = tempfile.mkdtemp(prefix="at-")          # root-only cwd and HOME for xdotool
-env = {"PATH": "/usr/bin:/bin", "HOME": tools, "DISPLAY": ":2" if sys.argv[1] == "sub" else ":1"}
-def xdo(*a):
-    return subprocess.run(["xdotool", *map(str, a)], env=env, cwd=tools, capture_output=True, text=True)
-wins = [w for w in xdo("search", "--onlyvisible", "--name", "^CalculiX GraphiX").stdout.split() if w]
-if not wins:
-    sys.exit(f"no cgx graphics window on the {sys.argv[1]} display")
-win = wins[-1]
-# Keys go to the window that holds the keyboard focus. Make that this program's graphics window
-# first, so input cannot land in a terminal or another window that was used last (the desktop has
-# a window manager, which is asked; the submission's display has none).
+tools = tempfile.mkdtemp(prefix="at-")          # private cwd and HOME for xdotool
 try:
-    subprocess.run(["xdotool"] + (["windowactivate", "--sync", win] if sys.argv[1] == "ref" else ["windowfocus", win]),
-                   env=env, cwd=tools, capture_output=True, timeout=5)
-except subprocess.TimeoutExpired:
-    pass
-if xdo("getwindowfocus").stdout.strip() != win:
-    print(f"warning: the {sys.argv[1]} graphics window does not hold the keyboard focus; typed keys may be lost")
-def move(x, y):
-    xdo("mousemove", "--window", win, int(x), int(y))
-for step in sys.argv[2:]:
-    op, _, arg = step.partition(":")
-    if op == "move":
-        move(*arg.split(","))
-    elif op == "key":
-        xdo("key", arg)
-    elif op == "type":
-        xdo("type", "--delay", 20, arg)
-    elif op in ("click", "down", "up"):
-        xdo({"click": "click", "down": "mousedown", "up": "mouseup"}[op], arg)
-    elif op == "drag":
-        b, p1, p2 = arg.split(":")
-        (x1, y1), (x2, y2) = [tuple(map(int, p.split(","))) for p in (p1, p2)]
-        move(x1, y1); xdo("mousedown", b)
-        for t in range(1, 11):
-            move(x1 + (x2 - x1) * t // 10, y1 + (y2 - y1) * t // 10); time.sleep(0.05)
-        xdo("mouseup", b)
-    elif op == "sleep":
-        time.sleep(float(arg))
-    else:
-        sys.exit(f"unknown step {step}\n{__doc__}")
-    time.sleep(0.15)
-g = " ".join(xdo("getwindowgeometry", win).stdout.split())
-print(f"done in window {win}: {g}")
+    env = {"PATH": "/usr/bin:/bin", "HOME": tools, "DISPLAY": ":2" if sys.argv[1] == "sub" else ":1"}
+    def xdo(*a):
+        return subprocess.run(["xdotool", *map(str, a)], env=env, cwd=tools, capture_output=True, text=True)
+    wins = [w for w in xdo("search", "--onlyvisible", "--name", "^CalculiX GraphiX").stdout.split() if w]
+    if not wins:
+        sys.exit(f"no cgx graphics window on the {sys.argv[1]} display")
+    win = wins[-1]
+    # Keys go to the window that holds the keyboard focus. Make that this program's graphics window
+    # first, so input cannot land in a terminal or another window that was used last (the desktop has
+    # a window manager, which is asked; the submission's display has none).
+    try:
+        subprocess.run(["xdotool"] + (["windowactivate", "--sync", win] if sys.argv[1] == "ref" else ["windowfocus", win]),
+                       env=env, cwd=tools, capture_output=True, timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+    if xdo("getwindowfocus").stdout.strip() != win:
+        print(f"warning: the {sys.argv[1]} graphics window does not hold the keyboard focus; typed keys may be lost")
+    def move(x, y):
+        xdo("mousemove", "--window", win, int(x), int(y))
+    for step in sys.argv[2:]:
+        op, _, arg = step.partition(":")
+        if op == "move":
+            move(*arg.split(","))
+        elif op == "key":
+            xdo("key", arg)
+        elif op == "type":
+            xdo("type", "--delay", 20, arg)
+        elif op in ("click", "down", "up"):
+            xdo({"click": "click", "down": "mousedown", "up": "mouseup"}[op], arg)
+        elif op == "drag":
+            b, p1, p2 = arg.split(":")
+            (x1, y1), (x2, y2) = [tuple(map(int, p.split(","))) for p in (p1, p2)]
+            move(x1, y1); xdo("mousedown", b)
+            for t in range(1, 11):
+                move(x1 + (x2 - x1) * t // 10, y1 + (y2 - y1) * t // 10); time.sleep(0.05)
+            xdo("mouseup", b)
+        elif op == "sleep":
+            time.sleep(float(arg))
+        else:
+            sys.exit(f"unknown step {step}\n{__doc__}")
+        time.sleep(0.15)
+    g = " ".join(xdo("getwindowgeometry", win).stdout.split())
+    print(f"done in window {win}: {g}")
+finally:
+    shutil.rmtree(tools, ignore_errors=True)
 EOF
 # File evidence for the judge: /cua/bin/inspect TOOL [options] FILE... runs a confined read-only
 # tool on files directly in /cua/sub, /cua/ref or /cua/models (opened via directory fd + O_NOFOLLOW
@@ -156,7 +159,9 @@ install -m 755 "$here/inspect_tool.py" /cua/bin/inspect
 chmod 755 /cua/bin/run-submission /cua/bin/run-submission-ccx /cua/bin/stop-submission \
   /cua/bin/run-reference /cua/bin/run-reference-ccx /cua/bin/at /cua/bin/cua-call /cua/bin/inspect
 chmod 644 /cua/bin/nonet.py
-python3 "$here/make_models.py" /cua/models || { echo "model generation failed" >&2; exit 1; }
+# Write params.json to root-only $UX/params.json (never inside /cua/models or /cua/sub).
+python3 "$here/make_models.py" /cua/models --params-out "$UX/params.json" || { echo "model generation failed" >&2; exit 1; }
+chmod 600 "$UX/params.json"
 cp -n /cua/models/* /cua/sub/; cp -n /cua/models/* /cua/ref/; chmod 644 /cua/sub/* /cua/ref/*
 chown $OBS:$OBS /cua/sub/* /cua/ref/*
 # The desktop X server, locked down.
@@ -220,6 +225,7 @@ as_obs 'env | grep -qiE "key|token|secret|password|credential"' && leaks="$leaks
 as_sub() { setpriv --reuid=10001 --regid=10001 --clear-groups --no-new-privs env -i PATH=/usr/bin:/bin /bin/sh -c "$1"; }
 as_sub 'test -x /cua/gold/bin/cgx || test -x /cua/gold/bin/ccx || test -r /cua/gold/bin/cgx' && leaks="$leaks (the reference runnable by the submission)"
 as_sub 'test -r /app/tests || test -r /app/docs' && leaks="$leaks (/app/tests or /app/docs readable by the submission)"
+as_sub "test -r '$UX/params.json' || test -e /cua/models/params.json || test -e /cua/sub/params.json" && leaks="$leaks (params.json exposed to submission)"
 as_sub 'test -w /app/rebuild || test -w /app/rebuild/bin' && leaks="$leaks (/app/rebuild writable by the submission)"
 as_sub 'test -x /app/rebuild/bin/cgx' || leaks="$leaks (the submission cannot run its own cgx)"
 echo "observer_uid=$OBS observer_confinement=${leaks:-ok}" >> "$UX/isolation.txt"
@@ -234,7 +240,7 @@ fi
 # output of /cua/bin/inspect alone, run on its own: the files the programs wrote are shown that way.
 [ -n "${CALCULIX_CUA_API_KEY:-}" ] || { echo "CALCULIX_CUA_API_KEY is not set" >&2; kill $watchdog $broker 2>/dev/null; exit 1; }
 ANTHROPIC_API_KEY="$CALCULIX_CUA_API_KEY" DISPLAY=:1 /opt/cua-venv/bin/cua-verify run \
-  --rubric "$here/sessions" --context-file "$here/context.md" --params /cua/models/params.json \
+  --rubric "$here/sessions" --context-file "$here/context.md" --params "$UX/params.json" \
   --out-dir "$UX" \
   --target-kind desktop --display :1 --width "$W" --height "$H" \
   --reset-cmd "python3 $here/cua_reset.py $UX" \
@@ -249,7 +255,6 @@ ANTHROPIC_API_KEY="$CALCULIX_CUA_API_KEY" DISPLAY=:1 /opt/cua-venv/bin/cua-verif
 rc=$?
 tail -c 3000 "$UX/cua_verify.log" >&2
 python3 "$here/cua_reset.py" "$UX" --final; reset_rc=$?
-cp /cua/models/params.json "$UX/params.json" 2>/dev/null   # lets `cua-verify rejudge` re-grade the run
 kill $watchdog $broker 2>/dev/null
 pkill -KILL -u 10001 2>/dev/null; pkill -KILL -u $OBS 2>/dev/null; pkill -f "Xephyr :2" 2>/dev/null
 pkill -x xfwm4 2>/dev/null

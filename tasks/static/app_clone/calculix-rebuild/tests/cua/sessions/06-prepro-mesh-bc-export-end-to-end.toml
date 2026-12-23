@@ -25,7 +25,7 @@ weight = 1.0
 id = "bc_export"
 description = """
 Writes mesh, sets and boundary conditions for the solver.
-Steps (do all of them, in both programs): after meshing geometry.fbd, type `send all abq`; `seta fix n <a few node numbers at one end>` and `send fix abq spc 123 0`; `seta tip n <a few at the other end>` and `send tip abq force 0 0 <your value>` (a 4-5 digit number not in this rubric); compare the written files using `/cua/bin/inspect ls -l /cua/sub /cua/ref` and `/cua/bin/inspect meshcmp` (plus `/cua/bin/inspect diff -s`) on `all.msh`, `fix.bou` and `tip.frc`.
+Steps (do all of them, in both programs): after meshing geometry.fbd, type `send all abq`; `seta fix n <a few node numbers at one end>` and `send fix abq spc 123 0`; `seta tip n <a few at the other end>` and `send tip abq force 0 0 <your value>` (a 4-5 digit number not in this rubric); compare the written files using `/cua/bin/inspect ls -l /cua/sub /cua/ref` and `/cua/bin/inspect meshcmp` (plus `/cua/bin/inspect diff -s`) on `all.msh`, `fix_1230.bou` and `tip.frc`.
 Grading: PASS requires: the mesh, the fixed-support file and the force file written by the submission have the same structure and numbers as the reference's (`meshcmp` reports `MATCH`: identical or reordered equivalent records). PARTIAL if the mesh matches (`meshcmp` reports `MATCH`) but a boundary-condition file differs. FAIL if the mesh file is missing or differs.
 """
 type = "rubric"

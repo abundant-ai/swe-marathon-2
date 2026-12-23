@@ -266,6 +266,43 @@ class TestCompareAndNormalize(unittest.TestCase):
         ok, msg = compare.compare_text(g, c)
         self.assertTrue(ok, msg)
 
+    def test_text_allows_fortran_zero_vs_c_zero_and_roundoff_and_g_switchover(self):
+        # 1. Fortran 0.000000E+00 (6 frac) vs C 0.00000E+00 (5 frac)
+        ok1, msg1 = compare.compare_text(b" 1   0.000000E+00\n", b" 1    0.00000E+00\n")
+        self.assertTrue(ok1, msg1)
+        # 2. Numerical-zero / round-off regime: 1.2345e-16 vs 0.0
+        ok2, msg2 = compare.compare_text(b" 1   1.000000E+00  1.2345e-16\n", b" 1   1.000000E+00         0.0\n")
+        self.assertTrue(ok2, msg2)
+        # 3. %g exponent switchover around 1e-4: 9.9999e-05 vs 0.000100001
+        ok3, msg3 = compare.compare_text(b" 1    9.9999e-05\n", b" 1   0.000100001\n")
+        self.assertTrue(ok3, msg3)
+
+    def test_mtx_comma_aware_comparator(self):
+        gold = (
+            b"         5,    1,         5,    1, 0.2500000000000E+05\n"
+            b"         5,    1,         5,    2,-0.1234567890123E+05\n"
+        )
+        # 1-ULP difference on negative comma-glued value
+        cand_ulp = (
+            b"         5,    1,         5,    1, 0.2500000000000E+05\n"
+            b"         5,    1,         5,    2,-0.1234567890124E+05\n"
+        )
+        ok1, msg1 = compare.compare("tipsuper.mtx", gold, cand_ulp, "mtx")
+        self.assertTrue(ok1, msg1)
+        # C-style scientific normalization (-1.234567890123E+04 vs Fortran -0.1234567890123E+05)
+        cand_c = (
+            b"         5,    1,         5,    1, 2.500000000000E+04\n"
+            b"         5,    1,         5,    2,-1.234567890123E+04\n"
+        )
+        ok2, msg2 = compare.compare("tipsuper.mtx", gold, cand_c, "mtx")
+        self.assertTrue(ok2, msg2)
+        # Wrong DOF index must fail
+        cand_bad_dof = gold.replace(b"5,    2,", b"5,    3,")
+        self.assertFalse(compare.compare("tipsuper.mtx", gold, cand_bad_dof, "mtx")[0])
+        # Large stiffness value error must fail
+        cand_bad_val = gold.replace(b"-0.1234567890123E+05", b"-0.5000000000000E+05")
+        self.assertFalse(compare.compare("tipsuper.mtx", gold, cand_bad_val, "mtx")[0])
+
     def test_vtu_comparison_accepts_close_rejects_empty_and_wrong(self):
         g = _make_sample_vtu([0.0, 0.0, 0.0, 1.0, 0.0, 0.0], [0, 1])
         c_close = _make_sample_vtu([0.0, 0.0, 0.0, 1.0001, 0.0, 0.0], [0, 1])
@@ -367,6 +404,22 @@ class TestGuiTimingAndPostScript(unittest.TestCase):
         self.assertGreaterEqual(seen[0][1], 3.5)
         self.assertEqual(fake_hash(), b"new")
 
+    def test_cmd_skips_before_hash_for_non_visual_commands(self):
+        sess = object.__new__(gui_sessions.Session)
+        sess._frame_hash = lambda: b"frame"
+        sess.xdo = lambda *a: None
+        seen = []
+
+        def spy_wait(self, settle=0.4, poll=0.15, max_wait=3.0, before=None, stable=2):
+            seen.append(before)
+
+        with mock.patch.object(gui_sessions.Session, "wait_quiescent", spy_wait):
+            for non_vis in ("prnt se", "send all abq", "seta s1 n 1", "elty all he20", "asgn graph off", "save"):
+                sess.cmd(non_vis, wait=1.5)
+            sess.cmd("ds 1 e 1", wait=1.5)
+        self.assertEqual(seen[:-1], [None] * 6)
+        self.assertEqual(seen[-1], b"frame")
+
     def test_postscript_byte_identical_skips_second_gs(self):
         calls = []
 
@@ -414,12 +467,59 @@ class TestCuaInspectAndModels(unittest.TestCase):
         self.assertIn(b"links are not followed", err)
 
     def test_blocked_option_rejected(self):
-        rc, _, err = inspect_tool.run_inspect(
+        for argv in (
             ["inspect", "grep", "-f/etc/passwd", str(self.sub / "a.txt")],
+            ["inspect", "grep", "-if", "/etc/passwd", str(self.sub / "a.txt")],
+            ["inspect", "grep", "-nf", "/etc/passwd", str(self.sub / "a.txt")],
+            ["inspect", "ls", "-L", str(self.sub)],
+            ["inspect", "ls", "--dereference", str(self.sub)],
+            ["inspect", "ls", "-lL", str(self.sub)],
+        ):
+            rc, _, err = inspect_tool.run_inspect(argv, cwd=str(self.tmp), roots=self.roots)
+            self.assertEqual(rc, 2, f"expected blocked option for {argv}")
+            self.assertIn(b"disallowed option", err)
+
+    def test_meshcmp_nset_trailing_commas_and_float_tolerance_and_fbd_lcmb_setc(self):
+        # 1. *NSET trailing commas per line (box.nam) vs multi-per-line without trailing commas
+        ref_nam = "*NSET, NSET=Nbox\n1,\n2,\n3,\n4,\n"
+        sub_nam = "*NSET, NSET=Nbox\n4, 2, 1\n3\n"
+        (self.ref / "box.nam").write_text(ref_nam)
+        (self.sub / "box.nam").write_text(sub_nam)
+        rc, out, _ = inspect_tool.run_inspect(
+            ["inspect", "meshcmp", str(self.sub / "box.nam"), str(self.ref / "box.nam")],
             cwd=str(self.tmp), roots=self.roots,
         )
-        self.assertEqual(rc, 2)
-        self.assertIn(b"disallowed option", err)
+        self.assertEqual(rc, 0, out)
+        self.assertIn(b"MATCH:", out)
+
+        # 2. Float tolerance & -0.0 == 0.0 in *NODE / *CLOAD
+        ref_frc = "*CLOAD\n10, 3, -0.000000E+00\n11, 3, -5.000000E+02\n"
+        sub_frc = "*CLOAD\n11, 3, -500.0001\n10, 3, 0.0\n"
+        (self.ref / "tip.frc").write_text(ref_frc)
+        (self.sub / "tip.frc").write_text(sub_frc)
+        rc2, out2, _ = inspect_tool.run_inspect(
+            ["inspect", "meshcmp", str(self.sub / "tip.frc"), str(self.ref / "tip.frc")],
+            cwd=str(self.tmp), roots=self.roots,
+        )
+        self.assertEqual(rc2, 0, out2)
+        sub_frc_bad = "*CLOAD\n11, 3, -600.0\n10, 3, 0.0\n"
+        (self.sub / "tip.frc").write_text(sub_frc_bad)
+        rc2b, _, _ = inspect_tool.run_inspect(
+            ["inspect", "meshcmp", str(self.sub / "tip.frc"), str(self.ref / "tip.frc")],
+            cwd=str(self.tmp), roots=self.roots,
+        )
+        self.assertEqual(rc2b, 1)
+
+        # 3. FBD lcmb, setc reorderable + PNT float tolerance
+        ref_fbd = "PNT P1 -0.00000 1.00000 2.00000\nLCMB C1 + L1 + L2\nSETC S1\n"
+        sub_fbd = "SETC S1\nLCMB C1 + L1 + L2\nPNT P1 0.0 1.000001 2.0\n"
+        (self.ref / "all.fbd").write_text(ref_fbd)
+        (self.sub / "all.fbd").write_text(sub_fbd)
+        rc3, out3, _ = inspect_tool.run_inspect(
+            ["inspect", "meshcmp", str(self.sub / "all.fbd"), str(self.ref / "all.fbd")],
+            cwd=str(self.tmp), roots=self.roots,
+        )
+        self.assertEqual(rc3, 0, out3)
 
     def test_meshcmp_handles_reordered_multiline_abq_and_detects_diffs(self):
         ref_msh = (
@@ -539,6 +639,28 @@ class TestCuaInspectAndModels(unittest.TestCase):
             self.assertTrue(all(abs(nodes[m][2]) > 0.5 for m in mids), f"{typ} midside nodes are flat")
         b32_mid = elems["B32"][1]
         self.assertGreater(abs(nodes[b32_mid][2]), 0.5)
+
+    def test_session13_independent_params_and_bou_filenames(self):
+        p = make_models.draw(42)
+        for k in ("L", "W", "H", "E", "F"):
+            self.assertNotEqual(p[f"eng_{k}"], p[k], f"eng_{k} must differ from seeded {k}")
+        self.assertEqual(p["eng_face_nodes"], (p["eng_nW"] + 1) * (p["eng_nH"] + 1))
+
+        s06 = (CUA_DIR / "sessions" / "06-prepro-mesh-bc-export-end-to-end.toml").read_text()
+        self.assertIn("fix_1230.bou", s06)
+        self.assertNotIn("fix.bou", s06)
+
+        s13 = (CUA_DIR / "sessions" / "13-engineer-session.toml").read_text()
+        self.assertIn("fix_123.bou", s13)
+        self.assertNotIn("fix.bou", s13)
+        self.assertIn("{P:eng_L}", s13)
+        self.assertIn("{P:eng_face_nodes}", s13)
+        self.assertNotIn("{P:L}", s13)
+
+        cua_sh = (CUA_DIR / "cua_stage.sh").read_text()
+        self.assertIn('--params-out "$UX/params.json"', cua_sh)
+        self.assertIn('--params "$UX/params.json"', cua_sh)
+        self.assertIn("shutil.rmtree(tools, ignore_errors=True)", cua_sh)
 
 
 class TestPackagingAndContracts(unittest.TestCase):

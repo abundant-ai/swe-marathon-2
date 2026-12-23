@@ -327,6 +327,7 @@ def main() -> int:
     os.chmod(OUTPUT, 0o700)  # a pre-mounted /logs/verifier keeps its 0755 otherwise
     for name in ("raw_scores.json", "reward.json", "reward.txt", "metrics.json"):
         (OUTPUT / name).unlink(missing_ok=True)
+    (OUTPUT / "ux" / "reward-details.json").unlink(missing_ok=True)
     RESERVE.write_bytes(b" " * 4096)
     t0 = time.time()
     report: dict = {}
@@ -375,7 +376,7 @@ def main() -> int:
             det, ux = {"families": {}, "score": 0.0, "detail": {}}, 0.0
         report["deterministic"] = det
         report["cua"] = ux
-        cua_scores = cua_criteria()
+        cua_scores = cua_criteria() if built else {}
         progress_evidence = {
             "build": report["build"],
             "delivered_tree": tree_summary,

@@ -23,11 +23,23 @@ MAX_BYTES = 256 * 2**20
 IMG_TOL = 0.02
 IMG_FUZZ = "10%"
 IMG_CODER = {".png": "png", ".tga": "tga", ".gif": "gif"}
-# Flags that could ask external tools (grep, diff, identify) to read arbitrary host paths.
+# Flags that could ask external tools (grep, diff, identify, ls) to follow symlinks or read arbitrary host paths.
 BLOCKED_FLAG_PREFIXES = (
     "-f", "--file", "--from-file", "--exclude-from", "-X",
     "--ignore-file", "@",
 )
+_REAL_RE = re.compile(r"^[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eEdD][-+]?\d+)?$")
+_INT_RE = re.compile(r"^[-+]?\d+$")
+_FLOAT_RTOL = 1e-3
+_FLOAT_ATOL = 1e-6
+
+
+def _is_disallowed_option(tool: str, arg: str) -> bool:
+    if any(arg.startswith(pfx) for pfx in BLOCKED_FLAG_PREFIXES):
+        return True
+    if tool == "ls" and (arg in ("-L", "--dereference") or re.match(r"^-[^-]*L", arg)):
+        return True
+    return bool(tool == "grep" and re.match(r"^-[^-]*f", arg))
 
 
 def _open_confined_regular(root: str, name: str, max_bytes: int = MAX_BYTES) -> bytes | None:
@@ -151,46 +163,177 @@ def run_imgcmp(args: list[str], cwd: str, td: str, roots: tuple[str, ...]) -> tu
     )
 
 
+def _to_float(tok: str) -> float:
+    v = float(tok.replace("D", "E").replace("d", "e"))
+    return 0.0 if v == 0.0 else v
+
+
+def _floats_close(a: float, b: float) -> bool:
+    if a == b:
+        return True
+    return abs(a - b) <= max(_FLOAT_ATOL, _FLOAT_RTOL * max(abs(a), abs(b)))
+
+
+def _is_set_header(hdr: str) -> bool:
+    return hdr.startswith(("*NSET", "*ELSET"))
+
+
+def _is_float_section(hdr: str) -> bool:
+    return hdr.startswith(("*NODE", "*CLOAD", "*BOUNDARY")) or hdr == ""
+
+
 def _abq_sections(text: str) -> list[tuple[str, list[str]]]:
-    """Parse an Abaqus/ccx mesh or BC file into (section_header, joined_records), joining lines
-    continued with a trailing comma while preserving exact field order inside each record."""
+    """Parse an Abaqus/ccx mesh or BC file into (section_header, records).
+    - *NSET / *ELSET sections yield individual integer/name tokens (immune to line breaks and
+      trailing commas).
+    - Other sections join trailing-comma continuation lines while preserving field order."""
     sections: list[tuple[str, list[str]]] = []
     cur_hdr = ""
     cur_recs: list[str] = []
     buf = ""
+
+    def flush_section() -> None:
+        nonlocal cur_hdr, cur_recs, buf
+        if buf:
+            cur_recs.append(re.sub(r"\s+", " ", buf).strip())
+            buf = ""
+        if cur_hdr or cur_recs:
+            sections.append((cur_hdr, cur_recs))
+        cur_recs = []
+
     for raw in text.splitlines():
         line = raw.strip()
         if not line or line.startswith("**"):
             continue
         if line.startswith("*"):
-            if buf:
-                cur_recs.append(buf)
-                buf = ""
-            if cur_hdr or cur_recs:
-                sections.append((cur_hdr, cur_recs))
+            flush_section()
             cur_hdr = re.sub(r"\s+", " ", line.upper())
-            cur_recs = []
             continue
-        if buf:
-            buf = buf + " " + line
-        else:
-            buf = line
+        if _is_set_header(cur_hdr):
+            cur_recs.extend(tok for tok in re.split(r"[,\s]+", line) if tok)
+            continue
+        buf = f"{buf} {line}" if buf else line
         if not line.endswith(","):
-            cur_recs.append(re.sub(r"\s+", " ", buf))
+            cur_recs.append(re.sub(r"\s+", " ", buf).strip())
             buf = ""
-    if buf:
-        cur_recs.append(re.sub(r"\s+", " ", buf))
-    if cur_hdr or cur_recs:
-        sections.append((cur_hdr, cur_recs))
+    flush_section()
     return sections
 
 
-_FBD_REORDERABLE = frozenset({"pnt", "line", "gsur", "surf", "body", "seta", "seto", "valu", "nurl", "nurs", "shpe"})
+def _abq_record_fields(rec: str) -> list[str]:
+    return [f.strip() for f in rec.split(",")]
+
+
+def _abq_field_pair_ok(fa: str, fb: str, allow_float_on_int: bool) -> bool:
+    if fa == fb:
+        return True
+    if _INT_RE.match(fa) and _INT_RE.match(fb) and not allow_float_on_int:
+        return int(fa) == int(fb)
+    if _REAL_RE.match(fa) and _REAL_RE.match(fb):
+        is_float_field = allow_float_on_int or not (_INT_RE.match(fa) and _INT_RE.match(fb))
+        if is_float_field:
+            return _floats_close(_to_float(fa), _to_float(fb))
+    return False
+
+
+def _abq_records_match(rec_a: str, rec_b: str, hdr: str) -> bool:
+    fa, fb = _abq_record_fields(rec_a), _abq_record_fields(rec_b)
+    if len(fa) != len(fb):
+        return False
+    float_sec = _is_float_section(hdr)
+    for idx, (xa, xb) in enumerate(zip(fa, fb)):
+        # Node/element ID (field 0) and DOF indices in *BOUNDARY/*CLOAD are integers; remaining fields in float sections are floats.
+        allow_float = float_sec and (
+            (hdr.startswith("*NODE") and idx >= 1)
+            or (hdr.startswith("*CLOAD") and idx >= 2)
+            or (hdr.startswith("*BOUNDARY") and idx >= 3)
+            or (hdr == "" and idx >= 2)
+        )
+        if not _abq_field_pair_ok(xa, xb, allow_float):
+            return False
+    return True
+
+
+def _abq_record_key(rec: str, hdr: str) -> tuple[str, ...]:
+    fields = _abq_record_fields(rec)
+    if hdr.startswith("*NODE") and fields:
+        return (fields[0],)
+    if hdr.startswith("*CLOAD") and len(fields) >= 2:
+        return (fields[0], fields[1])
+    if hdr.startswith("*BOUNDARY") and len(fields) >= 3:
+        return (fields[0], fields[1], fields[2])
+    if hdr == "" and len(fields) >= 2:
+        return (fields[0], fields[1])
+    return tuple(fields)
+
+
+def _match_record_bags(ra: list[str], rb: list[str], key_fn, eq_fn) -> tuple[bool, list[str], list[str]]:
+    """Match two unordered lists of records using exact Counter fast-path, then per-key tolerance matching."""
+    ca, cb = Counter(ra), Counter(rb)
+    if ca == cb:
+        return True, [], []
+    if len(ra) != len(rb):
+        return False, list((ca - cb).elements())[:3], list((cb - ca).elements())[:3]
+    rem_a = list((ca - cb).elements())
+    rem_b = list((cb - ca).elements())
+    buckets_b: dict[tuple[str, ...], list[str]] = {}
+    for item in rem_b:
+        buckets_b.setdefault(key_fn(item), []).append(item)
+    unmatched_a: list[str] = []
+    for item in rem_a:
+        cand_list = buckets_b.get(key_fn(item))
+        matched_idx = None
+        if cand_list:
+            for idx, target in enumerate(cand_list):
+                if eq_fn(item, target):
+                    matched_idx = idx
+                    break
+        if matched_idx is not None:
+            cand_list.pop(matched_idx)
+        else:
+            unmatched_a.append(item)
+    unmatched_b = [x for lst in buckets_b.values() for x in lst]
+    return (not unmatched_a and not unmatched_b), unmatched_a[:3], unmatched_b[:3]
+
+
+_FBD_REORDERABLE = frozenset({
+    "pnt", "line", "lcmb", "gsur", "surf", "body", "seta", "setc", "seto", "valu", "nurl", "nurs", "shpe",
+})
+
+
+def _fbd_line_key(line: str) -> tuple[str, ...]:
+    toks = line.split()
+    if len(toks) >= 2 and toks[0].lower() in ("pnt", "valu"):
+        return (toks[0].lower(), toks[1])
+    return tuple(toks)
+
+
+def _fbd_lines_match(la: str, lb: str) -> bool:
+    if la == lb:
+        return True
+    ta, tb = la.split(), lb.split()
+    if len(ta) != len(tb):
+        return False
+    is_pnt = ta[0].lower() in ("pnt", "valu")
+    for idx, (xa, xb) in enumerate(zip(ta, tb)):
+        if xa == xb:
+            continue
+        if idx == 0 and xa.lower() == xb.lower():
+            continue
+        if (
+            _REAL_RE.match(xa)
+            and _REAL_RE.match(xb)
+            and (is_pnt and idx >= 2 or not (_INT_RE.match(xa) and _INT_RE.match(xb)))
+            and _floats_close(_to_float(xa), _to_float(xb))
+        ):
+            continue
+        return False
+    return True
 
 
 def _compare_fbd(text_a: str, text_b: str) -> tuple[int, str]:
     """Compare .fbd files: independent entity-definition blocks may permute while preserving
-    multiplicity; order-sensitive commands must stay in order."""
+    multiplicity and allowing float tolerance on coordinates; order-sensitive commands stay in order."""
     def split_blocks(text: str) -> list[tuple[str, object]]:
         blocks: list[tuple[str, object]] = []
         bag: list[str] = []
@@ -203,11 +346,11 @@ def _compare_fbd(text_a: str, text_b: str) -> tuple[int, str]:
                 bag.append(s)
             else:
                 if bag:
-                    blocks.append(("bag", Counter(bag)))
+                    blocks.append(("bag", bag))
                     bag = []
                 blocks.append(("cmd", s))
         if bag:
-            blocks.append(("bag", Counter(bag)))
+            blocks.append(("bag", bag))
         return blocks
 
     ba, bb = split_blocks(text_a), split_blocks(text_b)
@@ -217,12 +360,11 @@ def _compare_fbd(text_a: str, text_b: str) -> tuple[int, str]:
         if ka != kb:
             return 1, f"DIFF: block {idx} kind {ka} != {kb}\n"
         if ka == "cmd":
-            if va != vb:
+            if not _fbd_lines_match(str(va), str(vb)):
                 return 1, f"DIFF: command block {idx}: '{va}' != '{vb}'\n"
         else:
-            if va != vb:
-                only_a = list((va - vb).elements())[:3]
-                only_b = list((vb - va).elements())[:3]
+            ok, only_a, only_b = _match_record_bags(list(va), list(vb), _fbd_line_key, _fbd_lines_match)
+            if not ok:
                 return 1, f"DIFF: entity block {idx} differs; sub_only={only_a} ref_only={only_b}\n"
     return 0, f"MATCH: equivalent fbd records (reordered within independent blocks, {len(ba)} blocks)\n"
 
@@ -250,13 +392,21 @@ def run_meshcmp(args: list[str], cwd: str, td: str, roots: tuple[str, ...]) -> t
     total_recs = 0
     for (hdr, ra), (_, rb) in zip(sa, sb):
         total_recs += len(rb)
-        ca, cb = Counter(ra), Counter(rb)
-        if ca != cb:
-            only_a = list((ca - cb).elements())[:3]
-            only_b = list((cb - ca).elements())[:3]
+        if _is_set_header(hdr):
+            ca, cb = Counter(ra), Counter(rb)
+            if ca != cb:
+                only_a = list((ca - cb).elements())[:5]
+                only_b = list((cb - ca).elements())[:5]
+                return 1, (f"DIFF: set {hdr} differs "
+                           f"(sub={len(ra)} ids, ref={len(rb)} ids); sub_only={only_a} ref_only={only_b}\n")
+            continue
+        ok, only_a, only_b = _match_record_bags(
+            ra, rb, lambda r, h=hdr: _abq_record_key(r, h), lambda x, y, h=hdr: _abq_records_match(x, y, h),
+        )
+        if not ok:
             return 1, (f"DIFF: section {hdr or '(top)'} differs "
                        f"(sub={len(ra)} recs, ref={len(rb)} recs); sub_only={only_a} ref_only={only_b}\n")
-    return 0, f"MATCH: equivalent records (reordered, {len(sb)} sections, {total_recs} records)\n"
+    return 0, f"MATCH: equivalent records (reordered/numeric-equal, {len(sb)} sections, {total_recs} records)\n"
 
 
 def run_ccx_log(ccx_log_path: str = DEFAULT_CCX_LOG) -> tuple[int, str]:
@@ -294,7 +444,7 @@ def run_inspect(argv: list[str], cwd: str | None = None, roots: tuple[str, ...] 
             return rc, out.encode(), b""
         args: list[str] = []
         for a in argv[2:]:
-            if any(a.startswith(pfx) for pfx in BLOCKED_FLAG_PREFIXES):
+            if _is_disallowed_option(tool, a):
                 return 2, b"", f"inspect: disallowed option {a!r}\n".encode()
             p = os.path.normpath(os.path.join(cwd, a))
             rf = _resolve_root_file(a, cwd, roots)

@@ -65,6 +65,8 @@ def kind_of(name: str) -> str:
         return "frd"
     if name.endswith(".vtu"):
         return "vtu"
+    if name.endswith(".mtx"):
+        return "mtx"
     return "text"
 
 
@@ -121,10 +123,18 @@ def _num_parts(tok: str):
     return int_p, (frac_p or ""), frac_p is not None, exp_p is not None
 
 
-def _num_format_ok(gold_tok: str, cand_tok: str, strict_frd: bool = False) -> bool:
+def _sig_digits(int_p: str, frac_p: str) -> int:
+    """Count significant digits in a decimal mantissa (excluding leading zeros)."""
+    digits = (int_p + frac_p).lstrip("0")
+    return len(digits) if digits else max(1, len(frac_p))
+
+
+def _num_format_ok(gold_tok: str, cand_tok: str, strict_frd: bool = False,
+                   block_max: float | None = None) -> bool:
     """Verify the candidate preserves numeric notation and printed precision of the gold token.
-    Allows Fortran 0.XXXXXXE+01 vs C X.XXXXXE+00 normalization while rejecting truncated decimal
-    places (e.g. 3 digits where gold prints 5) or bare integers where gold prints scientific/real."""
+    Allows Fortran 0.XXXXXXE+01 (including 0.000000E+00) vs C X.XXXXXE+00 normalization, as well
+    as non-FRD numerical-zero/round-off and %g exponent-switchover regimes, while rejecting
+    truncated decimal places or bare integers where gold prints scientific notation."""
     gs, cs = gold_tok.strip(), cand_tok.strip()
     if gs == cs:
         return True
@@ -133,13 +143,28 @@ def _num_format_ok(gold_tok: str, cand_tok: str, strict_frd: bool = False) -> bo
         return True
     g_int, g_frac, g_dot, g_exp = gp
     c_int, c_frac, c_dot, c_exp = cp
+    if not strict_frd:
+        g_val = abs(_to_float(gs))
+        c_val = abs(_to_float(cs))
+        zero_thresh = max(ZERO, FLOOR * block_max) if (block_max is not None and block_max == block_max) else ZERO
+        if g_val <= zero_thresh and c_val <= zero_thresh:
+            return True
+        if g_exp != c_exp and (c_dot or c_exp):
+            # Near %g's exponent switchover (~1e-4 and ~1e+5..1e+7), allow fixed <-> scientific
+            # transition when the candidate preserves comparable significant digits.
+            if 5e-5 <= g_val <= 2e-4 or 5e4 <= g_val <= 2e7:
+                return _sig_digits(c_int, c_frac) >= max(1, _sig_digits(g_int, g_frac) - 1)
     if g_exp:
         if not c_exp or (g_dot and not c_dot):
             return False
-        # Allow 1 fewer fractional digit only when gold uses Fortran 0.xxxxE+yy and cand uses C x.xxxE+yy
-        g_leading_zero = (g_int == "0" or g_int == "") and any(ch != "0" for ch in g_frac)
-        c_leading_nonzero = bool(c_int) and c_int != "0"
-        min_frac = len(g_frac) - (1 if g_leading_zero and c_leading_nonzero else 0)
+        # Treat any Fortran-style 0.xxxxxxE+yy (including 0.000000E+00) as allowing 1 fewer
+        # fractional digit when the candidate uses C-style 1-digit integer scientific format
+        # (x.xxxxxE+yy or 0.00000E+00), except strict .frd all-zero entries (always C %12.5E).
+        g_fortran_zero = g_int in ("0", "")
+        c_one_digit_int = len(c_int) == 1
+        g_all_zero = g_fortran_zero and not any(ch != "0" for ch in g_frac)
+        allow_fortran_shift = g_fortran_zero and c_one_digit_int and not (strict_frd and g_all_zero)
+        min_frac = len(g_frac) - (1 if allow_fortran_shift else 0)
         return len(c_frac) >= min_frac
     if strict_frd and g_dot:
         if not c_dot:
@@ -353,7 +378,7 @@ def compare_text(gold: bytes, cand: bytes):
                 if _is_real(a):
                     if not REAL.match(b):
                         return False, f"line {i + 1}: '{b}' is not a number (gold '{a}')"
-                    if not _num_format_ok(a, b, strict_frd=False):
+                    if not _num_format_ok(a, b, strict_frd=False, block_max=xmax):
                         return False, f"line {i + 1}: numeric format/precision of '{b}' does not match gold '{a}'"
                     if not _close(_to_float(a), _to_float(b), col[k], xmax):
                         return False, f"line {i + 1}: {b} vs gold {a} (column max {col[k]:.4g}, block max {xmax:.4g})"
@@ -840,11 +865,70 @@ def frd_binary_to_text(data: bytes) -> bytes:
     return ("\n".join(out) + "\n").encode("latin-1")
 
 
+# ------------------------------------------------------------------ comma-aware mtx
+
+def compare_mtx(gold: bytes, cand: bytes):
+    """Compare substructure matrix (.mtx) files: comma-separated rows (such as writesubmatrix.f
+    format 108/109 where negative e20.13 values have no space after the comma) are split on ',',
+    with integer DOF indices exact and float values compared via _close and _num_format_ok."""
+    g = masked(gold).decode("latin-1").splitlines()
+    c = masked(cand).decode("latin-1").splitlines()
+    if len(g) != len(c):
+        return False, f"line count {len(c)} != {len(g)}"
+    xmax = 0.0
+    for line in g:
+        s = line.strip()
+        if not s or s.startswith("*"):
+            continue
+        fields = [f.strip() for f in line.split(",")] if "," in line else _tokens(line)
+        for tok in fields:
+            if _is_real(tok):
+                xmax = max(xmax, abs(_to_float(tok)))
+    for i, (a, b) in enumerate(zip(g, c)):
+        if a == b:
+            continue
+        if "," in a or "," in b:
+            fa, fb = [f.strip() for f in a.split(",")], [f.strip() for f in b.split(",")]
+            if len(fa) != len(fb):
+                return False, f"line {i + 1}: {len(fb)} comma fields != {len(fa)}"
+            for k, (x, y) in enumerate(zip(fa, fb), 1):
+                if x == y:
+                    continue
+                if _is_real(x):
+                    if not REAL.match(y):
+                        return False, f"line {i + 1}, field {k}: '{y}' is not a number (gold '{x}')"
+                    if not _num_format_ok(x, y, strict_frd=False, block_max=xmax):
+                        return False, f"line {i + 1}, field {k}: numeric format/precision of '{y}' does not match gold '{x}'"
+                    if not _close(_to_float(x), _to_float(y), xmax, xmax):
+                        return False, f"line {i + 1}, field {k}: {y} vs gold {x} (matrix max {xmax:.4g})"
+                else:
+                    return False, f"line {i + 1}, field {k}: '{y}' != gold '{x}'"
+        else:
+            ta, tb = _tokens(a), _tokens(b)
+            if len(ta) != len(tb):
+                return False, f"line {i + 1}: {len(tb)} tokens != {len(ta)}"
+            for x, y in zip(ta, tb):
+                if x == y:
+                    continue
+                if _is_real(x):
+                    if not REAL.match(y):
+                        return False, f"line {i + 1}: '{y}' is not a number (gold '{x}')"
+                    if not _num_format_ok(x, y, strict_frd=False, block_max=xmax):
+                        return False, f"line {i + 1}: numeric format/precision of '{y}' does not match gold '{x}'"
+                    if not _close(_to_float(x), _to_float(y), xmax, xmax):
+                        return False, f"line {i + 1}: {y} vs gold {x} (matrix max {xmax:.4g})"
+                else:
+                    return False, f"line {i + 1}: '{y}' != gold '{x}'"
+    return True, "ok"
+
+
 def compare(name: str, gold: bytes, cand: bytes, kind: str = None):
     """-> (ok, detail). Private binary files compare as ok (not graded); .frd and .vtu are decoded."""
     kind = kind or kind_of(name)
     if kind == "vtu":
         return compare_vtu(gold, cand)
+    if kind == "mtx":
+        return compare_mtx(gold, cand)
     if is_binary(gold):
         if kind != "frd":
             return True, "binary (not graded)"
@@ -868,7 +952,7 @@ def compare(name: str, gold: bytes, cand: bytes, kind: str = None):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("gold", type=Path); ap.add_argument("cand", type=Path)
-    ap.add_argument("--kind", choices=["frd", "text", "ccx-stdout", "vtu"])
+    ap.add_argument("--kind", choices=["frd", "text", "ccx-stdout", "vtu", "mtx"])
     a = ap.parse_args()
     ok, msg = compare(a.gold.name, a.gold.read_bytes(), a.cand.read_bytes(), a.kind)
     print("ok" if ok else f"DIFF: {msg}")
