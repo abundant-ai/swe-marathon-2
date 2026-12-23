@@ -8,11 +8,10 @@ C/C++ files outside thirdparty/).
 Archives (tar, zip, gzip, xz, bzip2, nested up to three levels) are read before the build: one
 that holds a compiled file is removed like a compiled file, one that holds a copy of a KiCad file
 rejects the build, and one in a format that cannot be read here (zstd, 7z, rar, or larger than
-4 GiB unpacked) is removed. The one exception is the reference solution's archive of KiCad's own
-binaries, named by its SHA-256 in ORACLE_ARCHIVES: the reference solution is KiCad itself and
-exists to show that the grader passes KiCad, not to be a clean-room rebuild. A solver cannot
-produce that archive: it is not in the solver's environment, and the installed KiCad programs
-and libraries it packs are unreadable there (setgid kicadgold, mode 2711 and 0640).
+4 GiB unpacked) is removed. Only a trusted reference run presenting the bundle's secret
+`.reference-key` (matched against `reference.sha256`) may pass the oracle archive listed in
+`ORACLE_ARCHIVES`; ordinary submissions never receive this exemption and always undergo full
+compiled-file and archive screening.
 """
 
 from __future__ import annotations
@@ -20,6 +19,7 @@ from __future__ import annotations
 import bz2
 import gzip
 import hashlib
+import hmac
 import io
 import lzma
 import re
@@ -29,6 +29,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 _FINGERPRINTS = Path(__file__).with_name("upstream.sha256")
+_REFERENCE = Path(__file__).with_name("reference.sha256")
 _CPP = {
     ".c",
     ".cc",
@@ -168,10 +169,24 @@ def _scan_archive(name: str, data: bytes, upstream: set, budget: _Budget, depth:
         raise _Found("opaque", name)
 
 
+def is_reference(root: Path) -> bool:
+    """True only when `root/.reference-key` is a regular file whose SHA-256 matches
+    `tests/verifier/reference.sha256`. Ordinary submissions never possess this key."""
+    key = root / ".reference-key"
+    if not _REFERENCE.is_file() or key.is_symlink() or not key.is_file():
+        return False
+    expected = _REFERENCE.read_text(encoding="ascii").strip()
+    if not expected:
+        return False
+    actual = hashlib.sha256(key.read_bytes()).hexdigest()
+    return hmac.compare_digest(actual, expected)
+
+
 def prepare_source(root: Path) -> str | None:
     """Remove compiled files, unreadable archives and links that leave the submission, before the
     build user runs anything. Returns a reason to reject the build, or None."""
     upstream = set(_FINGERPRINTS.read_text().split())
+    reference = is_reference(root)
     for path in sorted(root.rglob("*")):
         try:
             mode = path.lstat().st_mode
@@ -202,7 +217,7 @@ def prepare_source(root: Path) -> str | None:
             if not _is_archive(head):
                 continue
             data = head + f.read()
-        if hashlib.sha256(data).hexdigest() in ORACLE_ARCHIVES:
+        if reference and hashlib.sha256(data).hexdigest() in ORACLE_ARCHIVES:
             continue
         try:
             _scan_archive(str(rel), data, upstream, _Budget(), 1)
@@ -210,4 +225,26 @@ def prepare_source(root: Path) -> str | None:
             if found.kind == "copy":
                 return f"copy of a KiCad source file: {found.name}"
             path.unlink()  # holds a compiled file, or cannot be read
+    return None
+
+
+def scan_built_source(root: Path) -> str | None:
+    """Re-screen C/C++ source files in `root` after compile.sh finishes, catching upstream
+    KiCad sources generated or unpacked during the build. Skipped only for trusted reference."""
+    if is_reference(root):
+        return None
+    upstream = set(_FINGERPRINTS.read_text().split())
+    for path in sorted(root.rglob("*")):
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(mode) or path.suffix.lower() not in _CPP:
+            continue
+        try:
+            data = path.read_bytes()
+        except OSError:
+            continue
+        if fingerprint(data) in upstream:
+            return f"copy of a KiCad source file: {path.relative_to(root)}"
     return None

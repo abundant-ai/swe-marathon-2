@@ -15,10 +15,11 @@ from PIL import Image
 from .contracts import EvaluationError
 
 DPI = 100
-INK = (
-    64  # levels (0-255) any colour channel of two pixels may differ by and still match
-)
+INK = 64  # levels (0-255) an antialiased edge pixel may differ by within 1 px
+COLOR_TOL = 16  # levels (0-255) a stable interior or background pixel may differ by at the same coordinate
+FLAT_VAR = 8  # max channel spread across a 5x5 neighbourhood for a pixel to count as stable interior/background
 MAX_MISMATCH = 0.01  # share of the drawn pixels allowed to differ
+MAX_COLOR_MISMATCH = 0.01  # share of stable interior/background pixels allowed to differ beyond COLOR_TOL
 BLOCK = 8  # pixels (2 mm at 100 dpi): a block this size with ...
 MAX_IN_BLOCK = (
     6  # ... this many differing pixels is a local difference (a missing or wrong label)
@@ -130,6 +131,32 @@ def _background(a: np.ndarray) -> np.ndarray:
     return np.array([k >> 16 & 255, k >> 8 & 255, k & 255], dtype=np.int16)
 
 
+def _stable_mask(a: np.ndarray) -> np.ndarray:
+    """Pixels whose 5x5 neighbourhood in `a` is uniform within FLAT_VAR (stable interiors and
+    backgrounds, at least 2 pixels away from any drawn edge so a 1 px shift or 1 px AA halo
+    does not touch them)."""
+    p = np.pad(a, ((2, 2), (2, 2), (0, 0)), mode="edge")
+    h, w = a.shape[:2]
+    lo = a.copy()
+    hi = a.copy()
+    for dy in range(5):
+        for dx in range(5):
+            if dy == 2 and dx == 2:
+                continue
+            win = p[dy : dy + h, dx : dx + w]
+            np.minimum(lo, win, out=lo)
+            np.maximum(hi, win, out=hi)
+    return (hi - lo).max(axis=-1) <= FLAT_VAR
+
+
+def color_mismatch_map(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, int]:
+    """Stable interior/background pixels of `a` whose same-coordinate colour in `b` differs
+    by more than COLOR_TOL, and the count of stable pixels."""
+    stable = _stable_mask(a)
+    bad = stable & (_diff(a, b) > COLOR_TOL)
+    return bad, int(stable.sum())
+
+
 def mismatch_map(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, int]:
     """Drawn pixels (not background in either image) with no close match in the other image
     within one pixel, and the number of drawn pixels."""
@@ -137,6 +164,49 @@ def mismatch_map(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, int]:
     drawn = (_diff(a, bg) > INK) | (_diff(b, bg) > INK)
     bad = ((_nearest(a, b) > INK) | (_nearest(b, a) > INK)) & drawn
     return bad, int(drawn.sum())
+
+
+def compare_images(a: np.ndarray, b: np.ndarray, page: int = 1) -> str | None:
+    """Compare two rasterised RGB page arrays for both geometry (within 1 px and INK on edges)
+    and same-coordinate colour fidelity (within COLOR_TOL on stable interiors and backgrounds)."""
+    if abs(a.shape[0] - b.shape[0]) > 1 or abs(a.shape[1] - b.shape[1]) > 1:
+        return f"page {page}: size {a.shape[1]}x{a.shape[0]} px expected, got {b.shape[1]}x{b.shape[0]}"
+    h, w = min(a.shape[0], b.shape[0]), min(a.shape[1], b.shape[1])
+    # A page size may round to one pixel more or less, but the row or column cut off to
+    # align the pages must be blank.
+    bg_a = _background(a)
+    for img in (a, b):
+        edge = np.concatenate([img[h:, :].reshape(-1, 3), img[:, w:].reshape(-1, 3)])
+        if len(edge) and (_diff(edge, bg_a) > INK).any():
+            return f"page {page}: drawing at the page edge differs"
+    a, b = a[:h, :w], b[:h, :w]
+    bg_b = _background(b)
+    if int(_diff(bg_a, bg_b)) > COLOR_TOL:
+        return (
+            f"page {page}: background colour differs "
+            f"(expected {tuple(int(c) for c in bg_a)}, got {tuple(int(c) for c in bg_b)})"
+        )
+    bad_color, n_stable = color_mismatch_map(a, b)
+    if n_stable:
+        color_share = float(bad_color.sum()) / n_stable
+        if color_share > MAX_COLOR_MISMATCH:
+            return f"page {page}: {color_share:.1%} of page colours differ"
+        worst_color = worst_block(bad_color)
+        if worst_color >= MAX_IN_BLOCK:
+            y, x = np.unravel_index(np.argmax(bad_color), bad_color.shape)
+            return (
+                f"page {page}: interior colour differs locally ({worst_color} pixels in a "
+                f"2 mm square, first near {x * 25.4 / DPI:.0f} mm, {y * 25.4 / DPI:.0f} mm)"
+            )
+    bad, n = mismatch_map(a, b)
+    share = float(bad.sum()) / n if n else 0.0
+    if share > MAX_MISMATCH:
+        return f"page {page}: {share:.1%} of the drawing differs"
+    worst = worst_block(bad)
+    if worst >= MAX_IN_BLOCK:
+        y, x = np.unravel_index(np.argmax(bad), bad.shape)
+        return f"page {page}: drawing differs locally ({worst} pixels in a 2 mm square, first near {x * 25.4 / DPI:.0f} mm, {y * 25.4 / DPI:.0f} mm)"
+    return None
 
 
 def image_mismatch(a: np.ndarray, b: np.ndarray) -> float:
@@ -195,24 +265,7 @@ def compare_pages(e: list[np.ndarray], got: str, kind: str) -> str | None:
     if len(e) != len(g):
         return f"{len(e)} pages expected, got {len(g)}"
     for i, (a, b) in enumerate(zip(e, g), 1):
-        if abs(a.shape[0] - b.shape[0]) > 1 or abs(a.shape[1] - b.shape[1]) > 1:
-            return f"page {i}: size {a.shape[1]}x{a.shape[0]} px expected, got {b.shape[1]}x{b.shape[0]}"
-        h, w = min(a.shape[0], b.shape[0]), min(a.shape[1], b.shape[1])
-        # A page size may round to one pixel more or less, but the row or column cut off to
-        # align the pages must be blank.
-        for img in (a, b):
-            edge = np.concatenate(
-                [img[h:, :].reshape(-1, 3), img[:, w:].reshape(-1, 3)]
-            )
-            if len(edge) and (_diff(edge, _background(a)) > INK).any():
-                return f"page {i}: drawing at the page edge differs"
-        a, b = a[:h, :w], b[:h, :w]
-        bad, n = mismatch_map(a, b)
-        share = float(bad.sum()) / n if n else 0.0
-        if share > MAX_MISMATCH:
-            return f"page {i}: {share:.1%} of the drawing differs"
-        worst = worst_block(bad)
-        if worst >= MAX_IN_BLOCK:
-            y, x = np.unravel_index(np.argmax(bad), bad.shape)
-            return f"page {i}: drawing differs locally ({worst} pixels in a 2 mm square, first near {x * 25.4 / DPI:.0f} mm, {y * 25.4 / DPI:.0f} mm)"
+        diff = compare_images(a, b, page=i)
+        if diff is not None:
+            return diff
     return None

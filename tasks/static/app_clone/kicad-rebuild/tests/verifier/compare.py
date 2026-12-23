@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import collections
 import io
 import json
 import math
@@ -14,13 +15,12 @@ from pathlib import Path
 
 from . import models, render
 from .contracts import EvaluationError
-from .normalise import canonical, normalise
+from .normalise import _top_items, canonical, normalise
 
 PLOTS = {".svg": "svg", ".pdf": "pdf", ".ps": "ps"}
 IMAGES = (".png", ".jpg", ".jpeg")
 STEP = (".step", ".stp")
-# A dotted version (10.0.8) is one token and must match exactly.
-NUMBER = re.compile(r"[-+]?(?:\d+(?:\.\d+){2,}|\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?")
+VRML = (".wrl", ".vrml")
 
 
 def _ext(rel: str) -> str:
@@ -28,43 +28,13 @@ def _ext(rel: str) -> str:
     return "." + base.rsplit(".", 1)[1].lower() if "." in base else ""
 
 
-def _tolerance(token: str, fixed_point: bool = True) -> float:
-    """One unit of the expected number's last printed digit; 0 for a short integer (a count, a
-    pin number, a line number), which must match exactly. Integers of 5 or more digits are
-    fixed-point coordinates (Gerber, drill, IPC-D-356), where one unit is rounding, but only in
-    fabrication outputs (`fixed_point`); in KiCad's own files and in the output streams every
-    integer is exact (format versions, counts)."""
-    if token.count(".") > 1:  # a version
-        return -1.0
-    if re.fullmatch(r"[-+]?\d{1,4}", token) or (
-        not fixed_point and re.fullmatch(r"[-+]?\d+", token)
-    ):
-        return 0.0
-    mantissa = re.split(r"[eE]", token)[0]
-    places = len(mantissa.split(".")[1]) if "." in mantissa else 0
-    scale = 10 ** int(re.split(r"[eE]", token)[1]) if re.search(r"[eE]", token) else 1
-    return 10**-places * scale * 1.0000001
-
-
-def compare_text(expected: str, got: str, fixed_point: bool = True) -> str | None:
-    """None if the texts match line by line, numbers within one unit of the expected number's last
-    printed digit (short integers exactly; see _tolerance)."""
+def compare_text(expected: str, got: str) -> str | None:
+    """None if the texts match exactly line for line. Numeric rounding tolerance is
+    restricted to typed mesh formats (STL, PLY, GLB, VRML) in models.py, never applied
+    generically to native board/schematic files or other text outputs."""
     e, g = expected.splitlines(), got.splitlines()
     for i, (a, b) in enumerate(zip(e, g), 1):
-        if a == b:
-            continue
-        ta, tb = NUMBER.split(a), NUMBER.split(b)
-        na, nb = NUMBER.findall(a), NUMBER.findall(b)
-        if (
-            ta != tb
-            or len(na) != len(nb)
-            or any(
-                (x != y)
-                if x.count(".") > 1
-                else abs(float(x) - float(y)) > _tolerance(x, fixed_point)
-                for x, y in zip(na, nb)
-            )
-        ):
+        if a != b:
             return f"line {i}: expected {a[:120]!r}, got {b[:120]!r}"
     if len(e) != len(g):
         return f"{len(e)} lines expected, got {len(g)}"
@@ -79,22 +49,9 @@ def _number(x) -> bool:
     return isinstance(x, (int, float)) and not isinstance(x, bool)
 
 
-def _json_tolerance(a) -> float:
-    """KiCad writes JSON numbers in their shortest round-trip form, so the printed digits are not
-    a rounding: integers are exact, a whole number written as a float (10.0) or a bare mantissa
-    (1e-05) allows only floating-point noise, others one unit of their last digit."""
-    if isinstance(a, int):
-        return 0.0
-    token = repr(a)
-    noise = 1e-9 * max(1.0, abs(a))
-    if re.fullmatch(r"-?\d+\.0|-?\d+e[-+]?\d+", token):
-        return noise
-    return max(noise, _tolerance(token))
-
-
 def _tree_diff(a, b, path="") -> str | None:
     if _number(a) and _number(b):
-        if a != b and not (math.isfinite(b) and abs(a - b) <= _json_tolerance(a)):
+        if not (math.isfinite(b) and a == b):
             return f"{path or '/'}: expected {json.dumps(a)[:80]}, got {json.dumps(b)[:80]}"
         return None
     if type(a) is not type(b):
@@ -171,7 +128,14 @@ def _compare_bytes(
     gt = _text(gb, rel, got_root, got_home)
     if gt is None:
         return "not text"
-    if _ext(rel) in (".json", ".gbrjob"):
+    ext = _ext(rel)
+    if ext == ".stl":
+        return models.compare_ascii_stl(et, gt)
+    if ext == ".ply":
+        return models.compare_ascii_ply(et, gt)
+    if ext in VRML:
+        return models.compare_vrml(et, gt)
+    if ext in (".json", ".gbrjob"):
         try:
             json.loads(et)
         except ValueError:
@@ -182,8 +146,8 @@ def _compare_bytes(
             except ValueError:
                 return "not valid JSON (or a key given twice)"
             return compare_json(et, gt)
-    d = compare_text(et, gt, fixed_point=not _ext(rel).startswith(".kicad_"))
-    if d and _ext(rel) in STEP:  # entities numbered in another order
+    d = compare_text(et, gt)
+    if d and ext in STEP:  # entities numbered in another order
         return models.compare_step(et, gt)
     return d
 
@@ -196,7 +160,7 @@ def _binary(eb: bytes, gb: bytes, rel: str, roots) -> str | None:
     if ext in IMAGES:
         return models.compare_image(eb, gb)
     if ext == ".glb":
-        return models.compare_glb(eb, gb, _tree_diff)
+        return models.compare_glb(eb, gb)
     if ext == ".stpz":
         e, g = models.gunzip(eb), models.gunzip(gb)
         if g is None:
@@ -205,14 +169,15 @@ def _binary(eb: bytes, gb: bytes, rel: str, roots) -> str | None:
             return "content differs"
         return _compare_bytes(e, g, rel[:-1], *roots)
     if ext == ".pdf" and models.is_3d_pdf(eb):
-        return (
-            None
-            if models.normalise_pdf(eb) == models.normalise_pdf(gb)
-            else "content differs"
-        )
-    if ext == ".stl" and _text(eb, rel, roots[0], roots[2]) is None:
+        return models.compare_3d_pdf(eb, gb)
+    if ext == ".stl" and (
+        not eb.lstrip().startswith(b"solid")
+        or _text(eb, rel, roots[0], roots[2]) is None
+    ):
         return models.compare_binary_stl(eb, gb)
-    if ext == ".ply" and _text(eb, rel, roots[0], roots[2]) is None:
+    if ext == ".ply" and (
+        b"format ascii" not in eb[:256] or _text(eb, rel, roots[0], roots[2]) is None
+    ):
         return models.compare_binary_ply(eb, gb)
     return _compare_bytes(eb, gb, rel, *roots)
 
@@ -349,5 +314,151 @@ def compare_stream(
     return compare_text(
         LOCK_WARNING.sub("", normalise(expected, exp_root, exp_home)),
         LOCK_WARNING.sub("", normalise(got, got_root, got_home)),
-        fixed_point=False,
     )
+
+
+_BOARD_COORD_RE = re.compile(
+    r"\((?:at|start|end|mid|xy|center)\s+([-+]?\d+(?:\.\d+)?)\s+([-+]?\d+(?:\.\d+)?)"
+)
+_FP_NAME_RE = re.compile(r'^\((?:footprint|module)\s+"([^"]*)"')
+_FP_PROP_RE = re.compile(r'\(property\s+"(Reference|Value)"\s+"([^"]*)"')
+_FP_TEXT_RE = re.compile(r'\(fp_text\s+(reference|value)\s+"([^"]*)"')
+_NET_RE = re.compile(r'^\(net\s+\d+\s+"([^"]*)"')
+_TAG_RE = re.compile(r"^\(\s*([A-Za-z0-9_]+)")
+_BOARD_BBOX_TOL = 0.1  # mm tolerance for EasyEDA coordinate jitter
+
+
+def _board_invariants(text: str) -> dict | None:
+    """Extract stable structural invariants from a KiCad .kicad_pcb s-expression."""
+    if not text.lstrip().startswith("(kicad_pcb"):
+        return None
+    items = _top_items(text)
+    if not items:
+        return None
+    version = None
+    layers = None
+    nets: list[str] = []
+    tags: collections.Counter[str] = collections.Counter()
+    footprints: list[tuple[str, str, str]] = []
+    xs: list[float] = []
+    ys: list[float] = []
+    for a, b in items:
+        chunk = text[a:b]
+        m = _TAG_RE.match(chunk)
+        if not m:
+            continue
+        tag = m.group(1)
+        tags[tag] += 1
+        if tag == "version":
+            version = re.sub(r"\s+", " ", chunk.strip())
+        elif tag == "layers":
+            layer_kids = [chunk[x:y] for x, y in _top_items(chunk)]
+            layers = sorted(re.sub(r"\s+", " ", k.strip()) for k in layer_kids)
+        elif tag == "net":
+            nm = _NET_RE.match(chunk)
+            if nm:
+                nets.append(nm.group(1))
+        elif tag in ("footprint", "module"):
+            fm = _FP_NAME_RE.match(chunk)
+            lib_id = fm.group(1) if fm else ""
+            props = dict(_FP_PROP_RE.findall(chunk))
+            if not props:
+                for k, v in _FP_TEXT_RE.findall(chunk):
+                    props[k.capitalize()] = v
+            footprints.append(
+                (lib_id, props.get("Reference", ""), props.get("Value", ""))
+            )
+        for cm in _BOARD_COORD_RE.finditer(chunk):
+            try:
+                xs.append(float(cm.group(1)))
+                ys.append(float(cm.group(2)))
+            except ValueError:
+                pass
+    bbox = (min(xs), min(ys), max(xs), max(ys)) if xs and ys else None
+    return {
+        "version": version,
+        "layers": layers,
+        "nets": sorted(nets),
+        "tags": dict(sorted(tags.items())),
+        "footprints": sorted(footprints),
+        "bbox": bbox,
+    }
+
+
+def compare_board_invariants(expected: str, got: str) -> str | None:
+    """Compare observable structural invariants of a KiCad PCB file (version, layers, nets,
+    element counts, footprint inventory, and coordinate bounding box)."""
+    ea = _board_invariants(expected)
+    ga = _board_invariants(got)
+    if ea is None:
+        return "content differs"
+    if ga is None:
+        return "not a valid KiCad PCB file"
+    for field in ("version", "layers", "nets", "tags", "footprints"):
+        if ea[field] != ga[field]:
+            return f"board {field} differs"
+    eb, gb = ea["bbox"], ga["bbox"]
+    if (eb is None) != (gb is None):
+        return "board geometry bounding box differs"
+    if (
+        eb is not None
+        and gb is not None
+        and any(abs(x - y) > _BOARD_BBOX_TOL for x, y in zip(eb, gb))
+    ):
+        return f"board bounding box {eb} expected, got {gb}"
+    return None
+
+
+def compare_report_invariants(expected: str, got: str) -> str | None:
+    """Compare structural invariants of a JSON import report (valid JSON, matching schema keys,
+    value types, and list non-empty parity)."""
+    try:
+        ej = json.loads(expected)
+    except ValueError:
+        return "content differs"
+    try:
+        gj = json.loads(got, parse_constant=_reject, object_pairs_hook=_unique)
+    except ValueError:
+        return "not valid JSON (or a key given twice)"
+    if type(ej) is not type(gj):
+        return f"report type {type(ej).__name__} expected, got {type(gj).__name__}"
+    if isinstance(ej, dict):
+        if ej.keys() != gj.keys():
+            return f"report keys {sorted(ej)[:8]} expected, got {sorted(gj)[:8]}"
+        for k in sorted(ej):
+            ev, gv = ej[k], gj[k]
+            if type(ev) is not type(gv):
+                return f"report/{k}: type {type(ev).__name__} expected, got {type(gv).__name__}"
+            if isinstance(ev, list) and bool(ev) != bool(gv):
+                return f"report/{k}: non-empty={bool(ev)} expected, got {bool(gv)}"
+    return None
+
+
+def compare_invariant_file(
+    expected: bytes,
+    got: str,
+    rel: str,
+    exp_root: str,
+    got_root: str,
+    exp_home: str | None = None,
+    got_home: str | None = None,
+) -> str | None:
+    """Compare observable semantic invariants for outputs whose exact coordinates vary across
+    KiCad runs (such as EasyEDA Standard imports)."""
+    gb = Path(got).read_bytes()
+    if expected == gb:
+        return None
+    try:
+        et = normalise(expected.decode("utf-8"), exp_root, exp_home)
+    except UnicodeDecodeError:
+        return "content differs"
+    try:
+        gt = normalise(gb.decode("utf-8"), got_root, got_home)
+    except UnicodeDecodeError:
+        return "not text"
+    ext = _ext(rel)
+    if ext == ".kicad_pcb" or et.lstrip().startswith("(kicad_pcb"):
+        return compare_board_invariants(et, gt)
+    if ext == ".json":
+        return compare_report_invariants(et, gt)
+    return compare_text(et, gt)

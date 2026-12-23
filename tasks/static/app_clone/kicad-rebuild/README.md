@@ -205,6 +205,19 @@ Highest unresolved severity: 🟡 YELLOW (storing visible outputs).
 
 ## Development log
 
+### 2026-12-23
+
+Addressed the Oddish v26 QA findings across the verifier, prompt, Dockerfiles, and reference controls:
+
+- **3D PDF comparison (`tests/verifier/models.py`, `compare.py`):** replaced equal-length byte blanking with a structural PDF object/stream parser (classic xref, incremental updates, `/FlateDecode` with predictors, `/ASCIIHexDecode`, `/ASCII85Decode`, PDF 1.5+ `/ObjStm` and `/XRef`, indirect `/Length`, cycle/node-budget guards) that compares the canonicalized `/Root` document graph, non-volatile `/Info`, and decompressed embedded U3D/PRC 3D model streams while excluding `/CreationDate`, `/ModDate`, `/Title`, `/ID`, annotation `/M` dates, and xref/serialization offsets.
+- **Exact PCB geometry & typed mesh comparators (`tests/verifier/compare.py`, `models.py`):** removed generic last-digit text and JSON numeric tolerances so native KiCad files (`.kicad_pcb`, `.kicad_sch`, etc.) and non-mesh outputs compare exact line-for-line after ordering/ID/path/date canonicalisation; limited floating-point rounding tolerance strictly to typed mesh comparators (`compare_binary_stl`, `compare_ascii_stl`, `compare_binary_ply`, `compare_ascii_ply`, `compare_glb`, `compare_vrml`).
+- **Parallel replay isolation (`tests/Dockerfile`, `tests/verify.py`, `recorded.py`, `test_recorded_runs.py`):** provisioned 64 dedicated worker UIDs (`10100..10163`), enforced exclusive per-slot UID scheduling with `0700` work directories, and added full-UID process termination (`kill_user`), temp-mount cleanup (`clean_user_temp`), and root re-chown before taking post-run snapshots.
+- **Plot colour fidelity (`tests/verifier/render.py`):** added same-coordinate colour checks (`COLOR_TOL = 16`) on stable 5×5 interiors and page backgrounds while retaining 1 px displacement and `INK = 64` tolerance on edges.
+- **Launch error classification (`tests/verifier/recorded.py`):** separated candidate exec defects (`ENOEXEC`, `ENOENT`, `EACCES`) from transient host launch errors (`EAGAIN`, `ENOMEM`), retrying transient errors before raising `EvaluationError`.
+- **Source gate, handoff, and controls (`tests/verifier/source.py`, `test_build.py`, `solution/`):** gated `ORACLE_ARCHIVES` behind a cryptographic `.reference-key` matched against `tests/verifier/reference.sha256` (ordinary submissions never receive the exemption and also undergo post-build source scanning), added a readable non-empty `PROGRESS.md` check at build intake, added a clean-room `solution/solve_partial.sh` + `solution/kicad_cli_partial.c` control that compiles from source with zero exemption, and kept `solution/solve.sh` as the trusted `.reference-key` oracle control (since KiCad 10.0.8's full C++ build dependencies are not installed in the offline images and exceed the 2-hour build budget).
+- **EasyEDA invariants, prompt hygiene, metadata, licenses, and build retries:** retained EasyEDA Standard import tests (`n03801`–`n03804`) under semantic board/report invariants in `tests/unstable_checks.json`, removed evaluation-credit clauses from `instruction.md`, removed the undelivered `harbor_report` pointer from `task.toml`, bundled the full MIT license text for OpenSTM in `environment/samples/import/easyedapro/`, and added `Acquire::Retries=5` / download retries to both Dockerfiles.
+- **Local validation:** added 23 unit and regression tests in `checks/test_kicad_verifier.py` (`pytest` 23/23 passing, `ruff check` and `ruff format --check` clean). Live container / Oddish oracle rerun pending upload.
+
 ### 2026-12-04
 
 The verifier now records the raw aggregate and applies a linear ramp over the final 10% of

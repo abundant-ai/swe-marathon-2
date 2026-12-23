@@ -1,27 +1,36 @@
-"""Compares 3D outputs (STEP, GLB, STL, PLY, 3D PDF) and rendered images (PNG, JPEG).
+"""Compares 3D outputs (STEP, GLB, STL, PLY, VRML, 3D PDF) and rendered images (PNG, JPEG).
 
 KiCad numbers STEP entities in the order its parallel export finishes them, so a STEP file is
 compared as a graph: each entity by its type, its values and the entities it refers to, not by
-its number. Binary meshes are compared value by value, coordinates within float noise. GLB and
-3D PDF files carry a creation time, and a 3D PDF a random title. Renders are compared pixel by
-pixel, allowing the scattered noise of KiCad's ray tracer but not a local difference.
+its number. Binary and ASCII meshes (GLB, STL, PLY, VRML) are parsed according to their format
+and compared value by value, with floating-point tolerance limited strictly to typed mesh
+coordinate fields. 3D PDF files are parsed into their PDF object graph and embedded 3D model
+streams so volatile metadata (/CreationDate, /ModDate, /Title, /ID) and serialization/xref
+offsets are excluded while document objects and embedded 3D payloads are compared structurally.
+Renders are compared pixel by pixel, allowing the scattered noise of KiCad's ray tracer but not
+a local difference.
 """
 
 from __future__ import annotations
 
+import base64
 import collections
 import gzip
 import hashlib
 import io
 import json
+import math
 import re
 import struct
+import zlib
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 
 import numpy as np
 
 from .contracts import EvaluationError
 
-REL = 1e-5  # relative tolerance of a float coordinate in a binary mesh
+REL = 1e-5  # relative tolerance of a float coordinate in a mesh
 ABS = 1e-6  # absolute tolerance, for coordinates near zero (millimetres or metres)
 
 
@@ -216,7 +225,64 @@ def _float_spans(js) -> list[tuple[int, int]]:
     return spans
 
 
-def compare_glb(eb: bytes, gb: bytes, json_diff) -> str | None:
+def _close_scalar(a: float, b: float) -> bool:
+    if not (math.isfinite(a) and math.isfinite(b)):
+        return False
+    return abs(a - b) <= ABS + REL * abs(a)
+
+
+_GLTF_FLOAT_KEYS = frozenset(
+    {
+        "min",
+        "max",
+        "translation",
+        "rotation",
+        "scale",
+        "matrix",
+    }
+)
+
+
+def _gltf_json_diff(a, b, path: str = "", in_float_field: bool = False) -> str | None:
+    """Compare glTF JSON trees, allowing mesh-coordinate float rounding only on typed geometry
+    bounds and transform arrays (`min`, `max`, `translation`, `rotation`, `scale`, `matrix`)."""
+    a_num = isinstance(a, (int, float)) and not isinstance(a, bool)
+    b_num = isinstance(b, (int, float)) and not isinstance(b, bool)
+    if a_num and b_num:
+        if a == b:
+            return None
+        if in_float_field and _close_scalar(float(a), float(b)):
+            return None
+        return f"{path or '/'}: expected {json.dumps(a)[:80]}, got {json.dumps(b)[:80]}"
+    if type(a) is not type(b):
+        return f"{path or '/'}: expected {json.dumps(a)[:80]}, got {json.dumps(b)[:80]}"
+    if isinstance(a, dict):
+        if a.keys() != b.keys():
+            return f"{path or '/'}: keys {sorted(a)[:8]} expected, got {sorted(b)[:8]}"
+        for k in a:
+            d = _gltf_json_diff(
+                a[k],
+                b[k],
+                f"{path}/{k}",
+                in_float_field=in_float_field or k in _GLTF_FLOAT_KEYS,
+            )
+            if d:
+                return d
+        return None
+    if isinstance(a, list):
+        if len(a) != len(b):
+            return f"{path or '/'}: {len(a)} items expected, got {len(b)}"
+        for i, (x, y) in enumerate(zip(a, b)):
+            d = _gltf_json_diff(x, y, f"{path}[{i}]", in_float_field=in_float_field)
+            if d:
+                return d
+        return None
+    if a != b:
+        return f"{path or '/'}: expected {json.dumps(a)[:80]}, got {json.dumps(b)[:80]}"
+    return None
+
+
+def compare_glb(eb: bytes, gb: bytes, json_diff=None) -> str | None:
     try:
         ej, ebin = _glb(eb)
     except ValueError:
@@ -226,7 +292,8 @@ def compare_glb(eb: bytes, gb: bytes, json_diff) -> str | None:
     except ValueError as x:
         return str(x)
     strip = lambda j: json.loads(_DATE.sub("<DATE>", json.dumps(j)))
-    d = json_diff(strip(ej), strip(gj))
+    diff_fn = json_diff if json_diff is not None else _gltf_json_diff
+    d = diff_fn(strip(ej), strip(gj))
     if d:
         return f"glTF JSON {d}"
     if ebin == gbin:
@@ -321,20 +388,872 @@ def compare_binary_ply(eb: bytes, gb: bytes) -> str | None:
     return None if be[off:] == bg[off:] else "PLY data differs"
 
 
+# ---------- ASCII STL / PLY / VRML ----------
+_PLY_FLOAT_TYPES = frozenset({"float", "double", "float32", "float64"})
+_INT_RE = re.compile(r"[-+]?\d+\Z")
+
+
+def compare_ascii_stl(expected: str, got: str) -> str | None:
+    """Compare ASCII STL meshes structurally: exact headers/keywords, float tolerance on
+    parsed normal and vertex coordinates only."""
+    el = [line.strip() for line in expected.splitlines() if line.strip()]
+    gl = [line.strip() for line in got.splitlines() if line.strip()]
+    if not el or not el[0].startswith("solid"):
+        return "content differs"
+    if not gl or not gl[0].startswith("solid"):
+        return "not an ASCII STL file"
+    if len(el) != len(gl):
+        return f"ASCII STL: {len(el)} lines expected, got {len(gl)}"
+    for i, (a, b) in enumerate(zip(el, gl), 1):
+        if a == b:
+            continue
+        wa, wb = a.split(), b.split()
+        if (
+            len(wa) == 5
+            and wa[:2] == ["facet", "normal"]
+            and wb[:2] == ["facet", "normal"]
+            and len(wb) == 5
+        ):
+            try:
+                fa = [float(x) for x in wa[2:]]
+                fb = [float(x) for x in wb[2:]]
+            except ValueError:
+                return f"ASCII STL line {i}: invalid normal"
+            if all(_close_scalar(x, y) for x, y in zip(fa, fb)):
+                continue
+        elif len(wa) == 4 and wa[0] == "vertex" and wb[0] == "vertex" and len(wb) == 4:
+            try:
+                fa = [float(x) for x in wa[1:]]
+                fb = [float(x) for x in wb[1:]]
+            except ValueError:
+                return f"ASCII STL line {i}: invalid vertex"
+            if all(_close_scalar(x, y) for x, y in zip(fa, fb)):
+                continue
+        return f"ASCII STL line {i}: expected {a[:120]!r}, got {b[:120]!r}"
+    return None
+
+
+def compare_ascii_ply(expected: str, got: str) -> str | None:
+    """Compare ASCII PLY meshes by parsing their declared element/property schema: float
+    properties allow coordinate rounding, while headers, integers and list counts match exact."""
+    el = expected.splitlines()
+    gl = got.splitlines()
+    try:
+        ie = el.index("end_header")
+    except ValueError:
+        return "content differs"
+    try:
+        ig = gl.index("end_header")
+    except ValueError:
+        return "not an ASCII PLY file"
+    he, hg = el[: ie + 1], gl[: ig + 1]
+    if he != hg:
+        return "PLY header differs"
+    if not any("format ascii" in line for line in he):
+        return "not an ASCII PLY file"
+    elems: list[tuple[str, int, list]] = []
+    cur = None
+    for line in he:
+        w = line.split()
+        if w[:1] == ["element"] and len(w) == 3:
+            cur = (w[1], int(w[2]), [])
+            elems.append(cur)
+        elif w[:1] == ["property"] and cur is not None:
+            if len(w) >= 5 and w[1] == "list":
+                cur[2].append(("list", w[2], w[3], w[4]))
+            elif len(w) >= 3:
+                cur[2].append(("scalar", w[1], w[-1]))
+    be = [line.strip() for line in el[ie + 1 :] if line.strip()]
+    bg = [line.strip() for line in gl[ig + 1 :] if line.strip()]
+    if len(be) != len(bg):
+        return f"PLY body: {len(be)} rows expected, got {len(bg)}"
+    row_idx = 0
+    for name, count, props in elems:
+        if row_idx + count > len(be):
+            return f"PLY {name}: truncated"
+        for r in range(count):
+            ta = be[row_idx].split()
+            tb = bg[row_idx].split()
+            row_idx += 1
+            if ta == tb:
+                continue
+            if len(ta) != len(tb):
+                return f"PLY {name} row {r}: expected {len(ta)} values, got {len(tb)}"
+            pos = 0
+            for prop in props:
+                if prop[0] == "scalar":
+                    _, ptype, pname = prop
+                    if pos >= len(ta):
+                        return f"PLY {name} {pname} row {r}: missing value"
+                    xa, xb = ta[pos], tb[pos]
+                    pos += 1
+                    if xa == xb:
+                        continue
+                    if ptype in _PLY_FLOAT_TYPES:
+                        try:
+                            if _close_scalar(float(xa), float(xb)):
+                                continue
+                        except ValueError:
+                            pass
+                    return f"PLY {name} {pname} row {r}: expected {xa!r}, got {xb!r}"
+                else:
+                    _, _ctype, itype, pname = prop
+                    if pos >= len(ta):
+                        return f"PLY {name} {pname} row {r}: missing list count"
+                    ca, cb = ta[pos], tb[pos]
+                    pos += 1
+                    if not (_INT_RE.match(ca) and _INT_RE.match(cb)) or ca != cb:
+                        return f"PLY {name} {pname} row {r}: list count {ca!r} expected, got {cb!r}"
+                    n_items = int(ca)
+                    if pos + n_items > len(ta):
+                        return f"PLY {name} {pname} row {r}: truncated list"
+                    for _ in range(n_items):
+                        xa, xb = ta[pos], tb[pos]
+                        pos += 1
+                        if xa == xb:
+                            continue
+                        if itype in _PLY_FLOAT_TYPES:
+                            try:
+                                if _close_scalar(float(xa), float(xb)):
+                                    continue
+                            except ValueError:
+                                pass
+                        return (
+                            f"PLY {name} {pname} row {r}: expected {xa!r}, got {xb!r}"
+                        )
+            if pos != len(ta):
+                return f"PLY {name} row {r}: trailing tokens"
+    if row_idx != len(be):
+        return "PLY trailing data differs"
+    return None
+
+
+_VRML_TOKEN = re.compile(r'#[^\n]*|"(?:\\.|[^"\\])*"|[\[\]{}]|[^\s,#\[\]{}"]+')
+_VRML_COORD_FIELDS = frozenset(
+    {
+        "point",
+        "vector",
+        "translation",
+        "rotation",
+        "scale",
+        "scaleOrientation",
+        "center",
+    }
+)
+_FLOAT_TOKEN = re.compile(r"[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?\Z")
+
+
+def _vrml_tokens(text: str) -> list[tuple[str, bool]]:
+    """Tokenise VRML 2.0 text (ignoring comments and comma separators) and tag each token
+    with whether it belongs to a typed coordinate/transform field."""
+    raw = [t for t in _VRML_TOKEN.findall(text) if not t.startswith("#")]
+    out: list[tuple[str, bool]] = []
+    # Track nesting of {...} and [...] and whether we are inside a coordinate field.
+    in_field: str | None = None
+    in_coord_list = 0
+    brace_stack: list[str | None] = []
+    for tok in raw:
+        if tok == "{":
+            brace_stack.append(in_field)
+            in_field = None
+            out.append((tok, False))
+            continue
+        if tok == "}":
+            in_field = brace_stack.pop() if brace_stack else None
+            out.append((tok, False))
+            continue
+        if tok == "[":
+            if in_field in _VRML_COORD_FIELDS:
+                in_coord_list += 1
+            out.append((tok, False))
+            continue
+        if tok == "]":
+            if in_coord_list > 0:
+                in_coord_list -= 1
+                if in_coord_list == 0:
+                    in_field = None
+            out.append((tok, False))
+            continue
+        is_num = bool(_FLOAT_TOKEN.match(tok))
+        if in_coord_list > 0:
+            out.append((tok, is_num))
+        elif in_field in _VRML_COORD_FIELDS and is_num:
+            out.append((tok, True))
+        else:
+            if not is_num and not tok.startswith('"'):
+                in_field = tok
+            out.append((tok, False))
+    return out
+
+
+def compare_vrml(expected: str, got: str) -> str | None:
+    """Compare VRML 2.0 files structurally: exact node/field/index tokens, float coordinate
+    tolerance strictly inside typed geometry coordinate and transform fields."""
+    if not expected.lstrip().startswith("#VRML"):
+        return "content differs"
+    if not got.lstrip().startswith("#VRML"):
+        return "not a VRML file"
+    ea = _vrml_tokens(expected)
+    ga = _vrml_tokens(got)
+    if len(ea) != len(ga):
+        return f"VRML: {len(ea)} tokens expected, got {len(ga)}"
+    for i, ((ta, is_coord_a), (tb, is_coord_b)) in enumerate(zip(ea, ga)):
+        if ta == tb:
+            continue
+        if is_coord_a and is_coord_b:
+            try:
+                if _close_scalar(float(ta), float(tb)):
+                    continue
+            except ValueError:
+                pass
+        return f"VRML token {i}: expected {ta!r}, got {tb!r}"
+    return None
+
+
 # ---------- 3D PDF ----------
-# Creation and modification dates, and the random six-character title KiCad gives a 3D PDF.
-_PDF_VOLATILE = re.compile(rb"(/(?:CreationDate|ModDate|Title) \()([^)]*)\)")
+_PDF_WS = b" \t\r\n\x0c\x00"
+_PDF_DELIMS = b"()<>[]{}/%"
+_PDF_VOLATILE_KEYS = frozenset({"/CreationDate", "/ModDate", "/Title", "/ID"})
+_PDF_DATE_VAL = re.compile(rb"^D:\d{14}(?:[+-]\d{2}'\d{2}'?|Z)?$")
+_PDF_XMP_DATE = re.compile(
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[+-]\d{2}:?\d{2}|Z)?"
+)
+_PDF_XMP_UUID = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
+
+
+@dataclass(frozen=True)
+class _PdfRef:
+    num: int
+    gen: int
+
+
+@dataclass(frozen=True)
+class _PdfName:
+    value: str
+
+
+@dataclass(frozen=True)
+class _PdfStream:
+    info: dict
+    data: bytes
+
+
+class _PdfParseError(ValueError):
+    pass
+
+
+def _pdf_skip_ws(data: bytes, i: int) -> int:
+    n = len(data)
+    while i < n:
+        c = data[i]
+        if c in _PDF_WS:
+            i += 1
+        elif c == 0x25:  # '%' comment
+            i += 1
+            while i < n and data[i] not in (0x0A, 0x0D):
+                i += 1
+        else:
+            break
+    return i
+
+
+def _pdf_read_literal_string(data: bytes, i: int) -> tuple[bytes, int]:
+    """Read a PDF literal string starting at '('."""
+    n = len(data)
+    i += 1
+    depth = 1
+    out = bytearray()
+    while i < n and depth > 0:
+        c = data[i]
+        if c == 0x5C:  # backslash escape
+            i += 1
+            if i >= n:
+                break
+            e = data[i]
+            if e == 0x6E:  # \n
+                out.append(0x0A)
+                i += 1
+            elif e == 0x72:  # \r
+                out.append(0x0D)
+                i += 1
+            elif e == 0x74:  # \t
+                out.append(0x09)
+                i += 1
+            elif e == 0x62:  # \b
+                out.append(0x08)
+                i += 1
+            elif e == 0x66:  # \f
+                out.append(0x0C)
+                i += 1
+            elif e in (0x28, 0x29, 0x5C):  # \( \) \\
+                out.append(e)
+                i += 1
+            elif e == 0x0D:  # line continuation \\\r or \\\r\n
+                i += 1
+                if i < n and data[i] == 0x0A:
+                    i += 1
+            elif e == 0x0A:  # line continuation \\\n
+                i += 1
+            elif 0x30 <= e <= 0x37:  # octal \ddd (1-3 digits)
+                val = e - 0x30
+                i += 1
+                for _ in range(2):
+                    if i < n and 0x30 <= data[i] <= 0x37:
+                        val = val * 8 + (data[i] - 0x30)
+                        i += 1
+                    else:
+                        break
+                out.append(val & 0xFF)
+            else:
+                out.append(e)
+                i += 1
+        elif c == 0x28:  # '('
+            depth += 1
+            out.append(c)
+            i += 1
+        elif c == 0x29:  # ')'
+            depth -= 1
+            if depth > 0:
+                out.append(c)
+            i += 1
+        elif c == 0x0D:  # PDF normalizes bare CR / CRLF in literal strings to LF
+            out.append(0x0A)
+            i += 1
+            if i < n and data[i] == 0x0A:
+                i += 1
+        else:
+            out.append(c)
+            i += 1
+    if depth != 0:
+        raise _PdfParseError("unterminated PDF literal string")
+    return bytes(out), i
+
+
+def _pdf_read_hex_string(data: bytes, i: int) -> tuple[bytes, int]:
+    """Read a PDF hex string starting at '<' (not '<<')."""
+    end = data.find(b">", i + 1)
+    if end < 0:
+        raise _PdfParseError("unterminated PDF hex string")
+    hex_digits = re.sub(rb"\s+", b"", data[i + 1 : end])
+    if len(hex_digits) % 2 == 1:
+        hex_digits += b"0"
+    try:
+        return bytes.fromhex(hex_digits.decode("ascii")), end + 1
+    except ValueError as exc:
+        raise _PdfParseError("invalid PDF hex string") from exc
+
+
+def _pdf_read_name(data: bytes, i: int) -> tuple[_PdfName, int]:
+    """Read a PDF name token starting at '/'."""
+    n = len(data)
+    j = i + 1
+    while j < n and data[j] not in _PDF_WS and data[j] not in _PDF_DELIMS:
+        j += 1
+    raw = data[i + 1 : j]
+    # Decode #XX hex escapes in PDF names
+    decoded = re.sub(rb"#([0-9a-fA-F]{2})", lambda m: bytes([int(m.group(1), 16)]), raw)
+    return _PdfName("/" + decoded.decode("latin1")), j
+
+
+def _pdf_read_token(data: bytes, i: int) -> tuple[bytes, int]:
+    n = len(data)
+    j = i
+    while j < n and data[j] not in _PDF_WS and data[j] not in _PDF_DELIMS:
+        j += 1
+    return data[i:j], j
+
+
+def _pdf_parse_value(data: bytes, i: int):
+    """Parse one PDF value starting at/after index i; returns (value, next_index)."""
+    i = _pdf_skip_ws(data, i)
+    n = len(data)
+    if i >= n:
+        raise _PdfParseError("unexpected EOF in PDF")
+    c = data[i]
+    if c == 0x28:  # '('
+        return _pdf_read_literal_string(data, i)
+    if c == 0x3C:  # '<' or '<<'
+        if i + 1 < n and data[i + 1] == 0x3C:
+            i += 2
+            d: dict[str, object] = {}
+            while True:
+                i = _pdf_skip_ws(data, i)
+                if i + 1 < n and data[i : i + 2] == b">>":
+                    return d, i + 2
+                if i >= n:
+                    raise _PdfParseError("unterminated PDF dictionary")
+                if data[i] != 0x2F:
+                    raise _PdfParseError(f"expected PDF name key at {i}")
+                k, i = _pdf_read_name(data, i)
+                v, i = _pdf_parse_value(data, i)
+                d[k.value] = v
+        return _pdf_read_hex_string(data, i)
+    if c == 0x5B:  # '['
+        i += 1
+        arr = []
+        while True:
+            i = _pdf_skip_ws(data, i)
+            if i < n and data[i] == 0x5D:
+                return arr, i + 1
+            if i >= n:
+                raise _PdfParseError("unterminated PDF array")
+            v, i = _pdf_parse_value(data, i)
+            arr.append(v)
+    if c == 0x2F:  # '/'
+        return _pdf_read_name(data, i)
+    tok, j = _pdf_read_token(data, i)
+    if not tok:
+        raise _PdfParseError(f"unexpected PDF byte {data[i : i + 1]!r} at {i}")
+    if tok == b"true":
+        return True, j
+    if tok == b"false":
+        return False, j
+    if tok == b"null":
+        return None, j
+    # Check for indirect reference: N G R
+    if tok.isdigit():
+        k1 = _pdf_skip_ws(data, j)
+        tok2, k2 = _pdf_read_token(data, k1)
+        if tok2.isdigit():
+            k3 = _pdf_skip_ws(data, k2)
+            tok3, k4 = _pdf_read_token(data, k3)
+            if tok3 == b"R":
+                return _PdfRef(int(tok), int(tok2)), k4
+        return int(tok), j
+    try:
+        dec = Decimal(tok.decode("ascii"))
+    except (UnicodeDecodeError, InvalidOperation):
+        return _PdfName(tok.decode("latin1")), j
+    if dec == dec.to_integral_value():
+        return int(dec), j
+    return dec, j
+
+
+def _pdf_resolve_indirect_length(data: bytes, ref: _PdfRef) -> int | None:
+    pat = (
+        rb"(?:^|[\r\n])\s*"
+        + str(ref.num).encode()
+        + rb"\s+"
+        + str(ref.gen).encode()
+        + rb"\s+obj\s+(\d+)\s+endobj\b"
+    )
+    matches = list(re.finditer(pat, data))
+    if not matches:
+        return None
+    return int(matches[-1].group(1))
+
+
+def _pdf_unpredict(raw: bytes, parms: dict) -> bytes:
+    """Undo PNG (10-15) or TIFF (2) predictors on FlateDecode stream data."""
+    pred = parms.get("/Predictor", 1)
+    if not isinstance(pred, int) or pred <= 1:
+        return raw
+    cols = parms.get("/Columns", 1)
+    colors = parms.get("/Colors", 1)
+    bpc = parms.get("/BitsPerComponent", 8)
+    if not all(isinstance(x, int) and x > 0 for x in (cols, colors, bpc)):
+        return raw
+    bpp = max(1, (colors * bpc + 7) // 8)
+    row_bytes = (cols * colors * bpc + 7) // 8
+    if pred >= 10:
+        stride = row_bytes + 1
+        if len(raw) % stride != 0:
+            return raw
+        out = bytearray()
+        prev = bytearray(row_bytes)
+        for off in range(0, len(raw), stride):
+            filt = raw[off]
+            row = bytearray(raw[off + 1 : off + stride])
+            if filt == 1:
+                for x in range(bpp, row_bytes):
+                    row[x] = (row[x] + row[x - bpp]) & 0xFF
+            elif filt == 2:
+                for x in range(row_bytes):
+                    row[x] = (row[x] + prev[x]) & 0xFF
+            elif filt == 3:
+                for x in range(row_bytes):
+                    left = row[x - bpp] if x >= bpp else 0
+                    row[x] = (row[x] + ((left + prev[x]) >> 1)) & 0xFF
+            elif filt == 4:
+                for x in range(row_bytes):
+                    a = row[x - bpp] if x >= bpp else 0
+                    b = prev[x]
+                    c = prev[x - bpp] if x >= bpp else 0
+                    p = a + b - c
+                    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                    pr = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
+                    row[x] = (row[x] + pr) & 0xFF
+            elif filt != 0:
+                return raw
+            out.extend(row)
+            prev = row
+        return bytes(out)
+    return raw
+
+
+def _pdf_decode_stream(info: dict, raw: bytes, objects: dict) -> tuple[bytes, bool]:
+    """Decode standard lossless PDF stream filters; returns (bytes, decoded_all)."""
+    filt = info.get("/Filter")
+    if filt is None:
+        return raw, True
+    if isinstance(filt, _PdfRef):
+        filt = objects.get((filt.num, filt.gen))
+    filters = filt if isinstance(filt, list) else [filt]
+    parms = info.get("/DecodeParms")
+    if isinstance(parms, _PdfRef):
+        parms = objects.get((parms.num, parms.gen))
+    parms_list = parms if isinstance(parms, list) else [parms] * len(filters)
+    buf = raw
+    for f, p in zip(filters, parms_list):
+        if isinstance(p, _PdfRef):
+            p = objects.get((p.num, p.gen))
+        name = f.value if isinstance(f, _PdfName) else str(f)
+        try:
+            if name in ("/FlateDecode", "/Fl"):
+                buf = zlib.decompress(buf)
+                if isinstance(p, dict):
+                    buf = _pdf_unpredict(buf, p)
+            elif name in ("/ASCIIHexDecode", "/AHx"):
+                cleaned = re.sub(rb"\s+", b"", buf.split(b">", 1)[0])
+                if len(cleaned) % 2 == 1:
+                    cleaned += b"0"
+                buf = bytes.fromhex(cleaned.decode("ascii"))
+            elif name in ("/ASCII85Decode", "/A85"):
+                buf = base64.a85decode(buf, adobe=True)
+            else:
+                return raw, False
+        except Exception:  # noqa: BLE001
+            return raw, False
+    return buf, True
+
+
+def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, object]]:
+    """Parse a PDF byte stream into (indirect_objects, trailer_dict), handling classic xref
+    tables, incremental updates, xref streams, and PDF 1.5+ object streams (/ObjStm)."""
+    head_pos = data.find(b"%PDF-")
+    if head_pos < 0 or head_pos > 1024:
+        raise _PdfParseError("missing %PDF- header")
+    objects: dict[tuple[int, int], object] = {}
+    trailer: dict[str, object] = {}
+    i = head_pos
+    n = len(data)
+    while i < n:
+        i = _pdf_skip_ws(data, i)
+        if i >= n:
+            break
+        # Classic trailer dictionary
+        if data.startswith(b"trailer", i) and (
+            i + 7 >= n or data[i + 7] in _PDF_WS or data[i + 7] in _PDF_DELIMS
+        ):
+            j = _pdf_skip_ws(data, i + 7)
+            if j + 1 < n and data[j : j + 2] == b"<<":
+                td, i = _pdf_parse_value(data, j)
+                if isinstance(td, dict):
+                    for k, v in td.items():
+                        if k in ("/Root", "/Info"):
+                            trailer[k] = v
+                continue
+            i += 7
+            continue
+        # Skip xref / startxref sections cleanly
+        if data.startswith(b"xref", i) and (i + 4 >= n or data[i + 4] in _PDF_WS):
+            nxt = data.find(b"trailer", i + 4)
+            i = nxt if nxt >= 0 else n
+            continue
+        if data.startswith(b"startxref", i) and (i + 9 >= n or data[i + 9] in _PDF_WS):
+            # Advance past startxref + offset integer
+            j = _pdf_skip_ws(data, i + 9)
+            _, i = _pdf_read_token(data, j)
+            continue
+        # Indirect object: N G obj ... endobj
+        tok1, j1 = _pdf_read_token(data, i)
+        if tok1.isdigit():
+            k1 = _pdf_skip_ws(data, j1)
+            tok2, j2 = _pdf_read_token(data, k1)
+            if tok2.isdigit():
+                k2 = _pdf_skip_ws(data, j2)
+                tok3, j3 = _pdf_read_token(data, k2)
+                if tok3 == b"obj":
+                    obj_num, gen_num = int(tok1), int(tok2)
+                    val, pos = _pdf_parse_value(data, j3)
+                    pos = _pdf_skip_ws(data, pos)
+                    if isinstance(val, dict) and data.startswith(b"stream", pos):
+                        spos = pos + 6
+                        if spos < n and data[spos] == 0x0D:
+                            spos += 1
+                            if spos < n and data[spos] == 0x0A:
+                                spos += 1
+                        elif spos < n and data[spos] == 0x0A:
+                            spos += 1
+                        length = val.get("/Length")
+                        if isinstance(length, _PdfRef):
+                            length = _pdf_resolve_indirect_length(data, length)
+                        raw_stream = None
+                        if (
+                            isinstance(length, int)
+                            and length >= 0
+                            and spos + length <= n
+                        ):
+                            after = spos + length
+                            check = after
+                            while check < n and data[check] in (0x0D, 0x0A):
+                                check += 1
+                            if data.startswith(b"endstream", check):
+                                raw_stream = data[spos:after]
+                                pos = check + 9
+                        if raw_stream is None:
+                            es = data.find(b"endstream", spos)
+                            if es < 0:
+                                raise _PdfParseError(
+                                    f"unterminated stream in object {obj_num} {gen_num}"
+                                )
+                            raw_stream = data[spos:es]
+                            if raw_stream.endswith(b"\r\n"):
+                                raw_stream = raw_stream[:-2]
+                            elif raw_stream.endswith((b"\n", b"\r")):
+                                raw_stream = raw_stream[:-1]
+                            pos = es + 9
+                        val = _PdfStream(val, raw_stream)
+                    pos = _pdf_skip_ws(data, pos)
+                    if data.startswith(b"endobj", pos):
+                        pos += 6
+                    objects[(obj_num, gen_num)] = val
+                    if (
+                        isinstance(val, _PdfStream)
+                        and isinstance(val.info.get("/Type"), _PdfName)
+                        and val.info["/Type"].value == "/XRef"
+                    ):
+                        for k in ("/Root", "/Info"):
+                            if k in val.info:
+                                trailer[k] = val.info[k]
+                    i = pos
+                    continue
+        # Advance past unrecognized token or delimiter
+        if j1 > i:
+            i = j1
+        else:
+            i += 1
+    # Unpack any PDF 1.5+ compressed object streams (/ObjStm)
+    objstms = [
+        v
+        for v in objects.values()
+        if isinstance(v, _PdfStream)
+        and isinstance(v.info.get("/Type"), _PdfName)
+        and v.info["/Type"].value == "/ObjStm"
+    ]
+    for stm in objstms:
+        decoded, ok = _pdf_decode_stream(stm.info, stm.data, objects)
+        if not ok:
+            continue
+        count = stm.info.get("/N")
+        first = stm.info.get("/First")
+        if not (isinstance(count, int) and isinstance(first, int)):
+            continue
+        hdr_pos = 0
+        pairs = []
+        try:
+            for _ in range(count):
+                onum, hdr_pos = _pdf_parse_value(decoded, hdr_pos)
+                ooff, hdr_pos = _pdf_parse_value(decoded, hdr_pos)
+                if isinstance(onum, int) and isinstance(ooff, int):
+                    pairs.append((onum, ooff))
+            for onum, ooff in pairs:
+                if (onum, 0) not in objects:
+                    val, _ = _pdf_parse_value(decoded, first + ooff)
+                    objects[(onum, 0)] = val
+        except _PdfParseError:
+            continue
+    return objects, trailer
+
+
+def _pdf_has_3d(objects: dict[tuple[int, int], object]) -> bool:
+    """True if the parsed PDF contains a 3D model stream (/U3D, /PRC, /Type /3D) or 3D annot."""
+    for v in objects.values():
+        d = v.info if isinstance(v, _PdfStream) else v if isinstance(v, dict) else None
+        if not d:
+            continue
+        t = d.get("/Type")
+        st = d.get("/Subtype")
+        if isinstance(t, _PdfName) and t.value == "/3D":
+            return True
+        if isinstance(st, _PdfName) and st.value in ("/U3D", "/PRC", "/3D"):
+            return True
+    return False
+
+
+_PDF_MAX_NODES = 200_000
+
+
+def _pdf_canonical_node(
+    val,
+    objects: dict[tuple[int, int], object],
+    ancestors: dict[tuple[int, int], int],
+    budget: list[int],
+):
+    """Canonical JSON-serializable representation of a PDF object graph node, independent of
+    object numbers, xref offsets, stream compression level, and volatile metadata."""
+    budget[0] -= 1
+    if budget[0] < 0:
+        raise _PdfParseError("PDF object graph exceeds node limit")
+    if isinstance(val, _PdfRef):
+        key = (val.num, val.gen)
+        if key in ancestors:
+            return ["$cycle", ancestors[key]]
+        if key not in objects:
+            return None
+        ancestors[key] = len(ancestors)
+        try:
+            return _pdf_canonical_node(objects[key], objects, ancestors, budget)
+        finally:
+            del ancestors[key]
+    if isinstance(val, _PdfStream):
+        decoded, ok = _pdf_decode_stream(val.info, val.data, objects)
+        skip = {"/Length"}
+        if ok:
+            skip |= {"/Filter", "/DecodeParms"}
+        cdict = {}
+        for k in sorted(val.info):
+            if k in skip or k in _PDF_VOLATILE_KEYS:
+                continue
+            v = val.info[k]
+            if k == "/M" and isinstance(v, bytes) and _PDF_DATE_VAL.match(v):
+                continue
+            cdict[k] = _pdf_canonical_node(v, objects, ancestors, budget)
+        payload = decoded
+        # Normalise timestamps/UUIDs inside XMP XML metadata streams if present
+        t = val.info.get("/Type")
+        st = val.info.get("/Subtype")
+        if (
+            isinstance(t, _PdfName)
+            and t.value == "/Metadata"
+            and isinstance(st, _PdfName)
+            and st.value == "/XML"
+        ):
+            try:
+                xmp = payload.decode("utf-8")
+                xmp = _PDF_XMP_DATE.sub("<DATE>", xmp)
+                xmp = _PDF_XMP_UUID.sub("<UUID>", xmp)
+                payload = xmp.encode("utf-8")
+            except UnicodeDecodeError:
+                pass
+        return {
+            "$stream": True,
+            "dict": cdict,
+            "len": len(payload),
+            "sha256": hashlib.sha256(payload).hexdigest(),
+        }
+    if isinstance(val, dict):
+        cdict = {}
+        for k in sorted(val):
+            if k in _PDF_VOLATILE_KEYS:
+                continue
+            v = val[k]
+            if k == "/M" and isinstance(v, bytes) and _PDF_DATE_VAL.match(v):
+                continue
+            cdict[k] = _pdf_canonical_node(v, objects, ancestors, budget)
+        return cdict
+    if isinstance(val, list):
+        return [_pdf_canonical_node(x, objects, ancestors, budget) for x in val]
+    if isinstance(val, _PdfName):
+        return ["$name", val.value]
+    if isinstance(val, bytes):
+        return ["$bytes", base64.b64encode(val).decode("ascii")]
+    if isinstance(val, Decimal):
+        norm = val.normalize()
+        if norm == 0:
+            return ["$num", "0"]
+        s = format(norm, "f")
+        if "." in s:
+            s = s.rstrip("0").rstrip(".")
+        return ["$num", s]
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, int):
+        return ["$num", str(val)]
+    return val
+
+
+def _canonical_pdf_doc(data: bytes) -> dict:
+    """Parse a 3D PDF and return its canonical document + embedded 3D model representation."""
+    objects, trailer = _parse_pdf(data)
+    if "/Root" not in trailer:
+        raise _PdfParseError("PDF has no /Root catalog")
+    if not _pdf_has_3d(objects):
+        raise _PdfParseError("PDF has no embedded 3D model")
+    budget = [_PDF_MAX_NODES]
+    doc: dict[str, object] = {
+        "root": _pdf_canonical_node(trailer["/Root"], objects, {}, budget),
+    }
+    if "/Info" in trailer:
+        info = _pdf_canonical_node(trailer["/Info"], objects, {}, budget)
+        if isinstance(info, dict) and info:
+            doc["info"] = info
+    return doc
 
 
 def is_3d_pdf(data: bytes) -> bool:
-    return data[:5] == b"%PDF-" and (
-        b"/U3D" in data or b"/3D" in data or b"/PRC" in data
-    )
+    if data[:5] != b"%PDF-":
+        return False
+    if b"/U3D" in data or b"/3D" in data or b"/PRC" in data:
+        return True
+    try:
+        objects, _ = _parse_pdf(data)
+        return _pdf_has_3d(objects)
+    except _PdfParseError:
+        return False
 
 
 def normalise_pdf(data: bytes) -> bytes:
-    """A 3D PDF with its dates and title blanked, every byte offset kept."""
-    return _PDF_VOLATILE.sub(lambda m: m.group(1) + b"x" * len(m.group(2)) + b")", data)
+    """Canonical byte representation of a parsed 3D PDF, excluding volatile metadata
+    (/CreationDate, /ModDate, /Title, /ID) and xref/serialization offsets."""
+    try:
+        doc = _canonical_pdf_doc(data)
+    except _PdfParseError:
+        return data
+    return json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _pdf_diff(a, b, path: str = "") -> str | None:
+    if type(a) is not type(b):
+        return (
+            f"3D PDF {path or '/'}: expected {type(a).__name__}, got {type(b).__name__}"
+        )
+    if isinstance(a, dict):
+        if a.keys() != b.keys():
+            return f"3D PDF {path or '/'}: keys {sorted(a)[:6]} expected, got {sorted(b)[:6]}"
+        for k in a:
+            d = _pdf_diff(a[k], b[k], f"{path}/{k}")
+            if d:
+                return d
+        return None
+    if isinstance(a, list):
+        if len(a) != len(b):
+            return f"3D PDF {path or '/'}: {len(a)} items expected, got {len(b)}"
+        for i, (x, y) in enumerate(zip(a, b)):
+            d = _pdf_diff(x, y, f"{path}[{i}]")
+            if d:
+                return d
+        return None
+    if a != b:
+        return f"3D PDF {path or '/'}: expected {str(a)[:60]!r}, got {str(b)[:60]!r}"
+    return None
+
+
+def compare_3d_pdf(eb: bytes, gb: bytes) -> str | None:
+    """Compare two 3D PDFs structurally on their parsed document objects and embedded 3D
+    model streams, ignoring volatile metadata (/CreationDate, /ModDate, /Title, /ID) and
+    xref/serialization offsets."""
+    try:
+        ed = _canonical_pdf_doc(eb)
+    except _PdfParseError as exc:
+        raise EvaluationError(f"recorded 3D PDF could not be parsed: {exc}") from exc
+    try:
+        gd = _canonical_pdf_doc(gb)
+    except _PdfParseError as exc:
+        return f"invalid 3D PDF ({exc})"
+    return _pdf_diff(ed, gd)
 
 
 # ---------- rendered images ----------

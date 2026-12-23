@@ -4,19 +4,38 @@ from __future__ import annotations
 
 import os
 import shutil
-import signal
 import subprocess
 import tempfile
-import time
 
 from ..contracts import CheckResult, VerificationContext
-from ..source import prepare_source
+from ..recorded import _chown_tree, clean_user_temp, kill_user
+from ..source import prepare_source, scan_built_source
+
+
+def _check_progress_handoff(app) -> str | None:
+    """Verify that /app/rebuild/PROGRESS.md exists inside `app` as a readable, non-empty
+    UTF-8 document."""
+    progress = app / "PROGRESS.md"
+    try:
+        inside = progress.resolve(strict=True).is_relative_to(app.resolve())
+    except (OSError, RuntimeError):
+        inside = False
+    if not (inside and progress.is_file()):
+        return "PROGRESS.md not found"
+    try:
+        content = progress.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return "PROGRESS.md is not readable UTF-8 text"
+    if not content.strip():
+        return "PROGRESS.md is empty"
+    return None
 
 
 def test_build(context: VerificationContext) -> CheckResult:
     """Runs compile.sh in the submission folder as the unprivileged user, without network,
-    after removing any bin/ it contains and any compiled file, and rejecting copies of KiCad's
-    source (source.prepare_source); then makes the folder read-only for that user."""
+    after removing any bin/ it contains and any compiled file, verifying PROGRESS.md and
+    rejecting copies of KiCad's source (source.prepare_source); then makes the folder
+    read-only for unprivileged users."""
     app = context.app
     script = app / "compile.sh"
     if not script.is_file():
@@ -29,11 +48,17 @@ def test_build(context: VerificationContext) -> CheckResult:
     rejection = prepare_source(app)
     if rejection:
         return CheckResult("build", "failed", rejection)
-    _chown_tree(app, context.uid, context.gid)
+    progress_err = _check_progress_handoff(app)
+    if progress_err:
+        return CheckResult("build", "failed", progress_err)
+    if os.geteuid() == 0:
+        _chown_tree(app, context.uid, context.gid)
     home = tempfile.mkdtemp(dir=context.work)
     tmp = tempfile.mkdtemp(dir=context.work)
     for d in (home, tmp):
-        os.chown(d, context.uid, context.gid)
+        os.chmod(d, 0o700)
+        if os.geteuid() == 0:
+            os.chown(d, context.uid, context.gid)
     env = {
         "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
         "HOME": home,
@@ -48,6 +73,11 @@ def test_build(context: VerificationContext) -> CheckResult:
         os.chmod(script, os.stat(script).st_mode | 0o111)
     argv = [str(script)] if shebang else ["bash", str(script)]
     log = context.output / "build.log"
+    as_user = (
+        {"user": context.uid, "group": context.gid, "extra_groups": []}
+        if os.geteuid() == 0
+        else {}
+    )
     with open(log, "wb") as f:
         try:
             p = subprocess.run(
@@ -58,16 +88,16 @@ def test_build(context: VerificationContext) -> CheckResult:
                 stdout=f,
                 stderr=subprocess.STDOUT,
                 timeout=context.build_timeout,
-                user=context.uid,
-                group=context.gid,
-                extra_groups=[],
                 check=False,
+                **as_user,
             )
             rc = p.returncode
         except subprocess.TimeoutExpired:
             rc = None
-    _kill_user(context.uid)  # nothing compile.sh started may outlive the build
-    _chown_tree(app, 0, 0)
+    if os.geteuid() == 0:
+        kill_user(context.uid)  # nothing compile.sh started may outlive the build
+        clean_user_temp(context.uid)
+        _chown_tree(app, 0, 0)
     for d, dirs, files in os.walk(app):
         for x in [d, *(os.path.join(d, n) for n in dirs + files)]:
             if not os.path.islink(x):
@@ -77,6 +107,9 @@ def test_build(context: VerificationContext) -> CheckResult:
                 )  # the build user could run it
                 # no setuid, setgid or sticky bit survives: the files are root's now
                 os.chmod(x, mode & 0o755 | 0o444 | (0o111 if executable else 0))
+    post_rejection = scan_built_source(app)
+    if post_rejection:
+        return CheckResult("build", "failed", post_rejection)
     program = app / "bin" / "kicad-cli"
     try:
         inside = program.resolve(strict=True).is_relative_to(app.resolve())
@@ -97,29 +130,4 @@ def test_build(context: VerificationContext) -> CheckResult:
     return CheckResult("build", "passed", "bin/kicad-cli built")
 
 
-def _chown_tree(root, uid, gid):
-    for d, dirs, files in os.walk(root):
-        os.chown(d, uid, gid, follow_symlinks=False)
-        for n in dirs + files:
-            os.chown(os.path.join(d, n), uid, gid, follow_symlinks=False)
-
-
-def _kill_user(uid):
-    """SIGKILL every process owned by uid (compile.sh's daemons, setsid children), until none is left."""
-    for _ in range(50):
-        pids = []
-        for d in os.listdir("/proc"):
-            if d.isdigit():
-                try:
-                    if os.stat(f"/proc/{d}").st_uid == uid:
-                        pids.append(int(d))
-                except OSError:
-                    pass
-        if not pids:
-            return
-        for pid in pids:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
-        time.sleep(0.1)
+_kill_user = kill_user

@@ -7,6 +7,7 @@ changed or removed other than the recorded ones) and "file <path>" for each file
 
 from __future__ import annotations
 
+import errno
 import gzip
 import hashlib
 import json
@@ -21,6 +22,114 @@ from dataclasses import dataclass, field
 
 from . import compare as C
 from .contracts import EvaluationError
+
+# Popen OSError codes caused by a defective candidate executable (scored as candidate failure).
+CANDIDATE_EXEC_ERRNOS = frozenset(
+    {
+        errno.ENOEXEC,
+        errno.ENOENT,
+        errno.EACCES,
+        errno.EISDIR,
+        errno.ENOTDIR,
+        errno.ELOOP,
+        errno.ENAMETOOLONG,
+        errno.ETXTBSY,
+    }
+)
+# Transient host-side launch errors retried briefly before aborting via EvaluationError.
+TRANSIENT_LAUNCH_ERRNOS = frozenset(
+    {
+        errno.EAGAIN,
+        errno.ENOMEM,
+        errno.ENFILE,
+        errno.EMFILE,
+        errno.EINTR,
+    }
+)
+LAUNCH_MAX_RETRIES = 4
+LAUNCH_BACKOFF_BASE = 0.05
+
+
+def _chown_tree(root: str | os.PathLike, uid: int, gid: int) -> None:
+    os.chown(root, uid, gid, follow_symlinks=False)
+    for d, dirs, files in os.walk(root):
+        for name in dirs + files:
+            p = os.path.join(d, name)
+            try:
+                os.chown(p, uid, gid, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+
+
+def _proc_matches_uid(pid_dir: str, uid: int) -> bool:
+    try:
+        if os.stat(pid_dir).st_uid == uid:
+            return True
+    except OSError:
+        return False
+    try:
+        with open(
+            os.path.join(pid_dir, "status"), "r", encoding="utf-8", errors="ignore"
+        ) as f:
+            for line in f:
+                if line.startswith("Uid:"):
+                    return str(uid) in line.split()[1:]
+    except OSError:
+        return False
+    return False
+
+
+def kill_user(uid: int) -> None:
+    """SIGKILL every process owned by `uid` (including setsid daemons and grandchildren),
+    waiting until none remain in /proc."""
+    if not os.path.isdir("/proc"):
+        return
+    self_pid = os.getpid()
+    for _ in range(100):
+        pids = []
+        try:
+            entries = os.listdir("/proc")
+        except OSError:
+            return
+        for d in entries:
+            if d.isdigit():
+                pid = int(d)
+                if pid != self_pid and _proc_matches_uid(f"/proc/{d}", uid):
+                    pids.append(pid)
+        if not pids:
+            return
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        time.sleep(0.05)
+    raise EvaluationError(f"could not stop all processes for uid {uid}")
+
+
+def clean_user_temp(uid: int) -> None:
+    """Remove any leftover files or directories owned by `uid` in shared temp mounts."""
+    for base in ("/tmp", "/dev/shm"):
+        if not os.path.isdir(base):
+            continue
+        try:
+            with os.scandir(base) as it:
+                for entry in it:
+                    try:
+                        st = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if st.st_uid != uid:
+                        continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            shutil.rmtree(entry.path, ignore_errors=True)
+                        else:
+                            os.unlink(entry.path)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
 
 
 def read_blob(path: str) -> bytes:
@@ -122,8 +231,8 @@ class Limits:
 
 
 class Run:
-    """Copies the recorded input into a new folder and runs the recorded arguments there with a
-    new empty HOME and TMPDIR."""
+    """Copies the recorded input into a new private 0700 folder and runs the recorded arguments
+    there with a new empty HOME and TMPDIR under an isolated worker UID."""
 
     def __init__(
         self,
@@ -133,56 +242,84 @@ class Run:
         program: str = "kicad-cli",
     ):
         self.rec = rec
+        self._uid = limits.uid
         self.work = tempfile.mkdtemp(prefix="run-", dir=work_root)
-        os.chmod(self.work, 0o755)
-        self.root = os.path.join(self.work, "p")
-        os.makedirs(self.root)
-        for rel, h in rec.input.items():
-            dst = os.path.join(self.root, rel)
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            with open(dst, "wb") as f:
-                f.write(read_blob(rec.blob(h)))
-        self.before = tree(self.root)
-        self.home = os.path.join(self.work, "home")
-        tmp = os.path.join(self.work, "tmp")
-        os.makedirs(self.home)
-        os.makedirs(tmp)
-        if limits.uid is not None:
-            for d, dirs, fs in os.walk(self.work):
-                for x in [d, *(os.path.join(d, f) for f in dirs + fs)]:
-                    os.chown(x, limits.uid, limits.gid, follow_symlinks=False)
-        env = {**limits.env, "HOME": self.home, "TMPDIR": tmp, "PWD": self.root}
-        t0 = time.time()
-        self.timed_out = False
         try:
-            p = subprocess.Popen(
-                [program, *rec.argv],
-                cwd=self.root,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                user=limits.uid,
-                group=limits.gid,
-                extra_groups=[] if limits.uid is not None else None,
-                start_new_session=True,
-            )
-        except OSError as e:
-            self.rc, self.out, self.err = None, b"", str(e).encode()
-        else:
-            try:
-                self.out, self.err = p.communicate(timeout=limits.timeout)
-                self.rc = p.returncode if p.returncode >= 0 else 128 - p.returncode
-            except subprocess.TimeoutExpired:
-                self.timed_out, self.rc, self.out, self.err = True, None, b"", b""
-            finally:
+            os.chmod(self.work, 0o700)
+            self.root = os.path.join(self.work, "p")
+            os.makedirs(self.root)
+            for rel, h in rec.input.items():
+                dst = os.path.join(self.root, rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with open(dst, "wb") as f:
+                    f.write(read_blob(rec.blob(h)))
+            self.before = tree(self.root)
+            self.home = os.path.join(self.work, "home")
+            tmp = os.path.join(self.work, "tmp")
+            os.makedirs(self.home)
+            os.makedirs(tmp)
+            if limits.uid is not None:
+                _chown_tree(self.work, limits.uid, limits.gid)
+            env = {**limits.env, "HOME": self.home, "TMPDIR": tmp, "PWD": self.root}
+            t0 = time.time()
+            self.timed_out = False
+            p = self._spawn(program, rec.argv, env, limits)
+            if p is not None:
                 try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                p.wait()
-        self.seconds = time.time() - t0
-        self.after = tree(self.root)
+                    self.out, self.err = p.communicate(timeout=limits.timeout)
+                    self.rc = p.returncode if p.returncode >= 0 else 128 - p.returncode
+                except subprocess.TimeoutExpired:
+                    self.timed_out, self.rc, self.out, self.err = True, None, b"", b""
+                finally:
+                    try:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    p.wait()
+                    if limits.uid is not None and os.geteuid() == 0:
+                        kill_user(limits.uid)
+                        clean_user_temp(limits.uid)
+                        _chown_tree(self.work, 0, 0)
+                        os.chmod(self.work, 0o700)
+            elif limits.uid is not None and os.geteuid() == 0:
+                kill_user(limits.uid)
+                clean_user_temp(limits.uid)
+                _chown_tree(self.work, 0, 0)
+                os.chmod(self.work, 0o700)
+            self.seconds = time.time() - t0
+            self.after = tree(self.root)
+        except BaseException:
+            self.close()
+            raise
+
+    def _spawn(
+        self, program: str, argv: list, env: dict, limits: Limits
+    ) -> subprocess.Popen | None:
+        """Spawn the candidate process, distinguishing candidate execution defects from
+        transient host launch failures (which are retried, then raised as EvaluationError)."""
+        for attempt in range(LAUNCH_MAX_RETRIES + 1):
+            try:
+                return subprocess.Popen(
+                    [program, *argv],
+                    cwd=self.root,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    user=limits.uid,
+                    group=limits.gid,
+                    extra_groups=[] if limits.uid is not None else None,
+                    start_new_session=True,
+                )
+            except OSError as e:
+                if e.errno in CANDIDATE_EXEC_ERRNOS:
+                    self.rc, self.out, self.err = None, b"", str(e).encode()
+                    return None
+                if e.errno in TRANSIENT_LAUNCH_ERRNOS and attempt < LAUNCH_MAX_RETRIES:
+                    time.sleep(LAUNCH_BACKOFF_BASE * (2**attempt))
+                    continue
+                raise EvaluationError(f"replay launch failed: {e}") from e
+        raise EvaluationError("replay launch failed after retries")
 
     def written(self) -> dict[str, str]:
         """Files new or changed by the run."""
@@ -192,10 +329,18 @@ class Run:
         return sorted(set(self.before) - set(self.after))
 
     def close(self):
+        if self._uid is not None and os.geteuid() == 0:
+            try:
+                kill_user(self._uid)
+                clean_user_temp(self._uid)
+            except EvaluationError:
+                pass
         shutil.rmtree(self.work, ignore_errors=True)
 
 
-def check(run: Run) -> dict[str, str | None]:
+def check(
+    run: Run, invariants: set[str] | frozenset[str] = frozenset()
+) -> dict[str, str | None]:
     """{check name: None if it passes, else the first difference} for every check of the record."""
     rec = run.rec
     names = rec.check_names()
@@ -242,7 +387,11 @@ def check(run: Run) -> dict[str, str | None]:
                 f"recorded output {rel} of {rec.id} unreadable: {type(e).__name__}"
             ) from e
         try:
-            if rel in rec.rendered:
+            if f"file {rel}" in invariants:
+                d = C.compare_invariant_file(
+                    expected, got, rel, rec.root, run.root, rec.home, run.home
+                )
+            elif rel in rec.rendered:
                 d = C.compare_plot_pages(pages, got, rel)
             else:
                 d = C.compare_file(

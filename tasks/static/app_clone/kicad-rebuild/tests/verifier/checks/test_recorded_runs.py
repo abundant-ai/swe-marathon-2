@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import os
+import pwd
 import time
-from concurrent.futures import ProcessPoolExecutor, as_completed
-from concurrent.futures import TimeoutError as FuturesTimeout
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 
 from .. import recorded as R
 from ..contracts import CheckResult, EvaluationError, Test, VerificationContext
-from .test_build import _kill_user
 
 SLOWDOWN = 30  # time allowed, as a multiple of KiCad's recorded run time
 MIN_SECONDS = 10
@@ -19,8 +18,23 @@ def time_limit(test: Test) -> float:
     return max(SLOWDOWN * test.seconds, MIN_SECONDS)
 
 
+def _worker_name(uid: int | None) -> str:
+    if uid is None:
+        return "dev"
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return f"worker{uid}"
+
+
 def replay(
-    test: Test, dataset: str, app: str, uid: int, gid: int, work: str, deadline: float
+    test: Test,
+    dataset: str,
+    app: str,
+    uid: int | None,
+    gid: int | None,
+    work: str,
+    deadline: float,
 ):
     """{check: (passed, message)} for the checks of one test that count. A run does not start
     after the deadline and is stopped at it."""
@@ -30,12 +44,13 @@ def replay(
     rec = R.Record.load(
         os.path.join(dataset, test.record), os.path.join(dataset, "files")
     )
+    user = _worker_name(uid)
     env = {
         "PATH": f"{app}/bin:/usr/local/bin:/usr/bin:/bin",
         "LANG": "C.UTF-8",
         "LC_ALL": "C.UTF-8",
-        "USER": "dev",
-        "LOGNAME": "dev",
+        "USER": user,
+        "LOGNAME": user,
     }
     run = R.Run(
         rec,
@@ -44,7 +59,7 @@ def replay(
         program=f"{app}/bin/kicad-cli",
     )
     try:
-        res = R.check(run)
+        res = R.check(run, invariants=frozenset(test.invariants))
     except EvaluationError:
         raise  # the recorded side failed: no reward may be published
     except Exception as e:  # noqa: BLE001 - a run that breaks the comparison fails its checks
@@ -69,45 +84,95 @@ def family_scores(tests, outcomes) -> dict[str, tuple[int, int]]:
     return {f: (p, n) for f, (p, n) in out.items()}
 
 
+def _worker_slots(context: VerificationContext) -> list[tuple[int | None, int | None]]:
+    """Distinct (uid, gid) execution identities, one per concurrent replay worker slot."""
+    n = max(1, context.workers)
+    if context.worker_uids:
+        slots = list(context.worker_uids[:n])
+        if len({uid for uid, _ in slots}) != len(slots):
+            raise EvaluationError(
+                "duplicate worker UIDs configured for parallel replay"
+            )
+        return slots
+    if os.geteuid() != 0:
+        return [(None, None)] * n
+    return [(context.uid + 100 + i, context.gid + 100 + i) for i in range(n)]
+
+
 def test_recorded_runs(context: VerificationContext) -> CheckResult:
     order = sorted(context.tests, key=lambda t: -t.seconds)  # long runs first
-    pool = ProcessPoolExecutor(max_workers=context.workers)
+    slots = _worker_slots(context)
+    free_slots = list(slots)
+    pending = iter(order)
+    in_flight: dict = {}  # Future -> (Test, (uid, gid))
+    pool = ProcessPoolExecutor(max_workers=len(slots))
     try:
-        futures = {
-            pool.submit(
-                replay,
-                t,
-                str(context.dataset),
-                str(context.app),
-                context.uid,
-                context.gid,
-                str(context.work),
-                context.deadline,
-            ): t
-            for t in order
-        }
-        try:
-            for f in as_completed(
-                futures, timeout=max(0.0, context.deadline - time.time())
-            ):
-                context.outcomes[futures[f].record] = f.result()
-        except FuturesTimeout:
-            # Out of time: the runs not started are cancelled or return at once, and those still
-            # going are stopped (they fail); the runs that had finished are still compared.
-            for f in futures:
-                f.cancel()
-            _kill_user(context.uid)
-            for f, t in futures.items():
+
+        def fill() -> None:
+            while free_slots:
+                if time.time() >= context.deadline:
+                    return
+                try:
+                    t = next(pending)
+                except StopIteration:
+                    return
+                slot = free_slots.pop(0)
+                uid, gid = slot
+                fut = pool.submit(
+                    replay,
+                    t,
+                    str(context.dataset),
+                    str(context.app),
+                    uid,
+                    gid,
+                    str(context.work),
+                    context.deadline,
+                )
+                in_flight[fut] = (t, slot)
+
+        fill()
+        while in_flight:
+            left = context.deadline - time.time()
+            if left <= 0:
+                break
+            done, _ = wait(in_flight, timeout=left, return_when=FIRST_COMPLETED)
+            if not done:
+                break
+            for fut in done:
+                t, slot = in_flight.pop(fut)
+                free_slots.append(slot)
+                context.outcomes[t.record] = fut.result()
+            fill()
+
+        # Any remaining unsubmitted tests missed the overall deadline.
+        for t in pending:
+            context.outcomes[t.record] = {
+                n: (False, "not run in time") for n in t.checks
+            }
+        if in_flight:
+            # Stop every active worker UID cleanly so no candidate process outlives the deadline.
+            active_uids = {uid for _, (uid, _) in in_flight.values() if uid is not None}
+            for fut in list(in_flight):
+                fut.cancel()
+            if os.geteuid() == 0:
+                for uid in active_uids:
+                    R.kill_user(uid)
+            for fut, (t, _) in in_flight.items():
                 if t.record in context.outcomes:
                     continue
-                if f.cancelled():
+                if fut.cancelled():
                     context.outcomes[t.record] = {
                         n: (False, "not run in time") for n in t.checks
                     }
                 else:
-                    context.outcomes[t.record] = f.result()
+                    context.outcomes[t.record] = fut.result()
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
+        if os.geteuid() == 0:
+            for uid, _ in slots:
+                if uid is not None:
+                    R.kill_user(uid)
+                    R.clean_user_temp(uid)
     fam = family_scores(context.tests, context.outcomes)
     passed = sum(p for p, _ in fam.values())
     total = sum(n for _, n in fam.values())

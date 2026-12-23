@@ -6,9 +6,9 @@
 FROM python:3.13-slim AS tests
 ARG DATASET=AdnanElAssadi/kicad-rebuild-tests
 ARG DATASET_REVISION=8fb2dccb1c73050a6b3b51316f644df9e67ac446
-RUN pip install --no-cache-dir huggingface_hub==2.4.0 hf_xet==1.8.0 \
-    && python -c "from huggingface_hub import snapshot_download; \
-snapshot_download('$DATASET', repo_type='dataset', revision='$DATASET_REVISION', local_dir='/dl')" \
+RUN pip install --no-cache-dir --retries 5 --timeout 60 huggingface_hub==2.4.0 hf_xet==1.8.0 \
+    && python -c "import time; from huggingface_hub import snapshot_download; \
+exec('''for attempt in range(5):\n    try:\n        snapshot_download('$DATASET', repo_type='dataset', revision='$DATASET_REVISION', local_dir='/dl')\n        break\n    except Exception:\n        if attempt == 4:\n            raise\n        time.sleep(5 * (attempt + 1))\n''')" \
     && mkdir -p /data /more && cat /dl/dataset.tar.[0-9]* | tar xf - -C /data \
     && mv /data/dataset /data/kicad-tests \
     && cat /dl/more.tar.[0-9]* | tar xf - -C /more \
@@ -22,7 +22,7 @@ snapshot_download('$DATASET', repo_type='dataset', revision='$DATASET_REVISION',
 FROM kicad/kicad@sha256:3f4a01786dfbe803a65f345c3342b765db9add913f5e9448f8356793714ddc34
 USER root
 ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 LANG=C.UTF-8
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
         build-essential cmake ninja-build pkg-config python3 python3-dev python3-venv python3-numpy \
         python3-pil golang-go rustc cargo zlib1g-dev libfreetype-dev libfontconfig-dev \
         poppler-utils librsvg2-bin ghostscript \
@@ -40,6 +40,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && ldconfig \
     && (gpasswd -d kicad sudo || true) \
     && useradd --uid 10001 --create-home dev \
+    && groupadd -g 10002 render \
+    && useradd -M -N -u 10002 -g 10002 -d /nonexistent -s /usr/sbin/nologin render \
+    && for i in $(seq 0 63); do \
+           uid=$((10100 + i)); \
+           groupadd -g "$uid" "worker$i" \
+           && useradd -M -N -u "$uid" -g "$uid" -d /nonexistent -s /usr/sbin/nologin "worker$i"; \
+       done \
     && mkdir -p /app/rebuild
 COPY --from=tests /data/ /data/
 COPY test.sh verify.py unstable_checks.json /tests/

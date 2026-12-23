@@ -35,6 +35,7 @@ class Test:
     family: str
     checks: tuple[str, ...]
     seconds: float
+    invariants: tuple[str, ...] = ()
 
 
 @dataclass
@@ -43,11 +44,14 @@ class VerificationContext:
     dataset: Path  # tests.jsonl, records/, files/
     tests: tuple[Test, ...]
     output: Path  # report and reward
-    uid: int  # unprivileged user that builds and runs the submission
+    uid: int  # unprivileged user that builds the submission
     gid: int
     workers: int
     build_timeout: float
     work: Path  # scratch space for run folders
+    worker_uids: tuple[
+        tuple[int, int], ...
+    ] = ()  # unique (uid, gid) per parallel replay slot
     outcomes: dict = field(default_factory=dict)  # record -> {check: (passed, message)}
     deadline: float = float(
         "inf"
