@@ -77,6 +77,7 @@ Diff-scoped retest convergence:
 4. When `retest_mode` is `"diff_scoped"` (a prior report exists with `prior_findings` and/or `changed_files` + `diff_excerpt` since `prior_revision`):
    - First retest every prior `open` audit finding ID (preserving its exact ID; mark `status="fixed"` ONLY with executed `run_python` retest proof in `retest`).
    - Next probe every changed file and function in `changed_files` / `diff_excerpt` for regressions or incomplete fixes.
+   - Verify the original reproduction and realistic neighboring cases: once the real defect class is cleanly blocked, mark it `fixed` rather than keeping it open solely by escalating to pathological synthetic limits (e.g., extreme dynamic-range floating-point precision corners or adversarial alternating-index inputs) or by demanding changes that break backwards compatibility with existing pinned external recordings.
    - Stay focused on those prior findings and changed code rather than launching an unbounded fresh hunt across untouched files.
 5. When `retest_mode` is `"full"` (initial pass or `--fresh`), audit the task's grading, comparator, parser, and helper modules broadly within the request budget.
 6. Use finding IDs prefixed with `AUD-` (preserving prior finding IDs when retesting), `stage="audit"`, and areas from {list(AREAS)}.
