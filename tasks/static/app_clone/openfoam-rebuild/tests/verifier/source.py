@@ -1014,8 +1014,39 @@ def _scan_zip_extra(
             raise _Found("opaque", name)
         payload = extra[pos : pos + sub_len]
         pos += sub_len
-        max_len = 512 if header_id in (0x6375, 0x7075) else 64
-        if header_id not in _SAFE_ZIP_EXTRA_IDS or sub_len > max_len:
+        if header_id == 0x6375:
+            # Info-ZIP Unicode Comment Extra Field: 1-byte version (1) + 4-byte CRC32 + UTF-8 comment
+            if sub_len >= 5 and payload[0] == 1:
+                _scan_text_comment(
+                    f"{name}#0x6375", payload[5:], upstream, budget, depth
+                )
+            else:
+                _scan_aux_bytes(
+                    f"{name}#0x6375",
+                    payload,
+                    upstream,
+                    budget,
+                    depth,
+                    reject_nonempty=True,
+                )
+            continue
+        if header_id == 0x7075:
+            # Info-ZIP Unicode Path Extra Field: 1-byte version (1) + 4-byte CRC32 + UTF-8 path
+            if sub_len >= 5 and payload[0] == 1:
+                _scan_text_comment(
+                    f"{name}#0x7075", payload[5:], upstream, budget, depth
+                )
+            else:
+                _scan_aux_bytes(
+                    f"{name}#0x7075",
+                    payload,
+                    upstream,
+                    budget,
+                    depth,
+                    reject_nonempty=True,
+                )
+            continue
+        if header_id not in _SAFE_ZIP_EXTRA_IDS or sub_len > 64:
             _scan_aux_bytes(
                 f"{name}#0x{header_id:04x}",
                 payload,
@@ -1035,9 +1066,9 @@ def _check_pax_headers(
 ) -> None:
     for key, val in headers.items():
         raw = val.encode("utf-8", "surrogateescape")
-        if key == "comment":
-            _scan_text_comment(f"{name}#pax:comment", raw, upstream, budget, depth)
-        elif key not in _SAFE_PAX_KEYS or len(raw) > 4096:
+        if key == "comment" or key in _SAFE_PAX_KEYS:
+            _scan_text_comment(f"{name}#pax:{key}", raw, upstream, budget, depth)
+        else:
             _scan_aux_bytes(
                 f"{name}#pax:{key}",
                 raw,

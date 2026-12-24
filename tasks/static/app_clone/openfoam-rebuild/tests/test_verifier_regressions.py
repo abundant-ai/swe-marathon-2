@@ -834,8 +834,9 @@ def test_recorded_check_uses_trusted_ref_files_for_decomposed_pointlevel(
     finally:
         run_t.close()
 
-    # 3. If gold[defined] does NOT match parent[addr[defined]] (e.g. post-decompose refinement),
-    # mask is NOT applied and uncalibrated diffs still fail.
+    # 3. Refined processor mesh: gold[0] differs from parent[0], so mapped positions are compared
+    # strictly against the processor reference (gold) while unmapped positions still only need
+    # valid integer labels.
     refined_gold = list(gold_vals)
     refined_gold[0] += 1
     ref_dir = tmp_path / "refined_ref"
@@ -846,10 +847,46 @@ def test_recorded_check_uses_trusted_ref_files_for_decomposed_pointlevel(
     (ref_dir / rel_parent).write_text(_ascii_label_list("pointLevel", parent_vals))
     (ref_dir / rel_addr).write_text(_ascii_label_list("pointProcAddressing", addr_vals))
     (ref_dir / rel_level).write_text(_ascii_label_list("pointLevel", refined_gold))
-    refined_cand = list(refined_gold)
-    refined_cand[1000] = -1
-    (cand_dir / rel_level).write_text(_ascii_label_list("pointLevel", refined_cand))
+    refined_cand_ok = list(refined_gold)
+    refined_cand_ok[1000] = -1  # unmapped index only
+    (cand_dir / rel_level).write_text(_ascii_label_list("pointLevel", refined_cand_ok))
+    assert C.compare_tree(ref_dir, cand_dir, files=[rel_level]).ok
+
+    # Changing a mapped position (index 0) relative to refined_gold MUST still fail!
+    refined_cand_bad = list(refined_cand_ok)
+    refined_cand_bad[0] = parent_vals[0]  # matches parent, NOT processor reference
+    (cand_dir / rel_level).write_text(_ascii_label_list("pointLevel", refined_cand_bad))
     assert not C.compare_tree(ref_dir, cand_dir, files=[rel_level]).ok
+
+    # 4. AUD-004: Uniform N{v} vs explicit N(...) processor level lists work in BOTH directions.
+    u_ref = tmp_path / "u_ref"
+    u_cand = tmp_path / "u_cand"
+    (u_ref / "constant/polyMesh").mkdir(parents=True)
+    (u_ref / "processor0/constant/polyMesh").mkdir(parents=True)
+    (u_cand / "processor0/constant/polyMesh").mkdir(parents=True)
+    u_rel = "processor0/constant/polyMesh/pointLevel"
+    hdr_lbl = (
+        "FoamFile { version 2.0; format ascii; class labelList; object pointLevel; }\n"
+    )
+    hdr_addr = "FoamFile { version 2.0; format ascii; class labelList; object pointProcAddressing; }\n"
+    (u_ref / "constant/polyMesh/pointLevel").write_text(hdr_lbl + "7{0}\n")
+    (u_ref / "processor0/constant/polyMesh/pointProcAddressing").write_text(
+        hdr_addr + "8(0 1 2 3 4 5 6 7)\n"
+    )
+    # Explicit gold (with unmapped index 7 = 7) vs uniform candidate 8{0} -> PASS!
+    (u_ref / u_rel).write_text(hdr_lbl + "8(0 0 0 0 0 0 0 7)\n")
+    (u_cand / u_rel).write_text(hdr_lbl + "8{0}\n")
+    assert C.compare_tree(u_ref, u_cand, files=[u_rel]).ok
+    # Uniform candidate with wrong mapped value 8{1} -> FAIL!
+    (u_cand / u_rel).write_text(hdr_lbl + "8{1}\n")
+    assert not C.compare_tree(u_ref, u_cand, files=[u_rel]).ok
+    # Reverse: Uniform gold 8{0} vs explicit candidate 8(0 0 0 0 0 0 0 7) -> PASS!
+    (u_ref / u_rel).write_text(hdr_lbl + "8{0}\n")
+    (u_cand / u_rel).write_text(hdr_lbl + "8(0 0 0 0 0 0 0 7)\n")
+    assert C.compare_tree(u_ref, u_cand, files=[u_rel]).ok
+    # Reverse with wrong mapped index 0 -> FAIL!
+    (u_cand / u_rel).write_text(hdr_lbl + "8(1 0 0 0 0 0 0 7)\n")
+    assert not C.compare_tree(u_ref, u_cand, files=[u_rel]).ok
 
 
 # ---- 9. Calibrated float-array collapse guard (mdInitialise & redistributePar phi) ----
@@ -936,6 +973,38 @@ def test_calibrated_stochastic_arrays_reject_collapse_and_pass_valid_mdinitialis
         )
         assert not res_tiny.ok, label
         assert "norm collapsed" in res_tiny.mismatches[0]
+
+    # AUD-001: Grossly inflated ±10 replacement for SO(3) Q tensors MUST fail even though
+    # |g - c| <= tol=20 everywhere (Probe #20 reproducer).
+    q_inflated = np.random.default_rng(8).choice((-10.0, 10.0), q_gold.shape)
+    res_inf_q = C.Result()
+    C._numbers(
+        "0/lagrangian/molecules/Q/-#1",
+        q_gold,
+        q_inflated,
+        1e-12,
+        {"0/lagrangian/molecules/Q/-#1": 20.0},
+        res_inf_q,
+        calibrating=False,
+    )
+    assert not res_inf_q.ok
+    assert "norm inflated" in res_inf_q.mismatches[0]
+
+    # Inflated variation around a non-zero mean (similar L1/L2 norm, 4x std) MUST fail.
+    base_mean = 100.0 + np.linspace(-1.0, 1.0, 128)
+    inflated_var = 100.0 + 4.0 * np.linspace(-1.0, 1.0, 128)
+    res_inf_var = C.Result()
+    C._numbers(
+        "0/T/internalField#3",
+        base_mean,
+        inflated_var,
+        1e-12,
+        {"0/T/internalField#3": 10.0},
+        res_inf_var,
+        calibrating=False,
+    )
+    assert not res_inf_var.ok
+    assert "variation inflated" in res_inf_var.mismatches[0]
 
     # End-to-end FoamFile compare_file test on a vectorField (v).
     hdr = "FoamFile { version 2.0; format ascii; class vectorField; object v; }\n"
@@ -1530,6 +1599,48 @@ def test_aud001_compare_lines_occurrence_indexed_and_legacy_compat(
     with pytest.raises(EvaluationError, match="ambiguous legacy masked key"):
         V.load_tests(ds)
 
+    # Non-atom line inside .xmol is NOT accepted as an unindexed legacy mask.
+    (ds / "tests.jsonl").write_text(
+        json.dumps(
+            {**base_entry, "masked": ["0/lagrangian/moleculeCloud.xmol:p = ##0"]}
+        )
+        + "\n"
+    )
+    with pytest.raises(EvaluationError, match="ambiguous legacy masked key"):
+        V.load_tests(ds)
+
+    # Arbitrary large field-wide legacy tolerance raises EvaluationError at manifest load.
+    (ds / "tests.jsonl").write_text(
+        json.dumps(
+            {
+                **base_entry,
+                "masked": [],
+                "tolerances": {"0/T/internalField#3": 100.0},
+            }
+        )
+        + "\n"
+    )
+    with pytest.raises(EvaluationError, match="overly broad legacy tolerance"):
+        V.load_tests(ds)
+
+    # Valid sparse, tiny, stochastic MD, and decomposed mesh-level tolerances load cleanly.
+    (ds / "tests.jsonl").write_text(
+        json.dumps(
+            {
+                **base_entry,
+                "masked": [],
+                "tolerances": {
+                    "0/T/internalField#3@0": 100.0,
+                    "0/p/internalField#3": 1e-6,
+                    "0/lagrangian/moleculeCloud/v/-#1": 14000.0,
+                    "processor0/constant/polyMesh/pointLevel/-#1": 10.0,
+                },
+            }
+        )
+        + "\n"
+    )
+    assert len(V.load_tests(ds)) == 1
+
 
 # ---- 12. AUD-002: Sparse per-index tolerances + legacy scalar compatibility ----
 
@@ -1623,21 +1734,22 @@ def test_aud002_sparse_per_index_tolerances_and_legacy_reversals(
     assert not C.compare_file(va, write_vf("v_rev", v_ref[::-1]), tv).ok
     assert not C.compare_file(va, write_vf("v_rev2", v_ref[::-1]), {"/-#1": 100.0}).ok
 
-    # 4. Dense variation (> _MAX_SPARSE_SPREADS): emits contiguous index-run overrides
-    # without emitting a field-wide fallback onto stable cells or letting one outlier
-    # widen the bulk tolerance.
+    # 4. Dense variation (> _MAX_SPARSE_SPREADS): lossless equal-spread runs never emit a
+    # field-wide fallback onto stable cells or let one outlier widen the bulk tolerance.
     n_big = C._MAX_SPARSE_SPREADS + 500
     g_big = np.linspace(0.0, 100.0, n_big)
     c_big = g_big + 1e-4
     c_big[0] += 50.0  # single large outlier
     res_big_cal = C.Result()
     C._numbers("/-#1", g_big, c_big, 1e-12, {}, res_big_cal, calibrating=True)
-    assert len(res_big_cal.spreads) <= C._MAX_SPARSE_SPREADS + 1
     assert "/-#1" not in res_big_cal.spreads
-    assert f"/-#1@1..{n_big - 1}" in res_big_cal.spreads
-    assert res_big_cal.spreads[f"/-#1@1..{n_big - 1}"] == pytest.approx(1e-4, rel=1e-3)
     assert "/-#1@0" in res_big_cal.spreads
     assert res_big_cal.spreads["/-#1@0"] == pytest.approx(50.0, rel=1e-3)
+    assert all(
+        v == pytest.approx(1e-4, rel=1e-3)
+        for k, v in res_big_cal.spreads.items()
+        if k != "/-#1@0"
+    )
 
     t_big = {k: 10 * v for k, v in res_big_cal.spreads.items() if v}
     # Bulk cell perturbed by 5.0 (far above 10*1e-4, below outlier 500.0) MUST fail!
@@ -1653,6 +1765,22 @@ def test_aud002_sparse_per_index_tolerances_and_legacy_reversals(
     res_ok_big = C.Result()
     C._numbers("/-#1", g_big, c_ok_big, 1e-12, t_big, res_ok_big, calibrating=False)
     assert res_ok_big.ok
+
+    # 4a. GRADE-01 lossless alternating-spreads regression: 4,097 adjacent positions alternating
+    # spreads 1.0 and 9.0 MUST NOT merge into a single spread-9 range (error 50 at spread-1 fails!).
+    n_alt = 4097
+    g_alt = np.zeros(n_alt, dtype=float)
+    c_alt_cal = np.where(np.arange(n_alt) % 2 == 0, 1.0, 9.0)
+    res_alt_cal = C.Result()
+    C._numbers("/-#1", g_alt, c_alt_cal, 1e-12, {}, res_alt_cal, calibrating=True)
+    t_alt = {k: 10 * v for k, v in res_alt_cal.spreads.items() if v}
+    assert t_alt["/-#1@0"] == pytest.approx(10.0)
+    assert t_alt["/-#1@1"] == pytest.approx(90.0)
+    c_alt_bad = np.zeros(n_alt, dtype=float)
+    c_alt_bad[0] = 50.0  # > 10.0 limit at position 0 (even though < 90.0 at position 1)
+    res_alt_bad = C.Result()
+    C._numbers("/-#1", g_alt, c_alt_bad, 1e-12, t_alt, res_alt_bad, calibrating=False)
+    assert not res_alt_bad.ok
 
     # 4b. Exact 16,384-element regression: indices 0..4096 (> 4096) vary while 4097..16383
     # are completely stable -> compresses to ONE contiguous run `/-#1@0..4096` (no field-wide
@@ -1682,16 +1810,14 @@ def test_aud002_sparse_per_index_tolerances_and_legacy_reversals(
     assert C.compare_file(a16, write_sf("b16_ok", c16_ok), t16).ok
 
     # 4b2. Mixed magnitude regimes: i < 4097 vary by 10.0 while i >= 4097 vary by 0.0001.
-    # Must split into separate decade runs so the 10.0 head NEVER widens the 0.0001 tail!
+    # Exact equal-spread runs keep the 10.0 head and 0.0001 tail strictly separated!
     g16_f = np.linspace(0.0, 100.0, n16)
     c16_mix = g16_f.copy()
     c16_mix[:4097] += 10.0
     c16_mix[4097:] += 1e-4
     res_mix_cal = C.Result()
     C._numbers("/-#1", g16_f, c16_mix, 1e-12, {}, res_mix_cal, calibrating=True)
-    assert set(res_mix_cal.spreads) == {"/-#1@0..4096", "/-#1@4097..16383"}
-    assert res_mix_cal.spreads["/-#1@0..4096"] == pytest.approx(10.0, rel=1e-3)
-    assert res_mix_cal.spreads["/-#1@4097..16383"] == pytest.approx(1e-4, rel=1e-3)
+    assert "/-#1" not in res_mix_cal.spreads
     t16_mix = {k: 10 * v for k, v in res_mix_cal.spreads.items() if v}
 
     # Reversing g16_f MUST fail on the 0.0001 tail (even if tol on head is 100.0)!
@@ -1719,15 +1845,14 @@ def test_aud002_sparse_per_index_tolerances_and_legacy_reversals(
     C._numbers("/-#1", g16_f, c16_mix_ok, 1e-12, t16_mix, res_mix_ok, calibrating=False)
     assert res_mix_ok.ok
 
-    # Noisy mixed-magnitude case (>4096 decade transitions) falls back to local chunking
-    # without merging the 10.0 head into the 0.0001 tail.
+    # Noisy mixed-magnitude case keeps lossless per-element spreads without widening the tail.
     rng_mix = np.random.default_rng(77)
     c16_noisy = g16_f.copy()
     c16_noisy[:4097] += np.abs(rng_mix.normal(0.0, 10.0, size=4097)) + 1e-2
     c16_noisy[4097:] += np.abs(rng_mix.normal(0.0, 1e-4, size=n16 - 4097)) + 1e-7
     res_noisy_cal = C.Result()
     C._numbers("/-#1", g16_f, c16_noisy, 1e-12, {}, res_noisy_cal, calibrating=True)
-    assert len(res_noisy_cal.spreads) <= C._MAX_SPARSE_SPREADS + 1
+    assert "/-#1" not in res_noisy_cal.spreads
     t16_noisy = {k: 10 * v for k, v in res_noisy_cal.spreads.items() if v}
     res_noisy_rev = C.Result()
     C._numbers(
@@ -1869,3 +1994,41 @@ def test_aud002_legacy_scalar_tolerances_pass_700_stochastic_md_reseedings() -> 
         calibrating=False,
     )
     assert res_inf.ok
+
+
+def test_aud002_unsupported_binary_widths_raise_parse_error_and_fail_stdin_cleanly(
+    tmp_path: Path,
+) -> None:
+    """Unsupported arch label/scalar widths raise ParseError (never TypeError), and
+    malformed stdin cellSet files (bad width or deep nesting) fail only the stdin check."""
+    from verifier.checks.test_stdin import _verify_cellset_file
+
+    bad_label = (
+        b'FoamFile {format binary; arch "LSB;label=24;scalar=64"; '
+        b"class cellSet; object stdinSet;} 5(12345)"
+    )
+    with pytest.raises(ff.ParseError, match="unsupported binary label width"):
+        ff.parse(bad_label)
+
+    bad_scalar = (
+        b'FoamFile {format binary; arch "LSB;label=32;scalar=24"; '
+        b"class scalarField; object p;} 1(123)"
+    )
+    with pytest.raises(ff.ParseError, match="unsupported binary scalar width"):
+        ff.parse(bad_scalar)
+
+    (tmp_path / "stdinSet").write_bytes(bad_label)
+    ok, msg = _verify_cellset_file(str(tmp_path), "stdinSet")
+    assert not ok
+    assert "not a valid OpenFOAM file" in msg
+
+    # Deeply nested parentheses must not raise RecursionError out of _verify_cellset_file.
+    deep = (
+        b"FoamFile { version 2.0; format ascii; class cellSet; object stdinSet; }\n"
+        + b"(" * 5000
+        + b")" * 5000
+    )
+    (tmp_path / "deepSet").write_bytes(deep)
+    ok_d, msg_d = _verify_cellset_file(str(tmp_path), "deepSet")
+    assert not ok_d
+    assert "not a valid OpenFOAM file" in msg_d

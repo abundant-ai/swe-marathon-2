@@ -36,10 +36,13 @@ _COLLAPSE_MIN_SIZE = 8
 _COLLAPSE_MIN_SIG_COUNT = 4
 _COLLAPSE_SIG_REL = 1e-6
 _COLLAPSE_MIN_L1_RATIO = 0.5
+_COLLAPSE_MAX_L1_RATIO = 2.0
 _COLLAPSE_MIN_L2_RATIO = 0.5
+_COLLAPSE_MAX_L2_RATIO = 2.0
 _COLLAPSE_MIN_SIG_RATIO = 0.25
 _COLLAPSE_MIN_GOLD_STD = 1e-3
 _COLLAPSE_MIN_STD_RATIO = 0.05
+_COLLAPSE_MAX_STD_RATIO = 2.5
 _COLLAPSE_MIN_CORR_SIZE = 32
 _COLLAPSE_MIN_CORR = -0.75
 _SPARSE_INDEX_SEP = "@"
@@ -203,51 +206,16 @@ def _contiguous_runs(mask: np.ndarray) -> list[tuple[int, int]]:
     return [(int(s), int(e)) for s, e in zip(starts, ends)]
 
 
-def _magnitude_runs(col_d: np.ndarray) -> list[tuple[int, int]]:
-    """Return inclusive (start, end) contiguous runs of `col_d > 0` within one decade."""
+def _equal_runs(col_d: np.ndarray) -> list[tuple[int, int]]:
+    """Return inclusive (start, end) contiguous runs where `col_d > 0` has an identical value."""
     if not col_d.size:
         return []
     pos = col_d > 0
     if not pos.any():
         return []
-    buckets = np.full(col_d.size, _BUCKET_ZERO, dtype=np.int64)
-    inf_mask = pos & np.isinf(col_d)
-    fin_mask = pos & ~inf_mask
-    if fin_mask.any():
-        buckets[fin_mask] = np.floor(
-            np.log10(np.maximum(col_d[fin_mask], 1e-300)) + 0.5
-        ).astype(np.int64)
-    if inf_mask.any():
-        buckets[inf_mask] = _BUCKET_INF
-    changes = np.flatnonzero(buckets[1:] != buckets[:-1]) + 1
-    bounds = np.concatenate(([0], changes, [col_d.size]))
-    raw = [
-        (int(s), int(e) - 1)
-        for s, e in itertools.pairwise(bounds)
-        if buckets[s] != _BUCKET_ZERO
-    ]
-    if len(raw) <= 1:
-        return raw
-    merged: list[tuple[int, int]] = []
-    cur_s, cur_e = raw[0]
-    cur_slice = col_d[cur_s : cur_e + 1]
-    cur_min = float(cur_slice.min())
-    cur_max = float(cur_slice.max())
-    for s, e in raw[1:]:
-        nxt_slice = col_d[s : e + 1]
-        nxt_min = float(nxt_slice.min())
-        nxt_max = float(nxt_slice.max())
-        comb_min = min(cur_min, nxt_min)
-        comb_max = max(cur_max, nxt_max)
-        if s == cur_e + 1 and math.isfinite(comb_max) and comb_max <= 10.0 * comb_min:
-            cur_e = e
-            cur_min = comb_min
-            cur_max = comb_max
-        else:
-            merged.append((cur_s, cur_e))
-            cur_s, cur_e, cur_min, cur_max = s, e, nxt_min, nxt_max
-    merged.append((cur_s, cur_e))
-    return merged
+    neq = np.flatnonzero(col_d[1:] != col_d[:-1]) + 1
+    bounds = np.concatenate(([0], neq, [col_d.size]))
+    return [(int(s), int(e) - 1) for s, e in itertools.pairwise(bounds) if bool(pos[s])]
 
 
 def _emit_run(
@@ -267,7 +235,7 @@ def _emit_run(
             res.int_paths.add(k)
         return
     k = f"{path}{_SPARSE_INDEX_SEP}{start}..{end}{tail_suffix}"
-    res.spread(k, float(col_d[start : end + 1].max()))
+    res.spread(k, float(col_d[start]))
     if mark_all_int or (col_int is not None and bool(col_int[start : end + 1].any())):
         res.int_paths.add(k)
 
@@ -279,7 +247,7 @@ def _record_array_spreads(
     *,
     mark_int: bool | np.ndarray = False,
 ) -> None:
-    """Record sparse per-index or magnitude-partitioned contiguous-run spreads for differing positions."""
+    """Record lossless per-index or equal-spread contiguous-run spreads for differing positions."""
     if not d.size:
         return
     int_mask = mark_int if isinstance(mark_int, np.ndarray) else None
@@ -292,62 +260,22 @@ def _record_array_spreads(
                 res.int_paths.add(path)
         return
     nz_mask = d > 0
-    n_var = int(np.count_nonzero(nz_mask))
-    if n_var == 0:
+    if not nz_mask.any():
         return
-    if n_var <= _MAX_SPARSE_SPREADS:
-        for idx_arr in np.argwhere(nz_mask):
-            idx = tuple(int(i) for i in idx_arr)
-            k = f"{path}{_SPARSE_INDEX_SEP}{','.join(str(i) for i in idx)}"
-            res.spread(k, float(d[idx]))
-            if mark_all_int or (int_mask is not None and bool(int_mask[idx])):
-                res.int_paths.add(k)
-        return
-    # Too many varying positions for per-element keys: partition varying positions into
-    # contiguous same-decade runs (never merging stable d == 0 positions or distinct
-    # magnitude regimes like 10.0 vs 1e-4). If high-frequency noise produces more than
-    # _MAX_SPARSE_SPREADS decade transitions, chunk each contiguous d > 0 span locally.
+    # Losslessly compress only contiguous runs with identical spread values (never merging
+    # stable d == 0 positions or distinct spread magnitudes that would widen another position).
     tail_shape = d.shape[1:]
     tail_indices = [()] if not tail_shape else list(np.ndindex(tail_shape))
-    per_tail_runs: list[tuple[tuple[int, ...], list[tuple[int, int]]]] = []
-    total_runs = 0
     for tail in tail_indices:
         col_d = d if not tail else d[(slice(None), *tail)]
-        runs = _magnitude_runs(col_d)
-        per_tail_runs.append((tail, runs))
-        total_runs += len(runs)
-    if total_runs <= _MAX_SPARSE_SPREADS:
-        for tail, runs in per_tail_runs:
-            col_d = d if not tail else d[(slice(None), *tail)]
-            col_int = (
-                None
-                if int_mask is None
-                else (int_mask if not tail else int_mask[(slice(None), *tail)])
-            )
-            tail_suffix = "" if not tail else "," + ",".join(str(i) for i in tail)
-            for start, end in runs:
-                _emit_run(
-                    path, tail_suffix, start, end, col_d, col_int, mark_all_int, res
-                )
-        return
-    chunk = max(1, (n_var + _MAX_SPARSE_SPREADS - 1) // _MAX_SPARSE_SPREADS)
-    for tail in tail_indices:
-        col_d = d if not tail else d[(slice(None), *tail)]
-        col_mask = nz_mask if not tail else nz_mask[(slice(None), *tail)]
         col_int = (
             None
             if int_mask is None
             else (int_mask if not tail else int_mask[(slice(None), *tail)])
         )
         tail_suffix = "" if not tail else "," + ",".join(str(i) for i in tail)
-        for span_start, span_end in _contiguous_runs(col_mask):
-            pos = span_start
-            while pos <= span_end:
-                sub_end = min(span_end, pos + chunk - 1)
-                _emit_run(
-                    path, tail_suffix, pos, sub_end, col_d, col_int, mark_all_int, res
-                )
-                pos = sub_end + 1
+        for start, end in _equal_runs(col_d):
+            _emit_run(path, tail_suffix, start, end, col_d, col_int, mark_all_int, res)
 
 
 def _numbers(
@@ -459,12 +387,23 @@ def _numbers(
                     l1_ratio = c_l1 / g_l1
                     l2_ratio = c_l2 / g_l2
                     if (
-                        l1_ratio < _COLLAPSE_MIN_L1_RATIO
+                        not math.isfinite(l1_ratio)
+                        or not math.isfinite(l2_ratio)
+                        or l1_ratio < _COLLAPSE_MIN_L1_RATIO
                         or l2_ratio < _COLLAPSE_MIN_L2_RATIO
                     ):
                         res.fail(
                             path,
                             f"field norm collapsed (L1 ratio {l1_ratio:.3g}, L2 ratio {l2_ratio:.3g})",
+                        )
+                        return
+                    if (
+                        l1_ratio > _COLLAPSE_MAX_L1_RATIO
+                        or l2_ratio > _COLLAPSE_MAX_L2_RATIO
+                    ):
+                        res.fail(
+                            path,
+                            f"field norm inflated (L1 ratio {l1_ratio:.3g}, L2 ratio {l2_ratio:.3g})",
                         )
                         return
                     n_sig_c = int(np.count_nonzero(c_abs_s >= sig_thresh))
@@ -517,10 +456,18 @@ def _numbers(
                                                     c_scale / g_rows_max
                                                 )
                                 std_ratio = c_std / g_std
-                                if std_ratio < _COLLAPSE_MIN_STD_RATIO:
+                                if not math.isfinite(std_ratio) or (
+                                    std_ratio < _COLLAPSE_MIN_STD_RATIO
+                                ):
                                     res.fail(
                                         path,
                                         f"field variation collapsed (std ratio {std_ratio:.3g})",
+                                    )
+                                    return
+                                if std_ratio > _COLLAPSE_MAX_STD_RATIO:
+                                    res.fail(
+                                        path,
+                                        f"field variation inflated (std ratio {std_ratio:.3g})",
                                     )
                                     return
                                 if (
@@ -600,25 +547,6 @@ def _walk(
                 if g.texts is None
                 else "ascii list expected, got binary list",
             )
-            return
-        if not calibrating and defined_masks and path in defined_masks:
-            defined = defined_masks[path]
-            if not c.is_int or c.data.dtype.kind != "i":
-                res.fail(path, "integer list with finite 64-bit labels expected")
-                return
-            if defined.any():
-                g_i64 = g.data.astype(np.int64, copy=False)
-                c_i64 = c.data.astype(np.int64, copy=False)
-                diff = defined & (g_i64 != c_i64)
-                if diff.any():
-                    idx = np.argwhere(diff)
-                    i = tuple(idx[0])
-                    res.fail(
-                        path,
-                        f"{int(diff.sum())} of {int(defined.sum())} defined mesh-level "
-                        f"numbers differ; first at {list(i)}: "
-                        f"expected {int(g_i64[i])!r}, got {int(c_i64[i])!r}",
-                    )
             return
         overrides = (
             []
@@ -804,10 +732,57 @@ def _format_dict_key(k: Any) -> str:
 
 
 def _value(path, vg, vc, tols, res, calibrating, defined_masks=None, sparse_tols=None):
+    if not calibrating and defined_masks and path in defined_masks:
+        gold_arr, defined, gold_is_binary = defined_masks[path]
+        cand_arr, cand_is_binary = _extract_label_list_from_items(vc)
+        if cand_arr is None:
+            res.fail(path, "integer list with finite 64-bit labels expected")
+            return
+        if gold_is_binary != cand_is_binary:
+            res.fail(
+                path,
+                "binary list expected, got ascii list"
+                if gold_is_binary
+                else "ascii list expected, got binary list",
+            )
+            return
+        if cand_arr.shape != gold_arr.shape:
+            res.fail(
+                path,
+                f"list of shape {gold_arr.shape} expected, got {cand_arr.shape}",
+            )
+            return
+        if defined.any():
+            diff = defined & (gold_arr != cand_arr)
+            if diff.any():
+                idx = np.argwhere(diff)
+                i = tuple(idx[0])
+                res.fail(
+                    path,
+                    f"{int(diff.sum())} of {int(defined.sum())} defined mesh-level "
+                    f"numbers differ; first at {list(i)}: "
+                    f"expected {int(gold_arr[i])!r}, got {int(cand_arr[i])!r}",
+                )
+        return
     if len(vg) != len(vc):
         res.fail(path, f"{len(vg)} items expected, got {len(vc)}")
         return
     for j, (a, b) in enumerate(zip(vg, vc)):
+        # Structural list count immediately preceding a list/array must be an exact integer.
+        if (
+            j + 1 < len(vg)
+            and isinstance(a, ff.Num)
+            and a.is_int
+            and isinstance(vg[j + 1], (ff.Arr, ff.Seq))
+            and isinstance(b, ff.Num)
+        ):
+            if not b.is_int or int(a.text) != int(b.text):
+                res.fail(
+                    path if len(vg) == 1 else f"{path}#{j}",
+                    f"exact list count {a.text} expected, got {b.text}",
+                )
+                return
+            continue
         _walk(
             path if len(vg) == 1 else f"{path}#{j}",
             a,
@@ -854,7 +829,14 @@ def _split_line(line: str) -> tuple[list[str], list[str]]:
 
 _OCC_MASKED_KEY = re.compile(r"#\d+#\d+$")
 _LEGACY_VOLATILE_PREFIX = re.compile(
-    r"^(?:(?:.+/)?optimisation/CPUcost:|(?:.+/)?TDAC/cpu_[^/:]+\.out:|(?:.+/)?[^/:]+\.xmol:)$"
+    r"^(?:(?:.+/)?optimisation/CPUcost:|(?:.+/)?TDAC/cpu_[^/:]+\.out:)$"
+)
+_LEGACY_XMOL_PREFIX = re.compile(r"^(?:.+/)?[^/:]+\.xmol:$")
+_LEGACY_XMOL_ATOM_LINE = re.compile(r"^[A-Za-z][A-Za-z0-9]* # # #$")
+_LEGACY_INDEX_BRACKET = re.compile(r"\[\d+\]$")
+_LEGACY_STOCHASTIC_MD = re.compile(r"(?:^|/)lagrangian/moleculeCloud/")
+_LEGACY_PROC_LEVEL = re.compile(
+    r"(?:^|/)processor\d+/(?:.+/)?polyMesh/(?:point|cell)Level(?:\.gz)?/"
 )
 _LEGACY_VOLATILE_SKELETON = re.compile(
     r"(?:"
@@ -874,10 +856,25 @@ _LEGACY_VOLATILE_SKELETON = re.compile(
 
 def is_volatile_legacy_line_key(prefix: str, line_skeleton: str) -> bool:
     """True when an unindexed legacy mask key targets an inherently volatile timing,
-    memory, CPU-cost, or stochastic xmol coordinate template (d964394 compatibility)."""
+    memory, CPU-cost, or stochastic xmol atom-coordinate template (d964394 compatibility)."""
     if _LEGACY_VOLATILE_PREFIX.match(prefix):
         return True
+    if _LEGACY_XMOL_PREFIX.match(prefix):
+        return bool(_LEGACY_XMOL_ATOM_LINE.match(line_skeleton))
     return bool(_LEGACY_VOLATILE_SKELETON.search(line_skeleton))
+
+
+def is_valid_tolerance_key(key: str, tol: float) -> bool:
+    """Validate a manifest `tolerances` entry against arbitrary large field-wide legacy bounds."""
+    if not isinstance(tol, (int, float)) or math.isnan(tol) or tol < 0:
+        return False
+    if _SPARSE_INDEX_RE.match(key) or _LEGACY_INDEX_BRACKET.search(key):
+        return True
+    if tol <= 1e-3:
+        return True
+    if _LEGACY_STOCHASTIC_MD.search(key) or _LEGACY_PROC_LEVEL.search(key):
+        return True
+    return False
 
 
 def is_valid_masked_key(key: str) -> bool:
@@ -1005,12 +1002,8 @@ def _compare_raw(
 _MAX_UNIFORM_LABEL_LIST = 50_000_000
 
 
-def _extract_label_list(doc: ff.Dict) -> np.ndarray | None:
-    """Extract a 1D signed-integer label list from a parsed labelIOList/labelList FoamFile."""
-    bare = [vals for k, vals in doc.entries if k is None]
-    if len(bare) != 1:
-        return None
-    items = bare[0]
+def _extract_label_list_from_items(items: list) -> tuple[np.ndarray | None, bool]:
+    """Extract (int64_array, is_binary) from a bare label list value (explicit, uniform, or empty)."""
     if len(items) == 2 and isinstance(items[0], ff.Num) and items[0].is_int:
         count = int(items[0].text)
         body = items[1]
@@ -1021,14 +1014,14 @@ def _extract_label_list(doc: ff.Dict) -> np.ndarray | None:
             and body.data.dtype.kind == "i"
             and len(body.data) == count
         ):
-            return body.data.astype(np.int64, copy=False)
+            return body.data.astype(np.int64, copy=False), body.texts is None
         if (
             isinstance(body, ff.Seq)
             and body.kind == "("
             and not body.items
             and count == 0
         ):
-            return np.empty(0, dtype=np.int64)
+            return np.empty(0, dtype=np.int64), False
         if (
             isinstance(body, ff.Seq)
             and body.kind == "{"
@@ -1039,8 +1032,8 @@ def _extract_label_list(doc: ff.Dict) -> np.ndarray | None:
         ):
             val = int(body.items[0].text)
             if -(1 << 63) <= val < (1 << 63):
-                return np.full(count, val, dtype=np.int64)
-        return None
+                return np.full(count, val, dtype=np.int64), False
+        return None, False
     if len(items) == 1:
         body = items[0]
         if (
@@ -1049,34 +1042,32 @@ def _extract_label_list(doc: ff.Dict) -> np.ndarray | None:
             and body.data.ndim == 1
             and body.data.dtype.kind == "i"
         ):
-            return body.data.astype(np.int64, copy=False)
+            return body.data.astype(np.int64, copy=False), body.texts is None
         if isinstance(body, ff.Seq) and body.kind == "(" and not body.items:
-            return np.empty(0, dtype=np.int64)
-    return None
+            return np.empty(0, dtype=np.int64), False
+    return None, False
+
+
+def _extract_label_list(doc: ff.Dict) -> np.ndarray | None:
+    """Extract a 1D signed-integer label list from a parsed labelIOList/labelList FoamFile."""
+    bare = [vals for k, vals in doc.entries if k is None]
+    if len(bare) != 1:
+        return None
+    arr, _ = _extract_label_list_from_items(bare[0])
+    return arr
 
 
 def _extract_gold_level_array(
     doc: ff.Dict, prefix: str
-) -> tuple[str, np.ndarray] | None:
-    """Return (walk_path, int64_array) for a non-uniform bare label list in `doc`."""
+) -> tuple[str, np.ndarray, bool] | None:
+    """Return (bare_path, int64_array, is_binary) for any canonical bare label list in `doc`."""
     bare = [vals for k, vals in doc.entries if k is None]
     if len(bare) != 1:
         return None
-    items = bare[0]
-    if (
-        len(items) == 2
-        and isinstance(items[0], ff.Num)
-        and items[0].is_int
-        and isinstance(items[1], ff.Arr)
-    ):
-        arr = items[1]
-        if arr.is_int and arr.data.ndim == 1 and arr.data.dtype.kind == "i":
-            return f"{prefix}/-#1", arr.data.astype(np.int64, copy=False)
-    if len(items) == 1 and isinstance(items[0], ff.Arr):
-        arr = items[0]
-        if arr.is_int and arr.data.ndim == 1 and arr.data.dtype.kind == "i":
-            return f"{prefix}/-", arr.data.astype(np.int64, copy=False)
-    return None
+    arr, is_binary = _extract_label_list_from_items(bare[0])
+    if arr is None:
+        return None
+    return f"{prefix}/-", arr, is_binary
 
 
 def _resolve_ref_mesh_files(
@@ -1156,19 +1147,20 @@ def _mesh_level_defined_mask(
     exp_path: str | os.PathLike[str],
     prefix: str,
     ref_files: Mapping[str, str | os.PathLike[str]] | None,
-) -> dict[str, np.ndarray] | None:
+) -> dict[str, tuple[np.ndarray, np.ndarray, bool]] | None:
     """Build an exact defined-index mask for decomposed `pointLevel`/`cellLevel` files.
 
     In OpenFOAM `decomposePar`, `pointProcAddressing`/`cellProcAddressing` can contain indices
-    >= len(parent_level), where OpenFOAM leaves uninitialized values in the processor level file.
-    When trusted sibling addressing and parent level files are present and every in-bounds entry
-    of `g` matches `parent[addr]`, returns `{arr_path: defined_bool_mask}` so comparison enforces
-    exact equality on defined positions and only requires valid finite labels on undefined ones.
+    outside `[0, len(parent_level))`, where OpenFOAM leaves unmapped values in the processor
+    level file. When trusted sibling addressing and parent level files are present, returns
+    `{bare_path: (gold_arr, defined_bool_mask, is_binary)}` so comparison enforces exact equality
+    against the processor reference on mapped positions (supporting both explicit and uniform
+    representations) and requires valid 64-bit integer labels on unmapped ones.
     """
     extracted = _extract_gold_level_array(g, prefix)
     if extracted is None:
         return None
-    arr_path, gold_arr = extracted
+    bare_path, gold_arr, is_binary = extracted
     resolved = _resolve_ref_mesh_files(exp_path, prefix, ref_files)
     if resolved is None:
         return None
@@ -1183,9 +1175,7 @@ def _mesh_level_defined_mask(
     if addr is None or parent is None or addr.shape != gold_arr.shape:
         return None
     defined = (addr >= 0) & (addr < len(parent))
-    if defined.any() and not np.array_equal(gold_arr[defined], parent[addr[defined]]):
-        return None
-    return {arr_path: defined}
+    return {bare_path: (gold_arr, defined, is_binary)}
 
 
 def _compare_foam(

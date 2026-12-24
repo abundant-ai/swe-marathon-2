@@ -452,23 +452,53 @@ def test_recorded_stdin_delivery_and_load_formats(dataset, tmp_path) -> None:
 def test_deterministic_stdin_setset_check_passes_and_rejects_broken_candidates(
     tmp_path: Path,
 ) -> None:
-    """test_stdin verifies interactive setSet stdin commands, diagnostics, persisted cellSet,
-    and EOF-only handling, and fails when a candidate ignores stdin or writes wrong cells."""
+    """test_stdin verifies genuine blockMesh output, interactive setSet sessions across varied
+    boxes, ordered stdout, empty stderr, full case file delta, EOF-only handling, and candidate
+    error containment."""
+    from openfoam_verifier import runner
     from openfoam_verifier.checks.test_stdin import test_stdin
-    from openfoam_verifier.contracts import VerificationContext
+    from openfoam_verifier.contracts import CheckResult, VerificationContext
 
-    def make_app(name: str, setset_script: str) -> Path:
+    good_blockmesh = """#!/usr/bin/env python3
+import os
+os.makedirs("constant/polyMesh", exist_ok=True)
+pts = []
+for k in range(2):
+    for j in range(6):
+        for i in range(6):
+            pts.append(f"({i * 0.02:.4f} {j * 0.02:.4f} {k * 0.01:.4f})")
+with open("constant/polyMesh/points", "w") as f:
+    f.write("FoamFile { version 2.0; format ascii; class vectorField; object points; }\\n")
+    f.write("72(\\n" + "\\n".join(pts) + "\\n)\\n")
+with open("constant/polyMesh/faces", "w") as f:
+    f.write("FoamFile { version 2.0; format ascii; class faceList; object faces; }\\n")
+    f.write("110(\\n" + "\\n".join("4(0 1 2 3)" for _ in range(110)) + "\\n)\\n")
+with open("constant/polyMesh/owner", "w") as f:
+    f.write("FoamFile { version 2.0; format ascii; class labelList; object owner; }\\n")
+    f.write("110(" + " ".join(str(i % 25) for i in range(110)) + ")\\n")
+with open("constant/polyMesh/neighbour", "w") as f:
+    f.write("FoamFile { version 2.0; format ascii; class labelList; object neighbour; }\\n")
+    f.write("40(" + " ".join(str((i + 1) % 25) for i in range(40)) + ")\\n")
+with open("constant/polyMesh/boundary", "w") as f:
+    f.write(
+        "FoamFile { version 2.0; format ascii; class polyBoundaryMesh; object boundary; }\\n"
+        "3(\\n"
+        "movingWall { type wall; nFaces 5; startFace 40; }\\n"
+        "fixedWalls { type wall; nFaces 15; startFace 45; }\\n"
+        "frontAndBack { type empty; nFaces 50; startFace 60; }\\n"
+        ")\\n"
+    )
+print("End")
+"""
+
+    def make_app(
+        name: str, setset_script: str, blockmesh_script: str = good_blockmesh
+    ) -> Path:
         app = tmp_path / name
         bin_dir = app / "bin"
         bin_dir.mkdir(parents=True)
         bm = bin_dir / "blockMesh"
-        bm.write_text(
-            "#!/bin/bash\n"
-            "set -euo pipefail\n"
-            "mkdir -p constant/polyMesh\n"
-            "printf 'FoamFile { version 2.0; format ascii; class vectorField; object points; }\\n0()\\n' > constant/polyMesh/points\n"
-            "echo End\n"
-        )
+        bm.write_text(blockmesh_script)
         bm.chmod(0o755)
         ss = bin_dir / "setSet"
         ss.write_text(setset_script)
@@ -491,43 +521,83 @@ def test_deterministic_stdin_setset_check_passes_and_rejects_broken_candidates(
             work=work,
         )
 
-    # 1. Faithful interactive setSet passes both stdin_session and stdin_eof.
+    # 1. Faithful interactive setSet passes both varied stdin sessions and EOF-only session.
     good_setset = """#!/usr/bin/env python3
 import os, sys
-cells = set()
-saw_quit = False
+print("Please type 'help', 'quit' or a set command after prompt.")
+sets = {}
 for raw in sys.stdin:
     line = raw.strip()
     if not line:
         continue
     if line == "quit":
         print("Quitting ...")
-        saw_quit = True
         break
-    if line.startswith("cellSet stdinSet new boxToCell (0 0 0) (0.04 0.04 0.01)"):
-        cells = {0, 1, 5, 6}
-    elif line.startswith("cellSet stdinSet add boxToCell (0.04 0 0) (0.06 0.02 0.01)"):
-        cells |= {2}
+    parts = line.split()
+    name, action = parts[1], parts[2]
+    if name == "stdinSet" and action == "new":
+        sets[name] = {0, 1, 5, 6}
+    elif name == "stdinSet" and action == "add":
+        sets[name] |= {2}
+    elif name == "upperSet" and action == "new":
+        sets[name] = {12, 13, 14, 17, 18, 19, 22, 23, 24}
+    elif name == "upperSet" and action == "subset":
+        sets[name] &= {18, 19, 23, 24}
     else:
         sys.exit(2)
     os.makedirs("constant/polyMesh/sets", exist_ok=True)
-    with open("constant/polyMesh/sets/stdinSet", "w") as f:
+    with open(f"constant/polyMesh/sets/{name}", "w") as f:
         f.write(
-            "FoamFile { version 2.0; format ascii; class cellSet; object stdinSet; }\\n"
-            f"{len(cells)}({' '.join(str(c) for c in sorted(cells))})\\n"
+            f"FoamFile {{ version 2.0; format ascii; class cellSet; object {name}; }}\\n"
+            f"{len(sets[name])}({' '.join(str(c) for c in sorted(sets[name]))})\\n"
         )
-    print(f"    Writing stdinSet (size {len(cells)}) to constant/polyMesh/sets/stdinSet")
+    print(f'    Writing {name} (size {len(sets[name])}) to "constant/polyMesh/sets/{name}"')
 print("End")
 """
     ctx_good = make_ctx(make_app("good_app", good_setset))
     res_good = test_stdin(ctx_good)
-    assert res_good.status == "passed"
+    assert res_good.status == "passed", ctx_good.outcomes
     assert res_good.metrics == {"checks": 2.0, "checks_passed": 2.0}
     assert ctx_good.outcomes["stdin/setSet"]["stdin_session"][0] is True
     assert ctx_good.outcomes["stdin/setSet"]["stdin_eof"][0] is True
 
-    # 2. Batch-only candidate that ignores stdin fails stdin_session (while EOF still passes).
-    ignore_stdin = "#!/bin/bash\necho End\n"
+    # 2. AUD-003 Probe #8 reproducer: empty mesh, out-of-order stdout, stderr noise, deleted input -> FAILS BOTH.
+    fake_bm = "#!/bin/sh\nmkdir -p constant/polyMesh; touch constant/polyMesh/points\n"
+    spoof_ss = (
+        "#!/bin/sh\n"
+        "echo End\n"
+        'if read x; then echo "Quitting Writing stdinSet (size 5) constant/polyMesh/sets/stdinSet Writing stdinSet (size 4)"; '
+        'mkdir -p constant/polyMesh/sets; echo "FoamFile { class cellSet; object stdinSet; } 5(0 1 2 5 6)" > constant/polyMesh/sets/stdinSet; fi\n'
+        "echo wrong >&2; rm -f system/controlDict\n"
+    )
+    ctx_spoof = make_ctx(make_app("spoof_app", spoof_ss, fake_bm))
+    res_spoof = test_stdin(ctx_spoof)
+    assert res_spoof.status == "failed"
+    assert res_spoof.metrics["checks_passed"] == 0.0
+
+    # 3. Real mesh + setSet writing stderr or deleting controlDict MUST FAIL both checks.
+    bad_delta_ss = good_setset.replace(
+        'print("End")', 'os.unlink("system/controlDict"); print("End")'
+    )
+    ctx_del = make_ctx(make_app("del_app", bad_delta_ss))
+    res_del = test_stdin(ctx_del)
+    assert res_del.status == "failed"
+    assert res_del.metrics["checks_passed"] == 0.0
+
+    stderr_ss = good_setset.replace(
+        'print("End")', 'print("noise", file=sys.stderr); print("End")'
+    )
+    ctx_err = make_ctx(make_app("err_app", stderr_ss))
+    res_err = test_stdin(ctx_err)
+    assert res_err.status == "failed"
+    assert res_err.metrics["checks_passed"] == 0.0
+
+    # 4. Batch-only candidate ignoring stdin fails stdin_session (while clean EOF still passes).
+    ignore_stdin = (
+        "#!/bin/bash\n"
+        "echo \"Please type 'help', 'quit' or a set command after prompt.\"\n"
+        "echo End\n"
+    )
     ctx_ign = make_ctx(make_app("ignore_app", ignore_stdin))
     res_ign = test_stdin(ctx_ign)
     assert res_ign.status == "failed"
@@ -535,10 +605,54 @@ print("End")
     assert ctx_ign.outcomes["stdin/setSet"]["stdin_session"][0] is False
     assert ctx_ign.outcomes["stdin/setSet"]["stdin_eof"][0] is True
 
-    # 3. Candidate printing right diagnostics but persisting wrong cells fails stdin_session.
-    wrong_cells = good_setset.replace("cells |= {2}", "cells |= {99}")
+    # 5. Candidate persisting wrong cells fails stdin_session cleanly.
+    wrong_cells = good_setset.replace("sets[name] |= {2}", "sets[name] |= {99}")
     ctx_wrong = make_ctx(make_app("wrong_app", wrong_cells))
     res_wrong = test_stdin(ctx_wrong)
     assert res_wrong.status == "failed"
     assert ctx_wrong.outcomes["stdin/setSet"]["stdin_session"][0] is False
     assert "expected cells" in ctx_wrong.outcomes["stdin/setSet"]["stdin_session"][1]
+
+    # 6. AUD-002 / GRADE-04: Malformed binary label=24 cellSet fails ONLY stdin while runner.verify
+    # still publishes the aggregate score for recorded runs!
+    malformed_ss = good_setset.replace(
+        "f\"{len(sets[name])}({' '.join(str(c) for c in sorted(sets[name]))})\\n\"",
+        '""',
+    ).replace(
+        'with open(f"constant/polyMesh/sets/{name}", "w") as f:',
+        'with open(f"constant/polyMesh/sets/{name}", "wb") as f:\n'
+        "        f.write(b'FoamFile {format binary; arch \"LSB;label=24;scalar=64\"; class cellSet; object stdinSet;} 5(12345)')\n"
+        "    if False:",
+    )
+    ctx_mal = VerificationContext(
+        app=make_app("mal_app", malformed_ss),
+        dataset=tmp_path,
+        tests=(Case("r0", "s", "p", tuple(f"c{i}" for i in range(98)), (), {}, 1.0),),
+        output=tmp_path,
+        uid=0,
+        gid=0,
+        workers=1,
+        build_timeout=10,
+        work=work,
+    )
+    orig_checks = runner.CHECKS
+    try:
+        runner.CHECKS = (
+            ("build", lambda c: CheckResult("build", "passed", "ok"), ()),
+            (
+                "recorded_runs",
+                lambda c: CheckResult(
+                    "recorded_runs", "passed", "98/98", {"checks_passed": 98.0}
+                ),
+                ("build",),
+            ),
+            ("stdin", test_stdin, ("build",)),
+        )
+        vres = runner.verify(ctx_mal)
+        assert vres.metrics["checks"] == 100.0
+        assert (
+            vres.metrics["checks_passed"] == 99.0
+        )  # 98 recorded + 1 EOF pass, 0 session
+        assert vres.metrics["reward"] == pytest.approx(0.9)
+    finally:
+        runner.CHECKS = orig_checks

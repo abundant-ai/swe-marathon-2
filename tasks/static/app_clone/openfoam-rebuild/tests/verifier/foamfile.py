@@ -518,9 +518,17 @@ class _Reader:
 
     def _dtype(self, typ):
         if typ == "label":
+            if self.label_bytes not in (4, 8):
+                raise ParseError(
+                    f"unsupported binary label width: {self.label_bytes * 8}"
+                )
             return np.dtype(f"<i{self.label_bytes}")
         if typ == "bool":
             return np.dtype("u1")
+        if self.scalar_bytes not in (4, 8):
+            raise ParseError(
+                f"unsupported binary scalar width: {self.scalar_bytes * 8}"
+            )
         return np.dtype(f"<f{self.scalar_bytes}")
 
     def binary_list(self, n: int, typ):

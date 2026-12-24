@@ -7,11 +7,18 @@ from __future__ import annotations
 import os
 import re
 
-_BANNER_TOP = re.compile(r"^/\*-{20,}")
+_BANNER_TOP = re.compile(r"^/\*-{20,}\*\\\s*$")
 _BANNER_END = re.compile(r"^\\\*-{20,}\*/\s*$")
+_BANNER_NEXT = re.compile(
+    r"^(?:Build|Exec|Date|Time|Host|PID|I/O|Case|nProcs|Arch)\s*:"
+)
+_MAX_BANNER_LINES = 15
 _DROP = re.compile(r"^(Date|Time|PID)\s*:")
 _CLOCK = re.compile(r"^\s*ExecutionTime\s*=.*ClockTime\s*=.*$")
 _DIAG_HEADER = re.compile(r"^(?:\[\d+\]\s+)?(?:-->\s+FOAM\b|>>>\s+DEPRECATED\b)")
+_TRACE_HEADER = re.compile(
+    r"^(?:\[\d+\]\s+)?(?:Backtrace\s*:|Stack trace\s*:|FOAM (?:parallel run )?aborting\b)"
+)
 _FROM_PREFIX = re.compile(r"^\s+From ")
 _IN_FILE = re.compile(
     r"^\s+in file \S+ at line \d+\.?\s*$"
@@ -83,16 +90,32 @@ def normalise(
     banner_end: dict[int, int] = {}
     open_banner: int | None = None
     for idx, line in enumerate(lines):
-        if _BANNER_TOP.match(line) and "*/" not in line:
+        if _BANNER_TOP.match(line):
             open_banner = idx
         elif open_banner is not None and _BANNER_END.match(line):
-            banner_end[open_banner] = idx
+            height = idx - open_banner + 1
+            body = lines[open_banner + 1 : idx]
+            has_foam_banner = (
+                height <= _MAX_BANNER_LINES
+                and any("OpenFOAM: The Open Source CFD Toolbox" in b for b in body)
+                and any("| =========" in b for b in body)
+            )
+            at_startup = all(not lines[k].strip() for k in range(open_banner))
+            next_idx = idx + 1
+            while next_idx < len(lines) and not lines[next_idx].strip():
+                next_idx += 1
+            followed_by_header = next_idx < len(lines) and bool(
+                _BANNER_NEXT.match(lines[next_idx])
+            )
+            if has_foam_banner and (at_startup or followed_by_header):
+                banner_end[open_banner] = idx
             open_banner = None
     out = []
     in_stack = 0  # "=====" lines of the stack trace seen so far
     in_timings = False
     in_diagnostic = False
     diag_saw_blank = False
+    in_trace = False
     idx = 0
     n_lines = len(lines)
     while idx < n_lines:
@@ -110,6 +133,7 @@ def normalise(
             in_stack = 1
             in_diagnostic = False
             diag_saw_blank = False
+            in_trace = True
             out.append(_STACK)
             continue
         if in_stack:
@@ -117,12 +141,23 @@ def normalise(
                 in_stack += 1
                 if in_stack > 2:
                     in_stack = 0
+                    in_trace = False
             continue
         if (idx - 1) in banner_end:
             in_diagnostic = False
             diag_saw_blank = False
+            in_trace = False
             idx = banner_end[idx - 1] + 1
             continue
+        if _TRACE_HEADER.match(line):
+            in_trace = True
+        elif in_trace:
+            if _FRAME.match(line):
+                continue
+            if not line.strip():
+                in_trace = False
+            else:
+                in_trace = False
         if _DIAG_HEADER.match(line):
             in_diagnostic = True
             diag_saw_blank = False
@@ -142,10 +177,7 @@ def normalise(
             elif diag_saw_blank and not line[0].isspace():
                 in_diagnostic = False
                 diag_saw_blank = False
-        if _DROP.match(line) or _CLOCK.match(line) or _FRAME.match(line):
-            continue
-        if _is_from_line(line) and idx < n_lines and _IN_FILE.match(lines[idx]):
-            idx += 1
+        if _DROP.match(line) or _CLOCK.match(line):
             continue
         line = _ELAPSED.sub("in <time> s", line)
         line = _DURATION.sub(r"\1 <time>", line)

@@ -38,8 +38,8 @@ as `.pyc` files and `__pycache__` directories) and the `/app/rebuild/bin` direct
 before `compile.sh` runs, so keep all source files outside `/app/rebuild/bin`. Keep source and
 run-time data files uncompressed or in standard unencrypted `tar`, `zip`, `gzip`, `bzip2`, `xz`, or
 `zstd` archives (at most three levels deep and 4 GiB unpacked in total, including archive headers,
-padding, and metadata), using regular files, directories, links, standard POSIX PAX metadata, and
-plain UTF-8 comments (up to 64 KiB) without sparse members or custom extended attributes; `7z`,
+padding, and metadata), using regular files, directories, links, standard POSIX PAX metadata and
+plain UTF-8 comments (up to 64 KiB each) without sparse members or custom extended attributes; `7z`,
 `rar`, and other unsupported or unreadable archive formats are not accepted. Any symbolic links
 inside `/app/rebuild` must resolve within `/app/rebuild`.
 
@@ -59,13 +59,15 @@ memory figures, C++ source locations and stack traces inside OpenFOAM diagnostic
 whitespace and trailing blank lines on standard output and error are ignored, and entries in
 OpenFOAM dictionary files may come in any order. Other text must match exactly. A printed number
 may differ by one unit in the last digit OpenFOAM printed (in exponent form, by at most one unit in
-its sixth significant digit); an integer must match exactly, or, below a million, to its sixth
-significant digit if printed in floating-point notation (with a decimal point or exponent). Numbers
+its sixth significant digit); an integer must match exactly, or, for non-structural values below
+a million, to its sixth significant digit if printed in floating-point notation (with a decimal
+point or exponent) — structural list counts must always be exact integers. Numbers
 in binary OpenFOAM files may differ by 1e-12 times the largest number in their list; other binary
 files must match byte for byte. Printed numbers that vary between identical runs of OpenFOAM are
 ignored. Numbers in its data files that vary between identical runs may differ by up to ten times
 that variation, provided calibrated arrays preserve overall magnitude, variation and orientation
-rather than collapsing to zero, a constant or an inverted distribution. In decomposed mesh level
+rather than collapsing to zero, a constant or an inverted distribution or inflating to an unrelated
+scale. In decomposed mesh level
 files (`pointLevel` and `cellLevel`), entries mapped to valid parent-mesh indices by the
 corresponding processor addressing must match exactly, while unmapped entries only need valid
 integer labels. Each run must finish within 30 times the installed program's runtime, with a minimum

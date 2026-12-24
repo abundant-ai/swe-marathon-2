@@ -1617,6 +1617,11 @@ def test_prepare_source_allows_clean_utf8_comments_and_rejects_bad_comments(
         link.linkname = "ok.txt"
         link.pax_headers = {"linkpath": "ok.txt", "mtime": "1700000000.5"}
         t.addfile(link)
+        # Standard POSIX PAX scalar value > 4096 bytes (within 64 KiB cap) passes.
+        long_path_info = tarfile.TarInfo("long_meta.txt")
+        long_path_info.size = 3
+        long_path_info.pax_headers = {"uname": "u" * 5000}
+        t.addfile(long_path_info, io.BytesIO(b"ok\n"))
     (clean_app / "git_archive.tar").write_bytes(pbuf.getvalue())
 
     (clean_app / "note.gz").write_bytes(
@@ -1627,6 +1632,15 @@ def test_prepare_source_allows_clean_utf8_comments_and_rejects_bad_comments(
     with zipfile.ZipFile(zbuf, "w") as z:
         zi = zipfile.ZipInfo("ok.txt")
         zi.comment = long_utf8_comment
+        # Info-ZIP Unicode Comment (0x6375) and Unicode Path (0x7075) extra fields > 512 bytes pass.
+        ucom = struct.pack("<BI", 1, 0) + long_utf8_comment
+        upath = struct.pack("<BI", 1, 0) + ("dir/" * 200 + "ok.txt").encode("utf-8")
+        zi.extra = (
+            struct.pack("<HH", 0x6375, len(ucom))
+            + ucom
+            + struct.pack("<HH", 0x7075, len(upath))
+            + upath
+        )
         z.writestr(zi, b"ok\n")
         z.comment = max_zip_comment
     (clean_app / "note.zip").write_bytes(zbuf.getvalue())

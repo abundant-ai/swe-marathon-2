@@ -148,9 +148,13 @@ def test_from_and_time_mem_avoid_quadratic_backtracking():
         "    in file old.C at line 12\n    use newFn instead"
     ) == [">>> DEPRECATED after version 2206", "", "    use newFn instead"]
 
-    # Negative controls: ordinary output resembling diagnostics is preserved intact.
+    # Negative controls: ordinary output resembling diagnostics or stack frames is preserved intact.
     assert N.normalise("result\n    From inlet\n") == ["result", "    From inlet"]
     assert N.normalise("    From Foam::bar\n") == ["    From Foam::bar"]
+    assert N.normalise("result\n#1 inlet\n") == ["result", "#1 inlet"]
+    assert N.normalise(
+        "result\n    From Foam::foo()\n    in file foo.C at line 1\n"
+    ) == ["result", "    From Foam::foo()", "    in file foo.C at line 1"]
     assert N.normalise(
         "--> FOAM Warning :\n    something\n\nresult\n    From inlet\n"
     ) == ["--> FOAM Warning :", "    something", "", "result", "    From inlet"]
@@ -158,6 +162,9 @@ def test_from_and_time_mem_avoid_quadratic_backtracking():
         "--> FOAM Warning :\n    From void Foam::foo()\n    in file foo.C at line 1\n"
         "    From inlet\n"
     ) == ["--> FOAM Warning :", "    From inlet"]
+    assert N.normalise(
+        "Backtrace:\n#1  Foam::error::abort() in libOpenFOAM.so\nafter\n#1 kept\n"
+    ) == ["Backtrace:", "after", "#1 kept"]
 
     adversarial = "\n".join(
         [
@@ -183,12 +190,30 @@ def test_unterminated_banner_does_not_discard_following_output():
         "End",
     ]
 
-    # An unterminated /*---- before a real terminated banner keeps the lines before the real banner.
-    mixed = f"/*------------------------\nKept line\n{BANNER}\nEnd\n"
+    # An unterminated /*---- before a real startup banner (followed by Build :) keeps lines before it.
+    mixed = f"/*------------------------\nKept line\n{BANNER}\nBuild  : abc\nEnd\n"
     assert N.normalise(mixed) == [
         "/*------------------------",
         "Kept line",
+        "Build  : abc",
         "End",
+    ]
+
+    # A generic comment block or a later OpenFOAM-shaped comment block not at startup is kept.
+    generic_comment = (
+        "result\n"
+        "/*---------------------------------------------------------------------------*\\\n"
+        "| Custom comment block                                                        |\n"
+        "\\*---------------------------------------------------------------------------*/\n"
+        "End\n"
+    )
+    assert len(N.normalise(generic_comment)) == 5
+
+    later_banner_like = f"result\n{BANNER}\nmore\n"
+    assert N.normalise(later_banner_like) == [
+        "result",
+        *BANNER.split("\n"),
+        "more",
     ]
 
     # A single-line comment ending with */ is not treated as a multi-line banner opener.

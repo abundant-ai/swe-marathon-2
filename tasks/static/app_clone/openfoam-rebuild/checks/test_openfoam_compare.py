@@ -818,8 +818,8 @@ def test_sparse_per_index_tolerances_and_legacy_reversal_guard(tmp_path: Path) -
     b16.write_text(f"{h}16384({' '.join(map(str, reversed(range(16384))))})\n")
     assert not C.compare_file(a16, b16, t16).ok
 
-    # Mixed magnitude regimes (i < 4097 vary by 10.0, i >= 4097 vary by 0.0001) split
-    # into separate decade runs so the 0.0001 tail stays tight and reversal is rejected.
+    # Mixed magnitude regimes (i < 4097 vary by 10.0, i >= 4097 vary by 0.0001) keep
+    # lossless bounds so the 0.0001 tail stays tight and reversal is rejected.
     am, bm = tmp_path / "am", tmp_path / "bm"
     g_vals = [f"{i * 100.0 / 16383:.6f}" for i in range(16384)]
     m_vals = [
@@ -833,7 +833,25 @@ def test_sparse_per_index_tolerances_and_legacy_reversal_guard(tmp_path: Path) -
         for k, v in C.compare_file(am, bm, calibrating=True).spreads.items()
         if v
     }
-    assert set(tm) == {"/-#1@0..4096", "/-#1@4097..16383"}
-    assert tm["/-#1@4097..16383"] < 0.01
+    assert "/-#1" not in tm
     bm.write_text(f"{h}16384({' '.join(reversed(g_vals))})\n")
     assert not C.compare_file(am, bm, tm).ok
+
+
+def test_structural_list_counts_must_be_exact_integers(tmp_path: Path) -> None:
+    """AUD-005: Structural list counts like 100000{0} must not accept 99999.0{0} or 100000.0{0}."""
+    hdr = "FoamFile { version 2.0; format ascii; class labelList; object owner; }\n"
+    ref = tmp_path / "ref"
+    bad_val = tmp_path / "bad_val"
+    bad_float = tmp_path / "bad_float"
+    ok_file = tmp_path / "ok"
+    ref.write_text(hdr + "100000{0}\n")
+    bad_val.write_text(hdr + "99999.0{0}\n")
+    bad_float.write_text(hdr + "100000.0{0}\n")
+    ok_file.write_text(hdr + "100000{0}\n")
+
+    assert C.compare_file(ref, ok_file).ok
+    res_val = C.compare_file(ref, bad_val)
+    assert not res_val.ok and "exact list count" in res_val.mismatches[0]
+    res_flt = C.compare_file(ref, bad_float)
+    assert not res_flt.ok and "exact list count" in res_flt.mismatches[0]

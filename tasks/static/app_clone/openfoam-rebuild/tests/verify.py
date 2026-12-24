@@ -81,6 +81,11 @@ def load_tests(dataset: Path) -> tuple[Test, ...]:
                     raise EvaluationError(
                         f"ambiguous legacy masked key {m!r} in {t['record']}"
                     )
+            for k, tol in t["tolerances"].items():
+                if not C.is_valid_tolerance_key(k, tol):
+                    raise EvaluationError(
+                        f"invalid or overly broad legacy tolerance {k!r}={tol!r} in {t['record']}"
+                    )
             tests.append(
                 Test(
                     t["record"],
