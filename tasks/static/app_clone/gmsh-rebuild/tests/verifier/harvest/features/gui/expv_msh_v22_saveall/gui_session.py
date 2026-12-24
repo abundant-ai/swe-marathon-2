@@ -19,6 +19,7 @@ premature child exits with pending actions, screenshot failures, or wedged teard
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -215,5 +216,8 @@ if exit_err:
     sys.exit(exit_err)
 if teardown == "forced_sigkill":
     sys.exit(6)
-if teardown != "forced_sigterm" and final_rc != 0:
+if teardown == "forced_sigterm":
+    if final_rc not in (0, -signal.SIGTERM, 128 + signal.SIGTERM):
+        sys.exit(final_rc if final_rc > 0 else (128 - final_rc))
+elif final_rc != 0:
     sys.exit(final_rc if final_rc > 0 else (128 - final_rc))

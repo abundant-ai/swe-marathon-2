@@ -931,5 +931,40 @@ def test_gui_session_premature_exit_before_post_shot_action_and_teardown_marking
     assert r4.returncode == 6, dlog4.read_text()
     assert "teardown forced_sigkill" in dlog4.read_text()
 
+    # 5. Child exiting with nonzero error (rc=3) or crashing with SIGSEGV after SIGTERM MUST fail
+    shot_dir5 = tmp_path / "shots5"
+    shot_dir5.mkdir()
+    dlog5 = tmp_path / "driver5.log"
+    r5 = subprocess.run(
+        [
+            sys.executable, "-I", str(drv),
+            "--shot-dir", str(shot_dir5),
+            "--driver-log", str(dlog5),
+            str(steps3), "--", sys.executable, "-c",
+            "import signal, sys, time; signal.signal(signal.SIGTERM, lambda *a: sys.exit(3)); time.sleep(30)",
+        ],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=15,
+    )
+    assert r5.returncode == 3, dlog5.read_text()
+    assert "teardown forced_sigterm" in dlog5.read_text()
+
+    shot_dir6 = tmp_path / "shots6"
+    shot_dir6.mkdir()
+    dlog6 = tmp_path / "driver6.log"
+    r6 = subprocess.run(
+        [
+            sys.executable, "-I", str(drv),
+            "--shot-dir", str(shot_dir6),
+            "--driver-log", str(dlog6),
+            str(steps3), "--", sys.executable, "-c",
+            "import os, signal, time; "
+            "signal.signal(signal.SIGTERM, lambda *a: (signal.signal(signal.SIGSEGV, signal.SIG_DFL), os.kill(os.getpid(), signal.SIGSEGV))); "
+            "time.sleep(30)",
+        ],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=15,
+    )
+    assert r6.returncode == 139, dlog6.read_text()
+    assert "teardown forced_sigterm" in dlog6.read_text()
+
 
 

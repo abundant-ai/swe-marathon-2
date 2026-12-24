@@ -463,3 +463,273 @@ def test_fixed_input_serialization_and_structured_grids_remain_strict(tmp_path):
         cmd="$GMSH t5.geo -3 -nopopup -format msh41 -o out.msh\n",
     )
     assert "<log>" in r_fmt_err["failed"] and r_fmt_err["score"] < 1.0
+
+
+def test_structured_transfinite_and_renumber_cases_stay_strict(tmp_path):
+    """Safety item 1: t6/transfinite structured grids and Mesh.Renumber stay 100% strict."""
+    for fam, cname, cmd, geo_text, glog_text in (
+        ("algo", "2d_a1_t6", '$GMSH t6.geo -2 -string "Mesh.Algorithm=1;" -o out.msh\n', None, None),
+        ("suite", "tutorials__t6.geo", "cd tutorials && $GMSH t6.geo -3 -o t6.case.msh\n", None, None),
+        ("opt", "Mesh.Renumber_2_t1", '$GMSH t1.geo -2 -string "Mesh.Renumber=2;" -o out.msh\n', None, None),
+        ("f_mesh", "qqs_geo_kernel_transfinite_mix", "$GMSH case.geo -2 -o out.msh\n", None, None),
+        ("algo", "2d_custom", "$GMSH c.geo -2 -o out.msh\n", "Transfinite Surface {1};\n", None),
+        (
+            "suite", "benchmarks__grid.geo", "cd b && $GMSH grid.geo -2 -o grid.case.msh\n", None,
+            "Info : Meshing surface 1 (transfinite)\nInfo : Done meshing 2D\n",
+        ),
+    ):
+        cdir = tmp_path / f"{fam}_{cname}" / fam / cname
+        cdir.mkdir(parents=True)
+        (cdir / "cmd").write_text(cmd)
+        if geo_text:
+            (cdir / "c.geo").write_text(geo_text)
+        glog = None
+        if glog_text:
+            glog = cdir / "_gold.log"
+            glog.write_text(glog_text)
+        assert not mesh_equiv.allows_mesh_equivalence(cdir, "out.msh", gold_log=glog), (fam, cname)
+
+
+def test_invalid_2d_topology_overlapping_and_interior_hole_rejected(tmp_path):
+    """Safety item 2: overlapping triangles and deleted interior triangles are rejected."""
+    nodes = {1: (0.0, 0.0, 0.0), 2: (1.0, 0.0, 0.0), 3: (1.0, 1.0, 0.0), 4: (0.0, 1.0, 0.0)}
+    good_sq = _build_msh41(nodes, [(2, 1, 2, [(1, [1, 2, 3]), (2, [1, 3, 4])])])
+    overlap_sq = _build_msh41(nodes, [(2, 1, 2, [(1, [1, 2, 3]), (2, [1, 2, 4])])])
+    pg, po = tmp_path / "good_sq.msh", tmp_path / "overlap_sq.msh"
+    pg.write_text(good_sq)
+    po.write_text(overlap_sq)
+    assert not mesh_equiv.mesh_equivalent("out.msh", pg, po)
+
+    # 8x8 grid (128 triangles) vs 127 triangles with 1 interior triangle removed -> extra hole loop
+    g8 = _grid2d_partitioned_msh(8, 8, lambda i, j, k: 0, n_parts=0)
+    lines = g8.splitlines()
+    # Drop one interior triangle row and fix $Elements header counts (128 -> 127)
+    ei = lines.index("$Elements")
+    lines[ei + 1] = "1 127 1 128"
+    lines[ei + 2] = "2 1 2 127"
+    drop_idx = ei + 3 + 50  # interior triangle in middle of 8x8 grid
+    del lines[drop_idx]
+    hole_8 = "\n".join(lines) + "\n"
+    p8g, p8h = tmp_path / "g8.msh", tmp_path / "h8.msh"
+    p8g.write_text(g8)
+    p8h.write_text(hole_8)
+    assert not mesh_equiv.mesh_equivalent("out.msh", p8g, p8h)
+
+
+def test_disconnected_partitions_strictly_rejected(tmp_path):
+    """Safety item 3: {0,1,5} vs {2,3,4} produces {1:2, 2:1} components vs gold {1:1, 2:1} -> rejected."""
+    gold_p = _grid2d_partitioned_msh(6, 4, lambda i, j, k: 1 if i < 3 else 2, n_parts=2)
+    cand_split = _grid2d_partitioned_msh(6, 4, lambda i, j, k: 1 if i in (0, 1, 5) else 2, n_parts=2)
+    pg, pc = tmp_path / "gp.msh", tmp_path / "cp.msh"
+    pg.write_text(gold_p)
+    pc.write_text(cand_split)
+    assert not mesh_equiv.mesh_equivalent("out.msh", pg, pc)
+
+
+def test_broken_periodic_constraints_and_binary_msh2_periodic_enforced(tmp_path):
+    """Safety item 4: truncated periodic pairs, NaN affine, and missing binary MSH 2.2 $Periodic rejected."""
+    g_per = _grid2d_partitioned_msh(4, 4, lambda i, j, k: 0, n_parts=0, periodic=True)
+    pg = tmp_path / "gp.msh"
+    pg.write_text(g_per)
+
+    # 1. Reduce 5 periodic pairs to 1 -> rejected
+    lines = g_per.splitlines()
+    pi = lines.index("$Periodic")
+    # $Periodic / 1 / 1 2 4 / 16 ... / 5 / pair0..pair4 / $EndPeriodic
+    truncated = lines[:pi + 4] + ["1", lines[pi + 5], "$EndPeriodic"]
+    pt = tmp_path / "trunc_per.msh"
+    pt.write_text("\n".join(truncated) + "\n")
+    assert not mesh_equiv.mesh_equivalent("out.msh", pg, pt)
+
+    # 2. NaN in affine transform -> rejected
+    nan_per = g_per.replace("16 1 0 0 1 ", "16 1 0 0 nan ")
+    pn = tmp_path / "nan_per.msh"
+    pn.write_text(nan_per)
+    assert not mesh_equiv.mesh_equivalent("out.msh", pg, pn)
+
+    # 3. Binary MSH 2.2 $Periodic parsed and enforced
+    def _bin_msh2_per(with_per: bool, offset: int = 0) -> bytes:
+        n1, n2, n3, n4 = 1 + offset, 2 + offset, 3 + offset, 4 + offset
+        base = (
+            b"$MeshFormat\n2.2 1 8\n" + struct.pack("<i", 1) + b"\n$EndMeshFormat\n"
+            b"$Nodes\n4\n"
+            + struct.pack("<i3d", n1, 0.0, 0.0, 0.0)
+            + struct.pack("<i3d", n2, 1.0, 0.0, 0.0)
+            + struct.pack("<i3d", n3, 1.0, 1.0, 0.0)
+            + struct.pack("<i3d", n4, 0.0, 1.0, 0.0)
+            + b"\n$EndNodes\n$Elements\n2\n"
+            + struct.pack("<3i", 2, 2, 2)
+            + struct.pack("<6i", 1 + offset, 1, 1, n1, n2, n3)
+            + struct.pack("<6i", 2 + offset, 1, 1, n1, n3, n4)
+            + b"\n$EndElements\n"
+        )
+        if with_per:
+            base += (
+                b"$Periodic\n1\n1 2 4\n"
+                b"Affine 1 0 0 1 0 1 0 0 0 0 1 0 0 0 0 1\n"
+                b"2\n"
+                + f"{n2} {n1}\n{n3} {n4}\n".encode()
+                + b"$EndPeriodic\n"
+            )
+        return base
+
+    pb_g = tmp_path / "b2_per_g.msh"
+    pb_ok = tmp_path / "b2_per_ok.msh"
+    pb_no = tmp_path / "b2_per_no.msh"
+    pb_g.write_bytes(_bin_msh2_per(True, offset=0))
+    pb_ok.write_bytes(_bin_msh2_per(True, offset=20))
+    pb_no.write_bytes(_bin_msh2_per(False, offset=20))
+    assert mesh_equiv.mesh_equivalent("out.msh", pb_g, pb_ok)
+    assert not mesh_equiv.mesh_equivalent("out.msh", pb_g, pb_no)
+
+
+def test_inverted_quadratic_tri6_rejected(tmp_path):
+    """Safety item 5: tri6 with midpoint pushed to x=0.1 (Jacobian -0.6 at origin) is rejected."""
+    valid_tri6 = _build_msh41(
+        {
+            1: (0.0, 0.0, 0.0), 2: (1.0, 0.0, 0.0), 3: (0.0, 1.0, 0.0),
+            4: (0.5, 0.0, 0.0), 5: (0.5, 0.5, 0.0), 6: (0.0, 0.5, 0.0),
+        },
+        [(2, 1, 9, [(1, [1, 2, 3, 4, 5, 6])])],
+    )
+    inv_tri6 = _build_msh41(
+        {
+            1: (0.0, 0.0, 0.0), 2: (1.0, 0.0, 0.0), 3: (0.0, 1.0, 0.0),
+            4: (0.1, 0.0, 0.0), 5: (0.5, 0.5, 0.0), 6: (0.0, 0.5, 0.0),
+        },
+        [(2, 1, 9, [(1, [1, 2, 3, 4, 5, 6])])],
+    )
+    pg, pi = tmp_path / "t6_ok.msh", tmp_path / "t6_inv.msh"
+    pg.write_text(valid_tri6)
+    pi.write_text(inv_tri6)
+    assert not mesh_equiv.mesh_equivalent("out.msh", pg, pi)
+
+
+def test_inp_elset_nset_and_vtk_cell_entity_ids_enforced(tmp_path):
+    """Safety item 6: removing INP *ELSET/*NSET or VTK CellEntityIds is rejected."""
+    inp_gold = (
+        "*NODE\n1, 0, 0, 0\n2, 1, 0, 0\n3, 1, 1, 0\n4, 0, 1, 0\n"
+        "*ELEMENT, type=CPS3, ELSET=Surface1\n1, 1, 2, 3\n2, 1, 3, 4\n"
+        "*ELSET, ELSET=PlatePhys\n1, 2\n"
+        "*NSET, NSET=LeftNodes\n1, 4\n"
+    )
+    inp_ok = (
+        "*NODE\n10, 0, 0, 0\n20, 1, 0, 0\n30, 1, 1, 0\n40, 0, 1, 0\n"
+        "*ELEMENT, type=CPS3, ELSET=Surface1\n5, 10, 20, 30\n6, 10, 30, 40\n"
+        "*ELSET, ELSET=PlatePhys\n5, 6\n"
+        "*NSET, NSET=LeftNodes\n10, 40\n"
+    )
+    inp_no_elset = inp_ok.replace("*ELSET, ELSET=PlatePhys\n5, 6\n", "")
+    inp_no_nset = inp_ok.replace("*NSET, NSET=LeftNodes\n10, 40\n", "")
+    pg, pok, pne, pnn = tmp_path / "g.inp", tmp_path / "ok.inp", tmp_path / "ne.inp", tmp_path / "nn.inp"
+    pg.write_text(inp_gold)
+    pok.write_text(inp_ok)
+    pne.write_text(inp_no_elset)
+    pnn.write_text(inp_no_nset)
+    assert mesh_equiv.mesh_equivalent("out.inp", pg, pok)
+    assert not mesh_equiv.mesh_equivalent("out.inp", pg, pne)
+    assert not mesh_equiv.mesh_equivalent("out.inp", pg, pnn)
+
+    vtk_gold = (
+        "# vtk DataFile Version 2.0\ntest\nASCII\nDATASET UNSTRUCTURED_GRID\n"
+        "POINTS 4 double\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n"
+        "CELLS 2 8\n3 0 1 2\n3 0 2 3\nCELL_TYPES 2\n5\n5\n"
+        "CELL_DATA 2\nSCALARS CellEntityIds int 1\nLOOKUP_TABLE default\n10\n10\n"
+    )
+    vtk_ok = (
+        "# vtk DataFile Version 2.0\ntest\nASCII\nDATASET UNSTRUCTURED_GRID\n"
+        "POINTS 4 double\n0 1 0\n0 0 0\n1 0 0\n1 1 0\n"
+        "CELLS 2 8\n3 1 2 3\n3 1 3 0\nCELL_TYPES 2\n5\n5\n"
+        "CELL_DATA 2\nSCALARS CellEntityIds int 1\nLOOKUP_TABLE default\n10\n10\n"
+    )
+    vtk_no_cd = vtk_ok.split("CELL_DATA")[0]
+    vg, vok, vno = tmp_path / "g.vtk", tmp_path / "ok.vtk", tmp_path / "no.vtk"
+    vg.write_text(vtk_gold)
+    vok.write_text(vtk_ok)
+    vno.write_text(vtk_no_cd)
+    assert mesh_equiv.mesh_equivalent("out.vtk", vg, vok)
+    assert not mesh_equiv.mesh_equivalent("out.vtk", vg, vno)
+
+
+def test_malformed_msh_missing_end_tag_or_header_count_mismatch_rejected(tmp_path):
+    """Safety item 7: missing $EndElements or bogus declared total count is rejected."""
+    g = _grid2d_partitioned_msh(6, 4, lambda i, j, k: 0, n_parts=0)
+    pg = tmp_path / "g.msh"
+    pg.write_text(g)
+
+    no_end = g.replace("$EndElements\n", "")
+    pne = tmp_path / "no_end.msh"
+    pne.write_text(no_end)
+    assert not mesh_equiv.mesh_equivalent("out.msh", pg, pne)
+
+    bad_hdr = g.replace("1 48 1 48\n", "1 1 1 48\n")
+    pbh = tmp_path / "bad_hdr.msh"
+    pbh.write_text(bad_hdr)
+    assert not mesh_equiv.mesh_equivalent("out.msh", pg, pbh)
+
+
+def test_mesh_gen_log_equivalent_rejects_failure_keywords_in_info_or_warning(tmp_path):
+    """Safety item 8: failure messages hidden inside Info/Warning lines are rejected."""
+    import compare
+
+    gl = tmp_path / "gold.log"
+    gl.write_text("Info : Meshing 3D...\nInfo : Done meshing 3D (Wall 0.1s)\n")
+    for bad_text in (
+        "Warning : mesh generation failed\n",
+        "Info : fatal error during tetrahedralization\n",
+        "Info : Meshing 3D...\nWarning : cannot recover boundary\n",
+    ):
+        cl = tmp_path / "cand.log"
+        cl.write_text(bad_text)
+        assert not mesh_equiv.mesh_gen_log_equivalent(gl, cl, compare.mask), bad_text
+
+
+def test_valid_quadratic_unv_tri6_and_inp_t3d3_canonicalized_and_accepted(tmp_path):
+    """Safety item 9: solver-native quadratic permutations (UNV tri6, INP T3D3) canonicalize cleanly."""
+    # UNV FE 42 (tri6) uses interleaved ordering [c0, m01, c1, m12, c2, m20]
+    unv_gold = (
+        "    -1\n  2411\n"
+        "1 1 1 11\n0.0 0.0 0.0\n"
+        "2 1 1 11\n1.0 0.0 0.0\n"
+        "3 1 1 11\n0.0 1.0 0.0\n"
+        "4 1 1 11\n0.5 0.0 0.0\n"
+        "5 1 1 11\n0.5 0.5 0.0\n"
+        "6 1 1 11\n0.0 0.5 0.0\n"
+        "    -1\n    -1\n  2412\n"
+        "1 42 1 1 7 6\n1 4 2 5 3 6\n"
+        "    -1\n"
+    )
+    unv_renum = (
+        "    -1\n  2411\n"
+        "11 1 1 11\n0.0 0.0 0.0\n"
+        "12 1 1 11\n1.0 0.0 0.0\n"
+        "13 1 1 11\n0.0 1.0 0.0\n"
+        "14 1 1 11\n0.5 0.0 0.0\n"
+        "15 1 1 11\n0.5 0.5 0.0\n"
+        "16 1 1 11\n0.0 0.5 0.0\n"
+        "    -1\n    -1\n  2412\n"
+        "9 42 1 1 7 6\n11 14 12 15 13 16\n"
+        "    -1\n"
+    )
+    unv_inv = unv_renum.replace("14 1 1 11\n0.5 0.0 0.0\n", "14 1 1 11\n0.1 0.0 0.0\n")
+    ug, ur, ui = tmp_path / "g.unv", tmp_path / "r.unv", tmp_path / "i.unv"
+    ug.write_text(unv_gold)
+    ur.write_text(unv_renum)
+    ui.write_text(unv_inv)
+    assert mesh_equiv.mesh_equivalent("out.unv", ug, ur)
+    assert not mesh_equiv.mesh_equivalent("out.unv", ug, ui)
+
+    # INP T3D3 uses [n0, n_mid, n1]
+    inp_line_gold = (
+        "*NODE\n1, 0, 0, 0\n2, 1, 0, 0\n3, 0.5, 0, 0\n"
+        "*ELEMENT, type=T3D3\n1, 1, 3, 2\n"
+    )
+    inp_line_renum = (
+        "*NODE\n10, 0, 0, 0\n20, 1, 0, 0\n30, 0.5, 0, 0\n"
+        "*ELEMENT, type=T3D3\n5, 10, 30, 20\n"
+    )
+    lg, lr = tmp_path / "gl.inp", tmp_path / "rl.inp"
+    lg.write_text(inp_line_gold)
+    lr.write_text(inp_line_renum)
+    assert mesh_equiv.mesh_equivalent("out.inp", lg, lr)
+
