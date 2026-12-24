@@ -923,3 +923,45 @@ def test_mesh_render_equivalence_allows_interior_edges_rejects_chrome_color_shif
     assert compare._compare_rgba_mesh_render(rb_gold, rb_swapped, w, h, vp) is False
 
 
+def test_qa12_onelab_db_and_json_work_path_normalization(tmp_path):
+    """QA-12: native ONELAB `.db` length-prefixed path records and `.db.json` creation dates
+    compare equal across different /work/<case_id>/ lengths while rejecting real value changes."""
+    def _make_db(work_dir: str, param_val: str, date_str: str) -> bytes:
+        p1 = b"\x00".join([
+            b"1.3", b"string", b"Gmsh/Model absolute path", b"", b"", b"0", b"0", b"1", b"0",
+            b"1", b"Gmsh", b"1", f"{work_dir}/case.geo".encode(), b"0", b"0",
+        ])
+        p2 = b"\x00".join([
+            b"1.3", b"number", b"Parameters/n", b"", b"", b"0", b"1", b"0", b"0",
+            b"1", b"Gmsh", b"1", param_val.encode(), b"0", b"0",
+        ])
+        return (
+            f"ONELAB database created by Gmsh on {date_str}\n".encode()
+            + f"{len(p1)} ".encode() + p1 + b"\n"
+            + f"{len(p2)} ".encode() + p2 + b"\n"
+        )
+
+    db_gold = _make_db("/work/f_geo__onelab_run_automesh", "4.0", "Thu Dec 24 08:00:00 2026")
+    db_cand = _make_db("/work/f_geo__onelab_run_automesh_a1b2c3d4e5f6", "4.000000001", "Thu Dec 24 08:01:05 2026")
+    db_diff = _make_db("/work/f_geo__onelab_run_automesh_a1b2c3d4e5f6", "9.0", "Thu Dec 24 08:01:05 2026")
+    db_bad_len = db_cand.replace(f"{len(db_cand.splitlines()[1].split(b' ', 1)[1])} ".encode(), b"999 ", 1)
+
+    assert same(tmp_path, "case.db", db_gold, db_cand)
+    assert not same(tmp_path, "case.db", db_gold, db_diff)
+    assert not same(tmp_path, "case.db", db_gold, db_bad_len)
+
+    # ONELAB JSON: quoted "date" timestamp is normalized, while other quoted strings stay strict
+    j_gold = (
+        b'{ "onelab":{\n'
+        b'  "creator":"Gmsh",\n'
+        b'  "date":"Thu Dec 24 08:00:00 2026",\n'
+        b'  "version":"1.3",\n'
+        b'  "parameters":[ { "name":"label", "values":["alpha"] } ]\n} }\n'
+    )
+    j_cand = j_gold.replace(b"08:00:00", b"09:12:34")
+    j_bad = j_gold.replace(b'"alpha"', b'"beta"')
+    assert same(tmp_path, "case.db.json", j_gold, j_cand)
+    assert not same(tmp_path, "case.db.json", j_gold, j_bad)
+
+
+

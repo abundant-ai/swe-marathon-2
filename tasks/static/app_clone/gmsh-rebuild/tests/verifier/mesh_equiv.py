@@ -146,6 +146,18 @@ _SURF_CORNER_COUNT: dict[int, int] = {
     **{t: 4 for t in _MSH_QUAD_TYPES},
 }
 
+_PRIMARY_CORNER_COUNT: dict[int, int] = {
+    15: 1, 133: 1,
+    **{t: 2 for t in _MSH_LINE_TYPES},
+    **{t: 3 for t in _MSH_TRI_TYPES},
+    **{t: 4 for t in _MSH_QUAD_TYPES},
+    **{t: 4 for t in _MSH_TET_TYPES},
+    **{t: 8 for t in _MSH_HEX_TYPES},
+    **{t: 6 for t in _MSH_PRISM_TYPES},
+    **{t: 5 for t in _MSH_PYR_TYPES},
+    140: 4,
+}
+
 # Solver element-type mappings (Abaqus INP, I-DEAS UNV, Legacy VTK) -> equivalent MSH type
 _INP_TO_MSH: dict[str, int] = {
     "T3D2": 1, "B31": 1, "T2D2": 1, "B21": 1,
@@ -1193,7 +1205,7 @@ class ParsedMesh:
     named_elsets: dict[str, tuple[int, float, list[float] | None]] = field(default_factory=dict)
     named_nsets: dict[str, tuple[int, list[float] | None]] = field(default_factory=dict)
     vtk_cell_scalars: set[str] = field(default_factory=set)
-    periodic_links: dict[tuple[int, int, int], tuple[tuple[float, ...] | None, int]] = field(default_factory=dict)
+    periodic_links: dict[tuple[int, int, int], tuple[tuple[float, ...] | None, int, bool]] = field(default_factory=dict)
     n_partitions: int = 0
     part_elem_counts: dict[int, int] = field(default_factory=dict)
     part_balance_ratio: float | None = None
@@ -1238,7 +1250,7 @@ def _finalize_mesh(
     part_parent: dict[tuple[int, int], tuple[int, int]],
     errors: list[str],
     solver_codes: set[str] | None = None,
-    entity_node_counts: dict[tuple[int, int], int] | None = None,
+    entity_nodes: dict[tuple[int, int], set[int]] | None = None,
     named_elsets: dict[str, tuple[int, float, list[float] | None]] | None = None,
     named_nsets: dict[str, tuple[int, list[float] | None]] | None = None,
     vtk_cell_scalars: set[str] | None = None,
@@ -1246,7 +1258,7 @@ def _finalize_mesh(
     entity_points: dict[int, tuple[float, float, float]] | None = None,
     entity_bounds: dict[tuple[int, int], tuple[float, float, float, float, float, float]] | None = None,
     entity_bnd_tags: dict[tuple[int, int], frozenset[int]] | None = None,
-    elem_by_tag: dict[int, tuple[int, list[int], tuple[int, ...]]] | None = None,
+    elem_by_tag: dict[int, tuple[int, int, list[int], tuple[int, ...]]] | None = None,
     ghost_records: list[tuple[int, int, tuple[int, ...]]] | None = None,
     ghost_elem_count_override: int | None = None,
     stl_signed_vol: float = 0.0,
@@ -1296,7 +1308,9 @@ def _finalize_mesh(
     boundary_edges: set[tuple[int, int]] = set()
     curved_boundary_edges: set[tuple[int, int]] = set()
     all_curved_edges: set[tuple[int, int]] = set()
-    seen_conn: set[tuple[int, tuple[int, ...]]] = set()
+    seen_conn_by_dim: dict[int, dict[tuple[int, tuple[int, ...]], list[tuple[int, tuple[int, int], tuple[int, ...]]]]] = {}
+    primary_nodes: set[int] = set()
+    elem_nodes_by_ent: dict[tuple[int, int], set[int]] = {}
     qualities_by_dim: dict[int, list[float]] = {}
 
     for edim, etag_ent, etype, ns, ptags, owners in raw_elems:
@@ -1313,13 +1327,15 @@ def _finalize_mesh(
         if any(nid not in nodes for nid in ns):
             errors.append(f"element type {etype} references missing node")
             continue
-        ckey = (etype, tuple(sorted(ns)))
-        if ckey in seen_conn:
-            errors.append(f"duplicate element connectivity for type {etype}")
-            continue
-        seen_conn.add(ckey)
-
         elem_dim = _MSH_DIM.get(etype, edim)
+        ckey = (etype, tuple(sorted(ns)))
+        seen_conn_by_dim.setdefault(elem_dim, {}).setdefault(ckey, []).append(
+            (etag_ent, part_parent.get((edim, etag_ent), (-1, -1)), owners)
+        )
+        n_prim = _PRIMARY_CORNER_COUNT.get(etype, len(ns))
+        primary_nodes.update(ns[:n_prim])
+        if etag_ent != 0:
+            elem_nodes_by_ent.setdefault((elem_dim, etag_ent), set()).update(ns)
         pm.elem_counts[etype] = pm.elem_counts.get(etype, 0) + 1
         pm.present_dims.add(elem_dim)
         pm.dim_orders.setdefault(elem_dim, set()).add((_MSH_ORDER.get(etype, 1), etype in _MSH_INCOMPLETE))
@@ -1436,6 +1452,25 @@ def _finalize_mesh(
             pm.quality_mean = sum(top_q) / len(top_q)
             pm.quality_min = min(top_q)
 
+    # Duplicate element connectivity check (QA-13): strictly reject duplicates for top-dimensional
+    # cells, unpartitioned meshes, repeated records on the same entity, or identical (parent, owners);
+    # allow distinct lower-dimensional partitioned boundary/interface entities with different parents/owners.
+    for edim_k, cmap in seen_conn_by_dim.items():
+        for (etype_k, _sn), entries in cmap.items():
+            if len(entries) <= 1:
+                continue
+            if edim_k == pm.max_dim or n_partitions == 0:
+                errors.append(f"duplicate element connectivity for type {etype_k}")
+            else:
+                ents_seen: set[int] = set()
+                meta_seen: set[tuple[tuple[int, int], tuple[int, ...]]] = set()
+                for ent_k, par_k, own_k in entries:
+                    if ent_k in ents_seen or (par_k, own_k) in meta_seen:
+                        errors.append(f"duplicate element connectivity for type {etype_k}")
+                        break
+                    ents_seen.add(ent_k)
+                    meta_seen.add((par_k, own_k))
+
     pm.curved_mid_edges = len(curved_boundary_edges) if boundary_edges else len(all_curved_edges)
     pm.physical_stats = {k: (v[0], v[1], v[2]) for k, v in phys_accum.items()}
 
@@ -1483,7 +1518,7 @@ def _finalize_mesh(
         )
         pm.outer_tri_bvh_3d, pm.outer_sample_pts_3d = _build_vol_outer_tri_data(elements_by_dim[3], nodes)
 
-    # Periodic node-pair and affine-matrix validation
+    # Periodic node-pair, slave-closure, unique-master, high-order policy, and affine validation (QA-11)
     per_tol = max(1e-5, 1e-3 * diag)
     for pdim, slave_ent, master_ent, affine, pairs in periodic_raw:
         if affine is not None:
@@ -1491,11 +1526,16 @@ def _finalize_mesh(
                 errors.append(f"non-finite or malformed periodic affine matrix for ({pdim}, {slave_ent}, {master_ent})")
                 continue
         seen_slaves: set[int] = set()
+        seen_masters: set[int] = set()
         for sn, mn in pairs:
             if sn in seen_slaves:
                 errors.append(f"duplicate slave node {sn} in periodic link ({pdim}, {slave_ent}, {master_ent})")
                 break
+            if mn in seen_masters:
+                errors.append(f"duplicate master node {mn} in periodic link ({pdim}, {slave_ent}, {master_ent})")
+                break
             seen_slaves.add(sn)
+            seen_masters.add(mn)
             if sn not in nodes or mn not in nodes:
                 errors.append(f"periodic pair ({sn}, {mn}) references missing node")
                 break
@@ -1508,14 +1548,40 @@ def _finalize_mesh(
                 if not math.isfinite(d_per) or d_per > per_tol:
                     errors.append(f"periodic node pair ({sn}, {mn}) violates affine transform")
                     break
-        if entity_node_counts is not None:
-            slave_ent_nodes = entity_node_counts.get((pdim, slave_ent), 0)
-            if slave_ent_nodes > 0 and len(pairs) < slave_ent_nodes:
+        ent_n = entity_nodes.get((pdim, slave_ent), set()) if entity_nodes is not None else set()
+        closure_n = elem_nodes_by_ent.get((pdim, slave_ent), set())
+        all_slave_n = ent_n | closure_n
+        if all_slave_n:
+            req_primary = (all_slave_n & primary_nodes) if primary_nodes else all_slave_n
+            ho_slave = (all_slave_n - primary_nodes) if primary_nodes else set()
+            missing_primary = req_primary - seen_slaves
+            if missing_primary:
                 errors.append(
-                    f"periodic link ({pdim}, {slave_ent}, {master_ent}) lists only {len(pairs)} pairs "
-                    f"for {slave_ent_nodes} slave entity nodes"
+                    f"periodic link ({pdim}, {slave_ent}, {master_ent}) omits {len(missing_primary)} "
+                    f"required primary slave node(s)"
                 )
-        pm.periodic_links[(pdim, slave_ent, master_ent)] = (affine, len(pairs))
+            paired_ho = seen_slaves & ho_slave
+            covers_ho = bool(ho_slave and ho_slave <= seen_slaves)
+            if paired_ho and not covers_ho:
+                errors.append(
+                    f"periodic link ({pdim}, {slave_ent}, {master_ent}) omits {len(ho_slave - seen_slaves)} "
+                    f"high-order slave node(s)"
+                )
+        else:
+            covers_ho = False
+        master_all_n = (
+            (entity_nodes.get((pdim, master_ent), set()) if entity_nodes is not None else set())
+            | elem_nodes_by_ent.get((pdim, master_ent), set())
+        )
+        if master_all_n and not (seen_masters <= master_all_n):
+            # Only enforce when master entity's closure is present in this file
+            extra_m = seen_masters - master_all_n
+            if len(extra_m) > 0 and (pdim, master_ent) in elem_nodes_by_ent:
+                errors.append(
+                    f"periodic link ({pdim}, {slave_ent}, {master_ent}) maps {len(extra_m)} "
+                    f"node(s) outside master entity"
+                )
+        pm.periodic_links[(pdim, slave_ent, master_ent)] = (affine, len(pairs), covers_ho)
 
     # Partition ownership, balance, and connectivity checks
     if n_partitions > 0 and elements_by_dim:
@@ -1540,7 +1606,8 @@ def _finalize_mesh(
             vals_c = list(pm.part_elem_counts.values())
             pm.part_balance_ratio = max(vals_c) / min(vals_c) if min(vals_c) > 0 else None
 
-        # Validate MSH 4.x $GhostElements records (ownership, partition range, and node adjacency)
+        # Validate MSH 4.x $GhostElements records (QA-04: unique top-dim element tags, valid owner &
+        # neighbor partitions, node adjacency, AND complete coverage of every face-adjacent interface)
         if ghost_records is not None:
             pm.ghost_elem_count = len(ghost_records)
             if ghost_records:
@@ -1550,12 +1617,22 @@ def _finalize_mesh(
                     for _et, pns in part_dim_elems.get((md, pid), ()):
                         pnodes.update(pns)
                     part_nodes[pid] = pnodes
+                seen_ghost_etags: set[int] = set()
+                ghost_map: dict[int, set[int]] = {}
+                dup_ghosts = 0
                 bad_ghosts = 0
                 for getag, owner_p, gparts in ghost_records:
+                    if getag in seen_ghost_etags:
+                        dup_ghosts += 1
+                        continue
+                    seen_ghost_etags.add(getag)
                     if elem_by_tag is None or getag not in elem_by_tag:
                         bad_ghosts += 1
                         continue
-                    _gedim, gns, gowners = elem_by_tag[getag]
+                    gedim, _getype, gns, gowners = elem_by_tag[getag]
+                    if gedim != md:
+                        bad_ghosts += 1
+                        continue
                     if not (1 <= owner_p <= n_partitions) or (gowners and owner_p not in gowners):
                         bad_ghosts += 1
                         continue
@@ -1568,8 +1645,36 @@ def _finalize_mesh(
                         for gp in gparts
                     ):
                         bad_ghosts += 1
+                        continue
+                    ghost_map[getag] = set(gparts)
+                if dup_ghosts > 0:
+                    errors.append(f"{dup_ghosts} duplicate element tag(s) in $GhostElements")
                 if bad_ghosts > 0:
                     errors.append(f"{bad_ghosts} invalid or non-adjacent $GhostElements record(s)")
+                # Interface completeness: every top-dim element sharing a face across a partition boundary
+                # MUST be listed as a ghost for the neighbor partition sharing that face.
+                if elem_by_tag is not None and md in (2, 3):
+                    face_to_elems: dict[tuple[int, ...], list[tuple[int, int]]] = {}
+                    for etag_t, (ed_t, et_t, ns_t, own_t) in elem_by_tag.items():
+                        if ed_t != md or len(own_t) != 1:
+                            continue
+                        faces_t = _ELEM_FACES.get(et_t)
+                        if not faces_t:
+                            continue
+                        op = own_t[0]
+                        for f in faces_t:
+                            fkey = tuple(sorted(ns_t[k] for k in f))
+                            face_to_elems.setdefault(fkey, []).append((etag_t, op))
+                    missing_ifaces = 0
+                    for inc in face_to_elems.values():
+                        if len(inc) == 2 and inc[0][1] != inc[1][1]:
+                            (e0, p0), (e1, p1) = inc[0], inc[1]
+                            if p1 not in ghost_map.get(e0, ()):
+                                missing_ifaces += 1
+                            if p0 not in ghost_map.get(e1, ()):
+                                missing_ifaces += 1
+                    if missing_ifaces > 0:
+                        errors.append(f"$GhostElements omits {missing_ifaces} required cross-partition interface ghost(s)")
         elif ghost_elem_count_override is not None:
             pm.ghost_elem_count = ghost_elem_count_override
 
@@ -1594,9 +1699,9 @@ def _parse_msh41_ascii(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | N
     entity_points: dict[int, tuple[float, float, float]] = {}
     entity_bounds: dict[tuple[int, int], tuple[float, float, float, float, float, float]] = {}
     entity_bnd_tags: dict[tuple[int, int], frozenset[int]] = {}
-    entity_node_counts: dict[tuple[int, int], int] = {}
+    entity_nodes: dict[tuple[int, int], set[int]] = {}
     unsupported_data_sections: set[str] = set()
-    elem_by_tag: dict[int, tuple[int, list[int], tuple[int, ...]]] = {}
+    elem_by_tag: dict[int, tuple[int, int, list[int], tuple[int, ...]]] = {}
     ghost_records: list[tuple[int, int, tuple[int, ...]]] = []
     has_entities = False
     has_parametric = False
@@ -1764,12 +1869,13 @@ def _parse_msh41_ascii(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | N
                     if n < 0:
                         errors.append("negative $Nodes block count")
                         n = 0
-                    entity_node_counts[(edim, etag)] = entity_node_counts.get((edim, etag), 0) + n
+                    ent_nset = entity_nodes.setdefault((edim, etag), set())
                     if param:
                         has_parametric = True
                     i += 1
                     if ver >= 4.1:
                         tags = [int(lines[i + k]) for k in range(n)]
+                        ent_nset.update(tags)
                         i += n
                         for k, tag in enumerate(tags):
                             if tag <= 0 or not (min_ntag <= tag <= max_ntag):
@@ -1787,6 +1893,7 @@ def _parse_msh41_ascii(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | N
                         for k in range(n):
                             parts = lines[i + k].split()
                             tag = int(parts[0])
+                            ent_nset.add(tag)
                             cs = [float(v) for v in parts[1:4]]
                             if not all(math.isfinite(c) for c in cs):
                                 errors.append(f"invalid coords for node {tag}")
@@ -1832,7 +1939,7 @@ def _parse_msh41_ascii(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | N
                         if etag <= 0 or etag in seen_etags or not (min_etag <= etag <= max_etag):
                             errors.append(f"invalid/duplicate/out-of-bounds element tag {etag}")
                         seen_etags.add(etag)
-                        elem_by_tag[etag] = (edim, ns, b_owners)
+                        elem_by_tag[etag] = (edim, etype, ns, b_owners)
                         raw_elems.append((edim, etag_ent, etype, ns, b_ptags, b_owners))
                         parsed_elems += 1
                     i += n
@@ -1909,7 +2016,7 @@ def _parse_msh41_ascii(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | N
         part_vol_bound_surfs=part_vol_bound_surfs,
         part_parent=part_parent,
         errors=errors,
-        entity_node_counts=entity_node_counts,
+        entity_nodes=entity_nodes,
         unsupported_data_sections=unsupported_data_sections,
         entity_points=entity_points,
         entity_bounds=entity_bounds,
@@ -1951,9 +2058,9 @@ def _parse_msh41_binary(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | 
     entity_points: dict[int, tuple[float, float, float]] = {}
     entity_bounds: dict[tuple[int, int], tuple[float, float, float, float, float, float]] = {}
     entity_bnd_tags: dict[tuple[int, int], frozenset[int]] = {}
-    entity_node_counts: dict[tuple[int, int], int] = {}
+    entity_nodes: dict[tuple[int, int], set[int]] = {}
     unsupported_data_sections: set[str] = set()
-    elem_by_tag: dict[int, tuple[int, list[int], tuple[int, ...]]] = {}
+    elem_by_tag: dict[int, tuple[int, int, list[int], tuple[int, ...]]] = {}
     ghost_records: list[tuple[int, int, tuple[int, ...]]] = []
     has_entities = False
     has_parametric = False
@@ -2071,10 +2178,10 @@ def _parse_msh41_binary(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | 
                 for _ in range(nb_blocks):
                     edim, etag_ent, param = rfmt("3i")
                     (n,) = rfmt(zf)
-                    entity_node_counts[(edim, etag_ent)] = entity_node_counts.get((edim, etag_ent), 0) + n
                     if param:
                         has_parametric = True
                     tags = rfmt(f"{n}{zf}") if n else ()
+                    entity_nodes.setdefault((edim, etag_ent), set()).update(tags)
                     stride = 3 + (edim if param else 0)
                     coords = struct.unpack(f"<{n * stride}d", take(n * stride * 8)) if n else ()
                     for k, tag in enumerate(tags):
@@ -2112,7 +2219,7 @@ def _parse_msh41_binary(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | 
                         if etag <= 0 or etag in seen_etags or not (mint <= etag <= maxt):
                             errors.append(f"invalid/duplicate binary element tag {etag}")
                         seen_etags.add(etag)
-                        elem_by_tag[etag] = (edim, ns, b_owners)
+                        elem_by_tag[etag] = (edim, etype, ns, b_owners)
                         raw_elems.append((edim, etag_ent, etype, ns, b_ptags, b_owners))
                         parsed_elems += 1
                 if parsed_elems != total_elems:
@@ -2162,7 +2269,7 @@ def _parse_msh41_binary(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | 
         part_vol_bound_surfs=part_vol_bound_surfs,
         part_parent=part_parent,
         errors=errors,
-        entity_node_counts=entity_node_counts,
+        entity_nodes=entity_nodes,
         unsupported_data_sections=unsupported_data_sections,
         entity_points=entity_points,
         entity_bounds=entity_bounds,
@@ -3694,11 +3801,13 @@ def mesh_equivalent(name: str, gold_path: Path, cand_path: Path) -> bool:
         if gbb is not None and (cbb is None or not _bbox_close(gbb, cbb, max(1e-4, 1e-2 * diag))):
             return False
 
-    # 7. Periodic constraints: matching entity links, finite affine transforms, and non-degenerate pair counts
+    # 7. Periodic constraints: matching entity links, finite affine transforms, high-order policy, and pair counts
     if set(g.periodic_links) != set(c.periodic_links):
         return False
-    for lkey, (g_aff, g_np) in g.periodic_links.items():
-        c_aff, c_np = c.periodic_links[lkey]
+    for lkey, (g_aff, g_np, g_ho) in g.periodic_links.items():
+        c_aff, c_np, c_ho = c.periodic_links[lkey]
+        if g_ho != c_ho:
+            return False
         if not _periodic_pair_count_close(lkey[0], g_np, c_np):
             return False
         if (g_aff is None) != (c_aff is None):
@@ -3909,7 +4018,7 @@ _GMSH_INFO_LINE = re.compile(rb"^Info\s*:\s*(.*)$")
 _GMSH_WARN_LINE = re.compile(rb"^Warning\s*:\s*(.*)$")
 _GMSH_ERROR_LINE = re.compile(rb"^Error\s*:")
 _LOG_FAILURE_KW = re.compile(
-    rb"\b(?:fail(?:ed|ure|ing)?|fatal|error|abort(?:ed|ing)?|cannot|invalid|crash(?:ed)?|exception|unable)\b",
+    rb"\b(?:fail(?:ed|ure|ing)?|fatal|error|abort(?:ed|ing)?|cannot|invalid|crash(?:ed)?|exception|unable|not\s+writing)\b",
     re.I,
 )
 _LOG_STAGE_PATS: tuple[tuple[re.Pattern[bytes], str], ...] = (
@@ -3928,14 +4037,16 @@ _LOG_STAGE_PATS: tuple[tuple[re.Pattern[bytes], str], ...] = (
     (re.compile(rb"^Refining mesh\b"), "refining"),
     (re.compile(rb"^Done refining mesh\b"), "done_refining"),
 )
-_LOG_IO_PAT = re.compile(rb"^(Reading|Writing)\s+'([^']+)'")
-_LOG_NUM_MASK = re.compile(rb"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?")
+_LOG_IO_PAT = re.compile(rb"^(Reading|Done reading|Writing|Done writing)\s+'([^']+)'")
+_LOG_COUNT_SUMMARY_PAT = re.compile(rb"^(\d+)\s+nodes\s+(\d+)\s+elements\b")
 
 
-def _extract_log_events(lines: list[bytes]) -> tuple[set[str], set[bytes]]:
-    """Extract required stage/I/O events and normalized Warning signatures from masked Gmsh log lines."""
-    events: set[str] = set()
+def _extract_log_events(lines: list[bytes]) -> tuple[list[str], set[bytes], list[tuple[int, int]]]:
+    """Extract ordered stage/I/O start+completion events, normalized Warning signatures
+    (preserving entity tags/arguments), and reported node/element counts from masked Gmsh logs."""
+    events: list[str] = []
     warnings: set[bytes] = set()
+    counts: list[tuple[int, int]] = []
     for ln in lines:
         mi = _GMSH_INFO_LINE.match(ln)
         if mi:
@@ -3943,27 +4054,41 @@ def _extract_log_events(lines: list[bytes]) -> tuple[set[str], set[bytes]]:
             for rx, label in _LOG_STAGE_PATS:
                 ms = rx.match(body)
                 if ms:
-                    events.add(f"{label}:{ms.group(1).decode('ascii')}" if ms.lastindex else label)
+                    events.append(f"{label}:{ms.group(1).decode('ascii')}" if ms.lastindex else label)
                     break
             mio = _LOG_IO_PAT.match(body)
             if mio:
-                verb = mio.group(1).decode("ascii").lower()
+                verb = mio.group(1).decode("ascii").lower().replace(" ", "_")
                 fname = Path(mio.group(2).decode("utf-8", "replace")).name
-                events.add(f"io:{verb}:{fname}")
+                events.append(f"io:{verb}:{fname}")
+            mc = _LOG_COUNT_SUMMARY_PAT.match(body)
+            if mc:
+                counts.append((int(mc.group(1)), int(mc.group(2))))
             continue
         mw = _GMSH_WARN_LINE.match(ln)
         if mw:
-            wbody = _LOG_NUM_MASK.sub(b"N", mw.group(1).strip())
-            warnings.add(re.sub(rb"\s+", b" ", wbody))
-    return events, warnings
+            warnings.add(re.sub(rb"\s+", b" ", mw.group(1).strip()))
+    return events, warnings, counts
 
 
-def mesh_gen_log_equivalent(gold_log: Path, cand_log: Path, mask_fn) -> bool:
-    """Compare terminal logs for a case where an independent mesher produced an equivalent mesh:
+def _is_ordered_subseq(need: list[str], have: list[str]) -> bool:
+    it = iter(have)
+    return all(ev in it for ev in need)
+
+
+def mesh_gen_log_equivalent(
+    gold_log: Path,
+    cand_log: Path,
+    mask_fn,
+    cand_mesh_counts: tuple[int, int] | None = None,
+) -> bool:
+    """Compare terminal/redirected logs for a case where an independent mesher produced an equivalent mesh:
     - Error presence must match;
-    - Failure-keyword Info/Warning lines may not be introduced;
-    - Meaningful meshing stage transitions and Reading/Writing I/O events present in gold must occur;
-    - Normalized Warning messages must match gold (rejecting dropped or spurious warnings);
+    - Failure-keyword Info/Warning lines (including 'Not writing') may not be introduced;
+    - Ordered meshing stage starts/completions and Reading/Done reading/Writing/Done writing I/O
+      events present in gold must occur in the same order in candidate;
+    - Warning messages (preserving stable entity tags/arguments) must match gold;
+    - Reported `N nodes M elements` counts must not contradict the candidate's own written mesh;
     - All non-Info/Warning script output lines (e.g. `step1_rc=0`) must match verbatim."""
     try:
         ga = mask_fn(gold_log.read_bytes())
@@ -3982,12 +4107,22 @@ def mesh_gen_log_equivalent(gold_log: Path, cand_log: Path, mask_fn) -> bool:
     c_fail_iw = {ln for ln in clines if _GMSH_INFO_WARN_LINE.match(ln) and _LOG_FAILURE_KW.search(ln)}
     if not (c_fail_iw <= g_fail_iw):
         return False
-    g_events, g_warns = _extract_log_events(glines)
-    c_events, c_warns = _extract_log_events(clines)
-    if not (g_events <= c_events):
+    g_events, g_warns, g_counts = _extract_log_events(glines)
+    c_events, c_warns, c_counts = _extract_log_events(clines)
+    if not _is_ordered_subseq(g_events, c_events):
         return False
     if g_warns != c_warns:
         return False
+    if g_counts and any(n > 0 and m > 0 for n, m in g_counts):
+        if c_counts and (c_counts[-1][0] <= 0 or c_counts[-1][1] <= 0):
+            return False
+    if cand_mesh_counts is not None and c_counts:
+        cm_n, cm_e = cand_mesh_counts
+        rn, rm = c_counts[-1]
+        if cm_n > 0 and (rn <= 0 or rn < int(0.5 * cm_n)):
+            return False
+        if cm_e > 0 and (rm <= 0 or rm < int(0.5 * cm_e)):
+            return False
     g_non_info = [ln for ln in glines if not _GMSH_INFO_WARN_LINE.match(ln)]
     c_non_info = [ln for ln in clines if not _GMSH_INFO_WARN_LINE.match(ln)]
     return g_non_info == c_non_info

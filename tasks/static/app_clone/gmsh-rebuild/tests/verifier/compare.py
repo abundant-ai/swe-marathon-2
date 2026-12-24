@@ -132,6 +132,15 @@ _GLOBAL_MASKS = [
         ),
         rb"\1DATE",
     ),
+    (
+        re.compile(
+            rb'^([ \t]*"date"\s*:\s*")'
+            rb"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d [\d:]{8} \d{4}"
+            rb'(")',
+            re.M,
+        ),
+        rb"\1DATE\2",
+    ),
     (re.compile(rb"/(?:private/var/folders/[^/]+/[^/]+/T|tmp)/tmp[._]?\w+"), b"/tmp/X"),
     # STEP FILE_NAME: normalize only argument 1 (file path/name) and argument 2 (timestamp),
     # preserving author, organization, preprocessor version, originating system and authorization
@@ -384,7 +393,72 @@ def vtk_close(a: bytes, b: bytes) -> bool:
         return False
 
 
-BINARY_FORMATS = {".msh": msh_close, ".stl": stl_close, ".vtk": vtk_close}
+_ONELAB_DB_HDR = re.compile(
+    rb"^ONELAB database created by [^\r\n]* on "
+    rb"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d [\d:]{8} \d{4}\r?\n"
+)
+_ONELAB_DB_REC_LEN = re.compile(rb"(\d+) ")
+_ONELAB_PATH_MASKS = [
+    (re.compile(rb"/work/[\w.+-]+/"), b""),
+    (re.compile(rb"/tmp/case-homes/[\w.+-]+/"), b"/tmp/case-homes/CASE/"),
+    (re.compile(rb"/(?:private/var/folders/[^/]+/[^/]+/T|tmp)/tmp[._]?\w+"), b"/tmp/X"),
+    (re.compile(rb"/(?:opt/gold|app/rebuild)/(?:bin|lib)\b"), b"GMSH_PREFIX"),
+]
+
+
+def _parse_onelab_db(data: bytes) -> list[list[bytes]] | None:
+    """Parse native Gmsh ONELAB length-prefixed `.db` records (onelab::parameter::toFile).
+    Validates each record's declared byte length, normalizes only the trial working-directory /
+    temp path prefixes inside payloads (never arbitrary strings), and returns per-record NUL fields."""
+    pos = 0
+    m_hdr = _ONELAB_DB_HDR.match(data)
+    if m_hdr:
+        pos = m_hdr.end()
+    recs: list[list[bytes]] = []
+    n = len(data)
+    while pos < n:
+        if data[pos:pos + 1] in (b"\r", b"\n"):
+            pos += 1
+            continue
+        m_len = _ONELAB_DB_REC_LEN.match(data, pos)
+        if not m_len:
+            return None
+        rlen = int(m_len.group(1))
+        pos = m_len.end()
+        if rlen < 0 or pos + rlen > n:
+            return None
+        payload = data[pos:pos + rlen]
+        pos += rlen
+        if pos < n:
+            if data[pos:pos + 2] == b"\r\n":
+                pos += 2
+            elif data[pos:pos + 1] == b"\n":
+                pos += 1
+            else:
+                return None
+        for rx, rep in _ONELAB_PATH_MASKS:
+            payload = rx.sub(rep, payload)
+        recs.append(payload.split(b"\x00"))
+    return recs if recs else None
+
+
+def onelab_db_close(a: bytes, b: bytes) -> bool:
+    """Native ONELAB `.db` comparison: validates exact length-prefixed record framing, normalizes
+    only working-directory/temp path prefixes (and header creation date), and compares every
+    remaining NUL-separated field strictly (reals within numeric tolerance)."""
+    ra, rb = _parse_onelab_db(a), _parse_onelab_db(b)
+    if ra is None or rb is None or len(ra) != len(rb):
+        return False
+    for fa_list, fb_list in zip(ra, rb):
+        if len(fa_list) != len(fb_list):
+            return False
+        for fa, fb in zip(fa_list, fb_list):
+            if fa != fb and not numbers_close(fa, fb):
+                return False
+    return True
+
+
+BINARY_FORMATS = {".msh": msh_close, ".stl": stl_close, ".vtk": vtk_close, ".db": onelab_db_close}
 
 
 def is_text(name: str, data: bytes) -> bool:
@@ -1350,6 +1424,8 @@ def same_file(name: str, pa: Path, pb: Path) -> bool:
             return False
         if a == b:
             return True
+    if ext == ".db":
+        return onelab_db_close(a, b)
     if name != "<log>" and (BINARY.search(a) or BINARY.search(b)):
         # a binary file (meshes written with -bin) is never masked as text
         return ext in BINARY_FORMATS and BINARY_FORMATS[ext](a, b)

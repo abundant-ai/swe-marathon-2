@@ -53,6 +53,7 @@ from mesh_equiv import (  # noqa: E402
     allows_mesh_render_equivalence,
     mesh_equivalent,
     mesh_gen_log_equivalent,
+    parse_mesh,
 )
 
 WORK, HOMES, CTRL = Path("/work"), Path("/tmp/case-homes"), Path("/tmp/gmsh-ctrl")
@@ -696,6 +697,8 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
         skip.add("<log>")
     comps, unstable, failed = [], [], []
     has_eligible_mesh_comp = False
+    cand_mesh_counts: tuple[int, int] | None = None
+    gold_log_hint = fa.get("gmsh.log") if (is_gui_sess and "gmsh.log" in fa) else fa.get("<log>")
 
     def _cand_same(comp_name: str, gold_path: Path, cand_path: Path) -> bool:
         try:
@@ -733,9 +736,9 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
             or _cand_same(name, fb[name], fs[name])
             or (has_c and _cand_same(name, fc[name], fs[name]))
         )
-        mesh_ok = ok and allows_mesh_equivalence(c, name, gold_log=fa.get("<log>"))
+        mesh_ok = ok and allows_mesh_equivalence(c, name, gold_log=gold_log_hint)
         if not ok and name in fs and not (s / "TRUNCATED").exists():
-            if allows_mesh_equivalence(c, name, gold_log=fa.get("<log>")):
+            if allows_mesh_equivalence(c, name, gold_log=gold_log_hint):
                 ok = (
                     _cand_mesh_equiv(name, fa[name], fs[name])
                     or _cand_mesh_equiv(name, fb[name], fs[name])
@@ -743,7 +746,7 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
                 )
                 if ok:
                     mesh_ok = True
-            elif allows_mesh_render_equivalence(c, name, gold_log=fa.get("<log>")):
+            elif allows_mesh_render_equivalence(c, name, gold_log=gold_log_hint):
                 ok = (
                     _cand_mesh_render(name, fa[name], fs[name])
                     or _cand_mesh_render(name, fb[name], fs[name])
@@ -753,21 +756,35 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
                     mesh_ok = True
         if mesh_ok:
             has_eligible_mesh_comp = True
+            if cand_mesh_counts is None and name in fs:
+                try:
+                    pm_c = parse_mesh(name, fs[name])
+                    if pm_c is not None and pm_c.valid:
+                        cand_mesh_counts = (pm_c.n_nodes, sum(pm_c.elem_counts.values()))
+                except (ValueError, OSError):
+                    pass
         if not ok:
             failed.append(name)
-    if (
-        has_eligible_mesh_comp
-        and "<log>" in failed
-        and rs == ra == "0"
-        and "<log>" in fs
-        and not (s / "TRUNCATED").exists()
-        and (
-            mesh_gen_log_equivalent(fa["<log>"], fs["<log>"], mask)
-            or mesh_gen_log_equivalent(fb["<log>"], fs["<log>"], mask)
-            or (has_c and mesh_gen_log_equivalent(fc["<log>"], fs["<log>"], mask))
-        )
-    ):
-        failed.remove("<log>")
+    if has_eligible_mesh_comp and rs == ra == "0" and not (s / "TRUNCATED").exists():
+        for log_name in ("<log>", "gmsh.log"):
+            if (
+                log_name in failed
+                and log_name in fa
+                and log_name in fs
+                and (
+                    mesh_gen_log_equivalent(fa[log_name], fs[log_name], mask, cand_mesh_counts=cand_mesh_counts)
+                    or (
+                        log_name in fb
+                        and mesh_gen_log_equivalent(fb[log_name], fs[log_name], mask, cand_mesh_counts=cand_mesh_counts)
+                    )
+                    or (
+                        has_c
+                        and log_name in fc
+                        and mesh_gen_log_equivalent(fc[log_name], fs[log_name], mask, cand_mesh_counts=cand_mesh_counts)
+                    )
+                )
+            ):
+                failed.remove(log_name)
     # "The same files": a file only the submission wrote is a difference too. Each counts as one
     # failed component against the case's fixed number of components (those of the gold). Only
     # where all gold runs wrote the same set of files, so the set itself is stable.

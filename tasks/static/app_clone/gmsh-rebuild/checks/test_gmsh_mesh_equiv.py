@@ -944,28 +944,46 @@ def test_qa05_mesh_gen_log_requires_stages_and_warnings(tmp_path):
         "Info : Clean-room 1D complete\n"
         "Info : Done meshing 1D (Wall 0.03s)\n"
         "Info : Meshing 2D...\n"
-        "Warning : Skipping curve 9\n"
+        "Warning : Skipping curve 7\n"
         "Info : Clean-room 2D 512 tris\n"
         "Info : Done meshing 2D (Wall 0.04s)\n"
         "Info : Writing 'out.msh'\n"
+        "Info : Done writing 'out.msh'\n"
+        "Info : 8 nodes 17 elements\n"
         "step1_rc=0\n"
     )
-    gl, sl, nw, va = (tmp_path / n for n in ("g.log", "s.log", "nw.log", "va.log"))
-    gl.write_text(gold_log)
+    gold_log_full = gold_log.replace(
+        "Info : Writing 'out.msh'\n",
+        "Info : Writing 'out.msh'\nInfo : Done writing 'out.msh'\nInfo : 8 nodes 17 elements\n",
+    )
+    bad_warn_arg = valid_alt_log.replace("Warning : Skipping curve 7\n", "Warning : Skipping curve 9\n")
+    not_writing = valid_alt_log.replace("Info : Done writing 'out.msh'\n", "Info : Not writing 'out.msh'\n")
+    zero_counts = valid_alt_log.replace("Info : 8 nodes 17 elements\n", "Info : 0 nodes 0 elements\n")
+
+    gl, sl, nw, va, bwa, nw_io, zc = (
+        tmp_path / n for n in ("g.log", "s.log", "nw.log", "va.log", "bwa.log", "nw_io.log", "zc.log")
+    )
+    gl.write_text(gold_log_full)
     sl.write_text(stub_log)
     nw.write_text(no_warn_log)
     va.write_text(valid_alt_log)
+    bwa.write_text(bad_warn_arg)
+    nw_io.write_text(not_writing)
+    zc.write_text(zero_counts)
 
     assert not mesh_equiv.mesh_gen_log_equivalent(gl, sl, compare.mask)
     assert not mesh_equiv.mesh_gen_log_equivalent(gl, nw, compare.mask)
-    assert mesh_equiv.mesh_gen_log_equivalent(gl, va, compare.mask)
+    assert not mesh_equiv.mesh_gen_log_equivalent(gl, bwa, compare.mask)
+    assert not mesh_equiv.mesh_gen_log_equivalent(gl, nw_io, compare.mask)
+    assert not mesh_equiv.mesh_gen_log_equivalent(gl, zc, compare.mask, cand_mesh_counts=(8, 17))
+    assert mesh_equiv.mesh_gen_log_equivalent(gl, va, compare.mask, cand_mesh_counts=(8, 17))
 
     # Symmetry check: even when candidate mesh is byte-identical (passes strict same_file),
     # valid clean-room stage-equivalent log passes on eligible mesh-generation case!
     gold = _cube_5tet_msh(tag_offset=0)
     r_sym = _run_grade(
         tmp_path / "sym", "algo", "3d_a1_t5", gold, gold,
-        gold_log=gold_log, cand_log=valid_alt_log,
+        gold_log=gold_log_full, cand_log=valid_alt_log,
     )
     assert r_sym["score"] == 1.0 and r_sym["failed"] == []
 
@@ -1054,6 +1072,97 @@ def test_aud004_and_aud006_strict_ascii_stl_state_machine_and_orientation(tmp_pa
     pc_in.write_text(_cube_stl(flip=True))
     assert mesh_equiv.mesh_equivalent("out.stl", pc_out, pc_out)
     assert not mesh_equiv.mesh_equivalent("out.stl", pc_out, pc_in)
+
+
+def test_qa13_partition_lower_dim_edge_sharing_and_qa04_ghost_uniqueness(tmp_path):
+    """QA-13 & QA-04: allow distinct lower-dim partitioned interface curves sharing an edge with
+    different parents/owners, reject duplicate top-dim cells, and reject duplicate/incomplete ghosts."""
+    # Two adjacent partitioned 2D triangles (part 1 & part 2) plus two distinct curve entities
+    # (curve 45 with parent (1,8) and curve 102 with parent (2,2)) sharing edge (1, 3)
+    part_shared_edge = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$PartitionedEntities\n2\n0\n0 2 2 0\n"
+        "45 1 8 1 1 0 0 0 1 1 0 0 0\n"
+        "102 2 2 2 1 2 0 0 0 1 1 0 0 0\n"
+        "1 2 1 1 1 0 0 0 1 1 0 0 0\n"
+        "2 2 1 1 2 0 0 0 1 1 0 0 0\n"
+        "$EndPartitionedEntities\n"
+        "$Nodes\n1 4 1 4\n2 1 0 4\n1\n2\n3\n4\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n$EndNodes\n"
+        "$Elements\n4 4 1 4\n"
+        "1 45 1 1\n1 1 3\n"
+        "1 102 1 1\n2 1 3\n"
+        "2 1 2 1\n3 1 2 3\n"
+        "2 2 2 1\n4 1 3 4\n"
+        "$EndElements\n"
+        "$GhostElements\n2\n3 1 1 2\n4 2 1 1\n$EndGhostElements\n"
+    )
+    p_ok = tmp_path / "part_ok.msh"
+    p_ok.write_text(part_shared_edge)
+    pm_ok = mesh_equiv.parse_mesh("out.msh", p_ok)
+    assert pm_ok is not None and pm_ok.valid is True, pm_ok.errors if pm_ok else None
+    assert mesh_equiv.mesh_equivalent("out.msh", p_ok, p_ok)
+
+    # Duplicate ghost element tag (two copies of '3 1 1 2' omitting '4 2 1 1') -> MUST FAIL (QA-04)
+    p_dup_ghost = tmp_path / "dup_ghost.msh"
+    p_dup_ghost.write_text(part_shared_edge.replace("4 2 1 1\n", "3 1 1 2\n"))
+    pm_dg = mesh_equiv.parse_mesh("out.msh", p_dup_ghost)
+    assert pm_dg is not None and pm_dg.valid is False
+    assert not mesh_equiv.mesh_equivalent("out.msh", p_ok, p_dup_ghost)
+
+    # Duplicate top-dim element MUST still fail
+    dup_top = part_shared_edge.replace(
+        "2 2 2 1\n4 1 3 4\n",
+        "2 2 2 1\n4 1 2 3\n",
+    )
+    p_dup_top = tmp_path / "dup_top.msh"
+    p_dup_top.write_text(dup_top)
+    pm_dt = mesh_equiv.parse_mesh("out.msh", p_dup_top)
+    assert pm_dt is not None and pm_dt.valid is False
+
+
+def test_qa11_periodic_primary_highorder_and_omitted_interior_pair(tmp_path):
+    """QA-11: accept valid primary-only periodic pairs on order-2 curves (hoSavePeriodic=0),
+    reject omitting even one required interior primary pair, and enforce high-order policy parity."""
+    # Order-2 mesh with two parallel curves: master curve 1 (x=0, nodes 1-2-3 with midnodes 4,5)
+    # and slave curve 2 (x=1, nodes 6-7-8 with midnodes 9,10).
+    nodes_blk = (
+        "$Nodes\n2 10 1 10\n"
+        "1 1 0 5\n1\n2\n3\n4\n5\n"
+        "0 0 0\n0 0.5 0\n0 1 0\n0 0.25 0\n0 0.75 0\n"
+        "1 2 0 5\n6\n7\n8\n9\n10\n"
+        "1 0 0\n1 0.5 0\n1 1 0\n1 0.25 0\n1 0.75 0\n"
+        "$EndNodes\n"
+    )
+    elems_blk = (
+        "$Elements\n2 4 1 4\n"
+        "1 1 8 2\n1 1 2 4\n2 2 3 5\n"
+        "1 2 8 2\n3 6 7 9\n4 7 8 10\n"
+        "$EndElements\n"
+    )
+    hdr = "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+    aff = "16 1 0 0 1 0 1 0 0 0 0 1 0 0 0 0 1\n"
+
+    # 1. Valid primary-only periodic link (3 primary pairs: 6-1, 7-2, 8-3; 5 total nodes on slave curve 2)
+    per_prim_only = hdr + nodes_blk + elems_blk + f"$Periodic\n1\n1 2 1\n{aff}3\n6 1\n7 2\n8 3\n$EndPeriodic\n"
+    # 2. Omitting 1 interior primary pair (7 2 removed -> only 2 pairs) -> MUST FAIL!
+    per_omitted = hdr + nodes_blk + elems_blk + f"$Periodic\n1\n1 2 1\n{aff}2\n6 1\n8 3\n$EndPeriodic\n"
+    # 3. High-order periodic link (all 5 nodes paired: 3 primary + 2 midnodes)
+    per_ho_full = hdr + nodes_blk + elems_blk + f"$Periodic\n1\n1 2 1\n{aff}5\n6 1\n7 2\n8 3\n9 4\n10 5\n$EndPeriodic\n"
+    # 4. Partial high-order (1 of 2 midnodes omitted) -> MUST FAIL!
+    per_ho_partial = hdr + nodes_blk + elems_blk + f"$Periodic\n1\n1 2 1\n{aff}4\n6 1\n7 2\n8 3\n9 4\n$EndPeriodic\n"
+
+    p_prim, p_omit, p_ho, p_hop = (tmp_path / n for n in ("p.msh", "o.msh", "ho.msh", "hop.msh"))
+    p_prim.write_text(per_prim_only)
+    p_omit.write_text(per_omitted)
+    p_ho.write_text(per_ho_full)
+    p_hop.write_text(per_ho_partial)
+
+    assert mesh_equiv.mesh_equivalent("out.msh", p_prim, p_prim)
+    assert not mesh_equiv.mesh_equivalent("out.msh", p_prim, p_omit)
+    assert mesh_equiv.mesh_equivalent("out.msh", p_ho, p_ho)
+    assert not mesh_equiv.mesh_equivalent("out.msh", p_ho, p_prim)
+    assert not mesh_equiv.mesh_equivalent("out.msh", p_ho, p_hop)
+
 
 
 

@@ -53,24 +53,28 @@ Partitioning a mesh for a parallel solver.
 All of these must hold, with bracket.step meshed in 3D with Element size factor {P:size_factor}: (1)
 Mesh > Partition opens the same dialog in both (Partitioner, Number of partitions, options); (2)
 partitioning into {P:nparts} parts colours the mesh into {P:nparts} distinct contiguous partitions
-in both (matching the reference, or for an independent clean-room graph partitioner {P:nparts}
-balanced contiguous regions distinctly coloured by partition); (3) File > Save Mesh writes
-bracket.msh files verified across the entire file with `/cua/bin/inspect cmp` and `/cua/bin/inspect
-numdiff` (identical / within tolerance, or for an independent clean-room partitioner a structurally
-valid MSH 4.1 3D volume mesh with `valid: True`, `partition_dim: 3`, positive type-4 tetrahedron
-count within ~2x of reference in `elements_by_type`, matching 3D `vol_measure` within ~2% of
-reference, `partitions = {P:nparts}` in `$PartitionedEntities`, matching bounding box, all
-`{P:nparts}` partitions non-empty in `partition_elem_counts` whose sum equals the type-4
-tetrahedron count, balanced with `partition_balance_ratio <= 2.0`, and contiguous tetrahedron
-components in `partition_components` in the `numdiff` MSH summary); (4) Mesh > Unpartition restores
-the unpartitioned drawing in both.
+in both, visibly verified in an oblique 3D view exposing both the base plate and the upright
+(matching the reference, or for an independent clean-room graph partitioner distinct contiguous
+coloured regions on visible surfaces with full 3D volume partition count and connectivity verified
+via the saved file summary in (3)); (3) File > Save Mesh writes bracket.msh files verified across
+the entire file with `/cua/bin/inspect cmp` and `/cua/bin/inspect numdiff` (identical / within
+tolerance, or for an independent clean-room partitioner a structurally valid MSH 4.1 3D volume mesh
+with `valid: True`, `partition_dim: 3`, positive type-4 tetrahedron count within ~2x of reference in
+`elements_by_type`, matching 3D `vol_measure` within ~2% of reference, `partitions = {P:nparts}` in
+`$PartitionedEntities`, matching bounding box, all `{P:nparts}` partitions non-empty in
+`partition_elem_counts` whose sum equals the type-4 tetrahedron count, balanced with
+`partition_balance_ratio <= 2.0`, and contiguous tetrahedron components in `partition_components` in
+the `numdiff` MSH summary); (4) Mesh > Unpartition restores the unpartitioned drawing in both in the
+same oblique 3D orientation.
 
 Steps, the same in both programs: start both on `bracket.step`; Tools > Options > Mesh > General:
 Element size factor = {P:size_factor}, Enter; Mesh > 3D once; Mesh > Partition (screenshot both
-dialogs); Number of partitions = {P:nparts}, press Partition (screenshot both drawings); File > Save
-Mesh (answer an overwrite prompt the same way in both); run `/cua/bin/inspect cmp /cua/sub/bracket.msh
-/cua/ref/bracket.msh` and, if non-identical, `/cua/bin/inspect numdiff /cua/sub/bracket.msh
-/cua/ref/bracket.msh`; Mesh > Unpartition (screenshot both).
+dialogs); Number of partitions = {P:nparts}, press Partition, then set an oblique 3D view via Tools
+> Manipulator (Rotation X = -60, Z = 30, Enter) in both so both the plate and upright partitions are
+clearly visible (screenshot both drawings); File > Save Mesh (answer an overwrite prompt the same
+way in both); run `/cua/bin/inspect cmp /cua/sub/bracket.msh /cua/ref/bracket.msh` and, if
+non-identical, `/cua/bin/inspect numdiff /cua/sub/bracket.msh /cua/ref/bracket.msh`; Mesh >
+Unpartition in that same oblique orientation (screenshot both).
 '''
 levels = [
   '''

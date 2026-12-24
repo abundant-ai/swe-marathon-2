@@ -24,8 +24,8 @@ tetrahedron edges, shared-edge midnode consistency, and non-degenerate elements)
 bounding box, comparable element counts (within ~2x of reference) of types 9 (6-node tris) and 11
 (10-node tets), and curved mid-edge nodes projected onto the genuinely curved CAD features across
 all three holes and the rounded inner fillet (`curved_nonplanar_edges >= 20`,
-`curved_feature_clusters >= 4`, and `curved_flat_face_edges == 0` in the `numdiff` MSH summary;
-displaced mid-nodes on flat planar faces alone fail).
+`curved_feature_clusters >= 4`, and `curved_flat_face_edges < curved_nonplanar_edges` in the
+`numdiff` MSH summary; displaced mid-nodes on flat planar faces alone fail).
 
 Steps, the same in both programs: start both on `bracket.step`; Tools > Options > Mesh > General:
 Element size factor = {P:size_factor}, Enter; in each tree: Mesh > 1D, 2D, 3D once each (screenshot

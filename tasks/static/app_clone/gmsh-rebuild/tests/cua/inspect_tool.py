@@ -51,19 +51,35 @@ REL_TOL = 1e-6
 ABS_TOL = 1e-12
 
 _STEP_STR = rb"(?:'(?:''|[^'])*'|\$)"
-_MASK_RULES = [
+_GLOBAL_MASK_RULES = [
     (re.compile(rb"/cua/(?:sub|ref|models)/"), b"/cua/SIDE/"),
     (re.compile(rb"/cua/home-(?:sub|ref)/"), b"/cua/home-SIDE/"),
     (re.compile(rb"/(?:opt/gold|app/rebuild)/(?:bin|lib)\b"), b"GMSH_PREFIX"),
-    (re.compile(rb"\((Wall|CPU)[^)]*\)"), b"(TIME)"),
-    (re.compile(rb"(Started|Stopped) on .*"), rb"\1 on DATE"),
-    (re.compile(rb"\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d [\d:]{8} \d{4}\b"), b"DATE"),
+    (
+        re.compile(
+            rb"(^(?:Info\s*:\s*)?(?:Started|Stopped) on )"
+            rb"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d [\d:]{8} \d{4}"
+            rb"(?: \(From start: [^)\r\n]*\))?[ \t]*\r?$",
+            re.M,
+        ),
+        rb"\1DATE",
+    ),
     (re.compile(rb"(FILE_NAME\s*\(\s*)" + _STEP_STR + rb"(\s*,\s*)" + _STEP_STR + rb"(\s*,.*?\)\s*;)", re.DOTALL), rb"\1'PATH'\2'DATE'\3"),
     (re.compile(rb"(General\.Build(?:Options|Info)\s*=\s*)(['\"])[^'\"\n]*\2"), rb"\1\2MASKED\2"),
     (re.compile(rb"(ExecutableFileName\s*=\s*)(['\"])[^'\"\n]*\2"), rb"\1\2GMSH_EXE\2"),
     (re.compile(rb"(Mesh\.CpuTime\s*=\s*)[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"), rb"\1TIME"),
-    (re.compile(rb"CreationDate[^\n]*"), b"CreationDate MASKED"),
+    # Anchor CreationDate only to PostScript/EPS/PDF metadata headers (never inside quoted option values)
+    (re.compile(rb"^(%%CreationDate\s*:[^\n]*|/CreationDate\s*\([^)\n]*\))", re.M), b"CreationDate MASKED"),
 ]
+
+# Generic timing/date masks applied ONLY outside double-quoted strings so persistent quoted
+# option values (e.g. General.OptionsFileName = "CreationDate_a.opt";) are never hidden.
+_UNQUOTED_MASK_RULES = [
+    (re.compile(rb"\((Wall|CPU)[^)]*\)"), b"(TIME)"),
+    (re.compile(rb"\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d [\d:]{8} \d{4}\b"), b"DATE"),
+]
+
+_MASK_RULES = [*_GLOBAL_MASK_RULES, *_UNQUOTED_MASK_RULES]
 
 # Strictly window/dialog geometry and runtime build metadata keys (never user drawing/mesh/print settings).
 _OPT_VOLATILE_LINE = re.compile(
@@ -199,10 +215,26 @@ def _format_ls_dir(side: str, parts: list[str], long_fmt: bool, show_all: bool) 
         os.close(dfd)
 
 
-def _mask_bytes(data: bytes) -> bytes:
-    for rx, rep in _MASK_RULES:
+def _apply_mask_rules(data: bytes, rules: list) -> bytes:
+    for rx, rep in rules:
         data = rx.sub(rep, data)
     return data
+
+
+def _mask_bytes(data: bytes) -> bytes:
+    data = _apply_mask_rules(data, _GLOBAL_MASK_RULES)
+    if b'"' not in data:
+        return _apply_mask_rules(data, _UNQUOTED_MASK_RULES)
+    parts: list[bytes] = []
+    pos = 0
+    for qm in QUOTE_RX.finditer(data):
+        if qm.start() > pos:
+            parts.append(_apply_mask_rules(data[pos:qm.start()], _UNQUOTED_MASK_RULES))
+        parts.append(qm.group(0))
+        pos = qm.end()
+    if pos < len(data):
+        parts.append(_apply_mask_rules(data[pos:], _UNQUOTED_MASK_RULES))
+    return b"".join(parts)
 
 
 # Complete official Gmsh 4.15.2 MSH 4.1 fixed-arity element type table (GmshDefines.h / MElement::getInfoMSH).
@@ -1113,7 +1145,7 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                 i += 1
                 parsed_elems = 0
                 seen_etags: set[int] = set()
-                seen_conn: set[tuple[int, tuple[int, ...]]] = set()
+                seen_conn_by_dim: dict[int, dict[tuple[int, tuple[int, ...]], list[tuple[int, int, tuple[int, int], tuple[int, ...]]]]] = {}
                 for _ in range(max(0, nb_blocks)):
                     parts = [int(v) for v in lines[i].split()]
                     if len(parts) != 4:
@@ -1163,10 +1195,9 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                             errors.append(f"element {etag} references missing node {bad_ref}")
                         elif expected_arity is not None and len(ns) == expected_arity:
                             ckey = (etype, tuple(sorted(ns)))
-                            if ckey in seen_conn:
-                                errors.append(f"duplicate element connectivity for element {etag} type {etype}")
-                            else:
-                                seen_conn.add(ckey)
+                            seen_conn_by_dim.setdefault(elem_dim, {}).setdefault(ckey, []).append(
+                                (etag, etag_ent, part_parent.get((edim, etag_ent), (-1, -1)), block_owners)
+                            )
                             # Degeneracy checks for lines, triangles, and tetrahedra
                             if etype in (1, 8):
                                 if math.dist(nodes[ns[0]], nodes[ns[1]]) <= 1e-15:
@@ -1338,6 +1369,26 @@ def _parse_msh41_full(data: bytes) -> dict | None:
     if not nodes or not elem_counts:
         errors.append("missing nodes or elements")
 
+    # Duplicate element connectivity check (QA-13): strictly reject duplicates for top-dimensional
+    # cells, unpartitioned meshes, repeated records on the same entity, or identical (parent, owners);
+    # allow distinct lower-dimensional partitioned boundary/interface entities with different parents/owners.
+    max_dim_seen = max(elements_by_dim) if elements_by_dim else -1
+    for edim_k, cmap in seen_conn_by_dim.items():
+        for (etype_k, _sn), entries in cmap.items():
+            if len(entries) <= 1:
+                continue
+            if edim_k == max_dim_seen or n_partitions == 0:
+                errors.append(f"duplicate element connectivity for element {entries[1][0]} type {etype_k}")
+            else:
+                ents_seen: set[int] = set()
+                meta_seen: set[tuple[tuple[int, int], tuple[int, ...]]] = set()
+                for etag_k, ent_k, par_k, own_k in entries:
+                    if ent_k in ents_seen or (par_k, own_k) in meta_seen:
+                        errors.append(f"duplicate element connectivity for element {etag_k} type {etype_k}")
+                        break
+                    ents_seen.add(ent_k)
+                    meta_seen.add((par_k, own_k))
+
     # 3D boundary conformity: every 2D surface element bounding a 3D volume (or whose primary
     # centroid lies on the 3D volume's outer boundary surface, even when omitted from $Entities
     # volume bounding lists) must conform to a 3D volume face; any genuine standalone 2D surface
@@ -1482,17 +1533,28 @@ def _parse_msh41_full(data: bytes) -> dict | None:
     xs = [p[0] for p in nodes.values()] if nodes else [0.0]
     ys = [p[1] for p in nodes.values()] if nodes else [0.0]
     zs = [p[2] for p in nodes.values()] if nodes else [0.0]
+    diag = max(1e-9, math.dist((min(xs), min(ys), min(zs)), (max(xs), max(ys), max(zs))))
     curved_cnt = len(curved_boundary_edges) if boundary_edges else len(all_curved_edges)
     checked_cnt = len(boundary_edges) if boundary_edges else len(all_checked_edges)
 
-    # Distinguish genuinely curved CAD features (edges on non-planar curved surfaces or
-    # feature rims where incident 2D face normals differ by >0.5 deg) from flat-face-only
-    # perturbations (where an interior edge is shared by two coplanar surface triangles).
+    # Distinguish genuinely curved CAD features from flat planar CAD faces:
+    # Group 2D surface elements by CAD entity tag (`etag_ent`) and test whether ALL corner
+    # vertices of each CAD surface entity are coplanar. On ruled curved surfaces (cylinders,
+    # fillets), two adjacent triangles forming an axial quad can have coplanar chords, yet the
+    # CAD surface entity itself is non-planar; conversely, a flat planar CAD face has all its
+    # corner vertices coplanar within tolerance. When a mesh merges everything into <=1 surface
+    # entity, fall back to adjacent-triangle dihedral angle.
+    surf_ent_corners: dict[int, set[int]] = {}
+    surf_ent_normal: dict[int, tuple[tuple[float, float, float], tuple[float, float, float]]] = {}
+    surf_edge_ents: dict[tuple[int, int], set[int]] = {}
     surf_edge_normals: dict[tuple[int, int], list[tuple[float, float, float]]] = {}
-    for _etag_ent, etype, ns in surf_elems_with_ent:
+    for etag_ent, etype, ns in surf_elems_with_ent:
         nc = _SURF_CORNER_COUNT.get(etype)
         if nc is None or len(ns) < nc:
             continue
+        cset = surf_ent_corners.setdefault(etag_ent, set())
+        for k in range(nc):
+            cset.add(ns[k])
         p0, p1, p2 = nodes[ns[0]], nodes[ns[1]], nodes[ns[2]]
         ax, ay, az = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
         bx, by, bz = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
@@ -1501,24 +1563,49 @@ def _parse_msh41_full(data: bytes) -> dict | None:
         if nn <= 1e-18:
             continue
         nrm = (nx / nn, ny / nn, nz / nn)
+        if etag_ent not in surf_ent_normal:
+            surf_ent_normal[etag_ent] = (p0, nrm)
         for k in range(nc):
             u, v = ns[k], ns[(k + 1) % nc]
             ekey = (u, v) if u < v else (v, u)
+            surf_edge_ents.setdefault(ekey, set()).add(etag_ent)
             surf_edge_normals.setdefault(ekey, []).append(nrm)
+
+    plane_tol = max(1e-5, 1e-4 * diag)
+    ent_is_planar: dict[int, bool] = {}
+    for etag_ent, cset in surf_ent_corners.items():
+        ref_pn = surf_ent_normal.get(etag_ent)
+        if ref_pn is None:
+            ent_is_planar[etag_ent] = False
+            continue
+        rp, rn = ref_pn
+        ent_is_planar[etag_ent] = all(
+            abs((nodes[vid][0] - rp[0]) * rn[0] + (nodes[vid][1] - rp[1]) * rn[1] + (nodes[vid][2] - rp[2]) * rn[2])
+            <= plane_tol
+            for vid in cset
+        )
+    use_entity_planarity = len(surf_ent_corners) >= 2
 
     curved_nonplanar_edges: set[tuple[int, int]] = set()
     curved_flat_face_edges: set[tuple[int, int]] = set()
     for ekey in curved_boundary_edges:
-        nrms = surf_edge_normals.get(ekey)
-        if nrms and len(nrms) == 2:
-            n0, n1 = nrms[0], nrms[1]
-            cos_dih = abs(n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2])
-            if cos_dih > 0.99996:
+        ents = surf_edge_ents.get(ekey)
+        if use_entity_planarity and ents:
+            if any(not ent_is_planar.get(e, False) for e in ents):
+                curved_nonplanar_edges.add(ekey)
+            else:
                 curved_flat_face_edges.add(ekey)
+        else:
+            nrms = surf_edge_normals.get(ekey)
+            if nrms and len(nrms) == 2:
+                n0, n1 = nrms[0], nrms[1]
+                cos_dih = abs(n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2])
+                if cos_dih > 0.99996:
+                    curved_flat_face_edges.add(ekey)
+                else:
+                    curved_nonplanar_edges.add(ekey)
             else:
                 curved_nonplanar_edges.add(ekey)
-        else:
-            curved_nonplanar_edges.add(ekey)
 
     # Count distinct connected curved features (components of >=3 connected non-planar curved edges)
     curved_feature_clusters = 0

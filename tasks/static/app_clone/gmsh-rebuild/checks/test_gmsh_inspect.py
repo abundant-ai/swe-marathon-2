@@ -2301,4 +2301,96 @@ def test_inspect_stdout_truncation_keeps_head_and_tail(tmp_path, monkeypatch, ca
     assert "middle bytes omitted" in out
 
 
+def test_qa15_opt_mask_protects_quoted_creation_date_values(tmp_path):
+    """QA-15: CreationDate mask never hides persistent quoted option strings."""
+    f_ref = tmp_path / "ref.opt"
+    f_sub = tmp_path / "sub.opt"
+    f_ref.write_text('General.OptionsFileName = "CreationDate_a.opt";\n')
+    f_sub.write_text('General.OptionsFileName = "CreationDate_b.opt";\n')
+    rc, msg = inspect_tool.numdiff_files(f_sub, f_ref, opt_mode=True)
+    assert rc == 1 and "DIFF:" in msg
+
+
+def test_02_curved_cylinder_axial_quad_not_misclassified_as_flat_face():
+    """02_mesh_part: coplanar axial-quad chord on a non-planar cylindrical CAD surface entity
+    must be classified as curved_nonplanar_edges (NOT curved_flat_face_edges)."""
+    import math
+
+    # Surface 1: flat planar cap on z=0 (4 corners)
+    # Surface 2: cylindrical arc of radius 1 from theta=0 to pi/2 across z in [0, 1], with two
+    # triangles forming an axial quad whose shared diagonal has midnode projected onto the cylinder!
+    # Also include a third point at theta=pi/2 so surface 2's corner vertices are genuinely non-planar.
+    r = 1.0
+    th1 = math.pi / 4.0
+    th2 = math.pi / 2.0
+    th_mid = th1 / 2.0
+    nodes = [
+        # Planar surface 1 (z=0)
+        (1, 0.0, 0.0, 0.0), (2, 1.0, 0.0, 0.0), (3, 1.0, 1.0, 0.0), (4, 0.0, 1.0, 0.0),
+        (5, 0.5, 0.0, 0.0), (6, 1.0, 0.5, 0.0), (7, 0.5, 0.5, 0.0), (8, 0.5, 1.0, 0.0), (9, 0.0, 0.5, 0.0),
+        # Cylindrical surface 2 corners: (th=0,z=0)=2, (th=th1,z=0)=10, (th=th1,z=1)=11, (th=0,z=1)=12, (th=th2,z=0)=13
+        (10, r * math.cos(th1), r * math.sin(th1), 0.0),
+        (11, r * math.cos(th1), r * math.sin(th1), 1.0),
+        (12, 1.0, 0.0, 1.0),
+        (13, r * math.cos(th2), r * math.sin(th2), 0.0),
+        # Cylindrical midnodes: 14 on (2,10), 15 on (10,11), 16 on (2,11) diagonal (coplanar quad!), 17 on (11,12), 18 on (2,12)
+        (14, r * math.cos(th_mid), r * math.sin(th_mid), 0.0),
+        (15, r * math.cos(th1), r * math.sin(th1), 0.5),
+        (16, r * math.cos(th_mid), r * math.sin(th_mid), 0.5),  # curved diagonal midnode!
+        (17, r * math.cos(th_mid), r * math.sin(th_mid), 1.0),
+        (18, 1.0, 0.0, 0.5),
+        # Midnodes for 3rd tri (10,13,11) making surface 2 non-planar
+        (19, r * math.cos(0.75 * th2), r * math.sin(0.75 * th2), 0.0),
+        (20, r * math.cos(0.75 * th2), r * math.sin(0.75 * th2), 0.5),
+    ]
+    lines = [
+        "$MeshFormat", "4.1 0 8", "$EndMeshFormat",
+        "$Nodes", f"1 {len(nodes)} 1 {len(nodes)}", f"2 1 0 {len(nodes)}",
+        *[str(k) for k, *_ in nodes],
+        *[f"{x} {y} {z}" for _, x, y, z in nodes],
+        "$EndNodes",
+        "$Elements", "2 5 1 5",
+        "2 1 9 2",
+        "1 1 2 3 5 6 7",
+        "2 1 3 4 7 8 9",
+        "2 2 9 3",
+        "3 2 10 11 14 15 16",
+        "4 2 11 12 16 17 18",
+        "5 10 13 11 19 20 15",
+        "$EndElements",
+    ]
+    s = inspect_tool._msh41_summary(("\n".join(lines) + "\n").encode())
+    assert s is not None and s["valid"] is True, s
+    assert s["curved_nonplanar_edges"] >= 3
+    assert s["curved_flat_face_edges"] == 0
+
+
+def test_qa13_inspect_allows_partition_interface_edge_rejects_dup_tet():
+    """QA-13 in inspect_tool: allow distinct lower-dim partitioned interface curves sharing an edge,
+    while still rejecting duplicate top-dim elements."""
+    msh_ok = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$PartitionedEntities\n2\n0\n0 2 2 0\n"
+        "45 1 8 1 1 0 0 0 1 1 0 0 0\n"
+        "102 2 2 2 1 2 0 0 0 1 1 0 0 0\n"
+        "1 2 1 1 1 0 0 0 1 1 0 0 0\n"
+        "2 2 1 1 2 0 0 0 1 1 0 0 0\n"
+        "$EndPartitionedEntities\n"
+        "$Nodes\n1 4 1 4\n2 1 0 4\n1\n2\n3\n4\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n$EndNodes\n"
+        "$Elements\n4 4 1 4\n"
+        "1 45 1 1\n1 1 3\n"
+        "1 102 1 1\n2 1 3\n"
+        "2 1 2 1\n3 1 2 3\n"
+        "2 2 2 1\n4 1 3 4\n"
+        "$EndElements\n"
+    ).encode()
+    s_ok = inspect_tool._msh41_summary(msh_ok)
+    assert s_ok is not None and s_ok["valid"] is True, s_ok
+
+    msh_dup_top = msh_ok.replace(b"4 1 3 4\n", b"4 1 2 3\n")
+    s_dup = inspect_tool._msh41_summary(msh_dup_top)
+    assert s_dup is not None and s_dup["valid"] is False
+
+
+
 
