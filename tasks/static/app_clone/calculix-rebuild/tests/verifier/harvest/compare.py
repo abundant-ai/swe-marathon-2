@@ -232,6 +232,16 @@ PARTF = "P A R T I C I P A T I O N   F A C T O R S"
 EFFM = "E F F E C T I V E   M O D A L   M A S S"
 EIGV = "E I G E N V A L U E   O U T P U T"
 BUCKV = "B U C K L I N G   F A C T O R   O U T P U T"
+_EIGVAL_NUM_RE = re.compile(
+    r"^\s*E\s+I\s+G\s+E\s+N\s+V\s+A\s+L\s+U\s+E\s+N\s+U\s+M\s+B\s+E\s+R\s+(\d+)\s*$"
+)
+_DAT_SPACED_HDR_RE = re.compile(r"^\s*[A-Z](?:\s+[A-Z]){3,}(?:\s|$)")
+_PARTF_FREQ_RE = re.compile(
+    r"(?:P\s+A\s+R\s+T\s+I\s+C\s+I\s+P\s+A\s+T\s+I\s+O\s+N\s+F\s+A\s+C\s+T\s+O\s+R\s+S"
+    r"\s+F\s+O\s+R\s+F\s+R\s+E\s+Q\s+U\s+E\s+N\s+C\s+Y"
+    r"|PARTICIPATION\s+FACTORS\s+FOR\s+FREQUENCY)",
+    re.IGNORECASE,
+)
 CLUSTER_RTOL = 1e-6   # eigenvalues closer than this (relative) form a degenerate cluster
 
 # Linear .dat *NODE PRINT / *EL PRINT / *CONTACT PRINT field names that flip sign uniformly
@@ -420,7 +430,7 @@ def _layout(i, a, b):
     return None
 
 
-def _modal_table(g, c, s, e, kind, clusters):
+def _modal_table(g, c, s, e, kind, clusters, section_hdr: str = ""):
     """Participation factors (sign per mode), effective modal mass, complex participation factors
     (modulus per row); degenerate clusters compared by per-column sums (of squares).
     Each physical unit group uses its own column/group scale so kHz frequencies or rotational
@@ -463,6 +473,37 @@ def _modal_table(g, c, s, e, kind, clusters):
                 block_scale[k] = tr_scale
             for k in range(lead + 3, lead + 6):
                 block_scale[k] = rot_scale
+    elif kind == "partf_freq":
+        # Steady-state PARTICIPATION FACTORS FOR FREQUENCY:
+        # leading frequency column(s) preserved unsigned, followed by signed participation components.
+        if ncol >= 2:
+            hdr_u = section_hdr.upper()
+            if ncol == 3 and "RAD/TIME" in hdr_u and "CYCLES/TIME" in hdr_u and "IMAGINARY" not in hdr_u:
+                n_freq = 2
+            elif ncol == 6 and "X-COMPONENT" in hdr_u:
+                n_freq = 0
+            elif ncol == 5 and "RAD/TIME" in hdr_u and "CYCLES/TIME" in hdr_u and "IMAGINARY" in hdr_u:
+                n_freq = 3
+            else:
+                n_freq = 2 if (ncol >= 4 and ncol % 2 == 0) else 1
+            if n_freq == 2 and ncol >= 2:
+                freq_scale = max(col_scale[0], col_scale[1])
+                block_scale[0] = freq_scale
+                if col_scale[1] <= ZERO:
+                    block_scale[1] = freq_scale
+            if ncol - n_freq == 6:
+                tr_scale = max(col_scale[n_freq:n_freq + 3])
+                rot_scale = max(col_scale[n_freq + 3:n_freq + 6])
+                for k in range(n_freq, n_freq + 3):
+                    block_scale[k] = tr_scale
+                for k in range(n_freq + 3, n_freq + 6):
+                    block_scale[k] = rot_scale
+            elif ncol - n_freq == 2:
+                pf_scale = max(col_scale[n_freq], col_scale[n_freq + 1])
+                if col_scale[n_freq] <= ZERO:
+                    block_scale[n_freq] = pf_scale
+                if col_scale[n_freq + 1] <= ZERO:
+                    block_scale[n_freq + 1] = pf_scale
     elif ncol in (6, 7, 8):
         # Real participation factors / effective modal mass:
         # 6 cols -> (X, Y, Z, RX, RY, RZ); 7 cols -> (freq, X..RZ); 8 cols -> (freq_re, freq_im, X..RZ).
@@ -489,7 +530,7 @@ def _modal_table(g, c, s, e, kind, clusters):
                     _close(a, b, col_scale[k], block_scale[k])
                     for k, (a, b) in enumerate(zip(vg, vc))
                 )
-                flip = kind == "partf" and all(
+                flip = kind in ("partf", "partf_freq") and all(
                     _close(a, b if k < n_freq else -b, col_scale[k], block_scale[k])
                     for k, (a, b) in enumerate(zip(vg, vc))
                 )
@@ -549,8 +590,11 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
     eigv_has_eig_col = False
     eigv_saw_hdr = False
     section = None
+    section_hdr = ""
     modal_table_id = 0
     active_modal_modes: list[tuple[object, float]] = []
+    active_eig_num: int | None = None
+    active_eig_time: float | None = None
     dat_mode_signs: dict[tuple, set[int]] = {}
     dat_field_occ: dict[tuple, int] = {}
     pending_modal_key = None
@@ -567,6 +611,15 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                 if len(matches) == 1:
                     return (modal_table_id, matches[0])
             return (modal_table_id, "explicit_mode", val)
+        if active_eig_num is not None:
+            if active_modal_modes:
+                matches = [
+                    mid for mid, _ in active_modal_modes
+                    if mid == active_eig_num or (isinstance(mid, tuple) and mid[-1] == active_eig_num)
+                ]
+                if len(matches) == 1:
+                    return (modal_table_id, matches[0])
+            return (modal_table_id, "eig_num", active_eig_num)
         if not active_modal_modes:
             return None
         matches = [
@@ -585,10 +638,13 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
     for s, e in _blocks(g):
         head = " ".join(g[s:e])
         is_eigv_block = False
+        eig_num_match = _EIGVAL_NUM_RE.match(g[s])
         if "S T E P" in head:
             in_eigv = False
             in_buckv = False
             active_modal_modes = []
+            active_eig_num = None
+            active_eig_time = None
             pending_modal_key = None
         if EIGV in head:
             in_eigv = True
@@ -598,31 +654,70 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
             clusters = {}
             modal_table_id += 1
             active_modal_modes = []
+            active_eig_num = None
+            active_eig_time = None
             pending_modal_key = None
         elif BUCKV in head:
             in_buckv = True
             in_eigv = False
             section = None
+            section_hdr = ""
             modal_table_id += 1
             active_modal_modes = []
+            active_eig_num = None
+            active_eig_time = None
+            pending_modal_key = None
+        elif eig_num_match is not None:
+            in_eigv = False
+            in_buckv = False
+            section = None
+            section_hdr = ""
+            active_eig_num = _safe_int(eig_num_match.group(1))
+            active_eig_time = None
+            pending_modal_key = None
+        elif active_eig_num is not None and _DAT_SPACED_HDR_RE.match(g[s]):
+            active_eig_num = None
+            active_eig_time = None
+            if "N O D A L   D I A M E T E R" in head:
+                modal_table_id += 1
+            else:
+                active_modal_modes = []
             pending_modal_key = None
         if PARTF in head and "F O R   M O D E" in head:
             in_eigv = False
             in_buckv = False
             section = "complex"
+            section_hdr = head
+            active_eig_num = None
+            active_eig_time = None
+            pending_modal_key = None
+        elif _PARTF_FREQ_RE.search(head):
+            in_eigv = False
+            in_buckv = False
+            section = "partf_freq"
+            section_hdr = head
+            active_modal_modes = []
+            active_eig_num = None
+            active_eig_time = None
             pending_modal_key = None
         elif PARTF in head:
             in_eigv = False
             in_buckv = False
             section = "partf"
+            section_hdr = head
+            active_eig_num = None
+            active_eig_time = None
             pending_modal_key = None
         elif EFFM in head:
             in_eigv = False
             in_buckv = False
             section = "effm"
+            section_hdr = head
+            active_eig_num = None
+            active_eig_time = None
             pending_modal_key = None
         elif section and _rows(g, s, e):
-            ok, msg = _modal_table(g, c, s, e, section, clusters)
+            ok, msg = _modal_table(g, c, s, e, section, clusters, section_hdr=section_hdr)
             if not ok:
                 return ok, msg
             # the rows' text (mode numbers) must still match; other lines of the block (the TOTAL
@@ -659,13 +754,16 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                     elif a_ != b_:
                         return False, f"line {i + 1}: '{b_}' != gold '{a_}'"
             section = None
+            section_hdr = ""
             pending_modal_key = None
             continue
         elif section and not any(_is_real(t) for l in g[s:e] for t in _tokens(l)):
+            section_hdr = (section_hdr + " " + head).strip()
             pending_modal_key = None
             pass  # column headers between a section title and its rows
         else:
             section = None
+            section_hdr = ""
             if in_eigv:
                 if "S T E P" in head:
                     in_eigv = False
@@ -696,20 +794,29 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                     in_buckv = False
         # Detect linear modal/buckling *NODE PRINT / *EL PRINT headers (either standalone header
         # block preceding the numeric data block, or first line of a combined header+data block).
-        any_print_hdr = bool(_DAT_PRINT_HDR_RE.match(g[s])) if not is_eigv_block else False
-        hdr_info = _parse_dat_modal_print_header(g[s]) if any_print_hdr else None
+        hdr_idx = s + 1 if (eig_num_match is not None and e - s > 1) else s
+        hdr_m = _DAT_PRINT_HDR_RE.match(g[hdr_idx]) if not is_eigv_block else None
+        any_print_hdr = hdr_m is not None
         if any_print_hdr:
             in_eigv = False
             in_buckv = False
+            if active_eig_num is not None and hdr_m.group("kind").lower() == "time":
+                hdr_time = _to_float(hdr_m.group("val"))
+                if active_eig_time is None:
+                    active_eig_time = hdr_time
+                elif not _close(active_eig_time, hdr_time, abs(active_eig_time)):
+                    active_eig_num = None
+                    active_eig_time = None
+        hdr_info = _parse_dat_modal_print_header(g[hdr_idx]) if any_print_hdr else None
         modal_dat_key = None
         modal_data_start = s
         if hdr_info is not None:
             resolved_key = _resolve_modal_print_key(hdr_info)
-            if e - s == 1:
+            if hdr_idx == e - 1:
                 pending_modal_key = resolved_key
             else:
                 modal_dat_key = resolved_key
-                modal_data_start = s + 1
+                modal_data_start = hdr_idx + 1
                 pending_modal_key = None
         elif any_print_hdr:
             # Non-linear printout header (e.g. internal energy, equivalent plastic strain, volume):

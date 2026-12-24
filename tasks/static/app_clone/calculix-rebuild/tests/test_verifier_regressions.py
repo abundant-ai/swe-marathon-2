@@ -5041,6 +5041,244 @@ class TestForensicAndGuiInfraFixes(unittest.TestCase):
         self.assertFalse(ok4)
         self.assertLess(now4[0], 0.5)
 
+    def test_text_dat_eigenvalue_number_heading_modal_and_buckling(self):
+        """Track CalculiX's separate 'E I G E N V A L U E    N U M B E R <k>' heading above
+        modal/buckling *NODE PRINT / *EL PRINT blocks whose headers print analysis time."""
+        import math
+
+        # 1. Preload static + *FREQUENCY with EIGENVALUE NUMBER headings (f_ctl_spring1_mass_frequency style)
+        def make_freq_eig_num_dat(
+            s_pre: float = 1.0,
+            s1_u: float = 1.0,
+            s1_s: float = 1.0,
+            s1_e: float = 1.0,
+            s2_u: float = 1.0,
+            s2_s: float = 1.0,
+            s_post_step: float | None = None,
+            s_post_notime: float | None = None,
+            eig1_num: int = 1,
+        ) -> bytes:
+            w1, w2 = 1000.0, 2500.0
+            hz1, hz2 = w1 / (2.0 * math.pi), w2 / (2.0 * math.pi)
+            parts = [
+                f" displacements (vx,vy,vz) for set NALL and time  {1.0:14.7E}\n\n"
+                f"         1  {0.25 * s_pre:13.6E}  {0.0:13.6E}  {0.0:13.6E}\n\n",
+                "     E I G E N V A L U E   O U T P U T\n\n"
+                " MODE NO      EIGENVALUE                      FREQUENCY\n"
+                "                                      REAL PART            IMAGINARY PART\n"
+                "                                 (RAD/TIME)      (CYCLES/TIME)   (RAD/TIME)\n\n"
+                f"      1   {w1 * w1:14.7E}   {w1:14.7E}   {hz1:14.7E}   {0.0:14.7E}\n"
+                f"      2   {w2 * w2:14.7E}   {w2:14.7E}   {hz2:14.7E}   {0.0:14.7E}\n\n",
+                f"     E I G E N V A L U E    N U M B E R   {eig1_num:3d}\n\n"
+                f" displacements (vx,vy,vz) for set NALL and time  {1.0:14.7E}\n\n"
+                f"         1  {1.25 * s1_u:13.6E} {-0.50 * s1_u:13.6E}  {0.0:13.6E}\n\n"
+                f" stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz) for set EALL and time  {1.0:14.7E}\n\n"
+                f"         1   1  {4.50e5 * s1_s:13.6E} {-1.20e5 * s1_s:13.6E}  {0.0:13.6E}  {0.0:13.6E}  {0.0:13.6E}  {0.0:13.6E}\n\n"
+                f" internal energy (elem, integ.pnt.,energy) for set EALL and time  {1.0:14.7E}\n\n"
+                f"         1   1  {8.75 * s1_e:13.6E}\n\n",
+                "     E I G E N V A L U E    N U M B E R     2\n\n"
+                f" displacements (vx,vy,vz) for set NALL and time  {1.0:14.7E}\n\n"
+                f"         1  {2.00 * s2_u:13.6E}  {0.0:13.6E}  {0.0:13.6E}\n\n"
+                f" stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz) for set EALL and time  {1.0:14.7E}\n\n"
+                f"         1   1  {7.00e5 * s2_s:13.6E}  {0.0:13.6E}  {0.0:13.6E}  {0.0:13.6E}  {0.0:13.6E}  {0.0:13.6E}\n",
+            ]
+            if s_post_step is not None:
+                parts.append(
+                    "\n     S T E P     3\n\n"
+                    f" displacements (vx,vy,vz) for set NALL and time  {1.0:14.7E}\n\n"
+                    f"         1  {5.00 * s_post_step:13.6E}  {0.0:13.6E}  {0.0:13.6E}\n"
+                )
+            if s_post_notime is not None:
+                parts.append(
+                    f"\n displacements (vx,vy,vz) for set NALL and time  {2.0:14.7E}\n\n"
+                    f"         1  {5.00 * s_post_notime:13.6E}  {0.0:13.6E}  {0.0:13.6E}\n"
+                )
+            return "".join(parts).encode("ascii")
+
+        g_fr = make_freq_eig_num_dat()
+        # Consistent -1 across all linear fields of mode 1 while mode 2 and static preload stay +1
+        ok1, msg1 = compare.compare_text(g_fr, make_freq_eig_num_dat(s1_u=-1, s1_s=-1, s1_e=1, s2_u=1, s2_s=1))
+        self.assertTrue(ok1, msg1)
+        # Mode 2 flipped independently while mode 1 stays +1
+        ok2, msg2 = compare.compare_text(g_fr, make_freq_eig_num_dat(s1_u=1, s1_s=1, s2_u=-1, s2_s=-1))
+        self.assertTrue(ok2, msg2)
+        # Inconsistent sign between displacement and stress of mode 1 MUST FAIL
+        ok_inc, msg_inc = compare.compare_text(g_fr, make_freq_eig_num_dat(s1_u=-1, s1_s=1))
+        self.assertFalse(ok_inc)
+        self.assertIn("inconsistent eigenvector sign", msg_inc)
+        # Flipping quadratic internal energy MUST FAIL
+        self.assertFalse(compare.compare_text(g_fr, make_freq_eig_num_dat(s1_u=-1, s1_s=-1, s1_e=-1))[0])
+        # Flipping preload static step MUST FAIL
+        self.assertFalse(compare.compare_text(g_fr, make_freq_eig_num_dat(s_pre=-1))[0])
+        # Wrong eigenvalue number in heading MUST FAIL
+        self.assertFalse(compare.compare_text(g_fr, make_freq_eig_num_dat(eig1_num=9))[0])
+        # Subsequent non-eigenvalue step after S T E P heading (even at identical analysis time 1.0) MUST FAIL if flipped
+        g_post_step = make_freq_eig_num_dat(s_post_step=1.0)
+        self.assertTrue(compare.compare_text(g_post_step, make_freq_eig_num_dat(s1_u=-1, s1_s=-1, s_post_step=1.0))[0])
+        self.assertFalse(compare.compare_text(g_post_step, make_freq_eig_num_dat(s_post_step=-1.0))[0])
+        # Subsequent static step without S T E P heading at new analysis time 2.0 MUST FAIL if flipped
+        g_post_t2 = make_freq_eig_num_dat(s_post_notime=1.0)
+        self.assertTrue(compare.compare_text(g_post_t2, make_freq_eig_num_dat(s2_u=-1, s2_s=-1, s_post_notime=1.0))[0])
+        self.assertFalse(compare.compare_text(g_post_t2, make_freq_eig_num_dat(s_post_notime=-1.0))[0])
+
+        # 2. Buckling .dat with EIGENVALUE NUMBER headings (f_dyn_buckle_params / f_dyn_buckle_basic style)
+        def make_buckle_eig_num_dat(
+            s1_u: float = 1.0,
+            s1_s: float = 1.0,
+            s2_u: float = 1.0,
+            s2_s: float = 1.0,
+            s_post: float | None = None,
+        ) -> bytes:
+            parts = [
+                "     B U C K L I N G   F A C T O R   O U T P U T\n\n"
+                " MODE NO       BUCKLING\n"
+                "                FACTOR\n\n"
+                f"      1   {12.5:14.7E}\n"
+                f"      2   {48.2:14.7E}\n\n",
+                "     E I G E N V A L U E    N U M B E R     1\n\n"
+                f" displacements (vx,vy,vz) for set N1 and time  {1.0:14.7E}\n\n"
+                f"       100  {1.00 * s1_u:13.6E} {-0.50 * s1_u:13.6E}  {0.0:13.6E}\n\n"
+                f" stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz) for set EALL and time  {1.0:14.7E}\n\n"
+                f"         1   1  {2.00e4 * s1_s:13.6E}  {0.0:13.6E}  {0.0:13.6E}  {0.0:13.6E}  {0.0:13.6E}  {0.0:13.6E}\n\n",
+                "     E I G E N V A L U E    N U M B E R     2\n\n"
+                f" displacements (vx,vy,vz) for set N1 and time  {1.0:14.7E}\n\n"
+                f"       100  {0.75 * s2_u:13.6E}  {0.25 * s2_u:13.6E}  {0.0:13.6E}\n\n"
+                f" stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz) for set EALL and time  {1.0:14.7E}\n\n"
+                f"         1   1  {3.50e4 * s2_s:13.6E}  {0.0:13.6E}  {0.0:13.6E}  {0.0:13.6E}  {0.0:13.6E}  {0.0:13.6E}\n",
+            ]
+            if s_post is not None:
+                parts.append(
+                    "\n     S T A T I C   A N A L Y S I S\n\n"
+                    f" displacements (vx,vy,vz) for set N1 and time  {1.0:14.7E}\n\n"
+                    f"       100  {4.00 * s_post:13.6E}  {0.0:13.6E}  {0.0:13.6E}\n"
+                )
+            return "".join(parts).encode("ascii")
+
+        g_bk = make_buckle_eig_num_dat()
+        ok_bk, msg_bk = compare.compare_text(g_bk, make_buckle_eig_num_dat(s1_u=-1, s1_s=-1, s2_u=1, s2_s=1))
+        self.assertTrue(ok_bk, msg_bk)
+        self.assertFalse(compare.compare_text(g_bk, make_buckle_eig_num_dat(s1_u=-1, s1_s=1))[0])
+        g_bk_post = make_buckle_eig_num_dat(s_post=1.0)
+        self.assertTrue(compare.compare_text(g_bk_post, make_buckle_eig_num_dat(s1_u=-1, s1_s=-1, s_post=1.0))[0])
+        self.assertFalse(compare.compare_text(g_bk_post, make_buckle_eig_num_dat(s_post=-1.0))[0])
+
+    def test_text_steady_state_participation_factors_for_frequency(self):
+        """Steady-state PARTICIPATION FACTORS FOR FREQUENCY preserves leading frequency
+        column(s) unsigned while checking consistent sign invariance and per-column scales."""
+        import math
+
+        # 1. Spaced heading, nherm=1 (freq, pf_re, pf_im) + SSD physical displacement at eigenfreq (f_dyn_ssd_amp_complex style)
+        w1, w2 = 1.0e5, 2.0e5
+        hz1, hz2 = w1 / (2.0 * math.pi), w2 / (2.0 * math.pi)
+
+        def make_ssd_nherm1(
+            rows: list[tuple[int, float, float, float]],
+            u_sign: float = 1.0,
+        ) -> bytes:
+            body = "\n".join(
+                f"   {m:4d}   {fr:14.7E}   {pr:14.7E}   {pi:14.7E}"
+                for m, fr, pr, pi in rows
+            )
+            return (
+                "     E I G E N V A L U E   O U T P U T\n\n"
+                " MODE NO      EIGENVALUE                      FREQUENCY\n"
+                "                                      REAL PART            IMAGINARY PART\n"
+                "                                 (RAD/TIME)      (CYCLES/TIME)   (RAD/TIME)\n\n"
+                f"      1   {w1 * w1:14.7E}   {w1:14.7E}   {hz1:14.7E}   {0.0:14.7E}\n"
+                f"      2   {w2 * w2:14.7E}   {w2:14.7E}   {hz2:14.7E}   {0.0:14.7E}\n\n"
+                f"     P A R T I C I P A T I O N   F A C T O R S   F O R   F R E Q U E N C Y   {hz1:14.7E}\n\n"
+                " MODE NO         FREQUENCY                FACTOR\n"
+                "                                    REAL PART   IMAGINARY PART\n\n"
+                f"{body}\n\n"
+                f" displacements (vx,vy,vz) for set N1 and time  {hz1:14.7E}\n\n"
+                f"       100  {1.25e-2 * u_sign:13.6E} {-3.40e-3 * u_sign:13.6E}  {0.0:13.6E}\n"
+            ).encode("ascii")
+
+        rows1 = [
+            (1, 1.4500000e5, 8.0000000e-1, -6.0000000e-1),
+            (2, 2.3000000e5, -5.0000000e-2, 2.5000000e-2),
+        ]
+        g1 = make_ssd_nherm1(rows1)
+        # Consistent sign flip on mode 1 participation components with frequency UNSIGNED passes
+        c1_flip = make_ssd_nherm1([
+            (1, 1.4500000e5, -8.0000000e-1, 6.0000000e-1),
+            rows1[1],
+        ])
+        ok1, msg1 = compare.compare_text(g1, c1_flip, name="f_dyn_ssd_amp_complex.dat")
+        self.assertTrue(ok1, msg1)
+        # Negating the leading frequency column MUST FAIL
+        self.assertFalse(compare.compare_text(g1, make_ssd_nherm1([
+            (1, -1.4500000e5, -8.0000000e-1, 6.0000000e-1),
+            rows1[1],
+        ]))[0])
+        # Mixed sign across real/imag participation components MUST FAIL
+        self.assertFalse(compare.compare_text(g1, make_ssd_nherm1([
+            (1, 1.4500000e5, -8.0000000e-1, -6.0000000e-1),
+            rows1[1],
+        ]))[0])
+        # Complex 90-degree phase rotation (not ±1 sign) MUST FAIL
+        self.assertFalse(compare.compare_text(g1, make_ssd_nherm1([
+            (1, 1.4500000e5, 6.0000000e-1, 8.0000000e-1),
+            rows1[1],
+        ]))[0])
+        # Zeroing or doubling participation factors MUST FAIL despite 145 kHz frequency
+        self.assertFalse(compare.compare_text(g1, make_ssd_nherm1([(m, fr, 0.0, 0.0) for m, fr, _, _ in rows1]))[0])
+        self.assertFalse(compare.compare_text(g1, make_ssd_nherm1([(m, fr, 2.0 * pr, 2.0 * pi) for m, fr, pr, pi in rows1]))[0])
+        # Steady-state physical displacement (even evaluated at eigenfrequency hz1) MUST NOT flip sign
+        self.assertFalse(compare.compare_text(g1, make_ssd_nherm1(rows1, u_sign=-1.0))[0])
+
+        # 2. Unspaced heading, nherm=0 (2 leading frequency cols: freq_re, freq_im, then pf_re, pf_im)
+        def make_ssd_nherm0(rows: list[tuple[int, float, float, float, float]]) -> bytes:
+            body = "\n".join(
+                f"   {m:4d}   {fr:14.7E}   {fi:14.7E}   {pr:14.7E}   {pi:14.7E}"
+                for m, fr, fi, pr, pi in rows
+            )
+            return (
+                "     PARTICIPATION FACTORS FOR FREQUENCY   5.0000000E+03\n\n"
+                " MODE NO         FREQUENCY                   FACTOR\n"
+                "            REAL PART   IMAGINARY PART    REAL PART   IMAGINARY PART\n\n"
+                f"{body}\n"
+            ).encode("ascii")
+
+        rows0 = [
+            (1, 1.3000000e4, 1.2500000e1, 9.9800000e-1, 1.0000000e-2),
+            (2, 1.4500000e5, -4.5000000e1, 5.0000000e-2, -3.0000000e-2),
+        ]
+        g0 = make_ssd_nherm0(rows0)
+        ok0, msg0 = compare.compare_text(g0, make_ssd_nherm0([
+            (1, 1.3000000e4, 1.2500000e1, -9.9800000e-1, -1.0000000e-2),
+            rows0[1],
+        ]))
+        self.assertTrue(ok0, msg0)
+        # Negating freq_re or freq_im MUST FAIL
+        self.assertFalse(compare.compare_text(g0, make_ssd_nherm0([
+            (1, -1.3000000e4, 1.2500000e1, -9.9800000e-1, -1.0000000e-2),
+            rows0[1],
+        ]))[0])
+        self.assertFalse(compare.compare_text(g0, make_ssd_nherm0([
+            (1, 1.3000000e4, -1.2500000e1, -9.9800000e-1, -1.0000000e-2),
+            rows0[1],
+        ]))[0])
+        # Zeroing genuine non-zero freq_im or zeroing/doubling participation factors MUST FAIL
+        self.assertFalse(compare.compare_text(g0, make_ssd_nherm0([(m, fr, 0.0, pr, pi) for m, fr, _, pr, pi in rows0]))[0])
+        self.assertFalse(compare.compare_text(g0, make_ssd_nherm0([(m, fr, fi, 0.0, 0.0) for m, fr, fi, _, _ in rows0]))[0])
+        self.assertFalse(compare.compare_text(g0, make_ssd_nherm0([(m, fr, fi, 2.0 * pr, 2.0 * pi) for m, fr, fi, pr, pi in rows0]))[0])
+
+        # 3. 2-column real-only (freq, pf) table
+        def make_ssd_real(rows: list[tuple[int, float, float]]) -> bytes:
+            body = "\n".join(f"   {m:4d}   {fr:14.7E}   {pf:14.7E}" for m, fr, pf in rows)
+            return (
+                "     P A R T I C I P A T I O N   F A C T O R S   F O R   F R E Q U E N C Y   5.0000000E+03\n\n"
+                " MODE NO         FREQUENCY         FACTOR\n\n"
+                f"{body}\n"
+            ).encode("ascii")
+
+        g_r = make_ssd_real([(1, 1.45e5, 0.75), (2, 2.30e5, -0.25)])
+        self.assertTrue(compare.compare_text(g_r, make_ssd_real([(1, 1.45e5, -0.75), (2, 2.30e5, -0.25)]))[0])
+        self.assertFalse(compare.compare_text(g_r, make_ssd_real([(1, -1.45e5, -0.75), (2, 2.30e5, -0.25)]))[0])
+        self.assertFalse(compare.compare_text(g_r, make_ssd_real([(1, 1.45e5, 0.0), (2, 2.30e5, 0.0)]))[0])
+        self.assertFalse(compare.compare_text(g_r, make_ssd_real([(1, 1.45e5, 1.50), (2, 2.30e5, -0.50)]))[0])
+
 
 if __name__ == "__main__":
     unittest.main()
