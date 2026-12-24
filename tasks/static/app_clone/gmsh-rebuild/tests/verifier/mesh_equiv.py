@@ -196,9 +196,24 @@ _SOLVER_NODE_MAP: dict[tuple[str, int], tuple[int, ...]] = {
     ("vtk", 12): (0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 13, 9, 16, 18, 19, 17, 10, 12, 14, 15, 22, 23, 21, 24, 20, 25, 26),
     ("vtk", 18): (0, 1, 2, 3, 4, 5, 6, 9, 7, 12, 14, 13, 8, 10, 11),
     ("vtk", 13): (0, 1, 2, 3, 4, 5, 6, 9, 7, 12, 14, 13, 8, 10, 11, 15, 17, 16),
+    # BDF (NASTRAN)
+    ("bdf", 11): (0, 1, 2, 3, 4, 5, 6, 7, 9, 8),
+    ("bdf", 17): (0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 13, 9, 10, 12, 14, 15, 16, 18, 19, 17),
+    ("bdf", 18): (0, 1, 2, 3, 4, 5, 6, 9, 7, 8, 10, 11, 12, 14, 13),
 }
 
-MESH_EQUIV_EXTS = frozenset({".msh", ".inp", ".unv", ".vtk"})
+_BDF_TO_MSH: dict[tuple[str, int], int] = {
+    ("CBAR", 2): 1, ("CROD", 2): 1, ("CBEAM", 2): 1,
+    ("CBAR", 3): 8, ("CROD", 3): 8, ("CBEAM", 3): 8,
+    ("CTRIA3", 3): 2, ("CTRIA6", 6): 9,
+    ("CQUAD4", 4): 3, ("CQUAD8", 8): 16, ("CQUAD9", 9): 10,
+    ("CTETRA", 4): 4, ("CTETRA", 10): 11,
+    ("CHEXA", 8): 5, ("CHEXA", 20): 17,
+    ("CPENTA", 6): 6, ("CPENTA", 15): 18,
+    ("CPYRAM", 5): 7, ("CPYRAM", 13): 19,
+}
+
+MESH_EQUIV_EXTS = frozenset({".msh", ".inp", ".unv", ".vtk", ".stl", ".bdf"})
 
 
 def _solver_to_msh_nodes(fmt: str, mtype: int, ns: list[int]) -> list[int]:
@@ -451,10 +466,10 @@ def _analyze_2d_topology(
     nodes: dict[int, tuple[float, float, float]],
     diag: float,
     errors: list[str],
-) -> tuple[bool, int, float]:
-    """Validate 2D manifold/non-overlap topology and compute (is_planar, n_bnd_loops, bnd_perimeter)."""
+) -> tuple[bool, int, float, list[tuple[tuple[float, float, float], tuple[float, float, float]]]]:
+    """Validate 2D manifold/non-overlap topology and compute (is_planar, n_bnd_loops, bnd_perimeter, bnd_segs)."""
     if not elements_2d:
-        return False, 0, 0.0
+        return False, 0, 0.0, []
     # Check whether all 2D mesh vertices lie in a single plane
     pts_2d: list[tuple[float, float, float]] = []
     seen_v: set[int] = set()
@@ -537,8 +552,9 @@ def _analyze_2d_topology(
         errors.append(f"planar 2D mesh has {folded} folded/overlapping element pair(s) on the same side of a shared edge")
 
     bnd_perimeter = sum(math.dist(nodes[u], nodes[v]) for u, v in bnd_edges)
+    bnd_segs = [(nodes[u], nodes[v]) for u, v in bnd_edges]
     if not bnd_edges:
-        return is_planar, 0, 0.0
+        return is_planar, 0, 0.0, []
 
     # Count boundary connected components (loops); also check odd-degree open boundary vertices on planar meshes
     adj: dict[int, list[int]] = {}
@@ -562,7 +578,100 @@ def _analyze_2d_topology(
                 if nb not in visited:
                     visited.add(nb)
                     stack.append(nb)
-    return is_planar, n_loops, bnd_perimeter
+    return is_planar, n_loops, bnd_perimeter, bnd_segs
+
+
+def _sample_stride(seq: list, cap: int) -> list:
+    if len(seq) <= cap:
+        return seq
+    step = len(seq) / cap
+    return [seq[int(k * step)] for k in range(cap)]
+
+
+def _point_seg_dist_sq(
+    p: tuple[float, float, float],
+    a: tuple[float, float, float],
+    b: tuple[float, float, float],
+) -> float:
+    abx, aby, abz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+    apx, apy, apz = p[0] - a[0], p[1] - a[1], p[2] - a[2]
+    denom = abx * abx + aby * aby + abz * abz
+    if denom <= 1e-30:
+        return apx * apx + apy * apy + apz * apz
+    t = (apx * abx + apy * aby + apz * abz) / denom
+    if t < 0.0:
+        t = 0.0
+    elif t > 1.0:
+        t = 1.0
+    dx = apx - t * abx
+    dy = apy - t * aby
+    dz = apz - t * abz
+    return dx * dx + dy * dy + dz * dz
+
+
+def _build_seg_bvh(
+    segs: list[tuple[tuple[float, float, float], tuple[float, float, float]]],
+) -> tuple | None:
+    if not segs:
+        return None
+    items = [
+        (a, b, min(a[0], b[0]), min(a[1], b[1]), min(a[2], b[2]),
+         max(a[0], b[0]), max(a[1], b[1]), max(a[2], b[2]))
+        for a, b in segs
+    ]
+
+    def _rec(sub: list[tuple]) -> tuple:
+        xmin = min(t[2] for t in sub)
+        ymin = min(t[3] for t in sub)
+        zmin = min(t[4] for t in sub)
+        xmax = max(t[5] for t in sub)
+        ymax = max(t[6] for t in sub)
+        zmax = max(t[7] for t in sub)
+        if len(sub) <= 8:
+            return (xmin, ymin, zmin, xmax, ymax, zmax, None, None, sub)
+        dx, dy, dz = xmax - xmin, ymax - ymin, zmax - zmin
+        if dx >= dy and dx >= dz:
+            sub.sort(key=lambda t: t[2] + t[5])
+        elif dy >= dz:
+            sub.sort(key=lambda t: t[3] + t[6])
+        else:
+            sub.sort(key=lambda t: t[4] + t[7])
+        mid = len(sub) // 2
+        return (xmin, ymin, zmin, xmax, ymax, zmax, _rec(sub[:mid]), _rec(sub[mid:]), None)
+
+    return _rec(items)
+
+
+def _point_near_seg_bvh(bvh: tuple | None, p: tuple[float, float, float], tol: float) -> bool:
+    if bvh is None:
+        return False
+    px, py, pz = p
+    tol_sq = tol * tol
+    stack = [bvh]
+    while stack:
+        xmin, ymin, zmin, xmax, ymax, zmax, left, right, leaf = stack.pop()
+        if (
+            px < xmin - tol or px > xmax + tol
+            or py < ymin - tol or py > ymax + tol
+            or pz < zmin - tol or pz > zmax + tol
+        ):
+            continue
+        if leaf is not None:
+            for a, b, sx0, sy0, sz0, sx1, sy1, sz1 in leaf:
+                if (
+                    px < sx0 - tol or px > sx1 + tol
+                    or py < sy0 - tol or py > sy1 + tol
+                    or pz < sz0 - tol or pz > sz1 + tol
+                ):
+                    continue
+                if _point_seg_dist_sq(p, a, b) <= tol_sq:
+                    return True
+        else:
+            if left is not None:
+                stack.append(left)
+            if right is not None:
+                stack.append(right)
+    return False
 
 
 def _point_tri_dist_sq(
@@ -678,10 +787,38 @@ def _point_near_tri_bvh(bvh: tuple | None, p: tuple[float, float, float], tol: f
     return False
 
 
-def _build_vol_outer_tri_bvh(
+def _build_2d_tri_bvh(
+    elements_2d: list[tuple[int, list[int]]],
+    nodes: dict[int, tuple[float, float, float]],
+) -> tuple[tuple | None, list[tuple[float, float, float]]]:
+    """Build a triangle BVH and representative sample points (centroids + corners) for 2D elements."""
+    tris: list[tuple] = []
+    samples: list[tuple[float, float, float]] = []
+    for etype, ns in elements_2d:
+        nc = _SURF_CORNER_COUNT.get(etype)
+        if nc == 3:
+            a, b, c = nodes[ns[0]], nodes[ns[1]], nodes[ns[2]]
+            tris.append((a, b, c, min(a[0], b[0], c[0]), min(a[1], b[1], c[1]), min(a[2], b[2], c[2]),
+                         max(a[0], b[0], c[0]), max(a[1], b[1], c[1]), max(a[2], b[2], c[2])))
+            samples.append(((a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0, (a[2] + b[2] + c[2]) / 3.0))
+        elif nc == 4:
+            p0, p1, p2, p3 = nodes[ns[0]], nodes[ns[1]], nodes[ns[2]], nodes[ns[3]]
+            tris.append((p0, p1, p2, min(p0[0], p1[0], p2[0]), min(p0[1], p1[1], p2[1]), min(p0[2], p1[2], p2[2]),
+                         max(p0[0], p1[0], p2[0]), max(p0[1], p1[1], p2[1]), max(p0[2], p1[2], p2[2])))
+            tris.append((p0, p2, p3, min(p0[0], p2[0], p3[0]), min(p0[1], p2[1], p3[1]), min(p0[2], p2[2], p3[2]),
+                         max(p0[0], p2[0], p3[0]), max(p0[1], p2[1], p3[1]), max(p0[2], p2[2], p3[2])))
+            samples.append((
+                (p0[0] + p1[0] + p2[0] + p3[0]) * 0.25,
+                (p0[1] + p1[1] + p2[1] + p3[1]) * 0.25,
+                (p0[2] + p1[2] + p2[2] + p3[2]) * 0.25,
+            ))
+    return _build_tri_bvh(tris), _sample_stride(samples, 2000)
+
+
+def _build_vol_outer_tri_data(
     elements_3d: list[tuple[int, list[int]]],
     nodes: dict[int, tuple[float, float, float]],
-) -> tuple | None:
+) -> tuple[tuple | None, list[tuple[float, float, float]]]:
     face_counts: dict[tuple[int, ...], int] = {}
     face_ordered: dict[tuple[int, ...], tuple[int, ...]] = {}
     all_ordered: dict[tuple[int, ...], tuple[int, ...]] = {}
@@ -699,20 +836,40 @@ def _build_vol_outer_tri_bvh(
                 all_ordered[key_f] = ord_f
             elif cnt == 2:
                 face_ordered.pop(key_f, None)
-    bnd_faces = face_ordered.values() if face_ordered else all_ordered.values()
+    bnd_faces = list(face_ordered.values() if face_ordered else all_ordered.values())
     tris: list[tuple] = []
+    samples: list[tuple[float, float, float]] = []
+    seen_v: set[int] = set()
     for ord_f in bnd_faces:
+        for vid in ord_f:
+            if vid not in seen_v:
+                seen_v.add(vid)
+                samples.append(nodes[vid])
         if len(ord_f) == 3:
             a, b, c = nodes[ord_f[0]], nodes[ord_f[1]], nodes[ord_f[2]]
             tris.append((a, b, c, min(a[0], b[0], c[0]), min(a[1], b[1], c[1]), min(a[2], b[2], c[2]),
                          max(a[0], b[0], c[0]), max(a[1], b[1], c[1]), max(a[2], b[2], c[2])))
+            samples.append(((a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0, (a[2] + b[2] + c[2]) / 3.0))
         elif len(ord_f) == 4:
             p0, p1, p2, p3 = nodes[ord_f[0]], nodes[ord_f[1]], nodes[ord_f[2]], nodes[ord_f[3]]
             tris.append((p0, p1, p2, min(p0[0], p1[0], p2[0]), min(p0[1], p1[1], p2[1]), min(p0[2], p1[2], p2[2]),
                          max(p0[0], p1[0], p2[0]), max(p0[1], p1[1], p2[1]), max(p0[2], p1[2], p2[2])))
             tris.append((p0, p2, p3, min(p0[0], p2[0], p3[0]), min(p0[1], p2[1], p3[1]), min(p0[2], p2[2], p3[2]),
                          max(p0[0], p2[0], p3[0]), max(p0[1], p2[1], p3[1]), max(p0[2], p2[2], p3[2])))
-    return _build_tri_bvh(tris)
+            samples.append((
+                (p0[0] + p1[0] + p2[0] + p3[0]) * 0.25,
+                (p0[1] + p1[1] + p2[1] + p3[1]) * 0.25,
+                (p0[2] + p1[2] + p2[2] + p3[2]) * 0.25,
+            ))
+    return _build_tri_bvh(tris), _sample_stride(samples, 2000)
+
+
+def _build_vol_outer_tri_bvh(
+    elements_3d: list[tuple[int, list[int]]],
+    nodes: dict[int, tuple[float, float, float]],
+) -> tuple | None:
+    bvh, _ = _build_vol_outer_tri_data(elements_3d, nodes)
+    return bvh
 
 
 def _check_3d_conformity_and_cavities(
@@ -943,15 +1100,26 @@ def _check_3d_conformity_and_cavities(
                     errors.append(f"3D volume mesh has undeclared internal cavity ({len(ec_keys)} faces)")
 
 
+_MSH_MESH_SECTIONS = frozenset({
+    "MeshFormat", "PhysicalNames", "Entities", "PartitionedEntities",
+    "Nodes", "ParametricNodes", "Elements", "Periodic", "GhostElements", "Comments",
+})
+
+
 @dataclass
 class ParsedMesh:
-    fmt_key: tuple[str, str, int]
+    fmt_key: tuple[str, str, int, int]
     valid: bool = False
     errors: list[str] = field(default_factory=list)
+    unsupported_data_sections: set[str] = field(default_factory=set)
     has_parametric: bool = False
     has_entities: bool = False
     entity_counts: tuple[int, int, int, int] | None = None
+    entity_points: dict[int, tuple[float, float, float]] = field(default_factory=dict)
+    entity_bounds: dict[tuple[int, int], tuple[float, float, float, float, float, float]] = field(default_factory=dict)
+    entity_bnd_tags: dict[tuple[int, int], frozenset[int]] = field(default_factory=dict)
     has_ghosts: bool = False
+    ghost_elem_count: int = 0
     n_nodes: int = 0
     elem_counts: dict[int, int] = field(default_factory=dict)
     solver_codes: set[str] = field(default_factory=set)
@@ -965,10 +1133,17 @@ class ParsedMesh:
     is_planar_2d: bool = False
     bnd_loops_2d: int = 0
     bnd_perimeter_2d: float = 0.0
+    bnd_seg_bvh_2d: tuple | None = None
+    bnd_seg_samples_2d: list[tuple[float, float, float]] = field(default_factory=list)
+    tri_bvh_2d: tuple | None = None
+    sample_pts_2d: list[tuple[float, float, float]] = field(default_factory=list)
+    outer_tri_bvh_3d: tuple | None = None
+    outer_sample_pts_3d: list[tuple[float, float, float]] = field(default_factory=list)
     bbox: list[float] = field(default_factory=lambda: [0.0] * 6)
     curved_mid_edges: int = 0
     physical_names: set[tuple[int, int, str]] = field(default_factory=set)
     physical_stats: dict[tuple[int, int], tuple[int, float, list[float] | None]] = field(default_factory=dict)
+    phys_geom: dict[tuple[int, int], tuple[str, object, list[tuple[float, float, float]]]] = field(default_factory=dict)
     named_elsets: dict[str, tuple[int, float, list[float] | None]] = field(default_factory=dict)
     named_nsets: dict[str, tuple[int, list[float] | None]] = field(default_factory=dict)
     vtk_cell_scalars: set[str] = field(default_factory=set)
@@ -1002,7 +1177,7 @@ def _update_bbox(bb: list[float] | None, pts: list[tuple[float, float, float]]) 
 
 
 def _finalize_mesh(
-    fmt_key: tuple[str, str, int],
+    fmt_key: tuple[str, str, int, int],
     nodes: dict[int, tuple[float, float, float]],
     raw_elems: list[tuple[int, int, int, list[int], tuple[int, ...], tuple[int, ...]]],
     physical_names: set[tuple[int, int, str]],
@@ -1021,12 +1196,23 @@ def _finalize_mesh(
     named_elsets: dict[str, tuple[int, float, list[float] | None]] | None = None,
     named_nsets: dict[str, tuple[int, list[float] | None]] | None = None,
     vtk_cell_scalars: set[str] | None = None,
+    unsupported_data_sections: set[str] | None = None,
+    entity_points: dict[int, tuple[float, float, float]] | None = None,
+    entity_bounds: dict[tuple[int, int], tuple[float, float, float, float, float, float]] | None = None,
+    entity_bnd_tags: dict[tuple[int, int], frozenset[int]] | None = None,
+    elem_by_tag: dict[int, tuple[int, list[int], tuple[int, ...]]] | None = None,
+    ghost_records: list[tuple[int, int, tuple[int, ...]]] | None = None,
+    ghost_elem_count_override: int | None = None,
 ) -> ParsedMesh:
     pm = ParsedMesh(
         fmt_key=fmt_key,
+        unsupported_data_sections=set(unsupported_data_sections or ()),
         has_parametric=has_parametric,
         has_entities=has_entities,
         entity_counts=entity_counts,
+        entity_points=dict(entity_points or {}),
+        entity_bounds=dict(entity_bounds or {}),
+        entity_bnd_tags=dict(entity_bnd_tags or {}),
         has_ghosts=has_ghosts,
         physical_names=physical_names,
         n_partitions=n_partitions,
@@ -1055,6 +1241,7 @@ def _finalize_mesh(
     phys_accum: dict[tuple[int, int], list] = {
         (pdim, ptag): [0, 0.0, None] for pdim, ptag, _ in physical_names
     }
+    phys_elems: dict[tuple[int, int], list[tuple[int, list[int]]]] = {}
     edge_midnode: dict[tuple[int, int], int] = {}
     boundary_edges: set[tuple[int, int]] = set()
     curved_boundary_edges: set[tuple[int, int]] = set()
@@ -1185,6 +1372,7 @@ def _finalize_mesh(
             acc[0] += 1
             acc[1] += meas
             acc[2] = _update_bbox(acc[2], [nodes[nid] for nid in ns])
+            phys_elems.setdefault((elem_dim, pt), []).append((etype, ns))
 
     if elements_by_dim:
         pm.max_dim = max(elements_by_dim)
@@ -1201,18 +1389,49 @@ def _finalize_mesh(
     pm.curved_mid_edges = len(curved_boundary_edges) if boundary_edges else len(all_curved_edges)
     pm.physical_stats = {k: (v[0], v[1], v[2]) for k, v in phys_accum.items()}
 
-    # 2D topology validation (overlap/folding, boundary loops, perimeter)
+    # Build per-physical-group spatial geometry for bidirectional support checks
+    for (pdim, ptag), pelems in phys_elems.items():
+        if pdim == 0:
+            pts = _sample_stride([nodes[ns[0]] for _, ns in pelems], 500)
+            pm.phys_geom[(pdim, ptag)] = ("pts", pts, pts)
+        elif pdim == 1:
+            segs = [(nodes[ns[0]], nodes[ns[1]]) for _, ns in pelems]
+            spts: list[tuple[float, float, float]] = []
+            for a, b in _sample_stride(segs, 500):
+                spts.append(a)
+                spts.append(b)
+                spts.append(((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5))
+            pm.phys_geom[(pdim, ptag)] = ("seg", _build_seg_bvh(segs), _sample_stride(spts, 600))
+        elif pdim == 2:
+            tbvh, tsamp = _build_2d_tri_bvh(pelems, nodes)
+            pm.phys_geom[(pdim, ptag)] = ("tri", tbvh, _sample_stride(tsamp, 600))
+        elif pdim == 3:
+            obvh, osamp = _build_vol_outer_tri_data(pelems, nodes)
+            pm.phys_geom[(pdim, ptag)] = ("tri", obvh, _sample_stride(osamp, 600))
+
+    # 2D topology validation (overlap/folding, boundary loops, perimeter, spatial BVHs)
     if pm.max_dim == 2 and elements_by_dim.get(2):
-        pm.is_planar_2d, pm.bnd_loops_2d, pm.bnd_perimeter_2d = _analyze_2d_topology(
+        pm.is_planar_2d, pm.bnd_loops_2d, pm.bnd_perimeter_2d, bnd_segs = _analyze_2d_topology(
             elements_by_dim[2], nodes, diag, errors,
         )
+        if bnd_segs:
+            pm.bnd_seg_bvh_2d = _build_seg_bvh(bnd_segs)
+            bpts: list[tuple[float, float, float]] = []
+            for a, b in _sample_stride(bnd_segs, 1000):
+                bpts.append(a)
+                bpts.append(b)
+                bpts.append(((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5))
+            pm.bnd_seg_samples_2d = _sample_stride(bpts, 2000)
+        pm.tri_bvh_2d, pm.sample_pts_2d = _build_2d_tri_bvh(elements_by_dim[2], nodes)
 
-    # 3D boundary conformity & cavity checks
+    # 3D boundary conformity, cavity checks, and outer surface spatial BVH
     if elements_by_dim.get(3):
         _check_3d_conformity_and_cavities(
-            elements_by_dim[3], surf_elems_with_ent, nodes,
-            vol_bound_surfs, part_vol_bound_surfs, part_parent, errors,
+            elements_3d=elements_by_dim[3], surf_elems_with_ent=surf_elems_with_ent, nodes=nodes,
+            vol_bound_surfs=vol_bound_surfs, part_vol_bound_surfs=part_vol_bound_surfs,
+            part_parent=part_parent, errors=errors,
         )
+        pm.outer_tri_bvh_3d, pm.outer_sample_pts_3d = _build_vol_outer_tri_data(elements_by_dim[3], nodes)
 
     # Periodic node-pair and affine-matrix validation
     per_tol = max(1e-5, 1e-3 * diag)
@@ -1271,6 +1490,39 @@ def _finalize_mesh(
             vals_c = list(pm.part_elem_counts.values())
             pm.part_balance_ratio = max(vals_c) / min(vals_c) if min(vals_c) > 0 else None
 
+        # Validate MSH 4.x $GhostElements records (ownership, partition range, and node adjacency)
+        if ghost_records is not None:
+            pm.ghost_elem_count = len(ghost_records)
+            if ghost_records:
+                part_nodes: dict[int, set[int]] = {}
+                for pid in range(1, n_partitions + 1):
+                    pnodes: set[int] = set()
+                    for _et, pns in part_dim_elems.get((md, pid), ()):
+                        pnodes.update(pns)
+                    part_nodes[pid] = pnodes
+                bad_ghosts = 0
+                for getag, owner_p, gparts in ghost_records:
+                    if elem_by_tag is None or getag not in elem_by_tag:
+                        bad_ghosts += 1
+                        continue
+                    _gedim, gns, gowners = elem_by_tag[getag]
+                    if not (1 <= owner_p <= n_partitions) or (gowners and owner_p not in gowners):
+                        bad_ghosts += 1
+                        continue
+                    if not gparts or len(set(gparts)) != len(gparts):
+                        bad_ghosts += 1
+                        continue
+                    gnode_set = set(gns)
+                    if any(
+                        not (1 <= gp <= n_partitions) or gp == owner_p or not (gnode_set & part_nodes.get(gp, set()))
+                        for gp in gparts
+                    ):
+                        bad_ghosts += 1
+                if bad_ghosts > 0:
+                    errors.append(f"{bad_ghosts} invalid or non-adjacent $GhostElements record(s)")
+        elif ghost_elem_count_override is not None:
+            pm.ghost_elem_count = ghost_elem_count_override
+
     pm.errors = errors[:8]
     pm.valid = not errors
     return pm
@@ -1284,12 +1536,18 @@ def _expect_end(lines: list[str], idx: int, end_tag: str, errors: list[str]) -> 
     return idx
 
 
-def _parse_msh41_ascii(data: bytes, ver_str: str) -> ParsedMesh | None:
+def _parse_msh41_ascii(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | None:
     lines = data.decode("utf-8", "replace").splitlines()
     phys_names: set[tuple[int, int, str]] = set()
     entity_phys: dict[tuple[int, int], tuple[int, ...]] = {}
     entity_counts: tuple[int, int, int, int] | None = None
+    entity_points: dict[int, tuple[float, float, float]] = {}
+    entity_bounds: dict[tuple[int, int], tuple[float, float, float, float, float, float]] = {}
+    entity_bnd_tags: dict[tuple[int, int], frozenset[int]] = {}
     entity_node_counts: dict[tuple[int, int], int] = {}
+    unsupported_data_sections: set[str] = set()
+    elem_by_tag: dict[int, tuple[int, list[int], tuple[int, ...]]] = {}
+    ghost_records: list[tuple[int, int, tuple[int, ...]]] = []
     has_entities = False
     has_parametric = False
     has_ghosts = False
@@ -1338,6 +1596,22 @@ def _parse_msh41_ascii(data: bytes, ver_str: str) -> ParsedMesh | None:
                     for _ in range(cnt):
                         vals = lines[i].split()
                         etag_ent = int(vals[0])
+                        coords = [float(v) for v in vals[1:1 + ncoord]]
+                        if len(coords) != ncoord or not all(math.isfinite(c) for c in coords):
+                            errors.append(f"non-finite $Entities coords for ({dim}, {etag_ent})")
+                        elif dim == 0:
+                            if ncoord == 3:
+                                entity_points[etag_ent] = (coords[0], coords[1], coords[2])
+                            else:
+                                entity_points[etag_ent] = (
+                                    0.5 * (coords[0] + coords[3]),
+                                    0.5 * (coords[1] + coords[4]),
+                                    0.5 * (coords[2] + coords[5]),
+                                )
+                        else:
+                            entity_bounds[(dim, etag_ent)] = (
+                                coords[0], coords[1], coords[2], coords[3], coords[4], coords[5],
+                            )
                         pos = 1 + ncoord
                         n_phys = int(vals[pos])
                         pos += 1
@@ -1347,9 +1621,13 @@ def _parse_msh41_ascii(data: bytes, ver_str: str) -> ParsedMesh | None:
                         if dim > 0:
                             n_bnd = int(vals[pos])
                             pos += 1
+                            bset: set[int] = set()
                             for k in range(n_bnd):
+                                bt = abs(int(vals[pos + k]))
+                                bset.add(bt)
                                 if dim == 3:
-                                    vol_bound_surfs.add(abs(int(vals[pos + k])))
+                                    vol_bound_surfs.add(bt)
+                            entity_bnd_tags[(dim, etag_ent)] = frozenset(bset)
                             pos += n_bnd
                         i += 1
                 i = _expect_end(lines, i, "$EndEntities", errors)
@@ -1397,15 +1675,24 @@ def _parse_msh41_ascii(data: bytes, ver_str: str) -> ParsedMesh | None:
             elif ln == "$GhostElements":
                 has_ghosts = True
                 i += 1
-                while i < len(lines) and lines[i].strip() != "$EndGhostElements":
-                    if lines[i].strip().startswith("$"):
-                        errors.append("missing $EndGhostElements")
-                        i -= 1
-                        break
+                n_ghost_el = int(lines[i].strip())
+                if n_ghost_el < 0:
+                    errors.append("negative $GhostElements count")
+                    n_ghost_el = 0
+                i += 1
+                for _ in range(n_ghost_el):
+                    vals = [int(v) for v in lines[i].split()]
+                    if len(vals) < 3:
+                        errors.append("truncated $GhostElements record")
+                        i += 1
+                        continue
+                    getag, owner_p, n_gp = vals[0], vals[1], vals[2]
+                    if len(vals) != 3 + n_gp:
+                        errors.append("malformed $GhostElements partition list")
+                    else:
+                        ghost_records.append((getag, owner_p, tuple(vals[3:])))
                     i += 1
-                else:
-                    if i >= len(lines):
-                        errors.append("missing $EndGhostElements")
+                i = _expect_end(lines, i, "$EndGhostElements", errors)
             elif ln == "$Nodes":
                 saw_nodes = True
                 i += 1
@@ -1495,6 +1782,7 @@ def _parse_msh41_ascii(data: bytes, ver_str: str) -> ParsedMesh | None:
                         if etag <= 0 or etag in seen_etags or not (min_etag <= etag <= max_etag):
                             errors.append(f"invalid/duplicate/out-of-bounds element tag {etag}")
                         seen_etags.add(etag)
+                        elem_by_tag[etag] = (edim, ns, b_owners)
                         raw_elems.append((edim, etag_ent, etype, ns, b_ptags, b_owners))
                         parsed_elems += 1
                     i += n
@@ -1531,7 +1819,10 @@ def _parse_msh41_ascii(data: bytes, ver_str: str) -> ParsedMesh | None:
                 if ln.startswith("$End"):
                     errors.append(f"unexpected closing tag {ln}")
                 else:
-                    end_tag = f"$End{ln[1:]}"
+                    sec_name = ln[1:]
+                    if sec_name not in _MSH_MESH_SECTIONS:
+                        unsupported_data_sections.add(sec_name)
+                    end_tag = f"$End{sec_name}"
                     i += 1
                     closed = False
                     while i < len(lines):
@@ -1548,13 +1839,13 @@ def _parse_msh41_ascii(data: bytes, ver_str: str) -> ParsedMesh | None:
                         errors.append(f"missing {end_tag}")
             i += 1
     except (ValueError, IndexError) as e:
-        return ParsedMesh(fmt_key=("msh", ver_str, 0), valid=False, errors=[f"parse error: {e}"])
+        return ParsedMesh(fmt_key=("msh", ver_str, 0, size_t), valid=False, errors=[f"parse error: {e}"])
 
     if not (saw_format and saw_nodes and saw_elems):
         errors.append("missing required MSH section ($MeshFormat/$Nodes/$Elements)")
 
     return _finalize_mesh(
-        fmt_key=("msh", ver_str, 0),
+        fmt_key=("msh", ver_str, 0, size_t),
         nodes=nodes,
         raw_elems=raw_elems,
         physical_names=phys_names,
@@ -1569,6 +1860,12 @@ def _parse_msh41_ascii(data: bytes, ver_str: str) -> ParsedMesh | None:
         part_parent=part_parent,
         errors=errors,
         entity_node_counts=entity_node_counts,
+        unsupported_data_sections=unsupported_data_sections,
+        entity_points=entity_points,
+        entity_bounds=entity_bounds,
+        entity_bnd_tags=entity_bnd_tags,
+        elem_by_tag=elem_by_tag,
+        ghost_records=ghost_records if has_ghosts else None,
     )
 
 
@@ -1601,7 +1898,13 @@ def _parse_msh41_binary(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | 
     phys_names: set[tuple[int, int, str]] = set()
     entity_phys: dict[tuple[int, int], tuple[int, ...]] = {}
     entity_counts: tuple[int, int, int, int] | None = None
+    entity_points: dict[int, tuple[float, float, float]] = {}
+    entity_bounds: dict[tuple[int, int], tuple[float, float, float, float, float, float]] = {}
+    entity_bnd_tags: dict[tuple[int, int], frozenset[int]] = {}
     entity_node_counts: dict[tuple[int, int], int] = {}
+    unsupported_data_sections: set[str] = set()
+    elem_by_tag: dict[int, tuple[int, list[int], tuple[int, ...]]] = {}
+    ghost_records: list[tuple[int, int, tuple[int, ...]]] = []
     has_entities = False
     has_parametric = False
     has_ghosts = False
@@ -1644,13 +1947,22 @@ def _parse_msh41_binary(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | 
                     ncoord = 3 if dim == 0 else 6
                     for _ in range(cnt):
                         (etag_ent,) = rfmt("i")
-                        take(ncoord * 8)
+                        coords = rfmt(f"{ncoord}d")
+                        if not all(math.isfinite(c) for c in coords):
+                            errors.append(f"non-finite binary $Entities coords for ({dim}, {etag_ent})")
+                        elif dim == 0:
+                            entity_points[etag_ent] = (coords[0], coords[1], coords[2])
+                        else:
+                            entity_bounds[(dim, etag_ent)] = (
+                                coords[0], coords[1], coords[2], coords[3], coords[4], coords[5],
+                            )
                         (n_phys,) = rfmt(zf)
                         ptags = rfmt(f"{n_phys}i") if n_phys else ()
                         entity_phys[(dim, etag_ent)] = ptags
                         if dim > 0:
                             (n_bnd,) = rfmt(zf)
                             bnds = rfmt(f"{n_bnd}i") if n_bnd else ()
+                            entity_bnd_tags[(dim, etag_ent)] = frozenset(abs(bt) for bt in bnds)
                             if dim == 3:
                                 for bt in bnds:
                                     vol_bound_surfs.add(abs(bt))
@@ -1690,6 +2002,19 @@ def _parse_msh41_binary(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | 
                     pos += 1
                 if rline() != b"$EndPartitionedEntities":
                     errors.append("missing $EndPartitionedEntities")
+            elif ln == b"$GhostElements":
+                has_ghosts = True
+                (n_ghost_el,) = rfmt(zf)
+                for _ in range(n_ghost_el):
+                    (getag,) = rfmt(zf)
+                    (owner_p,) = rfmt("i")
+                    (n_gp,) = rfmt(zf)
+                    gparts = rfmt(f"{n_gp}i") if n_gp else ()
+                    ghost_records.append((getag, owner_p, gparts))
+                if data[pos:pos + 1] == b"\n":
+                    pos += 1
+                if rline() != b"$EndGhostElements":
+                    errors.append("missing $EndGhostElements")
             elif ln == b"$Nodes":
                 nb_blocks, total_nodes, mint, maxt = rfmt(f"4{zf}")
                 parsed_nodes = 0
@@ -1737,6 +2062,7 @@ def _parse_msh41_binary(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | 
                         if etag <= 0 or etag in seen_etags or not (mint <= etag <= maxt):
                             errors.append(f"invalid/duplicate binary element tag {etag}")
                         seen_etags.add(etag)
+                        elem_by_tag[etag] = (edim, ns, b_owners)
                         raw_elems.append((edim, etag_ent, etype, ns, b_ptags, b_owners))
                         parsed_elems += 1
                 if parsed_elems != total_elems:
@@ -1760,18 +2086,19 @@ def _parse_msh41_binary(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | 
                 if rline() != b"$EndPeriodic":
                     errors.append("missing $EndPeriodic")
             elif ln.startswith(b"$"):
-                if ln == b"$GhostElements":
-                    has_ghosts = True
+                sec_name = ln[1:].decode("ascii", "replace")
+                if sec_name not in _MSH_MESH_SECTIONS:
+                    unsupported_data_sections.add(sec_name)
                 end_tok = b"$End" + ln[1:] + b"\n"
                 k = data.find(end_tok, pos)
                 if k < 0:
                     raise ValueError(f"missing {end_tok!r}")
                 pos = k + len(end_tok)
     except (ValueError, struct.error, IndexError) as e:
-        return ParsedMesh(fmt_key=("msh", ver_str, 1), valid=False, errors=[f"binary parse error: {e}"])
+        return ParsedMesh(fmt_key=("msh", ver_str, 1, size_t), valid=False, errors=[f"binary parse error: {e}"])
 
     return _finalize_mesh(
-        fmt_key=("msh", ver_str, 1),
+        fmt_key=("msh", ver_str, 1, size_t),
         nodes=nodes,
         raw_elems=raw_elems,
         physical_names=phys_names,
@@ -1786,17 +2113,25 @@ def _parse_msh41_binary(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | 
         part_parent=part_parent,
         errors=errors,
         entity_node_counts=entity_node_counts,
+        unsupported_data_sections=unsupported_data_sections,
+        entity_points=entity_points,
+        entity_bounds=entity_bounds,
+        entity_bnd_tags=entity_bnd_tags,
+        elem_by_tag=elem_by_tag,
+        ghost_records=ghost_records if has_ghosts else None,
     )
 
 
-def _parse_msh2_ascii(data: bytes, ver_str: str) -> ParsedMesh | None:
+def _parse_msh2_ascii(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | None:
     lines = data.decode("utf-8", "replace").splitlines()
     phys_names: set[tuple[int, int, str]] = set()
     nodes: dict[int, tuple[float, float, float]] = {}
     raw_elems: list[tuple[int, int, int, list[int], tuple[int, ...], tuple[int, ...]]] = []
     periodic_raw: list[tuple[int, int, int, tuple[float, ...] | None, list[tuple[int, int]]]] = []
+    unsupported_data_sections: set[str] = set()
     has_parametric = False
     has_ghosts = False
+    ghost_count = 0
     saw_format = False
     saw_nodes = False
     saw_elems = False
@@ -1860,6 +2195,7 @@ def _parse_msh2_ascii(data: bytes, ver_str: str) -> ParsedMesh | None:
                         pos_p = tuple(p for p in raw_p if p > 0)
                         if any(p < 0 for p in raw_p):
                             has_ghosts = True
+                            ghost_count += 1
                         owners = pos_p
                         if pos_p:
                             max_part = max(max_part, max(pos_p))
@@ -1892,7 +2228,10 @@ def _parse_msh2_ascii(data: bytes, ver_str: str) -> ParsedMesh | None:
                 if ln.startswith("$End"):
                     errors.append(f"unexpected closing tag {ln}")
                 else:
-                    end_tag = f"$End{ln[1:]}"
+                    sec_name = ln[1:]
+                    if sec_name not in _MSH_MESH_SECTIONS:
+                        unsupported_data_sections.add(sec_name)
+                    end_tag = f"$End{sec_name}"
                     i += 1
                     closed = False
                     while i < len(lines):
@@ -1909,13 +2248,13 @@ def _parse_msh2_ascii(data: bytes, ver_str: str) -> ParsedMesh | None:
                         errors.append(f"missing {end_tag}")
             i += 1
     except (ValueError, IndexError) as e:
-        return ParsedMesh(fmt_key=("msh", ver_str, 0), valid=False, errors=[f"msh2 parse error: {e}"])
+        return ParsedMesh(fmt_key=("msh", ver_str, 0, size_t), valid=False, errors=[f"msh2 parse error: {e}"])
 
     if not (saw_format and saw_nodes and saw_elems):
         errors.append("missing required MSH2 section")
 
     return _finalize_mesh(
-        fmt_key=("msh", ver_str, 0),
+        fmt_key=("msh", ver_str, 0, size_t),
         nodes=nodes,
         raw_elems=raw_elems,
         physical_names=phys_names,
@@ -1929,10 +2268,12 @@ def _parse_msh2_ascii(data: bytes, ver_str: str) -> ParsedMesh | None:
         part_vol_bound_surfs=set(),
         part_parent={},
         errors=errors,
+        unsupported_data_sections=unsupported_data_sections,
+        ghost_elem_count_override=ghost_count if has_ghosts else None,
     )
 
 
-def _parse_msh2_binary(data: bytes, ver_str: str) -> ParsedMesh | None:
+def _parse_msh2_binary(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | None:
     pos = 0
 
     def take(n: int) -> bytes:
@@ -1956,8 +2297,10 @@ def _parse_msh2_binary(data: bytes, ver_str: str) -> ParsedMesh | None:
     nodes: dict[int, tuple[float, float, float]] = {}
     raw_elems: list[tuple[int, int, int, list[int], tuple[int, ...], tuple[int, ...]]] = []
     periodic_raw: list[tuple[int, int, int, tuple[float, ...] | None, list[tuple[int, int]]]] = []
+    unsupported_data_sections: set[str] = set()
     has_parametric = False
     has_ghosts = False
+    ghost_count = 0
     max_part = 0
     errors: list[str] = []
     try:
@@ -2018,6 +2361,7 @@ def _parse_msh2_binary(data: bytes, ver_str: str) -> ParsedMesh | None:
                             pos_p = tuple(p for p in raw_p if p > 0)
                             if any(p < 0 for p in raw_p):
                                 has_ghosts = True
+                                ghost_count += 1
                             owners = pos_p
                             if pos_p:
                                 max_part = max(max_part, max(pos_p))
@@ -2049,6 +2393,9 @@ def _parse_msh2_binary(data: bytes, ver_str: str) -> ParsedMesh | None:
                 if rline() != b"$EndPeriodic":
                     errors.append("missing $EndPeriodic")
             elif ln.startswith(b"$"):
+                sec_name = ln[1:].decode("ascii", "replace")
+                if sec_name not in _MSH_MESH_SECTIONS:
+                    unsupported_data_sections.add(sec_name)
                 if ln == b"$ParametricNodes":
                     has_parametric = True
                 end_tok = b"$End" + ln[1:] + b"\n"
@@ -2057,10 +2404,10 @@ def _parse_msh2_binary(data: bytes, ver_str: str) -> ParsedMesh | None:
                     raise ValueError(f"missing {end_tok!r}")
                 pos = k + len(end_tok)
     except (ValueError, struct.error, IndexError) as e:
-        return ParsedMesh(fmt_key=("msh", ver_str, 1), valid=False, errors=[f"binary msh2 parse error: {e}"])
+        return ParsedMesh(fmt_key=("msh", ver_str, 1, size_t), valid=False, errors=[f"binary msh2 parse error: {e}"])
 
     return _finalize_mesh(
-        fmt_key=("msh", ver_str, 1),
+        fmt_key=("msh", ver_str, 1, size_t),
         nodes=nodes,
         raw_elems=raw_elems,
         physical_names=phys_names,
@@ -2074,6 +2421,167 @@ def _parse_msh2_binary(data: bytes, ver_str: str) -> ParsedMesh | None:
         part_vol_bound_surfs=set(),
         part_parent={},
         errors=errors,
+        unsupported_data_sections=unsupported_data_sections,
+        ghost_elem_count_override=ghost_count if has_ghosts else None,
+    )
+
+
+def _parse_msh3_ascii(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | None:
+    lines = data.decode("utf-8", "replace").splitlines()
+    phys_names: set[tuple[int, int, str]] = set()
+    entity_phys: dict[tuple[int, int], tuple[int, ...]] = {}
+    nodes: dict[int, tuple[float, float, float]] = {}
+    raw_elems: list[tuple[int, int, int, list[int], tuple[int, ...], tuple[int, ...]]] = []
+    periodic_raw: list[tuple[int, int, int, tuple[float, ...] | None, list[tuple[int, int]]]] = []
+    unsupported_data_sections: set[str] = set()
+    has_entities = False
+    entity_counts: tuple[int, int, int, int] | None = None
+    has_ghosts = False
+    ghost_count = 0
+    max_part = 0
+    saw_format = False
+    saw_nodes = False
+    saw_elems = False
+    errors: list[str] = []
+    i = 0
+    try:
+        while i < len(lines):
+            ln = lines[i].strip()
+            if ln == "$MeshFormat":
+                saw_format = True
+                i += 2
+                i = _expect_end(lines, i, "$EndMeshFormat", errors)
+            elif ln == "$PhysicalNames":
+                i += 1
+                cnt = int(lines[i].strip())
+                i += 1
+                for _ in range(cnt):
+                    parts = lines[i].strip().split(None, 2)
+                    phys_names.add((int(parts[0]), int(parts[1]), parts[2].strip('"')))
+                    i += 1
+                i = _expect_end(lines, i, "$EndPhysicalNames", errors)
+            elif ln == "$Entities":
+                has_entities = True
+                i += 1
+                counts = [int(v) for v in lines[i].split()]
+                if len(counts) != 4:
+                    errors.append("invalid msh3 $Entities header")
+                    break
+                entity_counts = (counts[0], counts[1], counts[2], counts[3])
+                i += 1
+                for dim, cnt in enumerate(counts):
+                    for _ in range(cnt):
+                        vals = [int(v) for v in lines[i].split()]
+                        etag_ent = vals[0]
+                        n_phys = vals[1] if len(vals) > 1 else 0
+                        entity_phys[(dim, etag_ent)] = tuple(vals[2:2 + n_phys])
+                        i += 1
+                i = _expect_end(lines, i, "$EndEntities", errors)
+            elif ln == "$Nodes":
+                saw_nodes = True
+                i += 1
+                nn = int(lines[i].strip())
+                i += 1
+                for _ in range(nn):
+                    parts = lines[i].split()
+                    tag = int(parts[0])
+                    if tag in nodes:
+                        errors.append(f"duplicate msh3 node tag {tag}")
+                    nodes[tag] = (float(parts[1]), float(parts[2]), float(parts[3]))
+                    i += 1
+                if len(nodes) != nn:
+                    errors.append(f"msh3 $Nodes count mismatch: {len(nodes)} vs {nn}")
+                i = _expect_end(lines, i, "$EndNodes", errors)
+            elif ln == "$Elements":
+                saw_elems = True
+                i += 1
+                ne = int(lines[i].strip())
+                i += 1
+                seen_etags: set[int] = set()
+                for _ in range(ne):
+                    vals = [int(v) for v in lines[i].split()]
+                    etag, etype, ent_tag, ndata = vals[0], vals[1], vals[2], vals[3]
+                    if etag <= 0 or etag in seen_etags:
+                        errors.append(f"invalid/duplicate msh3 element tag {etag}")
+                    seen_etags.add(etag)
+                    arity = _MSH_ARITY.get(etype)
+                    if arity is None:
+                        errors.append(f"unknown msh3 element type {etype}")
+                        i += 1
+                        continue
+                    ns = vals[4:4 + arity]
+                    extra = vals[4 + arity:4 + ndata]
+                    owners: tuple[int, ...] = ()
+                    if extra:
+                        np_here = extra[0]
+                        raw_p = extra[1:1 + np_here]
+                        pos_p = tuple(p for p in raw_p if p > 0)
+                        if any(p < 0 for p in raw_p):
+                            has_ghosts = True
+                            ghost_count += 1
+                        owners = pos_p
+                        if pos_p:
+                            max_part = max(max_part, max(pos_p))
+                    edim = _MSH_DIM.get(etype, 0)
+                    ptags = entity_phys.get((edim, ent_tag), ())
+                    raw_elems.append((edim, ent_tag, etype, ns, ptags, owners))
+                    i += 1
+                i = _expect_end(lines, i, "$EndElements", errors)
+            elif ln == "$Periodic":
+                i += 1
+                n_links = int(lines[i].strip())
+                i += 1
+                for _ in range(n_links):
+                    pdim, slave_ent, master_ent = [int(v) for v in lines[i].split()]
+                    i += 1
+                    toks = lines[i].split()
+                    affine: tuple[float, ...] | None = None
+                    if toks and toks[0] == "Affine" and len(toks) == 17:
+                        affine = tuple(float(v) for v in toks[1:])
+                        i += 1
+                    n_pairs = int(lines[i].strip())
+                    i += 1
+                    pairs = [tuple(int(v) for v in lines[i + k].split()) for k in range(n_pairs)]
+                    i += n_pairs
+                    periodic_raw.append((pdim, slave_ent, master_ent, affine, pairs))  # type: ignore[arg-type]
+                i = _expect_end(lines, i, "$EndPeriodic", errors)
+            elif ln.startswith("$"):
+                if ln.startswith("$End"):
+                    errors.append(f"unexpected closing tag {ln}")
+                else:
+                    sec_name = ln[1:]
+                    if sec_name not in _MSH_MESH_SECTIONS:
+                        unsupported_data_sections.add(sec_name)
+                    end_tag = f"$End{sec_name}"
+                    i += 1
+                    while i < len(lines) and lines[i].strip() != end_tag:
+                        i += 1
+                    if i >= len(lines):
+                        errors.append(f"missing {end_tag}")
+            i += 1
+    except (ValueError, IndexError) as e:
+        return ParsedMesh(fmt_key=("msh", ver_str, 0, size_t), valid=False, errors=[f"msh3 parse error: {e}"])
+
+    if not (saw_format and saw_nodes and saw_elems):
+        errors.append("missing required MSH3 section")
+
+    return _finalize_mesh(
+        fmt_key=("msh", ver_str, 0, size_t),
+        nodes=nodes,
+        raw_elems=raw_elems,
+        physical_names=phys_names,
+        periodic_raw=periodic_raw,
+        n_partitions=max_part,
+        has_parametric=False,
+        has_entities=has_entities,
+        entity_counts=entity_counts,
+        has_ghosts=has_ghosts,
+        vol_bound_surfs=set(),
+        part_vol_bound_surfs=set(),
+        part_parent={},
+        errors=errors,
+        unsupported_data_sections=unsupported_data_sections,
+        ghost_elem_count_override=ghost_count if has_ghosts else None,
     )
 
 
@@ -2085,17 +2593,20 @@ def _parse_msh(data: bytes) -> ParsedMesh | None:
     is_bin = int(m.group(2))
     size_t = int(m.group(3))
     ver = float(ver_str)
-    if ver >= 4.0:
-        if is_bin == 0:
-            return _parse_msh41_ascii(data, ver_str)
-        if is_bin == 1 and ver >= 4.1 and size_t in (4, 8):
-            return _parse_msh41_binary(data, ver_str, size_t)
-        return None
+    if is_bin not in (0, 1):
+        return ParsedMesh(fmt_key=("msh", ver_str, is_bin, size_t), valid=False, errors=["invalid $MeshFormat binary flag"])
+    if ver >= 4.1:
+        if size_t not in (4, 8):
+            return ParsedMesh(fmt_key=("msh", ver_str, is_bin, size_t), valid=False, errors=["invalid $MeshFormat data_size"])
+        return _parse_msh41_ascii(data, ver_str, size_t) if is_bin == 0 else _parse_msh41_binary(data, ver_str, size_t)
+    if size_t != 8:
+        return ParsedMesh(fmt_key=("msh", ver_str, is_bin, size_t), valid=False, errors=["invalid $MeshFormat data_size"])
+    if 4.0 <= ver < 4.1:
+        return _parse_msh41_ascii(data, ver_str, size_t) if is_bin == 0 else None
+    if 3.0 <= ver < 4.0:
+        return _parse_msh3_ascii(data, ver_str, size_t) if is_bin == 0 else None
     if 2.0 <= ver < 3.0:
-        if is_bin == 0:
-            return _parse_msh2_ascii(data, ver_str)
-        if is_bin == 1:
-            return _parse_msh2_binary(data, ver_str)
+        return _parse_msh2_ascii(data, ver_str, size_t) if is_bin == 0 else _parse_msh2_binary(data, ver_str, size_t)
     return None
 
 
@@ -2190,7 +2701,7 @@ def _parse_inp(data: bytes) -> ParsedMesh | None:
                     except ValueError:
                         nset_members[cur_set].append(p)
     except ValueError as e:
-        return ParsedMesh(fmt_key=("inp", "1", 0), valid=False, errors=[f"inp parse error: {e}"])
+        return ParsedMesh(fmt_key=("inp", "1", 0, 0), valid=False, errors=[f"inp parse error: {e}"])
 
     # Resolve *ELSET and *NSET into (count, measure, bbox) summaries
     def _resolve_elset(name: str, seen: set[str]) -> list[int]:
@@ -2241,7 +2752,7 @@ def _parse_inp(data: bytes) -> ParsedMesh | None:
         named_nsets[sname] = (len(set(nids)), bb)
 
     return _finalize_mesh(
-        fmt_key=("inp", "1", 0),
+        fmt_key=("inp", "1", 0, 0),
         nodes=nodes,
         raw_elems=raw_elems,
         physical_names=set(),
@@ -2306,9 +2817,9 @@ def _parse_unv(data: bytes) -> ParsedMesh | None:
                         i += 1
             i += 1
     except (ValueError, IndexError) as e:
-        return ParsedMesh(fmt_key=("unv", "1", 0), valid=False, errors=[f"unv parse error: {e}"])
+        return ParsedMesh(fmt_key=("unv", "1", 0, 0), valid=False, errors=[f"unv parse error: {e}"])
     return _finalize_mesh(
-        fmt_key=("unv", "1", 0),
+        fmt_key=("unv", "1", 0, 0),
         nodes=nodes,
         raw_elems=raw_elems,
         physical_names=set(),
@@ -2407,7 +2918,7 @@ def _parse_vtk_ascii(data: bytes) -> ParsedMesh | None:
                     continue
             i += 1
     except (ValueError, IndexError) as e:
-        return ParsedMesh(fmt_key=("vtk", "ascii", 0), valid=False, errors=[f"vtk parse error: {e}"])
+        return ParsedMesh(fmt_key=("vtk", "ascii", 0, 0), valid=False, errors=[f"vtk parse error: {e}"])
 
     if len(cells) != len(cell_types) or not cells:
         return None
@@ -2425,7 +2936,7 @@ def _parse_vtk_ascii(data: bytes) -> ParsedMesh | None:
         ptags = (cell_entity_ids[idx],) if (cell_entity_ids is not None and idx < len(cell_entity_ids) and cell_entity_ids[idx] != 0) else ()
         raw_elems.append((_MSH_DIM[mtype], 0, mtype, canon_ns, ptags, ()))
     return _finalize_mesh(
-        fmt_key=("vtk", "ascii", 0),
+        fmt_key=("vtk", "ascii", 0, 0),
         nodes=nodes,
         raw_elems=raw_elems,
         physical_names=set(),
@@ -2444,6 +2955,401 @@ def _parse_vtk_ascii(data: bytes) -> ParsedMesh | None:
     )
 
 
+def _parse_vtk_binary(data: bytes) -> ParsedMesh | None:
+    if not data.startswith(b"# vtk DataFile"):
+        return None
+    pos = 0
+
+    def rline() -> bytes:
+        nonlocal pos
+        k = data.find(b"\n", pos)
+        if k < 0:
+            out = data[pos:]
+            pos = len(data)
+            return out.rstrip(b"\r")
+        out = data[pos:k]
+        pos = k + 1
+        return out.rstrip(b"\r")
+
+    def take(n: int) -> bytes:
+        nonlocal pos
+        if pos + n > len(data):
+            raise ValueError("truncated binary vtk")
+        out = data[pos:pos + n]
+        pos += n
+        return out
+
+    nodes: dict[int, tuple[float, float, float]] = {}
+    cells: list[list[int]] = []
+    cell_types: list[int] = []
+    vtk_cell_scalars: set[str] = set()
+    cell_entity_ids: list[int] | None = None
+    errors: list[str] = []
+    in_cell_data = False
+    cell_data_n = 0
+    try:
+        _l0, _l1, mode_ln = rline(), rline(), rline().strip().upper()
+        if mode_ln != b"BINARY":
+            return None
+        while pos < len(data):
+            ln = rline().strip()
+            if not ln:
+                continue
+            toks = ln.split()
+            kw = toks[0].upper()
+            if kw == b"DATASET":
+                if len(toks) < 2 or toks[1].upper() != b"UNSTRUCTURED_GRID":
+                    return None
+            elif kw == b"POINTS" and len(toks) >= 3:
+                in_cell_data = False
+                npts = int(toks[1])
+                dtype = toks[2].lower()
+                if dtype == b"double":
+                    vals = struct.unpack(f">{3 * npts}d", take(3 * npts * 8))
+                elif dtype == b"float":
+                    vals = struct.unpack(f">{3 * npts}f", take(3 * npts * 4))
+                else:
+                    return None
+                for k in range(npts):
+                    nodes[k + 1] = (vals[3 * k], vals[3 * k + 1], vals[3 * k + 2])
+            elif kw == b"CELLS" and len(toks) >= 3:
+                in_cell_data = False
+                ncells, nints = int(toks[1]), int(toks[2])
+                ivals = struct.unpack(f">{nints}i", take(nints * 4))
+                ip = 0
+                for _ in range(ncells):
+                    k = ivals[ip]
+                    ip += 1
+                    cells.append([v + 1 for v in ivals[ip:ip + k]])
+                    ip += k
+            elif kw == b"CELL_TYPES" and len(toks) >= 2:
+                in_cell_data = False
+                ncells = int(toks[1])
+                cell_types = list(struct.unpack(f">{ncells}i", take(ncells * 4)))
+            elif kw == b"POINT_DATA":
+                in_cell_data = False
+            elif kw == b"CELL_DATA" and len(toks) >= 2:
+                in_cell_data = True
+                cell_data_n = int(toks[1])
+            elif kw == b"SCALARS" and in_cell_data and len(toks) >= 3:
+                sname = toks[1].decode("utf-8", "replace")
+                stype = toks[2].lower()
+                vtk_cell_scalars.add(sname)
+                saved = pos
+                nxt = rline().strip()
+                if not nxt.upper().startswith(b"LOOKUP_TABLE"):
+                    pos = saved
+                if stype == b"int":
+                    svals = list(struct.unpack(f">{cell_data_n}i", take(cell_data_n * 4)))
+                    if sname == "CellEntityIds":
+                        cell_entity_ids = svals
+                elif stype == b"float":
+                    take(cell_data_n * 4)
+                elif stype == b"double":
+                    take(cell_data_n * 8)
+    except (ValueError, struct.error, IndexError) as e:
+        return ParsedMesh(fmt_key=("vtk", "bin", 1, 0), valid=False, errors=[f"binary vtk parse error: {e}"])
+
+    if len(cells) != len(cell_types) or not cells:
+        return None
+    if cell_entity_ids is not None and len(cell_entity_ids) != len(cells):
+        errors.append("binary VTK CellEntityIds length mismatch")
+    raw_elems: list[tuple[int, int, int, list[int], tuple[int, ...], tuple[int, ...]]] = []
+    solver_codes: set[str] = set()
+    for idx, (ns, ctype) in enumerate(zip(cells, cell_types)):
+        mtype = _VTK_TO_MSH.get(ctype)
+        if mtype is None:
+            errors.append(f"unsupported binary VTK cell type {ctype}")
+            continue
+        solver_codes.add(str(ctype))
+        canon_ns = _solver_to_msh_nodes("vtk", mtype, ns)
+        ptags = (cell_entity_ids[idx],) if (cell_entity_ids is not None and idx < len(cell_entity_ids) and cell_entity_ids[idx] != 0) else ()
+        raw_elems.append((_MSH_DIM[mtype], 0, mtype, canon_ns, ptags, ()))
+    return _finalize_mesh(
+        fmt_key=("vtk", "bin", 1, 0),
+        nodes=nodes,
+        raw_elems=raw_elems,
+        physical_names=set(),
+        periodic_raw=[],
+        n_partitions=0,
+        has_parametric=False,
+        has_entities=False,
+        entity_counts=None,
+        has_ghosts=False,
+        vol_bound_surfs=set(),
+        part_vol_bound_surfs=set(),
+        part_parent={},
+        errors=errors,
+        solver_codes=solver_codes,
+        vtk_cell_scalars=vtk_cell_scalars,
+    )
+
+
+def _parse_vtk(data: bytes) -> ParsedMesh | None:
+    if not data.startswith(b"# vtk DataFile"):
+        return None
+    nl1 = data.find(b"\n")
+    nl2 = data.find(b"\n", nl1 + 1) if nl1 >= 0 else -1
+    nl3 = data.find(b"\n", nl2 + 1) if nl2 >= 0 else -1
+    if nl3 < 0:
+        return None
+    mode = data[nl2 + 1:nl3].strip().upper()
+    if mode == b"ASCII":
+        return _parse_vtk_ascii(data)
+    if mode == b"BINARY":
+        return _parse_vtk_binary(data)
+    return None
+
+
+def _stl_is_valid_binary(data: bytes) -> bool:
+    if len(data) < 84:
+        return False
+    pos = 0
+    solids = 0
+    while pos < len(data):
+        if pos + 84 > len(data):
+            return False
+        (ntris,) = struct.unpack("<I", data[pos + 80:pos + 84])
+        pos += 84 + ntris * 50
+        solids += 1
+        if pos > len(data):
+            return False
+    return solids > 0 and pos == len(data)
+
+
+def _parse_stl(data: bytes) -> ParsedMesh | None:
+    if not data:
+        return None
+    is_ascii = data.lstrip().startswith(b"solid") and b"facet normal" in data[:4096] and b"endsolid" in data
+    is_bin = (not is_ascii) and _stl_is_valid_binary(data)
+    if not is_ascii and not is_bin:
+        return ParsedMesh(fmt_key=("stl", "unknown", 0, 0), valid=False, errors=["malformed STL"])
+
+    nodes: dict[int, tuple[float, float, float]] = {}
+    coord_to_id: dict[tuple[int, int, int], int] = {}
+    raw_elems: list[tuple[int, int, int, list[int], tuple[int, ...], tuple[int, ...]]] = []
+    errors: list[str] = []
+
+    def _weld(pt: tuple[float, float, float]) -> int:
+        key = (round(pt[0] * 1e9), round(pt[1] * 1e9), round(pt[2] * 1e9))
+        nid = coord_to_id.get(key)
+        if nid is None:
+            nid = len(nodes) + 1
+            coord_to_id[key] = nid
+            nodes[nid] = pt
+        return nid
+
+    def _add_facet(
+        nrm: tuple[float, float, float],
+        p0: tuple[float, float, float],
+        p1: tuple[float, float, float],
+        p2: tuple[float, float, float],
+    ) -> None:
+        if not all(math.isfinite(v) for p in (nrm, p0, p1, p2) for v in p):
+            errors.append("non-finite STL facet coordinate or normal")
+            return
+        ax, ay, az = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+        bx, by, bz = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
+        gx, gy, gz = ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx
+        gn = math.sqrt(gx * gx + gy * gy + gz * gz)
+        nn = math.sqrt(nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2])
+        if gn <= 1e-18:
+            errors.append("degenerate STL facet")
+            return
+        if nn > 1e-12:
+            cos_ang = (nrm[0] * gx + nrm[1] * gy + nrm[2] * gz) / (nn * gn)
+            if cos_ang <= 0.5:
+                errors.append(f"inconsistent/flipped STL facet normal (cos={cos_ang:.3f})")
+        ids = [_weld(p0), _weld(p1), _weld(p2)]
+        raw_elems.append((2, 0, 2, ids, (), ()))
+
+    if is_ascii:
+        fmt_key = ("stl", "ascii", 0, 0)
+        lines = data.decode("utf-8", "replace").splitlines()
+        in_solid = False
+        cur_nrm: tuple[float, float, float] | None = None
+        cur_verts: list[tuple[float, float, float]] = []
+        solid_count = 0
+        try:
+            for raw_ln in lines:
+                s = raw_ln.strip()
+                if not s:
+                    continue
+                low = s.lower()
+                if low.startswith("solid") and not low.startswith("solid "):
+                    in_solid = True
+                    solid_count += 1
+                elif low.startswith("solid "):
+                    in_solid = True
+                    solid_count += 1
+                elif low.startswith("endsolid"):
+                    in_solid = False
+                elif low.startswith("facet normal"):
+                    parts = s.split()
+                    cur_nrm = (float(parts[2]), float(parts[3]), float(parts[4]))
+                    cur_verts = []
+                elif low.startswith("vertex "):
+                    parts = s.split()
+                    cur_verts.append((float(parts[1]), float(parts[2]), float(parts[3])))
+                elif low.startswith("endfacet"):
+                    if cur_nrm is None or len(cur_verts) != 3:
+                        errors.append("malformed ASCII STL facet")
+                    else:
+                        _add_facet(cur_nrm, cur_verts[0], cur_verts[1], cur_verts[2])
+                    cur_nrm = None
+                    cur_verts = []
+        except (ValueError, IndexError) as e:
+            return ParsedMesh(fmt_key=fmt_key, valid=False, errors=[f"ascii stl parse error: {e}"])
+        if in_solid or solid_count == 0:
+            errors.append("unclosed or missing solid block in ASCII STL")
+    else:
+        fmt_key = ("stl", "bin", 1, 0)
+        pos = 0
+        try:
+            while pos < len(data):
+                (ntris,) = struct.unpack("<I", data[pos + 80:pos + 84])
+                pos += 84
+                for _ in range(ntris):
+                    vals = struct.unpack("<12fH", data[pos:pos + 50])
+                    pos += 50
+                    _add_facet(
+                        (vals[0], vals[1], vals[2]),
+                        (vals[3], vals[4], vals[5]),
+                        (vals[6], vals[7], vals[8]),
+                        (vals[9], vals[10], vals[11]),
+                    )
+        except (ValueError, struct.error) as e:
+            return ParsedMesh(fmt_key=fmt_key, valid=False, errors=[f"binary stl parse error: {e}"])
+
+    return _finalize_mesh(
+        fmt_key=fmt_key,
+        nodes=nodes,
+        raw_elems=raw_elems,
+        physical_names=set(),
+        periodic_raw=[],
+        n_partitions=0,
+        has_parametric=False,
+        has_entities=False,
+        entity_counts=None,
+        has_ghosts=False,
+        vol_bound_surfs=set(),
+        part_vol_bound_surfs=set(),
+        part_parent={},
+        errors=errors,
+    )
+
+
+_BDF_EXP_RX = re.compile(r"^([+-]?(?:\d+\.?\d*|\.\d+))([+-]\d+)$")
+
+
+def _bdf_float(tok: str) -> float:
+    s = tok.strip().replace("D", "e").replace("d", "e")
+    m = _BDF_EXP_RX.match(s)
+    if m:
+        s = f"{m.group(1)}e{m.group(2)}"
+    return float(s)
+
+
+def _bdf_split_fields(line: str, width: int) -> list[str]:
+    if "," in line:
+        return [p.strip() for p in line.split(",")]
+    padded = line.rstrip("\r\n")
+    out = [padded[0:8].strip()]
+    pos = 8
+    while pos < len(padded):
+        out.append(padded[pos:pos + width].strip())
+        pos += width
+    return out
+
+
+def _parse_bdf(data: bytes) -> ParsedMesh | None:
+    lines = data.decode("utf-8", "replace").splitlines()
+    # Combine continuation cards into logical records
+    records: list[tuple[str, list[str]]] = []
+    nodes: dict[int, tuple[float, float, float]] = {}
+    raw_elems: list[tuple[int, int, int, list[int], tuple[int, ...], tuple[int, ...]]] = []
+    solver_codes: set[str] = set()
+    errors: list[str] = []
+    try:
+        for raw_ln in lines:
+            if not raw_ln.strip() or raw_ln.lstrip().startswith("$"):
+                continue
+            head = raw_ln[:8].strip().upper()
+            if head == "ENDDATA":
+                break
+            is_cont = raw_ln.startswith(("+", "*", " ")) or head.startswith(("+", "*"))
+            if is_cont and records:
+                card_name, cur_fields = records[-1]
+                width = 16 if card_name.endswith("*") else 8
+                flds = _bdf_split_fields(raw_ln, width)
+                # Drop continuation marker (field 0) and trailing continuation marker (field 9 in small/free)
+                if "," in raw_ln:
+                    vals = [v for v in flds[1:] if v and not v.startswith(("+", "*"))]
+                else:
+                    vals = [v for v in flds[1:9] if v and not v.startswith(("+", "*"))]
+                cur_fields.extend(vals)
+                continue
+            width = 16 if head.endswith("*") else 8
+            flds = _bdf_split_fields(raw_ln, width)
+            cname = flds[0].upper()
+            if "," in raw_ln:
+                vals = [v for v in flds[1:] if not v.startswith(("+", "*"))]
+            else:
+                # Keep positions for GRID (blank cp field 2) while stripping trailing continuation field 9
+                vals = flds[1:9]
+            records.append((cname, vals))
+
+        for cname, vals in records:
+            base = cname.rstrip("*")
+            if base == "GRID":
+                non_empty = [v for v in vals if v]
+                # GRID, id, cp(optional/0), x, y, z
+                if len(vals) >= 5 and vals[0] and vals[2] and vals[3] and vals[4]:
+                    nid = int(vals[0])
+                    nodes[nid] = (_bdf_float(vals[2]), _bdf_float(vals[3]), _bdf_float(vals[4]))
+                elif len(non_empty) >= 4:
+                    nid = int(non_empty[0])
+                    nodes[nid] = (_bdf_float(non_empty[-3]), _bdf_float(non_empty[-2]), _bdf_float(non_empty[-1]))
+            elif base in ("CBAR", "CROD", "CBEAM", "CTRIA3", "CTRIA6", "CQUAD4", "CQUAD8", "CQUAD9", "CTETRA", "CHEXA", "CPENTA", "CPYRAM"):
+                toks = [v for v in vals if v]
+                if len(toks) < 4:
+                    errors.append(f"truncated BDF {base} card")
+                    continue
+                _eid, pid = int(toks[0]), int(toks[1])
+                node_toks = toks[2:]
+                if base in ("CBAR", "CBEAM") and len(node_toks) >= 5 and any("." in x or "e" in x.lower() for x in node_toks[-3:]):
+                    node_toks = node_toks[:-3]
+                ns = [int(v) for v in node_toks]
+                mtype = _BDF_TO_MSH.get((base, len(ns)))
+                if mtype is None:
+                    errors.append(f"unsupported BDF {base} arity {len(ns)}")
+                    continue
+                solver_codes.add(f"{base}:{len(ns)}")
+                canon_ns = _solver_to_msh_nodes("bdf", mtype, ns)
+                ptags = (pid,) if pid > 0 else ()
+                raw_elems.append((_MSH_DIM[mtype], 0, mtype, canon_ns, ptags, ()))
+    except (ValueError, IndexError) as e:
+        return ParsedMesh(fmt_key=("bdf", "1", 0, 0), valid=False, errors=[f"bdf parse error: {e}"])
+
+    return _finalize_mesh(
+        fmt_key=("bdf", "1", 0, 0),
+        nodes=nodes,
+        raw_elems=raw_elems,
+        physical_names=set(),
+        periodic_raw=[],
+        n_partitions=0,
+        has_parametric=False,
+        has_entities=False,
+        entity_counts=None,
+        has_ghosts=False,
+        vol_bound_surfs=set(),
+        part_vol_bound_surfs=set(),
+        part_parent={},
+        errors=errors,
+        solver_codes=solver_codes,
+    )
+
+
 def parse_mesh(name: str, path: Path) -> ParsedMesh | None:
     ext = Path(name).suffix.lower()
     if ext not in MESH_EQUIV_EXTS:
@@ -2456,7 +3362,11 @@ def parse_mesh(name: str, path: Path) -> ParsedMesh | None:
     if ext == ".unv":
         return _parse_unv(data)
     if ext == ".vtk":
-        return _parse_vtk_ascii(data)
+        return _parse_vtk(data)
+    if ext == ".stl":
+        return _parse_stl(data)
+    if ext == ".bdf":
+        return _parse_bdf(data)
     return None
 
 
@@ -2484,6 +3394,26 @@ def _periodic_pair_count_close(pdim: int, ga: int, cb: int) -> bool:
     return max(2, math.ceil(0.35 * ga)) <= cb <= max(24, 3 * ga)
 
 
+def _points_near_geom(
+    pts: list[tuple[float, float, float]],
+    kind: str,
+    geom: object,
+    tol: float,
+) -> bool:
+    if not pts:
+        return True
+    if kind == "seg":
+        return all(_point_near_seg_bvh(geom, p, tol) for p in pts)  # type: ignore[arg-type]
+    if kind == "tri":
+        return all(_point_near_tri_bvh(geom, p, tol) for p in pts)  # type: ignore[arg-type]
+    if kind == "pts":
+        ref_pts: list[tuple[float, float, float]] = geom  # type: ignore[assignment]
+        if not ref_pts:
+            return False
+        return all(any(math.dist(p, rp) <= tol for rp in ref_pts) for p in pts)
+    return True
+
+
 def mesh_equivalent(name: str, gold_path: Path, cand_path: Path) -> bool:
     """Return True iff `cand_path` is a valid, geometrically, topologically, physically,
     periodically, and partition-wise equivalent mesh to `gold_path`."""
@@ -2492,7 +3422,11 @@ def mesh_equivalent(name: str, gold_path: Path, cand_path: Path) -> bool:
     if g is None or c is None or not g.valid or not c.valid:
         return False
 
-    # 1. Exact format, version, binary/ASCII, and parametric-coordinate parity
+    # 0. Disable fallback whenever non-mesh result/data sections are present (e.g. $NodeData, $InterpolationScheme)
+    if g.unsupported_data_sections or c.unsupported_data_sections:
+        return False
+
+    # 1. Exact format, version, binary/ASCII, data_size, and parametric-coordinate parity
     if g.fmt_key != c.fmt_key or g.has_parametric != c.has_parametric:
         return False
 
@@ -2558,9 +3492,45 @@ def mesh_equivalent(name: str, gold_path: Path, cand_path: Path) -> bool:
     if g.top_components != c.top_components:
         return False
 
-    # 5. CAD topology ($Entities counts for non-partitioned MSH 4.x)
+    # 4b. Bidirectional spatial domain & boundary checks (Hausdorff / point-to-boundary distance)
+    spatial_tol = max(1e-4, (0.025 if g.is_planar_2d else 0.04) * diag)
+    if g.max_dim == 2:
+        if g.bnd_seg_bvh_2d is not None or c.bnd_seg_bvh_2d is not None:
+            if g.bnd_seg_bvh_2d is None or c.bnd_seg_bvh_2d is None:
+                return False
+            if not _points_near_geom(g.bnd_seg_samples_2d, "seg", c.bnd_seg_bvh_2d, spatial_tol):
+                return False
+            if not _points_near_geom(c.bnd_seg_samples_2d, "seg", g.bnd_seg_bvh_2d, spatial_tol):
+                return False
+        if g.tri_bvh_2d is not None and c.tri_bvh_2d is not None:
+            if not _points_near_geom(g.sample_pts_2d, "tri", c.tri_bvh_2d, spatial_tol):
+                return False
+            if not _points_near_geom(c.sample_pts_2d, "tri", g.tri_bvh_2d, spatial_tol):
+                return False
+    elif g.max_dim == 3:
+        if g.outer_tri_bvh_3d is not None and c.outer_tri_bvh_3d is not None:
+            if not _points_near_geom(g.outer_sample_pts_3d, "tri", c.outer_tri_bvh_3d, spatial_tol):
+                return False
+            if not _points_near_geom(c.outer_sample_pts_3d, "tri", g.outer_tri_bvh_3d, spatial_tol):
+                return False
+
+    # 5. CAD topology & deterministic entity geometry ($Entities for non-partitioned MSH 4.x)
     if g.has_entities and g.n_partitions == 0:
         if not c.has_entities or g.entity_counts != c.entity_counts:
+            return False
+        if set(g.entity_points) != set(c.entity_points):
+            return False
+        pt_tol = max(1e-4, 1e-3 * diag)
+        for ptag, gpt in g.entity_points.items():
+            if math.dist(gpt, c.entity_points[ptag]) > pt_tol:
+                return False
+        if set(g.entity_bounds) != set(c.entity_bounds):
+            return False
+        eb_tol = max(1e-4, 1e-2 * diag)
+        for ekey, gbb in g.entity_bounds.items():
+            if not _bbox_close(list(gbb), list(c.entity_bounds[ekey]), eb_tol):
+                return False
+        if g.entity_bnd_tags != c.entity_bnd_tags:
             return False
 
     # 6. Physical groups (MSH $PhysicalNames, VTK CellEntityIds, INP *ELSET / *NSET)
@@ -2572,6 +3542,7 @@ def mesh_equivalent(name: str, gold_path: Path, cand_path: Path) -> bool:
     c_active_phys = {k for k, v in c.physical_stats.items() if v[0] > 0}
     if g_active_phys != c_active_phys:
         return False
+    phys_tol = max(1e-4, 0.04 * diag)
     for pk in g_active_phys:
         _gcnt, gmeas, gbb = g.physical_stats[pk]
         _ccnt, cmeas, cbb = c.physical_stats[pk]
@@ -2579,6 +3550,13 @@ def mesh_equivalent(name: str, gold_path: Path, cand_path: Path) -> bool:
             return False
         if pk[0] >= 1 and gmeas > 0.0 and not _measure_close(gmeas, cmeas, rel=0.03):
             return False
+        gg = g.phys_geom.get(pk)
+        cg = c.phys_geom.get(pk)
+        if gg is not None and cg is not None and gg[0] == cg[0]:
+            if not _points_near_geom(gg[2], cg[0], cg[1], phys_tol):
+                return False
+            if not _points_near_geom(cg[2], gg[0], gg[1], phys_tol):
+                return False
 
     if set(g.named_elsets) != set(c.named_elsets):
         return False
@@ -2628,9 +3606,12 @@ def mesh_equivalent(name: str, gold_path: Path, cand_path: Path) -> bool:
         if c.quality_min is None or c.quality_min <= 0.0 or c.quality_min < min(1e-4, 0.05 * g.quality_min):
             return False
 
-    # 9. Partitioning invariants: exact count, ghost presence, balance, and contiguity
+    # 9. Partitioning invariants: exact count, ghost presence/counts, balance, and contiguity
     if g.n_partitions != c.n_partitions or g.has_ghosts != c.has_ghosts:
         return False
+    if g.has_ghosts and g.ghost_elem_count > 0:
+        if c.ghost_elem_count == 0 or not _count_close(g.ghost_elem_count, c.ghost_elem_count):
+            return False
     if g.n_partitions > 0:
         max_bal = max(2.0, 1.5 * (g.part_balance_ratio or 1.0))
         if c.part_balance_ratio is None or c.part_balance_ratio > max_bal:
@@ -2647,11 +3628,17 @@ def mesh_equivalent(name: str, gold_path: Path, cand_path: Path) -> bool:
 
 _MESHING_CMD_RX = re.compile(r"(?:^|\s)(?:-[23]|-part\b|-refine\b|-barycentric_refine\b|-reclassify\b|-reparam\b)")
 _NON_MESH_CLI_RX = re.compile(r"(?:^|\s)(?:-0\b|-parse_and_exit\b|-convert\b|-combine\b|-check\b|-version\b|-info\b|-help\b)")
+_SCRIPT_MESH_GEN_RX = re.compile(
+    r"(?:\bmesh\.generate\s*\(\s*[23]\s*\)|\bMesh\s+[23]\s*;|\bmesh\.partition\s*\(|\bmesh\.refine\s*\()",
+    re.I,
+)
+_STEPS_MESH_KEY_RX = re.compile(r'"key"\s*:\s*"[23]"')
 _STRICT_FMESH_PREFIXES = ("tf_", "ren_", "vis_only_empty")
 _STRICT_FMESH_EXACT = frozenset({"per3d_transfinite", "per_api_getperiodic", "emb_api_getembedded"})
 _TRANSFINITE_GEO_RX = re.compile(r"\bTransfinite\s+(?:Curve|Surface|Volume)\b", re.I)
 _T6_CASE_RX = re.compile(r"(?:^|[_/])t6(?:\.geo|_|$)", re.I)
 _MESH_SURF_VOL_LOG_RX = re.compile(rb"Info\s*:\s*Meshing (?:surface|volume) \d+ \(([^)]+)\)")
+_RASTER_RENDER_EXTS = frozenset({".png", ".jpg", ".jpeg", ".ppm", ".pnm", ".pgm", ".bmp", ".tga"})
 
 
 def _is_partitioning_case(cname: str, cmd: str) -> bool:
@@ -2678,6 +3665,37 @@ def _case_has_transfinite_input(c: Path, gold_log: Path | None) -> bool:
     return False
 
 
+def _case_generates_mesh(c: Path, cmd: str, gold_log: Path | None) -> bool:
+    """True when the case provenance (CLI flags, script/geo source, steps.json, or gold log)
+    actually invokes 2D/3D unstructured mesh generation or partitioning."""
+    if cmd and _MESHING_CMD_RX.search(cmd):
+        return True
+    if c.is_dir():
+        steps_p = c / "steps.json"
+        if steps_p.is_file():
+            try:
+                if _STEPS_MESH_KEY_RX.search(steps_p.read_text(encoding="utf-8", errors="replace")):
+                    return True
+            except OSError:
+                pass
+        for sf in (*c.glob("*.geo"), *c.glob("*.py")):
+            if sf.name == "gui_session.py":
+                continue
+            try:
+                if _SCRIPT_MESH_GEN_RX.search(sf.read_text(encoding="utf-8", errors="replace")):
+                    return True
+            except OSError:
+                continue
+    if gold_log is not None and gold_log.is_file():
+        try:
+            data = gold_log.read_bytes()
+        except OSError:
+            return False
+        if re.search(rb"Info\s*:\s*(?:Meshing [23]D|Partitioning mesh)\b", data):
+            return True
+    return False
+
+
 def allows_mesh_equivalence(c: Path, comp_name: str, gold_log: Path | None = None) -> bool:
     """True iff `(c, comp_name)` is an unstructured mesh-generation or partitioning output
     where an independent clean-room mesher/partitioner equivalence fallback is permitted.
@@ -2700,6 +3718,10 @@ def allows_mesh_equivalence(c: Path, comp_name: str, gold_log: Path | None = Non
 
     # Renumbering cases explicitly test exact node/element tag ordering -> always strict
     if "renumber" in cl or re.search(r"\brenumber\b", cmd, re.I):
+        return False
+
+    # Fixed-input I/O, post-processing, numeric kernel checks, and error-mutation families stay strict
+    if fam in ("f_io", "post", "f_post", "f_numeric", "mutate"):
         return False
 
     is_part = _is_partitioning_case(cname, cmd)
@@ -2732,21 +3754,101 @@ def allows_mesh_equivalence(c: Path, comp_name: str, gold_log: Path | None = Non
                 return False
             return bool(_MESHING_CMD_RX.search(cmd))
         return False
+    if fam in ("f_geo", "f_occ", "f_gui", "api"):
+        if cname.endswith("_errors"):
+            return False
+        return _case_generates_mesh(c, cmd, gold_log)
     return False
 
 
+def allows_mesh_render_equivalence(c: Path, comp_name: str, gold_log: Path | None = None) -> bool:
+    """True iff `(c, comp_name)` is a raster render/screenshot of a freshly generated unstructured mesh
+    where interior triangulation edges may legitimately differ from gold while silhouette, colors,
+    and surrounding UI chrome remain strictly matched."""
+    if Path(comp_name).suffix.lower() not in _RASTER_RENDER_EXTS:
+        return False
+    fam = c.parent.name
+    cname = c.name
+    if fam not in ("gui", "guix", "f_gui"):
+        return False
+    if fam == "gui":
+        # Only mesh-generating scenes (`t5mesh`, `t16mesh`); pure geometry/post-processing/anim stay strict
+        if not (cname.endswith(("_t5mesh", "_t16mesh")) or "_t5mesh_" in cname or "_t16mesh_" in cname):
+            return False
+        return True
+    cmd = ""
+    cmd_p = c / "cmd"
+    if cmd_p.is_file():
+        try:
+            cmd = cmd_p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            cmd = ""
+    if _case_has_transfinite_input(c, gold_log):
+        return False
+    return _case_generates_mesh(c, cmd, gold_log)
+
+
 _GMSH_INFO_WARN_LINE = re.compile(rb"^(?:Info|Warning)\s*:")
+_GMSH_INFO_LINE = re.compile(rb"^Info\s*:\s*(.*)$")
+_GMSH_WARN_LINE = re.compile(rb"^Warning\s*:\s*(.*)$")
 _GMSH_ERROR_LINE = re.compile(rb"^Error\s*:")
 _LOG_FAILURE_KW = re.compile(
     rb"\b(?:fail(?:ed|ure|ing)?|fatal|error|abort(?:ed|ing)?|cannot|invalid|crash(?:ed)?|exception|unable)\b",
     re.I,
 )
+_LOG_STAGE_PATS: tuple[tuple[re.Pattern[bytes], str], ...] = (
+    (re.compile(rb"^Meshing 1D\b"), "meshing_1d"),
+    (re.compile(rb"^Done meshing 1D\b"), "done_1d"),
+    (re.compile(rb"^Meshing 2D\b"), "meshing_2d"),
+    (re.compile(rb"^Done meshing 2D\b"), "done_2d"),
+    (re.compile(rb"^Meshing 3D\b"), "meshing_3d"),
+    (re.compile(rb"^Done meshing 3D\b"), "done_3d"),
+    (re.compile(rb"^Meshing order (\d+)\b"), "meshing_order"),
+    (re.compile(rb"^Done meshing order (\d+)\b"), "done_order"),
+    (re.compile(rb"^Optimizing mesh\b"), "optimizing"),
+    (re.compile(rb"^Done optimizing mesh\b"), "done_optimizing"),
+    (re.compile(rb"^Partitioning mesh\b"), "partitioning"),
+    (re.compile(rb"^Done partitioning mesh\b"), "done_partitioning"),
+    (re.compile(rb"^Refining mesh\b"), "refining"),
+    (re.compile(rb"^Done refining mesh\b"), "done_refining"),
+)
+_LOG_IO_PAT = re.compile(rb"^(Reading|Writing)\s+'([^']+)'")
+_LOG_NUM_MASK = re.compile(rb"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?")
+
+
+def _extract_log_events(lines: list[bytes]) -> tuple[set[str], set[bytes]]:
+    """Extract required stage/I/O events and normalized Warning signatures from masked Gmsh log lines."""
+    events: set[str] = set()
+    warnings: set[bytes] = set()
+    for ln in lines:
+        mi = _GMSH_INFO_LINE.match(ln)
+        if mi:
+            body = mi.group(1).strip()
+            for rx, label in _LOG_STAGE_PATS:
+                ms = rx.match(body)
+                if ms:
+                    events.add(f"{label}:{ms.group(1).decode('ascii')}" if ms.lastindex else label)
+                    break
+            mio = _LOG_IO_PAT.match(body)
+            if mio:
+                verb = mio.group(1).decode("ascii").lower()
+                fname = Path(mio.group(2).decode("utf-8", "replace")).name
+                events.add(f"io:{verb}:{fname}")
+            continue
+        mw = _GMSH_WARN_LINE.match(ln)
+        if mw:
+            wbody = _LOG_NUM_MASK.sub(b"N", mw.group(1).strip())
+            warnings.add(re.sub(rb"\s+", b" ", wbody))
+    return events, warnings
 
 
 def mesh_gen_log_equivalent(gold_log: Path, cand_log: Path, mask_fn) -> bool:
     """Compare terminal logs for a case where an independent mesher produced an equivalent mesh:
-    Error presence, failure-keyword Info/Warning lines, and all non-Info/Warning script output
-    lines (e.g. `step1_rc=0`) must match, and candidate output must be non-empty when gold is."""
+    - Error presence must match;
+    - Failure-keyword Info/Warning lines may not be introduced;
+    - Meaningful meshing stage transitions and Reading/Writing I/O events present in gold must occur;
+    - Normalized Warning messages must match gold (rejecting dropped or spurious warnings);
+    - All non-Info/Warning script output lines (e.g. `step1_rc=0`) must match verbatim."""
     try:
         ga = mask_fn(gold_log.read_bytes())
         ca = mask_fn(cand_log.read_bytes())
@@ -2763,6 +3865,12 @@ def mesh_gen_log_equivalent(gold_log: Path, cand_log: Path, mask_fn) -> bool:
     g_fail_iw = {ln for ln in glines if _GMSH_INFO_WARN_LINE.match(ln) and _LOG_FAILURE_KW.search(ln)}
     c_fail_iw = {ln for ln in clines if _GMSH_INFO_WARN_LINE.match(ln) and _LOG_FAILURE_KW.search(ln)}
     if not (c_fail_iw <= g_fail_iw):
+        return False
+    g_events, g_warns = _extract_log_events(glines)
+    c_events, c_warns = _extract_log_events(clines)
+    if not (g_events <= c_events):
+        return False
+    if g_warns != c_warns:
         return False
     g_non_info = [ln for ln in glines if not _GMSH_INFO_WARN_LINE.match(ln)]
     c_non_info = [ln for ln in clines if not _GMSH_INFO_WARN_LINE.match(ln)]

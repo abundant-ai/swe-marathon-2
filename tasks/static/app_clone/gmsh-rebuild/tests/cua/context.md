@@ -158,17 +158,18 @@ output of `/cua/bin/inspect` commands. It does not read your notes.
   a difference, run `/cua/bin/inspect numdiff /cua/sub/FILE /cua/ref/FILE` (or `numdiff --opt` for
   `.opt` files), which verifies the ENTIRE file without truncation (exact structure and integer
   IDs/connectivity, floats within `rel=1e-6`/`abs=1e-12`, plus a validated MSH 4.1 summary including
-  element validity, curved surface edges, physical group measures and partition ownership). On the
-  independent clean-room mesher branch, also run `/cua/bin/inspect xcheck /cua/sub/FILE.msh
-  /cua/sub/FILE.inp` (or `.unv`) to verify solver exports match the submission's own MSH mesh. For
-  two pictures, run `/cua/bin/inspect identify /cua/sub/out.png`, `/cua/bin/inspect identify
-  /cua/ref/out.png`, and `/cua/bin/inspect compare -metric AE -fuzz 8% /cua/sub/out.png
-  /cua/ref/out.png null:` (and `/cua/bin/inspect imgcheck /cua/sub/out.png /cua/ref/out.png` if AE
-  exceeds 5% on the independent-mesher fallback). Pass one file per `tail`, `head` or `identify` call
-  when checking both sides. Run each inspect command on its own: one command per `bash` call, with
-  full paths and without pipes, redirection, `;` or `&&`. Only then does the judge read its output.
-  Long output is shortened automatically, keeping its start and end (so never rely on raw `diff`
-  alone for large files—use `numdiff`).
+  element validity, curved surface edges, physical group measures and partition ownership). For
+  criteria that explicitly export `.inp` or `.unv` solver files, on the independent clean-room
+  mesher branch also run `/cua/bin/inspect xcheck /cua/sub/FILE.msh /cua/sub/FILE.inp` (or `.unv`) to
+  verify solver exports match the submission's own MSH mesh. For two pictures, run `/cua/bin/inspect
+  identify /cua/sub/out.png`, `/cua/bin/inspect identify /cua/ref/out.png`, and `/cua/bin/inspect
+  compare -metric AE -fuzz 8% /cua/sub/out.png /cua/ref/out.png null:` (and `/cua/bin/inspect
+  imgcheck /cua/sub/out.png /cua/ref/out.png` if AE exceeds 5% on the independent-mesher fallback).
+  Pass one file per `tail`, `head` or `identify` call when checking both sides. Run each inspect
+  command on its own: one command per `bash` call, with full paths and without pipes, redirection,
+  `;` or `&&`. Only then does the judge read its output. Output over 1 MiB is capped by
+  `/cua/bin/inspect` keeping bounded start and end chunks (omitting the middle), so never rely on
+  raw `diff` alone for large files—use `numdiff` (or explicit `head`/`tail`).
 - Use `bash` only to start, place and stop the programs, run `/cua/bin/drag X1 Y1 X2 Y2 BUTTON` for
   slow drags, and inspect files the programs wrote under `/cua`. Other commands that read files
   under `/cua/sub` are refused. Do not read anything under `/app/rebuild`. Do not create or edit the

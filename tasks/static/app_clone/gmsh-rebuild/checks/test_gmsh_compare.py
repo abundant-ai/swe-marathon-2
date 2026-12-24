@@ -218,12 +218,16 @@ def test_multiframe_gif_checks_all_frames(tmp_path, monkeypatch):
                     return FakeProc(stdout="GIF 10 10\nGIF 10 10\n" if "%m" in fmt else "10 10\n10 10\n")
                 return FakeProc(stdout="PNG 10 10\n" if "%m" in fmt else "10 10\n")
             if argv[0] == "convert" and "-coalesce" in argv:
-                tag = argv[-1].split("_")[0]
+                out_pat = argv[-1].split(":", 1)[-1]
+                tag = out_pat.split("_")[0]
                 for i in range(2):
                     (Path(self.td) / f"{tag}_f-{i:04d}.png").write_bytes(b"p")
                 return FakeProc()
             if argv[0] == "compare":
-                return FakeProc(stderr=self.frame_diffs.get(argv[5], "0\n"))
+                key = argv[5]
+                if key.startswith("_norm_a_") and key.endswith(".png"):
+                    key = key[len("_norm_a_"):-len(".png")]
+                return FakeProc(stderr=self.frame_diffs.get(key, "0\n"))
             return FakeProc()
 
     monkeypatch.setattr(compare, "_Box", FakeBox)
@@ -806,5 +810,90 @@ def test_same_image_rejects_wrong_format_under_png_and_allows_format_aliases(tmp
         assert not compare.same_image(jpg_as_png, gold_png)
         assert not compare.same_file("out.png", ppm_as_png, gold_png)
         assert not compare.same_file("out.png", jpg_as_png, gold_png)
+
+
+def test_grayscale_vs_color_png_symmetric_and_multiframe_gif_real_imagemagick(tmp_path):
+    """QA-06: grayscale vs color PNG comparison is symmetric in both directions, and
+    multi-frame GIFs compare every coalesced frame symmetrically in sRGB RGBA."""
+    import shutil
+    import subprocess
+
+    if not (shutil.which("convert") and shutil.which("identify") and shutil.which("compare")):
+        return
+
+    gray_black = tmp_path / "gray_black.png"
+    rgb_blue = tmp_path / "rgb_blue.png"
+    subprocess.run(
+        ["convert", "-size", "16x16", "xc:black", "-colorspace", "Gray", "-type", "Grayscale", str(gray_black)],
+        check=True,
+    )
+    subprocess.run(
+        ["convert", "-size", "16x16", "xc:blue", "-colorspace", "sRGB", "-type", "TrueColor", str(rgb_blue)],
+        check=True,
+    )
+    # Must fail symmetrically in BOTH directions (gold=gray vs cand=blue AND gold=blue vs cand=gray)
+    assert not compare.same_image(gray_black, rgb_blue)
+    assert not compare.same_image(rgb_blue, gray_black)
+    assert not compare.same_file("out.png", gray_black, rgb_blue)
+    assert not compare.same_file("out.png", rgb_blue, gray_black)
+
+    # Two-frame GIFs: common white frame 0, black vs blue frame 1 -> must fail in BOTH directions
+    gif_black = tmp_path / "anim_black.gif"
+    gif_blue = tmp_path / "anim_blue.gif"
+    subprocess.run(
+        ["convert", "-delay", "10", "-size", "16x16", "xc:white", "xc:black", str(gif_black)],
+        check=True,
+    )
+    subprocess.run(
+        ["convert", "-delay", "10", "-size", "16x16", "xc:white", "xc:blue", str(gif_blue)],
+        check=True,
+    )
+    assert not compare.same_image(gif_black, gif_blue)
+    assert not compare.same_image(gif_blue, gif_black)
+    assert not compare.same_file("out.gif", gif_black, gif_blue)
+    assert not compare.same_file("out.gif", gif_blue, gif_black)
+
+
+def test_mesh_render_equivalence_allows_interior_edges_rejects_chrome_color_shift():
+    """QA-02: _compare_rgba_mesh_render tolerates shifted interior mesh edge lines inside the
+    viewport while keeping UI chrome, foreground color, and silhouette bounds strict."""
+    w, h = 100, 100
+    vp = (20, 20, 80, 80)
+
+    def render(diag_mode: str, fg_color=(40, 120, 220), shift_x=0, chrome_bug=False) -> bytes:
+        buf = bytearray(w * h * 4)
+        for y in range(h):
+            for x in range(w):
+                off = (y * w + x) * 4
+                in_vp = vp[0] <= x < vp[2] and vp[1] <= y < vp[3]
+                if not in_vp:
+                    rgb = (230, 230, 230)
+                    if chrome_bug and 2 <= x < 15 and 2 <= y < 15:
+                        rgb = (255, 0, 0)
+                else:
+                    # Background inside viewport is white; shaded mesh square at [30..70, 30..70]
+                    sx0, sx1 = 30 + shift_x, 70 + shift_x
+                    if sx0 <= x < sx1 and 30 <= y < 70:
+                        rgb = fg_color
+                        # Draw an interior black diagonal mesh line
+                        if diag_mode == "main" and abs((x - sx0) - (y - 30)) <= 0:
+                            rgb = (0, 0, 0)
+                        elif diag_mode == "anti" and abs((x - sx0) + (y - 30) - 39) <= 0:
+                            rgb = (0, 0, 0)
+                    else:
+                        rgb = (255, 255, 255)
+                buf[off : off + 4] = bytes((*rgb, 255))
+        return bytes(buf)
+
+    gold = render("main")
+    cand_alt_diag = render("anti")
+    cand_bad_chrome = render("anti", chrome_bug=True)
+    cand_bad_color = render("main", fg_color=(220, 60, 40))
+    cand_shifted = render("main", shift_x=8)
+
+    assert compare._compare_rgba_mesh_render(gold, cand_alt_diag, w, h, vp) is True
+    assert compare._compare_rgba_mesh_render(gold, cand_bad_chrome, w, h, vp) is False
+    assert compare._compare_rgba_mesh_render(gold, cand_bad_color, w, h, vp) is False
+    assert compare._compare_rgba_mesh_render(gold, cand_shifted, w, h, vp) is False
 
 

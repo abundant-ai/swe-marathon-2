@@ -19,10 +19,14 @@ and in `physical_groups` all three groups `sink`, `contact`, and `convection` no
 matching bounding boxes—`contact` on the z=0 base plane—and geometric measures within ~2% of the
 reference); (3) File > Save Model Options writes the same heatsink.geo.opt in both, verified with
 `/cua/bin/inspect numdiff --opt` (only window/dialog geometry keys, `General.ExecutableFileName`,
-`General.Build*`, and `Mesh.CpuTime` are exempt by default; `DIFF (mesh-stats-only)` on `Mesh.Nb*`
-and `Mesh.(Min|Avg|Max)Quality` is exempt ONLY for independent clean-room 3D meshers; any
-nonvolatile option mismatch such as `Mesh.Algorithm*`, `Mesh.LineWidth`, or
-`General.OptionsFileName` fails); (4) toggling a user preference (Geometry > Visibility > Curves
+`General.Build*`, and `Mesh.CpuTime` are exempt by default; `DIFF (mesh-stats-only)` on identical
+read-only mesh count/quality keys—`Mesh.NbNodes`, `Mesh.NbPoints`, `Mesh.NbLines`,
+`Mesh.NbTriangles`, `Mesh.NbQuadrangles`, `Mesh.NbTetrahedra`, `Mesh.NbHexahedra`, `Mesh.NbPrisms`,
+`Mesh.NbPyramids`, `Mesh.NbElements`, `Mesh.NbVertices`, `Mesh.NbRegions`, `Mesh.NbFaces`,
+`Mesh.NbEdges`, and `Mesh.(Min|Avg|Max)Quality`—is exempt ONLY for independent clean-room 3D
+meshers; any persistent option mismatch such as `Mesh.NbPartitions`, `Mesh.Algorithm*`,
+`Mesh.LineWidth`, or `General.OptionsFileName` fails); (4) toggling a user preference (Geometry >
+Visibility > Curves
 off), choosing File > Save Options As Default, quitting cleanly and relaunching on a different model
 (`bracket.step`, without resetting HOME) preserves both that preference (Curves still unchecked) and
 the saved user session (heatsink.geo listed under File > Open Recent) across the restart in both.

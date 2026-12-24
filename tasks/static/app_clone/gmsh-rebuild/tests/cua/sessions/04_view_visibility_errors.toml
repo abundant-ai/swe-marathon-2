@@ -46,8 +46,12 @@ patch), then pressing `-` (Invert selection, selecting `sink` and `convection`) 
 the fins (visibly different from the contact-only view), then selecting only `contact` and Apply
 hides the fins again, and pressing `*` (Select all) and Apply restores the full mesh with fins in
 both (visibly different from the preceding contact-only state); the selection method matters only
-through the list shown in the screenshots; (3) Visibility's Elementary entities list has the same
-entries in both across the sampled top, middle and bottom viewports.
+through the list shown in the screenshots, and for an independent clean-room 2D mesher of comparable
+conforming density, different interior 2D triangle placement/connectivity and the resulting interior
+mesh edges in the viewport are allowed provided the Physical groups list, selected rows, contact
+patch extent and disappearance/restoration of the fin geometry match exactly; (3) Visibility's
+Elementary entities list has the same entries in both across the sampled top, middle and bottom
+viewports.
 
 Steps, the same in both programs: start both on `heatsink.geo`; Mesh > 2D in each; Tools >
 Visibility, select the Physical groups list (screenshot both); click only `contact`, Apply

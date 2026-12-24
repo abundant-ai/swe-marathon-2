@@ -12,10 +12,11 @@ All of these must hold: (1) Tools > Options lists the same categories in both, a
 same tabs and, on General, the same fields and default values (including the default 2D algorithm,
 verified by opening the dropdown before changing it); (2) on heatsink.geo, setting the 2D algorithm
 to Frontal-Delaunay for Quads and Recombine all triangular meshes on, then Mesh > 2D, gives a
-quad-dominant mesh drawn alike in both; (3) Tools > Statistics shows matching (or, for an
-independent clean-room quad recombiner, comparable quad-dominant counts within ~2x of reference
-where quadrangles make up at least 70% of surface elements and substantially outnumber triangles)
-numbers of nodes, triangles and quadrangles in both.
+quad-dominant mesh drawn alike in both; (3) Tools > Statistics shows matching numbers of nodes,
+triangles and quadrangles in both—or, for an independent clean-room quad recombiner, comparable
+node counts and total surface density (`triangles + 2 * quadrangles`) within ~2x of reference where
+quadrangles make up at least 70% of surface elements and substantially outnumber triangles (zero
+residual triangles is explicitly allowed for a valid all-quad clean-room recombination).
 
 Steps, the same in both programs: start both on `heatsink.geo`; Tools > Options in each, select Mesh
 (screenshot both: General and each other tab); open the 2D algorithm dropdown on General (open the

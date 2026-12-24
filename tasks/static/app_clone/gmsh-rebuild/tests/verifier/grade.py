@@ -47,8 +47,13 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from compare import INSPECT_UID, NUMERIC_MAX, mask, same_file  # noqa: E402
-from mesh_equiv import allows_mesh_equivalence, mesh_equivalent, mesh_gen_log_equivalent  # noqa: E402
+from compare import INSPECT_UID, NUMERIC_MAX, mask, same_file, same_mesh_render_image  # noqa: E402
+from mesh_equiv import (  # noqa: E402
+    allows_mesh_equivalence,
+    allows_mesh_render_equivalence,
+    mesh_equivalent,
+    mesh_gen_log_equivalent,
+)
 
 WORK, HOMES, CTRL = Path("/work"), Path("/tmp/case-homes"), Path("/tmp/gmsh-ctrl")
 GOLD_TIMEOUT = 300
@@ -690,7 +695,7 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
     ):
         skip.add("<log>")
     comps, unstable, failed = [], [], []
-    used_mesh_equiv = False
+    has_eligible_mesh_comp = False
 
     def _cand_same(comp_name: str, gold_path: Path, cand_path: Path) -> bool:
         try:
@@ -703,6 +708,12 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
             if gold_path.stat().st_size > NUMERIC_MAX or cand_path.stat().st_size > NUMERIC_MAX:
                 return False
             return mesh_equivalent(comp_name, gold_path, cand_path)
+        except (ValueError, OverflowError, UnicodeError, OSError):
+            return False
+
+    def _cand_mesh_render(comp_name: str, gold_path: Path, cand_path: Path) -> bool:
+        try:
+            return same_mesh_render_image(gold_path, cand_path, ext=Path(comp_name).suffix.lower())
         except (ValueError, OverflowError, UnicodeError, OSError):
             return False
 
@@ -722,18 +733,30 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
             or _cand_same(name, fb[name], fs[name])
             or (has_c and _cand_same(name, fc[name], fs[name]))
         )
-        if not ok and name in fs and not (s / "TRUNCATED").exists() and allows_mesh_equivalence(c, name, gold_log=fa.get("<log>")):
-            ok = (
-                _cand_mesh_equiv(name, fa[name], fs[name])
-                or _cand_mesh_equiv(name, fb[name], fs[name])
-                or (has_c and _cand_mesh_equiv(name, fc[name], fs[name]))
-            )
-            if ok:
-                used_mesh_equiv = True
+        mesh_ok = ok and allows_mesh_equivalence(c, name, gold_log=fa.get("<log>"))
+        if not ok and name in fs and not (s / "TRUNCATED").exists():
+            if allows_mesh_equivalence(c, name, gold_log=fa.get("<log>")):
+                ok = (
+                    _cand_mesh_equiv(name, fa[name], fs[name])
+                    or _cand_mesh_equiv(name, fb[name], fs[name])
+                    or (has_c and _cand_mesh_equiv(name, fc[name], fs[name]))
+                )
+                if ok:
+                    mesh_ok = True
+            elif allows_mesh_render_equivalence(c, name, gold_log=fa.get("<log>")):
+                ok = (
+                    _cand_mesh_render(name, fa[name], fs[name])
+                    or _cand_mesh_render(name, fb[name], fs[name])
+                    or (has_c and _cand_mesh_render(name, fc[name], fs[name]))
+                )
+                if ok:
+                    mesh_ok = True
+        if mesh_ok:
+            has_eligible_mesh_comp = True
         if not ok:
             failed.append(name)
     if (
-        used_mesh_equiv
+        has_eligible_mesh_comp
         and "<log>" in failed
         and rs == ra == "0"
         and "<log>" in fs
@@ -752,11 +775,19 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
     if set(fa) == set(fb) and (not has_c or set(fa) == set(fc)) and not (s / "TRUNCATED").exists():
         extra = [f"extra:{name}" for name in sorted(set(fs) - set(fa) - skip)]
     files = [n for n in fa if not _is_log_component(n)]
-    if not comps or (files and all(_is_log_component(n) for n in comps)):
-        # nothing left to compare, or only logs/driver bookkeeping of a case made to check files or
-        # screenshots (all excluded or unstable): the case is not graded on logs alone
-        return res | {"status": "no-output", "unstable": unstable}
     graded_files = [n for n in comps if not _is_log_component(n)]
+    # A shortcut-key GUI session (`guix__key_*`) whose post-action screenshot/artifact was excluded
+    # or unstable (leaving only the pre-action `shot_before.png`) does not test the shortcut action.
+    only_pre_shot = (
+        c.parent.name == "guix"
+        and c.name.startswith("key_")
+        and "shot_before.png" in fa
+        and set(graded_files) == {"shot_before.png"}
+    )
+    if not comps or (files and not graded_files) or only_pre_shot:
+        # nothing left to compare, or only logs/driver bookkeeping (or pre-action shot only):
+        # the case is not graded without a substantive post-action output
+        return res | {"status": "no-output", "unstable": unstable}
     no_file = bool(graded_files) and all(n in failed for n in graded_files)
     failed += extra
     if rs != ra:

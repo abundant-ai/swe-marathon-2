@@ -967,4 +967,52 @@ def test_gui_session_premature_exit_before_post_shot_action_and_teardown_marking
     assert "teardown forced_sigterm" in dlog6.read_text()
 
 
+def test_guix_key_only_shot_before_returns_no_output_and_excluded_cases_clean(tmp_path):
+    """QA-07: guix__key_* cases whose post-action shot_after.png is excluded never grade on
+    shot_before.png alone, and no-op -nopopup GUI scripts are excluded."""
+    import json
+
+    task = Path(__file__).resolve().parents[1]
+    excl = json.loads((task / "tests/verifier/data/excluded.json").read_text())
+    cases_set = set(excl["cases"])
+    comps_map = excl["components"]
+
+    # 1. No-op -nopopup GUI-only API scripts are excluded in both excluded.json and gen_cases.py
+    assert "api__examples__api__gui.py" in cases_set
+    assert "api__examples__api__split_window.py" in cases_set
+    gen_src = (task / "scripts/harvest/gen_cases.py").read_text()
+    assert "examples/api/gui.py" in gen_src and "examples/api/split_window.py" in gen_src
+
+    # 2. All 15 guix__key_* shortcut cases with unstable shot_after.png are case-excluded, not shot_after-only
+    for kcase in (
+        "guix__key_ctrl+e_t5", "guix__key_ctrl+e_v1", "guix__key_ctrl+i_t5",
+        "guix__key_ctrl+l_t5", "guix__key_ctrl+l_v1", "guix__key_ctrl+n_t5",
+        "guix__key_ctrl+n_v1", "guix__key_ctrl+o_t5", "guix__key_ctrl+o_v1",
+        "guix__key_ctrl+r_t5", "guix__key_ctrl+r_v1", "guix__key_shift+ctrl+h_t5",
+        "guix__key_shift+ctrl+h_v1", "guix__key_shift+ctrl+o_t5", "guix__key_shift+ctrl+o_v1",
+    ):
+        assert kcase in cases_set, f"{kcase} must be case-excluded"
+        assert kcase not in comps_map, f"{kcase} should not remain in components"
+
+    # 3. Guard in grade_case: even if a guix__key_* case only has shot_before.png left -> no-output
+    out = tmp_path / "out"
+    for tag in ("goldA", "goldB", "cand"):
+        d = out / tag / "guix__key_ctrl+o_v1"
+        (d / "files").mkdir(parents=True)
+        (d / "rc").write_text("0\n")
+        (d / "time").write_text("1.0\n")
+        (d / "log").write_text("window found\n")
+        (d / "files" / "shot_before.png").write_bytes(b"BEFORE_PNG")
+        (d / "files" / "shot_after.png").write_bytes(b"AFTER_CAND" if tag == "cand" else b"AFTER_GOLD")
+
+    c = tmp_path / "cases" / "guix" / "key_ctrl+o_v1"
+    c.mkdir(parents=True)
+    (c / "cmd").write_text("python3 gui_session.py steps.json -- $GMSH t1.geo view1.pos\n")
+
+    excl_only_after = {"cases": set(), "components": {"guix__key_ctrl+o_v1": ["shot_after.png"]}, "layout_components": {}}
+    r = grade.grade_case(c, out, excl_only_after)
+    assert r["status"] == "no-output"
+
+
+
 

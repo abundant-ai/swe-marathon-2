@@ -11,6 +11,7 @@
 "algo__3dopt_MeshAlgorithm8MeshRecombineAll1MeshRecombine3DAll1_primitives",
 "algo__3dopt_MeshAlgorithm8MeshRecombineAll1MeshRecombine3DAll1_t16",
 "api__examples__api__fractures.py",
+"api__examples__api__gui.py",
 "api__examples__api__import_perf.py",
 "api__examples__api__mesh_quality.py",
 "api__examples__api__multi_process.py",
@@ -18,8 +19,24 @@
 "api__examples__api__onelab_run.py",
 "api__examples__api__onelab_run_auto.py",
 "api__examples__api__onelab_test.py",
+"api__examples__api__split_window.py",
 "cli__clcurv_t5",
 "f_mesh__opt_cmd_2d_on_3d",
+"guix__key_ctrl+e_t5",
+"guix__key_ctrl+e_v1",
+"guix__key_ctrl+i_t5",
+"guix__key_ctrl+l_t5",
+"guix__key_ctrl+l_v1",
+"guix__key_ctrl+n_t5",
+"guix__key_ctrl+n_v1",
+"guix__key_ctrl+o_t5",
+"guix__key_ctrl+o_v1",
+"guix__key_ctrl+r_t5",
+"guix__key_ctrl+r_v1",
+"guix__key_shift+ctrl+h_t5",
+"guix__key_shift+ctrl+h_v1",
+"guix__key_shift+ctrl+o_t5",
+"guix__key_shift+ctrl+o_v1",
 "mutate__fillet_bigtag",
 "mutate__t12_typo_Point",
 "mutate__t14_nosemi",
@@ -510,53 +527,8 @@
 "shot_w35.png",
 "shot_open.png"
 ],
-"guix__key_ctrl+e_t5": [
-"shot_after.png"
-],
-"guix__key_ctrl+e_v1": [
-"shot_after.png"
-],
-"guix__key_ctrl+i_t5": [
-"shot_after.png"
-],
 "guix__key_ctrl+j_t5": [
 "t5.geo.opt"
-],
-"guix__key_ctrl+l_t5": [
-"shot_after.png"
-],
-"guix__key_ctrl+l_v1": [
-"shot_after.png"
-],
-"guix__key_ctrl+n_t5": [
-"shot_after.png"
-],
-"guix__key_ctrl+n_v1": [
-"shot_after.png"
-],
-"guix__key_ctrl+o_t5": [
-"shot_after.png"
-],
-"guix__key_ctrl+o_v1": [
-"shot_after.png"
-],
-"guix__key_ctrl+r_t5": [
-"shot_after.png"
-],
-"guix__key_ctrl+r_v1": [
-"shot_after.png"
-],
-"guix__key_shift+ctrl+h_t5": [
-"shot_after.png"
-],
-"guix__key_shift+ctrl+h_v1": [
-"shot_after.png"
-],
-"guix__key_shift+ctrl+o_t5": [
-"shot_after.png"
-],
-"guix__key_shift+ctrl+o_v1": [
-"shot_after.png"
 ],
 "opt__Mesh.Format_32_t1": [
 "out.msh"

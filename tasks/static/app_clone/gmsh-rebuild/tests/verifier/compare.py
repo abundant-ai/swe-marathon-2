@@ -872,18 +872,32 @@ class _Box:
         shutil.rmtree(self.td, ignore_errors=True)
 
 
+def _norm_img_in(box: _Box, src: str, dst: str, blank: bool) -> None:
+    """Normalize any raster image to an explicit 8-bit sRGB TrueColorAlpha PNG."""
+    argv = ["convert", src, "-colorspace", "sRGB", "-alpha", "on", "-type", "TrueColorAlpha"]
+    if blank:
+        argv.extend(["-fill", "black", "-draw", STATUS_BAR])
+    argv.append(f"PNG32:{dst}")
+    box.run(argv, check=True)
+
+
 def _ae_in(box: _Box, ia: str, ib: str, blank: bool) -> tuple[int, int] | None:
     """(differing pixels, total pixels) of two single-frame images in the box, or None if not comparable."""
-    if blank:
-        for src in (ia, ib):
-            box.run(["convert", src, "-fill", "black", "-draw", STATUS_BAR, src], check=True)
-    lines_a = box.run(["identify", "-format", "%w %h\n", ia], text=True, check=True).stdout.strip().splitlines()
-    lines_b = box.run(["identify", "-format", "%w %h\n", ib], text=True, check=True).stdout.strip().splitlines()
+    na, nb = f"_norm_a_{os.path.basename(ia)}.png", f"_norm_b_{os.path.basename(ib)}.png"
+    _norm_img_in(box, ia, na, blank)
+    _norm_img_in(box, ib, nb, blank)
+    lines_a = box.run(["identify", "-format", "%w %h\n", na], text=True, check=True).stdout.strip().splitlines()
+    lines_b = box.run(["identify", "-format", "%w %h\n", nb], text=True, check=True).stdout.strip().splitlines()
     if not lines_a or lines_a != lines_b:
         return None
     size = lines_a[0].split()
-    r = box.run(["compare", "-fuzz", FUZZ, "-metric", "AE", ia, ib, "null:"], text=True)
-    return int(float(r.stderr.strip().split()[0])), int(size[0]) * int(size[1])
+    r = box.run(["compare", "-fuzz", FUZZ, "-metric", "AE", na, nb, "null:"], text=True)
+    if r.returncode not in (0, 1):
+        return None
+    toks = r.stderr.strip().split()
+    if not toks:
+        return None
+    return int(float(toks[0])), int(size[0]) * int(size[1])
 
 
 _IMG_FMT_ALIAS = {
@@ -941,9 +955,13 @@ def same_image(pa: Path, pb: Path, ext: str = "") -> bool:
             if expected_fmts is not None and any(fmt not in expected_fmts for fmt, _, _ in meta_a):
                 return False
             if len(meta_a) > 1:
-                # Multi-frame image (e.g. animated GIF): coalesce and check every frame
+                # Multi-frame image (e.g. animated GIF): coalesce to explicit sRGB PNG32 and check every frame
                 for tag, src in (("a", fa), ("b", fb)):
-                    box.run(["convert", src, "-coalesce", f"{tag}_f-%04d.png"], check=True)
+                    box.run(
+                        ["convert", src, "-coalesce", "-colorspace", "sRGB", "-alpha", "on",
+                         "-type", "TrueColorAlpha", f"PNG32:{tag}_f-%04d.png"],
+                        check=True,
+                    )
                 frames_a = sorted(x for x in os.listdir(box.td) if x.startswith("a_f-"))
                 frames_b = sorted(x for x in os.listdir(box.td) if x.startswith("b_f-"))
                 if len(frames_a) != len(frames_b) or len(frames_a) != len(meta_a):
@@ -955,6 +973,199 @@ def same_image(pa: Path, pb: Path, ext: str = "") -> bool:
                 return True
             r = _ae_in(box, fa, fb, blank)
             return r is not None and r[0] <= PIXEL_SHARE * r[1]
+    except (subprocess.SubprocessError, OSError, ValueError, IndexError):
+        return False
+
+
+def _compare_rgba_mesh_render(
+    raw_a: bytes, raw_b: bytes, w: int, h: int, viewport: tuple[int, int, int, int] | None,
+) -> bool:
+    """Compare two normalized 8-bit RGBA renders of a generated unstructured mesh:
+    - Any pixels outside `viewport` (UI chrome, dialogs, module tree, status buttons) must match strictly
+      within PIXEL_SHARE (0.1%) at 2% channel fuzz.
+    - Inside `viewport` (or the whole image when `viewport` is None), require matching background color,
+      non-empty foreground, silhouette IoU >= 0.96, foreground bounding box within <= 4 px, and matching
+      foreground RGB means (within 15/255)."""
+    expected_len = w * h * 4
+    if len(raw_a) != expected_len or len(raw_b) != expected_len:
+        return False
+
+    vx0, vy0, vx1, vy1 = viewport if viewport is not None else (0, 0, w, h)
+    vx0, vy0 = max(0, min(w, vx0)), max(0, min(h, vy0))
+    vx1, vy1 = max(vx0, min(w, vx1)), max(vy0, min(h, vy1))
+
+    # 1. Strict UI chrome check outside the OpenGL viewport
+    if viewport is not None:
+        chrome_total = w * h - (vx1 - vx0) * (vy1 - vy0)
+        if chrome_total > 0:
+            chrome_diff = 0
+            max_chrome_diff = int(PIXEL_SHARE * chrome_total)
+            for y in range(h):
+                row_off = y * w * 4
+                if vy0 <= y < vy1:
+                    x_ranges = ((0, vx0), (vx1, w))
+                else:
+                    x_ranges = ((0, w),)
+                for xs, xe in x_ranges:
+                    off = row_off + xs * 4
+                    end = row_off + xe * 4
+                    while off < end:
+                        if (
+                            abs(raw_a[off] - raw_b[off]) > 5
+                            or abs(raw_a[off + 1] - raw_b[off + 1]) > 5
+                            or abs(raw_a[off + 2] - raw_b[off + 2]) > 5
+                            or abs(raw_a[off + 3] - raw_b[off + 3]) > 5
+                        ):
+                            chrome_diff += 1
+                            if chrome_diff > max_chrome_diff:
+                                return False
+                        off += 4
+
+    # 2. Sample viewport background color from its four interior corners
+    vw, vh = vx1 - vx0, vy1 - vy0
+    if vw < 4 or vh < 4:
+        return False
+    corners = (
+        (vx0 + 2, vy0 + 2),
+        (vx1 - 3, vy0 + 2),
+        (vx0 + 2, vy1 - 3),
+        (vx1 - 3, vy1 - 3),
+    )
+
+    def _bg_rgb(buf: bytes) -> tuple[int, int, int]:
+        rs = sorted(buf[(cy * w + cx) * 4] for cx, cy in corners)
+        gs = sorted(buf[(cy * w + cx) * 4 + 1] for cx, cy in corners)
+        bs = sorted(buf[(cy * w + cx) * 4 + 2] for cx, cy in corners)
+        return rs[1], gs[1], bs[1]
+
+    bga = _bg_rgb(raw_a)
+    bgb = _bg_rgb(raw_b)
+    if max(abs(bga[0] - bgb[0]), abs(bga[1] - bgb[1]), abs(bga[2] - bgb[2])) > 10:
+        return False
+
+    # 3. Viewport silhouette, bounding box, foreground color mean, and row-span hull fallback for wireframes
+    fg_a = fg_b = inter = union = 0
+    ax0, ay0, ax1, ay1 = vx1, vy1, vx0 - 1, vy0 - 1
+    bx0, by0, bx1, by1 = vx1, vy1, vx0 - 1, vy0 - 1
+    sa_r = sa_g = sa_b = 0
+    sb_r = sb_g = sb_b = 0
+    hull_inter = hull_union = 0
+
+    for y in range(vy0, vy1):
+        row_off = y * w * 4
+        r_ax0, r_ax1 = vx1, vx0 - 1
+        r_bx0, r_bx1 = vx1, vx0 - 1
+        for x in range(vx0, vx1):
+            off = row_off + x * 4
+            ra, ga, ba = raw_a[off], raw_a[off + 1], raw_a[off + 2]
+            rb, gb, bb = raw_b[off], raw_b[off + 1], raw_b[off + 2]
+            ia = max(abs(ra - bga[0]), abs(ga - bga[1]), abs(ba - bga[2])) > 15
+            ib = max(abs(rb - bgb[0]), abs(gb - bgb[1]), abs(bb - bgb[2])) > 15
+            if ia:
+                fg_a += 1
+                sa_r += ra
+                sa_g += ga
+                sa_b += ba
+                if x < ax0:
+                    ax0 = x
+                if x > ax1:
+                    ax1 = x
+                if y < ay0:
+                    ay0 = y
+                if y > ay1:
+                    ay1 = y
+                if x < r_ax0:
+                    r_ax0 = x
+                if x > r_ax1:
+                    r_ax1 = x
+            if ib:
+                fg_b += 1
+                sb_r += rb
+                sb_g += gb
+                sb_b += bb
+                if x < bx0:
+                    bx0 = x
+                if x > bx1:
+                    bx1 = x
+                if y < by0:
+                    by0 = y
+                if y > by1:
+                    by1 = y
+                if x < r_bx0:
+                    r_bx0 = x
+                if x > r_bx1:
+                    r_bx1 = x
+            if ia and ib:
+                inter += 1
+                union += 1
+            elif ia or ib:
+                union += 1
+        ha = r_ax1 >= r_ax0
+        hb = r_bx1 >= r_bx0
+        if ha and hb:
+            lo = max(r_ax0, r_bx0)
+            hi = min(r_ax1, r_bx1)
+            if hi >= lo:
+                hull_inter += hi - lo + 1
+            hull_union += (r_ax1 - r_ax0 + 1) + (r_bx1 - r_bx0 + 1) - (max(0, hi - lo + 1))
+        elif ha:
+            hull_union += r_ax1 - r_ax0 + 1
+        elif hb:
+            hull_union += r_bx1 - r_bx0 + 1
+
+    if fg_a == 0 or fg_b == 0 or union == 0:
+        return fg_a == 0 and fg_b == 0
+    if max(abs(ax0 - bx0), abs(ay0 - by0), abs(ax1 - bx1), abs(ay1 - by1)) > 4:
+        return False
+
+    mean_a = (sa_r / fg_a, sa_g / fg_a, sa_b / fg_a)
+    mean_b = (sb_r / fg_b, sb_g / fg_b, sb_b / fg_b)
+    if max(abs(mean_a[0] - mean_b[0]), abs(mean_a[1] - mean_b[1]), abs(mean_a[2] - mean_b[2])) > 18.0:
+        return False
+
+    raw_iou = inter / union
+    if raw_iou >= 0.96:
+        return True
+    # Wireframe/sparse mesh renders where interior edges shift: check filled row-span silhouette IoU + density
+    vp_area = vw * vh
+    if hull_union > 0 and (hull_inter / hull_union) >= 0.96 and (fg_a / vp_area) < 0.25:
+        ratio = fg_b / fg_a
+        if 0.6 <= ratio <= 1.7:
+            return True
+    return False
+
+
+def same_mesh_render_image(pa: Path, pb: Path, ext: str = "") -> bool:
+    """Compare two raster renders of a freshly generated unstructured mesh, tolerating interior
+    triangulation edge differences inside the OpenGL viewport while keeping image format,
+    dimensions, surrounding GUI chrome, silhouette, bounding box, and colors strict."""
+    if same_image(pa, pb, ext=ext):
+        return True
+    ext = (ext or Path(pa).suffix or Path(pb).suffix).lower()
+    blank = Path(pa).name.startswith("shot_")
+    try:
+        with _Box({f"a{ext}": pa, f"b{ext}": pb}) as box:
+            fa, fb = f"a{ext}", f"b{ext}"
+            lines_a = box.run(["identify", "-format", "%m %w %h\n", fa], text=True, check=True).stdout.strip().splitlines()
+            lines_b = box.run(["identify", "-format", "%m %w %h\n", fb], text=True, check=True).stdout.strip().splitlines()
+            meta_a = _parse_identify_fmt_size(lines_a)
+            meta_b = _parse_identify_fmt_size(lines_b)
+            if not meta_a or meta_a != meta_b or len(meta_a) != 1:
+                return False
+            expected_fmts = _EXT_EXPECTED_FMT.get(ext)
+            if expected_fmts is not None and meta_a[0][0] not in expected_fmts:
+                return False
+            w, h = int(meta_a[0][1]), int(meta_a[0][2])
+            _norm_img_in(box, fa, "na.png", blank)
+            _norm_img_in(box, fb, "nb.png", blank)
+            box.run(["convert", "na.png", "-depth", "8", "rgba:a.rgba"], check=True)
+            box.run(["convert", "nb.png", "-depth", "8", "rgba:b.rgba"], check=True)
+            raw_a = (Path(box.td) / "a.rgba").read_bytes()
+            raw_b = (Path(box.td) / "b.rgba").read_bytes()
+            # For whole-screen 1600x1000 GUI shots (`shot_*.png`), restrict tolerance strictly to
+            # the default 800x650 main window's OpenGL graphics viewport at (255, 80)..(848, 670).
+            viewport = (255, 80, 848, 670) if (blank and w >= 1000 and h >= 720) else None
+            return _compare_rgba_mesh_render(raw_a, raw_b, w, h, viewport)
     except (subprocess.SubprocessError, OSError, ValueError, IndexError):
         return False
 
@@ -1100,6 +1311,16 @@ def same_file(name: str, pa: Path, pb: Path) -> bool:
 
 
 try:
-    from mesh_equiv import allows_mesh_equivalence, mesh_equivalent, mesh_gen_log_equivalent  # noqa: F401
+    from mesh_equiv import (  # noqa: F401
+        allows_mesh_equivalence,
+        allows_mesh_render_equivalence,
+        mesh_equivalent,
+        mesh_gen_log_equivalent,
+    )
 except ImportError:
-    from .mesh_equiv import allows_mesh_equivalence, mesh_equivalent, mesh_gen_log_equivalent  # noqa: F401
+    from .mesh_equiv import (  # noqa: F401
+        allows_mesh_equivalence,
+        allows_mesh_render_equivalence,
+        mesh_equivalent,
+        mesh_gen_log_equivalent,
+    )

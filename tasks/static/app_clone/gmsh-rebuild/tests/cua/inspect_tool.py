@@ -78,10 +78,38 @@ _OPT_VOLATILE_LINE = re.compile(
     rb")\s*="
 )
 
-# Mesh statistics keys exempt ONLY on the independent clean-room mesher branch.
-_OPT_MESH_STAT_LINE = re.compile(
-    rb"^\s*(?:Mesh\.Nb\w+|Mesh\.(?:Min|Avg|Max)Quality)\s*="
-)
+# Read-only mesh count and quality statistics keys exempt ONLY on the independent clean-room
+# mesher branch (NEVER persistent user settings such as Mesh.NbPartitions).
+_OPT_MESH_STAT_KEYS: frozenset[bytes] = frozenset({
+    b"Mesh.NbNodes",
+    b"Mesh.NbPoints",
+    b"Mesh.NbLines",
+    b"Mesh.NbTriangles",
+    b"Mesh.NbQuadrangles",
+    b"Mesh.NbTetrahedra",
+    b"Mesh.NbHexahedra",
+    b"Mesh.NbPrisms",
+    b"Mesh.NbPyramids",
+    b"Mesh.NbTrihedra",
+    b"Mesh.NbElements",
+    b"Mesh.NbVertices",
+    b"Mesh.NbRegions",
+    b"Mesh.NbFaces",
+    b"Mesh.NbEdges",
+    b"Mesh.NbHex",
+    b"Mesh.NbTet",
+    b"Mesh.NbTri",
+    b"Mesh.NbQuad",
+    b"Mesh.MinQuality",
+    b"Mesh.AvgQuality",
+    b"Mesh.MaxQuality",
+})
+_OPT_KEY_RX = re.compile(rb"^\s*([A-Za-z0-9_.\[\]]+)\s*=")
+
+
+def _is_same_mesh_stat_opt(la: bytes, lb: bytes) -> bool:
+    ma, mb = _OPT_KEY_RX.match(la), _OPT_KEY_RX.match(lb)
+    return bool(ma and mb and ma.group(1) == mb.group(1) and ma.group(1) in _OPT_MESH_STAT_KEYS)
 
 
 def _norm_int_token(tok: bytes) -> bytes:
@@ -1456,19 +1484,92 @@ def _parse_msh41_full(data: bytes) -> dict | None:
     zs = [p[2] for p in nodes.values()] if nodes else [0.0]
     curved_cnt = len(curved_boundary_edges) if boundary_edges else len(all_curved_edges)
     checked_cnt = len(boundary_edges) if boundary_edges else len(all_checked_edges)
+
+    # Distinguish genuinely curved CAD features (edges on non-planar curved surfaces or
+    # feature rims where incident 2D face normals differ by >0.5 deg) from flat-face-only
+    # perturbations (where an interior edge is shared by two coplanar surface triangles).
+    surf_edge_normals: dict[tuple[int, int], list[tuple[float, float, float]]] = {}
+    for _etag_ent, etype, ns in surf_elems_with_ent:
+        nc = _SURF_CORNER_COUNT.get(etype)
+        if nc is None or len(ns) < nc:
+            continue
+        p0, p1, p2 = nodes[ns[0]], nodes[ns[1]], nodes[ns[2]]
+        ax, ay, az = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+        bx, by, bz = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
+        nx, ny, nz = ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx
+        nn = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if nn <= 1e-18:
+            continue
+        nrm = (nx / nn, ny / nn, nz / nn)
+        for k in range(nc):
+            u, v = ns[k], ns[(k + 1) % nc]
+            ekey = (u, v) if u < v else (v, u)
+            surf_edge_normals.setdefault(ekey, []).append(nrm)
+
+    curved_nonplanar_edges: set[tuple[int, int]] = set()
+    curved_flat_face_edges: set[tuple[int, int]] = set()
+    for ekey in curved_boundary_edges:
+        nrms = surf_edge_normals.get(ekey)
+        if nrms and len(nrms) == 2:
+            n0, n1 = nrms[0], nrms[1]
+            cos_dih = abs(n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2])
+            if cos_dih > 0.99996:
+                curved_flat_face_edges.add(ekey)
+            else:
+                curved_nonplanar_edges.add(ekey)
+        else:
+            curved_nonplanar_edges.add(ekey)
+
+    # Count distinct connected curved features (components of >=3 connected non-planar curved edges)
+    curved_feature_clusters = 0
+    if curved_nonplanar_edges:
+        cadj: dict[int, list[tuple[int, int]]] = {}
+        for ekey in curved_nonplanar_edges:
+            cadj.setdefault(ekey[0], []).append(ekey)
+            cadj.setdefault(ekey[1], []).append(ekey)
+        seen_ce: set[tuple[int, int]] = set()
+        for start_e in curved_nonplanar_edges:
+            if start_e in seen_ce:
+                continue
+            comp_edges = 0
+            stack = [start_e]
+            seen_ce.add(start_e)
+            while stack:
+                ce = stack.pop()
+                comp_edges += 1
+                for v in ce:
+                    for nb_e in cadj.get(v, ()):
+                        if nb_e not in seen_ce:
+                            seen_ce.add(nb_e)
+                            stack.append(nb_e)
+            if comp_edges >= 3:
+                curved_feature_clusters += 1
+
+    max_dim_all = max(elements_by_dim) if elements_by_dim else -1
+    vol_measure = (
+        sum(_elem_measure(et, ns, nodes) for et, ns in elements_by_dim[3])
+        if elements_by_dim.get(3) else 0.0
+    )
+
     summary: dict[str, object] = {
         "valid": not errors,
         "status": "VALID" if not errors else "INVALID",
         "errors": errors[:5],
         "nodes": len(nodes),
         "elements_by_type": dict(sorted(elem_counts.items())),
+        "max_dim": max_dim_all,
         "physical_names": phys,
         "partitions": n_partitions,
         "bbox": [round(min(xs), 6), round(min(ys), 6), round(min(zs), 6),
                  round(max(xs), 6), round(max(ys), 6), round(max(zs), 6)],
         "curved_mid_edges": curved_cnt,
+        "curved_nonplanar_edges": len(curved_nonplanar_edges),
+        "curved_flat_face_edges": len(curved_flat_face_edges),
+        "curved_feature_clusters": curved_feature_clusters,
         "checked_mid_edges": checked_cnt,
     }
+    if elements_by_dim.get(3):
+        summary["vol_measure"] = round(vol_measure, 8)
     if phys:
         pg_out: dict[str, dict[str, object]] = {}
         for pdim, ptag, pname in phys:
@@ -1482,6 +1583,7 @@ def _parse_msh41_full(data: bytes) -> dict | None:
             }
         summary["physical_groups"] = pg_out
     if n_partitions > 0:
+        summary["partition_dim"] = max_dim_all
         summary["partition_elem_counts"] = part_elem_counts
         summary["partition_balance_ratio"] = part_balance_ratio
         summary["partition_components"] = part_components
@@ -3064,6 +3166,7 @@ def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tup
 
     is_opt = opt_mode or path_sub.suffix.lower() == ".opt" or path_ref.suffix.lower() == ".opt"
     is_unv = path_sub.suffix.lower() == ".unv" or path_ref.suffix.lower() == ".unv"
+    is_pos = path_sub.suffix.lower() == ".pos" or path_ref.suffix.lower() == ".pos"
     num_rx = NUM_RX_UNV if is_unv else NUM_RX_STD
     ma, mb = _mask_bytes(a), _mask_bytes(b)
     lines_a = ma.splitlines()
@@ -3091,8 +3194,6 @@ def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tup
         tpl_b, nums_b = _line_template_and_nums(lb, num_rx)
         if tpl_a != tpl_b or len(nums_a) != len(nums_b):
             bad_lines += 1
-            if is_opt and _OPT_MESH_STAT_LINE.match(la) and _OPT_MESH_STAT_LINE.match(lb):
-                mesh_stat_bad += 1
             if len(samples) < 5:
                 samples.append(
                     f"  line {idx + 1}: structure/text mismatch\n"
@@ -3128,7 +3229,7 @@ def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tup
                 line_ok = False
                 line_reason = f"unparseable float ({x[:40].decode()} vs {y[:40].decode()})"
                 break
-            if (wx or wy) and fx == fy and fx != 0.0:
+            if (wx or wy) and fx == fy and fx != 0.0 and not is_pos:
                 line_ok = False
                 line_reason = f"integer/float format mismatch ({x[:40].decode()} vs {y[:40].decode()})"
                 break
@@ -3148,7 +3249,7 @@ def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tup
                 tol_tokens += line_tok_diffs
         else:
             bad_lines += 1
-            if is_opt and _OPT_MESH_STAT_LINE.match(la) and _OPT_MESH_STAT_LINE.match(lb):
+            if is_opt and _is_same_mesh_stat_opt(la, lb):
                 mesh_stat_bad += 1
             if len(samples) < 5:
                 samples.append(
@@ -3372,10 +3473,13 @@ def main(argv: list[str] | None = None) -> int:
                 return 124
 
         if len(out) > MAX_STDOUT:
-            sys.stdout.buffer.write(out[:MAX_STDOUT])
+            half = MAX_STDOUT // 2
+            omitted = len(out) - 2 * half
+            sys.stdout.buffer.write(out[:half])
             sys.stdout.buffer.write(
-                f"\n[inspect: output truncated at {MAX_STDOUT} bytes; use numdiff for full-file comparison]\n".encode()
+                f"\n[inspect: {omitted} middle bytes omitted (cap {MAX_STDOUT} bytes); use tail or numdiff for full-file comparison]\n".encode()
             )
+            sys.stdout.buffer.write(out[-half:])
         else:
             sys.stdout.buffer.write(out)
         if len(err) > MAX_STDERR:

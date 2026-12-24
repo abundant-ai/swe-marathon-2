@@ -57,10 +57,13 @@ in both (matching the reference, or for an independent clean-room graph partitio
 balanced contiguous regions distinctly coloured by partition); (3) File > Save Mesh writes
 bracket.msh files verified across the entire file with `/cua/bin/inspect cmp` and `/cua/bin/inspect
 numdiff` (identical / within tolerance, or for an independent clean-room partitioner a structurally
-valid MSH 4.1 file with `valid: True`, `partitions = {P:nparts}` in `$PartitionedEntities`, matching
-bounding box, all `{P:nparts}` partitions non-empty in `partition_elem_counts`, balanced with
-`partition_balance_ratio <= 2.0`, and contiguous in `partition_components` in the `numdiff` MSH
-summary); (4) Mesh > Unpartition restores the unpartitioned drawing in both.
+valid MSH 4.1 3D volume mesh with `valid: True`, `partition_dim: 3`, positive type-4 tetrahedron
+count within ~2x of reference in `elements_by_type`, matching 3D `vol_measure` within ~2% of
+reference, `partitions = {P:nparts}` in `$PartitionedEntities`, matching bounding box, all
+`{P:nparts}` partitions non-empty in `partition_elem_counts` whose sum equals the type-4
+tetrahedron count, balanced with `partition_balance_ratio <= 2.0`, and contiguous tetrahedron
+components in `partition_components` in the `numdiff` MSH summary); (4) Mesh > Unpartition restores
+the unpartitioned drawing in both.
 
 Steps, the same in both programs: start both on `bracket.step`; Tools > Options > Mesh > General:
 Element size factor = {P:size_factor}, Enter; Mesh > 3D once; Mesh > Partition (screenshot both

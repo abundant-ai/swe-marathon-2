@@ -504,6 +504,9 @@ def tree_case(family, rel, base, cmd, kind):
     N += 1
 
 
+_NOPOPUP_NOOP_API = frozenset({"examples/api/gui.py", "examples/api/split_window.py"})
+
+
 def gen_suite():
     for top in ("tutorials", "examples", "benchmarks"):
         for f in sorted((SRC / top).rglob("*.geo")):
@@ -513,6 +516,8 @@ def gen_suite():
     for top in ("tutorials/python", "examples/api"):
         for f in sorted((SRC / top).glob("*.py")):
             rel = str(f.relative_to(SRC))
+            if rel in _NOPOPUP_NOOP_API:
+                continue
             tree_case("api", rel, str(f.parent.parent.relative_to(SRC)),
                       f"cd {f.parent.relative_to(SRC)} && python3 {f.name} -nopopup", "py")
 

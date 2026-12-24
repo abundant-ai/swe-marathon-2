@@ -9,7 +9,9 @@ description = '''
 Plugins on results: isosurface, cut plane, saved view.
 
 All of these must hold, on beam.msh with beam_stress.msh merged: (1) Tools > Plugins lists the same
-plugins in the same order in both; (2) Isosurface on the stress view with Value = {P:isovalue} adds
+plugins in the same order in both, verified across overlapping scrolled viewports from top to bottom
+with at least one common visible plugin row between successive screenshots, comparing visible labels
+at the reference dialog width; (2) Isosurface on the stress view with Value = {P:isovalue} adds
 view [2] drawn alike in both (confirmed with the mesh hidden and only view [2] checked at an oblique
 view); (3) CutPlane on the stress view with A = 1, B = 0, C = 0, D = {P:cut_d} (the mid-span
 section) adds view [3] drawn alike in both (confirmed with the mesh hidden and only view [3] checked
@@ -18,13 +20,15 @@ default parsed .pos format) writes files verified across the entire file with `/
 and `/cua/bin/inspect numdiff` (identical or within numeric tolerance).
 
 Steps, the same in both programs: start both on `beam.msh`; File > Merge beam_stress.msh; Tools >
-Plugins (screenshot both lists); select Isosurface, View = the stress view's index, Value =
-{P:isovalue}, Run (screenshot both); set an oblique view via Tools > Manipulator (Rotation X = -60,
-Z = 30, Enter) in both, select CutPlane, the stress view, A = 1, B = 0, C = 0, D = {P:cut_d}, Run
-(screenshot both); hide the mesh (`Alt+M` in the graphics area), uncheck views [0], [1] and [3] so
-only view [2] (isosurface) is visible and screenshot both; then uncheck [2] and check only view [3]
-(cut plane) and screenshot both so each interior plugin surface is unobstructed; export view [2] via
-its menu > Export... as iso.pos in each; run `/cua/bin/inspect cmp /cua/sub/iso.pos /cua/ref/iso.pos`
+Plugins (screenshot both lists at the top, then scroll both lists down in overlapping steps—leaving
+at least one plugin row in common between consecutive viewports—through the very end so every
+plugin row is captured without gaps, keeping reference dialog width); select Isosurface, View = the
+stress view's index, Value = {P:isovalue}, Run (screenshot both); set an oblique view via Tools >
+Manipulator (Rotation X = -60, Z = 30, Enter) in both, select CutPlane, the stress view, A = 1, B =
+0, C = 0, D = {P:cut_d}, Run (screenshot both); hide the mesh (`Alt+M` in the graphics area),
+uncheck views [0], [1] and [3] so only view [2] (isosurface) is visible and screenshot both; then
+uncheck [2] and check only view [3] (cut plane) and screenshot both so each interior plugin surface
+is unobstructed; export view [2] via its menu > Export... as iso.pos in each; run `/cua/bin/inspect cmp /cua/sub/iso.pos /cua/ref/iso.pos`
 and, if non-identical, `/cua/bin/inspect numdiff /cua/sub/iso.pos /cua/ref/iso.pos`.
 '''
 levels = [

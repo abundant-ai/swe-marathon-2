@@ -4,6 +4,7 @@ from __future__ import annotations
 import struct
 from pathlib import Path
 
+import compare
 import grade
 import mesh_equiv
 
@@ -287,8 +288,8 @@ def test_oracle_exact_match_and_independent_3d_remesh_passes_on_algo(tmp_path):
     cand_6tet = _cube_6tet_msh(tag_offset=100)
     r_algo = _run_grade(
         tmp_path / "indep", "algo", "3d_a4_t5", gold, cand_6tet,
-        gold_log="Info : Meshing 3D...\nInfo : 8 nodes 17 elements\n",
-        cand_log="Info : Clean-room 3D Delaunay...\nInfo : 8 nodes 18 elements\n",
+        gold_log="Info : Meshing 3D...\nInfo : Done meshing 3D (Wall 0.01s)\nInfo : 8 nodes 17 elements\n",
+        cand_log="Info : Meshing 3D...\nInfo : Clean-room 3D Delaunay\nInfo : Done meshing 3D (Wall 0.02s)\nInfo : 8 nodes 18 elements\n",
     )
     assert r_algo["status"] == "graded" and r_algo["score"] == 1.0 and r_algo["failed"] == []
 
@@ -449,8 +450,8 @@ def test_fixed_input_serialization_and_structured_grids_remain_strict(tmp_path):
     # Generated mesh format conversion (fmt msh41_t5) with matching step1_rc/step2_rc passes equivalence
     r_fmt_gen = _run_grade(
         tmp_path / "fmt_gen", "fmt", "msh41_t5", gold, _cube_6tet_msh(tag_offset=20),
-        gold_log="Info : Meshing 3D...\nstep1_rc=0\nInfo : Reading out.msh\nstep2_rc=0\n",
-        cand_log="Info : Custom 3D mesher...\nstep1_rc=0\nInfo : Reading out.msh\nstep2_rc=0\n",
+        gold_log="Info : Meshing 3D...\nstep1_rc=0\nInfo : Reading 'out.msh'\nstep2_rc=0\n",
+        cand_log="Info : Meshing 3D...\nInfo : Custom 3D mesher\nstep1_rc=0\nInfo : Reading 'out.msh'\nstep2_rc=0\n",
         cmd="$GMSH t5.geo -3 -nopopup -format msh41 -o out.msh ; echo step1_rc=0\n",
     )
     assert r_fmt_gen["score"] == 1.0
@@ -732,4 +733,240 @@ def test_valid_quadratic_unv_tri6_and_inp_t3d3_canonicalized_and_accepted(tmp_pa
     lg.write_text(inp_line_gold)
     lr.write_text(inp_line_renum)
     assert mesh_equiv.mesh_equivalent("out.inp", lg, lr)
+
+
+def test_aud001_and_qa03_spatial_domain_moved_hole_and_entities_coords(tmp_path):
+    """AUD-001 & QA-03: reject opposite-half triangle, moved hole in plate, altered $Entities point,
+    and moved physical group spatial support while accepting valid retriangulations."""
+    # 1. Opposite half of unit square (same bbox, area, perimeter, loops, orientation) -> REJECT
+    half_a = (
+        "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n"
+        "$Nodes\n3\n1 0 0 0\n2 1 0 0\n3 0 1 0\n$EndNodes\n"
+        "$Elements\n1\n1 2 2 1 1 1 2 3\n$EndElements\n"
+    )
+    half_b = (
+        "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n"
+        "$Nodes\n3\n1 1 1 0\n2 1 0 0\n3 0 1 0\n$EndNodes\n"
+        "$Elements\n1\n1 2 2 1 1 1 3 2\n$EndElements\n"
+    )
+    pa, pb = tmp_path / "half_a.msh", tmp_path / "half_b.msh"
+    pa.write_text(half_a)
+    pb.write_text(half_b)
+    assert not mesh_equiv.mesh_equivalent("out.msh", pa, pb)
+
+    # 2. 2x1 plate with square hole centered at x=0.5 vs x=1.5 (identical bbox, area, perimeter, 2 loops) -> REJECT
+    def _plate_with_hole(hx: float) -> str:
+        # Outer [0,2]x[0,1], square hole [hx-0.2, hx+0.2]x[0.3, 0.7]
+        x0, x1 = hx - 0.2, hx + 0.2
+        pts = [
+            (1, 0.0, 0.0), (2, 2.0, 0.0), (3, 2.0, 1.0), (4, 0.0, 1.0),
+            (5, x0, 0.3), (6, x1, 0.3), (7, x1, 0.7), (8, x0, 0.7),
+        ]
+        tris = [
+            (1, 2, 6), (1, 6, 5),
+            (2, 3, 7), (2, 7, 6),
+            (3, 4, 8), (3, 8, 7),
+            (4, 1, 5), (4, 5, 8),
+        ]
+        lines = ["$MeshFormat", "2.2 0 8", "$EndMeshFormat", "$Nodes", str(len(pts))]
+        lines.extend(f"{nid} {x} {y} 0" for nid, x, y in pts)
+        lines.extend(["$EndNodes", "$Elements", str(len(tris))])
+        lines.extend(f"{k} 2 2 1 1 {a} {b} {c}" for k, (a, b, c) in enumerate(tris, 1))
+        lines.append("$EndElements")
+        return "\n".join(lines) + "\n"
+
+    pl_left = tmp_path / "hole_left.msh"
+    pl_right = tmp_path / "hole_right.msh"
+    pl_left.write_text(_plate_with_hole(0.5))
+    pl_right.write_text(_plate_with_hole(1.5))
+    assert not mesh_equiv.mesh_equivalent("out.msh", pl_left, pl_right)
+
+    # 3. Altered $Entities point coordinate (10, 10, 10) -> REJECT
+    gold_ent = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Entities\n1 0 1 0\n"
+        "1 0 0 0 0\n"
+        "1 0 0 0 1 1 0 0 0\n"
+        "$EndEntities\n"
+        "$Nodes\n1 4 1 4\n2 1 0 4\n1\n2\n3\n4\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n$EndNodes\n"
+        "$Elements\n1 2 1 2\n2 1 2 2\n1 1 2 3\n2 1 3 4\n$EndElements\n"
+    )
+    bad_ent = gold_ent.replace("1 0 0 0 0\n", "1 10 10 10 0\n")
+    ge, be = tmp_path / "ge.msh", tmp_path / "be.msh"
+    ge.write_text(gold_ent)
+    be.write_text(bad_ent)
+    assert not mesh_equiv.mesh_equivalent("out.msh", ge, be)
+
+
+def test_aud002_and_qa04_data_size_nodedata_and_ghost_elements(tmp_path):
+    """AUD-002 & QA-04: reject invalid data_size=0, disable fallback on $NodeData/$InterpolationScheme,
+    and validate/reject emptied $GhostElements."""
+    base = (
+        "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n"
+        "$Nodes\n3\n1 0 0 0\n2 1 0 0\n3 0 1 0\n$EndNodes\n"
+        "$Elements\n1\n1 2 2 1 1 1 2 3\n$EndElements\n"
+    )
+    bad_size = base.replace("2.2 0 8", "2.2 0 0")
+    with_nd = base + '$NodeData\n1\n"T"\n1\n0\n3\n0\n1\n3\n1 300\n2 310\n3 320\n$EndNodeData\n'
+    with_is = base + '$InterpolationScheme\n"S"\n1\n2\n1\n$EndInterpolationScheme\n'
+
+    p_base, p_sz, p_nd, p_is = (tmp_path / n for n in ("b.msh", "sz.msh", "nd.msh", "is.msh"))
+    p_base.write_text(base)
+    p_sz.write_text(bad_size)
+    p_nd.write_text(with_nd)
+    p_is.write_text(with_is)
+
+    assert not mesh_equiv.mesh_equivalent("out.msh", p_base, p_sz)
+    assert not mesh_equiv.mesh_equivalent("out.msh", p_nd, p_base)
+    assert not mesh_equiv.mesh_equivalent("out.msh", p_is, p_base)
+
+    # MSH 4.1 partitioned mesh with $GhostElements: emptying $GhostElements MUST FAIL
+    ghost_msh = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$PartitionedEntities\n2\n0\n0 0 2 0\n"
+        "1 2 1 1 1 0 0 0 1 1 0 0 0\n"
+        "2 2 1 1 2 0 0 0 1 1 0 0 0\n"
+        "$EndPartitionedEntities\n"
+        "$Nodes\n1 4 1 4\n2 1 0 4\n1\n2\n3\n4\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n$EndNodes\n"
+        "$Elements\n2 2 1 2\n2 1 2 1\n1 1 2 3\n2 2 2 1\n2 1 3 4\n$EndElements\n"
+        "$GhostElements\n2\n1 1 1 2\n2 2 1 1\n$EndGhostElements\n"
+    )
+    empty_ghost = ghost_msh.replace("$GhostElements\n2\n1 1 1 2\n2 2 1 1\n$EndGhostElements", "$GhostElements\n0\n$EndGhostElements")
+    bad_owner_ghost = ghost_msh.replace("1 1 1 2\n", "1 2 1 1\n")  # elem 1 owned by part 1, not 2
+    pg, pe, po = tmp_path / "ghost.msh", tmp_path / "empty_ghost.msh", tmp_path / "bad_owner.msh"
+    pg.write_text(ghost_msh)
+    pe.write_text(empty_ghost)
+    po.write_text(bad_owner_ghost)
+    assert mesh_equiv.mesh_equivalent("out.msh", pg, pg)
+    assert not mesh_equiv.mesh_equivalent("out.msh", pg, pe)
+    assert not mesh_equiv.mesh_equivalent("out.msh", pg, po)
+
+
+def test_aud003_and_qa01_stl_binary_vtk_bdf_msh3_and_provenance(tmp_path):
+    """AUD-003 & QA-01: ASCII/binary STL interior diagonal equivalence (and flipped normal rejection),
+    binary VTK, BDF, MSH 3.0, and provenance-based allows_mesh_equivalence."""
+    import struct
+
+    verts = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0)]
+
+    def _ascii_stl(tris, nrm=(0, 0, 1)) -> str:
+        body = "".join(
+            f"facet normal {nrm[0]} {nrm[1]} {nrm[2]}\nouter loop\n"
+            + "".join(f"vertex {verts[i][0]} {verts[i][1]} {verts[i][2]}\n" for i in tri)
+            + "endloop\nendfacet\n"
+            for tri in tris
+        )
+        return f"solid s\n{body}endsolid s\n"
+
+    def _bin_stl(tris, nrm=(0.0, 0.0, 1.0)) -> bytes:
+        out = [b"STL".ljust(80, b" "), struct.pack("<I", len(tris))]
+        for a, b, c in tris:
+            out.append(struct.pack("<12fH", *nrm, *verts[a], *verts[b], *verts[c], 0))
+        return b"".join(out)
+
+    sa, sb, sflip = tmp_path / "a.stl", tmp_path / "b.stl", tmp_path / "flip.stl"
+    sa.write_text(_ascii_stl([(0, 1, 2), (0, 2, 3)]))
+    sb.write_text(_ascii_stl([(0, 1, 3), (1, 2, 3)]))
+    sflip.write_text(_ascii_stl([(0, 1, 2), (0, 2, 3)], nrm=(0, 0, -1)))
+    assert mesh_equiv.allows_mesh_equivalence(Path("fmt/stl_t1"), "out.stl")
+    assert mesh_equiv.mesh_equivalent("out.stl", sa, sb)
+    assert not mesh_equiv.mesh_equivalent("out.stl", sa, sflip)
+
+    ba, bb = tmp_path / "ba.stl", tmp_path / "bb.stl"
+    ba.write_bytes(_bin_stl([(0, 1, 2), (0, 2, 3)]))
+    bb.write_bytes(_bin_stl([(0, 1, 3), (1, 2, 3)]))
+    assert mesh_equiv.mesh_equivalent("out.stl", ba, bb)
+    # Encoding mismatch (ASCII vs binary) must fail
+    assert not mesh_equiv.mesh_equivalent("out.stl", sa, ba)
+
+    # Binary legacy VTK equivalence
+    def _bin_vtk(tris) -> bytes:
+        hdr = b"# vtk DataFile Version 2.0\ntest\nBINARY\nDATASET UNSTRUCTURED_GRID\nPOINTS 4 double\n"
+        pts_b = struct.pack(">12d", *(c for v in verts for c in v))
+        c_hdr = f"\nCELLS {len(tris)} {len(tris) * 4}\n".encode()
+        cells_b = struct.pack(f">{len(tris) * 4}i", *(x for t in tris for x in (3, *t)))
+        t_hdr = f"\nCELL_TYPES {len(tris)}\n".encode()
+        types_b = struct.pack(f">{len(tris)}i", *([5] * len(tris)))
+        return hdr + pts_b + c_hdr + cells_b + t_hdr + types_b + b"\n"
+
+    va, vb = tmp_path / "a.vtk", tmp_path / "b.vtk"
+    va.write_bytes(_bin_vtk([(0, 1, 2), (0, 2, 3)]))
+    vb.write_bytes(_bin_vtk([(0, 1, 3), (1, 2, 3)]))
+    assert mesh_equiv.mesh_equivalent("out.vtk", va, vb)
+
+    # NASTRAN BDF equivalence
+    bdf_a = (
+        "$ Created by Gmsh\n"
+        "GRID,1,0,0.,0.,0.\nGRID,2,0,1.,0.,0.\nGRID,3,0,1.,1.,0.\nGRID,4,0,0.,1.,0.\n"
+        "CTRIA3,1,1,1,2,3\nCTRIA3,2,1,1,3,4\nENDDATA\n"
+    )
+    bdf_b = (
+        "$ Created by Gmsh\n"
+        "GRID,10,0,0.,0.,0.\nGRID,20,0,1.,0.,0.\nGRID,30,0,1.,1.,0.\nGRID,40,0,0.,1.,0.\n"
+        "CTRIA3,5,1,10,20,40\nCTRIA3,6,1,20,30,40\nENDDATA\n"
+    )
+    fa, fb = tmp_path / "a.bdf", tmp_path / "b.bdf"
+    fa.write_text(bdf_a)
+    fb.write_text(bdf_b)
+    assert mesh_equiv.allows_mesh_equivalence(Path("fmt/bdf_t1"), "out.bdf")
+    assert mesh_equiv.mesh_equivalent("out.bdf", fa, fb)
+
+    # Provenance-based allows_mesh_equivalence on api / f_occ / f_gui
+    api_c = tmp_path / "api" / "mesh_box"
+    api_c.mkdir(parents=True)
+    (api_c / "cmd").write_text("python3 run.py -nopopup\n")
+    (api_c / "run.py").write_text("import gmsh\ngmsh.model.mesh.generate(3)\ngmsh.write('out.msh')\n")
+    assert mesh_equiv.allows_mesh_equivalence(api_c, "out.msh")
+    io_c = tmp_path / "f_io" / "read_msh"
+    io_c.mkdir(parents=True)
+    (io_c / "cmd").write_text("$GMSH in.msh -0 -nopopup -o out.msh\n")
+    assert not mesh_equiv.allows_mesh_equivalence(io_c, "out.msh")
+
+
+def test_qa05_mesh_gen_log_requires_stages_and_warnings(tmp_path):
+    """QA-05: mesh_gen_log_equivalent rejects minimal 'Info : Loaded' logs and dropped warnings,
+    and applies consistently whether the mesh passed strictly or via mesh_equivalent."""
+    gold_log = (
+        "Info : Reading 't1.geo'\n"
+        "Info : Meshing 1D...\n"
+        "Info : Done meshing 1D (Wall 0.01s)\n"
+        "Info : Meshing 2D...\n"
+        "Warning : Skipping curve 7\n"
+        "Info : Done meshing 2D (Wall 0.02s)\n"
+        "Info : Writing 'out.msh'\n"
+        "step1_rc=0\n"
+    )
+    stub_log = "Info : Loaded\nstep1_rc=0\n"
+    no_warn_log = gold_log.replace("Warning : Skipping curve 7\n", "")
+    valid_alt_log = (
+        "Info : Reading 't1.geo'\n"
+        "Info : Meshing 1D...\n"
+        "Info : Clean-room 1D complete\n"
+        "Info : Done meshing 1D (Wall 0.03s)\n"
+        "Info : Meshing 2D...\n"
+        "Warning : Skipping curve 9\n"
+        "Info : Clean-room 2D 512 tris\n"
+        "Info : Done meshing 2D (Wall 0.04s)\n"
+        "Info : Writing 'out.msh'\n"
+        "step1_rc=0\n"
+    )
+    gl, sl, nw, va = (tmp_path / n for n in ("g.log", "s.log", "nw.log", "va.log"))
+    gl.write_text(gold_log)
+    sl.write_text(stub_log)
+    nw.write_text(no_warn_log)
+    va.write_text(valid_alt_log)
+
+    assert not mesh_equiv.mesh_gen_log_equivalent(gl, sl, compare.mask)
+    assert not mesh_equiv.mesh_gen_log_equivalent(gl, nw, compare.mask)
+    assert mesh_equiv.mesh_gen_log_equivalent(gl, va, compare.mask)
+
+    # Symmetry check: even when candidate mesh is byte-identical (passes strict same_file),
+    # valid clean-room stage-equivalent log passes on eligible mesh-generation case!
+    gold = _cube_5tet_msh(tag_offset=0)
+    r_sym = _run_grade(
+        tmp_path / "sym", "algo", "3d_a1_t5", gold, gold,
+        gold_log=gold_log, cand_log=valid_alt_log,
+    )
+    assert r_sym["score"] == 1.0 and r_sym["failed"] == []
+
 

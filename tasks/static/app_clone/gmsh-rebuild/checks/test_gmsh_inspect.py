@@ -2206,3 +2206,99 @@ def test_xcheck_rejects_wrong_abaqus_physics_types_and_accepts_gmsh_inp_types(tm
     assert rc_dc10 == 1 and "incompatible .inp element type 'DC3D10' for MSH type 11" in msg_dc10
 
 
+def test_qa08_opt_numdiff_rejects_nbpartitions_and_mismatched_keys(tmp_path):
+    """QA-08: numdiff --opt exempts ONLY explicit read-only count/quality keys with identical names,
+    never persistent user settings like Mesh.NbPartitions."""
+    ref_opt = tmp_path / "ref.opt"
+    sub_part = tmp_path / "sub_part.opt"
+    sub_stats = tmp_path / "sub_stats.opt"
+    sub_swap = tmp_path / "sub_swap.opt"
+
+    ref_opt.write_text("Mesh.NbPartitions = 2;\nMesh.NbNodes = 100;\nMesh.NbTetrahedra = 300;\nMesh.MinQuality = 0.25;\n")
+    sub_part.write_text("Mesh.NbPartitions = 6;\nMesh.NbNodes = 100;\nMesh.NbTetrahedra = 300;\nMesh.MinQuality = 0.25;\n")
+    sub_stats.write_text("Mesh.NbPartitions = 2;\nMesh.NbNodes = 120;\nMesh.NbTetrahedra = 340;\nMesh.MinQuality = 0.31;\n")
+    sub_swap.write_text("Mesh.NbPartitions = 2;\nMesh.NbTetrahedra = 100;\nMesh.NbNodes = 300;\nMesh.MinQuality = 0.25;\n")
+
+    rc_p, msg_p = inspect_tool.numdiff_files(sub_part, ref_opt, opt_mode=True)
+    assert rc_p == 1 and "mesh-stats-only" not in msg_p
+
+    rc_sw, msg_sw = inspect_tool.numdiff_files(sub_swap, ref_opt, opt_mode=True)
+    assert rc_sw == 1 and "mesh-stats-only" not in msg_sw
+
+    rc_st, msg_st = inspect_tool.numdiff_files(sub_stats, ref_opt, opt_mode=True)
+    assert rc_st == 1 and "DIFF (mesh-stats-only): 3 mesh-stat difference(s)" in msg_st
+
+
+def test_pos_numdiff_accepts_decimal_spelling_of_equal_real_coords(tmp_path):
+    """10_post_plugins: parsed .pos coordinates/values compare equal across '1.0' vs '1'."""
+    p_ref = tmp_path / "ref.pos"
+    p_sub = tmp_path / "sub.pos"
+    p_bad = tmp_path / "bad.pos"
+    p_ref.write_text('View "iso" {\nSP(1,0,0){165.133};\n};\n')
+    p_sub.write_text('View "iso" {\nSP(1.0,0.0,0){165.133};\n};\n')
+    p_bad.write_text('View "iso" {\nSP(2.0,0,0){165.133};\n};\n')
+
+    assert inspect_tool.numdiff_files(p_sub, p_ref)[0] == 0
+    assert inspect_tool.numdiff_files(p_bad, p_ref)[0] == 1
+
+
+def test_msh41_curved_nonplanar_vs_flat_face_perturbation_and_partition_dim():
+    """02_mesh_part & 14_assembly_partition: distinguish flat-face-only midnode perturbation
+    from genuinely curved non-planar CAD features, and expose partition_dim + vol_measure."""
+    # Two coplanar quadratic triangles on y=0 sharing edge (1, 3); perturb ONLY their shared midnode 6 in y
+    flat_perturbed = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 9 1 9\n2 1 0 9\n"
+        "1\n2\n3\n4\n5\n6\n7\n8\n9\n"
+        "0 0 0\n1 0 0\n1 0 1\n0 0 1\n"
+        "0.5 0 0\n0.5 0.005 0.5\n0 0 0.5\n"
+        "1 0 0.5\n0.5 0 1\n"
+        "$EndNodes\n"
+        "$Elements\n1 2 1 2\n2 1 9 2\n"
+        "1 1 2 3 5 8 6\n"
+        "2 1 3 4 6 9 7\n"
+        "$EndElements\n"
+    ).encode()
+    s_flat = inspect_tool._msh41_summary(flat_perturbed)
+    assert s_flat is not None and s_flat["valid"] is True
+    assert s_flat["curved_mid_edges"] == 1
+    assert s_flat["curved_nonplanar_edges"] == 0
+    assert s_flat["curved_flat_face_edges"] == 1
+    assert s_flat["curved_feature_clusters"] == 0
+
+    # Surface-only partitioned MSH reports partition_dim == 2 and omits vol_measure
+    surf_part = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$PartitionedEntities\n2\n0\n0 0 2 0\n"
+        "1 2 1 1 1 0 0 0 1 1 0 0 0\n"
+        "2 2 1 1 2 0 0 0 1 1 0 0 0\n"
+        "$EndPartitionedEntities\n"
+        "$Nodes\n1 4 1 4\n2 1 0 4\n1\n2\n3\n4\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n$EndNodes\n"
+        "$Elements\n2 2 1 2\n2 1 2 1\n1 1 2 3\n2 2 2 1\n2 1 3 4\n$EndElements\n"
+    ).encode()
+    s_sp = inspect_tool._msh41_summary(surf_part)
+    assert s_sp is not None and s_sp["valid"] is True
+    assert s_sp["max_dim"] == 2
+    assert s_sp["partition_dim"] == 2
+    assert "vol_measure" not in s_sp
+
+
+def test_inspect_stdout_truncation_keeps_head_and_tail(tmp_path, monkeypatch, capsys):
+    """06_size_fields: stdout exceeding MAX_STDOUT keeps both bounded head and tail chunks."""
+    sub_dir = tmp_path / "sub"
+    sub_dir.mkdir()
+    big = sub_dir / "big.txt"
+    big.write_bytes(b"HEAD_MARKER\n" + (b"x" * 2000) + b"\nTAIL_MARKER\n")
+
+    monkeypatch.setitem(inspect_tool.ALLOWED_ROOTS, "sub", str(sub_dir))
+    monkeypatch.setattr(inspect_tool, "INSPECT_DIR", str(tmp_path / "insp"))
+    monkeypatch.setattr(inspect_tool, "MAX_STDOUT", 200)
+    rc = inspect_tool.main(["cat", str(big)])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "HEAD_MARKER" in out
+    assert "TAIL_MARKER" in out
+    assert "middle bytes omitted" in out
+
+
+
