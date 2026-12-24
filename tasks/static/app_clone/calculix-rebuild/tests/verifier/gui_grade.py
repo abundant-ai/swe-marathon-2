@@ -1604,23 +1604,25 @@ def _gold_loaded_state_ok(name: str, g: Path) -> bool:
     if log_b is None:
         return False
     lines = log_b.decode("latin-1").splitlines()
-    first_all_idx = None
+    all_indices = []
     for idx, ln in enumerate(lines):
-        if re.match(r"^\s*1\s+all\s+stat:", ln):
-            first_all_idx = idx
+        if re.match(r"^\s*\d+\s+all\s+stat:", ln):
             counts = [int(m) for m in re.findall(r"\b(?:n|e|f|p|l|c|s|b):(\d+)", ln)]
             if not counts or all(v == 0 for v in counts):
                 return False
-            break
-    if first_all_idx is None:
+            all_indices.append(idx)
+    if not all_indices:
         return False
-    # Startup loader messages must not interleave after the first `prnt se` output.
+    # Startup loader messages must not interleave after the scripted `prnt se` output.
+    # Note: `cgx -ng` itself prints a set summary before `gtol calculated:` during startup
+    # when deleting shells/beams, so check for startup lines after the LAST `all stat:` line.
+    last_all_idx = all_indices[-1]
     startup_re = re.compile(
         r"(?:gtol calculated:|reading Nodes|reading Elements|nodes reallocated|elements reallocated|"
         r"reading (?:frd|stl|foam|vtk|netgen|step)\b|open file )",
         re.I,
     )
-    if any(startup_re.search(ln) for ln in lines[first_all_idx + 1:]):
+    if any(startup_re.search(ln) for ln in lines[last_all_idx + 1:]):
         return False
     return True
 

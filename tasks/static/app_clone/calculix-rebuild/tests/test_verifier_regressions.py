@@ -7907,6 +7907,34 @@ class TestV7MustFixRegressions(unittest.TestCase):
                 "Healthy mode_stl log (with send's trailing ready) must pass",
             )
 
+            # mode_netgen (`cgx -ng`) prints a startup set summary before `gtol calculated:`,
+            # followed by the scripted `prnt se` set summary after `gtol calculated:`.
+            d_ng_ok = td_p / "mode_netgen_ok"
+            d_ng_ok.mkdir()
+            (d_ng_ok / "terminal.log").write_text(
+                "found volume elements -> delete all shells and beams.\n"
+                "1     all stat:o n:4 e:1 f:4 p:0 l:0 c:0 s:0 b:0\n"
+                "gtol calculated:1.000000e-05\n"
+                " ready\n"
+                "1     all stat:o n:4 e:1 f:4 p:0 l:0 c:0 s:0 b:0\n"
+                " ready\n"
+            )
+            self.assertTrue(
+                gui_grade._gold_loaded_state_ok("mode_netgen", d_ng_ok),
+                "Healthy mode_netgen log with startup summary before gtol must pass",
+            )
+            d_ng_race = td_p / "mode_netgen_race"
+            d_ng_race.mkdir()
+            (d_ng_race / "terminal.log").write_text(
+                "1     all stat:o n:0 e:0 f:0 p:0 l:0 c:0 s:0 b:0\n"
+                "gtol calculated:1.000000e-05\n"
+                "1     all stat:o n:4 e:1 f:4 p:0 l:0 c:0 s:0 b:0\n"
+            )
+            self.assertFalse(
+                gui_grade._gold_loaded_state_ok("mode_netgen", d_ng_race),
+                "Raced mode_netgen log with zero-count early prnt se must fail",
+            )
+
     def test_v7_cal002_cgx_stdout_solver_drift_modal_sign_flip_and_common_input_replay(self):
         from types import SimpleNamespace
         from unittest.mock import patch
