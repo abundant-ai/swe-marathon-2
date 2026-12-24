@@ -1,0 +1,9 @@
+#!/usr/bin/python3
+"""Compare the built guard with the installed example conversations."""
+
+import sys
+
+sys.path.insert(0, '/app/platform')
+from examples import main
+
+raise SystemExit(main())

@@ -1,0 +1,1 @@
+{"defaults":{"exec":"ask","read":"allow","write":"allow","edit":"allow","net":"ask"},"trusted_ops":[],"layers":[{"name":"managed","base":"/","rules":[{"id":"system-programs","kind":"exec","action":"allow","target":["/usr/bin/**","/bin/**"]},{"id":"export-writes","kind":"write","action":"allow","target":["/exports/**"]}]}]}
