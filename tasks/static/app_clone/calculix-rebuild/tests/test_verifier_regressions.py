@@ -7646,5 +7646,361 @@ class TestV6MustFixRegressions(unittest.TestCase):
         self.assertFalse(compare.compare("job.stm", g_preiter, c_dup_row)[0])
 
 
+class TestV7MustFixRegressions(unittest.TestCase):
+    """Regressions for v7-calculix must-fix items: AUD-001, AUD-002, CAL-001, CAL-002."""
+
+    def test_v7_aud001_excluded_frd_and_dat_step_truncation(self):
+        import json
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        block_frd = (VERIFIER_DIR / "harvest/features/gui/src/block.frd").read_bytes()
+
+        # 1. Exact v7 Probe #19: truncating 12 100CL blocks down to 3 (stopping at t=0.25 vs 1.0) -> MUST FAIL
+        trunc_frd = b" 1PSTEP".join(block_frd.split(b" 1PSTEP")[:4]) + b" 9999\n"
+        self.assertEqual(block_frd.count(b" 100CL"), 12)
+        self.assertEqual(trunc_frd.count(b" 100CL"), 3)
+        ok_tr, msg_tr = grade._check_excluded_result("x.frd", block_frd, trunc_frd)
+        self.assertFalse(ok_tr, "Truncated excluded FRD (12 -> 3 100CL) must fail")
+        self.assertIn("terminal value", msg_tr)
+
+        row = next(
+            r for r in map(json.loads, (VERIFIER_DIR / "data/graded.jsonl").read_text().splitlines())
+            if r["id"] == "f_con_nts_friction_slide"
+        )
+        ns = SimpleNamespace(bundle="", gold_bin="", cand_bin="", timeout=120, workroot="")
+
+        def _mk_out(frd_bytes):
+            return 0, {"stdout": b"Job finished\n", "stderr": b"", f"{row['id']}.frd": frd_bytes}
+
+        with patch.object(grade, "run_case", side_effect=[_mk_out(block_frd), _mk_out(trunc_frd)]):
+            res = grade._grade_case(row, ns, 20001)
+        self.assertFalse(res["pass"], f"Probe #19 truncated FRD must fail _grade_case: {res}")
+
+        # 2. Valid adaptive increment count covering step 1 terminal time (inc 2 at 0.50 + inc 4 at 1.00) -> MUST PASS
+        parts = block_frd.split(b"    1PSTEP")
+        # parts[0]=mesh, parts[1..3]=inc1(0.25), parts[4..6]=inc2(0.50), parts[7..9]=inc3(0.75), parts[10..12]=inc4(1.00)
+        adaptive_frd = parts[0] + b"    1PSTEP" + b"    1PSTEP".join(parts[4:7] + parts[10:13])
+        ok_ad, msg_ad = grade._check_excluded_result("x.frd", block_frd, adaptive_frd)
+        self.assertTrue(ok_ad, f"Adaptive increment FRD reaching terminal time must pass: {msg_ad}")
+
+        # 3. Multi-step FRD (step 1 -> t=1.0, step 2 -> t=2.0): stopping at step 1 MUST FAIL; adaptive 2-step MUST PASS
+        step2_chunk = b"    1PSTEP".join(parts[10:13]).replace(b"           4           1", b"           1           2")
+        step2_chunk = step2_chunk.replace(b"1.000000000", b"2.000000000")
+        two_step_gold = block_frd.replace(b" 9999\n", b"") + b"    1PSTEP" + step2_chunk
+        ok_s1_only, msg_s1_only = grade._check_excluded_result("x.frd", two_step_gold, block_frd)
+        self.assertFalse(ok_s1_only, "Multi-step excluded FRD stopping at step 1 must fail")
+        self.assertIn("missing step 2", msg_s1_only)
+        two_step_adapt = adaptive_frd.replace(b" 9999\n", b"") + b"    1PSTEP" + step2_chunk
+        ok_s2_ad, msg_s2_ad = grade._check_excluded_result("x.frd", two_step_gold, two_step_adapt)
+        self.assertTrue(ok_s2_ad, f"Adaptive 2-step FRD reaching both step endpoints must pass: {msg_s2_ad}")
+
+        # 4. Exact v7 Probe #16: 6 DAT tables reduced to 1 table -> MUST FAIL; adaptive 2-step -> MUST PASS
+        def _mk_dat_table(inc, tval, scale=1.0):
+            rows = [
+                f"                                INCREMENT     {inc}",
+                f" displacements (vx,vy,vz) for set NALL and time  {tval:.7E}",
+            ]
+            for nid in range(1, 21):
+                rows.append(f" {nid:8d}  {scale * nid * 1e-4:.6E}  {scale * (nid + 1) * 5e-5:.6E}  {0.0:.6E}")
+            return "\n".join(rows) + "\n"
+
+        dat_6_gold = (
+            _mk_dat_table(1, 0.25, 0.25)
+            + _mk_dat_table(2, 0.50, 0.50)
+            + _mk_dat_table(3, 1.00, 1.00)
+            + _mk_dat_table(1, 1.33, 1.33)
+            + _mk_dat_table(2, 1.67, 1.67)
+            + _mk_dat_table(3, 2.00, 2.00)
+        ).encode("ascii")
+        dat_1_trunc = _mk_dat_table(1, 0.25, 0.25).encode("ascii")
+        dat_step1_only = (
+            _mk_dat_table(1, 0.25, 0.25)
+            + _mk_dat_table(2, 0.50, 0.50)
+            + _mk_dat_table(3, 1.00, 1.00)
+        ).encode("ascii")
+        dat_2step_adapt = (
+            _mk_dat_table(1, 1.00, 1.02)
+            + _mk_dat_table(1, 2.00, 1.98)
+        ).encode("ascii")
+        self.assertFalse(grade._check_excluded_result("x.dat", dat_6_gold, dat_1_trunc)[0])
+        self.assertFalse(grade._check_excluded_result("x.dat", dat_6_gold, dat_step1_only)[0])
+        ok_dat_ad, msg_dat_ad = grade._check_excluded_result("x.dat", dat_6_gold, dat_2step_adapt)
+        self.assertTrue(ok_dat_ad, f"Adaptive 2-step DAT covering both step endpoints must pass: {msg_dat_ad}")
+
+    def test_v7_aud002_excluded_frd_spatially_scrambled_fields(self):
+        import random
+        import re
+
+        block_frd = (VERIFIER_DIR / "harvest/features/gui/src/block.frd").read_bytes()
+        idx_step = block_frd.index(b" 1PSTEP")
+
+        # 1. Exact v7 Probe #18: reversing value assignment across all 75 nodes -> MUST FAIL
+        def _flip_vals(m):
+            rows = m.group(0).splitlines(True)
+            return b"".join(x[:13] + y[13:] for x, y in zip(rows, rows[::-1]))
+
+        scrambled = block_frd[:idx_step] + re.sub(rb"(?m)(^ -1.*\n)+", _flip_vals, block_frd[idx_step:])
+        ok_scr, msg_scr = grade._check_excluded_result("x.frd", block_frd, scrambled)
+        self.assertFalse(ok_scr, "Spatially reversed nodal values in excluded FRD must fail")
+        self.assertIn("spatial pattern", msg_scr)
+
+        # 2. Reordering whole -1 lines keeping each node's own values -> MUST PASS
+        def _reverse_whole_rows(m):
+            rows = m.group(0).splitlines(True)
+            return b"".join(rows[::-1])
+
+        reordered = block_frd[:idx_step] + re.sub(rb"(?m)(^ -1.*\n)+", _reverse_whole_rows, block_frd[idx_step:])
+        ok_re, msg_re = grade._check_excluded_result("x.frd", block_frd, reordered)
+        self.assertTrue(ok_re, f"Whole-record reordered excluded FRD must pass: {msg_re}")
+
+        # 3. 10% realistic cross-build solver drift preserving spatial pattern -> MUST PASS
+        rng = random.Random(12345)
+
+        def _drift_row(m):
+            ln = m.group(0).decode("latin-1")
+            head = ln[:13]
+            rest = ln[13:].rstrip("\r\n")
+            nl = ln[len(ln.rstrip("\r\n")):]
+            out_vals = []
+            for k in range(0, len(rest), 12):
+                tok = rest[k:k + 12]
+                if tok.strip():
+                    v = float(tok) * (1.0 + rng.uniform(-0.10, 0.10))
+                    out_vals.append(f"{v:12.5E}")
+            return (head + "".join(out_vals) + nl).encode("latin-1")
+
+        drifted = block_frd[:idx_step] + re.sub(rb"(?m)^ -1.*\r?\n", _drift_row, block_frd[idx_step:])
+        ok_dr, msg_dr = grade._check_excluded_result("x.frd", block_frd, drifted)
+        self.assertTrue(ok_dr, f"10% solver drift preserving spatial pattern must pass: {msg_dr}")
+
+        # 4. Non-modal sign-flip on static block.frd -> MUST FAIL
+        def _negate_row(m):
+            ln = m.group(0).decode("latin-1")
+            head = ln[:13]
+            rest = ln[13:].rstrip("\r\n")
+            nl = ln[len(ln.rstrip("\r\n")):]
+            out_vals = []
+            for k in range(0, len(rest), 12):
+                tok = rest[k:k + 12]
+                if tok.strip():
+                    v = -float(tok)
+                    out_vals.append(f"{v:12.5E}")
+            return (head + "".join(out_vals) + nl).encode("latin-1")
+
+        neg_static = block_frd[:idx_step] + re.sub(rb"(?m)^ -1.*\r?\n", _negate_row, block_frd[idx_step:])
+        self.assertFalse(grade._check_excluded_result("x.frd", block_frd, neg_static)[0])
+
+        # 5. Modal sign-flip (100CL with MODAL tag) -> MUST PASS; scrambled modal -> MUST FAIL
+        modal_gold = block_frd.replace(
+            b"  100CL  104 1.000000000          75                     0    4           1",
+            b"  100CL  104 100.0000000          75                     2    4MODAL      1",
+        )
+        # Keep only the final modal DISP step block so it's a clean single-mode modal FRD
+        m_parts = modal_gold.split(b"    1PSTEP")
+        modal_1 = m_parts[0] + b"    1PSTEP" + m_parts[10] + b" 9999\n"
+        mi = modal_1.index(b" 1PSTEP")
+        modal_neg = modal_1[:mi] + re.sub(rb"(?m)^ -1.*\r?\n", _negate_row, modal_1[mi:])
+        modal_scr = modal_1[:mi] + re.sub(rb"(?m)(^ -1.*\n)+", _flip_vals, modal_1[mi:])
+        ok_mn, msg_mn = grade._check_excluded_result("m.frd", modal_1, modal_neg)
+        self.assertTrue(ok_mn, f"Modal sign-flip in excluded FRD must pass: {msg_mn}")
+        self.assertFalse(grade._check_excluded_result("m.frd", modal_1, modal_scr)[0])
+
+    def test_v7_cal001_gui_startup_delayed_load_readiness_and_gold_postcondition(self):
+        import struct
+        import threading
+        import time
+
+        # Import gui_sessions directly
+        if str(VERIFIER_DIR / "harvest") not in sys.path:
+            sys.path.insert(0, str(VERIFIER_DIR / "harvest"))
+        import gui_sessions
+
+        with tempfile.TemporaryDirectory(prefix="v7-cal001-") as td:
+            td_p = Path(td)
+            fb_path = td_p / "Xvfb_screen0"
+            log_path = td_p / "terminal.log"
+            # Initial blank/uniform framebuffer (window mapped before model redraw)
+            fb_path.write_bytes(b"\x00" * 4096)
+            log_path.write_text("starting cgx\n")
+
+            class _FakeProc:
+                def poll(self):
+                    return None
+
+            sess = object.__new__(gui_sessions.Session)
+            sess.fb = fb_path
+            sess.log = log_path
+            sess.term = _FakeProc()
+            sess.xvfb = _FakeProc()
+            sess.display_failed = False
+
+            # Simulate delayed model load: model draws at t=0.45s and finishes log at t=0.50s
+            # (strictly AFTER min_settle=0.15s, verifying we do NOT return early while still blank!)
+            draw_done = threading.Event()
+
+            def _delayed_load():
+                time.sleep(0.25)
+                log_path.write_text("starting cgx\nreading Nodes\n")
+                time.sleep(0.20)
+                # Paint non-uniform framebuffer content (model redraw)
+                fb_path.write_bytes(bytes(range(256)) * 16)
+                time.sleep(0.05)
+                log_path.write_text("starting cgx\nreading Nodes\n ready\n")
+                draw_done.set()
+
+            th = threading.Thread(target=_delayed_load, daemon=True)
+            th.start()
+            t0 = time.monotonic()
+            ok_ready = sess._wait_startup_ready(
+                has_input=True, min_settle=0.15, max_wait=3.0, poll=0.05, stable=3,
+            )
+            elapsed = time.monotonic() - t0
+            th.join(timeout=2.0)
+            self.assertTrue(ok_ready)
+            self.assertTrue(draw_done.is_set(), "Startup readiness returned before delayed model redraw finished")
+            self.assertGreaterEqual(elapsed, 0.50)
+
+            # Verify XWD parser distinguishes blank single-color XWD vs rendered multi-color XWD
+            w, h, bpp = 800, 600, 32
+            bpl = w * 4
+            hdr = bytearray(100)
+            struct.pack_into(">6I", hdr, 0, 100, 7, 2, 24, w, h)
+            struct.pack_into(">2I", hdr, 44, bpp, bpl)
+            blank_xwd = bytes(hdr) + (b"\x00\x00\x00\x00" * (w * h))
+            self.assertFalse(gui_sessions.Session._fb_has_content(blank_xwd))
+            drawn = bytearray(blank_xwd)
+            for yy in (112, 136, 160):
+                for xx in (112, 136, 160):
+                    off = 100 + yy * bpl + xx * 4
+                    drawn[off:off + 3] = b"\xff\x20\x10"
+            self.assertTrue(gui_sessions.Session._fb_has_content(bytes(drawn)))
+
+            # Verify gui_grade._gold_loaded_state_ok directly (without imposing private markers on cand)
+            d_zero = td_p / "mode_auto_zero"
+            d_zero.mkdir()
+            (d_zero / "terminal.log").write_text("1     all stat:o n:0 e:0 f:0 p:0 l:0 c:0 s:0 b:0\n")
+            self.assertFalse(
+                gui_grade._gold_loaded_state_ok("mode_auto", d_zero),
+                "Zero-entity mode_auto gold log must be flagged for solo retry",
+            )
+
+            d_inter = td_p / "mode_stl_inter"
+            d_inter.mkdir()
+            (d_inter / "terminal.log").write_text(
+                "1     all stat:o n:36 e:12 f:48 p:0 l:0 c:0 s:0 b:0\ngtol calculated:1.0e-04\n"
+            )
+            self.assertFalse(
+                gui_grade._gold_loaded_state_ok("mode_stl", d_inter),
+                "Interleaved startup text after prnt se must be flagged for solo retry",
+            )
+
+            d_ok = td_p / "mode_stl_ok"
+            d_ok.mkdir()
+            (d_ok / "terminal.log").write_text(
+                "gtol calculated:1.0e-04\n ready\n"
+                "1     all stat:o n:36 e:12 f:48 p:0 l:0 c:0 s:0 b:0\n"
+                " please wait for 'ready'\n ready\n"
+            )
+            self.assertTrue(
+                gui_grade._gold_loaded_state_ok("mode_stl", d_ok),
+                "Healthy mode_stl log (with send's trailing ready) must pass",
+            )
+
+    def test_v7_cal002_cgx_stdout_solver_drift_modal_sign_flip_and_common_input_replay(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        # 1. Small solver drift on CGX `max:<val>` / `min:<val>` (e.g. iterative Cholesky) -> MUST PASS
+        g_static = (
+            b"record:  100CL  101 1.000000000           8                     0    1           1\n"
+            b"reading Dataset No:1\n"
+            b"gtol calculated:1.000000e-04\n"
+            b" ready\n\n"
+            b"1 L  101 1.000000                      DISP     D1      \n"
+            b" Extremal values from displayed mesh-entities:\n"
+            b" max:7.143900e-02 at node:75\n"
+            b" min:-1.357540e-05 at node:55\n"
+        )
+        c_drift = g_static.replace(b"max:7.143900e-02", b"max:7.143860e-02")
+        ok_d, msg_d = compare.compare("stdout", g_static, c_drift, "text")
+        self.assertTrue(ok_d, f"Accepted small solver drift in CGX stdout must pass: {msg_d}")
+
+        # Large error (7.14e-01 vs 7.143900e-02) -> MUST FAIL
+        c_bad_val = g_static.replace(b"max:7.143900e-02", b"max:7.140000e-01")
+        self.assertFalse(compare.compare("stdout", g_static, c_bad_val, "text")[0])
+
+        # Swapping max/min on a NON-modal static dataset -> MUST FAIL
+        c_static_flip = (
+            g_static
+            .replace(b" max:7.143900e-02 at node:75\n", b" max:1.357540e-05 at node:55\n")
+            .replace(b" min:-1.357540e-05 at node:55\n", b" min:-7.143900e-02 at node:75\n")
+        )
+        self.assertFalse(compare.compare("stdout", g_static, c_static_flip, "text")[0])
+
+        # 2. Modal sign-flip swapping max <-> -min and their node IDs -> MUST PASS; wrong node ID -> MUST FAIL
+        g_modal = (
+            b"record:    1PMODE                         1                                  \n"
+            b"record:  100CL  101 44824.76712           8                     2    1MODAL      1\n"
+            b"reading Dataset No:1\n"
+            b" ready\n\n"
+            b"1 L  101 44824.767120                      DISP     D1      \n"
+            b" Extremal values from displayed mesh-entities:\n"
+            b" max:4.990440e+03 at node:6\n"
+            b" min:0.000000e+00 at node:1\n"
+        )
+        c_modal_flip = (
+            g_modal
+            .replace(b" max:4.990440e+03 at node:6\n", b" max:0.000000e+00 at node:1\n")
+            .replace(b" min:0.000000e+00 at node:1\n", b" min:-4.990440e+03 at node:6\n")
+        )
+        ok_mf, msg_mf = compare.compare("stdout", g_modal, c_modal_flip, "text")
+        self.assertTrue(ok_mf, f"Consistent modal sign-flip in CGX stdout must pass: {msg_mf}")
+
+        c_modal_wrong_node = g_modal.replace(b"at node:6", b"at node:106")
+        self.assertFalse(compare.compare("stdout", g_modal, c_modal_wrong_node, "text")[0])
+
+        # 3. Integrated job -> cgx common-input replay in grade._grade_case:
+        #    When candidate's solver FRD passes compare_frd with accepted drift causing a near-tied
+        #    minimum to move from node 55 -> node 56, trusted gold cgx replayed on candidate's FRD
+        #    accepts faithful candidate cgx and still rejects buggy candidate cgx!
+        block_frd = (VERIFIER_DIR / "harvest/features/gui/src/block.frd").read_bytes()
+        # Slightly perturb one displacement value within TOL so cand FRD != gold FRD yet passes compare_frd
+        cand_frd = block_frd.replace(b"2.00953E-03", b"2.00952E-03", 1)
+        self.assertTrue(compare.compare("job.frd", block_frd, cand_frd, "frd")[0])
+
+        case = {
+            "id": "x_result_tie_test",
+            "family": "cgx",
+            "inputs": ["job.inp", "post.fbl"],
+            "steps": [{"job": "job"}, {"cgx": "post.fbl"}],
+            "rc": 0,
+            "graded": ["job.frd", "stdout", "stdout@0", "rc@0"],
+            "kinds": {"job.frd": "frd", "stdout": "text", "stdout@0": "ccx-stdout", "rc@0": "text"},
+        }
+        ns = SimpleNamespace(bundle="/tmp", gold_bin="/opt/gold/bin", cand_bin="/app/bin", timeout=60, workroot="/tmp")
+        gold_out = (0, {"job.frd": block_frd, "stdout": g_static, "stdout@0": b"Job finished\n", "rc@0": b"0"})
+        cand_tied_stdout = g_static.replace(b"at node:55", b"at node:56")
+        cand_out_good = (0, {"job.frd": cand_frd, "stdout": cand_tied_stdout, "stdout@0": b"Job finished\n", "rc@0": b"0"})
+        cand_out_bad = (0, {"job.frd": cand_frd, "stdout": g_static.replace(b"at node:55", b"at node:99"), "stdout@0": b"Job finished\n", "rc@0": b"0"})
+
+        # Gold cgx replayed on candidate's validated FRD also picks node:56
+        with (
+            patch.object(grade, "run_case", side_effect=[gold_out, cand_out_good]),
+            patch.object(grade, "_run_gold_cgx_on_cand_frd", return_value=(0, {"stdout": cand_tied_stdout})) as mock_rep,
+        ):
+            res_ok = grade._grade_case(case, ns, 20001)
+        self.assertTrue(res_ok["pass"], f"Near-tied extrema verified by gold cgx replay must pass: {res_ok}")
+        mock_rep.assert_called_once()
+
+        # Buggy candidate cgx picking node:99 still FAILS against gold cgx replay (which picked node:56)
+        with (
+            patch.object(grade, "run_case", side_effect=[gold_out, cand_out_bad]),
+            patch.object(grade, "_run_gold_cgx_on_cand_frd", return_value=(0, {"stdout": cand_tied_stdout})),
+        ):
+            res_bad = grade._grade_case(case, ns, 20001)
+        self.assertFalse(res_bad["pass"], "Buggy cgx stdout must still fail after gold cgx replay")
+
+
 if __name__ == "__main__":
     unittest.main()

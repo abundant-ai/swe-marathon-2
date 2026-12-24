@@ -379,6 +379,28 @@ def _split_trailing_comma(tok: str) -> tuple[str, str]:
     return tok, ""
 
 
+def _split_key_real(t: str) -> tuple[str, str] | None:
+    """Split a 'label:<real>' token (such as CGX 'max:7.143900e-02', 'min:-1.35e-05',
+    'calculated:2.000000e-04') into (label, real_str), leaving integers like 'node:75' exact."""
+    idx = t.rfind(":")
+    if idx <= 0:
+        return None
+    pfx, val = t[:idx], t[idx + 1:]
+    if not (pfx[-1].isalpha() or pfx[-1] in "_)"):
+        return None
+    if _is_real(val):
+        return pfx, val
+    return None
+
+
+_CGX_REC_1PMODE_RE = re.compile(r"^record:\s+1PMODE\b")
+_CGX_REC_100C_RE = re.compile(r"^record:\s+100C")
+_CGX_READ_DS_RE = re.compile(r"^reading Dataset No:(\d+)\s*$")
+_CGX_DS_SELECT_RE = re.compile(r"^\s*(\d+)\s+[A-Z]\s+\S+\s+\S+\s+(\S+)\s+\S+")
+_CGX_EXTREMAL_HDR_RE = re.compile(r"^\s*Extremal values from displayed mesh-entities:\s*$")
+_CGX_EXTREMAL_LINE_RE = re.compile(r"^(\s*)(max|min):(\S+)(\s+at\s+(?:node|elem):)(\d+)(\s*)$")
+
+
 def _eigen_clusters_in_block(lines, s, e):
     """Parse one EIGENVALUE OUTPUT block into {mode number: cluster id}."""
     out, cid, prev = {}, 0, None
@@ -754,6 +776,9 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
     degen_partf_blocks: dict[tuple[int, int], list[dict[int, tuple[list[float], list[float]]]]] = {}
     raw_partf_by_tbl: dict[int, dict] = {}
     raw_effm_by_tbl: dict[int, dict] = {}
+    cgx_modal_ds: set[int] = set()
+    cgx_seen_1pmode = False
+    cgx_last_100c_modal = False
 
     def _degen_cluster_for(mkey):
         """Return ((tbl_id, cid), mode_no) if mkey belongs to a repeated-eigenvalue cluster."""
@@ -814,6 +839,95 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
 
     for s, e in _blocks(g):
         head = " ".join(g[s:e])
+        for ln in g[s:e]:
+            if _CGX_REC_1PMODE_RE.match(ln):
+                cgx_seen_1pmode = True
+            elif _CGX_REC_100C_RE.match(ln):
+                rec_body = ln[7:] if ln.startswith("record:") else ln
+                ictype = rec_body[56:58].strip() if len(rec_body) >= 58 else ""
+                cgx_last_100c_modal = ("MODAL" in rec_body) or (ictype in ("2", "3", "4")) or cgx_seen_1pmode
+            else:
+                rm = _CGX_READ_DS_RE.match(ln)
+                if rm is not None:
+                    if cgx_last_100c_modal:
+                        cgx_modal_ds.add(int(rm.group(1)))
+                    cgx_seen_1pmode = False
+                    cgx_last_100c_modal = False
+        # Detect CGX `ds <n> e <k>` Extremal values block (max:<val> at node:<id> / min:<val> at node:<id>)
+        # so numeric values are compared with solver tolerance and modal linear datasets permit
+        # consistent eigenvector sign reversal (max <-> -min with swapped extrema node IDs).
+        cgx_ext_skip: set[int] = set()
+        for idx_l in range(s, e - 2):
+            if not _CGX_EXTREMAL_HDR_RE.match(g[idx_l]):
+                continue
+            gm_max = _CGX_EXTREMAL_LINE_RE.match(g[idx_l + 1])
+            gm_min = _CGX_EXTREMAL_LINE_RE.match(g[idx_l + 2])
+            if not (gm_max and gm_min and gm_max.group(2) == "max" and gm_min.group(2) == "min"):
+                continue
+            cm_max = _CGX_EXTREMAL_LINE_RE.match(c[idx_l + 1])
+            cm_min = _CGX_EXTREMAL_LINE_RE.match(c[idx_l + 2])
+            if not (cm_max and cm_min and cm_max.group(2) == "max" and cm_min.group(2) == "min"):
+                continue
+            g_max_s, g_min_s = gm_max.group(3), gm_min.group(3)
+            c_max_s, c_min_s = cm_max.group(3), cm_min.group(3)
+            if not (REAL.match(g_max_s) and REAL.match(g_min_s)):
+                continue
+            if not (REAL.match(c_max_s) and REAL.match(c_min_s)):
+                return False, f"line {idx_l + 2}: non-numeric CGX extremal value"
+            if gm_max.group(4) != cm_max.group(4) or gm_min.group(4) != cm_min.group(4):
+                return False, f"line {idx_l + 2}: CGX extremal entity label mismatch"
+            g_max_v, g_min_v = _to_float(g_max_s), _to_float(g_min_s)
+            c_max_v, c_min_v = _to_float(c_max_s), _to_float(c_min_s)
+            ext_scale = max(abs(g_max_v), abs(g_min_v))
+            is_modal_linear = False
+            if idx_l > s:
+                ds_m = _CGX_DS_SELECT_RE.match(g[idx_l - 1])
+                if ds_m is not None:
+                    ds_no = _safe_int(ds_m.group(1))
+                    ds_field = ds_m.group(2).upper()
+                    if (
+                        ds_field in _MODAL_LINEAR_FIELDS
+                        and ((ds_no is not None and ds_no in cgx_modal_ds) or "MODAL" in g[idx_l - 1])
+                    ):
+                        is_modal_linear = True
+            direct_fmt_ok = (
+                _num_format_ok(g_max_s, c_max_s, strict_frd=False, block_max=ext_scale)
+                and _num_format_ok(g_min_s, c_min_s, strict_frd=False, block_max=ext_scale)
+            )
+            flip_fmt_ok = (
+                _num_format_ok(g_max_s, c_min_s, strict_frd=False, block_max=ext_scale)
+                and _num_format_ok(g_min_s, c_max_s, strict_frd=False, block_max=ext_scale)
+            )
+            direct_ok = (
+                direct_fmt_ok
+                and gm_max.group(5) == cm_max.group(5)
+                and gm_min.group(5) == cm_min.group(5)
+                and _close(g_max_v, c_max_v, abs(g_max_v), ext_scale)
+                and _close(g_min_v, c_min_v, abs(g_min_v), ext_scale)
+            )
+            flip_ok = (
+                is_modal_linear
+                and flip_fmt_ok
+                and gm_max.group(5) == cm_min.group(5)
+                and gm_min.group(5) == cm_max.group(5)
+                and _close(g_max_v, -c_min_v, abs(g_max_v), ext_scale)
+                and _close(g_min_v, -c_max_v, abs(g_min_v), ext_scale)
+            )
+            if not (direct_ok or flip_ok):
+                if not direct_fmt_ok and not (is_modal_linear and flip_fmt_ok):
+                    return False, f"line {idx_l + 2}: CGX extremal numeric format differs from gold"
+                if gm_max.group(5) != cm_max.group(5) or gm_min.group(5) != cm_min.group(5):
+                    return False, (
+                        f"line {idx_l + 2}: CGX extremal node mismatch "
+                        f"(max node:{cm_max.group(5)} min node:{cm_min.group(5)} vs "
+                        f"gold max node:{gm_max.group(5)} min node:{gm_min.group(5)})"
+                    )
+                return False, (
+                    f"line {idx_l + 2}: CGX extremal values "
+                    f"(max:{c_max_s} min:{c_min_s}) vs gold (max:{g_max_s} min:{g_min_s})"
+                )
+            cgx_ext_skip.add(idx_l + 1)
+            cgx_ext_skip.add(idx_l + 2)
         is_eigv_block = False
         eig_num_match = _EIGVAL_NUM_RE.match(g[s])
         if "S T E P" in head:
@@ -1065,6 +1179,12 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                         if _is_real(sub):
                             v = abs(_to_float(sub))
                             xmax = max(xmax, v); col[k] = max(col.get(k, 0.0), v)
+                elif ":" in t:
+                    kr = _split_key_real(bt)
+                    if kr is not None:
+                        v = abs(_to_float(kr[1]))
+                        xmax = max(xmax, v)
+                        col[k] = max(col.get(k, 0.0), v)
         col_block: dict[int, float] | None = None
         if is_eigv_block and col:
             # In EIGENVALUE OUTPUT tables, EIGENVALUE (omega^2) is orders of magnitude larger than
@@ -1095,6 +1215,8 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
         modal_flip_ok = True
         modal_first_err = None
         for i in range(s, e):
+            if i in cgx_ext_skip:
+                continue
             tg, tc = _tokens(g[i]), _tokens(c[i])
             if len(tg) != len(tc):
                 return False, f"line {i + 1}: {len(tc)} tokens != {len(tg)}"
@@ -1165,6 +1287,23 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                                 return False, _clip(f"line {i + 1}: {y} vs gold {x} (column max {eff_c:.4g}, block max {eff_b:.4g})")
                         else:
                             return False, _clip(f"line {i + 1}: '{_clip(b, 200)}' != gold '{_clip(a, 200)}'")
+                elif a != b and ":" in a and ":" in b and ca == cb:
+                    kr_a = _split_key_real(ba)
+                    idx_b = bb.rfind(":")
+                    if kr_a is not None and idx_b > 0 and bb[:idx_b] == kr_a[0]:
+                        va_s, vb_s = kr_a[1], bb[idx_b + 1:]
+                        if not REAL.match(vb_s):
+                            return False, _clip(f"line {i + 1}: '{_clip(b, 200)}' is not a number (gold '{_clip(a, 200)}')")
+                        va, vb = _to_float(va_s), _to_float(vb_s)
+                        is_hdr_line = i < data_start
+                        eff_c = abs(va) if is_hdr_line else max(col.get(k, 0.0), abs(va))
+                        eff_b = abs(va) if is_hdr_line else max(bmax, abs(va))
+                        if not _num_format_ok(va_s, vb_s, strict_frd=False, block_max=eff_b):
+                            return False, _clip(f"line {i + 1}: numeric format/precision of '{_clip(b, 200)}' does not match gold '{_clip(a, 200)}'")
+                        if not _close(va, vb, eff_c, eff_b):
+                            return False, _clip(f"line {i + 1}: {b} vs gold {a} (column max {eff_c:.4g}, block max {eff_b:.4g})")
+                    else:
+                        return False, _clip(f"line {i + 1}: '{_clip(b, 200)}' != gold '{_clip(a, 200)}'")
                 elif a != b:
                     return False, _clip(f"line {i + 1}: '{_clip(b, 200)}' != gold '{_clip(a, 200)}'")
                 elif in_modal_data:

@@ -43,6 +43,7 @@ def harness_name(f: str) -> bool:
     return f in HARNESS or f.startswith("shot-")
 QUIT_WAIT = 10   # seconds cgx has to exit after `quit` (instruction)
 START_WAIT = 20  # seconds for cgx's window to appear (instruction)
+START_READY_WAIT = 10.0  # bounded post-map readiness window for initial model loading/redraw
 # cgx's GL is Mesa's software renderer on Xvfb for gold and candidate alike
 GL_ENV = "LIBGL_ALWAYS_SOFTWARE=1"
 
@@ -492,8 +493,115 @@ class Session:
             if last:
                 return False
             time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
-        self.xdo("windowmove", self.wid, 0, 0); time.sleep(1.5)
-        return True
+        self.xdo("windowmove", self.wid, 0, 0)
+        has_input = any(a and not str(a).startswith("-") for a in args)
+        return self._wait_startup_ready(has_input=has_input)
+
+    def _log_size(self) -> int:
+        log = getattr(self, "log", None)
+        if log is None:
+            return 0
+        try:
+            return os.path.getsize(log)
+        except OSError:
+            return 0
+
+    def _read_fb(self) -> bytes | None:
+        fb = getattr(self, "fb", None)
+        if fb is None:
+            return None
+        try:
+            data = fb.read_bytes()
+            return data if data else None
+        except OSError:
+            return None
+
+    @staticmethod
+    def _fb_has_content(fb: bytes | None) -> bool:
+        """True when the framebuffer's top-left graphics window region has rendered non-uniform
+        content (not a blank single-color unrendered window). Works on Xvfb XWD dumps and falls
+        back cleanly to byte uniformity on synthetic buffers."""
+        if not fb:
+            return False
+        if len(fb) >= 100:
+            try:
+                hdr_sz, ver, pix_fmt, _depth, w, h = struct.unpack_from(">6I", fb, 0)
+                bpp, bpl = struct.unpack_from(">2I", fb, 44)
+                (ncolors,) = struct.unpack_from(">I", fb, 76)
+            except struct.error:
+                hdr_sz = ver = pix_fmt = w = h = bpp = bpl = ncolors = 0
+            if ver == 7 and pix_fmt == 2 and bpp in (24, 32) and w > 0 and h > 0 and bpl > 0:
+                pix_off = hdr_sz + ncolors * 12
+                stride_px = bpp // 8
+                max_x = min(w, 760)
+                max_y = min(h, 580)
+                if pix_off + max_y * bpl <= len(fb):
+                    counts: dict[bytes, int] = {}
+                    for yy in range(40, max_y, 24):
+                        row_off = pix_off + yy * bpl
+                        for xx in range(40, max_x, 24):
+                            p = row_off + xx * stride_px
+                            rgb = fb[p:p + 3]
+                            counts[rgb] = counts.get(rgb, 0) + 1
+                    if len(counts) >= 3:
+                        return True
+                    if len(counts) == 2 and min(counts.values()) >= 2:
+                        return True
+                    return False
+        return len(set(fb[:4096])) > 1
+
+    def _wait_startup_ready(
+        self,
+        has_input: bool,
+        min_settle: float = 1.5,
+        max_wait: float = START_READY_WAIT,
+        poll: float = 0.25,
+        stable: int = 3,
+    ) -> bool:
+        """Bounded, symmetric post-map readiness phase (no private readiness markers): wait at
+        least `min_settle` s and until both the Xvfb framebuffer and terminal log have stopped
+        changing for `stable` consecutive polls (and for model-loading sessions, after either a
+        post-map redraw or non-blank rendered window content is observed), capped at `max_wait` s."""
+        t0 = time.monotonic()
+        term = getattr(self, "term", None)
+        if getattr(self, "fb", None) is None:
+            time.sleep(min_settle)
+            return self.display_alive() and (term is None or term.poll() is None)
+        init_fb = self._read_fb()
+        prev_hash = hashlib.sha256(init_fb).digest() if init_fb else None
+        prev_log_sz = self._log_size()
+        saw_redraw = False
+        has_drawn = self._fb_has_content(init_fb)
+        quiet = 0
+        while True:
+            if term is not None and term.poll() is not None:
+                return False
+            if not self.display_alive():
+                return False
+            elapsed = time.monotonic() - t0
+            if elapsed >= min_settle and quiet >= stable and (not has_input or has_drawn or saw_redraw):
+                return True
+            if elapsed >= max_wait:
+                return True
+            time.sleep(min(poll, max(0.0, max_wait - elapsed)))
+            if term is not None and term.poll() is not None:
+                return False
+            if not self.display_alive():
+                return False
+            cur_fb = self._read_fb()
+            cur_hash = hashlib.sha256(cur_fb).digest() if cur_fb else None
+            cur_log_sz = self._log_size()
+            if cur_hash != prev_hash:
+                saw_redraw = True
+                quiet = 0
+            elif cur_log_sz != prev_log_sz:
+                quiet = 0
+            else:
+                quiet += 1
+            if not has_drawn and self._fb_has_content(cur_fb):
+                has_drawn = True
+            prev_hash = cur_hash
+            prev_log_sz = cur_log_sz
 
     _NON_VISUAL_CMDS = ("prnt", "send", "seta", "elty", "asgn", "save", "hcpy", "quit")
 

@@ -43,6 +43,7 @@ from compare import (  # noqa: E402
     _frd_fields,
     _frd_flags,
     _frd_start,
+    _frd_unit_group,
     _split_lines,
     compare,
     frd_binary_decode,
@@ -543,13 +544,52 @@ MAX_DETAIL_CHARS = 512
 _DAT_NUM_RE = re.compile(r"^[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eEdD][-+]?\d+)?$")
 _DAT_NUM_SUB_RE = re.compile(r"[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eEdD][-+]?\d+)?")
 _DAT_NAN_RE = re.compile(r"(?:^|[\s,])(?:[-+]?nan|[-+]?inf(?:inity)?)(?:$|[\s,])", re.I)
+_DAT_STEP_RE = re.compile(r"^\s*(?:S\s+T\s+E\s+P|STEP)\s+(\d+)\b", re.I)
+_DAT_INC_RE = re.compile(r"^\s*INCREMENT\s+(\d+)\b", re.I)
+_DAT_HDR_TIME_RE = re.compile(
+    r"\b(?:and|for|at)\s+(?:time|frequency)\s+([-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eEdD][-+]?\d+)?)",
+    re.I,
+)
+
+
+def _excluded_time_close(g_t: float, c_t: float) -> bool:
+    """Compare step/table endpoint times in excluded solver results with 5% relative tolerance."""
+    if not (math.isfinite(g_t) and math.isfinite(c_t)):
+        return False
+    return abs(c_t - g_t) <= max(1e-9, 0.05 * abs(g_t))
+
+
+def _ordered_endpoints_covered(g_ends: list[float], c_vals: list[float]) -> bool:
+    """Verify candidate's ordered output times cover every gold step endpoint in order and end
+    at gold's final endpoint (allowing adaptive intermediate increment counts)."""
+    if not g_ends:
+        return True
+    if not c_vals:
+        return False
+    if not _excluded_time_close(g_ends[-1], c_vals[-1]):
+        return False
+    if len(g_ends) == 1:
+        return True
+    pos = 0
+    limit = len(c_vals) - 1
+    for target in g_ends[:-1]:
+        found = False
+        while pos < limit:
+            if _excluded_time_close(target, c_vals[pos]):
+                pos += 1
+                found = True
+                break
+            pos += 1
+        if not found:
+            return False
+    return True
 
 
 def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[float]]] | None = None):
     """Extract cross-build-invariant FRD structure and physical invariants: header/terminator,
-    mesh node IDs & coordinates, exact 3C element IDs/types/connectivity, step presence, and
-    distinct -4/-5 field definitions with entity sets, stored component widths, value finiteness,
-    magnitude, and spatial variation."""
+    mesh node IDs & coordinates, exact 3C element IDs/types/connectivity, step & terminal-time
+    coverage, distinct -4/-5 field definitions with entity sets, stored component widths, value
+    finiteness, magnitude, spatial variation, and per-entity terminal checkpoint values."""
     lines = _split_lines(text)
     if not lines:
         return None, "empty .frd"
@@ -558,6 +598,7 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
     in_block: str | None = None
     cur_field: str | None = None
     cur_comps: list[str] = []
+    cur_stored_comps: list[str] = []
     cur_recs = 0
     cur_max = 0.0
     cur_min = float("inf")
@@ -569,11 +610,19 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
     cur_comp_idx = 0
     cur_ent_id: int | None = None
     cur_ent_vals = 0
+    cur_ent_vals_list: list[float] = []
+    cur_blk_vals: dict[int, tuple[float, ...]] = {}
     cur_blk_eids: list[int] = []
     cur_blk_widths: set[int] = set()
     cur_elem_id: int | None = None
     cur_elem_type: int | None = None
     cur_elem_nodes: list[int] = []
+    cur_step_no: int | None = None
+    cur_hid: str | None = None
+    cur_mode: str | None = None
+    cur_100c_val: float | None = None
+    cur_is_modal = False
+    cur_is_complex_or_cyc = False
     node_ids: set[int] = set()
     nodes: dict[int, tuple[float, float, float]] = {}
     node_repr_mode = "frd5"
@@ -592,12 +641,14 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
         cur_elem_nodes = []
 
     def _flush_res_ent():
-        nonlocal cur_ent_id, cur_ent_vals
+        nonlocal cur_ent_id, cur_ent_vals, cur_ent_vals_list
         if cur_ent_id is not None:
             cur_blk_eids.append(cur_ent_id)
             cur_blk_widths.add(cur_ent_vals)
+            cur_blk_vals[cur_ent_id] = tuple(cur_ent_vals_list)
         cur_ent_id = None
         cur_ent_vals = 0
+        cur_ent_vals_list = []
 
     for ln_idx, ln in enumerate(lines):
         c3 = ln[:3].strip()
@@ -608,6 +659,7 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
             toks = ln[3:].split()
             cur_field = toks[0] if toks else ""
             cur_comps = []
+            cur_stored_comps = []
             cur_recs = 0
             cur_max = 0.0
             cur_min = float("inf")
@@ -617,6 +669,7 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
             cur_cnt = 0
             cur_col_stats = {}
             cur_comp_idx = 0
+            cur_blk_vals = {}
             cur_blk_eids = []
             cur_blk_widths = set()
             in_block = "-4"
@@ -625,6 +678,9 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
             toks = ln[3:].split()
             if toks:
                 cur_comps.append(toks[0])
+                exist = ln[33:38].strip() if len(ln) >= 38 else ""
+                if exist != "1":
+                    cur_stored_comps.append(toks[0])
         elif c3 == "-1":
             if in_block == "2C":
                 start = _frd_start(ln)
@@ -699,6 +755,7 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
                             cs_k["sum_v"] += v
                             cs_k["sum_sq"] += v * v
                             cs_k["count"] += 1
+                        cur_ent_vals_list.append(v)
                         cur_comp_idx += 1
                     cur_ent_vals = len(num_vals)
                 else:
@@ -740,6 +797,7 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
                             cs_k["sum_v"] += v
                             cs_k["sum_sq"] += v * v
                             cs_k["count"] += 1
+                        cur_ent_vals_list.append(v)
                         cur_comp_idx += 1
                     cur_ent_vals = len(toks)
                 cur_recs += 1
@@ -792,6 +850,7 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
                         cs_k["sum_v"] += v
                         cs_k["sum_sq"] += v * v
                         cs_k["count"] += 1
+                    cur_ent_vals_list.append(v)
                     cur_comp_idx += 1
                 cur_ent_vals += len(toks)
         elif c3 == "-3":
@@ -814,6 +873,11 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
                     "val_widths": set(),
                     "eid_sets": set(),
                     "has_dup_eids": False,
+                    "step_order": [],
+                    "step_times": {},
+                    "step_modal": {},
+                    "step_last": {},
+                    "all_times": [],
                 })
                 if cur_comps:
                     info["comps"].add(tuple(cur_comps))
@@ -855,8 +919,40 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
                     if len(cur_blk_eids) != len(set(cur_blk_eids)):
                         info["has_dup_eids"] = True
                     info["eid_sets"].add(frozenset(cur_blk_eids))
+                sk = cur_step_no
+                if sk not in info["step_order"]:
+                    info["step_order"].append(sk)
+                if cur_100c_val is not None and math.isfinite(cur_100c_val):
+                    info["step_times"].setdefault(sk, []).append(cur_100c_val)
+                    info["all_times"].append((sk, cur_100c_val, cur_is_modal))
+                if cur_is_modal:
+                    info["step_modal"][sk] = True
+                if cur_blk_vals:
+                    info["step_last"][sk] = {
+                        "vals": cur_blk_vals,
+                        "comps": list(cur_stored_comps),
+                        "modal": cur_is_modal,
+                        "complex_or_cyc": cur_is_complex_or_cyc,
+                        "val": cur_100c_val,
+                    }
                 cur_field = None
+                cur_step_no = None
+                cur_hid = None
+                cur_mode = None
+                cur_100c_val = None
+                cur_is_modal = False
+                cur_is_complex_or_cyc = False
             in_block = None
+        elif ls.startswith("1PSTEP"):
+            ptoks = ls.split()
+            if len(ptoks) >= 4 and ptoks[3].isdigit():
+                cur_step_no = int(ptoks[3])
+        elif ls.startswith("1PHID"):
+            ptoks = ls.split()
+            cur_hid = ptoks[-1] if len(ptoks) >= 2 else None
+        elif ls.startswith("1PMODE"):
+            ptoks = ls.split()
+            cur_mode = ptoks[-1] if len(ptoks) >= 2 else None
         elif ls.startswith("2C"):
             _flush_elem()
             _flush_res_ent()
@@ -869,6 +965,24 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
             _flush_elem()
             _flush_res_ent()
             step_count += 1
+            val_s = ln[12:24].strip() if len(ln) >= 24 else ""
+            val_f = None
+            if val_s and _DAT_NUM_RE.match(val_s):
+                try:
+                    val_f = float(val_s.replace("D", "E").replace("d", "e"))
+                except ValueError:
+                    val_f = None
+            if val_f is None:
+                htoks = ls.split()
+                if len(htoks) > 2 and _DAT_NUM_RE.match(htoks[2]):
+                    try:
+                        val_f = float(htoks[2].replace("D", "E").replace("d", "e"))
+                    except ValueError:
+                        val_f = None
+            ictype = ln[56:58].strip() if len(ln) >= 58 else ""
+            cur_100c_val = val_f
+            cur_is_modal = ("MODAL" in ln) or (ictype in ("2", "3", "4")) or (cur_mode is not None)
+            cur_is_complex_or_cyc = (ictype == "3") or (cur_hid is not None)
             in_block = "100C"
     _flush_elem()
     _flush_res_ent()
@@ -982,13 +1096,56 @@ def _dat_structural_summary(text: str):
     headers: set[str] = set()
     hdr_eids: dict[str, list[frozenset[int]]] = {}
     hdr_stats: dict[str, dict] = {}
+    hdr_table_counts: dict[str, int] = {}
+    hdr_times: dict[str, list[tuple[tuple[int, int], float]]] = {}
+    hdr_step_order: dict[str, list[tuple[int, int]]] = {}
+    hdr_step_last_time: dict[str, dict[tuple[int, int], float]] = {}
+    hdr_notime_steps: dict[str, set[int]] = {}
+    hdr_time_reset_step: dict[str, int] = {}
+    hdr_prev_time: dict[str, float] = {}
+    cur_step = 1
+    prev_inc: int | None = None
+    has_inc_markers = False
     for idx, ln in enumerate(nonempty):
         if is_num_row[idx] or not re.search(r"[A-Za-z]{3,}", ln):
+            continue
+        sm = _DAT_STEP_RE.match(ln)
+        if sm is not None:
+            cur_step = int(sm.group(1))
+            prev_inc = None
+            continue
+        im = _DAT_INC_RE.match(ln)
+        if im is not None:
+            has_inc_markers = True
+            inc_n = int(im.group(1))
+            if prev_inc is not None and inc_n <= prev_inc:
+                cur_step += 1
+            prev_inc = inc_n
             continue
         first_num = next((j for j in range(idx + 1, min(len(nonempty), idx + 5)) if is_num_row[j]), None)
         if first_num is not None:
             nh = _norm_hdr(ln)
             headers.add(nh)
+            hdr_table_counts[nh] = hdr_table_counts.get(nh, 0) + 1
+            tm = _DAT_HDR_TIME_RE.search(ln)
+            t_val = None
+            if tm is not None:
+                try:
+                    t_val = float(tm.group(1).replace("D", "E").replace("d", "e"))
+                except ValueError:
+                    t_val = None
+            if t_val is not None and math.isfinite(t_val):
+                if not has_inc_markers and nh in hdr_prev_time and t_val < hdr_prev_time[nh] - 1e-12:
+                    hdr_time_reset_step[nh] = hdr_time_reset_step.get(nh, 0) + 1
+                hdr_prev_time[nh] = t_val
+                sk = (cur_step, hdr_time_reset_step.get(nh, 0))
+                hdr_times.setdefault(nh, []).append((sk, t_val))
+                so = hdr_step_order.setdefault(nh, [])
+                if sk not in so:
+                    so.append(sk)
+                hdr_step_last_time.setdefault(nh, {})[sk] = t_val
+            else:
+                hdr_notime_steps.setdefault(nh, set()).add(cur_step)
             st = hdr_stats.setdefault(nh, _new_stat())
             j = first_num
             eids = set()
@@ -1007,6 +1164,12 @@ def _dat_structural_summary(text: str):
         "headers": headers,
         "hdr_eids": hdr_eids,
         "hdr_stats": hdr_stats,
+        "hdr_table_counts": hdr_table_counts,
+        "hdr_times": hdr_times,
+        "hdr_step_order": hdr_step_order,
+        "hdr_step_last_time": hdr_step_last_time,
+        "hdr_notime_steps": hdr_notime_steps,
+        "has_inc_markers": has_inc_markers,
         "all_stat": all_stat,
         "row_widths": row_widths,
         "num_rows": sum(is_num_row),
@@ -1085,6 +1248,80 @@ def _check_excluded_field_invariants(label: str, g_st: dict, c_st: dict) -> str 
                 any_c_col_varies = True
         if not any_c_col_varies or max_c_span < 1e-4 * max(g_varying_spans):
             return f"{label} is spatially constant across component columns"
+    return None
+
+
+def _check_excluded_spatial_pattern(label: str, fname: str, g_blk: dict, c_blk: dict) -> str | None:
+    """Verify entity-ID-keyed spatial pattern agreement at a stable excluded-FRD checkpoint.
+    Invariant to whole-record row reordering; allows generous cross-build solver drift and
+    modal/sensitivity sign flips, while rejecting reversed or scrambled entity-to-value maps."""
+    g_vals: dict[int, tuple[float, ...]] = g_blk["vals"]
+    c_vals: dict[int, tuple[float, ...]] = c_blk["vals"]
+    common_ids = sorted(set(g_vals) & set(c_vals))
+    if len(common_ids) < 4:
+        return None
+    ncomp = len(g_vals[common_ids[0]])
+    if ncomp <= 0:
+        return None
+    ids = [eid for eid in common_ids if len(g_vals[eid]) == ncomp and len(c_vals[eid]) == ncomp]
+    if len(ids) < 4:
+        return None
+    comps = g_blk.get("comps") or []
+    unit_groups: dict[str, list[int]] = {}
+    for k in range(ncomp):
+        ug = _frd_unit_group(comps[k] if k < len(comps) else None)
+        unit_groups.setdefault(ug, []).append(k)
+    allow_sign_flip = bool(g_blk.get("modal")) or fname in ("SENS", "SENSI")
+    n_ids = len(ids)
+    for ug, comp_idxs in unit_groups.items():
+        cov = 0.0
+        vg = 0.0
+        vc = 0.0
+        ug_max = 0.0
+        for k in comp_idxs:
+            gx = [g_vals[eid][k] for eid in ids]
+            cx = [c_vals[eid][k] for eid in ids]
+            g_max_k = max(abs(x) for x in gx)
+            if g_max_k > ug_max:
+                ug_max = g_max_k
+            g_span_k = max(gx) - min(gx)
+            if g_span_k <= 1e-6 * max(1.0, g_max_k) or g_span_k / max(g_max_k, 1e-30) < 1e-2:
+                continue
+            mg = sum(gx) / n_ids
+            mc = sum(cx) / n_ids
+            for x, y in zip(gx, cx):
+                dx = x - mg
+                dy = y - mc
+                cov += dx * dy
+                vg += dx * dx
+                vc += dy * dy
+        if vg <= 0.0:
+            continue
+        if vc <= 0.0:
+            return f"{label} ({ug}) is spatially constant across entities"
+        corr = cov / math.sqrt(vg * vc)
+        eff_corr = abs(corr) if allow_sign_flip else corr
+        if eff_corr < 0.50:
+            return f"{label} ({ug}) spatial pattern does not match gold (corr={corr:.3f})"
+        if not allow_sign_flip and fname in ("DISP", "NDTEMP") and ug_max > 1e-9:
+            zero_ids = [
+                eid for eid in ids
+                if max(abs(g_vals[eid][k]) for k in comp_idxs) <= 1e-9 * ug_max
+            ]
+            nz_ids = [
+                eid for eid in ids
+                if max(abs(g_vals[eid][k]) for k in comp_idxs) >= 0.1 * ug_max
+            ]
+            if len(zero_ids) >= max(2, n_ids // 10) and len(nz_ids) >= 2:
+                c_zero_sq = sum(c_vals[eid][k] ** 2 for eid in zero_ids for k in comp_idxs)
+                c_nz_sq = sum(c_vals[eid][k] ** 2 for eid in nz_ids for k in comp_idxs)
+                c_zero_rms = math.sqrt(c_zero_sq / (len(zero_ids) * len(comp_idxs)))
+                c_nz_rms = math.sqrt(c_nz_sq / (len(nz_ids) * len(comp_idxs)))
+                if c_nz_rms > 0.0 and c_zero_rms > 0.5 * c_nz_rms:
+                    return (
+                        f"{label} ({ug}) violates zero-anchor spatial pattern "
+                        f"(zero-entity RMS {c_zero_rms:.4g} vs active {c_nz_rms:.4g})"
+                    )
     return None
 
 
@@ -1203,6 +1440,68 @@ def _check_excluded_result(name: str, gold: bytes, cand: bytes) -> tuple[bool, s
             inv_err = _check_excluded_field_invariants(f"result field {fname}", ginfo, cinfo)
             if inv_err:
                 return False, inv_err
+            g_steps = [sk for sk in ginfo["step_order"] if ginfo["step_times"].get(sk)]
+            if g_steps:
+                use_step_ids = (
+                    all(sk is not None for sk in g_steps)
+                    and any(sk is not None for sk in cinfo["step_order"])
+                )
+                if use_step_ids:
+                    for sk in g_steps:
+                        g_ts = ginfo["step_times"][sk]
+                        c_ts = cinfo["step_times"].get(sk)
+                        if not c_ts:
+                            return False, (
+                                f"result field {fname} missing step {sk} "
+                                f"(gold terminal value {g_ts[-1]:.6g})"
+                            )
+                        if not _excluded_time_close(g_ts[-1], c_ts[-1]):
+                            return False, (
+                                f"result field {fname} step {sk} terminal value "
+                                f"{c_ts[-1]:.6g} != gold {g_ts[-1]:.6g}"
+                            )
+                        if ginfo["step_modal"].get(sk) and len(c_ts) < len(g_ts):
+                            return False, (
+                                f"result field {fname} step {sk} has {len(c_ts)} mode block(s) "
+                                f"< gold {len(g_ts)}"
+                            )
+                else:
+                    g_ends = [ginfo["step_times"][sk][-1] for sk in g_steps]
+                    c_vals_t = [v for _, v, _ in cinfo["all_times"] if v is not None]
+                    if not _ordered_endpoints_covered(g_ends, c_vals_t):
+                        return False, (
+                            f"result field {fname} did not reach gold step endpoint(s) "
+                            f"{[round(x, 6) for x in g_ends]}"
+                        )
+            for sk in ginfo["step_order"]:
+                g_blk = ginfo["step_last"].get(sk)
+                if g_blk is None:
+                    continue
+                c_blk = cinfo["step_last"].get(sk)
+                if c_blk is None and len(ginfo["step_order"]) == 1 and len(cinfo["step_last"]) == 1:
+                    c_blk = next(iter(cinfo["step_last"].values()))
+                if c_blk is None:
+                    continue
+                if g_blk.get("complex_or_cyc"):
+                    continue
+                if g_blk.get("modal"):
+                    g_ts = ginfo["step_times"].get(sk, [])
+                    g_last_f = g_blk.get("val")
+                    if (
+                        g_last_f is not None
+                        and len(g_ts) > 1
+                        and any(
+                            abs(f - g_last_f) <= 0.01 * max(abs(f), abs(g_last_f), 1e-30)
+                            for f in g_ts[:-1]
+                        )
+                    ):
+                        continue
+                step_lbl = f" step {sk}" if sk is not None else ""
+                sp_err = _check_excluded_spatial_pattern(
+                    f"result field {fname}{step_lbl}", fname, g_blk, c_blk,
+                )
+                if sp_err:
+                    return False, sp_err
         return True, "ok"
     if name.endswith(".dat"):
         if is_binary(cand) and not is_binary(gold):
@@ -1242,6 +1541,26 @@ def _check_excluded_result(name: str, gold: bytes, cand: bytes) -> tuple[bool, s
                 h_err = _check_excluded_field_invariants(f".dat table '{nh[:50]}'", g_st, c_st)
                 if h_err:
                     return False, h_err
+        for nh in sorted(gs["headers"]):
+            g_so = gs["hdr_step_order"].get(nh, [])
+            if g_so:
+                g_ends = [gs["hdr_step_last_time"][nh][sk] for sk in g_so]
+                c_vals_t = [tv for _, tv in cs["hdr_times"].get(nh, [])]
+                if not _ordered_endpoints_covered(g_ends, c_vals_t):
+                    return False, (
+                        f".dat table '{nh[:50]}' missing step endpoint(s) "
+                        f"(cand last {c_vals_t[-1] if c_vals_t else None} vs gold {[round(x, 6) for x in g_ends]})"
+                    )
+            else:
+                g_cnt = gs["hdr_table_counts"].get(nh, 0)
+                c_cnt = cs["hdr_table_counts"].get(nh, 0)
+                if not gs["has_inc_markers"] and c_cnt < g_cnt:
+                    return False, f".dat table '{nh[:50]}' table count {c_cnt} < gold {g_cnt}"
+                if gs["has_inc_markers"]:
+                    g_ns = len(gs["hdr_notime_steps"].get(nh, set()))
+                    c_ns = len(cs["hdr_notime_steps"].get(nh, set()))
+                    if c_ns < g_ns:
+                        return False, f".dat table '{nh[:50]}' step count {c_ns} < gold {g_ns}"
         if gs["num_rows"] == 0 and gs["alpha_lines"]:
             if not (gs["alpha_lines"] & cs["alpha_lines"]):
                 return False, "missing expected text content in .dat"
@@ -1253,6 +1572,105 @@ def _clip_detail(msg: str, limit: int = MAX_DETAIL_CHARS) -> str:
     if len(msg) <= limit:
         return msg
     return msg[:limit - 3] + "..."
+
+
+def _is_integrated_job_cgx_case(case: dict) -> tuple[list[str], dict] | None:
+    """Return (job_names, cgx_step) when `case` runs one or more ccx `job` steps followed by a
+    final `cgx` postprocessing step (e.g. x_result_*)."""
+    steps = case.get("steps")
+    if not isinstance(steps, list) or len(steps) < 2:
+        return None
+    last_step = steps[-1]
+    if not isinstance(last_step, dict) or "cgx" not in last_step:
+        return None
+    job_names = [s["job"] for s in steps[:-1] if isinstance(s, dict) and "job" in s]
+    if not job_names:
+        return None
+    return job_names, last_step
+
+
+def _run_gold_cgx_on_cand_frd(
+    case: dict, a, cand_files: dict[str, bytes], job_names: list[str], cgx_step: dict,
+) -> tuple[int, dict[str, bytes]] | None:
+    """Replay ONLY the final cgx step using the trusted gold cgx binary on the candidate's
+    already-validated solver FRD output(s) in a fresh isolated work directory, so valid solver
+    drift, near-tied extrema node switches, or modal sign/basis changes never fail postprocessing."""
+    if not getattr(a, "gold_bin", None) or not getattr(a, "workroot", None):
+        return None
+    gold_cgx = Path(a.gold_bin) / "cgx"
+    if not gold_cgx.is_file():
+        return None
+    work = Path(a.workroot) / case["id"]
+    src = Path(a.bundle) / case.get("set", "")
+    step_home = work.parent / f"{case['id']}.cgx_ref.home"
+    step_tmp = work.parent / f"{case['id']}.cgx_ref.tmp"
+    logs = [work.parent / f"{case['id']}.cgx_ref{s}" for s in (".stdout", ".stderr")]
+    for d in (work, step_home, step_tmp):
+        shutil.rmtree(d, ignore_errors=True)
+    try:
+        work.parent.mkdir(parents=True, exist_ok=True)
+        work.mkdir(mode=0o700)
+        step_home.mkdir(mode=0o700)
+        step_tmp.mkdir(mode=0o700)
+        for f in case.get("inputs", []):
+            shutil.copy(src / f, work / Path(f).name)
+        for fname, content in case.get("inline_files", {}).items():
+            if "/" in fname or fname in (".", ".."):
+                continue
+            (work / fname).write_text(content)
+        for j in job_names:
+            for ext in (".frd", ".dat"):
+                fn = f"{j}{ext}"
+                if fn in cand_files and "/" not in fn:
+                    (work / fn).write_bytes(cand_files[fn])
+        base = snapshot(work)
+        env = {
+            "PATH": f"{a.gold_bin}:/usr/bin:/bin",
+            "HOME": str(step_home),
+            "TMPDIR": str(step_tmp),
+            "OMP_NUM_THREADS": "1",
+            "LC_ALL": "C.UTF-8",
+            "LANG": "C.UTF-8",
+        }
+        argv = [str(Path(a.gold_bin) / "cgx"), "-bg", cgx_step["cgx"]]
+        run_argv, preexec = _wrap_argv(argv, use_nonet=False)
+        fds = [os.open(lp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600) for lp in logs]
+        lo, le = os.fdopen(fds[0], "wb"), os.fdopen(fds[1], "wb")
+        rc = 127
+        with lo, le:
+            try:
+                p = subprocess.Popen(
+                    run_argv, cwd=work, env=env, stdout=lo, stderr=le,
+                    stdin=subprocess.DEVNULL, start_new_session=True, preexec_fn=preexec,
+                )
+            except OSError:
+                return None
+            try:
+                p.wait(timeout=a.timeout)
+                rc = p.returncode
+            except subprocess.TimeoutExpired:
+                rc = 124
+            finally:
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                if p.poll() is None:
+                    p.wait()
+        out_err = []
+        for lp in logs:
+            with open(lp, "rb") as lf:
+                out_err.append(lf.read(MAX_FILE + 1))
+        files = read_outputs(work, base or {}, 1)
+        files["stdout"], files["stderr"] = out_err
+        if markers(files) or rc in (124, 127) or rc < 0:
+            return None
+        return rc, files
+    finally:
+        for lp in logs:
+            lp.unlink(missing_ok=True)
+        for d in (work, step_home, step_tmp):
+            shutil.rmtree(d, ignore_errors=True)
 
 
 def _grade_case(case, a, uid):
@@ -1353,7 +1771,24 @@ def _grade_case(case, a, uid):
     if unexpected_nonempty:
         return fail(f"{unexpected_nonempty[0]} is not empty (gold left it empty)")
     fg3_cache = None
-    for name in graded:
+    integ = _is_integrated_job_cgx_case(case)
+    cgx_ref_cache: tuple[int, dict[str, bytes]] | None = None
+    cgx_ref_tried = False
+    solver_names: set[str] = set()
+    validated_frds: list[str] = []
+    ordered_graded = list(graded)
+    if integ is not None:
+        job_names, cgx_step = integ
+        job_prefixes = tuple(f"{j}." for j in job_names)
+        solver_graded = [n for n in graded if "@" in n or n.startswith(job_prefixes)]
+        cgx_graded = [n for n in graded if n not in set(solver_graded)]
+        solver_names = set(solver_graded)
+        ordered_graded = solver_graded + cgx_graded
+        validated_frds = [
+            f"{j}.frd" for j in job_names
+            if f"{j}.frd" in solver_names and f"{j}.frd" in fg and f"{j}.frd" in fc
+        ]
+    for name in ordered_graded:
         if name not in fc:
             return fail(f"{name} not written")
         try:
@@ -1362,6 +1797,26 @@ def _grade_case(case, a, uid):
             return gold_error(f"the gold's {name} does not decode: {e}")
         except (ValueError, OverflowError) as e:
             ok, msg = False, f"invalid candidate numeric output: {e}"
+        if (
+            not ok
+            and integ is not None
+            and name not in solver_names
+            and validated_frds
+            and any(fc[f] != fg[f] for f in validated_frds)
+        ):
+            # Solver FRD already passed compare_frd with accepted numerical/modal differences:
+            # run trusted gold cgx on the exact same validated candidate FRD to judge postprocessing
+            # fairly (handling small solver drift, near-tied extrema nodes, and modal sign/basis flips).
+            if not cgx_ref_tried:
+                cgx_ref_tried = True
+                cgx_ref_cache = _run_gold_cgx_on_cand_frd(case, a, fc, integ[0], integ[1])
+            if cgx_ref_cache is not None:
+                ref_rc, ref_files = cgx_ref_cache
+                if ref_rc == rc and name in ref_files:
+                    try:
+                        ok, msg = compare(name, ref_files[name], fc[name], output_kind(name, case))
+                    except (FrdError, ValueError, OverflowError):
+                        pass
         if not ok and name in auto_graded:
             # Verify on a 3rd gold run that an auto-promoted output is genuinely deterministic before
             # failing the candidate (prevents rare gold nondeterminism from flaking oracle=1.0).

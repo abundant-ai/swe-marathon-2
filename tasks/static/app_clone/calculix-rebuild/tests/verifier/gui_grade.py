@@ -1593,6 +1593,38 @@ def main():
         sys.exit(2)
 
 
+def _gold_loaded_state_ok(name: str, g: Path) -> bool:
+    """Observable loaded-state postcondition on gold recordings (never imposed on candidate):
+    reject a parallel gold run whose scripted first command arrived before cgx finished reading
+    its startup model (e.g. mode_* printing all-zero entity counts or interleaving startup
+    loader lines after the first `prnt se` output)."""
+    if not name.startswith("mode_"):
+        return True
+    log_b = read(g / "terminal.log")
+    if log_b is None:
+        return False
+    lines = log_b.decode("latin-1").splitlines()
+    first_all_idx = None
+    for idx, ln in enumerate(lines):
+        if re.match(r"^\s*1\s+all\s+stat:", ln):
+            first_all_idx = idx
+            counts = [int(m) for m in re.findall(r"\b(?:n|e|f|p|l|c|s|b):(\d+)", ln)]
+            if not counts or all(v == 0 for v in counts):
+                return False
+            break
+    if first_all_idx is None:
+        return False
+    # Startup loader messages must not interleave after the first `prnt se` output.
+    startup_re = re.compile(
+        r"(?:gtol calculated:|reading Nodes|reading Elements|nodes reallocated|elements reallocated|"
+        r"reading (?:frd|stl|foam|vtk|netgen|step)\b|open file )",
+        re.I,
+    )
+    if any(startup_re.search(ln) for ln in lines[first_all_idx + 1:]):
+        return False
+    return True
+
+
 def grade(a):
     global EXAMPLES, H
     # The session runners (run as root) and the files the sessions open, in a root-only folder: the
@@ -1643,11 +1675,15 @@ def grade(a):
     with ThreadPoolExecutor(a.jobs) as ex:
         gold = dict(zip(items, ex.map(lambda it: with_display(
             lambda i, d, u: run_session(i[0], i[1], gold_dir, a.gold_bin / "cgx", d, None), it), items)))
-    def gold_bad(g: Path) -> bool:
-        return (read(g / "status") or b"").strip() != b"ok" or bool((read(g / "capture_errors") or b"").strip())
-    for k, n in [it for it in items if gold_bad(gold[it])]:
+    def gold_bad(name: str, g: Path) -> bool:
+        return (
+            (read(g / "status") or b"").strip() != b"ok"
+            or bool((read(g / "capture_errors") or b"").strip())
+            or not _gold_loaded_state_ok(name, g)
+        )
+    for k, n in [it for it in items if gold_bad(it[1], gold[it])]:
         gold[(k, n)] = run_session(k, n, gold_dir, a.gold_bin / "cgx", ":40", None)
-    failed = [n for (k, n), g in gold.items() if gold_bad(g)]
+    failed = [n for (k, n), g in gold.items() if gold_bad(n, g)]
     if failed:
         diag = {
             n: {
