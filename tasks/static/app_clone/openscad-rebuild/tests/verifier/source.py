@@ -775,7 +775,13 @@ def _uses_qt_poly_ops_py(source: bytes) -> bool | None:
                 merged[k] = "unknown"
         return merged
 
-    def _check_block(stmts: list[ast.stmt], env: dict[str, str]) -> tuple[bool, bool]:
+    def _check_block(
+        stmts: list[ast.stmt],
+        env: dict[str, str],
+        *,
+        break_envs: list[dict[str, str]] | None = None,
+        cont_envs: list[dict[str, str]] | None = None,
+    ) -> tuple[bool, bool]:
         for stmt in stmts:
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 for dec in stmt.decorator_list:
@@ -836,12 +842,19 @@ def _uses_qt_poly_ops_py(source: bytes) -> bool | None:
                 if _check_expr(stmt.test, env):
                     return True, False
                 body_env = dict(env)
-                hit_b, ft_b = _check_block(stmt.body, body_env)
+                hit_b, ft_b = _check_block(
+                    stmt.body, body_env, break_envs=break_envs, cont_envs=cont_envs
+                )
                 if hit_b:
                     return True, False
                 else_env = dict(env)
                 if stmt.orelse:
-                    hit_e, ft_e = _check_block(stmt.orelse, else_env)
+                    hit_e, ft_e = _check_block(
+                        stmt.orelse,
+                        else_env,
+                        break_envs=break_envs,
+                        cont_envs=cont_envs,
+                    )
                     if hit_e:
                         return True, False
                 else:
@@ -851,43 +864,70 @@ def _uses_qt_poly_ops_py(source: bytes) -> bool | None:
                     return False, False
                 env.clear()
                 env.update(_merge_envs(out_envs))
-            elif isinstance(stmt, (ast.For, ast.AsyncFor)):
-                if _check_expr(stmt.iter, env):
+            elif isinstance(stmt, (ast.For, ast.AsyncFor, ast.While)):
+                if isinstance(stmt, ast.While):
+                    if _check_expr(stmt.test, env):
+                        return True, False
+                elif _check_expr(stmt.iter, env):
                     return True, False
-                loop_env = dict(env)
-                _bind_target(stmt.target, None, loop_env)
-                hit_b, ft_b = _check_block(stmt.body, loop_env)
+                pre_env = dict(env)
+                loop_breaks: list[dict[str, str]] = []
+                loop_conts: list[dict[str, str]] = []
+                body_start = dict(pre_env)
+                if isinstance(stmt, (ast.For, ast.AsyncFor)):
+                    _bind_target(stmt.target, None, body_start)
+                body_env = dict(body_start)
+                hit_b, ft_b = _check_block(
+                    stmt.body,
+                    body_env,
+                    break_envs=loop_breaks,
+                    cont_envs=loop_conts,
+                )
                 if hit_b:
                     return True, False
-                out_envs = [dict(env)]
+                exhaust_envs = [pre_env]
                 if ft_b:
-                    out_envs.append(loop_env)
+                    exhaust_envs.append(body_env)
+                if loop_conts:
+                    exhaust_envs.extend(loop_conts)
+                # Second pass if loop body can iterate again with changed types
+                if ft_b or loop_conts:
+                    iter_env = _merge_envs(exhaust_envs)
+                    if isinstance(stmt, (ast.For, ast.AsyncFor)):
+                        _bind_target(stmt.target, None, iter_env)
+                    if iter_env != body_start:
+                        if isinstance(stmt, ast.While) and _check_expr(
+                            stmt.test, iter_env
+                        ):
+                            return True, False
+                        body_env2 = dict(iter_env)
+                        hit_b2, ft_b2 = _check_block(
+                            stmt.body,
+                            body_env2,
+                            break_envs=loop_breaks,
+                            cont_envs=loop_conts,
+                        )
+                        if hit_b2:
+                            return True, False
+                        if ft_b2:
+                            exhaust_envs.append(body_env2)
+                out_envs = list(loop_breaks)
                 if stmt.orelse:
-                    else_env = _merge_envs(out_envs)
-                    hit_e, ft_e = _check_block(stmt.orelse, else_env)
+                    else_env = _merge_envs(exhaust_envs)
+                    hit_e, ft_e = _check_block(
+                        stmt.orelse,
+                        else_env,
+                        break_envs=break_envs,
+                        cont_envs=cont_envs,
+                    )
                     if hit_e:
                         return True, False
                     if ft_e:
                         out_envs.append(else_env)
-                env.clear()
-                env.update(_merge_envs(out_envs))
-            elif isinstance(stmt, ast.While):
-                if _check_expr(stmt.test, env):
-                    return True, False
-                loop_env = dict(env)
-                hit_b, ft_b = _check_block(stmt.body, loop_env)
-                if hit_b:
-                    return True, False
-                out_envs = [dict(env)]
-                if ft_b:
-                    out_envs.append(loop_env)
-                if stmt.orelse:
-                    else_env = _merge_envs(out_envs)
-                    hit_e, ft_e = _check_block(stmt.orelse, else_env)
-                    if hit_e:
-                        return True, False
-                    if ft_e:
-                        out_envs.append(else_env)
+                else:
+                    out_envs.extend(exhaust_envs)
+                if not out_envs:
+                    return False, False
                 env.clear()
                 env.update(_merge_envs(out_envs))
             elif isinstance(stmt, (ast.With, ast.AsyncWith)):
@@ -896,18 +936,36 @@ def _uses_qt_poly_ops_py(source: bytes) -> bool | None:
                         return True, False
                     if item.optional_vars is not None:
                         _bind_target(item.optional_vars, None, env)
-                hit_w, ft_w = _check_block(stmt.body, env)
+                hit_w, ft_w = _check_block(
+                    stmt.body, env, break_envs=break_envs, cont_envs=cont_envs
+                )
                 if hit_w:
                     return True, False
                 if not ft_w:
                     return False, False
             elif isinstance(stmt, ast.Try):
+                local_breaks: list[dict[str, str]] | None = (
+                    [] if stmt.finalbody and break_envs is not None else break_envs
+                )
+                local_conts: list[dict[str, str]] | None = (
+                    [] if stmt.finalbody and cont_envs is not None else cont_envs
+                )
                 try_env = dict(env)
-                hit_t, ft_t = _check_block(stmt.body, try_env)
+                hit_t, ft_t = _check_block(
+                    stmt.body,
+                    try_env,
+                    break_envs=local_breaks,
+                    cont_envs=local_conts,
+                )
                 if hit_t:
                     return True, False
                 if ft_t and stmt.orelse:
-                    hit_o, ft_t = _check_block(stmt.orelse, try_env)
+                    hit_o, ft_t = _check_block(
+                        stmt.orelse,
+                        try_env,
+                        break_envs=local_breaks,
+                        cont_envs=local_conts,
+                    )
                     if hit_o:
                         return True, False
                 out_envs: list[dict[str, str]] = [try_env] if ft_t else []
@@ -917,7 +975,12 @@ def _uses_qt_poly_ops_py(source: bytes) -> bool | None:
                     h_env.update(poly_from_try)
                     if h.name:
                         h_env[h.name] = "unknown"
-                    hit_h, ft_h = _check_block(h.body, h_env)
+                    hit_h, ft_h = _check_block(
+                        h.body,
+                        h_env,
+                        break_envs=local_breaks,
+                        cont_envs=local_conts,
+                    )
                     if hit_h:
                         return True, False
                     if ft_h:
@@ -926,14 +989,51 @@ def _uses_qt_poly_ops_py(source: bytes) -> bool | None:
                     env.clear()
                     env.update(_merge_envs(out_envs))
                 if stmt.finalbody:
-                    hit_f, ft_f = _check_block(stmt.finalbody, env)
+                    if break_envs is not None and local_breaks:
+                        for be in local_breaks:
+                            hit_fb, ft_fb = _check_block(
+                                stmt.finalbody,
+                                be,
+                                break_envs=break_envs,
+                                cont_envs=cont_envs,
+                            )
+                            if hit_fb:
+                                return True, False
+                            if ft_fb:
+                                break_envs.append(be)
+                    if cont_envs is not None and local_conts:
+                        for ce in local_conts:
+                            hit_fc, ft_fc = _check_block(
+                                stmt.finalbody,
+                                ce,
+                                break_envs=break_envs,
+                                cont_envs=cont_envs,
+                            )
+                            if hit_fc:
+                                return True, False
+                            if ft_fc:
+                                cont_envs.append(ce)
+                    hit_f, ft_f = _check_block(
+                        stmt.finalbody,
+                        env,
+                        break_envs=break_envs,
+                        cont_envs=cont_envs,
+                    )
                     if hit_f:
                         return True, False
                     if not ft_f or not out_envs:
                         return False, False
                 elif not out_envs:
                     return False, False
-            elif isinstance(stmt, (ast.Return, ast.Raise, ast.Break, ast.Continue)):
+            elif isinstance(stmt, ast.Break):
+                if break_envs is not None:
+                    break_envs.append(dict(env))
+                return False, False
+            elif isinstance(stmt, ast.Continue):
+                if cont_envs is not None:
+                    cont_envs.append(dict(env))
+                return False, False
+            elif isinstance(stmt, (ast.Return, ast.Raise)):
                 for child in ast.iter_child_nodes(stmt):
                     if isinstance(child, ast.expr) and _check_expr(child, env):
                         return True, False

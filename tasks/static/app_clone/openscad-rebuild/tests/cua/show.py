@@ -3328,11 +3328,16 @@ def _resolve_3mf_rels_target(z: zipfile.ZipFile) -> tuple[str | None, str | None
         val = raw_val.strip()
         if not val or "?" in val or "#" in val:
             return False
-        parsed = urlsplit(val)
+        try:
+            parsed = urlsplit(val)
+            port = parsed.port
+            host = parsed.hostname or ""
+        except ValueError:
+            return False
         return (
             parsed.scheme.lower() == "http"
-            and (parsed.hostname or "").lower() == "schemas.microsoft.com"
-            and parsed.port is None
+            and host.lower() == "schemas.microsoft.com"
+            and port is None
             and not parsed.username
             and not parsed.password
             and parsed.path == "/3dmanufacturing/2013/01/3dmodel"
@@ -3345,6 +3350,12 @@ def _resolve_3mf_rels_target(z: zipfile.ZipFile) -> tuple[str | None, str | None
         rtype = el.attrib.get("Type") or ""
         if not _is_3mf_model_rel_type(rtype):
             continue
+        tmode = el.attrib.get("TargetMode")
+        if tmode is not None and tmode.strip() != "Internal":
+            return (
+                None,
+                f"3dmodel Relationship in _rels/.rels has non-Internal TargetMode {tmode!r}",
+            )
         raw_t = (el.attrib.get("Target") or "").strip()
         if not raw_t:
             return None, "empty 3dmodel Target in _rels/.rels"

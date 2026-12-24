@@ -6465,12 +6465,14 @@ def test_aud001_3mf_requires_exact_model_relationship_uri(
         target: str,
         rel_type: str,
         rels_ns: str = "http://schemas.openxmlformats.org/package/2006/relationships",
+        target_mode: str | None = None,
     ) -> bytes:
         buf = io.BytesIO()
+        tm_attr = f' TargetMode="{target_mode}"' if target_mode is not None else ""
         rels = (
             '<?xml version="1.0" encoding="UTF-8"?>'
             f'<Relationships xmlns="{rels_ns}">'
-            f'<Relationship Target="{target}" Id="rel0" Type="{rel_type}"/>'
+            f'<Relationship Target="{target}" Id="rel0" Type="{rel_type}"{tm_attr}/>'
             "</Relationships>"
         )
         member = target.lstrip("/")
@@ -6482,6 +6484,7 @@ def test_aud001_3mf_requires_exact_model_relationship_uri(
 
     valid_uri = "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"
     valid_pkg = _pack("/3D/3dmodel.model", valid_uri)
+    internal_pkg = _pack("/3D/3dmodel.model", valid_uri, target_mode="Internal")
     alt_pkg = _pack("/3D/custom_start.model", valid_uri)
     bad_suffix_pkg = _pack("/3D/3dmodel.model", valid_uri + "broken")
     bad_case_path_pkg = _pack(
@@ -6493,6 +6496,15 @@ def test_aud001_3mf_requires_exact_model_relationship_uri(
         valid_uri,
         rels_ns="http://schemas.openxmlformats.org/package/2006/unrelated",
     )
+    bad_external_pkg = _pack("/3D/3dmodel.model", valid_uri, target_mode="External")
+    bad_port_pkg = _pack(
+        "/3D/3dmodel.model",
+        "http://schemas.microsoft.com:bad/3dmanufacturing/2013/01/3dmodel",
+    )
+    bad_bracket_pkg = _pack(
+        "/3D/3dmodel.model",
+        "http://[schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel",
+    )
     bad_prefix_pkg = _pack(
         "/3D/3dmodel.model",
         "https://evil.example/schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel",
@@ -6501,24 +6513,32 @@ def test_aud001_3mf_requires_exact_model_relationship_uri(
     # compare._resolve_3mf_rels_target
     with zipfile.ZipFile(io.BytesIO(valid_pkg)) as z:
         assert compare._resolve_3mf_rels_target(z) == ("3D/3dmodel.model", None)
+    with zipfile.ZipFile(io.BytesIO(internal_pkg)) as z:
+        assert compare._resolve_3mf_rels_target(z) == ("3D/3dmodel.model", None)
     with zipfile.ZipFile(io.BytesIO(alt_pkg)) as z:
         assert compare._resolve_3mf_rels_target(z) == ("3D/custom_start.model", None)
-    for bad in (bad_suffix_pkg, bad_case_path_pkg, bad_ns_pkg, bad_prefix_pkg):
+    bad_pkgs = (
+        bad_suffix_pkg,
+        bad_case_path_pkg,
+        bad_ns_pkg,
+        bad_external_pkg,
+        bad_port_pkg,
+        bad_bracket_pkg,
+        bad_prefix_pkg,
+    )
+    for bad in bad_pkgs:
         with zipfile.ZipFile(io.BytesIO(bad)) as z:
             tgt, err = compare._resolve_3mf_rels_target(z)
             assert tgt is None and err is not None
 
     # show._resolve_3mf_rels_target and show.cmd_zip
     (ref / "x.3mf").write_bytes(valid_pkg)
-    (sub / "x.3mf").write_bytes(valid_pkg)
-    show.cmd_zip(["x.3mf", "3D/3dmodel.model", "6"])
-    assert "RESULT: SAME" in capsys.readouterr().out
+    for good in (valid_pkg, internal_pkg, alt_pkg):
+        (sub / "x.3mf").write_bytes(good)
+        show.cmd_zip(["x.3mf", "3D/3dmodel.model", "6"])
+        assert "RESULT: SAME" in capsys.readouterr().out
 
-    (sub / "x.3mf").write_bytes(alt_pkg)
-    show.cmd_zip(["x.3mf", "3D/3dmodel.model", "6"])
-    assert "RESULT: SAME" in capsys.readouterr().out
-
-    for bad in (bad_suffix_pkg, bad_case_path_pkg, bad_ns_pkg, bad_prefix_pkg):
+    for bad in bad_pkgs:
         (sub / "x.3mf").write_bytes(bad)
         show.cmd_zip(["x.3mf", "3D/3dmodel.model", "6"])
         out_bad = capsys.readouterr().out
@@ -6528,7 +6548,16 @@ def test_aud001_3mf_requires_exact_model_relationship_uri(
     if importlib.util.find_spec("trimesh") and importlib.util.find_spec("numpy"):
         ok_alt, det_alt = compare.cmp_mesh(valid_pkg, alt_pkg, "3mf")
         assert ok_alt is True, det_alt
-        for bad in (bad_suffix_pkg, bad_case_path_pkg, bad_ns_pkg):
+        ok_int, det_int = compare.cmp_mesh(valid_pkg, internal_pkg, "3mf")
+        assert ok_int is True, det_int
+        for bad in (
+            bad_suffix_pkg,
+            bad_case_path_pkg,
+            bad_ns_pkg,
+            bad_external_pkg,
+            bad_port_pkg,
+            bad_bracket_pkg,
+        ):
             ok_bad, det_bad = compare.cmp_mesh(valid_pkg, bad, "3mf")
             assert ok_bad is False, det_bad
 
@@ -6558,6 +6587,23 @@ def test_aud002_source_allows_qrect_ops_with_qpainterpath_import(
         "        a = old.adjusted(-1, -1, 1, 1)\n"
         "    except ValueError:\n"
         "        a = old\n"
+        "    return a.united(b)\n"
+        "\n"
+        "def repaint_loop_break(items):\n"
+        "    for _ in items:\n"
+        "        a = QRect(0, 0, 10, 10)\n"
+        "        b = QRect(5, 5, 10, 10)\n"
+        "        break\n"
+        "    else:\n"
+        "        return QRect()\n"
+        "    return a.united(b)\n"
+        "\n"
+        "def repaint_loop_break_untyped_arg(items, b):\n"
+        "    for _ in items:\n"
+        "        a = QRect(0, 0, 10, 10)\n"
+        "        break\n"
+        "    else:\n"
+        "        return QRect()\n"
         "    return a.united(b)\n"
         "\n"
         "class Canvas:\n"
@@ -6626,6 +6672,20 @@ def test_aud002_source_allows_qrect_ops_with_qpainterpath_import(
                 "        a = QPainterPath()\n"
                 "    else:\n"
                 "        a = old\n"
+                "    return a.united(b)\n"
+            ),
+        ),
+        (
+            "path_loop_break.py",
+            (
+                "from PySide6.QtGui import QPainterPath\n"
+                "from PySide6.QtCore import QRect\n"
+                "def f(items, b):\n"
+                "    for _ in items:\n"
+                "        a = QPainterPath()\n"
+                "        break\n"
+                "    else:\n"
+                "        return QRect()\n"
                 "    return a.united(b)\n"
             ),
         ),
