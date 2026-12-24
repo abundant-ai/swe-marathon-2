@@ -597,7 +597,7 @@ def run_case(case, rec_dir, args, master):
             else "stdout"
         )
         summary_time_targets = (
-            _summary_time_targets(st["argv"], out, unfill) if gold["rc"] == 0 else set()
+            _summary_time_targets(argv, out, unfill) if gold["rc"] == 0 else set()
         )
         if stab["stdout"] or g_out[:2] == b"PK" or g_out[:5] == b"%PDF-":
             checks["stdout"] = (
