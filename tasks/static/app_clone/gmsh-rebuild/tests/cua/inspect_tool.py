@@ -177,18 +177,69 @@ def _mask_bytes(data: bytes) -> bytes:
     return data
 
 
-_MSH_ARITY = {
-    1: 2, 2: 3, 3: 4, 4: 4, 5: 8, 6: 6, 7: 5, 8: 3, 9: 6, 10: 9,
-    11: 10, 12: 27, 13: 18, 14: 14, 15: 1, 16: 8, 17: 20, 18: 15,
-    19: 13, 20: 9, 21: 10, 22: 12, 23: 15, 24: 15, 25: 21, 26: 4,
-    27: 5, 28: 6, 29: 20, 30: 35, 31: 56,
+# Complete official Gmsh 4.15.2 MSH 4.1 fixed-arity element type table (GmshDefines.h / MElement::getInfoMSH).
+_MSH_ARITY: dict[int, int] = {
+    # 0D points
+    15: 1, 133: 1,
+    # 1D lines (orders 0..10 + border/child/xfem)
+    1: 2, 8: 3, 26: 4, 27: 5, 28: 6, 62: 7, 63: 8, 64: 9, 65: 10, 66: 11,
+    67: 2, 70: 2, 84: 1, 134: 2,
+    # 2D triangles (orders 0..10 complete & incomplete + border/xfem)
+    2: 3, 9: 6, 20: 9, 21: 10, 22: 12, 23: 15, 24: 15, 25: 21,
+    42: 28, 43: 36, 44: 45, 45: 55, 46: 66,
+    52: 18, 53: 21, 54: 24, 55: 27, 56: 30,
+    68: 3, 85: 1, 135: 3,
+    # 2D quadrangles (orders 0..10 complete & incomplete)
+    3: 4, 10: 9, 16: 8, 36: 16, 37: 25, 38: 36, 39: 12, 40: 16, 41: 20,
+    47: 49, 48: 64, 49: 81, 50: 100, 51: 121,
+    57: 24, 58: 28, 59: 32, 60: 36, 61: 40, 86: 1,
+    # 3D tetrahedra (orders 0..10 complete & incomplete + xfem)
+    4: 4, 11: 10, 29: 20, 30: 35, 31: 56, 32: 22, 33: 28,
+    71: 84, 72: 120, 73: 165, 74: 220, 75: 286,
+    79: 34, 80: 40, 81: 46, 82: 52, 83: 58, 87: 1, 136: 4, 137: 16,
+    # 3D hexahedra (orders 0..9 complete & incomplete)
+    5: 8, 12: 27, 17: 20, 88: 1,
+    92: 64, 93: 125, 94: 216, 95: 343, 96: 512, 97: 729, 98: 1000,
+    99: 32, 100: 44, 101: 56, 102: 68, 103: 80, 104: 92, 105: 104,
+    # 3D prisms (orders 0..9 complete & incomplete)
+    6: 6, 13: 18, 18: 15, 89: 1, 90: 40, 91: 75,
+    106: 126, 107: 196, 108: 288, 109: 405, 110: 550,
+    111: 24, 112: 33, 113: 42, 114: 51, 115: 60, 116: 69, 117: 78,
+    # 3D pyramids (orders 0..9 complete & incomplete)
+    7: 5, 14: 14, 19: 13, 132: 1,
+    118: 30, 119: 55, 120: 91, 121: 140, 122: 204, 123: 285, 124: 385,
+    125: 21, 126: 29, 127: 37, 128: 45, 129: 53, 130: 61, 131: 69,
+    # 3D trihedron
+    140: 4,
 }
 
-_MSH_DIM = {
-    15: 0,
-    1: 1, 8: 1, 26: 1, 27: 1, 28: 1,
-    2: 2, 3: 2, 9: 2, 10: 2, 16: 2, 20: 2, 21: 2, 22: 2, 23: 2, 24: 2, 25: 2,
-    4: 3, 5: 3, 6: 3, 7: 3, 11: 3, 12: 3, 13: 3, 14: 3, 17: 3, 18: 3, 19: 3, 29: 3, 30: 3, 31: 3,
+# Order >= 1 element families (first k nodes are primary geometric corners).
+_MSH_LINE_TYPES: frozenset[int] = frozenset({1, 8, 26, 27, 28, 62, 63, 64, 65, 66, 67, 70, 134})
+_MSH_TRI_TYPES: frozenset[int] = frozenset({
+    2, 9, 20, 21, 22, 23, 24, 25, 42, 43, 44, 45, 46, 52, 53, 54, 55, 56, 68, 135,
+})
+_MSH_QUAD_TYPES: frozenset[int] = frozenset({
+    3, 10, 16, 36, 37, 38, 39, 40, 41, 47, 48, 49, 50, 51, 57, 58, 59, 60, 61,
+})
+_MSH_TET_TYPES: frozenset[int] = frozenset({
+    4, 11, 29, 30, 31, 32, 33, 71, 72, 73, 74, 75, 79, 80, 81, 82, 83, 136, 137,
+})
+_MSH_HEX_TYPES: frozenset[int] = frozenset({
+    5, 12, 17, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105,
+})
+_MSH_PRISM_TYPES: frozenset[int] = frozenset({
+    6, 13, 18, 90, 91, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117,
+})
+_MSH_PYR_TYPES: frozenset[int] = frozenset({
+    7, 14, 19, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131,
+})
+
+_MSH_DIM: dict[int, int] = {
+    15: 0, 133: 0,
+    84: 1, **{t: 1 for t in _MSH_LINE_TYPES},
+    85: 2, 86: 2, **{t: 2 for t in _MSH_TRI_TYPES | _MSH_QUAD_TYPES},
+    87: 3, 88: 3, 89: 3, 132: 3, 140: 3,
+    **{t: 3 for t in _MSH_TET_TYPES | _MSH_HEX_TYPES | _MSH_PRISM_TYPES | _MSH_PYR_TYPES},
 }
 
 # Gmsh official second-order edge-to-midnode index triples (corner_a, corner_b, mid_node).
@@ -200,33 +251,29 @@ _SECOND_ORDER_EDGES: dict[int, tuple[tuple[int, int, int], ...]] = {
     11: ((0, 1, 4), (1, 2, 5), (2, 0, 6), (3, 0, 7), (2, 3, 8), (3, 1, 9)),
 }
 
-# Primary corner faces for face-adjacency connected-component analysis.
+# Primary corner faces for face-adjacency connected-component analysis and 3D boundary conformity.
 _ELEM_FACES: dict[int, tuple[tuple[int, ...], ...]] = {
-    2: ((0, 1), (1, 2), (2, 0)),
-    9: ((0, 1), (1, 2), (2, 0)),
-    3: ((0, 1), (1, 2), (2, 3), (3, 0)),
-    10: ((0, 1), (1, 2), (2, 3), (3, 0)),
-    16: ((0, 1), (1, 2), (2, 3), (3, 0)),
-    4: ((0, 1, 2), (0, 1, 3), (1, 2, 3), (0, 2, 3)),
-    11: ((0, 1, 2), (0, 1, 3), (1, 2, 3), (0, 2, 3)),
-    29: ((0, 1, 2), (0, 1, 3), (1, 2, 3), (0, 2, 3)),
-    30: ((0, 1, 2), (0, 1, 3), (1, 2, 3), (0, 2, 3)),
-    31: ((0, 1, 2), (0, 1, 3), (1, 2, 3), (0, 2, 3)),
-    5: ((0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)),
-    12: ((0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)),
-    17: ((0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)),
-    6: ((0, 1, 2), (3, 4, 5), (0, 1, 4, 3), (1, 2, 5, 4), (2, 0, 3, 5)),
-    13: ((0, 1, 2), (3, 4, 5), (0, 1, 4, 3), (1, 2, 5, 4), (2, 0, 3, 5)),
-    18: ((0, 1, 2), (3, 4, 5), (0, 1, 4, 3), (1, 2, 5, 4), (2, 0, 3, 5)),
-    7: ((0, 1, 2, 3), (0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)),
-    14: ((0, 1, 2, 3), (0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)),
-    19: ((0, 1, 2, 3), (0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)),
+    **{t: ((0, 1), (1, 2), (2, 0)) for t in _MSH_TRI_TYPES},
+    **{t: ((0, 1), (1, 2), (2, 3), (3, 0)) for t in _MSH_QUAD_TYPES},
+    **{t: ((0, 1, 2), (0, 1, 3), (1, 2, 3), (0, 2, 3)) for t in _MSH_TET_TYPES},
+    **{
+        t: ((0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7))
+        for t in _MSH_HEX_TYPES
+    },
+    **{
+        t: ((0, 1, 2), (3, 4, 5), (0, 1, 4, 3), (1, 2, 5, 4), (2, 0, 3, 5))
+        for t in _MSH_PRISM_TYPES
+    },
+    **{
+        t: ((0, 1, 2, 3), (0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4))
+        for t in _MSH_PYR_TYPES
+    },
 }
 
 # Number of primary corner nodes for 2D surface element types (triangles=3, quads=4).
 _SURF_CORNER_COUNT: dict[int, int] = {
-    2: 3, 9: 3, 20: 3, 21: 3, 22: 3, 23: 3, 24: 3, 25: 3,
-    3: 4, 10: 4, 16: 4,
+    **{t: 3 for t in _MSH_TRI_TYPES},
+    **{t: 4 for t in _MSH_QUAD_TYPES},
 }
 
 
@@ -328,16 +375,16 @@ def _tet10_min_jacobian(pts: list[tuple[float, float, float]]) -> float:
 
 
 def _elem_measure(etype: int, ns: list[int], nodes: dict[int, tuple[float, float, float]]) -> float:
-    if etype in (1, 8, 26, 27, 28):
+    if etype in _MSH_LINE_TYPES:
         return math.dist(nodes[ns[0]], nodes[ns[1]])
-    if etype in (2, 9, 20, 21, 22, 23, 24, 25):
+    if etype in _MSH_TRI_TYPES:
         return _tri_area(nodes[ns[0]], nodes[ns[1]], nodes[ns[2]])
-    if etype in (3, 10, 16):
+    if etype in _MSH_QUAD_TYPES:
         p0, p1, p2, p3 = nodes[ns[0]], nodes[ns[1]], nodes[ns[2]], nodes[ns[3]]
         return _tri_area(p0, p1, p2) + _tri_area(p0, p2, p3)
-    if etype in (4, 11, 29, 30, 31):
+    if etype in _MSH_TET_TYPES:
         return _tet_vol(nodes[ns[0]], nodes[ns[1]], nodes[ns[2]], nodes[ns[3]])
-    if etype in (5, 12, 17):
+    if etype in _MSH_HEX_TYPES:
         p = [nodes[ns[k]] for k in range(8)]
         return (
             _tet_vol(p[0], p[1], p[3], p[4])
@@ -346,10 +393,10 @@ def _elem_measure(etype: int, ns: list[int], nodes: dict[int, tuple[float, float
             + _tet_vol(p[3], p[4], p[6], p[7])
             + _tet_vol(p[1], p[3], p[4], p[6])
         )
-    if etype in (6, 13, 18):
+    if etype in _MSH_PRISM_TYPES:
         p = [nodes[ns[k]] for k in range(6)]
         return _tet_vol(p[0], p[1], p[2], p[3]) + _tet_vol(p[1], p[2], p[3], p[4]) + _tet_vol(p[2], p[3], p[4], p[5])
-    if etype in (7, 14, 19):
+    if etype in _MSH_PYR_TYPES:
         p = [nodes[ns[k]] for k in range(5)]
         return _tet_vol(p[0], p[1], p[2], p[4]) + _tet_vol(p[0], p[2], p[3], p[4])
     return 0.0
@@ -868,9 +915,11 @@ def _parse_msh41_full(data: bytes) -> dict | None:
     if not nodes or not elem_counts:
         errors.append("missing nodes or elements")
 
-    # 3D boundary conformity: every 2D surface element bounding a 3D volume must conform to a 3D
-    # volume face (and any other 2D surface element may not duplicate 3D volume node coordinates
-    # without sharing node tags, catching disconnected boundary shells even if $Entities is stripped).
+    # 3D boundary conformity: every 2D surface element bounding a 3D volume (or whose centroid
+    # lies on/inside the 3D volume bounding box, even when omitted from $Entities volume bounding
+    # lists) must conform to a 3D volume face; any genuine standalone 2D surface outside the 3D
+    # volume bbox (e.g., mixed 2D+3D models like t2.geo) still may not duplicate 3D volume node
+    # coordinates without sharing node tags.
     if elements_by_dim.get(3) and surf_elems_with_ent:
         vol_faces: set[tuple[int, ...]] = set()
         vol_nodes: set[int] = set()
@@ -880,75 +929,97 @@ def _parse_msh41_full(data: bytes) -> dict | None:
             if faces:
                 for f in faces:
                     vol_faces.add(tuple(sorted(ns[k] for k in f)))
-        has_vol_bnd_topology = bool(vol_bound_surfs or part_vol_bound_surfs)
-        nonconf_surf = 0
-        extra_surf_nodes: set[int] = set()
-        for etag_ent, etype, ns in surf_elems_with_ent:
-            nc = _SURF_CORNER_COUNT.get(etype)
-            if nc is None or len(ns) < nc:
-                continue
-            if tuple(sorted(ns[:nc])) in vol_faces:
-                continue
-            p_dim, p_tag = part_parent.get((2, etag_ent), (-1, -1))
-            is_vol_bound = (
-                (not has_vol_bnd_topology)
-                or (etag_ent in vol_bound_surfs)
-                or (etag_ent in part_vol_bound_surfs)
-                or (p_dim == 2 and p_tag in vol_bound_surfs)
-            )
-            if is_vol_bound:
-                nonconf_surf += 1
-            else:
-                for nid in ns:
-                    if nid not in vol_nodes:
-                        extra_surf_nodes.add(nid)
-        if nonconf_surf > 0:
-            errors.append(
-                f"{nonconf_surf} of {len(surf_elems_with_ent)} dim-2 surface element(s) "
-                f"are disconnected/non-conforming to 3D volume faces"
-            )
-        if extra_surf_nodes and vol_nodes:
-            vxs = [nodes[nid][0] for nid in vol_nodes]
-            vys = [nodes[nid][1] for nid in vol_nodes]
-            vzs = [nodes[nid][2] for nid in vol_nodes]
-            vdiag = max(
-                1e-9,
-                math.dist((min(vxs), min(vys), min(vzs)), (max(vxs), max(vys), max(vzs))),
-            )
-            coinc_tol = max(1e-7, 1e-5 * vdiag)
-            cell = max(1e-6, coinc_tol * 10.0)
-            vgrid: dict[tuple[int, int, int], list[int]] = {}
+        if vol_faces and vol_nodes:
+            vxmin = vymin = vzmin = math.inf
+            vxmax = vymax = vzmax = -math.inf
             for vid in vol_nodes:
                 vx, vy, vz = nodes[vid]
-                vgrid.setdefault(
-                    (int(math.floor(vx / cell)), int(math.floor(vy / cell)), int(math.floor(vz / cell))),
-                    [],
-                ).append(vid)
-            dup_bnd_nodes = 0
-            for sid in extra_surf_nodes:
-                sp = nodes[sid]
-                gx, gy, gz = int(math.floor(sp[0] / cell)), int(math.floor(sp[1] / cell)), int(math.floor(sp[2] / cell))
-                matched = False
-                for dx in (-1, 0, 1):
-                    for dy in (-1, 0, 1):
-                        for dz in (-1, 0, 1):
-                            for vid in vgrid.get((gx + dx, gy + dy, gz + dz), ()):
-                                if math.dist(sp, nodes[vid]) <= coinc_tol:
-                                    matched = True
+                if vx < vxmin:
+                    vxmin = vx
+                if vy < vymin:
+                    vymin = vy
+                if vz < vzmin:
+                    vzmin = vz
+                if vx > vxmax:
+                    vxmax = vx
+                if vy > vymax:
+                    vymax = vy
+                if vz > vzmax:
+                    vzmax = vz
+            vdiag = max(
+                1e-9,
+                math.dist((vxmin, vymin, vzmin), (vxmax, vymax, vzmax)),
+            )
+            coinc_tol = max(1e-7, 1e-5 * vdiag)
+            has_vol_bnd_topology = bool(vol_bound_surfs or part_vol_bound_surfs)
+            nonconf_surf = 0
+            extra_surf_nodes: set[int] = set()
+            for etag_ent, etype, ns in surf_elems_with_ent:
+                nc = _SURF_CORNER_COUNT.get(etype)
+                if nc is None or len(ns) < nc:
+                    continue
+                if tuple(sorted(ns[:nc])) in vol_faces:
+                    continue
+                p_dim, p_tag = part_parent.get((2, etag_ent), (-1, -1))
+                is_vol_bound = (
+                    (not has_vol_bnd_topology)
+                    or (etag_ent in vol_bound_surfs)
+                    or (etag_ent in part_vol_bound_surfs)
+                    or (p_dim == 2 and p_tag in vol_bound_surfs)
+                )
+                cx = sum(nodes[ns[k]][0] for k in range(nc)) / nc
+                cy = sum(nodes[ns[k]][1] for k in range(nc)) / nc
+                cz = sum(nodes[ns[k]][2] for k in range(nc)) / nc
+                in_vol_bbox = (
+                    vxmin - coinc_tol <= cx <= vxmax + coinc_tol
+                    and vymin - coinc_tol <= cy <= vymax + coinc_tol
+                    and vzmin - coinc_tol <= cz <= vzmax + coinc_tol
+                )
+                if is_vol_bound or in_vol_bbox:
+                    nonconf_surf += 1
+                if not is_vol_bound:
+                    for nid in ns:
+                        if nid not in vol_nodes:
+                            extra_surf_nodes.add(nid)
+            if nonconf_surf > 0:
+                errors.append(
+                    f"{nonconf_surf} of {len(surf_elems_with_ent)} dim-2 surface element(s) "
+                    f"are disconnected/non-conforming to 3D volume faces"
+                )
+            if extra_surf_nodes:
+                cell = max(1e-6, coinc_tol * 10.0)
+                vgrid: dict[tuple[int, int, int], list[int]] = {}
+                for vid in vol_nodes:
+                    vx, vy, vz = nodes[vid]
+                    vgrid.setdefault(
+                        (int(math.floor(vx / cell)), int(math.floor(vy / cell)), int(math.floor(vz / cell))),
+                        [],
+                    ).append(vid)
+                dup_bnd_nodes = 0
+                for sid in extra_surf_nodes:
+                    sp = nodes[sid]
+                    gx, gy, gz = int(math.floor(sp[0] / cell)), int(math.floor(sp[1] / cell)), int(math.floor(sp[2] / cell))
+                    matched = False
+                    for dx in (-1, 0, 1):
+                        for dy in (-1, 0, 1):
+                            for dz in (-1, 0, 1):
+                                for vid in vgrid.get((gx + dx, gy + dy, gz + dz), ()):
+                                    if math.dist(sp, nodes[vid]) <= coinc_tol:
+                                        matched = True
+                                        break
+                                if matched:
                                     break
                             if matched:
                                 break
                         if matched:
                             break
                     if matched:
-                        break
-                if matched:
-                    dup_bnd_nodes += 1
-            if dup_bnd_nodes > 0:
-                errors.append(
-                    f"{dup_bnd_nodes} disconnected dim-2 surface node(s) duplicate 3D volume "
-                    f"node coordinates without sharing node tags"
-                )
+                        dup_bnd_nodes += 1
+                if dup_bnd_nodes > 0:
+                    errors.append(
+                        f"{dup_bnd_nodes} disconnected dim-2 surface node(s) duplicate 3D volume "
+                        f"node coordinates without sharing node tags"
+                    )
 
     # Partition ownership & connectivity check on highest-dimension elements
     part_elem_counts: dict[int, int] = {}
@@ -1043,8 +1114,9 @@ _UNV_ARITY: dict[int, int] = {
 }
 
 # MSH 4.1 element types that Gmsh exports into Abaqus *ELEMENT (.inp) and UNV dataset 2412 (.unv).
-# Dim-0 point elements (type 15) are never written to *ELEMENT or dataset 2412; pyramids are supported in INP only.
-_MSH_EXPORTABLE_INP: set[int] = {1, 8, 2, 9, 3, 16, 4, 11, 5, 17, 6, 18, 7, 19}
+# Dim-0 point elements (type 15) are never written to *ELEMENT or dataset 2412; pyramids, 9-node
+# quads (type 10 -> M3D9), and 27-node hexes (type 12 -> C3D27) are supported in INP only.
+_MSH_EXPORTABLE_INP: set[int] = {1, 8, 2, 9, 3, 10, 16, 4, 11, 5, 12, 17, 6, 18, 7, 19}
 _MSH_EXPORTABLE_UNV: set[int] = {1, 8, 2, 9, 3, 16, 4, 11, 5, 17, 6, 18}
 
 

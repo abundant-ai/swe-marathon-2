@@ -1660,6 +1660,165 @@ def test_imgcheck_foreground_rgb_color_check_and_numpy_stdlib_parity(tmp_path, m
         assert (rc_std, msg_std) == np_results[name], f"{name}: stdlib {(rc_std, msg_std)} != numpy {np_results[name]}"
 
 
+def test_xcheck_enforces_inp_quad9_and_hex27_completeness(tmp_path):
+    # Gmsh 27-node hex (type 12) + conforming 9-node bottom face quad (type 10)
+    hex27_coords = [
+        # 8 corners
+        (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0),
+        (0.0, 0.0, 1.0), (1.0, 0.0, 1.0), (1.0, 1.0, 1.0), (0.0, 1.0, 1.0),
+        # 12 edge midpoints
+        (0.5, 0.0, 0.0), (0.0, 0.5, 0.0), (0.0, 0.0, 0.5), (1.0, 0.5, 0.0),
+        (1.0, 0.0, 0.5), (0.5, 1.0, 0.0), (1.0, 1.0, 0.5), (0.0, 1.0, 0.5),
+        (0.5, 0.0, 1.0), (0.0, 0.5, 1.0), (1.0, 0.5, 1.0), (0.5, 1.0, 1.0),
+        # 6 face centers + 1 volume center
+        (0.5, 0.5, 0.0), (0.5, 0.0, 0.5), (0.0, 0.5, 0.5),
+        (1.0, 0.5, 0.5), (0.5, 1.0, 0.5), (0.5, 0.5, 1.0), (0.5, 0.5, 0.5),
+    ]
+    node_ids = "\n".join(str(k) for k in range(1, 28))
+    node_xyz = "\n".join(f"{x} {y} {z}" for x, y, z in hex27_coords)
+    # Bottom face quad9 uses corners 1..4, edge mids 9, 12, 14, 10, face center 21
+    q9_nodes = "1 2 3 4 9 12 14 10 21"
+    h27_nodes = " ".join(str(k) for k in range(1, 28))
+    msh_p = tmp_path / "hex27.msh"
+    msh_p.write_text(
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        f"$Nodes\n1 27 1 27\n3 1 0 27\n{node_ids}\n{node_xyz}\n$EndNodes\n"
+        "$Elements\n2 2 1 2\n"
+        f"2 1 10 1\n1 {q9_nodes}\n"
+        f"3 1 12 1\n2 {h27_nodes}\n"
+        "$EndElements\n"
+    )
+    assert inspect_tool._msh41_summary(msh_p.read_bytes())["valid"] is True
+
+    inp_nodes = "*NODE\n" + "\n".join(f"{k}, {x}, {y}, {z}" for k, (x, y, z) in enumerate(hex27_coords, 1)) + "\n"
+    inp_q9 = "*ELEMENT, type=M3D9\n1, 1, 2, 3, 4, 9, 12, 14, 10, 21\n"
+    # Gmsh wraps long *ELEMENT rows at 16 entries with a trailing comma
+    inp_h27 = (
+        "*ELEMENT, type=C3D27\n"
+        "2, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,\n"
+        "16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27\n"
+    )
+
+    # Complete INP (both M3D9 and C3D27) -> PASS
+    inp_ok = tmp_path / "hex27_ok.inp"
+    inp_ok.write_text(inp_nodes + inp_q9 + inp_h27)
+    rc_ok, msg_ok = inspect_tool.xcheck_files(msh_p, inp_ok)
+    assert rc_ok == 0 and "OK: xcheck passed" in msg_ok
+
+    # INP missing 3D C3D27 element (only M3D9 written) -> FAIL
+    inp_no_hex = tmp_path / "hex27_no_hex.inp"
+    inp_no_hex.write_text(inp_nodes + inp_q9)
+    rc_nh, msg_nh = inspect_tool.xcheck_files(msh_p, inp_no_hex)
+    assert rc_nh == 1 and "dim-3 matched: 0 vs expected 1" in msg_nh
+
+    # INP missing 2D M3D9 element (only C3D27 written) -> FAIL
+    inp_no_quad = tmp_path / "hex27_no_quad.inp"
+    inp_no_quad.write_text(inp_nodes + inp_h27)
+    rc_nq, msg_nq = inspect_tool.xcheck_files(msh_p, inp_no_quad)
+    assert rc_nq == 1 and "dim-2 matched: 0 vs expected 1" in msg_nq
+
+
+def test_msh41_supports_complete_official_element_table_and_rejects_bogus_types():
+    def _single_elem_msh(dim: int, etype: int, arity: int) -> bytes:
+        nids = "\n".join(str(k) for k in range(1, arity + 1))
+        coords = "\n".join(f"{k * 0.1:.3f} {(k % 7) * 0.1:.3f} {(k // 7) * 0.1:.3f}" for k in range(1, arity + 1))
+        conn = " ".join(str(k) for k in range(1, arity + 1))
+        return (
+            "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+            f"$Nodes\n1 {arity} 1 {arity}\n{dim} 1 0 {arity}\n{nids}\n{coords}\n$EndNodes\n"
+            f"$Elements\n1 1 1 1\n{dim} 1 {etype} 1\n1 {conn}\n$EndElements\n"
+        ).encode()
+
+    # Representative higher-order official Gmsh MSH 4.1 element types across all dims
+    for dim, etype, arity in [
+        (1, 62, 7),    # MSH_LIN_7
+        (2, 36, 16),   # MSH_QUA_16
+        (2, 42, 28),   # MSH_TRI_28
+        (3, 71, 84),   # MSH_TET_84
+        (3, 90, 40),   # MSH_PRI_40
+        (3, 92, 64),   # MSH_HEX_64
+        (3, 118, 30),  # MSH_PYR_30
+        (3, 137, 16),  # MSH_TET_16
+    ]:
+        s_ok = inspect_tool._msh41_summary(_single_elem_msh(dim, etype, arity))
+        assert s_ok is not None and s_ok["valid"] is True, f"type {etype} failed: {s_ok}"
+        # Wrong arity for a known high-order type must still fail
+        s_bad_ar = inspect_tool._msh41_summary(_single_elem_msh(dim, etype, arity - 1))
+        assert s_bad_ar is not None and s_bad_ar["valid"] is False
+        assert any(f"type {etype} arity" in e for e in s_bad_ar["errors"])
+
+    # Bogus/unallocated MSH element type codes must still be rejected cleanly
+    for bad_type in (0, 76, 999, 9999):
+        s_unk = inspect_tool._msh41_summary(_single_elem_msh(3, bad_type, 4))
+        assert s_unk is not None and s_unk["valid"] is False
+        assert any(f"unknown/unsupported element type {bad_type}" in e for e in s_unk["errors"])
+
+
+def test_msh41_rejects_nonconforming_physical_surface_omitted_from_entities():
+    # Independently triangulated non-conforming contact surface on z=0 omitted from $Entities volume
+    # bounding list, with distinct vertex positions (zero shared tags and zero coincident vol nodes) -> INVALID
+    indep_contact = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        '$PhysicalNames\n2\n2 2 "contact"\n3 1 "sink"\n$EndPhysicalNames\n'
+        "$Entities\n0 0 2 1\n"
+        "1 0 0 0 1 1 0 1 2 0\n"
+        "2 0 0 0 1 1 1 0 0\n"
+        "1 0 0 0 1 1 1 1 1 1 2\n"
+        "$EndEntities\n"
+        "$Nodes\n1 7 1 7\n3 1 0 7\n1\n2\n3\n4\n5\n6\n7\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n"
+        "0.1 0.1 0\n0.8 0.1 0\n0.1 0.8 0\n"
+        "$EndNodes\n"
+        "$Elements\n2 2 1 2\n"
+        "2 1 2 1\n1 5 6 7\n"
+        "3 1 4 1\n2 1 2 3 4\n"
+        "$EndElements\n"
+    ).encode()
+    s_indep = inspect_tool._msh41_summary(indep_contact)
+    assert s_indep is not None and s_indep["valid"] is False
+    assert any("disconnected/non-conforming" in e for e in s_indep["errors"])
+
+    # Coarse non-conforming cap reusing ONLY 3D volume node tags (no extra_surf_nodes), omitted from $Entities -> INVALID
+    # Two tets split the z=0 face (1,2,3) along interior node 5=(0.5, 0.5, 0), so (1,2,3) is NOT in vol_faces.
+    reused_corner_cap = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        '$PhysicalNames\n2\n2 2 "contact"\n3 1 "sink"\n$EndPhysicalNames\n'
+        "$Entities\n0 0 2 1\n"
+        "1 0 0 0 1 1 0 1 2 0\n"
+        "2 0 0 0 1 1 1 0 0\n"
+        "1 0 0 0 1 1 1 1 1 1 2\n"
+        "$EndEntities\n"
+        "$Nodes\n1 5 1 5\n3 1 0 5\n1\n2\n3\n4\n5\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n0.5 0.5 0\n"
+        "$EndNodes\n"
+        "$Elements\n2 3 1 3\n"
+        "2 1 2 1\n1 1 2 3\n"
+        "3 1 4 2\n2 1 2 5 4\n3 1 5 3 4\n"
+        "$EndElements\n"
+    ).encode()
+    s_cap = inspect_tool._msh41_summary(reused_corner_cap)
+    assert s_cap is not None and s_cap["valid"] is False
+    assert any("disconnected/non-conforming" in e for e in s_cap["errors"])
+
+    # All valid harvest ASCII MSH 4.1 files (including mixed 2D+3D t2.geo meshes) must still pass 100%
+    harvest_root = Path(__file__).resolve().parents[1] / "scripts/harvest"
+    if harvest_root.is_dir():
+        invalid_names = {"msh41_bad_entities", "msh41_truncated_nodes", "msh41_unknown_node"}
+        checked = 0
+        for p in sorted(harvest_root.rglob("*.msh")):
+            data = p.read_bytes()
+            if not data.startswith((b"$MeshFormat\n4.1 0 ", b"$MeshFormat\r\n4.1 0 ")):
+                continue
+            s = inspect_tool._msh41_summary(data)
+            if p.parent.name in invalid_names:
+                assert s is not None and s["valid"] is False
+            else:
+                assert s is not None and s["valid"] is True, f"{p}: {s}"
+                checked += 1
+        assert checked == 23
+
+
+
 
 
 
