@@ -12313,3 +12313,78 @@ def test_aud005_dark_oblique_traces_aud009_mc_noise_and_subpixel_shifts():
         p2 = _to_png(f2.resize((480, 270), Image.Resampling.LANCZOS))
         assert M.compare_image(p0, p2) is None, f"ang={ang} 0 vs 0.5px"
         assert M.compare_image(p2, p0) is None, f"ang={ang} 0.5px vs 0"
+
+
+def test_aud005_probe18_split_column_traces_and_aud009_1080p_mc_noise():
+    """AUD-005 (Probe #18 boundary-centered 1px traces split 50/50 across 2 pixel columns,
+    under both LANCZOS and BOX) + AUD-009 (Probe #10 1920x1080 binomial(12, 0.5) lighting
+    noise & ±11 noise)."""
+    from PIL import Image, ImageDraw
+
+    def _to_png(im: Image.Image) -> bytes:
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        return buf.getvalue()
+
+    # 1. Probe #18: boundary-centered (phase=0) and pixel-centered (phase=2) 1px traces
+    #    under both LANCZOS and BOX MUST FAIL for both relocation (0 vs 1) & deletion (0 vs 2).
+    for phase in (0, 2):
+        raws = []
+        for n in range(3):
+            a = Image.new("RGB", (1920, 1080), "#dedede")
+            d = ImageDraw.Draw(a)
+            d.rounded_rectangle((100, 100, 1820, 980), 40, "#245f2c")
+            for x in range(160 + phase, 1760, 24):
+                for j, y in enumerate(range(160, 929, 192)):
+                    if j % 2 == n and j < 4:
+                        d.rectangle((x - 2, y, x + 1, y + 192), "#12432c")
+                    d.ellipse((x - 8, y - 8, x + 7, y + 7), "gold")
+            raws.append(a)
+        for resample in (Image.Resampling.LANCZOS, Image.Resampling.BOX):
+            pngs = [_to_png(im.resize((480, 270), resample)) for im in raws]
+            for i, j in ((0, 1), (1, 0), (0, 2), (2, 0)):
+                assert M.compare_image(pngs[i], pngs[j]) is not None, (
+                    f"phase={phase} {resample} {i}->{j}"
+                )
+        # Positive control: BOX vs LANCZOS on the same phase MUST PASS both ways.
+        p_l = _to_png(raws[0].resize((480, 270), Image.Resampling.LANCZOS))
+        p_b = _to_png(raws[0].resize((480, 270), Image.Resampling.BOX))
+        assert M.compare_image(p_l, p_b) is None
+        assert M.compare_image(p_b, p_l) is None
+
+    # 2. AUD-009 Probe #10: full HD 1920x1080 binomial(12, 0.5) lighting noise & ±11 noise PASS.
+    hd = Image.new("RGB", (1920, 1080), "#888888")
+    dhd = ImageDraw.Draw(hd)
+    dhd.rounded_rectangle((25, 25, 1895, 1055), 10, "#245f2c")
+    for x in range(40, 1880, 24):
+        for y in range(40, 1020, 48):
+            dhd.line((x, y, x, y + 24), "#12432c")
+            dhd.ellipse((x - 3, y - 3, x + 3, y + 3), "gold")
+    hd_arr = np.array(hd, float)
+    hd_bin = []
+    for seed in (1, 2, 3):
+        b = hd_arr.copy()
+        b[35:-35, 35:-35] *= (
+            0.75
+            + 0.5 * np.random.default_rng(seed).binomial(12, 0.5, (1010, 1850, 1)) / 12
+        )
+        hd_bin.append(_to_png(Image.fromarray(b.round().clip(0, 255).astype("uint8"))))
+    assert M.compare_image(hd_bin[0], hd_bin[1]) is None
+    assert M.compare_image(hd_bin[0], hd_bin[2]) is None
+    r1, r2 = np.random.default_rng(1), np.random.default_rng(2)
+    hd_i16 = np.asarray(hd, np.int16)
+    hd_n1 = _to_png(
+        Image.fromarray(
+            np.clip(hd_i16 + r1.integers(-11, 12, size=hd_i16.shape), 0, 255).astype(
+                np.uint8
+            )
+        )
+    )
+    hd_n2 = _to_png(
+        Image.fromarray(
+            np.clip(hd_i16 + r2.integers(-11, 12, size=hd_i16.shape), 0, 255).astype(
+                np.uint8
+            )
+        )
+    )
+    assert M.compare_image(hd_n1, hd_n2) is None

@@ -2464,6 +2464,15 @@ STROKE_COMP_MIN_SIZE = (
 STROKE_COMP_MIN_MEAN = (
     18.0  # minimum mean signed residual across a qualifying stroke component
 )
+STROKE_SPLIT_PX_THRESH = (
+    11.0  # per-pixel threshold for boundary-centered 1px traces split across 2 columns
+)
+STROKE_SPLIT_MIN_SIZE = (
+    24  # minimum 8-connected component size for lower-contrast split-column strokes
+)
+STROKE_SPLIT_MIN_MEAN = (
+    13.0  # minimum mean signed residual for lower-contrast split-column strokes
+)
 STROKE_COMP_FLAT_STD = (
     9.0  # max 5x5 per-channel std on either image for flat-background gating
 )
@@ -2731,18 +2740,32 @@ def _smoothed_residual_check(
     raw_clipped = np.clip(ca_adj - cb_c, -SIGNED_RESIDUAL_CLIP, SIGNED_RESIDUAL_CLIP)
     h, w = ca_c.shape[:2]
     min_stroke_px = max(STROKE_COMP_MIN_PIXELS, int(STROKE_COMP_AREA_SHARE * h * w))
-    if (
-        int((np.abs(raw_clipped).max(axis=-1) > STROKE_COMP_PX_THRESH).sum())
-        >= min_stroke_px
-    ):
+    max_raw = np.abs(raw_clipped).max(axis=-1)
+    if int((max_raw > STROKE_SPLIT_PX_THRESH).sum()) >= min_stroke_px:
         # Angle-agnostic, polarity-symmetric 8-connected same-sign thin-stroke check over
-        # flat backgrounds (5x5 std <= 9 on either side): catches bright or dark 1 px traces
-        # at any slope (vertical, horizontal, diagonal, 24:48 oblique, curved) while staying
-        # near 0 on independent binomial/MC lighting noise, AA filter changes, and shifts.
+        # flat backgrounds (5x5 std <= 9 on either side):
+        # - Tier 1 (px > 15, size >= 10, mean >= 18): catches pixel-centered bright/dark
+        #   1 px traces at any slope (vertical, horizontal, diagonal, 24:48 oblique).
+        # - Tier 2 (px > 11, size >= 24, mean >= 13): catches boundary-centered 1 px traces
+        #   split 50/50 across two adjacent columns (Lanczos ~16 / BOX ~14 per column)
+        #   while staying far below area-scaled floor on 1080p binomial/±11 lighting noise.
         flat_any = (_box5_std(ca_adj) <= STROKE_COMP_FLAT_STD) | (
             _box5_std(cb_c) <= STROKE_COMP_FLAT_STD
         )
-        n_stroke = _connected_stroke_pixels(raw_clipped, flat_any)
+        n_stroke = 0
+        if int((max_raw > STROKE_COMP_PX_THRESH).sum()) >= min_stroke_px:
+            n_stroke = _connected_stroke_pixels(raw_clipped, flat_any)
+        if n_stroke < min_stroke_px:
+            n_stroke = max(
+                n_stroke,
+                _connected_stroke_pixels(
+                    raw_clipped,
+                    flat_any,
+                    px_thr=STROKE_SPLIT_PX_THRESH,
+                    min_comp=STROKE_SPLIT_MIN_SIZE,
+                    min_mean=STROKE_SPLIT_MIN_MEAN,
+                ),
+            )
         if n_stroke >= min_stroke_px:
             return (
                 f"image has unmatched thin connected stroke features "
@@ -2751,7 +2774,10 @@ def _smoothed_residual_check(
 
     s3 = _box3_mean(raw_clipped)
     best_exc = _one_sided_excess(s3, SIGNED_RESIDUAL_THRESH)
-    if best_exc < SIGNED_RESIDUAL_MIN_EXCESS and h >= 16 and w >= 16:
+    min_signed_exc = max(
+        SIGNED_RESIDUAL_MIN_EXCESS, int(STROKE_COMP_AREA_SHARE * h * w)
+    )
+    if best_exc < min_signed_exc and h >= 16 and w >= 16:
         base_mask = fg if fg.any() else np.ones((h, w), dtype=bool)
         padded = np.pad(
             base_mask, ((3, 3), (3, 3)), mode="constant", constant_values=False
@@ -2772,25 +2798,26 @@ def _smoothed_residual_check(
                 best_exc = max(
                     best_exc, _one_sided_excess(half, SIGNED_RESIDUAL_THRESH)
                 )
-    if best_exc >= SIGNED_RESIDUAL_MIN_EXCESS:
+    if best_exc >= min_signed_exc:
         return (
             f"image has systematic one-sided feature difference "
             f"({best_exc} excess smoothed pixels)"
         )
 
+    min_shift_total = max(SHIFT_INTERVAL_MIN_TOTAL, int(STROKE_COMP_AREA_SHARE * h * w))
     s3_mask = np.abs(s3).max(axis=-1) > SHIFT_INTERVAL_S3_GATE
-    if int(s3_mask.sum()) >= SHIFT_INTERVAL_MIN_TOTAL:
+    if int(s3_mask.sum()) >= min_shift_total:
         best_local = 0
         for dist in (
             _shift_interval_dist(ca_adj, cb_c),
             _shift_interval_dist(cb_c, ca_adj),
         ):
             m = s3_mask & (dist > SHIFT_INTERVAL_THRESH)
-            if int(m.sum()) >= SHIFT_INTERVAL_MIN_TOTAL:
+            if int(m.sum()) >= min_shift_total:
                 best_local = max(
                     best_local, _large_component_pixels(m, SHIFT_INTERVAL_MIN_COMP)
                 )
-        if best_local >= SHIFT_INTERVAL_MIN_TOTAL:
+        if best_local >= min_shift_total:
             return (
                 f"image has coherent unmatched local features "
                 f"({best_local} smoothed shift-interval pixels)"
