@@ -267,8 +267,69 @@ def _cmd_check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int
     try:
         params = _parse_params(args.params) if args.params else {}
     except (OSError, TypeError, ValueError) as exc:
+        err_report = {
+            "task": task.name,
+            "task_kind": "cua" if has_cua_rubric(task) else "cli",
+            "revision": "blocked",
+            "params": {},
+            "model": args.model,
+            "image": None,
+            "scoped": bool(args.criterion),
+            "selected_criteria": sorted(set(args.criterion)) if args.criterion else [],
+            "overall": "INCOMPLETE",
+            "preflight_status": "SKIPPED",
+            "audit_status": "SKIPPED",
+            "review_status": "SKIPPED",
+            "review_mode": None,
+            "calibration_status": "SKIPPED",
+            "error": str(exc),
+            "lint_error": None,
+            "preflight": {"status": "SKIPPED", "checks": []},
+            "audit_error": None,
+            "audit_summary": None,
+            "coverage_error": None,
+            "coverage_summary": None,
+            "findings": [],
+            "workflows": [],
+            "sessions": [],
+            "source_coverage": [],
+            "calibration": None,
+            "proposed_challenges": {},
+        }
+        in_task_src = any(
+            report_dir.resolve().is_relative_to((task / folder).resolve())
+            for folder in ("tests", "checks", "environment", "solution")
+        )
+        if not in_task_src and report_dir.exists():
+            prior_file = report_dir / "report.json"
+            can_update = True
+            if prior_file.is_file():
+                try:
+                    prior_raw = json.loads(prior_file.read_bytes())
+                except (OSError, ValueError):
+                    prior_raw = None
+                if isinstance(prior_raw, dict) and prior_raw.get("task") != task.name:
+                    can_update = False
+                elif isinstance(prior_raw, dict) and isinstance(
+                    prior_raw.get("findings"), list
+                ):
+                    err_report["findings"] = [
+                        f
+                        for f in prior_raw["findings"]
+                        if isinstance(f, dict) and f.get("status") == "open"
+                    ]
+            if can_update:
+                try:
+                    prior_file.write_text(
+                        json.dumps(err_report, indent=2) + "\n", encoding="utf-8"
+                    )
+                    (report_dir / "report.md").write_text(
+                        render(err_report, markdown=True), encoding="utf-8"
+                    )
+                except OSError:
+                    pass
         if args.json:
-            print(json.dumps({"overall": "INCOMPLETE", "error": str(exc)}))
+            print(json.dumps(err_report))
         else:
             print(exc, file=sys.stderr)
         return 2

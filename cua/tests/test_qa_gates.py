@@ -1152,3 +1152,100 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_recheck(
         )
         == 2
     )
+
+    # 6. Invalid --params after a prior PASS overwrites the saved report with INCOMPLETE (no stale PASS).
+    assert (
+        qa_main(
+            [
+                "check",
+                str(task),
+                "--preflight-only",
+                "--params",
+                str(tmp_path / "missing-params.json"),
+                "--report",
+                str(out),
+            ]
+        )
+        == 2
+    )
+    rep_stale = json.loads((out / "report.json").read_text(encoding="utf-8"))
+    assert rep_stale["overall"] == "INCOMPLETE"
+    assert "missing-params.json" in (rep_stale.get("error") or "")
+    assert "INCOMPLETE" in (out / "report.md").read_text(encoding="utf-8")
+
+
+def test_calibration_bash_output_matches_production_middle_clip(tmp_path: Path) -> None:
+    from cua_verifier.qa.challenge import TaskRunConfig, grade_variant, task_run_config
+    from cua_verifier.schema import Criterion, SessionSpec
+    from cua_verifier.session import BashPolicy, run_guarded_bash
+
+    # Default judge_output_max_chars matches production BashPolicy (4000, not 12000).
+    assert (
+        TaskRunConfig().judge_output_max_chars
+        == BashPolicy().judge_output_max_chars
+        == 4000
+    )
+    assert task_run_config(tmp_path).judge_output_max_chars == 4000
+
+    # Long command output (7512 chars ending with RESULT: SAME) must keep the final result
+    # via production middle-clipping instead of head-truncating at judge_output_max_chars.
+    payload = ("X" * 7490 + "\nRESULT: SAME\n").encode("utf-8")
+    captured_judge_output: list[str] = []
+
+    async def fake_exec(cmd: str, limit: int = 12000) -> tuple[int, bytes]:
+        if cmd == "show check":
+            return 0, payload[:limit]
+        return 0, b""
+
+    import cua_verifier.qa.challenge as ch_mod
+
+    orig_run_cua = ch_mod.run_cua
+    orig_write = ch_mod.write_reward_outputs
+
+    async def fake_run_cua(target, rubric, out_dir, *, explorer, judge, policy, params):
+        res = await run_guarded_bash("show check", explorer.bash_policy)
+        captured_judge_output.append(
+            res.format_for_judge(explorer.bash_policy.judge_output_max_chars)
+        )
+        from cua_verifier.schema import CuaReport
+
+        return CuaReport(
+            backend="desktop",
+            explorer_model="m",
+            judge_model="m",
+            all_passed=True,
+            reward=1.0,
+            verdicts=[],
+            sessions=[],
+            provenance={"rubric_sha256": rubric.sha256},
+        )
+
+    ch_mod.run_cua = fake_run_cua
+    ch_mod.write_reward_outputs = lambda *a, **kw: 1.0
+    try:
+        sess = SessionSpec(
+            id="s1",
+            description="g",
+            criteria=[Criterion(id="c1", description="d")],
+        )
+        asyncio.run(
+            grade_variant(
+                fake_exec,
+                sess,
+                tmp_path / "run",
+                "test:m",
+                "true",
+                {},
+                allow=r"show check",
+                judge_output=[r"show check"],
+                run_config=TaskRunConfig(),
+            )
+        )
+    finally:
+        ch_mod.run_cua = orig_run_cua
+        ch_mod.write_reward_outputs = orig_write
+
+    assert len(captured_judge_output) == 1
+    out_txt = captured_judge_output[0]
+    assert "RESULT: SAME" in out_txt
+    assert len(out_txt) <= 4100

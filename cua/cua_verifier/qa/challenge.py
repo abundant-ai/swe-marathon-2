@@ -35,7 +35,12 @@ from cua_verifier.qa.models import (
     Variant,
 )
 from cua_verifier.schema import CuaReport, Rubric, SessionSpec, lint_task
-from cua_verifier.session import BashPolicy, BashResult
+from cua_verifier.session import (
+    MAX_BASH_OUTPUT_BYTES,
+    BashPolicy,
+    BashResult,
+    truncate_bash_output,
+)
 from cua_verifier.target import AppTarget, TargetResetError
 
 
@@ -373,7 +378,7 @@ class TaskRunConfig:
     """Task-level CUA execution settings parsed from tests/cua/cua_stage.sh."""
 
     policy: Policy = field(default_factory=Policy)
-    judge_output_max_chars: int = 12_000
+    judge_output_max_chars: int = BashPolicy.judge_output_max_chars
     max_judge_shots: int = 16
     include_explorer_report: bool = False
     reset_cmd: str | None = None
@@ -492,7 +497,9 @@ def task_run_config(task: Path) -> TaskRunConfig:
     )
     return TaskRunConfig(
         policy=policy,
-        judge_output_max_chars=_int("--judge-bash-output-chars", 12_000, minimum=1),
+        judge_output_max_chars=_int(
+            "--judge-bash-output-chars", BashPolicy.judge_output_max_chars, minimum=1
+        ),
         max_judge_shots=_int(
             ("--max-judge-shots", "--max-judge-screenshots"), 16, minimum=1
         ),
@@ -564,13 +571,10 @@ async def grade_variant(
     async def shell(text: str, timeout: float) -> BashResult:
         try:
             async with asyncio.timeout(min(timeout, 60)):
-                rc_sh, raw = await execute(text, cfg.judge_output_max_chars + 1)
+                rc_sh, raw = await execute(text, MAX_BASH_OUTPUT_BYTES + 1)
         except TimeoutError:
             return BashResult("", "Command timed out", 124)
-        limit = cfg.judge_output_max_chars
-        return BashResult(
-            raw[:limit].decode(errors="replace"), "", rc_sh, truncated=len(raw) > limit
-        )
+        return truncate_bash_output(raw, b"", rc_sh)
 
     policy = BashPolicy(
         enabled=bool(allow),

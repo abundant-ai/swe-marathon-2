@@ -34,7 +34,8 @@ _SECRET_ENV_RE = re.compile(
     r"KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|LOGFIRE", re.IGNORECASE
 )
 _SAFE_LABEL_RE = re.compile(r"[^a-zA-Z0-9_-]+")
-_MAX_BASH_OUTPUT_BYTES = 10_000
+MAX_BASH_OUTPUT_BYTES = 10_000
+_MAX_BASH_OUTPUT_BYTES = MAX_BASH_OUTPUT_BYTES
 _MAX_JUDGED_COMMAND_CHARS = 2_000
 _USER_ENV_PASSTHROUGH = ("DISPLAY", "LANG", "LC_ALL", "TZ")
 _USER_PATH = "/usr/local/bin:/usr/bin:/bin"
@@ -356,6 +357,21 @@ def user_command(user: str, command: str) -> tuple[list[str], dict[str, str], st
     return argv, env, cwd
 
 
+def truncate_bash_output(
+    raw_out: bytes, raw_err: bytes, return_code: int
+) -> BashResult:
+    """Apply production's byte cap and UTF-8 decoding to raw bash streams."""
+    truncated = (
+        len(raw_out) > MAX_BASH_OUTPUT_BYTES or len(raw_err) > MAX_BASH_OUTPUT_BYTES
+    )
+    return BashResult(
+        stdout=raw_out[:MAX_BASH_OUTPUT_BYTES].decode("utf-8", errors="replace"),
+        stderr=raw_err[:MAX_BASH_OUTPUT_BYTES].decode("utf-8", errors="replace"),
+        return_code=return_code,
+        truncated=truncated,
+    )
+
+
 async def run_guarded_bash(
     command: str,
     policy: BashPolicy,
@@ -408,14 +424,8 @@ async def run_guarded_bash(
             return_code=124,
         )
 
-    truncated = (
-        len(raw_out) > _MAX_BASH_OUTPUT_BYTES or len(raw_err) > _MAX_BASH_OUTPUT_BYTES
-    )
-    stdout = raw_out[:_MAX_BASH_OUTPUT_BYTES].decode("utf-8", errors="replace")
-    stderr = raw_err[:_MAX_BASH_OUTPUT_BYTES].decode("utf-8", errors="replace")
-    return BashResult(
-        stdout=stdout,
-        stderr=stderr,
-        return_code=proc.returncode if proc.returncode is not None else -1,
-        truncated=truncated,
+    return truncate_bash_output(
+        raw_out,
+        raw_err,
+        proc.returncode if proc.returncode is not None else -1,
     )
