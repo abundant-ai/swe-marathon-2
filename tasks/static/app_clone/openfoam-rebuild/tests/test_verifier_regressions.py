@@ -2352,6 +2352,28 @@ def test_aud002_nonzero_mean_resolved_variation_rejects_flat_inverted_and_amplif
             ".6g",
             3.5,
         ),
+        (
+            "p7_two_plateaus_6g",
+            0.001
+            + np.where(
+                idx < 1280,
+                np.where(idx < 640, -0.0001, 0.0001),
+                0.0004 * np.sin(idx * np.pi / 128.0),
+            ),
+            ".6g",
+            3.5,
+        ),
+        (
+            "p7_two_plateaus_8e",
+            0.001
+            + np.where(
+                idx < 1280,
+                np.where(idx < 640, -0.0001, 0.0001),
+                0.0004 * np.sin(idx * np.pi / 128.0),
+            ),
+            ".8e",
+            3.5,
+        ),
     )
     for tag, x, fmt, amp in cases:
         gold = write_ascii_field(f"{tag}_gold", x, fmt)

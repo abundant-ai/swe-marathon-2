@@ -432,21 +432,11 @@ def _numbers(
                         g_std = g_norm / math.sqrt(g_rows_s.size)
                         u_arr = np.broadcast_to(np.asarray(units, dtype=float), g.shape)
                         u_rows = u_arr[finite_rows] if g.ndim > 1 else u_arr[finite]
-                        g_row_med = np.median(g_rows, axis=0, keepdims=True)
-                        varying_rows = (
-                            np.any(
-                                g_rows != g_row_med,
-                                axis=tuple(range(1, g_rows.ndim)),
-                            )
-                            if g_rows.ndim > 1
-                            else (g_rows != g_row_med)
-                        )
-                        u_sel = u_rows[varying_rows] if np.any(varying_rows) else u_rows
-                        u_fin = u_sel[np.isfinite(u_sel)]
-                        u_med = float(np.median(u_fin)) if u_fin.size else 0.0
+                        u_pos = u_rows[np.isfinite(u_rows) & (u_rows > 0.0)]
+                        u_base = float(u_pos.min()) if u_pos.size else 0.0
                         resolved_std_floor = max(
                             _COLLAPSE_MIN_GOLD_STD,
-                            _COLLAPSE_NOISE_UNIT_MULT * (u_med / g_rows_max),
+                            _COLLAPSE_NOISE_UNIT_MULT * (u_base / g_rows_max),
                         )
                         if g_std > resolved_std_floor:
                             c_centered: np.ndarray | None = None
