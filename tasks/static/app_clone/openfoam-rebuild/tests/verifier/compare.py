@@ -42,6 +42,8 @@ _COLLAPSE_SIG_REL = 1e-6
 _COLLAPSE_MIN_L1_RATIO = 0.5
 _COLLAPSE_MIN_L2_RATIO = 0.5
 _COLLAPSE_MIN_SIG_RATIO = 0.25
+_COLLAPSE_MIN_GOLD_STD = 1e-3
+_COLLAPSE_MIN_STD_RATIO = 0.05
 _BINARY_REL = 1e-12
 MAX_REPORTED = 20
 MAX_CANDIDATE_FOAM_BYTES = 512 << 20
@@ -224,6 +226,57 @@ def _numbers(
                             f"too many nonzero entries collapsed ({n_sig_c} of {n_sig_g} remain)",
                         )
                         return
+                    if g.ndim > 1:
+                        finite_rows = finite.all(axis=tuple(range(1, g.ndim)))
+                        g_rows = g[finite_rows]
+                        c_rows = c[finite_rows]
+                    else:
+                        g_rows = g_fin
+                        c_rows = c_fin
+                    if g_rows.shape[0] >= _COLLAPSE_MIN_SIG_COUNT:
+                        g_rows_max = float(np.abs(g_rows).max())
+                        if g_rows_max > 0.0:
+                            g_rows_s = g_rows / g_rows_max
+                            g_std = float(
+                                np.linalg.norm(
+                                    (
+                                        g_rows_s - g_rows_s.mean(axis=0, keepdims=True)
+                                    ).ravel()
+                                )
+                                / math.sqrt(g_rows_s.size)
+                            )
+                            if g_std > _COLLAPSE_MIN_GOLD_STD:
+                                if bool(np.all(c_rows == c_rows[0])):
+                                    c_std = 0.0
+                                else:
+                                    c_scale = float(np.abs(c_rows).max())
+                                    if c_scale == 0.0:
+                                        c_std = 0.0
+                                    else:
+                                        c_unit = c_rows / c_scale
+                                        c_std_unit = float(
+                                            np.linalg.norm(
+                                                (
+                                                    c_unit
+                                                    - c_unit.mean(axis=0, keepdims=True)
+                                                ).ravel()
+                                            )
+                                            / math.sqrt(c_unit.size)
+                                        )
+                                        if c_std_unit == 0.0:
+                                            c_std = 0.0
+                                        else:
+                                            with np.errstate(over="ignore"):
+                                                c_std = c_std_unit * (
+                                                    c_scale / g_rows_max
+                                                )
+                                std_ratio = c_std / g_std
+                                if std_ratio < _COLLAPSE_MIN_STD_RATIO:
+                                    res.fail(
+                                        path,
+                                        f"field variation collapsed (std ratio {std_ratio:.3g})",
+                                    )
+                                    return
 
 
 def _walk(

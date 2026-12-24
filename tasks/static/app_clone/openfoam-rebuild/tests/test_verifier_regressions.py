@@ -18,10 +18,10 @@ _TESTS_DIR = Path(__file__).resolve().parent
 if str(_TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(_TESTS_DIR))
 
-from verifier import compare as C  # noqa: E402
-from verifier import foamfile as ff  # noqa: E402
-from verifier import normalise as N  # noqa: E402
-from verifier import source as S  # noqa: E402
+from verifier import compare as C
+from verifier import foamfile as ff
+from verifier import normalise as N
+from verifier import source as S
 
 
 def _make_gzip_with_fextra(payload: bytes, extra: bytes) -> bytes:
@@ -890,12 +890,14 @@ def test_calibrated_stochastic_arrays_reject_collapse_and_pass_valid_mdinitialis
         / "scripts/generate/cases/options_a/mdFoam_options/0.orig/lagrangian/moleculeCloud"
     )
     if (md_dir / "Q").is_file():
-        q_gold = [v for k, v in ff.read(md_dir / "Q").entries if k is None][0][1].data
-        v_gold = [v for k, v in ff.read(md_dir / "v").entries if k is None][0][1].data
-        pi_gold = [v for k, v in ff.read(md_dir / "pi").entries if k is None][0][1].data
-        o1_gold = [v for k, v in ff.read(md_dir / "orientation1").entries if k is None][
-            0
-        ][1].data
+        q_gold = next(v for k, v in ff.read(md_dir / "Q").entries if k is None)[1].data
+        v_gold = next(v for k, v in ff.read(md_dir / "v").entries if k is None)[1].data
+        pi_gold = next(v for k, v in ff.read(md_dir / "pi").entries if k is None)[
+            1
+        ].data
+        o1_gold = next(
+            v for k, v in ff.read(md_dir / "orientation1").entries if k is None
+        )[1].data
         n = q_gold.shape[0]
     else:
         q_gold = _random_so3_batch(rng, n)
@@ -1075,3 +1077,160 @@ def test_calibrated_flux_arrays_reject_partial_wipe_and_preserve_valid_noise() -
         False,
     )
     assert res_units.ok
+
+
+def test_calibrated_arrays_reject_constant_distribution_collapse_and_allow_constant_gold(
+    tmp_path: Path,
+) -> None:
+    """Repeating a single non-zero particle or constant value fails on genuinely varying gold
+    arrays, while stochastic re-seedings and constant-by-design gold arrays pass."""
+    rng = np.random.default_rng(2026)
+    n = 891
+
+    md_dir = (
+        _TESTS_DIR.parent
+        / "scripts/generate/cases/options_a/mdFoam_options/0.orig/lagrangian/moleculeCloud"
+    )
+    if (md_dir / "Q").is_file():
+        q_gold = next(v for k, v in ff.read(md_dir / "Q").entries if k is None)[1].data
+        v_gold = next(v for k, v in ff.read(md_dir / "v").entries if k is None)[1].data
+        pi_gold = next(v for k, v in ff.read(md_dir / "pi").entries if k is None)[
+            1
+        ].data
+        o1_gold = next(
+            v for k, v in ff.read(md_dir / "orientation1").entries if k is None
+        )[1].data
+        n = q_gold.shape[0]
+    else:
+        q_gold = _random_so3_batch(rng, n)
+        o1_gold = q_gold[:, :3]
+        v_gold = rng.normal(0.0, 375.0, size=(n, 3))
+        pi_gold = rng.normal(0.0, 2.75e-34, size=(n, 3))
+
+    # 1. Repeating a single non-zero particle (or near-constant jitter) across all rows MUST fail
+    # even when L1/L2 norms and nonzero count match gold.
+    for label, g, tol in (
+        ("0/lagrangian/molecules/Q/-#1", q_gold, 20.0),
+        ("0/lagrangian/molecules/orientation1/-#1", o1_gold, 20.0),
+        ("0/lagrangian/molecules/v/-#1", v_gold, 20_000.0),
+        ("0/lagrangian/molecules/pi/-#1", pi_gold, 2e-32),
+    ):
+        tols = {label: tol}
+        rms_row = np.sqrt(np.mean(g**2, axis=0))
+        c_const = np.tile(rms_row, (g.shape[0], 1))
+        res_const = C.Result()
+        C._numbers(
+            label, g, c_const, 1e-12 * np.abs(g), tols, res_const, calibrating=False
+        )
+        assert not res_const.ok, label
+        assert "variation collapsed" in res_const.mismatches[0]
+
+        # Near-constant particle with tiny 1e-3 relative jitter MUST also fail.
+        c_near = c_const + rng.normal(0.0, 1e-3 * float(np.std(g)), size=g.shape)
+        res_near = C.Result()
+        C._numbers(
+            label, g, c_near, 1e-12 * np.abs(g), tols, res_near, calibrating=False
+        )
+        assert not res_near.ok, label
+        assert "variation collapsed" in res_near.mismatches[0]
+
+    # Repeating a single actual rotation matrix (with strong within-row variation) MUST fail.
+    res_q0 = C.Result()
+    C._numbers(
+        "0/lagrangian/molecules/Q/-#1",
+        q_gold,
+        np.tile(q_gold[0], (q_gold.shape[0], 1)),
+        1e-12 * np.abs(q_gold),
+        {"0/lagrangian/molecules/Q/-#1": 20.0},
+        res_q0,
+        calibrating=False,
+    )
+    assert not res_q0.ok
+    assert "variation collapsed" in res_q0.mismatches[0]
+
+    # 2. Genuine stochastic re-seedings across multiple seeds pass cleanly.
+    v_rms = float(np.sqrt(np.mean(v_gold**2)))
+    pi_rms = float(np.sqrt(np.mean(pi_gold**2)))
+    for seed in range(5):
+        srng = np.random.default_rng(100 + seed)
+        q_seed = _random_so3_batch(srng, n)
+        for label, g, c_seed, tol in (
+            ("0/lagrangian/molecules/Q/-#1", q_gold, q_seed, 20.0),
+            ("0/lagrangian/molecules/orientation1/-#1", o1_gold, q_seed[:, :3], 20.0),
+            (
+                "0/lagrangian/molecules/v/-#1",
+                v_gold,
+                srng.normal(0.0, v_rms, size=v_gold.shape),
+                20_000.0,
+            ),
+            (
+                "0/lagrangian/molecules/pi/-#1",
+                pi_gold,
+                srng.normal(0.0, pi_rms, size=pi_gold.shape),
+                2e-32,
+            ),
+        ):
+            res_seed = C.Result()
+            C._numbers(
+                label,
+                g,
+                c_seed,
+                1e-12 * np.abs(g),
+                {label: tol},
+                res_seed,
+                calibrating=False,
+            )
+            assert res_seed.ok, (seed, label, res_seed.mismatches)
+
+    # 3. 1D scalar array with genuine variation replaced by constant RMS scalar MUST fail.
+    s_gold = rng.normal(0.0, 2.0, size=64)
+    s_const = np.full_like(s_gold, float(np.sqrt(np.mean(s_gold**2))))
+    res_1d = C.Result()
+    C._numbers(
+        "0.1/p/internalField#3",
+        s_gold,
+        s_const,
+        1e-12,
+        {"0.1/p/internalField#3": 20.0},
+        res_1d,
+        False,
+    )
+    assert not res_1d.ok
+    assert "variation collapsed" in res_1d.mismatches[0]
+
+    # 4. Constant-by-design and near-constant gold arrays skip the variation guard.
+    for path, g_const, c_shifted, tol in (
+        ("const_1d", np.full(100, 5.0), np.full(100, 5.1), 0.5),
+        (
+            "const_2d",
+            np.tile(np.array([1.0, 2.0, 3.0]), (100, 1)),
+            np.tile(np.array([1.05, 2.05, 3.05]), (100, 1)),
+            0.5,
+        ),
+        (
+            "near_const_1d",
+            300.0 + rng.normal(0.0, 1e-3, size=100),
+            np.full(100, 300.0),
+            1.0,
+        ),
+    ):
+        res_c = C.Result()
+        C._numbers(path, g_const, c_shifted, 1e-12, {path: tol}, res_c, False)
+        assert res_c.ok, (path, res_c.mismatches)
+
+    # 5. End-to-end FoamFile compare_file rejects repeated constant particle vector.
+    hdr = "FoamFile { version 2.0; format ascii; class vectorField; object v; }\n"
+
+    def vec_str(arr: np.ndarray) -> str:
+        return " ".join(f"({x:.6g} {y:.6g} {z:.6g})" for x, y, z in arr)
+
+    ref_v = tmp_path / "v_ref_dist"
+    const_v = tmp_path / "v_const_dist"
+    v_sub = v_gold[:16]
+    v_rep = np.tile(np.sqrt(np.mean(v_sub**2, axis=0)), (16, 1))
+    ref_v.write_text(f"{hdr}16({vec_str(v_sub)})\n")
+    const_v.write_text(f"{hdr}16({vec_str(v_rep)})\n")
+    rel = "0/lagrangian/molecules/v"
+    res_e2e = C.compare_file(ref_v, const_v, tols={f"{rel}/-#1": 20_000.0}, prefix=rel)
+    assert not res_e2e.ok
+    assert "variation collapsed" in res_e2e.mismatches[0]
