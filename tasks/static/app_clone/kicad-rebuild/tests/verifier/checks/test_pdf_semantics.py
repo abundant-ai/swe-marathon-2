@@ -5,6 +5,7 @@ plus each corresponding `--exclude-pdf-*` CLI flag alongside page appearance."""
 from __future__ import annotations
 
 import json
+import math
 import os
 import pwd
 import re
@@ -15,6 +16,7 @@ import subprocess
 import tempfile
 import time
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 
 import numpy as np
@@ -33,9 +35,12 @@ FOOTPRINT_VALUE = "Resistor_SMD:R_0603"
 PDF_SEMANTICS_FAMILY = "sch-pdf-semantics"
 MAX_PDF_BYTES = 16 << 20
 PER_RUN_TIMEOUT = 30.0
-MIN_PAGE_DIM = 200
+MIN_PAGE_WIDTH = 400
+MIN_PAGE_HEIGHT = 250
 MIN_PAGE_INK_PIXELS = 200
+MAX_PAGE_INK_SHARE = 0.50
 MAX_VARIANT_MAE = 5.0
+MIN_PAGE_DIFF_PIXELS = 50
 
 _ROOT_UUID = "11111111-1111-4111-8111-111111111111"
 _SYM1_UUID = "22222222-2222-4222-8222-222222222222"
@@ -461,30 +466,89 @@ def _resolve_dest_page(
     return None
 
 
-_ANNOT_TEXT_KEYS = (
-    "/Contents",
-    "/T",
-    "/TU",
-    "/V",
-    "/Subj",
-    "/RC",
-    "/NM",
-    "/CA",
-    "/JS",
-    "/Popup",
-    "/A",
-    "/AA",
-    "/AP",
-    "/Opt",
-    "/Kids",
-    "/Next",
-)
+def _pdf_num(val, objects: dict[tuple[int, int], object]) -> float | None:
+    resolved = _pdf_resolve(val, objects)
+    if isinstance(resolved, bool):
+        return None
+    if isinstance(resolved, (int, float, Decimal)):
+        f = float(resolved)
+        return f if math.isfinite(f) and abs(f) < 1e9 else None
+    return None
 
 
-def _extract_annot_text(
-    annot: dict,
+def _pdf_rect(
+    val, objects: dict[tuple[int, int], object]
+) -> tuple[float, float, float, float] | None:
+    arr = _pdf_resolve(val, objects)
+    if not isinstance(arr, list) or len(arr) != 4:
+        return None
+    nums = [_pdf_num(x, objects) for x in arr]
+    if any(n is None for n in nums):
+        return None
+    x0, y0, x1, y1 = nums  # type: ignore[misc]
+    return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
+
+
+def _page_mediabox(
+    pdict: dict, objects: dict[tuple[int, int], object]
+) -> tuple[float, float, float, float] | None:
+    cur: dict | None = pdict
+    seen: set[int] = set()
+    for _ in range(16):
+        if cur is None or id(cur) in seen:
+            break
+        seen.add(id(cur))
+        box = _pdf_rect(cur.get("/MediaBox"), objects)
+        if box is not None:
+            return box
+        parent = _pdf_resolve(cur.get("/Parent"), objects)
+        cur = parent if isinstance(parent, dict) else None
+    return None
+
+
+def _has_usable_clickable_rect(
+    adict: dict,
+    mediabox: tuple[float, float, float, float] | None,
+    objects: dict[tuple[int, int], object],
+) -> bool:
+    """True if `adict` has a visible, positive-area `/Rect` intersecting the page bounds
+    (and not a degenerate zero-area or full-page catch-all overlay)."""
+    flags = _pdf_resolve(adict.get("/F"), objects)
+    if (
+        isinstance(flags, int)
+        and not isinstance(flags, bool)
+        and (flags & (1 | 2 | 32))
+    ):
+        return False
+    rect = _pdf_rect(adict.get("/Rect"), objects)
+    if rect is None:
+        return False
+    x0, y0, x1, y1 = rect
+    w, h = x1 - x0, y1 - y0
+    if w <= 0.0 or h <= 0.0:
+        return False
+    if mediabox is not None:
+        mx0, my0, mx1, my1 = mediabox
+        if x1 <= mx0 or x0 >= mx1 or y1 <= my0 or y0 >= my1:
+            return False
+        page_area = (mx1 - mx0) * (my1 - my0)
+        if page_area > 0.0 and (w * h) >= 0.5 * page_area:
+            return False
+    return True
+
+
+_POPUP_CONTENT_KEYS = ("/Contents", "/RC", "/Popup")
+_WIDGET_CONTENT_KEYS = ("/Contents", "/TU", "/V", "/Opt", "/A", "/AA", "/AP", "/Kids")
+_ACTION_KEYS = ("/A", "/AA", "/JS", "/Next")
+
+
+def _extract_keys_text(
+    root_val,
+    allowed_keys: tuple[str, ...],
     objects: dict[tuple[int, int], object],
     stream_budget: list[int],
+    *,
+    include_ap_states: bool = False,
 ) -> str:
     parts: list[str] = []
     seen_refs: set[tuple[int, int]] = set()
@@ -538,28 +602,71 @@ def _extract_annot_text(
                 "/Catalog",
             ):
                 return
-            for k in _ANNOT_TEXT_KEYS:
+            for k in allowed_keys:
                 if k in val:
                     _walk(val[k], depth + 1)
-            # Also follow AcroForm field /Parent (when not a Page) and appearance /N /R /D.
-            parent = val.get("/Parent")
-            if parent is not None:
-                p_obj = _pdf_resolve(parent, objects)
-                if isinstance(p_obj, dict) and any(
-                    fk in p_obj for fk in ("/FT", "/T", "/TU", "/Opt", "/V")
-                ):
-                    _walk(parent, depth + 1)
-            for ap_key in ("/N", "/R", "/D"):
-                if ap_key in val:
-                    ap_val = _pdf_resolve(val[ap_key], objects)
-                    if isinstance(ap_val, dict):
-                        for sub_v in ap_val.values():
-                            _walk(sub_v, depth + 1)
-                    else:
-                        _walk(ap_val, depth + 1)
+            if include_ap_states:
+                parent = val.get("/Parent")
+                if parent is not None:
+                    p_obj = _pdf_resolve(parent, objects)
+                    if isinstance(p_obj, dict) and any(
+                        fk in p_obj for fk in ("/FT", "/TU", "/Opt", "/V")
+                    ):
+                        _walk(parent, depth + 1)
+                for ap_key in ("/N", "/R", "/D"):
+                    if ap_key in val:
+                        ap_val = _pdf_resolve(val[ap_key], objects)
+                        if isinstance(ap_val, dict):
+                            for sub_v in ap_val.values():
+                                _walk(sub_v, depth + 1)
+                        else:
+                            _walk(ap_val, depth + 1)
 
-    _walk(annot, 0)
+    _walk(root_val, 0)
     return "\n".join(parts)
+
+
+def _has_js_action(adict: dict, objects: dict[tuple[int, int], object]) -> bool:
+    for ak in ("/A", "/AA"):
+        act = _pdf_resolve(adict.get(ak), objects)
+        if not isinstance(act, dict):
+            continue
+        candidates = (
+            [act] if ak == "/A" else [_pdf_resolve(v, objects) for v in act.values()]
+        )
+        for cand in candidates:
+            if not isinstance(cand, dict):
+                continue
+            s_obj = cand.get("/S")
+            if isinstance(s_obj, M._PdfName) and s_obj.value == "/JavaScript":
+                return True
+    return False
+
+
+def _extract_interactive_popup_text(
+    adict: dict,
+    subtype: str,
+    objects: dict[tuple[int, int], object],
+    stream_budget: list[int],
+) -> str | None:
+    """Extract interactive property-popup content from a functioning PDF popup annotation.
+    Returns `None` for non-interactive annotations or `/NM`-only identifiers."""
+    if subtype in ("/Text", "/Popup", "/FreeText") or "/Popup" in adict:
+        txt = _extract_keys_text(adict, _POPUP_CONTENT_KEYS, objects, stream_budget)
+        return txt if txt else None
+    if subtype == "/Link" and _has_js_action(adict, objects):
+        txt = _extract_keys_text(adict, _ACTION_KEYS, objects, stream_budget)
+        return txt if txt else None
+    if subtype == "/Widget":
+        txt = _extract_keys_text(
+            adict,
+            _WIDGET_CONTENT_KEYS,
+            objects,
+            stream_budget,
+            include_ap_states=True,
+        )
+        return txt if txt else None
+    return None
 
 
 def inspect_schematic_pdf(data: bytes) -> PdfSemanticsInfo:
@@ -612,12 +719,15 @@ def inspect_schematic_pdf(data: bytes) -> PdfSemanticsInfo:
     page_links: set[tuple[int, int]] = set()
     popup_annots: list[tuple[int, str, str]] = []
     for pidx, (_, pdict) in enumerate(pages):
+        mediabox = _page_mediabox(pdict, objects)
         annots = _pdf_resolve(pdict.get("/Annots"), objects)
         if not isinstance(annots, list):
             continue
         for a_item in annots:
             adict = _pdf_resolve(a_item, objects)
             if not isinstance(adict, dict):
+                continue
+            if not _has_usable_clickable_rect(adict, mediabox, objects):
                 continue
             st_obj = adict.get("/Subtype")
             subtype = st_obj.value if isinstance(st_obj, M._PdfName) else ""
@@ -655,8 +765,11 @@ def inspect_schematic_pdf(data: bytes) -> PdfSemanticsInfo:
                 ):
                     continue
 
-            text = _extract_annot_text(adict, objects, stream_budget)
-            popup_annots.append((pidx, subtype, text))
+            text = _extract_interactive_popup_text(
+                adict, subtype, objects, stream_budget
+            )
+            if text is not None:
+                popup_annots.append((pidx, subtype, text))
 
     return PdfSemanticsInfo(
         page_count=len(pages),
@@ -665,6 +778,22 @@ def inspect_schematic_pdf(data: bytes) -> PdfSemanticsInfo:
         page_links=frozenset(page_links),
         popup_annots=tuple(popup_annots),
     )
+
+
+_PROPERTY_POPUP_MARKERS = (
+    ROOT_MPN_VALUE,
+    SUB_MPN_VALUE,
+    FOOTPRINT_VALUE,
+    "MPN",
+    "Footprint",
+    "Reference",
+    "Sheetname",
+    "Sheetfile",
+)
+
+
+def _is_property_popup(txt: str) -> bool:
+    return any(marker in txt for marker in _PROPERTY_POPUP_MARKERS)
 
 
 def verify_pdf_semantics_info(
@@ -708,25 +837,34 @@ def verify_pdf_semantics_info(
                 f"navigation links (got {sorted(info.page_links)})"
             )
 
-    # 3. Interactive property popups
+    # 3. Interactive property popups on BOTH root sheet (R1) and subsheet (R2)
     root_has_mpn = any(
         pidx == 0 and ROOT_MPN_VALUE in txt for pidx, _, txt in info.popup_annots
     )
-    any_prop_popup = any(
-        ROOT_MPN_VALUE in txt or SUB_MPN_VALUE in txt or FOOTPRINT_VALUE in txt
-        for _, _, txt in info.popup_annots
+    sub_has_mpn = any(
+        pidx == 1 and SUB_MPN_VALUE in txt for pidx, _, txt in info.popup_annots
     )
+    prop_popups = [
+        (pidx, st, txt)
+        for pidx, st, txt in info.popup_annots
+        if _is_property_popup(txt)
+    ]
     if case.expect_popups:
         if not root_has_mpn:
             return (
                 f"expected symbol property popup on page 1 containing "
                 f"{ROOT_MPN_VALUE!r} (found {len(info.popup_annots)} popup annotations)"
             )
+        if not sub_has_mpn:
+            return (
+                f"expected symbol property popup on page 2 containing "
+                f"{SUB_MPN_VALUE!r} (found {len(info.popup_annots)} popup annotations)"
+            )
     else:
-        if any_prop_popup or info.popup_annots:
+        if prop_popups:
             return (
                 f"--exclude-pdf-property-popups did not suppress property popups "
-                f"(found {len(info.popup_annots)} popup annotations)"
+                f"(found {len(prop_popups)} property popup annotations)"
             )
     return None
 
@@ -878,12 +1016,108 @@ def _run_candidate_export(
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _page_has_ink(img: np.ndarray) -> bool:
-    if img.ndim != 3 or img.shape[0] < MIN_PAGE_DIM or img.shape[1] < MIN_PAGE_DIM:
-        return False
+_PAGE1_REQUIRED_TEXT = ("R1", "10k", "SubSheet", "SIG_A")
+_PAGE1_FORBIDDEN_TEXT = ("R2", "4.7k")
+_PAGE2_REQUIRED_TEXT = ("R2", "4.7k", "SIG_A")
+_PAGE2_FORBIDDEN_TEXT = ("R1", "SubSheet")
+
+
+def _extract_page_texts_from_streams(pdf_bytes: bytes) -> list[str]:
+    """Pure-Python fallback extractor reading decoded text from each page's `/Contents`."""
+    objects, trailer = M._parse_pdf(pdf_bytes)
+    root = _pdf_resolve(trailer.get("/Root"), objects)
+    if not isinstance(root, dict):
+        return []
+    pages: list[tuple[tuple[int, int] | None, dict]] = []
+    _collect_pages(root.get("/Pages"), objects, pages, set())
+    stream_budget = [M.MAX_DECOMPRESSED_BYTES]
+    out: list[str] = []
+    for _, pdict in pages:
+        contents = _pdf_resolve(pdict.get("/Contents"), objects)
+        items = contents if isinstance(contents, list) else [contents]
+        chunks: list[str] = []
+        for item in items:
+            stm = _pdf_resolve(item, objects)
+            if isinstance(stm, M._PdfStream) and stream_budget[0] > 0:
+                decoded, _ = M._pdf_decode_stream(
+                    stm.info, stm.data, objects, max_bytes=stream_budget[0]
+                )
+                stream_budget[0] -= len(decoded)
+                chunks.append(_decode_pdf_bytes(decoded))
+        out.append("\n".join(chunks))
+    return out
+
+
+def extract_pdf_page_texts(pdf_path: str, pdf_bytes: bytes) -> list[str]:
+    """Extract per-page text for pages 1 and 2 via `pdftotext` (running as RENDER_UID
+    when root), falling back to decoded PDF content streams if `pdftotext` is absent."""
+    if shutil.which("pdftotext") is None:
+        return _extract_page_texts_from_streams(pdf_bytes)
+    as_user = (
+        {"user": REN.RENDER_UID, "group": REN.RENDER_UID, "extra_groups": []}
+        if os.geteuid() == 0
+        else {}
+    )
+    texts: list[str] = []
+    for page_no in (1, 2):
+        p = subprocess.run(
+            ["pdftotext", "-f", str(page_no), "-l", str(page_no), pdf_path, "-"],
+            capture_output=True,
+            timeout=60,
+            check=False,
+            **as_user,
+        )
+        if p.returncode != 0:
+            return _extract_page_texts_from_streams(pdf_bytes)
+        texts.append(p.stdout.decode("utf-8", errors="replace"))
+    return texts
+
+
+def _verify_page_text_content(page_texts: list[str]) -> str | None:
+    if len(page_texts) != 2:
+        return f"expected text for 2 schematic pages, got {len(page_texts)}"
+    p1, p2 = page_texts
+    for tok in _PAGE1_REQUIRED_TEXT:
+        if tok not in p1:
+            return f"page 1 missing expected schematic text {tok!r}"
+    for tok in _PAGE1_FORBIDDEN_TEXT:
+        if tok in p1:
+            return f"page 1 unexpectedly contains subsheet text {tok!r}"
+    for tok in _PAGE2_REQUIRED_TEXT:
+        if tok not in p2:
+            return f"page 2 missing expected schematic text {tok!r}"
+    for tok in _PAGE2_FORBIDDEN_TEXT:
+        if tok in p2:
+            return f"page 2 unexpectedly contains root-sheet text {tok!r}"
+    return None
+
+
+def _check_schematic_page_image(img: np.ndarray, page_no: int) -> str | None:
+    if img.ndim != 3:
+        return f"rendered page {page_no} is not an RGB image"
+    h, w = img.shape[:2]
+    if w < MIN_PAGE_WIDTH or h < MIN_PAGE_HEIGHT:
+        return f"rendered page {page_no} is undersized ({w}x{h} px)"
+    aspect = w / h
+    if not (1.20 <= aspect <= 1.65):
+        return f"rendered page {page_no} is not A4 landscape proportions ({w}x{h} px)"
     bg = img[0, 0].astype(np.int16)
-    diff = np.abs(img.astype(np.int16) - bg).max(axis=-1)
-    return int((diff >= 32).sum()) >= MIN_PAGE_INK_PIXELS
+    ink = np.abs(img.astype(np.int16) - bg).max(axis=-1) >= 32
+    ink_count = int(ink.sum())
+    if ink_count < MIN_PAGE_INK_PIXELS:
+        return f"rendered page {page_no} is blank or nearly empty ({ink_count} ink px)"
+    if ink_count / float(h * w) > MAX_PAGE_INK_SHARE:
+        return f"rendered page {page_no} has excessive ink coverage ({ink_count / float(h * w):.2f})"
+    mh, mw = h // 2, w // 2
+    quads = (
+        ink[:mh, :mw].any(),
+        ink[:mh, mw:].any(),
+        ink[mh:, :mw].any(),
+        ink[mh:, mw:].any(),
+    )
+    if sum(bool(q) for q in quads) < 3:
+        return f"rendered page {page_no} lacks full-sheet schematic layout distribution"
+    return None
 
 
 def _check_rendered_appearance(
@@ -892,12 +1126,21 @@ def _check_rendered_appearance(
     default_imgs: list[np.ndarray] | None,
     work_parent: Path,
 ) -> tuple[str | None, list[np.ndarray] | None]:
-    """Verify 2 non-blank rendered pages and visual consistency across exclusion variants."""
+    """Verify schematic page text content, A4 landscape layout & ink distribution,
+    distinct root/subsheet pages, and visual parity against the default PDF."""
+    if case.record != "pdf_semantics/default" and default_imgs is None:
+        return (
+            "default schematic PDF failed to render; cannot verify variant appearance",
+            None,
+        )
     tmp_dir = tempfile.mkdtemp(prefix="pdfren_", dir=work_parent)
     try:
         pdf_path = os.path.join(tmp_dir, "out.pdf")
         with open(pdf_path, "wb") as f:
             f.write(pdf_bytes)
+        if os.geteuid() == 0:
+            for x in (tmp_dir, pdf_path):
+                os.chown(x, REN.RENDER_UID, REN.RENDER_UID)
         try:
             imgs = REN.pages(pdf_path, "pdf", expected_pages=2)
         except EvaluationError:
@@ -906,8 +1149,28 @@ def _check_rendered_appearance(
             return f"PDF could not be rendered: {e}", None
 
         for idx, img in enumerate(imgs, 1):
-            if not _page_has_ink(img):
-                return f"rendered page {idx} is blank or undersized", None
+            img_err = _check_schematic_page_image(img, idx)
+            if img_err:
+                return img_err, None
+
+        # Root and subsheet must not render to identical pages.
+        if imgs[0].shape == imgs[1].shape:
+            pdiff = int(
+                (
+                    np.abs(imgs[0].astype(np.int16) - imgs[1].astype(np.int16)).max(
+                        axis=-1
+                    )
+                    >= 32
+                ).sum()
+            )
+            if pdiff < MIN_PAGE_DIFF_PIXELS:
+                return "rendered pages 1 and 2 are visually identical", None
+
+        text_err = _verify_page_text_content(
+            extract_pdf_page_texts(pdf_path, pdf_bytes)
+        )
+        if text_err:
+            return text_err, None
 
         if default_imgs is None:
             return None, imgs

@@ -13,47 +13,47 @@ import re
 DATES = [
     (
         re.compile(
-            r"(?<![A-Za-z0-9_-])(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])"
+            r"(?<![A-Za-z0-9_/-])(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])"
             r"[T ](?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?"
-            r"(?:[+-](?:[01]\d|2[0-3]):?[0-5]\d|Z)?(?![A-Za-z0-9_-])"
+            r"(?:[+-](?:[01]\d|2[0-3]):?[0-5]\d|Z)?(?![A-Za-z0-9_/-])"
         ),
         "<DATE>",
     ),
     (
         re.compile(
-            r"(?<![A-Za-z0-9_-])D:(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])"
-            r"(?:[01]\d|2[0-3])[0-5]\d[0-5]\d(?:[+-]\d{2}'\d{2}'?|Z)?(?![A-Za-z0-9_-])"
+            r"(?<![A-Za-z0-9_/-])D:(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])"
+            r"(?:[01]\d|2[0-3])[0-5]\d[0-5]\d(?:[+-]\d{2}'\d{2}'?|Z)?(?![A-Za-z0-9_/-])"
         ),
         "<PDFDATE>",
     ),
     # Before the bare day and time below, which would otherwise take their parts.
     (
         re.compile(
-            r"(?<![A-Za-z0-9_-])(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\w* [A-Za-z]+ +"
+            r"(?<![A-Za-z0-9_/-])(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\w* [A-Za-z]+ +"
             r"(?:0?[1-9]|[12]\d|3[01]) (?:[01]?\d|2[0-3]):[0-5]\d:[0-5]\d "
-            r"(?:19|20)\d{2}(?![A-Za-z0-9_-])"
+            r"(?:19|20)\d{2}(?![A-Za-z0-9_/-])"
         ),
         "<CDATE>",
     ),
     (
         re.compile(
-            r"(?<![A-Za-z0-9_-])(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|[12]\d|3[01])/"
+            r"(?<![A-Za-z0-9_/-])(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|[12]\d|3[01])/"
             r"(?:(?:19|20)\d{2}|\d{2}) (?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?"
-            r" ?(?:[AP]M)?(?![A-Za-z0-9_-])"
+            r" ?(?:[AP]M)?(?![A-Za-z0-9_/-])"
         ),
         "<USDATE>",
     ),
     (re.compile(r"(?<=_DATE=)\d{8}\.\d{6}"), "<ODBDATE>"),
     (
         re.compile(
-            r"(?<![A-Za-z0-9_-])(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-"
-            r"(?:0[1-9]|[12]\d|3[01])(?![A-Za-z0-9_-])"
+            r"(?<![A-Za-z0-9_/-])(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-"
+            r"(?:0[1-9]|[12]\d|3[01])(?![A-Za-z0-9_/-])"
         ),
         "<DAY>",
     ),
     (
         re.compile(
-            r"(?<![A-Za-z0-9_:-])(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?![A-Za-z0-9_:-])"
+            r"(?<![A-Za-z0-9_:/-])(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?![A-Za-z0-9_:/-])"
         ),
         "<TIME>",
     ),
@@ -61,8 +61,15 @@ DATES = [
 # a folder a jobset run makes for itself, whatever its name (KiCad's are UUIDs)
 TMP_JOB = re.compile(r"(<TMP>|/tmp)/[^/\s\"'<>]+")
 LOCK_WARNING = re.compile(r"^.*Invalid lock file .*\n?", re.MULTILINE)
-# How long a step took ("Export time 0.929 s", "Rendering time 0.148 s"): a measurement, not output.
-DURATION = re.compile(r"(\b[Tt]ime:? )\d+(?:\.\d+)? ?(m?s)\b")
+# How long a KiCad step took ("Export time 0.929 s", "Rendering time 0.148 s", "Elapsed time: 12 ms"):
+# restricted to recognized KiCad timing/elapsed labels so component specs like "Delay time: 2 ms" stay intact.
+DURATION = re.compile(
+    r"(\b(?:Export|Render(?:ing)?|Elapsed|Total|Load(?:ing)?|Import(?:ing)?|"
+    r"Build(?:ing)?|Process(?:ing)?|Execut(?:ion|ing)|Generat(?:ion|ing)|"
+    r"Conver(?:sion|ting)|Calculat(?:ion|ing)|Raytrac(?:ing|e)|Scene|Zone fill|"
+    r"DRC|ERC|Plot(?:ting)?|Jobset)\s+time:?\s+)\d+(?:\.\d+)?\s?(m?s)\b",
+    re.IGNORECASE,
+)
 # The ray tracer's progress lines ("Rendering: 87 %"): how many it prints depends on timing.
 # Stripped only from stdout/stderr streams (compare_stream), never from exported files.
 PROGRESS = re.compile(r"^Rendering: \d+ %(?:\r?\n|\Z)", re.MULTILINE)
@@ -3008,11 +3015,9 @@ def _compute_mask_regions(
             _assign_copper(("track", idx), ((t.x1, t.y1), (t.x2, t.y2)), t.width / 2.0)
     for idx, a in enumerate(board.arcs):
         if cu_layer in a.layers:
-            _assign_copper(
-                ("arc", idx),
-                ((a.x1, a.y1), (a.xm, a.ym), (a.x2, a.y2)),
-                a.width / 2.0,
-            )
+            apts = _sample_arc_points((a.x1, a.y1), (a.xm, a.ym), (a.x2, a.y2))
+            for i in range(len(apts) - 1):
+                _assign_copper(("arc", idx), (apts[i], apts[i + 1]), a.width / 2.0)
     for idx, zp in enumerate(board.zone_polys):
         if cu_layer in zp.layers and zp.is_filled:
             _assign_copper(("zone_poly", idx), zp.pts, 0.0)

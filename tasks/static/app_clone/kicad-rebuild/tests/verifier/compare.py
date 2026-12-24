@@ -532,17 +532,20 @@ def _compare_json_violation_list(
         if len(evs) != len(gvs):
             return f"{path}: {len(evs)} violations expected, got {len(gvs)}"
         vtype = evs[0].get("type", "")
-        if (
-            sorted(_json_violation_intact_key(v) for v in evs)
-            == sorted(_json_violation_intact_key(v) for v in gvs)
-            and (
-                vtype != "creepage"
-                or sorted(str(v.get("description", "")) for v in evs)
-                == sorted(str(v.get("description", "")) for v in gvs)
+        if sorted(
+            (
+                _json_violation_intact_key(v),
+                str(v.get("description", "")) if vtype == "creepage" else "",
             )
-            and _json_group_uuids_consistent(
-                evs, gvs, unit_scale, get_ctx, source_name=source_name
+            for v in evs
+        ) == sorted(
+            (
+                _json_violation_intact_key(v),
+                str(v.get("description", "")) if vtype == "creepage" else "",
             )
+            for v in gvs
+        ) and _json_group_uuids_consistent(
+            evs, gvs, unit_scale, get_ctx, source_name=source_name
         ):
             continue
         if len(evs) == 1:
@@ -871,11 +874,18 @@ def compare_drc_erc_text(
             ebs, gbs = exp_nd[key], got_nd[key]
             if len(ebs) != len(gbs):
                 return f"line {line_no}: {len(ebs)} violations expected, got {len(gbs)}"
-            if sorted(_text_block_intact_key(b[1]) for b in ebs) == sorted(
-                _text_block_intact_key(b[1]) for b in gbs
-            ) and (
-                vtype != "creepage"
-                or sorted(b[0] for b in ebs) == sorted(b[0] for b in gbs)
+            if sorted(
+                (
+                    _text_block_intact_key(b[1]),
+                    tuple(b[0]) if vtype == "creepage" else (),
+                )
+                for b in ebs
+            ) == sorted(
+                (
+                    _text_block_intact_key(b[1]),
+                    tuple(b[0]) if vtype == "creepage" else (),
+                )
+                for b in gbs
             ):
                 continue
             if len(ebs) == 1:

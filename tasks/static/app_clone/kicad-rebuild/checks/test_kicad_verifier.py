@@ -7723,13 +7723,19 @@ def test_date_normalisation_preserves_hyphenated_and_underscored_part_numbers(
 def _build_schematic_semantics_pdf(
     *,
     include_popups: bool = True,
+    include_sub_popup: bool = True,
     include_links: bool = True,
     include_metadata: bool = True,
     popup_style: str = "js",
     use_utf16_info: bool = False,
+    nm_only_popup: bool = False,
+    zero_area_link: bool = False,
+    extra_unrelated_annot: bool = False,
+    unrelated_content: bool = False,
 ) -> bytes:
-    """Construct a valid 2-page PDF exercising combinations of schematic PDF popups,
-    bidirectional hierarchical links (page 1 <-> page 2), and Author/Subject metadata."""
+    """Construct a valid 2-page A4-landscape PDF exercising combinations of schematic PDF
+    popups (root R1 + subsheet R2), bidirectional hierarchical links, and Author/Subject
+    metadata."""
     from verifier.checks import test_pdf_semantics as PS
 
     objs: dict[int, bytes] = {}
@@ -7738,13 +7744,14 @@ def _build_schematic_semantics_pdf(
 
     p1_annots: list[str] = []
     p2_annots: list[str] = []
-    next_id = 7
+    next_id = 8
 
     if include_links:
+        link_rect = "[100 100 100 200]" if zero_area_link else "[100 100 200 200]"
         objs[next_id] = (
-            b"<< /Type /Annot /Subtype /Link /Rect [100 100 200 200] "
-            b"/Border [0 0 0] /Dest [4 0 R /Fit] >>"
-        )
+            f"<< /Type /Annot /Subtype /Link /Rect {link_rect} "
+            f"/Border [0 0 0] /Dest [4 0 R /Fit] >>"
+        ).encode("ascii")
         p1_annots.append(f"{next_id} 0 R")
         next_id += 1
         objs[next_id] = (
@@ -7755,27 +7762,54 @@ def _build_schematic_semantics_pdf(
         next_id += 1
 
     if include_popups:
-        if popup_style == "js":
-            js_code = (
-                f'app.popUpMenu("Reference: R1", "MPN: {PS.ROOT_MPN_VALUE}", '
-                f'"Footprint: {PS.FOOTPRINT_VALUE}");'
-            ).encode("latin-1")
-            objs[next_id] = (
-                b"<< /Type /Annot /Subtype /Link /Rect [60 60 80 80] "
-                b"/A << /S /JavaScript /JS (" + js_code + b") >> >>"
-            )
-            p1_annots.append(f"{next_id} 0 R")
-            next_id += 1
-        else:
-            objs[next_id] = (
-                f"<< /Type /Annot /Subtype /Text /Rect [60 60 80 80] "
-                f"/T (R1) /Contents (MPN: {PS.ROOT_MPN_VALUE}) >>"
-            ).encode("latin-1")
-            p1_annots.append(f"{next_id} 0 R")
+        targets: list[tuple[list[str], str, str]] = [
+            (p1_annots, "R1", PS.ROOT_MPN_VALUE)
+        ]
+        if include_sub_popup:
+            targets.append((p2_annots, "R2", PS.SUB_MPN_VALUE))
+        for annot_list, ref, mpn in targets:
+            if nm_only_popup:
+                objs[next_id] = (
+                    f"<< /Type /Annot /Subtype /Text /Rect [60 60 80 80] "
+                    f"/NM (MPN: {mpn}) >>"
+                ).encode("latin-1")
+            elif popup_style == "js":
+                js_code = (
+                    f'app.popUpMenu("Reference: {ref}", "MPN: {mpn}", '
+                    f'"Footprint: {PS.FOOTPRINT_VALUE}");'
+                ).encode("latin-1")
+                objs[next_id] = (
+                    b"<< /Type /Annot /Subtype /Link /Rect [60 60 80 80] "
+                    b"/A << /S /JavaScript /JS (" + js_code + b") >> >>"
+                )
+            else:
+                objs[next_id] = (
+                    f"<< /Type /Annot /Subtype /Text /Rect [60 60 80 80] "
+                    f"/T ({ref}) /Contents (MPN: {mpn}) >>"
+                ).encode("latin-1")
+            annot_list.append(f"{next_id} 0 R")
             next_id += 1
 
-    stream1 = b"0 0 0 rg 10 10 200 200 re f\n"
-    stream2 = b"0 0 0 rg 20 20 180 180 re f\n"
+    if extra_unrelated_annot:
+        objs[next_id] = (
+            b"<< /Type /Annot /Subtype /Text /Rect [300 300 320 320] "
+            b"/Contents (Review note: checked) >>"
+        )
+        p1_annots.append(f"{next_id} 0 R")
+        next_id += 1
+
+    if unrelated_content:
+        stream1 = b"BT /F1 12 Tf 72 500 Td (Unrelated Artwork A) Tj ET\n"
+        stream2 = b"BT /F1 12 Tf 72 500 Td (Unrelated Artwork B) Tj ET\n"
+    else:
+        stream1 = (
+            b"0 0 0 rg 10 10 822 575 re S\n"
+            b"BT /F1 12 Tf 72 500 Td (R1 10k SubSheet SIG_A) Tj ET\n"
+        )
+        stream2 = (
+            b"0 0 0 rg 10 10 822 575 re S\n"
+            b"BT /F1 12 Tf 72 500 Td (R2 4.7k SIG_A) Tj ET\n"
+        )
     objs[5] = (
         f"<< /Length {len(stream1)} >>\nstream\n".encode("ascii")
         + stream1
@@ -7786,13 +7820,16 @@ def _build_schematic_semantics_pdf(
         + stream2
         + b"endstream"
     )
+    objs[7] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
     p1_a = f" /Annots [{' '.join(p1_annots)}]" if p1_annots else ""
     p2_a = f" /Annots [{' '.join(p2_annots)}]" if p2_annots else ""
     objs[3] = (
-        f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 5 0 R{p1_a} >>"
+        f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] "
+        f"/Resources << /Font << /F1 7 0 R >> >> /Contents 5 0 R{p1_a} >>"
     ).encode("ascii")
     objs[4] = (
-        f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 6 0 R{p2_a} >>"
+        f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] "
+        f"/Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R{p2_a} >>"
     ).encode("ascii")
 
     info_id = next_id
@@ -7827,15 +7864,34 @@ def _build_schematic_semantics_pdf(
     return bytes(out)
 
 
+def _mock_schematic_pages() -> tuple[np.ndarray, np.ndarray]:
+    """Build two distinct A4-landscape (420x595) schematic-like RGB pages with border
+    frame ink across all 4 quadrants."""
+    p1 = np.full((420, 595, 3), 255, dtype=np.int16)
+    p1[10:14, 10:585] = 0
+    p1[406:410, 10:585] = 0
+    p1[10:410, 10:14] = 0
+    p1[10:410, 581:585] = 0
+    p1[80:160, 220:320] = 0  # SubSheet box on page 1
+    p2 = np.full((420, 595, 3), 255, dtype=np.int16)
+    p2[10:14, 10:585] = 0
+    p2[406:410, 10:585] = 0
+    p2[10:410, 10:14] = 0
+    p2[10:410, 581:585] = 0
+    p2[180:210, 90:200] = 0  # R2 + hierarchical label on page 2
+    return p1, p2
+
+
 def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkeypatch):
-    """QA-03 / missing-13 / missing-14: Verify schematic PDF property popups, bidirectional
-    hierarchical navigation links, and AUTHOR/SUBJECT metadata under default and each
-    `--exclude-pdf-*` flag, plus end-to-end check and runner reward integration."""
+    """QA-03 / QA-09 / QA-10 / missing-13 / missing-14: Verify schematic PDF property
+    popups on both root and subsheet, usable clickable rects, bidirectional hierarchical
+    links, AUTHOR/SUBJECT metadata, unrelated-annotation tolerance on exclusion, page
+    schematic text & visual checks, and runner reward integration."""
     from verifier import runner as RUNNER
     from verifier.checks import test_pdf_semantics as PS
     from verifier.contracts import CheckResult
 
-    # 1. Pure PDF semantic parser accepts both JS-menu and /Text popups, plus UTF-16BE /Info.
+    # 1. Pure PDF semantic parser accepts JS-menu and /Text popups (with both R1 & R2) + UTF-16BE.
     for style, utf16 in (("js", False), ("text", True)):
         pdf_def = _build_schematic_semantics_pdf(
             include_popups=True,
@@ -7846,16 +7902,47 @@ def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkey
         )
         info = PS.inspect_schematic_pdf(pdf_def)
         assert PS.verify_pdf_semantics_info(info, PS.PDF_SEMANTICS_CASES[0]) is None
-        # Default PDF must fail each exclusion case.
         for excl_case in PS.PDF_SEMANTICS_CASES[1:]:
             assert PS.verify_pdf_semantics_info(info, excl_case) is not None
 
-    # Mock renderer with non-blank deterministic pages so the unit test works without pdftoppm.
-    good_page = np.full((300, 300, 3), 255, dtype=np.int16)
-    good_page[20:60, 20:100] = 0
-    blank_page = np.full((300, 300, 3), 255, dtype=np.int16)
+    # 2. QA-09 negative checks: missing subsheet popup, /NM-only annotation, zero-area link.
+    pdf_missing_sub = _build_schematic_semantics_pdf(include_sub_popup=False)
+    assert (
+        PS.verify_pdf_semantics_info(
+            PS.inspect_schematic_pdf(pdf_missing_sub), PS.PDF_SEMANTICS_CASES[0]
+        )
+        is not None
+    )
+    pdf_nm_only = _build_schematic_semantics_pdf(nm_only_popup=True)
+    assert (
+        PS.verify_pdf_semantics_info(
+            PS.inspect_schematic_pdf(pdf_nm_only), PS.PDF_SEMANTICS_CASES[0]
+        )
+        is not None
+    )
+    pdf_zero_link = _build_schematic_semantics_pdf(zero_area_link=True)
+    assert (
+        PS.verify_pdf_semantics_info(
+            PS.inspect_schematic_pdf(pdf_zero_link), PS.PDF_SEMANTICS_CASES[0]
+        )
+        is not None
+    )
+    # Unrelated non-property annotation must NOT falsely fail --exclude-pdf-property-popups.
+    pdf_unrelated_annot = _build_schematic_semantics_pdf(
+        include_popups=False, extra_unrelated_annot=True
+    )
+    assert (
+        PS.verify_pdf_semantics_info(
+            PS.inspect_schematic_pdf(pdf_unrelated_annot), PS.PDF_SEMANTICS_CASES[1]
+        )
+        is None
+    )
+
+    # Mock renderer with realistic A4-landscape schematic pages.
+    p1_good, p2_good = _mock_schematic_pages()
+    blank_page = np.full((420, 595, 3), 255, dtype=np.int16)
     monkeypatch.setattr(
-        REN, "pages", lambda p, k, **kw: [good_page.copy(), good_page.copy()]
+        REN, "pages", lambda p, k, **kw: [p1_good.copy(), p2_good.copy()]
     )
 
     def _make_stub_cli(mode: str) -> Path:
@@ -7863,7 +7950,6 @@ def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkey
         bin_dir = app / "bin"
         bin_dir.mkdir(parents=True, exist_ok=True)
         cli = bin_dir / "kicad-cli"
-        # Embed a tiny standalone Python script that writes the requested PDF variant.
         cli.write_text(
             f"#!{sys.executable}\n"
             "import sys\n"
@@ -7879,7 +7965,12 @@ def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkey
             "popups = '--exclude-pdf-property-popups' not in args or MODE == 'ignore_popups'\n"
             "links = '--exclude-pdf-hierarchical-links' not in args or MODE == 'ignore_links'\n"
             "meta = '--exclude-pdf-metadata' not in args or MODE == 'ignore_meta'\n"
-            "pdf = _build_schematic_semantics_pdf(include_popups=popups, include_links=links, include_metadata=meta)\n"
+            "pdf = _build_schematic_semantics_pdf(\n"
+            "    include_popups=popups,\n"
+            "    include_links=links,\n"
+            "    include_metadata=meta,\n"
+            "    unrelated_content=(MODE == 'unrelated'),\n"
+            ")\n"
             "Path(out).write_bytes(pdf)\n",
             encoding="utf-8",
         )
@@ -7902,14 +7993,14 @@ def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkey
             work=work,
         )
 
-    # 2. Compliant stub passes all 4 cases and yields 1.0 in runner.
+    # 3. Compliant stub passes all 4 cases.
     ctx_ok = _ctx(_make_stub_cli("ok"))
     res_ok = PS.test_pdf_semantics(ctx_ok)
     assert res_ok.status == "passed"
     assert res_ok.metrics["tests_passed"] == 4.0
     assert all(all(ok for ok, _ in out.values()) for out in ctx_ok.outcomes.values())
 
-    # 3. Ignoring each flag individually fails the corresponding case.
+    # 4. Ignoring each flag individually fails the corresponding case.
     for mode, failed_rec in (
         ("ignore_popups", "pdf_semantics/exclude_property_popups"),
         ("ignore_links", "pdf_semantics/exclude_hierarchical_links"),
@@ -7921,13 +8012,30 @@ def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkey
         assert res_bad.metrics["tests_passed"] == 3.0
         assert ctx_bad.outcomes[failed_rec]["pdf_semantics"][0] is False
 
-    # 4. Nop stub fails all 4 cases (0/4).
-    ctx_nop = _ctx(_make_stub_cli("nop"))
-    res_nop = PS.test_pdf_semantics(ctx_nop)
-    assert res_nop.status == "failed"
-    assert res_nop.metrics["tests_passed"] == 0.0
+    # 5. QA-10: Unrelated page drawing / text fails render on all variants.
+    ctx_unrel = _ctx(_make_stub_cli("unrelated"))
+    res_unrel = PS.test_pdf_semantics(ctx_unrel)
+    assert res_unrel.status == "failed"
+    assert res_unrel.metrics["tests_passed"] == 0.0
+    assert all(out["render"][0] is False for out in ctx_unrel.outcomes.values())
 
-    # 5. Blank rendered pages fail the render check even when PDF semantics match.
+    # 6. QA-10: If default PDF fails to render, ALL variants fail render (no ink-only fallback).
+    render_calls = {"n": 0}
+
+    def _fail_first_render(p, k, **kw):
+        render_calls["n"] += 1
+        if render_calls["n"] == 1:
+            raise ValueError("corrupt default render")
+        return [p1_good.copy(), p2_good.copy()]
+
+    monkeypatch.setattr(REN, "pages", _fail_first_render)
+    ctx_def_fail = _ctx(_make_stub_cli("ok"))
+    res_def_fail = PS.test_pdf_semantics(ctx_def_fail)
+    assert res_def_fail.status == "failed"
+    assert res_def_fail.metrics["tests_passed"] == 0.0
+    assert all(out["render"][0] is False for out in ctx_def_fail.outcomes.values())
+
+    # 7. Blank or duplicated pages fail the render check.
     monkeypatch.setattr(
         REN, "pages", lambda p, k, **kw: [blank_page.copy(), blank_page.copy()]
     )
@@ -7937,10 +8045,24 @@ def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkey
     assert ctx_blank.outcomes["pdf_semantics/default"]["pdf_semantics"][0] is True
     assert ctx_blank.outcomes["pdf_semantics/default"]["render"][0] is False
 
-    # 6. Runner integrates pdf_semantics into family_scores and final reward.
     monkeypatch.setattr(
-        REN, "pages", lambda p, k, **kw: [good_page.copy(), good_page.copy()]
+        REN, "pages", lambda p, k, **kw: [p1_good.copy(), p1_good.copy()]
     )
+    ctx_dup = _ctx(_make_stub_cli("ok"))
+    res_dup = PS.test_pdf_semantics(ctx_dup)
+    assert res_dup.status == "failed"
+    assert ctx_dup.outcomes["pdf_semantics/default"]["render"][0] is False
+
+    # 8. Nop stub fails all 4 cases (0/4).
+    monkeypatch.setattr(
+        REN, "pages", lambda p, k, **kw: [p1_good.copy(), p2_good.copy()]
+    )
+    ctx_nop = _ctx(_make_stub_cli("nop"))
+    res_nop = PS.test_pdf_semantics(ctx_nop)
+    assert res_nop.status == "failed"
+    assert res_nop.metrics["tests_passed"] == 0.0
+
+    # 9. Runner integrates pdf_semantics into family_scores and final reward.
     monkeypatch.setattr(
         RUNNER,
         "CHECKS",
@@ -7958,3 +8080,195 @@ def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkey
     assert vr_bad.passed is False
     assert vr_bad.metrics["family/sch-pdf-semantics"] == 0.75
     assert vr_bad.metrics["reward"] == 0.0
+
+
+def test_creepage_rejects_swapped_measurements_across_grouped_pairs(tmp_path: Path):
+    """AUD-14: Grouped creepage fast paths must bind each endpoint pair to its own
+    measurement so swapping `(0.1, 0.4)` -> `(0.4, 0.1)` is rejected in both text and JSON,
+    while whole-block reordering and legitimate jitter still pass."""
+    xs = (10, 11, 150, 151.3)
+    uids = [f"12345678-1234-4234-8234-{i:012d}" for i in range(1, 5)]
+    board = (
+        '(kicad_pcb (net 1 "A") (net 2 "B") '
+        + " ".join(
+            f'(footprint "P" (layer "F.Cu") (at {x} 10) (property "Reference" "R{i}") '
+            f'(pad "1" smd rect (at 0 0) (size 0.9 1) (layers "F.Cu" "F.Mask") '
+            f'(net {1 + i % 2} "{"AB"[i % 2]}") (uuid "{uids[i]}")))'
+            for i, x in enumerate(xs)
+        )
+        + ")"
+    )
+    ctx = C.build_report_context([("a.kicad_pcb", board)])
+
+    def _report(
+        ds: tuple[float, float], as_json: bool, *, reverse_blocks: bool = False
+    ):
+        pairs = [0, 1]
+        if reverse_blocks:
+            pairs = [1, 0]
+        if as_json:
+            viols = []
+            for k in pairs:
+                items = [
+                    {
+                        "description": f"Pad 1 [{'AB'[i % 2]}] of R{i} on F.Cu",
+                        "uuid": uids[i],
+                        "pos": {"x": xs[i], "y": 10},
+                    }
+                    for i in (2 * k, 2 * k + 1)
+                ]
+                viols.append(
+                    {
+                        "type": "creepage",
+                        "description": f"Creepage violation (minimum 0.5 mm; actual {ds[k]} mm)",
+                        "severity": "error",
+                        "items": items,
+                    }
+                )
+            return json.dumps(
+                {
+                    "source": "a.kicad_pcb",
+                    "coordinate_units": "mm",
+                    "violations": viols,
+                    "unconnected_items": [],
+                }
+            )
+        s = "** Drc report for a.kicad_pcb **\n"
+        for k in pairs:
+            s += f"[creepage]: Creepage violation (minimum 0.5 mm; actual {ds[k]} mm)\n    ; error\n"
+            for i in (2 * k, 2 * k + 1):
+                s += (
+                    f"    @({xs[i]} mm, 10 mm): Pad 1 [{'AB'[i % 2]}] of R{i} on F.Cu\n"
+                )
+        return s
+
+    for as_json in (False, True):
+        ext = "a.json" if as_json else "a.rpt"
+        exp = _report((0.1, 0.4), as_json).encode()
+        gp = tmp_path / f"grp_creep_{int(as_json)}.{'json' if as_json else 'rpt'}"
+
+        # Whole-block reordering passes.
+        gp.write_text(
+            _report((0.1, 0.4), as_json, reverse_blocks=True), encoding="utf-8"
+        )
+        assert (
+            C.compare_file(
+                exp, str(gp), ext, "/ref", "/got", report_context_loader=lambda: ctx
+            )
+            is None
+        )
+
+        # Legitimate jitter on unchanged pairs passes.
+        gp.write_text(_report((0.1, 0.401), as_json), encoding="utf-8")
+        assert (
+            C.compare_file(
+                exp, str(gp), ext, "/ref", "/got", report_context_loader=lambda: ctx
+            )
+            is None
+        )
+
+        # Exact swap (0.4, 0.1) and jittered swap (0.4, 0.101) MUST both fail.
+        for bad_ds in ((0.4, 0.1), (0.4, 0.101)):
+            gp.write_text(_report(bad_ds, as_json), encoding="utf-8")
+            assert (
+                C.compare_file(
+                    exp, str(gp), ext, "/ref", "/got", report_context_loader=lambda: ctx
+                )
+                is not None
+            )
+
+
+def test_date_and_duration_normalisation_preserve_slash_ids_and_component_specs(
+    tmp_path: Path,
+):
+    """QA-04: Slash-delimited identifiers like MOD/2024-01-01/A and component specs like
+    'Delay time: 2 ms' must NOT be masked, while genuine KiCad timing lines and standalone
+    timestamps still normalize."""
+    bom_a = 'Ref,MPN,Desc,Date\nU1,"MOD/2024-01-01/A","Delay time: 2 ms",2024-01-01T10:00:00Z\n'
+    bom_b = 'Ref,MPN,Desc,Date\nU1,"MOD/2025-02-02/A","Delay time: 2 ms",2024-01-01T10:00:00Z\n'
+    bom_c = 'Ref,MPN,Desc,Date\nU1,"MOD/2024-01-01/A","Delay time: 5 ms",2024-01-01T10:00:00Z\n'
+    bom_ts = 'Ref,MPN,Desc,Date\nU1,"MOD/2024-01-01/A","Delay time: 2 ms",2026-08-09T12:34:56Z\n'
+
+    for bad_text in (bom_b, bom_c):
+        p = tmp_path / "bom_bad.csv"
+        p.write_text(bad_text, encoding="utf-8")
+        assert C.compare_file(bom_a.encode(), str(p), "bom.csv", "/r", "/g") is not None
+
+    p_ok = tmp_path / "bom_ok.csv"
+    p_ok.write_text(bom_ts, encoding="utf-8")
+    assert C.compare_file(bom_a.encode(), str(p_ok), "bom.csv", "/r", "/g") is None
+
+    assert N.normalise("MOD/2024-01-01/A", "/r") == "MOD/2024-01-01/A"
+    assert N.normalise("Delay time: 2 ms", "/r") == "Delay time: 2 ms"
+    assert N.normalise("Rise time: 5 ms", "/r") == "Rise time: 5 ms"
+    assert N.normalise("Export time 0.929 s", "/r") == "Export time <DURATION> s"
+    assert N.normalise("Rendering time 0.148 s", "/r") == "Rendering time <DURATION> s"
+    assert N.normalise("Elapsed time: 42 ms", "/r") == "Elapsed time: <DURATION> ms"
+    assert N.normalise("Total time 1.25 s", "/r") == "Total time <DURATION> s"
+
+
+def test_mask_bridge_arc_swept_trace_not_filled_triangle(tmp_path: Path):
+    """AUD-15: Curved copper arcs on F.Cu must be assigned to mask regions using their
+    swept trace segments, not a filled 3-point triangle spanning the arc interior."""
+    board_base = (
+        '(kicad_pcb (setup (pad_to_mask_clearance 0.1)) (net 1 "A") (net 2 "B") '
+        '(footprint "P" (layer "F.Cu") (at 20 17) (property "Reference" "R0") '
+        '(pad "1" smd rect (at 0 0) (size 0.9 1) (layers "F.Cu" "F.Mask") (net 1 "A"))) '
+        '(footprint "P" (layer "F.Cu") (at 21 17) (property "Reference" "R1") '
+        '(pad "1" smd rect (at 0 0) (size 0.9 1) (layers "F.Cu" "F.Mask") (net 2 "B"))) '
+    )
+    # Semicircle arching around (20, 10), several mm away from pads at (20, 17)/(21, 17).
+    far_arc = '(arc (start 10 20) (mid 20 10) (end 30 20) (width 0.25) (layer "F.Cu") (net 2))'
+    # Arc whose swept curve actually crosses through (21, 17).
+    near_arc = '(arc (start 18 20) (mid 21 17) (end 24 20) (width 0.25) (layer "F.Cu") (net 2))'
+
+    head = (
+        "** Drc report for a.kicad_pcb **\n"
+        "[solder_mask_bridge]: Front solder mask aperture bridges items with different nets\n"
+        "    ; error\n"
+    )
+    exp_rpt = (
+        head
+        + "    @(20 mm, 17 mm): Pad 1 [A] of R0 on F.Cu\n"
+        + "    @(21 mm, 17 mm): Pad 1 [B] of R1 on F.Cu\n"
+    ).encode()
+
+    got_far = tmp_path / "got_far_arc.rpt"
+    got_far.write_text(
+        head
+        + "    @(20 mm, 17 mm): Pad 1 [A] of R0 on F.Cu\n"
+        + "    @(10 mm, 20 mm): Arc [B] on F.Cu\n",
+        encoding="utf-8",
+    )
+    ctx_far = C.build_report_context([("a.kicad_pcb", board_base + far_arc + ")")])
+    assert (
+        C.compare_file(
+            exp_rpt,
+            str(got_far),
+            "a.rpt",
+            "/ref",
+            "/got",
+            report_context_loader=lambda: ctx_far,
+        )
+        is not None
+    )
+
+    got_near = tmp_path / "got_near_arc.rpt"
+    got_near.write_text(
+        head
+        + "    @(20 mm, 17 mm): Pad 1 [A] of R0 on F.Cu\n"
+        + "    @(21 mm, 17 mm): Arc [B] on F.Cu\n",
+        encoding="utf-8",
+    )
+    ctx_near = C.build_report_context([("a.kicad_pcb", board_base + near_arc + ")")])
+    assert (
+        C.compare_file(
+            exp_rpt,
+            str(got_near),
+            "a.rpt",
+            "/ref",
+            "/got",
+            report_context_loader=lambda: ctx_near,
+        )
+        is None
+    )
