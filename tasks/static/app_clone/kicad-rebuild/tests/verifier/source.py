@@ -91,6 +91,7 @@ _MAX_TOTAL_BINARY_ASSETS = (
 _MAX_ENCODED_TEXT_BYTES = (
     2 << 20
 )  # 2 MiB cap (single or aggregate) on raw base64/hex blobs
+_MAX_BUILT_ARCHIVE_BYTES = 128 << 20  # 128 MiB cap on built data archives / zipapps
 _MAX_SCRIPT_SCAN_BYTES = 2 << 20
 _ELF_STREAM_CHUNK = 16 << 20  # 16 MiB chunked scanning for large ELF binaries
 ORACLE_ARCHIVES = {
@@ -119,7 +120,19 @@ _KICAD_ELF_MARKERS = (
     b"/usr/bin/_kipython.kiface",
 )
 _FORBIDDEN_SCRIPT_PATTERNS = (
-    (re.compile(rb"\bLD_PRELOAD\b"), "sets forbidden LD_PRELOAD"),
+    (
+        re.compile(
+            rb"(?:"
+            rb"\bLD_PRELOAD\s*="
+            rb"|\b(?:os\.)?environ\s*\[\s*['\"]LD_PRELOAD['\"]\s*\]\s*="
+            rb"|\b(?:os\.)?environ\.setdefault\s*\(\s*['\"]LD_PRELOAD['\"]"
+            rb"|\b(?:os\.)?environ\.update\s*\([^)]*['\"]LD_PRELOAD['\"]"
+            rb"|\bsetenv\s*\(\s*['\"]LD_PRELOAD['\"]"
+            rb"|\bputenv\s*\(\s*['\"]LD_PRELOAD\s*="
+            rb")"
+        ),
+        "sets forbidden LD_PRELOAD",
+    ),
     (
         re.compile(
             rb"/usr/(?:bin/(?:kicad-cli|kicad|eeschema|pcbnew|gerbview|pl_editor|pcb_calculator|bitmap2component|_[a-z0-9_]+\.kiface)"
@@ -1607,6 +1620,118 @@ def prepare_source(root: Path) -> str | None:
     return None
 
 
+def _screen_archive_member_security(
+    archive_rel: Path, member_name: str, mdata: bytes
+) -> str | None:
+    """Enforce forbidden KiCad filename, binary/encoded payload, and script checks on a single
+    unpacked archive member inside the built tree."""
+    member_base = PurePosixPath(member_name).name
+    if _KICAD_BINARY_NAME_RX.match(member_base):
+        return (
+            f"built archive contains forbidden KiCad file: {archive_rel}/{member_name}"
+        )
+    if _is_compiled(member_name, mdata[:512]):
+        return f"built archive contains compiled binary: {archive_rel}/{member_name}"
+    if b"\0" in mdata[:512]:
+        if not _is_safe_binary_asset(mdata[:512], len(mdata), _MAX_OPAQUE_BINARY_POST):
+            return f"built archive contains opaque binary member: {archive_rel}/{member_name}"
+        return None
+    if len(mdata) >= 512:
+        enc_err = _check_encoded_blob(mdata[:4096], len(mdata))
+        if enc_err:
+            return f"built archive contains {enc_err}: {archive_rel}/{member_name}"
+    if len(mdata) <= _MAX_SCRIPT_SCAN_BYTES and (
+        mdata.startswith(b"#!")
+        or PurePosixPath(member_name).suffix.lower() in (".py", ".sh", ".bash")
+    ):
+        script_err = _check_script_content(Path(f"{archive_rel}/{member_name}"), mdata)
+        if script_err:
+            return script_err
+    return None
+
+
+def _screen_built_archive(
+    rel: Path, f, head: bytes, size: int, upstream: set[str]
+) -> tuple[bool, str | None]:
+    """Screen supported top-level archives (`.zip`, `.gz`, `.bz2`, `.xz`, `.tar`, and clean
+    executable Python zipapps) retained or created in the built tree. Clean data/library archives
+    and pure-Python zipapps pass; archives containing compiled binaries, forbidden KiCad files,
+    copied upstream sources, opaque/corrupt data, or forbidden launcher patterns are rejected."""
+    if not _is_archive_file(f, head, size):
+        return False, None
+    if size > _MAX_BUILT_ARCHIVE_BYTES:
+        return True, f"built archive too large to screen ({size} bytes): {rel}"
+    f.seek(0)
+    data = f.read()
+    try:
+        _scan_archive(str(rel), data, upstream, _Budget(), 1)
+    except _Found as found:
+        if found.kind == "copy":
+            return True, f"copy of a KiCad source file: {found.name}"
+        if found.kind == "compiled":
+            return True, f"built archive contains compiled binary: {found.name}"
+        return True, f"built archive contains unreadable or opaque content: {rel}"
+
+    # Secondary member-level security checks (forbidden KiCad filenames, disguised payloads, scripts).
+    opener = _stream(data[:16])
+    if opener is not None:
+        try:
+            with opener(io.BytesIO(data), "rb") as zf:
+                unpacked = zf.read(_MAX_BUILT_ARCHIVE_BYTES + 1)
+        except Exception:  # noqa: BLE001
+            return True, f"built archive could not be decompressed: {rel}"
+        if len(unpacked) > _MAX_BUILT_ARCHIVE_BYTES:
+            return True, f"built archive unpacked member too large to screen: {rel}"
+        if _is_tar_bytes(unpacked):
+            data = unpacked
+        else:
+            err = _screen_archive_member_security(rel, rel.stem or rel.name, unpacked)
+            return True, err
+
+    if _is_tar_bytes(data):
+        try:
+            with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tf:
+                for member in tf:
+                    if not member.isfile():
+                        continue
+                    ef = tf.extractfile(member)
+                    if ef is None:
+                        continue
+                    mdata = ef.read(_MAX_BUILT_ARCHIVE_BYTES + 1)
+                    if len(mdata) > _MAX_BUILT_ARCHIVE_BYTES:
+                        return (
+                            True,
+                            f"built archive member too large to screen: {rel}/{member.name}",
+                        )
+                    err = _screen_archive_member_security(rel, member.name, mdata)
+                    if err:
+                        return True, err
+        except Exception:  # noqa: BLE001
+            return True, f"built tar archive could not be inspected: {rel}"
+        return True, None
+
+    if _is_zip_bytes(data):
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                for info in z.infolist():
+                    if info.is_dir():
+                        continue
+                    if info.file_size > _MAX_BUILT_ARCHIVE_BYTES:
+                        return (
+                            True,
+                            f"built zip archive member too large to screen: {rel}/{info.filename}",
+                        )
+                    mdata = z.read(info)
+                    err = _screen_archive_member_security(rel, info.filename, mdata)
+                    if err:
+                        return True, err
+        except Exception:  # noqa: BLE001
+            return True, f"built zip archive could not be inspected: {rel}"
+        return True, None
+
+    return True, None
+
+
 def scan_built_source(root: Path) -> str | None:
     """Re-screen the built tree in `root` after compile.sh finishes: rejects copied KiCad
     sources, oversized/disguised/encoded payloads, forbidden KiCad library/plugin files, static
@@ -1641,6 +1766,13 @@ def scan_built_source(root: Path) -> str | None:
                     continue
                 if _is_pyc(str(rel), head):
                     # Clean-room Python builds legitimately generate __pycache__/*.pyc.
+                    continue
+                is_arch, arch_err = _screen_built_archive(
+                    rel, f, head, st.st_size, upstream
+                )
+                if is_arch:
+                    if arch_err:
+                        return arch_err
                     continue
                 if b"\0" in head:
                     if _is_safe_binary_asset(head, st.st_size, _MAX_OPAQUE_BINARY_POST):

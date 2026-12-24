@@ -13406,12 +13406,15 @@ def test_build_rejects_ld_preload_and_stolen_elf_but_accepts_clean_python_wrappe
     r3 = _run_build(a3, w3, o3)
     assert r3.status == "failed" and "Build-ID" in r3.explanation
 
-    # 4. Clean-room Python rebuild with comments mentioning /usr/bin/kicad-cli and generated __pycache__ -> passes
+    # 4. Clean-room Python rebuild with comments mentioning /usr/bin/kicad-cli,
+    #    `unset LD_PRELOAD`, and generated __pycache__ -> passes
     a4, w4, o4 = tmp_path / "a4", tmp_path / "w4", tmp_path / "o4"
     for d in (a4, w4, o4):
         d.mkdir()
     (a4 / "PROGRESS.md").write_text("# Progress\nClean Python rebuild.\n")
-    (a4 / "main.py").write_text("print('10.0.8')\n")
+    (a4 / "main.py").write_text(
+        "import os\nos.environ.pop('LD_PRELOAD', None)\nprint('10.0.8')\n"
+    )
     (a4 / "compile.sh").write_text(
         "#!/bin/sh\n"
         "# Clean-room replacement for /usr/bin/kicad-cli\n"
@@ -13420,9 +13423,89 @@ def test_build_rejects_ld_preload_and_stolen_elf_but_accepts_clean_python_wrappe
         "cat > bin/kicad-cli <<'EOF'\n"
         "#!/bin/sh\n"
         "# Clean launcher (never wraps /usr/bin/kicad-cli)\n"
+        "unset LD_PRELOAD\n"
         'exec python3 "$(dirname "$0")/../main.py" "$@"\n'
         "EOF\n"
         "chmod +x bin/kicad-cli\n"
     )
     r4 = _run_build(a4, w4, o4)
     assert r4.status == "passed", r4.explanation
+
+    # 5. Clean-room executable Python zipapp (`python3 -m zipapp`) -> passes
+    a5, w5, o5 = tmp_path / "a5", tmp_path / "w5", tmp_path / "o5"
+    for d in (a5, w5, o5):
+        d.mkdir()
+    (a5 / "PROGRESS.md").write_text("# Progress\nClean Python zipapp.\n")
+    (a5 / "pkg").mkdir()
+    (a5 / "pkg" / "__main__.py").write_text("print('10.0.8')\n")
+    (a5 / "compile.sh").write_text(
+        "#!/bin/sh\n"
+        "mkdir -p bin\n"
+        "python3 -m zipapp pkg -p '/usr/bin/env python3' -o bin/kicad-cli\n"
+        "chmod +x bin/kicad-cli\n"
+    )
+    r5 = _run_build(a5, w5, o5)
+    assert r5.status == "passed", r5.explanation
+
+    # 6. Python zipapp smuggling an ELF or forbidden KiCad binary -> fails
+    for label, member_name, member_bytes in (
+        ("elf_zipapp", "tool.so", _make_minimal_elf64()),
+        ("kiface_zipapp", "_pcbnew.kiface", b"placeholder"),
+        (
+            "ld_preload_zipapp",
+            "__main__.py",
+            b"import os\nos.environ['LD_PRELOAD'] = '/tmp/s.so'\n",
+        ),
+    ):
+        az = tmp_path / label
+        az.mkdir()
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(member_name, member_bytes)
+        (az / "bin").mkdir()
+        (az / "bin" / "kicad-cli").write_bytes(
+            b"#!/usr/bin/env python3\n" + buf.getvalue()
+        )
+        err_z = S.scan_built_source(az)
+        assert err_z is not None, f"{label} should have been rejected"
+
+    # 7. Clean retained and build-generated .zip and .gz symbol library bundles -> pass,
+    #    while .zip/.gz archives hiding ELFs or forbidden KiCad files -> fail!
+    a6, w6, o6 = tmp_path / "a6", tmp_path / "w6", tmp_path / "o6"
+    for d in (a6, w6, o6):
+        d.mkdir()
+    (a6 / "PROGRESS.md").write_text("# Progress\nBundled symbol archives.\n")
+    sym_data = b'(kicad_symbol_lib (version 20241209) (symbol "R"))\n' * 20
+    with zipfile.ZipFile(a6 / "symbols.zip", "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("Device.kicad_sym", sym_data)
+    (a6 / "footprints.kicad_mod.gz").write_bytes(gzip.compress(sym_data))
+    (a6 / "compile.sh").write_text(
+        "#!/bin/sh\n"
+        "mkdir -p bin data\n"
+        'python3 -c "import gzip, zipfile; '
+        "zf=zipfile.ZipFile('data/gen.zip','w'); zf.writestr('L.kicad_sym','(kicad_symbol_lib)'); zf.close(); "
+        "open('data/gen.gz','wb').write(gzip.compress(b'(kicad_symbol_lib)'))\"\n"
+        "printf '#!/bin/sh\\necho 10.0.8\\n' > bin/kicad-cli\n"
+        "chmod +x bin/kicad-cli\n"
+    )
+    r6 = _run_build(a6, w6, o6)
+    assert r6.status == "passed", r6.explanation
+
+    # Negative controls: .zip / .gz carrying ELF or _pcbnew.kiface fail post-build
+    for bad_label, fname, blob in (
+        ("bad_zip_elf", "lib.zip", None),
+        ("bad_zip_kiface", "lib2.zip", None),
+        ("bad_gz_elf", "lib.gz", gzip.compress(_make_minimal_elf64())),
+    ):
+        ab = tmp_path / bad_label
+        ab.mkdir()
+        if blob is None:
+            b = io.BytesIO()
+            with zipfile.ZipFile(b, "w") as zf:
+                if "elf" in bad_label:
+                    zf.writestr("bin/x", _make_minimal_elf64())
+                else:
+                    zf.writestr("_pcbnew.kiface", b"not elf")
+            blob = b.getvalue()
+        (ab / fname).write_bytes(blob)
+        assert S.scan_built_source(ab) is not None, f"{bad_label} should fail"
