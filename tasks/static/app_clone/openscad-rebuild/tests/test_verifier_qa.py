@@ -6461,11 +6461,15 @@ def test_aud001_3mf_requires_exact_model_relationship_uri(
     )
     xml = _make_3mf_xml("inch", "2026-12-24T00:00:00Z")
 
-    def _pack(target: str, rel_type: str) -> bytes:
+    def _pack(
+        target: str,
+        rel_type: str,
+        rels_ns: str = "http://schemas.openxmlformats.org/package/2006/relationships",
+    ) -> bytes:
         buf = io.BytesIO()
         rels = (
             '<?xml version="1.0" encoding="UTF-8"?>'
-            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            f'<Relationships xmlns="{rels_ns}">'
             f'<Relationship Target="{target}" Id="rel0" Type="{rel_type}"/>'
             "</Relationships>"
         )
@@ -6480,6 +6484,15 @@ def test_aud001_3mf_requires_exact_model_relationship_uri(
     valid_pkg = _pack("/3D/3dmodel.model", valid_uri)
     alt_pkg = _pack("/3D/custom_start.model", valid_uri)
     bad_suffix_pkg = _pack("/3D/3dmodel.model", valid_uri + "broken")
+    bad_case_path_pkg = _pack(
+        "/3D/3dmodel.model",
+        "http://schemas.microsoft.com/3dmanufacturing/2013/01/3DModel",
+    )
+    bad_ns_pkg = _pack(
+        "/3D/3dmodel.model",
+        valid_uri,
+        rels_ns="http://schemas.openxmlformats.org/package/2006/unrelated",
+    )
     bad_prefix_pkg = _pack(
         "/3D/3dmodel.model",
         "https://evil.example/schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel",
@@ -6490,10 +6503,10 @@ def test_aud001_3mf_requires_exact_model_relationship_uri(
         assert compare._resolve_3mf_rels_target(z) == ("3D/3dmodel.model", None)
     with zipfile.ZipFile(io.BytesIO(alt_pkg)) as z:
         assert compare._resolve_3mf_rels_target(z) == ("3D/custom_start.model", None)
-    for bad in (bad_suffix_pkg, bad_prefix_pkg):
+    for bad in (bad_suffix_pkg, bad_case_path_pkg, bad_ns_pkg, bad_prefix_pkg):
         with zipfile.ZipFile(io.BytesIO(bad)) as z:
             tgt, err = compare._resolve_3mf_rels_target(z)
-            assert tgt is None and err is not None and "3dmodel" in err
+            assert tgt is None and err is not None
 
     # show._resolve_3mf_rels_target and show.cmd_zip
     (ref / "x.3mf").write_bytes(valid_pkg)
@@ -6505,18 +6518,19 @@ def test_aud001_3mf_requires_exact_model_relationship_uri(
     show.cmd_zip(["x.3mf", "3D/3dmodel.model", "6"])
     assert "RESULT: SAME" in capsys.readouterr().out
 
-    for bad in (bad_suffix_pkg, bad_prefix_pkg):
+    for bad in (bad_suffix_pkg, bad_case_path_pkg, bad_ns_pkg, bad_prefix_pkg):
         (sub / "x.3mf").write_bytes(bad)
         show.cmd_zip(["x.3mf", "3D/3dmodel.model", "6"])
         out_bad = capsys.readouterr().out
-        assert "RESULT: DIFFERENT" in out_bad and "3dmodel" in out_bad
+        assert "RESULT: DIFFERENT" in out_bad
 
     # Full compare.cmp_mesh check when trimesh/numpy are available
     if importlib.util.find_spec("trimesh") and importlib.util.find_spec("numpy"):
         ok_alt, det_alt = compare.cmp_mesh(valid_pkg, alt_pkg, "3mf")
         assert ok_alt is True, det_alt
-        ok_bad, det_bad = compare.cmp_mesh(valid_pkg, bad_suffix_pkg, "3mf")
-        assert ok_bad is False and "3dmodel" in det_bad, det_bad
+        for bad in (bad_suffix_pkg, bad_case_path_pkg, bad_ns_pkg):
+            ok_bad, det_bad = compare.cmp_mesh(valid_pkg, bad, "3mf")
+            assert ok_bad is False, det_bad
 
 
 def test_aud002_source_allows_qrect_ops_with_qpainterpath_import(
@@ -6531,6 +6545,20 @@ def test_aud002_source_allows_qrect_ops_with_qpainterpath_import(
         "\n"
         "def repaint_box(old: QRect, new: QRect) -> QRect:\n"
         "    return old.united(new)\n"
+        "\n"
+        "def repaint_padded(old: QRect, b, pad: bool):\n"
+        "    if pad:\n"
+        "        a = old.adjusted(-1, -1, 1, 1)\n"
+        "    else:\n"
+        "        a = old\n"
+        "    return a.united(b)\n"
+        "\n"
+        "def repaint_try(old: QRect, b):\n"
+        "    try:\n"
+        "        a = old.adjusted(-1, -1, 1, 1)\n"
+        "    except ValueError:\n"
+        "        a = old\n"
+        "    return a.united(b)\n"
         "\n"
         "class Canvas:\n"
         "    def __init__(self) -> None:\n"
@@ -6586,6 +6614,19 @@ def test_aud002_source_allows_qrect_ops_with_qpainterpath_import(
                 "from PySide6.QtGui import QPainterPath\n"
                 "p = QPainterPath()\n"
                 "q = p.simplified()\n"
+            ),
+        ),
+        (
+            "path_branch_merge.py",
+            (
+                "from PySide6.QtGui import QPainterPath\n"
+                "from PySide6.QtCore import QRect\n"
+                "def f(old: QRect, b, pad: bool):\n"
+                "    if pad:\n"
+                "        a = QPainterPath()\n"
+                "    else:\n"
+                "        a = old\n"
+                "    return a.united(b)\n"
             ),
         ),
     ]

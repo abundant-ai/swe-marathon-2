@@ -629,6 +629,14 @@ def _uses_qt_poly_ops_py(source: bytes) -> bool | None:
                 fn_returns[node.name] = rk
 
     def _expr_kind(expr: ast.AST, env: dict[str, str]) -> str | None:
+        if isinstance(expr, ast.IfExp):
+            kinds = {
+                _expr_kind(expr.body, env),
+                _expr_kind(expr.orelse, env),
+            }
+            if "poly" in kinds:
+                return "poly"
+            return "safe" if kinds == {"safe"} else None
         if isinstance(expr, ast.Name):
             return env.get(expr.id)
         if isinstance(expr, ast.Attribute):
@@ -750,15 +758,32 @@ def _uses_qt_poly_ops_py(source: bytes) -> bool | None:
                             _bind_target(sub.targets[0], vk, attrs)
         return attrs
 
-    def _check_block(stmts: list[ast.stmt], env: dict[str, str]) -> bool:
+    def _merge_envs(envs: list[dict[str, str]]) -> dict[str, str]:
+        if not envs:
+            return {}
+        keys: set[str] = set()
+        for e in envs:
+            keys.update(e)
+        merged: dict[str, str] = {}
+        for k in keys:
+            vals = [e.get(k) for e in envs]
+            if "poly" in vals:
+                merged[k] = "poly"
+            elif all(v == "safe" for v in vals):
+                merged[k] = "safe"
+            else:
+                merged[k] = "unknown"
+        return merged
+
+    def _check_block(stmts: list[ast.stmt], env: dict[str, str]) -> tuple[bool, bool]:
         for stmt in stmts:
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 for dec in stmt.decorator_list:
                     if _check_expr(dec, env):
-                        return True
+                        return True, False
                 for d in stmt.args.defaults + [x for x in stmt.args.kw_defaults if x]:
                     if _check_expr(d, env):
-                        return True
+                        return True, False
                 fn_env = dict(env)
                 for a in (
                     stmt.args.posonlyargs
@@ -769,26 +794,26 @@ def _uses_qt_poly_ops_py(source: bytes) -> bool | None:
                 ):
                     ak = _kind_from_annotation(a.annotation)
                     fn_env[a.arg] = ak or "unknown"
-                if _check_block(stmt.body, fn_env):
-                    return True
+                if _check_block(stmt.body, fn_env)[0]:
+                    return True, False
             elif isinstance(stmt, ast.ClassDef):
                 for dec in stmt.decorator_list:
                     if _check_expr(dec, env):
-                        return True
+                        return True, False
                 cls_env = dict(env)
                 cls_env.update(_collect_class_attrs(stmt, env))
-                if _check_block(stmt.body, cls_env):
-                    return True
+                if _check_block(stmt.body, cls_env)[0]:
+                    return True, False
             elif isinstance(stmt, ast.AnnAssign):
                 if stmt.value is not None and _check_expr(stmt.value, env):
-                    return True
+                    return True, False
                 k = _kind_from_annotation(stmt.annotation) or (
                     _expr_kind(stmt.value, env) if stmt.value is not None else None
                 )
                 _bind_target(stmt.target, k, env)
             elif isinstance(stmt, ast.Assign):
                 if _check_expr(stmt.value, env):
-                    return True
+                    return True, False
                 for tgt in stmt.targets:
                     if (
                         isinstance(tgt, (ast.Tuple, ast.List))
@@ -801,64 +826,125 @@ def _uses_qt_poly_ops_py(source: bytes) -> bool | None:
                         _bind_target(tgt, _expr_kind(stmt.value, env), env)
             elif isinstance(stmt, ast.AugAssign):
                 if _check_expr(stmt.value, env):
-                    return True
+                    return True, False
                 if isinstance(stmt.op, (ast.BitOr, ast.BitAnd, ast.Sub)) and (
                     _expr_kind(stmt.target, env) == "poly"
                     or _expr_kind(stmt.value, env) == "poly"
                 ):
-                    return True
+                    return True, False
             elif isinstance(stmt, ast.If):
                 if _check_expr(stmt.test, env):
-                    return True
-                if _check_block(stmt.body, dict(env)) or _check_block(
-                    stmt.orelse, dict(env)
-                ):
-                    return True
+                    return True, False
+                body_env = dict(env)
+                hit_b, ft_b = _check_block(stmt.body, body_env)
+                if hit_b:
+                    return True, False
+                else_env = dict(env)
+                if stmt.orelse:
+                    hit_e, ft_e = _check_block(stmt.orelse, else_env)
+                    if hit_e:
+                        return True, False
+                else:
+                    ft_e = True
+                out_envs = [e for e, ft in ((body_env, ft_b), (else_env, ft_e)) if ft]
+                if not out_envs:
+                    return False, False
+                env.clear()
+                env.update(_merge_envs(out_envs))
             elif isinstance(stmt, (ast.For, ast.AsyncFor)):
                 if _check_expr(stmt.iter, env):
-                    return True
+                    return True, False
                 loop_env = dict(env)
                 _bind_target(stmt.target, None, loop_env)
-                if _check_block(stmt.body, loop_env) or _check_block(
-                    stmt.orelse, dict(env)
-                ):
-                    return True
+                hit_b, ft_b = _check_block(stmt.body, loop_env)
+                if hit_b:
+                    return True, False
+                out_envs = [dict(env)]
+                if ft_b:
+                    out_envs.append(loop_env)
+                if stmt.orelse:
+                    else_env = _merge_envs(out_envs)
+                    hit_e, ft_e = _check_block(stmt.orelse, else_env)
+                    if hit_e:
+                        return True, False
+                    if ft_e:
+                        out_envs.append(else_env)
+                env.clear()
+                env.update(_merge_envs(out_envs))
             elif isinstance(stmt, ast.While):
                 if _check_expr(stmt.test, env):
-                    return True
-                if _check_block(stmt.body, dict(env)) or _check_block(
-                    stmt.orelse, dict(env)
-                ):
-                    return True
+                    return True, False
+                loop_env = dict(env)
+                hit_b, ft_b = _check_block(stmt.body, loop_env)
+                if hit_b:
+                    return True, False
+                out_envs = [dict(env)]
+                if ft_b:
+                    out_envs.append(loop_env)
+                if stmt.orelse:
+                    else_env = _merge_envs(out_envs)
+                    hit_e, ft_e = _check_block(stmt.orelse, else_env)
+                    if hit_e:
+                        return True, False
+                    if ft_e:
+                        out_envs.append(else_env)
+                env.clear()
+                env.update(_merge_envs(out_envs))
             elif isinstance(stmt, (ast.With, ast.AsyncWith)):
-                with_env = dict(env)
                 for item in stmt.items:
-                    if _check_expr(item.context_expr, with_env):
-                        return True
+                    if _check_expr(item.context_expr, env):
+                        return True, False
                     if item.optional_vars is not None:
-                        _bind_target(item.optional_vars, None, with_env)
-                if _check_block(stmt.body, with_env):
-                    return True
+                        _bind_target(item.optional_vars, None, env)
+                hit_w, ft_w = _check_block(stmt.body, env)
+                if hit_w:
+                    return True, False
+                if not ft_w:
+                    return False, False
             elif isinstance(stmt, ast.Try):
-                if _check_block(stmt.body, dict(env)):
-                    return True
+                try_env = dict(env)
+                hit_t, ft_t = _check_block(stmt.body, try_env)
+                if hit_t:
+                    return True, False
+                if ft_t and stmt.orelse:
+                    hit_o, ft_t = _check_block(stmt.orelse, try_env)
+                    if hit_o:
+                        return True, False
+                out_envs: list[dict[str, str]] = [try_env] if ft_t else []
+                poly_from_try = {k: v for k, v in try_env.items() if v == "poly"}
                 for h in stmt.handlers:
                     h_env = dict(env)
+                    h_env.update(poly_from_try)
                     if h.name:
                         h_env[h.name] = "unknown"
-                    if _check_block(h.body, h_env):
-                        return True
-                if _check_block(stmt.orelse, dict(env)) or _check_block(
-                    stmt.finalbody, dict(env)
-                ):
-                    return True
+                    hit_h, ft_h = _check_block(h.body, h_env)
+                    if hit_h:
+                        return True, False
+                    if ft_h:
+                        out_envs.append(h_env)
+                if out_envs:
+                    env.clear()
+                    env.update(_merge_envs(out_envs))
+                if stmt.finalbody:
+                    hit_f, ft_f = _check_block(stmt.finalbody, env)
+                    if hit_f:
+                        return True, False
+                    if not ft_f or not out_envs:
+                        return False, False
+                elif not out_envs:
+                    return False, False
+            elif isinstance(stmt, (ast.Return, ast.Raise, ast.Break, ast.Continue)):
+                for child in ast.iter_child_nodes(stmt):
+                    if isinstance(child, ast.expr) and _check_expr(child, env):
+                        return True, False
+                return False, False
             else:
                 for child in ast.iter_child_nodes(stmt):
                     if isinstance(child, ast.expr) and _check_expr(child, env):
-                        return True
-        return False
+                        return True, False
+        return False, True
 
-    return _check_block(tree.body, {})
+    return _check_block(tree.body, {})[0]
 
 
 _ARCHIVE_EXTS = frozenset(

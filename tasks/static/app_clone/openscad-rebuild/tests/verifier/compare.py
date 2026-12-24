@@ -2144,21 +2144,39 @@ def _resolve_3mf_rels_target(z):
         ET.ParseError,
     ) as e:
         return None, f"unreadable _rels/.rels: {e}"
-    rels_root_tag = root.tag.split("}", 1)[-1]
-    if rels_root_tag.lower() != "relationships":
+    from urllib.parse import urlsplit
+
+    rels_ns = "http://schemas.openxmlformats.org/package/2006/relationships"
+    expected_root_tag = f"{{{rels_ns}}}Relationships"
+    if root.tag != expected_root_tag:
         return (
             None,
-            f"invalid _rels/.rels root <{rels_root_tag}> (expected <Relationships>)",
+            f"invalid _rels/.rels root <{root.tag}> (expected <{expected_root_tag}>)",
         )
-    model_rel = "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"
+    expected_rel_tag = f"{{{rels_ns}}}Relationship"
+
+    def _is_3mf_model_rel_type(raw_val: str) -> bool:
+        val = raw_val.strip()
+        if not val or "?" in val or "#" in val:
+            return False
+        parsed = urlsplit(val)
+        return (
+            parsed.scheme.lower() == "http"
+            and (parsed.hostname or "").lower() == "schemas.microsoft.com"
+            and parsed.port is None
+            and not parsed.username
+            and not parsed.password
+            and parsed.path == "/3dmanufacturing/2013/01/3dmodel"
+        )
+
     targets = []
-    for el in root.iter():
-        if _ltag(el) != "relationship":
+    for el in root:
+        if el.tag != expected_rel_tag:
             continue
-        rtype = (el.attrib.get("Type") or el.attrib.get("type") or "").strip().lower()
-        if rtype != model_rel:
+        rtype = el.attrib.get("Type") or ""
+        if not _is_3mf_model_rel_type(rtype):
             continue
-        raw_t = (el.attrib.get("Target") or el.attrib.get("target") or "").strip()
+        raw_t = (el.attrib.get("Target") or "").strip()
         if not raw_t:
             return None, "empty 3dmodel Target in _rels/.rels"
         norm_t = posixpath.normpath(raw_t.replace("\\", "/").lstrip("/"))
