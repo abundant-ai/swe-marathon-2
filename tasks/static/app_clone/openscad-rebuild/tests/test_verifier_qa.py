@@ -5647,6 +5647,7 @@ def test_qa04_through_qa09_cua_sessions_fixtures_and_show_conf(
         "export_guards.2",
         "export_guards.3",
         "export_guards.4",
+        "export_guards.5",
         "reset_window_settings.1",
         "reset_window_settings.2",
         "reset_window_settings.3",
@@ -6758,3 +6759,424 @@ def test_aud003_png_decoders_reject_missing_iend_and_bad_crc() -> None:
         assert ok_s is False and "IEND" in det_s, det_s
         ok_c, det_c = compare.cmp_png(valid_png, missing_iend)
         assert ok_c is False and "IEND" in det_c, det_c
+
+
+def test_aud01_summary_time_six_format_oracle_and_missing_time(
+    tmp_path: Path,
+) -> None:
+    """[AUD-01] Non-render outputs with empty stdout pass their own summary-time oracle; render JSON still requires valid time."""
+    master = tmp_path / "master"
+    for d in ("data", "examples", "libraries", "gen"):
+        (master / d).mkdir(parents=True)
+    rec = tmp_path / "rec"
+    (master / "gen" / "box.scad").write_text("cube(10);\n", encoding="utf-8")
+
+    # 1. Five non-render formats (AST, ECHO, CSG, TERM, PARAM): RC1 writes output file + empty stdout
+    non_render = [
+        ("ast", b"cube(10);\n"),
+        ("echo", b""),
+        ("csg", b"cube(size = [10, 10, 10], center = false);\n"),
+        ("term", b"cube(size = [10, 10, 10], center = false);\n"),
+        ("param", b'{"parameters": [], "title": "box"}\n'),
+    ]
+    for fmt, body in non_render:
+        grp = f"sum-nr-{fmt}"
+        g_dir = rec / "files" / grp / "1" / "0"
+        (g_dir / "outputs" / "{OUT}").mkdir(parents=True)
+        (g_dir / "stdout").write_bytes(b"")
+        (g_dir / "stderr").write_text("", encoding="utf-8")
+        out_rel = f"{{OUT}}/out.{fmt}"
+        (g_dir / "outputs" / "{OUT}" / f"out.{fmt}").write_bytes(body)
+        payload_file = tmp_path / f"payload_{fmt}"
+        payload_file.write_bytes(body)
+
+        oracle_bin = tmp_path / f"oracle_{fmt}.sh"
+        oracle_bin.write_text(
+            f'#!/bin/sh\nout=""\nwhile [ $# -gt 0 ]; do\n'
+            f'  case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac\ndone\n'
+            f'cp "{payload_file}" "$out"\nexit 0\n',
+            encoding="utf-8",
+        )
+        oracle_bin.chmod(0o755)
+        case = {
+            "group": grp,
+            "suite": "summary",
+            "name": f"summary-time-{fmt}",
+            "source": "gen",
+            "steps": [
+                {
+                    "argv": [
+                        "--summary",
+                        "time",
+                        "--summary-file=-",
+                        "-o",
+                        out_rel,
+                        "{GEN}/box.scad",
+                    ]
+                }
+            ],
+            "record": [
+                {
+                    "rc": 0,
+                    "stdout_size": 0,
+                    "files": {out_rel: {"size": len(body)}},
+                    "stable": {
+                        "rc": True,
+                        "stdout": True,
+                        "stderr": True,
+                        "files": {out_rel: True},
+                    },
+                }
+            ],
+        }
+        res_ok = replay.run_case(
+            case,
+            str(rec),
+            types.SimpleNamespace(candidate=str(oracle_bin)),
+            str(master),
+        )
+        assert res_ok[0]["ok"] is True, (fmt, res_ok[0]["checks"])
+        assert res_ok[0]["checks"]["stdout"][0] is True, (fmt, res_ok[0]["checks"])
+
+        # Candidate emitting spurious stdout when oracle wrote none MUST still fail
+        noisy_bin = tmp_path / f"noisy_{fmt}.sh"
+        noisy_bin.write_text(
+            f'#!/bin/sh\nout=""\nwhile [ $# -gt 0 ]; do\n'
+            f'  case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac\ndone\n'
+            f'cp "{payload_file}" "$out"\nprintf \'{{"time": {{"time": "0:00:00.001"}}}}\\n\'\nexit 0\n',
+            encoding="utf-8",
+        )
+        noisy_bin.chmod(0o755)
+        res_noisy = replay.run_case(
+            case, str(rec), types.SimpleNamespace(candidate=str(noisy_bin)), str(master)
+        )
+        assert res_noisy[0]["ok"] is False, (fmt, res_noisy[0]["checks"])
+
+    # 2. Render format (STL) with recorded summary JSON (including legacy stripped `{}`):
+    #    valid time JSON passes, missing time section fails!
+    cube_stl = _make_cube_stl(10.0)
+    stl_file = tmp_path / "cube.stl"
+    stl_file.write_bytes(cube_stl)
+    for tag, gold_stdout in (
+        (
+            "full",
+            b'{"time": {"time": "<VOLATILE_TIME>", "total": "<VOLATILE_TIME>"}}\n',
+        ),
+        ("legacy_stripped", b"{}\n"),
+    ):
+        grp = f"sum-stl-{tag}"
+        g_dir = rec / "files" / grp / "1" / "0"
+        (g_dir / "outputs" / "{OUT}").mkdir(parents=True)
+        (g_dir / "stdout").write_bytes(gold_stdout)
+        (g_dir / "stderr").write_text("", encoding="utf-8")
+        (g_dir / "outputs" / "{OUT}" / "out.stl").write_bytes(cube_stl)
+        case_stl = {
+            "group": grp,
+            "suite": "summary",
+            "name": f"summary-time-stl-{tag}",
+            "source": "gen",
+            "steps": [
+                {
+                    "argv": [
+                        "--summary",
+                        "time",
+                        "--summary-file=-",
+                        "-o",
+                        "{OUT}/out.stl",
+                        "{GEN}/box.scad",
+                    ]
+                }
+            ],
+            "record": [
+                {
+                    "rc": 0,
+                    "stdout_size": len(gold_stdout),
+                    "files": {"{OUT}/out.stl": {"size": len(cube_stl)}},
+                    "stable": {
+                        "rc": True,
+                        "stdout": True,
+                        "stderr": True,
+                        "files": {"{OUT}/out.stl": True},
+                    },
+                }
+            ],
+        }
+        good_stl_bin = tmp_path / f"good_stl_{tag}.sh"
+        good_stl_bin.write_text(
+            f'#!/bin/sh\nout=""\nwhile [ $# -gt 0 ]; do\n'
+            f'  case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac\ndone\n'
+            f'cp "{stl_file}" "$out"\n'
+            f'printf \'{{"time": {{"time": "0:00:00.042", "total": 0.042}}}}\\n\'\nexit 0\n',
+            encoding="utf-8",
+        )
+        good_stl_bin.chmod(0o755)
+        res_good = replay.run_case(
+            case_stl,
+            str(rec),
+            types.SimpleNamespace(candidate=str(good_stl_bin)),
+            str(master),
+        )
+        assert res_good[0]["ok"] is True, (tag, res_good[0]["checks"])
+
+        bad_stl_bin = tmp_path / f"bad_stl_{tag}.sh"
+        bad_stl_bin.write_text(
+            f'#!/bin/sh\nout=""\nwhile [ $# -gt 0 ]; do\n'
+            f'  case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac\ndone\n'
+            f'cp "{stl_file}" "$out"\nprintf \'{{}}\\n\'\nexit 0\n',
+            encoding="utf-8",
+        )
+        bad_stl_bin.chmod(0o755)
+        res_bad = replay.run_case(
+            case_stl,
+            str(rec),
+            types.SimpleNamespace(candidate=str(bad_stl_bin)),
+            str(master),
+        )
+        assert res_bad[0]["ok"] is False and res_bad[0]["checks"]["stdout"][0] is False
+        if tag == "legacy_stripped":
+            assert "time" in res_bad[0]["checks"]["stdout"][1]
+
+
+def test_aud02_png_rejects_truncated_idat_zlib_stream_with_valid_crc() -> None:
+    """[AUD-02] Both show.py and compare.py reject PNGs whose IDAT zlib stream is truncated or has trailing bytes even with valid chunk CRC + IEND."""
+    import zlib
+
+    valid_png = _make_png(size=(32, 32), fg_box=(4, 4, 24, 24))
+
+    def _mutate_idat(png_bytes: bytes, transform) -> bytes:
+        out = bytearray(png_bytes[:8])
+        pos = 8
+        mutated = False
+        while pos < len(png_bytes):
+            length = struct.unpack(">I", png_bytes[pos : pos + 4])[0]
+            ctype = png_bytes[pos + 4 : pos + 8]
+            payload = png_bytes[pos + 8 : pos + 8 + length]
+            if ctype == b"IDAT" and not mutated:
+                payload = transform(payload)
+                mutated = True
+            crc = zlib.crc32(ctype + payload) & 0xFFFFFFFF
+            out += (
+                struct.pack(">I", len(payload))
+                + ctype
+                + payload
+                + struct.pack(">I", crc)
+            )
+            pos += 12 + length
+        assert mutated
+        return bytes(out)
+
+    # Remove 4-byte zlib Adler32 trailer from IDAT while preserving valid PNG chunk CRC & IEND
+    trunc_zlib = _mutate_idat(valid_png, lambda p: p[:-4])
+    trailing_zlib = _mutate_idat(valid_png, lambda p: p + b"\x00\x01")
+
+    for bad, kw in ((trunc_zlib, "zlib"), (trailing_zlib, "trailing")):
+        rgba_s, _, err_s = show.decode_png(bad)
+        assert rgba_s is None and kw in err_s, (kw, err_s)
+        rgba_c, _, err_c = compare._decode_png_rgba(bad, "candidate")
+        assert rgba_c is None and kw in err_c, (kw, err_c)
+        if importlib.util.find_spec("numpy"):
+            ok_s, det_s, _, _ = show.compare_png_bytes(bad, valid_png)
+            assert ok_s is False and kw in det_s, (kw, det_s)
+            ok_c, det_c = compare.cmp_png(valid_png, bad)
+            assert ok_c is False and kw in det_c, (kw, det_c)
+
+
+def test_aud03_wrl_material_colors_red_blue_swapped_and_reordered() -> None:
+    """[AUD-03] VRML .wrl comparison enforces material/face color placement across Color arrays and Shape Appearances."""
+    pytest.importorskip("numpy")
+    pytest.importorskip("trimesh")
+    pytest.importorskip("scipy")
+
+    def _cube_verts(dx: float = 0.0) -> list[tuple[float, float, float]]:
+        return [
+            (dx + 0, 0, 0),
+            (dx + 10, 0, 0),
+            (dx + 10, 10, 0),
+            (dx + 0, 10, 0),
+            (dx + 0, 0, 10),
+            (dx + 10, 0, 10),
+            (dx + 10, 10, 10),
+            (dx + 0, 10, 10),
+        ]
+
+    cube_faces = [
+        (0, 3, 2, 1),
+        (4, 5, 6, 7),
+        (0, 1, 5, 4),
+        (2, 3, 7, 6),
+        (0, 4, 7, 3),
+        (1, 2, 6, 5),
+    ]
+
+    def _make_wrl_indexed(
+        cubes: list[tuple[float, tuple[float, float, float]]],
+        *,
+        reverse_faces: bool = False,
+    ) -> bytes:
+        verts: list[tuple[float, float, float]] = []
+        faces: list[tuple[int, int, int, int]] = []
+        palette: list[tuple[float, float, float]] = []
+        cidx: list[int] = []
+        for dx, col in cubes:
+            base = len(verts)
+            verts.extend(_cube_verts(dx))
+            if col not in palette:
+                palette.append(col)
+            ci = palette.index(col)
+            for f in cube_faces:
+                faces.append((f[0] + base, f[1] + base, f[2] + base, f[3] + base))
+                cidx.append(ci)
+        if reverse_faces:
+            faces.reverse()
+            cidx.reverse()
+        pts_s = ",\n".join(f"{x} {y} {z}" for x, y, z in verts)
+        f_s = "\n".join(f"{a},{b},{c},{d},-1" for a, b, c, d in faces)
+        c_s = ",\n".join(f" {r} {g} {b}" for r, g, b in palette)
+        ci_s = " ".join(str(i) for i in cidx)
+        return (
+            "#VRML V2.0 utf8\n"
+            "Shape {\n"
+            "  appearance Appearance { material Material { diffuseColor 0.97647 0.843137 0.172549 } }\n"
+            "  geometry IndexedFaceSet {\n"
+            f"    coord Coordinate {{ point [\n{pts_s}\n] }}\n"
+            f"    coordIndex [\n{f_s}\n]\n"
+            "    colorPerVertex FALSE\n"
+            f"    color Color {{ color [\n{c_s}\n] }}\n"
+            f"    colorIndex [ {ci_s} ]\n"
+            "  }\n"
+            "}\n"
+        ).encode()
+
+    def _make_wrl_shapes(
+        cubes: list[tuple[float, tuple[float, float, float] | None]],
+    ) -> bytes:
+        parts = ["#VRML V2.0 utf8\n"]
+        for dx, col in cubes:
+            pts_s = ",\n".join(f"{x} {y} {z}" for x, y, z in _cube_verts(dx))
+            f_s = "\n".join(f"{a},{b},{c},{d},-1" for a, b, c, d in cube_faces)
+            app = (
+                f"  appearance Appearance {{ material Material {{ diffuseColor {col[0]} {col[1]} {col[2]} }} }}\n"
+                if col is not None
+                else ""
+            )
+            parts.append(
+                "Shape {\n"
+                f"{app}"
+                "  geometry IndexedFaceSet {\n"
+                f"    coord Coordinate {{ point [\n{pts_s}\n] }}\n"
+                f"    coordIndex [\n{f_s}\n]\n"
+                "  }\n"
+                "}\n"
+            )
+        return "\n".join(parts).encode("utf-8")
+
+    red = (1.0, 0.0, 0.0)
+    blue = (0.0, 0.0, 1.0)
+    default_yellow = (0.97647, 0.843137, 0.172549)
+
+    # 1. Same-geometry red vs blue MUST FAIL
+    wrl_red = _make_wrl_indexed([(0.0, red)])
+    wrl_blue = _make_wrl_indexed([(0.0, blue)])
+    ok_rb, det_rb = compare.cmp_mesh(wrl_red, wrl_blue, "wrl")
+    assert ok_rb is False and "wrl" in det_rb, det_rb
+
+    # 2. Swapped two-cube material placement MUST FAIL
+    wrl_rb = _make_wrl_indexed([(0.0, red), (20.0, blue)])
+    wrl_br = _make_wrl_indexed([(0.0, blue), (20.0, red)])
+    ok_swap, det_swap = compare.cmp_mesh(wrl_rb, wrl_br, "wrl")
+    assert ok_swap is False and "wrl" in det_swap, det_swap
+
+    # 3. Reordered faces/colors AND equivalent multi-Shape Appearance export MUST PASS
+    wrl_rb_reord = _make_wrl_indexed([(0.0, red), (20.0, blue)], reverse_faces=True)
+    ok_reord, det_reord = compare.cmp_mesh(wrl_rb, wrl_rb_reord, "wrl")
+    assert ok_reord is True, det_reord
+
+    wrl_rb_shapes = _make_wrl_shapes([(0.0, red), (20.0, blue)])
+    ok_shapes, det_shapes = compare.cmp_mesh(wrl_rb, wrl_rb_shapes, "wrl")
+    assert ok_shapes is True, det_shapes
+
+    # 4. Uncolored OpenSCAD default yellow matches clean-room uncolored WRL, rejects blue
+    wrl_default = _make_wrl_shapes([(0.0, default_yellow)])
+    wrl_uncolored = _make_wrl_shapes([(0.0, None)])
+    assert compare.cmp_mesh(wrl_default, wrl_uncolored, "wrl")[0] is True
+    assert compare.cmp_mesh(wrl_default, wrl_blue, "wrl")[0] is False
+
+
+def test_aud07_08_09_10_backups_id_cua_prompts_and_exact_scad_trace(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """[AUD-07..10] Stable backup anonymous ID + tail, save/overwrite CUA checks, and exact .scad/editor.txt without _trace."""
+    # 1. [AUD-09] cmd_backups prints file count, stable anonymous <ID:hash>, and tail nonce of long files
+    sub_h, ref_h = tmp_path / "hsub", tmp_path / "href"
+    sub_bdir = sub_h / ".local" / "share" / "OpenSCAD" / "backups"
+    ref_bdir = ref_h / ".local" / "share" / "OpenSCAD" / "backups"
+    sub_bdir.mkdir(parents=True)
+    ref_bdir.mkdir(parents=True)
+    monkeypatch.setattr(
+        show,
+        "SIDES",
+        (
+            ("SUBMISSION", str(tmp_path), str(sub_h), ":2"),
+            ("REFERENCE", str(tmp_path), str(ref_h), ":3"),
+        ),
+    )
+    long_body_1 = (
+        "\n".join(f"// line {i}" for i in range(1, 71)) + "\n// BACKUP_NONCE1\n"
+    )
+    long_body_2 = (
+        "\n".join(f"// line {i}" for i in range(1, 71)) + "\n// BACKUP_NONCE2\n"
+    )
+    sub_tok_1 = sub_bdir / "enclosure-backup-SubTok11.scad"
+    ref_tok_1 = ref_bdir / "enclosure-backup-RefTok99.scad"
+    sub_tok_1.write_text(long_body_1, encoding="utf-8")
+    ref_tok_1.write_text(long_body_1, encoding="utf-8")
+
+    show.cmd_backups([])
+    out1 = capsys.readouterr().out
+    assert "1 file(s)" in out1 and "BACKUP_NONCE1" in out1 and "RESULT: SAME" in out1
+    ids_1 = re.findall(r"<ID:[0-9a-f]{8}>", out1)
+    assert len(ids_1) == 2
+
+    # Updating the SAME backup file preserves the exact per-side <ID:hash> while updating the tail
+    sub_tok_1.write_text(long_body_2, encoding="utf-8")
+    ref_tok_1.write_text(long_body_2, encoding="utf-8")
+    show.cmd_backups([])
+    out2 = capsys.readouterr().out
+    assert (
+        "BACKUP_NONCE2" in out2
+        and "BACKUP_NONCE1" not in out2
+        and "RESULT: SAME" in out2
+    )
+    ids_2 = re.findall(r"<ID:[0-9a-f]{8}>", out2)
+    assert ids_2 == ids_1
+
+    # Deleting and recreating with a new token changes the submission's <ID:hash>
+    sub_tok_1.unlink()
+    (sub_bdir / "enclosure-backup-SubTok22.scad").write_text(
+        long_body_2, encoding="utf-8"
+    )
+    show.cmd_backups([])
+    out3 = capsys.readouterr().out
+    ids_3 = re.findall(r"<ID:[0-9a-f]{8}>", out3)
+    assert len(ids_3) == 2 and ids_3[0] != ids_1[0] and ids_3[1] == ids_1[1]
+
+    # 2. [AUD-07 & AUD-08] CUA session criteria cover Save prompt branch & overwrite confirmation
+    s08 = (CUA_DIR / "sessions" / "08-files-tabs.toml").read_text(encoding="utf-8")
+    assert (
+        'id = "files_tabs.11"' in s08
+        and "SAVE_CLOSE_NONCE" in s08
+        and "SAVE_QUIT_NONCE" in s08
+    )
+    assert "<ID:...>" in s08
+    s11 = (
+        CUA_DIR / "sessions" / "11-export-guards-window-reset-data-open.toml"
+    ).read_text(encoding="utf-8")
+    assert 'id = "export_guards.5"' in s11 and "already exists" in s11
+
+    # 3. [AUD-10] .scad and editor.txt MUST NOT apply _trace recursion normalization; console/echo still do
+    src_a = b"/*\nTRACE: *** Excluding 2 frames ***\n*/\ncube(1);\n"
+    src_b = b"/*\nTRACE: *** Excluding 22 frames ***\n*/\ncube(1);\n"
+    assert compare.compare("foo.scad", src_a, src_b)[0] is False
+    assert compare.compare("editor.txt", src_a, src_b)[0] is False
+    assert compare.compare("console-err.txt", src_a, src_b)[0] is True
+    assert compare.compare("out.echo", src_a, src_b)[0] is True

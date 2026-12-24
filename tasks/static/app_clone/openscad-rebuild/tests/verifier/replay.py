@@ -32,7 +32,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import nonet
 import safeio
-from compare import _mask_summary_time, compare
+from compare import _mask_summary_time, compare, is_summary_json
 from record import MESSAGE, TIMEOUT, TIMING, XFAIL, build_tree, normalise
 
 
@@ -164,6 +164,17 @@ def _summary_time_targets(argv, out, unfill):
             )
         i += 1
     return targets if (kinds & {"all", "time"}) else set()
+
+
+def _gold_has_summary_json(raw: bytes | None) -> bool:
+    """True when recorded reference output actually contains summary JSON (including legacy stripped `{}`)."""
+    if not raw or not raw.lstrip().startswith(b"{"):
+        return False
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return False
+    return isinstance(parsed, dict) and (parsed == {} or is_summary_json(parsed))
 
 
 def _has_valid_summary_time(raw: bytes | None) -> bool:
@@ -625,6 +636,7 @@ def run_case(case, rec_dir, args, master):
             if (
                 checks["stdout"][0]
                 and "stdout" in summary_time_targets
+                and _gold_has_summary_json(g_out)
                 and not _has_valid_summary_time(so)
             ):
                 checks["stdout"] = (
@@ -745,6 +757,7 @@ def run_case(case, rec_dir, args, master):
             if (
                 checks["file:" + f][0]
                 and unfill(os.path.normpath(cp)) in summary_time_targets
+                and _gold_has_summary_json(g)
                 and not _has_valid_summary_time(got.get(cp))
             ):
                 checks["file:" + f] = (

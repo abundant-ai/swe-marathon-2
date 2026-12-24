@@ -368,12 +368,23 @@ def _reject_json_constant(val):
     raise ValueError(f"non-standard JSON constant: {val!r}")
 
 
+DIAGNOSTIC_TRACE_NAMES = frozenset(
+    {"messages.txt", "summary.txt", "render-stderr.txt", "stderr.txt"}
+)
+
+
 def cmp_text(
-    g, c, *, allow_numeric_tol=True, strict_json=False, normalize_timestamp=True
+    g,
+    c,
+    *,
+    allow_numeric_tol=True,
+    strict_json=False,
+    normalize_timestamp=True,
+    normalize_trace=True,
 ):
     if normalize_timestamp and not strict_json:
         g, c = _normalize_timestamps(g), _normalize_timestamps(c)
-    if not strict_json:
+    if normalize_trace and not strict_json:
         g, c = _trace(g), _trace(c)
     if g == c:
         return True, "identical"
@@ -883,6 +894,83 @@ def _wrl_collect_defs(text, defs):
         pos = close_pos + 1
 
 
+def _wrl_extract_named_block(text, field_name, node_type, defs):
+    """Extract the body of a top-level `<field_name> [DEF name] <node_type> { ... }` or `<field_name> USE <name>`."""
+    import re
+
+    n = len(text)
+    i = 0
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            i += 1
+            while i < n:
+                if text[i] == "\\":
+                    i += 2
+                elif text[i] == '"':
+                    i += 1
+                    break
+                else:
+                    i += 1
+            continue
+        if ch == "{":
+            i = _wrl_find_matching(text, i, "{", "}") + 1
+            continue
+        if ch == "[":
+            i = _wrl_find_matching(text, i, "[", "]") + 1
+            continue
+        m = re.match(rf"\b{field_name}\b", text[i:])
+        if m and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+            j = i + m.end()
+            while j < n and text[j] in " \t\r\n,":
+                j += 1
+            m_use = re.match(r'USE\s+([^\s,{}[\]"]+)', text[j:])
+            if m_use:
+                target = defs.get(m_use.group(1), "")
+                mt = re.search(rf"\b{node_type}\s*\{{", target)
+                if mt:
+                    op = mt.end() - 1
+                    cp = _wrl_find_matching(target, op, "{", "}")
+                    return target[op + 1 : cp]
+                return None
+            m_def = re.match(
+                rf'(?:DEF\s+([^\s,{{}}[\]"]+)\s+)?{node_type}\s*\{{', text[j:]
+            )
+            if m_def:
+                op = j + m_def.end() - 1
+                cp = _wrl_find_matching(text, op, "{", "}")
+                if m_def.group(1):
+                    defs[m_def.group(1)] = text[j + m_def.start(0) : cp + 1].split(
+                        None, 2
+                    )[-1]
+                return text[op + 1 : cp]
+        i += 1
+    return None
+
+
+def _wrl_extract_shape_diffuse(shape_body, defs):
+    """Extract effective Material.diffuseColor RGB tuple from a Shape's Appearance, or None."""
+    import re
+
+    app_body = _wrl_extract_named_block(shape_body, "appearance", "Appearance", defs)
+    if app_body is None:
+        return None
+    _wrl_collect_defs(app_body, defs)
+    mat_body = _wrl_extract_named_block(app_body, "material", "Material", defs)
+    if mat_body is None:
+        return None
+    top = _wrl_top_level_fields(mat_body)
+    m = re.search(
+        r"\bdiffuseColor\s+([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)"
+        r"[\s,]+([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)"
+        r"[\s,]+([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)",
+        top,
+    )
+    if m:
+        return (float(m.group(1)), float(m.group(2)), float(m.group(3)))
+    return (0.8, 0.8, 0.8)
+
+
 def _wrl_walk_nodes(
     text,
     cur_xform,
@@ -892,8 +980,9 @@ def _wrl_walk_nodes(
     active_uses=frozenset(),
     depth=0,
     record_defs=True,
+    cur_appearance_color=None,
 ):
-    """Recursively walk VRML2 Transform, Switch, IndexedFaceSet, DEF, and USE blocks, composing transforms."""
+    """Recursively walk VRML2 Transform, Switch, Shape, IndexedFaceSet, DEF, and USE blocks."""
     import re
 
     if depth > 64:
@@ -913,7 +1002,7 @@ def _wrl_walk_nodes(
         r'"(?:\\.|[^"\\])*"'
         r'|\bDEF\s+([^\s,{}[\]"]+)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{'
         r'|\bUSE\s+([^\s,{}[\]"]+)'
-        r"|\b(Transform|Switch|IndexedFaceSet|Sphere|Box|Cylinder|Cone)\s*\{"
+        r"|\b(Transform|Switch|Shape|IndexedFaceSet|Sphere|Box|Cylinder|Cone)\s*\{"
     )
 
     def _handle_block(kind, body, next_active):
@@ -927,6 +1016,19 @@ def _wrl_walk_nodes(
                 active_uses=next_active,
                 depth=depth + 1,
                 record_defs=record_defs,
+                cur_appearance_color=cur_appearance_color,
+            )
+        elif kind == "Shape":
+            shape_col = _wrl_extract_shape_diffuse(body, state["defs"])
+            _wrl_walk_nodes(
+                body,
+                cur_xform,
+                out,
+                state,
+                active_uses=next_active,
+                depth=depth + 1,
+                record_defs=record_defs,
+                cur_appearance_color=shape_col,
             )
         elif kind == "Switch":
             state["saw_switch"] = True
@@ -944,13 +1046,14 @@ def _wrl_walk_nodes(
                         active_uses=next_active,
                         depth=depth + 1,
                         record_defs=record_defs,
+                        cur_appearance_color=cur_appearance_color,
                     )
                 elif record_defs and ch:
                     _wrl_collect_defs(ch, state["defs"])
         elif kind == "IndexedFaceSet":
             if record_defs:
                 _wrl_collect_defs(body, state["defs"])
-            out.append((body, cur_xform, dict(state["defs"])))
+            out.append((body, cur_xform, dict(state["defs"]), cur_appearance_color))
         elif kind in ("Sphere", "Box", "Cylinder", "Cone"):
             state["unsupported_prims"].append(kind)
         else:
@@ -962,6 +1065,7 @@ def _wrl_walk_nodes(
                 active_uses=next_active,
                 depth=depth + 1,
                 record_defs=record_defs,
+                cur_appearance_color=cur_appearance_color,
             )
 
     pos = 0
@@ -1001,6 +1105,7 @@ def _wrl_walk_nodes(
                     active_uses=active_uses | {use_name},
                     depth=depth + 1,
                     record_defs=False,
+                    cur_appearance_color=cur_appearance_color,
                 )
             pos = m.end()
         elif kind is not None:
@@ -1013,7 +1118,26 @@ def _wrl_walk_nodes(
             pos = m.end()
 
 
-def load_wrl(b):
+_WRL_DEFAULT_YELLOW = (0.97647, 0.843137, 0.172549)
+
+
+def _wrl_is_default_color(col):
+    return (
+        col is None
+        or max(abs(a - b) for a, b in zip(col, _WRL_DEFAULT_YELLOW)) <= 0.005
+    )
+
+
+def _wrl_color_close(a, b, tol=0.015):
+    if a is None and b is None:
+        return True
+    if a is None or b is None:
+        return _wrl_is_default_color(a) and _wrl_is_default_color(b)
+    return max(abs(x - y) for x, y in zip(a, b)) <= tol
+
+
+def _parse_wrl_scene(b):
+    """Parse VRML2 geometry and effective face/vertex RGB colors for spatial material comparison."""
     import re
 
     import numpy as np
@@ -1032,8 +1156,21 @@ def load_wrl(b):
     if state["unsupported_prims"]:
         prims = ", ".join(sorted(set(state["unsupported_prims"])))
         raise ValueError(f"unsupported VRML geometry primitive(s): {prims}")
+
+    mat_to_id = {}
+    mat_table = []
+
+    def intern_wrl_col(col):
+        key = None if col is None else tuple(round(float(v), 5) for v in col)
+        mid = mat_to_id.get(key)
+        if mid is None:
+            mid = len(mat_table)
+            mat_to_id[key] = mid
+            mat_table.append(key)
+        return mid
+
     pairs = []
-    for blk, xform, defs_snap in blocks:
+    for blk, xform, defs_snap, shape_col in blocks:
         mp = re.search(r"\bpoint\s*\[([^\]]*)\]", blk, re.DOTALL)
         if not mp:
             mu = re.search(r'\bcoord\s+USE\s+([^\s,{}[\]"]+)', blk)
@@ -1045,42 +1182,157 @@ def load_wrl(b):
         if mp and mc:
             top_fields = _wrl_top_level_fields(blk)
             ccw = not bool(re.search(r"\bccw\s+FALSE\b", top_fields))
-            pairs.append((mp.group(1), mc.group(1), xform, ccw))
+            color_per_vertex = not bool(
+                re.search(r"\bcolorPerVertex\s+FALSE\b", top_fields)
+            )
+            col_body = _wrl_extract_named_block(blk, "color", "Color", defs_snap)
+            colors = []
+            if col_body is not None:
+                mcol = re.search(r"\bcolor\s*\[([^\]]*)\]", col_body, re.DOTALL)
+                if mcol:
+                    cvals = [
+                        float(x)
+                        for x in re.split(r"[\s,]+", mcol.group(1).strip())
+                        if x
+                    ]
+                    for k in range(0, len(cvals) - 2, 3):
+                        colors.append((cvals[k], cvals[k + 1], cvals[k + 2]))
+            mci = re.search(r"\bcolorIndex\s*\[([^\]]*)\]", blk, re.DOTALL)
+            cidx = (
+                [int(x) for x in re.split(r"[\s,]+", mci.group(1).strip()) if x]
+                if mci
+                else []
+            )
+            pairs.append(
+                (
+                    mp.group(1),
+                    mc.group(1),
+                    xform,
+                    ccw,
+                    shape_col,
+                    colors,
+                    color_per_vertex,
+                    cidx,
+                )
+            )
     if not pairs and not state["saw_switch"]:
         eye = np.eye(4, dtype=float)
         for m in re.finditer(
             r"\bpoint\s*\[([^\]]*)\].*?\bcoordIndex\s*\[([^\]]*)\]", clean, re.DOTALL
         ):
-            pairs.append((m.group(1), m.group(2), eye, True))
+            pairs.append((m.group(1), m.group(2), eye, True, None, [], True, []))
+
     meshes = []
-    for pts_s, idx_s, xform, ccw in pairs:
+    all_tris = []
+    all_tri_mids = []
+    for pts_s, idx_s, xform, ccw, shape_col, colors, color_per_vertex, cidx in pairs:
         pts_vals = [float(x) for x in re.split(r"[\s,]+", pts_s.strip()) if x]
         if not pts_vals:
             continue
         pts = np.array(pts_vals, dtype=float).reshape(-1, 3)
         pts = (pts @ xform[:3, :3].T) + xform[:3, 3]
         idx = [int(x) for x in re.split(r"[\s,]+", idx_s.strip()) if x]
-        faces, cur = [], []
+
+        # Split coordIndex into polygons
+        polys = []
+        cur = []
         for i in idx:
             if i == -1:
-                if ccw:
-                    faces += [
-                        [cur[0], cur[k], cur[k + 1]] for k in range(1, len(cur) - 1)
-                    ]
-                else:
-                    faces += [
-                        [cur[0], cur[k + 1], cur[k]] for k in range(1, len(cur) - 1)
-                    ]
+                if len(cur) >= 3:
+                    polys.append(cur)
                 cur = []
             else:
                 cur.append(i)
         if len(cur) >= 3:
-            if ccw:
-                faces += [[cur[0], cur[k], cur[k + 1]] for k in range(1, len(cur) - 1)]
+            polys.append(cur)
+
+        # Split colorIndex into per-polygon lists when colorPerVertex is TRUE
+        cpolys = []
+        if colors and color_per_vertex and cidx:
+            ccur = []
+            for ci in cidx:
+                if ci == -1:
+                    cpolys.append(ccur)
+                    ccur = []
+                else:
+                    ccur.append(ci)
+            if ccur:
+                cpolys.append(ccur)
+
+        faces = []
+        face_mids = []
+        shape_mid = intern_wrl_col(shape_col)
+        for fi, poly in enumerate(polys):
+            if colors and not color_per_vertex:
+                ci = cidx[fi] if (cidx and fi < len(cidx)) else (fi if not cidx else -1)
+                fcol = colors[ci] if 0 <= ci < len(colors) else shape_col
+                fmid = intern_wrl_col(fcol)
+                for k in range(1, len(poly) - 1):
+                    tri_i = (
+                        [poly[0], poly[k], poly[k + 1]]
+                        if ccw
+                        else [poly[0], poly[k + 1], poly[k]]
+                    )
+                    faces.append(tri_i)
+                    face_mids.append((fmid, fmid, fmid))
+            elif colors and color_per_vertex:
+                cpoly = cpolys[fi] if (cidx and fi < len(cpolys)) else None
+                vmids = []
+                for vi_pos in range(len(poly)):
+                    if cidx:
+                        ci = (
+                            cpoly[vi_pos]
+                            if (cpoly is not None and vi_pos < len(cpoly))
+                            else -1
+                        )
+                    else:
+                        ci = poly[vi_pos]
+                    vcol = colors[ci] if 0 <= ci < len(colors) else shape_col
+                    vmids.append(intern_wrl_col(vcol))
+
+                m0 = vmids[0]
+                for k in range(1, len(poly) - 1):
+                    mk = vmids[k]
+                    mk1 = vmids[k + 1]
+                    if ccw:
+                        faces.append([poly[0], poly[k], poly[k + 1]])
+                        face_mids.append((m0, mk, mk1))
+                    else:
+                        faces.append([poly[0], poly[k + 1], poly[k]])
+                        face_mids.append((m0, mk1, mk))
             else:
-                faces += [[cur[0], cur[k + 1], cur[k]] for k in range(1, len(cur) - 1)]
-        meshes.append(trimesh.Trimesh(pts, faces, process=False))
-    return trimesh.util.concatenate(meshes) if meshes else trimesh.Trimesh()
+                for k in range(1, len(poly) - 1):
+                    tri_i = (
+                        [poly[0], poly[k], poly[k + 1]]
+                        if ccw
+                        else [poly[0], poly[k + 1], poly[k]]
+                    )
+                    faces.append(tri_i)
+                    face_mids.append((shape_mid, shape_mid, shape_mid))
+
+        if faces:
+            faces_arr = np.asarray(faces, dtype=np.int64)
+            meshes.append(trimesh.Trimesh(pts, faces_arr, process=False))
+            all_tris.append(pts[faces_arr])
+            all_tri_mids.append(np.asarray(face_mids, dtype=np.int32))
+
+    mesh = trimesh.util.concatenate(meshes) if meshes else trimesh.Trimesh()
+    tris = np.vstack(all_tris) if all_tris else np.zeros((0, 3, 3), dtype=np.float64)
+    tri_mat_ids = (
+        np.vstack(all_tri_mids) if all_tri_mids else np.zeros((0, 3), dtype=np.int32)
+    )
+    has_nondefault_color = any(not _wrl_is_default_color(c) for c in mat_table)
+    return {
+        "mesh": mesh,
+        "tris": tris,
+        "tri_mat_ids": tri_mat_ids,
+        "mat_table": mat_table,
+        "has_nondefault_color": has_nondefault_color,
+    }
+
+
+def load_wrl(b):
+    return _parse_wrl_scene(b)["mesh"]
 
 
 def _strip_pov_comments(text):
@@ -2904,10 +3156,14 @@ def cmp_mesh(g, c, ext):
         return False, f"{stl_kind(c)} STL, the gold wrote {stl_kind(g)}"
     pkg_g = pkg_c = None
     off_g = off_c = None
+    wrl_g = wrl_c = None
     try:
         if ext == "3mf":
             pkg_g = _parse_3mf_package(g)
             mg = pkg_g["mesh"]
+        elif ext == "wrl":
+            wrl_g = _parse_wrl_scene(g)
+            mg = wrl_g["mesh"]
         else:
             mg = load_mesh(g, ext)
     except Exception as e:  # noqa: BLE001
@@ -2916,6 +3172,9 @@ def cmp_mesh(g, c, ext):
         if ext == "3mf":
             pkg_c = _parse_3mf_package(c)
             mc = pkg_c["mesh"]
+        elif ext == "wrl":
+            wrl_c = _parse_wrl_scene(c)
+            mc = wrl_c["mesh"]
         else:
             mc = load_mesh(c, ext)
     except Exception as e:  # noqa: BLE001
@@ -2996,6 +3255,31 @@ def cmp_mesh(g, c, ext):
             compat,
             diag,
             "off",
+        )
+        if not ok_s:
+            return False, det_s
+    if (
+        ext == "wrl"
+        and wrl_g is not None
+        and wrl_c is not None
+        and (wrl_g["has_nondefault_color"] or wrl_c["has_nondefault_color"])
+        and len(wrl_g["tris"]) > 0
+        and len(wrl_c["tris"]) > 0
+    ):
+        mt_g, mt_c = wrl_g["mat_table"], wrl_c["mat_table"]
+        compat = np.zeros((len(mt_g), len(mt_c)), dtype=bool)
+        for ig, mg_val in enumerate(mt_g):
+            for ic, mc_val in enumerate(mt_c):
+                if _wrl_color_close(mg_val, mc_val):
+                    compat[ig, ic] = True
+        ok_s, det_s = _match_spatial_materials(
+            wrl_g["tris"],
+            wrl_g["tri_mat_ids"],
+            wrl_c["tris"],
+            wrl_c["tri_mat_ids"],
+            compat,
+            diag,
+            "wrl",
         )
         if not ok_s:
             return False, det_s
@@ -3810,6 +4094,7 @@ def _validate_png_chunks(data: bytes) -> str | None:
     saw_ihdr = False
     saw_idat = False
     saw_iend = False
+    idat_slices = []
     chunk_idx = 0
     while pos < total:
         if pos + 12 > total:
@@ -3836,6 +4121,7 @@ def _validate_png_chunks(data: bytes) -> str | None:
             return "duplicate PNG IHDR chunk"
         elif ctype == b"IDAT":
             saw_idat = True
+            idat_slices.append(mv[pos + 8 : end_payload])
         elif ctype == b"IEND":
             if length != 0:
                 return f"invalid PNG IEND chunk length {length} (expected 0)"
@@ -3852,6 +4138,27 @@ def _validate_png_chunks(data: bytes) -> str | None:
         return "truncated PNG (missing terminal IEND chunk)"
     if pos != total:
         return f"trailing {total - pos} byte(s) after PNG IEND chunk"
+    decomp = zlib.decompressobj()
+    total_out = 0
+    max_uncompressed = 128 << 20
+    try:
+        for sl in idat_slices:
+            if decomp.eof and len(sl) > 0:
+                return "trailing data after PNG IDAT zlib stream"
+            out = decomp.decompress(sl, max_uncompressed - total_out + 1)
+            total_out += len(out)
+            if total_out > max_uncompressed:
+                return "PNG IDAT stream exceeds bounded decompression limit"
+        tail = decomp.flush()
+        total_out += len(tail)
+        if total_out > max_uncompressed:
+            return "PNG IDAT stream exceeds bounded decompression limit"
+    except zlib.error as e:
+        return f"corrupted PNG IDAT zlib stream ({e})"
+    if not decomp.eof:
+        return "truncated PNG IDAT zlib stream (missing zlib end-of-stream trailer)"
+    if decomp.unused_data:
+        return f"trailing {len(decomp.unused_data)} byte(s) after PNG IDAT zlib stream"
     return None
 
 
@@ -3996,22 +4303,55 @@ def _compare(name, g, c):
     if ext == "png":
         return cmp_png(g, c)
     if ext in EXACT_TEXT:
-        return cmp_text(g, c, allow_numeric_tol=False, normalize_timestamp=False)
+        return cmp_text(
+            g,
+            c,
+            allow_numeric_tol=False,
+            normalize_timestamp=False,
+            normalize_trace=False,
+        )
     if ext in ("json", "param"):
-        return cmp_text(g, c, strict_json=True, normalize_timestamp=False)
+        return cmp_text(
+            g, c, strict_json=True, normalize_timestamp=False, normalize_trace=False
+        )
     base = os.path.basename(name).lower()
     if ext in TIMESTAMP_TEXT_EXTS or base in TIMESTAMP_TEXT_NAMES:
-        return cmp_text(g, c, allow_numeric_tol=True, normalize_timestamp=True)
+        return cmp_text(
+            g,
+            c,
+            allow_numeric_tol=True,
+            normalize_timestamp=True,
+            normalize_trace=False,
+        )
     if (
         ext == "echo"
         or base in NUMERIC_TOL_TEXT_NAMES
         or base.startswith(("console-", "tree-"))
         or base.endswith(("-vpr.txt", "-vpt.txt", "-vpd.txt", "-vpf.txt"))
     ):
-        return cmp_text(g, c, allow_numeric_tol=True, normalize_timestamp=False)
+        is_diag_trace = (
+            ext == "echo"
+            or base in DIAGNOSTIC_TRACE_NAMES
+            or base.startswith("console-")
+        )
+        return cmp_text(
+            g,
+            c,
+            allow_numeric_tol=True,
+            normalize_timestamp=False,
+            normalize_trace=is_diag_trace,
+        )
     if ext == "txt":
-        return cmp_text(g, c, allow_numeric_tol=False, normalize_timestamp=False)
-    return cmp_text(g, c, allow_numeric_tol=True, normalize_timestamp=False)
+        return cmp_text(
+            g,
+            c,
+            allow_numeric_tol=False,
+            normalize_timestamp=False,
+            normalize_trace=False,
+        )
+    return cmp_text(
+        g, c, allow_numeric_tol=True, normalize_timestamp=False, normalize_trace=False
+    )
 
 
 if __name__ == "__main__":

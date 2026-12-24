@@ -2,14 +2,14 @@
 description = """
 ## This session
 
-This session tests only the checks below; other sessions test the rest. Budget: about 50 turns on `export_guards` (4 checks); about 45 turns on `reset_window_settings` (3 checks); about 45 turns on `open_surface_data` (3 checks).
+This session tests only the checks below; other sessions test the rest. Budget: about 65 turns on `export_guards` (5 checks); about 45 turns on `reset_window_settings` (3 checks); about 45 turns on `open_surface_data` (3 checks).
 
 Setup for each criterion (each check's id starts with its criterion's id):
-- `export_guards` (Stale-after-edit and cross-tab export confirmation guards): Open `solid.scad` (Tab A) in both programs and press `F6` to render it.
+- `export_guards` (Stale-after-edit, cross-tab, and existing-file overwrite export confirmation guards): Open `solid.scad` (Tab A) in both programs and press `F6` to render it.
 - `reset_window_settings` (`--reset-window-settings` startup restoration and preservation of unrelated preferences): Start fresh instances on `solid.scad`, configure non-default settings solely through the GUI, quit cleanly, relaunch with `--reset-window-settings`, then restart normally.
 - `open_surface_data` (Opening heightmap DAT and JSON data files through `File > Open`): Fresh instances with `/cua/sub` and `/cua/ref` containing `heightmap.dat` and `sample_data.json`.
 """
-max_turns = 155
+max_turns = 175
 
 [[criterion]]
 id = "export_guards.1"
@@ -41,7 +41,15 @@ description = """
 [Stale-after-edit and cross-tab export confirmation guards. Setup: Return to Tab A (`solid.scad`).] Editing Tab A (`solid.scad`) to add a clearly larger shape (such as `translate([30, 0, 0]) cube([10, 10, 10]);`), pressing `F6` to re-render, and exporting via `File > Export > Export as STL` (`F7`) as `updated_tab.stl` proceeds directly to the save dialog without a stale-export warning and writes matching valid STL meshes (`/cua/bin/show file updated_tab.stl`) with larger bounding box and volume than `prior_tab.stl`.
 """
 type = "binary"
-weight = 0.125000
+weight = 0.100000
+
+[[criterion]]
+id = "export_guards.5"
+description = """
+[Existing-file overwrite confirmation on export. Setup: Continuing from `export_guards.4`, where `updated_tab.stl` already exists in `/cua/sub` and `/cua/ref`.] Edit Tab A (`solid.scad`) to change its geometry distinctly (for example replace the added cube with `translate([30, 0, 0]) cube([20, 20, 20]);`), press `F6` to re-render, and trigger `File > Export > Export as STL` (`F7`) targeting the existing filename `updated_tab.stl`. Both programs show the same overwrite confirmation modal (`already exists. Do you want to replace it?` with `No` focused as default, screenshot in both): click `No` to decline and close/cancel the save dialog, then run `/cua/bin/show file updated_tab.stl` to verify the previous smaller mesh survived intact on disk. Trigger `F7` targeting `updated_tab.stl` a second time, accept the overwrite confirmation (`Yes`), and run `/cua/bin/show file updated_tab.stl` to confirm both programs replaced the file with matching valid STL meshes reflecting the larger re-rendered geometry.
+"""
+type = "binary"
+weight = 0.100000
 
 [[criterion]]
 id = "reset_window_settings.1"

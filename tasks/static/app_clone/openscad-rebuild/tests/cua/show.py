@@ -62,7 +62,7 @@ MAX_BINARY_READ = 64 << 20
 MAX_HASH = 1 << 30
 CONF = ".config/OpenSCAD/OpenSCAD.conf"
 BACKUPS_DIR = ".local/share/OpenSCAD/backups"
-BACKUP_ID_RE = re.compile(r"(-backup-)[A-Za-z0-9_.-]+(\.[A-Za-z0-9]+)$")
+BACKUP_ID_RE = re.compile(r"(-backup-)([A-Za-z0-9_.-]+)(\.[A-Za-z0-9]+)$")
 OPAQUE_CONF_KEYS = frozenset({"window/state", "window/geometry"})
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
 # Console lines that report an implementation's timings, caches and backup files. The scripted GUI
@@ -768,6 +768,7 @@ def _validate_png_chunks(data: bytes) -> str | None:
     saw_ihdr = False
     saw_idat = False
     saw_iend = False
+    idat_slices = []
     chunk_idx = 0
     while pos < total:
         if pos + 12 > total:
@@ -794,6 +795,7 @@ def _validate_png_chunks(data: bytes) -> str | None:
             return "duplicate PNG IHDR chunk"
         elif ctype == b"IDAT":
             saw_idat = True
+            idat_slices.append(mv[pos + 8 : end_payload])
         elif ctype == b"IEND":
             if length != 0:
                 return f"invalid PNG IEND chunk length {length} (expected 0)"
@@ -810,6 +812,27 @@ def _validate_png_chunks(data: bytes) -> str | None:
         return "truncated PNG (missing terminal IEND chunk)"
     if pos != total:
         return f"trailing {total - pos} byte(s) after PNG IEND chunk"
+    decomp = zlib.decompressobj()
+    total_out = 0
+    max_uncompressed = 128 << 20
+    try:
+        for sl in idat_slices:
+            if decomp.eof and len(sl) > 0:
+                return "trailing data after PNG IDAT zlib stream"
+            out = decomp.decompress(sl, max_uncompressed - total_out + 1)
+            total_out += len(out)
+            if total_out > max_uncompressed:
+                return "PNG IDAT stream exceeds bounded decompression limit"
+        tail = decomp.flush()
+        total_out += len(tail)
+        if total_out > max_uncompressed:
+            return "PNG IDAT stream exceeds bounded decompression limit"
+    except zlib.error as e:
+        return f"corrupted PNG IDAT zlib stream ({e})"
+    if not decomp.eof:
+        return "truncated PNG IDAT zlib stream (missing zlib end-of-stream trailer)"
+    if decomp.unused_data:
+        return f"trailing {len(decomp.unused_data)} byte(s) after PNG IDAT zlib stream"
     return None
 
 
@@ -3589,18 +3612,40 @@ def cmd_conf(args: list[str]) -> None:
 
 
 def _mask_backup_name(fname: str) -> str:
-    return BACKUP_ID_RE.sub(r"\1<ID>\2", fname)
+    return BACKUP_ID_RE.sub(r"\1<ID>\3", fname)
+
+
+def _backup_instance_name(side: str, fname: str) -> str:
+    """Stable per-side anonymous identifier so update-in-place vs delete+recreate is observable across calls."""
+    m = BACKUP_ID_RE.search(fname)
+    if not m:
+        return fname
+    tag = hashlib.sha256(f"{side}:{m.group(2)}".encode()).hexdigest()[:8]
+    return BACKUP_ID_RE.sub(rf"\1<ID:{tag}>\3", fname, count=1)
+
+
+def _head_tail_excerpt(text: str, max_lines: int) -> str:
+    """Return full text when <= max_lines, otherwise both head and tail so appended edits are always shown."""
+    ls = text.splitlines()
+    if len(ls) <= max_lines:
+        return "\n".join(ls)
+    n_head = max(1, max_lines // 2)
+    n_tail = max(1, max_lines - n_head)
+    omitted = len(ls) - n_head - n_tail
+    return "\n".join(
+        ls[:n_head] + [f"... ({omitted} middle line(s) omitted) ..."] + ls[-n_tail:]
+    )
 
 
 def cmd_backups(args: list[str]) -> None:
     """Inspect live unsaved-design backup files under ~/.local/share/OpenSCAD/backups on both sides."""
-    lines = int(args[0]) if args else 25
+    lines = int(args[0]) if args else 30
     side_records: list[dict[str, list[tuple[str, bytes | None, str]]] | None] = []
     errors: list[str] = []
     for name, _root, home, _disp in SIDES:
         rows, err = list_side(name, home, BACKUPS_DIR)
-        print(f"--- {name} backups ({BACKUPS_DIR})")
         if rows is None:
+            print(f"--- {name} backups ({BACKUPS_DIR}): 0 file(s)")
             if err == "missing":
                 print("(no backups directory)")
                 side_records.append({})
@@ -3611,6 +3656,7 @@ def cmd_backups(args: list[str]) -> None:
             continue
         reg_files = [(e, k, sz) for e, k, sz in rows if k == "file"]
         bad_entries = [(e, k) for e, k, _ in rows if k != "file"]
+        print(f"--- {name} backups ({BACKUPS_DIR}): {len(reg_files)} file(s)")
         if bad_entries:
             print(f"(unexpected non-file backup entries: {bad_entries})")
             errors.append(f"{name}: non-file backup entries")
@@ -3625,14 +3671,16 @@ def cmd_backups(args: list[str]) -> None:
         )
         for entry, _k, sz in reg_files:
             masked = _mask_backup_name(entry)
-            data, info, _sha = read_side(name, home, f"{BACKUPS_DIR}/{entry}")
-            print(f"file {sz:>10} {masked} ({info})")
+            inst_name = _backup_instance_name(name, entry)
+            data, info, sha = read_side(name, home, f"{BACKUPS_DIR}/{entry}")
+            sha_tag = f"sha256={sha[:12]}, " if sha else ""
+            print(f"file {sz:>10} {inst_name} ({sha_tag}{info})")
             if data is None:
                 errors.append(f"{name}: cannot read {masked}: {info}")
             else:
                 t = text_of(data)
                 if t is not None:
-                    print(head(t, lines))
+                    print(_head_tail_excerpt(t, lines))
                 else:
                     print("(binary/non-text backup file)")
                     errors.append(f"{name}: non-text backup {masked}")

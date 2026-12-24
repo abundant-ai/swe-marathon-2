@@ -2,12 +2,12 @@
 description = """
 ## This session
 
-This session tests only the checks below; other sessions test the rest. Budget: about 150 turns on `files_tabs` (10 checks).
+This session tests only the checks below; other sessions test the rest. Budget: about 170 turns on `files_tabs` (11 checks).
 
 Setup for each criterion (each check's id starts with its criterion's id):
-- `files_tabs` (Welcome screen, tabs, recent files, reload, auto-reload, save all, unsaved changes and live unsaved-design backups): Start each program without a file.
+- `files_tabs` (Welcome screen, tabs, recent files, reload, auto-reload, save all, unsaved changes, prompt-driven save and live unsaved-design backups): Start each program without a file.
 """
-max_turns = 165
+max_turns = 185
 
 [[criterion]]
 id = "files_tabs.1"
@@ -84,7 +84,15 @@ weight = 0.083333
 [[criterion]]
 id = "files_tabs.10"
 description = """
-[Live unsaved-design backups during compilation. Setup: Open `enclosure.scad` in both programs.] Modify `enclosure.scad` in the editor without saving (for example append `// BACKUP_NONCE1` using a fresh token you choose now) and press `F5`; while both programs remain open, `/cua/bin/show backups` confirms both created a live `.scad` backup under `~/.local/share/OpenSCAD/backups` whose content matches the modified source (ignoring random backup filename tokens). Edit the unsaved buffer a second time (replacing with `// BACKUP_NONCE2`) and press `F5` again; `/cua/bin/show backups` confirms the backup file was updated in place without accumulating duplicate stale `.scad` backups. Finally quit cleanly (`Ctrl+Q`, Discard unsaved changes; confirm 0 procs via `/cua/bin/show procs`) and run `/cua/bin/show backups` to confirm backup cleanup matches the reference.
+[Live unsaved-design backups during compilation. Setup: Open `enclosure.scad` in both programs.] Modify `enclosure.scad` in the editor without saving (for example append `// BACKUP_NONCE1` using a fresh token you choose now) and press `F5`; while both programs remain open, copy the editor buffer (`Ctrl+A`, `Ctrl+C`, `/cua/bin/show clip-raw 15`) and run `/cua/bin/show backups`, confirming both sides report `1 file(s)`, `RESULT: SAME`, `BACKUP_NONCE1` visible in the backup tail matching the modified buffer, and note each side's stable anonymous `<ID:...>` tag. Edit the unsaved buffer a second time (replacing with `// BACKUP_NONCE2`) and press `F5` again; `/cua/bin/show backups` confirms each side's anonymous `<ID:...>` tag stayed unchanged (updated in place rather than recreated), file count remains `1 file(s)`, `BACKUP_NONCE2` replaced `BACKUP_NONCE1`, and `RESULT: SAME`. Finally quit cleanly (`Ctrl+Q`, Discard unsaved changes; confirm 0 procs via `/cua/bin/show procs`) and run `/cua/bin/show backups` to confirm `0 file(s)` (clean backup removal) on both sides.
+"""
+type = "binary"
+weight = 0.100000
+
+[[criterion]]
+id = "files_tabs.11"
+description = """
+[Save branch of unsaved-changes prompts on close and quit. Setup: Fresh instances with `gear.scad` open in Tab 1 and a new untitled tab (`Ctrl+N`) open in Tab 2.] (a) Select Tab 1 (`gear.scad`), append `// SAVE_CLOSE_NONCE` (a fresh token you choose now) without calling `File > Save`, press `Ctrl+W`, capture the unsaved-changes prompt (`Save`, `Discard`, `Cancel`), and click `Save`: the `gear.scad` tab closes cleanly in both and `/cua/bin/show grep SAVE_CLOSE_NONCE gear.scad` confirms the modified source was written to disk on both sides. (b) In the remaining untitled tab, type `// SAVE_QUIT_NONCE` and `cube(8);` (fresh token) without saving, press `Ctrl+Q`, capture the quit unsaved-changes prompt, and choose `Save All` (or `Save`): when the Save As dialog opens, cancel it once and confirm both programs stay open with the modified untitled tab retained (`/cua/bin/show titles`, `/cua/bin/show procs`). Press `Ctrl+Q` again, choose `Save All`, save as `saved_on_quit.scad` in `/cua/sub` and `/cua/ref`, and confirm both programs write matching source (`/cua/bin/show file saved_on_quit.scad`) and exit cleanly (`/cua/bin/show titles` and `/cua/bin/show procs` confirm 0 windows and 0 running processes).
 """
 type = "binary"
 weight = 0.100000
