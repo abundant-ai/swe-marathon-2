@@ -774,14 +774,14 @@ def _check_3d_volume_cavities(
             exp_comps.setdefault(efind(fidx), []).append(k)
 
         if len(exp_comps) > 1:
-            xs = [nodes[nid][0] for k in exp_keys for nid in k]
-            ys = [nodes[nid][1] for k in exp_keys for nid in k]
-            zs = [nodes[nid][2] for k in exp_keys for nid in k]
-            cdiag = max(1e-9, math.dist((min(xs), min(ys), min(zs)), (max(xs), max(ys), max(zs))))
-            vol_tol = 1e-12 * (cdiag ** 3)
             for ec_keys in exp_comps.values():
                 if any(k in surf_faces_by_key for k in ec_keys):
                     continue
+                xs = [nodes[nid][0] for k in ec_keys for nid in k]
+                ys = [nodes[nid][1] for k in ec_keys for nid in k]
+                zs = [nodes[nid][2] for k in ec_keys for nid in k]
+                sdiag = max(1e-9, math.dist((min(xs), min(ys), min(zs)), (max(xs), max(ys), max(zs))))
+                vol_tol = 1e-12 * (sdiag ** 3)
                 origin = nodes[face_orient[ec_keys[0]][0]]
                 svol = 0.0
                 for k in ec_keys:
