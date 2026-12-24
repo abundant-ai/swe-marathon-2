@@ -3905,6 +3905,48 @@ def _stm_is_preiter_csr(stm: dict) -> bool:
     return True
 
 
+def _stm_csc_to_preiter_csr(stm: dict):
+    """Convert a valid symmetric CSC .stm into the exact 0-based diagonally scaled CSR arrays
+    produced by CalculiX preiter.c + rearrange.f + pcgsolver.c::Scaling, returning
+    (csr_irow_neq, csr_icol_neq, csr_au_nzs2) or (None, err_msg) on invalid CSC."""
+    neq, nzs2 = stm["neq"], stm["nzs"][2]
+    jq, icol, irow, ad, au = stm["jq"], stm["icol"], stm["irow"], stm["ad"], stm["au"]
+    rows: list[list[tuple[int, float]]] = [[] for _ in range(neq)]
+    for col0 in range(neq):
+        lo = jq[col0] - 1
+        hi = lo + icol[col0]
+        seen: set[int] = set()
+        for k in range(lo, hi):
+            r1 = irow[k]
+            if not (1 <= r1 <= neq):
+                return None, f"STM sparse structure 'irow' out of range ({r1}) in column {col0 + 1}"
+            if r1 in seen:
+                return None, f"STM sparse structure 'irow' has duplicate row {r1} in column {col0 + 1}"
+            seen.add(r1)
+            val = au[k]
+            if not math.isfinite(val):
+                return None, f"STM off-diagonal au[{k}] is non-finite"
+            rows[r1 - 1].append((col0, val))
+        dval = ad[col0]
+        if not math.isfinite(dval) or dval <= 0.0:
+            return None, f"STM diagonal ad[{col0}] is non-positive or non-finite for iterative scaling"
+        rows[col0].append((col0, dval))
+    inv_sqrt = [1.0 / math.sqrt(ad[i]) for i in range(neq)]
+    csr_irow: list[int] = []
+    csr_icol: list[int] = []
+    csr_au: list[float] = []
+    pos = 0
+    for row0, entries in enumerate(rows):
+        entries.sort(key=lambda pair: pair[0])
+        di = inv_sqrt[row0]
+        for col0, val in entries:
+            csr_icol.append(col0)
+            csr_au.append(val * di * inv_sqrt[col0])
+            pos += 1
+        csr_irow.append(pos - 1)
+    return (tuple(csr_irow), tuple(csr_icol[:neq]), tuple(csr_au[:nzs2])), None
+
+
 def compare_stm(gold: bytes, cand: bytes):
     """Compare CalculiX binary stiffness matrix (.stm) files structurally and numerically.
     - Standard CSC .stm: requires exact (nasym, nzs, neq, au_mult, jq, icol), exact set of active
@@ -3913,7 +3955,8 @@ def compare_stm(gold: bytes, cand: bytes):
     - Linear iterative preiter CSR .stm (linstatic.c after preiter.c): compares deterministic
       (nasym, nzs, neq, au_mult, jq, icol, irow[:min(neq, nzs2)], ad, au), ignoring only the
       out-of-bounds heap over-read tail irow[neq:nzs2] from preiter's RENEW(irow, ITG, *neq);
-      also accepts a clean-room valid CSC .stm with matching header, jq, and diagonal ad."""
+      also accepts a clean-room valid CSC .stm by converting it through the exact preiter CSR +
+      diagonal-scaling transform and comparing irow[:min(neq, nzs2)], icol[:neq], ad, and au."""
     if not cand:
         return False, "empty STM file"
     g = _parse_stm(gold)
@@ -3933,13 +3976,14 @@ def compare_stm(gold: bytes, cand: bytes):
         )
     if g["jq"] != c["jq"]:
         return False, "STM sparse structure 'jq' differs"
-    top = max(
-        max((abs(x) for x in g["ad"] if x == x), default=0.0),
-        max((abs(x) for x in g["au"] if x == x), default=0.0),
-    )
+    top_ad = max((abs(x) for x in g["ad"] if x == x), default=0.0)
+    top_au = max((abs(x) for x in g["au"] if x == x), default=0.0)
+    top = max(top_ad, top_au)
+    is_preiter_g = _stm_is_preiter_csr(g)
+    ad_scale = top_ad if is_preiter_g else top
     for idx, (x, y) in enumerate(zip(g["ad"], c["ad"])):
-        if not _close(x, y, top, top):
-            return False, f"STM diagonal ad[{idx}] {y:.6g} vs gold {x:.6g} (max {top:.4g})"
+        if not _close(x, y, ad_scale, ad_scale):
+            return False, f"STM diagonal ad[{idx}] {y:.6g} vs gold {x:.6g} (max {ad_scale:.4g})"
 
     neq, nzs2, au_mult = g["neq"], g["nzs"][2], g["au_mult"]
     if _stm_is_csc(g):
@@ -3975,32 +4019,32 @@ def compare_stm(gold: bytes, cand: bytes):
                         )
         return True, "ok"
 
-    if _stm_is_preiter_csr(g):
+    if is_preiter_g:
+        n_valid = min(neq, nzs2)
         if _stm_is_preiter_csr(c):
             if g["icol"] != c["icol"]:
                 return False, "STM sparse structure 'icol' differs"
-            n_valid = min(neq, nzs2)
             if g["irow"][:n_valid] != c["irow"][:n_valid]:
                 return False, "STM sparse structure 'irow' differs"
             for idx, (x, y) in enumerate(zip(g["au"], c["au"])):
-                if not _close(x, y, top, top):
-                    return False, f"STM off-diagonal au[{idx}] {y:.6g} vs gold {x:.6g} (max {top:.4g})"
+                if not _close(x, y, top_au, top_au):
+                    return False, f"STM off-diagonal au[{idx}] {y:.6g} vs gold {x:.6g} (max {top_au:.4g})"
             return True, "ok"
         if _stm_is_csc(c):
-            # Clean-room rebuild saved a valid CSC matrix before preiter instead of reproducing
-            # upstream linstatic.c's post-preiter CSR/heap-overread dump; validate CSC integrity.
-            jq, c_icol, c_irow, c_au = c["jq"], c["icol"], c["irow"], c["au"]
-            for col in range(neq):
-                lo = jq[col] - 1
-                hi = lo + c_icol[col]
-                seen: set[int] = set()
-                for k in range(lo, hi):
-                    cr = c_irow[k]
-                    if cr in seen:
-                        return False, f"STM sparse structure 'irow' has duplicate row {cr} in column {col + 1}"
-                    seen.add(cr)
-            if any(not math.isfinite(v) for v in c_au[:jq[neq] - 1]):
-                return False, "STM off-diagonal au contains non-finite value"
+            # Clean-room rebuild saved a valid CSC matrix before preiter: transform it through the
+            # exact preiter.c/rearrange.f/pcgsolver.c::Scaling CSR layout and compare every
+            # deterministic CSR pointer, column index, and scaled off-diagonal/diagonal value.
+            conv, conv_err = _stm_csc_to_preiter_csr(c)
+            if conv is None:
+                return False, conv_err or "STM CSC conversion failed"
+            c_csr_irow, c_csr_icol, c_csr_au = conv
+            if g["irow"][:n_valid] != c_csr_irow[:n_valid]:
+                return False, "STM sparse structure 'irow' differs (converted CSC vs preiter CSR)"
+            if g["icol"] != c_csr_icol:
+                return False, "STM sparse structure 'icol' differs (converted CSC vs preiter CSR)"
+            for idx, (x, y) in enumerate(zip(g["au"], c_csr_au)):
+                if not _close(x, y, top_au, top_au):
+                    return False, f"STM scaled CSR au[{idx}] {y:.6g} vs gold {x:.6g} (max {top_au:.4g})"
             return True, "ok"
         return False, "STM sparse structure 'irow' differs"
 
