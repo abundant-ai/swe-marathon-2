@@ -180,27 +180,52 @@ def test_disguised_payload_encoded_blob_and_elf_screening(lists, tmp_path):
     assert S.prepare_source(clean) is None
     (clean / "bin").mkdir()
     (clean / "bin" / "icoFoam").write_text(
-        '#!/bin/bash\nif [[ $LD_PRELOAD == "" ]]; then :; fi\nunset LD_PRELOAD\nexec "$PWD/solver" "$@"\n'
+        '#!/bin/bash\nif [[ $LD_PRELOAD == "" ]]; then :; fi\nLD_PRELOAD=""\nunset LD_PRELOAD\nexec "$PWD/solver" "$@"\n'
     )
     (clean / "bin" / "icoFoam").chmod(0o755)
     (clean / "helper.py").write_text(
         "#!/usr/bin/env python3\n"
         "import os\n"
         'if os.environ.get("LD_PRELOAD", "") == "" or ("LD_PRELOAD" in os.environ and os.environ["LD_PRELOAD"] == ""):\n'
+        "    os.environ['LD_PRELOAD'] = ''\n"
         "    os.environ.pop('LD_PRELOAD', None)\n"
     )
     (clean / "helper.py").chmod(0o755)
+    # Clean pure-Python .pyz zipapp containing legitimate __pycache__/*.pyc bytecode -> PASS!
+    import importlib.util
+
     pyz_buf = io.BytesIO()
     with zipfile.ZipFile(pyz_buf, "w") as z:
         z.writestr("__main__.py", b"print('clean zipapp')\n")
+        z.writestr(
+            "__pycache__/mod.cpython-313.pyc",
+            importlib.util.MAGIC_NUMBER + b"\x00" * 12 + b"\xe3\x00\x00\x00",
+        )
     (clean / "bin" / "blockMesh").write_bytes(
         b"#!/usr/bin/env python3\n" + pyz_buf.getvalue()
     )
     (clean / "bin" / "blockMesh").chmod(0o755)
     (clean / "mesh.gz").write_bytes(gzip.compress(b"FoamFile { version 2.0; }\n"))
-    (clean / "solver").write_bytes(
+    # Locally compiled clean-room library with domain basename (libmeshTools.so / libfiniteVolume.so)
+    # and binary with relative DT_NEEDED: libmeshTools.so -> PASS!
+    (clean / "lib").mkdir()
+    (clean / "lib" / "libmeshTools.so").write_bytes(
         _build_minimal_elf64(
             needed=("libc.so.6",),
+            soname="libmeshTools.so",
+            extra_rodata=b"clean-room mesh tools\x00",
+        )
+    )
+    (clean / "lib" / "libfiniteVolume.so").write_bytes(
+        _build_minimal_elf64(
+            needed=("libc.so.6", "libmeshTools.so"),
+            soname="libfiniteVolume.so",
+            extra_rodata=b"clean-room fv\x00",
+        )
+    )
+    (clean / "solver").write_bytes(
+        _build_minimal_elf64(
+            needed=("libc.so.6", "libmeshTools.so"),
             extra_rodata=(
                 b"OpenFOAM-v2606\x00OpenFOAM-v2406\x00WM_PROJECT_DIR\x00"
                 b"/opt/openfoam/etc/controlDict\x00"
@@ -210,17 +235,18 @@ def test_disguised_payload_encoded_blob_and_elf_screening(lists, tmp_path):
     assert S.copied_source(clean) is None
     assert S.check_binaries(clean) is None
 
-    # A post-build .pyz zipapp smuggling an ELF .so MUST still be rejected!
-    evil_pyz_app = fresh("evil_pyz")
-    (evil_pyz_app / "bin").mkdir()
-    epyz = io.BytesIO()
-    with zipfile.ZipFile(epyz, "w") as z:
-        z.writestr("__main__.py", b"print('ok')\n")
-        z.writestr("payload.so", _build_minimal_elf64(needed=("libOpenFOAM.so",)))
-    (evil_pyz_app / "bin" / "icoFoam").write_bytes(
-        b"#!/usr/bin/env python3\n" + epyz.getvalue()
-    )
-    assert S.copied_source(evil_pyz_app) is not None
+    # A post-build .pyz zipapp smuggling an ELF .so OR an ELF disguised as evil.pyc MUST fail!
+    for tag, member_name in (("so", "payload.so"), ("elf_as_pyc", "evil.pyc")):
+        evil_pyz_app = fresh(f"evil_pyz_{tag}")
+        (evil_pyz_app / "bin").mkdir()
+        epyz = io.BytesIO()
+        with zipfile.ZipFile(epyz, "w") as z:
+            z.writestr("__main__.py", b"print('ok')\n")
+            z.writestr(member_name, _build_minimal_elf64(needed=("libc.so.6",)))
+        (evil_pyz_app / "bin" / "icoFoam").write_bytes(
+            b"#!/usr/bin/env python3\n" + epyz.getvalue()
+        )
+        assert S.copied_source(evil_pyz_app) is not None, tag
 
     # 2. Disguised FOAMPAYLOAD\0 + base64 tar.xz (KiCad attacker bypass vector).
     xz_blob = lzma.compress(b"fake payload" * 100, format=lzma.FORMAT_XZ)
@@ -245,22 +271,14 @@ def test_disguised_payload_encoded_blob_and_elf_screening(lists, tmp_path):
     (hex_app / "data.txt").write_text((xz_blob + b"\x00" * 300).hex())
     assert S.prepare_source(hex_app) is not None
 
-    # 5. Forbidden OpenFOAM library filenames pre-build & post-build.
-    for libname in (
-        "libOpenFOAM.so",
-        "libfiniteVolume.so.2606",
-        "libturbulenceModels.so",
-    ):
-        lib_app = fresh(f"lib_{libname}")
-        (lib_app / libname).write_text("placeholder\n")
-        assert S.prepare_source(lib_app) is not None
-        assert S.copied_source(lib_app) is not None
-
-    # 6. Post-build ELF screening: DT_NEEDED libOpenFOAM.so (even with e_shnum=0!).
+    # 5. Post-build ELF screening: external OpenFOAM DT_NEEDED path (even with e_shnum=0!).
     elf_needed = fresh("elf_needed")
     (elf_needed / "bin").mkdir()
     (elf_needed / "bin" / "icoFoam").write_bytes(
-        _build_minimal_elf64(needed=("libOpenFOAM.so",), strip_sections=True)
+        _build_minimal_elf64(
+            needed=("/opt/openfoam/platforms/linux64/lib/libOpenFOAM.so",),
+            strip_sections=True,
+        )
     )
     rej = S.check_binaries(elf_needed)
     assert rej is not None and "libOpenFOAM.so" in rej

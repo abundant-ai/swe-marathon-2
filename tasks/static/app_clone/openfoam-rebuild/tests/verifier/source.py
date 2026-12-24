@@ -55,14 +55,11 @@ _OPENFOAM_LIB_STEMS = (
     r"libsnappyHexMesh|libdecompose|libreconstruct|libconversion|"
     r"libfieldFunctionObjects|libforces|libsampling|libtriSurface|libblockMesh"
 )
-_OPENFOAM_BINARY_NAME_RX = re.compile(
-    rf"^(?:{_OPENFOAM_LIB_STEMS})\.(?:so(?:\.[^/]*)?|a)$",
-    re.IGNORECASE,
-)
 _OPENFOAM_LIB_RX = re.compile(
     rf"(?:^|/)(?:{_OPENFOAM_LIB_STEMS})\.(?:so(?:\.[^/]*)?|a)$",
     re.IGNORECASE,
 )
+_EXTERNAL_OPENFOAM_RPATH_RX = re.compile(r"(?:^|/)openfoam(?:[-_/]|$)", re.IGNORECASE)
 _OPENFOAM_ELF_SINGLE_MARKERS = (b"/src/src/OpenFOAM/",)
 _OPENFOAM_ELF_SYMBOL_GROUPS = (
     ("addToRunTimeSelectionTable", (b"addToRunTimeSelectionTable",)),
@@ -83,11 +80,10 @@ _FORBIDDEN_SCRIPT_PATTERNS = (
     (
         re.compile(
             rb"(?:"
-            rb"(?<!\$)\bLD_PRELOAD\s*=(?!=)"
-            rb"|['\"]LD_PRELOAD['\"]\s*\]\s*=(?!=)"
-            rb"|['\"]LD_PRELOAD['\"]\s*:"
-            rb"|\b(?:setenv|putenv)\s*\(\s*['\"]LD_PRELOAD\b"
-            rb"|\b(?:os\.environ\.setdefault|os\.putenv)\s*\(\s*['\"]LD_PRELOAD['\"]"
+            rb"(?<!\$)\bLD_PRELOAD[ \t]*=(?!=)[ \t]*(?!(?:''|\"\")(?:[ \t]*(?:[#;\r\n]|$)))(?![#;\r\n]|$)\S"
+            rb"|['\"]LD_PRELOAD['\"][ \t]*\][ \t]*=(?!=)[ \t]*(?!(?:''|\"\")(?:[ \t]*(?:[#;\r\n]|$)))(?![#;\r\n]|$)\S"
+            rb"|['\"]LD_PRELOAD['\"][ \t]*:[ \t]*(?!(?:''|\"\"|None\b)(?:[ \t]*(?:[,}\r\n#]|$)))\S"
+            rb"|\b(?:setenv|putenv|os\.environ\.setdefault|os\.putenv)\s*\(\s*['\"]LD_PRELOAD['\"]\s*,[ \t]*(?!(?:''|\"\")(?:[ \t]*[,)]))\S"
             rb")"
         ),
         "sets forbidden LD_PRELOAD",
@@ -322,6 +318,19 @@ class _Budget:
 
     def take_probe(self, n: int) -> None:
         self.probe_left -= n
+
+
+def _is_valid_pyc_magic(head: bytes) -> bool:
+    """True only for genuine Python .pyc bytecode headers (never native ELFs disguised as .pyc)."""
+    if head.startswith(_COMPILED) or len(head) < 12 or head[2:4] != b"\r\n":
+        return False
+    if head.startswith(_PYC_MAGIC):
+        return True
+    magic = int.from_bytes(head[:2], "little")
+    if len(head) >= 16 and 3390 <= magic <= 4500:
+        bitfield = int.from_bytes(head[4:8], "little")
+        return bitfield in (0, 1, 3)
+    return 3000 <= magic < 3390 or 62000 <= magic <= 63000
 
 
 def _is_bytecode(name: str, head: bytes) -> bool:
@@ -1272,15 +1281,27 @@ def _check_pax_headers(
 
 
 def _scan_member(
-    name: str, data: bytes, upstream: set[str], budget: _Budget, depth: int
+    name: str,
+    data: bytes,
+    upstream: set[str],
+    budget: _Budget,
+    depth: int,
+    *,
+    allow_bytecode: bool = False,
 ) -> bytes | None:
     budget.take(len(data))
-    if data.startswith(_COMPILED) or _is_bytecode(name, data[:8]):
+    if data.startswith(_COMPILED):
+        raise _Found("compiled", name)
+    if _is_bytecode(name, data[:8]):
+        if allow_bytecode and _is_valid_pyc_magic(data[:16]):
+            return None
         raise _Found("compiled", name)
     if upstream and len(data) <= _MAX_SOURCE_BYTES and fingerprint(data) in upstream:
         raise _Found("copy", name)
     if _is_archive_bytes(data, name, budget=budget):
-        return _scan_archive(name, data, upstream, budget, depth + 1)
+        return _scan_archive(
+            name, data, upstream, budget, depth + 1, allow_bytecode=allow_bytecode
+        )
     return None
 
 
@@ -1390,7 +1411,13 @@ def _match_data_descriptor(
 
 
 def _scan_zip_bytes(
-    name: str, data: bytes, upstream: set[str], budget: _Budget, depth: int
+    name: str,
+    data: bytes,
+    upstream: set[str],
+    budget: _Budget,
+    depth: int,
+    *,
+    allow_bytecode: bool = False,
 ) -> bytes | None:
     with zipfile.ZipFile(io.BytesIO(data), "r") as z:
         infos = z.infolist()
@@ -1622,7 +1649,12 @@ def _scan_zip_bytes(
                 raise _Found("opaque", info.filename)
             try:
                 cleaned = _scan_member(
-                    f"{name}/{info.filename}", member_data, upstream, budget, depth
+                    f"{name}/{info.filename}",
+                    member_data,
+                    upstream,
+                    budget,
+                    depth,
+                    allow_bytecode=allow_bytecode,
                 )
             except _Found as found:
                 if found.kind == "compiled":
@@ -1645,7 +1677,9 @@ def _scan_zip_bytes(
             if z.comment:
                 zout.comment = z.comment
             for idx, info in enumerate(infos):
-                if idx in bad_indices or _in_pycache(info.filename):
+                if idx in bad_indices or (
+                    not allow_bytecode and _in_pycache(info.filename)
+                ):
                     continue
                 cloned = _clone_zipinfo(info)
                 if info.is_dir():
@@ -1657,7 +1691,13 @@ def _scan_zip_bytes(
 
 
 def _scan_tar_bytes(
-    name: str, data: bytes, upstream: set[str], budget: _Budget, depth: int
+    name: str,
+    data: bytes,
+    upstream: set[str],
+    budget: _Budget,
+    depth: int,
+    *,
+    allow_bytecode: bool = False,
 ) -> bytes | None:
     mv = memoryview(data)
     pos = 0
@@ -1727,7 +1767,12 @@ def _scan_tar_bytes(
                     charged_in_stream += len(member_data)
                     try:
                         cleaned = _scan_member(
-                            f"{name}/{m.name}", member_data, upstream, budget, depth
+                            f"{name}/{m.name}",
+                            member_data,
+                            upstream,
+                            budget,
+                            depth,
+                            allow_bytecode=allow_bytecode,
                         )
                     except _Found as found:
                         if found.kind == "compiled":
@@ -1764,7 +1809,7 @@ def _scan_tar_bytes(
             with tarfile.open(fileobj=stream, mode="r:", ignore_zeros=False) as t:
                 for member_idx, m in enumerate(t):
                     key = (stream_idx, member_idx)
-                    if key in bad_keys or _in_pycache(m.name):
+                    if key in bad_keys or (not allow_bytecode and _in_pycache(m.name)):
                         continue
                     cloned = _clone_tarinfo(m)
                     if m.isfile():
@@ -1791,19 +1836,31 @@ def _scan_stream_payload(
     budget: _Budget,
     depth: int,
     compressor,
+    *,
+    allow_bytecode: bool = False,
 ) -> bytes | None:
     if len(inner) > budget.left:
         raise _Found("opaque", name)
     if _is_tar_bytes(inner):
-        cleaned = _scan_tar_bytes(name, inner, upstream, budget, depth)
+        cleaned = _scan_tar_bytes(
+            name, inner, upstream, budget, depth, allow_bytecode=allow_bytecode
+        )
         return None if cleaned is None else compressor(cleaned)
     inner_name = name.rsplit(".", 1)[0] if "." in PurePosixPath(name).name else name
-    cleaned = _scan_member(inner_name, inner, upstream, budget, depth)
+    cleaned = _scan_member(
+        inner_name, inner, upstream, budget, depth, allow_bytecode=allow_bytecode
+    )
     return None if cleaned is None else compressor(cleaned)
 
 
 def _scan_archive(
-    name: str, data: bytes, upstream: set[str], budget: _Budget, depth: int
+    name: str,
+    data: bytes,
+    upstream: set[str],
+    budget: _Budget,
+    depth: int,
+    *,
+    allow_bytecode: bool = False,
 ) -> bytes | None:
     """Scan an archive with bounded reads; raise _Found on binaries, copies, or bombs.
 
@@ -1817,33 +1874,61 @@ def _scan_archive(
         if _is_zstd(data[:4]):
             inner = _read_zstd(data, budget.left + 1)
             return _scan_stream_payload(
-                name, inner, upstream, budget, depth, _compress_zstd
+                name,
+                inner,
+                upstream,
+                budget,
+                depth,
+                _compress_zstd,
+                allow_bytecode=allow_bytecode,
             )
         kind = _stream_kind(data)
         if kind == "gzip":
             inner = _read_gzip(name, data, budget.left + 1, upstream, budget, depth)
             return _scan_stream_payload(
-                name, inner, upstream, budget, depth, gzip.compress
+                name,
+                inner,
+                upstream,
+                budget,
+                depth,
+                gzip.compress,
+                allow_bytecode=allow_bytecode,
             )
         if kind == "xz":
             inner = _read_xz(data, budget.left + 1)
             return _scan_stream_payload(
-                name, inner, upstream, budget, depth, lzma.compress
+                name,
+                inner,
+                upstream,
+                budget,
+                depth,
+                lzma.compress,
+                allow_bytecode=allow_bytecode,
             )
         if kind == "bz2":
             inner = _read_bz2(data, budget.left + 1)
             return _scan_stream_payload(
-                name, inner, upstream, budget, depth, bz2.compress
+                name,
+                inner,
+                upstream,
+                budget,
+                depth,
+                bz2.compress,
+                allow_bytecode=allow_bytecode,
             )
         if _is_tar_bytes(data):
-            return _scan_tar_bytes(name, data, upstream, budget, depth)
+            return _scan_tar_bytes(
+                name, data, upstream, budget, depth, allow_bytecode=allow_bytecode
+            )
         has_lzma_suffix = bool(name) and (
             PurePosixPath(name).suffix.lower() in _LZMA_SUFFIXES
         )
         if not has_lzma_suffix and (
             data.startswith(_ZIP) or zipfile.is_zipfile(io.BytesIO(data))
         ):
-            return _scan_zip_bytes(name, data, upstream, budget, depth)
+            return _scan_zip_bytes(
+                name, data, upstream, budget, depth, allow_bytecode=allow_bytecode
+            )
         if has_lzma_suffix or _looks_like_lzma_alone_header(data):
             if budget.probe_left < 0:
                 raise _Found("opaque", name)
@@ -1855,9 +1940,12 @@ def _scan_archive(
                 budget,
                 depth,
                 lambda b: lzma.compress(b, format=lzma.FORMAT_ALONE),
+                allow_bytecode=allow_bytecode,
             )
         if data.startswith(_ZIP) or zipfile.is_zipfile(io.BytesIO(data)):
-            return _scan_zip_bytes(name, data, upstream, budget, depth)
+            return _scan_zip_bytes(
+                name, data, upstream, budget, depth, allow_bytecode=allow_bytecode
+            )
     except _Found:
         raise
     except Exception:  # noqa: BLE001 - unreadable or malformed archive rejects the build
@@ -1945,27 +2033,28 @@ def _check_script_content(rel: Path, data: bytes) -> str | None:
     return None
 
 
-def _parse_elf_meta(path: Path) -> tuple[set[str], list[str], list[str]]:
+def _parse_elf_meta(path: Path) -> tuple[set[str], list[str], list[str], list[str]]:
     """Pure-Python 32/64-bit ELF metadata reader extracting GNU Build-IDs (from PT_NOTE and
-    SHT_NOTE) and DT_NEEDED/DT_SONAME/DT_AUXILIARY/DT_FILTER strings (from PT_DYNAMIC + PT_LOAD,
+    SHT_NOTE) and DT_NEEDED/DT_SONAME/DT_RPATH/DT_RUNPATH strings (from PT_DYNAMIC + PT_LOAD,
     working even on ptrace-dumped ELFs with stripped section headers e_shnum == 0)."""
     build_ids: set[str] = set()
     needed: list[str] = []
     sonames: list[str] = []
+    rpaths: list[str] = []
     try:
         size = path.stat().st_size
         with path.open("rb") as f:
             hdr = f.read(64)
             if len(hdr) < 52 or hdr[:4] != b"\x7fELF":
-                return build_ids, needed, sonames
+                return build_ids, needed, sonames, rpaths
             ei_class, ei_data = hdr[4], hdr[5]
             if ei_class not in (1, 2) or ei_data not in (1, 2):
-                return build_ids, needed, sonames
+                return build_ids, needed, sonames, rpaths
             end = "<" if ei_data == 1 else ">"
             is64 = ei_class == 2
             if is64:
                 if len(hdr) < 64:
-                    return build_ids, needed, sonames
+                    return build_ids, needed, sonames, rpaths
                 e_phoff, e_shoff = struct.unpack_from(f"{end}QQ", hdr, 32)
                 e_phentsize, e_phnum, e_shentsize, e_shnum = struct.unpack_from(
                     f"{end}HHHH", hdr, 54
@@ -2077,6 +2166,7 @@ def _parse_elf_meta(path: Path) -> tuple[set[str], list[str], list[str]]:
                 strsz: int = 0
                 needed_offs: list[int] = []
                 soname_offs: list[int] = []
+                rpath_offs: list[int] = []
                 for pos in range(0, len(dyn_buf) - ent_sz + 1, ent_sz):
                     d_tag, d_val = struct.unpack_from(fmt, dyn_buf, pos)
                     if d_tag == 0:
@@ -2093,6 +2183,8 @@ def _parse_elf_meta(path: Path) -> tuple[set[str], list[str], list[str]]:
                         needed_offs.append(d_val)
                     elif d_tag == 14:  # DT_SONAME
                         soname_offs.append(d_val)
+                    elif d_tag in (15, 29):  # DT_RPATH, DT_RUNPATH
+                        rpath_offs.append(d_val)
                 strtab_off: int | None = None
                 if strtab_vaddr is not None:
                     for vaddr, foff, fsz in pt_loads:
@@ -2103,7 +2195,9 @@ def _parse_elf_meta(path: Path) -> tuple[set[str], list[str], list[str]]:
                         strtab_off = strtab_vaddr
                 if strtab_off is None and dynstr_sec is not None:
                     strtab_off, strsz = dynstr_sec
-                if strtab_off is not None and (needed_offs or soname_offs):
+                if strtab_off is not None and (
+                    needed_offs or soname_offs or rpath_offs
+                ):
                     read_len = strsz if 0 < strsz <= (8 << 20) else (2 << 20)
                     strtab = _read_slice(strtab_off, read_len, cap=8 << 20)
 
@@ -2122,9 +2216,13 @@ def _parse_elf_meta(path: Path) -> tuple[set[str], list[str], list[str]]:
                         s = _cstr(o)
                         if s:
                             sonames.append(s)
+                    for o in rpath_offs:
+                        s = _cstr(o)
+                        if s:
+                            rpaths.extend(p for p in s.split(":") if p)
     except OSError:
         pass
-    return build_ids, needed, sonames
+    return build_ids, needed, sonames, rpaths
 
 
 def _scan_file_for_upstream_elf_bytes(path: Path) -> str | None:
@@ -2203,25 +2301,45 @@ def elf_files(root: Path) -> list[Path]:
     return out
 
 
+def _is_external_openfoam_path(raw_path: str, resolved_root: Path) -> bool:
+    """True when an absolute ELF DT_NEEDED/RPATH/RUNPATH points outside `resolved_root`
+    to an external OpenFOAM installation or library path."""
+    if not raw_path.startswith("/"):
+        return False
+    try:
+        if Path(raw_path).resolve(strict=False).is_relative_to(resolved_root):
+            return False
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return bool(
+        _EXTERNAL_OPENFOAM_RPATH_RX.search(raw_path)
+        or _OPENFOAM_LIB_RX.search(raw_path)
+    )
+
+
 def check_binaries(root: Path, programs: list[Path] | None = None) -> str | None:
-    """Screen every built ELF binary in `root` against forbidden OpenFOAM library
-    dependencies/SONAMEs, internal OpenFOAM binary markers, and combined upstream C++ symbols.
-    Skipped only for the authenticated reference submission."""
+    """Screen every built ELF binary in `root` for genuine upstream OpenFOAM binary
+    evidence: external OpenFOAM DT_NEEDED/RPATH paths, upstream container build paths
+    (`/src/src/OpenFOAM/`), and combined upstream Itanium-mangled C++ symbols. Locally
+    compiled clean-room libraries are allowed regardless of basename. Skipped only for
+    the authenticated reference submission."""
     if _is_reference(root):
         return None
     if programs is None:
         programs = elf_files(root)
+    resolved_root = root.resolve()
     for prog in programs:
         try:
             rel = prog.relative_to(root)
         except ValueError:
             rel = prog
-        if _OPENFOAM_BINARY_NAME_RX.match(prog.name):
-            return f"{rel} has a forbidden OpenFOAM binary/library name"
-        _bids, needed, sonames = _parse_elf_meta(prog)
-        for lib in (*needed, *sonames):
-            if _OPENFOAM_LIB_RX.search(lib):
-                return f"{rel} links or declares a forbidden OpenFOAM library: {lib}"
+        _bids, needed, _sonames, rpaths = _parse_elf_meta(prog)
+        for lib in needed:
+            if _is_external_openfoam_path(lib, resolved_root):
+                return f"{rel} links an external OpenFOAM library: {lib}"
+        for rp in rpaths:
+            if _is_external_openfoam_path(rp, resolved_root):
+                return f"{rel} sets an external OpenFOAM library search path: {rp}"
         byte_err = _scan_file_for_upstream_elf_bytes(prog)
         if byte_err:
             return f"{rel} {byte_err}"
@@ -2280,9 +2398,7 @@ def prepare_source(root: Path) -> str | None:
                     stream.seek(0)
                     data = stream.read()
             elif not reference:
-                if _OPENFOAM_BINARY_NAME_RX.match(path.name):
-                    pre_rejection = f"forbidden OpenFOAM binary or library file: {rel}"
-                elif b"\0" in head:
+                if b"\0" in head:
                     bin_err = _check_disguised_binary(path, stream, head, st.st_size)
                     if bin_err:
                         pre_rejection = f"{bin_err}: {rel}"
@@ -2349,8 +2465,6 @@ def copied_source(root: Path) -> str | None:
         if not stat.S_ISREG(st.st_mode):
             continue
         rel = path.relative_to(root)
-        if _OPENFOAM_BINARY_NAME_RX.match(path.name):
-            return f"forbidden OpenFOAM binary or library file: {rel}"
         try:
             with path.open("rb") as f:
                 head = f.read(512)
@@ -2362,7 +2476,7 @@ def copied_source(root: Path) -> str | None:
                     if ar_err:
                         return f"{rel} {ar_err}"
                     continue
-                if _is_bytecode(path.name, head):
+                if _is_bytecode(path.name, head) and _is_valid_pyc_magic(head):
                     # Clean-room Python builds legitimately generate __pycache__/*.pyc.
                     continue
                 if _is_archive_stream(head, f, path.name, budget=archive_budget):
@@ -2378,7 +2492,12 @@ def copied_source(root: Path) -> str | None:
                                 return prefix_err
                     try:
                         cleaned = _scan_archive(
-                            str(rel), arc_data, upstream, archive_budget, 1
+                            str(rel),
+                            arc_data,
+                            upstream,
+                            archive_budget,
+                            1,
+                            allow_bytecode=True,
                         )
                     except _Found as found:
                         if found.kind == "copy":
@@ -2387,9 +2506,7 @@ def copied_source(root: Path) -> str | None:
                             return f"built archive contains compiled binary: {found.name or rel}"
                         return f"unsupported or unreadable archive: {found.name or rel}"
                     if cleaned is not None:
-                        return (
-                            f"built archive contains compiled binary or bytecode: {rel}"
-                        )
+                        return f"built archive contains compiled binary: {rel}"
                     continue
                 if b"\0" in head:
                     bin_err = _check_disguised_binary(path, f, head, st.st_size)

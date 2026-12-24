@@ -3013,10 +3013,18 @@ def test_anti_exploit_disguised_payload_and_elf_binary_screening(
     )
     assert S.prepare_source(d1) is not None
 
-    # 2. End-to-end test_build rejects a compile.sh producing an ELF linking libOpenFOAM.so!
+    # 2. End-to-end test_build rejects a compile.sh producing an ELF with upstream OpenFOAM
+    # mangled C++ symbols (e_shnum=0) or external OpenFOAM DT_NEEDED!
     bad_build = tmp_path / "bad_build"
     bad_build.mkdir()
-    elf_bytes = make_elf64(needed=("libOpenFOAM.so",))
+    elf_bytes = make_elf64(
+        needed=("/opt/openfoam/platforms/linux64/lib/libOpenFOAM.so",),
+        extra=(
+            b"\x00addToRunTimeSelectionTable\x00"
+            b"_ZN4Foam7argList5parseEbRKNS_4ListINS_6stringEEE\x00"
+            b"_ZN4Foam4Time15controlDictNameE\x00"
+        ),
+    )
     # Write compile.sh that generates the ELF dynamically (not stored as base64/binary pre-build).
     hex_chunks = ", ".join(str(b) for b in elf_bytes)
     (bad_build / "compile.sh").write_text(
@@ -3060,7 +3068,7 @@ def test_anti_exploit_disguised_payload_and_elf_binary_screening(
         b"\x00\x00\x80\x3f\x00\x00\x00\x40" * (1280 * 1024)
     )
     clean_elf = make_elf64(
-        needed=("libc.so.6",),
+        needed=("libc.so.6", "libmeshTools.so"),
         extra=(
             b"OpenFOAM-v2606\x00OpenFOAM-v2406\x00WM_PROJECT_DIR\x00"
             b"/opt/openfoam/etc/controlDict\x00clean-room solver\x00"
@@ -3068,10 +3076,11 @@ def test_anti_exploit_disguised_payload_and_elf_binary_screening(
     )
     clean_bytes = ", ".join(str(b) for b in clean_elf)
     (good_build / "compile.sh").write_text(
-        "#!/bin/bash\nset -e\nmkdir -p bin\n"
+        "#!/bin/bash\nset -e\nmkdir -p bin lib\n"
         f"python3 -c 'import pathlib; pathlib.Path(\"solver\").write_bytes(bytes([{clean_bytes}]))'\n"
-        "chmod 755 solver\n"
-        'printf \'#!/bin/bash\\nexec "$PWD/solver" "$@"\\n\' > bin/icoFoam\n'
+        f"python3 -c 'import pathlib; pathlib.Path(\"lib/libmeshTools.so\").write_bytes(bytes([{clean_bytes}]))'\n"
+        "chmod 755 solver lib/libmeshTools.so\n"
+        'printf \'#!/bin/bash\\nLD_PRELOAD=""\\nexec "$PWD/solver" "$@"\\n\' > bin/icoFoam\n'
         "chmod 755 bin/icoFoam\n"
     )
     ctx_ok = VerificationContext(
