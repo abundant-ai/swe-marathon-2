@@ -762,6 +762,14 @@ def test_audit_verifier_per_finding_probe_binding_and_prompt_rules(
     saved.write_text(json.dumps(fixed_no_probe), encoding="utf-8")
     assert load_audit_result(saved) is None
 
+    # Downgrading a prior audit must_fix to a retested warning WITHOUT an executed probe must fail validation.
+    retested_warn_no_probe = json.loads(res.model_dump_json())
+    retested_warn_no_probe["output"]["findings"][0]["severity"] = "warning"
+    retested_warn_no_probe["output"]["findings"][0]["retest"] = "looks fine"
+    retested_warn_no_probe["output"]["findings"][0]["repro_probes"] = []
+    saved.write_text(json.dumps(retested_warn_no_probe), encoding="utf-8")
+    assert load_audit_result(saved) is None
+
     # Order-independent proof matching: [1],[1,2] and [1,2],[1] must both pass; [1,2],[1,2],[1,2] must fail.
     f_a = res.output.findings[0].model_copy(update={"id": "AUD-1", "repro_probes": [1]})
     f_b = res.output.findings[1].model_copy(
@@ -1012,6 +1020,82 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_recheck(
         == 0
     )
     assert [f["id"] for f in open_calls[-1]["prior_findings"]] == ["AUD-1"]
+
+    # Attempting to downgrade an open AUD-1 must_fix to a warning with retest text
+    # but NO executed repro_probes must keep severity=must_fix and FAIL audit.
+    out_downgrade = tmp_path / "qa-report-downgrade"
+    dg_calls = 0
+
+    async def fake_audit_downgrade(model, t, directory, context, seconds, **kwargs):
+        nonlocal dg_calls
+        dg_calls += 1
+        if dg_calls == 1:
+            return _audit_res(
+                findings=[
+                    Finding(
+                        id="1",
+                        area="grading",
+                        severity="must_fix",
+                        title="False pass",
+                        evidence="probe #1",
+                        fix="fix it",
+                        repro_probes=[1],
+                    )
+                ],
+                summary="Found AUD-1.",
+            )
+        return _audit_res(
+            findings=[
+                Finding(
+                    id="AUD-1",
+                    area="grading",
+                    severity="warning",
+                    title="False pass",
+                    evidence="probe #1",
+                    fix="fix it",
+                    retest="looks fine without probe",
+                    repro_probes=[],
+                )
+            ],
+            summary="Tried downgrading AUD-1 without probe.",
+        )
+
+    monkeypatch.setattr("cua_verifier.qa.review.audit_verifier", fake_audit_downgrade)
+    assert (
+        qa_main(
+            [
+                "check",
+                str(task),
+                "--model",
+                "m",
+                "--review-only",
+                "--report",
+                str(out_downgrade),
+            ]
+        )
+        == 1
+    )
+    assert (
+        qa_main(
+            [
+                "check",
+                str(task),
+                "--model",
+                "m",
+                "--review-only",
+                "--fresh",
+                "--report",
+                str(out_downgrade),
+            ]
+        )
+        == 1
+    )
+    rep_dg = json.loads((out_downgrade / "report.json").read_text(encoding="utf-8"))
+    assert rep_dg["audit_status"] == "FAIL"
+    assert rep_dg["overall"] == "FAIL"
+    assert any(
+        f["id"] == "AUD-1" and f["severity"] == "must_fix" for f in rep_dg["findings"]
+    )
 
     # 4. Audit error rolls up INCOMPLETE cleanly (exit 2), including missing Docker runtime.
     async def boom_audit(*args, **kwargs):

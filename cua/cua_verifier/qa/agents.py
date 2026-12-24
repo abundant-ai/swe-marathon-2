@@ -183,11 +183,19 @@ def validate_audit_proofs(
             )
             continue
         needs_proof = (
-            finding.status == "open" and finding.severity == "must_fix"
-        ) or finding.status == "fixed"
+            (finding.status == "open" and finding.severity == "must_fix")
+            or finding.status == "fixed"
+            or bool(finding.retest)
+        )
         if needs_proof:
             if not cited:
-                kind = "fixed" if finding.status == "fixed" else "open must_fix"
+                kind = (
+                    "fixed"
+                    if finding.status == "fixed"
+                    else "retested"
+                    if finding.retest
+                    else "open must_fix"
+                )
                 errors.append(
                     f"{finding.id}: {kind} finding must cite at least one executed "
                     "run_python probe ID in repro_probes"

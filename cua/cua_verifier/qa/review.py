@@ -205,8 +205,11 @@ def _merge_findings(earlier: list[Finding], fresh: list[Finding]) -> list[Findin
             continue
         if old.id not in merged:
             merged[old.id] = old
-        elif merged[old.id].severity == "warning" and not merged[old.id].retest:
-            # Never allow silently downgrading an existing must_fix without retest evidence.
+        elif merged[old.id].severity == "warning" and (
+            not merged[old.id].retest
+            or (_is_audit_finding(old) and not merged[old.id].repro_probes)
+        ):
+            # Never allow downgrading an existing must_fix without retest (and probe proof for audit findings).
             merged[old.id] = merged[old.id].model_copy(update={"severity": "must_fix"})
     return sorted(
         merged.values(),

@@ -692,11 +692,12 @@ async def exercise(
         )
         saved = path / "reward-details.json"
         profile = path / "gcovr.json"
-        source = (
-            source_counts(profile.read_bytes(), source=case.case_id)
-            if not fresh and plan.gcovr_summary and profile.is_file()
-            else []
-        )
+        source: list[SourceMeasure] = []
+        if not fresh and plan.gcovr_summary and profile.is_file():
+            try:
+                source = source_counts(profile.read_bytes(), source=case.case_id)
+            except (OSError, ValueError):
+                source = []
         row = Observation(
             **case.model_dump(include=set(Label.model_fields)),
             kind="run",
@@ -707,20 +708,19 @@ async def exercise(
         if not fresh and saved.exists():
             try:
                 report = CuaReport.model_validate_json(saved.read_bytes())
+                if (
+                    report.provenance.get("rubric_sha256")
+                    == Rubric(sessions=[session]).sha256
+                ):
+                    row = observed_grade(
+                        case,
+                        report,
+                        variant=case.variant,
+                        report_path=str(saved.relative_to(root)),
+                        source=source,
+                    )
             except (OSError, ValueError):
-                report = None
-            if (
-                report is not None
-                and report.provenance.get("rubric_sha256")
-                == Rubric(sessions=[session]).sha256
-            ):
-                row = observed_grade(
-                    case,
-                    report,
-                    variant=case.variant,
-                    report_path=str(saved.relative_to(root)),
-                    source=source,
-                )
+                pass
 
         if (row.status == "error" or (plan.gcovr_summary and not source)) and (
             deadline - time.monotonic() > 15
