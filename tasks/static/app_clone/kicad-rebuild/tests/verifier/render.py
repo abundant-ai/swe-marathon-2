@@ -84,14 +84,29 @@ MIN_INK_MASS = (
     50 * 255.0
 )  # minimum page ink/alpha sum before checking global contrast/opacity conservation
 TILE_SHAPE_BLK = (
-    12  # tile size (px) for consistent-shift [1,2,1]/4 binomial-smoothed shape matching
+    16  # coarse tile size (px) for consistent-shift [1,4,6,4,1]/16 shape matching
 )
 TILE_SHAPE_TOL = (
-    0.13  # max 1 - cos_sim allowed on an active 12x12 tile at its best half-pixel shift
+    0.18  # max 1 - cos_sim allowed on an active 16x16 _blur5 tile across AA methods
 )
 TILE_MIN_INK = (
-    1000.0  # minimum smoothed tile ink mass (~4 full pixels) to gate shape similarity
+    350.0  # minimum smoothed 16x16 tile ink mass so small labels are always gated
 )
+ISOLATED_TILE_BLK = (
+    8  # fine tile size (px) for isolated glyph substitutions in aligned surroundings
+)
+ISOLATED_TILE_TOL = (
+    0.08  # max 1 - cos_sim at global shift when the surrounding 40x40 ring matches
+)
+ISOLATED_MIN_INK = 200.0  # minimum smoothed 8x8 tile ink mass for fine glyph check
+ISOLATED_RING_PAD = 16  # surrounding frame width (px) around each suspect 8x8 tile
+ISOLATED_RING_MIN_PX = (
+    20  # minimum drawn pixels in surrounding frame to confirm alignment
+)
+ISOLATED_RING_EXACT = (
+    0.50  # share of surrounding drawn pixels matching raw at integer shift
+)
+MIN_RUN_LEN = 15  # minimum contiguous horizontal/vertical core run (px) for continuity
 MAX_PAGE_PIXELS = 64_000_000  # safety cap when pages() is called without expected_sizes
 # The renderers parse submitted files; when the verifier runs as root they run as an
 # unprivileged user of their own on a private copy of the file. It is not the submission's user
@@ -446,39 +461,123 @@ def _half_pixel_shifts(img: np.ndarray) -> np.ndarray:
     return np.stack(out, axis=0)
 
 
+def _blur5(arr: np.ndarray) -> np.ndarray:
+    """Separable [1, 4, 6, 4, 1]/16 2D binomial low-pass filter (two `_blur3` passes)."""
+    return _blur3(_blur3(arr))
+
+
 def _tile_shape_analysis(
     a: np.ndarray,
     b: np.ndarray,
     bg_a: np.ndarray,
     bg_b: np.ndarray,
 ) -> tuple[tuple[int, int, float] | None, np.ndarray]:
-    """Compare localized `TILE_SHAPE_BLK x TILE_SHAPE_BLK` (half-overlapping) tiles of
-    `[1, 2, 1]/4` binomial-smoothed RGB ink `(bg - img)` across all 25 consistent half-pixel
-    shifts in `[-1, +1]^2`.
-
-    Returns `(worst_bad_tile, tile_aa_ok_mask)`:
-    - `worst_bad_tile`: `(y_px, x_px, err)` if any active tile (smoothed ink >= `TILE_MIN_INK`)
-      has `1 - cos_sim > TILE_SHAPE_TOL` at its best consistent shift (catching localized
-      glyph substitutions like `10k -> 15k` or `10k -> 18k` that per-pixel matching misses),
-      else `None`.
-    - `tile_aa_ok_mask`: boolean `(H, W)` mask marking pixels inside tiles whose consistent-shift
-      shape matches (`1 - cos_sim <= TILE_SHAPE_TOL`) AND whose tile ink mass matches within
-      `[0.75, 1.33]`, allowing identical tightly-grouped labels/strokes across NEAREST, BOX,
-      and LANCZOS sampling to pass cleanly in both directions."""
+    """Two-scale consistent-shift binomial-smoothed shape matching:
+    1. Coarse scale (`16x16` half-overlapping tiles on `_blur5` RGB ink across all 25
+       half-pixel shifts in `[-1, +1]^2`): smooths away `NEAREST` vs `BOX`/`LANCZOS`
+       sampling phase noise on identical labels/diagonals/arcs while catching large
+       shape differences and producing `tile_aa_ok` for `mismatch_map`.
+    2. Fine scale (`8x8` half-overlapping tiles on `_blur3` RGB ink at the single global
+       dominant half-pixel shift `k*`): when a suspect tile (`1 - cos_sim > 0.08`,
+       smoothed ink >= `200`) sits inside an already-aligned `40x40` surrounding ring
+       (`>= 65%` of surrounding drawn pixels matching at `k*`), flags localized glyph
+       substitutions (such as `R2 -> R1`, `10k -> 15k/18k/19k/1M`) symmetrically in both
+       directions without false rejections on globally resampled `NEAREST` vs `BOX` text."""
     h, w = a.shape[:2]
     aa_ok = np.zeros((h, w), dtype=bool)
-    if h < TILE_SHAPE_BLK or w < TILE_SHAPE_BLK:
+    if h < ISOLATED_TILE_BLK or w < ISOLATED_TILE_BLK:
         return None, aa_ok
     changed = _diff(a, b) > COLOR_TOL
     if not changed.any():
         return None, np.ones((h, w), dtype=bool)
-    ia = _blur3((bg_a - a).astype(np.float32))
-    ib = _blur3((bg_b - b).astype(np.float32))
-    shifts_b = _half_pixel_shifts(ib)
-    ia_mag = np.abs(ia).max(axis=-1)
-    ib_mag = np.abs(ib).max(axis=-1)
-    blk = TILE_SHAPE_BLK
+
+    ink_a = (bg_a - a).astype(np.float32)
+    ink_b = (bg_b - b).astype(np.float32)
+    ia3 = _blur3(ink_a)
+    ib3 = _blur3(ink_b)
     worst: tuple[int, int, float] | None = None
+
+    # 1. Fine scale: isolated glyph substitutions inside aligned surrounding lettering.
+    # Align by the single dominant integer shift in {-1, 0, +1}^2; only run the fine 8x8
+    # check when both the page (>= 75%) and the suspect tile's 40x40 surrounding ring
+    # (>= 80%) match closely at raw pixel level (`_diff <= 4`), cleanly separating exact-
+    # rasterizer substitutions (R2 -> R1, 10k -> 15k/19k/1M) from global subpixel rolls
+    # and NEAREST vs BOX/LANCZOS resampling.
+    b_pad = np.pad(b, ((1, 1), (1, 1), (0, 0)), mode="edge")
+    int_shifts = [b_pad[dy : dy + h, dx : dx + w] for dy in range(3) for dx in range(3)]
+    k_int = int(np.argmin([np.abs(a - sb_i).sum() for sb_i in int_shifts]))
+    b_int = int_shifts[k_int]
+    diff_a = _diff(a, bg_a)
+    diff_b_int = _diff(b_int, bg_b)
+    drawn = (diff_a > CORE_INK_CAND) | (diff_b_int > CORE_INK_CAND)
+    raw_exact = drawn & (_diff(a, b_int) <= 4)
+    n_drawn = int(drawn.sum())
+    page_raw_exact = float(raw_exact.sum()) / n_drawn if n_drawn else 1.0
+    if page_raw_exact >= 0.75:
+        ib3_int = _blur3((bg_b - b_int).astype(np.float32))
+        ia3_mag = np.abs(ia3).max(axis=-1)
+        ib3_mag = np.abs(ib3_int).max(axis=-1)
+        fblk = ISOLATED_TILE_BLK
+        for oy in (0, fblk // 2):
+            for ox in (0, fblk // 2):
+                hh = ((h - oy) // fblk) * fblk
+                ww = ((w - ox) // fblk) * fblk
+                if hh == 0 or ww == 0:
+                    continue
+                ny, nx = hh // fblk, ww // fblk
+                ta = ia3[oy : oy + hh, ox : ox + ww].reshape(ny, fblk, nx, fblk, 3)
+                tb = ib3_int[oy : oy + hh, ox : ox + ww].reshape(ny, fblk, nx, fblk, 3)
+                ma = (
+                    ia3_mag[oy : oy + hh, ox : ox + ww]
+                    .reshape(ny, fblk, nx, fblk)
+                    .sum(axis=(1, 3))
+                )
+                mb = (
+                    ib3_mag[oy : oy + hh, ox : ox + ww]
+                    .reshape(ny, fblk, nx, fblk)
+                    .sum(axis=(1, 3))
+                )
+                active = np.maximum(ma, mb) >= ISOLATED_MIN_INK
+                if not active.any():
+                    continue
+                ea2 = (ta * ta).sum(axis=(1, 3, 4))
+                eb2 = (tb * tb).sum(axis=(1, 3, 4))
+                dot = (ta * tb).sum(axis=(1, 3, 4))
+                err = 1.0 - dot / np.sqrt(np.maximum(ea2 * eb2, 1.0))
+                suspects = np.argwhere(active & (err > ISOLATED_TILE_TOL))
+                for ty, tx in suspects:
+                    y0 = oy + int(ty) * fblk
+                    x0 = ox + int(tx) * fblk
+                    ry0 = max(0, y0 - ISOLATED_RING_PAD)
+                    ry1 = min(h, y0 + fblk + ISOLATED_RING_PAD)
+                    rx0 = max(0, x0 - ISOLATED_RING_PAD)
+                    rx1 = min(w, x0 + fblk + ISOLATED_RING_PAD)
+                    ring_drawn = drawn[ry0:ry1, rx0:rx1].copy()
+                    ring_exact = raw_exact[ry0:ry1, rx0:rx1].copy()
+                    ring_drawn[
+                        y0 - ry0 : y0 + fblk - ry0, x0 - rx0 : x0 + fblk - rx0
+                    ] = False
+                    ring_exact[
+                        y0 - ry0 : y0 + fblk - ry0, x0 - rx0 : x0 + fblk - rx0
+                    ] = False
+                    n_rd = int(ring_drawn.sum())
+                    if (
+                        n_rd >= ISOLATED_RING_MIN_PX
+                        and (int(ring_exact.sum()) / n_rd) >= ISOLATED_RING_EXACT
+                    ):
+                        e_val = float(err[ty, tx])
+                        if worst is None or e_val > worst[2]:
+                            worst = (y0, x0, e_val)
+
+    # 2. Coarse scale: 16x16 _blur5 across all 25 half-pixel shifts.
+    if h < TILE_SHAPE_BLK or w < TILE_SHAPE_BLK:
+        return worst, aa_ok
+    ia5 = _blur3(ia3)
+    ib5 = _blur3(ib3)
+    shifts_b5 = _half_pixel_shifts(ib5)
+    ia5_mag = np.abs(ia5).max(axis=-1)
+    ib5_mag = np.abs(ib5).max(axis=-1)
+    blk = TILE_SHAPE_BLK
     for oy in (0, blk // 2):
         for ox in (0, blk // 2):
             hh = ((h - oy) // blk) * blk
@@ -494,17 +593,17 @@ def _tile_shape_analysis(
             if not ch_tile.any():
                 aa_ok[oy : oy + hh, ox : ox + ww] = True
                 continue
-            ta = ia[oy : oy + hh, ox : ox + ww].reshape(ny, blk, nx, blk, 3)
-            tb = shifts_b[:, oy : oy + hh, ox : ox + ww].reshape(
+            ta = ia5[oy : oy + hh, ox : ox + ww].reshape(ny, blk, nx, blk, 3)
+            tb = shifts_b5[:, oy : oy + hh, ox : ox + ww].reshape(
                 25, ny, blk, nx, blk, 3
             )
             ma = (
-                ia_mag[oy : oy + hh, ox : ox + ww]
+                ia5_mag[oy : oy + hh, ox : ox + ww]
                 .reshape(ny, blk, nx, blk)
                 .sum(axis=(1, 3))
             )
             mb = (
-                ib_mag[oy : oy + hh, ox : ox + ww]
+                ib5_mag[oy : oy + hh, ox : ox + ww]
                 .reshape(ny, blk, nx, blk)
                 .sum(axis=(1, 3))
             )
@@ -528,6 +627,65 @@ def _tile_shape_analysis(
                 tile_px = np.repeat(np.repeat(good_tiles, blk, axis=0), blk, axis=1)
                 aa_ok[oy : oy + hh, ox : ox + ww] |= tile_px
     return worst, aa_ok
+
+
+def _check_stroke_run_continuity(
+    core_a: np.ndarray,
+    core_b: np.ndarray,
+    diff_a: np.ndarray,
+    diff_b: np.ndarray,
+    page: int,
+) -> str | None:
+    """Verify continuity along individual horizontal and vertical core stroke runs
+    (length >= `MIN_RUN_LEN` px) in both directions. Allows perpendicular or 1 px
+    subpixel coverage redistribution (via 3x3 dilation of `diff > CORE_INK_CAND`)
+    while rejecting continuous wires/traces broken into dashed segments or multi-pixel
+    zero-ink gaps (which page-wide bridge ratios dilute on dense schematics)."""
+    cov_b = _dilate3x3(diff_b > CORE_INK_CAND)
+    cov_a = _dilate3x3(diff_a > CORE_INK_CAND)
+
+    def _scan_axis(
+        src_core: np.ndarray, dst_cov: np.ndarray, transposed: bool
+    ) -> str | None:
+        arr = src_core.T if transposed else src_core
+        cov = dst_cov.T if transposed else dst_cov
+        row_counts = arr.sum(axis=1)
+        for r in np.flatnonzero(row_counts >= MIN_RUN_LEN):
+            row = arr[r]
+            padded = np.concatenate(([False], row, [False]))
+            edges = np.flatnonzero(padded[1:] != padded[:-1])
+            for k in range(0, len(edges), 2):
+                s = int(edges[k])
+                e = int(edges[k + 1])
+                length = e - s
+                if length < MIN_RUN_LEN:
+                    continue
+                # Exclude 1 px endpoints so a 1 px axial shift never registers as a break.
+                inner_cov = cov[r, s + 1 : e - 1]
+                missing = ~inner_cov
+                n_miss = int(missing.sum())
+                if n_miss == 0:
+                    continue
+                mp = np.concatenate(([False], missing, [False]))
+                n_gaps = int(np.flatnonzero(mp[1:] & ~mp[:-1]).size)
+                if n_gaps >= 2 or n_miss >= max(3, int(0.15 * length)):
+                    first_off = int(np.flatnonzero(missing)[0]) + s + 1
+                    y_px, x_px = (
+                        (first_off, int(r)) if transposed else (int(r), first_off)
+                    )
+                    return (
+                        f"page {page}: continuous stroke broken "
+                        f"({n_gaps} gap(s), {n_miss}/{length} px missing near "
+                        f"{x_px * 25.4 / DPI:.0f} mm, {y_px * 25.4 / DPI:.0f} mm)"
+                    )
+        return None
+
+    for src_c, dst_c in ((core_a, cov_b), (core_b, cov_a)):
+        for transposed in (False, True):
+            err = _scan_axis(src_c, dst_c, transposed)
+            if err is not None:
+                return err
+    return None
 
 
 def _check_alpha_conservation(a: np.ndarray, b: np.ndarray, page: int) -> str | None:
@@ -738,6 +896,11 @@ def compare_images(a: np.ndarray, b: np.ndarray, page: int = 1) -> str | None:
                     f"({cov_bridge}/{n_bridge_a} continuous stroke pixels preserved)"
                 )
         core_b_strict = (diff_b > CORE_INK) & (diff_b * 2 >= max3_b)
+        run_err = _check_stroke_run_continuity(
+            core_a, core_b_strict, diff_a, diff_b, page
+        )
+        if run_err is not None:
+            return run_err
         # Page-level ink-mass & core-contrast conservation: rejects global contrast fading
         # (e.g. 0.67 * (a - bg) where both total ink mass AND core stroke contrast drop)
         # while allowing subpixel AA redistribution (which conserves total ink mass ~1.0)

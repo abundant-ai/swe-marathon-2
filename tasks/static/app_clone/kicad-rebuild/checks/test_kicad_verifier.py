@@ -10879,7 +10879,7 @@ def test_aud14_schematic_labels_across_sampling_methods():
     LANCZOS must pass in all 6 comparison directions across multiple font sizes."""
     from PIL import Image, ImageDraw
 
-    for font_size in (120, 130, 145, 160, 180):
+    for font_size in (120, 125, 130, 145, 160, 180):
         im = Image.new("RGB", (3500, 2000), "white")
         d = ImageDraw.Draw(im)
         for i in range(8):
@@ -10950,3 +10950,94 @@ def test_aud20_repeated_label_value_substitutions_rejected():
         for bad in (p15_box, p18_box, p_blank):
             assert REN.compare_images(p10_box, bad) is not None
             assert REN.compare_images(bad, p10_box) is not None
+
+
+def test_codex_r2_to_r1_label_substitution_rejected_on_all_fixtures():
+    """Blind Codex blocker: replacing `R2` with `R1` on page 2 (`225:234, 248:270`) MUST
+    FAIL in both directions across all 3 render fixtures (`pdf_semantics`, `svg_bg`, `svg_nobg`)."""
+    from verifier.checks import test_pdf_semantics as PS
+    from verifier.checks import test_svg_alpha as SA
+
+    p1, p2 = PS._load_pdf_reference_pages()
+    r2_pdf = p2.copy()
+    r2_pdf[225:234, 248:270] = p1[225:234, 248:270]
+    assert REN.compare_images(p2, r2_pdf) is not None
+    assert REN.compare_images(r2_pdf, p2) is not None
+
+    for pref in ("svg_bg", "svg_nobg"):
+        s1, s2 = SA._load_svg_reference_pages(pref)
+        s2_mut = s2.copy()
+        s2_mut[225:234, 248:270] = s1[225:234, 248:270]
+        assert REN.compare_images(s2, s2_mut) is not None
+        assert REN.compare_images(s2_mut, s2) is not None
+
+
+def test_aud14_probe8_size125_labels_on_pdf_page_passes():
+    """AUD-14 (Probe #8): Identical size-125 text embedded on the PDF reference page must
+    pass across NEAREST, BOX, and LANCZOS in all directions."""
+    from PIL import Image, ImageDraw
+    from verifier.checks import test_pdf_semantics as PS
+
+    p1 = PS._load_pdf_reference_pages()[0]
+
+    def _mk(filt: int) -> np.ndarray:
+        im = Image.new("RGB", (3000, 4000), (245, 244, 239))
+        d = ImageDraw.Draw(im)
+        for i in range(10):
+            d.text((150, 100 + i * 350), f"R{i} 10k", fill=(132, 0, 0), font_size=125)
+        out = p1.copy()
+        out[100:500, 700:1000] = np.asarray(im.resize((300, 400), filt), np.int16)
+        return out
+
+    a, b, c = _mk(0), _mk(4), _mk(1)
+    for x, y in ((a, b), (b, a), (a, c), (c, a), (b, c), (c, b)):
+        assert REN.compare_images(x, y) is None
+
+
+def test_aud20_probe10_ordinary_font_sizes_and_1m_rejected():
+    """AUD-20 (Probe #10): Repeated resistor-value substitutions at ordinary font sizes
+    (`(120, '15k')`, `(180, '19k')`, `(100, '1M')`) on both supplied PDF reference pages
+    MUST FAIL in both directions."""
+    from PIL import Image, ImageDraw
+    from verifier.checks import test_pdf_semantics as PS
+
+    for page in PS._load_pdf_reference_pages():
+
+        def _mk(val: str, size: int, base: np.ndarray = page) -> np.ndarray:
+            im = Image.new("RGB", (3000, 4000), (245, 244, 239))
+            d = ImageDraw.Draw(im)
+            for i in range(10):
+                d.text(
+                    (150, 100 + i * 350),
+                    f"R{i} {val}",
+                    fill=(132, 0, 0),
+                    font_size=size,
+                )
+            out = base.copy()
+            out[100:500, 700:1000] = np.asarray(im.resize((300, 400), 4), np.int16)
+            return out
+
+        for size, bad_val in ((120, "15k"), (180, "19k"), (100, "1M")):
+            ref_lbl = _mk("10k", size)
+            bad_lbl = _mk(bad_val, size)
+            assert REN.compare_images(ref_lbl, bad_lbl) is not None
+            assert REN.compare_images(bad_lbl, ref_lbl) is not None
+
+
+def test_aud21_dashed_green_wires_broken_continuity_rejected():
+    """AUD-21 (Probe #16): Breaking continuous green schematic wires into dashed segments
+    (`period=18` on page 1, `period=10` on page 2) MUST FAIL in both directions while
+    0.4 px redistribution and 1 px shifts of the intact pages still PASS."""
+    from verifier.checks import test_pdf_semantics as PS
+
+    p1, p2 = PS._load_pdf_reference_pages()
+    for page, period in ((p1, 18), (p2, 10)):
+        mask = (page == (0, 150, 0)).all(2)
+        _, xx = np.indices(mask.shape)
+        dashed = page.copy()
+        dashed[mask & (xx % period < 3)] = REN._background(page)
+        assert REN.compare_images(page, dashed) is not None
+        assert REN.compare_images(dashed, page) is not None
+        rolled = np.rint(0.6 * page + 0.4 * np.roll(page, 1, axis=1)).astype(np.int16)
+        assert REN.compare_images(page, rolled) is None
+        assert REN.compare_images(rolled, page) is None
