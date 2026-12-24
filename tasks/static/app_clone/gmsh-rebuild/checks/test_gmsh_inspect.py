@@ -2392,5 +2392,47 @@ def test_qa13_inspect_allows_partition_interface_edge_rejects_dup_tet():
     assert s_dup is not None and s_dup["valid"] is False
 
 
+def test_qa06_empty_model_and_truncated_msh_return_structured_invalid(tmp_path):
+    """QA-06: empty-model MSH (no $Elements) and truncated MSH must not raise UnboundLocalError
+    in inspect_tool._parse_msh41_full, numdiff_files, or xcheck_files."""
+    empty_msh = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Entities\n0 0 0 0\n$EndEntities\n"
+    )
+    trunc_msh = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 3 1 3\n2 1 0 3\n1\n2\n3\n0 0 0\n1 0 0\n0 1 0\n$EndNodes\n"
+    )
+    valid_msh = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 3 1 3\n2 1 0 3\n1\n2\n3\n0 0 0\n1 0 0\n0 1 0\n$EndNodes\n"
+        "$Elements\n1 1 1 1\n2 1 2 1\n1 1 2 3\n$EndElements\n"
+    )
+    valid_inp = (
+        "*NODE\n1, 0, 0, 0\n2, 1, 0, 0\n3, 0, 1, 0\n"
+        "*ELEMENT, type=CPS3\n1, 1, 2, 3\n"
+    )
+    f_empty = tmp_path / "empty.msh"
+    f_trunc = tmp_path / "trunc.msh"
+    f_valid = tmp_path / "valid.msh"
+    f_inp = tmp_path / "valid.inp"
+    f_empty.write_text(empty_msh)
+    f_trunc.write_text(trunc_msh)
+    f_valid.write_text(valid_msh)
+    f_inp.write_text(valid_inp)
+
+    for label, fp in (("empty", f_empty), ("trunc", f_trunc)):
+        s = inspect_tool._msh41_summary(fp.read_bytes())
+        assert s is not None and s["valid"] is False and s["status"] == "INVALID", (label, s)
+        assert s["errors"], (label, s)
+
+        rc, msg = inspect_tool.numdiff_files(fp, f_valid)
+        assert rc == 1 and "INVALID" in msg, (label, rc, msg)
+
+        rc_x, msg_x = inspect_tool.xcheck_files(fp, f_inp)
+        assert rc_x != 0 and ("INVALID" in msg_x or "FAIL" in msg_x), (label, rc_x, msg_x)
+
+
+
 
 

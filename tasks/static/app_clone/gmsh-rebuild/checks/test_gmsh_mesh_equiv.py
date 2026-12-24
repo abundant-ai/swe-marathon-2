@@ -1164,5 +1164,314 @@ def test_qa11_periodic_primary_highorder_and_omitted_interior_pair(tmp_path):
     assert not mesh_equiv.mesh_equivalent("out.msh", p_ho, p_hop)
 
 
+def test_aud001_generated_off_mesh_equivalence_and_fixed_conversion_strict(tmp_path):
+    """AUD-001: generated OFF meshes allow semantic mesh equivalence while fixed-input conversions stay strict."""
+    off_a = "OFF\n4 2 0\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n3 0 1 2\n3 0 2 3\n"
+    off_b = "OFF 4 2 0\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n3 0 1 3\n3 1 2 3\n"
+    log = "Info : Done meshing 2D\n"
+    res = _run_grade(
+        tmp_path, "fmt", "off_t1", off_a, off_b, log, log,
+        "$GMSH t1.geo -2 -format off -o out.off", "out.off",
+    )
+    assert res["failed"] == [] and res["score"] == 1.0, res
+
+    # Fixed-input f_io conversion stays strict
+    res_io = _run_grade(
+        tmp_path / "io", "f_io", "conv_off", off_a, off_b, "", "",
+        "$GMSH in.msh -0 -format off -o out.off", "out.off",
+    )
+    assert res_io["score"] == 0.0 and "out.off" in res_io["failed"]
+
+
+def test_aud002_geo_roundtrip_back_msh_allows_renumbering_while_geo_export_strict(tmp_path):
+    """AUD-002: fmt/geo_* allows semantic mesh equivalence on remeshed back.msh (-2) while keeping -0 exports strict."""
+    def _sq(off: int) -> str:
+        return _build_msh41(
+            {1 + off: (0, 0, 0), 2 + off: (1, 0, 0), 3 + off: (1, 1, 0), 4 + off: (0, 1, 0)},
+            [(2, 1, 2, [(1, [1 + off, 2 + off, 3 + off]), (2, [1 + off, 3 + off, 4 + off])])],
+            entities="0 0 1 0\n1 0 0 0 1 1 0 0 0",
+        ).replace("3 1 0 4", "2 1 0 4")
+
+    cmd = "$GMSH t16.geo -0 -nopopup -o out.brep ; $GMSH out.brep -2 -nopopup -o back.msh"
+    log = "Info : Done meshing 2D\n"
+    res = _run_grade(tmp_path, "fmt", "geo_brep_t16", _sq(0), _sq(10), log, log, cmd, "back.msh")
+    assert res["failed"] == [] and res["score"] == 1.0, res
+
+    # The -0 geometry STL export step must stay strict
+    c_dir = tmp_path / "cases" / "fmt" / "geo_stl_t16"
+    c_dir.mkdir(parents=True)
+    (c_dir / "cmd").write_text("$GMSH t16.geo -0 -nopopup -o out.stl ; $GMSH out.stl -2 -nopopup -o back.msh\n")
+    assert not mesh_equiv.allows_mesh_equivalence(c_dir, "out.stl")
+    assert mesh_equiv.allows_mesh_equivalence(c_dir, "back.msh")
+
+
+def test_aud003_and_qa03_cubic_quartic_collapsed_jacobian_and_shared_edge_swap(tmp_path):
+    """AUD-003 & QA-03: reject collapsed cubic/quartic higher-order nodes and swapped shared edge/interior nodes."""
+    p = (
+        (0, 0, 0), (3, 0, 0), (0, 3, 0),
+        (1, 0, 0), (2, 0, 0), (2, 1, 0), (1, 2, 0), (0, 2, 0), (0, 1, 0),
+        (1, 1, 0),
+    )
+
+    def _tri21(pts):
+        return _build_msh41(
+            dict(enumerate(pts, 1)),
+            [(2, 1, 21, [(1, list(range(1, 11)))])],
+        ).replace("3 1 0 10", "2 1 0 10")
+
+    good_msh = _tri21(p)
+    collapsed_msh = _tri21(p[:3] + (p[0],) * 7)
+    res = _run_grade(tmp_path / "aud3", "algo", "ho_o3_h0_t1", good_msh, collapsed_msh, cmd="$GMSH t1.geo -2 -order 3")
+    assert res["score"] == 0.0 and "out.msh" in res["failed"], res
+
+    # Two adjacent valid cubic triangles forming [0,3]x[0,3], sharing diagonal (2, 3)
+    # Tri 1: corners 1(0,0), 2(3,0), 3(0,3); edges 1-2:(4,5), 2-3:(6,7), 3-1:(8,9); int 10(1,1)
+    # Tri 2: corners 2(3,0), 11(3,3), 3(0,3); edges 2-11:(12,13), 11-3:(14,15), 3-2:(7,6); int 16(2,2)
+    nodes2 = {
+        1: (0, 0, 0), 2: (3, 0, 0), 3: (0, 3, 0),
+        4: (1, 0, 0), 5: (2, 0, 0), 6: (2, 1, 0), 7: (1, 2, 0), 8: (0, 2, 0), 9: (0, 1, 0), 10: (1, 1, 0),
+        11: (3, 3, 0), 12: (3, 1, 0), 13: (3, 2, 0), 14: (2, 3, 0), 15: (1, 3, 0), 16: (2, 2, 0),
+    }
+    valid2 = _build_msh41(
+        nodes2,
+        [(2, 1, 21, [
+            (1, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+            (2, [2, 11, 3, 12, 13, 14, 15, 7, 6, 16]),
+        ])],
+    ).replace("3 1 0 16", "2 1 0 16")
+    # Swap last edge node (index 8) with interior node (index 9) on both triangles (reproduces QA-03!)
+    swapped2 = _build_msh41(
+        nodes2,
+        [(2, 1, 21, [
+            (1, [1, 2, 3, 4, 5, 6, 7, 8, 10, 9]),
+            (2, [2, 11, 3, 12, 13, 14, 15, 7, 16, 6]),
+        ])],
+    ).replace("3 1 0 16", "2 1 0 16")
+    p_v, p_s = tmp_path / "v21.msh", tmp_path / "s21.msh"
+    p_v.write_text(valid2)
+    p_s.write_text(swapped2)
+    assert mesh_equiv.mesh_equivalent("out.msh", p_v, p_v)
+    assert not mesh_equiv.mesh_equivalent("out.msh", p_v, p_s)
+
+
+def test_aud004_inverted_hex_prism_pyramid_rejected(tmp_path):
+    """AUD-004: inverted hexahedron, prism, and pyramid elements fail 3D validity checks."""
+    # Hexahedron (Probe #10)
+    hex_pts = dict(enumerate(
+        ((0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)), 1
+    ))
+    hex_good = _build_msh41(hex_pts, [(3, 1, 5, [(1, [1, 2, 3, 4, 5, 6, 7, 8])])])
+    hex_inv = _build_msh41(hex_pts, [(3, 1, 5, [(1, [2, 1, 4, 3, 6, 5, 8, 7])])])
+    res_h = _run_grade(tmp_path / "hex", "algo", "hex", hex_good, hex_inv)
+    assert res_h["score"] == 0.0 and "out.msh" in res_h["failed"], res_h
+
+    # Prism
+    pri_pts = dict(enumerate(((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (0, 1, 1)), 1))
+    pri_good = _build_msh41(pri_pts, [(3, 1, 6, [(1, [1, 2, 3, 4, 5, 6])])])
+    pri_inv = _build_msh41(pri_pts, [(3, 1, 6, [(1, [1, 3, 2, 4, 6, 5])])])
+    p_pg, p_pi = tmp_path / "pg.msh", tmp_path / "pi.msh"
+    p_pg.write_text(pri_good)
+    p_pi.write_text(pri_inv)
+    assert mesh_equiv.mesh_equivalent("out.msh", p_pg, p_pg)
+    assert not mesh_equiv.mesh_equivalent("out.msh", p_pg, p_pi)
+
+    # Pyramid
+    pyr_pts = dict(enumerate(((0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0.5, 0.5, 1.0)), 1))
+    pyr_good = _build_msh41(pyr_pts, [(3, 1, 7, [(1, [1, 2, 3, 4, 5])])])
+    pyr_inv = _build_msh41(pyr_pts, [(3, 1, 7, [(1, [1, 4, 3, 2, 5])])])
+    p_yg, p_yi = tmp_path / "yg.msh", tmp_path / "yi.msh"
+    p_yg.write_text(pyr_good)
+    p_yi.write_text(pyr_inv)
+    assert mesh_equiv.mesh_equivalent("out.msh", p_yg, p_yg)
+    assert not mesh_equiv.mesh_equivalent("out.msh", p_yg, p_yi)
+
+
+def test_aud005_explicit_1d_boundary_lines_replaced_by_interior_diagonal_rejected(tmp_path):
+    """AUD-005: replacing explicit 1D boundary lines with 1 interior diagonal fails, while valid curve subdivision passes."""
+    pts = {1: (0, 0, 0), 2: (1, 0, 0), 3: (1, 1, 0), 4: (0, 1, 0)}
+    good = _build_msh41(
+        pts,
+        [
+            (1, 1, 1, [(1, [1, 2]), (2, [2, 3]), (3, [3, 4]), (4, [4, 1])]),
+            (2, 1, 2, [(5, [1, 2, 3]), (6, [1, 3, 4])]),
+        ],
+    ).replace("3 1 0 4", "2 1 0 4")
+    bad_diag = _build_msh41(
+        pts,
+        [
+            (1, 1, 1, [(1, [1, 3])]),
+            (2, 1, 2, [(2, [1, 2, 3]), (3, [1, 3, 4])]),
+        ],
+    ).replace("3 1 0 4", "2 1 0 4")
+    res = _run_grade(tmp_path / "aud5", "algo", "boundary", good, bad_diag, cmd="$GMSH m.geo -2")
+    assert res["score"] == 0.0 and "out.msh" in res["failed"], res
+
+    # Subdivided boundary (8 segments along same 4 exterior edges) -> PASSES
+    pts_sub = {
+        1: (0, 0, 0), 2: (1, 0, 0), 3: (1, 1, 0), 4: (0, 1, 0),
+        5: (0.5, 0, 0), 6: (1, 0.5, 0), 7: (0.5, 1, 0), 8: (0, 0.5, 0), 9: (0.5, 0.5, 0),
+    }
+    subdiv = _build_msh41(
+        pts_sub,
+        [
+            (1, 1, 1, [
+                (1, [1, 5]), (2, [5, 2]), (3, [2, 6]), (4, [6, 3]),
+                (5, [3, 7]), (6, [7, 4]), (7, [4, 8]), (8, [8, 1]),
+            ]),
+            (2, 1, 2, [
+                (9, [1, 5, 9]), (10, [5, 2, 9]), (11, [2, 6, 9]), (12, [6, 3, 9]),
+                (13, [3, 7, 9]), (14, [7, 4, 9]), (15, [4, 8, 9]), (16, [8, 1, 9]),
+            ]),
+        ],
+    ).replace("3 1 0 9", "2 1 0 9")
+    p_g, p_s = tmp_path / "g1d.msh", tmp_path / "s1d.msh"
+    p_g.write_text(good)
+    p_s.write_text(subdiv)
+    assert mesh_equiv.mesh_equivalent("out.msh", p_g, p_s)
+
+
+def test_aud006_msh41_parametric_missing_uv_and_entity_coverage(tmp_path):
+    """AUD-006: MSH 4.1 blocks flagged parametric=1 must carry exact 3+entityDim finite coords and entity parity."""
+    base = _build_msh41(
+        {1: (0, 0, 0), 2: (1, 0, 0), 3: (1, 1, 0), 4: (0, 1, 0)},
+        [(2, 1, 2, [(1, [1, 2, 3]), (2, [1, 3, 4])])],
+        entities="0 0 1 0\n1 0 0 0 1 1 0 0 0",
+    ).replace("3 1 0 4", "2 1 1 4")
+    with_uv = base
+    for uv in ("0 0", "1 0", "1 1", "0 1"):
+        with_uv = with_uv.replace(f"\n{uv} 0\n", f"\n{uv} 0 {uv}\n")
+    res = _run_grade(
+        tmp_path / "aud6", "algo", "param", with_uv, base,
+        cmd="$GMSH model.geo -2 -save_parametric",
+    )
+    assert res["score"] == 0.0 and "out.msh" in res["failed"], res
+
+    p_uv = tmp_path / "uv.msh"
+    p_uv.write_text(with_uv)
+    pm = mesh_equiv.parse_mesh("out.msh", p_uv)
+    assert pm is not None and pm.valid and pm.has_parametric and (2, 1) in pm.parametric_entities
+
+
+def test_qa01_msh1_su2_and_generated_mesh_eligibility(tmp_path):
+    """QA-01: MSH 1.0 and SU2 parsers support mesh equivalence; generated mutate/post/f_post/f_mesh cases are eligible."""
+    msh1_a = (
+        "$NOD\n4\n1 0 0 0\n2 1 0 0\n3 1 1 0\n4 0 1 0\n$ENDNOD\n"
+        "$ELM\n2\n1 2 0 1 3 1 2 3\n2 2 0 1 3 1 3 4\n$ENDELM\n"
+    )
+    msh1_b = (
+        "$NOD\n4\n1 0 0 0\n2 1 0 0\n3 1 1 0\n4 0 1 0\n$ENDNOD\n"
+        "$ELM\n2\n1 2 0 1 3 1 2 4\n2 2 0 1 3 2 3 4\n$ENDELM\n"
+    )
+    p1a, p1b = tmp_path / "a.msh", tmp_path / "b.msh"
+    p1a.write_text(msh1_a)
+    p1b.write_text(msh1_b)
+    assert mesh_equiv.mesh_equivalent("out.msh", p1a, p1b)
+
+    su2_a = (
+        "NDIME= 2\nNELEM= 2\n5 0 1 2 0\n5 0 2 3 1\n"
+        "NPOIN= 4\n0 0 0\n1 0 1\n1 1 2\n0 1 3\n"
+        "NMARK= 1\nMARKER_TAG= bot\nMARKER_ELEMS= 1\n3 0 1\n"
+    )
+    su2_b = (
+        "NDIME= 2\nNELEM= 2\n5 0 1 3 0\n5 1 2 3 1\n"
+        "NPOIN= 4\n0 0 0\n1 0 1\n1 1 2\n0 1 3\n"
+        "NMARK= 1\nMARKER_TAG= bot\nMARKER_ELEMS= 1\n3 0 1\n"
+    )
+    ps1, ps2 = tmp_path / "a.su2", tmp_path / "b.su2"
+    ps1.write_text(su2_a)
+    ps2.write_text(su2_b)
+    assert mesh_equiv.mesh_equivalent("out.su2", ps1, ps2)
+
+    # Eligibility checks for mutate, post, f_mesh/per_api_getperiodic, f_mesh/emb_api_getembedded
+    c_mut = tmp_path / "cases" / "mutate" / "t1_undefvar"
+    c_mut.mkdir(parents=True)
+    (c_mut / "cmd").write_text("$GMSH t1.geo -3 -nopopup -o out.msh\n")
+    assert mesh_equiv.allows_mesh_equivalence(c_mut, "out.msh")
+
+    c_per = tmp_path / "cases" / "f_mesh" / "per_api_getperiodic"
+    c_per.mkdir(parents=True)
+    (c_per / "cmd").write_text("python3 case.py -nopopup\n")
+    assert mesh_equiv.allows_mesh_equivalence(c_per, "out.msh")
+
+    c_tf = tmp_path / "cases" / "f_mesh" / "per3d_transfinite"
+    c_tf.mkdir(parents=True)
+    (c_tf / "cmd").write_text("python3 case.py -nopopup\n")
+    assert not mesh_equiv.allows_mesh_equivalence(c_tf, "out.msh")
+
+
+def test_qa02_spatial_density_rejects_shifted_refinement_ball(tmp_path):
+    """QA-02: identical global counts with refinement moved from X=0.2 to X=0.8 must fail mesh_equivalent."""
+    def _grid_with_refined_strip(fine_x_range: tuple[float, float]) -> str:
+        # Build a valid conforming structured-like 2D triangulation on [0,1]x[0,1] where
+        # one x-strip has fine columns and the rest is coarse -> identical total counts!
+        if fine_x_range[0] < 0.5:
+            xs = [0.0 + i * 0.02 for i in range(11)] + [0.4, 0.7, 1.0]  # 13 cols: 10 in [0,0.2]
+        else:
+            xs = [0.0, 0.3, 0.6] + [0.8 + i * 0.02 for i in range(11)]  # 13 cols: 10 in [0.8,1.0]
+        ys = [0.0 + j * 0.1 for j in range(11)]  # 10 rows -> 13*10*2 = 260 tris
+        nodes = {}
+        nx = len(xs)
+        for j, y in enumerate(ys):
+            for i, x in enumerate(xs):
+                nodes[j * nx + i + 1] = (x, y, 0.0)
+        tris = []
+        tid = 1
+        for j in range(len(ys) - 1):
+            for i in range(nx - 1):
+                n00 = j * nx + i + 1
+                n10 = n00 + 1
+                n01 = (j + 1) * nx + i + 1
+                n11 = n01 + 1
+                tris.append((tid, [n00, n10, n11]))
+                tid += 1
+                tris.append((tid, [n00, n11, n01]))
+                tid += 1
+        return _build_msh41(nodes, [(2, 1, 2, tris)]).replace(f"3 1 0 {len(nodes)}", f"2 1 0 {len(nodes)}")
+
+    p_left = tmp_path / "left.msh"
+    p_right = tmp_path / "right.msh"
+    p_left.write_text(_grid_with_refined_strip((0.0, 0.2)))
+    p_right.write_text(_grid_with_refined_strip((0.8, 1.0)))
+    assert mesh_equiv.mesh_equivalent("out.msh", p_left, p_left)
+    assert not mesh_equiv.mesh_equivalent("out.msh", p_left, p_right)
+
+
+def test_qa05_and_aud008_log_requires_banners_summary_and_plausible_counts(tmp_path):
+    """QA-05 & AUD-008: deleting Running/Started/Stopped/count summary or inflating counts must fail."""
+    gold_log_txt = (
+        "Info    : Running '/opt/gold/bin/gmsh case.geo -3 -nopopup -o out.msh' [Gmsh 4.15.2, 1 node, max. 1 thread]\n"
+        "Info    : Started on Wed Dec 24 10:00:00 2026\n"
+        "Info    : Reading 'case.geo'...\n"
+        "Info    : Done reading 'case.geo'\n"
+        "Info    : Meshing 1D...\n"
+        "Info    : Done meshing 1D (Wall 0.001s, CPU 0.001s)\n"
+        "Info    : Meshing 2D...\n"
+        "Info    : Done meshing 2D (Wall 0.002s, CPU 0.002s)\n"
+        "Info    : Meshing 3D...\n"
+        "Info    : Done meshing 3D (Wall 0.003s, CPU 0.003s)\n"
+        "Info    : 8 nodes 17 elements\n"
+        "Info    : Writing 'out.msh'...\n"
+        "Info    : Done writing 'out.msh'\n"
+        "Info    : Stopped on Wed Dec 24 10:00:01 2026 (From start: Wall 0.01s, CPU 0.01s)\n"
+    )
+    cube = _cube_5tet_msh()
+    # Valid independent mesher log with slightly different counts -> PASSES
+    cand_ok = gold_log_txt.replace("8 nodes 17 elements", "9 nodes 19 elements")
+    res_ok = _run_grade(tmp_path / "log_ok", "algo", "t5", cube, cube, gold_log_txt, cand_ok)
+    assert res_ok["score"] == 1.0 and res_ok["failed"] == [], res_ok
+
+    # Deleting each required line -> MUST FAIL
+    for drop_sub in ("Running '", "Started on", "Stopped on", "8 nodes 17 elements"):
+        cand_drop = "\n".join(ln for ln in gold_log_txt.splitlines() if drop_sub not in ln) + "\n"
+        res_d = _run_grade(tmp_path / f"drop_{abs(hash(drop_sub))}", "algo", "t5", cube, cube, gold_log_txt, cand_drop)
+        assert "<log>" in res_d["failed"] and res_d["score"] < 1.0, (drop_sub, res_d)
+
+    # Arbitrarily inflated counts (AUD-008 Probe #16) -> MUST FAIL
+    cand_inf = gold_log_txt.replace("8 nodes 17 elements", "8000000 nodes 17000000 elements")
+    res_i = _run_grade(tmp_path / "log_inf", "algo", "t5", cube, cube, gold_log_txt, cand_inf)
+    assert "<log>" in res_i["failed"] and res_i["score"] < 1.0, res_i
+
+
+
 
 

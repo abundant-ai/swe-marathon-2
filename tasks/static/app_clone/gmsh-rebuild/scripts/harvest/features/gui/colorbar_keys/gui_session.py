@@ -154,30 +154,48 @@ for i, s in enumerate(step_list):
             exit_err = 5
         break
     if "key" in s:
-        xdo("key", "--clearmodifiers", s["key"], check_log=True)
+        if xdo("key", "--clearmodifiers", "--", s["key"], check_log=True).returncode != 0:
+            exit_err = 7
+            break
     elif "type" in s:
-        xdo("type", "--delay", 30, s["type"], check_log=True)
+        if xdo("type", "--delay", 30, "--", s["type"], check_log=True).returncode != 0:
+            exit_err = 7
+            break
     elif "click" in s:
         x, y = px(*s["click"])
-        xdo("mousemove", "--window", wid, x, y, check_log=True)
-        xdo("click", s.get("button", 1), check_log=True)
+        if (
+            xdo("mousemove", "--window", wid, "--", x, y, check_log=True).returncode != 0
+            or xdo("click", s.get("button", 1), check_log=True).returncode != 0
+        ):
+            exit_err = 7
+            break
     elif "drag" in s:
         (x0, y0), (x1, y1) = px(*s["drag"][:2]), px(*s["drag"][2:])
         mods = s.get("mods")
-        xdo("mousemove", "--window", wid, x0, y0, check_log=True)
+        ok_drag = xdo("mousemove", "--window", wid, "--", x0, y0, check_log=True).returncode == 0
+        if ok_drag and mods:
+            ok_drag = xdo("keydown", mods, check_log=True).returncode == 0
+        if ok_drag:
+            ok_drag = xdo("mousedown", s.get("button", 1), check_log=True).returncode == 0
+        if ok_drag:
+            for k in range(1, 9):
+                xdo("mousemove", "--window", wid, "--", x0 + (x1 - x0) * k // 8, y0 + (y1 - y0) * k // 8)
+                time.sleep(0.03)
+            ok_drag = xdo("mouseup", s.get("button", 1), check_log=True).returncode == 0
         if mods:
-            xdo("keydown", mods, check_log=True)
-        xdo("mousedown", s.get("button", 1), check_log=True)
-        for k in range(1, 9):
-            xdo("mousemove", "--window", wid, x0 + (x1 - x0) * k // 8, y0 + (y1 - y0) * k // 8)
-            time.sleep(0.03)
-        xdo("mouseup", s.get("button", 1), check_log=True)
-        if mods:
-            xdo("keyup", mods, check_log=True)
+            if xdo("keyup", mods, check_log=True).returncode != 0:
+                ok_drag = False
+        if not ok_drag:
+            exit_err = 7
+            break
     elif "scroll" in s:
         x, y = px(*s["scroll"])
-        xdo("mousemove", "--window", wid, x, y, check_log=True)
-        xdo("click", "--repeat", s.get("n", 1), 4 if s.get("dir", "up") == "up" else 5, check_log=True)
+        if (
+            xdo("mousemove", "--window", wid, "--", x, y, check_log=True).returncode != 0
+            or xdo("click", "--repeat", s.get("n", 1), 4 if s.get("dir", "up") == "up" else 5, check_log=True).returncode != 0
+        ):
+            exit_err = 7
+            break
     elif "wait" in s:
         time.sleep(s["wait"])
     elif "shot" in s:

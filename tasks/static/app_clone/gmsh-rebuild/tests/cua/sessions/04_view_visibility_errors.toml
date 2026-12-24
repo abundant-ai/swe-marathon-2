@@ -14,9 +14,12 @@ in the status bar give the same views, and 1:1 resets the scale like the referen
 set in Tools > Options > General draws the same axes with the same tick labels.
 
 Steps, the same in both programs: start both on `bracket.step`; in each: drag left from the centre
-to the right by a quarter of the area; drag right; scroll up 3 notches; click X, Y, Z in the status
-bar; click 1:1; screenshot both after each; then set Axes mode (Ruler) in General options
-(screenshot both).
+to the right by a quarter of the area (screenshot both); drag right (screenshot both); scroll up 3
+notches (screenshot both); click X, then Y, then Z in the status bar (screenshot both after each
+preset); click `1:1` in the status bar and take a visible screenshot of both showing the restored
+scale; then open Tools > Options > General > Axes and set Axes mode = Ruler, dismissing or moving
+the Options dialog clear of the model so the drawn ruler and all tick labels are clearly visible,
+and take a visible screenshot of both.
 '''
 levels = [
   '''

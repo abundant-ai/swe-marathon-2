@@ -53,7 +53,10 @@ All of these must hold, on beam.msh (4 load steps displayed with 0-based indices
 the status bar shows the animation buttons in both; stepping forward three times shows indices 1, 2
 and 3 (loads 2, 3 and 4), each drawn alike (the beam's colouring changing with the load) with the
 same scale-bar values as the reference; (2) the view's options (General tab) show the same time step
-index as the drawing; (3) stepping back three times with Previous returns to index 0; (4) pressing
+index as the drawing; (3) stepping back three times with the status bar's Previous single-step
+control (the left-pointing arrow directly beside Play, NOT the Rewind button to its left) steps
+through indices 2, 1, and 0 in sequence (each intermediate step visibly captured and drawn alike);
+(4) pressing
 Play starts playback and advances time steps so that at least two distinct playing frames (different
 step indices and corresponding beam colouring) are observed per program across separate captures
 (uneven, tool-limited offsets are permitted; if consecutive shots happen to alias on the same phase
@@ -65,8 +68,9 @@ restored in both (the two programs are explicitly allowed to stop on different s
 
 Steps, the same in both programs: start both on `beam.msh`; step forward with the status bar's Next
 animation button three times, screenshot both after each step; open the view's options, General tab
-(screenshot both showing index 3); click Previous three times to return to index 0 (screenshot
-both); press Play in both and capture playing screenshots at uneven, tool-limited offsets until each
+(screenshot both showing index 3); click Previous (the left-pointing single-step button directly
+beside Play—not Rewind) three times, capturing a screenshot of both after EACH click to show indices
+2, 1, and 0 in turn; press Play in both and capture playing screenshots at uneven, tool-limited offsets until each
 program has shown at least two distinct displayed step indices while playing (adding a brief uneven
 pause and resampling if two shots alias on the same phase), then press Play again in both to stop
 and take three more screenshots at uneven, tool-limited offsets (confirming that within each program

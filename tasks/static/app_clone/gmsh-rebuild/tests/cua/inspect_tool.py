@@ -112,10 +112,6 @@ _OPT_MESH_STAT_KEYS: frozenset[bytes] = frozenset({
     b"Mesh.NbRegions",
     b"Mesh.NbFaces",
     b"Mesh.NbEdges",
-    b"Mesh.NbHex",
-    b"Mesh.NbTet",
-    b"Mesh.NbTri",
-    b"Mesh.NbQuad",
     b"Mesh.MinQuality",
     b"Mesh.AvgQuality",
     b"Mesh.MaxQuality",
@@ -918,6 +914,13 @@ def _parse_msh41_full(data: bytes) -> dict | None:
     all_curved_edges: set[tuple[int, int]] = set()
     n_partitions = 0
     saw_mesh_format = False
+    saw_nodes = False
+    saw_elems = False
+    seen_etags: set[int] = set()
+    seen_conn_by_dim: dict[
+        int,
+        dict[tuple[int, tuple[int, ...]], list[tuple[int, int, tuple[int, int], tuple[int, ...]]]],
+    ] = {}
     errors: list[str] = []
     i = 0
     try:
@@ -1080,6 +1083,7 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                     if lines[i].strip() != "$EndPartitionedEntities":
                         errors.append("missing $EndPartitionedEntities")
             elif ln == "$Nodes":
+                saw_nodes = True
                 i += 1
                 hdr = [int(v) for v in lines[i].split()]
                 if len(hdr) != 4:
@@ -1131,6 +1135,7 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                 if i >= len(lines) or lines[i].strip() != "$EndNodes":
                     errors.append("missing $EndNodes")
             elif ln == "$Elements":
+                saw_elems = True
                 i += 1
                 hdr = [int(v) for v in lines[i].split()]
                 if len(hdr) != 4:
@@ -1144,8 +1149,6 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                     errors.append(f"invalid $Elements tag bounds [{min_tag}, {max_tag}]")
                 i += 1
                 parsed_elems = 0
-                seen_etags: set[int] = set()
-                seen_conn_by_dim: dict[int, dict[tuple[int, tuple[int, ...]], list[tuple[int, int, tuple[int, int], tuple[int, ...]]]]] = {}
                 for _ in range(max(0, nb_blocks)):
                     parts = [int(v) for v in lines[i].split()]
                     if len(parts) != 4:
@@ -1366,8 +1369,12 @@ def _parse_msh41_full(data: bytes) -> dict | None:
 
     if not saw_mesh_format:
         errors.append("missing $MeshFormat")
+    if not saw_nodes:
+        errors.append("missing $Nodes section")
+    if not saw_elems:
+        errors.append("missing $Elements section")
     if not nodes or not elem_counts:
-        errors.append("missing nodes or elements")
+        errors.append("missing nodes or elements (empty model)")
 
     # Duplicate element connectivity check (QA-13): strictly reject duplicates for top-dimensional
     # cells, unpartitioned meshes, repeated records on the same entity, or identical (parent, owners);

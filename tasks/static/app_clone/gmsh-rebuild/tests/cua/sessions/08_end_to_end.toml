@@ -22,9 +22,11 @@ reference); (3) File > Save Model Options writes the same heatsink.geo.opt in bo
 `General.Build*`, and `Mesh.CpuTime` are exempt by default; `DIFF (mesh-stats-only)` on identical
 read-only mesh count/quality keys—`Mesh.NbNodes`, `Mesh.NbPoints`, `Mesh.NbLines`,
 `Mesh.NbTriangles`, `Mesh.NbQuadrangles`, `Mesh.NbTetrahedra`, `Mesh.NbHexahedra`, `Mesh.NbPrisms`,
-`Mesh.NbPyramids`, `Mesh.NbElements`, `Mesh.NbVertices`, `Mesh.NbRegions`, `Mesh.NbFaces`,
-`Mesh.NbEdges`, and `Mesh.(Min|Avg|Max)Quality`—is exempt ONLY for independent clean-room 3D
-meshers; any persistent option mismatch such as `Mesh.NbPartitions`, `Mesh.Algorithm*`,
+`Mesh.NbPyramids`, `Mesh.NbTrihedra`, `Mesh.NbElements`, `Mesh.NbVertices`, `Mesh.NbRegions`,
+`Mesh.NbFaces`, `Mesh.NbEdges`, `Mesh.MinQuality`, `Mesh.AvgQuality`, and `Mesh.MaxQuality`—is
+exempt ONLY for independent clean-room 3D meshers (and any non-zero element-type count key, such as
+`Mesh.NbTrihedra`, must agree with the submitted mesh's element types); any persistent option
+mismatch such as `Mesh.NbPartitions`, `Mesh.Algorithm*`,
 `Mesh.LineWidth`, or `General.OptionsFileName` fails); (4) toggling a user preference (Geometry >
 Visibility > Curves
 off), choosing File > Save Options As Default, quitting cleanly and relaunching on a different model

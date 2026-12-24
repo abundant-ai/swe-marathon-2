@@ -698,6 +698,7 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
     comps, unstable, failed = [], [], []
     has_eligible_mesh_comp = False
     cand_mesh_counts: tuple[int, int] | None = None
+    gold_mesh_counts: tuple[int, int] | None = None
     gold_log_hint = fa.get("gmsh.log") if (is_gui_sess and "gmsh.log" in fa) else fa.get("<log>")
 
     def _cand_same(comp_name: str, gold_path: Path, cand_path: Path) -> bool:
@@ -763,6 +764,13 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
                         cand_mesh_counts = (pm_c.n_nodes, sum(pm_c.elem_counts.values()))
                 except (ValueError, OSError):
                     pass
+            if gold_mesh_counts is None and name in fa:
+                try:
+                    pm_g = parse_mesh(name, fa[name])
+                    if pm_g is not None and pm_g.valid:
+                        gold_mesh_counts = (pm_g.n_nodes, sum(pm_g.elem_counts.values()))
+                except (ValueError, OSError):
+                    pass
         if not ok:
             failed.append(name)
     if has_eligible_mesh_comp and rs == ra == "0" and not (s / "TRUNCATED").exists():
@@ -772,15 +780,24 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
                 and log_name in fa
                 and log_name in fs
                 and (
-                    mesh_gen_log_equivalent(fa[log_name], fs[log_name], mask, cand_mesh_counts=cand_mesh_counts)
+                    mesh_gen_log_equivalent(
+                        fa[log_name], fs[log_name], mask,
+                        cand_mesh_counts=cand_mesh_counts, gold_mesh_counts=gold_mesh_counts,
+                    )
                     or (
                         log_name in fb
-                        and mesh_gen_log_equivalent(fb[log_name], fs[log_name], mask, cand_mesh_counts=cand_mesh_counts)
+                        and mesh_gen_log_equivalent(
+                            fb[log_name], fs[log_name], mask,
+                            cand_mesh_counts=cand_mesh_counts, gold_mesh_counts=gold_mesh_counts,
+                        )
                     )
                     or (
                         has_c
                         and log_name in fc
-                        and mesh_gen_log_equivalent(fc[log_name], fs[log_name], mask, cand_mesh_counts=cand_mesh_counts)
+                        and mesh_gen_log_equivalent(
+                            fc[log_name], fs[log_name], mask,
+                            cand_mesh_counts=cand_mesh_counts, gold_mesh_counts=gold_mesh_counts,
+                        )
                     )
                 )
             ):

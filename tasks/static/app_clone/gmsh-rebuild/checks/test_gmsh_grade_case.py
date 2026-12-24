@@ -653,75 +653,98 @@ def test_gui_session_staged_identically_for_gold_and_candidate_and_ctrl_under_07
 def test_gui_session_driver_env_uses_driver_home_and_root_cwd(tmp_path):
     import json
     import os
+    import shutil
     import subprocess
     import sys
+    import tempfile
 
     task = Path(__file__).resolve().parents[1]
     drv = task / "tests/verifier/harvest/gui_session.py"
-    fake_bin = tmp_path / "bin"
-    fake_bin.mkdir()
-    log_file = tmp_path / "driver_calls.jsonl"
-    (fake_bin / "xdotool").write_text(
-        f"#!{sys.executable}\n"
-        "import json, os, sys\n"
-        f"with open({str(log_file)!r}, 'a') as f:\n"
-        "    f.write(json.dumps({'tool': 'xdotool', 'args': sys.argv[1:], 'cwd': os.getcwd(), "
-        "'home': os.environ.get('HOME'), 'tmp': os.environ.get('TMPDIR'), 'xauth': os.environ.get('XAUTHORITY')}) + '\\n')\n"
-        "if sys.argv[1] == 'search':\n"
-        "    print('12345')\n"
-        "elif sys.argv[1] == 'getwindowgeometry':\n"
-        "    print('WIDTH=800\\nHEIGHT=600')\n"
-    )
-    (fake_bin / "import").write_text(
-        f"#!{sys.executable}\n"
-        "import json, os, sys\n"
-        "from pathlib import Path\n"
-        f"with open({str(log_file)!r}, 'a') as f:\n"
-        "    f.write(json.dumps({'tool': 'import', 'args': sys.argv[1:], 'cwd': os.getcwd(), "
-        "'home': os.environ.get('HOME'), 'tmp': os.environ.get('TMPDIR'), 'xauth': os.environ.get('XAUTHORITY')}) + '\\n')\n"
-        "Path(sys.argv[-1]).write_bytes(b'PNG')\n"
-    )
-    os.chmod(fake_bin / "xdotool", 0o755)
-    os.chmod(fake_bin / "import", 0o755)
+    # When pytest runs as root (e.g. inside Docker preflight), pytest's tmp_path parent
+    # (/tmp/pytest-of-root) is 0700 root:root, so the unprivileged --driver-uid (10002)
+    # cannot traverse it to execute fake xdotool/import or write shots. Use a dedicated
+    # 0755 scratch root under /tmp when running as root and clean it up in finally.
+    is_root = os.geteuid() == 0
+    root_dir = Path(tempfile.mkdtemp(prefix="gmsh-drv-test_", dir="/tmp")) if is_root else tmp_path
+    try:
+        if is_root:
+            os.chmod(root_dir, 0o755)
+        fake_bin = root_dir / "bin"
+        fake_bin.mkdir(mode=0o755)
+        log_file = root_dir / "driver_calls.jsonl"
+        log_file.write_text("")
+        os.chmod(log_file, 0o666)
+        (fake_bin / "xdotool").write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            f"with open({str(log_file)!r}, 'a') as f:\n"
+            "    f.write(json.dumps({'tool': 'xdotool', 'args': sys.argv[1:], 'cwd': os.getcwd(), "
+            "'home': os.environ.get('HOME'), 'tmp': os.environ.get('TMPDIR'), 'xauth': os.environ.get('XAUTHORITY')}) + '\\n')\n"
+            "if sys.argv[1] == 'search':\n"
+            "    print('12345')\n"
+            "elif sys.argv[1] == 'getwindowgeometry':\n"
+            "    print('WIDTH=800\\nHEIGHT=600')\n"
+        )
+        (fake_bin / "import").write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            "from pathlib import Path\n"
+            f"with open({str(log_file)!r}, 'a') as f:\n"
+            "    f.write(json.dumps({'tool': 'import', 'args': sys.argv[1:], 'cwd': os.getcwd(), "
+            "'home': os.environ.get('HOME'), 'tmp': os.environ.get('TMPDIR'), 'xauth': os.environ.get('XAUTHORITY')}) + '\\n')\n"
+            "Path(sys.argv[-1]).write_bytes(b'PNG')\n"
+        )
+        os.chmod(fake_bin / "xdotool", 0o755)
+        os.chmod(fake_bin / "import", 0o755)
 
-    ctrl_dir = tmp_path / "ctrl"
-    shot_dir = ctrl_dir / "shots"
-    shot_dir.mkdir(parents=True)
-    ctrl_xauth = ctrl_dir / "ctrl.xauth"
-    ctrl_xauth.write_text("cookie")
-    steps = tmp_path / "steps.json"
-    steps.write_text(json.dumps({"settle": 0.0, "steps": [{"shot": "ok"}]}))
-    work = tmp_path / "work"
-    work.mkdir()
-    cand_home = tmp_path / "cand_home"
-    cand_home.mkdir()
-    env = dict(os.environ)
-    env["PATH"] = f"{fake_bin}:{env.get('PATH', '/usr/bin:/bin')}"
-    env["HOME"] = str(cand_home)
-    env["TMPDIR"] = str(cand_home)
-    env["XAUTHORITY"] = str(cand_home / ".Xauthority")
+        ctrl_dir = root_dir / "ctrl"
+        shot_dir = ctrl_dir / "shots"
+        shot_dir.mkdir(parents=True)
+        ctrl_xauth = ctrl_dir / "ctrl.xauth"
+        ctrl_xauth.write_text("cookie")
+        if is_root:
+            os.chown(ctrl_dir, 10002, 10002)
+            os.chown(shot_dir, 10002, 10002)
+            os.chown(ctrl_xauth, 10002, 10002)
+            os.chmod(ctrl_dir, 0o755)
+            os.chmod(shot_dir, 0o755)
+            os.chmod(ctrl_xauth, 0o600)
+        steps = root_dir / "steps.json"
+        steps.write_text(json.dumps({"settle": 0.0, "steps": [{"shot": "ok"}]}))
+        work = root_dir / "work"
+        work.mkdir(mode=0o755)
+        cand_home = root_dir / "cand_home"
+        cand_home.mkdir(mode=0o755)
+        env = dict(os.environ)
+        env["PATH"] = f"{fake_bin}:{env.get('PATH', '/usr/bin:/bin')}"
+        env["HOME"] = str(cand_home)
+        env["TMPDIR"] = str(cand_home)
+        env["XAUTHORITY"] = str(cand_home / ".Xauthority")
 
-    r = subprocess.run(
-        [
-            sys.executable, "-I", str(drv),
-            "--driver-uid", "10002",
-            "--shot-dir", str(shot_dir),
-            "--ctrl-xauth", str(ctrl_xauth),
-            str(steps), "--", sys.executable, "-c", "import time; time.sleep(0.5)",
-        ],
-        cwd=work, env=env, capture_output=True, text=True, timeout=15,
-    )
-    assert r.returncode == 0, r.stdout + r.stderr
-    assert (shot_dir / "shot_ok.png").read_bytes() == b"PNG"
-    calls = [json.loads(ln) for ln in log_file.read_text().splitlines()]
-    assert any(c["tool"] == "xdotool" for c in calls)
-    assert any(c["tool"] == "import" for c in calls)
-    expected_dhome = str((ctrl_dir / "home").resolve())
-    for c in calls:
-        assert c["cwd"] == "/"
-        assert Path(c["home"]).resolve() == Path(expected_dhome)
-        assert Path(c["tmp"]).resolve() == Path(expected_dhome)
-        assert c["xauth"] == str(ctrl_xauth)
+        r = subprocess.run(
+            [
+                sys.executable, "-I", str(drv),
+                "--driver-uid", "10002",
+                "--shot-dir", str(shot_dir),
+                "--ctrl-xauth", str(ctrl_xauth),
+                str(steps), "--", sys.executable, "-c", "import time; time.sleep(1.5)",
+            ],
+            cwd=work, env=env, capture_output=True, text=True, timeout=15,
+        )
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert (shot_dir / "shot_ok.png").read_bytes() == b"PNG"
+        calls = [json.loads(ln) for ln in log_file.read_text().splitlines()]
+        assert any(c["tool"] == "xdotool" for c in calls)
+        assert any(c["tool"] == "import" for c in calls)
+        expected_dhome = str((ctrl_dir / "home").resolve())
+        for c in calls:
+            assert c["cwd"] == "/"
+            assert Path(c["home"]).resolve() == Path(expected_dhome)
+            assert Path(c["tmp"]).resolve() == Path(expected_dhome)
+            assert c["xauth"] == str(ctrl_xauth)
+    finally:
+        if is_root:
+            shutil.rmtree(root_dir, ignore_errors=True)
 
 
 def test_harvest_scripts_and_tests_in_sync_and_excluded_json_valid():
@@ -823,13 +846,16 @@ def test_gui_session_premature_exit_before_post_shot_action_and_teardown_marking
     drv = task / "tests/verifier/harvest/gui_session.py"
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
+    quit_flag = tmp_path / "quit_seen.flag"
     (fake_bin / "xdotool").write_text(
         f"#!{sys.executable}\n"
-        "import sys\n"
+        "import pathlib, sys\n"
         "if sys.argv[1] == 'search':\n"
         "    print('12345')\n"
         "elif sys.argv[1] == 'getwindowgeometry':\n"
         "    print('WIDTH=800\\nHEIGHT=600')\n"
+        "elif sys.argv[1] == 'key' and 'ctrl+q' in sys.argv[2:]:\n"
+        f"    pathlib.Path({str(quit_flag)!r}).write_text('quit')\n"
     )
     (fake_bin / "import").write_text(
         f"#!{sys.executable}\n"
@@ -843,6 +869,7 @@ def test_gui_session_premature_exit_before_post_shot_action_and_teardown_marking
     env["PATH"] = f"{fake_bin}:{env.get('PATH', '/usr/bin:/bin')}"
 
     # 1. Premature clean exit right after final screenshot, BEFORE post-shot ctrl+shift+s save -> rc=5
+    # Synchronize deterministically on shot_mesh.png creation so emulation/CPU speed never races.
     shot_dir1 = tmp_path / "shots1"
     shot_dir1.mkdir()
     dlog1 = tmp_path / "driver1.log"
@@ -856,12 +883,17 @@ def test_gui_session_premature_exit_before_post_shot_action_and_teardown_marking
             {"wait": 0.1},
         ],
     }))
+    shot1_path = shot_dir1 / "shot_mesh.png"
     r1 = subprocess.run(
         [
             sys.executable, "-I", str(drv),
             "--shot-dir", str(shot_dir1),
             "--driver-log", str(dlog1),
-            str(steps1), "--", sys.executable, "-c", "import time; time.sleep(0.45)",
+            str(steps1), "--", sys.executable, "-c",
+            f"import pathlib, time; p = pathlib.Path({str(shot1_path)!r}); "
+            "dl = time.monotonic() + 10.0\n"
+            "while not p.is_file() and time.monotonic() < dl:\n"
+            "    time.sleep(0.02)\n",
         ],
         cwd=tmp_path, env=env, capture_output=True, text=True, timeout=15,
     )
@@ -870,7 +902,7 @@ def test_gui_session_premature_exit_before_post_shot_action_and_teardown_marking
     t1 = dlog1.read_text()
     assert "early_exit 5" in t1 and "gmsh exited rc=0" in t1
 
-    # 2. Expected ctrl+q exit during steps -> rc=0
+    # 2. Expected ctrl+q exit during steps -> rc=0 (child exits deterministically upon ctrl+q)
     shot_dir2 = tmp_path / "shots2"
     shot_dir2.mkdir()
     dlog2 = tmp_path / "driver2.log"
@@ -889,7 +921,11 @@ def test_gui_session_premature_exit_before_post_shot_action_and_teardown_marking
             sys.executable, "-I", str(drv),
             "--shot-dir", str(shot_dir2),
             "--driver-log", str(dlog2),
-            str(steps2), "--", sys.executable, "-c", "import time; time.sleep(0.8)",
+            str(steps2), "--", sys.executable, "-c",
+            f"import pathlib, time; p = pathlib.Path({str(quit_flag)!r}); "
+            "dl = time.monotonic() + 10.0\n"
+            "while not p.is_file() and time.monotonic() < dl:\n"
+            "    time.sleep(0.02)\n",
         ],
         cwd=tmp_path, env=env, capture_output=True, text=True, timeout=15,
     )
@@ -1012,6 +1048,80 @@ def test_guix_key_only_shot_before_returns_no_output_and_excluded_cases_clean(tm
     excl_only_after = {"cases": set(), "components": {"guix__key_ctrl+o_v1": ["shot_after.png"]}, "layout_components": {}}
     r = grade.grade_case(c, out, excl_only_after)
     assert r["status"] == "no-output"
+
+
+def test_qa04_gui_session_negative_coords_use_double_dash_and_fail_on_xdo_error(tmp_path):
+    """QA-04: gui_session.py passes '--' before negative coordinates so xdotool never parses
+    them as options, and fails cleanly (rc=7) if a required xdotool action fails."""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    task = Path(__file__).resolve().parents[1]
+    drv = task / "tests/verifier/harvest/gui_session.py"
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    calls_log = tmp_path / "xdo_calls.jsonl"
+    (fake_bin / "xdotool").write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        "args = sys.argv[1:]\n"
+        f"with open({str(calls_log)!r}, 'a') as f:\n"
+        "    f.write(json.dumps(args) + '\\n')\n"
+        "if args[0] == 'search':\n"
+        "    print('12345')\n"
+        "elif args[0] == 'getwindowgeometry':\n"
+        "    print('WIDTH=800\\nHEIGHT=650')\n"
+        "elif args[0] == 'mousemove':\n"
+        "    # Reject negative coordinate without preceding '--' just like real xdotool!\n"
+        "    seen_sep = False\n"
+        "    for a in args[1:]:\n"
+        "        if a == '--':\n"
+        "            seen_sep = True\n"
+        "        elif not seen_sep and a.startswith('-') and a[1:].isdigit():\n"
+        "            sys.exit(1)\n"
+        "elif args[0] == 'click' and '99' in args:\n"
+        "    sys.exit(1)\n"
+    )
+    os.chmod(fake_bin / "xdotool", 0o755)
+    env = dict(os.environ)
+    env["PATH"] = f"{fake_bin}:{env.get('PATH', '/usr/bin:/bin')}"
+
+    steps_neg = tmp_path / "steps_neg.json"
+    steps_neg.write_text(json.dumps({
+        "settle": 0.0,
+        "steps": [
+            {"click": [-34, 283]},
+            {"drag": [-10, 100, -5, 120]},
+            {"scroll": [-1, 571], "dir": "up", "n": 1},
+            {"type": "-option"},
+        ],
+    }))
+    r_ok = subprocess.run(
+        [
+            sys.executable, "-I", str(drv),
+            str(steps_neg), "--", sys.executable, "-c", "import time; time.sleep(30)",
+        ],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=20,
+    )
+    assert r_ok.returncode == 0, r_ok.stdout + r_ok.stderr
+    xdo_calls = [json.loads(ln) for ln in calls_log.read_text().splitlines()]
+    mm_calls = [c for c in xdo_calls if c and c[0] == "mousemove"]
+    assert mm_calls and all("--" in c for c in mm_calls), mm_calls
+
+    # Failed required xdotool input action stops and returns rc=7 (never silently passes with rc=0)
+    steps_fail = tmp_path / "steps_fail.json"
+    steps_fail.write_text(json.dumps({"settle": 0.0, "steps": [{"click": [10, 10], "button": 99}]}))
+    r_fail = subprocess.run(
+        [
+            sys.executable, "-I", str(drv),
+            str(steps_fail), "--", sys.executable, "-c", "import time; time.sleep(30)",
+        ],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=20,
+    )
+    assert r_fail.returncode == 7, r_fail.stdout + r_fail.stderr
+
 
 
 

@@ -201,4 +201,31 @@ def test_fltk_interactive_select_session_and_python_launchers():
     assert "post_run_reached" in mm_src
 
 
+def test_end_to_end_mesh_stat_keys_match_inspect_tool_exactly():
+    """end_to_end-stat-keys: rubric exempt mesh-stat key list and inspect_tool._OPT_MESH_STAT_KEYS
+    must be 100% identical."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("inspect_tool_chk", CUA / "inspect_tool.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    tool_keys = {k.decode("ascii") for k in mod._OPT_MESH_STAT_KEYS}
+
+    e2e = next(c for _, c in _criteria() if c["id"] == "end_to_end")
+    m = re.search(r"read-only mesh count/quality keys—(.*?)—is\s+exempt", e2e["description"], re.S)
+    assert m is not None, "could not locate mesh count/quality keys clause in 08_end_to_end.toml"
+    rubric_keys = set(re.findall(r"`(Mesh\.[A-Za-z0-9_]+)`", m.group(1)))
+    assert rubric_keys == tool_keys, f"mismatch: rubric-tool={rubric_keys - tool_keys}, tool-rubric={tool_keys - rubric_keys}"
+
+
+def test_post_animation_requires_intermediate_previous_captures():
+    """animation-rewind-evidence: post_animation must specify Previous beside Play (not Rewind)
+    and require captures for steps 2, 1, and 0."""
+    anim = next(c for _, c in _criteria() if c["id"] == "post_animation")
+    desc = " ".join(anim["description"].split())
+    assert "not Rewind" in desc or "NOT the Rewind" in desc
+    assert "indices 2, 1, and 0" in desc
+
+
+
 
