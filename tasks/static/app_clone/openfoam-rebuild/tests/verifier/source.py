@@ -97,8 +97,8 @@ _FORBIDDEN_SCRIPT_PATTERNS = (
     (
         re.compile(
             rb"(?:"
-            rb"\bLD_PRELOAD\s*="
-            rb"|['\"]LD_PRELOAD['\"]\s*\]\s*="
+            rb"(?<!\$)\bLD_PRELOAD\s*=(?!=)"
+            rb"|['\"]LD_PRELOAD['\"]\s*\]\s*=(?!=)"
             rb"|['\"]LD_PRELOAD['\"]\s*:"
             rb"|\b(?:setenv|putenv)\s*\(\s*['\"]LD_PRELOAD\b"
             rb"|\b(?:os\.environ\.setdefault|os\.putenv)\s*\(\s*['\"]LD_PRELOAD['\"]"

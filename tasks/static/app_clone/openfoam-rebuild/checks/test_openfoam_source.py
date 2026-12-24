@@ -168,11 +168,14 @@ def test_disguised_payload_encoded_blob_and_elf_screening(lists, tmp_path):
     assert S.prepare_source(clean) is None
     (clean / "bin").mkdir()
     (clean / "bin" / "icoFoam").write_text(
-        '#!/bin/bash\nunset LD_PRELOAD\nexec "$PWD/solver" "$@"\n'
+        '#!/bin/bash\nif [[ $LD_PRELOAD == "" ]]; then :; fi\nunset LD_PRELOAD\nexec "$PWD/solver" "$@"\n'
     )
     (clean / "bin" / "icoFoam").chmod(0o755)
     (clean / "helper.py").write_text(
-        "#!/usr/bin/env python3\nimport os\nos.environ.pop('LD_PRELOAD', None)\n"
+        "#!/usr/bin/env python3\n"
+        "import os\n"
+        'if os.environ.get("LD_PRELOAD", "") == "" or ("LD_PRELOAD" in os.environ and os.environ["LD_PRELOAD"] == ""):\n'
+        "    os.environ.pop('LD_PRELOAD', None)\n"
     )
     (clean / "helper.py").chmod(0o755)
     pyz_buf = io.BytesIO()
