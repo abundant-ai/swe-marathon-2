@@ -589,6 +589,33 @@ def check(
     exp_ids: dict[str, str] | None = dict(seed_ids) if use_shared_ids else None
     got_ids: dict[str, str] | None = dict(seed_ids) if use_shared_ids else None
 
+    # Lazy trusted board/schematic context from rec.input for validating nondeterministic
+    # DRC/ERC endpoint selection without trusting candidate-modified files in run.root.
+    report_ctx_cache: list = []
+
+    def _load_report_context():
+        if not report_ctx_cache:
+            boards: list[str] = []
+            schematics: list[str] = []
+            for in_rel, in_h in sorted(rec.input.items()):
+                low = in_rel.lower()
+                if not low.endswith((".kicad_pcb", ".kicad_sch")):
+                    continue
+                try:
+                    raw = read_blob(rec.blob(in_h)).decode("utf-8")
+                except (OSError, UnicodeDecodeError):
+                    continue
+                if low.endswith(".kicad_pcb") or raw.lstrip().startswith("(kicad_pcb"):
+                    boards.append(raw)
+                elif low.endswith(".kicad_sch") or raw.lstrip().startswith(
+                    "(kicad_sch"
+                ):
+                    schematics.append(raw)
+            report_ctx_cache.append(
+                N.build_report_context(boards=boards, schematics=schematics)
+            )
+        return report_ctx_cache[0]
+
     # Compare non-PCB files first so schematics/footprints populate shared UUID maps before
     # board files verify their cross-file sheet/symbol paths against those maps.
     ordered = [item for item in loaded if item[3] != "pcb"] + [
@@ -627,6 +654,7 @@ def check(
                     run.home,
                     exp_ids=exp_ids if use_shared else None,
                     got_ids=got_ids if use_shared else None,
+                    report_context_loader=_load_report_context,
                 )
         except EvaluationError:
             raise

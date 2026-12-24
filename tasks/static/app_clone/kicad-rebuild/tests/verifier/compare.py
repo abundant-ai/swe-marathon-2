@@ -19,15 +19,27 @@ from pathlib import Path, PurePosixPath
 from . import models, render
 from .contracts import EvaluationError
 from .normalise import (
+    _ACTUAL,
+    _ID,
     _MEMBERS,
+    _NIL_UUID,
+    _REPORT_TEXT_ITEM,
+    BRIDGE_VIOLATIONS,
+    NET_VIOLATIONS,
     PROGRESS,
     _count_own_uuids,
     _has_placeholder_token,
+    _is_finite_number,
     _masked,
+    _normalise_report_items,
+    _normalise_report_text_items,
     _own_id,
     _resolve_group_digests,
     _strict_top_items,
+    _text_violation_type,
+    build_report_context,
     canonical,
+    item_matches_report_context,
     normalise,
 )
 
@@ -109,6 +121,499 @@ def compare_json(expected: str, got: str) -> str | None:
         return "JSON nesting depth exceeded"
 
 
+_UNIT_TO_MM = {
+    "": 1.0,
+    "mm": 1.0,
+    "mil": 0.0254,
+    "mils": 0.0254,
+    "in": 25.4,
+    "um": 0.001,
+    "cm": 10.0,
+}
+_NON_DET_VIOLATIONS = frozenset(NET_VIOLATIONS) | frozenset(BRIDGE_VIOLATIONS)
+
+
+def _is_drc_erc_json_obj(j: object) -> bool:
+    if not isinstance(j, dict):
+        return False
+    schema = j.get("$schema")
+    report = isinstance(schema, str) and ("drc.v1" in schema or "erc.v1" in schema)
+    return (report or "violations" in j) and ("violations" in j or "sheets" in j)
+
+
+def _is_drc_erc_text(text: str) -> bool:
+    head = text[:400]
+    return "** Drc report for" in head or "ERC report (" in head
+
+
+def _load_report_context_from_dir(root: str | None):
+    """Lazily build a `ReportContext` from trusted `.kicad_pcb`/`.kicad_sch` files in `root`."""
+    if not root or not os.path.isdir(root):
+        return None
+    boards: list[str] = []
+    schematics: list[str] = []
+    try:
+        for d, dirs, files in os.walk(root, followlinks=False):
+            dirs.sort()
+            for f in sorted(files):
+                low = f.lower()
+                if not low.endswith((".kicad_pcb", ".kicad_sch")):
+                    continue
+                p = os.path.join(d, f)
+                try:
+                    st = os.lstat(p)
+                    if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_FILE_BYTES:
+                        continue
+                    raw = Path(p).read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError):
+                    continue
+                if low.endswith(".kicad_pcb"):
+                    boards.append(raw)
+                else:
+                    schematics.append(raw)
+    except OSError:
+        return None
+    if not boards and not schematics:
+        return None
+    return build_report_context(boards=boards, schematics=schematics)
+
+
+def _make_context_getter(exp_root: str | None, report_context_loader=None):
+    cache: list = []
+
+    def _get():
+        if not cache:
+            if report_context_loader is not None:
+                cache.append(report_context_loader())
+            else:
+                cache.append(_load_report_context_from_dir(exp_root))
+        return cache[0]
+
+    return _get
+
+
+def _json_item_intact_info(
+    item: object,
+) -> tuple[tuple, float | None, float | None, str | None, str | None]:
+    """Return `(intact_key, x_val, y_val, non_nil_uuid, raw_desc)` for a JSON report item."""
+    if not isinstance(item, dict):
+        return (json.dumps(item, sort_keys=True),), None, None, None, None
+    pos = item.get("pos")
+    x_val: float | None = None
+    y_val: float | None = None
+    if (
+        isinstance(pos, dict)
+        and "x" in pos
+        and "y" in pos
+        and all(isinstance(ck, str) and _is_finite_number(cv) for ck, cv in pos.items())
+    ):
+        x_val = float(pos["x"]) + 0.0
+        y_val = float(pos["y"]) + 0.0
+        pos_key: object = tuple(sorted((ck, float(cv) + 0.0) for ck, cv in pos.items()))
+    else:
+        pos_key = json.dumps(pos, sort_keys=True) if "pos" in item else None
+    raw_desc = item.get("description")
+    desc = raw_desc.strip() if isinstance(raw_desc, str) else None
+    raw_uid = item.get("uuid")
+    non_nil_uid: str | None = None
+    if isinstance(raw_uid, str):
+        if _ID.fullmatch(raw_uid):
+            if raw_uid.lower() == _NIL_UUID:
+                uid_kind: object = "<NIL_UUID>"
+            else:
+                non_nil_uid = raw_uid.lower()
+                uid_kind = "<UUID>"
+        else:
+            uid_kind = raw_uid
+    else:
+        uid_kind = json.dumps(raw_uid, sort_keys=True) if "uuid" in item else None
+    extra = json.dumps(
+        {k: v for k, v in item.items() if k not in ("pos", "description", "uuid")},
+        sort_keys=True,
+    )
+    return (
+        (
+            "pos" in item,
+            pos_key,
+            "description" in item,
+            desc if desc is not None else json.dumps(raw_desc, sort_keys=True),
+            "uuid" in item,
+            uid_kind,
+            extra,
+        ),
+        x_val,
+        y_val,
+        non_nil_uid,
+        desc,
+    )
+
+
+def _json_violation_skeleton(v: dict) -> str:
+    """Canonical schema/net/mask/degeneracy skeleton for grouping nondeterministic JSON
+    violations before intact-tuple or board-context item matching."""
+    vtype = v["type"]
+    kind = "net" if vtype in NET_VIOLATIONS else "bridge"
+    head = {}
+    for k, val in v.items():
+        if k == "items":
+            continue
+        if k == "description" and kind == "net" and isinstance(val, str):
+            head[k] = _ACTUAL.sub(")", val)
+        else:
+            head[k] = val
+    norm_items = _normalise_report_items(v["items"], kind, vtype)
+    norm_items.sort(key=lambda x: json.dumps(x, sort_keys=True))
+    head["items"] = norm_items
+    return json.dumps(head, sort_keys=True)
+
+
+def _json_violation_intact_key(v: dict) -> tuple:
+    return tuple(sorted(_json_item_intact_info(it)[0] for it in v["items"]))
+
+
+def _json_violation_matches(ve: dict, vg: dict, unit_scale: float, get_ctx) -> bool:
+    e_info = [_json_item_intact_info(it) for it in ve["items"]]
+    g_info = [_json_item_intact_info(it) for it in vg["items"]]
+    exp_by_uid: dict[str, tuple] = {}
+    for key_t, _, _, uid, _ in e_info:
+        if uid is not None:
+            exp_by_uid[uid] = key_t
+    for key_t, _, _, uid, _ in g_info:
+        if uid is not None and uid in exp_by_uid and exp_by_uid[uid] != key_t:
+            return False
+    e_keys = sorted(info[0] for info in e_info)
+    g_keys = sorted(info[0] for info in g_info)
+    if e_keys == g_keys:
+        return True
+    ctx = get_ctx()
+    if ctx is None or ctx.is_empty():
+        return False
+    e_key_set = set(e_keys)
+    vtype = ve["type"]
+    for key_t, x_val, y_val, uid, desc in g_info:
+        if key_t in e_key_set:
+            continue
+        if x_val is None or y_val is None or desc is None:
+            return False
+        if not item_matches_report_context(
+            desc, x_val * unit_scale, y_val * unit_scale, uid, vtype, ctx
+        ):
+            return False
+    return True
+
+
+def _canonical_det_json_violation(v: object) -> object:
+    if isinstance(v, dict) and isinstance(v.get("items"), list):
+        out = dict(v)
+        out["items"] = sorted(v["items"], key=lambda x: json.dumps(x, sort_keys=True))
+        return out
+    return v
+
+
+def _compare_json_violation_list(
+    exp_list: list, got_list: list, unit_scale: float, get_ctx, path: str
+) -> str | None:
+    if len(exp_list) != len(got_list):
+        return f"{path}: {len(exp_list)} items expected, got {len(got_list)}"
+    exp_det: list = []
+    got_det: list = []
+    exp_nd: dict[str, list[dict]] = collections.defaultdict(list)
+    got_nd: dict[str, list[dict]] = collections.defaultdict(list)
+    for v in exp_list:
+        if (
+            isinstance(v, dict)
+            and isinstance(v.get("items"), list)
+            and isinstance(v.get("type"), str)
+            and v["type"] in _NON_DET_VIOLATIONS
+        ):
+            exp_nd[_json_violation_skeleton(v)].append(v)
+        else:
+            exp_det.append(_canonical_det_json_violation(v))
+    for v in got_list:
+        if (
+            isinstance(v, dict)
+            and isinstance(v.get("items"), list)
+            and isinstance(v.get("type"), str)
+            and v["type"] in _NON_DET_VIOLATIONS
+        ):
+            got_nd[_json_violation_skeleton(v)].append(v)
+        else:
+            got_det.append(_canonical_det_json_violation(v))
+    if len(exp_det) != len(got_det):
+        return f"{path}: {len(exp_det)} deterministic violations expected, got {len(got_det)}"
+    exp_det.sort(key=lambda x: json.dumps(x, sort_keys=True))
+    got_det.sort(key=lambda x: json.dumps(x, sort_keys=True))
+    for i, (ev, gv) in enumerate(zip(exp_det, got_det)):
+        d = _tree_diff(ev, gv, f"{path}[{i}]")
+        if d:
+            return d
+    if exp_nd.keys() != got_nd.keys():
+        return f"{path}: nondeterministic violations differ"
+    for sk in sorted(exp_nd):
+        evs, gvs = exp_nd[sk], got_nd[sk]
+        if len(evs) != len(gvs):
+            return f"{path}: {len(evs)} violations expected, got {len(gvs)}"
+        if sorted(_json_violation_intact_key(v) for v in evs) == sorted(
+            _json_violation_intact_key(v) for v in gvs
+        ):
+            continue
+        if len(evs) == 1:
+            if not _json_violation_matches(evs[0], gvs[0], unit_scale, get_ctx):
+                return f"{path}: violation items differ in position or identity"
+            continue
+        if len(evs) > _MAX_BIPARTITE_MATCH_SIZE:
+            return f"{path}: violation items differ in position or identity"
+        adj = [
+            [
+                j
+                for j, gv in enumerate(gvs)
+                if _json_violation_matches(ev, gv, unit_scale, get_ctx)
+            ]
+            for ev in evs
+        ]
+        if not _bipartite_match(adj, len(gvs)):
+            return f"{path}: violation items differ in position or identity"
+    return None
+
+
+def compare_drc_erc_json(
+    ej: dict, gj: object, *, exp_root: str | None = None, report_context_loader=None
+) -> str | None:
+    """Compare DRC/ERC JSON reports pairwise: deterministic violations match exact
+    (unordered), while nondeterministic violations (`NET_VIOLATIONS`/`BRIDGE_VIOLATIONS`)
+    require intact unordered `(pos, description)` matches unless a trusted board/schematic
+    `ReportContext` validates alternative real endpoints."""
+    if not isinstance(gj, dict):
+        return f"/: expected object, got {type(gj).__name__}"
+    if ej.keys() != gj.keys():
+        return f"/: keys {sorted(ej)[:8]} expected, got {sorted(gj)[:8]}"
+    unit_name = str(ej.get("coordinate_units", "mm")).strip().lower()
+    unit_scale = _UNIT_TO_MM.get(unit_name, 1.0)
+    get_ctx = _make_context_getter(exp_root, report_context_loader)
+    for k in sorted(ej):
+        if k in ("violations", "unconnected_items", "schematic_parity"):
+            if isinstance(ej[k], list) and isinstance(gj[k], list):
+                d = _compare_json_violation_list(
+                    ej[k], gj[k], unit_scale, get_ctx, f"/{k}"
+                )
+            else:
+                d = _tree_diff(ej[k], gj[k], f"/{k}")
+            if d:
+                return d
+        elif k == "sheets":
+            if isinstance(ej[k], list) and isinstance(gj[k], list):
+                if len(ej[k]) != len(gj[k]):
+                    return f"/sheets: {len(ej[k])} items expected, got {len(gj[k])}"
+                for idx, (es, gs) in enumerate(zip(ej[k], gj[k])):
+                    if isinstance(es, dict) and isinstance(gs, dict):
+                        if es.keys() != gs.keys():
+                            return f"/sheets[{idx}]: keys {sorted(es)[:8]} expected, got {sorted(gs)[:8]}"
+                        for sk in sorted(es):
+                            if (
+                                sk == "violations"
+                                and isinstance(es[sk], list)
+                                and isinstance(gs[sk], list)
+                            ):
+                                d = _compare_json_violation_list(
+                                    es[sk],
+                                    gs[sk],
+                                    unit_scale,
+                                    get_ctx,
+                                    f"/sheets[{idx}]/violations",
+                                )
+                            else:
+                                d = _tree_diff(es[sk], gs[sk], f"/sheets[{idx}]/{sk}")
+                            if d:
+                                return d
+                    else:
+                        d = _tree_diff(es, gs, f"/sheets[{idx}]")
+                        if d:
+                            return d
+            else:
+                d = _tree_diff(ej[k], gj[k], "/sheets")
+                if d:
+                    return d
+        else:
+            d = _tree_diff(ej[k], gj[k], f"/{k}")
+            if d:
+                return d
+    return None
+
+
+def _parse_text_report_segments(
+    text: str,
+) -> list[tuple[str, object]]:
+    """Split a DRC/ERC `.rpt` text report into alternating `('line', str)` and
+    `('blocks', list[tuple[list[str], list[str]]])` segments."""
+    lines = text.split("\n")
+    segs: list[tuple[str, object]] = []
+    blocks: list[tuple[list[str], list[str]]] = []
+    i = 0
+    while i < len(lines):
+        if lines[i].startswith("["):
+            j = i + 1
+            while j < len(lines) and lines[j].startswith((" ", "\t")):
+                j += 1
+            head = [line for line in lines[i:j] if not line.lstrip().startswith("@(")]
+            items = [line for line in lines[i:j] if line.lstrip().startswith("@(")]
+            blocks.append((head, items))
+            i = j
+        else:
+            if blocks:
+                segs.append(("blocks", blocks))
+                blocks = []
+            segs.append(("line", lines[i]))
+            i += 1
+    if blocks:
+        segs.append(("blocks", blocks))
+    return segs
+
+
+def _parse_text_item_intact(
+    line: str,
+) -> tuple[tuple, float | None, float | None, str, str, str | None]:
+    m = _REPORT_TEXT_ITEM.match(line)
+    if not m:
+        return (line,), None, None, "", "", None
+    indent, xs, u1, ys, u2, desc = m.groups()
+    try:
+        x, y = float(xs) + 0.0, float(ys) + 0.0
+    except ValueError:
+        return (line,), None, None, "", "", None
+    if not (math.isfinite(x) and math.isfinite(y)):
+        return (line,), None, None, "", "", None
+    u1n, u2n = u1.strip(), u2.strip()
+    dn = desc.strip()
+    return (indent, x, u1n, y, u2n, dn), x, y, u1n, u2n, dn
+
+
+def _text_block_skeleton(head: list[str], items: list[str], vtype: str) -> tuple:
+    kind = "net" if vtype in NET_VIOLATIONS else "bridge"
+    h = list(head)
+    if kind == "net":
+        h[0] = _ACTUAL.sub(")", h[0])
+    norm = tuple(sorted(_normalise_report_text_items(items, kind, vtype)))
+    return tuple(h), norm
+
+
+def _text_block_intact_key(items: list[str]) -> tuple:
+    return tuple(sorted(_parse_text_item_intact(line)[0] for line in items))
+
+
+def _text_block_matches(
+    be: tuple[list[str], list[str]],
+    bg: tuple[list[str], list[str]],
+    vtype: str,
+    get_ctx,
+) -> bool:
+    e_info = [_parse_text_item_intact(line) for line in be[1]]
+    g_info = [_parse_text_item_intact(line) for line in bg[1]]
+    e_keys = sorted(info[0] for info in e_info)
+    g_keys = sorted(info[0] for info in g_info)
+    if e_keys == g_keys:
+        return True
+    ctx = get_ctx()
+    if ctx is None or ctx.is_empty():
+        return False
+    e_key_set = set(e_keys)
+    for key_t, x_val, y_val, u1, u2, desc in g_info:
+        if key_t in e_key_set:
+            continue
+        if x_val is None or y_val is None or desc is None:
+            return False
+        sx = _UNIT_TO_MM.get(u1.lower(), 1.0)
+        sy = _UNIT_TO_MM.get(u2.lower(), 1.0)
+        if not item_matches_report_context(
+            desc, x_val * sx, y_val * sy, None, vtype, ctx
+        ):
+            return False
+    return True
+
+
+def compare_drc_erc_text(
+    expected: str,
+    got: str,
+    *,
+    exp_root: str | None = None,
+    report_context_loader=None,
+) -> str | None:
+    """Compare DRC/ERC `.rpt` text reports pairwise: non-violation lines match verbatim,
+    deterministic violation blocks match exact (unordered), and nondeterministic violation
+    blocks require intact unordered `(pos, description)` matches unless a trusted
+    board/schematic `ReportContext` validates alternative real endpoints."""
+    esegs = _parse_text_report_segments(expected)
+    gsegs = _parse_text_report_segments(got)
+    get_ctx = _make_context_getter(exp_root, report_context_loader)
+    line_no = 1
+    for (ekind, eval_), (gkind, gval) in zip(esegs, gsegs):
+        if ekind != gkind:
+            return f"line {line_no}: report structure differs"
+        if ekind == "line":
+            if eval_ != gval:
+                return f"line {line_no}: expected {str(eval_)[:120]!r}, got {str(gval)[:120]!r}"
+            line_no += 1
+            continue
+        eblocks: list[tuple[list[str], list[str]]] = eval_  # type: ignore[assignment]
+        gblocks: list[tuple[list[str], list[str]]] = gval  # type: ignore[assignment]
+        exp_det: list[tuple[str, ...]] = []
+        got_det: list[tuple[str, ...]] = []
+        exp_nd: dict[tuple, list[tuple[list[str], list[str]]]] = (
+            collections.defaultdict(list)
+        )
+        got_nd: dict[tuple, list[tuple[list[str], list[str]]]] = (
+            collections.defaultdict(list)
+        )
+        for head, items in eblocks:
+            vtype = _text_violation_type(head[0])
+            if vtype in _NON_DET_VIOLATIONS:
+                exp_nd[(vtype, _text_block_skeleton(head, items, vtype))].append(
+                    (head, items)
+                )
+            else:
+                exp_det.append(tuple(head + sorted(items)))
+        for head, items in gblocks:
+            vtype = _text_violation_type(head[0])
+            if vtype in _NON_DET_VIOLATIONS:
+                got_nd[(vtype, _text_block_skeleton(head, items, vtype))].append(
+                    (head, items)
+                )
+            else:
+                got_det.append(tuple(head + sorted(items)))
+        if sorted(exp_det) != sorted(got_det):
+            return f"line {line_no}: deterministic report violations differ"
+        if exp_nd.keys() != got_nd.keys():
+            return f"line {line_no}: report violations differ"
+        for key in sorted(exp_nd):
+            vtype = key[0]
+            ebs, gbs = exp_nd[key], got_nd[key]
+            if len(ebs) != len(gbs):
+                return f"line {line_no}: {len(ebs)} violations expected, got {len(gbs)}"
+            if sorted(_text_block_intact_key(b[1]) for b in ebs) == sorted(
+                _text_block_intact_key(b[1]) for b in gbs
+            ):
+                continue
+            if len(ebs) == 1:
+                if not _text_block_matches(ebs[0], gbs[0], vtype, get_ctx):
+                    return f"line {line_no}: violation items differ in position or identity"
+                continue
+            if len(ebs) > _MAX_BIPARTITE_MATCH_SIZE:
+                return f"line {line_no}: violation items differ in position or identity"
+            adj = [
+                [
+                    j
+                    for j, gb in enumerate(gbs)
+                    if _text_block_matches(eb, gb, vtype, get_ctx)
+                ]
+                for eb in ebs
+            ]
+            if not _bipartite_match(adj, len(gbs)):
+                return f"line {line_no}: violation items differ in position or identity"
+        line_no += sum(len(h) + len(it) for h, it in eblocks)
+    if len(esegs) != len(gsegs):
+        return f"line {line_no}: report length differs"
+    return None
+
+
 def plot_kind(rel: str) -> str | None:
     """ "svg", "pdf" or "ps" for a plot file, else None."""
     return PLOTS.get(_ext(rel))
@@ -157,6 +662,7 @@ def _compare_bytes(
     got_home: str | None,
     exp_ids: dict[str, str] | None = None,
     got_ids: dict[str, str] | None = None,
+    report_context_loader=None,
 ) -> str | None:
     if eb == gb and exp_ids is None and got_ids is None:
         return None
@@ -168,8 +674,36 @@ def _compare_bytes(
         gdec = gb.decode("utf-8")
     except UnicodeDecodeError:
         return "not text"
-    et = canonical(rel, normalise(edec, exp_root, exp_home), shared_ids=exp_ids)
-    gt = canonical(rel, normalise(gdec, got_root, got_home), shared_ids=got_ids)
+    enorm = normalise(edec, exp_root, exp_home)
+    gnorm = normalise(gdec, got_root, got_home)
+    if enorm.lstrip().startswith("{"):
+        try:
+            ej_raw = json.loads(enorm)
+        except ValueError:
+            ej_raw = None
+        if _is_drc_erc_json_obj(ej_raw):
+            try:
+                json.loads(gdec, parse_constant=_reject, object_pairs_hook=_unique)
+                gj_raw = json.loads(
+                    gnorm, parse_constant=_reject, object_pairs_hook=_unique
+                )
+            except (ValueError, RecursionError):
+                return "not valid JSON (or a key given twice)"
+            return compare_drc_erc_json(
+                ej_raw,
+                gj_raw,
+                exp_root=exp_root,
+                report_context_loader=report_context_loader,
+            )
+    if _is_drc_erc_text(enorm):
+        return compare_drc_erc_text(
+            enorm,
+            gnorm,
+            exp_root=exp_root,
+            report_context_loader=report_context_loader,
+        )
+    et = canonical(rel, enorm, shared_ids=exp_ids)
+    gt = canonical(rel, gnorm, shared_ids=got_ids)
     ext = _ext(rel)
     if ext == ".stl":
         return models.compare_ascii_stl(et, gt)
@@ -201,6 +735,7 @@ def _binary(
     roots,
     exp_ids: dict[str, str] | None = None,
     got_ids: dict[str, str] | None = None,
+    report_context_loader=None,
 ) -> str | None:
     """Formats compared otherwise than as text: rendered images, GLB, compressed STEP, binary
     STL and PLY, and 3D PDF (which is not plotted, so not rendered). None if `rel` is none of
@@ -228,7 +763,15 @@ def _binary(
         b"format ascii" not in eb[:256] or _text(eb, rel, roots[0], roots[2]) is None
     ):
         return models.compare_binary_ply(eb, gb)
-    return _compare_bytes(eb, gb, rel, *roots, exp_ids=exp_ids, got_ids=got_ids)
+    return _compare_bytes(
+        eb,
+        gb,
+        rel,
+        *roots,
+        exp_ids=exp_ids,
+        got_ids=got_ids,
+        report_context_loader=report_context_loader,
+    )
 
 
 def _is_archive(rel: str) -> bool:
@@ -309,7 +852,9 @@ def _members(
         return None
 
 
-def _compare_zip(eb: bytes, gb: bytes, roots, rel: str = ".zip") -> str | None:
+def _compare_zip(
+    eb: bytes, gb: bytes, roots, rel: str = ".zip", report_context_loader=None
+) -> str | None:
     """Archives (zip, .tgz) match if they hold the same members and each member matches."""
     e, g = _members(eb, rel), _members(gb, rel)
     if g is None:
@@ -355,6 +900,7 @@ def _compare_zip(eb: bytes, gb: bytes, roots, rel: str = ".zip") -> str | None:
                 *roots,
                 exp_ids=exp_ids if share else None,
                 got_ids=got_ids if share else None,
+                report_context_loader=report_context_loader,
             )
         if diff:
             return f"{name}: {diff}"
@@ -442,6 +988,7 @@ def compare_file(
     *,
     exp_ids: dict[str, str] | None = None,
     got_ids: dict[str, str] | None = None,
+    report_context_loader=None,
 ) -> str | None:
     """None if the file at `got` matches the recorded content `expected`, else the first
     difference. Any UTF-8 file is compared as text after normalising paths and dates with each
@@ -455,8 +1002,18 @@ def compare_file(
         return None
     roots = (exp_root, got_root, exp_home, got_home)
     if _is_archive(rel):
-        return _compare_zip(expected, gb, roots, rel)
-    return _binary(expected, gb, rel, roots, exp_ids=exp_ids, got_ids=got_ids)
+        return _compare_zip(
+            expected, gb, roots, rel, report_context_loader=report_context_loader
+        )
+    return _binary(
+        expected,
+        gb,
+        rel,
+        roots,
+        exp_ids=exp_ids,
+        got_ids=got_ids,
+        report_context_loader=report_context_loader,
+    )
 
 
 # KiCad's warning that another instance holds a project's lock file, on stderr.

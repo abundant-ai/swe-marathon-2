@@ -5,6 +5,7 @@ lock file."""
 from __future__ import annotations
 
 import collections
+import dataclasses
 import hashlib
 import math
 import re
@@ -799,8 +800,8 @@ def _text_violation_type(line: str) -> str | None:
 
 
 def _sort_json_report(j):
-    """DRC/ERC JSON with each violation's items and each list of violations sorted; the items
-    of NET_VIOLATIONS/BRIDGE_VIOLATIONS reduced only after validating their required schema."""
+    """DRC/ERC JSON with each violation's items and each list of violations sorted while
+    preserving intact item coordinates and descriptions."""
     import json
 
     def key(v):
@@ -810,12 +811,12 @@ def _sort_json_report(j):
         for v in lst:
             if isinstance(v, dict) and isinstance(v.get("items"), list):
                 vtype = v.get("type")
-                if isinstance(vtype, str) and vtype in NET_VIOLATIONS:
-                    if isinstance(v.get("description"), str):
-                        v["description"] = _ACTUAL.sub(")", v["description"])
-                    v["items"] = _normalise_report_items(v["items"], "net", vtype)
-                elif isinstance(vtype, str) and vtype in BRIDGE_VIOLATIONS:
-                    v["items"] = _normalise_report_items(v["items"], "bridge", vtype)
+                if (
+                    isinstance(vtype, str)
+                    and vtype in NET_VIOLATIONS
+                    and isinstance(v.get("description"), str)
+                ):
+                    v["description"] = _ACTUAL.sub(")", v["description"])
                 v["items"].sort(key=key)
         lst.sort(key=key)
 
@@ -830,8 +831,8 @@ def _sort_json_report(j):
 
 def _sort_text_report(text: str) -> str:
     """A DRC/ERC text report with each run of violation blocks (a "[type]: ..." line and its
-    indented lines) sorted, and each block's "@(...)" item lines sorted; the items of
-    NET_VIOLATIONS/BRIDGE_VIOLATIONS reduced only after validating coordinates and item text."""
+    indented lines) sorted, and each block's "@(...)" item lines sorted while preserving
+    intact item coordinates and descriptions."""
     lines = text.split("\n")
     out, blocks, i = [], [], 0
 
@@ -849,9 +850,6 @@ def _sort_text_report(text: str) -> str:
             vtype = _text_violation_type(lines[i])
             if vtype in NET_VIOLATIONS:
                 head[0] = _ACTUAL.sub(")", head[0])
-                items = _normalise_report_text_items(items, "net", vtype)
-            elif vtype in BRIDGE_VIOLATIONS:
-                items = _normalise_report_text_items(items, "bridge", vtype)
             items = sorted(items)
             blocks.append(tuple(head + items))
             i = j
@@ -861,6 +859,935 @@ def _sort_text_report(text: str) -> str:
             i += 1
     flush()
     return "\n".join(out)
+
+
+# ---------- Trusted board/schematic context for nondeterministic DRC/ERC validation ----------
+@dataclasses.dataclass(frozen=True)
+class PadEntry:
+    ref: str
+    pad_num: str
+    net: str
+    x: float
+    y: float
+    radius: float
+    uuid: str | None
+
+
+@dataclasses.dataclass(frozen=True)
+class ViaEntry:
+    net: str
+    x: float
+    y: float
+    radius: float
+    uuid: str | None
+
+
+@dataclasses.dataclass(frozen=True)
+class TrackEntry:
+    net: str
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+    width: float
+    uuid: str | None
+
+
+@dataclasses.dataclass(frozen=True)
+class ArcEntry:
+    net: str
+    x1: float
+    y1: float
+    xm: float
+    ym: float
+    x2: float
+    y2: float
+    width: float
+    uuid: str | None
+
+
+@dataclasses.dataclass(frozen=True)
+class ZoneEntry:
+    net: str
+    xmin: float
+    ymin: float
+    xmax: float
+    ymax: float
+    uuid: str | None
+
+
+@dataclasses.dataclass(frozen=True)
+class ShapeEntry:
+    net: str
+    xmin: float
+    ymin: float
+    xmax: float
+    ymax: float
+    uuid: str | None
+
+
+@dataclasses.dataclass(frozen=True)
+class FootprintEntry:
+    ref: str
+    x: float
+    y: float
+    uuid: str | None
+
+
+@dataclasses.dataclass(frozen=True)
+class SchPinEntry:
+    refs: frozenset[str]
+    pin_num: str
+    points: tuple[tuple[float, float], ...]
+    pin_uuid: str | None
+    sym_uuid: str | None
+
+
+@dataclasses.dataclass
+class ReportContext:
+    """Items parsed from trusted `.kicad_pcb` / `.kicad_sch` inputs for validating
+    legitimate KiCad nondeterministic DRC/ERC endpoint selection."""
+
+    pads: list[PadEntry] = dataclasses.field(default_factory=list)
+    vias: list[ViaEntry] = dataclasses.field(default_factory=list)
+    tracks: list[TrackEntry] = dataclasses.field(default_factory=list)
+    arcs: list[ArcEntry] = dataclasses.field(default_factory=list)
+    zones: list[ZoneEntry] = dataclasses.field(default_factory=list)
+    shapes: list[ShapeEntry] = dataclasses.field(default_factory=list)
+    footprints: list[FootprintEntry] = dataclasses.field(default_factory=list)
+    sch_pins: list[SchPinEntry] = dataclasses.field(default_factory=list)
+    sch_labels: list[tuple[str, float, float, str | None]] = dataclasses.field(
+        default_factory=list
+    )
+    has_board: bool = False
+    has_schematic: bool = False
+
+    def is_empty(self) -> bool:
+        return not (self.has_board or self.has_schematic)
+
+
+def _unescape_sexpr_str(s: str) -> str:
+    if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+        return re.sub(r"\\(.)", r"\1", s[1:-1])
+    return s
+
+
+def _head_atoms(expr: str) -> list[str]:
+    """Return the head symbol and direct scalar atoms of an s-expression, skipping nested lists."""
+    atoms: list[str] = []
+    n = len(expr)
+    i = 0
+    while i < n and expr[i].isspace():
+        i += 1
+    if i >= n or expr[i] != "(":
+        return atoms
+    i += 1
+    depth = 1
+    while i < n and depth > 0:
+        c = expr[i]
+        if c.isspace():
+            i += 1
+        elif c == "(":
+            depth += 1
+            i += 1
+            in_str = False
+            while i < n and depth > 1:
+                ch = expr[i]
+                if in_str:
+                    if ch == "\\":
+                        i += 2
+                        continue
+                    if ch == '"':
+                        in_str = False
+                elif ch == '"':
+                    in_str = True
+                elif ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                i += 1
+        elif c == ")":
+            break
+        elif c == '"':
+            j = i + 1
+            while j < n:
+                if expr[j] == "\\":
+                    j += 2
+                    continue
+                if expr[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            atoms.append(_unescape_sexpr_str(expr[i:j]))
+            i = j
+        else:
+            j = i
+            while j < n and not expr[j].isspace() and expr[j] not in '()"':
+                j += 1
+            atoms.append(expr[i:j])
+            i = j
+    return atoms
+
+
+def _try_float(s: str) -> float | None:
+    try:
+        v = float(s)
+    except ValueError:
+        return None
+    return v if math.isfinite(v) else None
+
+
+def _item_uuid(expr: str) -> str | None:
+    """Direct `(uuid ...)` or full-UUID `(tstamp ...)` child of `expr`, lowercased."""
+    for a, b in _top_items(expr):
+        if expr.startswith(("(uuid", "(tstamp"), a):
+            m = _ID.search(expr, a, b)
+            if m:
+                return m.group(0).lower()
+    return None
+
+
+def _parse_at(expr: str) -> tuple[float, float, float] | None:
+    atoms = _head_atoms(expr)
+    if len(atoms) < 3 or atoms[0] != "at":
+        return None
+    x, y = _try_float(atoms[1]), _try_float(atoms[2])
+    if x is None or y is None:
+        return None
+    rot = _try_float(atoms[3]) if len(atoms) >= 4 else 0.0
+    return x, y, 0.0 if rot is None else rot
+
+
+def _parse_xy_pair(expr: str, tag: str) -> tuple[float, float] | None:
+    atoms = _head_atoms(expr)
+    if len(atoms) < 3 or atoms[0] != tag:
+        return None
+    x, y = _try_float(atoms[1]), _try_float(atoms[2])
+    if x is None or y is None:
+        return None
+    return x, y
+
+
+def _pcb_rotate(
+    px: float, py: float, fx: float, fy: float, frot_deg: float
+) -> tuple[float, float]:
+    """Transform footprint-local `(px, py)` into board coordinates using KiCad's Y-down
+    CCW rotation convention."""
+    if frot_deg == 0.0:
+        return fx + px, fy + py
+    rad = math.radians(frot_deg)
+    c, s = math.cos(rad), math.sin(rad)
+    return fx + px * c + py * s, fy - px * s + py * c
+
+
+_XY_PAIR_RE = re.compile(
+    r"\((?:xy|start|end|mid|center|at)\s+([-+]?\d+(?:\.\d+)?)\s+([-+]?\d+(?:\.\d+)?)"
+)
+
+
+def _collect_bbox(
+    expr: str, transform: tuple[float, float, float] | None = None
+) -> tuple[float, float, float, float] | None:
+    xs: list[float] = []
+    ys: list[float] = []
+    for m in _XY_PAIR_RE.finditer(expr):
+        x, y = _try_float(m.group(1)), _try_float(m.group(2))
+        if x is None or y is None:
+            continue
+        if transform is not None:
+            x, y = _pcb_rotate(x, y, *transform)
+        xs.append(x)
+        ys.append(y)
+    if not xs:
+        return None
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _parse_net_field(expr: str, nets: dict[int, str]) -> str:
+    atoms = _head_atoms(expr)
+    if len(atoms) >= 3 and atoms[0] == "net":
+        return atoms[2]
+    if len(atoms) >= 2 and atoms[0] == "net":
+        try:
+            return nets.get(int(atoms[1]), "")
+        except ValueError:
+            return atoms[1]
+    return ""
+
+
+def _parse_board_into_context(text: str, ctx: ReportContext) -> None:
+    if not text.lstrip().startswith("(kicad_pcb"):
+        return
+    spans = _top_items(text)
+    if not spans:
+        return
+    ctx.has_board = True
+    nets: dict[int, str] = {}
+    children = [text[a:b] for a, b in spans]
+    for child in children:
+        if child.startswith(("(net ", "(net\t")):
+            atoms = _head_atoms(child)
+            if len(atoms) >= 3 and atoms[0] == "net":
+                try:
+                    nets[int(atoms[1])] = atoms[2]
+                except ValueError:
+                    pass
+
+    for child in children:
+        if child.startswith(("(footprint", "(module")):
+            fx, fy, frot = 0.0, 0.0, 0.0
+            ref = ""
+            fp_uuid = _item_uuid(child)
+            fp_kids = [child[a:b] for a, b in _top_items(child)]
+            for fk in fp_kids:
+                if fk.startswith("(at"):
+                    parsed = _parse_at(fk)
+                    if parsed is not None:
+                        fx, fy, frot = parsed
+                elif fk.startswith("(property"):
+                    atoms = _head_atoms(fk)
+                    if len(atoms) >= 3 and atoms[1] == "Reference":
+                        ref = atoms[2]
+                elif fk.startswith("(fp_text"):
+                    atoms = _head_atoms(fk)
+                    if len(atoms) >= 3 and atoms[1] == "reference" and not ref:
+                        ref = atoms[2]
+            ctx.footprints.append(FootprintEntry(ref=ref, x=fx, y=fy, uuid=fp_uuid))
+            for fk in fp_kids:
+                if fk.startswith("(pad"):
+                    patoms = _head_atoms(fk)
+                    pad_num = patoms[1] if len(patoms) >= 2 else ""
+                    px, py = 0.0, 0.0
+                    sx, sy = 0.0, 0.0
+                    ox, oy = 0.0, 0.0
+                    pnet = ""
+                    puuid = _item_uuid(fk)
+                    for pk_a, pk_b in _top_items(fk):
+                        pk = fk[pk_a:pk_b]
+                        if pk.startswith("(at"):
+                            at = _parse_at(pk)
+                            if at is not None:
+                                px, py = at[0], at[1]
+                        elif pk.startswith("(size"):
+                            sz = _parse_xy_pair(pk, "size")
+                            if sz is not None:
+                                sx, sy = sz
+                        elif pk.startswith("(net"):
+                            pnet = _parse_net_field(pk, nets)
+                        elif pk.startswith("(drill"):
+                            for da, db in _top_items(pk):
+                                dk = pk[da:db]
+                                if dk.startswith("(offset"):
+                                    off = _parse_xy_pair(dk, "offset")
+                                    if off is not None:
+                                        ox, oy = off
+                    bx, by = _pcb_rotate(px, py, fx, fy, frot)
+                    rad = math.hypot(sx, sy) / 2.0 + math.hypot(ox, oy)
+                    ctx.pads.append(
+                        PadEntry(
+                            ref=ref,
+                            pad_num=pad_num,
+                            net=pnet,
+                            x=bx,
+                            y=by,
+                            radius=rad,
+                            uuid=puuid,
+                        )
+                    )
+                elif fk.startswith("(zone"):
+                    znet = ""
+                    znet_id: int | None = None
+                    for za, zb in _top_items(fk):
+                        zk = fk[za:zb]
+                        if zk.startswith("(net_name"):
+                            zatoms = _head_atoms(zk)
+                            if len(zatoms) >= 2:
+                                znet = zatoms[1]
+                        elif zk.startswith("(net"):
+                            zatoms = _head_atoms(zk)
+                            if len(zatoms) >= 2:
+                                try:
+                                    znet_id = int(zatoms[1])
+                                except ValueError:
+                                    pass
+                    if not znet and znet_id is not None:
+                        znet = nets.get(znet_id, "")
+                    bbox = _collect_bbox(fk, (fx, fy, frot))
+                    if bbox is not None:
+                        ctx.zones.append(ZoneEntry(znet, *bbox, _item_uuid(fk)))
+                elif fk.startswith(
+                    (
+                        "(fp_line",
+                        "(fp_arc",
+                        "(fp_circle",
+                        "(fp_rect",
+                        "(fp_poly",
+                        "(fp_curve",
+                        "(fp_text",
+                    )
+                ):
+                    bbox = _collect_bbox(fk, (fx, fy, frot))
+                    if bbox is not None:
+                        ctx.shapes.append(ShapeEntry("", *bbox, _item_uuid(fk)))
+        elif child.startswith("(via"):
+            vx, vy, vrad = None, None, 0.0
+            vnet = ""
+            vuuid = _item_uuid(child)
+            for a, b in _top_items(child):
+                sub = child[a:b]
+                if sub.startswith("(at"):
+                    at = _parse_at(sub)
+                    if at is not None:
+                        vx, vy = at[0], at[1]
+                elif sub.startswith("(size"):
+                    satoms = _head_atoms(sub)
+                    if len(satoms) >= 2:
+                        sv = _try_float(satoms[1])
+                        if sv is not None:
+                            vrad = sv / 2.0
+                elif sub.startswith("(net"):
+                    vnet = _parse_net_field(sub, nets)
+            if vx is not None and vy is not None:
+                ctx.vias.append(ViaEntry(vnet, vx, vy, vrad, vuuid))
+        elif child.startswith("(segment"):
+            p1, p2, width, snet = None, None, 0.0, ""
+            suuid = _item_uuid(child)
+            for a, b in _top_items(child):
+                sub = child[a:b]
+                if sub.startswith("(start"):
+                    p1 = _parse_xy_pair(sub, "start")
+                elif sub.startswith("(end"):
+                    p2 = _parse_xy_pair(sub, "end")
+                elif sub.startswith("(width"):
+                    watoms = _head_atoms(sub)
+                    if len(watoms) >= 2:
+                        wv = _try_float(watoms[1])
+                        if wv is not None:
+                            width = wv
+                elif sub.startswith("(net"):
+                    snet = _parse_net_field(sub, nets)
+            if p1 is not None and p2 is not None:
+                ctx.tracks.append(
+                    TrackEntry(snet, p1[0], p1[1], p2[0], p2[1], width, suuid)
+                )
+        elif child.startswith("(arc"):
+            p1, pm, p2, width, anet = None, None, None, 0.0, ""
+            auuid = _item_uuid(child)
+            for a, b in _top_items(child):
+                sub = child[a:b]
+                if sub.startswith("(start"):
+                    p1 = _parse_xy_pair(sub, "start")
+                elif sub.startswith("(mid"):
+                    pm = _parse_xy_pair(sub, "mid")
+                elif sub.startswith("(end"):
+                    p2 = _parse_xy_pair(sub, "end")
+                elif sub.startswith("(width"):
+                    watoms = _head_atoms(sub)
+                    if len(watoms) >= 2:
+                        wv = _try_float(watoms[1])
+                        if wv is not None:
+                            width = wv
+                elif sub.startswith("(net"):
+                    anet = _parse_net_field(sub, nets)
+            if p1 is not None and pm is not None and p2 is not None:
+                ctx.arcs.append(
+                    ArcEntry(
+                        anet,
+                        p1[0],
+                        p1[1],
+                        pm[0],
+                        pm[1],
+                        p2[0],
+                        p2[1],
+                        width,
+                        auuid,
+                    )
+                )
+        elif child.startswith("(zone"):
+            znet = ""
+            znet_id = None
+            for a, b in _top_items(child):
+                sub = child[a:b]
+                if sub.startswith("(net_name"):
+                    zatoms = _head_atoms(sub)
+                    if len(zatoms) >= 2:
+                        znet = zatoms[1]
+                elif sub.startswith("(net"):
+                    zatoms = _head_atoms(sub)
+                    if len(zatoms) >= 2:
+                        try:
+                            znet_id = int(zatoms[1])
+                        except ValueError:
+                            pass
+            if not znet and znet_id is not None:
+                znet = nets.get(znet_id, "")
+            bbox = _collect_bbox(child)
+            if bbox is not None:
+                ctx.zones.append(ZoneEntry(znet, *bbox, _item_uuid(child)))
+        elif child.startswith(
+            (
+                "(gr_line",
+                "(gr_arc",
+                "(gr_circle",
+                "(gr_rect",
+                "(gr_poly",
+                "(gr_curve",
+                "(gr_text",
+                "(dimension",
+                "(table",
+            )
+        ):
+            snet = ""
+            for a, b in _top_items(child):
+                sub = child[a:b]
+                if sub.startswith("(net"):
+                    snet = _parse_net_field(sub, nets)
+            bbox = _collect_bbox(child)
+            if bbox is not None:
+                ctx.shapes.append(ShapeEntry(snet, *bbox, _item_uuid(child)))
+
+
+def _sch_pin_points(
+    px: float,
+    py: float,
+    sx: float,
+    sy: float,
+    srot_deg: float,
+    mirror: str | None,
+) -> tuple[tuple[float, float], ...]:
+    """Compute schematic pin sheet position(s) from lib_symbol pin `(px, py)` (Y-up) and
+    placed symbol `(sx, sy, srot_deg, mirror)` (Y-down)."""
+    x0, y0 = px, -py
+    rad = math.radians(srot_deg)
+    c, s = math.cos(rad), math.sin(rad)
+
+    def _rot(x: float, y: float) -> tuple[float, float]:
+        return x * c + y * s, -x * s + y * c
+
+    def _mir(x: float, y: float) -> tuple[float, float]:
+        if mirror == "x":
+            return x, -y
+        if mirror == "y":
+            return -x, y
+        return x, y
+
+    if mirror is None:
+        rx, ry = _rot(x0, y0)
+        return ((sx + rx, sy + ry),)
+    rx1, ry1 = _mir(*_rot(x0, y0))
+    rx2, ry2 = _rot(*_mir(x0, y0))
+    p1 = (sx + rx1, sy + ry1)
+    p2 = (sx + rx2, sy + ry2)
+    if math.hypot(p1[0] - p2[0], p1[1] - p2[1]) <= 1e-6:
+        return (p1,)
+    return (p1, p2)
+
+
+def _parse_schematic_into_context(text: str, ctx: ReportContext) -> None:
+    if not text.lstrip().startswith("(kicad_sch"):
+        return
+    spans = _top_items(text)
+    if not spans:
+        return
+    ctx.has_schematic = True
+    children = [text[a:b] for a, b in spans]
+    # Map lib_id -> {pin_num: list[(px, py)]}
+    lib_pins: dict[str, dict[str, list[tuple[float, float]]]] = {}
+    for child in children:
+        if not child.startswith("(lib_symbols"):
+            continue
+        for sa, sb in _top_items(child):
+            sym = child[sa:sb]
+            if not sym.startswith("(symbol"):
+                continue
+            satoms = _head_atoms(sym)
+            if len(satoms) < 2:
+                continue
+            lib_id = satoms[1]
+            pins_map: dict[str, list[tuple[float, float]]] = collections.defaultdict(
+                list
+            )
+            stack = [sym]
+            while stack:
+                cur = stack.pop()
+                for ca, cb in _top_items(cur):
+                    sub = cur[ca:cb]
+                    if sub.startswith("(symbol"):
+                        stack.append(sub)
+                    elif sub.startswith("(pin"):
+                        px, py, pnum = 0.0, 0.0, ""
+                        for pa, pb in _top_items(sub):
+                            pk = sub[pa:pb]
+                            if pk.startswith("(at"):
+                                at = _parse_at(pk)
+                                if at is not None:
+                                    px, py = at[0], at[1]
+                            elif pk.startswith("(number"):
+                                natoms = _head_atoms(pk)
+                                if len(natoms) >= 2:
+                                    pnum = natoms[1]
+                        pins_map[pnum].append((px, py))
+            lib_pins[lib_id] = dict(pins_map)
+
+    for child in children:
+        if child.startswith("(symbol"):
+            lib_id = ""
+            sx, sy, srot = 0.0, 0.0, 0.0
+            mirror: str | None = None
+            refs: set[str] = set()
+            pin_uuids: dict[str, str | None] = {}
+            sym_uuid = _item_uuid(child)
+            for sa, sb in _top_items(child):
+                sub = child[sa:sb]
+                if sub.startswith("(lib_id"):
+                    atoms = _head_atoms(sub)
+                    if len(atoms) >= 2:
+                        lib_id = atoms[1]
+                elif sub.startswith("(at"):
+                    at = _parse_at(sub)
+                    if at is not None:
+                        sx, sy, srot = at
+                elif sub.startswith("(mirror"):
+                    atoms = _head_atoms(sub)
+                    if len(atoms) >= 2 and atoms[1] in ("x", "y"):
+                        mirror = atoms[1]
+                elif sub.startswith("(property"):
+                    atoms = _head_atoms(sub)
+                    if len(atoms) >= 3 and atoms[1] == "Reference" and atoms[2]:
+                        refs.add(atoms[2])
+                elif sub.startswith("(pin"):
+                    atoms = _head_atoms(sub)
+                    if len(atoms) >= 2:
+                        pin_uuids[atoms[1]] = _item_uuid(sub)
+                elif sub.startswith("(instances"):
+                    for m in re.finditer(r'\(reference\s+"((?:\\.|[^"\\])*)"\)', sub):
+                        ref_val = re.sub(r"\\(.)", r"\1", m.group(1))
+                        if ref_val:
+                            refs.add(ref_val)
+            ref_set = frozenset(refs)
+            lpins = lib_pins.get(lib_id, {})
+            all_pin_nums = set(lpins) | set(pin_uuids)
+            if not all_pin_nums:
+                all_pin_nums = {"1"}
+            for pnum in all_pin_nums:
+                pts_list: list[tuple[float, float]] = []
+                for px, py in lpins.get(pnum, [(0.0, 0.0)]):
+                    pts_list.extend(_sch_pin_points(px, py, sx, sy, srot, mirror))
+                ctx.sch_pins.append(
+                    SchPinEntry(
+                        refs=ref_set,
+                        pin_num=pnum,
+                        points=tuple(pts_list),
+                        pin_uuid=pin_uuids.get(pnum),
+                        sym_uuid=sym_uuid,
+                    )
+                )
+        elif child.startswith(("(global_label", "(hierarchical_label", "(label")):
+            atoms = _head_atoms(child)
+            lname = atoms[1] if len(atoms) >= 2 else ""
+            for sa, sb in _top_items(child):
+                sub = child[sa:sb]
+                if sub.startswith("(at"):
+                    at = _parse_at(sub)
+                    if at is not None:
+                        ctx.sch_labels.append((lname, at[0], at[1], _item_uuid(child)))
+                        break
+        elif child.startswith("(sheet"):
+            for sa, sb in _top_items(child):
+                sub = child[sa:sb]
+                if sub.startswith("(pin"):
+                    atoms = _head_atoms(sub)
+                    pname = atoms[1] if len(atoms) >= 2 else ""
+                    for pa, pb in _top_items(sub):
+                        pk = sub[pa:pb]
+                        if pk.startswith("(at"):
+                            at = _parse_at(pk)
+                            if at is not None:
+                                ctx.sch_labels.append(
+                                    (pname, at[0], at[1], _item_uuid(sub))
+                                )
+                                break
+
+
+def build_report_context(
+    boards: list[str] | tuple[str, ...] = (),
+    schematics: list[str] | tuple[str, ...] = (),
+) -> ReportContext | None:
+    """Build a `ReportContext` from trusted `.kicad_pcb` and `.kicad_sch` texts."""
+    ctx = ReportContext()
+    for b in boards:
+        _parse_board_into_context(b, ctx)
+    for s in schematics:
+        _parse_schematic_into_context(s, ctx)
+    return None if ctx.is_empty() else ctx
+
+
+_PAD_PREFIX_RE = re.compile(
+    r"^(?:(?:PTH|SMD|NPTH|Edge\s+connector|Castellated|Aperture|Custom|Mechanical|Press-fit|Through-hole)\s+)?[Pp]ad\b"
+)
+_VIA_PREFIX_RE = re.compile(
+    r"^(?:(?:Through(?:-hole)?|Blind/buried|Blind|Buried|Micro)\s+)?(?:Micro)?[Vv]ia\b"
+)
+_TRACK_PREFIX_RE = re.compile(r"^Track\b")
+_ARC_PREFIX_RE = re.compile(r"^Arc(?:\s+track)?\b")
+_ZONE_PREFIX_RE = re.compile(
+    r"^(?:(?:Copper|Filled|Keepout)\s+)?(?:[Zz]one|Rule\s+area|Keepout(?:\s+area)?|Teardrop)\b"
+)
+_FOOTPRINT_PREFIX_RE = re.compile(r"^Footprint\s+(\S+)")
+_ERC_SYM_PIN_RE = re.compile(r"^Symbol\s+(\S+)\s+Pin\s+(\S+)")
+_ERC_PIN_OF_SYM_RE = re.compile(r"^Pin\s+(\S+).*?\bof\s+symbol\s+(\S+)", re.IGNORECASE)
+_ERC_PIN_ONLY_RE = re.compile(
+    r"^(?:(?:Hierarchical|Sheet|Power(?:\s+input|\s+output)?)\s+)?[Pp]in\s+(\S+)"
+)
+
+
+def _extract_net_name(desc: str) -> str | None:
+    m = _NET.search(desc)
+    if not m:
+        return None
+    val = m.group(0)[1:-1]
+    return "" if val == "<no net>" else val
+
+
+def _parse_pad_desc(desc: str) -> tuple[str | None, str | None, str | None] | None:
+    """Return `(pad_num, net_name, ref)` for a KiCad pad description, or None if not a pad."""
+    m = _PAD_PREFIX_RE.match(desc.strip())
+    if not m:
+        return None
+    rest = desc.strip()[m.end() :]
+    nm = _NET.search(rest)
+    if nm:
+        pad_num = rest[: nm.start()].strip()
+        raw_net = nm.group(0)[1:-1]
+        net: str | None = "" if raw_net == "<no net>" else raw_net
+        after = rest[nm.end() :].strip()
+    else:
+        net = None
+        m_of = re.search(r"\bof\b|\bon\b", rest)
+        if m_of:
+            pad_num = rest[: m_of.start()].strip()
+            after = rest[m_of.start() :].strip()
+        else:
+            pad_num = rest.strip()
+            after = ""
+    ref: str | None = None
+    if after.startswith("of ") or after == "of":
+        ref_part = after[2:].strip()
+        ref_part = re.sub(r"\s+on\s+\S.*$", "", ref_part).strip()
+        ref = ref_part
+    return pad_num, net, ref
+
+
+def _point_to_segment_dist(
+    px: float, py: float, x1: float, y1: float, x2: float, y2: float
+) -> float:
+    dx, dy = x2 - x1, y2 - y1
+    len2 = dx * dx + dy * dy
+    if len2 <= 1e-18:
+        return math.hypot(px - x1, py - y1)
+    t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / len2))
+    return math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+
+
+def _point_near_arc(px: float, py: float, arc: ArcEntry, tol: float) -> bool:
+    if (
+        math.hypot(px - arc.x1, py - arc.y1) <= tol
+        or math.hypot(px - arc.xm, py - arc.ym) <= tol
+        or math.hypot(px - arc.x2, py - arc.y2) <= tol
+    ):
+        return True
+    bx, by = arc.xm - arc.x1, arc.ym - arc.y1
+    cx, cy = arc.x2 - arc.x1, arc.y2 - arc.y1
+    b2 = bx * bx + by * by
+    c2 = cx * cx + cy * cy
+    d = 2.0 * (bx * cy - by * cx)
+    if b2 <= 1e-18 or c2 <= 1e-18 or abs(d) <= 1e-12 * math.sqrt(b2 * c2):
+        return _point_to_segment_dist(px, py, arc.x1, arc.y1, arc.x2, arc.y2) <= tol
+    ux = (cy * b2 - by * c2) / d
+    uy = (bx * c2 - cx * b2) / d
+    ox, oy = arc.x1 + ux, arc.y1 + uy
+    r = math.hypot(ux, uy)
+    if abs(math.hypot(px - ox, py - oy) - r) > tol:
+        return False
+    # Check point lies on the same side of the chord as the midpoint (same arc branch).
+    side_mid = (arc.x2 - arc.x1) * (arc.ym - arc.y1) - (arc.y2 - arc.y1) * (
+        arc.xm - arc.x1
+    )
+    side_pt = (arc.x2 - arc.x1) * (py - arc.y1) - (arc.y2 - arc.y1) * (px - arc.x1)
+    return side_mid * side_pt >= -1e-6 * math.sqrt(c2)
+
+
+def item_matches_report_context(
+    desc: str,
+    x_mm: float,
+    y_mm: float,
+    uid: str | None,
+    vtype: str,
+    ctx: ReportContext,
+) -> bool:
+    """Validate that a candidate DRC/ERC report item `(desc, x_mm, y_mm, uid)` corresponds
+    to an actual item in the trusted board/schematic `ctx`."""
+    s = desc.strip()
+    if vtype == "power_pin_not_driven":
+        if not ctx.has_schematic:
+            return False
+        tol = 0.05
+        m_sp = _ERC_SYM_PIN_RE.match(s)
+        if m_sp:
+            ref, pnum = m_sp.group(1), m_sp.group(2)
+            for pin in ctx.sch_pins:
+                if (
+                    ref in pin.refs
+                    and pin.pin_num == pnum
+                    and any(
+                        math.hypot(x_mm - px, y_mm - py) <= tol for px, py in pin.points
+                    )
+                ):
+                    return True
+            return False
+        m_ps = _ERC_PIN_OF_SYM_RE.match(s)
+        if m_ps:
+            pnum, ref = m_ps.group(1), m_ps.group(2)
+            for pin in ctx.sch_pins:
+                if (
+                    ref in pin.refs
+                    and pin.pin_num == pnum
+                    and any(
+                        math.hypot(x_mm - px, y_mm - py) <= tol for px, py in pin.points
+                    )
+                ):
+                    return True
+            return False
+        m_po = _ERC_PIN_ONLY_RE.match(s)
+        if m_po:
+            pnum = m_po.group(1)
+            for pin in ctx.sch_pins:
+                if pin.pin_num == pnum and any(
+                    math.hypot(x_mm - px, y_mm - py) <= tol for px, py in pin.points
+                ):
+                    return True
+            return any(
+                math.hypot(x_mm - lx, y_mm - ly) <= tol
+                for _, lx, ly, _ in ctx.sch_labels
+            )
+        return any(
+            math.hypot(x_mm - lx, y_mm - ly) <= tol for _, lx, ly, _ in ctx.sch_labels
+        )
+
+    if not ctx.has_board:
+        return False
+
+    pos_tol = 0.02
+    edge_mode = vtype in ("creepage", "solder_mask_bridge")
+
+    # 1. Pads
+    pad_info = _parse_pad_desc(s)
+    if pad_info is not None:
+        pad_num, net, ref = pad_info
+        for pad in ctx.pads:
+            if ref is not None and pad.ref != ref:
+                continue
+            if pad_num is not None and pad_num != "" and pad.pad_num != pad_num:
+                continue
+            if net is not None and pad.net != net:
+                continue
+            if uid is not None and pad.uuid is not None and pad.uuid != uid:
+                continue
+            tol = (pad.radius + 0.05) if edge_mode else pos_tol
+            if math.hypot(x_mm - pad.x, y_mm - pad.y) <= tol:
+                return True
+        return False
+
+    # 2. Vias
+    if _VIA_PREFIX_RE.match(s):
+        net = _extract_net_name(s)
+        for via in ctx.vias:
+            if net is not None and via.net != net:
+                continue
+            if uid is not None and via.uuid is not None and via.uuid != uid:
+                continue
+            tol = (via.radius + 0.05) if edge_mode else pos_tol
+            if math.hypot(x_mm - via.x, y_mm - via.y) <= tol:
+                return True
+        return False
+
+    # 3. Tracks
+    if _TRACK_PREFIX_RE.match(s):
+        net = _extract_net_name(s)
+        for trk in ctx.tracks:
+            if net is not None and trk.net != net:
+                continue
+            if uid is not None and trk.uuid is not None and trk.uuid != uid:
+                continue
+            tol = trk.width / 2.0 + 0.05
+            if (
+                _point_to_segment_dist(x_mm, y_mm, trk.x1, trk.y1, trk.x2, trk.y2)
+                <= tol
+            ):
+                return True
+        return False
+
+    # 4. Arcs
+    if _ARC_PREFIX_RE.match(s):
+        net = _extract_net_name(s)
+        for arc in ctx.arcs:
+            if net is not None and arc.net != net:
+                continue
+            if uid is not None and arc.uuid is not None and arc.uuid != uid:
+                continue
+            tol = arc.width / 2.0 + 0.05
+            if _point_near_arc(x_mm, y_mm, arc, tol):
+                return True
+        return False
+
+    # 5. Zones / teardrops / rule areas
+    if _ZONE_PREFIX_RE.match(s):
+        net = _extract_net_name(s)
+        margin = 0.2
+        for z in ctx.zones:
+            if net is not None and z.net != net:
+                continue
+            if uid is not None and z.uuid is not None and z.uuid != uid:
+                continue
+            if (
+                z.xmin - margin <= x_mm <= z.xmax + margin
+                and z.ymin - margin <= y_mm <= z.ymax + margin
+            ):
+                return True
+        return False
+
+    # 6. Footprints
+    m_fp = _FOOTPRINT_PREFIX_RE.match(s)
+    if m_fp:
+        ref = m_fp.group(1)
+        for fp in ctx.footprints:
+            if fp.ref != ref:
+                continue
+            if uid is not None and fp.uuid is not None and fp.uuid != uid:
+                continue
+            if math.hypot(x_mm - fp.x, y_mm - fp.y) <= (0.5 if edge_mode else pos_tol):
+                return True
+        return False
+
+    # 7. Graphic / copper shapes, mask openings, text, board edge
+    net = _extract_net_name(s)
+    margin = 0.5 if edge_mode else 0.05
+    for sh in ctx.shapes:
+        if net is not None and sh.net and sh.net != net:
+            continue
+        if uid is not None and sh.uuid is not None and sh.uuid != uid:
+            continue
+        if (
+            sh.xmin - margin <= x_mm <= sh.xmax + margin
+            and sh.ymin - margin <= y_mm <= sh.ymax + margin
+        ):
+            return True
+    if "Mask" in s:
+        for pad in ctx.pads:
+            tol = pad.radius + 0.5
+            if math.hypot(x_mm - pad.x, y_mm - pad.y) <= tol:
+                return True
+    return False
 
 
 def kicad_sexpr_kind(rel: str, text: str) -> str | None:

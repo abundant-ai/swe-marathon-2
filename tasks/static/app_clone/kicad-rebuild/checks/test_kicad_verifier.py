@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import types
 import zipfile
 import zlib
 from pathlib import Path
@@ -5535,12 +5536,64 @@ def test_drc_erc_report_item_schema_validation_before_normalising(tmp_path: Path
     u3 = "33333333-3333-3333-3333-333333333333"
     u4 = "44444444-4444-4444-4444-444444444444"
     u5 = "55555555-5555-5555-5555-555555555555"
+    ua = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    ub = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+    uc = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+
+    ref_dir = tmp_path / "exp_proj"
+    ref_dir.mkdir()
+    (ref_dir / "board.kicad_pcb").write_text(
+        "(kicad_pcb (version 20260101)\n"
+        '  (net 0 "")\n'
+        '  (net 1 "GND")\n'
+        '  (net 2 "VCC")\n'
+        '  (net 3 "HV")\n'
+        '  (footprint "Connector:PinHeader" (layer "F.Cu") (at 102.5 85.0)\n'
+        '    (property "Reference" "J1")\n'
+        f'    (pad "1" thru_hole circle (at 0 0) (size 1.6 1.6) (net 1 "GND") (uuid "{u1}"))\n'
+        "  )\n"
+        '  (footprint "Resistor:R_0603" (layer "F.Cu") (at 99.0 80.5)\n'
+        '    (property "Reference" "R1")\n'
+        f'    (pad "2" smd rect (at 0 0) (size 1.0 1.0) (net 1 "GND") (uuid "{ub}"))\n'
+        "  )\n"
+        '  (footprint "Package:SOIC" (layer "F.Cu") (at 50.5 50.0)\n'
+        '    (property "Reference" "U1")\n'
+        f'    (pad "1" smd rect (at 0 0) (size 1.0 1.0) (net 2 "VCC") (uuid "{u5}"))\n'
+        "  )\n"
+        f'  (segment (start 110.0 90.0) (end 122.3456 90.0) (width 0.25) (layer "F.Cu") (net 1) (uuid "{u2}"))\n'
+        f'  (segment (start 50.0 50.0) (end 53.0 50.0) (width 0.25) (layer "F.Cu") (net 1) (uuid "{uc}"))\n'
+        f'  (segment (start 10.0 20.0) (end 15.0 20.0) (width 0.25) (layer "F.Cu") (net 3) (uuid "{u3}"))\n'
+        f'  (via (at 115.0 92.25) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1) (uuid "{ua}"))\n'
+        '  (gr_rect (start 49.5 49.5) (end 51.5 50.5) (layer "F.Mask"))\n'
+        ")\n",
+        encoding="utf-8",
+    )
+    (ref_dir / "sheet.kicad_sch").write_text(
+        "(kicad_sch (version 20260101)\n"
+        "  (lib_symbols\n"
+        '    (symbol "power:GND"\n'
+        '      (symbol "GND_0_1"\n'
+        '        (pin power_in line (at 0 0 90) (length 0) (name "GND") (number "1"))\n'
+        "      )\n"
+        "    )\n"
+        "  )\n"
+        '  (symbol (lib_id "power:GND") (at 127.0 88.9 0)\n'
+        '    (property "Reference" "#PWR01")\n'
+        f'    (pin "1" (uuid "{u1}"))\n'
+        "  )\n"
+        '  (symbol (lib_id "power:GND") (at 150.0 40.0 0)\n'
+        '    (property "Reference" "#PWR02")\n'
+        f'    (pin "1" (uuid "{u2}"))\n'
+        "  )\n"
+        ")\n",
+        encoding="utf-8",
+    )
 
     def _cmp_json(exp_obj: dict, got_obj: dict, rel: str = "drc.json") -> str | None:
         eb = json.dumps(exp_obj, indent=2).encode()
         gp = tmp_path / f"rep_{time.time_ns()}.json"
         gp.write_bytes(json.dumps(got_obj, indent=2).encode())
-        return C.compare_file(eb, str(gp), rel, "/exp/proj", "/got/proj")
+        return C.compare_file(eb, str(gp), rel, str(ref_dir), "/got/proj")
 
     def _drc_report(unconn_items: list, bridge_items: list | None = None) -> dict:
         rep = {
@@ -5808,7 +5861,7 @@ def test_drc_erc_report_item_schema_validation_before_normalising(tmp_path: Path
     def _cmp_txt(exp_txt: str, got_txt: str) -> str | None:
         gp = tmp_path / f"rep_{time.time_ns()}.rpt"
         gp.write_text(got_txt, encoding="utf-8")
-        return C.compare_file(exp_txt.encode(), str(gp), "drc.rpt", "/e", "/g")
+        return C.compare_file(exp_txt.encode(), str(gp), "drc.rpt", str(ref_dir), "/g")
 
     exp_rpt = (
         "** Drc report for board.kicad_pcb **\n"
@@ -6074,13 +6127,52 @@ def test_progress_stripping_only_complete_stream_lines_not_files(tmp_path: Path)
 def test_drc_unconnected_items_reject_fabricated_origin_and_duplicate_endpoints(
     tmp_path: Path,
 ):
-    """AUD-02: DRC unconnected_items (both .rpt and JSON) must reject fabricated item
-    descriptions, duplicate endpoints, duplicate UUIDs, and degenerate (0, 0) endpoints
-    while preserving legitimate KiCad nondeterministic endpoint selection on the same net."""
+    """AUD-02: DRC unconnected_items (both .rpt and JSON) must reject swapped coordinates,
+    fabricated coordinates ((0, 0)/(0, 1)), fabricated descriptions, duplicate endpoints,
+    and duplicate UUIDs while accepting endpoint reordering and legitimate KiCad
+    nondeterministic endpoint selection validated against the actual board."""
     u1 = "11111111-1111-4111-8111-111111111111"
     u2 = "22222222-2222-4222-8222-222222222222"
     u3 = "33333333-3333-4333-8333-333333333333"
     u4 = "44444444-4444-4444-8444-444444444444"
+    u5 = "55555555-5555-4555-8555-555555555555"
+    u6 = "66666666-6666-4666-8666-666666666666"
+    u7 = "77777777-7777-4777-8777-777777777777"
+
+    # Trusted reference board containing R4 (pad 2 at 100,85), R2 (pad 1 at 50,45),
+    # J1 (pad 1 at 112.5,70 via 90-deg footprint rotation), U1 (pad 3 at 120,75),
+    # a track on GND, a via on GND, and a zone on GND.
+    ref_dir = tmp_path / "ref_board"
+    ref_dir.mkdir()
+    (ref_dir / "board.kicad_pcb").write_text(
+        "(kicad_pcb (version 20260101)\n"
+        '  (net 0 "")\n'
+        '  (net 1 "GND")\n'
+        '  (footprint "R:R_0603" (layer "F.Cu") (at 100 85)\n'
+        '    (property "Reference" "R4")\n'
+        f'    (pad "2" smd rect (at 0 0) (size 1 1) (net 1 "GND") (uuid "{u1}"))\n'
+        "  )\n"
+        '  (footprint "R:R_0603" (layer "B.Cu") (at 50 45)\n'
+        '    (property "Reference" "R2")\n'
+        f'    (pad "1" smd rect (at 0 0) (size 1 1) (net 1 "GND") (uuid "{u2}"))\n'
+        "  )\n"
+        # Footprint at (110.5, 70) rotated +90 deg CCW with local pad at (0, 2) -> board (112.5, 70)
+        '  (footprint "Conn:Header" (layer "F.Cu") (at 110.5 70 90)\n'
+        '    (property "Reference" "J1")\n'
+        f'    (pad "1" thru_hole circle (at 0 2) (size 1.6 1.6) (net 1 "GND") (uuid "{u5}"))\n'
+        "  )\n"
+        '  (footprint "IC:QFN" (layer "F.Cu") (at 120 75)\n'
+        '    (property "Reference" "U1")\n'
+        f'    (pad "3" smd rect (at 0 0) (size 0.8 0.8) (net 1 "GND") (uuid "{u3}"))\n'
+        "  )\n"
+        f'  (segment (start 40.25 30.5) (end 48.25 30.5) (width 0.25) (layer "F.Cu") (net 1) (uuid "{u6}"))\n'
+        f'  (via (at 60.0 40.0) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1) (uuid "{u4}"))\n'
+        f'  (zone (net 1) (net_name "GND") (layer "F.Cu") (uuid "{u7}")\n'
+        "    (polygon (pts (xy 15 10) (xy 30 10) (xy 30 25) (xy 15 25)))\n"
+        "  )\n"
+        ")\n",
+        encoding="utf-8",
+    )
 
     # --- Text .rpt format ---
     hdr = (
@@ -6093,46 +6185,66 @@ def test_drc_unconnected_items_reject_fabricated_origin_and_duplicate_endpoints(
         + "    @(50 mm, 45 mm): Pad 1 [GND] of R2 on B.Cu\n"
     )
 
-    def _cmp_rpt(got_txt: str) -> str | None:
+    def _cmp_rpt(got_txt: str, exp_root: str = "/ref") -> str | None:
         gp = tmp_path / f"drc_{time.time_ns()}.rpt"
         gp.write_text(got_txt, encoding="utf-8")
-        return C.compare_file(gold_rpt.encode(), str(gp), "drc.rpt", "/ref", "/run")
+        return C.compare_file(gold_rpt.encode(), str(gp), "drc.rpt", exp_root, "/run")
 
-    # Legitimate KiCad nondeterministic endpoint selection on same net -> PASSES
-    assert (
-        _cmp_rpt(
-            hdr
-            + "    @(112.5000 mm, 70.0000 mm): PTH pad 1 [GND] of J1\n"
-            + "    @(40.2500 mm, 30.5000 mm): Track [GND] on F.Cu, length 8.0000 mm\n"
-        )
-        is None
+    # 1. Endpoint reordering (intact tuples) -> PASSES even without board file
+    reordered_rpt = (
+        hdr
+        + "    @(50 mm, 45 mm): Pad 1 [GND] of R2 on B.Cu\n"
+        + "    @(100 mm, 85 mm): Pad 2 [GND] of R4 on F.Cu\n"
     )
-    assert (
-        _cmp_rpt(
-            hdr
-            + "    @(80.0000 mm, 60.0000 mm): Via [GND] on F.Cu - B.Cu\n"
-            + "    @(20.0000 mm, 15.0000 mm): Zone [GND] on F.Cu\n"
-        )
-        is None
-    )
+    assert _cmp_rpt(reordered_rpt, "/ref") is None
+    assert _cmp_rpt(reordered_rpt, str(ref_dir)) is None
 
-    # Fabricated / degenerate / duplicate .rpt endpoints -> MUST FAIL
+    # 2. Legitimate KiCad nondeterministic endpoint selection on same net:
+    #    PASSES with trusted board context, FAILS standalone without board proof
+    alt_rpt_1 = (
+        hdr
+        + "    @(112.5000 mm, 70.0000 mm): PTH pad 1 [GND] of J1\n"
+        + "    @(40.2500 mm, 30.5000 mm): Track [GND] on F.Cu, length 8.0000 mm\n"
+    )
+    alt_rpt_2 = (
+        hdr
+        + "    @(60.0000 mm, 40.0000 mm): Via [GND] on F.Cu - B.Cu\n"
+        + "    @(20.0000 mm, 15.0000 mm): Zone [GND] on F.Cu\n"
+    )
+    assert _cmp_rpt(alt_rpt_1, str(ref_dir)) is None
+    assert _cmp_rpt(alt_rpt_2, str(ref_dir)) is None
+    assert _cmp_rpt(alt_rpt_1, "/ref") is not None
+
+    # 3. Swapped coords, fabricated (0, 0)/(0, 1), fabricated descriptions, duplicates:
+    #    MUST FAIL BOTH standalone AND with board context!
     bad_rpts = [
-        # Exact AUD-02 probe: duplicate fictitious item at (0, 0)
+        # AUD-02 retest probe: swapped coordinates on the exact same pad descriptions
+        hdr
+        + "    @(50 mm, 45 mm): Pad 2 [GND] of R4 on F.Cu\n"
+        + "    @(100 mm, 85 mm): Pad 1 [GND] of R2 on B.Cu\n",
+        # AUD-02 retest probe: distinct fabricated coordinates (0, 0) and (0, 1)
+        hdr
+        + "    @(0 mm, 0 mm): Pad 2 [GND] of R4 on F.Cu\n"
+        + "    @(0 mm, 1 mm): Pad 1 [GND] of R2 on B.Cu\n",
+        # Origin-only (0, 0) on both pads
+        hdr
+        + "    @(0 mm, 0 mm): Pad 2 [GND] of R4 on F.Cu\n"
+        + "    @(0 mm, 0 mm): Pad 1 [GND] of R2 on B.Cu\n",
+        # Original AUD-02 probe: duplicate fictitious item at (0, 0)
         hdr + "    @(0 mm, 0 mm): X [GND]\n" * 2,
         # Fabricated descriptions at distinct non-zero coordinates
         hdr
         + "    @(100 mm, 85 mm): junk [GND]\n"
         + "    @(50 mm, 45 mm): other [GND]\n",
+        # Non-existent pad name on real board
+        hdr
+        + "    @(100 mm, 85 mm): Pad 9 [GND] of FAKE on F.Cu\n"
+        + "    @(50 mm, 45 mm): Pad 1 [GND] of R2 on B.Cu\n",
         # Bare keyword missing pad identity / ref / layer
         hdr
         + "    @(100 mm, 85 mm): Pad [GND]\n"
         + "    @(50 mm, 45 mm): Pad 1 [GND] of R2 on B.Cu\n",
-        # Valid-looking pad descriptions but both collapsed to origin (0, 0)
-        hdr
-        + "    @(0 mm, 0 mm): Pad 2 [GND] of R4 on F.Cu\n"
-        + "    @(0 mm, 0 mm): Pad 1 [GND] of R2 on B.Cu\n",
-        # Valid-looking pad descriptions but coincident non-zero position
+        # Coincident non-zero position
         hdr
         + "    @(100 mm, 85 mm): Pad 2 [GND] of R4 on F.Cu\n"
         + "    @(100 mm, 85 mm): Pad 1 [GND] of R2 on B.Cu\n",
@@ -6140,12 +6252,14 @@ def test_drc_unconnected_items_reject_fabricated_origin_and_duplicate_endpoints(
         hdr + "    @(100 mm, 85 mm): Pad 2 [GND] of R4 on F.Cu\n" * 2,
     ]
     for bad in bad_rpts:
-        assert _cmp_rpt(bad) is not None, bad
+        assert _cmp_rpt(bad, "/ref") is not None, bad
+        assert _cmp_rpt(bad, str(ref_dir)) is not None, bad
 
     # --- JSON format ---
-    def _drc_json(items: list[dict]) -> dict:
+    def _drc_json(items: list[dict], units: str = "mm") -> dict:
         return {
             "$schema": "https://schemas.kicad.org/drc.v1.json",
+            "coordinate_units": units,
             "source": "board.kicad_pcb",
             "violations": [],
             "unconnected_items": [
@@ -6171,39 +6285,121 @@ def test_drc_unconnected_items_reject_fabricated_origin_and_duplicate_endpoints(
         },
     ]
 
-    def _cmp_json(items: list[dict]) -> str | None:
+    def _cmp_json(
+        items: list[dict], exp_root: str = "/ref", *, units: str = "mm"
+    ) -> str | None:
+        exp_items = gold_items
+        if units == "mils":
+            exp_items = [
+                {
+                    **it,
+                    "pos": {
+                        "x": round(it["pos"]["x"] / 0.0254, 4),
+                        "y": round(it["pos"]["y"] / 0.0254, 4),
+                    },
+                }
+                for it in gold_items
+            ]
         gp = tmp_path / f"drc_{time.time_ns()}.json"
-        gp.write_text(json.dumps(_drc_json(items), indent=2), encoding="utf-8")
+        gp.write_text(
+            json.dumps(_drc_json(items, units=units), indent=2), encoding="utf-8"
+        )
         return C.compare_file(
-            json.dumps(_drc_json(gold_items), indent=2).encode(),
+            json.dumps(_drc_json(exp_items, units=units), indent=2).encode(),
             str(gp),
             "drc.json",
-            "/ref",
+            exp_root,
             "/run",
         )
 
-    # Legitimate alternative real items on the same net -> PASSES
-    assert (
-        _cmp_json(
-            [
-                {
-                    "description": "SMD pad 3 [GND] of U1",
-                    "pos": {"x": 120.0, "y": 75.0},
-                    "uuid": u3,
-                },
-                {
-                    "description": "Through via [GND] on F.Cu - B.Cu",
-                    "pos": {"x": 60.0, "y": 40.0},
-                    "uuid": u4,
-                },
-            ]
-        )
-        is None
-    )
+    # 1. Endpoint reordering (intact tuples) -> PASSES standalone and with board
+    assert _cmp_json(gold_items[::-1], "/ref") is None
+    assert _cmp_json(gold_items[::-1], str(ref_dir)) is None
 
-    # Fabricated / degenerate / duplicate JSON endpoints -> MUST FAIL
+    # 2. Legitimate alternative real items on the same net (mm & mils):
+    #    PASSES with trusted board context, FAILS standalone without board proof
+    alt_json_items = [
+        {
+            "description": "SMD pad 3 [GND] of U1",
+            "pos": {"x": 120.0, "y": 75.0},
+            "uuid": u3,
+        },
+        {
+            "description": "Through via [GND] on F.Cu - B.Cu",
+            "pos": {"x": 60.0, "y": 40.0},
+            "uuid": u4,
+        },
+    ]
+    assert _cmp_json(alt_json_items, str(ref_dir)) is None
+    assert _cmp_json(alt_json_items, "/ref") is not None
+    alt_json_mils = [
+        {
+            **it,
+            "pos": {
+                "x": round(it["pos"]["x"] / 0.0254, 4),
+                "y": round(it["pos"]["y"] / 0.0254, 4),
+            },
+        }
+        for it in alt_json_items
+    ]
+    assert _cmp_json(alt_json_mils, str(ref_dir), units="mils") is None
+
+    # 3. Swapped coords, fabricated (0, 0)/(0, 1), fabricated descriptions, duplicate UUIDs:
+    #    MUST FAIL BOTH standalone AND with board context!
     bad_json_items = [
-        # Exact AUD-02 JSON probe: junk [GND] at (0, 0)
+        # AUD-02 retest probe: swapped coordinates with original UUIDs
+        [
+            {
+                "description": "Pad 2 [GND] of R4 on F.Cu",
+                "pos": {"x": 50.0, "y": 45.0},
+                "uuid": u1,
+            },
+            {
+                "description": "Pad 1 [GND] of R2 on B.Cu",
+                "pos": {"x": 100.0, "y": 85.0},
+                "uuid": u2,
+            },
+        ],
+        # Swapped coordinates even with fresh UUIDs
+        [
+            {
+                "description": "Pad 2 [GND] of R4 on F.Cu",
+                "pos": {"x": 50.0, "y": 45.0},
+                "uuid": u3,
+            },
+            {
+                "description": "Pad 1 [GND] of R2 on B.Cu",
+                "pos": {"x": 100.0, "y": 85.0},
+                "uuid": u4,
+            },
+        ],
+        # AUD-02 retest probe: fabricated distinct coordinates (0, 0) and (0, 1)
+        [
+            {
+                "description": "Pad 2 [GND] of R4 on F.Cu",
+                "pos": {"x": 0.0, "y": 0.0},
+                "uuid": u1,
+            },
+            {
+                "description": "Pad 1 [GND] of R2 on B.Cu",
+                "pos": {"x": 0.0, "y": 1.0},
+                "uuid": u2,
+            },
+        ],
+        # Fabricated distinct coordinates (0, 0) and (0, 1) with fresh UUIDs
+        [
+            {
+                "description": "Pad 2 [GND] of R4 on F.Cu",
+                "pos": {"x": 0.0, "y": 0.0},
+                "uuid": u3,
+            },
+            {
+                "description": "Pad 1 [GND] of R2 on B.Cu",
+                "pos": {"x": 0.0, "y": 1.0},
+                "uuid": u4,
+            },
+        ],
+        # Original AUD-02 JSON probe: junk [GND] at (0, 0)
         [
             {"description": "junk [GND]", "pos": {"x": 0.0, "y": 0.0}, "uuid": u3},
             {"description": "junk [GND]", "pos": {"x": 0.0, "y": 0.0}, "uuid": u4},
@@ -6271,7 +6467,61 @@ def test_drc_unconnected_items_reject_fabricated_origin_and_duplicate_endpoints(
         ],
     ]
     for bad in bad_json_items:
-        assert _cmp_json(bad) is not None, bad
+        assert _cmp_json(bad, "/ref") is not None, bad
+        assert _cmp_json(bad, str(ref_dir)) is not None, bad
+
+    # 4. End-to-end recorded.check() loads trusted rec.input board (never run.root)
+    board_bytes = (ref_dir / "board.kicad_pcb").read_bytes()
+    rec_dir = tmp_path / "rec_test"
+    rec_dir.mkdir()
+    rec, files_dir = _make_record(rec_dir, ["pcb", "drc"])
+
+    def _store_blob(data: bytes) -> str:
+        h = hashlib.sha256(data).hexdigest()
+        bp = files_dir / h[:2] / f"{h}.gz"
+        bp.parent.mkdir(parents=True, exist_ok=True)
+        bp.write_bytes(gzip.compress(data))
+        return h
+
+    board_h = _store_blob(board_bytes)
+    rpt_h = _store_blob(gold_rpt.encode())
+    rec.input = {"board.kicad_pcb": board_h}
+    rec.output = {"drc.rpt": rpt_h}
+    rec.checks = rec.check_names()
+
+    def _run_check(cand_rpt: str, *, poison_board: bytes | None = None) -> dict:
+        run_root = tmp_path / f"run_{time.time_ns()}"
+        run_root.mkdir()
+        (run_root / "board.kicad_pcb").write_bytes(
+            board_bytes if poison_board is None else poison_board
+        )
+        (run_root / "drc.rpt").write_text(cand_rpt, encoding="utf-8")
+        fake_run = types.SimpleNamespace(
+            rec=rec,
+            root=str(run_root),
+            home=str(run_root / "home"),
+            rc=0,
+            out=b"",
+            err=b"",
+            timed_out=False,
+            out_truncated=False,
+            err_truncated=False,
+            fs_error=None,
+            after={"board.kicad_pcb": board_h, "drc.rpt": "cand"},
+            written=lambda: {"drc.rpt": "cand"},
+            removed=list,
+        )
+        return R.check(fake_run)
+
+    # Legitimate alternative real pad/track from rec.input -> PASSES
+    assert _run_check(alt_rpt_1)["file drc.rpt"] is None
+    # Swapped coords -> FAILS even with rec.input board
+    assert _run_check(bad_rpts[0])["file drc.rpt"] is not None
+    # Forging run.root/board.kicad_pcb to move R4 to (0,0) CANNOT poison rec.input context
+    poisoned = board_bytes.replace(b"(at 100 85)", b"(at 0 0)").replace(
+        b"(at 50 45)", b"(at 0 1)"
+    )
+    assert _run_check(bad_rpts[1], poison_board=poisoned)["file drc.rpt"] is not None
 
 
 def test_glb_enforces_4byte_alignment_and_chunk_padding():
