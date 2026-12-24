@@ -2410,3 +2410,85 @@ def test_aud002_nonzero_mean_resolved_variation_rejects_flat_inverted_and_amplif
                     label,
                     res.mismatches,
                 )
+
+
+def test_v7_aud001_ascii_mixed_zero_pi_rejects_fixed_1e15_inflation(
+    tmp_path: Path,
+) -> None:
+    """AUD-001 (Probe #5): Printed integer zero inside a tiny-scale ASCII floating field
+    (such as molecular angular momentum pi ~ 1e-36) must not grant a fixed 1e-15 allowance."""
+    prefix = "0/lagrangian/moleculeCloud/pi"
+    key = f"{prefix}/-#1"
+    assert C.is_valid_tolerance_key(key, 2e-32)
+    hdr = (
+        "FoamFile {version 2.0; format ascii; class vectorField; object pi;}\n128\n(\n"
+    )
+
+    def write_pi(name: str, z_tok: str) -> Path:
+        p = tmp_path / name
+        body = "".join(
+            f"({i * 1e-36:g} {-i * 1e-36:g} {z_tok})\n" for i in range(1, 129)
+        )
+        p.write_text(hdr + body + ")\n")
+        return p
+
+    gold = write_pi("gold", "0")
+    inflated_1e16 = write_pi("cand_1e16", "1e-16")
+    inflated_1e33 = write_pi("cand_1e33", "1e-33")
+    tiny_ok = write_pi("cand_tiny", "1e-47")
+
+    # Exact match and sub-1e-12*g_max noise pass.
+    assert C.compare_file(gold, gold).ok
+    assert C.compare_file(gold, tiny_ok).ok
+    # 1e-16 inflation MUST fail both uncalibrated AND under calibrated tol=2e-32!
+    assert not C.compare_file(gold, inflated_1e16).ok
+    assert not C.compare_file(gold, inflated_1e16, {key: 2e-32}, prefix=prefix).ok
+    # Even 1e-33 (within elementwise 2e-32 tol, 10x above g_max) MUST fail norm inflation!
+    res_1e33 = C.compare_file(gold, inflated_1e33, {key: 2e-32}, prefix=prefix)
+    assert not res_1e33.ok
+    assert "norm inflated" in res_1e33.mismatches[0]
+
+
+def test_v7_aud002_stochastic_vector_field_rejects_dropped_component(
+    tmp_path: Path,
+) -> None:
+    """AUD-002 (Probe #7): Stochastic multi-component fields reject dropping an entire
+    varying axis (c[:, 2] = 0) while allowing genuinely constrained 2D axes and reseedings."""
+    prefix = "0/lagrangian/moleculeCloud/v"
+    key = f"{prefix}/-#1"
+    assert C.is_valid_tolerance_key(key, 20000.0)
+    rng = np.random.default_rng(7)
+    g = rng.normal(0.0, 375.0, size=(891, 3))
+    hdr = b"FoamFile {version 2.0; format binary; class vectorField; object v;}\n891("
+
+    def write_v(name: str, arr: np.ndarray) -> Path:
+        p = tmp_path / name
+        p.write_bytes(hdr + arr.astype("<f8").tobytes() + b")\n")
+        return p
+
+    gold = write_v("v_gold", g)
+    dropped_z = g.copy()
+    dropped_z[:, 2] = 0.0
+    res_drop = C.compare_file(
+        gold, write_v("v_drop_z", dropped_z), {key: 20000.0}, prefix=prefix
+    )
+    assert not res_drop.ok
+    assert "component 2 variation collapsed" in res_drop.mismatches[0]
+
+    # Independent 3D reseeding passes.
+    reseed = np.random.default_rng(99).normal(0.0, 375.0, size=(891, 3))
+    assert C.compare_file(
+        gold, write_v("v_reseed", reseed), {key: 20000.0}, prefix=prefix
+    ).ok
+
+    # Genuinely planar 2D field (reference z == 0 everywhere) still passes when z stays 0.
+    g_2d = g.copy()
+    g_2d[:, 2] = 0.0
+    c_2d = reseed.copy()
+    c_2d[:, 2] = 0.0
+    assert C.compare_file(
+        write_v("v_2d_gold", g_2d),
+        write_v("v_2d_cand", c_2d),
+        {key: 20000.0},
+        prefix=prefix,
+    ).ok

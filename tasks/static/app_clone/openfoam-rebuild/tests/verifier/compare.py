@@ -43,6 +43,8 @@ _COLLAPSE_MIN_SIG_RATIO = 0.25
 _COLLAPSE_MIN_GOLD_STD = 1e-9
 _COLLAPSE_NOISE_UNIT_MULT = 2.0
 _COLLAPSE_MIN_STD_RATIO = 0.05
+_COLLAPSE_MIN_COMP_ROWS = 16
+_COLLAPSE_MIN_COMP_STD_RATIO = 0.25
 _COLLAPSE_MAX_STD_RATIO = 2.5
 _COLLAPSE_MIN_CORR_SIZE = 32
 _COLLAPSE_MIN_CORR = -0.75
@@ -496,6 +498,49 @@ def _numbers(
                                         f"field variation inflated (std ratio {std_ratio:.3g})",
                                     )
                                     return
+                                if (
+                                    g_rows.ndim > 1
+                                    and g_rows.shape[0] >= _COLLAPSE_MIN_COMP_ROWS
+                                ):
+                                    g_2d = g_rows_s.reshape(g_rows.shape[0], -1)
+                                    if g_2d.shape[1] > 1:
+                                        g_col_std = g_2d.std(axis=0)
+                                        if c_scale == 0.0:
+                                            c_col_std = np.zeros_like(g_col_std)
+                                        else:
+                                            c_2d_unit = (c_rows / c_scale).reshape(
+                                                c_rows.shape[0], -1
+                                            )
+                                            with np.errstate(over="ignore"):
+                                                c_col_std = c_2d_unit.std(axis=0) * (
+                                                    c_scale / g_rows_max
+                                                )
+                                        col_floor = max(
+                                            resolved_std_floor, 0.05 * g_std
+                                        )
+                                        for comp_idx, (gs_c, cs_c) in enumerate(
+                                            zip(g_col_std, c_col_std)
+                                        ):
+                                            if gs_c > col_floor:
+                                                col_ratio = float(cs_c / gs_c)
+                                                if (
+                                                    not math.isfinite(col_ratio)
+                                                    or col_ratio
+                                                    < _COLLAPSE_MIN_COMP_STD_RATIO
+                                                ):
+                                                    res.fail(
+                                                        path,
+                                                        f"field component {comp_idx} variation collapsed "
+                                                        f"(std ratio {col_ratio:.3g})",
+                                                    )
+                                                    return
+                                                if col_ratio > _COLLAPSE_MAX_STD_RATIO:
+                                                    res.fail(
+                                                        path,
+                                                        f"field component {comp_idx} variation inflated "
+                                                        f"(std ratio {col_ratio:.3g})",
+                                                    )
+                                                    return
                 if n_sig_g >= _COLLAPSE_MIN_SIG_COUNT:
                     n_sig_c = int(np.count_nonzero(c_abs_s >= sig_thresh))
                     if (
@@ -586,6 +631,22 @@ def _walk(
             return
         if g.texts is not None:
             units = np.nan_to_num(g.texts)
+            if not g.is_int and g.data.size and bool(np.any(units == ff.FLOAT_ZERO)):
+                try:
+                    g_flt = np.asarray(g.data, dtype=float)
+                except OverflowError:
+                    g_flt = None
+                if g_flt is not None:
+                    g_abs_fin = np.abs(g_flt[np.isfinite(g_flt)])
+                    g_max = float(g_abs_fin.max()) if g_abs_fin.size else 0.0
+                    if g_max > 0.0:
+                        zero_mask = (g_flt == 0.0) & (units == ff.FLOAT_ZERO)
+                        if zero_mask.any():
+                            units = np.where(
+                                zero_mask,
+                                min(ff.FLOAT_ZERO, _BINARY_REL * g_max),
+                                units,
+                            )
             g_num: np.ndarray = g.data
             c_num: np.ndarray = c.data
             if c.texts is not None:
