@@ -846,6 +846,25 @@ _PLY_TYPES = {
 }
 
 
+_PLY_GENERATED_AT_RE = re.compile(
+    r"^(comment generated_at:.*?)"
+    r"(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])"
+    r"[T ](?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?"
+    r"(?:[+-](?:[01]\d|2[0-3]):?[0-5]\d|Z)?\Z"
+)
+
+
+def _normalise_ply_header_lines(lines: list[str]) -> list[str]:
+    """Normalise only KiCad's `comment generated_at:` ISO timestamp line in PLY headers,
+    keeping all other comments, format declarations, elements, and properties exact."""
+    return [
+        _PLY_GENERATED_AT_RE.sub(r"\1<DATE>", line)
+        if line.startswith("comment generated_at:")
+        else line
+        for line in lines
+    ]
+
+
 def compare_binary_ply(eb: bytes, gb: bytes) -> str | None:
     end = b"end_header\n"
     ie, ig = eb.find(end), gb.find(end)
@@ -854,9 +873,17 @@ def compare_binary_ply(eb: bytes, gb: bytes) -> str | None:
     if ie < 0:
         return "content differs"
     he, hg = eb[: ie + len(end)], gb[: ig + len(end)]
-    if he != hg:
-        return "PLY header differs"
     header = he.decode("ascii", "replace").splitlines()
+    if he != hg:
+        try:
+            he_txt = he.decode("ascii")
+            hg_txt = hg.decode("ascii")
+        except UnicodeDecodeError:
+            return "PLY header differs"
+        if (b"\r\n" in he) != (b"\r\n" in hg) or _normalise_ply_header_lines(
+            he_txt.splitlines()
+        ) != _normalise_ply_header_lines(hg_txt.splitlines()):
+            return "PLY header differs"
     order = "<" if any("binary_little_endian" in line for line in header) else ">"
     be, bg = eb[len(he) :], gb[len(hg) :]
     if len(be) != len(bg):
@@ -959,7 +986,7 @@ def compare_ascii_ply(expected: str, got: str) -> str | None:
     except ValueError:
         return "not an ASCII PLY file"
     he, hg = el[: ie + 1], gl[: ig + 1]
-    if he != hg:
+    if _normalise_ply_header_lines(he) != _normalise_ply_header_lines(hg):
         return "PLY header differs"
     if not any("format ascii" in line for line in he):
         return "not an ASCII PLY file"

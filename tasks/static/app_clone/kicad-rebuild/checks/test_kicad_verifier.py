@@ -12498,3 +12498,327 @@ def test_aud010_pad_array_multifilter_aa_passes_and_pad_edits_fail():
         bp = _to_png(bad_p16.resize((480, 270), Image.Resampling.LANCZOS))
         assert M.compare_image(p16_lanc, bp) is not None
         assert M.compare_image(bp, p16_lanc) is not None
+
+
+def test_oracle_stream_wxlog_reload_and_generated_headers(tmp_path: Path):
+    """Live KiCad 10.0.8 oracle parity: wxLog HH:MM:SS: prefixes and `Reload time` durations
+    normalise on streams only (never inside files), and stats/netlist timestamp headers
+    normalise without weakening body checks."""
+    # 1. wxLog stderr timestamps & Reload time stdout durations (stream-only)
+    assert (
+        C.compare_stream(
+            "00:13:02: Warning: Board outline is malformed.\n",
+            "13:12:52: Warning: Board outline is malformed.\n",
+            "/e",
+            "/g",
+            stream="stderr",
+        )
+        is None
+    )
+    assert (
+        N.normalise("13:12:52: Warning: x\n", "/e", is_stream=False, ext=".txt")
+        == "13:12:52: Warning: x\n"
+    )
+    assert (
+        C.compare_stream(
+            "Reload time 9.736 s\n",
+            "Reload time 1.024 s\n",
+            "/e",
+            "/g",
+            stream="stdout",
+        )
+        is None
+    )
+    assert (
+        N.normalise("Reload time 9.736 s\n", "/e", is_stream=False, ext=".txt")
+        == "Reload time 9.736 s\n"
+    )
+
+    # 2. Generated timestamp headers in stats.txt, net.allegro, net.cadstar, net.orcadpcb2
+    cases = [
+        (
+            "out/stats.txt",
+            "Board\n- Date: Fri Nov 27 23:03:26 2026\n- Pads: 12\n",
+            "Board\n- Date: Thu Dec 24 13:55:10 2026\n- Pads: 12\n",
+            "Board\n- Date: Thu Dec 24 13:55:10 2026\n- Pads: 99\n",
+        ),
+        (
+            "out/net.allegro",
+            "(Netlist\n(Date: 2026-11-27T23:04:21)\nR1\n)\n",
+            "(Netlist\n(Date: 2026-12-24T13:55:10)\nR1\n)\n",
+            "(Netlist\n(Date: 2026-12-24T13:55:10)\nR2\n)\n",
+        ),
+        (
+            "out/net.cadstar",
+            ".HEA\n.TIM 2026-11-27T23:04:19\n.APP KiCad\n",
+            ".HEA\n.TIM 2026-12-24T13:55:10\n.APP KiCad\n",
+            ".HEA\n.TIM 2026-12-24T13:55:10\n.APP Other\n",
+        ),
+        (
+            "out/net.orcadpcb2",
+            "( { EESchema Netlist Version 1.1 created  2026-11-27T23:04:22 }\n( 1 R1 )\n)\n",
+            "( { EESchema Netlist Version 1.1 created  2026-12-24T13:55:10 }\n( 1 R1 )\n)\n",
+            "( { EESchema Netlist Version 1.1 created  2026-12-24T13:55:10 }\n( 1 R9 )\n)\n",
+        ),
+    ]
+    for rel, exp, ok, bad in cases:
+        p = tmp_path / rel.replace("/", "_")
+        p.write_text(ok, encoding="utf-8")
+        assert C.compare_file(exp.encode(), str(p), rel, "/e", "/g") is None
+        p.write_text(bad, encoding="utf-8")
+        assert C.compare_file(exp.encode(), str(p), rel, "/e", "/g") is not None
+
+
+def test_oracle_ply_generated_at_header_timestamp(tmp_path: Path):
+    """KiCad 10.0.8 PLY exports embed `comment generated_at:comment <ISO>` in the header:
+    normalise only the ISO timestamp on that header line in both ASCII and binary PLY."""
+    asc_tpl = (
+        "ply\n"
+        "format ascii 1.0\n"
+        "comment pcb_name:comment {name}\n"
+        "comment generated_at:{gen}\n"
+        "element vertex 1\n"
+        "property float x\n"
+        "property float y\n"
+        "property float z\n"
+        "end_header\n"
+        "1.0 2.0 3.0\n"
+    )
+    e_asc = asc_tpl.format(name="board", gen="comment 2026-11-27T23:04:19")
+    g_asc = asc_tpl.format(name="board", gen="comment 2026-12-24T14:22:25")
+    bad_name = asc_tpl.format(name="other", gen="comment 2026-12-24T14:22:25")
+    bad_gen = asc_tpl.format(name="board", gen="comment tampered")
+    assert M.compare_ascii_ply(e_asc, g_asc) is None
+    assert M.compare_ascii_ply(e_asc, bad_name) is not None
+    assert M.compare_ascii_ply(e_asc, bad_gen) is not None
+
+    bin_hdr = (
+        "ply\n"
+        "format binary_little_endian 1.0\n"
+        "comment pcb_name:comment {name}\n"
+        "comment generated_at:{gen}\n"
+        "element vertex 1\n"
+        "property float x\n"
+        "end_header\n"
+    )
+    body = struct.pack("<f", 1.5)
+    e_bin = (
+        bin_hdr.format(name="board", gen="comment 2026-11-27T23:04:19").encode() + body
+    )
+    g_bin = (
+        bin_hdr.format(name="board", gen="comment 2026-12-24T14:22:25").encode() + body
+    )
+    b_bin = (
+        bin_hdr.format(name="other", gen="comment 2026-12-24T14:22:25").encode() + body
+    )
+    assert M.compare_binary_ply(e_bin, g_bin) is None
+    assert M.compare_binary_ply(e_bin, b_bin) is not None
+
+
+def test_oracle_drc_kicad10_zones_aliases_arcs_creepage_and_del_via(tmp_path: Path):
+    """Live KiCad 10.0.8 DRC parity for: (zone (net "...")), {slash} net escapes, custom
+    copper layer aliases, Track (arc) center positions, coincident F.Cu/B.Cu deleted-via
+    endpoints, and island-level creepage representative segments."""
+    u1 = "11111111-1111-4111-8111-111111111111"
+    u2 = "22222222-2222-4222-8222-222222222222"
+    u3 = "33333333-3333-4333-8333-333333333333"
+    u4 = "44444444-4444-4444-8444-444444444444"
+    u5 = "55555555-5555-4555-8555-555555555555"
+    u6 = "66666666-6666-4666-8666-666666666666"
+    u7 = "77777777-7777-4777-8777-777777777777"
+    u8 = "88888888-8888-4888-8888-888888888888"
+
+    board_txt = (
+        "(kicad_pcb (version 20260101)\n"
+        '  (layers (0 "F.Cu" signal "F_SIG.Cu") (2 "B.Cu" signal "bottom_layer"))\n'
+        '  (net 0 "") (net 1 "GND") (net 2 "/VPP{slash}MCLR") (net 3 "/L") (net 4 "/N")\n'
+        '  (footprint "R:R" (layer "F.Cu") (at 10 10) (property "Reference" "R1")\n'
+        f'    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "GND") (uuid "{u1}")))\n'
+        '  (footprint "R:R" (layer "F.Cu") (at 50 10) (property "Reference" "R2")\n'
+        f'    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "GND") (uuid "{u2}")))\n'
+        f'  (zone (net "GND") (layers "F.Cu" "B.Cu") (uuid "{u3}")\n'
+        "    (polygon (pts (xy 8 8) (xy 25 8) (xy 25 25) (xy 8 25)))\n"
+        '    (filled_polygon (layer "F.Cu") (pts (xy 9 9) (xy 24 9) (xy 24 24) (xy 9 24))))\n'
+        # Deleted-via coincident (30, 30) on F.Cu vs B.Cu with {slash} net + arc on B.Cu
+        f'  (segment (start 20 30) (end 30 30) (width 0.25) (layer "F.Cu") (net "/VPP{{slash}}MCLR") (uuid "{u4}"))\n'
+        f'  (segment (start 30 30) (end 41 30) (width 0.25) (layer "B.Cu") (net "/VPP{{slash}}MCLR") (uuid "{u5}"))\n'
+        f'  (arc (start 41 30) (mid 40.7071 30.7071) (end 40 31) (width 0.25) (layer "B.Cu") (net "/VPP{{slash}}MCLR") (uuid "{u6}"))\n'
+        # Creepage pair on /L vs /N: close segments at x=100..105, representative segment on /N extends to y=120
+        f'  (segment (start 100 100) (end 100 105) (width 0.5) (layer "F.Cu") (net "/L") (uuid "{u7}"))\n'
+        f'  (segment (start 105 100) (end 105 110) (width 0.5) (layer "F.Cu") (net "/N") (uuid "{u8}"))\n'
+        '  (segment (start 105 110) (end 118 110) (width 0.5) (layer "F.Cu") (net "/N"))\n'
+        ")\n"
+    )
+    ctx = N.build_report_context(boards=[("b.kicad_pcb", board_txt)])
+    assert ctx is not None
+    board = ctx.select_board("b.kicad_pcb")
+    assert board is not None
+
+    # 1. Custom copper layer alias + KiCad 10 zone net + Track (arc) center resolution
+    assert N.resolve_board_item(
+        "Pad 1 [GND] of R1 on F_SIG.Cu", 10.0, 10.0, u1, "unconnected_items", board
+    ) == ("pad", 0)
+    assert (
+        N.resolve_board_item(
+            "Pad 1 [GND] of R1 on B.Cu", 10.0, 10.0, u1, "unconnected_items", board
+        )
+        is None
+    )
+    assert N.resolve_board_item(
+        "Zone [GND] on F.Cu and B.Cu, priority 1",
+        15.0,
+        15.0,
+        u3,
+        "unconnected_items",
+        board,
+    ) == ("zone_poly", 0)
+    assert N.resolve_board_item(
+        "Track [/VPP/MCLR] on bottom_layer, length 10.0 mm",
+        30.0,
+        30.0,
+        u5,
+        "unconnected_items",
+        board,
+    ) == ("track", 1)
+    assert N.resolve_board_item(
+        "Track (arc) [/VPP/MCLR] on bottom_layer, length 1.57 mm",
+        40.0,
+        30.0,
+        u6,
+        "unconnected_items",
+        board,
+    ) == ("arc", 0)
+
+    # 2. Deleted-via coincident (30, 30) F.Cu vs B.Cu matches alternative endpoint on same islands
+    exp_drc = {
+        "$schema": "https://schemas.kicad.org/drc.v1.json",
+        "coordinate_units": "mm",
+        "source": "b.kicad_pcb",
+        "violations": [
+            {
+                "type": "creepage",
+                "description": "Creepage violation (rule 'mains1' creepage 10.0000 mm; actual 5.2000 mm)",
+                "severity": "error",
+                "items": [
+                    {
+                        "description": "Track [/L] on F_SIG.Cu, length 5.0 mm",
+                        "pos": {"x": 100.0, "y": 100.0},
+                        "uuid": u7,
+                    },
+                    {
+                        "description": "Track [/N] on F_SIG.Cu, length 10.0 mm",
+                        "pos": {"x": 105.0, "y": 100.0},
+                        "uuid": u8,
+                    },
+                ],
+            }
+        ],
+        "unconnected_items": [
+            {
+                "type": "unconnected_items",
+                "description": "Missing connection between items",
+                "severity": "error",
+                "items": [
+                    {
+                        "description": "Track [/VPP/MCLR] on F_SIG.Cu, length 10.0 mm",
+                        "pos": {"x": 30.0, "y": 30.0},
+                        "uuid": u4,
+                    },
+                    {
+                        "description": "Track [/VPP/MCLR] on bottom_layer, length 10.0 mm",
+                        "pos": {"x": 30.0, "y": 30.0},
+                        "uuid": u5,
+                    },
+                ],
+            }
+        ],
+    }
+    got_alt = json.loads(json.dumps(exp_drc))
+    # Representative further segment on /N island + arc on B.Cu island
+    got_alt["violations"][0]["items"][1] = {
+        "description": "Track [/N] on F_SIG.Cu, length 13.0 mm",
+        "pos": {"x": 118.0, "y": 110.0},
+        "uuid": "99999999-9999-4999-8999-999999999999",
+    }
+    got_alt["unconnected_items"][0]["items"][1] = {
+        "description": "Track (arc) [/VPP/MCLR] on bottom_layer, length 1.57 mm",
+        "pos": {"x": 40.0, "y": 30.0},
+        "uuid": u6,
+    }
+    gp = tmp_path / "drc_alt.json"
+    gp.write_text(json.dumps(got_alt), encoding="utf-8")
+    assert (
+        C.compare_file(
+            json.dumps(exp_drc).encode(),
+            str(gp),
+            "out/drc.json",
+            "/e",
+            "/g",
+            report_context_loader=lambda: ctx,
+        )
+        is None
+    )
+
+    # Negative: creepage actual > rule minimum (10.0 mm) MUST still fail
+    bad_creep = json.loads(json.dumps(exp_drc))
+    bad_creep["violations"][0]["description"] = (
+        "Creepage violation (rule 'mains1' creepage 10.0000 mm; actual 12.0000 mm)"
+    )
+    gp.write_text(json.dumps(bad_creep), encoding="utf-8")
+    assert (
+        C.compare_file(
+            json.dumps(exp_drc).encode(),
+            str(gp),
+            "out/drc.json",
+            "/e",
+            "/g",
+            report_context_loader=lambda: ctx,
+        )
+        is not None
+    )
+
+
+def test_oracle_easyeda_edge_cuts_arc_seam_healing(tmp_path: Path):
+    """EasyEDA Standard Edge.Cuts order-dependent outline seam snapping (n03804): open
+    mutual-pair seam <= 0.1 mm matches its exact midpoint-healed counterpart in both
+    directions, while an asymmetric shift beyond 1e-3 mm still fails."""
+
+    def _board(*arcs: tuple[float, float, float, float, float, float]) -> bytes:
+        body = "\n".join(
+            f"  (gr_arc (start {a[0]:.6f} {a[1]:.6f}) (mid {a[2]:.6f} {a[3]:.6f}) "
+            f'(end {a[4]:.6f} {a[5]:.6f}) (stroke (width 0.254) (type default)) (layer "Edge.Cuts"))'
+            for a in arcs
+        )
+        return (
+            '(kicad_pcb (version 20241229) (layers (0 "F.Cu" signal) (44 "Edge.Cuts" user)) '
+            f'(net 0 "")\n{body}\n)\n'
+        ).encode()
+
+    open_b = _board(
+        (169.7039, 115.9093, 169.709635, 115.910448, 169.7145, 115.9137),
+        (173.18, 112.3588, 172.138472, 114.873272, 169.624, 115.9148),
+    )
+    healed_b = _board(
+        (169.66395, 115.91205, 169.709635, 115.910448, 169.7145, 115.9137),
+        (173.18, 112.3588, 172.138472, 114.873272, 169.66395, 115.91205),
+    )
+    shifted_b = _board(
+        (169.66395, 115.91205, 169.709635, 115.910448, 169.7145, 115.9137),
+        (173.18, 112.3588, 172.138472, 114.873272, 169.680, 115.91205),
+    )
+    p = tmp_path / "seam.kicad_pcb"
+    p.write_bytes(healed_b)
+    assert (
+        C.compare_invariant_file(open_b, str(p), "out/board.kicad_pcb", "/e", "/g")
+        is None
+    )
+    p.write_bytes(open_b)
+    assert (
+        C.compare_invariant_file(healed_b, str(p), "out/board.kicad_pcb", "/e", "/g")
+        is None
+    )
+    p.write_bytes(shifted_b)
+    assert (
+        C.compare_invariant_file(healed_b, str(p), "out/board.kicad_pcb", "/e", "/g")
+        is not None
+    )

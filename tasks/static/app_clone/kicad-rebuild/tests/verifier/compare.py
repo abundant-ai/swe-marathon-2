@@ -1710,17 +1710,67 @@ def _arcs_match(a: tuple[float, ...], b: tuple[float, ...]) -> bool:
     return (sa * sa_other > 0.0) and (sb * sb_other > 0.0)
 
 
-def _match_arc_vectors(
+_EASYEDA_OUTLINE_SNAP_TOL = 0.1  # mm tolerance for KiCad EasyEDA Edge.Cuts seam healing
+
+
+def _snap_edge_cuts_arc_seams(
+    vecs: list[tuple[float, ...]],
+) -> list[tuple[float, ...]]:
+    """Canonically close open mutual-nearest-neighbor `Edge.Cuts` arc seams within
+    `_EASYEDA_OUTLINE_SNAP_TOL` to their pairwise midpoint, matching KiCad's
+    order-dependent EasyEDA board-outline gap-closing pass without relaxing arc
+    geometry tolerances."""
+    n = len(vecs)
+    if n < 2:
+        return vecs
+    endpoints = [
+        (i, slot, vecs[i][slot], vecs[i][slot + 1]) for i in range(n) for slot in (0, 4)
+    ]
+    open_eps: list[int] = []
+    for idx, (ai, _, ax, ay) in enumerate(endpoints):
+        closed = any(
+            bi != ai and _pt_close(ax, ay, bx, by, _EASYEDA_ARC_TOL)
+            for bi, _, bx, by in endpoints
+        )
+        if not closed:
+            open_eps.append(idx)
+    if len(open_eps) < 2:
+        return vecs
+    # Greedily pair open endpoints from different arcs within _EASYEDA_OUTLINE_SNAP_TOL
+    # by shortest distance and snap each matched open seam to its exact midpoint.
+    pairs: list[tuple[float, int, int]] = []
+    for a_i, idx in enumerate(open_eps):
+        ai, _, ax, ay = endpoints[idx]
+        for jdx in open_eps[a_i + 1 :]:
+            bi, _, bx, by = endpoints[jdx]
+            if bi == ai:
+                continue
+            d = math.hypot(ax - bx, ay - by)
+            if d <= _EASYEDA_OUTLINE_SNAP_TOL:
+                pairs.append((d, idx, jdx))
+    if not pairs:
+        return vecs
+    pairs.sort()
+    mutable = [list(v) for v in vecs]
+    snapped: set[int] = set()
+    changed = False
+    for _, idx, jdx in pairs:
+        if idx in snapped or jdx in snapped:
+            continue
+        ai, aslot, ax, ay = endpoints[idx]
+        bi, bslot, bx, by = endpoints[jdx]
+        mx, my = (ax + bx) / 2.0, (ay + by) / 2.0
+        mutable[ai][aslot], mutable[ai][aslot + 1] = mx, my
+        mutable[bi][bslot], mutable[bi][bslot + 1] = mx, my
+        snapped.add(idx)
+        snapped.add(jdx)
+        changed = True
+    return [tuple(v) for v in mutable] if changed else vecs
+
+
+def _match_arc_vectors_direct(
     exp_vecs: list[tuple[float, ...]], got_vecs: list[tuple[float, ...]]
 ) -> bool:
-    """True iff `exp_vecs` and `got_vecs` can be paired 1-to-1 as geometrically
-    equivalent circular arcs within `_EASYEDA_ARC_TOL`."""
-    if len(exp_vecs) != len(got_vecs):
-        return False
-    if not exp_vecs:
-        return True
-    if any(len(v) != 6 for v in exp_vecs) or any(len(v) != 6 for v in got_vecs):
-        return _match_coord_vectors(exp_vecs, got_vecs)
     if len(exp_vecs) == 1:
         return _arcs_match(exp_vecs[0], got_vecs[0])
     if len(exp_vecs) > _MAX_BIPARTITE_MATCH_SIZE:
@@ -1738,6 +1788,30 @@ def _match_arc_vectors(
             return False
         adj.append(nbrs)
     return _bipartite_match(adj, len(got_sorted))
+
+
+def _match_arc_vectors(
+    exp_vecs: list[tuple[float, ...]],
+    got_vecs: list[tuple[float, ...]],
+    *,
+    is_edge_cuts: bool = False,
+) -> bool:
+    """True iff `exp_vecs` and `got_vecs` can be paired 1-to-1 as geometrically
+    equivalent circular arcs within `_EASYEDA_ARC_TOL`."""
+    if len(exp_vecs) != len(got_vecs):
+        return False
+    if not exp_vecs:
+        return True
+    if any(len(v) != 6 for v in exp_vecs) or any(len(v) != 6 for v in got_vecs):
+        return _match_coord_vectors(exp_vecs, got_vecs)
+    if _match_arc_vectors_direct(exp_vecs, got_vecs):
+        return True
+    if is_edge_cuts and len(exp_vecs) >= 2:
+        snapped_exp = _snap_edge_cuts_arc_seams(exp_vecs)
+        snapped_got = _snap_edge_cuts_arc_seams(got_vecs)
+        if snapped_exp != exp_vecs or snapped_got != got_vecs:
+            return _match_arc_vectors_direct(snapped_exp, snapped_got)
+    return False
 
 
 def _resolve_footprint_for_invariants(
@@ -2296,7 +2370,11 @@ def compare_board_invariants(
             if not _match_groups(exp_groups[skel], got_groups[skel]):
                 return f"group member coordinates differ beyond {_EASYEDA_COORD_TOL} mm for {skel[:100]!r}"
         elif _is_arc_skeleton(skel):
-            if not _match_arc_vectors(exp_groups[skel], got_groups[skel]):
+            if not _match_arc_vectors(
+                exp_groups[skel],
+                got_groups[skel],
+                is_edge_cuts='(layer "Edge.Cuts")' in skel,
+            ):
                 return f"board item coordinates differ beyond {_EASYEDA_ARC_TOL} mm for {skel[:100]!r}"
         elif not _match_coord_vectors(exp_groups[skel], got_groups[skel]):
             return f"board item coordinates differ beyond {_EASYEDA_COORD_TOL} mm for {skel[:100]!r}"

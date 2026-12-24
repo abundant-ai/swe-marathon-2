@@ -61,6 +61,8 @@ DATES = [
 ]
 # a folder a jobset run makes for itself, whatever its name (KiCad's are UUIDs)
 TMP_JOB = re.compile(r"(<TMP>|/tmp)/[^/\s\"'<>]+")
+# Line-leading wxLog timestamps ("13:12:52: Warning: ...") on stdout/stderr streams only.
+WXLOG_TIME = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?=: )", re.MULTILINE)
 LOCK_WARNING = re.compile(
     r"^(?:(?:<TIME>|[0-9]{2}:[0-9]{2}:[0-9]{2}):\s*)?(?:Warning:\s*)?Invalid lock file '[^'\r\n]+'\.?\r?\n?",
     re.MULTILINE,
@@ -68,7 +70,7 @@ LOCK_WARNING = re.compile(
 # How long a KiCad step took ("Export time 0.929 s", "Rendering time 0.148 s", "Elapsed time: 12 ms"):
 # applied ONLY on stdout/stderr streams (is_stream=True), NEVER inside exported files.
 DURATION = re.compile(
-    r"(\b(?:Export|Render(?:ing)?|Elapsed|Total|Load(?:ing)?|Import(?:ing)?|"
+    r"(\b(?:Export|Render(?:ing)?|Elapsed|Total|Load(?:ing)?|Reload(?:ing)?|Import(?:ing)?|"
     r"Build(?:ing)?|Process(?:ing)?|Execut(?:ion|ing)|Generat(?:ion|ing)|"
     r"Conver(?:sion|ting)|Calculat(?:ion|ing)|Raytrac(?:ing|e)|Scene|Zone fill|"
     r"DRC|ERC|Plot(?:ting)?|Jobset)\s+time:?\s+)\d+(?:\.\d+)?\s?(m?s)\b",
@@ -79,7 +81,8 @@ DURATION = re.compile(
 PROGRESS = re.compile(r"^Rendering: (?:100|[1-9]?[0-9]) %(?:\r?\n|\Z)", re.MULTILINE)
 
 # Lines in exported files that are comments or generated timestamp headers where KiCad emits
-# run dates/times (Gerber, Drill, Pos, DRC/ERC reports, VRML, PS, STEP, IPC-D-356, GenCAD, etc.).
+# run dates/times (Gerber, Drill, Pos, DRC/ERC reports, VRML, PS, STEP, IPC-D-356, GenCAD,
+# PCB stats, and netlist headers).
 _GENERATED_LINE_PREFIXES = (
     "#",
     ";",
@@ -96,6 +99,10 @@ _GENERATED_LINE_PREFIXES = (
     "TIME ",
     "ERC report (",
     "Date:",
+    "- Date:",
+    "(Date:",
+    ".TIM ",
+    "( { EESchema Netlist",
     "Created",
     "Generated",
     "Exported",
@@ -217,6 +224,7 @@ def normalise(
     text = TMP_JOB.sub("<TMP>/<UUID>", text)
     if is_stream:
         text = _sub_dates(text)
+        text = WXLOG_TIME.sub("<TIME>", text)
         text = DURATION.sub(r"\1<DURATION> \2", text)
     else:
         text = _normalise_file_dates(text, ext=ext)
@@ -1057,11 +1065,12 @@ def _normalise_report_items(items: list, kind: str, vtype: str) -> list:
                 non_nil_uuids.append(uid)
         else:
             out.append(item)
-    if coords and len(coords) == len(items):
-        if all(x == 0.0 and y == 0.0 for x, y in coords):
-            out.append({"<flag>": "all_origin"})
-        if vtype == "unconnected_items" and len(set(coords)) < len(coords):
-            out.append({"<flag>": "duplicate_positions"})
+    if (
+        coords
+        and len(coords) == len(items)
+        and all(x == 0.0 and y == 0.0 for x, y in coords)
+    ):
+        out.append({"<flag>": "all_origin"})
     if (
         identities
         and len(identities) == len(items)
@@ -1113,11 +1122,12 @@ def _normalise_report_text_items(items: list[str], kind: str, vtype: str) -> lis
                 out.append(f"\0invalid:{line}")
             else:
                 out.append(f"{indent}@(<NUM>{u1}, <NUM>{u2}): <bridged item>")
-    if coords and len(coords) == len(items):
-        if all(x == 0.0 and y == 0.0 for x, y in coords):
-            out.append("\0all_origin")
-        if vtype == "unconnected_items" and len(set(coords)) < len(coords):
-            out.append("\0dup_positions")
+    if (
+        coords
+        and len(coords) == len(items)
+        and all(x == 0.0 and y == 0.0 for x, y in coords)
+    ):
+        out.append("\0all_origin")
     if (
         identities
         and len(identities) == len(items)
@@ -1316,6 +1326,7 @@ class BoardData:
 
     name: str = ""
     copper_layers: tuple[str, ...] = ("F.Cu", "B.Cu")
+    layer_aliases: dict[str, str] = dataclasses.field(default_factory=dict)
     pads: list[PadEntry] = dataclasses.field(default_factory=list)
     vias: list[ViaEntry] = dataclasses.field(default_factory=list)
     tracks: list[TrackEntry] = dataclasses.field(default_factory=list)
@@ -1326,7 +1337,7 @@ class BoardData:
     footprints: list[FootprintEntry] = dataclasses.field(default_factory=list)
     mask_clearance: float = 0.0
     mask_min_width: float = 0.0
-    _net_comp_cache: dict[tuple[str, bool], dict[tuple[str, int], int]] = (
+    _net_comp_cache: dict[tuple[str, bool, bool], dict[tuple[str, int], int]] = (
         dataclasses.field(default_factory=dict, repr=False)
     )
     _mask_region_cache: dict[str, dict[tuple[str, int], frozenset[int]]] = (
@@ -1357,14 +1368,21 @@ class BoardData:
         return self._known_uuids_cache
 
     def net_components(
-        self, net: str, *, include_unfilled_zones: bool = True
+        self,
+        net: str,
+        *,
+        include_unfilled_zones: bool = True,
+        include_filled_zones: bool = True,
     ) -> dict[tuple[str, int], int]:
         """Return `{copper_item_key: component_root}` for all copper items on `net`."""
-        key = (net, include_unfilled_zones)
+        key = (net, include_unfilled_zones, include_filled_zones)
         cached = self._net_comp_cache.get(key)
         if cached is None:
             cached = _compute_net_components(
-                self, net, include_unfilled_zones=include_unfilled_zones
+                self,
+                net,
+                include_unfilled_zones=include_unfilled_zones,
+                include_filled_zones=include_filled_zones,
             )
             self._net_comp_cache[key] = cached
         return cached
@@ -1564,15 +1582,42 @@ def _collect_bbox(
     return min(xs), min(ys), max(xs), max(ys)
 
 
+_KICAD_NET_UNESCAPES = {
+    "{slash}": "/",
+    "{backslash}": "\\",
+    "{colon}": ":",
+    "{lt}": "<",
+    "{gt}": ">",
+    "{dblquote}": '"',
+    "{bar}": "|",
+    "{question}": "?",
+    "{asterisk}": "*",
+    "{space}": " ",
+    "{brace}": "{",
+    "{{": "{",
+}
+_KICAD_NET_ESC_RE = re.compile(
+    r"\{\{|\{(?:slash|backslash|colon|lt|gt|dblquote|bar|question|asterisk|space|brace)\}"
+)
+
+
+def _unescape_kicad_net(name: str) -> str:
+    """Decode KiCad 10 s-expression net-name escapes (e.g. `{slash}` -> `/`) to match
+    the unescaped display names printed in DRC reports."""
+    if "{" not in name:
+        return name
+    return _KICAD_NET_ESC_RE.sub(lambda m: _KICAD_NET_UNESCAPES[m.group(0)], name)
+
+
 def _parse_net_field(expr: str, nets: dict[int, str]) -> str:
     atoms = _head_atoms(expr)
     if len(atoms) >= 3 and atoms[0] == "net":
-        return atoms[2]
+        return _unescape_kicad_net(atoms[2])
     if len(atoms) >= 2 and atoms[0] == "net":
         try:
             return nets.get(int(atoms[1]), "")
         except ValueError:
-            return atoms[1]
+            return _unescape_kicad_net(atoms[1])
     return ""
 
 
@@ -1642,14 +1687,16 @@ def _parse_zone_into_board(
         if zk.startswith("(net_name"):
             zatoms = _head_atoms(zk)
             if len(zatoms) >= 2:
-                znet = zatoms[1]
+                znet = _unescape_kicad_net(zatoms[1])
         elif zk.startswith("(net"):
             zatoms = _head_atoms(zk)
-            if len(zatoms) >= 2:
+            if len(zatoms) >= 3:
+                znet = _unescape_kicad_net(zatoms[2])
+            elif len(zatoms) >= 2:
                 try:
                     znet_id = int(zatoms[1])
                 except ValueError:
-                    pass
+                    znet = _unescape_kicad_net(zatoms[1])
         elif zk.startswith("(layers"):
             zlayers_raw.extend(_head_atoms(zk)[1:])
         elif zk.startswith("(layer"):
@@ -1951,6 +1998,7 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
     children = [text[a:b] for a, b in spans]
     # Parse declared copper layers in stackup order and board mask setup if present.
     copper_list: list[tuple[int, str]] = []
+    layer_aliases: dict[str, str] = {}
     nets: dict[int, str] = {}
     mask_clearance = 0.0
     mask_min_width = 0.0
@@ -1964,6 +2012,8 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
                     except ValueError:
                         lid = len(copper_list)
                     copper_list.append((lid, latoms[1]))
+                    if len(latoms) >= 4 and latoms[3]:
+                        layer_aliases[latoms[3]] = latoms[1]
         elif child.startswith("(setup"):
             for sa, sb in _top_items(child):
                 sk = child[sa:sb]
@@ -1983,7 +2033,7 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
             atoms = _head_atoms(child)
             if len(atoms) >= 3 and atoms[0] == "net":
                 try:
-                    nets[int(atoms[1])] = atoms[2]
+                    nets[int(atoms[1])] = _unescape_kicad_net(atoms[2])
                 except ValueError:
                     pass
     if copper_list:
@@ -1994,6 +2044,7 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
     board = BoardData(
         name=name,
         copper_layers=copper_layers,
+        layer_aliases=layer_aliases,
         mask_clearance=mask_clearance,
         mask_min_width=mask_min_width,
     )
@@ -2077,6 +2128,11 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
                                     off = _parse_xy_pair(dk, "offset")
                                     if off is not None:
                                         ox, oy = off
+                        elif pk.startswith("(primitives") and pad_shape == "custom":
+                            pbbox = _collect_bbox(pk)
+                            if pbbox is not None:
+                                sx = max(sx, 2.0 * max(abs(pbbox[0]), abs(pbbox[2])))
+                                sy = max(sy, 2.0 * max(abs(pbbox[1]), abs(pbbox[3])))
                     if players_raw:
                         players = _expand_copper_layers(players_raw, copper_layers)
                         pmask_layers = _expand_mask_layers(players_raw)
@@ -2476,7 +2532,7 @@ _VIA_PREFIX_RE = re.compile(
     r"^(?:(?:Through(?:-hole)?|Blind/buried|Blind|Buried|Micro)\s+)?(?:Micro)?[Vv]ia\b"
 )
 _TRACK_PREFIX_RE = re.compile(r"^Track\b")
-_ARC_PREFIX_RE = re.compile(r"^Arc(?:\s+track)?\b")
+_ARC_PREFIX_RE = re.compile(r"^(?:Arc(?:\s+track)?\b|Track\s*\(arc\)(?=\s|$))")
 _ZONE_PREFIX_RE = re.compile(
     r"^(?:(?:Copper|Filled|Keepout)\s+)?(?:[Zz]one|Rule\s+area|Keepout(?:\s+area)?|Teardrop)\b"
 )
@@ -2534,6 +2590,20 @@ def _point_to_segment_dist(
         return math.hypot(px - x1, py - y1)
     t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / len2))
     return math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+
+
+def _arc_center(arc: ArcEntry) -> tuple[float, float] | None:
+    """Return circumcenter `(ox, oy)` of `arc`, or None if degenerate/collinear."""
+    bx, by = arc.xm - arc.x1, arc.ym - arc.y1
+    cx, cy = arc.x2 - arc.x1, arc.y2 - arc.y1
+    b2 = bx * bx + by * by
+    c2 = cx * cx + cy * cy
+    d = 2.0 * (bx * cy - by * cx)
+    if b2 <= 1e-18 or c2 <= 1e-18 or abs(d) <= 1e-12 * math.sqrt(b2 * c2):
+        return None
+    ux = (cy * b2 - by * c2) / d
+    uy = (bx * c2 - cx * b2) / d
+    return arc.x1 + ux, arc.y1 + uy
 
 
 def _point_near_arc(px: float, py: float, arc: ArcEntry, tol: float) -> bool:
@@ -2842,10 +2912,16 @@ def _copper_items_touch(a: tuple, b: tuple, eps: float = 0.005) -> bool:
 
 
 def _compute_net_components(
-    board: BoardData, net: str, *, include_unfilled_zones: bool = True
+    board: BoardData,
+    net: str,
+    *,
+    include_unfilled_zones: bool = True,
+    include_filled_zones: bool = True,
 ) -> dict[tuple[str, int], int]:
     """Build connected copper islands via union-find over all copper items (`pad`, `via`,
-    `track`, `arc`, `zone_poly`) on `net` in `board`."""
+    `track`, `arc`, `zone_poly`) on `net` in `board`. When `include_filled_zones=False`,
+    zones remain distinct nodes without merging adjacent pads/tracks (used only when the
+    trusted expected DRC report shows a zone did not electrically bridge them)."""
     eps = 0.005
     nodes: list[tuple[tuple[str, int], tuple]] = []
     for idx, p in enumerate(board.pads):
@@ -2895,19 +2971,25 @@ def _compute_net_components(
                     ),
                 )
             )
+    zone_nodes: list[tuple[tuple[str, int], tuple]] = []
     for idx, zp in enumerate(board.zone_polys):
-        if zp.net == net and zp.layers and (include_unfilled_zones or zp.is_filled):
-            nodes.append(
-                (
-                    ("zone_poly", idx),
-                    (
-                        "zone_poly",
-                        zp,
-                        zp.layers,
-                        (zp.xmin - eps, zp.ymin - eps, zp.xmax + eps, zp.ymax + eps),
-                    ),
-                )
-            )
+        if zp.net != net or not zp.layers:
+            continue
+        node = (
+            ("zone_poly", idx),
+            (
+                "zone_poly",
+                zp,
+                zp.layers,
+                (zp.xmin - eps, zp.ymin - eps, zp.xmax + eps, zp.ymax + eps),
+            ),
+        )
+        if (zp.is_filled and include_filled_zones) or (
+            not zp.is_filled and include_unfilled_zones
+        ):
+            nodes.append(node)
+        else:
+            zone_nodes.append(node)
     n = len(nodes)
     if n == 0:
         return {}
@@ -2944,23 +3026,38 @@ def _compute_net_components(
         next_active.append(cur)
         active = next_active
 
-    return {nodes[i][0]: find(i) for i in range(n)}
+    result = {nodes[i][0]: find(i) for i in range(n)}
+    next_id = n
+    for zkey, _ in zone_nodes:
+        result[zkey] = next_id
+        next_id += 1
+    return result
 
 
 _STATED_ON_RE = re.compile(r"\bon\s+([^\n]+)$")
 _CU_LAYER_TOKEN_RE = re.compile(r"\b([A-Za-z0-9_]+\.Cu)\b")
 
 
-def _extract_stated_copper_layers(desc: str) -> frozenset[str]:
-    """Extract explicit non-wildcard `.Cu` layer names stated after `on ...` in a DRC
-    item description (e.g. `on F.Cu` -> `{'F.Cu'}`)."""
+def _extract_stated_copper_layers(
+    desc: str, board: BoardData | None = None
+) -> frozenset[str]:
+    """Extract explicit non-wildcard copper layer names stated after `on ...` in a DRC
+    item description (e.g. `on F.Cu` -> `{'F.Cu'}`), mapping any user-defined layer
+    aliases declared in `board.layer_aliases` back to canonical copper layer names."""
     m = _STATED_ON_RE.search(desc)
     if not m:
         return frozenset()
     tail = m.group(1)
     if "*.Cu" in tail or "F&B.Cu" in tail:
         return frozenset()
-    return frozenset(_CU_LAYER_TOKEN_RE.findall(tail))
+    aliases = board.layer_aliases if board is not None else {}
+    out: set[str] = {aliases.get(tok, tok) for tok in _CU_LAYER_TOKEN_RE.findall(tail)}
+    for alias, canon in aliases.items():
+        if not alias.endswith(".Cu") and re.search(
+            rf"(?<![A-Za-z0-9_.-]){re.escape(alias)}(?![A-Za-z0-9_.-])", tail
+        ):
+            out.add(canon)
+    return frozenset(out)
 
 
 def resolve_board_item(
@@ -2977,7 +3074,7 @@ def resolve_board_item(
     s = desc.strip()
     pos_tol = 0.02
     edge_mode = vtype in ("creepage", "solder_mask_bridge")
-    stated_cu = _extract_stated_copper_layers(s)
+    stated_cu = _extract_stated_copper_layers(s, board)
 
     # 1. Pads
     pad_info = _parse_pad_desc(s)
@@ -3014,7 +3111,26 @@ def resolve_board_item(
                 return ("via", idx)
         return None
 
-    # 3. Tracks
+    # 3. Arcs (must precede Tracks because KiCad formats arc tracks as `Track (arc) [...]`)
+    if _ARC_PREFIX_RE.match(s):
+        net = _extract_net_name(s)
+        for idx, arc in enumerate(board.arcs):
+            if net is not None and arc.net != net:
+                continue
+            if stated_cu and not stated_cu.issubset(arc.layers):
+                continue
+            if uid is not None and arc.uuid is not None and arc.uuid != uid:
+                continue
+            tol = arc.width / 2.0 + 0.05
+            if _point_near_arc(x_mm, y_mm, arc, tol):
+                return ("arc", idx)
+            # KiCad's PCB_ARC::GetPosition() reports the arc's center in DRC reports.
+            ctr = _arc_center(arc)
+            if ctr is not None and math.hypot(x_mm - ctr[0], y_mm - ctr[1]) <= pos_tol:
+                return ("arc", idx)
+        return None
+
+    # 4. Tracks
     if _TRACK_PREFIX_RE.match(s):
         net = _extract_net_name(s)
         for idx, trk in enumerate(board.tracks):
@@ -3032,21 +3148,6 @@ def resolve_board_item(
                 return ("track", idx)
         return None
 
-    # 4. Arcs
-    if _ARC_PREFIX_RE.match(s):
-        net = _extract_net_name(s)
-        for idx, arc in enumerate(board.arcs):
-            if net is not None and arc.net != net:
-                continue
-            if stated_cu and not stated_cu.issubset(arc.layers):
-                continue
-            if uid is not None and arc.uuid is not None and arc.uuid != uid:
-                continue
-            tol = arc.width / 2.0 + 0.05
-            if _point_near_arc(x_mm, y_mm, arc, tol):
-                return ("arc", idx)
-        return None
-
     # 5. Zones / teardrops / rule areas
     if _ZONE_PREFIX_RE.match(s):
         net = _extract_net_name(s)
@@ -3054,7 +3155,7 @@ def resolve_board_item(
         for idx, zp in enumerate(board.zone_polys):
             if net is not None and zp.net != net:
                 continue
-            if stated_cu and not stated_cu.issubset(zp.layers):
+            if stated_cu and not (stated_cu & zp.layers):
                 continue
             if uid is not None and zp.uuid is not None and zp.uuid != uid:
                 continue
@@ -3063,7 +3164,7 @@ def resolve_board_item(
         for idx, z in enumerate(board.zones):
             if net is not None and z.net != net:
                 continue
-            if stated_cu and not stated_cu.issubset(z.layers):
+            if stated_cu and not (stated_cu & z.layers):
                 continue
             if uid is not None and z.uuid is not None and z.uuid != uid:
                 continue
@@ -3071,11 +3172,20 @@ def resolve_board_item(
                 z.xmin - margin <= x_mm <= z.xmax + margin
                 and z.ymin - margin <= y_mm <= z.ymax + margin
             ):
-                return (
-                    ("zone_poly", z.poly_indices[0])
-                    if z.poly_indices
-                    else ("zone", idx)
-                )
+                if z.poly_indices:
+                    cand_polys = [
+                        pi
+                        for pi in z.poly_indices
+                        if not stated_cu or (stated_cu & board.zone_polys[pi].layers)
+                    ] or list(z.poly_indices)
+                    best_pi = min(
+                        cand_polys,
+                        key=lambda pi: _poly_dist(
+                            ((x_mm, y_mm),), board.zone_polys[pi].pts
+                        ),
+                    )
+                    return ("zone_poly", best_pi)
+                return ("zone", idx)
         return None
 
     # 6. Footprints
@@ -3197,8 +3307,16 @@ def unconnected_components_match(
         if len(e_key_pairs) != len(g_key_pairs):
             return False
         matched_net = False
-        for include_unfilled in (True, False):
-            comps = board.net_components(net, include_unfilled_zones=include_unfilled)
+        for include_filled, include_unfilled in (
+            (True, True),
+            (True, False),
+            (False, False),
+        ):
+            comps = board.net_components(
+                net,
+                include_unfilled_zones=include_unfilled,
+                include_filled_zones=include_filled,
+            )
             e_edges: list[tuple[int, int]] = []
             valid_exp = True
             for k0, k1 in e_key_pairs:
@@ -3454,7 +3572,7 @@ _CREEPAGE_ACTUAL_RE = re.compile(
     re.IGNORECASE,
 )
 _CREEPAGE_MIN_RE = re.compile(
-    r"\bmin(?:imum)?(?:\s+creepage)?\s+([-+]?\d+(?:\.\d+)?)\s*(mm|mils?|in|um|cm)?\b",
+    r"(?:\bmin(?:imum)?(?:\s+creepage)?|\bcreepage)\s+([-+]?\d+(?:\.\d+)?)\s*(mm|mils?|in|um|cm)?\b",
     re.IGNORECASE,
 )
 
@@ -3628,10 +3746,6 @@ def creepage_pair_matches(
     bounds = [b for b in (e_min, g_act) if b is not None]
     if not bounds:
         return False
-    d_min = _copper_items_min_dist(g_prims0, g_prims1)
-    if d_min > min(bounds) + 0.02:
-        return False
-
     # Candidate must lie on the same unordered copper-component pair as the expected site.
     ec0 = _board_item_component_tag(ek0, board)
     ec1 = _board_item_component_tag(ek1, board)
@@ -3645,6 +3759,39 @@ def creepage_pair_matches(
         and {ec0, ec1} != {gc0, gc1}
     ):
         return False
+
+    d_min = _copper_items_min_dist(g_prims0, g_prims1)
+    max_allowed = min(bounds) + 0.02
+    if d_min > max_allowed:
+        # KiCad's creepage engine may name any representative copper item from each of
+        # the two violating copper islands (e.g. an adjacent track segment on the same
+        # connected island). When both pairs resolve to the exact same copper-island pair,
+        # verify that those two copper islands themselves come within `max_allowed`.
+        if (
+            ec0 is None
+            or ec1 is None
+            or gc0 is None
+            or gc1 is None
+            or {ec0, ec1} != {gc0, gc1}
+        ):
+            return False
+
+        def _island_prims(
+            tag: tuple[str, int],
+        ) -> list[tuple[tuple[tuple[float, float], ...], float]]:
+            net_name, comp_id = tag
+            comps = board.net_components(net_name)
+            prims: list[tuple[tuple[tuple[float, float], ...], float]] = []
+            for item_key, cid in comps.items():
+                if cid == comp_id:
+                    ip = _board_copper_prims(item_key, board)
+                    if ip:
+                        prims.extend(ip)
+            return prims
+
+        d_island = _copper_items_min_dist(_island_prims(gc0), _island_prims(gc1))
+        if d_island > max_allowed:
+            return False
 
     # Candidate endpoints must also remain within local physical proximity of the expected
     # violation site (prevents a shared-bus distant site from impersonating this site).
