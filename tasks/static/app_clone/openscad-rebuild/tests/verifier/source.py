@@ -911,6 +911,11 @@ def _uses_qt_poly_ops_py(source: bytes) -> bool | None:
                             return True, False
                         if ft_b2:
                             exhaust_envs.append(body_env2)
+                const_true_while = (
+                    isinstance(stmt, ast.While)
+                    and isinstance(stmt.test, ast.Constant)
+                    and bool(stmt.test.value)
+                )
                 out_envs = list(loop_breaks)
                 if stmt.orelse:
                     else_env = _merge_envs(exhaust_envs)
@@ -922,9 +927,9 @@ def _uses_qt_poly_ops_py(source: bytes) -> bool | None:
                     )
                     if hit_e:
                         return True, False
-                    if ft_e:
+                    if ft_e and not const_true_while:
                         out_envs.append(else_env)
-                else:
+                elif not const_true_while:
                     out_envs.extend(exhaust_envs)
                 if not out_envs:
                     return False, False

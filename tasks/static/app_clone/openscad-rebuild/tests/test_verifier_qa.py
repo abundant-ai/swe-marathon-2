@@ -6606,6 +6606,12 @@ def test_aud002_source_allows_qrect_ops_with_qpainterpath_import(
         "        return QRect()\n"
         "    return a.united(b)\n"
         "\n"
+        "def repaint_while_true(b):\n"
+        "    while True:\n"
+        "        a = QRect(0, 0, 10, 10)\n"
+        "        break\n"
+        "    return a.united(b)\n"
+        "\n"
         "class Canvas:\n"
         "    def __init__(self) -> None:\n"
         "        self._dirty = QRectF(0.0, 0.0, 10.0, 10.0)\n"
@@ -6686,6 +6692,17 @@ def test_aud002_source_allows_qrect_ops_with_qpainterpath_import(
                 "        break\n"
                 "    else:\n"
                 "        return QRect()\n"
+                "    return a.united(b)\n"
+            ),
+        ),
+        (
+            "path_while_true.py",
+            (
+                "from PySide6.QtGui import QPainterPath\n"
+                "def f(b):\n"
+                "    while True:\n"
+                "        a = QPainterPath()\n"
+                "        break\n"
                 "    return a.united(b)\n"
             ),
         ),
