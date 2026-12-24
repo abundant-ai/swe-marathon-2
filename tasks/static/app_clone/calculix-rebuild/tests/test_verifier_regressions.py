@@ -5855,6 +5855,37 @@ class TestStageAMustFixRegressions(unittest.TestCase):
         self.assertFalse(ok_m, msg_m)
         self.assertIn("collapsed/merged", msg_m)
 
+        # (d) FRD rotated thin mesh translated along X/Z (D=900, h=0.001): h=H passes, h=0 and h=-H fail
+        def make_thin_frd_xz(h: float, d_off: float) -> bytes:
+            out_lines = []
+            for ln in head.split(b"\n"):
+                if ln.startswith(b" -1"):
+                    x, y, z = (float(ln[k:k + 12]) for k in (13, 25, 37))
+                    coords = b"".join(f"{v:12.5E}".encode("ascii") for v in (d_off + x - h * z, y, d_off + x + h * z))
+                    out_lines.append(ln[:13] + coords)
+                else:
+                    out_lines.append(ln)
+            return b"\n".join(out_lines) + b"    3C" + rest
+
+        g_frd_d = make_thin_frd_xz(0.001, 900.0)
+        self.assertTrue(compare.compare("block.frd", g_frd_d, g_frd_d)[0])
+        self.assertFalse(compare.compare("block.frd", g_frd_d, make_thin_frd_xz(0.0, 900.0))[0])
+        ok_fd_inv, msg_fd_inv = compare.compare("block.frd", g_frd_d, make_thin_frd_xz(-0.001, 900.0))
+        self.assertFalse(ok_fd_inv, msg_fd_inv)
+        self.assertIn("volume", msg_fd_inv)
+
+        # (e) VTU rotated thin mesh translated along X/Z (D=1e8, h=0.0005): h=H passes, h=0 and h=-H fail
+        def make_thin_vtu_xz(h: float, d_off: float) -> bytes:
+            coords = [a for z in (0.0, h) for x, y in quad for a in (d_off + x - z, y, d_off + x + z)]
+            return _make_sample_vtu(coords, list(range(8)))
+
+        g_vtu_d = make_thin_vtu_xz(0.0005, 1e8)
+        self.assertTrue(compare.compare("all.vtu", g_vtu_d, g_vtu_d)[0])
+        self.assertFalse(compare.compare("all.vtu", g_vtu_d, make_thin_vtu_xz(0.0, 1e8))[0])
+        ok_vd_inv, msg_vd_inv = compare.compare("all.vtu", g_vtu_d, make_thin_vtu_xz(-0.0005, 1e8))
+        self.assertFalse(ok_vd_inv, msg_vd_inv)
+        self.assertIn("volume", msg_vd_inv)
+
     def test_aud004_vtu_rejects_split_and_duplicate_points_or_cells_sections(self):
         unit_cube = (0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1)
         g = _make_sample_vtu([float(x) for x in unit_cube], list(range(8)))

@@ -1617,18 +1617,33 @@ def _solid_vol6_and_noise(
     return vol6, noise
 
 
+def _repr_half_ulp(val: float, repr_mode: str) -> float:
+    """True half-ULP rounding uncertainty of the stored coordinate representation."""
+    av = abs(val)
+    if av == 0.0:
+        return 0.0
+    if repr_mode == "frd5":
+        # Fixed 5-fractional-digit scientific format (%12.5E): 0.5 * 10^(floor(log10(|v|)) - 5)
+        return 0.5 * (10.0 ** (math.floor(math.log10(av)) - 5))
+    if repr_mode == "float64":
+        return 1e-15 * av
+    return 1e-7 * av
+
+
 def _check_elements_geometry(
     g_nodes: dict[int, tuple[float, float, float]],
     c_nodes: dict[int, tuple[float, float, float]],
     elems: list[tuple[int, str, list[int]]],
     *,
-    prec_rel: float,
+    repr_mode: str,
     label: str,
 ) -> str | None:
-    """Verify local element geometry using per-axis representation-precision error propagation:
-    1. Every distinct gold corner pair (i < j) must remain separated (catches collapsed edges and
-       merged non-adjacent corners, invariant to large orthogonal axis translations).
-    2. Non-degenerate 3D solid elements must preserve signed volume (no flattening or inversion)."""
+    """Verify local element geometry using exact coincidence checks and per-axis true
+    representation-precision error propagation:
+    1. Any pair of distinct gold element corners (dg > 0) must never become coincident (dc == 0),
+       and pairs above representation precision must not collapse (dc < 0.5 * dg).
+    2. Non-degenerate 3D solid elements above true representation ULP must preserve signed volume
+       (no zero-volume flattening or sign inversion)."""
     for eid, shape, nids in elems:
         nc = _SOLID_CORNERS.get(shape)
         if nc is not None:
@@ -1651,11 +1666,9 @@ def _check_elements_geometry(
             continue
         if any(not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)) for x, y, z in gp + cp):
             continue
-        # Per-axis coordinate rounding precision so large translation on one axis (e.g. Y=2e8)
-        # does not inflate noise bounds on orthogonal axes (X, Z).
-        ex = prec_rel * max((abs(x) for x, _, _ in gp), default=0.0)
-        ey = prec_rel * max((abs(y) for _, y, _ in gp), default=0.0)
-        ez = prec_rel * max((abs(z) for _, _, z in gp), default=0.0)
+        ex = max((_repr_half_ulp(x, repr_mode) for x, _, _ in gp), default=0.0)
+        ey = max((_repr_half_ulp(y, repr_mode) for _, y, _ in gp), default=0.0)
+        ez = max((_repr_half_ulp(z, repr_mode) for _, _, z in gp), default=0.0)
         n_c = len(corners)
         for u in range(n_c):
             gx0, gy0, gz0 = gp[u]
@@ -1665,29 +1678,33 @@ def _check_elements_geometry(
                 dy = gp[v][1] - gy0
                 dz = gp[v][2] - gz0
                 dg = math.sqrt(dx * dx + dy * dy + dz * dz)
-                if dg <= ZERO:
+                if dg == 0.0:
                     continue
-                edge_eps = 2.0 * (ex * abs(dx) + ey * abs(dy) + ez * abs(dz)) / dg
-                if dg > max(ZERO, 5.0 * edge_eps):
-                    dc = math.sqrt(
-                        (cp[v][0] - cx0) ** 2 + (cp[v][1] - cy0) ** 2 + (cp[v][2] - cz0) ** 2
+                dc = math.sqrt(
+                    (cp[v][0] - cx0) ** 2 + (cp[v][1] - cy0) ** 2 + (cp[v][2] - cz0) ** 2
+                )
+                if dc == 0.0:
+                    return (
+                        f"{label} element {eid} vertices collapsed/merged "
+                        f"(cand dist 0 vs gold {dg:.6g})"
                     )
-                    if dc < 0.5 * dg:
-                        return (
-                            f"{label} element {eid} vertices collapsed/merged "
-                            f"(cand dist {dc:.6g} vs gold {dg:.6g})"
-                        )
+                edge_eps = 2.0 * (ex * abs(dx) + ey * abs(dy) + ez * abs(dz)) / dg
+                if dg > max(ZERO, 2.0 * edge_eps) and dc < 0.5 * dg:
+                    return (
+                        f"{label} element {eid} vertices collapsed/merged "
+                        f"(cand dist {dc:.6g} vs gold {dg:.6g})"
+                    )
         if shape in _SOLID_TETS:
             vg, v_err = _solid_vol6_and_noise(shape, gp, ex, ey, ez)
             vc, _ = _solid_vol6_and_noise(shape, cp, ex, ey, ez)
-            vol_noise = max(ZERO ** 3, 5.0 * v_err)
-            if abs(vg) > vol_noise:
+            ulp_floor = max(ZERO ** 3, v_err)
+            if abs(vg) > ulp_floor:
                 if vc * vg <= 0.0:
                     return (
                         f"{label} element {eid} volume collapsed or inverted "
                         f"(cand {vc / 6.0:.6g} vs gold {vg / 6.0:.6g})"
                     )
-                if abs(vc - vg) > max(0.5 * abs(vg), 10.0 * vol_noise):
+                if abs(vc - vg) > max(0.5 * abs(vg), 10.0 * ulp_floor):
                     return (
                         f"{label} element {eid} volume distorted "
                         f"(cand {vc / 6.0:.6g} vs gold {vg / 6.0:.6g})"
@@ -1874,7 +1891,7 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
                 }
                 elem_err = _check_elements_geometry(
                     g_nodes, c_nodes, frd_elems,
-                    prec_rel=2e-6,
+                    repr_mode="frd5",
                     label="FRD mesh",
                 )
                 if elem_err:
@@ -2452,10 +2469,10 @@ def compare_vtu(gold: bytes, cand: bytes):
             shape = shape_info[0] if shape_info else "poly"
             vtu_elems.append((cid, shape, conn[start:end]))
             start = end
-        prec_rel = 1e-12 if dtype == "Float64" else 1e-6
+        repr_mode = "float64" if dtype == "Float64" else "float32"
         elem_err = _check_elements_geometry(
             g_nodes, c_nodes, vtu_elems,
-            prec_rel=prec_rel,
+            repr_mode=repr_mode,
             label=f"VTU Piece {pidx}",
         )
         if elem_err:
