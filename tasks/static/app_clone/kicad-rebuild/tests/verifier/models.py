@@ -2528,6 +2528,56 @@ def _displayed_image_size(im) -> tuple[int, int]:
     return w, h
 
 
+def _to_display_srgb_rgba(im) -> np.ndarray:
+    """Convert a loaded, EXIF-transposed Pillow image to display sRGB RGBA `float32`:
+    scales 16-bit grayscale (`I;16*`) across full 0..65535 -> 0..255 preserving 16-bit
+    transparency, and transforms any valid embedded ICC color profile to sRGB while
+    preserving the alpha channel separately."""
+    from PIL import Image, ImageCms
+
+    icc = im.info.get("icc_profile")
+    if im.mode.startswith("I;16"):
+        raw = np.asarray(im, dtype=np.float32)
+        trans = im.info.get("transparency")
+        if isinstance(trans, int):
+            alpha = np.where(raw == float(trans), 0.0, 255.0).astype(np.float32)
+        else:
+            alpha = np.full(raw.shape, 255.0, dtype=np.float32)
+        gray = np.clip(raw / 257.0, 0.0, 255.0)
+        rgba_arr = np.stack([gray, gray, gray, alpha], axis=-1)
+        if isinstance(icc, bytes) and icc:
+            try:
+                src_prof = ImageCms.ImageCmsProfile(io.BytesIO(icc))
+                dst_prof = ImageCms.createProfile("sRGB")
+                rgb_im = Image.fromarray(
+                    np.rint(rgba_arr[..., :3]).astype(np.uint8), mode="RGB"
+                )
+                rgb_srgb = ImageCms.profileToProfile(
+                    rgb_im, src_prof, dst_prof, outputMode="RGB"
+                )
+                if rgb_srgb is not None:
+                    rgba_arr[..., :3] = np.asarray(rgb_srgb, dtype=np.float32)
+            except (ImageCms.PyCMSError, OSError, ValueError):
+                return rgba_arr
+        return rgba_arr
+
+    rgba = im.convert("RGBA")
+    if isinstance(icc, bytes) and icc:
+        try:
+            src_prof = ImageCms.ImageCmsProfile(io.BytesIO(icc))
+            dst_prof = ImageCms.createProfile("sRGB")
+            rgb_srgb = ImageCms.profileToProfile(
+                rgba.convert("RGB"), src_prof, dst_prof, outputMode="RGB"
+            )
+            if rgb_srgb is not None:
+                out = np.asarray(rgba, dtype=np.float32).copy()
+                out[..., :3] = np.asarray(rgb_srgb, dtype=np.float32)
+                return out
+        except (ImageCms.PyCMSError, OSError, ValueError):
+            return np.asarray(rgba, dtype=np.float32)
+    return np.asarray(rgba, dtype=np.float32)
+
+
 def _image(
     data: bytes,
     *,
@@ -2535,9 +2585,10 @@ def _image(
     expected_size: tuple[int, int] | None = None,
     expected_frames: int | None = None,
 ) -> tuple[str | None, np.ndarray | None, tuple[int, int], int]:
-    """Decode a PNG or JPEG file into `(format, RGBA pixels, (width, height), n_frames)`.
-    Validates PNG chunk completeness, CRCs, and mandatory `IEND` on a separate pass before
-    decoding, applies EXIF orientation to match displayed dimensions and pixels, and checks
+    """Decode a PNG or JPEG file into `(format, display-sRGB RGBA pixels, (width, height),
+    n_frames)`. Validates PNG chunk completeness, CRCs, and mandatory `IEND` on a separate
+    pass before decoding, applies EXIF orientation to match displayed dimensions and pixels,
+    scales 16-bit grayscale properly, converts valid embedded ICC profiles to sRGB, and checks
     `expected_format`, `expected_frames`, and `expected_size` (accounting for possible 90°/270°
     EXIF axis swap) before allocating pixel buffers."""
     from PIL import Image, ImageOps
@@ -2565,7 +2616,7 @@ def _image(
             return fmt, None, size, n_frames
         im.load()
         im = ImageOps.exif_transpose(im)
-        return fmt, np.asarray(im.convert("RGBA"), dtype=np.float32), im.size, n_frames
+        return fmt, _to_display_srgb_rgba(im), im.size, n_frames
 
 
 def compare_image(eb: bytes, gb: bytes) -> str | None:

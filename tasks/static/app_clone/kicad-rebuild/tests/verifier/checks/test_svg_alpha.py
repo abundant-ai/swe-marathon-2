@@ -134,7 +134,7 @@ def _run_svg_export(
         os.makedirs(home)
         os.makedirs(tmp)
         _write_fixture(Path(root))
-        before = R.tree(root)
+        before = R.tree(root, ignore_transient=False)
         for sub in (root, out_dir, home, tmp):
             os.chmod(sub, 0o700)
         if uid is not None and gid is not None:
@@ -277,7 +277,7 @@ def _run_svg_export(
                 None,
             )
 
-        after = R.tree(root)
+        after = R.tree(root, ignore_transient=False)
         files_err = _check_project_tree_delta(before, after, _EXPECTED_REL_PATHS)
         root_res = Path(root).resolve()
         svgs: dict[str, bytes] = {}

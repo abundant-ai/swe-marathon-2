@@ -768,9 +768,94 @@ def _collect_js_scripts(
     return scripts
 
 
+_JS_SIMPLE_ESCAPES: dict[str, str] = {
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    "b": "\b",
+    "f": "\f",
+    "v": "\v",
+    "\\": "\\",
+    "'": "'",
+    '"': '"',
+    "`": "`",
+}
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+_OCT_DIGITS = frozenset("01234567")
+
+
+def _decode_js_string(script: str, start: int, quote: str) -> tuple[str, int]:
+    """Decode a JavaScript string literal starting at `script[start] == quote`,
+    properly handling standard escapes (`\\n`, `\\r`, `\\t`, `\\xHH`, `\\uHHHH`,
+    `\\u{...}`, octal, and line continuations)."""
+    n = len(script)
+    i = start + 1
+    out: list[str] = []
+    while i < n and script[i] != quote:
+        ch = script[i]
+        if ch != "\\":
+            out.append(ch)
+            i += 1
+            continue
+        i += 1
+        if i >= n:
+            break
+        esc = script[i]
+        if esc == "\r":
+            i += 2 if (i + 1 < n and script[i + 1] == "\n") else 1
+            continue
+        if esc in ("\n", "\u2028", "\u2029"):
+            i += 1
+            continue
+        if esc in _JS_SIMPLE_ESCAPES:
+            out.append(_JS_SIMPLE_ESCAPES[esc])
+            i += 1
+            continue
+        if (
+            esc == "x"
+            and i + 2 < n
+            and all(c in _HEX_DIGITS for c in script[i + 1 : i + 3])
+        ):
+            out.append(chr(int(script[i + 1 : i + 3], 16)))
+            i += 3
+            continue
+        if esc == "u":
+            if i + 1 < n and script[i + 1] == "{":
+                end_brace = script.find("}", i + 2)
+                if end_brace > i + 2 and all(
+                    c in _HEX_DIGITS for c in script[i + 2 : end_brace]
+                ):
+                    cp = int(script[i + 2 : end_brace], 16)
+                    if 0 <= cp <= 0x10FFFF:
+                        out.append(chr(cp))
+                        i = end_brace + 1
+                        continue
+            if i + 4 < n and all(c in _HEX_DIGITS for c in script[i + 1 : i + 5]):
+                out.append(chr(int(script[i + 1 : i + 5], 16)))
+                i += 5
+                continue
+        if esc in _OCT_DIGITS:
+            end_oct = i + 1
+            val = int(esc, 8)
+            while end_oct < n and end_oct < i + 3 and script[end_oct] in _OCT_DIGITS:
+                nxt = val * 8 + int(script[end_oct], 8)
+                if nxt > 255:
+                    break
+                val = nxt
+                end_oct += 1
+            out.append(chr(val))
+            i = end_oct
+            continue
+        out.append(esc)
+        i += 1
+    if i < n and script[i] == quote:
+        i += 1
+    return "".join(out), i
+
+
 def _tokenize_js(script: str) -> list[tuple[str, str]]:
-    """Tokenize JavaScript into `('code', token)` and `('str', unescaped_text)` units
-    while stripping `//` and `/* ... */` comments outside string literals."""
+    """Strip JavaScript `//` and `/* ... */` comments (respecting string literals) and
+    return a list of `("str", decoded_value)` and `("code", token)` units."""
     tokens: list[tuple[str, str]] = []
     n = len(script)
     i = 0
@@ -795,19 +880,8 @@ def _tokenize_js(script: str) -> list[tuple[str, str]]:
             continue
         if c in ("'", '"', "`"):
             _flush_code()
-            quote = c
-            i += 1
-            s_chars: list[str] = []
-            while i < n and script[i] != quote:
-                if script[i] == "\\" and i + 1 < n:
-                    s_chars.append(script[i + 1])
-                    i += 2
-                else:
-                    s_chars.append(script[i])
-                    i += 1
-            if i < n and script[i] == quote:
-                i += 1
-            tokens.append(("str", "".join(s_chars)))
+            decoded, i = _decode_js_string(script, i, c)
+            tokens.append(("str", decoded))
             continue
         code_buf.append(c)
         i += 1
@@ -819,7 +893,8 @@ def _tokenize_js(script: str) -> list[tuple[str, str]]:
             units.append(("str", val))
         else:
             for m in re.finditer(
-                r"[A-Za-z_$][A-Za-z0-9_$]*|[(){}.]|[^\sA-Za-z0-9_$(){}.]+", val
+                r"[A-Za-z_$][A-Za-z0-9_$]*|[(){}\[\],:.+]|[^\sA-Za-z0-9_$(){}\[\],:.+]+",
+                val,
             ):
                 units.append(("code", m.group(0)))
     return units
@@ -936,13 +1011,234 @@ def _collect_doc_js_display_funcs(
     return frozenset(display_funcs)
 
 
+def _parse_js_expr(
+    units: list[tuple[str, str]],
+    pos: int,
+    stop_tokens: frozenset[str],
+    depth: int = 0,
+) -> tuple[object, int]:
+    """Parse one JavaScript argument/value expression into Python `str`, `list`, `dict`,
+    or `None` (for opaque expressions), handling string `+` concatenation cleanly and
+    guaranteeing strict forward progress on malformed input."""
+    n = len(units)
+    if pos >= n:
+        return None, pos
+
+    def _skip_to_stop(i: int) -> int:
+        p = b = c = 0
+        while i < n:
+            uk, uv = units[i]
+            if uk == "code":
+                if p == 0 and b == 0 and c == 0 and uv in stop_tokens:
+                    break
+                if uv == "(":
+                    p += 1
+                elif uv == ")":
+                    if p > 0:
+                        p -= 1
+                elif uv == "[":
+                    b += 1
+                elif uv == "]":
+                    if b > 0:
+                        b -= 1
+                elif uv == "{":
+                    c += 1
+                elif uv == "}" and c > 0:
+                    c -= 1
+            i += 1
+        return i
+
+    if depth > 32:
+        end = _skip_to_stop(pos)
+        return None, max(end, pos + 1)
+
+    def _parse_primary(i: int) -> tuple[object, int]:
+        if i >= n:
+            return None, i
+        uk, uv = units[i]
+        if uk == "str":
+            return uv, i + 1
+        if uk == "code" and uv == "[":
+            i += 1
+            arr: list[object] = []
+            while i < n:
+                if units[i] == ("code", "]"):
+                    return arr, i + 1
+                if units[i] == ("code", ","):
+                    arr.append(None)
+                    i += 1
+                    continue
+                prev = i
+                val, i = _parse_js_expr(units, i, frozenset({",", "]"}), depth + 1)
+                arr.append(val)
+                if i < n and units[i] == ("code", ","):
+                    i += 1
+                elif i <= prev:
+                    i = prev + 1
+            return arr, i
+        if uk == "code" and uv == "{":
+            i += 1
+            obj: dict[str, object] = {}
+            while i < n:
+                if units[i] == ("code", "}"):
+                    return obj, i + 1
+                if units[i] == ("code", ","):
+                    i += 1
+                    continue
+                prev = i
+                if i + 1 < n and units[i + 1] == ("code", ":"):
+                    key = units[i][1]
+                    val, i = _parse_js_expr(
+                        units, i + 2, frozenset({",", "}"}), depth + 1
+                    )
+                    obj[key] = val
+                else:
+                    i = _skip_to_stop(i)
+                if i < n and units[i] == ("code", ","):
+                    i += 1
+                elif i <= prev:
+                    i = prev + 1
+            return obj, i
+        if uk == "code" and uv == "(":
+            val, i = _parse_js_expr(units, i + 1, frozenset({")"}), depth + 1)
+            if i < n and units[i] == ("code", ")"):
+                i += 1
+            return val, i
+        end = _skip_to_stop(i)
+        return None, end
+
+    val, pos = _parse_primary(pos)
+    while pos < n and units[pos] == ("code", "+"):
+        prev = pos
+        rhs, pos = _parse_primary(pos + 1)
+        if isinstance(val, str) and isinstance(rhs, str):
+            val = val + rhs
+        else:
+            val = None
+        if pos <= prev:
+            pos = prev + 1
+    if pos < n and not (units[pos][0] == "code" and units[pos][1] in stop_tokens):
+        pos = _skip_to_stop(pos)
+    return val, pos
+
+
+def _parse_js_call_args(
+    units: list[tuple[str, str]], arg_start: int
+) -> tuple[list[object], int] | None:
+    """Parse balanced arguments starting right after `(` and return `(args, next_idx)`."""
+    n = len(units)
+    i = arg_start
+    args: list[object] = []
+    while i < n:
+        if units[i] == ("code", ")"):
+            return args, i + 1
+        if units[i] == ("code", ","):
+            args.append(None)
+            i += 1
+            continue
+        prev = i
+        val, i = _parse_js_expr(units, i, frozenset({",", ")"}), 0)
+        args.append(val)
+        if i < n and units[i] == ("code", ","):
+            i += 1
+        elif i <= prev:
+            i = prev + 1
+    return None
+
+
+def _collect_menu_display_text(
+    obj: object, out: list[str], *, allow_cmsg: bool = False
+) -> None:
+    """Extract ONLY displayed labels from `popUpMenuEx` / menu entry objects (`cName`,
+    nested `oSubMenu`, and optionally `cMsg`), never `cReturn` or arbitrary keys."""
+    if isinstance(obj, str):
+        if obj.strip():
+            out.append(obj.strip())
+    elif isinstance(obj, dict):
+        cname = obj.get("cName")
+        if isinstance(cname, str) and cname.strip():
+            out.append(cname.strip())
+        if allow_cmsg:
+            cmsg = obj.get("cMsg")
+            if isinstance(cmsg, str) and cmsg.strip():
+                out.append(cmsg.strip())
+        sub = obj.get("oSubMenu")
+        if isinstance(sub, list):
+            for item in sub:
+                _collect_menu_display_text(item, out, allow_cmsg=allow_cmsg)
+    elif isinstance(obj, list):
+        for item in obj:
+            _collect_menu_display_text(item, out, allow_cmsg=allow_cmsg)
+
+
+def _collect_popupmenu_text(obj: object, out: list[str]) -> None:
+    """Extract displayed strings from `app.popUpMenu(...)` string / submenu array args."""
+    if isinstance(obj, str):
+        if obj.strip():
+            out.append(obj.strip())
+    elif isinstance(obj, list):
+        for item in obj:
+            _collect_popupmenu_text(item, out)
+
+
+def _extract_call_display_strings(
+    func_lower: str,
+    inv_kind: str,
+    args: list[object],
+) -> list[str]:
+    """Extract ONLY the user-visible displayed text from a parsed JS display call."""
+    if inv_kind == "call":
+        eff_args = args[1:]
+    elif inv_kind == "apply":
+        eff_args = args[1] if (len(args) >= 2 and isinstance(args[1], list)) else []
+    else:
+        eff_args = args
+
+    out: list[str] = []
+    if func_lower == "popupmenuex":
+        for a in eff_args:
+            _collect_menu_display_text(a, out)
+    elif func_lower == "alert":
+        if eff_args:
+            first = eff_args[0]
+            if isinstance(first, str) and first.strip():
+                out.append(first.strip())
+            elif isinstance(first, dict):
+                cmsg = first.get("cMsg")
+                if isinstance(cmsg, str) and cmsg.strip():
+                    out.append(cmsg.strip())
+    elif func_lower == "popupmenu":
+        for a in eff_args:
+            _collect_popupmenu_text(a, out)
+    else:
+        # Document-level display helper (e.g. KiCad 10's `ShM([["Reference = R1"], ...])`)
+        # or `execDialog`. For 2D entry tables `[[label, opt_return], ...]`, take ONLY
+        # index 0 (the visible label); for dicts take ONLY `cName`/`oSubMenu`/`cMsg`.
+        for a in eff_args:
+            if isinstance(a, str):
+                if a.strip():
+                    out.append(a.strip())
+            elif isinstance(a, dict):
+                _collect_menu_display_text(a, out, allow_cmsg=True)
+            elif isinstance(a, list):
+                non_none = [el for el in a if el is not None]
+                if non_none and all(isinstance(el, list) for el in non_none):
+                    for row in non_none:
+                        if row:
+                            _collect_menu_display_text(row[0], out, allow_cmsg=True)
+                else:
+                    _collect_menu_display_text(a, out, allow_cmsg=True)
+    return out
+
+
 def _extract_js_display_payload(
     script: str, display_funcs: frozenset[str] = _JS_DISPLAY_FUNCS
 ) -> str:
-    """Strip JavaScript `//` and `/* ... */` comments (respecting string literals) and
-    return ONLY the string/argument payloads actually passed to a popup/display call
-    (`popUpMenu`, `popUpMenuEx`, `alert`, `execDialog`, or a document-level wrapper
-    calling one of them, including via `.apply`/`.call`)."""
+    """Strip JavaScript `//` and `/* ... */` comments (respecting string literals and JS
+    escapes) and return ONLY the displayed string/menu-label payloads passed to a popup
+    or display call (`popUpMenu`, `popUpMenuEx`, `alert`, `execDialog`, or a document-level
+    wrapper calling one of them, including via `.apply`/`.call`). Return values (`cReturn`,
+    2D-entry return columns) and unrelated object keys are ignored."""
     units = _tokenize_js(script)
     payloads: list[str] = []
     u_len = len(units)
@@ -950,6 +1246,7 @@ def _extract_js_display_payload(
     while idx < u_len:
         kind, val = units[idx]
         arg_start = -1
+        inv_kind = "direct"
         if kind == "code" and val.lower() in display_funcs:
             if idx + 1 < u_len and units[idx + 1] == ("code", "("):
                 arg_start = idx + 2
@@ -960,24 +1257,17 @@ def _extract_js_display_payload(
                 and units[idx + 2][1].lower() in ("apply", "call")
                 and units[idx + 3] == ("code", "(")
             ):
+                inv_kind = units[idx + 2][1].lower()
                 arg_start = idx + 4
         if arg_start >= 0:
-            depth = 1
-            j = arg_start
-            arg_strs: list[str] = []
-            while j < u_len and depth > 0:
-                uk, uv = units[j]
-                if uk == "code" and uv == "(":
-                    depth += 1
-                elif uk == "code" and uv == ")":
-                    depth -= 1
-                elif uk == "str" and uv.strip():
-                    arg_strs.append(uv.strip())
-                j += 1
-            if depth == 0 and arg_strs:
-                payloads.append("\n".join(arg_strs))
-            idx = j
-            continue
+            parsed = _parse_js_call_args(units, arg_start)
+            if parsed is not None:
+                args, next_idx = parsed
+                arg_strs = _extract_call_display_strings(val.lower(), inv_kind, args)
+                if arg_strs:
+                    payloads.append("\n".join(arg_strs))
+                idx = next_idx
+                continue
         idx += 1
     return "\n".join(payloads)
 
@@ -1424,19 +1714,29 @@ class _ExportRun:
     pdf_bytes: bytes | None
 
 
+# Real KiCad 10.0.8 creates this single project-local preferences sidecar next to
+# `pdf_sem.kicad_pro` on schematic exports; clean-room implementations need not write it,
+# while every other file (`.history/...`, `*.lck`, `fp-info-cache`, other `.kicad_prl`,
+# etc.) is strictly rejected via complete unfiltered project snapshots.
+_OPTIONAL_PROJECT_SIDECARS = frozenset({"pdf_sem.kicad_prl"})
+
+
 def _check_project_tree_delta(
     before: dict[str, str],
     after: dict[str, str],
     expected_outputs: set[str] | frozenset[str],
+    optional_outputs: set[str] | frozenset[str] = _OPTIONAL_PROJECT_SIDECARS,
 ) -> str | None:
-    """Verify exact project file delta: only `expected_outputs` written, no inputs modified
-    or deleted, and no unexpected extra files created (mirroring `recorded.check`)."""
+    """Verify exact project file delta against complete unfiltered snapshots: only
+    `expected_outputs` (plus optional demonstrated project sidecar `pdf_sem.kicad_prl`)
+    written, no inputs modified or deleted, and no unexpected extra files created."""
+    allowed_written = set(expected_outputs) | set(optional_outputs)
     written = {rel: h for rel, h in after.items() if before.get(rel) != h}
     removed = sorted(set(before) - set(after))
     problems = [
         f"{rel}: written, but not by KiCad"
         for rel in sorted(written)
-        if rel not in expected_outputs
+        if rel not in allowed_written
     ]
     problems += [
         f"{rel}: missing" for rel in sorted(expected_outputs) if rel not in after
@@ -1509,7 +1809,7 @@ def _run_candidate_export(
         os.makedirs(home)
         os.makedirs(tmp)
         _write_fixture(Path(root))
-        before = R.tree(root)
+        before = R.tree(root, ignore_transient=False)
         for sub in (root, home, tmp):
             os.chmod(sub, 0o700)
         if uid is not None and gid is not None:
@@ -1652,7 +1952,7 @@ def _run_candidate_export(
                 "run directory missing or replaced with symlink",
                 None,
             )
-        after = R.tree(root)
+        after = R.tree(root, ignore_transient=False)
         files_err = _check_project_tree_delta(before, after, {out_rel})
         out_path = Path(root) / out_rel
         try:

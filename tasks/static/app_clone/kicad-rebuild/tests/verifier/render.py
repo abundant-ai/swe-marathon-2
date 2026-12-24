@@ -71,6 +71,9 @@ MIN_INK_COVERAGE = (
     0.85  # share of reference core ink (and connected strokes) covered within 1 px
 )
 MIN_BRIDGE_COVERAGE = 0.80  # share of continuous reference strokes (>= 3 px span) keeping >= 3 px continuity
+AA_SUM_REL = 0.25  # relative 3x3 integrated ink tolerance for subpixel antialiasing redistribution
+STROKE_COLOR_TOL = 24.0  # coverage-compensated chromatic ray tolerance (0-255) on core foreground strokes
+MAX_STROKE_COLOR_MISMATCH = 0.03  # share of matched core foreground pixels allowed to shift hue beyond STROKE_COLOR_TOL
 MAX_PAGE_PIXELS = 64_000_000  # safety cap when pages() is called without expected_sizes
 # The renderers parse submitted files; when the verifier runs as root they run as an
 # unprivileged user of their own on a private copy of the file. It is not the submission's user
@@ -288,13 +291,93 @@ def color_mismatch_map(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, int]:
     return bad, int(stable.sum())
 
 
+def _sum3x3(arr: np.ndarray) -> np.ndarray:
+    """Separable 3x3 sum over an (H, W, C) int32 array."""
+    h, w = arr.shape[:2]
+    p = np.pad(arr, ((1, 1), (1, 1), (0, 0)), mode="edge")
+    v = p[0:h, :] + p[1 : h + 1, :] + p[2 : h + 2, :]
+    return v[:, 0:w] + v[:, 1 : w + 1] + v[:, 2 : w + 2]
+
+
+def _env3x3_err(sa: np.ndarray, sb: np.ndarray) -> np.ndarray:
+    """Per-pixel max channel distance of `sa` outside the 3x3 min/max envelope of `sb`."""
+    h, w = sa.shape[:2]
+    p = np.pad(sb, ((1, 1), (1, 1), (0, 0)), mode="edge")
+    v_lo = np.minimum(p[0:h, :], np.minimum(p[1 : h + 1, :], p[2 : h + 2, :]))
+    v_hi = np.maximum(p[0:h, :], np.maximum(p[1 : h + 1, :], p[2 : h + 2, :]))
+    lo = np.minimum(v_lo[:, 0:w], np.minimum(v_lo[:, 1 : w + 1], v_lo[:, 2 : w + 2]))
+    hi = np.maximum(v_hi[:, 0:w], np.maximum(v_hi[:, 1 : w + 1], v_hi[:, 2 : w + 2]))
+    return np.maximum(np.maximum(0, lo - sa), np.maximum(0, sa - hi)).max(axis=-1)
+
+
+def _stroke_ray_bad_mask(
+    a: np.ndarray,
+    b: np.ndarray,
+    bg_a: np.ndarray,
+    bg_b: np.ndarray,
+    matched_core: np.ndarray,
+) -> np.ndarray:
+    """Return a boolean mask over `matched_core` pixels whose minimum coverage-compensated
+    chromatic error to any ink pixel of `b` within 1 px exceeds `STROKE_COLOR_TOL`.
+    Because blending foreground `fg` over background `bg` by coverage `alpha` produces
+    `pixel - bg = alpha * (fg - bg)`, subpixel antialiasing preserves the ray direction
+    from `bg` (ray error ~ 0) whereas coherent palette or hue shifts (such as dark red ->
+    gray or orange) deviate sharply from the ray. Evaluated strictly on `matched_core`
+    coordinates so sparse pages run in ~1 ms."""
+    h, w = a.shape[:2]
+    bad = np.zeros((h, w), dtype=bool)
+    ys, xs = np.nonzero(matched_core)
+    if not ys.size:
+        return bad
+    va = (a[ys, xs] - bg_a).astype(np.float32)
+    safe_n2 = np.maximum((va * va).sum(axis=-1), 1.0)
+    vb_pad = np.pad(
+        (b - bg_b).astype(np.float32), ((1, 1), (1, 1), (0, 0)), mode="edge"
+    )
+    diff_b_pad = np.pad(_diff(b, bg_b), ((1, 1), (1, 1)), mode="edge")
+    best = np.full(ys.size, 255.0, dtype=np.float32)
+    for dy in range(3):
+        yy = ys + dy
+        for dx in range(3):
+            xx = xs + dx
+            nb_vis = diff_b_pad[yy, xx] > CORE_INK_CAND
+            if not nb_vis.any():
+                continue
+            nb = vb_pad[yy, xx]
+            raw_d = np.abs(nb - va).max(axis=-1)
+            alpha = np.clip((nb * va).sum(axis=-1) / safe_n2, 0.25, 2.0)
+            ray_d = np.abs(nb - alpha[:, None] * va).max(axis=-1) / np.minimum(
+                alpha, 1.0
+            )
+            err = np.where(nb_vis, np.minimum(raw_d, ray_d), 255.0)
+            np.minimum(best, err, out=best)
+    bad[ys, xs] = best > STROKE_COLOR_TOL
+    return bad
+
+
 def mismatch_map(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, int]:
     """Drawn pixels (not background in either image) with no close match in the other image
-    within one pixel, and the number of drawn pixels."""
+    within one pixel, allowing subpixel antialiasing redistribution that preserves the local
+    3x3 integrated RGB ink vector, and the number of drawn pixels."""
     bg = _background(a)
-    drawn = (_diff(a, bg) > INK) | (_diff(b, bg) > INK)
-    bad = ((_nearest(a, b) > INK) | (_nearest(b, a) > INK)) & drawn
-    return bad, int(drawn.sum())
+    diff_a = _diff(a, bg)
+    diff_b = _diff(b, bg)
+    drawn = (diff_a > INK) | (diff_b > INK)
+    direct_bad = ((_nearest(a, b) > INK) | (_nearest(b, a) > INK)) & drawn
+    if not direct_bad.any():
+        return direct_bad, int(drawn.sum())
+    bg_i = bg.astype(np.int32)
+    sa = _sum3x3(bg_i - a.astype(np.int32))
+    sb = _sum3x3(bg_i - b.astype(np.int32))
+    mag = np.maximum(np.abs(sa).max(axis=-1), np.abs(sb).max(axis=-1))
+    tol = np.maximum(3 * INK, (mag * AA_SUM_REL).astype(np.int32))
+    aa_ok = (
+        (_env3x3_err(sa, sb) <= tol)
+        & (_env3x3_err(sb, sa) <= tol)
+        & (_max3x3(diff_a) > CORE_INK_CAND)
+        & (_max3x3(diff_b) > CORE_INK_CAND)
+    )
+    return direct_bad & ~aa_ok, int(drawn.sum())
 
 
 def _max3x3(d: np.ndarray) -> np.ndarray:
@@ -426,6 +509,21 @@ def compare_images(a: np.ndarray, b: np.ndarray, page: int = 1) -> str | None:
                 return (
                     f"page {page}: too little visible drawing "
                     f"({cov_bridge}/{n_bridge_a} continuous stroke pixels preserved)"
+                )
+        matched_core = core_a & _dilate3x3(diff_b > CORE_INK_CAND)
+        n_matched_core = int(matched_core.sum())
+        if n_matched_core >= MIN_INK_CHECK:
+            bad_stroke = _stroke_ray_bad_mask(a, b, bg_a, bg_b, matched_core)
+            stroke_share = float(bad_stroke.sum()) / n_matched_core
+            if stroke_share > MAX_STROKE_COLOR_MISMATCH:
+                return f"page {page}: {stroke_share:.1%} of foreground stroke colours differ"
+            worst_stroke = worst_block(bad_stroke)
+            if worst_stroke >= MAX_IN_BLOCK * 2:
+                y, x = np.unravel_index(np.argmax(bad_stroke), bad_stroke.shape)
+                return (
+                    f"page {page}: foreground stroke colour differs locally "
+                    f"({worst_stroke} pixels in a 2 mm square, first near "
+                    f"{x * 25.4 / DPI:.0f} mm, {y * 25.4 / DPI:.0f} mm)"
                 )
     bad_color, n_stable = color_mismatch_map(a, b)
     if n_stable:

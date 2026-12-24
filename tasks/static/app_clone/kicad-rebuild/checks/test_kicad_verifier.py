@@ -10345,3 +10345,430 @@ def test_aud13_json_decimal_exact_numeric_equivalence():
     assert C.compare_json('{"n": 1}', '{"n": 1.000}') is None
     assert C.compare_json('{"b": true}', '{"b": 1}') is not None
     assert C.compare_json('{"b": false}', '{"b": 0.0}') is not None
+
+
+def test_aud14_render_antialiasing_redistribution_passes_and_negatives_fail():
+    """AUD-14: Equivalent stroke geometry redistributed across adjacent pixels by subpixel
+    antialiasing (BOX, LANCZOS, 0.6/0.4 roll on 1-3 px strokes and real PDF pages) MUST
+    PASS, while broken, missing, dimmed, or shifted-by-2px strokes MUST FAIL."""
+    from PIL import Image, ImageDraw
+    from verifier.checks import test_pdf_semantics as PS
+
+    # Probe #22: 4000x3000 10px horizontal lines resized to 400x300 with NEAREST vs BOX/LANCZOS
+    im = Image.new("RGB", (4000, 3000), "white")
+    d = ImageDraw.Draw(im)
+    for y in range(20, 280, 10):
+        d.rectangle((200, (y - 0.4) * 10, 3799, (y + 0.6) * 10 - 1), fill="black")
+    near = np.asarray(im.resize((400, 300), Image.Resampling.NEAREST), np.int16)
+    for mode in (
+        Image.Resampling.NEAREST,
+        Image.Resampling.BOX,
+        Image.Resampling.LANCZOS,
+    ):
+        cand = np.asarray(im.resize((400, 300), mode), np.int16)
+        assert REN.compare_images(near, cand) is None
+
+    # Probe #21: 0.4-pixel ink-preserving redistribution on 1-3 px strokes MUST PASS;
+    # 50% dimming, missing 12px segment, and 2px shift MUST FAIL.
+    for width in (1, 2, 3):
+        ref = np.full((120, 200, 3), 255, dtype=np.int16)
+        for y in (20, 50, 80):
+            ref[y : y + width, 20:180] = (0, 0, 0)
+        aa_cand = np.rint(0.6 * ref + 0.4 * np.roll(ref, 1, axis=0)).astype(np.int16)
+        assert REN.compare_images(ref, aa_cand) is None
+
+        dim_cand = np.rint(0.5 * ref + 0.5 * 255).astype(np.int16)
+        assert REN.compare_images(ref, dim_cand) is not None
+
+    ref1 = np.full((120, 200, 3), 255, dtype=np.int16)
+    for y in (20, 50, 80):
+        ref1[y, 20:180] = (0, 0, 0)
+    missing_seg = ref1.copy()
+    missing_seg[50, 80:92] = 255
+    assert REN.compare_images(ref1, missing_seg) is not None
+
+    shift2 = np.roll(ref1, 2, axis=0)
+    assert REN.compare_images(ref1, shift2) is not None
+
+    # Probe #25: 0.6*a + 0.4*roll(a, 1) on BOTH supplied PDF reference pages MUST PASS.
+    for page in PS._load_pdf_reference_pages():
+        rolled_h = np.rint(0.6 * page + 0.4 * np.roll(page, 1, axis=1)).astype(np.int16)
+        rolled_v = np.rint(0.6 * page + 0.4 * np.roll(page, 1, axis=0)).astype(np.int16)
+        assert REN.compare_images(page, rolled_h) is None
+        assert REN.compare_images(page, rolled_v) is None
+
+
+def test_aud15_render_foreground_stroke_palette_shift_rejected():
+    """AUD-15: Coherent palette/hue shifts on schematic strokes (dark red -> near-gray or
+    orange, or global +(0, +64, -64) shift) MUST FAIL on BOTH supplied PDF reference pages,
+    while legitimate 1-px shifts and subpixel antialiasing MUST PASS."""
+    from verifier.checks import test_pdf_semantics as PS
+
+    for page in PS._load_pdf_reference_pages():
+        bg = REN._background(page)
+        red_mask = (page == (132, 0, 0)).all(2)
+        assert int(red_mask.sum()) > 5000
+
+        # Unchanged and 1-px shifted controls MUST PASS.
+        assert REN.compare_images(page, page.copy()) is None
+        assert REN.compare_images(page, np.roll(page, 1, axis=1)) is None
+
+        # Probe #19: dark red -> near-gray (72, 60, 60), orange (192, 60, 0), blue (0, 0, 255)
+        for bad_rgb in ((72, 60, 60), (192, 60, 0), (0, 0, 255)):
+            mut = page.copy()
+            mut[red_mask] = bad_rgb
+            assert REN.compare_images(page, mut) is not None
+
+        # Probe #17: shift every non-background pixel by (0, +64, -64) clipped to [0, 255]
+        mut17 = page.copy()
+        non_bg = (page != bg).any(2)
+        mut17[non_bg] = np.clip(
+            mut17[non_bg] + np.array([0, 64, -64], dtype=np.int16), 0, 255
+        )
+        assert REN.compare_images(page, mut17) is not None
+
+
+def test_pdf_js_payload_escape_decoding_and_displayed_only_extraction():
+    """coverage/pdf-js-payload: JS string escapes (\\n, \\x0a, \\u000a) must decode into
+    actual characters/newlines, and only displayed text (alert message, popUpMenuEx cName /
+    oSubMenu, ShM label column 0) may be extracted — never cReturn or unrelated fields."""
+    from verifier.checks import test_pdf_semantics as PS
+
+    case_default = PS.PDF_SEMANTICS_CASES[0]
+
+    def _pdf_with_js_streams(js1: str, js2: str, doc_js: str | None = None) -> bytes:
+        # Use PDF stream objects for /JS so backslashes reach _tokenize_js verbatim!
+        objs: list[tuple[int, bytes]] = [
+            (
+                1,
+                b"<< /Type /Catalog /Pages 2 0 R"
+                + (
+                    b" /Names << /JavaScript << /Names [(helper) 11 0 R] >> >>"
+                    if doc_js
+                    else b""
+                )
+                + b" >>",
+            ),
+            (2, b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>"),
+            (
+                3,
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Annots [5 0 R 7 0 R] >>",
+            ),
+            (
+                4,
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Annots [6 0 R 8 0 R] >>",
+            ),
+            (
+                5,
+                b"<< /Type /Annot /Subtype /Link /Rect [288 387 375 458] /Dest [4 0 R /FitB] >>",
+            ),
+            (
+                6,
+                b"<< /Type /Annot /Subtype /Link /Rect [125 434 145 440] /Dest [3 0 R /FitB] >>",
+            ),
+            (
+                7,
+                b"<< /Type /Annot /Subtype /Link /Rect [170 414 191 438] /A << /S /JavaScript /JS 9 0 R >> >>",
+            ),
+            (
+                8,
+                b"<< /Type /Annot /Subtype /Link /Rect [170 414 192 438] /A << /S /JavaScript /JS 10 0 R >> >>",
+            ),
+            (
+                9,
+                f"<< /Length {len(js1.encode())} >>\nstream\n{js1}\nendstream".encode(),
+            ),
+            (
+                10,
+                f"<< /Length {len(js2.encode())} >>\nstream\n{js2}\nendstream".encode(),
+            ),
+        ]
+        nxt = 11
+        if doc_js:
+            objs.append(
+                (
+                    nxt,
+                    f"<< /Length {len(doc_js.encode())} >>\nstream\n{doc_js}\nendstream".encode(),
+                )
+            )
+            nxt += 1
+        objs.append(
+            (
+                nxt,
+                f"<< /Author ({case_default.expected_author}) /Subject ({case_default.expected_subject}) >>".encode(),
+            )
+        )
+        return _finalize_classic_pdf(objs, root=1, info=nxt)
+
+    # 1. Positive: single multiline app.alert with escaped \n, \x0a, \u000a -> MUST PASS.
+    alert_r1 = (
+        'app.alert("Reference: R1\\nValue: 10k\\x0a'
+        f'Footprint: {PS.FOOTPRINT_VALUE}\\u000aMPN: {PS.ROOT_MPN_VALUE}");'
+    )
+    alert_r2 = (
+        'app.alert("Reference: R2\\n" + "Value: 4.7k\\n'
+        f'Footprint: {PS.FOOTPRINT_VALUE}\\nMPN: {PS.SUB_MPN_VALUE}");'
+    )
+    assert (
+        PS.verify_pdf_semantics_info(
+            PS.inspect_schematic_pdf(_pdf_with_js_streams(alert_r1, alert_r2)),
+            case_default,
+        )
+        is None
+    )
+
+    # 2. Positive: popUpMenuEx with visible cName + nested oSubMenu -> MUST PASS.
+    menu_r1 = (
+        "app.popUpMenuEx("
+        '{cName: "Reference = R1", cReturn: "ignored"}, '
+        '{cName: "Value = 10k"}, '
+        '{cName: "Details", oSubMenu: ['
+        f'{{cName: "Footprint = {PS.FOOTPRINT_VALUE}"}}, '
+        f'{{cName: "MPN = {PS.ROOT_MPN_VALUE}"}}]'
+        "});"
+    )
+    menu_r2 = (
+        "app.popUpMenuEx("
+        '{cName: "Reference = R2", cReturn: "ignored"}, '
+        '{cName: "Value = 4.7k"}, '
+        f'{{cName: "Footprint = {PS.FOOTPRINT_VALUE}"}}, '
+        f'{{cName: "MPN = {PS.SUB_MPN_VALUE}"}});'
+    )
+    assert (
+        PS.verify_pdf_semantics_info(
+            PS.inspect_schematic_pdf(_pdf_with_js_streams(menu_r1, menu_r2)),
+            case_default,
+        )
+        is None
+    )
+
+    # 3. Negative: popUpMenuEx with unrelated visible cName and properties ONLY in cReturn -> MUST FAIL.
+    creturn_r1 = (
+        'app.popUpMenuEx({cName: "Click me", cReturn: '
+        f'"Reference = R1\\nValue = 10k\\nFootprint = {PS.FOOTPRINT_VALUE}\\nMPN = {PS.ROOT_MPN_VALUE}"}});'
+    )
+    creturn_r2 = (
+        'app.popUpMenuEx({cName: "Click me", cReturn: '
+        f'"Reference = R2\\nValue = 4.7k\\nFootprint = {PS.FOOTPRINT_VALUE}\\nMPN = {PS.SUB_MPN_VALUE}"}});'
+    )
+    assert (
+        PS.verify_pdf_semantics_info(
+            PS.inspect_schematic_pdf(_pdf_with_js_streams(creturn_r1, creturn_r2)),
+            case_default,
+        )
+        is not None
+    )
+
+    # 4. Negative: app.alert with properties ONLY in non-message 4th argument -> MUST FAIL.
+    title_only_r1 = (
+        'app.alert("Click", 3, 0, '
+        f'"Reference: R1\\nValue: 10k\\nFootprint: {PS.FOOTPRINT_VALUE}\\nMPN: {PS.ROOT_MPN_VALUE}");'
+    )
+    assert (
+        PS.verify_pdf_semantics_info(
+            PS.inspect_schematic_pdf(_pdf_with_js_streams(title_only_r1, alert_r2)),
+            case_default,
+        )
+        is not None
+    )
+
+    # 5. Negative: KiCad ShM 2D table with properties ONLY in return column [1] -> MUST FAIL.
+    shm_def = "function ShM(a) { app.popUpMenuEx.apply(app, a); }"
+    shm_ret_r1 = (
+        f'ShM([["Click", "Reference = R1\\nValue = 10k\\n'
+        f'Footprint = {PS.FOOTPRINT_VALUE}\\nMPN = {PS.ROOT_MPN_VALUE}"]]);'
+    )
+    shm_ok_r2 = (
+        f'ShM([["Reference = R2"], ["Value = 4.7k"], '
+        f'["Footprint = {PS.FOOTPRINT_VALUE}"], ["MPN = {PS.SUB_MPN_VALUE}"]]);'
+    )
+    assert (
+        PS.verify_pdf_semantics_info(
+            PS.inspect_schematic_pdf(
+                _pdf_with_js_streams(shm_ret_r1, shm_ok_r2, doc_js=shm_def)
+            ),
+            case_default,
+        )
+        is not None
+    )
+
+
+def test_project_file_delta_catches_history_locks_and_extra_sidecars(
+    tmp_path: Path, monkeypatch
+):
+    """coverage/project-file-delta: Complete project snapshots must reject extra `.history`
+    files, leftover lock files (`~*.lck`), `fp-info-cache`, and unrelated `.kicad_prl` files
+    in dedicated PDF/SVG fixtures (and `.history`/`~*.lck` in recorded replays), while
+    allowing real KiCad's demonstrated `pdf_sem.kicad_prl` sidecar."""
+    from verifier.checks import test_pdf_semantics as PS
+    from verifier.checks import test_svg_alpha as SA
+
+    # 1. `recorded.tree` (even with ignore_transient=True) MUST NOT hide `.history` or `~*.lck`.
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / ".history").mkdir()
+    (proj / ".history" / "unrelated.txt").write_text("stray", encoding="utf-8")
+    (proj / "~proj.lck").write_text("lock", encoding="utf-8")
+    (proj / "fp-info-cache").write_text("cache", encoding="utf-8")
+    (proj / "proj.kicad_prl").write_text("{}", encoding="utf-8")
+
+    snap_replay = R.tree(str(proj))
+    assert ".history/unrelated.txt" in snap_replay
+    assert "~proj.lck" in snap_replay
+
+    snap_full = R.tree(str(proj), ignore_transient=False)
+    assert set(snap_full) == {
+        ".history/unrelated.txt",
+        "~proj.lck",
+        "fp-info-cache",
+        "proj.kicad_prl",
+    }
+
+    # 2. Dedicated SVG export: `.history/unrelated.txt`, `~pdf_sem.lck`, `fp-info-cache`,
+    #    and `other.kicad_prl` MUST FAIL `files`, while `pdf_sem.kicad_prl` MUST PASS.
+    for extra_rel, should_pass in (
+        (".history/unrelated.txt", False),
+        ("~pdf_sem.lck", False),
+        ("fp-info-cache", False),
+        ("other.kicad_prl", False),
+        ("pdf_sem.kicad_prl", True),
+    ):
+        script = tmp_path / f"svg_extra_{extra_rel.replace('/', '_')}.sh"
+        script.write_text(
+            "#!/bin/sh\n"
+            'mkdir -p svg_out "$(dirname ' + repr(extra_rel) + ')"\n'
+            'echo \'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>\' > svg_out/pdf_sem.svg\n'
+            'echo \'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>\' > svg_out/pdf_sem-SubSheet.svg\n'
+            f'printf "x" > {extra_rel!r}\n'
+            "echo \"Plotted to '$PWD/svg_out/pdf_sem.svg'.\"\n"
+            "echo \"Plotted to '$PWD/svg_out/pdf_sem-SubSheet.svg'.\"\n"
+            'echo "Done."\n',
+            encoding="utf-8",
+        )
+        script.chmod(0o755)
+        run = SA._run_svg_export(
+            str(script),
+            ["sch", "export", "svg", "-o", "svg_out", "pdf_sem.kicad_sch"],
+            tmp_path,
+            None,
+            None,
+            time.time() + 10.0,
+        )
+        if should_pass:
+            assert run.files_err is None, (
+                f"expected pass for {extra_rel}, got {run.files_err}"
+            )
+        else:
+            assert run.files_err is not None and extra_rel in run.files_err, (
+                f"expected failure mentioning {extra_rel}, got {run.files_err!r}"
+            )
+
+    # 3. Dedicated PDF export: `.history/unrelated.txt` and `~pdf_sem.lck` MUST FAIL `files`.
+    for extra_rel in (".history/unrelated.txt", "~pdf_sem.lck"):
+        script = tmp_path / f"pdf_extra_{extra_rel.replace('/', '_')}.sh"
+        script.write_text(
+            "#!/bin/sh\n"
+            'mkdir -p "$(dirname ' + repr(extra_rel) + ')"\n'
+            'printf "%PDF-1.4\\n%%EOF\\n" > schematic.pdf\n'
+            f'printf "x" > {extra_rel!r}\n',
+            encoding="utf-8",
+        )
+        script.chmod(0o755)
+        run = PS._run_candidate_export(
+            str(script),
+            ["sch", "export", "pdf", "-o", "schematic.pdf", "pdf_sem.kicad_sch"],
+            tmp_path,
+            None,
+            None,
+            time.time() + 10.0,
+        )
+        assert run.files_err is not None and extra_rel in run.files_err
+
+
+def test_aud16_16bit_grayscale_png_scaling_and_transparency():
+    """AUD-16: 16-bit grayscale PNGs must scale 0..65535 -> 0..255 (preserving 16-bit
+    transparency) rather than clipping values > 255 to 255."""
+    from PIL import Image
+
+    def _to_png(im: Image.Image, **kwargs) -> bytes:
+        buf = io.BytesIO()
+        im.save(buf, format="PNG", **kwargs)
+        return buf.getvalue()
+
+    # Probe #12: 8-bit RGB gradient vs scaled 16-bit grayscale gradient MUST PASS.
+    grad8 = np.tile(np.arange(256, dtype=np.uint8), (32, 1))
+    rgb8 = np.stack([grad8, grad8, grad8], axis=-1)
+    ref_png = _to_png(Image.fromarray(rgb8, mode="RGB"))
+    scaled16_png = _to_png(Image.fromarray(grad8.astype(np.uint16) * 257))
+    assert M.compare_image(ref_png, scaled16_png) is None
+
+    # Unscaled dark 16-bit image (white encoded as 255 instead of 65535) MUST FAIL.
+    dark16_png = _to_png(Image.fromarray(grad8.astype(np.uint16)))
+    assert M.compare_image(ref_png, dark16_png) is not None
+
+    # 16-bit grayscale transparency preserved at 16-bit precision before scaling:
+    # value 500 transparent vs value 501 opaque (both scale to ~1.95 in 8-bit).
+    arr16 = np.full((16, 16), 501, dtype=np.uint16)
+    arr16[:, :8] = 500
+    t16_png = _to_png(Image.fromarray(arr16), transparency=500)
+    rgba_ref = np.full((16, 16, 4), (2, 2, 2, 255), dtype=np.uint8)
+    rgba_ref[:, :8, 3] = 0
+    assert (
+        M.compare_image(_to_png(Image.fromarray(rgba_ref, mode="RGBA")), t16_png)
+        is None
+    )
+
+
+def test_aud17_icc_color_profile_converted_to_srgb():
+    """AUD-17: Embedded ICC profiles (e.g. linear RGB vs sRGB) must be converted to display
+    sRGB before comparing PNG and JPEG pixels while preserving alpha separately."""
+    from PIL import Image, ImageCms
+
+    srgb_prof = ImageCms.createProfile("sRGB")
+    srgb_bytes = ImageCms.ImageCmsProfile(srgb_prof).tobytes()
+
+    # Build a synthetic linear-gamma RGB ICC profile by swapping sRGB's tone curves or
+    # using Pillow's built-in LAB/XYZ -> sRGB profile transform if available; construct
+    # a minimal valid sRGB-primaries gamma-1.0 ICC profile directly.
+    def _make_linear_rgb_icc() -> bytes:
+        # Derive linear-gamma profile by replacing rTRC/gTRC/bTRC in Pillow's sRGB profile
+        # with a 1-entry curv tag of gamma=1.0 (u8Fixed8Number 0x0100 -> 1.0).
+        raw = bytearray(srgb_bytes)
+        n_tags = int.from_bytes(raw[128:132], "big")
+        curv_gamma1 = b"curv\x00\x00\x00\x00\x00\x00\x00\x01\x01\x00\x00\x00"
+        for i in range(n_tags):
+            off = 132 + i * 12
+            sig = bytes(raw[off : off + 4])
+            if sig in (b"rTRC", b"gTRC", b"bTRC"):
+                tag_off = len(raw)
+                raw += curv_gamma1
+                raw[off + 4 : off + 8] = tag_off.to_bytes(4, "big")
+                raw[off + 8 : off + 12] = (14).to_bytes(4, "big")
+        raw[0:4] = len(raw).to_bytes(4, "big")
+        return bytes(raw)
+
+    lin_bytes = _make_linear_rgb_icc()
+    # Sanity check: Pillow ImageCms converts (32, 96, 48) in linear RGB to much brighter sRGB.
+    arr = np.full((32, 32, 3), (32, 96, 48), dtype=np.uint8)
+    im_raw = Image.fromarray(arr, mode="RGB")
+    im_converted = ImageCms.profileToProfile(
+        im_raw,
+        ImageCms.ImageCmsProfile(io.BytesIO(lin_bytes)),
+        srgb_prof,
+        outputMode="RGB",
+    )
+    assert im_converted is not None
+    assert abs(int(np.asarray(im_converted)[0, 0, 1]) - 96) > 40
+
+    for fmt in ("PNG", "JPEG"):
+        buf_srgb = io.BytesIO()
+        im_raw.save(buf_srgb, format=fmt, icc_profile=srgb_bytes)
+        buf_lin = io.BytesIO()
+        im_raw.save(buf_lin, format=fmt, icc_profile=lin_bytes)
+        buf_equiv = io.BytesIO()
+        im_converted.save(buf_equiv, format=fmt, icc_profile=srgb_bytes)
+
+        # Same raw bytes with different ICC profiles display different colors -> MUST FAIL.
+        assert M.compare_image(buf_srgb.getvalue(), buf_lin.getvalue()) is not None
+        # Linear-tagged image vs pre-converted sRGB image display identical colors -> MUST PASS.
+        assert M.compare_image(buf_equiv.getvalue(), buf_lin.getvalue()) is None

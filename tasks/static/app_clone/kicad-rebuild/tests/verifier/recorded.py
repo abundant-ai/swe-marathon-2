@@ -286,10 +286,10 @@ def _read_sexpr_input_text(rel: str, blob_path: str) -> str | None:
         return None
 
 
-# Editor state and lock files KiCad writes next to the project; never compared.
-IGNORED = re.compile(
-    r"(^|/)([^/]+\.kicad_prl|~[^/]*\.lck|fp-info-cache|\.history(/.*)?)$"
-)
+# Volatile KiCad CLI project sidecars (project-local settings and footprint cache)
+# written next to projects during recorded replays; persistent files (such as `.history/...`)
+# and leftover lock files (`*.lck`) are never ignored.
+IGNORED = re.compile(r"(^|/)([^/]+\.kicad_prl|fp-info-cache)$")
 
 
 def sha256(path: str) -> str:
@@ -300,8 +300,9 @@ def sha256(path: str) -> str:
     return h.hexdigest()
 
 
-def tree(root: str) -> dict[str, str]:
-    """{relative path: sha256} of the regular files under root, ignored files left out."""
+def tree(root: str, *, ignore_transient: bool = True) -> dict[str, str]:
+    """{relative path: sha256} of the regular files under root. When `ignore_transient` is
+    False, returns a complete unfiltered snapshot including every regular file."""
     out = {}
     if os.path.islink(root) or not os.path.isdir(root):
         return out
@@ -310,7 +311,7 @@ def tree(root: str) -> dict[str, str]:
         for f in sorted(files):
             p = os.path.join(d, f)
             rel = os.path.relpath(p, root)
-            if IGNORED.search(rel):
+            if ignore_transient and IGNORED.search(rel):
                 continue
             st = os.lstat(p)
             if stat.S_ISREG(st.st_mode):
