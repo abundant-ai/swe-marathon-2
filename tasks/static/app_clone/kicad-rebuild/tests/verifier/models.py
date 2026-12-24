@@ -661,19 +661,45 @@ _COUNT = {
 }
 
 
-def _float_spans(js) -> list[tuple[int, int]]:
-    """(start, end) byte ranges of the binary chunk holding float accessors."""
-    spans = []
+def _float_accessors(js, bin_len: int) -> list[tuple[int, int, int, int]]:
+    """Return `(start, elem_bytes, stride, count)` for every float32 accessor in the glTF
+    binary chunk, supporting both tightly packed and interleaved (`byteStride`) layouts."""
+    out: list[tuple[int, int, int, int]] = []
     views = js.get("bufferViews", [])
     for acc in js.get("accessors", []):
         if acc.get("componentType") != 5126 or "bufferView" not in acc:
             continue
-        v = views[acc["bufferView"]]
+        bv_idx = acc["bufferView"]
+        if (
+            not isinstance(bv_idx, int)
+            or isinstance(bv_idx, bool)
+            or not (0 <= bv_idx < len(views))
+        ):
+            continue
+        v = views[bv_idx]
+        count = acc.get("count", 0)
+        if not isinstance(count, int) or isinstance(count, bool) or count <= 0:
+            continue
+        comp_count = _COUNT.get(acc.get("type"))
+        if comp_count is None:
+            continue
+        elem_bytes = comp_count * 4
         start = v.get("byteOffset", 0) + acc.get("byteOffset", 0)
-        n = acc["count"] * _COUNT.get(acc.get("type"), 1) * 4
-        if v.get("byteStride", 0) in (0, _COUNT.get(acc.get("type"), 1) * 4):
-            spans.append((start, start + n))
-    return spans
+        raw_stride = v.get("byteStride", 0)
+        stride = elem_bytes if raw_stride == 0 else raw_stride
+        if (
+            not isinstance(start, int)
+            or isinstance(start, bool)
+            or start < 0
+            or not isinstance(stride, int)
+            or isinstance(stride, bool)
+            or stride < elem_bytes
+        ):
+            continue
+        end = start + (count - 1) * stride + elem_bytes
+        if end <= bin_len:
+            out.append((start, elem_bytes, stride, count))
+    return out
 
 
 def _close_scalar(a: float, b: float) -> bool:
@@ -755,10 +781,32 @@ def compare_glb(eb: bytes, gb: bytes, json_diff=None) -> str | None:
     if len(ebin) != len(gbin):
         return f"binary chunk of {len(ebin)} bytes expected, got {len(gbin)}"
     e, g = np.frombuffer(ebin, np.uint8).copy(), np.frombuffer(gbin, np.uint8).copy()
-    for a, b in _float_spans(ej):
-        if not _close(e[a:b].view("<f4"), g[a:b].view("<f4")):
-            return "vertex data differs"
-        e[a:b] = g[a:b] = 0
+    for start, elem_bytes, stride, count in _float_accessors(ej, len(ebin)):
+        if stride == elem_bytes:
+            end = start + count * elem_bytes
+            if not _close(e[start:end].view("<f4"), g[start:end].view("<f4")):
+                return "vertex data differs"
+            e[start:end] = g[start:end] = 0
+        else:
+            if count > 1:
+                head_end = start + (count - 1) * stride
+                e_head = e[start:head_end].reshape(count - 1, stride)[:, :elem_bytes]
+                g_head = g[start:head_end].reshape(count - 1, stride)[:, :elem_bytes]
+                if not _close(
+                    np.ascontiguousarray(e_head).view("<f4"),
+                    np.ascontiguousarray(g_head).view("<f4"),
+                ):
+                    return "vertex data differs"
+                e_head[:] = 0
+                g_head[:] = 0
+            last = start + (count - 1) * stride
+            if not _close(
+                e[last : last + elem_bytes].view("<f4"),
+                g[last : last + elem_bytes].view("<f4"),
+            ):
+                return "vertex data differs"
+            e[last : last + elem_bytes] = 0
+            g[last : last + elem_bytes] = 0
     return None if np.array_equal(e, g) else "binary chunk differs"
 
 
@@ -844,8 +892,10 @@ def compare_binary_ply(eb: bytes, gb: bytes) -> str | None:
 
 # ---------- ASCII STL / PLY / VRML ----------
 _PLY_FLOAT_TYPES = frozenset({"float", "double", "float32", "float64"})
-_INT_RE = re.compile(r"[-+]?\d+\Z")
-_FLOAT_TOKEN = re.compile(r"[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?\Z")
+_INT_RE = re.compile(r"[-+]?[0-9]+\Z")
+_FLOAT_TOKEN = re.compile(
+    r"[-+]?(?:[0-9]+\.[0-9]*|\.[0-9]+|[0-9]+)(?:[eE][-+]?[0-9]+)?\Z"
+)
 
 
 def _parse_ascii_float(tok: str) -> float | None:
@@ -1123,6 +1173,7 @@ class _PdfName:
 class _PdfStream:
     info: dict
     data: bytes
+    length_valid: bool = True
 
 
 class _PdfParseError(ValueError):
@@ -1768,17 +1819,22 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
                                 data, length, cache=indirect_ints
                             )
                         raw_stream = None
+                        length_valid = False
                         if (
                             isinstance(length, int)
+                            and not isinstance(length, bool)
                             and length >= 0
                             and spos + length <= n
                         ):
                             after = spos + length
                             check = after
-                            while check < n and data[check] in (0x0D, 0x0A):
+                            if check + 1 < n and data[check : check + 2] == b"\r\n":
+                                check += 2
+                            elif check < n and data[check] in (0x0D, 0x0A):
                                 check += 1
                             if data.startswith(b"endstream", check):
                                 raw_stream = data[spos:after]
+                                length_valid = True
                                 pos = check + 9
                         if raw_stream is None:
                             es = data.find(b"endstream", spos)
@@ -1792,7 +1848,7 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
                             elif raw_stream.endswith((b"\n", b"\r")):
                                 raw_stream = raw_stream[:-1]
                             pos = es + 9
-                        val = _PdfStream(val, raw_stream)
+                        val = _PdfStream(val, raw_stream, length_valid=length_valid)
                     pos = _pdf_skip_ws(data, pos)
                     if data.startswith(b"endobj", pos):
                         pos += 6
@@ -1882,7 +1938,18 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
             if k in td_dict:
                 trailer[k] = td_dict[k]
         if kind == "classic":
+            sec_size = td_dict.get("/Size")
+            if (
+                not isinstance(sec_size, int)
+                or isinstance(sec_size, bool)
+                or sec_size < 1
+            ):
+                raise _PdfParseError("PDF trailer missing valid /Size")
             for onum, (ekind, egen, eloc) in payload.items():
+                if onum >= sec_size:
+                    raise _PdfParseError(
+                        f"PDF xref object {onum} exceeds trailer /Size {sec_size}"
+                    )
                 xref_state[onum] = (ekind, egen, eloc, step_idx)
             xref_stm_off = td_dict.get("/XRefStm")
             if xref_stm_off is not None:
@@ -1897,6 +1964,10 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
                     raise _PdfParseError(
                         f"PDF /XRefStm offset {xref_stm_off} does not point to an /XRef stream"
                     )
+                if not stm_node[2].length_valid:
+                    raise _PdfParseError(
+                        "PDF /XRefStm stream has missing or mismatched /Length"
+                    )
                 chain_entries = _pdf_parse_xref_stream(
                     stm_node[2],
                     objects,
@@ -1906,6 +1977,17 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
                     step_idx,
                 )
         else:
+            sec_size = td_dict.get("/Size")
+            if (
+                not isinstance(sec_size, int)
+                or isinstance(sec_size, bool)
+                or sec_size < 1
+            ):
+                raise _PdfParseError("PDF /XRef stream missing valid /Size")
+            if not payload.length_valid:
+                raise _PdfParseError(
+                    "PDF /XRef stream has missing or mismatched /Length"
+                )
             chain_entries = _pdf_parse_xref_stream(
                 payload,
                 objects,
@@ -1914,6 +1996,17 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
                 xref_budget,
                 step_idx,
             )
+    final_size = chain[0][3].get("/Size")
+    if (
+        not isinstance(final_size, int)
+        or isinstance(final_size, bool)
+        or final_size < 1
+    ):
+        raise _PdfParseError("PDF final trailer missing valid /Size")
+    if xref_state and max(xref_state) >= final_size:
+        raise _PdfParseError(
+            f"PDF trailer /Size {final_size} is smaller than active object {max(xref_state)}"
+        )
     active_objects: dict[tuple[int, int], object] = {}
     active_seq: dict[tuple[int, int], int] = {}
     for onum, (ekind, egen, eloc, xseq) in xref_state.items():
@@ -1933,6 +2026,31 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
         if found is not None:
             active_objects[(onum, egen)] = found
             active_seq[(onum, egen)] = xseq
+    for obj_key, obj_val in active_objects.items():
+        if isinstance(obj_val, _PdfStream):
+            if not obj_val.length_valid:
+                raise _PdfParseError(
+                    f"PDF stream object {obj_key[0]} {obj_key[1]} has missing or mismatched /Length"
+                )
+            declared_len = obj_val.info.get("/Length")
+            if isinstance(declared_len, _PdfRef):
+                resolved_len = active_objects.get((declared_len.num, declared_len.gen))
+                if (
+                    not isinstance(resolved_len, int)
+                    or isinstance(resolved_len, bool)
+                    or resolved_len != len(obj_val.data)
+                ):
+                    raise _PdfParseError(
+                        f"PDF stream object {obj_key[0]} {obj_key[1]} has unresolvable or mismatched indirect /Length"
+                    )
+            elif (
+                not isinstance(declared_len, int)
+                or isinstance(declared_len, bool)
+                or declared_len != len(obj_val.data)
+            ):
+                raise _PdfParseError(
+                    f"PDF stream object {obj_key[0]} {obj_key[1]} has missing or mismatched /Length"
+                )
     objects = active_objects
     obj_seq = active_seq
     # Unpack PDF 1.5+ compressed object streams (/ObjStm) in active chain order while

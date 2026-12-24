@@ -1,6 +1,7 @@
 """Deterministic verification of SVG background transparency (`--no-background-color`
 vs default opaque background) by rendering SVGs with preserved RGBA alpha and comparing
-both white and contrasting dark composites against KiCad-rendered RGBA reference pages."""
+both white and contrasting dark composites against KiCad-rendered RGBA reference pages,
+alongside full CLI stdout/stderr and project file delta parity."""
 
 from __future__ import annotations
 
@@ -20,12 +21,25 @@ import numpy as np
 from .. import recorded as R
 from .. import render as REN
 from ..contracts import CheckResult, EvaluationError, Test, VerificationContext
-from .test_pdf_semantics import PER_RUN_TIMEOUT, _worker_name, _write_fixture
+from .test_pdf_semantics import (
+    PER_RUN_TIMEOUT,
+    _check_export_streams,
+    _check_project_tree_delta,
+    _worker_name,
+    _write_fixture,
+)
 
 SVG_ALPHA_FAMILY = "sch-svg-alpha"
 MAX_SVG_BYTES = 16 << 20
 _FIXTURES_DIR = Path(__file__).resolve().parent.parent / "fixtures"
 _EXPECTED_SVGS = ("pdf_sem.svg", "pdf_sem-SubSheet.svg")
+_EXPECTED_REL_PATHS = frozenset(f"svg_out/{name}" for name in _EXPECTED_SVGS)
+EXPECTED_SVG_STDOUT = (
+    "Plotted to '/ref/svg_out/pdf_sem.svg'.\n"
+    "Plotted to '/ref/svg_out/pdf_sem-SubSheet.svg'.\n"
+    "Done.\n"
+)
+EXPECTED_SVG_STDERR = ""
 
 
 @dataclass(frozen=True)
@@ -52,7 +66,7 @@ SVG_ALPHA_TESTS: tuple[Test, ...] = tuple(
     Test(
         record=c.record,
         family=SVG_ALPHA_FAMILY,
-        checks=("exit", "render"),
+        checks=("exit", "stdout", "stderr", "files", "render"),
         seconds=1.0,
     )
     for c in SVG_ALPHA_CASES
@@ -79,6 +93,21 @@ def _load_svg_reference_pages(ref_prefix: str) -> tuple[np.ndarray, ...]:
     return tuple(pages)
 
 
+@dataclass(frozen=True)
+class _SvgExportRun:
+    rc: int | None
+    timed_out: bool
+    exec_err: str | None
+    stdout: bytes
+    stderr: bytes
+    out_truncated: bool
+    err_truncated: bool
+    root: str
+    home: str
+    files_err: str | None
+    svgs: dict[str, bytes] | None
+
+
 def _run_svg_export(
     program: str,
     argv: list[str],
@@ -86,12 +115,14 @@ def _run_svg_export(
     uid: int | None,
     gid: int | None,
     deadline: float,
-) -> tuple[int | None, bool, str | None, dict[str, bytes] | None]:
-    """Run one `sch export svg` invocation in an isolated directory and return
-    `(rc, timed_out, exec_err, {filename: svg_bytes})`."""
+) -> _SvgExportRun:
+    """Run one `sch export svg` invocation in an isolated directory and return full
+    status, captured streams, project file delta, and exported SVG payloads."""
     left = deadline - time.time()
     if left <= 0:
-        return None, True, "not run in time", None
+        return _SvgExportRun(
+            None, True, "not run in time", b"", b"", False, False, "", "", None, None
+        )
 
     work = tempfile.mkdtemp(prefix="svgalpha_", dir=work_parent)
     root = os.path.join(work, "p")
@@ -103,6 +134,7 @@ def _run_svg_export(
         os.makedirs(home)
         os.makedirs(tmp)
         _write_fixture(Path(root))
+        before = R.tree(root)
         for sub in (root, out_dir, home, tmp):
             os.chmod(sub, 0o700)
         if uid is not None and gid is not None:
@@ -151,18 +183,32 @@ def _run_svg_export(
                 raise EvaluationError(f"svg_alpha launch failed: {e}") from e
 
         if p is None:
-            return None, False, exec_err or "could not launch candidate", None
+            return _SvgExportRun(
+                None,
+                False,
+                exec_err or "could not launch candidate",
+                b"",
+                b"",
+                False,
+                False,
+                root,
+                home,
+                None,
+                None,
+            )
 
         rc: int | None = None
         timed_out = False
         leftover_procs = False
-        stderr_tail = ""
+        out_b = b""
+        err_b = b""
+        out_trunc = False
+        err_trunc = False
         try:
-            _, err_b, _, _ = R._communicate_bounded(
+            out_b, err_b, out_trunc, err_trunc = R._communicate_bounded(
                 p, min(PER_RUN_TIMEOUT, left), R.MAX_STREAM_BYTES
             )
             rc = p.returncode if p.returncode >= 0 else 128 - p.returncode
-            stderr_tail = err_b.decode("utf-8", errors="replace").strip()[:200]
         except subprocess.TimeoutExpired:
             timed_out = True
         finally:
@@ -183,20 +229,56 @@ def _run_svg_export(
                 os.chmod(work, 0o700)
 
         if timed_out:
-            return None, True, "timed out", None
+            return _SvgExportRun(
+                None, True, "timed out", b"", b"", False, False, root, home, None, None
+            )
         if leftover_procs:
-            return rc, False, "background process left running", None
+            return _SvgExportRun(
+                rc,
+                False,
+                "background process left running",
+                out_b,
+                err_b,
+                out_trunc,
+                err_trunc,
+                root,
+                home,
+                None,
+                None,
+            )
         if rc != 0:
-            return (
+            stderr_tail = err_b.decode("utf-8", errors="replace").strip()[:200]
+            return _SvgExportRun(
                 rc,
                 False,
                 f"exit {rc}: {stderr_tail}" if stderr_tail else f"exit {rc}",
+                out_b,
+                err_b,
+                out_trunc,
+                err_trunc,
+                root,
+                home,
+                None,
                 None,
             )
 
         if os.path.islink(root) or not os.path.isdir(root):
-            return rc, False, "run directory missing or replaced with symlink", None
+            return _SvgExportRun(
+                rc,
+                False,
+                "run directory missing or replaced with symlink",
+                out_b,
+                err_b,
+                out_trunc,
+                err_trunc,
+                root,
+                home,
+                "run directory missing or replaced with symlink",
+                None,
+            )
 
+        after = R.tree(root)
+        files_err = _check_project_tree_delta(before, after, _EXPECTED_REL_PATHS)
         root_res = Path(root).resolve()
         svgs: dict[str, bytes] = {}
         for name in _EXPECTED_SVGS:
@@ -206,18 +288,61 @@ def _run_svg_export(
                 resolved = out_path.resolve(strict=True)
                 inside = resolved.is_relative_to(root_res)
             except (OSError, RuntimeError):
-                return rc, False, f"expected output svg_out/{name} not created", None
+                return _SvgExportRun(
+                    rc,
+                    False,
+                    f"expected output svg_out/{name} not created",
+                    out_b,
+                    err_b,
+                    out_trunc,
+                    err_trunc,
+                    root,
+                    home,
+                    files_err or f"svg_out/{name}: missing",
+                    None,
+                )
             if not (inside and stat.S_ISREG(st.st_mode)):
-                return rc, False, f"output svg_out/{name} is not a regular file", None
+                return _SvgExportRun(
+                    rc,
+                    False,
+                    f"output svg_out/{name} is not a regular file",
+                    out_b,
+                    err_b,
+                    out_trunc,
+                    err_trunc,
+                    root,
+                    home,
+                    files_err or f"svg_out/{name}: not a regular file",
+                    None,
+                )
             if st.st_size > MAX_SVG_BYTES:
-                return (
+                return _SvgExportRun(
                     rc,
                     False,
                     f"output svg_out/{name} exceeds {MAX_SVG_BYTES} bytes",
+                    out_b,
+                    err_b,
+                    out_trunc,
+                    err_trunc,
+                    root,
+                    home,
+                    files_err,
                     None,
                 )
             svgs[name] = resolved.read_bytes()
-        return rc, False, None, svgs
+        return _SvgExportRun(
+            rc,
+            False,
+            None,
+            out_b,
+            err_b,
+            out_trunc,
+            err_trunc,
+            root,
+            home,
+            files_err,
+            svgs,
+        )
     finally:
         if uid is not None and os.geteuid() == 0:
             try:
@@ -230,8 +355,8 @@ def _run_svg_export(
 
 def test_svg_alpha(context: VerificationContext) -> CheckResult:
     """Run paired `sch export svg` (default opaque background vs `--no-background-color`
-    transparent canvas) and compare each SVG sheet against KiCad RGBA reference renders on
-    both white and contrasting dark backgrounds."""
+    transparent canvas) and compare exit status, streams, project file changes, and RGBA
+    renders on both white and contrasting dark backgrounds against KiCad references."""
     program = str(context.app / "bin" / "kicad-cli")
     uid = context.uid if os.geteuid() == 0 else None
     gid = context.gid if os.geteuid() == 0 else None
@@ -248,16 +373,29 @@ def test_svg_alpha(context: VerificationContext) -> CheckResult:
             "svg_out",
             "pdf_sem.kicad_sch",
         ]
-        rc, timed_out, exec_err, svgs = _run_svg_export(
-            program, argv, context.work, uid, gid, context.deadline
-        )
-        if timed_out or exec_err is not None or svgs is None or rc != 0:
-            msg = exec_err or ("timed out" if timed_out else f"exit {rc}")
+        run = _run_svg_export(program, argv, context.work, uid, gid, context.deadline)
+        if run.timed_out or run.exec_err is not None or run.svgs is None or run.rc != 0:
+            msg = run.exec_err or ("timed out" if run.timed_out else f"exit {run.rc}")
             context.outcomes[case.record] = {
                 "exit": (False, msg),
+                "stdout": (False, msg),
+                "stderr": (False, msg),
+                "files": (False, msg),
                 "render": (False, msg),
             }
             continue
+
+        stdout_err, stderr_err = _check_export_streams(
+            EXPECTED_SVG_STDOUT,
+            EXPECTED_SVG_STDERR,
+            run.stdout,
+            run.stderr,
+            run.out_truncated,
+            run.err_truncated,
+            run.root,
+            run.home,
+            argv,
+        )
 
         ren_err: str | None = None
         tmp_dir = tempfile.mkdtemp(prefix="svgren_", dir=context.work)
@@ -265,7 +403,7 @@ def test_svg_alpha(context: VerificationContext) -> CheckResult:
             for idx, name in enumerate(_EXPECTED_SVGS):
                 svg_path = os.path.join(tmp_dir, name)
                 with open(svg_path, "wb") as f:
-                    f.write(svgs[name])
+                    f.write(run.svgs[name])
                 diff = REN.compare_pages([ref_pages[idx]], svg_path, "svg")
                 if diff is not None:
                     ren_err = f"{name}: {diff}"
@@ -275,6 +413,9 @@ def test_svg_alpha(context: VerificationContext) -> CheckResult:
 
         out = {
             "exit": (True, ""),
+            "stdout": (stdout_err is None, stdout_err or ""),
+            "stderr": (stderr_err is None, stderr_err or ""),
+            "files": (run.files_err is None, run.files_err or ""),
             "render": (ren_err is None, ren_err or ""),
         }
         context.outcomes[case.record] = out

@@ -14,6 +14,7 @@ import stat
 import tarfile
 import tempfile
 import zipfile
+from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 
 from . import models, render
@@ -1424,6 +1425,15 @@ def compare_file(
     )
 
 
+def _is_render_argv(argv: Sequence[str] | None) -> bool:
+    """True if `argv` invokes `pcb render` (the only command expected to emit ray-tracer
+    progress lines when the reference stream itself did not emit one)."""
+    if not argv:
+        return False
+    pos = [a for a in argv if not a.startswith("-")]
+    return len(pos) >= 2 and pos[0] == "pcb" and pos[1] == "render"
+
+
 def compare_stream(
     expected: str,
     got: str,
@@ -1433,15 +1443,26 @@ def compare_stream(
     got_home: str | None = None,
     *,
     stream: str = "stdout",
+    allow_progress: bool | None = None,
+    argv: Sequence[str] | None = None,
 ) -> str | None:
-    """Standard output or error; KiCad's lock-file warning (stderr only) and ray-tracer
-    progress lines are left out."""
+    """Standard output or error; KiCad's lock-file warning (stderr only) is left out, and
+    ray-tracer progress lines are stripped only for render invocations (`pcb render`) or when
+    the reference stream itself contains a progress line."""
     e_norm = normalise(expected, exp_root, exp_home)
     g_norm = normalise(got, got_root, got_home)
     if stream == "stderr":
         e_norm = LOCK_WARNING.sub("", e_norm)
         g_norm = LOCK_WARNING.sub("", g_norm)
-    return compare_text(PROGRESS.sub("", e_norm), PROGRESS.sub("", g_norm))
+    strip_progress = (
+        allow_progress
+        if allow_progress is not None
+        else (_is_render_argv(argv) or bool(PROGRESS.search(e_norm)))
+    )
+    if strip_progress:
+        e_norm = PROGRESS.sub("", e_norm)
+        g_norm = PROGRESS.sub("", g_norm)
+    return compare_text(e_norm, g_norm)
 
 
 _EASYEDA_COORD_RE = re.compile(

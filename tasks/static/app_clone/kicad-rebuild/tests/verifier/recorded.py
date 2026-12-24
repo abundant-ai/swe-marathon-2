@@ -580,6 +580,7 @@ def check(
             rec.home,
             run.home,
             stream=stream,
+            argv=rec.argv,
         )
         out[stream] = None if d is None else f"{stream} {d}"
     written = run.written()

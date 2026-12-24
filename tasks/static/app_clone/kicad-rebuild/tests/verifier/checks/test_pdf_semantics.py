@@ -22,10 +22,14 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import compare as C
 from .. import models as M
 from .. import recorded as R
 from .. import render as REN
 from ..contracts import CheckResult, EvaluationError, Test, VerificationContext
+
+EXPECTED_PDF_STDOUT = "Plotted to 'schematic.pdf'.\nDone.\n"
+EXPECTED_PDF_STDERR = ""
 
 _FIXTURES_DIR = Path(__file__).resolve().parent.parent / "fixtures"
 _PDF_REF_PAGE_FILES = (
@@ -339,7 +343,7 @@ PDF_SEMANTICS_TESTS: tuple[Test, ...] = tuple(
     Test(
         record=c.record,
         family=PDF_SEMANTICS_FAMILY,
-        checks=("exit", "pdf_semantics", "render"),
+        checks=("exit", "stdout", "stderr", "files", "pdf_semantics", "render"),
         seconds=1.0,
     )
     for c in PDF_SEMANTICS_CASES
@@ -358,40 +362,65 @@ class PdfSemanticsInfo:
     ]
 
 
-# A4 landscape schematic page size in mm (KiCad Y-down origin at top-left).
-_PAGE_W_MM = 297.0
-_PAGE_H_MM = 210.0
+# Reference annotation hit-target boxes derived directly from KiCad 10.0.8's PDF export
+# of this 2-sheet A4 landscape fixture, in normalized [0, 1] displayed PDF Y-up coordinates:
+# (nx0, ny0, nx1, ny1).
+_REF_P1_SUBSHEET_RECT = (0.34183, 0.65025, 0.44497, 0.76981)
+_REF_P1_R1_RECT = (0.20140, 0.69582, 0.22616, 0.73573)
+_REF_P2_SIG_A_RECT = (0.14856, 0.73006, 0.17207, 0.73777)
+_REF_P2_R2_RECT = (0.20140, 0.69582, 0.22819, 0.73573)
 
-# Expected fixture element bounding boxes in KiCad schematic mm: (x0, y0, x1, y1), Y-down.
-_P1_R1_MM = (50.0, 48.0, 76.0, 72.0)
-_P1_WIRE_MM = (73.0, 52.0, 100.0, 59.0)
-_P1_SUBSHEET_MM = (97.0, 46.0, 136.0, 76.0)
-_P2_SIG_A_MM = (30.0, 48.0, 56.0, 64.0)
-_P2_WIRE_MM = (51.0, 52.0, 60.0, 59.0)
-_P2_R2_MM = (50.0, 48.0, 76.0, 72.0)
-
-
-def _sch_mm_to_pdf_norm(
-    box_mm: tuple[float, float, float, float],
-) -> tuple[float, float, float, float]:
-    """Convert KiCad schematic `(x0, y0, x1, y1)` mm (Y-down) to normalized PDF page
-    coordinates `(nx0, ny0, nx1, ny1)` (Y-up in `[0, 1]`)."""
-    x0, y0, x1, y1 = box_mm
-    return (
-        x0 / _PAGE_W_MM,
-        (_PAGE_H_MM - y1) / _PAGE_H_MM,
-        x1 / _PAGE_W_MM,
-        (_PAGE_H_MM - y0) / _PAGE_H_MM,
-    )
+_HIT_MIN_IOU = 0.25
+_HIT_MIN_CONTAINMENT = 0.55
+_HIT_MAX_AREA_RATIO = 6.0
+_HIT_MAX_OVERSHOOT = 0.025
 
 
-def _rects_overlap(
-    a: tuple[float, float, float, float] | None,
-    b: tuple[float, float, float, float],
+def _hit_target_matches(
+    got: tuple[float, float, float, float] | None,
+    ref: tuple[float, float, float, float],
 ) -> bool:
-    if a is None:
+    """True if normalized displayed annotation rect `got` is tightly anchored to KiCad's
+    reference element hit target `ref` (requiring real intersection, meaningful IoU or
+    bounded containment, tight center proximity, and bounded margin overshoot)."""
+    if got is None:
         return False
-    return a[2] > b[0] and a[0] < b[2] and a[3] > b[1] and a[1] < b[3]
+    gx0, gy0, gx1, gy1 = got
+    rx0, ry0, rx1, ry1 = ref
+    gw, gh = gx1 - gx0, gy1 - gy0
+    rw, rh = rx1 - rx0, ry1 - ry0
+    if gw <= 0.0 or gh <= 0.0 or rw <= 0.0 or rh <= 0.0:
+        return False
+    inter_w = min(gx1, rx1) - max(gx0, rx0)
+    inter_h = min(gy1, ry1) - max(gy0, ry0)
+    if inter_w <= 0.0 or inter_h <= 0.0:
+        return False
+    inter_area = inter_w * inter_h
+    got_area = gw * gh
+    ref_area = rw * rh
+    union_area = got_area + ref_area - inter_area
+    iou = inter_area / union_area
+    min_area = min(got_area, ref_area)
+    max_area = max(got_area, ref_area)
+    containment = inter_area / min_area
+    area_ratio = max_area / min_area
+    if not (
+        iou >= _HIT_MIN_IOU
+        or (containment >= _HIT_MIN_CONTAINMENT and area_ratio <= _HIT_MAX_AREA_RATIO)
+    ):
+        return False
+    gxc, gyc = 0.5 * (gx0 + gx1), 0.5 * (gy0 + gy1)
+    rxc, ryc = 0.5 * (rx0 + rx1), 0.5 * (ry0 + ry1)
+    if abs(gxc - rxc) > max(0.015, 0.5 * rw):
+        return False
+    if abs(gyc - ryc) > max(0.020, 0.5 * rh):
+        return False
+    return (
+        gx0 >= rx0 - _HIT_MAX_OVERSHOOT
+        and gx1 <= rx1 + _HIT_MAX_OVERSHOOT
+        and gy0 >= ry0 - _HIT_MAX_OVERSHOOT
+        and gy1 <= ry1 + _HIT_MAX_OVERSHOOT
+    )
 
 
 _XMP_AUTHOR_RE = re.compile(
@@ -605,31 +634,54 @@ def _pdf_rect(
     return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
 
 
-def _page_mediabox(
+def _page_display_transform(
     pdict: dict, objects: dict[tuple[int, int], object]
-) -> tuple[float, float, float, float] | None:
+) -> tuple[tuple[float, float, float, float] | None, int]:
+    """Return `(visible_box, rotate_deg)` for a PDF page, inheriting `/MediaBox`,
+    `/CropBox`, and `/Rotate` from ancestor `/Pages` nodes per ISO 32000-1 §7.7.3.4."""
+    mediabox: tuple[float, float, float, float] | None = None
+    cropbox: tuple[float, float, float, float] | None = None
+    rotate: int | None = None
     cur: dict | None = pdict
     seen: set[int] = set()
     for _ in range(16):
         if cur is None or id(cur) in seen:
             break
         seen.add(id(cur))
-        box = _pdf_rect(cur.get("/MediaBox"), objects)
-        if box is not None:
-            return box
+        if mediabox is None:
+            mediabox = _pdf_rect(cur.get("/MediaBox"), objects)
+        if cropbox is None:
+            cropbox = _pdf_rect(cur.get("/CropBox"), objects)
+        if rotate is None:
+            rval = _pdf_resolve(cur.get("/Rotate"), objects)
+            if isinstance(rval, int) and not isinstance(rval, bool):
+                rotate = rval % 360
+        if mediabox is not None and cropbox is not None and rotate is not None:
+            break
         parent = _pdf_resolve(cur.get("/Parent"), objects)
         cur = parent if isinstance(parent, dict) else None
-    return None
+    visible = mediabox
+    if mediabox is not None and cropbox is not None:
+        ix0 = max(mediabox[0], cropbox[0])
+        iy0 = max(mediabox[1], cropbox[1])
+        ix1 = min(mediabox[2], cropbox[2])
+        iy1 = min(mediabox[3], cropbox[3])
+        if ix1 > ix0 and iy1 > iy0:
+            visible = (ix0, iy0, ix1, iy1)
+    rot = rotate if rotate in (0, 90, 180, 270) else 0
+    return visible, rot
 
 
 def _clickable_norm_rect(
     adict: dict,
-    mediabox: tuple[float, float, float, float] | None,
+    display_box: tuple[float, float, float, float] | None,
     objects: dict[tuple[int, int], object],
+    rotate: int = 0,
 ) -> tuple[bool, tuple[float, float, float, float] | None]:
-    """Validate that `adict` has a visible, positive-area `/Rect` intersecting the page
-    bounds (and not a full-page catch-all overlay), returning `(ok, norm_pdf_rect)` where
-    `norm_pdf_rect` is `(nx0, ny0, nx1, ny1)` in normalized `[0, 1]` PDF Y-up coordinates."""
+    """Validate that `adict` has a visible, positive-area `/Rect` intersecting the page's
+    visible display box (and not a full-page catch-all overlay), returning `(ok, norm_rect)`
+    in normalized `[0, 1]` displayed Y-up page coordinates after applying `/CropBox` and
+    `/Rotate`."""
     flags = _pdf_resolve(adict.get("/F"), objects)
     if (
         isinstance(flags, int)
@@ -644,8 +696,8 @@ def _clickable_norm_rect(
     w, h = x1 - x0, y1 - y0
     if w <= 0.0 or h <= 0.0:
         return False, None
-    if mediabox is not None:
-        mx0, my0, mx1, my1 = mediabox
+    if display_box is not None:
+        mx0, my0, mx1, my1 = display_box
         mw, mh = mx1 - mx0, my1 - my0
         if mw <= 0.0 or mh <= 0.0:
             return False, None
@@ -653,12 +705,17 @@ def _clickable_norm_rect(
             return False, None
         if (w * h) >= 0.5 * (mw * mh):
             return False, None
-        return True, (
-            (x0 - mx0) / mw,
-            (y0 - my0) / mh,
-            (x1 - mx0) / mw,
-            (y1 - my0) / mh,
-        )
+        u0, u1 = (x0 - mx0) / mw, (x1 - mx0) / mw
+        v0, v1 = (y0 - my0) / mh, (y1 - my0) / mh
+        if rotate == 90:
+            nx0, ny0, nx1, ny1 = v0, 1.0 - u1, v1, 1.0 - u0
+        elif rotate == 180:
+            nx0, ny0, nx1, ny1 = 1.0 - u1, 1.0 - v1, 1.0 - u0, 1.0 - v0
+        elif rotate == 270:
+            nx0, ny0, nx1, ny1 = 1.0 - v1, u0, 1.0 - v0, u1
+        else:
+            nx0, ny0, nx1, ny1 = u0, v0, u1, v1
+        return True, (min(nx0, nx1), min(ny0, ny1), max(nx0, nx1), max(ny0, ny1))
     return True, None
 
 
@@ -1091,7 +1148,7 @@ def inspect_schematic_pdf(data: bytes) -> PdfSemanticsInfo:
         tuple[int, str, str, tuple[float, float, float, float] | None]
     ] = []
     for pidx, (_, pdict) in enumerate(pages):
-        mediabox = _page_mediabox(pdict, objects)
+        display_box, rotate = _page_display_transform(pdict, objects)
         annots = _pdf_resolve(pdict.get("/Annots"), objects)
         if not isinstance(annots, list):
             continue
@@ -1099,7 +1156,9 @@ def inspect_schematic_pdf(data: bytes) -> PdfSemanticsInfo:
             adict = _pdf_resolve(a_item, objects)
             if not isinstance(adict, dict):
                 continue
-            rect_ok, norm_rect = _clickable_norm_rect(adict, mediabox, objects)
+            rect_ok, norm_rect = _clickable_norm_rect(
+                adict, display_box, objects, rotate=rotate
+            )
             if not rect_ok:
                 continue
             st_obj = adict.get("/Subtype")
@@ -1196,15 +1255,13 @@ def verify_pdf_semantics_info(
                 f"(got Author={got_author!r}, Subject={got_subject!r})"
             )
 
-    # 2. Bidirectional hierarchical navigation links (root <-> subsheet), anchored to elements
-    subsheet_pdf_box = _sch_mm_to_pdf_norm(_P1_SUBSHEET_MM)
-    siga_pdf_box = _sch_mm_to_pdf_norm(_P2_SIG_A_MM)
+    # 2. Bidirectional hierarchical navigation links (root <-> subsheet), tightly anchored to elements
     has_fwd = any(
-        src == 0 and dst == 1 and _rects_overlap(rect, subsheet_pdf_box)
+        src == 0 and dst == 1 and _hit_target_matches(rect, _REF_P1_SUBSHEET_RECT)
         for src, dst, rect in info.link_annots
     )
     has_rev = any(
-        src == 1 and dst == 0 and _rects_overlap(rect, siga_pdf_box)
+        src == 1 and dst == 0 and _hit_target_matches(rect, _REF_P2_SIG_A_RECT)
         for src, dst, rect in info.link_annots
     )
     any_cross_link = (0, 1) in info.page_links or (1, 0) in info.page_links
@@ -1221,15 +1278,17 @@ def verify_pdf_semantics_info(
                 f"navigation links (got {sorted(info.page_links)})"
             )
 
-    # 3. Interactive property popups on BOTH root sheet (R1) and subsheet (R2), anchored to symbols
-    r1_pdf_box = _sch_mm_to_pdf_norm(_P1_R1_MM)
-    r2_pdf_box = _sch_mm_to_pdf_norm(_P2_R2_MM)
+    # 3. Interactive property popups on BOTH root sheet (R1) and subsheet (R2), tightly anchored
     root_has_mpn = any(
-        pidx == 0 and ROOT_MPN_VALUE in txt and _rects_overlap(rect, r1_pdf_box)
+        pidx == 0
+        and ROOT_MPN_VALUE in txt
+        and _hit_target_matches(rect, _REF_P1_R1_RECT)
         for pidx, _, txt, rect in info.popup_annots
     )
     sub_has_mpn = any(
-        pidx == 1 and SUB_MPN_VALUE in txt and _rects_overlap(rect, r2_pdf_box)
+        pidx == 1
+        and SUB_MPN_VALUE in txt
+        and _hit_target_matches(rect, _REF_P2_R2_RECT)
         for pidx, _, txt, rect in info.popup_annots
     )
     prop_popups = [
@@ -1272,6 +1331,79 @@ def _worker_name(uid: int | None) -> str:
         return f"worker{uid}"
 
 
+@dataclass(frozen=True)
+class _ExportRun:
+    rc: int | None
+    timed_out: bool
+    exec_err: str | None
+    stdout: bytes
+    stderr: bytes
+    out_truncated: bool
+    err_truncated: bool
+    root: str
+    home: str
+    files_err: str | None
+    pdf_bytes: bytes | None
+
+
+def _check_project_tree_delta(
+    before: dict[str, str],
+    after: dict[str, str],
+    expected_outputs: set[str] | frozenset[str],
+) -> str | None:
+    """Verify exact project file delta: only `expected_outputs` written, no inputs modified
+    or deleted, and no unexpected extra files created (mirroring `recorded.check`)."""
+    written = {rel: h for rel, h in after.items() if before.get(rel) != h}
+    removed = sorted(set(before) - set(after))
+    problems = [
+        f"{rel}: written, but not by KiCad"
+        for rel in sorted(written)
+        if rel not in expected_outputs
+    ]
+    problems += [
+        f"{rel}: missing" for rel in sorted(expected_outputs) if rel not in after
+    ]
+    if removed:
+        problems.append(f"removed files: [] expected, got {removed[:3]}")
+    return problems[0] if problems else None
+
+
+def _check_export_streams(
+    expected_stdout: str,
+    expected_stderr: str,
+    got_stdout: bytes,
+    got_stderr: bytes,
+    out_truncated: bool,
+    err_truncated: bool,
+    run_root: str,
+    run_home: str,
+    argv: list[str],
+) -> tuple[str | None, str | None]:
+    """Compare captured stdout and stderr against KiCad's expected normalized streams."""
+    results: dict[str, str | None] = {}
+    for name, exp, got_b, trunc in (
+        ("stdout", expected_stdout, got_stdout, out_truncated),
+        ("stderr", expected_stderr, got_stderr, err_truncated),
+    ):
+        if trunc:
+            results[name] = (
+                f"{name} exceeded maximum captured size ({R.MAX_STREAM_BYTES} bytes)"
+            )
+            continue
+        diff = C.compare_stream(
+            exp,
+            got_b.decode("utf-8", "replace"),
+            "/ref",
+            run_root,
+            "/ref_home",
+            run_home,
+            stream=name,
+            argv=argv,
+        )
+        results[name] = None if diff is None else f"{name} {diff}"
+    return results["stdout"], results["stderr"]
+
+
 def _run_candidate_export(
     program: str,
     argv: list[str],
@@ -1279,12 +1411,14 @@ def _run_candidate_export(
     uid: int | None,
     gid: int | None,
     deadline: float,
-) -> tuple[int | None, bool, str | None, bytes | None]:
-    """Run one `sch export pdf` invocation in a fresh isolated directory and return
-    `(rc, timed_out, exec_err, pdf_bytes)`."""
+) -> _ExportRun:
+    """Run one `sch export pdf` invocation in a fresh isolated directory and return full
+    execution status, captured streams, project tree delta, and output PDF bytes."""
     left = deadline - time.time()
     if left <= 0:
-        return None, True, "not run in time", None
+        return _ExportRun(
+            None, True, "not run in time", b"", b"", False, False, "", "", None, None
+        )
 
     work = tempfile.mkdtemp(prefix="pdfsem_", dir=work_parent)
     root = os.path.join(work, "p")
@@ -1295,6 +1429,7 @@ def _run_candidate_export(
         os.makedirs(home)
         os.makedirs(tmp)
         _write_fixture(Path(root))
+        before = R.tree(root)
         for sub in (root, home, tmp):
             os.chmod(sub, 0o700)
         if uid is not None and gid is not None:
@@ -1343,18 +1478,32 @@ def _run_candidate_export(
                 raise EvaluationError(f"pdf_semantics launch failed: {e}") from e
 
         if p is None:
-            return None, False, exec_err or "could not launch candidate", None
+            return _ExportRun(
+                None,
+                False,
+                exec_err or "could not launch candidate",
+                b"",
+                b"",
+                False,
+                False,
+                root,
+                home,
+                None,
+                None,
+            )
 
         rc: int | None = None
         timed_out = False
         leftover_procs = False
-        stderr_tail = ""
+        out_b = b""
+        err_b = b""
+        out_trunc = False
+        err_trunc = False
         try:
-            _, err_b, _, _ = R._communicate_bounded(
+            out_b, err_b, out_trunc, err_trunc = R._communicate_bounded(
                 p, min(PER_RUN_TIMEOUT, left), R.MAX_STREAM_BYTES
             )
             rc = p.returncode if p.returncode >= 0 else 128 - p.returncode
-            stderr_tail = err_b.decode("utf-8", errors="replace").strip()[:200]
         except subprocess.TimeoutExpired:
             timed_out = True
         finally:
@@ -1375,32 +1524,116 @@ def _run_candidate_export(
                 os.chmod(work, 0o700)
 
         if timed_out:
-            return None, True, "timed out", None
+            return _ExportRun(
+                None, True, "timed out", b"", b"", False, False, root, home, None, None
+            )
         if leftover_procs:
-            return rc, False, "background process left running", None
+            return _ExportRun(
+                rc,
+                False,
+                "background process left running",
+                out_b,
+                err_b,
+                out_trunc,
+                err_trunc,
+                root,
+                home,
+                None,
+                None,
+            )
         if rc != 0:
-            return (
+            stderr_tail = err_b.decode("utf-8", errors="replace").strip()[:200]
+            return _ExportRun(
                 rc,
                 False,
                 f"exit {rc}: {stderr_tail}" if stderr_tail else f"exit {rc}",
+                out_b,
+                err_b,
+                out_trunc,
+                err_trunc,
+                root,
+                home,
+                None,
                 None,
             )
 
         out_rel = argv[argv.index("-o") + 1]
         if os.path.islink(root) or not os.path.isdir(root):
-            return rc, False, "run directory missing or replaced with symlink", None
+            return _ExportRun(
+                rc,
+                False,
+                "run directory missing or replaced with symlink",
+                out_b,
+                err_b,
+                out_trunc,
+                err_trunc,
+                root,
+                home,
+                "run directory missing or replaced with symlink",
+                None,
+            )
+        after = R.tree(root)
+        files_err = _check_project_tree_delta(before, after, {out_rel})
         out_path = Path(root) / out_rel
         try:
             st = os.lstat(out_path)
             resolved = out_path.resolve(strict=True)
             inside = resolved.is_relative_to(Path(root).resolve())
         except (OSError, RuntimeError):
-            return rc, False, f"expected output {out_rel} not created", None
+            return _ExportRun(
+                rc,
+                False,
+                f"expected output {out_rel} not created",
+                out_b,
+                err_b,
+                out_trunc,
+                err_trunc,
+                root,
+                home,
+                files_err or f"{out_rel}: missing",
+                None,
+            )
         if not (inside and stat.S_ISREG(st.st_mode)):
-            return rc, False, f"output {out_rel} is not a regular file", None
+            return _ExportRun(
+                rc,
+                False,
+                f"output {out_rel} is not a regular file",
+                out_b,
+                err_b,
+                out_trunc,
+                err_trunc,
+                root,
+                home,
+                files_err or f"{out_rel}: not a regular file",
+                None,
+            )
         if st.st_size > MAX_PDF_BYTES:
-            return rc, False, f"output {out_rel} exceeds {MAX_PDF_BYTES} bytes", None
-        return rc, False, None, resolved.read_bytes()
+            return _ExportRun(
+                rc,
+                False,
+                f"output {out_rel} exceeds {MAX_PDF_BYTES} bytes",
+                out_b,
+                err_b,
+                out_trunc,
+                err_trunc,
+                root,
+                home,
+                files_err,
+                None,
+            )
+        return _ExportRun(
+            rc,
+            False,
+            None,
+            out_b,
+            err_b,
+            out_trunc,
+            err_trunc,
+            root,
+            home,
+            files_err,
+            resolved.read_bytes(),
+        )
     finally:
         if uid is not None and os.geteuid() == 0:
             try:
@@ -1409,62 +1642,6 @@ def _run_candidate_export(
             except EvaluationError:
                 pass
         shutil.rmtree(work, ignore_errors=True)
-
-
-def _region_ink_count(
-    ink: np.ndarray, box_mm: tuple[float, float, float, float]
-) -> int:
-    """Count foreground ink pixels inside schematic `box_mm = (x0, y0, x1, y1)` (Y-down)."""
-    h, w = ink.shape
-    x0 = max(0, math.floor(box_mm[0] / _PAGE_W_MM * w))
-    x1 = min(w, math.ceil(box_mm[2] / _PAGE_W_MM * w))
-    y0 = max(0, math.floor(box_mm[1] / _PAGE_H_MM * h))
-    y1 = min(h, math.ceil(box_mm[3] / _PAGE_H_MM * h))
-    if x1 <= x0 or y1 <= y0:
-        return 0
-    return int(ink[y0:y1, x0:x1].sum())
-
-
-def _check_schematic_page_image(img: np.ndarray, page_no: int) -> str | None:
-    if img.ndim != 3:
-        return f"rendered page {page_no} is not an RGB image"
-    h, w = img.shape[:2]
-    if w < MIN_PAGE_WIDTH or h < MIN_PAGE_HEIGHT:
-        return f"rendered page {page_no} is undersized ({w}x{h} px)"
-    aspect = w / h
-    if not (1.20 <= aspect <= 1.65):
-        return f"rendered page {page_no} is not A4 landscape proportions ({w}x{h} px)"
-    bg = img[0, 0].astype(np.int16)
-    ink = np.abs(img.astype(np.int16) - bg).max(axis=-1) >= 32
-    ink_count = int(ink.sum())
-    if ink_count < MIN_PAGE_INK_PIXELS:
-        return f"rendered page {page_no} is blank or nearly empty ({ink_count} ink px)"
-    if ink_count / float(h * w) > MAX_PAGE_INK_SHARE:
-        return f"rendered page {page_no} has excessive ink coverage ({ink_count / float(h * w):.2f})"
-    mh, mw = h // 2, w // 2
-    quads = (
-        ink[:mh, :mw].any(),
-        ink[:mh, mw:].any(),
-        ink[mh:, :mw].any(),
-        ink[mh:, mw:].any(),
-    )
-    if sum(bool(q) for q in quads) < 3:
-        return f"rendered page {page_no} lacks full-sheet schematic layout distribution"
-    if page_no == 1:
-        if _region_ink_count(ink, _P1_R1_MM) < 15:
-            return "rendered page 1 missing drawn symbol R1"
-        if _region_ink_count(ink, _P1_WIRE_MM) < 8:
-            return "rendered page 1 missing connecting wire to SubSheet"
-        if _region_ink_count(ink, _P1_SUBSHEET_MM) < 30:
-            return "rendered page 1 missing drawn hierarchical sheet SubSheet"
-    elif page_no == 2:
-        if _region_ink_count(ink, _P2_SIG_A_MM) < 12:
-            return "rendered page 2 missing drawn hierarchical label SIG_A"
-        if _region_ink_count(ink, _P2_WIRE_MM) < 5:
-            return "rendered page 2 missing connecting wire from SIG_A to R2"
-        if _region_ink_count(ink, _P2_R2_MM) < 15:
-            return "rendered page 2 missing drawn symbol R2"
-    return None
 
 
 def _check_rendered_appearance(
@@ -1492,8 +1669,8 @@ def test_pdf_semantics(
     context: VerificationContext, *, check_render: bool = True
 ) -> CheckResult:
     """Run the 2-sheet hierarchical schematic PDF export with default options and each
-    `--exclude-pdf-*` / `-D` variant, independently verifying parsed PDF semantics and
-    rendered appearance against the KiCad reference pages."""
+    `--exclude-pdf-*` / `-D` variant, independently verifying exit code, streams, project
+    file changes, parsed PDF semantics, and rendered appearance against KiCad references."""
     program = str(context.app / "bin" / "kicad-cli")
     uid = context.uid if os.geteuid() == 0 else None
     gid = context.gid if os.geteuid() == 0 else None
@@ -1511,20 +1688,40 @@ def test_pdf_semantics(
             case.out_rel,
             "pdf_sem.kicad_sch",
         ]
-        rc, timed_out, exec_err, pdf_bytes = _run_candidate_export(
+        run = _run_candidate_export(
             program, argv, context.work, uid, gid, context.deadline
         )
-        if timed_out or exec_err is not None or pdf_bytes is None or rc != 0:
-            msg = exec_err or ("timed out" if timed_out else f"exit {rc}")
+        if (
+            run.timed_out
+            or run.exec_err is not None
+            or run.pdf_bytes is None
+            or run.rc != 0
+        ):
+            msg = run.exec_err or ("timed out" if run.timed_out else f"exit {run.rc}")
             context.outcomes[case.record] = {
                 "exit": (False, msg),
+                "stdout": (False, msg),
+                "stderr": (False, msg),
+                "files": (False, msg),
                 "pdf_semantics": (False, msg),
                 "render": (False, msg),
             }
             continue
 
+        stdout_err, stderr_err = _check_export_streams(
+            EXPECTED_PDF_STDOUT,
+            EXPECTED_PDF_STDERR,
+            run.stdout,
+            run.stderr,
+            run.out_truncated,
+            run.err_truncated,
+            run.root,
+            run.home,
+            argv,
+        )
+
         try:
-            info = inspect_schematic_pdf(pdf_bytes)
+            info = inspect_schematic_pdf(run.pdf_bytes)
             sem_err = verify_pdf_semantics_info(info, case)
         except Exception as e:  # noqa: BLE001
             sem_err = f"invalid PDF structure ({e})"
@@ -1532,11 +1729,14 @@ def test_pdf_semantics(
         ren_err: str | None = None
         if check_render:
             ren_err = _check_rendered_appearance(
-                pdf_bytes, case, context.work, ref_pages=ref_pages
+                run.pdf_bytes, case, context.work, ref_pages=ref_pages
             )
 
         out = {
             "exit": (True, ""),
+            "stdout": (stdout_err is None, stdout_err or ""),
+            "stderr": (stderr_err is None, stderr_err or ""),
+            "files": (run.files_err is None, run.files_err or ""),
             "pdf_semantics": (sem_err is None, sem_err or ""),
             "render": (ren_err is None, ren_err or ""),
         }

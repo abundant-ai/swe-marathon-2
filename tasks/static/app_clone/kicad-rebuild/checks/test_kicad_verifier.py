@@ -7858,17 +7858,14 @@ def _build_schematic_semantics_pdf(
     p2_annots: list[str] = []
     next_id = 8
 
-    # Element rects in A4 landscape PDF points (842 x 595 pt, Y-up):
-    # SubSheet (101.6..132.1 mm, 50.8..71.1 mm) -> [288, 394, 374, 451]
-    # SIG_A on page 2 (36..52 mm, 52..60 mm)    -> [102, 425, 148, 448]
-    # R1 / R2 (58..68 mm, 55..65 mm)            -> [164, 411, 193, 439]
+    # Element rects in A4 landscape PDF points (842 x 595 pt, Y-up) matching KiCad 10.0.8:
     subsheet_rect = (
         "[288 394 288 451]"
         if zero_area_link
-        else ("[10 10 30 30]" if margin_placed else "[288 394 374 451]")
+        else ("[10 10 30 30]" if margin_placed else "[288 387 375 458]")
     )
-    siga_rect = "[10 10 30 30]" if margin_placed else "[102 425 148 448]"
-    sym_rect = "[10 10 30 30]" if margin_placed else "[164 411 193 439]"
+    siga_rect = "[10 10 30 30]" if margin_placed else "[125 434 145 440]"
+    sym_rect = "[10 10 30 30]" if margin_placed else "[170 414 191 438]"
 
     if include_links:
         p1_dest = "[4 0 R]" if bare_dest_link else "[4 0 R /Fit]"
@@ -8183,7 +8180,9 @@ def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkey
             "    subject=tv.get('SUBJECT', ''),\n"
             "    vector_only_streams=(MODE == 'vector'),\n"
             ")\n"
-            "Path(out).write_bytes(pdf)\n",
+            "Path(out).write_bytes(pdf)\n"
+            "print(f\"Plotted to '{out}'.\")\n"
+            "print('Done.')\n",
             encoding="utf-8",
         )
         cli.chmod(0o755)
@@ -9373,7 +9372,7 @@ def test_runtime_lifecycle_detects_surviving_background_processes(
 
     # 3. test_pdf_semantics._run_candidate_export also flags surviving background processes.
     monkeypatch.setattr(R, "detect_leftover_user_procs", lambda uid: [88888])
-    _rc, timed_out, err, pdf_b = PS._run_candidate_export(
+    pdf_run = PS._run_candidate_export(
         str(prog),
         ["sch", "export", "pdf", "-o", "schematic.pdf", "pdf_sem.kicad_sch"],
         tmp_path,
@@ -9381,7 +9380,11 @@ def test_runtime_lifecycle_detects_surviving_background_processes(
         10100,
         time.time() + 10.0,
     )
-    assert not timed_out and pdf_b is None and err == "background process left running"
+    assert (
+        not pdf_run.timed_out
+        and pdf_run.pdf_bytes is None
+        and pdf_run.exec_err == "background process left running"
+    )
 
 
 def test_svg_alpha_comparison_and_paired_check(tmp_path: Path, monkeypatch):
@@ -9429,7 +9432,11 @@ def test_svg_alpha_comparison_and_paired_check(tmp_path: Path, monkeypatch):
             f"nobg = ('--no-background-color' in args) and (not {ignore_nobg!r})\n"
             "tag = 'NOBG' if nobg else 'BG'\n"
             "(out / 'pdf_sem.svg').write_text(f'<svg><!-- {tag}:1 --></svg>')\n"
-            "(out / 'pdf_sem-SubSheet.svg').write_text(f'<svg><!-- {tag}:2 --></svg>')\n",
+            "(out / 'pdf_sem-SubSheet.svg').write_text(f'<svg><!-- {tag}:2 --></svg>')\n"
+            "cwd = Path.cwd()\n"
+            "print(f\"Plotted to '{cwd / out / 'pdf_sem.svg'}'.\")\n"
+            "print(f\"Plotted to '{cwd / out / 'pdf_sem-SubSheet.svg'}'.\")\n"
+            "print('Done.')\n",
             encoding="utf-8",
         )
         cli.chmod(0o755)
@@ -9572,7 +9579,9 @@ def test_pdf_semantics_doc_js_wrapper_and_default_failure_isolation(
         "    author=tv.get('AUTHOR', ''),\n"
         "    subject=tv.get('SUBJECT', ''),\n"
         ")\n"
-        "Path(out).write_bytes(pdf)\n",
+        "Path(out).write_bytes(pdf)\n"
+        "print(f\"Plotted to '{out}'.\")\n"
+        "print('Done.')\n",
         encoding="utf-8",
     )
     cli.chmod(0o755)
@@ -9594,3 +9603,473 @@ def test_pdf_semantics_doc_js_wrapper_and_default_failure_isolation(
     assert ctx.outcomes["pdf_semantics/default"]["exit"][0] is False
     for non_def in PS.PDF_SEMANTICS_CASES[1:]:
         assert all(ok for ok, _ in ctx.outcomes[non_def.record].values())
+
+
+# ---------- v5-retest QA Regression Tests (AUD-08..10 & final coverage fixes) ----------
+
+
+def test_aud08_3d_pdf_rejects_mismatched_or_missing_stream_length_and_bad_size():
+    """AUD-08: 3D PDF comparison must enforce a resolvable nonnegative integer `/Length`
+    matching the encoded stream boundary before `endstream`, and validate trailer `/Size`
+    against active object numbers."""
+    objs = (
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 400] /Resources << >> /Annots [4 0 R] >>",
+        b"<< /Type /Annot /Subtype /3D /Rect [10 10 500 300] /3DD 5 0 R >>",
+        b"<< /Type /3D /Subtype /U3D /Length 5 >>\nstream\nMODEL\nendstream",
+    )
+    body = bytearray(b"%PDF-1.7\n")
+    xref = bytearray(b"xref\n0 6\n0000000000 65535 f \n")
+    for idx, obj in enumerate(objs, 1):
+        xref.extend(f"{len(body):010d} 00000 n \n".encode())
+        body.extend(f"{idx} 0 obj\n".encode() + obj + b"\nendobj\n")
+    xref_off = len(body)
+    ref = (
+        bytes(body)
+        + bytes(xref)
+        + b"trailer\n<< /Root 1 0 R /Size 6 >>\n"
+        + f"startxref\n{xref_off}\n%%EOF\n".encode()
+    )
+    assert M.is_3d_pdf(ref)
+    assert M.compare_3d_pdf(ref, ref) is None
+
+    # Probe #12 equal-width mutations preserving xref offsets:
+    # 1. /Length 0 (declaring stream empty while MODEL sits before endstream) -> MUST FAIL.
+    assert M.compare_3d_pdf(ref, ref.replace(b"/Length 5", b"/Length 0")) is not None
+    # 2. Missing /Length completely -> MUST FAIL.
+    assert M.compare_3d_pdf(ref, ref.replace(b"/Length 5", b"         ")) is not None
+    # 3. Trailer /Size 1 smaller than active object numbers -> MUST FAIL.
+    assert M.compare_3d_pdf(ref, ref.replace(b"/Size 6", b"/Size 1")) is not None
+
+    # Valid CRLF stream ending and valid indirect /Length object -> MUST PASS.
+    objs_ind = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>"),
+        (
+            3,
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 400] /Resources << >> /Annots [4 0 R] >>",
+        ),
+        (4, b"<< /Type /Annot /Subtype /3D /Rect [10 10 500 300] /3DD 5 0 R >>"),
+        (
+            5,
+            b"<< /Type /3D /Subtype /U3D /Length 6 0 R >>\r\nstream\r\nMODEL\r\nendstream",
+        ),
+        (6, b"5"),
+    ]
+    valid_indirect = _finalize_classic_pdf(objs_ind, root=1, version=b"1.7")
+    assert M.compare_3d_pdf(ref, valid_indirect) is None
+
+    # Indirect /Length pointing to wrong integer value -> MUST FAIL.
+    bad_indirect = _finalize_classic_pdf(
+        objs_ind[:-1] + [(6, b"0")], root=1, version=b"1.7"
+    )
+    assert M.compare_3d_pdf(ref, bad_indirect) is not None
+
+
+def test_aud09_ascii_stl_and_ply_reject_unicode_digits(tmp_path: Path):
+    """AUD-09: Non-ASCII Unicode digits (e.g. full-width `１００` or mixed `1０0`) must be
+    rejected by ASCII STL and PLY numeric token validation."""
+    stl_ref = (
+        "solid board\n"
+        "facet normal 0 0 1\n"
+        "outer loop\n"
+        "vertex 0 0 0\n"
+        "vertex 100 0 0\n"
+        "vertex 0 100 0\n"
+        "endloop\n"
+        "endfacet\n"
+        "endsolid board\n"
+    )
+    p_stl = tmp_path / "uni.stl"
+    for bad_num in ("１００", "1０0"):
+        p_stl.write_text(stl_ref.replace("100", bad_num), encoding="utf-8")
+        assert (
+            C.compare_file(stl_ref.encode(), str(p_stl), "uni.stl", "/r", "/g")
+            is not None
+        )
+
+    ply_ref = (
+        "ply\n"
+        "format ascii 1.0\n"
+        "comment Unicode text OK: １００\n"
+        "element vertex 3\n"
+        "property float x\n"
+        "property float y\n"
+        "property float z\n"
+        "element face 1\n"
+        "property list uchar int vertex_indices\n"
+        "end_header\n"
+        "0 0 0\n"
+        "100 0 0\n"
+        "0 100 0\n"
+        "3 0 1 2\n"
+    )
+    p_ply = tmp_path / "uni.ply"
+    for bad_num in ("１００", "1０0"):
+        p_ply.write_text(
+            ply_ref.replace("\n100 0 0\n", f"\n{bad_num} 0 0\n"), encoding="utf-8"
+        )
+        assert (
+            C.compare_file(ply_ref.encode(), str(p_ply), "uni.ply", "/r", "/g")
+            is not None
+        )
+
+
+def test_aud10_glb_interleaved_strided_vertex_rounding():
+    """AUD-10: GLB comparison must support `byteStride` interleaved float32 accessors
+    (rounding within tolerance on float coordinates, rejecting material coordinate diffs
+    and unrelated non-float interleaved byte mutations)."""
+
+    def _make_interleaved_glb(pos_x1: float, tag_u32: int = 0x12345678) -> bytes:
+        # 28-byte stride: POSITION (VEC3 float32 @0), NORMAL (VEC3 float32 @12), TAG (uint32 @24)
+        verts = [
+            ((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), tag_u32),
+            ((pos_x1, 0.0, 0.0), (0.0, 0.0, 1.0), tag_u32),
+            ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0), tag_u32),
+        ]
+        bin_chunk = b"".join(struct.pack("<3f3fI", *p, *n, t) for p, n, t in verts)
+        js = {
+            "asset": {"version": "2.0"},
+            "buffers": [{"byteLength": len(bin_chunk)}],
+            "bufferViews": [
+                {
+                    "buffer": 0,
+                    "byteOffset": 0,
+                    "byteLength": len(bin_chunk),
+                    "byteStride": 28,
+                }
+            ],
+            "accessors": [
+                {
+                    "bufferView": 0,
+                    "byteOffset": 0,
+                    "componentType": 5126,
+                    "count": 3,
+                    "type": "VEC3",
+                },
+                {
+                    "bufferView": 0,
+                    "byteOffset": 12,
+                    "componentType": 5126,
+                    "count": 3,
+                    "type": "VEC3",
+                },
+            ],
+        }
+        js_bytes = json.dumps(js).encode("utf-8")
+        while len(js_bytes) % 4:
+            js_bytes += b" "
+        total = 12 + 8 + len(js_bytes) + 8 + len(bin_chunk)
+        return (
+            b"glTF"
+            + struct.pack("<II", 2, total)
+            + struct.pack("<I4s", len(js_bytes), b"JSON")
+            + js_bytes
+            + struct.pack("<I4s", len(bin_chunk), b"BIN\0")
+            + bin_chunk
+        )
+
+    ref = _make_interleaved_glb(1.0)
+    # 1 float32 ULP rounding step -> MUST PASS.
+    one_ulp = _make_interleaved_glb(1.0000001192092896)
+    assert M.compare_glb(ref, one_ulp) is None
+    # Material coordinate shift -> MUST FAIL.
+    shifted = _make_interleaved_glb(1.01)
+    assert M.compare_glb(ref, shifted) is not None
+    # Mutating unrelated uint32 interleaved bytes -> MUST FAIL.
+    bad_tag = _make_interleaved_glb(1.0, tag_u32=0xDEADBEEF)
+    assert M.compare_glb(ref, bad_tag) is not None
+
+
+def test_unscoped_render_progress_rejected_on_non_render_commands():
+    """coverage/unscoped-progress: `Rendering: 87 %` must NOT be stripped on unrelated
+    commands (e.g. `version`, `help`, `sch erc`) when the reference stream is empty,
+    while still being allowed for `pcb render` invocations."""
+    # Unrelated / unscoped invocations with empty reference stderr/stdout -> MUST FAIL.
+    assert C.compare_stream("", "Rendering: 87 %\n", "/ref", "/got") is not None
+    assert (
+        C.compare_stream(
+            "", "Rendering: 87 %\n", "/ref", "/got", stream="stderr", argv=["version"]
+        )
+        is not None
+    )
+    assert (
+        C.compare_stream(
+            "",
+            "Rendering: 87 %\n",
+            "/ref",
+            "/got",
+            stream="stderr",
+            argv=["sch", "erc", "a.kicad_sch"],
+        )
+        is not None
+    )
+
+    # `pcb render` invocation -> progress lines allowed on stdout/stderr.
+    assert (
+        C.compare_stream(
+            "",
+            "Rendering: 87 %\n",
+            "/ref",
+            "/got",
+            stream="stderr",
+            argv=["pcb", "render", "-o", "out.png", "board.kicad_pcb"],
+        )
+        is None
+    )
+    # Reference stream itself containing progress lines (e.g. jobset render) -> allowed.
+    assert (
+        C.compare_stream(
+            "Rendering: 10 %\nDone\n",
+            "Rendering: 95 %\nDone\n",
+            "/ref",
+            "/got",
+            stream="stdout",
+            argv=["jobset", "run", "a.kicad_jobset"],
+        )
+        is None
+    )
+
+
+def test_pdf_hit_targets_tight_geometry_and_page_transforms():
+    """coverage/pdf-hit-targets: Moving an R1 popup into blank space at (51, 49) mm,
+    shrinking it to a 1x1 pt dot, or bloating it far outside R1 must fail even when
+    the rendered page image is unchanged; valid `/CropBox` and `/Rotate` transforms pass."""
+    from verifier.checks import test_pdf_semantics as PS
+
+    def _pdf_with_rects(
+        *,
+        r1_rect: str = "[170 414 191 438]",
+        r2_rect: str = "[170 414 192 438]",
+        sub_rect: str = "[288 387 375 458]",
+        siga_rect: str = "[125 434 145 440]",
+        p1_extra: str = "",
+        p1_mediabox: str = "[0 0 842 595]",
+    ) -> bytes:
+        objs = [
+            (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+            (2, b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>"),
+            (
+                3,
+                f"<< /Type /Page /Parent 2 0 R /MediaBox {p1_mediabox} {p1_extra}/Annots [5 0 R 6 0 R] >>".encode(),
+            ),
+            (
+                4,
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Annots [7 0 R 8 0 R] >>",
+            ),
+            (
+                5,
+                f"<< /Type /Annot /Subtype /Link /Rect {sub_rect} /Dest [4 0 R /FitB] >>".encode(),
+            ),
+            (
+                6,
+                f"<< /Type /Annot /Subtype /Link /Rect {r1_rect} /A << /S /JavaScript /JS (app.popUpMenuEx('MPN = {PS.ROOT_MPN_VALUE}');) >> >>".encode(),
+            ),
+            (
+                7,
+                f"<< /Type /Annot /Subtype /Link /Rect {siga_rect} /Dest [3 0 R /FitB] >>".encode(),
+            ),
+            (
+                8,
+                f"<< /Type /Annot /Subtype /Link /Rect {r2_rect} /A << /S /JavaScript /JS (app.popUpMenuEx('MPN = {PS.SUB_MPN_VALUE}');) >> >>".encode(),
+            ),
+            (
+                9,
+                f"<< /Author ({PS.AUTHOR_VALUE}) /Subject ({PS.SUBJECT_VALUE}) >>".encode(),
+            ),
+        ]
+        return _finalize_classic_pdf(objs, root=1, info=9)
+
+    case0 = PS.PDF_SEMANTICS_CASES[0]
+    # Baseline exact KiCad hit targets pass.
+    assert (
+        PS.verify_pdf_semantics_info(PS.inspect_schematic_pdf(_pdf_with_rects()), case0)
+        is None
+    )
+
+    # Blank-space R1 popup at (51, 49) mm -> (144.6 pt, 456.4 pt) -> MUST FAIL!
+    pdf_blank_r1 = _pdf_with_rects(r1_rect="[142 453 148 459]")
+    assert (
+        PS.verify_pdf_semantics_info(PS.inspect_schematic_pdf(pdf_blank_r1), case0)
+        is not None
+    )
+
+    # Tiny 1x1 pt dot inside R1's corner -> MUST FAIL!
+    pdf_tiny_r1 = _pdf_with_rects(r1_rect="[170 414 171 415]")
+    assert (
+        PS.verify_pdf_semantics_info(PS.inspect_schematic_pdf(pdf_tiny_r1), case0)
+        is not None
+    )
+
+    # Bloated oversized box around R1 -> MUST FAIL!
+    pdf_huge_r1 = _pdf_with_rects(r1_rect="[100 350 260 500]")
+    assert (
+        PS.verify_pdf_semantics_info(PS.inspect_schematic_pdf(pdf_huge_r1), case0)
+        is not None
+    )
+
+    # Off-target SubSheet link and off-target SIG_A link -> MUST FAIL!
+    assert (
+        PS.verify_pdf_semantics_info(
+            PS.inspect_schematic_pdf(_pdf_with_rects(sub_rect="[373 456 440 500]")),
+            case0,
+        )
+        is not None
+    )
+    assert (
+        PS.verify_pdf_semantics_info(
+            PS.inspect_schematic_pdf(_pdf_with_rects(siga_rect="[90 420 115 445]")),
+            case0,
+        )
+        is not None
+    )
+
+    # /CropBox + /Rotate 180 transform: inverted coordinates in user space map back to exact targets!
+    # With MediaBox [0 0 942 695], CropBox [50 50 892 645], Rotate 180:
+    # u_crop = 1 - nx, v_crop = 1 - ny => x = 50 + (1 - nx)*842, y = 50 + (1 - ny)*595.
+    def _rot180_crop(nx0, ny0, nx1, ny1):
+        return f"[{50 + (1 - nx1) * 842:.2f} {50 + (1 - ny1) * 595:.2f} {50 + (1 - nx0) * 842:.2f} {50 + (1 - ny0) * 595:.2f}]"
+
+    pdf_rot = _pdf_with_rects(
+        p1_mediabox="[0 0 942 695]",
+        p1_extra="/CropBox [50 50 892 645] /Rotate 180 ",
+        sub_rect=_rot180_crop(*PS._REF_P1_SUBSHEET_RECT),
+        r1_rect=_rot180_crop(*PS._REF_P1_R1_RECT),
+    )
+    assert (
+        PS.verify_pdf_semantics_info(PS.inspect_schematic_pdf(pdf_rot), case0) is None
+    )
+
+
+def test_dedicated_export_stream_and_file_delta_parity(tmp_path: Path, monkeypatch):
+    """coverage/dedicated-export-parity: Both `test_pdf_semantics` and `test_svg_alpha`
+    must enforce stdout/stderr parity and exact project file deltas (rejecting extra stderr
+    diagnostics, wrong stdout, unwanted extra files, or deleting `sub.kicad_sch`)."""
+    from verifier.checks import test_pdf_semantics as PS
+    from verifier.checks import test_svg_alpha as SA
+
+    ref1, ref2 = PS._load_pdf_reference_pages()
+    bg_refs = SA._load_svg_reference_pages("svg_bg")
+    nobg_refs = SA._load_svg_reference_pages("svg_nobg")
+
+    def _make_pdf_mutated_cli(defect: str) -> Path:
+        app = tmp_path / f"pdf_defect_{defect}"
+        (app / "bin").mkdir(parents=True, exist_ok=True)
+        cli = app / "bin" / "kicad-cli"
+        extra_code = {
+            "stderr": "sys.stderr.write('unexpected warning\\n')\n",
+            "stdout": "print('extra line')\n",
+            "extra_file": "Path('stray.txt').write_text('junk')\n",
+            "delete_sub": "Path('sub.kicad_sch').unlink()\n",
+            "modify_input": "Path('pdf_sem.kicad_pro').write_text('{}')\n",
+        }[defect]
+        cli.write_text(
+            f"#!{sys.executable}\n"
+            "import json, sys\nfrom pathlib import Path\n"
+            f"sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n"
+            f"sys.path.insert(0, {str(TESTS_DIR)!r})\n"
+            "from test_kicad_verifier import _build_schematic_semantics_pdf\n"
+            "args = sys.argv[1:]\n"
+            "out = args[args.index('-o') + 1]\n"
+            "pro = json.loads(Path('pdf_sem.kicad_pro').read_text(encoding='utf-8'))\n"
+            "tv = dict(pro.get('text_variables', {}))\n"
+            "for i, a in enumerate(args):\n"
+            "    if a == '-D' and i + 1 < len(args) and '=' in args[i + 1]:\n"
+            "        k, v = args[i + 1].split('=', 1)\n"
+            "        tv[k] = v\n"
+            "pdf = _build_schematic_semantics_pdf(\n"
+            "    include_popups='--exclude-pdf-property-popups' not in args,\n"
+            "    include_links='--exclude-pdf-hierarchical-links' not in args,\n"
+            "    include_metadata='--exclude-pdf-metadata' not in args,\n"
+            "    author=tv.get('AUTHOR', ''),\n"
+            "    subject=tv.get('SUBJECT', ''),\n"
+            ")\n"
+            "Path(out).write_bytes(pdf)\n"
+            "print(f\"Plotted to '{out}'.\")\n"
+            "print('Done.')\n" + extra_code,
+            encoding="utf-8",
+        )
+        cli.chmod(0o755)
+        return app
+
+    work = tmp_path / "parity_work"
+    work.mkdir()
+    monkeypatch.setattr(REN, "pages", lambda p, k, **kw: [ref1.copy(), ref2.copy()])
+    for defect, expected_key in (
+        ("stderr", "stderr"),
+        ("stdout", "stdout"),
+        ("extra_file", "files"),
+        ("delete_sub", "files"),
+        ("modify_input", "files"),
+    ):
+        ctx = VerificationContext(
+            app=_make_pdf_mutated_cli(defect),
+            dataset=tmp_path,
+            tests=(),
+            output=tmp_path,
+            uid=0,
+            gid=0,
+            workers=1,
+            build_timeout=60.0,
+            work=work,
+        )
+        res = PS.test_pdf_semantics(ctx)
+        assert res.status == "failed" and res.metrics["tests_passed"] == 0.0
+        assert ctx.outcomes["pdf_semantics/default"][expected_key][0] is False
+
+    # Same negative controls on `test_svg_alpha`
+    def _make_svg_mutated_cli(defect: str) -> Path:
+        app = tmp_path / f"svg_defect_{defect}"
+        (app / "bin").mkdir(parents=True, exist_ok=True)
+        cli = app / "bin" / "kicad-cli"
+        extra_code = {
+            "stderr": "sys.stderr.write('unexpected svg warning\\n')\n",
+            "stdout": "print('extra svg stdout')\n",
+            "extra_file": "(out / 'extra.svg').write_text('<svg/>')\n",
+            "delete_sub": "Path('sub.kicad_sch').unlink()\n",
+        }[defect]
+        cli.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\nfrom pathlib import Path\n"
+            "args = sys.argv[1:]\n"
+            "out = Path(args[args.index('-o') + 1])\n"
+            "out.mkdir(parents=True, exist_ok=True)\n"
+            "tag = 'NOBG' if '--no-background-color' in args else 'BG'\n"
+            "(out / 'pdf_sem.svg').write_text(f'<svg><!-- {tag}:1 --></svg>')\n"
+            "(out / 'pdf_sem-SubSheet.svg').write_text(f'<svg><!-- {tag}:2 --></svg>')\n"
+            "cwd = Path.cwd()\n"
+            "print(f\"Plotted to '{cwd / out / 'pdf_sem.svg'}'.\")\n"
+            "print(f\"Plotted to '{cwd / out / 'pdf_sem-SubSheet.svg'}'.\")\n"
+            "print('Done.')\n" + extra_code,
+            encoding="utf-8",
+        )
+        cli.chmod(0o755)
+        return app
+
+    def _mock_svg_pages(path: str, kind: str, **kw):
+        txt = Path(path).read_text(encoding="utf-8")
+        refs = nobg_refs if "NOBG" in txt else bg_refs
+        return [refs[0 if ":1" in txt else 1].copy()]
+
+    monkeypatch.setattr(REN, "pages", _mock_svg_pages)
+    for defect, expected_key in (
+        ("stderr", "stderr"),
+        ("stdout", "stdout"),
+        ("extra_file", "files"),
+        ("delete_sub", "files"),
+    ):
+        ctx = VerificationContext(
+            app=_make_svg_mutated_cli(defect),
+            dataset=tmp_path,
+            tests=(),
+            output=tmp_path,
+            uid=0,
+            gid=0,
+            workers=1,
+            build_timeout=60.0,
+            work=work,
+        )
+        res = SA.test_svg_alpha(ctx)
+        assert res.status == "failed" and res.metrics["tests_passed"] == 0.0
+        assert ctx.outcomes["svg_alpha/default_background"][expected_key][0] is False
