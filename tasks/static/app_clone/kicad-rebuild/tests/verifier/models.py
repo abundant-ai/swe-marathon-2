@@ -1946,6 +1946,62 @@ MAX_MAE = 8.0  # mean per-channel error (0-255): catches global shifts and poste
 MAX_SHARE = 0.005  # share of pixels allowed beyond the noise (scattered speckle)
 BLOCK = 8
 MAX_IN_BLOCK = 32  # pixels beyond the noise in one 8x8 block: a local difference
+MAX_GLOBAL_SHIFT = 12.0  # max signed per-channel mean shift over the full image
+MAX_FG_SHIFT = 18.0  # max signed per-channel mean shift over foreground pixels
+TILE_SHIFT_TOL = 20.0  # max per-channel mean shift in a smooth 8x8 interior tile
+SMOOTH_TILE_STD = (
+    20.0  # max per-channel std in a 12x12 padded window around a smooth tile
+)
+MAX_SHIFTED_TILE_SHARE = 0.05  # share of all 8x8 tiles allowed to be colour-shifted
+MAX_SHIFTED_FG_TILE_SHARE = (
+    0.15  # share of smooth foreground 8x8 tiles allowed to shift
+)
+FEATURE_CONTRAST = 56.0  # high-contrast feature diff & reference 5x5 spread threshold
+FLAT_CAND_STD = 12.0  # max 5x5 per-channel std for candidate to count as locally flat
+MAX_MISSING_FEATURE_PIXELS = 32  # clustered missing-on-flat feature pixels allowed
+
+
+def _foreground_mask(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Union foreground mask of `a` and `b` (opaque pixels when alpha is used, else pixels
+    differing from a dominant uniform border background covering >= 10% of the image)."""
+    if (a[..., 3] < 128).any():
+        return (a[..., 3] >= 128) | (b[..., 3] >= 128)
+    rgb = np.rint(a[..., :3]).clip(0, 255).astype(np.int64)
+    border = np.concatenate(
+        [rgb[0, :], rgb[-1, :], rgb[:, 0], rgb[:, -1]],
+        axis=0,
+    )
+    key = border[:, 0] << 16 | border[:, 1] << 8 | border[:, 2]
+    k = int(np.bincount(key).argmax())
+    bg = np.array([k >> 16 & 255, k >> 8 & 255, k & 255], dtype=np.float32)
+    is_bg_a = np.abs(a[..., :3] - bg).max(axis=-1) <= 16.0
+    if float(is_bg_a.mean()) < 0.10:
+        return np.zeros(a.shape[:2], dtype=bool)
+    is_bg_b = np.abs(b[..., :3] - bg).max(axis=-1) <= 16.0
+    return (~is_bg_a) | (~is_bg_b)
+
+
+def _smooth_tile_mask(comp_a: np.ndarray, th: int, tw: int) -> np.ndarray:
+    """Boolean `(th, tw)` mask of 8x8 tiles whose 12x12 padded neighbourhood in `comp_a`
+    (2 px margin on every side) has max per-channel std <= SMOOTH_TILE_STD, computed in
+    O(H*W) via 2D integral images."""
+    pad = 2
+    win = BLOCK + 2 * pad  # 12
+    pa = np.pad(comp_a, ((pad, pad), (pad, pad), (0, 0)), mode="edge").astype(
+        np.float64
+    )
+    pa = pa[: th * BLOCK + 2 * pad, : tw * BLOCK + 2 * pad]
+    s1 = np.pad(pa, ((1, 0), (1, 0), (0, 0))).cumsum(axis=0).cumsum(axis=1)
+    s2 = np.pad(pa * pa, ((1, 0), (1, 0), (0, 0))).cumsum(axis=0).cumsum(axis=1)
+    ys = np.arange(th) * BLOCK
+    xs = np.arange(tw) * BLOCK
+    y0, x0 = ys[:, None], xs[None, :]
+    y1, x1 = y0 + win, x0 + win
+    area = float(win * win)
+    mean1 = (s1[y1, x1] - s1[y0, x1] - s1[y1, x0] + s1[y0, x0]) / area
+    mean2 = (s2[y1, x1] - s2[y0, x1] - s2[y1, x0] + s2[y0, x0]) / area
+    std = np.sqrt(np.maximum(0.0, mean2 - mean1 * mean1)).max(axis=-1)
+    return std <= SMOOTH_TILE_STD
 
 
 def _image(
@@ -2019,9 +2075,101 @@ def compare_image(eb: bytes, gb: bytes) -> str | None:
     share = float(bad.mean())
     if share > MAX_SHARE:
         return f"{share:.1%} of the image differs"
-    from .render import worst_block
+    from .render import _neighbors8, worst_block
 
     worst = worst_block(bad)
     if worst >= MAX_IN_BLOCK:
         return f"image differs locally ({worst} pixels in an {BLOCK}x{BLOCK} block)"
+
+    # Composited 7-channel representation [black RGB, white RGB, alpha] eliminates
+    # invisible RGB channels under transparent (alpha == 0) pixels from all regional
+    # colour-shift and local feature checks.
+    comp_a = np.concatenate([black_a, white_a, a[..., 3:4]], axis=-1)
+    comp_b = np.concatenate([black_b, white_b, b[..., 3:4]], axis=-1)
+    signed_diff = comp_a - comp_b
+    global_shift = (
+        float(np.abs(signed_diff.mean(axis=(0, 1))).max()) if diff.size else 0.0
+    )
+    if global_shift > MAX_GLOBAL_SHIFT:
+        return f"image colour shifted globally ({global_shift:.1f} levels)"
+
+    h, w = a.shape[:2]
+    fg = _foreground_mask(a, b)
+    n_fg = int(fg.sum())
+    if n_fg >= 64 and n_fg >= 0.01 * (h * w):
+        fg_shift = float(np.abs(signed_diff[fg].mean(axis=0)).max())
+        if fg_shift > MAX_FG_SHIFT:
+            return f"image foreground colour shifted ({fg_shift:.1f} levels)"
+
+    if h >= BLOCK and w >= BLOCK:
+        th, tw = h // BLOCK, w // BLOCK
+        tile_diff = np.abs(
+            signed_diff[: th * BLOCK, : tw * BLOCK]
+            .reshape(th, BLOCK, tw, BLOCK, 7)
+            .mean(axis=(1, 3))
+        ).max(axis=-1)
+        smooth_tiles = _smooth_tile_mask(comp_a, th, tw)
+        shifted_smooth = smooth_tiles & (tile_diff > TILE_SHIFT_TOL)
+        n_shifted = int(shifted_smooth.sum())
+        total_tiles = th * tw
+        if n_shifted >= 4 and n_shifted / total_tiles > MAX_SHIFTED_TILE_SHARE:
+            return (
+                f"image region colour shifted ({n_shifted}/{total_tiles} tiles "
+                f"differ by >{TILE_SHIFT_TOL:.0f} levels)"
+            )
+        if n_fg:
+            fg_tile = (
+                fg[: th * BLOCK, : tw * BLOCK]
+                .reshape(th, BLOCK, tw, BLOCK)
+                .mean(axis=(1, 3))
+                >= 0.5
+            )
+            smooth_fg = smooth_tiles & fg_tile
+            n_smooth_fg = int(smooth_fg.sum())
+            n_shifted_fg = int((shifted_smooth & fg_tile).sum())
+            if (
+                n_smooth_fg >= 4
+                and n_shifted_fg / n_smooth_fg > MAX_SHIFTED_FG_TILE_SHARE
+            ):
+                return (
+                    f"image foreground region colour shifted "
+                    f"({n_shifted_fg}/{n_smooth_fg} tiles differ by "
+                    f">{TILE_SHIFT_TOL:.0f} levels)"
+                )
+
+    # Spatially coherent missing high-contrast features (e.g. removed silkscreen labels):
+    # pixels where gold has high local contrast and differs from every pixel within 2 px
+    # in candidate while candidate is locally flat, filtered to connected (>= 2 px) clusters
+    # so isolated ray-tracer fireflies and 1-2 px AA/edge shifts still pass.
+    n_bad = int(bad.sum())
+    if n_bad >= MAX_MISSING_FEATURE_PIXELS:
+        ys, xs = np.nonzero(bad)
+        pa = np.pad(comp_a, ((2, 2), (2, 2), (0, 0)), mode="edge")
+        pb = np.pad(comp_b, ((2, 2), (2, 2), (0, 0)), mode="edge")
+        offsets = np.arange(5)
+        dy = np.repeat(offsets, 5)[None, :]
+        dx = np.tile(offsets, 5)[None, :]
+        py = ys[:, None] + dy
+        px = xs[:, None] + dx
+        patch_a = pa[py, px]  # (n_bad, 25, 7)
+        patch_b = pb[py, px]  # (n_bad, 25, 7)
+        center_a = comp_a[ys, xs][:, None, :]
+        min_diff_2px = np.abs(center_a - patch_b).max(axis=-1).min(axis=-1)
+        spread_a = (patch_a.max(axis=1) - patch_a.min(axis=1)).max(axis=-1)
+        std_b = patch_b.std(axis=1).max(axis=-1)
+        is_missing = (
+            (min_diff_2px > FEATURE_CONTRAST)
+            & (spread_a > FEATURE_CONTRAST)
+            & (std_b <= FLAT_CAND_STD)
+        )
+        if int(is_missing.sum()) >= MAX_MISSING_FEATURE_PIXELS:
+            miss_mask = np.zeros((h, w), dtype=bool)
+            miss_mask[ys[is_missing], xs[is_missing]] = True
+            clustered = miss_mask & (_neighbors8(miss_mask) >= 1)
+            n_clustered = int(clustered.sum())
+            if n_clustered >= MAX_MISSING_FEATURE_PIXELS:
+                return (
+                    f"image missing coherent features ({n_clustered} high-contrast "
+                    f"pixels flat in candidate)"
+                )
     return None

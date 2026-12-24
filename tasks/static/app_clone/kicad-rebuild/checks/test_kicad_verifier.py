@@ -5245,3 +5245,749 @@ def test_cross_file_hierarchical_schematic_and_pcb_uuid_consistency(tmp_path: Pa
     )
     assert res_unst["file child_a.kicad_sch"] is None
     assert res_unst["file parent.kicad_sch"] is None
+
+
+def test_single_file_upgrade_seeds_uuid_maps_from_unchanged_inputs(tmp_path: Path):
+    u_root = "11111111-1111-1111-1111-111111111111"
+    u_sheet = "22222222-2222-2222-2222-222222222222"
+    u_child = "33333333-3333-3333-3333-333333333333"
+    u_sym_r1 = "44444444-4444-4444-4444-444444444444"
+    u_sym_r2 = "55555555-5555-5555-5555-555555555555"
+    u_wire = "66666666-6666-6666-6666-666666666666"
+    u_fp_r1 = "77777777-7777-7777-7777-777777777777"
+    u_fp_r2 = "88888888-8888-8888-8888-888888888888"
+
+    parent_sch = (
+        f"(kicad_sch (version 20250114)\n"
+        f'  (uuid "{u_root}")\n'
+        f"  (sheet (at 10 10) (size 20 20)\n"
+        f'    (uuid "{u_sheet}")\n'
+        f'    (property "Sheetname" "Sub")\n'
+        f'    (property "Sheetfile" "child.kicad_sch")\n'
+        f'    (instances (project "p" (path "/{u_root}" (page "2"))))\n'
+        f"  )\n"
+        f")\n"
+    ).encode()
+
+    def _child_sch(
+        sym1: str, sym2: str, sheet: str = u_sheet, wire: str = u_wire
+    ) -> bytes:
+        return (
+            f"(kicad_sch (version 20250114)\n"
+            f'  (uuid "{u_child}")\n'
+            f'  (wire (pts (xy 0 0) (xy 10 0)) (uuid "{wire}"))\n'
+            f'  (symbol (lib_id "Device:R") (at 10 10 0)\n'
+            f'    (uuid "{sym1}")\n'
+            f'    (instances (project "p" (path "/{u_root}/{sheet}" (reference "R1") (unit 1))))\n'
+            f"  )\n"
+            f'  (symbol (lib_id "Device:R") (at 30 10 0)\n'
+            f'    (uuid "{sym2}")\n'
+            f'    (instances (project "p" (path "/{u_root}/{sheet}" (reference "R2") (unit 1))))\n'
+            f"  )\n"
+            f")\n"
+        ).encode()
+
+    def _board_pcb(
+        fp1: str,
+        fp2: str,
+        p1: str,
+        p2: str,
+        *,
+        sheet: str = u_sheet,
+        reverse: bool = False,
+    ) -> bytes:
+        b1 = (
+            f'  (footprint "R_0603" (layer "F.Cu") (at 10 10)\n'
+            f'    (uuid "{fp1}")\n'
+            f'    (path "/{sheet}/{p1}")\n'
+            f"  )\n"
+        )
+        b2 = (
+            f'  (footprint "R_0603" (layer "F.Cu") (at 30 10)\n'
+            f'    (uuid "{fp2}")\n'
+            f'    (path "/{sheet}/{p2}")\n'
+            f"  )\n"
+        )
+        body = (b2 + b1) if reverse else (b1 + b2)
+        return f"(kicad_pcb\n  (version 20241229)\n{body})\n".encode()
+
+    def _run_upgrade_check(
+        input_files: dict[str, bytes],
+        expected_outputs: dict[str, bytes],
+        got_outputs: dict[str, bytes],
+        *,
+        invariants: frozenset[str] = frozenset(),
+    ) -> dict[str, str | None]:
+        files_dir = tmp_path / f"upg_blobs_{time.time_ns()}"
+        files_dir.mkdir()
+        in_hashes = {
+            rel: _store_blob(files_dir, data) for rel, data in input_files.items()
+        }
+        out_hashes = {
+            rel: _store_blob(files_dir, data) for rel, data in expected_outputs.items()
+        }
+        rec = R.Record(
+            id="upg",
+            family="upgrade",
+            argv=["pcb", "upgrade"],
+            root="/rec/p",
+            home="/rec/home",
+            input=in_hashes,
+            output=out_hashes,
+            removed=[],
+            exit=0,
+            stdout="",
+            stderr="",
+            seconds=0.1,
+            blob=lambda h: str(files_dir / h[:2] / f"{h}.gz"),
+        )
+        run_root = tmp_path / f"upg_run_{time.time_ns()}"
+        run_root.mkdir()
+        for rel, data in input_files.items():
+            dst = run_root / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(data)
+        before = R.tree(str(run_root))
+        for rel, data in got_outputs.items():
+            dst = run_root / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(data)
+        after = R.tree(str(run_root))
+
+        class FakeRun:
+            def __init__(self):
+                self.rec = rec
+                self.root = str(run_root)
+                self.home = str(tmp_path / "home")
+                self.rc = 0
+                self.out = b""
+                self.err = b""
+                self.timed_out = False
+                self.out_truncated = False
+                self.err_truncated = False
+                self.fs_error = None
+                self.before = before
+                self.after = after
+
+            def written(self):
+                return {
+                    rel: h for rel, h in self.after.items() if self.before.get(rel) != h
+                }
+
+            def removed(self):
+                return []
+
+        return R.check(FakeRun(), invariants=invariants)
+
+    # 1. Single-file `pcb upgrade`: only board.kicad_pcb is written; schematics are unchanged inputs
+    exp_pcb = _board_pcb(u_fp_r1, u_fp_r2, u_sym_r1, u_sym_r2)
+    pcb_inputs = {
+        "parent.kicad_sch": parent_sch,
+        "child.kicad_sch": _child_sch(u_sym_r1, u_sym_r2),
+        "board.kicad_pcb": b"(kicad_pcb (version 20211014))\n",
+        "legacy_notes.sch": b"EESchema Schematic File Version 4\n$EndSCHEMATC\n",
+        "preview.bin": b"\x89PNG\r\n\x1a\n\x00\xff\xfe",
+    }
+    # Gold vs gold passes
+    assert all(
+        v is None
+        for v in _run_upgrade_check(
+            pcb_inputs, {"board.kicad_pcb": exp_pcb}, {"board.kicad_pcb": exp_pcb}
+        ).values()
+    )
+    # Clean-room upgrade with fresh footprint own UUIDs + reordered footprints, preserving paths -> PASSES
+    got_pcb_valid = _board_pcb(
+        "aaaaaaaa-0000-0000-0000-000000000001",
+        "aaaaaaaa-0000-0000-0000-000000000002",
+        u_sym_r1,
+        u_sym_r2,
+        reverse=True,
+    )
+    assert all(
+        v is None
+        for v in _run_upgrade_check(
+            pcb_inputs, {"board.kicad_pcb": exp_pcb}, {"board.kicad_pcb": got_pcb_valid}
+        ).values()
+    )
+    assert all(
+        v is None
+        for v in _run_upgrade_check(
+            pcb_inputs,
+            {"board.kicad_pcb": exp_pcb},
+            {"board.kicad_pcb": got_pcb_valid},
+            invariants=frozenset({"file board.kicad_pcb"}),
+        ).values()
+    )
+    # Swapping R1 and R2 schematic sheet paths -> FAILS (both normal & invariant)
+    got_pcb_swapped = _board_pcb(u_fp_r1, u_fp_r2, u_sym_r2, u_sym_r1)
+    assert (
+        _run_upgrade_check(
+            pcb_inputs,
+            {"board.kicad_pcb": exp_pcb},
+            {"board.kicad_pcb": got_pcb_swapped},
+        )["file board.kicad_pcb"]
+        is not None
+    )
+    assert (
+        _run_upgrade_check(
+            pcb_inputs,
+            {"board.kicad_pcb": exp_pcb},
+            {"board.kicad_pcb": got_pcb_swapped},
+            invariants=frozenset({"file board.kicad_pcb"}),
+        )["file board.kicad_pcb"]
+        is not None
+    )
+    # Pointing R1's path to a nonexistent UUID -> FAILS
+    got_pcb_nonexistent = _board_pcb(
+        u_fp_r1, u_fp_r2, "ffffffff-ffff-ffff-ffff-ffffffffffff", u_sym_r2
+    )
+    assert (
+        _run_upgrade_check(
+            pcb_inputs,
+            {"board.kicad_pcb": exp_pcb},
+            {"board.kicad_pcb": got_pcb_nonexistent},
+        )["file board.kicad_pcb"]
+        is not None
+    )
+
+    # 2. Single-file `sch upgrade`: only child.kicad_sch is written; board.kicad_pcb & parent are unchanged
+    exp_child = _child_sch(u_sym_r1, u_sym_r2)
+    sch_inputs = {
+        "parent.kicad_sch": parent_sch,
+        "child.kicad_sch": b"(kicad_sch (version 20211123))\n",
+        "board.kicad_pcb": exp_pcb,
+    }
+    # Gold vs gold and fresh unrelated wire UUID both PASS
+    assert all(
+        v is None
+        for v in _run_upgrade_check(
+            sch_inputs, {"child.kicad_sch": exp_child}, {"child.kicad_sch": exp_child}
+        ).values()
+    )
+    got_child_fresh_wire = _child_sch(
+        u_sym_r1, u_sym_r2, wire="bbbbbbbb-0000-0000-0000-000000000001"
+    )
+    assert all(
+        v is None
+        for v in _run_upgrade_check(
+            sch_inputs,
+            {"child.kicad_sch": exp_child},
+            {"child.kicad_sch": got_child_fresh_wire},
+        ).values()
+    )
+    # Swapping R1 and R2 symbol UUIDs -> FAILS
+    got_child_swapped = _child_sch(u_sym_r2, u_sym_r1)
+    assert (
+        _run_upgrade_check(
+            sch_inputs,
+            {"child.kicad_sch": exp_child},
+            {"child.kicad_sch": got_child_swapped},
+        )["file child.kicad_sch"]
+        is not None
+    )
+    # Regenerating R1's symbol UUID (breaking unchanged PCB path link) -> FAILS
+    got_child_broken_sym = _child_sch("cccccccc-0000-0000-0000-000000000001", u_sym_r2)
+    assert (
+        _run_upgrade_check(
+            sch_inputs,
+            {"child.kicad_sch": exp_child},
+            {"child.kicad_sch": got_child_broken_sym},
+        )["file child.kicad_sch"]
+        is not None
+    )
+    # Breaking sheet UUID reference to unchanged parent.kicad_sch -> FAILS
+    got_child_broken_sheet = _child_sch(
+        u_sym_r1, u_sym_r2, sheet="dddddddd-0000-0000-0000-000000000001"
+    )
+    assert (
+        _run_upgrade_check(
+            sch_inputs,
+            {"child.kicad_sch": exp_child},
+            {"child.kicad_sch": got_child_broken_sheet},
+        )["file child.kicad_sch"]
+        is not None
+    )
+
+    # 3. Already-upgraded legacy `.sch` file (s-expression content) in unchanged inputs also seeds UUIDs
+    legacy_sexpr_inputs = {
+        "child.sch": exp_child,
+        "board.kicad_pcb": b"(kicad_pcb (version 20211014))\n",
+    }
+    assert all(
+        v is None
+        for v in _run_upgrade_check(
+            legacy_sexpr_inputs,
+            {"board.kicad_pcb": exp_pcb},
+            {"board.kicad_pcb": got_pcb_valid},
+        ).values()
+    )
+    assert (
+        _run_upgrade_check(
+            legacy_sexpr_inputs,
+            {"board.kicad_pcb": exp_pcb},
+            {"board.kicad_pcb": got_pcb_swapped},
+        )["file board.kicad_pcb"]
+        is not None
+    )
+
+
+def test_drc_erc_report_item_schema_validation_before_normalising(tmp_path: Path):
+    u1 = "11111111-1111-1111-1111-111111111111"
+    u2 = "22222222-2222-2222-2222-222222222222"
+    u3 = "33333333-3333-3333-3333-333333333333"
+    u4 = "44444444-4444-4444-4444-444444444444"
+    u5 = "55555555-5555-5555-5555-555555555555"
+
+    def _cmp_json(exp_obj: dict, got_obj: dict, rel: str = "drc.json") -> str | None:
+        eb = json.dumps(exp_obj, indent=2).encode()
+        gp = tmp_path / f"rep_{time.time_ns()}.json"
+        gp.write_bytes(json.dumps(got_obj, indent=2).encode())
+        return C.compare_file(eb, str(gp), rel, "/exp/proj", "/got/proj")
+
+    def _drc_report(unconn_items: list, bridge_items: list | None = None) -> dict:
+        rep = {
+            "$schema": "https://schemas.kicad.org/drc.v1.json",
+            "source": "board.kicad_pcb",
+            "violations": [
+                {
+                    "type": "creepage",
+                    "description": "Creepage violation (minimum 2.0000 mm; actual 1.9500 mm)",
+                    "severity": "error",
+                    "items": [
+                        {
+                            "description": "Track [HV] on F.Cu, length 5.0 mm",
+                            "pos": {"x": 10.0, "y": 20.0},
+                            "uuid": u3,
+                        },
+                        {
+                            "description": "PTH pad 1 [GND] of J1",
+                            "pos": {"x": 12.0, "y": 20.0},
+                            "uuid": u4,
+                        },
+                    ],
+                }
+            ],
+            "unconnected_items": [
+                {
+                    "type": "unconnected_items",
+                    "description": "Missing connection between items",
+                    "severity": "error",
+                    "items": unconn_items,
+                }
+            ],
+        }
+        if bridge_items is not None:
+            rep["violations"].append(
+                {
+                    "type": "solder_mask_bridge",
+                    "description": "Solder mask aperture bridges items with different nets",
+                    "severity": "error",
+                    "items": bridge_items,
+                }
+            )
+        return rep
+
+    gold_unconn = [
+        {
+            "description": "PTH pad 1 [GND] of J1",
+            "pos": {"x": 102.5, "y": 85.0},
+            "uuid": u1,
+        },
+        {
+            "description": "Track [GND] on F.Cu, length 12.3456 mm",
+            "pos": {"x": 110.0, "y": 90.0},
+            "uuid": u2,
+        },
+    ]
+    gold_bridge = [
+        {
+            "description": "Graphic rectangle on F.Mask",
+            "pos": {"x": 50.0, "y": 50.0},
+            "uuid": "00000000-0000-0000-0000-000000000000",
+        },
+        {
+            "description": "SMD pad 1 [VCC] of U1",
+            "pos": {"x": 50.5, "y": 50.0},
+            "uuid": u5,
+        },
+    ]
+    exp_drc = _drc_report(gold_unconn, gold_bridge)
+
+    # 1. Valid nondeterministic item selection/reordering & creepage actual jitter -> PASSES
+    alt_unconn = [
+        {
+            "description": "Via [GND] on F.Cu - B.Cu",
+            "pos": {"x": 115, "y": 92.25},
+            "uuid": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        },
+        {
+            "description": "SMD pad 2 [GND] of R1",
+            "pos": {"x": 99.0, "y": 80.5},
+            "uuid": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+        },
+    ]
+    alt_bridge = [
+        {
+            "description": "Track [GND] on F.Cu, length 3.0 mm",
+            "pos": {"x": 51.0, "y": 50.0},
+            "uuid": "cccccccc-cccc-cccc-cccc-cccccccccccc",
+        },
+        {
+            "description": "Graphic rectangle on F.Mask",
+            "pos": {"x": 50.1, "y": 50.2},
+            "uuid": "00000000-0000-0000-0000-000000000000",
+        },
+    ]
+    got_valid = _drc_report(alt_unconn, alt_bridge)
+    got_valid["violations"][0]["description"] = (
+        "Creepage violation (minimum 2.0000 mm; actual 1.9812 mm)"
+    )
+    assert _cmp_json(exp_drc, got_valid) is None
+
+    # 2. Stripped / malformed DRC items MUST FAIL
+    bad_unconn_variants = [
+        [
+            {"description": "[GND]"},
+            gold_unconn[1],
+        ],  # stripped item (missing pos, uuid, item text)
+        [
+            {"description": "PTH pad 1 [GND] of J1", "uuid": u1},
+            gold_unconn[1],
+        ],  # missing pos
+        [
+            {"description": "PTH pad 1 [GND] of J1", "pos": {"x": 10.0}, "uuid": u1},
+            gold_unconn[1],
+        ],  # pos missing y
+        [
+            {
+                "description": "PTH pad 1 [GND] of J1",
+                "pos": {"x": "10.0", "y": 20.0},
+                "uuid": u1,
+            },
+            gold_unconn[1],
+        ],  # non-numeric pos
+        [
+            {
+                "description": "PTH pad 1 [GND] of J1",
+                "pos": {"x": True, "y": 20.0},
+                "uuid": u1,
+            },
+            gold_unconn[1],
+        ],  # bool pos
+        [
+            {"description": "PTH pad 1 [GND] of J1", "pos": {"x": 10.0, "y": 20.0}},
+            gold_unconn[1],
+        ],  # missing uuid
+        [
+            {
+                "description": "PTH pad 1 [GND] of J1",
+                "pos": {"x": 10.0, "y": 20.0},
+                "uuid": "not-a-uuid",
+            },
+            gold_unconn[1],
+        ],  # invalid uuid
+        [
+            {
+                "description": "PTH pad 1 [GND] of J1",
+                "pos": {"x": 10.0, "y": 20.0},
+                "uuid": "",
+            },
+            gold_unconn[1],
+        ],  # empty uuid
+        [
+            {
+                "description": "PTH pad 1 [GND] of J1",
+                "pos": {"x": 10.0, "y": 20.0},
+                "uuid": "00000000-0000-0000-0000-000000000000",
+            },
+            gold_unconn[1],
+        ],  # nil uuid where gold has non-nil uuid
+        [
+            {
+                "description": "[GND]",
+                "pos": {"x": 10.0, "y": 20.0},
+                "uuid": u1,
+            },
+            gold_unconn[1],
+        ],  # bare net tag with no item identity
+        [
+            {
+                "description": {"has_item": True, "net": "[GND]"},
+                "pos": {"x": "<NUM>", "y": "<NUM>"},
+                "uuid": "<UUID>",
+            },
+            gold_unconn[1],
+        ],  # spoofed normalised tokens
+    ]
+    for variant in bad_unconn_variants:
+        assert _cmp_json(exp_drc, _drc_report(variant, gold_bridge)) is not None, (
+            variant
+        )
+
+    # 3. Stripped solder_mask_bridge items MUST FAIL
+    bad_bridge_variants = [
+        [gold_bridge[0], {}],
+        [gold_bridge[0], {"description": "[VCC]"}],
+        [
+            gold_bridge[0],
+            {"description": "[VCC]", "pos": {"x": 1.0, "y": 2.0}, "uuid": u5},
+        ],
+        [
+            {"description": "Graphic rectangle on F.Mask"},
+            gold_bridge[1],
+        ],  # mask item missing pos/uuid
+    ]
+    for variant in bad_bridge_variants:
+        assert _cmp_json(exp_drc, _drc_report(gold_unconn, variant)) is not None, (
+            variant
+        )
+
+    # 4. ERC JSON (`power_pin_not_driven`) validates item schema too
+    exp_erc = {
+        "$schema": "https://schemas.kicad.org/erc.v1.json",
+        "sheets": [
+            {
+                "path": "/",
+                "violations": [
+                    {
+                        "type": "power_pin_not_driven",
+                        "description": "Input Power pin not driven",
+                        "severity": "error",
+                        "items": [
+                            {
+                                "description": "Symbol #PWR01 Pin 1 [GND, Power input, Line]",
+                                "pos": {"x": 127.0, "y": 88.9},
+                                "uuid": u1,
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    got_erc_ok = {
+        "$schema": "https://schemas.kicad.org/erc.v1.json",
+        "sheets": [
+            {
+                "path": "/",
+                "violations": [
+                    {
+                        "type": "power_pin_not_driven",
+                        "description": "Input Power pin not driven",
+                        "severity": "error",
+                        "items": [
+                            {
+                                "description": "Symbol #PWR02 Pin 1 [GND, Power input, Line]",
+                                "pos": {"x": 150.0, "y": 40.0},
+                                "uuid": u2,
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    got_erc_stripped = {
+        "$schema": "https://schemas.kicad.org/erc.v1.json",
+        "sheets": [
+            {
+                "path": "/",
+                "violations": [
+                    {
+                        "type": "power_pin_not_driven",
+                        "description": "Input Power pin not driven",
+                        "severity": "error",
+                        "items": [{"description": "[GND, Power input, Line]"}],
+                    }
+                ],
+            }
+        ],
+    }
+    assert _cmp_json(exp_erc, got_erc_ok, "erc.json") is None
+    assert _cmp_json(exp_erc, got_erc_stripped, "erc.json") is not None
+
+    # 5. DRC text reports also require valid @(x, y): <item> format
+    def _cmp_txt(exp_txt: str, got_txt: str) -> str | None:
+        gp = tmp_path / f"rep_{time.time_ns()}.rpt"
+        gp.write_text(got_txt, encoding="utf-8")
+        return C.compare_file(exp_txt.encode(), str(gp), "drc.rpt", "/e", "/g")
+
+    exp_rpt = (
+        "** Drc report for board.kicad_pcb **\n"
+        "[unconnected_items]: Missing connection between items\n"
+        "    @(102.5000 mm, 85.0000 mm): PTH pad 1 [GND] of J1\n"
+        "    @(110.0000 mm, 90.0000 mm): Track [GND] on F.Cu, length 12.3456 mm\n"
+        "[solder_mask_bridge]: Solder mask aperture bridges items\n"
+        "    @(50.0000 mm, 50.0000 mm): Graphic rectangle on F.Mask\n"
+        "    @(50.5000 mm, 50.0000 mm): SMD pad 1 [VCC] of U1\n"
+    )
+    got_rpt_ok = (
+        "** Drc report for board.kicad_pcb **\n"
+        "[unconnected_items]: Missing connection between items\n"
+        "    @(115.0000 mm, 92.2500 mm): Via [GND] on F.Cu - B.Cu\n"
+        "    @(99.0000 mm, 80.5000 mm): SMD pad 2 [GND] of R1\n"
+        "[solder_mask_bridge]: Solder mask aperture bridges items\n"
+        "    @(50.0000 mm, 50.0000 mm): Graphic rectangle on F.Mask\n"
+        "    @(51.0000 mm, 50.0000 mm): Track [GND] on F.Cu\n"
+    )
+    assert _cmp_txt(exp_rpt, got_rpt_ok) is None
+    for bad_line in (
+        "    @(): [GND]",
+        "    @(bad, bad): [GND]",
+        "    @(102.5000 mm, 85.0000 mm): [GND]",
+        "    @(<NUM> mm, <NUM> mm): <item> [GND]",
+    ):
+        bad_rpt = exp_rpt.replace(
+            "    @(102.5000 mm, 85.0000 mm): PTH pad 1 [GND] of J1", bad_line
+        )
+        assert _cmp_txt(exp_rpt, bad_rpt) is not None, bad_line
+    for bad_bridge_line in (
+        "    @(",
+        "    @(50.5000 mm, 50.0000 mm): [VCC]",
+        "    @(<NUM> mm, <NUM> mm): <bridged item>",
+    ):
+        bad_rpt = exp_rpt.replace(
+            "    @(50.5000 mm, 50.0000 mm): SMD pad 1 [VCC] of U1", bad_bridge_line
+        )
+        assert _cmp_txt(exp_rpt, bad_rpt) is not None, bad_bridge_line
+
+
+def test_compare_image_3d_pcb_color_shift_and_missing_labels():
+    from PIL import Image
+
+    def _png(arr: np.ndarray, mode: str = "RGB") -> bytes:
+        buf = io.BytesIO()
+        Image.fromarray(arr, mode=mode).save(buf, "PNG")
+        return buf.getvalue()
+
+    def _draw_label(arr: np.ndarray, y0: int, x0: int, color: tuple) -> None:
+        """Draw a compact ~18-pixel 'R1'-like silkscreen glyph cluster inside an 8x8 box
+        (strictly below MAX_IN_BLOCK=32 so legacy worst_block alone never catches it)."""
+        pts = [
+            # 'R' stem & loop (12 px)
+            (0, 0),
+            (1, 0),
+            (2, 0),
+            (3, 0),
+            (4, 0),
+            (0, 1),
+            (0, 2),
+            (1, 2),
+            (2, 1),
+            (2, 2),
+            (3, 1),
+            (4, 2),
+            # digit stroke (6 px)
+            (0, 5),
+            (1, 5),
+            (2, 5),
+            (3, 5),
+            (4, 5),
+            (4, 4),
+        ]
+        for dy, dx in pts:
+            arr[y0 + dy, x0 + dx] = color
+
+    # 480x270 PCB render: ~70,751 green board pixels (20, 87, 58) on light background
+    # 352 x 201 = 70,752 pixels (exact scale of the confirmed blocker!)
+    base = np.full((270, 480, 3), (235, 238, 242), dtype=np.uint8)
+    by0, by1, bx0, bx1 = 34, 235, 64, 416
+    base[by0:by1, bx0:bx1] = (20, 87, 58)
+    label_coords = [
+        (60 + (i // 5) * 80, 96 + (i % 5) * 64) for i in range(10)
+    ]  # 10 R1..R10 labels
+    for ly, lx in label_coords:
+        _draw_label(base, ly, lx, (230, 230, 230))
+    png_base = _png(base)
+
+    # 1. Recoloring 70,751 green board pixels (20,87,58) -> teal (10,84,98) MUST FAIL
+    #    (even though max channel diff = 40 <= NOISE 48 and 4-channel MAE = 7.23 <= 8.0)
+    teal = base.copy()
+    green_mask = (base[..., 0] == 20) & (base[..., 1] == 87) & (base[..., 2] == 58)
+    teal[green_mask] = (10, 84, 98)
+    err_teal = M.compare_image(png_base, _png(teal))
+    assert err_teal is not None
+
+    # 2. Regional color shift on a 12% sub-region of the board (+30 blue, global shift ~3.6) MUST FAIL
+    regional = base.copy()
+    regional[110:210, 120:280] = (15, 84, 88)
+    for ly, lx in label_coords:
+        if 110 <= ly < 205 and 120 <= lx < 275:
+            _draw_label(regional, ly, lx, (230, 230, 230))
+    assert M.compare_image(png_base, _png(regional)) is not None
+
+    # 3. Removing all 10 R1-R10 silkscreen labels (180 px total < 0.5% share, 18 < 32/block) MUST FAIL
+    no_labels = base.copy()
+    for ly, lx in label_coords:
+        no_labels[ly : ly + 6, lx : lx + 7] = (20, 87, 58)
+    err_labels = M.compare_image(png_base, _png(no_labels))
+    assert err_labels is not None
+
+    # 4. Clean-room tolerances MUST ALL PASS:
+    # 4a. 1-px shifted silkscreen labels (independent renderer subpixel/AA offset)
+    shifted_1px = no_labels.copy()
+    for ly, lx in label_coords:
+        _draw_label(shifted_1px, ly + 1, lx + 1, (230, 230, 230))
+    assert M.compare_image(png_base, _png(shifted_1px)) is None
+
+    # 4b. 2-px shifted silkscreen labels + dimmer silkscreen (185 vs 230)
+    shifted_2px = no_labels.copy()
+    for ly, lx in label_coords:
+        _draw_label(shifted_2px, ly + 2, lx, (185, 185, 185))
+    assert M.compare_image(png_base, _png(shifted_2px)) is None
+
+    # 4c. Mild global lighting difference (+5 levels) + Monte Carlo raytracer noise (+/- 6)
+    rng = np.random.default_rng(42)
+    lit_noisy = np.clip(
+        base.astype(np.int16)
+        + 5
+        + rng.integers(-6, 7, size=base.shape, dtype=np.int16),
+        0,
+        255,
+    ).astype(np.uint8)
+    assert M.compare_image(png_base, _png(lit_noisy)) is None
+
+    # 4d. 120 isolated single-pixel raytracer fireflies across the board (non-adjacent)
+    fireflies = base.copy()
+    for idx in range(120):
+        fy = by0 + 6 + (idx // 15) * 22
+        fx = bx0 + 6 + (idx % 15) * 22
+        if fy < by1 - 6 and fx < bx1 - 6:
+            fireflies[fy, fx] = (250, 250, 250)
+    assert M.compare_image(png_base, _png(fireflies)) is None
+
+    # 4e. Thin shadow rim difference on green board (52-level darkening <= FEATURE_CONTRAST,
+    #     16 px per 8x8 block < MAX_IN_BLOCK=32, 48 px total >= MAX_MISSING_FEATURE_PIXELS)
+    with_shadow = base.copy()
+    with_shadow[180:182, 100:124] = (8, 35, 23)
+    assert M.compare_image(_png(with_shadow), png_base) is None
+
+    # 5. Transparent-background 480x270 PCB render: hidden RGB under alpha=0 passes,
+    #    green->teal and removed labels still fail
+    rgba_base = np.zeros((270, 480, 4), dtype=np.uint8)
+    rgba_base[by0:by1, bx0:bx1] = (20, 87, 58, 255)
+    for ly, lx in label_coords:
+        _draw_label(rgba_base, ly, lx, (230, 230, 230, 255))
+    rgba_hidden_rgb = rgba_base.copy()
+    rgba_hidden_rgb[rgba_hidden_rgb[..., 3] == 0, :3] = (17, 220, 195)
+    assert (
+        M.compare_image(_png(rgba_base, "RGBA"), _png(rgba_hidden_rgb, "RGBA")) is None
+    )
+
+    rgba_teal = rgba_base.copy()
+    rgba_green = (
+        (rgba_base[..., 0] == 20)
+        & (rgba_base[..., 1] == 87)
+        & (rgba_base[..., 2] == 58)
+        & (rgba_base[..., 3] == 255)
+    )
+    rgba_teal[rgba_green] = (10, 84, 98, 255)
+    assert M.compare_image(_png(rgba_base, "RGBA"), _png(rgba_teal, "RGBA")) is not None
+
+    rgba_no_labels = rgba_base.copy()
+    for ly, lx in label_coords:
+        rgba_no_labels[ly : ly + 6, lx : lx + 7] = (20, 87, 58, 255)
+    assert (
+        M.compare_image(_png(rgba_base, "RGBA"), _png(rgba_no_labels, "RGBA"))
+        is not None
+    )

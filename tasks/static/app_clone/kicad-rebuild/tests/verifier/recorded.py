@@ -23,6 +23,7 @@ import time
 from dataclasses import dataclass, field
 
 from . import compare as C
+from . import normalise as N
 from .contracts import EvaluationError
 
 # Popen OSError codes caused by a defective candidate executable (scored as candidate failure).
@@ -235,6 +236,20 @@ def read_blob(path: str) -> bytes:
     """Content of a stored file (gzip-compressed in the dataset)."""
     with gzip.open(path, "rb") as f:
         return f.read()
+
+
+def _read_sexpr_input_text(rel: str, blob_path: str) -> str | None:
+    """Return UTF-8 text of a stored input blob if it is a KiCad s-expression file,
+    reading only the header for non-s-expression inputs."""
+    with gzip.open(blob_path, "rb") as f:
+        head = f.read(1024)
+        if C.kicad_sexpr_kind_bytes(rel, head) is None:
+            return None
+        rest = f.read()
+    try:
+        return (head + rest).decode("utf-8")
+    except UnicodeDecodeError:
+        return None
 
 
 # Editor state and lock files KiCad writes next to the project; never compared.
@@ -556,8 +571,23 @@ def check(
         loaded.append((rel, pages, expected, kind))
 
     sexpr_count = sum(1 for _, _, _, kind in loaded if kind is not None)
-    exp_ids: dict[str, str] | None = {} if sexpr_count >= 2 else None
-    got_ids: dict[str, str] | None = {} if sexpr_count >= 2 else None
+    seed_ids: dict[str, str] = {}
+    if sexpr_count >= 1 and rec.input:
+        removed_set = set(rec.removed)
+        for rel, h in sorted(rec.input.items()):
+            if rel in rec.output or rel in removed_set:
+                continue
+            try:
+                text = _read_sexpr_input_text(rel, rec.blob(h))
+            except Exception as e:
+                raise EvaluationError(
+                    f"recorded input {rel} of {rec.id} unreadable: {type(e).__name__}"
+                ) from e
+            if text is not None:
+                N.seed_ids(text, seed_ids)
+    use_shared_ids = sexpr_count >= 2 or bool(seed_ids)
+    exp_ids: dict[str, str] | None = dict(seed_ids) if use_shared_ids else None
+    got_ids: dict[str, str] | None = dict(seed_ids) if use_shared_ids else None
 
     # Compare non-PCB files first so schematics/footprints populate shared UUID maps before
     # board files verify their cross-file sheet/symbol paths against those maps.

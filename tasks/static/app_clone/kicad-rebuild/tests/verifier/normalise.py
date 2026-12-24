@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import collections
 import hashlib
+import math
 import re
 
 DATES = [
@@ -121,6 +122,15 @@ def _count_own_uuids(
                 path_uuid_counts[u.lower()] += 1
             path_full_counts["/".join(u.lower() for u in uuids)] += 1
     return own_counts, path_uuid_counts, path_full_counts
+
+
+def seed_ids(text: str, ids: dict[str, str]) -> None:
+    """Register every UUID in KiCad s-expression id fields of `text` into `ids` in first-
+    appearance order, anchoring unchanged project files identically on both expected and
+    candidate runs."""
+    for m in _ID_FIELD.finditer(text):
+        for u in _ID.findall(m.group(0)):
+            ids.setdefault(u.lower(), f"<ID{len(ids)}>")
 
 
 def number_ids(text: str, ids: dict[str, str] | None = None) -> str:
@@ -578,21 +588,98 @@ _ACTUAL = re.compile(r"; actual [^)]*\)")
 BRIDGE_VIOLATIONS = ("solder_mask_bridge",)
 
 
-def _bridged(description: str) -> str:
-    return description if "Mask" in description else "<bridged item>"
-
-
 _NET = re.compile(r"\[[^\]]*\]")
+_ALNUM = re.compile(r"[A-Za-z0-9]")
+_NIL_UUID = "00000000-0000-0000-0000-000000000000"
+_REPORT_TEXT_ITEM = re.compile(
+    r"^(\s*)@\(([-+]?\d+(?:\.\d+)?)(\s*(?:mm|in|mils?|um|cm)?),\s*"
+    r"([-+]?\d+(?:\.\d+)?)(\s*(?:mm|in|mils?|um|cm)?)\):\s+(.+)$"
+)
 
 
-def _net(description: str) -> str:
-    m = _NET.search(description)
-    return m.group(0) if m else description
+def _is_finite_number(val: object) -> bool:
+    return (
+        isinstance(val, (int, float))
+        and not isinstance(val, bool)
+        and math.isfinite(val)
+    )
+
+
+def _normalise_report_item(item: dict, kind: str) -> dict:
+    """Validate and normalise a nondeterministic DRC/ERC JSON violation item dict while
+    preserving its required schema (`pos`, `uuid`, `description`, and any extra keys) so
+    stripped or malformed items never match valid KiCad reports."""
+    out: dict[str, object] = {}
+    for k, v in item.items():
+        if k == "pos":
+            if (
+                isinstance(v, dict)
+                and "x" in v
+                and "y" in v
+                and all(
+                    isinstance(ck, str) and _is_finite_number(cv)
+                    for ck, cv in v.items()
+                )
+            ):
+                out[k] = {ck: "<NUM>" for ck in v}
+            else:
+                out[k] = "<INVALID_POS>"
+        elif k == "uuid":
+            if isinstance(v, str):
+                if _ID.fullmatch(v):
+                    out[k] = "<NIL_UUID>" if v.lower() == _NIL_UUID else "<UUID>"
+                elif v == "":
+                    out[k] = ""
+                else:
+                    out[k] = "<INVALID_UUID>"
+            else:
+                out[k] = "<INVALID_UUID>"
+        elif k == "description":
+            if not isinstance(v, str) or not v.strip():
+                out[k] = "<INVALID_DESC>"
+            elif kind == "net":
+                m = _NET.search(v)
+                if m:
+                    has_item = bool(_ALNUM.search(v[: m.start()]))
+                    out[k] = {"net": m.group(0), "has_item": has_item}
+                else:
+                    out[k] = v
+            else:  # bridge
+                if "Mask" in v:
+                    out[k] = v
+                else:
+                    has_item = bool(_ALNUM.search(_NET.sub("", v)))
+                    out[k] = {"bridged_item": has_item}
+        else:
+            out[k] = v
+    return out
+
+
+def _normalise_report_text_item(line: str, kind: str) -> str:
+    """Validate `@(x, y): description` syntax and item identity on a nondeterministic
+    DRC/ERC text report item line before collapsing nondeterministic item details."""
+    m = _REPORT_TEXT_ITEM.match(line)
+    if not m:
+        return f"\0invalid:{line}"
+    indent, _x, u1, _y, u2, desc = m.groups()
+    if kind == "net":
+        nm = _NET.search(desc)
+        if nm:
+            if not _ALNUM.search(desc[: nm.start()]):
+                return f"\0invalid:{line}"
+            return f"{indent}@(<NUM>{u1}, <NUM>{u2}): <item> {nm.group(0)}"
+        return f"{indent}@(<NUM>{u1}, <NUM>{u2}): {desc}"
+    # bridge
+    if "Mask" in desc:
+        return line
+    if not _ALNUM.search(_NET.sub("", desc)):
+        return f"\0invalid:{line}"
+    return f"{indent}@(<NUM>{u1}, <NUM>{u2}): <bridged item>"
 
 
 def _sort_json_report(j):
     """DRC/ERC JSON with each violation's items and each list of violations sorted; the items
-    of NET_VIOLATIONS reduced to their net."""
+    of NET_VIOLATIONS/BRIDGE_VIOLATIONS reduced only after validating their required schema."""
     import json
 
     def key(v):
@@ -605,14 +692,12 @@ def _sort_json_report(j):
                     if isinstance(v.get("description"), str):
                         v["description"] = _ACTUAL.sub(")", v["description"])
                     v["items"] = [
-                        {"net": _net(str(i.get("description", "")))}
-                        if isinstance(i, dict)
-                        else i
+                        _normalise_report_item(i, "net") if isinstance(i, dict) else i
                         for i in v["items"]
                     ]
                 elif v.get("type") in BRIDGE_VIOLATIONS:
                     v["items"] = [
-                        {"item": _bridged(str(i.get("description", "")))}
+                        _normalise_report_item(i, "bridge")
                         if isinstance(i, dict)
                         else i
                         for i in v["items"]
@@ -632,7 +717,7 @@ def _sort_json_report(j):
 def _sort_text_report(text: str) -> str:
     """A DRC/ERC text report with each run of violation blocks (a "[type]: ..." line and its
     indented lines) sorted, and each block's "@(...)" item lines sorted; the items of
-    NET_VIOLATIONS reduced to their net."""
+    NET_VIOLATIONS/BRIDGE_VIOLATIONS reduced only after validating coordinates and item text."""
     lines = text.split("\n")
     out, blocks, i = [], [], 0
 
@@ -649,11 +734,9 @@ def _sort_text_report(text: str) -> str:
             items = [line for line in lines[i:j] if line.lstrip().startswith("@(")]
             if lines[i].startswith(tuple(f"[{t}]" for t in NET_VIOLATIONS)):
                 head[0] = _ACTUAL.sub(")", head[0])
-                items = ["    @ " + _net(line.split("): ", 1)[-1]) for line in items]
+                items = [_normalise_report_text_item(line, "net") for line in items]
             elif lines[i].startswith(tuple(f"[{t}]" for t in BRIDGE_VIOLATIONS)):
-                items = [
-                    line if "Mask" in line else "    @ <bridged item>" for line in items
-                ]
+                items = [_normalise_report_text_item(line, "bridge") for line in items]
             items = sorted(items)
             blocks.append(tuple(head + items))
             i = j
