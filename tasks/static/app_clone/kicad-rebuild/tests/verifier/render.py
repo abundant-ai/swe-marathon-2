@@ -74,6 +74,24 @@ MIN_BRIDGE_COVERAGE = 0.80  # share of continuous reference strokes (>= 3 px spa
 AA_SUM_REL = 0.35  # relative 5x5 integrated ink tolerance for subpixel antialiasing redistribution
 STROKE_COLOR_TOL = 18.0  # coverage-independent 5x5 chromatic direction tolerance (0-255) on core foreground strokes
 MAX_STROKE_COLOR_MISMATCH = 0.03  # share of matched core foreground pixels allowed to shift hue beyond STROKE_COLOR_TOL
+INK_MASS_MIN = (
+    0.82  # minimum page ink-mass / integrated-alpha ratio when peak contrast also drops
+)
+INK_MASS_MAX = (
+    1.22  # maximum page ink-mass / integrated-alpha ratio when peak contrast also rises
+)
+MIN_INK_MASS = (
+    50 * 255.0
+)  # minimum page ink/alpha sum before checking global contrast/opacity conservation
+TILE_SHAPE_BLK = (
+    12  # tile size (px) for consistent-shift [1,2,1]/4 binomial-smoothed shape matching
+)
+TILE_SHAPE_TOL = (
+    0.13  # max 1 - cos_sim allowed on an active 12x12 tile at its best half-pixel shift
+)
+TILE_MIN_INK = (
+    1000.0  # minimum smoothed tile ink mass (~4 full pixels) to gate shape similarity
+)
 MAX_PAGE_PIXELS = 64_000_000  # safety cap when pages() is called without expected_sizes
 # The renderers parse submitted files; when the verifier runs as root they run as an
 # unprivileged user of their own on a private copy of the file. It is not the submission's user
@@ -398,10 +416,168 @@ def _stroke_color_bad_mask(
     return bad
 
 
-def mismatch_map(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, int]:
+def _blur3(arr: np.ndarray) -> np.ndarray:
+    """Separable [1, 2, 1]/4 2D binomial low-pass filter over an (H, W, C) float32 array."""
+    h, w = arr.shape[:2]
+    p = np.pad(arr, ((1, 1), (1, 1), (0, 0)), mode="edge")
+    v = 0.25 * p[0:h, :] + 0.5 * p[1 : h + 1, :] + 0.25 * p[2 : h + 2, :]
+    return 0.25 * v[:, 0:w] + 0.5 * v[:, 1 : w + 1] + 0.25 * v[:, 2 : w + 2]
+
+
+def _half_pixel_shifts(img: np.ndarray) -> np.ndarray:
+    """Return 25 subpixel-shifted views of an (H, W, C) float32 array for dy, dx in
+    {-1.0, -0.5, 0.0, +0.5, +1.0}."""
+    h, w = img.shape[:2]
+    p = np.pad(img, ((1, 1), (1, 1), (0, 0)), mode="edge")
+    rows = (
+        p[0:h, :],
+        0.5 * (p[0:h, :] + p[1 : h + 1, :]),
+        p[1 : h + 1, :],
+        0.5 * (p[1 : h + 1, :] + p[2 : h + 2, :]),
+        p[2 : h + 2, :],
+    )
+    out = []
+    for r in rows:
+        out.append(r[:, 0:w])
+        out.append(0.5 * (r[:, 0:w] + r[:, 1 : w + 1]))
+        out.append(r[:, 1 : w + 1])
+        out.append(0.5 * (r[:, 1 : w + 1] + r[:, 2 : w + 2]))
+        out.append(r[:, 2 : w + 2])
+    return np.stack(out, axis=0)
+
+
+def _tile_shape_analysis(
+    a: np.ndarray,
+    b: np.ndarray,
+    bg_a: np.ndarray,
+    bg_b: np.ndarray,
+) -> tuple[tuple[int, int, float] | None, np.ndarray]:
+    """Compare localized `TILE_SHAPE_BLK x TILE_SHAPE_BLK` (half-overlapping) tiles of
+    `[1, 2, 1]/4` binomial-smoothed RGB ink `(bg - img)` across all 25 consistent half-pixel
+    shifts in `[-1, +1]^2`.
+
+    Returns `(worst_bad_tile, tile_aa_ok_mask)`:
+    - `worst_bad_tile`: `(y_px, x_px, err)` if any active tile (smoothed ink >= `TILE_MIN_INK`)
+      has `1 - cos_sim > TILE_SHAPE_TOL` at its best consistent shift (catching localized
+      glyph substitutions like `10k -> 15k` or `10k -> 18k` that per-pixel matching misses),
+      else `None`.
+    - `tile_aa_ok_mask`: boolean `(H, W)` mask marking pixels inside tiles whose consistent-shift
+      shape matches (`1 - cos_sim <= TILE_SHAPE_TOL`) AND whose tile ink mass matches within
+      `[0.75, 1.33]`, allowing identical tightly-grouped labels/strokes across NEAREST, BOX,
+      and LANCZOS sampling to pass cleanly in both directions."""
+    h, w = a.shape[:2]
+    aa_ok = np.zeros((h, w), dtype=bool)
+    if h < TILE_SHAPE_BLK or w < TILE_SHAPE_BLK:
+        return None, aa_ok
+    changed = _diff(a, b) > COLOR_TOL
+    if not changed.any():
+        return None, np.ones((h, w), dtype=bool)
+    ia = _blur3((bg_a - a).astype(np.float32))
+    ib = _blur3((bg_b - b).astype(np.float32))
+    shifts_b = _half_pixel_shifts(ib)
+    ia_mag = np.abs(ia).max(axis=-1)
+    ib_mag = np.abs(ib).max(axis=-1)
+    blk = TILE_SHAPE_BLK
+    worst: tuple[int, int, float] | None = None
+    for oy in (0, blk // 2):
+        for ox in (0, blk // 2):
+            hh = ((h - oy) // blk) * blk
+            ww = ((w - ox) // blk) * blk
+            if hh == 0 or ww == 0:
+                continue
+            ny, nx = hh // blk, ww // blk
+            ch_tile = (
+                changed[oy : oy + hh, ox : ox + ww]
+                .reshape(ny, blk, nx, blk)
+                .any(axis=(1, 3))
+            )
+            if not ch_tile.any():
+                aa_ok[oy : oy + hh, ox : ox + ww] = True
+                continue
+            ta = ia[oy : oy + hh, ox : ox + ww].reshape(ny, blk, nx, blk, 3)
+            tb = shifts_b[:, oy : oy + hh, ox : ox + ww].reshape(
+                25, ny, blk, nx, blk, 3
+            )
+            ma = (
+                ia_mag[oy : oy + hh, ox : ox + ww]
+                .reshape(ny, blk, nx, blk)
+                .sum(axis=(1, 3))
+            )
+            mb = (
+                ib_mag[oy : oy + hh, ox : ox + ww]
+                .reshape(ny, blk, nx, blk)
+                .sum(axis=(1, 3))
+            )
+            active = ch_tile & (np.maximum(ma, mb) >= TILE_MIN_INK)
+            ea2 = (ta * ta).sum(axis=(1, 3, 4))
+            eb2 = (tb * tb).sum(axis=(2, 4, 5))
+            dot = (ta[None] * tb).sum(axis=(2, 4, 5))
+            best_cos = (dot / np.sqrt(np.maximum(ea2[None] * eb2, 1.0))).max(axis=0)
+            ncc_err = 1.0 - best_cos
+            if active.any():
+                masked_err = np.where(active, ncc_err, 0.0)
+                idx = np.unravel_index(np.argmax(masked_err), masked_err.shape)
+                peak = float(masked_err[idx])
+                if peak > TILE_SHAPE_TOL and (worst is None or peak > worst[2]):
+                    worst = (oy + int(idx[0]) * blk, ox + int(idx[1]) * blk, peak)
+            mass_ok = (mb >= 0.68 * ma) & (ma >= 0.68 * mb)
+            good_tiles = (~ch_tile) | (
+                (ncc_err <= TILE_SHAPE_TOL) & mass_ok & (np.maximum(ma, mb) >= 1.0)
+            )
+            if good_tiles.any():
+                tile_px = np.repeat(np.repeat(good_tiles, blk, axis=0), blk, axis=1)
+                aa_ok[oy : oy + hh, ox : ox + ww] |= tile_px
+    return worst, aa_ok
+
+
+def _check_alpha_conservation(a: np.ndarray, b: np.ndarray, page: int) -> str | None:
+    """On RGBA pages with transparent background (where most pixels are transparent),
+    verify integrated alpha conservation so reducing foreground opacity (e.g. 0.67 * alpha)
+    at unchanged support fails cleanly without falsely penalizing stroke width rounding."""
+    if a.ndim != 3 or b.ndim != 3 or a.shape[-1] != 4 or b.shape[-1] != 4:
+        return None
+    h, w = min(a.shape[0], b.shape[0]), min(a.shape[1], b.shape[1])
+    al_a = a[:h, :w, 3].astype(np.float64)
+    al_b = b[:h, :w, 3].astype(np.float64)
+    # Only applies to transparent-canvas pages (not opaque-background pages where alpha==255 everywhere)
+    if (
+        float((al_a >= 255 - COLOR_TOL).mean()) >= 0.5
+        and float((al_b >= 255 - COLOR_TOL).mean()) >= 0.5
+    ):
+        return None
+    sum_a = float(al_a.sum())
+    sum_b = float(al_b.sum())
+    if max(sum_a, sum_b) < MIN_INK_MASS:
+        return None
+    ratio = sum_b / max(sum_a, 1.0)
+    if INK_MASS_MIN <= ratio <= INK_MASS_MAX:
+        return None
+    vis_a = al_a > CORE_INK_CAND
+    vis_b = al_b > CORE_INK_CAND
+    if not vis_a.any() or not vis_b.any():
+        return None
+    mean_a = float(al_a[vis_a].mean())
+    mean_b = float(al_b[vis_b].mean())
+    mean_ratio = mean_b / max(mean_a, 1.0)
+    if abs(mean_b - mean_a) > COLOR_TOL and not (
+        INK_MASS_MIN <= mean_ratio <= INK_MASS_MAX
+    ):
+        return (
+            f"page {page}: integrated opacity differs "
+            f"(alpha mass ratio {ratio:.2f}, mean alpha {mean_b:.0f} vs {mean_a:.0f})"
+        )
+    return None
+
+
+def mismatch_map(
+    a: np.ndarray,
+    b: np.ndarray,
+    tile_aa_ok: np.ndarray | None = None,
+) -> tuple[np.ndarray, int]:
     """Drawn pixels (not background in either image) with no close match in the other image
     within one pixel, allowing symmetric subpixel antialiasing redistribution that preserves
-    the local 5x5 integrated RGB ink vector, and the number of drawn pixels."""
+    the local 5x5 integrated RGB ink vector or consistent-shift 12x12 smoothed glyph shape,
+    and the number of drawn pixels."""
     bg_a = _background(a)
     bg_b = _background(b)
     diff_a = _diff(a, bg_a)
@@ -414,12 +590,11 @@ def mismatch_map(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, int]:
     sb = _sum5x5(bg_b.astype(np.int32) - b.astype(np.int32))
     mag = np.maximum(np.abs(sa).max(axis=-1), np.abs(sb).max(axis=-1))
     tol = np.maximum(5 * INK, (mag * AA_SUM_REL).astype(np.int32))
-    aa_ok = (
-        (_env3x3_err(sa, sb) <= tol)
-        & (_env3x3_err(sb, sa) <= tol)
-        & (_max3x3(diff_a) > CORE_INK_CAND)
-        & (_max3x3(diff_b) > CORE_INK_CAND)
-    )
+    both_near = (_max3x3(diff_a) > CORE_INK_CAND) & (_max3x3(diff_b) > CORE_INK_CAND)
+    aa_ok = (_env3x3_err(sa, sb) <= tol) & (_env3x3_err(sb, sa) <= tol) & both_near
+    if tile_aa_ok is None:
+        _, tile_aa_ok = _tile_shape_analysis(a, b, bg_a, bg_b)
+    aa_ok |= tile_aa_ok
     return direct_bad & ~aa_ok, int(drawn.sum())
 
 
@@ -481,6 +656,9 @@ def compare_images(a: np.ndarray, b: np.ndarray, page: int = 1) -> str | None:
     if a.ndim == 3 and b.ndim == 3 and (a.shape[-1] == 4 or b.shape[-1] == 4):
         a_norm = _normalize_outer_bg_border(a)
         b_norm = _normalize_outer_bg_border(b)
+        d_alpha = _check_alpha_conservation(a_norm, b_norm, page=page)
+        if d_alpha is not None:
+            return f"transparency mismatch ({d_alpha})"
         d_white = compare_images(
             composite_rgba(a_norm, _WHITE_BG),
             composite_rgba(b_norm, _WHITE_BG),
@@ -560,6 +738,26 @@ def compare_images(a: np.ndarray, b: np.ndarray, page: int = 1) -> str | None:
                     f"({cov_bridge}/{n_bridge_a} continuous stroke pixels preserved)"
                 )
         core_b_strict = (diff_b > CORE_INK) & (diff_b * 2 >= max3_b)
+        # Page-level ink-mass & core-contrast conservation: rejects global contrast fading
+        # (e.g. 0.67 * (a - bg) where both total ink mass AND core stroke contrast drop)
+        # while allowing subpixel AA redistribution (which conserves total ink mass ~1.0)
+        # and 2 px -> 1 px stroke thinning (which conserves peak core stroke contrast).
+        ink_sum_a = float(diff_a[vis_a].sum())
+        ink_sum_b = float(diff_b[vis_b].sum())
+        if max(ink_sum_a, ink_sum_b) >= MIN_INK_MASS:
+            mass_ratio = ink_sum_b / max(ink_sum_a, 1.0)
+            if not (INK_MASS_MIN <= mass_ratio <= INK_MASS_MAX) and core_b_strict.any():
+                mean_core_a = float(diff_a[core_a].mean())
+                mean_core_b = float(diff_b[core_b_strict].mean())
+                core_ratio = mean_core_b / max(mean_core_a, 1.0)
+                if abs(mean_core_b - mean_core_a) > COLOR_TOL and not (
+                    INK_MASS_MIN <= core_ratio <= INK_MASS_MAX
+                ):
+                    return (
+                        f"page {page}: foreground contrast differs "
+                        f"(ink mass ratio {mass_ratio:.2f}, core contrast "
+                        f"{mean_core_b:.0f} vs {mean_core_a:.0f})"
+                    )
         matched_core = (core_a & _dilate3x3(diff_b > CORE_INK_CAND)) | (
             core_b_strict & _dilate3x3(diff_a > CORE_INK_CAND)
         )
@@ -607,7 +805,15 @@ def compare_images(a: np.ndarray, b: np.ndarray, page: int = 1) -> str | None:
                 f"page {page}: drawing differs locally ({worst_flat} pixels in a "
                 f"2 mm square, first near {x * 25.4 / DPI:.0f} mm, {y * 25.4 / DPI:.0f} mm)"
             )
-    bad, n = mismatch_map(a, b)
+    worst_tile, tile_aa_ok = _tile_shape_analysis(a, b, bg_a, bg_b)
+    if worst_tile is not None:
+        ty, tx, terr = worst_tile
+        return (
+            f"page {page}: drawing shape differs locally "
+            f"(aligned shape error {terr:.2f}, first near "
+            f"{tx * 25.4 / DPI:.0f} mm, {ty * 25.4 / DPI:.0f} mm)"
+        )
+    bad, n = mismatch_map(a, b, tile_aa_ok=tile_aa_ok)
     share = float(bad.sum()) / n if n else 0.0
     if share > MAX_MISMATCH:
         return f"page {page}: {share:.1%} of the drawing differs"

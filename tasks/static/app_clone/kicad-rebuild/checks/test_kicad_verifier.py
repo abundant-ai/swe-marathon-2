@@ -10872,3 +10872,81 @@ def test_aud18_svg_outer_border_alpha_rounding():
         assert REN.compare_images(bg_page, ext) is None
         assert REN.compare_images(ext, bg_page) is None
         assert REN.compare_images(bg_page, nobg_page) is not None
+
+
+def test_aud14_schematic_labels_across_sampling_methods():
+    """AUD-14 (Probe #30): Identical schematic text labels rendered with NEAREST, BOX, and
+    LANCZOS must pass in all 6 comparison directions across multiple font sizes."""
+    from PIL import Image, ImageDraw
+
+    for font_size in (120, 130, 145, 160, 180):
+        im = Image.new("RGB", (3500, 2000), "white")
+        d = ImageDraw.Draw(im)
+        for i in range(8):
+            d.text(
+                (150, 100 + i * 230),
+                f"R{i} 10k GND +3V3 U{i} CLK",
+                fill=(132, 0, 0),
+                font_size=font_size,
+            )
+        a, b, c = (np.asarray(im.resize((350, 200), f), np.int16) for f in (0, 4, 1))
+        for x, y in ((a, b), (b, a), (a, c), (c, a), (b, c), (c, b)):
+            assert REN.compare_images(x, y) is None
+
+
+def test_aud19_global_contrast_and_alpha_conservation():
+    """AUD-19 (Probe #26): Removing 1/3 of all ink contrast (`0.67 * (a - bg)`) on PDF pages
+    or 1/3 of all opacity (`0.67 * alpha`) on transparent SVG pages MUST FAIL in both
+    directions, while subpixel redistribution and 2px -> 1px stroke thinning still PASS."""
+    from verifier.checks import test_pdf_semantics as PS
+    from verifier.checks import test_svg_alpha as SA
+
+    for page in PS._load_pdf_reference_pages():
+        bg = REN._background(page)
+        faded = np.rint(bg + 0.67 * (page - bg)).astype(np.int16)
+        assert REN.compare_images(page, faded) is not None
+        assert REN.compare_images(faded, page) is not None
+
+    for sp in SA._load_svg_reference_pages("svg_nobg"):
+        faded_a = sp.copy()
+        faded_a[..., 3] = np.rint(0.67 * sp[..., 3])
+        assert REN.compare_images(sp, faded_a) is not None
+        assert REN.compare_images(faded_a, sp) is not None
+
+
+def test_aud20_repeated_label_value_substitutions_rejected():
+    """AUD-20 (Probe #32): Substituted resistor values (`10k` vs `15k`, `10k` vs `18k`, and
+    value removal) on both supplied PDF reference pages MUST FAIL in both directions, while
+    identical `10k` labels across NEAREST vs BOX sampling MUST PASS."""
+    from PIL import Image, ImageDraw
+    from verifier.checks import test_pdf_semantics as PS
+
+    for page in PS._load_pdf_reference_pages():
+
+        def _with_labels(
+            val: str, filt: int = 4, base: np.ndarray = page
+        ) -> np.ndarray:
+            im = Image.new("RGB", (3000, 4000), (245, 244, 239))
+            d = ImageDraw.Draw(im)
+            for i in range(10):
+                d.text(
+                    (150, 100 + i * 350),
+                    f"R{i} {val}",
+                    fill=(132, 0, 0),
+                    font_size=180,
+                )
+            out = base.copy()
+            out[100:500, 700:1000] = np.asarray(im.resize((300, 400), filt), np.int16)
+            return out
+
+        p10_box = _with_labels("10k", 4)
+        p10_near = _with_labels("10k", 0)
+        p15_box = _with_labels("15k", 4)
+        p18_box = _with_labels("18k", 4)
+        p_blank = _with_labels("", 4)
+
+        assert REN.compare_images(p10_box, p10_near) is None
+        assert REN.compare_images(p10_near, p10_box) is None
+        for bad in (p15_box, p18_box, p_blank):
+            assert REN.compare_images(p10_box, bad) is not None
+            assert REN.compare_images(bad, p10_box) is not None
