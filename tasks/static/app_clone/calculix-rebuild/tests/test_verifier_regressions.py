@@ -7556,6 +7556,87 @@ class TestV6MustFixRegressions(unittest.TestCase):
         )
         self.assertTrue(ok_cpu, f"Normalized 'Using up to <n> cpu(s)' progress boundary must pass: {msg_cpu}")
 
+    def test_stm_csc_permutation_and_preiter_csr_heap_tail(self):
+        import struct
+
+        def pack_stm(nasym, nzs, irow, jq, icol, ad, au):
+            return (
+                struct.pack("<4i", nasym, *nzs)
+                + struct.pack(f"<{len(irow)}i", *irow)
+                + struct.pack(f"<{len(jq)}i", *jq)
+                + struct.pack(f"<{len(icol)}i", *icol)
+                + struct.pack(f"<{len(ad)}d", *ad)
+                + struct.pack(f"<{len(au)}d", *au)
+            )
+
+        # 1. Standard symmetric CSC .stm (4x4, col 1 has rows 2,3,4; col 2 has rows 3,4; col 3 has row 4)
+        nzs = (6, 6, 6)
+        jq = (1, 4, 6, 7, 7)
+        icol = (3, 2, 1, 0)
+        irow_g = (2, 3, 4, 3, 4, 4)
+        ad_g = (10.0, 20.0, 30.0, 40.0)
+        au_g = (-1.0, -2.0, -3.0, -4.0, -5.0, -6.0)
+        g_csc = pack_stm(0, nzs, irow_g, jq, icol, ad_g, au_g)
+
+        # Valid within-column permutation of (irow, au) in cols 1 & 2 -> MUST PASS
+        c_perm = pack_stm(0, nzs, (4, 2, 3, 4, 3, 4), jq, icol, ad_g, (-3.0, -1.0, -2.0, -5.0, -4.0, -6.0))
+        ok_p, msg_p = compare.compare("job.stm", g_csc, c_perm)
+        self.assertTrue(ok_p, f"Permuted within-column CSC .stm must pass: {msg_p}")
+
+        # Swapped au values for a given (row, col) -> MUST FAIL
+        c_swap_au = pack_stm(0, nzs, irow_g, jq, icol, ad_g, (-2.0, -1.0, -3.0, -4.0, -5.0, -6.0))
+        self.assertFalse(compare.compare("job.stm", g_csc, c_swap_au)[0])
+
+        # Altered irow index -> MUST FAIL
+        c_alt_row = pack_stm(0, nzs, (2, 3, 4, 2, 4, 4), jq, icol, ad_g, au_g)
+        self.assertFalse(compare.compare("job.stm", g_csc, c_alt_row)[0])
+
+        # Duplicate irow in a column -> MUST FAIL
+        c_dup_row = pack_stm(0, nzs, (2, 2, 4, 3, 4, 4), jq, icol, ad_g, au_g)
+        self.assertFalse(compare.compare("job.stm", g_csc, c_dup_row)[0])
+
+        # Altered jq -> MUST FAIL
+        c_bad_jq = pack_stm(0, nzs, irow_g, (1, 3, 6, 7, 7), icol, ad_g, au_g)
+        self.assertFalse(compare.compare("job.stm", g_csc, c_bad_jq)[0])
+
+        # Altered icol -> MUST FAIL
+        c_bad_icol = pack_stm(0, nzs, irow_g, jq, (2, 3, 1, 0), ad_g, au_g)
+        self.assertFalse(compare.compare("job.stm", g_csc, c_bad_icol)[0])
+
+        # Asymmetric CSC .stm (nasym=1, au_mult=2): permuted both halves PASS, swapped upper half FAIL
+        au_asym_g = au_g + (1.5, 2.5, 3.5, 4.5, 5.5, 6.5)
+        au_asym_perm = (-3.0, -1.0, -2.0, -5.0, -4.0, -6.0) + (3.5, 1.5, 2.5, 5.5, 4.5, 6.5)
+        au_asym_bad_up = (-3.0, -1.0, -2.0, -5.0, -4.0, -6.0) + (1.5, 3.5, 2.5, 5.5, 4.5, 6.5)
+        g_asym = pack_stm(1, nzs, irow_g, jq, icol, ad_g, au_asym_g)
+        self.assertTrue(compare.compare("job.stm", g_asym, pack_stm(1, nzs, (4, 2, 3, 4, 3, 4), jq, icol, ad_g, au_asym_perm))[0])
+        self.assertFalse(compare.compare("job.stm", g_asym, pack_stm(1, nzs, (4, 2, 3, 4, 3, 4), jq, icol, ad_g, au_asym_bad_up))[0])
+
+        # 2. linstatic.c + preiter.c CSR-overwritten .stm (SOLVER=ITERATIVE CHOLESKY / SCALING):
+        #    irow[:neq] = deterministic 0-based CSR row-end pointers (0..neq+nzs0-1 = 0..9),
+        #    irow[neq:] = out-of-bounds heap over-read tail differing across runs/UIDs.
+        icol_csr = (0, 0, 1, 0)
+        irow_csr_g = (0, 2, 5, 9, 126849, -539419807)
+        irow_csr_c_heap = (0, 2, 5, 9, 126865, 999999999)
+        g_preiter = pack_stm(0, nzs, irow_csr_g, jq, icol_csr, ad_g, au_g)
+        c_preiter_heap = pack_stm(0, nzs, irow_csr_c_heap, jq, icol_csr, ad_g, au_g)
+        ok_pr, msg_pr = compare.compare("job.stm", g_preiter, c_preiter_heap)
+        self.assertTrue(ok_pr, f"preiter CSR .stm differing only in irow[neq:] heap tail must pass: {msg_pr}")
+
+        # Altered valid CSR pointer in irow[:neq] -> MUST FAIL
+        c_preiter_bad_csr = pack_stm(0, nzs, (0, 3, 5, 9, 126849, -539419807), jq, icol_csr, ad_g, au_g)
+        self.assertFalse(compare.compare("job.stm", g_preiter, c_preiter_bad_csr)[0])
+
+        # Altered au or icol in preiter CSR -> MUST FAIL
+        c_preiter_bad_au = pack_stm(0, nzs, irow_csr_c_heap, jq, icol_csr, ad_g, (-99.0, -2.0, -3.0, -4.0, -5.0, -6.0))
+        self.assertFalse(compare.compare("job.stm", g_preiter, c_preiter_bad_au)[0])
+        c_preiter_bad_icol = pack_stm(0, nzs, irow_csr_c_heap, jq, (0, 1, 1, 0), ad_g, au_g)
+        self.assertFalse(compare.compare("job.stm", g_preiter, c_preiter_bad_icol)[0])
+
+        # Clean-room valid CSC .stm against gold preiter CSR .stm with matching header/jq/ad -> PASS
+        self.assertTrue(compare.compare("job.stm", g_preiter, g_csc)[0])
+        # Clean-room invalid CSC with duplicate irow against gold preiter CSR -> FAIL
+        self.assertFalse(compare.compare("job.stm", g_preiter, c_dup_row)[0])
+
 
 if __name__ == "__main__":
     unittest.main()
