@@ -758,10 +758,66 @@ def _composite_rgb(rgba, bg_rgba):
     )
 
 
-def decode_png(data: bytes):
-    """Verify PNG container signature/format/single-frame and fully decode to RGBA Image + summary."""
+def _validate_png_chunks(data: bytes) -> str | None:
+    """Validate PNG signature, chunk framing, IHDR/IDAT/terminal IEND, and chunk CRCs."""
     if not data.startswith(PNG_SIG):
-        return None, 0, "not a PNG (missing 8-byte PNG signature)"
+        return "not a PNG (missing 8-byte PNG signature)"
+    mv = memoryview(data)
+    pos = 8
+    total = len(data)
+    saw_ihdr = False
+    saw_idat = False
+    saw_iend = False
+    chunk_idx = 0
+    while pos < total:
+        if pos + 12 > total:
+            return f"truncated PNG chunk header at byte {pos}"
+        length = struct.unpack(">I", mv[pos : pos + 4])[0]
+        if length > 0x7FFFFFFF:
+            return f"invalid PNG chunk length {length} at byte {pos}"
+        ctype = data[pos + 4 : pos + 8]
+        if not all((65 <= b <= 90) or (97 <= b <= 122) for b in ctype):
+            return f"invalid PNG chunk type {ctype!r} at byte {pos}"
+        end_payload = pos + 8 + length
+        end_chunk = end_payload + 4
+        if end_chunk > total:
+            return f"truncated PNG {ctype.decode('ascii')} chunk at byte {pos}"
+        expected_crc = struct.unpack(">I", mv[end_payload:end_chunk])[0]
+        actual_crc = zlib.crc32(mv[pos + 4 : end_payload]) & 0xFFFFFFFF
+        if actual_crc != expected_crc:
+            return f"corrupted PNG CRC in {ctype.decode('ascii')} chunk at byte {pos}"
+        if chunk_idx == 0:
+            if ctype != b"IHDR" or length != 13:
+                return f"invalid initial PNG chunk {ctype.decode('ascii')} (expected 13-byte IHDR)"
+            saw_ihdr = True
+        elif ctype == b"IHDR":
+            return "duplicate PNG IHDR chunk"
+        elif ctype == b"IDAT":
+            saw_idat = True
+        elif ctype == b"IEND":
+            if length != 0:
+                return f"invalid PNG IEND chunk length {length} (expected 0)"
+            saw_iend = True
+            pos = end_chunk
+            break
+        pos = end_chunk
+        chunk_idx += 1
+    if not saw_ihdr:
+        return "missing PNG IHDR chunk"
+    if not saw_idat:
+        return "missing PNG IDAT chunk"
+    if not saw_iend:
+        return "truncated PNG (missing terminal IEND chunk)"
+    if pos != total:
+        return f"trailing {total - pos} byte(s) after PNG IEND chunk"
+    return None
+
+
+def decode_png(data: bytes):
+    """Verify PNG container signature/chunks/CRC/IEND/format/single-frame and decode to RGBA Image + summary."""
+    chunk_err = _validate_png_chunks(data)
+    if chunk_err is not None:
+        return None, 0, chunk_err
     try:
         from PIL import Image
     except ImportError:
@@ -3257,12 +3313,19 @@ def _resolve_3mf_rels_target(z: zipfile.ZipFile) -> tuple[str | None, str | None
         ET.ParseError,
     ) as e:
         return None, f"unreadable _rels/.rels: {e}"
+    rels_root_tag = root.tag.split("}", 1)[-1]
+    if rels_root_tag.lower() != "relationships":
+        return (
+            None,
+            f"invalid _rels/.rels root <{rels_root_tag}> (expected <Relationships>)",
+        )
+    model_rel = "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"
     targets: list[str] = []
     for el in root.iter():
         if _ltag(el) != "relationship":
             continue
         rtype = (el.attrib.get("Type") or el.attrib.get("type") or "").strip().lower()
-        if "schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel" not in rtype:
+        if rtype != model_rel:
             continue
         raw_t = (el.attrib.get("Target") or el.attrib.get("target") or "").strip()
         if not raw_t:

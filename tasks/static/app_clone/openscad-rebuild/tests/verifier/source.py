@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import ast
 import bz2
 import contextlib
 import gzip
@@ -478,6 +479,35 @@ def _banned_py_import(
     return None
 
 
+_QT_POLY_TYPE_NAMES = frozenset({"QPainterPath", "QPolygon", "QPolygonF"})
+_QT_SAFE_GEOM_TYPES = frozenset(
+    {"QRect", "QRectF", "QRegion", "QSize", "QSizeF", "QString", "set", "frozenset"}
+)
+_QT_POLY_SET_METHODS = frozenset({"united", "intersected", "subtracted"})
+_QT_SAFE_RETURN_METHODS = frozenset(
+    {
+        "rect",
+        "geometry",
+        "frameGeometry",
+        "boundingRect",
+        "controlPointRect",
+        "viewport",
+        "contentsRect",
+        "visualRect",
+        "cursorRect",
+        "exposedRect",
+        "clipBoundingRect",
+        "toRect",
+        "toAlignedRect",
+        "marginsAdded",
+        "marginsRemoved",
+    }
+)
+_QT_PROPAGATE_METHODS = frozenset(
+    {"united", "intersected", "subtracted", "translated", "normalized", "adjusted"}
+)
+
+
 def _uses_qt_path_simplified(code_only: bytes) -> bool:
     """True when .simplified() is called on a QPainterPath (avoids false positives on QString.simplified())."""
     if _QT_PATH_CTOR_SIMPLIFIED.search(code_only):
@@ -489,6 +519,346 @@ def _uses_qt_path_simplified(code_only: bytes) -> bool:
         if re.search(rb"\b" + re.escape(var) + rb"\s*\.\s*simplified\s*\(", code_only):
             return True
     return False
+
+
+def _uses_qt_poly_ops_py(source: bytes) -> bool | None:
+    """AST-based check for Qt polygon/path set operations in Python files.
+
+    Tracks variable, attribute, parameter, and return types so legitimate QRect/QRectF/QRegion
+    operations (e.g. dirty-region union) pass even when QPainterPath is imported in the same file,
+    while QPainterPath/QPolygon/QPolygonF set operations are still rejected. Returns None on
+    SyntaxError so the caller can fall back to the regex heuristic.
+    """
+    try:
+        tree = ast.parse(source.decode("utf-8", errors="replace"))
+    except (SyntaxError, ValueError):
+        return None
+
+    aliases: dict[str, str] = {}
+    mentions_poly = False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                orig = alias.name
+                bound = alias.asname or orig
+                if orig in _QT_POLY_TYPE_NAMES:
+                    aliases[bound] = orig
+                    mentions_poly = True
+                elif orig in _QT_SAFE_GEOM_TYPES:
+                    aliases[bound] = orig
+        elif isinstance(node, ast.Name):
+            if node.id in _QT_POLY_TYPE_NAMES:
+                mentions_poly = True
+        elif isinstance(node, ast.Attribute) and node.attr in _QT_POLY_TYPE_NAMES:
+            mentions_poly = True
+
+    if not mentions_poly:
+        return False
+
+    def _canonical_type(name: str) -> str:
+        return aliases.get(name, name)
+
+    def _kind_from_name(name: str) -> str | None:
+        canon = _canonical_type(name)
+        if canon in _QT_POLY_TYPE_NAMES:
+            return "poly"
+        if canon in _QT_SAFE_GEOM_TYPES:
+            return "safe"
+        return None
+
+    def _kind_from_annotation(ann: ast.AST | None) -> str | None:
+        if ann is None:
+            return None
+        if isinstance(ann, ast.Constant):
+            if ann.value is None:
+                return None
+            if isinstance(ann.value, str):
+                try:
+                    sub = ast.parse(ann.value, mode="eval").body
+                except (SyntaxError, ValueError):
+                    return None
+                return _kind_from_annotation(sub)
+            return None
+        if isinstance(ann, ast.Name):
+            return _kind_from_name(ann.id)
+        if isinstance(ann, ast.Attribute):
+            return _kind_from_name(ann.attr)
+        if isinstance(ann, ast.BinOp) and isinstance(ann.op, ast.BitOr):
+            kinds = {
+                k
+                for k in (
+                    _kind_from_annotation(ann.left),
+                    _kind_from_annotation(ann.right),
+                )
+                if k is not None
+            }
+            if "poly" in kinds:
+                return "poly"
+            return "safe" if kinds == {"safe"} else None
+        if isinstance(ann, ast.Subscript):
+            outer = (
+                ann.value.id
+                if isinstance(ann.value, ast.Name)
+                else ann.value.attr
+                if isinstance(ann.value, ast.Attribute)
+                else ""
+            )
+            if (
+                outer == "Annotated"
+                and isinstance(ann.slice, ast.Tuple)
+                and ann.slice.elts
+            ):
+                return _kind_from_annotation(ann.slice.elts[0])
+            if outer in {"Optional", "Union"}:
+                elts = (
+                    list(ann.slice.elts)
+                    if isinstance(ann.slice, ast.Tuple)
+                    else [ann.slice]
+                )
+                kinds = {k for e in elts if (k := _kind_from_annotation(e)) is not None}
+                if "poly" in kinds:
+                    return "poly"
+                return "safe" if kinds == {"safe"} else None
+        return None
+
+    fn_returns: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            rk = _kind_from_annotation(node.returns)
+            if rk is not None:
+                fn_returns[node.name] = rk
+
+    def _expr_kind(expr: ast.AST, env: dict[str, str]) -> str | None:
+        if isinstance(expr, ast.Name):
+            return env.get(expr.id)
+        if isinstance(expr, ast.Attribute):
+            if isinstance(expr.value, ast.Name) and expr.value.id in {"self", "cls"}:
+                return env.get(f"{expr.value.id}.{expr.attr}")
+            return None
+        if isinstance(expr, ast.Call):
+            fn = expr.func
+            if isinstance(fn, ast.Name):
+                k = _kind_from_name(fn.id)
+                if k is not None:
+                    return k
+                return fn_returns.get(fn.id)
+            if isinstance(fn, ast.Attribute):
+                k = _kind_from_name(fn.attr)
+                if k is not None:
+                    return k
+                if fn.attr in _QT_SAFE_RETURN_METHODS:
+                    return "safe"
+                recv_k = _expr_kind(fn.value, env)
+                if fn.attr in _QT_PROPAGATE_METHODS:
+                    return recv_k
+                if (
+                    fn.attr in {"simplified", "toFillPolygon", "toReversed"}
+                    and recv_k == "poly"
+                ):
+                    return "poly"
+                return fn_returns.get(fn.attr)
+        return None
+
+    def _bind_target(target: ast.AST, kind: str | None, env: dict[str, str]) -> None:
+        val = kind or "unknown"
+        if isinstance(target, ast.Name):
+            env[target.id] = val
+        elif (
+            isinstance(target, ast.Attribute)
+            and isinstance(target.value, ast.Name)
+            and target.value.id in {"self", "cls"}
+        ):
+            env[f"{target.value.id}.{target.attr}"] = val
+
+    def _check_expr(expr: ast.AST | None, env: dict[str, str]) -> bool:
+        if expr is None:
+            return False
+        if isinstance(expr, ast.Lambda):
+            child_env = dict(env)
+            for a in (
+                expr.args.posonlyargs
+                + expr.args.args
+                + expr.args.kwonlyargs
+                + ([expr.args.vararg] if expr.args.vararg else [])
+                + ([expr.args.kwarg] if expr.args.kwarg else [])
+            ):
+                child_env[a.arg] = "unknown"
+            return _check_expr(expr.body, child_env)
+        if isinstance(expr, ast.Call):
+            if isinstance(expr.func, ast.Attribute):
+                method = expr.func.attr
+                recv_k = _expr_kind(expr.func.value, env)
+                if method == "simplified" and recv_k == "poly":
+                    return True
+                if method in _QT_POLY_SET_METHODS:
+                    if recv_k == "poly":
+                        return True
+                    if recv_k != "safe":
+                        arg_kinds = [_expr_kind(a, env) for a in expr.args]
+                        if not (arg_kinds and all(k == "safe" for k in arg_kinds)):
+                            return True
+            if _check_expr(expr.func, env):
+                return True
+            if any(_check_expr(a, env) for a in expr.args):
+                return True
+            return any(_check_expr(kw.value, env) for kw in expr.keywords)
+        if (
+            isinstance(expr, ast.BinOp)
+            and isinstance(expr.op, (ast.BitOr, ast.BitAnd, ast.Sub))
+            and (
+                _expr_kind(expr.left, env) == "poly"
+                or _expr_kind(expr.right, env) == "poly"
+            )
+        ):
+            return True
+        for child in ast.iter_child_nodes(expr):
+            if _check_expr(child, env):
+                return True
+        return False
+
+    def _collect_class_attrs(
+        cls_node: ast.ClassDef, base_env: dict[str, str]
+    ) -> dict[str, str]:
+        attrs: dict[str, str] = {}
+        for stmt in cls_node.body:
+            if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                k = _kind_from_annotation(stmt.annotation) or (
+                    _expr_kind(stmt.value, base_env) if stmt.value else None
+                )
+                if k:
+                    attrs[f"self.{stmt.target.id}"] = k
+                    attrs[f"cls.{stmt.target.id}"] = k
+            elif (
+                isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and stmt.name == "__init__"
+            ):
+                init_env = dict(base_env)
+                for a in stmt.args.posonlyargs + stmt.args.args + stmt.args.kwonlyargs:
+                    ak = _kind_from_annotation(a.annotation)
+                    if ak:
+                        init_env[a.arg] = ak
+                for sub in ast.walk(stmt):
+                    if isinstance(sub, ast.AnnAssign):
+                        ak = _kind_from_annotation(sub.annotation) or (
+                            _expr_kind(sub.value, init_env) if sub.value else None
+                        )
+                        if ak:
+                            _bind_target(sub.target, ak, attrs)
+                    elif isinstance(sub, ast.Assign) and len(sub.targets) == 1:
+                        vk = _expr_kind(sub.value, init_env)
+                        if vk:
+                            _bind_target(sub.targets[0], vk, attrs)
+        return attrs
+
+    def _check_block(stmts: list[ast.stmt], env: dict[str, str]) -> bool:
+        for stmt in stmts:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for dec in stmt.decorator_list:
+                    if _check_expr(dec, env):
+                        return True
+                for d in stmt.args.defaults + [x for x in stmt.args.kw_defaults if x]:
+                    if _check_expr(d, env):
+                        return True
+                fn_env = dict(env)
+                for a in (
+                    stmt.args.posonlyargs
+                    + stmt.args.args
+                    + stmt.args.kwonlyargs
+                    + ([stmt.args.vararg] if stmt.args.vararg else [])
+                    + ([stmt.args.kwarg] if stmt.args.kwarg else [])
+                ):
+                    ak = _kind_from_annotation(a.annotation)
+                    fn_env[a.arg] = ak or "unknown"
+                if _check_block(stmt.body, fn_env):
+                    return True
+            elif isinstance(stmt, ast.ClassDef):
+                for dec in stmt.decorator_list:
+                    if _check_expr(dec, env):
+                        return True
+                cls_env = dict(env)
+                cls_env.update(_collect_class_attrs(stmt, env))
+                if _check_block(stmt.body, cls_env):
+                    return True
+            elif isinstance(stmt, ast.AnnAssign):
+                if stmt.value is not None and _check_expr(stmt.value, env):
+                    return True
+                k = _kind_from_annotation(stmt.annotation) or (
+                    _expr_kind(stmt.value, env) if stmt.value is not None else None
+                )
+                _bind_target(stmt.target, k, env)
+            elif isinstance(stmt, ast.Assign):
+                if _check_expr(stmt.value, env):
+                    return True
+                for tgt in stmt.targets:
+                    if (
+                        isinstance(tgt, (ast.Tuple, ast.List))
+                        and isinstance(stmt.value, (ast.Tuple, ast.List))
+                        and len(tgt.elts) == len(stmt.value.elts)
+                    ):
+                        for t_el, v_el in zip(tgt.elts, stmt.value.elts):
+                            _bind_target(t_el, _expr_kind(v_el, env), env)
+                    else:
+                        _bind_target(tgt, _expr_kind(stmt.value, env), env)
+            elif isinstance(stmt, ast.AugAssign):
+                if _check_expr(stmt.value, env):
+                    return True
+                if isinstance(stmt.op, (ast.BitOr, ast.BitAnd, ast.Sub)) and (
+                    _expr_kind(stmt.target, env) == "poly"
+                    or _expr_kind(stmt.value, env) == "poly"
+                ):
+                    return True
+            elif isinstance(stmt, ast.If):
+                if _check_expr(stmt.test, env):
+                    return True
+                if _check_block(stmt.body, dict(env)) or _check_block(
+                    stmt.orelse, dict(env)
+                ):
+                    return True
+            elif isinstance(stmt, (ast.For, ast.AsyncFor)):
+                if _check_expr(stmt.iter, env):
+                    return True
+                loop_env = dict(env)
+                _bind_target(stmt.target, None, loop_env)
+                if _check_block(stmt.body, loop_env) or _check_block(
+                    stmt.orelse, dict(env)
+                ):
+                    return True
+            elif isinstance(stmt, ast.While):
+                if _check_expr(stmt.test, env):
+                    return True
+                if _check_block(stmt.body, dict(env)) or _check_block(
+                    stmt.orelse, dict(env)
+                ):
+                    return True
+            elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+                with_env = dict(env)
+                for item in stmt.items:
+                    if _check_expr(item.context_expr, with_env):
+                        return True
+                    if item.optional_vars is not None:
+                        _bind_target(item.optional_vars, None, with_env)
+                if _check_block(stmt.body, with_env):
+                    return True
+            elif isinstance(stmt, ast.Try):
+                if _check_block(stmt.body, dict(env)):
+                    return True
+                for h in stmt.handlers:
+                    h_env = dict(env)
+                    if h.name:
+                        h_env[h.name] = "unknown"
+                    if _check_block(h.body, h_env):
+                        return True
+                if _check_block(stmt.orelse, dict(env)) or _check_block(
+                    stmt.finalbody, dict(env)
+                ):
+                    return True
+            else:
+                for child in ast.iter_child_nodes(stmt):
+                    if isinstance(child, ast.expr) and _check_expr(child, env):
+                        return True
+        return False
+
+    return _check_block(tree.body, {})
 
 
 _ARCHIVE_EXTS = frozenset(
@@ -824,12 +1194,18 @@ def banned_use(
     for pattern, why in _BANNED_CODE:
         if pattern.search(code_only):
             return why
-    if path.suffix.lower() == ".py":
+    suffix = path.suffix.lower()
+    if suffix == ".py":
         py_why = _banned_py_import(path, code_only, root=root, local_files=local_files)
         if py_why:
             return py_why
+        py_qt_poly = _uses_qt_poly_ops_py(source)
+        if py_qt_poly is True:
+            return "uses Qt's polygon set operations"
+        if py_qt_poly is False:
+            return None
     if (
-        path.suffix.lower() in _INTERPRETED
+        suffix in _INTERPRETED
         and _QT_POLY_TYPE.search(code_only)
         and (_QT_POLY_METHOD.search(code_only) or _uses_qt_path_simplified(code_only))
     ):

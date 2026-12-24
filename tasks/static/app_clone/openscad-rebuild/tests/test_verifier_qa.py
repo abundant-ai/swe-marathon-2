@@ -176,6 +176,7 @@ def _make_apng(
 
 
 def test_show_png_pixel_comparison() -> None:
+    pytest.importorskip("numpy")
     ref_png = _make_png(compress_level=9)
     sub_same_diff_bytes = _make_png(compress_level=1)
     assert ref_png != sub_same_diff_bytes  # different container bytes
@@ -477,6 +478,7 @@ def test_show_procs_excludes_zombies_and_session_helpers(capsys) -> None:
 
 # ------------------------------------------------------------------ compare.py PNG, DXF, TRACE, numbers_close
 def test_compare_cmp_png_requires_png_format() -> None:
+    pytest.importorskip("numpy")
     gold = _make_png(compress_level=9)
     cand_png = _make_png(compress_level=1)
     cand_bmp = _make_bmp()
@@ -1399,6 +1401,7 @@ def test_show_svg_and_pdf_reject_empty_or_blank(
     assert "RESULT: DIFFERENT" in out and "width differs" in out
 
     # cmd_pdf rejects blank submission PDF even when Pages and Page size match
+    pytest.importorskip("numpy")
     (sub / "p.pdf").write_bytes(b"%PDF-1.4 blank")
     (ref / "p.pdf").write_bytes(b"%PDF-1.4 drawn")
     fake_pdfinfo = types.SimpleNamespace(
@@ -2243,7 +2246,15 @@ def test_r2_clean_room_false_rejection_fixes(tmp_path: Path) -> None:
     (proj / "src" / "use_boost.cpp").unlink()
     (proj / "src" / "boost" / "geometry.hpp").unlink()
 
-    # 4. Explicit --export-format asciistl -o {OUT}/x.out routes to STL mesh comparator
+    # 4. tests/Dockerfile removes Boost.Geometry / Boost.Polygon headers in final runtime stage
+    tests_df = (TESTS_DIR / "Dockerfile").read_text()
+    final_stage = tests_df.rsplit("\nFROM ", 1)[-1]
+    assert "/usr/include/boost/geometry*" in final_stage
+    assert "/usr/include/boost/polygon*" in final_stage
+
+    # 5. Explicit --export-format asciistl -o {OUT}/x.out routes to STL mesh comparator
+    pytest.importorskip("numpy")
+    pytest.importorskip("trimesh")
     master = tmp_path / "master"
     for d in ("data", "examples", "libraries", "gen"):
         (master / d).mkdir(parents=True)
@@ -2321,12 +2332,6 @@ def test_r2_clean_room_false_rejection_fixes(tmp_path: Path) -> None:
     assert res_ef[0]["ok"] is True
     assert res_ef[0]["checks"]["file:{OUT}/x.out"][0] is True
     assert res_ef[0]["checks"]["stdout"][0] is True
-
-    # 5. tests/Dockerfile removes Boost.Geometry / Boost.Polygon headers in final runtime stage
-    tests_df = (TESTS_DIR / "Dockerfile").read_text()
-    final_stage = tests_df.rsplit("\nFROM ", 1)[-1]
-    assert "/usr/include/boost/geometry*" in final_stage
-    assert "/usr/include/boost/polygon*" in final_stage
 
 
 def test_r2_compare_amf_unit_wrl_transform_3mf_p2p3_and_dxf_interior() -> None:
@@ -2991,6 +2996,7 @@ def test_r3_show_pdf_tol_obj_vtvn_3mf_rels_and_dxf_eof(
     )
 
     # 1. cmd_pdf numeric page-size tolerance (within 0.5 pts passes; > 0.5 pts or wrong page count fails)
+    pytest.importorskip("numpy")
     (sub / "p.pdf").write_bytes(b"%PDF-1.4 sub")
     (ref / "p.pdf").write_bytes(b"%PDF-1.4 ref")
     drawn_png = _make_png()
@@ -5297,6 +5303,7 @@ def test_qa13_show_svg_rejects_invisible_and_mismatched_renders(
     assert show.inspect_svg(use_svg.encode())["drawable"] == 1
 
     # Visible but wrong silhouette (tiny line vs full plate) MUST fail rendered comparison
+    pytest.importorskip("numpy")
     wrong_shape_svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
         '<line x1="-50" y1="0" x2="-40" y2="0" stroke="black" stroke-width="0.5"/></svg>\n'
@@ -6084,6 +6091,8 @@ def test_qa16_compare_stl_strict_ascii_and_binary_validation() -> None:
 
 
 def test_qa17_show_mesh_rotated_lid_and_dxf_mirrored_nameplate_rejected() -> None:
+    pytest.importorskip("numpy")
+
     # 1. 3D enclosure + lid with asymmetric raised ridge: rotating lid 180 deg preserves
     # bounds, area, volume, watertightness, and 6-axis dir_area, yet MUST FAIL spatial surface check!
     def box_tris(
@@ -6433,3 +6442,201 @@ def test_qa19_qa20_qa22_and_session_02_03_04_06_09_regressions(
         CUA_DIR / "sessions" / "11-export-guards-window-reset-data-open.toml"
     ).read_text(encoding="utf-8")
     assert "restart both programs normally once" in s11
+
+
+def test_aud001_3mf_requires_exact_model_relationship_uri(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """[AUD-001] Both compare.py and show.py reject mutated 3MF 3dmodel relationship URIs."""
+    sub, ref = tmp_path / "sub", tmp_path / "ref"
+    sub.mkdir()
+    ref.mkdir()
+    monkeypatch.setattr(
+        show,
+        "SIDES",
+        (
+            ("SUBMISSION", str(sub), str(sub), ":2"),
+            ("REFERENCE", str(ref), str(ref), ":3"),
+        ),
+    )
+    xml = _make_3mf_xml("inch", "2026-12-24T00:00:00Z")
+
+    def _pack(target: str, rel_type: str) -> bytes:
+        buf = io.BytesIO()
+        rels = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            f'<Relationship Target="{target}" Id="rel0" Type="{rel_type}"/>'
+            "</Relationships>"
+        )
+        member = target.lstrip("/")
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("[Content_Types].xml", _OPC_CONTENT_TYPES_XML)
+            z.writestr("_rels/.rels", rels)
+            z.writestr(member, xml)
+        return buf.getvalue()
+
+    valid_uri = "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"
+    valid_pkg = _pack("/3D/3dmodel.model", valid_uri)
+    alt_pkg = _pack("/3D/custom_start.model", valid_uri)
+    bad_suffix_pkg = _pack("/3D/3dmodel.model", valid_uri + "broken")
+    bad_prefix_pkg = _pack(
+        "/3D/3dmodel.model",
+        "https://evil.example/schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel",
+    )
+
+    # compare._resolve_3mf_rels_target
+    with zipfile.ZipFile(io.BytesIO(valid_pkg)) as z:
+        assert compare._resolve_3mf_rels_target(z) == ("3D/3dmodel.model", None)
+    with zipfile.ZipFile(io.BytesIO(alt_pkg)) as z:
+        assert compare._resolve_3mf_rels_target(z) == ("3D/custom_start.model", None)
+    for bad in (bad_suffix_pkg, bad_prefix_pkg):
+        with zipfile.ZipFile(io.BytesIO(bad)) as z:
+            tgt, err = compare._resolve_3mf_rels_target(z)
+            assert tgt is None and err is not None and "3dmodel" in err
+
+    # show._resolve_3mf_rels_target and show.cmd_zip
+    (ref / "x.3mf").write_bytes(valid_pkg)
+    (sub / "x.3mf").write_bytes(valid_pkg)
+    show.cmd_zip(["x.3mf", "3D/3dmodel.model", "6"])
+    assert "RESULT: SAME" in capsys.readouterr().out
+
+    (sub / "x.3mf").write_bytes(alt_pkg)
+    show.cmd_zip(["x.3mf", "3D/3dmodel.model", "6"])
+    assert "RESULT: SAME" in capsys.readouterr().out
+
+    for bad in (bad_suffix_pkg, bad_prefix_pkg):
+        (sub / "x.3mf").write_bytes(bad)
+        show.cmd_zip(["x.3mf", "3D/3dmodel.model", "6"])
+        out_bad = capsys.readouterr().out
+        assert "RESULT: DIFFERENT" in out_bad and "3dmodel" in out_bad
+
+    # Full compare.cmp_mesh check when trimesh/numpy are available
+    if importlib.util.find_spec("trimesh") and importlib.util.find_spec("numpy"):
+        ok_alt, det_alt = compare.cmp_mesh(valid_pkg, alt_pkg, "3mf")
+        assert ok_alt is True, det_alt
+        ok_bad, det_bad = compare.cmp_mesh(valid_pkg, bad_suffix_pkg, "3mf")
+        assert ok_bad is False and "3dmodel" in det_bad, det_bad
+
+
+def test_aud002_source_allows_qrect_ops_with_qpainterpath_import(
+    tmp_path: Path,
+) -> None:
+    """[AUD-002] Python GUI modules using QRect.united alongside QPainterPath pass; QPainterPath ops fail."""
+    clean_proj = tmp_path / "clean_gui"
+    clean_proj.mkdir()
+    (clean_proj / "editor.py").write_text(
+        "from PySide6.QtGui import QPainterPath\n"
+        "from PySide6.QtCore import QRect, QRectF\n"
+        "\n"
+        "def repaint_box(old: QRect, new: QRect) -> QRect:\n"
+        "    return old.united(new)\n"
+        "\n"
+        "class Canvas:\n"
+        "    def __init__(self) -> None:\n"
+        "        self._dirty = QRectF(0.0, 0.0, 10.0, 10.0)\n"
+        "        self._outline = QPainterPath()\n"
+        "        self._outline.addRoundedRect(0, 0, 10, 10, 2, 2)\n"
+        "    def mark(self, box: QRectF) -> QRectF:\n"
+        "        self._dirty = self._dirty.united(box).intersected(QRectF(0, 0, 50, 50))\n"
+        "        return self._dirty\n",
+        encoding="utf-8",
+    )
+    rej, _ = source.prepare_source(clean_proj)
+    assert rej is None, f"Legitimate QRect GUI code falsely rejected: {rej}"
+
+    # Actual QPainterPath / QPolygonF set operations MUST STILL BE REJECTED
+    bad_cases = [
+        (
+            "path_ctor.py",
+            (
+                "from PySide6.QtGui import QPainterPath\n"
+                "from PySide6.QtCore import QRect\n"
+                "def f(a: QPainterPath, b: QPainterPath):\n"
+                "    return a.united(b)\n"
+            ),
+        ),
+        (
+            "path_assign.py",
+            (
+                "from PySide6.QtGui import QPainterPath as PP\n"
+                "p = PP()\n"
+                "q = PP()\n"
+                "r = p.subtracted(q)\n"
+            ),
+        ),
+        (
+            "poly_ctor.py",
+            (
+                "from PyQt6.QtGui import QPolygonF\n"
+                "r = QPolygonF().intersected(QPolygonF())\n"
+            ),
+        ),
+        (
+            "path_op.py",
+            (
+                "from PySide6.QtGui import QPainterPath\n"
+                "def f(a: QPainterPath, b: QPainterPath):\n"
+                "    return a | b\n"
+            ),
+        ),
+        (
+            "path_simplified.py",
+            (
+                "from PySide6.QtGui import QPainterPath\n"
+                "p = QPainterPath()\n"
+                "q = p.simplified()\n"
+            ),
+        ),
+    ]
+    for idx, (fname, code) in enumerate(bad_cases):
+        bad_proj = tmp_path / f"bad_{idx}"
+        bad_proj.mkdir()
+        (bad_proj / fname).write_text(code, encoding="utf-8")
+        rej_bad, _ = source.prepare_source(bad_proj)
+        assert rej_bad is not None and "polygon set operations" in rej_bad, (
+            fname,
+            rej_bad,
+        )
+
+
+def test_aud003_png_decoders_reject_missing_iend_and_bad_crc() -> None:
+    """[AUD-003] Both show.decode_png and compare._decode_png_rgba reject truncated/corrupt PNG chunks."""
+    valid_png = _make_png(size=(32, 32), fg_box=(4, 4, 24, 24))
+    missing_iend = valid_png[:-12]
+    trailing_bytes = valid_png + b"\x00"
+    # Flip a byte inside the final IDAT CRC (4 bytes right before the 12-byte IEND chunk)
+    corrupt_crc = bytearray(valid_png)
+    corrupt_crc[-13] ^= 0xFF
+    corrupt_crc_bytes = bytes(corrupt_crc)
+
+    # Valid PNG decodes cleanly in both decoders
+    rgba_s, frames_s, summary_s = show.decode_png(valid_png)
+    assert rgba_s is not None and frames_s == 1 and "decoded PNG: 32x32" in summary_s
+    rgba_c, frames_c, err_c = compare._decode_png_rgba(valid_png, "candidate")
+    assert rgba_c is not None and frames_c == 1 and err_c == ""
+
+    # Truncated PNG missing terminal IEND chunk MUST fail in both decoders
+    rgba_s_trunc, _, err_s_trunc = show.decode_png(missing_iend)
+    assert rgba_s_trunc is None and "IEND" in err_s_trunc, err_s_trunc
+    rgba_c_trunc, _, err_c_trunc = compare._decode_png_rgba(missing_iend, "candidate")
+    assert rgba_c_trunc is None and "IEND" in err_c_trunc, err_c_trunc
+
+    # Corrupted CRC MUST fail in both decoders
+    rgba_s_crc, _, err_s_crc = show.decode_png(corrupt_crc_bytes)
+    assert rgba_s_crc is None and "CRC" in err_s_crc, err_s_crc
+    rgba_c_crc, _, err_c_crc = compare._decode_png_rgba(corrupt_crc_bytes, "candidate")
+    assert rgba_c_crc is None and "CRC" in err_c_crc, err_c_crc
+
+    # Trailing garbage after IEND MUST fail in both decoders
+    rgba_s_tr, _, err_s_tr = show.decode_png(trailing_bytes)
+    assert rgba_s_tr is None and "trailing" in err_s_tr, err_s_tr
+    rgba_c_tr, _, err_c_tr = compare._decode_png_rgba(trailing_bytes, "candidate")
+    assert rgba_c_tr is None and "trailing" in err_c_tr, err_c_tr
+
+    # Full comparison paths also reject missing IEND when numpy is available
+    if importlib.util.find_spec("numpy"):
+        ok_s, det_s, _, _ = show.compare_png_bytes(missing_iend, valid_png)
+        assert ok_s is False and "IEND" in det_s, det_s
+        ok_c, det_c = compare.cmp_png(valid_png, missing_iend)
+        assert ok_c is False and "IEND" in det_c, det_c
