@@ -5766,6 +5766,50 @@ class TestStageAMustFixRegressions(unittest.TestCase):
         self.assertFalse(ok_vtu, msg_vtu)
         self.assertIn("Points", msg_vtu)
 
+    def test_aud003_rotated_thin_element_collapse_and_inversion_rejected(self):
+        # Exact AUD-003 retest FRD repro: block.frd mapped to (x - h*z, y, x + h*z)
+        # Flattening h=0.001 -> h=0 (75 nodes -> 25) OR inverting h -> -0.001 MUST FAIL
+        raw = (HARVEST_DIR / "features/gui/src/block.frd").read_bytes()
+        head, rest = raw.split(b"    3C", 1)
+
+        def make_thin_frd(h: float) -> bytes:
+            out_lines = []
+            for ln in head.split(b"\n"):
+                if ln.startswith(b" -1"):
+                    x, y, z = (float(ln[k:k + 12]) for k in (13, 25, 37))
+                    coords = b"".join(f"{v:12.5E}".encode("ascii") for v in (x - h * z, y, x + h * z))
+                    out_lines.append(ln[:13] + coords)
+                else:
+                    out_lines.append(ln)
+            return b"\n".join(out_lines) + b"    3C" + rest
+
+        g_frd = make_thin_frd(0.001)
+        self.assertTrue(compare.compare("block.frd", g_frd, g_frd)[0])
+        self.assertTrue(compare.compare("block.frd", g_frd, make_thin_frd(0.001001))[0])
+        ok_flat, msg_flat = compare.compare("block.frd", g_frd, make_thin_frd(0.0))
+        self.assertFalse(ok_flat, msg_flat)
+        ok_inv, msg_inv = compare.compare("block.frd", g_frd, make_thin_frd(-0.001))
+        self.assertFalse(ok_inv, msg_inv)
+        self.assertIn("volume", msg_inv)
+
+        # Exact AUD-003 retest VTU repro: rotated thin hex (x - z, y, x + z), z in (0, h)
+        # h=0 (zero volume) and h=-0.0005 (inverted volume with distinct vertices) MUST FAIL;
+        # identical h=0.0005 and mild jitter h=0.000501 MUST PASS
+        quad = ((0, 0), (1, 0), (1, 1), (0, 1))
+
+        def make_thin_vtu(h: float) -> bytes:
+            coords = [a for z in (0.0, h) for x, y in quad for a in (x - z, y, x + z)]
+            return _make_sample_vtu(coords, list(range(8)))
+
+        g_vtu = make_thin_vtu(0.0005)
+        self.assertTrue(compare.compare("all.vtu", g_vtu, g_vtu)[0])
+        self.assertTrue(compare.compare("all.vtu", g_vtu, make_thin_vtu(0.000501))[0])
+        ok_v0, msg_v0 = compare.compare("all.vtu", g_vtu, make_thin_vtu(0.0))
+        self.assertFalse(ok_v0, msg_v0)
+        ok_vneg, msg_vneg = compare.compare("all.vtu", g_vtu, make_thin_vtu(-0.0005))
+        self.assertFalse(ok_vneg, msg_vneg)
+        self.assertIn("volume", msg_vneg)
+
     def test_aud004_vtu_rejects_split_and_duplicate_points_or_cells_sections(self):
         unit_cube = (0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1)
         g = _make_sample_vtu([float(x) for x in unit_cube], list(range(8)))

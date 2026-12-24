@@ -1528,6 +1528,146 @@ def _compare_coords_extent(
     return None
 
 
+_SOLID_TETS = {
+    "tet": ((0, 1, 2, 3),),
+    "pyramid": ((0, 1, 2, 4), (0, 2, 3, 4)),
+    "wedge": ((0, 1, 2, 3), (1, 2, 3, 4), (2, 5, 3, 4)),
+    "hex": ((0, 1, 2, 5), (0, 2, 3, 7), (0, 5, 7, 4), (2, 7, 5, 6), (0, 2, 7, 5)),
+}
+_SOLID_CORNERS = {"tet": 4, "pyramid": 5, "wedge": 6, "hex": 8}
+_SOLID_EDGES = {
+    "tet": ((0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)),
+    "pyramid": ((0, 1), (1, 2), (2, 3), (3, 0), (0, 4), (1, 4), (2, 4), (3, 4)),
+    "wedge": ((0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 3), (0, 3), (1, 4), (2, 5)),
+    "hex": (
+        (0, 1), (1, 2), (2, 3), (3, 0),
+        (4, 5), (5, 6), (6, 7), (7, 4),
+        (0, 4), (1, 5), (2, 6), (3, 7),
+    ),
+}
+_FRD_ELEM_SHAPE = {
+    1: ("hex", 8),
+    2: ("wedge", 6),
+    3: ("tet", 4),
+    4: ("hex", 8),
+    5: ("wedge", 6),
+    6: ("tet", 4),
+    7: ("tri", 3),
+    8: ("tri", 3),
+    9: ("quad", 4),
+    10: ("quad", 4),
+    11: ("line", 2),
+    12: ("line", 2),
+}
+_VTK_CELL_SHAPE = {
+    3: ("line", 2),
+    21: ("line", 2),
+    5: ("tri", 3),
+    22: ("tri", 3),
+    9: ("quad", 4),
+    23: ("quad", 4),
+    28: ("quad", 4),
+    10: ("tet", 4),
+    24: ("tet", 4),
+    12: ("hex", 8),
+    25: ("hex", 8),
+    29: ("hex", 8),
+    13: ("wedge", 6),
+    26: ("wedge", 6),
+    14: ("pyramid", 5),
+    27: ("pyramid", 5),
+}
+_PLANAR_EDGES = {
+    "line": ((0, 1),),
+    "tri": ((0, 1), (1, 2), (2, 0)),
+    "quad": ((0, 1), (1, 2), (2, 3), (3, 0), (0, 2), (1, 3)),
+}
+
+
+def _tet_vol6(a: tuple[float, float, float], b: tuple[float, float, float],
+              c: tuple[float, float, float], d: tuple[float, float, float]) -> float:
+    """Return 6 * signed volume of tetrahedron (a, b, c, d)."""
+    ux, uy, uz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+    vx, vy, vz = c[0] - a[0], c[1] - a[1], c[2] - a[2]
+    wx, wy, wz = d[0] - a[0], d[1] - a[1], d[2] - a[2]
+    return (uy * vz - uz * vy) * wx + (uz * vx - ux * vz) * wy + (ux * vy - uy * vx) * wz
+
+
+def _solid_vol6(shape: str, pts: list[tuple[float, float, float]]) -> float:
+    return sum(_tet_vol6(pts[i0], pts[i1], pts[i2], pts[i3]) for i0, i1, i2, i3 in _SOLID_TETS[shape])
+
+
+def _pt_dist(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
+    return math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2)
+
+
+def _check_elements_geometry(
+    g_nodes: dict[int, tuple[float, float, float]],
+    c_nodes: dict[int, tuple[float, float, float]],
+    elems: list[tuple[int, str, list[int]]],
+    *,
+    prec_rel: float,
+    label: str,
+) -> str | None:
+    """Verify local element geometry: distinct gold element edges must not collapse/merge, and
+    non-degenerate 3D solid elements must preserve signed volume (no flattening or inversion)."""
+    for eid, shape, nids in elems:
+        nc = _SOLID_CORNERS.get(shape)
+        if nc is not None:
+            if len(nids) < nc:
+                continue
+            corners = nids[:nc]
+            edges = _SOLID_EDGES[shape]
+        elif shape in _PLANAR_EDGES:
+            nc = 4 if shape == "quad" else (3 if shape == "tri" else 2)
+            if len(nids) < nc:
+                continue
+            corners = nids[:nc]
+            edges = _PLANAR_EDGES[shape]
+        else:
+            if len(nids) < 2:
+                continue
+            corners = nids
+            edges = tuple((k, (k + 1) % len(corners)) for k in range(len(corners)))
+        try:
+            gp = [g_nodes[nid] for nid in corners]
+            cp = [c_nodes[nid] for nid in corners]
+        except KeyError:
+            continue
+        if any(not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)) for x, y, z in gp + cp):
+            continue
+        cmag = max((max(abs(x), abs(y), abs(z)) for x, y, z in gp), default=0.0)
+        edge_noise = max(ZERO, 5.0 * prec_rel * cmag)
+        diam = 0.0
+        for u, v in edges:
+            dg = _pt_dist(gp[u], gp[v])
+            if dg > diam:
+                diam = dg
+            if dg > edge_noise:
+                dc = _pt_dist(cp[u], cp[v])
+                if dc < 0.5 * dg:
+                    return (
+                        f"{label} element {eid} edge collapsed/merged "
+                        f"(cand length {dc:.6g} vs gold {dg:.6g})"
+                    )
+        if shape in _SOLID_TETS and diam > ZERO:
+            vg = _solid_vol6(shape, gp)
+            vc = _solid_vol6(shape, cp)
+            vol_noise = max(ZERO ** 3, 25.0 * (diam ** 2) * (prec_rel * cmag))
+            if abs(vg) > vol_noise:
+                if vc * vg <= 0.0:
+                    return (
+                        f"{label} element {eid} volume collapsed or inverted "
+                        f"(cand {vc / 6.0:.6g} vs gold {vg / 6.0:.6g})"
+                    )
+                if abs(vc - vg) > max(0.5 * abs(vg), 10.0 * vol_noise):
+                    return (
+                        f"{label} element {eid} volume distorted "
+                        f"(cand {vc / 6.0:.6g} vs gold {vg / 6.0:.6g})"
+                    )
+    return None
+
+
 def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
     g = _split_lines(masked(gold, kind="frd", name=name).decode("latin-1"))
     c = _split_lines(masked(cand, kind="frd", name=name).decode("latin-1"))
@@ -1538,6 +1678,8 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
         return False, ctrl_err
     # Walk both files: record lines must match; values are collected per block and compared after.
     blocks, cur, mode = [], None, None
+    frd_elems: list[tuple[int, str, list[int]]] = []
+    cur_elem: tuple[int, str, list[int]] | None = None
     ctx = {"modal": False, "mode": None, "freq": None, "step": None, "hid": None, "kode": None, "ictype": None}
     for i, (a, b) in enumerate(zip(g, c)):
         if a.startswith("    1PSTEP"):
@@ -1573,7 +1715,7 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
             bname = a.split()[1] if a.startswith(" -4") else "NODES"
             cur = {"name": bname, "modal": a.startswith(" -4") and ctx["modal"], "mode": ctx["mode"],
                    "step": ctx["step"], "hid": ctx["hid"], "kode": ctx["kode"], "freq": ctx["freq"],
-                   "ictype": ctx["ictype"], "g": [], "c": [], "k": [], "comps": [], "line": i}
+                   "ictype": ctx["ictype"], "g": [], "c": [], "k": [], "ids": [], "comps": [], "line": i}
             col = 0
             blocks.append(cur); mode = "real"
         elif mode == "real" and cur is not None and a.startswith(" -5"):
@@ -1583,9 +1725,25 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
                 cur["comps"].append(toks[1] if len(toks) > 1 else "")
         elif a.startswith("    3C"):
             mode = "exact"
+            cur_elem = None
         elif a.startswith(" -3"):
-            mode, cur = None, None
+            mode, cur, cur_elem = None, None, None
             ctx = {"modal": False, "mode": None, "freq": None, "step": None, "hid": None, "kode": None, "ictype": None}
+        if mode == "exact":
+            if a.startswith(" -1"):
+                etoks = a[3:].split()
+                eid = _safe_int(etoks[0]) if len(etoks) >= 2 else None
+                etyp = _safe_int(etoks[1]) if len(etoks) >= 2 else None
+                if eid is not None and etyp is not None and etyp in _FRD_ELEM_SHAPE:
+                    cur_elem = (eid, _FRD_ELEM_SHAPE[etyp][0], [])
+                    frd_elems.append(cur_elem)
+                else:
+                    cur_elem = None
+            elif a.startswith(" -2") and cur_elem is not None:
+                for tok in a[3:].split():
+                    nid = _safe_int(tok)
+                    if nid is not None:
+                        cur_elem[2].append(nid)
         if mode == "real" and a.startswith((" -1", " -2")):
             k0 = _frd_start(a)
             if a[:k0] != b[:k0]:
@@ -1606,6 +1764,10 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
                 return False, f"line {i + 1}: unreadable value"
             if a.startswith(" -1"):
                 col = 0
+                if cur["name"] == "NODES":
+                    nid = _safe_int(a[3:k0])
+                    if nid is not None:
+                        cur["ids"].append(nid)
             cur["k"] += range(col, col + len(fa)); col += len(fa)
             continue
         if a.startswith(("    2C", "    3C", "  100C")):
@@ -1674,6 +1836,22 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
             )
             if coord_err:
                 return False, coord_err
+            if frd_elems and len(blk["ids"]) * 3 == len(blk["g"]):
+                g_nodes = {
+                    nid: (blk["g"][3 * idx], blk["g"][3 * idx + 1], blk["g"][3 * idx + 2])
+                    for idx, nid in enumerate(blk["ids"])
+                }
+                c_nodes = {
+                    nid: (blk["c"][3 * idx], blk["c"][3 * idx + 1], blk["c"][3 * idx + 2])
+                    for idx, nid in enumerate(blk["ids"])
+                }
+                elem_err = _check_elements_geometry(
+                    g_nodes, c_nodes, frd_elems,
+                    prec_rel=2e-6,
+                    label="FRD mesh",
+                )
+                if elem_err:
+                    return False, elem_err
             continue
         cmax = {}
         gmax = {}
@@ -2201,6 +2379,9 @@ def compare_vtu(gold: bytes, cand: bytes):
         return False, f"VTU pieces {c['pieces']} != gold {g['pieces']}"
     if len(g["arrays"]) != len(c["arrays"]):
         return False, f"VTU has {len(c['arrays'])} DataArrays != gold {len(g['arrays'])}"
+    piece_pts_g: dict[int, tuple[str, list[float]]] = {}
+    piece_pts_c: dict[int, list[float]] = {}
+    piece_cells: dict[int, dict[str, list[int]]] = {}
     for (gm, g_int, gv), (cm, _c_int, cv) in zip(g["arrays"], c["arrays"]):
         if gm != cm:
             return False, f"VTU DataArray {cm} != gold {gm}"
@@ -2211,6 +2392,8 @@ def compare_vtu(gold: bytes, cand: bytes):
             for idx, (x, y) in enumerate(zip(gv, cv)):
                 if x != y:
                     return False, f"VTU DataArray {label}[{idx}] {y} != gold {x}"
+            if gm[0] is not None and gm[1] == "Cells" and gm[2] in ("connectivity", "offsets", "types"):
+                piece_cells.setdefault(gm[0], {})[gm[2]] = gv
         elif gm[1] == "Points":
             ncomp = _safe_int(gm[4]) or 3
             ks = [idx % ncomp for idx in range(len(gv))]
@@ -2218,11 +2401,38 @@ def compare_vtu(gold: bytes, cand: bytes):
             coord_err = _compare_coords_extent(gv, cv, ks, prec_rel=prec_rel, label=f"VTU DataArray {label}")
             if coord_err:
                 return False, coord_err
+            if gm[0] is not None and ncomp == 3:
+                piece_pts_g[gm[0]] = (gm[3], gv)
+                piece_pts_c[gm[0]] = cv
         else:
             top = max((abs(x) for x in gv if x == x), default=0.0)
             for idx, (x, y) in enumerate(zip(gv, cv)):
                 if not _close(x, y, top, top):
                     return False, f"VTU DataArray {label}[{idx}] {y:.6g} vs gold {x:.6g} (max {top:.4g})"
+    for pidx, (dtype, gv) in piece_pts_g.items():
+        cells = piece_cells.get(pidx)
+        if not cells or not {"connectivity", "offsets", "types"}.issubset(cells):
+            continue
+        cv = piece_pts_c[pidx]
+        npts = len(gv) // 3
+        g_nodes = {idx: (gv[3 * idx], gv[3 * idx + 1], gv[3 * idx + 2]) for idx in range(npts)}
+        c_nodes = {idx: (cv[3 * idx], cv[3 * idx + 1], cv[3 * idx + 2]) for idx in range(npts)}
+        conn, offs, typs = cells["connectivity"], cells["offsets"], cells["types"]
+        vtu_elems: list[tuple[int, str, list[int]]] = []
+        start = 0
+        for cid, (end, ctyp) in enumerate(zip(offs, typs)):
+            shape_info = _VTK_CELL_SHAPE.get(ctyp)
+            shape = shape_info[0] if shape_info else "poly"
+            vtu_elems.append((cid, shape, conn[start:end]))
+            start = end
+        prec_rel = 1e-12 if dtype == "Float64" else 1e-6
+        elem_err = _check_elements_geometry(
+            g_nodes, c_nodes, vtu_elems,
+            prec_rel=prec_rel,
+            label=f"VTU Piece {pidx}",
+        )
+        if elem_err:
+            return False, elem_err
     return True, "ok"
 
 
