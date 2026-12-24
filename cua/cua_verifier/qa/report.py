@@ -258,6 +258,8 @@ def _render_calibration(out: _Writer, cal: dict[str, Any] | None) -> None:
 def _render_findings(
     out: _Writer,
     must_fix: list[dict[str, Any]],
+    disputed: list[dict[str, Any]],
+    disputes_map: dict[str, dict[str, Any]],
     warnings: list[dict[str, Any]],
     fixed: list[dict[str, Any]],
     cal: dict[str, Any] | None,
@@ -293,6 +295,16 @@ def _render_findings(
     if not pre_bad and not must_fix and not cal_bad and not inj_bad:
         out.add("None.")
 
+    if disputed:
+        out.section("Disputed (manually waived)")
+        for f in disputed:
+            reason = (disputes_map.get(f["id"]) or {}).get("reason", "")
+            out.add(f"- [{clean(f['id'])}] {clean(f['area'])} — {clean(f['title'])}")
+            if reason:
+                out.add(f"  - Reason: {clean(reason)}")
+            if out.markdown:
+                out.add(f"  - Evidence: {clean(f['evidence'])}")
+
     if warnings:
         out.section("Warnings (non-blocking)")
         for w in warnings:
@@ -317,8 +329,20 @@ def _render_findings(
 def render(report: dict[str, Any], *, markdown: bool = False) -> str:
     """Render one scannable 4-gate QA report (Preflight, Audit, Review, Calibration)."""
     findings = report.get("findings", [])
+    disputes_map = report.get("disputes") or {}
     must_fix = [
-        f for f in findings if f["status"] == "open" and f["severity"] == "must_fix"
+        f
+        for f in findings
+        if f["status"] == "open"
+        and f["severity"] == "must_fix"
+        and f["id"] not in disputes_map
+    ]
+    disputed = [
+        f
+        for f in findings
+        if f["status"] == "open"
+        and f["severity"] == "must_fix"
+        and f["id"] in disputes_map
     ]
     warnings = [
         f for f in findings if f["status"] == "open" and f["severity"] == "warning"
@@ -336,25 +360,31 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
         picked = ", ".join(report.get("selected_criteria", []))
         scope_tag = f"  [SCOPED: {picked} — partial run, does not clear full task]"
     review_mode = f" ({report['review_mode']})" if report.get("review_mode") else ""
+    overall_label = (
+        f"{report['overall']} (manually verified)"
+        if report.get("manually_verified") and report["overall"] == "PASS"
+        else report["overall"]
+    )
+    disputed_part = f" · {len(disputed)} disputed" if disputed else ""
     if (
         review_status == "SKIPPED"
         and audit_status == "SKIPPED"
         and calibration_status == "SKIPPED"
     ):
-        headline = f"PREFLIGHT      {report['overall']}"
+        headline = f"PREFLIGHT      {overall_label}"
         summary_counts = f"   ({len(must_fix)} prior open must_fix)" if must_fix else ""
     elif review_status == "SKIPPED":
-        headline = f"CALIBRATION    {report['overall']}"
+        headline = f"CALIBRATION    {overall_label}"
         summary_counts = (
             f"   ({len(must_fix)} prior open review must_fix)" if must_fix else ""
         )
     elif calibration_status == "SKIPPED" and task_kind == "cua":
         label = "STATIC REVIEW" if report.get("review_mode") == "static" else "REVIEW"
-        headline = f"{label:<15}{report['overall']}"
-        summary_counts = f"   ({len(must_fix)} must_fix · {len(warnings)} warnings · {len(fixed)} fixed)"
+        headline = f"{label:<15}{overall_label}"
+        summary_counts = f"   ({len(must_fix)} must_fix{disputed_part} · {len(warnings)} warnings · {len(fixed)} fixed)"
     else:
-        headline = f"OVERALL        {report['overall']}"
-        summary_counts = f"   ({len(must_fix)} must_fix · {len(warnings)} warnings · {len(fixed)} fixed)"
+        headline = f"OVERALL        {overall_label}"
+        summary_counts = f"   ({len(must_fix)} must_fix{disputed_part} · {len(warnings)} warnings · {len(fixed)} fixed)"
 
     title_suffix = "Task Verifier QA" if task_kind == "cli" else "CUA Verifier QA"
     out = _Writer(markdown)
@@ -384,6 +414,8 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
     _render_findings(
         out,
         must_fix,
+        disputed,
+        disputes_map,
         warnings,
         fixed,
         report.get("calibration"),

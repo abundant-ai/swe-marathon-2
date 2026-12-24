@@ -1249,3 +1249,252 @@ def test_calibration_bash_output_matches_production_middle_clip(tmp_path: Path) 
     out_txt = captured_judge_output[0]
     assert "RESULT: SAME" in out_txt
     assert len(out_txt) <= 4100
+
+
+def test_dispute_cli_flips_pass_preserves_audit_trail_and_withdraws(
+    tmp_path: Path, capsys
+) -> None:
+    from cua_verifier.cli import main
+    from cua_verifier.qa import load_disputes
+
+    out = tmp_path / "rep"
+    out.mkdir()
+    base = {
+        "task": "demo-cli",
+        "task_kind": "cli",
+        "revision": "rev123",
+        "params": {},
+        "model": "test:m",
+        "image": None,
+        "scoped": False,
+        "selected_criteria": [],
+        "overall": "FAIL",
+        "manually_verified": False,
+        "preflight_status": "PASS",
+        "audit_status": "FAIL",
+        "review_status": "PASS",
+        "review_mode": "static",
+        "calibration_status": "SKIPPED",
+        "error": None,
+        "lint_error": None,
+        "preflight": {"status": "PASS", "checks": []},
+        "audit_error": None,
+        "audit_summary": "Found one edge case.",
+        "coverage_error": None,
+        "coverage_summary": "Coverage checked.",
+        "workflows": [],
+        "sessions": [],
+        "source_coverage": [],
+        "findings": [
+            {
+                "id": "AUD-001",
+                "area": "grading",
+                "severity": "must_fix",
+                "criteria": [],
+                "title": "Architectural exception",
+                "evidence": "Probe #1",
+                "fix": "Do something",
+                "status": "open",
+                "retest": None,
+                "stage": "audit",
+                "repro_probes": [1],
+            },
+            {
+                "id": "AUD-002",
+                "area": "alignment",
+                "severity": "warning",
+                "criteria": [],
+                "title": "Minor note",
+                "evidence": "Obs",
+                "fix": "Optional",
+                "status": "open",
+                "retest": None,
+                "stage": "audit",
+                "repro_probes": [],
+            },
+        ],
+        "disputes": {},
+        "calibration": None,
+        "proposed_challenges": {},
+    }
+    (out / "report.json").write_text(json.dumps(base, indent=2), encoding="utf-8")
+
+    # Warnings and preflight cannot be disputed.
+    assert main(["dispute", str(out), "AUD-002", "--reason", "not blocking"]) == 2
+    assert main(["dispute", str(out), "PREFLIGHT", "--reason", "ignore"]) == 2
+    capsys.readouterr()
+
+    # Disputing the sole blocking audit finding flips OVERALL to PASS (manually verified).
+    rc = main(["dispute", str(out), "AUD-001", "--reason", "Expected oracle design"])
+    assert rc == 0
+    stdout = capsys.readouterr().out
+    assert "PASS (manually verified)" in stdout
+    assert "DISPUTED (MANUALLY WAIVED)" in stdout
+    assert "Expected oracle design" in stdout
+    assert "AUD-001" in load_disputes(out)
+
+    saved = json.loads((out / "report.json").read_text(encoding="utf-8"))
+    assert saved["overall"] == "PASS"
+    assert saved["audit_status"] == "PASS"
+    assert saved["manually_verified"] is True
+    assert saved["disputes"]["AUD-001"]["reason"] == "Expected oracle design"
+    md = (out / "report.md").read_text(encoding="utf-8")
+    assert "## Disputed (manually waived)" in md
+    assert "Expected oracle design" in md
+
+    # Withdrawing restores FAIL and removes disputes.json.
+    rc_w = main(["dispute", str(out), "AUD-001", "--withdraw"])
+    assert rc_w == 1
+    assert not (out / "disputes.json").exists()
+    reverted = json.loads((out / "report.json").read_text(encoding="utf-8"))
+    assert reverted["overall"] == "FAIL"
+    assert reverted["audit_status"] == "FAIL"
+    assert reverted["manually_verified"] is False
+    assert reverted["disputes"] == {}
+
+
+def test_dispute_never_waives_preflight_or_calibration_and_stops_retest_spiral(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from cua_verifier.qa import (
+        AuditOutput,
+        AuditResult,
+        CoverageOutput,
+        CoverageResult,
+        Dispute,
+        Finding,
+        PreflightCheck,
+        PreflightResult,
+        WorkflowItem,
+        apply_disputes,
+        run_qa,
+        save_disputes,
+    )
+
+    # 1. Preflight FAIL and Calibration FAIL remain FAIL even when all audit/review findings are disputed.
+    disputes = {
+        "AUD-001": Dispute(
+            finding_id="AUD-001",
+            reason="Waived",
+            created_at="2026-12-24T00:00:00+00:00",
+        )
+    }
+    rep_pre = {
+        "task": "demo",
+        "task_kind": "cli",
+        "revision": "rev1",
+        "overall": "FAIL",
+        "preflight_status": "FAIL",
+        "audit_status": "FAIL",
+        "review_status": "PASS",
+        "calibration_status": "SKIPPED",
+        "findings": [
+            Finding(
+                id="AUD-001",
+                area="grading",
+                severity="must_fix",
+                title="Edge",
+                evidence="P1",
+                fix="F",
+                stage="audit",
+                repro_probes=[1],
+            ).model_dump()
+        ],
+    }
+    res_pre = apply_disputes(rep_pre, disputes)
+    assert res_pre["audit_status"] == "PASS"
+    assert res_pre["preflight_status"] == "FAIL"
+    assert res_pre["overall"] == "FAIL"
+    assert res_pre["manually_verified"] is False
+
+    rep_cal = dict(rep_pre, preflight_status="PASS", calibration_status="FAIL")
+    res_cal = apply_disputes(rep_cal, disputes)
+    assert res_cal["overall"] == "FAIL"
+    assert res_cal["manually_verified"] is False
+
+    # 2. Iterative run_qa skips already-disputed IDs in prior_findings passed to the audit agent
+    #    while keeping the disputed finding transparently visible in report.json.
+    task = tmp_path / "cli-task"
+    (task / "tests").mkdir(parents=True)
+    (task / "instruction.md").write_text("Build CLI.\n", encoding="utf-8")
+    (task / "tests" / "grade.py").write_text(
+        "def ok(): return True\n", encoding="utf-8"
+    )
+    report_dir = tmp_path / "rep"
+    report_dir.mkdir()
+    prior_finding = Finding(
+        id="AUD-001",
+        area="grading",
+        severity="must_fix",
+        title="Contrived edge",
+        evidence="Probe #1",
+        fix="Fix it",
+        stage="audit",
+        repro_probes=[1],
+    )
+    (report_dir / "report.json").write_text(
+        json.dumps(
+            {
+                "task": task.name,
+                "revision": "old",
+                "findings": [prior_finding.model_dump()],
+            }
+        ),
+        encoding="utf-8",
+    )
+    save_disputes(report_dir, disputes)
+
+    seen_prior: list[list[Finding]] = []
+
+    async def fake_audit(*args, prior_findings=(), **kwargs):
+        seen_prior.append(list(prior_findings))
+        return AuditResult(
+            output=AuditOutput(summary="No new defects.", findings=[]),
+            actions=[],
+            probes=[],
+        )
+
+    async def fake_cov(*args, **kwargs):
+        return CoverageResult(
+            output=CoverageOutput(
+                summary="All covered.",
+                workflows=[
+                    WorkflowItem(
+                        area="CLI",
+                        workflow="Build and run CLI",
+                        status="tested_deterministic",
+                        evidence="tests/grade.py",
+                    )
+                ],
+                findings=[],
+            ),
+            actions=[],
+        )
+
+    import cua_verifier.qa.review as rev_mod
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", fake_audit)
+    monkeypatch.setattr(rev_mod, "discover_coverage", fake_cov)
+    monkeypatch.setattr(
+        rev_mod,
+        "run_preflight",
+        lambda *a, **kw: (
+            PreflightResult(
+                status="PASS",
+                checks=[
+                    PreflightCheck(name="dockerfile_sanity", status="PASS", detail="ok")
+                ],
+            ),
+            None,
+            None,
+        ),
+    )
+
+    final = asyncio.run(run_qa(task, None, report_dir, model="test:m"))
+    assert seen_prior == [[]], (
+        "Disputed finding must not be re-injected as open prior blocker"
+    )
+    assert final["overall"] == "PASS"
+    assert final["manually_verified"] is True
+    assert "AUD-001" in final["disputes"]
+    assert any(f["id"] == "AUD-001" for f in final["findings"])

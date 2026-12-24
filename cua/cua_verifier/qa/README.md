@@ -4,6 +4,7 @@
 
 ```text
 task-verify check    # Unified 4-gate task QA (alias: cua-verify check)
+task-verify dispute  # Dispute (or withdraw a dispute on) a non-preflight finding
 cua-verify lint      # Validate CUA rubric syntax
 cua-verify run       # Grade a CUA submission
 cua-verify rejudge   # Regrade saved CUA evidence
@@ -69,4 +70,15 @@ All 4 gates report independent statuses (`preflight_status`, `audit_status`, `re
 | `1` | `FAIL` | Any active gate failed (preflight error, invalid rubric, open `must_fix` audit/review finding, missing core/unsupported workflow, or calibration FP/FN/injection shift). |
 | `2` | `INCOMPLETE` | Blocked run, timeout, missing `--params` or desktop evidence on a full CUA run, or incomplete audit/coverage/sessions/pairs. Rerun against the same `--report` directory to resume. |
 
-Reports are written to `TASK/experiment/cua-qa/` (or `--report DIR`) as `report.md` and `report.json`. Open `must_fix` findings carry forward across reruns until verified with `retest` evidence.
+Reports are written to `TASK/experiment/cua-qa/` (or `--report DIR`) as `report.md` and `report.json`. Open `must_fix` findings carry forward across reruns until verified with `retest` evidence or explicitly disputed by a human reviewer.
+
+## Disputing false positives or architectural exceptions
+
+Mirroring Oddish's `oddish qa vote ... disagree`, a reviewer can explicitly dispute an open `must_fix` audit or coverage/review finding with a recorded justification:
+
+```bash
+task-verify dispute "$report_dir" AUD-003 --reason "Expected architectural exception ..."
+task-verify dispute "$report_dir" AUD-003 --withdraw
+```
+
+Disputes are stored in `<report>/disputes.json` and rendered transparently under `## Disputed (manually waived)` in `report.md` and `report.json` (never hidden). Once every remaining blocking audit/review finding is disputed, the verdict flips to `PASS (manually verified)` (exit `0`), and subsequent reruns skip retesting already-disputed IDs. `Preflight` and `Calibration` failures can never be disputed.

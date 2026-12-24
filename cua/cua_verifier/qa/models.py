@@ -85,6 +85,14 @@ class Finding(Record):
         return self
 
 
+class Dispute(Record):
+    """Recorded human reviewer dispute waiving a non-preflight blocking finding."""
+
+    finding_id: Text
+    reason: Text
+    created_at: Text
+
+
 class WorkflowItem(Record):
     """One distinct user-visible app workflow mapped to its actual verification."""
 

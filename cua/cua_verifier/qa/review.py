@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -45,6 +46,7 @@ from cua_verifier.qa.models import (
     AuditResult,
     Challenges,
     CoverageResult,
+    Dispute,
     Finding,
     Observation,
     PreflightResult,
@@ -57,7 +59,10 @@ from cua_verifier.qa.preflight import (
     validate_task_dir,
     verifier_code_files,
 )
+from cua_verifier.qa.report import render
 from cua_verifier.schema import Rubric, SessionSpec
+
+DISPUTES_FILE = "disputes.json"
 
 
 @dataclass
@@ -90,6 +95,8 @@ class _RunConfig:
     fresh: bool
     prior_raw: dict[str, Any] | None
     earlier_findings: list[Finding]
+    disputed_earlier: list[Finding] = field(default_factory=list)
+    disputes: dict[str, Dispute] = field(default_factory=dict)
 
 
 @dataclass
@@ -149,6 +156,223 @@ def _load_prior_report(report_dir: Path, task_name: str) -> dict[str, Any] | Non
 
 def _is_audit_finding(item: Finding) -> bool:
     return item.stage == "audit" or (item.stage is None and item.id.startswith("AUD-"))
+
+
+def load_disputes(report_dir: Path) -> dict[str, Dispute]:
+    """Load recorded finding disputes from report_dir/disputes.json."""
+    path = report_dir / DISPUTES_FILE
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_bytes())
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Invalid {DISPUTES_FILE} in {report_dir}: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ValueError(
+            f"Invalid {DISPUTES_FILE} in {report_dir}: expected JSON object"
+        )
+    out: dict[str, Dispute] = {}
+    for fid, payload in raw.items():
+        if not isinstance(fid, str) or not isinstance(payload, dict):
+            raise ValueError(f"Invalid dispute entry {fid!r} in {path}")
+        dispute = Dispute.model_validate(payload)
+        if dispute.finding_id != fid:
+            raise ValueError(
+                f"Dispute key {fid!r} does not match finding_id {dispute.finding_id!r}"
+            )
+        out[fid] = dispute
+    return out
+
+
+def save_disputes(report_dir: Path, disputes: dict[str, Dispute]) -> None:
+    """Persist or clear report_dir/disputes.json."""
+    path = report_dir / DISPUTES_FILE
+    if not disputes:
+        path.unlink(missing_ok=True)
+        return
+    report_dir.mkdir(parents=True, exist_ok=True)
+    payload = {fid: disputes[fid].model_dump() for fid in sorted(disputes)}
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
+def apply_disputes(
+    report: dict[str, Any], disputes: dict[str, Dispute]
+) -> dict[str, Any]:
+    """Recompute audit, review, and overall status after applying recorded disputes.
+
+    Preflight and calibration failures are never waived.
+    """
+    updated = dict(report)
+    findings = [
+        Finding.model_validate(f)
+        for f in updated.get("findings", [])
+        if isinstance(f, dict)
+    ]
+    active_disputes = {
+        f.id: disputes[f.id]
+        for f in findings
+        if f.status == "open" and f.severity == "must_fix" and f.id in disputes
+    }
+    updated["disputes"] = {
+        fid: active_disputes[fid].model_dump() for fid in sorted(active_disputes)
+    }
+
+    preflight_status = updated.get("preflight_status", "SKIPPED")
+    audit_status = updated.get("audit_status", "SKIPPED")
+    review_status = updated.get("review_status", "SKIPPED")
+    calibration_status = updated.get("calibration_status", "SKIPPED")
+
+    if audit_status in ("FAIL", "PASS"):
+        open_audit = [
+            f
+            for f in findings
+            if _is_audit_finding(f)
+            and f.status == "open"
+            and f.severity == "must_fix"
+            and f.id not in active_disputes
+        ]
+        if updated.get("audit_error") is not None:
+            audit_status = "INCOMPLETE"
+        elif open_audit:
+            audit_status = "FAIL"
+        else:
+            audit_status = "PASS"
+
+    if review_status in ("FAIL", "PASS", "INCOMPLETE"):
+        open_review = [
+            f
+            for f in findings
+            if not _is_audit_finding(f)
+            and f.status == "open"
+            and f.severity == "must_fix"
+            and f.id not in active_disputes
+        ]
+        if updated.get("lint_error") or open_review:
+            review_status = "FAIL"
+        else:
+            coverage_incomplete = bool(updated.get("coverage_error")) or (
+                not (updated.get("scoped") and updated.get("image"))
+                and updated.get("coverage_summary") is None
+                and not updated.get("workflows")
+            )
+            sessions_incomplete = (
+                updated.get("task_kind") == "cua"
+                and bool(updated.get("image"))
+                and any(
+                    s.get("missing") or s.get("evidence") is None
+                    for s in updated.get("sessions", [])
+                )
+            )
+            review_status = (
+                "INCOMPLETE" if (coverage_incomplete or sessions_incomplete) else "PASS"
+            )
+
+    updated["audit_status"] = audit_status
+    updated["review_status"] = review_status
+
+    if updated.get("revision") == "blocked":
+        overall = "INCOMPLETE"
+    else:
+        active = [
+            s
+            for s in (preflight_status, audit_status, review_status, calibration_status)
+            if s != "SKIPPED"
+        ]
+        missing_desktop = (
+            updated.get("task_kind") == "cua"
+            and updated.get("image") is None
+            and review_status != "SKIPPED"
+            and calibration_status != "SKIPPED"
+        )
+        if "FAIL" in active:
+            overall = "FAIL"
+        elif active and all(s == "PASS" for s in active) and not missing_desktop:
+            overall = "PASS"
+        else:
+            overall = "INCOMPLETE"
+        if (
+            missing_desktop
+            and overall == "INCOMPLETE"
+            and all(s == "PASS" for s in active)
+        ):
+            updated["error"] = (
+                "Desktop evidence required for full PASS (pass --reference-image or run --review-only)."
+            )
+        elif (
+            updated.get("error")
+            == "Desktop evidence required for full PASS (pass --reference-image or run --review-only)."
+            and overall != "INCOMPLETE"
+        ):
+            updated["error"] = None
+
+    updated["overall"] = overall
+    updated["manually_verified"] = bool(active_disputes and overall == "PASS")
+    return updated
+
+
+def dispute_finding(
+    report_dir: Path,
+    finding_id: str,
+    *,
+    reason: str | None = None,
+    withdraw: bool = False,
+) -> dict[str, Any]:
+    """Record or withdraw a dispute on one open must_fix finding and rewrite reports."""
+    report_file = report_dir / "report.json"
+    if not report_file.is_file():
+        raise ValueError(f"No report.json found in {report_dir}")
+    try:
+        report = json.loads(report_file.read_bytes())
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Cannot read {report_file}: {exc}") from exc
+    if not isinstance(report, dict):
+        raise ValueError(f"Invalid report format in {report_file}")
+
+    disputes = load_disputes(report_dir)
+    if withdraw:
+        if finding_id not in disputes:
+            raise ValueError(f"No dispute recorded for {finding_id!r} in {report_dir}")
+        del disputes[finding_id]
+    else:
+        clean_reason = (reason or "").strip()
+        if not clean_reason:
+            raise ValueError("Provide a non-empty --reason when disputing a finding")
+        if finding_id.upper() in ("PREFLIGHT", "INJECTION"):
+            raise ValueError(f"{finding_id} failures cannot be disputed")
+        matches = [
+            f
+            for f in report.get("findings", [])
+            if isinstance(f, dict) and f.get("id") == finding_id
+        ]
+        if not matches:
+            raise ValueError(
+                f"Finding {finding_id!r} not found in {report_file} "
+                "(preflight and calibration failures cannot be disputed)"
+            )
+        target = matches[0]
+        if target.get("status") != "open":
+            raise ValueError(
+                f"Finding {finding_id!r} is already {target.get('status')}; "
+                "only open must_fix findings can be disputed"
+            )
+        if target.get("severity") != "must_fix":
+            raise ValueError(
+                f"Finding {finding_id!r} is a non-blocking warning; "
+                "only must_fix findings can be disputed"
+            )
+        disputes[finding_id] = Dispute(
+            finding_id=finding_id,
+            reason=clean_reason,
+            created_at=datetime.now(UTC).isoformat(timespec="seconds"),
+        )
+
+    save_disputes(report_dir, disputes)
+    updated = apply_disputes(report, disputes)
+    report_file.write_text(json.dumps(updated, indent=2) + "\n", encoding="utf-8")
+    (report_dir / "report.md").write_text(
+        render(updated, markdown=True), encoding="utf-8"
+    )
+    return updated
 
 
 def _namespace_findings(
@@ -615,16 +839,20 @@ def _build_report(
     cal_error: str | None,
 ) -> dict[str, Any]:
     """Merge all 4 independent gates and compute overall status."""
-    known_ids = {f.id for f in cfg.earlier_findings}
+    known_ids = {f.id for f in cfg.earlier_findings} | {
+        f.id for f in cfg.disputed_earlier
+    }
     earlier_audit = [f for f in cfg.earlier_findings if _is_audit_finding(f)]
     earlier_review = [f for f in cfg.earlier_findings if not _is_audit_finding(f)]
+    disputed_audit = [f for f in cfg.disputed_earlier if _is_audit_finding(f)]
+    disputed_review = [f for f in cfg.disputed_earlier if not _is_audit_finding(f)]
 
     fresh_audit = (
         _namespace_audit_findings(stage_a.audit.output.findings, known_ids)
         if stage_a.audit
         else []
     )
-    audit_findings = _merge_findings(earlier_audit, fresh_audit)
+    audit_findings = _merge_findings(earlier_audit + disputed_audit, fresh_audit)
 
     fresh_review: list[Finding] = []
     if stage_a.coverage:
@@ -633,7 +861,7 @@ def _build_report(
         )
     for sid, item in stage_a.sessions.items():
         fresh_review.extend(_namespace_findings(sid, item.output.findings, known_ids))
-    review_findings = _merge_findings(earlier_review, fresh_review)
+    review_findings = _merge_findings(earlier_review + disputed_review, fresh_review)
     workflows = stage_a.coverage.output.workflows if stage_a.coverage else []
     if workflows:
         review_findings = _enforce_workflow_findings(workflows, review_findings)
@@ -738,7 +966,7 @@ def _build_report(
         and all(s == "PASS" for s in active)
         else None
     )
-    return {
+    report = {
         "task": cfg.task_name,
         "task_kind": "cua" if cfg.has_cua else "cli",
         "revision": cfg.revision,
@@ -748,6 +976,7 @@ def _build_report(
         "scoped": bool(cfg.selected),
         "selected_criteria": sorted(cfg.selected) if cfg.selected else [],
         "overall": overall,
+        "manually_verified": False,
         "preflight_status": preflight_status,
         "audit_status": audit_status,
         "review_status": review_status,
@@ -768,12 +997,14 @@ def _build_report(
         "sessions": sessions_summary,
         "source_coverage": source_coverage,
         "findings": [f.model_dump() for f in findings],
+        "disputes": {},
         "calibration": calibration_summary,
         "proposed_challenges": {
             k: [p.model_dump() for p in plans]
             for k, plans in stage_a.proposed_plans.items()
         },
     }
+    return apply_disputes(report, cfg.disputes)
 
 
 async def run_qa(
@@ -809,11 +1040,16 @@ async def run_qa(
             "Choose a report directory outside tests, checks, environment and solution"
         )
     report_dir.mkdir(parents=True, exist_ok=True)
+    disputes = load_disputes(report_dir)
     prior_raw = _load_prior_report(report_dir, task_name)
-    earlier_findings = [
+    all_earlier_open = [
         Finding.model_validate(f)
         for f in (prior_raw or {}).get("findings", [])
         if isinstance(f, dict) and f.get("status") == "open"
+    ]
+    earlier_findings = [f for f in all_earlier_open if f.id not in disputes]
+    disputed_earlier = [
+        f for f in all_earlier_open if f.id in disputes and f.severity == "must_fix"
     ]
     prior_plans: dict[str, list[Challenges]] = {}
     for sid, raw_plans in (prior_raw or {}).get("proposed_challenges", {}).items():
@@ -858,6 +1094,7 @@ async def run_qa(
             "scoped": bool(selected),
             "selected_criteria": sorted(selected) if selected else [],
             "overall": overall,
+            "manually_verified": False,
             "preflight_status": preflight.status,
             "audit_status": audit_status,
             "review_status": review_status,
@@ -870,7 +1107,12 @@ async def run_qa(
             "audit_summary": None,
             "coverage_error": None,
             "coverage_summary": None,
-            "findings": [f.model_dump() for f in earlier_findings],
+            "findings": [f.model_dump() for f in (earlier_findings + disputed_earlier)],
+            "disputes": {
+                f.id: disputes[f.id].model_dump()
+                for f in disputed_earlier
+                if f.id in disputes
+            },
             "workflows": [],
             "sessions": [],
             "source_coverage": [],
@@ -1024,6 +1266,8 @@ async def run_qa(
             fresh=fresh,
             prior_raw=prior_raw,
             earlier_findings=earlier_findings,
+            disputed_earlier=disputed_earlier,
+            disputes=disputes,
         )
         reuse_plans = (
             not fresh

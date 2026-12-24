@@ -28,6 +28,7 @@ from cua_verifier.qa.models import (
     Control,
     CoverageOutput,
     CoverageResult,
+    Dispute,
     Effect,
     Finding,
     Label,
@@ -52,7 +53,13 @@ from cua_verifier.qa.preflight import (
     verifier_code_files,
 )
 from cua_verifier.qa.report import render
-from cua_verifier.qa.review import run_qa
+from cua_verifier.qa.review import (
+    apply_disputes,
+    dispute_finding,
+    load_disputes,
+    run_qa,
+    save_disputes,
+)
 
 __all__ = [
     "AuditOutput",
@@ -61,6 +68,7 @@ __all__ = [
     "Control",
     "CoverageOutput",
     "CoverageResult",
+    "Dispute",
     "Effect",
     "Finding",
     "Label",
@@ -73,6 +81,7 @@ __all__ = [
     "SourceMeasure",
     "Variant",
     "WorkflowItem",
+    "apply_disputes",
     "audit_verifier",
     "check_cua_lint",
     "check_dockerfile_sanity",
@@ -80,10 +89,12 @@ __all__ = [
     "check_unit_tests",
     "compare_baseline",
     "discover_coverage",
+    "dispute_finding",
     "exercise",
     "has_cua_rubric",
     "load_audit_result",
     "load_coverage_result",
+    "load_disputes",
     "load_session_result",
     "metrics",
     "observed_grade",
@@ -91,6 +102,7 @@ __all__ = [
     "render",
     "run_preflight",
     "run_qa",
+    "save_disputes",
     "session_complete",
     "source_counts",
     "summarize_calibration",

@@ -470,6 +470,8 @@ async def desktop(archive_path: Path, image: str):
         await asyncio.to_thread(_start_container, name, archive_path, image)
 
         async def execute(command: str, limit: int = 12000) -> tuple[int, bytes]:
+            if "\x00" in command:
+                return 2, b"Command cannot contain NUL bytes.\n"
             process = await asyncio.create_subprocess_exec(
                 "docker",
                 "exec",

@@ -388,6 +388,35 @@ def _cmd_check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int
     return {"PASS": 0, "FAIL": 1, "INCOMPLETE": 2}[report["overall"]]
 
 
+def _cmd_dispute(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    """Record or withdraw a reviewer dispute on one non-preflight blocking finding."""
+    if bool(args.reason) == bool(args.withdraw):
+        parser.error("Specify either --reason TEXT or --withdraw (not both)")
+
+    from cua_verifier.qa import dispute_finding, render
+
+    try:
+        report = dispute_finding(
+            args.report_dir,
+            args.finding_id,
+            reason=args.reason,
+            withdraw=args.withdraw,
+        )
+    except (OSError, ValueError) as exc:
+        if args.json:
+            print(json.dumps({"ok": False, "error": str(exc)}))
+        else:
+            print(exc, file=sys.stderr)
+        return 2
+
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(render(report), end="")
+        print(f"Full report  {args.report_dir / 'report.md'}")
+    return {"PASS": 0, "FAIL": 1, "INCOMPLETE": 2}[report["overall"]]
+
+
 def _add_unmeasured_args(p: argparse.ArgumentParser, default_policy: Policy) -> None:
     p.add_argument(
         "--unmeasured",
@@ -669,6 +698,32 @@ def build_parser() -> argparse.ArgumentParser:
         "--json", action="store_true", help="Print the full report as JSON on stdout"
     )
 
+    dispute_p = sub.add_parser(
+        "dispute",
+        help="Dispute (or withdraw a dispute on) a non-preflight blocking QA finding.",
+    )
+    dispute_p.add_argument(
+        "report_dir",
+        type=Path,
+        help="Report directory containing report.json",
+    )
+    dispute_p.add_argument(
+        "finding_id",
+        help="ID of an open must_fix finding from report.json (e.g. AUD-001 or coverage/AUD-02)",
+    )
+    dispute_p.add_argument(
+        "--reason",
+        help="Human reviewer justification for disputing this finding",
+    )
+    dispute_p.add_argument(
+        "--withdraw",
+        action="store_true",
+        help="Withdraw a previously recorded dispute on this finding",
+    )
+    dispute_p.add_argument(
+        "--json", action="store_true", help="Print the updated report as JSON on stdout"
+    )
+
     for command in (run_p, rej_p, lint_p):
         command.add_argument(
             "--context-file",
@@ -702,6 +757,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "check":
         return _cmd_check(parser, args)
+    if args.command == "dispute":
+        return _cmd_dispute(parser, args)
     if args.command == "run":
         if args.judge_bash_output and not args.enable_bash:
             parser.error("--judge-bash-output requires --enable-bash")
