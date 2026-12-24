@@ -47,7 +47,10 @@ _COLLAPSE_MIN_STD_RATIO = 0.05
 _COLLAPSE_MIN_CORR_SIZE = 32
 _COLLAPSE_MIN_CORR = -0.75
 _SPARSE_INDEX_SEP = "@"
-_SPARSE_INDEX_RE = re.compile(r"^(?P<base>.*)@(?P<idx>\d+(?:,\d+)*)$")
+_SPARSE_AXIS_PART = r"\d+(?:\.\.\d+)?"
+_SPARSE_INDEX_RE = re.compile(
+    rf"^(?P<base>.*)@(?P<idx>{_SPARSE_AXIS_PART}(?:,{_SPARSE_AXIS_PART})*)$"
+)
 _MAX_SPARSE_SPREADS = 4096
 _BINARY_REL = 1e-12
 MAX_REPORTED = 20
@@ -98,11 +101,33 @@ class Result:
             self.spreads[path] = max(self.spreads.get(path, 0.0), d)
 
 
-SparseTolMap = dict[str, list[tuple[tuple[int, ...], float]]]
+SparseSpec = tuple[int | tuple[int, int], ...]
+SparseTolMap = dict[str, list[tuple[SparseSpec, float]]]
+
+
+def _parse_sparse_spec(spec: str) -> SparseSpec | None:
+    """Parse an index or inclusive-range axis spec (`i`, `lo..hi`, `lo..hi,col`)."""
+    if not spec:
+        return None
+    axes: list[int | tuple[int, int]] = []
+    for part in spec.split(","):
+        if ".." in part:
+            lo_s, sep, hi_s = part.partition("..")
+            if not sep or not lo_s.isdigit() or not hi_s.isdigit():
+                return None
+            lo, hi = int(lo_s), int(hi_s)
+            if lo > hi:
+                return None
+            axes.append((lo, hi))
+        elif part.isdigit():
+            axes.append(int(part))
+        else:
+            return None
+    return tuple(axes)
 
 
 def _index_sparse_tols(tols: Mapping[str, float]) -> SparseTolMap:
-    """Group per-index tolerance overrides (`<path>@i` or `<path>@i,j`) by base path."""
+    """Group per-index and contiguous-run overrides (`<path>@i`, `<path>@a..b[,j]`) by base path."""
     indexed: SparseTolMap = {}
     for key, val in tols.items():
         if _SPARSE_INDEX_SEP not in key:
@@ -110,18 +135,39 @@ def _index_sparse_tols(tols: Mapping[str, float]) -> SparseTolMap:
         m = _SPARSE_INDEX_RE.match(key)
         if not m:
             continue
-        idx = tuple(int(part) for part in m.group("idx").split(","))
-        indexed.setdefault(m.group("base"), []).append((idx, float(val)))
+        parsed = _parse_sparse_spec(m.group("idx"))
+        if parsed is not None:
+            indexed.setdefault(m.group("base"), []).append((parsed, float(val)))
     return indexed
+
+
+def _to_numpy_index(
+    spec: SparseSpec, shape: tuple[int, ...]
+) -> tuple[int | slice, ...] | None:
+    """Convert a parsed sparse spec to a validated NumPy index tuple for `shape`."""
+    if len(spec) != len(shape):
+        return None
+    out: list[int | slice] = []
+    for ax, dim in zip(spec, shape):
+        if isinstance(ax, tuple):
+            lo, hi = ax
+            if lo < 0 or hi >= dim:
+                return None
+            out.append(slice(lo, hi + 1))
+        else:
+            if ax < 0 or ax >= dim:
+                return None
+            out.append(ax)
+    return tuple(out)
 
 
 def _get_sparse_overrides(
     path: str,
     shape: tuple[int, ...],
     tols: Mapping[str, float],
-    sparse_tols: Mapping[str, list[tuple[tuple[int, ...], float]]] | None,
-) -> list[tuple[tuple[int, ...], float]]:
-    """Return valid in-bounds (multi_index, tol) overrides for `path`."""
+    sparse_tols: Mapping[str, list[tuple[SparseSpec, float]]] | None,
+) -> list[tuple[tuple[int | slice, ...], float]]:
+    """Return valid in-bounds (numpy_index, tol) overrides for `path`."""
     if sparse_tols is not None:
         raw = sparse_tols.get(path)
     elif tols:
@@ -130,21 +176,33 @@ def _get_sparse_overrides(
         for key, val in tols.items():
             if not key.startswith(prefix):
                 continue
-            suffix = key[len(prefix) :]
-            parts = suffix.split(",")
-            if not suffix or not all(p.isdigit() for p in parts):
-                continue
-            raw.append((tuple(int(p) for p in parts), float(val)))
+            parsed = _parse_sparse_spec(key[len(prefix) :])
+            if parsed is not None:
+                raw.append((parsed, float(val)))
     else:
         return []
     if not raw:
         return []
-    ndim = len(shape)
-    out: list[tuple[tuple[int, ...], float]] = []
-    for idx, val in raw:
-        if len(idx) == ndim and all(0 <= i < s for i, s in zip(idx, shape)):
-            out.append((idx, val))
+    out: list[tuple[tuple[int | slice, ...], float]] = []
+    for spec, val in raw:
+        np_idx = _to_numpy_index(spec, shape)
+        if np_idx is not None:
+            out.append((np_idx, val))
     return out
+
+
+def _contiguous_runs(mask: np.ndarray) -> list[tuple[int, int]]:
+    """Return inclusive (start, end) index runs where 1D boolean `mask` is True."""
+    if not mask.size or not mask.any():
+        return []
+    padded = np.empty(mask.size + 2, dtype=np.int8)
+    padded[0] = 0
+    padded[1:-1] = mask
+    padded[-1] = 0
+    diffs = np.diff(padded)
+    starts = np.flatnonzero(diffs == 1)
+    ends = np.flatnonzero(diffs == -1) - 1
+    return [(int(s), int(e)) for s, e in zip(starts, ends)]
 
 
 def _record_array_spreads(
@@ -152,46 +210,72 @@ def _record_array_spreads(
     d: np.ndarray,
     res: Result,
     *,
-    mark_int: bool = False,
+    mark_int: bool | np.ndarray = False,
 ) -> None:
-    """Record sparse per-index spreads for differing array positions, capping key count."""
+    """Record sparse per-index or contiguous-run spreads only for differing positions."""
     if not d.size:
         return
+    int_mask = mark_int if isinstance(mark_int, np.ndarray) else None
+    mark_all_int = bool(mark_int) if int_mask is None else False
     if d.size == 1:
         val = float(d.flat[0])
         if val > 0:
             res.spread(path, val)
-            if mark_int:
+            if mark_all_int or (int_mask is not None and bool(int_mask.any())):
                 res.int_paths.add(path)
         return
-    nz = np.argwhere(d > 0)
-    n_var = len(nz)
+    nz_mask = d > 0
+    n_var = int(np.count_nonzero(nz_mask))
     if n_var == 0:
         return
     if n_var <= _MAX_SPARSE_SPREADS:
-        for idx_arr in nz:
+        for idx_arr in np.argwhere(nz_mask):
             idx = tuple(int(i) for i in idx_arr)
             k = f"{path}{_SPARSE_INDEX_SEP}{','.join(str(i) for i in idx)}"
             res.spread(k, float(d[idx]))
-            if mark_int:
+            if mark_all_int or (int_mask is not None and bool(int_mask[idx])):
                 res.int_paths.add(k)
         return
-    # Too many varying positions for purely sparse keys: store a base spread for the bulk
-    # and sparse overrides only for positions exceeding that base.
-    flat = d.ravel()
-    cutoff_pos = flat.size - _MAX_SPARSE_SPREADS
-    part = np.partition(flat, cutoff_pos)
-    base = float(part[cutoff_pos - 1]) if cutoff_pos > 0 else 0.0
-    if base > 0:
-        res.spread(path, base)
-        if mark_int:
-            res.int_paths.add(path)
-    for idx_arr in np.argwhere(d > base):
-        idx = tuple(int(i) for i in idx_arr)
-        k = f"{path}{_SPARSE_INDEX_SEP}{','.join(str(i) for i in idx)}"
-        res.spread(k, float(d[idx]))
-        if mark_int:
-            res.int_paths.add(k)
+    # Too many varying positions for per-element keys: emit contiguous index-run overrides
+    # covering ONLY varying positions (never stable d == 0 positions), using a bulk cap on
+    # varying values so isolated outliers still get narrow per-index overrides.
+    var_vals = d[nz_mask]
+    cutoff_pos = var_vals.size - _MAX_SPARSE_SPREADS
+    part = np.partition(var_vals, cutoff_pos)
+    bulk = float(part[cutoff_pos - 1])
+    tail_shape = d.shape[1:]
+    tail_indices = [()] if not tail_shape else list(np.ndindex(tail_shape))
+    for tail in tail_indices:
+        col_d = d if not tail else d[(slice(None), *tail)]
+        col_mask = nz_mask if not tail else nz_mask[(slice(None), *tail)]
+        col_int = (
+            None
+            if int_mask is None
+            else (int_mask if not tail else int_mask[(slice(None), *tail)])
+        )
+        tail_suffix = "" if not tail else "," + ",".join(str(i) for i in tail)
+        for start, end in _contiguous_runs(col_mask):
+            if start == end:
+                k = f"{path}{_SPARSE_INDEX_SEP}{start}{tail_suffix}"
+                res.spread(k, float(col_d[start]))
+                if mark_all_int or (col_int is not None and bool(col_int[start])):
+                    res.int_paths.add(k)
+                continue
+            run_vals = col_d[start : end + 1]
+            below = run_vals[run_vals <= bulk]
+            run_bulk = float(below.max()) if below.size else float(run_vals.max())
+            k_run = f"{path}{_SPARSE_INDEX_SEP}{start}..{end}{tail_suffix}"
+            res.spread(k_run, run_bulk)
+            if mark_all_int or (
+                col_int is not None and bool(col_int[start : end + 1].any())
+            ):
+                res.int_paths.add(k_run)
+            for rel_i in np.flatnonzero(run_vals > run_bulk):
+                i = start + int(rel_i)
+                k_out = f"{path}{_SPARSE_INDEX_SEP}{i}{tail_suffix}"
+                res.spread(k_out, float(col_d[i]))
+                if mark_all_int or (col_int is not None and bool(col_int[i])):
+                    res.int_paths.add(k_out)
 
 
 def _numbers(
@@ -204,7 +288,8 @@ def _numbers(
     calibrating: bool,
     *,
     is_int: bool = False,
-    sparse_tols: Mapping[str, list[tuple[tuple[int, ...], float]]] | None = None,
+    sparse_tols: Mapping[str, list[tuple[SparseSpec, float]]] | None = None,
+    int_diff_mask: np.ndarray | None = None,
 ) -> None:
     """Compare equally shaped numeric data and update the shared result.
 
@@ -236,14 +321,16 @@ def _numbers(
         d = np.where(both_nan | same_inf, 0.0, np.abs(g - c))
     d = np.where(np.isnan(d), np.inf, d)
     if calibrating:
-        _record_array_spreads(path, d, res)
+        _record_array_spreads(
+            path, d, res, mark_int=int_diff_mask if int_diff_mask is not None else False
+        )
         return
     base_tol = tols.get(path, 0.0)
     overrides = _get_sparse_overrides(path, g.shape, tols, sparse_tols)
     if overrides:
         tol_arr: np.ndarray | float = np.full(g.shape, base_tol, dtype=float)
         for idx, val in overrides:
-            tol_arr[idx] = max(tol_arr[idx], val)
+            tol_arr[idx] = np.maximum(tol_arr[idx], val)
     else:
         tol_arr = base_tol
     finite = np.isfinite(g) & np.isfinite(c)
@@ -415,7 +502,7 @@ def _walk(
     res: Result,
     calibrating: bool,
     defined_masks: Mapping[str, np.ndarray] | None = None,
-    sparse_tols: Mapping[str, list[tuple[tuple[int, ...], float]]] | None = None,
+    sparse_tols: Mapping[str, list[tuple[SparseSpec, float]]] | None = None,
 ) -> None:
     """Compare two parsed subtrees and record differences at their source path.
 
@@ -524,23 +611,25 @@ def _walk(
                         if val > 0:
                             tolerated[idx] = True
                     exact = exact & ~tolerated
+                int_diff_mask: np.ndarray | None = None
                 if path not in tols and exact.any():
-                    if not np.array_equal(
-                        g.data[exact].astype(object), c.data[exact].astype(object)
-                    ):
+                    exact_ne = g.data[exact].astype(object) != c.data[exact].astype(
+                        object
+                    )
+                    if exact_ne.any():
                         if calibrating:
-                            diff = np.zeros(g.data.shape, dtype=float)
-                            diff[exact] = np.abs(
-                                g.data[exact].astype(object)
-                                - c.data[exact].astype(object)
-                            ).astype(float)
-                            _record_array_spreads(path, diff, res, mark_int=True)
+                            int_diff_mask = np.zeros(g.data.shape, dtype=bool)
+                            int_diff_mask[exact] = exact_ne
                         else:
                             res.fail(path, "integer list differs")
                             return
-                    if g.data.dtype == object or c.data.dtype == object:
+                    if not calibrating and (
+                        g.data.dtype == object or c.data.dtype == object
+                    ):
                         g_num = np.where(exact, 0.0, g.data)
                         c_num = np.where(exact, 0.0, c.data)
+            else:
+                int_diff_mask = None
             _numbers(
                 path,
                 g_num,
@@ -551,6 +640,7 @@ def _walk(
                 calibrating,
                 is_int=g.is_int,
                 sparse_tols=sparse_tols,
+                int_diff_mask=int_diff_mask,
             )
             return
         elif g.is_int:

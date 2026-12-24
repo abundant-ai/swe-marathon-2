@@ -1535,8 +1535,9 @@ def test_aud002_sparse_per_index_tolerances_and_legacy_reversals(
     assert not C.compare_file(va, write_vf("v_rev", v_ref[::-1]), tv).ok
     assert not C.compare_file(va, write_vf("v_rev2", v_ref[::-1]), {"/-#1": 100.0}).ok
 
-    # 4. Dense variation (> _MAX_SPARSE_SPREADS): caps emitted keys without letting one
-    # outlier widen the bulk tolerance.
+    # 4. Dense variation (> _MAX_SPARSE_SPREADS): emits contiguous index-run overrides
+    # without emitting a field-wide fallback onto stable cells or letting one outlier
+    # widen the bulk tolerance.
     n_big = C._MAX_SPARSE_SPREADS + 500
     g_big = np.linspace(0.0, 100.0, n_big)
     c_big = g_big + 1e-4
@@ -1544,8 +1545,9 @@ def test_aud002_sparse_per_index_tolerances_and_legacy_reversals(
     res_big_cal = C.Result()
     C._numbers("/-#1", g_big, c_big, 1e-12, {}, res_big_cal, calibrating=True)
     assert len(res_big_cal.spreads) <= C._MAX_SPARSE_SPREADS + 1
-    assert "/-#1" in res_big_cal.spreads
-    assert res_big_cal.spreads["/-#1"] == pytest.approx(1e-4, rel=1e-3)
+    assert "/-#1" not in res_big_cal.spreads
+    assert f"/-#1@0..{n_big - 1}" in res_big_cal.spreads
+    assert res_big_cal.spreads[f"/-#1@0..{n_big - 1}"] == pytest.approx(1e-4, rel=1e-3)
     assert "/-#1@0" in res_big_cal.spreads
     assert res_big_cal.spreads["/-#1@0"] == pytest.approx(50.0, rel=1e-3)
 
@@ -1563,6 +1565,62 @@ def test_aud002_sparse_per_index_tolerances_and_legacy_reversals(
     res_ok_big = C.Result()
     C._numbers("/-#1", g_big, c_ok_big, 1e-12, t_big, res_ok_big, calibrating=False)
     assert res_ok_big.ok
+
+    # 4b. Exact 16,384-element regression: indices 0..4096 (> 4096) vary while 4097..16383
+    # are completely stable -> compresses to ONE contiguous run `/-#1@0..4096` (no field-wide
+    # tolerance), keeping 4097..16383 strictly tol=0 and rejecting reversed or shifted tail!
+    n16 = 16_384
+    g16 = np.arange(n16, dtype=float)
+    c16_cal = g16.copy()
+    c16_cal[:4097] += 10.0
+    a16 = write_sf("a16", g16)
+    b16_cal = write_sf("b16_cal", c16_cal)
+    cal16 = C.compare_file(a16, b16_cal, calibrating=True)
+    assert cal16.spreads == {"/-#1@0..4096": 10.0}
+    t16 = {k: 10 * v for k, v in cal16.spreads.items() if v}
+    assert t16 == {"/-#1@0..4096": 100.0}
+
+    # Reversed 16,384-element candidate MUST fail (stable cells 4097..16383 stay strict)!
+    b16_rev = write_sf("b16_rev", g16[::-1])
+    assert not C.compare_file(a16, b16_rev, t16).ok
+
+    # Perturbing a single stable cell (4097) MUST fail, while perturbing 0..4096 within 100 passes.
+    c16_bad_stable = g16.copy()
+    c16_bad_stable[4097] += 1.0
+    assert not C.compare_file(a16, write_sf("b16_bad_stable", c16_bad_stable), t16).ok
+
+    c16_ok = g16.copy()
+    c16_ok[:4097] += 50.0
+    assert C.compare_file(a16, write_sf("b16_ok", c16_ok), t16).ok
+
+    # 4c. 2D per-component contiguous run: only component 2 on rows 0..4096 varies out of 16,384.
+    g2d = np.arange(n16 * 3, dtype=float).reshape(n16, 3)
+    c2d_cal = g2d.copy()
+    c2d_cal[:4097, 2] += 10.0
+    res2d_cal = C.Result()
+    C._numbers("/-#1", g2d, c2d_cal, 1e-12, {}, res2d_cal, calibrating=True)
+    assert res2d_cal.spreads == {"/-#1@0..4096,2": 10.0}
+    t2d = {k: 10 * v for k, v in res2d_cal.spreads.items() if v}
+
+    c2d_ok = g2d.copy()
+    c2d_ok[:4097, 2] += 50.0
+    res2d_ok = C.Result()
+    C._numbers("/-#1", g2d, c2d_ok, 1e-12, t2d, res2d_ok, calibrating=False)
+    assert res2d_ok.ok
+
+    # Same row 0, different component (0, 1) stays strict; row 4097 col 2 stays strict; reversal fails.
+    for bad_arr in (
+        np.where(np.arange(3) == 1, g2d + 1.0, g2d),
+        g2d[::-1],
+    ):
+        res2d_bad = C.Result()
+        C._numbers("/-#1", g2d, bad_arr, 1e-12, t2d, res2d_bad, calibrating=False)
+        assert not res2d_bad.ok
+    c2d_bad_row = g2d.copy()
+    c2d_bad_row[4097, 2] += 1.0
+    res2d_bad_row = C.Result()
+    C._numbers("/-#1", g2d, c2d_bad_row, 1e-12, t2d, res2d_bad_row, calibrating=False)
+    assert not res2d_bad_row.ok
 
     # 5. Integer labelList (ASCII and binary) with sparse override keeps other entries exact.
     lbl_ref = tmp_path / "lbl_ref"

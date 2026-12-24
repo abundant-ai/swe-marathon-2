@@ -790,3 +790,19 @@ def test_sparse_per_index_tolerances_and_legacy_reversal_guard(tmp_path: Path) -
     b.write_text(f"{h}100({' '.join(map(str, reversed(range(100))))})\n")
     assert not C.compare_file(a, b, t).ok
     assert not C.compare_file(a, b, {"/-#1": 100.0}).ok
+
+    # > 4096 varying positions (0..4096 of 16,384) compress into one contiguous run key
+    # while leaving stable positions 4097..16383 strict so reversal is rejected.
+    a16, b16 = tmp_path / "a16", tmp_path / "b16"
+    a16.write_text(f"{h}16384({' '.join(map(str, range(16384)))})\n")
+    b16.write_text(
+        f"{h}16384({' '.join(str(i + 10 if i < 4097 else i) for i in range(16384))})\n"
+    )
+    t16 = {
+        k: 10 * v
+        for k, v in C.compare_file(a16, b16, calibrating=True).spreads.items()
+        if v
+    }
+    assert t16 == {"/-#1@0..4096": 100.0}
+    b16.write_text(f"{h}16384({' '.join(map(str, reversed(range(16384))))})\n")
+    assert not C.compare_file(a16, b16, t16).ok
