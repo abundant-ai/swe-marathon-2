@@ -5561,6 +5561,8 @@ def test_drc_erc_report_item_schema_validation_before_normalising(tmp_path: Path
         f'    (pad "1" smd rect (at 0 0) (size 1.0 1.0) (net 2 "VCC") (uuid "{u5}"))\n'
         "  )\n"
         f'  (segment (start 110.0 90.0) (end 122.3456 90.0) (width 0.25) (layer "F.Cu") (net 1) (uuid "{u2}"))\n'
+        '  (segment (start 102.5 85.0) (end 99.0 80.5) (width 0.25) (layer "F.Cu") (net 1))\n'
+        '  (segment (start 115.0 90.0) (end 115.0 92.25) (width 0.25) (layer "F.Cu") (net 1))\n'
         f'  (segment (start 50.0 50.0) (end 53.0 50.0) (width 0.25) (layer "F.Cu") (net 1) (uuid "{uc}"))\n'
         f'  (segment (start 10.0 20.0) (end 15.0 20.0) (width 0.25) (layer "F.Cu") (net 3) (uuid "{u3}"))\n'
         f'  (via (at 115.0 92.25) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1) (uuid "{ua}"))\n'
@@ -6166,6 +6168,12 @@ def test_drc_unconnected_items_reject_fabricated_origin_and_duplicate_endpoints(
         f'    (pad "3" smd rect (at 0 0) (size 0.8 0.8) (net 1 "GND") (uuid "{u3}"))\n'
         "  )\n"
         f'  (segment (start 40.25 30.5) (end 48.25 30.5) (width 0.25) (layer "F.Cu") (net 1) (uuid "{u6}"))\n'
+        # Copper joining Island 1 (R4, J1, U1, Zone) and Island 2 (R2, Track, Via)
+        '  (segment (start 100 85) (end 112.5 70) (width 0.25) (layer "F.Cu") (net 1))\n'
+        '  (segment (start 112.5 70) (end 120 75) (width 0.25) (layer "F.Cu") (net 1))\n'
+        '  (segment (start 100 85) (end 20 15) (width 0.25) (layer "F.Cu") (net 1))\n'
+        '  (segment (start 50 45) (end 60 40) (width 0.25) (layer "B.Cu") (net 1))\n'
+        '  (segment (start 48.25 30.5) (end 60 40) (width 0.25) (layer "F.Cu") (net 1))\n'
         f'  (via (at 60.0 40.0) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1) (uuid "{u4}"))\n'
         f'  (zone (net 1) (net_name "GND") (layer "F.Cu") (uuid "{u7}")\n'
         "    (polygon (pts (xy 15 10) (xy 30 10) (xy 30 25) (xy 15 25)))\n"
@@ -6522,6 +6530,188 @@ def test_drc_unconnected_items_reject_fabricated_origin_and_duplicate_endpoints(
         b"(at 50 45)", b"(at 0 1)"
     )
     assert _run_check(bad_rpts[1], poison_board=poisoned)["file drc.rpt"] is not None
+
+
+def test_drc_unconnected_items_enforce_source_board_and_copper_connectivity(
+    tmp_path: Path,
+):
+    """AUD-02 connectivity tightening: on a board where R10 and R20 are joined by an F.Cu
+    segment and R50 is isolated, replacing expected R20-R50 with R10-R50 passes (same
+    disconnected copper islands), whereas replacing R20-R50 with R10-R20 (already connected)
+    fails in BOTH .rpt and .json (and via recorded.check). Also verifies source-board
+    isolation when multiple boards exist."""
+    u10 = "10101010-1010-4010-8010-101010101010"
+    u20 = "20202020-2020-4020-8020-202020202020"
+    u50 = "50505050-5050-4050-8050-505050505050"
+    u99 = "99999999-9999-4099-8099-999999999999"
+
+    board_txt = (
+        '(kicad_pcb (version 20240108) (net 1 "GND")\n'
+        '  (footprint "R:R" (layer "F.Cu") (at 10 10)\n'
+        '    (property "Reference" "R10")\n'
+        f'    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "GND") (uuid "{u10}"))\n'
+        "  )\n"
+        '  (footprint "R:R" (layer "F.Cu") (at 20 10)\n'
+        '    (property "Reference" "R20")\n'
+        f'    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "GND") (uuid "{u20}"))\n'
+        "  )\n"
+        '  (footprint "R:R" (layer "F.Cu") (at 50 10)\n'
+        '    (property "Reference" "R50")\n'
+        f'    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "GND") (uuid "{u50}"))\n'
+        "  )\n"
+        '  (segment (start 10 10) (end 20 10) (width 0.25) (layer "F.Cu") (net 1))\n'
+        ")\n"
+    )
+    other_board_txt = (
+        '(kicad_pcb (version 20240108) (net 1 "GND")\n'
+        '  (footprint "R:R" (layer "F.Cu") (at 99 10)\n'
+        '    (property "Reference" "R99")\n'
+        f'    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "GND") (uuid "{u99}"))\n'
+        "  )\n"
+        ")\n"
+    )
+
+    ref_dir = tmp_path / "proj"
+    ref_dir.mkdir()
+    (ref_dir / "board.kicad_pcb").write_text(board_txt, encoding="utf-8")
+    (ref_dir / "other.kicad_pcb").write_text(other_board_txt, encoding="utf-8")
+
+    def _rpt(x1: int, x2: int) -> str:
+        return (
+            "** Drc report for board.kicad_pcb **\n"
+            "[unconnected_items]: Missing connection between items\n"
+            f"    @({x1} mm, 10 mm): Pad 1 [GND] of R{x1} on F.Cu\n"
+            f"    @({x2} mm, 10 mm): Pad 1 [GND] of R{x2} on F.Cu\n"
+        )
+
+    uid_by_x = {10: u10, 20: u20, 50: u50, 99: u99}
+
+    def _drc_json(x1: int, x2: int) -> str:
+        return json.dumps(
+            {
+                "$schema": "https://schemas.kicad.org/drc.v1.json",
+                "coordinate_units": "mm",
+                "source": "board.kicad_pcb",
+                "violations": [],
+                "unconnected_items": [
+                    {
+                        "type": "unconnected_items",
+                        "description": "Missing connection between items",
+                        "severity": "error",
+                        "items": [
+                            {
+                                "description": f"Pad 1 [GND] of R{x} on F.Cu",
+                                "pos": {"x": float(x), "y": 10.0},
+                                "uuid": uid_by_x[x],
+                            }
+                            for x in (x1, x2)
+                        ],
+                    }
+                ],
+            },
+            indent=2,
+        )
+
+    # 1. Text .rpt: R10-R50 PASSES, R10-R20 (connected!) and R99-R50 (wrong board!) FAIL
+    exp_rpt = _rpt(20, 50).encode()
+    for pair, want_pass in (
+        ((10, 50), True),
+        ((50, 10), True),
+        ((10, 20), False),
+        ((20, 10), False),
+        ((99, 50), False),
+    ):
+        gp = tmp_path / f"cand_{pair[0]}_{pair[1]}.rpt"
+        gp.write_text(_rpt(*pair), encoding="utf-8")
+        res = C.compare_file(exp_rpt, str(gp), "drc.rpt", str(ref_dir), "/run")
+        assert (res is None) == want_pass, (pair, res)
+
+    # 2. JSON: R10-R50 PASSES, R10-R20 (connected!) and R99-R50 (wrong board!) FAIL
+    exp_json = _drc_json(20, 50).encode()
+    for pair, want_pass in (
+        ((10, 50), True),
+        ((50, 10), True),
+        ((10, 20), False),
+        ((20, 10), False),
+        ((99, 50), False),
+    ):
+        gp = tmp_path / f"cand_{pair[0]}_{pair[1]}.json"
+        gp.write_text(_drc_json(*pair), encoding="utf-8")
+        res = C.compare_file(exp_json, str(gp), "drc.json", str(ref_dir), "/run")
+        assert (res is None) == want_pass, (pair, res)
+
+    # 3. End-to-end recorded.check() enforces connectivity too
+    rec_dir = tmp_path / "rec_conn"
+    rec_dir.mkdir()
+    rec, files_dir = _make_record(rec_dir, ["pcb", "drc"])
+
+    def _store(data: bytes) -> str:
+        h = hashlib.sha256(data).hexdigest()
+        bp = files_dir / h[:2] / f"{h}.gz"
+        bp.parent.mkdir(parents=True, exist_ok=True)
+        bp.write_bytes(gzip.compress(data))
+        return h
+
+    bh = _store(board_txt.encode())
+    rh = _store(exp_rpt)
+    jh = _store(exp_json)
+    rec.input = {"board.kicad_pcb": bh}
+    rec.output = {"drc.rpt": rh, "drc.json": jh}
+    rec.checks = rec.check_names()
+
+    for pair, want_pass in (((10, 50), True), ((10, 20), False)):
+        run_root = tmp_path / f"run_conn_{pair[0]}_{pair[1]}"
+        run_root.mkdir()
+        (run_root / "drc.rpt").write_text(_rpt(*pair), encoding="utf-8")
+        (run_root / "drc.json").write_text(_drc_json(*pair), encoding="utf-8")
+        fake_run = types.SimpleNamespace(
+            rec=rec,
+            root=str(run_root),
+            home=str(run_root / "home"),
+            rc=0,
+            out=b"",
+            err=b"",
+            timed_out=False,
+            out_truncated=False,
+            err_truncated=False,
+            fs_error=None,
+            after={"board.kicad_pcb": bh, "drc.rpt": "1", "drc.json": "2"},
+            written=lambda: {"drc.rpt": "1", "drc.json": "2"},
+            removed=list,
+        )
+        res = R.check(fake_run)
+        assert (res["file drc.rpt"] is None) == want_pass, (pair, res)
+        assert (res["file drc.json"] is None) == want_pass, (pair, res)
+
+    # 4. Layer separation: F.Cu segment does NOT connect F.Cu pad R10 to B.Cu pad R20 without a via
+    layered_dir = tmp_path / "layered"
+    layered_dir.mkdir()
+    (layered_dir / "board.kicad_pcb").write_text(
+        '(kicad_pcb (version 20240108) (net 1 "GND")\n'
+        '  (footprint "R:R" (layer "F.Cu") (at 10 10)\n'
+        '    (property "Reference" "R10")\n'
+        f'    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "GND") (uuid "{u10}"))\n'
+        "  )\n"
+        '  (footprint "R:R" (layer "B.Cu") (at 20 10)\n'
+        '    (property "Reference" "R20")\n'
+        f'    (pad "1" smd rect (at 0 0) (size 1 1) (layers "B.Cu") (net 1 "GND") (uuid "{u20}"))\n'
+        "  )\n"
+        '  (footprint "R:R" (layer "F.Cu") (at 50 10)\n'
+        '    (property "Reference" "R50")\n'
+        f'    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "GND") (uuid "{u50}"))\n'
+        "  )\n"
+        '  (segment (start 10 10) (end 20 10) (width 0.25) (layer "F.Cu") (net 1))\n'
+        ")\n",
+        encoding="utf-8",
+    )
+    # R10 and R20 are NOT connected (different copper layers, no via!), so R10-R50 is a DIFFERENT
+    # component pair from R20-R50 and MUST FAIL
+    gp_layer = tmp_path / "cand_layer.rpt"
+    gp_layer.write_text(_rpt(10, 50), encoding="utf-8")
+    assert (
+        C.compare_file(exp_rpt, str(gp_layer), "drc.rpt", str(layered_dir), "/run")
+        is not None
+    )
 
 
 def test_glb_enforces_4byte_alignment_and_chunk_padding():

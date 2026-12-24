@@ -862,6 +862,9 @@ def _sort_text_report(text: str) -> str:
 
 
 # ---------- Trusted board/schematic context for nondeterministic DRC/ERC validation ----------
+_DEFAULT_COPPER_LAYERS = ("F.Cu", "B.Cu") + tuple(f"In{k}.Cu" for k in range(1, 31))
+
+
 @dataclasses.dataclass(frozen=True)
 class PadEntry:
     ref: str
@@ -871,6 +874,7 @@ class PadEntry:
     y: float
     radius: float
     uuid: str | None
+    layers: frozenset[str] = frozenset({"F.Cu", "B.Cu"})
 
 
 @dataclasses.dataclass(frozen=True)
@@ -880,6 +884,7 @@ class ViaEntry:
     y: float
     radius: float
     uuid: str | None
+    layers: frozenset[str] = frozenset({"F.Cu", "B.Cu"})
 
 
 @dataclasses.dataclass(frozen=True)
@@ -891,6 +896,7 @@ class TrackEntry:
     y2: float
     width: float
     uuid: str | None
+    layers: frozenset[str] = frozenset({"F.Cu"})
 
 
 @dataclasses.dataclass(frozen=True)
@@ -904,6 +910,20 @@ class ArcEntry:
     y2: float
     width: float
     uuid: str | None
+    layers: frozenset[str] = frozenset({"F.Cu"})
+
+
+@dataclasses.dataclass(frozen=True)
+class ZonePoly:
+    zone_idx: int
+    net: str
+    layers: frozenset[str]
+    pts: tuple[tuple[float, float], ...]
+    xmin: float
+    ymin: float
+    xmax: float
+    ymax: float
+    uuid: str | None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -914,6 +934,8 @@ class ZoneEntry:
     xmax: float
     ymax: float
     uuid: str | None
+    layers: frozenset[str] = frozenset({"F.Cu"})
+    poly_indices: tuple[int, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -944,17 +966,38 @@ class SchPinEntry:
 
 
 @dataclasses.dataclass
-class ReportContext:
-    """Items parsed from trusted `.kicad_pcb` / `.kicad_sch` inputs for validating
-    legitimate KiCad nondeterministic DRC/ERC endpoint selection."""
+class BoardData:
+    """Parsed items and lazy per-net copper connectivity union-find for one `.kicad_pcb`."""
 
+    name: str = ""
+    copper_layers: tuple[str, ...] = ("F.Cu", "B.Cu")
     pads: list[PadEntry] = dataclasses.field(default_factory=list)
     vias: list[ViaEntry] = dataclasses.field(default_factory=list)
     tracks: list[TrackEntry] = dataclasses.field(default_factory=list)
     arcs: list[ArcEntry] = dataclasses.field(default_factory=list)
     zones: list[ZoneEntry] = dataclasses.field(default_factory=list)
+    zone_polys: list[ZonePoly] = dataclasses.field(default_factory=list)
     shapes: list[ShapeEntry] = dataclasses.field(default_factory=list)
     footprints: list[FootprintEntry] = dataclasses.field(default_factory=list)
+    _net_comp_cache: dict[str, dict[tuple[str, int], int]] = dataclasses.field(
+        default_factory=dict, repr=False
+    )
+
+    def net_components(self, net: str) -> dict[tuple[str, int], int]:
+        """Return `{copper_item_key: component_root}` for all copper items on `net`."""
+        cached = self._net_comp_cache.get(net)
+        if cached is None:
+            cached = _compute_net_components(self, net)
+            self._net_comp_cache[net] = cached
+        return cached
+
+
+@dataclasses.dataclass
+class ReportContext:
+    """Items parsed from trusted `.kicad_pcb` / `.kicad_sch` inputs for validating
+    legitimate KiCad nondeterministic DRC/ERC endpoint selection."""
+
+    boards: list[BoardData] = dataclasses.field(default_factory=list)
     sch_pins: list[SchPinEntry] = dataclasses.field(default_factory=list)
     sch_labels: list[tuple[str, float, float, str | None]] = dataclasses.field(
         default_factory=list
@@ -964,6 +1007,37 @@ class ReportContext:
 
     def is_empty(self) -> bool:
         return not (self.has_board or self.has_schematic)
+
+    def select_board(self, source_name: str | None = None) -> BoardData | None:
+        """Select the `.kicad_pcb` matching the report's `source_name`, falling back to
+        the sole board only when there is a single board in the project."""
+        if not self.boards:
+            return None
+        if source_name:
+            norm_src = source_name.strip().replace("\\", "/").removeprefix("<ROOT>/")
+            base_src = norm_src.rsplit("/", 1)[-1]
+            for b in self.boards:
+                bn = b.name.replace("\\", "/")
+                if bn == norm_src:
+                    return b
+            base_matches = [
+                b
+                for b in self.boards
+                if b.name.replace("\\", "/").rsplit("/", 1)[-1] == base_src
+            ]
+            if len(base_matches) == 1:
+                return base_matches[0]
+            suffix_matches = [
+                b
+                for b in self.boards
+                if b.name.replace("\\", "/").endswith("/" + norm_src)
+                or norm_src.endswith("/" + b.name.replace("\\", "/"))
+            ]
+            if len(suffix_matches) == 1:
+                return suffix_matches[0]
+        if len(self.boards) == 1:
+            return self.boards[0]
+        return None
 
 
 def _unescape_sexpr_str(s: str) -> str:
@@ -1115,28 +1189,194 @@ def _parse_net_field(expr: str, nets: dict[int, str]) -> str:
     return ""
 
 
-def _parse_board_into_context(text: str, ctx: ReportContext) -> None:
+def _expand_copper_layers(
+    raw_layers: list[str], board_copper: tuple[str, ...]
+) -> frozenset[str]:
+    """Expand KiCad layer specs (`"*.Cu"`, `"F&B.Cu"`, `"F.Cu"`, `"In1.Cu"`, ...) to
+    concrete copper layer names on `board_copper`."""
+    cu_set = set(board_copper) | set(_DEFAULT_COPPER_LAYERS)
+    out: set[str] = set()
+    for name in raw_layers:
+        if name == "*.Cu":
+            out.update(board_copper)
+        elif name == "F&B.Cu":
+            out.update(layer for layer in ("F.Cu", "B.Cu") if layer in cu_set)
+        elif name in cu_set or name.endswith(".Cu"):
+            out.add(name)
+    return frozenset(out)
+
+
+def _expand_via_layers(
+    raw_layers: list[str], board_copper: tuple[str, ...]
+) -> frozenset[str]:
+    """Expand a via's `(layers top bot)` span to all copper layers between `top` and `bot`."""
+    if not raw_layers:
+        return frozenset(board_copper)
+    if (
+        len(raw_layers) >= 2
+        and raw_layers[0] in board_copper
+        and raw_layers[1] in board_copper
+    ):
+        i0 = board_copper.index(raw_layers[0])
+        i1 = board_copper.index(raw_layers[1])
+        lo, hi = (i0, i1) if i0 <= i1 else (i1, i0)
+        return frozenset(board_copper[lo : hi + 1])
+    expanded = _expand_copper_layers(raw_layers, board_copper)
+    return expanded or frozenset(board_copper)
+
+
+def _extract_pts_list(
+    expr: str, transform: tuple[float, float, float] | None = None
+) -> tuple[tuple[float, float], ...]:
+    pts: list[tuple[float, float]] = []
+    for m in _XY_PAIR_RE.finditer(expr):
+        x, y = _try_float(m.group(1)), _try_float(m.group(2))
+        if x is None or y is None:
+            continue
+        if transform is not None:
+            x, y = _pcb_rotate(x, y, *transform)
+        pts.append((x, y))
+    return tuple(pts)
+
+
+def _parse_zone_into_board(
+    expr: str,
+    nets: dict[int, str],
+    board: BoardData,
+    transform: tuple[float, float, float] | None = None,
+) -> None:
+    znet = ""
+    znet_id: int | None = None
+    zlayers_raw: list[str] = []
+    filled_polys: list[tuple[frozenset[str], tuple[tuple[float, float], ...]]] = []
+    outline_polys: list[tuple[tuple[float, float], ...]] = []
+    for za, zb in _top_items(expr):
+        zk = expr[za:zb]
+        if zk.startswith("(net_name"):
+            zatoms = _head_atoms(zk)
+            if len(zatoms) >= 2:
+                znet = zatoms[1]
+        elif zk.startswith("(net"):
+            zatoms = _head_atoms(zk)
+            if len(zatoms) >= 2:
+                try:
+                    znet_id = int(zatoms[1])
+                except ValueError:
+                    pass
+        elif zk.startswith("(layers"):
+            zlayers_raw.extend(_head_atoms(zk)[1:])
+        elif zk.startswith("(layer"):
+            zatoms = _head_atoms(zk)
+            if len(zatoms) >= 2:
+                zlayers_raw.append(zatoms[1])
+        elif zk.startswith("(filled_polygon"):
+            fp_layers_raw: list[str] = []
+            pts_chunks: list[tuple[tuple[float, float], ...]] = []
+            for fa, fb in _top_items(zk):
+                fk = zk[fa:fb]
+                if fk.startswith("(layer"):
+                    fatoms = _head_atoms(fk)
+                    if len(fatoms) >= 2:
+                        fp_layers_raw.append(fatoms[1])
+                elif fk.startswith("(pts"):
+                    pts = _extract_pts_list(fk, transform)
+                    if len(pts) >= 3:
+                        pts_chunks.append(pts)
+            fp_layers = _expand_copper_layers(
+                fp_layers_raw or zlayers_raw, board.copper_layers
+            )
+            for pts in pts_chunks:
+                filled_polys.append((fp_layers, pts))
+        elif zk.startswith("(polygon"):
+            pts = _extract_pts_list(zk, transform)
+            if len(pts) >= 3:
+                outline_polys.append(pts)
+    if not znet and znet_id is not None:
+        znet = nets.get(znet_id, "")
+    zlayers = _expand_copper_layers(zlayers_raw, board.copper_layers) or frozenset(
+        board.copper_layers[:1]
+    )
+    bbox = _collect_bbox(expr, transform)
+    if bbox is None:
+        return
+    zuuid = _item_uuid(expr)
+    zone_idx = len(board.zones)
+    poly_indices: list[int] = []
+    poly_sources = (
+        filled_polys if filled_polys else [(zlayers, pts) for pts in outline_polys]
+    )
+    for players, pts in poly_sources:
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        pidx = len(board.zone_polys)
+        board.zone_polys.append(
+            ZonePoly(
+                zone_idx=zone_idx,
+                net=znet,
+                layers=players or zlayers,
+                pts=pts,
+                xmin=min(xs),
+                ymin=min(ys),
+                xmax=max(xs),
+                ymax=max(ys),
+                uuid=zuuid,
+            )
+        )
+        poly_indices.append(pidx)
+    board.zones.append(
+        ZoneEntry(
+            net=znet,
+            xmin=bbox[0],
+            ymin=bbox[1],
+            xmax=bbox[2],
+            ymax=bbox[3],
+            uuid=zuuid,
+            layers=zlayers,
+            poly_indices=tuple(poly_indices),
+        )
+    )
+
+
+def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> None:
     if not text.lstrip().startswith("(kicad_pcb"):
         return
     spans = _top_items(text)
     if not spans:
         return
     ctx.has_board = True
-    nets: dict[int, str] = {}
     children = [text[a:b] for a, b in spans]
+    # Parse declared copper layers in stackup order if present.
+    copper_list: list[tuple[int, str]] = []
+    nets: dict[int, str] = {}
     for child in children:
-        if child.startswith(("(net ", "(net\t")):
+        if child.startswith("(layers"):
+            for la, lb in _top_items(child):
+                latoms = _head_atoms(child[la:lb])
+                if len(latoms) >= 2 and latoms[1].endswith(".Cu"):
+                    try:
+                        lid = int(latoms[0])
+                    except ValueError:
+                        lid = len(copper_list)
+                    copper_list.append((lid, latoms[1]))
+        elif child.startswith(("(net ", "(net\t")):
             atoms = _head_atoms(child)
             if len(atoms) >= 3 and atoms[0] == "net":
                 try:
                     nets[int(atoms[1])] = atoms[2]
                 except ValueError:
                     pass
+    if copper_list:
+        copper_list.sort()
+        copper_layers = tuple(dict.fromkeys(lname for _, lname in copper_list))
+    else:
+        copper_layers = ("F.Cu", "B.Cu")
+    board = BoardData(name=name, copper_layers=copper_layers)
 
     for child in children:
         if child.startswith(("(footprint", "(module")):
             fx, fy, frot = 0.0, 0.0, 0.0
             ref = ""
+            fp_layer = "F.Cu"
             fp_uuid = _item_uuid(child)
             fp_kids = [child[a:b] for a, b in _top_items(child)]
             for fk in fp_kids:
@@ -1144,6 +1384,10 @@ def _parse_board_into_context(text: str, ctx: ReportContext) -> None:
                     parsed = _parse_at(fk)
                     if parsed is not None:
                         fx, fy, frot = parsed
+                elif fk.startswith("(layer"):
+                    atoms = _head_atoms(fk)
+                    if len(atoms) >= 2 and atoms[1].endswith(".Cu"):
+                        fp_layer = atoms[1]
                 elif fk.startswith("(property"):
                     atoms = _head_atoms(fk)
                     if len(atoms) >= 3 and atoms[1] == "Reference":
@@ -1152,15 +1396,17 @@ def _parse_board_into_context(text: str, ctx: ReportContext) -> None:
                     atoms = _head_atoms(fk)
                     if len(atoms) >= 3 and atoms[1] == "reference" and not ref:
                         ref = atoms[2]
-            ctx.footprints.append(FootprintEntry(ref=ref, x=fx, y=fy, uuid=fp_uuid))
+            board.footprints.append(FootprintEntry(ref=ref, x=fx, y=fy, uuid=fp_uuid))
             for fk in fp_kids:
                 if fk.startswith("(pad"):
                     patoms = _head_atoms(fk)
                     pad_num = patoms[1] if len(patoms) >= 2 else ""
+                    pad_type = patoms[2] if len(patoms) >= 3 else ""
                     px, py = 0.0, 0.0
                     sx, sy = 0.0, 0.0
                     ox, oy = 0.0, 0.0
                     pnet = ""
+                    players_raw: list[str] = []
                     puuid = _item_uuid(fk)
                     for pk_a, pk_b in _top_items(fk):
                         pk = fk[pk_a:pk_b]
@@ -1174,6 +1420,8 @@ def _parse_board_into_context(text: str, ctx: ReportContext) -> None:
                                 sx, sy = sz
                         elif pk.startswith("(net"):
                             pnet = _parse_net_field(pk, nets)
+                        elif pk.startswith("(layers"):
+                            players_raw.extend(_head_atoms(pk)[1:])
                         elif pk.startswith("(drill"):
                             for da, db in _top_items(pk):
                                 dk = pk[da:db]
@@ -1181,9 +1429,15 @@ def _parse_board_into_context(text: str, ctx: ReportContext) -> None:
                                     off = _parse_xy_pair(dk, "offset")
                                     if off is not None:
                                         ox, oy = off
+                    if players_raw:
+                        players = _expand_copper_layers(players_raw, copper_layers)
+                    elif pad_type == "thru_hole":
+                        players = frozenset(copper_layers)
+                    else:
+                        players = frozenset({fp_layer})
                     bx, by = _pcb_rotate(px, py, fx, fy, frot)
                     rad = math.hypot(sx, sy) / 2.0 + math.hypot(ox, oy)
-                    ctx.pads.append(
+                    board.pads.append(
                         PadEntry(
                             ref=ref,
                             pad_num=pad_num,
@@ -1192,29 +1446,11 @@ def _parse_board_into_context(text: str, ctx: ReportContext) -> None:
                             y=by,
                             radius=rad,
                             uuid=puuid,
+                            layers=players,
                         )
                     )
                 elif fk.startswith("(zone"):
-                    znet = ""
-                    znet_id: int | None = None
-                    for za, zb in _top_items(fk):
-                        zk = fk[za:zb]
-                        if zk.startswith("(net_name"):
-                            zatoms = _head_atoms(zk)
-                            if len(zatoms) >= 2:
-                                znet = zatoms[1]
-                        elif zk.startswith("(net"):
-                            zatoms = _head_atoms(zk)
-                            if len(zatoms) >= 2:
-                                try:
-                                    znet_id = int(zatoms[1])
-                                except ValueError:
-                                    pass
-                    if not znet and znet_id is not None:
-                        znet = nets.get(znet_id, "")
-                    bbox = _collect_bbox(fk, (fx, fy, frot))
-                    if bbox is not None:
-                        ctx.zones.append(ZoneEntry(znet, *bbox, _item_uuid(fk)))
+                    _parse_zone_into_board(fk, nets, board, (fx, fy, frot))
                 elif fk.startswith(
                     (
                         "(fp_line",
@@ -1228,10 +1464,11 @@ def _parse_board_into_context(text: str, ctx: ReportContext) -> None:
                 ):
                     bbox = _collect_bbox(fk, (fx, fy, frot))
                     if bbox is not None:
-                        ctx.shapes.append(ShapeEntry("", *bbox, _item_uuid(fk)))
+                        board.shapes.append(ShapeEntry("", *bbox, _item_uuid(fk)))
         elif child.startswith("(via"):
             vx, vy, vrad = None, None, 0.0
             vnet = ""
+            vlayers_raw: list[str] = []
             vuuid = _item_uuid(child)
             for a, b in _top_items(child):
                 sub = child[a:b]
@@ -1245,12 +1482,24 @@ def _parse_board_into_context(text: str, ctx: ReportContext) -> None:
                         sv = _try_float(satoms[1])
                         if sv is not None:
                             vrad = sv / 2.0
+                elif sub.startswith("(layers"):
+                    vlayers_raw.extend(_head_atoms(sub)[1:])
                 elif sub.startswith("(net"):
                     vnet = _parse_net_field(sub, nets)
             if vx is not None and vy is not None:
-                ctx.vias.append(ViaEntry(vnet, vx, vy, vrad, vuuid))
+                board.vias.append(
+                    ViaEntry(
+                        vnet,
+                        vx,
+                        vy,
+                        vrad,
+                        vuuid,
+                        _expand_via_layers(vlayers_raw, copper_layers),
+                    )
+                )
         elif child.startswith("(segment"):
             p1, p2, width, snet = None, None, 0.0, ""
+            slayers_raw: list[str] = []
             suuid = _item_uuid(child)
             for a, b in _top_items(child):
                 sub = child[a:b]
@@ -1264,14 +1513,22 @@ def _parse_board_into_context(text: str, ctx: ReportContext) -> None:
                         wv = _try_float(watoms[1])
                         if wv is not None:
                             width = wv
+                elif sub.startswith("(layer"):
+                    latoms = _head_atoms(sub)
+                    if len(latoms) >= 2:
+                        slayers_raw.append(latoms[1])
                 elif sub.startswith("(net"):
                     snet = _parse_net_field(sub, nets)
             if p1 is not None and p2 is not None:
-                ctx.tracks.append(
-                    TrackEntry(snet, p1[0], p1[1], p2[0], p2[1], width, suuid)
+                slayers = _expand_copper_layers(
+                    slayers_raw, copper_layers
+                ) or frozenset({"F.Cu"})
+                board.tracks.append(
+                    TrackEntry(snet, p1[0], p1[1], p2[0], p2[1], width, suuid, slayers)
                 )
         elif child.startswith("(arc"):
             p1, pm, p2, width, anet = None, None, None, 0.0, ""
+            alayers_raw: list[str] = []
             auuid = _item_uuid(child)
             for a, b in _top_items(child):
                 sub = child[a:b]
@@ -1287,10 +1544,17 @@ def _parse_board_into_context(text: str, ctx: ReportContext) -> None:
                         wv = _try_float(watoms[1])
                         if wv is not None:
                             width = wv
+                elif sub.startswith("(layer"):
+                    latoms = _head_atoms(sub)
+                    if len(latoms) >= 2:
+                        alayers_raw.append(latoms[1])
                 elif sub.startswith("(net"):
                     anet = _parse_net_field(sub, nets)
             if p1 is not None and pm is not None and p2 is not None:
-                ctx.arcs.append(
+                alayers = _expand_copper_layers(
+                    alayers_raw, copper_layers
+                ) or frozenset({"F.Cu"})
+                board.arcs.append(
                     ArcEntry(
                         anet,
                         p1[0],
@@ -1301,29 +1565,11 @@ def _parse_board_into_context(text: str, ctx: ReportContext) -> None:
                         p2[1],
                         width,
                         auuid,
+                        alayers,
                     )
                 )
         elif child.startswith("(zone"):
-            znet = ""
-            znet_id = None
-            for a, b in _top_items(child):
-                sub = child[a:b]
-                if sub.startswith("(net_name"):
-                    zatoms = _head_atoms(sub)
-                    if len(zatoms) >= 2:
-                        znet = zatoms[1]
-                elif sub.startswith("(net"):
-                    zatoms = _head_atoms(sub)
-                    if len(zatoms) >= 2:
-                        try:
-                            znet_id = int(zatoms[1])
-                        except ValueError:
-                            pass
-            if not znet and znet_id is not None:
-                znet = nets.get(znet_id, "")
-            bbox = _collect_bbox(child)
-            if bbox is not None:
-                ctx.zones.append(ZoneEntry(znet, *bbox, _item_uuid(child)))
+            _parse_zone_into_board(child, nets, board)
         elif child.startswith(
             (
                 "(gr_line",
@@ -1344,7 +1590,9 @@ def _parse_board_into_context(text: str, ctx: ReportContext) -> None:
                     snet = _parse_net_field(sub, nets)
             bbox = _collect_bbox(child)
             if bbox is not None:
-                ctx.shapes.append(ShapeEntry(snet, *bbox, _item_uuid(child)))
+                board.shapes.append(ShapeEntry(snet, *bbox, _item_uuid(child)))
+
+    ctx.boards.append(board)
 
 
 def _sch_pin_points(
@@ -1510,13 +1758,17 @@ def _parse_schematic_into_context(text: str, ctx: ReportContext) -> None:
 
 
 def build_report_context(
-    boards: list[str] | tuple[str, ...] = (),
+    boards: list[str | tuple[str, str]] | tuple[str | tuple[str, str], ...] = (),
     schematics: list[str] | tuple[str, ...] = (),
 ) -> ReportContext | None:
-    """Build a `ReportContext` from trusted `.kicad_pcb` and `.kicad_sch` texts."""
+    """Build a `ReportContext` from trusted `.kicad_pcb` (`text` or `(rel, text)`) and
+    `.kicad_sch` texts."""
     ctx = ReportContext()
     for b in boards:
-        _parse_board_into_context(b, ctx)
+        if isinstance(b, tuple):
+            _parse_board_into_context(b[1], ctx, name=b[0])
+        else:
+            _parse_board_into_context(b, ctx, name="")
     for s in schematics:
         _parse_schematic_into_context(s, ctx)
     return None if ctx.is_empty() else ctx
@@ -1617,6 +1869,518 @@ def _point_near_arc(px: float, py: float, arc: ArcEntry, tol: float) -> bool:
     return side_mid * side_pt >= -1e-6 * math.sqrt(c2)
 
 
+def _segments_intersect(
+    ax1: float,
+    ay1: float,
+    ax2: float,
+    ay2: float,
+    bx1: float,
+    by1: float,
+    bx2: float,
+    by2: float,
+) -> bool:
+    def _orient(
+        px: float, py: float, qx: float, qy: float, rx: float, ry: float
+    ) -> float:
+        return (qx - px) * (ry - py) - (qy - py) * (rx - px)
+
+    def _on_seg(
+        px: float, py: float, qx: float, qy: float, rx: float, ry: float
+    ) -> bool:
+        return (
+            min(px, rx) - 1e-9 <= qx <= max(px, rx) + 1e-9
+            and min(py, ry) - 1e-9 <= qy <= max(py, ry) + 1e-9
+        )
+
+    o1 = _orient(ax1, ay1, ax2, ay2, bx1, by1)
+    o2 = _orient(ax1, ay1, ax2, ay2, bx2, by2)
+    o3 = _orient(bx1, by1, bx2, by2, ax1, ay1)
+    o4 = _orient(bx1, by1, bx2, by2, ax2, ay2)
+    if (o1 > 0) != (o2 > 0) and (o3 > 0) != (o4 > 0):
+        return True
+    if abs(o1) <= 1e-9 and _on_seg(ax1, ay1, bx1, by1, ax2, ay2):
+        return True
+    if abs(o2) <= 1e-9 and _on_seg(ax1, ay1, bx2, by2, ax2, ay2):
+        return True
+    if abs(o3) <= 1e-9 and _on_seg(bx1, by1, ax1, ay1, bx2, by2):
+        return True
+    return abs(o4) <= 1e-9 and _on_seg(bx1, by1, ax2, ay2, bx2, by2)
+
+
+def _segments_dist(
+    ax1: float,
+    ay1: float,
+    ax2: float,
+    ay2: float,
+    bx1: float,
+    by1: float,
+    bx2: float,
+    by2: float,
+) -> float:
+    if _segments_intersect(ax1, ay1, ax2, ay2, bx1, by1, bx2, by2):
+        return 0.0
+    return min(
+        _point_to_segment_dist(ax1, ay1, bx1, by1, bx2, by2),
+        _point_to_segment_dist(ax2, ay2, bx1, by1, bx2, by2),
+        _point_to_segment_dist(bx1, by1, ax1, ay1, ax2, ay2),
+        _point_to_segment_dist(bx2, by2, ax1, ay1, ax2, ay2),
+    )
+
+
+def _point_in_or_near_polygon(px: float, py: float, poly: ZonePoly, tol: float) -> bool:
+    if (
+        px < poly.xmin - tol
+        or px > poly.xmax + tol
+        or py < poly.ymin - tol
+        or py > poly.ymax + tol
+    ):
+        return False
+    pts = poly.pts
+    n = len(pts)
+    if n < 3:
+        return False
+    inside = False
+    j = n - 1
+    for i in range(n):
+        xi, yi = pts[i]
+        xj, yj = pts[j]
+        if ((yi > py) != (yj > py)) and (px < (xj - xi) * (py - yi) / (yj - yi) + xi):
+            inside = not inside
+        j = i
+    if inside:
+        return True
+    for i in range(n):
+        x1, y1 = pts[i]
+        x2, y2 = pts[(i + 1) % n]
+        if _point_to_segment_dist(px, py, x1, y1, x2, y2) <= tol:
+            return True
+    return False
+
+
+def _copper_items_touch(a: tuple, b: tuple, eps: float = 0.05) -> bool:
+    """Return True if two same-net copper items `(kind, obj, layers, bbox)` overlap in
+    copper layer and geometry within `eps` mm."""
+    ka, oa, la, _ = a
+    kb, ob, lb, _ = b
+    if not (la & lb):
+        return False
+    # Normalize order so ka <= kb alphabetically: arc, pad, track, via, zone_poly
+    if ka > kb:
+        ka, oa, kb, ob = kb, ob, ka, oa
+    if ka in ("pad", "via") and kb in ("pad", "via"):
+        return math.hypot(oa.x - ob.x, oa.y - ob.y) <= oa.radius + ob.radius + eps
+    if ka == "pad" and kb == "track":
+        return (
+            _point_to_segment_dist(oa.x, oa.y, ob.x1, ob.y1, ob.x2, ob.y2)
+            <= oa.radius + ob.width / 2.0 + eps
+        )
+    if ka == "track" and kb == "via":
+        return (
+            _point_to_segment_dist(ob.x, ob.y, oa.x1, oa.y1, oa.x2, oa.y2)
+            <= ob.radius + oa.width / 2.0 + eps
+        )
+    if ka == "arc" and kb in ("pad", "via"):
+        return _point_near_arc(ob.x, ob.y, oa, ob.radius + oa.width / 2.0 + eps)
+    if ka == "track" and kb == "track":
+        return (
+            _segments_dist(oa.x1, oa.y1, oa.x2, oa.y2, ob.x1, ob.y1, ob.x2, ob.y2)
+            <= (oa.width + ob.width) / 2.0 + eps
+        )
+    if ka == "arc" and kb == "track":
+        tol = (oa.width + ob.width) / 2.0 + eps
+        return (
+            _point_near_arc(ob.x1, ob.y1, oa, tol)
+            or _point_near_arc(ob.x2, ob.y2, oa, tol)
+            or _point_to_segment_dist(oa.x1, oa.y1, ob.x1, ob.y1, ob.x2, ob.y2) <= tol
+            or _point_to_segment_dist(oa.xm, oa.ym, ob.x1, ob.y1, ob.x2, ob.y2) <= tol
+            or _point_to_segment_dist(oa.x2, oa.y2, ob.x1, ob.y1, ob.x2, ob.y2) <= tol
+        )
+    if ka == "arc" and kb == "arc":
+        tol = (oa.width + ob.width) / 2.0 + eps
+        return (
+            _point_near_arc(ob.x1, ob.y1, oa, tol)
+            or _point_near_arc(ob.xm, ob.ym, oa, tol)
+            or _point_near_arc(ob.x2, ob.y2, oa, tol)
+            or _point_near_arc(oa.x1, oa.y1, ob, tol)
+            or _point_near_arc(oa.xm, oa.ym, ob, tol)
+            or _point_near_arc(oa.x2, oa.y2, ob, tol)
+        )
+    if kb == "zone_poly":
+        if ka in ("pad", "via"):
+            return _point_in_or_near_polygon(oa.x, oa.y, ob, oa.radius + eps)
+        if ka == "track":
+            tol = oa.width / 2.0 + eps
+            mx, my = (oa.x1 + oa.x2) / 2.0, (oa.y1 + oa.y2) / 2.0
+            return (
+                _point_in_or_near_polygon(oa.x1, oa.y1, ob, tol)
+                or _point_in_or_near_polygon(oa.x2, oa.y2, ob, tol)
+                or _point_in_or_near_polygon(mx, my, ob, tol)
+            )
+        if ka == "arc":
+            tol = oa.width / 2.0 + eps
+            return (
+                _point_in_or_near_polygon(oa.x1, oa.y1, ob, tol)
+                or _point_in_or_near_polygon(oa.xm, oa.ym, ob, tol)
+                or _point_in_or_near_polygon(oa.x2, oa.y2, ob, tol)
+            )
+        if ka == "zone_poly":
+            return any(
+                _point_in_or_near_polygon(px, py, ob, eps) for px, py in oa.pts
+            ) or any(_point_in_or_near_polygon(px, py, oa, eps) for px, py in ob.pts)
+    return False
+
+
+def _compute_net_components(board: BoardData, net: str) -> dict[tuple[str, int], int]:
+    """Build connected copper islands via union-find over all copper items (`pad`, `via`,
+    `track`, `arc`, `zone_poly`) on `net` in `board`."""
+    eps = 0.05
+    nodes: list[tuple[tuple[str, int], tuple]] = []
+    for idx, p in enumerate(board.pads):
+        if p.net == net and p.layers:
+            r = p.radius + eps
+            nodes.append(
+                (
+                    ("pad", idx),
+                    ("pad", p, p.layers, (p.x - r, p.y - r, p.x + r, p.y + r)),
+                )
+            )
+    for idx, v in enumerate(board.vias):
+        if v.net == net and v.layers:
+            r = v.radius + eps
+            nodes.append(
+                (
+                    ("via", idx),
+                    ("via", v, v.layers, (v.x - r, v.y - r, v.x + r, v.y + r)),
+                )
+            )
+    for idx, t in enumerate(board.tracks):
+        if t.net == net and t.layers:
+            hw = t.width / 2.0 + eps
+            nodes.append(
+                (
+                    ("track", idx),
+                    (
+                        "track",
+                        t,
+                        t.layers,
+                        (
+                            min(t.x1, t.x2) - hw,
+                            min(t.y1, t.y2) - hw,
+                            max(t.x1, t.x2) + hw,
+                            max(t.y1, t.y2) + hw,
+                        ),
+                    ),
+                )
+            )
+    for idx, a in enumerate(board.arcs):
+        if a.net == net and a.layers:
+            hw = a.width / 2.0 + eps
+            xs = (a.x1, a.xm, a.x2)
+            ys = (a.y1, a.ym, a.y2)
+            nodes.append(
+                (
+                    ("arc", idx),
+                    (
+                        "arc",
+                        a,
+                        a.layers,
+                        (min(xs) - hw, min(ys) - hw, max(xs) + hw, max(ys) + hw),
+                    ),
+                )
+            )
+    for idx, zp in enumerate(board.zone_polys):
+        if zp.net == net and zp.layers:
+            nodes.append(
+                (
+                    ("zone_poly", idx),
+                    (
+                        "zone_poly",
+                        zp,
+                        zp.layers,
+                        (zp.xmin - eps, zp.ymin - eps, zp.xmax + eps, zp.ymax + eps),
+                    ),
+                )
+            )
+    n = len(nodes)
+    if n == 0:
+        return {}
+    parent = list(range(n))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+
+    # Sweep-line on xmin for fast O(N log N + overlaps) pair filtering.
+    order = sorted(range(n), key=lambda i: nodes[i][1][3][0])
+    active: list[int] = []
+    for cur in order:
+        c_desc = nodes[cur][1]
+        c_xmin, c_ymin, _c_xmax, c_ymax = c_desc[3]
+        next_active: list[int] = []
+        for prev in active:
+            p_desc = nodes[prev][1]
+            _, p_ymin, p_xmax, p_ymax = p_desc[3]
+            if p_xmax < c_xmin:
+                continue
+            next_active.append(prev)
+            if p_ymax < c_ymin or c_ymax < p_ymin:
+                continue
+            if find(cur) != find(prev) and _copper_items_touch(c_desc, p_desc, eps):
+                union(cur, prev)
+        next_active.append(cur)
+        active = next_active
+
+    return {nodes[i][0]: find(i) for i in range(n)}
+
+
+def resolve_board_item(
+    desc: str,
+    x_mm: float,
+    y_mm: float,
+    uid: str | None,
+    vtype: str,
+    board: BoardData,
+) -> tuple[str, int] | None:
+    """Resolve a PCB DRC item `(desc, x_mm, y_mm, uid)` to its concrete item key
+    `('pad'|'via'|'track'|'arc'|'zone_poly'|'zone'|'footprint'|'shape', index)` in `board`,
+    or None if no matching item exists."""
+    s = desc.strip()
+    pos_tol = 0.02
+    edge_mode = vtype in ("creepage", "solder_mask_bridge")
+
+    # 1. Pads
+    pad_info = _parse_pad_desc(s)
+    if pad_info is not None:
+        pad_num, net, ref = pad_info
+        for idx, pad in enumerate(board.pads):
+            if ref is not None and pad.ref != ref:
+                continue
+            if pad_num is not None and pad_num != "" and pad.pad_num != pad_num:
+                continue
+            if net is not None and pad.net != net:
+                continue
+            if uid is not None and pad.uuid is not None and pad.uuid != uid:
+                continue
+            tol = (pad.radius + 0.05) if edge_mode else pos_tol
+            if math.hypot(x_mm - pad.x, y_mm - pad.y) <= tol:
+                return ("pad", idx)
+        return None
+
+    # 2. Vias
+    if _VIA_PREFIX_RE.match(s):
+        net = _extract_net_name(s)
+        for idx, via in enumerate(board.vias):
+            if net is not None and via.net != net:
+                continue
+            if uid is not None and via.uuid is not None and via.uuid != uid:
+                continue
+            tol = (via.radius + 0.05) if edge_mode else pos_tol
+            if math.hypot(x_mm - via.x, y_mm - via.y) <= tol:
+                return ("via", idx)
+        return None
+
+    # 3. Tracks
+    if _TRACK_PREFIX_RE.match(s):
+        net = _extract_net_name(s)
+        for idx, trk in enumerate(board.tracks):
+            if net is not None and trk.net != net:
+                continue
+            if uid is not None and trk.uuid is not None and trk.uuid != uid:
+                continue
+            tol = trk.width / 2.0 + 0.05
+            if (
+                _point_to_segment_dist(x_mm, y_mm, trk.x1, trk.y1, trk.x2, trk.y2)
+                <= tol
+            ):
+                return ("track", idx)
+        return None
+
+    # 4. Arcs
+    if _ARC_PREFIX_RE.match(s):
+        net = _extract_net_name(s)
+        for idx, arc in enumerate(board.arcs):
+            if net is not None and arc.net != net:
+                continue
+            if uid is not None and arc.uuid is not None and arc.uuid != uid:
+                continue
+            tol = arc.width / 2.0 + 0.05
+            if _point_near_arc(x_mm, y_mm, arc, tol):
+                return ("arc", idx)
+        return None
+
+    # 5. Zones / teardrops / rule areas
+    if _ZONE_PREFIX_RE.match(s):
+        net = _extract_net_name(s)
+        margin = 0.2
+        for idx, zp in enumerate(board.zone_polys):
+            if net is not None and zp.net != net:
+                continue
+            if uid is not None and zp.uuid is not None and zp.uuid != uid:
+                continue
+            if _point_in_or_near_polygon(x_mm, y_mm, zp, margin):
+                return ("zone_poly", idx)
+        for idx, z in enumerate(board.zones):
+            if net is not None and z.net != net:
+                continue
+            if uid is not None and z.uuid is not None and z.uuid != uid:
+                continue
+            if (
+                z.xmin - margin <= x_mm <= z.xmax + margin
+                and z.ymin - margin <= y_mm <= z.ymax + margin
+            ):
+                return (
+                    ("zone_poly", z.poly_indices[0])
+                    if z.poly_indices
+                    else ("zone", idx)
+                )
+        return None
+
+    # 6. Footprints
+    m_fp = _FOOTPRINT_PREFIX_RE.match(s)
+    if m_fp:
+        ref = m_fp.group(1)
+        for idx, fp in enumerate(board.footprints):
+            if fp.ref != ref:
+                continue
+            if uid is not None and fp.uuid is not None and fp.uuid != uid:
+                continue
+            if math.hypot(x_mm - fp.x, y_mm - fp.y) <= (0.5 if edge_mode else pos_tol):
+                return ("footprint", idx)
+        return None
+
+    # 7. Graphic / copper shapes, mask openings, text, board edge
+    net = _extract_net_name(s)
+    margin = 0.5 if edge_mode else 0.05
+    for idx, sh in enumerate(board.shapes):
+        if net is not None and sh.net and sh.net != net:
+            continue
+        if uid is not None and sh.uuid is not None and sh.uuid != uid:
+            continue
+        if (
+            sh.xmin - margin <= x_mm <= sh.xmax + margin
+            and sh.ymin - margin <= y_mm <= sh.ymax + margin
+        ):
+            return ("shape", idx)
+    if "Mask" in s:
+        for idx, pad in enumerate(board.pads):
+            tol = pad.radius + 0.5
+            if math.hypot(x_mm - pad.x, y_mm - pad.y) <= tol:
+                return ("pad", idx)
+    return None
+
+
+def _forest_signature(
+    edges: list[tuple[int, int]],
+) -> tuple[int, frozenset[frozenset[int]]] | None:
+    """Return `(rank, connected_component_sets)` for an edge list, or None if any edge
+    connects a component to itself."""
+    parent: dict[int, int] = {}
+
+    def find(x: int) -> int:
+        while parent.get(x, x) != x:
+            parent[x] = parent.get(parent[x], parent[x])
+            x = parent[x]
+        return x
+
+    rank = 0
+    nodes: set[int] = set()
+    for a, b in edges:
+        if a == b:
+            return None
+        nodes.add(a)
+        nodes.add(b)
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+            rank += 1
+    groups: dict[int, set[int]] = collections.defaultdict(set)
+    for node in nodes:
+        groups[find(node)].add(node)
+    return rank, frozenset(frozenset(g) for g in groups.values())
+
+
+def unconnected_components_match(
+    exp_pairs: list[
+        tuple[
+            tuple[str, float, float, str | None], tuple[str, float, float, str | None]
+        ]
+    ],
+    got_pairs: list[
+        tuple[
+            tuple[str, float, float, str | None], tuple[str, float, float, str | None]
+        ]
+    ],
+    ctx: ReportContext,
+    source_name: str | None = None,
+) -> bool:
+    """Verify that alternative `unconnected_items` endpoint pairs on `source_name` connect
+    the exact same disconnected copper components (spanning forest) as `exp_pairs`.
+    Returns True defensively only when an expected pair cannot be separated by our copper
+    model (e.g., unrecognized geometry), so oracle never falsely regresses."""
+    board = ctx.select_board(source_name)
+    if board is None:
+        return False
+
+    def _resolve_pair(
+        pair: tuple[
+            tuple[str, float, float, str | None], tuple[str, float, float, str | None]
+        ],
+    ) -> tuple[str, int | None, int | None] | None:
+        (d0, x0, y0, u0), (d1, x1, y1, u1) = pair
+        net = _extract_net_name(d0)
+        if net is None or net != _extract_net_name(d1):
+            return None
+        k0 = resolve_board_item(d0, x0, y0, u0, "unconnected_items", board)
+        k1 = resolve_board_item(d1, x1, y1, u1, "unconnected_items", board)
+        if k0 is None or k1 is None:
+            return net, None, None
+        comps = board.net_components(net)
+        return net, comps.get(k0), comps.get(k1)
+
+    exp_by_net: dict[str, list[tuple[int, int]]] = collections.defaultdict(list)
+    got_by_net: dict[str, list[tuple[int, int]]] = collections.defaultdict(list)
+    unresolved_nets: set[str] = set()
+    for pair in exp_pairs:
+        res = _resolve_pair(pair)
+        if res is None:
+            return True
+        net, c0, c1 = res
+        if c0 is None or c1 is None or c0 == c1:
+            unresolved_nets.add(net)
+        else:
+            exp_by_net[net].append((c0, c1))
+    for pair in got_pairs:
+        res = _resolve_pair(pair)
+        if res is None:
+            return False
+        net, c0, c1 = res
+        if net in unresolved_nets:
+            continue
+        if c0 is None or c1 is None or c0 == c1:
+            return False
+        got_by_net[net].append((c0, c1))
+    for net, e_edges in exp_by_net.items():
+        if net in unresolved_nets:
+            continue
+        g_edges = got_by_net.get(net, [])
+        if len(e_edges) != len(g_edges):
+            return False
+        e_sig = _forest_signature(e_edges)
+        g_sig = _forest_signature(g_edges)
+        if e_sig is None:
+            continue
+        if g_sig != e_sig:
+            return False
+    return True
+
+
 def item_matches_report_context(
     desc: str,
     x_mm: float,
@@ -1624,6 +2388,7 @@ def item_matches_report_context(
     uid: str | None,
     vtype: str,
     ctx: ReportContext,
+    source_name: str | None = None,
 ) -> bool:
     """Validate that a candidate DRC/ERC report item `(desc, x_mm, y_mm, uid)` corresponds
     to an actual item in the trusted board/schematic `ctx`."""
@@ -1674,120 +2439,10 @@ def item_matches_report_context(
             math.hypot(x_mm - lx, y_mm - ly) <= tol for _, lx, ly, _ in ctx.sch_labels
         )
 
-    if not ctx.has_board:
+    board = ctx.select_board(source_name)
+    if board is None:
         return False
-
-    pos_tol = 0.02
-    edge_mode = vtype in ("creepage", "solder_mask_bridge")
-
-    # 1. Pads
-    pad_info = _parse_pad_desc(s)
-    if pad_info is not None:
-        pad_num, net, ref = pad_info
-        for pad in ctx.pads:
-            if ref is not None and pad.ref != ref:
-                continue
-            if pad_num is not None and pad_num != "" and pad.pad_num != pad_num:
-                continue
-            if net is not None and pad.net != net:
-                continue
-            if uid is not None and pad.uuid is not None and pad.uuid != uid:
-                continue
-            tol = (pad.radius + 0.05) if edge_mode else pos_tol
-            if math.hypot(x_mm - pad.x, y_mm - pad.y) <= tol:
-                return True
-        return False
-
-    # 2. Vias
-    if _VIA_PREFIX_RE.match(s):
-        net = _extract_net_name(s)
-        for via in ctx.vias:
-            if net is not None and via.net != net:
-                continue
-            if uid is not None and via.uuid is not None and via.uuid != uid:
-                continue
-            tol = (via.radius + 0.05) if edge_mode else pos_tol
-            if math.hypot(x_mm - via.x, y_mm - via.y) <= tol:
-                return True
-        return False
-
-    # 3. Tracks
-    if _TRACK_PREFIX_RE.match(s):
-        net = _extract_net_name(s)
-        for trk in ctx.tracks:
-            if net is not None and trk.net != net:
-                continue
-            if uid is not None and trk.uuid is not None and trk.uuid != uid:
-                continue
-            tol = trk.width / 2.0 + 0.05
-            if (
-                _point_to_segment_dist(x_mm, y_mm, trk.x1, trk.y1, trk.x2, trk.y2)
-                <= tol
-            ):
-                return True
-        return False
-
-    # 4. Arcs
-    if _ARC_PREFIX_RE.match(s):
-        net = _extract_net_name(s)
-        for arc in ctx.arcs:
-            if net is not None and arc.net != net:
-                continue
-            if uid is not None and arc.uuid is not None and arc.uuid != uid:
-                continue
-            tol = arc.width / 2.0 + 0.05
-            if _point_near_arc(x_mm, y_mm, arc, tol):
-                return True
-        return False
-
-    # 5. Zones / teardrops / rule areas
-    if _ZONE_PREFIX_RE.match(s):
-        net = _extract_net_name(s)
-        margin = 0.2
-        for z in ctx.zones:
-            if net is not None and z.net != net:
-                continue
-            if uid is not None and z.uuid is not None and z.uuid != uid:
-                continue
-            if (
-                z.xmin - margin <= x_mm <= z.xmax + margin
-                and z.ymin - margin <= y_mm <= z.ymax + margin
-            ):
-                return True
-        return False
-
-    # 6. Footprints
-    m_fp = _FOOTPRINT_PREFIX_RE.match(s)
-    if m_fp:
-        ref = m_fp.group(1)
-        for fp in ctx.footprints:
-            if fp.ref != ref:
-                continue
-            if uid is not None and fp.uuid is not None and fp.uuid != uid:
-                continue
-            if math.hypot(x_mm - fp.x, y_mm - fp.y) <= (0.5 if edge_mode else pos_tol):
-                return True
-        return False
-
-    # 7. Graphic / copper shapes, mask openings, text, board edge
-    net = _extract_net_name(s)
-    margin = 0.5 if edge_mode else 0.05
-    for sh in ctx.shapes:
-        if net is not None and sh.net and sh.net != net:
-            continue
-        if uid is not None and sh.uuid is not None and sh.uuid != uid:
-            continue
-        if (
-            sh.xmin - margin <= x_mm <= sh.xmax + margin
-            and sh.ymin - margin <= y_mm <= sh.ymax + margin
-        ):
-            return True
-    if "Mask" in s:
-        for pad in ctx.pads:
-            tol = pad.radius + 0.5
-            if math.hypot(x_mm - pad.x, y_mm - pad.y) <= tol:
-                return True
-    return False
+    return resolve_board_item(s, x_mm, y_mm, uid, vtype, board) is not None
 
 
 def kicad_sexpr_kind(rel: str, text: str) -> str | None:

@@ -595,7 +595,7 @@ def check(
 
     def _load_report_context():
         if not report_ctx_cache:
-            boards: list[str] = []
+            boards: list[tuple[str, str]] = []
             schematics: list[str] = []
             for in_rel, in_h in sorted(rec.input.items()):
                 low = in_rel.lower()
@@ -606,7 +606,7 @@ def check(
                 except (OSError, UnicodeDecodeError):
                     continue
                 if low.endswith(".kicad_pcb") or raw.lstrip().startswith("(kicad_pcb"):
-                    boards.append(raw)
+                    boards.append((in_rel, raw))
                 elif low.endswith(".kicad_sch") or raw.lstrip().startswith(
                     "(kicad_sch"
                 ):

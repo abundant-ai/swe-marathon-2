@@ -41,6 +41,7 @@ from .normalise import (
     canonical,
     item_matches_report_context,
     normalise,
+    unconnected_components_match,
 )
 
 PLOTS = {".svg": "svg", ".pdf": "pdf", ".ps": "ps"}
@@ -150,7 +151,7 @@ def _load_report_context_from_dir(root: str | None):
     """Lazily build a `ReportContext` from trusted `.kicad_pcb`/`.kicad_sch` files in `root`."""
     if not root or not os.path.isdir(root):
         return None
-    boards: list[str] = []
+    boards: list[tuple[str, str]] = []
     schematics: list[str] = []
     try:
         for d, dirs, files in os.walk(root, followlinks=False):
@@ -168,7 +169,7 @@ def _load_report_context_from_dir(root: str | None):
                 except (OSError, UnicodeDecodeError):
                     continue
                 if low.endswith(".kicad_pcb"):
-                    boards.append(raw)
+                    boards.append((os.path.relpath(p, root), raw))
                 else:
                     schematics.append(raw)
     except OSError:
@@ -271,7 +272,13 @@ def _json_violation_intact_key(v: dict) -> tuple:
     return tuple(sorted(_json_item_intact_info(it)[0] for it in v["items"]))
 
 
-def _json_violation_matches(ve: dict, vg: dict, unit_scale: float, get_ctx) -> bool:
+def _json_violation_matches(
+    ve: dict,
+    vg: dict,
+    unit_scale: float,
+    get_ctx,
+    source_name: str | None = None,
+) -> bool:
     e_info = [_json_item_intact_info(it) for it in ve["items"]]
     g_info = [_json_item_intact_info(it) for it in vg["items"]]
     exp_by_uid: dict[str, tuple] = {}
@@ -296,10 +303,34 @@ def _json_violation_matches(ve: dict, vg: dict, unit_scale: float, get_ctx) -> b
         if x_val is None or y_val is None or desc is None:
             return False
         if not item_matches_report_context(
-            desc, x_val * unit_scale, y_val * unit_scale, uid, vtype, ctx
+            desc,
+            x_val * unit_scale,
+            y_val * unit_scale,
+            uid,
+            vtype,
+            ctx,
+            source_name=source_name,
         ):
             return False
     return True
+
+
+def _json_unconnected_pair(
+    v: dict, unit_scale: float
+) -> (
+    tuple[tuple[str, float, float, str | None], tuple[str, float, float, str | None]]
+    | None
+):
+    items = v.get("items")
+    if not isinstance(items, list) or len(items) != 2:
+        return None
+    out: list[tuple[str, float, float, str | None]] = []
+    for it in items:
+        _, x_val, y_val, uid, desc = _json_item_intact_info(it)
+        if x_val is None or y_val is None or desc is None:
+            return None
+        out.append((desc, x_val * unit_scale, y_val * unit_scale, uid))
+    return out[0], out[1]
 
 
 def _canonical_det_json_violation(v: object) -> object:
@@ -311,7 +342,12 @@ def _canonical_det_json_violation(v: object) -> object:
 
 
 def _compare_json_violation_list(
-    exp_list: list, got_list: list, unit_scale: float, get_ctx, path: str
+    exp_list: list,
+    got_list: list,
+    unit_scale: float,
+    get_ctx,
+    path: str,
+    source_name: str | None = None,
 ) -> str | None:
     if len(exp_list) != len(got_list):
         return f"{path}: {len(exp_list)} items expected, got {len(got_list)}"
@@ -358,21 +394,42 @@ def _compare_json_violation_list(
         ):
             continue
         if len(evs) == 1:
-            if not _json_violation_matches(evs[0], gvs[0], unit_scale, get_ctx):
+            if not _json_violation_matches(
+                evs[0], gvs[0], unit_scale, get_ctx, source_name=source_name
+            ):
                 return f"{path}: violation items differ in position or identity"
-            continue
-        if len(evs) > _MAX_BIPARTITE_MATCH_SIZE:
-            return f"{path}: violation items differ in position or identity"
-        adj = [
-            [
-                j
-                for j, gv in enumerate(gvs)
-                if _json_violation_matches(ev, gv, unit_scale, get_ctx)
+        else:
+            if len(evs) > _MAX_BIPARTITE_MATCH_SIZE:
+                return f"{path}: violation items differ in position or identity"
+            adj = [
+                [
+                    j
+                    for j, gv in enumerate(gvs)
+                    if _json_violation_matches(
+                        ev, gv, unit_scale, get_ctx, source_name=source_name
+                    )
+                ]
+                for ev in evs
             ]
-            for ev in evs
-        ]
-        if not _bipartite_match(adj, len(gvs)):
-            return f"{path}: violation items differ in position or identity"
+            if not _bipartite_match(adj, len(gvs)):
+                return f"{path}: violation items differ in position or identity"
+        if evs[0].get("type") == "unconnected_items":
+            ctx = get_ctx()
+            if ctx is None or ctx.is_empty():
+                return f"{path}: violation items differ in position or identity"
+            exp_pairs = [_json_unconnected_pair(v, unit_scale) for v in evs]
+            got_pairs = [_json_unconnected_pair(v, unit_scale) for v in gvs]
+            if (
+                all(p is not None for p in exp_pairs)
+                and all(p is not None for p in got_pairs)
+                and not unconnected_components_match(
+                    exp_pairs,  # type: ignore[arg-type]
+                    got_pairs,  # type: ignore[arg-type]
+                    ctx,
+                    source_name=source_name,
+                )
+            ):
+                return f"{path}: unconnected items do not connect the expected disconnected copper islands"
     return None
 
 
@@ -389,12 +446,18 @@ def compare_drc_erc_json(
         return f"/: keys {sorted(ej)[:8]} expected, got {sorted(gj)[:8]}"
     unit_name = str(ej.get("coordinate_units", "mm")).strip().lower()
     unit_scale = _UNIT_TO_MM.get(unit_name, 1.0)
+    source_name = ej.get("source") if isinstance(ej.get("source"), str) else None
     get_ctx = _make_context_getter(exp_root, report_context_loader)
     for k in sorted(ej):
         if k in ("violations", "unconnected_items", "schematic_parity"):
             if isinstance(ej[k], list) and isinstance(gj[k], list):
                 d = _compare_json_violation_list(
-                    ej[k], gj[k], unit_scale, get_ctx, f"/{k}"
+                    ej[k],
+                    gj[k],
+                    unit_scale,
+                    get_ctx,
+                    f"/{k}",
+                    source_name=source_name,
                 )
             else:
                 d = _tree_diff(ej[k], gj[k], f"/{k}")
@@ -420,6 +483,7 @@ def compare_drc_erc_json(
                                     unit_scale,
                                     get_ctx,
                                     f"/sheets[{idx}]/violations",
+                                    source_name=source_name,
                                 )
                             else:
                                 d = _tree_diff(es[sk], gs[sk], f"/sheets[{idx}]/{sk}")
@@ -500,11 +564,39 @@ def _text_block_intact_key(items: list[str]) -> tuple:
     return tuple(sorted(_parse_text_item_intact(line)[0] for line in items))
 
 
+_TEXT_DRC_SOURCE_RE = re.compile(r"\*\*\s*Drc report for\s+(.+?)\s*\*\*")
+
+
+def _extract_text_drc_source(text: str) -> str | None:
+    m = _TEXT_DRC_SOURCE_RE.search(text[:400])
+    return m.group(1).strip() if m else None
+
+
+def _text_block_unconnected_pair(
+    items: list[str],
+) -> (
+    tuple[tuple[str, float, float, str | None], tuple[str, float, float, str | None]]
+    | None
+):
+    if len(items) != 2:
+        return None
+    out: list[tuple[str, float, float, str | None]] = []
+    for line in items:
+        _, x_val, y_val, u1, u2, desc = _parse_text_item_intact(line)
+        if x_val is None or y_val is None or desc is None:
+            return None
+        sx = _UNIT_TO_MM.get(u1.lower(), 1.0)
+        sy = _UNIT_TO_MM.get(u2.lower(), 1.0)
+        out.append((desc, x_val * sx, y_val * sy, None))
+    return out[0], out[1]
+
+
 def _text_block_matches(
     be: tuple[list[str], list[str]],
     bg: tuple[list[str], list[str]],
     vtype: str,
     get_ctx,
+    source_name: str | None = None,
 ) -> bool:
     e_info = [_parse_text_item_intact(line) for line in be[1]]
     g_info = [_parse_text_item_intact(line) for line in bg[1]]
@@ -524,7 +616,7 @@ def _text_block_matches(
         sx = _UNIT_TO_MM.get(u1.lower(), 1.0)
         sy = _UNIT_TO_MM.get(u2.lower(), 1.0)
         if not item_matches_report_context(
-            desc, x_val * sx, y_val * sy, None, vtype, ctx
+            desc, x_val * sx, y_val * sy, None, vtype, ctx, source_name=source_name
         ):
             return False
     return True
@@ -543,6 +635,7 @@ def compare_drc_erc_text(
     board/schematic `ReportContext` validates alternative real endpoints."""
     esegs = _parse_text_report_segments(expected)
     gsegs = _parse_text_report_segments(got)
+    source_name = _extract_text_drc_source(expected)
     get_ctx = _make_context_getter(exp_root, report_context_loader)
     line_no = 1
     for (ekind, eval_), (gkind, gval) in zip(esegs, gsegs):
@@ -593,21 +686,42 @@ def compare_drc_erc_text(
             ):
                 continue
             if len(ebs) == 1:
-                if not _text_block_matches(ebs[0], gbs[0], vtype, get_ctx):
+                if not _text_block_matches(
+                    ebs[0], gbs[0], vtype, get_ctx, source_name=source_name
+                ):
                     return f"line {line_no}: violation items differ in position or identity"
-                continue
-            if len(ebs) > _MAX_BIPARTITE_MATCH_SIZE:
-                return f"line {line_no}: violation items differ in position or identity"
-            adj = [
-                [
-                    j
-                    for j, gb in enumerate(gbs)
-                    if _text_block_matches(eb, gb, vtype, get_ctx)
+            else:
+                if len(ebs) > _MAX_BIPARTITE_MATCH_SIZE:
+                    return f"line {line_no}: violation items differ in position or identity"
+                adj = [
+                    [
+                        j
+                        for j, gb in enumerate(gbs)
+                        if _text_block_matches(
+                            eb, gb, vtype, get_ctx, source_name=source_name
+                        )
+                    ]
+                    for eb in ebs
                 ]
-                for eb in ebs
-            ]
-            if not _bipartite_match(adj, len(gbs)):
-                return f"line {line_no}: violation items differ in position or identity"
+                if not _bipartite_match(adj, len(gbs)):
+                    return f"line {line_no}: violation items differ in position or identity"
+            if vtype == "unconnected_items":
+                ctx = get_ctx()
+                if ctx is None or ctx.is_empty():
+                    return f"line {line_no}: violation items differ in position or identity"
+                exp_pairs = [_text_block_unconnected_pair(b[1]) for b in ebs]
+                got_pairs = [_text_block_unconnected_pair(b[1]) for b in gbs]
+                if (
+                    all(p is not None for p in exp_pairs)
+                    and all(p is not None for p in got_pairs)
+                    and not unconnected_components_match(
+                        exp_pairs,  # type: ignore[arg-type]
+                        got_pairs,  # type: ignore[arg-type]
+                        ctx,
+                        source_name=source_name,
+                    )
+                ):
+                    return f"line {line_no}: unconnected items do not connect the expected disconnected copper islands"
         line_no += sum(len(h) + len(it) for h, it in eblocks)
     if len(esegs) != len(gsegs):
         return f"line {line_no}: report length differs"
