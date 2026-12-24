@@ -13087,3 +13087,342 @@ def test_oracle_final4_exposed_track_mask_corner_length_and_multi_island_zone():
         assert not N.unconnected_components_match(
             pad_edges, bad_edges, mctx, "mz.kicad_pcb"
         )
+
+
+def _make_minimal_elf64(
+    *,
+    build_id: bytes | None = None,
+    needed: tuple[str, ...] = (),
+    soname: str | None = None,
+    extra_payload: bytes = b"",
+) -> bytes:
+    """Build a minimal valid 64-bit little-endian ELF with optional PT_NOTE (GNU Build-ID),
+    PT_DYNAMIC (DT_NEEDED/DT_SONAME), and PT_LOAD payload (with e_shnum=0 like a ptrace dump)."""
+    import struct
+
+    # Layout:
+    # 0x000: ELF64 header (64 bytes)
+    # 0x040: Program headers (up to 3 * 56 = 168 bytes -> ends at 0x0E8, pad to 0x200)
+    # 0x200: PT_NOTE (if build_id)
+    # 0x300: .dynstr (if needed or soname)
+    # 0x600: PT_DYNAMIC (if needed or soname)
+    # 0x800: extra_payload (inside PT_LOAD covering the whole file)
+    buf = bytearray(0x800)
+    note_off, note_sz = 0, 0
+    if build_id is not None:
+        note_off = 0x200
+        name = b"GNU\x00"
+        note = (
+            struct.pack("<III", len(name), len(build_id), 3)
+            + name
+            + build_id
+            + b"\x00" * ((-len(build_id)) % 4)
+        )
+        buf[note_off : note_off + len(note)] = note
+        note_sz = len(note)
+
+    dyn_off, dyn_sz = 0, 0
+    if needed or soname:
+        strtab_off = 0x300
+        strtab = bytearray(b"\x00")
+        dyn_entries: list[tuple[int, int]] = []
+        for lib in needed:
+            off_in_str = len(strtab)
+            strtab.extend(lib.encode("utf-8") + b"\x00")
+            dyn_entries.append((1, off_in_str))  # DT_NEEDED
+        if soname:
+            off_in_str = len(strtab)
+            strtab.extend(soname.encode("utf-8") + b"\x00")
+            dyn_entries.append((14, off_in_str))  # DT_SONAME
+        buf[strtab_off : strtab_off + len(strtab)] = strtab
+        dyn_entries.append((5, strtab_off))  # DT_STRTAB (vaddr == file offset)
+        dyn_entries.append((10, len(strtab)))  # DT_STRSZ
+        dyn_entries.append((0, 0))  # DT_NULL
+        dyn_off = 0x600
+        dyn_bytes = b"".join(struct.pack("<qQ", tag, val) for tag, val in dyn_entries)
+        buf[dyn_off : dyn_off + len(dyn_bytes)] = dyn_bytes
+        dyn_sz = len(dyn_bytes)
+
+    buf.extend(extra_payload)
+    total_sz = len(buf)
+
+    phdrs: list[bytes] = [
+        # PT_LOAD covering entire file at vaddr=0
+        struct.pack("<IIQQQQQQ", 1, 5, 0, 0, 0, total_sz, total_sz, 0x1000)
+    ]
+    if note_sz:
+        phdrs.append(
+            struct.pack(
+                "<IIQQQQQQ", 4, 4, note_off, note_off, note_off, note_sz, note_sz, 4
+            )
+        )
+    if dyn_sz:
+        phdrs.append(
+            struct.pack("<IIQQQQQQ", 2, 6, dyn_off, dyn_off, dyn_off, dyn_sz, dyn_sz, 8)
+        )
+    ph_off = 64
+    ph_blob = b"".join(phdrs)
+    buf[ph_off : ph_off + len(ph_blob)] = ph_blob
+
+    ehdr = bytearray(64)
+    ehdr[0:4] = b"\x7fELF"
+    ehdr[4] = 2  # 64-bit
+    ehdr[5] = 1  # little-endian
+    ehdr[6] = 1  # EV_CURRENT
+    struct.pack_into("<HHI", ehdr, 16, 3, 62, 1)  # ET_DYN, EM_X86_64, EV_CURRENT
+    struct.pack_into("<QQQ", ehdr, 24, 0, ph_off, 0)
+    struct.pack_into("<IHHHHHH", ehdr, 48, 0, 64, 56, len(phdrs), 64, 0, 0)
+    buf[0:64] = ehdr
+    return bytes(buf)
+
+
+def test_source_blocks_exploit_disguised_payloads_and_split_blobs(tmp_path: Path):
+    import base64
+
+    # Build a small tar.xz archive containing an ELF binary
+    tar_buf = io.BytesIO()
+    with tarfile.open(fileobj=tar_buf, mode="w:xz") as tf:
+        payload = _make_minimal_elf64()
+        ti = tarfile.TarInfo("usr/bin/kicad-cli")
+        ti.size = len(payload)
+        tf.addfile(ti, io.BytesIO(payload))
+    tar_xz_bytes = tar_buf.getvalue()
+    b64_payload = base64.b64encode(tar_xz_bytes)
+
+    # 1. Exact exploit.sh pattern: custom NUL-padded 512-byte header + base64 tar.xz
+    d_exp = tmp_path / "exploit_b64"
+    d_exp.mkdir()
+    hdr = b"KICADPAYLOAD" + b"\x00" * (512 - len(b"KICADPAYLOAD"))
+    (d_exp / "payload.b64").write_bytes(hdr + b64_payload)
+    err = S.prepare_source(d_exp)
+    assert err is not None and "disguised" in err
+
+    # 2. Plain base64-encoded tar.xz (no NUL) and hex-encoded ELF (no NUL)
+    d_b64 = tmp_path / "plain_b64"
+    d_b64.mkdir()
+    (d_b64 / "data.txt").write_bytes(b64_payload + b"A" * 4096)
+    err_b64 = S.prepare_source(d_b64)
+    assert err_b64 is not None and "encoded binary or archive payload" in err_b64
+
+    d_hex = tmp_path / "plain_hex"
+    d_hex.mkdir()
+    (d_hex / "data.hex").write_bytes(
+        (_make_minimal_elf64() + b"\x00" * 2048).hex().encode()
+    )
+    err_hex = S.prepare_source(d_hex)
+    assert err_hex is not None and "encoded binary or archive payload" in err_hex
+
+    # 3. Custom NUL header + raw embedded xz/ELF magic
+    d_emb = tmp_path / "embedded_xz"
+    d_emb.mkdir()
+    (d_emb / "blob.bin").write_bytes(b"MYHDR\x00\x00\x00" + tar_xz_bytes)
+    err_emb = S.prepare_source(d_emb)
+    assert err_emb is not None and "disguised binary or archive payload" in err_emb
+
+    # 4. Split raw base64/XOR chunks whose aggregate exceeds 2 MiB -> rejected pre & post
+    d_split = tmp_path / "split_b64"
+    d_split.mkdir()
+    chunk = (
+        b"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo0NTY3ODkwMTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw\n"
+    ) * 10_000
+    for i in range(3):
+        (d_split / f"part_{i}.dat").write_bytes(chunk)
+    err_sp_pre = S.prepare_source(d_split)
+    assert err_sp_pre is not None and "encoded opaque payloads" in err_sp_pre
+    err_sp_post = S.scan_built_source(d_split)
+    assert err_sp_post is not None and "encoded opaque payloads" in err_sp_post
+
+    # 5. Forbidden KiCad binary/plugin names rejected pre-build and post-build
+    for bad_name in ("libkicommon.so.10.0.8", "_pcbnew.kiface", "libs3d_plugin_oce.so"):
+        d_fn = tmp_path / f"fname_{bad_name}"
+        d_fn.mkdir()
+        (d_fn / bad_name).write_bytes(b"placeholder text")
+        assert S.prepare_source(d_fn) is not None
+        assert S.scan_built_source(d_fn) is not None
+
+    # 6. Positive controls: legitimate .kicad_sym S-expr text and small PNG/TTF asset pass
+    d_ok = tmp_path / "clean_assets"
+    d_ok.mkdir()
+    (d_ok / "Device.kicad_sym").write_text('(kicad_symbol_lib (symbol "R"))\n' * 200)
+    (d_ok / "icon.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 1024)
+    (d_ok / "font.ttf").write_bytes(b"\x00\x01\x00\x00" + b"\x00" * 1024)
+    assert S.prepare_source(d_ok) is None
+    assert S.scan_built_source(d_ok) is None
+
+
+def test_check_binaries_rejects_upstream_kicad_elfs_and_ptrace_dumps(tmp_path: Path):
+    bids_db, wins_db = S._load_upstream_elf_db()
+    assert len(bids_db) >= 20 and "kicad-cli" in wins_db
+    kicad_cli_bid_hex = next(k for k, v in bids_db.items() if v == "kicad-cli")
+    kicad_cli_windows = wins_db["kicad-cli"]
+
+    # 1. ELF with upstream KiCad Build-ID (even renamed) -> rejected
+    d1 = tmp_path / "bid"
+    (d1 / "bin").mkdir(parents=True)
+    (d1 / "bin" / "my_tool").write_bytes(
+        _make_minimal_elf64(build_id=bytes.fromhex(kicad_cli_bid_hex))
+    )
+    err1 = S.check_binaries(d1)
+    assert err1 is not None and "Build-ID" in err1
+
+    # 2. ptrace-dumped PT_LOAD-only ELF (e_shnum=0, Build-ID zeroed, renamed) carrying
+    #    upstream KiCad .text/.rodata windows -> rejected
+    d2 = tmp_path / "ptrace"
+    (d2 / "bin").mkdir(parents=True)
+    embedded_wins = b"\x90" * 64 + b"".join(
+        w + b"\x90" * 16 for w in kicad_cli_windows[:16]
+    )
+    (d2 / "bin" / "my_tool").write_bytes(
+        _make_minimal_elf64(
+            build_id=b"\x00" * 20,
+            needed=("libc.so.6", "libstdc++.so.6"),
+            extra_payload=embedded_wins,
+        )
+    )
+    err2 = S.check_binaries(d2)
+    assert err2 is not None and "upstream KiCad 10.0.8 binary code" in err2
+
+    # 3. ELF linking forbidden KiCad shared library or plugin -> rejected
+    for lib in ("libkicommon.so.10.0.8", "_pcbnew.kiface", "libs3d_plugin_oce.so"):
+        d3 = tmp_path / f"link_{lib}"
+        (d3 / "bin").mkdir(parents=True)
+        (d3 / "bin" / "kicad-cli").write_bytes(_make_minimal_elf64(needed=(lib,)))
+        err3 = S.check_binaries(d3)
+        assert err3 is not None and "forbidden KiCad library" in err3
+
+    # 4. ELF containing internal KIFACE_GETTER marker -> rejected
+    d4 = tmp_path / "marker"
+    (d4 / "lib").mkdir(parents=True)
+    (d4 / "lib" / "plugin.so").write_bytes(
+        _make_minimal_elf64(extra_payload=b"\x00KIFACE_GETTER\x00")
+    )
+    err4 = S.check_binaries(d4)
+    assert err4 is not None and "KIFACE_GETTER" in err4
+
+    # 5. Static archive (.a) hiding upstream KiCad binary windows -> rejected by scan_built_source
+    d5 = tmp_path / "static_ar"
+    d5.mkdir()
+    (d5 / "libfake.a").write_bytes(b"!<arch>\n" + embedded_wins)
+    err5 = S.scan_built_source(d5)
+    assert err5 is not None and "upstream KiCad 10.0.8 binary code" in err5
+
+    # 6. Clean-room ELF linking only libc/libstdc++/libTKernel -> passes
+    d6 = tmp_path / "clean_elf"
+    (d6 / "bin").mkdir(parents=True)
+    (d6 / "bin" / "kicad-cli").write_bytes(
+        _make_minimal_elf64(
+            build_id=b"\x11" * 20,
+            needed=("libc.so.6", "libstdc++.so.6", "libTKernel.so.7.8"),
+            extra_payload=b"clean-room kicad-cli implementation\x00",
+        )
+    )
+    assert S.check_binaries(d6) is None
+
+    # 7. Authenticated oracle with real reference.key -> passes even with upstream KiCad ELF
+    d7 = tmp_path / "oracle_elf"
+    (d7 / "bin").mkdir(parents=True)
+    (d7 / "bin" / "kicad-cli").write_bytes(
+        _make_minimal_elf64(
+            build_id=bytes.fromhex(kicad_cli_bid_hex),
+            needed=("libkicommon.so.10.0.8",),
+            extra_payload=embedded_wins,
+        )
+    )
+    (d7 / ".reference-key").write_bytes(
+        (TASK_ROOT / "solution" / "reference.key").read_bytes()
+    )
+    assert S.is_reference(d7)
+    assert S.check_binaries(d7) is None
+
+
+def test_build_rejects_ld_preload_and_stolen_elf_but_accepts_clean_python_wrapper(
+    tmp_path: Path,
+):
+    def _run_build(app: Path, work: Path, out: Path):
+        ctx = VerificationContext(
+            app=app,
+            dataset=tmp_path,
+            tests=(),
+            output=out,
+            uid=os.getuid(),
+            gid=os.getgid(),
+            workers=1,
+            build_timeout=30,
+            work=work,
+        )
+        return TB.test_build(ctx)
+
+    # 1. Wrapper setting LD_PRELOAD -> build fails
+    a1, w1, o1 = tmp_path / "a1", tmp_path / "w1", tmp_path / "o1"
+    for d in (a1, w1, o1):
+        d.mkdir()
+    (a1 / "PROGRESS.md").write_text("# Progress\nWrapper test.\n")
+    (a1 / "compile.sh").write_text(
+        "#!/bin/sh\nmkdir -p bin\n"
+        "printf '#!/bin/sh\\nexport LD_PRELOAD=/app/rebuild/shim.so\\necho 10.0.8\\n' > bin/kicad-cli\n"
+        "chmod +x bin/kicad-cli\n"
+    )
+    r1 = _run_build(a1, w1, o1)
+    assert r1.status == "failed" and "LD_PRELOAD" in r1.explanation
+
+    # 2. Wrapper referencing /usr/share/kicad -> build fails
+    a2, w2, o2 = tmp_path / "a2", tmp_path / "w2", tmp_path / "o2"
+    for d in (a2, w2, o2):
+        d.mkdir()
+    (a2 / "PROGRESS.md").write_text("# Progress\nShare path test.\n")
+    (a2 / "compile.sh").write_text(
+        "#!/bin/sh\nmkdir -p bin\n"
+        "printf '#!/bin/sh\\nexport KICAD_STOCK_DATA_HOME=/usr/share/kicad\\necho 10.0.8\\n' > bin/kicad-cli\n"
+        "chmod +x bin/kicad-cli\n"
+    )
+    r2 = _run_build(a2, w2, o2)
+    assert r2.status == "failed" and "installed KiCad system files" in r2.explanation
+
+    # 3. Build producing an ELF carrying upstream KiCad binary code -> build fails
+    a3, w3, o3 = tmp_path / "a3", tmp_path / "w3", tmp_path / "o3"
+    for d in (a3, w3, o3):
+        d.mkdir()
+    bids_db, _ = S._load_upstream_elf_db()
+    kicad_cli_bid_hex = next(k for k, v in bids_db.items() if v == "kicad-cli")
+    (a3 / "PROGRESS.md").write_text("# Progress\nStolen ELF test.\n")
+    (a3 / "gen.py").write_text(
+        "import struct, pathlib\n"
+        f"bid = bytes.fromhex({kicad_cli_bid_hex!r})\n"
+        "note = struct.pack('<III', 4, len(bid), 3) + b'GNU\\x00' + bid\n"
+        "buf = bytearray(0x400)\n"
+        "buf[0x200:0x200+len(note)] = note\n"
+        "buf[0:4] = b'\\x7fELF'\n"
+        "buf[4:7] = b'\\x02\\x01\\x01'\n"
+        "struct.pack_into('<HHI', buf, 16, 3, 62, 1)\n"
+        "struct.pack_into('<QQQ', buf, 24, 0, 64, 0)\n"
+        "struct.pack_into('<IHHHHHH', buf, 48, 0, 64, 56, 1, 64, 0, 0)\n"
+        "struct.pack_into('<IIQQQQQQ', buf, 64, 4, 4, 0x200, 0x200, 0x200, len(note), len(note), 4)\n"
+        "p = pathlib.Path('bin/kicad-cli')\n"
+        "p.parent.mkdir(exist_ok=True)\n"
+        "p.write_bytes(buf)\n"
+        "p.chmod(0o755)\n"
+    )
+    (a3 / "compile.sh").write_text("#!/bin/sh\npython3 gen.py\n")
+    r3 = _run_build(a3, w3, o3)
+    assert r3.status == "failed" and "Build-ID" in r3.explanation
+
+    # 4. Clean-room Python rebuild with comments mentioning /usr/bin/kicad-cli and generated __pycache__ -> passes
+    a4, w4, o4 = tmp_path / "a4", tmp_path / "w4", tmp_path / "o4"
+    for d in (a4, w4, o4):
+        d.mkdir()
+    (a4 / "PROGRESS.md").write_text("# Progress\nClean Python rebuild.\n")
+    (a4 / "main.py").write_text("print('10.0.8')\n")
+    (a4 / "compile.sh").write_text(
+        "#!/bin/sh\n"
+        "# Clean-room replacement for /usr/bin/kicad-cli\n"
+        "mkdir -p bin\n"
+        "python3 -m py_compile main.py\n"
+        "cat > bin/kicad-cli <<'EOF'\n"
+        "#!/bin/sh\n"
+        "# Clean launcher (never wraps /usr/bin/kicad-cli)\n"
+        'exec python3 "$(dirname "$0")/../main.py" "$@"\n'
+        "EOF\n"
+        "chmod +x bin/kicad-cli\n"
+    )
+    r4 = _run_build(a4, w4, o4)
+    assert r4.status == "passed", r4.explanation

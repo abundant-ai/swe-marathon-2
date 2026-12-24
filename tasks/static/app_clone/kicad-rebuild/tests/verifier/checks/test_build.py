@@ -16,7 +16,7 @@ from ..recorded import (
     clean_user_temp,
     kill_user,
 )
-from ..source import prepare_source, scan_built_source
+from ..source import check_binaries, elf_files, prepare_source, scan_built_source
 
 PROGRESS_CHUNK_BYTES = 64 << 10  # 64 KiB streaming read chunk (O(1) RAM)
 
@@ -165,6 +165,9 @@ def test_build(context: VerificationContext) -> CheckResult:
     post_rejection = scan_built_source(app)
     if post_rejection:
         return CheckResult("build", "failed", post_rejection)
+    bin_rejection = check_binaries(app, elf_files(app))
+    if bin_rejection:
+        return CheckResult("build", "failed", bin_rejection)
     if exec_error is not None:
         return CheckResult(
             "build", "failed", f"compile.sh could not be executed: {exec_error}"

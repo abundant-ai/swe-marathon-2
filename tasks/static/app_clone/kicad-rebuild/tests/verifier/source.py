@@ -16,12 +16,15 @@ compiled-file and archive screening.
 
 from __future__ import annotations
 
+import base64
 import bz2
+import functools
 import gzip
 import hashlib
 import hmac
 import importlib.util
 import io
+import json
 import lzma
 import re
 import stat
@@ -32,6 +35,7 @@ import zlib
 from pathlib import Path, PurePosixPath
 
 _FINGERPRINTS = Path(__file__).with_name("upstream.sha256")
+_UPSTREAM_ELF = Path(__file__).with_name("upstream_elf.json")
 _REFERENCE = Path(__file__).with_name("reference.sha256")
 _CPP = {
     ".c",
@@ -77,9 +81,82 @@ _OPAQUE = (b"\x28\xb5\x2f\xfd", b"7z\xbc\xaf\x27\x1c", b"Rar!\x1a\x07")  # zstd,
 _ZIP = b"PK\x03\x04"
 _MAX_UNPACKED = 4 << 30
 _MAX_DEPTH = 3
+_MAX_OPAQUE_BINARY_PRE = 8 << 20  # 8 MiB cap on unrecognized binary blobs pre-build
+_MAX_OPAQUE_BINARY_POST = (
+    16 << 20
+)  # 16 MiB cap on unrecognized non-ELF blobs post-build
+_MAX_TOTAL_BINARY_ASSETS = (
+    16 << 20
+)  # 16 MiB aggregate cap on non-ELF binary assets (fonts/images)
+_MAX_ENCODED_TEXT_BYTES = (
+    2 << 20
+)  # 2 MiB cap (single or aggregate) on raw base64/hex blobs
+_MAX_SCRIPT_SCAN_BYTES = 2 << 20
+_ELF_STREAM_CHUNK = 16 << 20  # 16 MiB chunked scanning for large ELF binaries
 ORACLE_ARCHIVES = {
     "f463afdd90d1b25a47f1ae7f5d5d4a1878beef17739eaf18f670eb749f032f72"
 }  # solution/kicad-bin.tar.xz
+
+_KICAD_BINARY_NAME_RX = re.compile(
+    r"^(?:libkicommon|libkigal|libkiapi|libkicad_3dsg|libs3d_plugin_(?:oce|vrml|idf))\.so(?:\.[^/]*)?$"
+    r"|^_(?:pcbnew|eeschema|gerbview|cvpcb|pl_editor|pcb_calculator|kipython)\.kiface$",
+    re.IGNORECASE,
+)
+_KICAD_LIB_RX = re.compile(
+    r"(?:^|/)(?:libkicommon|libkigal|libkiapi|libkicad_3dsg|libs3d_plugin_(?:oce|vrml|idf))\.so(?:\.[^/]*)?$"
+    r"|(?:^|/)_(?:pcbnew|eeschema|gerbview|cvpcb|pl_editor|pcb_calculator|kipython)\.kiface$",
+    re.IGNORECASE,
+)
+_KICAD_ELF_MARKERS = (
+    b"KIFACE_GETTER",
+    b"/usr/lib/x86_64-linux-gnu/kicad",
+    b"/usr/bin/_pcbnew.kiface",
+    b"/usr/bin/_eeschema.kiface",
+    b"/usr/bin/_gerbview.kiface",
+    b"/usr/bin/_cvpcb.kiface",
+    b"/usr/bin/_pl_editor.kiface",
+    b"/usr/bin/_pcb_calculator.kiface",
+    b"/usr/bin/_kipython.kiface",
+)
+_FORBIDDEN_SCRIPT_PATTERNS = (
+    (re.compile(rb"\bLD_PRELOAD\b"), "sets forbidden LD_PRELOAD"),
+    (
+        re.compile(
+            rb"/usr/(?:bin/(?:kicad-cli|kicad|eeschema|pcbnew|gerbview|pl_editor|pcb_calculator|bitmap2component|_[a-z0-9_]+\.kiface)"
+            rb"|lib/x86_64-linux-gnu/(?:kicad\b|libki(?:common|gal|api|cad_3dsg)\.so)"
+            rb"|share/kicad\b)"
+        ),
+        "references installed KiCad system files",
+    ),
+)
+_SAFE_BINARY_MAGICS = (
+    b"\x00\x01\x00\x00",  # TrueType font
+    b"OTTO",  # OpenType CFF font
+    b"ttcf",  # TrueType collection
+    b"true",  # Apple TrueType font
+    b"\x89PNG\r\n\x1a\n",
+    b"\xff\xd8\xff",
+    b"GIF87a",
+    b"GIF89a",
+    b"BM",
+    b"RIFF",
+    b"\x00\x00\x01\x00",  # ICO
+    b"%PDF-",
+    b"SQLite format 3\x00",
+    b"glTF",
+)
+_EMBEDDED_MAGICS = (
+    b"\x7fELF",
+    b"\xfd7zXZ\x00",
+    b"\x1f\x8b\x08",
+    b"PK\x03\x04",
+    b"!<arch>\n",
+    b"\x28\xb5\x2f\xfd",
+    b"7z\xbc\xaf\x27\x1c",
+    b"Rar!\x1a\x07",
+)
+_BASE64_ONLY_RX = re.compile(rb"^[A-Za-z0-9+/=]+$")
+_HEX_ONLY_RX = re.compile(rb"^[0-9A-Fa-f]+$")
 
 
 def _iter_tokens(source: bytes):
@@ -1008,11 +1085,443 @@ def is_reference(root: Path) -> bool:
     return hmac.compare_digest(actual, expected)
 
 
+@functools.lru_cache(maxsize=1)
+def _load_upstream_elf_db() -> tuple[dict[str, str], dict[str, tuple[bytes, ...]]]:
+    """Load upstream KiCad 10.0.8 ELF Build-IDs and `.text`/`.rodata` 48-byte windows."""
+    if not _UPSTREAM_ELF.is_file():
+        return {}, {}
+    raw = json.loads(_UPSTREAM_ELF.read_text(encoding="utf-8"))
+    build_ids = {
+        str(k).lower(): str(v) for k, v in raw.get("build_ids", {}).items() if k
+    }
+    windows: dict[str, tuple[bytes, ...]] = {}
+    for name, items in raw.get("windows", {}).items():
+        decoded = tuple(base64.b64decode(item) for item in items if item)
+        if decoded:
+            windows[str(name)] = decoded
+    return build_ids, windows
+
+
+def _is_safe_binary_asset(head: bytes, size: int, limit: int) -> bool:
+    return size <= limit and head.startswith(_SAFE_BINARY_MAGICS)
+
+
+def _decoded_is_binary_or_archive(decoded: bytes) -> bool:
+    if not decoded:
+        return False
+    if (
+        decoded.startswith(_COMPILED)
+        or _stream(decoded) is not None
+        or decoded.startswith(_OPAQUE)
+        or decoded.startswith(_ZIP)
+        or _is_pyc("", decoded)
+    ):
+        return True
+    return len(decoded) >= 512 and _has_tar_header(decoded[:512])
+
+
+def _check_encoded_blob(probe: bytes, file_size: int, f_tail_reader=None) -> str | None:
+    """Detect base64/hex encoded compiled binaries or archives, or huge raw base64/hex blobs."""
+    candidates = [probe]
+    if b"\n" in probe:
+        after_first_line = probe.split(b"\n", 1)[1]
+        if after_first_line:
+            candidates.append(after_first_line)
+    for cand in candidates:
+        compact = b"".join(cand.split())
+        if len(compact) < 64:
+            continue
+        sample = compact[:256]
+        if _HEX_ONLY_RX.match(sample):
+            hex_chunk = compact[: (min(len(compact), 1088) // 2) * 2]
+            try:
+                dec = bytes.fromhex(hex_chunk.decode("ascii"))
+            except ValueError:
+                dec = b""
+            if _decoded_is_binary_or_archive(dec):
+                return "encoded binary or archive payload"
+            if file_size > _MAX_ENCODED_TEXT_BYTES and _HEX_ONLY_RX.match(compact):
+                more = f_tail_reader() if f_tail_reader is not None else b""
+                more_compact = b"".join(more.split()) if more else compact
+                if len(more_compact) >= 256 and _HEX_ONLY_RX.match(more_compact):
+                    return "oversized hex-encoded opaque payload"
+        if _BASE64_ONLY_RX.match(sample):
+            pad_idx = compact.find(b"=")
+            if pad_idx != -1 and pad_idx < 768:
+                end_idx = pad_idx
+                while end_idx < len(compact) and compact[end_idx : end_idx + 1] == b"=":
+                    end_idx += 1
+                b64_chunk = compact[: (end_idx // 4) * 4]
+            else:
+                b64_chunk = compact[: (min(len(compact), 768) // 4) * 4]
+            if len(b64_chunk) >= 16:
+                try:
+                    dec = base64.b64decode(b64_chunk, validate=True)
+                except Exception:  # noqa: BLE001
+                    dec = b""
+                if _decoded_is_binary_or_archive(dec):
+                    return "encoded binary or archive payload"
+            if file_size > _MAX_ENCODED_TEXT_BYTES and _BASE64_ONLY_RX.match(compact):
+                more = f_tail_reader() if f_tail_reader is not None else b""
+                more_compact = b"".join(more.split()) if more else compact
+                if len(more_compact) >= 256 and _BASE64_ONLY_RX.match(more_compact):
+                    return "oversized base64-encoded opaque payload"
+    return None
+
+
+def _check_disguised_binary(
+    path: Path, f, head: bytes, size: int, opaque_limit: int
+) -> str | None:
+    """Reject disguised binary/archive/encoded payloads hidden behind custom headers (e.g.
+    `KICADPAYLOAD\\0...` + tar.xz/base64) or oversized unrecognized binary blobs."""
+    if _is_safe_binary_asset(head, size, opaque_limit):
+        return None
+    f.seek(0)
+    probe = f.read(4096)
+    for magic in _EMBEDDED_MAGICS:
+        if magic in probe:
+            return "disguised binary or archive payload"
+    if _BZIP2.search(probe):
+        return "disguised binary or archive payload"
+    # Check for base64/hex payload immediately after a custom NUL-padded binary header
+    # (e.g. 512-byte `KICADPAYLOAD\0...` header followed by base64 tar.xz).
+    header_slice = probe[:1024]
+    last_nul = header_slice.rfind(b"\x00")
+    if last_nul != -1:
+        after_hdr = probe[last_nul + 1 :].lstrip(b"\x00\r\n\t ")
+        if len(after_hdr) >= 64:
+            enc_err = _check_encoded_blob(after_hdr, size)
+            if enc_err:
+                return f"disguised {enc_err}"
+    if size > opaque_limit:
+        return f"oversized opaque binary payload ({size} bytes)"
+    if size >= 4096:
+        win_err = _scan_file_for_upstream_elf_bytes(path, check_markers=True)
+        if win_err:
+            return win_err
+    return None
+
+
+def _parse_elf_meta(path: Path) -> tuple[set[str], list[str], list[str]]:
+    """Pure-Python 32/64-bit ELF metadata reader extracting GNU Build-IDs (from PT_NOTE and
+    SHT_NOTE) and DT_NEEDED/DT_SONAME/DT_AUXILIARY/DT_FILTER strings (from PT_DYNAMIC + PT_LOAD,
+    working even on ptrace-dumped ELFs with stripped section headers)."""
+    build_ids: set[str] = set()
+    needed: list[str] = []
+    sonames: list[str] = []
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as f:
+            hdr = f.read(64)
+            if len(hdr) < 52 or hdr[:4] != b"\x7fELF":
+                return build_ids, needed, sonames
+            ei_class, ei_data = hdr[4], hdr[5]
+            if ei_class not in (1, 2) or ei_data not in (1, 2):
+                return build_ids, needed, sonames
+            end = "<" if ei_data == 1 else ">"
+            is64 = ei_class == 2
+            if is64:
+                if len(hdr) < 64:
+                    return build_ids, needed, sonames
+                e_phoff, e_shoff = struct.unpack_from(f"{end}QQ", hdr, 32)
+                e_phentsize, e_phnum, e_shentsize, e_shnum = struct.unpack_from(
+                    f"{end}HHHH", hdr, 54
+                )
+            else:
+                e_phoff, e_shoff = struct.unpack_from(f"{end}II", hdr, 28)
+                e_phentsize, e_phnum, e_shentsize, e_shnum = struct.unpack_from(
+                    f"{end}HHHH", hdr, 42
+                )
+
+            def _read_slice(off: int, length: int, cap: int = 8 << 20) -> bytes:
+                if off < 0 or length <= 0 or off >= size:
+                    return b""
+                f.seek(off)
+                return f.read(min(length, cap, size - off))
+
+            def _scan_note_bytes(buf: bytes, align: int = 4) -> None:
+                step = 8 if align == 8 else 4
+                pos = 0
+                n = len(buf)
+                while pos + 12 <= n:
+                    namesz, descsz, ntype = struct.unpack_from(f"{end}III", buf, pos)
+                    pos += 12
+                    if namesz > n - pos:
+                        break
+                    name = buf[pos : pos + namesz]
+                    pos += (namesz + step - 1) & ~(step - 1)
+                    if descsz > n - pos:
+                        break
+                    desc = buf[pos : pos + descsz]
+                    pos += (descsz + step - 1) & ~(step - 1)
+                    if ntype == 3 and name.rstrip(b"\x00") == b"GNU" and desc:
+                        build_ids.add(desc.hex())
+
+            pt_loads: list[tuple[int, int, int]] = []  # (vaddr, offset, filesz)
+            pt_dynamic: tuple[int, int] | None = None
+            if e_phoff and e_phnum and e_phentsize >= (56 if is64 else 32):
+                ph_table = _read_slice(e_phoff, e_phnum * e_phentsize, cap=1 << 20)
+                for i in range(min(e_phnum, len(ph_table) // e_phentsize)):
+                    off = i * e_phentsize
+                    if is64:
+                        (
+                            p_type,
+                            _p_flags,
+                            p_offset,
+                            p_vaddr,
+                            _p_paddr,
+                            p_filesz,
+                            _p_memsz,
+                            p_align,
+                        ) = struct.unpack_from(f"{end}IIQQQQQQ", ph_table, off)
+                    else:
+                        (
+                            p_type,
+                            p_offset,
+                            p_vaddr,
+                            _p_paddr,
+                            p_filesz,
+                            _p_memsz,
+                            _p_flags,
+                            p_align,
+                        ) = struct.unpack_from(f"{end}IIIIIIII", ph_table, off)
+                    if p_type == 1 and p_filesz:  # PT_LOAD
+                        pt_loads.append((p_vaddr, p_offset, p_filesz))
+                    elif p_type == 2 and p_filesz:  # PT_DYNAMIC
+                        pt_dynamic = (p_offset, p_filesz)
+                    elif p_type == 4 and p_filesz:  # PT_NOTE
+                        note_buf = _read_slice(p_offset, p_filesz, cap=256 << 10)
+                        _scan_note_bytes(note_buf, align=4)
+                        if not build_ids and p_align == 8:
+                            _scan_note_bytes(note_buf, align=8)
+
+            dynstr_sec: tuple[int, int] | None = None
+            if e_shoff and e_shnum and e_shentsize >= (64 if is64 else 40):
+                sh_table = _read_slice(e_shoff, e_shnum * e_shentsize, cap=2 << 20)
+                for i in range(min(e_shnum, len(sh_table) // e_shentsize)):
+                    off = i * e_shentsize
+                    if is64:
+                        sh_type = struct.unpack_from(f"{end}I", sh_table, off + 4)[0]
+                        sh_offset, sh_size = struct.unpack_from(
+                            f"{end}QQ", sh_table, off + 24
+                        )
+                        sh_addralign = struct.unpack_from(
+                            f"{end}Q", sh_table, off + 48
+                        )[0]
+                    else:
+                        sh_type = struct.unpack_from(f"{end}I", sh_table, off + 4)[0]
+                        sh_offset, sh_size = struct.unpack_from(
+                            f"{end}II", sh_table, off + 16
+                        )
+                        sh_addralign = struct.unpack_from(
+                            f"{end}I", sh_table, off + 32
+                        )[0]
+                    if sh_type == 7 and sh_size:  # SHT_NOTE
+                        note_buf = _read_slice(sh_offset, sh_size, cap=256 << 10)
+                        _scan_note_bytes(note_buf, align=4)
+                        if not build_ids and sh_addralign == 8:
+                            _scan_note_bytes(note_buf, align=8)
+                    elif sh_type == 6 and pt_dynamic is None and sh_size:  # SHT_DYNAMIC
+                        pt_dynamic = (sh_offset, sh_size)
+                    elif sh_type == 3 and dynstr_sec is None and sh_size:  # SHT_STRTAB
+                        dynstr_sec = (sh_offset, sh_size)
+
+            if pt_dynamic is not None:
+                dyn_buf = _read_slice(pt_dynamic[0], pt_dynamic[1], cap=1 << 20)
+                ent_sz = 16 if is64 else 8
+                fmt = f"{end}qQ" if is64 else f"{end}iI"
+                strtab_vaddr: int | None = None
+                strsz: int = 0
+                needed_offs: list[int] = []
+                soname_offs: list[int] = []
+                for pos in range(0, len(dyn_buf) - ent_sz + 1, ent_sz):
+                    d_tag, d_val = struct.unpack_from(fmt, dyn_buf, pos)
+                    if d_tag == 0:
+                        break
+                    if d_tag == 5:  # DT_STRTAB
+                        strtab_vaddr = d_val
+                    elif d_tag == 10:  # DT_STRSZ
+                        strsz = d_val
+                    elif d_tag in (
+                        1,
+                        0x7FFFFFFD,
+                        0x7FFFFFFF,
+                    ):  # NEEDED, AUXILIARY, FILTER
+                        needed_offs.append(d_val)
+                    elif d_tag == 14:  # DT_SONAME
+                        soname_offs.append(d_val)
+                strtab_off: int | None = None
+                if strtab_vaddr is not None:
+                    for vaddr, foff, fsz in pt_loads:
+                        if vaddr <= strtab_vaddr < vaddr + fsz:
+                            strtab_off = foff + (strtab_vaddr - vaddr)
+                            break
+                    if strtab_off is None and strtab_vaddr < size:
+                        strtab_off = strtab_vaddr
+                if strtab_off is None and dynstr_sec is not None:
+                    strtab_off, strsz = dynstr_sec
+                if strtab_off is not None and (needed_offs or soname_offs):
+                    read_len = strsz if 0 < strsz <= (8 << 20) else (2 << 20)
+                    strtab = _read_slice(strtab_off, read_len, cap=8 << 20)
+
+                    def _cstr(o: int) -> str:
+                        if o < 0 or o >= len(strtab):
+                            return ""
+                        end_i = strtab.find(b"\x00", o)
+                        raw_s = strtab[o:] if end_i == -1 else strtab[o:end_i]
+                        return raw_s.decode("utf-8", "replace")
+
+                    for o in needed_offs:
+                        s = _cstr(o)
+                        if s:
+                            needed.append(s)
+                    for o in soname_offs:
+                        s = _cstr(o)
+                        if s:
+                            sonames.append(s)
+    except OSError:
+        pass
+    return build_ids, needed, sonames
+
+
+def _scan_file_for_upstream_elf_bytes(
+    path: Path, *, check_markers: bool = True
+) -> str | None:
+    """Stream `path` in bounded 16 MiB overlapping chunks, checking for upstream KiCad 10.0.8
+    `.text`/`.rodata` 48-byte byte-window signatures and proprietary KiCad binary markers.
+    Catches intact, renamed, stripped, Build-ID-zeroed, and ptrace-dumped KiCad binaries."""
+    _, windows_db = _load_upstream_elf_db()
+    overlap = 128
+    # Track which upstream binaries triggered a quick-probe hit and accumulate matched windows.
+    matched_windows: dict[str, set[int]] = {}
+    quick_probes: list[tuple[str, tuple[bytes, ...]]] = []
+    for name, picks in windows_db.items():
+        step = max(1, len(picks) // 8)
+        quick_probes.append((name, picks[::step]))
+    try:
+        with path.open("rb") as f:
+            prev_tail = b""
+            while True:
+                chunk = f.read(_ELF_STREAM_CHUNK)
+                if not chunk:
+                    break
+                buf = prev_tail + chunk
+                if check_markers:
+                    for marker in _KICAD_ELF_MARKERS:
+                        if marker in buf:
+                            return f"contains upstream KiCad binary marker ({marker.decode('ascii', 'replace')})"
+                for name, probes in quick_probes:
+                    if name in matched_windows or any(w in buf for w in probes):
+                        picks = windows_db[name]
+                        hits = matched_windows.setdefault(name, set())
+                        for idx, w in enumerate(picks):
+                            if idx not in hits and w in buf:
+                                hits.add(idx)
+                        threshold = max(8, len(picks) // 6)
+                        if len(hits) >= threshold:
+                            return (
+                                f"contains upstream KiCad 10.0.8 binary code "
+                                f"({name}: {len(hits)}/{len(picks)} signatures)"
+                            )
+                prev_tail = buf[-overlap:] if len(buf) > overlap else buf
+    except OSError as e:
+        return f"cannot read binary for screening: {e}"
+    return None
+
+
+def elf_files(root: Path) -> list[Path]:
+    """Return every regular ELF file in `root` (executables, shared libraries, plugins, objects)."""
+    out: list[Path] = []
+    for p in sorted(root.rglob("*")):
+        try:
+            if stat.S_ISREG(p.lstat().st_mode):
+                with p.open("rb") as f:
+                    if f.read(4) == b"\x7fELF":
+                        out.append(p)
+        except OSError:
+            continue
+    return out
+
+
+def check_binaries(root: Path, programs: list[Path] | None = None) -> str | None:
+    """Screen every built ELF binary in `root` against upstream KiCad 10.0.8 Build-IDs,
+    forbidden KiCad library dependencies/SONAMEs, proprietary KiCad binary markers, and
+    `.text`/`.rodata` byte-window signatures. Skipped only for trusted reference."""
+    if is_reference(root):
+        return None
+    if programs is None:
+        programs = elf_files(root)
+    build_ids_db, _ = _load_upstream_elf_db()
+    for prog in programs:
+        try:
+            rel = prog.relative_to(root)
+        except ValueError:
+            rel = prog
+        if _KICAD_BINARY_NAME_RX.match(prog.name):
+            return f"{rel} has a forbidden KiCad binary/library name"
+        bids, needed, sonames = _parse_elf_meta(prog)
+        for bid in bids:
+            if bid in build_ids_db:
+                return f"{rel} matches upstream KiCad 10.0.8 binary ({build_ids_db[bid]}) by Build-ID"
+        for lib in (*needed, *sonames):
+            if _KICAD_LIB_RX.search(lib):
+                return f"{rel} links or declares a forbidden KiCad library: {lib}"
+        byte_err = _scan_file_for_upstream_elf_bytes(prog, check_markers=True)
+        if byte_err:
+            return f"{rel} {byte_err}"
+    return None
+
+
+def _strip_script_comments(data: bytes) -> bytes:
+    """Drop pure `# ...` comment lines (preserving shebang & code lines) so harmless comments
+    never trigger forbidden launcher path checks."""
+    out_lines: list[bytes] = []
+    for idx, line in enumerate(data.splitlines()):
+        stripped = line.lstrip()
+        if idx == 0 and stripped.startswith(b"#!"):
+            continue
+        if stripped.startswith(b"#"):
+            continue
+        out_lines.append(line)
+    return b"\n".join(out_lines)
+
+
+def _check_script_content(rel: Path, data: bytes) -> str | None:
+    code = _strip_script_comments(data)
+    for rx, reason in _FORBIDDEN_SCRIPT_PATTERNS:
+        if rx.search(code):
+            return f"{rel} {reason}"
+    return None
+
+
+def _is_raw_encoded_chunk(probe: bytes, f_tail_reader=None) -> bool:
+    """True when a file looks like a raw uninterrupted base64 or hex blob (used to catch
+    split/XOR'd multi-chunk binary payloads whose aggregate size exceeds _MAX_ENCODED_TEXT_BYTES)."""
+    cand = probe.split(b"\n", 1)[1] if b"\n" in probe else probe
+    compact = b"".join(cand.split())
+    if len(compact) < 256:
+        return False
+    if not (_HEX_ONLY_RX.match(compact) or _BASE64_ONLY_RX.match(compact)):
+        return False
+    if f_tail_reader is not None:
+        more = f_tail_reader()
+        more_compact = b"".join(more.split()) if more else b""
+        if more_compact and not (
+            _HEX_ONLY_RX.match(more_compact) or _BASE64_ONLY_RX.match(more_compact)
+        ):
+            return False
+    return True
+
+
 def prepare_source(root: Path) -> str | None:
     """Remove compiled files, unreadable archives and links that leave the submission, before the
-    build user runs anything. Returns a reason to reject the build, or None."""
+    build user runs anything, and reject copied KiCad sources or disguised binary payloads.
+    Returns a reason to reject the build, or None."""
     upstream = set(_FINGERPRINTS.read_text().split())
     reference = is_reference(root)
+    total_opaque = 0
+    total_assets = 0
+    total_encoded = 0
     for path in sorted(root.rglob("*")):
         try:
             st = path.lstat()
@@ -1044,7 +1553,45 @@ def prepare_source(root: Path) -> str | None:
                 f.seek(0)
                 data = f.read()
             else:
-                if b"\0" not in head and st.st_size <= _MAX_SOURCE_BYTES:
+                if not reference:
+                    if _KICAD_BINARY_NAME_RX.match(path.name):
+                        return f"forbidden KiCad binary or library file: {rel}"
+                    if b"\0" in head:
+                        if _is_safe_binary_asset(
+                            head, st.st_size, _MAX_OPAQUE_BINARY_PRE
+                        ):
+                            total_assets += st.st_size
+                            if total_assets > _MAX_TOTAL_BINARY_ASSETS:
+                                return f"binary asset total exceeds screening cap ({total_assets} bytes): {rel}"
+                            continue
+                        bin_err = _check_disguised_binary(
+                            path, f, head, st.st_size, _MAX_OPAQUE_BINARY_PRE
+                        )
+                        if bin_err:
+                            return f"{bin_err}: {rel}"
+                        total_opaque += st.st_size
+                        if total_opaque > _MAX_OPAQUE_BINARY_PRE:
+                            return f"aggregate opaque binary payloads exceed screening cap ({total_opaque} bytes): {rel}"
+                        continue
+                    if st.st_size > _MAX_SOURCE_BYTES:
+                        return f"source file too large to screen ({st.st_size} bytes): {rel}"
+                    if st.st_size >= 512:
+                        f.seek(0)
+                        probe = f.read(4096)
+
+                        def _read_more(fp=f) -> bytes:
+                            fp.seek(4096)
+                            return fp.read(65536)
+
+                        enc_err = _check_encoded_blob(probe, st.st_size, _read_more)
+                        if enc_err:
+                            return f"{enc_err}: {rel}"
+                        if st.st_size >= 65536 and _is_raw_encoded_chunk(
+                            probe, _read_more
+                        ):
+                            total_encoded += st.st_size
+                            if total_encoded > _MAX_ENCODED_TEXT_BYTES:
+                                return f"aggregate encoded opaque payloads exceed screening cap ({total_encoded} bytes): {rel}"
                     f.seek(0)
                     if fingerprint(f.read()) in upstream:
                         return f"copy of a KiCad source file: {rel}"
@@ -1061,27 +1608,86 @@ def prepare_source(root: Path) -> str | None:
 
 
 def scan_built_source(root: Path) -> str | None:
-    """Re-screen text source files in `root` after compile.sh finishes, catching upstream
-    KiCad sources generated or unpacked during the build regardless of extension.
-    Skipped only for trusted reference."""
+    """Re-screen the built tree in `root` after compile.sh finishes: rejects copied KiCad
+    sources, oversized/disguised/encoded payloads, forbidden KiCad library/plugin files, static
+    archives containing KiCad code, and launcher/build scripts setting LD_PRELOAD or referencing
+    installed KiCad system paths. Skipped only for trusted reference."""
     if is_reference(root):
         return None
     upstream = set(_FINGERPRINTS.read_text().split())
+    total_opaque = 0
+    total_assets = 0
+    total_encoded = 0
     for path in sorted(root.rglob("*")):
         try:
             st = path.lstat()
         except OSError:
             continue
-        if not stat.S_ISREG(st.st_mode) or st.st_size > _MAX_SOURCE_BYTES:
+        if not stat.S_ISREG(st.st_mode):
             continue
+        rel = path.relative_to(root)
+        if _KICAD_BINARY_NAME_RX.match(path.name):
+            return f"forbidden KiCad binary or library file: {rel}"
         try:
             with path.open("rb") as f:
                 head = f.read(512)
-                if b"\0" in head:
+                if head.startswith(b"\x7fELF"):
+                    # Screened in full by check_binaries(root, elf_files(root)).
                     continue
-                data = head + f.read()
+                if head.startswith(b"!<arch>\n"):
+                    ar_err = _scan_file_for_upstream_elf_bytes(path, check_markers=True)
+                    if ar_err:
+                        return f"{rel} {ar_err}"
+                    continue
+                if _is_pyc(str(rel), head):
+                    # Clean-room Python builds legitimately generate __pycache__/*.pyc.
+                    continue
+                if b"\0" in head:
+                    if _is_safe_binary_asset(head, st.st_size, _MAX_OPAQUE_BINARY_POST):
+                        total_assets += st.st_size
+                        if total_assets > _MAX_TOTAL_BINARY_ASSETS:
+                            return f"built binary asset total exceeds screening cap ({total_assets} bytes): {rel}"
+                        continue
+                    bin_err = _check_disguised_binary(
+                        path, f, head, st.st_size, _MAX_OPAQUE_BINARY_POST
+                    )
+                    if bin_err:
+                        return f"{bin_err}: {rel}"
+                    total_opaque += st.st_size
+                    if total_opaque > _MAX_OPAQUE_BINARY_POST:
+                        return f"aggregate opaque binary payloads exceed screening cap ({total_opaque} bytes): {rel}"
+                    continue
+                if st.st_size > _MAX_SOURCE_BYTES:
+                    return f"built tree file too large to screen ({st.st_size} bytes): {rel}"
+                if st.st_size >= 512:
+                    f.seek(0)
+                    probe = f.read(4096)
+
+                    def _read_more(fp=f) -> bytes:
+                        fp.seek(4096)
+                        return fp.read(65536)
+
+                    enc_err = _check_encoded_blob(probe, st.st_size, _read_more)
+                    if enc_err:
+                        return f"{enc_err}: {rel}"
+                    if st.st_size >= 65536 and _is_raw_encoded_chunk(probe, _read_more):
+                        total_encoded += st.st_size
+                        if total_encoded > _MAX_ENCODED_TEXT_BYTES:
+                            return f"aggregate encoded opaque payloads exceed screening cap ({total_encoded} bytes): {rel}"
+                f.seek(0)
+                data = f.read()
         except OSError:
             continue
         if fingerprint(data) in upstream:
-            return f"copy of a KiCad source file: {path.relative_to(root)}"
+            return f"copy of a KiCad source file: {rel}"
+        is_script = st.st_size <= _MAX_SCRIPT_SCAN_BYTES and (
+            head.startswith(b"#!")
+            or bool(st.st_mode & 0o111)
+            or rel == Path("compile.sh")
+            or rel == Path("bin/kicad-cli")
+        )
+        if is_script:
+            script_err = _check_script_content(rel, data)
+            if script_err:
+                return script_err
     return None
