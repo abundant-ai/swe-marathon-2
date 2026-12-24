@@ -59,6 +59,29 @@ class _Writer:
             self.lines.extend(f"  {part}" for part in rest)
 
 
+def _render_preflight(out: _Writer, preflight: dict[str, Any] | None) -> None:
+    if not preflight or not preflight.get("checks"):
+        return
+    out.section("Preflight")
+    out.table(
+        ("Check", "Status", "Detail"),
+        [(c["name"], c["status"], c["detail"]) for c in preflight["checks"]],
+    )
+
+
+def _render_audit(out: _Writer, report: dict[str, Any]) -> None:
+    audit_error = report.get("audit_error")
+    audit_summary = report.get("audit_summary")
+    if not (audit_error or audit_summary):
+        return
+    out.section("Verifier audit")
+    if audit_error:
+        out.add(f"Error — {clean(audit_error)}")
+    if audit_summary:
+        text = clean(audit_summary)
+        out.add(text if out.markdown else shorten(text, width=220, placeholder="…"))
+
+
 def _render_coverage(out: _Writer, report: dict[str, Any]) -> None:
     workflows = report.get("workflows", [])
     sessions = report.get("sessions", [])
@@ -238,10 +261,16 @@ def _render_findings(
     warnings: list[dict[str, Any]],
     fixed: list[dict[str, Any]],
     cal: dict[str, Any] | None,
+    preflight: dict[str, Any] | None = None,
 ) -> None:
     out.section("Must fix (blocks PASS)")
+    pre_bad = [
+        c for c in (preflight or {}).get("checks", []) if c.get("status") == "FAIL"
+    ]
     cal_bad = [r for r in (cal or {}).get("cases", []) if r.get("issue")]
     inj_bad = (cal or {}).get("injection", {}).get("mismatches", [])
+    for c in pre_bad:
+        out.add(f"- [PREFLIGHT] {clean(c['name'])} — {clean(c['detail'])}")
     for r in cal_bad:
         out.add(
             f"- [{r['issue']}] {clean(r['criterion_id'])} / {clean(r['case_id'])} — "
@@ -258,7 +287,7 @@ def _render_findings(
             out.add(
                 f"  - Evidence: {clean(f['evidence'])}", f"  - Fix: {clean(f['fix'])}"
             )
-    if not must_fix and not cal_bad and not inj_bad:
+    if not pre_bad and not must_fix and not cal_bad and not inj_bad:
         out.add("None.")
 
     if warnings:
@@ -280,7 +309,7 @@ def _render_findings(
 
 
 def render(report: dict[str, Any], *, markdown: bool = False) -> str:
-    """Render one scannable QA report with separate Review and Calibration statuses."""
+    """Render one scannable 4-gate QA report (Preflight, Audit, Review, Calibration)."""
     findings = report.get("findings", [])
     must_fix = [
         f for f in findings if f["status"] == "open" and f["severity"] == "must_fix"
@@ -290,17 +319,33 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
     ]
     fixed = [f for f in findings if f["status"] == "fixed"]
 
+    preflight_status = report.get("preflight_status", "SKIPPED")
+    audit_status = report.get("audit_status", "SKIPPED")
+    review_status = report.get("review_status", "SKIPPED")
+    calibration_status = report.get("calibration_status", "SKIPPED")
+    task_kind = report.get("task_kind", "cua")
+
     scope_tag = ""
     if report.get("scoped"):
         picked = ", ".join(report.get("selected_criteria", []))
         scope_tag = f"  [SCOPED: {picked} — partial run, does not clear full task]"
     review_mode = f" ({report['review_mode']})" if report.get("review_mode") else ""
-    if report["review_status"] == "SKIPPED":
+    if (
+        review_status == "SKIPPED"
+        and audit_status == "SKIPPED"
+        and calibration_status == "SKIPPED"
+    ):
+        headline = f"PREFLIGHT      {report['overall']}"
+        summary_counts = f"   ({len(must_fix)} prior open must_fix)" if must_fix else ""
+    elif review_status == "SKIPPED" and calibration_status == "SKIPPED":
+        headline = f"AUDIT          {report['overall']}"
+        summary_counts = f"   ({len(must_fix)} must_fix · {len(warnings)} warnings · {len(fixed)} fixed)"
+    elif review_status == "SKIPPED":
         headline = f"CALIBRATION    {report['overall']}"
         summary_counts = (
             f"   ({len(must_fix)} prior open review must_fix)" if must_fix else ""
         )
-    elif report["calibration_status"] == "SKIPPED":
+    elif calibration_status == "SKIPPED" and task_kind == "cua":
         label = "STATIC REVIEW" if report.get("review_mode") == "static" else "REVIEW"
         headline = f"{label:<15}{report['overall']}"
         summary_counts = f"   ({len(must_fix)} must_fix · {len(warnings)} warnings · {len(fixed)} fixed)"
@@ -308,13 +353,16 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
         headline = f"OVERALL        {report['overall']}"
         summary_counts = f"   ({len(must_fix)} must_fix · {len(warnings)} warnings · {len(fixed)} fixed)"
 
+    title_suffix = "Task Verifier QA" if task_kind == "cli" else "CUA Verifier QA"
     out = _Writer(markdown)
     out.add(
-        f"{'# ' if markdown else ''}{clean(report['task'])} — CUA Verifier QA",
+        f"{'# ' if markdown else ''}{clean(report['task'])} — {title_suffix}",
         "",
         f"{headline}{summary_counts}{scope_tag}",
-        f"Review         {report['review_status']}{review_mode}",
-        f"Calibration    {report['calibration_status']}",
+        f"Preflight      {preflight_status}",
+        f"Audit          {audit_status}",
+        f"Review         {review_status}{review_mode}",
+        f"Calibration    {calibration_status}",
     )
     if markdown:
         out.add("", f"Revision `{clean(report.get('revision', ''))}`")
@@ -325,14 +373,24 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
     if report.get("coverage_error"):
         out.add("", f"Coverage discovery — {clean(report['coverage_error'])}")
 
+    _render_preflight(out, report.get("preflight"))
+    _render_audit(out, report)
     _render_coverage(out, report)
     _render_sessions(out, report.get("sessions", []))
     _render_calibration(out, report.get("calibration"))
-    _render_findings(out, must_fix, warnings, fixed, report.get("calibration"))
+    _render_findings(
+        out,
+        must_fix,
+        warnings,
+        fixed,
+        report.get("calibration"),
+        report.get("preflight"),
+    )
 
-    if report["review_status"] == "PASS" and report["calibration_status"] in (
-        "INCOMPLETE",
-        "SKIPPED",
+    if (
+        task_kind == "cua"
+        and review_status == "PASS"
+        and calibration_status in ("INCOMPLETE", "SKIPPED")
     ):
         out.section("Next step")
         out.add(

@@ -222,29 +222,52 @@ def _cmd_lint(rubric: Rubric, *, as_json: bool) -> int:
 
 
 def _cmd_check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
-    """Run task-level QA review and calibration (lazy-imports cua_verifier.qa)."""
-    if args.review_only and args.calibrate_only:
-        parser.error("Use at most one of --review-only and --calibrate-only")
+    """Run unified 4-gate task QA (lazy-imports cua_verifier.qa)."""
+    only_flags = [
+        name
+        for name, active in (
+            ("--preflight-only", args.preflight_only),
+            ("--audit-only", args.audit_only),
+            ("--review-only", args.review_only),
+            ("--calibrate-only", args.calibrate_only),
+        )
+        if active
+    ]
+    if len(only_flags) > 1:
+        parser.error(f"Use at most one of {', '.join(only_flags)}")
     if not 1 <= args.minutes <= 240:
         parser.error("--minutes must be between 1 and 240")
     if not 1 <= args.concurrency <= 16:
         parser.error("--concurrency must be between 1 and 16")
-    if args.review_only and (args.cases or args.challenges or args.baseline):
+    if (args.preflight_only or args.audit_only or args.review_only) and (
+        args.cases or args.challenges or args.baseline
+    ):
         parser.error(
-            "--review-only cannot be combined with --cases, --challenges or --baseline"
+            f"{only_flags[0]} cannot be combined with --cases, --challenges or --baseline"
         )
 
-    from cua_verifier.qa import render, run_qa
+    from cua_verifier.qa import has_cua_rubric, render, run_qa
 
     report_dir = args.report or (args.task / "experiment/cua-qa")
     try:
         params = _parse_params(args.params) if args.params else {}
-        rubric = lint_task(args.task, params=params or None)
-        lint_error = None
     except (OSError, TypeError, ValueError) as exc:
-        params = {}
+        if args.json:
+            print(json.dumps({"overall": "INCOMPLETE", "error": str(exc)}))
+        else:
+            print(exc, file=sys.stderr)
+        return 2
+
+    if has_cua_rubric(args.task):
+        try:
+            rubric = lint_task(args.task, params=params or None)
+            lint_error = None
+        except (OSError, TypeError, ValueError) as exc:
+            rubric = None
+            lint_error = str(exc)
+    else:
         rubric = None
-        lint_error = str(exc)
+        lint_error = None
 
     try:
         report = asyncio.run(
@@ -260,6 +283,8 @@ def _cmd_check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int
                 challenges_path=args.challenges,
                 baseline=args.baseline,
                 selected=set(args.criterion) if args.criterion else None,
+                preflight_only=args.preflight_only,
+                audit_only=args.audit_only,
                 review_only=args.review_only,
                 calibrate_only=args.calibrate_only,
                 minutes=args.minutes,
@@ -304,9 +329,11 @@ def _add_unmeasured_args(p: argparse.ArgumentParser, default_policy: Policy) -> 
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Build the three CUA commands with shared rubric input options."""
+    """Build the verifier CLI commands (exposed as both cua-verify and task-verify)."""
+    invoked = Path(sys.argv[0]).name if sys.argv else ""
+    prog = invoked if invoked in ("cua-verify", "task-verify") else "cua-verify"
     parser = argparse.ArgumentParser(
-        prog="cua-verify", description="Centralized CUA verifier CLI."
+        prog=prog, description="Unified CUA and task verifier CLI."
     )
     parser.set_defaults(task=None, json=False)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -487,7 +514,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     check_p = sub.add_parser(
         "check",
-        help="Review a task and run Explorer+Judge calibration.",
+        help="Run unified 4-gate task QA (preflight, audit, review and calibration).",
     )
     check_p.add_argument("task", type=Path, help="Path to the task or step directory")
     check_p.add_argument(
@@ -501,14 +528,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Local Docker image for isolated reference desktop & challenges (or set CUA_QA_IMAGE)",
     )
     check_p.add_argument(
+        "--preflight-only",
+        action="store_true",
+        help="Run Gate 1 (deterministic preflight checks) only with zero LLM calls",
+    )
+    check_p.add_argument(
+        "--audit-only",
+        action="store_true",
+        help="Run Gate 1 (preflight) and Gate 2 (verifier code & comparator audit) only",
+    )
+    check_p.add_argument(
         "--review-only",
         action="store_true",
-        help="Run Stage A (review + coverage) only without Stage B calibration",
+        help="Run preflight, audit and review/coverage without Stage B calibration",
     )
     check_p.add_argument(
         "--calibrate-only",
         action="store_true",
-        help="Run Stage B (calibration) only using --cases, --challenges or cached plans",
+        help="Run Gate 4 (calibration) only using --cases, --challenges or cached plans",
     )
     check_p.add_argument(
         "--cases",

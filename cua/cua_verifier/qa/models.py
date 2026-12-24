@@ -75,6 +75,7 @@ class Finding(Record):
     fix: Text
     status: Literal["open", "fixed"] = "open"
     retest: Text | None = None
+    stage: Literal["audit", "review"] | None = None
 
     @model_validator(mode="after")
     def valid_retest(self) -> Finding:
@@ -196,3 +197,38 @@ class CoverageResult(Record):
     output: CoverageOutput
     actions: list[dict] = Field(default_factory=list)
     source_coverage: list[SourceMeasure] = Field(default_factory=list)
+
+
+class PreflightCheck(Record):
+    """Outcome of one deterministic Gate 1 preflight check."""
+
+    name: Text
+    status: Literal["PASS", "WARN", "FAIL", "SKIPPED"]
+    detail: Text
+
+
+class PreflightResult(Record):
+    """Aggregated result of Gate 1 deterministic preflight checks."""
+
+    status: Literal["PASS", "FAIL", "SKIPPED"]
+    checks: list[PreflightCheck] = Field(default_factory=list)
+
+
+class AuditOutput(Record):
+    """Structured output returned by the Gate 2 verifier code & comparator auditor."""
+
+    findings: list[Finding] = Field(default_factory=list)
+    summary: Text
+
+    @model_validator(mode="after")
+    def distinct_findings(self) -> AuditOutput:
+        if len({f.id for f in self.findings}) != len(self.findings):
+            raise ValueError("Duplicate finding ID")
+        return self
+
+
+class AuditResult(Record):
+    """Persisted Gate 2 verifier audit result with executed reproduction trace."""
+
+    output: AuditOutput
+    actions: list[dict] = Field(default_factory=list)

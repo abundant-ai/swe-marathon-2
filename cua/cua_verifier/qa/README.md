@@ -1,66 +1,73 @@
-# Task-level CUA QA (`cua-verify check`)
+# Unified Task QA (`task-verify check` / `cua-verify check`)
 
-`cua-verify check` runs an independent pre-trial review and task-level calibration for a CUA task using the production Explorer, Judge and executor directly.
+`task-verify check` (alias for `cua-verify check`) runs an independent 4-gate pre-trial QA pipeline for both **CUA tasks** (with `tests/cua/`) and **CLI-only tasks** (without `tests/cua/`).
 
 ```text
-cua-verify lint      # Validate rubric syntax
-cua-verify check     # Review and calibrate a task
-cua-verify run       # Grade a submission
-cua-verify rejudge   # Regrade saved evidence
+task-verify check    # Unified 4-gate task QA (alias: cua-verify check)
+cua-verify lint      # Validate CUA rubric syntax
+cua-verify run       # Grade a CUA submission
+cua-verify rejudge   # Regrade saved CUA evidence
 ```
 
 ## Quick start
 
-From the repository root, build the task's verifier Docker image (`TASK/tests/Dockerfile`, or `TASK/environment/Dockerfile` if the task has only one) and configure your model once:
+Configure your model once (and a local verifier Docker image when checking a CUA task):
 
 ```bash
-task=tasks/static/app_clone/gmsh-rebuild
-docker build -t gmsh-verifier "$task/tests"
-
 export CUA_QA_MODEL="openai-codex:<model>"   # or anthropic:<model>, openai:<model>, google-gla:<model>
+
+# CLI-only task (no CUA rubric/sessions; no --reference-image required)
+task-verify check tasks/static/app_clone/kicad-rebuild
+
+# CUA task (full 4-gate check with isolated reference desktop)
+docker build -t gmsh-verifier tasks/static/app_clone/gmsh-rebuild/tests
 export CUA_QA_IMAGE="gmsh-verifier"
+cua-verify check tasks/static/app_clone/gmsh-rebuild --params /path/to/params.json
 ```
 
-With the CLI installed (`uv tool install -e ./cua`), run `cua-verify check "$task"` from anywhere (or from this checkout without installing, prefix with `uv run --project cua --frozen`):
+Focused gate modes and common options:
 
 ```bash
-# Full gate: parallel reference review + coverage discovery + Explorer/Judge calibration
-cua-verify check "$task" --params /path/to/params.json
-
-# Or without --params for tasks with static rubrics
-cua-verify check "$task"
-```
-
-Common options:
-
-```bash
-cua-verify check "$task" --review-only                   # Stage A only (fast check without calibration)
-cua-verify check "$task" --calibrate-only                # Stage B only (rerun calibration or score --cases)
-cua-verify check "$task" --criterion onelab_parameters   # Scope to one criterion while debugging
-cua-verify check "$task" --fresh                         # Ignore cached sessions/variants for a clean pass
+task-verify check "$task" --preflight-only                # Gate 1 only ($0 LLM cost)
+task-verify check "$task" --audit-only                    # Gates 1 + 2 (preflight + verifier code audit)
+cua-verify check "$task" --review-only                    # Gates 1–3 without calibration
+cua-verify check "$task" --calibrate-only                 # Gate 4 only (--cases, --challenges or cached plans)
+cua-verify check "$task" --criterion onelab_parameters    # Scope review/calibration to one CUA criterion
+cua-verify check "$task" --fresh                          # Ignore cached audit/coverage/sessions/variants
 cua-verify check "$task" --calibrate-only --cases /tmp/labels.jsonl --baseline /tmp/before.json
 ```
 
-All flags can also be passed explicitly (`--model`, `--reference-image`, `--concurrency 3`, `--minutes 45`, `--params`, `--challenges`, `--report`, `--json`). For Claude Code subscriptions, run `uv run --project cua --frozen --with 'pydantic-ai-slim[claude-agent]==2.83.0' cua-verify check ...`.
+All flags can also be passed explicitly (`--model`, `--reference-image`, `--concurrency 3`, `--minutes 45`, `--params`, `--challenges`, `--report`, `--json`).
 
-## How the two stages work
+## The 4 independent gates
 
-1. **Stage A — Review & Coverage (parallel):**
-   - **Coverage discovery** audits `instruction.md`, all CUA rubrics, all deterministic tests under `tests/`, and (with `--reference-image`) boots an isolated `--network=none` reference desktop to check menus, dialogs, shortcuts, uncovered workflows and optional `gcovr` line/function/branch coverage. Missing required workflows and unsupported graded demands automatically fail review.
-   - **Reference session traversal** runs rubric sessions in parallel (`--concurrency`, default `3`), each in its own fresh `--network=none` container, exercising every criterion, capturing content-addressed screenshots, checking deterministic comparators/flakiness, and proposing working + localized defective variants (and optional paired `injection_pair` controls) for Stage B.
-   - Sessions are cached by `(image, shared_exec_sha, session_rubric, params, model)`. Editing one session TOML only re-runs that session; editing a launcher, reset script, context, helper, fixture or solution invalidates all affected sessions and variants. Pass `--fresh` for an uncached final run.
-2. **Stage B — Calibration:**
-   - Executes working, defective and injection-control variants through the real `PydanticAiExplorer` and `MultimodalJudge` (or scores saved `reward-details.json` reports via `--cases`, supporting both full-task and single-session reports).
-   - Computes defect-positive FP, FN, Precision, Recall, F1, exact grade accuracy and injection-pair agreement.
+1. **Gate 1 — Preflight (`preflight`, deterministic, $0 LLM cost):**
+   - `cua_lint`: validates `tests/cua/` TOML rubrics when present; `SKIPPED` on CLI-only tasks.
+   - `reference_key`: verifies `tests/**/reference.sha256` matches `solution/*reference*key*` (or `.reference-key`) when configured.
+   - `dockerfile_sanity`: parses `environment/Dockerfile` and `tests/Dockerfile` (if present) and checks local `COPY` sources against their build context.
+   - `unit_tests`: discovers and runs bundled `tests/test_*.py` / `checks/test_*.py` with `pytest -q`, distinguishing missing optional host dependencies (`SKIPPED`) from genuine test failures (`FAIL`).
+
+2. **Gate 2 — Verifier Code & Comparator Audit (`audit`):**
+   - Bounded agent (~40 requests) reading task files and executing sandboxed in-memory Python snippets (`run_python` in a fresh scratch cwd with `PYTHONPATH` pointing at a read-only staged copy of `tests/`, 20s per-call timeout).
+   - **Strict reproduction gate:** every `must_fix` finding (`AUD-*`, `stage="audit"`) requires an executed `run_python` reproduction command and observed output proving a material false pass, clean-room false fail, or oracle/NOP/crash defect. Speculative or cosmetic issues stay `warning`.
+   - **Diff-scoped retest convergence:** when a prior `report.json` exists (without `--fresh`), Gate 2 computes changed files and unified diff via `git_diff_since`, retests every prior open `AUD-*` finding first (marking `fixed` only with executed retest proof), and probes changed code for regressions rather than launching an unbounded fresh hunt. Results cache in `<report>/audit/<hash>/audit.json`.
+
+3. **Gate 3 — Review & Coverage (`review`):**
+   - **Coverage discovery** audits `instruction.md`, deterministic tests under `tests/`, and CUA rubrics (if present), classifying workflows as `core` vs `secondary`. Missing `core` workflows and unsupported graded demands fail review; missing `secondary` workflows stay visible as warnings.
+   - **Reference session traversal** (CUA tasks with `--reference-image`) runs rubric sessions in parallel (`--concurrency`, default `3`) inside fresh `--network=none` containers, capturing content-addressed screenshots and proposing working + localized defective variants for Gate 4.
+
+4. **Gate 4 — Calibration (`calibration`, CUA tasks):**
+   - Executes working, defective, and `injection_pair` variants through the production `PydanticAiExplorer` and `MultimodalJudge` (or scores saved `reward-details.json` reports via `--cases`).
+   - Automatically `SKIPPED` on CLI-only tasks (so CLI-only tasks achieve `OVERALL PASS` without `--reference-image`).
 
 ## Gate rules and exit codes
 
-`Review` and `Calibration` report independent statuses (and `review_mode: static | desktop`). Running without `--reference-image` can only pass `--review-only` (`STATIC REVIEW PASS`) and never clears a full task gate (`OVERALL PASS` requires desktop evidence and passing calibration, locally with `--reference-image` or on Oddish).
+All 4 gates report independent statuses (`preflight_status`, `audit_status`, `review_status`, `calibration_status`). For CUA tasks, running without `--reference-image` can only pass focused runs (`--preflight-only`, `--audit-only`, `--review-only`) and never clears a full CUA gate. For CLI-only tasks, `--reference-image` is not required for `OVERALL PASS`.
 
 | Exit | Overall | Meaning |
 | --- | --- | --- |
-| `0` | `PASS` | All active stages passed (with desktop evidence for full runs). Warnings stay visible without blocking `PASS`. Scoped `--criterion` runs are explicitly labeled as partial scope. |
-| `1` | `FAIL` | Invalid rubric, open `must_fix` finding, missing/unsupported workflow, calibration FP/FN or injection shift. |
-| `2` | `INCOMPLETE` | Missing `--params`, missing desktop evidence on a full run, timeout, missing reference observation, missing working/broken calibration pairs, or blocked run. Rerun against the same `--report` directory to resume. |
+| `0` | `PASS` | All active gates passed (with desktop evidence for full CUA runs). Warnings stay visible without blocking `PASS`. |
+| `1` | `FAIL` | Any active gate failed (preflight error, invalid rubric, open `must_fix` audit/review finding, missing core/unsupported workflow, or calibration FP/FN/injection shift). |
+| `2` | `INCOMPLETE` | Blocked run, timeout, missing `--params` or desktop evidence on a full CUA run, or incomplete audit/coverage/sessions/pairs. Rerun against the same `--report` directory to resume. |
 
 Reports are written to `TASK/experiment/cua-qa/` (or `--report DIR`) as `report.md` and `report.json`. Open `must_fix` findings carry forward across reruns until verified with `retest` evidence.

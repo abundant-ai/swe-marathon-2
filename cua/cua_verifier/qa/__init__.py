@@ -1,9 +1,11 @@
-"""Task-level CUA verifier QA: parallel review, coverage discovery and calibration."""
+"""Unified 4-gate task QA: preflight, verifier audit, review/coverage and calibration."""
 
 from __future__ import annotations
 
 from cua_verifier.qa.agents import (
+    audit_verifier,
     discover_coverage,
+    load_audit_result,
     load_coverage_result,
     load_session_result,
     session_complete,
@@ -19,6 +21,8 @@ from cua_verifier.qa.challenge import (
     summarize_calibration,
 )
 from cua_verifier.qa.models import (
+    AuditOutput,
+    AuditResult,
     Challenges,
     Control,
     CoverageOutput,
@@ -27,16 +31,31 @@ from cua_verifier.qa.models import (
     Finding,
     Label,
     Observation,
+    PreflightCheck,
+    PreflightResult,
     SessionOutput,
     SessionResult,
     SourceMeasure,
     Variant,
     WorkflowItem,
 )
+from cua_verifier.qa.preflight import (
+    check_cua_lint,
+    check_dockerfile_sanity,
+    check_reference_key,
+    check_unit_tests,
+    git_diff_since,
+    git_head,
+    has_cua_rubric,
+    run_preflight,
+    verifier_code_files,
+)
 from cua_verifier.qa.report import render
 from cua_verifier.qa.review import run_qa
 
 __all__ = [
+    "AuditOutput",
+    "AuditResult",
     "Challenges",
     "Control",
     "CoverageOutput",
@@ -45,23 +64,36 @@ __all__ = [
     "Finding",
     "Label",
     "Observation",
+    "PreflightCheck",
+    "PreflightResult",
     "SessionOutput",
     "SessionResult",
     "SourceMeasure",
     "Variant",
     "WorkflowItem",
+    "audit_verifier",
+    "check_cua_lint",
+    "check_dockerfile_sanity",
+    "check_reference_key",
+    "check_unit_tests",
     "compare_baseline",
     "discover_coverage",
     "exercise",
+    "git_diff_since",
+    "git_head",
+    "has_cua_rubric",
+    "load_audit_result",
     "load_coverage_result",
     "load_session_result",
     "metrics",
     "observed_grade",
     "read_controls",
     "render",
+    "run_preflight",
     "run_qa",
     "session_complete",
     "source_counts",
     "summarize_calibration",
+    "verifier_code_files",
     "visit_session",
 ]
