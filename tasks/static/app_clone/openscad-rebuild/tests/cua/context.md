@@ -7,8 +7,9 @@ Every criterion compares the two: the submission passes when it does what the re
 
 Test models are in `/cua/models`: realistic ones (`enclosure.scad`, `gear.scad`, `vase.scad`,
 `nameplate.scad`, `heavy.scad`, `modifiers.scad`, and `project/main.scad` with its included
-`params.scad` and `parts.scad`) and small ones (`solid.scad`, `plate2d.scad`, `multi.scad`,
-`customizer.scad`, `anim.scad`, `warn.scad`, `text_all.scad`, `ops3d.scad`). Work in copies:
+`params.scad` and `parts.scad`), small ones (`solid.scad`, `plate2d.scad`, `multi.scad`,
+`customizer.scad`, `anim.scad`, `warn.scad`, `text_all.scad`, `ops3d.scad`), and data fixtures
+(`heightmap.dat`, `sample_data.json`). Work in copies:
 `/cua/sub` for the submission and `/cua/ref` for the reference (both already contain the models).
 
 Each program has its own screen, shown as a window on the desktop: SUBMISSION on the left (X
@@ -74,12 +75,14 @@ only. It does not read your notes or the output of any other command. So:
   `RESULT: UNAVAILABLE` or `RESULT: EMPTY`, the copy did not succeed; re-copy and re-run it.
 - Other `bash` commands are permitted only for:
   1. starting, placing, focusing and stopping the two programs (`/cua/bin/run-submission`,
-     `/cua/bin/run-reference`, `/cua/bin/activate`, `pkill`),
+     `/cua/bin/run-reference`, including required launch flags such as `--reset-window-settings`,
+     `/cua/bin/activate`, `pkill`),
   2. narrowly scoped `xdotool` window, focus, keyboard and mouse input actions on `:2` and `:3`
      (`search`, `windowsize`, `windowmove`, `windowfocus`, `mousemove`, `mousedown`, `mouseup`,
      `click`, `key`, `type`) so identical gestures and typing are sent to both programs, and
-  3. appending the requested line to a model file on disk ONLY when a check explicitly instructs
-     an on-disk edit (for testing Reload or Automatic Reload and Preview).
+  3. editing or appending to a model or included/used library file on disk ONLY when a check
+     explicitly instructs an on-disk edit (for testing Reload, Automatic Reload and Preview, or
+     multi-file dependency reload).
   Do not read anything under `/app/rebuild`, `/data/openscad-tests`, `/tests`, `/opt/cmp` or
   `/opt/cua-venv`. Do not create or edit any other files or settings a check is about; only the
   programs may write them. Judge-visible evidence comes strictly from `/cua/bin/show` and

@@ -3154,9 +3154,11 @@ def cmd_conf(args: list[str]) -> None:
     needle = args[0] if args else ""
     needle_cf = needle.casefold()
     found = []
+    has_file = []
     for name, _root, home, _disp in SIDES:
         data, info, _sha = read_side(name, home, CONF)
         print(f"--- {name} settings: {info}")
+        has_file.append(data is not None)
         t = text_of(data) if data is not None else None
         hits = sorted(
             ln[:200]
@@ -3165,7 +3167,12 @@ def cmd_conf(args: list[str]) -> None:
         )
         print("\n".join(hits[:40]) or "(nothing)")
         found.append(hits)
-    result(found[0] == found[1] and bool(found[0]), "(the listed lines)")
+    if found[0] == found[1] and bool(found[0]):
+        result(True, "(the listed lines)")
+    elif all(has_file) and needle_cf and not found[0] and not found[1]:
+        result_status("EMPTY", "(no matching lines in either settings file)")
+    else:
+        result(False, "(the listed lines)")
 
 
 def count_live_app_procs(ps_output: str, sub_uid: int = SUB_UID) -> tuple[int, int]:

@@ -34,7 +34,14 @@ EXACT_TEXT = {"scad", "deps"}
 TIMESTAMP_TEXT_EXTS = frozenset({"csg", "ast", "term"})
 TIMESTAMP_TEXT_NAMES = frozenset({"csg-tree.txt", "csg-products.txt", "ast.txt"})
 NUMERIC_TOL_TEXT_NAMES = frozenset(
-    {"messages.txt", "summary.txt", "csg-tree.txt", "csg-products.txt", "ast.txt"}
+    {
+        "messages.txt",
+        "summary.txt",
+        "render-stderr.txt",
+        "csg-tree.txt",
+        "csg-products.txt",
+        "ast.txt",
+    }
 )
 MESH = {"stl", "off", "obj", "wrl", "amf", "3mf", "pov", "asciistl", "binstl"}
 # summary JSON: top-level sections emitted by OpenSCAD --summary-file
@@ -191,9 +198,8 @@ def cmp_json(a, b, rel=1e-6):
         extra = b.keys() - a.keys()
         # Allow extra 'time' in candidate ONLY when gold is an older recorded summary that had
         # 'time' stripped, and still validate candidate's 'time' structure strictly.
-        if extra:
-            if extra != {"time"} or _mask_summary_time(b["time"]) is None:
-                return False
+        if extra and (extra != {"time"} or _mask_summary_time(b["time"]) is None):
+            return False
         for k in a:
             if k == "time":
                 ma = _mask_summary_time(a["time"])

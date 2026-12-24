@@ -100,6 +100,12 @@ MAX_STDERR_BYTES = 8 << 20
 CACHE_SUMMARY_LINE = re.compile(
     r"(?m)^\s*(?:Geometries in cache|Geometry cache size|CGAL Polyhedrons in cache|CGAL cache size):"
 )
+CSG_NORMALIZED_ELEMENTS = re.compile(
+    r"(?m)^(\s*Normalized CSG tree has )\d+( elements)\s*$"
+)
+CSG_TREES_COUNT = re.compile(
+    r"(?m)^(\s*Compiling (?:highlights|background) \()\d+( CSG Trees\)\.\.\.)\s*$"
+)
 
 
 def discover_worker_uids(base_uid: int, max_workers: int = 16) -> list[int]:
@@ -254,6 +260,15 @@ def normalise_cli_stderr(text: str) -> str:
         if ln.strip() and not CLI_STDERR_NOISE.match(ln)
     ]
     return schemes_sorted("\n".join(kept))
+
+
+def normalise_render_stderr(text: str) -> str:
+    """Normalise normal CLI export/render stderr: drop blank/timing/cache noise and volatile counts,
+    while preserving report structure, object dimension/type, status, convexity, and diagnostics."""
+    text = normalise_cli_stderr(text)
+    text = CSG_NORMALIZED_ELEMENTS.sub(r"\1N\2", text)
+    text = CSG_TREES_COUNT.sub(r"\1N\2", text)
+    return text
 
 
 def _run_bounded(
@@ -671,6 +686,39 @@ def run_case(case, rec_dir, args, master):
                 checks["summary-stderr"] = (
                     has_cache,
                     "" if has_cache else "missing cache summary lines on stderr",
+                )
+        # Normal export/render stderr report parity (for steps with stable gold stderr not already
+        # graded by cli own_text, quiet-stderr, or summary-stderr): prevents silent suppression of
+        # normal render reports (object type/dimension, convexity, status, diagnostics).
+        if (
+            "stderr" not in checks
+            and "quiet-stderr" not in checks
+            and "summary-stderr" not in checks
+            and stab.get("stderr", True)
+            and gold_stderr_raw is not None
+        ):
+            ge_r = normalise_render_stderr(gold_stderr_raw)
+            ce_r = normalise_render_stderr(err)
+            if ge_r:
+                checks["render-stderr"] = compare(
+                    "render-stderr.txt", ge_r.encode(), ce_r.encode()
+                )
+            elif not is_quiet and CACHE_SUMMARY_LINE.search(gold_stderr_raw):
+                has_cache = bool(CACHE_SUMMARY_LINE.search(err))
+                if not has_cache:
+                    checks["render-stderr"] = (
+                        False,
+                        "missing render/cache report lines on stderr",
+                    )
+                elif ce_r:
+                    checks["render-stderr"] = compare(
+                        "render-stderr.txt", b"", ce_r.encode()
+                    )
+                else:
+                    checks["render-stderr"] = (True, "")
+            elif ce_r:
+                checks["render-stderr"] = compare(
+                    "render-stderr.txt", b"", ce_r.encode()
                 )
         try:
             got = safeio.read_files([fill(f) for f in gold["files"]], uid=WORKER_UID)

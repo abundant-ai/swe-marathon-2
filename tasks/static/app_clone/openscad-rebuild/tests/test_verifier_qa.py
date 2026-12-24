@@ -5246,22 +5246,38 @@ def test_qa13_show_svg_rejects_invisible_and_mismatched_renders(
         "</svg>\n"
     )
     invisible_svgs = [
-        '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
-        '<line x1="0" y1="0" x2="10" y2="10" fill="none" stroke="none"/></svg>\n',
-        '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
-        '<rect x="-55" y="-15" width="110" height="30" display="none"/></svg>\n',
-        '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
-        '<g style="display: none"><rect x="-55" y="-15" width="110" height="30"/></g></svg>\n',
-        '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
-        '<rect x="-55" y="-15" width="110" height="30" visibility="hidden"/></svg>\n',
-        '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
-        '<rect x="-55" y="-15" width="110" height="30" opacity="0"/></svg>\n',
-        '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
-        '<path d="M -55 -15 L 55 -15 L 55 15 Z" fill="none" stroke="none"/></svg>\n',
-        '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
-        '<defs><rect x="-55" y="-15" width="110" height="30"/></defs></svg>\n',
-        '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
-        '<line x1="0" y1="0" x2="10" y2="10"/></svg>\n',
+        (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
+            '<line x1="0" y1="0" x2="10" y2="10" fill="none" stroke="none"/></svg>\n'
+        ),
+        (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
+            '<rect x="-55" y="-15" width="110" height="30" display="none"/></svg>\n'
+        ),
+        (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
+            '<g style="display: none"><rect x="-55" y="-15" width="110" height="30"/></g></svg>\n'
+        ),
+        (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
+            '<rect x="-55" y="-15" width="110" height="30" visibility="hidden"/></svg>\n'
+        ),
+        (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
+            '<rect x="-55" y="-15" width="110" height="30" opacity="0"/></svg>\n'
+        ),
+        (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
+            '<path d="M -55 -15 L 55 -15 L 55 15 Z" fill="none" stroke="none"/></svg>\n'
+        ),
+        (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
+            '<defs><rect x="-55" y="-15" width="110" height="30"/></defs></svg>\n'
+        ),
+        (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
+            '<line x1="0" y1="0" x2="10" y2="10"/></svg>\n'
+        ),
     ]
 
     (ref / "plate.svg").write_text(ref_svg)
@@ -5373,7 +5389,7 @@ def test_qa14_nested_use_svg_exceeds_openscad_limit(tmp_path: Path) -> None:
     assert len(recs_ok) == 2 and all(s["ok"] for r in recs_ok for s in r["steps"])
 
     recs_bad = replay.run_live_gold_checks(str(gold), str(cand_no_limit), uid=0)
-    svg_rec = [r for r in recs_bad if r["name"] == "live-import-unlimit-svg-use"][0]
+    svg_rec = next(r for r in recs_bad if r["name"] == "live-import-unlimit-svg-use")
     assert svg_rec["steps"][0]["ok"] is False
     assert "no-file:out_default.svg" in svg_rec["steps"][0]["checks"]
 
@@ -5587,3 +5603,320 @@ def test_qa12_summary_json_preserves_and_validates_required_sections() -> None:
         is False
     )
     assert replay._has_valid_summary_time(b'{"time": {}}') is False
+
+
+def test_qa04_through_qa09_cua_sessions_fixtures_and_show_conf(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    import tomllib
+
+    s10_path = CUA_DIR / "sessions" / "10-picking-completion-dependency-reload.toml"
+    s11_path = CUA_DIR / "sessions" / "11-export-guards-window-reset-data-open.toml"
+    assert s10_path.is_file() and s11_path.is_file()
+
+    s10 = tomllib.loads(s10_path.read_text(encoding="utf-8"))
+    s11 = tomllib.loads(s11_path.read_text(encoding="utf-8"))
+    ids10 = [c["id"] for c in s10["criterion"]]
+    ids11 = [c["id"] for c in s11["criterion"]]
+
+    # QA-04 (object picking), QA-05 (completion), QA-07 (multi-file dependency reload)
+    assert ids10 == [
+        "object_picking.1",
+        "object_picking.2",
+        "object_picking.3",
+        "completion.1",
+        "completion.2",
+        "completion.3",
+        "dependency_reload.1",
+        "dependency_reload.2",
+        "dependency_reload.3",
+        "dependency_reload.4",
+    ]
+    # QA-06 (stale & cross-tab export guards), QA-08 (--reset-window-settings), QA-09 (DAT/JSON open)
+    assert ids11 == [
+        "export_guards.1",
+        "export_guards.2",
+        "export_guards.3",
+        "export_guards.4",
+        "reset_window_settings.1",
+        "reset_window_settings.2",
+        "reset_window_settings.3",
+        "open_surface_data.1",
+        "open_surface_data.2",
+        "open_surface_data.3",
+    ]
+
+    # QA-09 fixtures exist under tests/cua/models (copied by cua_stage.sh & tests/Dockerfile)
+    dat_path = CUA_DIR / "models" / "heightmap.dat"
+    json_path = CUA_DIR / "models" / "sample_data.json"
+    assert dat_path.is_file() and json_path.is_file()
+    rows = [
+        [float(x) for x in ln.split()]
+        for ln in dat_path.read_text(encoding="utf-8").splitlines()
+        if ln.strip()
+    ]
+    assert len(rows) >= 3 and len({len(r) for r in rows}) == 1
+    parsed_json = json.loads(json_path.read_text(encoding="utf-8"))
+    assert parsed_json["name"] == "bracket-alpha"
+    assert parsed_json["count"] == 7
+    assert parsed_json["dimensions"][0] == 42
+
+    # context.md lists the new fixtures and permits --reset-window-settings & library on-disk edits
+    ctx = (CUA_DIR / "context.md").read_text(encoding="utf-8")
+    assert "heightmap.dat" in ctx and "sample_data.json" in ctx
+    assert "--reset-window-settings" in ctx
+    assert "multi-file dependency reload" in ctx
+
+    # show.cmd_conf distinguishes empty reset keys (EMPTY) from mismatches (DIFFERENT) and hits (SAME)
+    sub_home, ref_home = tmp_path / "hsub", tmp_path / "href"
+    for h in (sub_home, ref_home):
+        cp = h / ".config" / "OpenSCAD" / "OpenSCAD.conf"
+        cp.parent.mkdir(parents=True, exist_ok=True)
+        cp.write_text("[3dview]\ncolorscheme=Sunset\n")
+    monkeypatch.setattr(
+        show,
+        "SIDES",
+        (
+            ("SUBMISSION", str(tmp_path), str(sub_home), ":2"),
+            ("REFERENCE", str(tmp_path), str(ref_home), ":3"),
+        ),
+    )
+    show.cmd_conf(["colorscheme"])
+    out_same = capsys.readouterr().out
+    assert "RESULT: SAME" in out_same and "colorscheme=Sunset" in out_same
+
+    show.cmd_conf(["fontsize"])
+    out_empty = capsys.readouterr().out
+    assert "RESULT: EMPTY" in out_empty and "RESULT: SAME" not in out_empty
+
+    # If submission failed to reset fontsize while reference did, cmd_conf reports DIFFERENT
+    (sub_home / ".config" / "OpenSCAD" / "OpenSCAD.conf").write_text(
+        "[3dview]\ncolorscheme=Sunset\n[editor]\nfontsize=16\n"
+    )
+    show.cmd_conf(["fontsize"])
+    out_diff = capsys.readouterr().out
+    assert "RESULT: DIFFERENT" in out_diff
+
+
+def test_qa10_replay_normal_render_stderr_enforcement(tmp_path: Path) -> None:
+    master = tmp_path / "master"
+    for d in ("data", "examples", "libraries", "gen"):
+        (master / d).mkdir(parents=True)
+    rec = tmp_path / "rec"
+    cube = _make_cube_stl(10.0)
+    cube_file = tmp_path / "cube.stl"
+    cube_file.write_bytes(cube)
+
+    def make_case(
+        group: str,
+        gold_stderr: str,
+        *,
+        stderr_stable: bool = True,
+        argv: list[str] | None = None,
+    ) -> dict:
+        g_dir = rec / "files" / group / "1" / "0"
+        (g_dir / "outputs" / "{OUT}").mkdir(parents=True, exist_ok=True)
+        (g_dir / "outputs" / "{OUT}" / "x.stl").write_bytes(cube)
+        (g_dir / "stderr").write_text(gold_stderr, encoding="utf-8")
+        return {
+            "group": group,
+            "suite": "export",
+            "name": group,
+            "source": "gen",
+            "steps": [{"argv": argv or ["-o", "{OUT}/x.stl"]}],
+            "record": [
+                {
+                    "rc": 0,
+                    "files": {"{OUT}/x.stl": {"size": len(cube)}},
+                    "stable": {
+                        "rc": True,
+                        "stdout": True,
+                        "stderr": stderr_stable,
+                        "messages": True,
+                        "files": {"{OUT}/x.stl": True},
+                    },
+                }
+            ],
+        }
+
+    def make_cand(name: str, stderr_text: str) -> str:
+        p = tmp_path / f"{name}.sh"
+        body_py = json.dumps(stderr_text)
+        p.write_text(
+            "#!/bin/sh\n"
+            f'cp "{cube_file}" "$2"\n'
+            f"python3 -c 'import sys; sys.stderr.write({body_py})'\n"
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        p.chmod(0o755)
+        return str(p)
+
+    # 1. Normal PolySet 3D STL export report
+    polyset_gold = (
+        "Geometries in cache: 1\n"
+        "Geometry cache size in bytes: 728\n"
+        "CGAL Polyhedrons in cache: 0\n"
+        "CGAL cache size in bytes: 0\n"
+        "Total rendering time: 0:00:00.004\n"
+        "Top level object is a 3D object (PolySet):\n"
+        "   Convex:       yes\n"
+        "   Triangles:     12\n"
+    )
+    case_ps = make_case("qa10-polyset", polyset_gold)
+
+    # (a) Identical report structure passes even when timing, cache, and facet/triangle counts differ
+    cand_ok = make_cand(
+        "cand_ok",
+        "Geometries in cache: 9\n"
+        "Geometry cache size in bytes: 99999\n"
+        "CGAL Polyhedrons in cache: 2\n"
+        "CGAL cache size in bytes: 4096\n"
+        "Total rendering time: 0:00:03.987\n"
+        "Top level object is a 3D object (PolySet):\n"
+        "   Convex:       yes\n"
+        "   Triangles:    240\n",
+    )
+    r_ok = replay.run_case(
+        case_ps, str(rec), types.SimpleNamespace(candidate=cand_ok), str(master)
+    )
+    assert r_ok[0]["ok"] is True and r_ok[0]["checks"]["render-stderr"][0] is True
+
+    # (b) Completely suppressed stderr on a normal export MUST FAIL
+    cand_silent = make_cand("cand_silent", "")
+    r_silent = replay.run_case(
+        case_ps, str(rec), types.SimpleNamespace(candidate=cand_silent), str(master)
+    )
+    assert r_silent[0]["ok"] is False
+    assert r_silent[0]["checks"]["render-stderr"][0] is False
+
+    # (c) Changing 3D -> 2D MUST FAIL
+    cand_2d = make_cand(
+        "cand_2d",
+        "Top level object is a 2D object (PolySet):\n"
+        "   Convex:       yes\n"
+        "   Triangles:     12\n",
+    )
+    r_2d = replay.run_case(
+        case_ps, str(rec), types.SimpleNamespace(candidate=cand_2d), str(master)
+    )
+    assert r_2d[0]["ok"] is False and r_2d[0]["checks"]["render-stderr"][0] is False
+
+    # (d) Changing Convex: yes -> no MUST FAIL
+    cand_nonconvex = make_cand(
+        "cand_nonconvex",
+        "Top level object is a 3D object (PolySet):\n"
+        "   Convex:       no\n"
+        "   Triangles:     12\n",
+    )
+    r_nc = replay.run_case(
+        case_ps, str(rec), types.SimpleNamespace(candidate=cand_nonconvex), str(master)
+    )
+    assert r_nc[0]["ok"] is False and r_nc[0]["checks"]["render-stderr"][0] is False
+
+    # 2. Manifold / CGAL Nef status & simplicity parity
+    cgal_gold = (
+        "Top level object is a 3D object (Nef polyhedron):\n"
+        "   Simple:     yes\n"
+        "   Vertices:        8\n"
+        "   Halfedges:      24\n"
+        "   Edges:          12\n"
+        "   Halffacets:     12\n"
+        "   Facets:          6\n"
+        "   Volumes:         2\n"
+    )
+    case_cgal = make_case("qa10-cgal", cgal_gold)
+    cand_cgal_ok = make_cand(
+        "cand_cgal_ok",
+        "Top level object is a 3D object (Nef polyhedron):\n"
+        "   Simple:     yes\n"
+        "   Vertices:       32\n"
+        "   Halfedges:      96\n"
+        "   Edges:          48\n"
+        "   Halffacets:     48\n"
+        "   Facets:         24\n"
+        "   Volumes:         2\n",
+    )
+    cand_cgal_bad = make_cand(
+        "cand_cgal_bad", cgal_gold.replace("Simple:     yes", "Simple:     no")
+    )
+    assert (
+        replay.run_case(
+            case_cgal,
+            str(rec),
+            types.SimpleNamespace(candidate=cand_cgal_ok),
+            str(master),
+        )[0]["ok"]
+        is True
+    )
+    assert (
+        replay.run_case(
+            case_cgal,
+            str(rec),
+            types.SimpleNamespace(candidate=cand_cgal_bad),
+            str(master),
+        )[0]["ok"]
+        is False
+    )
+
+    # 3. Cache-only normal render report rejects completely suppressed stderr
+    cache_only_gold = (
+        "Geometries in cache: 1\n"
+        "Geometry cache size in bytes: 728\n"
+        "Total rendering time: 0:00:00.002\n"
+    )
+    case_cache = make_case("qa10-cache-only", cache_only_gold)
+    cand_cache_ok = make_cand(
+        "cand_cache_ok",
+        "Geometries in cache: 4\nGeometry cache size in bytes: 2048\n",
+    )
+    assert (
+        replay.run_case(
+            case_cache,
+            str(rec),
+            types.SimpleNamespace(candidate=cand_cache_ok),
+            str(master),
+        )[0]["ok"]
+        is True
+    )
+    r_cache_silent = replay.run_case(
+        case_cache, str(rec), types.SimpleNamespace(candidate=cand_silent), str(master)
+    )
+    assert r_cache_silent[0]["ok"] is False
+    assert r_cache_silent[0]["checks"]["render-stderr"][0] is False
+
+    # 4. Unexpected extra output on a silent gold step MUST FAIL
+    case_empty = make_case("qa10-empty-stderr", "")
+    cand_noisy = make_cand("cand_noisy", "Unexpected error occurred\n")
+    assert (
+        replay.run_case(
+            case_empty,
+            str(rec),
+            types.SimpleNamespace(candidate=cand_silent),
+            str(master),
+        )[0]["ok"]
+        is True
+    )
+    r_noisy = replay.run_case(
+        case_empty, str(rec), types.SimpleNamespace(candidate=cand_noisy), str(master)
+    )
+    assert (
+        r_noisy[0]["ok"] is False and r_noisy[0]["checks"]["render-stderr"][0] is False
+    )
+
+    # 5. Backwards compatibility: unstable gold stderr skips render-stderr (no oracle false rejection)
+    case_unstable = make_case("qa10-unstable", polyset_gold, stderr_stable=False)
+    r_unstab = replay.run_case(
+        case_unstable,
+        str(rec),
+        types.SimpleNamespace(candidate=cand_silent),
+        str(master),
+    )
+    assert r_unstab[0]["ok"] is True and "render-stderr" not in r_unstab[0]["checks"]
+
+    # 6. CSG preview normalized element counts normalize cleanly
+    assert replay.normalise_render_stderr(
+        "Compiling design (CSG Products normalization)...\nNormalized CSG tree has 4 elements\n"
+    ) == replay.normalise_render_stderr(
+        "Compiling design (CSG Products normalization)...\nNormalized CSG tree has 12 elements\n"
+    )

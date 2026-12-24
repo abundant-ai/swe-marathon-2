@@ -1,0 +1,92 @@
+[cua]
+description = """
+## This session
+
+This session tests only the checks below; other sessions test the rest. Budget: about 45 turns on `object_picking` (3 checks); about 45 turns on `completion` (3 checks); about 50 turns on `dependency_reload` (4 checks).
+
+Setup for each criterion (each check's id starts with its criterion's id):
+- `object_picking` (Preview-to-source object picking and backtrace highlighting): `enclosure.scad` after F5, then `project/main.scad` after F5. Keep the Editor dock visible so line navigation and highlights appear alongside the 3D view; invoke `View > View All` (`Ctrl+Shift+V`) identically in both if needed so the rendered model is clearly clickable.
+- `completion` (Editor built-in and user-symbol autocomplete): Start from a fresh empty editor (`File > New` after the welcome screen, or a fresh untitled tab). Use `/cua/bin/show clip-raw` after `Ctrl+A`, `Ctrl+C` in each editor to verify exact inserted source text.
+- `dependency_reload` (Multi-file include/use dependency reload): Open `project/main.scad` (which `include`s `params.scad` and `use`s `parts.scad`) in both programs and press `F5` for the baseline preview. Leave `project/main.scad` unchanged on disk; perform the requested on-disk edits only to the copied `project/params.scad` and `project/parts.scad` in `/cua/sub` and `/cua/ref`.
+"""
+max_turns = 155
+
+[[criterion]]
+id = "object_picking.1"
+description = """
+[Preview-to-source object picking and backtrace highlighting. Setup: `enclosure.scad` after F5 with the Editor dock visible.] Right-clicking the rendered lid in the 3D preview viewport opens the object-picking backtrace popup menu listing the same call-hierarchy entries with matching file names and line numbers as the reference (such as `linear_extrude`, `lid`, `color`, `translate`, and `if`); capture a screenshot showing the open menu in both programs.
+"""
+type = "binary"
+weight = 0.166667
+
+[[criterion]]
+id = "object_picking.2"
+description = """
+[Preview-to-source object picking and backtrace highlighting. Setup: `enclosure.scad` after F5 with the Editor dock visible.] Hovering two different hierarchy levels in the open backtrace menu (for example, an inner geometry/transform level inside `lid` and then the `lid` invocation at `enclosure.scad:69`) navigates the editor to and highlights the matching source lines at each hovered level identically to the reference (save a screenshot at each hovered level), and dismissing the menu (`Escape` or clicking outside) clears all selection highlights in both (save a post-dismiss screenshot).
+"""
+type = "binary"
+weight = 0.166667
+
+[[criterion]]
+id = "object_picking.3"
+description = """
+[Preview-to-source object picking and backtrace highlighting. Setup: `project/main.scad` (which `use`s `parts.scad`) after F5 with the Editor dock visible.] Right-clicking a rendered bracket in the 3D preview opens the backtrace menu listing both the `main.scad` call-site entry and the `parts.scad` module/primitive entries matching the reference; hovering a `main.scad` hierarchy entry highlights the matching line in `main.scad`, and dismissing the menu clears the highlights in both.
+"""
+type = "binary"
+weight = 0.166667
+
+[[criterion]]
+id = "completion.1"
+description = """
+[Editor built-in and user-symbol autocomplete. Setup: Fresh empty editor tab in both programs.] Typing partial built-in `cyl` and pressing `Ctrl+Space` opens the completion popup offering `cylinder` (capture a screenshot in both); accepting the `cylinder` suggestion inserts the exact same source text in both (`/cua/bin/show clip-raw`).
+"""
+type = "binary"
+weight = 0.166667
+
+[[criterion]]
+id = "completion.2"
+description = """
+[Editor built-in and user-symbol autocomplete. Setup: Fresh empty editor tab in both programs.] Clearing the editor, entering a short design that declares a user module and function (for example `module peg_post(h = 10) { cylinder(h = h, r = 3); }` and `function peg_height(n) = n * 4;`), pressing `F5` so user symbols are parsed, then typing `peg_` on a new line and pressing `Ctrl+Space` displays the completion popup listing the declared user symbol(s) identically in both (screenshot); pressing `Escape` dismisses the popup without altering the editor text (`/cua/bin/show clip-raw`).
+"""
+type = "binary"
+weight = 0.166667
+
+[[criterion]]
+id = "completion.3"
+description = """
+[Editor built-in and user-symbol autocomplete. Setup: Same tab with caret immediately after `peg_`.] Pressing `Ctrl+Space` again, accepting the user module suggestion (`peg_post`), completing the call `(peg_height(3));`, and verifying the resulting editor text with `/cua/bin/show clip-raw` produces exact matching source in both; pressing `F5` compiles cleanly and renders the matching cylinder preview with identical console output (`/cua/bin/show clip-tail 10`).
+"""
+type = "binary"
+weight = 0.166667
+
+[[criterion]]
+id = "dependency_reload.1"
+description = """
+[Multi-file include/use dependency reload. Setup: `project/main.scad` open in both after F5; `main.scad` stays unchanged on disk.] With `Design > Automatic Reload and Preview` switched off in both, modifying `/cua/sub/project/params.scad` and `/cua/ref/project/params.scad` on disk to change the final `count = 4;` to `count = 2;` and `bracket_len = 30;` to `bracket_len = 45;` (`/cua/bin/show grep bracket_len project/params.scad`), then invoking `Design > Reload and Preview` (`F4`), updates the preview to 2 longer brackets and updates the console `ECHO` output (`Building 2 brackets`, `bracket = 45`) identically in both (`/cua/bin/show clip-tail 12`) while preserving `main.scad`'s active editor contents (`/cua/bin/show clip-raw 30`).
+"""
+type = "binary"
+weight = 0.125000
+
+[[criterion]]
+id = "dependency_reload.2"
+description = """
+[Multi-file include/use dependency reload. Setup: `project/main.scad` still open in both with `Design > Automatic Reload and Preview` off.] Editing `/cua/sub/project/parts.scad` and `/cua/ref/project/parts.scad` on disk to add `echo("PARTS_MANUAL_NONCE");` (using a fresh NONCE token you choose now) inside `module bracket` (`/cua/bin/show grep PARTS_MANUAL_ project/parts.scad`), then invoking `Design > Reload and Preview` (`F4`), updates the console `ECHO` output with the new token and leaves no stale library results (`/cua/bin/show clip-tail 12`), while keeping `main.scad`'s active editor contents intact.
+"""
+type = "binary"
+weight = 0.125000
+
+[[criterion]]
+id = "dependency_reload.3"
+description = """
+[Multi-file include/use dependency reload. Setup: `project/main.scad` open in both.] Enabling `Design > Automatic Reload and Preview` in both and editing `/cua/sub/project/params.scad` and `/cua/ref/project/params.scad` on disk to change `count = 2;` to `count = 5;` (`/cua/bin/show grep count project/params.scad`) automatically updates both the 3D preview (5 brackets) and the console `ECHO` output (`Building 5 brackets`) without invoking Reload or F5 (`/cua/bin/show clip-tail 14`), leaving `main.scad` unchanged in the editor.
+"""
+type = "binary"
+weight = 0.125000
+
+[[criterion]]
+id = "dependency_reload.4"
+description = """
+[Multi-file include/use dependency reload. Setup: `project/main.scad` open in both with `Design > Automatic Reload and Preview` enabled.] Editing `/cua/sub/project/parts.scad` and `/cua/ref/project/parts.scad` on disk to replace the manual echo token with `echo("PARTS_AUTO_NONCE2");` (a second fresh NONCE2 token you choose now) and change `module spacer`'s default diameter `d = 8` to `d = 14` (`/cua/bin/show grep PARTS_AUTO_ project/parts.scad`) automatically updates both the rendered geometry (larger spacer) and console `ECHO` output with `NONCE2` without invoking Reload or F5 (`/cua/bin/show clip-tail 14`), while keeping `main.scad`'s editor contents intact.
+"""
+type = "binary"
+weight = 0.125000
