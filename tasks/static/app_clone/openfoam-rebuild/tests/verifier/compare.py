@@ -383,78 +383,95 @@ def _numbers(
                         f"collapsed to all zeros ({n_sig_g} of {g_fin.size} expected nonzero)",
                     )
                     return
-                if n_sig_g >= _COLLAPSE_MIN_SIG_COUNT:
-                    l1_ratio = c_l1 / g_l1
-                    l2_ratio = c_l2 / g_l2
-                    if (
-                        not math.isfinite(l1_ratio)
-                        or not math.isfinite(l2_ratio)
-                        or l1_ratio < _COLLAPSE_MIN_L1_RATIO
-                        or l2_ratio < _COLLAPSE_MIN_L2_RATIO
-                    ):
+                l1_ratio = c_l1 / g_l1
+                l2_ratio = c_l2 / g_l2
+                if (
+                    not math.isfinite(l1_ratio)
+                    or not math.isfinite(l2_ratio)
+                    or l1_ratio < _COLLAPSE_MIN_L1_RATIO
+                    or l2_ratio < _COLLAPSE_MIN_L2_RATIO
+                ):
+                    res.fail(
+                        path,
+                        f"field norm collapsed (L1 ratio {l1_ratio:.3g}, L2 ratio {l2_ratio:.3g})",
+                    )
+                    return
+                if (
+                    l1_ratio > _COLLAPSE_MAX_L1_RATIO
+                    or l2_ratio > _COLLAPSE_MAX_L2_RATIO
+                ):
+                    res.fail(
+                        path,
+                        f"field norm inflated (L1 ratio {l1_ratio:.3g}, L2 ratio {l2_ratio:.3g})",
+                    )
+                    return
+                if g_l2 > 0.0 and c_l2 > 0.0 and g_fin.size >= _COLLAPSE_MIN_CORR_SIZE:
+                    raw_cos = float(np.dot(g_scaled, c_scaled)) / (g_l2 * c_l2)
+                    if raw_cos <= _COLLAPSE_MIN_CORR:
                         res.fail(
                             path,
-                            f"field norm collapsed (L1 ratio {l1_ratio:.3g}, L2 ratio {l2_ratio:.3g})",
+                            f"field spatially inverted (cosine {raw_cos:.3g})",
                         )
                         return
-                    if (
-                        l1_ratio > _COLLAPSE_MAX_L1_RATIO
-                        or l2_ratio > _COLLAPSE_MAX_L2_RATIO
-                    ):
-                        res.fail(
-                            path,
-                            f"field norm inflated (L1 ratio {l1_ratio:.3g}, L2 ratio {l2_ratio:.3g})",
-                        )
-                        return
-                    n_sig_c = int(np.count_nonzero(c_abs_s >= sig_thresh))
-                    if (
-                        n_sig_g >= _COLLAPSE_MIN_SIZE
-                        and n_sig_c / n_sig_g < _COLLAPSE_MIN_SIG_RATIO
-                    ):
-                        res.fail(
-                            path,
-                            f"too many nonzero entries collapsed ({n_sig_c} of {n_sig_g} remain)",
-                        )
-                        return
-                    if g.ndim > 1:
-                        finite_rows = finite.all(axis=tuple(range(1, g.ndim)))
-                        g_rows = g[finite_rows]
-                        c_rows = c[finite_rows]
-                    else:
-                        g_rows = g_fin
-                        c_rows = c_fin
-                    if g_rows.shape[0] >= _COLLAPSE_MIN_SIG_COUNT:
-                        g_rows_max = float(np.abs(g_rows).max())
-                        if g_rows_max > 0.0:
-                            g_rows_s = g_rows / g_rows_max
-                            g_centered = (
-                                g_rows_s - g_rows_s.mean(axis=0, keepdims=True)
-                            ).ravel()
-                            g_norm = float(np.linalg.norm(g_centered))
-                            g_std = g_norm / math.sqrt(g_rows_s.size)
-                            if g_std > _COLLAPSE_MIN_GOLD_STD:
-                                c_centered: np.ndarray | None = None
-                                c_norm = 0.0
-                                if bool(np.all(c_rows == c_rows[0])):
+                if g.ndim > 1:
+                    finite_rows = finite.all(axis=tuple(range(1, g.ndim)))
+                    g_rows = g[finite_rows]
+                    c_rows = c[finite_rows]
+                else:
+                    g_rows = g_fin
+                    c_rows = c_fin
+                if g_rows.shape[0] >= 2:
+                    g_rows_max = float(np.abs(g_rows).max())
+                    if g_rows_max > 0.0:
+                        g_rows_s = g_rows / g_rows_max
+                        g_centered = (
+                            g_rows_s - g_rows_s.mean(axis=0, keepdims=True)
+                        ).ravel()
+                        g_norm = float(np.linalg.norm(g_centered))
+                        g_std = g_norm / math.sqrt(g_rows_s.size)
+                        if g_std > _COLLAPSE_MIN_GOLD_STD:
+                            c_centered: np.ndarray | None = None
+                            c_norm = 0.0
+                            if bool(np.all(c_rows == c_rows[0])):
+                                res.fail(
+                                    path,
+                                    "field variation collapsed (constant value, std ratio 0)",
+                                )
+                                return
+                            c_scale = float(np.abs(c_rows).max())
+                            if c_scale == 0.0:
+                                c_std = 0.0
+                            else:
+                                c_unit = c_rows / c_scale
+                                c_centered = (
+                                    c_unit - c_unit.mean(axis=0, keepdims=True)
+                                ).ravel()
+                                c_norm = float(np.linalg.norm(c_centered))
+                                c_std_unit = c_norm / math.sqrt(c_unit.size)
+                                if c_std_unit == 0.0:
                                     c_std = 0.0
                                 else:
-                                    c_scale = float(np.abs(c_rows).max())
-                                    if c_scale == 0.0:
-                                        c_std = 0.0
-                                    else:
-                                        c_unit = c_rows / c_scale
-                                        c_centered = (
-                                            c_unit - c_unit.mean(axis=0, keepdims=True)
-                                        ).ravel()
-                                        c_norm = float(np.linalg.norm(c_centered))
-                                        c_std_unit = c_norm / math.sqrt(c_unit.size)
-                                        if c_std_unit == 0.0:
-                                            c_std = 0.0
-                                        else:
-                                            with np.errstate(over="ignore"):
-                                                c_std = c_std_unit * (
-                                                    c_scale / g_rows_max
-                                                )
+                                    with np.errstate(over="ignore"):
+                                        c_std = c_std_unit * (c_scale / g_rows_max)
+                            if (
+                                c_centered is not None
+                                and g_norm > 0.0
+                                and c_norm > 0.0
+                                and g_rows.size >= _COLLAPSE_MIN_CORR_SIZE
+                            ):
+                                corr = float(np.dot(g_centered, c_centered)) / (
+                                    g_norm * c_norm
+                                )
+                                if corr <= _COLLAPSE_MIN_CORR:
+                                    res.fail(
+                                        path,
+                                        f"field spatially inverted (correlation {corr:.3g})",
+                                    )
+                                    return
+                            if (
+                                n_sig_g >= _COLLAPSE_MIN_SIG_COUNT
+                                and g_rows.shape[0] >= _COLLAPSE_MIN_SIG_COUNT
+                            ):
                                 std_ratio = c_std / g_std
                                 if not math.isfinite(std_ratio) or (
                                     std_ratio < _COLLAPSE_MIN_STD_RATIO
@@ -470,21 +487,17 @@ def _numbers(
                                         f"field variation inflated (std ratio {std_ratio:.3g})",
                                     )
                                     return
-                                if (
-                                    c_centered is not None
-                                    and g_norm > 0.0
-                                    and c_norm > 0.0
-                                    and g_rows.size >= _COLLAPSE_MIN_CORR_SIZE
-                                ):
-                                    corr = float(np.dot(g_centered, c_centered)) / (
-                                        g_norm * c_norm
-                                    )
-                                    if corr <= _COLLAPSE_MIN_CORR:
-                                        res.fail(
-                                            path,
-                                            f"field spatially inverted (correlation {corr:.3g})",
-                                        )
-                                        return
+                if n_sig_g >= _COLLAPSE_MIN_SIG_COUNT:
+                    n_sig_c = int(np.count_nonzero(c_abs_s >= sig_thresh))
+                    if (
+                        n_sig_g >= _COLLAPSE_MIN_SIZE
+                        and n_sig_c / n_sig_g < _COLLAPSE_MIN_SIG_RATIO
+                    ):
+                        res.fail(
+                            path,
+                            f"too many nonzero entries collapsed ({n_sig_c} of {n_sig_g} remain)",
+                        )
+                        return
 
 
 def _walk(
@@ -846,8 +859,11 @@ _LEGACY_STOCHASTIC_MD = re.compile(r"(?:^|/)lagrangian/moleculeCloud/")
 _LEGACY_PROC_LEVEL = re.compile(
     r"(?:^|/)processor\d+/(?:.+/)?polyMesh/(?:point|cell)Level(?:\.gz)?/"
 )
-_LEGACY_REDIST_FLUX = re.compile(
-    r"(?:^|/)(?:phi|meshPhi|alphaPhi0\.water)/internalField#3$"
+_LEGACY_REDIST_FLUX = frozenset(
+    {
+        "background/8.92992e-05/alphaPhi0.water/internalField#3",
+        "background/8.92992e-05/phi/internalField#3",
+    }
 )
 _LEGACY_VOLATILE_SKELETON = re.compile(
     r"(?:"
@@ -885,7 +901,7 @@ def is_valid_tolerance_key(key: str, tol: float) -> bool:
         return True
     if tol <= 1e-12:
         return True
-    if _LEGACY_REDIST_FLUX.search(key) and tol <= 1e-3:
+    if key in _LEGACY_REDIST_FLUX and tol <= 1e-3:
         return True
     if _LEGACY_STOCHASTIC_MD.search(key) or _LEGACY_PROC_LEVEL.search(key):
         return True
@@ -922,6 +938,17 @@ def is_valid_masked_key(key: str) -> bool:
         return False
     prefix, sg = _split_masked_prefix(base)
     return is_volatile_legacy_line_key(prefix, sg)
+
+
+def _is_printed_list_count(lits: list[str], idx: int, num: ff.Num) -> bool:
+    """True when printed numeric token `idx` is an OpenFOAM sized-list count like `1((...))` or `4{0}`."""
+    if _parse_struct_int(num) is None:
+        return False
+    after = lits[idx + 1]
+    if not after.startswith(("(", "{")):
+        return False
+    before = lits[idx]
+    return not before or before[-1] in " \t(:[=,"
 
 
 def compare_lines(
@@ -984,6 +1011,13 @@ def compare_lines(
                 xmol_masked_line = True
             g = ff.Num(float(tg), tg)
             c = ff.Num(float(tc), tc)
+            if not calibrating and _is_printed_list_count(lg_lits, k, g):
+                g_count = _parse_struct_int(g)
+                c_count = _parse_struct_int(c)
+                if c_count is None or c_count != g_count:
+                    res.fail(f"{prefix}line {n}", f"expected {lg!r}, got {lc!r}")
+                    break
+                continue
             sub = Result()
             _walk(key, g, c, tols, sub, calibrating)
             for p, d in sub.spreads.items():
@@ -1012,13 +1046,16 @@ def compare_lines(
             )
             return res
         if len(xmol_gold) >= 4:
-            g_std = float(g_arr.std())
-            c_std = float(c_arr.std())
-            if g_std > 1e-6 and (c_std < 0.25 * g_std or c_std > 2.5 * g_std):
-                res.fail(
-                    prefix,
-                    f"stochastic .xmol coordinate spread out of range (std ratio {c_std / g_std:.3g})",
-                )
+            g_axis_std = g_arr.std(axis=0)
+            c_axis_std = c_arr.std(axis=0)
+            for axis_name, gs, cs in zip(("x", "y", "z"), g_axis_std, c_axis_std):
+                if gs > 1e-6 and (cs < 0.25 * gs or cs > 2.5 * gs):
+                    res.fail(
+                        prefix,
+                        f"stochastic .xmol {axis_name}-coordinate spread out of range "
+                        f"(std ratio {cs / gs:.3g})",
+                    )
+                    return res
     return res
 
 

@@ -1475,10 +1475,47 @@ def test_aud001_compare_lines_occurrence_indexed_and_legacy_compat(
         xmol_tols,
         prefix="0/lagrangian/moleculeCloud.xmol:",
     ).ok
-    # Collapsed all-zero coordinates MUST fail!
+    # Collapsed all-zero AND identical nonzero coordinates MUST fail (AUD-010 / GRADE-01)!
     assert not C.compare_lines(
         xmol_gold,
         ["H 0 0 0"] * 4,
+        xmol_tols,
+        prefix="0/lagrangian/moleculeCloud.xmol:",
+    ).ok
+    assert not C.compare_lines(
+        xmol_gold,
+        ["H 0.1 0.3 0.5"] * 4,
+        xmol_tols,
+        prefix="0/lagrangian/moleculeCloud.xmol:",
+    ).ok
+    # Collapsing just one varying axis (z) while keeping x, y spread MUST fail!
+    assert not C.compare_lines(
+        xmol_gold,
+        [
+            "H 0.1 0.2 0.3",
+            "H 0.4 0.5 0.3",
+            "H 0.2 0.6 0.3",
+            "H 0.5 0.1 0.3",
+        ],
+        xmol_tols,
+        prefix="0/lagrangian/moleculeCloud.xmol:",
+    ).ok
+    # Naturally flat 2D domain (z constant in reference) MUST pass!
+    xmol_flat_z = [
+        "H 0.1 0.2 0.05",
+        "H 0.4 0.5 0.05",
+        "H 0.2 0.6 0.05",
+        "H 0.5 0.1 0.05",
+    ]
+    xmol_flat_z_reseed = [
+        "H 0.35 0.25 0.05",
+        "H 0.15 0.55 0.05",
+        "H 0.45 0.15 0.05",
+        "H 0.20 0.45 0.05",
+    ]
+    assert C.compare_lines(
+        xmol_flat_z,
+        xmol_flat_z_reseed,
         xmol_tols,
         prefix="0/lagrangian/moleculeCloud.xmol:",
     ).ok
@@ -1683,7 +1720,22 @@ def test_aud001_compare_lines_occurrence_indexed_and_legacy_compat(
     with pytest.raises(EvaluationError, match="ambiguous legacy masked key"):
         V.load_tests(ds)
 
-    # Valid sparse, sub-epsilon, flux, stochastic MD, and decomposed mesh-level tolerances load cleanly.
+    # Generic unindexed flux tolerance is rejected; per-index flux calibration is required.
+    (ds / "tests.jsonl").write_text(
+        json.dumps(
+            {
+                **base_entry,
+                "masked": [],
+                "tolerances": {"0.008/phi/internalField#3": 2e-4},
+            }
+        )
+        + "\n"
+    )
+    with pytest.raises(EvaluationError, match="overly broad legacy tolerance"):
+        V.load_tests(ds)
+
+    # Valid sparse, sub-epsilon, pinned legacy redist flux, stochastic MD, and decomposed
+    # mesh-level tolerances load cleanly.
     (ds / "tests.jsonl").write_text(
         json.dumps(
             {
@@ -1691,9 +1743,10 @@ def test_aud001_compare_lines_occurrence_indexed_and_legacy_compat(
                 "masked": [],
                 "tolerances": {
                     "0/T/internalField#3@0": 100.0,
+                    "0.008/phi/internalField#3@0": 2e-4,
                     "out.txt:p = ##1#0": 10.0,
                     "0/p/internalField#3": 1e-14,
-                    "0.008/phi/internalField#3": 2e-4,
+                    "background/8.92992e-05/phi/internalField#3": 2.783e-4,
                     "0/lagrangian/moleculeCloud/v/-#1": 14000.0,
                     "processor0/constant/polyMesh/pointLevel/-#1": 10.0,
                 },
@@ -2120,3 +2173,111 @@ def test_aud002_unsupported_binary_widths_raise_parse_error_and_fail_stdin_clean
     res_huge = C.compare_file(ref_set, tmp_path / "hugeSet")
     assert not res_huge.ok
     assert "exact list count" in res_huge.mismatches[0]
+
+
+def test_aud007_sparse_calibrated_fields_reject_flat_reverse_small_and_zero(
+    tmp_path: Path,
+) -> None:
+    """AUD-007 / GRADE-01: Sparse calibrated fields (n_sig < 4) must still fail on zeroing,
+    flattening, sign inversion, or norm collapse/inflation; calibrated flux fields keep stable
+    positions exact."""
+    prefix = "background/8.92992e-05/phi"
+    key = f"{prefix}/internalField#3"
+    assert C.is_valid_tolerance_key(key, 0.00025)
+    assert not C.is_valid_tolerance_key("0/phi/internalField#3", 0.00025)
+
+    hdr = (
+        b"FoamFile {format binary; class surfaceScalarField; object phi;} "
+        b"internalField nonuniform List<scalar> 1000("
+    )
+    g = np.zeros(1000, dtype=np.float64)
+    g[:3] = (1e-4, -1e-4, 1e-4)
+    gold = tmp_path / "gold"
+    gold.write_bytes(hdr + g.tobytes() + b");")
+
+    assert C.compare_file(gold, gold, {key: 0.00025}, prefix=prefix).ok
+    for name, arr in (
+        ("zero", g * 0.0),
+        ("flat", np.full(1000, 1e-7, dtype=np.float64)),
+        ("flat_norm_match", np.full(1000, 3e-7, dtype=np.float64)),
+        ("reverse", -g),
+        ("small", g * 0.001),
+        ("big", g * 3.0),
+    ):
+        cand = tmp_path / name
+        cand.write_bytes(hdr + arr.tobytes() + b");")
+        res = C.compare_file(gold, cand, {key: 0.00025}, prefix=prefix)
+        assert not res.ok, f"sparse calibrated field variant {name!r} must fail"
+
+    # Calibrating a flux field with only index 0 varying emits a per-index key and rejects
+    # any single changed stable flux position.
+    g2 = g.copy()
+    g2[0] = 1.2e-4
+    cal_file = tmp_path / "cal"
+    cal_file.write_bytes(hdr + g2.tobytes() + b");")
+    spreads = C.compare_file(gold, cal_file, prefix="0/phi", calibrating=True).spreads
+    tols = {k: 10.0 * v for k, v in spreads.items()}
+    assert "0/phi/internalField#3@0" in tols
+    assert "0/phi/internalField#3" not in tols
+    stable_bad = g.copy()
+    stable_bad[50] = 1e-5
+    bad_file = tmp_path / "stable_bad"
+    bad_file.write_bytes(hdr + stable_bad.tobytes() + b");")
+    assert not C.compare_file(gold, bad_file, tols, prefix="0/phi").ok
+
+
+def test_aud010_xmol_per_axis_spread_rejects_coincident_atoms(tmp_path: Path) -> None:
+    """AUD-010: Masked .xmol validation measures per-axis dispersion so coincident atoms at
+    nonzero (x, y, z) and single-axis collapses fail while legitimate reseedings pass."""
+    from types import SimpleNamespace as NS
+
+    from verifier import recorded as R
+
+    p = "positions.xmol"
+    masked = [f"{p}:Ar # # ##{i}" for i in range(3)]
+    g_rows = [
+        f"Ar {x}.0 {y}.0 {z}.0" for x in range(10) for y in range(10) for z in range(10)
+    ]
+    gold = tmp_path / "gold.xmol"
+    gold.write_text("1000\nAr\n" + "\n".join(g_rows) + "\n")
+    before = tmp_path / "before"
+    before.mkdir()
+
+    def run_case(name: str, rows: list[str]) -> dict[str, bool]:
+        after = tmp_path / f"after_{name}"
+        after.mkdir()
+        (after / p).write_text("1000\nAr\n" + "\n".join(rows) + "\n")
+        rec = R.Record(
+            {"root": "/tmp/case", "host": "foo"},
+            {},
+            {p: str(gold)},
+            set(),
+            0,
+            "",
+            "",
+            str,
+        )
+        run = NS(
+            rec=rec,
+            root=str(after),
+            before=str(before),
+            home="/home/test",
+            out=b"",
+            err=b"",
+            rc=0,
+            timed_out=False,
+        )
+        return {k: v.ok for k, v in R.check(run, masked=masked).items()}
+
+    # Probe #15: all 1000 atoms collapsed to a single nonzero point MUST fail!
+    assert run_case("coincident", ["Ar 2.0 5.0 8.0"] * 1000)[f"file {p}"] is False
+    # Single-axis collapse (z collapsed to 5.0) MUST fail!
+    flat_z = [
+        f"Ar {x}.0 {y}.0 5.0" for x in range(10) for y in range(10) for _ in range(10)
+    ]
+    assert run_case("collapsed_z", flat_z)[f"file {p}"] is False
+    # Legitimate 3D reseeding in the same box MUST pass!
+    rng = np.random.default_rng(42)
+    pts = rng.uniform(0.0, 9.0, size=(1000, 3))
+    reseed = [f"Ar {x:.4f} {y:.4f} {z:.4f}" for x, y, z in pts]
+    assert run_case("reseed", reseed)[f"file {p}"] is True

@@ -890,3 +890,28 @@ def test_structural_list_counts_must_be_exact_integers(tmp_path: Path) -> None:
     tref.write_text(dhdr + "table ((0 (1 2 3)) (1 (4 5 6)));\n")
     tok.write_text(dhdr + "table ((0 (1 2 3)) (1.0 (4 5 6)));\n")
     assert C.compare_file(tref, tok).ok
+
+
+def test_grade06_printed_sized_list_counts_require_exact_integers() -> None:
+    """GRADE-06: Printed sized-list counts (such as setSet box counts and nested printed lists)
+    require exact integer tokens while coordinates inside the list retain float tolerance."""
+    ref = ["    boxes 1((0 0 0) (0.04 0.04 0.01))"]
+    assert C.compare_lines(ref, ref).ok
+    # Coordinate rounding (1 ULP in 0.04) still passes when count is exact integer 1.
+    assert C.compare_lines(ref, ["    boxes 1((0 0 0) (0.05 0.04 0.01))"]).ok
+    # Non-integer or mismatched count tokens MUST fail!
+    for bad in (
+        "    boxes 1.0((0 0 0) (0.04 0.04 0.01))",
+        "    boxes 1.00001((0 0 0) (0.04 0.04 0.01))",
+        "    boxes 1e0((0 0 0) (0.04 0.04 0.01))",
+        "    boxes 2((0 0 0) (0.04 0.04 0.01))",
+        f"    boxes {'9' * 5000}((0 0 0) (0.04 0.04 0.01))",
+    ):
+        assert not C.compare_lines(ref, [bad]).ok, f"expected failure for {bad!r}"
+
+    # Nested printed sized lists and uniform braced counts also enforce exact integers.
+    nested_ref = ["2(4(0 1 2 3) 4(4 5 6 7))", "5{0.12}"]
+    assert C.compare_lines(nested_ref, ["2(4(0 1 2 3) 4(4 5 6 7))", "5{0.13}"]).ok
+    assert not C.compare_lines(nested_ref, ["2(4.0(0 1 2 3) 4(4 5 6 7))", "5{0.12}"]).ok
+    assert not C.compare_lines(nested_ref, ["2(4e0(0 1 2 3) 4(4 5 6 7))", "5{0.12}"]).ok
+    assert not C.compare_lines(nested_ref, ["2(4(0 1 2 3) 4(4 5 6 7))", "5.0{0.12}"]).ok

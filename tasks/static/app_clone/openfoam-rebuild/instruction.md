@@ -37,9 +37,10 @@ executable file installed in `/opt/openfoam/platforms/*/bin` and directly in `/o
 as `.pyc` files and `__pycache__` directories) and the `/app/rebuild/bin` directory are cleared
 before `compile.sh` runs, so keep all source files outside `/app/rebuild/bin`. Keep source and
 run-time data files uncompressed or in standard unencrypted `tar`, `zip`, `gzip`, `bzip2`, `xz`, or
-`zstd` archives (at most three levels deep and 4 GiB unpacked in total, including archive headers,
-padding, and metadata), using regular files, directories, links, standard POSIX PAX metadata and
-plain UTF-8 comments (up to 64 KiB each) without sparse members or custom extended attributes; `7z`,
+`zstd` archives (at most three levels deep and 4 GiB unpacked in total, counting each archive
+header, padding, metadata region, and unpacked payload once), using regular files, directories,
+links, standard POSIX PAX metadata (bounded by the overall archive budget) and plain UTF-8 comments
+(up to 64 KiB each) without sparse members or custom extended attributes; `7z`,
 `rar`, and other unsupported or unreadable archive formats are not accepted. Any symbolic links
 inside `/app/rebuild` must resolve within `/app/rebuild`.
 
@@ -65,11 +66,13 @@ point or exponent) — structural list counts must always be exact integers. Num
 in binary OpenFOAM files may differ by 1e-12 times the largest number in their list; other binary
 files must match byte for byte. Printed numbers and run-time CPU timing logs (such as TDAC and
 optimisation cost files) that vary between identical runs of OpenFOAM are ignored. Stochastic
-molecular-dynamics coordinate dumps (`.xmol`) must remain finite and within the expected domain
-distribution. Numbers in its data files that vary between identical runs may differ by up to ten
-times that variation, provided calibrated arrays preserve overall magnitude, variation and
-orientation rather than collapsing to zero, a constant or an inverted distribution or inflating to
-an unrelated scale. In decomposed mesh level
+molecular-dynamics coordinate dumps (`.xmol`) must remain finite, stay within the expected domain
+bounding box, and preserve per-axis coordinate spread along every non-flat axis. Numbers in data
+files that vary between identical runs may differ by up to ten times that variation (tracked per
+entry on calibrated fields, or across verified stochastic molecular-dynamics clouds, parallel
+redistributed fluxes, and sub-`1e-12` numerical roundoff), provided calibrated arrays preserve
+overall magnitude, variation and orientation rather than collapsing to zero, a constant or an
+inverted distribution or inflating to an unrelated scale. In decomposed mesh level
 files (`pointLevel` and `cellLevel`), entries mapped to valid parent-mesh indices by the
 corresponding processor addressing must match exactly, while unmapped entries only need valid
 integer labels. Each run must finish within 30 times the installed program's runtime, with a minimum

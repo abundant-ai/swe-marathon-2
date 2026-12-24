@@ -99,9 +99,14 @@ def replay(
         res = R.check(run, test.tolerances, test.masked)
     finally:
         run.close()
-    # A check counts only if the run also exits and changes files as OpenFOAM did: the dataset
-    # drops the exit and files checks a do-nothing program passes, not the requirement.
-    gate = next((f"{n}: {res[n].mismatches[0]}" for n in GATES if not res[n].ok), None)
+    # Every check omitted from `test.checks` was dropped only because a do-nothing program
+    # passed it (exit 0, no file delta, empty stdout/stderr, or unchanged output file), not
+    # because the requirement was waived. Keep those omitted checks as gates alongside GATES.
+    kept = set(test.checks)
+    gate_order = list(GATES) + [n for n in res if n not in GATES and n not in kept]
+    gate = next(
+        (f"{n}: {res[n].mismatches[0]}" for n in gate_order if not res[n].ok), None
+    )
     out = {}
     for n in test.checks:
         if n not in res:

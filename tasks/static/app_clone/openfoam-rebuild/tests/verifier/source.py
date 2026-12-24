@@ -540,6 +540,7 @@ def _read_gzip(
                     upstream,
                     budget,
                     depth,
+                    charge=False,
                 )
         if flg & 0x08:  # FNAME
             nul = data.find(b"\x00", off)
@@ -555,6 +556,7 @@ def _read_gzip(
                     budget,
                     depth,
                     reject_nonempty=True,
+                    charge=False,
                 )
         if flg & 0x10:  # FCOMMENT
             nul = data.find(b"\x00", off)
@@ -569,7 +571,16 @@ def _read_gzip(
                     upstream,
                     budget,
                     depth,
+                    charge=False,
                 )
+        if flg & 0x02:  # FHCRC
+            if off + 2 > n:
+                raise EOFError("truncated gzip FHCRC")
+            off += 2
+        if off + 8 > n:
+            raise EOFError("truncated gzip member")
+        budget.take((off - pos) + 8)
+        limit = min(limit, budget.left + 1)
         if total >= limit:
             raise _Found("opaque", name)
         z = zlib.decompressobj(zlib.MAX_WBITS | 16)
@@ -925,13 +936,27 @@ def _parse_gzip_fextra_subfields(extra: bytes) -> list[bytes] | None:
 
 
 def _scan_gzip_fextra(
-    name: str, extra: bytes, upstream: set[str], budget: _Budget, depth: int
+    name: str,
+    extra: bytes,
+    upstream: set[str],
+    budget: _Budget,
+    depth: int,
+    *,
+    charge: bool = True,
 ) -> None:
     """Allow clean RFC 1952 FEXTRA metadata (up to the uint16 XLEN bound); reject suspicious payloads."""
     if not extra:
         return
     try:
-        _scan_aux_bytes(name, extra, upstream, budget, depth, reject_nonempty=False)
+        _scan_aux_bytes(
+            name,
+            extra,
+            upstream,
+            budget,
+            depth,
+            reject_nonempty=False,
+            charge=charge,
+        )
     except _Found as found:
         if found.kind == "copy":
             raise
@@ -947,7 +972,13 @@ def _scan_gzip_fextra(
                 continue
             try:
                 _scan_aux_bytes(
-                    name, payload, upstream, budget, depth, reject_nonempty=False
+                    name,
+                    payload,
+                    upstream,
+                    budget,
+                    depth,
+                    reject_nonempty=False,
+                    charge=False,
                 )
             except _Found as found:
                 if found.kind == "copy":
@@ -966,6 +997,44 @@ def _scan_gzip_fextra(
         raise _Found("opaque", name)
 
 
+def _scan_text_metadata(
+    name: str,
+    raw: bytes,
+    upstream: set[str],
+    budget: _Budget,
+    depth: int,
+    *,
+    charge: bool = True,
+    max_bytes: int | None = None,
+) -> None:
+    """Validate clean UTF-8 archive metadata while screening for copies, binaries,
+    embedded archives, NUL bytes, control characters, and optional length limits."""
+    if not raw:
+        return
+    try:
+        _scan_aux_bytes(
+            name,
+            raw,
+            upstream,
+            budget,
+            depth,
+            reject_nonempty=False,
+            charge=charge,
+        )
+    except _Found as found:
+        if found.kind == "copy":
+            raise
+        raise _Found("opaque", name) from None
+    if (max_bytes is not None and len(raw) > max_bytes) or b"\x00" in raw:
+        raise _Found("opaque", name)
+    try:
+        decoded = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise _Found("opaque", name) from None
+    if any((ord(ch) < 32 and ch not in "\t\n\r") or ord(ch) == 127 for ch in decoded):
+        raise _Found("opaque", name)
+
+
 def _scan_text_comment(
     name: str,
     comment: bytes,
@@ -977,30 +1046,15 @@ def _scan_text_comment(
 ) -> None:
     """Allow clean UTF-8 metadata comments up to 64 KiB while screening for copies, binaries,
     embedded archives, NUL bytes, control characters, or oversized payloads."""
-    if not comment:
-        return
-    try:
-        _scan_aux_bytes(
-            name,
-            comment,
-            upstream,
-            budget,
-            depth,
-            reject_nonempty=False,
-            charge=charge,
-        )
-    except _Found as found:
-        if found.kind == "copy":
-            raise
-        raise _Found("opaque", name) from None
-    if len(comment) > _MAX_COMMENT_BYTES or b"\x00" in comment:
-        raise _Found("opaque", name)
-    try:
-        decoded = comment.decode("utf-8")
-    except UnicodeDecodeError:
-        raise _Found("opaque", name) from None
-    if any((ord(ch) < 32 and ch not in "\t\n\r") or ord(ch) == 127 for ch in decoded):
-        raise _Found("opaque", name)
+    _scan_text_metadata(
+        name,
+        comment,
+        upstream,
+        budget,
+        depth,
+        charge=charge,
+        max_bytes=_MAX_COMMENT_BYTES,
+    )
 
 
 def _scan_zip_comment(
@@ -1110,9 +1164,19 @@ def _check_pax_headers(
 ) -> None:
     for key, val in headers.items():
         raw = val.encode("utf-8", "surrogateescape")
-        if key == "comment" or key in _SAFE_PAX_KEYS:
+        if key == "comment":
             _scan_text_comment(
                 f"{name}#pax:{key}", raw, upstream, budget, depth, charge=charge
+            )
+        elif key in _SAFE_PAX_KEYS:
+            _scan_text_metadata(
+                f"{name}#pax:{key}",
+                raw,
+                upstream,
+                budget,
+                depth,
+                charge=charge,
+                max_bytes=None,
             )
         else:
             _scan_aux_bytes(

@@ -680,3 +680,28 @@ else:
             assert vres.metrics["reward"] == pytest.approx(0.9)
         finally:
             runner.CHECKS = orig_checks
+
+
+def test_grade07_omitted_empty_stderr_and_file_checks_gate_retained_checks(
+    dataset: tuple[Path, dict],
+) -> None:
+    """GRADE-07: Checks dropped from test.checks because a do-nothing program passed them
+    (such as empty stderr or unchanged files) still gate retained checks like stdout."""
+    # Clean stdout-only record passes when stderr stays empty and out.txt matches.
+    assert failing(replay(dataset, GOOD, checks=("stdout",))) == set()
+
+    # Matching stdout + unexpected warning on omitted empty stderr MUST fail stdout.
+    res_err = replay(
+        dataset, GOOD + "echo 'unexpected warning' >&2\n", checks=("stdout",)
+    )
+    assert failing(res_err) == {"stdout"}
+    assert res_err["stdout"][1].startswith("stderr:")
+
+    # Matching stdout + wrong content in an omitted output file MUST fail stdout.
+    res_file = replay(dataset, "V=1.30; " + GOOD, checks=("stdout",))
+    assert failing(res_file) == {"stdout"}
+    assert res_file["stdout"][1].startswith("file out.txt:")
+
+    # When both stdout and file out.txt are retained, wrong out.txt still fails only file out.txt.
+    res_kept = replay(dataset, "V=1.30; " + GOOD, checks=("stdout", "file out.txt"))
+    assert failing(res_kept) == {"file out.txt"}

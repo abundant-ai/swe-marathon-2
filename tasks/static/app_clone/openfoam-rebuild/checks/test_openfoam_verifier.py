@@ -2493,3 +2493,97 @@ def test_prepare_source_xz_stream_padding_and_small_clean_gzip_fextra(
         (app / "bad.gz").write_bytes(blob)
         rej = S.prepare_source(app)
         assert rej is not None and expected_msg in rej, label
+
+
+def test_align01_archive_budget_exact_and_pax_noncomment_fields(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ALIGN-01: Gzip header/FEXTRA/FCOMMENT/FHCRC/trailer + payload, ZIP, and PAX tar charge
+    each byte once; standard non-comment PAX fields are bounded by the archive budget rather
+    than the 64 KiB comment limit."""
+    import zlib
+
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text("")
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
+
+    # 1. Gzip with FEXTRA subfield (4096 B payload + 4 B subfield header), FCOMMENT, and FHCRC.
+    payload = b"hello-openfoam" * 10
+    sub_payload = b"x" * 4096
+    extra = b"AB" + struct.pack("<H", len(sub_payload)) + sub_payload
+    comment = b"clean utf8 comment"
+    base_gz = gzip.compress(payload)
+    # Build RFC 1952 member with FEXTRA (0x04) + FCOMMENT (0x10) + FHCRC (0x02).
+    hdr_body = (
+        b"\x1f\x8b\x08"
+        + bytes([0x04 | 0x10 | 0x02])
+        + b"\x00\x00\x00\x00\x00\xff"
+        + struct.pack("<H", len(extra))
+        + extra
+        + comment
+        + b"\x00"
+    )
+    hcrc = struct.pack("<H", zlib.crc32(hdr_body) & 0xFFFF)
+    gz_blob = hdr_body + hcrc + base_gz[10:]
+    # Exact 1x cost: header (including FHCRC) + 8-byte trailer + decompressed payload.
+    exact_gz_cost = len(hdr_body) + 2 + 8 + len(payload)
+
+    b_exact = S._Budget(exact_gz_cost)
+    assert S._scan_archive("m.gz", gz_blob, set(), b_exact, 0) is None
+    assert b_exact.left == 0
+
+    b_short = S._Budget(exact_gz_cost - 1)
+    with pytest.raises(S._Found) as exc_gz:
+        S._scan_archive("m.gz", gz_blob, set(), b_short, 0)
+    assert exc_gz.value.kind == "opaque"
+
+    # 2. ZIP exact budget vs 1 byte short (comment + headers + payload charged once).
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.comment = b"zip archive comment"
+        info = zipfile.ZipInfo("src.txt")
+        info.comment = b"entry comment"
+        z.writestr(info, payload)
+    zip_blob = zbuf.getvalue()
+    probe_b = S._Budget(10**6)
+    assert S._scan_archive("m.zip", zip_blob, set(), probe_b, 0) is None
+    exact_zip_cost = 10**6 - probe_b.left
+    b_zip_ok = S._Budget(exact_zip_cost)
+    assert S._scan_archive("m.zip", zip_blob, set(), b_zip_ok, 0) is None
+    assert b_zip_ok.left == 0
+    with pytest.raises(S._Found):
+        S._scan_archive("m.zip", zip_blob, set(), S._Budget(exact_zip_cost - 1), 0)
+
+    # 3. Standard non-comment PAX field (> 64 KiB path) passes within overall archive budget,
+    # while > 64 KiB PAX comment still fails, and tar budget is exact to the byte.
+    long_path = "/".join(["d" * 200] * 340) + "/ok.txt"
+    assert len(long_path.encode()) > 65536
+    tbuf = io.BytesIO()
+    with tarfile.open(fileobj=tbuf, mode="w", format=tarfile.PAX_FORMAT) as t:
+        ti = tarfile.TarInfo(long_path)
+        ti.size = len(payload)
+        t.addfile(ti, io.BytesIO(payload))
+    pax_tar = tbuf.getvalue()
+    exact_tar_cost = len(pax_tar)
+    b_tar_ok = S._Budget(exact_tar_cost)
+    assert S._scan_archive("m.tar", pax_tar, set(), b_tar_ok, 0) is None
+    assert b_tar_ok.left == 0
+    with pytest.raises(S._Found):
+        S._scan_archive("m.tar", pax_tar, set(), S._Budget(exact_tar_cost - 1), 0)
+
+    # Oversized (> 64 KiB) PAX comment still rejects.
+    tbuf_c = io.BytesIO()
+    with tarfile.open(
+        fileobj=tbuf_c,
+        mode="w",
+        format=tarfile.PAX_FORMAT,
+        pax_headers={"comment": "c" * 65537},
+    ) as t:
+        ti = tarfile.TarInfo("ok.txt")
+        ti.size = len(payload)
+        t.addfile(ti, io.BytesIO(payload))
+    with pytest.raises(S._Found):
+        S._scan_archive(
+            "bad_comment.tar", tbuf_c.getvalue(), set(), S._Budget(10**7), 0
+        )
