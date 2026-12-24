@@ -12822,3 +12822,82 @@ def test_oracle_easyeda_edge_cuts_arc_seam_healing(tmp_path: Path):
         C.compare_invariant_file(healed_b, str(p), "out/board.kicad_pcb", "/e", "/g")
         is not None
     )
+
+    # Codex lock-check regression #1: closed Edge.Cuts arcs already touching vertical
+    # gr_lines at (1.96, 0) and (2.04, 0) MUST NOT be snapped together to (2.0, 0).
+    def _board_with_lines(x_left: float, x_right: float) -> bytes:
+        return (
+            '(kicad_pcb (version 20241229) (layers (0 "F.Cu" signal) (44 "Edge.Cuts" user)) '
+            '(net 0 "")\n'
+            '  (gr_line (start 1.96 0) (end 1.96 -5) (stroke (width 0.254) (type default)) (layer "Edge.Cuts"))\n'
+            '  (gr_line (start 2.04 0) (end 2.04 -5) (stroke (width 0.254) (type default)) (layer "Edge.Cuts"))\n'
+            f'  (gr_arc (start 0 0) (mid 0.98 0.5) (end {x_left:.6f} 0) (stroke (width 0.254) (type default)) (layer "Edge.Cuts"))\n'
+            f'  (gr_arc (start {x_right:.6f} 0) (mid 3.02 0.5) (end 4 0) (stroke (width 0.254) (type default)) (layer "Edge.Cuts"))\n'
+            ")\n"
+        ).encode()
+
+    p.write_bytes(_board_with_lines(2.0, 2.0))
+    assert (
+        C.compare_invariant_file(
+            _board_with_lines(1.96, 2.04), str(p), "out/board.kicad_pcb", "/e", "/g"
+        )
+        is not None
+    )
+
+
+def test_codex_lock_check_zone_layers_and_collinear_creepage():
+    """Codex lock-check regressions #2 and #3:
+    - An F.Cu-only GND zone must reject `Zone [GND] on F.Cu, B.Cu` (fabricated extra layer),
+      while a genuine F.Cu+B.Cu zone accepts it.
+    - Collinear 0.1 mm tracks without a cutout (`d_island == actual == 0.2 mm`) must reject
+      substituting outer tracks (`d = 2.2 mm`) for the actual inner creepage pair."""
+    u_z1 = "aaaaaaaa-1111-4111-8111-111111111111"
+    u_z2 = "bbbbbbbb-2222-4222-8222-222222222222"
+    board_txt = (
+        "(kicad_pcb (version 20260101)\n"
+        '  (layers (0 "F.Cu" signal) (2 "B.Cu" signal))\n'
+        '  (net 0 "") (net 1 "GND") (net 2 "A") (net 3 "B")\n'
+        f'  (zone (net "GND") (layer "F.Cu") (uuid "{u_z1}")\n'
+        "    (polygon (pts (xy 0 0) (xy 10 0) (xy 10 10) (xy 0 10)))\n"
+        '    (filled_polygon (layer "F.Cu") (pts (xy 1 1) (xy 9 1) (xy 9 9) (xy 1 9))))\n'
+        f'  (zone (net "GND") (layers "F.Cu" "B.Cu") (uuid "{u_z2}")\n'
+        "    (polygon (pts (xy 20 0) (xy 30 0) (xy 30 10) (xy 20 10)))\n"
+        '    (filled_polygon (layer "F.Cu") (pts (xy 21 1) (xy 29 1) (xy 29 9) (xy 21 9))))\n'
+        '  (segment (start 0 1) (end 1 1) (width 0.1) (layer "F.Cu") (net "A"))\n'
+        '  (segment (start 1 1) (end 2 1) (width 0.1) (layer "F.Cu") (net "A"))\n'
+        '  (segment (start 2.3 1) (end 3.3 1) (width 0.1) (layer "F.Cu") (net "B"))\n'
+        '  (segment (start 3.3 1) (end 4.3 1) (width 0.1) (layer "F.Cu") (net "B"))\n'
+        ")\n"
+    )
+    ctx = N.build_report_context(boards=[("b.kicad_pcb", board_txt)])
+    assert ctx is not None
+    board = ctx.select_board("b.kicad_pcb")
+    assert board is not None
+
+    # Regression #2: F.Cu-only zone rejects fabricated extra B.Cu layer; F.Cu+B.Cu zone accepts
+    assert (
+        N.resolve_board_item(
+            "Zone [GND] on F.Cu, B.Cu", 5.0, 5.0, u_z1, "unconnected_items", board
+        )
+        is None
+    )
+    assert N.resolve_board_item(
+        "Zone [GND] on F.Cu", 5.0, 5.0, u_z1, "unconnected_items", board
+    ) == ("zone_poly", 0)
+    assert N.resolve_board_item(
+        "Zone [GND] on F.Cu and B.Cu", 25.0, 5.0, u_z2, "unconnected_items", board
+    ) == ("zone_poly", 1)
+
+    # Regression #3: Collinear tracks with no cutout (d_island == actual == 0.2 mm) reject
+    # outer tracks (d_pair = 2.2 mm)
+    desc = "[creepage]: Creepage violation (rule 'c1' creepage 0.5000 mm; actual 0.2000 mm)"
+    inner = [
+        ("Track [A] on F.Cu, length 1.0000 mm", 1.5, 1.0, None),
+        ("Track [B] on F.Cu, length 1.0000 mm", 2.8, 1.0, None),
+    ]
+    outer = [
+        ("Track [A] on F.Cu, length 1.0000 mm", 0.5, 1.0, None),
+        ("Track [B] on F.Cu, length 1.0000 mm", 3.8, 1.0, None),
+    ]
+    assert N.creepage_pair_matches(inner, inner, desc, desc, ctx, "b.kicad_pcb")
+    assert not N.creepage_pair_matches(inner, outer, desc, desc, ctx, "b.kicad_pcb")

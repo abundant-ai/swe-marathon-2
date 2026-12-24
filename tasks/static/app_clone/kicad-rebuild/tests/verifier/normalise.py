@@ -3155,7 +3155,12 @@ def resolve_board_item(
         for idx, zp in enumerate(board.zone_polys):
             if net is not None and zp.net != net:
                 continue
-            if stated_cu and not (stated_cu & zp.layers):
+            parent_layers = (
+                board.zones[zp.zone_idx].layers
+                if 0 <= zp.zone_idx < len(board.zones)
+                else zp.layers
+            )
+            if stated_cu and not stated_cu.issubset(parent_layers):
                 continue
             if uid is not None and zp.uuid is not None and zp.uuid != uid:
                 continue
@@ -3164,7 +3169,7 @@ def resolve_board_item(
         for idx, z in enumerate(board.zones):
             if net is not None and z.net != net:
                 continue
-            if stated_cu and not (stated_cu & z.layers):
+            if stated_cu and not stated_cu.issubset(z.layers):
                 continue
             if uid is not None and z.uuid is not None and z.uuid != uid:
                 continue
@@ -3763,10 +3768,13 @@ def creepage_pair_matches(
     d_min = _copper_items_min_dist(g_prims0, g_prims1)
     max_allowed = min(bounds) + 0.02
     if d_min > max_allowed:
-        # KiCad's creepage engine may name any representative copper item from each of
-        # the two violating copper islands (e.g. an adjacent track segment on the same
-        # connected island). When both pairs resolve to the exact same copper-island pair,
-        # verify that those two copper islands themselves come within `max_allowed`.
+        # On boards with slots/cutouts where creepage paths wrap around board edges
+        # (`d_island < actual`), KiCad's creepage solver merges each copper island into
+        # a polygon and may report any representative item from each violating island.
+        # Only allow the island-level fallback when both pairs resolve to the exact same
+        # copper-island pair AND either the creepage path is strictly longer than direct
+        # Euclidean island separation (`d_island < g_act - 0.02`) or the trusted expected
+        # pair itself is already a non-closest island representative.
         if (
             ec0 is None
             or ec1 is None
@@ -3791,6 +3799,10 @@ def creepage_pair_matches(
 
         d_island = _copper_items_min_dist(_island_prims(gc0), _island_prims(gc1))
         if d_island > max_allowed:
+            return False
+        d_exp = _copper_items_min_dist(e_prims0, e_prims1)
+        is_cutout_creepage = g_act is not None and d_island < g_act - 0.02
+        if not (is_cutout_creepage or d_exp > max_allowed):
             return False
 
     # Candidate endpoints must also remain within local physical proximity of the expected

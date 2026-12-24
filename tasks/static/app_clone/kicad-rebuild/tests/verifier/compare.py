@@ -1715,35 +1715,42 @@ _EASYEDA_OUTLINE_SNAP_TOL = 0.1  # mm tolerance for KiCad EasyEDA Edge.Cuts seam
 
 def _snap_edge_cuts_arc_seams(
     vecs: list[tuple[float, ...]],
+    other_edge_pts: tuple[tuple[float, float], ...] = (),
 ) -> list[tuple[float, ...]]:
     """Canonically close open mutual-nearest-neighbor `Edge.Cuts` arc seams within
     `_EASYEDA_OUTLINE_SNAP_TOL` to their pairwise midpoint, matching KiCad's
     order-dependent EasyEDA board-outline gap-closing pass without relaxing arc
-    geometry tolerances."""
+    geometry tolerances. Already-closed arc-to-arc junctions are never snapped, and
+    a candidate pair is eligible only if at least one of its two endpoints is genuinely
+    open (does not already touch another `Edge.Cuts` graphic in `other_edge_pts`)."""
     n = len(vecs)
     if n < 2:
         return vecs
     endpoints = [
         (i, slot, vecs[i][slot], vecs[i][slot + 1]) for i in range(n) for slot in (0, 4)
     ]
-    open_eps: list[int] = []
+    cand_eps: list[int] = []
+    touches_other: dict[int, bool] = {}
     for idx, (ai, _, ax, ay) in enumerate(endpoints):
-        closed = any(
+        arc_closed = any(
             bi != ai and _pt_close(ax, ay, bx, by, _EASYEDA_ARC_TOL)
             for bi, _, bx, by in endpoints
         )
-        if not closed:
-            open_eps.append(idx)
-    if len(open_eps) < 2:
+        if not arc_closed:
+            cand_eps.append(idx)
+            touches_other[idx] = any(
+                _pt_close(ax, ay, ox, oy, _EASYEDA_ARC_TOL) for ox, oy in other_edge_pts
+            )
+    if len(cand_eps) < 2:
         return vecs
-    # Greedily pair open endpoints from different arcs within _EASYEDA_OUTLINE_SNAP_TOL
-    # by shortest distance and snap each matched open seam to its exact midpoint.
+    # Greedily pair endpoints from different arcs within _EASYEDA_OUTLINE_SNAP_TOL by
+    # shortest distance whenever at least one endpoint is genuinely unconnected.
     pairs: list[tuple[float, int, int]] = []
-    for a_i, idx in enumerate(open_eps):
+    for a_i, idx in enumerate(cand_eps):
         ai, _, ax, ay = endpoints[idx]
-        for jdx in open_eps[a_i + 1 :]:
+        for jdx in cand_eps[a_i + 1 :]:
             bi, _, bx, by = endpoints[jdx]
-            if bi == ai:
+            if bi == ai or (touches_other[idx] and touches_other[jdx]):
                 continue
             d = math.hypot(ax - bx, ay - by)
             if d <= _EASYEDA_OUTLINE_SNAP_TOL:
@@ -1795,6 +1802,8 @@ def _match_arc_vectors(
     got_vecs: list[tuple[float, ...]],
     *,
     is_edge_cuts: bool = False,
+    exp_other_edge_pts: tuple[tuple[float, float], ...] = (),
+    got_other_edge_pts: tuple[tuple[float, float], ...] = (),
 ) -> bool:
     """True iff `exp_vecs` and `got_vecs` can be paired 1-to-1 as geometrically
     equivalent circular arcs within `_EASYEDA_ARC_TOL`."""
@@ -1807,8 +1816,8 @@ def _match_arc_vectors(
     if _match_arc_vectors_direct(exp_vecs, got_vecs):
         return True
     if is_edge_cuts and len(exp_vecs) >= 2:
-        snapped_exp = _snap_edge_cuts_arc_seams(exp_vecs)
-        snapped_got = _snap_edge_cuts_arc_seams(got_vecs)
+        snapped_exp = _snap_edge_cuts_arc_seams(exp_vecs, exp_other_edge_pts)
+        snapped_got = _snap_edge_cuts_arc_seams(got_vecs, got_other_edge_pts)
         if snapped_exp != exp_vecs or snapped_got != got_vecs:
             return _match_arc_vectors_direct(snapped_exp, snapped_got)
     return False
@@ -2333,6 +2342,40 @@ def _match_groups(exp_grps: list, got_grps: list) -> bool:
     return _bipartite_match(adj, len(got_grps))
 
 
+def _collect_other_edge_cuts_pts(
+    groups: dict[str, list], exclude_skel: str
+) -> tuple[tuple[float, float], ...]:
+    """Collect endpoint/vertex coordinates of all other `Edge.Cuts` graphic items
+    (`gr_line`, `gr_rect`, `gr_poly`, `gr_arc`, `gr_curve`) in `groups` excluding
+    `exclude_skel`, so arc endpoints already joined to other outline graphics are
+    recognized as closed."""
+    pts: list[tuple[float, float]] = []
+    for sk, payloads in groups.items():
+        if (
+            sk == exclude_skel
+            or '(layer "Edge.Cuts")' not in sk
+            or not sk.startswith("item:")
+        ):
+            continue
+        raw = sk.removeprefix("item:")
+        if raw.startswith("(gr_arc"):
+            for vec in payloads:
+                if isinstance(vec, tuple) and len(vec) == 6:
+                    pts.append((vec[0], vec[1]))
+                    pts.append((vec[4], vec[5]))
+        elif raw.startswith("(gr_rect"):
+            for vec in payloads:
+                if isinstance(vec, tuple) and len(vec) == 4:
+                    x1, y1, x2, y2 = vec
+                    pts.extend(((x1, y1), (x2, y1), (x2, y2), (x1, y2)))
+        elif raw.startswith(("(gr_line", "(gr_poly", "(gr_curve")):
+            for vec in payloads:
+                if isinstance(vec, tuple) and len(vec) >= 2 and len(vec) % 2 == 0:
+                    for i in range(0, len(vec), 2):
+                        pts.append((vec[i], vec[i + 1]))
+    return tuple(pts)
+
+
 def compare_board_invariants(
     expected: str,
     got: str,
@@ -2370,10 +2413,19 @@ def compare_board_invariants(
             if not _match_groups(exp_groups[skel], got_groups[skel]):
                 return f"group member coordinates differ beyond {_EASYEDA_COORD_TOL} mm for {skel[:100]!r}"
         elif _is_arc_skeleton(skel):
+            is_edge_cuts = '(layer "Edge.Cuts")' in skel
+            exp_other = (
+                _collect_other_edge_cuts_pts(exp_groups, skel) if is_edge_cuts else ()
+            )
+            got_other = (
+                _collect_other_edge_cuts_pts(got_groups, skel) if is_edge_cuts else ()
+            )
             if not _match_arc_vectors(
                 exp_groups[skel],
                 got_groups[skel],
-                is_edge_cuts='(layer "Edge.Cuts")' in skel,
+                is_edge_cuts=is_edge_cuts,
+                exp_other_edge_pts=exp_other,
+                got_other_edge_pts=got_other,
             ):
                 return f"board item coordinates differ beyond {_EASYEDA_ARC_TOL} mm for {skel[:100]!r}"
         elif not _match_coord_vectors(exp_groups[skel], got_groups[skel]):
