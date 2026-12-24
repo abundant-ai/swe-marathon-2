@@ -130,20 +130,15 @@ _XML_EXTS = frozenset({".xml", ".cvg", ".xao"})
 
 def _normalise_file_dates(text: str, ext: str = "") -> str:
     """Normalise timestamps in exported files using format-aware rules:
-    - CSV/TSV: preserve all data rows verbatim (mask dates only on `#`-comment lines).
+    - CSV/TSV: preserve every line verbatim (no date masking).
     - JSON/gbrjob: mask dates only inside explicit generated timestamp keys.
     - XML: mask dates only in XML comments and `<date>` / `dateTime=` / `creationDate=` fields.
     - Other text formats (Gerber, Drill, Pos, DRC/ERC `.rpt`, netlists, STEP, VRML, ODB++):
       mask dates on recognized generated header/comment lines or inline metadata fields."""
     ext_low = ext.lower()
-    out_lines: list[str] = []
     if ext_low in _TABULAR_EXTS:
-        for line in text.splitlines(keepends=True):
-            if line.lstrip().startswith("#"):
-                out_lines.append(_sub_dates(line))
-            else:
-                out_lines.append(line)
-        return "".join(out_lines)
+        return text
+    out_lines: list[str] = []
     if ext_low in _JSON_EXTS:
         json_date_re = _GENERATED_FIELD_RES[0]
         return json_date_re.sub(lambda m: _sub_dates(m.group(0)), text)

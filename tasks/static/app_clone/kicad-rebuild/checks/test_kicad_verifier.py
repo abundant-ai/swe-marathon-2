@@ -7327,9 +7327,9 @@ def test_date_normalisation_preserves_alphanumeric_part_numbers(tmp_path: Path):
         "# Generated: 2026-12-24T05:09:23Z\nRef,Value,MPN\nR1,10k,ABC2026-02-20\n"
     )
 
-    p_ok = tmp_path / "bom_ok.csv"
+    p_ok = tmp_path / "bom_ok.pos"
     p_ok.write_text(bom_same_mpn_diff_ts, encoding="utf-8")
-    assert C.compare_file(bom_a.encode(), str(p_ok), "bom.csv", "/ref", "/run") is None
+    assert C.compare_file(bom_a.encode(), str(p_ok), "bom.pos", "/ref", "/run") is None
 
     p_diff = tmp_path / "bom_diff.csv"
     p_diff.write_text(bom_diff_mpn, encoding="utf-8")
@@ -7711,9 +7711,9 @@ def test_date_normalisation_preserves_hyphenated_and_underscored_part_numbers(
     p2.write_text(bom_2, encoding="utf-8")
     assert C.compare_file(bom_1.encode(), str(p2), "bom.csv", "/r", "/g") is not None
 
-    p_ts = tmp_path / "bom_mod1_ts.csv"
+    p_ts = tmp_path / "bom_mod1_ts.pos"
     p_ts.write_text(bom_1_ts, encoding="utf-8")
-    assert C.compare_file(bom_1.encode(), str(p_ts), "bom.csv", "/r", "/g") is None
+    assert C.compare_file(bom_1.encode(), str(p_ts), "bom.pos", "/r", "/g") is None
 
     assert N.normalise("MOD-2024-01-01-A", "/r") == "MOD-2024-01-01-A"
     assert N.normalise("PART_2024-01-01", "/r") == "PART_2024-01-01"
@@ -8006,6 +8006,19 @@ def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkey
             )
             is not None
         ), f"should reject {bad_kwargs}"
+
+    # QA-15: Exact decoded Author/Subject equality rejects concatenated/extra metadata strings.
+    pdf_concat_meta = _build_schematic_semantics_pdf(
+        author=f"{PS.AUTHOR_VALUE} {PS.OVERRIDE_AUTHOR_VALUE}",
+        subject=f"{PS.SUBJECT_VALUE} {PS.OVERRIDE_SUBJECT_VALUE}",
+    )
+    info_concat = PS.inspect_schematic_pdf(pdf_concat_meta)
+    assert (
+        PS.verify_pdf_semantics_info(info_concat, PS.PDF_SEMANTICS_CASES[0]) is not None
+    )
+    assert (
+        PS.verify_pdf_semantics_info(info_concat, PS.PDF_SEMANTICS_CASES[4]) is not None
+    )
 
     # Unrelated non-property annotation must NOT falsely fail --exclude-pdf-property-popups.
     pdf_unrelated_annot = _build_schematic_semantics_pdf(
@@ -8303,9 +8316,9 @@ def test_date_and_duration_normalisation_preserve_slash_ids_and_component_specs(
         p.write_text(bad_text, encoding="utf-8")
         assert C.compare_file(bom_a.encode(), str(p), "bom.csv", "/r", "/g") is not None
 
-    p_ok = tmp_path / "bom_ok.csv"
+    p_ok = tmp_path / "bom_ok.pos"
     p_ok.write_text(bom_ts, encoding="utf-8")
-    assert C.compare_file(bom_a.encode(), str(p_ok), "bom.csv", "/r", "/g") is None
+    assert C.compare_file(bom_a.encode(), str(p_ok), "bom.pos", "/r", "/g") is None
 
     # JSON generated "date" field normalizes while sibling component fields stay intact.
     j_a = '{"date":"2024-01-01T00:00:00Z","spec_date":"2024-01-01","note":"Load time: 2 ms"}'
@@ -8719,13 +8732,46 @@ def test_csv_data_rows_with_header_like_prefixes_are_preserved(tmp_path: Path):
     """QA-04: CSV/TSV BOM rows whose values begin with header-like words such as
     `Generated,2024-01-01` vs `Generated,2025-02-02` must NEVER be masked as timestamps,
     while genuine generated headers in Gerber/Drill/Pos/XML/JSON/Netlist still normalize."""
-    csv_a = "Value,MPN\nGenerated,2024-01-01\nCreated,2024-01-01\n"
-    csv_b = "Value,MPN\nGenerated,2025-02-02\nCreated,2024-01-01\n"
-    csv_c = "Value,MPN\nGenerated,2024-01-01\nCreated,2025-02-02\n"
-    for bad in (csv_b, csv_c):
+    csv_a = "Value,MPN\nGenerated,2024-01-01\nCreated,2024-01-01\n#Part,2024-01-01\n"
+    csv_b = "Value,MPN\nGenerated,2025-02-02\nCreated,2024-01-01\n#Part,2024-01-01\n"
+    csv_c = "Value,MPN\nGenerated,2024-01-01\nCreated,2025-02-02\n#Part,2024-01-01\n"
+    csv_d = "Value,MPN\nGenerated,2024-01-01\nCreated,2024-01-01\n#Part,2025-02-02\n"
+    for bad in (csv_b, csv_c, csv_d):
         p = tmp_path / "bom_pref.csv"
         p.write_text(bad, encoding="utf-8")
         assert C.compare_file(csv_a.encode(), str(p), "bom.csv", "/r", "/g") is not None
+
+    # QA-16: compare_report_invariants enforces exact integer counts and restricts string
+    # decimal jitter to coordinate pairs (not standalone strings like 'rev 1.0000').
+    imp_exp = json.dumps(
+        {"count": 2, "note": "rev 1.0000", "w": ["at 10.000001, 20.000002"]}
+    )
+    imp_ok = json.dumps(
+        {"count": 2, "note": "rev 1.0000", "w": ["at 10.000005, 20.000001"]}
+    )
+    assert C.compare_report_invariants(imp_exp, imp_ok) is None
+    assert (
+        C.compare_report_invariants(
+            imp_exp,
+            json.dumps(
+                {
+                    "count": 2.00005,
+                    "note": "rev 1.0000",
+                    "w": ["at 10.000001, 20.000002"],
+                }
+            ),
+        )
+        is not None
+    )
+    assert (
+        C.compare_report_invariants(
+            imp_exp,
+            json.dumps(
+                {"count": 2, "note": "rev 1.0001", "w": ["at 10.000001, 20.000002"]}
+            ),
+        )
+        is not None
+    )
 
     tsv_a = "Value\tMPN\nGenerated\t2024-01-01\n"
     tsv_b = "Value\tMPN\nGenerated\t2025-02-02\n"

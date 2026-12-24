@@ -1029,28 +1029,21 @@ def verify_pdf_semantics_info(
     if info.page_count != 2:
         return f"expected 2 PDF pages, got {info.page_count}"
 
-    # 1. Document metadata (AUTHOR / SUBJECT variables)
-    exp_author = case.expected_author
-    exp_subject = case.expected_subject
-    has_author = exp_author in info.author
-    has_subject = exp_subject in info.subject
+    # 1. Document metadata (AUTHOR / SUBJECT variables): exact decoded field equality.
+    exp_author = case.expected_author.strip()
+    exp_subject = case.expected_subject.strip()
+    got_author = info.author.strip()
+    got_subject = info.subject.strip()
     if case.expect_metadata:
-        if not has_author:
-            return f"PDF Author metadata missing {exp_author!r} (got {info.author!r})"
-        if not has_subject:
-            return (
-                f"PDF Subject metadata missing {exp_subject!r} (got {info.subject!r})"
-            )
+        if got_author != exp_author:
+            return f"PDF Author metadata expected {exp_author!r}, got {got_author!r}"
+        if got_subject != exp_subject:
+            return f"PDF Subject metadata expected {exp_subject!r}, got {got_subject!r}"
     else:
-        if (
-            AUTHOR_VALUE in info.author
-            or SUBJECT_VALUE in info.subject
-            or OVERRIDE_AUTHOR_VALUE in info.author
-            or OVERRIDE_SUBJECT_VALUE in info.subject
-        ):
+        if got_author or got_subject:
             return (
                 f"--exclude-pdf-metadata did not suppress Author/Subject metadata "
-                f"(got Author={info.author!r}, Subject={info.subject!r})"
+                f"(got Author={got_author!r}, Subject={got_subject!r})"
             )
 
     # 2. Bidirectional hierarchical navigation links (root <-> subsheet), anchored to elements

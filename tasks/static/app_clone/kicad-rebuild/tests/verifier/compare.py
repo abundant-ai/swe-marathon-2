@@ -2095,20 +2095,36 @@ def compare_board_invariants(
     return None
 
 
+_EASYEDA_STR_COORD_RE = re.compile(
+    r"(?<![A-Za-z0-9_.])"
+    r"([-+]?\d+\.\d{4,})(\s*(?:mm|in|mils?|um|cm)?\s*,\s*)"
+    r"([-+]?\d+\.\d{4,})(\s*(?:mm|in|mils?|um|cm)?)"
+    r"(?![A-Za-z0-9_.])"
+)
+
+
 def _compare_report_string(a: str, b: str) -> bool:
-    """Exact string equality except 4+-decimal float coordinates may differ within
-    `_EASYEDA_COORD_TOL`."""
+    """Exact string equality except 4+-decimal coordinate pairs (`x, y` / `(x mm, y mm)`)
+    may differ within `_EASYEDA_COORD_TOL`."""
     if a == b:
         return True
-    ta = _EASYEDA_STR_FLOAT_RE.split(a)
-    tb = _EASYEDA_STR_FLOAT_RE.split(b)
-    if ta != tb:
+    ma = list(_EASYEDA_STR_COORD_RE.finditer(a))
+    mb = list(_EASYEDA_STR_COORD_RE.finditer(b))
+    if not ma or len(ma) != len(mb):
         return False
-    na = [float(x) for x in _EASYEDA_STR_FLOAT_RE.findall(a)]
-    nb = [float(x) for x in _EASYEDA_STR_FLOAT_RE.findall(b)]
-    return len(na) == len(nb) and all(
-        abs(x - y) <= _EASYEDA_COORD_TOL for x, y in zip(na, nb)
-    )
+    pa, pb = 0, 0
+    for xa, xb in zip(ma, mb):
+        if a[pa : xa.start()] != b[pb : xb.start()]:
+            return False
+        if xa.group(2) != xb.group(2) or xa.group(4) != xb.group(4):
+            return False
+        if (
+            abs(float(xa.group(1)) - float(xb.group(1))) > _EASYEDA_COORD_TOL
+            or abs(float(xa.group(3)) - float(xb.group(3))) > _EASYEDA_COORD_TOL
+        ):
+            return False
+        pa, pb = xa.end(), xb.end()
+    return a[pa:] == b[pb:]
 
 
 def _report_template_key(v) -> str:
@@ -2122,7 +2138,8 @@ def _report_template_key(v) -> str:
             parts.append(cur)  # type: ignore[arg-type]
             continue
         if isinstance(cur, str):
-            parts.append(json.dumps(_EASYEDA_STR_FLOAT_RE.sub("<F>", cur)))
+            masked = _EASYEDA_STR_COORD_RE.sub(r"<F>\2<F>\4", cur)
+            parts.append(json.dumps(masked))
         elif _number(cur):
             parts.append("#")
         elif isinstance(cur, bool) or cur is None:
@@ -2161,7 +2178,7 @@ def _report_tree_diff(a, b, path: str = "") -> str | None:
     (excluding bool) as compatible numeric types and tolerating `_EASYEDA_COORD_TOL`
     on numeric coordinates and 4+-decimal coordinates inside strings."""
     if _number(a) and _number(b):
-        if isinstance(a, int) and isinstance(b, int):
+        if isinstance(a, int):
             if a != b:
                 return f"{path or '/'}: expected {json.dumps(a)[:80]}, got {json.dumps(b)[:80]}"
             return None
