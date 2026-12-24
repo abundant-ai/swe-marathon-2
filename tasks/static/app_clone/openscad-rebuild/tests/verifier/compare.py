@@ -18,9 +18,11 @@ import io
 import json
 import math
 import os
+import posixpath
 import subprocess
 import tempfile
 import zipfile
+import zlib
 
 
 class GraderError(RuntimeError):
@@ -223,6 +225,10 @@ def load_mesh(b, ext):
     if ext == "pov":
         return load_pov(b)
     if ext == "3mf":
+        with zipfile.ZipFile(io.BytesIO(b)) as z:
+            _, opc_err = _resolve_3mf_rels_target(z)
+        if opc_err is not None:
+            raise ValueError(f"invalid 3MF OPC package: {opc_err}")
         # 3MF: read every mesh in the package (lib3mf-independent)
         return trimesh.load(io.BytesIO(b), file_type="3mf", force="mesh")
     if ext == "wrl":
@@ -667,25 +673,100 @@ def load_wrl(b):
     return trimesh.util.concatenate(meshes) if meshes else trimesh.Trimesh()
 
 
-def load_pov(b):
+def _strip_pov_comments(text):
+    """Strip POV-Ray // line comments and /* ... */ block comments outside double-quoted strings."""
     import re
 
+    return re.sub(
+        r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/',
+        lambda m: m.group(0) if m.group(0).startswith('"') else " ",
+        text,
+        flags=re.DOTALL,
+    )
+
+
+def _pov_tokenize(text):
+    import re
+
+    return re.findall(
+        r'"(?:\\.|[^"\\])*"|-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[A-Za-z_][A-Za-z0-9_]*|[^\s\w]',
+        text,
+    )
+
+
+def _parse_pov_polygons(text):
+    """Extract balanced `polygon { N, <v0>, ..., <v_{N-1}> [modifiers...] }` blocks.
+
+    Returns a list of `(vertices, modifiers_text)` tuples, where `vertices` is a list of
+    `(x, y, z)` float triples (with duplicate closing vertex stripped when closed).
+    """
+    import re
+
+    polygons = []
+    pos = 0
+    n = len(text)
+    pat = re.compile(r'"(?:\\.|[^"\\])*"|\bpolygon\s*\{')
+    while pos < n:
+        m = pat.search(text, pos)
+        if not m:
+            break
+        if m.group(0).startswith('"'):
+            pos = m.end()
+            continue
+        open_pos = m.end() - 1
+        close_pos = _wrl_find_matching(text, open_pos, "{", "}")
+        if close_pos >= n:
+            raise ValueError("unclosed POV-Ray polygon block")
+        body = text[open_pos + 1 : close_pos]
+        mcnt = re.match(r"\s*(\d+)\s*,?", body)
+        if not mcnt:
+            raise ValueError("malformed POV-Ray polygon vertex count")
+        n_verts = int(mcnt.group(1))
+        p = mcnt.end()
+        blen = len(body)
+        vs = []
+        for _ in range(n_verts):
+            while p < blen and body[p] in " \t\r\n,":
+                p += 1
+            if p >= blen or body[p] != "<":
+                raise ValueError("malformed POV-Ray polygon vertices")
+            end_v = body.find(">", p + 1)
+            if end_v == -1:
+                raise ValueError("unclosed POV-Ray polygon vertex vector")
+            raw_coords = [c.strip() for c in body[p + 1 : end_v].split(",")]
+            if len(raw_coords) not in (2, 3):
+                raise ValueError("invalid POV-Ray polygon vertex dimension")
+            coords = tuple(float(c) for c in raw_coords)
+            if not all(math.isfinite(v) for v in coords):
+                raise ValueError("non-finite POV-Ray polygon vertex")
+            if len(coords) == 2:
+                coords = (coords[0], coords[1], 0.0)
+            vs.append(coords)
+            p = end_v + 1
+        if len(vs) >= 2 and vs[0] == vs[-1]:
+            vs = vs[:-1]
+        rest = body[p:].strip()
+        polygons.append((vs, rest))
+        pos = close_pos + 1
+    return polygons
+
+
+def load_pov(b):
     import numpy as np
     import trimesh
 
     t = b.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
+    t = _strip_pov_comments(t)
     pts, faces = [], []
-    for m in re.finditer(r"polygon\s*\{\s*(\d+)\s*,(.*?)texture", t, re.DOTALL):
-        vs = [
-            tuple(float(x) for x in v.split(","))
-            for v in re.findall(r"<([^>]*)>", m.group(2))
-        ]
-        if vs and vs[0] == vs[-1]:
-            vs = vs[:-1]
+    for vs, _ in _parse_pov_polygons(t):
+        if len(vs) < 3:
+            continue
         base = len(pts)
         pts += vs
         faces += [[base, base + k, base + k + 1] for k in range(1, len(vs) - 1)]
-    return trimesh.Trimesh(np.array(pts).reshape(-1, 3), faces, process=False)
+    return trimesh.Trimesh(
+        np.array(pts, dtype=float).reshape(-1, 3), faces, process=False
+    )
 
 
 def _strip_pov_polygons(text):
@@ -712,18 +793,246 @@ def _strip_pov_polygons(text):
     return "".join(out)
 
 
+_POV_COLOR_KEYWORDS = frozenset(
+    {"rgb", "rgbf", "rgbt", "rgbft", "srgb", "srgbf", "srgbt", "srgbft"}
+)
+
+
+def _canon_pov_modifier_tokens(rest):
+    """Canonicalize POV-Ray polygon modifier/texture/pigment/color tokens for semantic comparison."""
+    raw = _pov_tokenize(rest)
+    toks = []
+    for tok in raw:
+        try:
+            fv = float(tok)
+            if math.isfinite(fv):
+                toks.append(fv + 0.0)
+                continue
+        except ValueError:
+            pass
+        toks.append(tok)
+
+    # Unwrap trivial outer `texture { pigment/finish/normal { ... } ... }` wrapper
+    if len(toks) >= 4 and toks[0] == "texture" and toks[1] == "{" and toks[-1] == "}":
+        depth = 0
+        closes_at_end = True
+        for idx in range(1, len(toks)):
+            if toks[idx] == "{":
+                depth += 1
+            elif toks[idx] == "}":
+                depth -= 1
+                if depth == 0 and idx != len(toks) - 1:
+                    closes_at_end = False
+                    break
+        if closes_at_end and toks[2] in ("pigment", "finish", "normal"):
+            toks = toks[2:-1]
+
+    # Strip optional `color`/`colour` before rgb* keywords and normalize opaque rgbf/rgbt/rgbft
+    out = []
+    i = 0
+    n = len(toks)
+    while i < n:
+        t = toks[i]
+        if (
+            t in ("color", "colour")
+            and i + 1 < n
+            and isinstance(toks[i + 1], str)
+            and toks[i + 1] in _POV_COLOR_KEYWORDS
+        ):
+            i += 1
+            continue
+        if (
+            t in ("rgbf", "rgbt", "srgbf", "srgbt")
+            and i + 9 < n
+            and toks[i + 1] == "<"
+            and isinstance(toks[i + 2], float)
+            and toks[i + 3] == ","
+            and isinstance(toks[i + 4], float)
+            and toks[i + 5] == ","
+            and isinstance(toks[i + 6], float)
+            and toks[i + 7] == ","
+            and isinstance(toks[i + 8], float)
+            and toks[i + 9] == ">"
+            and abs(toks[i + 8]) <= 1e-6
+        ):
+            base_kw = "srgb" if t.startswith("s") else "rgb"
+            out.extend(
+                [base_kw, "<", toks[i + 2], ",", toks[i + 4], ",", toks[i + 6], ">"]
+            )
+            i += 10
+            continue
+        if (
+            t in ("rgbft", "srgbft")
+            and i + 11 < n
+            and toks[i + 1] == "<"
+            and isinstance(toks[i + 2], float)
+            and toks[i + 3] == ","
+            and isinstance(toks[i + 4], float)
+            and toks[i + 5] == ","
+            and isinstance(toks[i + 6], float)
+            and toks[i + 7] == ","
+            and isinstance(toks[i + 8], float)
+            and toks[i + 9] == ","
+            and isinstance(toks[i + 10], float)
+            and toks[i + 11] == ">"
+            and abs(toks[i + 8]) <= 1e-6
+            and abs(toks[i + 10]) <= 1e-6
+        ):
+            base_kw = "srgb" if t.startswith("s") else "rgb"
+            out.extend(
+                [base_kw, "<", toks[i + 2], ",", toks[i + 4], ",", toks[i + 6], ">"]
+            )
+            i += 12
+            continue
+        out.append(t)
+        i += 1
+    return tuple(out)
+
+
+def _pov_sig_close(sig_a, sig_b, tol=1e-4):
+    if len(sig_a) != len(sig_b):
+        return False
+    for x, y in zip(sig_a, sig_b):
+        if isinstance(x, float) and isinstance(y, float):
+            if not (
+                math.isfinite(x)
+                and math.isfinite(y)
+                and abs(x - y) <= tol * max(1.0, abs(x))
+            ):
+                return False
+        elif x != y:
+            return False
+    return True
+
+
+def _pov_polygon_materials(polygons):
+    """Aggregate per-material (area_share, centroid, axis_dir_abs_share) over POV-Ray polygons."""
+    import numpy as np
+
+    if not polygons:
+        return 1.0, 0.0, []
+    all_pts = []
+    exact_groups = {}
+    for vs, rest in polygons:
+        sig = _canon_pov_modifier_tokens(rest)
+        if sig not in exact_groups:
+            exact_groups[sig] = [
+                0.0,
+                np.zeros(3, dtype=float),
+                np.zeros(3, dtype=float),
+                0,
+            ]
+        rec = exact_groups[sig]
+        rec[3] += 1
+        if len(vs) < 3:
+            continue
+        all_pts.extend(vs)
+        p0 = np.array(vs[0], dtype=float)
+        for k in range(1, len(vs) - 1):
+            p1 = np.array(vs[k], dtype=float)
+            p2 = np.array(vs[k + 1], dtype=float)
+            nvec = 0.5 * np.cross(p1 - p0, p2 - p0)
+            a = float(np.linalg.norm(nvec))
+            if a <= 0.0:
+                continue
+            rec[0] += a
+            rec[1] += a * ((p0 + p1 + p2) / 3.0)
+            rec[2] += np.abs(nvec)
+
+    if all_pts:
+        arr = np.array(all_pts, dtype=float)
+        diag = float(np.linalg.norm(arr.max(axis=0) - arr.min(axis=0))) or 1.0
+    else:
+        diag = 1.0
+
+    # Merge exact signatures within the same file whose numeric values are within rounding tol
+    clusters = []
+    for sig, rec in exact_groups.items():
+        merged = False
+        for cl in clusters:
+            if _pov_sig_close(cl[0], sig, tol=1e-4):
+                cl[1] += rec[0]
+                cl[2] += rec[1]
+                cl[3] += rec[2]
+                cl[4] += rec[3]
+                merged = True
+                break
+        if not merged:
+            clusters.append([sig, rec[0], rec[1].copy(), rec[2].copy(), rec[3]])
+
+    total_area = sum(cl[1] for cl in clusters)
+    items = []
+    for sig, area, wctr, dir_abs, count in clusters:
+        if total_area > 0.0 and area > 0.0:
+            items.append(
+                (
+                    sig,
+                    area / total_area,
+                    (wctr / area).tolist(),
+                    (dir_abs / total_area).tolist(),
+                    count,
+                )
+            )
+        else:
+            items.append((sig, 0.0, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], count))
+    items.sort(key=lambda it: (-it[1], -it[4]))
+    return diag, total_area, items
+
+
+def _match_pov_materials(g_info, c_info):
+    import numpy as np
+
+    diag, total_g, items_g = g_info
+    _, total_c, items_c = c_info
+    if len(items_g) != len(items_c):
+        return (
+            False,
+            f"pov polygon materials count differ: {len(items_g)} != {len(items_c)}",
+        )
+    if not items_g:
+        return True, "pov polygon materials match"
+
+    used = [False] * len(items_c)
+    check_geom = total_g > 0.0 and total_c > 0.0
+
+    def backtrack(idx):
+        if idx == len(items_g):
+            return True
+        sg, ag, cg, dg, _ = items_g[idx]
+        for j, (sc, ac, cc, dc, _) in enumerate(items_c):
+            if used[j]:
+                continue
+            if check_geom and abs(ag - ac) > 1e-3:
+                continue
+            if not _pov_sig_close(sg, sc, tol=1e-4):
+                continue
+            if check_geom and ag > 0.0:
+                if float(np.linalg.norm(np.array(cg) - np.array(cc))) > 1e-3 * diag:
+                    continue
+                if float(np.linalg.norm(np.array(dg) - np.array(dc))) > 1e-3:
+                    continue
+            used[j] = True
+            if backtrack(idx + 1):
+                return True
+            used[j] = False
+        return False
+
+    if not backtrack(0):
+        return False, "pov polygon materials/textures differ"
+    return True, "pov polygon materials match"
+
+
 def pov_scene(g, c):
-    """Everything in a POV file except the mesh polygons (camera, lights, materials, colours),
-    with numbers compared to 1e-6 relative."""
-    import re
+    """Compare POV-Ray scene directives (camera, lights, declarations) AND per-polygon
+    textures/pigments/colours (tolerating whitespace, numeric rounding, and polygon order)."""
 
-    def toks(b):
+    def norm(b):
         t = b.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
-        t = "\n".join(l for l in t.splitlines() if not l.lstrip().startswith("//"))
-        t = _strip_pov_polygons(t)
-        return re.findall(r"-?\d+\.?\d*(?:[eE][+-]?\d+)?|[A-Za-z_]+|[^\s\w]", t)
+        return _strip_pov_comments(t)
 
-    a, b = toks(g), toks(c)
+    tg, tc = norm(g), norm(c)
+    a = _pov_tokenize(_strip_pov_polygons(tg))
+    b = _pov_tokenize(_strip_pov_polygons(tc))
     if len(a) != len(b):
         return False, f"pov scene: {len(a)} tokens != {len(b)}"
     for x, y in zip(a, b):
@@ -740,6 +1049,21 @@ def pov_scene(g, c):
         except ValueError:
             pass
         return False, f"pov scene: {x!r} != {y!r}"
+
+    try:
+        pg = _parse_pov_polygons(tg)
+        pc = _parse_pov_polygons(tc)
+    except ValueError as e:
+        return False, f"pov polygon parse error: {e}"
+    if bool(pg) != bool(pc):
+        return False, f"pov polygons: {len(pg)} != {len(pc)}"
+    if pg:
+        ok_m, det_m = _match_pov_materials(
+            _pov_polygon_materials(pg),
+            _pov_polygon_materials(pc),
+        )
+        if not ok_m:
+            return False, det_m
     return True, "scene"
 
 
@@ -844,141 +1168,324 @@ def _match_3mf_bindings(bg, bc, diag, max_lsb=1):
     return True, "3mf colour bindings match"
 
 
+def _resolve_3mf_rels_target(z):
+    """Validate 3MF OPC structure ([Content_Types].xml + _rels/.rels 3dmodel target); return (target_member, error)."""
+    import xml.etree.ElementTree as ET
+
+    model_ct = "application/vnd.ms-package.3dmanufacturing-3dmodel+xml"
+    names = set(z.namelist())
+    if "[Content_Types].xml" not in names:
+        return None, "missing required OPC part [Content_Types].xml"
+    try:
+        ct_txt = z.read("[Content_Types].xml").decode("utf-8", errors="replace")
+        ct_root = ET.fromstring(ct_txt)
+    except (
+        zipfile.BadZipFile,
+        KeyError,
+        RuntimeError,
+        zlib.error,
+        EOFError,
+        OSError,
+        ET.ParseError,
+    ) as e:
+        return None, f"unreadable [Content_Types].xml: {e}"
+    ct_root_tag = ct_root.tag.split("}", 1)[-1]
+    if ct_root_tag != "Types":
+        return (
+            None,
+            f"invalid [Content_Types].xml root <{ct_root_tag}> (expected <Types>)",
+        )
+    has_model_default = False
+    override_model_parts = set()
+    for child in ct_root:
+        clt = _ltag(child)
+        ctype = (child.attrib.get("ContentType") or "").strip().lower()
+        if ctype != model_ct:
+            continue
+        if clt == "default":
+            ext_a = (child.attrib.get("Extension") or "").strip().lstrip(".").lower()
+            if ext_a == "model":
+                has_model_default = True
+        elif clt == "override":
+            raw_p = (child.attrib.get("PartName") or "").strip()
+            if raw_p:
+                norm_p = posixpath.normpath(raw_p.replace("\\", "/").lstrip("/"))
+                if (
+                    norm_p
+                    and norm_p not in (".", "..")
+                    and not norm_p.startswith("../")
+                ):
+                    override_model_parts.add(norm_p)
+    if not has_model_default and not override_model_parts:
+        return (
+            None,
+            f"[Content_Types].xml missing .model content type ({model_ct})",
+        )
+    if "_rels/.rels" not in names:
+        return None, "missing required OPC part _rels/.rels"
+    try:
+        rels_txt = z.read("_rels/.rels").decode("utf-8", errors="replace")
+        root = ET.fromstring(rels_txt)
+    except (
+        zipfile.BadZipFile,
+        KeyError,
+        RuntimeError,
+        zlib.error,
+        EOFError,
+        OSError,
+        ET.ParseError,
+    ) as e:
+        return None, f"unreadable _rels/.rels: {e}"
+    rels_root_tag = root.tag.split("}", 1)[-1]
+    if rels_root_tag.lower() != "relationships":
+        return (
+            None,
+            f"invalid _rels/.rels root <{rels_root_tag}> (expected <Relationships>)",
+        )
+    targets = []
+    for el in root.iter():
+        if _ltag(el) != "relationship":
+            continue
+        rtype = (el.attrib.get("Type") or el.attrib.get("type") or "").strip().lower()
+        if "schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel" not in rtype:
+            continue
+        raw_t = (el.attrib.get("Target") or el.attrib.get("target") or "").strip()
+        if not raw_t:
+            return None, "empty 3dmodel Target in _rels/.rels"
+        norm_t = posixpath.normpath(raw_t.replace("\\", "/").lstrip("/"))
+        if not norm_t or norm_t in (".", "..") or norm_t.startswith("../"):
+            return None, f"invalid 3dmodel Target {raw_t!r} in _rels/.rels"
+        if not norm_t.lower().endswith(".model"):
+            return None, f"3dmodel Target {raw_t!r} in _rels/.rels is not a .model part"
+        if norm_t not in names:
+            return (
+                None,
+                f"broken _rels/.rels 3dmodel Target {raw_t!r} (part {norm_t!r} missing from archive)",
+            )
+        targets.append(norm_t)
+    if not targets:
+        return None, "missing 3dmodel relationship in _rels/.rels"
+    if not has_model_default:
+        for target in targets:
+            if target not in override_model_parts:
+                return (
+                    None,
+                    f"[Content_Types].xml missing content type ({model_ct}) for {target!r}",
+                )
+    return targets[0], None
+
+
 def colours_3mf(b):
     """Parsed 3MF (unit, sorted deduplicated #RRGGBBFF colours, metadata, per-colour area and centroid).
 
-    Uses XML parsing (independent of quote style/attribute order) and resolves material/colour
-    bindings to mesh faces so swapped palette assignments are caught.
+    Validates OPC package structure ([Content_Types].xml, _rels/.rels, 3D model relationship targets,
+    and build/component object references), uses XML parsing (independent of quote style/attribute
+    order), and resolves material/colour bindings to mesh faces so swapped palette assignments are caught.
     """
     import xml.etree.ElementTree as ET
 
     import numpy as np
 
-    z = zipfile.ZipFile(io.BytesIO(b))
-    model = next(n for n in z.namelist() if n.lower().endswith(".model"))
-    root = ET.fromstring(z.read(model))
-    unit = root.attrib.get("unit", "millimeter")
-    meta = sorted(
-        (el.attrib.get("name", ""), el.text or "")
-        for el in root.iter()
-        if _ltag(el) == "metadata"
-        and el.attrib.get("name", "").lower()
-        not in ("creationdate", "modificationdate")
-    )
-    palettes = {}
-    loose_cols = []
-    for el in root.iter():
-        lt = _ltag(el)
-        if lt == "colorgroup":
-            entries = [
-                _norm_3mf_color(c.attrib["color"])
-                for c in el
-                if _ltag(c) == "color" and "color" in c.attrib
-            ]
-            if "id" in el.attrib:
-                palettes[el.attrib["id"]] = entries
-            else:
-                loose_cols.extend(entries)
-        elif lt == "basematerials":
-            entries = [
-                _norm_3mf_color(c.attrib["displaycolor"])
-                for c in el
-                if _ltag(c) == "base" and "displaycolor" in c.attrib
-            ]
-            if "id" in el.attrib:
-                palettes[el.attrib["id"]] = entries
-            else:
-                loose_cols.extend(entries)
-    cols = sorted(set(loose_cols + [c for p in palettes.values() for c in p]))
+    with zipfile.ZipFile(io.BytesIO(b)) as z:
+        model, opc_err = _resolve_3mf_rels_target(z)
+        if opc_err is not None or model is None:
+            raise ValueError(f"invalid 3MF OPC package: {opc_err}")
+        names = set(z.namelist())
+        root = ET.fromstring(z.read(model))
+        if _ltag(root) != "model":
+            raise ValueError(
+                f"invalid 3MF model root <{root.tag.split('}', 1)[-1]}> (expected <model>)"
+            )
+        unit = root.attrib.get("unit", "millimeter")
+        meta = sorted(
+            (el.attrib.get("name", ""), el.text or "")
+            for el in root.iter()
+            if _ltag(el) == "metadata"
+            and el.attrib.get("name", "").lower()
+            not in ("creationdate", "modificationdate")
+        )
 
-    def lookup(pid, idx):
-        if pid is None or pid not in palettes:
-            return None
-        pal = palettes[pid]
-        try:
-            i = int(idx)
-        except (TypeError, ValueError):
-            return None
-        return pal[i] if 0 <= i < len(pal) else None
+        palettes_by_part = {}
+        loose_cols = []
+        objects = {}
+        parsed_parts = set()
 
-    objects = {}
-    for el in root.iter():
-        if _ltag(el) != "object" or "id" not in el.attrib:
-            continue
-        oid = el.attrib["id"]
-        opid = el.attrib.get("pid")
-        opidx = el.attrib.get("pindex", "0")
-        verts = None
-        tris = []
-        comps = []
-        for ch in el:
-            clt = _ltag(ch)
-            if clt == "mesh":
-                vs = []
-                for mch in ch:
-                    mlt = _ltag(mch)
-                    if mlt == "vertices":
-                        for v in mch:
-                            if _ltag(v) == "vertex":
-                                vs.append(
-                                    (
-                                        float(v.attrib["x"]),
-                                        float(v.attrib["y"]),
-                                        float(v.attrib["z"]),
-                                    )
-                                )
-                    elif mlt == "triangles":
-                        for t in mch:
-                            if _ltag(t) == "triangle":
-                                tpid = t.attrib.get("pid", opid)
-                                default_p1 = opidx if tpid == opid else "0"
-                                tp1 = t.attrib.get("p1", default_p1)
-                                tp2 = t.attrib.get("p2", tp1)
-                                tp3 = t.attrib.get("p3", tp1)
-                                tris.append(
-                                    (
-                                        int(t.attrib["v1"]),
-                                        int(t.attrib["v2"]),
-                                        int(t.attrib["v3"]),
-                                        lookup(tpid, tp1),
-                                        lookup(tpid, tp2),
-                                        lookup(tpid, tp3),
-                                    )
-                                )
-                verts = (
-                    np.array(vs, dtype=float) if vs else np.zeros((0, 3), dtype=float)
-                )
-            elif clt == "components":
-                for c in ch:
-                    if _ltag(c) == "component" and "objectid" in c.attrib:
-                        comps.append(
-                            (
-                                c.attrib["objectid"],
-                                _parse_3mf_transform(c.attrib.get("transform")),
-                            )
+        def lookup(part, pid, idx):
+            pals = palettes_by_part.get(part, {})
+            if pid is None or pid not in pals:
+                return None
+            pal = pals[pid]
+            try:
+                i = int(idx)
+            except (TypeError, ValueError):
+                return None
+            return pal[i] if 0 <= i < len(pal) else None
+
+        def parse_part(part_path, part_root=None):
+            if part_path in parsed_parts:
+                return
+            parsed_parts.add(part_path)
+            if part_root is None:
+                part_root = ET.fromstring(z.read(part_path))
+                if _ltag(part_root) != "model":
+                    raise ValueError(f"invalid 3MF model root in {part_path!r}")
+            pals = {}
+            palettes_by_part[part_path] = pals
+            for el in part_root.iter():
+                lt = _ltag(el)
+                if lt == "colorgroup":
+                    entries = [
+                        _norm_3mf_color(c.attrib["color"])
+                        for c in el
+                        if _ltag(c) == "color" and "color" in c.attrib
+                    ]
+                    if "id" in el.attrib:
+                        pals[el.attrib["id"]] = entries
+                    else:
+                        loose_cols.extend(entries)
+                elif lt == "basematerials":
+                    entries = [
+                        _norm_3mf_color(c.attrib["displaycolor"])
+                        for c in el
+                        if _ltag(c) == "base" and "displaycolor" in c.attrib
+                    ]
+                    if "id" in el.attrib:
+                        pals[el.attrib["id"]] = entries
+                    else:
+                        loose_cols.extend(entries)
+
+            external_parts = []
+            for el in part_root.iter():
+                if _ltag(el) != "object" or "id" not in el.attrib:
+                    continue
+                oid = el.attrib["id"]
+                opid = el.attrib.get("pid")
+                opidx = el.attrib.get("pindex", "0")
+                verts = None
+                tris = []
+                comps = []
+                for ch in el:
+                    clt = _ltag(ch)
+                    if clt == "mesh":
+                        vs = []
+                        for mch in ch:
+                            mlt = _ltag(mch)
+                            if mlt == "vertices":
+                                for v in mch:
+                                    if _ltag(v) == "vertex":
+                                        vs.append(
+                                            (
+                                                float(v.attrib["x"]),
+                                                float(v.attrib["y"]),
+                                                float(v.attrib["z"]),
+                                            )
+                                        )
+                            elif mlt == "triangles":
+                                for t in mch:
+                                    if _ltag(t) == "triangle":
+                                        tpid = t.attrib.get("pid", opid)
+                                        default_p1 = opidx if tpid == opid else "0"
+                                        tp1 = t.attrib.get("p1", default_p1)
+                                        tp2 = t.attrib.get("p2", tp1)
+                                        tp3 = t.attrib.get("p3", tp1)
+                                        tris.append(
+                                            (
+                                                int(t.attrib["v1"]),
+                                                int(t.attrib["v2"]),
+                                                int(t.attrib["v3"]),
+                                                lookup(part_path, tpid, tp1),
+                                                lookup(part_path, tpid, tp2),
+                                                lookup(part_path, tpid, tp3),
+                                            )
+                                        )
+                        nv = len(vs)
+                        for v1, v2, v3, _, _, _ in tris:
+                            if not (0 <= v1 < nv and 0 <= v2 < nv and 0 <= v3 < nv):
+                                raise ValueError("3MF triangle index out of range")
+                        verts = (
+                            np.array(vs, dtype=float)
+                            if vs
+                            else np.zeros((0, 3), dtype=float)
                         )
-        objects[oid] = (verts, tris, opid, opidx, comps)
+                    elif clt == "components":
+                        for c in ch:
+                            if _ltag(c) == "component":
+                                raw_cid = (c.attrib.get("objectid") or "").strip()
+                                if not raw_cid:
+                                    raise ValueError("3MF <component> missing objectid")
+                                c_part = part_path
+                                for ak, av in c.attrib.items():
+                                    if ak.split("}", 1)[-1].lower() == "path":
+                                        raw_p = (av or "").strip()
+                                        if raw_p:
+                                            norm_p = posixpath.normpath(
+                                                raw_p.replace("\\", "/").lstrip("/")
+                                            )
+                                            if (
+                                                not norm_p
+                                                or norm_p in (".", "..")
+                                                or norm_p.startswith("../")
+                                                or not norm_p.lower().endswith(".model")
+                                                or norm_p not in names
+                                            ):
+                                                raise ValueError(
+                                                    f"broken 3MF component model path {raw_p!r}"
+                                                )
+                                            c_part = norm_p
+                                            external_parts.append(norm_p)
+                                comps.append(
+                                    (
+                                        c_part,
+                                        raw_cid,
+                                        _parse_3mf_transform(c.attrib.get("transform")),
+                                    )
+                                )
+                objects[(part_path, oid)] = (verts, tris, opid, opidx, comps)
+
+            for ep in external_parts:
+                parse_part(ep)
+
+        parse_part(model, root)
+
+    cols = sorted(
+        set(
+            loose_cols
+            + [
+                c
+                for pals in palettes_by_part.values()
+                for p in pals.values()
+                for c in p
+            ]
+        )
+    )
 
     build_items = []
     for el in root.iter():
         if _ltag(el) == "build":
             for it in el:
-                if _ltag(it) == "item" and "objectid" in it.attrib:
+                if _ltag(it) == "item":
+                    raw_oid = (it.attrib.get("objectid") or "").strip()
+                    if not raw_oid:
+                        raise ValueError("3MF <build><item> missing objectid")
                     build_items.append(
                         (
-                            it.attrib["objectid"],
+                            model,
+                            raw_oid,
                             _parse_3mf_transform(it.attrib.get("transform")),
                         )
                     )
     area_by_col = {}
     wctr_by_col = {}
 
-    def walk(oid, xform, inherited_col, seen):
-        if oid not in objects or oid in seen:
+    def walk(key, xform, inherited_col, seen):
+        if key not in objects:
+            raise ValueError(f"3MF references nonexistent objectid={key[1]!r}")
+        if key in seen:
             return
-        seen = seen | {oid}
-        verts, tris, opid, opidx, comps = objects[oid]
-        obj_col = lookup(opid, opidx) or inherited_col
+        seen = seen | {key}
+        part_path = key[0]
+        verts, tris, opid, opidx, comps = objects[key]
+        obj_col = lookup(part_path, opid, opidx) or inherited_col
         if verts is not None and len(verts) and tris:
             ones = np.ones((len(verts), 1), dtype=float)
             tv = (np.hstack([verts, ones]) @ xform)[:, :3]
@@ -1011,11 +1518,11 @@ def colours_3mf(b):
                         wctr_by_col[ci] = (
                             wctr_by_col.get(ci, np.zeros(3, dtype=float)) + a3 * wi
                         )
-        for cid, cx in comps:
-            walk(cid, cx @ xform, obj_col, seen)
+        for c_part, cid, cx in comps:
+            walk((c_part, cid), cx @ xform, obj_col, seen)
 
-    for oid, xf in build_items:
-        walk(oid, xf, None, set())
+    for b_part, oid, xf in build_items:
+        walk((b_part, oid), xf, None, set())
 
     total_a = sum(area_by_col.values()) or 1.0
     bindings = {
@@ -1109,6 +1616,133 @@ def stl_kind(b):
     return "ascii" if b.lstrip()[:5].lower() == b"solid" else "unknown"
 
 
+def _mesh_winding_stats(mesh, diag):
+    """Compute local winding consistency, closedness (unpaired half-edges), duplicate faces,
+    and normal flux over merged/quantized vertices so STL (unmerged), OBJ, OFF, etc. all work."""
+    import numpy as np
+
+    tris = np.asarray(mesh.triangles, dtype=float)
+    if len(tris) == 0 or not np.isfinite(tris).all():
+        return {
+            "unique_faces": 0,
+            "duplicate_faces": 0,
+            "shared_edges": 0,
+            "winding_consistent": False,
+            "unpaired_half_edges": 0,
+            "closed_consistent": False,
+            "flux": np.zeros(3, dtype=float),
+            "flux_ratio": 0.0,
+        }
+    e1 = tris[:, 1] - tris[:, 0]
+    e2 = tris[:, 2] - tris[:, 0]
+    cross = 0.5 * np.cross(e1, e2)
+    areas = np.linalg.norm(cross, axis=1)
+    total_area = float(areas.sum())
+    flux = cross.sum(axis=0)
+    flux_ratio = float(np.linalg.norm(flux)) / total_area if total_area > 0.0 else 0.0
+
+    eps = max(diag * 1e-7, 1e-9)
+    flat_pts = tris.reshape(-1, 3)
+    origin = flat_pts.min(axis=0)
+    q = np.ascontiguousarray(np.rint((flat_pts - origin) / eps).astype(np.int64))
+    qv = q.view(np.dtype((np.void, q.dtype.itemsize * 3))).ravel()
+    _, inv = np.unique(qv, return_inverse=True)
+    fidx = inv.reshape(-1, 3)
+    valid = (
+        (fidx[:, 0] != fidx[:, 1])
+        & (fidx[:, 1] != fidx[:, 2])
+        & (fidx[:, 0] != fidx[:, 2])
+    )
+    fidx = fidx[valid]
+    if len(fidx) == 0:
+        return {
+            "unique_faces": 0,
+            "duplicate_faces": 0,
+            "shared_edges": 0,
+            "winding_consistent": False,
+            "unpaired_half_edges": 0,
+            "closed_consistent": False,
+            "flux": flux,
+            "flux_ratio": flux_ratio,
+        }
+
+    fsort = np.ascontiguousarray(np.sort(fidx, axis=1))
+    fv = fsort.view(np.dtype((np.void, fsort.dtype.itemsize * 3))).ravel()
+    unique_faces = len(np.unique(fv))
+    duplicate_faces = len(fidx) - unique_faces
+
+    u = np.concatenate([fidx[:, 0], fidx[:, 1], fidx[:, 2]])
+    v = np.concatenate([fidx[:, 1], fidx[:, 2], fidx[:, 0]])
+    lo = np.minimum(u, v)
+    hi = np.maximum(u, v)
+    edges_undir = np.ascontiguousarray(np.column_stack([lo, hi]))
+    ev = edges_undir.view(np.dtype((np.void, edges_undir.dtype.itemsize * 2))).ravel()
+    _, inv_e, counts_e = np.unique(ev, return_inverse=True, return_counts=True)
+    pos_counts = np.bincount(inv_e, weights=(u < v), minlength=len(counts_e)).astype(
+        np.int64
+    )
+    neg_counts = counts_e - pos_counts
+    unpaired = int(np.abs(pos_counts - neg_counts).sum())
+    two_face = counts_e == 2
+    shared_edges = int(two_face.sum())
+    winding_consistent = bool(np.all(pos_counts[two_face] == 1))
+    closed_consistent = bool(
+        unique_faces >= 4 and duplicate_faces == 0 and unpaired == 0
+    )
+    return {
+        "unique_faces": unique_faces,
+        "duplicate_faces": duplicate_faces,
+        "shared_edges": shared_edges,
+        "winding_consistent": winding_consistent,
+        "unpaired_half_edges": unpaired,
+        "closed_consistent": closed_consistent,
+        "flux": flux,
+        "flux_ratio": flux_ratio,
+    }
+
+
+def _check_mesh_winding(mg, mc, diag):
+    """Require candidate local winding consistency and closedness when gold has it,
+    aligning with show.py without false-failing legitimately open/non-manifold gold meshes."""
+    import numpy as np
+
+    wg = _mesh_winding_stats(mg, diag)
+    wc = _mesh_winding_stats(mc, diag)
+    if wg["duplicate_faces"] == 0 and wc["duplicate_faces"] > 0:
+        return (
+            False,
+            f"inconsistent winding: {wc['duplicate_faces']} duplicate face(s)",
+        )
+    if wg["closed_consistent"]:
+        if not wc["closed_consistent"] or not wc["winding_consistent"]:
+            return (
+                False,
+                (
+                    f"inconsistent winding (unpaired_half_edges={wc['unpaired_half_edges']}, "
+                    f"winding_consistent={wc['winding_consistent']}, "
+                    f"duplicate_faces={wc['duplicate_faces']})"
+                ),
+            )
+        if wg["flux_ratio"] < 1e-3 and wc["flux_ratio"] > 1e-2:
+            return (
+                False,
+                f"inconsistent winding (normal flux ratio {wc['flux_ratio']:.4f})",
+            )
+    elif wg["shared_edges"] > 0 and wg["winding_consistent"]:
+        if not wc["winding_consistent"]:
+            return False, "inconsistent local face winding"
+        gnorm = float(np.linalg.norm(wg["flux"]))
+        cnorm = float(np.linalg.norm(wc["flux"]))
+        if (
+            wg["flux_ratio"] > 0.1
+            and gnorm > 0.0
+            and cnorm > 0.0
+            and float(np.dot(wg["flux"], wc["flux"])) < -0.5 * gnorm * cnorm
+        ):
+            return False, "inverted winding (reversed surface normal flux)"
+    return True, "winding consistent"
+
+
 def cmp_mesh(g, c, ext):
     import numpy as np
     import trimesh
@@ -1197,6 +1831,10 @@ def cmp_mesh(g, c, ext):
 
         if np.array_equal(_canon_tris(tg), _canon_tris(tc)):
             return True, "hausdorff 0.00e+00 (identical triangle set)"
+
+    ok_w, det_w = _check_mesh_winding(mg, mc, diag)
+    if not ok_w:
+        return False, det_w
 
     from scipy.spatial import cKDTree
 

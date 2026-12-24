@@ -1847,6 +1847,8 @@ def test_compare_3mf_colors_amf_ns_wrl_comments_and_pov_exp() -> None:
         )
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("[Content_Types].xml", _OPC_CONTENT_TYPES_XML)
+            z.writestr("_rels/.rels", _opc_rels_xml("/3D/3dmodel.model"))
             z.writestr("3D/3dmodel.model", xml)
         return buf.getvalue()
 
@@ -2448,6 +2450,8 @@ def test_r2_compare_amf_unit_wrl_transform_3mf_p2p3_and_dxf_interior() -> None:
         )
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("[Content_Types].xml", _OPC_CONTENT_TYPES_XML)
+            z.writestr("_rels/.rels", _opc_rels_xml("/3D/3dmodel.model"))
             z.writestr("3D/3dmodel.model", xml)
         return buf.getvalue()
 
@@ -4073,3 +4077,399 @@ def test_r5_record_compare_wrl_and_show_3mf_off_polish(
 
     noff_valid = b"NOFF\n3 1 0\n0 0 0 0 0 1\n1 0 0 0 0 1\n0 1 0 0 0 1\n3 0 1 2\n"
     assert show.inspect_mesh("off", noff_valid)["ok"] is True
+
+
+def test_r6_compare_local_mesh_winding_consistency() -> None:
+    np = pytest.importorskip("numpy")
+    trimesh = pytest.importorskip("trimesh")
+    pytest.importorskip("scipy")
+
+    def export_bytes(mesh, fmt: str) -> bytes:
+        raw = mesh.export(file_type=fmt)
+        return raw.encode("utf-8") if isinstance(raw, str) else raw
+
+    # [0, 10]^3 cube: bottom face lies on z=0 so reversing it leaves signed volume unchanged (+1000).
+    verts = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [10.0, 10.0, 0.0],
+            [0.0, 10.0, 0.0],
+            [0.0, 0.0, 10.0],
+            [10.0, 0.0, 10.0],
+            [10.0, 10.0, 10.0],
+            [0.0, 10.0, 10.0],
+        ],
+        dtype=float,
+    )
+    quads = [
+        (0, 3, 2, 1),  # bottom (z=0)
+        (4, 5, 6, 7),  # top (z=10)
+        (0, 1, 5, 4),  # front (y=0)
+        (2, 3, 7, 6),  # back (y=10)
+        (0, 4, 7, 3),  # left (x=0)
+        (1, 2, 6, 5),  # right (x=10)
+    ]
+
+    def quads_to_tris(qs, flip_diag: bool = False):
+        out = []
+        for a, b, c, d in qs:
+            if flip_diag:
+                out.extend([[a, b, d], [b, c, d]])
+            else:
+                out.extend([[a, b, c], [a, c, d]])
+        return np.array(out, dtype=int)
+
+    cube_gold = trimesh.Trimesh(verts, quads_to_tris(quads, False), process=False)
+    # Reversed bottom face (first 2 triangles) -> signed volume STILL +1000!
+    faces_rev_bot = quads_to_tris(quads, False)
+    faces_rev_bot[:2] = faces_rev_bot[:2, ::-1]
+    cube_rev_bot = trimesh.Trimesh(verts, faces_rev_bot, process=False)
+    assert abs(cube_gold.volume - 1000.0) < 1e-6
+    assert abs(cube_rev_bot.volume - 1000.0) < 1e-6
+
+    # Valid re-triangulation: flipped diagonals on all 6 faces
+    cube_retri = trimesh.Trimesh(verts, quads_to_tris(quads, True), process=False)
+
+    # Valid re-triangulation: each quad subdivided into 4 triangles around its center
+    sub_verts = list(verts)
+    sub_faces = []
+    for a, b, c, d in quads:
+        ctr = (verts[a] + verts[b] + verts[c] + verts[d]) / 4.0
+        ci = len(sub_verts)
+        sub_verts.append(ctr)
+        sub_faces.extend([[a, b, ci], [b, c, ci], [c, d, ci], [d, a, ci]])
+    cube_subdiv = trimesh.Trimesh(
+        np.array(sub_verts, dtype=float), np.array(sub_faces, dtype=int), process=False
+    )
+
+    # All faces inverted
+    cube_all_inv = trimesh.Trimesh(
+        verts, quads_to_tris(quads, False)[:, ::-1], process=False
+    )
+
+    for fmt, ext in (
+        ("stl", "stl"),
+        ("stl_ascii", "stl"),
+        ("obj", "obj"),
+        ("off", "off"),
+    ):
+        gb = export_bytes(cube_gold, fmt)
+        ok_rev, det_rev = compare.cmp_mesh(gb, export_bytes(cube_rev_bot, fmt), ext)
+        assert ok_rev is False and "winding" in det_rev, (fmt, ok_rev, det_rev)
+
+        ok_inv, det_inv = compare.cmp_mesh(gb, export_bytes(cube_all_inv, fmt), ext)
+        assert ok_inv is False and "winding" in det_inv, (fmt, ok_inv, det_inv)
+
+        ok_retri, det_retri = compare.cmp_mesh(gb, export_bytes(cube_retri, fmt), ext)
+        assert ok_retri is True, (fmt, ok_retri, det_retri)
+
+        ok_sub, det_sub = compare.cmp_mesh(gb, export_bytes(cube_subdiv, fmt), ext)
+        assert ok_sub is True, (fmt, ok_sub, det_sub)
+
+    # Open 5-sided box (legitimately open gold mesh with consistent interior winding)
+    open_gold = trimesh.Trimesh(verts, quads_to_tris(quads[1:], False), process=False)
+    open_retri = trimesh.Trimesh(verts, quads_to_tris(quads[1:], True), process=False)
+    open_rev1_faces = quads_to_tris(quads[1:], False)
+    open_rev1_faces[0:2] = open_rev1_faces[0:2, ::-1]
+    open_rev1 = trimesh.Trimesh(verts, open_rev1_faces, process=False)
+    open_all_inv = trimesh.Trimesh(
+        verts, quads_to_tris(quads[1:], False)[:, ::-1], process=False
+    )
+    gb_open = export_bytes(open_gold, "obj")
+    assert compare.cmp_mesh(gb_open, export_bytes(open_retri, "obj"), "obj")[0] is True
+    assert compare.cmp_mesh(gb_open, export_bytes(open_rev1, "obj"), "obj")[0] is False
+    assert (
+        compare.cmp_mesh(gb_open, export_bytes(open_all_inv, "obj"), "obj")[0] is False
+    )
+
+    # Two edge-touching cubes (non-manifold shared edge with balanced (2,2) half-edges)
+    b1 = cube_gold.copy()
+    b2 = cube_gold.copy()
+    b2.apply_translation([10.0, 10.0, 0.0])
+    two_gold = trimesh.util.concatenate([b1, b2])
+    b1_r = cube_retri.copy()
+    b2_r = cube_retri.copy()
+    b2_r.apply_translation([10.0, 10.0, 0.0])
+    two_retri = trimesh.util.concatenate([b1_r, b2_r])
+    b2_bad = cube_rev_bot.copy()
+    b2_bad.apply_translation([10.0, 10.0, 0.0])
+    two_bad = trimesh.util.concatenate([b1, b2_bad])
+    gb_two = export_bytes(two_gold, "stl")
+    assert compare.cmp_mesh(gb_two, export_bytes(two_retri, "stl"), "stl")[0] is True
+    assert compare.cmp_mesh(gb_two, export_bytes(two_bad, "stl"), "stl")[0] is False
+
+    # Inconsistently-wound open gold mesh does NOT false-fail against re-triangulated equivalent
+    inconsistent_gold = open_rev1
+    inconsistent_cand_faces = quads_to_tris(quads[1:], True)
+    inconsistent_cand_faces[0:2] = inconsistent_cand_faces[0:2, ::-1]
+    inconsistent_cand = trimesh.Trimesh(verts, inconsistent_cand_faces, process=False)
+    assert (
+        compare.cmp_mesh(
+            export_bytes(inconsistent_gold, "off"),
+            export_bytes(inconsistent_cand, "off"),
+            "off",
+        )[0]
+        is True
+    )
+
+
+def test_r6_compare_3mf_opc_validation() -> None:
+    pytest.importorskip("trimesh")
+    pytest.importorskip("scipy")
+    pytest.importorskip("networkx")
+    pytest.importorskip("lxml")
+
+    full_xml = _make_3mf_xml("millimeter", "2026-12-24T00:00:00Z", scale=10.0)
+
+    def make_zip(files: dict[str, str]) -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for k, v in files.items():
+                z.writestr(k, v)
+        return buf.getvalue()
+
+    gold = make_zip(
+        {
+            "[Content_Types].xml": _OPC_CONTENT_TYPES_XML,
+            "_rels/.rels": _opc_rels_xml("/3D/3dmodel.model"),
+            "3D/3dmodel.model": full_xml,
+        }
+    )
+
+    # Valid package with custom .model path and <Override> content type passes
+    custom_ct = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Override PartName="/3D/custom.model" '
+        'ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>'
+        "</Types>"
+    )
+    valid_custom = make_zip(
+        {
+            "[Content_Types].xml": custom_ct,
+            "_rels/.rels": _opc_rels_xml("/3D/custom.model"),
+            "3D/custom.model": full_xml,
+        }
+    )
+    assert compare.cmp_mesh(gold, valid_custom, "3mf")[0] is True
+
+    # Missing [Content_Types].xml fails
+    no_ct = make_zip(
+        {
+            "_rels/.rels": _opc_rels_xml("/3D/3dmodel.model"),
+            "3D/3dmodel.model": full_xml,
+        }
+    )
+    ok, det = compare.cmp_mesh(gold, no_ct, "3mf")
+    assert ok is False and "[Content_Types].xml" in det
+
+    # Missing _rels/.rels fails
+    no_rels = make_zip(
+        {
+            "[Content_Types].xml": _OPC_CONTENT_TYPES_XML,
+            "3D/3dmodel.model": full_xml,
+        }
+    )
+    ok, det = compare.cmp_mesh(gold, no_rels, "3mf")
+    assert ok is False and "_rels/.rels" in det
+
+    # Invalid [Content_Types].xml root <Dummy/> fails
+    bad_ct_root = make_zip(
+        {
+            "[Content_Types].xml": '<?xml version="1.0"?><Dummy/>',
+            "_rels/.rels": _opc_rels_xml("/3D/3dmodel.model"),
+            "3D/3dmodel.model": full_xml,
+        }
+    )
+    ok, det = compare.cmp_mesh(gold, bad_ct_root, "3mf")
+    assert ok is False and "<Types>" in det
+
+    # [Content_Types].xml missing .model content type fails
+    missing_model_ct = make_zip(
+        {
+            "[Content_Types].xml": (
+                '<?xml version="1.0"?>'
+                '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>'
+            ),
+            "_rels/.rels": _opc_rels_xml("/3D/3dmodel.model"),
+            "3D/3dmodel.model": full_xml,
+        }
+    )
+    ok, det = compare.cmp_mesh(gold, missing_model_ct, "3mf")
+    assert ok is False and "3dmanufacturing-3dmodel+xml" in det
+
+    # _rels/.rels missing 3dmodel relationship fails
+    no_model_rel = make_zip(
+        {
+            "[Content_Types].xml": _OPC_CONTENT_TYPES_XML,
+            "_rels/.rels": (
+                '<?xml version="1.0"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>'
+            ),
+            "3D/3dmodel.model": full_xml,
+        }
+    )
+    ok, det = compare.cmp_mesh(gold, no_model_rel, "3mf")
+    assert ok is False and "3dmodel" in det
+
+    # Broken _rels/.rels target fails EVEN when decoy 3D/3dmodel.model exists
+    broken_target = make_zip(
+        {
+            "[Content_Types].xml": _OPC_CONTENT_TYPES_XML,
+            "_rels/.rels": _opc_rels_xml("/3D/missing.model"),
+            "3D/3dmodel.model": full_xml,
+        }
+    )
+    ok, det = compare.cmp_mesh(gold, broken_target, "3mf")
+    assert ok is False and "missing" in det
+
+    # Dangling <build><item objectid="999"/> reference fails
+    dangling_build = make_zip(
+        {
+            "[Content_Types].xml": _OPC_CONTENT_TYPES_XML,
+            "_rels/.rels": _opc_rels_xml("/3D/3dmodel.model"),
+            "3D/3dmodel.model": full_xml.replace(
+                '<build><item objectid="1"/></build>',
+                '<build><item objectid="1"/><item objectid="999"/></build>',
+            ),
+        }
+    )
+    ok, det = compare.cmp_mesh(gold, dangling_build, "3mf")
+    assert ok is False and "999" in det
+
+    # Broken external <component p:path="/3D/missing.model" objectid="1"/> fails
+    broken_comp_path = make_zip(
+        {
+            "[Content_Types].xml": _OPC_CONTENT_TYPES_XML,
+            "_rels/.rels": _opc_rels_xml("/3D/3dmodel.model"),
+            "3D/3dmodel.model": full_xml.replace(
+                "</resources>",
+                '<object id="2" type="model"><components>'
+                '<component p:path="/3D/missing.model" objectid="1"/>'
+                "</components></object></resources>",
+            ),
+        }
+    )
+    ok, det = compare.cmp_mesh(gold, broken_comp_path, "3mf")
+    assert ok is False and "missing.model" in det
+
+
+def test_r6_compare_pov_polygon_materials() -> None:
+    pytest.importorskip("trimesh")
+    pytest.importorskip("scipy")
+
+    verts = [
+        (-5.0, -5.0, -5.0),
+        (5.0, -5.0, -5.0),
+        (5.0, 5.0, -5.0),
+        (-5.0, 5.0, -5.0),
+        (-5.0, -5.0, 5.0),
+        (5.0, -5.0, 5.0),
+        (5.0, 5.0, 5.0),
+        (-5.0, 5.0, 5.0),
+    ]
+    # 6 outward faces of cube [-5, 5]^3
+    faces_by_side = {
+        "-z": (0, 3, 2, 1),
+        "+z": (4, 5, 6, 7),
+        "-y": (0, 1, 5, 4),
+        "+y": (2, 3, 7, 6),
+        "-x": (0, 4, 7, 3),
+        "+x": (1, 2, 6, 5),
+    }
+
+    def make_pov(
+        side_mods: dict[str, str],
+        *,
+        flip_diag: bool = False,
+        reverse_order: bool = False,
+        crlf: bool = False,
+        extra_comment: str = "// OpenSCAD POV\n",
+    ) -> bytes:
+        lines = [
+            extra_comment.rstrip("\n"),
+            "camera { location <20, 20, 20> look_at <0, 0, 0> }",
+            "light_source { <30, 30, 30> color rgb <1, 1, 1> }",
+        ]
+        polys = []
+        for side, (a, b, c, d) in faces_by_side.items():
+            mod = side_mods[side]
+            tris = [(a, b, d), (b, c, d)] if flip_diag else [(a, b, c), (a, c, d)]
+            for i0, i1, i2 in tris:
+                p0, p1, p2 = verts[i0], verts[i1], verts[i2]
+                vec = (
+                    f"<{p0[0]},{p0[1]},{p0[2]}>, "
+                    f"<{p1[0]},{p1[1]},{p1[2]}>, "
+                    f"<{p2[0]},{p2[1]},{p2[2]}>, "
+                    f"<{p0[0]},{p0[1]},{p0[2]}>"
+                )
+                polys.append(f"polygon {{\n  4,\n  {vec}\n  {mod}\n}}")
+        if reverse_order:
+            polys.reverse()
+        lines.extend(polys)
+        sep = "\r\n" if crlf else "\n"
+        return (sep.join(lines) + sep).encode("utf-8")
+
+    red = "texture { pigment { color rgb <1, 0, 0> } }"
+    blue = "texture { pigment { color rgb <0, 0, 1> } }"
+
+    pov_red = make_pov(dict.fromkeys(faces_by_side, red))
+    pov_blue = make_pov(dict.fromkeys(faces_by_side, blue))
+    pov_no_tex = make_pov(dict.fromkeys(faces_by_side, ""))
+
+    # Changing faces from red to blue MUST fail both pov_scene and cmp_mesh
+    assert compare.pov_scene(pov_red, pov_blue)[0] is False
+    assert compare.cmp_mesh(pov_red, pov_blue, "pov")[0] is False
+
+    # Stripping texture blocks MUST fail
+    assert compare.pov_scene(pov_red, pov_no_tex)[0] is False
+    assert compare.cmp_mesh(pov_red, pov_no_tex, "pov")[0] is False
+
+    # Benign variations (whitespace, comments, rounding, polygon order, re-triangulation,
+    # opaque rgbf <r,g,b,0>, direct pigment { rgb ... }) MUST pass
+    red_equiv = (
+        "/* equiv material */ pigment {\r\n"
+        "  rgbf <1.00001, 0.0, 0.0, 0.0> // opaque\r\n"
+        "}"
+    )
+    pov_red_equiv = make_pov(
+        dict.fromkeys(faces_by_side, red_equiv),
+        flip_diag=True,
+        reverse_order=True,
+        crlf=True,
+        extra_comment="/* clean-room export */\n",
+    )
+    assert compare.pov_scene(pov_red, pov_red_equiv)[0] is True
+    assert compare.cmp_mesh(pov_red, pov_red_equiv, "pov")[0] is True
+
+    # Non-zero filter/alpha change MUST fail
+    red_translucent = "texture { pigment { color rgbf <1, 0, 0, 0.5> } }"
+    pov_red_trans = make_pov(dict.fromkeys(faces_by_side, red_translucent))
+    assert compare.pov_scene(pov_red, pov_red_trans)[0] is False
+    assert compare.cmp_mesh(pov_red, pov_red_trans, "pov")[0] is False
+
+    # Finish attribute change MUST fail
+    red_glossy = "texture { pigment { color rgb <1, 0, 0> } finish { specular 0.8 } }"
+    red_matte = "texture { pigment { color rgb <1, 0, 0> } finish { specular 0.1 } }"
+    assert (
+        compare.cmp_mesh(
+            make_pov(dict.fromkeys(faces_by_side, red_glossy)),
+            make_pov(dict.fromkeys(faces_by_side, red_matte)),
+            "pov",
+        )[0]
+        is False
+    )
+
+    # Swapping top/bottom colors MUST fail
+    top_red = {**dict.fromkeys(faces_by_side, blue), "+z": red}
+    bot_red = {**dict.fromkeys(faces_by_side, blue), "-z": red}
+    assert compare.pov_scene(make_pov(top_red), make_pov(bot_red))[0] is False
+    assert compare.cmp_mesh(make_pov(top_red), make_pov(bot_red), "pov")[0] is False
+
+    # Symmetric axis swap (+/-x red vs +/-y red, same centroid (0,0,0) and area share) MUST fail
+    x_red = {**dict.fromkeys(faces_by_side, blue), "+x": red, "-x": red}
+    y_red = {**dict.fromkeys(faces_by_side, blue), "+y": red, "-y": red}
+    assert compare.pov_scene(make_pov(x_red), make_pov(y_red))[0] is False
+    assert compare.cmp_mesh(make_pov(x_red), make_pov(y_red), "pov")[0] is False
