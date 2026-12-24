@@ -586,6 +586,56 @@ def _numbers(
                                                         f"(min singular value {s_min_c:.3g} vs {s_min_g:.3g})",
                                                     )
                                                     return
+                                if (
+                                    g_rows.ndim > 1
+                                    and g_rows.shape[1:] == (9,)
+                                    and g_rows_max <= 1.0 + 1e-3
+                                ):
+                                    g_mat = g_rows.reshape(-1, 3, 3)
+                                    eye3 = np.eye(3, dtype=float)
+                                    g_orth_err = float(
+                                        np.max(
+                                            np.abs(
+                                                g_mat @ np.swapaxes(g_mat, -1, -2)
+                                                - eye3
+                                            )
+                                        )
+                                    )
+                                    g_det_err = float(
+                                        np.max(np.abs(np.linalg.det(g_mat) - 1.0))
+                                    )
+                                    if g_orth_err < 1e-3 and g_det_err < 1e-3:
+                                        c_mat = c_rows.reshape(-1, 3, 3)
+                                        with np.errstate(
+                                            over="ignore", invalid="ignore"
+                                        ):
+                                            c_orth_err = float(
+                                                np.max(
+                                                    np.abs(
+                                                        c_mat
+                                                        @ np.swapaxes(c_mat, -1, -2)
+                                                        - eye3
+                                                    )
+                                                )
+                                            )
+                                            c_det_err = float(
+                                                np.max(
+                                                    np.abs(np.linalg.det(c_mat) - 1.0)
+                                                )
+                                            )
+                                        if (
+                                            not math.isfinite(c_orth_err)
+                                            or not math.isfinite(c_det_err)
+                                            or c_orth_err >= 1e-2
+                                            or c_det_err >= 1e-2
+                                        ):
+                                            res.fail(
+                                                path,
+                                                "orientation tensor field violates SO(3) orthogonality "
+                                                f"(max orth error {c_orth_err:.3g}, "
+                                                f"max |det-1| {c_det_err:.3g})",
+                                            )
+                                            return
                 if n_sig_g >= _COLLAPSE_MIN_SIG_COUNT:
                     n_sig_c = int(np.count_nonzero(c_abs_s >= sig_thresh))
                     if (

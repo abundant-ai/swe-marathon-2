@@ -2518,3 +2518,52 @@ def test_v7_aud002_stochastic_vector_field_rejects_dropped_component(
         {key: 20000.0},
         prefix=prefix,
     ).ok
+
+
+def test_v7_aud006_orientation_tensor_rejects_reflections_and_non_orthogonal_shear(
+    tmp_path: Path,
+) -> None:
+    """AUD-006: Proper orthogonal SO(3) orientation tensor fields (Q, shape (N, 9)) reject
+    reflections (det == -1) and sheared/non-orthogonal tensors while passing proper SO(3) reseedings."""
+    prefix = "0/lagrangian/moleculeCloud/Q"
+    key = f"{prefix}/-#1"
+    assert C.is_valid_tolerance_key(key, 20.0)
+    q_gold = _random_so3_batch(np.random.default_rng(7), 891)
+    q_reseed = _random_so3_batch(np.random.default_rng(42), 891)
+    hdr = b"FoamFile {version 2.0; format binary; class tensorField; object Q;}\n891("
+
+    def write_q(name: str, arr: np.ndarray) -> Path:
+        p = tmp_path / name
+        p.write_bytes(hdr + arr.astype("<f8").tobytes() + b")\n")
+        return p
+
+    gold = write_q("Q_gold", q_gold)
+    # Proper SO(3) reseeding passes.
+    assert C.compare_file(
+        gold, write_q("Q_reseed", q_reseed), {key: 20.0}, prefix=prefix
+    ).ok
+
+    # 1. Reflected independent reseeding (-Q_reseed, det == -1, unaligned with gold) MUST fail SO(3)!
+    res_neg = C.compare_file(
+        gold, write_q("Q_neg_reseed", -q_reseed), {key: 20.0}, prefix=prefix
+    )
+    assert not res_neg.ok
+    assert "SO(3)" in res_neg.mismatches[0]
+
+    # 2. Single-axis reflection (negating first row of each 3x3 rotation, det == -1) MUST fail!
+    q_flip = q_reseed.copy()
+    q_flip[:, :3] *= -1.0
+    res_flip = C.compare_file(
+        gold, write_q("Q_flip", q_flip), {key: 20.0}, prefix=prefix
+    )
+    assert not res_flip.ok
+    assert "SO(3)" in res_flip.mismatches[0]
+
+    # 3. Sheared / non-orthogonal tensor (perturbing off-diagonal entries) MUST fail!
+    q_shear = q_reseed.reshape(-1, 3, 3).copy()
+    q_shear[:, 0, 1] += 0.25
+    res_shear = C.compare_file(
+        gold, write_q("Q_shear", q_shear.reshape(-1, 9)), {key: 20.0}, prefix=prefix
+    )
+    assert not res_shear.ok
+    assert "SO(3)" in res_shear.mismatches[0]
