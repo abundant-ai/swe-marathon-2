@@ -339,7 +339,12 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
         summary_counts = f"   ({len(must_fix)} prior open must_fix)" if must_fix else ""
     elif review_status == "SKIPPED" and calibration_status == "SKIPPED":
         headline = f"AUDIT          {report['overall']}"
-        summary_counts = f"   ({len(must_fix)} must_fix · {len(warnings)} warnings · {len(fixed)} fixed)"
+        audit_mf = [f for f in must_fix if f.get("stage") == "audit"]
+        audit_warn = [f for f in warnings if f.get("stage") == "audit"]
+        audit_fix = [f for f in fixed if f.get("stage") == "audit"]
+        prior_rev = len(must_fix) - len(audit_mf)
+        prior_note = f" · {prior_rev} prior review must_fix" if prior_rev else ""
+        summary_counts = f"   ({len(audit_mf)} must_fix · {len(audit_warn)} warnings · {len(audit_fix)} fixed{prior_note})"
     elif review_status == "SKIPPED":
         headline = f"CALIBRATION    {report['overall']}"
         summary_counts = (
