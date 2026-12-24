@@ -226,7 +226,7 @@ def detect_leftover_user_procs(
 def kill_user(uid: int) -> None:
     """SIGKILL every process owned by `uid` (including setsid daemons and grandchildren),
     waiting until none remain in /proc."""
-    if not os.path.isdir("/proc"):
+    if uid <= 0 or not os.path.isdir("/proc"):
         return
     for _ in range(100):
         pids = live_user_pids(uid)
@@ -243,6 +243,8 @@ def kill_user(uid: int) -> None:
 
 def clean_user_temp(uid: int) -> None:
     """Remove any leftover files or directories owned by `uid` in shared temp mounts."""
+    if uid <= 0:
+        return
     for base in ("/tmp", "/var/tmp", "/dev/shm"):
         if not os.path.isdir(base):
             continue

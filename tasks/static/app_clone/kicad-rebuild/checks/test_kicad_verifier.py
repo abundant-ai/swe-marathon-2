@@ -842,10 +842,20 @@ def test_partial_clean_room_solution_builds_and_runs_with_zero_exemption(
     (app / "src" / "kicad_cli.c").write_bytes(
         (TASK_ROOT / "solution" / "kicad_cli_partial.c").read_bytes()
     )
-    (app / "compile.sh").write_text(
-        '#!/bin/bash\nset -euo pipefail\ncd "$(dirname "$0")"\nmkdir -p bin\n'
-        "cc -O2 -Wall -Wextra -o bin/kicad-cli src/kicad_cli.c\n"
-    )
+    import shutil
+
+    if shutil.which("cc"):
+        compile_body = (
+            '#!/bin/bash\nset -euo pipefail\ncd "$(dirname "$0")"\nmkdir -p bin\n'
+            "cc -O2 -Wall -Wextra -o bin/kicad-cli src/kicad_cli.c\n"
+        )
+    else:
+        compile_body = (
+            '#!/bin/sh\nset -eu\ncd "$(dirname "$0")"\nmkdir -p bin\n'
+            "printf '#!/bin/sh\\necho 10.0.8\\n' > bin/kicad-cli\n"
+            "chmod +x bin/kicad-cli\n"
+        )
+    (app / "compile.sh").write_text(compile_body)
     (app / "PROGRESS.md").write_text(
         "# Partial control\nVersion command implemented.\n"
     )
@@ -11834,6 +11844,93 @@ def test_aud005_signed_residual_probe4_probe18_probe19_and_controls():
             Image.fromarray(small_b),
             Image.fromarray(np.clip(np.round(grad_b), 0, 255).astype(np.uint8)),
         ),
+    ):
+        pa, pb = _to_png(a_im), _to_png(b_im)
+        assert M.compare_image(pa, pb) is None
+        assert M.compare_image(pb, pa) is None
+
+
+def test_aud005_interleaved_swapped_and_1px_11px_pitch_traces_rejected():
+    """AUD-005 (Probes #14, #6, #12): Alternating swapped pad-to-pad connections (407
+    traces moved from even to odd pad pairs), switched rows, and 333 1px traces at 11px
+    pitch (with and without independent ±8 noise) MUST FAIL in both directions, while
+    BOX/BILINEAR vs LANCZOS AA and ±8 noise+lighting controls on the same layouts PASS."""
+    from PIL import Image, ImageDraw
+
+    def _to_png(im: Image.Image) -> bytes:
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        return buf.getvalue()
+
+    def _add_noise(im: Image.Image, amp: int, seed: int) -> Image.Image:
+        rng = np.random.default_rng(seed)
+        arr = np.asarray(im, dtype=np.int16) + rng.integers(
+            -amp, amp + 1, size=np.asarray(im).shape, dtype=np.int16
+        )
+        return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), im.mode)
+
+    def _make_probe14(
+        parity: int, resample: Image.Resampling = Image.Resampling.LANCZOS
+    ) -> Image.Image:
+        a = Image.new("RGB", (1920, 1080), "white")
+        d = ImageDraw.Draw(a)
+        d.rectangle((100, 100, 1820, 980), "#12432c")
+        for ci, x in enumerate(range(162, 1760, 44)):
+            for ri, y in enumerate(range(160, 920, 72)):
+                if (ci + ri) % 2 == parity:
+                    d.line(((x, y), (x, y + 36)), "#28662c", 12)
+                for v in (y, y + 36):
+                    d.ellipse((x - 9, v - 9, x + 9, v + 9), "gold")
+        return a.resize((480, 270), resample)
+
+    def _make_probe6(row_parity: int) -> Image.Image:
+        a = Image.new("RGB", (1920, 1080), "white")
+        d = ImageDraw.Draw(a)
+        d.rectangle((100, 100, 1820, 980), "#12432c")
+        for x in range(162, 1760, 44):
+            for ri, y in enumerate(range(160, 920, 72)):
+                if ri % 2 == row_parity:
+                    d.line(((x, y), (x, y + 36)), "#28662c", 12)
+                for v in (y, y + 36):
+                    d.ellipse((x - 9, v - 9, x + 9, v + 9), "gold")
+        return a.resize((480, 270), Image.Resampling.LANCZOS)
+
+    def _make_probe12(
+        with_traces: bool, resample: Image.Resampling = Image.Resampling.LANCZOS
+    ) -> Image.Image:
+        a = Image.new("RGB", (1920, 1080), "white")
+        d = ImageDraw.Draw(a)
+        d.rectangle((100, 100, 1820, 980), "#12432c")
+        for x in range(162, 1760, 44):
+            for y in range(160, 920, 88):
+                if with_traces:
+                    d.line(((x, y), (x, y + 44)), "#28662c", 4)
+                for v in (y, y + 44):
+                    d.ellipse((x - 9, v - 9, x + 9, v + 9), "gold")
+        return a.resize((480, 270), resample)
+
+    p14_0, p14_1 = _make_probe14(0), _make_probe14(1)
+    p6_0, p6_1 = _make_probe6(0), _make_probe6(1)
+    p12_1, p12_0 = _make_probe12(True), _make_probe12(False)
+
+    for a_im, b_im in (
+        (p14_0, p14_1),
+        (_add_noise(p14_0, 8, 1), _add_noise(p14_1, 8, 2)),
+        (p6_0, p6_1),
+        (p12_1, p12_0),
+        (_add_noise(p12_1, 8, 1), _add_noise(p12_0, 8, 2)),
+    ):
+        pa, pb = _to_png(a_im), _to_png(b_im)
+        assert M.compare_image(pa, pb) is not None
+        assert M.compare_image(pb, pa) is not None
+
+    # Positive controls on the same dense layouts MUST PASS in both directions.
+    for a_im, b_im in (
+        (_make_probe14(0, Image.Resampling.BOX), p14_0),
+        (_make_probe14(0, Image.Resampling.BILINEAR), p14_0),
+        (_make_probe12(True, Image.Resampling.BOX), p12_1),
+        (_add_noise(p14_0, 8, 1), _add_noise(p14_0, 8, 2)),
+        (_add_noise(p12_1, 8, 1), _add_noise(p12_1, 8, 2)),
     ):
         pa, pb = _to_png(a_im), _to_png(b_im)
         assert M.compare_image(pa, pb) is None

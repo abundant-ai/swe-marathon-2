@@ -2454,6 +2454,13 @@ SIGNED_RESIDUAL_THRESH = (
 SIGNED_RESIDUAL_MIN_EXCESS = (
     400  # minimum one-sided excess smoothed pixels (pos - 2*neg or neg - 2*pos)
 )
+SHIFT_INTERVAL_THRESH = (
+    10.5  # 3x3 shift-interval distance-to-zero threshold on 3x3-smoothed clipped diff
+)
+SHIFT_INTERVAL_MIN_COMP = 2  # minimum 8-connected component size (catches 1px short traces, drops isolated specks)
+SHIFT_INTERVAL_MIN_TOTAL = (
+    300  # minimum total coherent pixels for bidirectional shift-interval residual check
+)
 
 
 def _foreground_mask(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -2606,6 +2613,72 @@ def _signed_residual_excess(
                 s3_in[mh:, :],
             ):
                 best = max(best, _one_sided_excess(half, SIGNED_RESIDUAL_THRESH))
+    return best
+
+
+def _shift_interval_dist(ca_adj: np.ndarray, cb: np.ndarray) -> np.ndarray:
+    """Per-pixel distance from 0 to the interval [min D, max D] over all 9 shifts
+    (dy, dx) in [-1, 1]^2 of the 3x3-smoothed clipped difference D = _box3_mean(clip(ca_adj
+    - cb_shifted, -48, 48)).
+
+    For any subpixel shift (0.1-1.0 px), BOX/BILINEAR vs LANCZOS AA, independent +/-8
+    noise, or isolated fireflies, 0 lies inside [min D, max D] (distance == 0) or below
+    SHIFT_INTERVAL_THRESH. For missing, added, or interleaved-swapped traces (even 1 px
+    traces at 11 px pitch), every shift in [-1, 1]^2 retains the same sign, producing a
+    large distance to zero with zero cancellation between interleaved '+' and '-' edits.
+    """
+    h, w = ca_adj.shape[:2]
+    cb_p = np.pad(cb, ((1, 1), (1, 1), (0, 0)), mode="edge")
+    d_lo = np.full_like(ca_adj, np.inf)
+    d_hi = np.full_like(ca_adj, -np.inf)
+    for dy in range(3):
+        for dx in range(3):
+            d = _box3_mean(
+                np.clip(
+                    ca_adj - cb_p[dy : dy + h, dx : dx + w],
+                    -SIGNED_RESIDUAL_CLIP,
+                    SIGNED_RESIDUAL_CLIP,
+                )
+            )
+            np.minimum(d_lo, d, out=d_lo)
+            np.maximum(d_hi, d, out=d_hi)
+    return (np.maximum(0.0, d_lo) + np.maximum(0.0, -d_hi)).max(axis=-1)
+
+
+def _local_shift_residual_pixels(
+    comp_a: np.ndarray,
+    comp_b: np.ndarray,
+    raw_a: np.ndarray,
+    raw_b: np.ndarray,
+) -> int:
+    """Symmetric count of 8-connected (>= 2 px) pixels whose 3x3 shift-interval smoothed
+    residual stays strictly away from zero in either direction."""
+    ca, cb, ra, rb = _align_small_shift(comp_a, comp_b, raw_a, raw_b)
+    raw_s = ca - cb
+    fg = _foreground_mask(ra, rb) | _foreground_mask(rb, ra)
+    base_s = np.zeros_like(raw_s)
+    if fg.any():
+        base_s[fg] = np.clip(
+            np.median(raw_s[fg], axis=0),
+            -SIGNED_RESIDUAL_MED_CLAMP,
+            SIGNED_RESIDUAL_MED_CLAMP,
+        )
+    bg = ~fg
+    if bg.any():
+        base_s[bg] = np.clip(
+            np.median(raw_s[bg], axis=0),
+            -SIGNED_RESIDUAL_MED_CLAMP,
+            SIGNED_RESIDUAL_MED_CLAMP,
+        )
+    ca_adj = ca - base_s
+    best = 0
+    for dist in (
+        _shift_interval_dist(ca_adj, cb),
+        _shift_interval_dist(cb, ca_adj),
+    ):
+        mask = dist > SHIFT_INTERVAL_THRESH
+        if int(mask.sum()) >= SHIFT_INTERVAL_MIN_TOTAL:
+            best = max(best, _large_component_pixels(mask, SHIFT_INTERVAL_MIN_COMP))
     return best
 
 
@@ -3074,5 +3147,11 @@ def compare_image(eb: bytes, gb: bytes) -> str | None:
         return (
             f"image has systematic one-sided feature difference "
             f"({signed_excess} excess smoothed pixels)"
+        )
+    local_shift_px = _local_shift_residual_pixels(comp_a, comp_b, a, b)
+    if local_shift_px >= SHIFT_INTERVAL_MIN_TOTAL:
+        return (
+            f"image has coherent unmatched local features "
+            f"({local_shift_px} smoothed shift-interval pixels)"
         )
     return None
