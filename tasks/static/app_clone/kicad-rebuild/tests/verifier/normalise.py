@@ -875,6 +875,13 @@ class PadEntry:
     radius: float
     uuid: str | None
     layers: frozenset[str] = frozenset({"F.Cu", "B.Cu"})
+    shape: str = "circle"
+    sx: float = 0.0
+    sy: float = 0.0
+    angle_deg: float = 0.0
+    cx: float = 0.0
+    cy: float = 0.0
+    rratio: float = 0.0
 
 
 @dataclasses.dataclass(frozen=True)
@@ -924,6 +931,7 @@ class ZonePoly:
     xmax: float
     ymax: float
     uuid: str | None
+    is_filled: bool = True
 
 
 @dataclasses.dataclass(frozen=True)
@@ -979,16 +987,21 @@ class BoardData:
     zone_polys: list[ZonePoly] = dataclasses.field(default_factory=list)
     shapes: list[ShapeEntry] = dataclasses.field(default_factory=list)
     footprints: list[FootprintEntry] = dataclasses.field(default_factory=list)
-    _net_comp_cache: dict[str, dict[tuple[str, int], int]] = dataclasses.field(
-        default_factory=dict, repr=False
+    _net_comp_cache: dict[tuple[str, bool], dict[tuple[str, int], int]] = (
+        dataclasses.field(default_factory=dict, repr=False)
     )
 
-    def net_components(self, net: str) -> dict[tuple[str, int], int]:
+    def net_components(
+        self, net: str, *, include_unfilled_zones: bool = True
+    ) -> dict[tuple[str, int], int]:
         """Return `{copper_item_key: component_root}` for all copper items on `net`."""
-        cached = self._net_comp_cache.get(net)
+        key = (net, include_unfilled_zones)
+        cached = self._net_comp_cache.get(key)
         if cached is None:
-            cached = _compute_net_components(self, net)
-            self._net_comp_cache[net] = cached
+            cached = _compute_net_components(
+                self, net, include_unfilled_zones=include_unfilled_zones
+            )
+            self._net_comp_cache[key] = cached
         return cached
 
 
@@ -1302,8 +1315,9 @@ def _parse_zone_into_board(
     zuuid = _item_uuid(expr)
     zone_idx = len(board.zones)
     poly_indices: list[int] = []
+    has_filled = bool(filled_polys)
     poly_sources = (
-        filled_polys if filled_polys else [(zlayers, pts) for pts in outline_polys]
+        filled_polys if has_filled else [(zlayers, pts) for pts in outline_polys]
     )
     for players, pts in poly_sources:
         xs = [p[0] for p in pts]
@@ -1320,6 +1334,7 @@ def _parse_zone_into_board(
                 xmax=max(xs),
                 ymax=max(ys),
                 uuid=zuuid,
+                is_filled=has_filled,
             )
         )
         poly_indices.append(pidx)
@@ -1402,9 +1417,11 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
                     patoms = _head_atoms(fk)
                     pad_num = patoms[1] if len(patoms) >= 2 else ""
                     pad_type = patoms[2] if len(patoms) >= 3 else ""
-                    px, py = 0.0, 0.0
+                    pad_shape = patoms[3] if len(patoms) >= 4 else "circle"
+                    px, py, prot = 0.0, 0.0, 0.0
                     sx, sy = 0.0, 0.0
                     ox, oy = 0.0, 0.0
+                    rratio = 0.25 if pad_shape == "roundrect" else 0.0
                     pnet = ""
                     players_raw: list[str] = []
                     puuid = _item_uuid(fk)
@@ -1413,11 +1430,17 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
                         if pk.startswith("(at"):
                             at = _parse_at(pk)
                             if at is not None:
-                                px, py = at[0], at[1]
+                                px, py, prot = at
                         elif pk.startswith("(size"):
                             sz = _parse_xy_pair(pk, "size")
                             if sz is not None:
                                 sx, sy = sz
+                        elif pk.startswith("(roundrect_rratio"):
+                            ratoms = _head_atoms(pk)
+                            if len(ratoms) >= 2:
+                                rv = _try_float(ratoms[1])
+                                if rv is not None:
+                                    rratio = max(0.0, min(0.5, rv))
                         elif pk.startswith("(net"):
                             pnet = _parse_net_field(pk, nets)
                         elif pk.startswith("(layers"):
@@ -1436,6 +1459,7 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
                     else:
                         players = frozenset({fp_layer})
                     bx, by = _pcb_rotate(px, py, fx, fy, frot)
+                    cx, cy = _pcb_rotate(ox, oy, bx, by, prot)
                     rad = math.hypot(sx, sy) / 2.0 + math.hypot(ox, oy)
                     board.pads.append(
                         PadEntry(
@@ -1447,6 +1471,13 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
                             radius=rad,
                             uuid=puuid,
                             layers=players,
+                            shape=pad_shape,
+                            sx=sx,
+                            sy=sy,
+                            angle_deg=prot,
+                            cx=cx,
+                            cy=cy,
+                            rratio=rratio,
                         )
                     )
                 elif fk.startswith("(zone"):
@@ -1927,15 +1958,7 @@ def _segments_dist(
     )
 
 
-def _point_in_or_near_polygon(px: float, py: float, poly: ZonePoly, tol: float) -> bool:
-    if (
-        px < poly.xmin - tol
-        or px > poly.xmax + tol
-        or py < poly.ymin - tol
-        or py > poly.ymax + tol
-    ):
-        return False
-    pts = poly.pts
+def _point_in_pts(px: float, py: float, pts: tuple[tuple[float, float], ...]) -> bool:
     n = len(pts)
     if n < 3:
         return False
@@ -1947,8 +1970,116 @@ def _point_in_or_near_polygon(px: float, py: float, poly: ZonePoly, tol: float) 
         if ((yi > py) != (yj > py)) and (px < (xj - xi) * (py - yi) / (yj - yi) + xi):
             inside = not inside
         j = i
-    if inside:
+    return inside
+
+
+def _pts_edges(
+    pts: tuple[tuple[float, float], ...],
+) -> tuple[tuple[tuple[float, float], tuple[float, float]], ...]:
+    n = len(pts)
+    if n < 2:
+        return ()
+    if n == 2:
+        return ((pts[0], pts[1]),)
+    return tuple((pts[i], pts[(i + 1) % n]) for i in range(n))
+
+
+def _poly_dist(
+    pts_a: tuple[tuple[float, float], ...], pts_b: tuple[tuple[float, float], ...]
+) -> float:
+    """Exact Euclidean distance between two shapes represented as point (1), segment (2),
+    or polygon (>=3) vertex tuples."""
+    if not pts_a or not pts_b:
+        return float("inf")
+    if len(pts_a) == 1 and len(pts_b) == 1:
+        return math.hypot(pts_a[0][0] - pts_b[0][0], pts_a[0][1] - pts_b[0][1])
+    if len(pts_b) >= 3 and any(_point_in_pts(px, py, pts_b) for px, py in pts_a):
+        return 0.0
+    if len(pts_a) >= 3 and any(_point_in_pts(px, py, pts_a) for px, py in pts_b):
+        return 0.0
+    edges_a = _pts_edges(pts_a)
+    edges_b = _pts_edges(pts_b)
+    for (ax1, ay1), (ax2, ay2) in edges_a:
+        for (bx1, by1), (bx2, by2) in edges_b:
+            if _segments_intersect(ax1, ay1, ax2, ay2, bx1, by1, bx2, by2):
+                return 0.0
+    best = float("inf")
+    for px, py in pts_a:
+        for (bx1, by1), (bx2, by2) in edges_b:
+            best = min(best, _point_to_segment_dist(px, py, bx1, by1, bx2, by2))
+    for px, py in pts_b:
+        for (ax1, ay1), (ax2, ay2) in edges_a:
+            best = min(best, _point_to_segment_dist(px, py, ax1, ay1, ax2, ay2))
+    return best
+
+
+def _pad_inner_shape(pad: PadEntry) -> tuple[tuple[tuple[float, float], ...], float]:
+    """Represent a pad as its exact Minkowski sum `inner_shape + Disk(rr)` so circle, oval,
+    roundrect, and oriented rectangle contact tests are all exact."""
+    hx = pad.sx / 2.0
+    hy = pad.sy / 2.0
+    if pad.shape == "circle":
+        return ((pad.cx, pad.cy),), max(hx, hy)
+    if pad.shape == "oval":
+        rr = min(hx, hy)
+    elif pad.shape == "roundrect":
+        rr = min(hx, hy) * pad.rratio
+    else:
+        rr = 0.0
+    ihx = max(0.0, hx - rr)
+    ihy = max(0.0, hy - rr)
+    if ihx <= 1e-12 and ihy <= 1e-12:
+        return ((pad.cx, pad.cy),), rr
+    if ihx <= 1e-12:
+        local = ((0.0, -ihy), (0.0, ihy))
+    elif ihy <= 1e-12:
+        local = ((-ihx, 0.0), (ihx, 0.0))
+    else:
+        local = ((-ihx, -ihy), (ihx, -ihy), (ihx, ihy), (-ihx, ihy))
+    pts = tuple(_pcb_rotate(lx, ly, pad.cx, pad.cy, pad.angle_deg) for lx, ly in local)
+    return pts, rr
+
+
+def _pad_bbox(pad: PadEntry, eps: float) -> tuple[float, float, float, float]:
+    pts, rr = _pad_inner_shape(pad)
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    m = rr + eps
+    return min(xs) - m, min(ys) - m, max(xs) + m, max(ys) + m
+
+
+def _pad_touches_arc(pad: PadEntry, arc: ArcEntry, eps: float) -> bool:
+    pts, rr = _pad_inner_shape(pad)
+    tol = rr + arc.width / 2.0 + eps
+    if (
+        _poly_dist(pts, ((arc.x1, arc.y1),)) <= tol
+        or _poly_dist(pts, ((arc.xm, arc.ym),)) <= tol
+        or _poly_dist(pts, ((arc.x2, arc.y2),)) <= tol
+    ):
         return True
+    if any(_point_near_arc(px, py, arc, tol) for px, py in pts):
+        return True
+    for (ax, ay), (bx, by) in _pts_edges(pts):
+        mx, my = (ax + bx) / 2.0, (ay + by) / 2.0
+        if _point_near_arc(mx, my, arc, tol):
+            return True
+    return False
+
+
+def _point_in_or_near_polygon(px: float, py: float, poly: ZonePoly, tol: float) -> bool:
+    if (
+        px < poly.xmin - tol
+        or px > poly.xmax + tol
+        or py < poly.ymin - tol
+        or py > poly.ymax + tol
+    ):
+        return False
+    pts = poly.pts
+    if len(pts) < 3:
+        return False
+    if _point_in_pts(px, py, pts):
+        return True
+    n = len(pts)
     for i in range(n):
         x1, y1 = pts[i]
         x2, y2 = pts[(i + 1) % n]
@@ -1957,9 +2088,9 @@ def _point_in_or_near_polygon(px: float, py: float, poly: ZonePoly, tol: float) 
     return False
 
 
-def _copper_items_touch(a: tuple, b: tuple, eps: float = 0.05) -> bool:
+def _copper_items_touch(a: tuple, b: tuple, eps: float = 0.005) -> bool:
     """Return True if two same-net copper items `(kind, obj, layers, bbox)` overlap in
-    copper layer and geometry within `eps` mm."""
+    copper layer and exact geometry within `eps` mm."""
     ka, oa, la, _ = a
     kb, ob, lb, _ = b
     if not (la & lb):
@@ -1967,19 +2098,39 @@ def _copper_items_touch(a: tuple, b: tuple, eps: float = 0.05) -> bool:
     # Normalize order so ka <= kb alphabetically: arc, pad, track, via, zone_poly
     if ka > kb:
         ka, oa, kb, ob = kb, ob, ka, oa
-    if ka in ("pad", "via") and kb in ("pad", "via"):
+    if ka == "pad" and kb == "pad":
+        # Fast broad-phase circle filter before exact Minkowski-sum oriented pad test
+        if math.hypot(oa.cx - ob.cx, oa.cy - ob.cy) > oa.radius + ob.radius + eps:
+            return False
+        pa, ra = _pad_inner_shape(oa)
+        pb, rb = _pad_inner_shape(ob)
+        return _poly_dist(pa, pb) <= ra + rb + eps
+    if ka == "pad" and kb == "via":
+        if math.hypot(oa.cx - ob.x, oa.cy - ob.y) > oa.radius + ob.radius + eps:
+            return False
+        pa, ra = _pad_inner_shape(oa)
+        return _poly_dist(pa, ((ob.x, ob.y),)) <= ra + ob.radius + eps
+    if ka == "via" and kb == "via":
         return math.hypot(oa.x - ob.x, oa.y - ob.y) <= oa.radius + ob.radius + eps
     if ka == "pad" and kb == "track":
+        if (
+            _point_to_segment_dist(oa.cx, oa.cy, ob.x1, ob.y1, ob.x2, ob.y2)
+            > oa.radius + ob.width / 2.0 + eps
+        ):
+            return False
+        pa, ra = _pad_inner_shape(oa)
         return (
-            _point_to_segment_dist(oa.x, oa.y, ob.x1, ob.y1, ob.x2, ob.y2)
-            <= oa.radius + ob.width / 2.0 + eps
+            _poly_dist(pa, ((ob.x1, ob.y1), (ob.x2, ob.y2)))
+            <= ra + ob.width / 2.0 + eps
         )
     if ka == "track" and kb == "via":
         return (
             _point_to_segment_dist(ob.x, ob.y, oa.x1, oa.y1, oa.x2, oa.y2)
             <= ob.radius + oa.width / 2.0 + eps
         )
-    if ka == "arc" and kb in ("pad", "via"):
+    if ka == "arc" and kb == "pad":
+        return _pad_touches_arc(ob, oa, eps)
+    if ka == "arc" and kb == "via":
         return _point_near_arc(ob.x, ob.y, oa, ob.radius + oa.width / 2.0 + eps)
     if ka == "track" and kb == "track":
         return (
@@ -2006,16 +2157,14 @@ def _copper_items_touch(a: tuple, b: tuple, eps: float = 0.05) -> bool:
             or _point_near_arc(oa.x2, oa.y2, ob, tol)
         )
     if kb == "zone_poly":
-        if ka in ("pad", "via"):
+        if ka == "pad":
+            pa, ra = _pad_inner_shape(oa)
+            return _poly_dist(pa, ob.pts) <= ra + eps
+        if ka == "via":
             return _point_in_or_near_polygon(oa.x, oa.y, ob, oa.radius + eps)
         if ka == "track":
             tol = oa.width / 2.0 + eps
-            mx, my = (oa.x1 + oa.x2) / 2.0, (oa.y1 + oa.y2) / 2.0
-            return (
-                _point_in_or_near_polygon(oa.x1, oa.y1, ob, tol)
-                or _point_in_or_near_polygon(oa.x2, oa.y2, ob, tol)
-                or _point_in_or_near_polygon(mx, my, ob, tol)
-            )
+            return _poly_dist(((oa.x1, oa.y1), (oa.x2, oa.y2)), ob.pts) <= tol
         if ka == "arc":
             tol = oa.width / 2.0 + eps
             return (
@@ -2024,26 +2173,20 @@ def _copper_items_touch(a: tuple, b: tuple, eps: float = 0.05) -> bool:
                 or _point_in_or_near_polygon(oa.x2, oa.y2, ob, tol)
             )
         if ka == "zone_poly":
-            return any(
-                _point_in_or_near_polygon(px, py, ob, eps) for px, py in oa.pts
-            ) or any(_point_in_or_near_polygon(px, py, oa, eps) for px, py in ob.pts)
+            return _poly_dist(oa.pts, ob.pts) <= eps
     return False
 
 
-def _compute_net_components(board: BoardData, net: str) -> dict[tuple[str, int], int]:
+def _compute_net_components(
+    board: BoardData, net: str, *, include_unfilled_zones: bool = True
+) -> dict[tuple[str, int], int]:
     """Build connected copper islands via union-find over all copper items (`pad`, `via`,
     `track`, `arc`, `zone_poly`) on `net` in `board`."""
-    eps = 0.05
+    eps = 0.005
     nodes: list[tuple[tuple[str, int], tuple]] = []
     for idx, p in enumerate(board.pads):
         if p.net == net and p.layers:
-            r = p.radius + eps
-            nodes.append(
-                (
-                    ("pad", idx),
-                    ("pad", p, p.layers, (p.x - r, p.y - r, p.x + r, p.y + r)),
-                )
-            )
+            nodes.append((("pad", idx), ("pad", p, p.layers, _pad_bbox(p, eps))))
     for idx, v in enumerate(board.vias):
         if v.net == net and v.layers:
             r = v.radius + eps
@@ -2089,7 +2232,7 @@ def _compute_net_components(board: BoardData, net: str) -> dict[tuple[str, int],
                 )
             )
     for idx, zp in enumerate(board.zone_polys):
-        if zp.net == net and zp.layers:
+        if zp.net == net and zp.layers and (include_unfilled_zones or zp.is_filled):
             nodes.append(
                 (
                     ("zone_poly", idx),
@@ -2322,61 +2465,71 @@ def unconnected_components_match(
 ) -> bool:
     """Verify that alternative `unconnected_items` endpoint pairs on `source_name` connect
     the exact same disconnected copper components (spanning forest) as `exp_pairs`.
-    Returns True defensively only when an expected pair cannot be separated by our copper
-    model (e.g., unrecognized geometry), so oracle never falsely regresses."""
+    If unfilled zone outlines merge an expected pair, retries using filled zones and direct
+    copper only. Never skips connectivity verification for a net when endpoints cannot be
+    separated reliably (falling back to intact unordered tuples, already checked upstream)."""
     board = ctx.select_board(source_name)
     if board is None:
         return False
 
-    def _resolve_pair(
-        pair: tuple[
-            tuple[str, float, float, str | None], tuple[str, float, float, str | None]
+    def _resolve_keys(
+        pairs: list[
+            tuple[
+                tuple[str, float, float, str | None],
+                tuple[str, float, float, str | None],
+            ]
         ],
-    ) -> tuple[str, int | None, int | None] | None:
-        (d0, x0, y0, u0), (d1, x1, y1, u1) = pair
-        net = _extract_net_name(d0)
-        if net is None or net != _extract_net_name(d1):
-            return None
-        k0 = resolve_board_item(d0, x0, y0, u0, "unconnected_items", board)
-        k1 = resolve_board_item(d1, x1, y1, u1, "unconnected_items", board)
-        if k0 is None or k1 is None:
-            return net, None, None
-        comps = board.net_components(net)
-        return net, comps.get(k0), comps.get(k1)
+    ) -> dict[str, list[tuple[tuple[str, int], tuple[str, int]]]] | None:
+        by_net: dict[str, list[tuple[tuple[str, int], tuple[str, int]]]] = (
+            collections.defaultdict(list)
+        )
+        for (d0, x0, y0, u0), (d1, x1, y1, u1) in pairs:
+            net = _extract_net_name(d0)
+            if net is None or net != _extract_net_name(d1):
+                return None
+            k0 = resolve_board_item(d0, x0, y0, u0, "unconnected_items", board)
+            k1 = resolve_board_item(d1, x1, y1, u1, "unconnected_items", board)
+            if k0 is None or k1 is None:
+                return None
+            by_net[net].append((k0, k1))
+        return by_net
 
-    exp_by_net: dict[str, list[tuple[int, int]]] = collections.defaultdict(list)
-    got_by_net: dict[str, list[tuple[int, int]]] = collections.defaultdict(list)
-    unresolved_nets: set[str] = set()
-    for pair in exp_pairs:
-        res = _resolve_pair(pair)
-        if res is None:
-            return True
-        net, c0, c1 = res
-        if c0 is None or c1 is None or c0 == c1:
-            unresolved_nets.add(net)
-        else:
-            exp_by_net[net].append((c0, c1))
-    for pair in got_pairs:
-        res = _resolve_pair(pair)
-        if res is None:
+    exp_keys = _resolve_keys(exp_pairs)
+    got_keys = _resolve_keys(got_pairs)
+    if exp_keys is None or got_keys is None or exp_keys.keys() != got_keys.keys():
+        return False
+
+    for net, e_key_pairs in exp_keys.items():
+        g_key_pairs = got_keys[net]
+        if len(e_key_pairs) != len(g_key_pairs):
             return False
-        net, c0, c1 = res
-        if net in unresolved_nets:
-            continue
-        if c0 is None or c1 is None or c0 == c1:
-            return False
-        got_by_net[net].append((c0, c1))
-    for net, e_edges in exp_by_net.items():
-        if net in unresolved_nets:
-            continue
-        g_edges = got_by_net.get(net, [])
-        if len(e_edges) != len(g_edges):
-            return False
-        e_sig = _forest_signature(e_edges)
-        g_sig = _forest_signature(g_edges)
-        if e_sig is None:
-            continue
-        if g_sig != e_sig:
+        matched_net = False
+        for include_unfilled in (True, False):
+            comps = board.net_components(net, include_unfilled_zones=include_unfilled)
+            e_edges: list[tuple[int, int]] = []
+            valid_exp = True
+            for k0, k1 in e_key_pairs:
+                c0, c1 = comps.get(k0), comps.get(k1)
+                if c0 is None or c1 is None or c0 == c1:
+                    valid_exp = False
+                    break
+                e_edges.append((c0, c1))
+            if not valid_exp:
+                continue
+            e_sig = _forest_signature(e_edges)
+            if e_sig is None:
+                continue
+            g_edges: list[tuple[int, int]] = []
+            for k0, k1 in g_key_pairs:
+                c0, c1 = comps.get(k0), comps.get(k1)
+                if c0 is None or c1 is None or c0 == c1:
+                    return False
+                g_edges.append((c0, c1))
+            if _forest_signature(g_edges) != e_sig:
+                return False
+            matched_net = True
+            break
+        if not matched_net:
             return False
     return True
 

@@ -6713,6 +6713,126 @@ def test_drc_unconnected_items_enforce_source_board_and_copper_connectivity(
         is not None
     )
 
+    # 5. Oriented rectangular / oval / roundrect pad geometry:
+    #    1 x 3 mm pads at x=10, 20, 22 have a 1 mm horizontal air gap between R20 and R22
+    #    (half-diagonal 1.581 mm must NOT falsely merge them!). Segment joins R10-R20, so
+    #    expected R20-R22 MUST accept R10-R22 and REJECT R20-R10 in BOTH .rpt and .json!
+    u22 = "22222222-2222-4022-8022-222222222222"
+    uid_rect = {10: u10, 20: u20, 22: u22}
+
+    def _rect_json(x1: int, x2: int) -> str:
+        return json.dumps(
+            {
+                "$schema": "https://schemas.kicad.org/drc.v1.json",
+                "coordinate_units": "mm",
+                "source": "board.kicad_pcb",
+                "violations": [],
+                "unconnected_items": [
+                    {
+                        "type": "unconnected_items",
+                        "description": "Missing connection between items",
+                        "severity": "error",
+                        "items": [
+                            {
+                                "description": f"Pad 1 [GND] of R{x} on F.Cu",
+                                "pos": {"x": float(x), "y": 10.0},
+                                "uuid": uid_rect[x],
+                            }
+                            for x in (x1, x2)
+                        ],
+                    }
+                ],
+            },
+            indent=2,
+        )
+
+    for label, shape, sx, sy, prot in (
+        ("rect_1x3", "rect", 1, 3, 0),
+        ("oval_1x3", "oval", 1, 3, 0),
+        ("roundrect_1x3", "roundrect", 1, 3, 0),
+        ("rect_3x1_rot90", "rect", 3, 1, 90),
+    ):
+        rdir = tmp_path / f"pad_geom_{label}"
+        rdir.mkdir()
+        (rdir / "board.kicad_pcb").write_text(
+            '(kicad_pcb (version 20240108) (net 1 "GND")\n'
+            + "".join(
+                f'  (footprint "R:R" (layer "F.Cu") (at {x} 10)\n'
+                f'    (property "Reference" "R{x}")\n'
+                f'    (pad "1" smd {shape} (at 0 0 {prot}) (size {sx} {sy}) (layers "F.Cu") (net 1 "GND") (uuid "{uid_rect[x]}"))\n'
+                "  )\n"
+                for x in (10, 20, 22)
+            )
+            + '  (segment (start 10 10) (end 20 10) (width 0.25) (layer "F.Cu") (net 1))\n'
+            ")\n",
+            encoding="utf-8",
+        )
+        exp_r_rpt = _rpt(20, 22).encode()
+        exp_r_json = _rect_json(20, 22).encode()
+
+        # R10-R22 (valid alternative on same disconnected islands) -> PASSES in both formats
+        p_ok_rpt = tmp_path / f"ok_{label}.rpt"
+        p_ok_rpt.write_text(_rpt(10, 22), encoding="utf-8")
+        assert (
+            C.compare_file(exp_r_rpt, str(p_ok_rpt), "drc.rpt", str(rdir), "/run")
+            is None
+        )
+        p_ok_json = tmp_path / f"ok_{label}.json"
+        p_ok_json.write_text(_rect_json(10, 22), encoding="utf-8")
+        assert (
+            C.compare_file(exp_r_json, str(p_ok_json), "drc.json", str(rdir), "/run")
+            is None
+        )
+
+        # R20-R10 (already connected by segment!) -> MUST FAIL in both formats
+        p_bad_rpt = tmp_path / f"bad_{label}.rpt"
+        p_bad_rpt.write_text(_rpt(20, 10), encoding="utf-8")
+        assert (
+            C.compare_file(exp_r_rpt, str(p_bad_rpt), "drc.rpt", str(rdir), "/run")
+            is not None
+        )
+        p_bad_json = tmp_path / f"bad_{label}.json"
+        p_bad_json.write_text(_rect_json(20, 10), encoding="utf-8")
+        assert (
+            C.compare_file(exp_r_json, str(p_bad_json), "drc.json", str(rdir), "/run")
+            is not None
+        )
+
+    # 6. Even if an unfilled zone outline spans both R20 and R22, retrying without unfilled
+    #    zones still rejects already-connected R20-R10 while accepting R10-R22.
+    zdir = tmp_path / "unfilled_zone_fallback"
+    zdir.mkdir()
+    (zdir / "board.kicad_pcb").write_text(
+        '(kicad_pcb (version 20240108) (net 1 "GND")\n'
+        + "".join(
+            f'  (footprint "R:R" (layer "F.Cu") (at {x} 10)\n'
+            f'    (property "Reference" "R{x}")\n'
+            f'    (pad "1" smd rect (at 0 0) (size 1 3) (layers "F.Cu") (net 1 "GND") (uuid "{uid_rect[x]}"))\n'
+            "  )\n"
+            for x in (10, 20, 22)
+        )
+        + '  (segment (start 10 10) (end 20 10) (width 0.25) (layer "F.Cu") (net 1))\n'
+        + '  (zone (net 1) (net_name "GND") (layer "F.Cu")\n'
+        + "    (polygon (pts (xy 5 5) (xy 30 5) (xy 30 15) (xy 5 15)))\n"
+        + "  )\n"
+        ")\n",
+        encoding="utf-8",
+    )
+    p_z_ok = tmp_path / "z_ok.rpt"
+    p_z_ok.write_text(_rpt(10, 22), encoding="utf-8")
+    assert (
+        C.compare_file(_rpt(20, 22).encode(), str(p_z_ok), "drc.rpt", str(zdir), "/run")
+        is None
+    )
+    p_z_bad = tmp_path / "z_bad.rpt"
+    p_z_bad.write_text(_rpt(20, 10), encoding="utf-8")
+    assert (
+        C.compare_file(
+            _rpt(20, 22).encode(), str(p_z_bad), "drc.rpt", str(zdir), "/run"
+        )
+        is not None
+    )
+
 
 def test_glb_enforces_4byte_alignment_and_chunk_padding():
     """AUD-03: GLB parser must enforce 4-byte alignment on header total length, every chunk
