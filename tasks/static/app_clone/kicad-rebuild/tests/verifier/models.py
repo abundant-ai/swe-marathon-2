@@ -2455,6 +2455,13 @@ SHIFT_INTERVAL_MIN_COMP = 2  # minimum 8-connected component size (catches 1-2px
 SHIFT_INTERVAL_MIN_TOTAL = (
     300  # minimum total coherent pixels for bidirectional shift-interval residual check
 )
+DIR_STROKE_THRESH = 14.0  # 1D 5-pixel directional mean threshold for thin (1 px) moderate-contrast traces
+DIR_STROKE_FLAT_STD = (
+    9.0  # max 5x5 per-channel std on the opposite image for flat-background gating
+)
+DIR_STROKE_MIN_PIXELS = (
+    300  # minimum total directional thin-stroke pixels unmatched on a flat background
+)
 
 
 def _foreground_mask(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -2484,6 +2491,63 @@ def _box3_mean(arr: np.ndarray) -> np.ndarray:
     p = np.pad(arr, ((1, 1), (1, 1), (0, 0)), mode="edge")
     v = (p[0:h, :] + p[1 : h + 1, :] + p[2 : h + 2, :]) * (1.0 / 3.0)
     return (v[:, 0:w] + v[:, 1 : w + 1] + v[:, 2 : w + 2]) * (1.0 / 3.0)
+
+
+def _box5_std(arr: np.ndarray) -> np.ndarray:
+    """Separable 5x5 per-channel maximum standard deviation over an (H, W, C) float32 array."""
+    h, w = arr.shape[:2]
+
+    def _mean5(x: np.ndarray) -> np.ndarray:
+        p = np.pad(x, ((2, 2), (2, 2), (0, 0)), mode="edge")
+        v = (p[0:h] + p[1 : h + 1] + p[2 : h + 2] + p[3 : h + 3] + p[4 : h + 4]) * 0.2
+        return (
+            v[:, 0:w]
+            + v[:, 1 : w + 1]
+            + v[:, 2 : w + 2]
+            + v[:, 3 : w + 3]
+            + v[:, 4 : w + 4]
+        ) * 0.2
+
+    m1 = _mean5(arr)
+    m2 = _mean5(arr * arr)
+    return np.sqrt(np.maximum(0.0, m2 - m1 * m1)).max(axis=-1)
+
+
+def _dir5_means(
+    arr: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """5-pixel 1D directional means along vertical, horizontal, and both 45° diagonals."""
+    h, w = arr.shape[:2]
+    p = np.pad(arr, ((2, 2), (2, 2), (0, 0)), mode="edge")
+    v = (
+        p[0:h, 2 : w + 2]
+        + p[1 : h + 1, 2 : w + 2]
+        + p[2 : h + 2, 2 : w + 2]
+        + p[3 : h + 3, 2 : w + 2]
+        + p[4 : h + 4, 2 : w + 2]
+    ) * 0.2
+    hz = (
+        p[2 : h + 2, 0:w]
+        + p[2 : h + 2, 1 : w + 1]
+        + p[2 : h + 2, 2 : w + 2]
+        + p[2 : h + 2, 3 : w + 3]
+        + p[2 : h + 2, 4 : w + 4]
+    ) * 0.2
+    d1 = (
+        p[0:h, 0:w]
+        + p[1 : h + 1, 1 : w + 1]
+        + p[2 : h + 2, 2 : w + 2]
+        + p[3 : h + 3, 3 : w + 3]
+        + p[4 : h + 4, 4 : w + 4]
+    ) * 0.2
+    d2 = (
+        p[0:h, 4 : w + 4]
+        + p[1 : h + 1, 3 : w + 3]
+        + p[2 : h + 2, 2 : w + 2]
+        + p[3 : h + 3, 1 : w + 1]
+        + p[4 : h + 4, 0:w]
+    ) * 0.2
+    return v, hz, d1, d2
 
 
 def _align_small_shift(
@@ -2615,7 +2679,36 @@ def _smoothed_residual_check(
             SIGNED_RESIDUAL_MED_CLAMP,
         )
     ca_adj = ca_c - base_s
-    s3 = _box3_mean(np.clip(ca_adj - cb_c, -SIGNED_RESIDUAL_CLIP, SIGNED_RESIDUAL_CLIP))
+    raw_clipped = np.clip(ca_adj - cb_c, -SIGNED_RESIDUAL_CLIP, SIGNED_RESIDUAL_CLIP)
+    if (
+        int((np.abs(raw_clipped).max(axis=-1) > DIR_STROKE_THRESH).sum())
+        >= DIR_STROKE_MIN_PIXELS
+    ):
+        # 1D 5-pixel directional thin-stroke check (4 orientations) gated on the opposite
+        # image being locally flat (5x5 std <= 9): preserves full contrast of 1 px traces
+        # (including ~28-level copper under solder mask, deleted or moved to alternating
+        # gaps) while staying 0 on multicolour LANCZOS/BILINEAR/BICUBIC/BOX AA, +/-8 noise,
+        # fireflies (48/5 = 9.6 < 14), subpixel shifts, and smooth lighting gradients.
+        flat_a = _box5_std(ca_adj) <= DIR_STROKE_FLAT_STD
+        flat_b = _box5_std(cb_c) <= DIR_STROKE_FLAT_STD
+        pos5 = np.zeros(ca_c.shape[:2], dtype=np.float32)
+        neg5 = np.zeros(ca_c.shape[:2], dtype=np.float32)
+        for m in _dir5_means(raw_clipped):
+            np.maximum(pos5, m.max(axis=-1), out=pos5)
+            np.maximum(neg5, (-m).max(axis=-1), out=neg5)
+        n_dir = int(
+            (
+                (flat_b & (pos5 > DIR_STROKE_THRESH))
+                | (flat_a & (neg5 > DIR_STROKE_THRESH))
+            ).sum()
+        )
+        if n_dir >= DIR_STROKE_MIN_PIXELS:
+            return (
+                f"image has unmatched thin directional features "
+                f"({n_dir} stroke pixels over flat background)"
+            )
+
+    s3 = _box3_mean(raw_clipped)
     best_exc = _one_sided_excess(s3, SIGNED_RESIDUAL_THRESH)
     h, w = ca_c.shape[:2]
     if best_exc < SIGNED_RESIDUAL_MIN_EXCESS and h >= 16 and w >= 16:

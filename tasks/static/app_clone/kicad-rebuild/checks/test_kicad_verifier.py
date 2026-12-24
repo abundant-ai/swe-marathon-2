@@ -12090,3 +12090,81 @@ def test_aud009_populated_pcb_multifilter_aa_and_aud005_probe12_swapped_2px_trac
     )
     assert M.compare_image(n0, n1) is not None
     assert M.compare_image(n1, n0) is not None
+
+
+def test_aud005_probe15_1px_traces_deleted_or_moved_rejected():
+    """AUD-005 (Probe #15): Deleting or moving 134 1px moderate-contrast (#245f2c over
+    #12432c) connections to alternating gaps (vertical, horizontal, diagonal, short 11px
+    pitch, and with independent ±8 noise) MUST FAIL in both directions, while BOX/BILINEAR
+    vs LANCZOS AA and independent ±8 noise+lighting on the same 1px layout MUST PASS."""
+    from PIL import Image, ImageDraw
+
+    def _to_png(im: Image.Image) -> bytes:
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        return buf.getvalue()
+
+    def _add_noise(
+        im: Image.Image, amp: int, seed: int, offset: int = 0
+    ) -> Image.Image:
+        rng = np.random.default_rng(seed)
+        arr = (
+            np.asarray(im, dtype=np.int16)
+            + offset
+            + rng.integers(-amp, amp + 1, size=np.asarray(im).shape, dtype=np.int16)
+        )
+        return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), im.mode)
+
+    # 1. Exact Probe #15 (vertical 1px #245f2c traces: 0=even, 1=odd swapped, 2=deleted)
+    raw_src = []
+    for n in range(3):
+        a = Image.new("RGB", (1920, 1080), "#dedede")
+        d = ImageDraw.Draw(a)
+        d.rounded_rectangle((100, 100, 1820, 980), 40, "#12432c")
+        for x in range(162, 1760, 24):
+            for j, y in enumerate(range(160, 921, 190)):
+                if j % 2 == n and y < 920:
+                    d.line((x, y, x, y + 190), "#245f2c", 4)
+                d.ellipse((x - 9, y - 9, x + 9, y + 9), "gold")
+        raw_src.append(a)
+    p15 = [src.resize((480, 270), Image.Resampling.LANCZOS) for src in raw_src]
+    p15_pngs = [_to_png(im) for im in p15]
+    for i, j in ((0, 1), (1, 0), (0, 2), (2, 0)):
+        assert M.compare_image(p15_pngs[i], p15_pngs[j]) is not None
+    # With independent ±8 noise
+    n0 = _to_png(_add_noise(p15[0], 8, 1))
+    n1 = _to_png(_add_noise(p15[1], 8, 2))
+    n2 = _to_png(_add_noise(p15[2], 8, 2))
+    assert M.compare_image(n0, n1) is not None and M.compare_image(n1, n0) is not None
+    assert M.compare_image(n0, n2) is not None and M.compare_image(n2, n0) is not None
+
+    # Positive controls on the exact same 1px Probe #15 artwork MUST PASS both ways.
+    p15_box = _to_png(raw_src[0].resize((480, 270), Image.Resampling.BOX))
+    p15_bil = _to_png(raw_src[0].resize((480, 270), Image.Resampling.BILINEAR))
+    p15_n0b = _to_png(_add_noise(p15[0], 8, 2, 8))
+    for alt in (p15_box, p15_bil, p15_n0b):
+        assert M.compare_image(p15_pngs[0], alt) is None
+        assert M.compare_image(alt, p15_pngs[0]) is None
+
+    # 2. Horizontal and diagonal 1px #245f2c swapped/deleted variants MUST FAIL both ways.
+    for orient in ("horiz", "diag"):
+        pair = []
+        for n in (0, 1):
+            a = Image.new("RGB", (1920, 1080), "#dedede")
+            d = ImageDraw.Draw(a)
+            d.rounded_rectangle((100, 100, 1820, 980), 40, "#12432c")
+            if orient == "horiz":
+                for y in range(162, 920, 24):
+                    for j, x in enumerate(range(160, 1761, 200)):
+                        if j % 2 == n and x < 1760:
+                            d.line((x, y, x + 200, y), "#245f2c", 4)
+                        d.ellipse((x - 9, y - 9, x + 9, y + 9), "gold")
+            else:
+                for i in range(40):
+                    x0 = 160 + i * 36
+                    if i % 2 == n:
+                        d.line((x0, 160, x0 + 200, 360), "#245f2c", 4)
+                        d.line((x0, 560, x0 + 200, 760), "#245f2c", 4)
+            pair.append(_to_png(a.resize((480, 270), Image.Resampling.LANCZOS)))
+        assert M.compare_image(pair[0], pair[1]) is not None
+        assert M.compare_image(pair[1], pair[0]) is not None
