@@ -1499,6 +1499,184 @@ def _mesh_level_defined_mask(
     return {bare_path: (gold_arr, defined, is_binary)}
 
 
+_ORIENTATION_SIBLINGS = ("orientation1", "orientation2", "orientation3")
+_ORIENTATION_CHECK_NAMES = (*_ORIENTATION_SIBLINGS, "Q")
+
+
+def _extract_bare_float_array(doc: ff.Dict) -> np.ndarray | None:
+    """Extract the top-level bare numeric `ff.Arr` from a parsed FoamFile as float64."""
+    bare = next((v for k, v in doc.entries if k is None), None)
+    if not bare:
+        return None
+    for item in bare:
+        if isinstance(item, ff.Arr):
+            try:
+                return np.asarray(item.data, dtype=float)
+            except (TypeError, ValueError, OverflowError):
+                return None
+    return None
+
+
+def _resolve_orientation_gold_sibling(
+    exp_path: str | os.PathLike[str],
+    prefix: str,
+    sib_name: str,
+    ref_files: Mapping[str, str | os.PathLike[str]] | None,
+) -> tuple[str | os.PathLike[str], bool] | None:
+    """Locate a trusted gold sibling (`orientation1..3` or `Q`) via `ref_files` or `exp_path`."""
+    if ref_files is not None and prefix:
+        parent = prefix.rsplit("/", 1)[0] if "/" in prefix else ""
+        for is_gz in (False, True):
+            rel = f"{sib_name}.gz" if is_gz else sib_name
+            key = f"{parent}/{rel}" if parent else rel
+            if key in ref_files and os.path.isfile(ref_files[key]):
+                return ref_files[key], is_gz
+    exp_dir = os.path.dirname(os.fspath(exp_path))
+    for is_gz in (False, True):
+        cand = os.path.join(exp_dir, f"{sib_name}.gz" if is_gz else sib_name)
+        if os.path.isfile(cand):
+            return cand, is_gz
+    return None
+
+
+def _read_untrusted_foam_float_array(
+    gold_path: str | os.PathLike[str],
+    cand_path: str,
+    is_gz: bool,
+    gold_doc: ff.Dict,
+) -> np.ndarray | None:
+    """Safely read and parse an untrusted candidate sibling FoamFile with size/token bounds."""
+    if os.path.islink(cand_path) or not os.path.isfile(cand_path):
+        return None
+    try:
+        gold_size = os.path.getsize(gold_path)
+        cand_size = os.path.getsize(cand_path)
+        cap = _candidate_cap(gold_size)
+        if is_gz:
+            if cand_size > max(cap * 2, MIN_CANDIDATE_CAP_BYTES):
+                return None
+            with open(cand_path, "rb") as f:
+                raw = ff._gunzip(f.read(), max_bytes=cap)
+        else:
+            if cand_size > cap:
+                return None
+            with open(cand_path, "rb") as f:
+                raw = f.read()
+        max_tokens = max(1_000_000, 8 * _count_nodes(gold_doc))
+        doc = ff.parse(raw, decompress=False, max_tokens=max_tokens)
+    except Exception:  # noqa: BLE001 - untrusted candidate bytes
+        return None
+    return _extract_bare_float_array(doc)
+
+
+def _check_orientation_triad(
+    exp_path: str | os.PathLike[str],
+    cand_path: str | os.PathLike[str],
+    prefix: str,
+    res: Result,
+    ref_files: Mapping[str, str | os.PathLike[str]] | None,
+) -> None:
+    """When comparing `orientation{1,2,3}` or `Q` in a cloud whose gold triad forms proper
+    SO(3) rotations, verify the candidate triad also forms proper SO(3) and matches candidate `Q`."""
+    name = (prefix or os.path.basename(os.fspath(exp_path))).rsplit("/", 1)[-1]
+    stem = name[:-3] if name.endswith(".gz") else name
+    if stem not in _ORIENTATION_CHECK_NAMES:
+        return
+    gold_sibs: list[tuple[str, str | os.PathLike[str], bool, ff.Dict, np.ndarray]] = []
+    for sib in _ORIENTATION_SIBLINGS:
+        found = _resolve_orientation_gold_sibling(exp_path, prefix, sib, ref_files)
+        if found is None:
+            return
+        g_path, is_gz = found
+        try:
+            g_doc = ff.read(g_path)
+        except (OSError, ff.ParseError, ValueError):
+            return
+        g_arr = _extract_bare_float_array(g_doc)
+        if (
+            g_arr is None
+            or g_arr.ndim != 2
+            or g_arr.shape[1] != 3
+            or g_arr.shape[0] < 1
+        ):
+            return
+        gold_sibs.append((sib, g_path, is_gz, g_doc, g_arr))
+    n_rows = gold_sibs[0][4].shape[0]
+    if any(
+        arr.shape != (n_rows, 3) or not np.all(np.isfinite(arr))
+        for *_, arr in gold_sibs
+    ):
+        return
+    g_mat = np.stack([arr for *_, arr in gold_sibs], axis=2)
+    eye3 = np.eye(3, dtype=float)
+    g_orth_err = float(np.max(np.abs(g_mat @ np.swapaxes(g_mat, -1, -2) - eye3)))
+    g_det_err = float(np.max(np.abs(np.linalg.det(g_mat) - 1.0)))
+    if g_orth_err >= 1e-3 or g_det_err >= 1e-3:
+        return
+
+    cand_dir = os.path.dirname(os.fspath(cand_path))
+    cand_arrs: list[np.ndarray] = []
+    for sib, g_path, is_gz, g_doc, _ in gold_sibs:
+        c_sib = os.path.join(cand_dir, f"{sib}.gz" if is_gz else sib)
+        c_arr = _read_untrusted_foam_float_array(g_path, c_sib, is_gz, g_doc)
+        if (
+            c_arr is None
+            or c_arr.shape != (n_rows, 3)
+            or not np.all(np.isfinite(c_arr))
+        ):
+            res.fail(prefix, f"orientation triad sibling {sib} missing or invalid")
+            return
+        cand_arrs.append(c_arr)
+    c_mat = np.stack(cand_arrs, axis=2)
+    with np.errstate(over="ignore", invalid="ignore"):
+        c_orth_err = float(np.max(np.abs(c_mat @ np.swapaxes(c_mat, -1, -2) - eye3)))
+        c_det_err = float(np.max(np.abs(np.linalg.det(c_mat) - 1.0)))
+    if (
+        not math.isfinite(c_orth_err)
+        or not math.isfinite(c_det_err)
+        or c_orth_err >= 1e-2
+        or c_det_err >= 1e-2
+    ):
+        res.fail(
+            prefix,
+            "orientation triad violates SO(3) orthogonality "
+            f"(max orth error {c_orth_err:.3g}, max |det-1| {c_det_err:.3g})",
+        )
+        return
+
+    q_found = _resolve_orientation_gold_sibling(exp_path, prefix, "Q", ref_files)
+    if q_found is None:
+        return
+    q_gpath, q_gz = q_found
+    try:
+        q_gdoc = ff.read(q_gpath)
+    except (OSError, ff.ParseError, ValueError):
+        return
+    q_garr = _extract_bare_float_array(q_gdoc)
+    if q_garr is None or q_garr.shape != (n_rows, 9) or not np.all(np.isfinite(q_garr)):
+        return
+    q_gmat = q_garr.reshape(n_rows, 3, 3)
+    match_cols = float(np.max(np.abs(q_gmat - g_mat))) < 1e-2
+    match_rows = not match_cols and (
+        float(np.max(np.abs(q_gmat - np.swapaxes(g_mat, 1, 2)))) < 1e-2
+    )
+    if not (match_cols or match_rows):
+        return
+    q_cpath = os.path.join(cand_dir, "Q.gz" if q_gz else "Q")
+    q_carr = _read_untrusted_foam_float_array(q_gpath, q_cpath, q_gz, q_gdoc)
+    if q_carr is None or q_carr.shape != (n_rows, 9) or not np.all(np.isfinite(q_carr)):
+        res.fail(prefix, "sibling Q tensor missing or invalid for orientation triad")
+        return
+    q_cmat = q_carr.reshape(n_rows, 3, 3)
+    expected_q = c_mat if match_cols else np.swapaxes(c_mat, 1, 2)
+    q_diff = float(np.max(np.abs(q_cmat - expected_q)))
+    if not math.isfinite(q_diff) or q_diff >= 1e-2:
+        res.fail(
+            prefix,
+            f"orientation triad inconsistent with sibling Q tensor (max diff {q_diff:.3g})",
+        )
+
+
 def _compare_foam(
     g: ff.Dict,
     cd: bytes,
@@ -1598,7 +1776,7 @@ def compare_file(
                 if calibrating
                 else _mesh_level_defined_mask(g, exp_path, prefix, ref_files)
             )
-            return _compare_foam(
+            _compare_foam(
                 g,
                 cd_raw,
                 tols,
@@ -1608,6 +1786,9 @@ def compare_file(
                 decompress=False,
                 defined_masks=defined_masks,
             )
+            if not calibrating and res.ok:
+                _check_orientation_triad(exp_path, cand_path, prefix, res, ref_files)
+            return res
         return _compare_raw(gd_raw, cd_raw, tols, res, prefix, calibrating)
     cap = _candidate_cap(len(gd))
     if _is_foam(gd):
@@ -1638,7 +1819,7 @@ def compare_file(
             if calibrating
             else _mesh_level_defined_mask(g, exp_path, prefix, ref_files)
         )
-        return _compare_foam(
+        _compare_foam(
             g,
             cd,
             tols,
@@ -1648,6 +1829,9 @@ def compare_file(
             decompress=False,
             defined_masks=defined_masks,
         )
+        if not calibrating and res.ok:
+            _check_orientation_triad(exp_path, cand_path, prefix, res, ref_files)
+        return res
     if cand_size > cap:
         if b"\x00" in gd:
             res.fail(prefix, "binary file differs")

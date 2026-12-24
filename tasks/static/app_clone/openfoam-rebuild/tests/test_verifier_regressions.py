@@ -2567,3 +2567,76 @@ def test_v7_aud006_orientation_tensor_rejects_reflections_and_non_orthogonal_she
     )
     assert not res_shear.ok
     assert "SO(3)" in res_shear.mismatches[0]
+
+
+def test_v7_aud008_orientation_triad_requires_so3_and_q_consistency(
+    tmp_path: Path,
+) -> None:
+    """AUD-008 (Probe #15): Sibling `orientation{1,2,3}` vector fields must jointly form proper
+    SO(3) rotations and stay consistent with sibling `Q` (while allowing coherent reseedings)."""
+    base = "0/lagrangian/moleculeCloud"
+    q_gold = _random_so3_batch(np.random.default_rng(7), 891).reshape(-1, 3, 3)
+    q_new = _random_so3_batch(np.random.default_rng(99), 891).reshape(-1, 3, 3)
+
+    def write_cloud(
+        folder: Path, cols: tuple[np.ndarray, np.ndarray, np.ndarray], q_mat: np.ndarray
+    ) -> dict[str, Path]:
+        folder.mkdir(parents=True, exist_ok=True)
+        out: dict[str, Path] = {}
+        for idx, vec in enumerate(cols, 1):
+            p = folder / f"orientation{idx}"
+            hdr = (
+                f"FoamFile {{version 2.0; format binary; class vectorField; "
+                f"object orientation{idx};}}\n891("
+            ).encode()
+            p.write_bytes(hdr + vec.astype("<f8").tobytes() + b")\n")
+            out[f"{base}/orientation{idx}"] = p
+        qp = folder / "Q"
+        qhdr = (
+            b"FoamFile {version 2.0; format binary; class tensorField; object Q;}\n891("
+        )
+        qp.write_bytes(qhdr + q_mat.reshape(-1, 9).astype("<f8").tobytes() + b")\n")
+        out[f"{base}/Q"] = qp
+        return out
+
+    g_cols = (q_gold[:, :, 0], q_gold[:, :, 1], q_gold[:, :, 2])
+    n_cols = (q_new[:, :, 0], q_new[:, :, 1], q_new[:, :, 2])
+    ref_files = write_cloud(tmp_path / "gold", g_cols, q_gold)
+    tols = {
+        f"{base}/orientation1/-#1": 20.0,
+        f"{base}/orientation2/-#1": 20.0,
+        f"{base}/orientation3/-#1": 20.0,
+        f"{base}/Q/-#1": 20.0,
+    }
+
+    def check_all(cand_dir: Path) -> dict[str, bool]:
+        return {
+            rel: C.compare_file(
+                ref_files[rel],
+                cand_dir / rel.rsplit("/", 1)[-1],
+                tols,
+                prefix=rel,
+                ref_files=ref_files,
+            ).ok
+            for rel in ref_files
+        }
+
+    # 1. Exact ('123') passes every file.
+    write_cloud(tmp_path / "c_123", g_cols, q_gold)
+    assert all(check_all(tmp_path / "c_123").values())
+
+    # 2. Coherent independent SO(3) reseeding (new Q + matching orientation1..3) passes every file!
+    write_cloud(tmp_path / "c_reseed", n_cols, q_new)
+    assert all(check_all(tmp_path / "c_reseed").values())
+
+    # 3. Duplicate axis ('111', rank-1 collapse) MUST fail every orientation & Q file!
+    write_cloud(tmp_path / "c_111", (g_cols[0], g_cols[0], g_cols[0]), q_gold)
+    assert not any(check_all(tmp_path / "c_111").values())
+
+    # 4. Swapped axes ('213', improper reflection det == -1) MUST fail!
+    write_cloud(tmp_path / "c_213", (g_cols[1], g_cols[0], g_cols[2]), q_gold)
+    assert not any(check_all(tmp_path / "c_213").values())
+
+    # 5. Valid SO(3) orientation triad inconsistent with sibling Q (different seeds) MUST fail!
+    write_cloud(tmp_path / "c_mismatch_q", n_cols, q_gold)
+    assert not any(check_all(tmp_path / "c_mismatch_q").values())
