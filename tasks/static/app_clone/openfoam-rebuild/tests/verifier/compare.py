@@ -26,17 +26,12 @@ from . import normalise as N
 _NUM = re.compile(
     r"(?<![\w.])[-+]?(?:\d+\.\d+|\d+\.(?=[eE][+-]?\d+)|\.\d+|\d+)(?:[eE][+-]?\d+)?(?![\w]|\.(?:[\w.]))"
 )
-_MESH_LEVEL_PATH = re.compile(
-    r"(?:^|/)polyMesh/(?:point|cell)Level(?:\.gz)?/-(?:#\d+)?$"
-)
 _PROC_MESH_LEVEL_REL = re.compile(
     r"^(?P<base>(?:.+/)?)"
     r"(?P<proc>processor\d+)/"
     r"(?P<subpath>(?:.+/)?polyMesh)/"
     r"(?P<kind>point|cell)Level(?P<gz>\.gz)?$"
 )
-_MESH_LEVEL_OUTLIER_FRACTION = 0.001
-_MESH_LEVEL_MIN_SIZE = 1000
 _COLLAPSE_MIN_SIZE = 8
 _COLLAPSE_MIN_SIG_COUNT = 4
 _COLLAPSE_SIG_REL = 1e-6
@@ -412,32 +407,6 @@ def _numbers(
         tol_arr = base_tol
     finite = np.isfinite(g) & np.isfinite(c)
     nonfinite_bad = ~finite & ~(both_nan | same_inf)
-    if (
-        not overrides
-        and base_tol > 0
-        and math.isfinite(base_tol)
-        and g.size >= _MESH_LEVEL_MIN_SIZE
-        and _MESH_LEVEL_PATH.search(path)
-    ):
-        unit_roundoff = np.where(
-            finite & (units > 0), 4 * np.finfo(float).eps * np.abs(g), 0
-        )
-        exact_bad = (finite & (d > units + unit_roundoff)) | nonfinite_bad
-        if not exact_bad.any():
-            return
-        if (
-            not nonfinite_bad.any()
-            and int(exact_bad.sum()) / g.size <= _MESH_LEVEL_OUTLIER_FRACTION
-        ):
-            return
-        idx = np.argwhere(exact_bad)
-        i = tuple(idx[0])
-        res.fail(
-            path,
-            f"{int(exact_bad.sum())} of {g.size} numbers differ; first at {list(i)}: "
-            f"expected {g[i]!r}, got {c[i]!r} (allowed {float(np.broadcast_to(units, g.shape)[i]):.3g})",
-        )
-        return
     allowed = np.maximum(tol_arr, units)
     # plus the error of reading the two printed numbers into floats
     roundoff = np.where(finite & (allowed > 0), 4 * np.finfo(float).eps * np.abs(g), 0)
@@ -883,6 +852,55 @@ def _split_line(line: str) -> tuple[list[str], list[str]]:
     return literals, nums
 
 
+_OCC_MASKED_KEY = re.compile(r"#\d+#\d+$")
+_LEGACY_VOLATILE_PREFIX = re.compile(
+    r"^(?:(?:.+/)?optimisation/CPUcost:|(?:.+/)?TDAC/cpu_[^/:]+\.out:|(?:.+/)?[^/:]+\.xmol:)$"
+)
+_LEGACY_VOLATILE_SKELETON = re.compile(
+    r"(?:"
+    r"\bin (?:= )?# s(?:econds)?\.?"
+    r"|\btook # seconds\b"
+    r"|\bTotalTime = # s\b"
+    r"|\bExecution time for \S+ = # s\b"
+    r"|\bMemory per-node = \(#\)"
+    r"|\bInitial memory # kB\b"
+    r"|# s, # kB\b"
+    r"|\bspent:# total:#(?=$|\s)"
+    r"|\bexecute: shell #"
+    r"|^\s+(?:read fields|read mesh|renumber|write)\s*:\s*#$"
+    r")"
+)
+
+
+def is_volatile_legacy_line_key(prefix: str, line_skeleton: str) -> bool:
+    """True when an unindexed legacy mask key targets an inherently volatile timing,
+    memory, CPU-cost, or stochastic xmol coordinate template (d964394 compatibility)."""
+    if _LEGACY_VOLATILE_PREFIX.match(prefix):
+        return True
+    return bool(_LEGACY_VOLATILE_SKELETON.search(line_skeleton))
+
+
+def is_valid_masked_key(key: str) -> bool:
+    """Validate a manifest `masked` key: occurrence-indexed (`#<occ>#<col>`) keys are
+    always valid; legacy unindexed (`#<col>`) keys are accepted only for verified volatile
+    templates so stable repeated lines cannot be masked ambiguously."""
+    if _OCC_MASKED_KEY.search(key):
+        return True
+    base, sep, col = key.rpartition("#")
+    if not sep or not col.isdigit():
+        return False
+    if base.startswith("stdout "):
+        prefix, sg = "stdout ", base[len("stdout ") :]
+    elif base.startswith("stderr "):
+        prefix, sg = "stderr ", base[len("stderr ") :]
+    elif ":" in base:
+        p, sg = base.split(":", 1)
+        prefix = f"{p}:"
+    else:
+        prefix, sg = "", base
+    return is_volatile_legacy_line_key(prefix, sg)
+
+
 def compare_lines(
     expected: list[str],
     cand: list[str],
@@ -902,9 +920,15 @@ def compare_lines(
             + _first_diff(expected, cand),
         )
         return res
+    parsed_expected = [_split_line(lg) for lg in expected]
+    occ_counts: dict[str, int] = {}
+    for lg_lits, _ in parsed_expected:
+        sg = "#".join(lg_lits)
+        occ_counts[sg] = occ_counts.get(sg, 0) + 1
     seen: dict[str, int] = {}
-    for n, (lg, lc) in enumerate(zip(expected, cand), 1):
-        lg_lits, lg_nums = _split_line(lg)
+    for n, ((lg, (lg_lits, lg_nums)), lc) in enumerate(
+        zip(zip(expected, parsed_expected), cand), 1
+    ):
         lc_lits, lc_nums = _split_line(lc)
         sg = "#".join(lg_lits)
         occ = seen.get(sg, 0)
@@ -918,7 +942,12 @@ def compare_lines(
                 key = occ_key
             else:
                 legacy_key = f"{prefix}{sg}#{k}"
-                key = legacy_key if legacy_key in tols else occ_key
+                if legacy_key in tols and (
+                    occ_counts[sg] == 1 or is_volatile_legacy_line_key(prefix, sg)
+                ):
+                    key = legacy_key
+                else:
+                    key = occ_key
             g = ff.Num(float(tg), tg)
             c = ff.Num(float(tc), tc)
             sub = Result()

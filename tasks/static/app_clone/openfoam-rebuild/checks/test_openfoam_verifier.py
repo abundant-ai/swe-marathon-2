@@ -1567,7 +1567,8 @@ def test_prepare_source_does_not_reject_binary_files_matching_lzma_header(
 def test_prepare_source_allows_clean_utf8_comments_and_rejects_bad_comments(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Small valid UTF-8 metadata comments pass in PAX, GZIP, and ZIP; bad/oversized ones fail."""
+    """Valid UTF-8 metadata comments up to 64 KiB and standard POSIX PAX headers pass;
+    oversized (>64 KiB), binary/non-UTF-8, NUL, or ELF comments fail."""
     upstream_src = "".join(
         f"scalar f{i}(scalar x) {{ return x * {i} + 1; }}\n" for i in range(40)
     )
@@ -1577,8 +1578,12 @@ def test_prepare_source_allows_clean_utf8_comments_and_rejects_bad_comments(
     monkeypatch.setattr(S, "_REFERENCE", tmp_path / "reference.sha256")
 
     utf8_comment = "Built by José — commit 0123456789abcdef\n"
+    long_utf8_comment = ("Release note — José 2026.\n" * 400).encode("utf-8")
+    assert len(long_utf8_comment) > 4096
+    max_zip_comment = ("Z" * 65535).encode("utf-8")
 
-    # 1. Clean UTF-8 comments in TAR PAX (global + member), GZIP FCOMMENT, and ZIP pass.
+    # 1. Clean UTF-8 comments (including >4096 bytes / up to 64 KiB) and standard POSIX PAX
+    # headers pass in TAR PAX (global + member), GZIP FCOMMENT, and ZIP.
     clean_app = tmp_path / "clean_comments"
     clean_app.mkdir()
 
@@ -1587,33 +1592,52 @@ def test_prepare_source_allows_clean_utf8_comments_and_rejects_bad_comments(
         fileobj=pbuf,
         mode="w:",
         format=tarfile.PAX_FORMAT,
-        pax_headers={"comment": "481094fdf34f11ed6d0d603ee59a858a0124236d"},
+        pax_headers={
+            "comment": long_utf8_comment.decode("utf-8"),
+            "hdrcharset": "ISO-IR 10646 2000 UTF-8",
+        },
     ) as t:
         info = tarfile.TarInfo("ok.txt")
         info.size = 3
-        info.pax_headers = {"comment": utf8_comment}
+        info.pax_headers = {
+            "atime": "1700000000.123456",
+            "ctime": "1700000000.123456",
+            "mtime": "1700000000.123456",
+            "uid": "1000",
+            "gid": "1000",
+            "uname": "builder",
+            "gname": "builders",
+            "path": "ok.txt",
+            "size": "3",
+            "comment": utf8_comment,
+        }
         t.addfile(info, io.BytesIO(b"ok\n"))
+        link = tarfile.TarInfo("ok_link.txt")
+        link.type = tarfile.SYMTYPE
+        link.linkname = "ok.txt"
+        link.pax_headers = {"linkpath": "ok.txt", "mtime": "1700000000.5"}
+        t.addfile(link)
     (clean_app / "git_archive.tar").write_bytes(pbuf.getvalue())
 
     (clean_app / "note.gz").write_bytes(
-        _make_gzip_with_meta(b"ok\n", comment=utf8_comment.encode("utf-8"))
+        _make_gzip_with_meta(b"ok\n", comment=long_utf8_comment)
     )
 
     zbuf = io.BytesIO()
     with zipfile.ZipFile(zbuf, "w") as z:
         zi = zipfile.ZipInfo("ok.txt")
-        zi.comment = utf8_comment.encode("utf-8")
+        zi.comment = long_utf8_comment
         z.writestr(zi, b"ok\n")
-        z.comment = utf8_comment.encode("utf-8")
+        z.comment = max_zip_comment
     (clean_app / "note.zip").write_bytes(zbuf.getvalue())
 
     assert S.prepare_source(clean_app) is None
 
-    # 2. Oversized (> 4096 bytes), binary/non-UTF-8, NUL, or ELF comments are rejected.
+    # 2. Oversized (> 64 KiB), binary/non-UTF-8, NUL, or ELF comments are rejected.
     bad_cases: list[tuple[str, str, bytes]] = []
     # Oversized GZIP FCOMMENT
     bad_cases.append(
-        ("gz_big", "c.gz", _make_gzip_with_meta(b"ok\n", comment=b"x" * 4097))
+        ("gz_big", "c.gz", _make_gzip_with_meta(b"ok\n", comment=b"x" * 65537))
     )
     # Non-UTF-8 GZIP FCOMMENT
     bad_cases.append(
@@ -1627,12 +1651,6 @@ def test_prepare_source_allows_clean_utf8_comments_and_rejects_bad_comments(
             _make_gzip_with_meta(b"ok\n", comment=b"\x7fELF" + b"A" * 16),
         )
     )
-    # Oversized ZIP comment
-    zbig = io.BytesIO()
-    with zipfile.ZipFile(zbig, "w") as z:
-        z.writestr("a.txt", b"ok\n")
-        z.comment = b"a" * 4097
-    bad_cases.append(("zip_big", "c.zip", zbig.getvalue()))
     # NUL byte in ZIP comment
     znul = io.BytesIO()
     with zipfile.ZipFile(znul, "w") as z:
@@ -1645,13 +1663,13 @@ def test_prepare_source_allows_clean_utf8_comments_and_rejects_bad_comments(
         z.writestr("a.txt", b"ok\n")
         z.comment = b"\x80\x81\x82"
     bad_cases.append(("zip_nonutf8", "c.zip", zbin.getvalue()))
-    # Oversized PAX comment
+    # Oversized PAX comment (> 64 KiB)
     pbig = io.BytesIO()
     with tarfile.open(
         fileobj=pbig,
         mode="w:",
         format=tarfile.PAX_FORMAT,
-        pax_headers={"comment": "a" * 4097},
+        pax_headers={"comment": "a" * 65537},
     ) as t:
         info = tarfile.TarInfo("a.txt")
         info.size = 3

@@ -765,14 +765,25 @@ def test_leading_foamfile_header_position_enforced(tmp_path: Path) -> None:
 
 
 def test_compare_lines_occurrence_indexed_masks_and_legacy_fallback() -> None:
-    """Occurrence-indexed line masks isolate varying occurrences while keeping legacy keys working."""
+    """Occurrence-indexed line masks isolate varying occurrences; ambiguous legacy keys
+    on repeated non-volatile lines are refused while volatile d964394 keys still work."""
     g = ["p = 100", "p = 2"]
     cal = C.compare_lines(g, ["p = 100", "p = 3"], calibrating=True)
     assert cal.spreads == {"p = ##1#0": 1.0}
     m = dict.fromkeys(cal.spreads, float("inf"))
     assert not C.compare_lines(g, ["p = 0", "p = 0"], m).ok
     assert C.compare_lines(g, ["p = 100", "p = 0"], m).ok
-    assert C.compare_lines(g, ["p = 0", "p = 0"], {"p = ##0": float("inf")}).ok
+    assert not C.compare_lines(g, ["p = 0", "p = 0"], {"p = ##0": float("inf")}).ok
+    # Verified volatile legacy template still works across repeated lines.
+    assert C.compare_lines(
+        ["Mesh refined in = 0.1 s.", "Mesh refined in = 0.2 s."],
+        ["Mesh refined in = 1.5 s.", "Mesh refined in = 2.5 s."],
+        {"stdout Mesh refined in = # s.#0": float("inf")},
+        prefix="stdout ",
+    ).ok
+    assert C.is_valid_masked_key("stdout p = ##1#0")
+    assert C.is_valid_masked_key("stdout Memory per-node = (#)#0")
+    assert not C.is_valid_masked_key("stdout p = ##0")
 
 
 def test_sparse_per_index_tolerances_and_legacy_reversal_guard(tmp_path: Path) -> None:

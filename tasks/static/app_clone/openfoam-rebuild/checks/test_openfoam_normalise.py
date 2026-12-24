@@ -128,13 +128,40 @@ def test_renumber_timings_are_ignored():
 def test_from_and_time_mem_avoid_quadratic_backtracking():
     import time
 
-    assert N.normalise("    From void Foam::foo() const   ") == []
-    assert N.normalise("    From Foam::bar") == []
-    assert N.normalise("    From a b const") == ["    From a b const"]
-    assert N.normalise("    From    const") == ["    From    const"]
+    # Inside OpenFOAM diagnostic headers, C++ From lines are removed while non-From text stays.
+    assert N.normalise("--> FOAM Warning :\n    From void Foam::foo() const   ") == [
+        "--> FOAM Warning :"
+    ]
+    assert N.normalise("--> FOAM Warning :\n    From Foam::bar") == [
+        "--> FOAM Warning :"
+    ]
+    assert N.normalise("--> FOAM Warning :\n    From a b const") == [
+        "--> FOAM Warning :",
+        "    From a b const",
+    ]
+    assert N.normalise("--> FOAM Warning :\n    From    const") == [
+        "--> FOAM Warning :",
+        "    From    const",
+    ]
+    assert N.normalise(
+        ">>> DEPRECATED after version 2206\n\n    From Foam::oldFn()\n"
+        "    in file old.C at line 12\n    use newFn instead"
+    ) == [">>> DEPRECATED after version 2206", "", "    use newFn instead"]
+
+    # Negative controls: ordinary output resembling diagnostics is preserved intact.
+    assert N.normalise("result\n    From inlet\n") == ["result", "    From inlet"]
+    assert N.normalise("    From Foam::bar\n") == ["    From Foam::bar"]
+    assert N.normalise(
+        "--> FOAM Warning :\n    something\n\nresult\n    From inlet\n"
+    ) == ["--> FOAM Warning :", "    something", "", "result", "    From inlet"]
+    assert N.normalise(
+        "--> FOAM Warning :\n    From void Foam::foo()\n    in file foo.C at line 1\n"
+        "    From inlet\n"
+    ) == ["--> FOAM Warning :", "    From inlet"]
 
     adversarial = "\n".join(
         [
+            "--> FOAM Warning :",
             "    From a" + " " * 50000 + "!",
             "    From " + "() " * 25000 + "!",
             "1." * 25000,
@@ -144,7 +171,7 @@ def test_from_and_time_mem_avoid_quadratic_backtracking():
     out = N.normalise(adversarial)
     elapsed = time.monotonic() - t0
     assert elapsed < 1.0, f"normalise took too long ({elapsed:.2f}s)"
-    assert len(out) == 3
+    assert len(out) == 4
 
 
 def test_unterminated_banner_does_not_discard_following_output():

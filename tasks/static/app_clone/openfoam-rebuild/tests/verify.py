@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # run with python -I
 
+from verifier import compare as C
 from verifier import recorded as R
 from verifier.contracts import (
     EvaluationError,
@@ -75,6 +76,11 @@ def load_tests(dataset: Path) -> tuple[Test, ...]:
                                 f"unreadable dataset blob {path.name} in {t['record']}"
                             )
                         checked.add(blob)
+            for m in t["masked"]:
+                if not C.is_valid_masked_key(m):
+                    raise EvaluationError(
+                        f"ambiguous legacy masked key {m!r} in {t['record']}"
+                    )
             tests.append(
                 Test(
                     t["record"],

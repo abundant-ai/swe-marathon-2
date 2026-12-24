@@ -7,6 +7,7 @@ the program wrote.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import errno
 import json
@@ -314,6 +315,24 @@ class Record:
     stdout: str
     stderr: str
     blob: callable = field(repr=False)
+    stdin: bytes | None = None
+
+    @staticmethod
+    def _parse_stdin(raw: dict) -> bytes | None:
+        if raw.get("stdin_b64") is not None:
+            return base64.b64decode(raw["stdin_b64"])
+        val = raw.get("stdin")
+        if val is None and isinstance(raw.get("command"), dict):
+            val = raw["command"].get("stdin")
+        if val is None:
+            return None
+        if isinstance(val, bytes):
+            return val
+        if isinstance(val, str):
+            return val.encode("utf-8")
+        if isinstance(val, dict) and isinstance(val.get("base64"), str):
+            return base64.b64decode(val["base64"])
+        raise ValueError(f"unsupported stdin field type: {type(val).__name__}")
 
     @classmethod
     def load(cls, path, files_dir):
@@ -328,6 +347,7 @@ class Record:
             r["stdout"],
             r["stderr"],
             lambda h: os.path.join(files_dir, h[:2], h),
+            stdin=cls._parse_stdin(r),
         )
 
     def files(self, part):
@@ -415,7 +435,25 @@ class Run:
             program = rec.command["program"]
             if program == "mpirun":
                 program = MPIRUN
-            p = self._spawn(program, rec.command["args"], cwd, env, limits)
+            stdin_file = None
+            if rec.stdin is not None:
+                stdin_path = os.path.join(self.private, "stdin")
+                with open(stdin_path, "wb") as sf:
+                    sf.write(rec.stdin)
+                stdin_file = open(stdin_path, "rb")
+                os.unlink(stdin_path)
+            try:
+                p = self._spawn(
+                    program,
+                    rec.command["args"],
+                    cwd,
+                    env,
+                    limits,
+                    stdin=stdin_file,
+                )
+            finally:
+                if stdin_file is not None:
+                    stdin_file.close()
             if p is not None:
                 try:
                     out, err, exceeded = _communicate_bounded(
@@ -463,7 +501,14 @@ class Run:
             raise
 
     def _spawn(
-        self, program: str, args: list, cwd: str, env: dict, limits: Limits
+        self,
+        program: str,
+        args: list,
+        cwd: str,
+        env: dict,
+        limits: Limits,
+        *,
+        stdin=None,
     ) -> subprocess.Popen | None:
         """Spawn the candidate process, distinguishing candidate execution defects from
         transient host launch failures (retried briefly before raising EvaluationError)."""
@@ -473,7 +518,7 @@ class Run:
                     [program, *args],
                     cwd=cwd,
                     env=env,
-                    stdin=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL if stdin is None else stdin,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     user=limits.uid,

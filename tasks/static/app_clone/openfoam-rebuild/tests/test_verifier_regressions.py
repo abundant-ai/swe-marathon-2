@@ -121,11 +121,14 @@ def test_normalise_home_openfoam_user_dir_preserves_version_and_home_boundaries(
     assert custom == ['"<home>/OpenFOAM/dev-v2606-custom/html"']
 
 
-# ---- 2. Calibrated pointLevel / cellLevel outlier tolerance ----
+# ---- 2. Calibrated pointLevel / cellLevel element-wise bounds (no 0.1% heuristic loophole) ----
 
 
-def test_calibrated_mesh_level_allows_tiny_finite_outlier_fraction() -> None:
-    """Calibrated polyMesh/pointLevel and cellLevel allow <=0.1% finite outliers (e.g. rigidBodyHull)."""
+def test_calibrated_mesh_level_enforces_element_bounds_without_outlier_loophole() -> (
+    None
+):
+    """Without trusted ProcAddressing masking, polyMesh/pointLevel and cellLevel enforce
+    exact element-wise tolerances rather than excusing arbitrary finite errors on <=0.1%."""
     path = "background/processor0/constant/polyMesh/pointLevel/-#1"
     n = 176_956
     g = np.zeros(n, dtype=float)
@@ -134,32 +137,38 @@ def test_calibrated_mesh_level_allows_tiny_finite_outlier_fraction() -> None:
     g[outlier_idx] = 34.0
     c[outlier_idx] = 5.0
 
-    # Matches live Archil oracle failure: 12 of 176,956 finite outliers with calibrated tol=10.
+    # Differing by 29.0 > tol=10.0 on 12 indices MUST fail when no ProcAddressing mask exists.
     res = C.Result()
     C._numbers(path, g, c, 0.0, {path: 10.0}, res, calibrating=False)
-    assert res.ok
+    assert not res.ok
 
-    # Even large uninitialized heap values on those same 12 indices pass when <=0.1% of mesh.
+    # Large uninitialized values on those 12 indices also fail without a ProcAddressing mask.
     c_large = c.copy()
     c_large[outlier_idx] = 144136.0
     res_large = C.Result()
     C._numbers(path, g, c_large, 0.0, {path: 10.0}, res_large, calibrating=False)
-    assert res_large.ok
+    assert not res_large.ok
 
-    # cellLevel follows the exact same calibrated rule.
+    # Sparse per-index tolerances allow only the calibrated integer indices within their bound.
+    sparse_tols = {f"{path}@{int(i)}": 50.0 for i in outlier_idx}
+    res_sparse = C.Result()
+    C._numbers(path, g, c, 0.0, sparse_tols, res_sparse, calibrating=False, is_int=True)
+    assert res_sparse.ok
+
+    # cellLevel follows the exact same element-wise rule.
     cell_path = "background/processor0/constant/polyMesh/cellLevel/-#1"
     res_cell = C.Result()
     C._numbers(cell_path, g, c, 0.0, {cell_path: 10.0}, res_cell, calibrating=False)
-    assert res_cell.ok
+    assert not res_cell.ok
 
 
 def test_calibrated_mesh_level_still_rejects_real_wrong_outputs() -> None:
-    """Wrong meshes (>0.1% diff), NaN/Inf, uncalibrated level files, small meshes, and other paths fail."""
+    """Wrong meshes (>tol), NaN/Inf, uncalibrated level files, small meshes, and other paths fail."""
     path = "background/processor0/constant/polyMesh/pointLevel/-#1"
     n = 176_956
     g = np.zeros(n, dtype=float)
 
-    # >0.1% differing elements (e.g. 250 / 176956 = 0.14%) must fail.
+    # Values exceeding tol=10 fail.
     c_many = np.zeros(n, dtype=float)
     c_many[:250] = 34.0
     res_many = C.Result()
@@ -180,7 +189,7 @@ def test_calibrated_mesh_level_still_rejects_real_wrong_outputs() -> None:
     C._numbers(path, g, c_one, 0.0, {}, res_uncal, calibrating=False)
     assert not res_uncal.ok
 
-    # Non-level polyMesh files (e.g. owner) never receive the outlier allowance.
+    # Non-level polyMesh files (e.g. owner) also enforce element-wise bounds.
     owner_path = "background/processor0/constant/polyMesh/owner/-#1"
     res_owner = C.Result()
     C._numbers(
@@ -188,7 +197,7 @@ def test_calibrated_mesh_level_still_rejects_real_wrong_outputs() -> None:
     )
     assert not res_owner.ok
 
-    # Small arrays (< 1000) never receive the outlier allowance.
+    # Small arrays enforce the same element-wise bounds.
     g_small = np.zeros(100, dtype=float)
     c_small = np.zeros(100, dtype=float)
     c_small[0] = 34.0
@@ -197,48 +206,27 @@ def test_calibrated_mesh_level_still_rejects_real_wrong_outputs() -> None:
     assert not res_small.ok
 
 
-def test_calibrated_mesh_level_rejects_wholesale_in_tolerance_corruption(
+def test_calibrated_mesh_level_rejects_constant_collapse_and_enforces_exact_defined_entries(
     tmp_path: Path,
 ) -> None:
-    """Calibrated tol on pointLevel/cellLevel must not excuse >0.1% differences within tol."""
+    """Calibrated float arrays reject constant collapse, and decomposed pointLevel with
+    trusted ProcAddressing rejects even a single wrong defined entry regardless of tol."""
     path = "background/processor0/constant/polyMesh/pointLevel/-#1"
     n = 176_956
     g = (np.arange(n) % 4).astype(float)
 
-    # All -1 array differs by <= 4 (<= tol=10) at every element, but must fail.
+    # All -1 constant collapse fails even when |g - (-1)| <= tol=10 everywhere.
     res_neg = C.Result()
     C._numbers(path, g, np.full(n, -1.0), 0.0, {path: 10.0}, res_neg, calibrating=False)
     assert not res_neg.ok
 
-    # Uniformly shifted array (within tol=10 everywhere) must fail.
-    res_shift = C.Result()
-    C._numbers(path, g, g + 1.0, 0.0, {path: 10.0}, res_shift, calibrating=False)
-    assert not res_shift.ok
-
-    # >0.1% differing by 1 (within tol=10) must fail.
-    c_small_delta = g.copy()
-    c_small_delta[:250] += 1.0
-    res_small_delta = C.Result()
-    C._numbers(
-        path, g, c_small_delta, 0.0, {path: 10.0}, res_small_delta, calibrating=False
-    )
-    assert not res_small_delta.ok
-
-    # Split corruption: 100 within tol + 100 above tol = 200 / 176956 (>0.1%) must fail.
-    c_split = g.copy()
-    c_split[:100] += 1.0
-    c_split[100:200] += 34.0
-    res_split = C.Result()
-    C._numbers(path, g, c_split, 0.0, {path: 10.0}, res_split, calibrating=False)
-    assert not res_split.ok
-
-    # End-to-end compare_file on a calibrated labelIOList pointLevel file.
+    # End-to-end compare_file on a labelIOList pointLevel without ProcAddressing:
+    # outlier above tol fails while sparse tolerance at that exact index passes.
     hdr = (
         "FoamFile { version 2.0; format ascii; class labelIOList; "
         "object pointLevel; }\n"
     )
     rel = "background/processor0/constant/polyMesh/pointLevel"
-    tols = {f"{rel}/-#1": 10.0}
     m = 2000
     gold_vals = [i % 3 for i in range(m)]
     one_outlier = list(gold_vals)
@@ -246,14 +234,17 @@ def test_calibrated_mesh_level_rejects_wholesale_in_tolerance_corruption(
     all_neg_one = [-1] * m
 
     ref_f = tmp_path / "pointLevel_ref"
-    ok_f = tmp_path / "pointLevel_ok"
+    out_f = tmp_path / "pointLevel_outlier"
     bad_f = tmp_path / "pointLevel_bad"
     ref_f.write_text(f"{hdr}{m}({' '.join(map(str, gold_vals))})\n")
-    ok_f.write_text(f"{hdr}{m}({' '.join(map(str, one_outlier))})\n")
+    out_f.write_text(f"{hdr}{m}({' '.join(map(str, one_outlier))})\n")
     bad_f.write_text(f"{hdr}{m}({' '.join(map(str, all_neg_one))})\n")
 
-    assert C.compare_file(ref_f, ok_f, tols=tols, prefix=rel).ok
-    assert not C.compare_file(ref_f, bad_f, tols=tols, prefix=rel).ok
+    assert not C.compare_file(ref_f, out_f, tols={f"{rel}/-#1": 10.0}, prefix=rel).ok
+    assert C.compare_file(ref_f, out_f, tols={f"{rel}/-#1@42": 100.0}, prefix=rel).ok
+    assert not C.compare_file(
+        ref_f, bad_f, tols={f"{rel}/-#1@42": 100.0}, prefix=rel
+    ).ok
 
 
 # ---- 3. ZIP empty directory entries across BZIP2 / LZMA / ZSTANDARD ----
@@ -1361,15 +1352,50 @@ def test_aud001_compare_lines_occurrence_indexed_and_legacy_compat(
     assert not C.compare_lines(gm, ["step 1: t = 9.99", "step 2: t = 9.99"], mm).ok
     assert not C.compare_lines(gm, ["step 1: t = 0.01", "step 9: t = 9.99"], mm).ok
 
-    # 4. Backwards compatibility with legacy unindexed d964394 masks and tolerances.
+    # 4. Ambiguous legacy unindexed keys on repeated non-volatile lines are REFUSED so stable
+    # occurrences cannot be masked; verified volatile d964394 templates remain compatible.
     legacy_mask = {"p = ##0": float("inf")}
-    assert C.compare_lines(list(g), ["p = 0", "p = 0"], legacy_mask).ok
-    assert C.compare_lines(list(g), ["p = 100", "p = 3"], legacy_mask).ok
+    assert not C.compare_lines(list(g), ["p = 0", "p = 0"], legacy_mask).ok
+    assert not C.compare_lines(list(g), ["p = 100", "p = 3"], legacy_mask).ok
+    # A unique line skeleton with a legacy key is unambiguous.
+    assert C.compare_lines(["p = 100"], ["p = 0"], legacy_mask).ok
+
+    # Verified volatile legacy templates (d964394 timing/memory/CPU/xmol) still match across repeats.
+    volatile_lines = ["Memory per-node = (1024)", "Memory per-node = (2048)"]
+    assert C.compare_lines(
+        volatile_lines,
+        ["Memory per-node = (4096)", "Memory per-node = (8192)"],
+        {"stdout Memory per-node = (#)#0": float("inf")},
+        prefix="stdout ",
+    ).ok
+    assert C.compare_lines(
+        ["H 0.1 0.2 0.3", "H 0.4 0.5 0.6"],
+        ["H 9.1 9.2 9.3", "H 8.4 8.5 8.6"],
+        {
+            "0/lagrangian/moleculeCloud.xmol:H # # ##0": float("inf"),
+            "0/lagrangian/moleculeCloud.xmol:H # # ##1": float("inf"),
+            "0/lagrangian/moleculeCloud.xmol:H # # ##2": float("inf"),
+        },
+        prefix="0/lagrangian/moleculeCloud.xmol:",
+    ).ok
 
     # Occurrence-specific key takes precedence over legacy key when both exist.
-    mixed = {"p = ##0": float("inf"), "p = ##0#0": 0.0}
-    assert not C.compare_lines(list(g), ["p = 0", "p = 0"], mixed).ok
-    assert C.compare_lines(list(g), ["p = 100", "p = 0"], mixed).ok
+    mixed = {
+        "stdout Memory per-node = (#)#0": float("inf"),
+        "stdout Memory per-node = (#)#0#0": 0.0,
+    }
+    assert not C.compare_lines(
+        volatile_lines,
+        ["Memory per-node = (4096)", "Memory per-node = (8192)"],
+        mixed,
+        prefix="stdout ",
+    ).ok
+    assert C.compare_lines(
+        volatile_lines,
+        ["Memory per-node = (1024)", "Memory per-node = (8192)"],
+        mixed,
+        prefix="stdout ",
+    ).ok
 
     # 5. End-to-end recorded.check with both occurrence-indexed and legacy masked lists.
     store_dir = tmp_path / "store"
@@ -1418,7 +1444,7 @@ def test_aud001_compare_lines_occurrence_indexed_and_legacy_compat(
     finally:
         run_cal.close()
 
-    # Candidate zeroing both lines fails under occurrence-indexed masks, passes under legacy.
+    # Candidate zeroing both lines fails under BOTH occurrence-indexed and ambiguous legacy masks.
     run_zero = _run_with("p = 0\np = 0\n", "p = 0\np = 0\n")
     try:
         indexed_res = R.check(
@@ -1428,8 +1454,8 @@ def test_aud001_compare_lines_occurrence_indexed_and_legacy_compat(
         assert not indexed_res["file out.txt"].ok
 
         legacy_res = R.check(run_zero, masked=("stdout p = ##0", "out.txt:p = ##0"))
-        assert legacy_res["stdout"].ok
-        assert legacy_res["file out.txt"].ok
+        assert not legacy_res["stdout"].ok
+        assert not legacy_res["file out.txt"].ok
     finally:
         run_zero.close()
 
@@ -1441,6 +1467,68 @@ def test_aud001_compare_lines_occurrence_indexed_and_legacy_compat(
         assert occ2_res["file out.txt"].ok
     finally:
         run_occ2.close()
+
+    # 6. verify.load_tests validates scored manifests against ambiguous legacy masked keys.
+    import json
+
+    import verify as V
+    from verifier.contracts import EvaluationError
+
+    ds = tmp_path / "ds"
+    (ds / "records").mkdir(parents=True)
+    (ds / "files").mkdir(parents=True)
+    (ds / "records" / "r.json").write_text(
+        json.dumps(
+            {
+                "command": {
+                    "root": "/tmp/c",
+                    "cwd": ".",
+                    "program": "true",
+                    "args": [],
+                    "host": "h",
+                    "home": "/home/dev",
+                },
+                "input": {},
+                "output": {},
+                "removed": [],
+                "exit": 0,
+                "stdout": "",
+                "stderr": "",
+            }
+        )
+    )
+    base_entry = {
+        "record": "records/r.json",
+        "source": "s",
+        "program": "true",
+        "args": [],
+        "checks": ["stdout"],
+        "tolerances": {},
+        "seconds": 0.1,
+    }
+    # Valid occurrence-indexed + verified volatile legacy keys load cleanly.
+    (ds / "tests.jsonl").write_text(
+        json.dumps(
+            {
+                **base_entry,
+                "masked": [
+                    "stdout p = ##1#0",
+                    "stdout Memory per-node = (#)#0",
+                    "TDAC/cpu_add.out:#    ##1",
+                ],
+            }
+        )
+        + "\n"
+    )
+    loaded = V.load_tests(ds)
+    assert len(loaded) == 1
+
+    # Ambiguous legacy key on non-volatile line raises EvaluationError at manifest load.
+    (ds / "tests.jsonl").write_text(
+        json.dumps({**base_entry, "masked": ["stdout p = ##0"]}) + "\n"
+    )
+    with pytest.raises(EvaluationError, match="ambiguous legacy masked key"):
+        V.load_tests(ds)
 
 
 # ---- 12. AUD-002: Sparse per-index tolerances + legacy scalar compatibility ----

@@ -11,6 +11,7 @@ _BANNER_TOP = re.compile(r"^/\*-{20,}")
 _BANNER_END = re.compile(r"^\\\*-{20,}\*/\s*$")
 _DROP = re.compile(r"^(Date|Time|PID)\s*:")
 _CLOCK = re.compile(r"^\s*ExecutionTime\s*=.*ClockTime\s*=.*$")
+_DIAG_HEADER = re.compile(r"^(?:\[\d+\]\s+)?(?:-->\s+FOAM\b|>>>\s+DEPRECATED\b)")
 _FROM_PREFIX = re.compile(r"^\s+From ")
 _IN_FILE = re.compile(
     r"^\s+in file \S+ at line \d+\.?\s*$"
@@ -90,6 +91,8 @@ def normalise(
     out = []
     in_stack = 0  # "=====" lines of the stack trace seen so far
     in_timings = False
+    in_diagnostic = False
+    diag_saw_blank = False
     idx = 0
     n_lines = len(lines)
     while idx < n_lines:
@@ -105,6 +108,8 @@ def normalise(
             in_timings = True
         if line.strip() == _STACK:
             in_stack = 1
+            in_diagnostic = False
+            diag_saw_blank = False
             out.append(_STACK)
             continue
         if in_stack:
@@ -114,16 +119,33 @@ def normalise(
                     in_stack = 0
             continue
         if (idx - 1) in banner_end:
+            in_diagnostic = False
+            diag_saw_blank = False
             idx = banner_end[idx - 1] + 1
             continue
-        if (
-            _DROP.match(line)
-            or _CLOCK.match(line)
-            or _IN_FILE.match(line)
-            or _FRAME.match(line)
-        ):
+        if _DIAG_HEADER.match(line):
+            in_diagnostic = True
+            diag_saw_blank = False
+        elif in_diagnostic:
+            if _is_from_line(line):
+                if idx < n_lines and _IN_FILE.match(lines[idx]):
+                    idx += 1
+                in_diagnostic = False
+                diag_saw_blank = False
+                continue
+            if _IN_FILE.match(line):
+                in_diagnostic = False
+                diag_saw_blank = False
+                continue
+            if not line.strip():
+                diag_saw_blank = True
+            elif diag_saw_blank and not line[0].isspace():
+                in_diagnostic = False
+                diag_saw_blank = False
+        if _DROP.match(line) or _CLOCK.match(line) or _FRAME.match(line):
             continue
-        if _is_from_line(line):
+        if _is_from_line(line) and idx < n_lines and _IN_FILE.match(lines[idx]):
+            idx += 1
             continue
         line = _ELAPSED.sub("in <time> s", line)
         line = _DURATION.sub(r"\1 <time>", line)

@@ -54,7 +54,7 @@ _ZERO_BLOCK = b"\x00" * 512
 _ZERO_CHUNK = b"\x00" * 65536
 _CHUNK_INIT = 512
 _CHUNK_SIZE = 65536
-_MAX_COMMENT_BYTES = 4096
+_MAX_COMMENT_BYTES = 65536
 _MAX_EMPTY_ZIP_DIR_BYTES = 64
 _ZIP_ZSTANDARD = getattr(zipfile, "ZIP_ZSTANDARD", 93)
 _SAFE_TAR_REG_TYPES = frozenset({tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.CONTTYPE})
@@ -967,7 +967,7 @@ def _scan_gzip_fextra(
 def _scan_text_comment(
     name: str, comment: bytes, upstream: set[str], budget: _Budget, depth: int
 ) -> None:
-    """Allow small, clean UTF-8 metadata comments while screening for copies, binaries,
+    """Allow clean UTF-8 metadata comments up to 64 KiB while screening for copies, binaries,
     embedded archives, NUL bytes, control characters, or oversized payloads."""
     if not comment:
         return
@@ -1412,6 +1412,8 @@ def _scan_zip_bytes(
         if prefix:
             out_buf.write(prefix)
         with zipfile.ZipFile(out_buf, "w") as zout:
+            if z.comment:
+                zout.comment = z.comment
             for idx, info in enumerate(infos):
                 if idx in bad_indices or _in_pycache(info.filename):
                     continue

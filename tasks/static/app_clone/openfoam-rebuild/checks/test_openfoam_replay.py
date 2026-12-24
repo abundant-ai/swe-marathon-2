@@ -360,3 +360,185 @@ def test_unexpected_directory_symlink_fails_files_gate(dataset) -> None:
     }
     res_expected = replay((root, rec_with_link), GOOD + "ln -s system latest\n")
     assert failing(res_expected) == set()
+
+
+def test_recorded_stdin_delivery_and_load_formats(dataset, tmp_path) -> None:
+    """Record.load supports optional UTF-8 and base64 stdin fields and delivers stdin bytes."""
+    import base64
+
+    root, record = dataset
+    # Program reads stdin into out.txt and echoes line count to stdout.
+    body = (
+        "stdin_data=$(cat)\n"
+        'echo "Reading $PWD/system/controlDict"\n'
+        "echo End\n"
+        'printf "value %s\\n" "$stdin_data" > out.txt\n'
+    )
+    prog = program(root, body)
+
+    # 1. UTF-8 text `stdin` field is delivered to the program.
+    rec_text = {
+        **record,
+        "command": {**record["command"], "program": prog},
+        "stdin": "1.25",
+    }
+    (root / "records" / "r_stdin_text.json").write_text(json.dumps(rec_text))
+    loaded_text = R.Record.load(
+        str(root / "records" / "r_stdin_text.json"), str(root / "files")
+    )
+    assert loaded_text.stdin == b"1.25"
+    res_text = runs.replay(
+        Case("records/r_stdin_text.json", "src", "prog", CHECKS, (), {}, 1.0),
+        str(root),
+        str(root / "app"),
+        None,
+        None,
+        str(root),
+    )
+    assert failing(res_text) == set()
+
+    # 2. Base64 `stdin_b64` field is decoded and delivered.
+    rec_b64 = {
+        **record,
+        "command": {**record["command"], "program": prog},
+        "stdin_b64": base64.b64encode(b"1.25").decode("ascii"),
+    }
+    (root / "records" / "r_stdin_b64.json").write_text(json.dumps(rec_b64))
+    loaded_b64 = R.Record.load(
+        str(root / "records" / "r_stdin_b64.json"), str(root / "files")
+    )
+    assert loaded_b64.stdin == b"1.25"
+    res_b64 = runs.replay(
+        Case("records/r_stdin_b64.json", "src", "prog", CHECKS, (), {}, 1.0),
+        str(root),
+        str(root / "app"),
+        None,
+        None,
+        str(root),
+    )
+    assert failing(res_b64) == set()
+
+    # 3. Candidate that ignores stdin fails when record expects stdin-derived output.
+    prog_ignore = program(
+        root,
+        'echo "Reading $PWD/system/controlDict"; echo End; printf "value 9.99\\n" > out.txt\n',
+    )
+    rec_ignore = {
+        **record,
+        "command": {**record["command"], "program": prog_ignore},
+        "stdin": "1.25",
+    }
+    (root / "records" / "r_stdin_ign.json").write_text(json.dumps(rec_ignore))
+    res_ign = runs.replay(
+        Case("records/r_stdin_ign.json", "src", "prog", CHECKS, (), {}, 1.0),
+        str(root),
+        str(root / "app"),
+        None,
+        None,
+        str(root),
+    )
+    assert failing(res_ign) == {"file out.txt"}
+
+    # 4. Absent stdin defaults to None (DEVNULL).
+    (root / "records" / "r_no_stdin.json").write_text(json.dumps(record))
+    assert (
+        R.Record.load(
+            str(root / "records" / "r_no_stdin.json"), str(root / "files")
+        ).stdin
+        is None
+    )
+
+
+def test_deterministic_stdin_setset_check_passes_and_rejects_broken_candidates(
+    tmp_path: Path,
+) -> None:
+    """test_stdin verifies interactive setSet stdin commands, diagnostics, persisted cellSet,
+    and EOF-only handling, and fails when a candidate ignores stdin or writes wrong cells."""
+    from openfoam_verifier.checks.test_stdin import test_stdin
+    from openfoam_verifier.contracts import VerificationContext
+
+    def make_app(name: str, setset_script: str) -> Path:
+        app = tmp_path / name
+        bin_dir = app / "bin"
+        bin_dir.mkdir(parents=True)
+        bm = bin_dir / "blockMesh"
+        bm.write_text(
+            "#!/bin/bash\n"
+            "set -euo pipefail\n"
+            "mkdir -p constant/polyMesh\n"
+            "printf 'FoamFile { version 2.0; format ascii; class vectorField; object points; }\\n0()\\n' > constant/polyMesh/points\n"
+            "echo End\n"
+        )
+        bm.chmod(0o755)
+        ss = bin_dir / "setSet"
+        ss.write_text(setset_script)
+        ss.chmod(0o755)
+        return app
+
+    work = tmp_path / "work"
+    work.mkdir()
+
+    def make_ctx(app: Path) -> VerificationContext:
+        return VerificationContext(
+            app=app,
+            dataset=tmp_path,
+            tests=(),
+            output=tmp_path,
+            uid=0,
+            gid=0,
+            workers=1,
+            build_timeout=10,
+            work=work,
+        )
+
+    # 1. Faithful interactive setSet passes both stdin_session and stdin_eof.
+    good_setset = """#!/usr/bin/env python3
+import os, sys
+cells = set()
+saw_quit = False
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line:
+        continue
+    if line == "quit":
+        print("Quitting ...")
+        saw_quit = True
+        break
+    if line.startswith("cellSet stdinSet new boxToCell (0 0 0) (0.04 0.04 0.01)"):
+        cells = {0, 1, 5, 6}
+    elif line.startswith("cellSet stdinSet add boxToCell (0.04 0 0) (0.06 0.02 0.01)"):
+        cells |= {2}
+    else:
+        sys.exit(2)
+    os.makedirs("constant/polyMesh/sets", exist_ok=True)
+    with open("constant/polyMesh/sets/stdinSet", "w") as f:
+        f.write(
+            "FoamFile { version 2.0; format ascii; class cellSet; object stdinSet; }\\n"
+            f"{len(cells)}({' '.join(str(c) for c in sorted(cells))})\\n"
+        )
+    print(f"    Writing stdinSet (size {len(cells)}) to constant/polyMesh/sets/stdinSet")
+print("End")
+"""
+    ctx_good = make_ctx(make_app("good_app", good_setset))
+    res_good = test_stdin(ctx_good)
+    assert res_good.status == "passed"
+    assert res_good.metrics == {"checks": 2.0, "checks_passed": 2.0}
+    assert ctx_good.outcomes["stdin/setSet"]["stdin_session"][0] is True
+    assert ctx_good.outcomes["stdin/setSet"]["stdin_eof"][0] is True
+
+    # 2. Batch-only candidate that ignores stdin fails stdin_session (while EOF still passes).
+    ignore_stdin = "#!/bin/bash\necho End\n"
+    ctx_ign = make_ctx(make_app("ignore_app", ignore_stdin))
+    res_ign = test_stdin(ctx_ign)
+    assert res_ign.status == "failed"
+    assert res_ign.metrics["checks_passed"] == 1.0
+    assert ctx_ign.outcomes["stdin/setSet"]["stdin_session"][0] is False
+    assert ctx_ign.outcomes["stdin/setSet"]["stdin_eof"][0] is True
+
+    # 3. Candidate printing right diagnostics but persisting wrong cells fails stdin_session.
+    wrong_cells = good_setset.replace("cells |= {2}", "cells |= {99}")
+    ctx_wrong = make_ctx(make_app("wrong_app", wrong_cells))
+    res_wrong = test_stdin(ctx_wrong)
+    assert res_wrong.status == "failed"
+    assert ctx_wrong.outcomes["stdin/setSet"]["stdin_session"][0] is False
+    assert "expected cells" in ctx_wrong.outcomes["stdin/setSet"]["stdin_session"][1]
