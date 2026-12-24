@@ -9,6 +9,7 @@ import dataclasses
 import hashlib
 import math
 import re
+from decimal import Decimal
 
 DATES = [
     (
@@ -243,7 +244,7 @@ _SEXPR_TEARDROP_PRIORITY_OR_STR = re.compile(rf"{_SEXPR_STR}|(\(priority \d+\))"
 _SEXPR_MEMBERS_OR_STR = re.compile(
     rf'{_SEXPR_STR}|(\(members((?:\s+"(?:\\[\s\S]|[^"\\])*")*)\s*\))'
 )
-_PLACEHOLDER_ID = re.compile(r"<(?:ID\d*|DUP_ID:\d+|DUP_PATH:\d+)>")
+_PLACEHOLDER_ID = re.compile(r"<(?:ID\d*|DUP_ID:\d+|DUP_PATH:\d+|PATH_ID:[0-9a-f]+)>")
 _PLACEHOLDER_PRIORITY = re.compile(r"\(priority\s+<N>\)")
 
 
@@ -357,6 +358,7 @@ def _masked(
         | None
     ) = None,
     shared_ids: dict[str, str] | None = None,
+    path_ids: dict[str, str] | None = None,
 ) -> str:
     if isinstance(uuid_counts, tuple):
         own_counts, path_uuid_counts, path_full_counts = uuid_counts
@@ -371,6 +373,7 @@ def _masked(
             raw_chunk.replace("<ID", "<RAW_ID")
             .replace("<DUP_ID", "<RAW_DUP_ID")
             .replace("<DUP_PATH", "<RAW_DUP_PATH")
+            .replace("<PATH_ID", "<RAW_PATH_ID")
         )
         if own_counts is not None and chunk.startswith(("(uuid", "(tstamp")):
 
@@ -400,6 +403,8 @@ def _masked(
                 u = i.group(0).lower()
                 if shared_ids and u in shared_ids:
                     tok = shared_ids[u]
+                elif path_ids and u in path_ids:
+                    tok = path_ids[u]
                 else:
                     cnt = path_uuid_counts.get(u, 1)
                     tok = "<ID>" if cnt <= 1 else f"<DUP_ID:{cnt}>"
@@ -659,6 +664,7 @@ def _resolve_footprint_children(
     text: str,
     uuid_counts,
     shared_ids: dict[str, str] | None,
+    path_ids: dict[str, str] | None = None,
 ) -> tuple[str, list[tuple[str, str]]] | None:
     """Resolve footprint-local `(group ... (members ...))` references against the footprint's
     children (including nested groups), mask IDs, and sort the footprint's children.
@@ -668,7 +674,7 @@ def _resolve_footprint_children(
     if items is None:
         return None
     if not items:
-        return _masked(text, uuid_counts, shared_ids), []
+        return _masked(text, uuid_counts, shared_ids, path_ids), []
     raw_kids = [text[a:b] for a, b in items]
     kids = list(raw_kids)
     fp_names: dict[str, str] = {}
@@ -678,7 +684,7 @@ def _resolve_footprint_children(
         cid = _own_id(r)
         if cid:
             fp_names[cid] = hashlib.sha1(
-                _masked(r, uuid_counts, shared_ids).encode()
+                _masked(r, uuid_counts, shared_ids, path_ids).encode()
             ).hexdigest()[:12]
     fp_groups = [(idx, r) for idx, r in enumerate(raw_kids) if r.startswith("(group")]
     if fp_groups:
@@ -687,16 +693,52 @@ def _resolve_footprint_children(
             kids,
             fp_names,
             lambda resolved: hashlib.sha1(
-                _masked(resolved, uuid_counts, shared_ids).encode()
+                _masked(resolved, uuid_counts, shared_ids, path_ids).encode()
             ).hexdigest()[:12],
         )
-    masked_kids = [_masked(k, uuid_counts, shared_ids) for k in kids]
-    head = _masked(text[: items[0][0]], uuid_counts, shared_ids)
-    tail = _masked(text[items[-1][1] :], uuid_counts, shared_ids)
+    masked_kids = [_masked(k, uuid_counts, shared_ids, path_ids) for k in kids]
+    head = _masked(text[: items[0][0]], uuid_counts, shared_ids, path_ids)
+    tail = _masked(text[items[-1][1] :], uuid_counts, shared_ids, path_ids)
     return (
         head + "\n".join(sorted(masked_kids)) + tail,
         list(zip(raw_kids, masked_kids)),
     )
+
+
+def _canonical_path_id_map(
+    raw: list[str],
+    base_kids: list[str],
+    path_uuid_counts: collections.Counter[str],
+    shared_ids: dict[str, str] | None,
+) -> dict[str, str]:
+    """Canonicalize every unseeded UUID appearing multiple times across `(path ...)` fields
+    (such as hierarchical sheet prefixes shared by footprints) by the sorted multiset of
+    `(segment_index, item_digest)` of all items whose `(path ...)` references that UUID.
+    Preserves exact sheet/hierarchy membership under arbitrary UUID regeneration and item
+    reordering while keeping all trusted `shared_ids` anchors untouched."""
+    owners: dict[str, list[tuple[int, str]]] = collections.defaultdict(list)
+    for r, base_k in zip(raw, base_kids):
+        if "(path" not in r:
+            continue
+        item_sig = hashlib.sha1(base_k.encode()).hexdigest()[:12]
+        for m in _SEXPR_PATH_OR_STR.finditer(r):
+            chunk = m.group(1)
+            if chunk is None:
+                continue
+            for seg_idx, u_raw in enumerate(_ID.findall(chunk)):
+                u = u_raw.lower()
+                if shared_ids and u in shared_ids:
+                    continue
+                if path_uuid_counts.get(u, 0) > 1:
+                    owners[u].append((seg_idx, item_sig))
+    if not owners:
+        return {}
+    out: dict[str, str] = {}
+    for u, occs in owners.items():
+        occs.sort()
+        payload = "|".join(f"{seg}:{sig}" for seg, sig in occs)
+        out[u] = f"<PATH_ID:{hashlib.sha1(payload.encode()).hexdigest()[:12]}>"
+    return out
 
 
 def _sorted_items(
@@ -731,20 +773,51 @@ def _sorted_items(
     if not items:
         return _masked(text, uuid_counts, shared_ids)
     raw = [text[a:b] for a, b in items]
+
     # Footprints get their own items (and footprint-local groups) resolved and sorted first,
-    # so that what an id names does not depend on their order.
-    kids: list[str] = []
-    fp_resolved_subs: dict[int, list[tuple[str, str]]] = {}
-    for idx, r in enumerate(raw):
-        if r.startswith(_SORTED_CHILDREN):
-            fp_res = _resolve_footprint_children(r, uuid_counts, shared_ids)
-            if fp_res is None:
+    # so that what an id names does not depend on their order. When unseeded `(path ...)`
+    # UUIDs are shared across items (e.g. hierarchical sheet prefixes), derive deterministic
+    # `<PATH_ID:...>` tokens from each UUID's sorted owner-item signatures and re-resolve
+    # with those tokens so sheet membership is preserved under UUID regeneration and reordering.
+    def _build_kids(
+        path_ids: dict[str, str] | None,
+    ) -> tuple[list[str], dict[int, list[tuple[str, str]]]] | None:
+        built: list[str] = []
+        subs_map: dict[int, list[tuple[str, str]]] = {}
+        for idx, r in enumerate(raw):
+            if r.startswith(_SORTED_CHILDREN):
+                fp_res = _resolve_footprint_children(
+                    r, uuid_counts, shared_ids, path_ids
+                )
+                if fp_res is None:
+                    return None
+                sk, subs_pairs = fp_res
+                built.append(sk)
+                subs_map[idx] = subs_pairs
+            else:
+                built.append(r)
+        return built, subs_map
+
+    pass1 = _build_kids(None)
+    if pass1 is None:
+        return None
+    kids, fp_resolved_subs = pass1
+    path_ids: dict[str, str] | None = None
+    if isinstance(uuid_counts, tuple):
+        base_for_paths = [
+            k if r.startswith(_SORTED_CHILDREN) else _masked(k, uuid_counts, shared_ids)
+            for r, k in zip(raw, kids)
+        ]
+        computed_path_ids = _canonical_path_id_map(
+            raw, base_for_paths, uuid_counts[1], shared_ids
+        )
+        if computed_path_ids:
+            path_ids = computed_path_ids
+            pass2 = _build_kids(path_ids)
+            if pass2 is None:
                 return None
-            sk, subs_pairs = fp_res
-            kids.append(sk)
-            fp_resolved_subs[idx] = subs_pairs
-        else:
-            kids.append(r)
+            kids, fp_resolved_subs = pass2
+
     names: dict[str, str] = {}
     for idx, (r, k) in enumerate(
         zip(raw, kids)
@@ -763,7 +836,9 @@ def _sorted_items(
             i = _own_id(own)
             if i:
                 masked_body = (
-                    body if already_masked else _masked(body, uuid_counts, shared_ids)
+                    body
+                    if already_masked
+                    else _masked(body, uuid_counts, shared_ids, path_ids)
                 )
                 payload = f"{ptag}|{masked_body}" if ptag else masked_body
                 names[i] = hashlib.sha1(payload.encode()).hexdigest()[:12]
@@ -774,7 +849,7 @@ def _sorted_items(
         kids,
         names,
         lambda resolved: hashlib.sha1(
-            _masked(resolved, uuid_counts, shared_ids).encode()
+            _masked(resolved, uuid_counts, shared_ids, path_ids).encode()
         ).hexdigest()[:12],
     )
     kids = [
@@ -782,7 +857,9 @@ def _sorted_items(
         for k in kids
     ]
     kids = [
-        k if r.startswith(_SORTED_CHILDREN) else _masked(k, uuid_counts, shared_ids)
+        k
+        if r.startswith(_SORTED_CHILDREN)
+        else _masked(k, uuid_counts, shared_ids, path_ids)
         for r, k in zip(raw, kids)
     ]
     return text[: items[0][0]] + "\n".join(sorted(kids)) + text[items[-1][1] :]
@@ -860,6 +937,8 @@ def _is_valid_report_item_desc(desc: str, vtype: str) -> bool:
 
 
 def _is_finite_number(val: object) -> bool:
+    if isinstance(val, Decimal):
+        return val.is_finite()
     return (
         isinstance(val, (int, float))
         and not isinstance(val, bool)

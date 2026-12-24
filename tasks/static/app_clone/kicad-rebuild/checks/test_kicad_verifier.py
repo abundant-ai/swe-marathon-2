@@ -11041,3 +11041,173 @@ def test_aud21_dashed_green_wires_broken_continuity_rejected():
         rolled = np.rint(0.6 * page + 0.4 * np.roll(page, 1, axis=1)).astype(np.int16)
         assert REN.compare_images(page, rolled) is None
         assert REN.compare_images(rolled, page) is None
+
+
+def test_aud001_drc_erc_json_type_aware_numeric_sort_key():
+    """AUD-001 (Probe #13/#16): DRC/ERC JSON violation and item sorting must treat equal
+    integer and float/Decimal coordinates (`100` vs `100.0`) identically relative to
+    fractional neighbors (`100.25`), while keeping booleans distinct from numbers."""
+    import uuid as _uuid
+
+    vs = []
+    for i in range(40):
+        items = [
+            {
+                "description": "Track (GND) on F.Cu, length 2.0000 mm",
+                "pos": {"x": float(80 + i), "y": float(y)},
+                "uuid": str(_uuid.UUID(int=1000 + i * 2 + j)),
+            }
+            for j, y in enumerate((100, 100.25))
+        ]
+        vs.append(
+            {
+                "type": "clearance",
+                "severity": "error",
+                "description": "Clearance violation (clearance 0.2000 mm; actual 0.1000 mm)",
+                "items": items,
+            }
+        )
+    a = json.dumps(
+        {"source": "demo.kicad_pcb", "coordinate_units": "mm", "violations": vs}
+    ).encode()
+    b = a.replace(b"100.0}", b"100}")
+    assert C._compare_bytes(a, b, "report.json", "/ref", "/got", None, None) is None
+
+    # Reordered items and violations with mixed int/float spellings MUST also pass.
+    vs_rev = [dict(v, items=list(reversed(v["items"]))) for v in reversed(vs)]
+    b_rev = (
+        json.dumps(
+            {
+                "source": "demo.kicad_pcb",
+                "coordinate_units": "mm",
+                "violations": vs_rev,
+            }
+        )
+        .encode()
+        .replace(b"100.0}", b"100}")
+    )
+    assert C._compare_bytes(a, b_rev, "report.json", "/ref", "/got", None, None) is None
+
+    # Booleans must stay distinct from integers/floats in both sort keys and diffs.
+    assert C._json_sort_key(True) != C._json_sort_key(1)
+    assert C._json_sort_key(False) != C._json_sort_key(0)
+    assert C._json_sort_key(100) == C._json_sort_key(100.0) < C._json_sort_key(100.25)
+    c_bool = json.dumps(
+        {
+            "source": "demo.kicad_pcb",
+            "coordinate_units": "mm",
+            "violations": [dict(vs[0], flag=True)],
+        }
+    ).encode()
+    c_int = json.dumps(
+        {
+            "source": "demo.kicad_pcb",
+            "coordinate_units": "mm",
+            "violations": [dict(vs[0], flag=1)],
+        }
+    ).encode()
+    assert (
+        C._compare_bytes(c_bool, c_int, "report.json", "/ref", "/got", None, None)
+        is not None
+    )
+
+
+def test_aud002_compare_image_rejects_added_coherent_silkscreen_features():
+    """AUD-002 (Probe #17/#12): `compare_image` must reject coherent added high-contrast
+    features (36 silkscreen boxes and a 720x320 2px outline) symmetrically in both
+    directions while still accepting benign 1-px edge AA / gentle noise variations."""
+    from PIL import Image, ImageDraw
+
+    def _board(silk: bool, *, pad_shift: int = 0) -> bytes:
+        im = Image.new("RGB", (1280, 960), "white")
+        d = ImageDraw.Draw(im)
+        d.rounded_rectangle((150, 150, 1130, 810), 25, "#154a31")
+        for i in range(36):
+            x = 200 + 50 * (i % 18) + pad_shift
+            y = (200, 760)[i // 18]
+            d.ellipse((x - 12, y - 12, x + 12, y + 12), "gold")
+            d.ellipse((x - 6, y - 6, x + 6, y + 6), "black")
+            if silk:
+                d.rectangle((x - 20, y - 20, x + 20, y + 20), outline="white")
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        return buf.getvalue()
+
+    no_silk = _board(False)
+    with_silk = _board(True)
+    # Added 36 white silkscreen boxes MUST FAIL in both directions.
+    err_add = M.compare_image(no_silk, with_silk)
+    err_del = M.compare_image(with_silk, no_silk)
+    assert err_add is not None and "extra coherent features" in err_add
+    assert err_del is not None and "missing coherent features" in err_del
+
+    # Benign 1-px edge shift on pads MUST STILL PASS.
+    assert M.compare_image(no_silk, _board(False, pad_shift=1)) is None
+
+    # Probe #12: 720x320 2px-wide added white outline MUST FAIL in both directions.
+    im0 = Image.new("RGB", (1280, 960), "white")
+    d0 = ImageDraw.Draw(im0)
+    d0.rounded_rectangle((150, 150, 1130, 810), 25, "#154a31")
+    im1 = im0.copy()
+    d1 = ImageDraw.Draw(im1)
+    d1.rectangle((280, 320, 1000, 640), outline="white", width=2)
+    b0, b1 = io.BytesIO(), io.BytesIO()
+    im0.save(b0, "PNG")
+    im1.save(b1, "PNG")
+    assert M.compare_image(b0.getvalue(), b1.getvalue()) is not None
+    assert M.compare_image(b1.getvalue(), b0.getvalue()) is not None
+
+
+def test_aud003_board_path_uuid_sheet_membership_preserved():
+    """AUD-003 (Probe #18): Standalone board UUID masking must preserve which footprints
+    share hierarchical sheet prefixes (rejecting equal-size sheet redistribution) while
+    accepting valid fresh UUID bijections, item permutations, and trusted shared_ids."""
+    import uuid as _uuid
+
+    def _board(
+        *, swap: bool = False, seed_offset: int = 0, reverse_order: bool = False
+    ) -> bytes:
+        def uid(i: int) -> str:
+            return str(
+                _uuid.UUID(int=0x12341234123441118283929101010101 + seed_offset + i)
+            )
+
+        hdr = ["(kicad_pcb", " (version 20260206)", ' (generator "pcbnew")']
+        fps = []
+        for i in range(48):
+            sheet = i // 12 if not swap else i % 4
+            fps.append(
+                f' (footprint "Resistor_SMD:R_0603_1608Metric" (layer "F.Cu") '
+                f'(uuid "{uid(i)}") (at {10 + i % 12 * 5} {10 + i // 12 * 10}) '
+                f'(property "Reference" "R{i + 1}") '
+                f'(path "/{uid(60 + sheet)}/{uid(100 + i)}"))'
+            )
+        if reverse_order:
+            fps.reverse()
+        return ("\n".join(hdr + fps) + "\n)\n").encode()
+
+    ref_b = _board(swap=False)
+    swapped_b = _board(swap=True)
+    # Redistributing 48 footprints across 4 equal-size sheets MUST FAIL.
+    assert (
+        C._compare_bytes(ref_b, swapped_b, "out.kicad_pcb", "/ref", "/got", None, None)
+        is not None
+    )
+
+    # Valid fresh UUID bijection + reversed footprint order MUST PASS.
+    renamed_reordered = _board(swap=False, seed_offset=777777, reverse_order=True)
+    assert (
+        C._compare_bytes(
+            ref_b, renamed_reordered, "out.kicad_pcb", "/ref", "/got", None, None
+        )
+        is None
+    )
+
+    # Literal `<PATH_ID:...>` spoofing MUST FAIL.
+    spoof = ref_b.replace(
+        b"12341234-1234-4111-8283-92910101013d", b"<PATH_ID:deadbeef1234>"
+    )
+    assert (
+        C._compare_bytes(ref_b, spoof, "out.kicad_pcb", "/ref", "/got", None, None)
+        is not None
+    )

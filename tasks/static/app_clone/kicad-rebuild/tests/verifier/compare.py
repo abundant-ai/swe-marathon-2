@@ -99,6 +99,31 @@ def _fmt_json_val(v) -> str:
     return json.dumps(v, default=str)[:80]
 
 
+def _json_sort_key(obj: object) -> tuple:
+    """Type-aware recursive sort key using a common exact numeric representation for equal
+    integers, floats, and Decimals while keeping booleans distinct from numbers."""
+    if obj is None:
+        return (0,)
+    if isinstance(obj, bool):
+        return (1, obj)
+    if isinstance(obj, (int, float, Decimal)):
+        if isinstance(obj, int):
+            return (2, 0, Decimal(obj))
+        d = obj if isinstance(obj, Decimal) else Decimal(str(obj))
+        if d.is_nan():
+            return (2, 2, str(d))
+        if d.is_infinite():
+            return (2, -1 if d.is_signed() else 1, Decimal(0))
+        return (2, 0, d)
+    if isinstance(obj, str):
+        return (3, obj)
+    if isinstance(obj, list):
+        return (4, tuple(_json_sort_key(x) for x in obj))
+    if isinstance(obj, dict):
+        return (5, tuple((k, _json_sort_key(v)) for k, v in sorted(obj.items())))
+    return (6, str(obj))
+
+
 def _tree_diff(a, b, path="") -> str | None:
     if _number(a) and _number(b):
         if not (_is_finite_json_num(a) and _is_finite_json_num(b) and a == b):
@@ -227,7 +252,7 @@ def _json_item_intact_info(
 ) -> tuple[tuple, float | None, float | None, str | None, str | None]:
     """Return `(intact_key, x_val, y_val, non_nil_uuid, raw_desc)` for a JSON report item."""
     if not isinstance(item, dict):
-        return (json.dumps(item, sort_keys=True),), None, None, None, None
+        return (_json_sort_key(item),), None, None, None, None
     pos = item.get("pos")
     x_val: float | None = None
     y_val: float | None = None
@@ -239,9 +264,11 @@ def _json_item_intact_info(
     ):
         x_val = float(pos["x"]) + 0.0
         y_val = float(pos["y"]) + 0.0
-        pos_key: object = tuple(sorted((ck, float(cv) + 0.0) for ck, cv in pos.items()))
+        pos_key: object = tuple(
+            sorted((ck, _json_sort_key(cv)) for ck, cv in pos.items())
+        )
     else:
-        pos_key = json.dumps(pos, sort_keys=True) if "pos" in item else None
+        pos_key = _json_sort_key(pos) if "pos" in item else None
     raw_desc = item.get("description")
     desc = raw_desc.strip() if isinstance(raw_desc, str) else None
     raw_uid = item.get("uuid")
@@ -256,17 +283,16 @@ def _json_item_intact_info(
         else:
             uid_kind = raw_uid
     else:
-        uid_kind = json.dumps(raw_uid, sort_keys=True) if "uuid" in item else None
-    extra = json.dumps(
-        {k: v for k, v in item.items() if k not in ("pos", "description", "uuid")},
-        sort_keys=True,
+        uid_kind = _json_sort_key(raw_uid) if "uuid" in item else None
+    extra = _json_sort_key(
+        {k: v for k, v in item.items() if k not in ("pos", "description", "uuid")}
     )
     return (
         (
             "pos" in item,
             pos_key,
             "description" in item,
-            desc if desc is not None else json.dumps(raw_desc, sort_keys=True),
+            desc if desc is not None else _json_sort_key(raw_desc),
             "uuid" in item,
             uid_kind,
             extra,
@@ -278,7 +304,7 @@ def _json_item_intact_info(
     )
 
 
-def _json_violation_skeleton(v: dict) -> str:
+def _json_violation_skeleton(v: dict) -> tuple:
     """Canonical schema/net/mask/degeneracy skeleton for grouping nondeterministic JSON
     violations before intact-tuple or board-context item matching."""
     vtype = v["type"]
@@ -292,9 +318,9 @@ def _json_violation_skeleton(v: dict) -> str:
         else:
             head[k] = val
     norm_items = _normalise_report_items(v["items"], kind, vtype)
-    norm_items.sort(key=lambda x: json.dumps(x, sort_keys=True))
+    norm_items.sort(key=_json_sort_key)
     head["items"] = norm_items
-    return json.dumps(head, sort_keys=True)
+    return _json_sort_key(head)
 
 
 def _json_violation_intact_key(v: dict) -> tuple:
@@ -503,7 +529,7 @@ def _json_unconnected_pair(
 def _canonical_det_json_violation(v: object) -> object:
     if isinstance(v, dict) and isinstance(v.get("items"), list):
         out = dict(v)
-        out["items"] = sorted(v["items"], key=lambda x: json.dumps(x, sort_keys=True))
+        out["items"] = sorted(v["items"], key=_json_sort_key)
         return out
     return v
 
@@ -520,8 +546,8 @@ def _compare_json_violation_list(
         return f"{path}: {len(exp_list)} items expected, got {len(got_list)}"
     exp_det: list = []
     got_det: list = []
-    exp_nd: dict[str, list[dict]] = collections.defaultdict(list)
-    got_nd: dict[str, list[dict]] = collections.defaultdict(list)
+    exp_nd: dict[tuple, list[dict]] = collections.defaultdict(list)
+    got_nd: dict[tuple, list[dict]] = collections.defaultdict(list)
     for v in exp_list:
         if (
             isinstance(v, dict)
@@ -544,8 +570,8 @@ def _compare_json_violation_list(
             got_det.append(_canonical_det_json_violation(v))
     if len(exp_det) != len(got_det):
         return f"{path}: {len(exp_det)} deterministic violations expected, got {len(got_det)}"
-    exp_det.sort(key=lambda x: json.dumps(x, sort_keys=True))
-    got_det.sort(key=lambda x: json.dumps(x, sort_keys=True))
+    exp_det.sort(key=_json_sort_key)
+    got_det.sort(key=_json_sort_key)
     for i, (ev, gv) in enumerate(zip(exp_det, got_det)):
         d = _tree_diff(ev, gv, f"{path}[{i}]")
         if d:
@@ -1059,16 +1085,24 @@ def _compare_bytes(
     gnorm = normalise(gdec, got_root, got_home, is_stream=False, ext=ext)
     if enorm.lstrip().startswith("{"):
         try:
-            ej_raw = json.loads(enorm)
-        except ValueError:
+            ej_raw = json.loads(enorm, parse_float=Decimal)
+        except (ValueError, InvalidOperation):
             ej_raw = None
         if _is_drc_erc_json_obj(ej_raw):
             try:
-                json.loads(gdec, parse_constant=_reject, object_pairs_hook=_unique)
-                gj_raw = json.loads(
-                    gnorm, parse_constant=_reject, object_pairs_hook=_unique
+                json.loads(
+                    gdec,
+                    parse_float=Decimal,
+                    parse_constant=_reject,
+                    object_pairs_hook=_unique,
                 )
-            except (ValueError, RecursionError):
+                gj_raw = json.loads(
+                    gnorm,
+                    parse_float=Decimal,
+                    parse_constant=_reject,
+                    object_pairs_hook=_unique,
+                )
+            except (ValueError, InvalidOperation, RecursionError):
                 return "not valid JSON (or a key given twice)"
             return compare_drc_erc_json(
                 ej_raw,

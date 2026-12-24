@@ -2725,10 +2725,11 @@ def compare_image(eb: bytes, gb: bytes) -> str | None:
                     f">{TILE_SHIFT_TOL:.0f} levels)"
                 )
 
-    # Spatially coherent missing high-contrast features (e.g. removed silkscreen labels):
-    # pixels where gold has high local contrast and differs from every pixel within 2 px
-    # in candidate while candidate is locally flat, filtered to connected (>= 2 px) clusters
-    # so isolated ray-tracer fireflies and 1-2 px AA/edge shifts still pass.
+    # Spatially coherent missing OR added high-contrast features (e.g. removed or added
+    # silkscreen labels/outlines): check both directions on the same bad-pixel set — pixels
+    # where one image has high local contrast and differs from every pixel within 2 px in
+    # the other image while the other is locally flat, filtered to connected (>= 2 px)
+    # clusters so isolated ray-tracer fireflies and 1-2 px AA/edge shifts still pass.
     n_bad = int(bad.sum())
     if n_bad >= MAX_MISSING_FEATURE_PIXELS:
         ys, xs = np.nonzero(bad)
@@ -2741,23 +2742,31 @@ def compare_image(eb: bytes, gb: bytes) -> str | None:
         px = xs[:, None] + dx
         patch_a = pa[py, px]  # (n_bad, 25, 7)
         patch_b = pb[py, px]  # (n_bad, 25, 7)
-        center_a = comp_a[ys, xs][:, None, :]
-        min_diff_2px = np.abs(center_a - patch_b).max(axis=-1).min(axis=-1)
-        spread_a = (patch_a.max(axis=1) - patch_a.min(axis=1)).max(axis=-1)
-        std_b = patch_b.std(axis=1).max(axis=-1)
-        is_missing = (
-            (min_diff_2px > FEATURE_CONTRAST)
-            & (spread_a > FEATURE_CONTRAST)
-            & (std_b <= FLAT_CAND_STD)
-        )
-        if int(is_missing.sum()) >= MAX_MISSING_FEATURE_PIXELS:
-            miss_mask = np.zeros((h, w), dtype=bool)
-            miss_mask[ys[is_missing], xs[is_missing]] = True
-            clustered = miss_mask & (_neighbors8(miss_mask) >= 1)
-            n_clustered = int(clustered.sum())
-            if n_clustered >= MAX_MISSING_FEATURE_PIXELS:
-                return (
-                    f"image missing coherent features ({n_clustered} high-contrast "
-                    f"pixels flat in candidate)"
-                )
+        for is_missing_dir, center, other_patch, own_patch in (
+            (True, comp_a[ys, xs][:, None, :], patch_b, patch_a),
+            (False, comp_b[ys, xs][:, None, :], patch_a, patch_b),
+        ):
+            min_diff_2px = np.abs(center - other_patch).max(axis=-1).min(axis=-1)
+            spread_own = (own_patch.max(axis=1) - own_patch.min(axis=1)).max(axis=-1)
+            std_other = other_patch.std(axis=1).max(axis=-1)
+            is_feat = (
+                (min_diff_2px > FEATURE_CONTRAST)
+                & (spread_own > FEATURE_CONTRAST)
+                & (std_other <= FLAT_CAND_STD)
+            )
+            if int(is_feat.sum()) >= MAX_MISSING_FEATURE_PIXELS:
+                feat_mask = np.zeros((h, w), dtype=bool)
+                feat_mask[ys[is_feat], xs[is_feat]] = True
+                clustered = feat_mask & (_neighbors8(feat_mask) >= 1)
+                n_clustered = int(clustered.sum())
+                if n_clustered >= MAX_MISSING_FEATURE_PIXELS:
+                    if is_missing_dir:
+                        return (
+                            f"image missing coherent features ({n_clustered} high-contrast "
+                            f"pixels flat in candidate)"
+                        )
+                    return (
+                        f"image has extra coherent features ({n_clustered} high-contrast "
+                        f"pixels flat in reference)"
+                    )
     return None
