@@ -713,11 +713,23 @@ def _check_3d_volume_cavities(
             if surf_edges and all(ec >= 2 for ec in surf_edges.values()):
                 uncovered = len(exp_keys) - len(exp_surf_keys)
                 if uncovered > 0:
-                    errors.append(
-                        f"3D volume mesh has {uncovered} exposed face(s) missing from closed 2D "
-                        f"boundary surfaces (internal cavity or missing volume elements)"
-                    )
-                    continue
+                    # Only enforce full coverage when the closed 2D shell has positive outward
+                    # signed volume (an outer boundary shell). When Gmsh writes only an inner
+                    # physical wall of a hollow solid (negative outward signed volume) and omits
+                    # the ungrouped outer wall, check #2 below still catches undeclared cavities.
+                    o0 = nodes[face_orient[exp_surf_keys[0]][0]]
+                    surf_svol = 0.0
+                    for k in exp_surf_keys:
+                        ord_f = face_orient[k]
+                        p0 = nodes[ord_f[0]]
+                        for t in range(1, len(ord_f) - 1):
+                            surf_svol += _tet_origin_vol(o0, p0, nodes[ord_f[t]], nodes[ord_f[t + 1]])
+                    if surf_svol > 0.0:
+                        errors.append(
+                            f"3D volume mesh has {uncovered} exposed face(s) missing from closed 2D "
+                            f"boundary surfaces (internal cavity or missing volume elements)"
+                        )
+                        continue
 
         # 2. Even with partial or no 2D surfaces, detect undeclared internal cavities and
         # non-manifold exposed cavity edges (e.g. a deleted interior tet touching an outer edge).
