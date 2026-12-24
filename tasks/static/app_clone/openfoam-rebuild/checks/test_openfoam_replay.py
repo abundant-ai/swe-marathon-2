@@ -705,3 +705,101 @@ def test_grade07_omitted_empty_stderr_and_file_checks_gate_retained_checks(
     # When both stdout and file out.txt are retained, wrong out.txt still fails only file out.txt.
     res_kept = replay(dataset, "V=1.30; " + GOOD, checks=("stdout", "file out.txt"))
     assert failing(res_kept) == {"file out.txt"}
+
+
+def test_decompose_par_unrecorded_uniform_directory_symlinks(tmp_path: Path) -> None:
+    """OpenFOAM `decomposePar` creates `processor<N>/<time>/uniform` directory symlinks that
+    `d964394` packing omitted; allow only verified `decomposePar` links to existing input
+    `<time>/uniform` directories and reject all bogus or non-`decomposePar` links."""
+    files = tmp_path / "files"
+    (tmp_path / "records").mkdir()
+    time_blob = store(
+        files,
+        "FoamFile { version 2.0; format ascii; class dictionary; object time; }\nvalue 0;\n",
+    )
+    field_blob = store(
+        files,
+        "FoamFile { version 2.0; format ascii; class volScalarField; object p; }\ninternalField uniform 0;\n",
+    )
+
+    def run_case(
+        prog_name: str, body: str, *, with_input_uniform: bool = True
+    ) -> dict[str, tuple[bool, str]]:
+        prog = tmp_path / prog_name
+        prog.write_text("#!/bin/bash\nset -e\n" + body)
+        prog.chmod(0o755)
+        inp = {"system/controlDict": store(files, CONTROL)}
+        if with_input_uniform:
+            inp["0/uniform/time"] = time_blob
+        record = {
+            "command": {
+                "root": "/tmp/run/case",
+                "cwd": ".",
+                "program": str(prog),
+                "args": [],
+                "host": "recorder",
+                "home": "/home/dev",
+            },
+            "input": inp,
+            "output": {
+                "processor0/0/p": field_blob,
+                "processor1/0/p": field_blob,
+            },
+            "removed": [],
+            "exit": 0,
+            "stdout": "End\n",
+            "stderr": "",
+        }
+        rec_path = tmp_path / "records" / f"{prog_name}.json"
+        rec_path.write_text(json.dumps(record))
+        test = Case(
+            f"records/{prog_name}.json",
+            "src",
+            prog_name,
+            ("exit", "files", "stdout", "file processor0/0/p", "file processor1/0/p"),
+            (),
+            {},
+            10.0 / runs.SLOWDOWN,
+        )
+        return runs.replay(
+            test, str(tmp_path), str(tmp_path / "app"), None, None, str(tmp_path)
+        )
+
+    write_fields = (
+        "mkdir -p processor0/0 processor1/0\n"
+        'cat << "EOF" > processor0/0/p\n'
+        "FoamFile { version 2.0; format ascii; class volScalarField; object p; }\n"
+        "internalField uniform 0;\nEOF\n"
+        "cp processor0/0/p processor1/0/p\n"
+        "echo End\n"
+    )
+
+    # 1. decomposePar creating relative (../../0/uniform) AND absolute ($PWD/0/uniform) symlinks -> PASS.
+    ok_body = (
+        write_fields
+        + "ln -s ../../0/uniform processor0/0/uniform\n"
+        + 'ln -s "$PWD/0/uniform" processor1/0/uniform\n'
+    )
+    assert failing(run_case("decomposePar", ok_body)) == set()
+
+    # 2. Non-decomposePar command creating the exact same symlink -> FAIL.
+    assert "files" in failing(run_case("simpleFoam", ok_body))
+
+    # 3. Wrong targets (system, /tmp, self-loop) from decomposePar -> FAIL.
+    for bad_target in ("../../system", "/tmp", "."):
+        bad_body = (
+            write_fields
+            + f"ln -s {bad_target} processor0/0/uniform\n"
+            + "ln -s ../../0/uniform processor1/0/uniform\n"
+        )
+        assert "files" in failing(run_case("decomposePar", bad_body)), bad_target
+
+    # 4. decomposePar creating processor0/0/uniform when 0/uniform did NOT exist in input -> FAIL.
+    no_input_body = (
+        write_fields
+        + "mkdir -p 0/uniform\n"
+        + "ln -s ../../0/uniform processor0/0/uniform\n"
+    )
+    assert "files" in failing(
+        run_case("decomposePar", no_input_body, with_input_uniform=False)
+    )

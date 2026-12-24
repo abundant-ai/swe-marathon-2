@@ -2640,3 +2640,85 @@ def test_v7_aud008_orientation_triad_requires_so3_and_q_consistency(
     # 5. Valid SO(3) orientation triad inconsistent with sibling Q (different seeds) MUST fail!
     write_cloud(tmp_path / "c_mismatch_q", n_cols, q_gold)
     assert not any(check_all(tmp_path / "c_mismatch_q").values())
+
+
+def test_decompose_par_unrecorded_uniform_directory_symlinks(tmp_path: Path) -> None:
+    """Oracle compatibility for d964394: `decomposePar` creating `processor<N>/<time>/uniform`
+    symlinks pointing to an existing input `<time>/uniform` directory passes the files gate,
+    while non-`decomposePar`, wrong-target, escaping, self-loop, or missing-input links fail."""
+    from types import SimpleNamespace as NS
+
+    from verifier import recorded as R
+
+    field_text = "FoamFile { version 2.0; format ascii; class volScalarField; object p; }\ninternalField uniform 0;\n"
+    gold_p = tmp_path / "gold_p"
+    gold_p.write_text(field_text)
+
+    def check_case(
+        name: str,
+        prog: str,
+        target0: str,
+        target1: str | None = None,
+        *,
+        with_input_uniform: bool = True,
+        create_after_uniform: bool = False,
+    ) -> bool:
+        before = tmp_path / f"before_{name}"
+        after = tmp_path / f"after_{name}"
+        (before / "system").mkdir(parents=True)
+        (after / "system").mkdir(parents=True)
+        if with_input_uniform:
+            (before / "0" / "uniform").mkdir(parents=True)
+            (before / "0" / "uniform" / "time").write_text("0\n")
+            (after / "0" / "uniform").mkdir(parents=True)
+            (after / "0" / "uniform" / "time").write_text("0\n")
+        elif create_after_uniform:
+            (after / "0" / "uniform").mkdir(parents=True)
+        for proc in ("processor0", "processor1"):
+            (after / proc / "0").mkdir(parents=True)
+            (after / proc / "0" / "p").write_text(field_text)
+        (after / "processor0" / "0" / "uniform").symlink_to(target0)
+        if target1 is not None:
+            t1 = str(after / "0" / "uniform") if target1 == "ABS" else target1
+            (after / "processor1" / "0" / "uniform").symlink_to(t1)
+        rec = R.Record(
+            {"root": "/tmp/case", "host": "foo", "program": prog},
+            {},
+            {"processor0/0/p": str(gold_p), "processor1/0/p": str(gold_p)},
+            set(),
+            0,
+            "",
+            "",
+            str,
+        )
+        run = NS(
+            rec=rec,
+            root=str(after),
+            before=str(before),
+            home="/home/test",
+            out=b"",
+            err=b"",
+            rc=0,
+            timed_out=False,
+        )
+        return R.check(run)["files"].ok
+
+    # Relative + absolute links from decomposePar to existing input 0/uniform -> PASS!
+    assert check_case("ok", "decomposePar", "../../0/uniform", "ABS") is True
+    # Non-decomposePar command -> FAIL!
+    assert check_case("non_decomp", "simpleFoam", "../../0/uniform", "ABS") is False
+    # Wrong targets (system, /tmp, self-loop) -> FAIL!
+    assert check_case("wrong_sys", "decomposePar", "../../system") is False
+    assert check_case("wrong_tmp", "decomposePar", "/tmp") is False
+    assert check_case("self_loop", "decomposePar", ".") is False
+    # Missing 0/uniform in input -> FAIL!
+    assert (
+        check_case(
+            "no_input",
+            "decomposePar",
+            "../../0/uniform",
+            with_input_uniform=False,
+            create_after_uniform=True,
+        )
+        is False
+    )

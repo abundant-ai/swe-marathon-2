@@ -13,6 +13,7 @@ import errno
 import json
 import math
 import os
+import re
 import selectors
 import shutil
 import signal
@@ -611,7 +612,8 @@ def check(run: Run, tols=None, masked=(), calibrating=False, host=None):
         if rel in expected or rel in links:
             continue
         if rel not in before:
-            checks["files"].fail(rel, "written, but not by OpenFOAM")
+            if not _is_unrecorded_decompose_uniform_link(run, rec, expected, rel):
+                checks["files"].fail(rel, "written, but not by OpenFOAM")
         elif not _same(run.root, run.before, rel):
             checks["files"].fail(rel, "changed, but not by OpenFOAM")
     removed = before - set(after)
@@ -654,6 +656,59 @@ def check(run: Run, tols=None, masked=(), calibrating=False, host=None):
             ref_files=ref_files,
         )
     return checks
+
+
+_DECOMPOSE_UNIFORM_LINK = re.compile(
+    r"^(?P<base>(?:.+/)?)(?P<proc>processor\d+)/(?P<subpath>.+)/uniform$"
+)
+
+
+def _real_dir(root: str, rel: str) -> str | None:
+    """Return full path if `rel` is an existing directory under `root` with no symlinks."""
+    parts = rel.split("/")
+    if any(p in ("", ".", "..") for p in parts):
+        return None
+    cur = root
+    for p in parts:
+        cur = os.path.join(cur, p)
+        if os.path.islink(cur) or not os.path.isdir(cur):
+            return None
+    return cur
+
+
+def _is_unrecorded_decompose_uniform_link(
+    run: Run, rec: Record, expected: dict[str, str], rel: str
+) -> bool:
+    """Allow OpenFOAM `decomposePar`'s unrecorded `processor<N>/<time>/uniform` directory
+    symlinks to `<time>/uniform` (omitted by `os.walk` during `d964394` dataset packing)."""
+    if os.path.basename(rec.command.get("program", "")) != "decomposePar":
+        return False
+    m = _DECOMPOSE_UNIFORM_LINK.match(rel)
+    if not m:
+        return False
+    base, proc, subpath = m.group("base"), m.group("proc"), m.group("subpath")
+    proc_prefix = f"{base}{proc}/"
+    if not any(e.startswith(proc_prefix) for e in expected):
+        return False
+    src_rel = f"{base}{subpath}/uniform"
+    if _real_dir(run.before, src_rel) is None:
+        return False
+    src_root = _real_dir(run.root, src_rel)
+    if src_root is None:
+        return False
+    full = os.path.join(run.root, rel)
+    if not os.path.islink(full) or not os.path.isdir(full):
+        return False
+    try:
+        root_real = os.path.realpath(run.root)
+        full_real = os.path.realpath(full)
+        src_real = os.path.realpath(src_root)
+        return (
+            full_real == src_real
+            and os.path.commonpath([root_real, full_real]) == root_real
+        )
+    except (OSError, ValueError):
+        return False
 
 
 def _regular(root, rel):
