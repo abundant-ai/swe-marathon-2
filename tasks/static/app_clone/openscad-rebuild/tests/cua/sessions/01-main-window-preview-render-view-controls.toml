@@ -6,7 +6,7 @@ This session tests only the checks below; other sessions test the rest. Budget: 
 
 Setup for each criterion (each check's id starts with its criterion's id):
 - `main_window` (Main window, toolbars, menus and status bar): Open `enclosure.scad` in both programs.
-- `preview_render` (Preview, render and display modes on realistic models): `enclosure.scad`, then `gear.scad`, `vase.scad` and `modifiers.scad` (open each in both). Capture default F5 framing first on `enclosure.scad`, then hide the Editor dock (Window > Hide Editor) and invoke `View > View All` (`Ctrl+Shift+V`) identically in both programs so the full box, lid with `SENSOR-01`, gears, vases and modifiers are completely visible at 796x836.
+- `preview_render` (Preview, render and display modes on realistic models): `enclosure.scad`, then `gear.scad`, `vase.scad` and `modifiers.scad` (open each in both). Capture default F5 framing first on `enclosure.scad`, then hide the Editor dock (uncheck `Window > Editor`) and invoke `View > View All` (`Ctrl+Shift+V`) identically in both programs so the full box, lid with `SENSOR-01`, gears, vases and modifiers are completely visible at 796x836.
 - `view_controls` (Camera presets, display toggles, mouse and viewport copies): `gear.scad` after F5. Perform each action identically in both (same keys; drags and scrolls with `xdotool` at the same point of each 3D view, same distances).
 """
 max_turns = 155
@@ -70,7 +70,7 @@ weight = 0.093750
 [[criterion]]
 id = "main_window.8"
 description = """
-[Main window, toolbars, menus and status bar. Setup: Open `enclosure.scad` in both programs.] The status bar shows the same viewport text (translate, rotate, distance) and the same version text as the reference, in the same places.
+[Main window, toolbars, menus and status bar. Setup: Open `enclosure.scad` in both programs.] The status bar shows the same viewport text prefix (translate, rotate, and distance as far as 796x836 fits) and the same version text as the reference, in the same places; because `distance = ...` is clipped at 796x836, also verify numeric viewport distance equality via `Edit > Copy Viewport Distance` and `/cua/bin/show clip-raw` (judge status-bar placement and version text separately from numeric distance equality).
 """
 type = "binary"
 weight = 0.093750
@@ -190,7 +190,7 @@ weight = 0.093750
 [[criterion]]
 id = "view_controls.7"
 description = """
-[Camera presets, display toggles, mouse and viewport copies. Setup: `gear.scad` after F5. Perform each action identically in both (same keys; drags and scrolls with `xdotool` at the same point of each 3D view, same distances).] View All and Reset View (both in the View menu; Reset View has no shortcut) give the same status bar values as the reference's.
+[Camera presets, display toggles, mouse and viewport copies. Setup: `gear.scad` after F5. Perform each action identically in both (same keys; drags and scrolls with `xdotool` at the same point of each 3D view, same distances).] View All and Reset View (both in the View menu; Reset View has no shortcut) give the same viewport values as the reference's: compare visible status bar translate/rotate placement and text, and after each action (since `distance = ...` is clipped at 796x836) verify numeric distance equality via `Edit > Copy Viewport Distance` and `/cua/bin/show clip-raw` (judge status-bar placement separately from numeric equality).
 """
 type = "binary"
 weight = 0.093750

@@ -37,7 +37,7 @@ import time
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
 from compare import compare
-from gui_sessions import SESSIONS
+from gui_sessions import LIVE_SESSIONS, SESSIONS
 
 # Settings that describe the machine rather than the program: window geometry, the installed fonts
 # and print services offered in combo boxes. Resource paths differ between installations.
@@ -377,12 +377,155 @@ def grade(session, args, display, deadline=None):
     }
 
 
+def _run_driver_once(session, binary, out_dir, gen_dir, display, uid=0):
+    cmd = [
+        sys.executable,
+        f"{here}/gui_driver.py",
+        session,
+        out_dir,
+        "--openscad",
+        binary,
+        "--gen",
+        gen_dir,
+        "--display",
+        display,
+    ]
+    if uid:
+        cmd += ["--uid", str(uid)]
+    p = subprocess.Popen(
+        cmd,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    try:
+        p.wait(timeout=SESSION_TIMEOUT)
+        hung = False
+    except subprocess.TimeoutExpired:
+        hung = True
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        p.wait()
+    status_path = f"{out_dir}/status"
+    if os.path.exists(status_path):
+        with open(status_path) as f:
+            status_text = f.read()
+        parts = status_text.split()
+        st = parts[0] if parts else "empty"
+    else:
+        status_text, st = "", "missing"
+    if st == "grader-error:":
+        raise RuntimeError(status_text.strip())
+    if hung:
+        st = f"timeout after {SESSION_TIMEOUT}s"
+    return st
+
+
+def run_live_gui_sessions(gold_bin, cand_bin, gen_dir, out_dir, deadline, uid=0):
+    """Run supplemental live-gold GUI sessions (e.g. e-clipboard-live) against gold_bin and cand_bin."""
+    results = []
+    if not gold_bin or not os.path.isfile(gold_bin) or not os.access(gold_bin, os.X_OK):
+        return results
+    for idx, (session, spec) in enumerate(LIVE_SESSIONS.items()):
+        cps = spec["checkpoints"]
+        if time.time() > deadline:
+            results.append(
+                {
+                    "session": session,
+                    "family": spec["family"],
+                    "status": "budget exceeded",
+                    "unevaluated": True,
+                    "passed": 0,
+                    "total": len(cps),
+                    "checks": {
+                        cp: [False, "aggregate GUI time budget exceeded"] for cp in cps
+                    },
+                }
+            )
+            continue
+        gold_out = os.path.join(out_dir, "live-gold", session)
+        cand_out = os.path.join(out_dir, "runs", session)
+        g_disp = f":{90 + 2 * idx}"
+        c_disp = f":{91 + 2 * idx}"
+        g_st = _run_driver_once(session, gold_bin, gold_out, gen_dir, g_disp, uid=0)
+        if g_st != "ok":
+            raise RuntimeError(f"live gold GUI session {session} failed: {g_st}")
+        for cp in cps:
+            if cp.startswith("state:"):
+                art = os.path.join(gold_out, "state", cp[6:])
+                if not os.path.isfile(art) or os.path.getsize(art) == 0:
+                    raise RuntimeError(
+                        f"live gold GUI session {session} produced empty/missing {cp}"
+                    )
+                if session == "e-clipboard-live":
+                    txt = open(art, encoding="utf-8", errors="replace").read()
+                    if "<cleared>" in txt:
+                        raise RuntimeError(
+                            f"live gold GUI session {session} clobbered clipboard with <cleared> in {cp}"
+                        )
+        if session == "e-clipboard-live":
+            cut_s = (
+                open(
+                    os.path.join(gold_out, "state", "cut-clip.txt"),
+                    encoding="utf-8",
+                    errors="replace",
+                )
+                .read()
+                .strip()
+            )
+            pasted_s = open(
+                os.path.join(gold_out, "state", "after-cut-paste.txt"),
+                encoding="utf-8",
+                errors="replace",
+            ).read()
+            copy_s = (
+                open(
+                    os.path.join(gold_out, "state", "copy-clip.txt"),
+                    encoding="utf-8",
+                    errors="replace",
+                )
+                .read()
+                .strip()
+            )
+            copied_s = open(
+                os.path.join(gold_out, "state", "after-copy-paste.txt"),
+                encoding="utf-8",
+                errors="replace",
+            ).read()
+            if not cut_s or cut_s not in pasted_s:
+                raise RuntimeError(
+                    "live gold e-clipboard-live did not paste actual cut lines"
+                )
+            if not copy_s or copied_s.count(copy_s) < 2:
+                raise RuntimeError(
+                    "live gold e-clipboard-live did not paste actual copied line"
+                )
+        c_st = _run_driver_once(session, cand_bin, cand_out, gen_dir, c_disp, uid=uid)
+        checks = {
+            cp: check(session, cp, gold_out, cand_out, c_st == "ok") for cp in cps
+        }
+        results.append(
+            {
+                "session": session,
+                "family": spec["family"],
+                "status": c_st,
+                "passed": sum(bool(v[0]) for v in checks.values()),
+                "total": len(checks),
+                "checks": {k: [bool(v[0]), str(v[1])[:300]] for k, v in checks.items()},
+            }
+        )
+    return results
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("gold")
     ap.add_argument("candidate")
     ap.add_argument("out_dir")
     ap.add_argument("--gen", required=True)
+    ap.add_argument("--gold-bin", default="")
     ap.add_argument("--sessions", default="")
     ap.add_argument("--jobs", type=int, default=4)
     args = ap.parse_args()
@@ -423,6 +566,17 @@ def main():
                 itertools.repeat(args),
                 displays,
                 itertools.repeat(DEADLINE),
+            )
+        )
+    if args.gold_bin and not args.sessions:
+        res.extend(
+            run_live_gui_sessions(
+                args.gold_bin,
+                args.candidate,
+                args.gen,
+                args.out_dir,
+                DEADLINE,
+                uid=RUN_AS,
             )
         )
     fams = {}

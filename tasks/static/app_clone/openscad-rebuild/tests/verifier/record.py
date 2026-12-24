@@ -372,6 +372,10 @@ def main():
                     k: (k in b["files"] and b["files"][k]["sha"] == v["sha"])
                     for k, v in a["files"].items()
                 },
+                "nonempty": {
+                    k: (v["size"] > 0 and k in b["files"] and b["files"][k]["size"] > 0)
+                    for k, v in a["files"].items()
+                },
                 "same_file_set": sorted(a["files"]) == sorted(b["files"]),
             }
         # keep run 1's files; run 2 only served the comparison

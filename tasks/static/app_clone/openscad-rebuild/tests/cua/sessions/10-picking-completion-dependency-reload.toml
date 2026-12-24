@@ -78,7 +78,7 @@ weight = 0.125000
 [[criterion]]
 id = "dependency_reload.3"
 description = """
-[Multi-file include/use dependency reload. Setup: `project/main.scad` open in both.] Enabling `Design > Automatic Reload and Preview` in both and editing `/cua/sub/project/params.scad` and `/cua/ref/project/params.scad` on disk to change `count = 2;` to `count = 5;` (`/cua/bin/show grep count project/params.scad`) automatically updates both the 3D preview (5 brackets) and the console `ECHO` output (`Building 5 brackets`) without invoking Reload or F5 (`/cua/bin/show clip-tail 26`), leaving `main.scad` unchanged in the editor.
+[Multi-file include/use dependency reload. Setup: `project/main.scad` open in both.] Enabling `Design > Automatic Reload and Preview` in both and editing `/cua/sub/project/params.scad` and `/cua/ref/project/params.scad` on disk using an anchored line edit (`sed -i 's/^count = 2;/count = 5;/'` so `hole_count = 2;` is untouched; verify both `count = 5;` and `hole_count = 2;` via `/cua/bin/show grep count project/params.scad`) automatically updates both the 3D preview (5 brackets) and the console `ECHO` output (`Building 5 brackets`) without invoking Reload or F5 (`/cua/bin/show clip-tail 26`), leaving `main.scad` unchanged in the editor.
 """
 type = "binary"
 weight = 0.125000

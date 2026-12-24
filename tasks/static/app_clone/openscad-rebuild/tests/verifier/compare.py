@@ -128,13 +128,11 @@ def _is_nonneg_int(v):
 def _mask_summary_time(obj, *, allow_sentinel=False):
     """Validate a summary JSON 'time' dict strictly and mask volatile leaf values to VOLATILE_TIME.
 
-    Only recognized OpenSCAD timing keys (time, total, milliseconds, seconds, minutes, hours)
-    are accepted; sentinels (VOLATILE_TIME) are permitted only for trusted gold recordings
+    Requires the exact 6-field OpenSCAD timing schema (time, total, milliseconds, seconds,
+    minutes, hours); sentinels (VOLATILE_TIME) are permitted only for trusted gold recordings
     (allow_sentinel=True), never for candidate outputs.
     """
-    if not isinstance(obj, dict) or not obj:
-        return None
-    if not set(obj.keys()) <= SUMMARY_TIME_KEYS:
+    if not isinstance(obj, dict) or set(obj.keys()) != SUMMARY_TIME_KEYS:
         return None
     out = {}
     for k, v in obj.items():
@@ -196,11 +194,13 @@ def _cmp_summary_geom(ag, bg, rel=1e-6):
     return True
 
 
-def cmp_json(a, b, rel=1e-6):
+def cmp_json(a, b, rel=1e-6, *, allow_legacy_extra_time=False):
     # Legacy already-recorded '--summary time' gold summaries had 'time' stripped to '{}' by
-    # older record.py: allow a valid candidate {"time": {...}} against that empty gold dict.
+    # older record.py: allow a valid 6-field candidate {"time": {...}} ONLY when the caller
+    # confirms --summary time/all was actually requested (allow_legacy_extra_time=True).
     if (
-        a == {}
+        allow_legacy_extra_time
+        and a == {}
         and is_summary_json(b)
         and set(b.keys()) == {"time"}
         and _mask_summary_time(b["time"], allow_sentinel=False) is not None
@@ -211,10 +211,12 @@ def cmp_json(a, b, rel=1e-6):
         if not (a.keys() <= b.keys()):
             return False
         extra = b.keys() - a.keys()
-        # Allow extra 'time' in candidate ONLY when gold is an older recorded summary that had
-        # 'time' stripped, and still validate candidate's 'time' structure strictly.
+        # Allow extra 'time' in candidate ONLY when the caller confirms --summary time/all was
+        # requested against a legacy gold recording that had 'time' stripped, and still validate
+        # candidate's 6-field 'time' structure strictly.
         if extra and (
-            extra != {"time"}
+            not allow_legacy_extra_time
+            or extra != {"time"}
             or _mask_summary_time(b["time"], allow_sentinel=False) is None
         ):
             return False
@@ -382,6 +384,7 @@ def cmp_text(
     strict_json=False,
     normalize_timestamp=True,
     normalize_trace=True,
+    allow_legacy_extra_time=False,
 ):
     if normalize_timestamp and not strict_json:
         g, c = _normalize_timestamps(g), _normalize_timestamps(c)
@@ -405,13 +408,29 @@ def cmp_text(
                     jc = json.loads(c, parse_constant=_reject_json_constant)
                 except (ValueError, UnicodeDecodeError, RecursionError) as e:
                     return False, f"invalid json: {e}"
-                return (cmp_json(jg, jc, 1e-4), "json")
+                return (
+                    cmp_json(
+                        jg,
+                        jc,
+                        1e-4,
+                        allow_legacy_extra_time=allow_legacy_extra_time,
+                    ),
+                    "json",
+                )
         if numbers_close(g, c):
             return True, "numbers within tolerance"
         try:
             jg = json.loads(g)
             jc = json.loads(c, parse_constant=_reject_json_constant)
-            return (cmp_json(jg, jc, 1e-4), "json")
+            return (
+                cmp_json(
+                    jg,
+                    jc,
+                    1e-4,
+                    allow_legacy_extra_time=allow_legacy_extra_time,
+                ),
+                "json",
+            )
         except (ValueError, UnicodeDecodeError, RecursionError):
             pass
     gl, cl = (
@@ -3022,6 +3041,33 @@ def stl_kind(b):
     return "ascii" if b.lstrip()[:5].lower() == b"solid" else "unknown"
 
 
+def _count_strict_degenerate_faces(mesh, diag):
+    """Count total triangles and strictly collapsed / zero-area triangles with conservative tolerances.
+
+    Distinguishes genuinely tiny non-degenerate triangles from repeated-vertex or collinear
+    zero-area facets (v_eps = 1e-12 * diag, area_eps = 1e-14 * diag^2).
+    """
+    import numpy as np
+
+    tris = np.asarray(mesh.triangles, dtype=float)
+    n = len(tris)
+    if n == 0:
+        return 0, 0
+    if not np.isfinite(tris).all():
+        return n, n
+    e1 = tris[:, 1] - tris[:, 0]
+    e2 = tris[:, 2] - tris[:, 0]
+    e3 = tris[:, 2] - tris[:, 1]
+    areas = 0.5 * np.linalg.norm(np.cross(e1, e2), axis=1)
+    d01 = np.linalg.norm(e1, axis=1)
+    d20 = np.linalg.norm(e2, axis=1)
+    d12 = np.linalg.norm(e3, axis=1)
+    v_eps = 1e-12 * diag
+    area_eps = 1e-14 * diag * diag
+    degen = (d01 <= v_eps) | (d12 <= v_eps) | (d20 <= v_eps) | (areas <= area_eps)
+    return n, int(degen.sum())
+
+
 def _mesh_winding_stats(mesh, diag):
     """Compute local winding consistency, closedness (unpaired half-edges), duplicate faces,
     and normal flux over merged/quantized vertices so STL (unmerged), OBJ, OFF, etc. all work."""
@@ -3205,6 +3251,12 @@ def cmp_mesh(g, c, ext):
     if len(mg.faces) == 0 or len(mc.faces) == 0:
         return (len(mg.faces) == 0) == (len(mc.faces) == 0), "empty"
     diag = float(np.linalg.norm(mg.bounds[1] - mg.bounds[0])) or 1.0
+    ng_f, dg_f = _count_strict_degenerate_faces(mg, diag)
+    nc_f, dc_f = _count_strict_degenerate_faces(mc, diag)
+    if nc_f > 0 and dc_f == nc_f and not (ng_f > 0 and dg_f == ng_f):
+        return False, f"all {nc_f} face(s) are degenerate / zero-area"
+    if dg_f == 0 and dc_f > 0:
+        return False, f"mesh has {dc_f} degenerate/zero-area face(s) on clean reference"
     if ext == "3mf" and (pkg_g["bindings"] or pkg_c["bindings"]):
         ok_b, det_b = _match_3mf_bindings(pkg_g["bindings"], pkg_c["bindings"], diag)
         if not ok_b:
@@ -3958,13 +4010,13 @@ def raster(b, ext, w=600):
         with open(src, "wb") as fh:
             fh.write(b)
         if ext == "svg":
+            # Rasterize to transparent RGBA (no opaque gray backdrop) so gray strokes (#808080,
+            # #7f7f7f) and transparent opacity="0" paths are cleanly distinguished by alpha + RGB.
             subprocess.run(
                 [
                     "rsvg-convert",
                     "-w",
                     str(w),
-                    "-b",
-                    "#808080",
                     "-o",
                     f"{td}/o.png",
                     src,
@@ -3974,6 +4026,7 @@ def raster(b, ext, w=600):
                 timeout=60,
             )
             p = f"{td}/o.png"
+            return Image.open(p).convert("RGBA").copy()
         else:
             subprocess.run(
                 ["pdftoppm", "-png", "-r", "50", "-singlefile", src, f"{td}/o"],
@@ -3982,7 +4035,60 @@ def raster(b, ext, w=600):
                 timeout=60,
             )
             p = f"{td}/o.png"
-        return Image.open(p).convert("RGB").copy()
+            return Image.open(p).convert("RGB").copy()
+
+
+def cmp_svg_rgba(ig_rgba, ic_rgba, iou_min=0.99, col_max=0.05):
+    """Compare two transparent RGBA SVG rasterizations via painted alpha coverage and contrasting backgrounds."""
+    import numpy as np
+
+    if ig_rgba.size != ic_rgba.size:
+        return False, f"size {ig_rgba.size} != {ic_rgba.size}"
+    ag = np.asarray(ig_rgba, dtype=int)[:, :, 3]
+    ac = np.asarray(ic_rgba, dtype=int)[:, :, 3]
+    mg = ag > 8
+    mc = ac > 8
+    union = mg | mc
+    if not union.any():
+        return True, "both empty"
+    if not mc.any():
+        return False, f"candidate blank (0 painted px vs {int(mg.sum())} gold px)"
+    if not mg.any():
+        return False, f"candidate painted {int(mc.sum())} px on blank gold"
+    alpha_iou = float((mg & mc).sum()) / float(union.sum())
+    alpha_diff = float(np.abs(ag - ac)[union].mean()) / 255.0
+    wg = _composite_rgb(ig_rgba, (255, 255, 255, 255))
+    wc = _composite_rgb(ic_rgba, (255, 255, 255, 255))
+    bg = _composite_rgb(ig_rgba, (0, 0, 0, 255))
+    bc = _composite_rgb(ic_rgba, (0, 0, 0, 255))
+    col_w = (
+        float(
+            np.abs(np.asarray(wg, dtype=int) - np.asarray(wc, dtype=int))[union].mean()
+        )
+        / 255.0
+    )
+    col_b = (
+        float(
+            np.abs(np.asarray(bg, dtype=int) - np.asarray(bc, dtype=int))[union].mean()
+        )
+        / 255.0
+    )
+    col = max(col_w, col_b)
+    if alpha_iou < iou_min or alpha_diff > col_max or col > col_max:
+        return (
+            False,
+            f"alpha_iou {alpha_iou:.4f} alpha_diff {alpha_diff:.3f} colour {col:.3f}",
+        )
+    # If an SVG paints an opaque backdrop covering most of the canvas, also compare foreground
+    # contrast over both white and black composites so missing shapes over a solid rect still fail.
+    if mg.mean() > 0.5 or mc.mean() > 0.5:
+        ok_w, det_w = cmp_image(wg, wc, iou_min, col_max)
+        if not ok_w:
+            return False, f"on-white: {det_w}"
+        ok_b, det_b = cmp_image(bg, bc, iou_min, col_max)
+        if not ok_b:
+            return False, f"on-black: {det_b}"
+    return True, f"alpha_iou {alpha_iou:.4f} colour {col:.3f}"
 
 
 def raster_pdf_pages(b):
@@ -4054,7 +4160,7 @@ def cmp_raster(g, c, ext):
             ic = raster(c, ext)
         except Exception as e:  # noqa: BLE001
             return False, f"unreadable: {e}"
-        return cmp_image(ig, ic, 0.99, 0.05)
+        return cmp_svg_rgba(ig, ic, 0.99, 0.05)
 
     # PDF: verify page count, physical page size, rotation, and requested metadata, then every page
     ok_m, det_m = cmp_pdf_metadata(g, c)
@@ -4085,8 +4191,56 @@ def cmp_raster(g, c, ext):
     return True, last_det
 
 
+_PNG_KNOWN_CRITICAL = frozenset({b"IHDR", b"PLTE", b"IDAT", b"IEND"})
+_PNG_COLOR_CHANNELS = {
+    0: (1, frozenset({1, 2, 4, 8, 16})),
+    2: (3, frozenset({8, 16})),
+    3: (1, frozenset({1, 2, 4, 8})),
+    4: (2, frozenset({8, 16})),
+    6: (4, frozenset({8, 16})),
+}
+_PNG_ADAM7_PASSES = (
+    (0, 8, 0, 8),
+    (4, 8, 0, 8),
+    (0, 4, 4, 8),
+    (2, 4, 0, 4),
+    (0, 2, 2, 4),
+    (1, 2, 0, 2),
+    (0, 1, 1, 2),
+)
+
+
+def _png_expected_decompressed_len(
+    width: int, height: int, bit_depth: int, color_type: int, interlace: int
+) -> tuple[int | None, str | None]:
+    if width <= 0 or width > 0x7FFFFFFF or height <= 0 or height > 0x7FFFFFFF:
+        return None, f"invalid PNG IHDR dimensions {width}x{height}"
+    spec = _PNG_COLOR_CHANNELS.get(color_type)
+    if spec is None:
+        return None, f"invalid PNG IHDR color type {color_type}"
+    channels, valid_depths = spec
+    if bit_depth not in valid_depths:
+        return (
+            None,
+            f"invalid PNG IHDR bit depth {bit_depth} for color type {color_type}",
+        )
+    bpp_bits = channels * bit_depth
+    if interlace == 0:
+        row_bytes = (width * bpp_bits + 7) // 8
+        return height * (1 + row_bytes), None
+    if interlace == 1:
+        total = 0
+        for xs, xstep, ys, ystep in _PNG_ADAM7_PASSES:
+            pw = (width - xs + xstep - 1) // xstep if width > xs else 0
+            ph = (height - ys + ystep - 1) // ystep if height > ys else 0
+            if pw > 0 and ph > 0:
+                total += ph * (1 + (pw * bpp_bits + 7) // 8)
+        return total, None
+    return None, f"invalid PNG IHDR interlace method {interlace} (expected 0 or 1)"
+
+
 def _validate_png_chunks(data: bytes) -> str | None:
-    """Validate PNG signature, chunk framing, IHDR/IDAT/terminal IEND, and chunk CRCs."""
+    """Validate PNG signature, chunk framing, critical chunks, IHDR/IDAT/IEND, CRCs, and exact scanline length."""
     if not data.startswith(PNG_SIGNATURE):
         return "not a PNG (missing PNG signature)"
     mv = memoryview(data)
@@ -4095,6 +4249,8 @@ def _validate_png_chunks(data: bytes) -> str | None:
     saw_ihdr = False
     saw_idat = False
     saw_iend = False
+    expected_decompressed: int | None = None
+    ihdr_meta: tuple[int, int, int, int, int] | None = None
     idat_slices = []
     chunk_idx = 0
     while pos < total:
@@ -4106,6 +4262,8 @@ def _validate_png_chunks(data: bytes) -> str | None:
         ctype = data[pos + 4 : pos + 8]
         if not all((65 <= b <= 90) or (97 <= b <= 122) for b in ctype):
             return f"invalid PNG chunk type {ctype!r} at byte {pos}"
+        if (ctype[0] & 0x20) == 0 and ctype not in _PNG_KNOWN_CRITICAL:
+            return f"unknown critical PNG chunk {ctype.decode('ascii')} at byte {pos}"
         end_payload = pos + 8 + length
         end_chunk = end_payload + 4
         if end_chunk > total:
@@ -4118,12 +4276,20 @@ def _validate_png_chunks(data: bytes) -> str | None:
             if ctype != b"IHDR" or length != 13:
                 return f"invalid initial PNG chunk {ctype.decode('ascii')} (expected 13-byte IHDR)"
             ihdr = data[pos + 8 : end_payload]
+            width, height = struct.unpack(">II", ihdr[0:8])
+            bit_depth, color_type = ihdr[8], ihdr[9]
             if ihdr[10] != 0:
                 return f"invalid PNG IHDR compression method {ihdr[10]} (expected 0)"
             if ihdr[11] != 0:
                 return f"invalid PNG IHDR filter method {ihdr[11]} (expected 0)"
             if ihdr[12] not in (0, 1):
                 return f"invalid PNG IHDR interlace method {ihdr[12]} (expected 0 or 1)"
+            expected_decompressed, ihdr_err = _png_expected_decompressed_len(
+                width, height, bit_depth, color_type, ihdr[12]
+            )
+            if ihdr_err is not None:
+                return ihdr_err
+            ihdr_meta = (width, height, bit_depth, color_type, ihdr[12])
             saw_ihdr = True
         elif ctype == b"IHDR":
             return "duplicate PNG IHDR chunk"
@@ -4149,6 +4315,8 @@ def _validate_png_chunks(data: bytes) -> str | None:
     decomp = zlib.decompressobj()
     total_out = 0
     max_uncompressed = 128 << 20
+    if expected_decompressed is not None and expected_decompressed > max_uncompressed:
+        return "PNG IHDR dimensions exceed bounded decompression limit"
     try:
         for sl in idat_slices:
             if decomp.eof and len(sl) > 0:
@@ -4167,6 +4335,12 @@ def _validate_png_chunks(data: bytes) -> str | None:
         return "truncated PNG IDAT zlib stream (missing zlib end-of-stream trailer)"
     if decomp.unused_data:
         return f"trailing {len(decomp.unused_data)} byte(s) after PNG IDAT zlib stream"
+    if expected_decompressed is not None and total_out != expected_decompressed:
+        w_, h_, bd_, ct_, il_ = ihdr_meta
+        return (
+            f"PNG IDAT decompressed scanline length {total_out} != expected "
+            f"{expected_decompressed} for {w_}x{h_} (color_type={ct_}, bit_depth={bd_}, interlace={il_})"
+        )
     return None
 
 
@@ -4227,12 +4401,12 @@ def cmp_png(g, c):
 
 
 # ------------------------------------------------------------------ dispatch
-def compare(name, g, c):
+def compare(name, g, c, *, allow_legacy_extra_time=False):
     if c is None:
         return False, "missing"
     if g == c:
         return True, "identical bytes"
-    return _guarded(_compare, name, g, c)
+    return _guarded(_compare, name, g, c, allow_legacy_extra_time)
 
 
 # A comparison that runs longer than this (pathological geometry) counts as a mismatch.
@@ -4286,7 +4460,7 @@ def _guarded(fn, *a):
     return res
 
 
-def _compare(name, g, c):
+def _compare(name, g, c, allow_legacy_extra_time=False):
     ext = ext_of(name)
     if name == "stdout":
         # stdout without --export-format: sniff the format
@@ -4300,7 +4474,7 @@ def _compare(name, g, c):
             return cmp_raster(g, c, "svg")
         if g[:5] == b"solid" or (len(g) > 84 and b"\0" in g[:84]):
             return cmp_mesh(g, c, "stl")
-        return cmp_text(g, c)
+        return cmp_text(g, c, allow_legacy_extra_time=allow_legacy_extra_time)
     # stdout with --export-format arrives as "stdout.<format>" and is compared as that format
     if ext in MESH:
         return cmp_mesh(g, c, ext)
@@ -4320,7 +4494,12 @@ def _compare(name, g, c):
         )
     if ext in ("json", "param"):
         return cmp_text(
-            g, c, strict_json=True, normalize_timestamp=False, normalize_trace=False
+            g,
+            c,
+            strict_json=True,
+            normalize_timestamp=False,
+            normalize_trace=False,
+            allow_legacy_extra_time=allow_legacy_extra_time,
         )
     base = os.path.basename(name).lower()
     if ext in TIMESTAMP_TEXT_EXTS or base in TIMESTAMP_TEXT_NAMES:

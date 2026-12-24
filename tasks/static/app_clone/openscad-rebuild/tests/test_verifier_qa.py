@@ -824,7 +824,8 @@ def test_source_screening_and_clean_room_partial_control(tmp_path: Path) -> None
     # - Qualified C++ Qt polygon set ops and interpreted Python member calls are caught
     assert source.banned_use(Path("a.cpp"), b"QPainterPath::united(b);")
     assert source.banned_use(
-        Path("a.py"), b"from PyQt6.QtGui import QPainterPath\nr = p.united(q)\n"
+        Path("a.py"),
+        b"from PyQt6.QtGui import QPainterPath\np = QPainterPath()\nr = p.united(q)\n",
     )
     assert source.banned_use(Path("a.cpp"), b"// QPainterPath::united(b);\n") is None
 
@@ -1540,13 +1541,27 @@ def test_compare_strict_text_and_scoped_json_and_deep_recursion() -> None:
     # Genuine OpenSCAD summary JSON DOES mask top-level cache/time and geometry.vertices/facets
     sum_g = {
         "cache": {"geometry_cache": {"bytes": 100}},
-        "time": {"total": 0.1},
+        "time": {
+            "time": "0:00:00.100",
+            "total": 100,
+            "milliseconds": 100,
+            "seconds": 0,
+            "minutes": 0,
+            "hours": 0,
+        },
         "geometry": {"vertices": 8, "facets": 12, "simple": True},
         "bounding_box": {"min": [0, 0, 0], "max": [1, 1, 1]},
     }
     sum_c = {
         "cache": {"geometry_cache": {"bytes": 999}},
-        "time": {"total": 2.5},
+        "time": {
+            "time": "0:00:02.500",
+            "total": 2500,
+            "milliseconds": 500,
+            "seconds": 2,
+            "minutes": 0,
+            "hours": 0,
+        },
         "geometry": {"vertices": 16, "facets": 28, "simple": True},
         "bounding_box": {"min": [0, 0, 0], "max": [1, 1, 1]},
     }
@@ -1556,7 +1571,10 @@ def test_compare_strict_text_and_scoped_json_and_deep_recursion() -> None:
     norm_sum = json.loads(
         record.normalise(json.dumps(sum_g).encode(), "s.json", lambda s: s)
     )
-    assert norm_sum["time"] == {"total": "<VOLATILE_TIME>"} and "geometry" in norm_sum
+    assert (
+        norm_sum["time"] == {k: "<VOLATILE_TIME>" for k in sum_g["time"]}
+        and "geometry" in norm_sum
+    )
 
     # Deeply nested JSON containing "time" must NOT raise RecursionError
     deep = (b'{"a":' * 1500) + b'{"time":1}' + (b"}" * 1500)
@@ -1616,7 +1634,8 @@ def test_replay_stderr_quiet_summary_import_unlimit_and_live_checks(
     )
     ok_sum_bin = tmp_path / "ok_sum.sh"
     ok_sum_bin.write_text(
-        "#!/bin/sh\nprintf 'Geometries in cache: 9\\nTop level object is a 3D object:\\n"
+        "#!/bin/sh\nprintf 'Geometries in cache: 9\\nTotal rendering time: 0:00:00.015\\n"
+        "Top level object is a 3D object:\\n"
         "   Simple: yes\\n   Vertices: 24\\n   Facets: 44\\nBounding box:\\n"
         "   Min: 0, 0, 0\\n   Max: 10, 10, 10\\n' >&2\nexit 0\n"
     )
@@ -3688,8 +3707,11 @@ def test_r5_replay_live_gold_security_and_debug_dismiss(
     )
     assert sub_base_modes and all(m == 0o755 for m in sub_base_modes), sub_base_modes
     assert seen_cwds == [
-        "/tmp/cases/_live-gold/sub/debug-on",
         "/tmp/cases/_live-gold/sub/debug-plain",
+        "/tmp/cases/_live-gold/sub/debug-all",
+        "/tmp/cases/_live-gold/sub/debug-Camera",
+        "/tmp/cases/_live-gold/sub/debug-openscad_cc",
+        "/tmp/cases/_live-gold/sub/debug-nop",
         "/tmp/cases/_live-gold/sub/svguse-default",
         "/tmp/cases/_live-gold/sub/svguse-unlimited",
     ]
@@ -5503,13 +5525,27 @@ def test_qa12_summary_json_preserves_and_validates_required_sections() -> None:
     import record
 
     gold_full = {
-        "time": {"time": "0:00:00.012", "total": 0.012, "milliseconds": 12},
+        "time": {
+            "time": "0:00:00.012",
+            "total": 12,
+            "milliseconds": 12,
+            "seconds": 0,
+            "minutes": 0,
+            "hours": 0,
+        },
         "cache": {"geometry_cache": {"size": 1, "bytes": 100}},
         "geometry": {"dimensions": 3, "simple": True, "vertices": 8, "facets": 12},
         "bounding_box": {"min": [0, 0, 0], "max": [10, 10, 10]},
     }
     cand_ok = {
-        "time": {"time": "0:00:01.250", "total": 1.25, "milliseconds": 250},
+        "time": {
+            "time": "0:00:01.250",
+            "total": 1250,
+            "milliseconds": 250,
+            "seconds": 1,
+            "minutes": 0,
+            "hours": 0,
+        },
         "cache": {"geometry_cache": {"size": 4, "bytes": 4096}},
         "geometry": {"dimensions": 3, "simple": True, "vertices": 24, "facets": 44},
         "bounding_box": {"min": [0, 0, 0], "max": [10, 10, 10]},
@@ -5561,6 +5597,9 @@ def test_qa12_summary_json_preserves_and_validates_required_sections() -> None:
         "time": "<VOLATILE_TIME>",
         "total": "<VOLATILE_TIME>",
         "milliseconds": "<VOLATILE_TIME>",
+        "seconds": "<VOLATILE_TIME>",
+        "minutes": "<VOLATILE_TIME>",
+        "hours": "<VOLATILE_TIME>",
     }
     assert compare.cmp_json(parsed_norm, cand_ok) is True
     assert (
@@ -5569,22 +5608,51 @@ def test_qa12_summary_json_preserves_and_validates_required_sections() -> None:
     )
 
     # Legacy recorded gold summaries (where older record.py stripped 'time') stay compatible
+    # ONLY when allow_legacy_extra_time=True (i.e. --summary time/all was requested)
     legacy_gold_all = {k: v for k, v in gold_full.items() if k != "time"}
-    assert compare.cmp_json(legacy_gold_all, cand_ok) is True
-    assert compare.cmp_json(legacy_gold_all, parsed_norm) is False
+    assert compare.cmp_json(legacy_gold_all, cand_ok) is False
     assert (
-        compare.cmp_json(legacy_gold_all, {**cand_ok, "time": {"total": -1}}) is False
+        compare.cmp_json(legacy_gold_all, cand_ok, allow_legacy_extra_time=True) is True
+    )
+    assert (
+        compare.cmp_json(legacy_gold_all, parsed_norm, allow_legacy_extra_time=True)
+        is False
     )
     assert (
         compare.cmp_json(
-            legacy_gold_all, {k: v for k, v in cand_ok.items() if k != "cache"}
+            legacy_gold_all,
+            {**cand_ok, "time": {"total": -1}},
+            allow_legacy_extra_time=True,
         )
         is False
     )
-    assert compare.cmp_json({}, {"time": {"total": 0.1}}) is True
-    assert compare.cmp_json({}, {"time": {"total": "<VOLATILE_TIME>"}}) is False
-    assert compare.cmp_json({}, {"time": {}}) is False
-    assert compare.cmp_json({}, {"cache": {"x": 1}}) is False
+    assert (
+        compare.cmp_json(
+            legacy_gold_all,
+            {k: v for k, v in cand_ok.items() if k != "cache"},
+            allow_legacy_extra_time=True,
+        )
+        is False
+    )
+    assert (
+        compare.cmp_json({}, {"time": cand_ok["time"]}, allow_legacy_extra_time=True)
+        is True
+    )
+    assert compare.cmp_json({}, {"time": cand_ok["time"]}) is False
+    assert (
+        compare.cmp_json({}, {"time": {"hours": 123}}, allow_legacy_extra_time=True)
+        is False
+    )
+    assert (
+        compare.cmp_json(
+            {}, {"time": parsed_norm["time"]}, allow_legacy_extra_time=True
+        )
+        is False
+    )
+    assert compare.cmp_json({}, {"time": {}}, allow_legacy_extra_time=True) is False
+    assert (
+        compare.cmp_json({}, {"cache": {"x": 1}}, allow_legacy_extra_time=True) is False
+    )
 
     # Replay enforces requested 'time' section even against legacy stripped gold summaries
     def unfill(p):
@@ -6860,7 +6928,11 @@ def test_aud01_summary_time_six_format_oracle_and_missing_time(
     for tag, gold_stdout in (
         (
             "full",
-            b'{"time": {"time": "<VOLATILE_TIME>", "total": "<VOLATILE_TIME>"}}\n',
+            (
+                b'{"time": {"time": "<VOLATILE_TIME>", "total": "<VOLATILE_TIME>", '
+                b'"milliseconds": "<VOLATILE_TIME>", "seconds": "<VOLATILE_TIME>", '
+                b'"minutes": "<VOLATILE_TIME>", "hours": "<VOLATILE_TIME>"}}\n'
+            ),
         ),
         ("legacy_stripped", b"{}\n"),
     ):
@@ -6906,7 +6978,7 @@ def test_aud01_summary_time_six_format_oracle_and_missing_time(
             f'#!/bin/sh\nout=""\nwhile [ $# -gt 0 ]; do\n'
             f'  case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac\ndone\n'
             f'cp "{stl_file}" "$out"\n'
-            f'printf \'{{"time": {{"time": "0:00:00.042", "total": 0.042}}}}\\n\'\nexit 0\n',
+            f'printf \'{{"time": {{"time": "0:00:00.042", "total": 42, "milliseconds": 42, "seconds": 0, "minutes": 0, "hours": 0}}}}\\n\'\nexit 0\n',
             encoding="utf-8",
         )
         good_stl_bin.chmod(0o755)
@@ -7281,3 +7353,900 @@ def test_aud07_08_09_10_backups_id_cua_prompts_and_exact_scad_trace(
     assert compare.compare("editor.txt", src_a, src_b)[0] is False
     assert compare.compare("console-err.txt", src_a, src_b)[0] is True
     assert compare.compare("out.echo", src_a, src_b)[0] is True
+
+
+def test_v4_aud14_unstable_file_still_requires_existence_and_semantics(
+    tmp_path: Path,
+) -> None:
+    """[AUD-14] same_file_set=True always requires expected outputs to exist and validates semantic formats."""
+    master = tmp_path / "master"
+    for d in ("data", "examples", "libraries", "gen"):
+        (master / d).mkdir(parents=True)
+    (master / "gen" / "input.scad").write_text("cube(10);\n", encoding="utf-8")
+    rec = tmp_path / "rec"
+
+    cube_stl = _make_cube_stl(10.0)
+    f_stl = "{OUT}/x.stl"
+    g_dir = rec / "files" / "aud14-stl" / "1" / "0"
+    (g_dir / "outputs" / "{OUT}").mkdir(parents=True)
+    (g_dir / "stderr").write_text("", encoding="utf-8")
+    (g_dir / "outputs" / "{OUT}" / "x.stl").write_bytes(cube_stl)
+
+    case_stl = {
+        "group": "aud14-stl",
+        "source": "gen",
+        "suite": "export",
+        "steps": [{"argv": ["-q", "-o", f_stl, "{GEN}/input.scad"]}],
+        "record": [
+            {
+                "rc": 0,
+                "graded": True,
+                "files": {f_stl: {"size": len(cube_stl)}},
+                "stable": {
+                    "rc": True,
+                    "stdout": True,
+                    "stderr": True,
+                    "messages": True,
+                    "same_file_set": True,
+                    "files": {f_stl: False},
+                },
+            }
+        ],
+    }
+
+    # 1. No-op writing nothing MUST FAIL even when stable["files"][f] is False
+    noop_bin = tmp_path / "noop.sh"
+    noop_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    noop_bin.chmod(0o755)
+    res_noop = replay.run_case(
+        case_stl, str(rec), types.SimpleNamespace(candidate=str(noop_bin)), str(master)
+    )
+    assert res_noop[0]["ok"] is False
+    assert res_noop[0]["checks"][f"file:{f_stl}"] == [False, "missing"]
+
+    # 2. Candidate writing garbage into x.stl MUST FAIL semantic STL check
+    junk_bin = tmp_path / "junk.sh"
+    junk_bin.write_text(
+        '#!/bin/sh\nwhile [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac; done\n'
+        'printf "not an stl\\n" > "$out"\nexit 0\n',
+        encoding="utf-8",
+    )
+    junk_bin.chmod(0o755)
+    res_junk = replay.run_case(
+        case_stl, str(rec), types.SimpleNamespace(candidate=str(junk_bin)), str(master)
+    )
+    assert res_junk[0]["ok"] is False
+    assert res_junk[0]["checks"][f"file:{f_stl}"][0] is False
+
+    # 3. Candidate writing valid equivalent STL (different facet ordering) PASSES
+    reordered = bytearray(cube_stl[:84])
+    facets = [cube_stl[84 + 50 * i : 84 + 50 * (i + 1)] for i in range(12)]
+    for fc in reversed(facets):
+        reordered.extend(fc)
+    reordered_path = tmp_path / "reordered.stl"
+    reordered_path.write_bytes(bytes(reordered))
+    ok_bin = tmp_path / "ok_stl.sh"
+    ok_bin.write_text(
+        f'#!/bin/sh\nwhile [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac; done\n'
+        f'cp "{reordered_path}" "$out"\nexit 0\n',
+        encoding="utf-8",
+    )
+    ok_bin.chmod(0o755)
+    res_ok = replay.run_case(
+        case_stl, str(rec), types.SimpleNamespace(candidate=str(ok_bin)), str(master)
+    )
+    assert res_ok[0]["ok"] is True, res_ok[0]["checks"]
+
+    # 4. Unstable text file with same_file_set=True requires non-empty output (empty fails, non-empty passes)
+    f_txt = "{OUT}/rand.echo"
+    g_txt = rec / "files" / "aud14-txt" / "1" / "0"
+    (g_txt / "outputs" / "{OUT}").mkdir(parents=True)
+    (g_txt / "stderr").write_text("", encoding="utf-8")
+    (g_txt / "outputs" / "{OUT}" / "rand.echo").write_bytes(b"ECHO: 0.42\n")
+    case_txt = {
+        "group": "aud14-txt",
+        "source": "gen",
+        "suite": "lang",
+        "steps": [{"argv": ["-q", "-o", f_txt, "{GEN}/input.scad"]}],
+        "record": [
+            {
+                "rc": 0,
+                "graded": True,
+                "files": {f_txt: {"size": 11}},
+                "stable": {
+                    "rc": True,
+                    "stdout": True,
+                    "stderr": True,
+                    "messages": True,
+                    "same_file_set": True,
+                    "nonempty": {f_txt: True},
+                    "files": {f_txt: False},
+                },
+            }
+        ],
+    }
+    empty_bin = tmp_path / "empty_txt.sh"
+    empty_bin.write_text(
+        '#!/bin/sh\nwhile [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac; done\n'
+        ': > "$out"\nexit 0\n',
+        encoding="utf-8",
+    )
+    empty_bin.chmod(0o755)
+    res_empty = replay.run_case(
+        case_txt, str(rec), types.SimpleNamespace(candidate=str(empty_bin)), str(master)
+    )
+    assert res_empty[0]["ok"] is False
+
+    nonempty_bin = tmp_path / "nonempty_txt.sh"
+    nonempty_bin.write_text(
+        '#!/bin/sh\nwhile [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac; done\n'
+        'printf "ECHO: 0.99\\n" > "$out"\nexit 0\n',
+        encoding="utf-8",
+    )
+    nonempty_bin.chmod(0o755)
+    res_nonempty = replay.run_case(
+        case_txt,
+        str(rec),
+        types.SimpleNamespace(candidate=str(nonempty_bin)),
+        str(master),
+    )
+    assert res_nonempty[0]["ok"] is True
+
+
+def test_v4_aud15_and_cov_aud05_show_3mf_external_parts_transforms_and_reflection(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """[AUD-15 & coverage/AUD-05] show.py 3MF resolves p:path external parts, rejects bad transforms, handles reflections."""
+    sub, ref = tmp_path / "sub", tmp_path / "ref"
+    sub.mkdir()
+    ref.mkdir()
+    monkeypatch.setattr(
+        show,
+        "SIDES",
+        (
+            ("SUBMISSION", str(sub), str(sub), ":2"),
+            ("REFERENCE", str(ref), str(ref), ":3"),
+        ),
+    )
+    monkeypatch.setattr(
+        show,
+        "read_side",
+        lambda name, root, rel, limit=show.MAX_READ: (
+            (Path(root) / rel).read_bytes(),
+            "ok",
+            "sha",
+        ),
+    )
+
+    base_xml = _make_3mf_xml("inch", "2026-01-01")
+    _write_3mf_opc(ref / "a.3mf", base_xml)
+
+    # 1. Wrong-scale external p:path component referencing 3D/other.model (scale 10 vs scale 1) MUST fail!
+    ext_comp_xml = (
+        (
+            base_xml
+            if "xmlns:p=" in base_xml
+            else base_xml.replace(
+                "<model ",
+                '<model xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" ',
+            )
+        )
+        .replace(
+            "</resources>",
+            '<object id="2" type="model"><components>'
+            '<component objectid="1" p:path="/3D/other.model"/>'
+            "</components></object></resources>",
+        )
+        .replace('<item objectid="1"', '<item objectid="2"')
+    )
+    _write_3mf_opc(sub / "a.3mf", ext_comp_xml)
+    with zipfile.ZipFile(sub / "a.3mf", "a") as z:
+        z.writestr("3D/other.model", _make_3mf_xml("inch", "2026-01-01", scale=10.0))
+    show.cmd_zip(["a.3mf", "3D/3dmodel.model", "0"])
+    out_wrong = capsys.readouterr().out
+    assert "RESULT: DIFFERENT" in out_wrong, out_wrong
+
+    # 2. Equivalent multipart external p:path component (scale 1 in 3D/other.model) PASSES!
+    _write_3mf_opc(sub / "a.3mf", ext_comp_xml)
+    with zipfile.ZipFile(sub / "a.3mf", "a") as z:
+        z.writestr("3D/other.model", _make_3mf_xml("inch", "2026-01-01", scale=1.0))
+    show.cmd_zip(["a.3mf", "3D/3dmodel.model", "0"])
+    out_eq = capsys.readouterr().out
+    assert "RESULT: SAME" in out_eq, out_eq
+
+    # 3. Missing external part or unresolved objectid MUST fail!
+    _write_3mf_opc(sub / "a.3mf", ext_comp_xml)
+    show.cmd_zip(["a.3mf", "3D/3dmodel.model", "0"])
+    out_miss = capsys.readouterr().out
+    assert "RESULT: DIFFERENT" in out_miss and "INVALID 3MF" in out_miss, out_miss
+
+    # 4. Malformed / non-finite transform on <item> or <component> MUST fail!
+    for bad_xf in ("1 0 0", "bad", "nan 0 0 0 1 0 0 0 1 0 0 0", ""):
+        bad_item = base_xml.replace("<item ", f'<item transform="{bad_xf}" ')
+        _write_3mf_opc(sub / "a.3mf", bad_item)
+        show.cmd_zip(["a.3mf", "3D/3dmodel.model", "0"])
+        out_bad = capsys.readouterr().out
+        assert "RESULT: DIFFERENT" in out_bad and "INVALID 3MF" in out_bad, (
+            bad_xf,
+            out_bad,
+        )
+
+        bad_comp = ext_comp_xml.replace(
+            "<component ", f'<component transform="{bad_xf}" '
+        )
+        _write_3mf_opc(sub / "a.3mf", bad_comp)
+        with zipfile.ZipFile(sub / "a.3mf", "a") as z:
+            z.writestr("3D/other.model", _make_3mf_xml("inch", "2026-01-01", scale=1.0))
+        show.cmd_zip(["a.3mf", "3D/3dmodel.model", "0"])
+        out_bad_c = capsys.readouterr().out
+        assert "RESULT: DIFFERENT" in out_bad_c and "INVALID 3MF" in out_bad_c, (
+            bad_xf,
+            out_bad_c,
+        )
+
+    # 5. Reflected build item (-1 0 0  0 1 0  0 0 1  1 0 0) maps [0,1]^3 -> [0,1]^3 with det=-1:
+    #    winding MUST be reversed so signed volume stays positive (+1) and matches reference!
+    refl_xml = base_xml.replace(
+        '<item objectid="1"',
+        '<item objectid="1" transform="-1 0 0 0 1 0 0 0 1 1 0 0"',
+    )
+    info_refl = show.inspect_3mf_model(refl_xml)
+    assert info_refl["ok"] is True and info_refl["volume"] > 0.99, info_refl
+    _write_3mf_opc(sub / "a.3mf", refl_xml)
+    show.cmd_zip(["a.3mf", "3D/3dmodel.model", "0"])
+    out_refl = capsys.readouterr().out
+    assert "RESULT: SAME" in out_refl, out_refl
+
+    # Nested double reflection (det = (-1) * (-1) = +1) also produces positive volume and matches!
+    nested_refl = base_xml.replace(
+        "</resources>",
+        '<object id="2" type="model"><components>'
+        '<component objectid="1" transform="-1 0 0 0 1 0 0 0 1 1 0 0"/>'
+        "</components></object></resources>",
+    ).replace(
+        '<item objectid="1"',
+        '<item objectid="2" transform="-1 0 0 0 1 0 0 0 1 1 0 0"',
+    )
+    info_nrefl = show.inspect_3mf_model(nested_refl)
+    assert info_nrefl["ok"] is True and info_nrefl["volume"] > 0.99, info_nrefl
+
+
+def test_v4_cov_aud01_source_custom_bounds_with_qpainterpath(tmp_path: Path) -> None:
+    """[coverage/AUD-01] Clean custom class Bounds.united() alongside QPainterPath drawing MUST NOT be rejected."""
+    clean_dir = tmp_path / "clean_custom"
+    clean_dir.mkdir()
+    (clean_dir / "viewport.py").write_text(
+        "from PyQt6.QtGui import QPainterPath\n"
+        "\n"
+        "class Bounds:\n"
+        "    def united(self, other):\n"
+        "        return Bounds()\n"
+        "\n"
+        "def draw_overlay(a, b):\n"
+        "    p = QPainterPath()\n"
+        "    p.addRect(0, 0, 10, 10)\n"
+        "    merged = Bounds().united(Bounds())\n"
+        "    return a.united(b), merged\n",
+        encoding="utf-8",
+    )
+    rej, _ = source.prepare_source(clean_dir)
+    assert rej is None, f"Clean Bounds.united() + QPainterPath falsely rejected: {rej}"
+
+    # Subclass of QPainterPath, alias, return-inferred factory, unbound method, and getattr MUST STILL FAIL
+    evasions = [
+        (
+            "subclass.py",
+            "from PyQt6.QtGui import QPainterPath\n"
+            "class SubP(QPainterPath):\n    pass\n"
+            "r = SubP().united(SubP())\n",
+        ),
+        (
+            "factory.py",
+            "from PyQt6.QtGui import QPainterPath\n"
+            "def mk():\n    return QPainterPath()\n"
+            "r = mk().subtracted(mk())\n",
+        ),
+        (
+            "unbound.py",
+            "from PyQt6.QtGui import QPainterPath\n"
+            "def f(a, b):\n    return QPainterPath.united(a, b)\n",
+        ),
+        (
+            "arg_poly.py",
+            "from PyQt6.QtGui import QPainterPath\n"
+            "def f(a):\n    return a.intersected(QPainterPath())\n",
+        ),
+        (
+            "getattr_poly.py",
+            "from PyQt6.QtGui import QPainterPath\n"
+            "p = QPainterPath()\n"
+            "fn = getattr(p, 'united')\n",
+        ),
+    ]
+    for i, (fn, code) in enumerate(evasions):
+        d = tmp_path / f"bad_ev_{i}"
+        d.mkdir()
+        (d / fn).write_text(code, encoding="utf-8")
+        r, _ = source.prepare_source(d)
+        assert r is not None and "polygon set operations" in r, (fn, r)
+
+
+def test_v4_cov_aud03_svg_transparent_rgba_comparison() -> None:
+    """[coverage/AUD-03] Deterministic SVG comparator uses transparent RGBA + contrasting backgrounds."""
+    import shutil
+
+    if shutil.which("rsvg-convert") is None:
+        # Test cmp_svg_rgba directly when rsvg-convert is absent on host macOS
+        from PIL import Image, ImageDraw
+
+        def _mk_rgba(color_rgba, box=(10, 10, 50, 50)):
+            im = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+            if color_rgba is not None:
+                ImageDraw.Draw(im).rectangle(box, fill=color_rgba)
+            return im
+
+        gray = _mk_rgba((128, 128, 128, 255))
+        near_gray = _mk_rgba((127, 127, 127, 255))
+        near_gray_diff_shape = _mk_rgba((127, 127, 127, 255), box=(20, 20, 40, 40))
+        invisible = _mk_rgba((128, 128, 128, 0))
+        black = _mk_rgba((0, 0, 0, 255))
+        blank = _mk_rgba(None)
+
+        assert compare.cmp_svg_rgba(gray, gray)[0] is True
+        assert compare.cmp_svg_rgba(gray, near_gray)[0] is True
+        assert compare.cmp_svg_rgba(gray, invisible)[0] is False
+        assert compare.cmp_svg_rgba(gray, near_gray_diff_shape)[0] is False
+        assert compare.cmp_svg_rgba(gray, black)[0] is False
+        assert compare.cmp_svg_rgba(blank, blank)[0] is True
+        assert compare.cmp_svg_rgba(blank, gray)[0] is False
+    else:
+        svg_gray = (
+            b'<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="40mm" viewBox="0 0 40 40">'
+            b'<path d="M 5 5 L 35 5 L 35 35 L 5 35 Z" fill="none" stroke="#808080" stroke-width="2"/>'
+            b"</svg>\n"
+        )
+        svg_invis = svg_gray.replace(
+            b'stroke="#808080"', b'stroke="#808080" opacity="0"'
+        )
+        svg_near_same = svg_gray.replace(b"#808080", b"#7f7f7f")
+        svg_near_diff = (
+            b'<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="40mm" viewBox="0 0 40 40">'
+            b'<path d="M 15 15 L 25 15 L 25 25 L 15 25 Z" fill="none" stroke="#7f7f7f" stroke-width="2"/>'
+            b"</svg>\n"
+        )
+        svg_blank = b'<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="40mm" viewBox="0 0 40 40"/>\n'
+        assert compare.compare("x.svg", svg_gray, svg_invis)[0] is False
+        assert compare.compare("x.svg", svg_gray, svg_near_same)[0] is True
+        assert compare.compare("x.svg", svg_gray, svg_near_diff)[0] is False
+        assert compare.compare("x.svg", svg_blank, svg_blank)[0] is True
+
+
+def test_v4_cov_aud04_summary_stderr_and_six_field_time_schema(tmp_path: Path) -> None:
+    """[coverage/AUD-04] Requested time/cache stderr lines cannot be omitted; time JSON requires 6 fields and is rejected when unrequested."""
+    # 1. Six-field time schema required; malformed {"time": {"hours": 123}} rejected
+    full_time = {
+        "time": "0:00:00.010",
+        "total": 10,
+        "milliseconds": 10,
+        "seconds": 0,
+        "minutes": 0,
+        "hours": 0,
+    }
+    assert compare._mask_summary_time(full_time) is not None
+    assert compare._mask_summary_time({"hours": 123}) is None
+    assert replay._has_valid_summary_time(b'{"time": {"hours": 123}}') is False
+    assert (
+        compare.cmp_json({}, {"time": {"hours": 123}}, allow_legacy_extra_time=True)
+        is False
+    )
+    # Camera-only summary rejects injected unrequested 'time'
+    cam_only = {
+        "camera": {
+            "distance": 140.0,
+            "fov": 22.5,
+            "rotation": [55.0, 0.0, 25.0],
+            "translation": [0.0, 0.0, 0.0],
+        }
+    }
+    assert compare.cmp_json(cam_only, {**cam_only, "time": full_time}) is False
+
+    # 2. Human-readable --summary time/cache/all stderr rejects omitted time/cache blocks even when geometry/camera remain
+    master = tmp_path / "master"
+    for d in ("data", "examples", "libraries", "gen"):
+        (master / d).mkdir(parents=True)
+    rec = tmp_path / "rec"
+    gold_stderr = (
+        "Geometries in cache: 1\n"
+        "Geometry cache size in bytes: 856\n"
+        "CGAL Polyhedrons in cache: 0\n"
+        "CGAL cache size in bytes: 0\n"
+        "Top level object is a 3D object (PolySet):\n"
+        "   Convex:       yes\n"
+        "   Facets:         6\n"
+    )
+    geom_only_bin = tmp_path / "geom_only.sh"
+    geom_only_bin.write_text(
+        "#!/bin/sh\nprintf 'Top level object is a 3D object (PolySet):\\n"
+        "   Convex:       yes\\n   Facets:         6\\n' >&2\nexit 0\n",
+        encoding="utf-8",
+    )
+    geom_only_bin.chmod(0o755)
+    no_time_bin = tmp_path / "no_time.sh"
+    no_time_bin.write_text(
+        "#!/bin/sh\nprintf 'Geometries in cache: 1\\nGeometry cache size in bytes: 856\\n"
+        "Top level object is a 3D object (PolySet):\\n"
+        "   Convex:       yes\\n   Facets:         6\\n' >&2\nexit 0\n",
+        encoding="utf-8",
+    )
+    no_time_bin.chmod(0o755)
+    full_bin = tmp_path / "full_sum.sh"
+    full_bin.write_text(
+        "#!/bin/sh\nprintf 'Geometries in cache: 1\\nGeometry cache size in bytes: 856\\n"
+        "Total rendering time: 0:00:00.012\\n"
+        "Top level object is a 3D object (PolySet):\\n"
+        "   Convex:       yes\\n   Facets:         6\\n' >&2\nexit 0\n",
+        encoding="utf-8",
+    )
+    full_bin.chmod(0o755)
+
+    for mode in ("time", "cache", "all"):
+        grp = f"cov04-{mode}"
+        gd = rec / "files" / grp / "1" / "0"
+        gd.mkdir(parents=True)
+        (gd / "stderr").write_text(gold_stderr, encoding="utf-8")
+        case = {
+            "group": grp,
+            "suite": "summary",
+            "name": f"summary-{mode}",
+            "source": "gen",
+            "steps": [{"argv": ["--summary", mode, "-o", "{OUT}/x.stl"]}],
+            "record": [
+                {
+                    "rc": 0,
+                    "files": {},
+                    "stable": {
+                        "rc": True,
+                        "stdout": True,
+                        "stderr": False,
+                        "files": {},
+                    },
+                }
+            ],
+        }
+        # Omitting both cache & time MUST fail for time, cache, and all
+        r_go = replay.run_case(
+            case,
+            str(rec),
+            types.SimpleNamespace(candidate=str(geom_only_bin)),
+            str(master),
+        )
+        assert r_go[0]["ok"] is False, (mode, r_go[0]["checks"])
+        # Omitting only time MUST fail for time and all (passes for cache)
+        r_nt = replay.run_case(
+            case,
+            str(rec),
+            types.SimpleNamespace(candidate=str(no_time_bin)),
+            str(master),
+        )
+        if mode in ("time", "all"):
+            assert r_nt[0]["ok"] is False, (mode, r_nt[0]["checks"])
+        else:
+            assert r_nt[0]["ok"] is True, (mode, r_nt[0]["checks"])
+        # Full summary passes for all three
+        r_ok = replay.run_case(
+            case, str(rec), types.SimpleNamespace(candidate=str(full_bin)), str(master)
+        )
+        assert r_ok[0]["ok"] is True, (mode, r_ok[0]["checks"])
+
+
+def test_v4_cov_aud07_debug_selectors_and_banner_exclusion(tmp_path: Path) -> None:
+    """[coverage/AUD-07] Live --debug check tests Camera/openscad.cc/all/nop selectors and excludes flag banners."""
+    gold = tmp_path / "gold_sel.sh"
+    gold.write_text(
+        "#!/bin/sh\n"
+        'out=""; dbg=""; unlim=0\n'
+        "while [ $# -gt 0 ]; do\n"
+        '  case "$1" in\n'
+        '    --debug) dbg="$2"; shift 2 ;;\n'
+        "    --import-unlimit=svg-use) unlim=1; shift ;;\n"
+        '    -o) out="$2"; shift 2 ;;\n'
+        "    *) shift ;;\n"
+        "  esac\n"
+        "done\n"
+        'if [ -n "$dbg" ]; then\n'
+        '  printf "Debug on. --debug=%s\\n" "$dbg" >&2\n'
+        '  case "$dbg" in\n'
+        '    Camera) printf "Camera: Camera()\\n" >&2 ;;\n'
+        '    openscad.cc) printf "openscad: Application location detected as /opt/gold/bin\\n" >&2 ;;\n'
+        '    all) printf "Camera: Camera()\\nopenscad: Application location detected as /opt/gold/bin\\n" >&2 ;;\n'
+        "  esac\n"
+        "fi\n"
+        'case "$out" in\n'
+        '  *.csg) printf "cube(size = [10, 10, 10], center = false);\\n" > "$out" ;;\n'
+        '  *.svg) [ "$unlim" = "1" ] && printf \'<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect x="1" y="1" width="2" height="2"/></svg>\\n\' > "$out" ;;\n'
+        "esac\nexit 0\n",
+        encoding="utf-8",
+    )
+    gold.chmod(0o755)
+
+    # 1. Self-oracle passes all 4 selector steps (all, Camera, openscad.cc, nop)
+    recs_self = replay.run_live_gold_checks(str(gold), str(gold), uid=0)
+    dbg_self = {r["name"]: r for r in recs_self}["live-debug-all"]
+    assert len(dbg_self["steps"]) == 4 and all(s["ok"] for s in dbg_self["steps"]), (
+        dbg_self
+    )
+
+    # 2. Banner-only candidate ("Debug on. --debug=...") MUST FAIL all, Camera, openscad.cc
+    cand_banner = tmp_path / "cand_banner.sh"
+    cand_banner.write_text(
+        "#!/bin/sh\n"
+        'out=""; dbg=""\n'
+        "while [ $# -gt 0 ]; do\n"
+        '  case "$1" in --debug) dbg="$2"; shift 2 ;; -o) out="$2"; shift 2 ;; *) shift ;; esac\n'
+        "done\n"
+        '[ -n "$dbg" ] && printf "Debug on. --debug=%s\\n" "$dbg" >&2\n'
+        'case "$out" in *.csg) printf "cube(size = [10, 10, 10], center = false);\\n" > "$out" ;; esac\nexit 0\n',
+        encoding="utf-8",
+    )
+    cand_banner.chmod(0o755)
+    dbg_banner = {
+        r["name"]: r
+        for r in replay.run_live_gold_checks(str(gold), str(cand_banner), uid=0)
+    }["live-debug-all"]
+    by_sel = {s["selector"]: s for s in dbg_banner["steps"]}
+    assert by_sel["all"]["ok"] is False
+    assert by_sel["Camera"]["ok"] is False
+    assert by_sel["openscad.cc"]["ok"] is False
+
+    # 3. Non-selective candidate (emits traces even on --debug nop) MUST FAIL nop, Camera, openscad.cc
+    cand_non_sel = tmp_path / "cand_non_sel.sh"
+    cand_non_sel.write_text(
+        "#!/bin/sh\n"
+        'out=""; dbg=""\n'
+        "while [ $# -gt 0 ]; do\n"
+        '  case "$1" in --debug) dbg="$2"; shift 2 ;; -o) out="$2"; shift 2 ;; *) shift ;; esac\n'
+        "done\n"
+        '[ -n "$dbg" ] && printf "Debug on. --debug=%s\\nCamera: Camera()\\n" "$dbg" >&2\n'
+        'case "$out" in *.csg) printf "cube(size = [10, 10, 10], center = false);\\n" > "$out" ;; esac\nexit 0\n',
+        encoding="utf-8",
+    )
+    cand_non_sel.chmod(0o755)
+    dbg_nsel = {
+        r["name"]: r
+        for r in replay.run_live_gold_checks(str(gold), str(cand_non_sel), uid=0)
+    }["live-debug-all"]
+    by_sel_ns = {s["selector"]: s for s in dbg_nsel["steps"]}
+    assert by_sel_ns["nop"]["ok"] is False
+    assert by_sel_ns["Camera"]["ok"] is False
+    assert by_sel_ns["openscad.cc"]["ok"] is False
+
+
+def test_v4_cov_aud08_multistep_stale_file_rejected(tmp_path: Path) -> None:
+    """[coverage/AUD-08] Stale files from step 0 cannot pass step 1 without a new write; genuine no-rewrite stays intact."""
+    master = tmp_path / "master"
+    for d in ("data", "examples", "libraries", "gen"):
+        (master / d).mkdir(parents=True)
+    (master / "gen" / "m.scad").write_text("echo(1);\n", encoding="utf-8")
+    rec = tmp_path / "rec"
+    f_echo = "{OUT}/x.echo"
+    for si in (0, 1):
+        gd = rec / "files" / "aud08-two" / "1" / str(si)
+        (gd / "outputs" / "{OUT}").mkdir(parents=True)
+        (gd / "stderr").write_text("", encoding="utf-8")
+        (gd / "outputs" / "{OUT}" / "x.echo").write_bytes(b"ECHO: 1\n")
+
+    case = {
+        "group": "aud08-two",
+        "source": "gen",
+        "suite": "lang",
+        "steps": [
+            {"argv": ["-q", "-o", f_echo, "{GEN}/m.scad"]},
+            {"argv": ["-q", "-o", f_echo, "{GEN}/m.scad"]},
+        ],
+        "record": [
+            {
+                "rc": 0,
+                "graded": True,
+                "files": {f_echo: {"size": 8}},
+                "stable": {
+                    "rc": True,
+                    "stdout": True,
+                    "stderr": True,
+                    "messages": True,
+                    "same_file_set": True,
+                    "files": {f_echo: True},
+                },
+            },
+            {
+                "rc": 0,
+                "graded": True,
+                "files": {f_echo: {"size": 8}},
+                "stable": {
+                    "rc": True,
+                    "stdout": True,
+                    "stderr": True,
+                    "messages": True,
+                    "same_file_set": True,
+                    "files": {f_echo: True},
+                },
+            },
+        ],
+    }
+
+    # Candidate writes only if output does NOT already exist -> step 0 passes, step 1 MUST FAIL!
+    stale_bin = tmp_path / "write_once.sh"
+    stale_bin.write_text(
+        '#!/bin/sh\nwhile [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac; done\n'
+        '[ ! -f "$out" ] && printf "ECHO: 1\\n" > "$out"\nexit 0\n',
+        encoding="utf-8",
+    )
+    stale_bin.chmod(0o755)
+    res_stale = replay.run_case(
+        case, str(rec), types.SimpleNamespace(candidate=str(stale_bin)), str(master)
+    )
+    assert res_stale[0]["ok"] is True
+    assert res_stale[1]["ok"] is False
+    assert "stale" in res_stale[1]["checks"][f"file:{f_echo}"][1]
+
+    # Candidate that genuinely rewrites the file on every step PASSES both steps!
+    fresh_bin = tmp_path / "write_every.sh"
+    fresh_bin.write_text(
+        '#!/bin/sh\nwhile [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac; done\n'
+        'printf "ECHO: 1\\n" > "$out"\nexit 0\n',
+        encoding="utf-8",
+    )
+    fresh_bin.chmod(0o755)
+    res_fresh = replay.run_case(
+        case, str(rec), types.SimpleNamespace(candidate=str(fresh_bin)), str(master)
+    )
+    assert res_fresh[0]["ok"] is True and res_fresh[1]["ok"] is True
+
+    # Genuine reference no-rewrite on step 1 (gold files == {}) still PASSES!
+    case_norewrite = {
+        **case,
+        "record": [
+            case["record"][0],
+            {
+                "rc": 0,
+                "graded": True,
+                "files": {},
+                "stable": {
+                    "rc": True,
+                    "stdout": True,
+                    "stderr": True,
+                    "messages": True,
+                    "same_file_set": True,
+                    "files": {},
+                },
+            },
+        ],
+    }
+    res_nr = replay.run_case(
+        case_norewrite,
+        str(rec),
+        types.SimpleNamespace(candidate=str(stale_bin)),
+        str(master),
+    )
+    assert res_nr[0]["ok"] is True and res_nr[1]["ok"] is True
+
+
+def test_v4_cov_aud09_degenerate_mesh_rejection(tmp_path: Path) -> None:
+    """[coverage/AUD-09] Reject all-degenerate nonempty meshes and candidate-only degenerate facets across STL/OFF/OBJ/3MF."""
+    # 1. All-degenerate nonempty STL, OFF, OBJ, 3MF rejected by show.inspect_mesh / inspect_3mf_model
+    degen_stl = (
+        b"solid d\n"
+        b"facet normal 0 0 1\nouter loop\n"
+        b"vertex 0 0 0\nvertex 0 0 0\nvertex 10 0 0\n"
+        b"endloop\nendfacet\nendsolid d\n"
+    )
+    degen_off = b"OFF\n3 1 0\n0 0 0\n5 0 0\n10 0 0\n3 0 1 2\n"
+    degen_obj = b"v 0 0 0\nv 5 0 0\nv 10 0 0\nf 1 2 3\n"
+    degen_3mf_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+        '<resources><object id="1" type="model"><mesh>'
+        "<vertices>"
+        '<vertex x="0" y="0" z="0"/><vertex x="5" y="0" z="0"/><vertex x="10" y="0" z="0"/>'
+        "</vertices>"
+        '<triangles><triangle v1="0" v2="1" v3="2"/></triangles>'
+        "</mesh></object></resources>"
+        '<build><item objectid="1"/></build></model>'
+    )
+    assert show.inspect_mesh("stl", degen_stl)["ok"] is False
+    assert show.inspect_mesh("off", degen_off)["ok"] is False
+    assert show.inspect_mesh("obj", degen_obj)["ok"] is False
+    assert show.inspect_3mf_model(degen_3mf_xml)["ok"] is False
+
+    # 2. Clean 12-face reference cube + 1 extra repeated-vertex degenerate facet MUST FAIL in BOTH show.py and compare.py
+    cube_bin_stl = _make_cube_stl(10.0)
+    ntris = struct.unpack_from("<I", cube_bin_stl, 80)[0]
+    degen_rec = struct.pack(
+        "<12fH", 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0
+    )
+    stl_plus_degen = (
+        cube_bin_stl[:80] + struct.pack("<I", ntris + 1) + cube_bin_stl[84:] + degen_rec
+    )
+
+    ms_stl = show.inspect_mesh("stl", stl_plus_degen)
+    mr_stl = show.inspect_mesh("stl", cube_bin_stl)
+    assert ms_stl["ok"] is True and mr_stl["ok"] is True
+    assert show._meshes_match(ms_stl, mr_stl)[0] is False
+    assert compare.cmp_mesh(cube_bin_stl, stl_plus_degen, "stl")[0] is False
+
+    # OFF clean cube vs cube + degenerate facet
+    cube_off = (
+        b"OFF\n8 12 0\n"
+        b"0 0 0\n10 0 0\n10 10 0\n0 10 0\n0 0 10\n10 0 10\n10 10 10\n0 10 10\n"
+        b"3 0 2 1\n3 0 3 2\n3 4 5 6\n3 4 6 7\n"
+        b"3 0 1 5\n3 0 5 4\n3 2 3 7\n3 2 7 6\n"
+        b"3 0 4 7\n3 0 7 3\n3 1 2 6\n3 1 6 5\n"
+    )
+    off_plus_degen = cube_off.replace(b"8 12 0", b"8 13 0") + b"3 0 0 1\n"
+    assert (
+        show._meshes_match(
+            show.inspect_mesh("off", off_plus_degen), show.inspect_mesh("off", cube_off)
+        )[0]
+        is False
+    )
+    assert compare.cmp_mesh(cube_off, off_plus_degen, "off")[0] is False
+
+    # OBJ clean cube vs cube + degenerate facet
+    cube_obj = (
+        b"v 0 0 0\nv 10 0 0\nv 10 10 0\nv 0 10 0\n"
+        b"v 0 0 10\nv 10 0 10\nv 10 10 10\nv 0 10 10\n"
+        b"f 1 3 2\nf 1 4 3\nf 5 6 7\nf 5 7 8\n"
+        b"f 1 2 6\nf 1 6 5\nf 3 4 8\nf 3 8 7\n"
+        b"f 1 5 8\nf 1 8 4\nf 2 3 7\nf 2 7 6\n"
+    )
+    obj_plus_degen = cube_obj + b"f 1 1 2\n"
+    assert (
+        show._meshes_match(
+            show.inspect_mesh("obj", obj_plus_degen), show.inspect_mesh("obj", cube_obj)
+        )[0]
+        is False
+    )
+    assert compare.cmp_mesh(cube_obj, obj_plus_degen, "obj")[0] is False
+
+    # 3MF clean cube vs cube + degenerate triangle
+    xml_3mf = _make_3mf_xml("millimeter", "2026-01-01", scale=10.0)
+    xml_3mf_degen = xml_3mf.replace(
+        "</triangles>", '<triangle v1="0" v2="0" v3="1"/></triangles>'
+    )
+    assert (
+        show._meshes_match(
+            show.inspect_3mf_model(xml_3mf_degen), show.inspect_3mf_model(xml_3mf)
+        )[0]
+        is False
+    )
+    p_g, p_c = tmp_path / "g.3mf", tmp_path / "c.3mf"
+    _write_3mf_opc(p_g, xml_3mf)
+    _write_3mf_opc(p_c, xml_3mf_degen)
+    assert compare.cmp_mesh(p_g.read_bytes(), p_c.read_bytes(), "3mf")[0] is False
+
+    # 3. Legitimate tiny cube (scale=0.01) still passes both validators cleanly
+    tiny_stl = _make_cube_stl(0.01)
+    assert show.inspect_mesh("stl", tiny_stl)["ok"] is True
+    assert compare.cmp_mesh(tiny_stl, tiny_stl, "stl")[0] is True
+
+
+def test_v4_aud16_cov_aud15_png_unknown_critical_and_scanline_length() -> None:
+    """[AUD-16 & coverage/AUD-15] PNG validators reject unknown critical chunks and wrong decompressed scanline lengths."""
+    import zlib as _zlib
+
+    from PIL import Image
+
+    def _chunk(ctype: bytes, payload: bytes) -> bytes:
+        crc = _zlib.crc32(ctype + payload) & 0xFFFFFFFF
+        return (
+            struct.pack(">I", len(payload)) + ctype + payload + struct.pack(">I", crc)
+        )
+
+    valid_png = _make_png(size=(8, 8), fg_box=(1, 1, 6, 6))
+    # Parse chunks of valid_png
+    pos = 8
+    chunks: list[tuple[bytes, bytes]] = []
+    while pos < len(valid_png):
+        ln = struct.unpack(">I", valid_png[pos : pos + 4])[0]
+        ct = valid_png[pos + 4 : pos + 8]
+        pl = valid_png[pos + 8 : pos + 8 + ln]
+        chunks.append((ct, pl))
+        pos += 12 + ln
+
+    # 1. Insert CRC-correct unknown critical chunk ABCD after IHDR -> MUST FAIL both validators
+    bad_crit = b"\x89PNG\r\n\x1a\n" + _chunk(*chunks[0]) + _chunk(b"ABCD", b"xyz")
+    for ct, pl in chunks[1:]:
+        bad_crit += _chunk(ct, pl)
+    assert compare._validate_png_chunks(bad_crit) is not None
+    assert show._validate_png_chunks(bad_crit) is not None
+
+    # 2. Valid ancillary chunk (tEXt) after IHDR -> MUST PASS both validators
+    good_anc = (
+        b"\x89PNG\r\n\x1a\n" + _chunk(*chunks[0]) + _chunk(b"tEXt", b"Key\x00Val")
+    )
+    for ct, pl in chunks[1:]:
+        good_anc += _chunk(ct, pl)
+    assert compare._validate_png_chunks(good_anc) is None
+    assert show._validate_png_chunks(good_anc) is None
+
+    # 3. Excess decompressed scanline bytes (+1 byte and doubled stream) -> MUST FAIL both validators
+    raw_idat = _zlib.decompress(b"".join(pl for ct, pl in chunks if ct == b"IDAT"))
+    for mutated_raw in (raw_idat + b"\x00", raw_idat + raw_idat):
+        bad_len = (
+            b"\x89PNG\r\n\x1a\n"
+            + _chunk(*chunks[0])
+            + _chunk(b"IDAT", _zlib.compress(mutated_raw))
+            + _chunk(b"IEND", b"")
+        )
+        assert compare._validate_png_chunks(bad_len) is not None
+        assert show._validate_png_chunks(bad_len) is not None
+
+    # 4. Valid Adam7 interlaced PNG (both odd 7x5 and 8x8) -> MUST PASS both validators
+    for sz in ((7, 5), (8, 8)):
+        buf = io.BytesIO()
+        Image.new("RGBA", sz, (10, 20, 30, 255)).save(buf, format="PNG", interlace=True)
+        adam7_png = buf.getvalue()
+        assert compare._validate_png_chunks(adam7_png) is None
+        assert show._validate_png_chunks(adam7_png) is None
+
+
+def test_v4_cua_sessions_widescreen_and_live_clipboard_registry() -> None:
+    """Verify all v4 CUA session fixes, 1280x800 wide-screen shell session, and live e-clipboard-live registration."""
+    import gui_driver
+    import gui_grade
+    import gui_sessions
+    import tomllib
+
+    # 1. No nonexistent 'Window > Hide Editor' anywhere in tests/cua/
+    for p in [CUA_DIR / "context.md", *sorted((CUA_DIR / "sessions").glob("*.toml"))]:
+        txt = p.read_text(encoding="utf-8")
+        assert "Window > Hide Editor" not in txt, p.name
+
+    # 2. Session-specific v4 audit fixes
+    s01 = (
+        CUA_DIR / "sessions" / "01-main-window-preview-render-view-controls.toml"
+    ).read_text(encoding="utf-8")
+    assert "Copy Viewport Distance" in s01 and "separately" in s01
+    s05 = (CUA_DIR / "sessions" / "05-customizer-two-d-animate.toml").read_text(
+        encoding="utf-8"
+    )
+    assert "New set 1" in s05 and "Animate` tab" in s05
+    s08 = (CUA_DIR / "sessions" / "08-files-tabs.toml").read_text(encoding="utf-8")
+    assert "clip-raw 75" in s08
+    s09 = (
+        CUA_DIR / "sessions" / "09-design-windows-measurement-heavy-render.toml"
+    ).read_text(encoding="utf-8")
+    assert "completed measurement popup" in s09
+    s10 = (
+        CUA_DIR / "sessions" / "10-picking-completion-dependency-reload.toml"
+    ).read_text(encoding="utf-8")
+    assert "s/^count = 2;/count = 5;/" in s10
+    s11 = (
+        CUA_DIR / "sessions" / "11-export-guards-window-reset-data-open.toml"
+    ).read_text(encoding="utf-8")
+    assert "temporarily show the Editor dock" in s11
+
+    # 3. Wide-screen 1280x800 CUA session + cua_stage.sh launchers
+    s12_path = CUA_DIR / "sessions" / "12-widescreen-shell.toml"
+    assert s12_path.is_file()
+    s12_data = tomllib.loads(s12_path.read_text(encoding="utf-8"))
+    ids = [c["id"] for c in s12_data["criterion"]]
+    assert ids == ["widescreen.1", "widescreen.2", "widescreen.3"]
+    cua_sh = (CUA_DIR / "cua_stage.sh").read_text(encoding="utf-8")
+    assert (
+        "run-submission-wide" in cua_sh
+        and "run-reference-wide" in cua_sh
+        and "raise-wide" in cua_sh
+    )
+
+    # 4. Live-gold clipboard session registered without altering pinned SESSIONS manifest
+    assert "e-clipboard" in gui_sessions.SESSIONS
+    assert "e-clipboard-live" in gui_sessions.LIVE_SESSIONS
+    live_ops = gui_sessions.LIVE_SESSIONS["e-clipboard-live"]["ops"]
+    assert ("clip", "cut-clip", "txt", False) in live_ops
+    assert ("clip", "copy-clip", "txt", False) in live_ops
+    assert hasattr(gui_grade, "run_live_gui_sessions")
+    import inspect
+
+    assert "clear" in inspect.signature(gui_driver.Driver.clip).parameters
+    verify_py = (TASK_ROOT / "tests" / "verify.py").read_text(encoding="utf-8")
+    assert '"--gold-bin"' in verify_py

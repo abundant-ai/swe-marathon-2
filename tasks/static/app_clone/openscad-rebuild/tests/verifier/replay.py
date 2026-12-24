@@ -24,6 +24,7 @@ import re
 import selectors
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -32,7 +33,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import nonet
 import safeio
-from compare import _mask_summary_time, compare, is_summary_json
+from compare import MESH, _mask_summary_time, compare, ext_of, is_summary_json
 from record import MESSAGE, TIMEOUT, TIMING, XFAIL, build_tree, normalise
 
 
@@ -97,8 +98,12 @@ CLI_STDERR_NOISE = re.compile(
 )
 MAX_STDOUT_BYTES = 64 << 20
 MAX_STDERR_BYTES = 8 << 20
+SEMANTIC_STABLE_EXTS = MESH | {"dxf", "svg", "pdf", "png"}
 CACHE_SUMMARY_LINE = re.compile(
-    r"(?m)^\s*(?:Geometries in cache|Geometry cache size|CGAL Polyhedrons in cache|CGAL cache size):"
+    r"(?m)^\s*(?:Geometries in cache|Geometry cache size(?:\s+in\s+bytes)?|CGAL Polyhedrons in cache|CGAL cache size(?:\s+in\s+bytes)?):\s*\d+"
+)
+SUMMARY_TIME_STDERR_RE = re.compile(
+    r"(?m)^\s*Total rendering time:\s*\d+:\d{2}:\d{2}\.\d{3}\s*$"
 )
 CSG_NORMALIZED_ELEMENTS = re.compile(
     r"(?m)^(\s*Normalized CSG tree has )\d+( elements)\s*$"
@@ -127,10 +132,9 @@ def _init_worker(uid_queue) -> None:
     WORKER_UID = uid_queue.get()
 
 
-def _summary_time_targets(argv, out, unfill):
-    """Return set of unfill'd summary-file paths (or 'stdout') where argv explicitly asks for time."""
+def _summary_kinds(argv):
+    """Return set of lower-cased --summary kinds requested on argv."""
     kinds = set()
-    targets = set()
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -142,7 +146,18 @@ def _summary_time_targets(argv, out, unfill):
             kinds.update(
                 v.strip().lower() for v in a.split("=", 1)[1].split(",") if v.strip()
             )
-        elif a == "--summary-file" and i + 1 < len(argv):
+        i += 1
+    return kinds
+
+
+def _summary_time_targets(argv, out, unfill):
+    """Return set of unfill'd summary-file paths (or 'stdout') where argv explicitly asks for time."""
+    kinds = _summary_kinds(argv)
+    targets = set()
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--summary-file" and i + 1 < len(argv):
             t = argv[i + 1]
             targets.add(
                 "stdout"
@@ -153,7 +168,7 @@ def _summary_time_targets(argv, out, unfill):
             )
             i += 2
             continue
-        elif a.startswith("--summary-file="):
+        if a.startswith("--summary-file="):
             t = a.split("=", 1)[1]
             targets.add(
                 "stdout"
@@ -164,6 +179,38 @@ def _summary_time_targets(argv, out, unfill):
             )
         i += 1
     return targets if (kinds & {"all", "time"}) else set()
+
+
+def _backdate_regular_file(path: str, seconds: float = 60.0) -> None:
+    """Backdate an existing regular non-symlink file's mtime so a genuine overwrite during this
+    step is reliably distinguishable from a stale pre-existing file even under coarse mtime ticks."""
+    try:
+        lst = os.lstat(path)
+    except OSError:
+        return
+    if not stat.S_ISREG(lst.st_mode):
+        return
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return
+    try:
+        fst = os.fstat(fd)
+        if not stat.S_ISREG(fst.st_mode):
+            return
+        os.utime(fd, (fst.st_atime - seconds, fst.st_mtime - seconds))
+    except (OSError, NotImplementedError):
+        try:
+            os.utime(
+                path,
+                (lst.st_atime - seconds, lst.st_mtime - seconds),
+                follow_symlinks=False,
+            )
+        except (OSError, NotImplementedError):
+            pass
+    finally:
+        os.close(fd)
 
 
 def _gold_has_summary_json(raw: bytes | None) -> bool:
@@ -463,6 +510,8 @@ def run_case(case, rec_dir, args, master):
         if SUB_XAUTH and os.path.isfile(SUB_XAUTH):
             env["XAUTHORITY"] = sub_xauth
         env.update({k: fill(v) for k, v in st.get("env", {}).items()})
+        for exp_f in gold["files"]:
+            _backdate_regular_file(fill(exp_f))
         try:
             before = safeio.snapshot(work, uid=WORKER_UID)
         except OSError as e:
@@ -538,7 +587,8 @@ def run_case(case, rec_dir, args, master):
                 }
             )
             continue
-        err = TIMING.sub("", unfill(se.decode("utf-8", "replace")))
+        raw_se_text = unfill(se.decode("utf-8", "replace"))
+        err = TIMING.sub("", raw_se_text)
         msgs = "\n".join(l for l in err.splitlines() if MESSAGE.match(l))
         after_err: str | None = None
         try:
@@ -626,17 +676,22 @@ def run_case(case, rec_dir, args, master):
             _summary_time_targets(argv, out, unfill) if gold["rc"] == 0 else set()
         )
         if stab["stdout"] or g_out[:2] == b"PK" or g_out[:5] == b"%PDF-":
+            allow_legacy_stdout_time = (
+                "stdout" in summary_time_targets and _gold_has_summary_json(g_out)
+            )
             checks["stdout"] = (
                 compare(
-                    out_name, g_out, normalise(so, "stdout", unfill, mask_summary=False)
+                    out_name,
+                    g_out,
+                    normalise(so, "stdout", unfill, mask_summary=False),
+                    allow_legacy_extra_time=allow_legacy_stdout_time,
                 )
                 if g_out
                 else (so == b"", f"{len(so)} bytes on stdout, the gold wrote none")
             )
             if (
                 checks["stdout"][0]
-                and "stdout" in summary_time_targets
-                and _gold_has_summary_json(g_out)
+                and allow_legacy_stdout_time
                 and not _has_valid_summary_time(so)
             ):
                 checks["stdout"] = (
@@ -681,26 +736,37 @@ def run_case(case, rec_dir, args, master):
                     if not ce_q
                     else f"unexpected stderr in quiet mode: {ce_q[:200]!r}",
                 )
-        # Human-readable --summary on stderr (when --summary-file is not requested)
-        has_summary = any(
-            a == "--summary" or a.startswith("--summary=") for a in st["argv"]
-        )
+        # Human-readable --summary on stderr (when --summary-file is not requested).
+        # Validate requested time/cache sections on unmasked stderr BEFORE relying on masked comparison.
+        summary_kinds = _summary_kinds(st["argv"])
+        has_summary = bool(summary_kinds)
         has_summary_file = any(
             a == "--summary-file" or a.startswith("--summary-file=") for a in st["argv"]
         )
         if has_summary and not has_summary_file and gold_stderr_raw is not None:
             gs = normalise_summary_stderr(gold_stderr_raw)
             cs = normalise_summary_stderr(err)
-            if gs:
-                checks["summary-stderr"] = compare(
-                    "summary.txt", gs.encode(), cs.encode()
+            gold_has_cache = bool(CACHE_SUMMARY_LINE.search(gold_stderr_raw))
+            gold_has_render_summary = bool(gs or gold_has_cache)
+            if gold_has_render_summary:
+                ok_s, det_s = (
+                    compare("summary.txt", gs.encode(), cs.encode())
+                    if (gs or cs)
+                    else (True, "")
                 )
-            elif CACHE_SUMMARY_LINE.search(gold_stderr_raw):
-                has_cache = bool(CACHE_SUMMARY_LINE.search(err))
-                checks["summary-stderr"] = (
-                    has_cache,
-                    "" if has_cache else "missing cache summary lines on stderr",
-                )
+                if ok_s and not is_quiet:
+                    if (gold_has_cache or (summary_kinds & {"cache", "all"})) and not (
+                        CACHE_SUMMARY_LINE.search(raw_se_text)
+                    ):
+                        ok_s, det_s = False, "missing cache summary lines on stderr"
+                    elif (summary_kinds & {"time", "all"}) and not (
+                        SUMMARY_TIME_STDERR_RE.search(raw_se_text)
+                    ):
+                        ok_s, det_s = (
+                            False,
+                            "missing 'Total rendering time' summary line on stderr",
+                        )
+                checks["summary-stderr"] = (ok_s, det_s)
         # Normal export/render stderr report parity (for steps with stable gold stderr not already
         # graded by cli own_text, quiet-stderr, or summary-stderr): prevents silent suppression of
         # normal render reports (object type/dimension, convexity, status, diagnostics).
@@ -738,32 +804,65 @@ def run_case(case, rec_dir, args, master):
             got = safeio.read_files([fill(f) for f in gold["files"]], uid=WORKER_UID)
         except OSError:
             got = {}
+        same_file_set = stab.get("same_file_set", True)
         for f in gold["files"]:
             cp = fill(f)
-            is_o_out = unfill(os.path.normpath(cp)) in export_outputs
+            norm_cp = unfill(os.path.normpath(cp))
+            is_o_out = norm_cp in export_outputs
             cmp_name = f"{f}.{fmt_norm}" if (is_o_out and fmt_norm) else f
-            if not stab["files"].get(f, True) and not cmp_name.endswith(
-                (".3mf", ".pdf")
-            ):
-                continue  # unstable on the gold: not graded
-            with open(f"{gold_files}/{si}/outputs/{f}", "rb") as fh:
-                g = fh.read()
-            c = (
-                normalise(got[cp], cmp_name, unfill, mask_summary=False)
-                if got.get(cp) is not None
-                else None
-            )
-            checks["file:" + f] = compare(cmp_name, g, c)
+            ext_f = ext_of(cmp_name)
+            file_stable = stab["files"].get(f, True)
+            if not file_stable and not same_file_set and ext_f not in ("3mf", "pdf"):
+                continue  # file set itself varied across gold runs: not graded
+            raw_c = got.get(cp)
+            if raw_c is None:
+                checks["file:" + f] = (False, "missing")
+                continue
             if (
-                checks["file:" + f][0]
-                and unfill(os.path.normpath(cp)) in summary_time_targets
-                and _gold_has_summary_json(g)
-                and not _has_valid_summary_time(got.get(cp))
+                after_err is None
+                and (same_file_set or file_stable)
+                and f not in written
             ):
                 checks["file:" + f] = (
                     False,
-                    "missing or invalid 'time' section in requested summary JSON",
+                    "not written during this step (stale/unchanged file)",
                 )
+                continue
+            with open(f"{gold_files}/{si}/outputs/{f}", "rb") as fh:
+                g = fh.read()
+            allow_legacy_file_time = (
+                norm_cp in summary_time_targets and _gold_has_summary_json(g)
+            )
+            if (
+                file_stable
+                or ext_f in SEMANTIC_STABLE_EXTS
+                or _gold_has_summary_json(g)
+            ):
+                c = normalise(raw_c, cmp_name, unfill, mask_summary=False)
+                checks["file:" + f] = compare(
+                    cmp_name,
+                    g,
+                    c,
+                    allow_legacy_extra_time=allow_legacy_file_time,
+                )
+                if (
+                    checks["file:" + f][0]
+                    and allow_legacy_file_time
+                    and not _has_valid_summary_time(raw_c)
+                ):
+                    checks["file:" + f] = (
+                        False,
+                        "missing or invalid 'time' section in requested summary JSON",
+                    )
+            else:
+                gold_nonempty = stab.get("nonempty", {}).get(f, len(g) > 0)
+                if gold_nonempty and len(raw_c) == 0:
+                    checks["file:" + f] = (
+                        False,
+                        "empty output for expected non-empty file",
+                    )
+                else:
+                    checks["file:" + f] = (True, "present (gold content unstable)")
         extra = sorted(
             w
             for w in written - set(gold["files"])
@@ -819,12 +918,16 @@ _DEBUG_DISMISS_RE = re.compile(
     r"^\s*(?:warning\s*:\s*)?(?:--debug\s+)?(?:ignored|disabled|unimplemented|no-?op)\s*\.?\s*$"
     r")"
 )
+_DEBUG_BANNER_RE = re.compile(
+    r"(?i)^\s*(?:Debug\s+(?:on|enabled|mode|filter|selectors?)\b|--debug(?:[=\s]+\S+)?\s*$).*$"
+)
 _DEBUG_TRACE_LIKE_RE = re.compile(
     r"(?i)(?:"
-    r"\b(?:debug|trace)\b|"
     r"::[A-Za-z_]\w*|"
-    r"\b(?:ast|csg|eval(?:uat\w*)?|pars\w*|compil\w*|instantiat\w*|render\w*|export\w*"
-    r"|geom\w*|polyhedr\w*|manifold|mesh|node|module|cube|tree|cache|visit\w*|scene)\b"
+    r"^(?:\[[A-Za-z_][\w.-]*\]\s*)?[A-Za-z_][\w.-]*\s*:\s*\S|"
+    r"\b(?:camera|openscad|application\s+location|ast|csg|eval(?:uat\w*)?|pars\w*"
+    r"|compil\w*|instantiat\w*|render\w*|export\w*|geom\w*|polyhedr\w*|manifold"
+    r"|mesh|node|module|cube|tree|cache|visit\w*|scene)\b"
     r")"
 )
 _DEBUG_ORDINARY_STDERR_RE = re.compile(
@@ -832,6 +935,77 @@ _DEBUG_ORDINARY_STDERR_RE = re.compile(
     r"|CGAL Polyhedrons in cache|CGAL cache size|Used file cache size|Saved backup file"
     r"|Compiling design|Compile and preview finished|Export finished)\b"
 )
+
+
+def _norm_debug_line(line: str, bin_path: str, work_dir: str, home_dir: str) -> str:
+    """Normalize installation- and workspace-specific paths inside --debug trace lines."""
+    out = line.strip()
+    replacements = [
+        (work_dir, "<WORK>"),
+        (home_dir, "<HOME>"),
+        (os.path.dirname(os.path.realpath(bin_path)), "<BIN_DIR>"),
+        (os.path.dirname(os.path.abspath(bin_path)), "<BIN_DIR>"),
+        ("/opt/gold/bin", "<BIN_DIR>"),
+        ("/app/rebuild/bin", "<BIN_DIR>"),
+    ]
+    for src, dst in sorted(replacements, key=lambda kv: -len(kv[0])):
+        if src and src != "/":
+            out = out.replace(src, dst)
+    return out
+
+
+def _extract_debug_stderr(
+    raw_se: bytes,
+    plain_se: bytes,
+    bin_path: str,
+    work_dir: str,
+    home_dir: str,
+) -> dict[str, list[str]]:
+    """Split --debug stderr into errors, dismissals, banners, and non-banner extra trace lines."""
+    lines = [
+        _norm_debug_line(ln, bin_path, work_dir, home_dir)
+        for ln in TIMING.sub("", raw_se.decode("utf-8", "replace")).splitlines()
+        if ln.strip()
+    ]
+    plain_lines = [
+        _norm_debug_line(ln, bin_path, work_dir, home_dir)
+        for ln in TIMING.sub("", plain_se.decode("utf-8", "replace")).splitlines()
+        if ln.strip()
+    ]
+    err_lines = [ln for ln in lines if _DEBUG_ERR_RE.search(ln)]
+    dismiss_lines = [ln for ln in lines if _DEBUG_DISMISS_RE.search(ln)]
+    banner_lines = [ln for ln in lines if _DEBUG_BANNER_RE.match(ln)]
+    trace_lines = [
+        ln
+        for ln in lines
+        if not _DEBUG_ERR_RE.search(ln)
+        and not _DEBUG_DISMISS_RE.search(ln)
+        and not _DEBUG_BANNER_RE.match(ln)
+        and not _DEBUG_ORDINARY_STDERR_RE.search(ln)
+    ]
+    plain_trace_lines = [
+        ln
+        for ln in plain_lines
+        if not _DEBUG_ERR_RE.search(ln)
+        and not _DEBUG_DISMISS_RE.search(ln)
+        and not _DEBUG_BANNER_RE.match(ln)
+        and not _DEBUG_ORDINARY_STDERR_RE.search(ln)
+    ]
+    plain_counts = collections.Counter(plain_trace_lines)
+    extra_trace: list[str] = []
+    for ln in trace_lines:
+        if plain_counts[ln] > 0:
+            plain_counts[ln] -= 1
+        else:
+            extra_trace.append(ln)
+    return {
+        "err": err_lines,
+        "dismiss": dismiss_lines,
+        "banner": banner_lines,
+        "trace": trace_lines,
+        "plain_trace": plain_trace_lines,
+        "extra_trace": extra_trace,
+    }
 
 
 def _prepare_live_sub_dir(
@@ -906,7 +1080,7 @@ def run_live_gold_checks(gold_bin: str, cand_bin: str, uid: int = RUN_AS) -> lis
     os.makedirs(sub_base, mode=0o755, exist_ok=True)
     os.chmod(sub_base, 0o755)
 
-    # 1. --debug all on a minimal CSG export
+    # 1. --debug selector checks (all, Camera, openscad.cc, nop) calibrated against live gold
     def check_debug():
         g_dir = f"{gold_base}/debug"
         g_home = f"{g_dir}/home"
@@ -915,21 +1089,9 @@ def run_live_gold_checks(gold_bin: str, cand_bin: str, uid: int = RUN_AS) -> lis
             os.chmod(d, 0o700)
         with open(f"{g_dir}/m.scad", "wb") as fh:
             fh.write(b"cube(10);\n")
-        s_on_dir = f"{sub_base}/debug-on"
         s_plain_dir = f"{sub_base}/debug-plain"
-        s_on_home, s_on_xauth = _prepare_live_sub_dir(
-            s_on_dir, {"m.scad": b"cube(10);\n"}, uid
-        )
         s_plain_home, s_plain_xauth = _prepare_live_sub_dir(
             s_plain_dir, {"m.scad": b"cube(10);\n"}, uid
-        )
-        g_rc, _, g_se = _run_live_one(
-            gold_bin,
-            ["--debug", "all", "-o", f"{g_dir}/out.csg", f"{g_dir}/m.scad"],
-            g_dir,
-            g_home,
-            as_sub=False,
-            uid=0,
         )
         g_plain_rc, _, g_plain_se = _run_live_one(
             gold_bin,
@@ -939,130 +1101,172 @@ def run_live_gold_checks(gold_bin: str, cand_bin: str, uid: int = RUN_AS) -> lis
             as_sub=False,
             uid=0,
         )
-        c_rc, _, c_se = _run_live_one(
-            cand_bin,
-            ["--debug", "all", "-o", f"{s_on_dir}/out.csg", f"{s_on_dir}/m.scad"],
-            s_on_dir,
-            s_on_home,
-            as_sub=True,
-            uid=uid,
-            xauth_path=s_on_xauth,
-        )
         c_plain_rc, _, c_plain_se = _run_live_one(
             cand_bin,
-            ["-o", f"{s_plain_dir}/plain.csg", f"{s_plain_dir}/m.scad"],
+            ["-o", f"{s_plain_dir}/out.csg", f"{s_plain_dir}/m.scad"],
             s_plain_dir,
             s_plain_home,
             as_sub=True,
             uid=uid,
             xauth_path=s_plain_xauth,
         )
-        checks = {"rc": (str(c_rc) == str(g_rc), f"{c_rc} vs {g_rc}")}
-        g_out = None
-        if os.path.isfile(f"{g_dir}/out.csg"):
-            with open(f"{g_dir}/out.csg", "rb") as fh:
-                g_out = fh.read()
-        c_got = safeio.read_files([f"{s_on_dir}/out.csg"], uid=uid).get(
-            f"{s_on_dir}/out.csg"
+        selectors = ("all", "Camera", "openscad.cc", "nop")
+        runs: dict[str, dict] = {}
+        for sel in selectors:
+            tag = sel.replace(".", "_")
+            g_out_path = f"{g_dir}/out_{tag}.csg"
+            s_dir = f"{sub_base}/debug-{tag}"
+            s_home, s_xauth = _prepare_live_sub_dir(
+                s_dir, {"m.scad": b"cube(10);\n"}, uid
+            )
+            g_rc, _, g_se = _run_live_one(
+                gold_bin,
+                ["--debug", sel, "-o", g_out_path, f"{g_dir}/m.scad"],
+                g_dir,
+                g_home,
+                as_sub=False,
+                uid=0,
+            )
+            c_rc, _, c_se = _run_live_one(
+                cand_bin,
+                ["--debug", sel, "-o", f"{s_dir}/out.csg", f"{s_dir}/m.scad"],
+                s_dir,
+                s_home,
+                as_sub=True,
+                uid=uid,
+                xauth_path=s_xauth,
+            )
+            g_out = None
+            if os.path.isfile(g_out_path):
+                with open(g_out_path, "rb") as fh:
+                    g_out = fh.read()
+            c_got = safeio.read_files([f"{s_dir}/out.csg"], uid=uid).get(
+                f"{s_dir}/out.csg"
+            )
+            runs[sel] = {
+                "g_rc": g_rc,
+                "c_rc": c_rc,
+                "g_out": g_out,
+                "c_got": c_got,
+                "g_info": _extract_debug_stderr(
+                    g_se, g_plain_se, gold_bin, g_dir, g_home
+                ),
+                "c_info": _extract_debug_stderr(
+                    c_se, c_plain_se, cand_bin, s_dir, s_home
+                ),
+            }
+
+        g_all_trace = runs["all"]["g_info"]["extra_trace"]
+        g_cam_trace = runs["Camera"]["g_info"]["extra_trace"]
+        g_main_trace = runs["openscad.cc"]["g_info"]["extra_trace"]
+        g_nop_trace = runs["nop"]["g_info"]["extra_trace"]
+        gold_is_selective = bool(
+            g_plain_rc == 0 and len(g_all_trace) > 0 and len(g_nop_trace) == 0
         )
-        if g_out is not None:
-            checks["file:out.csg"] = compare("out.csg", g_out, c_got)
-        if g_plain_rc == 0 and len(g_se.splitlines()) > len(g_plain_se.splitlines()):
-            g_lines = [
-                ln.strip()
-                for ln in TIMING.sub("", g_se.decode("utf-8", "replace")).splitlines()
-                if ln.strip()
-            ]
-            c_lines = [
-                ln.strip()
-                for ln in TIMING.sub("", c_se.decode("utf-8", "replace")).splitlines()
-                if ln.strip()
-            ]
-            c_plain_lines = [
-                ln.strip()
-                for ln in TIMING.sub(
-                    "", c_plain_se.decode("utf-8", "replace")
-                ).splitlines()
-                if ln.strip()
-            ]
-            g_has_err = any(_DEBUG_ERR_RE.search(ln) for ln in g_lines)
-            g_has_dismiss = any(_DEBUG_DISMISS_RE.search(ln) for ln in g_lines)
-            c_err_lines = [ln for ln in c_lines if _DEBUG_ERR_RE.search(ln)]
-            c_dismiss_lines = [ln for ln in c_lines if _DEBUG_DISMISS_RE.search(ln)]
-            c_debug_lines = [
-                ln
-                for ln in c_lines
-                if not _DEBUG_ERR_RE.search(ln)
-                and not _DEBUG_DISMISS_RE.search(ln)
-                and not _DEBUG_ORDINARY_STDERR_RE.search(ln)
-            ]
-            c_plain_debug_lines = [
-                ln
-                for ln in c_plain_lines
-                if not _DEBUG_ERR_RE.search(ln)
-                and not _DEBUG_DISMISS_RE.search(ln)
-                and not _DEBUG_ORDINARY_STDERR_RE.search(ln)
-            ]
-            plain_counts = collections.Counter(c_plain_debug_lines)
-            c_extra_debug_lines = []
-            for ln in c_debug_lines:
-                if plain_counts[ln] > 0:
-                    plain_counts[ln] -= 1
-                else:
-                    c_extra_debug_lines.append(ln)
-            if c_err_lines and not g_has_err:
+        gold_cam_main_disjoint = bool(
+            g_cam_trace
+            and g_main_trace
+            and set(g_cam_trace).isdisjoint(set(g_main_trace))
+        )
+        c_all_trace = runs["all"]["c_info"]["extra_trace"]
+        c_cam_trace = runs["Camera"]["c_info"]["extra_trace"]
+        c_main_trace = runs["openscad.cc"]["c_info"]["extra_trace"]
+        c_nop_trace = runs["nop"]["c_info"]["extra_trace"]
+
+        steps_res = []
+        for sel in selectors:
+            r = runs[sel]
+            g_info = r["g_info"]
+            c_info = r["c_info"]
+            checks = {
+                "rc": (str(r["c_rc"]) == str(r["g_rc"]), f"{r['c_rc']} vs {r['g_rc']}")
+            }
+            if r["g_out"] is not None:
+                checks["file:out.csg"] = compare("out.csg", r["g_out"], r["c_got"])
+            g_has_err = bool(g_info["err"])
+            g_has_dismiss = bool(g_info["dismiss"])
+            c_extra = c_info["extra_trace"]
+            g_extra = g_info["extra_trace"]
+            if c_info["err"] and not g_has_err:
                 checks["debug-stderr"] = (
                     False,
-                    f"error/unsupported-option output on stderr with --debug all: {c_err_lines[0][:120]}",
+                    f"error/unsupported-option output on stderr with --debug {sel}: {c_info['err'][0][:120]}",
                 )
-            elif c_dismiss_lines and not g_has_dismiss:
+            elif c_info["dismiss"] and not g_has_dismiss:
                 checks["debug-stderr"] = (
                     False,
-                    f"--debug appears ignored/disabled on stderr: {c_dismiss_lines[0][:120]}",
-                )
-            elif not c_debug_lines:
-                checks["debug-stderr"] = (
-                    False,
-                    "no debug trace output on stderr with --debug all",
+                    f"--debug {sel} appears ignored/disabled on stderr: {c_info['dismiss'][0][:120]}",
                 )
             elif c_plain_rc != g_plain_rc:
                 checks["debug-stderr"] = (
                     False,
                     f"normal non-debug run failed ({c_plain_rc} vs {g_plain_rc})",
                 )
-            elif (
-                len(c_debug_lines) <= len(c_plain_debug_lines)
-                or not c_extra_debug_lines
-            ):
-                checks["debug-stderr"] = (
-                    False,
-                    (
-                        f"--debug all did not emit additional debug stderr vs normal run "
-                        f"({len(c_debug_lines)} vs {len(c_plain_debug_lines)} lines)"
-                    ),
-                )
-            elif not any(_DEBUG_TRACE_LIKE_RE.search(ln) for ln in c_extra_debug_lines):
-                checks["debug-stderr"] = (
-                    False,
-                    f"additional --debug all stderr does not resemble debug trace output: {c_extra_debug_lines[0][:120]}",
-                )
-            else:
-                checks["debug-stderr"] = (True, "")
-        ok = all(v[0] for v in checks.values())
-        return {
-            "group": "live-debug-all",
-            "suite": "cli-live",
-            "name": "live-debug-all",
-            "family": "command-line",
-            "steps": [
+            elif g_plain_rc == 0 and len(g_extra) > 0:
+                if not c_extra or len(c_info["trace"]) <= len(c_info["plain_trace"]):
+                    checks["debug-stderr"] = (
+                        False,
+                        (
+                            f"--debug {sel} did not emit additional non-banner debug trace lines "
+                            f"vs normal run ({len(c_info['trace'])} vs {len(c_info['plain_trace'])} lines)"
+                        ),
+                    )
+                elif not any(_DEBUG_TRACE_LIKE_RE.search(ln) for ln in c_extra):
+                    checks["debug-stderr"] = (
+                        False,
+                        f"additional --debug {sel} stderr does not resemble debug trace output: {c_extra[0][:120]}",
+                    )
+                elif (
+                    sel == "all"
+                    and gold_is_selective
+                    and (
+                        len(c_all_trace) <= len(c_nop_trace)
+                        or len(c_all_trace) < max(len(c_cam_trace), len(c_main_trace))
+                    )
+                ):
+                    checks["debug-stderr"] = (
+                        False,
+                        (
+                            f"--debug all trace ({len(c_all_trace)} lines) did not dominate "
+                            f"nop ({len(c_nop_trace)}) / Camera ({len(c_cam_trace)}) / openscad.cc ({len(c_main_trace)})"
+                        ),
+                    )
+                elif (
+                    sel in ("Camera", "openscad.cc")
+                    and gold_cam_main_disjoint
+                    and c_cam_trace == c_main_trace
+                ):
+                    checks["debug-stderr"] = (
+                        False,
+                        f"--debug {sel} ignored selector filtering (Camera and openscad.cc produced identical traces)",
+                    )
+                else:
+                    checks["debug-stderr"] = (True, "")
+            elif sel == "nop" and gold_is_selective:
+                if len(c_nop_trace) > 0:
+                    checks["debug-stderr"] = (
+                        False,
+                        f"unrecognized --debug nop emitted {len(c_nop_trace)} trace line(s) when gold emitted none: {c_nop_trace[0][:120]}",
+                    )
+                else:
+                    checks["debug-stderr"] = (True, "")
+            ok = all(v[0] for v in checks.values())
+            steps_res.append(
                 {
+                    "selector": sel,
                     "ok": ok,
                     "graded": True,
                     "checks": {
                         k: [bool(v[0]), str(v[1])[:300]] for k, v in checks.items()
                     },
                 }
-            ],
+            )
+        return {
+            "group": "live-debug-all",
+            "suite": "cli-live",
+            "name": "live-debug-all",
+            "family": "command-line",
+            "steps": steps_res,
         }
 
     # 2. --import-unlimit=svg-use (positive flag + calibrated <use> expansion parity with live gold)

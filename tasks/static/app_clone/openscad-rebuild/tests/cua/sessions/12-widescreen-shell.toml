@@ -1,0 +1,37 @@
+[cua]
+description = """
+## This session
+
+This session tests wide-screen (`1280x800`) visual appearance and shell layout parity against the reference. Budget: about 65 turns on `widescreen` (3 checks).
+
+Setup for each criterion (each check's id starts with its criterion's id):
+- `widescreen` (Complete 1280x800 wide-screen GUI shell, dock and dialog layout): Launch BOTH programs on wide `1280x800` nested screens via:
+      cd /cua/sub && /cua/bin/run-submission-wide enclosure.scad >/dev/null 2>&1 &
+      cd /cua/ref && /cua/bin/run-reference-wide enclosure.scad >/dev/null 2>&1 &
+  Fit each main window to `1280 800` at `0 0` on `:2` and `:3` with `xdotool`, and verify both report `1280x800` via `/cua/bin/show titles`. Because each wide screen is `1280x800` on the `1600x900` desktop, capture separate full-size unobscured screenshots of EACH side for every criterion: run `/cua/bin/raise-wide REFERENCE` and call `save_shot`, then run `/cua/bin/raise-wide SUBMISSION` and call `save_shot` (the `REFERENCE` and `SUBMISSION` window titlebars identify each shot). Perform identical keyboard/menu actions on `:2` and `:3` (use `/cua/bin/activate` as needed).
+"""
+max_turns = 75
+
+[[criterion]]
+id = "widescreen.1"
+description = """
+[Complete 1280x800 wide-screen GUI shell, dock and dialog layout. Setup: Open `enclosure.scad` in both programs via `/cua/bin/run-submission-wide` and `/cua/bin/run-reference-wide`, sized to `1280x800` at `(0, 0)`, confirmed via `/cua/bin/show titles`.] After pressing `F5` on `enclosure.scad` in both programs, capture unobscured full `1280x800` screenshots of REFERENCE (`/cua/bin/raise-wide REFERENCE`) and SUBMISSION (`/cua/bin/raise-wide SUBMISSION`): the complete wide-screen shell matches the reference's visual appearance and placement — menu bar, Editor dock with full unclipped editor toolbar and syntax-highlighted source, 3D viewport with full unclipped 3D view toolbar and rendered enclosure preview, Console dock with matching output (`/cua/bin/show clip-tail 15`), and full unclipped status bar showing translate, rotate, distance, fov, and version text in the same places.
+"""
+type = "binary"
+weight = 0.350000
+
+[[criterion]]
+id = "widescreen.2"
+description = """
+[Complete 1280x800 wide-screen GUI shell, dock and dialog layout. Setup: Continuing on `enclosure.scad` at `1280x800` in both programs.] Open the Customizer dock (`Window > Customizer`) alongside the Editor, 3D viewport, and Console in both programs, and capture unobscured full `1280x800` screenshots of REFERENCE and SUBMISSION: all four docks/panes (Editor, 3D viewport, Console, Customizer with its Box/Lid/Vents/Label parameter groups) are arranged, proportioned, and legible like the reference without overlapping, clipped, or missing controls.
+"""
+type = "binary"
+weight = 0.325000
+
+[[criterion]]
+id = "widescreen.3"
+description = """
+[Complete 1280x800 wide-screen GUI shell, dock and dialog layout. Setup: Continuing at `1280x800` in both programs.] Open `Edit > Preferences` in both programs (keep the dialog visible over the `1280x800` main window), and capture unobscured full `1280x800` screenshots of REFERENCE and SUBMISSION (plus `/cua/bin/show titles`): the Preferences dialog layout, category sidebar, active page controls, and proportions over the wide-screen shell match the reference; pressing `Escape` closes the dialog cleanly in both.
+"""
+type = "binary"
+weight = 0.325000

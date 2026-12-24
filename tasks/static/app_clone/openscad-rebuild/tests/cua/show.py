@@ -758,8 +758,56 @@ def _composite_rgb(rgba, bg_rgba):
     )
 
 
+_PNG_KNOWN_CRITICAL = frozenset({b"IHDR", b"PLTE", b"IDAT", b"IEND"})
+_PNG_COLOR_CHANNELS = {
+    0: (1, frozenset({1, 2, 4, 8, 16})),
+    2: (3, frozenset({8, 16})),
+    3: (1, frozenset({1, 2, 4, 8})),
+    4: (2, frozenset({8, 16})),
+    6: (4, frozenset({8, 16})),
+}
+_PNG_ADAM7_PASSES = (
+    (0, 8, 0, 8),
+    (4, 8, 0, 8),
+    (0, 4, 4, 8),
+    (2, 4, 0, 4),
+    (0, 2, 2, 4),
+    (1, 2, 0, 2),
+    (0, 1, 1, 2),
+)
+
+
+def _png_expected_decompressed_len(
+    width: int, height: int, bit_depth: int, color_type: int, interlace: int
+) -> tuple[int | None, str | None]:
+    if width <= 0 or width > 0x7FFFFFFF or height <= 0 or height > 0x7FFFFFFF:
+        return None, f"invalid PNG IHDR dimensions {width}x{height}"
+    spec = _PNG_COLOR_CHANNELS.get(color_type)
+    if spec is None:
+        return None, f"invalid PNG IHDR color type {color_type}"
+    channels, valid_depths = spec
+    if bit_depth not in valid_depths:
+        return (
+            None,
+            f"invalid PNG IHDR bit depth {bit_depth} for color type {color_type}",
+        )
+    bpp_bits = channels * bit_depth
+    if interlace == 0:
+        row_bytes = (width * bpp_bits + 7) // 8
+        return height * (1 + row_bytes), None
+    if interlace == 1:
+        total = 0
+        for xs, xstep, ys, ystep in _PNG_ADAM7_PASSES:
+            pw = (width - xs + xstep - 1) // xstep if width > xs else 0
+            ph = (height - ys + ystep - 1) // ystep if height > ys else 0
+            if pw > 0 and ph > 0:
+                total += ph * (1 + (pw * bpp_bits + 7) // 8)
+        return total, None
+    return None, f"invalid PNG IHDR interlace method {interlace} (expected 0 or 1)"
+
+
 def _validate_png_chunks(data: bytes) -> str | None:
-    """Validate PNG signature, chunk framing, IHDR/IDAT/terminal IEND, and chunk CRCs."""
+    """Validate PNG signature, chunk framing, critical chunks, IHDR/IDAT/IEND, CRCs, and exact scanline length."""
     if not data.startswith(PNG_SIG):
         return "not a PNG (missing 8-byte PNG signature)"
     mv = memoryview(data)
@@ -768,6 +816,8 @@ def _validate_png_chunks(data: bytes) -> str | None:
     saw_ihdr = False
     saw_idat = False
     saw_iend = False
+    expected_decompressed: int | None = None
+    ihdr_meta: tuple[int, int, int, int, int] | None = None
     idat_slices = []
     chunk_idx = 0
     while pos < total:
@@ -779,6 +829,8 @@ def _validate_png_chunks(data: bytes) -> str | None:
         ctype = data[pos + 4 : pos + 8]
         if not all((65 <= b <= 90) or (97 <= b <= 122) for b in ctype):
             return f"invalid PNG chunk type {ctype!r} at byte {pos}"
+        if (ctype[0] & 0x20) == 0 and ctype not in _PNG_KNOWN_CRITICAL:
+            return f"unknown critical PNG chunk {ctype.decode('ascii')} at byte {pos}"
         end_payload = pos + 8 + length
         end_chunk = end_payload + 4
         if end_chunk > total:
@@ -791,12 +843,20 @@ def _validate_png_chunks(data: bytes) -> str | None:
             if ctype != b"IHDR" or length != 13:
                 return f"invalid initial PNG chunk {ctype.decode('ascii')} (expected 13-byte IHDR)"
             ihdr = data[pos + 8 : end_payload]
+            width, height = struct.unpack(">II", ihdr[0:8])
+            bit_depth, color_type = ihdr[8], ihdr[9]
             if ihdr[10] != 0:
                 return f"invalid PNG IHDR compression method {ihdr[10]} (expected 0)"
             if ihdr[11] != 0:
                 return f"invalid PNG IHDR filter method {ihdr[11]} (expected 0)"
             if ihdr[12] not in (0, 1):
                 return f"invalid PNG IHDR interlace method {ihdr[12]} (expected 0 or 1)"
+            expected_decompressed, ihdr_err = _png_expected_decompressed_len(
+                width, height, bit_depth, color_type, ihdr[12]
+            )
+            if ihdr_err is not None:
+                return ihdr_err
+            ihdr_meta = (width, height, bit_depth, color_type, ihdr[12])
             saw_ihdr = True
         elif ctype == b"IHDR":
             return "duplicate PNG IHDR chunk"
@@ -822,6 +882,8 @@ def _validate_png_chunks(data: bytes) -> str | None:
     decomp = zlib.decompressobj()
     total_out = 0
     max_uncompressed = 128 << 20
+    if expected_decompressed is not None and expected_decompressed > max_uncompressed:
+        return "PNG IHDR dimensions exceed bounded decompression limit"
     try:
         for sl in idat_slices:
             if decomp.eof and len(sl) > 0:
@@ -840,6 +902,13 @@ def _validate_png_chunks(data: bytes) -> str | None:
         return "truncated PNG IDAT zlib stream (missing zlib end-of-stream trailer)"
     if decomp.unused_data:
         return f"trailing {len(decomp.unused_data)} byte(s) after PNG IDAT zlib stream"
+    if expected_decompressed is not None and total_out != expected_decompressed:
+        assert ihdr_meta is not None
+        w_, h_, bd_, ct_, il_ = ihdr_meta
+        return (
+            f"PNG IDAT decompressed scanline length {total_out} != expected "
+            f"{expected_decompressed} for {w_}x{h_} (color_type={ct_}, bit_depth={bd_}, interlace={il_})"
+        )
     return None
 
 
@@ -1043,6 +1112,8 @@ def _analyze_triangles(
             "unique_faces": 0,
             "duplicate_faces": 0,
             "degenerate_faces": 0,
+            "strict_degenerate_faces": 0,
+            "non_degenerate_faces": 0,
             "unpaired_half_edges": 0,
             "watertight": False,
             "flux_ratio": 0.0,
@@ -1052,6 +1123,8 @@ def _analyze_triangles(
     diag = math.sqrt(sum((bounds[i][1] - bounds[i][0]) ** 2 for i in range(3))) or 1.0
     eps = max(diag * 1e-5, 1e-7)
     area_eps = 1e-12 * diag * diag
+    strict_v_eps = 1e-12 * diag
+    strict_area_eps = 1e-14 * diag * diag
 
     def qpt(p: tuple[float, float, float]) -> tuple[int, int, int]:
         return (round(p[0] / eps), round(p[1] / eps), round(p[2] / eps))
@@ -1065,6 +1138,7 @@ def _analyze_triangles(
     seen_faces: set[tuple[tuple[int, int, int], ...]] = set()
     duplicate_faces = 0
     degenerate_faces = 0
+    strict_degenerate_faces = 0
     half_edges: collections.Counter[
         tuple[tuple[int, int, int], tuple[int, int, int]]
     ] = collections.Counter()
@@ -1072,10 +1146,21 @@ def _analyze_triangles(
     for p0, p1, p2 in tris:
         e1x, e1y, e1z = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
         e2x, e2y, e2z = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
+        e3x, e3y, e3z = p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]
         nx = 0.5 * (e1y * e2z - e1z * e2y)
         ny = 0.5 * (e1z * e2x - e1x * e2z)
         nz = 0.5 * (e1x * e2y - e1y * e2x)
         da = math.sqrt(nx * nx + ny * ny + nz * nz)
+        d01 = math.sqrt(e1x * e1x + e1y * e1y + e1z * e1z)
+        d20 = math.sqrt(e2x * e2x + e2y * e2y + e2z * e2z)
+        d12 = math.sqrt(e3x * e3x + e3y * e3y + e3z * e3z)
+        if (
+            d01 <= strict_v_eps
+            or d12 <= strict_v_eps
+            or d20 <= strict_v_eps
+            or da <= strict_area_eps
+        ):
+            strict_degenerate_faces += 1
         vx = p1[1] * p2[2] - p1[2] * p2[1]
         vy = p1[2] * p2[0] - p1[0] * p2[2]
         vz = p1[0] * p2[1] - p1[1] * p2[0]
@@ -1130,6 +1215,8 @@ def _analyze_triangles(
         "unique_faces": unique_faces,
         "duplicate_faces": duplicate_faces,
         "degenerate_faces": degenerate_faces,
+        "strict_degenerate_faces": strict_degenerate_faces,
+        "non_degenerate_faces": len(tris) - strict_degenerate_faces,
         "unpaired_half_edges": unpaired,
         "watertight": unique_faces >= 4 and duplicate_faces == 0 and unpaired == 0,
         "flux_ratio": flux_ratio,
@@ -1177,12 +1264,18 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
                     for p in (p0, p1, p2):
                         bounds = _update_bounds(bounds, p[0], p[1], p[2])
                     tris.append((p0, p1, p2))
+                stats = _analyze_triangles(tris, bounds)
+                if stats["non_degenerate_faces"] == 0:
+                    return {
+                        "ok": False,
+                        "error": f"binary STL has all {ntris} degenerate/zero-area face(s)",
+                    }
                 return {
                     "ok": True,
                     "kind": "binary STL",
                     "faces": ntris,
                     "bounds": bounds,
-                    **_analyze_triangles(tris, bounds),
+                    **stats,
                 }
         txt = text_of(data)
         if txt is None or not txt.lstrip().lower().startswith("solid"):
@@ -1299,12 +1392,18 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
                 "ok": False,
                 "error": f"ASCII STL incomplete or empty (state={state}, faces={faces})",
             }
+        stats = _analyze_triangles(tris, bounds)
+        if stats["non_degenerate_faces"] == 0:
+            return {
+                "ok": False,
+                "error": f"ASCII STL has all {faces} degenerate/zero-area face(s)",
+            }
         return {
             "ok": True,
             "kind": "ASCII STL",
             "faces": faces,
             "bounds": bounds,
-            **_analyze_triangles(tris, bounds),
+            **stats,
         }
 
     if ext == "off":
@@ -1375,13 +1474,19 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
                 return {"ok": False, "error": "OFF face index out of range"}
             for j in range(1, k - 1):
                 tris.append((vlist[fidx[0]], vlist[fidx[j]], vlist[fidx[j + 1]]))
+        stats = _analyze_triangles(tris, bounds)
+        if stats["non_degenerate_faces"] == 0:
+            return {
+                "ok": False,
+                "error": f"OFF has all {len(tris)} degenerate/zero-area triangle(s)",
+            }
         return {
             "ok": True,
             "kind": "OFF",
             "vertices": nv,
             "faces": nf,
             "bounds": bounds,
-            **_analyze_triangles(tris, bounds),
+            **stats,
         }
 
     if ext == "obj":
@@ -1480,13 +1585,19 @@ def inspect_mesh(ext: str, data: bytes) -> dict:
                 nf += 1
         if not vlist or nf == 0:
             return {"ok": False, "error": f"OBJ is empty (v={len(vlist)}, f={nf})"}
+        stats = _analyze_triangles(tris, bounds)
+        if stats["non_degenerate_faces"] == 0:
+            return {
+                "ok": False,
+                "error": f"OBJ has all {len(tris)} degenerate/zero-area triangle(s)",
+            }
         return {
             "ok": True,
             "kind": "OBJ",
             "vertices": len(vlist),
             "faces": nf,
             "bounds": bounds,
-            **_analyze_triangles(tris, bounds),
+            **stats,
         }
 
     return {"ok": False, "error": f"unsupported mesh extension .{ext}"}
@@ -1926,21 +2037,38 @@ def _compose_3mf_xform(
     return tuple(m)
 
 
-def _parse_3mf_xform(raw: str | None) -> tuple[float, ...] | None:
-    if not raw:
-        return None
+def _xform_3mf_det(xf: tuple[float, ...] | None) -> float:
+    if not xf or len(xf) != 12:
+        return 1.0
+    return (
+        xf[0] * (xf[4] * xf[8] - xf[5] * xf[7])
+        - xf[1] * (xf[3] * xf[8] - xf[5] * xf[6])
+        + xf[2] * (xf[3] * xf[7] - xf[4] * xf[6])
+    )
+
+
+def _parse_3mf_xform(raw: str | None) -> tuple[tuple[float, ...] | None, str | None]:
+    if raw is None:
+        return None, None
     parts = raw.split()
     if len(parts) != 12:
-        return None
+        return None, f"malformed 3MF transform {raw!r} (expected 12 finite floats)"
     try:
         vals = tuple(float(v) for v in parts)
     except ValueError:
-        return None
-    return vals if all(math.isfinite(v) for v in vals) else None
+        return None, f"non-numeric 3MF transform {raw!r}"
+    if not all(math.isfinite(v) for v in vals):
+        return None, f"non-finite 3MF transform {raw!r}"
+    return vals, None
 
 
-def inspect_3mf_model(raw_txt: str) -> dict:
-    """Parse 3MF .model XML for unit, non-volatile metadata, and mesh geometry."""
+def inspect_3mf_model(
+    raw_txt: str,
+    *,
+    zf: zipfile.ZipFile | None = None,
+    model_path: str = "3D/3dmodel.model",
+) -> dict:
+    """Parse 3MF .model XML (and external p:path component parts) for unit, metadata, and geometry."""
     try:
         root = ET.fromstring(raw_txt)
     except ET.ParseError as e:
@@ -1950,6 +2078,8 @@ def inspect_3mf_model(raw_txt: str) -> dict:
             "ok": False,
             "error": f"root element is <{_ltag(root)}>, expected <model>",
         }
+    norm_root_path = posixpath.normpath(model_path.replace("\\", "/").lstrip("/"))
+    archive_names = set(zf.namelist()) if zf is not None else {norm_root_path}
     unit = root.attrib.get("unit", "millimeter")
     meta = sorted(
         (el.attrib.get("name", ""), (el.text or "").strip())
@@ -1959,76 +2089,141 @@ def inspect_3mf_model(raw_txt: str) -> dict:
         not in ("creationdate", "modificationdate")
     )
     objects: dict[
-        str,
+        tuple[str, str],
         tuple[
             list[tuple[float, float, float]],
             list[tuple[int, int, int]],
-            list[tuple[str, tuple[float, ...] | None]],
+            list[tuple[str, str, tuple[float, ...] | None]],
         ],
     ] = {}
-    for el in root.iter():
-        if _ltag(el) != "object" or "id" not in el.attrib:
-            continue
-        oid = el.attrib["id"]
-        verts: list[tuple[float, float, float]] = []
-        tris: list[tuple[int, int, int]] = []
-        comps: list[tuple[str, tuple[float, ...] | None]] = []
-        for ch in el:
-            clt = _ltag(ch)
-            if clt == "mesh":
-                for mch in ch:
-                    mlt = _ltag(mch)
-                    if mlt == "vertices":
-                        for v in mch:
-                            if _ltag(v) == "vertex":
-                                try:
-                                    x = float(v.attrib["x"])
-                                    y = float(v.attrib["y"])
-                                    z = float(v.attrib["z"])
-                                except (KeyError, ValueError):
-                                    return {
-                                        "ok": False,
-                                        "error": "malformed 3MF vertex",
-                                    }
-                                if not (
-                                    math.isfinite(x)
-                                    and math.isfinite(y)
-                                    and math.isfinite(z)
-                                ):
-                                    return {
-                                        "ok": False,
-                                        "error": "non-finite 3MF vertex",
-                                    }
-                                verts.append((x, y, z))
-                    elif mlt == "triangles":
-                        for t in mch:
-                            if _ltag(t) == "triangle":
-                                try:
-                                    v1 = int(t.attrib["v1"])
-                                    v2 = int(t.attrib["v2"])
-                                    v3 = int(t.attrib["v3"])
-                                except (KeyError, ValueError):
-                                    return {
-                                        "ok": False,
-                                        "error": "malformed 3MF triangle",
-                                    }
-                                tris.append((v1, v2, v3))
-            elif clt == "components":
-                for c in ch:
-                    if _ltag(c) == "component" and "objectid" in c.attrib:
-                        comps.append(
-                            (
-                                c.attrib["objectid"],
-                                _parse_3mf_xform(c.attrib.get("transform")),
-                            )
-                        )
-        nv = len(verts)
-        for v1, v2, v3 in tris:
-            if not (0 <= v1 < nv and 0 <= v2 < nv and 0 <= v3 < nv):
-                return {"ok": False, "error": "3MF triangle index out of range"}
-        objects[oid] = (verts, tris, comps)
+    parsed_parts: set[str] = set()
 
-    build_items: list[tuple[str, tuple[float, ...] | None]] = []
+    def _resolve_ext_path(
+        attrib: dict[str, str], default_part: str
+    ) -> tuple[str | None, str | None, str | None]:
+        c_part = default_part
+        ext_p: str | None = None
+        for ak, av in attrib.items():
+            if ak.split("}", 1)[-1].lower() == "path":
+                raw_p = (av or "").strip()
+                if not raw_p:
+                    return None, None, "empty 3MF external model path"
+                norm_p = posixpath.normpath(raw_p.replace("\\", "/").lstrip("/"))
+                if (
+                    not norm_p
+                    or norm_p in (".", "..")
+                    or norm_p.startswith("../")
+                    or not norm_p.lower().endswith(".model")
+                ):
+                    return None, None, f"invalid 3MF component model path {raw_p!r}"
+                if norm_p not in archive_names:
+                    return (
+                        None,
+                        None,
+                        f"broken 3MF component model path {raw_p!r} (part {norm_p!r} missing)",
+                    )
+                c_part = norm_p
+                ext_p = norm_p
+        return c_part, ext_p, None
+
+    def parse_part(part_path: str, part_root: ET.Element | None = None) -> str | None:
+        if part_path in parsed_parts:
+            return None
+        parsed_parts.add(part_path)
+        if part_root is None:
+            if zf is None:
+                return f"cannot load external 3MF part {part_path!r} without archive"
+            try:
+                with zf.open(part_path) as pf:
+                    ptxt = pf.read(MAX_ZIP_MEMBER_READ).decode(
+                        "utf-8", errors="replace"
+                    )
+                part_root = ET.fromstring(ptxt)
+            except (
+                KeyError,
+                ET.ParseError,
+                zipfile.BadZipFile,
+                RuntimeError,
+                zlib.error,
+                EOFError,
+                OSError,
+            ) as e:
+                return f"unparseable external 3MF part {part_path!r}: {e}"
+            if _ltag(part_root) != "model":
+                return f"invalid 3MF model root <{_ltag(part_root)}> in {part_path!r}"
+        ext_parts: list[str] = []
+        for el in part_root.iter():
+            if _ltag(el) != "object" or "id" not in el.attrib:
+                continue
+            oid = el.attrib["id"]
+            verts: list[tuple[float, float, float]] = []
+            tris: list[tuple[int, int, int]] = []
+            comps: list[tuple[str, str, tuple[float, ...] | None]] = []
+            for ch in el:
+                clt = _ltag(ch)
+                if clt == "mesh":
+                    for mch in ch:
+                        mlt = _ltag(mch)
+                        if mlt == "vertices":
+                            for v in mch:
+                                if _ltag(v) == "vertex":
+                                    try:
+                                        x = float(v.attrib["x"])
+                                        y = float(v.attrib["y"])
+                                        z = float(v.attrib["z"])
+                                    except (KeyError, ValueError):
+                                        return "malformed 3MF vertex"
+                                    if not (
+                                        math.isfinite(x)
+                                        and math.isfinite(y)
+                                        and math.isfinite(z)
+                                    ):
+                                        return "non-finite 3MF vertex"
+                                    verts.append((x, y, z))
+                        elif mlt == "triangles":
+                            for t in mch:
+                                if _ltag(t) == "triangle":
+                                    try:
+                                        v1 = int(t.attrib["v1"])
+                                        v2 = int(t.attrib["v2"])
+                                        v3 = int(t.attrib["v3"])
+                                    except (KeyError, ValueError):
+                                        return "malformed 3MF triangle"
+                                    tris.append((v1, v2, v3))
+                elif clt == "components":
+                    for c in ch:
+                        if _ltag(c) == "component":
+                            raw_cid = (c.attrib.get("objectid") or "").strip()
+                            if not raw_cid:
+                                return "3MF <component> missing objectid"
+                            c_part, ext_p, p_err = _resolve_ext_path(
+                                c.attrib, part_path
+                            )
+                            if p_err is not None or c_part is None:
+                                return p_err or "invalid 3MF component path"
+                            cx, xf_err = _parse_3mf_xform(c.attrib.get("transform"))
+                            if xf_err is not None:
+                                return xf_err
+                            if ext_p is not None:
+                                ext_parts.append(ext_p)
+                            comps.append((c_part, raw_cid, cx))
+            nv = len(verts)
+            for v1, v2, v3 in tris:
+                if not (0 <= v1 < nv and 0 <= v2 < nv and 0 <= v3 < nv):
+                    return "3MF triangle index out of range"
+            objects[(part_path, oid)] = (verts, tris, comps)
+        for ep in ext_parts:
+            err = parse_part(ep)
+            if err is not None:
+                return err
+        return None
+
+    part_err = parse_part(norm_root_path, root)
+    if part_err is not None:
+        return {"ok": False, "error": part_err}
+
+    build_items: list[tuple[str, str, tuple[float, ...] | None]] = []
+    build_ext_parts: list[str] = []
     for el in root.iter():
         if _ltag(el) == "build":
             for it in el:
@@ -2039,12 +2234,22 @@ def inspect_3mf_model(raw_txt: str) -> dict:
                             "ok": False,
                             "error": "3MF <build><item> missing objectid",
                         }
-                    build_items.append(
-                        (
-                            raw_oid,
-                            _parse_3mf_xform(it.attrib.get("transform")),
-                        )
-                    )
+                    b_part, ext_p, p_err = _resolve_ext_path(it.attrib, norm_root_path)
+                    if p_err is not None or b_part is None:
+                        return {
+                            "ok": False,
+                            "error": p_err or "invalid 3MF build item path",
+                        }
+                    bxf, xf_err = _parse_3mf_xform(it.attrib.get("transform"))
+                    if xf_err is not None:
+                        return {"ok": False, "error": xf_err}
+                    if ext_p is not None:
+                        build_ext_parts.append(ext_p)
+                    build_items.append((b_part, raw_oid, bxf))
+    for ep in build_ext_parts:
+        err = parse_part(ep)
+        if err is not None:
+            return {"ok": False, "error": err}
 
     bounds: list[list[float]] | None = None
     inst_tris: list[
@@ -2056,35 +2261,52 @@ def inspect_3mf_model(raw_txt: str) -> dict:
     ] = []
     total_faces = 0
     total_verts = 0
-    missing_oid: str | None = None
+    missing_ref: tuple[str, str] | None = None
 
-    def walk(oid: str, xf: tuple[float, ...] | None, seen: frozenset[str]) -> None:
-        nonlocal bounds, total_faces, total_verts, missing_oid
-        if oid not in objects:
-            missing_oid = oid
+    def walk(
+        key: tuple[str, str],
+        xf: tuple[float, ...] | None,
+        seen: frozenset[tuple[str, str]],
+    ) -> None:
+        nonlocal bounds, total_faces, total_verts, missing_ref
+        if key not in objects:
+            missing_ref = key
             return
-        if oid in seen:
+        if key in seen:
             return
-        seen = seen | {oid}
-        verts, tris, comps = objects[oid]
+        seen = seen | {key}
+        verts, tris, comps = objects[key]
         if verts and tris:
             tverts = [_apply_3mf_xform(p, xf) for p in verts]
+            mirrored = _xform_3mf_det(xf) < 0.0
             total_verts += len(tverts)
             for p in tverts:
                 bounds = _update_bounds(bounds, p[0], p[1], p[2])
             for v1, v2, v3 in tris:
-                inst_tris.append((tverts[v1], tverts[v2], tverts[v3]))
+                if mirrored:
+                    inst_tris.append((tverts[v1], tverts[v3], tverts[v2]))
+                else:
+                    inst_tris.append((tverts[v1], tverts[v2], tverts[v3]))
                 total_faces += 1
-        for cid, cx in comps:
-            walk(cid, _compose_3mf_xform(cx, xf), seen)
+        for c_part, cid, cx in comps:
+            walk((c_part, cid), _compose_3mf_xform(cx, xf), seen)
+            if missing_ref is not None:
+                return
 
-    for oid, xf in build_items:
-        walk(oid, xf, frozenset())
-        if missing_oid is not None:
+    for b_part, oid, xf in build_items:
+        walk((b_part, oid), xf, frozenset())
+        if missing_ref is not None:
             return {
                 "ok": False,
-                "error": f"3MF references nonexistent objectid={missing_oid!r}",
+                "error": f"3MF references nonexistent objectid={missing_ref[1]!r} in {missing_ref[0]!r}",
             }
+
+    stats = _analyze_triangles(inst_tris, bounds)
+    if total_faces > 0 and stats["non_degenerate_faces"] == 0:
+        return {
+            "ok": False,
+            "error": f"3MF has all {total_faces} degenerate/zero-area face(s)",
+        }
 
     return {
         "ok": True,
@@ -2094,7 +2316,7 @@ def inspect_3mf_model(raw_txt: str) -> dict:
         "vertices": total_verts,
         "faces": total_faces,
         "bounds": bounds,
-        **_analyze_triangles(inst_tris, bounds),
+        **stats,
     }
 
 
@@ -2260,6 +2482,14 @@ def _meshes_match(
         return (
             False,
             f"mesh has {ms['duplicate_faces']} duplicate face(s) (unique={ms.get('unique_faces')}, total={ms.get('faces')})",
+        )
+    if (
+        mr.get("strict_degenerate_faces", 0) == 0
+        and ms.get("strict_degenerate_faces", 0) > 0
+    ):
+        return (
+            False,
+            f"mesh has {ms['strict_degenerate_faces']} degenerate/zero-area face(s) on clean reference",
         )
     if mr.get("unique_faces", 0) >= 4 and ms.get("unique_faces", 0) < 4:
         return (
@@ -3423,6 +3653,7 @@ def cmd_zip(args: list[str]) -> None:
             texts.append(None)
             models.append(None)
             continue
+        info_3mf: dict | None = None
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 print("members: " + ", ".join(sorted(z.namelist())[:20]))
@@ -3439,6 +3670,10 @@ def cmd_zip(args: list[str]) -> None:
                 with z.open(target_member) as mf:
                     limit = MAX_ZIP_MEMBER_READ if is_3mf_model else MAX_READ
                     raw_txt = mf.read(limit).decode("utf-8", errors="replace")
+                if is_3mf_model:
+                    info_3mf = inspect_3mf_model(
+                        raw_txt, zf=z, model_path=target_member
+                    )
         except (
             zipfile.BadZipFile,
             KeyError,
@@ -3451,8 +3686,7 @@ def cmd_zip(args: list[str]) -> None:
             texts.append(None)
             models.append(None)
             continue
-        if is_3mf_model:
-            info_3mf = inspect_3mf_model(raw_txt)
+        if is_3mf_model and info_3mf is not None:
             models.append(info_3mf)
             if info_3mf["ok"]:
                 bpart = (

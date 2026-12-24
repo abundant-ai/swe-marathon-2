@@ -558,11 +558,40 @@ def _uses_qt_poly_ops_py(source: bytes) -> bool | None:
     def _canonical_type(name: str) -> str:
         return aliases.get(name, name)
 
+    # Track locally defined classes: subclasses of Qt polygon/path types are "poly";
+    # other locally defined classes (e.g. custom Bounds/Rect/Mesh) are "safe".
+    local_poly_classes: set[str] = set()
+    local_safe_classes: set[str] = set()
+    class_nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)]
+
+    def _base_is_poly(base: ast.expr) -> bool:
+        if isinstance(base, ast.Name):
+            c = _canonical_type(base.id)
+            return c in _QT_POLY_TYPE_NAMES or base.id in local_poly_classes
+        if isinstance(base, ast.Attribute):
+            c = _canonical_type(base.attr)
+            return c in _QT_POLY_TYPE_NAMES or base.attr in local_poly_classes
+        return False
+
+    for _ in range(max(1, len(class_nodes))):
+        changed = False
+        for cls_node in class_nodes:
+            if cls_node.name in local_poly_classes:
+                continue
+            if any(_base_is_poly(b) for b in cls_node.bases):
+                local_poly_classes.add(cls_node.name)
+                changed = True
+        if not changed:
+            break
+    for cls_node in class_nodes:
+        if cls_node.name not in local_poly_classes:
+            local_safe_classes.add(cls_node.name)
+
     def _kind_from_name(name: str) -> str | None:
         canon = _canonical_type(name)
-        if canon in _QT_POLY_TYPE_NAMES:
+        if canon in _QT_POLY_TYPE_NAMES or name in local_poly_classes:
             return "poly"
-        if canon in _QT_SAFE_GEOM_TYPES:
+        if canon in _QT_SAFE_GEOM_TYPES or name in local_safe_classes:
             return "safe"
         return None
 
@@ -638,14 +667,23 @@ def _uses_qt_poly_ops_py(source: bytes) -> bool | None:
                 return "poly"
             return "safe" if kinds == {"safe"} else None
         if isinstance(expr, ast.Name):
-            return env.get(expr.id)
+            if expr.id in env:
+                return env[expr.id]
+            return _kind_from_name(expr.id)
         if isinstance(expr, ast.Attribute):
             if isinstance(expr.value, ast.Name) and expr.value.id in {"self", "cls"}:
-                return env.get(f"{expr.value.id}.{expr.attr}")
+                val = env.get(f"{expr.value.id}.{expr.attr}")
+                if val is not None:
+                    return val
+            if _kind_from_name(expr.attr) == "poly":
+                return "poly"
             return None
         if isinstance(expr, ast.Call):
             fn = expr.func
             if isinstance(fn, ast.Name):
+                ek = env.get(fn.id)
+                if ek in {"poly", "safe"}:
+                    return ek
                 k = _kind_from_name(fn.id)
                 if k is not None:
                     return k
@@ -666,6 +704,23 @@ def _uses_qt_poly_ops_py(source: bytes) -> bool | None:
                     return "poly"
                 return fn_returns.get(fn.attr)
         return None
+
+    # Infer unannotated function return kinds (e.g. `def make_path(): return QPainterPath()`)
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name not in fn_returns
+        ):
+            ret_kinds: set[str] = set()
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.Return) and sub.value is not None:
+                    rk = _expr_kind(sub.value, {})
+                    if rk in {"poly", "safe"}:
+                        ret_kinds.add(rk)
+            if "poly" in ret_kinds:
+                fn_returns[node.name] = "poly"
+            elif ret_kinds == {"safe"}:
+                fn_returns[node.name] = "safe"
 
     def _bind_target(target: ast.AST, kind: str | None, env: dict[str, str]) -> None:
         val = kind or "unknown"
@@ -692,7 +747,24 @@ def _uses_qt_poly_ops_py(source: bytes) -> bool | None:
             ):
                 child_env[a.arg] = "unknown"
             return _check_expr(expr.body, child_env)
+        if isinstance(expr, ast.Attribute):
+            if (
+                expr.attr in (_QT_POLY_SET_METHODS | {"simplified"})
+                and _expr_kind(expr.value, env) == "poly"
+            ):
+                return True
+            return _check_expr(expr.value, env)
         if isinstance(expr, ast.Call):
+            if (
+                isinstance(expr.func, ast.Name)
+                and expr.func.id == "getattr"
+                and len(expr.args) >= 2
+                and isinstance(expr.args[1], ast.Constant)
+                and isinstance(expr.args[1].value, str)
+                and expr.args[1].value in (_QT_POLY_SET_METHODS | {"simplified"})
+                and _expr_kind(expr.args[0], env) == "poly"
+            ):
+                return True
             if isinstance(expr.func, ast.Attribute):
                 method = expr.func.attr
                 recv_k = _expr_kind(expr.func.value, env)
@@ -701,10 +773,10 @@ def _uses_qt_poly_ops_py(source: bytes) -> bool | None:
                 if method in _QT_POLY_SET_METHODS:
                     if recv_k == "poly":
                         return True
-                    if recv_k != "safe":
-                        arg_kinds = [_expr_kind(a, env) for a in expr.args]
-                        if not (arg_kinds and all(k == "safe" for k in arg_kinds)):
-                            return True
+                    if any(_expr_kind(a, env) == "poly" for a in expr.args) or any(
+                        _expr_kind(kw.value, env) == "poly" for kw in expr.keywords
+                    ):
+                        return True
             if _check_expr(expr.func, env):
                 return True
             if any(_check_expr(a, env) for a in expr.args):
@@ -728,6 +800,16 @@ def _uses_qt_poly_ops_py(source: bytes) -> bool | None:
         cls_node: ast.ClassDef, base_env: dict[str, str]
     ) -> dict[str, str]:
         attrs: dict[str, str] = {}
+        cls_kind = (
+            "poly"
+            if cls_node.name in local_poly_classes
+            else "safe"
+            if cls_node.name in local_safe_classes
+            else None
+        )
+        if cls_kind is not None:
+            attrs["self"] = cls_kind
+            attrs["cls"] = cls_kind
         for stmt in cls_node.body:
             if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
                 k = _kind_from_annotation(stmt.annotation) or (
@@ -741,6 +823,9 @@ def _uses_qt_poly_ops_py(source: bytes) -> bool | None:
                 and stmt.name == "__init__"
             ):
                 init_env = dict(base_env)
+                if cls_kind is not None:
+                    init_env["self"] = cls_kind
+                    init_env["cls"] = cls_kind
                 for a in stmt.args.posonlyargs + stmt.args.args + stmt.args.kwonlyargs:
                     ak = _kind_from_annotation(a.annotation)
                     if ak:
@@ -799,7 +884,12 @@ def _uses_qt_poly_ops_py(source: bytes) -> bool | None:
                     + ([stmt.args.kwarg] if stmt.args.kwarg else [])
                 ):
                     ak = _kind_from_annotation(a.annotation)
-                    fn_env[a.arg] = ak or "unknown"
+                    if ak is not None:
+                        fn_env[a.arg] = ak
+                    elif a.arg in {"self", "cls"} and a.arg in env:
+                        fn_env[a.arg] = env[a.arg]
+                    else:
+                        fn_env[a.arg] = "unknown"
                 if _check_block(stmt.body, fn_env)[0]:
                     return True, False
             elif isinstance(stmt, ast.ClassDef):

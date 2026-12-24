@@ -28,7 +28,7 @@ import nonet
 import safeio
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gui_sessions import SESSIONS
+from gui_sessions import LIVE_SESSIONS, SESSIONS
 
 W, H = 1280, 800
 CLIP_MAX = 20_000_000
@@ -195,9 +195,9 @@ class Driver:
             check=False,
         )
 
-    def clip(self, name, kind="txt"):
+    def clip(self, name, kind="txt", clear=True):
         """Save the clipboard (text, or the PNG image the program offers) as state/NAME.KIND, then
-        replace it with a marker so a later capture cannot pick up stale content."""
+        optionally replace it with a marker so a later capture cannot pick up stale content."""
         time.sleep(0.5)
         cmd = ["xclip", "-selection", "clipboard", "-o"] + (
             ["-t", "image/png"] if kind == "png" else []
@@ -216,13 +216,14 @@ class Driver:
         os.makedirs(f"{self.out}/state", exist_ok=True)
         with open(f"{self.out}/state/{name}.{kind}", "wb") as fh:
             fh.write(data)
-        subprocess.Popen(
-            ["xclip", "-selection", "clipboard", "-i"],
-            env=self.env,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        ).communicate(b"<cleared>", timeout=15)
+        if clear:
+            subprocess.Popen(
+                ["xclip", "-selection", "clipboard", "-i"],
+                env=self.env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            ).communicate(b"<cleared>", timeout=15)
 
     def tree(self, name, scope):
         """The visible widgets in SCOPE (a11y_dump.py), read as the program's user over the
@@ -415,8 +416,12 @@ class Driver:
                         else {}
                     ),
                 )
-            elif kind == "clip":  # ("clip", name[, "png"])
-                self.clip(a[0], a[1] if len(a) > 1 else "txt")
+            elif kind == "clip":  # ("clip", name[, "png"[, clear]])
+                self.clip(
+                    a[0],
+                    a[1] if len(a) > 1 else "txt",
+                    clear=bool(a[2]) if len(a) > 2 else True,
+                )
             elif (
                 kind == "editor"
             ):  # the editor's whole text: click into it, select all, copy
@@ -479,7 +484,7 @@ def main():
     ap.add_argument("--display", default=":99")
     ap.add_argument("--uid", type=int, default=0)
     args = ap.parse_args()
-    s = SESSIONS[args.session]
+    s = SESSIONS.get(args.session) or LIVE_SESSIONS[args.session]
     out = os.path.abspath(args.outdir)
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(f"{out}/shots")

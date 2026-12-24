@@ -76,7 +76,8 @@ only. It does not read your notes or the output of any other command. So:
   `RESULT: UNAVAILABLE` or `RESULT: EMPTY`, the copy did not succeed; re-copy and re-run it.
 - Other `bash` commands are permitted only for:
   1. starting, placing, focusing and stopping the two programs (`/cua/bin/run-submission`,
-     `/cua/bin/run-reference`, including required launch flags such as `--reset-window-settings`,
+     `/cua/bin/run-reference`, `/cua/bin/run-submission-wide`, `/cua/bin/run-reference-wide`,
+     `/cua/bin/raise-wide`, including required launch flags such as `--reset-window-settings`,
      `/cua/bin/activate`, `pkill`),
   2. narrowly scoped `xdotool` window, focus, keyboard and mouse input actions on `:2` and `:3`
      (`search`, `windowsize`, `windowmove`, `windowfocus`, `mousemove`, `mousedown`, `mouseup`,
@@ -90,11 +91,16 @@ only. It does not read your notes or the output of any other command. So:
   `/opt/cua-venv`. Do not create or edit any other files or settings a check is about; only the
   programs may write them. Judge-visible evidence comes strictly from `/cua/bin/show` and
   `save_shot`.
-- Narrow-screen framing: each nested screen is 796x836, so the 3D view is narrow when the Editor
-  dock is open. Whenever a check needs the full 3D/2D model or lid label visible (and after
-  capturing default framing if the check asks for it), hide the Editor dock (Window > Hide Editor)
-  or apply matched `View > View All` (`Ctrl+Shift+V`) / zoom-out actions identically in both
-  programs so the full subject is visible on both sides.
+- Narrow-screen framing: each default nested screen is 796x836, so the 3D view is narrow when the
+  Editor dock is open. Whenever a check needs the full 3D/2D model or lid label visible (and after
+  capturing default framing if the check asks for it), hide the Editor dock (uncheck `Window > Editor`,
+  which hides the dock rather than only hiding the editor toolbar) or apply matched `View > View All`
+  (`Ctrl+Shift+V`) / zoom-out actions identically in both programs so the full subject is visible on
+  both sides. For wide-screen 1280x800 shell checks, start the two programs with
+  `/cua/bin/run-submission-wide` and `/cua/bin/run-reference-wide` (which create 1280x800 nested
+  screens on `:2` and `:3`), fit each window to `1280 800` at `0 0`, and use
+  `/cua/bin/raise-wide REFERENCE` and `/cua/bin/raise-wide SUBMISSION` to bring each full 1280x800
+  screen unobscured to the front before calling `save_shot`.
 - If the submission does not start or shows no window, show that with `/cua/bin/show titles`
   and `/cua/bin/show procs`, and move on.
 - NONCE in a check is a value you choose yourself at that moment (not one written here or in the

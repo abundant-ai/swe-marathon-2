@@ -47,16 +47,16 @@ DISPLAY=:1 xdpyinfo >/dev/null 2>&1 || { echo "[cua] desktop display did not sta
 # Nested screens, started with their launcher's first use (after the desktop's window manager).
 cat > /cua/bin/nested <<EOF
 #!/bin/sh
-# nested N TITLE X: start nested X server :N (titled TITLE, at x=X on the desktop) unless it runs
-n=\$1; title=\$2; x=\$3
+# nested N TITLE X [W H]: start nested X server :N (titled TITLE, at x=X on the desktop) unless it runs
+n=\$1; title=\$2; x=\$3; w=\${4:-${NW}}; h=\${5:-${NH}}
 export XAUTHORITY=/cua/x/root.xauth
 if ! DISPLAY=:\$n xdpyinfo >/dev/null 2>&1; then
   rm -rf "/tmp/.X\${n}-lock" "/tmp/.X11-unix/X\${n}"
-  DISPLAY=:1 setsid nohup Xephyr :\$n -screen ${NW}x${NH} -title "\$title" -auth /cua/x/server\$n.xauth \\
+  DISPLAY=:1 setsid nohup Xephyr :\$n -screen "\${w}x\${h}" -title "\$title" -auth /cua/x/server\$n.xauth \\
     -nolisten tcp -no-host-grab >/cua/x/xephyr\$n.log 2>&1 </dev/null &
   for _ in \$(seq 100); do DISPLAY=:\$n xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
-  w=\$(DISPLAY=:1 xdotool search --name "^\$title\\\$" | head -1)
-  [ -n "\$w" ] && DISPLAY=:1 xdotool windowmove "\$w" "\$x" 0
+  w_id=\$(DISPLAY=:1 xdotool search --name "^\$title\\\$" | head -1)
+  [ -n "\$w_id" ] && DISPLAY=:1 xdotool windowmove "\$w_id" "\$x" 0
 fi
 EOF
 cat > /cua/bin/run-submission <<EOF
@@ -73,6 +73,32 @@ cat > /cua/bin/run-reference <<'EOF'
 /cua/bin/nested 3 REFERENCE 800
 exec env -i PATH=/usr/bin:/bin DISPLAY=:3 XAUTHORITY=/cua/x/root.xauth HOME=/cua/home-ref \
   LC_ALL=C.UTF-8 LANG=C.UTF-8 /opt/gold/bin/openscad "$@"
+EOF
+cat > /cua/bin/run-submission-wide <<'EOF'
+#!/bin/sh
+# The submission on wide 1280x800 screen :2, with identical isolation to run-submission.
+/cua/bin/nested 2 SUBMISSION 0 1280 800
+exec /usr/bin/python3 -I /cua/bin/nonet.py setpriv --reuid=10001 --regid=10001 --clear-groups \
+  env -i PATH=/usr/bin:/bin DISPLAY=:2 XAUTHORITY=/cua/home-sub/.Xauthority HOME=/cua/home-sub \
+  LC_ALL=C.UTF-8 LANG=C.UTF-8 /app/rebuild/bin/openscad "$@"
+EOF
+cat > /cua/bin/run-reference-wide <<'EOF'
+#!/bin/sh
+# The reference on wide 1280x800 screen :3, with its own empty home.
+/cua/bin/nested 3 REFERENCE 0 1280 800
+exec env -i PATH=/usr/bin:/bin DISPLAY=:3 XAUTHORITY=/cua/x/root.xauth HOME=/cua/home-ref \
+  LC_ALL=C.UTF-8 LANG=C.UTF-8 /opt/gold/bin/openscad "$@"
+EOF
+cat > /cua/bin/raise-wide <<'EOF'
+#!/bin/sh
+# Bring the 1280x800 SUBMISSION or REFERENCE nested Xephyr screen unobscured to the front on :1.
+title=${1:-SUBMISSION}
+export XAUTHORITY=/cua/x/root.xauth
+w_id=$(DISPLAY=:1 xdotool search --name "^${title}$" | head -1)
+if [ -n "$w_id" ]; then
+  DISPLAY=:1 xdotool windowmove "$w_id" 0 0 windowraise "$w_id" windowactivate "$w_id" 2>/dev/null || true
+fi
+exit 0
 EOF
 cat > /cua/bin/reset <<'EOF'
 #!/bin/sh
@@ -119,7 +145,7 @@ exit 0
 EOF
 # The one command whose output the judge reads (show.py: both sides and whether they match).
 install -m 755 "$here/show.py" /cua/bin/show
-chmod 755 /cua/bin/nested /cua/bin/run-submission /cua/bin/run-reference /cua/bin/reset /cua/bin/activate
+chmod 755 /cua/bin/nested /cua/bin/run-submission /cua/bin/run-reference /cua/bin/run-submission-wide /cua/bin/run-reference-wide /cua/bin/raise-wide /cua/bin/reset /cua/bin/activate
 mkdir -p /logs/verifier/ux
 [ -n "${OPENSCAD_CUA_API_KEY:-}" ] || { echo "[cua] OPENSCAD_CUA_API_KEY is not set" >&2; exit 1; }
 # Trust the system CA bundle (including any sandbox TLS-proxy root CA) so httpx / pydantic-ai

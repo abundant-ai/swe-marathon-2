@@ -7,7 +7,7 @@ This session tests only the checks below; other sessions test the rest. Budget: 
 Setup for each criterion (each check's id starts with its criterion's id):
 - `customizer` (Customizer on a realistic model, with parameter sets): `enclosure.scad`, Window > Customizer in both. Hide the Editor dock or apply matched `View > View All` / zoom-out after default framing so the lid label and enclosure details are clearly visible at 796x836.
 - `two_d` (2D models: display, render, customizer text): `nameplate.scad`. Capture default F5 framing first, then hide the Editor dock or apply matched `View > View All` / zoom-out so the engraved text, ring groove and both edge holes are fully visible.
-- `animate` (Animation: panel, playback, stepping and frame dumps): `anim.scad`, Window > Animate.
+- `animate` (Animation: panel, playback, stepping and frame dumps): `anim.scad`, `Window > Animate`, then click the `Animate` tab in the bottom tab bar so the animation controls are visible (switch to the `Console` tab separately when copying playback echoes).
 """
 max_turns = 180
 
@@ -62,7 +62,7 @@ weight = 0.111111
 [[criterion]]
 id = "customizer.7"
 description = """
-[Customizer on a realistic model, with parameter sets. Setup: `enclosure.scad`, Window > Customizer in both.] Adding a parameter set named NONCE3 (a word you choose now) and saving writes `enclosure.json` next to the model in both, holding the set with the changed values (`/cua/bin/show file enclosure.json 60`).
+[Customizer on a realistic model, with parameter sets. Setup: `enclosure.scad`, Window > Customizer in both.] Keep the automatically created `New set 1` entry and use `+` to create a second named parameter set `NONCE3` (a word you choose now, e.g. `Cedar`) from the edited values, then save; both programs write `enclosure.json` next to the model holding both `New set 1` and `NONCE3` with the changed values (`/cua/bin/show file enclosure.json 60`).
 """
 type = "binary"
 weight = 0.111111
@@ -78,7 +78,7 @@ weight = 0.111111
 [[criterion]]
 id = "customizer.9"
 description = """
-[Customizer on a realistic model, with parameter sets. Setup: `enclosure.scad`, Window > Customizer in both.] Deleting the `NONCE3` parameter set and saving removes `NONCE3` from `enclosure.json` identically in both (`/cua/bin/show file enclosure.json 60`).
+[Customizer on a realistic model, with parameter sets. Setup: `enclosure.scad`, Window > Customizer in both.] With both `New set 1` and `NONCE3` present, select and delete the second parameter set (`NONCE3`) and save; `/cua/bin/show file enclosure.json 60` confirms only `NONCE3` disappears from `enclosure.json` while `New set 1` remains identically in both.
 """
 type = "binary"
 weight = 0.111111

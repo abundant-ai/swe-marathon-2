@@ -363,6 +363,8 @@ def deterministic(jobs: int, sub_xauth: Path, gold_xauth: Path) -> dict:
             str(GRADE / "gui-grade"),
             "--gen",
             str(tree / "gen"),
+            "--gold-bin",
+            GOLD,
             "--jobs",
             str(min(4, jobs)),
         ],
