@@ -2430,9 +2430,17 @@ MOD_FLAT_STD = (
     10.0  # max 5x5 per-channel std on smoothed other side for flat background
 )
 MOD_FEATURE_MIN_COMP = (
-    64  # minimum 8-connected component size for coherent low-contrast artwork
+    64  # minimum 8-connected component size for smoothed moderate-contrast artwork
 )
-MOD_FEATURE_MIN_TOTAL = 400  # minimum total coherent pixels across large components
+MOD_FEATURE_MIN_TOTAL = (
+    400  # minimum total coherent pixels across large smoothed components
+)
+THIN_FEATURE_MIN_COMP = (
+    24  # minimum 8-connected component size for native 1-2px moderate-contrast traces
+)
+THIN_FEATURE_MIN_TOTAL = (
+    300  # minimum total coherent pixels for native thin moderate-contrast traces
+)
 
 
 def _foreground_mask(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -2858,5 +2866,46 @@ def compare_image(eb: bytes, gb: bytes) -> str | None:
                     return (
                         f"image has extra coherent moderate-contrast features "
                         f"({n_large} pixels flat in reference)"
+                    )
+
+    # Bidirectional native-resolution connected moderate-contrast stroke check: catches
+    # thin (1.0-1.5 px) copper traces at compact render sizes (e.g. 480x270) whose single-
+    # pixel contrast (~35 levels) is attenuated below MOD_FEATURE_CONTRAST by 3x3 smoothing.
+    # Taking the minimum L-inf diff over a 5x5 (2 px) shift window is immune to independent
+    # +/-8 ray-tracer noise and 1-2 px AA/subpixel shifts while preserving full 1 px contrast.
+    raw_mod_bad = diff.max(axis=-1) > MOD_FEATURE_CONTRAST
+    if int(raw_mod_bad.sum()) >= THIN_FEATURE_MIN_TOTAL:
+        rys, rxs = np.nonzero(raw_mod_bad)
+        rpa = np.pad(comp_a, ((2, 2), (2, 2), (0, 0)), mode="edge")
+        rpb = np.pad(comp_b, ((2, 2), (2, 2), (0, 0)), mode="edge")
+        offsets = np.arange(5)
+        dy = np.repeat(offsets, 5)[None, :]
+        dx = np.tile(offsets, 5)[None, :]
+        rpy = rys[:, None] + dy
+        rpx = rxs[:, None] + dx
+        rpatch_a = rpa[rpy, rpx]
+        rpatch_b = rpb[rpy, rpx]
+        for is_missing_dir, center, other_patch in (
+            (True, comp_a[rys, rxs][:, None, :], rpatch_b),
+            (False, comp_b[rys, rxs][:, None, :], rpatch_a),
+        ):
+            min_diff_2px = np.abs(center - other_patch).max(axis=-1).min(axis=-1)
+            std_other = other_patch.std(axis=1).max(axis=-1)
+            is_thin = (min_diff_2px > MOD_FEATURE_CONTRAST) & (
+                std_other <= MOD_FLAT_STD
+            )
+            if int(is_thin.sum()) >= THIN_FEATURE_MIN_TOTAL:
+                thin_mask = np.zeros((h, w), dtype=bool)
+                thin_mask[rys[is_thin], rxs[is_thin]] = True
+                n_thin = _large_component_pixels(thin_mask, THIN_FEATURE_MIN_COMP)
+                if n_thin >= THIN_FEATURE_MIN_TOTAL:
+                    if is_missing_dir:
+                        return (
+                            f"image missing coherent thin moderate-contrast features "
+                            f"({n_thin} pixels flat in candidate)"
+                        )
+                    return (
+                        f"image has extra coherent thin moderate-contrast features "
+                        f"({n_thin} pixels flat in reference)"
                     )
     return None

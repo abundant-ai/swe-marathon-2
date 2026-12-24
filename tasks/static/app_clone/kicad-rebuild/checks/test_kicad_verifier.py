@@ -11300,3 +11300,132 @@ def test_aud005_compare_image_rejects_omitted_or_added_low_contrast_traces():
         np.asarray(aa1, np.int16) + 5 + rng2.integers(-8, 9, size=(640, 960, 3)), 0, 255
     ).astype(np.uint8)
     assert M.compare_image(pa1, _to_png(Image.fromarray(arr1_lit))) is None
+
+
+def test_aud005_thin_480x270_traces_rejected():
+    """AUD-005 (480x270 thin traces): 1.0, 1.25, 1.5, 2.0, 3.0, and 4.0 px moderate-contrast
+    copper traces (`#28662c` over `#12432c`) omitted or added at 480x270 (clean and 4x
+    supersampled + Lanczos + independent seeded ±4 noise) MUST FAIL in both directions, while
+    ±4/±8 noise, mild lighting, BOX vs LANCZOS AA, and 1-px trace shift MUST PASS."""
+    from PIL import Image, ImageDraw
+
+    def _to_png(im: Image.Image) -> bytes:
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        return buf.getvalue()
+
+    def _board_480(
+        traces: bool,
+        *,
+        width_px: float = 1.0,
+        scale: int = 4,
+        filt=Image.Resampling.LANCZOS,
+        x_shift: int = 0,
+    ) -> Image.Image:
+        w, h = 480 * scale, 270 * scale
+        im = Image.new("RGB", (w, h), "white")
+        d = ImageDraw.Draw(im)
+        d.rectangle((28 * scale, 28 * scale, 452 * scale, 242 * scale), "#12432c")
+        lw = max(1, round(width_px * scale))
+        for i in range(36):
+            x = 55 + i * 10
+            if traces:
+                tx = x + x_shift
+                d.line(
+                    (
+                        (tx * scale, 45 * scale),
+                        (tx * scale, 110 * scale),
+                        ((tx + 15) * scale, 130 * scale),
+                        ((tx + 15) * scale, 225 * scale),
+                    ),
+                    "#28662c",
+                    lw,
+                )
+            for u, v in ((x, 45), (x + 15, 225)):
+                d.ellipse(
+                    (
+                        (u - 4) * scale,
+                        (v - 4) * scale,
+                        (u + 4) * scale,
+                        (v + 4) * scale,
+                    ),
+                    "gold",
+                )
+        if scale > 1:
+            im = im.resize((480, 270), filt)
+        return im
+
+    # 1. Clean 1px traces at 480x270 -> MUST FAIL both directions.
+    clean1 = _to_png(_board_480(True, width_px=1.0, scale=1))
+    clean0 = _to_png(_board_480(False, width_px=1.0, scale=1))
+    assert M.compare_image(clean1, clean0) is not None
+    assert M.compare_image(clean0, clean1) is not None
+
+    # 2. 4x supersampled + Lanczos + independent seeded ±4 noise at 1.0..4.0 px -> MUST FAIL both ways.
+    rng0 = np.random.default_rng(22)
+    base0 = np.asarray(_board_480(False, width_px=1.0, scale=4), np.int16)
+    noisy0 = _to_png(
+        Image.fromarray(
+            np.clip(base0 + rng0.integers(-4, 5, size=base0.shape), 0, 255).astype(
+                np.uint8
+            )
+        )
+    )
+    for wpx in (1.0, 1.25, 1.5, 2.0, 3.0, 4.0):
+        rng1 = np.random.default_rng(11)
+        im1 = _board_480(True, width_px=wpx, scale=4)
+        arr1 = np.asarray(im1, np.int16)
+        noisy1 = _to_png(
+            Image.fromarray(
+                np.clip(arr1 + rng1.integers(-4, 5, size=arr1.shape), 0, 255).astype(
+                    np.uint8
+                )
+            )
+        )
+        assert M.compare_image(noisy1, noisy0) is not None
+        assert M.compare_image(noisy0, noisy1) is not None
+
+    # 3. Positive controls on 480x270 1.0px traces: ±4 noise, ±8 noise + 5 lighting,
+    #    BOX vs LANCZOS AA, and 1-px trace shift MUST ALL PASS.
+    im_ref = _board_480(True, width_px=1.0, scale=4, filt=Image.Resampling.LANCZOS)
+    im_box = _board_480(True, width_px=1.0, scale=4, filt=Image.Resampling.BOX)
+    im_shift1 = _board_480(
+        True, width_px=1.0, scale=4, filt=Image.Resampling.LANCZOS, x_shift=1
+    )
+    ref_png = _to_png(im_ref)
+    assert M.compare_image(ref_png, _to_png(im_box)) is None
+    assert M.compare_image(ref_png, _to_png(im_shift1)) is None
+
+    arr_ref = np.asarray(im_ref, np.int16)
+    n4_a = _to_png(
+        Image.fromarray(
+            np.clip(
+                arr_ref + np.random.default_rng(11).integers(-4, 5, size=arr_ref.shape),
+                0,
+                255,
+            ).astype(np.uint8)
+        )
+    )
+    n4_b = _to_png(
+        Image.fromarray(
+            np.clip(
+                arr_ref + np.random.default_rng(22).integers(-4, 5, size=arr_ref.shape),
+                0,
+                255,
+            ).astype(np.uint8)
+        )
+    )
+    assert M.compare_image(n4_a, n4_b) is None
+
+    n8_lit = _to_png(
+        Image.fromarray(
+            np.clip(
+                arr_ref
+                + 5
+                + np.random.default_rng(33).integers(-8, 9, size=arr_ref.shape),
+                0,
+                255,
+            ).astype(np.uint8)
+        )
+    )
+    assert M.compare_image(ref_png, n8_lit) is None
