@@ -1950,3 +1950,259 @@ def test_msh41_boundary_conformity_is_rotation_invariant():
         assert s_hnc is not None and s_hnc["valid"] is False, f"hex nonconf at {deg} deg unexpectedly passed"
         assert any("disconnected/non-conforming" in e for e in s_hnc["errors"])
 
+
+def test_imgcheck_rejects_ppm_and_jpeg_disguised_as_png(tmp_path):
+    import shutil
+    import subprocess
+
+    ref_p = tmp_path / "ref.png"
+    _write_rgb_png(ref_p, 32, 32, lambda x, y: (40, 120, 200) if (8 <= x < 24 and 8 <= y < 24) else (255, 255, 255))
+
+    # Binary PPM (P6) with identical pixels saved under a .png extension -> MUST FAIL
+    ppm_body = bytearray()
+    for y in range(32):
+        for x in range(32):
+            ppm_body.extend((40, 120, 200) if (8 <= x < 24 and 8 <= y < 24) else (255, 255, 255))
+    ppm_as_png = tmp_path / "ppm_wrong.png"
+    ppm_as_png.write_bytes(b"P6\n32 32\n255\n" + bytes(ppm_body))
+    rc_ppm, msg_ppm = inspect_tool.imgcheck_files(ppm_as_png, ref_p)
+    assert rc_ppm == 1 and "unreadable image" in msg_ppm
+
+    # JPEG with identical pixels saved under a .png extension -> MUST FAIL
+    if shutil.which("convert"):
+        jpg_src = tmp_path / "same.jpg"
+        subprocess.run(["convert", str(ref_p), str(jpg_src)], check=True)
+        jpg_as_png = tmp_path / "jpg_wrong.png"
+        jpg_as_png.write_bytes(jpg_src.read_bytes())
+        rc_jpg, msg_jpg = inspect_tool.imgcheck_files(jpg_as_png, ref_p)
+        assert rc_jpg == 1 and "unreadable image" in msg_jpg
+
+
+def test_msh41_rejects_internal_cavity_and_missing_interior_tet_while_preserving_valid_meshes():
+    # Build a 3x3x3 subdivided cube of positive-volume tetrahedra (each unit sub-cube split into 6 Kuhn tets)
+    # so the center sub-cube (1,1,1) has strictly interior tets with all 4 faces shared and no outer vertices.
+    n = 3
+    nodes: dict[tuple[int, int, int], int] = {}
+    coords: list[tuple[int, float, float, float]] = []
+    nid = 1
+    for ix in range(n + 1):
+        for iy in range(n + 1):
+            for iz in range(n + 1):
+                nodes[(ix, iy, iz)] = nid
+                coords.append((nid, float(ix), float(iy), float(iz)))
+                nid += 1
+
+    # 6 positive-volume tets decomposing [0,1]^3 consistently across shared faces (Kuhn triangulation)
+    kuhn_rel = [
+        ((0, 0, 0), (1, 0, 0), (1, 1, 0), (1, 1, 1)),
+        ((0, 0, 0), (1, 1, 0), (0, 1, 0), (1, 1, 1)),
+        ((0, 0, 0), (0, 1, 0), (0, 1, 1), (1, 1, 1)),
+        ((0, 0, 0), (0, 1, 1), (0, 0, 1), (1, 1, 1)),
+        ((0, 0, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1)),
+        ((0, 0, 0), (1, 0, 1), (1, 0, 0), (1, 1, 1)),
+    ]
+    all_tets: list[tuple[int, int, int, int]] = []
+    center_tet_indices: list[int] = []
+    for ix in range(n):
+        for iy in range(n):
+            for iz in range(n):
+                for rel in kuhn_rel:
+                    tet = tuple(nodes[(ix + dx, iy + dy, iz + dz)] for dx, dy, dz in rel)
+                    if (ix, iy, iz) == (1, 1, 1):
+                        center_tet_indices.append(len(all_tets))
+                    all_tets.append(tet)
+
+    # Extract exact outer boundary triangles (volume faces with incidence 1)
+    from collections import Counter
+    fc: Counter[tuple[int, int, int]] = Counter()
+    for t in all_tets:
+        for f in ((0, 1, 2), (0, 1, 3), (1, 2, 3), (0, 2, 3)):
+            fc[tuple(sorted((t[f[0]], t[f[1]], t[f[2]])))] += 1
+    outer_tris = [k for k, c in fc.items() if c == 1]
+
+    def build_cube_msh(tets_list, tris_list):
+        lines = [
+            "$MeshFormat", "4.1 0 8", "$EndMeshFormat",
+            "$Nodes", f"1 {len(coords)} 1 {len(coords)}", f"3 1 0 {len(coords)}",
+            *[str(k) for k, *_ in coords],
+            *[f"{x} {y} {z}" for _, x, y, z in coords],
+            "$EndNodes",
+        ]
+        blocks = []
+        eid = 1
+        if tris_list:
+            b = [f"2 1 2 {len(tris_list)}"]
+            for tri in tris_list:
+                b.append(f"{eid} {tri[0]} {tri[1]} {tri[2]}")
+                eid += 1
+            blocks.append(b)
+        b3 = [f"3 1 4 {len(tets_list)}"]
+        for tet in tets_list:
+            b3.append(f"{eid} {tet[0]} {tet[1]} {tet[2]} {tet[3]}")
+            eid += 1
+        blocks.append(b3)
+        total_e = eid - 1
+        lines += ["$Elements", f"{len(blocks)} {total_e} 1 {total_e}"]
+        for blk in blocks:
+            lines.extend(blk)
+        lines.append("$EndElements")
+        return ("\n".join(lines) + "\n").encode()
+
+    # 1. Complete closed solid with full 2D boundary shell -> VALID
+    assert inspect_tool._msh41_summary(build_cube_msh(all_tets, outer_tris))["valid"] is True
+
+    # 2. Deleting a strictly interior tet from closed solid -> INVALID
+    del_idx = center_tet_indices[0]
+    tets_missing_one = all_tets[:del_idx] + all_tets[del_idx + 1:]
+    s_closed_hole = inspect_tool._msh41_summary(build_cube_msh(tets_missing_one, outer_tris))
+    assert s_closed_hole is not None and s_closed_hole["valid"] is False
+    assert any("missing from closed 2D boundary surfaces" in e for e in s_closed_hole["errors"])
+
+    # 3. Deleting the same strictly interior tet when NO 2D surfaces (or only partial z=0 surface) exist -> INVALID
+    assert inspect_tool._msh41_summary(build_cube_msh(all_tets, []))["valid"] is True
+    s_nosurf_hole = inspect_tool._msh41_summary(build_cube_msh(tets_missing_one, []))
+    assert s_nosurf_hole is not None and s_nosurf_hole["valid"] is False
+    assert any("undeclared internal cavity" in e for e in s_nosurf_hole["errors"])
+
+    z0_tris = [t for t in outer_tris if all(coords[nid_ - 1][3] == 0.0 for nid_ in t)]
+    assert inspect_tool._msh41_summary(build_cube_msh(all_tets, z0_tris))["valid"] is True
+    s_partial_hole = inspect_tool._msh41_summary(build_cube_msh(tets_missing_one, z0_tris))
+    assert s_partial_hole is not None and s_partial_hole["valid"] is False
+    assert any("undeclared internal cavity" in e for e in s_partial_hole["errors"])
+
+    # 4. Valid intentional hollow solid (center 1x1x1 sub-cube removed WITH its inner 2D cavity surfaces declared) -> VALID
+    hollow_tets = [t for idx, t in enumerate(all_tets) if idx not in set(center_tet_indices)]
+    hfc: Counter[tuple[int, int, int]] = Counter()
+    for t in hollow_tets:
+        for f in ((0, 1, 2), (0, 1, 3), (1, 2, 3), (0, 2, 3)):
+            hfc[tuple(sorted((t[f[0]], t[f[1]], t[f[2]])))] += 1
+    hollow_all_bnd_tris = [k for k, c in hfc.items() if c == 1]
+    assert inspect_tool._msh41_summary(build_cube_msh(hollow_tets, hollow_all_bnd_tris))["valid"] is True
+
+    # 5. All 23 valid harvest ASCII MSH 4.1 files STILL pass 100%, while deleting an interior tet from
+    #    a 3D harvest mesh (mshread_topo_41a/in.msh) is rejected!
+    harvest_root = Path(__file__).resolve().parents[1] / "tests/verifier/harvest"
+    invalid_names = {"msh41_bad_entities", "msh41_truncated_nodes", "msh41_unknown_node"}
+    checked = 0
+    for p in sorted(harvest_root.rglob("*.msh")):
+        data = p.read_bytes()
+        if not data.startswith((b"$MeshFormat\n4.1 0 ", b"$MeshFormat\r\n4.1 0 ")):
+            continue
+        s = inspect_tool._msh41_summary(data)
+        if p.parent.name in invalid_names:
+            assert s is not None and s["valid"] is False
+        else:
+            assert s is not None and s["valid"] is True, f"{p}: {s}"
+            checked += 1
+    assert checked == 23
+
+    topo_p = harvest_root / "features/io/mshread_topo_41a/in.msh"
+    topo_parsed = inspect_tool._parse_msh41_full(topo_p.read_bytes())
+    t3 = topo_parsed["elements_by_dim"][3]
+    tfc: Counter[tuple[int, int, int]] = Counter()
+    for _et, ns in t3:
+        for f in ((0, 1, 2), (0, 1, 3), (1, 2, 3), (0, 2, 3)):
+            tfc[tuple(sorted((ns[f[0]], ns[f[1]], ns[f[2]])))] += 1
+    interior_tet_ns = next(
+        ns for _et, ns in t3 if all(tfc[tuple(sorted((ns[f[0]], ns[f[1]], ns[f[2]])))] == 2 for f in ((0, 1, 2), (0, 1, 3), (1, 2, 3), (0, 2, 3)))
+    )
+    # Remove that interior tet from the file text (updating $Elements header and owning block count)
+    topo_lines = topo_p.read_text().splitlines()
+    target_toks = [str(v) for v in interior_tet_ns]
+    el_start = topo_lines.index("$Elements")
+    el_end = topo_lines.index("$EndElements")
+    eh = topo_lines[el_start + 1].split()
+    eh[1] = str(int(eh[1]) - 1)
+    rebuilt_el = ["$Elements", " ".join(eh)]
+    j = el_start + 2
+    removed = False
+    while j < el_end:
+        bp = topo_lines[j].split()
+        cnt = int(bp[3])
+        block_rows = topo_lines[j + 1 : j + 1 + cnt]
+        j += 1 + cnt
+        new_rows = []
+        for row in block_rows:
+            rtoks = row.split()
+            if not removed and int(bp[0]) == 3 and len(rtoks) == 5 and rtoks[1:] == target_toks:
+                removed = True
+                continue
+            new_rows.append(row)
+        bp[3] = str(len(new_rows))
+        rebuilt_el.append(" ".join(bp))
+        rebuilt_el.extend(new_rows)
+    rebuilt_el.append("$EndElements")
+    assert removed
+    mutated_topo = topo_lines[:el_start] + rebuilt_el + topo_lines[el_end + 1:]
+    s_topo_del = inspect_tool._msh41_summary(("\n".join(mutated_topo) + "\n").encode())
+    assert s_topo_del is not None and s_topo_del["valid"] is False
+    assert any("internal cavity" in e or "non-manifold" in e for e in s_topo_del["errors"])
+
+
+def test_xcheck_rejects_wrong_abaqus_physics_types_and_accepts_gmsh_inp_types(tmp_path):
+    msh_p = tmp_path / "tet_tri_line.msh"
+    msh_p.write_text(
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+        "$Elements\n3 3 1 3\n"
+        "1 1 1 1\n1 1 2\n"
+        "2 1 2 1\n2 1 2 3\n"
+        "3 1 4 1\n3 1 2 3 4\n"
+        "$EndElements\n"
+    )
+    inp_nodes = "*NODE\n1, 0, 0, 0\n2, 1, 0, 0\n3, 0, 1, 0\n4, 0, 0, 1\n"
+
+    # Valid Gmsh structural Abaqus codes (T3D2/B31, CPS3/S3, C3D4) -> PASS
+    for line_t, tri_t in (("T3D2", "CPS3"), ("B31", "S3")):
+        inp_ok = tmp_path / f"ok_{line_t}_{tri_t}.inp"
+        inp_ok.write_text(
+            inp_nodes
+            + f"*ELEMENT, type={line_t}\n1, 1, 2\n"
+            + f"*ELEMENT, type={tri_t}\n2, 1, 2, 3\n"
+            + "*ELEMENT, type=C3D4\n3, 1, 2, 3, 4\n"
+        )
+        rc, msg = inspect_tool.xcheck_files(msh_p, inp_ok)
+        assert rc == 0 and "OK: xcheck passed" in msg
+
+    # Heat-transfer DC3D4 replacing C3D4 -> FAIL
+    inp_dc3d4 = tmp_path / "dc3d4.inp"
+    inp_dc3d4.write_text(
+        inp_nodes
+        + "*ELEMENT, type=T3D2\n1, 1, 2\n"
+        + "*ELEMENT, type=CPS3\n2, 1, 2, 3\n"
+        + "*ELEMENT, type=DC3D4\n3, 1, 2, 3, 4\n"
+    )
+    rc_dc, msg_dc = inspect_tool.xcheck_files(msh_p, inp_dc3d4)
+    assert rc_dc == 1 and "incompatible .inp element type 'DC3D4' for MSH type 4" in msg_dc
+
+    # Heat-transfer DS3 replacing CPS3 -> FAIL
+    inp_ds3 = tmp_path / "ds3.inp"
+    inp_ds3.write_text(
+        inp_nodes
+        + "*ELEMENT, type=T3D2\n1, 1, 2\n"
+        + "*ELEMENT, type=DS3\n2, 1, 2, 3\n"
+        + "*ELEMENT, type=C3D4\n3, 1, 2, 3, 4\n"
+    )
+    rc_ds, msg_ds = inspect_tool.xcheck_files(msh_p, inp_ds3)
+    assert rc_ds == 1 and "incompatible .inp element type 'DS3' for MSH type 2" in msg_ds
+
+    # Quadratic tet10 (MSH type 11): C3D10 passes, heat-transfer DC3D10 fails
+    msh_o2 = tmp_path / "tet10.msh"
+    msh_o2.write_bytes(_make_o2_tet_msh(include_tri=False))
+    o2_coords = [
+        (1, 0.0, 0.0, 0.0), (2, 1.0, 0.0, 0.0), (3, 0.0, 1.0, 0.0), (4, 0.0, 0.0, 1.0),
+        (5, 0.5, 0.0, 0.0), (6, 0.5, 0.5, 0.0), (7, 0.0, 0.5, 0.0),
+        (8, 0.0, 0.0, 0.5), (9, 0.0, 0.5, 0.5), (10, 0.5, 0.0, 0.5),
+    ]
+    o2_nodes_txt = "*NODE\n" + "\n".join(f"{k}, {x}, {y}, {z}" for k, x, y, z in o2_coords) + "\n"
+    inp_c3d10 = tmp_path / "c3d10.inp"
+    inp_c3d10.write_text(o2_nodes_txt + "*ELEMENT, type=C3D10\n1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10\n")
+    assert inspect_tool.xcheck_files(msh_o2, inp_c3d10)[0] == 0
+
+    inp_dc3d10 = tmp_path / "dc3d10.inp"
+    inp_dc3d10.write_text(o2_nodes_txt + "*ELEMENT, type=DC3D10\n1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10\n")
+    rc_dc10, msg_dc10 = inspect_tool.xcheck_files(msh_o2, inp_dc3d10)
+    assert rc_dc10 == 1 and "incompatible .inp element type 'DC3D10' for MSH type 11" in msg_dc10
+
+

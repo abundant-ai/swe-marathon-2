@@ -607,6 +607,184 @@ def _elem_measure(etype: int, ns: list[int], nodes: dict[int, tuple[float, float
     return 0.0
 
 
+def _check_3d_volume_cavities(
+    elements_3d: list[tuple[int, list[int]]],
+    surf_elems_with_ent: list[tuple[int, int, list[int]]],
+    nodes: dict[int, tuple[float, float, float]],
+    errors: list[str],
+) -> None:
+    """Validate 3D volume face incidence, closed 2D boundary completeness, and absence of undeclared internal cavities."""
+    n = len(elements_3d)
+    if n == 0:
+        return
+    parent = list(range(n))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+
+    vol_face_counts: dict[tuple[int, ...], int] = {}
+    face_owner: dict[tuple[int, ...], int] = {}
+    face_orient: dict[tuple[int, ...], tuple[int, ...]] = {}
+
+    for idx, (etype, ns) in enumerate(elements_3d):
+        faces = _ELEM_FACES.get(etype)
+        if not faces:
+            continue
+        corner_ids = {ns[k] for f in faces for k in f}
+        inv_c = 1.0 / len(corner_ids)
+        cex = sum(nodes[nid][0] for nid in corner_ids) * inv_c
+        cey = sum(nodes[nid][1] for nid in corner_ids) * inv_c
+        cez = sum(nodes[nid][2] for nid in corner_ids) * inv_c
+        for f in faces:
+            ord_f = tuple(ns[k] for k in f)
+            key_f = tuple(sorted(ord_f))
+            cnt = vol_face_counts.get(key_f, 0) + 1
+            vol_face_counts[key_f] = cnt
+            prev = face_owner.get(key_f)
+            if prev is None:
+                face_owner[key_f] = idx
+                # Orient face outward from this 3D element for divergence-theorem cavity volume
+                p0, p1, p2 = nodes[ord_f[0]], nodes[ord_f[1]], nodes[ord_f[2]]
+                ax, ay, az = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+                bx, by, bz = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
+                nx = ay * bz - az * by
+                ny = az * bx - ax * bz
+                nz = ax * by - ay * bx
+                nf = len(ord_f)
+                fcx = sum(nodes[nid][0] for nid in ord_f) / nf
+                fcy = sum(nodes[nid][1] for nid in ord_f) / nf
+                fcz = sum(nodes[nid][2] for nid in ord_f) / nf
+                if nx * (fcx - cex) + ny * (fcy - cey) + nz * (fcz - cez) < 0.0:
+                    ord_f = ord_f[::-1]
+                face_orient[key_f] = ord_f
+            else:
+                union(prev, idx)
+
+    over_shared = sum(1 for c in vol_face_counts.values() if c > 2)
+    if over_shared > 0:
+        errors.append(
+            f"3D volume mesh has {over_shared} non-manifold/overlapping face(s) shared by >2 elements"
+        )
+
+    surf_faces_by_key: dict[tuple[int, ...], tuple[int, ...]] = {}
+    for _etag_ent, etype, ns in surf_elems_with_ent:
+        nc = _SURF_CORNER_COUNT.get(etype)
+        if nc is not None and len(ns) >= nc:
+            ord_s = tuple(ns[:nc])
+            surf_faces_by_key[tuple(sorted(ord_s))] = ord_s
+
+    comp_exposed: dict[int, list[tuple[int, ...]]] = {}
+    for key_f, cnt in vol_face_counts.items():
+        if cnt == 1:
+            comp_exposed.setdefault(find(face_owner[key_f]), []).append(key_f)
+
+    def _tet_origin_vol(
+        o: tuple[float, float, float],
+        p0: tuple[float, float, float],
+        p1: tuple[float, float, float],
+        p2: tuple[float, float, float],
+    ) -> float:
+        ax, ay, az = p0[0] - o[0], p0[1] - o[1], p0[2] - o[2]
+        bx, by, bz = p1[0] - o[0], p1[1] - o[1], p1[2] - o[2]
+        cx, cy, cz = p2[0] - o[0], p2[1] - o[1], p2[2] - o[2]
+        return (ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)) / 6.0
+
+    for exp_keys in comp_exposed.values():
+        # 1. Bidirectional check: when 2D surface elements on this component's exposed boundary form
+        # a closed 2D shell (zero open edges), every exposed 3D volume face must be covered.
+        exp_surf_keys = [k for k in exp_keys if k in surf_faces_by_key]
+        if exp_surf_keys:
+            surf_edges: dict[tuple[int, int], int] = {}
+            for k in exp_surf_keys:
+                ord_s = surf_faces_by_key[k]
+                nf = len(ord_s)
+                for j in range(nf):
+                    u, v = ord_s[j], ord_s[(j + 1) % nf]
+                    ekey = (u, v) if u < v else (v, u)
+                    surf_edges[ekey] = surf_edges.get(ekey, 0) + 1
+            if surf_edges and all(ec >= 2 for ec in surf_edges.values()):
+                uncovered = len(exp_keys) - len(exp_surf_keys)
+                if uncovered > 0:
+                    errors.append(
+                        f"3D volume mesh has {uncovered} exposed face(s) missing from closed 2D "
+                        f"boundary surfaces (internal cavity or missing volume elements)"
+                    )
+                    continue
+
+        # 2. Even with partial or no 2D surfaces, detect undeclared internal cavities and
+        # non-manifold exposed cavity edges (e.g. a deleted interior tet touching an outer edge).
+        exp_edge_to_faces: dict[tuple[int, int], list[int]] = {}
+        for fidx, k in enumerate(exp_keys):
+            ord_f = face_orient[k]
+            nf = len(ord_f)
+            for j in range(nf):
+                u, v = ord_f[j], ord_f[(j + 1) % nf]
+                ekey = (u, v) if u < v else (v, u)
+                exp_edge_to_faces.setdefault(ekey, []).append(fidx)
+
+        nm_edges = sum(
+            1
+            for fidxs in exp_edge_to_faces.values()
+            if len(fidxs) > 2 and any(exp_keys[j] not in surf_faces_by_key for j in fidxs)
+        )
+        if nm_edges > 0:
+            errors.append(
+                f"3D volume mesh has {nm_edges} non-manifold exposed boundary edge(s) "
+                f"(internal cavity or missing interior element)"
+            )
+
+        nf_exp = len(exp_keys)
+        eparent = list(range(nf_exp))
+
+        def efind(x: int) -> int:
+            while eparent[x] != x:
+                eparent[x] = eparent[eparent[x]]
+                x = eparent[x]
+            return x
+
+        for fidxs in exp_edge_to_faces.values():
+            r0 = efind(fidxs[0])
+            for j in fidxs[1:]:
+                rj = efind(j)
+                if r0 != rj:
+                    eparent[rj] = r0
+
+        exp_comps: dict[int, list[tuple[int, ...]]] = {}
+        for fidx, k in enumerate(exp_keys):
+            exp_comps.setdefault(efind(fidx), []).append(k)
+
+        if len(exp_comps) > 1:
+            xs = [nodes[nid][0] for k in exp_keys for nid in k]
+            ys = [nodes[nid][1] for k in exp_keys for nid in k]
+            zs = [nodes[nid][2] for k in exp_keys for nid in k]
+            cdiag = max(1e-9, math.dist((min(xs), min(ys), min(zs)), (max(xs), max(ys), max(zs))))
+            vol_tol = 1e-12 * (cdiag ** 3)
+            for ec_keys in exp_comps.values():
+                if any(k in surf_faces_by_key for k in ec_keys):
+                    continue
+                origin = nodes[face_orient[ec_keys[0]][0]]
+                svol = 0.0
+                for k in ec_keys:
+                    ord_f = face_orient[k]
+                    if len(ord_f) == 3:
+                        svol += _tet_origin_vol(origin, nodes[ord_f[0]], nodes[ord_f[1]], nodes[ord_f[2]])
+                    elif len(ord_f) == 4:
+                        svol += _tet_origin_vol(origin, nodes[ord_f[0]], nodes[ord_f[1]], nodes[ord_f[2]])
+                        svol += _tet_origin_vol(origin, nodes[ord_f[0]], nodes[ord_f[2]], nodes[ord_f[3]])
+                if svol < -vol_tol:
+                    errors.append(
+                        f"3D volume mesh has undeclared internal cavity ({len(ec_keys)} exposed interior face(s))"
+                    )
+
+
 def _count_face_components(elements: list[tuple[int, list[int]]]) -> int:
     """Count face-connected components (or edge-connected for 2D) among a list of (etype, nodes)."""
     n = len(elements)
@@ -1228,6 +1406,9 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                         f"node coordinates without sharing node tags"
                     )
 
+    if elements_by_dim.get(3):
+        _check_3d_volume_cavities(elements_by_dim[3], surf_elems_with_ent, nodes, errors)
+
     # Partition ownership & connectivity check on highest-dimension elements
     part_elem_counts: dict[int, int] = {}
     part_balance_ratio: float | None = None
@@ -1325,6 +1506,43 @@ _UNV_ARITY: dict[int, int] = {
 # quads (type 10 -> M3D9), and 27-node hexes (type 12 -> C3D27) are supported in INP only.
 _MSH_EXPORTABLE_INP: set[int] = {1, 8, 2, 9, 3, 10, 16, 4, 11, 5, 12, 17, 6, 18, 7, 19}
 _MSH_EXPORTABLE_UNV: set[int] = {1, 8, 2, 9, 3, 16, 4, 11, 5, 17, 6, 18}
+
+# Official Gmsh 4.15.2 M*.h::getStringForINP() Abaqus element codes (plus structural 1D/2D
+# clean-room equivalents; rejects wrong-physics codes like heat-transfer DC3D4/DC3D10/DS3/DS4
+# or reduced-integration C3D8R/C3D20R).
+_MSH_TO_INP_TYPES: dict[int, frozenset[str]] = {
+    1: frozenset({"T3D2", "B31"}),
+    8: frozenset({"T3D3", "B32"}),
+    2: frozenset({"CPS3", "S3"}),
+    9: frozenset({"CPS6", "S6", "STRI65"}),
+    3: frozenset({"CPS4", "S4"}),
+    10: frozenset({"M3D9"}),
+    16: frozenset({"CPS8", "S8"}),
+    4: frozenset({"C3D4"}),
+    11: frozenset({"C3D10"}),
+    5: frozenset({"C3D8"}),
+    12: frozenset({"C3D27"}),
+    17: frozenset({"C3D20"}),
+    6: frozenset({"C3D6"}),
+    18: frozenset({"C3D15"}),
+    7: frozenset({"C3D5"}),
+    19: frozenset({"C3D13"}),
+}
+
+_MSH_TO_UNV_TYPES: dict[int, frozenset[int]] = {
+    1: frozenset({11, 21}),
+    8: frozenset({22, 24}),
+    2: frozenset({41, 91}),
+    9: frozenset({42, 92}),
+    3: frozenset({44, 94}),
+    16: frozenset({45, 95}),
+    4: frozenset({111}),
+    11: frozenset({118}),
+    5: frozenset({115}),
+    17: frozenset({116}),
+    6: frozenset({112}),
+    18: frozenset({113}),
+}
 
 
 def _parse_inp_full(path: Path) -> dict:
@@ -1685,6 +1903,7 @@ def xcheck_files(path_msh: Path, path_other: Path) -> tuple[int, str]:
     msh_by_dim: dict[int, list[tuple[int, list[int]]]] = msh["elements_by_dim"]
     msh_req_by_dim: dict[int, Counter[tuple[int, ...]]] = {}
     msh_all_by_dim: dict[int, Counter[tuple[int, ...]]] = {}
+    msh_type_by_key: dict[tuple[int, tuple[int, ...]], int] = {}
     for d in (1, 2, 3):
         elist = msh_by_dim.get(d, [])
         if not elist:
@@ -1693,6 +1912,8 @@ def xcheck_files(path_msh: Path, path_other: Path) -> tuple[int, str]:
             tuple(sorted(ns)) for etype, ns in elist if etype in exportable_types
         )
         all_c: Counter[tuple[int, ...]] = Counter(tuple(sorted(ns)) for _, ns in elist)
+        for etype, ns in elist:
+            msh_type_by_key[(d, tuple(sorted(ns)))] = etype
         if req_c:
             msh_req_by_dim[d] = req_c
         if all_c:
@@ -1700,6 +1921,7 @@ def xcheck_files(path_msh: Path, path_other: Path) -> tuple[int, str]:
 
     other_by_dim: dict[int, Counter[tuple[int, ...]]] = {d: Counter() for d in (1, 2, 3)}
     unmatched_elems = 0
+    bad_elem_types: Counter[tuple[str, int]] = Counter()
     for etype, ns in other["elements"]:
         mapped = tuple(sorted(node_map[nid] for nid in ns))
         edim = _inp_elem_dim(etype, len(ns)) if ext == ".inp" else _unv_elem_dim(etype)
@@ -1707,6 +1929,17 @@ def xcheck_files(path_msh: Path, path_other: Path) -> tuple[int, str]:
             unmatched_elems += 1
         else:
             other_by_dim[edim][mapped] += 1
+            msh_et = msh_type_by_key.get((edim, mapped))
+            if msh_et is not None:
+                if ext == ".inp":
+                    et_up = etype.upper()
+                    allowed_inp = _MSH_TO_INP_TYPES.get(msh_et)
+                    if allowed_inp is not None and et_up not in allowed_inp:
+                        bad_elem_types[(et_up, msh_et)] += 1
+                else:
+                    allowed_unv = _MSH_TO_UNV_TYPES.get(msh_et)
+                    if allowed_unv is not None and etype not in allowed_unv:
+                        bad_elem_types[(str(etype), msh_et)] += 1
 
     dim_failures: list[str] = []
     dim_ok_parts: list[str] = []
@@ -1728,12 +1961,24 @@ def xcheck_files(path_msh: Path, path_other: Path) -> tuple[int, str]:
         else:
             dim_ok_parts.append(f"dim-{d}={sum(oth_c.values())}")
 
+    if bad_elem_types:
+        for (got_t, msh_et), cnt in sorted(bad_elem_types.items()):
+            exp_set = (
+                sorted(_MSH_TO_INP_TYPES.get(msh_et, ()))
+                if ext == ".inp"
+                else sorted(str(v) for v in _MSH_TO_UNV_TYPES.get(msh_et, ()))
+            )
+            dim_failures.append(
+                f"  incompatible {ext} element type {got_t!r} for MSH type {msh_et} "
+                f"({cnt} element(s); expected {'/'.join(exp_set)})"
+            )
+
     if unmatched_elems or dim_failures:
         details = "\n".join(dim_failures)
         if details:
             details += "\n"
         return 1, (
-            f"DIFF: xcheck connectivity mismatch between {path_msh.name} and {path_other.name}\n"
+            f"DIFF: xcheck connectivity/type mismatch between {path_msh.name} and {path_other.name}\n"
             f"  unmatched_{ext}_elements: {unmatched_elems}\n"
             f"{details}"
             f"  msh_nodes={len(msh_nodes)}, {ext}_nodes={len(other_nodes)}\n"
@@ -1960,18 +2205,28 @@ def _decode_png_pure(
 def _decode_image_rgb(
     path: Path,
     bg: tuple[int, int, int] = (255, 255, 255),
+    require_png: bool = False,
 ) -> tuple[int, int, bytes] | None:
     data = path.read_bytes()
-    if data.startswith(b"\x89PNG\r\n\x1a\n") and not _validate_png_chunks(data):
+    is_png = require_png or path.suffix.lower() == ".png"
+    if is_png:
+        if not data.startswith(b"\x89PNG\r\n\x1a\n") or not _validate_png_chunks(data):
+            return None
+    elif data.startswith(b"\x89PNG\r\n\x1a\n") and not _validate_png_chunks(data):
         return None
     res = _decode_png_pure(data, bg=bg)
     if res is not None:
         return res
     try:
-        id_r = subprocess.run(["identify", "-format", "%w %h\n", str(path)], capture_output=True, text=True, timeout=30)
+        id_r = subprocess.run(["identify", "-format", "%m %w %h\n", str(path)], capture_output=True, text=True, timeout=30)
         if id_r.returncode != 0:
             return None
-        w, h = map(int, id_r.stdout.strip().splitlines()[0].split())
+        parts = id_r.stdout.strip().splitlines()[0].split()
+        if len(parts) != 3:
+            return None
+        fmt, w, h = parts[0].upper(), int(parts[1]), int(parts[2])
+        if is_png and not fmt.startswith("PNG"):
+            return None
         bg_s = f"rgb({bg[0]},{bg[1]},{bg[2]})"
         cv_r = subprocess.run(
             ["convert", str(path), "-background", bg_s, "-alpha", "remove", "-depth", "8", "rgb:-"],
@@ -2088,12 +2343,13 @@ def imgcheck_files(path_sub: Path, path_ref: Path) -> tuple[int, str]:
         ]
         return tuple(sorted(c[ch] for c in corners)[1] for ch in range(3))  # type: ignore[return-value]
 
-    dec_b = _decode_image_rgb(path_ref)
+    require_png = path_sub.suffix.lower() == ".png" or path_ref.suffix.lower() == ".png"
+    dec_b = _decode_image_rgb(path_ref, require_png=require_png)
     if dec_b is None:
         return 1, "DIFF: imgcheck failed — unreadable image (sub=False, ref=False)\n"
     wb, hb, rgbb = dec_b
     bgb = bg_color(rgbb, wb, hb)
-    dec_a = _decode_image_rgb(path_sub, bg=bgb)
+    dec_a = _decode_image_rgb(path_sub, bg=bgb, require_png=require_png)
     if dec_a is None:
         return 1, "DIFF: imgcheck failed — unreadable image (sub=False, ref=True)\n"
     wa, ha, rgba = dec_a

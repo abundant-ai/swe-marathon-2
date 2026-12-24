@@ -64,8 +64,10 @@ average, max) and valid matching (or, for an independent clean-room 3D mesher, c
 quality numbers in both; (2) its Plot button for the first measure (the same in both) adds the same
 post-processing view (name, X-Y plot type, valid range on its scale) in both; (3) Mesh > Optimize 3D
 (Netgen) in the tree runs and updates the mesh (matching the reference, or for an independent
-clean-room 3D optimizer maintaining/improving minimum and average quality without corrupting the
-mesh).
+clean-room 3D optimizer improving primary SICN quality—minimum and/or average—and overall average
+quality while keeping all quality measures valid and positive without corrupting the mesh; small
+secondary-measure tradeoffs such as a modest decrease in minimum gamma while SICN and averages
+improve are allowed, just as the reference Netgen optimizer itself can exhibit).
 
 Steps, the same in both programs: start both on `bracket.step`; Tools > Options > Mesh > General:
 Element size factor = {P:size_factor}, Enter; Mesh > 3D once in each; Tools > Statistics, press

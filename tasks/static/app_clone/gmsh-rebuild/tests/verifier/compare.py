@@ -102,8 +102,27 @@ def _mask_program_path(m: re.Match) -> bytes:
     return prefix + b"GMSH_PREFIX/gmsh" + tail[exe_end:]
 
 
-MASKS = [
+_DQUOTE = re.compile(rb'"(?:\\[^\r\n]|[^"\\\r\n])*"')
+
+# Generic timing/memory/date/header masks applied ONLY outside double-quoted strings so
+# user-visible quoted physical names or labels like "1s", "2s", "Memory 12 MB", "CreationDate"
+# are never rewritten to match different strings.
+_UNQUOTED_MASKS = [
     (re.compile(rb"\((Wall|CPU)[^)]*\)"), b"(TIME)"),
+    (re.compile(rb"\b\d+(\.\d+)?(e[-+]?\d+)? ?s(econds)?\b"), b"Ns"),
+    # memory figures change from run to run: mask memory sizes, addresses and leading memory
+    # numbers without clobbering unrelated trailing counts or words
+    (re.compile(rb"([Mm]emory)([^\n]*)"), _mask_memory_line),
+    (re.compile(rb"\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d [\d:]{8} \d{4}\b"), b"DATE"),
+    (re.compile(rb"\b\d+(?:\.\d*)?(?:e[-+]?\d+)? sec\.?"), b"N sec"),             # "created in 0.03 sec."
+    (re.compile(rb"\(\d+(\.\d+)? [A-Za-z]+/s\)"), b"(RATE)"),           # "(379384 tets/s)"
+    (re.compile(rb"CreationDate[^\n]*"), b"CreationDate MASKED"),        # SVG, PDF, EPS/PS headers
+    (re.compile(rb"(Build date|Build host|Packager|Packaged by|Build options)\s*:[^\n]*"), rb"\1 : MASKED"),
+]
+
+# Anchored banners, STEP headers, explicit key-value options, and path rules that intentionally
+# operate across quotes or whole lines.
+_GLOBAL_MASKS = [
     (
         re.compile(
             rb"(^Info\s*:\s*(?:Started|Stopped) on )"
@@ -113,18 +132,11 @@ MASKS = [
         ),
         rb"\1DATE",
     ),
-    (re.compile(rb"\b\d+(\.\d+)?(e[-+]?\d+)? ?s(econds)?\b"), b"Ns"),
-    # memory figures change from run to run: mask memory sizes, addresses and leading memory
-    # numbers without clobbering unrelated trailing counts or words
-    (re.compile(rb"([Mm]emory)([^\n]*)"), _mask_memory_line),
-    (re.compile(rb"\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d [\d:]{8} \d{4}\b"), b"DATE"),
     (re.compile(rb"/(?:private/var/folders/[^/]+/[^/]+/T|tmp)/tmp[._]?\w+"), b"/tmp/X"),
     # STEP FILE_NAME: normalize only argument 1 (file path/name) and argument 2 (timestamp),
     # preserving author, organization, preprocessor version, originating system and authorization
     (re.compile(rb"(FILE_NAME\s*\(\s*)" + _STEP_STR + rb"(\s*,\s*)" + _STEP_STR + rb"(\s*,.*?\)\s*;)", re.S),
      rb"\1'PATH'\2'DATE'\3"),
-    (re.compile(rb"\b\d+(?:\.\d*)?(?:e[-+]?\d+)? sec\.?"), b"N sec"),             # "created in 0.03 sec."
-    (re.compile(rb"\(\d+(\.\d+)? [A-Za-z]+/s\)"), b"(RATE)"),           # "(379384 tets/s)"
     (
         re.compile(
             rb"(^Info\s*:\s*t(?:EmptyMesh|VerifyBnd|BndRecovery|ConvertMesh|Refine|Optimize|Init|Tet|Delaunay|Color|Opt)\s*=\s*)"
@@ -133,8 +145,6 @@ MASKS = [
         ),
         rb"\1TIME",
     ),  # HXT phase timings
-    (re.compile(rb"CreationDate[^\n]*"), b"CreationDate MASKED"),        # SVG, PDF, EPS/PS headers
-    (re.compile(rb"(Build date|Build host|Packager|Packaged by|Build options)\s*:[^\n]*"), rb"\1 : MASKED"),
     (re.compile(rb"(General\.Build(?:Options|Info)\s*=\s*)(['\"])[^'\"\n]*\2"), rb"\1\2MASKED\2"),
     (re.compile(rb"(Mesh\.CpuTime\s*=\s*)[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"), rb"\1TIME"),
     (re.compile(rb"\"?/(?:opt/gold/lib|app/rebuild/lib|tmp/gmsh-api-\w+)/gmsh\.py\"?"), b"GMSH_PY"),  # tracebacks
@@ -153,6 +163,8 @@ MASKS = [
     (re.compile(rb"/usr/local/bin/gmsh(?![\w.-])"), b"GMSH_PREFIX/gmsh"),
     (re.compile(rb"/(?:opt/gold|app/rebuild)/(?:bin|lib)\b"), b"GMSH_PREFIX"),
 ]
+
+MASKS = [*_GLOBAL_MASKS, *_UNQUOTED_MASKS]
 IMG_EXT = {".png", ".jpg", ".jpeg", ".gif", ".ppm", ".pnm", ".pgm", ".bmp", ".tga"}
 TEXT_EXT = {".eps", ".ps", ".pgf", ".geo", ".msh", ".pos", ".geo_unrolled", ".opt", ".vtk", ".stl", ".unv",
             ".inp", ".mesh", ".bdf", ".p3d", ".wrl", ".ply2", ".obj", ".off", ".dat", ".txt", ".csv", ".x3d",
@@ -170,10 +182,26 @@ NUMERIC_MAX = 64 * 2**20       # larger text files must match after masking (no 
 STATUS_BAR = "rectangle 260,674 850,698"
 
 
-def mask(b: bytes) -> bytes:
-    for rx, rep in MASKS:
+def _apply_masks(b: bytes, rules: list) -> bytes:
+    for rx, rep in rules:
         b = rx.sub(rep, b)
     return b
+
+
+def mask(b: bytes) -> bytes:
+    b = _apply_masks(b, _GLOBAL_MASKS)
+    if b'"' not in b:
+        return _apply_masks(b, _UNQUOTED_MASKS)
+    parts: list[bytes] = []
+    pos = 0
+    for qm in _DQUOTE.finditer(b):
+        if qm.start() > pos:
+            parts.append(_apply_masks(b[pos:qm.start()], _UNQUOTED_MASKS))
+        parts.append(qm.group(0))
+        pos = qm.end()
+    if pos < len(b):
+        parts.append(_apply_masks(b[pos:], _UNQUOTED_MASKS))
+    return b"".join(parts)
 
 
 BINARY = re.compile(rb"[\x00-\x08\x0e-\x1a\x1c-\x1f]")   # control bytes text never has (ESC allowed)
@@ -833,8 +861,9 @@ class _Box:
 
     def run(self, argv: list[str], cwd: str | None = None, **kw) -> subprocess.CompletedProcess:
         who = dict(user=INSPECT_UID, group=INSPECT_UID, extra_groups=[]) if self.root else {}
+        path_env = "/usr/bin:/bin" if self.root else os.environ.get("PATH", "/usr/bin:/bin")
         return subprocess.run(argv, cwd=cwd or self.td, capture_output=True, timeout=300,
-                              env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": self.td}, **who, **kw)
+                              env={"PATH": path_env, "LC_ALL": "C", "HOME": self.td}, **who, **kw)
 
     def __enter__(self):
         return self
@@ -857,25 +886,67 @@ def _ae_in(box: _Box, ia: str, ib: str, blank: bool) -> tuple[int, int] | None:
     return int(float(r.stderr.strip().split()[0])), int(size[0]) * int(size[1])
 
 
-def same_image(pa: Path, pb: Path) -> bool:
+_IMG_FMT_ALIAS = {
+    "PNG": "PNG", "PNG00": "PNG", "PNG8": "PNG", "PNG24": "PNG", "PNG32": "PNG", "PNG48": "PNG", "PNG64": "PNG",
+    "JPEG": "JPEG", "JPG": "JPEG", "JPE": "JPEG", "PJPEG": "JPEG",
+    "GIF": "GIF", "GIF87": "GIF",
+    "BMP": "BMP", "BMP2": "BMP", "BMP3": "BMP",
+    "TGA": "TGA", "TARGA": "TGA",
+}
+_EXT_EXPECTED_FMT = {
+    ".png": frozenset({"PNG"}),
+    ".jpg": frozenset({"JPEG"}),
+    ".jpeg": frozenset({"JPEG"}),
+    ".gif": frozenset({"GIF"}),
+    ".ppm": frozenset({"PPM"}),
+    ".pgm": frozenset({"PGM"}),
+    ".pnm": frozenset({"PPM", "PGM", "PBM", "PNM"}),
+    ".bmp": frozenset({"BMP"}),
+    ".tga": frozenset({"TGA"}),
+}
+
+
+def _norm_img_fmt(fmt: str) -> str:
+    u = fmt.upper()
+    return _IMG_FMT_ALIAS.get(u, u)
+
+
+def _parse_identify_fmt_size(lines: list[str]) -> list[tuple[str, str, str]] | None:
+    if not lines:
+        return None
+    out: list[tuple[str, str, str]] = []
+    for ln in lines:
+        parts = ln.split()
+        if len(parts) != 3:
+            return None
+        out.append((_norm_img_fmt(parts[0]), parts[1], parts[2]))
+    return out
+
+
+def same_image(pa: Path, pb: Path, ext: str = "") -> bool:
     if pa.read_bytes() == pb.read_bytes():
         return True
-    ext = Path(pa).suffix.lower()
+    ext = (ext or Path(pa).suffix or Path(pb).suffix).lower()
     blank = Path(pa).name.startswith("shot_")
     try:
         with _Box({f"a{ext}": pa, f"b{ext}": pb}) as box:
             fa, fb = f"a{ext}", f"b{ext}"
-            lines_a = box.run(["identify", "-format", "%w %h\n", fa], text=True, check=True).stdout.strip().splitlines()
-            lines_b = box.run(["identify", "-format", "%w %h\n", fb], text=True, check=True).stdout.strip().splitlines()
-            if not lines_a or lines_a != lines_b:
+            lines_a = box.run(["identify", "-format", "%m %w %h\n", fa], text=True, check=True).stdout.strip().splitlines()
+            lines_b = box.run(["identify", "-format", "%m %w %h\n", fb], text=True, check=True).stdout.strip().splitlines()
+            meta_a = _parse_identify_fmt_size(lines_a)
+            meta_b = _parse_identify_fmt_size(lines_b)
+            if not meta_a or meta_a != meta_b:
                 return False
-            if len(lines_a) > 1:
+            expected_fmts = _EXT_EXPECTED_FMT.get(ext)
+            if expected_fmts is not None and any(fmt not in expected_fmts for fmt, _, _ in meta_a):
+                return False
+            if len(meta_a) > 1:
                 # Multi-frame image (e.g. animated GIF): coalesce and check every frame
                 for tag, src in (("a", fa), ("b", fb)):
                     box.run(["convert", src, "-coalesce", f"{tag}_f-%04d.png"], check=True)
                 frames_a = sorted(x for x in os.listdir(box.td) if x.startswith("a_f-"))
                 frames_b = sorted(x for x in os.listdir(box.td) if x.startswith("b_f-"))
-                if len(frames_a) != len(frames_b) or len(frames_a) != len(lines_a):
+                if len(frames_a) != len(frames_b) or len(frames_a) != len(meta_a):
                     return False
                 for pfa, pfb in zip(frames_a, frames_b):
                     r = _ae_in(box, pfa, pfb, blank)
@@ -1004,7 +1075,7 @@ def same_file(name: str, pa: Path, pb: Path) -> bool:
     if ext == ".yuv":
         return same_yuv(a, b)
     if ext in IMG_EXT:
-        return same_image(pa, pb)
+        return same_image(pa, pb, ext=ext)
     if ext == ".pdf":
         return same_pdf(pa, pb)
     if ext in HDF5_EXT:

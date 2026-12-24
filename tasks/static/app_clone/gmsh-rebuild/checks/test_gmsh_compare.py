@@ -213,9 +213,10 @@ def test_multiframe_gif_checks_all_frames(tmp_path, monkeypatch):
 
         def run(self, argv, **kw):
             if argv[0] == "identify":
+                fmt = argv[argv.index("-format") + 1] if "-format" in argv else "%w %h\n"
                 if argv[-1].endswith(".gif"):
-                    return FakeProc(stdout="10 10\n10 10\n")
-                return FakeProc(stdout="10 10\n")
+                    return FakeProc(stdout="GIF 10 10\nGIF 10 10\n" if "%m" in fmt else "10 10\n10 10\n")
+                return FakeProc(stdout="PNG 10 10\n" if "%m" in fmt else "10 10\n")
             if argv[0] == "convert" and "-coalesce" in argv:
                 tag = argv[-1].split("_")[0]
                 for i in range(2):
@@ -231,6 +232,15 @@ def test_multiframe_gif_checks_all_frames(tmp_path, monkeypatch):
     pb.write_bytes(b"GIF89a_2")
     # Frame 1 has 500 differing pixels out of 100 -> must fail even though frame 0 had 0 diffs!
     assert not compare.same_image(pa, pb)
+    # Verify both frames passing actually returns True (guard against early exit in FakeBox)
+    orig_init = FakeBox.__init__
+
+    def zero_init(self, files):
+        orig_init(self, files)
+        self.frame_diffs = {"a_f-0000.png": "0\n", "a_f-0001.png": "0\n"}
+
+    monkeypatch.setattr(FakeBox, "__init__", zero_init)
+    assert compare.same_image(pa, pb)
 
 
 def test_status_bar_mask_leaves_buttons_unmasked():
@@ -698,4 +708,103 @@ def test_hxt_timing_and_started_banner_masks_are_tight(tmp_path):
         b"Info    : Started on Wed Dec 23 12:34:56 2026 extra_ok\n",
         b"Info    : Started on Wed Dec 23 12:34:56 2026 extra_bad\n",
     )
+
+
+def test_mask_protects_double_quoted_strings_from_timing_memory_and_header_regexes(tmp_path):
+    # Quoted physical names and Printf strings containing timing/memory/CreationDate text must never match
+    assert not same(tmp_path, "out.msh", b'$PhysicalNames\n1\n2 1 "1s"\n$EndPhysicalNames\n',
+                    b'$PhysicalNames\n1\n2 1 "2s"\n$EndPhysicalNames\n')
+    assert not same(tmp_path, "out.msh", b'$PhysicalNames\n1\n2 1 "Memory 12 MB"\n$EndPhysicalNames\n',
+                    b'$PhysicalNames\n1\n2 1 "Memory 99 MB"\n$EndPhysicalNames\n')
+    assert not same(tmp_path, "out.msh", b'$PhysicalNames\n1\n2 1 "CreationDate 2026"\n$EndPhysicalNames\n',
+                    b'$PhysicalNames\n1\n2 1 "CreationDate 1999"\n$EndPhysicalNames\n')
+    assert not same(tmp_path, "<log>", b'Info : label "1s" finished in 0.12s\n',
+                    b'Info : label "2s" finished in 0.99s\n')
+    assert not same(tmp_path, "<log>", b'Info : label "(Wall 1)" (Wall 0.1s)\n',
+                    b'Info : label "(Wall 2)" (Wall 0.9s)\n')
+    assert not same(tmp_path, "<log>", b'Info : label "3 sec" created in 0.01 sec.\n',
+                    b'Info : label "5 sec" created in 0.99 sec.\n')
+
+    # Unquoted timing, memory, CreationDate, and explicit quoted option keys STILL mask cleanly
+    assert same(tmp_path, "<log>", b'Info : label "1s" finished in 0.12s\n',
+                b'Info : label "1s" finished in 0.99s\n')
+    assert same(tmp_path, "<log>", b'Info : Memory 12 MB for "Memory 12 MB"\n',
+                b'Info : Memory 99 MB for "Memory 12 MB"\n')
+    assert not same(tmp_path, "<log>", b'Info : Memory 12 MB for "Memory 12 MB"\n',
+                    b'Info : Memory 12 MB for "Memory 99 MB"\n')
+    assert same(tmp_path, "plot.eps", b"%%CreationDate: Wed Dec 23 12:34:56 2026\n",
+                b"%%CreationDate: Thu Dec 24 01:02:03 2026\n")
+    assert same(tmp_path, "o.opt", b'General.BuildOptions = "64Bit A";\nGeneral.ExecutableFileName = "/opt/gold/bin/gmsh";\n',
+                b'General.BuildOptions = "64Bit B";\nGeneral.ExecutableFileName = "/app/rebuild/bin/gmsh";\n')
+
+
+def test_same_image_rejects_wrong_format_under_png_and_allows_format_aliases(tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+
+    # 1. Unit test format alias normalization and mismatch rejection with FakeBox
+    class FakeProc:
+        def __init__(self, stdout="", stderr="", returncode=0):
+            self.stdout, self.stderr, self.returncode = stdout, stderr, returncode
+
+    def run_with_fmts(fmt_a: str, fmt_b: str, ext: str = ".png") -> bool:
+        class AliasBox:
+            def __init__(self, files):
+                self.td = str(tmp_path / "fbox")
+                Path(self.td).mkdir(exist_ok=True)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                pass
+
+            def run(self, argv, **kw):
+                if argv[0] == "identify":
+                    fmt = argv[argv.index("-format") + 1] if "-format" in argv else "%w %h\n"
+                    is_a = argv[-1].startswith("a")
+                    m = fmt_a if is_a else fmt_b
+                    return FakeProc(stdout=f"{m} 16 16\n" if "%m" in fmt else "16 16\n")
+                if argv[0] == "compare":
+                    return FakeProc(stderr="0\n")
+                return FakeProc()
+
+        monkeypatch.setattr(compare, "_Box", AliasBox)
+        pa, pb = tmp_path / f"cand{ext}", tmp_path / f"gold{ext}"
+        pa.write_bytes(b"cand-bytes")
+        pb.write_bytes(b"gold-bytes")
+        return compare.same_image(pa, pb)
+
+    # Genuine format aliases pass
+    assert run_with_fmts("PNG24", "PNG32", ".png")
+    assert run_with_fmts("PNG", "PNG8", ".png")
+    assert run_with_fmts("JPG", "JPEG", ".jpg")
+    # Wrong decoded format under .png fails
+    assert not run_with_fmts("PPM", "PNG", ".png")
+    assert not run_with_fmts("JPEG", "PNG", ".png")
+    assert not run_with_fmts("PPM", "PPM", ".png")
+
+    # 2. End-to-end test with real ImageMagick if available
+    monkeypatch.undo()
+    if shutil.which("convert") and shutil.which("identify") and shutil.which("compare"):
+        gold_png = tmp_path / "real_gold.png"
+        cand_png = tmp_path / "real_cand.png"
+        ppm_src = tmp_path / "real.ppm"
+        jpg_src = tmp_path / "real.jpg"
+        subprocess.run(["convert", "-size", "16x16", "xc:blue", str(gold_png)], check=True)
+        subprocess.run(["convert", "-size", "16x16", "xc:blue", "PNG32:" + str(cand_png)], check=True)
+        subprocess.run(["convert", "-size", "16x16", "xc:blue", str(ppm_src)], check=True)
+        subprocess.run(["convert", "-size", "16x16", "xc:blue", str(jpg_src)], check=True)
+
+        ppm_as_png = tmp_path / "ppm_wrong.png"
+        ppm_as_png.write_bytes(ppm_src.read_bytes())
+        jpg_as_png = tmp_path / "jpg_wrong.png"
+        jpg_as_png.write_bytes(jpg_src.read_bytes())
+
+        assert compare.same_image(cand_png, gold_png)
+        assert not compare.same_image(ppm_as_png, gold_png)
+        assert not compare.same_image(jpg_as_png, gold_png)
+        assert not compare.same_file("out.png", ppm_as_png, gold_png)
+        assert not compare.same_file("out.png", jpg_as_png, gold_png)
+
 

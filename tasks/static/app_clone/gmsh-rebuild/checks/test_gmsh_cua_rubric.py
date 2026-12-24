@@ -166,3 +166,12 @@ def test_post_animation_avoids_subsecond_cadence():
     assert "Play icon restored" in desc
     assert "stop on different steps" in desc
 
+
+def test_mesh_quality_allows_secondary_min_gamma_tradeoff_on_cleanroom_optimizer():
+    mq = next(c for _, c in _criteria() if c["id"] == "mesh_quality")
+    desc = " ".join(mq["description"].split())
+    assert "primary SICN" in desc
+    assert "minimum gamma" in desc
+    assert "valid and positive" in desc
+
+
