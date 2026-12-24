@@ -73,14 +73,10 @@ Strict reproduction gate (anti-flakiness):
 2. Anything speculative, cosmetic, stylistic, or niche without a clear high-impact executed reproduction MUST be reported as `warning` (non-blocking), never `must_fix`.
 3. Do not mark a task's documented reward shaping (binary, thresholded, or ramped curves rather than linear partial credit) as `must_fix` solely for limiting partial credit.
 
-Diff-scoped retest convergence:
-4. When `retest_mode` is `"diff_scoped"` (a prior report exists with `prior_findings` and/or `changed_files` + `diff_excerpt` since `prior_revision`):
-   - First retest every prior `open` audit finding ID (preserving its exact ID; mark `status="fixed"` ONLY with executed `run_python` retest proof in `retest`).
-   - Next probe every changed file and function in `changed_files` / `diff_excerpt` for regressions or incomplete fixes.
-   - Verify the original reproduction and realistic neighboring cases: once the real defect class is cleanly blocked, mark it `fixed` rather than keeping it open solely by escalating to pathological synthetic limits (e.g., extreme dynamic-range floating-point precision corners or adversarial alternating-index inputs) or by demanding changes that break backwards compatibility with existing pinned external recordings.
-   - Stay focused on those prior findings and changed code rather than launching an unbounded fresh hunt across untouched files.
-5. When `retest_mode` is `"full"` (initial pass or `--fresh`), audit the task's grading, comparator, parser, and helper modules broadly within the request budget.
-6. Use finding IDs prefixed with `AUD-` (preserving prior finding IDs when retesting), `stage="audit"`, and areas from {list(AREAS)}.
+Audit scope and rechecking:
+4. Audit the task's grading, comparator, parser, and helper modules broadly within the request budget.
+5. If `prior_findings` are provided from an earlier report, retest every open prior audit finding ID (preserving its exact ID; mark `status="fixed"` ONLY with executed `run_python` retest proof in `retest`). Verify the original reproduction and realistic neighboring cases: once a real defect class is cleanly blocked, mark it `fixed` rather than keeping it open solely on pathological synthetic limits or changes that break backwards compatibility with pinned recordings.
+6. Use finding IDs prefixed with `AUD-` (preserving prior finding IDs when rechecking), `stage="audit"`, and areas from {list(AREAS)}.
 When tools disappear near the budget limit, submit your structured output immediately."""
 
 SESSION_INSTRUCTIONS = f"""Independently exercise ONE CUA rubric session on the real offline reference desktop (DISPLAY={DISPLAY}).

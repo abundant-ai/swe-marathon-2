@@ -1,4 +1,4 @@
-"""Gate 1 deterministic preflight checks and git diff helpers ($0 LLM cost)."""
+"""Gate 1 deterministic preflight checks ($0 LLM cost)."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from cua_verifier.qa.desktop import iter_task_files
 from cua_verifier.qa.models import PreflightCheck, PreflightResult
 from cua_verifier.schema import Rubric, lint_task
 
@@ -66,16 +65,6 @@ def verifier_code_files(task: Path) -> list[Path]:
         ):
             found.append(path)
     return found
-
-
-def task_file_hashes(task: Path) -> dict[str, str]:
-    """Compute per-file short SHA-256 hashes for runtime task files."""
-    out: dict[str, str] = {}
-    for path in iter_task_files(task):
-        rel = path.relative_to(task).as_posix()
-        with path.open("rb") as stream:
-            out[rel] = hashlib.file_digest(stream, "sha256").hexdigest()[:16]
-    return out
 
 
 def check_cua_lint(
@@ -527,117 +516,3 @@ def run_preflight(
         resolved_rubric,
         resolved_lint_error,
     )
-
-
-def git_head(task: Path) -> str | None:
-    """Return the current git HEAD commit SHA for task, or None outside a git repo."""
-    try:
-        proc = subprocess.run(
-            ["git", "-C", str(task), "rev-parse", "HEAD"],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    sha = proc.stdout.strip()
-    return (
-        sha if proc.returncode == 0 and re.fullmatch(r"[0-9a-f]{7,64}", sha) else None
-    )
-
-
-def git_diff_since(
-    task: Path, prior_revision: str | None, *, max_diff_chars: int = 12_000
-) -> tuple[list[str], str]:
-    """Return (changed_files, unified_diff_excerpt) under task since prior_revision.
-
-    Returns ([], "") if prior_revision is None, invalid, or task is not in a git repo.
-    """
-    if not prior_revision or not re.fullmatch(r"[0-9a-fA-F]{7,64}", prior_revision):
-        return [], ""
-    try:
-        verify = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(task),
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                f"{prior_revision}^{{commit}}",
-            ],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        if verify.returncode != 0:
-            return [], ""
-
-        names_proc = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(task),
-                "diff",
-                "--name-only",
-                "--relative",
-                prior_revision,
-                "--",
-                ".",
-            ],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-        untracked_proc = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(task),
-                "ls-files",
-                "--others",
-                "--exclude-standard",
-                "--",
-                ".",
-            ],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-        diff_proc = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(task),
-                "diff",
-                "--unified=3",
-                "--relative",
-                prior_revision,
-                "--",
-                ".",
-            ],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return [], ""
-
-    changed = sorted(
-        {
-            line.strip()
-            for line in (
-                names_proc.stdout.splitlines() + untracked_proc.stdout.splitlines()
-            )
-            if line.strip() and "__pycache__" not in line.split("/")
-        }
-    )
-    excerpt = diff_proc.stdout
-    if len(excerpt) > max_diff_chars:
-        excerpt = excerpt[:max_diff_chars] + "\n... (diff truncated)"
-    return changed, excerpt

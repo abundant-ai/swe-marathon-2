@@ -51,11 +51,8 @@ from cua_verifier.qa.models import (
     WorkflowItem,
 )
 from cua_verifier.qa.preflight import (
-    git_diff_since,
-    git_head,
     has_cua_rubric,
     run_preflight,
-    task_file_hashes,
     verifier_code_files,
 )
 from cua_verifier.schema import Rubric, SessionSpec
@@ -70,8 +67,6 @@ class _RunConfig:
     target_sessions: list[SessionSpec]
     report_dir: Path
     revision: str
-    git_head: str | None
-    file_hashes: dict[str, str]
     shared_exec_sha: str
     params: dict[str, Any]
     model: str | None
@@ -262,38 +257,6 @@ def _enforce_workflow_findings(
     return _merge_findings([], out)
 
 
-def _audit_diff_context(
-    task: Path,
-    prior_raw: dict[str, Any] | None,
-    current_hashes: dict[str, str],
-    *,
-    fresh: bool,
-) -> tuple[str, str | None, list[str], str]:
-    """Build (retest_mode, prior_revision, changed_files, diff_excerpt) for Gate 2."""
-    if fresh or not prior_raw:
-        return "full", None, [], ""
-    prior_git = prior_raw.get("git_head")
-    prior_rev = prior_git if isinstance(prior_git, str) else prior_raw.get("revision")
-    changed, excerpt = git_diff_since(
-        task, prior_git if isinstance(prior_git, str) else None
-    )
-    prior_hashes = prior_raw.get("file_hashes")
-    if isinstance(prior_hashes, dict):
-        hash_changed = sorted(
-            path
-            for path in (set(prior_hashes) | set(current_hashes))
-            if prior_hashes.get(path) != current_hashes.get(path)
-        )
-        if hash_changed:
-            changed = sorted(set(changed) | set(hash_changed))
-    return (
-        "diff_scoped",
-        prior_rev if isinstance(prior_rev, str) else None,
-        changed,
-        excerpt,
-    )
-
-
 def _summarize_sessions(cfg: _RunConfig, stage_a: _StageA) -> list[dict[str, Any]]:
     rows = []
     for session in cfg.target_sessions:
@@ -374,20 +337,12 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
         if not cfg.fresh and (cached := load_audit_result(audit_file)) is not None:
             stage_a.audit = cached
             return
-        retest_mode, prior_rev, changed_files, diff_excerpt = _audit_diff_context(
-            cfg.task, cfg.prior_raw, cfg.file_hashes, fresh=cfg.fresh
-        )
         budget = max(1, int(stage_a_deadline - time.monotonic()))
-        print(
-            f"Verifier audit · {retest_mode} · {budget}s",
-            file=sys.stderr,
-        )
+        print(f"Verifier audit · {budget}s", file=sys.stderr)
         audit_ctx = {
-            "retest_mode": retest_mode,
-            "prior_revision": prior_rev,
-            "prior_findings": [f.model_dump() for f in earlier_audit],
-            "changed_files": changed_files,
-            "diff_excerpt": diff_excerpt,
+            "prior_findings": (
+                [] if cfg.fresh else [f.model_dump() for f in earlier_audit]
+            ),
             "verifier_files": [
                 p.relative_to(cfg.task).as_posix()
                 for p in verifier_code_files(cfg.task)
@@ -775,8 +730,6 @@ def _build_report(
         "task": cfg.task_name,
         "task_kind": "cua" if cfg.has_cua else "cli",
         "revision": cfg.revision,
-        "git_head": cfg.git_head,
-        "file_hashes": cfg.file_hashes,
         "params": cfg.params,
         "model": cfg.model,
         "image": cfg.digest,
@@ -869,18 +822,14 @@ async def run_qa(
             lint_error=lint_error,
         )
 
-    cur_git_head = git_head(task)
     try:
         revision = digest_paths(task)
-        cur_file_hashes = task_file_hashes(task)
     except (OSError, ValueError) as exc:
         if preflight_only:
             return {
                 "task": task_name,
                 "task_kind": "cua" if has_cua else "cli",
                 "revision": "blocked",
-                "git_head": cur_git_head,
-                "file_hashes": {},
                 "params": params or {},
                 "model": model,
                 "image": None,
@@ -910,15 +859,12 @@ async def run_qa(
                 },
             }
         revision = "invalid" if (has_cua and rubric is None) else "blocked"
-        cur_file_hashes = {}
 
     if preflight_only:
         return {
             "task": task_name,
             "task_kind": "cua" if has_cua else "cli",
             "revision": revision,
-            "git_head": cur_git_head,
-            "file_hashes": cur_file_hashes,
             "params": params or {},
             "model": model,
             "image": None,
@@ -952,8 +898,6 @@ async def run_qa(
             "task": task_name,
             "task_kind": "cua",
             "revision": "invalid",
-            "git_head": cur_git_head,
-            "file_hashes": cur_file_hashes,
             "scoped": bool(selected),
             "selected_criteria": sorted(selected) if selected else [],
             "overall": "FAIL",
@@ -989,8 +933,6 @@ async def run_qa(
             "task": task_name,
             "task_kind": "cua" if has_cua else "cli",
             "revision": rev,
-            "git_head": cur_git_head,
-            "file_hashes": cur_file_hashes,
             "params": params or {},
             "model": model,
             "image": None,
@@ -1088,8 +1030,6 @@ async def run_qa(
             target_sessions=target_sessions,
             report_dir=report_dir,
             revision=revision,
-            git_head=cur_git_head,
-            file_hashes=cur_file_hashes,
             shared_exec_sha=shared_exec_digest(task),
             params=params or {},
             model=model,

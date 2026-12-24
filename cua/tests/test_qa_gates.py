@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -26,8 +25,6 @@ from cua_verifier.qa import (
     check_dockerfile_sanity,
     check_reference_key,
     check_unit_tests,
-    git_diff_since,
-    git_head,
     has_cua_rubric,
     load_audit_result,
     render,
@@ -230,48 +227,16 @@ def test_preflight_unit_tests_pass_fail_and_missing_dep_skip(tmp_path: Path) -> 
     assert pre.status == "FAIL"
 
 
-def test_git_diff_since_tracks_commits_and_working_tree(tmp_path: Path) -> None:
-    # Outside a git repo -> empty tuple.
-    plain = _make_cli_task(tmp_path, "no-git")
-    assert git_head(plain) is None
-    assert git_diff_since(plain, "deadbeef") == ([], "")
-
-    repo = _make_cli_task(tmp_path, "git-task")
-    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-    subprocess.run(
-        ["git", "config", "user.email", "qa@example.com"], cwd=repo, check=True
-    )
-    subprocess.run(["git", "config", "user.name", "QA"], cwd=repo, check=True)
-    subprocess.run(["git", "add", "."], cwd=repo, check=True)
-    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=repo, check=True)
-
-    base_sha = git_head(repo)
-    assert base_sha is not None
-    assert git_diff_since(repo, None) == ([], "")
-    assert git_diff_since(repo, base_sha) == ([], "")
-
-    # Edit tracked file and add untracked file.
-    (repo / "tests/verify.py").write_text(
-        "def grade(val: int) -> float:\n    return 1.0 if val >= 10 else 0.0\n",
-        encoding="utf-8",
-    )
-    (repo / "tests/verifier/new_helper.py").write_text("X = 1\n", encoding="utf-8")
-
-    changed, diff_text = git_diff_since(repo, base_sha)
-    assert "tests/verify.py" in changed
-    assert "tests/verifier/new_helper.py" in changed
-    assert "val >= 10" in diff_text
-
-
 def test_audit_verifier_sandbox_repro_gate_and_prompt_rules(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Verify AUDIT_INSTRUCTIONS captures reproduction gate, failure classes, and diff convergence.
+    # Verify AUDIT_INSTRUCTIONS captures reproduction gate, failure classes, and full-audit scope.
     low = AUDIT_INSTRUCTIONS.casefold()
     assert "run_python" in low
     assert "material false pass" in low
     assert "clean-room false fail" in low
-    assert "diff_scoped" in low
+    assert "prior_findings" in low
+    assert "diff_scoped" not in low
     assert "app_clone" not in low
 
     task = _make_cli_task(tmp_path, "sandbox-task")
@@ -346,7 +311,7 @@ def test_audit_verifier_sandbox_repro_gate_and_prompt_rules(
             FunctionModel(fake_model),
             task,
             out_dir,
-            {"retest_mode": "full", "prior_findings": [], "changed_files": []},
+            {"prior_findings": [], "verifier_files": ["tests/verify.py"]},
             seconds=30,
         )
     )
@@ -363,18 +328,10 @@ def test_audit_verifier_sandbox_repro_gate_and_prompt_rules(
     assert load_audit_result(saved) is not None
 
 
-def test_cli_only_task_4_gate_pass_audit_caching_and_diff_scoped_retest(
+def test_cli_only_task_4_gate_pass_audit_caching_and_recheck(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     task = _make_cli_task(tmp_path, "kicad-like")
-    subprocess.run(["git", "init", "-q"], cwd=task, check=True)
-    subprocess.run(
-        ["git", "config", "user.email", "qa@example.com"], cwd=task, check=True
-    )
-    subprocess.run(["git", "config", "user.name", "QA"], cwd=task, check=True)
-    subprocess.run(["git", "add", "."], cwd=task, check=True)
-    subprocess.run(["git", "commit", "-q", "-m", "v1"], cwd=task, check=True)
-
     out = tmp_path / "qa-report"
 
     # 1. --preflight-only passes with zero --model and skips audit/review/calibration.
@@ -438,7 +395,7 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_diff_scoped_retest(
     monkeypatch.setattr("cua_verifier.qa.review.audit_verifier", fake_audit)
     monkeypatch.setattr("cua_verifier.qa.review.discover_coverage", fake_cov)
 
-    # Use a fresh report dir so run 1 starts with no prior report (retest_mode == "full").
+    # Use a fresh report dir so run 1 starts with no prior report.
     out2 = tmp_path / "qa-cli-full"
     assert qa_main(["check", str(task), "--model", "m", "--report", str(out2)]) == 1
     rep1 = json.loads((out2 / "report.json").read_text(encoding="utf-8"))
@@ -447,7 +404,8 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_diff_scoped_retest(
     assert rep1["audit_status"] == "FAIL"
     assert rep1["review_status"] == "PASS"  # Independent from audit FAIL!
     assert rep1["calibration_status"] == "SKIPPED"
-    assert audit_calls[0]["retest_mode"] == "full"
+    assert audit_calls[0]["prior_findings"] == []
+    assert "retest_mode" not in audit_calls[0]
     assert any(f["id"] == "AUD-1" and f["stage"] == "audit" for f in rep1["findings"])
 
     # Re-running with no file changes hits audit cache (audit_verifier NOT called again).
@@ -459,8 +417,8 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_diff_scoped_retest(
     )
     assert len(audit_calls) == 1
 
-    # 3. Now modify tests/verify.py -> cache misses, diff-scoped retest sees prior AUD-1,
-    #    changed_files & diff_excerpt, and full CLI-only check achieves overall PASS WITHOUT --reference-image!
+    # 3. Modify tests/verify.py -> cache misses, full audit rechecks prior AUD-1,
+    #    and full CLI-only check achieves overall PASS WITHOUT --reference-image!
     (task / "tests/verify.py").write_text(
         "def grade(val: int) -> float:\n    return 1.0 if val > 10 else 0.0\n",
         encoding="utf-8",
@@ -468,10 +426,9 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_diff_scoped_retest(
     assert qa_main(["check", str(task), "--model", "m", "--report", str(out2)]) == 0
     assert len(audit_calls) == 2
     last_ctx = audit_calls[-1]
-    assert last_ctx["retest_mode"] == "diff_scoped"
     assert [f["id"] for f in last_ctx["prior_findings"]] == ["AUD-1"]
-    assert "tests/verify.py" in last_ctx["changed_files"]
-    assert "val > 10" in last_ctx["diff_excerpt"]
+    assert "changed_files" not in last_ctx
+    assert "diff_excerpt" not in last_ctx
 
     rep_pass = json.loads((out2 / "report.json").read_text(encoding="utf-8"))
     assert rep_pass["overall"] == "PASS"
@@ -497,6 +454,25 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_diff_scoped_retest(
         == 0
     )
     assert len(audit_calls) == 2
+
+    # --fresh runs a 100% blind audit with empty prior_findings.
+    assert (
+        qa_main(
+            [
+                "check",
+                str(task),
+                "--model",
+                "m",
+                "--audit-only",
+                "--fresh",
+                "--report",
+                str(out2),
+            ]
+        )
+        == 0
+    )
+    assert len(audit_calls) == 3
+    assert audit_calls[-1]["prior_findings"] == []
 
     # 4. Audit error rolls up INCOMPLETE cleanly (exit 2).
     async def boom_audit(*args, **kwargs):

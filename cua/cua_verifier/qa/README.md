@@ -50,7 +50,7 @@ All flags can also be passed explicitly (`--model`, `--reference-image`, `--conc
 2. **Gate 2 — Verifier Code & Comparator Audit (`audit`):**
    - Bounded agent (~40 requests) reading task files and executing sandboxed in-memory Python snippets (`run_python` in a fresh scratch cwd with `PYTHONPATH` pointing at a read-only staged copy of `tests/`, 20s per-call timeout).
    - **Strict reproduction gate:** every `must_fix` finding (`AUD-*`, `stage="audit"`) requires an executed `run_python` reproduction command and observed output proving a material false pass, clean-room false fail, or oracle/NOP/crash defect. Speculative or cosmetic issues stay `warning`.
-   - **Diff-scoped retest convergence:** when a prior `report.json` exists (without `--fresh`), Gate 2 computes changed files and unified diff via `git_diff_since`, retests every prior open `AUD-*` finding first (marking `fixed` only with executed retest proof), and probes changed code for regressions rather than launching an unbounded fresh hunt. Results cache in `<report>/audit/<hash>/audit.json`.
+   - Always runs a full bounded audit across the task's verifier modules (rechecking any open `AUD-*` findings from an earlier report and preserving their IDs, or running 100% blind with `--fresh`). Results cache in `<report>/audit/<hash>/audit.json`.
 
 3. **Gate 3 — Review & Coverage (`review`):**
    - **Coverage discovery** audits `instruction.md`, deterministic tests under `tests/`, and CUA rubrics (if present), classifying workflows as `core` vs `secondary`. Missing `core` workflows and unsupported graded demands fail review; missing `secondary` workflows stay visible as warnings.
