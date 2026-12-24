@@ -1097,3 +1097,9 @@ def same_file(name: str, pa: Path, pb: Path) -> bool:
             return _mesh_integer_fields_exact(name, ma, mb)
         return False
     return False
+
+
+try:
+    from mesh_equiv import allows_mesh_equivalence, mesh_equivalent, mesh_gen_log_equivalent  # noqa: F401
+except ImportError:
+    from .mesh_equiv import allows_mesh_equivalence, mesh_equivalent, mesh_gen_log_equivalent  # noqa: F401

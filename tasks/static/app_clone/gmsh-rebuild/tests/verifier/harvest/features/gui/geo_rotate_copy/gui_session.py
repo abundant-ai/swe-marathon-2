@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drive one Gmsh GUI session on $DISPLAY from a step list, with screenshots at checkpoints.
 
-  gui_session.py [--child-uid UID] [--driver-uid UID] [--shot-dir DIR] [--ctrl-xauth PATH] steps.json -- <gmsh command ...>
+  gui_session.py [--child-uid UID] [--driver-uid UID] [--shot-dir DIR] [--ctrl-xauth PATH] [--driver-log PATH] steps.json -- <gmsh command ...>
 
 steps.json: {"settle": seconds after the window appears, "steps": [...]}; each step is one of
   {"key": "ctrl+shift+n"}               a key combination (xdotool names), sent to the focused window
@@ -13,8 +13,8 @@ steps.json: {"settle": seconds after the window appears, "steps": [...]}; each s
   {"wait": seconds}
   {"shot": "name"}                      screenshot of the whole screen -> shot_<name>.png
 Each action is followed by a short pause so the GUI can redraw. At the end Gmsh is asked to quit
-(ctrl+q), then stopped. Prints one line per step and propagates abnormal early child exits or
-screenshot failures.
+(ctrl+q), then stopped. Prints one line per step to --driver-log (or stdout if unset) and propagates
+premature child exits with pending actions, screenshot failures, or wedged teardown kills.
 """
 import argparse
 import json
@@ -27,6 +27,17 @@ from pathlib import Path
 PAUSE = 0.4
 
 
+def _is_quit_step(step: dict) -> bool:
+    if step.get("expect_exit"):
+        return True
+    key = str(step.get("key", "")).lower().replace(" ", "")
+    return key in ("ctrl+q", "control+q", "alt+f4")
+
+
+def _is_required_action(step: dict) -> bool:
+    return any(k in step for k in ("shot", "key", "type", "click", "drag", "scroll"))
+
+
 def _parse_args(argv):
     if "--" not in argv:
         raise SystemExit("usage: gui_session.py [options] steps.json -- <cmd...>")
@@ -36,6 +47,7 @@ def _parse_args(argv):
     ap.add_argument("--driver-uid", type=int, default=None)
     ap.add_argument("--shot-dir", type=Path, default=Path("."))
     ap.add_argument("--ctrl-xauth", type=Path, default=None)
+    ap.add_argument("--driver-log", type=Path, default=None)
     ap.add_argument("steps_file", type=Path)
     opts = ap.parse_args(argv[:sep])
     cmd = argv[sep + 1:]
@@ -47,6 +59,15 @@ def _parse_args(argv):
 opts, cmd = _parse_args(sys.argv[1:])
 steps = json.loads(opts.steps_file.read_text())
 shot_dir = opts.shot_dir.resolve()
+_driver_log_fh = open(opts.driver_log, "w", encoding="utf-8", errors="replace") if opts.driver_log is not None else None
+
+
+def dlog(*parts) -> None:
+    line = " ".join(str(p) for p in parts)
+    target = _driver_log_fh if _driver_log_fh is not None else sys.stdout
+    print(line, file=target, flush=True)
+
+
 is_root = os.geteuid() == 0
 driver_kw = {}
 if opts.driver_uid is not None:
@@ -75,7 +96,7 @@ if opts.driver_uid is not None:
 def xdo(*a, check_log=False):
     r = subprocess.run(["xdotool", *map(str, a)], capture_output=True, text=True, env=driver_env, **driver_kw)
     if check_log and r.returncode != 0:
-        print(f"xdotool err ({a[0]}): rc={r.returncode}", flush=True)
+        dlog(f"xdotool err ({a[0]}): rc={r.returncode}")
     return r
 
 
@@ -94,16 +115,18 @@ for k in range(120):
     if proc.poll() is not None:
         break
     time.sleep(0.25)
-print("window", "found" if wid else "missing", flush=True)
+dlog("window", "found" if wid else "missing")
 if not wid:
     proc.wait(timeout=30)
+    if _driver_log_fh is not None:
+        _driver_log_fh.close()
     sys.exit(3)
 time.sleep(steps.get("settle", 2.0))
 xdo("windowactivate", "--sync", wid)
 xdo("windowfocus", "--sync", wid)
 geo = dict(line.split("=", 1) for line in xdo("getwindowgeometry", "--shell", wid).stdout.split() if "=" in line)
 W, H = int(geo.get("WIDTH", 800)), int(geo.get("HEIGHT", 600))
-print("geometry", W, H, flush=True)
+dlog("geometry", W, H)
 
 
 def px(x, y):
@@ -114,14 +137,19 @@ def px(x, y):
 
 step_list = steps["steps"]
 exit_err = 0
+early_exit = False
 for i, s in enumerate(step_list):
     if proc.poll() is not None:
         early_rc = proc.returncode
-        print(f"{i} gmsh exited rc={early_rc}", flush=True)
+        dlog(f"{i} gmsh exited rc={early_rc}")
+        expected_quit = any(_is_quit_step(prev) for prev in step_list[:i])
+        pending_required = any(_is_required_action(rem) for rem in step_list[i:])
         if early_rc != 0:
+            early_exit = True
             exit_err = early_rc if early_rc > 0 else (128 - early_rc)
-        elif any("shot" in rem for rem in step_list[i:]):
-            # Exited before capturing remaining requested screenshots
+        elif not expected_quit and pending_required:
+            # Exited cleanly before completing remaining requested actions (e.g. post-shot save)
+            early_exit = True
             exit_err = 5
         break
     if "key" in s:
@@ -156,25 +184,36 @@ for i, s in enumerate(step_list):
         shot_path = shot_dir / f"shot_{s['shot']}.png"
         ir = subprocess.run(["import", "-window", "root", str(shot_path)], capture_output=True, env=driver_env, **driver_kw)
         if ir.returncode != 0 or not shot_path.is_file() or shot_path.stat().st_size == 0:
-            print(f"{i} shot failed ({s['shot']}): rc={ir.returncode}", flush=True)
+            dlog(f"{i} shot failed ({s['shot']}): rc={ir.returncode}")
             exit_err = 4
-    print(i, json.dumps(s), flush=True)
+    dlog(i, json.dumps(s))
     time.sleep(PAUSE)
 
+teardown = "exited"
 if proc.poll() is None:
     xdo("key", "--window", wid, "ctrl+q")
     time.sleep(1.0)
-terminated = False
-if proc.poll() is None:
-    terminated = True
-    proc.terminate()
-    try:
-        proc.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        proc.kill()
+    if proc.poll() is None:
+        teardown = "forced_sigterm"
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            teardown = "forced_sigkill"
+            proc.kill()
+            proc.wait()
+    else:
+        teardown = "clean"
 final_rc = proc.wait()
-print("gmsh rc", final_rc, flush=True)
+dlog("gmsh rc", final_rc)
+dlog("teardown", teardown)
+if early_exit:
+    dlog("early_exit", exit_err)
+if _driver_log_fh is not None:
+    _driver_log_fh.close()
 if exit_err:
     sys.exit(exit_err)
-if not terminated and final_rc != 0:
+if teardown == "forced_sigkill":
+    sys.exit(6)
+if teardown != "forced_sigterm" and final_rc != 0:
     sys.exit(final_rc if final_rc > 0 else (128 - final_rc))

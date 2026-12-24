@@ -65,7 +65,9 @@ reference (both already contain the files).
   `assembly.geo`, the script that merges it into the OpenCASCADE kernel;
 - `duct.geo`: 2D flow past a cylinder: an inlet block and a channel with a boundary layer on the
   cylinder, driven by ONELAB parameters;
-- `phys.geo`, a 2D plate model, and `new.geo`, an empty file.
+- `phys.geo`, a 2D plate model, `new.geo`, an empty file, and `select_api.py`, a stock-Python API
+  script that opens the FLTK GUI and drives interactive entity, element, and view selection followed
+  by `gmsh.fltk.run()`.
 
 ## Operating the two programs
 
@@ -75,6 +77,12 @@ name `/app/rebuild` are refused.
 
     /cua/bin/run-submission bracket.step
     /cua/bin/run-reference bracket.step
+
+For interactive Python API sessions (`select_api.py`), use the Python API launchers, which run the
+script under stock `gmsh.py` against each side's `libgmsh.so.4.15`:
+
+    /cua/bin/run-submission-py select_api.py
+    /cua/bin/run-reference-py select_api.py
 
 The submission starts in `/cua/sub` and the reference in `/cua/ref`. Click inside the SUBMISSION
 window before typing into the submission. The reference's main window moves to the right half by

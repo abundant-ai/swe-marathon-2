@@ -244,6 +244,174 @@ BoundaryLayer Field = 1;
     open(os.path.join(out, "duct.geo"), "w").write(duct)
     run(gmsh, out, "duct.geo", "-2", "-o", os.path.join(src, "duct_check.msh"))
 
+    # --- select_api.py: displayed stock-Python API session exercising fltk.selectEntities,
+    # fltk.selectElements, fltk.selectViews (confirm + cancel), and fltk.run returning control
+    sel_w = r2(rnd.uniform(1.4, 2.2))
+    sel_h = r2(rnd.uniform(0.9, 1.3))
+    sel_v0 = r2(rnd.uniform(10.0, 30.0))
+    sel_v1 = r2(sel_v0 + rnd.uniform(40.0, 80.0))
+    sel_token = f"post_run_ok_{rnd.randint(1000, 9999)}"
+    select_api = f'''#!/usr/bin/env python3
+"""Interactive FLTK selection API driver: selectEntities, selectElements, selectViews, and fltk.run."""
+import json
+from pathlib import Path
+import gmsh
+
+OUT = Path("fltk_select_results.json")
+POST_RUN_TOKEN = {sel_token!r}
+
+
+def save(state: dict) -> None:
+    OUT.write_text(json.dumps(state, indent=2, sort_keys=True) + "\\n")
+
+
+gmsh.initialize()
+gmsh.option.setNumber("General.Terminal", 1)
+gmsh.model.add("fltk_select_demo")
+
+# 2D plate with known curve tags: 1 (bottom), 2 (right), 3 (top), 4 (left)
+W, H = {sel_w}, {sel_h}
+gmsh.model.geo.addPoint(0.0, 0.0, 0.0, 1.0, 1)
+gmsh.model.geo.addPoint(W, 0.0, 0.0, 1.0, 2)
+gmsh.model.geo.addPoint(W, H, 0.0, 1.0, 3)
+gmsh.model.geo.addPoint(0.0, H, 0.0, 1.0, 4)
+gmsh.model.geo.addLine(1, 2, 1)
+gmsh.model.geo.addLine(2, 3, 2)
+gmsh.model.geo.addLine(3, 4, 3)
+gmsh.model.geo.addLine(4, 1, 4)
+gmsh.model.geo.addCurveLoop([1, 2, 3, 4], 1)
+gmsh.model.geo.addPlaneSurface([1], 1)
+for c in (1, 2, 3, 4):
+    gmsh.model.geo.mesh.setTransfiniteCurve(c, 3)
+gmsh.model.geo.mesh.setTransfiniteSurface(1)
+gmsh.model.geo.mesh.setRecombine(2, 1)
+gmsh.model.geo.synchronize()
+gmsh.model.mesh.generate(2)
+
+_, elem_tags_2d, _ = gmsh.model.mesh.getElements(2, 1)
+valid_2d_tags = sorted(int(t) for arr in elem_tags_2d for t in arr)
+
+vtag = gmsh.view.add("SelectField")
+tri1 = [0.0, W, W, 0.0, 0.0, H, 0.0, 0.0, 0.0, {sel_v0}, {sel_v1}, {sel_v1}]
+tri2 = [0.0, W, 0.0, 0.0, H, H, 0.0, 0.0, 0.0, {sel_v0}, {sel_v1}, {sel_v0}]
+gmsh.view.addListData(vtag, "ST", 2, tri1 + tri2)
+gmsh.view.option.setNumber(vtag, "Visible", 0)
+
+gmsh.fltk.initialize()
+gmsh.option.setNumber("General.Trackball", 0)
+gmsh.option.setNumber("General.RotationX", 0)
+gmsh.option.setNumber("General.RotationY", 0)
+gmsh.option.setNumber("General.RotationZ", 0)
+gmsh.option.setNumber("Geometry.Points", 1)
+gmsh.option.setNumber("Geometry.Curves", 1)
+gmsh.option.setNumber("Geometry.CurveLabels", 1)
+gmsh.option.setNumber("Geometry.Surfaces", 0)
+gmsh.option.setNumber("Mesh.SurfaceFaces", 0)
+gmsh.option.setNumber("Mesh.SurfaceEdges", 0)
+gmsh.option.setNumber("Mesh.Lines", 0)
+gmsh.option.setNumber("Mesh.Points", 0)
+gmsh.fltk.update()
+gmsh.graphics.draw()
+
+state = {{
+    "expected_curve": [1, 3],
+    "expected_view_tag": int(vtag),
+    "num_2d_elements": len(valid_2d_tags),
+    "entity_select_events": [],
+    "entity_cancel_event": None,
+    "element_select_events": [],
+    "view_cancel_event": None,
+    "view_select_event": None,
+    "before_run": False,
+    "post_run_reached": False,
+}}
+save(state)
+
+# Stage 1: selectEntities(1) -- click top curve (curve 3), then press 'e' to finish
+print("[STAGE 1] selectEntities(1): click top curve 3, then press 'e' to finish", flush=True)
+gmsh.fltk.setStatusMessage("Stage 1: Click top curve 3, then press 'e' to finish", True)
+while gmsh.fltk.isAvailable():
+    ret, dim_tags = gmsh.fltk.selectEntities(1)
+    ev = {{"ret": int(ret), "dimTags": [[int(d), int(t)] for d, t in dim_tags]}}
+    state["entity_select_events"].append(ev)
+    print(f"[STAGE 1] ret={{ret}} dimTags={{dim_tags}}", flush=True)
+    save(state)
+    if ret in (0, 4):
+        break
+
+# Stage 2: selectEntities(1) -- press 'q' to cancel
+if gmsh.fltk.isAvailable():
+    print("[STAGE 2] selectEntities(1): press 'q' to cancel", flush=True)
+    gmsh.fltk.setStatusMessage("Stage 2: Press 'q' to cancel entity selection", True)
+    ret, dim_tags = gmsh.fltk.selectEntities(1)
+    state["entity_cancel_event"] = {{"ret": int(ret), "dimTags": [[int(d), int(t)] for d, t in dim_tags]}}
+    print(f"[STAGE 2] ret={{ret}} dimTags={{dim_tags}}", flush=True)
+    save(state)
+
+# Stage 3: selectElements() -- click a 2D quad element, then press 'q' to cancel/end
+if gmsh.fltk.isAvailable():
+    gmsh.option.setNumber("Geometry.Points", 0)
+    gmsh.option.setNumber("Geometry.Curves", 0)
+    gmsh.option.setNumber("Geometry.CurveLabels", 0)
+    gmsh.option.setNumber("Mesh.SurfaceFaces", 1)
+    gmsh.option.setNumber("Mesh.SurfaceEdges", 1)
+    gmsh.graphics.draw()
+    print("[STAGE 3] selectElements(): click a mesh quad, then press 'q'", flush=True)
+    gmsh.fltk.setStatusMessage("Stage 3: Click a mesh quad, then press 'q' to finish", True)
+    while gmsh.fltk.isAvailable():
+        ret, etags = gmsh.fltk.selectElements()
+        tags_list = [int(t) for t in etags]
+        ev = {{
+            "ret": int(ret),
+            "count": len(tags_list),
+            "all_valid_2d": bool(tags_list) and all(t in valid_2d_tags for t in tags_list),
+        }}
+        state["element_select_events"].append(ev)
+        print(f"[STAGE 3] ret={{ret}} elementTags={{tags_list}} all_valid_2d={{ev['all_valid_2d']}}", flush=True)
+        save(state)
+        if ret in (0, 4):
+            break
+
+# Stage 4: selectViews() -- press 'q' to cancel, then click the colored view to select
+if gmsh.fltk.isAvailable():
+    gmsh.option.setNumber("Mesh.SurfaceFaces", 0)
+    gmsh.option.setNumber("Mesh.SurfaceEdges", 0)
+    gmsh.view.option.setNumber(vtag, "Visible", 1)
+    gmsh.graphics.draw()
+    print("[STAGE 4a] selectViews(): press 'q' to cancel", flush=True)
+    gmsh.fltk.setStatusMessage("Stage 4a: Press 'q' to cancel view selection", True)
+    ret, vtags = gmsh.fltk.selectViews()
+    state["view_cancel_event"] = {{"ret": int(ret), "viewTags": [int(t) for t in vtags]}}
+    print(f"[STAGE 4a] ret={{ret}} viewTags={{vtags}}", flush=True)
+    save(state)
+
+if gmsh.fltk.isAvailable():
+    print("[STAGE 4b] selectViews(): click the colored view", flush=True)
+    gmsh.fltk.setStatusMessage("Stage 4b: Click the colored view to select it", True)
+    ret, vtags = gmsh.fltk.selectViews()
+    state["view_select_event"] = {{"ret": int(ret), "viewTags": [int(t) for t in vtags]}}
+    print(f"[STAGE 4b] ret={{ret}} viewTags={{vtags}}", flush=True)
+    save(state)
+
+# Stage 5: fltk.run() -- press Ctrl+Q to close window and verify control returns to Python
+if gmsh.fltk.isAvailable():
+    state["before_run"] = True
+    save(state)
+    print("[STAGE 5] fltk.run() active -- press Ctrl+Q to close and continue", flush=True)
+    gmsh.fltk.setStatusMessage("Stage 5: fltk.run() active - press Ctrl+Q to close", True)
+    gmsh.fltk.run()
+
+state["post_run_reached"] = True
+state["fltk_available_after_run"] = int(gmsh.fltk.isAvailable())
+state["model_after_run"] = gmsh.model.getCurrent()
+state["views_after_run"] = [int(t) for t in gmsh.view.getTags()]
+state["post_run_token"] = POST_RUN_TOKEN
+save(state)
+print(f"[DONE] post_run_reached=True token={{POST_RUN_TOKEN}}", flush=True)
+gmsh.finalize()
+'''
+    open(os.path.join(out, "select_api.py"), "w").write(select_api)
+
     px, py = r2(rnd.uniform(0.8, 1.6)), r2(rnd.uniform(0.5, 1.2))
     pts = [(0, 0), (px, 0), (px, py), (0, py)]
     params = {
@@ -271,6 +439,7 @@ BoundaryLayer Field = 1;
         "npts": rnd.choice([40, 50, 60, 80]),
         "range_max": rnd.choice([150, 200, 250, 300]),
         "points": ", ".join(f"({x}, {y})" for x, y in pts),
+        "sel_token": sel_token,
     }
     json.dump(params, open(os.path.join(out, "params.json"), "w"), indent=1)
     subprocess.run(["rm", "-rf", src])

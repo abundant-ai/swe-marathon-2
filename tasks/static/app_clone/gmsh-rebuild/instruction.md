@@ -8,6 +8,16 @@ API library that `/app/api/gmsh.py` loads. Match the installed Gmsh's inputs,
 written files, printed messages, exit codes, windows and rendered pictures.
 Paths, dates, run times and process memory usage may differ.
 
+Where you implement unstructured meshing, mesh optimisation, quad recombination,
+or mesh partitioning independently rather than reproducing bundled third-party
+algorithms, exact node and element numbering, interior connectivity, and
+partition IDs may differ from the installed Gmsh, provided the output file
+format, topological dimension, element families and polynomial order, geometry,
+boundary conformity, physical groups, periodic constraints, mesh quality,
+density, and connected balanced partitions are preserved. Geometry construction,
+structured transfinite grids, options, file-format conversion on fixed input
+meshes, post-processing on fixed meshes, and GUI structure must match tightly.
+
 ## Context
 
 - Gmsh 4.15.2 is installed (`gmsh` on `PATH`, `import gmsh` in `python3`). Run

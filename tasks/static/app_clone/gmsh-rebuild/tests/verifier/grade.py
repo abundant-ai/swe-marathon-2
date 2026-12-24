@@ -32,6 +32,7 @@ import json
 import os
 import platform
 import queue
+import re
 import secrets
 import shutil
 import signal
@@ -46,7 +47,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from compare import INSPECT_UID, same_file  # noqa: E402
+from compare import INSPECT_UID, NUMERIC_MAX, mask, same_file  # noqa: E402
+from mesh_equiv import allows_mesh_equivalence, mesh_equivalent, mesh_gen_log_equivalent  # noqa: E402
 
 WORK, HOMES, CTRL = Path("/work"), Path("/tmp/case-homes"), Path("/tmp/gmsh-ctrl")
 GOLD_TIMEOUT = 300
@@ -496,6 +498,7 @@ def run_case(c: Path, tree: Path, out: Path, prog: Path, uid: int | None, timeou
                         "--driver-uid", str(INSPECT_UID),
                         "--shot-dir", str(shot_dir),
                         "--ctrl-xauth", str(ctrl_dir / "ctrl.xauth"),
+                        "--driver-log", str(dst / "driver.log"),
                         str(c / "steps.json"), "--", *child_argv,
                     ]
                     kw = {}
@@ -503,6 +506,7 @@ def run_case(c: Path, tree: Path, out: Path, prog: Path, uid: int | None, timeou
                     cmd = [
                         sys.executable, "-I", str(c / "gui_session.py"),
                         "--shot-dir", str(shot_dir),
+                        *(["--driver-log", str(dst / "driver.log")] if uid is None else []),
                         str(c / "steps.json"), "--", *child_argv,
                     ]
                     kw = dict(user=uid, group=uid, extra_groups=[]) if uid is not None else {}
@@ -616,6 +620,48 @@ def read(p: Path) -> str:
         return ""
 
 
+_DRIVER_LOG_LINE = re.compile(
+    r"^(?:"
+    r"window (?:found|missing)|"
+    r"geometry \d+ \d+|"
+    r"\d+ \{.*\}|"
+    r"\d+ gmsh exited rc=-?\d+|"
+    r"\d+ shot failed \(.*\): rc=-?\d+|"
+    r"xdotool err \(.*\): rc=-?\d+|"
+    r"gmsh rc -?\d+|"
+    r"teardown (?:clean|exited|forced_sigterm|forced_sigkill)|"
+    r"early_exit \d+"
+    r")$"
+)
+
+
+def _is_log_component(name: str) -> bool:
+    """True for terminal, driver, and redirected log outputs (never substantive file-gate artifacts)."""
+    return name in ("<log>", "<gmsh_rcs>") or Path(name).suffix.lower() == ".log"
+
+
+def _is_gui_session_case(c: Path) -> bool:
+    cmd_p = c / "cmd"
+    if not cmd_p.is_file():
+        return False
+    try:
+        return cmd_p.read_text(encoding="utf-8", errors="replace").strip().startswith(_GUI_SESSION_PREFIX)
+    except OSError:
+        return False
+
+
+def _is_driver_bookkeeping_log(path: Path) -> bool:
+    """True iff `path` consists solely of gui_session.py driver bookkeeping lines."""
+    try:
+        if not path.is_file() or path.stat().st_size > _MAX_DIFF_BYTES:
+            return False
+        data = path.read_bytes()
+    except OSError:
+        return False
+    lines = [ln.strip() for ln in data.decode("utf-8", "replace").splitlines() if ln.strip()]
+    return bool(lines) and all(_DRIVER_LOG_LINE.fullmatch(ln) is not None for ln in lines)
+
+
 def grade_case(c: Path, out: Path, excluded: dict) -> dict:
     i = cid(c)
     fam = FAMILY_ALIAS.get(c.parent.name, c.parent.name)
@@ -633,10 +679,30 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
     fa, fb, fs = outputs(a), outputs(b), outputs(s)
     fc = outputs(gc) if has_c else fb
     skip = set(excluded["components"].get(i, [])) | set(excluded.get("layout_components", {}).get(i, []))
+    is_gui_sess = _is_gui_session_case(c)
+    if (
+        "<log>" in fa
+        and len(fa) > 1
+        and (
+            (is_gui_sess and ("gmsh.log" in fa or fa["<log>"].stat().st_size == 0))
+            or _is_driver_bookkeeping_log(fa["<log>"])
+        )
+    ):
+        skip.add("<log>")
     comps, unstable, failed = [], [], []
+    used_mesh_equiv = False
+
     def _cand_same(comp_name: str, gold_path: Path, cand_path: Path) -> bool:
         try:
             return same_file(comp_name, gold_path, cand_path)
+        except (ValueError, OverflowError, UnicodeError, OSError):
+            return False
+
+    def _cand_mesh_equiv(comp_name: str, gold_path: Path, cand_path: Path) -> bool:
+        try:
+            if gold_path.stat().st_size > NUMERIC_MAX or cand_path.stat().st_size > NUMERIC_MAX:
+                return False
+            return mesh_equivalent(comp_name, gold_path, cand_path)
         except (ValueError, OverflowError, UnicodeError, OSError):
             return False
 
@@ -656,26 +722,47 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
             or _cand_same(name, fb[name], fs[name])
             or (has_c and _cand_same(name, fc[name], fs[name]))
         )
+        if not ok and name in fs and not (s / "TRUNCATED").exists() and allows_mesh_equivalence(c, name):
+            ok = (
+                _cand_mesh_equiv(name, fa[name], fs[name])
+                or _cand_mesh_equiv(name, fb[name], fs[name])
+                or (has_c and _cand_mesh_equiv(name, fc[name], fs[name]))
+            )
+            if ok:
+                used_mesh_equiv = True
         if not ok:
             failed.append(name)
+    if (
+        used_mesh_equiv
+        and "<log>" in failed
+        and rs == ra == "0"
+        and "<log>" in fs
+        and not (s / "TRUNCATED").exists()
+        and (
+            mesh_gen_log_equivalent(fa["<log>"], fs["<log>"], mask)
+            or mesh_gen_log_equivalent(fb["<log>"], fs["<log>"], mask)
+            or (has_c and mesh_gen_log_equivalent(fc["<log>"], fs["<log>"], mask))
+        )
+    ):
+        failed.remove("<log>")
     # "The same files": a file only the submission wrote is a difference too. Each counts as one
     # failed component against the case's fixed number of components (those of the gold). Only
     # where all gold runs wrote the same set of files, so the set itself is stable.
     extra = []
     if set(fa) == set(fb) and (not has_c or set(fa) == set(fc)) and not (s / "TRUNCATED").exists():
         extra = [f"extra:{name}" for name in sorted(set(fs) - set(fa) - skip)]
-    files = [n for n in fa if n not in ("<log>", "<gmsh_rcs>")]
-    if not comps or (files and set(comps) <= {"<log>", "<gmsh_rcs>"}):
-        # nothing left to compare, or only the terminal output of a case made to check files or
-        # screenshots (all excluded or unstable): the case is not graded on its log alone
+    files = [n for n in fa if not _is_log_component(n)]
+    if not comps or (files and all(_is_log_component(n) for n in comps)):
+        # nothing left to compare, or only logs/driver bookkeeping of a case made to check files or
+        # screenshots (all excluded or unstable): the case is not graded on logs alone
         return res | {"status": "no-output", "unstable": unstable}
-    graded_files = [n for n in comps if n not in ("<log>", "<gmsh_rcs>")]
+    graded_files = [n for n in comps if not _is_log_component(n)]
     no_file = bool(graded_files) and all(n in failed for n in graded_files)
     failed += extra
     if rs != ra:
         failed = ["rc", *failed]
-    # The exit code and the files are gates: a case made to write files earns nothing from its
-    # terminal output alone (a silent program that writes nothing matches an empty log).
+    # The exit code and the substantive files are gates: a case made to write files or screenshots
+    # earns nothing from terminal/redirected logs alone.
     return res | {"status": "graded", "components": len(comps), "unstable": unstable, "failed": failed,
                   "score": 0.0 if rs != ra or no_file else max(0.0, 1 - len(failed) / len(comps))}
 

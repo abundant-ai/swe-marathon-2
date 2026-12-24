@@ -22,7 +22,7 @@ WEIGHTS = {"main_window": 0.75, "cad_import": 1.0, "mesh_3d": 1.0, "mesh_quality
            "post_animation": 1.0, "export_files": 1.0, "geometry_gui": 1.0, "onelab_parameters": 1.0,
            "errors_console": 0.75, "size_fields": 1.0, "physical_groups": 0.75, "clipping": 0.75, "end_to_end": 1.0,
            "cad_boolean": 1.0, "assembly_coherence": 1.0, "boundary_layer": 1.0, "structured_mesh": 1.0,
-           "mesh_partition": 0.75, "post_line_plot": 1.0}
+           "mesh_partition": 0.75, "post_line_plot": 1.0, "fltk_interactive_select": 1.0}
 
 
 def _criteria():
@@ -51,7 +51,7 @@ def _stage_option(name: str) -> list[str]:
 
 
 def test_sessions_are_valid_rubrics():
-    assert len(SESSIONS) == 17
+    assert len(SESSIONS) == 18
     seen = {}
     for name, c in _criteria():
         assert set(c) == {"id", "weight", "type", "description", "levels"}, (name, sorted(c))
@@ -77,12 +77,12 @@ def test_placeholders_have_values():
 
 def test_rubric_names_only_provided_models():
     provided = {"bracket.step", "heatsink.geo", "beam.msh", "beam_stress.msh", "broken.geo", "phys.geo", "new.geo",
-                "parts.geo", "assembly.step", "assembly.geo", "duct.geo"}
+                "parts.geo", "assembly.step", "assembly.geo", "duct.geo", "select_api.py"}
     written = {"bracket.msh", "bracket_o2.msh", "bracket.inp", "bracket.unv", "bracket.png", "iso.pos", "heatsink.msh",
-               "heatsink.geo.opt"}
+               "heatsink.geo.opt", "fltk_select_results.json"}
     for name, c in _criteria():
         text = " ".join([c["description"], *c["levels"]])
-        named = set(re.findall(r"\b[\w.]+\.(?:step|geo|msh|pos|inp|unv|png|opt)\b", text))
+        named = set(re.findall(r"\b[\w.]+\.(?:step|geo|msh|pos|inp|unv|png|opt|py|json)\b", text))
         assert named <= provided | written, f"{c['id']}: {named - provided - written}"
     context = (CUA / "context.md").read_text()
     assert all(f"`{m}`" in context for m in provided)
@@ -121,7 +121,9 @@ def test_submission_files_are_read_only_through_inspect():
         assert refused(command), command
     for command in ["/cua/bin/inspect diff /cua/sub/out.msh /cua/ref/out.msh",
                     "/cua/bin/inspect grep -c Tetra /cua/sub/bracket.msh", "/cua/bin/inspect ls -l /cua/sub",
-                    "/cua/bin/run-submission bracket.step", "/cua/bin/run-reference bracket.step", "/cua/bin/stop-all",
+                    "/cua/bin/run-submission bracket.step", "/cua/bin/run-reference bracket.step",
+                    "/cua/bin/run-submission-py select_api.py", "/cua/bin/run-reference-py select_api.py",
+                    "/cua/bin/stop-all",
                     "DISPLAY=:1 xdotool search --name 'SUBMISSION display'",
                     "DISPLAY=:1 xdotool search --name 'Gmsh - /cua/ref/bracket.step' windowmove 850 0"]:
         assert not refused(command), command
@@ -173,5 +175,30 @@ def test_mesh_quality_allows_secondary_min_gamma_tradeoff_on_cleanroom_optimizer
     assert "primary SICN" in desc
     assert "minimum gamma" in desc
     assert "valid and positive" in desc
+
+
+def test_fltk_interactive_select_session_and_python_launchers():
+    """QA-02: interactive FLTK selection API session and launchers are wired and valid."""
+    crit = next(c for _, c in _criteria() if c["id"] == "fltk_interactive_select")
+    desc = crit["description"]
+    for api in ("fltk.selectEntities", "fltk.selectElements", "fltk.selectViews", "fltk.run()"):
+        assert api in desc
+    assert "/cua/bin/run-submission-py select_api.py" in desc
+    assert "/cua/bin/run-reference-py select_api.py" in desc
+    assert "run-submission-py" in STAGE and "run-reference-py" in STAGE
+    assert "/cua/api-sub/libgmsh.so.4.15" in STAGE and "/cua/api-ref/libgmsh.so.4.15" in STAGE
+    # Every inspect command in session 18 is single-line and accepted by judge-bash-output
+    (judged,) = _stage_option("judge-bash-output")
+    for raw_cmd in re.findall(r"`(/cua/bin/inspect [^`]*)`", desc):
+        assert "\n" not in raw_cmd and "\r" not in raw_cmd, raw_cmd
+        assert re.search(judged, raw_cmd), raw_cmd
+    # Generated select_api.py template parses as valid Python once placeholders are formatted
+    mm_src = (CUA / "make_models.py").read_text()
+    assert "gmsh.fltk.selectEntities(1)" in mm_src
+    assert "gmsh.fltk.selectElements()" in mm_src
+    assert "gmsh.fltk.selectViews()" in mm_src
+    assert "gmsh.fltk.run()" in mm_src
+    assert "post_run_reached" in mm_src
+
 
 

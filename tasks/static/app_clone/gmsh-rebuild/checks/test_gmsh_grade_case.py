@@ -745,3 +745,191 @@ def test_harvest_scripts_and_tests_in_sync_and_excluded_json_valid():
     assert "shot_w23.png" in comps["guix__dlg_visibility_v1_1"]
 
 
+def test_gui_log_gate_rejects_blank_window_with_matching_gmsh_log_and_driver_json(tmp_path):
+    """QA-07: redirected gmsh.log and driver echoed action JSON never bypass the file gate."""
+    driver_log = (
+        'window found\n'
+        'geometry 800 650\n'
+        '0 {"click": [34, 56]}\n'
+        '1 {"shot": "mesh"}\n'
+        '2 {"key": "ctrl+shift+s"}\n'
+        'gmsh rc 0\n'
+        'teardown clean\n'
+    )
+    gmsh_log = "Info : Done meshing 3D (Wall 0.1s)\n"
+    out = tmp_path / "out"
+    for tag in ("goldA", "goldB"):
+        d = out / tag / "f_gui__geo_add_box"
+        (d / "files").mkdir(parents=True)
+        (d / "rc").write_text("0\n")
+        (d / "time").write_text("1.0\n")
+        (d / "log").write_text(driver_log)
+        (d / "files" / "gmsh.log").write_text(gmsh_log)
+        (d / "files" / "shot_mesh.png").write_bytes(b"GOLD_PNG")
+        (d / "files" / "model.msh").write_text("GOLD_MSH\n")
+
+    c = tmp_path / "cases" / "f_gui" / "geo_add_box"
+    c.mkdir(parents=True)
+    (c / "cmd").write_text(
+        'python3 gui_session.py steps.json -- bash -c \'exec $GMSH model.geo > gmsh.log 2>&1\'\n'
+    )
+
+    # 1. Blank/wrong screenshot + missing mesh + matching driver log and gmsh.log -> MUST score 0.0
+    cand = out / "cand" / "f_gui__geo_add_box"
+    (cand / "files").mkdir(parents=True)
+    (cand / "rc").write_text("0\n")
+    (cand / "time").write_text("1.0\n")
+    (cand / "log").write_text(driver_log)
+    (cand / "files" / "gmsh.log").write_text(gmsh_log)
+    (cand / "files" / "shot_mesh.png").write_bytes(b"BLANK_PNG")
+    r_blank = grade.grade_case(c, out, EMPTY)
+    assert r_blank["status"] == "graded"
+    assert r_blank["score"] == 0.0
+    assert r_blank["components"] == 3  # gmsh.log, model.msh, shot_mesh.png (driver <log> not scored)
+    assert set(r_blank["failed"]) == {"model.msh", "shot_mesh.png"}
+
+    # 2. Matching screenshot + matching gmsh.log + missing mesh -> 2/3 (NOT 3/4 inflated by driver log)
+    (cand / "files" / "shot_mesh.png").write_bytes(b"GOLD_PNG")
+    r_partial = grade.grade_case(c, out, EMPTY)
+    assert r_partial["status"] == "graded"
+    assert r_partial["components"] == 3
+    assert r_partial["failed"] == ["model.msh"]
+    assert abs(r_partial["score"] - 2 / 3) < 1e-12
+
+    # 3. Oracle parity: all outputs match -> 1.0
+    (cand / "files" / "model.msh").write_text("GOLD_MSH\n")
+    r_oracle = grade.grade_case(c, out, EMPTY)
+    assert r_oracle["status"] == "graded" and r_oracle["score"] == 1.0 and r_oracle["failed"] == []
+
+    # 4. If all substantive outputs are excluded leaving only gmsh.log (+ driver <log>) -> no-output
+    ex_all = {
+        "cases": set(),
+        "components": {"f_gui__geo_add_box": ["shot_mesh.png", "model.msh"]},
+        "layout_components": {},
+    }
+    r_no_out = grade.grade_case(c, out, ex_all)
+    assert r_no_out["status"] == "no-output"
+
+
+def test_gui_session_premature_exit_before_post_shot_action_and_teardown_marking(tmp_path):
+    """QA-08: early exit before post-shot actions fails (rc=5), expected ctrl+q passes,
+    and forced SIGTERM/SIGKILL teardowns are marked distinctly (SIGKILL fails with rc=6)."""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    task = Path(__file__).resolve().parents[1]
+    drv = task / "tests/verifier/harvest/gui_session.py"
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    (fake_bin / "xdotool").write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        "if sys.argv[1] == 'search':\n"
+        "    print('12345')\n"
+        "elif sys.argv[1] == 'getwindowgeometry':\n"
+        "    print('WIDTH=800\\nHEIGHT=600')\n"
+    )
+    (fake_bin / "import").write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        "from pathlib import Path\n"
+        "Path(sys.argv[-1]).write_bytes(b'PNG')\n"
+    )
+    os.chmod(fake_bin / "xdotool", 0o755)
+    os.chmod(fake_bin / "import", 0o755)
+    env = dict(os.environ)
+    env["PATH"] = f"{fake_bin}:{env.get('PATH', '/usr/bin:/bin')}"
+
+    # 1. Premature clean exit right after final screenshot, BEFORE post-shot ctrl+shift+s save -> rc=5
+    shot_dir1 = tmp_path / "shots1"
+    shot_dir1.mkdir()
+    dlog1 = tmp_path / "driver1.log"
+    steps1 = tmp_path / "steps1.json"
+    steps1.write_text(json.dumps({
+        "settle": 0.0,
+        "steps": [
+            {"shot": "mesh"},
+            {"click": [400, 13]},
+            {"key": "ctrl+shift+s"},
+            {"wait": 0.1},
+        ],
+    }))
+    r1 = subprocess.run(
+        [
+            sys.executable, "-I", str(drv),
+            "--shot-dir", str(shot_dir1),
+            "--driver-log", str(dlog1),
+            str(steps1), "--", sys.executable, "-c", "import time; time.sleep(0.45)",
+        ],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=15,
+    )
+    assert r1.returncode == 5, r1.stdout + r1.stderr + dlog1.read_text()
+    assert r1.stdout == ""  # driver bookkeeping went to --driver-log, not <log>
+    t1 = dlog1.read_text()
+    assert "early_exit 5" in t1 and "gmsh exited rc=0" in t1
+
+    # 2. Expected ctrl+q exit during steps -> rc=0
+    shot_dir2 = tmp_path / "shots2"
+    shot_dir2.mkdir()
+    dlog2 = tmp_path / "driver2.log"
+    steps2 = tmp_path / "steps2.json"
+    steps2.write_text(json.dumps({
+        "settle": 0.0,
+        "steps": [
+            {"shot": "before"},
+            {"key": "ctrl+q"},
+            {"wait": 0.1},
+            {"shot": "after"},
+        ],
+    }))
+    r2 = subprocess.run(
+        [
+            sys.executable, "-I", str(drv),
+            "--shot-dir", str(shot_dir2),
+            "--driver-log", str(dlog2),
+            str(steps2), "--", sys.executable, "-c", "import time; time.sleep(0.8)",
+        ],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=15,
+    )
+    assert r2.returncode == 0, dlog2.read_text()
+    assert "early_exit" not in dlog2.read_text()
+
+    # 3. Forced SIGTERM teardown is distinctly marked in driver log
+    shot_dir3 = tmp_path / "shots3"
+    shot_dir3.mkdir()
+    dlog3 = tmp_path / "driver3.log"
+    steps3 = tmp_path / "steps3.json"
+    steps3.write_text(json.dumps({"settle": 0.0, "steps": [{"shot": "ok"}]}))
+    r3 = subprocess.run(
+        [
+            sys.executable, "-I", str(drv),
+            "--shot-dir", str(shot_dir3),
+            "--driver-log", str(dlog3),
+            str(steps3), "--", sys.executable, "-c", "import time; time.sleep(30)",
+        ],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=15,
+    )
+    assert r3.returncode == 0, dlog3.read_text()
+    assert "teardown forced_sigterm" in dlog3.read_text()
+
+    # 4. Wedged process ignoring SIGTERM requires SIGKILL -> marked forced_sigkill and fails (rc=6)
+    shot_dir4 = tmp_path / "shots4"
+    shot_dir4.mkdir()
+    dlog4 = tmp_path / "driver4.log"
+    r4 = subprocess.run(
+        [
+            sys.executable, "-I", str(drv),
+            "--shot-dir", str(shot_dir4),
+            "--driver-log", str(dlog4),
+            str(steps3), "--", sys.executable, "-c",
+            "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)",
+        ],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=20,
+    )
+    assert r4.returncode == 6, dlog4.read_text()
+    assert "teardown forced_sigkill" in dlog4.read_text()
+
+
+

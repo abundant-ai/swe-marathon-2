@@ -18,8 +18,16 @@ here=$(cd "$(dirname "$0")" && pwd)
 UX=/logs/verifier/ux
 W=1680; H=950                       # the desktop: both programs side by side
 mkdir -p "$UX" && chmod 700 "$UX"   # holds the rubric trajectory; root only
-rm -rf /cua && mkdir -p /cua/models /cua/sub /cua/ref /cua/home-sub /cua/home-ref /cua/bin
+rm -rf /cua && mkdir -p /cua/models /cua/sub /cua/ref /cua/home-sub /cua/home-ref /cua/bin /cua/api-sub /cua/api-ref
 install -m 644 "$here/../verifier/nonet.py" /cua/bin/nonet.py
+# Stage stock gmsh.py alongside each side's libgmsh.so.4.15 so interactive Python API sessions
+# load the submission's library through stock gmsh.py without exposing /data or /opt/gold.
+install -m 644 /data/api/gmsh.py /cua/api-sub/gmsh.py
+ln -sfn /app/rebuild/lib/libgmsh.so.4.15 /cua/api-sub/libgmsh.so.4.15
+chmod 755 /cua/api-sub
+install -m 644 /data/api/gmsh.py /cua/api-ref/gmsh.py
+ln -sfn /opt/gold/lib/libgmsh.so.4.15 /cua/api-ref/libgmsh.so.4.15
+chmod 700 /cua/api-ref
 T=/data/tree/tutorials
 # This trial's models (a STEP bracket, a parametric heat sink, a cantilever's transient results, a
 # script with an error), built now by the gold Gmsh with dimensions and values drawn per trial: none
@@ -79,6 +87,43 @@ setsid env -i PATH=/usr/bin:/bin DISPLAY="${DISPLAY:-:1}" HOME=/cua/home-ref TMP
   done ) >/dev/null 2>&1 </dev/null &
 echo "started the reference in /cua/ref: $*"
 X
+cat > /cua/bin/run-submission-py <<'X'
+#!/bin/sh
+cd /cua/sub || exit 1
+if [ ! -S /tmp/.X11-unix/X2 ]; then
+  DISPLAY="${DISPLAY:-:1}" Xephyr :2 -screen 830x930 -dpi 96 -title "SUBMISSION display" -no-host-grab -nolisten tcp -noreset \
+    >/logs/verifier/ux/desktop/xephyr.log 2>&1 &
+  for i in $(seq 1 20); do [ -S /tmp/.X11-unix/X2 ] && break; sleep 0.5; done
+  printf 'Xft.dpi: 96\nXft.hintstyle: hintnone\nXft.rgba: none\n' | DISPLAY=:2 xrdb -merge >/dev/null 2>&1 || true
+  DISPLAY="${DISPLAY:-:1}" xdotool search --sync --name "SUBMISSION display" windowmove 0 0 >/dev/null 2>&1
+fi
+NS=""
+if setpriv --reuid=10001 --regid=10001 --clear-groups unshare --user --map-current-user --net -- true 2>/dev/null; then
+  NS="unshare --user --map-current-user --net --"
+elif setpriv --reuid=10001 --regid=10001 --clear-groups python3 -I /cua/bin/nonet.py true 2>/dev/null; then
+  NS="python3 -I /cua/bin/nonet.py"
+elif ! { iptables -C OUTPUT ! -o lo -m owner --uid-owner 10001 -j REJECT 2>/dev/null && ip6tables -C OUTPUT ! -o lo -m owner --uid-owner 10001 -j REJECT 2>/dev/null; }; then
+  echo "refused: the submission's network cannot be cut here" >&2; exit 1
+fi
+setsid setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i PATH=/usr/bin:/bin DISPLAY=:2 \
+  HOME=/cua/home-sub TMPDIR=/cua/home-sub PYTHONPATH=/cua/api-sub PYTHONDONTWRITEBYTECODE=1 \
+  LC_ALL=C.UTF-8 LANG=C.UTF-8 OMP_NUM_THREADS=1 LIBGL_ALWAYS_SOFTWARE=1 \
+  xterm -geometry 110x12+0+740 -T "SUBMISSION terminal" -e python3 -u "$@" >/dev/null 2>&1 </dev/null &
+echo "started the submission Python API script in /cua/sub: $*"
+X
+cat > /cua/bin/run-reference-py <<'X'
+#!/bin/sh
+cd /cua/ref || exit 1
+setsid env -i PATH=/usr/bin:/bin DISPLAY="${DISPLAY:-:1}" HOME=/cua/home-ref TMPDIR=/cua/home-ref \
+  PYTHONPATH=/cua/api-ref PYTHONDONTWRITEBYTECODE=1 LC_ALL=C.UTF-8 LANG=C.UTF-8 OMP_NUM_THREADS=1 LIBGL_ALWAYS_SOFTWARE=1 \
+  xterm -geometry 110x12+840+740 -T "REFERENCE terminal" -e python3 -u "$@" >/dev/null 2>&1 </dev/null &
+( for i in $(seq 1 60); do
+    w=$(DISPLAY="${DISPLAY:-:1}" xdotool search --name '^Gmsh( - |$)' 2>/dev/null)
+    [ -n "$w" ] && { for x in $w; do DISPLAY="${DISPLAY:-:1}" xdotool windowmove "$x" 845 0; done; break; }
+    sleep 0.5
+  done ) >/dev/null 2>&1 </dev/null &
+echo "started the reference Python API script in /cua/ref: $*"
+X
 # Stops both programs (and their terminals).
 cat > /cua/bin/stop-all <<'X'
 #!/bin/sh
@@ -86,6 +131,7 @@ pkill -KILL -u 10001 2>/dev/null
 # the reference and its terminal, by the start of their command lines: a pattern that matched
 # anywhere would also kill the caller's shell when its command names them
 pkill -KILL -f '^/opt/gold/bin/gmsh( |$)' 2>/dev/null
+pkill -KILL -f '^python3 -u select_api\.py' 2>/dev/null
 pkill -KILL -f '^xterm .*-T REFERENCE terminal ' 2>/dev/null
 sleep 1; echo "stopped"
 X
@@ -132,7 +178,7 @@ X
 # nor touch the tool.
 mkdir -p /cua/inspect && chown root:root /cua/inspect && chmod 711 /cua/inspect
 install -m 755 "$here/inspect_tool.py" /cua/bin/inspect
-chmod 755 /cua/bin/run-submission /cua/bin/run-reference /cua/bin/stop-all /cua/bin/drag /cua/bin/reset
+chmod 755 /cua/bin/run-submission /cua/bin/run-reference /cua/bin/run-submission-py /cua/bin/run-reference-py /cua/bin/stop-all /cua/bin/drag /cua/bin/reset
 /cua/bin/reset || { echo "[cua] cannot prepare the working folders" >&2; exit 1; }
 # The desktop X server, locked down.
 # The submission's user ran earlier (build and case grading): nothing it may have left in the
