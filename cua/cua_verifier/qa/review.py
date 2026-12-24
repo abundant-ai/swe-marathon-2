@@ -158,6 +158,15 @@ def _is_audit_finding(item: Finding) -> bool:
     return item.stage == "audit" or (item.stage is None and item.id.startswith("AUD-"))
 
 
+def _dispute_matches(dispute: Dispute, task_name: str, finding: Finding) -> bool:
+    """True only when a dispute targets the same task, finding ID, and finding title."""
+    return (
+        dispute.task == task_name
+        and dispute.finding_id == finding.id
+        and dispute.title == finding.title
+    )
+
+
 def load_disputes(report_dir: Path) -> dict[str, Dispute]:
     """Load recorded finding disputes from report_dir/disputes.json."""
     path = report_dir / DISPUTES_FILE
@@ -168,13 +177,13 @@ def load_disputes(report_dir: Path) -> dict[str, Dispute]:
     except (OSError, ValueError) as exc:
         raise ValueError(f"Invalid {DISPUTES_FILE} in {report_dir}: {exc}") from exc
     if not isinstance(raw, dict):
-        raise ValueError(
+        raise TypeError(
             f"Invalid {DISPUTES_FILE} in {report_dir}: expected JSON object"
         )
     out: dict[str, Dispute] = {}
     for fid, payload in raw.items():
         if not isinstance(fid, str) or not isinstance(payload, dict):
-            raise ValueError(f"Invalid dispute entry {fid!r} in {path}")
+            raise TypeError(f"Invalid dispute entry {fid!r} in {path}")
         dispute = Dispute.model_validate(payload)
         if dispute.finding_id != fid:
             raise ValueError(
@@ -200,9 +209,10 @@ def apply_disputes(
 ) -> dict[str, Any]:
     """Recompute audit, review, and overall status after applying recorded disputes.
 
-    Preflight and calibration failures are never waived.
+    Preflight, calibration, and INCOMPLETE gates are never waived into PASS.
     """
     updated = dict(report)
+    task_name = str(updated.get("task") or "")
     findings = [
         Finding.model_validate(f)
         for f in updated.get("findings", [])
@@ -211,7 +221,10 @@ def apply_disputes(
     active_disputes = {
         f.id: disputes[f.id]
         for f in findings
-        if f.status == "open" and f.severity == "must_fix" and f.id in disputes
+        if f.status == "open"
+        and f.severity == "must_fix"
+        and f.id in disputes
+        and _dispute_matches(disputes[f.id], task_name, f)
     }
     updated["disputes"] = {
         fid: active_disputes[fid].model_dump() for fid in sorted(active_disputes)
@@ -238,7 +251,7 @@ def apply_disputes(
         else:
             audit_status = "PASS"
 
-    if review_status in ("FAIL", "PASS", "INCOMPLETE"):
+    if review_status in ("FAIL", "PASS"):
         open_review = [
             f
             for f in findings
@@ -255,12 +268,15 @@ def apply_disputes(
                 and updated.get("coverage_summary") is None
                 and not updated.get("workflows")
             )
+            sessions = updated.get("sessions") or []
             sessions_incomplete = (
                 updated.get("task_kind") == "cua"
                 and bool(updated.get("image"))
-                and any(
-                    s.get("missing") or s.get("evidence") is None
-                    for s in updated.get("sessions", [])
+                and (
+                    not sessions
+                    or any(
+                        s.get("missing") or s.get("evidence") is None for s in sessions
+                    )
                 )
             )
             review_status = (
@@ -305,8 +321,17 @@ def apply_disputes(
         ):
             updated["error"] = None
 
+    effective_disputes = [
+        f
+        for f in findings
+        if f.id in active_disputes
+        and (
+            (_is_audit_finding(f) and audit_status != "SKIPPED")
+            or (not _is_audit_finding(f) and review_status != "SKIPPED")
+        )
+    ]
     updated["overall"] = overall
-    updated["manually_verified"] = bool(active_disputes and overall == "PASS")
+    updated["manually_verified"] = bool(effective_disputes and overall == "PASS")
     return updated
 
 
@@ -326,7 +351,7 @@ def dispute_finding(
     except (OSError, ValueError) as exc:
         raise ValueError(f"Cannot read {report_file}: {exc}") from exc
     if not isinstance(report, dict):
-        raise ValueError(f"Invalid report format in {report_file}")
+        raise TypeError(f"Invalid report format in {report_file}")
 
     disputes = load_disputes(report_dir)
     if withdraw:
@@ -349,19 +374,34 @@ def dispute_finding(
                 f"Finding {finding_id!r} not found in {report_file} "
                 "(preflight and calibration failures cannot be disputed)"
             )
-        target = matches[0]
-        if target.get("status") != "open":
+        target = Finding.model_validate(matches[0])
+        if target.status != "open":
             raise ValueError(
-                f"Finding {finding_id!r} is already {target.get('status')}; "
+                f"Finding {finding_id!r} is already {target.status}; "
                 "only open must_fix findings can be disputed"
             )
-        if target.get("severity") != "must_fix":
+        if target.severity != "must_fix":
             raise ValueError(
                 f"Finding {finding_id!r} is a non-blocking warning; "
                 "only must_fix findings can be disputed"
             )
+        gate_status = (
+            report.get("audit_status", "SKIPPED")
+            if _is_audit_finding(target)
+            else report.get("review_status", "SKIPPED")
+        )
+        if gate_status == "SKIPPED":
+            raise ValueError(
+                f"Finding {finding_id!r} belongs to a SKIPPED gate in {report_file}; "
+                "dispute it on a report where that gate ran"
+            )
+        task_name = str(report.get("task") or "").strip()
+        if not task_name:
+            raise ValueError(f"Missing task name in {report_file}")
         disputes[finding_id] = Dispute(
             finding_id=finding_id,
+            task=task_name,
+            title=target.title,
             reason=clean_reason,
             created_at=datetime.now(UTC).isoformat(timespec="seconds"),
         )
@@ -1047,10 +1087,22 @@ async def run_qa(
         for f in (prior_raw or {}).get("findings", [])
         if isinstance(f, dict) and f.get("status") == "open"
     ]
-    earlier_findings = [f for f in all_earlier_open if f.id not in disputes]
-    disputed_earlier = [
-        f for f in all_earlier_open if f.id in disputes and f.severity == "must_fix"
+    earlier_findings = [
+        f
+        for f in all_earlier_open
+        if not (f.id in disputes and _dispute_matches(disputes[f.id], task_name, f))
     ]
+    disputed_earlier = (
+        []
+        if fresh
+        else [
+            f
+            for f in all_earlier_open
+            if f.severity == "must_fix"
+            and f.id in disputes
+            and _dispute_matches(disputes[f.id], task_name, f)
+        ]
+    )
     prior_plans: dict[str, list[Challenges]] = {}
     for sid, raw_plans in (prior_raw or {}).get("proposed_challenges", {}).items():
         if isinstance(raw_plans, list):

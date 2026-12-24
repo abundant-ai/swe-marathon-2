@@ -373,7 +373,7 @@ def _cmd_check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int
         (report_dir / "report.md").write_text(
             render(report, markdown=True), encoding="utf-8"
         )
-    except (OSError, ValueError) as exc:
+    except (OSError, TypeError, ValueError) as exc:
         if args.json:
             print(json.dumps({"overall": "INCOMPLETE", "error": str(exc)}))
         else:
@@ -402,7 +402,7 @@ def _cmd_dispute(parser: argparse.ArgumentParser, args: argparse.Namespace) -> i
             reason=args.reason,
             withdraw=args.withdraw,
         )
-    except (OSError, ValueError) as exc:
+    except (OSError, TypeError, ValueError) as exc:
         if args.json:
             print(json.dumps({"ok": False, "error": str(exc)}))
         else:

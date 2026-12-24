@@ -1375,6 +1375,8 @@ def test_dispute_never_waives_preflight_or_calibration_and_stops_retest_spiral(
     disputes = {
         "AUD-001": Dispute(
             finding_id="AUD-001",
+            task="demo",
+            title="Edge",
             reason="Waived",
             created_at="2026-12-24T00:00:00+00:00",
         )
@@ -1442,7 +1444,18 @@ def test_dispute_never_waives_preflight_or_calibration_and_stops_retest_spiral(
         ),
         encoding="utf-8",
     )
-    save_disputes(report_dir, disputes)
+    save_disputes(
+        report_dir,
+        {
+            "AUD-001": Dispute(
+                finding_id="AUD-001",
+                task=task.name,
+                title=prior_finding.title,
+                reason="Waived",
+                created_at="2026-12-24T00:00:00+00:00",
+            )
+        },
+    )
 
     seen_prior: list[list[Finding]] = []
 
@@ -1498,3 +1511,127 @@ def test_dispute_never_waives_preflight_or_calibration_and_stops_retest_spiral(
     assert final["manually_verified"] is True
     assert "AUD-001" in final["disputes"]
     assert any(f["id"] == "AUD-001" for f in final["findings"])
+
+
+def test_dispute_scopes_to_task_and_title_and_preserves_incomplete_or_skipped_gates(
+    tmp_path: Path,
+) -> None:
+    from cua_verifier.qa import Dispute, Finding, apply_disputes, dispute_finding
+
+    # 1. Stale dispute for coverage/missing-1 ("Export PDF") must NOT waive a new finding
+    #    with the same positional ID ("Delete account") or a different task.
+    stale_disputes = {
+        "coverage/missing-1": Dispute(
+            finding_id="coverage/missing-1",
+            task="task-a",
+            title="Missing check for Export PDF",
+            reason="PDF export waived",
+            created_at="2026-12-24T00:00:00+00:00",
+        )
+    }
+    new_finding = Finding(
+        id="coverage/missing-1",
+        area="coverage",
+        severity="must_fix",
+        title="Missing check for Delete account",
+        evidence="Core workflow missing",
+        fix="Add test",
+        stage="review",
+    )
+    rep_renamed = {
+        "task": "task-a",
+        "task_kind": "cli",
+        "revision": "rev2",
+        "overall": "FAIL",
+        "preflight_status": "PASS",
+        "audit_status": "PASS",
+        "review_status": "FAIL",
+        "calibration_status": "SKIPPED",
+        "coverage_summary": "Checked.",
+        "findings": [new_finding.model_dump()],
+    }
+    res_renamed = apply_disputes(rep_renamed, stale_disputes)
+    assert res_renamed["overall"] == "FAIL"
+    assert res_renamed["review_status"] == "FAIL"
+    assert res_renamed["manually_verified"] is False
+    assert res_renamed["disputes"] == {}
+
+    rep_other_task = dict(
+        rep_renamed,
+        task="task-b",
+        findings=[
+            new_finding.model_copy(
+                update={"title": "Missing check for Export PDF"}
+            ).model_dump()
+        ],
+    )
+    res_other = apply_disputes(rep_other_task, stale_disputes)
+    assert res_other["overall"] == "FAIL"
+    assert res_other["disputes"] == {}
+
+    # 2. INCOMPLETE review stays INCOMPLETE even if every open finding is disputed,
+    #    and a CUA desktop report with empty sessions cannot become PASS.
+    match_dispute = {
+        "coverage/AUD-1": Dispute(
+            finding_id="coverage/AUD-1",
+            task="gui-task",
+            title="Minor gap",
+            reason="Waived",
+            created_at="2026-12-24T00:00:00+00:00",
+        )
+    }
+    f_rev = Finding(
+        id="coverage/AUD-1",
+        area="coverage",
+        severity="must_fix",
+        title="Minor gap",
+        evidence="Obs",
+        fix="Fix",
+        stage="review",
+    ).model_dump()
+    rep_inc = {
+        "task": "gui-task",
+        "task_kind": "cua",
+        "image": "sha256:abc",
+        "revision": "rev1",
+        "overall": "INCOMPLETE",
+        "preflight_status": "PASS",
+        "audit_status": "PASS",
+        "review_status": "INCOMPLETE",
+        "calibration_status": "PASS",
+        "coverage_summary": "Done.",
+        "sessions": [],
+        "findings": [f_rev],
+    }
+    res_inc = apply_disputes(rep_inc, match_dispute)
+    assert res_inc["review_status"] == "INCOMPLETE"
+    assert res_inc["overall"] == "INCOMPLETE"
+    assert res_inc["manually_verified"] is False
+
+    rep_empty_sess = dict(rep_inc, review_status="FAIL", overall="FAIL")
+    res_empty_sess = apply_disputes(rep_empty_sess, match_dispute)
+    assert res_empty_sess["review_status"] == "INCOMPLETE"
+    assert res_empty_sess["overall"] == "INCOMPLETE"
+    assert res_empty_sess["manually_verified"] is False
+
+    # 3. Preflight-only (skipped review gate) never marks itself manually_verified and
+    #    dispute_finding refuses disputing findings on skipped gates.
+    rep_pre_only = {
+        "task": "gui-task",
+        "task_kind": "cua",
+        "revision": "rev1",
+        "overall": "PASS",
+        "preflight_status": "PASS",
+        "audit_status": "SKIPPED",
+        "review_status": "SKIPPED",
+        "calibration_status": "SKIPPED",
+        "findings": [f_rev],
+    }
+    res_pre_only = apply_disputes(rep_pre_only, match_dispute)
+    assert res_pre_only["manually_verified"] is False
+
+    out = tmp_path / "skip_rep"
+    out.mkdir()
+    (out / "report.json").write_text(json.dumps(rep_pre_only), encoding="utf-8")
+    with pytest.raises(ValueError, match="SKIPPED gate"):
+        dispute_finding(out, "coverage/AUD-1", reason="Should fail")
