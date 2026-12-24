@@ -5646,6 +5646,24 @@ def test_qa04_through_qa09_cua_sessions_fixtures_and_show_conf(
         "open_surface_data.3",
     ]
 
+    # Session 10 uses sufficient clip-tail window (>=24 lines) for 5-bracket dependency reloads
+    s10_text = s10_path.read_text(encoding="utf-8")
+    dr3 = s10_text.split('id = "dependency_reload.3"', 1)[1].split(
+        'id = "dependency_reload.4"', 1
+    )[0]
+    dr4 = s10_text.split('id = "dependency_reload.4"', 1)[1]
+    for block in (dr3, dr4):
+        m_tail = re.search(r"/cua/bin/show clip-tail (\d+)", block)
+        assert m_tail is not None and int(m_tail.group(1)) >= 24
+
+    # Session 11 uses actual RC1 dock action (Window > Editor) and real persisted keys (no hideEditor)
+    s11_text = s11_path.read_text(encoding="utf-8")
+    assert "hideEditor" not in s11_text
+    assert "Window > Hide Editor" not in s11_text
+    assert "Window > Editor" in s11_text
+    assert "/cua/bin/show conf fontsize" in s11_text
+    assert "/cua/bin/show conf colorscheme" in s11_text
+
     # QA-09 fixtures exist under tests/cua/models (copied by cua_stage.sh & tests/Dockerfile)
     dat_path = CUA_DIR / "models" / "heightmap.dat"
     json_path = CUA_DIR / "models" / "sample_data.json"
@@ -5689,10 +5707,28 @@ def test_qa04_through_qa09_cua_sessions_fixtures_and_show_conf(
     out_empty = capsys.readouterr().out
     assert "RESULT: EMPTY" in out_empty and "RESULT: SAME" not in out_empty
 
+    # Binary / NUL-byte or invalid UTF-8 config files MUST fail (NEVER EMPTY or SAME!)
+    sub_conf = sub_home / ".config" / "OpenSCAD" / "OpenSCAD.conf"
+    for bad_bytes in (
+        b"\x00fontsize=16\n",
+        b"[3dview]\ncolorscheme=Sunset\n" + b"a" * 9000 + b"\x00fontsize=16\n",
+        b"\xff\xfe[editor]\nfontsize=16\n",
+    ):
+        sub_conf.write_bytes(bad_bytes)
+        show.cmd_conf(["fontsize"])
+        out_bin = capsys.readouterr().out
+        assert "RESULT: DIFFERENT" in out_bin
+        assert "RESULT: EMPTY" not in out_bin and "RESULT: SAME" not in out_bin
+        assert "non-text" in out_bin
+
+    # Missing config file on one side also reports DIFFERENT (not EMPTY)
+    sub_conf.unlink()
+    show.cmd_conf(["fontsize"])
+    out_miss = capsys.readouterr().out
+    assert "RESULT: DIFFERENT" in out_miss and "missing" in out_miss
+
     # If submission failed to reset fontsize while reference did, cmd_conf reports DIFFERENT
-    (sub_home / ".config" / "OpenSCAD" / "OpenSCAD.conf").write_text(
-        "[3dview]\ncolorscheme=Sunset\n[editor]\nfontsize=16\n"
-    )
+    sub_conf.write_text("[3dview]\ncolorscheme=Sunset\n[editor]\nfontsize=16\n")
     show.cmd_conf(["fontsize"])
     out_diff = capsys.readouterr().out
     assert "RESULT: DIFFERENT" in out_diff

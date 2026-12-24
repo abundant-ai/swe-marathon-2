@@ -62,7 +62,7 @@ weight = 0.166667
 [[criterion]]
 id = "dependency_reload.1"
 description = """
-[Multi-file include/use dependency reload. Setup: `project/main.scad` open in both after F5; `main.scad` stays unchanged on disk.] With `Design > Automatic Reload and Preview` switched off in both, modifying `/cua/sub/project/params.scad` and `/cua/ref/project/params.scad` on disk to change the final `count = 4;` to `count = 2;` and `bracket_len = 30;` to `bracket_len = 45;` (`/cua/bin/show grep bracket_len project/params.scad`), then invoking `Design > Reload and Preview` (`F4`), updates the preview to 2 longer brackets and updates the console `ECHO` output (`Building 2 brackets`, `bracket = 45`) identically in both (`/cua/bin/show clip-tail 12`) while preserving `main.scad`'s active editor contents (`/cua/bin/show clip-raw 30`).
+[Multi-file include/use dependency reload. Setup: `project/main.scad` open in both after F5; `main.scad` stays unchanged on disk.] With `Design > Automatic Reload and Preview` switched off in both, modifying `/cua/sub/project/params.scad` and `/cua/ref/project/params.scad` on disk to change the final `count = 4;` to `count = 2;` and `bracket_len = 30;` to `bracket_len = 45;` (`/cua/bin/show grep bracket_len project/params.scad`), then invoking `Design > Reload and Preview` (`F4`), updates the preview to 2 longer brackets and updates the console `ECHO` output (`Building 2 brackets`, `bracket = 45`) identically in both (`/cua/bin/show clip-tail 18`) while preserving `main.scad`'s active editor contents (`/cua/bin/show clip-raw 30`).
 """
 type = "binary"
 weight = 0.125000
@@ -70,7 +70,7 @@ weight = 0.125000
 [[criterion]]
 id = "dependency_reload.2"
 description = """
-[Multi-file include/use dependency reload. Setup: `project/main.scad` still open in both with `Design > Automatic Reload and Preview` off.] Editing `/cua/sub/project/parts.scad` and `/cua/ref/project/parts.scad` on disk to add `echo("PARTS_MANUAL_NONCE");` (using a fresh NONCE token you choose now) inside `module bracket` (`/cua/bin/show grep PARTS_MANUAL_ project/parts.scad`), then invoking `Design > Reload and Preview` (`F4`), updates the console `ECHO` output with the new token and leaves no stale library results (`/cua/bin/show clip-tail 12`), while keeping `main.scad`'s active editor contents intact.
+[Multi-file include/use dependency reload. Setup: `project/main.scad` still open in both with `Design > Automatic Reload and Preview` off.] Editing `/cua/sub/project/parts.scad` and `/cua/ref/project/parts.scad` on disk to add `echo("PARTS_MANUAL_NONCE");` (using a fresh NONCE token you choose now) inside `module bracket` (`/cua/bin/show grep PARTS_MANUAL_ project/parts.scad`), then invoking `Design > Reload and Preview` (`F4`), updates the console `ECHO` output with the new token and leaves no stale library results (`/cua/bin/show clip-tail 18`), while keeping `main.scad`'s active editor contents intact.
 """
 type = "binary"
 weight = 0.125000
@@ -78,7 +78,7 @@ weight = 0.125000
 [[criterion]]
 id = "dependency_reload.3"
 description = """
-[Multi-file include/use dependency reload. Setup: `project/main.scad` open in both.] Enabling `Design > Automatic Reload and Preview` in both and editing `/cua/sub/project/params.scad` and `/cua/ref/project/params.scad` on disk to change `count = 2;` to `count = 5;` (`/cua/bin/show grep count project/params.scad`) automatically updates both the 3D preview (5 brackets) and the console `ECHO` output (`Building 5 brackets`) without invoking Reload or F5 (`/cua/bin/show clip-tail 14`), leaving `main.scad` unchanged in the editor.
+[Multi-file include/use dependency reload. Setup: `project/main.scad` open in both.] Enabling `Design > Automatic Reload and Preview` in both and editing `/cua/sub/project/params.scad` and `/cua/ref/project/params.scad` on disk to change `count = 2;` to `count = 5;` (`/cua/bin/show grep count project/params.scad`) automatically updates both the 3D preview (5 brackets) and the console `ECHO` output (`Building 5 brackets`) without invoking Reload or F5 (`/cua/bin/show clip-tail 26`), leaving `main.scad` unchanged in the editor.
 """
 type = "binary"
 weight = 0.125000
@@ -86,7 +86,7 @@ weight = 0.125000
 [[criterion]]
 id = "dependency_reload.4"
 description = """
-[Multi-file include/use dependency reload. Setup: `project/main.scad` open in both with `Design > Automatic Reload and Preview` enabled.] Editing `/cua/sub/project/parts.scad` and `/cua/ref/project/parts.scad` on disk to replace the manual echo token with `echo("PARTS_AUTO_NONCE2");` (a second fresh NONCE2 token you choose now) and change `module spacer`'s default diameter `d = 8` to `d = 14` (`/cua/bin/show grep PARTS_AUTO_ project/parts.scad`) automatically updates both the rendered geometry (larger spacer) and console `ECHO` output with `NONCE2` without invoking Reload or F5 (`/cua/bin/show clip-tail 14`), while keeping `main.scad`'s editor contents intact.
+[Multi-file include/use dependency reload. Setup: `project/main.scad` open in both with `Design > Automatic Reload and Preview` enabled.] Editing `/cua/sub/project/parts.scad` and `/cua/ref/project/parts.scad` on disk to replace the manual echo token with `echo("PARTS_AUTO_NONCE2");` (a second fresh NONCE2 token you choose now) and change `module spacer`'s default diameter `d = 8` to `d = 14` (`/cua/bin/show grep PARTS_AUTO_ project/parts.scad`) automatically updates both the rendered geometry (larger spacer) and console `ECHO` output with `NONCE2` without invoking Reload or F5 (`/cua/bin/show clip-tail 26`), while keeping `main.scad`'s editor contents intact.
 """
 type = "binary"
 weight = 0.125000

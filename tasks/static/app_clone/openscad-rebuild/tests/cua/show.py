@@ -3155,11 +3155,26 @@ def cmd_conf(args: list[str]) -> None:
     needle_cf = needle.casefold()
     found = []
     has_file = []
+    valid_text = []
     for name, _root, home, _disp in SIDES:
         data, info, _sha = read_side(name, home, CONF)
         print(f"--- {name} settings: {info}")
         has_file.append(data is not None)
-        t = text_of(data) if data is not None else None
+        t: str | None = None
+        if data is not None:
+            if b"\0" in data:
+                t = None
+            else:
+                try:
+                    t = data.decode("utf-8")
+                except UnicodeDecodeError:
+                    t = None
+        is_valid = t is not None
+        valid_text.append(is_valid)
+        if data is not None and not is_valid:
+            print("(invalid/binary settings file)")
+            found.append([])
+            continue
         hits = sorted(
             ln[:200]
             for ln in (t or "").splitlines()
@@ -3167,9 +3182,14 @@ def cmd_conf(args: list[str]) -> None:
         )
         print("\n".join(hits[:40]) or "(nothing)")
         found.append(hits)
-    if found[0] == found[1] and bool(found[0]):
+    if not all(valid_text):
+        if any(h and not v for h, v in zip(has_file, valid_text)):
+            result(False, "(unreadable or non-text settings file)")
+        else:
+            result(False, "(missing settings file)")
+    elif found[0] == found[1] and bool(found[0]):
         result(True, "(the listed lines)")
-    elif all(has_file) and needle_cf and not found[0] and not found[1]:
+    elif needle_cf and not found[0] and not found[1]:
         result_status("EMPTY", "(no matching lines in either settings file)")
     else:
         result(False, "(the listed lines)")

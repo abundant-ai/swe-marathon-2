@@ -46,7 +46,7 @@ weight = 0.125000
 [[criterion]]
 id = "reset_window_settings.1"
 description = """
-[`--reset-window-settings` startup restoration and preservation of unrelated preferences. Setup: Fresh instances on `solid.scad`.] Through the GUI, seed non-default settings in both programs: in `Edit > Preferences`, change Editor font size to `16` and 3D View colour scheme to `Sunset` (an unrelated preference); hide the Editor dock (`Window > Hide Editor`), open the Customizer dock (`Window > Customizer`), and move/resize the main window to a non-default placement (`680x740` at `50,40` via `xdotool`). Capture a screenshot of the customized state, quit cleanly (`Ctrl+Q`, confirm 0 procs via `/cua/bin/show procs`), and verify `OpenSCAD.conf` persists the seeded settings (`/cua/bin/show conf colorscheme`, `/cua/bin/show conf fontsize`, `/cua/bin/show conf hideEditor`).
+[`--reset-window-settings` startup restoration and preservation of unrelated preferences. Setup: Fresh instances on `solid.scad`.] Through the GUI, seed non-default settings in both programs: in `Edit > Preferences`, change Editor font size to `16` (`editor/fontsize`) and 3D View colour scheme to `Sunset` (`3dview/colorscheme`, an unrelated preference); hide the Editor dock via `Window > Editor`, show the Customizer dock via `Window > Customizer`, and move/resize the main window to a non-default placement (`680x740` at `50,40` via `xdotool`). Capture a screenshot of the customized state, quit cleanly (`Ctrl+Q`, confirm 0 procs via `/cua/bin/show procs`), and verify `OpenSCAD.conf` persists the seeded settings (`/cua/bin/show conf colorscheme` reports `RESULT: SAME` with `Sunset`, `/cua/bin/show conf fontsize` reports `RESULT: SAME` with `fontsize=16`, and `/cua/bin/show conf state` confirms both sides saved a `state=` entry under `[window]`; serialized byte payloads may differ across implementations).
 """
 type = "binary"
 weight = 0.166667
@@ -54,7 +54,7 @@ weight = 0.166667
 [[criterion]]
 id = "reset_window_settings.2"
 description = """
-[`--reset-window-settings` startup restoration and preservation of unrelated preferences. Setup: Using the same homes seeded in `reset_window_settings.1`.] Relaunch both programs with `--reset-window-settings` (`/cua/bin/run-submission --reset-window-settings solid.scad` and `/cua/bin/run-reference --reset-window-settings solid.scad`) and capture the restored window before manually resizing (then fit identically if needed for inspection): visible defaults are restored identically to the reference (Editor dock visible again at default font size, Customizer dock hidden, default layout) while the unrelated `Sunset` colour scheme remains visibly applied in the 3D view. Quit cleanly (`Ctrl+Q`, `/cua/bin/show procs`) and verify the resulting INI reflects the reset (`/cua/bin/show conf colorscheme` reports `RESULT: SAME` with `Sunset`, while `/cua/bin/show conf fontsize` and `/cua/bin/show conf hideEditor` confirm the reset keys are removed on both sides).
+[`--reset-window-settings` startup restoration and preservation of unrelated preferences. Setup: Using the same homes seeded in `reset_window_settings.1`.] Relaunch both programs with `--reset-window-settings` (`/cua/bin/run-submission --reset-window-settings solid.scad` and `/cua/bin/run-reference --reset-window-settings solid.scad`) and capture the restored window before manually resizing (then fit identically if needed for inspection): visible defaults are restored identically to the reference (`Window > Editor` dock visible again at default font size, `Window > Customizer` dock hidden, default layout/placement) while the unrelated `Sunset` colour scheme remains visibly applied in the 3D view. Quit cleanly (`Ctrl+Q`, `/cua/bin/show procs`) and verify the resulting INI reflects the reset (`/cua/bin/show conf colorscheme` reports `RESULT: SAME` with `Sunset`, while `/cua/bin/show conf fontsize` reports `RESULT: EMPTY`, confirming the `editor/fontsize` override was cleared on both sides).
 """
 type = "binary"
 weight = 0.166667
@@ -78,7 +78,7 @@ weight = 0.166667
 [[criterion]]
 id = "open_surface_data.2"
 description = """
-[Opening heightmap DAT and JSON data files through `File > Open`. Setup: Continuing on the untitled `surface(...)` tab from `open_surface_data.1`.] Pressing `F5` and then `F6` renders the stepped 3D heightfield surface identically in both (hide the Editor dock or apply `View > View All` identically so the full surface is visible in screenshots), and the console prints matching render summary lines (`/cua/bin/show clip-tail 10`, ignoring timings, cache lines, and vertex/facet/triangle counts).
+[Opening heightmap DAT and JSON data files through `File > Open`. Setup: Continuing on the untitled `surface(...)` tab from `open_surface_data.1`.] Pressing `F5` and then `F6` renders the stepped 3D heightfield surface identically in both (hide the Editor dock via `Window > Editor` or apply `View > View All` identically so the full surface is visible in screenshots), and the console prints matching render summary lines (`/cua/bin/show clip-tail 10`, ignoring timings, cache lines, and vertex/facet/triangle counts).
 """
 type = "binary"
 weight = 0.166667
