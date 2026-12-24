@@ -11716,3 +11716,125 @@ def test_aud005_dense_pad_pitch_and_subpixel_noisy_1px_traces_rejected():
             )
         )
         assert M.compare_image(n1, n1_b) is None
+
+
+def test_aud005_signed_residual_probe4_probe18_probe19_and_controls():
+    """AUD-005 (Probes #4, #18, #19): Repeated short 2-3 px pad-to-pad connections at
+    9-11 px pitch (including varied per-row/column subpixel phases, annular pads with dark
+    drill holes, and half-board swap) MUST FAIL in both directions via signed one-sided
+    smoothed residual accumulation, while BOX/BILINEAR vs LANCZOS AA, ±8 noise + lighting
+    offsets, and smooth board lighting gradients MUST PASS."""
+    from PIL import Image, ImageDraw
+
+    def _to_png(im: Image.Image) -> bytes:
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        return buf.getvalue()
+
+    def _add_noise(
+        im: Image.Image, amp: int, seed: int, offset: int = 0
+    ) -> Image.Image:
+        rng = np.random.default_rng(seed)
+        arr = (
+            np.asarray(im, dtype=np.int16)
+            + offset
+            + rng.integers(-amp, amp + 1, size=np.asarray(im).shape, dtype=np.int16)
+        )
+        return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), im.mode)
+
+    def _make_probe4(
+        with_traces: bool,
+        resample: Image.Resampling = Image.Resampling.LANCZOS,
+        half_swap: bool = False,
+    ) -> Image.Image:
+        a = Image.new("RGB", (1920, 1080), "white")
+        d = ImageDraw.Draw(a)
+        d.rectangle((100, 100, 1820, 980), "#12432c")
+        for x in range(162, 1760, 44):
+            for y in range(160, 920, 72):
+                draw_t = (
+                    with_traces
+                    if not half_swap
+                    else (x < 960 if with_traces else x >= 960)
+                )
+                if draw_t:
+                    d.line(((x, y), (x, y + 36)), "#28662c", 12)
+                for v in (y, y + 36):
+                    d.ellipse((x - 9, v - 9, x + 9, v + 9), "gold")
+        return a.resize((480, 270), resample)
+
+    def _make_probe18(with_traces: bool) -> Image.Image:
+        a = Image.new("RGB", (1920, 1080), "white")
+        d = ImageDraw.Draw(a)
+        d.rectangle((100, 100, 1820, 980), "#12432c")
+        for ci, x0 in enumerate(range(162, 1760, 44)):
+            for ri, y0 in enumerate(range(160, 920, 72)):
+                x = x0 + (ci % 4)
+                y = y0 + (ri % 4)
+                if with_traces:
+                    d.line(((x, y), (x, y + 36)), "#28662c", 10)
+                for v in (y, y + 36):
+                    d.ellipse((x - 9, v - 9, x + 9, v + 9), "gold")
+        return a.resize((480, 270), Image.Resampling.LANCZOS)
+
+    def _make_probe19(
+        with_traces: bool, resample: Image.Resampling = Image.Resampling.LANCZOS
+    ) -> Image.Image:
+        a = Image.new("RGB", (1920, 1080), "white")
+        d = ImageDraw.Draw(a)
+        d.rectangle((100, 100, 1820, 980), "#12432c")
+        for x in range(162, 1760, 44):
+            for y in range(160, 920, 88):
+                if with_traces:
+                    d.line(((x, y), (x, y + 44)), "#28662c", 8)
+                for v in (y, y + 44):
+                    d.ellipse((x - 10, v - 10, x + 10, v + 10), "gold")
+                    d.ellipse((x - 4, v - 4, x + 4, v + 4), "#101010")
+        return a.resize((480, 270), resample)
+
+    # Probe #4 (407 3px connections at 9px pitch), with/without noise+lighting, and half-swap
+    p4_1, p4_0 = _make_probe4(True), _make_probe4(False)
+    for a_im, b_im in (
+        (p4_1, p4_0),
+        (_add_noise(p4_1, 8, 1), _add_noise(p4_0, 8, 2, 5)),
+        (_make_probe4(True, half_swap=True), _make_probe4(False, half_swap=True)),
+        (_make_probe18(True), _make_probe18(False)),
+        (_make_probe19(True), _make_probe19(False)),
+    ):
+        pa, pb = _to_png(a_im), _to_png(b_im)
+        assert M.compare_image(pa, pb) is not None
+        assert M.compare_image(pb, pa) is not None
+
+    # Positive controls MUST PASS in both directions: BOX/BILINEAR vs LANCZOS,
+    # independent ±8 noise + lighting offset, and foreground-only lighting/gradient.
+    p19_1 = _make_probe19(True)
+    small_b = np.full((270, 480, 3), (235, 238, 242), dtype=np.uint8)
+    small_b[60:210, 90:390] = (20, 87, 58)
+    rng = np.random.default_rng(7)
+    small_lit = small_b.copy().astype(np.int16)
+    small_lit[60:210, 90:390] += 10 + rng.integers(
+        -6, 7, size=(150, 300, 3), dtype=np.int16
+    )
+    grad_b = small_b.copy().astype(np.float32)
+    grad_b[60:210, 90:390] += np.linspace(-8, 8, 300)[None, :, None] + rng.integers(
+        -6, 7, size=(150, 300, 3)
+    )
+    for a_im, b_im in (
+        (_make_probe4(True, Image.Resampling.BOX), p4_1),
+        (_make_probe4(True, Image.Resampling.BILINEAR), p4_1),
+        (_make_probe19(True, Image.Resampling.BOX), p19_1),
+        (_make_probe19(True, Image.Resampling.BILINEAR), p19_1),
+        (_add_noise(p4_1, 8, 1), _add_noise(p4_1, 8, 2)),
+        (p4_1, _add_noise(p4_1, 8, 2, 8)),
+        (
+            Image.fromarray(small_b),
+            Image.fromarray(np.clip(small_lit, 0, 255).astype(np.uint8)),
+        ),
+        (
+            Image.fromarray(small_b),
+            Image.fromarray(np.clip(np.round(grad_b), 0, 255).astype(np.uint8)),
+        ),
+    ):
+        pa, pb = _to_png(a_im), _to_png(b_im)
+        assert M.compare_image(pa, pb) is None
+        assert M.compare_image(pb, pa) is None

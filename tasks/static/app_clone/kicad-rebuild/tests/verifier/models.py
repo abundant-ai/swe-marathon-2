@@ -2444,6 +2444,16 @@ THIN_FEATURE_MIN_COMP = (
 THIN_FEATURE_MIN_TOTAL = (
     300  # minimum total coherent pixels for native thin moderate-contrast traces
 )
+SIGNED_RESIDUAL_CLIP = (
+    48.0  # per-pixel clamp before 3x3 smoothing so isolated fireflies cannot dominate
+)
+SIGNED_RESIDUAL_MED_CLAMP = 10.0  # max global/foreground lighting median offset subtracted before residual check
+SIGNED_RESIDUAL_THRESH = (
+    12.0  # 3x3-smoothed signed per-channel residual threshold (levels)
+)
+SIGNED_RESIDUAL_MIN_EXCESS = (
+    400  # minimum one-sided excess smoothed pixels (pos - 2*neg or neg - 2*pos)
+)
 
 
 def _foreground_mask(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -2473,6 +2483,130 @@ def _box3_mean(arr: np.ndarray) -> np.ndarray:
     p = np.pad(arr, ((1, 1), (1, 1), (0, 0)), mode="edge")
     v = (p[0:h, :] + p[1 : h + 1, :] + p[2 : h + 2, :]) * (1.0 / 3.0)
     return (v[:, 0:w] + v[:, 1 : w + 1] + v[:, 2 : w + 2]) * (1.0 / 3.0)
+
+
+def _align_small_shift(
+    comp_a: np.ndarray,
+    comp_b: np.ndarray,
+    raw_a: np.ndarray,
+    raw_b: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Align two images by the best small rigid integer shift (dy, dx) in [-2, 2]^2 using
+    exact symmetric overlap slices so rigid 1-2 px shifts cancel cleanly while real feature
+    omissions/additions remain exposed even when combined with a small shift."""
+    h, w = comp_a.shape[:2]
+    if h <= 8 or w <= 8:
+        return comp_a, comp_b, raw_a, raw_b
+    n_px = h * w
+    step = 4 if n_px > 1_000_000 else (2 if n_px > 200_000 else 1)
+    la = comp_a[..., :3].sum(axis=-1) + comp_a[..., 6]
+    lb = comp_b[..., :3].sum(axis=-1) + comp_b[..., 6]
+    best_d = (0, 0)
+    best_key = (float("inf"), 0)
+    for dy in range(-2, 3):
+        ay0 = max(0, -dy)
+        ay1 = h - max(0, dy)
+        by0 = max(0, dy)
+        by1 = h - max(0, -dy)
+        for dx in range(-2, 3):
+            ax0 = max(0, -dx)
+            ax1 = w - max(0, dx)
+            bx0 = max(0, dx)
+            bx1 = w - max(0, -dx)
+            err = float(
+                np.abs(
+                    la[ay0:ay1:step, ax0:ax1:step] - lb[by0:by1:step, bx0:bx1:step]
+                ).mean()
+            )
+            key = (err, dy * dy + dx * dx)
+            if key < best_key:
+                best_key = key
+                best_d = (dy, dx)
+    dy, dx = best_d
+    if dy == 0 and dx == 0:
+        return comp_a, comp_b, raw_a, raw_b
+    ay0 = max(0, -dy)
+    ay1 = h - max(0, dy)
+    ax0 = max(0, -dx)
+    ax1 = w - max(0, dx)
+    by0 = max(0, dy)
+    by1 = h - max(0, -dy)
+    bx0 = max(0, dx)
+    bx1 = w - max(0, -dx)
+    return (
+        comp_a[ay0:ay1, ax0:ax1],
+        comp_b[by0:by1, bx0:bx1],
+        raw_a[ay0:ay1, ax0:ax1],
+        raw_b[by0:by1, bx0:bx1],
+    )
+
+
+def _one_sided_excess(arr: np.ndarray, thresh: float) -> int:
+    """Maximum per-channel one-sided pixel excess: max(0, pos - 2*neg) + max(0, neg - 2*pos)."""
+    pos = (arr > thresh).sum(axis=(0, 1))
+    neg = (arr < -thresh).sum(axis=(0, 1))
+    return int((np.maximum(0, pos - 2 * neg) + np.maximum(0, neg - 2 * pos)).max())
+
+
+def _signed_residual_excess(
+    comp_a: np.ndarray,
+    comp_b: np.ndarray,
+    raw_a: np.ndarray,
+    raw_b: np.ndarray,
+) -> int:
+    """Symmetric one-sided smoothed signed residual excess.
+
+    AA filter differences (BOX/BILINEAR vs LANCZOS), subpixel shifts, and independent
+    Monte Carlo noise are zero-mean and cancel under 3x3 signed smoothing + one-sidedness,
+    and clamping per-pixel residuals to +/-48 suppresses isolated fireflies. Omitted or
+    added moderate-contrast traces (even hundreds of short 2-3 px pad-to-pad connections
+    at dense 9-14 px pitch or noisy 1 px traces) accumulate strongly in one sign.
+    """
+    ca, cb, ra, rb = _align_small_shift(comp_a, comp_b, raw_a, raw_b)
+    raw_s = ca - cb
+    fg = _foreground_mask(ra, rb) | _foreground_mask(rb, ra)
+    base_s = np.zeros_like(raw_s)
+    if fg.any():
+        base_s[fg] = np.clip(
+            np.median(raw_s[fg], axis=0),
+            -SIGNED_RESIDUAL_MED_CLAMP,
+            SIGNED_RESIDUAL_MED_CLAMP,
+        )
+    bg = ~fg
+    if bg.any():
+        base_s[bg] = np.clip(
+            np.median(raw_s[bg], axis=0),
+            -SIGNED_RESIDUAL_MED_CLAMP,
+            SIGNED_RESIDUAL_MED_CLAMP,
+        )
+    s3 = _box3_mean(
+        np.clip(raw_s - base_s, -SIGNED_RESIDUAL_CLIP, SIGNED_RESIDUAL_CLIP)
+    )
+    best = _one_sided_excess(s3, SIGNED_RESIDUAL_THRESH)
+    h, w = ca.shape[:2]
+    if h >= 16 and w >= 16:
+        # Also evaluate interior halves (excluding 3 px around the outer foreground
+        # silhouette) so opposite-sign edits on two halves of a board cannot cancel
+        # globally while subpixel shifts of outer board edges still cancel to zero.
+        base_mask = fg if fg.any() else np.ones((h, w), dtype=bool)
+        padded = np.pad(
+            base_mask, ((3, 3), (3, 3)), mode="constant", constant_values=False
+        )
+        interior = np.ones((h, w), dtype=bool)
+        for dy in range(7):
+            for dx in range(7):
+                interior &= padded[dy : dy + h, dx : dx + w]
+        if interior.any():
+            s3_in = np.where(interior[..., None], s3, 0.0)
+            mh, mw = h // 2, w // 2
+            for half in (
+                s3_in[:, :mw],
+                s3_in[:, mw:],
+                s3_in[:mh, :],
+                s3_in[mh:, :],
+            ):
+                best = max(best, _one_sided_excess(half, SIGNED_RESIDUAL_THRESH))
+    return best
 
 
 def _large_component_pixels(mask: np.ndarray, min_comp: int) -> int:
@@ -2934,4 +3068,11 @@ def compare_image(eb: bytes, gb: bytes) -> str | None:
                         f"image has extra coherent thin moderate-contrast features "
                         f"({n_thin} pixels unmatched within 2 px)"
                     )
+
+    signed_excess = _signed_residual_excess(comp_a, comp_b, a, b)
+    if signed_excess >= SIGNED_RESIDUAL_MIN_EXCESS:
+        return (
+            f"image has systematic one-sided feature difference "
+            f"({signed_excess} excess smoothed pixels)"
+        )
     return None
