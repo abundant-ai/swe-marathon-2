@@ -3190,21 +3190,22 @@ def resolve_board_item(
                 matches.append((idx, trk))
         if not matches:
             return None
-        if len(matches) == 1:
-            return ("track", matches[0][0])
         m_len = _TRACK_LEN_RE.search(s)
         if m_len:
             lval = _try_float(m_len.group(1))
             lscale = _MEAS_UNIT_TO_MM.get(m_len.group(2).lower())
             if lval is not None and lscale is not None:
                 target_len = lval * lscale
-                best_idx, _ = min(
-                    matches,
-                    key=lambda pair: abs(
-                        math.hypot(pair[1].x2 - pair[1].x1, pair[1].y2 - pair[1].y1)
-                        - target_len
-                    ),
-                )
+                scored = [
+                    (
+                        abs(math.hypot(trk.x2 - trk.x1, trk.y2 - trk.y1) - target_len),
+                        idx,
+                    )
+                    for idx, trk in matches
+                ]
+                best_err, best_idx = min(scored)
+                if best_err > 0.05:
+                    return None
                 return ("track", best_idx)
         return ("track", matches[0][0])
 
@@ -3386,39 +3387,115 @@ def _zone_ambiguous_forest_matches(
         cand_pairs: list[tuple[tuple[int, ...], tuple[int, ...]]],
         target_sig: tuple[int, frozenset[frozenset[int]]],
     ) -> bool:
-        target_nodes = frozenset().union(*target_sig[1])
+        target_rank, target_groups = target_sig
+        node_to_group: dict[int, int] = {}
+        for gidx, grp in enumerate(target_groups):
+            for node in grp:
+                node_to_group[node] = gidx
+        target_nodes = frozenset(node_to_group)
+        if len(cand_pairs) < target_rank:
+            return False
         pruned: list[tuple[tuple[int, ...], tuple[int, ...]]] = []
         for a, b in cand_pairs:
-            pa = tuple(c for c in a if c in target_nodes)
-            pb = tuple(c for c in b if c in target_nodes)
+            pa = tuple(c for c in a if c in node_to_group)
+            pb = tuple(c for c in b if c in node_to_group)
             if not pa or not pb:
                 return False
+            # Keep only endpoints whose target group appears on the opposite side too.
+            ga = {node_to_group[c] for c in pa}
+            gb = {node_to_group[c] for c in pb}
+            shared_g = ga & gb
+            if not shared_g:
+                return False
+            pa = tuple(c for c in pa if node_to_group[c] in shared_g)
+            pb = tuple(c for c in pb if node_to_group[c] in shared_g)
             pruned.append((pa, pb))
         # Order fixed edges first, then smallest-branching zone edges.
         pruned.sort(key=lambda ab: len(ab[0]) * len(ab[1]))
-        budget = [256]
-        chosen: list[tuple[int, int]] = []
+        n_edges = len(pruned)
+        # Precompute suffix reachability of target nodes for instant dead-end pruning.
+        suffix_nodes: list[frozenset[int]] = [frozenset()] * (n_edges + 1)
+        acc: set[int] = set()
+        for i in range(n_edges - 1, -1, -1):
+            acc.update(pruned[i][0])
+            acc.update(pruned[i][1])
+            suffix_nodes[i] = frozenset(acc)
+        if not target_nodes.issubset(suffix_nodes[0]):
+            return False
 
-        def _dfs(idx: int) -> bool:
+        parent: dict[int, int] = {node: node for node in target_nodes}
+        touched_count: dict[int, int] = dict.fromkeys(target_nodes, 0)
+        touched_total = [0]
+        budget = [4096]
+
+        def _uf_find(x: int) -> int:
+            while parent[x] != x:
+                x = parent[x]
+            return x
+
+        def _dfs(idx: int, cur_rank: int) -> bool:
             if budget[0] <= 0:
                 return False
-            if idx == len(pruned):
+            rem = n_edges - idx
+            if cur_rank + rem < target_rank:
+                return False
+            if idx == n_edges:
                 budget[0] -= 1
-                return _forest_signature(chosen) == target_sig
+                if cur_rank != target_rank or touched_total[0] != len(target_nodes):
+                    return False
+                groups: dict[int, set[int]] = collections.defaultdict(set)
+                for node in target_nodes:
+                    groups[_uf_find(node)].add(node)
+                return frozenset(frozenset(g) for g in groups.values()) == target_groups
+            if touched_total[0] + len(suffix_nodes[idx]) < len(target_nodes):
+                return False
+            must_merge = cur_rank + rem == target_rank
             a, b = pruned[idx]
+            # Deduplicate candidates sharing the exact same current UF root (lossless:
+            # untouched nodes are unique singletons; touched nodes in the same UF root
+            # produce identical rank, partition, and touched-node set).
+            seen_ra: set[int] = set()
             for ca in a:
+                ra = _uf_find(ca)
+                if ra in seen_ra:
+                    continue
+                seen_ra.add(ra)
+                ga_id = node_to_group[ca]
+                seen_rb: set[int] = set()
                 for cb in b:
-                    if ca == cb:
+                    if ca == cb or node_to_group[cb] != ga_id:
                         continue
-                    chosen.append((ca, cb))
-                    if _dfs(idx + 1):
+                    rb = _uf_find(cb)
+                    if rb in seen_rb:
+                        continue
+                    seen_rb.add(rb)
+                    if must_merge and ra == rb:
+                        continue
+                    merged = ra != rb
+                    if merged:
+                        parent[ra] = rb
+                    if touched_count[ca] == 0:
+                        touched_total[0] += 1
+                    touched_count[ca] += 1
+                    if touched_count[cb] == 0:
+                        touched_total[0] += 1
+                    touched_count[cb] += 1
+                    ok = _dfs(idx + 1, cur_rank + (1 if merged else 0))
+                    touched_count[cb] -= 1
+                    if touched_count[cb] == 0:
+                        touched_total[0] -= 1
+                    touched_count[ca] -= 1
+                    if touched_count[ca] == 0:
+                        touched_total[0] -= 1
+                    if merged:
+                        parent[ra] = ra
+                    if ok:
                         return True
-                    chosen.pop()
                     if budget[0] <= 0:
                         return False
             return False
 
-        return _dfs(0)
+        return _dfs(0, 0)
 
     if not e_has_multi and e_sig is not None:
         return _can_match_target(g_cands, e_sig)

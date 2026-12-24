@@ -12673,7 +12673,7 @@ def test_oracle_drc_kicad10_zones_aliases_arcs_creepage_and_del_via(tmp_path: Pa
         board,
     ) == ("zone_poly", 0)
     assert N.resolve_board_item(
-        "Track [/VPP/MCLR] on bottom_layer, length 10.0 mm",
+        "Track [/VPP/MCLR] on bottom_layer, length 11.0 mm",
         30.0,
         30.0,
         u5,
@@ -12725,7 +12725,7 @@ def test_oracle_drc_kicad10_zones_aliases_arcs_creepage_and_del_via(tmp_path: Pa
                         "uuid": u4,
                     },
                     {
-                        "description": "Track [/VPP/MCLR] on bottom_layer, length 10.0 mm",
+                        "description": "Track [/VPP/MCLR] on bottom_layer, length 11.0 mm",
                         "pos": {"x": 30.0, "y": 30.0},
                         "uuid": u5,
                     },
@@ -12972,6 +12972,18 @@ def test_oracle_final4_exposed_track_mask_corner_length_and_multi_island_zone():
         "creepage",
         board,
     ) == ("track", 5)
+    # Codex lock-check: wrong stated track length (1 mm vs 0.43 mm / 27.84 mm) MUST return None
+    assert (
+        N.resolve_board_item(
+            "Track [GND] on F.Cu, length 1.0000 mm",
+            74.88,
+            107.41,
+            None,
+            "creepage",
+            board,
+        )
+        is None
+    )
     cdesc = "[creepage]: Creepage violation (rule 'GND-HV_CRE' creepage 0.3150 in; actual 0.1174 in)"
     c_a = [
         ("Track [GND] on F.Cu, length 0.4378 in", 74.88, 107.84, None),
@@ -13019,3 +13031,59 @@ def test_oracle_final4_exposed_track_mask_corner_length_and_multi_island_zone():
     assert N.unconnected_components_match(p_pad, p_zone, ctx, "b.kicad_pcb")
     assert N.unconnected_components_match(p_zone, p_pad, ctx, "b.kicad_pcb")
     assert not N.unconnected_components_match(p_pad, p_bad_omit_r30, ctx, "b.kicad_pcb")
+
+    # 4. Codex lock-check: 6-island and 10-island multi-island zone forests MUST match
+    #    symmetrically in both directions without exhausting search budget, while missing
+    #    an island still fails.
+    for n_islands in (6, 10):
+        u_mz = "dddddddd-4444-4444-8444-444444444444"
+        fps_str = "\n".join(
+            f'  (footprint "R:R" (layer "F.Cu") (at {10 * (i + 1) + 2} 12) (property "Reference" "R{i}") '
+            f'(pad "1" smd rect (at 0 0) (size 1 1) (layers "B.Cu") (net "GND")))'
+            for i in range(n_islands)
+        )
+        iso_x = 10 * (n_islands + 1) + 2
+        iso_fp = (
+            f'  (footprint "R:R" (layer "F.Cu") (at {iso_x} 12) (property "Reference" "RISO") '
+            f'(pad "1" smd rect (at 0 0) (size 1 1) (layers "B.Cu") (net "GND")))'
+        )
+        fpolys = "\n".join(
+            f'    (filled_polygon (layer "B.Cu") (pts (xy {10 * (i + 1)} 10) (xy {10 * (i + 1) + 5} 10) '
+            f"(xy {10 * (i + 1) + 5} 15) (xy {10 * (i + 1)} 15)))"
+            for i in range(n_islands)
+        )
+        mz_board = (
+            '(kicad_pcb (version 20260101) (layers (0 "F.Cu" signal) (2 "B.Cu" signal))\n'
+            '  (net 0 "") (net 1 "GND")\n'
+            f"{fps_str}\n{iso_fp}\n"
+            f'  (zone (net "GND") (layer "B.Cu") (uuid "{u_mz}")\n'
+            f"    (polygon (pts (xy 10 10) (xy {10 * n_islands + 6} 10) "
+            f"(xy {10 * n_islands + 6} 20) (xy 10 20)))\n"
+            f"{fpolys})\n)\n"
+        )
+        mctx = N.build_report_context(boards=[("mz.kicad_pcb", mz_board)])
+        assert mctx is not None
+        iso_item = ("Pad 1 [GND] of RISO on B.Cu", float(iso_x), 12.0, None)
+        zone_item = ("Zone [GND] on B.Cu, priority 0", 10.0, 10.0, u_mz)
+        pad_edges = [
+            (
+                (f"Pad 1 [GND] of R{i} on B.Cu", float(10 * (i + 1) + 2), 12.0, None),
+                iso_item,
+            )
+            for i in range(n_islands)
+        ]
+        zone_edges = [(zone_item, iso_item) for _ in range(n_islands)]
+        assert N.unconnected_components_match(
+            pad_edges, zone_edges, mctx, "mz.kicad_pcb"
+        )
+        assert N.unconnected_components_match(
+            zone_edges, pad_edges, mctx, "mz.kicad_pcb"
+        )
+        # Negative: dropping RISO by connecting only zone-to-R0 fails
+        bad_edges = [
+            (zone_item, ("Pad 1 [GND] of R0 on B.Cu", 12.0, 12.0, None))
+            for _ in range(n_islands)
+        ]
+        assert not N.unconnected_components_match(
+            pad_edges, bad_edges, mctx, "mz.kicad_pcb"
+        )
