@@ -142,19 +142,86 @@ def load_coverage_result(path: Path) -> CoverageResult | None:
     return item if _validate_frames(item.actions, path.parent) is not None else None
 
 
+def _has_distinct_probe_assignment(
+    proof_sets: list[tuple[str, list[int]]],
+) -> str | None:
+    """Return the first finding ID that cannot be assigned a dedicated probe ID."""
+    match_probe: dict[int, int] = {}
+
+    def _augment(idx: int, seen: set[int]) -> bool:
+        for pid in proof_sets[idx][1]:
+            if pid in seen:
+                continue
+            seen.add(pid)
+            owner = match_probe.get(pid)
+            if owner is None or _augment(owner, seen):
+                match_probe[pid] = idx
+                return True
+        return False
+
+    for idx, (fid, _) in enumerate(proof_sets):
+        if not _augment(idx, set()):
+            return fid
+    return None
+
+
+def validate_audit_proofs(
+    output: AuditOutput, probes: list[ProbeRecord]
+) -> tuple[AuditOutput | None, list[str]]:
+    """Order-independently validate probe citations for live and cached audit results."""
+    valid_ids = {p.probe_id for p in probes}
+    errors: list[str] = []
+    normalized = []
+    proof_sets: list[tuple[str, list[int]]] = []
+    for finding in output.findings:
+        cited = list(dict.fromkeys(finding.repro_probes))
+        invalid = [pid for pid in cited if pid not in valid_ids]
+        if invalid:
+            errors.append(
+                f"{finding.id}: cites unexecuted probe ID(s) {invalid} "
+                f"(valid executed probes: {sorted(valid_ids)})"
+            )
+            continue
+        needs_proof = (
+            finding.status == "open" and finding.severity == "must_fix"
+        ) or finding.status == "fixed"
+        if needs_proof:
+            if not cited:
+                kind = "fixed" if finding.status == "fixed" else "open must_fix"
+                errors.append(
+                    f"{finding.id}: {kind} finding must cite at least one executed "
+                    "run_python probe ID in repro_probes"
+                )
+                continue
+            proof_sets.append((finding.id, cited))
+        normalized.append(
+            finding.model_copy(update={"stage": "audit", "repro_probes": cited})
+        )
+    if not errors and proof_sets:
+        conflict = _has_distinct_probe_assignment(proof_sets)
+        if conflict is not None:
+            errors.append(
+                f"{conflict}: shares probe(s) with other proof-bearing finding(s) so "
+                "not every distinct finding has its own executed probe; run a dedicated "
+                "probe for each distinct finding"
+            )
+    if errors:
+        return None, errors
+    return output.model_copy(update={"findings": normalized}), []
+
+
 def load_audit_result(path: Path) -> AuditResult | None:
-    """Load a cached Gate 2 verifier audit result only if cited probe IDs exist."""
+    """Load a cached Gate 2 verifier audit result only if all probe proofs validate."""
     if not path.is_file():
         return None
     try:
         item = AuditResult.model_validate_json(path.read_bytes())
     except ValueError:
         return None
-    valid_ids = {p.probe_id for p in item.probes}
-    for finding in item.output.findings:
-        if any(pid not in valid_ids for pid in finding.repro_probes):
-            return None
-    return item
+    validated, errors = validate_audit_proofs(item.output, item.probes)
+    if errors or validated is None:
+        return None
+    return item.model_copy(update={"output": validated})
 
 
 def missing_challenge_criteria(
@@ -348,45 +415,10 @@ async def audit_verifier(
 
         @agent.output_validator
         def validate_repro(output: AuditOutput) -> AuditOutput:
-            valid_ids = {p.probe_id for p in probes}
-            claimed_by: dict[int, str] = {}
-            errors: list[str] = []
-            normalized = []
-            for finding in output.findings:
-                cited = list(dict.fromkeys(finding.repro_probes))
-                invalid = [pid for pid in cited if pid not in valid_ids]
-                if invalid:
-                    errors.append(
-                        f"{finding.id}: cites unexecuted probe ID(s) {invalid} "
-                        f"(valid executed probes: {sorted(valid_ids)})"
-                    )
-                    continue
-                needs_proof = (
-                    finding.status == "open" and finding.severity == "must_fix"
-                ) or finding.status == "fixed"
-                if needs_proof:
-                    if not cited:
-                        kind = "fixed" if finding.status == "fixed" else "open must_fix"
-                        errors.append(
-                            f"{finding.id}: {kind} finding must cite at least one executed "
-                            "run_python probe ID in repro_probes"
-                        )
-                        continue
-                    if all(pid in claimed_by for pid in cited):
-                        other = claimed_by[cited[0]]
-                        errors.append(
-                            f"{finding.id}: reuses probe(s) {cited} already claimed by {other}; "
-                            "run a dedicated probe for each distinct finding"
-                        )
-                        continue
-                    for pid in cited:
-                        claimed_by.setdefault(pid, finding.id)
-                normalized.append(
-                    finding.model_copy(update={"stage": "audit", "repro_probes": cited})
-                )
-            if errors:
+            validated, errors = validate_audit_proofs(output, probes)
+            if errors or validated is None:
                 raise ModelRetry("; ".join(errors))
-            return output.model_copy(update={"findings": normalized})
+            return validated
 
         prompt = json.dumps({"seconds": seconds, **context})
         async with asyncio.timeout(seconds):

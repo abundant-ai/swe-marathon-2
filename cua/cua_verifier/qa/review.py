@@ -832,42 +832,59 @@ async def run_qa(
             image=image,
         )
 
+    def _early_report(
+        *,
+        overall: str,
+        revision: str,
+        audit_status: str = "SKIPPED",
+        review_status: str = "SKIPPED",
+        review_mode: str | None = None,
+        calibration_status: str = "SKIPPED",
+        error: str | None = None,
+        lint_err: str | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "task": task_name,
+            "task_kind": "cua" if has_cua else "cli",
+            "revision": revision,
+            "params": params or {},
+            "model": model,
+            "image": None,
+            "scoped": bool(selected),
+            "selected_criteria": sorted(selected) if selected else [],
+            "overall": overall,
+            "preflight_status": preflight.status,
+            "audit_status": audit_status,
+            "review_status": review_status,
+            "review_mode": review_mode,
+            "calibration_status": calibration_status,
+            "error": error,
+            "lint_error": lint_err,
+            "preflight": preflight.model_dump(),
+            "audit_error": None,
+            "audit_summary": None,
+            "coverage_error": None,
+            "coverage_summary": None,
+            "findings": [f.model_dump() for f in earlier_findings],
+            "workflows": [],
+            "sessions": [],
+            "source_coverage": [],
+            "calibration": None,
+            "proposed_challenges": {
+                k: [p.model_dump() for p in plans] for k, plans in prior_plans.items()
+            },
+        }
+
     try:
         revision = digest_paths(task)
     except (OSError, ValueError) as exc:
         if preflight_only:
-            return {
-                "task": task_name,
-                "task_kind": "cua" if has_cua else "cli",
-                "revision": "blocked",
-                "params": params or {},
-                "model": model,
-                "image": None,
-                "scoped": bool(selected),
-                "selected_criteria": sorted(selected) if selected else [],
-                "overall": "INCOMPLETE",
-                "preflight_status": preflight.status,
-                "audit_status": "SKIPPED",
-                "review_status": "SKIPPED",
-                "review_mode": None,
-                "calibration_status": "SKIPPED",
-                "error": str(exc),
-                "lint_error": lint_error,
-                "preflight": preflight.model_dump(),
-                "audit_error": None,
-                "audit_summary": None,
-                "coverage_error": None,
-                "coverage_summary": None,
-                "findings": [f.model_dump() for f in earlier_findings],
-                "workflows": [],
-                "sessions": [],
-                "source_coverage": [],
-                "calibration": None,
-                "proposed_challenges": {
-                    k: [p.model_dump() for p in plans]
-                    for k, plans in prior_plans.items()
-                },
-            }
+            return _early_report(
+                overall="INCOMPLETE",
+                revision="blocked",
+                error=str(exc),
+                lint_err=lint_error,
+            )
         revision = "invalid" if (has_cua and rubric is None) else "blocked"
 
     if preflight_only:
@@ -879,63 +896,20 @@ async def run_qa(
             if preflight.status == "SKIPPED"
             else None
         )
-        return {
-            "task": task_name,
-            "task_kind": "cua" if has_cua else "cli",
-            "revision": revision,
-            "params": params or {},
-            "model": model,
-            "image": None,
-            "scoped": bool(selected),
-            "selected_criteria": sorted(selected) if selected else [],
-            "overall": pre_overall,
-            "preflight_status": preflight.status,
-            "audit_status": "SKIPPED",
-            "review_status": "SKIPPED",
-            "review_mode": None,
-            "calibration_status": "SKIPPED",
-            "error": pre_error,
-            "lint_error": lint_error,
-            "preflight": preflight.model_dump(),
-            "audit_error": None,
-            "audit_summary": None,
-            "coverage_error": None,
-            "coverage_summary": None,
-            "findings": [f.model_dump() for f in earlier_findings],
-            "workflows": [],
-            "sessions": [],
-            "source_coverage": [],
-            "calibration": None,
-            "proposed_challenges": {
-                k: [p.model_dump() for p in plans] for k, plans in prior_plans.items()
-            },
-        }
+        return _early_report(
+            overall=pre_overall,
+            revision=revision,
+            error=pre_error,
+            lint_err=lint_error,
+        )
 
     if has_cua and rubric is None:
-        return {
-            "task": task_name,
-            "task_kind": "cua",
-            "revision": "invalid",
-            "scoped": bool(selected),
-            "selected_criteria": sorted(selected) if selected else [],
-            "overall": "FAIL",
-            "preflight_status": preflight.status,
-            "audit_status": "SKIPPED",
-            "review_status": "FAIL",
-            "calibration_status": "SKIPPED",
-            "lint_error": lint_error or "Invalid rubric",
-            "preflight": preflight.model_dump(),
-            "audit_error": None,
-            "audit_summary": None,
-            "findings": [f.model_dump() for f in earlier_findings],
-            "workflows": [],
-            "sessions": [],
-            "source_coverage": [],
-            "calibration": None,
-            "proposed_challenges": {
-                k: [p.model_dump() for p in plans] for k, plans in prior_plans.items()
-            },
-        }
+        return _early_report(
+            overall="FAIL",
+            revision="invalid",
+            review_status="FAIL",
+            lint_err=lint_error or "Invalid rubric",
+        )
 
     has_verifier = bool(verifier_code_files(task))
     run_audit = (not calibrate_only) and has_verifier and not selected
@@ -945,39 +919,17 @@ async def run_qa(
     )
 
     def _blocked_report(message: str, *, rev: str = "blocked") -> dict[str, Any]:
-        return {
-            "task": task_name,
-            "task_kind": "cua" if has_cua else "cli",
-            "revision": rev,
-            "params": params or {},
-            "model": model,
-            "image": None,
-            "scoped": bool(selected),
-            "selected_criteria": sorted(selected) if selected else [],
-            "overall": "INCOMPLETE",
-            "preflight_status": preflight.status,
-            "audit_status": "INCOMPLETE" if run_audit else "SKIPPED",
-            "review_status": "INCOMPLETE" if run_review else "SKIPPED",
-            "review_mode": (
+        return _early_report(
+            overall="INCOMPLETE",
+            revision=rev,
+            audit_status="INCOMPLETE" if run_audit else "SKIPPED",
+            review_status="INCOMPLETE" if run_review else "SKIPPED",
+            review_mode=(
                 None if not run_review else ("desktop" if image else "static")
             ),
-            "calibration_status": "INCOMPLETE" if run_calibration else "SKIPPED",
-            "error": message,
-            "lint_error": None,
-            "preflight": preflight.model_dump(),
-            "audit_error": None,
-            "audit_summary": None,
-            "coverage_error": None,
-            "coverage_summary": None,
-            "findings": [f.model_dump() for f in earlier_findings],
-            "workflows": [],
-            "sessions": [],
-            "source_coverage": [],
-            "calibration": None,
-            "proposed_challenges": {
-                k: [p.model_dump() for p in plans] for k, plans in prior_plans.items()
-            },
-        }
+            calibration_status="INCOMPLETE" if run_calibration else "SKIPPED",
+            error=message,
+        )
 
     if not has_cua and (
         calibrate_only or selected or cases is not None or challenges_path is not None

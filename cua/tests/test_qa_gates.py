@@ -30,6 +30,7 @@ from cua_verifier.qa import (
     check_unit_tests,
     has_cua_rubric,
     load_audit_result,
+    validate_audit_proofs,
     render,
     run_preflight,
     run_qa,
@@ -243,7 +244,7 @@ def test_preflight_nonexistent_empty_all_skipped_and_relative_paths(
         asyncio.run(run_qa(missing, None, report_dir, preflight_only=True))
     assert not report_dir.exists()
 
-    # 2. Empty directory (not a task) fails BEFORE creating --report dir.
+    # 2. Empty directory AND ordinary non-task project (only tests/) fail BEFORE creating --report dir.
     empty = tmp_path / "empty-dir"
     empty.mkdir()
     assert (
@@ -252,6 +253,19 @@ def test_preflight_nonexistent_empty_all_skipped_and_relative_paths(
     )
     assert not report_dir.exists()
     assert run_preflight(empty)[0].status == "FAIL"
+
+    plain_py = tmp_path / "ordinary-python-project"
+    (plain_py / "tests").mkdir(parents=True)
+    (plain_py / "tests/test_app.py").write_text("def test_ok(): assert True\n")
+    assert validate_task_dir(plain_py) is not None
+    assert (
+        qa_main(
+            ["check", str(plain_py), "--preflight-only", "--report", str(report_dir)]
+        )
+        == 1
+    )
+    assert not report_dir.exists()
+    assert run_preflight(plain_py)[0].status == "FAIL"
 
     # 3. Valid minimal task where all 4 preflight checks are SKIPPED NEVER reports PASS.
     bare = tmp_path / "bare-task"
@@ -730,6 +744,53 @@ def test_audit_verifier_per_finding_probe_binding_and_prompt_rules(
     tampered["output"]["findings"][0]["repro_probes"] = [42]
     saved.write_text(json.dumps(tampered), encoding="utf-8")
     assert load_audit_result(saved) is None
+
+    # Cached open must_fix / fixed findings with missing or reused probes must also fail cache validation.
+    missing_probe = json.loads(res.model_dump_json())
+    missing_probe["output"]["findings"][0]["repro_probes"] = []
+    saved.write_text(json.dumps(missing_probe), encoding="utf-8")
+    assert load_audit_result(saved) is None
+
+    reused_probe = json.loads(res.model_dump_json())
+    reused_probe["output"]["findings"][1]["repro_probes"] = [1]
+    saved.write_text(json.dumps(reused_probe), encoding="utf-8")
+    assert load_audit_result(saved) is None
+
+    fixed_no_probe = json.loads(res.model_dump_json())
+    fixed_no_probe["output"]["findings"][0]["status"] = "fixed"
+    fixed_no_probe["output"]["findings"][0]["repro_probes"] = []
+    saved.write_text(json.dumps(fixed_no_probe), encoding="utf-8")
+    assert load_audit_result(saved) is None
+
+    # Order-independent proof matching: [1],[1,2] and [1,2],[1] must both pass; [1,2],[1,2],[1,2] must fail.
+    f_a = res.output.findings[0].model_copy(update={"id": "AUD-1", "repro_probes": [1]})
+    f_b = res.output.findings[1].model_copy(
+        update={"id": "AUD-2", "repro_probes": [1, 2]}
+    )
+    f_c = res.output.findings[1].model_copy(
+        update={"id": "AUD-3", "repro_probes": [1, 2]}
+    )
+    ok_fwd, err_fwd = validate_audit_proofs(
+        AuditOutput(summary="ok", findings=[f_a, f_b]), res.probes
+    )
+    ok_rev, err_rev = validate_audit_proofs(
+        AuditOutput(summary="ok", findings=[f_b, f_a]), res.probes
+    )
+    assert ok_fwd is not None and not err_fwd
+    assert ok_rev is not None and not err_rev
+
+    bad_3, err_3 = validate_audit_proofs(
+        AuditOutput(
+            summary="bad",
+            findings=[
+                f_a.model_copy(update={"repro_probes": [1, 2]}),
+                f_b,
+                f_c,
+            ],
+        ),
+        res.probes,
+    )
+    assert bad_3 is None and err_3
 
 
 def test_cli_only_task_4_gate_pass_audit_caching_and_recheck(

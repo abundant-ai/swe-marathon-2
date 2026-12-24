@@ -39,12 +39,13 @@ def validate_task_dir(task: Path) -> str | None:
     has_marker = (
         (resolved / "instruction.md").is_file()
         or (resolved / "task.toml").is_file()
-        or (resolved / "tests").is_dir()
+        or (resolved / "steps").is_dir()
+        or has_cua_rubric(resolved)
     )
     if not has_marker:
         return (
             "Directory does not look like a task "
-            f"(missing instruction.md, task.toml, and tests/): {task}"
+            f"(missing instruction.md, task.toml, steps/, and tests/cua/): {task}"
         )
     return None
 

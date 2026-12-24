@@ -9,6 +9,7 @@ from cua_verifier.qa.agents import (
     load_coverage_result,
     load_session_result,
     session_complete,
+    validate_audit_proofs,
     visit_session,
 )
 from cua_verifier.qa.challenge import (
@@ -93,6 +94,7 @@ __all__ = [
     "session_complete",
     "source_counts",
     "summarize_calibration",
+    "validate_audit_proofs",
     "validate_task_dir",
     "verifier_code_files",
     "visit_session",

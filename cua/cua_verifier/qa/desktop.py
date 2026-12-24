@@ -175,8 +175,6 @@ def run_isolated_pytest(
         '  exec python3 -B -m pytest "$@"; '
         "elif [ -d /opt/pytest-site ]; then "
         '  PYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}/opt/pytest-site" exec python3 -B -m pytest "$@"; '
-        'elif python3 -B -c "import unittest" 2>/dev/null; then '
-        "  echo \"ModuleNotFoundError: No module named 'pytest'\" >&2; exit 1; "
         "else "
         "  echo \"ModuleNotFoundError: No module named 'pytest'\" >&2; exit 1; "
         "fi"
