@@ -252,6 +252,72 @@ def _tet_vol(
     return abs(_tet_signed_vol(p0, p1, p2, p3))
 
 
+def _tet10_shape_grad(u: float, v: float, w: float) -> tuple[tuple[float, float, float], ...]:
+    """Gradients (dN/du, dN/dv, dN/dw) of Gmsh type-11 10-node quadratic tetrahedron shape functions."""
+    l0 = 1.0 - u - v - w
+    d0 = 1.0 - 4.0 * l0
+    return (
+        (d0, d0, d0),
+        (4.0 * u - 1.0, 0.0, 0.0),
+        (0.0, 4.0 * v - 1.0, 0.0),
+        (0.0, 0.0, 4.0 * w - 1.0),
+        (4.0 * (l0 - u), -4.0 * u, -4.0 * u),
+        (4.0 * v, 4.0 * u, 0.0),
+        (-4.0 * v, 4.0 * (l0 - v), -4.0 * v),
+        (-4.0 * w, -4.0 * w, 4.0 * (l0 - w)),
+        (0.0, 4.0 * w, 4.0 * v),
+        (4.0 * w, 0.0, 4.0 * u),
+    )
+
+
+_TET10_GAUSS_A = (5.0 + 3.0 * math.sqrt(5.0)) / 20.0
+_TET10_GAUSS_B = (5.0 - math.sqrt(5.0)) / 20.0
+# 4 corners, 6 mid-edges, 4 face centroids, 4 interior Gauss points, and volume centroid
+_TET10_SAMPLE_PTS: tuple[tuple[float, float, float], ...] = (
+    (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0),
+    (0.5, 0.0, 0.0), (0.5, 0.5, 0.0), (0.0, 0.5, 0.0),
+    (0.0, 0.0, 0.5), (0.0, 0.5, 0.5), (0.5, 0.0, 0.5),
+    (1.0 / 3.0, 1.0 / 3.0, 0.0), (1.0 / 3.0, 0.0, 1.0 / 3.0),
+    (0.0, 1.0 / 3.0, 1.0 / 3.0), (1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0),
+    (_TET10_GAUSS_A, _TET10_GAUSS_B, _TET10_GAUSS_B),
+    (_TET10_GAUSS_B, _TET10_GAUSS_A, _TET10_GAUSS_B),
+    (_TET10_GAUSS_B, _TET10_GAUSS_B, _TET10_GAUSS_A),
+    (_TET10_GAUSS_B, _TET10_GAUSS_B, _TET10_GAUSS_B),
+    (0.25, 0.25, 0.25),
+)
+_TET10_GRAD_TABLES: tuple[tuple[tuple[int, float, float, float], ...], ...] = tuple(
+    tuple((k, du, dv, dw) for k, (du, dv, dw) in enumerate(_tet10_shape_grad(u, v, w)) if du or dv or dw)
+    for u, v, w in _TET10_SAMPLE_PTS
+)
+
+
+def _tet10_min_jacobian(pts: list[tuple[float, float, float]]) -> float:
+    """Minimum quadratic isoparametric Jacobian determinant across Gmsh type-11 sample points."""
+    min_det = math.inf
+    for row in _TET10_GRAD_TABLES:
+        ux = uy = uz = 0.0
+        vx = vy = vz = 0.0
+        wx = wy = wz = 0.0
+        for k, du, dv, dw in row:
+            px, py, pz = pts[k]
+            if du:
+                ux += du * px
+                uy += du * py
+                uz += du * pz
+            if dv:
+                vx += dv * px
+                vy += dv * py
+                vz += dv * pz
+            if dw:
+                wx += dw * px
+                wy += dw * py
+                wz += dw * pz
+        det = ux * (vy * wz - vz * wy) - uy * (vx * wz - vz * wx) + uz * (vx * wy - vy * wx)
+        if det < min_det:
+            min_det = det
+    return min_det
+
+
 def _elem_measure(etype: int, ns: list[int], nodes: dict[int, tuple[float, float, float]]) -> float:
     if etype in (1, 8, 26, 27, 28):
         return math.dist(nodes[ns[0]], nodes[ns[1]])
@@ -496,19 +562,34 @@ def _parse_msh41_full(data: bytes) -> dict | None:
             elif ln == "$Nodes":
                 i += 1
                 hdr = [int(v) for v in lines[i].split()]
+                if len(hdr) != 4:
+                    errors.append(f"invalid $Nodes header: {lines[i].strip()[:60]}")
                 nb_blocks, total_nodes, min_tag, max_tag = hdr[0], hdr[1], hdr[2], hdr[3]
                 i += 1
                 parsed_nodes = 0
                 for _ in range(nb_blocks):
                     bparts = [int(v) for v in lines[i].split()]
-                    n = bparts[3]
+                    if len(bparts) != 4:
+                        errors.append(f"invalid $Nodes block header: {lines[i].strip()[:60]}")
+                    entity_dim, _entity_tag, parametric, n = bparts[0], bparts[1], bparts[2], bparts[3]
+                    if entity_dim not in (0, 1, 2, 3):
+                        errors.append(f"invalid $Nodes block entityDim {entity_dim}")
+                    if parametric not in (0, 1):
+                        errors.append(f"invalid $Nodes block parametric flag {parametric}")
+                    if n < 0:
+                        errors.append(f"invalid $Nodes block node count {n}")
+                        n = 0
+                    expected_coords = 3 + entity_dim if (parametric == 1 and entity_dim in (1, 2, 3)) else 3
                     i += 1
                     tags = [int(lines[i + k]) for k in range(n)]
                     i += n
                     for k, tag in enumerate(tags):
-                        coords = [float(v) for v in lines[i + k].split()[:3]]
-                        if len(coords) != 3 or not all(math.isfinite(c) for c in coords):
-                            errors.append(f"invalid coordinates for node {tag}")
+                        coords = [float(v) for v in lines[i + k].split()]
+                        if len(coords) != expected_coords or not all(math.isfinite(c) for c in coords):
+                            errors.append(
+                                f"invalid coordinates for node {tag} "
+                                f"(expected {expected_coords} finite floats, got {len(coords)})"
+                            )
                             continue
                         if not (min_tag <= tag <= max_tag):
                             errors.append(f"node tag {tag} outside [{min_tag}, {max_tag}]")
@@ -519,7 +600,7 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                     i += n
                 if parsed_nodes != total_nodes or len(nodes) != total_nodes:
                     errors.append(f"$Nodes count mismatch: parsed {parsed_nodes}/{len(nodes)} vs header {total_nodes}")
-                if lines[i].strip() != "$EndNodes":
+                if i >= len(lines) or lines[i].strip() != "$EndNodes":
                     errors.append("missing $EndNodes")
             elif ln == "$Elements":
                 i += 1
@@ -593,6 +674,16 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                                     errors.append(f"degenerate tetrahedron element {etag} (vol={vol:.3e})")
                                 elif svol < 0.0:
                                     errors.append(f"inverted tetrahedron element {etag} (signed_vol={svol:.3e})")
+                                elif etype == 11:
+                                    min_jac = _tet10_min_jacobian([nodes[nid] for nid in ns])
+                                    if min_jac < 0.0:
+                                        errors.append(
+                                            f"inverted curved tetrahedron element {etag} (min_jac={min_jac:.3e})"
+                                        )
+                                    elif min_jac <= 1e-12 * (me * me * me):
+                                        errors.append(
+                                            f"degenerate curved tetrahedron element {etag} (min_jac={min_jac:.3e})"
+                                        )
 
                             # Second-order edge-to-midnode validation across ALL edges (including all 6 of type 11)
                             so_edges = _SECOND_ORDER_EDGES.get(etype)
@@ -841,6 +932,8 @@ def _parse_inp_full(path: Path) -> dict:
             errors.append(f"malformed/truncated *ELEMENT row: {row_text[:60]}")
             return
         el_id = int(parts[0])
+        if el_id <= 0:
+            errors.append(f"non-positive element label {el_id}")
         if el_id in seen_el_ids:
             errors.append(f"duplicate element label {el_id}")
         else:
@@ -909,7 +1002,9 @@ def _parse_inp_full(path: Path) -> dict:
                     continue
                 nid = int(parts[0])
                 coords = (float(parts[1]), float(parts[2]), float(parts[3]))
-                if not all(math.isfinite(c) for c in coords):
+                if nid <= 0:
+                    errors.append(f"non-positive node label {nid}")
+                elif not all(math.isfinite(c) for c in coords):
                     errors.append(f"invalid coordinates for node {nid}")
                 elif nid in nodes:
                     errors.append(f"duplicate node label {nid}")

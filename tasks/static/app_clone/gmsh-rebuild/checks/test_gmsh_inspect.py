@@ -1065,6 +1065,154 @@ def test_imgcheck_rejects_truncated_png_missing_iend_and_bad_crc(tmp_path):
     assert inspect_tool.imgcheck_files(trailing, ref_p)[0] == 1
 
 
+def test_msh41_curved_tet10_jacobian_validation():
+    def build_tet10(mid4_xyz):
+        nodes = [
+            (1, 0.0, 0.0, 0.0), (2, 1.0, 0.0, 0.0), (3, 0.0, 1.0, 0.0), (4, 0.0, 0.0, 1.0),
+            (5, *mid4_xyz),
+            (6, 0.5, 0.5, 0.0), (7, 0.0, 0.5, 0.0),
+            (8, 0.0, 0.0, 0.5), (9, 0.0, 0.5, 0.5), (10, 0.5, 0.0, 0.5),
+        ]
+        parts = [
+            "$MeshFormat", "4.1 0 8", "$EndMeshFormat",
+            "$Nodes", "1 10 1 10", "3 1 0 10",
+            *[str(nid) for nid, *_ in nodes],
+            *[f"{x} {y} {z}" for _, x, y, z in nodes],
+            "$EndNodes",
+            "$Elements", "1 1 1 1", "3 1 11 1",
+            "1 1 2 3 4 5 6 7 8 9 10",
+            "$EndElements",
+        ]
+        return ("\n".join(parts) + "\n").encode()
+
+    # Valid outward and gentle inward curved 2nd-order tets pass
+    for ok_mid in ((0.5, 0.0, -0.05), (0.5, 0.05, 0.05), (0.5, 0.0, 0.1)):
+        s_ok = inspect_tool._msh41_summary(build_tet10(ok_mid))
+        assert s_ok is not None and s_ok["valid"] is True
+
+    # Curved inward fold-over (corners still have positive linear volume, quadratic Jacobian < 0) -> INVALID
+    for bad_mid in ((0.5, 0.0, 0.35), (0.5, 0.3, 0.3)):
+        s_inv = inspect_tool._msh41_summary(build_tet10(bad_mid))
+        assert s_inv is not None and s_inv["valid"] is False
+        assert any("inverted curved tetrahedron" in e for e in s_inv["errors"])
+
+    # Tangential shift past quarter-point (t=0.20 passes 0.05<t<0.95, but corner Jacobian < 0) -> INVALID
+    s_qp = inspect_tool._msh41_summary(build_tet10((0.2, 0.0, 0.0)))
+    assert s_qp is not None and s_qp["valid"] is False
+    assert any("inverted curved tetrahedron" in e for e in s_qp["errors"])
+
+    # Exact quarter-point singular Jacobian (det(J) == 0 at corner 0) -> INVALID
+    s_sing = inspect_tool._msh41_summary(build_tet10((0.25, 0.0, 0.0)))
+    assert s_sing is not None and s_sing["valid"] is False
+    assert any("degenerate curved tetrahedron" in e for e in s_sing["errors"])
+
+
+def test_msh41_nodes_parametric_coordinate_validation():
+    def build_param_msh(blocks):
+        total_nodes = sum(len(rows) for _, _, _, rows in blocks)
+        lines = ["$MeshFormat", "4.1 0 8", "$EndMeshFormat", "$Nodes", f"{len(blocks)} {total_nodes} 1 {total_nodes}"]
+        nid = 1
+        for edim, etag, param, rows in blocks:
+            lines.append(f"{edim} {etag} {param} {len(rows)}")
+            for _ in rows:
+                lines.append(str(nid))
+                nid += 1
+            lines.extend(rows)
+        lines += [
+            "$EndNodes",
+            "$Elements", "1 1 1 1", "3 1 4 1", "1 1 2 3 4", "$EndElements",
+        ]
+        return ("\n".join(lines) + "\n").encode()
+
+    # Valid parametric=1 blocks across dims 0 (3 floats), 1 (4), 2 (5), 3 (6)
+    valid_msh = build_param_msh([
+        (0, 1, 1, ["0 0 0"]),
+        (1, 1, 1, ["1 0 0 0.5"]),
+        (2, 1, 1, ["0 1 0 0.25 0.75"]),
+        (3, 1, 1, ["0 0 1 0.1 0.2 0.3"]),
+    ])
+    s_ok = inspect_tool._msh41_summary(valid_msh)
+    assert s_ok is not None and s_ok["valid"] is True and s_ok["nodes"] == 4
+
+    # Truncated parametric=1 records for dim 1 (3 instead of 4), dim 2 (4 instead of 5), dim 3 (5 instead of 6)
+    for bad_blocks in (
+        [(0, 1, 1, ["0 0 0"]), (1, 1, 1, ["1 0 0"]), (2, 1, 0, ["0 1 0"]), (3, 1, 0, ["0 0 1"])],
+        [(0, 1, 0, ["0 0 0"]), (1, 1, 0, ["1 0 0"]), (2, 1, 1, ["0 1 0 0.25"]), (3, 1, 0, ["0 0 1"])],
+        [(0, 1, 0, ["0 0 0"]), (1, 1, 0, ["1 0 0"]), (2, 1, 0, ["0 1 0"]), (3, 1, 1, ["0 0 1 0.1 0.2"])],
+    ):
+        s_bad = inspect_tool._msh41_summary(build_param_msh(bad_blocks))
+        assert s_bad is not None and s_bad["valid"] is False
+        assert any("invalid coordinates for node" in e for e in s_bad["errors"])
+
+    # Non-finite parametric coordinate (nan) -> INVALID
+    nan_msh = build_param_msh([
+        (0, 1, 0, ["0 0 0"]),
+        (1, 1, 1, ["1 0 0 nan"]),
+        (2, 1, 0, ["0 1 0"]),
+        (3, 1, 0, ["0 0 1"]),
+    ])
+    s_nan = inspect_tool._msh41_summary(nan_msh)
+    assert s_nan is not None and s_nan["valid"] is False
+    assert any("invalid coordinates for node" in e for e in s_nan["errors"])
+
+    # Extra float when parametric=0 or entityDim=0 -> INVALID
+    for extra_blocks in (
+        [(0, 1, 1, ["0 0 0 0.5"]), (1, 1, 0, ["1 0 0"]), (2, 1, 0, ["0 1 0"]), (3, 1, 0, ["0 0 1"])],
+        [(3, 1, 0, ["0 0 0 0.5", "1 0 0", "0 1 0", "0 0 1"])],
+    ):
+        s_ext = inspect_tool._msh41_summary(build_param_msh(extra_blocks))
+        assert s_ext is not None and s_ext["valid"] is False
+        assert any("invalid coordinates for node" in e for e in s_ext["errors"])
+
+    # Invalid parametric flag (2) -> INVALID
+    bad_flag = build_param_msh([(3, 1, 2, ["0 0 0", "1 0 0", "0 1 0", "0 0 1"])])
+    s_flag = inspect_tool._msh41_summary(bad_flag)
+    assert s_flag is not None and s_flag["valid"] is False
+    assert any("parametric flag" in e for e in s_flag["errors"])
+
+
+def test_inp_rejects_zero_and_negative_node_and_element_labels(tmp_path):
+    msh_p = tmp_path / "tet.msh"
+    msh_p.write_text(
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+        "$Elements\n1 1 1 1\n3 1 4 1\n1 1 2 3 4\n$EndElements\n"
+    )
+
+    # Zero and negative node labels -> INVALID in both _inp_summary and xcheck_files
+    for bad_nid in (0, -1):
+        inp_p = tmp_path / f"bad_node_{bad_nid}.inp"
+        inp_p.write_text(
+            f"*NODE\n{bad_nid}, 0, 0, 0\n2, 1, 0, 0\n3, 0, 1, 0\n4, 0, 0, 1\n"
+            f"*ELEMENT, type=C3D4\n1, {bad_nid}, 2, 3, 4\n"
+        )
+        s = inspect_tool._inp_summary(inp_p)
+        assert s["valid"] is False and any("non-positive node label" in e for e in s["errors"])
+        assert inspect_tool.xcheck_files(msh_p, inp_p)[0] == 1
+
+    # Zero and negative element labels -> INVALID in both _inp_summary and xcheck_files
+    for bad_eid in (0, -5):
+        inp_p = tmp_path / f"bad_elem_{bad_eid}.inp"
+        inp_p.write_text(
+            "*NODE\n1, 0, 0, 0\n2, 1, 0, 0\n3, 0, 1, 0\n4, 0, 0, 1\n"
+            f"*ELEMENT, type=C3D4\n{bad_eid}, 1, 2, 3, 4\n"
+        )
+        s = inspect_tool._inp_summary(inp_p)
+        assert s["valid"] is False and any("non-positive element label" in e for e in s["errors"])
+        assert inspect_tool.xcheck_files(msh_p, inp_p)[0] == 1
+
+    # Strictly positive node & element labels still pass
+    inp_ok = tmp_path / "pos_ok.inp"
+    inp_ok.write_text(
+        "*NODE\n1, 0, 0, 0\n2, 1, 0, 0\n3, 0, 1, 0\n4, 0, 0, 1\n"
+        "*ELEMENT, type=C3D4\n1, 1, 2, 3, 4\n"
+    )
+    assert inspect_tool._inp_summary(inp_ok)["valid"] is True
+    assert inspect_tool.xcheck_files(msh_p, inp_ok)[0] == 0
+
+
+
 
 
 
