@@ -543,10 +543,9 @@ _DAT_NAN_RE = re.compile(r"(?:^|[\s,])(?:[-+]?nan|[-+]?inf(?:inity)?)(?:$|[\s,])
 
 
 def _frd_structural_summary(text: str):
-    """Extract cross-build-invariant FRD structure: header/terminator, mesh node/element counts
-    and node IDs, step presence, and distinct -4/-5 field definitions with value finiteness.
-    Uses exact FRD record code slices (ln[:3] for -1..-5) and fixed-width column slicing
-    (_frd_start / _frd_fields) so adjacent negative numbers and ' -4  DISP' parse reliably."""
+    """Extract cross-build-invariant FRD structure: header/terminator, mesh node IDs, exact 3C
+    element IDs/types/connectivity, step presence, and distinct -4/-5 field definitions with
+    entity sets, stored component widths, and value finiteness."""
     lines = _split_lines(text)
     if not lines:
         return None, "empty .frd"
@@ -557,21 +556,49 @@ def _frd_structural_summary(text: str):
     cur_comps: list[str] = []
     cur_recs = 0
     cur_max = 0.0
+    cur_ent_id: int | None = None
+    cur_ent_vals = 0
+    cur_blk_eids: list[int] = []
+    cur_blk_widths: set[int] = set()
+    cur_elem_id: int | None = None
+    cur_elem_type: int | None = None
+    cur_elem_nodes: list[int] = []
     node_ids: set[int] = set()
+    elems: dict[int, tuple[int, tuple[int, ...]]] = {}
     elem_count = 0
     step_count = 0
     fields: dict[str, dict] = {}
     unclosed = 0
 
+    def _flush_elem():
+        nonlocal cur_elem_id, cur_elem_type, cur_elem_nodes
+        if cur_elem_id is not None and cur_elem_type is not None:
+            elems[cur_elem_id] = (cur_elem_type, tuple(cur_elem_nodes))
+        cur_elem_id = None
+        cur_elem_type = None
+        cur_elem_nodes = []
+
+    def _flush_res_ent():
+        nonlocal cur_ent_id, cur_ent_vals
+        if cur_ent_id is not None:
+            cur_blk_eids.append(cur_ent_id)
+            cur_blk_widths.add(cur_ent_vals)
+        cur_ent_id = None
+        cur_ent_vals = 0
+
     for ln in lines:
         c3 = ln[:3].strip()
         ls = ln.lstrip()
         if c3 == "-4":
+            _flush_elem()
+            _flush_res_ent()
             toks = ln[3:].split()
             cur_field = toks[0] if toks else ""
             cur_comps = []
             cur_recs = 0
             cur_max = 0.0
+            cur_blk_eids = []
+            cur_blk_widths = set()
             in_block = "-4"
             unclosed += 1
         elif c3 == "-5" and in_block == "-4":
@@ -594,9 +621,25 @@ def _frd_structural_summary(text: str):
                     return None, "non-finite 2C node coordinate"
                 node_ids.add(nid)
             elif in_block == "3C":
+                _flush_elem()
+                etoks = ln[3:].split()
+                if len(etoks) < 2:
+                    return None, "malformed 3C element header"
+                try:
+                    cur_elem_id = int(etoks[0])
+                    cur_elem_type = int(etoks[1])
+                except ValueError:
+                    return None, "non-numeric 3C element header"
+                cur_elem_nodes = []
                 elem_count += 1
             elif in_block == "-4":
+                _flush_res_ent()
                 start = _frd_start(ln)
+                eid_s = ln[3:start].strip()
+                try:
+                    cur_ent_id = int(eid_s)
+                except ValueError:
+                    return None, f"malformed -1 entity id in {cur_field}"
                 toks = _frd_fields(ln, start=start, width=12)
                 if not toks:
                     toks = ln[start:].split()
@@ -612,32 +655,82 @@ def _frd_structural_summary(text: str):
                     av = abs(v)
                     if av > cur_max:
                         cur_max = av
+                cur_ent_vals = len(toks)
                 cur_recs += 1
+        elif c3 == "-2":
+            if in_block == "3C":
+                if cur_elem_id is None:
+                    return None, "stray -2 connectivity record without -1 element header"
+                for t in ln[3:].split():
+                    try:
+                        cur_elem_nodes.append(int(t))
+                    except ValueError:
+                        return None, "non-numeric 3C connectivity node id"
+            elif in_block == "-4":
+                if cur_ent_id is None:
+                    return None, f"stray -2 continuation in {cur_field}"
+                start = _frd_start(ln)
+                toks = _frd_fields(ln, start=start, width=12)
+                if not toks:
+                    toks = ln[start:].split()
+                for t in toks:
+                    try:
+                        v = float(t.replace("D", "E").replace("d", "e"))
+                    except ValueError:
+                        return None, f"non-numeric continuation value {t!r} in {cur_field}"
+                    if not math.isfinite(v):
+                        return None, f"non-finite continuation value {t!r} in {cur_field}"
+                    av = abs(v)
+                    if av > cur_max:
+                        cur_max = av
+                cur_ent_vals += len(toks)
         elif c3 == "-3":
+            _flush_elem()
+            _flush_res_ent()
             if in_block == "-4" and cur_field is not None:
                 unclosed = max(0, unclosed - 1)
-                info = fields.setdefault(cur_field, {"comps": set(), "max_abs": 0.0, "recs": 0, "blocks": 0})
+                info = fields.setdefault(cur_field, {
+                    "comps": set(),
+                    "max_abs": 0.0,
+                    "recs": 0,
+                    "blocks": 0,
+                    "val_widths": set(),
+                    "eid_sets": set(),
+                    "has_dup_eids": False,
+                })
                 if cur_comps:
                     info["comps"].add(tuple(cur_comps))
                 if cur_max > info["max_abs"]:
                     info["max_abs"] = cur_max
                 info["recs"] += cur_recs
                 info["blocks"] += 1
+                info["val_widths"].update(cur_blk_widths)
+                if cur_blk_eids:
+                    if len(cur_blk_eids) != len(set(cur_blk_eids)):
+                        info["has_dup_eids"] = True
+                    info["eid_sets"].add(frozenset(cur_blk_eids))
                 cur_field = None
             in_block = None
-        elif c3 == "-2":
-            continue
         elif ls.startswith("2C"):
+            _flush_elem()
+            _flush_res_ent()
             in_block = "2C"
         elif ls.startswith("3C"):
+            _flush_elem()
+            _flush_res_ent()
             in_block = "3C"
         elif ls.startswith("100C"):
+            _flush_elem()
+            _flush_res_ent()
             step_count += 1
             in_block = "100C"
+    _flush_elem()
+    _flush_res_ent()
     return {
         "has_1c": has_1c,
         "has_9999": has_9999,
         "node_ids": node_ids,
+        "elems": elems,
         "elem_count": elem_count,
         "step_count": step_count,
         "fields": fields,
@@ -645,37 +738,68 @@ def _frd_structural_summary(text: str):
     }, None
 
 
+_DAT_FIXED_SET_HDR_PREFIXES = (
+    "displacements",
+    "velocities",
+    "accelerations",
+    "stresses",
+    "strains",
+    "mechanical strains",
+    "elastic strains",
+    "thermal strains",
+    "forces",
+    "temperatures",
+    "heat flux",
+)
+
+
 def _dat_structural_summary(text: str):
     """Extract cross-build-invariant .dat structure: table headers preceding numeric rows,
-    numeric row column widths, non-empty normalized text lines, and NaN/Inf presence."""
+    numeric row column widths, fixed-set entity IDs, non-empty text lines, and NaN/Inf presence."""
     lines = _split_lines(text)
     nonempty = [ln.strip() for ln in lines if ln.strip()]
     if not nonempty:
         return None
     is_num_row = []
     row_widths: set[int] = set()
+    first_ints: list[int | None] = []
     for ln in nonempty:
         toks = ln.split()
         if len(toks) >= 2 and all(_DAT_NUM_RE.match(t) for t in toks):
             is_num_row.append(True)
             row_widths.add(len(toks))
+            first_ints.append(int(toks[0]) if re.match(r"^\d+$", toks[0]) else None)
         else:
             is_num_row.append(False)
+            first_ints.append(None)
 
     def _norm_hdr(s: str) -> str:
         return re.sub(r"\s+", " ", _DAT_NUM_SUB_RE.sub("#", s.lower())).strip()
 
     headers: set[str] = set()
+    hdr_eids: dict[str, list[frozenset[int]]] = {}
     for idx, ln in enumerate(nonempty):
         if is_num_row[idx] or not re.search(r"[A-Za-z]{3,}", ln):
             continue
-        if any(is_num_row[j] for j in range(idx + 1, min(len(nonempty), idx + 5))):
-            headers.add(_norm_hdr(ln))
+        first_num = next((j for j in range(idx + 1, min(len(nonempty), idx + 5)) if is_num_row[j]), None)
+        if first_num is not None:
+            nh = _norm_hdr(ln)
+            headers.add(nh)
+            if any(nh.startswith(pfx) for pfx in _DAT_FIXED_SET_HDR_PREFIXES) and " for set " in nh:
+                eids = set()
+                j = first_num
+                while j < len(nonempty) and is_num_row[j]:
+                    if first_ints[j] is not None:
+                        eids.add(first_ints[j])
+                    j += 1
+                if eids:
+                    hdr_eids.setdefault(nh, []).append(frozenset(eids))
     alpha_lines = {_norm_hdr(ln) for idx, ln in enumerate(nonempty)
                    if not is_num_row[idx] and re.search(r"[A-Za-z]{3,}", ln)}
     has_nan_inf = bool(_DAT_NAN_RE.search(text))
     return {
         "headers": headers,
+        "hdr_eids": hdr_eids,
         "row_widths": row_widths,
         "num_rows": sum(is_num_row),
         "alpha_lines": alpha_lines,
@@ -744,6 +868,8 @@ def _check_excluded_result(name: str, gold: bytes, cand: bytes) -> tuple[bool, s
             return False, f"2C mesh node set mismatch (cand={len(cs['node_ids'])}, gold={len(gs['node_ids'])})"
         if cs["elem_count"] != gs["elem_count"]:
             return False, f"3C mesh element count {cs['elem_count']} != gold {gs['elem_count']}"
+        if cs["elems"] != gs["elems"]:
+            return False, "3C element types or -2 connectivity differ from gold"
         if gs["step_count"] > 0 and cs["step_count"] == 0:
             return False, "missing 100C result step blocks"
         for fname, ginfo in gs["fields"].items():
@@ -754,6 +880,15 @@ def _check_excluded_result(name: str, gold: bytes, cand: bytes) -> tuple[bool, s
                 return False, f"empty -4 result block {fname}"
             if ginfo["comps"] and not (ginfo["comps"] & cinfo["comps"]):
                 return False, f"component definitions for {fname} differ from gold"
+            if ginfo["val_widths"] and cinfo["val_widths"] != ginfo["val_widths"]:
+                return False, (
+                    f"stored component width for {fname} {sorted(cinfo['val_widths'])} "
+                    f"!= gold {sorted(ginfo['val_widths'])}"
+                )
+            if not ginfo["has_dup_eids"] and cinfo["has_dup_eids"]:
+                return False, f"duplicate entity IDs inside -4 result block {fname}"
+            if ginfo["eid_sets"] and not cinfo["eid_sets"].issubset(ginfo["eid_sets"]):
+                return False, f"entity ID set for -4 result block {fname} differs from gold"
             if ginfo["max_abs"] > 1e-3 and cinfo["max_abs"] == 0.0:
                 return False, f"result field {fname} is identically zero"
         return True, "ok"
@@ -780,6 +915,12 @@ def _check_excluded_result(name: str, gold: bytes, cand: bytes) -> tuple[bool, s
         missing_hdrs = sorted(gs["headers"] - cs["headers"])
         if missing_hdrs:
             return False, f"missing .dat result section header: {missing_hdrs[0][:80]}"
+        for nh, g_sets in gs["hdr_eids"].items():
+            if len(set(g_sets)) == 1:
+                want_eids = g_sets[0]
+                c_sets = cs["hdr_eids"].get(nh, [])
+                if not c_sets or any(s != want_eids for s in c_sets):
+                    return False, f".dat fixed-set entities under '{nh[:60]}' differ from gold"
         if gs["num_rows"] == 0 and gs["alpha_lines"]:
             if not (gs["alpha_lines"] & cs["alpha_lines"]):
                 return False, "missing expected text content in .dat"

@@ -468,7 +468,8 @@ def _layout(i, a, b, allow_shift: bool = True):
     return None
 
 
-def _modal_table(g, c, s, e, kind, clusters, section_hdr: str = "", cluster_partf_out: dict | None = None):
+def _modal_table(g, c, s, e, kind, clusters, section_hdr: str = "", cluster_partf_out: dict | None = None,
+                 single_partf_signs_out: dict | None = None, raw_table_out: dict | None = None):
     """Participation factors (sign per mode), effective modal mass, complex participation factors
     (modulus per row); degenerate clusters compared by full Gram matrix / sums.
     Each physical unit group uses its own column/group scale so kHz frequencies or rotational
@@ -565,7 +566,7 @@ def _modal_table(g, c, s, e, kind, clusters, section_hdr: str = "", cluster_part
         group_modes.setdefault(key, []).append(m)
     for key, items in groups.items():
         if len(items) == 1 or kind == "complex":
-            for i, vg, vc in items:
+            for idx_item, (i, vg, vc) in enumerate(items):
                 same = all(
                     _close(a, b, col_scale[k], block_scale[k])
                     for k, (a, b) in enumerate(zip(vg, vc))
@@ -576,6 +577,10 @@ def _modal_table(g, c, s, e, kind, clusters, section_hdr: str = "", cluster_part
                 )
                 if not (same or flip):
                     return False, f"line {i + 1}: modal table row differs"
+                if single_partf_signs_out is not None and kind == "partf":
+                    mode_m = group_modes[key][idx_item]
+                    allowed = ({1} if same else set()) | ({-1} if flip else set())
+                    single_partf_signs_out[mode_m] = single_partf_signs_out.get(mode_m, {1, -1}) & allowed
         elif kind == "effm":
             for k in range(ncol):
                 for i, vg, vc in items:
@@ -654,7 +659,58 @@ def _modal_table(g, c, s, e, kind, clusters, section_hdr: str = "", cluster_part
                     cluster_partf_out.setdefault(key, []).append(
                         {m: (norm_g[idx_r], norm_c[idx_r]) for idx_r, m in enumerate(modes_in_grp)}
                     )
+    if raw_table_out is not None and kind in ("partf", "effm") and ncol > n_freq:
+        raw_table_out["g"] = {m: vg for _, m, vg in rg}
+        raw_table_out["c"] = {m: vc for _, m, vc in rc}
+        raw_table_out["n_freq"] = n_freq
+        raw_table_out["ncol"] = ncol
+        raw_table_out["col_scale"] = col_scale
+        raw_table_out["block_scale"] = block_scale
     return True, "ok"
+
+
+def _check_partf_effm_square_consistency(partf_tbl: dict, effm_tbl: dict) -> str | None:
+    """When both PARTICIPATION FACTORS and EFFECTIVE MODAL MASS appear for the same real
+    eigenvalue table and gold satisfies m_{i,a} ~= p_{i,a}^2 (mass-normalized modes), enforce
+    per-mode m_{i,a} ~= p_{i,a}^2 on the candidate too."""
+    p_nf, m_nf = partf_tbl["n_freq"], effm_tbl["n_freq"]
+    k_cnt = partf_tbl["ncol"] - p_nf
+    if k_cnt <= 0 or k_cnt != effm_tbl["ncol"] - m_nf:
+        return None
+    common_modes = sorted(set(partf_tbl["g"]) & set(effm_tbl["g"]))
+    if not common_modes:
+        return None
+    p_cs, p_bs = partf_tbl["col_scale"], partf_tbl["block_scale"]
+    m_cs, m_bs = effm_tbl["col_scale"], effm_tbl["block_scale"]
+    has_nonzero_gold = False
+    for m in common_modes:
+        pg_row, mg_row = partf_tbl["g"][m], effm_tbl["g"][m]
+        for a in range(k_cnt):
+            pg, mg = pg_row[p_nf + a], mg_row[m_nf + a]
+            if not (math.isfinite(pg) and math.isfinite(mg)):
+                continue
+            if abs(mg) > ZERO:
+                has_nonzero_gold = True
+            allow_g = max(5.0 * TOL * max(abs(mg), pg * pg), 5.0 * FLOOR * m_bs[m_nf + a], ZERO)
+            if abs(mg - pg * pg) > allow_g:
+                return None
+    if not has_nonzero_gold:
+        return None
+    for m in common_modes:
+        pc_row, mc_row = partf_tbl["c"][m], effm_tbl["c"][m]
+        for a in range(k_cnt):
+            pc, mc = pc_row[p_nf + a], mc_row[m_nf + a]
+            if not (math.isfinite(pc) and math.isfinite(mc)):
+                return f"mode {m} effective modal mass column {a + 1} is non-finite"
+            dp = TOL * p_cs[p_nf + a] + FLOOR * p_bs[p_nf + a]
+            dm = TOL * m_cs[m_nf + a] + FLOOR * m_bs[m_nf + a]
+            allow_c = 2.0 * (dm + 2.0 * abs(pc) * dp + dp * dp) + ZERO
+            if abs(mc - pc * pc) > allow_c:
+                return (
+                    f"mode {m} effective modal mass column {a + 1} ({mc:.6g}) "
+                    f"does not match squared participation factor ({pc * pc:.6g})"
+                )
+    return None
 
 
 def compare_text(gold: bytes, cand: bytes, name: str | None = None):
@@ -685,6 +741,8 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
     cluster_members_by_tbl: dict[tuple[int, int], list[int]] = {}
     degen_dat_blocks: dict[tuple[int, int], dict[int, list[dict]]] = {}
     degen_partf_blocks: dict[tuple[int, int], list[dict[int, tuple[list[float], list[float]]]]] = {}
+    raw_partf_by_tbl: dict[int, dict] = {}
+    raw_effm_by_tbl: dict[int, dict] = {}
 
     def _degen_cluster_for(mkey):
         """Return ((tbl_id, cid), mode_no) if mkey belongs to a repeated-eigenvalue cluster."""
@@ -825,13 +883,46 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
             active_eig_time = None
             pending_modal_meta = None
         elif section and _rows(g, s, e):
-            pf_out: dict = {} if section == "partf" else None
-            ok, msg = _modal_table(g, c, s, e, section, clusters, section_hdr=section_hdr, cluster_partf_out=pf_out)
+            pf_out: dict | None = {} if section == "partf" else None
+            single_signs: dict | None = {} if section == "partf" else None
+            raw_tbl: dict | None = {} if section in ("partf", "effm") else None
+            ok, msg = _modal_table(
+                g, c, s, e, section, clusters, section_hdr=section_hdr,
+                cluster_partf_out=pf_out, single_partf_signs_out=single_signs, raw_table_out=raw_tbl,
+            )
             if not ok:
                 return ok, msg
             if pf_out:
                 for p_cid, p_maps in pf_out.items():
                     degen_partf_blocks.setdefault((modal_table_id, p_cid), []).extend(p_maps)
+            if single_signs:
+                for m_id, allowed in single_signs.items():
+                    if active_modal_modes:
+                        matches = [
+                            mid for mid, _ in active_modal_modes
+                            if mid == m_id or (isinstance(mid, tuple) and mid[-1] == m_id)
+                        ]
+                        mkey = (modal_table_id, matches[0]) if len(matches) == 1 else (modal_table_id, m_id)
+                    else:
+                        mkey = (modal_table_id, m_id)
+                    prev_signs = dat_mode_signs.get(mkey, {1, -1})
+                    joined = prev_signs & allowed
+                    if not joined:
+                        return False, (
+                            f"line {s + 1}: participation factor sign conflicts with modal .dat fields for mode {m_id}"
+                        )
+                    dat_mode_signs[mkey] = joined
+            if raw_tbl and "g" in raw_tbl:
+                if section == "partf":
+                    raw_partf_by_tbl[modal_table_id] = raw_tbl
+                elif section == "effm":
+                    raw_effm_by_tbl[modal_table_id] = raw_tbl
+                if modal_table_id in raw_partf_by_tbl and modal_table_id in raw_effm_by_tbl:
+                    sq_err = _check_partf_effm_square_consistency(
+                        raw_partf_by_tbl[modal_table_id], raw_effm_by_tbl[modal_table_id],
+                    )
+                    if sq_err:
+                        return False, f"line {s + 1}: {sq_err}"
             # the rows' text (mode numbers) must still match; other lines of the block (the TOTAL
             # row of the effective modal mass) are compared with decoupled translation/rotation scales
             rows = {i for i, _, _ in _rows(g, s, e)}
@@ -2106,6 +2197,69 @@ _QUAD_EDGE_MIDNODES = {
 }
 
 
+_S8_SAMPLE_PTS = (
+    (0.0, 0.0),
+    (0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0),
+    (-0.5773502691896257, -0.5773502691896257),
+    (0.5773502691896257, -0.5773502691896257),
+    (0.5773502691896257, 0.5773502691896257),
+    (-0.5773502691896257, 0.5773502691896257),
+)
+_S6_SAMPLE_PTS = (
+    (1.0 / 3.0, 1.0 / 3.0),
+    (0.5, 0.0), (0.5, 0.5), (0.0, 0.5),
+    (1.0 / 6.0, 1.0 / 6.0), (2.0 / 3.0, 1.0 / 6.0), (1.0 / 6.0, 2.0 / 3.0),
+)
+
+
+def _quad2d_shape_derivs(shape: str, xi: float, eta: float):
+    if shape == "quad":
+        dxi = (
+            0.25 * (1.0 - eta) * (2.0 * xi + eta),
+            0.25 * (1.0 - eta) * (2.0 * xi - eta),
+            0.25 * (1.0 + eta) * (2.0 * xi + eta),
+            0.25 * (1.0 + eta) * (2.0 * xi - eta),
+            -xi * (1.0 - eta),
+            0.5 * (1.0 - eta * eta),
+            -xi * (1.0 + eta),
+            -0.5 * (1.0 - eta * eta),
+        )
+        deta = (
+            0.25 * (1.0 - xi) * (xi + 2.0 * eta),
+            0.25 * (1.0 + xi) * (-xi + 2.0 * eta),
+            0.25 * (1.0 + xi) * (xi + 2.0 * eta),
+            0.25 * (1.0 - xi) * (-xi + 2.0 * eta),
+            -0.5 * (1.0 - xi * xi),
+            -eta * (1.0 + xi),
+            0.5 * (1.0 - xi * xi),
+            -eta * (1.0 - xi),
+        )
+        return dxi, deta
+    zeta = 1.0 - xi - eta
+    dxi = (1.0 - 4.0 * zeta, 4.0 * xi - 1.0, 0.0, 4.0 * (zeta - xi), 4.0 * eta, -4.0 * eta)
+    deta = (1.0 - 4.0 * zeta, 0.0, 4.0 * eta - 1.0, -4.0 * xi, 4.0 * xi, 4.0 * (zeta - eta))
+    return dxi, deta
+
+
+def _quad2d_jacobian_and_noise(shape: str, pts, xi: float, eta: float, ex: float, ey: float, ez: float):
+    dxi, deta = _quad2d_shape_derivs(shape, xi, eta)
+    ux = uy = uz = vx = vy = vz = 0.0
+    s_dxi = s_deta = 0.0
+    for a, b, p in zip(dxi, deta, pts):
+        ux += a * p[0]; uy += a * p[1]; uz += a * p[2]
+        vx += b * p[0]; vy += b * p[1]; vz += b * p[2]
+        s_dxi += abs(a); s_deta += abs(b)
+    jx = uy * vz - uz * vy
+    jy = uz * vx - ux * vz
+    jz = ux * vy - uy * vx
+    dux, duy, duz = s_dxi * ex, s_dxi * ey, s_dxi * ez
+    dvx, dvy, dvz = s_deta * ex, s_deta * ey, s_deta * ez
+    djx = abs(uy) * dvz + abs(uz) * dvy + abs(vy) * duz + abs(vz) * duy
+    djy = abs(uz) * dvx + abs(ux) * dvz + abs(vz) * dux + abs(vx) * duz
+    djz = abs(ux) * dvy + abs(uy) * dvx + abs(vx) * duy + abs(vy) * dux
+    return (jx, jy, jz), math.sqrt(djx * djx + djy * djy + djz * djz)
+
+
 def _check_elements_geometry(
     g_nodes: dict[int, tuple[float, float, float]],
     c_nodes: dict[int, tuple[float, float, float]],
@@ -2239,6 +2393,54 @@ def _check_elements_geometry(
         #    quadratic edges (tangent reversal at endpoints iff chord projection t <= 0.25 or >= 0.75).
         qedges = _QUAD_EDGE_MIDNODES.get((shape, len(nids)))
         if qedges:
+            # Check all distinct node pairs (including midside-to-midside and midside-to-corner).
+            if all(nid in g_nodes and nid in c_nodes for nid in nids):
+                gp_all = [g_nodes[nid] for nid in nids]
+                cp_all = [c_nodes[nid] for nid in nids]
+                if all(math.isfinite(x) for pt in gp_all + cp_all for x in pt):
+                    aex = max((_repr_half_ulp(p[0], repr_mode) for p in gp_all), default=0.0)
+                    aey = max((_repr_half_ulp(p[1], repr_mode) for p in gp_all), default=0.0)
+                    aez = max((_repr_half_ulp(p[2], repr_mode) for p in gp_all), default=0.0)
+                    na = len(nids)
+                    for u in range(na):
+                        for v in range(max(u + 1, n_c), na):
+                            dx = gp_all[v][0] - gp_all[u][0]
+                            dy = gp_all[v][1] - gp_all[u][1]
+                            dz = gp_all[v][2] - gp_all[u][2]
+                            dg = math.sqrt(dx * dx + dy * dy + dz * dz)
+                            if dg == 0.0:
+                                continue
+                            dc = math.sqrt(
+                                (cp_all[v][0] - cp_all[u][0]) ** 2
+                                + (cp_all[v][1] - cp_all[u][1]) ** 2
+                                + (cp_all[v][2] - cp_all[u][2]) ** 2
+                            )
+                            if dc == 0.0:
+                                return (
+                                    f"{label} element {eid} quadratic nodes ({nids[u]}, {nids[v]}) "
+                                    f"collapsed/merged (cand dist 0 vs gold {dg:.6g})"
+                                )
+                            peps = 2.0 * (aex * abs(dx) + aey * abs(dy) + aez * abs(dz)) / dg
+                            if dg > max(ZERO, 2.0 * peps) and dc < 0.25 * dg:
+                                return (
+                                    f"{label} element {eid} quadratic nodes ({nids[u]}, {nids[v]}) "
+                                    f"collapsed/merged (cand dist {dc:.6g} vs gold {dg:.6g})"
+                                )
+                    # 2D quadratic isoparametric Jacobian orientation at center, edges, and Gauss points.
+                    if (shape == "quad" and len(nids) in (8, 9)) or (shape == "tri" and len(nids) == 6):
+                        n_iso = 8 if shape == "quad" else 6
+                        spts = _S8_SAMPLE_PTS if shape == "quad" else _S6_SAMPLE_PTS
+                        for xi, eta in spts:
+                            jg, jerr = _quad2d_jacobian_and_noise(shape, gp_all[:n_iso], xi, eta, aex, aey, aez)
+                            jc, _ = _quad2d_jacobian_and_noise(shape, cp_all[:n_iso], xi, eta, aex, aey, aez)
+                            jmag_g = math.sqrt(jg[0] ** 2 + jg[1] ** 2 + jg[2] ** 2)
+                            if jmag_g > max(ZERO ** 2, jerr):
+                                jdot = jg[0] * jc[0] + jg[1] * jc[1] + jg[2] * jc[2]
+                                if jdot <= 0.0:
+                                    return (
+                                        f"{label} element {eid} quadratic isoparametric Jacobian "
+                                        f"collapsed or inverted at ({xi:.3g}, {eta:.3g})"
+                                    )
             for i0, i1, im in qedges:
                 n0, n1, nm = nids[i0], nids[i1], nids[im]
                 if n0 not in g_nodes or n1 not in g_nodes or nm not in g_nodes:

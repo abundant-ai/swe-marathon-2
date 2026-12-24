@@ -1220,6 +1220,72 @@ _QUAD_EDGE_MIDNODES = {
     ),
 }
 _CORNER_COUNTS = {"tet": 4, "wedge": 6, "hex": 8, "tri": 3, "quad": 4}
+_S8_SAMPLE_PTS = (
+    (0.0, 0.0),
+    (0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0),
+    (-0.5773502691896257, -0.5773502691896257),
+    (0.5773502691896257, -0.5773502691896257),
+    (0.5773502691896257, 0.5773502691896257),
+    (-0.5773502691896257, 0.5773502691896257),
+)
+_S6_SAMPLE_PTS = (
+    (1.0 / 3.0, 1.0 / 3.0),
+    (0.5, 0.0), (0.5, 0.5), (0.0, 0.5),
+    (1.0 / 6.0, 1.0 / 6.0), (2.0 / 3.0, 1.0 / 6.0), (1.0 / 6.0, 2.0 / 3.0),
+)
+
+
+def _quad2d_shape_derivs(kind: str, xi: float, eta: float):
+    if kind == "quad":
+        dxi = (
+            0.25 * (1.0 - eta) * (2.0 * xi + eta),
+            0.25 * (1.0 - eta) * (2.0 * xi - eta),
+            0.25 * (1.0 + eta) * (2.0 * xi + eta),
+            0.25 * (1.0 + eta) * (2.0 * xi - eta),
+            -xi * (1.0 - eta),
+            0.5 * (1.0 - eta * eta),
+            -xi * (1.0 + eta),
+            -0.5 * (1.0 - eta * eta),
+        )
+        deta = (
+            0.25 * (1.0 - xi) * (xi + 2.0 * eta),
+            0.25 * (1.0 + xi) * (-xi + 2.0 * eta),
+            0.25 * (1.0 + xi) * (xi + 2.0 * eta),
+            0.25 * (1.0 - xi) * (-xi + 2.0 * eta),
+            -0.5 * (1.0 - xi * xi),
+            -eta * (1.0 + xi),
+            0.5 * (1.0 - xi * xi),
+            -eta * (1.0 - xi),
+        )
+        return dxi, deta
+    zeta = 1.0 - xi - eta
+    dxi = (1.0 - 4.0 * zeta, 4.0 * xi - 1.0, 0.0, 4.0 * (zeta - xi), 4.0 * eta, -4.0 * eta)
+    deta = (1.0 - 4.0 * zeta, 0.0, 4.0 * eta - 1.0, -4.0 * xi, 4.0 * xi, 4.0 * (zeta - eta))
+    return dxi, deta
+
+
+def _quad2d_jacobian_and_noise(kind: str, pts, xi: float, eta: float, ex: float, ey: float, ez: float):
+    dxi, deta = _quad2d_shape_derivs(kind, xi, eta)
+    ux = uy = uz = vx = vy = vz = 0.0
+    s_dxi = s_deta = 0.0
+    for a, b, p in zip(dxi, deta, pts):
+        ux += a * p[0]
+        uy += a * p[1]
+        uz += a * p[2]
+        vx += b * p[0]
+        vy += b * p[1]
+        vz += b * p[2]
+        s_dxi += abs(a)
+        s_deta += abs(b)
+    jx = uy * vz - uz * vy
+    jy = uz * vx - ux * vz
+    jz = ux * vy - uy * vx
+    dux, duy, duz = s_dxi * ex, s_dxi * ey, s_dxi * ez
+    dvx, dvy, dvz = s_deta * ex, s_deta * ey, s_deta * ez
+    djx = abs(uy) * dvz + abs(uz) * dvy + abs(vy) * duz + abs(vz) * duy
+    djy = abs(uz) * dvx + abs(ux) * dvz + abs(vz) * dux + abs(vx) * duz
+    djz = abs(ux) * dvy + abs(uy) * dvx + abs(vx) * duy + abs(vy) * dux
+    return (jx, jy, jz), math.sqrt(djx * djx + djy * djy + djz * djz)
 
 
 def _check_abq_elements_geometry(sa: list[tuple[str, list[str]]], sb: list[tuple[str, list[str]]]) -> str | None:
@@ -1320,6 +1386,40 @@ def _check_abq_elements_geometry(sa: list[tuple[str, list[str]]], sb: list[tuple
                             return f"surface element {eid} local quad corner folded or reversed"
         qedges = _QUAD_EDGE_MIDNODES.get((kind, len(all_conn)))
         if qedges:
+            if all(n in nb and n in na for n in all_conn):
+                pg_all = [nb[n] for n in all_conn]
+                pc_all = [na[n] for n in all_conn]
+                aex = max((max(ulps_b[n][0], 1e-15 * max(1.0, abs(nb[n][0]))) for n in all_conn), default=0.0)
+                aey = max((max(ulps_b[n][1], 1e-15 * max(1.0, abs(nb[n][1]))) for n in all_conn), default=0.0)
+                aez = max((max(ulps_b[n][2], 1e-15 * max(1.0, abs(nb[n][2]))) for n in all_conn), default=0.0)
+                n_all = len(all_conn)
+                for i in range(n_all):
+                    for j in range(max(i + 1, nc), n_all):
+                        dx_g = pg_all[j][0] - pg_all[i][0]
+                        dy_g = pg_all[j][1] - pg_all[i][1]
+                        dz_g = pg_all[j][2] - pg_all[i][2]
+                        dg = math.sqrt(dx_g * dx_g + dy_g * dy_g + dz_g * dz_g)
+                        if dg == 0.0:
+                            continue
+                        dc = math.sqrt(
+                            (pc_all[j][0] - pc_all[i][0]) ** 2
+                            + (pc_all[j][1] - pc_all[i][1]) ** 2
+                            + (pc_all[j][2] - pc_all[i][2]) ** 2
+                        )
+                        if dc == 0.0:
+                            return f"element {eid} quadratic nodes ({all_conn[i]}, {all_conn[j]}) collapsed to identical coordinates"
+                        peps = 2.0 * (aex * abs(dx_g) + aey * abs(dy_g) + aez * abs(dz_g)) / dg
+                        if dg > max(2.0 * peps, 1e-12) and dc < 0.25 * dg:
+                            return f"element {eid} quadratic nodes ({all_conn[i]}, {all_conn[j]}) collapsed"
+                if (kind == "quad" and len(all_conn) == 8) or (kind == "tri" and len(all_conn) == 6):
+                    spts = _S8_SAMPLE_PTS if kind == "quad" else _S6_SAMPLE_PTS
+                    for xi, eta in spts:
+                        jg, jerr = _quad2d_jacobian_and_noise(kind, pg_all, xi, eta, aex, aey, aez)
+                        jc, _ = _quad2d_jacobian_and_noise(kind, pc_all, xi, eta, aex, aey, aez)
+                        jmag_g = math.sqrt(jg[0] ** 2 + jg[1] ** 2 + jg[2] ** 2)
+                        if jmag_g > max(jerr, 1e-15 * max(jmag_g, 1.0)):
+                            if jg[0] * jc[0] + jg[1] * jc[1] + jg[2] * jc[2] <= 0.0:
+                                return f"element {eid} quadratic isoparametric Jacobian collapsed or inverted at ({xi:.3g}, {eta:.3g})"
             for i0, i1, im in qedges:
                 n0, n1, nm = all_conn[i0], all_conn[i1], all_conn[im]
                 if any(n not in nb or n not in na for n in (n0, n1, nm)):

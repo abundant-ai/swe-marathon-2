@@ -6751,6 +6751,146 @@ class TestV3MustFixRegressions(unittest.TestCase):
         ok_p_only, msg_p_only = compare.compare("a.dat", g, combined("01", "10"))
         self.assertFalse(ok_p_only, f"partf-only swap ('01','10') must fail: {msg_p_only}")
 
+    def test_aud013_and_aud012_excluded_frd_connectivity_widths_ids_and_dat_fixed_set(self):
+        # Exact AUD-013 repros on block.frd:
+        # 1. Stripping all -2 connectivity lines MUST FAIL
+        # 2. Replacing every -4 -1 row with ' -1         1 1.00000E+00' MUST FAIL
+        g = (HARVEST_DIR / "features/gui/src/block.frd").read_bytes()
+        a, b = g.split(b" -4", 1)
+        c_no_conn = b"".join(l for l in g.splitlines(True) if not l.startswith(b" -2"))
+        c_scalar = a + b" -4" + b"".join(
+            l if not l.startswith(b" -1") else b" -1         1 1.00000E+00\n"
+            for l in b.splitlines(True)
+        )
+        ok_nc, msg_nc = grade._check_excluded_result("block.frd", g, c_no_conn)
+        self.assertFalse(ok_nc, f"stripped -2 connectivity must fail: {msg_nc}")
+        self.assertIn("connectivity", msg_nc)
+
+        ok_sc, msg_sc = grade._check_excluded_result("block.frd", g, c_scalar)
+        self.assertFalse(ok_sc, f"reduced scalar -4 rows must fail: {msg_sc}")
+
+        # AUD-012: excluded .dat fixed nodal set losing nodes MUST FAIL, while drifted values with full set PASS
+        g_dat = (
+            b" displacements (vx,vy,vz) for set NALL and time  0.1000000E+01\n\n"
+            b"         1  1.000000E-02  0.000000E+00  0.000000E+00\n"
+            b"         2  2.000000E-02  0.000000E+00  0.000000E+00\n"
+            b"         3  3.000000E-02  0.000000E+00  0.000000E+00\n"
+        )
+        c_dat_lost = (
+            b" displacements (vx,vy,vz) for set NALL and time  0.1000000E+01\n\n"
+            b"         1  1.000000E-02  0.000000E+00  0.000000E+00\n"
+        )
+        c_dat_ok = (
+            b" displacements (vx,vy,vz) for set NALL and time  0.1000000E+01\n\n"
+            b"         1  1.500000E-02  0.000000E+00  0.000000E+00\n"
+            b"         2  2.500000E-02  0.000000E+00  0.000000E+00\n"
+            b"         3  3.500000E-02  0.000000E+00  0.000000E+00\n"
+        )
+        self.assertFalse(grade._check_excluded_result("job.dat", g_dat, c_dat_lost)[0])
+        self.assertTrue(grade._check_excluded_result("job.dat", g_dat, c_dat_ok)[0])
+
+    def test_aud014_s8_midside_coincidence_and_isoparametric_jacobian_crossing(self):
+        # Exact AUD-014 repro: connected 2-element S8 mesh q(0) vs q(y)
+        # y=0.001 curved control MUST PASS; y=0.01 (nodes 5 & 7 coincide) and y=0.0105 (center Jacobian flips) MUST FAIL
+        def q(y: float) -> bytes:
+            pts = (
+                (0, 0), (1, 0), (1, 0.01), (0, 0.01),
+                (0.5, y), (1, 0.005), (0.5, 0.01), (0, 0.005),
+                (1, 10), (0, 10), (1, 5.005), (0.5, 10), (0, 5.005),
+            )
+            return (
+                "*NODE\n"
+                + "".join(f"{i}, {a:.6f}, {b:.6f}, 0.\n" for i, (a, b) in enumerate(pts, 1))
+                + "*ELEMENT,TYPE=S8\n1,1,2,3,4,5,6,7,8\n2,4,3,9,10,7,11,12,13\n"
+            ).encode()
+
+        self.assertTrue(compare.compare("all.msh", q(0.0), q(0.0))[0])
+        ok_curve, msg_curve = compare.compare("all.msh", q(0.0), q(0.001))
+        self.assertTrue(ok_curve, f"curved S8 control y=0.001 must pass: {msg_curve}")
+        ok_coinc, msg_coinc = compare.compare("all.msh", q(0.0), q(0.01))
+        self.assertFalse(ok_coinc, f"coincident midside nodes y=0.01 must fail: {msg_coinc}")
+        ok_cross, msg_cross = compare.compare("all.msh", q(0.0), q(0.0105))
+        self.assertFalse(ok_cross, f"edge-crossing S8 y=0.0105 must fail: {msg_cross}")
+        # With larger neighboring span (y=20), y=0.015 passes text & pair-distance checks (0.005 >= 0.25*0.01)
+        # and is caught specifically by the S8 isoparametric Jacobian check!
+        def q_tall(y: float) -> bytes:
+            pts = (
+                (0, 0), (1, 0), (1, 0.01), (0, 0.01),
+                (0.5, y), (1, 0.005), (0.5, 0.01), (0, 0.005),
+                (1, 20), (0, 20), (1, 10.005), (0.5, 20), (0, 10.005),
+            )
+            return (
+                "*NODE\n"
+                + "".join(f"{i}, {a:.6f}, {b:.6f}, 0.\n" for i, (a, b) in enumerate(pts, 1))
+                + "*ELEMENT,TYPE=S8\n1,1,2,3,4,5,6,7,8\n2,4,3,9,10,7,11,12,13\n"
+            ).encode()
+
+        ok_cross2, msg_cross2 = compare.compare("all.msh", q_tall(0.0), q_tall(0.015))
+        self.assertFalse(ok_cross2, f"edge-crossing S8 y=0.015 must fail: {msg_cross2}")
+        self.assertIn("Jacobian", msg_cross2)
+
+        # Also verify inspect_tool meshcmp catches y=0.01 and y=0.0105
+        (self.ref / "s8c.msh").write_bytes(q(0.0))
+        for bad_y, tag in ((0.01, "coinc"), (0.0105, "cross")):
+            (self.sub / f"s8c_{tag}.msh").write_bytes(q(bad_y))
+            rc, out, _ = inspect_tool.run_inspect(
+                ["inspect", "meshcmp", str(self.sub / f"s8c_{tag}.msh"), str(self.ref / "s8c.msh")],
+                cwd=str(self.tmp), roots=self.roots,
+            )
+            self.assertEqual(rc, 1, f"meshcmp must reject S8 {tag}: {out}")
+
+    def test_aud015_single_mode_partf_and_disp_require_consistent_sign(self):
+        # Exact AUD-015 repro: single real mode with participation factor p and displacement u:
+        # (1,-1) and (-1,1) MUST FAIL; (-1,-1) MUST PASS; (1,2) MUST FAIL.
+        h = (
+            compare.EIGV + "\n\n MODE NO EIGENVALUE FREQUENCY\n\n"
+            " 1 1.0000000E+06 1.0000000E+03 1.5915494E+02 0.0000000E+00\n\n"
+            + compare.PARTF + "\n\n"
+        )
+
+        def d(p: float, u: float) -> bytes:
+            return (
+                h + " 1" + "".join(f" {v:14.7E}" for v in (p, 0, 0, 0, 0, 0))
+                + "\n\n E I G E N V A L U E N U M B E R 1\n\n"
+                " displacements (vx,vy,vz) for set NALL and time 1.0000000E+00\n\n"
+                f" 1 {u:13.6E} {0.0:13.6E} {0.0:13.6E}\n\n"
+            ).encode()
+
+        g = d(1.0, 1.0)
+        self.assertTrue(compare.compare("a.dat", g, g)[0])
+        self.assertTrue(compare.compare("a.dat", g, d(-1.0, -1.0))[0])
+        self.assertFalse(compare.compare("a.dat", g, d(1.0, -1.0))[0])
+        self.assertFalse(compare.compare("a.dat", g, d(-1.0, 1.0))[0])
+        self.assertFalse(compare.compare("a.dat", g, d(1.0, 2.0))[0])
+        # Numerically zero participation row preserves both signs for displacement
+        g_zero_p = d(0.0, 1.0)
+        self.assertTrue(compare.compare("a.dat", g_zero_p, d(0.0, -1.0))[0])
+
+    def test_aud016_repeated_mode_partf_and_effm_square_consistency(self):
+        # Exact AUD-016 repro: repeated modes with participation factors and effective modal mass
+        # where gold satisfies m = p^2: swapping ONLY effm MUST FAIL, common swap MUST PASS.
+        h = (
+            compare.EIGV + "\n\n MODE NO EIGENVALUE FREQUENCY\n\n"
+            + "".join(f" {i} 1.0000000E+06 1.0000000E+03 1.5915494E+02 0.0000000E+00\n" for i in (1, 2))
+        )
+
+        def tab(vals):
+            return "".join(
+                f" {i}" + "".join(f" {v:14.7E}" for v in (x, 1.0 - x, 0.0, 0.0, 0.0, 0.0)) + "\n"
+                for i, x in enumerate(vals, 1)
+            )
+
+        def d(p, m) -> bytes:
+            return (h + "\n" + compare.PARTF + "\n\n" + tab(p) + "\n" + compare.EFFM + "\n\n" + tab(m)).encode()
+
+        g = d((1.0, 0.0), (1.0, 0.0))
+        self.assertTrue(compare.compare("a.dat", g, g)[0])
+        ok_swap_both, msg_both = compare.compare("a.dat", g, d((0.0, 1.0), (0.0, 1.0)))
+        self.assertTrue(ok_swap_both, f"common swap of partf & effm must pass: {msg_both}")
+        ok_m_only, msg_m_only = compare.compare("a.dat", g, d((1.0, 0.0), (0.0, 1.0)))
+        self.assertFalse(ok_m_only, f"effm-only swap must fail: {msg_m_only}")
+        self.assertFalse(compare.compare("a.dat", g, d((1.0, 0.0), (0.0, 0.0)))[0])
+
 
 if __name__ == "__main__":
     unittest.main()
