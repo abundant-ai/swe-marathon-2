@@ -1212,6 +1212,159 @@ def test_inp_rejects_zero_and_negative_node_and_element_labels(tmp_path):
     assert inspect_tool.xcheck_files(msh_p, inp_ok)[0] == 0
 
 
+def test_numdiff_opt_exempts_clip_and_context_positions_but_not_clip_factor_or_linewidth(tmp_path):
+    ref_opt = tmp_path / "ref.opt"
+    ref_opt.write_text(
+        "General.ClipPositionX = 650;\n"
+        "General.ClipPositionY = 150;\n"
+        "General.ClipWidth = 400;\n"
+        "General.ClipHeight = 300;\n"
+        "General.ContextPositionX = 650;\n"
+        "General.ContextPositionY = 150;\n"
+        "General.ContextWidth = 350;\n"
+        "General.ContextHeight = 250;\n"
+        "General.ClipFactor = 5;\n"
+        "General.ClipOnlyVolume = 0;\n"
+        "Mesh.LineWidth = 1;\n"
+    )
+
+    sub_pos = tmp_path / "sub_pos.opt"
+    sub_pos.write_text(
+        "General.ClipPositionX = 640;\n"
+        "General.ClipPositionY = 220;\n"
+        "General.ClipWidth = 420;\n"
+        "General.ClipHeight = 310;\n"
+        "General.ContextPositionX = 640;\n"
+        "General.ContextPositionY = 240;\n"
+        "General.ContextWidth = 360;\n"
+        "General.ContextHeight = 260;\n"
+        "General.ClipFactor = 5;\n"
+        "General.ClipOnlyVolume = 0;\n"
+        "Mesh.LineWidth = 1;\n"
+    )
+    rc_ok, msg_ok = inspect_tool.numdiff_files(sub_pos, ref_opt, opt_mode=True)
+    assert rc_ok == 0 and msg_ok.startswith("OK:")
+
+    for old, new in (
+        ("General.ClipFactor = 5;", "General.ClipFactor = 8;"),
+        ("General.ClipOnlyVolume = 0;", "General.ClipOnlyVolume = 1;"),
+        ("Mesh.LineWidth = 1;", "Mesh.LineWidth = 3;"),
+    ):
+        sub_bad = tmp_path / f"bad_{abs(hash(new))}.opt"
+        sub_bad.write_text(sub_pos.read_text().replace(old, new))
+        rc_bad, msg_bad = inspect_tool.numdiff_files(sub_bad, ref_opt, opt_mode=True)
+        assert rc_bad == 1 and msg_bad.startswith("DIFF:") and "mesh-stats-only" not in msg_bad
+
+
+def _write_wireframe_png(
+    path: Path,
+    w: int = 300,
+    h: int = 300,
+    step: int = 8,
+    diag_flip: bool = False,
+    grid_shift: int = 0,
+    shift_x: int = 0,
+    clip_right: int = 0,
+    drop_hole: bool = False,
+    scale: float = 1.0,
+    outline_only: bool = False,
+    rotate90: bool = False,
+    blank: bool = False,
+) -> None:
+    import struct
+    import zlib
+
+    cx, cy = (w // 2) + shift_x, h // 2
+    hw = int(105 * scale)
+    hh = int(57 * scale)
+    x0, x1 = cx - hw, cx + hw - clip_right
+    y0, y1 = cy - hh, cy + hh
+    hx = cx + int(60 * scale)
+    hy1, hy2 = cy - int(24 * scale), cy + int(24 * scale)
+    hr = max(5, int(14 * scale))
+    hr2 = hr * hr
+    hr_lo2 = (hr - 1.2) ** 2
+    hr_hi2 = (hr + 1.2) ** 2
+
+    bg = b"\xff\xff\xff"
+    fg = b"\x1e\x5a\xc8"
+    raw = bytearray()
+    for oy in range(h):
+        raw.append(0)
+        if blank:
+            raw.extend(bg * w)
+            continue
+        for ox in range(w):
+            x, y = (oy, w - 1 - ox) if rotate90 else (ox, oy)
+            dx_h = x - hx
+            dy1_2 = (y - hy1) * (y - hy1)
+            dy2_2 = (y - hy2) * (y - hy2)
+            d1_2 = dx_h * dx_h + dy1_2
+            d2_2 = dx_h * dx_h + dy2_2
+            on_ring = (not drop_hole and hr_lo2 <= d1_2 <= hr_hi2) or (hr_lo2 <= d2_2 <= hr_hi2)
+            px = on_ring
+            if not px and y0 <= y < y1 and x0 <= x < x1:
+                if y < y0 + 2 or y >= y1 - 2 or x < x0 + 2 or x >= x1 - 2:
+                    px = True
+                elif not outline_only:
+                    in_hole = (d2_2 < hr2) or (not drop_hole and d1_2 < hr2)
+                    if not in_hole:
+                        xg = (x - x0 + grid_shift) % step
+                        yg = (y - y0 + grid_shift) % step
+                        if xg == 0 or yg == 0:
+                            px = True
+                        elif diag_flip:
+                            px = abs(xg - (step - 1 - yg)) <= 1
+                        else:
+                            px = abs(xg - yg) <= 1
+            raw.extend(fg if px else bg)
+
+    def chunk(ctype: bytes, payload: bytes) -> bytes:
+        return struct.pack(">I", len(payload)) + ctype + payload + struct.pack(">I", zlib.crc32(ctype + payload) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
+    path.write_bytes(data)
+
+
+def test_imgcheck_wireframe_equivalence_and_negative_controls(tmp_path):
+    ref_p = tmp_path / "ref_wire.png"
+    _write_wireframe_png(ref_p, step=8)
+
+    # (a) Equivalent wireframe with flipped diagonals and shifted interior grid -> PASS
+    equiv_p = tmp_path / "equiv_wire.png"
+    _write_wireframe_png(equiv_p, step=8, diag_flip=True, grid_shift=4)
+    rc_eq, msg_eq = inspect_tool.imgcheck_files(equiv_p, ref_p)
+    assert rc_eq == 0 and "OK: imgcheck passed" in msg_eq
+
+    # Slightly coarser equivalent wireframe -> PASS
+    coarse_p = tmp_path / "coarse_wire.png"
+    _write_wireframe_png(coarse_p, step=10, diag_flip=True, grid_shift=3)
+    rc_co, msg_co = inspect_tool.imgcheck_files(coarse_p, ref_p)
+    assert rc_co == 0 and "OK: imgcheck passed" in msg_co
+
+    # (b) Negatives must all FAIL: shifted, clipped, missing hole, scaled, rotated, outline-only, blank
+    negatives = {
+        "shifted": dict(step=8, shift_x=18),
+        "clipped": dict(step=8, clip_right=40),
+        "missing_hole": dict(step=8, drop_hole=True),
+        "scaled": dict(step=8, scale=0.8),
+        "rotated": dict(step=8, rotate90=True),
+        "outline_only": dict(step=8, outline_only=True),
+        "blank": dict(blank=True),
+    }
+    for name, kwargs in negatives.items():
+        p = tmp_path / f"neg_{name}.png"
+        _write_wireframe_png(p, **kwargs)
+        rc, msg = inspect_tool.imgcheck_files(p, ref_p)
+        assert rc == 1, f"negative control {name!r} unexpectedly passed: {msg}"
+        if name == "missing_hole":
+            assert "max_local_diff" in msg
+        if name == "blank":
+            assert "blank" in msg
+
+
+
 
 
 

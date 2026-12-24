@@ -104,7 +104,15 @@ def _mask_program_path(m: re.Match) -> bytes:
 
 MASKS = [
     (re.compile(rb"\((Wall|CPU)[^)]*\)"), b"(TIME)"),
-    (re.compile(rb"(Started|Stopped) on .*"), rb"\1 on DATE"),
+    (
+        re.compile(
+            rb"(^Info\s*:\s*(?:Started|Stopped) on )"
+            rb"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d [\d:]{8} \d{4}"
+            rb"(?: \(From start: [^)\r\n]*\))?[ \t]*\r?$",
+            re.M,
+        ),
+        rb"\1DATE",
+    ),
     (re.compile(rb"\b\d+(\.\d+)?(e[-+]?\d+)? ?s(econds)?\b"), b"Ns"),
     # memory figures change from run to run: mask memory sizes, addresses and leading memory
     # numbers without clobbering unrelated trailing counts or words
@@ -117,7 +125,14 @@ MASKS = [
      rb"\1'PATH'\2'DATE'\3"),
     (re.compile(rb"\b\d+(?:\.\d*)?(?:e[-+]?\d+)? sec\.?"), b"N sec"),             # "created in 0.03 sec."
     (re.compile(rb"\(\d+(\.\d+)? [A-Za-z]+/s\)"), b"(RATE)"),           # "(379384 tets/s)"
-    (re.compile(rb"(Info\s*:\s*t[A-Z][A-Za-z0-9]*\s*=\s*)\d+(?:\.\d*)?(?:[eE][-+]?\d+)?"), rb"\1TIME"),  # HXT phase timings
+    (
+        re.compile(
+            rb"(^Info\s*:\s*t(?:EmptyMesh|VerifyBnd|BndRecovery|ConvertMesh|Refine|Optimize|Init|Tet|Delaunay|Color|Opt)\s*=\s*)"
+            rb"\d+(?:\.\d+)?(?:[eE][-+]?\d+)?",
+            re.M,
+        ),
+        rb"\1TIME",
+    ),  # HXT phase timings
     (re.compile(rb"CreationDate[^\n]*"), b"CreationDate MASKED"),        # SVG, PDF, EPS/PS headers
     (re.compile(rb"(Build date|Build host|Packager|Packaged by|Build options)\s*:[^\n]*"), rb"\1 : MASKED"),
     (re.compile(rb"(General\.Build(?:Options|Info)\s*=\s*)(['\"])[^'\"\n]*\2"), rb"\1\2MASKED\2"),
@@ -144,6 +159,7 @@ TEXT_EXT = {".eps", ".ps", ".pgf", ".geo", ".msh", ".pos", ".geo_unrolled", ".op
             ".svg", ".tex", ".stp", ".step", ".igs", ".iges", ".log", ".json", ".py", ".m", ".su2", ".key",
             ".neu", ".diff", ".ir3", ".brep", ".xao", ".rad", ".celum", ".tochnog", ".ply", ".off"}
 NUM = re.compile(rb"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+|[dD][+-]\d+)?")
+QUOTE = re.compile(rb'"(?:\\[^\r\n]|[^"\\\r\n])*"|(?<![A-Za-z0-9_])\'(?:\\[^\r\n]|[^\'\\\r\n])*\'')
 WHOLE = re.compile(rb"[-+]?\d+")
 MAX_NUM_TOKEN_LEN = 1024
 REL_TOL, ABS_TOL = 1e-6, 1e-12
@@ -738,14 +754,34 @@ def _mesh_integer_fields_exact(name: str, a: bytes, b: bytes) -> bool:
     return True
 
 
+def _template_and_nums(data: bytes) -> tuple[list[bytes], list[bytes]]:
+    """Split text into literal chunks (keeping quoted strings intact) and unquoted numeric tokens."""
+    chunks: list[bytes] = []
+    nums: list[bytes] = []
+    pos = 0
+    for qm in QUOTE.finditer(data):
+        seg = data[pos:qm.start()]
+        chunks.extend(NUM.split(seg))
+        nums.extend(NUM.findall(seg))
+        chunks.append(qm.group(0))
+        pos = qm.end()
+    tail = data[pos:]
+    chunks.extend(NUM.split(tail))
+    nums.extend(NUM.findall(tail))
+    return chunks, nums
+
+
 def numbers_close(a: bytes, b: bytes) -> bool:
-    """Same text once numbers are taken out, and every pair of numbers within tolerance. Two
+    """Same text once unquoted numbers are taken out, and every pair of numbers within tolerance.
+    Quoted strings are compared literally so labels like `"contact1.2"` never fuzz-match. Two
     whole numbers (tags, counts, indices) must be equal: the tolerance is for reals, and at
     1e-6 relative it would take node 1000001 for node 1000000. A whole number against a real
     passes only as round-off (the values differ, within tolerance), never as another spelling."""
-    if NUM.split(a) != NUM.split(b):
+    chunks_a, nums_a = _template_and_nums(a)
+    chunks_b, nums_b = _template_and_nums(b)
+    if chunks_a != chunks_b or len(nums_a) != len(nums_b):
         return False
-    for x, y in zip(NUM.findall(a), NUM.findall(b)):
+    for x, y in zip(nums_a, nums_b):
         if x == y:
             continue
         wx, wy = WHOLE.fullmatch(x), WHOLE.fullmatch(y)

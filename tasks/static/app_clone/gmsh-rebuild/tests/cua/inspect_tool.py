@@ -69,7 +69,7 @@ _MASK_RULES = [
 _OPT_VOLATILE_LINE = re.compile(
     rb"^\s*(?:"
     rb"General\.Graphics(?:Position[XY]|Width|Height)|"
-    rb"General\.(?:Menu|Message|Option|Plugin|Statistics|Visibility|Clipping|Manipulator|"
+    rb"General\.(?:Menu|Message|Option|Plugin|Statistics|Visibility|Clip|Clipping|Context|Manipulator|"
     rb"Fltk|Field|FileChooser|Solver|Extra|HighOrderTools|Quadqs)\w*(?:Position[XY]|Width|Height)|"
     rb"General\.Position[XY]|"
     rb"General\.ExecutableFileName|"
@@ -1544,8 +1544,101 @@ def _decode_image_rgb(
         return None
 
 
+def _dilate_mask_np(mask, radius: int):
+    """Morphological binary dilation with a circular structuring element of `radius` px in pure numpy."""
+    import numpy as np
+
+    if radius <= 0 or not mask.any():
+        return mask.copy()
+    h, w = mask.shape
+    padded = np.pad(mask, radius, mode="constant", constant_values=False)
+    out = np.zeros_like(mask, dtype=bool)
+    r2 = radius * radius
+    for dy in range(-radius, radius + 1):
+        for dx in range(-radius, radius + 1):
+            if dy * dy + dx * dx <= r2:
+                out |= padded[radius + dy : radius + dy + h, radius + dx : radius + dx + w]
+    return out
+
+
+def _max_window_mean_np(mask, win: int) -> float:
+    """Maximum fraction of True pixels inside any `win x win` axis-aligned window (O(H*W) via integral image)."""
+    import numpy as np
+
+    h, w = mask.shape
+    win = min(win, h, w)
+    if win <= 0 or not mask.any():
+        return 0.0
+    cs = np.zeros((h + 1, w + 1), dtype=np.int32)
+    cs[1:, 1:] = np.cumsum(np.cumsum(mask.astype(np.int32), axis=0), axis=1)
+    box_sums = cs[win:, win:] - cs[:-win, win:] - cs[win:, :-win] + cs[:-win, :-win]
+    return float(box_sums.max()) / float(win * win)
+
+
+def _dilate_bitrows(rows: list[int], w: int, radius: int) -> list[int]:
+    """Pure-stdlib morphological binary dilation with a circular structuring element of `radius` px."""
+    h = len(rows)
+    if radius <= 0 or not any(rows):
+        return list(rows)
+    full_mask = (1 << w) - 1
+    r2 = radius * radius
+    dy_dx = [(dy, math.isqrt(r2 - dy * dy)) for dy in range(-radius, radius + 1)]
+    needed_dx = sorted({dx for _, dx in dy_dx})
+    h_dil: dict[int, list[int]] = {0: list(rows)}
+    cur = list(rows)
+    for k in range(1, max(needed_dx) + 1):
+        cur = [v | ((v << 1) & full_mask) | (v >> 1) for v in cur]
+        if k in needed_dx:
+            h_dil[k] = cur
+    out = [0] * h
+    for dy, dx in dy_dx:
+        src = h_dil[dx]
+        y_start = max(0, -dy)
+        y_end = min(h, h - dy)
+        for y in range(y_start, y_end):
+            out[y] |= src[y + dy]
+    return out
+
+
+def _max_window_mean_bitrows(xor_rows: list[int], w: int, win: int) -> float:
+    """Pure-stdlib maximum fraction of True bits in any `win x win` axis-aligned window."""
+    h = len(xor_rows)
+    win = min(win, h, w)
+    if win <= 0 or not any(xor_rows):
+        return 0.0
+    active_cols: list[list[int]] = []
+    for v in xor_rows:
+        pts: list[int] = []
+        while v:
+            lsb = v & -v
+            pts.append(lsb.bit_length() - 1)
+            v ^= lsb
+        active_cols.append(pts)
+    col_counts = [0] * w
+    best = 0
+    win2 = win * win
+    for y in range(h):
+        for x in active_cols[y]:
+            col_counts[x] += 1
+        if y >= win:
+            for x in active_cols[y - win]:
+                col_counts[x] -= 1
+        if y >= win - 1:
+            s = sum(col_counts[:win])
+            if s > best:
+                best = s
+            for x in range(win, w):
+                s += col_counts[x] - col_counts[x - win]
+                if s > best:
+                    best = s
+            if best == win2:
+                return 1.0
+    return best / float(win2)
+
+
 def imgcheck_files(path_sub: Path, path_ref: Path) -> tuple[int, str]:
-    """Compare two exported PNGs by dimensions, non-blank silhouette bbox/IoU, and coarse 16x16 color parity."""
+    """Compare two exported PNGs by dimensions, non-blank dilated silhouette IoU, local feature parity,
+    foreground density ratio, bbox shift, and coarse 16x16 color parity."""
     def bg_color(rgb: bytes, w: int, h: int) -> tuple[int, int, int]:
         corners = [
             rgb[0:3],
@@ -1568,62 +1661,144 @@ def imgcheck_files(path_sub: Path, path_ref: Path) -> tuple[int, str]:
         return 1, f"DIFF: imgcheck dimension mismatch (sub={wa}x{ha} vs ref={wb}x{hb})\n"
 
     bga = bg_color(rgba, wa, ha)
-    fg_a = fg_b = inter = union = 0
-    bba = [wa, ha, -1, -1]
-    bbb = [wb, hb, -1, -1]
+    dil_r = max(1, min(6, round(min(wa, ha) / 100)))
+    win = min(wa, ha, max(5, min(24, round(min(wa, ha) / 25))))
     grid_n = 16
-    cell_a = [[0, 0, 0, 0] for _ in range(grid_n * grid_n)]
-    cell_b = [[0, 0, 0, 0] for _ in range(grid_n * grid_n)]
-
-    idx = 0
-    for y in range(ha):
-        gy = (y * grid_n) // ha
-        for x in range(wa):
-            ra, ga, ba = rgba[idx], rgba[idx + 1], rgba[idx + 2]
-            rb, gb, bb = rgbb[idx], rgbb[idx + 1], rgbb[idx + 2]
-            idx += 3
-            is_a = abs(ra - bga[0]) > 12 or abs(ga - bga[1]) > 12 or abs(ba - bga[2]) > 12
-            is_b = abs(rb - bgb[0]) > 12 or abs(gb - bgb[1]) > 12 or abs(bb - bgb[2]) > 12
-            if is_a:
-                fg_a += 1
-                if x < bba[0]:
-                    bba[0] = x
-                if y < bba[1]:
-                    bba[1] = y
-                if x > bba[2]:
-                    bba[2] = x
-                if y > bba[3]:
-                    bba[3] = y
-            if is_b:
-                fg_b += 1
-                if x < bbb[0]:
-                    bbb[0] = x
-                if y < bbb[1]:
-                    bbb[1] = y
-                if x > bbb[2]:
-                    bbb[2] = x
-                if y > bbb[3]:
-                    bbb[3] = y
-            if is_a and is_b:
-                inter += 1
-            if is_a or is_b:
-                union += 1
-            ci = gy * grid_n + (x * grid_n) // wa
-            ca = cell_a[ci]
-            ca[0] += ra
-            ca[1] += ga
-            ca[2] += ba
-            ca[3] += 1
-            cb = cell_b[ci]
-            cb[0] += rb
-            cb[1] += gb
-            cb[2] += bb
-            cb[3] += 1
-
     total = wa * ha
+
+    try:
+        import numpy as np
+    except ImportError:
+        np = None
+
+    if np is not None:
+        arr_a = np.frombuffer(rgba, dtype=np.uint8).reshape(ha, wa, 3)
+        arr_b = np.frombuffer(rgbb, dtype=np.uint8).reshape(hb, wb, 3)
+        bg_arr_a = np.array(bga, dtype=np.int16).reshape(1, 1, 3)
+        bg_arr_b = np.array(bgb, dtype=np.int16).reshape(1, 1, 3)
+
+        mask_a = np.any(np.abs(arr_a.astype(np.int16) - bg_arr_a) > 12, axis=2)
+        mask_b = np.any(np.abs(arr_b.astype(np.int16) - bg_arr_b) > 12, axis=2)
+
+        fg_a = int(mask_a.sum())
+        fg_b = int(mask_b.sum())
+        raw_union = int((mask_a | mask_b).sum())
+        raw_iou = (int((mask_a & mask_b).sum()) / raw_union) if raw_union else 1.0
+
+        dil_a = _dilate_mask_np(mask_a, dil_r)
+        dil_b = _dilate_mask_np(mask_b, dil_r)
+        dil_union = int((dil_a | dil_b).sum())
+        dil_iou = (int((dil_a & dil_b).sum()) / dil_union) if dil_union else 1.0
+        max_local_diff = _max_window_mean_np(dil_a ^ dil_b, win)
+
+        if fg_a:
+            ysa, xsa = np.nonzero(mask_a)
+            bba = [int(xsa.min()), int(ysa.min()), int(xsa.max()), int(ysa.max())]
+        else:
+            bba = [wa, ha, -1, -1]
+        if fg_b:
+            ysb, xsb = np.nonzero(mask_b)
+            bbb = [int(xsb.min()), int(ysb.min()), int(xsb.max()), int(ysb.max())]
+        else:
+            bbb = [wb, hb, -1, -1]
+
+        gy = (np.arange(ha, dtype=np.int32) * grid_n) // ha
+        gx = (np.arange(wa, dtype=np.int32) * grid_n) // wa
+        cell_idx = (gy[:, None] * grid_n + gx[None, :]).ravel()
+        counts = np.bincount(cell_idx, minlength=grid_n * grid_n)
+        valid_cells = counts > 0
+        flat_a = arr_a.reshape(-1, 3).astype(np.float64)
+        flat_b = arr_b.reshape(-1, 3).astype(np.float64)
+        mae_sum = 0.0
+        mae_cnt = 0
+        if valid_cells.any():
+            c_valid = counts[valid_cells].astype(np.float64)
+            for ch in range(3):
+                mean_a = np.bincount(cell_idx, weights=flat_a[:, ch], minlength=grid_n * grid_n)[valid_cells] / c_valid
+                mean_b = np.bincount(cell_idx, weights=flat_b[:, ch], minlength=grid_n * grid_n)[valid_cells] / c_valid
+                mae_sum += float(np.abs(mean_a - mean_b).sum())
+                mae_cnt += int(valid_cells.sum())
+        coarse_mae = (mae_sum / mae_cnt) if mae_cnt else 0.0
+    else:
+        fg_a = fg_b = raw_inter = raw_union = 0
+        bba = [wa, ha, -1, -1]
+        bbb = [wb, hb, -1, -1]
+        cell_a = [[0, 0, 0, 0] for _ in range(grid_n * grid_n)]
+        cell_b = [[0, 0, 0, 0] for _ in range(grid_n * grid_n)]
+        rows_a: list[int] = [0] * ha
+        rows_b: list[int] = [0] * hb
+        bga0, bga1, bga2 = bga
+        bgb0, bgb1, bgb2 = bgb
+        idx = 0
+        for y in range(ha):
+            gy_off = ((y * grid_n) // ha) * grid_n
+            row_a_bits = 0
+            row_b_bits = 0
+            for x in range(wa):
+                ra, ga, ba = rgba[idx], rgba[idx + 1], rgba[idx + 2]
+                rb, gb, bb = rgbb[idx], rgbb[idx + 1], rgbb[idx + 2]
+                idx += 3
+                is_a = abs(ra - bga0) > 12 or abs(ga - bga1) > 12 or abs(ba - bga2) > 12
+                is_b = abs(rb - bgb0) > 12 or abs(gb - bgb1) > 12 or abs(bb - bgb2) > 12
+                if is_a:
+                    fg_a += 1
+                    row_a_bits |= 1 << x
+                    if x < bba[0]:
+                        bba[0] = x
+                    if y < bba[1]:
+                        bba[1] = y
+                    if x > bba[2]:
+                        bba[2] = x
+                    if y > bba[3]:
+                        bba[3] = y
+                if is_b:
+                    fg_b += 1
+                    row_b_bits |= 1 << x
+                    if x < bbb[0]:
+                        bbb[0] = x
+                    if y < bbb[1]:
+                        bbb[1] = y
+                    if x > bbb[2]:
+                        bbb[2] = x
+                    if y > bbb[3]:
+                        bbb[3] = y
+                if is_a and is_b:
+                    raw_inter += 1
+                if is_a or is_b:
+                    raw_union += 1
+                ci = gy_off + (x * grid_n) // wa
+                ca = cell_a[ci]
+                ca[0] += ra
+                ca[1] += ga
+                ca[2] += ba
+                ca[3] += 1
+                cb = cell_b[ci]
+                cb[0] += rb
+                cb[1] += gb
+                cb[2] += bb
+                cb[3] += 1
+            rows_a[y] = row_a_bits
+            rows_b[y] = row_b_bits
+
+        raw_iou = (raw_inter / raw_union) if raw_union else 1.0
+        dil_rows_a = _dilate_bitrows(rows_a, wa, dil_r)
+        dil_rows_b = _dilate_bitrows(rows_b, wb, dil_r)
+        dil_inter = sum((a & b).bit_count() for a, b in zip(dil_rows_a, dil_rows_b))
+        dil_union = sum((a | b).bit_count() for a, b in zip(dil_rows_a, dil_rows_b))
+        dil_iou = (dil_inter / dil_union) if dil_union else 1.0
+        max_local_diff = _max_window_mean_bitrows([a ^ b for a, b in zip(dil_rows_a, dil_rows_b)], wa, win)
+
+        mae_sum = 0.0
+        mae_cnt = 0
+        for ca, cb in zip(cell_a, cell_b):
+            if ca[3] and cb[3]:
+                for ch in range(3):
+                    mae_sum += abs(ca[ch] / ca[3] - cb[ch] / cb[3])
+                mae_cnt += 3
+        coarse_mae = (mae_sum / mae_cnt) if mae_cnt else 0.0
+
     fg_frac_a = fg_a / total
     fg_frac_b = fg_b / total
-    iou = (inter / union) if union else 1.0
     if fg_a and fg_b:
         max_shift = max(
             abs(bba[0] - bbb[0]) / wa,
@@ -1634,20 +1809,17 @@ def imgcheck_files(path_sub: Path, path_ref: Path) -> tuple[int, str]:
     else:
         max_shift = 0.0 if (fg_a == 0 and fg_b == 0) else 1.0
 
-    mae_sum = 0.0
-    mae_cnt = 0
-    for ca, cb in zip(cell_a, cell_b):
-        if ca[3] and cb[3]:
-            for ch in range(3):
-                mae_sum += abs(ca[ch] / ca[3] - cb[ch] / cb[3])
-            mae_cnt += 3
-    coarse_mae = (mae_sum / mae_cnt) if mae_cnt else 0.0
+    fg_ratio = (fg_frac_a / fg_frac_b) if fg_frac_b > 0 else (1.0 if fg_frac_a == 0 else math.inf)
 
     reasons = []
     if fg_frac_b >= 0.01 and fg_frac_a < 0.005:
         reasons.append(f"submission image appears blank (fg_frac={fg_frac_a:.4f})")
-    if iou < 0.88:
-        reasons.append(f"silhouette_iou={iou:.4f} < 0.88")
+    elif fg_frac_b >= 0.01 and (fg_ratio < 0.4 or fg_ratio > 2.5):
+        reasons.append(f"fg_frac_ratio={fg_ratio:.3f} outside [0.4, 2.5]")
+    if dil_iou < 0.88:
+        reasons.append(f"silhouette_iou={dil_iou:.4f} < 0.88")
+    if max_local_diff > 0.50:
+        reasons.append(f"max_local_diff={max_local_diff:.3f} > 0.50")
     if max_shift > 0.04:
         reasons.append(f"max_bbox_shift={max_shift:.4f} > 0.04")
     if coarse_mae > 18.0:
@@ -1655,8 +1827,10 @@ def imgcheck_files(path_sub: Path, path_ref: Path) -> tuple[int, str]:
 
     metrics = (
         f"size={wa}x{ha}, fg_frac_sub={fg_frac_a:.4f}, fg_frac_ref={fg_frac_b:.4f}, "
-        f"bbox_sub={bba}, bbox_ref={bbb}, silhouette_iou={iou:.4f}, "
-        f"max_bbox_shift={max_shift:.4f}, coarse_rgb_mae={coarse_mae:.2f}"
+        f"fg_ratio={fg_ratio:.3f}, bbox_sub={bba}, bbox_ref={bbb}, "
+        f"silhouette_iou={dil_iou:.4f}, raw_iou={raw_iou:.4f}, "
+        f"max_local_diff={max_local_diff:.3f}, max_bbox_shift={max_shift:.4f}, "
+        f"coarse_rgb_mae={coarse_mae:.2f}"
     )
     if reasons:
         return 1, f"DIFF: imgcheck failed ({'; '.join(reasons)}; {metrics})\n"

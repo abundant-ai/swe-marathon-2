@@ -154,3 +154,15 @@ def test_judge_accepts_numdiff():
 def test_instruction_has_no_forbidden_reference_word():
     text = (CUA.parents[1] / "instruction.md").read_text()
     assert "reference" not in text.lower()
+
+
+def test_post_animation_avoids_subsecond_cadence():
+    anim = next(c for _, c in _criteria() if c["id"] == "post_animation")
+    desc = " ".join(anim["description"].split())
+    for bad in ("0.17 s", "0.25 s", "0.6 s", "1.0 s"):
+        assert bad not in desc, f"post_animation still demands sub-second cadence {bad!r}"
+    assert "at least two distinct" in desc
+    assert "three stable identical stopped frames" in desc
+    assert "Play icon restored" in desc
+    assert "stop on different steps" in desc
+

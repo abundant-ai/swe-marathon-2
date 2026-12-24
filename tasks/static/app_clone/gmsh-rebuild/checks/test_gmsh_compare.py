@@ -633,3 +633,69 @@ def test_running_and_usage_nested_spaced_dirs_and_subpath_args(tmp_path):
         assert elapsed_ms < 50.0, (
             f"mask() took {elapsed_ms:.2f}ms on 30 KB adversarial payload"
         )
+
+
+def test_numbers_close_keeps_quoted_strings_literal(tmp_path):
+    msh_a = (
+        b"$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        b'$PhysicalNames\n1\n2 2 "contact1.2"\n$EndPhysicalNames\n'
+        b"$Nodes\n1 1 1 1\n0 1 0 1\n1\n0.5 0.25 0\n$EndNodes\n"
+    )
+    msh_bad_name = msh_a.replace(b'"contact1.2"', b'"contact1.2000001"')
+    msh_close_coord = msh_a.replace(b"0.5 0.25 0", b"0.5000000001 0.25 0")
+
+    assert not same(tmp_path, "heatsink.msh", msh_a, msh_bad_name)
+    assert same(tmp_path, "heatsink.msh", msh_a, msh_close_coord)
+
+    # Single-quoted strings and escaped double quotes also stay literal
+    assert not same(tmp_path, "<log>", b"Info : label = 'contact1.2'\n", b"Info : label = 'contact1.2000001'\n")
+    assert not same(tmp_path, "o.pos", b'View "a\\"1.2" { SP(0,0,0){1.0}; };\n', b'View "a\\"1.2000001" { SP(0,0,0){1.0}; };\n')
+    # English contractions with apostrophes do not suppress numeric tolerance on unquoted floats
+    assert same(tmp_path, "<log>", b"don't fail at 0.5 or can't at 1.0\n", b"don't fail at 0.5000000001 or can't at 1.0\n")
+
+
+def test_hxt_timing_and_started_banner_masks_are_tight(tmp_path):
+    # Non-timing Info : t* lines must NOT be masked
+    assert not same(tmp_path, "<log>", b"Info : tValues = 3\n", b"Info : tValues = 54\n")
+    assert not same(tmp_path, "<log>", b"Info    : tSteps = 4\n", b"Info    : tSteps = 8\n")
+
+    # Genuine HXT phase timings ARE masked
+    hxt_a = (
+        b"Info    : tEmptyMesh = 0.019.\n"
+        b"Info    : tVerifyBnd = 0.002.\n"
+        b"Info    : tBndRecovery = 0.039.\n"
+        b"Info    : tConvertMesh = 0.008.\n"
+        b"Info    : tRefine = 0.089.\n"
+        b"Info    : tOptimize = 0.010.\n"
+    )
+    hxt_b = (
+        b"Info    : tEmptyMesh = 0.145.\n"
+        b"Info    : tVerifyBnd = 0.011.\n"
+        b"Info    : tBndRecovery = 0.210.\n"
+        b"Info    : tConvertMesh = 0.044.\n"
+        b"Info    : tRefine = 0.512.\n"
+        b"Info    : tOptimize = 0.095.\n"
+    )
+    assert same(tmp_path, "<log>", hxt_a, hxt_b)
+
+    # Genuine Gmsh startup/shutdown banners ARE masked
+    banner_a = (
+        b"Info    : Started on Wed Dec 23 12:34:56 2026\n"
+        b"Info    : Stopped on Wed Dec 23 12:34:57 2026 (From start: Wall 0.012s, CPU 0.010s, Mem 42.1Mb)\n"
+    )
+    banner_b = (
+        b"Info    : Started on Thu Dec 24 01:02:03 2026\n"
+        b"Info    : Stopped on Thu Dec 24 01:02:09 2026 (From start: Wall 6.123s, CPU 5.900s, Mem 88.5Mb)\n"
+    )
+    assert same(tmp_path, "<log>", banner_a, banner_b)
+
+    # Arbitrary script output containing 'Started on' or 'Stopped on' must NOT be masked
+    assert not same(tmp_path, "<log>", b"Started on step 1: result = 42\n", b"Started on step 1: result = 99\n")
+    assert not same(tmp_path, "<log>", b"Info : Started on custom task A\n", b"Info : Started on custom task B\n")
+    assert not same(
+        tmp_path,
+        "<log>",
+        b"Info    : Started on Wed Dec 23 12:34:56 2026 extra_ok\n",
+        b"Info    : Started on Wed Dec 23 12:34:56 2026 extra_bad\n",
+    )
+
