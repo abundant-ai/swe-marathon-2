@@ -1546,8 +1546,8 @@ def test_aud002_sparse_per_index_tolerances_and_legacy_reversals(
     C._numbers("/-#1", g_big, c_big, 1e-12, {}, res_big_cal, calibrating=True)
     assert len(res_big_cal.spreads) <= C._MAX_SPARSE_SPREADS + 1
     assert "/-#1" not in res_big_cal.spreads
-    assert f"/-#1@0..{n_big - 1}" in res_big_cal.spreads
-    assert res_big_cal.spreads[f"/-#1@0..{n_big - 1}"] == pytest.approx(1e-4, rel=1e-3)
+    assert f"/-#1@1..{n_big - 1}" in res_big_cal.spreads
+    assert res_big_cal.spreads[f"/-#1@1..{n_big - 1}"] == pytest.approx(1e-4, rel=1e-3)
     assert "/-#1@0" in res_big_cal.spreads
     assert res_big_cal.spreads["/-#1@0"] == pytest.approx(50.0, rel=1e-3)
 
@@ -1592,6 +1592,60 @@ def test_aud002_sparse_per_index_tolerances_and_legacy_reversals(
     c16_ok = g16.copy()
     c16_ok[:4097] += 50.0
     assert C.compare_file(a16, write_sf("b16_ok", c16_ok), t16).ok
+
+    # 4b2. Mixed magnitude regimes: i < 4097 vary by 10.0 while i >= 4097 vary by 0.0001.
+    # Must split into separate decade runs so the 10.0 head NEVER widens the 0.0001 tail!
+    g16_f = np.linspace(0.0, 100.0, n16)
+    c16_mix = g16_f.copy()
+    c16_mix[:4097] += 10.0
+    c16_mix[4097:] += 1e-4
+    res_mix_cal = C.Result()
+    C._numbers("/-#1", g16_f, c16_mix, 1e-12, {}, res_mix_cal, calibrating=True)
+    assert set(res_mix_cal.spreads) == {"/-#1@0..4096", "/-#1@4097..16383"}
+    assert res_mix_cal.spreads["/-#1@0..4096"] == pytest.approx(10.0, rel=1e-3)
+    assert res_mix_cal.spreads["/-#1@4097..16383"] == pytest.approx(1e-4, rel=1e-3)
+    t16_mix = {k: 10 * v for k, v in res_mix_cal.spreads.items() if v}
+
+    # Reversing g16_f MUST fail on the 0.0001 tail (even if tol on head is 100.0)!
+    res_mix_rev = C.Result()
+    C._numbers(
+        "/-#1", g16_f, g16_f[::-1], 1e-12, t16_mix, res_mix_rev, calibrating=False
+    )
+    assert not res_mix_rev.ok
+    assert "numbers differ" in res_mix_rev.mismatches[0]
+
+    # Perturbing tail cell 5000 by 0.1 (above 0.001, far below head tol 100.0) MUST fail!
+    c16_mix_bad = g16_f.copy()
+    c16_mix_bad[5000] += 0.1
+    res_mix_bad = C.Result()
+    C._numbers(
+        "/-#1", g16_f, c16_mix_bad, 1e-12, t16_mix, res_mix_bad, calibrating=False
+    )
+    assert not res_mix_bad.ok
+
+    # Legitimate variation (head +50.0, tail +5e-4) passes cleanly.
+    c16_mix_ok = g16_f.copy()
+    c16_mix_ok[:4097] += 50.0
+    c16_mix_ok[4097:] += 5e-4
+    res_mix_ok = C.Result()
+    C._numbers("/-#1", g16_f, c16_mix_ok, 1e-12, t16_mix, res_mix_ok, calibrating=False)
+    assert res_mix_ok.ok
+
+    # Noisy mixed-magnitude case (>4096 decade transitions) falls back to local chunking
+    # without merging the 10.0 head into the 0.0001 tail.
+    rng_mix = np.random.default_rng(77)
+    c16_noisy = g16_f.copy()
+    c16_noisy[:4097] += np.abs(rng_mix.normal(0.0, 10.0, size=4097)) + 1e-2
+    c16_noisy[4097:] += np.abs(rng_mix.normal(0.0, 1e-4, size=n16 - 4097)) + 1e-7
+    res_noisy_cal = C.Result()
+    C._numbers("/-#1", g16_f, c16_noisy, 1e-12, {}, res_noisy_cal, calibrating=True)
+    assert len(res_noisy_cal.spreads) <= C._MAX_SPARSE_SPREADS + 1
+    t16_noisy = {k: 10 * v for k, v in res_noisy_cal.spreads.items() if v}
+    res_noisy_rev = C.Result()
+    C._numbers(
+        "/-#1", g16_f, g16_f[::-1], 1e-12, t16_noisy, res_noisy_rev, calibrating=False
+    )
+    assert not res_noisy_rev.ok
 
     # 4c. 2D per-component contiguous run: only component 2 on rows 0..4096 varies out of 16,384.
     g2d = np.arange(n16 * 3, dtype=float).reshape(n16, 3)

@@ -806,3 +806,23 @@ def test_sparse_per_index_tolerances_and_legacy_reversal_guard(tmp_path: Path) -
     assert t16 == {"/-#1@0..4096": 100.0}
     b16.write_text(f"{h}16384({' '.join(map(str, reversed(range(16384))))})\n")
     assert not C.compare_file(a16, b16, t16).ok
+
+    # Mixed magnitude regimes (i < 4097 vary by 10.0, i >= 4097 vary by 0.0001) split
+    # into separate decade runs so the 0.0001 tail stays tight and reversal is rejected.
+    am, bm = tmp_path / "am", tmp_path / "bm"
+    g_vals = [f"{i * 100.0 / 16383:.6f}" for i in range(16384)]
+    m_vals = [
+        f"{(i * 100.0 / 16383) + (10.0 if i < 4097 else 0.0001):.6f}"
+        for i in range(16384)
+    ]
+    am.write_text(f"{h}16384({' '.join(g_vals)})\n")
+    bm.write_text(f"{h}16384({' '.join(m_vals)})\n")
+    tm = {
+        k: 10 * v
+        for k, v in C.compare_file(am, bm, calibrating=True).spreads.items()
+        if v
+    }
+    assert set(tm) == {"/-#1@0..4096", "/-#1@4097..16383"}
+    assert tm["/-#1@4097..16383"] < 0.01
+    bm.write_text(f"{h}16384({' '.join(reversed(g_vals))})\n")
+    assert not C.compare_file(am, bm, tm).ok

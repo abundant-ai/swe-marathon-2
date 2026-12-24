@@ -9,6 +9,7 @@ judged: the largest difference per path is recorded instead.
 
 from __future__ import annotations
 
+import itertools
 import math
 import os
 import re
@@ -52,6 +53,8 @@ _SPARSE_INDEX_RE = re.compile(
     rf"^(?P<base>.*)@(?P<idx>{_SPARSE_AXIS_PART}(?:,{_SPARSE_AXIS_PART})*)$"
 )
 _MAX_SPARSE_SPREADS = 4096
+_BUCKET_ZERO = -(1 << 30)
+_BUCKET_INF = 1 << 30
 _BINARY_REL = 1e-12
 MAX_REPORTED = 20
 MAX_CANDIDATE_FOAM_BYTES = 512 << 20
@@ -205,6 +208,75 @@ def _contiguous_runs(mask: np.ndarray) -> list[tuple[int, int]]:
     return [(int(s), int(e)) for s, e in zip(starts, ends)]
 
 
+def _magnitude_runs(col_d: np.ndarray) -> list[tuple[int, int]]:
+    """Return inclusive (start, end) contiguous runs of `col_d > 0` within one decade."""
+    if not col_d.size:
+        return []
+    pos = col_d > 0
+    if not pos.any():
+        return []
+    buckets = np.full(col_d.size, _BUCKET_ZERO, dtype=np.int64)
+    inf_mask = pos & np.isinf(col_d)
+    fin_mask = pos & ~inf_mask
+    if fin_mask.any():
+        buckets[fin_mask] = np.floor(
+            np.log10(np.maximum(col_d[fin_mask], 1e-300)) + 0.5
+        ).astype(np.int64)
+    if inf_mask.any():
+        buckets[inf_mask] = _BUCKET_INF
+    changes = np.flatnonzero(buckets[1:] != buckets[:-1]) + 1
+    bounds = np.concatenate(([0], changes, [col_d.size]))
+    raw = [
+        (int(s), int(e) - 1)
+        for s, e in itertools.pairwise(bounds)
+        if buckets[s] != _BUCKET_ZERO
+    ]
+    if len(raw) <= 1:
+        return raw
+    merged: list[tuple[int, int]] = []
+    cur_s, cur_e = raw[0]
+    cur_slice = col_d[cur_s : cur_e + 1]
+    cur_min = float(cur_slice.min())
+    cur_max = float(cur_slice.max())
+    for s, e in raw[1:]:
+        nxt_slice = col_d[s : e + 1]
+        nxt_min = float(nxt_slice.min())
+        nxt_max = float(nxt_slice.max())
+        comb_min = min(cur_min, nxt_min)
+        comb_max = max(cur_max, nxt_max)
+        if s == cur_e + 1 and math.isfinite(comb_max) and comb_max <= 10.0 * comb_min:
+            cur_e = e
+            cur_min = comb_min
+            cur_max = comb_max
+        else:
+            merged.append((cur_s, cur_e))
+            cur_s, cur_e, cur_min, cur_max = s, e, nxt_min, nxt_max
+    merged.append((cur_s, cur_e))
+    return merged
+
+
+def _emit_run(
+    path: str,
+    tail_suffix: str,
+    start: int,
+    end: int,
+    col_d: np.ndarray,
+    col_int: np.ndarray | None,
+    mark_all_int: bool,
+    res: Result,
+) -> None:
+    if start == end:
+        k = f"{path}{_SPARSE_INDEX_SEP}{start}{tail_suffix}"
+        res.spread(k, float(col_d[start]))
+        if mark_all_int or (col_int is not None and bool(col_int[start])):
+            res.int_paths.add(k)
+        return
+    k = f"{path}{_SPARSE_INDEX_SEP}{start}..{end}{tail_suffix}"
+    res.spread(k, float(col_d[start : end + 1].max()))
+    if mark_all_int or (col_int is not None and bool(col_int[start : end + 1].any())):
+        res.int_paths.add(k)
+
+
 def _record_array_spreads(
     path: str,
     d: np.ndarray,
@@ -212,7 +284,7 @@ def _record_array_spreads(
     *,
     mark_int: bool | np.ndarray = False,
 ) -> None:
-    """Record sparse per-index or contiguous-run spreads only for differing positions."""
+    """Record sparse per-index or magnitude-partitioned contiguous-run spreads for differing positions."""
     if not d.size:
         return
     int_mask = mark_int if isinstance(mark_int, np.ndarray) else None
@@ -236,15 +308,34 @@ def _record_array_spreads(
             if mark_all_int or (int_mask is not None and bool(int_mask[idx])):
                 res.int_paths.add(k)
         return
-    # Too many varying positions for per-element keys: emit contiguous index-run overrides
-    # covering ONLY varying positions (never stable d == 0 positions), using a bulk cap on
-    # varying values so isolated outliers still get narrow per-index overrides.
-    var_vals = d[nz_mask]
-    cutoff_pos = var_vals.size - _MAX_SPARSE_SPREADS
-    part = np.partition(var_vals, cutoff_pos)
-    bulk = float(part[cutoff_pos - 1])
+    # Too many varying positions for per-element keys: partition varying positions into
+    # contiguous same-decade runs (never merging stable d == 0 positions or distinct
+    # magnitude regimes like 10.0 vs 1e-4). If high-frequency noise produces more than
+    # _MAX_SPARSE_SPREADS decade transitions, chunk each contiguous d > 0 span locally.
     tail_shape = d.shape[1:]
     tail_indices = [()] if not tail_shape else list(np.ndindex(tail_shape))
+    per_tail_runs: list[tuple[tuple[int, ...], list[tuple[int, int]]]] = []
+    total_runs = 0
+    for tail in tail_indices:
+        col_d = d if not tail else d[(slice(None), *tail)]
+        runs = _magnitude_runs(col_d)
+        per_tail_runs.append((tail, runs))
+        total_runs += len(runs)
+    if total_runs <= _MAX_SPARSE_SPREADS:
+        for tail, runs in per_tail_runs:
+            col_d = d if not tail else d[(slice(None), *tail)]
+            col_int = (
+                None
+                if int_mask is None
+                else (int_mask if not tail else int_mask[(slice(None), *tail)])
+            )
+            tail_suffix = "" if not tail else "," + ",".join(str(i) for i in tail)
+            for start, end in runs:
+                _emit_run(
+                    path, tail_suffix, start, end, col_d, col_int, mark_all_int, res
+                )
+        return
+    chunk = max(1, (n_var + _MAX_SPARSE_SPREADS - 1) // _MAX_SPARSE_SPREADS)
     for tail in tail_indices:
         col_d = d if not tail else d[(slice(None), *tail)]
         col_mask = nz_mask if not tail else nz_mask[(slice(None), *tail)]
@@ -254,28 +345,14 @@ def _record_array_spreads(
             else (int_mask if not tail else int_mask[(slice(None), *tail)])
         )
         tail_suffix = "" if not tail else "," + ",".join(str(i) for i in tail)
-        for start, end in _contiguous_runs(col_mask):
-            if start == end:
-                k = f"{path}{_SPARSE_INDEX_SEP}{start}{tail_suffix}"
-                res.spread(k, float(col_d[start]))
-                if mark_all_int or (col_int is not None and bool(col_int[start])):
-                    res.int_paths.add(k)
-                continue
-            run_vals = col_d[start : end + 1]
-            below = run_vals[run_vals <= bulk]
-            run_bulk = float(below.max()) if below.size else float(run_vals.max())
-            k_run = f"{path}{_SPARSE_INDEX_SEP}{start}..{end}{tail_suffix}"
-            res.spread(k_run, run_bulk)
-            if mark_all_int or (
-                col_int is not None and bool(col_int[start : end + 1].any())
-            ):
-                res.int_paths.add(k_run)
-            for rel_i in np.flatnonzero(run_vals > run_bulk):
-                i = start + int(rel_i)
-                k_out = f"{path}{_SPARSE_INDEX_SEP}{i}{tail_suffix}"
-                res.spread(k_out, float(col_d[i]))
-                if mark_all_int or (col_int is not None and bool(col_int[i])):
-                    res.int_paths.add(k_out)
+        for span_start, span_end in _contiguous_runs(col_mask):
+            pos = span_start
+            while pos <= span_end:
+                sub_end = min(span_end, pos + chunk - 1)
+                _emit_run(
+                    path, tail_suffix, pos, sub_end, col_d, col_int, mark_all_int, res
+                )
+                pos = sub_end + 1
 
 
 def _numbers(
