@@ -787,6 +787,50 @@ def _point_near_tri_bvh(bvh: tuple | None, p: tuple[float, float, float], tol: f
     return False
 
 
+def _nearest_tri_normal_in_bvh(
+    bvh: tuple | None, p: tuple[float, float, float], tol: float,
+) -> tuple[float, float, float] | None:
+    """Return the unit geometric normal of the triangle in `bvh` closest to `p` within `tol`, or None."""
+    if bvh is None:
+        return None
+    px, py, pz = p
+    best_d2 = tol * tol
+    best_n: tuple[float, float, float] | None = None
+    stack = [bvh]
+    while stack:
+        xmin, ymin, zmin, xmax, ymax, zmax, left, right, leaf = stack.pop()
+        rad = math.sqrt(best_d2)
+        if (
+            px < xmin - rad or px > xmax + rad
+            or py < ymin - rad or py > ymax + rad
+            or pz < zmin - rad or pz > zmax + rad
+        ):
+            continue
+        if leaf is not None:
+            for a, b, c, tx0, ty0, tz0, tx1, ty1, tz1 in leaf:
+                if (
+                    px < tx0 - rad or px > tx1 + rad
+                    or py < ty0 - rad or py > ty1 + rad
+                    or pz < tz0 - rad or pz > tz1 + rad
+                ):
+                    continue
+                d2 = _point_tri_dist_sq(p, a, b, c)
+                if d2 <= best_d2:
+                    ax, ay, az = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+                    bx, by, bz = c[0] - a[0], c[1] - a[1], c[2] - a[2]
+                    nx, ny, nz = ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx
+                    nn = math.sqrt(nx * nx + ny * ny + nz * nz)
+                    if nn > 1e-18:
+                        best_d2 = d2
+                        best_n = (nx / nn, ny / nn, nz / nn)
+        else:
+            if left is not None:
+                stack.append(left)
+            if right is not None:
+                stack.append(right)
+    return best_n
+
+
 def _build_2d_tri_bvh(
     elements_2d: list[tuple[int, list[int]]],
     nodes: dict[int, tuple[float, float, float]],
@@ -1139,6 +1183,8 @@ class ParsedMesh:
     sample_pts_2d: list[tuple[float, float, float]] = field(default_factory=list)
     outer_tri_bvh_3d: tuple | None = None
     outer_sample_pts_3d: list[tuple[float, float, float]] = field(default_factory=list)
+    stl_signed_vol: float = 0.0
+    stl_centroid_normals: list[tuple[tuple[float, float, float], tuple[float, float, float]]] = field(default_factory=list)
     bbox: list[float] = field(default_factory=lambda: [0.0] * 6)
     curved_mid_edges: int = 0
     physical_names: set[tuple[int, int, str]] = field(default_factory=set)
@@ -1203,6 +1249,8 @@ def _finalize_mesh(
     elem_by_tag: dict[int, tuple[int, list[int], tuple[int, ...]]] | None = None,
     ghost_records: list[tuple[int, int, tuple[int, ...]]] | None = None,
     ghost_elem_count_override: int | None = None,
+    stl_signed_vol: float = 0.0,
+    stl_centroid_normals: list[tuple[tuple[float, float, float], tuple[float, float, float]]] | None = None,
 ) -> ParsedMesh:
     pm = ParsedMesh(
         fmt_key=fmt_key,
@@ -1214,6 +1262,8 @@ def _finalize_mesh(
         entity_bounds=dict(entity_bounds or {}),
         entity_bnd_tags=dict(entity_bnd_tags or {}),
         has_ghosts=has_ghosts,
+        stl_signed_vol=stl_signed_vol,
+        stl_centroid_normals=list(stl_centroid_normals or ()),
         physical_names=physical_names,
         n_partitions=n_partitions,
         solver_codes=set(solver_codes or ()),
@@ -3120,14 +3170,18 @@ def _stl_is_valid_binary(data: bytes) -> bool:
 def _parse_stl(data: bytes) -> ParsedMesh | None:
     if not data:
         return None
-    is_ascii = data.lstrip().startswith(b"solid") and b"facet normal" in data[:4096] and b"endsolid" in data
-    is_bin = (not is_ascii) and _stl_is_valid_binary(data)
+    stripped = data.lstrip()
+    looks_ascii = stripped.startswith(b"solid") and (len(stripped) == 5 or stripped[5:6] in (b" ", b"\t", b"\r", b"\n"))
+    is_bin = _stl_is_valid_binary(data) and not (looks_ascii and b"facet normal" in data[:4096])
+    is_ascii = (not is_bin) and looks_ascii
     if not is_ascii and not is_bin:
         return ParsedMesh(fmt_key=("stl", "unknown", 0, 0), valid=False, errors=["malformed STL"])
 
     nodes: dict[int, tuple[float, float, float]] = {}
     coord_to_id: dict[tuple[int, int, int], int] = {}
     raw_elems: list[tuple[int, int, int, list[int], tuple[int, ...], tuple[int, ...]]] = []
+    centroid_normals: list[tuple[tuple[float, float, float], tuple[float, float, float]]] = []
+    signed_vol_6 = 0.0
     errors: list[str] = []
 
     def _weld(pt: tuple[float, float, float]) -> int:
@@ -3145,6 +3199,7 @@ def _parse_stl(data: bytes) -> ParsedMesh | None:
         p1: tuple[float, float, float],
         p2: tuple[float, float, float],
     ) -> None:
+        nonlocal signed_vol_6
         if not all(math.isfinite(v) for p in (nrm, p0, p1, p2) for v in p):
             errors.append("non-finite STL facet coordinate or normal")
             return
@@ -3160,47 +3215,90 @@ def _parse_stl(data: bytes) -> ParsedMesh | None:
             cos_ang = (nrm[0] * gx + nrm[1] * gy + nrm[2] * gz) / (nn * gn)
             if cos_ang <= 0.5:
                 errors.append(f"inconsistent/flipped STL facet normal (cos={cos_ang:.3f})")
+        signed_vol_6 += (
+            p0[0] * (p1[1] * p2[2] - p1[2] * p2[1])
+            - p0[1] * (p1[0] * p2[2] - p1[2] * p2[0])
+            + p0[2] * (p1[0] * p2[1] - p1[1] * p2[0])
+        )
+        centroid = (
+            (p0[0] + p1[0] + p2[0]) / 3.0,
+            (p0[1] + p1[1] + p2[1]) / 3.0,
+            (p0[2] + p1[2] + p2[2]) / 3.0,
+        )
+        centroid_normals.append((centroid, (gx / gn, gy / gn, gz / gn)))
         ids = [_weld(p0), _weld(p1), _weld(p2)]
         raw_elems.append((2, 0, 2, ids, (), ()))
 
     if is_ascii:
         fmt_key = ("stl", "ascii", 0, 0)
         lines = data.decode("utf-8", "replace").splitlines()
-        in_solid = False
+        state = "OUTSIDE"
         cur_nrm: tuple[float, float, float] | None = None
         cur_verts: list[tuple[float, float, float]] = []
         solid_count = 0
+        solid_facets = 0
         try:
             for raw_ln in lines:
                 s = raw_ln.strip()
                 if not s:
                     continue
-                low = s.lower()
-                if low.startswith("solid") and not low.startswith("solid "):
-                    in_solid = True
-                    solid_count += 1
-                elif low.startswith("solid "):
-                    in_solid = True
-                    solid_count += 1
-                elif low.startswith("endsolid"):
-                    in_solid = False
-                elif low.startswith("facet normal"):
-                    parts = s.split()
-                    cur_nrm = (float(parts[2]), float(parts[3]), float(parts[4]))
-                    cur_verts = []
-                elif low.startswith("vertex "):
-                    parts = s.split()
-                    cur_verts.append((float(parts[1]), float(parts[2]), float(parts[3])))
-                elif low.startswith("endfacet"):
-                    if cur_nrm is None or len(cur_verts) != 3:
-                        errors.append("malformed ASCII STL facet")
+                toks = s.split()
+                kw = toks[0].lower()
+                if state == "OUTSIDE":
+                    if kw == "solid":
+                        state = "IN_SOLID"
+                        solid_facets = 0
                     else:
+                        errors.append(f"unexpected ASCII STL line outside solid: {s[:40]}")
+                        break
+                elif state == "IN_SOLID":
+                    if kw == "facet" and len(toks) == 5 and toks[1].lower() == "normal":
+                        cur_nrm = (float(toks[2]), float(toks[3]), float(toks[4]))
+                        cur_verts = []
+                        state = "IN_FACET"
+                    elif kw == "endsolid":
+                        if solid_facets == 0:
+                            errors.append("empty solid block in ASCII STL")
+                            break
+                        solid_count += 1
+                        state = "OUTSIDE"
+                    else:
+                        errors.append(f"unexpected ASCII STL line in solid: {s[:40]}")
+                        break
+                elif state == "IN_FACET":
+                    if len(toks) == 2 and kw == "outer" and toks[1].lower() == "loop":
+                        state = "IN_LOOP"
+                    else:
+                        errors.append(f"expected 'outer loop' in ASCII STL, got: {s[:40]}")
+                        break
+                elif state == "IN_LOOP":
+                    if kw == "vertex" and len(toks) == 4:
+                        cur_verts.append((float(toks[1]), float(toks[2]), float(toks[3])))
+                        if len(cur_verts) > 3:
+                            errors.append("more than 3 vertices in ASCII STL facet loop")
+                            break
+                    elif len(toks) == 1 and kw == "endloop":
+                        if len(cur_verts) != 3:
+                            errors.append(f"ASCII STL facet loop has {len(cur_verts)} vertices (expected 3)")
+                            break
+                        state = "AFTER_LOOP"
+                    else:
+                        errors.append(f"unexpected ASCII STL line in loop: {s[:40]}")
+                        break
+                elif state == "AFTER_LOOP":
+                    if len(toks) == 1 and kw == "endfacet":
+                        assert cur_nrm is not None
                         _add_facet(cur_nrm, cur_verts[0], cur_verts[1], cur_verts[2])
-                    cur_nrm = None
-                    cur_verts = []
+                        solid_facets += 1
+                        cur_nrm = None
+                        cur_verts = []
+                        state = "IN_SOLID"
+                    else:
+                        errors.append(f"expected 'endfacet' in ASCII STL, got: {s[:40]}")
+                        break
         except (ValueError, IndexError) as e:
             return ParsedMesh(fmt_key=fmt_key, valid=False, errors=[f"ascii stl parse error: {e}"])
-        if in_solid or solid_count == 0:
+        if state != "OUTSIDE" or solid_count == 0:
             errors.append("unclosed or missing solid block in ASCII STL")
     else:
         fmt_key = ("stl", "bin", 1, 0)
@@ -3236,6 +3334,8 @@ def _parse_stl(data: bytes) -> ParsedMesh | None:
         part_vol_bound_surfs=set(),
         part_parent={},
         errors=errors,
+        stl_signed_vol=signed_vol_6 / 6.0,
+        stl_centroid_normals=_sample_stride(centroid_normals, 500),
     )
 
 
@@ -3507,6 +3607,22 @@ def mesh_equivalent(name: str, gold_path: Path, cand_path: Path) -> bool:
                 return False
             if not _points_near_geom(c.sample_pts_2d, "tri", g.tri_bvh_2d, spatial_tol):
                 return False
+            # STL surface orientation check against gold (AUD-006): signed volume sign for closed
+            # shells plus bidirectional matched-centroid normal orientation (rejects all-flipped STLs).
+            if g.fmt_key[0] == "stl":
+                if g.bnd_loops_2d == 0 and abs(g.stl_signed_vol) > 1e-12 * (diag ** 3):
+                    if g.stl_signed_vol * c.stl_signed_vol <= 0.0:
+                        return False
+                    if not _measure_close(abs(g.stl_signed_vol), abs(c.stl_signed_vol), rel=0.03):
+                        return False
+                for cpt, cnrm in c.stl_centroid_normals:
+                    gnrm = _nearest_tri_normal_in_bvh(g.tri_bvh_2d, cpt, spatial_tol)
+                    if gnrm is None or (cnrm[0] * gnrm[0] + cnrm[1] * gnrm[1] + cnrm[2] * gnrm[2]) <= 0.5:
+                        return False
+                for gpt, gnrm in g.stl_centroid_normals:
+                    cnrm = _nearest_tri_normal_in_bvh(c.tri_bvh_2d, gpt, spatial_tol)
+                    if cnrm is None or (gnrm[0] * cnrm[0] + gnrm[1] * cnrm[1] + gnrm[2] * cnrm[2]) <= 0.5:
+                        return False
     elif g.max_dim == 3:
         if g.outer_tri_bvh_3d is not None and c.outer_tri_bvh_3d is not None:
             if not _points_near_geom(g.outer_sample_pts_3d, "tri", c.outer_tri_bvh_3d, spatial_tol):

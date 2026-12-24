@@ -896,4 +896,30 @@ def test_mesh_render_equivalence_allows_interior_edges_rejects_chrome_color_shif
     assert compare._compare_rgba_mesh_render(gold, cand_bad_color, w, h, vp) is False
     assert compare._compare_rgba_mesh_render(gold, cand_shifted, w, h, vp) is False
 
+    # AUD-005: swapping left-right red/blue halves preserves global foreground RGB mean and
+    # silhouette IoU = 1.0, yet MUST FAIL the coarse spatial RGB grid check!
+    def render_split(left_rgb, right_rgb, diag_mode="main") -> bytes:
+        buf = bytearray(w * h * 4)
+        for y in range(h):
+            for x in range(w):
+                off = (y * w + x) * 4
+                if not (vp[0] <= x < vp[2] and vp[1] <= y < vp[3]):
+                    rgb = (230, 230, 230)
+                elif 30 <= x < 70 and 30 <= y < 70:
+                    rgb = left_rgb if x < 50 else right_rgb
+                    if diag_mode == "main" and (x - 30) == (y - 30):
+                        rgb = (0, 0, 0)
+                    elif diag_mode == "anti" and (x - 30) + (y - 30) == 39:
+                        rgb = (0, 0, 0)
+                else:
+                    rgb = (255, 255, 255)
+                buf[off : off + 4] = bytes((*rgb, 255))
+        return bytes(buf)
+
+    rb_gold = render_split((220, 40, 40), (40, 40, 220), "main")
+    rb_alt_diag = render_split((220, 40, 40), (40, 40, 220), "anti")
+    rb_swapped = render_split((40, 40, 220), (220, 40, 40), "main")
+    assert compare._compare_rgba_mesh_render(rb_gold, rb_alt_diag, w, h, vp) is True
+    assert compare._compare_rgba_mesh_render(rb_gold, rb_swapped, w, h, vp) is False
+
 

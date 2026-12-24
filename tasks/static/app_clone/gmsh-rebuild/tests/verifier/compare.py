@@ -1123,6 +1123,59 @@ def _compare_rgba_mesh_render(
     if max(abs(mean_a[0] - mean_b[0]), abs(mean_a[1] - mean_b[1]), abs(mean_a[2] - mean_b[2])) > 18.0:
         return False
 
+    # 4. Coarse spatial RGB grid check over the union foreground bounding box (AUD-005):
+    # catches left-right/regional color swaps that share global foreground RGB means while
+    # tolerating shifted 1-px interior triangulation edges.
+    ux0, uy0 = min(ax0, bx0), min(ay0, by0)
+    ux1, uy1 = max(ax1, bx1), max(ay1, by1)
+    fw, fh = ux1 - ux0 + 1, uy1 - uy0 + 1
+    nx = max(2, min(8, fw // 8))
+    ny = max(2, min(8, fh // 8))
+    ntiles = nx * ny
+    t_ar = [0] * ntiles
+    t_ag = [0] * ntiles
+    t_ab = [0] * ntiles
+    t_ac = [0] * ntiles
+    t_br = [0] * ntiles
+    t_bg = [0] * ntiles
+    t_bb = [0] * ntiles
+    t_bc = [0] * ntiles
+    for y in range(uy0, uy1 + 1):
+        ty = min(ny - 1, ((y - uy0) * ny) // fh)
+        row_off = y * w * 4
+        trow = ty * nx
+        for x in range(ux0, ux1 + 1):
+            tx = min(nx - 1, ((x - ux0) * nx) // fw)
+            ti = trow + tx
+            off = row_off + x * 4
+            ra, ga, ba = raw_a[off], raw_a[off + 1], raw_a[off + 2]
+            rb, gb, bb = raw_b[off], raw_b[off + 1], raw_b[off + 2]
+            if max(abs(ra - bga[0]), abs(ga - bga[1]), abs(ba - bga[2])) > 15:
+                t_ar[ti] += ra
+                t_ag[ti] += ga
+                t_ab[ti] += ba
+                t_ac[ti] += 1
+            if max(abs(rb - bgb[0]), abs(gb - bgb[1]), abs(bb - bgb[2])) > 15:
+                t_br[ti] += rb
+                t_bg[ti] += gb
+                t_bb[ti] += bb
+                t_bc[ti] += 1
+
+    tile_errs: list[float] = []
+    for ti in range(ntiles):
+        ca, cb = t_ac[ti], t_bc[ti]
+        if ca >= 4 and cb >= 4:
+            err = (
+                abs(t_ar[ti] / ca - t_br[ti] / cb)
+                + abs(t_ag[ti] / ca - t_bg[ti] / cb)
+                + abs(t_ab[ti] / ca - t_bb[ti] / cb)
+            ) / 3.0
+            tile_errs.append(err)
+            if err > 45.0:
+                return False
+    if tile_errs and (sum(tile_errs) / len(tile_errs)) > 18.0:
+        return False
+
     raw_iou = inter / union
     if raw_iou >= 0.96:
         return True

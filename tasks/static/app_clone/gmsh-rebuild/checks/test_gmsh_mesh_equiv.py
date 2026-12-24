@@ -970,3 +970,90 @@ def test_qa05_mesh_gen_log_requires_stages_and_warnings(tmp_path):
     assert r_sym["score"] == 1.0 and r_sym["failed"] == []
 
 
+def test_aud004_and_aud006_strict_ascii_stl_state_machine_and_orientation(tmp_path):
+    """AUD-004 & AUD-006: ASCII STL parser enforces strict solid/facet/outer loop/3 vertex/endloop/
+    endfacet/endsolid grammar, and STL equivalence rejects flipped surface normals/winding vs gold."""
+    verts = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0)]
+
+    def _ascii_stl(tris, nrm=(0, 0, 1)) -> str:
+        body = "".join(
+            f"facet normal {nrm[0]} {nrm[1]} {nrm[2]}\nouter loop\n"
+            + "".join(f"vertex {verts[i][0]} {verts[i][1]} {verts[i][2]}\n" for i in tri)
+            + "endloop\nendfacet\n"
+            for tri in tris
+        )
+        return f"solid s\n{body}endsolid s\n"
+
+    gold_txt = _ascii_stl([(0, 1, 2), (0, 2, 3)], nrm=(0, 0, 1))
+    p_gold = tmp_path / "gold.stl"
+    p_gold.write_text(gold_txt)
+
+    # 1. Missing `outer loop` / `endloop` -> REJECT
+    p_no_loop = tmp_path / "no_loop.stl"
+    p_no_loop.write_text(gold_txt.replace("outer loop\n", "").replace("endloop\n", ""))
+    assert not mesh_equiv.mesh_equivalent("out.stl", p_gold, p_no_loop)
+
+    # 2. Facet outside `solid .. endsolid` -> REJECT
+    p_outside = tmp_path / "outside.stl"
+    p_outside.write_text(
+        "solid s\nendsolid s\n"
+        "facet normal 0 0 1\nouter loop\n"
+        "vertex 0 0 0\nvertex 1 0 0\nvertex 1 1 0\n"
+        "endloop\nendfacet\n"
+    )
+    assert not mesh_equiv.mesh_equivalent("out.stl", p_gold, p_outside)
+
+    # 3. Stray/unknown line inside solid -> REJECT
+    p_stray = tmp_path / "stray.stl"
+    p_stray.write_text(gold_txt.replace("solid s\n", "solid s\nbogus line\n"))
+    assert not mesh_equiv.mesh_equivalent("out.stl", p_gold, p_stray)
+
+    # 4. Unterminated solid (missing endsolid) -> REJECT
+    p_unterm = tmp_path / "unterm.stl"
+    p_unterm.write_text(gold_txt.replace("endsolid s\n", ""))
+    assert not mesh_equiv.mesh_equivalent("out.stl", p_gold, p_unterm)
+
+    # 5. AUD-006: all STL normals & winding consistently flipped (0, 0, -1) vs gold (0, 0, +1) -> REJECT
+    p_flipped_all = tmp_path / "flipped_all.stl"
+    p_flipped_all.write_text(_ascii_stl([(0, 2, 1), (0, 3, 2)], nrm=(0, 0, -1)))
+    assert not mesh_equiv.mesh_equivalent("out.stl", p_gold, p_flipped_all)
+
+    # 6. Closed unit-cube STL with all normals consistently inverted -> REJECT
+    cube_pts = [
+        (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0),
+        (0.0, 0.0, 1.0), (1.0, 0.0, 1.0), (1.0, 1.0, 1.0), (0.0, 1.0, 1.0),
+    ]
+    outward_faces = [
+        ((0, 0, -1), (0, 2, 1)), ((0, 0, -1), (0, 3, 2)),
+        ((0, 0, 1), (4, 5, 6)), ((0, 0, 1), (4, 6, 7)),
+        ((0, -1, 0), (0, 1, 5)), ((0, -1, 0), (0, 5, 4)),
+        ((0, 1, 0), (3, 7, 6)), ((0, 1, 0), (3, 6, 2)),
+        ((-1, 0, 0), (0, 4, 7)), ((-1, 0, 0), (0, 7, 3)),
+        ((1, 0, 0), (1, 2, 6)), ((1, 0, 0), (1, 6, 5)),
+    ]
+
+    def _cube_stl(flip: bool) -> str:
+        parts = ["solid cube"]
+        for nrm, (a, b, c) in outward_faces:
+            if flip:
+                nrm = (-nrm[0], -nrm[1], -nrm[2])
+                a, b, c = a, c, b
+            parts.append(f"facet normal {nrm[0]} {nrm[1]} {nrm[2]}")
+            parts.append("outer loop")
+            for idx in (a, b, c):
+                x, y, z = cube_pts[idx]
+                parts.append(f"vertex {x} {y} {z}")
+            parts.append("endloop")
+            parts.append("endfacet")
+        parts.append("endsolid cube")
+        return "\n".join(parts) + "\n"
+
+    pc_out = tmp_path / "cube_out.stl"
+    pc_in = tmp_path / "cube_in.stl"
+    pc_out.write_text(_cube_stl(flip=False))
+    pc_in.write_text(_cube_stl(flip=True))
+    assert mesh_equiv.mesh_equivalent("out.stl", pc_out, pc_out)
+    assert not mesh_equiv.mesh_equivalent("out.stl", pc_out, pc_in)
+
+
+
