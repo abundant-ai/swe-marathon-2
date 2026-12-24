@@ -1535,16 +1535,6 @@ _SOLID_TETS = {
     "hex": ((0, 1, 2, 5), (0, 2, 3, 7), (0, 5, 7, 4), (2, 7, 5, 6), (0, 2, 7, 5)),
 }
 _SOLID_CORNERS = {"tet": 4, "pyramid": 5, "wedge": 6, "hex": 8}
-_SOLID_EDGES = {
-    "tet": ((0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)),
-    "pyramid": ((0, 1), (1, 2), (2, 3), (3, 0), (0, 4), (1, 4), (2, 4), (3, 4)),
-    "wedge": ((0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 3), (0, 3), (1, 4), (2, 5)),
-    "hex": (
-        (0, 1), (1, 2), (2, 3), (3, 0),
-        (4, 5), (5, 6), (6, 7), (7, 4),
-        (0, 4), (1, 5), (2, 6), (3, 7),
-    ),
-}
 _FRD_ELEM_SHAPE = {
     1: ("hex", 8),
     2: ("wedge", 6),
@@ -1584,21 +1574,47 @@ _PLANAR_EDGES = {
 }
 
 
-def _tet_vol6(a: tuple[float, float, float], b: tuple[float, float, float],
-              c: tuple[float, float, float], d: tuple[float, float, float]) -> float:
-    """Return 6 * signed volume of tetrahedron (a, b, c, d)."""
+def _tet_vol6_and_noise(
+    a: tuple[float, float, float],
+    b: tuple[float, float, float],
+    c: tuple[float, float, float],
+    d: tuple[float, float, float],
+    ex: float,
+    ey: float,
+    ez: float,
+) -> tuple[float, float]:
+    """Return (6 * signed volume, first-order per-axis cofactor noise bound) for tet (a, b, c, d)
+    given per-axis coordinate uncertainties (ex, ey, ez)."""
     ux, uy, uz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
     vx, vy, vz = c[0] - a[0], c[1] - a[1], c[2] - a[2]
     wx, wy, wz = d[0] - a[0], d[1] - a[1], d[2] - a[2]
-    return (uy * vz - uz * vy) * wx + (uz * vx - ux * vz) * wy + (ux * vy - uy * vx) * wz
+    # Cross products: vw = v x w, wu = w x u, uv = u x v
+    vwx, vwy, vwz = vy * wz - vz * wy, vz * wx - vx * wz, vx * wy - vy * wx
+    wux, wuy, wuz = wy * uz - wz * uy, wz * ux - wx * uz, wx * uy - wy * ux
+    uvx, uvy, uvz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+    vol6 = vwx * ux + vwy * uy + vwz * uz
+    noise = 2.0 * (
+        (abs(vwx) + abs(wux) + abs(uvx)) * ex
+        + (abs(vwy) + abs(wuy) + abs(uvy)) * ey
+        + (abs(vwz) + abs(wuz) + abs(uvz)) * ez
+    )
+    return vol6, noise
 
 
-def _solid_vol6(shape: str, pts: list[tuple[float, float, float]]) -> float:
-    return sum(_tet_vol6(pts[i0], pts[i1], pts[i2], pts[i3]) for i0, i1, i2, i3 in _SOLID_TETS[shape])
-
-
-def _pt_dist(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
-    return math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2)
+def _solid_vol6_and_noise(
+    shape: str,
+    pts: list[tuple[float, float, float]],
+    ex: float,
+    ey: float,
+    ez: float,
+) -> tuple[float, float]:
+    vol6 = 0.0
+    noise = 0.0
+    for i0, i1, i2, i3 in _SOLID_TETS[shape]:
+        tv, tn = _tet_vol6_and_noise(pts[i0], pts[i1], pts[i2], pts[i3], ex, ey, ez)
+        vol6 += tv
+        noise += tn
+    return vol6, noise
 
 
 def _check_elements_geometry(
@@ -1609,26 +1625,25 @@ def _check_elements_geometry(
     prec_rel: float,
     label: str,
 ) -> str | None:
-    """Verify local element geometry: distinct gold element edges must not collapse/merge, and
-    non-degenerate 3D solid elements must preserve signed volume (no flattening or inversion)."""
+    """Verify local element geometry using per-axis representation-precision error propagation:
+    1. Every distinct gold corner pair (i < j) must remain separated (catches collapsed edges and
+       merged non-adjacent corners, invariant to large orthogonal axis translations).
+    2. Non-degenerate 3D solid elements must preserve signed volume (no flattening or inversion)."""
     for eid, shape, nids in elems:
         nc = _SOLID_CORNERS.get(shape)
         if nc is not None:
             if len(nids) < nc:
                 continue
             corners = nids[:nc]
-            edges = _SOLID_EDGES[shape]
         elif shape in _PLANAR_EDGES:
             nc = 4 if shape == "quad" else (3 if shape == "tri" else 2)
             if len(nids) < nc:
                 continue
             corners = nids[:nc]
-            edges = _PLANAR_EDGES[shape]
         else:
             if len(nids) < 2:
                 continue
             corners = nids
-            edges = tuple((k, (k + 1) % len(corners)) for k in range(len(corners)))
         try:
             gp = [g_nodes[nid] for nid in corners]
             cp = [c_nodes[nid] for nid in corners]
@@ -1636,24 +1651,36 @@ def _check_elements_geometry(
             continue
         if any(not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)) for x, y, z in gp + cp):
             continue
-        cmag = max((max(abs(x), abs(y), abs(z)) for x, y, z in gp), default=0.0)
-        edge_noise = max(ZERO, 5.0 * prec_rel * cmag)
-        diam = 0.0
-        for u, v in edges:
-            dg = _pt_dist(gp[u], gp[v])
-            if dg > diam:
-                diam = dg
-            if dg > edge_noise:
-                dc = _pt_dist(cp[u], cp[v])
-                if dc < 0.5 * dg:
-                    return (
-                        f"{label} element {eid} edge collapsed/merged "
-                        f"(cand length {dc:.6g} vs gold {dg:.6g})"
+        # Per-axis coordinate rounding precision so large translation on one axis (e.g. Y=2e8)
+        # does not inflate noise bounds on orthogonal axes (X, Z).
+        ex = prec_rel * max((abs(x) for x, _, _ in gp), default=0.0)
+        ey = prec_rel * max((abs(y) for _, y, _ in gp), default=0.0)
+        ez = prec_rel * max((abs(z) for _, _, z in gp), default=0.0)
+        n_c = len(corners)
+        for u in range(n_c):
+            gx0, gy0, gz0 = gp[u]
+            cx0, cy0, cz0 = cp[u]
+            for v in range(u + 1, n_c):
+                dx = gp[v][0] - gx0
+                dy = gp[v][1] - gy0
+                dz = gp[v][2] - gz0
+                dg = math.sqrt(dx * dx + dy * dy + dz * dz)
+                if dg <= ZERO:
+                    continue
+                edge_eps = 2.0 * (ex * abs(dx) + ey * abs(dy) + ez * abs(dz)) / dg
+                if dg > max(ZERO, 5.0 * edge_eps):
+                    dc = math.sqrt(
+                        (cp[v][0] - cx0) ** 2 + (cp[v][1] - cy0) ** 2 + (cp[v][2] - cz0) ** 2
                     )
-        if shape in _SOLID_TETS and diam > ZERO:
-            vg = _solid_vol6(shape, gp)
-            vc = _solid_vol6(shape, cp)
-            vol_noise = max(ZERO ** 3, 25.0 * (diam ** 2) * (prec_rel * cmag))
+                    if dc < 0.5 * dg:
+                        return (
+                            f"{label} element {eid} vertices collapsed/merged "
+                            f"(cand dist {dc:.6g} vs gold {dg:.6g})"
+                        )
+        if shape in _SOLID_TETS:
+            vg, v_err = _solid_vol6_and_noise(shape, gp, ex, ey, ez)
+            vc, _ = _solid_vol6_and_noise(shape, cp, ex, ey, ez)
+            vol_noise = max(ZERO ** 3, 5.0 * v_err)
             if abs(vg) > vol_noise:
                 if vc * vg <= 0.0:
                     return (

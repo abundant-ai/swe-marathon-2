@@ -5810,6 +5810,51 @@ class TestStageAMustFixRegressions(unittest.TestCase):
         self.assertFalse(ok_vneg, msg_vneg)
         self.assertIn("volume", msg_vneg)
 
+        # (a) FRD rotated thin mesh translated along Y=1000: collapsed (h=0) & inverted (h=-0.001) MUST FAIL
+        def make_thin_frd_y(h: float, y_off: float) -> bytes:
+            out_lines = []
+            for ln in head.split(b"\n"):
+                if ln.startswith(b" -1"):
+                    x, y, z = (float(ln[k:k + 12]) for k in (13, 25, 37))
+                    coords = b"".join(f"{v:12.5E}".encode("ascii") for v in (x - h * z, y + y_off, x + h * z))
+                    out_lines.append(ln[:13] + coords)
+                else:
+                    out_lines.append(ln)
+            return b"\n".join(out_lines) + b"    3C" + rest
+
+        g_frd_y = make_thin_frd_y(0.001, 1000.0)
+        self.assertTrue(compare.compare("block.frd", g_frd_y, g_frd_y)[0])
+        self.assertTrue(compare.compare("block.frd", g_frd_y, make_thin_frd_y(0.001001, 1000.0))[0])
+        self.assertFalse(compare.compare("block.frd", g_frd_y, make_thin_frd_y(0.0, 1000.0))[0])
+        ok_fy_inv, msg_fy_inv = compare.compare("block.frd", g_frd_y, make_thin_frd_y(-0.001, 1000.0))
+        self.assertFalse(ok_fy_inv, msg_fy_inv)
+        self.assertIn("volume", msg_fy_inv)
+
+        # (b) VTU rotated thin mesh translated along Y=2e8: collapsed & inverted MUST FAIL
+        def make_thin_vtu_y(h: float, y_off: float) -> bytes:
+            coords = [a for z in (0.0, h) for x, y in quad for a in (x - z, y + y_off, x + z)]
+            return _make_sample_vtu(coords, list(range(8)))
+
+        g_vtu_y = make_thin_vtu_y(0.0005, 2e8)
+        self.assertTrue(compare.compare("all.vtu", g_vtu_y, g_vtu_y)[0])
+        self.assertTrue(compare.compare("all.vtu", g_vtu_y, make_thin_vtu_y(0.000501, 2e8))[0])
+        self.assertFalse(compare.compare("all.vtu", g_vtu_y, make_thin_vtu_y(0.0, 2e8))[0])
+        ok_vy_inv, msg_vy_inv = compare.compare("all.vtu", g_vtu_y, make_thin_vtu_y(-0.0005, 2e8))
+        self.assertFalse(ok_vy_inv, msg_vy_inv)
+        self.assertIn("volume", msg_vy_inv)
+
+        # (c) VTU non-adjacent corner merge (face-diagonal c[4] = c[1] on a thin sheared hex) MUST FAIL
+        base_pts = [(0.0, 0.0, 0.0), (0.0004, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0),
+                    (0.0, 0.0, 0.0004), (1.0, 0.0, 1.0), (1.0, 1.0, 1.0), (0.0, 1.0, 1.0)]
+        merged_pts = list(base_pts)
+        merged_pts[4] = merged_pts[1]
+        g_merge = _make_sample_vtu([c for pt in base_pts for c in pt], list(range(8)))
+        c_merge = _make_sample_vtu([c for pt in merged_pts for c in pt], list(range(8)))
+        self.assertTrue(compare.compare("all.vtu", g_merge, g_merge)[0])
+        ok_m, msg_m = compare.compare("all.vtu", g_merge, c_merge)
+        self.assertFalse(ok_m, msg_m)
+        self.assertIn("collapsed/merged", msg_m)
+
     def test_aud004_vtu_rejects_split_and_duplicate_points_or_cells_sections(self):
         unit_cube = (0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1)
         g = _make_sample_vtu([float(x) for x in unit_cube], list(range(8)))
