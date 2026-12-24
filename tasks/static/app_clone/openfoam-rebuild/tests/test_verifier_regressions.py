@@ -2319,31 +2319,53 @@ def test_aud010_xmol_per_axis_spread_rejects_coincident_atoms(tmp_path: Path) ->
 def test_aud002_nonzero_mean_resolved_variation_rejects_flat_inverted_and_amplified(
     tmp_path: Path,
 ) -> None:
-    """AUD-002 (Probe #8): Resolved fluctuations on top of a nonzero mean (g_std << 1e-3 * peak
-    but >> printed precision) must fail on constant collapse, spatial inversion, and amplification."""
+    """AUD-002 (Probes #8 & #13): Resolved fluctuations on top of a nonzero mean — including
+    under OpenFOAM's default %.6g formatting where isolated tokens like `0.001` strip trailing
+    zeros — must fail on constant collapse, spatial inversion, and amplification."""
     prefix = "background/8.92992e-05/phi"
     key = f"{prefix}/internalField#3"
     assert C.is_valid_tolerance_key(key, 0.001)
-    x = 0.001 + 1e-6 * np.sin(np.arange(2048, dtype=np.float64))
 
-    def write_ascii_field(name: str, vals: np.ndarray) -> Path:
+    def write_ascii_field(name: str, vals: np.ndarray, fmt: str) -> Path:
         p = tmp_path / name
-        body = "\n".join(f"{v:.8e}" for v in vals)
+        body = "\n".join(format(float(v), fmt) for v in vals)
         p.write_text(
             "FoamFile { version 2.0; format ascii; class surfaceScalarField; object phi; }\n"
             f"internalField nonuniform List<scalar> {vals.size} (\n{body}\n);\n"
         )
         return p
 
-    gold = write_ascii_field("gold", x)
-    assert C.compare_file(gold, gold, {key: 0.001}, prefix=prefix).ok
+    idx = np.arange(2048, dtype=np.float64)
+    cases = (
+        ("p8_8e", 0.001 + 1e-6 * np.sin(idx), ".8e", 100.0),
+        ("p8_6g", 0.001 + 1e-6 * np.sin(idx), ".6g", 100.0),
+        ("p13_phase0", 0.001 + 0.0004 * np.sin(idx * np.pi / 128.0), ".6g", 3.5),
+        (
+            "p13_phase05",
+            0.001 + 0.0004 * np.sin((idx + 0.5) * np.pi / 128.0),
+            ".6g",
+            3.5,
+        ),
+    )
+    for tag, x, fmt, amp in cases:
+        gold = write_ascii_field(f"{tag}_gold", x, fmt)
+        assert C.compare_file(gold, gold, {key: 0.001}, prefix=prefix).ok, tag
+        # Slight attenuation (0.9x) stays within tolerance and variation bounds.
+        mild = write_ascii_field(f"{tag}_mild", 0.001 + 0.9 * (x - 0.001), fmt)
+        assert C.compare_file(gold, mild, {key: 0.001}, prefix=prefix).ok, tag
 
-    for label, arr, expected_substr in (
-        ("flat", np.full_like(x, 0.001), "variation collapsed"),
-        ("inverted", 0.002 - x, "spatially inverted"),
-        ("amplified", 0.001 + 100.0 * (x - 0.001), "variation inflated"),
-    ):
-        cand = write_ascii_field(label, arr)
-        res = C.compare_file(gold, cand, {key: 0.001}, prefix=prefix)
-        assert not res.ok, f"variant {label} must fail"
-        assert expected_substr in res.mismatches[0], (label, res.mismatches)
+        for label, arr, expected_substr in (
+            ("flat", np.full_like(x, 0.001), "variation collapsed"),
+            ("inverted", 0.002 - x, "spatially inverted"),
+            ("amplified", 0.001 + amp * (x - 0.001), "variation inflated"),
+        ):
+            cand = write_ascii_field(f"{tag}_{label}", arr, fmt)
+            res = C.compare_file(gold, cand, {key: 0.001}, prefix=prefix)
+            assert not res.ok, f"variant {tag}/{label} must fail"
+            if expected_substr not in res.mismatches[0]:
+                # Large amplifications on larger-amplitude signals can trip elementwise tol first.
+                assert label == "amplified" and "numbers differ" in res.mismatches[0], (
+                    tag,
+                    label,
+                    res.mismatches,
+                )

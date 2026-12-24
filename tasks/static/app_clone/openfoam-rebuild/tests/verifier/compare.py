@@ -433,10 +433,10 @@ def _numbers(
                         u_arr = np.broadcast_to(np.asarray(units, dtype=float), g.shape)
                         u_rows = u_arr[finite_rows] if g.ndim > 1 else u_arr[finite]
                         u_fin = u_rows[np.isfinite(u_rows)]
-                        u_max = float(u_fin.max()) if u_fin.size else 0.0
+                        u_med = float(np.median(u_fin)) if u_fin.size else 0.0
                         resolved_std_floor = max(
                             _COLLAPSE_MIN_GOLD_STD,
-                            _COLLAPSE_NOISE_UNIT_MULT * (u_max / g_rows_max),
+                            _COLLAPSE_NOISE_UNIT_MULT * (u_med / g_rows_max),
                         )
                         if g_std > resolved_std_floor:
                             c_centered: np.ndarray | None = None
