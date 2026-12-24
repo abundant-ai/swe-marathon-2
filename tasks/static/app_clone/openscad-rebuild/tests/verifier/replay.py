@@ -32,7 +32,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import nonet
 import safeio
-from compare import compare
+from compare import _mask_summary_time, compare
 from record import MESSAGE, TIMEOUT, TIMING, XFAIL, build_tree, normalise
 
 
@@ -119,6 +119,59 @@ def discover_worker_uids(base_uid: int, max_workers: int = 16) -> list[int]:
 def _init_worker(uid_queue) -> None:
     global WORKER_UID
     WORKER_UID = uid_queue.get()
+
+
+def _summary_time_targets(argv, out, unfill):
+    """Return set of unfill'd summary-file paths (or 'stdout') where argv explicitly asks for time."""
+    kinds = set()
+    targets = set()
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--summary" and i + 1 < len(argv):
+            kinds.update(v.strip().lower() for v in argv[i + 1].split(",") if v.strip())
+            i += 2
+            continue
+        if a.startswith("--summary="):
+            kinds.update(
+                v.strip().lower() for v in a.split("=", 1)[1].split(",") if v.strip()
+            )
+        elif a == "--summary-file" and i + 1 < len(argv):
+            t = argv[i + 1]
+            targets.add(
+                "stdout"
+                if t == "-"
+                else unfill(
+                    os.path.normpath(t if os.path.isabs(t) else os.path.join(out, t))
+                )
+            )
+            i += 2
+            continue
+        elif a.startswith("--summary-file="):
+            t = a.split("=", 1)[1]
+            targets.add(
+                "stdout"
+                if t == "-"
+                else unfill(
+                    os.path.normpath(t if os.path.isabs(t) else os.path.join(out, t))
+                )
+            )
+        i += 1
+    return targets if (kinds & {"all", "time"}) else set()
+
+
+def _has_valid_summary_time(raw: bytes | None) -> bool:
+    if not raw:
+        return False
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return False
+    return (
+        isinstance(parsed, dict)
+        and "time" in parsed
+        and _mask_summary_time(parsed["time"]) is not None
+    )
 
 
 def normalise_summary_stderr(text: str) -> str:
@@ -543,12 +596,24 @@ def run_case(case, rec_dir, args, master):
             if stdout_is_export and not stdout_is_json and fmt_norm
             else "stdout"
         )
+        summary_time_targets = (
+            _summary_time_targets(st["argv"], out, unfill) if gold["rc"] == 0 else set()
+        )
         if stab["stdout"] or g_out[:2] == b"PK" or g_out[:5] == b"%PDF-":
             checks["stdout"] = (
                 compare(out_name, g_out, normalise(so, "stdout", unfill))
                 if g_out
                 else (so == b"", f"{len(so)} bytes on stdout, the gold wrote none")
             )
+            if (
+                checks["stdout"][0]
+                and "stdout" in summary_time_targets
+                and not _has_valid_summary_time(so)
+            ):
+                checks["stdout"] = (
+                    False,
+                    "missing or invalid 'time' section in requested summary JSON",
+                )
         has_import_unlimit = any(
             a == "--import-unlimit" or a.startswith("--import-unlimit=")
             for a in st["argv"]
@@ -627,6 +692,15 @@ def run_case(case, rec_dir, args, master):
                 else None
             )
             checks["file:" + f] = compare(cmp_name, g, c)
+            if (
+                checks["file:" + f][0]
+                and unfill(os.path.normpath(cp)) in summary_time_targets
+                and not _has_valid_summary_time(got.get(cp))
+            ):
+                checks["file:" + f] = (
+                    False,
+                    "missing or invalid 'time' section in requested summary JSON",
+                )
         extra = sorted(
             w
             for w in written - set(gold["files"])

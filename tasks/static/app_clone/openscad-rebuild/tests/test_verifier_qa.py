@@ -5560,3 +5560,30 @@ def test_qa12_summary_json_preserves_and_validates_required_sections() -> None:
     assert compare.cmp_json({}, {"time": {"total": "<VOLATILE_TIME>"}}) is True
     assert compare.cmp_json({}, {"time": {}}) is False
     assert compare.cmp_json({}, {"cache": {"x": 1}}) is False
+
+    # Replay enforces requested 'time' section even against legacy stripped gold summaries
+    def unfill(p):
+        return p.replace("/tmp/out", "{OUT}")
+
+    assert replay._summary_time_targets(
+        ["--summary", "all", "--summary-file", "/tmp/out/s.json"], "/tmp/out", unfill
+    ) == {"{OUT}/s.json"}
+    assert replay._summary_time_targets(
+        ["--summary=time", "--summary-file=-"], "/tmp/out", unfill
+    ) == {"stdout"}
+    assert (
+        replay._summary_time_targets(
+            ["--summary", "cache", "--summary-file", "/tmp/out/s.json"],
+            "/tmp/out",
+            unfill,
+        )
+        == set()
+    )
+    assert replay._has_valid_summary_time(json.dumps(cand_ok).encode()) is True
+    assert (
+        replay._has_valid_summary_time(
+            json.dumps({k: v for k, v in cand_ok.items() if k != "time"}).encode()
+        )
+        is False
+    )
+    assert replay._has_valid_summary_time(b'{"time": {}}') is False
