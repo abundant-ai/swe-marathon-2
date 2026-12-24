@@ -462,7 +462,7 @@ class Session:
                     nonet_prefix = f"python3 -I {cand_nonet} --best-effort "
                     break
             prog = (f"{nonet_prefix}prlimit --fsize={MAX_FILE} setpriv --reuid={RUN_AS} --regid={RUN_AS} --clear-groups env -i PATH=/usr/bin:/bin "
-                    f"HOME={self.home} DISPLAY={self.display} XAUTHORITY={self.xauth} LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 {GL_ENV} {prog}")
+                    f"PWD={self.work} HOME={self.home} DISPLAY={self.display} XAUTHORITY={self.xauth} LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 {GL_ENV} {prog}")
         cmd = f"cd {self.work} && exec {prog} > {self.log} 2>&1 < /dev/null"
         # cgx's own HOME is a folder of its own (it reads $HOME/.cgx); with RUN_AS it is set by setpriv
         env = dict(self.env, OMP_NUM_THREADS="1", **dict([GL_ENV.split("=")]),

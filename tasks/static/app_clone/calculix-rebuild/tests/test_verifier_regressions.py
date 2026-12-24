@@ -4506,6 +4506,56 @@ class TestForensicAndGuiInfraFixes(unittest.TestCase):
             self.assertFalse(s4.start(["result.frd"]))
         self.assertTrue(s4.display_failed)
 
+    def test_ccx_stdout_masks_frd_header_volatile_records_and_gui_run_as_sets_pwd(self):
+        """ccx-stdout masks echoed FRD 1UTIME/1UCOMPILETIME records, and RUN_AS sets PWD=self.work."""
+        g = (
+            b"*INFO reading submodel:\n"
+            b"record:    1UDATE              01.january.2022\n"
+            b"record:    1UTIME              00:01:11\n"
+            b"record:    1UCOMPILETIME       Jan  1 2022 05:00:00\n\n"
+        )
+        c = (
+            b"*INFO reading submodel:\n"
+            b"record:    1UDATE              23.december.2026\n"
+            b"record:    1UTIME              00:01:14\n"
+            b"record:    1UCOMPILETIME       Dec 23 2026 23:59:38\n\n"
+        )
+        ok, detail = compare.compare("stdout", g, c, kind="ccx-stdout")
+        self.assertTrue(ok, detail)
+        # Non-volatile FRD record inside the same message must still fail if altered
+        bad = c.replace(b"*INFO reading submodel:", b"*INFO reading wrong:")
+        ok_bad, _ = compare.compare("stdout", g, bad, kind="ccx-stdout")
+        self.assertFalse(ok_bad)
+
+        # Verify gui_sessions.Session.start includes PWD=<work> under RUN_AS
+        import gui_sessions
+
+        sess = gui_sessions.Session.__new__(gui_sessions.Session)
+        sess.display = ":42"
+        sess.work = Path("/tmp/gui-work/gui_graph_menu")
+        sess.home = Path("/tmp/gui-work/gui_graph_menu.home")
+        sess.xauth = Path("/tmp/xauth")
+        sess.cgx = Path("/app/rebuild/bin/cgx")
+        sess.log = Path("/tmp/gui.log")
+        sess.env = {"DISPLAY": ":42"}
+        sess.xvfb = mock.Mock(poll=lambda: None)
+        sess.term = mock.Mock(pid=6000, poll=lambda: None)
+        sess.display_failed = False
+        sess.exited_early = False
+        sess.xdo = lambda *a: mock.Mock(returncode=0, stdout="101\n", stderr="")
+        sess._pick_largest_window = lambda ids, min_dim=100: ids[0]
+        seen = {}
+
+        def fake_popen(argv, **kwargs):
+            seen["argv"] = argv
+            return sess.term
+
+        with mock.patch.object(gui_sessions, "RUN_AS", "10001"), \
+             mock.patch("subprocess.Popen", side_effect=fake_popen), \
+             mock.patch.object(gui_sessions.time, "sleep"):
+            self.assertTrue(sess.start(["block.frd"]))
+        self.assertIn("PWD=/tmp/gui-work/gui_graph_menu ", seen["argv"][2])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -57,6 +57,10 @@ def masked(b: bytes, *, kind: str | None = None, name: str | None = None) -> byt
         for line in b.splitlines(keepends=True):
             if CCX_DROP.match(line) and not DIAG_KEEP.search(line):
                 continue
+            m = FRD_VOLATILE.match(line)
+            if m:
+                out.append(m.group(1) + b" <volatile>" + m.group(2))
+                continue
             out.append(CPUS.sub(rb"\1 <n> \2", line))
         return b"".join(out)
     # text (or unspecified legacy default)
