@@ -17,6 +17,7 @@ import argparse
 import concurrent.futures as cf
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -61,6 +62,7 @@ SUMMARY_TOP_KEYS = frozenset(
     {"time", "cache", "camera", "geometry", "bounding_box", "area"}
 )
 SUMMARY_DICT_KEYS = frozenset({"time", "cache", "camera", "geometry", "bounding_box"})
+VOLATILE_TIME = "<VOLATILE_TIME>"
 
 
 def _is_summary_json(obj):
@@ -81,12 +83,35 @@ def _is_summary_json(obj):
     )
 
 
+def _mask_summary_time(obj):
+    """Mask volatile values inside a summary JSON 'time' dict while preserving its structure."""
+    if not isinstance(obj, dict) or not obj:
+        return None
+    out = {}
+    for k, v in obj.items():
+        if isinstance(v, dict):
+            sub = _mask_summary_time(v)
+            if sub is None:
+                return None
+            out[k] = sub
+        elif (
+            not isinstance(v, bool)
+            and isinstance(v, (int, float))
+            and math.isfinite(v)
+            and v >= 0
+        ) or (isinstance(v, str) and bool(v)):
+            out[k] = VOLATILE_TIME
+        else:
+            return None
+    return out
+
+
 def _reject_json_constant(val):
     raise ValueError(f"non-standard JSON constant: {val!r}")
 
 
 def normalise(b, name, unfill):
-    """Text outputs: paths -> placeholders; summary JSON: drop timings."""
+    """Text outputs: paths -> placeholders; summary JSON: mask volatile 'time' values in place."""
     ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
     if ext not in TEXT_EXT and name != "stdout":
         return b
@@ -98,9 +123,12 @@ def normalise(b, name, unfill):
     if '"time"' in t:
         try:
             j = json.loads(t, parse_constant=_reject_json_constant)
-            if _is_summary_json(j):
-                j = {k: v for k, v in j.items() if k != "time"}
-                t = json.dumps(j, indent=1, sort_keys=True)
+            if _is_summary_json(j) and "time" in j:
+                masked_time = _mask_summary_time(j["time"])
+                if masked_time is not None:
+                    j = dict(j)
+                    j["time"] = masked_time
+                    t = json.dumps(j, indent=1, sort_keys=True)
         except (ValueError, RecursionError):
             pass
     return t.encode()

@@ -17,12 +17,12 @@
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 W=1600 H=900 NW=796 NH=836  # desktop; each nested screen (room for the window frame)
-rm -rf /cua && mkdir -p /cua/models /cua/sub /cua/ref /cua/home-sub /cua/home-ref /cua/bin /cua/x
+rm -rf /cua && mkdir -p /cua/models /cua/sub /cua/ref /cua/home-sub/.local/share /cua/home-ref/.local/share /cua/bin /cua/x
 cp /data/openscad-tests/tree/gen/models/*.scad /cua/models/
 cp -r "$here/models/." /cua/models/   # the realistic models (never shown to the solver)
 cp -r /cua/models/. /cua/sub/; cp -r /cua/models/. /cua/ref/
 chown -R 10001:10001 /cua/sub /cua/home-sub
-chmod 700 /cua/ref /cua/home-ref /cua/x
+chmod 700 /cua/ref /cua/home-ref /cua/x /cua/home-sub/.local /cua/home-sub/.local/share /cua/home-ref/.local /cua/home-ref/.local/share
 chmod 755 /cua /cua/bin /cua/sub /cua/home-sub
 chmod -R a+rX /cua/models
 install -m 644 "$here/../verifier/nonet.py" /cua/bin/nonet.py
@@ -85,6 +85,8 @@ find /tmp /var/tmp /dev/shm -mindepth 1 -xdev -uid 10001 -delete 2>/dev/null || 
 for side in sub ref; do
   find /cua/$side -mindepth 1 -delete; cp -r /cua/models/. /cua/$side/
   find /cua/home-$side -mindepth 1 -delete
+  mkdir -p /cua/home-$side/.local/share
+  chmod 700 /cua/home-$side/.local /cua/home-$side/.local/share
 done
 for d in 2 3; do
   xauth -q -f /cua/x/root.xauth remove ":$d" 2>/dev/null || true

@@ -31,17 +31,28 @@ class GraderError(RuntimeError):
 
 TEXT = {"echo", "ast", "csg", "term", "param", "deps", "scad", "pov", "txt"}
 EXACT_TEXT = {"scad", "deps"}
+TIMESTAMP_TEXT_EXTS = frozenset({"csg", "ast", "term"})
+TIMESTAMP_TEXT_NAMES = frozenset({"csg-tree.txt", "csg-products.txt", "ast.txt"})
+NUMERIC_TOL_TEXT_NAMES = frozenset(
+    {"messages.txt", "summary.txt", "csg-tree.txt", "csg-products.txt", "ast.txt"}
+)
 MESH = {"stl", "off", "obj", "wrl", "amf", "3mf", "pov", "asciistl", "binstl"}
 # summary JSON: top-level sections emitted by OpenSCAD --summary-file
 SUMMARY_TOP_KEYS = frozenset(
     {"time", "cache", "camera", "geometry", "bounding_box", "area"}
 )
 SUMMARY_DICT_KEYS = frozenset({"time", "cache", "camera", "geometry", "bounding_box"})
-# summary JSON: counts inside geometry that depend on the triangulation, not on the shape
+# summary JSON: counts inside geometry that depend on the triangulation, not on the shape.
+# Core counts (vertices, facets) must be present whenever present in gold; representation-specific
+# counts (edges, halfedges, halffacets, triangles) vary across CGAL vs Manifold/clean-room kernels
+# and are validated whenever present.
+SUMMARY_GEOM_CORE = frozenset({"vertices", "facets"})
 SUMMARY_GEOM_SKIP = frozenset(
     {"vertices", "facets", "edges", "halfedges", "halffacets", "triangles"}
 )
 SUMMARY_TOP_SKIP = frozenset({"cache", "time"})
+VOLATILE_NUM = "<VOLATILE_NUM>"
+VOLATILE_TIME = "<VOLATILE_TIME>"
 # Backwards-compatible constant name
 KERNEL_KEYS = {"vertices", "facets", "cache"}
 
@@ -89,14 +100,115 @@ def _cmp_json_inner(a, b, rel=1e-6, *, skip_keys=frozenset()):
     return a == b
 
 
-def cmp_json(a, b, rel=1e-6):
-    if is_summary_json(a) and is_summary_json(b):
-        ka, kb = a.keys() - SUMMARY_TOP_SKIP, b.keys() - SUMMARY_TOP_SKIP
-        if ka != kb:
+def _is_nonneg_finite_num(v):
+    return (
+        not isinstance(v, bool)
+        and isinstance(v, (int, float))
+        and math.isfinite(v)
+        and v >= 0
+    )
+
+
+def _is_nonneg_int(v):
+    return not isinstance(v, bool) and isinstance(v, int) and v >= 0
+
+
+def _mask_summary_time(obj):
+    """Validate a summary JSON 'time' dict and mask volatile leaf values to VOLATILE_TIME."""
+    if not isinstance(obj, dict) or not obj:
+        return None
+    out = {}
+    for k, v in obj.items():
+        if isinstance(v, dict):
+            sub = _mask_summary_time(v)
+            if sub is None:
+                return None
+            out[k] = sub
+        elif _is_nonneg_finite_num(v) or (isinstance(v, str) and bool(v)):
+            out[k] = VOLATILE_TIME
+        else:
+            return None
+    return out
+
+
+def _mask_summary_cache(obj):
+    """Validate a summary JSON 'cache' dict and mask volatile numeric values to VOLATILE_NUM."""
+    if not isinstance(obj, dict) or not obj:
+        return None
+    out = {}
+    for k, v in obj.items():
+        if isinstance(v, dict):
+            sub = _mask_summary_cache(v)
+            if sub is None:
+                return None
+            out[k] = sub
+        elif _is_nonneg_finite_num(v) or v == VOLATILE_NUM:
+            out[k] = VOLATILE_NUM
+        else:
+            return None
+    return out
+
+
+def _cmp_summary_geom(ag, bg, rel=1e-6):
+    """Compare summary 'geometry' dicts: exact non-volatile fields, required volatile ints masked."""
+    if not isinstance(ag, dict) or not isinstance(bg, dict):
+        return False
+    ka_exact = ag.keys() - SUMMARY_GEOM_SKIP
+    kb_exact = bg.keys() - SUMMARY_GEOM_SKIP
+    if ka_exact != kb_exact:
+        return False
+    for k in ka_exact:
+        if not _cmp_json_inner(ag[k], bg[k], rel):
             return False
-        for k in ka:
-            sk = SUMMARY_GEOM_SKIP if k == "geometry" else frozenset()
-            if not _cmp_json_inner(a[k], b[k], rel, skip_keys=sk):
+    ka_vol = ag.keys() & SUMMARY_GEOM_SKIP
+    kb_vol = bg.keys() & SUMMARY_GEOM_SKIP
+    # Core mesh counts (vertices, facets) present in gold MUST be present in candidate.
+    if not ((ka_vol & SUMMARY_GEOM_CORE) <= kb_vol):
+        return False
+    for k in ka_vol:
+        if not (_is_nonneg_int(ag[k]) or ag[k] == VOLATILE_NUM):
+            return False
+    for k in kb_vol:
+        if not (_is_nonneg_int(bg[k]) or bg[k] == VOLATILE_NUM):
+            return False
+    return True
+
+
+def cmp_json(a, b, rel=1e-6):
+    # Legacy already-recorded '--summary time' gold summaries had 'time' stripped to '{}' by
+    # older record.py: allow a valid candidate {"time": {...}} against that empty gold dict.
+    if (
+        a == {}
+        and is_summary_json(b)
+        and set(b.keys()) == {"time"}
+        and _mask_summary_time(b["time"]) is not None
+    ):
+        return True
+    if is_summary_json(a) and is_summary_json(b):
+        # Every section present in gold MUST be present in candidate.
+        if not (a.keys() <= b.keys()):
+            return False
+        extra = b.keys() - a.keys()
+        # Allow extra 'time' in candidate ONLY when gold is an older recorded summary that had
+        # 'time' stripped, and still validate candidate's 'time' structure strictly.
+        if extra:
+            if extra != {"time"} or _mask_summary_time(b["time"]) is None:
+                return False
+        for k in a:
+            if k == "time":
+                ma = _mask_summary_time(a["time"])
+                mb = _mask_summary_time(b["time"])
+                if ma is None or mb is None or not _cmp_json_inner(ma, mb, rel):
+                    return False
+            elif k == "cache":
+                ma = _mask_summary_cache(a["cache"])
+                mb = _mask_summary_cache(b["cache"])
+                if ma is None or mb is None or not _cmp_json_inner(ma, mb, rel):
+                    return False
+            elif k == "geometry":
+                if not _cmp_summary_geom(a["geometry"], b["geometry"], rel):
+                    return False
+            elif not _cmp_json_inner(a[k], b[k], rel):
                 return False
         return True
     return _cmp_json_inner(a, b, rel)
@@ -104,6 +216,63 @@ def cmp_json(a, b, rel=1e-6):
 
 # import()/surface() in CSG and AST dumps print the imported file's modification time
 TIMESTAMP = __import__("re").compile(rb"timestamp = -?\d+")
+_TS_OUTER_TOK = __import__("re").compile(
+    rb'(?P<str>"(?:\\.|[^"\\])*")'
+    rb"|(?P<lcom>//[^\n]*)"
+    rb"|(?P<bcom>/\*.*?\*/)"
+    rb"|(?P<call>\b(?:import(?:_[A-Za-z0-9]+)?|surface)\s*\()",
+    __import__("re").DOTALL,
+)
+_TS_INNER_TOK = __import__("re").compile(
+    rb'(?P<str>"(?:\\.|[^"\\])*")'
+    rb"|(?P<lcom>//[^\n]*)"
+    rb"|(?P<bcom>/\*.*?\*/)"
+    rb"|(?P<open>\()"
+    rb"|(?P<close>\))"
+    rb"|(?P<ts>(?<=[,(])\s*timestamp\s*=\s*-?\d+(?=\s*[,)]))",
+    __import__("re").DOTALL,
+)
+_TS_VAL_RE = __import__("re").compile(rb"(timestamp\s*=\s*)-?\d+$")
+
+
+def _normalize_timestamps(b):
+    """Normalize OpenSCAD's generated import*(..., timestamp = <epoch>) / surface(..., timestamp = <epoch>)
+    arguments outside double-quoted strings and comments."""
+    if b"timestamp" not in b:
+        return b
+    out = []
+    pos = 0
+    n = len(b)
+    while pos < n:
+        m = _TS_OUTER_TOK.search(b, pos)
+        if not m:
+            out.append(b[pos:])
+            break
+        out.append(b[pos : m.end()])
+        pos = m.end()
+        if m.group("call") is None:
+            continue
+        depth = 1
+        while pos < n and depth > 0:
+            im = _TS_INNER_TOK.search(b, pos)
+            if not im:
+                out.append(b[pos:])
+                pos = n
+                break
+            out.append(b[pos : im.start()])
+            tok = im.group(0)
+            if im.group("open") is not None:
+                depth += 1
+                out.append(tok)
+            elif im.group("close") is not None:
+                depth -= 1
+                out.append(tok)
+            elif im.group("ts") is not None and depth == 1:
+                out.append(_TS_VAL_RE.sub(rb"\g<1>T", tok))
+            else:
+                out.append(tok)
+            pos = im.end()
+    return b"".join(out)
 
 
 # TRACE lines report skipped recursion frame counts (and recursion-counter arguments when stack
@@ -176,9 +345,13 @@ def _reject_json_constant(val):
     raise ValueError(f"non-standard JSON constant: {val!r}")
 
 
-def cmp_text(g, c, *, allow_numeric_tol=True, strict_json=False):
-    g, c = TIMESTAMP.sub(b"timestamp = T", g), TIMESTAMP.sub(b"timestamp = T", c)
-    g, c = _trace(g), _trace(c)
+def cmp_text(
+    g, c, *, allow_numeric_tol=True, strict_json=False, normalize_timestamp=True
+):
+    if normalize_timestamp and not strict_json:
+        g, c = _normalize_timestamps(g), _normalize_timestamps(c)
+    if not strict_json:
+        g, c = _trace(g), _trace(c)
     if g == c:
         return True, "identical"
     if allow_numeric_tol:
@@ -3589,10 +3762,22 @@ def _compare(name, g, c):
     if ext == "png":
         return cmp_png(g, c)
     if ext in EXACT_TEXT:
-        return cmp_text(g, c, allow_numeric_tol=False)
+        return cmp_text(g, c, allow_numeric_tol=False, normalize_timestamp=False)
     if ext in ("json", "param"):
-        return cmp_text(g, c, strict_json=True)
-    return cmp_text(g, c)
+        return cmp_text(g, c, strict_json=True, normalize_timestamp=False)
+    base = os.path.basename(name).lower()
+    if ext in TIMESTAMP_TEXT_EXTS or base in TIMESTAMP_TEXT_NAMES:
+        return cmp_text(g, c, allow_numeric_tol=True, normalize_timestamp=True)
+    if (
+        ext == "echo"
+        or base in NUMERIC_TOL_TEXT_NAMES
+        or base.startswith(("console-", "tree-"))
+        or base.endswith(("-vpr.txt", "-vpt.txt", "-vpd.txt", "-vpf.txt"))
+    ):
+        return cmp_text(g, c, allow_numeric_tol=True, normalize_timestamp=False)
+    if ext == "txt":
+        return cmp_text(g, c, allow_numeric_tol=False, normalize_timestamp=False)
+    return cmp_text(g, c, allow_numeric_tol=True, normalize_timestamp=False)
 
 
 if __name__ == "__main__":

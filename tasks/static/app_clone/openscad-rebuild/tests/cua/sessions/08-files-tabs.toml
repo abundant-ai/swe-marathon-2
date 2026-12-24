@@ -68,7 +68,7 @@ weight = 0.083333
 [[criterion]]
 id = "files_tabs.8"
 description = """
-[Welcome screen, tabs, recent files, reload, auto-reload, save all and unsaved changes. Setup: Start each program without a file.] Save All across modified tabs: open `gear.scad` and `vase.scad`, edit both (e.g. append `// NONCE2`), and invoke File > Save All; both files on disk contain `NONCE2` (`/cua/bin/show grep NONCE2 gear.scad` and `/cua/bin/show grep NONCE2 vase.scad`) and neither tab remains marked modified (`/cua/bin/show titles`).
+[Welcome screen, tabs, recent files, reload, auto-reload, save all and unsaved changes. Setup: Start each program without a file.] Save All across modified tabs: open `gear.scad` and `vase.scad`, edit both (e.g. append `// NONCE2`), save a screenshot showing both tab labels marked modified with `*` before saving, and invoke File > Save All; both files on disk contain `NONCE2` (`/cua/bin/show grep NONCE2 gear.scad` and `/cua/bin/show grep NONCE2 vase.scad`) and a saved post-save screenshot shows neither tab label retains the `*` modified indicator in either program.
 """
 type = "binary"
 weight = 0.083333

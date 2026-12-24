@@ -78,7 +78,7 @@ weight = 0.093750
 [[criterion]]
 id = "preview_render.1"
 description = """
-[Preview, render and display modes on realistic models. Setup: `enclosure.scad`, then `gear.scad`, `vase.scad` and `modifiers.scad` (open each in both).] F5 on `enclosure.scad`: capture default framing first, then hide the Editor dock and invoke `View > View All` identically in both so the full box (steel blue) and the lid beside it (lighter blue, with the white `SENSOR-01` label) are completely visible and look like the reference's, with the same framing, background and axes.
+[Preview, render and display modes on realistic models. Setup: `enclosure.scad`, then `gear.scad`, `vase.scad` and `modifiers.scad` (open each in both).] F5 on `enclosure.scad`: capture default framing first, then hide the Editor dock and invoke `View > View All` identically in both so the full box (steel blue) and the lid beside it (lighter blue, with the raised embossed `SENSOR-01` label matching the reference's colour and appearance) are completely visible and look like the reference's, with the same framing, background and axes.
 """
 type = "binary"
 weight = 0.125000

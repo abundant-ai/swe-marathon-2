@@ -649,8 +649,8 @@ def run_case(case, rec_dir, args, master):
     return results
 
 
-def _make_nested_use_svg(levels: int = 11) -> bytes:
-    """Self-contained SVG with 2**levels <use> expansions of a 1x1 rect (bounded, fast)."""
+def _make_nested_use_svg(levels: int = 17) -> bytes:
+    """Self-contained SVG with 2**levels <use> expansions of a 2x2 rect (>100,000 at default depth=17)."""
     parts = [
         (
             '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
@@ -935,7 +935,7 @@ def run_live_gold_checks(gold_bin: str, cand_bin: str, uid: int = RUN_AS) -> lis
         for d in (g_dir, g_home):
             os.makedirs(d, mode=0o700, exist_ok=True)
             os.chmod(d, 0o700)
-        svg_bytes = _make_nested_use_svg(11)
+        svg_bytes = _make_nested_use_svg(17)
         scad_bytes = b'import("nested.svg");\n'
         with open(f"{g_dir}/nested.svg", "wb") as fh:
             fh.write(svg_bytes)
@@ -977,6 +977,16 @@ def run_live_gold_checks(gold_bin: str, cand_bin: str, uid: int = RUN_AS) -> lis
                     f"{s_dir}/{out_name}"
                 )
                 checks[f"file:{out_name}"] = compare(out_name, g_out, c_got)
+            else:
+                c_got = safeio.read_files([f"{s_dir}/{out_name}"], uid=uid).get(
+                    f"{s_dir}/{out_name}"
+                )
+                checks[f"no-file:{out_name}"] = (
+                    c_got is None,
+                    ""
+                    if c_got is None
+                    else f"candidate wrote {out_name} when gold did not",
+                )
             ok = all(v[0] for v in checks.values())
             steps_res.append(
                 {

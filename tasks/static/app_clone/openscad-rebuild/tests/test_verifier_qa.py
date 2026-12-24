@@ -1553,7 +1553,7 @@ def test_compare_strict_text_and_scoped_json_and_deep_recursion() -> None:
     norm_sum = json.loads(
         record.normalise(json.dumps(sum_g).encode(), "s.json", lambda s: s)
     )
-    assert "time" not in norm_sum and "geometry" in norm_sum
+    assert norm_sum["time"] == {"total": "<VOLATILE_TIME>"} and "geometry" in norm_sum
 
     # Deeply nested JSON containing "time" must NOT raise RecursionError
     deep = (b'{"a":' * 1500) + b'{"time":1}' + (b"}" * 1500)
@@ -5160,3 +5160,403 @@ def test_r7_compare_3mf_mirrored_transform_winding_and_materials() -> None:
     )
     ok_bad_cube, _ = compare.cmp_mesh(two_cubes_baked, two_cubes_bad, "3mf")
     assert ok_bad_cube is False
+
+
+def test_cua_qa01_qa02_qa03_session08_stage_and_rubrics(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    # [QA-01] cua_stage.sh creates .local/share in both homes during setup AND reset
+    cua_sh = (CUA_DIR / "cua_stage.sh").read_text()
+    assert "/cua/home-sub/.local/share" in cua_sh
+    assert "/cua/home-ref/.local/share" in cua_sh
+    reset_block = cua_sh.split("cat > /cua/bin/reset", 1)[1].split("\nEOF", 1)[0]
+    assert "mkdir -p /cua/home-$side/.local/share" in reset_block
+    assert reset_block.index(
+        "mkdir -p /cua/home-$side/.local/share"
+    ) < reset_block.index("chown -R 10001:10001 /cua/sub /cua/home-sub")
+
+    # [QA-02] Session 07 uses renderBackend3D and show.cmd_conf matches case-insensitively
+    sess07 = (CUA_DIR / "sessions" / "07-docks-preferences.toml").read_text()
+    assert "/cua/bin/show conf renderBackend3D" in sess07
+    assert "/cua/bin/show conf backend" not in sess07
+
+    sub_home, ref_home = tmp_path / "home-sub", tmp_path / "home-ref"
+    for h, val in ((sub_home, "CGAL"), (ref_home, "CGAL")):
+        conf_p = h / ".config" / "OpenSCAD" / "OpenSCAD.conf"
+        conf_p.parent.mkdir(parents=True, exist_ok=True)
+        conf_p.write_text(f"[advanced]\nrenderBackend3D={val}\n")
+    monkeypatch.setattr(
+        show,
+        "SIDES",
+        (
+            ("SUBMISSION", str(tmp_path), str(sub_home), ":2"),
+            ("REFERENCE", str(tmp_path), str(ref_home), ":3"),
+        ),
+    )
+    show.cmd_conf(["backend"])
+    out_ci = capsys.readouterr().out
+    assert "RESULT: SAME" in out_ci and "renderBackend3D=CGAL" in out_ci
+
+    show.cmd_conf(["renderBackend3D"])
+    out_exact = capsys.readouterr().out
+    assert "RESULT: SAME" in out_exact and "renderBackend3D=CGAL" in out_exact
+
+    # Matched values still compare case-sensitively (cgal != CGAL)
+    (sub_home / ".config" / "OpenSCAD" / "OpenSCAD.conf").write_text(
+        "[advanced]\nrenderBackend3D=cgal\n"
+    )
+    show.cmd_conf(["backend"])
+    assert "RESULT: DIFFERENT" in capsys.readouterr().out
+
+    # [QA-03] Session 01 matches live reference embossed SENSOR-01 appearance (not white text)
+    sess01 = (
+        CUA_DIR / "sessions" / "01-main-window-preview-render-view-controls.toml"
+    ).read_text()
+    assert "white `SENSOR-01`" not in sess01
+    assert "embossed `SENSOR-01`" in sess01
+
+    # [SESSION 08 / FT8-tab-evidence] files_tabs.8 uses screenshots for '*' tab state, not show titles
+    sess08 = (CUA_DIR / "sessions" / "08-files-tabs.toml").read_text()
+    ft8 = sess08.split('id = "files_tabs.8"', 1)[1].split('id = "files_tabs.9"', 1)[0]
+    assert "/cua/bin/show titles" not in ft8
+    assert "screenshot" in ft8 and "`*`" in ft8
+    assert "/cua/bin/show grep NONCE2 gear.scad" in ft8
+    assert "/cua/bin/show grep NONCE2 vase.scad" in ft8
+
+
+def test_qa13_show_svg_rejects_invisible_and_mismatched_renders(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    sub, ref = tmp_path / "sub", tmp_path / "ref"
+    sub.mkdir()
+    ref.mkdir()
+    monkeypatch.setattr(
+        show,
+        "SIDES",
+        (
+            ("SUBMISSION", str(sub), str(sub), ":2"),
+            ("REFERENCE", str(ref), str(ref), ":3"),
+        ),
+    )
+
+    ref_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" '
+        'viewBox="-61 -21 122 42">'
+        '<path d="M -55 -15 L 55 -15 L 55 15 L -55 15 Z" fill="lightgray" stroke="black" stroke-width="0.5"/>'
+        "</svg>\n"
+    )
+    invisible_svgs = [
+        '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
+        '<line x1="0" y1="0" x2="10" y2="10" fill="none" stroke="none"/></svg>\n',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
+        '<rect x="-55" y="-15" width="110" height="30" display="none"/></svg>\n',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
+        '<g style="display: none"><rect x="-55" y="-15" width="110" height="30"/></g></svg>\n',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
+        '<rect x="-55" y="-15" width="110" height="30" visibility="hidden"/></svg>\n',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
+        '<rect x="-55" y="-15" width="110" height="30" opacity="0"/></svg>\n',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
+        '<path d="M -55 -15 L 55 -15 L 55 15 Z" fill="none" stroke="none"/></svg>\n',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
+        '<defs><rect x="-55" y="-15" width="110" height="30"/></defs></svg>\n',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
+        '<line x1="0" y1="0" x2="10" y2="10"/></svg>\n',
+    ]
+
+    (ref / "plate.svg").write_text(ref_svg)
+    for bad in invisible_svgs:
+        assert show.inspect_svg(bad.encode())["drawable"] == 0, bad
+        (sub / "plate.svg").write_text(bad)
+        show.cmd_file(["plate.svg"])
+        assert "RESULT: DIFFERENT" in capsys.readouterr().out, bad
+
+    # <use> referencing <defs> counts as visible drawable
+    use_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
+        '<defs><rect id="r" x="-55" y="-15" width="110" height="30"/></defs>'
+        '<use href="#r" fill="lightgray" stroke="black"/></svg>\n'
+    )
+    assert show.inspect_svg(use_svg.encode())["drawable"] == 1
+
+    # Visible but wrong silhouette (tiny line vs full plate) MUST fail rendered comparison
+    wrong_shape_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="122mm" height="42mm" viewBox="-61 -21 122 42">'
+        '<line x1="-50" y1="0" x2="-40" y2="0" stroke="black" stroke-width="0.5"/></svg>\n'
+    )
+    assert show.inspect_svg(wrong_shape_svg.encode())["drawable"] == 1
+
+    def _make_rgba_png(box=None, color=(0, 0, 0, 255)) -> bytes:
+        img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        if box is not None:
+            px = img.load()
+            for x in range(box[0], box[2]):
+                for y in range(box[1], box[3]):
+                    px[x, y] = color
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
+
+    full_png = _make_rgba_png(box=(10, 10, 50, 50))
+    tiny_png = _make_rgba_png(box=(10, 10, 12, 12))
+    blank_rgba = _make_rgba_png(box=None)
+    with mock.patch.object(
+        show, "_raster_svg", side_effect=[(tiny_png, ""), (full_png, "")]
+    ):
+        (sub / "plate.svg").write_text(wrong_shape_svg)
+        show.cmd_file(["plate.svg"])
+        out_diff = capsys.readouterr().out
+        assert "RESULT: DIFFERENT" in out_diff and "appearance mismatch" in out_diff
+
+    # Blank rasterized reference MUST fail even if XML claims drawable
+    with mock.patch.object(
+        show, "_raster_svg", side_effect=[(blank_rgba, ""), (blank_rgba, "")]
+    ):
+        (sub / "plate.svg").write_text(ref_svg)
+        show.cmd_file(["plate.svg"])
+        out_blank_ref = capsys.readouterr().out
+        assert (
+            "RESULT: DIFFERENT" in out_blank_ref and "rendered blank" in out_blank_ref
+        )
+
+    # Matching rendered foreground silhouette passes; unavailable rasterizer falls back safely
+    with mock.patch.object(
+        show, "_raster_svg", side_effect=[(full_png, ""), (full_png, "")]
+    ):
+        (sub / "plate.svg").write_text(ref_svg)
+        show.cmd_file(["plate.svg"])
+        assert "RESULT: SAME" in capsys.readouterr().out
+
+    with mock.patch.object(
+        show,
+        "_raster_svg",
+        return_value=(
+            None,
+            "SVG rasterization unavailable (rsvg-convert unavailable; convert unavailable)",
+        ),
+    ):
+        (sub / "plate.svg").write_text(ref_svg)
+        show.cmd_file(["plate.svg"])
+        assert "RESULT: SAME" in capsys.readouterr().out
+
+
+def test_qa14_nested_use_svg_exceeds_openscad_limit(tmp_path: Path) -> None:
+    svg_bytes = replay._make_nested_use_svg()
+    svg_text = svg_bytes.decode("utf-8")
+    assert 'id="g17"' in svg_text and 'href="#g17"' in svg_text
+    assert len(svg_bytes) < 8192
+
+    # Candidate that ignores the default svg-use limit (writing out_default.svg when gold did not)
+    # MUST fail check_svg_use even if both exit 0.
+    gold = tmp_path / "gold.sh"
+    gold.write_text(
+        '#!/bin/sh\nout=""\nunlim=0\ndbg=0\nwhile [ $# -gt 0 ]; do\n'
+        '  case "$1" in\n    --debug) dbg=1; shift 2 ;;\n    --import-unlimit=svg-use) unlim=1; shift ;;\n    -o) out="$2"; shift 2 ;;\n    *) shift ;;\n  esac\n'
+        'done\n[ "$dbg" = 1 ] && echo "DEBUG: csg" >&2\n'
+        'case "$out" in\n  *.csg) echo "cube(10);" > "$out" ;;\n'
+        '  *.svg) [ "$unlim" = 1 ] && printf \'<svg xmlns="http://www.w3.org/2000/svg" width="2mm" height="2mm" viewBox="0 0 2 2"><rect width="2" height="2"/></svg>\' > "$out" ;;\n'
+        "esac\nexit 0\n"
+    )
+    gold.chmod(0o755)
+    cand_no_limit = tmp_path / "cand_no_limit.sh"
+    cand_no_limit.write_text(
+        '#!/bin/sh\nout=""\ndbg=0\nwhile [ $# -gt 0 ]; do\n'
+        '  case "$1" in\n    --debug) dbg=1; shift 2 ;;\n    -o) out="$2"; shift 2 ;;\n    *) shift ;;\n  esac\n'
+        'done\n[ "$dbg" = 1 ] && echo "DEBUG: csg" >&2\n'
+        'case "$out" in\n  *.csg) echo "cube(10);" > "$out" ;;\n'
+        '  *.svg) printf \'<svg xmlns="http://www.w3.org/2000/svg" width="2mm" height="2mm" viewBox="0 0 2 2"><rect width="2" height="2"/></svg>\' > "$out" ;;\n'
+        "esac\nexit 0\n"
+    )
+    cand_no_limit.chmod(0o755)
+
+    recs_ok = replay.run_live_gold_checks(str(gold), str(gold), uid=0)
+    assert len(recs_ok) == 2 and all(s["ok"] for r in recs_ok for s in r["steps"])
+
+    recs_bad = replay.run_live_gold_checks(str(gold), str(cand_no_limit), uid=0)
+    svg_rec = [r for r in recs_bad if r["name"] == "live-import-unlimit-svg-use"][0]
+    assert svg_rec["steps"][0]["ok"] is False
+    assert "no-file:out_default.svg" in svg_rec["steps"][0]["checks"]
+
+
+def test_qa11_scoped_timestamp_and_exact_scad_editor_text() -> None:
+    # Quoted ECHO strings and .scad comments/variables must NEVER have timestamp normalized
+    assert (
+        compare.cmp_text(b'ECHO: "timestamp = 12"\n', b'ECHO: "timestamp = 99"\n')[0]
+        is False
+    )
+    assert (
+        compare.compare(
+            "messages.txt", b'ECHO: "timestamp = 12"\n', b'ECHO: "timestamp = 99"\n'
+        )[0]
+        is False
+    )
+    assert (
+        compare.compare("a.scad", b"// timestamp = 3\n", b"// timestamp = 7\n")[0]
+        is False
+    )
+    assert (
+        compare.compare("a.scad", b"/* timestamp = 3 */\n", b"/* timestamp = 7 */\n")[0]
+        is False
+    )
+    assert (
+        compare.compare("a.scad", b"timestamp = 3;\n", b"timestamp = 7;\n")[0] is False
+    )
+    assert (
+        compare.compare(
+            "a.scad",
+            b'import(file = "a.stl", timestamp = 3);\n',
+            b'import(file = "a.stl", timestamp = 7);\n',
+        )[0]
+        is False
+    )
+    assert (
+        compare.compare(
+            "a.csg",
+            b'// import(file = "a.stl", timestamp = 3);\n',
+            b'// import(file = "a.stl", timestamp = 7);\n',
+        )[0]
+        is False
+    )
+    assert (
+        compare.compare(
+            "a.csg",
+            b'echo("timestamp = 12");\n',
+            b'echo("timestamp = 99");\n',
+        )[0]
+        is False
+    )
+    assert (
+        compare.compare(
+            "a.csg",
+            b'import(file = "timestamp = 12", timestamp = 1700000001);\n',
+            b'import(file = "timestamp = 99", timestamp = 1700000999);\n',
+        )[0]
+        is False
+    )
+
+    # Genuine OpenSCAD import()/surface() CSG/AST dumps DO normalize timestamp outside strings/comments
+    assert (
+        compare.compare(
+            "a.csg",
+            b'import(file = "a.stl", center = false, timestamp = 1700000001);\n',
+            b'import(file = "a.stl", center = false, timestamp = 1700000999);\n',
+        )[0]
+        is True
+    )
+    assert (
+        compare.compare(
+            "a.csg",
+            b'surface(file = "h.dat", center = false, invert = false, timestamp = 1700000001);\n',
+            b'surface(file = "h.dat", center = false, invert = false, timestamp = -1);\n',
+        )[0]
+        is True
+    )
+    assert (
+        compare.compare(
+            "csg-tree.txt",
+            b'import(file = "timestamp = 12", timestamp = 1700000001);\n',
+            b'import(file = "timestamp = 12", timestamp = 1700000999);\n',
+        )[0]
+        is True
+    )
+
+    # No fuzzy numeric equivalence (1 vs 1.0) on .scad or editor .txt captures
+    assert compare.compare("a.scad", b"width = 1;\n", b"width = 1.0;\n")[0] is False
+    assert compare.compare("typed.txt", b"width = 1;\n", b"width = 1.0;\n")[0] is False
+    assert compare.compare("editor.txt", b"width = 1;\n", b"width = 1.0;\n")[0] is False
+    assert (
+        compare.compare("reloaded.txt", b"width = 1;\n", b"width = 1.0;\n")[0] is False
+    )
+    # Computed float captures still tolerate tiny float jitter
+    assert compare.compare("messages.txt", b"ECHO: -3.8e-17\n", b"ECHO: 0\n")[0] is True
+    assert (
+        compare.compare("top-vpr.txt", b"[0, 0, -1e-16]\n", b"[0, 0, 0]\n")[0] is True
+    )
+
+
+def test_qa12_summary_json_preserves_and_validates_required_sections() -> None:
+    import record
+
+    gold_full = {
+        "time": {"time": "0:00:00.012", "total": 0.012, "milliseconds": 12},
+        "cache": {"geometry_cache": {"size": 1, "bytes": 100}},
+        "geometry": {"dimensions": 3, "simple": True, "vertices": 8, "facets": 12},
+        "bounding_box": {"min": [0, 0, 0], "max": [10, 10, 10]},
+    }
+    cand_ok = {
+        "time": {"time": "0:00:01.250", "total": 1.25, "milliseconds": 250},
+        "cache": {"geometry_cache": {"size": 4, "bytes": 4096}},
+        "geometry": {"dimensions": 3, "simple": True, "vertices": 24, "facets": 44},
+        "bounding_box": {"min": [0, 0, 0], "max": [10, 10, 10]},
+    }
+    assert compare.cmp_json(gold_full, cand_ok) is True
+
+    # Missing required sections or geometry counts MUST fail
+    for missing_key in ("time", "cache", "geometry", "bounding_box"):
+        cand_missing = {k: v for k, v in cand_ok.items() if k != missing_key}
+        assert compare.cmp_json(gold_full, cand_missing) is False, missing_key
+    assert (
+        compare.cmp_json(
+            gold_full,
+            {**cand_ok, "geometry": {"dimensions": 3, "simple": True, "facets": 44}},
+        )
+        is False
+    )
+    assert (
+        compare.cmp_json(
+            gold_full,
+            {**cand_ok, "geometry": {"dimensions": 3, "simple": True, "vertices": 24}},
+        )
+        is False
+    )
+
+    # Wrong types, empty sections, negative numbers, bools, and non-int counts MUST fail
+    bad_variants = [
+        {**cand_ok, "time": {}},
+        {**cand_ok, "time": "0.1s"},
+        {**cand_ok, "time": {"time": "0:00:00.012", "total": -1, "milliseconds": 12}},
+        {**cand_ok, "time": {"time": "0:00:00.012", "total": True, "milliseconds": 12}},
+        {**cand_ok, "cache": {}},
+        {**cand_ok, "cache": {"geometry_cache": {"size": 1, "bytes": -5}}},
+        {**cand_ok, "cache": {"geometry_cache": {"size": True, "bytes": 10}}},
+        {**cand_ok, "geometry": {**cand_ok["geometry"], "vertices": -1}},
+        {**cand_ok, "geometry": {**cand_ok["geometry"], "vertices": True}},
+        {**cand_ok, "geometry": {**cand_ok["geometry"], "vertices": 8.5}},
+        {**cand_ok, "geometry": {**cand_ok["geometry"], "facets": "12"}},
+    ]
+    for bad in bad_variants:
+        assert compare.cmp_json(gold_full, bad) is False, bad
+
+    # record.normalise preserves 'time' with canonical sentinel and is idempotent
+    norm1 = record.normalise(json.dumps(gold_full).encode(), "sum.json", lambda s: s)
+    norm2 = record.normalise(norm1, "sum.json", lambda s: s)
+    assert norm1 == norm2
+    parsed_norm = json.loads(norm1)
+    assert parsed_norm["time"] == {
+        "time": "<VOLATILE_TIME>",
+        "total": "<VOLATILE_TIME>",
+        "milliseconds": "<VOLATILE_TIME>",
+    }
+    assert compare.cmp_json(parsed_norm, cand_ok) is True
+    assert (
+        compare.cmp_json(parsed_norm, {k: v for k, v in cand_ok.items() if k != "time"})
+        is False
+    )
+
+    # Legacy recorded gold summaries (where older record.py stripped 'time') stay compatible
+    legacy_gold_all = {k: v for k, v in gold_full.items() if k != "time"}
+    assert compare.cmp_json(legacy_gold_all, cand_ok) is True
+    assert compare.cmp_json(legacy_gold_all, parsed_norm) is True
+    assert (
+        compare.cmp_json(legacy_gold_all, {**cand_ok, "time": {"total": -1}}) is False
+    )
+    assert (
+        compare.cmp_json(
+            legacy_gold_all, {k: v for k, v in cand_ok.items() if k != "cache"}
+        )
+        is False
+    )
+    assert compare.cmp_json({}, {"time": {"total": 0.1}}) is True
+    assert compare.cmp_json({}, {"time": {"total": "<VOLATILE_TIME>"}}) is True
+    assert compare.cmp_json({}, {"time": {}}) is False
+    assert compare.cmp_json({}, {"cache": {"x": 1}}) is False

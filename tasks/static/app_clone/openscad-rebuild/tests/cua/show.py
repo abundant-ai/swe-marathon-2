@@ -19,7 +19,7 @@ subcommand prints the submission's side, the reference's side and a RESULT line.
   show pdf PATH               page count and page size of a PDF from each program
   show zip PATH MEMBER [LINES]  first lines of one member of a zip (3MF) from each program
   show grep TEXT PATH         lines containing TEXT in a file from each program
-  show conf [TEXT]            each program's settings file (lines containing TEXT)
+  show conf [TEXT]            each program's settings file (lines containing TEXT, case-insensitive)
   show procs                  how many processes of each program are running
 
 PATH is relative to the working folders /cua/sub and /cua/ref. Submission-side enumeration and
@@ -114,6 +114,36 @@ SVG_DIM_RE = re.compile(
 )
 SVG_DRAW_TAGS = frozenset(
     {"path", "polygon", "polyline", "rect", "circle", "ellipse", "line"}
+)
+SVG_NON_RENDER_TAGS = frozenset(
+    {
+        "defs",
+        "clippath",
+        "mask",
+        "pattern",
+        "symbol",
+        "marker",
+        "metadata",
+        "title",
+        "desc",
+        "style",
+        "script",
+    }
+)
+SVG_STYLE_KEYS = frozenset(
+    {
+        "display",
+        "visibility",
+        "opacity",
+        "fill",
+        "stroke",
+        "fill-opacity",
+        "stroke-opacity",
+        "stroke-width",
+    }
+)
+SVG_RGBA_ALPHA_RE = re.compile(
+    r"^(?:rgba|hsla)\s*\([^,]+,[^,]+,[^,]+,\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*(%?)\s*\)$"
 )
 SVG_PATH_TOKEN_RE = re.compile(
     r"[MmLlHhVvCcSsQqTtAaZz]|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?"
@@ -1359,8 +1389,276 @@ def _parse_svg_dim(raw: str | None) -> tuple[float | None, str | None]:
     return val, unit
 
 
+def _svg_style_map(el: ET.Element) -> dict[str, str]:
+    """Combine presentation attributes and inline CSS style declarations (style wins)."""
+    out: dict[str, str] = {}
+    for k, v in el.attrib.items():
+        lk = k.split("}", 1)[-1].strip().lower()
+        if lk in SVG_STYLE_KEYS:
+            out[lk] = v.strip().lower()
+    raw_style = el.attrib.get("style", "")
+    if raw_style:
+        for decl in raw_style.split(";"):
+            if ":" not in decl:
+                continue
+            k, v = decl.split(":", 1)
+            lk = k.strip().lower()
+            if lk in SVG_STYLE_KEYS:
+                val = v.strip().lower()
+                if val.endswith("!important"):
+                    val = val[: -len("!important")].strip()
+                out[lk] = val
+    return out
+
+
+def _svg_parse_opacity(raw: str | None) -> float:
+    if raw is None or raw in ("", "inherit"):
+        return 1.0
+    s = raw.strip()
+    is_pct = s.endswith("%")
+    if is_pct:
+        s = s[:-1].strip()
+    try:
+        v = float(s)
+    except ValueError:
+        return 1.0
+    if not math.isfinite(v):
+        return 1.0
+    if is_pct:
+        v /= 100.0
+    return max(0.0, min(1.0, v))
+
+
+def _svg_parse_stroke_width(raw: str | None) -> float:
+    if raw is None or raw in ("", "inherit"):
+        return 1.0
+    v, _ = _parse_svg_dim(raw)
+    return v if v is not None else 1.0
+
+
+def _svg_paint_is_invisible(val: str) -> bool:
+    if val in ("none", "transparent"):
+        return True
+    m = SVG_RGBA_ALPHA_RE.match(val)
+    if m:
+        try:
+            a = float(m.group(1))
+            if math.isfinite(a) and a <= 0.0:
+                return True
+        except ValueError:
+            pass
+    return False
+
+
+def _svg_count_visible_elements(root: ET.Element) -> tuple[int, int]:
+    """Count visible painted vector shapes and visible <image> elements respecting SVG display/visibility/opacity/paint."""
+    id_map: dict[str, ET.Element] = {}
+    for el in root.iter():
+        eid = el.attrib.get("id") or el.attrib.get(
+            "{http://www.w3.org/XML/1998/namespace}id"
+        )
+        if eid and eid not in id_map:
+            id_map[eid] = el
+
+    init_state = {
+        "visibility": "visible",
+        "opacity": 1.0,
+        "fill": "black",
+        "stroke": "none",
+        "fill-opacity": 1.0,
+        "stroke-opacity": 1.0,
+        "stroke-width": 1.0,
+    }
+
+    def _walk(
+        el: ET.Element, state: dict, active_uses: frozenset[str]
+    ) -> tuple[int, int]:
+        tag = _ltag(el)
+        if tag in SVG_NON_RENDER_TAGS:
+            return 0, 0
+        st = _svg_style_map(el)
+        if st.get("display") == "none":
+            return 0, 0
+        nxt = dict(state)
+        vis = st.get("visibility")
+        if vis and vis != "inherit":
+            nxt["visibility"] = vis
+        op = _svg_parse_opacity(st.get("opacity"))
+        nxt["opacity"] = state["opacity"] * op
+        if nxt["opacity"] <= 0.0:
+            return 0, 0
+        for key in ("fill", "stroke"):
+            val = st.get(key)
+            if val and val != "inherit":
+                nxt[key] = val
+        for key in ("fill-opacity", "stroke-opacity"):
+            val = st.get(key)
+            if val and val != "inherit":
+                nxt[key] = _svg_parse_opacity(val)
+        sw = st.get("stroke-width")
+        if sw and sw != "inherit":
+            nxt["stroke-width"] = _svg_parse_stroke_width(sw)
+
+        if tag == "use":
+            href = (
+                el.attrib.get("href")
+                or el.attrib.get("{http://www.w3.org/1999/xlink}href")
+                or ""
+            ).strip()
+            if href.startswith("#"):
+                tid = href[1:]
+                target = id_map.get(tid)
+                if (
+                    target is not None
+                    and tid not in active_uses
+                    and len(active_uses) < 16
+                ):
+                    return _walk(target, nxt, active_uses | {tid})
+            return 0, 0
+
+        draws = 0
+        imgs = 0
+        visible = nxt["visibility"] not in ("hidden", "collapse")
+        if visible:
+            if tag == "image":
+                imgs += 1
+            elif tag in SVG_DRAW_TAGS and _svg_el_has_geometry(el):
+                has_fill = (
+                    tag != "line"
+                    and not _svg_paint_is_invisible(nxt["fill"])
+                    and nxt["fill-opacity"] > 0.0
+                )
+                has_stroke = (
+                    not _svg_paint_is_invisible(nxt["stroke"])
+                    and nxt["stroke-opacity"] > 0.0
+                    and nxt["stroke-width"] > 0.0
+                )
+                if has_fill or has_stroke:
+                    draws += 1
+        for child in el:
+            cd, ci = _walk(child, nxt, active_uses)
+            draws += cd
+            imgs += ci
+        return draws, imgs
+
+    return _walk(root, init_state, frozenset())
+
+
+def _raster_svg(data: bytes, width: int = 600) -> tuple[bytes | None, str]:
+    """Rasterize an SVG to transparent RGBA PNG bytes via rsvg-convert (or ImageMagick convert fallback)."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as td:
+        src = os.path.join(td, "in.svg")
+        out_png = os.path.join(td, "out.png")
+        with open(src, "wb") as f:
+            f.write(data)
+        errs: list[str] = []
+        found_tool = False
+        for tool, cmd in (
+            ("rsvg-convert", ["rsvg-convert", "-w", str(width), "-o", out_png, src]),
+            (
+                "convert",
+                [
+                    "convert",
+                    "-background",
+                    "none",
+                    src,
+                    "-resize",
+                    f"{width}x",
+                    f"PNG32:{out_png}",
+                ],
+            ),
+        ):
+            try:
+                p = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    timeout=30,
+                    check=False,
+                )
+            except FileNotFoundError:
+                errs.append(f"{tool} unavailable")
+                continue
+            except (OSError, subprocess.TimeoutExpired) as e:
+                found_tool = True
+                errs.append(f"{tool} failed: {e}")
+                continue
+            found_tool = True
+            if p.returncode == 0 and os.path.isfile(out_png):
+                with open(out_png, "rb") as f:
+                    return f.read(), ""
+            err_msg = p.stderr.decode("utf-8", errors="replace").strip()[:120]
+            errs.append(
+                f"{tool} exit {p.returncode}" + (f": {err_msg}" if err_msg else "")
+            )
+        status = "unavailable" if not found_tool else "failed"
+        return None, f"SVG rasterization {status} ({'; '.join(errs)})"
+
+
+def _compare_svg_rasters(
+    sub_png: bytes,
+    ref_png: bytes,
+    *,
+    iou_min: float = 0.90,
+    col_max: float = 0.10,
+    size_tol: float = 0.05,
+) -> tuple[bool, str]:
+    """Compare two transparent RGBA rasterizations of SVGs, requiring nonblank reference and matching silhouette/appearance."""
+    sub_rgba, _sf, sub_info = decode_png(sub_png)
+    ref_rgba, _rf, ref_info = decode_png(ref_png)
+    if sub_rgba is None or ref_rgba is None:
+        return False, f"raster decode failed (sub={sub_info}; ref={ref_info})"
+    try:
+        import numpy as np
+        from PIL import Image
+    except ImportError:
+        return True, "raster comparison skipped (PIL/numpy unavailable)"
+
+    sw, sh = sub_rgba.size
+    rw, rh = ref_rgba.size
+    resized_note = ""
+    if (sw, sh) != (rw, rh):
+        if (
+            rw == 0
+            or rh == 0
+            or abs(sw - rw) / rw > size_tol
+            or abs(sh - rh) / rh > size_tol
+        ):
+            return False, f"raster dimensions differ: {sw}x{sh} vs {rw}x{rh}"
+        sub_cmp = sub_rgba.resize((rw, rh), Image.Resampling.LANCZOS)
+        resized_note = f" (resized {sw}x{sh}->{rw}x{rh})"
+    else:
+        sub_cmp = sub_rgba
+
+    sub_alpha = np.asarray(sub_cmp, dtype=int)[:, :, 3]
+    ref_alpha = np.asarray(ref_rgba, dtype=int)[:, :, 3]
+    sub_fg = sub_alpha > 16
+    ref_fg = ref_alpha > 16
+    if not ref_fg.any():
+        return False, "reference SVG rendered blank (0 foreground pixels)"
+    if not sub_fg.any():
+        return (
+            False,
+            f"submission SVG rendered blank while reference has {int(ref_fg.sum())} foreground pixels",
+        )
+    union = sub_fg | ref_fg
+    iou = float((sub_fg & ref_fg).sum()) / float(union.sum())
+    sub_rgb = np.asarray(_composite_rgb(sub_cmp, (128, 128, 128, 255)), dtype=int)
+    ref_rgb = np.asarray(_composite_rgb(ref_rgba, (128, 128, 128, 255)), dtype=int)
+    col = float(np.abs(sub_rgb - ref_rgb)[union].mean()) / 255.0
+    ok = iou >= iou_min and col <= col_max
+    return (
+        ok,
+        (
+            f"rendered fg_iou={iou:.4f} (min {iou_min:.2f}), colour_diff={col:.3f} (max {col_max:.2f}), "
+            f"fg={int(sub_fg.sum())} vs {int(ref_fg.sum())} px{resized_note}"
+        ),
+    )
+
+
 def inspect_svg(data: bytes) -> dict:
-    """Parse SVG root physical dimensions, viewBox, and drawable vector element counts."""
+    """Parse SVG root physical dimensions, viewBox, and visible painted vector element counts."""
     txt = text_of(data)
     if txt is None:
         return {"ok": False, "error": "SVG is binary/unreadable"}
@@ -1388,7 +1686,7 @@ def inspect_svg(data: bytes) -> dict:
                     vb = vals
             except ValueError:
                 vb = None
-    draw_count = sum(1 for el in root.iter() if _svg_el_has_geometry(el))
+    draw_count, image_count = _svg_count_visible_elements(root)
     return {
         "ok": True,
         "width_raw": w_raw,
@@ -1398,10 +1696,19 @@ def inspect_svg(data: bytes) -> dict:
         "viewBox": vb,
         "viewBox_raw": vb_raw,
         "drawable": draw_count,
+        "images": image_count,
+        "_data": data,
     }
 
 
-def _svg_matches(ms: dict, mr: dict, tol: float = 1e-3) -> tuple[bool, str]:
+def _svg_matches(
+    ms: dict,
+    mr: dict,
+    tol: float = 1e-3,
+    *,
+    sub_data: bytes | None = None,
+    ref_data: bytes | None = None,
+) -> tuple[bool, str]:
     for axis in ("width", "height"):
         sv, su = ms[axis]
         rv, ru = mr[axis]
@@ -1427,16 +1734,42 @@ def _svg_matches(ms: dict, mr: dict, tol: float = 1e-3) -> tuple[bool, str]:
                 False,
                 f"SVG viewBox differs: {ms['viewBox_raw']!r} vs {mr['viewBox_raw']!r}",
             )
+    if mr.get("images", 0) == 0 and ms.get("images", 0) > 0:
+        return (
+            False,
+            "SVG contains embedded raster <image> where reference is vector-only",
+        )
     if (ms["drawable"] > 0) != (mr["drawable"] > 0):
         return (
             False,
             f"SVG drawable count mismatch: {ms['drawable']} vs {mr['drawable']}",
         )
+    if mr["drawable"] == 0:
+        return False, "reference SVG has no visible painted geometry"
+
+    s_bytes = sub_data if sub_data is not None else ms.get("_data")
+    r_bytes = ref_data if ref_data is not None else mr.get("_data")
+    raster_note = ""
+    if isinstance(s_bytes, bytes) and isinstance(r_bytes, bytes):
+        png_sub, err_sub = _raster_svg(s_bytes)
+        png_ref, err_ref = _raster_svg(r_bytes)
+        if png_sub is not None and png_ref is not None:
+            ok_r, det_r = _compare_svg_rasters(png_sub, png_ref)
+            if not ok_r:
+                return False, f"SVG rendered appearance mismatch: {det_r}"
+            raster_note = f"; {det_r}"
+        elif png_ref is not None and png_sub is None:
+            return False, f"submission SVG failed to rasterize: {err_sub}"
+        elif png_ref is None and "unavailable" not in err_ref:
+            return False, f"reference SVG failed to rasterize: {err_ref}"
+        elif err_sub or err_ref:
+            raster_note = f"; raster skipped ({err_ref or err_sub})"
+
     return (
         True,
         (
             f"SVG dimensions/viewBox match (width={ms['width_raw']!r}, height={ms['height_raw']!r}, "
-            f"viewBox={ms['viewBox_raw']!r}, drawable={ms['drawable']})"
+            f"viewBox={ms['viewBox_raw']!r}, drawable={ms['drawable']}{raster_note})"
         ),
     )
 
@@ -2413,7 +2746,7 @@ def cmd_file(args: list[str]) -> None:
         if not ms["ok"] or not mr["ok"]:
             result(False, "(invalid SVG)")
             return
-        ok_s, sdetail = _svg_matches(ms, mr)
+        ok_s, sdetail = _svg_matches(ms, mr, sub_data=datas[0], ref_data=datas[1])
         result(ok_s, f"({sdetail})")
         return
     if ext == "dxf":
@@ -2819,12 +3152,17 @@ def cmd_grep(args: list[str]) -> None:
 
 def cmd_conf(args: list[str]) -> None:
     needle = args[0] if args else ""
+    needle_cf = needle.casefold()
     found = []
     for name, _root, home, _disp in SIDES:
         data, info, _sha = read_side(name, home, CONF)
         print(f"--- {name} settings: {info}")
         t = text_of(data) if data is not None else None
-        hits = sorted(ln[:200] for ln in (t or "").splitlines() if needle in ln)
+        hits = sorted(
+            ln[:200]
+            for ln in (t or "").splitlines()
+            if not needle_cf or needle_cf in ln.casefold()
+        )
         print("\n".join(hits[:40]) or "(nothing)")
         found.append(hits)
     result(found[0] == found[1] and bool(found[0]), "(the listed lines)")
