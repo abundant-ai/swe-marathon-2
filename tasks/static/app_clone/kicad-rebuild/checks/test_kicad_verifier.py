@@ -7883,12 +7883,12 @@ def _build_schematic_semantics_pdf(
         next_id += 1
 
     if include_popups:
-        targets: list[tuple[list[str], str, str]] = [
-            (p1_annots, "R1", PS.ROOT_MPN_VALUE)
+        targets: list[tuple[list[str], str, str, str]] = [
+            (p1_annots, "R1", "10k", PS.ROOT_MPN_VALUE)
         ]
         if include_sub_popup:
-            targets.append((p2_annots, "R2", PS.SUB_MPN_VALUE))
-        for annot_list, ref, mpn in targets:
+            targets.append((p2_annots, "R2", "4.7k", PS.SUB_MPN_VALUE))
+        for annot_list, ref, val, mpn in targets:
             if nm_only_popup:
                 objs[next_id] = (
                     f"<< /Type /Annot /Subtype /Text /Rect {sym_rect} "
@@ -7897,7 +7897,7 @@ def _build_schematic_semantics_pdf(
             elif popup_style == "freetext":
                 objs[next_id] = (
                     f"<< /Type /Annot /Subtype /FreeText /Rect {sym_rect} "
-                    f"/Contents (MPN: {mpn}) >>"
+                    f"/Contents (Reference: {ref}\\nValue: {val}\\nFootprint: {PS.FOOTPRINT_VALUE}\\nMPN: {mpn}) >>"
                 ).encode("latin-1")
             elif popup_style == "inert_js":
                 objs[next_id] = (
@@ -7925,7 +7925,10 @@ def _build_schematic_semantics_pdf(
                     + b") >> >>"
                 )
             elif popup_style == "aa_mouseup":
-                js_code = f'app.alert("Reference: {ref} MPN: {mpn}");'.encode("latin-1")
+                js_code = (
+                    f'app.alert("Reference: {ref}\\nValue: {val}\\n'
+                    f'Footprint: {PS.FOOTPRINT_VALUE}\\nMPN: {mpn}");'
+                ).encode("latin-1")
                 objs[next_id] = (
                     f"<< /Type /Annot /Subtype /Widget /Rect {sym_rect} ".encode(
                         "ascii"
@@ -7936,8 +7939,8 @@ def _build_schematic_semantics_pdf(
                 )
             elif popup_style == "js":
                 js_code = (
-                    f'app.popUpMenu("Reference: {ref}", "MPN: {mpn}", '
-                    f'"Footprint: {PS.FOOTPRINT_VALUE}");'
+                    f'app.popUpMenu("Reference = {ref}", "Value = {val}", '
+                    f'"Footprint = {PS.FOOTPRINT_VALUE}", "MPN = {mpn}");'
                 ).encode("latin-1")
                 objs[next_id] = (
                     f"<< /Type /Annot /Subtype /Link /Rect {sym_rect} ".encode("ascii")
@@ -7948,7 +7951,8 @@ def _build_schematic_semantics_pdf(
             else:
                 objs[next_id] = (
                     f"<< /Type /Annot /Subtype /Text /Rect {sym_rect} "
-                    f"/T ({ref}) /Contents (MPN: {mpn}) >>"
+                    f"/T ({ref}) /Contents (Reference: {ref}\\nValue: {val}\\n"
+                    f"Footprint: {PS.FOOTPRINT_VALUE}\\nMPN: {mpn}) >>"
                 ).encode("latin-1")
             annot_list.append(f"{next_id} 0 R")
             next_id += 1
@@ -9261,8 +9265,10 @@ def test_step_topology_bijection_rejects_collapsed_vertices_and_cycles():
 
 
 def test_aud06_lock_warning_suppressed_only_on_stderr_for_valid_diagnostic():
-    """AUD-06: Lock-file warning suppression must apply ONLY on stderr and ONLY to KiCad's
-    transient `Invalid lock file '<path>'.` warning, never stdout or arbitrary text."""
+    """AUD-06 & coverage/lock-diagnostics: Lock-file warning suppression applies ONLY on
+    stderr when the reference stream itself exhibits the transient `Warning: Invalid lock
+    file '...'` diagnostic (or `allow_lock_warning=True`); unexpected lock-file warnings or
+    `Error:` lines on empty stderr MUST FAIL."""
     # Probe #4: arbitrary line starting with "Invalid lock file" fails on BOTH stdout and stderr.
     assert C.compare_stream("", "Invalid lock file extra\n", "/ref", "/got") is not None
     assert (
@@ -9273,14 +9279,30 @@ def test_aud06_lock_warning_suppressed_only_on_stderr_for_valid_diagnostic():
     )
 
     real_warn = "12:34:56: Warning: Invalid lock file '/tmp/run/~proj.lck'.\n"
-    # On stdout, even the real lock warning format must NOT be suppressed.
-    assert C.compare_stream("", real_warn, "/ref", "/got", stream="stdout") is not None
-    # On stderr, the genuine transient lock warning IS suppressed.
-    assert C.compare_stream("", real_warn, "/ref", "/got", stream="stderr") is None
+    err_line = "Error: Invalid lock file 'example.lck'.\n"
+    # On clean empty stderr, unexpected Warning OR Error lock diagnostics MUST FAIL.
+    assert C.compare_stream("", real_warn, "/ref", "/got", stream="stderr") is not None
+    assert C.compare_stream("", err_line, "/ref", "/got", stream="stderr") is not None
+    # Error: is NEVER stripped even when allow_lock_warning=True.
     assert (
         C.compare_stream(
-            "Done\n",
+            "",
+            err_line,
+            "/ref",
+            "/got",
+            stream="stderr",
+            allow_lock_warning=True,
+        )
+        is not None
+    )
+    # On stdout, even the genuine lock warning format is NEVER suppressed.
+    assert C.compare_stream(real_warn, "", "/ref", "/got", stream="stdout") is not None
+    # On stderr when reference itself had the transient Warning, it IS suppressed.
+    assert C.compare_stream(real_warn, "", "/ref", "/got", stream="stderr") is None
+    assert (
+        C.compare_stream(
             "Invalid lock file '/ref/~proj.lck'\nDone\n",
+            "Done\n",
             "/ref",
             "/got",
             stream="stderr",
@@ -9529,8 +9551,14 @@ def test_pdf_semantics_doc_js_wrapper_and_default_failure_isolation(
         ]
         return _finalize_classic_pdf(objs, root=1, info=9)
 
-    r1_call = f'ShM([["Reference = R1"], ["MPN = {PS.ROOT_MPN_VALUE}"]]);'.encode()
-    r2_call = f'ShM([["Reference = R2"], ["MPN = {PS.SUB_MPN_VALUE}"]]);'.encode()
+    r1_call = (
+        f'ShM([["Reference = R1"], ["Value = 10k"], '
+        f'["Footprint = {PS.FOOTPRINT_VALUE}"], ["MPN = {PS.ROOT_MPN_VALUE}"]]);'
+    ).encode()
+    r2_call = (
+        f'ShM([["Reference = R2"], ["Value = 4.7k"], '
+        f'["Footprint = {PS.FOOTPRINT_VALUE}"], ["MPN = {PS.SUB_MPN_VALUE}"]]);'
+    ).encode()
     kicad_shm = b"function ShM(a) { app.popUpMenuEx.apply(app, a); }"
     inert_shm = b"function ShM(a) { return a; }"
 
@@ -9783,50 +9811,47 @@ def test_aud10_glb_interleaved_strided_vertex_rounding():
 
 
 def test_unscoped_render_progress_rejected_on_non_render_commands():
-    """coverage/unscoped-progress: `Rendering: 87 %` must NOT be stripped on unrelated
-    commands (e.g. `version`, `help`, `sch erc`) when the reference stream is empty,
-    while still being allowed for `pcb render` invocations."""
-    # Unrelated / unscoped invocations with empty reference stderr/stdout -> MUST FAIL.
-    assert C.compare_stream("", "Rendering: 87 %\n", "/ref", "/got") is not None
-    assert (
-        C.compare_stream(
-            "", "Rendering: 87 %\n", "/ref", "/got", stream="stderr", argv=["version"]
+    """coverage/unscoped-progress: `Rendering: ... %` must ONLY be stripped when the
+    reference stream itself contains a valid 0..100 % progress line (never on empty stderr,
+    `pcb render --help`, failed `pcb render`, or unrelated commands), and percentages > 100
+    must never be stripped."""
+    # Empty reference stream -> MUST FAIL even for `pcb render` stderr, help, or other commands.
+    for argv in (
+        None,
+        ["version"],
+        ["sch", "erc", "a.kicad_sch"],
+        ["pcb", "render", "--help"],
+        ["pcb", "render", "-o", "out.png", "board.kicad_pcb"],
+    ):
+        assert (
+            C.compare_stream(
+                "", "Rendering: 87 %\n", "/ref", "/got", stream="stderr", argv=argv
+            )
+            is not None
         )
-        is not None
-    )
+
+    # Percentages > 100 must NOT be stripped even when reference has valid progress lines.
     assert (
         C.compare_stream(
-            "",
-            "Rendering: 87 %\n",
+            "Rendering: 100 %\nDone\n",
+            "Rendering: 150 %\nDone\n",
             "/ref",
             "/got",
-            stream="stderr",
-            argv=["sch", "erc", "a.kicad_sch"],
+            stream="stdout",
+            argv=["pcb", "render", "-o", "out.png", "board.kicad_pcb"],
         )
         is not None
     )
 
-    # `pcb render` invocation -> progress lines allowed on stdout/stderr.
+    # Reference stream containing valid 0..100 % progress line -> variable progress count passes.
     assert (
         C.compare_stream(
-            "",
-            "Rendering: 87 %\n",
-            "/ref",
-            "/got",
-            stream="stderr",
-            argv=["pcb", "render", "-o", "out.png", "board.kicad_pcb"],
-        )
-        is None
-    )
-    # Reference stream itself containing progress lines (e.g. jobset render) -> allowed.
-    assert (
-        C.compare_stream(
-            "Rendering: 10 %\nDone\n",
-            "Rendering: 95 %\nDone\n",
+            "Rendering: 100 %\nDone\n",
+            "Rendering: 0 %\nRendering: 50 %\nRendering: 100 %\nDone\n",
             "/ref",
             "/got",
             stream="stdout",
-            argv=["jobset", "run", "a.kicad_jobset"],
+            argv=["pcb", "render", "-o", "out.png", "board.kicad_pcb"],
         )
         is None
     )
@@ -9864,7 +9889,7 @@ def test_pdf_hit_targets_tight_geometry_and_page_transforms():
             ),
             (
                 6,
-                f"<< /Type /Annot /Subtype /Link /Rect {r1_rect} /A << /S /JavaScript /JS (app.popUpMenuEx('MPN = {PS.ROOT_MPN_VALUE}');) >> >>".encode(),
+                f"<< /Type /Annot /Subtype /Link /Rect {r1_rect} /A << /S /JavaScript /JS (app.popUpMenuEx('Reference = R1', 'Value = 10k', 'Footprint = {PS.FOOTPRINT_VALUE}', 'MPN = {PS.ROOT_MPN_VALUE}');) >> >>".encode(),
             ),
             (
                 7,
@@ -9872,7 +9897,7 @@ def test_pdf_hit_targets_tight_geometry_and_page_transforms():
             ),
             (
                 8,
-                f"<< /Type /Annot /Subtype /Link /Rect {r2_rect} /A << /S /JavaScript /JS (app.popUpMenuEx('MPN = {PS.SUB_MPN_VALUE}');) >> >>".encode(),
+                f"<< /Type /Annot /Subtype /Link /Rect {r2_rect} /A << /S /JavaScript /JS (app.popUpMenuEx('Reference = R2', 'Value = 4.7k', 'Footprint = {PS.FOOTPRINT_VALUE}', 'MPN = {PS.SUB_MPN_VALUE}');) >> >>".encode(),
             ),
             (
                 9,
@@ -10073,3 +10098,250 @@ def test_dedicated_export_stream_and_file_delta_parity(tmp_path: Path, monkeypat
         res = SA.test_svg_alpha(ctx)
         assert res.status == "failed" and res.metrics["tests_passed"] == 0.0
         assert ctx.outcomes["svg_alpha/default_background"][expected_key][0] is False
+
+
+# ---------- v5-final QA Regression Tests (AUD-11..13, lock-diagnostics, pdf-popup-content) ----------
+
+
+def test_aud11_png_container_truncation_and_crc_validation(tmp_path: Path):
+    """AUD-11: PNG comparison must reject missing IEND (12-byte truncation), truncated IDAT
+    (20-byte truncation), and corrupt IDAT CRC before pixel comparison."""
+    from PIL import Image
+
+    p = tmp_path / "render.png"
+    Image.linear_gradient("L").convert("RGB").save(p)
+    ref = p.read_bytes()
+    assert C.compare_file(ref, str(p), "render.png", "/ref", "/run") is None
+
+    # 12-byte truncation (missing IEND), 20-byte truncation (truncated IDAT), 50-byte truncation.
+    for cut in (12, 20, 50):
+        p.write_bytes(ref[: len(ref) - cut])
+        assert C.compare_file(ref, str(p), "render.png", "/ref", "/run") is not None
+
+    # Corrupt IDAT CRC (flip last byte of first IDAT chunk's 4-byte CRC).
+    idat_pos = ref.find(b"IDAT")
+    assert idat_pos >= 4
+    idat_len = struct.unpack_from(">I", ref, idat_pos - 4)[0]
+    crc_last = idat_pos + 4 + idat_len + 3
+    bad_crc = bytearray(ref)
+    bad_crc[crc_last] ^= 0xFF
+    p.write_bytes(bytes(bad_crc))
+    assert C.compare_file(ref, str(p), "render.png", "/ref", "/run") is not None
+
+
+def test_aud12_image_exif_orientation_transposed_before_comparison(tmp_path: Path):
+    """AUD-12: EXIF orientation must be applied to both images before comparing displayed
+    dimensions and pixels, rejecting metadata-only rotations (orient 3 & 6) while accepting
+    inverse pixel rotation paired with compensating EXIF orientation."""
+    from PIL import Image
+
+    # Non-square asymmetric gradient so both orientation 3 (180°) and 6 (90° CW) are observable.
+    im = Image.linear_gradient("L").resize((120, 80)).convert("RGB")
+    p_jpg = tmp_path / "board.jpg"
+    im.save(p_jpg, quality=95)
+    ref_jpg = p_jpg.read_bytes()
+
+    # EXIF orientation 3 (180° displayed rotation) on unrotated pixels -> MUST FAIL.
+    ex3 = Image.Exif()
+    ex3[274] = 3
+    im.save(p_jpg, quality=95, exif=ex3)
+    assert C.compare_file(ref_jpg, str(p_jpg), "board.jpg", "/ref", "/run") is not None
+
+    # EXIF orientation 6 (90° CW displayed rotation -> swaps 120x80 to 80x120) -> MUST FAIL.
+    ex6 = Image.Exif()
+    ex6[274] = 6
+    im.save(p_jpg, quality=95, exif=ex6)
+    err6 = C.compare_file(ref_jpg, str(p_jpg), "board.jpg", "/ref", "/run")
+    assert err6 is not None and "120x80" in err6
+
+    # Baked 180° pixel rotation without EXIF -> MUST FAIL.
+    im.rotate(180).save(p_jpg, quality=95)
+    assert C.compare_file(ref_jpg, str(p_jpg), "board.jpg", "/ref", "/run") is not None
+
+    # Inverse 180° pixel rotation WITH compensating EXIF orientation 3 -> displays identically -> PASS!
+    im.rotate(180).save(p_jpg, quality=95, exif=ex3)
+    assert C.compare_file(ref_jpg, str(p_jpg), "board.jpg", "/ref", "/run") is None
+
+    # Same EXIF orientation 3 check on PNG container too!
+    p_png = tmp_path / "board.png"
+    im.save(p_png)
+    ref_png = p_png.read_bytes()
+    im.save(p_png, exif=ex3)
+    assert C.compare_file(ref_png, str(p_png), "board.png", "/ref", "/run") is not None
+    im.rotate(180).save(p_png, exif=ex3)
+    assert C.compare_file(ref_png, str(p_png), "board.png", "/ref", "/run") is None
+
+
+def test_pdf_popup_content_exact_fields_and_dedicated_lock_errors(
+    tmp_path: Path, monkeypatch
+):
+    """coverage/pdf-popup-content & coverage/lock-diagnostics:
+    1. Reject swapped R1/R2 popups, combined both-MPNs popups, missing Reference/Value/Footprint,
+       and remaining value-only ('Value: 10k') popups under `--exclude-pdf-property-popups`.
+    2. Reject `'Error: Invalid lock file ...'` on dedicated PDF and SVG stderr checks."""
+    from verifier.checks import test_pdf_semantics as PS
+    from verifier.checks import test_svg_alpha as SA
+
+    def _pdf_with_popups(r1_js: str | None, r2_js: str | None) -> bytes:
+        objs: list[tuple[int, bytes]] = [
+            (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+            (2, b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>"),
+        ]
+        p1_annots = ["5 0 R"]
+        p2_annots = ["6 0 R"]
+        objs.append(
+            (
+                5,
+                b"<< /Type /Annot /Subtype /Link /Rect [288 387 375 458] /Dest [4 0 R /FitB] >>",
+            )
+        )
+        objs.append(
+            (
+                6,
+                b"<< /Type /Annot /Subtype /Link /Rect [125 434 145 440] /Dest [3 0 R /FitB] >>",
+            )
+        )
+        nxt = 7
+        if r1_js is not None:
+            objs.append(
+                (
+                    nxt,
+                    f"<< /Type /Annot /Subtype /Link /Rect [170 414 191 438] /A << /S /JavaScript /JS ({r1_js}) >> >>".encode(),
+                )
+            )
+            p1_annots.append(f"{nxt} 0 R")
+            nxt += 1
+        if r2_js is not None:
+            objs.append(
+                (
+                    nxt,
+                    f"<< /Type /Annot /Subtype /Link /Rect [170 414 192 438] /A << /S /JavaScript /JS ({r2_js}) >> >>".encode(),
+                )
+            )
+            p2_annots.append(f"{nxt} 0 R")
+            nxt += 1
+        objs.append(
+            (
+                3,
+                f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Annots [{' '.join(p1_annots)}] >>".encode(),
+            )
+        )
+        objs.append(
+            (
+                4,
+                f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Annots [{' '.join(p2_annots)}] >>".encode(),
+            )
+        )
+        objs.append(
+            (
+                nxt,
+                f"<< /Author ({PS.AUTHOR_VALUE}) /Subject ({PS.SUBJECT_VALUE}) >>".encode(),
+            )
+        )
+        return _finalize_classic_pdf(objs, root=1, info=nxt)
+
+    r1_good = (
+        f"app.popUpMenu('Reference = R1', 'Value = 10k', "
+        f"'Footprint = {PS.FOOTPRINT_VALUE}', 'MPN = {PS.ROOT_MPN_VALUE}');"
+    )
+    r2_good = (
+        f"app.popUpMenu('Reference = R2', 'Value = 4.7k', "
+        f"'Footprint = {PS.FOOTPRINT_VALUE}', 'MPN = {PS.SUB_MPN_VALUE}');"
+    )
+    case_def = PS.PDF_SEMANTICS_CASES[0]
+    case_no_pop = PS.PDF_SEMANTICS_CASES[1]
+
+    # Exact per-component properties pass.
+    assert (
+        PS.verify_pdf_semantics_info(
+            PS.inspect_schematic_pdf(_pdf_with_popups(r1_good, r2_good)), case_def
+        )
+        is None
+    )
+
+    # Swapped R1 and R2 popups -> MUST FAIL.
+    assert (
+        PS.verify_pdf_semantics_info(
+            PS.inspect_schematic_pdf(_pdf_with_popups(r2_good, r1_good)), case_def
+        )
+        is not None
+    )
+
+    # Combined popup containing both MPNs -> MUST FAIL.
+    combined = (
+        f"app.popUpMenu('Reference = R1', 'Value = 10k', "
+        f"'Footprint = {PS.FOOTPRINT_VALUE}', 'MPN = {PS.ROOT_MPN_VALUE}', "
+        f"'MPN = {PS.SUB_MPN_VALUE}');"
+    )
+    assert (
+        PS.verify_pdf_semantics_info(
+            PS.inspect_schematic_pdf(_pdf_with_popups(combined, combined)), case_def
+        )
+        is not None
+    )
+
+    # MPN-only popup missing Reference/Value/Footprint -> MUST FAIL.
+    mpn_only_1 = f"app.popUpMenu('MPN = {PS.ROOT_MPN_VALUE}');"
+    mpn_only_2 = f"app.popUpMenu('MPN = {PS.SUB_MPN_VALUE}');"
+    assert (
+        PS.verify_pdf_semantics_info(
+            PS.inspect_schematic_pdf(_pdf_with_popups(mpn_only_1, mpn_only_2)), case_def
+        )
+        is not None
+    )
+
+    # Remaining value-only popup ('Value: 10k') under --exclude-pdf-property-popups -> MUST FAIL.
+    val_only = "app.popUpMenu('Value: 10k');"
+    assert (
+        PS.verify_pdf_semantics_info(
+            PS.inspect_schematic_pdf(_pdf_with_popups(val_only, None)), case_no_pop
+        )
+        is not None
+    )
+
+    # Dedicated PDF/SVG stderr checks must reject 'Error: Invalid lock file ...' AND 'Warning: Invalid lock file ...'.
+    for bad_stderr in (
+        "Error: Invalid lock file 'example.lck'.\n",
+        "12:34:56: Warning: Invalid lock file '/tmp/~a.lck'.\n",
+    ):
+        _, err_pdf = PS._check_export_streams(
+            PS.EXPECTED_PDF_STDOUT,
+            PS.EXPECTED_PDF_STDERR,
+            PS.EXPECTED_PDF_STDOUT.encode(),
+            bad_stderr.encode(),
+            False,
+            False,
+            "/run",
+            "/home",
+            ["sch", "export", "pdf", "-o", "schematic.pdf", "pdf_sem.kicad_sch"],
+        )
+        assert err_pdf is not None
+        _, err_svg = PS._check_export_streams(
+            SA.EXPECTED_SVG_STDOUT,
+            SA.EXPECTED_SVG_STDERR,
+            SA.EXPECTED_SVG_STDOUT.replace("/ref", "/run").encode(),
+            bad_stderr.encode(),
+            False,
+            False,
+            "/run",
+            "/home",
+            ["sch", "export", "svg", "-o", "svg_out", "pdf_sem.kicad_sch"],
+        )
+        assert err_svg is not None
+
+
+def test_aud13_json_decimal_exact_numeric_equivalence():
+    """AUD-13: JSON comparison must use exact Decimal arithmetic for fractional numbers
+    (avoiding binary float64 rounding collisions and underflow to zero)."""
+    assert (
+        C.compare_json('{"n": 9007199254740993}', '{"n": 9007199254740993.0}') is None
+    )
+    assert (
+        C.compare_json('{"n": 9007199254740992}', '{"n": 9007199254740993.0}')
+        is not None
+    )
+    assert C.compare_json('{"n": 0}', '{"n": 1e-999}') is not None
+    assert C.compare_json('{"n": 1}', '{"n": 1.00000000000000001}') is not None
+    assert C.compare_json('{"n": 1}', '{"n": 1.000}') is None
+    assert C.compare_json('{"b": true}', '{"b": 1}') is not None
+    assert C.compare_json('{"b": false}', '{"b": 0.0}') is not None

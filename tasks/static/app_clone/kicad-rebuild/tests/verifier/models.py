@@ -2470,6 +2470,64 @@ def _smooth_tile_mask(comp_a: np.ndarray, th: int, tw: int) -> np.ndarray:
     return std <= SMOOTH_TILE_STD
 
 
+_PNG_SIG = b"\x89PNG\r\n\x1a\n"
+
+
+def _validate_png_container(data: bytes) -> None:
+    """Validate PNG container completeness before pixel decoding: exact 8-byte signature,
+    well-formed chunk framing, CRC-32 checksum on every chunk, IHDR first, at least one
+    IDAT, mandatory zero-length IEND, and no trailing bytes after IEND."""
+    if len(data) < 33 or not data.startswith(_PNG_SIG):
+        raise ValueError("not a complete PNG file")
+    pos = 8
+    n = len(data)
+    seen_ihdr = False
+    seen_idat = False
+    seen_iend = False
+    while pos < n:
+        if pos + 12 > n:
+            raise ValueError("truncated PNG chunk header")
+        chunk_len = struct.unpack_from(">I", data, pos)[0]
+        chunk_type = data[pos + 4 : pos + 8]
+        data_start = pos + 8
+        data_end = data_start + chunk_len
+        crc_end = data_end + 4
+        if crc_end > n:
+            raise ValueError("truncated PNG chunk payload")
+        expected_crc = struct.unpack_from(">I", data, data_end)[0]
+        actual_crc = zlib.crc32(data[pos + 4 : data_end]) & 0xFFFFFFFF
+        if actual_crc != expected_crc:
+            raise ValueError(f"corrupt PNG CRC in {chunk_type!r} chunk")
+        if not seen_ihdr:
+            if chunk_type != b"IHDR" or chunk_len != 13:
+                raise ValueError("PNG missing valid leading IHDR chunk")
+            seen_ihdr = True
+        elif chunk_type == b"IDAT":
+            seen_idat = True
+        elif chunk_type == b"IEND":
+            if chunk_len != 0:
+                raise ValueError("PNG IEND chunk must be empty")
+            seen_iend = True
+            pos = crc_end
+            break
+        pos = crc_end
+    if not (seen_ihdr and seen_idat and seen_iend) or pos != n:
+        raise ValueError("incomplete PNG container or trailing data after IEND")
+
+
+def _displayed_image_size(im) -> tuple[int, int]:
+    """Displayed `(width, height)` after EXIF orientation tag 274, without decoding pixels."""
+    w, h = im.size
+    try:
+        exif = im.getexif()
+        orient = exif.get(274) if exif else None
+    except Exception:  # noqa: BLE001
+        orient = None
+    if orient in (5, 6, 7, 8):
+        return h, w
+    return w, h
+
+
 def _image(
     data: bytes,
     *,
@@ -2478,23 +2536,36 @@ def _image(
     expected_frames: int | None = None,
 ) -> tuple[str | None, np.ndarray | None, tuple[int, int], int]:
     """Decode a PNG or JPEG file into `(format, RGBA pixels, (width, height), n_frames)`.
-    When `expected_format`, `expected_size`, or `expected_frames` is provided and does not
-    match the image header, returns `(format, None, size, n_frames)` without allocating
-    pixel buffers."""
-    from PIL import Image
+    Validates PNG chunk completeness, CRCs, and mandatory `IEND` on a separate pass before
+    decoding, applies EXIF orientation to match displayed dimensions and pixels, and checks
+    `expected_format`, `expected_frames`, and `expected_size` (accounting for possible 90°/270°
+    EXIF axis swap) before allocating pixel buffers."""
+    from PIL import Image, ImageOps
 
     with Image.open(io.BytesIO(data)) as im:
         fmt = im.format
-        size = im.size
+        raw_size = im.size
         n_frames = int(getattr(im, "n_frames", 1))
         if expected_format is not None and fmt != expected_format:
-            return fmt, None, size, n_frames
+            return fmt, None, raw_size, n_frames
+        if expected_frames is not None and n_frames != expected_frames:
+            return fmt, None, raw_size, n_frames
+        if expected_size is not None and raw_size not in (
+            expected_size,
+            (expected_size[1], expected_size[0]),
+        ):
+            return fmt, None, raw_size, n_frames
+    if fmt == "PNG":
+        _validate_png_container(data)
+        with Image.open(io.BytesIO(data)) as im_verify:
+            im_verify.verify()
+    with Image.open(io.BytesIO(data)) as im:
+        size = _displayed_image_size(im)
         if expected_size is not None and size != expected_size:
             return fmt, None, size, n_frames
-        if expected_frames is not None and n_frames != expected_frames:
-            return fmt, None, size, n_frames
         im.load()
-        return fmt, np.asarray(im.convert("RGBA"), dtype=np.float32), size, n_frames
+        im = ImageOps.exif_transpose(im)
+        return fmt, np.asarray(im.convert("RGBA"), dtype=np.float32), im.size, n_frames
 
 
 def compare_image(eb: bytes, gb: bytes) -> str | None:

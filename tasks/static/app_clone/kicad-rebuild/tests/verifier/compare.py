@@ -15,6 +15,7 @@ import tarfile
 import tempfile
 import zipfile
 from collections.abc import Sequence
+from decimal import Decimal, InvalidOperation
 from pathlib import Path, PurePosixPath
 
 from . import models, render
@@ -81,16 +82,30 @@ def _reject(name: str):
 
 
 def _number(x) -> bool:
-    return isinstance(x, (int, float)) and not isinstance(x, bool)
+    return isinstance(x, (int, float, Decimal)) and not isinstance(x, bool)
+
+
+def _is_finite_json_num(x) -> bool:
+    if isinstance(x, Decimal):
+        return x.is_finite()
+    if isinstance(x, float):
+        return math.isfinite(x)
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+def _fmt_json_val(v) -> str:
+    if isinstance(v, Decimal):
+        return str(v)[:80]
+    return json.dumps(v, default=str)[:80]
 
 
 def _tree_diff(a, b, path="") -> str | None:
     if _number(a) and _number(b):
-        if not (math.isfinite(b) and a == b):
-            return f"{path or '/'}: expected {json.dumps(a)[:80]}, got {json.dumps(b)[:80]}"
+        if not (_is_finite_json_num(a) and _is_finite_json_num(b) and a == b):
+            return f"{path or '/'}: expected {_fmt_json_val(a)}, got {_fmt_json_val(b)}"
         return None
     if type(a) is not type(b):
-        return f"{path or '/'}: expected {json.dumps(a)[:80]}, got {json.dumps(b)[:80]}"
+        return f"{path or '/'}: expected {_fmt_json_val(a)}, got {_fmt_json_val(b)}"
     if isinstance(a, dict):
         if a.keys() != b.keys():
             return f"{path or '/'}: keys {sorted(a)[:8]} expected, got {sorted(b)[:8]}"
@@ -108,7 +123,7 @@ def _tree_diff(a, b, path="") -> str | None:
                 return d
         return None
     if a != b:
-        return f"{path or '/'}: expected {json.dumps(a)[:80]}, got {json.dumps(b)[:80]}"
+        return f"{path or '/'}: expected {_fmt_json_val(a)}, got {_fmt_json_val(b)}"
     return None
 
 
@@ -121,11 +136,17 @@ def _unique(pairs):
 
 def compare_json(expected: str, got: str) -> str | None:
     try:
-        b = json.loads(got, parse_constant=_reject, object_pairs_hook=_unique)
-    except (ValueError, RecursionError):
+        b = json.loads(
+            got,
+            parse_float=Decimal,
+            parse_constant=_reject,
+            object_pairs_hook=_unique,
+        )
+    except (ValueError, InvalidOperation, RecursionError):
         return "not valid JSON (or a key given twice)"
     try:
-        return _tree_diff(json.loads(expected), b)
+        a = json.loads(expected, parse_float=Decimal)
+        return _tree_diff(a, b)
     except RecursionError:
         return "JSON nesting depth exceeded"
 
@@ -1425,15 +1446,6 @@ def compare_file(
     )
 
 
-def _is_render_argv(argv: Sequence[str] | None) -> bool:
-    """True if `argv` invokes `pcb render` (the only command expected to emit ray-tracer
-    progress lines when the reference stream itself did not emit one)."""
-    if not argv:
-        return False
-    pos = [a for a in argv if not a.startswith("-")]
-    return len(pos) >= 2 and pos[0] == "pcb" and pos[1] == "render"
-
-
 def compare_stream(
     expected: str,
     got: str,
@@ -1444,20 +1456,29 @@ def compare_stream(
     *,
     stream: str = "stdout",
     allow_progress: bool | None = None,
+    allow_lock_warning: bool | None = None,
     argv: Sequence[str] | None = None,
 ) -> str | None:
-    """Standard output or error; KiCad's lock-file warning (stderr only) is left out, and
-    ray-tracer progress lines are stripped only for render invocations (`pcb render`) or when
-    the reference stream itself contains a progress line."""
+    """Standard output or error.
+
+    Transient lock-file warnings (`Warning: Invalid lock file '...'`) are stripped only on
+    `stderr` when the reference stream itself contains a lock warning (or `allow_lock_warning`
+    is explicitly True). Ray-tracer progress lines (`Rendering: 0..100 %`) are stripped only
+    when the reference stream itself contains a progress line (or `allow_progress` is
+    explicitly True)."""
+    _ = argv
     e_norm = normalise(expected, exp_root, exp_home)
     g_norm = normalise(got, got_root, got_home)
-    if stream == "stderr":
+    strip_lock = (
+        allow_lock_warning
+        if allow_lock_warning is not None
+        else (stream == "stderr" and bool(LOCK_WARNING.search(e_norm)))
+    )
+    if strip_lock and stream == "stderr":
         e_norm = LOCK_WARNING.sub("", e_norm)
         g_norm = LOCK_WARNING.sub("", g_norm)
     strip_progress = (
-        allow_progress
-        if allow_progress is not None
-        else (_is_render_argv(argv) or bool(PROGRESS.search(e_norm)))
+        allow_progress if allow_progress is not None else bool(PROGRESS.search(e_norm))
     )
     if strip_progress:
         e_norm = PROGRESS.sub("", e_norm)

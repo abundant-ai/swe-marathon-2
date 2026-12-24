@@ -61,7 +61,7 @@ DATES = [
 # a folder a jobset run makes for itself, whatever its name (KiCad's are UUIDs)
 TMP_JOB = re.compile(r"(<TMP>|/tmp)/[^/\s\"'<>]+")
 LOCK_WARNING = re.compile(
-    r"^(?:(?:<TIME>|\d{2}:\d{2}:\d{2}):\s*)?(?:(?:Warning|Error):\s*)?Invalid lock file '[^'\r\n]+'\.?\r?\n?",
+    r"^(?:(?:<TIME>|[0-9]{2}:[0-9]{2}:[0-9]{2}):\s*)?(?:Warning:\s*)?Invalid lock file '[^'\r\n]+'\.?\r?\n?",
     re.MULTILINE,
 )
 # How long a KiCad step took ("Export time 0.929 s", "Rendering time 0.148 s", "Elapsed time: 12 ms"):
@@ -75,7 +75,7 @@ DURATION = re.compile(
 )
 # The ray tracer's progress lines ("Rendering: 87 %"): how many it prints depends on timing.
 # Stripped only from stdout/stderr streams (compare_stream), never from exported files.
-PROGRESS = re.compile(r"^Rendering: \d+ %(?:\r?\n|\Z)", re.MULTILINE)
+PROGRESS = re.compile(r"^Rendering: (?:100|[1-9]?[0-9]) %(?:\r?\n|\Z)", re.MULTILINE)
 
 # Lines in exported files that are comments or generated timestamp headers where KiCad emits
 # run dates/times (Gerber, Drill, Pos, DRC/ERC reports, VRML, PS, STEP, IPC-D-356, GenCAD, etc.).

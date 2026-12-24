@@ -1214,6 +1214,33 @@ def inspect_schematic_pdf(data: bytes) -> PdfSemanticsInfo:
     )
 
 
+_REF_R1_PROPS = {
+    "reference": "R1",
+    "value": "10k",
+    "footprint": FOOTPRINT_VALUE,
+    "mpn": ROOT_MPN_VALUE,
+}
+_REF_R2_PROPS = {
+    "reference": "R2",
+    "value": "4.7k",
+    "footprint": FOOTPRINT_VALUE,
+    "mpn": SUB_MPN_VALUE,
+}
+_R1_FORBIDDEN_TOKENS = (SUB_MPN_VALUE, "R2", "4.7k")
+_R2_FORBIDDEN_TOKENS = (ROOT_MPN_VALUE, "R1", "10k")
+_SCH_PROPERTY_KEYS = frozenset(
+    {
+        "reference",
+        "value",
+        "footprint",
+        "datasheet",
+        "mpn",
+        "sheetname",
+        "sheetfile",
+        "net",
+        "resolved netclass",
+    }
+)
 _PROPERTY_POPUP_MARKERS = (
     ROOT_MPN_VALUE,
     SUB_MPN_VALUE,
@@ -1224,9 +1251,57 @@ _PROPERTY_POPUP_MARKERS = (
     "Sheetname",
     "Sheetfile",
 )
+_PROP_LINE_RE = re.compile(r"^\s*([A-Za-z][A-Za-z0-9 _-]{0,31})\s*[:=]\s*(.+?)\s*$")
 
 
-def _is_property_popup(txt: str) -> bool:
+def _parse_popup_properties(txt: str) -> dict[str, set[str]]:
+    """Decode `Key = Value` or `Key: Value` property pairs from a popup annotation's text."""
+    props: dict[str, set[str]] = {}
+    for line in txt.splitlines():
+        m = _PROP_LINE_RE.match(line)
+        if not m:
+            continue
+        key = " ".join(m.group(1).strip().lower().split())
+        val = m.group(2).strip()
+        if key and val:
+            props.setdefault(key, set()).add(val)
+    return props
+
+
+def _popup_matches_component(
+    txt: str,
+    expected_props: dict[str, str],
+    forbidden_values: tuple[str, ...],
+) -> bool:
+    """True iff `txt` decodes to the exact expected `Key = Value` / `Key: Value` property
+    pairs for the component (with a single exact value per required key and none of the
+    other component's identifying values present)."""
+    props = _parse_popup_properties(txt)
+    for k, exp_v in expected_props.items():
+        if props.get(k) != {exp_v}:
+            return False
+    all_vals = {v for vals in props.values() for v in vals}
+    for bad in forbidden_values:
+        if bad in all_vals or re.search(
+            rf"(?<![A-Za-z0-9_.-]){re.escape(bad)}(?![A-Za-z0-9_.-])", txt
+        ):
+            return False
+    return True
+
+
+def _is_property_popup_annot(
+    pidx: int, txt: str, rect: tuple[float, float, float, float] | None
+) -> bool:
+    """True if a popup annotation acts as a schematic property popup, by role/target
+    anchoring on a fixture component OR by carrying schematic property key/value pairs or
+    property markers (rejecting remaining value-only popups like `'Value: 10k'`)."""
+    if pidx == 0 and _hit_target_matches(rect, _REF_P1_R1_RECT):
+        return True
+    if pidx == 1 and _hit_target_matches(rect, _REF_P2_R2_RECT):
+        return True
+    props = _parse_popup_properties(txt)
+    if any(k in _SCH_PROPERTY_KEYS for k in props):
+        return True
     return any(marker in txt for marker in _PROPERTY_POPUP_MARKERS)
 
 
@@ -1278,34 +1353,37 @@ def verify_pdf_semantics_info(
                 f"navigation links (got {sorted(info.page_links)})"
             )
 
-    # 3. Interactive property popups on BOTH root sheet (R1) and subsheet (R2), tightly anchored
-    root_has_mpn = any(
+    # 3. Interactive property popups on BOTH root sheet (R1) and subsheet (R2): exact
+    #    component property pairs anchored at each symbol (rejecting swapped/combined/partial).
+    root_has_r1_props = any(
         pidx == 0
-        and ROOT_MPN_VALUE in txt
         and _hit_target_matches(rect, _REF_P1_R1_RECT)
+        and _popup_matches_component(txt, _REF_R1_PROPS, _R1_FORBIDDEN_TOKENS)
         for pidx, _, txt, rect in info.popup_annots
     )
-    sub_has_mpn = any(
+    sub_has_r2_props = any(
         pidx == 1
-        and SUB_MPN_VALUE in txt
         and _hit_target_matches(rect, _REF_P2_R2_RECT)
+        and _popup_matches_component(txt, _REF_R2_PROPS, _R2_FORBIDDEN_TOKENS)
         for pidx, _, txt, rect in info.popup_annots
     )
     prop_popups = [
         (pidx, st, txt)
-        for pidx, st, txt, _ in info.popup_annots
-        if _is_property_popup(txt)
+        for pidx, st, txt, rect in info.popup_annots
+        if _is_property_popup_annot(pidx, txt, rect)
     ]
     if case.expect_popups:
-        if not root_has_mpn:
+        if not root_has_r1_props:
             return (
-                f"expected symbol property popup anchored at R1 on page 1 containing "
-                f"{ROOT_MPN_VALUE!r} (found {len(info.popup_annots)} popup annotations)"
+                f"expected symbol property popup anchored at R1 on page 1 with exact "
+                f"Reference/Value/Footprint/MPN ({ROOT_MPN_VALUE!r}) "
+                f"(found {len(info.popup_annots)} popup annotations)"
             )
-        if not sub_has_mpn:
+        if not sub_has_r2_props:
             return (
-                f"expected symbol property popup anchored at R2 on page 2 containing "
-                f"{SUB_MPN_VALUE!r} (found {len(info.popup_annots)} popup annotations)"
+                f"expected symbol property popup anchored at R2 on page 2 with exact "
+                f"Reference/Value/Footprint/MPN ({SUB_MPN_VALUE!r}) "
+                f"(found {len(info.popup_annots)} popup annotations)"
             )
     else:
         if prop_popups:
@@ -1398,6 +1476,8 @@ def _check_export_streams(
             "/ref_home",
             run_home,
             stream=name,
+            allow_progress=False,
+            allow_lock_warning=False,
             argv=argv,
         )
         results[name] = None if diff is None else f"{name} {diff}"
