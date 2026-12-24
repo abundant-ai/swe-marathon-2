@@ -92,7 +92,7 @@ only; it does not read your notes. So:
   judge reads: `/cua/bin/inspect TOOL [options] FILE...`, with TOOL one of `ls`, `head`, `tail`,
   `cat`, `wc`, `diff`, `cmp`, `file`, `identify`, `md5sum`, `grep`, `imgcmp` (strict image decode
   plus pixel comparison between submission and reference hardcopies), `meshcmp` (record-aware
-  comparison for `.msh`, `.fbd`, `.bou`, `.frc` and `.nam` files), or `ccx-log` (trusted exit
+  comparison for `.msh`, `.fbd`, `.fbb`, `.bou`, `.frc` and `.nam` files), or `ccx-log` (trusted exit
   status records for `run-submission-ccx` and `run-reference-ccx`), on files directly in
   `/cua/sub`, `/cua/ref` or `/cua/models`, run as a command of its own (no pipe, redirection,
   `;` or `&&`). Where a criterion says `ls -l`, `head`, `diff`, `imgcmp`, `meshcmp` or `ccx-log`,

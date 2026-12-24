@@ -183,21 +183,25 @@ def _parse_ppm(data: bytes) -> tuple[int, int, bytes] | None:
 
 
 def _bottom_annotation_check(img_a: str, img_b: str, coder: str, w: int, h: int, td: str, env: dict[str, str]) -> str | None:
-    """Check that the bottom annotation band (lower frame, scale ruler, filename) retains its
-    expected foreground regions. Allows font/antialiasing variations while rejecting erased or
-    missing annotations that fall below the whole-image 2% tolerance."""
+    """Check that single-frame cgx hardcopies retain:
+      1. Bottom annotation band (lower frame, left axes, right scale/ruler, filename),
+      2. Scale ruler foreground ink strictly above the bottom viewport frame border (so the frame
+         line cannot mask a missing ruler), and
+      3. High-contrast model contour/edge lines inside the drawing area (catching Toggle Model
+         Edges off despite <2% global pixel change).
+    Uses small spatial tolerance (+-2..3 px) and antialiasing contrast checks so mild clean-room
+    font/rasterization/AA differences still pass."""
     if w < 200 or h < 200:
         return None
     band_y = int(h * 0.85)
     band_h = h - band_y
     if band_h < 20:
         return None
-    crop = f"{w}x{band_h}+0+{band_y}"
     ppms = []
     for rel in (img_a, img_b):
         try:
             r = subprocess.run(
-                ["convert", f"{coder}:{rel}[0]", "-crop", crop, "+repage", "-depth", "8", "-colorspace", "sRGB", "ppm:-"],
+                ["convert", f"{coder}:{rel}[0]", "-depth", "8", "-colorspace", "sRGB", "ppm:-"],
                 check=False, cwd=td, capture_output=True, timeout=30, env=env,
             )
         except (OSError, subprocess.TimeoutExpired):
@@ -209,7 +213,7 @@ def _bottom_annotation_check(img_a: str, img_b: str, coder: str, w: int, h: int,
             return None
         ppms.append(parsed)
     (wa, ha, rgb_a), (wb, hb, rgb_b) = ppms
-    if (wa, ha) != (wb, hb):
+    if (wa, ha) != (wb, hb) or wa < 200 or ha < 200:
         return None
     # Sample background color from the bottom-left margin pixel of each image.
     off_bg = ((ha - 4) * wa + min(4, wa - 1)) * 3
@@ -217,16 +221,17 @@ def _bottom_annotation_check(img_a: str, img_b: str, coder: str, w: int, h: int,
     bg_b = (rgb_b[off_bg], rgb_b[off_bg + 1], rgb_b[off_bg + 2])
     thr = 26
     half_x = wa // 2
-    split_y = int(ha * 0.52)
+    split_y = band_y + int(band_h * 0.52)
     cell = 16
+    row_stride = wa * 3
 
-    def scan(rgb: bytes, bg: tuple[int, int, int]) -> tuple[dict[str, int], set[tuple[int, int]]]:
+    def scan_bottom(rgb: bytes, bg: tuple[int, int, int]) -> tuple[dict[str, int], set[tuple[int, int]]]:
         br, bgc, bb = bg
         counts = {"top_left": 0, "top_right": 0, "bottom_text": 0}
         cells: set[tuple[int, int]] = set()
-        for yy in range(ha):
-            row = yy * wa * 3
-            cy = yy // cell
+        for yy in range(band_y, ha):
+            row = yy * row_stride
+            cy = (yy - band_y) // cell
             for xx in range(wa):
                 o = row + xx * 3
                 if abs(rgb[o] - br) > thr or abs(rgb[o + 1] - bgc) > thr or abs(rgb[o + 2] - bb) > thr:
@@ -239,8 +244,8 @@ def _bottom_annotation_check(img_a: str, img_b: str, coder: str, w: int, h: int,
                         counts["top_right"] += 1
         return counts, cells
 
-    counts_a, cells_a = scan(rgb_a, bg_a)
-    counts_b, cells_b = scan(rgb_b, bg_b)
+    counts_a, cells_a = scan_bottom(rgb_a, bg_a)
+    counts_b, cells_b = scan_bottom(rgb_b, bg_b)
     for region in ("top_left", "top_right", "bottom_text"):
         ref_n = counts_b[region]
         sub_n = counts_a[region]
@@ -254,6 +259,161 @@ def _bottom_annotation_check(img_a: str, img_b: str, coder: str, w: int, h: int,
         recall = covered / len(cells_b)
         if recall < 0.60:
             return f"missing bottom annotation layout ({covered}/{len(cells_b)} ref cells covered)"
+
+    # 2. Localized ruler ink check strictly above the bottom viewport frame border.
+    draw_x0 = int(wa * 0.22)
+    draw_x1 = max(draw_x0 + 20, wa - 12)
+    draw_w = draw_x1 - draw_x0
+    br_b, bg_b_g, bb_b = bg_b
+    br_a, bg_a_g, bb_a = bg_a
+    frame_y = split_y
+    for yy in range(int(ha * 0.84), min(ha - 4, int(ha * 0.96))):
+        row = yy * row_stride
+        fg_cnt = 0
+        for xx in range(draw_x0, draw_x1):
+            o = row + xx * 3
+            if abs(rgb_b[o] - br_b) > thr or abs(rgb_b[o + 1] - bg_b_g) > thr or abs(rgb_b[o + 2] - bb_b) > thr:
+                fg_cnt += 1
+        if fg_cnt >= int(0.55 * draw_w):
+            frame_y = yy
+            break
+
+    ruler_y0 = int(ha * 0.78)
+    ruler_y1 = max(ruler_y0, frame_y - 3)
+    ruler_x0 = half_x
+    ruler_x1 = draw_x1
+    if ruler_y1 > ruler_y0 + 6 and ruler_x1 > ruler_x0 + 20:
+        rw = ruler_x1 - ruler_x0
+        rh = ruler_y1 - ruler_y0
+        sub_fg = bytearray(rw * rh)
+        sub_ruler_n = 0
+        ref_ruler_pts: list[tuple[int, int]] = []
+        for dy in range(rh):
+            yy = ruler_y0 + dy
+            row = yy * row_stride
+            drow = dy * rw
+            for dx in range(rw):
+                o = row + (ruler_x0 + dx) * 3
+                if abs(rgb_a[o] - br_a) > thr or abs(rgb_a[o + 1] - bg_a_g) > thr or abs(rgb_a[o + 2] - bb_a) > thr:
+                    sub_fg[drow + dx] = 1
+                    sub_ruler_n += 1
+                if abs(rgb_b[o] - br_b) > thr or abs(rgb_b[o + 1] - bg_b_g) > thr or abs(rgb_b[o + 2] - bb_b) > thr:
+                    ref_ruler_pts.append((dx, dy))
+        ref_ruler_n = len(ref_ruler_pts)
+        if ref_ruler_n >= 35:
+            if sub_ruler_n < max(12, int(0.40 * ref_ruler_n)):
+                return f"missing scale ruler ink above bottom frame (sub={sub_ruler_n} px, ref={ref_ruler_n} px)"
+            unmatched_ruler = 0
+            rad = 3
+            for rx, ry in ref_ruler_pts:
+                found = False
+                y_lo = max(0, ry - rad)
+                y_hi = min(rh - 1, ry + rad)
+                x_lo = max(0, rx - rad)
+                x_hi = min(rw - 1, rx + rad)
+                for ny in range(y_lo, y_hi + 1):
+                    nrow = ny * rw
+                    for nx in range(x_lo, x_hi + 1):
+                        if sub_fg[nrow + nx]:
+                            found = True
+                            break
+                    if found:
+                        break
+                if not found:
+                    unmatched_ruler += 1
+            if unmatched_ruler >= 70 and unmatched_ruler / ref_ruler_n >= 0.30:
+                return (
+                    f"missing localized scale ruler feature above bottom frame "
+                    f"({unmatched_ruler}/{ref_ruler_n} ref ink px unmatched)"
+                )
+
+    # 3. Localized model contour / edge check inside the drawing area (catches Toggle Model Edges off).
+    edge_y0 = 12
+    edge_y1 = max(edge_y0, frame_y - 4)
+    if edge_y1 > edge_y0 + 30 and draw_x1 > draw_x0 + 30:
+        light_bg = (br_b + bg_b_g + bb_b) >= 384
+        ref_edges: list[tuple[int, int]] = []
+        for yy in range(edge_y0, edge_y1):
+            row = yy * row_stride
+            for xx in range(draw_x0, draw_x1):
+                o = row + xx * 3
+                r, g, b = rgb_b[o], rgb_b[o + 1], rgb_b[o + 2]
+                mx = r if r >= g and r >= b else (g if g >= b else b)
+                mn = r if r <= g and r <= b else (g if g <= b else b)
+                if mx - mn < 35 and ((light_bg and mx < 90) or (not light_bg and mn > 165)):
+                    ref_edges.append((xx, yy))
+        if len(ref_edges) >= 120:
+            matched_edges = 0
+            rad = 2
+            for ex, ey in ref_edges:
+                ok_edge = False
+                y_lo = max(0, ey - rad)
+                y_hi = min(ha - 1, ey + rad)
+                x_lo = max(0, ex - rad)
+                x_hi = min(wa - 1, ex + rad)
+                for ny in range(y_lo, y_hi + 1):
+                    nrow = ny * row_stride
+                    for nx in range(x_lo, x_hi + 1):
+                        o = nrow + nx * 3
+                        r, g, b = rgb_a[o], rgb_a[o + 1], rgb_a[o + 2]
+                        mx = r if r >= g and r >= b else (g if g >= b else b)
+                        mn = r if r <= g and r <= b else (g if g <= b else b)
+                        if mx - mn >= 40:
+                            continue
+                        if light_bg:
+                            if mx < 105:
+                                ok_edge = True
+                                break
+                            if mx < 165:
+                                # Allow mild AA/blur darkening on thin 1px edges if a sharp dark ridge exists locally.
+                                lum = (r + g + b) // 3
+                                nb_max = lum
+                                for ky in (max(0, ny - 2), min(ha - 1, ny + 2)):
+                                    krow = ky * row_stride
+                                    for kx in (max(0, nx - 2), nx, min(wa - 1, nx + 2)):
+                                        ko = krow + kx * 3
+                                        kl = (rgb_a[ko] + rgb_a[ko + 1] + rgb_a[ko + 2]) // 3
+                                        if kl > nb_max:
+                                            nb_max = kl
+                                for kx in (max(0, nx - 2), min(wa - 1, nx + 2)):
+                                    ko = nrow + kx * 3
+                                    kl = (rgb_a[ko] + rgb_a[ko + 1] + rgb_a[ko + 2]) // 3
+                                    if kl > nb_max:
+                                        nb_max = kl
+                                if nb_max - lum >= 30:
+                                    ok_edge = True
+                                    break
+                        else:
+                            if mn > 150:
+                                ok_edge = True
+                                break
+                            if mn > 90:
+                                lum = (r + g + b) // 3
+                                nb_min = lum
+                                for ky in (max(0, ny - 2), min(ha - 1, ny + 2)):
+                                    krow = ky * row_stride
+                                    for kx in (max(0, nx - 2), nx, min(wa - 1, nx + 2)):
+                                        ko = krow + kx * 3
+                                        kl = (rgb_a[ko] + rgb_a[ko + 1] + rgb_a[ko + 2]) // 3
+                                        if kl < nb_min:
+                                            nb_min = kl
+                                for kx in (max(0, nx - 2), min(wa - 1, nx + 2)):
+                                    ko = nrow + kx * 3
+                                    kl = (rgb_a[ko] + rgb_a[ko + 1] + rgb_a[ko + 2]) // 3
+                                    if kl < nb_min:
+                                        nb_min = kl
+                                if lum - nb_min >= 30:
+                                    ok_edge = True
+                                    break
+                    if ok_edge:
+                        break
+                if ok_edge:
+                    matched_edges += 1
+            if matched_edges / len(ref_edges) < 0.55:
+                return (
+                    f"missing model edge contours in drawing area "
+                    f"({matched_edges}/{len(ref_edges)} ref contour px matched)"
+                )
     return None
 
 
@@ -683,7 +843,7 @@ def _compare_fbd(text_a: str, text_b: str) -> tuple[int, str]:
 
 
 def run_meshcmp(args: list[str], cwd: str, td: str, roots: tuple[str, ...]) -> tuple[int, str]:
-    """Record-aware comparison for exported mesh/BC/geometry files (.msh, .fbd, .bou, .frc, .nam)."""
+    """Record-aware comparison for exported mesh/BC/geometry files (.msh, .fbd, .fbb, .bou, .frc, .nam)."""
     if len(args) != 2:
         return 2, "usage: inspect meshcmp /cua/sub/FILE /cua/ref/FILE\n"
     rel_a, data_a = _stage_file(args[0], cwd, td, roots)
@@ -697,7 +857,7 @@ def run_meshcmp(args: list[str], cwd: str, td: str, roots: tuple[str, ...]) -> t
         return 0, f"MATCH: identical ({nlines} lines, {len(data_a)} bytes)\n"
     text_a = data_a.decode("latin-1")
     text_b = data_b.decode("latin-1")
-    if Path(rel_a).suffix.lower() == ".fbd" or Path(rel_b).suffix.lower() == ".fbd":
+    if Path(rel_a).suffix.lower() in (".fbd", ".fbb") or Path(rel_b).suffix.lower() in (".fbd", ".fbb"):
         return _compare_fbd(text_a, text_b)
     sa, sb = _abq_sections(text_a), _abq_sections(text_b)
     if [h for h, _ in sa] != [h for h, _ in sb]:

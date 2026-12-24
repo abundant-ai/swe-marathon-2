@@ -38,14 +38,15 @@ displays them as fringe plots, deformed shapes, animations and graphs.
 Everything the installed CalculiX does:
 
 - `ccx`: every command-line option, keyword and analysis in its manual, matching exit codes and
-  `stdout`/`stderr` streams (including bad input and failing decks). Solver progress text is
-  yours to word if it omits `ERROR`, `WARNING` and `*INFO`; each such message (through the next
-  blank line, up to 12 lines) must match `ccx`, while text printed right after is not part of it.
+  `stdout`/`stderr` streams (including bad input and failing decks). You may word solver progress
+  text as you like if it omits `ERROR`, `WARNING` and `*INFO`; keep diagnostic messages carrying
+  those markers separate from progress text and matching `ccx`.
 - Output files: `.dat`, `.frd` and all other user outputs (text or binary) must match layout,
   numbers and precision. Restart, `.eig` and view-factor files must be written, but only need to
   work with your own `ccx` in a folder holding only its input and those files. `.sta`, `.cvg`,
   `.fcv`, `.12d` and `spooles.out` are optional. Write no other files or folders in the working
-  folder, and leave input files unchanged.
+  folder, and leave input files unchanged (except when an explicit `cgx` `save` updates its
+  target `.fbd` file and writes its `.fbb` backup).
 - `cgx`: every command-line mode, command, format, output, drawing and `hcpy` hardcopy in its
   manual, except tetrahedral meshing (TetGen is not installed). Match its GUI: main menu entries,
   submenus, order, opening position and entry sizes; commands typed with the pointer in the
@@ -76,11 +77,11 @@ file permissions such as the execute bit may not survive the copy, so do not rel
 Your programs will run where CalculiX is not installed, with one thread (`OMP_NUM_THREADS=1`), as
 a user that cannot write to `/app/rebuild`, with `HOME` set to a new directory and, for the GUI,
 `DISPLAY` set to an X server. Everything they need at run time must be in `/app/rebuild`. They
-should run about as fast as the installed programs; each run is stopped after 120 seconds, and no
-file a run writes may exceed 256 MiB (nor all retained files one start of a program writes in its working
-area, together, 1 GiB). When `cgx` is driven as a GUI, its window should appear within 20 seconds of starting, menus
-and redraws after an interactive action should settle within 3 seconds, and it should exit within
-10 seconds of `quit`. No file in `/app/rebuild` may exceed 1 GiB after
+should run about as fast as the installed programs; each batch run must finish within 120 seconds,
+and no file a run writes may exceed 256 MiB (nor all retained files one start of a program writes
+in its working area, together, 1 GiB). When `cgx` runs as a GUI, its window should open promptly,
+menus and redraws should settle promptly after each interactive action, and it should exit cleanly
+and promptly on `quit` or `QUIT`. No file in `/app/rebuild` may exceed 1 GiB after
 `compile.sh` has run. You choose the languages, structure and names; keeping the implementation
 cleanly modular helps whoever continues the work.
 

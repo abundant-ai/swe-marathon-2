@@ -465,7 +465,7 @@ OPTIONAL_SUFFIXES = NOT_GRADED_SUFFIXES
 REQUIRED_PRIVATE = (".rout", ".eig", ".vwf")
 # Newly supported formats eligible for live auto-promotion on recorded cases (never undo package.py's
 # cross-thread/arm64/alt-build stability exclusions for .dat/.frd).
-AUTO_GRADED_SUFFIXES = (".vtu", ".mtx")
+AUTO_GRADED_SUFFIXES = (".vtu", ".mtx", ".stm")
 
 
 def gradable(name: str) -> bool:

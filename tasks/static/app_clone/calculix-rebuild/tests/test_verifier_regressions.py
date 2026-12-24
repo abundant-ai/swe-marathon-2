@@ -5280,5 +5280,415 @@ class TestForensicAndGuiInfraFixes(unittest.TestCase):
         self.assertFalse(compare.compare_text(g_r, make_ssd_real([(1, 1.45e5, 1.50), (2, 2.30e5, -0.50)]))[0])
 
 
+class TestStageAMustFixRegressions(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="stage-a-fixes-"))
+        self.sub = self.tmp / "sub"
+        self.ref = self.tmp / "ref"
+        self.models = self.tmp / "models"
+        for d in (self.sub, self.ref, self.models):
+            d.mkdir()
+        self.roots = (str(self.sub), str(self.ref), str(self.models))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    @staticmethod
+    def _make_stm(nasym: int, nzs: tuple[int, int, int], irow: list[int], jq: list[int],
+                  icol: list[int], ad: list[float], au: list[float]) -> bytes:
+        return b"".join([
+            struct.pack("<4i", nasym, *nzs),
+            struct.pack(f"<{len(irow)}i", *irow) if irow else b"",
+            struct.pack(f"<{len(jq)}i", *jq),
+            struct.pack(f"<{len(icol)}i", *icol) if icol else b"",
+            struct.pack(f"<{len(ad)}d", *ad) if ad else b"",
+            struct.pack(f"<{len(au)}d", *au) if au else b"",
+        ])
+
+    @unittest.skipUnless(shutil.which("convert") and shutil.which("compare") and shutil.which("identify"), "ImageMagick required")
+    def test_f01_gui_commandline_rejects_blank_and_frozen_accepts_edit_and_oracle(self):
+        import os
+        import subprocess
+
+        gdir = self.tmp / "gold_cl"
+        cdir = self.tmp / "cand_cl"
+        gdir.mkdir()
+        cdir.mkdir()
+        # 1600x900 Xvfb canvas with 784x672 cgx window at (0,0) and bottom command-line strip (y=648..672)
+        base_args = [
+            "convert", "-size", "1600x900", "xc:black",
+            "-fill", "white", "-draw", "rectangle 0,0 783,671",
+            "-fill", "rgb(180,180,200)", "-draw", "rectangle 220,140 680,480",
+            "-fill", "rgb(245,245,245)", "-draw", "rectangle 0,648 783,671",
+        ]
+        blank_p = self.tmp / "blank.png"
+        typed_p = self.tmp / "typed.png"
+        edited_p = self.tmp / "edited.png"
+        aa_typed_p = self.tmp / "aa_typed.png"
+        aa_edited_p = self.tmp / "aa_edited.png"
+        subprocess.run([*base_args, str(blank_p)], check=True)
+        # Draw crisp synthetic command-line glyph blocks for "ds 5 e 17" (9 glyphs) vs "ds 5 e 7" (8 glyphs)
+        typed_glyphs = " ".join(f"rectangle {12 + i * 10},654 {18 + i * 10},666" for i in range(9))
+        edited_glyphs = " ".join(f"rectangle {12 + i * 10},654 {18 + i * 10},666" for i in range(7)) + " rectangle 82,654 88,666"
+        subprocess.run([*base_args, "-fill", "black", "-draw", typed_glyphs, str(typed_p)], check=True)
+        subprocess.run([*base_args, "-fill", "black", "-draw", edited_glyphs, str(edited_p)], check=True)
+        subprocess.run(["convert", str(typed_p), "-roll", "+1+0", "-blur", "0x0.6", str(aa_typed_p)], check=True)
+        subprocess.run(["convert", str(edited_p), "-roll", "+1+0", "-blur", "0x0.6", str(aa_edited_p)], check=True)
+
+        for d in (gdir, cdir):
+            (d / "status").write_text("ok\n")
+            (d / "exit").write_text("0\n")
+            (d / "capture_errors").write_text("")
+            (d / "inventory").write_text("")
+            (d / "collided").write_text("")
+            (d / "terminal.log").write_text("ready\n")
+        shutil.copy(typed_p, gdir / "shot-10.png")
+        shutil.copy(edited_p, gdir / "shot-12.png")
+
+        orig_tool = gui_grade._tool
+        env_path = os.environ.get("PATH", "/usr/bin:/bin")
+
+        def _local_tool(args, cwd, host=True):
+            return subprocess.run(
+                args, cwd=cwd, capture_output=True, text=True, errors="replace", timeout=60,
+                env={"PATH": env_path, "HOME": cwd, "LC_ALL": "C"},
+            )
+
+        with mock.patch.object(gui_grade, "IMG_ENV_PATH", env_path), \
+             mock.patch.object(gui_grade, "_tool", side_effect=_local_tool):
+            # 1. Oracle (identical) MUST PASS
+            shutil.copy(typed_p, cdir / "shot-10.png")
+            shutil.copy(edited_p, cdir / "shot-12.png")
+            res_oracle = gui_grade.judge("gui_commandline", gdir, cdir, ["shot-10.png", "shot-12.png"])
+            self.assertTrue(res_oracle["pass"], res_oracle)
+
+            # 2. Clean-room 1px-shifted & mildly blurred edit MUST PASS
+            shutil.copy(aa_typed_p, cdir / "shot-10.png")
+            shutil.copy(aa_edited_p, cdir / "shot-12.png")
+            res_aa = gui_grade.judge("gui_commandline", gdir, cdir, ["shot-10.png", "shot-12.png"])
+            self.assertTrue(res_aa["pass"], res_aa)
+
+            # 3. Blank command line (both checkpoints blank) MUST FAIL despite <0.05% global diff
+            shutil.copy(blank_p, cdir / "shot-10.png")
+            shutil.copy(blank_p, cdir / "shot-12.png")
+            res_blank = gui_grade.judge("gui_commandline", gdir, cdir, ["shot-10.png", "shot-12.png"])
+            self.assertFalse(res_blank["pass"], res_blank)
+            self.assertIn("command-line", res_blank["detail"])
+
+            # 4. Static/frozen command line (ignores Left + BackSpace edit) MUST FAIL
+            shutil.copy(typed_p, cdir / "shot-10.png")
+            shutil.copy(typed_p, cdir / "shot-12.png")
+            res_frozen = gui_grade.judge("gui_commandline", gdir, cdir, ["shot-10.png", "shot-12.png"])
+            self.assertFalse(res_frozen["pass"], res_frozen)
+            self.assertIn("update on edit", res_frozen["detail"])
+        self.assertIsNotNone(orig_tool)
+
+    def test_f02_safe_collect_collects_modified_existing_files_and_meshcmp_supports_fbb(self):
+        work = self.tmp / "gui_save_work"
+        out = self.tmp / "gui_save_out"
+        work.mkdir()
+        out.mkdir()
+        (work / "work.fbd").write_text("PNT P1 0 0 0\n")
+        before = gui_sessions.snapshot(work)
+        # Simulate cgx save moving existing work.fbd -> work.fbb and writing updated work.fbd
+        (work / "work.fbb").write_text("PNT P1 0 0 0\n")
+        (work / "work.fbd").write_text("PNT P1 0 0 0\nPNT P2 10 0 0\n")
+        gui_sessions.safe_collect(work, before, out)
+        inv = (out / "inventory").read_text().splitlines()
+        self.assertIn("work.fbd", inv)
+        self.assertIn("work.fbb", inv)
+        # Both modified pre-existing work.fbd AND new work.fbb must be collected for content grading
+        self.assertTrue((out / "work.fbd").is_file())
+        self.assertTrue((out / "work.fbb").is_file())
+        self.assertEqual((out / "work.fbd").read_text(), "PNT P1 0 0 0\nPNT P2 10 0 0\n")
+        self.assertEqual((out / "work.fbb").read_text(), "PNT P1 0 0 0\n")
+
+        # inspect meshcmp must compare .fbb backup files using FBD structural logic
+        (self.ref / "all.fbb").write_text("PNT P1 0.0 0.0 0.0\nPNT P2 10.0 0.0 0.0\nLINE L1 P1 P2 4\n")
+        (self.sub / "all.fbb").write_text("PNT P2 10.0 0.0 0.0\nPNT P1 0.0 0.0 0.0\nLINE L1 P1 P2 4\n")
+        rc, out_b, _ = inspect_tool.run_inspect(
+            ["inspect", "meshcmp", str(self.sub / "all.fbb"), str(self.ref / "all.fbb")],
+            cwd=str(self.tmp), roots=self.roots,
+        )
+        self.assertEqual(rc, 0, out_b)
+        self.assertIn(b"MATCH:", out_b)
+
+        (self.sub / "all.fbb").write_text("PNT P1 0.0 0.0 0.0\n")
+        rc_bad, out_bad, _ = inspect_tool.run_inspect(
+            ["inspect", "meshcmp", str(self.sub / "all.fbb"), str(self.ref / "all.fbb")],
+            cwd=str(self.tmp), roots=self.roots,
+        )
+        self.assertEqual(rc_bad, 1, out_bad)
+        self.assertIn(b"DIFF:", out_bad)
+
+    def test_f03_dof_exact_structured_comparator_and_graded_jsonl(self):
+        import json
+
+        gold_dof = b"1.1\n1.2\n1.3\n240.1\n240.2\n240.3\n"
+        self.assertTrue(compare.compare("f_dyn_freq_matstor.dof", gold_dof, gold_dof)[0])
+        # Replacing a single .1 with .2 (or all .1 with .2) MUST FAIL
+        cand_one = gold_dof.replace(b"240.1", b"240.2", 1)
+        ok_one, msg_one = compare.compare("f_dyn_freq_matstor.dof", gold_dof, cand_one)
+        self.assertFalse(ok_one)
+        self.assertIn("240.2", msg_one)
+
+        cand_all = gold_dof.replace(b".1\n", b".2\n")
+        self.assertFalse(compare.compare("f_dyn_freq_matstor.dof", gold_dof, cand_all)[0])
+        # Reordering rows MUST FAIL
+        cand_swap = b"1.2\n1.1\n1.3\n240.1\n240.2\n240.3\n"
+        self.assertFalse(compare.compare("f_dyn_freq_matstor.dof", gold_dof, cand_swap)[0])
+        # Single-row 240.1 vs 240.2 MUST FAIL
+        self.assertFalse(compare.compare("job.dof", b"240.1\n", b"240.2\n")[0])
+        # output_kind promotes legacy 'text' kind for .dof to 'dof'
+        self.assertEqual(compare.output_kind("x.dof", {"kinds": {"x.dof": "text"}}), "dof")
+
+        # Every .dof entry in graded.jsonl must declare kind 'dof'
+        graded_path = VERIFIER_DIR / "data" / "graded.jsonl"
+        dof_count = 0
+        for raw in graded_path.read_text().splitlines():
+            if not raw.strip():
+                continue
+            row = json.loads(raw)
+            kinds = row.get("kinds", {})
+            for name in row.get("graded") or []:
+                if name.endswith(".dof"):
+                    dof_count += 1
+                    self.assertEqual(kinds.get(name), "dof", f"{row['id']}: {name} must have kind 'dof'")
+        self.assertGreaterEqual(dof_count, 20)
+
+    def test_f04_stm_binary_comparator_and_nonexempt_binaries(self):
+        # Symmetric 3x3 sparse stiffness matrix: jq=[1,2,3,3], icol=[1,1,0], irow=[2,3], ad=[10,20,30], au=[-5,-6]
+        gold = self._make_stm(0, (2, 2, 2), [2, 3], [1, 2, 3, 3], [1, 1, 0], [10.0, 20.0, 30.0], [-5.0, -6.0])
+        self.assertTrue(compare.gradable_binary("f_sens_rw_write.stm", gold))
+        self.assertIn(".stm", grade.AUTO_GRADED_SUFFIXES)
+        self.assertTrue(compare.compare("f_sens_rw_write.stm", gold, gold)[0])
+
+        # Within-tolerance float perturbation passes
+        cand_close = self._make_stm(0, (2, 2, 2), [2, 3], [1, 2, 3, 3], [1, 1, 0], [10.0001, 20.0, 30.0], [-5.0001, -6.0])
+        self.assertTrue(compare.compare("f_sens_rw_write.stm", gold, cand_close)[0])
+
+        # 1-byte dummy, empty, truncated, wrong header, wrong irow, wrong value ALL FAIL
+        self.assertFalse(compare.compare("f_sens_rw_write.stm", gold, b"\x00")[0])
+        self.assertFalse(compare.compare("f_sens_rw_write.stm", gold, b"")[0])
+        self.assertFalse(compare.compare("f_sens_rw_write.stm", gold, gold[:-8])[0])
+        bad_irow = self._make_stm(0, (2, 2, 2), [3, 2], [1, 2, 3, 3], [1, 1, 0], [10.0, 20.0, 30.0], [-5.0, -6.0])
+        self.assertFalse(compare.compare("f_sens_rw_write.stm", gold, bad_irow)[0])
+        bad_val = self._make_stm(0, (2, 2, 2), [2, 3], [1, 2, 3, 3], [1, 1, 0], [99.0, 20.0, 30.0], [-5.0, -6.0])
+        self.assertFalse(compare.compare("f_sens_rw_write.stm", gold, bad_val)[0])
+
+        # Realistic f_sens_rw_write scale (neq=360, nzs=8640 -> 109,460 bytes)
+        big_gold = self._make_stm(
+            0, (8640, 8640, 8640),
+            [2] * 8640, [1] + [8641] * 360, [8640] + [0] * 359,
+            [1.0] * 360, [0.5] * 8640,
+        )
+        self.assertEqual(len(big_gold), 109460)
+        self.assertTrue(compare.compare("f_sens_rw_write.stm", big_gold, big_gold)[0])
+        self.assertFalse(compare.compare("f_sens_rw_write.stm", big_gold, b"x")[0])
+
+        # Asymmetric STM (nasym=1, au length 2*nzs2)
+        asym = self._make_stm(1, (2, 2, 2), [2, 3], [1, 2, 3, 3], [1, 1, 0], [10.0, 20.0, 30.0], [-5.0, -6.0, -4.0, -7.0])
+        self.assertTrue(compare.compare("asym.stm", asym, asym)[0])
+        asym_bad = self._make_stm(1, (2, 2, 2), [2, 3], [1, 2, 3, 3], [1, 1, 0], [10.0, 20.0, 30.0], [-5.0, -6.0, -4.0, -99.0])
+        self.assertFalse(compare.compare("asym.stm", asym, asym_bad)[0])
+
+        # Private formats (.rout/.rin/.eig/.vwf) stay exempt, while unknown non-exempt binaries are compared
+        self.assertTrue(compare.compare("job.rout", b"\x00GOLD", b"\x00CAND")[0])
+        self.assertTrue(compare.compare("job.eig", b"\x00GOLD", b"\x00CAND")[0])
+        self.assertTrue(compare.compare("job.vwf", b"\x00GOLD", b"\x00CAND")[0])
+        self.assertFalse(compare.compare("job.bin", b"\x00GOLD", b"\x00CAND")[0])
+        self.assertTrue(compare.compare("job.bin", b"\x00GOLD", b"\x00GOLD")[0])
+
+    def test_f05_close_via_menu_never_falls_back_to_typed_quit(self):
+        class FakeProc:
+            def __init__(self):
+                self.returncode = None
+                self.terminated = False
+
+            def poll(self):
+                return self.returncode
+
+            def terminate(self):
+                self.terminated = True
+                self.returncode = -15
+
+            def wait(self, timeout=None):
+                return self.returncode
+
+            def kill(self):
+                self.returncode = -9
+
+        sess = object.__new__(gui_sessions.Session)
+        sess.term = FakeProc()
+        sess.xvfb = None
+        sess.display = ":99"
+        sess.has_ds = True
+        sess.exited_early = False
+        sess.display_failed = False
+        xdo_calls = []
+        cmd_calls = []
+        sess.xdo = lambda *a: xdo_calls.append(a)
+        sess.cmd = lambda *a, **k: cmd_calls.append((a, k))
+
+        with mock.patch.object(gui_sessions, "QUIT_WAIT", 0.15), \
+             mock.patch("subprocess.run"):
+            code = sess.close(via_menu=True)
+        self.assertIsNone(code)
+        self.assertEqual(cmd_calls, [], "via_menu=True must never fall back to typed quit")
+        self.assertTrue(any(c[0] == "mouseup" for c in xdo_calls))
+        self.assertTrue(sess.term.terminated)
+
+        # Typed quit sends cmd('quit', 0) once without a silent mid-wait second retry
+        sess2 = object.__new__(gui_sessions.Session)
+        sess2.term = FakeProc()
+        sess2.xvfb = None
+        sess2.display = ":99"
+        sess2.has_ds = True
+        sess2.exited_early = False
+        sess2.display_failed = False
+        cmd_calls2 = []
+        sess2.cmd = lambda *a, **k: cmd_calls2.append((a, k))
+        with mock.patch.object(gui_sessions, "QUIT_WAIT", 0.15), \
+             mock.patch("subprocess.run"):
+            code2 = sess2.close(via_menu=False)
+        self.assertIsNone(code2)
+        self.assertEqual(len(cmd_calls2), 1)
+
+    def test_f06_frd_header_numeric_precision_enforced(self):
+        gold_frd = (
+            b"    1Cjob\n"
+            b"    2C                  1                                     1\n"
+            b" -1         1 0.00000E+00 0.00000E+00 0.00000E+00\n"
+            b" -3\n"
+            b"  100CL  101  1.000000000          1                     0    1           1\n"
+            b" -4  DISP        4    1\n"
+            b" -5  D1          1    2    1    0\n"
+            b" -5  D2          1    2    2    0\n"
+            b" -5  D3          1    2    3    0\n"
+            b" -5  ALL         1    2    0    0    1ALL\n"
+            b" -1         1 1.00000E+00 0.00000E+00 0.00000E+00\n"
+            b" -3\n"
+            b" 9999\n"
+        )
+        # Bare right-aligned '1' replacing '1.000000000' MUST FAIL
+        cand_bare = gold_frd.replace(b"  1.000000000", b"            1")
+        ok_bare, msg_bare = compare.compare("job.frd", gold_frd, cand_bare)
+        self.assertFalse(ok_bare)
+        self.assertIn("precision", msg_bare)
+
+        # Truncated '1.00' replacing '1.000000000' MUST FAIL
+        cand_trunc = gold_frd.replace(b"  1.000000000", b"         1.00")
+        ok_trunc, msg_trunc = compare.compare("job.frd", gold_frd, cand_trunc)
+        self.assertFalse(ok_trunc)
+        self.assertIn("precision", msg_trunc)
+
+        # Full-precision close value and signed zero normalization MUST PASS
+        cand_ok = gold_frd.replace(b"  1.000000000", b"  1.000000001")
+        self.assertTrue(compare.compare("job.frd", gold_frd, cand_ok)[0])
+
+        gold_zero = gold_frd.replace(b"  1.000000000", b"  0.000000000")
+        cand_negzero = gold_frd.replace(b"  1.000000000", b" -0.000000000")
+        self.assertTrue(compare.compare("job.frd", gold_zero, cand_negzero)[0])
+
+        # Fortran vs C scientific normalization in header MUST PASS
+        gold_sci = gold_frd.replace(b"  1.000000000", b" 0.123456E+03")
+        cand_sci = gold_frd.replace(b"  1.000000000", b"  1.23456E+02")
+        self.assertTrue(compare.compare("job.frd", gold_sci, cand_sci)[0])
+
+    def test_f07_f08_and_cua_rubric_alignment(self):
+        instr = (TASK_ROOT / "instruction.md").read_text()
+        for pat in (r"\b20 seconds\b", r"\b3 seconds\b", r"\b10 seconds\b", r"\b12 lines\b"):
+            self.assertIsNone(re.search(pat, instr), f"harness constant {pat!r} leaked in instruction.md")
+        self.assertIn(".fbb", instr)
+
+        s01 = (CUA_DIR / "sessions" / "01-open-results-contour-plots.toml").read_text()
+        self.assertIn("5 DISP", s01)
+        self.assertIn("6 STRESS", s01)
+        self.assertIn("ten numbered step group rows", s01)
+
+        s02 = (CUA_DIR / "sessions" / "02-deformed-shape-errors.toml").read_text()
+        self.assertIn("restart both cleanly on `result.frd`", s02)
+        self.assertIn("phase synchrony", s02)
+
+        s18 = (CUA_DIR / "sessions" / "18-save-backup-reopen.toml").read_text()
+        self.assertIn('id = "save_backup"', s18)
+        self.assertIn('id = "command_line"', s18)
+        self.assertIn("all.fbb", s18)
+
+    @unittest.skipUnless(shutil.which("convert") and shutil.which("compare") and shutil.which("identify"), "ImageMagick required")
+    def test_05_imgcmp_rejects_missing_ruler_and_missing_edges_accepts_aa_and_shift(self):
+        import os
+        import subprocess
+
+        ref_png = self.ref / "v1.png"
+        noruler_png = self.sub / "noruler.png"
+        noedges_png = self.sub / "noedges.png"
+        aa_png = self.sub / "aa.png"
+        shift_png = self.sub / "shift.png"
+
+        # Realistic 784x672 cgx hardcopy:
+        # - bottom frame border line at y=608 (spanning drawing width x=174..774)
+        # - scale ruler strictly ABOVE bottom frame line (y=588..598, x=560..740, ~240 px)
+        # - shaded light-grey model body (x=260..660, y=180..420)
+        # - black 1px model contour outlines around and across the model (~1800 px)
+        base_cmds = [
+            "convert", "-size", "784x672", "xc:white",
+            # Bottom viewport frame border + left axes + bottom filename block
+            "-stroke", "black", "-strokewidth", "1", "-fill", "none",
+            "-draw", "line 174,608 774,608",
+            "-draw", "line 30,600 80,600 line 30,600 30,565 line 30,600 55,580",
+            "-stroke", "none", "-fill", "black",
+            "-draw", "rectangle 300,636 480,652",
+            # Shaded model body
+            "-fill", "rgb(195,205,215)", "-draw", "rectangle 260,180 660,420",
+        ]
+        ruler_cmds = [
+            "-stroke", "black", "-strokewidth", "1", "-fill", "none",
+            "-draw", "line 560,594 740,594 line 560,586 560,594 line 620,588 620,594 line 680,588 680,594 line 740,586 740,594",
+            "-stroke", "none", "-fill", "black",
+            "-draw", "rectangle 625,576 675,584",
+        ]
+        edges_cmds = [
+            "-stroke", "black", "-strokewidth", "1", "-fill", "none",
+            "-draw", "rectangle 260,180 660,420",
+            "-draw", "line 260,260 660,260 line 260,340 660,340 line 360,180 360,420 line 460,180 460,420 line 560,180 560,420",
+        ]
+        subprocess.run([*base_cmds, *ruler_cmds, *edges_cmds, str(ref_png)], check=True)
+        subprocess.run([*base_cmds, *edges_cmds, str(noruler_png)], check=True)
+        subprocess.run([*base_cmds, *ruler_cmds, str(noedges_png)], check=True)
+        subprocess.run(["convert", str(ref_png), "-blur", "0x0.8", str(aa_png)], check=True)
+        subprocess.run(["convert", str(ref_png), "-roll", "+1+1", str(shift_png)], check=True)
+
+        with mock.patch.object(inspect_tool, "IMG_ENV_PATH", os.environ.get("PATH", "/usr/bin:/bin")):
+            # Missing scale ruler (despite intact bottom frame line and <0.1% global diff) MUST FAIL
+            rc_nr, out_nr, _ = inspect_tool.run_inspect(
+                ["inspect", "imgcmp", str(noruler_png), str(ref_png)], cwd=str(self.tmp), roots=self.roots,
+            )
+            self.assertEqual(rc_nr, 1, f"expected PIXEL_DIFF for noruler, got: {out_nr}")
+            self.assertIn(b"PIXEL_DIFF", out_nr)
+            self.assertIn(b"ruler", out_nr)
+
+            # Missing model edges (despite intact shaded body and <0.5% global diff) MUST FAIL
+            rc_ne, out_ne, _ = inspect_tool.run_inspect(
+                ["inspect", "imgcmp", str(noedges_png), str(ref_png)], cwd=str(self.tmp), roots=self.roots,
+            )
+            self.assertEqual(rc_ne, 1, f"expected PIXEL_DIFF for noedges, got: {out_ne}")
+            self.assertIn(b"PIXEL_DIFF", out_ne)
+            self.assertIn(b"contour", out_ne)
+
+            # Mild antialiasing blur and 1px clean-room shift MUST PASS
+            rc_aa, out_aa, _ = inspect_tool.run_inspect(
+                ["inspect", "imgcmp", str(aa_png), str(ref_png)], cwd=str(self.tmp), roots=self.roots,
+            )
+            self.assertEqual(rc_aa, 0, out_aa)
+            self.assertIn(b"PIXEL_MATCH", out_aa)
+
+            rc_sh, out_sh, _ = inspect_tool.run_inspect(
+                ["inspect", "imgcmp", str(shift_png), str(ref_png)], cwd=str(self.tmp), roots=self.roots,
+            )
+            self.assertEqual(rc_sh, 0, out_sh)
+            self.assertIn(b"PIXEL_MATCH", out_sh)
+
+
 if __name__ == "__main__":
     unittest.main()

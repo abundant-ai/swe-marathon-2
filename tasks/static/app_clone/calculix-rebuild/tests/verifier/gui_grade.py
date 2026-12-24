@@ -171,6 +171,7 @@ def read(p: Path):
 
 CODER = {".png": "png", ".tga": "tga", ".gif": "gif"}   # ImageMagick reads each file only as its own format
 IMAGE_UID = None   # set by main(): the candidate's user, who runs the image tools (never root)
+IMG_ENV_PATH = "/usr/bin:/bin"
 
 
 def _tool(args, cwd, host=True):
@@ -393,6 +394,123 @@ def image_ok(gold: bytes, cand: bytes, suffix: str, fuzz="10%", max_frac=None, m
         return True, f"{worst_frac:.2%} of pixels differ{tag}"
 
 
+def _load_png_ppm(path: Path, cwd: str):
+    """Decode a PNG file to (w, h, rgb_bytes) via ImageMagick convert, or None on error."""
+    who = dict(user=IMAGE_UID, group=IMAGE_UID, extra_groups=[]) if IMAGE_UID is not None and os.geteuid() == 0 else {}
+    try:
+        r = subprocess.run(
+            ["convert", f"png:{path}[0]", "-depth", "8", "-colorspace", "sRGB", "ppm:-"],
+            cwd=cwd, capture_output=True, timeout=60,
+            env={"PATH": IMG_ENV_PATH, "HOME": cwd, "LC_ALL": "C"}, **who,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0 or not r.stdout:
+        return None
+    return _parse_ppm(r.stdout)
+
+
+def _check_commandline_transition(g_typed: Path, c_typed: Path, g_edited: Path, c_edited: Path,
+                                  typed_label: str = "shot-10.png", edited_label: str = "shot-12.png"):
+    """Verify the graphics-window command line renders visible in-progress text in both typed and
+    edited checkpoints and visibly updates across the cursor/backspace edit (closing the gap where
+    whole-screen 1% tolerance accepts a blank command line)."""
+    with tempfile.TemporaryDirectory() as d:
+        if IMAGE_UID is not None and os.geteuid() == 0:
+            os.chown(d, IMAGE_UID, IMAGE_UID)
+        os.chmod(d, 0o700)
+        # Copy images into d with 0644 so IMAGE_UID can read them even when g/c live in 0700 dirs.
+        paths = []
+        for idx, src in enumerate((g_typed, c_typed, g_edited, c_edited)):
+            dst = Path(d) / f"cl_{idx}.png"
+            dst.write_bytes(src.read_bytes())
+            os.chmod(dst, 0o644)
+            paths.append(dst)
+        decoded = [_load_png_ppm(p, d) for p in paths]
+    if any(x is None for x in decoded):
+        return None
+    (wg, hg, rgb_gt), (wc, hc, rgb_ct), (wg2, hg2, rgb_ge), (wc2, hc2, rgb_ce) = decoded
+    if len({(wg, hg), (wc, hc), (wg2, hg2), (wc2, hc2)}) != 1:
+        return None
+    w, h = wg, hg
+    if w < 100 or h < 40:
+        return None
+    # Restrict search to the cgx graphics window area (positioned at (0, 0), ~784x672 on 1600x900).
+    x_hi = min(w, 800) if w >= 1000 else w
+    y_lo = int(h * 0.50) if h >= 800 else 0
+    y_hi = min(h, 760) if h >= 800 else h
+    thr = 26
+    g_diff_xs: list[int] = []
+    g_diff_ys: list[int] = []
+    for yy in range(y_lo, y_hi):
+        row = yy * w * 3
+        for xx in range(x_hi):
+            o = row + xx * 3
+            if (abs(rgb_gt[o] - rgb_ge[o]) > thr
+                    or abs(rgb_gt[o + 1] - rgb_ge[o + 1]) > thr
+                    or abs(rgb_gt[o + 2] - rgb_ge[o + 2]) > thr):
+                g_diff_xs.append(xx)
+                g_diff_ys.append(yy)
+    if len(g_diff_ys) < 8:
+        return None
+    by0 = max(0, min(g_diff_ys) - 8)
+    by1 = min(h, max(g_diff_ys) + 9)
+    bx1 = min(w, 780) if w >= 1000 else w
+    y_mid = (min(g_diff_ys) + max(g_diff_ys)) // 2
+    bg_x = min(bx1 - 1, max(0, max(g_diff_xs) + 60))
+    if bg_x >= bx1 - 4:
+        bg_x = max(0, min(g_diff_xs) - 20)
+    off_bg = (y_mid * w + bg_x) * 3
+    bg_g = (rgb_gt[off_bg], rgb_gt[off_bg + 1], rgb_gt[off_bg + 2])
+    bg_c = (rgb_ct[off_bg], rgb_ct[off_bg + 1], rgb_ct[off_bg + 2])
+    cell = 16
+
+    def scan_strip(rgb: bytes, bg: tuple[int, int, int]):
+        br, bgc, bb = bg
+        ink = 0
+        cells = set()
+        for yy in range(by0, by1):
+            row = yy * w * 3
+            cy = (yy - by0) // cell
+            for xx in range(bx1):
+                o = row + xx * 3
+                if abs(rgb[o] - br) > thr or abs(rgb[o + 1] - bgc) > thr or abs(rgb[o + 2] - bb) > thr:
+                    ink += 1
+                    cells.add((xx // cell, cy))
+        return ink, cells
+
+    for label, rgb_g, rgb_c in ((typed_label, rgb_gt, rgb_ct), (edited_label, rgb_ge, rgb_ce)):
+        g_ink, g_cells = scan_strip(rgb_g, bg_g)
+        c_ink, c_cells = scan_strip(rgb_c, bg_c)
+        if g_ink >= 15 and c_ink < max(10, int(0.35 * g_ink)):
+            return f"missing visible command-line text in {label} (cand={c_ink} px, gold={g_ink} px)"
+        if len(g_cells) >= 2:
+            covered = sum(
+                1 for cx, cy in g_cells
+                if any((cx + dx, cy + dy) in c_cells for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+            )
+            if covered / len(g_cells) < 0.60:
+                return f"command-line text layout mismatch in {label} ({covered}/{len(g_cells)} gold cells covered)"
+
+    c_edit_px = 0
+    g_edit_px = 0
+    for yy in range(by0, by1):
+        row = yy * w * 3
+        for xx in range(bx1):
+            o = row + xx * 3
+            if (abs(rgb_gt[o] - rgb_ge[o]) > thr
+                    or abs(rgb_gt[o + 1] - rgb_ge[o + 1]) > thr
+                    or abs(rgb_gt[o + 2] - rgb_ge[o + 2]) > thr):
+                g_edit_px += 1
+            if (abs(rgb_ct[o] - rgb_ce[o]) > thr
+                    or abs(rgb_ct[o + 1] - rgb_ce[o + 1]) > thr
+                    or abs(rgb_ct[o + 2] - rgb_ce[o + 2]) > thr):
+                c_edit_px += 1
+    if g_edit_px >= 8 and c_edit_px < max(5, int(0.25 * g_edit_px)):
+        return f"command-line text did not update on edit (cand changed {c_edit_px} px, gold changed {g_edit_px} px)"
+    return None
+
+
 def judge(name, g: Path, c: Path, checkpoints):
     """checkpoints: the screenshot names graded (None: every one the gold wrote). Every graded
     checkpoint is compared (and reported in `shots`), even after another check failed."""
@@ -464,6 +582,16 @@ def judge(name, g: Path, c: Path, checkpoints):
         res["shots"][f] = msg if ok else f"FAIL {msg}"
         if not ok:
             fails.append(f"screenshot {f}: {msg}")
+    if (name == "gui_commandline"
+            and "shot-10.png" in names and "shot-12.png" in names
+            and read(g / "shot-10.png") is not None and read(g / "shot-12.png") is not None
+            and read(c / "shot-10.png") is not None and read(c / "shot-12.png") is not None):
+        cl_err = _check_commandline_transition(
+            g / "shot-10.png", c / "shot-10.png", g / "shot-12.png", c / "shot-12.png",
+        )
+        if cl_err:
+            res["shots"]["shot-10.png"] = f"FAIL {cl_err}"
+            fails.append(f"commandline: {cl_err}")
     if fails:
         res.update({"pass": False, "detail": fails[0] + (f" (+{len(fails) - 1} more)" if len(fails) > 1 else "")})
     return res

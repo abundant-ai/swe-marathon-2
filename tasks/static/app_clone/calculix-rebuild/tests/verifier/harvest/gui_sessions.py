@@ -91,7 +91,7 @@ def snapshot(work: Path):
 def safe_collect(work: Path, before: dict, out: Path, skip=()):
     """`before`: snapshot(work) before cgx started. Writes `inventory` (every entry cgx created or
     changed, at any depth; folders end in /; an entry it removed as "(deleted) name") and, when those files hold more than MAX_TOTAL,
-    `toomuch`; copies the regular files cgx created at the top (never following links,
+    `toomuch`; copies the regular files cgx created or modified at the top (never following links,
     non-blocking, at most MAX_COLLECT bytes each) next to the harness's observations; a name the
     harness uses is listed in `collided` instead. Names in `skip` are left out. Call after the
     harness's own files are written, before `status` and `exit`."""
@@ -116,7 +116,7 @@ def safe_collect(work: Path, before: dict, out: Path, skip=()):
     if total > MAX_TOTAL:
         (out / "toomuch").write_text(f"{total} bytes\n")
     collided = []
-    for f in sorted(k for k, v in ch.items() if "/" not in k and k not in before):
+    for f in sorted(k for k, v in ch.items() if "/" not in k):
         p = work / f
         st = os.lstat(p)
         if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_COLLECT:
@@ -643,15 +643,11 @@ class Session:
                     self.cmd("quit", 0)
                 t0 = time.monotonic()
                 deadline = t0 + QUIT_WAIT
-                retried = False
                 while True:
                     now = time.monotonic()
                     last = now >= deadline
                     if self.term.poll() is not None:
                         code = self.term.returncode; break
-                    if not retried and now - t0 >= QUIT_WAIT / 2:
-                        self.cmd("quit", 0)
-                        retried = True
                     if last:
                         break
                     time.sleep(min(0.25, max(0.0, deadline - now)))

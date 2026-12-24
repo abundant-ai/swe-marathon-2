@@ -46,9 +46,11 @@ def is_binary(b: bytes) -> bool:
 
 
 def gradable_binary(name: str, b: bytes) -> bool:
-    """A binary output that is compared: an .frd or .vtu file that decodes."""
+    """A binary output that is compared: an .frd, .vtu or .stm file that decodes."""
     if name.endswith(".vtu"):
         return _parse_vtu(b) is not None
+    if name.endswith(".stm"):
+        return _parse_stm(b) is not None
     if not name.endswith(".frd"):
         return False
     try:
@@ -67,6 +69,10 @@ def kind_of(name: str) -> str:
         return "vtu"
     if name.endswith(".mtx"):
         return "mtx"
+    if name.endswith(".dof"):
+        return "dof"
+    if name.endswith(".stm"):
+        return "stm"
     return "text"
 
 
@@ -115,6 +121,8 @@ def output_kind(name: str, case: dict) -> str:
     its message blocks), then kind_of(name)."""
     k = case.get("kinds", {}).get(name)
     if k:
+        if k == "text" and name.endswith(".dof"):
+            return "dof"
         return k
     if name.startswith("rc@"):
         return "text"
@@ -1347,6 +1355,29 @@ def _even_degenerate_ok(name: str, grp: list[dict], scale: float) -> bool:
     return False
 
 
+def _frd_header_num_format_ok(gold_tok: str, cand_tok: str) -> bool:
+    """Enforce numeric notation and precision on nonvolatile FRD header float fields (e.g. 100CL
+    step time/frequency). Accepts exact matches, signed-zero normalization, Fortran/C scientific
+    normalization, and fixed<->scientific transitions right at CalculiX's frdheader.c thresholds
+    (0, ~1e-3, ~1e9) when candidate keeps >=5 fractional digits; rejects bare integers ('1') or
+    truncated decimals ('1.00') where gold prints full precision ('1.000000000')."""
+    if _num_format_ok(gold_tok, cand_tok, strict_frd=True):
+        return True
+    gp, cp = _num_parts(gold_tok), _num_parts(cand_tok)
+    if gp is None or cp is None:
+        return True
+    _g_int, _g_frac, _g_dot, g_exp = gp
+    _c_int, c_frac, c_dot, c_exp = cp
+    if not c_dot:
+        return False
+    g_val = abs(_to_float(gold_tok))
+    c_val = abs(_to_float(cand_tok))
+    if g_exp != c_exp and len(c_frac) >= 5:
+        if (g_val <= ZERO and c_val <= ZERO) or (9e-4 <= g_val <= 1.1e-3) or (9e8 <= g_val <= 1.1e9):
+            return True
+    return False
+
+
 def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
     g = masked(gold, kind="frd", name=name).decode("latin-1").splitlines()
     c = masked(cand, kind="frd", name=name).decode("latin-1").splitlines()
@@ -1429,7 +1460,10 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
             return False, _clip(f"line {i + 1}: '{_clip(b.strip(), 200)}' != gold '{_clip(a.strip(), 200)}'")
         for x, y in zip(ta, tb):
             if _is_real(x) and FRDNUM.match(y):
-                if not _close(_to_float(x), _to_float(y), abs(_to_float(x))):
+                vx, vy = _to_float(x), _to_float(y)
+                if not _frd_header_num_format_ok(x, y):
+                    return False, _clip(f"line {i + 1}: precision/format of '{y}' does not match gold '{x}'")
+                if not _close(vx, vy, abs(vx)):
                     return False, _clip(f"line {i + 1}: {y} vs gold {x}")
             elif x != y:
                 return False, _clip(f"line {i + 1}: '{_clip(b.strip(), 200)}' != gold '{_clip(a.strip(), 200)}'")
@@ -2126,15 +2160,146 @@ def compare_mtx(gold: bytes, cand: bytes, name: str | None = None):
     return True, "ok"
 
 
+# ------------------------------------------------------------------ exact structured dof
+
+_DOF_RE = re.compile(r"^\s*([+-]?\d+)\.(\d+)\s*$")
+
+
+def compare_dof(gold: bytes, cand: bytes, name: str | None = None):
+    """Compare matrix degree-of-freedom (.dof) files as exact structured node.component IDs,
+    preserving exact integer node IDs, exact component IDs, order, and multiplicity."""
+    g = masked(gold, kind="text", name=name).decode("latin-1").splitlines()
+    c = masked(cand, kind="text", name=name).decode("latin-1").splitlines()
+    if len(g) != len(c):
+        return False, f"line count {len(c)} != {len(g)}"
+    for i, (a, b) in enumerate(zip(g, c)):
+        if a == b:
+            continue
+        ma, mb = _DOF_RE.match(a), _DOF_RE.match(b)
+        if ma:
+            if not mb:
+                return False, f"line {i + 1}: '{b.strip()}' is not a valid node.dof identifier (gold '{a.strip()}')"
+            ga_node, ga_comp = _safe_int(ma.group(1)), _safe_int(ma.group(2))
+            gb_node, gb_comp = _safe_int(mb.group(1)), _safe_int(mb.group(2))
+            if ga_node is None or ga_comp is None or gb_node is None or gb_comp is None:
+                return False, f"line {i + 1}: '{b.strip()}' != gold '{a.strip()}'"
+            if ga_node != gb_node or ga_comp != gb_comp or ma.group(2) != mb.group(2):
+                return False, f"line {i + 1}: DOF '{b.strip()}' != gold '{a.strip()}'"
+        else:
+            if a.strip() != b.strip():
+                return False, _clip(f"line {i + 1}: '{_clip(b.strip(), 200)}' != gold '{_clip(a.strip(), 200)}'")
+    return True, "ok"
+
+
+# ------------------------------------------------------------------ binary stm (stiffness matrix)
+
+_PRIVATE_BINARY_SUFFIXES = (".rout", ".rin", ".eig", ".vwf")
+_MAX_STM_DOUBLES = 50_000_000
+
+
+def _parse_stm(data: bytes):
+    """Parse CalculiX 2.24 binary stiffness matrix (.stm) written by linstatic.c / nonlingeo.c:
+      nasym (int32), nzs[0..2] (3 x int32), irow[nzs[2]] (int32), jq[neq+1] (int32),
+      icol[neq] (int32), ad[neq] (float64), au[au_mult * nzs[2]] (float64)
+    where au_mult = nasym + 1 (or 1 in linstatic.c). Returns parsed dict or None if invalid."""
+    import struct
+    if not data or len(data) < 20:
+        return None
+    nasym, nzs0, nzs1, nzs2 = struct.unpack_from("<4i", data, 0)
+    if nasym not in (0, 1) or nzs0 < 0 or nzs1 < 0 or nzs2 < 0:
+        return None
+    candidates = [nasym + 1] + ([1] if nasym == 1 else [])
+    for au_mult in candidates:
+        rem = len(data) - 20 - (4 + 8 * au_mult) * nzs2
+        if rem < 0 or rem % 16 != 0:
+            continue
+        neq = rem // 16
+        if neq + au_mult * nzs2 > _MAX_STM_DOUBLES:
+            return None
+        off = 16
+        irow = struct.unpack_from(f"<{nzs2}i", data, off) if nzs2 else ()
+        off += 4 * nzs2
+        jq = struct.unpack_from(f"<{neq + 1}i", data, off)
+        off += 4 * (neq + 1)
+        icol = struct.unpack_from(f"<{neq}i", data, off) if neq else ()
+        off += 4 * neq
+        ad = struct.unpack_from(f"<{neq}d", data, off) if neq else ()
+        off += 8 * neq
+        au_cnt = au_mult * nzs2
+        au = struct.unpack_from(f"<{au_cnt}d", data, off) if au_cnt else ()
+        off += 8 * au_cnt
+        if off != len(data):
+            continue
+        if neq > 0 and (jq[0] != 1 or jq[-1] < 1 or jq[-1] > nzs2 + 1):
+            continue
+        if any(jq[k] > jq[k + 1] for k in range(neq)):
+            continue
+        return {
+            "nasym": nasym,
+            "nzs": (nzs0, nzs1, nzs2),
+            "neq": neq,
+            "au_mult": au_mult,
+            "irow": irow,
+            "jq": jq,
+            "icol": icol,
+            "ad": ad,
+            "au": au,
+        }
+    return None
+
+
+def compare_stm(gold: bytes, cand: bytes):
+    """Compare CalculiX binary stiffness matrix (.stm) files structurally and numerically."""
+    if not cand:
+        return False, "empty STM file"
+    g = _parse_stm(gold)
+    if g is None:
+        if gold == cand:
+            return True, "ok"
+        return False, f"STM binary content differs ({len(cand)} bytes vs gold {len(gold)} bytes)"
+    if gold == cand:
+        return True, "ok"
+    c = _parse_stm(cand)
+    if c is None:
+        return False, f"STM does not parse or has invalid size ({len(cand)} bytes vs gold {len(gold)} bytes)"
+    if (g["nasym"], g["nzs"], g["neq"], g["au_mult"]) != (c["nasym"], c["nzs"], c["neq"], c["au_mult"]):
+        return False, (
+            f"STM header differs: nasym={c['nasym']}, nzs={c['nzs']}, neq={c['neq']} "
+            f"!= gold nasym={g['nasym']}, nzs={g['nzs']}, neq={g['neq']}"
+        )
+    for field in ("jq", "icol", "irow"):
+        if g[field] != c[field]:
+            return False, f"STM sparse structure '{field}' differs"
+    top = max(
+        max((abs(x) for x in g["ad"] if x == x), default=0.0),
+        max((abs(x) for x in g["au"] if x == x), default=0.0),
+    )
+    for idx, (x, y) in enumerate(zip(g["ad"], c["ad"])):
+        if not _close(x, y, top, top):
+            return False, f"STM diagonal ad[{idx}] {y:.6g} vs gold {x:.6g} (max {top:.4g})"
+    for idx, (x, y) in enumerate(zip(g["au"], c["au"])):
+        if not _close(x, y, top, top):
+            return False, f"STM off-diagonal au[{idx}] {y:.6g} vs gold {x:.6g} (max {top:.4g})"
+    return True, "ok"
+
+
 def _compare_raw(name: str, gold: bytes, cand: bytes, kind: str = None):
     kind = kind or kind_of(name)
     if kind == "vtu":
         return compare_vtu(gold, cand)
     if kind == "mtx":
         return compare_mtx(gold, cand, name=name)
+    if kind == "dof":
+        return compare_dof(gold, cand, name=name)
+    if kind == "stm":
+        return compare_stm(gold, cand)
     if is_binary(gold):
         if kind != "frd":
-            return True, "binary (not graded)"
+            if name.endswith(_PRIVATE_BINARY_SUFFIXES):
+                return True, "binary (not graded)"
+            if gold == cand:
+                return True, "ok"
+            return False, f"binary content differs ({len(cand)} bytes vs gold {len(gold)} bytes)"
         gold_flags = _frd_flags(gold)
         gold = frd_binary_to_text(gold)   # FrdError: the gold's file does not decode (a grader failure)
         if not is_binary(cand):
@@ -2153,7 +2318,8 @@ def _compare_raw(name: str, gold: bytes, cand: bytes, kind: str = None):
 
 
 def compare(name: str, gold: bytes, cand: bytes, kind: str = None):
-    """-> (ok, detail). Private binary files compare as ok (not graded); .frd and .vtu are decoded."""
+    """-> (ok, detail). Private binary files (.rout/.rin/.eig/.vwf) compare as ok; .frd, .vtu,
+    .stm, .dof, .mtx and other binary/text outputs are decoded and compared."""
     ok, detail = _compare_raw(name, gold, cand, kind)
     return ok, _clip(detail)
 
@@ -2161,7 +2327,7 @@ def compare(name: str, gold: bytes, cand: bytes, kind: str = None):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("gold", type=Path); ap.add_argument("cand", type=Path)
-    ap.add_argument("--kind", choices=["frd", "text", "ccx-stdout", "vtu", "mtx"])
+    ap.add_argument("--kind", choices=["frd", "text", "ccx-stdout", "vtu", "mtx", "dof", "stm"])
     a = ap.parse_args()
     ok, msg = compare(a.gold.name, a.gold.read_bytes(), a.cand.read_bytes(), a.kind)
     print("ok" if ok else f"DIFF: {msg}")
