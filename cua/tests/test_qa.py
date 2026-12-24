@@ -201,7 +201,9 @@ def test_workflow_gating_fairness_and_finding_guards(
 ) -> None:
     """Missing/unsupported workflows fail programmatically; must_fix cannot downgrade unverified."""
     out = tmp_path / "qa-guards"
-    monkeypatch.setattr("cua_verifier.qa.review.image_id", lambda img: FAKE_DIGEST)
+    monkeypatch.setattr(
+        "cua_verifier.qa.review.ensure_desktop_image", lambda img: FAKE_DIGEST
+    )
     turn = 0
 
     async def fake_discover(model, task, rubric, directory, context, seconds, **kwargs):
@@ -342,7 +344,9 @@ def test_workflow_gating_fairness_and_finding_guards(
 def test_parallel_finding_collision_namespacing(
     sample_task: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("cua_verifier.qa.review.image_id", lambda img: FAKE_DIGEST)
+    monkeypatch.setattr(
+        "cua_verifier.qa.review.ensure_desktop_image", lambda img: FAKE_DIGEST
+    )
 
     async def fake_discover(*args, **kwargs):
         return _cov()
@@ -401,7 +405,9 @@ def test_review_only_caching_model_switch_and_invalidation(
 ) -> None:
     """Covers --review-only -> full check, model cache isolation, per-session vs shared invalidation, and short budget."""
     out = tmp_path / "loop"
-    monkeypatch.setattr("cua_verifier.qa.review.image_id", lambda img: FAKE_DIGEST)
+    monkeypatch.setattr(
+        "cua_verifier.qa.review.ensure_desktop_image", lambda img: FAKE_DIGEST
+    )
     visited: list[tuple[str, bool]] = []
     graded: list[str] = []
 
@@ -573,7 +579,9 @@ def test_partial_challenge_recovery_preserves_setups_and_disambiguates_ids(
         '[cua]\ndescription = "Editor"\n\n[[criterion]]\nid = "save"\ndescription = "Save"\n\n'
         '[[criterion]]\nid = "undo"\ndescription = "Undo"\n'
     )
-    monkeypatch.setattr("cua_verifier.qa.review.image_id", lambda img: FAKE_DIGEST)
+    monkeypatch.setattr(
+        "cua_verifier.qa.review.ensure_desktop_image", lambda img: FAKE_DIGEST
+    )
     calls: list[list[str]] = []
     setups: list[str] = []
 
@@ -981,3 +989,170 @@ ANTHROPIC_API_KEY="$KEY" /opt/cua-venv/bin/cua-verify run \\
     assert cfg.policy.timeout_s == 3600.0
     assert cfg.judge_output_max_chars == 6000
     assert cfg.reset_cmd == "/cua/bin/reset"
+
+
+def test_coverage_prompt_includes_general_reward_shaping_rule() -> None:
+    from cua_verifier.qa.agents import COVERAGE_INSTRUCTIONS
+
+    text = COVERAGE_INSTRUCTIONS.casefold()
+    assert "reward shaping" in text
+    assert "must_fix" in text
+    assert "nop" in text
+    assert "oracle" in text
+    assert "app_clone" not in text
+
+
+def test_ensure_desktop_image_overlay_caching_and_fallbacks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subprocess
+
+    from cua_verifier.qa import desktop as qa_desktop
+
+    base_digest = "sha256:" + "1" * 64
+    overlay_digest = "sha256:" + "2" * 64
+    overlay_tag = qa_desktop._overlay_tag(base_digest)
+
+    # 1. Missing base image raises ValueError.
+    monkeypatch.setattr(
+        qa_desktop.subprocess,
+        "run",
+        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "No such image"),
+    )
+    with pytest.raises(ValueError, match="Reference image unavailable"):
+        qa_desktop.ensure_desktop_image("missing:latest")
+
+    # 2. Cached overlay hit returns overlay digest without probing or building.
+    calls: list[list[str]] = []
+
+    def fake_cached(cmd, **kw):
+        calls.append(cmd)
+        if cmd[:3] == ["docker", "image", "inspect"]:
+            target = cmd[-1]
+            if target == "ref:latest":
+                return subprocess.CompletedProcess(cmd, 0, base_digest + "\n", "")
+            if target == overlay_tag:
+                return subprocess.CompletedProcess(cmd, 0, overlay_digest + "\n", "")
+        raise AssertionError(f"Unexpected docker command: {cmd}")
+
+    monkeypatch.setattr(qa_desktop.subprocess, "run", fake_cached)
+    assert qa_desktop.ensure_desktop_image("ref:latest") == overlay_digest
+    assert len(calls) == 2
+
+    # 3. Base image already has all tools -> returns base digest without building.
+    calls.clear()
+
+    def fake_ready(cmd, **kw):
+        calls.append(cmd)
+        if cmd[:3] == ["docker", "image", "inspect"]:
+            target = cmd[-1]
+            if target == "ref:latest":
+                return subprocess.CompletedProcess(cmd, 0, base_digest + "\n", "")
+            return subprocess.CompletedProcess(cmd, 1, "", "not found")
+        if cmd[:2] == ["docker", "run"]:
+            return subprocess.CompletedProcess(cmd, 0, "APT=1\n", "")
+        raise AssertionError(f"Unexpected docker command: {cmd}")
+
+    monkeypatch.setattr(qa_desktop.subprocess, "run", fake_ready)
+    assert qa_desktop.ensure_desktop_image("ref:latest") == base_digest
+    assert all(c[:2] != ["docker", "build"] for c in calls)
+
+    # 4. Non-Debian base image (no apt-get) -> falls back cleanly without building.
+    calls.clear()
+
+    def fake_non_debian(cmd, **kw):
+        calls.append(cmd)
+        if cmd[:3] == ["docker", "image", "inspect"]:
+            target = cmd[-1]
+            if target == "alpine:ref":
+                return subprocess.CompletedProcess(cmd, 0, base_digest + "\n", "")
+            return subprocess.CompletedProcess(cmd, 1, "", "not found")
+        if cmd[:2] == ["docker", "run"]:
+            return subprocess.CompletedProcess(
+                cmd, 0, "APT=0\nMISSING=identify\nMISSING=Xephyr\n", ""
+            )
+        raise AssertionError(f"Unexpected docker command: {cmd}")
+
+    monkeypatch.setattr(qa_desktop.subprocess, "run", fake_non_debian)
+    assert qa_desktop.ensure_desktop_image("alpine:ref") == base_digest
+    assert all(c[:2] != ["docker", "build"] for c in calls)
+
+    # 5. Missing packages on Debian image -> builds overlay with platform, restores non-root USER, cleans temp tag.
+    calls.clear()
+    built_dockerfiles: list[str] = []
+    overlay_built = False
+
+    def fake_build_ok(cmd, **kw):
+        nonlocal overlay_built
+        calls.append(cmd)
+        if cmd[:3] == ["docker", "image", "inspect"]:
+            fmt = cmd[cmd.index("--format") + 1]
+            target = cmd[-1]
+            if fmt == "{{.Id}}":
+                if target == "deb:ref":
+                    return subprocess.CompletedProcess(cmd, 0, base_digest + "\n", "")
+                if target == overlay_tag and overlay_built:
+                    return subprocess.CompletedProcess(
+                        cmd, 0, overlay_digest + "\n", ""
+                    )
+                return subprocess.CompletedProcess(cmd, 1, "", "not found")
+            return subprocess.CompletedProcess(cmd, 0, "linux|amd64||dev\n", "")
+        if cmd[:2] == ["docker", "run"]:
+            return subprocess.CompletedProcess(
+                cmd, 0, "APT=1\nMISSING=compare\nMISSING=Xephyr\n", ""
+            )
+        if cmd[:2] == ["docker", "tag"]:
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if cmd[:2] == ["docker", "build"]:
+            built_dockerfiles.append(kw["input"])
+            overlay_built = True
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if cmd[:2] == ["docker", "rmi"]:
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        raise AssertionError(f"Unexpected docker command: {cmd}")
+
+    monkeypatch.setattr(qa_desktop.subprocess, "run", fake_build_ok)
+    assert qa_desktop.ensure_desktop_image("deb:ref") == overlay_digest
+    assert len(built_dockerfiles) == 1
+    df = built_dockerfiles[0]
+    assert "USER root\n" in df
+    assert "imagemagick xserver-xephyr" in df
+    assert df.endswith("USER dev\n")
+    build_cmd = next(c for c in calls if c[:2] == ["docker", "build"])
+    assert "--pull=false" in build_cmd
+    assert "--platform" in build_cmd
+    assert build_cmd[build_cmd.index("--platform") + 1] == "linux/amd64"
+    assert any(
+        c[:2] == ["docker", "rmi"] and c[2].startswith("cua-qa-base:") for c in calls
+    )
+
+    # 6. Offline / failed docker build -> falls back safely to base digest and still cleans temp tag.
+    calls.clear()
+
+    def fake_build_offline(cmd, **kw):
+        calls.append(cmd)
+        if cmd[:3] == ["docker", "image", "inspect"]:
+            fmt = cmd[cmd.index("--format") + 1]
+            target = cmd[-1]
+            if fmt == "{{.Id}}":
+                if target == "deb:offline":
+                    return subprocess.CompletedProcess(cmd, 0, base_digest + "\n", "")
+                return subprocess.CompletedProcess(cmd, 1, "", "not found")
+            return subprocess.CompletedProcess(cmd, 0, "linux|arm64||\n", "")
+        if cmd[:2] == ["docker", "run"]:
+            return subprocess.CompletedProcess(cmd, 0, "APT=1\nMISSING=Xephyr\n", "")
+        if cmd[:2] == ["docker", "tag"]:
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if cmd[:2] == ["docker", "build"]:
+            return subprocess.CompletedProcess(
+                cmd, 1, "", "Temporary failure resolving"
+            )
+        if cmd[:2] == ["docker", "rmi"]:
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        raise AssertionError(f"Unexpected docker command: {cmd}")
+
+    monkeypatch.setattr(qa_desktop.subprocess, "run", fake_build_offline)
+    assert qa_desktop.ensure_desktop_image("deb:offline") == base_digest
+    assert any(
+        c[:2] == ["docker", "rmi"] and c[2].startswith("cua-qa-base:") for c in calls
+    )

@@ -33,7 +33,7 @@ from cua_verifier.qa.challenge import (
 )
 from cua_verifier.qa.desktop import (
     digest_paths,
-    image_id,
+    ensure_desktop_image,
     shared_exec_digest,
     write_snapshot,
 )
@@ -742,7 +742,6 @@ async def run_qa(
 
     try:
         revision = digest_paths(task)
-        digest = image_id(image) if image else None
         supplied_plan = (
             Challenges.model_validate_json(challenges_path.read_bytes())
             if challenges_path
@@ -750,6 +749,7 @@ async def run_qa(
         )
         if not calibrate_only and not model:
             raise ValueError("Provide --model (or CUA_QA_MODEL) to run QA review")
+        digest = ensure_desktop_image(image) if image else None
     except (OSError, ValueError) as exc:
         return _blocked_report(str(exc))
 
