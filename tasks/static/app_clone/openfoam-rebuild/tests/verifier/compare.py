@@ -45,6 +45,8 @@ _COLLAPSE_NOISE_UNIT_MULT = 2.0
 _COLLAPSE_MIN_STD_RATIO = 0.05
 _COLLAPSE_MIN_COMP_ROWS = 16
 _COLLAPSE_MIN_COMP_STD_RATIO = 0.25
+_COLLAPSE_MIN_GOLD_SMIN = 0.35
+_COLLAPSE_MIN_SMIN_RATIO = 0.25
 _COLLAPSE_MAX_STD_RATIO = 2.5
 _COLLAPSE_MIN_CORR_SIZE = 32
 _COLLAPSE_MIN_CORR = -0.75
@@ -506,22 +508,27 @@ def _numbers(
                                     if g_2d.shape[1] > 1:
                                         g_col_std = g_2d.std(axis=0)
                                         if c_scale == 0.0:
+                                            c_2d_unit: np.ndarray | None = None
+                                            c_col_std_unit = np.zeros_like(g_col_std)
                                             c_col_std = np.zeros_like(g_col_std)
                                         else:
                                             c_2d_unit = (c_rows / c_scale).reshape(
                                                 c_rows.shape[0], -1
                                             )
+                                            c_col_std_unit = c_2d_unit.std(axis=0)
                                             with np.errstate(over="ignore"):
-                                                c_col_std = c_2d_unit.std(axis=0) * (
+                                                c_col_std = c_col_std_unit * (
                                                     c_scale / g_rows_max
                                                 )
                                         col_floor = max(
                                             resolved_std_floor, 0.05 * g_std
                                         )
+                                        active_cols: list[int] = []
                                         for comp_idx, (gs_c, cs_c) in enumerate(
                                             zip(g_col_std, c_col_std)
                                         ):
                                             if gs_c > col_floor:
+                                                active_cols.append(comp_idx)
                                                 col_ratio = float(cs_c / gs_c)
                                                 if (
                                                     not math.isfinite(col_ratio)
@@ -539,6 +546,44 @@ def _numbers(
                                                         path,
                                                         f"field component {comp_idx} variation inflated "
                                                         f"(std ratio {col_ratio:.3g})",
+                                                    )
+                                                    return
+                                        if (
+                                            c_2d_unit is not None
+                                            and len(active_cols) >= 2
+                                            and g_2d.shape[0] >= 2 * len(active_cols)
+                                        ):
+                                            g_act = g_2d[:, active_cols]
+                                            c_act = c_2d_unit[:, active_cols]
+                                            z_g = (
+                                                g_act
+                                                - g_act.mean(axis=0, keepdims=True)
+                                            ) / g_col_std[active_cols]
+                                            z_c = (
+                                                c_act
+                                                - c_act.mean(axis=0, keepdims=True)
+                                            ) / c_col_std_unit[active_cols]
+                                            inv_sqrt_n = 1.0 / math.sqrt(g_2d.shape[0])
+                                            s_min_g = float(
+                                                np.linalg.svd(
+                                                    z_g * inv_sqrt_n, compute_uv=False
+                                                )[-1]
+                                            )
+                                            if s_min_g > _COLLAPSE_MIN_GOLD_SMIN:
+                                                s_min_c = float(
+                                                    np.linalg.svd(
+                                                        z_c * inv_sqrt_n,
+                                                        compute_uv=False,
+                                                    )[-1]
+                                                )
+                                                if (
+                                                    s_min_c
+                                                    < _COLLAPSE_MIN_SMIN_RATIO * s_min_g
+                                                ):
+                                                    res.fail(
+                                                        path,
+                                                        f"field components collapsed to lower-rank subspace "
+                                                        f"(min singular value {s_min_c:.3g} vs {s_min_g:.3g})",
                                                     )
                                                     return
                 if n_sig_g >= _COLLAPSE_MIN_SIG_COUNT:

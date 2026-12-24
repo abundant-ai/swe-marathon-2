@@ -2492,3 +2492,29 @@ def test_v7_aud002_stochastic_vector_field_rejects_dropped_component(
         {key: 20000.0},
         prefix=prefix,
     ).ok
+
+    # AUD-005: Rank-collapsed 1D broadcast (vx, vx, vx) AND 2D linear combination
+    # (vx, vy, (vx+vy)/sqrt(2)) MUST fail even though per-axis std matches!
+    rank1 = np.repeat(g[:, :1], 3, axis=1)
+    res_r1 = C.compare_file(
+        gold, write_v("v_rank1", rank1), {key: 20000.0}, prefix=prefix
+    )
+    assert not res_r1.ok
+    assert "lower-rank subspace" in res_r1.mismatches[0]
+
+    rank2 = np.column_stack([g[:, 0], g[:, 1], (g[:, 0] + g[:, 1]) / np.sqrt(2.0)])
+    res_r2 = C.compare_file(
+        gold, write_v("v_rank2", rank2), {key: 20000.0}, prefix=prefix
+    )
+    assert not res_r2.ok
+    assert "lower-rank subspace" in res_r2.mismatches[0]
+
+    # Legitimately rank-deficient gold (1D collinear flow) stays exempt from rank check.
+    g_collinear = np.repeat(g[:, :1], 3, axis=1)
+    c_collinear = np.repeat(reseed[:, :1], 3, axis=1)
+    assert C.compare_file(
+        write_v("v_col_gold", g_collinear),
+        write_v("v_col_cand", c_collinear),
+        {key: 20000.0},
+        prefix=prefix,
+    ).ok
