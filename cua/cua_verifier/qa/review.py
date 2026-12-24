@@ -161,7 +161,8 @@ def _is_audit_finding(item: Finding) -> bool:
 def _dispute_matches(dispute: Dispute, task_name: str, finding: Finding) -> bool:
     """True only when a dispute targets the same task, finding ID, and finding title."""
     return (
-        dispute.task == task_name
+        bool(dispute.task and dispute.title)
+        and dispute.task == task_name
         and dispute.finding_id == finding.id
         and dispute.title == finding.title
     )

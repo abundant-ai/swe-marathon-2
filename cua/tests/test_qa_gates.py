@@ -1635,3 +1635,34 @@ def test_dispute_scopes_to_task_and_title_and_preserves_incomplete_or_skipped_ga
     (out / "report.json").write_text(json.dumps(rep_pre_only), encoding="utf-8")
     with pytest.raises(ValueError, match="SKIPPED gate"):
         dispute_finding(out, "coverage/AUD-1", reason="Should fail")
+
+    # 4. Legacy disputes.json lacking task/title loads without crashing and stays inactive.
+    legacy_dir = tmp_path / "legacy_rep"
+    legacy_dir.mkdir()
+    (legacy_dir / "disputes.json").write_text(
+        json.dumps(
+            {
+                "coverage/AUD-1": {
+                    "finding_id": "coverage/AUD-1",
+                    "reason": "Old format",
+                    "created_at": "2026-12-24T00:00:00+00:00",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    from cua_verifier.qa import load_disputes
+
+    loaded_legacy = load_disputes(legacy_dir)
+    assert "coverage/AUD-1" in loaded_legacy
+    res_legacy = apply_disputes(
+        dict(
+            rep_inc,
+            review_status="FAIL",
+            overall="FAIL",
+            sessions=[{"id": "s1", "evidence": "ok", "missing": []}],
+        ),
+        loaded_legacy,
+    )
+    assert res_legacy["overall"] == "FAIL"
+    assert res_legacy["disputes"] == {}

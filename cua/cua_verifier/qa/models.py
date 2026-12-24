@@ -89,8 +89,8 @@ class Dispute(Record):
     """Recorded human reviewer dispute waiving a non-preflight blocking finding."""
 
     finding_id: Text
-    task: Text
-    title: Text
+    task: str = ""
+    title: str = ""
     reason: Text
     created_at: Text
 
