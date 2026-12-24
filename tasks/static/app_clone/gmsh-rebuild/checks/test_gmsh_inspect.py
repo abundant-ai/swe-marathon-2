@@ -2448,7 +2448,13 @@ def test_v6_assembly_volume_interface_conformity_detects_nonconforming_coinciden
     sc = inspect_tool._msh41_summary(conf_msh)
     assert sc is not None and sc["valid"] is True
     vi = sc["volume_interface_conformity"]
-    assert vi == {"volumes": 2, "shared_faces": 1, "shared_vol_pairs": 1, "nonconforming_coincident_faces": 0}, vi
+    assert vi == {
+        "volumes": 2,
+        "shared_faces": 1,
+        "shared_vol_pairs": 1,
+        "nonconforming_coincident_faces": 0,
+        "unmatched_internal_faces": 0,
+    }, vi
 
     # Same two tetrahedra with DUPLICATE coincident interface nodes (6,7,8) -> nonconforming!
     nonconf_msh = (
@@ -2460,9 +2466,89 @@ def test_v6_assembly_volume_interface_conformity_detects_nonconforming_coinciden
         "3 2 4 1\n2 6 8 7 5\n$EndElements\n"
     ).encode()
     sn = inspect_tool._msh41_summary(nonconf_msh)
-    assert sn is not None
+    assert sn is not None and sn["valid"] is False
     vi2 = sn["volume_interface_conformity"]
     assert vi2["shared_faces"] == 0 and vi2["nonconforming_coincident_faces"] == 2, vi2
+
+
+def test_msh41_rejects_one_sided_split_on_shared_internal_surface():
+    """14_assembly_partition/assembly-conformity-evidence: one-sided subdivision of an internal
+    shared surface triangle (hanging node) must fail validity and report unmatched internal faces."""
+    # Two volumes (1 and 2) sharing internal surface 6 bounded by both volumes in $Entities.
+    # Volume 1's tet (1,2,3,4) is split at the centroid node 6 of triangle (1,2,3) into 3 sub-tets
+    # and 3 sub-triangles on surface 6, while Volume 2's tet (1,3,2,5) remains unsplit -> hanging node!
+    one_sided_msh = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Entities\n0 0 1 2\n"
+        "6 0 0 0 1 1 0 0 0\n"
+        "1 0 0 0 1 1 1 0 1 6\n"
+        "2 0 0 -1 1 1 0 0 1 -6\n"
+        "$EndEntities\n"
+        "$Nodes\n1 6 1 6\n3 1 0 6\n1\n2\n3\n4\n5\n6\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n0 0 -1\n0.333333 0.333333 0\n$EndNodes\n"
+        "$Elements\n3 7 1 7\n"
+        "2 6 2 3\n1 1 2 6\n2 2 3 6\n3 3 1 6\n"
+        "3 1 4 3\n4 1 2 6 4\n5 2 3 6 4\n6 3 1 6 4\n"
+        "3 2 4 1\n7 1 3 2 5\n$EndElements\n"
+    ).encode()
+    s = inspect_tool._msh41_summary(one_sided_msh)
+    assert s is not None and s["valid"] is False, s
+    vi = s["volume_interface_conformity"]
+    assert vi["unmatched_internal_faces"] == 3 and vi["nonconforming_coincident_faces"] >= 3, vi
+
+
+def test_xcheck_rejects_inverted_tet_orientation_in_inp_and_unv(tmp_path):
+    """03_export_clip/solver-orientation: xcheck must verify tetrahedron corner orientation
+    (even permutation) in INP C3D4 and UNV 111, rejecting odd-permutation corner swaps."""
+    msh_p = tmp_path / "mesh.msh"
+    msh_p.write_text(
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+        "$Elements\n1 1 1 1\n3 1 4 1\n1 1 2 3 4\n$EndElements\n"
+    )
+    # Valid INP (exact orientation) & valid even-permutation INP (2,3,1,4)
+    inp_ok = tmp_path / "ok.inp"
+    inp_ok.write_text(
+        "*NODE\n1, 0, 0, 0\n2, 1, 0, 0\n3, 0, 1, 0\n4, 0, 0, 1\n"
+        "*ELEMENT, type=C3D4, ELSET=V1\n1, 2, 3, 1, 4\n"
+    )
+    rc, msg = inspect_tool.xcheck_files(msh_p, inp_ok)
+    assert rc == 0, msg
+
+    # Inverted INP (swapping corners 1 and 2 -> odd permutation)
+    inp_inv = tmp_path / "inv.inp"
+    inp_inv.write_text(
+        "*NODE\n1, 0, 0, 0\n2, 1, 0, 0\n3, 0, 1, 0\n4, 0, 0, 1\n"
+        "*ELEMENT, type=C3D4, ELSET=V1\n1, 2, 1, 3, 4\n"
+    )
+    rc, msg = inspect_tool.xcheck_files(msh_p, inp_inv)
+    assert rc == 1 and "inverted" in msg.lower(), (rc, msg)
+
+    def _make_unv(tet_nodes: tuple[int, int, int, int]) -> str:
+        n1, n2, n3, n4 = tet_nodes
+        return (
+            "    -1\n  2411\n"
+            "         1         1         1        11\n   0.0000000000000000E+00   0.0000000000000000E+00   0.0000000000000000E+00\n"
+            "         2         1         1        11\n   1.0000000000000000E+00   0.0000000000000000E+00   0.0000000000000000E+00\n"
+            "         3         1         1        11\n   0.0000000000000000E+00   1.0000000000000000E+00   0.0000000000000000E+00\n"
+            "         4         1         1        11\n   0.0000000000000000E+00   0.0000000000000000E+00   1.0000000000000000E+00\n"
+            "    -1\n    -1\n  2412\n"
+            "         1       111         1         1         7         4\n"
+            f"         {n1}         {n2}         {n3}         {n4}\n"
+            "    -1\n"
+        )
+
+    unv_ok = tmp_path / "ok.unv"
+    unv_ok.write_text(_make_unv((2, 3, 1, 4)))
+    rc, msg = inspect_tool.xcheck_files(msh_p, unv_ok)
+    assert rc == 0, msg
+
+    unv_inv = tmp_path / "inv.unv"
+    unv_inv.write_text(_make_unv((2, 1, 3, 4)))
+    rc, msg = inspect_tool.xcheck_files(msh_p, unv_inv)
+    assert rc == 1 and "inverted" in msg.lower(), (rc, msg)
+
 
 
 

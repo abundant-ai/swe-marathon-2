@@ -57,6 +57,7 @@ def check_order(order: int) -> dict:
         ("nonperiodic", 5, False),
     ]:
         mt, n_slave, n_master, aff = mesh.getPeriodicNodes(2, tag, includeHighOrderNodes=ho)
+        assert len(n_slave) == len(n_master), (label, len(n_slave), len(n_master))
         pairs_xyz = []
         max_aff_err = 0.0
         for s_id, m_id in zip(n_slave, n_master):
@@ -74,23 +75,66 @@ def check_order(order: int) -> dict:
         out["nodes"][label] = {
             "master_tag": int(mt),
             "count": len(pairs_xyz),
+            "slave_len": len(n_slave),
+            "master_len": len(n_master),
             "affine": [round(float(v), 6) for v in aff],
             "affine_ok": max_aff_err < 1e-6,
             "pairs_xyz": pairs_xyz,
         }
 
     tri_t = mesh.getElementType("Triangle", order)
-    for fs in ("Lagrange", "H1Legendre1", "H1Legendre2"):
+    # In Gmsh 4.15.2 (src/common/gmsh.cpp), getPeriodicKeys supports "Lagrange" and
+    # "IsoParametric" (where entityKeys/entityKeysMaster are slave/master node tags)
+    # and raises on unsupported spaces such as "H1Legendre1".
+    for fs in ("Lagrange", "IsoParametric"):
+        ref_kt, ref_ke, _ref_kc = mesh.getKeys(tri_t, fs, 2, returnCoord=False)
         km, kt, ktm, ke, kem, kc, kcm = mesh.getPeriodicKeys(tri_t, fs, 2, returnCoord=True)
         km_nc, kt_nc, ktm_nc, ke_nc, kem_nc, kc_nc, kcm_nc = mesh.getPeriodicKeys(tri_t, fs, 2, returnCoord=False)
         km_m, kt_m, ktm_m, ke_m, kem_m, kc_m, kcm_m = mesh.getPeriodicKeys(tri_t, fs, 1, returnCoord=True)
         n = len(kt)
         assert n == len(ktm) == len(ke) == len(kem) and len(kc) == 3 * n and len(kcm) == 3 * n
-        assert len(kt_nc) == n and len(kc_nc) == 0 and len(kcm_nc) == 0
+        assert (
+            len(kt_nc) == n
+            and len(ktm_nc) == n
+            and len(ke_nc) == n
+            and len(kem_nc) == n
+            and len(kc_nc) == 0
+            and len(kcm_nc) == 0
+        )
+        assert len(ref_kt) == n and len(ref_ke) == n
+
+        def _canonical_entity_pairs(t_arr, tm_arr, e_arr, em_arr):
+            # Map each slave/master entity key to its canonical rounded XYZ coordinate from
+            # the mesh so entity-key correspondence is verified independently of tag numbering,
+            # AND check that every (slave_key, master_key) obeys the exact periodic affine T.
+            pairs = []
+            max_err = 0.0
+            for idx in range(len(t_arr)):
+                s_key = int(e_arr[idx])
+                m_key = int(em_arr[idx])
+                sp = nmap[s_key]
+                mp = nmap[m_key]
+                tx = T[0] * mp[0] + T[1] * mp[1] + T[2] * mp[2] + T[3]
+                ty = T[4] * mp[0] + T[5] * mp[1] + T[6] * mp[2] + T[7]
+                tz = T[8] * mp[0] + T[9] * mp[1] + T[10] * mp[2] + T[11]
+                err = max(abs(sp[0] - tx), abs(sp[1] - ty), abs(sp[2] - tz))
+                if err > max_err:
+                    max_err = err
+                pairs.append((int(t_arr[idx]), int(tm_arr[idx]), r3(sp), r3(mp)))
+            pairs.sort()
+            return pairs, max_err < 1e-6
+
+        key_pairs_coord, key_aff_ok = _canonical_entity_pairs(kt, ktm, ke, kem)
+        key_pairs_nocoord, key_nc_aff_ok = _canonical_entity_pairs(kt_nc, ktm_nc, ke_nc, kem_nc)
+        getkeys_match = sorted((int(a), r3(nmap[int(b)])) for a, b in zip(ref_kt, ref_ke)) == sorted(
+            (int(a), r3(nmap[int(b)])) for a, b in zip(kt, ke)
+        )
         rows = sorted(
             (
                 int(kt[i]),
                 int(ktm[i]),
+                r3(nmap[int(ke[i])]),
+                r3(nmap[int(kem[i])]),
                 r3(kc[3 * i : 3 * i + 3]),
                 r3(kcm[3 * i : 3 * i + 3]),
             )
@@ -106,12 +150,25 @@ def check_order(order: int) -> dict:
             "types_master": sorted({int(t) for t in ktm}),
             "coord_count": len(kc),
             "coord_master_count": len(kcm),
+            "entity_key_affine_ok": key_aff_ok,
+            "no_coord_entity_key_affine_ok": key_nc_aff_ok,
+            "no_coord_pairs_match": key_pairs_coord == key_pairs_nocoord,
+            "matches_getKeys": getkeys_match,
+            "entity_key_pairs": key_pairs_coord,
             "rows": rows,
         }
+    unsupported_raised = False
+    try:
+        mesh.getPeriodicKeys(tri_t, "H1Legendre1", 2, returnCoord=True)
+    except Exception:
+        unsupported_raised = True
+    out["keys"]["unsupported_h1legendre_raises"] = unsupported_raised
     km_np, kt_np, ktm_np, ke_np, kem_np, kc_np, kcm_np = mesh.getPeriodicKeys(tri_t, "Lagrange", 5, returnCoord=True)
     out["keys"]["nonperiodic"] = {
         "master_tag": int(km_np),
         "count": len(kt_np),
+        "entity_key_count": len(ke_np),
+        "entity_key_master_count": len(kem_np),
         "coord_count": len(kc_np),
     }
     return out

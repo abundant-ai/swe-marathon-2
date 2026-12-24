@@ -1686,6 +1686,144 @@ def test_v6_svg_full_canvas_triangles_not_background(tmp_path):
     assert not same_mesh_render_image(p1, pr, ext=".svg")
 
 
+def test_v6_final_aud002_msh22_swapped_curves(tmp_path):
+    """AUD-002: MSH 2.2 without $Entities must still compare per-elementary-entity geometry."""
+    task = Path(__file__).resolve().parents[1]
+    p22 = task / "tests/verifier/harvest/features/io/mshread_sp_22a/in.msh"
+    q22 = tmp_path / "swapped.msh"
+    a, b = p22.read_text().split("$Elements\n")
+    q22.write_text(
+        a + "$Elements\n"
+        + b.replace(" 1 2 5 2 ", " 1 2 5 X ").replace(" 1 2 5 4 ", " 1 2 5 2 ").replace(" 1 2 5 X ", " 1 2 5 4 ")
+    )
+    assert mesh_equiv.mesh_equivalent("out.msh", p22, p22)
+    assert not mesh_equiv.mesh_equivalent("out.msh", p22, q22)
+
+
+def test_v6_final_aud003_parametric_uv_permutation(tmp_path):
+    """AUD-003: Save-parametric must pair UV values to XYZ coordinates, rejecting reversed/permuted UV."""
+    task = Path(__file__).resolve().parents[1]
+    p41 = task / "tests/verifier/harvest/features/io/mshread_sp_41a/in.msh"
+    q41 = tmp_path / "rev_uv.msh"
+    s = p41.read_text()
+    i = s.index("2 1 1 74\n")
+    a, bl = s[:i], s[i:].splitlines(True)
+    rows = [x.split() for x in bl[75:149]]
+    bl[75:149] = [" ".join(x[:3] + y[3:]) + "\n" for x, y in zip(rows, rows[::-1])]
+    q41.write_text(a + "".join(bl))
+    assert mesh_equiv.mesh_equivalent("out.msh", p41, p41)
+    assert not mesh_equiv.mesh_equivalent("out.msh", p41, q41)
+
+
+def test_v6_final_aud004_aud006_msh3_partitions_topo_and_physicals(tmp_path):
+    """AUD-004 & AUD-006: MSH 3 ASCII/binary parse boundary lists before physicals, handle exclusive
+    owners + positive ghost partition IDs, and pass ID-only renumbering on partitioned & 3D fixtures."""
+    import struct
+
+    base = Path(__file__).resolve().parents[1] / "tests/verifier/harvest/features/io"
+
+    # AUD-004 positive: ID-only swap on partitioned binary MSH 3 (mshread_part2d_3b)
+    p_p2d = base / "mshread_part2d_3b/in.msh"
+    x = p_p2d.read_bytes()
+    idx = x.index(b"$Elements\n221\n") + 14
+    q_p2d = tmp_path / "part2d_swap.msh"
+    q_p2d.write_bytes(x[:idx] + x[idx + 36:idx + 40] + x[idx + 4:idx + 36] + x[idx:idx + 4] + x[idx + 40:])
+    pm_p2d = mesh_equiv.parse_mesh("out.msh", p_p2d)
+    assert pm_p2d is not None and pm_p2d.valid, pm_p2d.errors if pm_p2d else None
+    assert mesh_equiv.mesh_equivalent("out.msh", p_p2d, q_p2d)
+
+    # AUD-004 positive + negative on multi-volume binary MSH 3 (mshread_topo_3b)
+    p_topo = base / "mshread_topo_3b/in.msh"
+    pm_topo = mesh_equiv.parse_mesh("out.msh", p_topo)
+    assert pm_topo is not None and pm_topo.valid, pm_topo.errors if pm_topo else None
+    xt = p_topo.read_bytes()
+    el_pos = xt.index(b"$Elements\n")
+    nl = xt.index(b"\n", el_pos + 10)
+    pos = nl + 1
+    # Locate first two tet records (type 4) and swap their element IDs (positive) vs corrupt a node (negative)
+    tet_offsets: list[int] = []
+    ne = int(xt[el_pos + 10:nl])
+    for _ in range(ne):
+        etag, etype, _ent, ndata = struct.unpack("<4i", xt[pos:pos + 16])
+        if etype == 4:
+            tet_offsets.append(pos)
+            if len(tet_offsets) == 2:
+                break
+        pos += 16 + 4 * ndata
+    assert len(tet_offsets) == 2
+    o0, o1 = tet_offsets
+    ba_swap = bytearray(xt)
+    ba_swap[o0:o0 + 4], ba_swap[o1:o1 + 4] = xt[o1:o1 + 4], xt[o0:o0 + 4]
+    q_topo_ok = tmp_path / "topo_swap.msh"
+    q_topo_ok.write_bytes(bytes(ba_swap))
+    assert mesh_equiv.mesh_equivalent("out.msh", p_topo, q_topo_ok)
+
+    ba_bad = bytearray(xt)
+    # Invert first tet by swapping its first two node IDs
+    ba_bad[o0 + 16:o0 + 20], ba_bad[o0 + 20:o0 + 24] = xt[o0 + 20:o0 + 24], xt[o0 + 16:o0 + 20]
+    q_topo_bad = tmp_path / "topo_bad.msh"
+    q_topo_bad.write_bytes(bytes(ba_bad))
+    assert not mesh_equiv.mesh_equivalent("out.msh", p_topo, q_topo_bad)
+
+    # AUD-006: MSH 3 ASCII & binary physical group parsing & reassignment rejection
+    for v in ("3a", "3b"):
+        p3 = base / f"mshread_sp_{v}/in.msh"
+        pm3 = mesh_equiv.parse_mesh("out.msh", p3)
+        assert pm3 is not None and pm3.valid
+        assert pm3.physical_stats[(2, 6)][0] == 186
+        assert pm3.physical_stats[(1, 5)][0] == 35
+        q3 = tmp_path / f"sp_{v}_reassigned.msh"
+        q3.write_bytes(p3.read_bytes().replace(b" 1 5 \n", b" 1 8 \n"))
+        assert not mesh_equiv.mesh_equivalent("out.msh", p3, q3)
+
+
+def test_v6_final_aud007_obj_and_ply2_equivalence(tmp_path):
+    """AUD-007: Generated OBJ and PLY2 meshes tolerate node renumbering & face reordering while
+    rejecting corrupted connectivity / missing groups; fixed-input conversions remain strict."""
+    p22 = Path(__file__).resolve().parents[1] / "tests/verifier/harvest/features/io/mshread_sp_22a/in.msh"
+    x22 = p22.read_text()
+    v_list = [" ".join(ln.split()[1:4]) for ln in x22.split("$ParametricNodes\n114\n")[1].splitlines()[:114]]
+    f_list = [ln.split()[-3:] for ln in x22.split("$Elements\n221\n")[1].splitlines()[35:221]]
+    for ext in ("obj", "ply2"):
+        is_obj = ext == "obj"
+        p_fwd = tmp_path / f"fwd.{ext}"
+        p_rev = tmp_path / f"rev.{ext}"
+        p_bad = tmp_path / f"bad.{ext}"
+        for k, out_p in ((1, p_fwd), (-1, p_rev)):
+            grp = "g Surface1\n" if is_obj else ""
+            out_p.write_text(
+                ("" if is_obj else "114\n186\n")
+                + "".join(("v " if is_obj else "") + sv + "\n" for sv in v_list[::k])
+                + grp
+                + "".join(
+                    ("f " if is_obj else "3 ")
+                    + " ".join(str((int(vi) - 1 if k == 1 else 114 - int(vi)) + (1 if is_obj else 0)) for vi in tf)
+                    + "\n"
+                    for tf in (f_list if k == 1 else f_list[::-1])
+                )
+            )
+        # Drop last face (corrupted connectivity / missing triangle)
+        bad_lines = p_fwd.read_text().splitlines()[:-1]
+        if not is_obj:
+            bad_lines[1] = "185"
+        p_bad.write_text("\n".join(bad_lines) + "\n")
+
+        c_fmt = tmp_path / "fmt" / f"{ext}_t1"
+        c_fmt.mkdir(parents=True, exist_ok=True)
+        c_io = tmp_path / "f_io" / f"read_{ext}"
+        c_io.mkdir(parents=True, exist_ok=True)
+        assert mesh_equiv.allows_mesh_equivalence(c_fmt, f"out.{ext}")
+        assert not mesh_equiv.allows_mesh_equivalence(c_io, f"out.{ext}")
+        assert mesh_equiv.mesh_equivalent(f"out.{ext}", p_fwd, p_rev)
+        assert not mesh_equiv.mesh_equivalent(f"out.{ext}", p_fwd, p_bad)
+
+    # OBJ group rename must fail
+    p_obj_grp = tmp_path / "bad_grp.obj"
+    p_obj_grp.write_text((tmp_path / "fwd.obj").read_text().replace("g Surface1", "g OtherGroup"))
+    assert not mesh_equiv.mesh_equivalent("out.obj", tmp_path / "fwd.obj", p_obj_grp)
+
+
+
 
 
 

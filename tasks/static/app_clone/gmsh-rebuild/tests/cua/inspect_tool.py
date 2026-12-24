@@ -895,6 +895,7 @@ def _parse_msh41_full(data: bytes) -> dict | None:
     phys_lookup: dict[tuple[int, int], str] = {}
     entity_phys: dict[tuple[int, int], tuple[int, ...]] = {}
     vol_bound_surfs: set[int] = set()
+    vol_to_surfs: dict[int, set[int]] = {}
     part_vol_bound_surfs: set[int] = set()
     part_parent: dict[tuple[int, int], tuple[int, int]] = {}
     part_owners: dict[tuple[int, int], tuple[int, ...]] = {}
@@ -992,6 +993,7 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                                     btag = int(vals[pos])
                                     if dim == 3:
                                         vol_bound_surfs.add(abs(btag))
+                                        vol_to_surfs.setdefault(etag_ent, set()).add(abs(btag))
                                     pos += 1
                             if pos != len(vals):
                                 errors.append(f"unexpected trailing tokens in $Entities dim {dim}")
@@ -1739,16 +1741,47 @@ def _parse_msh41_full(data: bytes) -> dict | None:
         distinct_vols = {v_ent for v_ent, _, _ in vol_elems_with_ent}
         if len(distinct_vols) >= 2:
             vface_vols: dict[tuple[int, ...], set[int]] = {}
+            vface_vol_counts: dict[tuple[int, ...], dict[int, int]] = {}
+            vface_ordered: dict[tuple[int, ...], tuple[int, ...]] = {}
             for v_ent, v_et, v_ns in vol_elems_with_ent:
                 faces = _ELEM_FACES.get(v_et)
                 if not faces:
                     continue
                 for f in faces:
-                    fkey = tuple(sorted(v_ns[k] for k in f))
+                    ord_f = tuple(v_ns[k] for k in f)
+                    fkey = tuple(sorted(ord_f))
                     vface_vols.setdefault(fkey, set()).add(v_ent)
+                    vc = vface_vol_counts.setdefault(fkey, {})
+                    vc[v_ent] = vc.get(v_ent, 0) + 1
+                    if fkey not in vface_ordered:
+                        vface_ordered[fkey] = ord_f
+
+            # 1. Check $Entities internal shared surfaces: every 2D element on a surface bounding
+            #    >=2 active volumes must have exactly 1 incident 3D element in EACH expected volume
+            #    using identical node IDs (rejects one-sided refinement / hanging nodes).
+            surf_to_vols: dict[int, set[int]] = {}
+            for v_tag, s_set in vol_to_surfs.items():
+                if v_tag in distinct_vols:
+                    for s_tag in s_set:
+                        surf_to_vols.setdefault(s_tag, set()).add(v_tag)
+            internal_surfs = {s_tag: vs for s_tag, vs in surf_to_vols.items() if len(vs) >= 2}
+            unmatched_internal_faces = 0
+            if internal_surfs and surf_elems_with_ent:
+                for s_ent, s_et, s_ns in surf_elems_with_ent:
+                    exp_vols = internal_surfs.get(s_ent)
+                    if not exp_vols:
+                        continue
+                    nc = _SURF_CORNER_COUNT.get(s_et)
+                    if nc is None or len(s_ns) < nc:
+                        continue
+                    fkey = tuple(sorted(s_ns[:nc]))
+                    vc = vface_vol_counts.get(fkey, {})
+                    if not all(vc.get(v, 0) == 1 for v in exp_vols):
+                        unmatched_internal_faces += 1
+
             shared_faces = 0
             shared_pairs: set[tuple[int, int]] = set()
-            single_bnd_faces: list[tuple[int, tuple[float, float, float]]] = []
+            single_bnd_by_vol: dict[int, list[tuple[tuple[int, ...], tuple[float, float, float]]]] = {}
             for fkey, vset in vface_vols.items():
                 if len(vset) >= 2:
                     shared_faces += 1
@@ -1758,44 +1791,60 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                             shared_pairs.add((vs[i_v], vs[j_v]))
                 else:
                     v_only = next(iter(vset))
+                    if vface_vol_counts[fkey].get(v_only, 0) != 1:
+                        continue
                     inv_f = 1.0 / len(fkey)
                     fc = (
                         sum(nodes[nid][0] for nid in fkey) * inv_f,
                         sum(nodes[nid][1] for nid in fkey) * inv_f,
                         sum(nodes[nid][2] for nid in fkey) * inv_f,
                     )
-                    single_bnd_faces.append((v_only, fc))
-            # Detect nonconforming coincident faces belonging to distinct volumes without shared node IDs
+                    single_bnd_by_vol.setdefault(v_only, []).append((vface_ordered[fkey], fc))
+
+            # 2. Detect nonconforming coincident or one-sided subdivided faces between distinct
+            #    volumes: test every single-volume exposed face centroid against the triangle BVH
+            #    of every OTHER volume's single-volume exposed faces (catches both duplicate-node
+            #    interfaces and hanging-node / one-sided split faces even without 2D elements).
             coinc_tol = max(1e-6, 1e-4 * diag)
-            cell_sz = max(1e-5, coinc_tol * 4.0)
-            fgrid: dict[tuple[int, int, int], list[tuple[int, tuple[float, float, float]]]] = {}
-            for v_only, fc in single_bnd_faces:
-                gk = (int(math.floor(fc[0] / cell_sz)), int(math.floor(fc[1] / cell_sz)), int(math.floor(fc[2] / cell_sz)))
-                fgrid.setdefault(gk, []).append((v_only, fc))
+            vol_bnd_bvhs: dict[int, tuple | None] = {}
+            for v_tag, f_list in single_bnd_by_vol.items():
+                v_tris = []
+                for ord_f, _fc in f_list:
+                    p0 = nodes[ord_f[0]]
+                    for t_i in range(1, len(ord_f) - 1):
+                        p1, p2 = nodes[ord_f[t_i]], nodes[ord_f[t_i + 1]]
+                        v_tris.append((
+                            p0, p1, p2,
+                            min(p0[0], p1[0], p2[0]), min(p0[1], p1[1], p2[1]), min(p0[2], p1[2], p2[2]),
+                            max(p0[0], p1[0], p2[0]), max(p0[1], p1[1], p2[1]), max(p0[2], p1[2], p2[2]),
+                        ))
+                vol_bnd_bvhs[v_tag] = _build_tri_bvh(v_tris)
+
             nonconf_coinc = 0
-            for v_only, fc in single_bnd_faces:
-                gx, gy, gz = int(math.floor(fc[0] / cell_sz)), int(math.floor(fc[1] / cell_sz)), int(math.floor(fc[2] / cell_sz))
-                found_other = False
-                for dx in (-1, 0, 1):
-                    for dy in (-1, 0, 1):
-                        for dz in (-1, 0, 1):
-                            for v2, fc2 in fgrid.get((gx + dx, gy + dy, gz + dz), ()):
-                                if v2 != v_only and math.dist(fc, fc2) <= coinc_tol:
-                                    found_other = True
-                                    break
-                            if found_other:
-                                break
-                        if found_other:
-                            break
-                    if found_other:
-                        break
-                if found_other:
-                    nonconf_coinc += 1
+            for v_only, f_list in single_bnd_by_vol.items():
+                other_bvhs = [bvh for v2, bvh in vol_bnd_bvhs.items() if v2 != v_only and bvh is not None]
+                if not other_bvhs:
+                    continue
+                for _ord_f, fc in f_list:
+                    if any(_point_near_tri_bvh(bvh, fc, coinc_tol) for bvh in other_bvhs):
+                        nonconf_coinc += 1
+
+            if unmatched_internal_faces > 0:
+                errors.append(
+                    f"{unmatched_internal_faces} internal interface surface face(s) lack matching "
+                    f"conforming 3D elements on both adjacent volumes"
+                )
+            if nonconf_coinc > 0:
+                errors.append(
+                    f"{nonconf_coinc} non-conforming cross-volume boundary face(s) (duplicate nodes "
+                    f"or one-sided refinement/hanging nodes)"
+                )
             vol_iface_info = {
                 "volumes": len(distinct_vols),
                 "shared_faces": shared_faces,
                 "shared_vol_pairs": len(shared_pairs),
                 "nonconforming_coincident_faces": nonconf_coinc,
+                "unmatched_internal_faces": unmatched_internal_faces,
             }
 
     max_dim_all = max(elements_by_dim) if elements_by_dim else -1
@@ -2275,6 +2324,7 @@ def xcheck_files(path_msh: Path, path_other: Path) -> tuple[int, str]:
     msh_req_by_dim: dict[int, Counter[tuple[int, ...]]] = {}
     msh_all_by_dim: dict[int, Counter[tuple[int, ...]]] = {}
     msh_type_by_key: dict[tuple[int, tuple[int, ...]], int] = {}
+    msh_tet_corners: dict[tuple[int, ...], tuple[int, int, int, int]] = {}
     for d in (1, 2, 3):
         elist = msh_by_dim.get(d, [])
         if not elist:
@@ -2284,14 +2334,35 @@ def xcheck_files(path_msh: Path, path_other: Path) -> tuple[int, str]:
         )
         all_c: Counter[tuple[int, ...]] = Counter(tuple(sorted(ns)) for _, ns in elist)
         for etype, ns in elist:
-            msh_type_by_key[(d, tuple(sorted(ns)))] = etype
+            key = tuple(sorted(ns))
+            msh_type_by_key[(d, key)] = etype
+            if d == 3 and etype in (4, 11) and len(ns) >= 4:
+                msh_tet_corners[key] = (ns[0], ns[1], ns[2], ns[3])
         if req_c:
             msh_req_by_dim[d] = req_c
         if all_c:
             msh_all_by_dim[d] = all_c
 
+    def _tet_perm_parity(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> int | None:
+        pos_map = {v: idx for idx, v in enumerate(a)}
+        if len(pos_map) != 4:
+            return None
+        try:
+            perm = [pos_map[v] for v in b]
+        except KeyError:
+            return None
+        if len(set(perm)) != 4:
+            return None
+        inv = 0
+        for ii in range(4):
+            for jj in range(ii + 1, 4):
+                if perm[ii] > perm[jj]:
+                    inv += 1
+        return inv % 2
+
     other_by_dim: dict[int, Counter[tuple[int, ...]]] = {d: Counter() for d in (1, 2, 3)}
     unmatched_elems = 0
+    inverted_tets = 0
     bad_elem_types: Counter[tuple[str, int]] = Counter()
     for etype, ns in other["elements"]:
         mapped = tuple(sorted(node_map[nid] for nid in ns))
@@ -2311,6 +2382,19 @@ def xcheck_files(path_msh: Path, path_other: Path) -> tuple[int, str]:
                     allowed_unv = _MSH_TO_UNV_TYPES.get(msh_et)
                     if allowed_unv is not None and etype not in allowed_unv:
                         bad_elem_types[(str(etype), msh_et)] += 1
+                # Verify tetrahedron orientation (even corner permutation vs MSH; 03_export_clip/solver-orientation).
+                # Gmsh MTetrahedron::getVertexUNV maps 10-node UNV 118 as {0,4,1,5,2,6,7,9,8,3} -> corners at (0,2,4,9).
+                if edim == 3 and msh_et in (4, 11) and mapped in msh_tet_corners:
+                    if ext == ".unv" and etype == 118 and len(ns) >= 10:
+                        raw_c = (ns[0], ns[2], ns[4], ns[9])
+                    elif len(ns) >= 4:
+                        raw_c = (ns[0], ns[1], ns[2], ns[3])
+                    else:
+                        raw_c = None
+                    if raw_c is not None:
+                        c4 = (node_map[raw_c[0]], node_map[raw_c[1]], node_map[raw_c[2]], node_map[raw_c[3]])
+                        if _tet_perm_parity(msh_tet_corners[mapped], c4) != 0:
+                            inverted_tets += 1
 
     dim_failures: list[str] = []
     dim_ok_parts: list[str] = []
@@ -2343,6 +2427,12 @@ def xcheck_files(path_msh: Path, path_other: Path) -> tuple[int, str]:
                 f"  incompatible {ext} element type {got_t!r} for MSH type {msh_et} "
                 f"({cnt} element(s); expected {'/'.join(exp_set)})"
             )
+
+    if inverted_tets:
+        dim_failures.append(
+            f"  inverted/wrong-orientation tetrahedra in {ext}: {inverted_tets} "
+            f"(odd corner permutation vs MSH)"
+        )
 
     if unmatched_elems or dim_failures:
         details = "\n".join(dim_failures)

@@ -52,30 +52,33 @@ Stepping through a transient result.
 All of these must hold, on beam.msh (4 load steps displayed with 0-based indices 0 through 3): (1)
 the status bar shows the animation buttons in both; stepping forward three times shows indices 1, 2
 and 3 (loads 2, 3 and 4), each drawn alike (the beam's colouring changing with the load) with the
-same scale-bar values as the reference; (2) the view's options (General tab) show the same time step
-index as the drawing; (3) stepping back three times with the status bar's Previous single-step
-control (the left-pointing arrow directly beside Play, NOT the Rewind button to its left) steps
-through indices 2, 1, and 0 in sequence (each intermediate step visibly captured and drawn alike);
-(4) pressing
-Play starts playback and advances time steps so that at least two distinct playing frames (different
-step indices and corresponding beam colouring) are observed per program across separate captures
-(uneven, tool-limited offsets are permitted; if consecutive shots happen to alias on the same phase
-of the 4-step cycle, wait briefly with an uneven pause and capture again until at least two distinct
-playing steps are shown; the two programs need not show the same step while playing), and pressing
-Play again stops animation so that three stable identical stopped frames per program taken at uneven
-tool-limited offsets all remain fixed on the same step index and beam colouring with the Play icon
-restored in both (the two programs are explicitly allowed to stop on different steps).
+same scale-bar values as the reference; (2) at the settled manual Step 3, the view's options
+(General tab) show the same time step index (3) as the drawing; (3) stepping back three times with
+the status bar's Previous single-step control (the left-pointing arrow directly beside Play, NOT the
+Rewind button to its left) steps through indices 2, 1, and 0 in sequence (each intermediate step
+visibly captured and drawn alike); (4) pressing Play starts playback and advances time steps so that
+at least two distinct playing frames (different step indices in the scale bar title and
+corresponding beam colouring; Options is closed so General step lag during live playback is not
+judged) are observed per program across separate captures (uneven, tool-limited offsets are
+permitted; if consecutive shots happen to alias on the same phase of the 4-step cycle, wait briefly
+with an uneven pause and capture again until at least two distinct playing steps are shown; the two
+programs need not show the same step while playing), and pressing Play again stops animation so that
+three stable identical stopped frames per program taken at uneven tool-limited offsets all remain
+fixed on the same step index and beam colouring with the Play icon restored in both (the two
+programs are explicitly allowed to stop on different steps).
 
 Steps, the same in both programs: start both on `beam.msh`; step forward with the status bar's Next
 animation button three times, screenshot both after each step; open the view's options, General tab
-(screenshot both showing index 3); click Previous (the left-pointing single-step button directly
-beside Play—not Rewind) three times, capturing a screenshot of both after EACH click to show indices
-2, 1, and 0 in turn; press Play in both and capture playing screenshots at uneven, tool-limited offsets until each
-program has shown at least two distinct displayed step indices while playing (adding a brief uneven
-pause and resampling if two shots alias on the same phase), then press Play again in both to stop
-and take three more screenshots at uneven, tool-limited offsets (confirming that within each program
-all three stopped frames stay identical on the same step index and beam colouring with the Play icon
-restored, even if the two programs stopped on different steps).
+(screenshot both showing settled index 3), then close Options in both so the beam is unobstructed
+and running playback is judged solely from the scale bar title and beam colouring; click Previous
+(the left-pointing single-step button directly beside Play—not Rewind) three times, capturing a
+screenshot of both after EACH click to show indices 2, 1, and 0 in turn; press Play in both and
+capture playing screenshots at uneven, tool-limited offsets until each program has shown at least
+two distinct displayed step indices while playing (adding a brief uneven pause and resampling if two
+shots alias on the same phase), then press Play again in both to stop and take three more
+screenshots at uneven, tool-limited offsets (confirming that within each program all three stopped
+frames stay identical on the same step index and beam colouring with the Play icon restored, even if
+the two programs stopped on different steps).
 '''
 levels = [
   '''
