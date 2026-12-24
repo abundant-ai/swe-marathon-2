@@ -10772,3 +10772,103 @@ def test_aud17_icc_color_profile_converted_to_srgb():
         assert M.compare_image(buf_srgb.getvalue(), buf_lin.getvalue()) is not None
         # Linear-tagged image vs pre-converted sRGB image display identical colors -> MUST PASS.
         assert M.compare_image(buf_equiv.getvalue(), buf_lin.getvalue()) is None
+
+
+def test_aud14_diagonal_arc_and_bidirectional_aa_symmetry():
+    """AUD-14: Diagonal strokes, arcs, stroke-drawn labels, and 0.4-px shifts on both
+    supplied PDF reference pages must pass symmetrically across NEAREST, BOX, and LANCZOS
+    in both forward `(a, b)` and reverse `(b, a)` directions."""
+    from PIL import Image, ImageDraw
+    from verifier.checks import test_pdf_semantics as PS
+
+    # Probe #24: diagonal (132, 0, 0) strokes across NEAREST (0), BOX (4), LANCZOS (1)
+    im = Image.new("RGB", (4000, 3000), "white")
+    d = ImageDraw.Draw(im)
+    for i in range(10):
+        d.line((200, i * 200 + 200, 3800, i * 200 + 950), fill=(132, 0, 0), width=10)
+    a, b, c = (np.asarray(im.resize((400, 300), f), np.int16) for f in (0, 4, 1))
+    for x, y in ((a, b), (b, a), (a, c), (c, a), (b, c), (c, b)):
+        assert REN.compare_images(x, y) is None
+
+    # Curved arcs across NEAREST / BOX / LANCZOS in both directions
+    im_arc = Image.new("RGB", (4000, 3000), "white")
+    d_arc = ImageDraw.Draw(im_arc)
+    for r in range(200, 1200, 200):
+        d_arc.ellipse(
+            (2000 - r, 1500 - r, 2000 + r, 1500 + r), outline=(132, 0, 0), width=10
+        )
+    a2, b2, c2 = (np.asarray(im_arc.resize((400, 300), f), np.int16) for f in (0, 4, 1))
+    for x, y in ((a2, b2), (b2, a2), (a2, c2), (c2, a2)):
+        assert REN.compare_images(x, y) is None
+
+    # Stroke-drawn label glyphs across NEAREST / BOX / LANCZOS in both directions
+    im_lbl = Image.new("RGB", (4000, 3000), "white")
+    d_lbl = ImageDraw.Draw(im_lbl)
+    for row in range(10):
+        y0 = 200 + row * 240
+        for col in range(8):
+            x0 = 200 + col * 220
+            d_lbl.rectangle(
+                (x0, y0, x0 + 120, y0 + 140), outline=(0, 100, 100), width=10
+            )
+            d_lbl.line((x0, y0, x0 + 120, y0 + 140), fill=(0, 100, 100), width=10)
+    a3, b3, c3 = (np.asarray(im_lbl.resize((400, 300), f), np.int16) for f in (0, 4, 1))
+    for x, y in ((a3, b3), (b3, a3), (a3, c3), (c3, a3)):
+        assert REN.compare_images(x, y) is None
+
+    # Probe #18: 0.6*a + 0.4*roll(a, 1) on BOTH supplied PDF pages in BOTH directions
+    for page in PS._load_pdf_reference_pages():
+        rolled_h = np.rint(0.6 * page + 0.4 * np.roll(page, 1, axis=1)).astype(np.int16)
+        rolled_v = np.rint(0.6 * page + 0.4 * np.roll(page, 1, axis=0)).astype(np.int16)
+        assert REN.compare_images(page, rolled_h) is None
+        assert REN.compare_images(rolled_h, page) is None
+        assert REN.compare_images(page, rolled_v) is None
+        assert REN.compare_images(rolled_v, page) is None
+
+
+def test_aud15_subset_and_edge_side_stroke_recoloring_rejected():
+    """AUD-15: A minority of unchanged samples must NEVER conceal majority stroke recoloring
+    (Probe #31 2/3 checkerboard subset) or AA edge-side recoloring (Probe #14) in either
+    forward `(a, b)` or reverse `(b, a)` comparison directions."""
+    from verifier.checks import test_pdf_semantics as PS
+
+    for page in PS._load_pdf_reference_pages():
+        bg = REN._background(page)
+        red_mask = (page == (132, 0, 0)).all(2)
+        yy, xx = np.indices(red_mask.shape)
+
+        # Probe #31: 2/3 of dark-red pixels recolored to near-gray (72, 60, 60) -> MUST FAIL both ways.
+        subset_mut = page.copy()
+        subset_mut[red_mask & ((xx + yy) % 3 != 0)] = (72, 60, 60)
+        assert REN.compare_images(page, subset_mut) is not None
+        assert REN.compare_images(subset_mut, page) is not None
+
+        # Probe #14: recoloring the dominant side of AA red edges across multiple blends -> MUST FAIL both ways.
+        is_bg = REN._diff(page, bg) <= REN.COLOR_TOL
+        one_side = red_mask & (np.roll(is_bg, 1, axis=1) | np.roll(is_bg, 1, axis=0))
+        for w_fg in (1.0, 0.75, 0.6):
+            edge_mut = page.copy()
+            edge_mut[one_side] = np.rint(
+                w_fg * np.array([72, 60, 60]) + (1.0 - w_fg) * bg
+            ).astype(np.int16)
+            assert REN.compare_images(page, edge_mut) is not None
+            assert REN.compare_images(edge_mut, page) is not None
+
+
+def test_aud18_svg_outer_border_alpha_rounding():
+    """AUD-18: Fractional canvas-edge alpha rounding on the outermost 1-pixel border of an
+    opaque-background SVG raster must pass, while true `--no-background-color` transparency
+    and clipped foreground marks at the edge must still fail."""
+    from verifier.checks import test_svg_alpha as SA
+
+    for bg_page, nobg_page in zip(
+        SA._load_svg_reference_pages("svg_bg"),
+        SA._load_svg_reference_pages("svg_nobg"),
+        strict=True,
+    ):
+        ext = bg_page.copy()
+        ext[-1, :] = ext[-2, :]
+        ext[:, -1] = ext[:, -2]
+        assert REN.compare_images(bg_page, ext) is None
+        assert REN.compare_images(ext, bg_page) is None
+        assert REN.compare_images(bg_page, nobg_page) is not None
