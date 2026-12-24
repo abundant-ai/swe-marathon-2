@@ -87,8 +87,8 @@ def pk(key, mx, my):
 
 class Sess(G.Session):
     def menupath(self, pts, shot=None):
-        b = self._frame_hash()
-        self.xdo("mousemove", 20, 20); self.xdo("mousedown", 1); self.wait_quiescent(0.4, before=b)
+        pre_menu = self._frame_hash()
+        self.xdo("mousemove", 20, 20); self.xdo("mousedown", 1); self.wait_quiescent(0.4, before=pre_menu)
         prev_y = None
         for idx, (x, y) in enumerate(pts):
             # Step horizontally into each opened submenu before sliding down to the target row
@@ -100,7 +100,7 @@ class Sess(G.Session):
         if shot:   # the open menus, the entry about to be chosen highlighted
             self.shot(shot)
         b = self._frame_hash()
-        self.xdo("mouseup", 1); self.wait_quiescent(1.5, before=b)
+        self.xdo("mouseup", 1); self.wait_quiescent(1.5, max_wait=3.5, before=(b, pre_menu))
     # close(): gui_sessions.Session.close (types `quit` or menu QUIT, waits for cgx's exit, returns status)
 
 

@@ -515,14 +515,33 @@ class Session:
             pass
         return None
 
-    def wait_quiescent(self, settle=0.4, poll=0.15, max_wait=3.0, before=None, stable=2) -> bool:
-        """Wait at least `settle` s, then until `stable` consecutive polls `poll` s apart match
-        the previous capture (and differ from `before` when given, bounded at `max_wait` s total),
-        so slower or two-stage GUI repaints settle before a checkpoint screenshot. Returns True
-        when the framebuffer stabilized, False if cgx exited early or the deadline expired while
-        the display was still changing."""
+    REDRAW_WINDOW = 3.0  # instruction.md: menus and redraws after an interactive action settle within 3 s
+
+    def wait_quiescent(self, settle=0.4, poll=0.15, max_wait=3.0, before=None, stable=2,
+                       min_wait=None) -> bool:
+        """Wait at least `settle` s (and across the full 3.0 s redraw contract window when waiting
+        for a post-action redraw with `before` given and `settle >= 1.0`), then until `stable`
+        consecutive polls `poll` s apart match the previous capture (and differ from `before` when
+        given, bounded at `max_wait` s total), so slower or two-stage GUI repaints (such as
+        immediate popup dismissal followed by a background redraw within 3.0 s) settle before a
+        checkpoint screenshot. Returns True when the framebuffer stabilized, False if cgx exited
+        early or the deadline expired while the display was still changing."""
+        if before is None:
+            before_hashes = None
+        elif isinstance(before, (bytes, bytearray)):
+            before_hashes = {bytes(before)}
+        else:
+            vals = {bytes(x) for x in before if x is not None}
+            before_hashes = vals or None
+        if min_wait is None:
+            min_wait = (
+                self.REDRAW_WINDOW
+                if (before_hashes is not None and settle >= 1.0 and max_wait >= self.REDRAW_WINDOW)
+                else 0.0
+            )
+        req_wait = max(settle, min_wait)
+        eff_max = max(max_wait, req_wait + stable * poll) if min_wait > 0.0 else max_wait
         t0 = time.monotonic()
-        time.sleep(settle)
         term = getattr(self, "term", None)
         if term is not None and term.poll() is not None:
             return False
@@ -530,29 +549,41 @@ class Session:
             return False
         prev = self._frame_hash()
         same = 0
-        while time.monotonic() - t0 < max_wait:
+        while True:
+            elapsed = time.monotonic() - t0
+            if elapsed >= eff_max:
+                break
             if term is not None and term.poll() is not None:
                 return False
             if not self.display_alive():
                 return False
-            rem = max_wait - (time.monotonic() - t0)
+            rem = eff_max - elapsed
             time.sleep(min(poll, max(0.0, rem)))
+            if term is not None and term.poll() is not None:
+                return False
+            if not self.display_alive():
+                return False
             cur = self._frame_hash()
-            if prev is not None and cur == prev and (before is None or cur != before):
+            changed_from_before = before_hashes is None or cur not in before_hashes
+            if prev is not None and cur == prev and changed_from_before:
                 same += 1
-                if same >= stable:
+                if same >= stable and (time.monotonic() - t0) >= req_wait:
                     return True
             else:
                 same = 0
             prev = cur
+        if term is not None and term.poll() is not None:
+            return False
+        if not self.display_alive():
+            return False
         return prev is not None and self._frame_hash() == prev
 
     def menu(self, main, sub, shot=None):
         # without datasets (cgx -b on geometry) the main menu has no Datasets entry: shift up one
         k = MAIN[main] - (0 if self.has_ds else 1)
         y_main = MAIN_Y0 + ROW_H * k
-        b = self._frame_hash()
-        self.xdo("mousemove", 20, 20); self.xdo("mousedown", 1); self.wait_quiescent(0.4, before=b)
+        pre_menu = self._frame_hash()
+        self.xdo("mousemove", 20, 20); self.xdo("mousedown", 1); self.wait_quiescent(0.4, before=pre_menu)
         b = self._frame_hash()
         self.xdo("mousemove", MAIN_X, y_main); self.wait_quiescent(0.5, before=b)
         if sub is not None:
@@ -565,14 +596,14 @@ class Session:
         if shot:   # the menu (and submenu) as it is open, the chosen entry highlighted
             self.shot(shot)
         b = self._frame_hash()
-        self.xdo("mouseup", 1); self.wait_quiescent(1.2, before=b)
+        self.xdo("mouseup", 1); self.wait_quiescent(1.2, max_wait=3.5, before=(b, pre_menu))
 
     def drag(self, button, x1, y1, x2, y2):
         b = self._frame_hash()
         self.xdo("mousemove", x1, y1); self.xdo("mousedown", button)
         for t in range(1, 11):
             self.xdo("mousemove", x1 + (x2 - x1) * t // 10, y1 + (y2 - y1) * t // 10); time.sleep(0.05)
-        self.xdo("mouseup", button); self.wait_quiescent(1.0, max_wait=3.0, before=b)
+        self.xdo("mouseup", button); self.wait_quiescent(1.0, max_wait=3.5, before=b)
 
     def shot(self, path):
         """A screenshot of the display; a capture the harness fails twice (ImageMagick's own error or

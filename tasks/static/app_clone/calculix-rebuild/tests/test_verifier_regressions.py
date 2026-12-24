@@ -4556,6 +4556,491 @@ class TestForensicAndGuiInfraFixes(unittest.TestCase):
             self.assertTrue(sess.start(["block.frd"]))
         self.assertIn("PWD=/tmp/gui-work/gui_graph_menu ", seen["argv"][2])
 
+    # ---- QA Blocker 1: Coriolis / flutter 1PMODE + 100CL type 3 without MODAL label ----
+    def test_frd_coriolis_flutter_type3_without_modal_label_and_grade_case(self):
+        def make_flutter_frd(
+            disp_z: list[complex],
+            stress_z: list[complex],
+            ener: float = 9.25,
+            *,
+            ictype: int = 3,
+            include_mode: bool = True,
+            imag_kode: int = 1,
+            include_imag: bool = True,
+        ) -> bytes:
+            d_re = "".join(f"{z.real:12.5E}" for z in disp_z)
+            d_im = "".join(f"{z.imag:12.5E}" for z in disp_z)
+            s_re = "".join(f"{z.real:12.5E}" for z in stress_z)
+            s_im = "".join(f"{z.imag:12.5E}" for z in stress_z)
+            mode_line = "    1PMODE                         1\n" if include_mode else ""
+            # Notice: NO 'MODAL' text in columns 64-73, ictype in columns 57-58
+            hdr_re = f"  100CL  101 1.32500E+04           1                     {ictype:1d}    1           1\n"
+            hdr_im = f"  100CL  10{imag_kode} 1.32500E+04           1                     {ictype:1d}    {imag_kode}           1\n"
+            parts = [
+                "    1Cf_dyn_cf_flutter_force\n",
+                "    1PSTEP                         1           1           2\n",
+                mode_line,
+                hdr_re,
+                " -4  DISP        4    1\n",
+                " -5  D1          1    2    1    0\n",
+                " -5  D2          1    2    2    0\n",
+                " -5  D3          1    2    3    0\n",
+                " -5  ALL         1    2    0    0    1ALL\n",
+                f" -1         1{d_re}\n",
+                " -3\n",
+            ]
+            if include_imag:
+                parts.extend([
+                    "    1PSTEP                         2           1           2\n",
+                    mode_line,
+                    hdr_im,
+                    " -4  DISPI       4    1\n",
+                    " -5  D1          1    2    1    0\n",
+                    " -5  D2          1    2    2    0\n",
+                    " -5  D3          1    2    3    0\n",
+                    " -5  ALL         1    2    0    0    1ALL\n",
+                    f" -1         1{d_im}\n",
+                    " -3\n",
+                ])
+            parts.extend([
+                "    1PSTEP                         3           1           2\n",
+                mode_line,
+                hdr_re,
+                " -4  STRESS      6    1\n",
+                " -5  SXX         1    4    1    1\n",
+                " -5  SYY         1    4    2    2\n",
+                " -5  SZZ         1    4    3    3\n",
+                " -5  SXY         1    4    1    2\n",
+                " -5  SYZ         1    4    2    3\n",
+                " -5  SZX         1    4    3    1\n",
+                f" -1         1{s_re}\n",
+                " -3\n",
+            ])
+            if include_imag:
+                parts.extend([
+                    "    1PSTEP                         4           1           2\n",
+                    mode_line,
+                    hdr_im,
+                    " -4  STRESSI     6    1\n",
+                    " -5  SXX         1    4    1    1\n",
+                    " -5  SYY         1    4    2    2\n",
+                    " -5  SZZ         1    4    3    3\n",
+                    " -5  SXY         1    4    1    2\n",
+                    " -5  SYZ         1    4    2    3\n",
+                    " -5  SZX         1    4    3    1\n",
+                    f" -1         1{s_im}\n",
+                    " -3\n",
+                ])
+            parts.extend([
+                "    1PSTEP                         5           1           2\n",
+                mode_line,
+                hdr_re,
+                " -4  ENER        1    1\n",
+                " -5  ENER        1    1    1    0\n",
+                f" -1         1{ener:12.5E}\n",
+                " -3\n",
+                " 9999\n",
+            ])
+            return "".join(parts).encode("ascii")
+
+        d0 = [1.2e-3 - 2.4e-3j, 3.5e-3 + 1.1e-3j, 0.0j]
+        s0 = [2.5e7 + 4.1e7j, -1.3e7 + 2.2e7j, 3.1e7 - 1.7e7j, 0.0j, 0.0j, 0.0j]
+        gold = make_flutter_frd(d0, s0)
+
+        # 1. Sign reversal (-1) and uniform phase rotation (0.6 + 0.8j) pass compare_frd
+        cand_neg = make_flutter_frd([-z for z in d0], [-z for z in s0])
+        ok_neg, msg_neg = compare.compare_frd(gold, cand_neg)
+        self.assertTrue(ok_neg, msg_neg)
+
+        rot = 0.6 + 0.8j
+        cand_rot = make_flutter_frd([z * rot for z in d0], [z * rot for z in s0])
+        ok_rot, msg_rot = compare.compare_frd(gold, cand_rot)
+        self.assertTrue(ok_rot, msg_rot)
+
+        # 2. Works even when DISPI/STRESSI have different kode (kode=2) under the same 1PMODE 1
+        gold_k2 = make_flutter_frd(d0, s0, imag_kode=2)
+        cand_k2_rot = make_flutter_frd([z * 1j for z in d0], [z * 1j for z in s0], imag_kode=2)
+        ok_k2, msg_k2 = compare.compare_frd(gold_k2, cand_k2_rot)
+        self.assertTrue(ok_k2, msg_k2)
+
+        # 3. Works even when 1PMODE is absent on 100CL type 3 with paired DISP/DISPI
+        gold_nomode = make_flutter_frd(d0, s0, include_mode=False)
+        cand_nomode_rot = make_flutter_frd([z * rot for z in d0], [z * rot for z in s0], include_mode=False)
+        ok_nm, msg_nm = compare.compare_frd(gold_nomode, cand_nomode_rot)
+        self.assertTrue(ok_nm, msg_nm)
+
+        # 4. Inconsistent rotation (DISP rotated, STRESS unrotated), conjugation, or ENER flip MUST FAIL
+        self.assertFalse(compare.compare_frd(gold, make_flutter_frd([z * rot for z in d0], s0))[0])
+        self.assertFalse(compare.compare_frd(gold, make_flutter_frd([z.conjugate() for z in d0], [z.conjugate() for z in s0]))[0])
+        self.assertFalse(compare.compare_frd(gold, make_flutter_frd([-z for z in d0], [-z for z in s0], ener=-9.25))[0])
+
+        # 5. Non-modal static 100CL type 3 (no 1PMODE, no complex pair) MUST reject sign flip
+        gold_static_t3 = make_flutter_frd(d0, s0, include_mode=False, include_imag=False)
+        cand_static_t3_neg = make_flutter_frd([-z for z in d0], [-z for z in s0], include_mode=False, include_imag=False)
+        self.assertFalse(compare.compare_frd(gold_static_t3, cand_static_t3_neg)[0])
+
+        # 6. Non-modal *STEADY STATE DYNAMICS (ictype 2, no MODAL, no 1PMODE) MUST reject phase/sign flip
+        gold_ssd = make_flutter_frd(d0, s0, ictype=2, include_mode=False)
+        cand_ssd_rot = make_flutter_frd([z * rot for z in d0], [z * rot for z in s0], ictype=2, include_mode=False)
+        self.assertFalse(compare.compare_frd(gold_ssd, cand_ssd_rot)[0])
+
+        # 7. Verify end-to-end through grade._grade_case on a f_dyn_cf_flutter_force-style case
+        case = {
+            "id": "f_dyn_cf_flutter_force",
+            "inputs": ["f_dyn_cf_flutter_force.inp"],
+            "graded": ["f_dyn_cf_flutter_force.frd", "stdout", "stderr"],
+            "kinds": {"f_dyn_cf_flutter_force.frd": "frd", "stdout": "ccx-stdout", "stderr": "ccx-stdout"},
+            "rc": 0,
+        }
+        gold_files = {"f_dyn_cf_flutter_force.frd": gold, "stdout": b" Job finished\n", "stderr": b""}
+        a = mock.Mock(
+            bundle=self.tmp,
+            cand_bin=self.tmp / "cand",
+            gold_bin=self.tmp / "gold",
+            timeout=30,
+            workroot=self.tmp / "work",
+        )
+        for cand_frd in (cand_neg, cand_rot):
+            cand_files = {"f_dyn_cf_flutter_force.frd": cand_frd, "stdout": b" Job finished\n", "stderr": b""}
+            with mock.patch.object(grade, "run_case", side_effect=[(0, gold_files), (0, cand_files)]):
+                res = grade._grade_case(case, a, None)
+                self.assertTrue(res["pass"], res)
+        bad_files = {
+            "f_dyn_cf_flutter_force.frd": make_flutter_frd([z * rot for z in d0], s0),
+            "stdout": b" Job finished\n",
+            "stderr": b"",
+        }
+        with mock.patch.object(grade, "run_case", side_effect=[(0, gold_files), (0, bad_files)]):
+            res_bad = grade._grade_case(case, a, None)
+            self.assertFalse(res_bad["pass"], res_bad)
+
+    # ---- QA Blocker 2: Participation-factor per-column scaling ----
+    def test_text_participation_factor_per_column_scaling(self):
+        # 1. Complex participation factors (nherm=0: freq_re ~ 13-145 kHz, freq_im ~ 12-45 Hz, pf ~ 0.01-1.0)
+        def make_complex_pf_nherm0(rows: list[tuple[int, float, float, float, float]]) -> bytes:
+            body = "\n".join(
+                f"   {m:4d}   {fr:14.7E}   {fi:14.7E}   {pr:14.7E}   {pi:14.7E}"
+                for m, fr, fi, pr, pi in rows
+            )
+            return (
+                "     P A R T I C I P A T I O N   F A C T O R S   F O R   M O D E     1\n\n"
+                " MODE NO         FREQUENCY                   FACTOR\n"
+                "            REAL PART   IMAGINARY PART    REAL PART   IMAGINARY PART\n\n"
+                f"{body}\n"
+            ).encode("ascii")
+
+        c_rows = [
+            (1, 1.3000000e4, 1.2500000e1, 9.9800000e-1, 1.0000000e-2),
+            (2, 1.4500000e5, -4.5000000e1, 5.0000000e-2, -3.0000000e-2),
+        ]
+        g_c0 = make_complex_pf_nherm0(c_rows)
+        # Valid complex phase rotation (i = +90 deg) of participation factors passes
+        c_rot = make_complex_pf_nherm0([(m, fr, fi, -pi, pr) for m, fr, fi, pr, pi in c_rows])
+        ok_rot, msg_rot = compare.compare_text(g_c0, c_rot, name="f_dyn_cf_flutter_force.dat")
+        self.assertTrue(ok_rot, msg_rot)
+        # Zeroing or doubling every participation factor MUST FAIL despite 145 kHz frequency
+        c_zero_pf = make_complex_pf_nherm0([(m, fr, fi, 0.0, 0.0) for m, fr, fi, pr, pi in c_rows])
+        self.assertFalse(compare.compare_text(g_c0, c_zero_pf, name="f_dyn_cf_flutter_force.dat")[0])
+        c_dbl_pf = make_complex_pf_nherm0([(m, fr, fi, 2.0 * pr, 2.0 * pi) for m, fr, fi, pr, pi in c_rows])
+        self.assertFalse(compare.compare_text(g_c0, c_dbl_pf, name="f_dyn_cf_flutter_force.dat")[0])
+        # Zeroing genuine non-zero freq_im MUST FAIL
+        c_zero_fi = make_complex_pf_nherm0([(m, fr, 0.0, pr, pi) for m, fr, fi, pr, pi in c_rows])
+        self.assertFalse(compare.compare_text(g_c0, c_zero_fi, name="f_dyn_cf_flutter_force.dat")[0])
+        # Undamped table (gold freq_im == 0) still tolerates rigid-body round-off freq_im = 1e-3
+        g_undamp = make_complex_pf_nherm0([(m, fr, 0.0, pr, pi) for m, fr, fi, pr, pi in c_rows])
+        c_undamp_rb = make_complex_pf_nherm0([(m, fr, 1.0e-3, pr, pi) for m, fr, fi, pr, pi in c_rows])
+        ok_rb, msg_rb = compare.compare_text(g_undamp, c_undamp_rb, name="undamp.dat")
+        self.assertTrue(ok_rb, msg_rb)
+
+        # 2. Complex participation factors (nherm=1: freq, pf_re, pf_im)
+        def make_complex_pf_nherm1(rows: list[tuple[int, float, float, float]]) -> bytes:
+            body = "\n".join(
+                f"   {m:4d}   {fr:14.7E}   {pr:14.7E}   {pi:14.7E}"
+                for m, fr, pr, pi in rows
+            )
+            return (
+                "     P A R T I C I P A T I O N   F A C T O R S   F O R   M O D E     1\n\n"
+                " MODE NO         FREQUENCY                FACTOR\n"
+                "                                    REAL PART   IMAGINARY PART\n\n"
+                f"{body}\n"
+            ).encode("ascii")
+
+        g_c1 = make_complex_pf_nherm1([(1, 1.45e5, 0.8, 0.6), (2, 1.3e4, 0.1, -0.2)])
+        self.assertTrue(compare.compare_text(g_c1, make_complex_pf_nherm1([(1, 1.45e5, -0.6, 0.8), (2, 1.3e4, -0.1, 0.2)]))[0])
+        self.assertFalse(compare.compare_text(g_c1, make_complex_pf_nherm1([(1, 1.45e5, 0.0, 0.0), (2, 1.3e4, 0.0, 0.0)]))[0])
+        self.assertFalse(compare.compare_text(g_c1, make_complex_pf_nherm1([(1, 1.45e5, 1.6, 1.2), (2, 1.3e4, 0.2, -0.4)]))[0])
+
+        # 3. Real participation factors: RX/RY/RZ ~ 1e5 must not drown out X/Y/Z ~ 1.0; mode sign flip allowed
+        def make_real_pf(rows: list[tuple[int, float, float, float, float, float, float]], deg: bool = False) -> bytes:
+            f1 = 1.0e5
+            f2 = 1.0e5 if deg else 2.0e5
+            eig = (
+                "     E I G E N V A L U E   O U T P U T\n\n"
+                " MODE NO      EIGENVALUE                      FREQUENCY\n"
+                "                                      REAL PART            IMAGINARY PART\n"
+                "                                 (RAD/TIME)      (CYCLES/TIME)   (RAD/TIME)\n\n"
+                f"      1   {f1 * f1:14.7E}   {f1:14.7E}   {f1 / 6.2831853:14.7E}   {0.0:14.7E}\n"
+                f"      2   {f2 * f2:14.7E}   {f2:14.7E}   {f2 / 6.2831853:14.7E}   {0.0:14.7E}\n\n"
+            )
+            body = "\n".join(
+                f"   {m:4d}  {x:13.6E}  {y:13.6E}  {z:13.6E}  {rx:13.6E}  {ry:13.6E}  {rz:13.6E}"
+                for m, x, y, z, rx, ry, rz in rows
+            )
+            return (
+                eig
+                + "     P A R T I C I P A T I O N   F A C T O R S\n\n"
+                + " MODE NO    X-COMPONENT     Y-COMPONENT     Z-COMPONENT     X-ROTATION      Y-ROTATION      Z-ROTATION\n\n"
+                + f"{body}\n"
+            ).encode("ascii")
+
+        r_rows = [
+            (1, 1.0, 0.0, 0.0, 1.0e5, 0.0, 0.0),
+            (2, 0.0, 1.0, 0.0, 0.0, 2.0e5, 0.0),
+        ]
+        g_real = make_real_pf(r_rows)
+        # Uniform sign flip on mode 1 + tiny zero-component round-off on Z passes
+        c_flip = make_real_pf([
+            (1, -1.0, 0.0, 1.0e-7, -1.0e5, 0.0, 0.0),
+            (2, 0.0, 1.0, 0.0, 0.0, 2.0e5, 0.0),
+        ])
+        ok_rf, msg_rf = compare.compare_text(g_real, c_flip)
+        self.assertTrue(ok_rf, msg_rf)
+        # Zeroing or doubling X MUST FAIL despite RX = 1e5
+        self.assertFalse(compare.compare_text(g_real, make_real_pf([(1, 0.0, 0.0, 0.0, 1.0e5, 0.0, 0.0), r_rows[1]]))[0])
+        self.assertFalse(compare.compare_text(g_real, make_real_pf([(1, 2.0, 0.0, 0.0, 1.0e5, 0.0, 0.0), r_rows[1]]))[0])
+        # Mixed sign (-X, +RX) MUST FAIL
+        self.assertFalse(compare.compare_text(g_real, make_real_pf([(1, -1.0, 0.0, 0.0, 1.0e5, 0.0, 0.0), r_rows[1]]))[0])
+        # Degenerate cluster rotation passes; zeroing cluster X fails
+        g_deg = make_real_pf(r_rows, deg=True)
+        c_deg_rot = make_real_pf([
+            (1, 0.6, 0.8, 0.0, 0.6e5, 1.6e5, 0.0),
+            (2, 0.8, -0.6, 0.0, 0.8e5, -1.2e5, 0.0),
+        ], deg=True)
+        ok_deg, msg_deg = compare.compare_text(g_deg, c_deg_rot)
+        self.assertTrue(ok_deg, msg_deg)
+        c_deg_zero = make_real_pf([
+            (1, 0.0, 0.0, 0.0, 1.0e5, 0.0, 0.0),
+            (2, 0.0, 1.0, 0.0, 0.0, 2.0e5, 0.0),
+        ], deg=True)
+        self.assertFalse(compare.compare_text(g_deg, c_deg_zero)[0])
+
+    # ---- QA Blocker 3: Modal & buckling .dat *NODE PRINT / *EL PRINT eigenmode sign reversals ----
+    def test_text_dat_modal_and_buckling_print_eigenmode_sign_reversals(self):
+        import math
+
+        # 1. Modal frequency .dat with EIGENVALUE OUTPUT + linear & quadratic printouts for 2 modes
+        def make_modal_dat(
+            s1_u: float = 1.0,
+            s1_s: float = 1.0,
+            s1_rf: float = 1.0,
+            s1_tf: float = 1.0,
+            s1_e: float = 1.0,
+            s2_u: float = 1.0,
+            s2_s: float = 1.0,
+            s_static: float | None = None,
+        ) -> bytes:
+            w1, w2 = 1000.0, 2500.0
+            hz1, hz2 = w1 / (2.0 * math.pi), w2 / (2.0 * math.pi)
+            parts = [
+                "     E I G E N V A L U E   O U T P U T\n\n"
+                " MODE NO      EIGENVALUE                      FREQUENCY\n"
+                "                                      REAL PART            IMAGINARY PART\n"
+                "                                 (RAD/TIME)      (CYCLES/TIME)   (RAD/TIME)\n\n"
+                f"      1   {w1 * w1:14.7E}   {w1:14.7E}   {hz1:14.7E}   {0.0:14.7E}\n"
+                f"      2   {w2 * w2:14.7E}   {w2:14.7E}   {hz2:14.7E}   {0.0:14.7E}\n\n",
+                f" displacements (vx,vy,vz) for set MODE1 and time  {hz1:14.7E}\n\n"
+                f"         1  {1.25 * s1_u:13.6E} {-0.50 * s1_u:13.6E}  {0.0:13.6E}\n\n",
+                f" stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz) for set EALL and time  {hz1:14.7E}\n\n"
+                f"         1   1  {4.50e5 * s1_s:13.6E} {-1.20e5 * s1_s:13.6E}  {0.0:13.6E}  {0.0:13.6E}  {0.0:13.6E}  {0.0:13.6E}\n\n",
+                f" forces (fx,fy,fz) for set NFIX and time  {hz1:14.7E}\n\n"
+                f"         1  {3.20e2 * s1_rf:13.6E}  {0.0:13.6E}  {0.0:13.6E}\n\n",
+                f" total force (fx,fy,fz) for set NFIX and time  {hz1:14.7E}\n\n"
+                f"        {3.20e2 * s1_tf:13.6E}  {0.0:13.6E}  {0.0:13.6E}\n\n",
+                f" internal energy (elem, integ.pnt.,energy) for set EALL and time  {hz1:14.7E}\n\n"
+                f"         1   1  {8.75 * s1_e:13.6E}\n\n",
+                f" displacements (vx,vy,vz) for set NALL and time  {hz2:14.7E}\n\n"
+                f"         1  {2.00 * s2_u:13.6E}  {0.0:13.6E}  {0.0:13.6E}\n\n",
+                f" stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz) for set EALL and time  {hz2:14.7E}\n\n"
+                f"         1   1  {7.00e5 * s2_s:13.6E}  {0.0:13.6E}  {0.0:13.6E}  {0.0:13.6E}  {0.0:13.6E}  {0.0:13.6E}\n",
+            ]
+            if s_static is not None:
+                parts.append(
+                    f"\n displacements (vx,vy,vz) for set NALL and time  {1.0:14.7E}\n\n"
+                    f"         1  {5.00 * s_static:13.6E}  {0.0:13.6E}  {0.0:13.6E}\n"
+                )
+            return "".join(parts).encode("ascii")
+
+        g_mod = make_modal_dat()
+        # Consistent -1 across all linear fields of mode 1 (including set named MODE1) while mode 2 stays +1 passes
+        ok_m1, msg_m1 = compare.compare_text(g_mod, make_modal_dat(s1_u=-1, s1_s=-1, s1_rf=-1, s1_tf=-1, s1_e=1, s2_u=1, s2_s=1))
+        self.assertTrue(ok_m1, msg_m1)
+        # Inconsistent sign between displacement and stress (or total force) of mode 1 MUST FAIL
+        ok_inc1, msg_inc1 = compare.compare_text(g_mod, make_modal_dat(s1_u=-1, s1_s=1, s1_rf=-1, s1_tf=-1))
+        self.assertFalse(ok_inc1)
+        self.assertIn("inconsistent eigenvector sign", msg_inc1)
+        self.assertFalse(compare.compare_text(g_mod, make_modal_dat(s1_u=-1, s1_s=-1, s1_rf=-1, s1_tf=1))[0])
+        # Flipping quadratic internal energy MUST FAIL even when linear fields flipped
+        self.assertFalse(compare.compare_text(g_mod, make_modal_dat(s1_u=-1, s1_s=-1, s1_rf=-1, s1_tf=-1, s1_e=-1))[0])
+        # Subsequent static step at time 1.0 (not matching any eigenfrequency) MUST NOT allow sign flip
+        g_mod_st = make_modal_dat(s_static=1.0)
+        self.assertTrue(compare.compare_text(g_mod_st, make_modal_dat(s1_u=-1, s1_s=-1, s1_rf=-1, s1_tf=-1, s_static=1.0))[0])
+        self.assertFalse(compare.compare_text(g_mod_st, make_modal_dat(s_static=-1.0))[0])
+
+        # 2. Buckling .dat: preload static step BEFORE BUCKLING FACTOR OUTPUT + buckling mode printouts
+        def make_buckle_dat(s_pre: float = 1.0, s_bu: float = 1.0, s_bs: float = 1.0) -> bytes:
+            bf = 12.5
+            return (
+                f" displacements (vx,vy,vz) for set NALL and time  {1.0:14.7E}\n\n"
+                f"         1  {0.25 * s_pre:13.6E}  {0.0:13.6E}  {0.0:13.6E}\n\n"
+                "     B U C K L I N G   F A C T O R   O U T P U T\n\n"
+                " MODE NO       BUCKLING\n"
+                "                FACTOR\n\n"
+                f"      1   {bf:14.7E}\n\n"
+                f" displacements (vx,vy,vz) for set NALL and time  {bf:14.7E}\n\n"
+                f"         1  {1.00 * s_bu:13.6E} {-0.50 * s_bu:13.6E}  {0.0:13.6E}\n\n"
+                f" stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz) for set EALL and time  {bf:14.7E}\n\n"
+                f"         1   1  {2.00e4 * s_bs:13.6E}  {0.0:13.6E}  {0.0:13.6E}  {0.0:13.6E}  {0.0:13.6E}  {0.0:13.6E}\n"
+            ).encode("ascii")
+
+        g_bk = make_buckle_dat()
+        ok_bk, msg_bk = compare.compare_text(g_bk, make_buckle_dat(s_pre=1.0, s_bu=-1.0, s_bs=-1.0))
+        self.assertTrue(ok_bk, msg_bk)
+        self.assertFalse(compare.compare_text(g_bk, make_buckle_dat(s_pre=-1.0, s_bu=1.0, s_bs=1.0))[0])
+        self.assertFalse(compare.compare_text(g_bk, make_buckle_dat(s_pre=1.0, s_bu=-1.0, s_bs=1.0))[0])
+
+        # 3. Explicit 'mode' headers without EIGENVALUE OUTPUT table
+        def make_explicit_mode_dat(su: float = 1.0, ss: float = 1.0, se: float = 1.0) -> bytes:
+            return (
+                " displacements (vx,vy,vz) for set NALL and mode 1\n\n"
+                f"         1  {1.50 * su:13.6E}  {0.0:13.6E}  {0.0:13.6E}\n\n"
+                " strains (elem, integ.pnt.,exx,eyy,ezz,exy,exz,eyz) for set EALL and mode 1\n\n"
+                f"         1   1  {3.00e-3 * ss:13.6E}  {0.0:13.6E}  {0.0:13.6E}  {0.0:13.6E}  {0.0:13.6E}  {0.0:13.6E}\n\n"
+                " internal energy (elem, integ.pnt.,energy) for set EALL and mode 1\n\n"
+                f"         1   1  {4.00 * se:13.6E}\n"
+            ).encode("ascii")
+
+        g_em = make_explicit_mode_dat()
+        self.assertTrue(compare.compare_text(g_em, make_explicit_mode_dat(su=-1.0, ss=-1.0, se=1.0))[0])
+        self.assertFalse(compare.compare_text(g_em, make_explicit_mode_dat(su=-1.0, ss=1.0, se=1.0))[0])
+        self.assertFalse(compare.compare_text(g_em, make_explicit_mode_dat(su=-1.0, ss=-1.0, se=-1.0))[0])
+
+        # 4. Pure non-modal static .dat MUST reject sign flip
+        g_st = (
+            " displacements (vx,vy,vz) for set NALL and time  0.1000000E+01\n\n"
+            "         1   1.000000E+00   0.000000E+00   0.000000E+00\n"
+        ).encode("ascii")
+        c_st_neg = g_st.replace(b" 1.000000E+00", b"-1.000000E+00")
+        self.assertFalse(compare.compare_text(g_st, c_st_neg)[0])
+
+    # ---- QA Blocker 4: GUI 3.0s redraw settle window after immediate popup dismissal ----
+    def test_gui_wait_quiescent_3s_redraw_window_after_popup_dismissal(self):
+        def make_virtual_clock():
+            now = [0.0]
+
+            def mono():
+                return now[0]
+
+            def slp(dt):
+                now[0] += max(0.0, float(dt))
+
+            return now, mono, slp
+
+        # 1. Full Session.menu(): popup opens, mouseup dismisses popup at t=0.05s (restoring pre_menu),
+        #    compliant background redraw completes at t=2.40s -> shot after menu captures b"redrawn".
+        now, mono, slp = make_virtual_clock()
+        sess = object.__new__(gui_sessions.Session)
+        sess.has_ds = True
+        sess.term = mock.Mock(poll=lambda: None)
+        sess.xvfb = mock.Mock(poll=lambda: None)
+        sess.display_failed = False
+        state = {"phase": "idle", "release_t": None}
+
+        def fake_xdo(*args):
+            if args == ("mousedown", 1):
+                state["phase"] = "menu_open"
+            elif args[0] == "mousemove" and state["phase"] == "menu_open":
+                state["phase"] = f"hover_{args[1]}_{args[2]}"
+            elif args == ("mouseup", 1):
+                state["phase"] = "released"
+                state["release_t"] = now[0]
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        def fake_hash():
+            ph = state["phase"]
+            if ph == "idle":
+                return b"pre_menu_scene"
+            if ph == "menu_open":
+                return b"menu_open"
+            if ph.startswith("hover_"):
+                return ph.encode("ascii")
+            dt = now[0] - state["release_t"]
+            if dt < 0.05:
+                return b"hover_last"
+            if dt < 2.40:
+                return b"pre_menu_scene"  # popup immediately dismissed; old scene exposed during 2.4s redraw
+            return b"redrawn_scene"
+
+        sess.xdo = fake_xdo
+        sess._frame_hash = fake_hash
+        with mock.patch.object(gui_sessions.time, "monotonic", side_effect=mono), \
+             mock.patch.object(gui_sessions.time, "sleep", side_effect=slp):
+            sess.menu("Viewing", "Toggle Element Edges")
+        elapsed_after_release = now[0] - state["release_t"]
+        self.assertGreaterEqual(elapsed_after_release, 3.0)
+        self.assertLessEqual(elapsed_after_release, 3.5)
+        self.assertEqual(fake_hash(), b"redrawn_scene")
+
+        # 2. Direct wait_quiescent(1.2, before=b"menu_open") where popup dismissal produces an arbitrary
+        #    intermediate frame b"popup_dismissed" at t=0.05s and redraw finishes at t=2.40s
+        now2, mono2, slp2 = make_virtual_clock()
+        sess2 = object.__new__(gui_sessions.Session)
+        sess2.term = mock.Mock(poll=lambda: None)
+        sess2.xvfb = mock.Mock(poll=lambda: None)
+        sess2.display_failed = False
+
+        def fake_hash_two_stage():
+            if now2[0] < 0.05:
+                return b"menu_open"
+            if now2[0] < 2.40:
+                return b"popup_dismissed"
+            return b"redrawn_2400ms"
+
+        sess2._frame_hash = fake_hash_two_stage
+        with mock.patch.object(gui_sessions.time, "monotonic", side_effect=mono2), \
+             mock.patch.object(gui_sessions.time, "sleep", side_effect=slp2):
+            ok2 = sess2.wait_quiescent(1.2, before=b"menu_open")
+        self.assertTrue(ok2)
+        self.assertGreaterEqual(now2[0], 3.0)
+        self.assertEqual(fake_hash_two_stage(), b"redrawn_2400ms")
+
+        # 3. Boundary redraw finishing at t=2.95s still waits for stable=2 polls past 3.0s
+        now3, mono3, slp3 = make_virtual_clock()
+        sess3 = object.__new__(gui_sessions.Session)
+        sess3.term = mock.Mock(poll=lambda: None)
+        sess3.xvfb = mock.Mock(poll=lambda: None)
+        sess3.display_failed = False
+        sess3._frame_hash = lambda: b"popup_dismissed" if now3[0] < 2.95 else b"redrawn_2950ms"
+        with mock.patch.object(gui_sessions.time, "monotonic", side_effect=mono3), \
+             mock.patch.object(gui_sessions.time, "sleep", side_effect=slp3):
+            ok3 = sess3.wait_quiescent(1.2, max_wait=3.5, before=b"menu_open")
+        self.assertTrue(ok3)
+        self.assertGreaterEqual(now3[0], 3.25)
+        self.assertLessEqual(now3[0], 3.55)
+        self.assertEqual(sess3._frame_hash(), b"redrawn_2950ms")
+
+        # 4. Early cgx exit during 3.0s wait aborts promptly without burning the full window
+        now4, mono4, slp4 = make_virtual_clock()
+        sess4 = object.__new__(gui_sessions.Session)
+        sess4.term = mock.Mock(poll=lambda: 1 if now4[0] >= 0.2 else None)
+        sess4.xvfb = mock.Mock(poll=lambda: None)
+        sess4.display_failed = False
+        sess4._frame_hash = lambda: b"popup_dismissed"
+        with mock.patch.object(gui_sessions.time, "monotonic", side_effect=mono4), \
+             mock.patch.object(gui_sessions.time, "sleep", side_effect=slp4):
+            ok4 = sess4.wait_quiescent(1.2, max_wait=3.5, before=b"menu_open")
+        self.assertFalse(ok4)
+        self.assertLess(now4[0], 0.5)
+
 
 if __name__ == "__main__":
     unittest.main()
