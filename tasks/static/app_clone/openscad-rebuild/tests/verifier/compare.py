@@ -59,6 +59,9 @@ SUMMARY_GEOM_SKIP = frozenset(
     {"vertices", "facets", "edges", "halfedges", "halffacets", "triangles"}
 )
 SUMMARY_TOP_SKIP = frozenset({"cache", "time"})
+SUMMARY_TIME_KEYS = frozenset(
+    {"time", "total", "milliseconds", "seconds", "minutes", "hours"}
+)
 VOLATILE_NUM = "<VOLATILE_NUM>"
 VOLATILE_TIME = "<VOLATILE_TIME>"
 SUMMARY_TIME_STR_RE = __import__("re").compile(r"^\d+:\d{2}:\d{2}\.\d{3}$")
@@ -125,19 +128,17 @@ def _is_nonneg_int(v):
 def _mask_summary_time(obj, *, allow_sentinel=False):
     """Validate a summary JSON 'time' dict strictly and mask volatile leaf values to VOLATILE_TIME.
 
-    Sentinels (VOLATILE_TIME) are permitted only for trusted gold recordings (allow_sentinel=True),
-    never for candidate outputs.
+    Only recognized OpenSCAD timing keys (time, total, milliseconds, seconds, minutes, hours)
+    are accepted; sentinels (VOLATILE_TIME) are permitted only for trusted gold recordings
+    (allow_sentinel=True), never for candidate outputs.
     """
     if not isinstance(obj, dict) or not obj:
         return None
+    if not set(obj.keys()) <= SUMMARY_TIME_KEYS:
+        return None
     out = {}
     for k, v in obj.items():
-        if isinstance(v, dict):
-            sub = _mask_summary_time(v, allow_sentinel=allow_sentinel)
-            if sub is None:
-                return None
-            out[k] = sub
-        elif k == "time":
+        if k == "time":
             if isinstance(v, str) and (
                 bool(SUMMARY_TIME_STR_RE.match(v))
                 or (allow_sentinel and v == VOLATILE_TIME)
@@ -4116,6 +4117,13 @@ def _validate_png_chunks(data: bytes) -> str | None:
         if chunk_idx == 0:
             if ctype != b"IHDR" or length != 13:
                 return f"invalid initial PNG chunk {ctype.decode('ascii')} (expected 13-byte IHDR)"
+            ihdr = data[pos + 8 : end_payload]
+            if ihdr[10] != 0:
+                return f"invalid PNG IHDR compression method {ihdr[10]} (expected 0)"
+            if ihdr[11] != 0:
+                return f"invalid PNG IHDR filter method {ihdr[11]} (expected 0)"
+            if ihdr[12] not in (0, 1):
+                return f"invalid PNG IHDR interlace method {ihdr[12]} (expected 0 or 1)"
             saw_ihdr = True
         elif ctype == b"IHDR":
             return "duplicate PNG IHDR chunk"

@@ -790,6 +790,13 @@ def _validate_png_chunks(data: bytes) -> str | None:
         if chunk_idx == 0:
             if ctype != b"IHDR" or length != 13:
                 return f"invalid initial PNG chunk {ctype.decode('ascii')} (expected 13-byte IHDR)"
+            ihdr = data[pos + 8 : end_payload]
+            if ihdr[10] != 0:
+                return f"invalid PNG IHDR compression method {ihdr[10]} (expected 0)"
+            if ihdr[11] != 0:
+                return f"invalid PNG IHDR filter method {ihdr[11]} (expected 0)"
+            if ihdr[12] not in (0, 1):
+                return f"invalid PNG IHDR interlace method {ihdr[12]} (expected 0 or 1)"
             saw_ihdr = True
         elif ctype == b"IHDR":
             return "duplicate PNG IHDR chunk"

@@ -6936,6 +6936,91 @@ def test_aud01_summary_time_six_format_oracle_and_missing_time(
         if tag == "legacy_stripped":
             assert "time" in res_bad[0]["checks"]["stdout"][1]
 
+    # 3. [AUD-11] Unrelated key inside `time` (e.g. `{"time": {"unrelated": 1}}`) MUST fail
+    #    against legacy stripped `{}` on BOTH stdout and summary-file targets!
+    assert replay._has_valid_summary_time(b'{"time": {"unrelated": 1}}') is False
+    assert compare.cmp_json({}, {"time": {"unrelated": 1}}) is False
+    unrel_bin = tmp_path / "unrel_stl.sh"
+    unrel_bin.write_text(
+        f'#!/bin/sh\nout=""\nsum=""\nwhile [ $# -gt 0 ]; do\n'
+        f'  case "$1" in\n'
+        f'    -o) out="$2"; shift 2 ;;\n'
+        f'    --summary-file) sum="$2"; shift 2 ;;\n'
+        f'    --summary-file=*) sum="${{1#*=}}"; shift ;;\n'
+        f"    *) shift ;;\n"
+        f"  esac\ndone\n"
+        f'cp "{stl_file}" "$out"\n'
+        f'if [ "$sum" = "-" ]; then printf \'{{"time": {{"unrelated": 1}}}}\\n\'; '
+        f'else printf \'{{"time": {{"unrelated": 1}}}}\\n\' > "$sum"; fi\n'
+        f"exit 0\n",
+        encoding="utf-8",
+    )
+    unrel_bin.chmod(0o755)
+    # 3a. stdout legacy stripped `{}`
+    res_unrel_stdout = replay.run_case(
+        case_stl,
+        str(rec),
+        types.SimpleNamespace(candidate=str(unrel_bin)),
+        str(master),
+    )
+    assert (
+        res_unrel_stdout[0]["ok"] is False
+        and res_unrel_stdout[0]["checks"]["stdout"][0] is False
+    )
+    # 3b. file legacy stripped `{}`
+    grp_sf = "sum-stl-file-legacy"
+    g_sf = rec / "files" / grp_sf / "1" / "0"
+    (g_sf / "outputs" / "{OUT}").mkdir(parents=True)
+    (g_sf / "stdout").write_bytes(b"")
+    (g_sf / "stderr").write_text("", encoding="utf-8")
+    (g_sf / "outputs" / "{OUT}" / "out.stl").write_bytes(cube_stl)
+    (g_sf / "outputs" / "{OUT}" / "sum.json").write_bytes(b"{}\n")
+    case_sf = {
+        "group": grp_sf,
+        "suite": "summary",
+        "name": "summary-time-file-legacy",
+        "source": "gen",
+        "steps": [
+            {
+                "argv": [
+                    "--summary",
+                    "time",
+                    "--summary-file",
+                    "{OUT}/sum.json",
+                    "-o",
+                    "{OUT}/out.stl",
+                    "{GEN}/box.scad",
+                ]
+            }
+        ],
+        "record": [
+            {
+                "rc": 0,
+                "stdout_size": 0,
+                "files": {
+                    "{OUT}/out.stl": {"size": len(cube_stl)},
+                    "{OUT}/sum.json": {"size": 3},
+                },
+                "stable": {
+                    "rc": True,
+                    "stdout": True,
+                    "stderr": True,
+                    "files": {"{OUT}/out.stl": True, "{OUT}/sum.json": True},
+                },
+            }
+        ],
+    }
+    res_unrel_file = replay.run_case(
+        case_sf,
+        str(rec),
+        types.SimpleNamespace(candidate=str(unrel_bin)),
+        str(master),
+    )
+    assert (
+        res_unrel_file[0]["ok"] is False
+        and res_unrel_file[0]["checks"]["file:{OUT}/sum.json"][0] is False
+    )
+
 
 def test_aud02_png_rejects_truncated_idat_zlib_stream_with_valid_crc() -> None:
     """[AUD-02] Both show.py and compare.py reject PNGs whose IDAT zlib stream is truncated or has trailing bytes even with valid chunk CRC + IEND."""
@@ -6969,7 +7054,23 @@ def test_aud02_png_rejects_truncated_idat_zlib_stream_with_valid_crc() -> None:
     trunc_zlib = _mutate_idat(valid_png, lambda p: p[:-4])
     trailing_zlib = _mutate_idat(valid_png, lambda p: p + b"\x00\x01")
 
-    for bad, kw in ((trunc_zlib, "zlib"), (trailing_zlib, "trailing")):
+    # [AUD-12] Invalid IHDR compression method byte (1 instead of 0) with valid recomputed CRC
+    ihdr_len = struct.unpack(">I", valid_png[8:12])[0]
+    ihdr_payload = bytearray(valid_png[16 : 16 + ihdr_len])
+    ihdr_payload[10] = 1
+    ihdr_crc = zlib.crc32(b"IHDR" + bytes(ihdr_payload)) & 0xFFFFFFFF
+    bad_ihdr_comp = (
+        valid_png[:16]
+        + bytes(ihdr_payload)
+        + struct.pack(">I", ihdr_crc)
+        + valid_png[16 + ihdr_len + 4 :]
+    )
+
+    for bad, kw in (
+        (trunc_zlib, "zlib"),
+        (trailing_zlib, "trailing"),
+        (bad_ihdr_comp, "compression method"),
+    ):
         rgba_s, _, err_s = show.decode_png(bad)
         assert rgba_s is None and kw in err_s, (kw, err_s)
         rgba_c, _, err_c = compare._decode_png_rgba(bad, "candidate")
