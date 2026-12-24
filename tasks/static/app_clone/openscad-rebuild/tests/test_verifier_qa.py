@@ -1694,11 +1694,11 @@ def test_replay_stderr_quiet_summary_import_unlimit_and_live_checks(
     # Live-gold checks work end-to-end with fake gold/cand binaries and clean permissions
     fake_gold = tmp_path / "fake_gold.sh"
     fake_gold.write_text(
-        '#!/bin/sh\nout=""\ndbg=0\nwhile [ $# -gt 0 ]; do\n'
-        '  case "$1" in\n    --debug) dbg=1; shift 2 ;;\n    -o) out="$2"; shift 2 ;;\n    *) shift ;;\n  esac\n'
+        '#!/bin/sh\nout=""\ndbg=0\nunlim=0\nwhile [ $# -gt 0 ]; do\n'
+        '  case "$1" in\n    --debug) dbg=1; shift 2 ;;\n    --import-unlimit=svg-use) unlim=1; shift ;;\n    -o) out="$2"; shift 2 ;;\n    *) shift ;;\n  esac\n'
         'done\n[ "$dbg" = 1 ] && echo "DEBUG: csg" >&2\n'
         'case "$out" in\n  *.csg) echo "cube(size = [10, 10, 10]);" > "$out" ;;\n'
-        '  *.svg) printf \'<svg xmlns="http://www.w3.org/2000/svg" width="2mm" height="2mm" viewBox="0 0 2 2"><rect width="2" height="2"/></svg>\' > "$out" ;;\n'
+        '  *.svg) if [ "$unlim" = 1 ]; then printf \'<svg xmlns="http://www.w3.org/2000/svg" width="2mm" height="2mm" viewBox="0 0 2 2"><rect width="2" height="2"/></svg>\' > "$out"; else echo "ERROR: <use> elements generated too many shapes (101505, limit 100000); aborting" >&2; fi ;;\n'
         "esac\nexit 0\n"
     )
     fake_gold.chmod(0o755)
@@ -2140,10 +2140,10 @@ def test_r2_corrupt_archives_past_512_and_directory_safeio(
     # Live-gold check degrades to ok=False instead of crashing when candidate creates directory at out.csg
     fake_gold = tmp_path / "fgold.sh"
     fake_gold.write_text(
-        '#!/bin/sh\nout=""\nwhile [ $# -gt 0 ]; do\n'
-        '  case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac\ndone\n'
+        '#!/bin/sh\nout=""\nunlim=0\nwhile [ $# -gt 0 ]; do\n'
+        '  case "$1" in --import-unlimit=svg-use) unlim=1; shift ;; -o) out="$2"; shift 2 ;; *) shift ;; esac\ndone\n'
         'case "$out" in\n  *.csg) echo "cube(10);" > "$out" ;;\n'
-        '  *.svg) printf \'<svg xmlns="http://www.w3.org/2000/svg" width="2mm" height="2mm" viewBox="0 0 2 2"><rect width="2" height="2"/></svg>\' > "$out" ;;\n'
+        '  *.svg) [ "$unlim" = 1 ] && printf \'<svg xmlns="http://www.w3.org/2000/svg" width="2mm" height="2mm" viewBox="0 0 2 2"><rect width="2" height="2"/></svg>\' > "$out" ;;\n'
         "esac\nexit 0\n"
     )
     fake_gold.chmod(0o755)
@@ -2902,7 +2902,7 @@ def test_r3_replay_live_home_recreate_and_debug_error_stderr(
         'elif [ -n "$out" ]; then\n'
         '  case "$out" in\n'
         '    *.csg) printf "cube(size = [10, 10, 10], center = false);\\n" > "$out" ;;\n'
-        '    *.svg) printf \'<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect x="1" y="1" width="2" height="2"/></svg>\\n\' > "$out" ;;\n'
+        '    *.svg) [ "$unlim" = "1" ] && printf \'<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect x="1" y="1" width="2" height="2"/></svg>\\n\' > "$out" ;;\n'
         "  esac\n"
         "fi\n"
         "exit 0\n"
@@ -3442,10 +3442,11 @@ def test_r4_replay_debug_all_growth_and_show_3mf_opc_off_obj(
     gold = tmp_path / "gold.sh"
     gold.write_text(
         "#!/bin/sh\n"
-        'out=""; dbg=0\n'
+        'out=""; dbg=0; unlim=0\n'
         "while [ $# -gt 0 ]; do\n"
         '  case "$1" in\n'
         "    --debug) dbg=1; shift 2 ;;\n"
+        "    --import-unlimit=svg-use) unlim=1; shift ;;\n"
         '    -o) out="$2"; shift 2 ;;\n'
         "    *) shift ;;\n"
         "  esac\n"
@@ -3453,7 +3454,7 @@ def test_r4_replay_debug_all_growth_and_show_3mf_opc_off_obj(
         '[ "$dbg" = "1" ] && printf "FileModule::instantiate\\nGeometryEvaluator::evaluate\\n" >&2\n'
         'case "$out" in\n'
         '  *.csg) printf "cube(size = [10, 10, 10], center = false);\\n" > "$out" ;;\n'
-        '  *.svg) printf \'<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect x="1" y="1" width="2" height="2"/></svg>\\n\' > "$out" ;;\n'
+        '  *.svg) [ "$unlim" = "1" ] && printf \'<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect x="1" y="1" width="2" height="2"/></svg>\\n\' > "$out" ;;\n'
         "esac\nexit 0\n"
     )
     gold.chmod(0o755)
@@ -3623,14 +3624,14 @@ def test_r5_replay_live_gold_security_and_debug_dismiss(
     gold = tmp_path / "gold.sh"
     gold.write_text(
         "#!/bin/sh\n"
-        'out=""; dbg=0\n'
+        'out=""; dbg=0; unlim=0\n'
         "while [ $# -gt 0 ]; do\n"
-        '  case "$1" in --debug) dbg=1; shift 2 ;; -o) out="$2"; shift 2 ;; *) shift ;; esac\n'
+        '  case "$1" in --debug) dbg=1; shift 2 ;; --import-unlimit=svg-use) unlim=1; shift ;; -o) out="$2"; shift 2 ;; *) shift ;; esac\n'
         "done\n"
         '[ "$dbg" = "1" ] && printf "FileModule::instantiate\\nGeometryEvaluator::evaluate\\n" >&2\n'
         'case "$out" in\n'
         '  *.csg) printf "cube(size = [10, 10, 10], center = false);\\n" > "$out" ;;\n'
-        '  *.svg) printf \'<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect x="1" y="1" width="2" height="2"/></svg>\\n\' > "$out" ;;\n'
+        '  *.svg) [ "$unlim" = "1" ] && printf \'<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect x="1" y="1" width="2" height="2"/></svg>\\n\' > "$out" ;;\n'
         "esac\nexit 0\n"
     )
     gold.chmod(0o755)
@@ -3663,15 +3664,15 @@ def test_r5_replay_live_gold_security_and_debug_dismiss(
     cand_del = tmp_path / "cand_del.sh"
     cand_del.write_text(
         "#!/bin/sh\n"
-        'out=""; dbg=0\n'
+        'out=""; dbg=0; unlim=0\n'
         "while [ $# -gt 0 ]; do\n"
-        '  case "$1" in --debug) dbg=1; shift 2 ;; -o) out="$2"; shift 2 ;; *) shift ;; esac\n'
+        '  case "$1" in --debug) dbg=1; shift 2 ;; --import-unlimit=svg-use) unlim=1; shift ;; -o) out="$2"; shift 2 ;; *) shift ;; esac\n'
         "done\n"
         "rm -f ./m.scad\n"
         '[ "$dbg" = "1" ] && printf "[debug] ast built\\n[debug] csg emitted\\n" >&2\n'
         'case "$out" in\n'
         '  *.csg) printf "cube(size = [10, 10, 10], center = false);\\n" > "$out" ;;\n'
-        '  *.svg) printf \'<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect x="1" y="1" width="2" height="2"/></svg>\\n\' > "$out" ;;\n'
+        '  *.svg) [ "$unlim" = "1" ] && printf \'<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm" viewBox="0 0 10 10"><rect x="1" y="1" width="2" height="2"/></svg>\\n\' > "$out" ;;\n'
         "esac\nexit 0\n"
     )
     cand_del.chmod(0o755)
@@ -5175,9 +5176,9 @@ def test_cua_qa01_qa02_qa03_session08_stage_and_rubrics(
         "mkdir -p /cua/home-$side/.local/share"
     ) < reset_block.index("chown -R 10001:10001 /cua/sub /cua/home-sub")
 
-    # [QA-02] Session 07 uses renderBackend3D and show.cmd_conf matches case-insensitively
+    # [QA-02 / QA-20] Session 07 uses exact section/key advanced/renderBackend3D and show.cmd_conf matches case-insensitively
     sess07 = (CUA_DIR / "sessions" / "07-docks-preferences.toml").read_text()
-    assert "/cua/bin/show conf renderBackend3D" in sess07
+    assert "/cua/bin/show conf advanced/renderBackend3D" in sess07
     assert "/cua/bin/show conf backend" not in sess07
 
     sub_home, ref_home = tmp_path / "home-sub", tmp_path / "home-ref"
@@ -5359,8 +5360,9 @@ def test_qa13_show_svg_rejects_invisible_and_mismatched_renders(
 def test_qa14_nested_use_svg_exceeds_openscad_limit(tmp_path: Path) -> None:
     svg_bytes = replay._make_nested_use_svg()
     svg_text = svg_bytes.decode("utf-8")
-    assert 'id="g17"' in svg_text and 'href="#g17"' in svg_text
-    assert len(svg_bytes) < 8192
+    assert 'id="g_empty"' in svg_text and svg_text.count("<use ") == 505
+    assert svg_text.count("<g/>") == 200
+    assert '<rect x="1" y="1" width="2" height="2"/>' in svg_text
 
     # Candidate that ignores the default svg-use limit (writing out_default.svg when gold did not)
     # MUST fail check_svg_use even if both exit 0.
@@ -5562,7 +5564,7 @@ def test_qa12_summary_json_preserves_and_validates_required_sections() -> None:
     # Legacy recorded gold summaries (where older record.py stripped 'time') stay compatible
     legacy_gold_all = {k: v for k, v in gold_full.items() if k != "time"}
     assert compare.cmp_json(legacy_gold_all, cand_ok) is True
-    assert compare.cmp_json(legacy_gold_all, parsed_norm) is True
+    assert compare.cmp_json(legacy_gold_all, parsed_norm) is False
     assert (
         compare.cmp_json(legacy_gold_all, {**cand_ok, "time": {"total": -1}}) is False
     )
@@ -5573,7 +5575,7 @@ def test_qa12_summary_json_preserves_and_validates_required_sections() -> None:
         is False
     )
     assert compare.cmp_json({}, {"time": {"total": 0.1}}) is True
-    assert compare.cmp_json({}, {"time": {"total": "<VOLATILE_TIME>"}}) is True
+    assert compare.cmp_json({}, {"time": {"total": "<VOLATILE_TIME>"}}) is False
     assert compare.cmp_json({}, {"time": {}}) is False
     assert compare.cmp_json({}, {"cache": {"x": 1}}) is False
 
@@ -5656,13 +5658,14 @@ def test_qa04_through_qa09_cua_sessions_fixtures_and_show_conf(
         m_tail = re.search(r"/cua/bin/show clip-tail (\d+)", block)
         assert m_tail is not None and int(m_tail.group(1)) >= 24
 
-    # Session 11 uses actual RC1 dock action (Window > Editor) and real persisted keys (no hideEditor)
+    # Session 11 uses actual RC1 dock action (Window > Editor) and exact section/key persisted checks
     s11_text = s11_path.read_text(encoding="utf-8")
     assert "hideEditor" not in s11_text
     assert "Window > Hide Editor" not in s11_text
     assert "Window > Editor" in s11_text
-    assert "/cua/bin/show conf fontsize" in s11_text
-    assert "/cua/bin/show conf colorscheme" in s11_text
+    assert "/cua/bin/show conf editor/fontsize" in s11_text
+    assert "/cua/bin/show conf 3dview/colorscheme" in s11_text
+    assert "/cua/bin/show conf window/state" in s11_text
 
     # QA-09 fixtures exist under tests/cua/models (copied by cua_stage.sh & tests/Dockerfile)
     dat_path = CUA_DIR / "models" / "heightmap.dat"
@@ -5956,3 +5959,477 @@ def test_qa10_replay_normal_render_stderr_enforcement(tmp_path: Path) -> None:
     ) == replay.normalise_render_stderr(
         "Compiling design (CSG Products normalization)...\nNormalized CSG tree has 12 elements\n"
     )
+
+
+def test_qa15_live_svg_use_never_rewards_timeout_and_requires_default_limit(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # Candidate timing out on unlimited SVG export MUST FAIL (never 'timeout' == 'timeout')
+    gold_ok = tmp_path / "gold_ok.sh"
+    gold_ok.write_text(
+        '#!/bin/sh\nout=""\nunlim=0\ndbg=0\nwhile [ $# -gt 0 ]; do\n'
+        '  case "$1" in\n    --debug) dbg=1; shift 2 ;;\n    --import-unlimit=svg-use) unlim=1; shift ;;\n    -o) out="$2"; shift 2 ;;\n    *) shift ;;\n  esac\n'
+        'done\n[ "$dbg" = 1 ] && echo "DEBUG: csg" >&2\n'
+        'case "$out" in\n  *.csg) echo "cube(10);" > "$out" ;;\n'
+        '  *.svg) if [ "$unlim" = 1 ]; then printf \'<svg xmlns="http://www.w3.org/2000/svg" width="2mm" height="2mm" viewBox="0 0 2 2"><rect width="2" height="2"/></svg>\' > "$out"; else echo "ERROR: <use> elements generated too many shapes (101505, limit 100000); aborting" >&2; fi ;;\n'
+        "esac\nexit 0\n"
+    )
+    gold_ok.chmod(0o755)
+
+    cand_hang = tmp_path / "cand_hang.sh"
+    cand_hang.write_text(
+        '#!/bin/sh\nout=""\nunlim=0\ndbg=0\nwhile [ $# -gt 0 ]; do\n'
+        '  case "$1" in\n    --debug) dbg=1; shift 2 ;;\n    --import-unlimit=svg-use) unlim=1; shift ;;\n    -o) out="$2"; shift 2 ;;\n    *) shift ;;\n  esac\n'
+        'done\n[ "$dbg" = 1 ] && echo "DEBUG: csg" >&2\n'
+        'case "$out" in\n  *.csg) echo "cube(10);" > "$out" ;;\n'
+        '  *.svg) if [ "$unlim" = 1 ]; then sleep 10; else echo "ERROR: <use> limit" >&2; fi ;;\n'
+        "esac\nexit 0\n"
+    )
+    cand_hang.chmod(0o755)
+
+    cand_silent_default = tmp_path / "cand_silent_default.sh"
+    cand_silent_default.write_text(
+        '#!/bin/sh\nout=""\nunlim=0\ndbg=0\nwhile [ $# -gt 0 ]; do\n'
+        '  case "$1" in\n    --debug) dbg=1; shift 2 ;;\n    --import-unlimit=svg-use) unlim=1; shift ;;\n    -o) out="$2"; shift 2 ;;\n    *) shift ;;\n  esac\n'
+        'done\n[ "$dbg" = 1 ] && echo "DEBUG: csg" >&2\n'
+        'case "$out" in\n  *.csg) echo "cube(10);" > "$out" ;;\n'
+        '  *.svg) [ "$unlim" = 1 ] && printf \'<svg xmlns="http://www.w3.org/2000/svg" width="2mm" height="2mm" viewBox="0 0 2 2"><rect width="2" height="2"/></svg>\' > "$out" ;;\n'
+        "esac\nexit 0\n"
+    )
+    cand_silent_default.chmod(0o755)
+
+    monkeypatch.setattr(replay, "TIMEOUT", 0.5)
+    recs_hang = replay.run_live_gold_checks(str(gold_ok), str(cand_hang), uid=0)
+    svg_hang = next(r for r in recs_hang if r["name"] == "live-import-unlimit-svg-use")
+    assert svg_hang["steps"][1]["ok"] is False
+    assert "timed out" in svg_hang["steps"][1]["checks"]["rc"][1]
+
+    # Candidate that suppresses default limit diagnostic when gold emitted one fails limit-diagnostic
+    monkeypatch.setattr(replay, "TIMEOUT", 10)
+    recs_sil = replay.run_live_gold_checks(
+        str(gold_ok), str(cand_silent_default), uid=0
+    )
+    svg_sil = next(r for r in recs_sil if r["name"] == "live-import-unlimit-svg-use")
+    assert svg_sil["steps"][0]["ok"] is False
+    assert "limit-diagnostic" in svg_sil["steps"][0]["checks"]
+
+    # Gold timing out on unlimited MUST raise RuntimeError rather than silently passing
+    monkeypatch.setattr(replay, "TIMEOUT", 0.5)
+    with pytest.raises(RuntimeError, match="timed out"):
+        replay.run_live_gold_checks(str(cand_hang), str(cand_hang), uid=0)
+
+    # Gold failing to reject default import (no-op) MUST raise RuntimeError
+    gold_noop = tmp_path / "gold_noop.sh"
+    gold_noop.write_text(
+        '#!/bin/sh\nout=""\nwhile [ $# -gt 0 ]; do\n'
+        '  case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac\ndone\n'
+        'case "$out" in\n  *.csg) echo "cube(10);" > "$out" ;;\n'
+        '  *.svg) printf \'<svg xmlns="http://www.w3.org/2000/svg" width="2mm" height="2mm" viewBox="0 0 2 2"><rect width="2" height="2"/></svg>\' > "$out" ;;\n'
+        "esac\nexit 0\n"
+    )
+    gold_noop.chmod(0o755)
+    monkeypatch.setattr(replay, "TIMEOUT", 10)
+    with pytest.raises(RuntimeError, match="failed to trigger limit"):
+        replay.run_live_gold_checks(str(gold_noop), str(gold_noop), uid=0)
+
+
+def test_qa16_compare_stl_strict_ascii_and_binary_validation() -> None:
+    pytest.importorskip("trimesh")
+    pytest.importorskip("scipy")
+
+    bin_cube = _make_cube_stl(10.0)
+    ascii_cube = (
+        b"solid cube\n"
+        b"  facet normal 0 0 -1\n    outer loop\n      vertex 0 0 0\n      vertex 10 10 0\n      vertex 10 0 0\n    endloop\n  endfacet\n"
+        b"  facet normal 0 0 -1\n    outer loop\n      vertex 0 0 0\n      vertex 0 10 0\n      vertex 10 10 0\n    endloop\n  endfacet\n"
+        b"  facet normal 0 0 1\n    outer loop\n      vertex 0 0 10\n      vertex 10 0 10\n      vertex 10 10 10\n    endloop\n  endfacet\n"
+        b"  facet normal 0 0 1\n    outer loop\n      vertex 0 0 10\n      vertex 10 10 10\n      vertex 0 10 10\n    endloop\n  endfacet\n"
+        b"  facet normal 0 -1 0\n    outer loop\n      vertex 0 0 0\n      vertex 10 0 0\n      vertex 10 0 10\n    endloop\n  endfacet\n"
+        b"  facet normal 0 -1 0\n    outer loop\n      vertex 0 0 0\n      vertex 10 0 10\n      vertex 0 0 10\n    endloop\n  endfacet\n"
+        b"  facet normal 0 1 0\n    outer loop\n      vertex 10 10 0\n      vertex 0 10 0\n      vertex 0 10 10\n    endloop\n  endfacet\n"
+        b"  facet normal 0 1 0\n    outer loop\n      vertex 10 10 0\n      vertex 0 10 10\n      vertex 10 10 10\n    endloop\n  endfacet\n"
+        b"  facet normal -1 0 0\n    outer loop\n      vertex 0 0 0\n      vertex 0 0 10\n      vertex 0 10 10\n    endloop\n  endfacet\n"
+        b"  facet normal -1 0 0\n    outer loop\n      vertex 0 0 0\n      vertex 0 10 10\n      vertex 0 10 0\n    endloop\n  endfacet\n"
+        b"  facet normal 1 0 0\n    outer loop\n      vertex 10 0 0\n      vertex 10 10 0\n      vertex 10 10 10\n    endloop\n  endfacet\n"
+        b"  facet normal 1 0 0\n    outer loop\n      vertex 10 0 0\n      vertex 10 10 10\n      vertex 10 0 10\n    endloop\n  endfacet\n"
+        b"endsolid cube\n"
+    )
+    assert compare.cmp_mesh(bin_cube, bin_cube, "stl")[0] is True
+    assert compare.cmp_mesh(ascii_cube, ascii_cube, "stl")[0] is True
+    assert compare.cmp_mesh(bin_cube, ascii_cube, "stl")[0] is False
+
+    # Removing every 'endfacet' or every 'outer loop' or 'endsolid' MUST FAIL!
+    no_endfacet = b"\n".join(
+        ln for ln in ascii_cube.splitlines() if b"endfacet" not in ln
+    )
+    no_outer_loop = b"\n".join(
+        ln for ln in ascii_cube.splitlines() if b"outer loop" not in ln
+    )
+    no_endsolid = b"\n".join(
+        ln for ln in ascii_cube.splitlines() if b"endsolid" not in ln
+    )
+    for bad_stl in (no_endfacet, no_outer_loop, no_endsolid):
+        ok_s, _ = compare.cmp_mesh(ascii_cube, bad_stl, "stl")
+        assert ok_s is False, bad_stl[:80]
+        ok_a, _ = compare.cmp_mesh(ascii_cube, bad_stl, "asciistl")
+        assert ok_a is False
+
+    # Truncated / extra-byte binary STL MUST FAIL!
+    assert compare.cmp_mesh(bin_cube, bin_cube[:-2], "stl")[0] is False
+    assert compare.cmp_mesh(bin_cube, bin_cube + b"\x00\x00", "binstl")[0] is False
+
+    # Format mismatch when explicit asciistl / binstl requested MUST FAIL!
+    assert compare.cmp_mesh(ascii_cube, bin_cube, "asciistl")[0] is False
+    assert compare.cmp_mesh(bin_cube, ascii_cube, "binstl")[0] is False
+
+
+def test_qa17_show_mesh_rotated_lid_and_dxf_mirrored_nameplate_rejected() -> None:
+    # 1. 3D enclosure + lid with asymmetric raised ridge: rotating lid 180 deg preserves
+    # bounds, area, volume, watertightness, and 6-axis dir_area, yet MUST FAIL spatial surface check!
+    def box_tris(
+        x0: float,
+        y0: float,
+        z0: float,
+        x1: float,
+        y1: float,
+        z1: float,
+        flip_diag: bool = False,
+    ) -> list[
+        tuple[
+            tuple[float, float, float],
+            tuple[float, float, float],
+            tuple[float, float, float],
+        ]
+    ]:
+        v = [
+            (x0, y0, z0),
+            (x1, y0, z0),
+            (x1, y1, z0),
+            (x0, y1, z0),
+            (x0, y0, z1),
+            (x1, y0, z1),
+            (x1, y1, z1),
+            (x0, y1, z1),
+        ]
+        quads = [
+            (0, 3, 2, 1),
+            (4, 5, 6, 7),
+            (0, 1, 5, 4),
+            (2, 3, 7, 6),
+            (0, 4, 7, 3),
+            (1, 2, 6, 5),
+        ]
+        out = []
+        for a, b, c, d in quads:
+            if flip_diag:
+                out.append((v[a], v[b], v[d]))
+                out.append((v[b], v[c], v[d]))
+            else:
+                out.append((v[a], v[b], v[c]))
+                out.append((v[a], v[c], v[d]))
+        return out
+
+    def pack_bin_stl(tris) -> bytes:
+        buf = bytearray(b"enc".ljust(80, b" ") + struct.pack("<I", len(tris)))
+        for p0, p1, p2 in tris:
+            buf += struct.pack("<12fH", 0, 0, 0, *p0, *p1, *p2, 0)
+        return bytes(buf)
+
+    # Box [0..64, 0..44, 0..27] + lid [74..138, 0..44, 0..2] + embossed asymmetric bar on lid at [80..95, 8..14, 2..2.6]
+    def make_enclosure(rotate_lid_180: bool = False, flip_diag: bool = False) -> bytes:
+        tris = box_tris(0, 0, 0, 64, 44, 27, flip_diag=flip_diag)
+        lid_tris = box_tris(74, 0, 0, 138, 44, 2, flip_diag=flip_diag)
+        emboss_tris = box_tris(80, 8, 2, 95, 14, 2.6, flip_diag=flip_diag)
+        if rotate_lid_180:
+            cx, cy = 106.0, 22.0
+
+            def rot(p):
+                return (2 * cx - p[0], 2 * cy - p[1], p[2])
+
+            lid_tris = [(rot(a), rot(b), rot(c)) for a, b, c in lid_tris]
+            emboss_tris = [(rot(a), rot(b), rot(c)) for a, b, c in emboss_tris]
+        return pack_bin_stl(tris + lid_tris + emboss_tris)
+
+    m_ref = show.inspect_mesh("stl", make_enclosure(rotate_lid_180=False))
+    m_retri = show.inspect_mesh(
+        "stl", make_enclosure(rotate_lid_180=False, flip_diag=True)
+    )
+    m_rot = show.inspect_mesh("stl", make_enclosure(rotate_lid_180=True))
+    assert m_ref["ok"] and m_retri["ok"] and m_rot["ok"]
+
+    ok_retri, det_retri = show._meshes_match(m_retri, m_ref)
+    assert ok_retri is True, det_retri
+    ok_rot, det_rot = show._meshes_match(m_rot, m_ref)
+    assert ok_rot is False and "spatially" in det_rot, det_rot
+
+    # 2. 2D DXF nameplate with asymmetric engraved hole: horizontally mirrored DXF preserves
+    # bounds, net area, perimeter, and contour count, yet MUST FAIL spatial contour check!
+    def make_dxf(rings: list[list[tuple[float, float]]]) -> bytes:
+        lines = ["0", "SECTION", "2", "ENTITIES"]
+        for ring in rings:
+            lines += ["0", "LWPOLYLINE", "70", "1"]
+            for x, y in ring:
+                lines += ["10", f"{x:.6f}", "20", f"{y:.6f}"]
+        lines += ["0", "ENDSEC", "0", "EOF", ""]
+        return "\n".join(lines).encode("utf-8")
+
+    outer = [(0.0, 0.0), (120.0, 0.0), (120.0, 40.0), (0.0, 40.0)]
+    # Asymmetric engraved "L" cutout on the left half
+    engraving = [
+        (15.0, 10.0),
+        (45.0, 10.0),
+        (45.0, 16.0),
+        (23.0, 16.0),
+        (23.0, 32.0),
+        (15.0, 32.0),
+    ]
+    engraving_mirrored = [(120.0 - x, y) for x, y in engraving]
+    d_ref = show.inspect_dxf(make_dxf([outer, engraving]))
+    d_reordered = show.inspect_dxf(make_dxf([engraving, outer]))
+    d_mirrored = show.inspect_dxf(make_dxf([outer, engraving_mirrored]))
+    assert d_ref["ok"] and d_reordered["ok"] and d_mirrored["ok"]
+    assert abs(d_ref["area"] - d_mirrored["area"]) < 1e-6
+    assert abs(d_ref["perimeter"] - d_mirrored["perimeter"]) < 1e-6
+
+    ok_reord, det_reord = show._dxf_matches(d_reordered, d_ref)
+    assert ok_reord is True, det_reord
+    ok_mir, det_mir = show._dxf_matches(d_mirrored, d_ref)
+    assert ok_mir is False and "spatially" in det_mir, det_mir
+
+
+def test_qa18_summary_json_rejects_bogus_strings_and_candidate_sentinels_via_replay(
+    tmp_path: Path,
+) -> None:
+    gold_full = {
+        "time": {
+            "time": "0:00:00.012",
+            "total": 12,
+            "milliseconds": 12,
+            "seconds": 0,
+            "minutes": 0,
+            "hours": 0,
+        },
+        "cache": {"geometry_cache": {"size": 1, "bytes": 100}},
+        "geometry": {"dimensions": 3, "simple": True, "vertices": 8, "facets": 12},
+        "bounding_box": {"min": [0, 0, 0], "max": [10, 10, 10]},
+    }
+    gold_recorded = json.loads(
+        record.normalise(json.dumps(gold_full).encode(), "sum.json", lambda s: s)
+    )
+
+    # Direct compare.cmp_json rejections
+    cand_bogus_time = {
+        **gold_full,
+        "time": {k: "bogus" for k in gold_full["time"]},
+    }
+    cand_sentinel_time = {
+        **gold_full,
+        "time": {k: "<VOLATILE_TIME>" for k in gold_full["time"]},
+    }
+    cand_sentinel_geom = {
+        **gold_full,
+        "geometry": {
+            "dimensions": 3,
+            "simple": True,
+            "vertices": "<VOLATILE_NUM>",
+            "facets": "<VOLATILE_NUM>",
+        },
+    }
+    cand_sentinel_cache = {
+        **gold_full,
+        "cache": {"geometry_cache": {"size": "<VOLATILE_NUM>", "bytes": 100}},
+    }
+    for bad in (
+        cand_bogus_time,
+        cand_sentinel_time,
+        cand_sentinel_geom,
+        cand_sentinel_cache,
+    ):
+        assert compare.cmp_json(gold_recorded, bad) is False, bad
+        assert compare.cmp_json(gold_full, bad) is False, bad
+
+    assert replay._has_valid_summary_time(json.dumps(cand_bogus_time).encode()) is False
+    assert (
+        replay._has_valid_summary_time(json.dumps(cand_sentinel_time).encode()) is False
+    )
+    assert replay._has_valid_summary_time(json.dumps(gold_full).encode()) is True
+
+    # Complete replay.run_case path (--summary=all --summary-file -)
+    master = tmp_path / "master"
+    for d in ("data", "examples", "libraries", "gen"):
+        (master / d).mkdir(parents=True)
+    rec = tmp_path / "rec"
+    g_dir = rec / "files" / "qa18-sum" / "1" / "0"
+    g_dir.mkdir(parents=True)
+    gold_bytes = record.normalise(json.dumps(gold_full).encode(), "stdout", lambda s: s)
+    (g_dir / "stdout").write_bytes(gold_bytes)
+    (g_dir / "stderr").write_text("")
+    case = {
+        "group": "qa18-sum",
+        "suite": "summary",
+        "name": "summary-all-strict",
+        "source": "gen",
+        "steps": [{"argv": ["--summary=all", "--summary-file=-", "{DATA}/m.scad"]}],
+        "record": [
+            {
+                "rc": 0,
+                "stdout_size": len(gold_bytes),
+                "files": {},
+                "stable": {"rc": True, "stdout": True, "stderr": True, "files": {}},
+            }
+        ],
+    }
+
+    def run_cand(payload: dict) -> dict:
+        p = tmp_path / f"cand_{abs(hash(json.dumps(payload, sort_keys=True)))}.sh"
+        body = json.dumps(json.dumps(payload))
+        p.write_text(
+            f"#!/bin/sh\npython3 -c 'import sys; sys.stdout.write({body})'\nexit 0\n"
+        )
+        p.chmod(0o755)
+        return replay.run_case(
+            case, str(rec), types.SimpleNamespace(candidate=str(p)), str(master)
+        )[0]
+
+    assert run_cand(gold_full)["ok"] is True
+    assert run_cand(cand_bogus_time)["ok"] is False
+    assert run_cand(cand_sentinel_time)["ok"] is False
+    assert run_cand(cand_sentinel_geom)["ok"] is False
+    assert run_cand(cand_sentinel_cache)["ok"] is False
+
+
+def test_qa19_qa20_qa22_and_session_02_03_04_06_09_regressions(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    # 1. [QA-19 / missing-31] show backups + files_tabs.10
+    s08 = (CUA_DIR / "sessions" / "08-files-tabs.toml").read_text(encoding="utf-8")
+    assert 'id = "files_tabs.10"' in s08 and "/cua/bin/show backups" in s08
+
+    sub_h, ref_h = tmp_path / "bsub", tmp_path / "bref"
+    sub_bdir = sub_h / ".local" / "share" / "OpenSCAD" / "backups"
+    ref_bdir = ref_h / ".local" / "share" / "OpenSCAD" / "backups"
+    sub_bdir.mkdir(parents=True)
+    ref_bdir.mkdir(parents=True)
+    monkeypatch.setattr(
+        show,
+        "SIDES",
+        (
+            ("SUBMISSION", str(tmp_path), str(sub_h), ":2"),
+            ("REFERENCE", str(tmp_path), str(ref_h), ":3"),
+        ),
+    )
+    # Empty backups dir on both sides -> SAME
+    show.cmd_backups([])
+    assert "RESULT: SAME" in capsys.readouterr().out
+
+    # Different random temp tokens with identical source + equivalent JSON -> SAME
+    (sub_bdir / "enclosure-backup-aBcDeF12.scad").write_text("cube(10);\n// T1\n")
+    (ref_bdir / "enclosure-backup-XyZ98765.scad").write_text("cube(10);\n// T1\n")
+    (sub_bdir / "enclosure-backup-aBcDeF12.json").write_text(
+        '{"parameterSets":{"s":{"a":1}}}\n'
+    )
+    (ref_bdir / "enclosure-backup-XyZ98765.json").write_text(
+        '{\n  "parameterSets": {"s": {"a": 1}}\n}\n'
+    )
+    show.cmd_backups([])
+    out_b_ok = capsys.readouterr().out
+    assert "RESULT: SAME" in out_b_ok and "enclosure-backup-<ID>.scad" in out_b_ok
+
+    # Differing backup source -> DIFFERENT
+    (sub_bdir / "enclosure-backup-aBcDeF12.scad").write_text("cube(99);\n")
+    show.cmd_backups([])
+    assert "RESULT: DIFFERENT" in capsys.readouterr().out
+
+    # 2. [QA-20 / 11/reset-ini-section] show conf exact section/key & opaque state presence
+    csub = sub_h / ".config" / "OpenSCAD" / "OpenSCAD.conf"
+    cref = ref_h / ".config" / "OpenSCAD" / "OpenSCAD.conf"
+    csub.parent.mkdir(parents=True, exist_ok=True)
+    cref.parent.mkdir(parents=True, exist_ok=True)
+    csub.write_text(
+        "[3dview]\ncolorscheme=Sunset\n[editor]\nfontsize=16\n"
+        "[window]\nstate=@ByteArray(SUB_BYTES_AAA)\n"
+    )
+    cref.write_text(
+        "[3dview]\ncolorscheme=Sunset\n[editor]\nfontsize=16\n"
+        "[window]\nstate=@ByteArray(REF_DIFFERENT_BYTES_BBB)\n"
+    )
+    show.cmd_conf(["window/state"])
+    out_ws = capsys.readouterr().out
+    assert "[window] state=<present" in out_ws and "RESULT: SAME" in out_ws
+
+    # Key under wrong INI section MUST NOT match exact section/key lookup!
+    csub.write_text("[other]\nstate=@ByteArray(SUB_BYTES_AAA)\n")
+    show.cmd_conf(["window/state"])
+    assert "RESULT: DIFFERENT" in capsys.readouterr().out
+
+    # 3. [04-design-from-scratch/design-work-path] side-scoped path normalization with directory boundary
+    monkeypatch.setattr(
+        show,
+        "SIDES",
+        (
+            ("SUBMISSION", "/cua/sub", "/cua/home-sub", ":2"),
+            ("REFERENCE", "/cua/ref", "/cua/home-ref", ":3"),
+        ),
+    )
+    assert show.as_compared('import("/cua/ref/scratch.stl");') != show.as_compared(
+        'import("/cua/sub/scratch.stl");'
+    )
+    assert (
+        show.as_compared('import("/cua/sub/scratch.stl");', side="SUBMISSION")[0]
+        == 'import("{WORK}/scratch.stl");'
+    )
+    assert (
+        show.as_compared('import("/cua/ref/scratch.stl");', side="SUBMISSION")[0]
+        == 'import("/cua/ref/scratch.stl");'
+    )
+    # Directory boundary prevents /cua/sub2 from matching /cua/sub
+    assert (
+        show.as_compared('import("/cua/sub2/scratch.stl");', side="SUBMISSION")[0]
+        == 'import("/cua/sub2/scratch.stl");'
+    )
+    with mock.patch.object(
+        show,
+        "run_checked",
+        side_effect=[
+            (True, 'import("/cua/ref/scratch.stl");\n', ""),
+            (True, 'import("/cua/ref/scratch.stl");\n', ""),
+        ],
+    ):
+        show.cmd_clip([])
+    assert "RESULT: DIFFERENT" in capsys.readouterr().out
+
+    with mock.patch.object(
+        show,
+        "run_checked",
+        side_effect=[
+            (True, 'import("/cua/sub/scratch.stl");\n', ""),
+            (True, 'import("/cua/ref/scratch.stl");\n', ""),
+        ],
+    ):
+        show.cmd_clip([])
+    assert "RESULT: SAME" in capsys.readouterr().out
+
+    # 4. [06-export/export-png-size] exact dimensions enforced by show.compare_png_bytes / show.cmd_png
+    png_ref = _make_png(size=(796, 539), fg_box=(100, 100, 300, 300))
+    png_wrong_w = _make_png(size=(770, 539), fg_box=(100, 100, 300, 300))
+    ok_sz, det_sz, _, _ = show.compare_png_bytes(png_wrong_w, png_ref)
+    assert ok_sz is False and "dimensions differ: 770x539 vs 796x539" in det_sz
+
+    # 5. [QA-22 & Sessions 02, 03, 09, 11] hygiene checks
+    instr = (TASK_ROOT / "instruction.md").read_text(encoding="utf-8")
+    assert "Tab and Space move from the default Save All" not in instr
+    assert "gi.repository.Atspi" not in instr
+    assert "QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1" in instr
+
+    s02 = (CUA_DIR / "sessions" / "02-editor.toml").read_text(encoding="utf-8")
+    assert "Escape" in s02 and "Ctrl+Shift+Space" in s02
+    s03 = (CUA_DIR / "sessions" / "03-errors.toml").read_text(encoding="utf-8")
+    assert "Shift+End" in s03 and "without clicking" in s03
+    s09 = (
+        CUA_DIR / "sessions" / "09-design-windows-measurement-heavy-render.toml"
+    ).read_text(encoding="utf-8")
+    assert "xdotool key F6 sleep 1 mousemove X Y click 1" in s09
+    s11 = (
+        CUA_DIR / "sessions" / "11-export-guards-window-reset-data-open.toml"
+    ).read_text(encoding="utf-8")
+    assert "restart both programs normally once" in s11

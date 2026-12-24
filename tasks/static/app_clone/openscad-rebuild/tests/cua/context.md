@@ -58,7 +58,8 @@ only. It does not read your notes or the output of any other command. So:
       /cua/bin/show pdf PATH               # pages and page size of a PDF
       /cua/bin/show zip PATH MEMBER        # inspect one member of a zip (3MF unit + geometry validation)
       /cua/bin/show grep TEXT PATH         # the lines containing TEXT
-      /cua/bin/show conf [TEXT]            # each program's saved settings
+      /cua/bin/show conf [SECTION/KEY|TEXT]  # each program's saved settings with [section] context
+      /cua/bin/show backups [LINES]        # live unsaved-design backup files under ~/.local/share/OpenSCAD/backups
       /cua/bin/show procs                  # how many processes of each program run
 
   PATH is relative to the working folders, so export and save files under the same name in
@@ -79,7 +80,9 @@ only. It does not read your notes or the output of any other command. So:
      `/cua/bin/activate`, `pkill`),
   2. narrowly scoped `xdotool` window, focus, keyboard and mouse input actions on `:2` and `:3`
      (`search`, `windowsize`, `windowmove`, `windowfocus`, `mousemove`, `mousedown`, `mouseup`,
-     `click`, `key`, `type`) so identical gestures and typing are sent to both programs, and
+     `click`, `key`, `type`, and chained `sleep` inside a single `xdotool` command when a check
+     requires timed interaction such as early render cancellation) so identical gestures and typing
+     are sent to both programs, and
   3. editing or appending to a model or included/used library file on disk ONLY when a check
      explicitly instructs an on-disk edit (for testing Reload, Automatic Reload and Preview, or
      multi-file dependency reload).

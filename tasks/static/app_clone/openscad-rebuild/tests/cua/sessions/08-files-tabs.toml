@@ -2,12 +2,12 @@
 description = """
 ## This session
 
-This session tests only the checks below; other sessions test the rest. Budget: about 130 turns on `files_tabs` (9 checks).
+This session tests only the checks below; other sessions test the rest. Budget: about 150 turns on `files_tabs` (10 checks).
 
 Setup for each criterion (each check's id starts with its criterion's id):
-- `files_tabs` (Welcome screen, tabs, recent files, reload, auto-reload, save all and unsaved changes): Start each program without a file.
+- `files_tabs` (Welcome screen, tabs, recent files, reload, auto-reload, save all, unsaved changes and live unsaved-design backups): Start each program without a file.
 """
-max_turns = 145
+max_turns = 165
 
 [[criterion]]
 id = "files_tabs.1"
@@ -80,3 +80,11 @@ description = """
 """
 type = "binary"
 weight = 0.083333
+
+[[criterion]]
+id = "files_tabs.10"
+description = """
+[Live unsaved-design backups during compilation. Setup: Open `enclosure.scad` in both programs.] Modify `enclosure.scad` in the editor without saving (for example append `// BACKUP_NONCE1` using a fresh token you choose now) and press `F5`; while both programs remain open, `/cua/bin/show backups` confirms both created a live `.scad` backup under `~/.local/share/OpenSCAD/backups` whose content matches the modified source (ignoring random backup filename tokens). Edit the unsaved buffer a second time (replacing with `// BACKUP_NONCE2`) and press `F5` again; `/cua/bin/show backups` confirms the backup file was updated in place without accumulating duplicate stale `.scad` backups. Finally quit cleanly (`Ctrl+Q`, Discard unsaved changes; confirm 0 procs via `/cua/bin/show procs`) and run `/cua/bin/show backups` to confirm backup cleanup matches the reference.
+"""
+type = "binary"
+weight = 0.100000

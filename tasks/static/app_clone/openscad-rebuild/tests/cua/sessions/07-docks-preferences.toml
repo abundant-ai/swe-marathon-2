@@ -117,7 +117,7 @@ weight = 0.062500
 [[criterion]]
 id = "preferences.8"
 description = """
-[Preferences pages, defaults, effects, persistence and backend switching. Setup: Edit > Preferences in both.] In Edit > Preferences > Advanced, switching the 3D rendering backend from Manifold to CGAL, closing Preferences, and pressing F6 on `solid.scad` persists the CGAL setting (`/cua/bin/show conf renderBackend3D`) and produces the same CGAL render summary lines in the console as the reference (`/cua/bin/show clip-tail 10`, apart from timings and vertex/facet counts).
+[Preferences pages, defaults, effects, persistence and backend switching. Setup: Edit > Preferences in both.] In Edit > Preferences > Advanced, switching the 3D rendering backend from Manifold to CGAL, closing Preferences, and pressing F6 on `solid.scad` persists the CGAL setting under `[advanced]` (`/cua/bin/show conf advanced/renderBackend3D`) and produces the same CGAL render summary lines in the console as the reference (`/cua/bin/show clip-tail 10`, apart from timings and vertex/facet counts).
 """
 type = "binary"
 weight = 0.062500

@@ -63,6 +63,7 @@ SUMMARY_TOP_KEYS = frozenset(
 )
 SUMMARY_DICT_KEYS = frozenset({"time", "cache", "camera", "geometry", "bounding_box"})
 VOLATILE_TIME = "<VOLATILE_TIME>"
+SUMMARY_TIME_STR_RE = re.compile(r"^\d+:\d{2}:\d{2}\.\d{3}$")
 
 
 def _is_summary_json(obj):
@@ -84,7 +85,7 @@ def _is_summary_json(obj):
 
 
 def _mask_summary_time(obj):
-    """Mask volatile values inside a summary JSON 'time' dict while preserving its structure."""
+    """Mask volatile values inside a summary JSON 'time' dict while preserving its structure and types."""
     if not isinstance(obj, dict) or not obj:
         return None
     out = {}
@@ -94,12 +95,19 @@ def _mask_summary_time(obj):
             if sub is None:
                 return None
             out[k] = sub
+        elif k == "time":
+            if isinstance(v, str) and (
+                bool(SUMMARY_TIME_STR_RE.match(v)) or v == VOLATILE_TIME
+            ):
+                out[k] = VOLATILE_TIME
+            else:
+                return None
         elif (
             not isinstance(v, bool)
             and isinstance(v, (int, float))
             and math.isfinite(v)
             and v >= 0
-        ) or (isinstance(v, str) and bool(v)):
+        ) or v == VOLATILE_TIME:
             out[k] = VOLATILE_TIME
         else:
             return None
@@ -110,8 +118,8 @@ def _reject_json_constant(val):
     raise ValueError(f"non-standard JSON constant: {val!r}")
 
 
-def normalise(b, name, unfill):
-    """Text outputs: paths -> placeholders; summary JSON: mask volatile 'time' values in place."""
+def normalise(b, name, unfill, *, mask_summary=True):
+    """Text outputs: paths -> placeholders; summary JSON: mask volatile 'time' values when recording."""
     ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
     if ext not in TEXT_EXT and name != "stdout":
         return b
@@ -120,7 +128,7 @@ def normalise(b, name, unfill):
     except UnicodeDecodeError:
         return b  # binary STL and friends
     t = unfill(t)
-    if '"time"' in t:
+    if mask_summary and '"time"' in t:
         try:
             j = json.loads(t, parse_constant=_reject_json_constant)
             if _is_summary_json(j) and "time" in j:

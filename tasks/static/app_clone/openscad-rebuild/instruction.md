@@ -72,18 +72,15 @@ belong in `/app/rebuild/share/openscad`. Every invocation must finish within 120
 parallel batch across available CPUs within 3 hours, and large models within three times the
 installed OpenSCAD's time on the same machine plus a 0.5-second startup allowance.
 
-The GUI is driven like OpenSCAD's at both 1280x800 and narrower half-screen widths (around
-800x836, where toolbar overflow menus appear as in OpenSCAD), via keyboard shortcuts, menus and
-item order, dialog buttons and default keys, and clicks on widgets in the default layout. Its
-main window uses X class `openscad` and title `<file> — OpenSCAD` (em dash). Ctrl+Q quits; in the
-unsaved-changes dialog, Tab and Space move from the default Save All button to Discard. Visible
-state, window and dialog titles, clipboard contents (Edit's Copy actions including Copy Viewport
-items, plus Select All and Copy in the editor, console and text windows), written files and
-settings must match OpenSCAD's. Widgets are also read through AT-SPI over D-Bus (provided by Qt 6
-when `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1` and `DBUS_SESSION_BUS_ADDRESS` are set): every visible
-menu item, button, tab, label, check box, combo box, spin box and slider in order with its text,
-shortcut, tooltip, value and checked/disabled state. `python3` with `gi.repository.Atspi` is
-installed to inspect yours; the installed OpenSCAD does not report to it.
+The GUI must match the installed OpenSCAD at both 1280x800 and narrower half-screen widths
+(around 800x836, where toolbar overflow menus appear as in OpenSCAD), including window X class
+`openscad`, window and dialog titles (such as `<file> — OpenSCAD` with an em dash), menus and
+item order, keyboard shortcuts and focus navigation, dialog defaults and unsaved-changes prompts,
+live unsaved-design backups during compilation, clipboard copy/paste (including Edit's Copy
+Viewport actions), written files, and persisted settings. Expose visible controls through AT-SPI
+over D-Bus (provided by Qt 6 when `QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1` and
+`DBUS_SESSION_BUS_ADDRESS` are set) with matching roles, labels, menu shortcuts, button tooltips,
+values, and enabled/checked states.
 
 Organise the codebase modularly, separating language, geometry, importers and exporters, renderer
 and GUI behind clear interfaces so the CLI and GUI share one implementation. You choose the

@@ -19,6 +19,7 @@ import json
 import math
 import os
 import posixpath
+import struct
 import subprocess
 import tempfile
 import zipfile
@@ -60,6 +61,7 @@ SUMMARY_GEOM_SKIP = frozenset(
 SUMMARY_TOP_SKIP = frozenset({"cache", "time"})
 VOLATILE_NUM = "<VOLATILE_NUM>"
 VOLATILE_TIME = "<VOLATILE_TIME>"
+SUMMARY_TIME_STR_RE = __import__("re").compile(r"^\d+:\d{2}:\d{2}\.\d{3}$")
 # Backwards-compatible constant name
 KERNEL_KEYS = {"vertices", "facets", "cache"}
 
@@ -120,36 +122,48 @@ def _is_nonneg_int(v):
     return not isinstance(v, bool) and isinstance(v, int) and v >= 0
 
 
-def _mask_summary_time(obj):
-    """Validate a summary JSON 'time' dict and mask volatile leaf values to VOLATILE_TIME."""
+def _mask_summary_time(obj, *, allow_sentinel=False):
+    """Validate a summary JSON 'time' dict strictly and mask volatile leaf values to VOLATILE_TIME.
+
+    Sentinels (VOLATILE_TIME) are permitted only for trusted gold recordings (allow_sentinel=True),
+    never for candidate outputs.
+    """
     if not isinstance(obj, dict) or not obj:
         return None
     out = {}
     for k, v in obj.items():
         if isinstance(v, dict):
-            sub = _mask_summary_time(v)
+            sub = _mask_summary_time(v, allow_sentinel=allow_sentinel)
             if sub is None:
                 return None
             out[k] = sub
-        elif _is_nonneg_finite_num(v) or (isinstance(v, str) and bool(v)):
+        elif k == "time":
+            if isinstance(v, str) and (
+                bool(SUMMARY_TIME_STR_RE.match(v))
+                or (allow_sentinel and v == VOLATILE_TIME)
+            ):
+                out[k] = VOLATILE_TIME
+            else:
+                return None
+        elif _is_nonneg_finite_num(v) or (allow_sentinel and v == VOLATILE_TIME):
             out[k] = VOLATILE_TIME
         else:
             return None
     return out
 
 
-def _mask_summary_cache(obj):
-    """Validate a summary JSON 'cache' dict and mask volatile numeric values to VOLATILE_NUM."""
+def _mask_summary_cache(obj, *, allow_sentinel=False):
+    """Validate a summary JSON 'cache' dict strictly and mask volatile numeric values to VOLATILE_NUM."""
     if not isinstance(obj, dict) or not obj:
         return None
     out = {}
     for k, v in obj.items():
         if isinstance(v, dict):
-            sub = _mask_summary_cache(v)
+            sub = _mask_summary_cache(v, allow_sentinel=allow_sentinel)
             if sub is None:
                 return None
             out[k] = sub
-        elif _is_nonneg_finite_num(v) or v == VOLATILE_NUM:
+        elif _is_nonneg_finite_num(v) or (allow_sentinel and v == VOLATILE_NUM):
             out[k] = VOLATILE_NUM
         else:
             return None
@@ -176,7 +190,7 @@ def _cmp_summary_geom(ag, bg, rel=1e-6):
         if not (_is_nonneg_int(ag[k]) or ag[k] == VOLATILE_NUM):
             return False
     for k in kb_vol:
-        if not (_is_nonneg_int(bg[k]) or bg[k] == VOLATILE_NUM):
+        if not _is_nonneg_int(bg[k]):
             return False
     return True
 
@@ -188,7 +202,7 @@ def cmp_json(a, b, rel=1e-6):
         a == {}
         and is_summary_json(b)
         and set(b.keys()) == {"time"}
-        and _mask_summary_time(b["time"]) is not None
+        and _mask_summary_time(b["time"], allow_sentinel=False) is not None
     ):
         return True
     if is_summary_json(a) and is_summary_json(b):
@@ -198,17 +212,20 @@ def cmp_json(a, b, rel=1e-6):
         extra = b.keys() - a.keys()
         # Allow extra 'time' in candidate ONLY when gold is an older recorded summary that had
         # 'time' stripped, and still validate candidate's 'time' structure strictly.
-        if extra and (extra != {"time"} or _mask_summary_time(b["time"]) is None):
+        if extra and (
+            extra != {"time"}
+            or _mask_summary_time(b["time"], allow_sentinel=False) is None
+        ):
             return False
         for k in a:
             if k == "time":
-                ma = _mask_summary_time(a["time"])
-                mb = _mask_summary_time(b["time"])
+                ma = _mask_summary_time(a["time"], allow_sentinel=True)
+                mb = _mask_summary_time(b["time"], allow_sentinel=False)
                 if ma is None or mb is None or not _cmp_json_inner(ma, mb, rel):
                     return False
             elif k == "cache":
-                ma = _mask_summary_cache(a["cache"])
-                mb = _mask_summary_cache(b["cache"])
+                ma = _mask_summary_cache(a["cache"], allow_sentinel=True)
+                mb = _mask_summary_cache(b["cache"], allow_sentinel=False)
                 if ma is None or mb is None or not _cmp_json_inner(ma, mb, rel):
                     return False
             elif k == "geometry":
@@ -488,11 +505,136 @@ def _validate_obj(b):
                     raise ValueError(f"OBJ normal index {vni} out of range (nvn={nvn})")
 
 
+def _validate_ascii_stl(b):
+    """Validate ASCII STL syntax strictly (solid / facet normal / outer loop / 3x vertex / endloop / endfacet / endsolid)."""
+    if b"\x00" in b:
+        raise ValueError("ASCII STL contains NUL bytes")
+    try:
+        txt = b.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise ValueError(f"ASCII STL invalid UTF-8: {e}") from e
+    state = "start"
+    tri_verts = 0
+    for raw_line in txt.splitlines():
+        s = raw_line.strip()
+        if not s:
+            continue
+        parts = s.split()
+        head_tok = parts[0].lower()
+        if state == "start":
+            if head_tok != "solid":
+                raise ValueError("ASCII STL must start with solid")
+            state = "solid"
+        elif state == "solid":
+            if head_tok == "facet":
+                if len(parts) != 5 or parts[1].lower() != "normal":
+                    raise ValueError(f"malformed ASCII STL facet line: {s[:60]}")
+                try:
+                    nvals = [float(parts[2]), float(parts[3]), float(parts[4])]
+                except ValueError as e:
+                    raise ValueError(f"non-numeric ASCII STL normal: {s[:60]}") from e
+                if not all(math.isfinite(v) for v in nvals):
+                    raise ValueError("ASCII STL contains non-finite normal")
+                state = "facet"
+            elif head_tok == "endsolid":
+                state = "done"
+            else:
+                raise ValueError(f"unexpected ASCII STL line outside facet: {s[:60]}")
+        elif state == "facet":
+            if (
+                len(parts) == 2
+                and parts[0].lower() == "outer"
+                and parts[1].lower() == "loop"
+            ):
+                tri_verts = 0
+                state = "loop"
+            else:
+                raise ValueError(f"ASCII STL expected 'outer loop', got: {s[:60]}")
+        elif state == "loop":
+            if head_tok == "vertex":
+                if len(parts) != 4:
+                    raise ValueError(f"malformed ASCII STL vertex line: {s[:60]}")
+                try:
+                    coords = [float(parts[1]), float(parts[2]), float(parts[3])]
+                except ValueError as e:
+                    raise ValueError(f"non-numeric ASCII STL vertex: {s[:60]}") from e
+                if not all(math.isfinite(v) for v in coords):
+                    raise ValueError("ASCII STL contains non-finite coordinates")
+                tri_verts += 1
+            elif head_tok == "endloop" and len(parts) == 1:
+                if tri_verts != 3:
+                    raise ValueError(
+                        f"ASCII STL facet has {tri_verts} vertices (expected 3)"
+                    )
+                state = "after_loop"
+            else:
+                raise ValueError(f"unexpected ASCII STL line in loop: {s[:60]}")
+        elif state == "after_loop":
+            if head_tok == "endfacet" and len(parts) == 1:
+                state = "solid"
+            else:
+                raise ValueError(f"ASCII STL expected 'endfacet', got: {s[:60]}")
+        elif state == "done":
+            if head_tok == "solid":
+                state = "solid"
+            else:
+                raise ValueError(f"trailing garbage after endsolid: {s[:60]}")
+    if state != "done":
+        raise ValueError(f"ASCII STL incomplete (state={state})")
+
+
+def _validate_binary_stl(b):
+    """Validate binary STL record length (84 + 50*n) and finite triangle floats."""
+    if len(b) < 84:
+        raise ValueError(f"binary STL truncated ({len(b)} bytes < 84)")
+    ntris = struct.unpack_from("<I", b, 80)[0]
+    expected = 84 + 50 * ntris
+    if len(b) != expected:
+        raise ValueError(
+            f"binary STL size mismatch ({len(b)} bytes != 84 + 50*{ntris}={expected})"
+        )
+    off = 84
+    for _ in range(ntris):
+        vals = struct.unpack_from("<12f", b, off)
+        off += 50
+        if not all(math.isfinite(v) for v in vals):
+            raise ValueError("binary STL contains non-finite coordinates")
+
+
+def _validate_stl(b, ext="stl"):
+    """Validate STL bytes strictly according to binary/ASCII structure before trimesh loading."""
+    if ext == "asciistl":
+        _validate_ascii_stl(b)
+        return
+    if ext == "binstl":
+        _validate_binary_stl(b)
+        return
+    # Generic .stl: determine whether binary or ASCII cleanly
+    is_bin_len = len(b) >= 84 and len(b) == 84 + 50 * struct.unpack_from("<I", b, 80)[0]
+    looks_ascii = b"\x00" not in b and b.lstrip().lower().startswith(b"solid")
+    if looks_ascii:
+        try:
+            _validate_ascii_stl(b)
+            return
+        except ValueError:
+            if is_bin_len:
+                _validate_binary_stl(b)
+                return
+            raise
+    if is_bin_len:
+        _validate_binary_stl(b)
+        return
+    _validate_ascii_stl(b)
+
+
 def load_mesh(b, ext):
     import trimesh
 
+    raw_ext = ext
     if ext in ("asciistl", "binstl"):
         ext = "stl"
+    if ext == "stl":
+        _validate_stl(b, raw_ext)
     if ext == "pov":
         return load_pov(b)
     if ext == "3mf":

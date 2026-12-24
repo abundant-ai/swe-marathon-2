@@ -176,7 +176,7 @@ def _has_valid_summary_time(raw: bytes | None) -> bool:
     return (
         isinstance(parsed, dict)
         and "time" in parsed
-        and _mask_summary_time(parsed["time"]) is not None
+        and _mask_summary_time(parsed["time"], allow_sentinel=False) is not None
     )
 
 
@@ -616,7 +616,9 @@ def run_case(case, rec_dir, args, master):
         )
         if stab["stdout"] or g_out[:2] == b"PK" or g_out[:5] == b"%PDF-":
             checks["stdout"] = (
-                compare(out_name, g_out, normalise(so, "stdout", unfill))
+                compare(
+                    out_name, g_out, normalise(so, "stdout", unfill, mask_summary=False)
+                )
                 if g_out
                 else (so == b"", f"{len(so)} bytes on stdout, the gold wrote none")
             )
@@ -735,7 +737,7 @@ def run_case(case, rec_dir, args, master):
             with open(f"{gold_files}/{si}/outputs/{f}", "rb") as fh:
                 g = fh.read()
             c = (
-                normalise(got[cp], cmp_name, unfill)
+                normalise(got[cp], cmp_name, unfill, mask_summary=False)
                 if got.get(cp) is not None
                 else None
             )
@@ -771,22 +773,22 @@ def run_case(case, rec_dir, args, master):
     return results
 
 
-def _make_nested_use_svg(levels: int = 17) -> bytes:
-    """Self-contained SVG with 2**levels <use> expansions of a 2x2 rect (>100,000 at default depth=17)."""
-    parts = [
-        (
-            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
-            'width="10mm" height="10mm" viewBox="0 0 10 10">'
-        ),
-        '  <defs><g id="g0"><rect x="1" y="1" width="2" height="2"/></g>',
-    ]
-    for i in range(1, levels + 1):
-        parts.append(
-            f'  <g id="g{i}"><use href="#g{i - 1}" xlink:href="#g{i - 1}"/>'
-            f'<use href="#g{i - 1}" xlink:href="#g{i - 1}"/></g>'
-        )
-    parts.append(f'  </defs><use href="#g{levels}" xlink:href="#g{levels}"/></svg>\n')
-    return "\n".join(parts).encode("utf-8")
+def _make_nested_use_svg(use_count: int = 505, group_children: int = 200) -> bytes:
+    """Self-contained SVG whose <use> expansion exceeds OpenSCAD's 100,000 cloned-shape cap
+    (505 x 201 = 101,505 cloned shapes) using lightweight empty <g/> nodes plus one visible 2x2 rect,
+    so default import hits the limit immediately while --import-unlimit=svg-use exports promptly."""
+    inner_groups = "".join("<g/>" for _ in range(group_children))
+    uses = "\n".join(
+        '  <use href="#g_empty" xlink:href="#g_empty"/>' for _ in range(use_count)
+    )
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+        'width="10mm" height="10mm" viewBox="0 0 10 10">\n'
+        f'  <defs><g id="g_empty">{inner_groups}</g></defs>\n'
+        '  <rect x="1" y="1" width="2" height="2"/>\n'
+        f"{uses}\n"
+        "</svg>\n"
+    ).encode()
 
 
 _DEBUG_ERR_RE = re.compile(
@@ -1050,20 +1052,21 @@ def run_live_gold_checks(gold_bin: str, cand_bin: str, uid: int = RUN_AS) -> lis
             ],
         }
 
-    # 2. --import-unlimit=svg-use (positive flag + nested <use> expansion parity with live gold)
+    # 2. --import-unlimit=svg-use (positive flag + calibrated <use> expansion parity with live gold)
     def check_svg_use():
         g_dir = f"{gold_base}/svguse"
         g_home = f"{g_dir}/home"
         for d in (g_dir, g_home):
             os.makedirs(d, mode=0o700, exist_ok=True)
             os.chmod(d, 0o700)
-        svg_bytes = _make_nested_use_svg(17)
+        svg_bytes = _make_nested_use_svg()
         scad_bytes = b'import("nested.svg");\n'
         with open(f"{g_dir}/nested.svg", "wb") as fh:
             fh.write(svg_bytes)
         with open(f"{g_dir}/m.scad", "wb") as fh:
             fh.write(scad_bytes)
         steps_res = []
+        gold_outcomes: dict[str, tuple[int | str, bool, bytes]] = {}
         for tag, extra in (
             ("default", []),
             ("unlimited", ["--import-unlimit=svg-use"]),
@@ -1073,7 +1076,7 @@ def run_live_gold_checks(gold_bin: str, cand_bin: str, uid: int = RUN_AS) -> lis
             s_home, s_xauth = _prepare_live_sub_dir(
                 s_dir, {"nested.svg": svg_bytes, "m.scad": scad_bytes}, uid
             )
-            g_rc, _, _g_se = _run_live_one(
+            g_rc, _, g_se = _run_live_one(
                 gold_bin,
                 extra + ["-o", f"{g_dir}/{out_name}", f"{g_dir}/m.scad"],
                 g_dir,
@@ -1081,7 +1084,7 @@ def run_live_gold_checks(gold_bin: str, cand_bin: str, uid: int = RUN_AS) -> lis
                 as_sub=False,
                 uid=0,
             )
-            c_rc, _, _c_se = _run_live_one(
+            c_rc, _, c_se = _run_live_one(
                 cand_bin,
                 extra + ["-o", f"{s_dir}/{out_name}", f"{s_dir}/m.scad"],
                 s_dir,
@@ -1090,25 +1093,51 @@ def run_live_gold_checks(gold_bin: str, cand_bin: str, uid: int = RUN_AS) -> lis
                 uid=uid,
                 xauth_path=s_xauth,
             )
-            checks = {"rc": (str(c_rc) == str(g_rc), f"{c_rc} vs {g_rc}")}
             g_out_path = f"{g_dir}/{out_name}"
-            if os.path.isfile(g_out_path):
+            g_has_file = os.path.isfile(g_out_path) and os.path.getsize(g_out_path) > 0
+            gold_outcomes[tag] = (g_rc, g_has_file, g_se)
+            if g_rc == "timeout":
+                raise RuntimeError(f"live gold svg-use ({tag}) timed out")
+            if tag == "unlimited" and (g_rc != 0 or not g_has_file):
+                raise RuntimeError(
+                    f"live gold svg-use (unlimited) failed to produce valid SVG (rc={g_rc}, file={g_has_file})"
+                )
+            if c_rc == "timeout":
+                checks = {"rc": (False, f"candidate timed out (gold rc={g_rc})")}
+            else:
+                checks = {"rc": (str(c_rc) == str(g_rc), f"{c_rc} vs {g_rc}")}
+            c_got = safeio.read_files([f"{s_dir}/{out_name}"], uid=uid).get(
+                f"{s_dir}/{out_name}"
+            )
+            if g_has_file:
                 with open(g_out_path, "rb") as fh:
                     g_out = fh.read()
-                c_got = safeio.read_files([f"{s_dir}/{out_name}"], uid=uid).get(
-                    f"{s_dir}/{out_name}"
-                )
                 checks[f"file:{out_name}"] = compare(out_name, g_out, c_got)
             else:
-                c_got = safeio.read_files([f"{s_dir}/{out_name}"], uid=uid).get(
-                    f"{s_dir}/{out_name}"
-                )
+                c_exists = c_got is not None or os.path.lexists(f"{s_dir}/{out_name}")
                 checks[f"no-file:{out_name}"] = (
-                    c_got is None,
+                    not c_exists,
                     ""
-                    if c_got is None
-                    else f"candidate wrote {out_name} when gold did not",
+                    if not c_exists
+                    else f"candidate created {out_name} when gold did not",
                 )
+                g_se_txt = g_se.decode("utf-8", "replace")
+                if tag == "default" and re.search(
+                    r"(?i)(?:too many|limit|<use>|aborting)", g_se_txt
+                ):
+                    c_se_txt = c_se.decode("utf-8", "replace")
+                    has_diag = bool(
+                        re.search(
+                            r"(?i)(?:error|warning|limit|too many|<use>|abort)",
+                            c_se_txt,
+                        )
+                    )
+                    checks["limit-diagnostic"] = (
+                        has_diag,
+                        ""
+                        if has_diag
+                        else "candidate emitted no <use>-limit diagnostic on default import",
+                    )
             ok = all(v[0] for v in checks.values())
             steps_res.append(
                 {
@@ -1118,6 +1147,12 @@ def run_live_gold_checks(gold_bin: str, cand_bin: str, uid: int = RUN_AS) -> lis
                         k: [bool(v[0]), str(v[1])[:300]] for k, v in checks.items()
                     },
                 }
+            )
+        # Ensure default and unlimited actually differed on gold so the check cannot degrade to a no-op
+        g_def_rc, g_def_file, _ = gold_outcomes["default"]
+        if g_def_rc == 0 and g_def_file:
+            raise RuntimeError(
+                "live gold svg-use default unexpectedly succeeded with output; fixture failed to trigger limit"
             )
         return {
             "group": "live-import-unlimit-svg-use",

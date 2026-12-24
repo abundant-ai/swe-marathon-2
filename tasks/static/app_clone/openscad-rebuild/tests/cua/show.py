@@ -19,7 +19,8 @@ subcommand prints the submission's side, the reference's side and a RESULT line.
   show pdf PATH               page count and page size of a PDF from each program
   show zip PATH MEMBER [LINES]  first lines of one member of a zip (3MF) from each program
   show grep TEXT PATH         lines containing TEXT in a file from each program
-  show conf [TEXT]            each program's settings file (lines containing TEXT, case-insensitive)
+  show conf [SECTION/KEY|TEXT]  each program's settings file with enclosing [section] context
+  show backups [LINES]        live unsaved-design backup files under ~/.local/share/OpenSCAD/backups
   show procs                  how many processes of each program are running
 
 PATH is relative to the working folders /cua/sub and /cua/ref. Submission-side enumeration and
@@ -60,6 +61,9 @@ MAX_ZIP_MEMBER_READ = 32 << 20
 MAX_BINARY_READ = 64 << 20
 MAX_HASH = 1 << 30
 CONF = ".config/OpenSCAD/OpenSCAD.conf"
+BACKUPS_DIR = ".local/share/OpenSCAD/backups"
+BACKUP_ID_RE = re.compile(r"(-backup-)[A-Za-z0-9_.-]+(\.[A-Za-z0-9]+)$")
+OPAQUE_CONF_KEYS = frozenset({"window/state", "window/geometry"})
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
 # Console lines that report an implementation's timings, caches and backup files. The scripted GUI
 # sessions leave them out of console text (gui_grade.py, CONSOLE_NOISE); `clip` does the same.
@@ -309,12 +313,43 @@ def _svg_el_has_geometry(el: ET.Element) -> bool:
     return False
 
 
-def as_compared(text: str) -> tuple[str, int]:
+def _replace_dir_prefix(text: str, prefix: str, placeholder: str) -> str:
+    """Replace an absolute directory prefix only at a clean path boundary."""
+    if not prefix:
+        return text
+    clean = prefix.rstrip("/")
+    if not clean:
+        return text
+    pat = re.compile(re.escape(clean) + r"(?=$|[/\"'\s,;:)\]}])")
+    return pat.sub(placeholder, text)
+
+
+def as_compared(
+    text: str,
+    side: str | None = None,
+    *,
+    work: str | None = None,
+    home: str | None = None,
+) -> tuple[str, int]:
     """Clipboard text as `clip` compares it: without timing, cache and backup lines, with
-    tessellation-dependent Vertices/Facets counts normalized, and with each program's own folders
-    written as {WORK} and {HOME}. Also the number of lines left out."""
-    for path, name in PLACES:
-        text = text.replace(path, name)
+    tessellation-dependent Vertices/Facets counts normalized, and with ONLY the given side's own
+    work and home directory prefixes written as {WORK} and {HOME} (on a directory boundary).
+    Also returns the number of lines left out."""
+    if side is not None and (work is None or home is None):
+        for s_name, s_root, s_home, _disp in SIDES:
+            if s_name.upper() == side.upper():
+                if work is None:
+                    work = s_root
+                if home is None:
+                    home = s_home
+                break
+    # Replace longer prefix first (e.g. /cua/home-sub before /cua/sub) for ONLY this side.
+    replacements = [
+        (p, ph) for p, ph in ((home, "{HOME}"), (work, "{WORK}")) if p is not None and p
+    ]
+    replacements.sort(key=lambda kv: -len(kv[0]))
+    for path, name in replacements:
+        text = _replace_dir_prefix(text, path, name)
     rows = text.splitlines()
     kept = [CONSOLE_MESH_COUNTS.sub(r"\1 N", r) for r in rows if not NOISE.match(r)]
     return "\n".join(kept), len(rows) - len(kept)
@@ -796,7 +831,7 @@ def compare_png_bytes(
     *,
     iou_min: float = 0.90,
     col_max: float = 0.08,
-    size_tol: float = 0.05,
+    size_tol: float = 0.0,
 ) -> tuple[bool, str, str, str]:
     """Decode and compare two exported PNGs by format, frame count, dimensions, alpha, and pixels."""
     sub_rgba, sub_frames, sub_info = decode_png(sub_data)
@@ -1021,6 +1056,7 @@ def _analyze_triangles(
             dir_pos[2],
             dir_neg[2],
         ),
+        "_tris": tris,
     }
 
 
@@ -1985,6 +2021,138 @@ def _fmt_bounds(b: list[list[float]]) -> str:
     return f"[{b[0][0]:.2f}..{b[0][1]:.2f}, {b[1][0]:.2f}..{b[1][1]:.2f}, {b[2][0]:.2f}..{b[2][1]:.2f}]"
 
 
+def _point_to_triangles_min_dist(pt, tri_a, tri_b, tri_c):
+    """Exact minimum Euclidean distance from point `pt` (3,) to triangles `(tri_a, tri_b, tri_c)` (M, 3)."""
+    import numpy as np
+
+    ab = tri_b - tri_a
+    ac = tri_c - tri_a
+    ap = pt - tri_a
+    d1 = np.einsum("ij,ij->i", ab, ap)
+    d2 = np.einsum("ij,ij->i", ac, ap)
+
+    bp = pt - tri_b
+    d3 = np.einsum("ij,ij->i", ab, bp)
+    d4 = np.einsum("ij,ij->i", ac, bp)
+
+    cp = pt - tri_c
+    d5 = np.einsum("ij,ij->i", ab, cp)
+    d6 = np.einsum("ij,ij->i", ac, cp)
+
+    vc = d1 * d4 - d3 * d2
+    vb = d5 * d2 - d1 * d6
+    va = d3 * d6 - d5 * d4
+
+    closest = np.empty_like(tri_a)
+    assigned = np.zeros(len(tri_a), dtype=bool)
+
+    m_a = (d1 <= 0.0) & (d2 <= 0.0)
+    closest[m_a] = tri_a[m_a]
+    assigned |= m_a
+
+    m_b = (~assigned) & (d3 >= 0.0) & (d4 <= d3)
+    closest[m_b] = tri_b[m_b]
+    assigned |= m_b
+
+    m_ab = (~assigned) & (vc <= 0.0) & (d1 >= 0.0) & (d3 <= 0.0)
+    if np.any(m_ab):
+        denom = d1[m_ab] - d3[m_ab]
+        v = np.where(denom != 0.0, d1[m_ab] / denom, 0.0)
+        closest[m_ab] = tri_a[m_ab] + v[:, None] * ab[m_ab]
+        assigned |= m_ab
+
+    m_c = (~assigned) & (d6 >= 0.0) & (d5 <= d6)
+    closest[m_c] = tri_c[m_c]
+    assigned |= m_c
+
+    m_ac = (~assigned) & (vb <= 0.0) & (d2 >= 0.0) & (d6 <= 0.0)
+    if np.any(m_ac):
+        denom = d2[m_ac] - d6[m_ac]
+        w = np.where(denom != 0.0, d2[m_ac] / denom, 0.0)
+        closest[m_ac] = tri_a[m_ac] + w[:, None] * ac[m_ac]
+        assigned |= m_ac
+
+    m_bc = (~assigned) & (va <= 0.0) & ((d4 - d3) >= 0.0) & ((d5 - d6) >= 0.0)
+    if np.any(m_bc):
+        num = d4[m_bc] - d3[m_bc]
+        denom = num + (d5[m_bc] - d6[m_bc])
+        w = np.where(denom != 0.0, num / denom, 0.0)
+        closest[m_bc] = tri_b[m_bc] + w[:, None] * (tri_c[m_bc] - tri_b[m_bc])
+        assigned |= m_bc
+
+    m_in = ~assigned
+    if np.any(m_in):
+        denom = va[m_in] + vb[m_in] + vc[m_in]
+        inv = np.where(denom != 0.0, 1.0 / denom, 0.0)
+        v = vb[m_in] * inv
+        w = vc[m_in] * inv
+        closest[m_in] = tri_a[m_in] + ab[m_in] * v[:, None] + ac[m_in] * w[:, None]
+
+    diff = closest - pt
+    return float(math.sqrt(float(np.min(np.einsum("ij,ij->i", diff, diff)))))
+
+
+def _mesh_sample_surface_points(tris, max_points: int = 2000):
+    """Deterministically sample points lying strictly on mesh triangles (re-triangulation invariant)."""
+    import numpy as np
+
+    arr = np.asarray(tris, dtype=float)
+    if arr.size == 0:
+        return np.empty((0, 3), dtype=float)
+    centroids = arr.mean(axis=1)
+    verts = arr.reshape(-1, 3)
+    # Deduplicate vertices to ~1e-6 precision without sorting randomness
+    qverts = np.round(verts * 1e6).astype(np.int64)
+    _, uniq_idx = np.unique(qverts, axis=0, return_index=True)
+    uniq_idx.sort()
+    uverts = verts[uniq_idx]
+    half = max_points // 2
+    if len(uverts) > half:
+        idx_v = np.linspace(0, len(uverts) - 1, half, dtype=int)
+        uverts = uverts[idx_v]
+    rem = max_points - len(uverts)
+    if len(centroids) > rem:
+        idx_c = np.linspace(0, len(centroids) - 1, rem, dtype=int)
+        centroids = centroids[idx_c]
+    return np.vstack([uverts, centroids])
+
+
+def _mesh_one_way_max_dist(tris_src, tris_dst, max_points: int = 2000) -> float:
+    """Exact max point-to-triangle distance from surface samples of tris_src to tris_dst."""
+    import numpy as np
+
+    pts = _mesh_sample_surface_points(tris_src, max_points=max_points)
+    dst = np.asarray(tris_dst, dtype=float)
+    if len(pts) == 0 or len(dst) == 0:
+        return 0.0
+    tri_a, tri_b, tri_c = dst[:, 0, :], dst[:, 1, :], dst[:, 2, :]
+    b_min = dst.min(axis=1)
+    b_max = dst.max(axis=1)
+    # Fast upper-bound vertex cloud for tight AABB culling
+    dst_verts = dst.reshape(-1, 3)
+    qverts = np.round(dst_verts * 1e6).astype(np.int64)
+    _, uidx = np.unique(qverts, axis=0, return_index=True)
+    dst_uverts = dst_verts[uidx]
+
+    max_d = 0.0
+    for p in pts:
+        # Tight lower bound per triangle via AABB distance
+        d_box_vec = np.maximum(0.0, np.maximum(b_min - p, p - b_max))
+        d_box_sq = np.einsum("ij,ij->i", d_box_vec, d_box_vec)
+        # Fast upper bound from closest triangle AABB's vertices + closest unique vertex
+        k0 = int(np.argmin(d_box_sq))
+        ub_sq = min(
+            float(np.min(np.sum((dst[k0] - p) ** 2, axis=1))),
+            float(np.min(np.sum((dst_uverts - p) ** 2, axis=1))),
+        )
+        cand = np.flatnonzero(d_box_sq <= ub_sq + 1e-12)
+        if cand.size == 0:
+            cand = np.array([k0], dtype=int)
+        d = _point_to_triangles_min_dist(p, tri_a[cand], tri_b[cand], tri_c[cand])
+        max_d = max(max_d, d)
+    return max_d
+
+
 def _meshes_match(
     ms: dict, mr: dict, rel_bounds: float = 0.01, rel_geom: float = 0.02
 ) -> tuple[bool, str]:
@@ -2035,9 +2203,25 @@ def _meshes_match(
         dtol = rel_geom * max(ar, 1e-9) + 1e-6
         if any(abs(x - y) > dtol for x, y in zip(ds, dr)):
             return False, "directional surface area distribution differs"
+    ts, tr = ms.get("_tris"), mr.get("_tris")
+    spatial_note = ""
+    if ts and tr:
+        try:
+            d_sr = _mesh_one_way_max_dist(ts, tr)
+            d_rs = _mesh_one_way_max_dist(tr, ts)
+            sym_d = max(d_sr, d_rs)
+            stol = 0.002 * diag + 1e-4
+            if sym_d > stol:
+                return (
+                    False,
+                    f"surface geometry differs spatially: max_surface_dist={sym_d:.4g} ({sym_d / diag:.4f}*diag, tol {stol:.4g})",
+                )
+            spatial_note = f", max_surf_dist={sym_d:.4g}"
+        except ImportError:
+            pass
     return (
         True,
-        f"bounds/area/volume match (area={as_:.6g}, vol={abs(vs):.6g}, max_bound_diff={max_d:.4g})",
+        f"bounds/area/volume/surface match (area={as_:.6g}, vol={abs(vs):.6g}, max_bound_diff={max_d:.4g}{spatial_note})",
     )
 
 
@@ -2481,7 +2665,57 @@ def inspect_dxf(data: bytes) -> dict:
         "area": net_area,
         "perimeter": perimeter,
         "extras": dict(sorted(extras.items())),
+        "_rings": rings,
     }
+
+
+def _dxf_raster_symdiff(
+    rings_s: list[list[tuple[float, float]]],
+    rings_r: list[list[tuple[float, float]]],
+    bounds_s: list[float],
+    bounds_r: list[float],
+    grid: int = 512,
+) -> float | None:
+    """Compute even-odd 2D spatial symmetric-difference ratio over a shared aspect-preserving raster."""
+    try:
+        import numpy as np
+        from PIL import Image, ImageDraw
+    except ImportError:
+        return None
+    min_x = min(bounds_s[0], bounds_r[0])
+    max_x = max(bounds_s[1], bounds_r[1])
+    min_y = min(bounds_s[2], bounds_r[2])
+    max_y = max(bounds_s[3], bounds_r[3])
+    span_x = max_x - min_x
+    span_y = max_y - min_y
+    span = max(span_x, span_y)
+    if span <= 1e-12:
+        return 0.0
+    pad = 8
+    scale = (grid - 2 * pad) / span
+    w = max(16, math.ceil(span_x * scale) + 2 * pad)
+    h = max(16, math.ceil(span_y * scale) + 2 * pad)
+
+    def render_mask(rings: list[list[tuple[float, float]]]):
+        mask = np.zeros((h, w), dtype=np.uint8)
+        for ring in rings:
+            if len(ring) < 3:
+                continue
+            pts = [
+                (pad + (x - min_x) * scale, pad + (max_y - y) * scale) for x, y in ring
+            ]
+            im = Image.new("L", (w, h), 0)
+            ImageDraw.Draw(im).polygon(pts, fill=1)
+            mask ^= np.asarray(im, dtype=np.uint8)
+        return mask.astype(bool)
+
+    ms = render_mask(rings_s)
+    mr = render_mask(rings_r)
+    ref_px = int(mr.sum())
+    if ref_px == 0:
+        return 0.0 if int(ms.sum()) == 0 else 1.0
+    sym_px = int((ms ^ mr).sum())
+    return sym_px / ref_px
 
 
 def _dxf_matches(
@@ -2520,9 +2754,20 @@ def _dxf_matches(
             False,
             f"DXF perimeter differs: {ds['perimeter']:.6g} vs {dr['perimeter']:.6g}",
         )
+    rs, rr = ds.get("_rings"), dr.get("_rings")
+    spatial_note = ""
+    if rs and rr:
+        sym_ratio = _dxf_raster_symdiff(rs, rr, a, b)
+        if sym_ratio is not None:
+            if sym_ratio > 0.02:
+                return (
+                    False,
+                    f"DXF contour shapes differ spatially: sym_diff_ratio={sym_ratio:.4f} (max 0.02)",
+                )
+            spatial_note = f", sym_diff={sym_ratio:.4f}"
     return (
         True,
-        f"bounds/area/perimeter match (area={ds['area']:.6g}, perimeter={ds['perimeter']:.6g}, max_bound_diff={max_d:.4g})",
+        f"bounds/area/perimeter/shape match (area={ds['area']:.6g}, perimeter={ds['perimeter']:.6g}, max_bound_diff={max_d:.4g}{spatial_note})",
     )
 
 
@@ -2601,8 +2846,8 @@ def _do_clip(
         return
     texts: list[str | None] = []
     dropped = []
-    for t in raw_texts:
-        kept, n = as_compared(t)
+    for (s_name, s_root, s_home, _disp), t in zip(SIDES, raw_texts):
+        kept, n = as_compared(t, side=s_name, work=s_root, home=s_home)
         texts.append(kept)
         dropped.append(n)
     if any(dropped):
@@ -2930,7 +3175,7 @@ def cmd_pdf(args: list[str]) -> None:
         png_ref, err_ref = _raster_pdf_first_page(datas[1])
         if png_sub is not None and png_ref is not None:
             ok_p, detail_p, sub_info, ref_info = compare_png_bytes(
-                png_sub, png_ref, iou_min=0.90, col_max=0.08
+                png_sub, png_ref, iou_min=0.90, col_max=0.08, size_tol=0.02
             )
             print(f"SUBMISSION page 1 {sub_info}")
             print(f"REFERENCE  page 1 {ref_info}")
@@ -3150,12 +3395,47 @@ def cmd_grep(args: list[str]) -> None:
     result(found[0] == found[1] and bool(found[0]), "(matching lines)")
 
 
+def _parse_ini_entries(text: str) -> list[tuple[str, str, str]]:
+    """Parse Qt INI text into ordered (section, key, value) tuples preserving enclosing [section]."""
+    section = ""
+    entries: list[tuple[str, str, str]] = []
+    for raw_ln in text.splitlines():
+        s = raw_ln.strip()
+        if not s or s.startswith((";", "#")):
+            continue
+        if s.startswith("[") and s.endswith("]"):
+            section = s[1:-1].strip()
+            continue
+        if "=" in raw_ln:
+            k, v = raw_ln.split("=", 1)
+            entries.append((section, k.strip(), v.strip()))
+    return entries
+
+
+def _is_opaque_conf_entry(section: str, key: str, value: str) -> bool:
+    fq = f"{section}/{key}".lower() if section else key.lower()
+    return fq in OPAQUE_CONF_KEYS or value.startswith("@ByteArray(")
+
+
+def _fmt_conf_entry(section: str, key: str, value: str) -> tuple[str, str]:
+    """Return (display_line, compare_token) with enclosing [section] preserved."""
+    prefix = f"[{section}] " if section else ""
+    if _is_opaque_conf_entry(section, key, value):
+        disp = f"{prefix}{key}=<present, {len(value)} chars>"
+        cmp_tok = f"{prefix}{key}=<present>"
+        return disp, cmp_tok
+    val_disp = value if len(value) <= 200 else value[:200] + "..."
+    return f"{prefix}{key}={val_disp}", f"{prefix}{key}={value}"
+
+
 def cmd_conf(args: list[str]) -> None:
     needle = args[0] if args else ""
     needle_cf = needle.casefold()
-    found = []
+    exact_section_key = "/" in needle
+    found_cmp: list[list[str]] = []
     has_file = []
     valid_text = []
+    any_opaque = False
     for name, _root, home, _disp in SIDES:
         data, info, _sha = read_side(name, home, CONF)
         print(f"--- {name} settings: {info}")
@@ -3173,26 +3453,158 @@ def cmd_conf(args: list[str]) -> None:
         valid_text.append(is_valid)
         if data is not None and not is_valid:
             print("(invalid/binary settings file)")
-            found.append([])
+            found_cmp.append([])
             continue
-        hits = sorted(
-            ln[:200]
-            for ln in (t or "").splitlines()
-            if not needle_cf or needle_cf in ln.casefold()
-        )
-        print("\n".join(hits[:40]) or "(nothing)")
-        found.append(hits)
+        entries = _parse_ini_entries(t or "")
+        disp_hits: list[str] = []
+        cmp_hits: list[str] = []
+        for sec, key, val in entries:
+            fq = f"{sec}/{key}" if sec else key
+            if exact_section_key:
+                matched = fq.casefold() == needle_cf
+            elif needle_cf:
+                matched = (
+                    needle_cf in fq.casefold() or needle_cf in f"{key}={val}".casefold()
+                )
+            else:
+                matched = True
+            if matched:
+                if _is_opaque_conf_entry(sec, key, val):
+                    any_opaque = True
+                d_ln, c_tok = _fmt_conf_entry(sec, key, val)
+                disp_hits.append(d_ln)
+                cmp_hits.append(c_tok)
+        disp_hits.sort()
+        cmp_hits.sort()
+        print("\n".join(disp_hits[:40]) or "(nothing)")
+        found_cmp.append(cmp_hits)
     if not all(valid_text):
         if any(h and not v for h, v in zip(has_file, valid_text)):
             result(False, "(unreadable or non-text settings file)")
         else:
             result(False, "(missing settings file)")
-    elif found[0] == found[1] and bool(found[0]):
-        result(True, "(the listed lines)")
-    elif needle_cf and not found[0] and not found[1]:
+    elif found_cmp[0] == found_cmp[1] and bool(found_cmp[0]):
+        detail = (
+            "(section/key present on both sides; serialized payload omitted)"
+            if any_opaque
+            else "(the listed lines)"
+        )
+        result(True, detail)
+    elif needle_cf and not found_cmp[0] and not found_cmp[1]:
         result_status("EMPTY", "(no matching lines in either settings file)")
     else:
         result(False, "(the listed lines)")
+
+
+def _mask_backup_name(fname: str) -> str:
+    return BACKUP_ID_RE.sub(r"\1<ID>\2", fname)
+
+
+def cmd_backups(args: list[str]) -> None:
+    """Inspect live unsaved-design backup files under ~/.local/share/OpenSCAD/backups on both sides."""
+    lines = int(args[0]) if args else 25
+    side_records: list[dict[str, list[tuple[str, bytes | None, str]]] | None] = []
+    errors: list[str] = []
+    for name, _root, home, _disp in SIDES:
+        rows, err = list_side(name, home, BACKUPS_DIR)
+        print(f"--- {name} backups ({BACKUPS_DIR})")
+        if rows is None:
+            if err == "missing":
+                print("(no backups directory)")
+                side_records.append({})
+            else:
+                print(f"(cannot list backups: {err})")
+                errors.append(f"{name}: {err}")
+                side_records.append(None)
+            continue
+        reg_files = [(e, k, sz) for e, k, sz in rows if k == "file"]
+        bad_entries = [(e, k) for e, k, _ in rows if k != "file"]
+        if bad_entries:
+            print(f"(unexpected non-file backup entries: {bad_entries})")
+            errors.append(f"{name}: non-file backup entries")
+            side_records.append(None)
+            continue
+        if not reg_files:
+            print("(no backup files)")
+            side_records.append({})
+            continue
+        grouped: dict[str, list[tuple[str, bytes | None, str]]] = (
+            collections.defaultdict(list)
+        )
+        for entry, _k, sz in reg_files:
+            masked = _mask_backup_name(entry)
+            data, info, _sha = read_side(name, home, f"{BACKUPS_DIR}/{entry}")
+            print(f"file {sz:>10} {masked} ({info})")
+            if data is None:
+                errors.append(f"{name}: cannot read {masked}: {info}")
+            else:
+                t = text_of(data)
+                if t is not None:
+                    print(head(t, lines))
+                else:
+                    print("(binary/non-text backup file)")
+                    errors.append(f"{name}: non-text backup {masked}")
+            grouped[masked].append((entry, data, info))
+        side_records.append(dict(grouped))
+    if errors or side_records[0] is None or side_records[1] is None:
+        result(False, f"(backup inspection failed: {'; '.join(errors)})")
+        return
+    sub_b, ref_b = side_records[0], side_records[1]
+    if not sub_b and not ref_b:
+        result(True, "(no backup files on either side)")
+        return
+    if sorted(sub_b.keys()) != sorted(ref_b.keys()):
+        result(
+            False,
+            f"(backup file sets differ: {sorted(sub_b.keys())} vs {sorted(ref_b.keys())})",
+        )
+        return
+    for masked in sorted(ref_b.keys()):
+        s_items, r_items = sub_b[masked], ref_b[masked]
+        if len(s_items) != len(r_items):
+            result(
+                False,
+                f"(backup count differs for {masked}: {len(s_items)} vs {len(r_items)})",
+            )
+            return
+        ext = masked.rsplit(".", 1)[-1].lower() if "." in masked else ""
+        if ext == "json":
+            try:
+                s_vals = [
+                    json.loads(d.decode("utf-8"))
+                    for _, d, _ in s_items
+                    if d is not None
+                ]
+                r_vals = [
+                    json.loads(d.decode("utf-8"))
+                    for _, d, _ in r_items
+                    if d is not None
+                ]
+            except (ValueError, UnicodeDecodeError) as e:
+                result(False, f"(invalid JSON backup {masked}: {e})")
+                return
+            if len(s_vals) != len(r_vals) or not all(
+                _json_strict_equal(sv, rv) for sv, rv in zip(s_vals, r_vals)
+            ):
+                result(False, f"(JSON backup content differs for {masked})")
+                return
+        else:
+            s_txts = sorted(
+                d.decode("utf-8", errors="replace")
+                for _, d, _ in s_items
+                if d is not None
+            )
+            r_txts = sorted(
+                d.decode("utf-8", errors="replace")
+                for _, d, _ in r_items
+                if d is not None
+            )
+            if s_txts != r_txts:
+                result(False, f"(backup text content differs for {masked})")
+                if s_txts and r_txts:
+                    print("\n".join(differences(s_txts[0], r_txts[0], 15)))
+                return
+    result(True, f"(matching live backup files: {', '.join(sorted(ref_b.keys()))})")
 
 
 def count_live_app_procs(ps_output: str, sub_uid: int = SUB_UID) -> tuple[int, int]:
@@ -3258,6 +3670,7 @@ COMMANDS = {
     "zip": (cmd_zip, 2, 3),
     "grep": (cmd_grep, 2, 2),
     "conf": (cmd_conf, 0, 1),
+    "backups": (cmd_backups, 0, 1),
     "procs": (cmd_procs, 0, 0),
 }
 
