@@ -12168,3 +12168,148 @@ def test_aud005_probe15_1px_traces_deleted_or_moved_rejected():
             pair.append(_to_png(a.resize((480, 270), Image.Resampling.LANCZOS)))
         assert M.compare_image(pair[0], pair[1]) is not None
         assert M.compare_image(pair[1], pair[0]) is not None
+
+
+def test_aud005_dark_oblique_traces_aud009_mc_noise_and_subpixel_shifts():
+    """AUD-005 (Probe #19 dark & 24:48 oblique 1px traces) + AUD-009 (Probes #16/#15/#10
+    960x540 binomial(12, 0.5) & ±11 lighting noise) + Blind Codex subpixel shift (0.25px /
+    0.50px on 105 outlines and populated 105-component board at 0°, 7°, 25°)."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    def _to_png(im: Image.Image) -> bytes:
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        return buf.getvalue()
+
+    def _add_noise(im: Image.Image, amp: int, seed: int) -> Image.Image:
+        rng = np.random.default_rng(seed)
+        arr = np.asarray(im, dtype=np.int16) + rng.integers(
+            -amp, amp + 1, size=np.asarray(im).shape, dtype=np.int16
+        )
+        return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), im.mode)
+
+    # 1. Probe #19: 134 dark 1px #12432c connections on #245f2c (swapped & deleted, +/-8 noise)
+    p19 = []
+    for n in range(3):
+        a = Image.new("RGB", (480, 270), "#dedede")
+        d = ImageDraw.Draw(a)
+        d.rounded_rectangle((25, 25, 455, 245), 10, "#245f2c")
+        for x in range(40, 440, 6):
+            for j, y in enumerate(range(40, 233, 48)):
+                if j % 2 == n and j < 4:
+                    d.line((x, y, x, y + 48), "#12432c")
+                d.ellipse((x - 2, y - 2, x + 2, y + 2), "gold")
+        p19.append(a)
+    p19_pngs = [_to_png(im) for im in p19]
+    for i, j in ((0, 1), (1, 0), (0, 2), (2, 0)):
+        assert M.compare_image(p19_pngs[i], p19_pngs[j]) is not None
+    assert (
+        M.compare_image(
+            _to_png(_add_noise(p19[0], 8, 1)), _to_png(_add_noise(p19[1], 8, 2))
+        )
+        is not None
+    )
+
+    # 2. 24:48 (2:1) oblique 1px bright & dark traces (swapped & deleted) MUST FAIL both ways.
+    for bg, fg in (("#12432c", "#245f2c"), ("#245f2c", "#12432c")):
+        ob = []
+        for n in range(3):
+            a = Image.new("RGB", (480, 270), "#dedede")
+            d = ImageDraw.Draw(a)
+            d.rounded_rectangle((25, 25, 455, 245), 10, bg)
+            for x in range(40, 400, 12):
+                for j, y in enumerate(range(40, 220, 48)):
+                    if j % 2 == n and j < 3:
+                        d.line((x, y, x + 24, y + 48), fg)
+                    d.ellipse((x - 2, y - 2, x + 2, y + 2), "gold")
+            ob.append(_to_png(a))
+        for i, j in ((0, 1), (1, 0), (0, 2), (2, 0)):
+            assert M.compare_image(ob[i], ob[j]) is not None
+
+    # 3. AUD-009 Probes #16/#15/#10: 960x540 binomial(12, 0.5) lighting noise & ±11 noise PASS.
+    p16_base = Image.new("RGB", (960, 540), "#888888")
+    d16 = ImageDraw.Draw(p16_base)
+    d16.rounded_rectangle((25, 25, 935, 515), 10, "#245f2c")
+    for x in range(40, 920, 24):
+        for y in range(40, 480, 48):
+            d16.line((x, y, x, y + 24), "#12432c")
+            d16.ellipse((x - 3, y - 3, x + 3, y + 3), "gold")
+    p16_arr = np.array(p16_base, float)
+    binom_pngs = []
+    for seed in (1, 2, 3):
+        b = p16_arr.copy()
+        b[35:505, 35:925] *= (
+            0.75
+            + 0.5 * np.random.default_rng(seed).binomial(12, 0.5, (470, 890, 1)) / 12
+        )
+        binom_pngs.append(
+            _to_png(Image.fromarray(b.round().clip(0, 255).astype("uint8")))
+        )
+    assert M.compare_image(binom_pngs[0], binom_pngs[1]) is None
+    assert M.compare_image(binom_pngs[0], binom_pngs[2]) is None
+    assert (
+        M.compare_image(
+            _to_png(_add_noise(p16_base, 11, 1)), _to_png(_add_noise(p16_base, 11, 2))
+        )
+        is None
+    )
+    assert (
+        M.compare_image(
+            _to_png(_add_noise(p19[0], 11, 1)), _to_png(_add_noise(p19[0], 11, 2))
+        )
+        is None
+    )
+
+    # 4. Blind Codex subpixel translation: 0.25px (dx=1) & 0.50px (dx=2) on 105 outlines
+    #    and 0.50px on populated 105-component board at 0°, 7°, 25° MUST PASS both ways.
+    def _make_outlines(dx: int) -> bytes:
+        a = Image.new("RGB", (1920, 1080), "#dedede")
+        d = ImageDraw.Draw(a)
+        d.rounded_rectangle((160 + dx, 180, 1760 + dx, 900), 40, "#12432c")
+        for x in range(210, 1700, 100):
+            for y in range(210, 840, 90):
+                d.rectangle(
+                    (x + dx, y + 30, x + 70 + dx, y + 64), outline="#efefef", width=4
+                )
+        return _to_png(a.resize((480, 270), Image.Resampling.LANCZOS))
+
+    out0 = _make_outlines(0)
+    for dx in (1, 2):
+        out_dx = _make_outlines(dx)
+        assert M.compare_image(out0, out_dx) is None
+        assert M.compare_image(out_dx, out0) is None
+
+    font = ImageFont.load_default(24)
+    full_srcs = {}
+    for dx in (0, 2):
+        a = Image.new("RGB", (1920, 1080), "#dedede")
+        d = ImageDraw.Draw(a)
+        d.rounded_rectangle((160 + dx, 180, 1760 + dx, 900), 40, "#12432c")
+        for i, x in enumerate(range(210, 1700, 100)):
+            for j, y in enumerate(range(210, 840, 90)):
+                d.text((x + dx, y), f"R{i * 7 + j}", font=font, fill="#efefef")
+                d.rectangle(
+                    (x + dx, y + 30, x + 70 + dx, y + 64), outline="#efefef", width=4
+                )
+                for u in (x + 5 + dx, x + 46 + dx):
+                    d.rectangle((u, y + 34, u + 19, y + 60), "#debe31")
+        full_srcs[dx] = a
+    for ang in (0, 7, 25):
+        f0 = (
+            full_srcs[0].rotate(
+                ang, resample=Image.Resampling.BICUBIC, fillcolor="#dedede"
+            )
+            if ang
+            else full_srcs[0]
+        )
+        f2 = (
+            full_srcs[2].rotate(
+                ang, resample=Image.Resampling.BICUBIC, fillcolor="#dedede"
+            )
+            if ang
+            else full_srcs[2]
+        )
+        p0 = _to_png(f0.resize((480, 270), Image.Resampling.LANCZOS))
+        p2 = _to_png(f2.resize((480, 270), Image.Resampling.LANCZOS))
+        assert M.compare_image(p0, p2) is None, f"ang={ang} 0 vs 0.5px"
+        assert M.compare_image(p2, p0) is None, f"ang={ang} 0.5px vs 0"

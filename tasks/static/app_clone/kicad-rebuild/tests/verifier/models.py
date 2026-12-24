@@ -2455,12 +2455,29 @@ SHIFT_INTERVAL_MIN_COMP = 2  # minimum 8-connected component size (catches 1-2px
 SHIFT_INTERVAL_MIN_TOTAL = (
     300  # minimum total coherent pixels for bidirectional shift-interval residual check
 )
-DIR_STROKE_THRESH = 14.0  # 1D 5-pixel directional mean threshold for thin (1 px) moderate-contrast traces
-DIR_STROKE_FLAT_STD = (
-    9.0  # max 5x5 per-channel std on the opposite image for flat-background gating
+STROKE_COMP_PX_THRESH = (
+    15.0  # per-pixel same-sign residual threshold for 8-connected thin strokes
 )
-DIR_STROKE_MIN_PIXELS = (
-    300  # minimum total directional thin-stroke pixels unmatched on a flat background
+STROKE_COMP_MIN_SIZE = (
+    10  # minimum 8-connected component size (drops independent lighting/MC noise)
+)
+STROKE_COMP_MIN_MEAN = (
+    18.0  # minimum mean signed residual across a qualifying stroke component
+)
+STROKE_COMP_FLAT_STD = (
+    9.0  # max 5x5 per-channel std on either image for flat-background gating
+)
+STROKE_COMP_MIN_PIXELS = (
+    300  # minimum total qualifying stroke pixels (also scales as 0.002 * H * W)
+)
+STROKE_COMP_AREA_SHARE = (
+    0.002  # area-scaled pixel floor for higher-resolution renders (e.g. 960x540+)
+)
+SUBPIXEL_RAW_MARGIN = (
+    12.0  # per-channel margin around 3x3 [min, max] for subpixel-shifted edges
+)
+SUBPIXEL_S3_MARGIN = (
+    18.0  # per-channel margin around 3x3 smoothed [min, max] for 0.5px-split 1px lines
 )
 
 
@@ -2513,41 +2530,73 @@ def _box5_std(arr: np.ndarray) -> np.ndarray:
     return np.sqrt(np.maximum(0.0, m2 - m1 * m1)).max(axis=-1)
 
 
-def _dir5_means(
-    arr: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """5-pixel 1D directional means along vertical, horizontal, and both 45° diagonals."""
+def _box3_minmax(arr: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Separable 3x3 per-channel (min, max) over an (H, W, C) float32 array."""
     h, w = arr.shape[:2]
-    p = np.pad(arr, ((2, 2), (2, 2), (0, 0)), mode="edge")
-    v = (
-        p[0:h, 2 : w + 2]
-        + p[1 : h + 1, 2 : w + 2]
-        + p[2 : h + 2, 2 : w + 2]
-        + p[3 : h + 3, 2 : w + 2]
-        + p[4 : h + 4, 2 : w + 2]
-    ) * 0.2
-    hz = (
-        p[2 : h + 2, 0:w]
-        + p[2 : h + 2, 1 : w + 1]
-        + p[2 : h + 2, 2 : w + 2]
-        + p[2 : h + 2, 3 : w + 3]
-        + p[2 : h + 2, 4 : w + 4]
-    ) * 0.2
-    d1 = (
-        p[0:h, 0:w]
-        + p[1 : h + 1, 1 : w + 1]
-        + p[2 : h + 2, 2 : w + 2]
-        + p[3 : h + 3, 3 : w + 3]
-        + p[4 : h + 4, 4 : w + 4]
-    ) * 0.2
-    d2 = (
-        p[0:h, 4 : w + 4]
-        + p[1 : h + 1, 3 : w + 3]
-        + p[2 : h + 2, 2 : w + 2]
-        + p[3 : h + 3, 1 : w + 1]
-        + p[4 : h + 4, 0:w]
-    ) * 0.2
-    return v, hz, d1, d2
+    p = np.pad(arr, ((1, 1), (1, 1), (0, 0)), mode="edge")
+    lo_v = np.minimum(np.minimum(p[0:h], p[1 : h + 1]), p[2 : h + 2])
+    hi_v = np.maximum(np.maximum(p[0:h], p[1 : h + 1]), p[2 : h + 2])
+    lo = np.minimum(np.minimum(lo_v[:, 0:w], lo_v[:, 1 : w + 1]), lo_v[:, 2 : w + 2])
+    hi = np.maximum(np.maximum(hi_v[:, 0:w], hi_v[:, 1 : w + 1]), hi_v[:, 2 : w + 2])
+    return lo, hi
+
+
+def _connected_stroke_pixels(
+    raw_c: np.ndarray,
+    flat_any: np.ndarray,
+    px_thr: float = STROKE_COMP_PX_THRESH,
+    min_comp: int = STROKE_COMP_MIN_SIZE,
+    min_mean: float = STROKE_COMP_MIN_MEAN,
+) -> int:
+    """Angle-agnostic, polarity-symmetric 8-connected same-sign stroke component detector.
+
+    For each colour channel and both residual signs (+1, -1), finds 8-connected components
+    of `flat_any & (sign * raw_c > px_thr)` and counts pixels belonging to components with
+    size >= `min_comp` and mean signed residual >= `min_mean`. Catches bright OR dark 1 px
+    traces at any angle (axial, diagonal, 24:48 oblique, curved) while suppressing
+    independent Monte Carlo / binomial lighting noise at all resolutions.
+    """
+    from .render import _neighbors8
+
+    h, w, ch = raw_c.shape
+    total_mask = np.zeros((h, w), dtype=bool)
+    for c in range(ch):
+        rc = raw_c[..., c]
+        for sign in (1.0, -1.0):
+            s_rc = rc if sign > 0 else -rc
+            cand = flat_any & (s_rc > px_thr)
+            if int(cand.sum()) < min_comp:
+                continue
+            # Vectorized pre-filter drops isolated single noise crossings immediately.
+            cand = cand & (_neighbors8(cand) >= 1)
+            ys, xs = np.nonzero(cand)
+            if ys.size < min_comp:
+                continue
+            unvisited = cand.copy()
+            for sy, sx in zip(ys.tolist(), xs.tolist()):
+                if not unvisited[sy, sx]:
+                    continue
+                unvisited[sy, sx] = False
+                stack = [(sy, sx)]
+                comp: list[tuple[int, int]] = []
+                val_sum = 0.0
+                while stack:
+                    cy, cx = stack.pop()
+                    comp.append((cy, cx))
+                    val_sum += float(s_rc[cy, cx])
+                    y0 = 0 if cy == 0 else cy - 1
+                    y1 = h if cy + 1 >= h else cy + 2
+                    x0 = 0 if cx == 0 else cx - 1
+                    x1 = w if cx + 1 >= w else cx + 2
+                    for ny in range(y0, y1):
+                        for nx in range(x0, x1):
+                            if unvisited[ny, nx]:
+                                unvisited[ny, nx] = False
+                                stack.append((ny, nx))
+                if len(comp) >= min_comp and (val_sum / len(comp)) >= min_mean:
+                    for py, px in comp:
+                        total_mask[py, px] = True
+    return int(total_mask.sum())
 
 
 def _align_small_shift(
@@ -2680,37 +2729,28 @@ def _smoothed_residual_check(
         )
     ca_adj = ca_c - base_s
     raw_clipped = np.clip(ca_adj - cb_c, -SIGNED_RESIDUAL_CLIP, SIGNED_RESIDUAL_CLIP)
+    h, w = ca_c.shape[:2]
+    min_stroke_px = max(STROKE_COMP_MIN_PIXELS, int(STROKE_COMP_AREA_SHARE * h * w))
     if (
-        int((np.abs(raw_clipped).max(axis=-1) > DIR_STROKE_THRESH).sum())
-        >= DIR_STROKE_MIN_PIXELS
+        int((np.abs(raw_clipped).max(axis=-1) > STROKE_COMP_PX_THRESH).sum())
+        >= min_stroke_px
     ):
-        # 1D 5-pixel directional thin-stroke check (4 orientations) gated on the opposite
-        # image being locally flat (5x5 std <= 9): preserves full contrast of 1 px traces
-        # (including ~28-level copper under solder mask, deleted or moved to alternating
-        # gaps) while staying 0 on multicolour LANCZOS/BILINEAR/BICUBIC/BOX AA, +/-8 noise,
-        # fireflies (48/5 = 9.6 < 14), subpixel shifts, and smooth lighting gradients.
-        flat_a = _box5_std(ca_adj) <= DIR_STROKE_FLAT_STD
-        flat_b = _box5_std(cb_c) <= DIR_STROKE_FLAT_STD
-        pos5 = np.zeros(ca_c.shape[:2], dtype=np.float32)
-        neg5 = np.zeros(ca_c.shape[:2], dtype=np.float32)
-        for m in _dir5_means(raw_clipped):
-            np.maximum(pos5, m.max(axis=-1), out=pos5)
-            np.maximum(neg5, (-m).max(axis=-1), out=neg5)
-        n_dir = int(
-            (
-                (flat_b & (pos5 > DIR_STROKE_THRESH))
-                | (flat_a & (neg5 > DIR_STROKE_THRESH))
-            ).sum()
+        # Angle-agnostic, polarity-symmetric 8-connected same-sign thin-stroke check over
+        # flat backgrounds (5x5 std <= 9 on either side): catches bright or dark 1 px traces
+        # at any slope (vertical, horizontal, diagonal, 24:48 oblique, curved) while staying
+        # near 0 on independent binomial/MC lighting noise, AA filter changes, and shifts.
+        flat_any = (_box5_std(ca_adj) <= STROKE_COMP_FLAT_STD) | (
+            _box5_std(cb_c) <= STROKE_COMP_FLAT_STD
         )
-        if n_dir >= DIR_STROKE_MIN_PIXELS:
+        n_stroke = _connected_stroke_pixels(raw_clipped, flat_any)
+        if n_stroke >= min_stroke_px:
             return (
-                f"image has unmatched thin directional features "
-                f"({n_dir} stroke pixels over flat background)"
+                f"image has unmatched thin connected stroke features "
+                f"({n_stroke} stroke pixels over flat background)"
             )
 
     s3 = _box3_mean(raw_clipped)
     best_exc = _one_sided_excess(s3, SIGNED_RESIDUAL_THRESH)
-    h, w = ca_c.shape[:2]
     if best_exc < SIGNED_RESIDUAL_MIN_EXCESS and h >= 16 and w >= 16:
         base_mask = fg if fg.any() else np.ones((h, w), dtype=bool)
         padded = np.pad(
@@ -3003,21 +3043,48 @@ def compare_image(eb: bytes, gb: bytes) -> str | None:
     mae = float(diff.mean()) if diff.size else 0.0
     if mae > MAX_MAE:
         return f"image mean error {mae:.1f} exceeds {MAX_MAE:.1f}"
-    bad = diff.max(axis=-1) > NOISE
-    share = float(bad.mean())
-    if share > MAX_SHARE:
-        return f"{share:.1%} of the image differs"
-    from .render import _neighbors8, worst_block
-
-    worst = worst_block(bad)
-    if worst >= MAX_IN_BLOCK:
-        return f"image differs locally ({worst} pixels in an {BLOCK}x{BLOCK} block)"
-
     # Composited 7-channel representation [black RGB, white RGB, alpha] eliminates
     # invisible RGB channels under transparent (alpha == 0) pixels from all regional
     # colour-shift and local feature checks.
     comp_a = np.concatenate([black_a, white_a, a[..., 3:4]], axis=-1)
     comp_b = np.concatenate([black_b, white_b, b[..., 3:4]], axis=-1)
+    bad = diff.max(axis=-1) > NOISE
+    share = float(bad.mean())
+    from .render import _neighbors8, worst_block
+
+    worst = worst_block(bad)
+    if share > MAX_SHARE or worst >= MAX_IN_BLOCK:
+        # Subpixel translations (e.g. 0.25-0.5 px) and small rigid integer shifts on high-
+        # contrast silkscreen/pad edges can exceed raw NOISE=48 without any missing or
+        # added artwork. Align any small integer shift and exempt pixels symmetrically
+        # explained by either the 3x3 raw edge interval or 3x3 locally integrated average.
+        ca_al, cb_al, _, _ = _align_small_shift(comp_a, comp_b, a, b)
+        bad_al = np.abs(ca_al - cb_al).max(axis=-1) > NOISE
+        lo_a, hi_a = _box3_minmax(ca_al)
+        lo_b, hi_b = _box3_minmax(cb_al)
+        in_raw = (
+            (ca_al >= lo_b - SUBPIXEL_RAW_MARGIN)
+            & (ca_al <= hi_b + SUBPIXEL_RAW_MARGIN)
+            & (cb_al >= lo_a - SUBPIXEL_RAW_MARGIN)
+            & (cb_al <= hi_a + SUBPIXEL_RAW_MARGIN)
+        ).all(axis=-1)
+        s3_a = _box3_mean(ca_al)
+        s3_b = _box3_mean(cb_al)
+        lo_s3a, hi_s3a = _box3_minmax(s3_a)
+        lo_s3b, hi_s3b = _box3_minmax(s3_b)
+        in_s3 = (
+            (s3_a >= lo_s3b - SUBPIXEL_S3_MARGIN)
+            & (s3_a <= hi_s3b + SUBPIXEL_S3_MARGIN)
+            & (s3_b >= lo_s3a - SUBPIXEL_S3_MARGIN)
+            & (s3_b <= hi_s3a + SUBPIXEL_S3_MARGIN)
+        ).all(axis=-1)
+        bad_eff = bad_al & ~in_raw & ~in_s3
+        share_eff = float(bad_eff.mean())
+        if share_eff > MAX_SHARE:
+            return f"{share_eff:.1%} of the image differs"
+        worst_eff = worst_block(bad_eff)
+        if worst_eff >= MAX_IN_BLOCK:
+            return f"image differs locally ({worst_eff} pixels in an {BLOCK}x{BLOCK} block)"
     signed_diff = comp_a - comp_b
     global_shift = (
         float(np.abs(signed_diff.mean(axis=(0, 1))).max()) if diff.size else 0.0
