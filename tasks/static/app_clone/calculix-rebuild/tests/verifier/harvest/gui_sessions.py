@@ -21,7 +21,7 @@ release. Opened at (20, 20) on the 1600x900x24 Xvfb display, the main popup is 1
 (x=20..192) with 17 px rows: main entry k is centred at y = 31 + 17 k; a submenu opens at
 x = 192 with entry j centred at y = 31 + 17 k + 2 + 17 j (measured on the reference cgx).
 """
-import argparse, hashlib, json, os, secrets, shutil, socket, struct, subprocess, tempfile, time
+import argparse, hashlib, json, os, re, secrets, shutil, socket, struct, subprocess, tempfile, time
 from pathlib import Path
 
 EXAMPLES = Path(os.environ.get("CGX_EXAMPLES", "/src/CalculiX/cgx_2.24/examples"))  # cgx examples folder
@@ -318,6 +318,137 @@ class Session:
             self.display_failed = True
         return r
 
+    @staticmethod
+    def _descendant_pids(root_pid: int | None) -> set[int]:
+        """Return root_pid and all its descendant PIDs by reading /proc (best-effort)."""
+        if not isinstance(root_pid, int) or root_pid <= 0:
+            return set()
+        pids = {root_pid}
+        proc = Path("/proc")
+        if not proc.is_dir():
+            return pids
+        children: dict[int, list[int]] = {}
+        try:
+            entries = list(proc.iterdir())
+        except OSError:
+            return pids
+        for entry in entries:
+            if not entry.name.isdigit():
+                continue
+            pid = int(entry.name)
+            try:
+                stat_txt = (entry / "stat").read_text(encoding="latin-1")
+                rest = stat_txt.rsplit(")", 1)[1].split()
+                ppid = int(rest[1])
+            except (OSError, IndexError, ValueError):
+                continue
+            children.setdefault(ppid, []).append(pid)
+        stack = [root_pid]
+        while stack:
+            cur = stack.pop()
+            for ch in children.get(cur, ()):
+                if ch not in pids:
+                    pids.add(ch)
+                    stack.append(ch)
+        return pids
+
+    def _win_geom(self, wid: str) -> tuple[int, int]:
+        r = self.xdo("getwindowgeometry", wid)
+        if not self.display_alive() or "Can't open display" in (r.stderr or ""):
+            self.display_failed = True
+            return (0, 0)
+        m = re.search(r"Geometry:\s*(\d+)x(\d+)", r.stdout or "")
+        return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+
+    def _is_helper_window(self, wid: str) -> bool:
+        """True if wid appears to be an xterm or harness terminal/helper window."""
+        rn = self.xdo("getwindowname", wid)
+        if not self.display_alive() or "Can't open display" in (rn.stderr or ""):
+            self.display_failed = True
+            return True
+        name = (rn.stdout or "").strip().lower()
+        if name == "xterm" or name.startswith(("xterm ", "submission terminal", "reference terminal")):
+            return True
+        rc = self.xdo("getwindowclassname", wid)
+        if not self.display_alive() or "Can't open display" in (rc.stderr or ""):
+            self.display_failed = True
+            return True
+        cls = (rc.stdout or "").strip().lower()
+        return cls in ("xterm", "uxterm", "lxterminal", "gnome-terminal", "xfce4-terminal")
+
+    def _pick_largest_window(self, wids: list[str], min_dim: int = 100) -> str | None:
+        best: tuple[int, int, str] | None = None
+        seen: set[str] = set()
+        for idx, wid in enumerate(wids):
+            if not wid or wid in seen:
+                continue
+            seen.add(wid)
+            if self._is_helper_window(wid):
+                if not self.display_alive():
+                    return None
+                continue
+            gw, gh = self._win_geom(wid)
+            if not self.display_alive():
+                return None
+            if gw >= min_dim and gh >= min_dim:
+                area = gw * gh
+                if best is None or area > best[0]:
+                    best = (area, idx, wid)
+        return best[2] if best is not None else None
+
+    def _find_window(self) -> str | None:
+        """Locate cgx's mapped graphics window on this isolated Xvfb display:
+        1. Prefer a visible window titled 'CalculiX GraphiX' (reference cgx default).
+        2. Fall back to the largest mapped non-helper window owned by the launched cgx PID
+           (or any of its child processes).
+        3. Fall back to the largest mapped non-helper window on the isolated display."""
+        r = self.xdo("search", "--onlyvisible", "--name", "^CalculiX GraphiX")
+        if not self.display_alive() or "Can't open display" in (r.stderr or ""):
+            self.display_failed = True
+            return None
+        ids = [w for w in r.stdout.split() if w]
+        if ids:
+            picked = self._pick_largest_window(ids, min_dim=100)
+            if picked:
+                return picked
+            if not self.display_alive():
+                return None
+            return ids[0]
+
+        pids = self._descendant_pids(getattr(self.term, "pid", None))
+        pid_ids: list[str] = []
+        for pid in sorted(pids):
+            rp = self.xdo("search", "--onlyvisible", "--pid", str(pid))
+            if not self.display_alive() or "Can't open display" in (rp.stderr or ""):
+                self.display_failed = True
+                return None
+            pid_ids.extend(w for w in rp.stdout.split() if w)
+        if pid_ids:
+            picked = self._pick_largest_window(pid_ids, min_dim=100)
+            if picked:
+                return picked
+            if not self.display_alive():
+                return None
+
+        ra = self.xdo("search", "--onlyvisible", "--name", ".*")
+        if not self.display_alive() or "Can't open display" in (ra.stderr or ""):
+            self.display_failed = True
+            return None
+        all_ids = [w for w in ra.stdout.split() if w]
+        if not all_ids:
+            ra2 = self.xdo("search", "--onlyvisible", "--class", ".*")
+            if not self.display_alive() or "Can't open display" in (ra2.stderr or ""):
+                self.display_failed = True
+                return None
+            all_ids = [w for w in ra2.stdout.split() if w]
+        if all_ids:
+            picked = self._pick_largest_window(all_ids, min_dim=100)
+            if picked:
+                return picked
+            if not self.display_alive():
+                return None
+        return None
+
     def start(self, args):
         # cgx is started directly (no terminal emulator): its output goes to the log file, and no
         # other program of the caller's user is on the session's display while cgx runs.
@@ -345,13 +476,13 @@ class Session:
             if self.xvfb.poll() is not None:
                 self.display_failed = True
                 return False
-            r = self.xdo("search", "--name", r"^(cgx|CalculiX|.*\.(frd|fbd|inp|stp|stl|vol|vtk)|couette)")
-            if self.xvfb.poll() is not None or "Can't open display" in (r.stderr or ""):
+            wid = self._find_window()
+            if self.display_failed or self.xvfb.poll() is not None:
                 self.display_failed = True
                 return False
-            ids = [w for w in r.stdout.split() if w]
-            if ids:
-                self.wid = ids[0]; break
+            if wid:
+                self.wid = wid
+                break
             if self.term.poll() is not None:
                 # Xvfb was already verified ready and authenticated before launching cgx; do NOT
                 # trust candidate log strings like "cannot open display" to trigger a grader abort.

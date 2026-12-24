@@ -406,11 +406,16 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
             return False, f"line {i + 1}: '{b.strip()[:40]}' where the gold has a blank line"
     clusters = {}
     in_eigv = False
+    eigv_has_eig_col = False
+    eigv_saw_hdr = False
     section = None
     for s, e in _blocks(g):
         head = " ".join(g[s:e])
+        is_eigv_block = False
         if EIGV in head:
             in_eigv = True
+            eigv_has_eig_col = False
+            eigv_saw_hdr = False
             clusters = {}
         if PARTF in head and "F O R   M O D E" in head:
             in_eigv = False
@@ -457,9 +462,20 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                 if "S T E P" in head:
                     in_eigv = False
                 else:
+                    if "EIGENVALUE" in head:
+                        eigv_has_eig_col = True
+                    if any(w in head for w in ("MODE", "EIGENVALUE", "FREQUENCY", "RAD/TIME", "CYCLES/TIME")):
+                        eigv_saw_hdr = True
                     blk_cl = _eigen_clusters_in_block(g, s, e)
                     if blk_cl:
                         clusters = blk_cl
+                        is_eigv_block = True
+                    elif (EIGV not in head
+                          and not any(w in head for w in (
+                              "MODE", "EIGENVALUE", "FREQUENCY", "RAD/TIME",
+                              "CYCLES/TIME", "NODAL", "DIAMETER", "REAL", "IMAGINARY",
+                          ))):
+                        in_eigv = False
         xmax, col = 0.0, {}
         for l in g[s:e]:
             for k, t in enumerate(_tokens(l)):
@@ -472,6 +488,28 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                         if _is_real(sub):
                             v = abs(_to_float(sub))
                             xmax = max(xmax, v); col[k] = max(col.get(k, 0.0), v)
+        col_block: dict[int, float] | None = None
+        if is_eigv_block and col:
+            # In EIGENVALUE OUTPUT tables, EIGENVALUE (omega^2) is orders of magnitude larger than
+            # FREQUENCY (omega in rad/time and f in cycles/time). Keep each physical unit column on
+            # its own scale so eigenvalue magnitude never washes out frequency errors, while still
+            # pairing real & imaginary parts of the same frequency unit for rigid-body round-off.
+            rcols = sorted(col)
+            col_block = {k: col[k] for k in rcols}
+            if len(rcols) == 4:
+                if eigv_saw_hdr and not eigv_has_eig_col:
+                    # Complex frequency table: (rad_re, hz_re, rad_im, hz_im)
+                    rad_scale = max(col[rcols[0]], col[rcols[2]])
+                    hz_scale = max(col[rcols[1]], col[rcols[3]])
+                    col_block[rcols[0]] = rad_scale
+                    col_block[rcols[2]] = rad_scale
+                    col_block[rcols[1]] = hz_scale
+                    col_block[rcols[3]] = hz_scale
+                else:
+                    # Real / cyclic frequency table: (eigenvalue, rad_re, hz_re, rad_im)
+                    rad_scale = max(col[rcols[1]], col[rcols[3]])
+                    col_block[rcols[1]] = rad_scale
+                    col_block[rcols[3]] = rad_scale
         for i in range(s, e):
             tg, tc = _tokens(g[i]), _tokens(c[i])
             if len(tg) != len(tc):
@@ -479,13 +517,14 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
             for k, (a, b) in enumerate(zip(tg, tc)):
                 ba, ca = _split_trailing_comma(a)
                 bb, cb = _split_trailing_comma(b)
+                bmax = col_block.get(k, xmax) if col_block is not None else xmax
                 if ca == cb and _is_real(ba):
                     if not REAL.match(bb):
                         return False, f"line {i + 1}: '{b}' is not a number (gold '{a}')"
-                    if not _num_format_ok(ba, bb, strict_frd=False, block_max=xmax):
+                    if not _num_format_ok(ba, bb, strict_frd=False, block_max=bmax):
                         return False, f"line {i + 1}: numeric format/precision of '{b}' does not match gold '{a}'"
-                    if not _close(_to_float(ba), _to_float(bb), col[k], xmax):
-                        return False, f"line {i + 1}: {b} vs gold {a} (column max {col[k]:.4g}, block max {xmax:.4g})"
+                    if not _close(_to_float(ba), _to_float(bb), col[k], bmax):
+                        return False, f"line {i + 1}: {b} vs gold {a} (column max {col[k]:.4g}, block max {bmax:.4g})"
                 elif a != b and "," in a and "," in b:
                     fa, fb = a.split(","), b.split(",")
                     if len(fa) != len(fb) or not any(_is_real(x) for x in fa):
@@ -496,10 +535,10 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                         if _is_real(x):
                             if not REAL.match(y):
                                 return False, _clip(f"line {i + 1}: '{_clip(y, 200)}' is not a number (gold '{_clip(x, 200)}')")
-                            if not _num_format_ok(x, y, strict_frd=False, block_max=xmax):
+                            if not _num_format_ok(x, y, strict_frd=False, block_max=bmax):
                                 return False, _clip(f"line {i + 1}: numeric format/precision of '{_clip(y, 200)}' does not match gold '{_clip(x, 200)}'")
-                            if not _close(_to_float(x), _to_float(y), col.get(k, xmax), xmax):
-                                return False, _clip(f"line {i + 1}: {y} vs gold {x} (column max {col.get(k, xmax):.4g}, block max {xmax:.4g})")
+                            if not _close(_to_float(x), _to_float(y), col.get(k, bmax), bmax):
+                                return False, _clip(f"line {i + 1}: {y} vs gold {x} (column max {col.get(k, bmax):.4g}, block max {bmax:.4g})")
                         else:
                             return False, _clip(f"line {i + 1}: '{_clip(b, 200)}' != gold '{_clip(a, 200)}'")
                 elif a != b:
@@ -652,15 +691,117 @@ _MODAL_LINEAR_FIELDS = frozenset({
 _MODAL_IMAG_FIELDS = frozenset({
     "DISPI", "STRESSI", "TOSTRAII", "MESTRAII", "FORCI", "CONTACTI", "ZZSTRI", "EMFEI", "EMFBI",
 })
+_MODAL_COMPLEX_PAIRS = {
+    "DISPI": "DISP",
+    "STRESSI": "STRESS",
+    "TOSTRAII": "TOSTRAIN",
+    "MESTRAII": "MESTRAIN",
+    "FORCI": "FORC",
+    "CONTACTI": "CONTACT",
+    "ZZSTRI": "ZZSTR",
+    "EMFEI": "EMFE",
+    "EMFBI": "EMFB",
+}
 # Pure quadratic non-negative modal energy fields whose elementwise sum across an orthonormal
 # degenerate mode group is invariant under orthogonal eigenvector rotations.
 _MODAL_QUAD_SUM_FIELDS = frozenset({"ENER", "CELS"})
 
 
-def _modal_polar_ok(blk: dict, n_mag: int, scale: float, step_disp_scale: dict[tuple, float]) -> bool:
+def _fit_complex_phase(pairs: list[tuple[dict, dict]]) -> complex:
+    """Compute the optimal uniform unit-modulus complex phase u minimizing
+    sum ||u * cand - gold||^2 across all (real_blk, imag_blk) pairs of a complex eigenmode,
+    normalized per field so fields with different units neither overflow nor drown each other out.
+    Falls back to 1+0j when the inner product norm is 0."""
+    acc = 0.0j
+    for rb, ib in pairs:
+        gr, gi = rb["g"], ib["g"]
+        cr, ci = rb["c"], ib["c"]
+        sg = max(
+            (math.hypot(xr, xi) for xr, xi in zip(gr, gi)
+             if math.isfinite(xr) and math.isfinite(xi)),
+            default=0.0,
+        )
+        sc = max(
+            (math.hypot(yr, yi) for yr, yi in zip(cr, ci)
+             if math.isfinite(yr) and math.isfinite(yi)),
+            default=0.0,
+        )
+        if sg <= ZERO or sc <= ZERO:
+            continue
+        dp = 0.0j
+        gn2 = 0.0
+        for xr, xi, yr, yi in zip(gr, gi, cr, ci):
+            if not (math.isfinite(xr) and math.isfinite(xi)
+                    and math.isfinite(yr) and math.isfinite(yi)):
+                continue
+            gz = complex(xr / sg, xi / sg)
+            cz = complex(yr / sc, yi / sc)
+            dp += cz.conjugate() * gz
+            gn2 += gz.real * gz.real + gz.imag * gz.imag
+        if gn2 > 0.0 and math.isfinite(dp.real) and math.isfinite(dp.imag):
+            acc += dp / gn2
+    norm = abs(acc)
+    if norm > 0.0 and math.isfinite(norm):
+        return acc / norm
+    return 1.0 + 0.0j
+
+
+def _complex_pair_ok(
+    rb: dict,
+    ib: dict,
+    u: complex,
+    step_disp_scale: dict[tuple, float],
+) -> bool:
+    """Validate one (real_blk, imag_blk) pair of a complex modal eigenvector after applying
+    the uniform unit complex phase rotation u to the candidate's complex entries."""
+    gr, gi = rb["g"], ib["g"]
+    cr, ci = rb["c"], ib["c"]
+    if len(gr) != len(gi) or len(cr) != len(ci) or len(gr) != len(cr):
+        return False
+    comps = rb["comps"]
+    ug_scale: dict[str, float] = {}
+    for k, xr, xi in zip(rb["k"], gr, gi):
+        if math.isfinite(xr) and math.isfinite(xi):
+            ug = _frd_unit_group(comps[k] if k < len(comps) else None)
+            m = math.hypot(xr, xi)
+            if m > ug_scale.get(ug, 0.0):
+                ug_scale[ug] = m
+    pair_scale = max(ug_scale.values(), default=0.0)
+    dkey = (rb["step"], rb["hid"], rb["mode"], rb["kode"])
+    disp_scale = step_disp_scale.get(dkey, 0.0)
+    for k, xr, xi, yr, yi in zip(rb["k"], gr, gi, cr, ci):
+        ug = _frd_unit_group(comps[k] if k < len(comps) else None)
+        s = max(ug_scale.get("cdisp", 0.0), disp_scale) if ug == "cdisp" else ug_scale.get(ug, pair_scale)
+        if (xr != xr) or (xi != xi):
+            if (xr != xr) != (yr != yr) or (xi != xi) != (yi != yi):
+                return False
+            if xr == xr and not _close(xr, yr, s):
+                return False
+            if xi == xi and not _close(xi, yi, s):
+                return False
+            continue
+        if not (math.isfinite(xr) and math.isfinite(xi)) or not (math.isfinite(yr) and math.isfinite(yi)):
+            if not (yr == xr and yi == xi):
+                return False
+            continue
+        rot_r = u.real * yr - u.imag * yi
+        rot_i = u.real * yi + u.imag * yr
+        if not (_close(xr, rot_r, s) and _close(xi, rot_i, s)):
+            return False
+    return True
+
+
+def _modal_polar_ok(
+    blk: dict,
+    n_mag: int,
+    scale: float,
+    step_disp_scale: dict[tuple, float],
+    forced_shift_deg: float | None = None,
+) -> bool:
     """Validate a non-degenerate modal polar block (PDISP, PSTRESS, PCONTAC, PFORC, PNDTEMP):
     magnitudes match within their unit-group scale, and non-zero-magnitude phases match modulo 360
-    up to a uniform 0 deg or 180 deg shift across the block (under v -> -v)."""
+    up to a uniform 0 deg or 180 deg shift across the block (under v -> -v), or forced_shift_deg
+    when locked to the mode's uniform complex eigenvector phase rotation."""
     comps = blk["comps"]
     gmax: dict[str, float] = {}
     for k, v in zip(blk["k"], blk["g"]):
@@ -691,13 +832,17 @@ def _modal_polar_ok(blk: dict, n_mag: int, scale: float, step_disp_scale: dict[t
                 if not math.isfinite(y):
                     return False
                 continue
+            if forced_shift_deg is not None:
+                if not _phase_close(x, y, forced_shift_deg):
+                    return False
+                continue
             if not _phase_close(x, y, 0.0):
                 shift0_ok = False
             if not _phase_close(x, y, 180.0):
                 shift180_ok = False
             if not (shift0_ok or shift180_ok):
                 return False
-    return shift0_ok or shift180_ok
+    return True if forced_shift_deg is not None else (shift0_ok or shift180_ok)
 
 
 def _modal_mdisp_ok(blk: dict) -> bool:
@@ -932,10 +1077,13 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
             if not _close(x, y, cmax.get(k, grp_scale), grp_scale):
                 return False, (f"block {blk['name']} at line {blk['line'] + 1}: {y:.6g} vs gold {x:.6g} "
                                f"(component {k + 1} max {cmax.get(k, 0.0):.4g}, group max {grp_scale:.4g})")
-    # modal blocks: per mode up to sign (consistent across linear fields of the same non-degenerate
-    # mode; even/non-linear fields such as ENER/ERROR never allow sign reversal); modes with equal
-    # frequencies within the same (step, hid) as subspaces
-    mode_signs: dict[tuple, set[int]] = {}
+    # modal blocks: per mode up to uniform unit-modulus complex phase e^{i*theta} across paired
+    # real/imaginary linear fields (or uniform ±1 sign across unpaired real linear fields; even/
+    # non-linear fields such as ENER/ERROR never allow sign reversal); modes with equal frequencies
+    # within the same (step, hid) as subspaces.
+    modal_groups: dict[str, list[list[dict]]] = {}
+    blk_mkey: dict[int, tuple] = {}
+    solo_linear: dict[tuple[str, tuple], dict] = {}
     for name, bl in modal.items():
         groups, prev, prev_ctx = [], None, None
         for blk in bl:
@@ -947,17 +1095,79 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
             else:
                 groups.append([blk])
             prev, prev_ctx = f, bctx
+        modal_groups[name] = groups
+        occ_counts: dict[tuple, int] = {}
+        for grp in groups:
+            if len(grp) != 1:
+                continue
+            blk = grp[0]
+            mbase = (blk["step"], blk["hid"], blk["mode"], blk["kode"])
+            occ = occ_counts.get(mbase, 0)
+            occ_counts[mbase] = occ + 1
+            mkey = (*mbase, occ)
+            blk_mkey[id(blk)] = mkey
+            if name in _MODAL_LINEAR_FIELDS and not any(_is_phase_comp(c) for c in blk["comps"]):
+                solo_linear[(name, mkey)] = blk
+
+    complex_mode_pairs: dict[tuple, list[tuple[str, str, dict, dict]]] = {}
+    paired_blks: set[int] = set()
+    for imag_name, real_name in _MODAL_COMPLEX_PAIRS.items():
+        for (bname, mkey), ib in solo_linear.items():
+            if bname != imag_name:
+                continue
+            rb = solo_linear.get((real_name, mkey))
+            if rb is None:
+                continue
+            if len(rb["g"]) != len(ib["g"]) or rb["k"] != ib["k"]:
+                continue
+            rf, imf = rb["freq"], ib["freq"]
+            if (rf is not None and imf is not None
+                    and abs(rf - imf) > CLUSTER_RTOL * max(abs(rf), abs(imf), 1e-30)):
+                continue
+            complex_mode_pairs.setdefault(mkey, []).append((real_name, imag_name, rb, ib))
+            paired_blks.add(id(rb))
+            paired_blks.add(id(ib))
+
+    mode_signs: dict[tuple, set[int]] = {}
+    mode_phase: dict[tuple, complex] = {}
+    for mkey, pairs in complex_mode_pairs.items():
+        u = _fit_complex_phase([(rb, ib) for _, _, rb, ib in pairs])
+        for rname, iname, rb, ib in pairs:
+            if not _complex_pair_ok(rb, ib, u, step_disp_scale):
+                return False, (
+                    f"mode {rb['mode'] or rb['kode']} complex block pair {rname}/{iname} "
+                    f"at line {rb['line'] + 1} differs (after uniform complex phase rotation)"
+                )
+        has_signal = any(
+            max((math.hypot(xr, xi) for xr, xi in zip(rb["g"], ib["g"])
+                 if math.isfinite(xr) and math.isfinite(xi)), default=0.0) > ZERO
+            for _, _, rb, ib in pairs
+        )
+        if has_signal:
+            mode_phase[mkey] = u
+            if abs(u.imag) <= TOL:
+                mode_signs[mkey] = {1 if u.real >= 0.0 else -1}
+
+    for name, groups in modal_groups.items():
         for grp in groups:
             scale = max((abs(v) for blk in grp for v in blk["g"] if v == v), default=0.0)
             is_complex = any(_is_phase_comp(c) for blk in grp for c in blk["comps"])
             is_linear = (name in _MODAL_LINEAR_FIELDS) and not is_complex
             if len(grp) == 1:
                 blk = grp[0]
+                if id(blk) in paired_blks:
+                    continue
+                mkey = blk_mkey[id(blk)]
                 if not is_linear:
                     comps = blk["comps"]
                     n_mag = _polar_n_mag(comps) if is_complex else None
                     if n_mag is not None:
-                        if not _modal_polar_ok(blk, n_mag, scale, step_disp_scale):
+                        u_mode = mode_phase.get(mkey)
+                        forced_shift = (
+                            -math.degrees(math.atan2(u_mode.imag, u_mode.real))
+                            if u_mode is not None else None
+                        )
+                        if not _modal_polar_ok(blk, n_mag, scale, step_disp_scale, forced_shift):
                             return False, f"mode block {name} at line {blk['line'] + 1} differs"
                         continue
                     if name == "MDISP" and len(comps) == 4 and comps[3].upper() == "ANG":
@@ -974,8 +1184,6 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
                     return False, f"mode block {name} at line {blk['line'] + 1} differs (also with sign flipped)"
                 if blk["mode"] is not None or blk["kode"] is not None:
                     allowed = ({1} if same else set()) | ({-1} if flip else set())
-                    mkey = (blk["step"], blk["hid"], blk["mode"], blk["kode"],
-                            "imag" if name in _MODAL_IMAG_FIELDS else "real")
                     prev_signs = mode_signs.get(mkey, {1, -1})
                     joined = prev_signs & allowed
                     if not joined:

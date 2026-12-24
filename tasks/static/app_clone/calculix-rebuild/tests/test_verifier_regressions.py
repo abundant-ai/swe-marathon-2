@@ -3846,19 +3846,21 @@ class TestForensicAndGuiInfraFixes(unittest.TestCase):
             ).encode("ascii")
 
         g = make_cmplx_modal(1, 1, 1, 1, 1)
-        # Complex-conjugate (vr, -vi) passes; MSTRESS with MAG* comps flips with real part
-        ok_conj, msg_conj = compare.compare_frd(g, make_cmplx_modal(1, 1, -1, -1, 1))
-        self.assertTrue(ok_conj, msg_conj)
-        ok_all_neg, msg_all_neg = compare.compare_frd(g, make_cmplx_modal(-1, -1, 1, 1, -1))
+        # Uniform -1 phase across real + imag + MSTRESS passes
+        ok_all_neg, msg_all_neg = compare.compare_frd(g, make_cmplx_modal(-1, -1, -1, -1, -1))
         self.assertTrue(ok_all_neg, msg_all_neg)
-        # Mixed signs within real (MSTRESS opposite to DISP) must fail
-        ok_mix_real, msg_mix_real = compare.compare_frd(g, make_cmplx_modal(1, 1, -1, -1, -1))
+        # Negating ONLY imaginary part (complex conjugation) or ONLY real part is NOT a uniform e^{i*theta}
+        ok_conj, _ = compare.compare_frd(g, make_cmplx_modal(1, 1, -1, -1, 1))
+        self.assertFalse(ok_conj)
+        ok_real_only, _ = compare.compare_frd(g, make_cmplx_modal(-1, -1, 1, 1, -1))
+        self.assertFalse(ok_real_only)
+        # Mixed signs: complex fields unchanged (u=+1) while MSTRESS negated must fail
+        ok_mix_real, msg_mix_real = compare.compare_frd(g, make_cmplx_modal(1, 1, 1, 1, -1))
         self.assertFalse(ok_mix_real)
         self.assertIn("inconsistent eigenvector sign", msg_mix_real)
         # Mixed signs within imag (DISPI vs STRESSI) must fail
-        ok_mix_imag, msg_mix_imag = compare.compare_frd(g, make_cmplx_modal(1, 1, 1, -1, 1))
+        ok_mix_imag, _ = compare.compare_frd(g, make_cmplx_modal(1, 1, 1, -1, 1))
         self.assertFalse(ok_mix_imag)
-        self.assertIn("inconsistent eigenvector sign", msg_mix_imag)
 
     # ---- Fix 3d: Quadratic negative ENER degenerate sum ----
     def test_frd_degenerate_ener_allows_extrapolated_negative_when_gold_negative(self):
@@ -4177,6 +4179,332 @@ class TestForensicAndGuiInfraFixes(unittest.TestCase):
             with self.assertRaises(gui_grade.GraderError):
                 gui_grade.grade(args2)
         self.assertEqual(retry_calls[0], 2)
+
+    # ---- QA Fix 1: Per-column scale in EIGENVALUE OUTPUT tables ----
+    def test_text_eigenvalue_output_frequency_column_scale(self):
+        import math
+
+        def make_eigv_dat(rows: list[tuple[int, float, float, float, float]], extra: str = "") -> bytes:
+            body = "\n".join(
+                f"   {m:4d}   {ev:14.7E}   {om:14.7E}   {hz:14.7E}   {im:14.7E}"
+                for m, ev, om, hz, im in rows
+            )
+            return (
+                "     E I G E N V A L U E   O U T P U T\n\n"
+                " MODE NO      EIGENVALUE                      FREQUENCY\n"
+                "                                      REAL PART            IMAGINARY PART\n"
+                "                                 (RAD/TIME)      (CYCLES/TIME)   (RAD/TIME)\n\n"
+                f"{body}\n"
+                f"{extra}"
+            ).encode("ascii")
+
+        # Realistic steel C3D8 cantilever (like g_c3d8_frequency_0): omega^2 ~ 1e10 >> omega ~ 1e5 >> f ~ 1.6e4
+        w1, w2 = 1.0e5, 2.0e5
+        gold_rows = [
+            (1, w1 * w1, w1, w1 / (2.0 * math.pi), 0.0),
+            (2, w2 * w2, w2, w2 / (2.0 * math.pi), 0.0),
+        ]
+        gold = make_eigv_dat(gold_rows)
+
+        # Exact and slight valid solver perturbation (1e-5 rel) both pass
+        self.assertTrue(compare.compare_text(gold, gold, name="g_c3d8_frequency_0.dat")[0])
+        eps = 1.0 + 1.0e-5
+        cand_valid = make_eigv_dat([
+            (m, ev * eps * eps, om * eps, hz * eps, im)
+            for m, ev, om, hz, im in gold_rows
+        ])
+        ok_val, msg_val = compare.compare_text(gold, cand_valid, name="g_c3d8_frequency_0.dat")
+        self.assertTrue(ok_val, msg_val)
+
+        # Zeroing omega (rad/s) or f (Hz) or both MUST be rejected despite huge omega^2 = 4e10
+        cand_zero_rad = make_eigv_dat([(m, ev, 0.0, hz, im) for m, ev, om, hz, im in gold_rows])
+        self.assertFalse(compare.compare_text(gold, cand_zero_rad, name="g_c3d8_frequency_0.dat")[0])
+        cand_zero_hz = make_eigv_dat([(m, ev, om, 0.0, im) for m, ev, om, hz, im in gold_rows])
+        self.assertFalse(compare.compare_text(gold, cand_zero_hz, name="g_c3d8_frequency_0.dat")[0])
+        cand_zero_both = make_eigv_dat([(m, ev, 0.0, 0.0, im) for m, ev, om, hz, im in gold_rows])
+        self.assertFalse(compare.compare_text(gold, cand_zero_both, name="g_c3d8_frequency_0.dat")[0])
+
+        # Swapping rad/s for Hz MUST be rejected
+        cand_swapped = make_eigv_dat([(m, ev, hz, om, im) for m, ev, om, hz, im in gold_rows])
+        self.assertFalse(compare.compare_text(gold, cand_swapped, name="g_c3d8_frequency_0.dat")[0])
+
+        # Bogus large imaginary frequency MUST be rejected
+        cand_bad_im = make_eigv_dat([(m, ev, om, hz, 1.0e4) for m, ev, om, hz, im in gold_rows])
+        self.assertFalse(compare.compare_text(gold, cand_bad_im, name="g_c3d8_frequency_0.dat")[0])
+
+        # Free-free rigid-body mode crossing 0 (+1e-5 vs -1e-5 -> small imag 3.16e-3 rad/s) passes
+        rb_gold = make_eigv_dat([
+            (1, 1.0e-5, math.sqrt(1.0e-5), math.sqrt(1.0e-5) / (2.0 * math.pi), 0.0),
+            (2, w1 * w1, w1, w1 / (2.0 * math.pi), 0.0),
+        ])
+        rb_cand = make_eigv_dat([
+            (1, -1.0e-5, 0.0, 0.0, math.sqrt(1.0e-5)),
+            (2, w1 * w1, w1, w1 / (2.0 * math.pi), 0.0),
+        ])
+        ok_rb, msg_rb = compare.compare_text(rb_gold, rb_cand, name="freefree.dat")
+        self.assertTrue(ok_rb, msg_rb)
+
+        # Subsequent non-eigenvalue block (displacements) resets in_eigv and preserves block-wide floor
+        disp_gold = "\n displacements (vx,vy,vz) for set NALL and time  0.1000000E+01\n\n         1  1.000000E+00  0.000000E+00  0.000000E+00\n"
+        disp_cand = "\n displacements (vx,vy,vz) for set NALL and time  0.1000000E+01\n\n         1  1.000000E+00  1.000000E-06  0.000000E+00\n"
+        ok_after, msg_after = compare.compare_text(
+            make_eigv_dat(gold_rows, disp_gold),
+            make_eigv_dat(gold_rows, disp_cand),
+            name="job.dat",
+        )
+        self.assertTrue(ok_after, msg_after)
+
+        # Complex frequency table (no eigenvalue col: rad_re, hz_re, rad_im, hz_im) rejects zeroed Hz
+        cf_gold = (
+            "     E I G E N V A L U E   O U T P U T\n\n"
+            " MODE NO                FREQUENCY\n"
+            "                  REAL PART                  IMAGINARY PART\n"
+            "           (RAD/TIME)      (CYCLES/TIME)   (RAD/TIME)      (CYCLES/TIME)\n\n"
+            f"      1   {1.0e5:14.7E}   {1.0e5 / (2.0 * math.pi):14.7E}   {5.0e1:14.7E}   {5.0e1 / (2.0 * math.pi):14.7E}\n"
+        ).encode("ascii")
+        cf_zero_hz = (
+            "     E I G E N V A L U E   O U T P U T\n\n"
+            " MODE NO                FREQUENCY\n"
+            "                  REAL PART                  IMAGINARY PART\n"
+            "           (RAD/TIME)      (CYCLES/TIME)   (RAD/TIME)      (CYCLES/TIME)\n\n"
+            f"      1   {1.0e5:14.7E}   {0.0:14.7E}   {5.0e1:14.7E}   {5.0e1 / (2.0 * math.pi):14.7E}\n"
+        ).encode("ascii")
+        self.assertFalse(compare.compare_text(cf_gold, cf_zero_hz, name="cf.dat")[0])
+
+    # ---- QA Fix 2: Complex eigenmode uniform phase rotation e^{i*theta} ----
+    def test_frd_modal_complex_uniform_phase_rotation(self):
+        import math
+
+        def make_complex_frd(
+            disp_z: list[complex],
+            stress_z: list[complex],
+            ener: float = 12.5,
+            pdisp_phase_shift: float | None = None,
+        ) -> bytes:
+            d_re = "".join(f"{z.real:12.5E}" for z in disp_z)
+            d_im = "".join(f"{z.imag:12.5E}" for z in disp_z)
+            s_re = "".join(f"{z.real:12.5E}" for z in stress_z)
+            s_im = "".join(f"{z.imag:12.5E}" for z in stress_z)
+            parts = [
+                "    1Ccmplxrot\n",
+                "    1PSTEP                         1           1           1\n",
+                "    1PMODE                         1\n",
+                "  100CL  101 1.00000E+02           1                     2    1MODAL      1\n",
+                " -4  DISP        4    1\n",
+                " -5  D1          1    2    1    0\n",
+                " -5  D2          1    2    2    0\n",
+                " -5  D3          1    2    3    0\n",
+                " -5  ALL         1    2    0    0    1ALL\n",
+                f" -1         1{d_re}\n",
+                " -3\n",
+                "    1PSTEP                         2           1           1\n",
+                "    1PMODE                         1\n",
+                "  100CL  101 1.00000E+02           1                     2    1MODAL      1\n",
+                " -4  DISPI       4    1\n",
+                " -5  D1          1    2    1    0\n",
+                " -5  D2          1    2    2    0\n",
+                " -5  D3          1    2    3    0\n",
+                " -5  ALL         1    2    0    0    1ALL\n",
+                f" -1         1{d_im}\n",
+                " -3\n",
+                "    1PSTEP                         3           1           1\n",
+                "    1PMODE                         1\n",
+                "  100CL  101 1.00000E+02           1                     2    1MODAL      1\n",
+                " -4  STRESS      6    1\n",
+                " -5  SXX         1    4    1    1\n",
+                " -5  SYY         1    4    2    2\n",
+                " -5  SZZ         1    4    3    3\n",
+                " -5  SXY         1    4    1    2\n",
+                " -5  SYZ         1    4    2    3\n",
+                " -5  SZX         1    4    3    1\n",
+                f" -1         1{s_re}\n",
+                " -3\n",
+                "    1PSTEP                         4           1           1\n",
+                "    1PMODE                         1\n",
+                "  100CL  101 1.00000E+02           1                     2    1MODAL      1\n",
+                " -4  STRESSI     6    1\n",
+                " -5  SXX         1    4    1    1\n",
+                " -5  SYY         1    4    2    2\n",
+                " -5  SZZ         1    4    3    3\n",
+                " -5  SXY         1    4    1    2\n",
+                " -5  SYZ         1    4    2    3\n",
+                " -5  SZX         1    4    3    1\n",
+                f" -1         1{s_im}\n",
+                " -3\n",
+                "    1PSTEP                         5           1           1\n",
+                "    1PMODE                         1\n",
+                "  100CL  101 1.00000E+02           1                     2    1MODAL      1\n",
+                " -4  ENER        1    1\n",
+                " -5  ENER        1    1    1    0\n",
+                f" -1         1{ener:12.5E}\n",
+                " -3\n",
+            ]
+            if pdisp_phase_shift is not None:
+                mags = "".join(f"{abs(z):12.5E}" for z in disp_z)
+                phas = "".join(
+                    f"{(math.degrees(math.atan2(z.imag, z.real)) + pdisp_phase_shift):12.5E}"
+                    for z in disp_z
+                )
+                parts.extend([
+                    "    1PSTEP                         6           1           1\n",
+                    "    1PMODE                         1\n",
+                    "  100CL  101 1.00000E+02           1                     2    1MODAL      1\n",
+                    " -4  PDISP       6    1\n",
+                    " -5  MAG1        1   12    1    0    0\n",
+                    " -5  MAG2        1   12    2    0    0\n",
+                    " -5  MAG3        1   12    3    0    0\n",
+                    " -5  PHA1        1   12    4    0    0\n",
+                    " -5  PHA2        1   12    5    0    0\n",
+                    " -5  PHA3        1   12    6    0    0\n",
+                    f" -1         1{mags}{phas}\n",
+                    " -3\n",
+                ])
+            parts.append(" 9999\n")
+            return "".join(parts).encode("ascii")
+
+        # Realistic scale disparity: DISP ~ 1e-3, STRESS ~ 1e8
+        d0 = [1.0e-3 + 2.0e-3j, 3.0e-3 - 1.0e-3j, 0.0 + 0.0j]
+        s0 = [2.0e8 + 5.0e8j, -1.0e8 + 3.0e8j, 4.0e8 - 2.0e8j, 0.0j, 0.0j, 0.0j]
+        gold = make_complex_frd(d0, s0, ener=12.5, pdisp_phase_shift=0.0)
+
+        # 1. Uniform rotation by i (+90 deg) across DISP/DISPI, STRESS/STRESSI, PDISP passes
+        rot_i = 1j
+        cand_i = make_complex_frd([z * rot_i for z in d0], [z * rot_i for z in s0], ener=12.5, pdisp_phase_shift=0.0)
+        ok_i, msg_i = compare.compare_frd(gold, cand_i)
+        self.assertTrue(ok_i, msg_i)
+
+        # 2. Uniform rotation by 0.6 + 0.8j passes
+        rot_w = 0.6 + 0.8j
+        cand_w = make_complex_frd([z * rot_w for z in d0], [z * rot_w for z in s0], ener=12.5, pdisp_phase_shift=0.0)
+        ok_w, msg_w = compare.compare_frd(gold, cand_w)
+        self.assertTrue(ok_w, msg_w)
+
+        # 3. Rotating DISP without rotating STRESS MUST FAIL
+        cand_disp_only = make_complex_frd([z * rot_i for z in d0], s0, ener=12.5, pdisp_phase_shift=0.0)
+        self.assertFalse(compare.compare_frd(gold, cand_disp_only)[0])
+
+        # 4. Opposite rotations (+i on DISP, -i on STRESS -> zero norm fallback) MUST FAIL
+        cand_opp = make_complex_frd([z * 1j for z in d0], [z * (-1j) for z in s0], ener=12.5, pdisp_phase_shift=0.0)
+        self.assertFalse(compare.compare_frd(gold, cand_opp)[0])
+
+        # 5. Negating ONLY imaginary part (complex conjugation) MUST FAIL
+        cand_conj = make_complex_frd([z.conjugate() for z in d0], [z.conjugate() for z in s0], ener=12.5, pdisp_phase_shift=0.0)
+        self.assertFalse(compare.compare_frd(gold, cand_conj)[0])
+
+        # 6. Rotating complex fields while modifying invariant ENER MUST FAIL
+        cand_bad_ener = make_complex_frd([z * rot_w for z in d0], [z * rot_w for z in s0], ener=-12.5, pdisp_phase_shift=0.0)
+        self.assertFalse(compare.compare_frd(gold, cand_bad_ener)[0])
+
+        # 7. Rotating DISP/STRESS by i while keeping PDISP at unrotated phase (-90 deg relative) MUST FAIL
+        cand_bad_pdisp = make_complex_frd([z * rot_i for z in d0], [z * rot_i for z in s0], ener=12.5, pdisp_phase_shift=-90.0)
+        self.assertFalse(compare.compare_frd(gold, cand_bad_pdisp)[0])
+
+        # 8. Safe zero-norm fallback: all-zero gold vs all-zero cand passes; non-zero gold vs zero cand fails
+        z_zero = make_complex_frd([0.0j, 0.0j, 0.0j], [0.0j] * 6, ener=0.0)
+        self.assertTrue(compare.compare_frd(z_zero, z_zero)[0])
+        gold_no_pdisp = make_complex_frd(d0, s0, ener=12.5)
+        cand_zero = make_complex_frd([0.0j, 0.0j, 0.0j], [0.0j] * 6, ener=12.5)
+        self.assertFalse(compare.compare_frd(gold_no_pdisp, cand_zero)[0])
+
+    # ---- QA Fix 3: Window title fallback in scripted GUI sessions ----
+    def test_gui_session_window_title_fallback(self):
+        def make_sess(xdo_handler, pid=4242):
+            sess = object.__new__(gui_sessions.Session)
+            sess.cgx = "/usr/bin/cgx"
+            sess.work = self.tmp
+            sess.home = self.tmp
+            sess.log = self.tmp / "gui.log"
+            sess.display = ":41"
+            sess.xauth = self.tmp / "Xauth"
+            sess.env = {}
+            sess.display_failed = False
+            sess.xvfb = mock.Mock(poll=mock.Mock(return_value=None))
+            sess.term = mock.Mock(pid=pid, poll=mock.Mock(return_value=None))
+            sess.xdo = xdo_handler
+            return sess
+
+        # 1. Prefers 'CalculiX GraphiX' when present
+        def xdo_primary(*args):
+            if args == ("search", "--onlyvisible", "--name", "^CalculiX GraphiX"):
+                return mock.Mock(returncode=0, stdout="111\n", stderr="")
+            if args == ("getwindowname", "111"):
+                return mock.Mock(returncode=0, stdout="CalculiX GraphiX\n", stderr="")
+            if args == ("getwindowclassname", "111"):
+                return mock.Mock(returncode=0, stdout="cgx\n", stderr="")
+            if args == ("getwindowgeometry", "111"):
+                return mock.Mock(returncode=0, stdout="Geometry: 800x600\n", stderr="")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        s1 = make_sess(xdo_primary)
+        with mock.patch("subprocess.Popen", return_value=s1.term), \
+             mock.patch.object(gui_sessions.time, "sleep"):
+            self.assertTrue(s1.start(["result.frd"]))
+        self.assertEqual(s1.wid, "111")
+
+        # 2. Falls back to mapped window owned by launched cgx child PID when title differs
+        def xdo_pid(*args):
+            if args == ("search", "--onlyvisible", "--name", "^CalculiX GraphiX"):
+                return mock.Mock(returncode=1, stdout="", stderr="")
+            if args == ("search", "--onlyvisible", "--pid", "4243"):
+                return mock.Mock(returncode=0, stdout="222 223\n", stderr="")
+            if args == ("getwindowname", "222"):
+                return mock.Mock(returncode=0, stdout="tiny helper\n", stderr="")
+            if args == ("getwindowname", "223"):
+                return mock.Mock(returncode=0, stdout="Custom Rebuilt Viewer\n", stderr="")
+            if args[0] == "getwindowclassname":
+                return mock.Mock(returncode=0, stdout="custom\n", stderr="")
+            if args == ("getwindowgeometry", "222"):
+                return mock.Mock(returncode=0, stdout="Geometry: 1x1\n", stderr="")
+            if args == ("getwindowgeometry", "223"):
+                return mock.Mock(returncode=0, stdout="Geometry: 900x700\n", stderr="")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        s2 = make_sess(xdo_pid, pid=4242)
+        with mock.patch("subprocess.Popen", return_value=s2.term), \
+             mock.patch.object(gui_sessions.Session, "_descendant_pids", return_value={4242, 4243}), \
+             mock.patch.object(gui_sessions.time, "sleep"):
+            self.assertTrue(s2.start(["-b"]))
+        self.assertEqual(s2.wid, "223")
+
+        # 3. Falls back to largest mapped non-helper window on isolated display, excluding xterm
+        def xdo_largest(*args):
+            if args == ("search", "--onlyvisible", "--name", "^CalculiX GraphiX"):
+                return mock.Mock(returncode=1, stdout="", stderr="")
+            if args[:3] == ("search", "--onlyvisible", "--pid"):
+                return mock.Mock(returncode=1, stdout="", stderr="")
+            if args == ("search", "--onlyvisible", "--name", ".*"):
+                return mock.Mock(returncode=0, stdout="301 302 303 304\n", stderr="")
+            names = {"301": "xterm", "302": "helper", "303": "Untitled Canvas", "304": "Small Dialog"}
+            classes = {"301": "XTerm", "302": "XTerm", "303": "MyApp", "304": "MyApp"}
+            geoms = {"301": "Geometry: 1200x800\n", "302": "Geometry: 1000x800\n",
+                     "303": "Geometry: 800x600\n", "304": "Geometry: 200x150\n"}
+            if args[0] == "getwindowname":
+                return mock.Mock(returncode=0, stdout=names[args[1]] + "\n", stderr="")
+            if args[0] == "getwindowclassname":
+                return mock.Mock(returncode=0, stdout=classes[args[1]] + "\n", stderr="")
+            if args[0] == "getwindowgeometry":
+                return mock.Mock(returncode=0, stdout=geoms[args[1]], stderr="")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        s3 = make_sess(xdo_largest, pid=5000)
+        with mock.patch("subprocess.Popen", return_value=s3.term), \
+             mock.patch.object(gui_sessions.Session, "_descendant_pids", return_value={5000}), \
+             mock.patch.object(gui_sessions.time, "sleep"):
+            self.assertTrue(s3.start(["result.frd"]))
+        self.assertEqual(s3.wid, "303")
+
+        # 4. Display failure during fallback sets display_failed=True and returns False
+        def xdo_dead(*args):
+            if args == ("search", "--onlyvisible", "--name", "^CalculiX GraphiX"):
+                return mock.Mock(returncode=1, stdout="", stderr="")
+            return mock.Mock(returncode=1, stdout="", stderr="Error: Can't open display :41")
+
+        s4 = make_sess(xdo_dead, pid=5001)
+        with mock.patch("subprocess.Popen", return_value=s4.term), \
+             mock.patch.object(gui_sessions.Session, "_descendant_pids", return_value={5001}), \
+             mock.patch.object(gui_sessions.time, "sleep"):
+            self.assertFalse(s4.start(["result.frd"]))
+        self.assertTrue(s4.display_failed)
 
 
 if __name__ == "__main__":
