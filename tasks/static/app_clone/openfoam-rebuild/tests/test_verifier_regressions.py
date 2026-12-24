@@ -3044,12 +3044,27 @@ def test_anti_exploit_disguised_payload_and_elf_binary_screening(
     assert "libOpenFOAM.so" in res_bad.explanation
 
     # 3. Clean-room build producing a clean ELF (DT_NEEDED libc.so.6) containing OpenFOAM
-    # version/banner strings and WM_PROJECT_DIR + clean wrapper PASSES!
+    # version/banner/etc strings, a foamEtcFile.py & test_cli.py mentioning /opt/openfoam,
+    # and a 10 MiB uncompressed binary lookup table (with NULs) + clean wrapper PASSES!
     good_build = tmp_path / "good_build"
     good_build.mkdir()
+    (good_build / "foamEtcFile.py").write_text(
+        '#!/usr/bin/env python3\nimport sys\nprint("/opt/openfoam/etc/" + sys.argv[1])\n'
+    )
+    (good_build / "foamEtcFile.py").chmod(0o755)
+    (good_build / "test_cli.py").write_text(
+        '#!/usr/bin/env python3\nREF = "/opt/openfoam/platforms/linux64/bin/icoFoam"\n'
+    )
+    (good_build / "test_cli.py").chmod(0o755)
+    (good_build / "table.bin").write_bytes(
+        b"\x00\x00\x80\x3f\x00\x00\x00\x40" * (1280 * 1024)
+    )
     clean_elf = make_elf64(
         needed=("libc.so.6",),
-        extra=b"OpenFOAM-v2606\x00OpenFOAM-v2406\x00WM_PROJECT_DIR\x00clean-room solver\x00",
+        extra=(
+            b"OpenFOAM-v2606\x00OpenFOAM-v2406\x00WM_PROJECT_DIR\x00"
+            b"/opt/openfoam/etc/controlDict\x00clean-room solver\x00"
+        ),
     )
     clean_bytes = ", ".join(str(b) for b in clean_elf)
     (good_build / "compile.sh").write_text(

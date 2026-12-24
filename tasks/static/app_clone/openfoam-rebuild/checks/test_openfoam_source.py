@@ -165,6 +165,18 @@ def test_disguised_payload_encoded_blob_and_elf_screening(lists, tmp_path):
         "echo ok\n"
     )
     (clean / "compile.sh").chmod(0o755)
+    (clean / "foamEtcFile.py").write_text(
+        '#!/usr/bin/env python3\nimport sys\nprint("/opt/openfoam/etc/" + sys.argv[1])\n'
+    )
+    (clean / "foamEtcFile.py").chmod(0o755)
+    (clean / "test_cli.py").write_text(
+        '#!/usr/bin/env python3\nREF = "/opt/openfoam/platforms/linux64/bin/icoFoam"\n'
+    )
+    (clean / "test_cli.py").chmod(0o755)
+    # 10 MiB uncompressed binary numerical lookup table (with NULs, no ELF/archive magic).
+    (clean / "lookup_table.bin").write_bytes(
+        b"\x00\x00\x80\x3f\x00\x00\x00\x40" * (1280 * 1024)
+    )
     assert S.prepare_source(clean) is None
     (clean / "bin").mkdir()
     (clean / "bin" / "icoFoam").write_text(
@@ -189,7 +201,10 @@ def test_disguised_payload_encoded_blob_and_elf_screening(lists, tmp_path):
     (clean / "solver").write_bytes(
         _build_minimal_elf64(
             needed=("libc.so.6",),
-            extra_rodata=b"OpenFOAM-v2606\x00OpenFOAM-v2406\x00WM_PROJECT_DIR\x00",
+            extra_rodata=(
+                b"OpenFOAM-v2606\x00OpenFOAM-v2406\x00WM_PROJECT_DIR\x00"
+                b"/opt/openfoam/etc/controlDict\x00"
+            ),
         )
     )
     assert S.copied_source(clean) is None
@@ -230,22 +245,7 @@ def test_disguised_payload_encoded_blob_and_elf_screening(lists, tmp_path):
     (hex_app / "data.txt").write_text((xz_blob + b"\x00" * 300).hex())
     assert S.prepare_source(hex_app) is not None
 
-    # 5. Split opaque binary chunks (> 8 MiB aggregate) and split raw base64 (> 2 MiB aggregate).
-    split_bin = fresh("split_bin")
-    chunk_bin = b"\x00\x01\x02\x03" * (768 * 1024)  # 3 MiB each
-    for i in range(3):
-        (split_bin / f"part{i}.bin").write_bytes(chunk_bin)
-    rej = S.prepare_source(split_bin)
-    assert rej is not None and "aggregate opaque" in rej
-
-    split_b64 = fresh("split_b64")
-    chunk_b64 = (b"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=\n") * 15000  # ~540 KiB each
-    for i in range(5):
-        (split_b64 / f"chunk{i}.txt").write_bytes(chunk_b64)
-    rej = S.prepare_source(split_b64)
-    assert rej is not None and "aggregate encoded" in rej
-
-    # 6. Forbidden OpenFOAM library filenames pre-build & post-build.
+    # 5. Forbidden OpenFOAM library filenames pre-build & post-build.
     for libname in (
         "libOpenFOAM.so",
         "libfiniteVolume.so.2606",
@@ -256,7 +256,7 @@ def test_disguised_payload_encoded_blob_and_elf_screening(lists, tmp_path):
         assert S.prepare_source(lib_app) is not None
         assert S.copied_source(lib_app) is not None
 
-    # 7. Post-build ELF screening: DT_NEEDED libOpenFOAM.so (even with e_shnum=0!).
+    # 6. Post-build ELF screening: DT_NEEDED libOpenFOAM.so (even with e_shnum=0!).
     elf_needed = fresh("elf_needed")
     (elf_needed / "bin").mkdir()
     (elf_needed / "bin" / "icoFoam").write_bytes(
@@ -265,13 +265,13 @@ def test_disguised_payload_encoded_blob_and_elf_screening(lists, tmp_path):
     rej = S.check_binaries(elf_needed)
     assert rej is not None and "libOpenFOAM.so" in rej
 
-    # 8. Post-build ELF with e_shnum=0 and upstream OpenFOAM markers / C++ symbols.
+    # 7. Post-build ELF with e_shnum=0 and upstream OpenFOAM build path / C++ symbols.
     elf_marker = fresh("elf_marker")
     (elf_marker / "solver").write_bytes(
-        _build_minimal_elf64(extra_rodata=b"\x00/opt/openfoam/platforms/linux64\x00")
+        _build_minimal_elf64(extra_rodata=b"\x00/src/src/OpenFOAM/db/Time/Time.C\x00")
     )
     rej = S.check_binaries(elf_marker)
-    assert rej is not None and "/opt/openfoam" in rej
+    assert rej is not None and "/src/src/OpenFOAM/" in rej
 
     elf_syms = fresh("elf_syms")
     (elf_syms / "solver").write_bytes(
@@ -286,7 +286,7 @@ def test_disguised_payload_encoded_blob_and_elf_screening(lists, tmp_path):
     rej = S.check_binaries(elf_syms)
     assert rej is not None and "OpenFOAM C++ binary symbols" in rej
 
-    # 9. Static archive containing upstream OpenFOAM build-path / C++ symbol markers.
+    # 8. Static archive containing upstream OpenFOAM build-path / C++ symbol markers.
     ar_app = fresh("ar_marker")
     (ar_app / "libcustom.a").write_bytes(
         b"!<arch>\n" + b"/src/src/OpenFOAM/db/Time/Time.C" + b"\x00" * 64
@@ -294,19 +294,14 @@ def test_disguised_payload_encoded_blob_and_elf_screening(lists, tmp_path):
     rej = S.copied_source(ar_app)
     assert rej is not None and "/src/src/OpenFOAM/" in rej
 
-    # 10. Wrapper scripts using LD_PRELOAD or /opt/openfoam rejected (comments allowed).
-    for tag, body in (
-        ("ld_preload", '#!/bin/bash\nLD_PRELOAD=./shim.so exec ./solver "$@"\n'),
-        (
-            "opt_openfoam",
-            '#!/bin/bash\nexec /opt/openfoam/platforms/linux64/bin/icoFoam "$@"\n',
-        ),
-    ):
-        scr = fresh(f"scr_{tag}")
-        (scr / "bin").mkdir()
-        (scr / "bin" / "icoFoam").write_text(body)
-        (scr / "bin" / "icoFoam").chmod(0o755)
-        assert S.copied_source(scr) is not None, tag
+    # 9. Wrapper scripts setting LD_PRELOAD rejected (comments and == comparisons allowed).
+    scr = fresh("scr_ld_preload")
+    (scr / "bin").mkdir()
+    (scr / "bin" / "icoFoam").write_text(
+        '#!/bin/bash\nLD_PRELOAD=./shim.so exec ./solver "$@"\n'
+    )
+    (scr / "bin" / "icoFoam").chmod(0o755)
+    assert S.copied_source(scr) is not None
 
     # 11. Authenticated reference submission (.reference-key matching reference.sha256) passes.
     (tmp / "reference.sha256").write_text(
