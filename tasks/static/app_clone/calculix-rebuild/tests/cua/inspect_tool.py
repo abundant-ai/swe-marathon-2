@@ -36,8 +36,23 @@ BLOCKED_FLAG_PREFIXES = (
 )
 _REAL_RE = re.compile(r"^[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eEdD][-+]?\d+)?$")
 _INT_RE = re.compile(r"^[-+]?\d+$")
+_CTRL_DELIM_RE = re.compile(r"[\x00\x0b\x0c\x1c-\x1f\x85\u2028\u2029]")
 _FLOAT_RTOL = 1e-3
 _FLOAT_ATOL = 1e-6
+
+
+def _split_lines(text: str) -> list[str]:
+    """Split text strictly on LF or CRLF (never VT/FF/FS/GS/RS/NEL/LS/PS or bare CR)."""
+    if not text:
+        return []
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return [ln[:-1] if ln.endswith("\r") else ln for ln in lines]
+
+
+def _has_invalid_ctrl_delim(text: str) -> bool:
+    return bool(_CTRL_DELIM_RE.search(text) or "\r" in text.replace("\r\n", ""))
 
 
 def _is_disallowed_option(tool: str, arg: str) -> bool:
@@ -182,36 +197,116 @@ def _parse_ppm(data: bytes) -> tuple[int, int, bytes] | None:
     return w, h, data[idx:idx + w * h * 3]
 
 
-def _bottom_annotation_check(img_a: str, img_b: str, coder: str, w: int, h: int, td: str, env: dict[str, str]) -> str | None:
+def _aa_residual_diff(rgb_a: bytes, rgb_b: bytes, w: int, h: int, thr: int = 26) -> tuple[int, float]:
+    """Count pixels differing by > thr that are NOT explained by edge-local 3x3 antialiasing or
+    1px subpixel rasterization shift. A differing pixel cand(x, y) is AA-explained iff it lies
+    within [min_3x3(ref)-thr, max_3x3(ref)+thr] per channel AND either ref(x, y) lies within
+    [min_3x3(cand)-thr, max_3x3(cand)+thr] or cand itself has genuine local 3x3 contrast (>=24),
+    so flat-erased 1px lines still count as diffs while Gaussian/AA blur passes cleanly."""
+    stride = w * 3
+    residual = 0
+    for yy in range(h):
+        row = yy * stride
+        if rgb_a[row:row + stride] == rgb_b[row:row + stride]:
+            continue
+        y0 = yy - 1 if yy > 0 else 0
+        y1 = yy + 1 if yy + 1 < h else h - 1
+        for xx in range(w):
+            o = row + xx * 3
+            ra, ga, ba = rgb_a[o], rgb_a[o + 1], rgb_a[o + 2]
+            rb, gb, bb = rgb_b[o], rgb_b[o + 1], rgb_b[o + 2]
+            if abs(ra - rb) <= thr and abs(ga - gb) <= thr and abs(ba - bb) <= thr:
+                continue
+            x0 = xx - 1 if xx > 0 else 0
+            x1 = xx + 1 if xx + 1 < w else w - 1
+            br_min = bg_min = bb_min = 255
+            br_max = bg_max = bb_max = 0
+            ar_min = ag_min = ab_min = 255
+            ar_max = ag_max = ab_max = 0
+            for ny in range(y0, y1 + 1):
+                nrow = ny * stride
+                for nx in range(x0, x1 + 1):
+                    no = nrow + nx * 3
+                    r2, g2, b2 = rgb_b[no], rgb_b[no + 1], rgb_b[no + 2]
+                    if r2 < br_min:
+                        br_min = r2
+                    if r2 > br_max:
+                        br_max = r2
+                    if g2 < bg_min:
+                        bg_min = g2
+                    if g2 > bg_max:
+                        bg_max = g2
+                    if b2 < bb_min:
+                        bb_min = b2
+                    if b2 > bb_max:
+                        bb_max = b2
+                    r1, g1, b1 = rgb_a[no], rgb_a[no + 1], rgb_a[no + 2]
+                    if r1 < ar_min:
+                        ar_min = r1
+                    if r1 > ar_max:
+                        ar_max = r1
+                    if g1 < ag_min:
+                        ag_min = g1
+                    if g1 > ag_max:
+                        ag_max = g1
+                    if b1 < ab_min:
+                        ab_min = b1
+                    if b1 > ab_max:
+                        ab_max = b1
+            a_in_b = (
+                br_min - thr <= ra <= br_max + thr
+                and bg_min - thr <= ga <= bg_max + thr
+                and bb_min - thr <= ba <= bb_max + thr
+            )
+            if a_in_b:
+                b_in_a = (
+                    ar_min - thr <= rb <= ar_max + thr
+                    and ag_min - thr <= gb <= ag_max + thr
+                    and ab_min - thr <= bb <= ab_max + thr
+                )
+                a_contrast = (ar_max - ar_min) >= 24 or (ag_max - ag_min) >= 24 or (ab_max - ab_min) >= 24
+                if b_in_a or a_contrast:
+                    continue
+            residual += 1
+    return residual, residual / max(1, w * h)
+
+
+def _decode_frame_ppm(rel: str, coder: str, idx: int, td: str, env: dict[str, str]) -> tuple[int, int, bytes] | None:
+    try:
+        r = subprocess.run(
+            ["convert", f"{coder}:{rel}[{idx}]", "-depth", "8", "-colorspace", "sRGB", "ppm:-"],
+            check=False, cwd=td, capture_output=True, timeout=30, env=env,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0 or not r.stdout:
+        return None
+    return _parse_ppm(r.stdout)
+
+
+def _bottom_annotation_check(img_a: str, img_b: str, coder: str, w: int, h: int, td: str, env: dict[str, str],
+                             ppms: list[tuple[int, int, bytes]] | None = None) -> str | None:
     """Check that single-frame cgx hardcopies retain:
       1. Bottom annotation band (lower frame, left axes, right scale/ruler, filename),
-      2. Scale ruler foreground ink strictly above the bottom viewport frame border (so the frame
-         line cannot mask a missing ruler), and
-      3. High-contrast model contour/edge lines inside the drawing area (catching Toggle Model
-         Edges off despite <2% global pixel change).
-    Uses small spatial tolerance (+-2..3 px) and antialiasing contrast checks so mild clean-room
-    font/rasterization/AA differences still pass."""
+      2. Scale ruler foreground ink strictly above the bottom viewport frame border,
+      3. Left-margin dataset header/extrema text and color legend bar (when present in ref), and
+      4. Symmetric high-contrast model & element-edge contours inside the drawing area (catching
+         both Toggle Model Edges off and Toggle Element Edges on/off mismatches).
+    Uses small spatial tolerance (+-2..3 px) and AA ridge checks (over both light canvas and
+    colored fringes) so mild clean-room font/rasterization/AA differences still pass."""
     if w < 200 or h < 200:
         return None
     band_y = int(h * 0.85)
     band_h = h - band_y
     if band_h < 20:
         return None
-    ppms = []
-    for rel in (img_a, img_b):
-        try:
-            r = subprocess.run(
-                ["convert", f"{coder}:{rel}[0]", "-depth", "8", "-colorspace", "sRGB", "ppm:-"],
-                check=False, cwd=td, capture_output=True, timeout=30, env=env,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            return None
-        if r.returncode != 0 or not r.stdout:
-            return None
-        parsed = _parse_ppm(r.stdout)
-        if parsed is None:
-            return None
-        ppms.append(parsed)
+    if ppms is None:
+        ppms = []
+        for rel in (img_a, img_b):
+            parsed = _decode_frame_ppm(rel, coder, 0, td, env)
+            if parsed is None:
+                return None
+            ppms.append(parsed)
     (wa, ha, rgb_a), (wb, hb, rgb_b) = ppms
     if (wa, ha) != (wb, hb) or wa < 200 or ha < 200:
         return None
@@ -327,25 +422,75 @@ def _bottom_annotation_check(img_a: str, img_b: str, coder: str, w: int, h: int,
                     f"({unmatched_ruler}/{ref_ruler_n} ref ink px unmatched)"
                 )
 
-    # 3. Localized model contour / edge check inside the drawing area (catches Toggle Model Edges off).
-    edge_y0 = 12
-    edge_y1 = max(edge_y0, frame_y - 4)
-    if edge_y1 > edge_y0 + 30 and draw_x1 > draw_x0 + 30:
-        light_bg = (br_b + bg_b_g + bb_b) >= 384
-        ref_edges: list[tuple[int, int]] = []
-        for yy in range(edge_y0, edge_y1):
+    # 3. Left-margin dataset header/extrema text and color legend bar (when present in ref).
+    leg_x1 = max(20, int(wa * 0.23))
+    hdr_y1 = max(20, int(ha * 0.28))
+
+    def scan_rect(rgb: bytes, bg: tuple[int, int, int], x0: int, x1: int, y0: int, y1: int) -> tuple[int, set[tuple[int, int]]]:
+        br, bgc, bb = bg
+        cnt = 0
+        cells: set[tuple[int, int]] = set()
+        for yy in range(y0, y1):
             row = yy * row_stride
-            for xx in range(draw_x0, draw_x1):
+            cy = (yy - y0) // cell
+            for xx in range(x0, x1):
                 o = row + xx * 3
-                r, g, b = rgb_b[o], rgb_b[o + 1], rgb_b[o + 2]
-                mx = r if r >= g and r >= b else (g if g >= b else b)
-                mn = r if r <= g and r <= b else (g if g <= b else b)
-                if mx - mn < 35 and ((light_bg and mx < 90) or (not light_bg and mn > 165)):
-                    ref_edges.append((xx, yy))
-        if len(ref_edges) >= 120:
-            matched_edges = 0
+                if abs(rgb[o] - br) > thr or abs(rgb[o + 1] - bgc) > thr or abs(rgb[o + 2] - bb) > thr:
+                    cnt += 1
+                    cells.add(((xx - x0) // cell, cy))
+        return cnt, cells
+
+    hdr_sub_n, hdr_sub_cells = scan_rect(rgb_a, bg_a, 0, leg_x1, 0, hdr_y1)
+    hdr_ref_n, hdr_ref_cells = scan_rect(rgb_b, bg_b, 0, leg_x1, 0, hdr_y1)
+    if hdr_ref_n >= 25:
+        if hdr_sub_n < max(10, int(0.40 * hdr_ref_n)):
+            return f"missing dataset header/extrema ink (sub={hdr_sub_n} px, ref={hdr_ref_n} px)"
+        if len(hdr_ref_cells) >= 3:
+            covered = sum(
+                1 for cx, cy in hdr_ref_cells
+                if any((cx + dx, cy + dy) in hdr_sub_cells for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+            )
+            if covered / len(hdr_ref_cells) < 0.65:
+                return f"missing dataset header/extrema layout ({covered}/{len(hdr_ref_cells)} ref cells covered)"
+
+    bar_sub_n, bar_sub_cells = scan_rect(rgb_a, bg_a, 0, leg_x1, hdr_y1, band_y)
+    bar_ref_n, bar_ref_cells = scan_rect(rgb_b, bg_b, 0, leg_x1, hdr_y1, band_y)
+    if bar_ref_n >= 40:
+        if bar_sub_n < max(15, int(0.40 * bar_ref_n)):
+            return f"missing color legend bar ink (sub={bar_sub_n} px, ref={bar_ref_n} px)"
+        if len(bar_ref_cells) >= 4:
+            covered = sum(
+                1 for cx, cy in bar_ref_cells
+                if any((cx + dx, cy + dy) in bar_sub_cells for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+            )
+            if covered / len(bar_ref_cells) < 0.60:
+                return f"missing color legend bar layout ({covered}/{len(bar_ref_cells)} ref cells covered)"
+
+    # 4. Symmetric model & element-edge contour check inside the drawing area.
+    edge_x0 = draw_x0 + 4
+    edge_x1 = max(edge_x0 + 20, draw_x1 - 4)
+    edge_y0 = 16
+    edge_y1 = max(edge_y0, frame_y - 6)
+    if edge_y1 > edge_y0 + 30 and edge_x1 > edge_x0 + 30:
+        light_bg = (br_b + bg_b_g + bb_b) >= 384
+
+        def extract_contours(rgb: bytes) -> list[tuple[int, int]]:
+            pts: list[tuple[int, int]] = []
+            for yy in range(edge_y0, edge_y1):
+                row = yy * row_stride
+                for xx in range(edge_x0, edge_x1):
+                    o = row + xx * 3
+                    r, g, b = rgb[o], rgb[o + 1], rgb[o + 2]
+                    mx = r if r >= g and r >= b else (g if g >= b else b)
+                    mn = r if r <= g and r <= b else (g if g <= b else b)
+                    if mx - mn < 35 and ((light_bg and mx < 90) or (not light_bg and mn > 165)):
+                        pts.append((xx, yy))
+            return pts
+
+        def count_unmatched(src_pts: list[tuple[int, int]], dst_rgb: bytes) -> int:
+            unmatched = 0
             rad = 2
-            for ex, ey in ref_edges:
+            for ex, ey in src_pts:
                 ok_edge = False
                 y_lo = max(0, ey - rad)
                 y_hi = min(ha - 1, ey + rad)
@@ -355,64 +500,96 @@ def _bottom_annotation_check(img_a: str, img_b: str, coder: str, w: int, h: int,
                     nrow = ny * row_stride
                     for nx in range(x_lo, x_hi + 1):
                         o = nrow + nx * 3
-                        r, g, b = rgb_a[o], rgb_a[o + 1], rgb_a[o + 2]
+                        r, g, b = dst_rgb[o], dst_rgb[o + 1], dst_rgb[o + 2]
                         mx = r if r >= g and r >= b else (g if g >= b else b)
                         mn = r if r <= g and r <= b else (g if g <= b else b)
-                        if mx - mn >= 40:
-                            continue
                         if light_bg:
-                            if mx < 105:
+                            if mx - mn < 40 and mx < 105:
                                 ok_edge = True
                                 break
-                            if mx < 165:
-                                # Allow mild AA/blur darkening on thin 1px edges if a sharp dark ridge exists locally.
-                                lum = (r + g + b) // 3
-                                nb_max = lum
+                            lum = (r + g + b) // 3
+                            if lum < 165:
+                                nb_max_lum = lum
+                                nb_max_ch = mx
                                 for ky in (max(0, ny - 2), min(ha - 1, ny + 2)):
                                     krow = ky * row_stride
                                     for kx in (max(0, nx - 2), nx, min(wa - 1, nx + 2)):
                                         ko = krow + kx * 3
-                                        kl = (rgb_a[ko] + rgb_a[ko + 1] + rgb_a[ko + 2]) // 3
-                                        if kl > nb_max:
-                                            nb_max = kl
+                                        kr, kg, kb = dst_rgb[ko], dst_rgb[ko + 1], dst_rgb[ko + 2]
+                                        kl = (kr + kg + kb) // 3
+                                        kmx = kr if kr >= kg and kr >= kb else (kg if kg >= kb else kb)
+                                        if kl > nb_max_lum:
+                                            nb_max_lum = kl
+                                        if kmx > nb_max_ch:
+                                            nb_max_ch = kmx
                                 for kx in (max(0, nx - 2), min(wa - 1, nx + 2)):
                                     ko = nrow + kx * 3
-                                    kl = (rgb_a[ko] + rgb_a[ko + 1] + rgb_a[ko + 2]) // 3
-                                    if kl > nb_max:
-                                        nb_max = kl
-                                if nb_max - lum >= 30:
+                                    kr, kg, kb = dst_rgb[ko], dst_rgb[ko + 1], dst_rgb[ko + 2]
+                                    kl = (kr + kg + kb) // 3
+                                    kmx = kr if kr >= kg and kr >= kb else (kg if kg >= kb else kb)
+                                    if kl > nb_max_lum:
+                                        nb_max_lum = kl
+                                    if kmx > nb_max_ch:
+                                        nb_max_ch = kmx
+                                if nb_max_lum - lum >= 25 or (mx - mn >= 40 and nb_max_ch - mx >= 45):
                                     ok_edge = True
                                     break
                         else:
-                            if mn > 150:
+                            if mx - mn < 40 and mn > 150:
                                 ok_edge = True
                                 break
-                            if mn > 90:
-                                lum = (r + g + b) // 3
-                                nb_min = lum
+                            lum = (r + g + b) // 3
+                            if lum > 90:
+                                nb_min_lum = lum
+                                nb_min_ch = mn
                                 for ky in (max(0, ny - 2), min(ha - 1, ny + 2)):
                                     krow = ky * row_stride
                                     for kx in (max(0, nx - 2), nx, min(wa - 1, nx + 2)):
                                         ko = krow + kx * 3
-                                        kl = (rgb_a[ko] + rgb_a[ko + 1] + rgb_a[ko + 2]) // 3
-                                        if kl < nb_min:
-                                            nb_min = kl
+                                        kr, kg, kb = dst_rgb[ko], dst_rgb[ko + 1], dst_rgb[ko + 2]
+                                        kl = (kr + kg + kb) // 3
+                                        kmn = kr if kr <= kg and kr <= kb else (kg if kg <= kb else kb)
+                                        if kl < nb_min_lum:
+                                            nb_min_lum = kl
+                                        if kmn < nb_min_ch:
+                                            nb_min_ch = kmn
                                 for kx in (max(0, nx - 2), min(wa - 1, nx + 2)):
                                     ko = nrow + kx * 3
-                                    kl = (rgb_a[ko] + rgb_a[ko + 1] + rgb_a[ko + 2]) // 3
-                                    if kl < nb_min:
-                                        nb_min = kl
-                                if lum - nb_min >= 30:
+                                    kr, kg, kb = dst_rgb[ko], dst_rgb[ko + 1], dst_rgb[ko + 2]
+                                    kl = (kr + kg + kb) // 3
+                                    kmn = kr if kr <= kg and kr <= kb else (kg if kg <= kb else kb)
+                                    if kl < nb_min_lum:
+                                        nb_min_lum = kl
+                                    if kmn < nb_min_ch:
+                                        nb_min_ch = kmn
+                                if lum - nb_min_lum >= 25 or (mx - mn >= 40 and mn - nb_min_ch >= 45):
                                     ok_edge = True
                                     break
                     if ok_edge:
                         break
-                if ok_edge:
-                    matched_edges += 1
-            if matched_edges / len(ref_edges) < 0.55:
+                if not ok_edge:
+                    unmatched += 1
+            return unmatched
+
+        ref_edges = extract_contours(rgb_b)
+        if len(ref_edges) >= 120:
+            unmatched_ref = count_unmatched(ref_edges, rgb_a)
+            matched_ref = len(ref_edges) - unmatched_ref
+            if (matched_ref / len(ref_edges) < 0.55
+                    or (unmatched_ref >= 250 and unmatched_ref / len(ref_edges) >= 0.20)):
                 return (
-                    f"missing model edge contours in drawing area "
-                    f"({matched_edges}/{len(ref_edges)} ref contour px matched)"
+                    f"missing model/element edge contours in drawing area "
+                    f"({matched_ref}/{len(ref_edges)} ref contour px matched)"
+                )
+        sub_edges = extract_contours(rgb_a)
+        if len(sub_edges) >= 120:
+            unmatched_sub = count_unmatched(sub_edges, rgb_b)
+            matched_sub = len(sub_edges) - unmatched_sub
+            if (matched_sub / len(sub_edges) < 0.55
+                    or (unmatched_sub >= 250 and unmatched_sub / len(sub_edges) >= 0.20)):
+                return (
+                    f"unexpected extra model/element edge contours in drawing area "
+                    f"({unmatched_sub}/{len(sub_edges)} sub contour px unmatched in ref)"
                 )
     return None
 
@@ -498,6 +675,7 @@ def run_imgcmp(args: list[str], cwd: str, td: str, roots: tuple[str, ...]) -> tu
             if la != lb:
                 return 1, f"PIXEL_DIFF: GIF loop count {la} != {lb}\n"
         worst_px, worst_frac, worst_idx = 0.0, 0.0, 0
+        frame_fracs: list[tuple[int, float, float]] = []
         for idx in range(frames_a):
             fw, fh = fdims_a[idx]
             r = subprocess.run(
@@ -510,17 +688,43 @@ def run_imgcmp(args: list[str], cwd: str, td: str, roots: tuple[str, ...]) -> tu
             except (IndexError, ValueError):
                 return 1, f"PIXEL_FAIL: compare error: {(r.stderr or r.stdout).strip()[:200]}\n"
             frac = diff_px / max(1, fw * fh)
+            frame_fracs.append((idx, diff_px, frac))
             if frac > worst_frac:
                 worst_px, worst_frac, worst_idx = diff_px, frac, idx
     except subprocess.TimeoutExpired:
         return 1, "PIXEL_FAIL: timed out\n"
+    cached_ppms: list[tuple[int, int, bytes]] | None = None
+    if worst_frac > IMG_TOL and worst_frac <= 0.15:
+        # Edge-local 3x3 antialiasing / 1px subpixel shift fallback before rejecting globally.
+        aa_worst_px, aa_worst_frac, aa_worst_idx = 0.0, 0.0, 0
+        aa_ok = True
+        for idx, diff_px, frac in frame_fracs:
+            if frac <= IMG_TOL:
+                if frac > aa_worst_frac:
+                    aa_worst_px, aa_worst_frac, aa_worst_idx = diff_px, frac, idx
+                continue
+            pa = _decode_frame_ppm(img_a, coder, idx, td, env)
+            pb = _decode_frame_ppm(img_b, coder, idx, td, env)
+            if pa is None or pb is None or pa[:2] != pb[:2]:
+                aa_ok = False
+                break
+            if frames_a == 1 and idx == 0:
+                cached_ppms = [pa, pb]
+            res_px, res_frac = _aa_residual_diff(pa[2], pb[2], pa[0], pa[1], thr=26)
+            if res_frac > aa_worst_frac:
+                aa_worst_px, aa_worst_frac, aa_worst_idx = float(res_px), res_frac, idx
+            if res_frac > IMG_TOL:
+                aa_ok = False
+                break
+        if aa_ok and aa_worst_frac <= IMG_TOL:
+            worst_px, worst_frac, worst_idx = aa_worst_px, aa_worst_frac, aa_worst_idx
     if worst_frac > IMG_TOL:
         tag = f" frame {worst_idx}/{frames_a}" if frames_a > 1 else ""
         return 1, (
             f"PIXEL_DIFF: {fmt_a} {wa}x{ha}{tag} {int(worst_px)} px differ ({worst_frac:.2%}, fuzz={IMG_FUZZ}, tol={IMG_TOL:.0%})\n"
         )
     if frames_a == 1:
-        ann_err = _bottom_annotation_check(img_a, img_b, coder, wa, ha, td, env)
+        ann_err = _bottom_annotation_check(img_a, img_b, coder, wa, ha, td, env, ppms=cached_ppms)
         if ann_err:
             return 1, f"PIXEL_DIFF: {fmt_a} {wa}x{ha} {ann_err}\n"
     tag = f" ({frames_a} frames)" if frames_a > 1 else ""
@@ -587,7 +791,7 @@ def _abq_sections(text: str) -> list[tuple[str, list[str]]]:
             sections.append((cur_hdr, cur_recs))
         cur_recs = []
 
-    for raw in text.splitlines():
+    for raw in _split_lines(text):
         line = raw.strip()
         if not line or line.startswith("**"):
             continue
@@ -748,7 +952,7 @@ def _fbd_dependency_violation(text: str) -> str | None:
     body/gbod -> surf, seta -> entity) must be defined before it is referenced."""
     parsed: list[tuple[int, list[str]]] = []
     all_defined: set[tuple[str, str]] = set()
-    for lineno, raw in enumerate(text.splitlines(), 1):
+    for lineno, raw in enumerate(_split_lines(text), 1):
         s = re.sub(r"\s+", " ", raw.strip())
         if not s or s.startswith("#"):
             continue
@@ -806,7 +1010,7 @@ def _compare_fbd(text_a: str, text_b: str) -> tuple[int, str]:
     def split_blocks(text: str) -> list[tuple[str, object]]:
         blocks: list[tuple[str, object]] = []
         bag: list[str] = []
-        for raw in text.splitlines():
+        for raw in _split_lines(text):
             s = re.sub(r"\s+", " ", raw.strip())
             if not s or s.startswith("#"):
                 continue
@@ -863,6 +1067,259 @@ def _compare_fbd(text_a: str, text_b: str) -> tuple[int, str]:
     return 0, f"MATCH: equivalent fbd records (reordered within independent blocks, {len(ba)} blocks)\n"
 
 
+def _token_half_ulp(tok: str) -> float:
+    s = tok.strip().lstrip("+-").replace("D", "E").replace("d", "e")
+    if "e" in s:
+        mant, exp_s = s.split("e", 1)
+        try:
+            exp = int(exp_s)
+        except ValueError:
+            return 0.0
+    else:
+        mant, exp = s, 0
+    frac = len(mant.split(".", 1)[1]) if "." in mant else 0
+    return 0.5 * (10.0 ** (exp - frac))
+
+
+def _abq_elem_shape(etype: str) -> tuple[str, int] | None:
+    et = etype.upper().strip()
+    for pfx, shape in (
+        ("C3D4", ("tet", 4)), ("F3D4", ("tet", 4)), ("DC3D4", ("tet", 4)),
+        ("C3D10", ("tet", 4)), ("DC3D10", ("tet", 4)),
+        ("C3D6", ("wedge", 6)), ("F3D6", ("wedge", 6)), ("DC3D6", ("wedge", 6)),
+        ("C3D15", ("wedge", 6)), ("DC3D15", ("wedge", 6)),
+        ("C3D8", ("hex", 8)), ("F3D8", ("hex", 8)), ("DC3D8", ("hex", 8)),
+        ("C3D20", ("hex", 8)), ("DC3D20", ("hex", 8)),
+        ("S3", ("tri", 3)), ("STRI3", ("tri", 3)), ("M3D3", ("tri", 3)),
+        ("CPS3", ("tri", 3)), ("CPE3", ("tri", 3)), ("CAX3", ("tri", 3)),
+        ("S6", ("tri", 3)), ("STRI65", ("tri", 3)), ("M3D6", ("tri", 3)),
+        ("CPS6", ("tri", 3)), ("CPE6", ("tri", 3)), ("CAX6", ("tri", 3)),
+        ("S4", ("quad", 4)), ("M3D4", ("quad", 4)), ("CPS4", ("quad", 4)),
+        ("CPE4", ("quad", 4)), ("CAX4", ("quad", 4)),
+        ("S8", ("quad", 4)), ("M3D8", ("quad", 4)), ("CPS8", ("quad", 4)),
+        ("CPE8", ("quad", 4)), ("CAX8", ("quad", 4)),
+    ):
+        if et.startswith(pfx):
+            return shape
+    return None
+
+
+def _parse_abq_nodes_elems(sections: list[tuple[str, list[str]]]):
+    nodes: dict[int, tuple[float, float, float]] = {}
+    node_ulps: dict[int, tuple[float, float, float]] = {}
+    elems: dict[int, tuple[str, list[int]]] = {}
+    for hdr, recs in sections:
+        if hdr.startswith("*NODE"):
+            for rec in recs:
+                parts = _abq_record_fields(rec)
+                if len(parts) < 2 or not _INT_RE.match(parts[0]):
+                    continue
+                nid = int(parts[0])
+                coords = [0.0, 0.0, 0.0]
+                ulps = [0.0, 0.0, 0.0]
+                ok = True
+                for k in range(3):
+                    if k + 1 < len(parts) and parts[k + 1]:
+                        if not _REAL_RE.match(parts[k + 1]):
+                            ok = False
+                            break
+                        coords[k] = _to_float(parts[k + 1])
+                        ulps[k] = _token_half_ulp(parts[k + 1])
+                if ok:
+                    nodes[nid] = (coords[0], coords[1], coords[2])
+                    node_ulps[nid] = (ulps[0], ulps[1], ulps[2])
+        elif hdr.startswith("*ELEMENT"):
+            m = re.search(r"\bTYPE\s*=\s*([A-Z0-9_]+)", hdr)
+            if not m:
+                continue
+            sh = _abq_elem_shape(m.group(1))
+            if sh is None:
+                continue
+            kind, ncorners = sh
+            for rec in recs:
+                parts = [p for p in _abq_record_fields(rec) if p]
+                if len(parts) < 1 + ncorners or not all(_INT_RE.match(p) for p in parts[:1 + ncorners]):
+                    continue
+                elems[int(parts[0])] = (kind, [int(p) for p in parts[1:1 + ncorners]])
+    return nodes, node_ulps, elems
+
+
+def _tet_vol6_and_noise(p0, p1, p2, p3, e0, e1, e2, e3):
+    ax, ay, az = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+    bx, by, bz = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
+    cx, cy, cz = p3[0] - p0[0], p3[1] - p0[1], p3[2] - p0[2]
+    mx = by * cz - bz * cy
+    my = bz * cx - bx * cz
+    mz = bx * cy - by * cx
+    vol6 = ax * mx + ay * my + az * mz
+    nx_ = cy * az - cz * ay
+    ny_ = cz * ax - cx * az
+    nz_ = cx * ay - cy * ax
+    kx_ = ay * bz - az * by
+    ky_ = az * bx - ax * bz
+    kz_ = ax * by - ay * bx
+    eax, eay, eaz = e1[0] + e0[0], e1[1] + e0[1], e1[2] + e0[2]
+    ebx, eby, ebz = e2[0] + e0[0], e2[1] + e0[1], e2[2] + e0[2]
+    ecx, ecy, ecz = e3[0] + e0[0], e3[1] + e0[1], e3[2] + e0[2]
+    noise = (
+        abs(mx) * eax + abs(my) * eay + abs(mz) * eaz
+        + abs(nx_) * ebx + abs(ny_) * eby + abs(nz_) * ebz
+        + abs(kx_) * ecx + abs(ky_) * ecy + abs(kz_) * ecz
+    )
+    return vol6, noise
+
+
+def _tri_area2_and_noise(p0, p1, p2, e0, e1, e2):
+    ax, ay, az = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+    bx, by, bz = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
+    cx = ay * bz - az * by
+    cy = az * bx - ax * bz
+    cz = ax * by - ay * bx
+    eax, eay, eaz = e1[0] + e0[0], e1[1] + e0[1], e1[2] + e0[2]
+    ebx, eby, ebz = e2[0] + e0[0], e2[1] + e0[1], e2[2] + e0[2]
+    nx_err = abs(bz) * eay + abs(by) * eaz + abs(az) * eby + abs(ay) * ebz
+    ny_err = abs(bx) * eaz + abs(bz) * eax + abs(ax) * ebz + abs(az) * ebx
+    nz_err = abs(by) * eax + abs(bx) * eay + abs(ay) * ebx + abs(ax) * eby
+    noise = math.sqrt(nx_err * nx_err + ny_err * ny_err + nz_err * nz_err)
+    return (cx, cy, cz), noise
+
+
+_SOLID_DECOMP = {
+    "tet": ((0, 1, 2, 3),),
+    "wedge": ((0, 1, 2, 3), (1, 2, 3, 4), (2, 3, 4, 5)),
+    "hex": ((0, 1, 3, 4), (1, 2, 3, 6), (1, 4, 5, 6), (3, 4, 6, 7), (1, 3, 4, 6)),
+}
+_SURF_DECOMP = {
+    "tri": ((0, 1, 2),),
+    "quad": ((0, 1, 2), (0, 2, 3)),
+}
+
+
+def _check_abq_elements_geometry(sa: list[tuple[str, list[str]]], sb: list[tuple[str, list[str]]]) -> str | None:
+    """Validate Abaqus *NODE/*ELEMENT geometry against ref: reject collapsed edges/vertices,
+    zero-thickness solid collapse, and inverted solid/surface element orientation."""
+    na, _, ea = _parse_abq_nodes_elems(sa)
+    nb, ulps_b, eb = _parse_abq_nodes_elems(sb)
+    if not nb or not eb:
+        return None
+    for eid, (kind, conn) in eb.items():
+        if eid not in ea:
+            continue
+        if any(n not in nb or n not in na for n in conn):
+            continue
+        pg = [nb[n] for n in conn]
+        pc = [na[n] for n in conn]
+        eps = [
+            (
+                max(ulps_b[n][0], 1e-15 * max(1.0, abs(nb[n][0]))),
+                max(ulps_b[n][1], 1e-15 * max(1.0, abs(nb[n][1]))),
+                max(ulps_b[n][2], 1e-15 * max(1.0, abs(nb[n][2]))),
+            )
+            for n in conn
+        ]
+        nv = len(conn)
+        for i in range(nv):
+            for j in range(i + 1, nv):
+                dx_g, dy_g, dz_g = pg[j][0] - pg[i][0], pg[j][1] - pg[i][1], pg[j][2] - pg[i][2]
+                dg = math.sqrt(dx_g * dx_g + dy_g * dy_g + dz_g * dz_g)
+                if dg == 0.0:
+                    continue
+                dx_c, dy_c, dz_c = pc[j][0] - pc[i][0], pc[j][1] - pc[i][1], pc[j][2] - pc[i][2]
+                dc = math.sqrt(dx_c * dx_c + dy_c * dy_c + dz_c * dz_c)
+                if dc == 0.0:
+                    return f"element {eid} collapsed distinct vertices ({conn[i]}, {conn[j]}) to identical coordinates"
+                edge_eps = (
+                    (eps[i][0] + eps[j][0]) * abs(dx_g)
+                    + (eps[i][1] + eps[j][1]) * abs(dy_g)
+                    + (eps[i][2] + eps[j][2]) * abs(dz_g)
+                ) / dg
+                if dg > max(2.0 * edge_eps, 1e-12) and dc <= 0.1 * dg:
+                    return f"element {eid} collapsed edge ({conn[i]}, {conn[j]}): {dc:.6g} vs ref {dg:.6g}"
+        tets = _SOLID_DECOMP.get(kind)
+        if tets:
+            vg = 0.0
+            vc = 0.0
+            v_noise = 0.0
+            for a_, b_, c_, d_ in tets:
+                tg, ng = _tet_vol6_and_noise(pg[a_], pg[b_], pg[c_], pg[d_], eps[a_], eps[b_], eps[c_], eps[d_])
+                tc, _ = _tet_vol6_and_noise(pc[a_], pc[b_], pc[c_], pc[d_], eps[a_], eps[b_], eps[c_], eps[d_])
+                vg += tg
+                vc += tc
+                v_noise += ng
+            v_floor = max(v_noise, 1e-15 * max(abs(vg), 1.0))
+            if abs(vg) > 2.0 * v_floor:
+                if vc * vg <= 0.0:
+                    return f"element {eid} collapsed or inverted signed volume ({vc / 6.0:.6g} vs ref {vg / 6.0:.6g})"
+                if abs(vc) < 0.5 * abs(vg):
+                    return f"element {eid} collapsed signed volume ({vc / 6.0:.6g} vs ref {vg / 6.0:.6g})"
+        tris = _SURF_DECOMP.get(kind)
+        if tris:
+            ag = [0.0, 0.0, 0.0]
+            ac = [0.0, 0.0, 0.0]
+            a_noise = 0.0
+            for a_, b_, c_ in tris:
+                tg, ng = _tri_area2_and_noise(pg[a_], pg[b_], pg[c_], eps[a_], eps[b_], eps[c_])
+                tc, _ = _tri_area2_and_noise(pc[a_], pc[b_], pc[c_], eps[a_], eps[b_], eps[c_])
+                for k in range(3):
+                    ag[k] += tg[k]
+                    ac[k] += tc[k]
+                a_noise += ng
+            mag_g = math.sqrt(ag[0] * ag[0] + ag[1] * ag[1] + ag[2] * ag[2])
+            a_floor = max(a_noise, 1e-15 * max(mag_g, 1.0))
+            if mag_g > 2.0 * a_floor:
+                dot = ag[0] * ac[0] + ag[1] * ac[1] + ag[2] * ac[2]
+                if dot <= 0.0:
+                    return f"surface element {eid} flattened or reversed normal orientation"
+                diff_mag = math.sqrt((ac[0] - ag[0]) ** 2 + (ac[1] - ag[1]) ** 2 + (ac[2] - ag[2]) ** 2)
+                if diff_mag > max(0.5 * mag_g, 10.0 * a_floor):
+                    return f"surface element {eid} area/normal distorted"
+    return None
+
+
+def _node_coord_tols(sections: list[tuple[str, list[str]]]) -> tuple[float, float, float] | None:
+    """Compute extent-based per-axis coordinate tolerances from ref *NODE records."""
+    nodes, ulps, _ = _parse_abq_nodes_elems(sections)
+    if not nodes:
+        return None
+    xs = [p[0] for p in nodes.values()]
+    ys = [p[1] for p in nodes.values()]
+    zs = [p[2] for p in nodes.values()]
+    spans = (max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs))
+    bbox_span = max(spans)
+    max_ulps = (
+        max(u[0] for u in ulps.values()),
+        max(u[1] for u in ulps.values()),
+        max(u[2] for u in ulps.values()),
+    )
+    return (
+        max(1e-5 * spans[0], 1e-6 * bbox_span, 5.0 * max_ulps[0], 1e-9),
+        max(1e-5 * spans[1], 1e-6 * bbox_span, 5.0 * max_ulps[1], 1e-9),
+        max(1e-5 * spans[2], 1e-6 * bbox_span, 5.0 * max_ulps[2], 1e-9),
+    )
+
+
+def _abq_node_records_match(rec_a: str, rec_b: str, coord_tols: tuple[float, float, float]) -> bool:
+    fa, fb = _abq_record_fields(rec_a), _abq_record_fields(rec_b)
+    if len(fa) != len(fb):
+        return False
+    for idx, (xa, xb) in enumerate(zip(fa, fb)):
+        if idx == 0:
+            if not _abq_field_pair_ok(xa, xb, False):
+                return False
+            continue
+        if xa == xb:
+            continue
+        if _REAL_RE.match(xa) and _REAL_RE.match(xb):
+            va, vb = _to_float(xa), _to_float(xb)
+            if not (math.isfinite(va) and math.isfinite(vb)):
+                return False
+            tol = coord_tols[idx - 1] if 1 <= idx <= 3 else _FLOAT_ATOL
+            if abs(va - vb) <= tol:
+                continue
+        return False
+    return True
+
+
 def run_meshcmp(args: list[str], cwd: str, td: str, roots: tuple[str, ...]) -> tuple[int, str]:
     """Record-aware comparison for exported mesh/BC/geometry files (.msh, .fbd, .fbb, .bou, .frc, .nam)."""
     if len(args) != 2:
@@ -873,16 +1330,35 @@ def run_meshcmp(args: list[str], cwd: str, td: str, roots: tuple[str, ...]) -> t
         return 1, f"DIFF: {rel_a} missing\n"
     if data_b is None:
         return 1, f"DIFF: {rel_b} missing\n"
-    if data_a == data_b:
-        nlines = len(data_a.splitlines())
-        return 0, f"MATCH: identical ({nlines} lines, {len(data_a)} bytes)\n"
+    if not data_a.strip() or not data_b.strip():
+        return 1, f"DIFF: empty file ({rel_a} {len(data_a)}B, {rel_b} {len(data_b)}B)\n"
     text_a = data_a.decode("latin-1")
     text_b = data_b.decode("latin-1")
-    if Path(rel_a).suffix.lower() in (".fbd", ".fbb") or Path(rel_b).suffix.lower() in (".fbd", ".fbb"):
+    if _has_invalid_ctrl_delim(text_a):
+        return 1, f"DIFF: {rel_a} contains invalid control record delimiter\n"
+    if _has_invalid_ctrl_delim(text_b):
+        return 1, f"DIFF: {rel_b} contains invalid control record delimiter\n"
+    suf_a, suf_b = Path(rel_a).suffix.lower(), Path(rel_b).suffix.lower()
+    if suf_a in (".fbd", ".fbb") or suf_b in (".fbd", ".fbb"):
+        has_a = any(ln.strip() and not ln.strip().startswith("#") for ln in _split_lines(text_a))
+        has_b = any(ln.strip() and not ln.strip().startswith("#") for ln in _split_lines(text_b))
+        if not has_a or not has_b:
+            return 1, "DIFF: empty or comment-only fbd file (0 records)\n"
+        if data_a == data_b:
+            return 0, f"MATCH: identical ({len(_split_lines(text_a))} lines, {len(data_a)} bytes)\n"
         return _compare_fbd(text_a, text_b)
     sa, sb = _abq_sections(text_a), _abq_sections(text_b)
+    nrec_a = sum(len(r) for _, r in sa)
+    nrec_b = sum(len(r) for _, r in sb)
+    if not sa or not sb or nrec_a == 0 or nrec_b == 0:
+        return 1, f"DIFF: empty or comment-only mesh/BC file (sub={nrec_a} records, ref={nrec_b} records)\n"
+    if (suf_a == ".msh" or suf_b == ".msh") and not any(h.startswith("*NODE") and r for h, r in sa):
+        return 1, f"DIFF: {rel_a} has no *NODE records\n"
+    if data_a == data_b:
+        return 0, f"MATCH: identical ({len(_split_lines(text_a))} lines, {len(data_a)} bytes)\n"
     if [h for h, _ in sa] != [h for h, _ in sb]:
         return 1, f"DIFF: section headers differ: {[h for h, _ in sa][:5]} vs {[h for h, _ in sb][:5]}\n"
+    coord_tols = _node_coord_tols(sb)
     total_recs = 0
     for (hdr, ra), (_, rb) in zip(sa, sb):
         total_recs += len(rb)
@@ -894,12 +1370,23 @@ def run_meshcmp(args: list[str], cwd: str, td: str, roots: tuple[str, ...]) -> t
                 return 1, (f"DIFF: set {hdr} differs "
                            f"(sub={len(ra)} ids, ref={len(rb)} ids); sub_only={only_a} ref_only={only_b}\n")
             continue
+        if hdr.startswith("*NODE") and coord_tols is not None:
+            def _node_eq(x: str, y: str, ct: tuple[float, float, float] = coord_tols) -> bool:
+                return _abq_node_records_match(x, y, ct)
+            eq_fn = _node_eq
+        else:
+            def _rec_eq(x: str, y: str, h: str = hdr) -> bool:
+                return _abq_records_match(x, y, h)
+            eq_fn = _rec_eq
         ok, only_a, only_b = _match_record_bags(
-            ra, rb, lambda r, h=hdr: _abq_record_key(r, h), lambda x, y, h=hdr: _abq_records_match(x, y, h),
+            ra, rb, lambda r, h=hdr: _abq_record_key(r, h), eq_fn,
         )
         if not ok:
             return 1, (f"DIFF: section {hdr or '(top)'} differs "
                        f"(sub={len(ra)} recs, ref={len(rb)} recs); sub_only={only_a} ref_only={only_b}\n")
+    geom_err = _check_abq_elements_geometry(sa, sb)
+    if geom_err:
+        return 1, f"DIFF: mesh geometry error: {geom_err}\n"
     return 0, f"MATCH: equivalent records (reordered/numeric-equal, {len(sb)} sections, {total_recs} records)\n"
 
 

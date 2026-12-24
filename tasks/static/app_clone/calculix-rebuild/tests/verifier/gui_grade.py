@@ -183,7 +183,7 @@ def _tool(args, cwd, host=True):
     for attempt in range(2):
         try:
             return subprocess.run(args, cwd=cwd, capture_output=True, text=True, errors="replace", timeout=120,
-                                  env={"PATH": "/usr/bin:/bin", "HOME": cwd, "LC_ALL": "C"}, **who)
+                                  env={"PATH": IMG_ENV_PATH, "HOME": cwd, "LC_ALL": "C"}, **who)
         except subprocess.TimeoutExpired:
             pass
         except OSError as e:
@@ -232,47 +232,114 @@ def _parse_ppm(data: bytes):
     return w, h, data[idx:idx + w * h * 3]
 
 
-def _check_bottom_annotations(a: Path, b: Path, coder: str, w: int, h: int, d: str):
-    """Ensure a single-frame cgx hardcopy does not drop bottom-band annotations (filename, scale
-    ruler, lower frame) that sit below the global 2% tolerance. Tolerates font/antialiasing shifts."""
+def _decode_frame_ppm(path: Path, coder: str, idx: int, cwd: str):
+    """Decode one frame of an image file to (w, h, rgb_bytes) via ImageMagick convert, or None."""
+    who = dict(user=IMAGE_UID, group=IMAGE_UID, extra_groups=[]) if IMAGE_UID is not None and os.geteuid() == 0 else {}
+    try:
+        r = subprocess.run(
+            ["convert", f"{coder}:{path}[{idx}]", "-depth", "8", "-colorspace", "sRGB", "ppm:-"],
+            cwd=cwd, capture_output=True, timeout=60,
+            env={"PATH": IMG_ENV_PATH, "HOME": cwd, "LC_ALL": "C"}, **who,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0 or not r.stdout:
+        return None
+    return _parse_ppm(r.stdout)
+
+
+def _aa_residual_diff(rgb_c: bytes, rgb_g: bytes, w: int, h: int, thr: int = 26) -> tuple[int, float]:
+    """Count pixels differing by > thr that are NOT explained by edge-local 3x3 antialiasing or
+    1px subpixel shift (mirroring inspect_tool._aa_residual_diff)."""
+    stride = w * 3
+    residual = 0
+    for yy in range(h):
+        row = yy * stride
+        if rgb_c[row:row + stride] == rgb_g[row:row + stride]:
+            continue
+        y0 = yy - 1 if yy > 0 else 0
+        y1 = yy + 1 if yy + 1 < h else h - 1
+        for xx in range(w):
+            o = row + xx * 3
+            ra, ga, ba = rgb_c[o], rgb_c[o + 1], rgb_c[o + 2]
+            rb, gb, bb = rgb_g[o], rgb_g[o + 1], rgb_g[o + 2]
+            if abs(ra - rb) <= thr and abs(ga - gb) <= thr and abs(ba - bb) <= thr:
+                continue
+            x0 = xx - 1 if xx > 0 else 0
+            x1 = xx + 1 if xx + 1 < w else w - 1
+            br_min = bg_min = bb_min = 255
+            br_max = bg_max = bb_max = 0
+            ar_min = ag_min = ab_min = 255
+            ar_max = ag_max = ab_max = 0
+            for ny in range(y0, y1 + 1):
+                nrow = ny * stride
+                for nx in range(x0, x1 + 1):
+                    no = nrow + nx * 3
+                    r2, g2, b2 = rgb_g[no], rgb_g[no + 1], rgb_g[no + 2]
+                    if r2 < br_min: br_min = r2
+                    if r2 > br_max: br_max = r2
+                    if g2 < bg_min: bg_min = g2
+                    if g2 > bg_max: bg_max = g2
+                    if b2 < bb_min: bb_min = b2
+                    if b2 > bb_max: bb_max = b2
+                    r1, g1, b1 = rgb_c[no], rgb_c[no + 1], rgb_c[no + 2]
+                    if r1 < ar_min: ar_min = r1
+                    if r1 > ar_max: ar_max = r1
+                    if g1 < ag_min: ag_min = g1
+                    if g1 > ag_max: ag_max = g1
+                    if b1 < ab_min: ab_min = b1
+                    if b1 > ab_max: ab_max = b1
+            a_in_b = (
+                br_min - thr <= ra <= br_max + thr
+                and bg_min - thr <= ga <= bg_max + thr
+                and bb_min - thr <= ba <= bb_max + thr
+            )
+            if a_in_b:
+                b_in_a = (
+                    ar_min - thr <= rb <= ar_max + thr
+                    and ag_min - thr <= gb <= ag_max + thr
+                    and ab_min - thr <= bb <= ab_max + thr
+                )
+                a_contrast = (ar_max - ar_min) >= 24 or (ag_max - ag_min) >= 24 or (ab_max - ab_min) >= 24
+                if b_in_a or a_contrast:
+                    continue
+            residual += 1
+    return residual, residual / max(1, w * h)
+
+
+def _check_bottom_annotations(a: Path, b: Path, coder: str, w: int, h: int, d: str,
+                              ppms=None):
+    """Ensure a single-frame cgx hardcopy does not drop localized features below the global 2%
+    tolerance: bottom-band annotations, scale ruler above bottom frame, left-margin dataset
+    header/extrema and legend bar, and symmetric model/element-edge contours."""
     if w < 200 or h < 200 or w > 1200:
         return None
     band_y = int(h * 0.85)
     band_h = h - band_y
     if band_h < 20:
         return None
-    crop = f"{w}x{band_h}+0+{band_y}"
-    who = dict(user=IMAGE_UID, group=IMAGE_UID, extra_groups=[]) if IMAGE_UID is not None and os.geteuid() == 0 else {}
-    ppms = []
-    for p in (a, b):
-        try:
-            r = subprocess.run(
-                ["convert", f"{coder}:{p}[0]", "-crop", crop, "+repage", "-depth", "8", "-colorspace", "sRGB", "ppm:-"],
-                cwd=d, capture_output=True, timeout=60,
-                env={"PATH": "/usr/bin:/bin", "HOME": d, "LC_ALL": "C"}, **who,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            return None
-        if r.returncode != 0 or not r.stdout:
-            return None
-        parsed = _parse_ppm(r.stdout)
-        if parsed is None:
-            return None
-        ppms.append(parsed)
+    if ppms is None:
+        ppms = []
+        for p in (a, b):
+            parsed = _decode_frame_ppm(p, coder, 0, d)
+            if parsed is None:
+                return None
+            ppms.append(parsed)
     (wa, ha, rgb_g), (wb, hb, rgb_c) = ppms
-    if (wa, ha) != (wb, hb):
+    if (wa, ha) != (wb, hb) or wa < 200 or ha < 200:
         return None
     off_bg = ((ha - 4) * wa + min(4, wa - 1)) * 3
     bg_g = (rgb_g[off_bg], rgb_g[off_bg + 1], rgb_g[off_bg + 2])
     bg_c = (rgb_c[off_bg], rgb_c[off_bg + 1], rgb_c[off_bg + 2])
-    thr, half_x, split_y, cell = 26, wa // 2, int(ha * 0.52), 16
+    thr, half_x, split_y, cell = 26, wa // 2, band_y + int(band_h * 0.52), 16
+    row_stride = wa * 3
 
-    def scan(rgb, bg):
+    def scan_bottom(rgb, bg):
         br, bgc, bb = bg
         counts = {"top_left": 0, "top_right": 0, "bottom_text": 0}
         cells = set()
-        for yy in range(ha):
-            row, cy = yy * wa * 3, yy // cell
+        for yy in range(band_y, ha):
+            row, cy = yy * row_stride, (yy - band_y) // cell
             for xx in range(wa):
                 o = row + xx * 3
                 if abs(rgb[o] - br) > thr or abs(rgb[o + 1] - bgc) > thr or abs(rgb[o + 2] - bb) > thr:
@@ -285,8 +352,8 @@ def _check_bottom_annotations(a: Path, b: Path, coder: str, w: int, h: int, d: s
                         counts["top_right"] += 1
         return counts, cells
 
-    counts_g, cells_g = scan(rgb_g, bg_g)
-    counts_c, cells_c = scan(rgb_c, bg_c)
+    counts_g, cells_g = scan_bottom(rgb_g, bg_g)
+    counts_c, cells_c = scan_bottom(rgb_c, bg_c)
     for region in ("top_left", "top_right", "bottom_text"):
         gn, cn = counts_g[region], counts_c[region]
         if gn >= 25 and cn < max(10, int(0.35 * gn)):
@@ -298,6 +365,213 @@ def _check_bottom_annotations(a: Path, b: Path, coder: str, w: int, h: int, d: s
         )
         if covered / len(cells_g) < 0.60:
             return f"missing bottom annotation layout ({covered}/{len(cells_g)} gold cells covered)"
+
+    # 2. Localized scale ruler strictly above the bottom viewport frame border.
+    draw_x0 = int(wa * 0.22)
+    draw_x1 = max(draw_x0 + 20, wa - 12)
+    draw_w = draw_x1 - draw_x0
+    br_g, bg_g_g, bb_g = bg_g
+    br_c, bg_c_g, bb_c = bg_c
+    frame_y = split_y
+    for yy in range(int(ha * 0.84), min(ha - 4, int(ha * 0.96))):
+        row = yy * row_stride
+        fg_cnt = 0
+        for xx in range(draw_x0, draw_x1):
+            o = row + xx * 3
+            if abs(rgb_g[o] - br_g) > thr or abs(rgb_g[o + 1] - bg_g_g) > thr or abs(rgb_g[o + 2] - bb_g) > thr:
+                fg_cnt += 1
+        if fg_cnt >= int(0.55 * draw_w):
+            frame_y = yy
+            break
+
+    ruler_y0 = int(ha * 0.78)
+    ruler_y1 = max(ruler_y0, frame_y - 3)
+    ruler_x0 = half_x
+    ruler_x1 = draw_x1
+    if ruler_y1 > ruler_y0 + 6 and ruler_x1 > ruler_x0 + 20:
+        rw, rh = ruler_x1 - ruler_x0, ruler_y1 - ruler_y0
+        cand_fg = bytearray(rw * rh)
+        cand_ruler_n = 0
+        gold_ruler_pts = []
+        for dy in range(rh):
+            yy = ruler_y0 + dy
+            row = yy * row_stride
+            drow = dy * rw
+            for dx in range(rw):
+                o = row + (ruler_x0 + dx) * 3
+                if abs(rgb_c[o] - br_c) > thr or abs(rgb_c[o + 1] - bg_c_g) > thr or abs(rgb_c[o + 2] - bb_c) > thr:
+                    cand_fg[drow + dx] = 1
+                    cand_ruler_n += 1
+                if abs(rgb_g[o] - br_g) > thr or abs(rgb_g[o + 1] - bg_g_g) > thr or abs(rgb_g[o + 2] - bb_g) > thr:
+                    gold_ruler_pts.append((dx, dy))
+        gold_ruler_n = len(gold_ruler_pts)
+        if gold_ruler_n >= 35:
+            if cand_ruler_n < max(12, int(0.40 * gold_ruler_n)):
+                return f"missing scale ruler ink above bottom frame (cand={cand_ruler_n} px, gold={gold_ruler_n} px)"
+            unmatched_ruler = 0
+            rad = 3
+            for rx, ry in gold_ruler_pts:
+                found = False
+                for ny in range(max(0, ry - rad), min(rh - 1, ry + rad) + 1):
+                    nrow = ny * rw
+                    for nx in range(max(0, rx - rad), min(rw - 1, rx + rad) + 1):
+                        if cand_fg[nrow + nx]:
+                            found = True
+                            break
+                    if found:
+                        break
+                if not found:
+                    unmatched_ruler += 1
+            if unmatched_ruler >= 70 and unmatched_ruler / gold_ruler_n >= 0.30:
+                return f"missing localized scale ruler feature above bottom frame ({unmatched_ruler}/{gold_ruler_n} gold ink px unmatched)"
+
+    # 3. Left-margin dataset header/extrema text and color legend bar.
+    leg_x1 = max(20, int(wa * 0.23))
+    hdr_y1 = max(20, int(ha * 0.28))
+
+    def scan_rect(rgb, bg, x0, x1, y0, y1):
+        br, bgc, bb = bg
+        cnt = 0
+        cells = set()
+        for yy in range(y0, y1):
+            row = yy * row_stride
+            cy = (yy - y0) // cell
+            for xx in range(x0, x1):
+                o = row + xx * 3
+                if abs(rgb[o] - br) > thr or abs(rgb[o + 1] - bgc) > thr or abs(rgb[o + 2] - bb) > thr:
+                    cnt += 1
+                    cells.add(((xx - x0) // cell, cy))
+        return cnt, cells
+
+    hdr_g_n, hdr_g_cells = scan_rect(rgb_g, bg_g, 0, leg_x1, 0, hdr_y1)
+    hdr_c_n, hdr_c_cells = scan_rect(rgb_c, bg_c, 0, leg_x1, 0, hdr_y1)
+    if hdr_g_n >= 25:
+        if hdr_c_n < max(10, int(0.40 * hdr_g_n)):
+            return f"missing dataset header/extrema ink (cand={hdr_c_n} px, gold={hdr_g_n} px)"
+        if len(hdr_g_cells) >= 3:
+            covered = sum(
+                1 for cx, cy in hdr_g_cells
+                if any((cx + dx, cy + dy) in hdr_c_cells for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+            )
+            if covered / len(hdr_g_cells) < 0.65:
+                return f"missing dataset header/extrema layout ({covered}/{len(hdr_g_cells)} gold cells covered)"
+
+    bar_g_n, bar_g_cells = scan_rect(rgb_g, bg_g, 0, leg_x1, hdr_y1, band_y)
+    bar_c_n, bar_c_cells = scan_rect(rgb_c, bg_c, 0, leg_x1, hdr_y1, band_y)
+    if bar_g_n >= 40:
+        if bar_c_n < max(15, int(0.40 * bar_g_n)):
+            return f"missing color legend bar ink (cand={bar_c_n} px, gold={bar_g_n} px)"
+        if len(bar_g_cells) >= 4:
+            covered = sum(
+                1 for cx, cy in bar_g_cells
+                if any((cx + dx, cy + dy) in bar_c_cells for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+            )
+            if covered / len(bar_g_cells) < 0.60:
+                return f"missing color legend bar layout ({covered}/{len(bar_g_cells)} gold cells covered)"
+
+    # 4. Symmetric model & element-edge contours inside the drawing area.
+    edge_x0 = draw_x0 + 4
+    edge_x1 = max(edge_x0 + 20, draw_x1 - 4)
+    edge_y0 = 16
+    edge_y1 = max(edge_y0, frame_y - 6)
+    if edge_y1 > edge_y0 + 30 and edge_x1 > edge_x0 + 30:
+        light_bg = (br_g + bg_g_g + bb_g) >= 384
+
+        def extract_contours(rgb):
+            pts = []
+            for yy in range(edge_y0, edge_y1):
+                row = yy * row_stride
+                for xx in range(edge_x0, edge_x1):
+                    o = row + xx * 3
+                    r, g, b = rgb[o], rgb[o + 1], rgb[o + 2]
+                    mx = r if r >= g and r >= b else (g if g >= b else b)
+                    mn = r if r <= g and r <= b else (g if g <= b else b)
+                    if mx - mn < 35 and ((light_bg and mx < 90) or (not light_bg and mn > 165)):
+                        pts.append((xx, yy))
+            return pts
+
+        def count_unmatched(src_pts, dst_rgb):
+            unmatched = 0
+            rad = 2
+            for ex, ey in src_pts:
+                ok_edge = False
+                for ny in range(max(0, ey - rad), min(ha - 1, ey + rad) + 1):
+                    nrow = ny * row_stride
+                    for nx in range(max(0, ex - rad), min(wa - 1, ex + rad) + 1):
+                        o = nrow + nx * 3
+                        r, g, b = dst_rgb[o], dst_rgb[o + 1], dst_rgb[o + 2]
+                        mx = r if r >= g and r >= b else (g if g >= b else b)
+                        mn = r if r <= g and r <= b else (g if g <= b else b)
+                        if light_bg:
+                            if mx - mn < 40 and mx < 105:
+                                ok_edge = True
+                                break
+                            lum = (r + g + b) // 3
+                            if lum < 165:
+                                nb_max_lum, nb_max_ch = lum, mx
+                                for ky in (max(0, ny - 2), min(ha - 1, ny + 2)):
+                                    krow = ky * row_stride
+                                    for kx in (max(0, nx - 2), nx, min(wa - 1, nx + 2)):
+                                        ko = krow + kx * 3
+                                        kr, kg, kb = dst_rgb[ko], dst_rgb[ko + 1], dst_rgb[ko + 2]
+                                        kl = (kr + kg + kb) // 3
+                                        kmx = kr if kr >= kg and kr >= kb else (kg if kg >= kb else kb)
+                                        if kl > nb_max_lum: nb_max_lum = kl
+                                        if kmx > nb_max_ch: nb_max_ch = kmx
+                                for kx in (max(0, nx - 2), min(wa - 1, nx + 2)):
+                                    ko = nrow + kx * 3
+                                    kr, kg, kb = dst_rgb[ko], dst_rgb[ko + 1], dst_rgb[ko + 2]
+                                    kl = (kr + kg + kb) // 3
+                                    kmx = kr if kr >= kg and kr >= kb else (kg if kg >= kb else kb)
+                                    if kl > nb_max_lum: nb_max_lum = kl
+                                    if kmx > nb_max_ch: nb_max_ch = kmx
+                                if nb_max_lum - lum >= 25 or (mx - mn >= 40 and nb_max_ch - mx >= 45):
+                                    ok_edge = True
+                                    break
+                        else:
+                            if mx - mn < 40 and mn > 150:
+                                ok_edge = True
+                                break
+                            lum = (r + g + b) // 3
+                            if lum > 90:
+                                nb_min_lum, nb_min_ch = lum, mn
+                                for ky in (max(0, ny - 2), min(ha - 1, ny + 2)):
+                                    krow = ky * row_stride
+                                    for kx in (max(0, nx - 2), nx, min(wa - 1, nx + 2)):
+                                        ko = krow + kx * 3
+                                        kr, kg, kb = dst_rgb[ko], dst_rgb[ko + 1], dst_rgb[ko + 2]
+                                        kl = (kr + kg + kb) // 3
+                                        kmn = kr if kr <= kg and kr <= kb else (kg if kg <= kb else kb)
+                                        if kl < nb_min_lum: nb_min_lum = kl
+                                        if kmn < nb_min_ch: nb_min_ch = kmn
+                                for kx in (max(0, nx - 2), min(wa - 1, nx + 2)):
+                                    ko = nrow + kx * 3
+                                    kr, kg, kb = dst_rgb[ko], dst_rgb[ko + 1], dst_rgb[ko + 2]
+                                    kl = (kr + kg + kb) // 3
+                                    kmn = kr if kr <= kg and kr <= kb else (kg if kg <= kb else kb)
+                                    if kl < nb_min_lum: nb_min_lum = kl
+                                    if kmn < nb_min_ch: nb_min_ch = kmn
+                                if lum - nb_min_lum >= 25 or (mx - mn >= 40 and mn - nb_min_ch >= 45):
+                                    ok_edge = True
+                                    break
+                    if ok_edge:
+                        break
+                if not ok_edge:
+                    unmatched += 1
+            return unmatched
+
+        gold_edges = extract_contours(rgb_g)
+        if len(gold_edges) >= 120:
+            unmatched_g = count_unmatched(gold_edges, rgb_c)
+            matched_g = len(gold_edges) - unmatched_g
+            if matched_g / len(gold_edges) < 0.55 or (unmatched_g >= 250 and unmatched_g / len(gold_edges) >= 0.20):
+                return f"missing model/element edge contours in drawing area ({matched_g}/{len(gold_edges)} gold contour px matched)"
+        cand_edges = extract_contours(rgb_c)
+        if len(cand_edges) >= 120:
+            unmatched_c = count_unmatched(cand_edges, rgb_g)
+            matched_c = len(cand_edges) - unmatched_c
+            if matched_c / len(cand_edges) < 0.55 or (unmatched_c >= 250 and unmatched_c / len(cand_edges) >= 0.20):
+                return f"unexpected extra model/element edge contours in drawing area ({unmatched_c}/{len(cand_edges)} cand contour px unmatched)"
     return None
 
 
@@ -367,6 +641,7 @@ def image_ok(gold: bytes, cand: bytes, suffix: str, fuzz="10%", max_frac=None, m
                 return False, f"GIF loop count {lb} != gold {la}"
         tol = IMG_TOL if max_frac is None else max_frac
         worst_n, worst_frac, worst_idx = 0.0, 0.0, 0
+        frame_stats = []
         for idx, dims in enumerate(dims_a):
             sel = f"[{idx}]" if len(dims_a) > 1 else ""
             r = _tool(["compare", "-metric", "AE", "-fuzz", fuzz, f"{coder}:{a}{sel}", f"{coder}:{b}{sel}", "null:"],
@@ -379,16 +654,41 @@ def image_ok(gold: bytes, cand: bytes, suffix: str, fuzz="10%", max_frac=None, m
                 return False, f"frame {idx} unreadable" if len(dims_a) > 1 else "image unreadable"
             w, h = map(int, dims.split())
             frac = n / (w * h)
+            frame_stats.append((idx, n, frac))
             if (max_px is not None and n > worst_n) or (max_px is None and frac > worst_frac):
                 worst_n, worst_frac, worst_idx = n, frac, idx
         if max_px is not None:
             return worst_n <= max_px, f"{int(worst_n)} px differ"
+        cached_ppms = None
+        if worst_frac > tol and worst_frac <= 0.15:
+            aa_worst_n, aa_worst_frac, aa_worst_idx = 0.0, 0.0, 0
+            aa_ok = True
+            for idx, n, frac in frame_stats:
+                if frac <= tol:
+                    if frac > aa_worst_frac:
+                        aa_worst_n, aa_worst_frac, aa_worst_idx = n, frac, idx
+                    continue
+                pg = _decode_frame_ppm(a, coder, idx, d)
+                pc = _decode_frame_ppm(b, coder, idx, d)
+                if pg is None or pc is None or pg[:2] != pc[:2]:
+                    aa_ok = False
+                    break
+                if len(fa) == 1 and idx == 0:
+                    cached_ppms = [pg, pc]
+                res_n, res_frac = _aa_residual_diff(pc[2], pg[2], pg[0], pg[1], thr=26)
+                if res_frac > aa_worst_frac:
+                    aa_worst_n, aa_worst_frac, aa_worst_idx = float(res_n), res_frac, idx
+                if res_frac > tol:
+                    aa_ok = False
+                    break
+            if aa_ok and aa_worst_frac <= tol:
+                worst_n, worst_frac, worst_idx = aa_worst_n, aa_worst_frac, aa_worst_idx
         tag = f" (frame {worst_idx}/{len(fa)})" if len(fa) > 1 else ""
         if worst_frac > tol:
             return False, f"{worst_frac:.2%} of pixels differ{tag}"
         if check_annotations and len(fa) == 1:
             w0, h0 = map(int, dims_a[0].split())
-            ann_err = _check_bottom_annotations(a, b, coder, w0, h0, d)
+            ann_err = _check_bottom_annotations(a, b, coder, w0, h0, d, ppms=cached_ppms)
             if ann_err:
                 return False, ann_err
         return True, f"{worst_frac:.2%} of pixels differ{tag}"
@@ -511,6 +811,176 @@ def _check_commandline_transition(g_typed: Path, c_typed: Path, g_edited: Path, 
     return None
 
 
+def _check_popup_menu_region(g_open: Path, c_open: Path, label: str):
+    """Detect erased popup-menu labels, blanked submenus, or missing menu highlights in
+    shot-*-open.png checkpoints that otherwise fall below the 1% whole-screen tolerance.
+    Tolerates clean-room font/AA rendering and small (+-3px vertical / +-6px horizontal) shifts."""
+    with tempfile.TemporaryDirectory() as d:
+        if IMAGE_UID is not None and os.geteuid() == 0:
+            os.chown(d, IMAGE_UID, IMAGE_UID)
+        os.chmod(d, 0o700)
+        paths = []
+        for idx, src in enumerate((g_open, c_open)):
+            dst = Path(d) / f"pm_{idx}.png"
+            dst.write_bytes(src.read_bytes())
+            os.chmod(dst, 0o644)
+            paths.append(dst)
+        pg = _load_png_ppm(paths[0], d)
+        pc = _load_png_ppm(paths[1], d)
+    if pg is None or pc is None or pg[:2] != pc[:2]:
+        return None
+    w, h, rgb_g = pg
+    _, _, rgb_c = pc
+    if w < 120 or h < 80:
+        return None
+    win_w = min(w, 850) if w >= 1000 else w
+    win_h = min(h, 760) if h >= 800 else h
+    stride = w * 3
+    thr = 26
+    tw, th = 48, 16
+    nx_tiles = max(1, win_w // tw)
+    ny_tiles = max(1, win_h // th)
+
+    def _tile_bg(rgb: bytes, x0: int, y0: int, x1: int, y1: int) -> tuple[int, int, int]:
+        # Mode quantized RGB along the tile perimeter (captures panel/canvas background reliably).
+        counts: dict[tuple[int, int, int], list] = {}
+        for xx in range(x0, x1, 2):
+            for yy in (y0, y1 - 1):
+                o = yy * stride + xx * 3
+                r, g, b = rgb[o], rgb[o + 1], rgb[o + 2]
+                key = (r >> 3, g >> 3, b >> 3)
+                ent = counts.get(key)
+                if ent is None:
+                    counts[key] = [1, r, g, b]
+                else:
+                    ent[0] += 1
+                    ent[1] += r
+                    ent[2] += g
+                    ent[3] += b
+        for yy in range(y0 + 1, y1 - 1, 2):
+            for xx in (x0, x1 - 1):
+                o = yy * stride + xx * 3
+                r, g, b = rgb[o], rgb[o + 1], rgb[o + 2]
+                key = (r >> 3, g >> 3, b >> 3)
+                ent = counts.get(key)
+                if ent is None:
+                    counts[key] = [1, r, g, b]
+                else:
+                    ent[0] += 1
+                    ent[1] += r
+                    ent[2] += g
+                    ent[3] += b
+        best = max(counts.values(), key=lambda e: e[0])
+        n = best[0]
+        return best[1] // n, best[2] // n, best[3] // n
+
+    def _is_aa_px(xx: int, yy: int) -> bool:
+        o = yy * stride + xx * 3
+        ra, ga, ba = rgb_c[o], rgb_c[o + 1], rgb_c[o + 2]
+        rb, gb, bb = rgb_g[o], rgb_g[o + 1], rgb_g[o + 2]
+        y0 = yy - 1 if yy > 0 else 0
+        y1 = yy + 1 if yy + 1 < h else h - 1
+        x0 = xx - 1 if xx > 0 else 0
+        x1 = xx + 1 if xx + 1 < w else w - 1
+        br_min = bg_min = bb_min = 255
+        br_max = bg_max = bb_max = 0
+        ar_min = ag_min = ab_min = 255
+        ar_max = ag_max = ab_max = 0
+        for ny in range(y0, y1 + 1):
+            nrow = ny * stride
+            for nx in range(x0, x1 + 1):
+                no = nrow + nx * 3
+                r2, g2, b2 = rgb_g[no], rgb_g[no + 1], rgb_g[no + 2]
+                if r2 < br_min: br_min = r2
+                if r2 > br_max: br_max = r2
+                if g2 < bg_min: bg_min = g2
+                if g2 > bg_max: bg_max = g2
+                if b2 < bb_min: bb_min = b2
+                if b2 > bb_max: bb_max = b2
+                r1, g1, b1 = rgb_c[no], rgb_c[no + 1], rgb_c[no + 2]
+                if r1 < ar_min: ar_min = r1
+                if r1 > ar_max: ar_max = r1
+                if g1 < ag_min: ag_min = g1
+                if g1 > ag_max: ag_max = g1
+                if b1 < ab_min: ab_min = b1
+                if b1 > ab_max: ab_max = b1
+        if not (br_min - thr <= ra <= br_max + thr and bg_min - thr <= ga <= bg_max + thr and bb_min - thr <= ba <= bb_max + thr):
+            return False
+        b_in_a = (ar_min - thr <= rb <= ar_max + thr and ag_min - thr <= gb <= ag_max + thr and ab_min - thr <= bb <= ab_max + thr)
+        a_contrast = (ar_max - ar_min) >= 24 or (ag_max - ag_min) >= 24 or (ab_max - ab_min) >= 24
+        return b_in_a or a_contrast
+
+    erased_tiles: list[tuple[int, int, int]] = []
+    heavy_diff_tiles = 0
+    for ty in range(ny_tiles):
+        y0 = ty * th
+        y1 = min(win_h, y0 + th)
+        for tx in range(nx_tiles):
+            x0 = tx * tw
+            x1 = min(win_w, x0 + tw)
+            raw_diff = 0
+            for yy in range(y0, y1):
+                row = yy * stride
+                if rgb_g[row + x0 * 3:row + x1 * 3] == rgb_c[row + x0 * 3:row + x1 * 3]:
+                    continue
+                for xx in range(x0, x1):
+                    o = row + xx * 3
+                    if (abs(rgb_g[o] - rgb_c[o]) > thr
+                            or abs(rgb_g[o + 1] - rgb_c[o + 1]) > thr
+                            or abs(rgb_g[o + 2] - rgb_c[o + 2]) > thr):
+                        raw_diff += 1
+            if raw_diff < 20:
+                continue
+            non_aa = 0
+            for yy in range(y0, y1):
+                row = yy * stride
+                for xx in range(x0, x1):
+                    o = row + xx * 3
+                    if (abs(rgb_g[o] - rgb_c[o]) > thr
+                            or abs(rgb_g[o + 1] - rgb_c[o + 1]) > thr
+                            or abs(rgb_g[o + 2] - rgb_c[o + 2]) > thr):
+                        if not _is_aa_px(xx, yy):
+                            non_aa += 1
+            if non_aa < 20:
+                continue
+            if non_aa >= int(0.35 * (x1 - x0) * (y1 - y0)):
+                heavy_diff_tiles += 1
+            br_g, bg_g, bb_g = _tile_bg(rgb_g, x0, y0, x1, y1)
+            br_c, bg_c, bb_c = _tile_bg(rgb_c, x0, y0, x1, y1)
+            g_ink = 0
+            for yy in range(y0, y1):
+                row = yy * stride
+                for xx in range(x0, x1):
+                    o = row + xx * 3
+                    if abs(rgb_g[o] - br_g) > thr or abs(rgb_g[o + 1] - bg_g) > thr or abs(rgb_g[o + 2] - bb_g) > thr:
+                        g_ink += 1
+            if g_ink < 25:
+                continue
+            ny0, ny1 = max(0, y0 - 3), min(win_h, y1 + 3)
+            nx0, nx1 = max(0, x0 - 6), min(win_w, x1 + 6)
+            c_ink_near = 0
+            for yy in range(ny0, ny1):
+                row = yy * stride
+                for xx in range(nx0, nx1):
+                    o = row + xx * 3
+                    if abs(rgb_c[o] - br_c) > thr or abs(rgb_c[o + 1] - bg_c) > thr or abs(rgb_c[o + 2] - bb_c) > thr:
+                        c_ink_near += 1
+            if c_ink_near < max(8, int(0.25 * g_ink)):
+                erased_tiles.append((tx, ty, g_ink))
+
+    total_erased_px = sum(g_ink for _, _, g_ink in erased_tiles)
+    if len(erased_tiles) >= 3 and total_erased_px >= 120:
+        return f"missing popup menu label/submenu ink in {label} ({len(erased_tiles)} tiles, {total_erased_px} gold ink px erased)"
+    by_row: dict[int, int] = {}
+    for _, ty, g_ink in erased_tiles:
+        by_row[ty] = by_row.get(ty, 0) + g_ink
+    if any(v >= 140 for v in by_row.values()):
+        return f"missing popup menu row label in {label} ({max(by_row.values())} gold ink px erased)"
+    if heavy_diff_tiles >= 4:
+        return f"popup menu panel/highlight mismatch in {label} ({heavy_diff_tiles} localized tiles differ heavily)"
+    return None
+
+
 def judge(name, g: Path, c: Path, checkpoints):
     """checkpoints: the screenshot names graded (None: every one the gold wrote). Every graded
     checkpoint is compared (and reported in `shots`), even after another check failed."""
@@ -579,6 +1049,10 @@ def judge(name, g: Path, c: Path, checkpoints):
         else:
             ok, msg = image_ok(gb, cb, ".png", fuzz=SHOT_FUZZ, max_frac=SHOT_MAX_FRAC,
                                check_annotations=False, trusted_cand=True)
+            if ok and gb != cb and f.endswith("-open.png"):
+                pm_err = _check_popup_menu_region(g / f, c / f, f)
+                if pm_err:
+                    ok, msg = False, pm_err
         res["shots"][f] = msg if ok else f"FAIL {msg}"
         if not ok:
             fails.append(f"screenshot {f}: {msg}")

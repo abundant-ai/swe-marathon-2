@@ -27,14 +27,25 @@
 Writes <out_dir>/results.jsonl (per case: family, pass, first difference) and summary.json
 (per family: passed, total, share).
 """
-import argparse, json, os, queue, resource, shutil, signal, stat, subprocess, sys, threading, time
+import argparse, json, math, os, queue, re, resource, shutil, signal, stat, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "harvest"))
-from compare import FrdError, compare, gradable_binary, is_binary, is_stream, output_kind  # noqa: E402
+from compare import (  # noqa: E402
+    FrdError,
+    _CTRL_DELIM_RE,
+    _frd_flags,
+    _split_lines,
+    compare,
+    frd_binary_decode,
+    gradable_binary,
+    is_binary,
+    is_stream,
+    output_kind,
+)
 from nonet import install_best_effort  # noqa: E402
 
 MAX_FILE = 256 * 2**20   # no run may write a larger file (also protects the verifier's disk); files are read whole
@@ -524,6 +535,232 @@ def grade_case(case, a, lock):
 
 MAX_DETAIL_CHARS = 512
 
+_DAT_NUM_RE = re.compile(r"^[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eEdD][-+]?\d+)?$")
+_DAT_NUM_SUB_RE = re.compile(r"[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eEdD][-+]?\d+)?")
+_DAT_NAN_RE = re.compile(r"(?:^|[\s,])(?:[-+]?nan|[-+]?inf(?:inity)?)(?:$|[\s,])", re.I)
+
+
+def _frd_structural_summary(text: str):
+    """Extract cross-build-invariant FRD structure: header/terminator, mesh node/element counts
+    and node IDs, step presence, and distinct -4/-5 field definitions with value finiteness."""
+    lines = _split_lines(text)
+    if not lines:
+        return None, "empty .frd"
+    has_1c = any(ln.startswith("    1C") or ln.lstrip().startswith("1C") for ln in lines[:10])
+    has_9999 = any(ln.strip() == "9999" for ln in lines[-5:])
+    in_block: str | None = None
+    cur_field: str | None = None
+    cur_comps: list[str] = []
+    cur_recs = 0
+    cur_max = 0.0
+    node_ids: set[int] = set()
+    elem_count = 0
+    step_count = 0
+    fields: dict[str, dict] = {}
+    unclosed = 0
+
+    for ln in lines:
+        code = ln[:6].strip() if len(ln) >= 2 else ""
+        if code == "2C":
+            in_block = "2C"
+        elif code == "3C":
+            in_block = "3C"
+        elif code.startswith("100C"):
+            step_count += 1
+            in_block = "100C"
+        elif code == "-4":
+            toks = ln.split()
+            cur_field = toks[1] if len(toks) >= 2 else ""
+            cur_comps = []
+            cur_recs = 0
+            cur_max = 0.0
+            in_block = "-4"
+            unclosed += 1
+        elif code == "-5" and in_block == "-4":
+            toks = ln.split()
+            if len(toks) >= 2:
+                cur_comps.append(toks[1])
+        elif code == "-1":
+            if in_block == "2C":
+                toks = ln.split()
+                if len(toks) < 5:
+                    return None, "malformed 2C node record"
+                try:
+                    nid = int(toks[1])
+                    coords = [float(t) for t in toks[2:5]]
+                except ValueError:
+                    return None, "non-numeric 2C node record"
+                if not all(math.isfinite(v) for v in coords):
+                    return None, "non-finite 2C node coordinate"
+                node_ids.add(nid)
+            elif in_block == "3C":
+                elem_count += 1
+            elif in_block == "-4":
+                body = ln[13:] if len(ln) > 13 else ""
+                toks = [body[i:i + 12].strip() for i in range(0, len(body), 12) if body[i:i + 12].strip()]
+                if not toks:
+                    toks = ln.split()[2:]
+                if not toks:
+                    return None, f"empty -1 record in {cur_field}"
+                for t in toks:
+                    try:
+                        v = float(t.replace("D", "E").replace("d", "e"))
+                    except ValueError:
+                        return None, f"non-numeric value {t!r} in {cur_field}"
+                    if not math.isfinite(v):
+                        return None, f"non-finite value {t!r} in {cur_field}"
+                    av = abs(v)
+                    if av > cur_max:
+                        cur_max = av
+                cur_recs += 1
+        elif code == "-3":
+            if in_block == "-4" and cur_field is not None:
+                unclosed = max(0, unclosed - 1)
+                info = fields.setdefault(cur_field, {"comps": set(), "max_abs": 0.0, "recs": 0})
+                if cur_comps:
+                    info["comps"].add(tuple(cur_comps))
+                if cur_max > info["max_abs"]:
+                    info["max_abs"] = cur_max
+                info["recs"] += cur_recs
+                cur_field = None
+            in_block = None
+    return {
+        "has_1c": has_1c,
+        "has_9999": has_9999,
+        "node_ids": node_ids,
+        "elem_count": elem_count,
+        "step_count": step_count,
+        "fields": fields,
+        "unclosed": unclosed,
+    }, None
+
+
+def _dat_structural_summary(text: str):
+    """Extract cross-build-invariant .dat structure: table headers preceding numeric rows,
+    numeric row column widths, non-empty normalized text lines, and NaN/Inf presence."""
+    lines = _split_lines(text)
+    nonempty = [ln.strip() for ln in lines if ln.strip()]
+    if not nonempty:
+        return None
+    is_num_row = []
+    row_widths: set[int] = set()
+    for ln in nonempty:
+        toks = ln.split()
+        if len(toks) >= 2 and all(_DAT_NUM_RE.match(t) for t in toks):
+            is_num_row.append(True)
+            row_widths.add(len(toks))
+        else:
+            is_num_row.append(False)
+
+    def _norm_hdr(s: str) -> str:
+        return re.sub(r"\s+", " ", _DAT_NUM_SUB_RE.sub("#", s.lower())).strip()
+
+    headers: set[str] = set()
+    for idx, ln in enumerate(nonempty):
+        if is_num_row[idx] or not re.search(r"[A-Za-z]{3,}", ln):
+            continue
+        if any(is_num_row[j] for j in range(idx + 1, min(len(nonempty), idx + 5))):
+            headers.add(_norm_hdr(ln))
+    alpha_lines = {_norm_hdr(ln) for idx, ln in enumerate(nonempty)
+                   if not is_num_row[idx] and re.search(r"[A-Za-z]{3,}", ln)}
+    has_nan_inf = bool(_DAT_NAN_RE.search(text))
+    return {
+        "headers": headers,
+        "row_widths": row_widths,
+        "num_rows": sum(is_num_row),
+        "alpha_lines": alpha_lines,
+        "has_nan_inf": has_nan_inf,
+    }
+
+
+def _check_excluded_result(name: str, gold: bytes, cand: bytes) -> tuple[bool, str]:
+    """Structural & physical-integrity check for .frd/.dat outputs excluded from value grading
+    for cross-build numeric stability: rejects 1-byte/dummy/truncated/corrupt outputs while
+    preserving cross-build tolerance on unstable numeric values and increment counts."""
+    if gold == cand:
+        return True, "ok"
+    if not cand or not cand.strip():
+        return False, "empty output"
+    if name.endswith(".frd"):
+        g_bin, c_bin = is_binary(gold), is_binary(cand)
+        if g_bin != c_bin:
+            return False, "binary/text .frd format mismatch"
+        if g_bin:
+            if _frd_flags(gold) != _frd_flags(cand):
+                return False, "binary .frd record format flags differ from gold"
+            try:
+                g_text_b, _ = frd_binary_decode(gold)
+            except FrdError:
+                return True, "ok"
+            try:
+                c_text_b, _ = frd_binary_decode(cand)
+            except FrdError as e:
+                return False, f"invalid binary .frd: {e}"
+            g_text = g_text_b.decode("latin-1")
+            c_text = c_text_b.decode("latin-1")
+        else:
+            g_text = gold.decode("latin-1")
+            c_text = cand.decode("latin-1")
+            if _CTRL_DELIM_RE.search(c_text) and not _CTRL_DELIM_RE.search(g_text):
+                return False, "unexpected control delimiter character in .frd"
+        gs, g_err = _frd_structural_summary(g_text)
+        if gs is None or g_err is not None:
+            return True, "ok"
+        cs, c_err = _frd_structural_summary(c_text)
+        if cs is None or c_err is not None:
+            return False, c_err or "malformed .frd"
+        if gs["has_1c"] and not cs["has_1c"]:
+            return False, "missing 1C header record"
+        if gs["has_9999"] and not cs["has_9999"]:
+            return False, "missing 9999 terminator record"
+        if cs["unclosed"] > 0 and gs["unclosed"] == 0:
+            return False, "unclosed -4 dataset block (missing -3)"
+        if cs["node_ids"] != gs["node_ids"]:
+            return False, f"2C mesh node set mismatch (cand={len(cs['node_ids'])}, gold={len(gs['node_ids'])})"
+        if cs["elem_count"] != gs["elem_count"]:
+            return False, f"3C mesh element count {cs['elem_count']} != gold {gs['elem_count']}"
+        if gs["step_count"] > 0 and cs["step_count"] == 0:
+            return False, "missing 100C result step blocks"
+        for fname, ginfo in gs["fields"].items():
+            if fname not in cs["fields"]:
+                return False, f"missing -4 result block {fname}"
+            cinfo = cs["fields"][fname]
+            if ginfo["recs"] > 0 and cinfo["recs"] == 0:
+                return False, f"empty -4 result block {fname}"
+            if ginfo["comps"] and not (ginfo["comps"] & cinfo["comps"]):
+                return False, f"component definitions for {fname} differ from gold"
+            if ginfo["max_abs"] > 1e-3 and cinfo["max_abs"] == 0.0:
+                return False, f"result field {fname} is identically zero"
+        return True, "ok"
+    if name.endswith(".dat"):
+        if is_binary(cand) and not is_binary(gold):
+            return False, "unexpected binary content in .dat"
+        g_text = gold.decode("latin-1")
+        c_text = cand.decode("latin-1")
+        if _CTRL_DELIM_RE.search(c_text) and not _CTRL_DELIM_RE.search(g_text):
+            return False, "unexpected control delimiter character in .dat"
+        gs = _dat_structural_summary(g_text)
+        if gs is None:
+            return True, "ok"
+        cs = _dat_structural_summary(c_text)
+        if cs is None:
+            return False, "empty .dat"
+        if cs["has_nan_inf"] and not gs["has_nan_inf"]:
+            return False, "non-finite NaN/Inf values in .dat"
+        if gs["num_rows"] > 0:
+            if cs["num_rows"] == 0:
+                return False, "missing numeric result rows in .dat"
+            if gs["row_widths"] and not (gs["row_widths"] & cs["row_widths"]):
+                return False, f".dat numeric row column counts {sorted(cs['row_widths'])} do not match gold {sorted(gs['row_widths'])}"
+        missing_hdrs = sorted(gs["headers"] - cs["headers"])
+        if missing_hdrs:
+            return False, f"missing .dat result section header: {missing_hdrs[0][:80]}"
+        if gs["num_rows"] == 0 and gs["alpha_lines"]:
+            if not (gs["alpha_lines"] & cs["alpha_lines"]):
+                return False, "missing expected text content in .dat"
+        return True, "ok"
+    return True, "ok"
+
 
 def _clip_detail(msg: str, limit: int = MAX_DETAIL_CHARS) -> str:
     if len(msg) <= limit:
@@ -648,6 +885,16 @@ def _grade_case(case, a, uid):
                 continue
         if not ok:
             return fail(f"{name}: {msg}")
+    if rg == 0:
+        graded_set = set(graded)
+        for name in sorted(fg):
+            if (is_stream(name) or name.endswith("/") or name in graded_set
+                    or optional(name) or name.endswith(REQUIRED_PRIVATE)
+                    or not fg[name].strip() or not name.endswith((".frd", ".dat"))):
+                continue
+            ok, msg = _check_excluded_result(name, fg[name], fc.get(name, b""))
+            if not ok:
+                return fail(f"{name} (structural): {msg}")
     extra = sorted(n for n in fc if not is_stream(n) and n not in fg and not optional(n))
     if extra:
         return fail(f"wrote {_safe_name(extra[0])}, which the gold does not write"

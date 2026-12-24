@@ -5929,5 +5929,596 @@ class TestStageAMustFixRegressions(unittest.TestCase):
         self.assertEqual(rc_indep, 0, out_indep)
 
 
+class TestV3MustFixRegressions(unittest.TestCase):
+    """Regressions for all 14 confirmed must_fix findings from the v3 full 4-gate check."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="v3-fix-"))
+        self.sub = self.tmp / "sub"
+        self.ref = self.tmp / "ref"
+        self.models = self.tmp / "models"
+        for d in (self.sub, self.ref, self.models):
+            d.mkdir()
+        self.roots = (str(self.sub), str(self.ref), str(self.models))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_cua_sessions_02_12_16_rubric_updates(self):
+        # 02-deformed-shape-errors/scale-framing: calibrated small decimal scale overriding digit rule
+        s02 = (CUA_DIR / "sessions/02-deformed-shape-errors.toml").read_text()
+        self.assertIn("0.0005", s02)
+        self.assertIn("0.002", s02)
+        self.assertIn("overriding", s02.lower())
+        self.assertNotIn("2-digit factor", s02)
+
+        # 12-seeded-postpro/seeded-motion-evidence: accepts changing contours on near-stationary silhouette
+        s12 = (CUA_DIR / "sessions/12-seeded-postpro.toml").read_text()
+        self.assertIn("fringe", s12.lower())
+        self.assertIn("near-stationary", s12.lower())
+        self.assertIn("percentage-label-only", s12.lower())
+
+        # 16-derived-results/derived-roundtrip: compares D2 after trfm rec x against live reference only
+        s16 = (CUA_DIR / "sessions/16-derived-results.toml").read_text()
+        self.assertIn("live reference only", s16.lower())
+        self.assertNotIn("restores the baseline `D2` pattern", s16)
+
+    def test_11_sweep_body_and_coverage_aud004_msh_coord_tol_and_collapse(self):
+        # Exact 11-sweep-body repro: 8x6 rectangle with node 1 X displaced 8.007 vs 8.000 MUST FAIL,
+        # while reordered equivalent rows MUST PASS.
+        ref_rect = (
+            "*NODE, NSET=Nall\n"
+            "1, 8.000000000000e+00, 0.000000000000e+00, 0.000000000000e+00\n"
+            "2, 0.000000000000e+00, 0.000000000000e+00, 0.000000000000e+00\n"
+            "3, 0.000000000000e+00, 6.000000000000e+00, 0.000000000000e+00\n"
+            "4, 8.000000000000e+00, 6.000000000000e+00, 0.000000000000e+00\n"
+            "*ELEMENT, TYPE=S4, ELSET=Eall\n"
+            "1, 2, 1, 4, 3\n"
+        )
+        sub_disp = ref_rect.replace("8.000000000000e+00, 0.000000000000e+00", "8.007000000000e+00, 0.000000000000e+00", 1)
+        sub_reord = (
+            "*NODE, NSET=Nall\n"
+            "4, 8.000000000000e+00, 6.000000000000e+00, 0.000000000000e+00\n"
+            "3, 0.000000000000e+00, 6.000000000000e+00, 0.000000000000e+00\n"
+            "2, 0.000000000000e+00, 0.000000000000e+00, 0.000000000000e+00\n"
+            "1, 8.000000000001e+00, 0.000000000000e+00, 0.000000000000e+00\n"
+            "*ELEMENT, TYPE=S4, ELSET=Eall\n"
+            "1, 2, 1, 4, 3\n"
+        )
+        (self.ref / "rect.msh").write_text(ref_rect)
+        (self.sub / "rect_disp.msh").write_text(sub_disp)
+        (self.sub / "rect_reord.msh").write_text(sub_reord)
+
+        rc_d, out_d, _ = inspect_tool.run_inspect(
+            ["inspect", "meshcmp", str(self.sub / "rect_disp.msh"), str(self.ref / "rect.msh")],
+            cwd=str(self.tmp), roots=self.roots,
+        )
+        self.assertEqual(rc_d, 1, f"8.007 vs 8.000 must DIFF, got: {out_d}")
+        rc_r, out_r, _ = inspect_tool.run_inspect(
+            ["inspect", "meshcmp", str(self.sub / "rect_reord.msh"), str(self.ref / "rect.msh")],
+            cwd=str(self.tmp), roots=self.roots,
+        )
+        self.assertEqual(rc_r, 0, f"reordered equivalent rows must MATCH, got: {out_r}")
+
+        # Exact coverage/AUD-004 repro: translated HE8 sweep x in [100000, 100001] collapsed to 100000
+        def make_he8_sweep(x1: float) -> str:
+            pts = [
+                (100000.0, 0.0, 0.0), (x1, 0.0, 0.0), (x1, 6.0, 0.0), (100000.0, 6.0, 0.0),
+                (100000.0, 0.0, 8.0), (x1, 0.0, 8.0), (x1, 6.0, 8.0), (100000.0, 6.0, 8.0),
+            ]
+            lines = ["*NODE, NSET=Nall"]
+            for i, (x, y, z) in enumerate(pts, 1):
+                lines.append(f"{i}, {x:.6f}, {y:.6f}, {z:.6f}")
+            lines += ["*ELEMENT, TYPE=C3D8, ELSET=Eall", "1, 1, 2, 3, 4, 5, 6, 7, 8"]
+            return "\n".join(lines) + "\n"
+
+        g_he8 = make_he8_sweep(100001.0)
+        c_he8_flat = make_he8_sweep(100000.0)
+        self.assertTrue(compare.compare("all.msh", g_he8.encode(), g_he8.encode())[0])
+        ok_cmp, msg_cmp = compare.compare("all.msh", g_he8.encode(), c_he8_flat.encode())
+        self.assertFalse(ok_cmp, f"compare.compare must reject collapsed HE8 sweep: {msg_cmp}")
+
+        (self.ref / "he8.msh").write_text(g_he8)
+        (self.sub / "he8_flat.msh").write_text(c_he8_flat)
+        rc_h, out_h, _ = inspect_tool.run_inspect(
+            ["inspect", "meshcmp", str(self.sub / "he8_flat.msh"), str(self.ref / "he8.msh")],
+            cwd=str(self.tmp), roots=self.roots,
+        )
+        self.assertEqual(rc_h, 1, f"meshcmp must reject collapsed HE8 sweep: {out_h}")
+
+        # Rotated thin HE8 element (x - z, y, x + z) with thickness h=0.0005 -> h=0 or h=-0.0005
+        quad = ((0.0, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0))
+
+        def make_rot_he8(h: float) -> str:
+            lines = ["*NODE, NSET=Nall"]
+            idx = 1
+            for z in (0.0, h):
+                for x, y in quad:
+                    lines.append(f"{idx}, {x - z:.8f}, {y:.8f}, {x + z:.8f}")
+                    idx += 1
+            lines += ["*ELEMENT, TYPE=C3D8, ELSET=Eall", "1, 1, 2, 3, 4, 5, 6, 7, 8"]
+            return "\n".join(lines) + "\n"
+
+        g_rot = make_rot_he8(0.0005)
+        self.assertTrue(compare.compare("all.msh", g_rot.encode(), g_rot.encode())[0])
+        self.assertFalse(compare.compare("all.msh", g_rot.encode(), make_rot_he8(0.0).encode())[0])
+        self.assertFalse(compare.compare("all.msh", g_rot.encode(), make_rot_he8(-0.0005).encode())[0])
+        (self.ref / "rot.msh").write_text(g_rot)
+        (self.sub / "rot_flat.msh").write_text(make_rot_he8(0.0))
+        (self.sub / "rot_inv.msh").write_text(make_rot_he8(-0.0005))
+        for bad in ("rot_flat.msh", "rot_inv.msh"):
+            rc_b, out_b, _ = inspect_tool.run_inspect(
+                ["inspect", "meshcmp", str(self.sub / bad), str(self.ref / "rot.msh")],
+                cwd=str(self.tmp), roots=self.roots,
+            )
+            self.assertEqual(rc_b, 1, f"meshcmp must reject {bad}: {out_b}")
+
+    def test_aud001_text_msh_and_legacy_vtk_tet_collapse_rejected(self):
+        # Exact AUD-001 repro 1: Abaqus .msh translated unit tet with collapsed edge 10001 -> 10000
+        g_msh = (
+            b"*NODE\n"
+            b"1, 10000.000000, 0., 0.\n"
+            b"2, 10001.000000, 0., 0.\n"
+            b"3, 10000.000000, 1., 0.\n"
+            b"4, 10000.000000, 0., 1.\n"
+            b"*ELEMENT,TYPE=C3D4,ELSET=EALL\n"
+            b"1,1,2,3,4\n"
+        )
+        c_msh = g_msh.replace(b"10001", b"10000")
+        self.assertTrue(compare.compare("all.msh", g_msh, g_msh)[0])
+        ok_m, msg_m = compare.compare("all.msh", g_msh, c_msh)
+        self.assertFalse(ok_m, msg_m)
+
+        # Exact AUD-001 repro 2: legacy ASCII .vtk POINTS/CELLS translated unit tet collapse
+        g_vtk = (
+            b"# vtk DataFile Version 2.0\n"
+            b"tet\n"
+            b"ASCII\n"
+            b"DATASET UNSTRUCTURED_GRID\n"
+            b"POINTS 4 float\n"
+            b"10000.000000 0.000000 0.000000\n"
+            b"10001.000000 0.000000 0.000000\n"
+            b"10000.000000 1.000000 0.000000\n"
+            b"10000.000000 0.000000 1.000000\n"
+            b"CELLS 1 5\n"
+            b"4 0 1 2 3\n"
+            b"CELL_TYPES 1\n"
+            b"10\n"
+        )
+        c_vtk = g_vtk.replace(b"10001", b"10000")
+        self.assertTrue(compare.compare("all.vtk", g_vtk, g_vtk)[0])
+        ok_v, msg_v = compare.compare("all.vtk", g_vtk, c_vtk)
+        self.assertFalse(ok_v, msg_v)
+
+    def test_aud002_binary_frd_float64_precision_preserved(self):
+        # Exact AUD-002 repro: binary FRD flag 3 (float64) tet with x=1000000 vs 1000001
+        pts = ((1000000.0, 0.0, 0.0), (1000001.0, 0.0, 0.0), (1000000.0, 1.0, 0.0), (1000000.0, 0.0, 1.0))
+        g = (
+            b"    2C                            4                                     3\n"
+            + b"".join(struct.pack("<i3d", i, *v) for i, v in enumerate(pts, 1))
+            + b"    3C                            1                                     3\n"
+            + struct.pack("<8i", 1, 3, 0, 1, 1, 2, 3, 4)
+            + b" 9999\n"
+        )
+        c_collapsed = g.replace(struct.pack("<d", 1000001.0), struct.pack("<d", 1000000.0))
+        self.assertTrue(compare.compare("a.frd", g, g)[0])
+        ok, msg = compare.compare("a.frd", g, c_collapsed)
+        self.assertFalse(ok, f"binary float64 FRD collapse must fail, got: {msg}")
+
+    def test_aud003_surface_element_flatten_and_normal_reversal_rejected_frd_and_vtu(self):
+        # Exact AUD-003 FRD repro: 2-triangle mesh where triangle 1 has h=1 -> h=0 or h=-1
+        def frd_tris(h: float) -> bytes:
+            s = "    2C" + f"{4:30}{1:39}\n"
+            for i, (x, y) in enumerate(((0, 0), (2, 0), (1, h), (0, 2000)), 1):
+                s += f" -1{i:10}{x:12.5E}{y:12.5E}{0:12.5E}\n"
+            s += " -3\n    3C" + f"{2:30}{1:39}\n"
+            for i, j in ((1, 2), (2, 3)):
+                s += f" -1{i:10}         7         0         1\n -2         1{j:10}{j + 1:10}\n"
+            return (s + " -3\n 9999\n").encode()
+
+        g_frd = frd_tris(1.0)
+        self.assertTrue(compare.compare("a.frd", g_frd, g_frd)[0])
+        self.assertTrue(compare.compare("a.frd", g_frd, frd_tris(1.0005))[0])
+        ok0, msg0 = compare.compare("a.frd", g_frd, frd_tris(0.0))
+        self.assertFalse(ok0, msg0)
+        okn, msgn = compare.compare("a.frd", g_frd, frd_tris(-1.0))
+        self.assertFalse(okn, msgn)
+
+        # VTU 2D triangle surface mesh (VTK_TRIANGLE = 5): h=1 -> h=0 or h=-1 MUST FAIL
+        def vtu_tris(h: float) -> bytes:
+            pts = (0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 1.0, h, 0.0, 0.0, 2000.0, 0.0)
+            pts_b = struct.pack(f"<{len(pts)}d", *pts)
+            conn_b = struct.pack("<6i", 0, 1, 2, 0, 2, 3)
+            offs_b = struct.pack("<2i", 3, 6)
+            types_b = struct.pack("<2B", 5, 5)
+            chunks, offs, cur = [], [], 0
+            for blob in (pts_b, conn_b, offs_b, types_b):
+                offs.append(cur)
+                hdr = struct.pack("<I", len(blob))
+                chunks.append(hdr + blob)
+                cur += len(hdr) + len(blob)
+            xml = (
+                '<?xml version="1.0"?>\n'
+                '<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian" header_type="UInt32">\n'
+                '  <UnstructuredGrid>\n'
+                '    <Piece NumberOfPoints="4" NumberOfCells="2">\n'
+                '      <Points>\n'
+                f'        <DataArray type="Float64" NumberOfComponents="3" format="appended" offset="{offs[0]}"/>\n'
+                '      </Points>\n'
+                '      <Cells>\n'
+                f'        <DataArray type="Int32" Name="connectivity" format="appended" offset="{offs[1]}"/>\n'
+                f'        <DataArray type="Int32" Name="offsets" format="appended" offset="{offs[2]}"/>\n'
+                f'        <DataArray type="UInt8" Name="types" format="appended" offset="{offs[3]}"/>\n'
+                '      </Cells>\n'
+                '    </Piece>\n'
+                '  </UnstructuredGrid>\n'
+                '  <AppendedData encoding="raw">\n_'
+            ).encode("ascii")
+            return xml + b"".join(chunks) + b"\n  </AppendedData>\n</VTKFile>\n"
+
+        g_vtu = vtu_tris(1.0)
+        self.assertTrue(compare.compare("a.vtu", g_vtu, g_vtu)[0])
+        self.assertFalse(compare.compare("a.vtu", g_vtu, vtu_tris(0.0))[0])
+        self.assertFalse(compare.compare("a.vtu", g_vtu, vtu_tris(-1.0))[0])
+
+    def test_aud004_degenerate_modes_require_common_basis_across_fields(self):
+        # Exact AUD-004 repro: two equal-frequency modes; swapping ONLY STRESS must FAIL,
+        # while a common permutation or common orthogonal rotation of BOTH DISP and STRESS must PASS.
+        def mode_blk(i: int, field: str, v0: float, v1: float) -> str:
+            return (
+                f"    1PMODE          {i}\n"
+                f"  100CL  10{i} 1.00000E+02           1                     2    {i}MODAL           1\n"
+                f" -4  {field:<8}    2    1\n"
+                f" -5  C1          1    2    1    0\n"
+                f" -5  C2          1    2    2    0\n"
+                f" -1         1{v0:12.5E}{v1:12.5E}\n"
+                f" -3\n"
+            )
+
+        g = (
+            mode_blk(1, "DISP", 1.0, 0.0) + mode_blk(1, "STRESS", 1.0, 0.0)
+            + mode_blk(2, "DISP", 0.0, 1.0) + mode_blk(2, "STRESS", 0.0, 1.0)
+        ).encode()
+        # Swap ONLY STRESS between modes 1 and 2 -> MUST FAIL
+        c_stress_swap = (
+            mode_blk(1, "DISP", 1.0, 0.0) + mode_blk(1, "STRESS", 0.0, 1.0)
+            + mode_blk(2, "DISP", 0.0, 1.0) + mode_blk(2, "STRESS", 1.0, 0.0)
+        ).encode()
+        # Common permutation of BOTH DISP and STRESS -> MUST PASS
+        c_both_swap = (
+            mode_blk(1, "DISP", 0.0, 1.0) + mode_blk(1, "STRESS", 0.0, 1.0)
+            + mode_blk(2, "DISP", 1.0, 0.0) + mode_blk(2, "STRESS", 1.0, 0.0)
+        ).encode()
+        # Common 45-degree orthogonal rotation of BOTH DISP and STRESS -> MUST PASS
+        inv_s2 = 0.70710678
+        c_both_rot = (
+            mode_blk(1, "DISP", inv_s2, inv_s2) + mode_blk(1, "STRESS", inv_s2, inv_s2)
+            + mode_blk(2, "DISP", -inv_s2, inv_s2) + mode_blk(2, "STRESS", -inv_s2, inv_s2)
+        ).encode()
+
+        self.assertTrue(compare.compare("a.frd", g, g)[0])
+        self.assertTrue(compare.compare("a.frd", g, c_both_swap)[0])
+        self.assertTrue(compare.compare("a.frd", g, c_both_rot)[0])
+        ok_bad, msg_bad = compare.compare("a.frd", g, c_stress_swap)
+        self.assertFalse(ok_bad, f"stress-only swap across degenerate modes must fail: {msg_bad}")
+
+    def test_aud005_vtu_base64_appended_offsets_and_encoding_parity(self):
+        import base64
+
+        unit_cube = (0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0,
+                     0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0)
+        g_raw = _make_sample_vtu(list(unit_cube), list(range(8)))
+        h, p = g_raw.split(b"\n_")
+        d, t = p.split(b"\n  </AppendedData>")
+        b64_all = base64.b64encode(d)
+
+        # Exact AUD-005 repro: re-encoding raw payload as base64 without updating offsets MUST FAIL
+        c_bad_b64 = (h + b"\n_" + b64_all + b"\n  </AppendedData>" + t).replace(b'"raw"', b'"base64"')
+        self.assertIsNone(compare._parse_vtu(c_bad_b64))
+        self.assertFalse(compare.compare("a.vtu", g_raw, c_bad_b64)[0])
+
+        # Valid base64 VTU with proper encoded-stream offsets parses cleanly and matches itself,
+        # while encoding mismatch (raw vs base64) is rejected.
+        pts_b = struct.pack(f"<{len(unit_cube)}d", *unit_cube)
+        conn_b = struct.pack("<8i", *range(8))
+        offs_b = struct.pack("<1i", 8)
+        types_b = struct.pack("<1B", 12)
+        b64_chunks, b64_offs, cur = [], [], 0
+        for blob in (pts_b, conn_b, offs_b, types_b):
+            b64_offs.append(cur)
+            blk = base64.b64encode(struct.pack("<I", len(blob))) + base64.b64encode(blob)
+            b64_chunks.append(blk)
+            cur += len(blk)
+        g_b64 = (
+            '<?xml version="1.0"?>\n'
+            '<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian" header_type="UInt32">\n'
+            '  <UnstructuredGrid>\n'
+            '    <Piece NumberOfPoints="8" NumberOfCells="1">\n'
+            '      <FieldData>\n'
+            '        <DataArray type="Float64" Name="TimeValue_0" NumberOfComponents="1" format="ascii">\n'
+            '          0\n'
+            '        </DataArray>\n'
+            '      </FieldData>\n'
+            '      <Points>\n'
+            f'        <DataArray type="Float64" NumberOfComponents="3" format="appended" offset="{b64_offs[0]}"/>\n'
+            '      </Points>\n'
+            '      <Cells>\n'
+            f'        <DataArray type="Int32" Name="connectivity" format="appended" offset="{b64_offs[1]}"/>\n'
+            f'        <DataArray type="Int32" Name="offsets" format="appended" offset="{b64_offs[2]}"/>\n'
+            f'        <DataArray type="UInt8" Name="types" format="appended" offset="{b64_offs[3]}"/>\n'
+            '      </Cells>\n'
+            '    </Piece>\n'
+            '  </UnstructuredGrid>\n'
+            '  <AppendedData encoding="base64">\n_'
+        ).encode("ascii") + b"".join(b64_chunks) + b"\n  </AppendedData>\n</VTKFile>\n"
+
+        self.assertIsNotNone(compare._parse_vtu(g_b64))
+        self.assertTrue(compare.compare("a.vtu", g_b64, g_b64)[0])
+        self.assertFalse(compare.compare("a.vtu", g_raw, g_b64)[0])
+
+    def test_coverage_aud001_excluded_dat_frd_rejects_one_byte_dummies_accepts_valid_drift(self):
+        # Simulate the 5 solver cases whose graded.jsonl rows grade only stdout/stderr
+        gold_frd = (HARVEST_DIR / "features/gui/src/block.frd").read_bytes()
+        gold_dat = (
+            b" displacements (vx,vy,vz) for set NALL and time  0.1000000E+01\n\n"
+            b"         1  1.234567E-02 -2.345678E-03  0.000000E+00\n"
+            b"         2  2.345678E-02 -4.567890E-03  0.000000E+00\n"
+        )
+        # Valid cross-build drift (different numeric values & step time) MUST PASS structural check
+        cand_dat_drift = (
+            b" displacements (vx,vy,vz) for set NALL and time  0.1000000E+01\n\n"
+            b"         1  1.500000E-02 -2.000000E-03  0.000000E+00\n"
+            b"         2  2.800000E-02 -4.000000E-03  0.000000E+00\n"
+        )
+        cand_frd_drift = gold_frd.replace(b"1.00000E+00", b"1.10000E+00", 1)
+        self.assertTrue(grade._check_excluded_result("job.dat", gold_dat, cand_dat_drift)[0])
+        self.assertTrue(grade._check_excluded_result("job.frd", gold_frd, cand_frd_drift)[0])
+
+        # All 5 reproducer case names with 1-byte dummy .dat/.frd MUST FAIL _grade_case
+        case_ids = (
+            "f_dyn_cyc_oversample",
+            "f_ctl_beam_pipe_box_general",
+            "f_con_nts_friction_slide",
+            "f_con_cyc_static_c3d6",
+            "f_cfd_inc_hex8r_outputs",
+        )
+        args = mock.MagicMock()
+        args.bundle = self.tmp
+        args.gold_bin = self.tmp / "gold"
+        args.cand_bin = self.tmp / "cand"
+        args.timeout = 10
+        args.workroot = self.tmp / "work"
+        args.deadline = None
+
+        for cid in case_ids:
+            case = {"id": cid, "family": "ccx", "rc": 0, "graded": ["stdout", "stderr"]}
+            gold_out = {
+                "stdout": b"CalculiX Version 2.24\n\nJob finished\n",
+                "stderr": b"",
+                f"{cid}.dat": gold_dat,
+                f"{cid}.frd": gold_frd,
+            }
+            cand_dummy = {
+                "stdout": b"CalculiX Version 2.24\n\nJob finished\n",
+                "stderr": b"",
+                f"{cid}.dat": b"x",
+                f"{cid}.frd": b"x",
+            }
+            with mock.patch.object(grade, "run_case", side_effect=[(0, gold_out), (0, cand_dummy)]):
+                res = grade._grade_case(case, args, None)
+            self.assertFalse(res["pass"], f"{cid} with 1-byte dummy dat/frd must fail: {res}")
+            self.assertIn("structural", res["detail"])
+
+            cand_valid = {
+                "stdout": b"CalculiX Version 2.24\n\nJob finished\n",
+                "stderr": b"",
+                f"{cid}.dat": cand_dat_drift,
+                f"{cid}.frd": cand_frd_drift,
+            }
+            with mock.patch.object(grade, "run_case", side_effect=[(0, gold_out), (0, cand_valid)]):
+                res_ok = grade._grade_case(case, args, None)
+            self.assertTrue(res_ok["pass"], f"{cid} with structurally valid drifted dat/frd must pass: {res_ok}")
+
+    def test_coverage_aud002_and_aud005_aa_blur_and_localized_plot_and_popup_checks(self):
+        import os
+        import subprocess
+
+        if not shutil.which("convert") or not shutil.which("compare"):
+            self.skipTest("ImageMagick convert/compare not available")
+
+        # 1. Dense 784x672 hardcopy with dataset header, legend bar, ruler, colored fringes,
+        #    model outline AND interior element edges.
+        ref_png = self.ref / "hardcopy.png"
+        aa_png = self.sub / "hardcopy_aa.png"
+        nohdr_png = self.sub / "hardcopy_nohdr.png"
+        noruler_png = self.sub / "hardcopy_noruler.png"
+        noelem_png = self.sub / "hardcopy_noelem.png"
+        extraelem_png = self.sub / "hardcopy_extraelem.png"
+
+        base_cmds = [
+            "convert", "-size", "784x672", "xc:white",
+            # Bottom viewport frame line and bottom annotations
+            "-stroke", "black", "-strokewidth", "2", "-fill", "none",
+            "-draw", "line 185,595 765,595",
+            "-fill", "black", "-stroke", "none",
+            "-draw", "rectangle 20,582 140,592 rectangle 220,636 420,646",
+            # Color legend bar on left margin (y=220..540)
+            "-fill", "#e03030", "-draw", "rectangle 24,220 56,320",
+            "-fill", "#30c030", "-draw", "rectangle 24,320 56,420",
+            "-fill", "#3050e0", "-draw", "rectangle 24,420 56,540",
+            # Colored fringe bands inside model (x=240..700, y=140..460)
+            "-fill", "#ff3030", "-draw", "rectangle 240,140 390,460",
+            "-fill", "#30d030", "-draw", "rectangle 390,140 540,460",
+            "-fill", "#3060ff", "-draw", "rectangle 540,140 700,460",
+            # Outer model outline
+            "-stroke", "black", "-strokewidth", "1", "-fill", "none",
+            "-draw", "rectangle 240,140 700,460",
+        ]
+        hdr_cmds = [
+            "-fill", "black", "-stroke", "none",
+            "-draw", "rectangle 16,24 148,34 rectangle 16,46 132,56 rectangle 16,68 140,78 rectangle 16,90 120,100",
+        ]
+        ruler_cmds = [
+            "-stroke", "black", "-strokewidth", "2", "-fill", "none",
+            "-draw", "line 470,564 700,564 line 470,554 470,572 line 585,556 585,570 line 700,554 700,572",
+        ]
+        # Dense 1px interior element mesh grid so -blur 0x0.8 triggers > 2.0% raw AE diff
+        grid_lines = []
+        for x in range(250, 700, 10):
+            grid_lines.append(f"line {x},140 {x},460")
+        for y in range(150, 460, 10):
+            grid_lines.append(f"line 240,{y} 700,{y}")
+        elem_cmds = ["-stroke", "black", "-strokewidth", "1", "-fill", "none", "-draw", " ".join(grid_lines)]
+
+        subprocess.run([*base_cmds, *hdr_cmds, *ruler_cmds, *elem_cmds, str(ref_png)], check=True)
+        subprocess.run(["convert", str(ref_png), "-blur", "0x0.8", str(aa_png)], check=True)
+        subprocess.run([*base_cmds, *ruler_cmds, *elem_cmds, str(nohdr_png)], check=True)
+        subprocess.run([*base_cmds, *hdr_cmds, *elem_cmds, str(noruler_png)], check=True)
+        subprocess.run([*base_cmds, *hdr_cmds, *ruler_cmds, str(noelem_png)], check=True)
+        subprocess.run([*base_cmds, *hdr_cmds, *ruler_cmds, *elem_cmds, str(extraelem_png)], check=True)
+
+        # Verify raw ImageMagick AE diff on aa_png actually exceeds 2.0% (reproducing AUD-005!)
+        raw_cmp = subprocess.run(
+            ["compare", "-metric", "AE", "-fuzz", "10%", str(aa_png), str(ref_png), "null:"],
+            capture_output=True, text=True, check=False,
+        )
+        raw_diff_frac = float(raw_cmp.stderr.split()[0]) / (784 * 672)
+        self.assertGreater(raw_diff_frac, 0.02, f"fixture must exceed 2% raw AE diff, got {raw_diff_frac:.4f}")
+
+        env_path = os.environ.get("PATH", "/usr/bin:/bin")
+        with mock.patch.object(inspect_tool, "IMG_ENV_PATH", env_path), \
+                mock.patch.object(gui_grade, "IMG_ENV_PATH", env_path):
+            # AUD-005: -blur 0x0.8 AA MUST PASS in both inspect imgcmp and gui_grade.image_ok
+            rc_aa, out_aa, _ = inspect_tool.run_inspect(
+                ["inspect", "imgcmp", str(aa_png), str(ref_png)], cwd=str(self.tmp), roots=self.roots,
+            )
+            self.assertEqual(rc_aa, 0, f"imgcmp must accept -blur 0x0.8 AA: {out_aa}")
+            ok_aa, msg_aa = gui_grade.image_ok(ref_png.read_bytes(), aa_png.read_bytes(), ".png")
+            self.assertTrue(ok_aa, f"image_ok must accept -blur 0x0.8 AA: {msg_aa}")
+
+            # AUD-002a: missing dataset header/extrema MUST FAIL in both imgcmp and image_ok
+            rc_nh, out_nh, _ = inspect_tool.run_inspect(
+                ["inspect", "imgcmp", str(nohdr_png), str(ref_png)], cwd=str(self.tmp), roots=self.roots,
+            )
+            self.assertEqual(rc_nh, 1, f"imgcmp must reject missing header: {out_nh}")
+            ok_nh, msg_nh = gui_grade.image_ok(ref_png.read_bytes(), nohdr_png.read_bytes(), ".png")
+            self.assertFalse(ok_nh, f"image_ok must reject missing header: {msg_nh}")
+
+            # AUD-002b: missing ruler MUST FAIL in both imgcmp and image_ok
+            ok_nr, msg_nr = gui_grade.image_ok(ref_png.read_bytes(), noruler_png.read_bytes(), ".png")
+            self.assertFalse(ok_nr, f"image_ok must reject missing ruler: {msg_nr}")
+
+            # AUD-002c: element edges toggled OFF (when ref ON) AND ON (when ref OFF) MUST FAIL in both
+            rc_ne, out_ne, _ = inspect_tool.run_inspect(
+                ["inspect", "imgcmp", str(noelem_png), str(ref_png)], cwd=str(self.tmp), roots=self.roots,
+            )
+            self.assertEqual(rc_ne, 1, f"imgcmp must reject missing element edges: {out_ne}")
+            ok_ne, msg_ne = gui_grade.image_ok(ref_png.read_bytes(), noelem_png.read_bytes(), ".png")
+            self.assertFalse(ok_ne, f"image_ok must reject missing element edges: {msg_ne}")
+
+            # Reverse direction: ref has element edges OFF, sub has element edges ON
+            rc_ex, out_ex, _ = inspect_tool.run_inspect(
+                ["inspect", "imgcmp", str(extraelem_png), str(noelem_png)], cwd=str(self.tmp), roots=self.roots,
+            )
+            self.assertEqual(rc_ex, 1, f"imgcmp must reject extra element edges: {out_ex}")
+            ok_ex, msg_ex = gui_grade.image_ok(noelem_png.read_bytes(), extraelem_png.read_bytes(), ".png")
+            self.assertFalse(ok_ex, f"image_ok must reject extra element edges: {msg_ex}")
+
+            # AUD-002d: gui_grade.judge on shot-00-open.png with erased menu labels / blank submenu MUST FAIL
+            gdir = self.tmp / "g_menu"
+            cdir_bad = self.tmp / "c_menu_bad"
+            cdir_shift = self.tmp / "c_menu_shift"
+            for d in (gdir, cdir_bad, cdir_shift):
+                d.mkdir()
+                (d / "status").write_text("ok\n")
+                (d / "exit").write_text("0\n")
+                (d / "capture_errors").write_text("\n")
+                (d / "inventory").write_text("\n")
+                (d / "terminal.log").write_text("ready\n")
+
+            menu_panel = [
+                "convert", "-size", "1600x900", "xc:#101010",
+                "-fill", "white", "-draw", "rectangle 0,0 784,672",
+                # Main popup menu box (gray) + submenu box (gray)
+                "-fill", "#d9d9d9", "-stroke", "#808080", "-strokewidth", "1",
+                "-draw", "rectangle 24,24 148,260 rectangle 148,120 310,230",
+            ]
+            label_rects = []
+            for row_i in range(12):
+                y0 = 32 + row_i * 18
+                label_rects.append(f"rectangle 34,{y0} 136,{y0 + 7}")
+            for row_i in range(5):
+                y0 = 128 + row_i * 18
+                label_rects.append(f"rectangle 158,{y0} 296,{y0 + 7}")
+            label_rects_shifted = []
+            for row_i in range(12):
+                y0 = 34 + row_i * 18
+                label_rects_shifted.append(f"rectangle 36,{y0} 138,{y0 + 7}")
+            for row_i in range(5):
+                y0 = 130 + row_i * 18
+                label_rects_shifted.append(f"rectangle 160,{y0} 298,{y0 + 7}")
+
+            subprocess.run([*menu_panel, "-fill", "black", "-stroke", "none", "-draw", " ".join(label_rects),
+                            str(gdir / "shot-00-open.png")], check=True)
+            # Erased labels (blank menu panel, < 1% of 1600x900!)
+            subprocess.run([*menu_panel, str(cdir_bad / "shot-00-open.png")], check=True)
+            # Clean-room shifted font (+2px x, +2px y)
+            subprocess.run([*menu_panel, "-fill", "black", "-stroke", "none", "-draw", " ".join(label_rects_shifted),
+                            str(cdir_shift / "shot-00-open.png")], check=True)
+
+            res_bad = gui_grade.judge("gui_help_menu", gdir, cdir_bad, ["shot-00-open.png"])
+            self.assertFalse(res_bad["pass"], f"blank popup menu labels must fail judge: {res_bad}")
+            res_shift = gui_grade.judge("gui_help_menu", gdir, cdir_shift, ["shot-00-open.png"])
+            self.assertTrue(res_shift["pass"], f"mildly shifted popup labels must pass judge: {res_shift}")
+
+    def test_coverage_aud003_meshcmp_rejects_empty_comment_only_and_vt_delimiters(self):
+        # Empty vs empty and comment-only vs empty MUST FAIL
+        (self.sub / "empty.msh").write_bytes(b"")
+        (self.ref / "empty.msh").write_bytes(b"")
+        (self.sub / "comments.msh").write_text("** only a comment\n** another comment\n")
+        (self.ref / "comments.msh").write_text("** only a comment\n")
+        (self.sub / "empty.fbd").write_text("# comment only\n")
+        (self.ref / "empty.fbd").write_text("# comment only\n")
+
+        for fname in ("empty.msh", "comments.msh", "empty.fbd"):
+            rc, out, _ = inspect_tool.run_inspect(
+                ["inspect", "meshcmp", str(self.sub / fname), str(self.ref / fname)],
+                cwd=str(self.tmp), roots=self.roots,
+            )
+            self.assertEqual(rc, 1, f"{fname} must fail meshcmp, got: {out}")
+
+        # Vertical tab (\x0b) replacing LF in .msh, .bou, .frc, .fbd, .fbb MUST FAIL
+        samples = {
+            "all.msh": "*NODE, NSET=Nall\n1, 0.0, 0.0, 0.0\n2, 1.0, 0.0, 0.0\n",
+            "fix_1230.bou": "1, 1, 1, 0.0\n2, 1, 1, 0.0\n",
+            "tip.frc": "1, 3, -10.0\n2, 3, -10.0\n",
+            "all.fbd": "pnt P1 0 0 0\npnt P2 1 0 0\n",
+            "all.fbb": "pnt P1 0 0 0\npnt P2 1 0 0\n",
+        }
+        for fname, content in samples.items():
+            (self.ref / fname).write_text(content)
+            (self.sub / fname).write_text(content.replace("\n", "\x0b"))
+            rc_vt, out_vt, _ = inspect_tool.run_inspect(
+                ["inspect", "meshcmp", str(self.sub / fname), str(self.ref / fname)],
+                cwd=str(self.tmp), roots=self.roots,
+            )
+            self.assertEqual(rc_vt, 1, f"VT-delimited {fname} must fail meshcmp, got: {out_vt}")
+            # Identical VT in both files must ALSO fail
+            (self.ref / f"vt_{fname}").write_text(content.replace("\n", "\x0b"))
+            (self.sub / f"vt_{fname}").write_text(content.replace("\n", "\x0b"))
+            rc_vt2, out_vt2, _ = inspect_tool.run_inspect(
+                ["inspect", "meshcmp", str(self.sub / f"vt_{fname}"), str(self.ref / f"vt_{fname}")],
+                cwd=str(self.tmp), roots=self.roots,
+            )
+            self.assertEqual(rc_vt2, 1, f"identical VT-delimited {fname} must fail meshcmp, got: {out_vt2}")
+            # Valid CRLF must still PASS
+            (self.sub / f"crlf_{fname}").write_bytes(content.replace("\n", "\r\n").encode("ascii"))
+            rc_ok, out_ok, _ = inspect_tool.run_inspect(
+                ["inspect", "meshcmp", str(self.sub / f"crlf_{fname}"), str(self.ref / fname)],
+                cwd=str(self.tmp), roots=self.roots,
+            )
+            self.assertEqual(rc_ok, 0, f"CRLF {fname} must pass meshcmp, got: {out_ok}")
+
+
 if __name__ == "__main__":
     unittest.main()

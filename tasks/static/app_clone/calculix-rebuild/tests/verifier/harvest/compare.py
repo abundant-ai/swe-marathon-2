@@ -992,6 +992,16 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                     f"line {modal_data_start + 1}: modal .dat block has inconsistent eigenvector sign across fields"
                 )
             dat_mode_signs[modal_dat_key] = joined
+    if name:
+        lname = name.lower()
+        if lname.endswith(".msh"):
+            merr = _check_abq_mesh_geometry(g, c)
+            if merr:
+                return False, merr
+        elif lname.endswith(".vtk"):
+            verr = _check_legacy_vtk_geometry(g, c)
+            if verr:
+                return False, verr
     return True, "ok"
 
 
@@ -1630,6 +1640,249 @@ def _repr_half_ulp(val: float, repr_mode: str) -> float:
     return 1e-7 * av
 
 
+_ABQ_ELEM_SHAPE_PREFIX = (
+    ("C3D20", "hex"), ("C3D8", "hex"), ("F3D8", "hex"), ("DC3D8", "hex"), ("DC3D20", "hex"),
+    ("C3D15", "wedge"), ("C3D6", "wedge"), ("F3D6", "wedge"), ("DC3D6", "wedge"), ("DC3D15", "wedge"),
+    ("C3D13", "pyramid"), ("C3D5", "pyramid"),
+    ("C3D10", "tet"), ("C3D4", "tet"), ("F3D4", "tet"), ("DC3D4", "tet"), ("DC3D10", "tet"),
+    ("S8", "quad"), ("S4", "quad"), ("CPS8", "quad"), ("CPS4", "quad"), ("CPE8", "quad"), ("CPE4", "quad"),
+    ("CAX8", "quad"), ("CAX4", "quad"), ("M3D8", "quad"), ("M3D4", "quad"), ("DS4", "quad"), ("DS8", "quad"),
+    ("S6", "tri"), ("S3", "tri"), ("STRI3", "tri"), ("STRI6", "tri"), ("CPS6", "tri"), ("CPS3", "tri"),
+    ("CPE6", "tri"), ("CPE3", "tri"), ("CAX6", "tri"), ("CAX3", "tri"), ("M3D6", "tri"), ("M3D3", "tri"),
+    ("DS3", "tri"), ("DS6", "tri"),
+    ("B32", "line"), ("B31", "line"), ("T3D3", "line"), ("T3D2", "line"),
+)
+
+
+def _abq_elem_shape(etype: str) -> str:
+    u = etype.strip().upper()
+    for pfx, shp in _ABQ_ELEM_SHAPE_PREFIX:
+        if u.startswith(pfx):
+            return shp
+    return "poly"
+
+
+def _parse_abq_mesh(lines: list[str]):
+    """Parse Abaqus *NODE coordinates and *ELEMENT connectivity from text lines."""
+    nodes: dict[int, tuple[float, float, float]] = {}
+    node_order: list[int] = []
+    elems: list[tuple[int, str, list[int]]] = []
+    sec = ""
+    cur_shape = "poly"
+    buf = ""
+
+    def _flush_elem(rec: str):
+        parts = [p.strip() for p in rec.split(",") if p.strip()]
+        if len(parts) < 3:
+            return
+        eid = _safe_int(parts[0])
+        if eid is None:
+            return
+        nids = []
+        for p in parts[1:]:
+            iv = _safe_int(p)
+            if iv is None:
+                return
+            nids.append(iv)
+        elems.append((eid, cur_shape, nids))
+
+    for raw in lines:
+        s = raw.strip()
+        if not s or s.startswith("**"):
+            continue
+        if s.startswith("*"):
+            if buf and sec == "ELEMENT":
+                _flush_elem(buf)
+                buf = ""
+            u = s.upper()
+            if u == "*NODE" or u.startswith("*NODE,"):
+                sec = "NODE"
+            elif u.startswith("*ELEMENT"):
+                sec = "ELEMENT"
+                m = re.search(r"\bTYPE\s*=\s*([A-Z0-9_]+)", u)
+                cur_shape = _abq_elem_shape(m.group(1)) if m else "poly"
+            else:
+                sec = ""
+            continue
+        if sec == "NODE":
+            parts = [p.strip() for p in s.split(",")]
+            if len(parts) >= 3:
+                nid = _safe_int(parts[0])
+                if nid is not None and REAL.match(parts[1]) and REAL.match(parts[2]):
+                    z_v = _to_float(parts[3]) if len(parts) >= 4 and REAL.match(parts[3]) else 0.0
+                    nodes[nid] = (_to_float(parts[1]), _to_float(parts[2]), z_v)
+                    node_order.append(nid)
+        elif sec == "ELEMENT":
+            buf = f"{buf} {s}" if buf else s
+            if not s.endswith(","):
+                _flush_elem(buf)
+                buf = ""
+    if buf and sec == "ELEMENT":
+        _flush_elem(buf)
+    return nodes, node_order, elems
+
+
+def _check_abq_mesh_geometry(g_lines: list[str], c_lines: list[str]) -> str | None:
+    gn, g_order, g_elems = _parse_abq_mesh(g_lines)
+    cn, _c_order, _c_elems = _parse_abq_mesh(c_lines)
+    if not gn or len(gn) != len(cn):
+        return None
+    g_flat, c_flat, ks = [], [], []
+    for nid in g_order:
+        if nid not in cn:
+            return f"Abaqus mesh missing node {nid}"
+        gx, gy, gz = gn[nid]
+        cx, cy, cz = cn[nid]
+        g_flat.extend((gx, gy, gz))
+        c_flat.extend((cx, cy, cz))
+        ks.extend((0, 1, 2))
+    cerr = _compare_coords_extent(g_flat, c_flat, ks, prec_rel=1e-6, label="Abaqus *NODE")
+    if cerr:
+        return cerr
+    if g_elems:
+        eerr = _check_elements_geometry(gn, cn, g_elems, repr_mode="float32", label="Abaqus mesh")
+        if eerr:
+            return eerr
+    return None
+
+
+def _parse_legacy_vtk_mesh(lines: list[str]):
+    """Parse ASCII legacy VTK POINTS, CELLS/POLYGONS/LINES and optional CELL_TYPES."""
+    nodes: dict[int, tuple[float, float, float]] = {}
+    raw_cells: list[tuple[str, list[int]]] = []
+    cell_types: list[int] = []
+    i, n = 0, len(lines)
+    dtype = "float64"
+    while i < n:
+        toks = lines[i].strip().split()
+        if not toks:
+            i += 1
+            continue
+        kw = toks[0].upper()
+        if kw == "POINTS" and len(toks) >= 3:
+            npts = _safe_int(toks[1])
+            if npts is None or npts < 0:
+                return None, None, dtype
+            dtype = "float64" if "DOUBLE" in toks[2].upper() or "64" in toks[2] else "float32"
+            vals: list[float] = []
+            i += 1
+            while i < n and len(vals) < 3 * npts:
+                for t in lines[i].strip().split():
+                    if not REAL.match(t):
+                        break
+                    vals.append(_to_float(t))
+                i += 1
+            if len(vals) < 3 * npts:
+                return None, None, dtype
+            for idx in range(npts):
+                nodes[idx] = (vals[3 * idx], vals[3 * idx + 1], vals[3 * idx + 2])
+            continue
+        if kw in ("CELLS", "POLYGONS", "LINES") and len(toks) >= 3:
+            ncells = _safe_int(toks[1])
+            nints = _safe_int(toks[2])
+            if ncells is None or nints is None or ncells < 0 or nints < 0:
+                i += 1
+                continue
+            ints: list[int] = []
+            i += 1
+            while i < n and len(ints) < nints:
+                for t in lines[i].strip().split():
+                    iv = _safe_int(t)
+                    if iv is None:
+                        break
+                    ints.append(iv)
+                i += 1
+            pos = 0
+            for _ in range(ncells):
+                if pos >= len(ints):
+                    break
+                k = ints[pos]
+                pos += 1
+                if k < 0 or pos + k > len(ints):
+                    break
+                raw_cells.append((kw, ints[pos:pos + k]))
+                pos += k
+            continue
+        if kw == "CELL_TYPES" and len(toks) >= 2:
+            ncells = _safe_int(toks[1])
+            if ncells is None or ncells < 0:
+                i += 1
+                continue
+            i += 1
+            while i < n and len(cell_types) < ncells:
+                for t in lines[i].strip().split():
+                    iv = _safe_int(t)
+                    if iv is None:
+                        break
+                    cell_types.append(iv)
+                i += 1
+            continue
+        i += 1
+    elems: list[tuple[int, str, list[int]]] = []
+    for cid, (sec_kw, nids) in enumerate(raw_cells):
+        if cid < len(cell_types) and cell_types[cid] in _VTK_CELL_SHAPE:
+            shp = _VTK_CELL_SHAPE[cell_types[cid]][0]
+        elif sec_kw == "LINES" or len(nids) == 2:
+            shp = "line"
+        elif len(nids) == 3:
+            shp = "tri"
+        elif len(nids) == 4:
+            shp = "quad" if sec_kw == "POLYGONS" else "tet"
+        elif len(nids) == 5:
+            shp = "pyramid"
+        elif len(nids) == 6:
+            shp = "wedge"
+        elif len(nids) == 8:
+            shp = "hex"
+        else:
+            shp = "poly"
+        elems.append((cid, shp, nids))
+    return nodes, elems, dtype
+
+
+def _check_legacy_vtk_geometry(g_lines: list[str], c_lines: list[str]) -> str | None:
+    gn, g_elems, dtype = _parse_legacy_vtk_mesh(g_lines)
+    cn, _c_elems, _ = _parse_legacy_vtk_mesh(c_lines)
+    if not gn or not cn or len(gn) != len(cn):
+        return None
+    g_flat, c_flat, ks = [], [], []
+    for idx in range(len(gn)):
+        if idx not in gn or idx not in cn:
+            return None
+        g_flat.extend(gn[idx])
+        c_flat.extend(cn[idx])
+        ks.extend((0, 1, 2))
+    prec_rel = 1e-12 if dtype == "float64" else 1e-6
+    cerr = _compare_coords_extent(g_flat, c_flat, ks, prec_rel=prec_rel, label="VTK POINTS")
+    if cerr:
+        return cerr
+    if g_elems:
+        eerr = _check_elements_geometry(gn, cn, g_elems, repr_mode=dtype, label="VTK mesh")
+        if eerr:
+            return eerr
+    return None
+
+
+def _tri_area2_and_noise(
+    a: tuple[float, float, float],
+    b: tuple[float, float, float],
+    c: tuple[float, float, float],
+    ex: float,
+    ey: float,
+    ez: float,
+) -> tuple[tuple[float, float, float], float]:
+    """Return (2 * area vector = (b - a) x (c - a), first-order per-axis Euclidean noise bound)."""
+    ux, uy, uz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+    vx, vy, vz = c[0] - a[0], c[1] - a[1], c[2] - a[2]
+    ax = uy * vz - uz * vy
+    ay = uz * vx - ux * vz
+    az = ux * vy - uy * vx
+    dax = 2.0 * ((abs(uy) + abs(vy)) * ez + (abs(uz) + abs(vz)) * ey)
+    day = 2.0 * ((abs(uz) + abs(vz)) * ex + (abs(ux) + abs(vx)) * ez)
+    daz = 2.0 * ((abs(ux) + abs(vx)) * ey + (abs(uy) + abs(vy)) * ex)
+    return (ax, ay, az), math.sqrt(dax * dax + day * day + daz * daz)
+
+
 def _check_elements_geometry(
     g_nodes: dict[int, tuple[float, float, float]],
     c_nodes: dict[int, tuple[float, float, float]],
@@ -1643,7 +1896,9 @@ def _check_elements_geometry(
     1. Any pair of distinct gold element corners (dg > 0) must never become coincident (dc == 0),
        and pairs above representation precision must not collapse (dc < 0.5 * dg).
     2. Non-degenerate 3D solid elements above true representation ULP must preserve signed volume
-       (no zero-volume flattening or sign inversion)."""
+       (no zero-volume flattening or sign inversion).
+    3. Non-degenerate 2D surface elements (tri, quad) above true representation ULP must preserve
+       surface area and outward normal orientation (no flattening or normal reversal)."""
     for eid, shape, nids in elems:
         nc = _SOLID_CORNERS.get(shape)
         if nc is not None:
@@ -1709,10 +1964,40 @@ def _check_elements_geometry(
                         f"{label} element {eid} volume distorted "
                         f"(cand {vc / 6.0:.6g} vs gold {vg / 6.0:.6g})"
                     )
+        elif shape in ("tri", "quad"):
+            tri_list = ((0, 1, 2),) if shape == "tri" else ((0, 1, 2), (0, 2, 3))
+            ag = [0.0, 0.0, 0.0]
+            ac = [0.0, 0.0, 0.0]
+            a_err = 0.0
+            for i0, i1, i2 in tri_list:
+                tg, terr = _tri_area2_and_noise(gp[i0], gp[i1], gp[i2], ex, ey, ez)
+                tc, _ = _tri_area2_and_noise(cp[i0], cp[i1], cp[i2], ex, ey, ez)
+                for ax_i in range(3):
+                    ag[ax_i] += tg[ax_i]
+                    ac[ax_i] += tc[ax_i]
+                a_err += terr
+            mag_g = math.sqrt(ag[0] ** 2 + ag[1] ** 2 + ag[2] ** 2)
+            area_floor = max(ZERO ** 2, a_err)
+            if mag_g > area_floor:
+                dot = ag[0] * ac[0] + ag[1] * ac[1] + ag[2] * ac[2]
+                mag_c = math.sqrt(ac[0] ** 2 + ac[1] ** 2 + ac[2] ** 2)
+                if dot <= 0.0:
+                    return (
+                        f"{label} element {eid} surface area collapsed or normal reversed "
+                        f"(cand area {mag_c / 2.0:.6g} vs gold {mag_g / 2.0:.6g})"
+                    )
+                diff_mag = math.sqrt((ac[0] - ag[0]) ** 2 + (ac[1] - ag[1]) ** 2 + (ac[2] - ag[2]) ** 2)
+                if diff_mag > max(0.5 * mag_g, 10.0 * area_floor):
+                    return (
+                        f"{label} element {eid} surface area/orientation distorted "
+                        f"(cand area {mag_c / 2.0:.6g} vs gold {mag_g / 2.0:.6g})"
+                    )
     return None
 
 
-def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
+def compare_frd(gold: bytes, cand: bytes, name: str | None = None,
+                gold_exact: dict[int, tuple[str, list[float]]] | None = None,
+                cand_exact: dict[int, tuple[str, list[float]]] | None = None):
     g = _split_lines(masked(gold, kind="frd", name=name).decode("latin-1"))
     c = _split_lines(masked(cand, kind="frd", name=name).decode("latin-1"))
     if len(g) != len(c):
@@ -1759,7 +2044,8 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
             bname = a.split()[1] if a.startswith(" -4") else "NODES"
             cur = {"name": bname, "modal": a.startswith(" -4") and ctx["modal"], "mode": ctx["mode"],
                    "step": ctx["step"], "hid": ctx["hid"], "kode": ctx["kode"], "freq": ctx["freq"],
-                   "ictype": ctx["ictype"], "g": [], "c": [], "k": [], "ids": [], "comps": [], "line": i}
+                   "ictype": ctx["ictype"], "g": [], "c": [], "k": [], "ids": [], "comps": [],
+                   "repr_mode": "frd5", "line": i}
             col = 0
             blocks.append(cur); mode = "real"
         elif mode == "real" and cur is not None and a.startswith(" -5"):
@@ -1803,7 +2089,14 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
                 if not _num_format_ok(x, y, strict_frd=True):
                     return False, f"line {i + 1}: precision/format of '{y.strip()}' does not match gold '{x.strip()}'"
             try:
-                cur["g"] += [float(x) for x in fa]; cur["c"] += [float(y) for y in fb]
+                if gold_exact is not None and cand_exact is not None and i in gold_exact and i in cand_exact:
+                    rmode, gvals = gold_exact[i]
+                    _cmode, cvals = cand_exact[i]
+                    cur["repr_mode"] = rmode
+                    cur["g"] += gvals
+                    cur["c"] += cvals
+                else:
+                    cur["g"] += [float(x) for x in fa]; cur["c"] += [float(y) for y in fb]
             except ValueError:
                 return False, f"line {i + 1}: unreadable value"
             if a.startswith(" -1"):
@@ -1873,9 +2166,11 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
             modal.setdefault(blk["name"], []).append(blk)
             continue
         if blk["name"] == "NODES":
+            rmode = blk.get("repr_mode", "frd5")
+            coord_prec = 1e-12 if rmode == "float64" else (1e-6 if rmode == "float32" else 2e-6)
             coord_err = _compare_coords_extent(
                 blk["g"], blk["c"], blk["k"],
-                prec_rel=2e-6,
+                prec_rel=coord_prec,
                 label=f"block NODES at line {blk['line'] + 1}",
             )
             if coord_err:
@@ -1891,7 +2186,7 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
                 }
                 elem_err = _check_elements_geometry(
                     g_nodes, c_nodes, frd_elems,
-                    repr_mode="frd5",
+                    repr_mode=rmode,
                     label="FRD mesh",
                 )
                 if elem_err:
@@ -2053,6 +2348,54 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
             else:
                 if not _even_degenerate_ok(name, grp, scale):
                     return False, f"degenerate modes {name} at line {grp[0]['line'] + 1} differ"
+    # Cross-field basis consistency for degenerate (repeated-frequency) linear modal clusters:
+    # require a SINGLE common orthogonal basis change across all corresponding linear fields
+    # (e.g. DISP + STRESS) so swapping only stress vectors between degenerate modes fails.
+    degen_clusters: list[tuple[tuple, float | None, tuple, list[tuple[str, float, list[dict]]]]] = []
+    for name, groups in modal_groups.items():
+        if name not in _MODAL_LINEAR_FIELDS:
+            continue
+        for grp in groups:
+            if len(grp) <= 1 or any(_is_phase_comp(c) for blk in grp for c in blk["comps"]):
+                continue
+            scale = max((abs(v) for blk in grp for v in blk["g"] if v == v), default=0.0)
+            if scale <= ZERO:
+                continue
+            ctx_key = (grp[0]["step"], grp[0]["hid"], len(grp))
+            freq = grp[0]["freq"]
+            mode_sig = tuple(b["mode"] for b in grp) if all(b["mode"] is not None for b in grp) else ()
+            placed = False
+            for c_ctx, c_freq, c_sig, members in degen_clusters:
+                if c_ctx != ctx_key:
+                    continue
+                if mode_sig and c_sig and mode_sig != c_sig:
+                    continue
+                if freq is not None and c_freq is not None:
+                    if abs(freq - c_freq) > CLUSTER_RTOL * max(abs(freq), abs(c_freq), 1e-30):
+                        continue
+                if any(m_name == name for m_name, _, _ in members):
+                    continue
+                members.append((name, scale, grp))
+                placed = True
+                break
+            if not placed:
+                degen_clusters.append((ctx_key, freq, mode_sig, [(name, scale, grp)]))
+    for _c_ctx, _c_freq, _c_sig, members in degen_clusters:
+        if len(members) < 2:
+            continue
+        m_cnt = len(members[0][2])
+        G_joint: list[list[float]] = [[] for _ in range(m_cnt)]
+        C_joint: list[list[float]] = [[] for _ in range(m_cnt)]
+        for _fname, fscale, grp in members:
+            for j in range(m_cnt):
+                G_joint[j].extend(x / fscale for x in grp[j]["g"])
+                C_joint[j].extend(y / fscale for y in grp[j]["c"])
+        if not _subspace_ok(G_joint, C_joint, 1.0):
+            fnames = ", ".join(fname for fname, _, _ in members)
+            return False, (
+                f"degenerate modes at line {members[0][2][0]['line'] + 1} "
+                f"have inconsistent eigenvector basis across fields ({fnames})"
+            )
     return True, "ok"
 
 
@@ -2187,6 +2530,7 @@ def _parse_vtu(data: bytes):
             m_open = m
             break
     raw = b""
+    appended_enc: str | None = None
     has_appended = False
     if m_open:
         if m_open.group(0).endswith(b"/>"):
@@ -2207,15 +2551,8 @@ def _parse_vtu(data: bytes):
         us = inner.find(b"_")
         if us < 0 or inner[:us].strip():
             return None
-        payload = inner[us + 1:]
-        if enc == "base64":
-            import base64
-            try:
-                raw = base64.b64decode(re.sub(rb"\s+", b"", payload), validate=True)
-            except Exception:
-                return None
-        else:
-            raw = payload
+        raw = inner[us + 1:]
+        appended_enc = enc
         has_appended = True
         xml_bytes = data[:m_open.start()] + b"<AppendedData/>" + data[m_open.end() + m_close.end():]
     else:
@@ -2340,20 +2677,69 @@ def _parse_vtu(data: bytes):
                 if not has_appended:
                     return False
                 off = _safe_int(child.attrib.get("offset", ""))
-                if off is None:
+                if off is None or off < 0:
                     return False
-                if off < 0 or off + hdr_size > len(raw):
-                    return False
-                nbytes = struct.unpack_from(endian + hdr_code, raw, off)[0]
                 item_sz = struct.calcsize(endian + code)
-                if nbytes % item_sz != 0 or off + hdr_size + nbytes > len(raw):
-                    return False
-                cnt = nbytes // item_sz
-                if cnt > MAX_VTU_VALUES - total_values:
-                    return False
-                vals = list(struct.unpack_from(f"{endian}{cnt}{code}", raw, off + hdr_size))
-                total_values += cnt
-                sec_arrays.append((meta, is_int, vals))
+                if appended_enc == "base64":
+                    import base64
+                    # VTK base64 offsets address the encoded stream after '_' BEFORE decoding.
+                    hdr_b64_len = ((hdr_size + 2) // 3) * 4
+                    if off + hdr_b64_len > len(raw):
+                        return False
+                    hdr_tok = raw[off:off + hdr_b64_len]
+                    try:
+                        hdr_dec = base64.b64decode(hdr_tok, validate=True)
+                    except Exception:
+                        return False
+                    if len(hdr_dec) < hdr_size:
+                        return False
+                    nbytes = struct.unpack_from(endian + hdr_code, hdr_dec, 0)[0]
+                    if nbytes % item_sz != 0:
+                        return False
+                    cnt = nbytes // item_sz
+                    if cnt > MAX_VTU_VALUES - total_values:
+                        return False
+                    if hdr_tok.endswith(b"=") and len(hdr_dec) == hdr_size:
+                        # Standard VTK separate base64 blocks: header block followed by data block
+                        data_b64_len = ((nbytes + 2) // 3) * 4
+                        if off + hdr_b64_len + data_b64_len > len(raw):
+                            return False
+                        try:
+                            data_dec = base64.b64decode(
+                                raw[off + hdr_b64_len:off + hdr_b64_len + data_b64_len], validate=True,
+                            )
+                        except Exception:
+                            return False
+                        if len(data_dec) != nbytes:
+                            return False
+                    else:
+                        # Single combined base64 block for header + data starting at off
+                        tot_bytes = hdr_size + nbytes
+                        tot_b64_len = ((tot_bytes + 2) // 3) * 4
+                        if off + tot_b64_len > len(raw):
+                            return False
+                        try:
+                            full_dec = base64.b64decode(raw[off:off + tot_b64_len], validate=True)
+                        except Exception:
+                            return False
+                        if len(full_dec) != tot_bytes:
+                            return False
+                        data_dec = full_dec[hdr_size:]
+                    vals = list(struct.unpack_from(f"{endian}{cnt}{code}", data_dec, 0))
+                    total_values += cnt
+                    sec_arrays.append((meta, is_int, vals))
+                else:
+                    if off + hdr_size > len(raw):
+                        return False
+                    nbytes = struct.unpack_from(endian + hdr_code, raw, off)[0]
+                    if nbytes % item_sz != 0 or off + hdr_size + nbytes > len(raw):
+                        return False
+                    cnt = nbytes // item_sz
+                    if cnt > MAX_VTU_VALUES - total_values:
+                        return False
+                    vals = list(struct.unpack_from(f"{endian}{cnt}{code}", raw, off + hdr_size))
+                    total_values += cnt
+                    sec_arrays.append((meta, is_int, vals))
             else:
                 return False
         if section.tag == "Points":
@@ -2406,7 +2792,7 @@ def _parse_vtu(data: bytes):
                 return None
     if len(arrays) != len(root.findall(".//DataArray")):
         return None
-    return {"pieces": pieces, "arrays": arrays}
+    return {"pieces": pieces, "arrays": arrays, "encoding": appended_enc}
 
 
 def compare_vtu(gold: bytes, cand: bytes):
@@ -2419,6 +2805,8 @@ def compare_vtu(gold: bytes, cand: bytes):
     c = _parse_vtu(cand)
     if c is None:
         return False, "VTU does not parse"
+    if g["encoding"] != c["encoding"]:
+        return False, f"VTU AppendedData encoding {c['encoding']} != gold {g['encoding']}"
     if g["pieces"] != c["pieces"]:
         return False, f"VTU pieces {c['pieces']} != gold {g['pieces']}"
     if len(g["arrays"]) != len(c["arrays"]):
@@ -2497,13 +2885,14 @@ def _frd_flags(data: bytes) -> list[str]:
     return out
 
 
-def frd_binary_to_text(data: bytes) -> bytes:
+def frd_binary_decode(data: bytes) -> tuple[bytes, dict[int, tuple[str, list[float]]]]:
     """Decode an .frd file with binary blocks (format flag 2 or 3 in columns 74-75 of a 2C, 3C or
-    100C record, as ccx and cgx write them) into the text form compare_frd reads: the records as
-    written, each binary node, element or result record as a -1 (and -2) line, and -3 after each
-    block. Raises FrdError when the file does not decode."""
+    100C record, as ccx and cgx write them) into (text_bytes, exact_vals), where exact_vals maps
+    0-based line indices of binary -1 value rows to (repr_mode, exact_float_list) so float32/float64
+    precision is preserved without 12.5E text rounding. Raises FrdError when the file does not decode."""
     import struct
     out, pos, n = [], 0, len(data)
+    exact_vals: dict[int, tuple[str, list[float]]] = {}
 
     def line():
         nonlocal pos
@@ -2547,9 +2936,12 @@ def frd_binary_to_text(data: bytes) -> bytes:
         out.append(l)
         head = l[:6]
         if head == "    2C" and flag(l) >= 2:
-            f = "<i3f" if flag(l) == 2 else "<i3d"
+            fl = flag(l)
+            rmode = "float32" if fl == 2 else "float64"
+            f = "<i3f" if fl == 2 else "<i3d"
             for _ in range(count(l)):
                 r = take(f)
+                exact_vals[len(out)] = (rmode, list(r[1:]))
                 out.append(vals(r[0], r[1:]))
             out.append(" -3")
         elif head == "    3C" and flag(l) >= 2:
@@ -2564,6 +2956,7 @@ def frd_binary_to_text(data: bytes) -> bytes:
             out.append(" -3")
         elif head == "  100C" and flag(l) >= 2:
             fl, nodes, ncomp, exist = flag(l), count(l), None, []
+            rmode = "float32" if fl == 2 else "float64"
             while True:   # the -4 record and its -5 component records, then the values
                 r = line()
                 out.append(r)
@@ -2584,9 +2977,15 @@ def frd_binary_to_text(data: bytes) -> bytes:
             f = f"<i{k}f" if fl == 2 else f"<i{k}d"
             for _ in range(nodes):
                 r = take(f)
+                exact_vals[len(out)] = (rmode, list(r[1:]))
                 out.append(vals(r[0], r[1:]))
             out.append(" -3")
-    return ("\n".join(out) + "\n").encode("latin-1")
+    return ("\n".join(out) + "\n").encode("latin-1"), exact_vals
+
+
+def frd_binary_to_text(data: bytes) -> bytes:
+    """Decode a binary .frd file into text lines (preserving compatibility for callers)."""
+    return frd_binary_decode(data)[0]
 
 
 # ------------------------------------------------------------------ comma-aware mtx
@@ -2785,6 +3184,8 @@ def _compare_raw(name: str, gold: bytes, cand: bytes, kind: str = None):
         return compare_dof(gold, cand, name=name)
     if kind == "stm":
         return compare_stm(gold, cand)
+    gold_exact = None
+    cand_exact = None
     if is_binary(gold):
         if kind != "frd":
             if name.endswith(_PRIVATE_BINARY_SUFFIXES):
@@ -2793,17 +3194,17 @@ def _compare_raw(name: str, gold: bytes, cand: bytes, kind: str = None):
                 return True, "ok"
             return False, f"binary content differs ({len(cand)} bytes vs gold {len(gold)} bytes)"
         gold_flags = _frd_flags(gold)
-        gold = frd_binary_to_text(gold)   # FrdError: the gold's file does not decode (a grader failure)
+        gold, gold_exact = frd_binary_decode(gold)   # FrdError: the gold's file does not decode (a grader failure)
         if not is_binary(cand):
             return False, "written as text where the gold's .frd is binary"
         if _frd_flags(cand) != gold_flags:
             return False, "binary .frd blocks in another encoding (float/double) than the gold's"
         try:
-            cand = frd_binary_to_text(cand) if is_binary(cand) else cand
+            cand, cand_exact = frd_binary_decode(cand) if is_binary(cand) else (cand, None)
         except (FrdError, ValueError, OverflowError) as e:
             return False, f"binary .frd does not decode: {e}"
     if kind == "frd":
-        return compare_frd(gold, cand, name=name)
+        return compare_frd(gold, cand, name=name, gold_exact=gold_exact, cand_exact=cand_exact)
     if kind == "ccx-stdout":
         return compare_ccx_stdout(gold, cand, name=name)
     return compare_text(gold, cand, name=name)
