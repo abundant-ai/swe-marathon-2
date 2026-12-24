@@ -197,6 +197,65 @@ def test_calibrated_mesh_level_still_rejects_real_wrong_outputs() -> None:
     assert not res_small.ok
 
 
+def test_calibrated_mesh_level_rejects_wholesale_in_tolerance_corruption(
+    tmp_path: Path,
+) -> None:
+    """Calibrated tol on pointLevel/cellLevel must not excuse >0.1% differences within tol."""
+    path = "background/processor0/constant/polyMesh/pointLevel/-#1"
+    n = 176_956
+    g = (np.arange(n) % 4).astype(float)
+
+    # All -1 array differs by <= 4 (<= tol=10) at every element, but must fail.
+    res_neg = C.Result()
+    C._numbers(path, g, np.full(n, -1.0), 0.0, {path: 10.0}, res_neg, calibrating=False)
+    assert not res_neg.ok
+
+    # Uniformly shifted array (within tol=10 everywhere) must fail.
+    res_shift = C.Result()
+    C._numbers(path, g, g + 1.0, 0.0, {path: 10.0}, res_shift, calibrating=False)
+    assert not res_shift.ok
+
+    # >0.1% differing by 1 (within tol=10) must fail.
+    c_small_delta = g.copy()
+    c_small_delta[:250] += 1.0
+    res_small_delta = C.Result()
+    C._numbers(
+        path, g, c_small_delta, 0.0, {path: 10.0}, res_small_delta, calibrating=False
+    )
+    assert not res_small_delta.ok
+
+    # Split corruption: 100 within tol + 100 above tol = 200 / 176956 (>0.1%) must fail.
+    c_split = g.copy()
+    c_split[:100] += 1.0
+    c_split[100:200] += 34.0
+    res_split = C.Result()
+    C._numbers(path, g, c_split, 0.0, {path: 10.0}, res_split, calibrating=False)
+    assert not res_split.ok
+
+    # End-to-end compare_file on a calibrated labelIOList pointLevel file.
+    hdr = (
+        "FoamFile { version 2.0; format ascii; class labelIOList; "
+        "object pointLevel; }\n"
+    )
+    rel = "background/processor0/constant/polyMesh/pointLevel"
+    tols = {f"{rel}/-#1": 10.0}
+    m = 2000
+    gold_vals = [i % 3 for i in range(m)]
+    one_outlier = list(gold_vals)
+    one_outlier[42] = 99
+    all_neg_one = [-1] * m
+
+    ref_f = tmp_path / "pointLevel_ref"
+    ok_f = tmp_path / "pointLevel_ok"
+    bad_f = tmp_path / "pointLevel_bad"
+    ref_f.write_text(f"{hdr}{m}({' '.join(map(str, gold_vals))})\n")
+    ok_f.write_text(f"{hdr}{m}({' '.join(map(str, one_outlier))})\n")
+    bad_f.write_text(f"{hdr}{m}({' '.join(map(str, all_neg_one))})\n")
+
+    assert C.compare_file(ref_f, ok_f, tols=tols, prefix=rel).ok
+    assert not C.compare_file(ref_f, bad_f, tols=tols, prefix=rel).ok
+
+
 # ---- 3. ZIP empty directory entries across BZIP2 / LZMA / ZSTANDARD ----
 
 
@@ -454,3 +513,74 @@ def test_compare_lines_sentence_periods_and_exponent_floats() -> None:
     assert not C.compare_lines(["tag 1.e"], ["tag 2.e"]).ok
     assert not C.compare_lines(["range 1..2"], ["range 1..3"]).ok
     assert not C.compare_lines(["version 1.2.3"], ["version 1.2.4"]).ok
+
+
+# ---- 7. Quoted regex Str vs unquoted Word dictionary keys ----
+
+
+def test_foamfile_dict_distinguishes_quoted_regex_keys_from_unquoted_words(
+    tmp_path: Path,
+) -> None:
+    """Quoted OpenFOAM regex/string dictionary keys (Str) stay distinct from unquoted Word keys."""
+    head = (
+        "FoamFile { version 2.0; format ascii; class dictionary; object fvSolution; }\n"
+    )
+
+    quoted_star = tmp_path / "quoted_star"
+    unquoted_star = tmp_path / "unquoted_star"
+    quoted_star.write_text(head + 'boundaryField { ".*" { type zeroGradient; } }\n')
+    unquoted_star.write_text(head + "boundaryField { .* { type zeroGradient; } }\n")
+
+    res_drop = C.compare_file(quoted_star, unquoted_star)
+    assert not res_drop.ok
+    assert '".*"' in res_drop.mismatches[0]
+    assert not C.compare_file(unquoted_star, quoted_star).ok
+    assert C.compare_file(quoted_star, quoted_star).ok
+
+    quoted_rho = tmp_path / "quoted_rho"
+    unquoted_rho = tmp_path / "unquoted_rho"
+    quoted_rho.write_text(
+        head + 'solvers { "rho.*" { solver PCG; } p { solver GAMG; } }\n'
+    )
+    unquoted_rho.write_text(
+        head + "solvers { rho.* { solver PCG; } p { solver GAMG; } }\n"
+    )
+    reordered_rho = tmp_path / "reordered_rho"
+    reordered_rho.write_text(
+        head + 'solvers { p { solver GAMG; } "rho.*" { solver PCG; } }\n'
+    )
+
+    assert not C.compare_file(quoted_rho, unquoted_rho).ok
+    assert not C.compare_file(unquoted_rho, quoted_rho).ok
+    assert C.compare_file(quoted_rho, reordered_rho).ok
+
+    # Direct AST check: bare-list sentinel None, Word("None"), and Str("None") are all distinct.
+    g = ff.Dict(
+        [
+            (None, [ff.Word("bare")]),
+            (ff.Word("None"), [ff.Word("word_val")]),
+            (ff.Str("None"), [ff.Word("str_val")]),
+        ]
+    )
+    c_reordered = ff.Dict(
+        [
+            (ff.Str("None"), [ff.Word("str_val")]),
+            (None, [ff.Word("bare")]),
+            (ff.Word("None"), [ff.Word("word_val")]),
+        ]
+    )
+    c_swapped = ff.Dict(
+        [
+            (None, [ff.Word("bare")]),
+            (ff.Word("None"), [ff.Word("str_val")]),
+            (ff.Str("None"), [ff.Word("word_val")]),
+        ]
+    )
+
+    res_ok = C.Result()
+    C._walk("", g, c_reordered, {}, res_ok, calibrating=False)
+    assert res_ok.ok
+
+    res_bad = C.Result()
+    C._walk("", g, c_swapped, {}, res_bad, calibrating=False)
+    assert not res_bad.ok

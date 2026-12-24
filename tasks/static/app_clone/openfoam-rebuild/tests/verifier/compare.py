@@ -9,6 +9,7 @@ judged: the largest difference per path is recorded instead.
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from collections.abc import Mapping
@@ -114,21 +115,39 @@ def _numbers(
     if calibrating:
         res.spread(path, float(d.max()) if d.size else 0.0)
         return
-    allowed = np.maximum(tols.get(path, 0.0), units)
-    # plus the error of reading the two printed numbers into floats
+    tol = tols.get(path, 0.0)
     finite = np.isfinite(g) & np.isfinite(c)
-    roundoff = np.where(finite & (allowed > 0), 4 * np.finfo(float).eps * np.abs(g), 0)
     nonfinite_bad = ~finite & ~(both_nan | same_inf)
-    bad = (finite & (d > allowed + roundoff)) | nonfinite_bad
-    if bad.any():
+    if (
+        tol > 0
+        and math.isfinite(tol)
+        and g.size >= _MESH_LEVEL_MIN_SIZE
+        and _MESH_LEVEL_PATH.search(path)
+    ):
+        unit_roundoff = np.where(
+            finite & (units > 0), 4 * np.finfo(float).eps * np.abs(g), 0
+        )
+        exact_bad = (finite & (d > units + unit_roundoff)) | nonfinite_bad
+        if not exact_bad.any():
+            return
         if (
             not nonfinite_bad.any()
-            and tols.get(path, 0.0) > 0
-            and g.size >= _MESH_LEVEL_MIN_SIZE
-            and _MESH_LEVEL_PATH.search(path)
-            and int(bad.sum()) / g.size <= _MESH_LEVEL_OUTLIER_FRACTION
+            and int(exact_bad.sum()) / g.size <= _MESH_LEVEL_OUTLIER_FRACTION
         ):
             return
+        idx = np.argwhere(exact_bad)
+        i = tuple(idx[0])
+        res.fail(
+            path,
+            f"{int(exact_bad.sum())} of {g.size} numbers differ; first at {list(i)}: "
+            f"expected {g[i]!r}, got {c[i]!r} (allowed {float(np.broadcast_to(units, g.shape)[i]):.3g})",
+        )
+        return
+    allowed = np.maximum(tol, units)
+    # plus the error of reading the two printed numbers into floats
+    roundoff = np.where(finite & (allowed > 0), 4 * np.finfo(float).eps * np.abs(g), 0)
+    bad = (finite & (d > allowed + roundoff)) | nonfinite_bad
+    if bad.any():
         idx = np.argwhere(bad)
         i = tuple(idx[0])
         res.fail(
@@ -316,14 +335,20 @@ def _walk(
 
 
 def _dict_key(k: Any) -> tuple[int, str]:
-    """Canonical sort/lookup key keeping the bare-list sentinel None distinct from 'None'."""
+    """Canonical sort/lookup key preserving bare-list sentinel None, Word, and quoted Str."""
     if k is None:
         return (0, "")
+    if isinstance(k, ff.Str):
+        return (2, str(k))
     return (1, str(k))
 
 
 def _format_dict_key(k: Any) -> str:
-    return "-" if k is None else str(k)
+    if k is None:
+        return "-"
+    if isinstance(k, ff.Str):
+        return f'"{k}"'
+    return str(k)
 
 
 def _value(path, vg, vc, tols, res, calibrating):
