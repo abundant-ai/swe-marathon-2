@@ -270,3 +270,82 @@ def test_unterminated_banner_does_not_discard_following_output():
         "/*------------------------*/",
         "Kept line",
     ]
+
+
+def test_fatal_io_error_with_file_line_and_template_from_is_stripped():
+    """v36 oracle fix: FOAM FATAL IO ERROR blocks with blank lines + `file:` + templated
+    `From ... const [with T = double]` + `in file /src/... at line N.` strip both source lines,
+    while non-diagnostic `in file ...` and post-exiting `From ...` stay intact."""
+    err = (
+        "\n\n--> FOAM FATAL IO ERROR: (openfoam-2606)\n"
+        "Entry 'targetTemperature' not found in dictionary \"/tmp/case/system/mdEquilibrationDict\"\n"
+        "\n\nfile: system/mdEquilibrationDict\n\n"
+        "    From bool Foam::dictionary::readEntry(const Foam::word&, T&, Foam::keyType::option, "
+        "Foam::IOobjectOption::readOption) const [with T = double]\n"
+        "    in file /src/src/OpenFOAM/lnInclude/dictionaryTemplates.C at line 327.\n\n"
+        "FOAM exiting\n"
+    )
+    err_other_install = err.replace(
+        "/src/src/OpenFOAM/lnInclude/dictionaryTemplates.C",
+        "/opt/openfoam/src/OpenFOAM/lnInclude/dictionaryTemplates.C",
+    )
+    norm_a = N.normalise(err, case_dir="/tmp/case", install=(N.RECORDED_INSTALL,))
+    norm_b = N.normalise(
+        err_other_install, case_dir="/tmp/case", install=N.SUBMISSION_INSTALL
+    )
+    assert norm_a == norm_b
+    assert not any("in file " in line or "    From " in line for line in norm_a)
+    assert "file: system/mdEquilibrationDict" in norm_a
+    assert norm_a[-1] == "FOAM exiting"
+
+    # Outside a diagnostic block (or after FOAM exiting), From / in file lines are preserved.
+    assert N.normalise("result\n    in file foo.C at line 12.\n") == [
+        "result",
+        "    in file foo.C at line 12.",
+    ]
+    assert N.normalise(
+        "--> FOAM FATAL ERROR:\nbad\n\nFOAM exiting\n    From inlet\n"
+    ) == [
+        "--> FOAM FATAL ERROR:",
+        "bad",
+        "",
+        "FOAM exiting",
+        "    From inlet",
+    ]
+
+
+def test_multiline_exec_header_drops_date_time_pid_while_body_date_preserved():
+    """v36 oracle fix: Multi-line indented `Exec   :` continuations (and `Hosts`/`Pstream`
+    header lines) keep startup header context active so `Date`, `Time`, `PID` are dropped,
+    while `Date   :` in ordinary body text is preserved."""
+    out = (
+        f"{BANNER}\n"
+        "Build  : v2606 OPENFOAM=2606 version=v2606\n"
+        'Arch   : "LSB;label=32;scalar=64"\n'
+        "Exec   : reconstructPar -lagrangianFields (collisionRecordsPairAccessed \\\n"
+        "          collisionRecordsPairData \\\n"
+        "          collisionRecordsWallPRel)\n"
+        "Date   : Nov 20 2026\n"
+        "Time   : 00:38:37\n"
+        "Host   : node0\n"
+        "PID    : 25123\n"
+        "I/O    : uncollated\n"
+        "Case   : /tmp/run/hopper\n"
+        "nProcs : 1\n"
+        "Hosts  :\n"
+        "(\n"
+        "    (node0 1)\n"
+        ")\n"
+        "Pstream initialized with:\n"
+        "    floatTransfer      : 0\n"
+        "    commsType          : nonBlocking\n"
+        "\n"
+        "Create time\n"
+        "Date   : Nov 20 2026\n"
+    )
+    norm = N.normalise(out, case_dir="/tmp/run/hopper", host="node0")
+    assert "Time   : 00:38:37" not in norm
+    assert "PID    : 25123" not in norm
+    # Startup Date is dropped, while Date in body after blank line is preserved.
+    assert norm.count("Date   : Nov 20 2026") == 1
+    assert norm[-2:] == ["Create time", "Date   : Nov 20 2026"]

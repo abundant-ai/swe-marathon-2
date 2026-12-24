@@ -9,6 +9,7 @@ import time
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
 
+from .. import normalise as N
 from .. import recorded as R
 from ..contracts import CheckResult, EvaluationError, Test, VerificationContext
 
@@ -99,11 +100,35 @@ def replay(
         res = R.check(run, test.tolerances, test.masked)
     finally:
         run.close()
-    # Every check omitted from `test.checks` was dropped only because a do-nothing program
-    # passed it (exit 0, no file delta, empty stdout/stderr, or unchanged output file), not
-    # because the requirement was waived. Keep those omitted checks as gates alongside GATES.
+    # Gate every retained check on GATES (`exit`, `files`) plus checks omitted solely because
+    # a do-nothing program passes them (empty normalized stdout/stderr, or unchanged files with
+    # identical input/output content hashes). Do NOT gate on non-empty streams or modified/new
+    # files omitted as nondeterministic by `unstable_checks.json` / `parallel_races.py`.
     kept = set(test.checks)
-    gate_order = list(GATES) + [n for n in res if n not in GATES and n not in kept]
+    cmd = rec.command
+    gate_order = list(GATES)
+    for stream in ("stdout", "stderr"):
+        if stream not in kept and stream in res:
+            norm = N.normalise(
+                getattr(rec, stream),
+                case_dir=cmd["root"],
+                host=cmd["host"],
+                home=cmd.get("home", R.RECORDING_HOME),
+                install=(N.RECORDED_INSTALL,),
+            )
+            if not norm:
+                gate_order.append(stream)
+    for n in res:
+        if n in kept or not n.startswith("file "):
+            continue
+        rel = n[len("file ") :]
+        out_hash = rec.output.get(rel)
+        if (
+            out_hash
+            and not out_hash.startswith("link:")
+            and rec.input.get(rel) == out_hash
+        ):
+            gate_order.append(n)
     gate = next(
         (f"{n}: {res[n].mismatches[0]}" for n in gate_order if not res[n].ok), None
     )

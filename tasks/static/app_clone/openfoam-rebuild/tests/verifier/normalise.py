@@ -13,8 +13,9 @@ _BANNER_NEXT = re.compile(
     r"^(?:Build|Exec|Date|Time|Host|PID|I/O|Case|nProcs|Arch)\s*:"
 )
 _HEADER_FIELD = re.compile(
-    r"^(?:Build|Arch|Exec|Date|Time|Host|PID|I/O|Case|nProcs|trapFpe|memory pool|"
-    r"fileModificationChecking|allowSystemOperations)\s*:"
+    r"^(?:Build|Arch|Exec|Date|Time|Host|Hosts|PID|I/O|Case|nProcs|trapFpe|SigFpe|"
+    r"memory pool|fileModificationChecking|allowSystemOperations|AllowSystemOperations|"
+    r"Pstream initialized with)\s*:"
 )
 _MAX_BANNER_LINES = 15
 _DROP_DATE = re.compile(
@@ -24,12 +25,16 @@ _DROP_TIME = re.compile(r"^Time\s*:\s*\d{2}:\d{2}:\d{2}\s*$")
 _DROP_PID = re.compile(r"^PID\s*:\s*\d+\s*$")
 _CLOCK = re.compile(r"^\s*ExecutionTime\s*=.*ClockTime\s*=.*$")
 _DIAG_HEADER = re.compile(r"^(?:\[\d+\]\s+)?(?:-->\s+FOAM\b|>>>\s+DEPRECATED\b)")
+_DIAG_FATAL = re.compile(r"^(?:\[\d+\]\s+)?-->\s+FOAM\s+FATAL\b")
+_DIAG_END = re.compile(
+    r"^(?:\[\d+\]\s+)?FOAM\s+(?:parallel run\s+)?(?:exiting|aborting)\b"
+)
 _TRACE_HEADER = re.compile(
     r"^(?:\[\d+\]\s+)?(?:Backtrace\s*:|Stack trace\s*:|FOAM (?:parallel run )?aborting\b)"
 )
-_FROM_PREFIX = re.compile(r"^\s+From ")
+_FROM_PREFIX = re.compile(r"^(?:\[\d+\]\s+)?\s+From ")
 _IN_FILE = re.compile(
-    r"^\s+in file \S+ at line \d+\.?\s*$"
+    r"^(?:\[\d+\]\s+)?\s+in file \S+ at line \d+\.?\s*$"
 )  # errors end the line with ".", warnings do not
 _FRAME = re.compile(r"^\s*\[\d+\]\s+#\d+\s|^#\d+\s+")
 _ELAPSED = re.compile(
@@ -64,11 +69,15 @@ def _install(roots: tuple[str, ...]):
 
 
 def _is_from_line(line: str) -> bool:
-    """Linear-time equivalent of ``^\\s+From (?:.*\\(.*\\)|\\S+)\\s*(?:const)?\\s*$``."""
+    """Linear-time equivalent of ``^\\s+From (?:.*\\(.*\\)|\\S+)\\s*(?:const)?\\s*(?:\\[with .*\\])?$``."""
     m = _FROM_PREFIX.match(line)
     if m is None:
         return False
     rest = line[m.end() :].rstrip()
+    if rest.endswith("]"):
+        w = rest.rfind(" [with ")
+        if w >= 0:
+            rest = rest[:w].rstrip()
     candidates = [rest]
     if rest.endswith("const"):
         candidates.append(rest[:-5].rstrip())
@@ -121,6 +130,7 @@ def normalise(
     out = []
     in_timings = False
     in_diagnostic = False
+    diag_is_fatal = False
     diag_saw_blank = False
     in_trace = False
     in_header = bool(lines) and bool(_HEADER_FIELD.match(lines[0]))
@@ -147,6 +157,7 @@ def normalise(
                         break
                 if close_idx is not None:
                     in_diagnostic = False
+                    diag_is_fatal = False
                     diag_saw_blank = False
                     in_trace = False
                     in_header = False
@@ -158,6 +169,7 @@ def normalise(
                     continue
         if (idx - 1) in banner_end:
             in_diagnostic = False
+            diag_is_fatal = False
             diag_saw_blank = False
             in_trace = False
             in_header = True
@@ -170,7 +182,11 @@ def normalise(
                 or _DROP_PID.match(line)
             ):
                 continue
-            if not _HEADER_FIELD.match(line):
+            if (
+                not _HEADER_FIELD.match(line)
+                and not (line and line[0].isspace() and line.strip())
+                and line.strip() not in ("(", ")")
+            ):
                 in_header = False
         if _TRACE_HEADER.match(line):
             in_trace = True
@@ -180,22 +196,35 @@ def normalise(
             in_trace = False
         if _DIAG_HEADER.match(line):
             in_diagnostic = True
+            diag_is_fatal = bool(_DIAG_FATAL.match(line))
             diag_saw_blank = False
         elif in_diagnostic:
             if _is_from_line(line):
                 if idx < n_lines and _IN_FILE.match(lines[idx]):
                     idx += 1
                 in_diagnostic = False
+                diag_is_fatal = False
                 diag_saw_blank = False
                 continue
             if _IN_FILE.match(line):
                 in_diagnostic = False
+                diag_is_fatal = False
                 diag_saw_blank = False
                 continue
-            if not line.strip():
-                diag_saw_blank = True
-            elif diag_saw_blank and not line[0].isspace():
+            if _DIAG_END.match(line):
                 in_diagnostic = False
+                diag_is_fatal = False
+                diag_saw_blank = False
+            elif not line.strip():
+                diag_saw_blank = True
+            elif (
+                not diag_is_fatal
+                and diag_saw_blank
+                and not line[0].isspace()
+                and not line.startswith("file:")
+            ):
+                in_diagnostic = False
+                diag_is_fatal = False
                 diag_saw_blank = False
         if _CLOCK.match(line):
             continue

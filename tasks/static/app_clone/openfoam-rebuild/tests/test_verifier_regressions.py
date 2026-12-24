@@ -2811,3 +2811,126 @@ def test_v7_aud011_pi_global_frame_rotation_consistency(tmp_path: Path) -> None:
     res_inv = check_pi_global(tmp_path / "c_inv")
     assert not res_inv.ok
     assert "Q @ pi" in res_inv.mismatches[0]
+
+
+def test_v36_oracle_fatal_io_error_multiline_exec_and_unstable_check_gating(
+    tmp_path: Path,
+) -> None:
+    """v36 oracle fixes: (1) FOAM FATAL IO ERROR strips From [with ...] + in file after `file:`,
+    (2) multi-line indented Exec header still drops Date/Time/PID, (3) replay gates omitted empty
+    streams & unchanged files but NOT omitted unstable non-empty streams or modified/new files."""
+    from verifier.checks import test_recorded_runs as runs
+    from verifier.contracts import Test as Case
+
+    import hashlib
+    import json
+
+    # 1. FOAM FATAL IO ERROR with blank lines + `file:` + templated From + in file.
+    err_gold = (
+        "\n\n--> FOAM FATAL IO ERROR: (openfoam-2606)\n"
+        "Entry 'targetTemperature' not found in dictionary \"/tmp/case/system/mdEquilibrationDict\"\n"
+        "\n\nfile: system/mdEquilibrationDict\n\n"
+        "    From bool Foam::dictionary::readEntry(const Foam::word&, T&) const [with T = double]\n"
+        "    in file /src/src/OpenFOAM/lnInclude/dictionaryTemplates.C at line 327.\n\n"
+        "FOAM exiting\n"
+    )
+    err_cand = err_gold.replace(
+        "/src/src/OpenFOAM/lnInclude/dictionaryTemplates.C",
+        "/opt/openfoam/src/OpenFOAM/lnInclude/dictionaryTemplates.C",
+    )
+    assert N.normalise(
+        err_gold, case_dir="/tmp/case", install=(N.RECORDED_INSTALL,)
+    ) == (N.normalise(err_cand, case_dir="/tmp/case", install=N.SUBMISSION_INSTALL))
+    assert N.normalise("result\n    in file foo.C at line 10.\n") == [
+        "result",
+        "    in file foo.C at line 10.",
+    ]
+
+    # 2. Multi-line indented Exec header still drops Date/Time/PID; body Date preserved.
+    banner = (
+        "/*---------------------------------------------------------------------------*\\\n"
+        "| =========                 |                                                 |\n"
+        "| \\\\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |\n"
+        "|  \\\\    /   O peration     | Version:  2606                                  |\n"
+        "\\*---------------------------------------------------------------------------*/\n"
+    )
+    out_nov = (
+        f"{banner}"
+        "Build  : v2606\n"
+        "Exec   : reconstructPar -lagrangianFields (a \\\n"
+        "          b)\n"
+        "Date   : Nov 20 2026\n"
+        "Time   : 00:38:37\n"
+        "PID    : 123\n\n"
+        "Create time\n"
+    )
+    out_dec = out_nov.replace("Nov 20 2026", "Dec 24 2026").replace(
+        "00:38:37", "13:58:00"
+    )
+    assert N.normalise(out_nov) == N.normalise(out_dec)
+    assert N.normalise("result\nDate   : Nov 20 2026\n") == [
+        "result",
+        "Date   : Nov 20 2026",
+    ]
+
+    # 3. Replay gating: omitted empty stderr & unchanged file gate, omitted unstable stdout/file do not.
+    files_dir = tmp_path / "files"
+    (tmp_path / "records").mkdir()
+
+    def store_blob(text: str) -> str:
+        data = text.encode()
+        h = hashlib.sha256(data).hexdigest()
+        (files_dir / h[:2]).mkdir(parents=True, exist_ok=True)
+        (files_dir / h[:2] / h).write_bytes(data)
+        return h
+
+    same_h = store_blob("same 1\n")
+    out_h = store_blob("cost 0.25\n")
+    prog = tmp_path / "prog.sh"
+    rec = {
+        "command": {
+            "root": "/tmp/case",
+            "cwd": ".",
+            "program": str(prog),
+            "args": [],
+            "host": "rec",
+            "home": "/home/dev",
+        },
+        "input": {"same.txt": same_h},
+        "output": {"same.txt": same_h, "CPUcost": out_h},
+        "removed": [],
+        "exit": 0,
+        "stdout": "Found: a b\n",
+        "stderr": "",
+    }
+    (tmp_path / "records" / "r.json").write_text(json.dumps(rec))
+
+    def run_prog(body: str, checks: tuple[str, ...]) -> dict[str, tuple[bool, str]]:
+        prog.write_text("#!/bin/bash\n" + body)
+        prog.chmod(0o755)
+        t = Case("records/r.json", "s", "p", checks, (), {}, 1.0)
+        return runs.replay(
+            t, str(tmp_path), str(tmp_path / "app"), None, None, str(tmp_path)
+        )
+
+    # Omitted non-empty unstable stdout does NOT fail retained file check.
+    res_u_so = run_prog(
+        "echo 'Found: b a'; echo 'cost 0.25' > CPUcost\n", ("file CPUcost",)
+    )
+    assert res_u_so["file CPUcost"][0] is True
+    # Omitted newly-written unstable file CPUcost does NOT fail retained stdout check.
+    res_u_f = run_prog("echo 'Found: a b'; echo 'cost 0.99' > CPUcost\n", ("stdout",))
+    assert res_u_f["stdout"][0] is True
+    # Omitted empty stderr STILL gates retained stdout check.
+    res_err = run_prog(
+        "echo 'Found: a b'; echo 'cost 0.25' > CPUcost; echo warn >&2\n", ("stdout",)
+    )
+    assert res_err["stdout"][0] is False and res_err["stdout"][1].startswith("stderr:")
+    # Omitted unchanged file same.txt STILL gates retained stdout check.
+    res_same = run_prog(
+        "echo 'Found: a b'; echo 'cost 0.25' > CPUcost; echo bad > same.txt\n",
+        ("stdout",),
+    )
+    assert res_same["stdout"][0] is False and res_same["stdout"][1].startswith(
+        "file same.txt:"
+    )
