@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import subprocess
 import sys
 import tomllib
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +21,7 @@ from cua_verifier.qa import (
     CoverageOutput,
     CoverageResult,
     Finding,
+    ProbeRecord,
     WorkflowItem,
     audit_verifier,
     check_cua_lint,
@@ -29,8 +32,15 @@ from cua_verifier.qa import (
     load_audit_result,
     render,
     run_preflight,
+    run_qa,
+    validate_task_dir,
 )
 from cua_verifier.qa.agents import AUDIT_INSTRUCTIONS
+from cua_verifier.qa.desktop import (
+    python_sandbox,
+    resolve_python_image,
+    run_isolated_pytest,
+)
 from pydantic_ai.exceptions import UserError
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -84,10 +94,28 @@ def _cli_cov(workflows: list[WorkflowItem] | None = None) -> CoverageResult:
 def _audit_res(
     findings: list[Finding] | None = None, summary: str = "Audit complete."
 ) -> AuditResult:
+    probe_ids = sorted({pid for f in (findings or []) for pid in f.repro_probes} or {1})
     return AuditResult(
         output=AuditOutput(findings=findings or [], summary=summary),
         actions=[
-            {"tool": "run_python", "code": "print('ok')", "exit": 0, "output": "ok\n"}
+            {
+                "probe_id": pid,
+                "tool": "run_python",
+                "code": "print('ok')",
+                "exit": 0,
+                "output": f"[probe #{pid}] exit=0\nok",
+            }
+            for pid in probe_ids
+        ],
+        probes=[
+            ProbeRecord(
+                probe_id=pid,
+                code_sha256=hashlib.sha256(b"print('ok')").hexdigest(),
+                rc=0,
+                stdout_tail="ok\n",
+                stderr_tail="",
+            )
+            for pid in probe_ids
         ],
     )
 
@@ -98,6 +126,7 @@ def test_pyproject_alias_and_cli_flags(monkeypatch: pytest.MonkeyPatch) -> None:
     scripts = data["project"]["scripts"]
     assert scripts["cua-verify"] == "cua_verifier.cli:main"
     assert scripts["task-verify"] == "cua_verifier.cli:main"
+    assert any(dep.startswith("pytest") for dep in data["project"]["dependencies"])
 
     monkeypatch.setattr(sys, "argv", ["/usr/local/bin/task-verify"])
     assert build_parser().prog == "task-verify"
@@ -105,12 +134,17 @@ def test_pyproject_alias_and_cli_flags(monkeypatch: pytest.MonkeyPatch) -> None:
     assert build_parser().prog == "cua-verify"
 
     with pytest.raises(SystemExit) as exc:
-        qa_main(["check", "/tmp/x", "--preflight-only", "--audit-only"])
+        qa_main(["check", "/tmp/x", "--preflight-only", "--review-only"])
     assert exc.value.code == 2
 
     with pytest.raises(SystemExit) as exc2:
-        qa_main(["check", "/tmp/x", "--audit-only", "--cases", "/tmp/c.jsonl"])
+        qa_main(["check", "/tmp/x", "--review-only", "--cases", "/tmp/c.jsonl"])
     assert exc2.value.code == 2
+
+    # --audit-only was intentionally dropped to keep the CLI surface minimal.
+    with pytest.raises(SystemExit) as exc3:
+        qa_main(["check", "/tmp/x", "--audit-only"])
+    assert exc3.value.code == 2
 
 
 def test_preflight_cua_lint_reference_key_and_dockerfile(tmp_path: Path) -> None:
@@ -186,7 +220,82 @@ def test_preflight_cua_lint_reference_key_and_dockerfile(tmp_path: Path) -> None
     assert cua_bad.status == "FAIL" and loaded_bad is None and err_bad is not None
 
 
-def test_preflight_unit_tests_pass_fail_and_missing_dep_skip(tmp_path: Path) -> None:
+def test_preflight_nonexistent_empty_all_skipped_and_relative_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1. Nonexistent task directory fails BEFORE creating --report dir.
+    missing = tmp_path / "does-not-exist"
+    report_dir = tmp_path / "should-not-be-created"
+    assert validate_task_dir(missing) is not None
+    assert (
+        qa_main(
+            ["check", str(missing), "--preflight-only", "--report", str(report_dir)]
+        )
+        == 1
+    )
+    assert not report_dir.exists()
+
+    pre_missing, _, _ = run_preflight(missing)
+    assert pre_missing.status == "FAIL"
+    assert pre_missing.checks[0].name == "task_path"
+
+    with pytest.raises(ValueError, match="does not exist"):
+        asyncio.run(run_qa(missing, None, report_dir, preflight_only=True))
+    assert not report_dir.exists()
+
+    # 2. Empty directory (not a task) fails BEFORE creating --report dir.
+    empty = tmp_path / "empty-dir"
+    empty.mkdir()
+    assert (
+        qa_main(["check", str(empty), "--preflight-only", "--report", str(report_dir)])
+        == 1
+    )
+    assert not report_dir.exists()
+    assert run_preflight(empty)[0].status == "FAIL"
+
+    # 3. Valid minimal task where all 4 preflight checks are SKIPPED NEVER reports PASS.
+    bare = tmp_path / "bare-task"
+    bare.mkdir()
+    (bare / "instruction.md").write_text("Minimal task.\n", encoding="utf-8")
+    pre_bare, _, _ = run_preflight(bare)
+    assert all(c.status == "SKIPPED" for c in pre_bare.checks)
+    assert pre_bare.status == "SKIPPED"
+    bare_out = tmp_path / "bare-report"
+    assert (
+        qa_main(["check", str(bare), "--preflight-only", "--report", str(bare_out)])
+        == 2
+    )
+    rep_bare = json.loads((bare_out / "report.json").read_text(encoding="utf-8"))
+    assert rep_bare["preflight_status"] == "SKIPPED"
+    assert rep_bare["overall"] == "INCOMPLETE"
+
+    # 4. Relative task path resolves and passes absolute task + test paths identically to absolute path.
+    task = _make_cli_task(tmp_path, "rel-task")
+    (task / "tests/test_rel.py").write_text(
+        "def test_ok(): assert True\n", encoding="utf-8"
+    )
+    seen_calls: list[tuple[Path, list[Path]]] = []
+
+    def fake_runner(
+        resolved_task: Path, files: list[Path], image: str, timeout_s: int
+    ) -> subprocess.CompletedProcess[str]:
+        seen_calls.append((resolved_task, files))
+        return subprocess.CompletedProcess(["docker"], 0, "1 passed in 0.01s\n", "")
+
+    monkeypatch.chdir(tmp_path)
+    rel_path = Path("rel-task")
+    pre_rel, _, _ = run_preflight(rel_path, unit_test_runner=fake_runner)
+    pre_abs, _, _ = run_preflight(task.resolve(), unit_test_runner=fake_runner)
+    assert pre_rel.status == "PASS"
+    assert pre_abs.status == "PASS"
+    assert seen_calls[0] == seen_calls[1]
+    assert seen_calls[0][0] == task.resolve()
+    assert seen_calls[0][1] == [(task / "tests/test_rel.py").resolve()]
+
+
+def test_preflight_unit_tests_isolated_runner_and_no_host_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     task = _make_cli_task(tmp_path, "unit-demo")
     # Non-test helper under checks/ must never be executed.
     (task / "checks").mkdir()
@@ -195,44 +304,200 @@ def test_preflight_unit_tests_pass_fail_and_missing_dep_skip(tmp_path: Path) -> 
     )
     assert check_unit_tests(task).status == "SKIPPED"
 
-    # Passing test importing verifier code via PYTHONPATH.
     test_file = task / "tests/test_grade.py"
     test_file.write_text(
         "from verify import grade\n\ndef test_ok():\n    assert grade(2) == 1.0\n",
         encoding="utf-8",
     )
-    res_pass = check_unit_tests(task)
+
+    # 1. Mocked isolated runner verifies PASS, optional dep SKIPPED, and FAIL handling.
+    res_pass = check_unit_tests(
+        task,
+        runner=lambda t, f, img, to: subprocess.CompletedProcess(
+            ["docker"], 0, "1 passed in 0.02s\n", ""
+        ),
+    )
     assert res_pass.status == "PASS"
     assert "1 passed" in res_pass.detail
 
-    # Optional third-party ModuleNotFoundError -> SKIPPED cleanly.
-    test_file.write_text(
-        "import nonexistent_third_party_pkg_xyz_999\n\ndef test_x():\n    assert True\n",
-        encoding="utf-8",
+    res_skip = check_unit_tests(
+        task,
+        runner=lambda t, f, img, to: subprocess.CompletedProcess(
+            ["docker"],
+            2,
+            "",
+            "ModuleNotFoundError: No module named 'nonexistent_third_party_pkg_xyz_999'\n",
+        ),
     )
-    res_skip = check_unit_tests(task)
     assert res_skip.status == "SKIPPED"
     assert "nonexistent_third_party_pkg_xyz_999" in res_skip.detail
 
-    # Genuine assertion failure -> FAIL.
-    test_file.write_text(
-        "from verify import grade\n\ndef test_fail():\n    assert grade(0) == 1.0\n",
-        encoding="utf-8",
+    res_fail = check_unit_tests(
+        task,
+        runner=lambda t, f, img, to: subprocess.CompletedProcess(
+            ["docker"],
+            1,
+            "FAILED tests/test_grade.py::test_fail - AssertionError: assert 0.0 == 1.0\n1 failed\n",
+            "",
+        ),
     )
-    res_fail = check_unit_tests(task)
     assert res_fail.status == "FAIL"
 
-    # Full run_preflight rolls up FAIL when any check fails.
-    pre, _, _ = run_preflight(task)
+    pre, _, _ = run_preflight(
+        task,
+        unit_test_runner=lambda t, f, img, to: subprocess.CompletedProcess(
+            ["docker"], 1, "AssertionError: boom\n1 failed\n", ""
+        ),
+    )
     assert pre.status == "FAIL"
 
+    # 2. Verify run_isolated_pytest constructs hardened --network=none :ro Docker command without host secrets.
+    captured_cmds: list[list[str]] = []
 
-def test_audit_verifier_sandbox_repro_gate_and_prompt_rules(
+    def fake_docker_run(cmd, **kwargs):
+        captured_cmds.append(cmd)
+        assert "env" not in kwargs
+        return subprocess.CompletedProcess(cmd, 0, "1 passed\n", "")
+
+    monkeypatch.setattr("cua_verifier.qa.desktop.subprocess.run", fake_docker_run)
+    run_isolated_pytest(task, [test_file], image="sha256:" + "a" * 64, timeout_s=60)
+    assert len(captured_cmds) == 1
+    cmd = captured_cmds[0]
+    assert cmd[:4] == ["docker", "run", "--rm", "--pull=never"]
+    assert "--network=none" in cmd
+    assert "--memory=2g" in cmd
+    assert "--cpus=2" in cmd
+    assert f"{task.resolve()}:/task:ro" in cmd
+    assert "cache_dir=/tmp/pytest_cache" in cmd
+    assert "/task/tests/test_grade.py" in cmd
+
+    # 3. If Docker is unavailable, NEVER silently fall back to executing untrusted tests on the host!
+    def forbid_subprocess(*args, **kwargs):
+        raise AssertionError(
+            "Must NEVER invoke host subprocess when Docker is unavailable"
+        )
+
+    monkeypatch.setattr(
+        "cua_verifier.qa.preflight.resolve_python_image", lambda img=None: None
+    )
+    monkeypatch.setattr("cua_verifier.qa.preflight.subprocess.run", forbid_subprocess)
+    monkeypatch.setattr("cua_verifier.qa.desktop.subprocess.run", forbid_subprocess)
+    no_docker = check_unit_tests(task)
+    assert no_docker.status == "SKIPPED"
+    assert "refusing to run untrusted unit tests on host" in no_docker.detail
+
+
+def test_python_sandbox_docker_command_and_no_host_fallback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Verify AUDIT_INSTRUCTIONS captures reproduction gate, failure classes, and full-audit scope.
+    task = _make_cli_task(tmp_path, "py-sandbox-task")
+    monkeypatch.setenv("SUPER_SECRET_API_KEY", "never-pass-to-container")
+
+    # 1. Unavailable Docker runtime refuses to run untrusted audit probes on host.
+    monkeypatch.setattr(
+        "cua_verifier.qa.agents.resolve_python_image", lambda img=None: None
+    )
+    with pytest.raises(
+        RuntimeError, match="refusing to run untrusted audit probes on host"
+    ):
+        asyncio.run(
+            audit_verifier(
+                FunctionModel(lambda m, i: ModelResponse(parts=[])),
+                task,
+                tmp_path / "no-docker-audit",
+                {"prior_findings": [], "verifier_files": ["tests/verify.py"]},
+                seconds=10,
+            )
+        )
+
+    # 2. Verify python_sandbox starts a --network=none container with /task:ro and tmpfs /work.
+    docker_sync_cmds: list[list[str]] = []
+    docker_exec_cmds: list[tuple[Any, ...]] = []
+
+    def fake_sync(cmd, **kwargs):
+        docker_sync_cmds.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    class _FakeStream:
+        def __init__(self, data: bytes) -> None:
+            self._data = data
+            self._done = False
+
+        async def read(self, n: int = 65536) -> bytes:
+            if self._done:
+                return b""
+            self._done = True
+            return self._data
+
+    class _FakeStdin:
+        def __init__(self) -> None:
+            self.written = bytearray()
+
+        def write(self, data: bytes) -> None:
+            self.written.extend(data)
+
+        async def drain(self) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    class _FakeProc:
+        def __init__(self) -> None:
+            self.stdin = _FakeStdin()
+            self.stdout = _FakeStream(b"probe-ok\n")
+            self.stderr = _FakeStream(b"")
+            self.returncode = 0
+
+        async def wait(self) -> int:
+            return 0
+
+        def kill(self) -> None:
+            return None
+
+    async def fake_exec(*args, **kwargs):
+        docker_exec_cmds.append(args)
+        return _FakeProc()
+
+    monkeypatch.setattr("cua_verifier.qa.desktop.subprocess.run", fake_sync)
+    monkeypatch.setattr(
+        "cua_verifier.qa.desktop.asyncio.create_subprocess_exec", fake_exec
+    )
+
+    async def run_probe():
+        async with python_sandbox(task, "sha256:" + "b" * 64) as exec_py:
+            return await exec_py("print('hi')", probe_id=1, timeout_s=20)
+
+    rc, stdout, stderr = asyncio.run(run_probe())
+    assert rc == 0 and stdout == "probe-ok\n" and stderr == ""
+    start_cmd = docker_sync_cmds[0]
+    assert start_cmd[:3] == ["docker", "run", "--rm"]
+    assert "--network=none" in start_cmd
+    assert "--memory=2g" in start_cmd
+    assert "--cpus=2" in start_cmd
+    assert f"{task.resolve()}:/task:ro" in start_cmd
+    assert "/work:rw,mode=1777" in start_cmd
+    assert "PYTHONPATH=/task/tests:/task" in start_cmd
+    assert "TASK_DIR=/task" in start_cmd
+    assert all("SUPER_SECRET_API_KEY" not in arg for arg in start_cmd)
+    assert docker_sync_cmds[-1][:3] == ["docker", "rm", "-f"]
+    assert docker_exec_cmds[0][:3] == ("docker", "exec", "-i")
+
+    # 3. resolve_python_image returns None cleanly when docker is missing.
+    def missing_docker(*args, **kwargs):
+        raise FileNotFoundError("docker")
+
+    monkeypatch.setattr("cua_verifier.qa.desktop.subprocess.run", missing_docker)
+    assert resolve_python_image() is None
+
+
+def test_audit_verifier_per_finding_probe_binding_and_prompt_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Verify AUDIT_INSTRUCTIONS captures reproduction gate, probe IDs, failure classes, and full-audit scope.
     low = AUDIT_INSTRUCTIONS.casefold()
     assert "run_python" in low
+    assert "repro_probes" in low
     assert "material false pass" in low
     assert "clean-room false fail" in low
     assert "prior_findings" in low
@@ -240,17 +505,30 @@ def test_audit_verifier_sandbox_repro_gate_and_prompt_rules(
     assert "app_clone" not in low
 
     task = _make_cli_task(tmp_path, "sandbox-task")
-    orig_verify = (task / "tests/verify.py").read_text(encoding="utf-8")
-    monkeypatch.setenv("TEST_SUPER_API_KEY", "do-not-leak")
+    executed_probes: list[tuple[int, str]] = []
+
+    @asynccontextmanager
+    async def fake_sandbox(t: Path, img: str):
+        assert t == task.resolve()
+
+        async def exec_python(
+            code: str, *, probe_id: int, timeout_s: int = 20
+        ) -> tuple[int, str, str]:
+            executed_probes.append((probe_id, code))
+            return 0, f"ran probe {probe_id}\n", ""
+
+        yield exec_python
 
     step = 0
 
-    def fake_model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    def fake_model_missing_and_bogus(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> ModelResponse:
         nonlocal step
         step += 1
         final_tool = info.output_tools[0].name
         if step == 1:
-            # First attempt tries to emit an open must_fix WITHOUT calling run_python -> must be retried!
+            # Attempt 1: open must_fix WITHOUT repro_probes -> must retry.
             return ModelResponse(
                 parts=[
                     ToolCallPart(
@@ -272,18 +550,32 @@ def test_audit_verifier_sandbox_repro_gate_and_prompt_rules(
                 ]
             )
         if step == 2:
-            # Now run a real python repro importing tests/verify.py and trying to mutate TASK_DIR & read secret env.
-            code = (
-                "import os, pathlib, verify\n"
-                "print('grade_neg=', verify.grade(-1))\n"
-                "print('secret=', os.environ.get('TEST_SUPER_API_KEY'))\n"
-                "try:\n"
-                "    (pathlib.Path(os.environ['TASK_DIR']) / 'tests/verify.py').write_text('hacked')\n"
-                "    print('mutated=YES')\n"
-                "except OSError:\n"
-                "    print('mutated=BLOCKED')\n"
+            return ModelResponse(
+                parts=[ToolCallPart("run_python", {"code": "print('probe1')"})]
             )
-            return ModelResponse(parts=[ToolCallPart("run_python", {"code": code})])
+        if step == 3:
+            # Attempt 2: cite unexecuted probe ID 99 -> must retry!
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        final_tool,
+                        {
+                            "findings": [
+                                {
+                                    "id": "AUD-1",
+                                    "area": "grading",
+                                    "severity": "must_fix",
+                                    "title": "Claim citing bogus probe",
+                                    "evidence": "fake",
+                                    "fix": "fix it",
+                                    "repro_probes": [99],
+                                }
+                            ],
+                            "summary": "Bogus probe.",
+                        },
+                    )
+                ]
+            )
         return ModelResponse(
             parts=[
                 ToolCallPart(
@@ -294,38 +586,150 @@ def test_audit_verifier_sandbox_repro_gate_and_prompt_rules(
                                 "id": "AUD-1",
                                 "area": "grading",
                                 "severity": "must_fix",
-                                "title": "Verified comparator defect",
-                                "evidence": "run_python: grade(-1) -> 0.0",
+                                "title": "Verified defect",
+                                "evidence": "[probe #1] ran probe 1",
                                 "fix": "Harden comparator.",
+                                "repro_probes": [1],
                             }
                         ],
-                        "summary": "Confirmed via run_python.",
+                        "summary": "Confirmed via probe #1.",
                     },
                 )
             ]
         )
 
     out_dir = tmp_path / "audit-out"
-    res = asyncio.run(
+    res1 = asyncio.run(
         audit_verifier(
-            FunctionModel(fake_model),
+            FunctionModel(fake_model_missing_and_bogus),
             task,
             out_dir,
             {"prior_findings": [], "verifier_files": ["tests/verify.py"]},
             seconds=30,
+            sandbox_factory=fake_sandbox,
+            request_limit=20,
         )
     )
-    assert step == 3
-    assert len(res.actions) == 1
-    assert "grade_neg= 0.0" in res.actions[0]["output"]
-    assert "secret= None" in res.actions[0]["output"]
-    assert "mutated=BLOCKED" in res.actions[0]["output"]
-    assert (task / "tests/verify.py").read_text(encoding="utf-8") == orig_verify
-    assert res.output.findings[0].stage == "audit"
+    assert step == 4
+    assert res1.output.findings[0].repro_probes == [1]
+
+    # Run 2: multiple distinct findings reusing one probe [1] must be rejected until probe #2 runs.
+    executed_probes.clear()
+    step2 = 0
+
+    def fake_model_reuse(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> ModelResponse:
+        nonlocal step2
+        step2 += 1
+        final_tool = info.output_tools[0].name
+        if step2 == 1:
+            return ModelResponse(
+                parts=[ToolCallPart("run_python", {"code": "print('probe1')"})]
+            )
+        if step2 == 2:
+            # Two distinct findings (one open must_fix, one fixed) both citing ONLY probe #1 -> rejected!
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        final_tool,
+                        {
+                            "findings": [
+                                {
+                                    "id": "AUD-1",
+                                    "area": "grading",
+                                    "severity": "must_fix",
+                                    "title": "First defect",
+                                    "evidence": "probe #1",
+                                    "fix": "fix 1",
+                                    "repro_probes": [1],
+                                },
+                                {
+                                    "id": "AUD-2",
+                                    "area": "grading",
+                                    "severity": "must_fix",
+                                    "title": "Second defect piggybacking on probe #1",
+                                    "evidence": "probe #1",
+                                    "fix": "fix 2",
+                                    "status": "fixed",
+                                    "retest": "claimed fixed",
+                                    "repro_probes": [1],
+                                },
+                            ],
+                            "summary": "Piggybacked.",
+                        },
+                    )
+                ]
+            )
+        if step2 == 3:
+            return ModelResponse(
+                parts=[ToolCallPart("run_python", {"code": "print('probe2')"})]
+            )
+        return ModelResponse(
+            parts=[
+                ToolCallPart(
+                    final_tool,
+                    {
+                        "findings": [
+                            {
+                                "id": "AUD-1",
+                                "area": "grading",
+                                "severity": "must_fix",
+                                "title": "First verified defect",
+                                "evidence": "[probe #1] ran probe 1",
+                                "fix": "Harden comparator 1.",
+                                "repro_probes": [1],
+                            },
+                            {
+                                "id": "AUD-2",
+                                "area": "grading",
+                                "severity": "must_fix",
+                                "title": "Second verified defect",
+                                "evidence": "[probe #2] ran probe 2",
+                                "fix": "Harden comparator 2.",
+                                "status": "fixed",
+                                "retest": "[probe #2] confirmed fixed",
+                                "repro_probes": [2],
+                            },
+                        ],
+                        "summary": "Confirmed via distinct probes.",
+                    },
+                )
+            ]
+        )
+
+    res = asyncio.run(
+        audit_verifier(
+            FunctionModel(fake_model_reuse),
+            task,
+            out_dir,
+            {"prior_findings": [], "verifier_files": ["tests/verify.py"]},
+            seconds=30,
+            sandbox_factory=fake_sandbox,
+            request_limit=20,
+        )
+    )
+    assert step2 == 4
+    assert [pid for pid, _ in executed_probes] == [1, 2]
+    assert len(res.probes) == 2
+    assert res.probes[0].probe_id == 1
+    assert res.probes[0].code_sha256 == hashlib.sha256(b"print('probe1')").hexdigest()
+    assert res.probes[0].stdout_tail == "ran probe 1"
+    assert "[probe #1]" in res.actions[0]["output"]
+    assert "[probe #2]" in res.actions[1]["output"]
+    assert res.output.findings[0].repro_probes == [1]
+    assert res.output.findings[1].repro_probes == [2]
+    assert all(f.stage == "audit" for f in res.output.findings)
 
     saved = out_dir / "audit.json"
     saved.write_text(res.model_dump_json(indent=2), encoding="utf-8")
     assert load_audit_result(saved) is not None
+
+    # Tampered audit.json citing a non-recorded probe ID must fail cache validation.
+    tampered = json.loads(saved.read_text(encoding="utf-8"))
+    tampered["output"]["findings"][0]["repro_probes"] = [42]
+    saved.write_text(json.dumps(tampered), encoding="utf-8")
+    assert load_audit_result(saved) is None
 
 
 def test_cli_only_task_4_gate_pass_audit_caching_and_recheck(
@@ -361,6 +765,7 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_recheck(
                         title="False pass on empty output",
                         evidence="run_python: grade(1) == 1.0",
                         fix="Reject empty output.",
+                        repro_probes=[1],
                     )
                 ],
                 summary="Found 1 material false pass.",
@@ -376,6 +781,7 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_recheck(
                     fix="Reject empty output.",
                     status="fixed",
                     retest="run_python confirmed empty output now returns 0.0.",
+                    repro_probes=[1],
                 ),
                 Finding(
                     id="AUD-2",
@@ -411,7 +817,7 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_recheck(
     # Re-running with no file changes hits audit cache (audit_verifier NOT called again).
     assert (
         qa_main(
-            ["check", str(task), "--model", "m", "--audit-only", "--report", str(out2)]
+            ["check", str(task), "--model", "m", "--review-only", "--report", str(out2)]
         )
         == 1
     )
@@ -449,7 +855,7 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_recheck(
     # Re-running again with no further edits hits the updated cache cleanly.
     assert (
         qa_main(
-            ["check", str(task), "--model", "m", "--audit-only", "--report", str(out2)]
+            ["check", str(task), "--model", "m", "--review-only", "--report", str(out2)]
         )
         == 0
     )
@@ -463,7 +869,7 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_recheck(
                 str(task),
                 "--model",
                 "m",
-                "--audit-only",
+                "--review-only",
                 "--fresh",
                 "--report",
                 str(out2),
@@ -474,7 +880,7 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_recheck(
     assert len(audit_calls) == 3
     assert audit_calls[-1]["prior_findings"] == []
 
-    # 4. Audit error rolls up INCOMPLETE cleanly (exit 2).
+    # 4. Audit error rolls up INCOMPLETE cleanly (exit 2), including missing Docker runtime.
     async def boom_audit(*args, **kwargs):
         raise UserError("model unavailable")
 
@@ -486,7 +892,7 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_recheck(
                 str(task),
                 "--model",
                 "m",
-                "--audit-only",
+                "--review-only",
                 "--fresh",
                 "--report",
                 str(out2),
@@ -496,8 +902,31 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_recheck(
     )
     rep_err = json.loads((out2 / "report.json").read_text(encoding="utf-8"))
     assert rep_err["audit_status"] == "INCOMPLETE"
-    assert rep_err["review_status"] == "SKIPPED"
+    assert rep_err["review_status"] == "PASS"
     assert rep_err["overall"] == "INCOMPLETE"
+
+    async def no_docker_audit(*args, **kwargs):
+        raise RuntimeError("Isolated Docker Python runtime unavailable")
+
+    monkeypatch.setattr("cua_verifier.qa.review.audit_verifier", no_docker_audit)
+    assert (
+        qa_main(
+            [
+                "check",
+                str(task),
+                "--model",
+                "m",
+                "--review-only",
+                "--fresh",
+                "--report",
+                str(out2),
+            ]
+        )
+        == 2
+    )
+    rep_nodocker = json.loads((out2 / "report.json").read_text(encoding="utf-8"))
+    assert rep_nodocker["audit_status"] == "INCOMPLETE"
+    assert "Docker" in (rep_nodocker.get("audit_error") or "")
 
     # 5. CLI-only task rejects --calibrate-only cleanly with exit 2.
     assert (

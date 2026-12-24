@@ -33,6 +33,7 @@ from cua_verifier.qa.models import (
     Observation,
     PreflightCheck,
     PreflightResult,
+    ProbeRecord,
     SessionOutput,
     SessionResult,
     SourceMeasure,
@@ -46,6 +47,7 @@ from cua_verifier.qa.preflight import (
     check_unit_tests,
     has_cua_rubric,
     run_preflight,
+    validate_task_dir,
     verifier_code_files,
 )
 from cua_verifier.qa.report import render
@@ -64,6 +66,7 @@ __all__ = [
     "Observation",
     "PreflightCheck",
     "PreflightResult",
+    "ProbeRecord",
     "SessionOutput",
     "SessionResult",
     "SourceMeasure",
@@ -90,6 +93,7 @@ __all__ = [
     "session_complete",
     "source_counts",
     "summarize_calibration",
+    "validate_task_dir",
     "verifier_code_files",
     "visit_session",
 ]

@@ -76,6 +76,7 @@ class Finding(Record):
     status: Literal["open", "fixed"] = "open"
     retest: Text | None = None
     stage: Literal["audit", "review"] | None = None
+    repro_probes: list[int] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def valid_retest(self) -> Finding:
@@ -227,8 +228,19 @@ class AuditOutput(Record):
         return self
 
 
+class ProbeRecord(Record):
+    """Recorded metadata and bounded output for one isolated run_python probe."""
+
+    probe_id: StrictInt
+    code_sha256: Text
+    rc: StrictInt
+    stdout_tail: str = ""
+    stderr_tail: str = ""
+
+
 class AuditResult(Record):
     """Persisted Gate 2 verifier audit result with executed reproduction trace."""
 
     output: AuditOutput
     actions: list[dict] = Field(default_factory=list)
+    probes: list[ProbeRecord] = Field(default_factory=list)

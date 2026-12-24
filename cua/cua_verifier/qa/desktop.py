@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import importlib.metadata as importlib_metadata
+import os
 import re
 import subprocess
 import sys
@@ -14,6 +16,17 @@ from uuid import uuid4
 
 # Copy only runtime task inputs — never author checks, scripts or credentials.
 TASK_INPUTS = ("instruction.md", "task.toml", "tests", "environment", "solution")
+DEFAULT_PYTHON_IMAGE = "python:3.13-slim"
+_PYTHON_FALLBACK_IMAGES = (DEFAULT_PYTHON_IMAGE, "python:3.12-slim")
+_PYTEST_PACKAGES = (
+    "pytest",
+    "pluggy",
+    "iniconfig",
+    "packaging",
+    "pygments",
+    "exceptiongroup",
+    "tomli",
+)
 
 # Tools expected inside calibration desktop images so image checks and nested X displays run faithfully.
 DESKTOP_TOOL_PACKAGES: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -93,17 +106,121 @@ def write_snapshot(task: Path, target: Path) -> Path:
 
 def _inspect_image_id(image: str) -> str | None:
     """Return a local Docker image's sha256 digest, or None if unavailable."""
-    result = subprocess.run(
-        ["docker", "image", "inspect", "--format", "{{.Id}}", "--", image],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=20,
-    )
+    try:
+        result = subprocess.run(
+            ["docker", "image", "inspect", "--format", "{{.Id}}", "--", image],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
     digest = result.stdout.strip()
     if result.returncode or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
         return None
     return digest
+
+
+def resolve_python_image(preferred: str | None = None) -> str | None:
+    """Resolve an already-local Docker image digest for isolated Python execution."""
+    if preferred:
+        if re.fullmatch(r"sha256:[0-9a-f]{64}", preferred):
+            return preferred
+        return _inspect_image_id(preferred)
+    override = os.environ.get("CUA_QA_PYTHON_IMAGE", "").strip()
+    candidates = (override,) if override else _PYTHON_FALLBACK_IMAGES
+    for candidate in candidates:
+        digest = _inspect_image_id(candidate)
+        if digest is not None:
+            return digest
+    return None
+
+
+def _pytest_site_mounts() -> list[str]:
+    """Build read-only bind mounts for pure-Python pytest packages from the host venv."""
+    mounts: list[str] = []
+    seen: set[str] = set()
+    for pkg in _PYTEST_PACKAGES:
+        try:
+            dist = importlib_metadata.distribution(pkg)
+        except importlib_metadata.PackageNotFoundError:
+            continue
+        for rel in dist.files or ():
+            top = rel.parts[0]
+            if top == ".." or top in seen:
+                continue
+            src = dist.locate_file(top).resolve()
+            if src.exists():
+                seen.add(top)
+                mounts.extend(["-v", f"{src}:/opt/pytest-site/{top}:ro"])
+    return mounts
+
+
+def run_isolated_pytest(
+    task: Path,
+    test_files: list[Path],
+    *,
+    image: str,
+    timeout_s: int = 120,
+) -> subprocess.CompletedProcess[str]:
+    """Run pytest inside a --network=none container with /task mounted read-only."""
+    resolved_task = task.resolve()
+    container_tests = [
+        "/task/" + p.resolve().relative_to(resolved_task).as_posix() for p in test_files
+    ]
+    mounts = ["-v", f"{resolved_task}:/task:ro", *_pytest_site_mounts()]
+    runner_script = (
+        'if python3 -B -c "import pytest" 2>/dev/null; then '
+        '  exec python3 -B -m pytest "$@"; '
+        "elif [ -d /opt/pytest-site ]; then "
+        '  PYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}/opt/pytest-site" exec python3 -B -m pytest "$@"; '
+        'elif python3 -B -c "import unittest" 2>/dev/null; then '
+        "  echo \"ModuleNotFoundError: No module named 'pytest'\" >&2; exit 1; "
+        "else "
+        "  echo \"ModuleNotFoundError: No module named 'pytest'\" >&2; exit 1; "
+        "fi"
+    )
+    cmd = [
+        "docker",
+        "run",
+        "--rm",
+        "--pull=never",
+        "--network=none",
+        "--security-opt=no-new-privileges",
+        "--pids-limit=256",
+        "--memory=2g",
+        "--cpus=2",
+        *mounts,
+        "-w",
+        "/task",
+        "-e",
+        "PYTHONPATH=/task/tests:/task",
+        "-e",
+        "PYTHONDONTWRITEBYTECODE=1",
+        "-e",
+        "HOME=/tmp",
+        "-e",
+        "TMPDIR=/tmp",
+        "--entrypoint",
+        "/bin/sh",
+        image,
+        "-c",
+        runner_script,
+        "_",
+        "-q",
+        "--tb=short",
+        "-o",
+        "cache_dir=/tmp/pytest_cache",
+        *container_tests,
+    ]
+    return subprocess.run(
+        cmd,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=timeout_s,
+    )
 
 
 def image_id(image: str) -> str:
@@ -379,5 +496,133 @@ async def desktop(archive_path: Path, image: str):
                     await process.wait()
 
         yield execute
+    finally:
+        await asyncio.to_thread(_stop_container, name)
+
+
+def _start_python_container(name: str, task: Path, image: str) -> None:
+    subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--name",
+            name,
+            "--pull=never",
+            "--network=none",
+            "--security-opt=no-new-privileges",
+            "--pids-limit=256",
+            "--memory=2g",
+            "--cpus=2",
+            "--tmpfs",
+            "/work:rw,mode=1777",
+            "--detach",
+            "-v",
+            f"{task.resolve()}:/task:ro",
+            "-w",
+            "/work",
+            "-e",
+            "PYTHONPATH=/task/tests:/task",
+            "-e",
+            "TASK_DIR=/task",
+            "-e",
+            "PYTHONDONTWRITEBYTECODE=1",
+            "-e",
+            "HOME=/work",
+            "-e",
+            "TMPDIR=/work",
+            "--entrypoint",
+            "/bin/sh",
+            image,
+            "-c",
+            "exec sleep 15000",
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        timeout=30,
+    )
+
+
+async def _read_bounded(stream: asyncio.StreamReader | None, limit: int) -> bytes:
+    if stream is None:
+        return b""
+    data = bytearray()
+    while chunk := await stream.read(65536):
+        if len(data) < limit:
+            data.extend(chunk[: limit - len(data)])
+    return bytes(data)
+
+
+@asynccontextmanager
+async def python_sandbox(task: Path, image: str):
+    """Run one long-lived --network=none container with /task:ro and writable /work."""
+    name = "cua-qa-py-" + uuid4().hex
+    try:
+        await asyncio.to_thread(_start_python_container, name, task.resolve(), image)
+
+        async def exec_python(
+            code: str,
+            *,
+            probe_id: int,
+            timeout_s: int = 20,
+            limit: int = 12_000,
+        ) -> tuple[int, str, str]:
+            probe_dir = f"/work/probe-{probe_id}"
+            shell_cmd = (
+                'mkdir -p "$1" && cd "$1" && '
+                "if command -v timeout >/dev/null 2>&1; then "
+                '  exec timeout "$2" python3 -B -; '
+                "else "
+                "  exec python3 -B -; "
+                "fi"
+            )
+            proc = await asyncio.create_subprocess_exec(
+                "docker",
+                "exec",
+                "-i",
+                "-e",
+                f"HOME={probe_dir}",
+                "-e",
+                f"TMPDIR={probe_dir}",
+                name,
+                "/bin/sh",
+                "-c",
+                shell_cmd,
+                "_",
+                probe_dir,
+                str(timeout_s),
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            timed_out = False
+            out_bytes = b""
+            err_bytes = b""
+            try:
+                async with asyncio.timeout(timeout_s + 5):
+                    assert proc.stdin is not None
+                    proc.stdin.write(code.encode("utf-8"))
+                    await proc.stdin.drain()
+                    proc.stdin.close()
+                    out_bytes, err_bytes = await asyncio.gather(
+                        _read_bounded(proc.stdout, limit),
+                        _read_bounded(proc.stderr, limit),
+                    )
+                    rc = await proc.wait()
+            except TimeoutError:
+                timed_out = True
+                proc.kill()
+                await proc.wait()
+                rc = 124
+            stdout = out_bytes.decode(errors="replace")
+            stderr = err_bytes.decode(errors="replace")
+            if timed_out or rc == 124:
+                note = f"[timed out after {timeout_s}s]"
+                stderr = f"{stderr}\n{note}".strip()
+                rc = 124
+            return rc, stdout, stderr
+
+        yield exec_python
     finally:
         await asyncio.to_thread(_stop_container, name)

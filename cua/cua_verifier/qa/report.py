@@ -284,6 +284,9 @@ def _render_findings(
             f"- [{clean(f['id'])}] {clean(f['area'])}{clean(crit)} — {clean(f['title'])}"
         )
         if out.markdown:
+            if f.get("repro_probes"):
+                probes_text = ", ".join(f"#{pid}" for pid in f["repro_probes"])
+                out.add(f"  - Probes: {probes_text}")
             out.add(
                 f"  - Evidence: {clean(f['evidence'])}", f"  - Fix: {clean(f['fix'])}"
             )
@@ -304,6 +307,9 @@ def _render_findings(
         out.section("Fixed on retest")
         for f in fixed:
             out.add(f"- [{clean(f['id'])}] {clean(f['title'])}")
+            if out.markdown and f.get("repro_probes"):
+                probes_text = ", ".join(f"#{pid}" for pid in f["repro_probes"])
+                out.add(f"  - Probes: {probes_text}")
             if out.markdown and f.get("retest"):
                 out.add(f"  - Retest: {clean(f['retest'])}")
 
@@ -337,14 +343,6 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
     ):
         headline = f"PREFLIGHT      {report['overall']}"
         summary_counts = f"   ({len(must_fix)} prior open must_fix)" if must_fix else ""
-    elif review_status == "SKIPPED" and calibration_status == "SKIPPED":
-        headline = f"AUDIT          {report['overall']}"
-        audit_mf = [f for f in must_fix if f.get("stage") == "audit"]
-        audit_warn = [f for f in warnings if f.get("stage") == "audit"]
-        audit_fix = [f for f in fixed if f.get("stage") == "audit"]
-        prior_rev = len(must_fix) - len(audit_mf)
-        prior_note = f" · {prior_rev} prior review must_fix" if prior_rev else ""
-        summary_counts = f"   ({len(audit_mf)} must_fix · {len(audit_warn)} warnings · {len(audit_fix)} fixed{prior_note})"
     elif review_status == "SKIPPED":
         headline = f"CALIBRATION    {report['overall']}"
         summary_counts = (

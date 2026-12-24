@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
@@ -53,6 +54,7 @@ from cua_verifier.qa.models import (
 from cua_verifier.qa.preflight import (
     has_cua_rubric,
     run_preflight,
+    validate_task_dir,
     verifier_code_files,
 )
 from cua_verifier.schema import Rubric, SessionSpec
@@ -77,7 +79,6 @@ class _RunConfig:
     baseline: Path | None
     selected: set[str] | None
     preflight_only: bool
-    audit_only: bool
     review_only: bool
     calibrate_only: bool
     run_audit: bool
@@ -327,6 +328,7 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
         assert cfg.model is not None
         audit_key = _short_hash(
             {
+                "image": cfg.digest or "default-python",
                 "revision": cfg.revision,
                 "model": cfg.model,
                 "prompt": audit_prompt_hash,
@@ -350,7 +352,12 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
         }
         try:
             result = await audit_verifier(
-                cfg.model, cfg.task, audit_dir, audit_ctx, budget
+                cfg.model,
+                cfg.task,
+                audit_dir,
+                audit_ctx,
+                budget,
+                image=cfg.digest,
             )
         except (UserError, ModelAPIError) as exc:
             stage_a.audit_error = (
@@ -360,6 +367,8 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
             stage_a.audit_error = "Verifier audit timed out. Rerun with more --minutes."
         except AgentRunError as exc:
             stage_a.audit_error = f"Verifier audit stopped: {type(exc).__name__}"
+        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            stage_a.audit_error = str(exc)
         else:
             stage_a.audit = result
             _write_json_atomic(audit_file, result.model_dump_json(indent=2))
@@ -709,9 +718,7 @@ def _build_report(
         for s in (preflight_status, audit_status, review_status, calibration_status)
         if s != "SKIPPED"
     ]
-    full_run = not (
-        cfg.preflight_only or cfg.audit_only or cfg.review_only or cfg.calibrate_only
-    )
+    full_run = not (cfg.preflight_only or cfg.review_only or cfg.calibrate_only)
     missing_desktop = full_run and cfg.has_cua and cfg.digest is None
     if "FAIL" in active:
         overall = "FAIL"
@@ -778,7 +785,6 @@ async def run_qa(
     baseline: Path | None = None,
     selected: set[str] | None = None,
     preflight_only: bool = False,
-    audit_only: bool = False,
     review_only: bool = False,
     calibrate_only: bool = False,
     minutes: int = 30,
@@ -786,7 +792,10 @@ async def run_qa(
     fresh: bool = False,
 ) -> dict[str, Any]:
     """Run unified 4-gate task QA (preflight, audit, review, calibration)."""
-    task_name = task.resolve().name
+    task = task.resolve()
+    if (path_error := validate_task_dir(task)) is not None:
+        raise ValueError(path_error)
+    task_name = task.name
     if any(
         report_dir.resolve().is_relative_to((task / folder).resolve())
         for folder in ("tests", "checks", "environment", "solution")
@@ -820,6 +829,7 @@ async def run_qa(
             params=params,
             rubric=rubric,
             lint_error=lint_error,
+            image=image,
         )
 
     try:
@@ -861,6 +871,14 @@ async def run_qa(
         revision = "invalid" if (has_cua and rubric is None) else "blocked"
 
     if preflight_only:
+        pre_overall = (
+            "INCOMPLETE" if preflight.status == "SKIPPED" else preflight.status
+        )
+        pre_error = (
+            "All preflight checks were skipped; nothing verified."
+            if preflight.status == "SKIPPED"
+            else None
+        )
         return {
             "task": task_name,
             "task_kind": "cua" if has_cua else "cli",
@@ -870,13 +888,13 @@ async def run_qa(
             "image": None,
             "scoped": bool(selected),
             "selected_criteria": sorted(selected) if selected else [],
-            "overall": preflight.status,
+            "overall": pre_overall,
             "preflight_status": preflight.status,
             "audit_status": "SKIPPED",
             "review_status": "SKIPPED",
             "review_mode": None,
             "calibration_status": "SKIPPED",
-            "error": None,
+            "error": pre_error,
             "lint_error": lint_error,
             "preflight": preflight.model_dump(),
             "audit_error": None,
@@ -920,12 +938,10 @@ async def run_qa(
         }
 
     has_verifier = bool(verifier_code_files(task))
-    run_audit = (not calibrate_only) and (audit_only or (has_verifier and not selected))
-    run_review = not calibrate_only and not audit_only
-    run_calibration = (
-        not audit_only
-        and not review_only
-        and (has_cua or cases is not None or challenges_path is not None)
+    run_audit = (not calibrate_only) and has_verifier and not selected
+    run_review = not calibrate_only
+    run_calibration = not review_only and (
+        has_cua or cases is not None or challenges_path is not None
     )
 
     def _blocked_report(message: str, *, rev: str = "blocked") -> dict[str, Any]:
@@ -1040,7 +1056,6 @@ async def run_qa(
             baseline=baseline,
             selected=selected,
             preflight_only=preflight_only,
-            audit_only=audit_only,
             review_only=review_only,
             calibrate_only=calibrate_only,
             run_audit=run_audit,

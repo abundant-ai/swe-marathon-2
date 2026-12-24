@@ -964,20 +964,32 @@ def test_frame_tampering_gcovr_and_invalid_rubric(
     assert json.loads((out / "report.json").read_text())["review_status"] == "FAIL"
 
 
-def test_task_run_config_reads_production_cua_stage_policy(tmp_path: Path) -> None:
-    from cua_verifier.qa.challenge import task_run_config
+def test_task_run_config_reads_production_cua_stage_policy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from cua_verifier.qa.challenge import (
+        _ContainerTarget,
+        grade_variant,
+        task_run_config,
+    )
+    from cua_verifier.schema import Criterion, SessionSpec
+    from cua_verifier.target import TargetResetError
 
     stage = tmp_path / "tests/cua/cua_stage.sh"
     stage.parent.mkdir(parents=True)
     stage.write_text(
         """#!/usr/bin/env bash
+here=$(cd "$(dirname "$0")" && pwd)
+UX=/logs/verifier/ux
 ANTHROPIC_API_KEY="$KEY" /opt/cua-venv/bin/cua-verify run \\
-  --rubric "$here/sessions" --reset-cmd /cua/bin/reset \\
+  --rubric "$here/sessions" --reset-cmd "python3 $here/cua_reset.py $UX" \\
   --judge-bash-output '^/cua/bin/(show|inspect)( .*)?$' \\
   --block-pattern '/app/rebuild::start via launcher; files are not evidence' \\
   --evidence-reruns 2 --defect-reruns 1 \\
   --unmeasured exclude --max-unmeasured-weight 0 \\
-  --judge-bash-output-chars 6000 --timeout-s 3600
+  --max-judge-shots 48 --include-explorer-report \\
+  --infra-retries 5 --rate-limit-backoff-s 180 --transient-backoff-s 30 \\
+  --judge-bash-output-chars 6000 --timeout-s 3600 > "$UX/cua_verify.log" 2>&1
 """,
         encoding="utf-8",
     )
@@ -987,8 +999,100 @@ ANTHROPIC_API_KEY="$KEY" /opt/cua-venv/bin/cua-verify run \\
     assert cfg.policy.unmeasured == "exclude"
     assert cfg.policy.max_unmeasured_weight == 0.0
     assert cfg.policy.timeout_s == 3600.0
+    assert cfg.policy.retry.infra_retries == 5
+    assert cfg.policy.retry.rate_limit_backoff_s == 180.0
+    assert cfg.policy.retry.transient_backoff_s == 30.0
     assert cfg.judge_output_max_chars == 6000
-    assert cfg.reset_cmd == "/cua/bin/reset"
+    assert cfg.max_judge_shots == 48
+    assert cfg.include_explorer_report is True
+    assert cfg.reset_cmd == "python3 /task/tests/cua/cua_reset.py /logs/verifier/ux"
+
+    # Nonzero reset command inside _ContainerTarget must raise TargetResetError (RuntimeError)
+    # and run via bash -lc rather than [ -x ... ].
+    executed: list[str] = []
+
+    async def fake_exec_reset(cmd: str, limit: int = 12000) -> tuple[int, bytes]:
+        executed.append(cmd)
+        if len(executed) == 1:
+            return 0, b"reset ok\n"
+        return 1, b"broker failed to start\n"
+
+    target = _ContainerTarget(
+        fake_exec_reset,
+        reset_cmd=cfg.reset_cmd,
+        kind="desktop",
+        display=":99",
+    )
+    # 1st reset() is skipped (fresh container), 2nd succeeds, 3rd fails and raises.
+    asyncio.run(target.reset())
+    assert executed == []
+    asyncio.run(target.reset())
+    assert len(executed) == 1
+    assert executed[0].startswith("bash -lc ")
+    assert "python3 /task/tests/cua/cua_reset.py /logs/verifier/ux" in executed[0]
+    with pytest.raises(TargetResetError, match="Reset command failed \\(1\\)"):
+        asyncio.run(target.reset())
+
+    # Verify grade_variant forwards max_judge_shots, include_explorer_report, and retry policy.
+    captured: dict[str, Any] = {}
+
+    class _FakeJudge:
+        def __init__(
+            self,
+            model: str,
+            *,
+            max_shots: int = 16,
+            include_explorer_report: bool = False,
+        ) -> None:
+            captured["max_shots"] = max_shots
+            captured["include_explorer_report"] = include_explorer_report
+
+    async def fake_run_cua(
+        target_arg, rubric_arg, out_dir, *, explorer, judge, policy, params
+    ):
+        captured["policy"] = policy
+        captured["reset_cmd"] = target_arg._container_reset_cmd
+        return CuaReport(
+            backend="test",
+            explorer_model="m",
+            judge_model="m",
+            provenance={"rubric_sha256": rubric_arg.sha256},
+            verdicts=[CriterionVerdict(criterion_id="c1", status="pass", reason="ok")],
+        )
+
+    monkeypatch.setattr("cua_verifier.qa.challenge.MultimodalJudge", _FakeJudge)
+    monkeypatch.setattr("cua_verifier.qa.challenge.run_cua", fake_run_cua)
+
+    async def fake_exec_grade(cmd: str, limit: int = 12000) -> tuple[int, bytes]:
+        return 0, b"ok"
+
+    session = SessionSpec(
+        id="01-test",
+        description="Test",
+        criteria=[Criterion(id="c1", description="Check")],
+    )
+    asyncio.run(
+        grade_variant(
+            fake_exec_grade,
+            session,
+            tmp_path / "grade-out",
+            "m",
+            "echo setup",
+            {},
+            allow="",
+            judge_output=[],
+            run_config=cfg,
+        )
+    )
+    assert captured["max_shots"] == 48
+    assert captured["include_explorer_report"] is True
+    assert captured["policy"].retry.infra_retries == 5
+    assert captured["policy"].retry.rate_limit_backoff_s == 180.0
+    assert captured["policy"].retry.transient_backoff_s == 30.0
+    assert (
+        captured["reset_cmd"]
+        == "python3 /task/tests/cua/cua_reset.py /logs/verifier/ux"
+    )
 
 
 def test_coverage_prompt_includes_general_reward_shaping_rule() -> None:

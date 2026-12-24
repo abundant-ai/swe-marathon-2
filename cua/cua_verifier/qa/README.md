@@ -29,7 +29,6 @@ Focused gate modes and common options:
 
 ```bash
 task-verify check "$task" --preflight-only                # Gate 1 only ($0 LLM cost)
-task-verify check "$task" --audit-only                    # Gates 1 + 2 (preflight + verifier code audit)
 cua-verify check "$task" --review-only                    # Gates 1–3 without calibration
 cua-verify check "$task" --calibrate-only                 # Gate 4 only (--cases, --challenges or cached plans)
 cua-verify check "$task" --criterion onelab_parameters    # Scope review/calibration to one CUA criterion
@@ -45,11 +44,11 @@ All flags can also be passed explicitly (`--model`, `--reference-image`, `--conc
    - `cua_lint`: validates `tests/cua/` TOML rubrics when present; `SKIPPED` on CLI-only tasks.
    - `reference_key`: verifies `tests/**/reference.sha256` matches `solution/*reference*key*` (or `.reference-key`) when configured.
    - `dockerfile_sanity`: parses `environment/Dockerfile` and `tests/Dockerfile` (if present) and checks local `COPY` sources against their build context.
-   - `unit_tests`: discovers and runs bundled `tests/test_*.py` / `checks/test_*.py` with `pytest -q`, distinguishing missing optional host dependencies (`SKIPPED`) from genuine test failures (`FAIL`).
+   - `unit_tests`: discovers and runs bundled `tests/test_*.py` / `checks/test_*.py` inside an isolated `--network=none` Docker container (`/task:ro`, `--memory=2g --cpus=2`, using `--reference-image` when provided or `CUA_QA_PYTHON_IMAGE` / `python:3.13-slim`), distinguishing missing container dependencies or unavailable Docker (`SKIPPED`) from genuine test failures (`FAIL`). Never executes untrusted task tests on the host interpreter.
 
 2. **Gate 2 — Verifier Code & Comparator Audit (`audit`):**
-   - Bounded agent (~40 requests) reading task files and executing sandboxed in-memory Python snippets (`run_python` in a fresh scratch cwd with `PYTHONPATH` pointing at a read-only staged copy of `tests/`, 20s per-call timeout).
-   - **Strict reproduction gate:** every `must_fix` finding (`AUD-*`, `stage="audit"`) requires an executed `run_python` reproduction command and observed output proving a material false pass, clean-room false fail, or oracle/NOP/crash defect. Speculative or cosmetic issues stay `warning`.
+   - Bounded agent (~40 requests) reading task files and executing Python probes (`run_python`) inside one long-lived isolated `--network=none` Docker container (`/task:ro`, writable tmpfs `/work`, 20s per-probe timeout, no host secrets). Each probe is sequentially numbered (`[probe #1]`, `[probe #2]`, …) and recorded in `audit.json` (`probes`).
+   - **Per-finding reproduction proof binding:** every open `must_fix` finding and every `fixed` finding (`AUD-*`, `stage="audit"`) MUST cite its own dedicated executed probe ID(s) in `repro_probes` along with observed output proving a material false pass, clean-room false fail, or oracle/NOP/crash defect. Speculative or cosmetic issues stay `warning`.
    - Always runs a full bounded audit across the task's verifier modules (rechecking any open `AUD-*` findings from an earlier report and preserving their IDs, or running 100% blind with `--fresh`). Results cache in `<report>/audit/<hash>/audit.json`.
 
 3. **Gate 3 — Review & Coverage (`review`):**
@@ -62,7 +61,7 @@ All flags can also be passed explicitly (`--model`, `--reference-image`, `--conc
 
 ## Gate rules and exit codes
 
-All 4 gates report independent statuses (`preflight_status`, `audit_status`, `review_status`, `calibration_status`). For CUA tasks, running without `--reference-image` can only pass focused runs (`--preflight-only`, `--audit-only`, `--review-only`) and never clears a full CUA gate. For CLI-only tasks, `--reference-image` is not required for `OVERALL PASS`.
+All 4 gates report independent statuses (`preflight_status`, `audit_status`, `review_status`, `calibration_status`). For CUA tasks, running without `--reference-image` can only pass focused runs (`--preflight-only`, `--review-only`) and never clears a full CUA gate. For CLI-only tasks, `--reference-image` is not required for `OVERALL PASS`.
 
 | Exit | Overall | Meaning |
 | --- | --- | --- |

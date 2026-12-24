@@ -16,7 +16,13 @@ from pathlib import Path
 from typing import Any
 
 from cua_verifier.desktop import DesktopSession
-from cua_verifier.executor import CuaInfraError, Policy, run_cua, write_reward_outputs
+from cua_verifier.executor import (
+    CuaInfraError,
+    Policy,
+    RetryPolicy,
+    run_cua,
+    write_reward_outputs,
+)
 from cua_verifier.explorer import PydanticAiExplorer
 from cua_verifier.judge import MultimodalJudge
 from cua_verifier.qa.desktop import CAPTURE, DISPLAY, DISPLAY_START, desktop
@@ -30,7 +36,7 @@ from cua_verifier.qa.models import (
 )
 from cua_verifier.schema import CuaReport, Rubric, SessionSpec, lint_task
 from cua_verifier.session import BashPolicy, BashResult
-from cua_verifier.target import AppTarget
+from cua_verifier.target import AppTarget, TargetResetError
 
 
 def observed_grade(
@@ -312,12 +318,64 @@ def compare_baseline(
     return {key: before[key] for key in ("metrics", "mismatches", "errors")}
 
 
+_SHELL_ASSIGN_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.+)$")
+_SHELL_VAR_RE = re.compile(
+    r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)"
+)
+
+
+def _expand_shell_vars(value: str, vars_map: dict[str, str]) -> str:
+    """Expand known $VAR / ${VAR} / ${VAR:-default} references without executing shell code."""
+
+    def _replace(match: re.Match[str]) -> str:
+        name = match.group(1) or match.group(3)
+        default = match.group(2)
+        if name in vars_map:
+            return vars_map[name]
+        if default is not None:
+            return _expand_shell_vars(default, vars_map)
+        return match.group(0)
+
+    return _SHELL_VAR_RE.sub(_replace, value)
+
+
+def _parse_stage_shell_vars(raw_text: str, stage_container_dir: str) -> dict[str, str]:
+    """Collect simple top-level scalar shell variables defined before cua-verify run."""
+    vars_map: dict[str, str] = {"here": stage_container_dir}
+    for line in raw_text.splitlines():
+        if re.search(r"cua-verify\s+run\b", line):
+            break
+        match = _SHELL_ASSIGN_RE.match(line)
+        if not match:
+            continue
+        name, rhs = match.group(1), match.group(2).strip()
+        if "dirname" in rhs and "$0" in rhs:
+            vars_map[name] = stage_container_dir
+            continue
+        if "`" in rhs or "$(" in rhs:
+            continue
+        try:
+            parts = shlex.split(rhs, comments=True)
+        except ValueError:
+            continue
+        if len(parts) != 1:
+            continue
+        val = parts[0]
+        if not (rhs.startswith("'") and "'" in rhs[1:]):
+            val = _expand_shell_vars(val, vars_map)
+        if "$" not in val:
+            vars_map[name] = val
+    return vars_map
+
+
 @dataclass(frozen=True)
 class TaskRunConfig:
     """Task-level CUA execution settings parsed from tests/cua/cua_stage.sh."""
 
     policy: Policy = field(default_factory=Policy)
     judge_output_max_chars: int = 12_000
+    max_judge_shots: int = 16
+    include_explorer_report: bool = False
     reset_cmd: str | None = None
 
     def cache_dict(self) -> dict[str, Any]:
@@ -329,17 +387,29 @@ class TaskRunConfig:
             "defect_reruns": self.policy.defect_reruns,
             "unmeasured": self.policy.unmeasured,
             "max_unmeasured_weight": self.policy.max_unmeasured_weight,
+            "infra_retries": self.policy.retry.infra_retries,
+            "rate_limit_backoff_s": self.policy.retry.rate_limit_backoff_s,
+            "transient_backoff_s": self.policy.retry.transient_backoff_s,
             "judge_output_max_chars": self.judge_output_max_chars,
+            "max_judge_shots": self.max_judge_shots,
+            "include_explorer_report": self.include_explorer_report,
             "reset_cmd": self.reset_cmd,
         }
 
 
 def task_run_config(task: Path) -> TaskRunConfig:
     """Read production execution policy flags from tests/cua/cua_stage.sh when present."""
-    stage = task / "tests/cua/cua_stage.sh"
+    resolved_task = task.resolve()
+    stage = resolved_task / "tests/cua/cua_stage.sh"
     if not stage.is_file():
         return TaskRunConfig()
-    text = re.sub(r"\\\r?\n", " ", stage.read_text(encoding="utf-8", errors="replace"))
+    raw_text = stage.read_text(encoding="utf-8", errors="replace")
+    stage_container_dir = (
+        "/" + (Path("task") / stage.parent.relative_to(resolved_task)).as_posix()
+    )
+    vars_map = _parse_stage_shell_vars(raw_text, stage_container_dir)
+
+    text = re.sub(r"\\\r?\n", " ", raw_text)
     match = re.search(r"cua-verify\s+run\b([^\n]*)", text)
     if not match:
         return TaskRunConfig()
@@ -347,20 +417,25 @@ def task_run_config(task: Path) -> TaskRunConfig:
         tokens = shlex.split(match.group(1))
     except ValueError:
         return TaskRunConfig()
-    for stop in (";", "&&", "||", "|", "&"):
-        if stop in tokens:
-            tokens = tokens[: tokens.index(stop)]
+    for idx, tok in enumerate(tokens):
+        if tok in (";", "&&", "||", "|", "&", ">", ">>") or re.fullmatch(
+            r"\d*>>?&?\d*", tok
+        ):
+            tokens = tokens[:idx]
+            break
 
-    def _flag_val(name: str) -> str | None:
-        for i, tok in enumerate(tokens):
-            if tok == name and i + 1 < len(tokens):
-                return tokens[i + 1]
-            if tok.startswith(name + "="):
-                return tok.split("=", 1)[1]
+    def _flag_val(*names: str) -> str | None:
+        for name in names:
+            for i, tok in enumerate(tokens):
+                if tok == name and i + 1 < len(tokens):
+                    return _expand_shell_vars(tokens[i + 1], vars_map)
+                if tok.startswith(name + "="):
+                    return _expand_shell_vars(tok.split("=", 1)[1], vars_map)
         return None
 
-    def _int(name: str, default: int, *, minimum: int = 0) -> int:
-        raw = _flag_val(name)
+    def _int(names: str | tuple[str, ...], default: int, *, minimum: int = 0) -> int:
+        keys = (names,) if isinstance(names, str) else names
+        raw = _flag_val(*keys)
         if raw is None or "$" in raw:
             return default
         try:
@@ -368,8 +443,11 @@ def task_run_config(task: Path) -> TaskRunConfig:
         except ValueError:
             return default
 
-    def _float(name: str, default: float, *, minimum: float = 0.0) -> float:
-        raw = _flag_val(name)
+    def _float(
+        names: str | tuple[str, ...], default: float, *, minimum: float = 0.0
+    ) -> float:
+        keys = (names,) if isinstance(names, str) else names
+        raw = _flag_val(*keys)
         if raw is None or "$" in raw:
             return default
         try:
@@ -378,6 +456,7 @@ def task_run_config(task: Path) -> TaskRunConfig:
             return default
 
     defaults = Policy()
+    default_retry = defaults.retry
     unmeasured_raw = _flag_val("--unmeasured")
     unmeasured = (
         unmeasured_raw if unmeasured_raw in ("fail", "exclude") else defaults.unmeasured
@@ -387,13 +466,23 @@ def task_run_config(task: Path) -> TaskRunConfig:
         on_turn_raw if on_turn_raw in ("judge", "error") else defaults.on_turn_limit
     )
     reset_raw = _flag_val("--reset-cmd")
-    reset_cmd = reset_raw if reset_raw and "$" not in reset_raw else None
+    reset_cmd = reset_raw.strip() if reset_raw and "$" not in reset_raw else None
 
+    retry = RetryPolicy(
+        infra_retries=_int("--infra-retries", default_retry.infra_retries, minimum=0),
+        rate_limit_backoff_s=_float(
+            "--rate-limit-backoff-s", default_retry.rate_limit_backoff_s, minimum=0.0
+        ),
+        transient_backoff_s=_float(
+            "--transient-backoff-s", default_retry.transient_backoff_s, minimum=0.0
+        ),
+    )
     policy = Policy(
         samples=_int("--samples", defaults.samples, minimum=1),
         judge_samples=_int("--judge-samples", defaults.judge_samples, minimum=1),
         timeout_s=_float("--timeout-s", defaults.timeout_s, minimum=60.0),
         on_turn_limit=on_turn,
+        retry=retry,
         evidence_reruns=_int("--evidence-reruns", defaults.evidence_reruns, minimum=0),
         defect_reruns=_int("--defect-reruns", defaults.defect_reruns, minimum=0),
         unmeasured=unmeasured,
@@ -404,7 +493,11 @@ def task_run_config(task: Path) -> TaskRunConfig:
     return TaskRunConfig(
         policy=policy,
         judge_output_max_chars=_int("--judge-bash-output-chars", 12_000, minimum=1),
-        reset_cmd=reset_cmd,
+        max_judge_shots=_int(
+            ("--max-judge-shots", "--max-judge-screenshots"), 16, minimum=1
+        ),
+        include_explorer_report="--include-explorer-report" in tokens,
+        reset_cmd=reset_cmd or None,
     )
 
 
@@ -422,9 +515,10 @@ class _ContainerTarget(AppTarget):
         if self._resets == 1 or not self._container_reset_cmd:
             return
         cmd = self._container_reset_cmd
-        await self._execute(
-            f"if [ -x {shlex.quote(cmd)} ]; then {shlex.quote(cmd)}; fi"
-        )
+        rc, out = await self._execute(f"bash -lc {shlex.quote(cmd)}")
+        if rc != 0:
+            detail = out[-400:].decode(errors="replace").strip()
+            raise TargetResetError(f"Reset command failed ({rc}): {detail or cmd}")
 
 
 async def grade_variant(
@@ -501,7 +595,11 @@ async def grade_variant(
         Rubric(sessions=[session]),
         directory,
         explorer=explorer,
-        judge=MultimodalJudge(model),
+        judge=MultimodalJudge(
+            model,
+            max_shots=cfg.max_judge_shots,
+            include_explorer_report=cfg.include_explorer_report,
+        ),
         policy=cfg.policy,
         params=params,
     )
@@ -640,7 +738,8 @@ async def exercise(
                     (path / "case.json").write_text(
                         case.model_dump_json(indent=2), encoding="utf-8"
                     )
-                    variant_cfg = TaskRunConfig(
+                    variant_cfg = replace(
+                        effective_cfg,
                         policy=replace(
                             effective_cfg.policy,
                             timeout_s=min(
@@ -648,8 +747,6 @@ async def exercise(
                                 max(60.0, remaining),
                             ),
                         ),
-                        judge_output_max_chars=effective_cfg.judge_output_max_chars,
-                        reset_cmd=effective_cfg.reset_cmd,
                     )
                     async with asyncio.timeout(remaining):
                         async with desktop(archive_path, digest) as execute:
@@ -696,6 +793,7 @@ async def exercise(
                         )
                 except (
                     CuaInfraError,
+                    TargetResetError,
                     ValueError,
                     OSError,
                     subprocess.SubprocessError,

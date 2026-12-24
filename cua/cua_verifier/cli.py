@@ -227,7 +227,6 @@ def _cmd_check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int
         name
         for name, active in (
             ("--preflight-only", args.preflight_only),
-            ("--audit-only", args.audit_only),
             ("--review-only", args.review_only),
             ("--calibrate-only", args.calibrate_only),
         )
@@ -239,16 +238,32 @@ def _cmd_check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int
         parser.error("--minutes must be between 1 and 240")
     if not 1 <= args.concurrency <= 16:
         parser.error("--concurrency must be between 1 and 16")
-    if (args.preflight_only or args.audit_only or args.review_only) and (
+    if (args.preflight_only or args.review_only) and (
         args.cases or args.challenges or args.baseline
     ):
         parser.error(
             f"{only_flags[0]} cannot be combined with --cases, --challenges or --baseline"
         )
 
-    from cua_verifier.qa import has_cua_rubric, render, run_qa
+    from cua_verifier.qa import has_cua_rubric, render, run_qa, validate_task_dir
 
-    report_dir = args.report or (args.task / "experiment/cua-qa")
+    task = args.task.resolve()
+    if (path_error := validate_task_dir(task)) is not None:
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "overall": "FAIL",
+                        "preflight_status": "FAIL",
+                        "error": path_error,
+                    }
+                )
+            )
+        else:
+            print(path_error, file=sys.stderr)
+        return 1
+
+    report_dir = args.report or (task / "experiment/cua-qa")
     try:
         params = _parse_params(args.params) if args.params else {}
     except (OSError, TypeError, ValueError) as exc:
@@ -258,9 +273,9 @@ def _cmd_check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int
             print(exc, file=sys.stderr)
         return 2
 
-    if has_cua_rubric(args.task):
+    if has_cua_rubric(task):
         try:
-            rubric = lint_task(args.task, params=params or None)
+            rubric = lint_task(task, params=params or None)
             lint_error = None
         except (OSError, TypeError, ValueError) as exc:
             rubric = None
@@ -272,7 +287,7 @@ def _cmd_check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int
     try:
         report = asyncio.run(
             run_qa(
-                args.task,
+                task,
                 rubric,
                 report_dir,
                 lint_error=lint_error,
@@ -284,7 +299,6 @@ def _cmd_check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int
                 baseline=args.baseline,
                 selected=set(args.criterion) if args.criterion else None,
                 preflight_only=args.preflight_only,
-                audit_only=args.audit_only,
                 review_only=args.review_only,
                 calibrate_only=args.calibrate_only,
                 minutes=args.minutes,
@@ -531,11 +545,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--preflight-only",
         action="store_true",
         help="Run Gate 1 (deterministic preflight checks) only with zero LLM calls",
-    )
-    check_p.add_argument(
-        "--audit-only",
-        action="store_true",
-        help="Run Gate 1 (preflight) and Gate 2 (verifier code & comparator audit) only",
     )
     check_p.add_argument(
         "--review-only",

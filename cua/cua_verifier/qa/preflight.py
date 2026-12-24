@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import shlex
 import subprocess
-import sys
+from collections.abc import Callable
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Any
 
+from cua_verifier.qa.desktop import (
+    DEFAULT_PYTHON_IMAGE,
+    resolve_python_image,
+    run_isolated_pytest,
+)
 from cua_verifier.qa.models import PreflightCheck, PreflightResult
 from cua_verifier.schema import Rubric, lint_task
 
@@ -24,6 +27,26 @@ _MISSING_MOD_RE = re.compile(
 _CODE_SUFFIXES = frozenset(
     {".py", ".sh", ".js", ".ts", ".go", ".rs", ".c", ".cc", ".cpp"}
 )
+
+
+def validate_task_dir(task: Path) -> str | None:
+    """Validate that task exists, is a directory, and contains core task markers."""
+    resolved = task.resolve()
+    if not resolved.exists():
+        return f"Task path does not exist: {task}"
+    if not resolved.is_dir():
+        return f"Task path is not a directory: {task}"
+    has_marker = (
+        (resolved / "instruction.md").is_file()
+        or (resolved / "task.toml").is_file()
+        or (resolved / "tests").is_dir()
+    )
+    if not has_marker:
+        return (
+            "Directory does not look like a task "
+            f"(missing instruction.md, task.toml, and tests/): {task}"
+        )
+    return None
 
 
 def has_cua_rubric(task: Path) -> bool:
@@ -317,9 +340,7 @@ def _validate_dockerfile(
             if not src or "$" in src or src.startswith(("http://", "https://")):
                 continue
             copies += 1
-            norm = src.lstrip("/")
-            if norm.startswith("./"):
-                norm = norm[2:]
+            norm = src.lstrip("/").removeprefix("./")
             if not norm or norm == ".":
                 continue
             if any(ch in norm for ch in "*?["):
@@ -404,9 +425,21 @@ def _is_local_module(task: Path, mod_name: str) -> bool:
     return False
 
 
-def check_unit_tests(task: Path, *, timeout_s: int = 120) -> PreflightCheck:
-    """Run bundled pytest unit tests under tests/test_*.py and checks/test_*.py."""
-    test_files = _discover_unit_test_files(task)
+UnitTestRunner = Callable[
+    [Path, list[Path], str, int], subprocess.CompletedProcess[str]
+]
+
+
+def check_unit_tests(
+    task: Path,
+    *,
+    timeout_s: int = 120,
+    image: str | None = None,
+    runner: UnitTestRunner | None = None,
+) -> PreflightCheck:
+    """Run bundled pytest unit tests inside an isolated --network=none Docker container."""
+    resolved_task = task.resolve()
+    test_files = _discover_unit_test_files(resolved_task)
     if not test_files:
         return PreflightCheck(
             name="unit_tests",
@@ -414,33 +447,31 @@ def check_unit_tests(task: Path, *, timeout_s: int = 120) -> PreflightCheck:
             detail="No bundled unit tests (tests/test_*.py or checks/test_*.py)",
         )
 
-    env = dict(os.environ)
-    py_paths = [str(p) for p in (task / "tests", task) if p.is_dir()]
-    if env.get("PYTHONPATH"):
-        py_paths.append(env["PYTHONPATH"])
-    env["PYTHONPATH"] = os.pathsep.join(py_paths)
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-
     try:
-        with TemporaryDirectory(prefix="cua-qa-pytest-") as cache_dir:
-            cmd = [
-                sys.executable,
-                "-m",
-                "pytest",
-                "-q",
-                "--tb=short",
-                "-o",
-                f"cache_dir={cache_dir}",
-                *[str(p) for p in test_files],
-            ]
-            proc = subprocess.run(
-                cmd,
-                cwd=task,
-                env=env,
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=timeout_s,
+        if runner is not None:
+            proc = runner(
+                resolved_task,
+                test_files,
+                image or DEFAULT_PYTHON_IMAGE,
+                timeout_s,
+            )
+        else:
+            resolved_image = resolve_python_image(image)
+            if resolved_image is None:
+                return PreflightCheck(
+                    name="unit_tests",
+                    status="SKIPPED",
+                    detail=(
+                        "Isolated Docker Python runtime unavailable "
+                        "(pull python:3.13-slim or set CUA_QA_PYTHON_IMAGE); "
+                        "refusing to run untrusted unit tests on host"
+                    ),
+                )
+            proc = run_isolated_pytest(
+                resolved_task,
+                test_files,
+                image=resolved_image,
+                timeout_s=timeout_s,
             )
     except subprocess.TimeoutExpired:
         return PreflightCheck(
@@ -448,11 +479,11 @@ def check_unit_tests(task: Path, *, timeout_s: int = 120) -> PreflightCheck:
             status="FAIL",
             detail=f"pytest timed out after {timeout_s}s",
         )
-    except OSError as exc:
+    except (OSError, subprocess.SubprocessError) as exc:
         return PreflightCheck(
             name="unit_tests",
-            status="FAIL",
-            detail=f"Could not run pytest: {exc}",
+            status="SKIPPED",
+            detail=f"Isolated Docker pytest unavailable: {exc}",
         )
 
     combined = "\n".join(
@@ -467,9 +498,17 @@ def check_unit_tests(task: Path, *, timeout_s: int = 120) -> PreflightCheck:
         return PreflightCheck(
             name="unit_tests", status="SKIPPED", detail="No pytest tests collected"
         )
+    if runner is None and proc.returncode == 125 and "docker:" in proc.stderr.lower():
+        return PreflightCheck(
+            name="unit_tests",
+            status="SKIPPED",
+            detail=f"Isolated Docker container could not start: {tail[:240]}",
+        )
 
     missing_mods = sorted(set(_MISSING_MOD_RE.findall(combined)))
-    non_local_missing = [m for m in missing_mods if not _is_local_module(task, m)]
+    non_local_missing = [
+        m for m in missing_mods if not _is_local_module(resolved_task, m)
+    ]
     has_other_failure = bool(
         re.search(
             r"\b(AssertionError|SyntaxError|AttributeError|NameError|ValueError|TypeError|KeyError|RuntimeError)\b"
@@ -481,7 +520,7 @@ def check_unit_tests(task: Path, *, timeout_s: int = 120) -> PreflightCheck:
         return PreflightCheck(
             name="unit_tests",
             status="SKIPPED",
-            detail=f"Optional host dependency missing: {', '.join(non_local_missing)}",
+            detail=f"Optional container dependency missing: {', '.join(non_local_missing)}",
         )
 
     snippet = " | ".join(summary_lines[-3:]) if summary_lines else tail
@@ -499,18 +538,48 @@ def run_preflight(
     rubric: Rubric | None = None,
     lint_error: str | None = None,
     unit_test_timeout_s: int = 120,
+    image: str | None = None,
+    unit_test_runner: UnitTestRunner | None = None,
 ) -> tuple[PreflightResult, Rubric | None, str | None]:
     """Run all deterministic Gate 1 preflight checks ($0 LLM cost)."""
+    resolved_task = task.resolve()
+    path_error = validate_task_dir(resolved_task)
+    if path_error is not None:
+        return (
+            PreflightResult(
+                status="FAIL",
+                checks=[
+                    PreflightCheck(
+                        name="task_path",
+                        status="FAIL",
+                        detail=path_error,
+                    )
+                ],
+            ),
+            None,
+            None,
+        )
+
     lint_check, resolved_rubric, resolved_lint_error = check_cua_lint(
-        task, params=params, rubric=rubric, lint_error=lint_error
+        resolved_task, params=params, rubric=rubric, lint_error=lint_error
     )
     checks = [
         lint_check,
-        check_reference_key(task),
-        check_dockerfile_sanity(task),
-        check_unit_tests(task, timeout_s=unit_test_timeout_s),
+        check_reference_key(resolved_task),
+        check_dockerfile_sanity(resolved_task),
+        check_unit_tests(
+            resolved_task,
+            timeout_s=unit_test_timeout_s,
+            image=image,
+            runner=unit_test_runner,
+        ),
     ]
-    status = "FAIL" if any(c.status == "FAIL" for c in checks) else "PASS"
+    if any(c.status == "FAIL" for c in checks):
+        status = "FAIL"
+    elif all(c.status == "SKIPPED" for c in checks):
+        status = "SKIPPED"
+    else:
+        status = "PASS"
     return (
         PreflightResult(status=status, checks=checks),
         resolved_rubric,
