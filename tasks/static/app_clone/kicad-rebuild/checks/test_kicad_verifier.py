@@ -8159,6 +8159,36 @@ def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkey
         REN, "pages", lambda p, k, **kw: [p1_good.copy(), p2_good.copy()]
     )
 
+    pdf_pool = tmp_path / "_pdf_pool"
+    pdf_pool.mkdir()
+    pdf_manifest: dict[str, str] = {}
+    for vector_only in (False, True):
+        for popups, links, meta in (
+            (True, True, True),
+            (False, True, True),
+            (True, False, True),
+            (True, True, False),
+        ):
+            for author, subject in (
+                (PS.AUTHOR_VALUE, PS.SUBJECT_VALUE),
+                (PS.OVERRIDE_AUTHOR_VALUE, PS.OVERRIDE_SUBJECT_VALUE),
+            ):
+                key = f"{int(popups)}{int(links)}{int(meta)}|{author}|{subject}|{int(vector_only)}"
+                fpath = pdf_pool / f"p_{len(pdf_manifest)}.pdf"
+                fpath.write_bytes(
+                    _build_schematic_semantics_pdf(
+                        include_popups=popups,
+                        include_links=links,
+                        include_metadata=meta,
+                        author=author,
+                        subject=subject,
+                        vector_only_streams=vector_only,
+                    )
+                )
+                pdf_manifest[key] = str(fpath)
+    manifest_path = pdf_pool / "manifest.json"
+    manifest_path.write_text(json.dumps(pdf_manifest), encoding="utf-8")
+
     def _make_stub_cli(mode: str) -> Path:
         app = tmp_path / f"app_{mode}"
         bin_dir = app / "bin"
@@ -8166,11 +8196,9 @@ def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkey
         cli = bin_dir / "kicad-cli"
         cli.write_text(
             f"#!{sys.executable}\n"
-            "import json, sys\n"
+            "import json, shutil, sys\n"
             "from pathlib import Path\n"
-            f"sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n"
-            f"sys.path.insert(0, {str(TESTS_DIR)!r})\n"
-            "from test_kicad_verifier import _build_schematic_semantics_pdf\n"
+            f"MANIFEST = json.loads(Path({str(manifest_path)!r}).read_text(encoding='utf-8'))\n"
             f"MODE = {mode!r}\n"
             "args = sys.argv[1:]\n"
             "if MODE == 'nop':\n"
@@ -8186,15 +8214,8 @@ def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkey
             "popups = '--exclude-pdf-property-popups' not in args or MODE == 'ignore_popups'\n"
             "links = '--exclude-pdf-hierarchical-links' not in args or MODE == 'ignore_links'\n"
             "meta = '--exclude-pdf-metadata' not in args or MODE == 'ignore_meta'\n"
-            "pdf = _build_schematic_semantics_pdf(\n"
-            "    include_popups=popups,\n"
-            "    include_links=links,\n"
-            "    include_metadata=meta,\n"
-            "    author=tv.get('AUTHOR', ''),\n"
-            "    subject=tv.get('SUBJECT', ''),\n"
-            "    vector_only_streams=(MODE == 'vector'),\n"
-            ")\n"
-            "Path(out).write_bytes(pdf)\n"
+            "key = f\"{int(popups)}{int(links)}{int(meta)}|{tv.get('AUTHOR', '')}|{tv.get('SUBJECT', '')}|{int(MODE == 'vector')}\"\n"
+            "shutil.copyfile(MANIFEST[key], out)\n"
             "print(f\"Plotted to '{out}'.\")\n"
             "print('Done.')\n",
             encoding="utf-8",
@@ -9591,15 +9612,37 @@ def test_pdf_semantics_doc_js_wrapper_and_default_failure_isolation(
     # 2. Control that fails ONLY the default invocation still passes all 4 non-default variants.
     ref1, ref2 = PS._load_pdf_reference_pages()
     monkeypatch.setattr(REN, "pages", lambda p, k, **kw: [ref1.copy(), ref2.copy()])
+    pdf_pool = tmp_path / "_pdf_pool_iso"
+    pdf_pool.mkdir()
+    pdf_manifest: dict[str, str] = {}
+    for popups, links, meta, author, subject in (
+        (False, True, True, PS.AUTHOR_VALUE, PS.SUBJECT_VALUE),
+        (True, False, True, PS.AUTHOR_VALUE, PS.SUBJECT_VALUE),
+        (True, True, False, PS.AUTHOR_VALUE, PS.SUBJECT_VALUE),
+        (True, True, True, PS.OVERRIDE_AUTHOR_VALUE, PS.OVERRIDE_SUBJECT_VALUE),
+    ):
+        key = f"{int(popups)}{int(links)}{int(meta)}|{author}|{subject}"
+        fp = pdf_pool / f"p_{len(pdf_manifest)}.pdf"
+        fp.write_bytes(
+            _build_schematic_semantics_pdf(
+                include_popups=popups,
+                include_links=links,
+                include_metadata=meta,
+                author=author,
+                subject=subject,
+            )
+        )
+        pdf_manifest[key] = str(fp)
+    manifest_path = pdf_pool / "manifest.json"
+    manifest_path.write_text(json.dumps(pdf_manifest), encoding="utf-8")
+
     app = tmp_path / "app_fail_default"
     (app / "bin").mkdir(parents=True, exist_ok=True)
     cli = app / "bin" / "kicad-cli"
     cli.write_text(
         f"#!{sys.executable}\n"
-        "import json, sys\nfrom pathlib import Path\n"
-        f"sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n"
-        f"sys.path.insert(0, {str(TESTS_DIR)!r})\n"
-        "from test_kicad_verifier import _build_schematic_semantics_pdf\n"
+        "import json, shutil, sys\nfrom pathlib import Path\n"
+        f"MANIFEST = json.loads(Path({str(manifest_path)!r}).read_text(encoding='utf-8'))\n"
         "args = sys.argv[1:]\n"
         "if not any(a.startswith('--exclude-pdf-') or a == '-D' for a in args):\n"
         "    sys.exit(2)\n"
@@ -9610,14 +9653,8 @@ def test_pdf_semantics_doc_js_wrapper_and_default_failure_isolation(
         "    if a == '-D' and i + 1 < len(args) and '=' in args[i + 1]:\n"
         "        k, v = args[i + 1].split('=', 1)\n"
         "        tv[k] = v\n"
-        "pdf = _build_schematic_semantics_pdf(\n"
-        "    include_popups='--exclude-pdf-property-popups' not in args,\n"
-        "    include_links='--exclude-pdf-hierarchical-links' not in args,\n"
-        "    include_metadata='--exclude-pdf-metadata' not in args,\n"
-        "    author=tv.get('AUTHOR', ''),\n"
-        "    subject=tv.get('SUBJECT', ''),\n"
-        ")\n"
-        "Path(out).write_bytes(pdf)\n"
+        "key = f\"{int('--exclude-pdf-property-popups' not in args)}{int('--exclude-pdf-hierarchical-links' not in args)}{int('--exclude-pdf-metadata' not in args)}|{tv.get('AUTHOR', '')}|{tv.get('SUBJECT', '')}\"\n"
+        "shutil.copyfile(MANIFEST[key], out)\n"
         "print(f\"Plotted to '{out}'.\")\n"
         "print('Done.')\n",
         encoding="utf-8",
@@ -9988,6 +10025,31 @@ def test_dedicated_export_stream_and_file_delta_parity(tmp_path: Path, monkeypat
     bg_refs = SA._load_svg_reference_pages("svg_bg")
     nobg_refs = SA._load_svg_reference_pages("svg_nobg")
 
+    pdf_pool = tmp_path / "_pdf_pool_parity"
+    pdf_pool.mkdir()
+    pdf_manifest: dict[str, str] = {}
+    for popups, links, meta, author, subject in (
+        (True, True, True, PS.AUTHOR_VALUE, PS.SUBJECT_VALUE),
+        (False, True, True, PS.AUTHOR_VALUE, PS.SUBJECT_VALUE),
+        (True, False, True, PS.AUTHOR_VALUE, PS.SUBJECT_VALUE),
+        (True, True, False, PS.AUTHOR_VALUE, PS.SUBJECT_VALUE),
+        (True, True, True, PS.OVERRIDE_AUTHOR_VALUE, PS.OVERRIDE_SUBJECT_VALUE),
+    ):
+        key = f"{int(popups)}{int(links)}{int(meta)}|{author}|{subject}"
+        fp = pdf_pool / f"p_{len(pdf_manifest)}.pdf"
+        fp.write_bytes(
+            _build_schematic_semantics_pdf(
+                include_popups=popups,
+                include_links=links,
+                include_metadata=meta,
+                author=author,
+                subject=subject,
+            )
+        )
+        pdf_manifest[key] = str(fp)
+    manifest_path = pdf_pool / "manifest.json"
+    manifest_path.write_text(json.dumps(pdf_manifest), encoding="utf-8")
+
     def _make_pdf_mutated_cli(defect: str) -> Path:
         app = tmp_path / f"pdf_defect_{defect}"
         (app / "bin").mkdir(parents=True, exist_ok=True)
@@ -10001,10 +10063,8 @@ def test_dedicated_export_stream_and_file_delta_parity(tmp_path: Path, monkeypat
         }[defect]
         cli.write_text(
             f"#!{sys.executable}\n"
-            "import json, sys\nfrom pathlib import Path\n"
-            f"sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n"
-            f"sys.path.insert(0, {str(TESTS_DIR)!r})\n"
-            "from test_kicad_verifier import _build_schematic_semantics_pdf\n"
+            "import json, shutil, sys\nfrom pathlib import Path\n"
+            f"MANIFEST = json.loads(Path({str(manifest_path)!r}).read_text(encoding='utf-8'))\n"
             "args = sys.argv[1:]\n"
             "out = args[args.index('-o') + 1]\n"
             "pro = json.loads(Path('pdf_sem.kicad_pro').read_text(encoding='utf-8'))\n"
@@ -10013,14 +10073,8 @@ def test_dedicated_export_stream_and_file_delta_parity(tmp_path: Path, monkeypat
             "    if a == '-D' and i + 1 < len(args) and '=' in args[i + 1]:\n"
             "        k, v = args[i + 1].split('=', 1)\n"
             "        tv[k] = v\n"
-            "pdf = _build_schematic_semantics_pdf(\n"
-            "    include_popups='--exclude-pdf-property-popups' not in args,\n"
-            "    include_links='--exclude-pdf-hierarchical-links' not in args,\n"
-            "    include_metadata='--exclude-pdf-metadata' not in args,\n"
-            "    author=tv.get('AUTHOR', ''),\n"
-            "    subject=tv.get('SUBJECT', ''),\n"
-            ")\n"
-            "Path(out).write_bytes(pdf)\n"
+            "key = f\"{int('--exclude-pdf-property-popups' not in args)}{int('--exclude-pdf-hierarchical-links' not in args)}{int('--exclude-pdf-metadata' not in args)}|{tv.get('AUTHOR', '')}|{tv.get('SUBJECT', '')}\"\n"
+            "shutil.copyfile(MANIFEST[key], out)\n"
             "print(f\"Plotted to '{out}'.\")\n"
             "print('Done.')\n" + extra_code,
             encoding="utf-8",
@@ -11935,3 +11989,104 @@ def test_aud005_interleaved_swapped_and_1px_11px_pitch_traces_rejected():
         pa, pb = _to_png(a_im), _to_png(b_im)
         assert M.compare_image(pa, pb) is None
         assert M.compare_image(pb, pa) is None
+
+
+def test_aud009_populated_pcb_multifilter_aa_and_aud005_probe12_swapped_2px_traces():
+    """AUD-009 (Probes #16 & #10) + AUD-005 (Probe #12):
+    - Identical populated PCB renders (105 silkscreen labels, outlines, gold pads on green
+      solder mask at 0°, 7°, and 25°) MUST PASS across all pairs of LANCZOS, BILINEAR,
+      BICUBIC, and BOX downsampling filters, while deleting the labels MUST FAIL.
+    - Moving 407 2px moderate-contrast #245f2c traces between alternating 9px-pitch pad
+      gaps MUST FAIL in both directions (and with independent ±8 noise)."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    def _to_png(im: Image.Image) -> bytes:
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        return buf.getvalue()
+
+    # 1. AUD-009: Probe #16 & Probe #10 (0°, 7°, 25°) across all 4 downsampling filters
+    base = Image.new("RGB", (1920, 1080), "#dedede")
+    d = ImageDraw.Draw(base)
+    d.rounded_rectangle((160, 180, 1760, 900), 40, "#12432c")
+    font = ImageFont.load_default(24)
+    for i, x in enumerate(range(210, 1700, 100)):
+        for j, y in enumerate(range(210, 840, 90)):
+            d.text((x, y), f"R{i * 7 + j}", font=font, fill="#efefef")
+            d.rectangle((x, y + 30, x + 70, y + 64), outline="#efefef", width=4)
+            for u in (x + 5, x + 46):
+                d.rectangle((u, y + 34, u + 19, y + 60), "#debe31")
+
+    for angle in (0, 7, 25):
+        src = (
+            base.rotate(angle, resample=Image.Resampling.BICUBIC, fillcolor="#dedede")
+            if angle
+            else base
+        )
+        rendered = {
+            f: _to_png(src.resize((480, 270), Image.Resampling(f)))
+            for f in (1, 2, 3, 4)
+        }
+        for i in (1, 2, 3, 4):
+            for j in range(i + 1, 5):
+                assert M.compare_image(rendered[i], rendered[j]) is None, (
+                    f"ang={angle} f={i} vs {j}"
+                )
+                assert M.compare_image(rendered[j], rendered[i]) is None, (
+                    f"ang={angle} f={j} vs {i}"
+                )
+        if angle == 0:
+            # Negative control: deleting the 105 labels MUST FAIL both ways.
+            no_lbl = Image.new("RGB", (1920, 1080), "#dedede")
+            dn = ImageDraw.Draw(no_lbl)
+            dn.rounded_rectangle((160, 180, 1760, 900), 40, "#12432c")
+            for x in range(210, 1700, 100):
+                for y in range(210, 840, 90):
+                    dn.rectangle(
+                        (x, y + 30, x + 70, y + 64), outline="#efefef", width=4
+                    )
+                    for u in (x + 5, x + 46):
+                        dn.rectangle((u, y + 34, u + 19, y + 60), "#debe31")
+            p_nolbl = _to_png(no_lbl.resize((480, 270), Image.Resampling.LANCZOS))
+            assert M.compare_image(rendered[1], p_nolbl) is not None
+            assert M.compare_image(p_nolbl, rendered[1]) is not None
+
+    # 2. AUD-005 Probe #12: 407 2px #245f2c traces swapped between alternating 9px-pitch gaps
+    p12_imgs = []
+    for n in range(3):
+        a = Image.new("RGB", (1920, 1080), "white")
+        da = ImageDraw.Draw(a)
+        da.rectangle((100, 100, 1820, 980), "#12432c")
+        for x in range(162, 1760, 44):
+            for j, y in enumerate(range(160, 920, 36)):
+                if j % 2 == n and y + 36 < 920:
+                    da.line((x, y, x, y + 36), "#245f2c", 8)
+                da.ellipse((x - 9, y - 9, x + 9, y + 9), "gold")
+        p12_imgs.append(a.resize((480, 270), Image.Resampling.LANCZOS))
+    p12_pngs = [_to_png(im) for im in p12_imgs]
+    for i, j in ((0, 1), (1, 0), (0, 2), (2, 0)):
+        assert M.compare_image(p12_pngs[i], p12_pngs[j]) is not None
+
+    rng1, rng2 = np.random.default_rng(1), np.random.default_rng(2)
+    n0 = _to_png(
+        Image.fromarray(
+            np.clip(
+                np.asarray(p12_imgs[0], np.int16)
+                + rng1.integers(-8, 9, size=(270, 480, 3)),
+                0,
+                255,
+            ).astype(np.uint8)
+        )
+    )
+    n1 = _to_png(
+        Image.fromarray(
+            np.clip(
+                np.asarray(p12_imgs[1], np.int16)
+                + rng2.integers(-8, 9, size=(270, 480, 3)),
+                0,
+                255,
+            ).astype(np.uint8)
+        )
+    )
+    assert M.compare_image(n0, n1) is not None
+    assert M.compare_image(n1, n0) is not None

@@ -811,6 +811,8 @@ def compare_images(a: np.ndarray, b: np.ndarray, page: int = 1) -> str | None:
     differences (such as `--no-background-color`) are never erased."""
     if abs(a.shape[0] - b.shape[0]) > 1 or abs(a.shape[1] - b.shape[1]) > 1:
         return f"page {page}: size {a.shape[1]}x{a.shape[0]} px expected, got {b.shape[1]}x{b.shape[0]}"
+    if a.shape == b.shape and np.array_equal(a, b):
+        return None
     if a.ndim == 3 and b.ndim == 3 and (a.shape[-1] == 4 or b.shape[-1] == 4):
         a_norm = _normalize_outer_bg_border(a)
         b_norm = _normalize_outer_bg_border(b)

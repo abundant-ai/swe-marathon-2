@@ -2435,15 +2435,6 @@ MOD_FEATURE_MIN_COMP = (
 MOD_FEATURE_MIN_TOTAL = (
     400  # minimum total coherent pixels across large smoothed components
 )
-THIN_FEATURE_CONTRAST = (
-    16.0  # native-resolution 2-px shift-tolerant moderate-contrast stroke threshold
-)
-THIN_FEATURE_MIN_COMP = (
-    3  # minimum 8-connected component size for native 1-2px moderate-contrast traces
-)
-THIN_FEATURE_MIN_TOTAL = (
-    300  # minimum total coherent pixels for native thin moderate-contrast traces
-)
 SIGNED_RESIDUAL_CLIP = (
     48.0  # per-pixel clamp before 3x3 smoothing so isolated fireflies cannot dominate
 )
@@ -2454,10 +2445,13 @@ SIGNED_RESIDUAL_THRESH = (
 SIGNED_RESIDUAL_MIN_EXCESS = (
     400  # minimum one-sided excess smoothed pixels (pos - 2*neg or neg - 2*pos)
 )
-SHIFT_INTERVAL_THRESH = (
-    10.5  # 3x3 shift-interval distance-to-zero threshold on 3x3-smoothed clipped diff
+SHIFT_INTERVAL_S3_GATE = (
+    11.0  # zero-shift 3x3-smoothed magnitude gate (excludes smooth lighting gradients)
 )
-SHIFT_INTERVAL_MIN_COMP = 2  # minimum 8-connected component size (catches 1px short traces, drops isolated specks)
+SHIFT_INTERVAL_THRESH = (
+    7.5  # 3x3 shift-interval distance-to-zero threshold on 3x3-smoothed clipped diff
+)
+SHIFT_INTERVAL_MIN_COMP = 2  # minimum 8-connected component size (catches 1-2px traces, drops isolated specks)
 SHIFT_INTERVAL_MIN_TOTAL = (
     300  # minimum total coherent pixels for bidirectional shift-interval residual check
 )
@@ -2555,77 +2549,18 @@ def _one_sided_excess(arr: np.ndarray, thresh: float) -> int:
     return int((np.maximum(0, pos - 2 * neg) + np.maximum(0, neg - 2 * pos)).max())
 
 
-def _signed_residual_excess(
-    comp_a: np.ndarray,
-    comp_b: np.ndarray,
-    raw_a: np.ndarray,
-    raw_b: np.ndarray,
-) -> int:
-    """Symmetric one-sided smoothed signed residual excess.
-
-    AA filter differences (BOX/BILINEAR vs LANCZOS), subpixel shifts, and independent
-    Monte Carlo noise are zero-mean and cancel under 3x3 signed smoothing + one-sidedness,
-    and clamping per-pixel residuals to +/-48 suppresses isolated fireflies. Omitted or
-    added moderate-contrast traces (even hundreds of short 2-3 px pad-to-pad connections
-    at dense 9-14 px pitch or noisy 1 px traces) accumulate strongly in one sign.
-    """
-    ca, cb, ra, rb = _align_small_shift(comp_a, comp_b, raw_a, raw_b)
-    raw_s = ca - cb
-    fg = _foreground_mask(ra, rb) | _foreground_mask(rb, ra)
-    base_s = np.zeros_like(raw_s)
-    if fg.any():
-        base_s[fg] = np.clip(
-            np.median(raw_s[fg], axis=0),
-            -SIGNED_RESIDUAL_MED_CLAMP,
-            SIGNED_RESIDUAL_MED_CLAMP,
-        )
-    bg = ~fg
-    if bg.any():
-        base_s[bg] = np.clip(
-            np.median(raw_s[bg], axis=0),
-            -SIGNED_RESIDUAL_MED_CLAMP,
-            SIGNED_RESIDUAL_MED_CLAMP,
-        )
-    s3 = _box3_mean(
-        np.clip(raw_s - base_s, -SIGNED_RESIDUAL_CLIP, SIGNED_RESIDUAL_CLIP)
-    )
-    best = _one_sided_excess(s3, SIGNED_RESIDUAL_THRESH)
-    h, w = ca.shape[:2]
-    if h >= 16 and w >= 16:
-        # Also evaluate interior halves (excluding 3 px around the outer foreground
-        # silhouette) so opposite-sign edits on two halves of a board cannot cancel
-        # globally while subpixel shifts of outer board edges still cancel to zero.
-        base_mask = fg if fg.any() else np.ones((h, w), dtype=bool)
-        padded = np.pad(
-            base_mask, ((3, 3), (3, 3)), mode="constant", constant_values=False
-        )
-        interior = np.ones((h, w), dtype=bool)
-        for dy in range(7):
-            for dx in range(7):
-                interior &= padded[dy : dy + h, dx : dx + w]
-        if interior.any():
-            s3_in = np.where(interior[..., None], s3, 0.0)
-            mh, mw = h // 2, w // 2
-            for half in (
-                s3_in[:, :mw],
-                s3_in[:, mw:],
-                s3_in[:mh, :],
-                s3_in[mh:, :],
-            ):
-                best = max(best, _one_sided_excess(half, SIGNED_RESIDUAL_THRESH))
-    return best
-
-
 def _shift_interval_dist(ca_adj: np.ndarray, cb: np.ndarray) -> np.ndarray:
     """Per-pixel distance from 0 to the interval [min D, max D] over all 9 shifts
     (dy, dx) in [-1, 1]^2 of the 3x3-smoothed clipped difference D = _box3_mean(clip(ca_adj
     - cb_shifted, -48, 48)).
 
-    For any subpixel shift (0.1-1.0 px), BOX/BILINEAR vs LANCZOS AA, independent +/-8
+    For any subpixel shift (0.1-1.0 px), BOX/BILINEAR/BICUBIC vs LANCZOS AA (including
+    3-colour silkscreen/gold/solder-mask boundaries at any rotation), independent +/-8
     noise, or isolated fireflies, 0 lies inside [min D, max D] (distance == 0) or below
-    SHIFT_INTERVAL_THRESH. For missing, added, or interleaved-swapped traces (even 1 px
-    traces at 11 px pitch), every shift in [-1, 1]^2 retains the same sign, producing a
-    large distance to zero with zero cancellation between interleaved '+' and '-' edits.
+    SHIFT_INTERVAL_THRESH. For missing, added, or interleaved-swapped traces (even 1-2 px
+    moderate-contrast traces at 9-11 px pitch), every shift in [-1, 1]^2 retains the same
+    sign, producing a large distance to zero with zero cancellation between interleaved
+    '+' and '-' edits.
     """
     h, w = ca_adj.shape[:2]
     cb_p = np.pad(cb, ((1, 1), (1, 1), (0, 0)), mode="edge")
@@ -2645,16 +2580,25 @@ def _shift_interval_dist(ca_adj: np.ndarray, cb: np.ndarray) -> np.ndarray:
     return (np.maximum(0.0, d_lo) + np.maximum(0.0, -d_hi)).max(axis=-1)
 
 
-def _local_shift_residual_pixels(
+def _smoothed_residual_check(
     comp_a: np.ndarray,
     comp_b: np.ndarray,
     raw_a: np.ndarray,
     raw_b: np.ndarray,
-) -> int:
-    """Symmetric count of 8-connected (>= 2 px) pixels whose 3x3 shift-interval smoothed
-    residual stays strictly away from zero in either direction."""
+) -> str | None:
+    """Unified symmetric 3x3-smoothed residual check combining:
+    1. Global & interior-half one-sided excess (catches systematic missing/added traces
+       or half-board swaps while staying invariant to AA, noise, and shifts).
+    2. Gated bidirectional 3x3 shift-interval check (catches interleaved-swapped 2 px
+       moderate-contrast traces and 1 px traces at 9-11 px pitch while remaining 0 on
+       multicolour BOX/BILINEAR/BICUBIC vs LANCZOS AA at any rotation, subpixel shifts,
+       +/-8 noise, fireflies, and smooth board lighting gradients).
+    """
     ca, cb, ra, rb = _align_small_shift(comp_a, comp_b, raw_a, raw_b)
-    raw_s = ca - cb
+    opaque = bool((ra[..., 3] == 255).all() and (rb[..., 3] == 255).all())
+    ca_c = ca[..., :3] if opaque else ca
+    cb_c = cb[..., :3] if opaque else cb
+    raw_s = ca_c - cb_c
     fg = _foreground_mask(ra, rb) | _foreground_mask(rb, ra)
     base_s = np.zeros_like(raw_s)
     if fg.any():
@@ -2670,16 +2614,55 @@ def _local_shift_residual_pixels(
             -SIGNED_RESIDUAL_MED_CLAMP,
             SIGNED_RESIDUAL_MED_CLAMP,
         )
-    ca_adj = ca - base_s
-    best = 0
-    for dist in (
-        _shift_interval_dist(ca_adj, cb),
-        _shift_interval_dist(cb, ca_adj),
-    ):
-        mask = dist > SHIFT_INTERVAL_THRESH
-        if int(mask.sum()) >= SHIFT_INTERVAL_MIN_TOTAL:
-            best = max(best, _large_component_pixels(mask, SHIFT_INTERVAL_MIN_COMP))
-    return best
+    ca_adj = ca_c - base_s
+    s3 = _box3_mean(np.clip(ca_adj - cb_c, -SIGNED_RESIDUAL_CLIP, SIGNED_RESIDUAL_CLIP))
+    best_exc = _one_sided_excess(s3, SIGNED_RESIDUAL_THRESH)
+    h, w = ca_c.shape[:2]
+    if best_exc < SIGNED_RESIDUAL_MIN_EXCESS and h >= 16 and w >= 16:
+        base_mask = fg if fg.any() else np.ones((h, w), dtype=bool)
+        padded = np.pad(
+            base_mask, ((3, 3), (3, 3)), mode="constant", constant_values=False
+        )
+        interior = np.ones((h, w), dtype=bool)
+        for dy in range(7):
+            for dx in range(7):
+                interior &= padded[dy : dy + h, dx : dx + w]
+        if interior.any():
+            s3_in = np.where(interior[..., None], s3, 0.0)
+            mh, mw = h // 2, w // 2
+            for half in (
+                s3_in[:, :mw],
+                s3_in[:, mw:],
+                s3_in[:mh, :],
+                s3_in[mh:, :],
+            ):
+                best_exc = max(
+                    best_exc, _one_sided_excess(half, SIGNED_RESIDUAL_THRESH)
+                )
+    if best_exc >= SIGNED_RESIDUAL_MIN_EXCESS:
+        return (
+            f"image has systematic one-sided feature difference "
+            f"({best_exc} excess smoothed pixels)"
+        )
+
+    s3_mask = np.abs(s3).max(axis=-1) > SHIFT_INTERVAL_S3_GATE
+    if int(s3_mask.sum()) >= SHIFT_INTERVAL_MIN_TOTAL:
+        best_local = 0
+        for dist in (
+            _shift_interval_dist(ca_adj, cb_c),
+            _shift_interval_dist(cb_c, ca_adj),
+        ):
+            m = s3_mask & (dist > SHIFT_INTERVAL_THRESH)
+            if int(m.sum()) >= SHIFT_INTERVAL_MIN_TOTAL:
+                best_local = max(
+                    best_local, _large_component_pixels(m, SHIFT_INTERVAL_MIN_COMP)
+                )
+        if best_local >= SHIFT_INTERVAL_MIN_TOTAL:
+            return (
+                f"image has coherent unmatched local features "
+                f"({best_local} smoothed shift-interval pixels)"
+            )
+    return None
 
 
 def _large_component_pixels(mask: np.ndarray, min_comp: int) -> int:
@@ -2910,6 +2893,8 @@ def compare_image(eb: bytes, gb: bytes) -> str | None:
         )
     if frames_a != frames_b or b is None:
         return f"{frames_a}-frame image expected, got {frames_b} frames"
+    if np.array_equal(a, b):
+        return None
     # Compare RGBA images via compositing over both black and white plus direct alpha,
     # so arbitrary invisible RGB channels under transparent (alpha == 0) pixels never
     # trigger false rejections while opaque images behave identically to raw RGBA diffs.
@@ -3078,80 +3063,4 @@ def compare_image(eb: bytes, gb: bytes) -> str | None:
                         f"({n_large} pixels flat in reference)"
                     )
 
-    # Bidirectional native-resolution connected moderate-contrast stroke check: catches
-    # thin (1.0-1.5 px) and short pad-to-pad copper traces at compact render sizes
-    # (e.g. 480x270) even right next to unchanged high-contrast pads or under independent
-    # +/-8 ray-tracer noise. Taking the minimum L-inf diff over a 5x5 (2 px) shift window
-    # stays near zero for 1-2 px AA/subpixel shifts, BOX vs LANCZOS AA, and independent
-    # +/-8 noise while preserving full 1 px trace contrast without requiring flat pad margins.
-    raw_mod_bad = diff.max(axis=-1) > THIN_FEATURE_CONTRAST
-    if int(raw_mod_bad.sum()) >= THIN_FEATURE_MIN_TOTAL:
-        rys, rxs = np.nonzero(raw_mod_bad)
-        rpa = np.pad(comp_a, ((2, 2), (2, 2), (0, 0)), mode="edge")
-        rpb = np.pad(comp_b, ((2, 2), (2, 2), (0, 0)), mode="edge")
-        offsets = np.arange(5)
-        dy = np.repeat(offsets, 5)[None, :]
-        dx = np.tile(offsets, 5)[None, :]
-        rpy = rys[:, None] + dy
-        rpx = rxs[:, None] + dx
-        rpatch_a = rpa[rpy, rpx]
-        rpatch_b = rpb[rpy, rpx]
-        inner_3x3 = [r * 5 + c for r in (1, 2, 3) for c in (1, 2, 3)]
-        row_idx = np.arange(rys.size)
-        for is_missing_dir, center_arr, other_patch in (
-            (True, comp_a[rys, rxs], rpatch_b),
-            (False, comp_b[rys, rxs], rpatch_a),
-        ):
-            min_diff_2px = (
-                np.abs(center_arr[:, None, :] - other_patch).max(axis=-1).min(axis=-1)
-            )
-            # Also project onto the 1D AA edge segment [darkest, brightest] in the 3x3
-            # neighborhood of `other` (with [-0.12, 1.12] Lanczos-3 lobe headroom) so
-            # BOX vs LANCZOS ringing on sharp board/pad borders never triggers falsely
-            # while omitted/added copper traces remain far off the background color.
-            o3 = other_patch[:, inner_3x3, :]
-            lum = o3.sum(axis=-1)
-            p_lo = o3[row_idx, np.argmin(lum, axis=1)]
-            p_hi = o3[row_idx, np.argmax(lum, axis=1)]
-            seg = p_hi - p_lo
-            seg_n2 = (seg * seg).sum(axis=-1, keepdims=True)
-            t = np.where(
-                seg_n2 > 1e-3,
-                np.clip(
-                    ((center_arr - p_lo) * seg).sum(axis=-1, keepdims=True)
-                    / np.maximum(seg_n2, 1e-3),
-                    -0.12,
-                    1.12,
-                ),
-                0.0,
-            )
-            seg_dist = np.abs(center_arr - (p_lo + t * seg)).max(axis=-1)
-            is_thin = np.minimum(min_diff_2px, seg_dist) > THIN_FEATURE_CONTRAST
-            if int(is_thin.sum()) >= THIN_FEATURE_MIN_TOTAL:
-                thin_mask = np.zeros((h, w), dtype=bool)
-                thin_mask[rys[is_thin], rxs[is_thin]] = True
-                n_thin = _large_component_pixels(thin_mask, THIN_FEATURE_MIN_COMP)
-                if n_thin >= THIN_FEATURE_MIN_TOTAL:
-                    if is_missing_dir:
-                        return (
-                            f"image missing coherent thin moderate-contrast features "
-                            f"({n_thin} pixels unmatched within 2 px)"
-                        )
-                    return (
-                        f"image has extra coherent thin moderate-contrast features "
-                        f"({n_thin} pixels unmatched within 2 px)"
-                    )
-
-    signed_excess = _signed_residual_excess(comp_a, comp_b, a, b)
-    if signed_excess >= SIGNED_RESIDUAL_MIN_EXCESS:
-        return (
-            f"image has systematic one-sided feature difference "
-            f"({signed_excess} excess smoothed pixels)"
-        )
-    local_shift_px = _local_shift_residual_pixels(comp_a, comp_b, a, b)
-    if local_shift_px >= SHIFT_INTERVAL_MIN_TOTAL:
-        return (
-            f"image has coherent unmatched local features "
-            f"({local_shift_px} smoothed shift-interval pixels)"
-        )
-    return None
+    return _smoothed_residual_check(comp_a, comp_b, a, b)
