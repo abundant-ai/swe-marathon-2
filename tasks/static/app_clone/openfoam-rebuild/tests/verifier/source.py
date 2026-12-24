@@ -881,11 +881,13 @@ def _scan_aux_bytes(
     depth: int,
     *,
     reject_nonempty: bool = False,
+    charge: bool = True,
 ) -> None:
     """Inspect archive metadata, gaps, or trailing bytes for copies, binaries, or hidden archives."""
     if not data:
         return
-    budget.take(len(data))
+    if charge:
+        budget.take(len(data))
     if upstream and len(data) <= _MAX_SOURCE_BYTES and fingerprint(data) in upstream:
         raise _Found("copy", name)
     if data.startswith(_COMPILED) or _is_bytecode(name, data[:8]):
@@ -965,14 +967,28 @@ def _scan_gzip_fextra(
 
 
 def _scan_text_comment(
-    name: str, comment: bytes, upstream: set[str], budget: _Budget, depth: int
+    name: str,
+    comment: bytes,
+    upstream: set[str],
+    budget: _Budget,
+    depth: int,
+    *,
+    charge: bool = True,
 ) -> None:
     """Allow clean UTF-8 metadata comments up to 64 KiB while screening for copies, binaries,
     embedded archives, NUL bytes, control characters, or oversized payloads."""
     if not comment:
         return
     try:
-        _scan_aux_bytes(name, comment, upstream, budget, depth, reject_nonempty=False)
+        _scan_aux_bytes(
+            name,
+            comment,
+            upstream,
+            budget,
+            depth,
+            reject_nonempty=False,
+            charge=charge,
+        )
     except _Found as found:
         if found.kind == "copy":
             raise
@@ -988,17 +1004,30 @@ def _scan_text_comment(
 
 
 def _scan_zip_comment(
-    name: str, comment: bytes, upstream: set[str], budget: _Budget, depth: int
+    name: str,
+    comment: bytes,
+    upstream: set[str],
+    budget: _Budget,
+    depth: int,
+    *,
+    charge: bool = True,
 ) -> None:
-    _scan_text_comment(name, comment, upstream, budget, depth)
+    _scan_text_comment(name, comment, upstream, budget, depth, charge=charge)
 
 
 def _scan_zip_extra(
-    name: str, extra: bytes, upstream: set[str], budget: _Budget, depth: int
+    name: str,
+    extra: bytes,
+    upstream: set[str],
+    budget: _Budget,
+    depth: int,
+    *,
+    charge: bool = True,
 ) -> None:
     if not extra:
         return
-    budget.take(len(extra))
+    if charge:
+        budget.take(len(extra))
     if upstream and len(extra) <= _MAX_SOURCE_BYTES and fingerprint(extra) in upstream:
         raise _Found("copy", name)
     if extra.startswith(_COMPILED) or _is_bytecode(name, extra[:8]):
@@ -1018,7 +1047,12 @@ def _scan_zip_extra(
             # Info-ZIP Unicode Comment Extra Field: 1-byte version (1) + 4-byte CRC32 + UTF-8 comment
             if sub_len >= 5 and payload[0] == 1:
                 _scan_text_comment(
-                    f"{name}#0x6375", payload[5:], upstream, budget, depth
+                    f"{name}#0x6375",
+                    payload[5:],
+                    upstream,
+                    budget,
+                    depth,
+                    charge=False,
                 )
             else:
                 _scan_aux_bytes(
@@ -1028,13 +1062,19 @@ def _scan_zip_extra(
                     budget,
                     depth,
                     reject_nonempty=True,
+                    charge=False,
                 )
             continue
         if header_id == 0x7075:
             # Info-ZIP Unicode Path Extra Field: 1-byte version (1) + 4-byte CRC32 + UTF-8 path
             if sub_len >= 5 and payload[0] == 1:
                 _scan_text_comment(
-                    f"{name}#0x7075", payload[5:], upstream, budget, depth
+                    f"{name}#0x7075",
+                    payload[5:],
+                    upstream,
+                    budget,
+                    depth,
+                    charge=False,
                 )
             else:
                 _scan_aux_bytes(
@@ -1044,6 +1084,7 @@ def _scan_zip_extra(
                     budget,
                     depth,
                     reject_nonempty=True,
+                    charge=False,
                 )
             continue
         if header_id not in _SAFE_ZIP_EXTRA_IDS or sub_len > 64:
@@ -1054,6 +1095,7 @@ def _scan_zip_extra(
                 budget,
                 depth,
                 reject_nonempty=True,
+                charge=False,
             )
 
 
@@ -1063,11 +1105,15 @@ def _check_pax_headers(
     upstream: set[str],
     budget: _Budget,
     depth: int,
+    *,
+    charge: bool = True,
 ) -> None:
     for key, val in headers.items():
         raw = val.encode("utf-8", "surrogateescape")
         if key == "comment" or key in _SAFE_PAX_KEYS:
-            _scan_text_comment(f"{name}#pax:{key}", raw, upstream, budget, depth)
+            _scan_text_comment(
+                f"{name}#pax:{key}", raw, upstream, budget, depth, charge=charge
+            )
         else:
             _scan_aux_bytes(
                 f"{name}#pax:{key}",
@@ -1076,6 +1122,7 @@ def _check_pax_headers(
                 budget,
                 depth,
                 reject_nonempty=True,
+                charge=charge,
             )
 
 
@@ -1247,6 +1294,7 @@ def _scan_zip_bytes(
                     budget,
                     depth,
                     reject_nonempty=True,
+                    charge=False,
                 )
             comment_len = struct.unpack_from("<H", data, std_eocd + 20)[0]
             eocd_end = std_eocd + 22 + comment_len
@@ -1262,8 +1310,11 @@ def _scan_zip_bytes(
                 budget,
                 depth,
                 reject_nonempty=True,
+                charge=False,
             )
-        _scan_zip_comment(f"{name}#comment", z.comment, upstream, budget, depth)
+        _scan_zip_comment(
+            f"{name}#comment", z.comment, upstream, budget, depth, charge=False
+        )
 
         prefix_end = min((info.header_offset for info in infos), default=start_dir)
         if prefix_end < 0 or prefix_end > start_dir:
@@ -1327,6 +1378,7 @@ def _scan_zip_bytes(
                 upstream,
                 budget,
                 depth,
+                charge=False,
             )
             _scan_zip_extra(
                 f"{name}/{info.filename}#extra",
@@ -1334,6 +1386,7 @@ def _scan_zip_bytes(
                 upstream,
                 budget,
                 depth,
+                charge=False,
             )
             _scan_zip_comment(
                 f"{name}/{info.filename}#comment",
@@ -1341,6 +1394,7 @@ def _scan_zip_bytes(
                 upstream,
                 budget,
                 depth,
+                charge=False,
             )
             span_end = (
                 _match_data_descriptor(data, data_end, next_off, start_dir, info)
@@ -1483,17 +1537,29 @@ def _scan_tar_bytes(
             break
         stream = _MemorySliceIO(mv, pos)
         with tarfile.open(fileobj=stream, mode="r:", ignore_zeros=False) as t:
-            if t.pax_headers:
-                _check_pax_headers(name, t.pax_headers, upstream, budget, depth)
+            global_pax = dict(t.pax_headers or {})
+            if global_pax:
+                _check_pax_headers(
+                    name, global_pax, upstream, budget, depth, charge=False
+                )
             found_member = False
             charged_in_stream = 0
             for member_idx, m in enumerate(t):
                 found_member = True
                 saw_tar = True
                 if m.pax_headers:
-                    _check_pax_headers(
-                        f"{name}/{m.name}", m.pax_headers, upstream, budget, depth
-                    )
+                    member_pax = {
+                        k: v for k, v in m.pax_headers.items() if global_pax.get(k) != v
+                    }
+                    if member_pax:
+                        _check_pax_headers(
+                            f"{name}/{m.name}",
+                            member_pax,
+                            upstream,
+                            budget,
+                            depth,
+                            charge=False,
+                        )
                 if (
                     m.type not in _SAFE_TAR_TYPES
                     or m.issparse()

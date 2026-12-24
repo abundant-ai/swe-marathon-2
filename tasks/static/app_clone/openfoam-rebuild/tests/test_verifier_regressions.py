@@ -1097,7 +1097,8 @@ def test_calibrated_flux_arrays_reject_partial_wipe_and_preserve_valid_noise() -
     )
     assert res_masked.ok
 
-    # 6. Small array (size < 8), all-zero gold, and sparse stray-noise (n_sig < 4) stay exempt.
+    # 6. Small array (size < 8) and all-zero gold stay exempt; sparse nonzero signals
+    # (n = 1, 3, 4, 100) collapsing to all zeros beyond rounding MUST fail (AUD-007 Probe #13).
     res_small = C.Result()
     C._numbers(
         "small", np.ones(3), np.zeros(3), 1e-12, {"small": 10.0}, res_small, False
@@ -1116,13 +1117,21 @@ def test_calibrated_flux_arrays_reject_partial_wipe_and_preserve_valid_noise() -
     )
     assert res_all_zero_gold.ok
 
-    stray_gold = np.zeros(50)
-    stray_gold[:2] = 1e-16
-    res_stray = C.Result()
-    C._numbers(
-        "stray", stray_gold, np.zeros(50), 1e-21, {"stray": 1e-15}, res_stray, False
-    )
-    assert res_stray.ok
+    for n_nz in (1, 3, 4, 100):
+        sparse_gold = np.zeros(1000, dtype=float)
+        sparse_gold[:n_nz] = 1.0
+        res_nz = C.Result()
+        C._numbers(
+            "0/phi/internalField#3",
+            sparse_gold,
+            np.zeros(1000, dtype=float),
+            1e-12,
+            {"0/phi/internalField#3": 1.1},
+            res_nz,
+            False,
+        )
+        assert not res_nz.ok, f"n={n_nz} nonzero entries zeroed must fail"
+        assert "collapsed to all zeros" in res_nz.mismatches[0]
 
     # 7. Exact match / within units alone always passes (Golden Rule).
     tiny_gold = np.full(20, 5e-16)
@@ -1437,14 +1446,40 @@ def test_aud001_compare_lines_occurrence_indexed_and_legacy_compat(
         {"stdout Memory per-node = (#)#0": float("inf")},
         prefix="stdout ",
     ).ok
+    # Stochastic .xmol atom coordinates accept valid in-domain reseedings while rejecting
+    # far-outside coordinates and collapsed all-zero replacements (GRADE-01).
+    xmol_tols = {
+        "0/lagrangian/moleculeCloud.xmol:H # # ##0": float("inf"),
+        "0/lagrangian/moleculeCloud.xmol:H # # ##1": float("inf"),
+        "0/lagrangian/moleculeCloud.xmol:H # # ##2": float("inf"),
+    }
+    xmol_gold = [
+        "H 0.1 0.2 0.3",
+        "H 0.4 0.5 0.6",
+        "H 0.2 0.6 0.1",
+        "H 0.5 0.1 0.4",
+    ]
+    xmol_reseed = [
+        "H 0.35 0.25 0.45",
+        "H 0.15 0.55 0.20",
+        "H 0.45 0.15 0.55",
+        "H 0.20 0.45 0.15",
+    ]
     assert C.compare_lines(
-        ["H 0.1 0.2 0.3", "H 0.4 0.5 0.6"],
-        ["H 9.1 9.2 9.3", "H 8.4 8.5 8.6"],
-        {
-            "0/lagrangian/moleculeCloud.xmol:H # # ##0": float("inf"),
-            "0/lagrangian/moleculeCloud.xmol:H # # ##1": float("inf"),
-            "0/lagrangian/moleculeCloud.xmol:H # # ##2": float("inf"),
-        },
+        xmol_gold, xmol_reseed, xmol_tols, prefix="0/lagrangian/moleculeCloud.xmol:"
+    ).ok
+    # Far-outside unrelated coordinates MUST fail!
+    assert not C.compare_lines(
+        xmol_gold,
+        ["H 9.1 9.2 9.3", "H 8.4 8.5 8.6", "H 7.1 7.2 7.3", "H 6.4 6.5 6.6"],
+        xmol_tols,
+        prefix="0/lagrangian/moleculeCloud.xmol:",
+    ).ok
+    # Collapsed all-zero coordinates MUST fail!
+    assert not C.compare_lines(
+        xmol_gold,
+        ["H 0 0 0"] * 4,
+        xmol_tols,
         prefix="0/lagrangian/moleculeCloud.xmol:",
     ).ok
 
@@ -1528,14 +1563,31 @@ def test_aud001_compare_lines_occurrence_indexed_and_legacy_compat(
     finally:
         run_zero.close()
 
-    # Candidate changing only occurrence 2 passes under occurrence-indexed masks.
-    run_occ2 = _run_with("p = 100\np = 999\n", "p = 100\np = 999\n")
+    # Candidate changing occurrence 2 passes stdout under occurrence-indexed mask, while
+    # non-timing data file out.txt requires finite calibrated tolerance (never infinite masking!).
+    run_occ2_big = _run_with("p = 100\np = 999\n", "p = 100\np = 999\n")
     try:
-        occ2_res = R.check(run_occ2, masked=("stdout p = ##1#0", "out.txt:p = ##1#0"))
+        occ2_res = R.check(
+            run_occ2_big,
+            tols={"out.txt:p = ##1#0": 10.0},
+            masked=("stdout p = ##1#0", "out.txt:p = ##1#0"),
+        )
         assert occ2_res["stdout"].ok
-        assert occ2_res["file out.txt"].ok
+        assert not occ2_res["file out.txt"].ok  # 999 exceeds finite tol=10.0!
     finally:
-        run_occ2.close()
+        run_occ2_big.close()
+
+    run_occ2_ok = _run_with("p = 100\np = 999\n", "p = 100\np = 5\n")
+    try:
+        occ2_ok_res = R.check(
+            run_occ2_ok,
+            tols={"out.txt:p = ##1#0": 10.0},
+            masked=("stdout p = ##1#0",),
+        )
+        assert occ2_ok_res["stdout"].ok
+        assert occ2_ok_res["file out.txt"].ok  # 5 is within finite tol=10.0
+    finally:
+        run_occ2_ok.close()
 
     # 6. verify.load_tests validates scored manifests against ambiguous legacy masked keys.
     import json
@@ -1609,21 +1661,29 @@ def test_aud001_compare_lines_occurrence_indexed_and_legacy_compat(
     with pytest.raises(EvaluationError, match="ambiguous legacy masked key"):
         V.load_tests(ds)
 
-    # Arbitrary large field-wide legacy tolerance raises EvaluationError at manifest load.
-    (ds / "tests.jsonl").write_text(
-        json.dumps(
-            {
-                **base_entry,
-                "masked": [],
-                "tolerances": {"0/T/internalField#3": 100.0},
-            }
+    # Arbitrary field-wide legacy tolerance (even <= 1e-3 on non-flux field) raises EvaluationError.
+    for bad_tol in (100.0, 1e-4):
+        (ds / "tests.jsonl").write_text(
+            json.dumps(
+                {
+                    **base_entry,
+                    "masked": [],
+                    "tolerances": {"0/T/internalField#3": bad_tol},
+                }
+            )
+            + "\n"
         )
-        + "\n"
+        with pytest.raises(EvaluationError, match="overly broad legacy tolerance"):
+            V.load_tests(ds)
+
+    # Ordinary non-timing data file in `masked` is also rejected at manifest load.
+    (ds / "tests.jsonl").write_text(
+        json.dumps({**base_entry, "masked": ["out.txt:p = ##1#0"]}) + "\n"
     )
-    with pytest.raises(EvaluationError, match="overly broad legacy tolerance"):
+    with pytest.raises(EvaluationError, match="ambiguous legacy masked key"):
         V.load_tests(ds)
 
-    # Valid sparse, tiny, stochastic MD, and decomposed mesh-level tolerances load cleanly.
+    # Valid sparse, sub-epsilon, flux, stochastic MD, and decomposed mesh-level tolerances load cleanly.
     (ds / "tests.jsonl").write_text(
         json.dumps(
             {
@@ -1631,7 +1691,9 @@ def test_aud001_compare_lines_occurrence_indexed_and_legacy_compat(
                 "masked": [],
                 "tolerances": {
                     "0/T/internalField#3@0": 100.0,
-                    "0/p/internalField#3": 1e-6,
+                    "out.txt:p = ##1#0": 10.0,
+                    "0/p/internalField#3": 1e-14,
+                    "0.008/phi/internalField#3": 2e-4,
                     "0/lagrangian/moleculeCloud/v/-#1": 14000.0,
                     "processor0/constant/polyMesh/pointLevel/-#1": 10.0,
                 },
@@ -2003,21 +2065,27 @@ def test_aud002_unsupported_binary_widths_raise_parse_error_and_fail_stdin_clean
     malformed stdin cellSet files (bad width or deep nesting) fail only the stdin check."""
     from verifier.checks.test_stdin import _verify_cellset_file
 
-    bad_label = (
+    for bad_bits in ("24", "33", "39", "0", "48"):
+        bad_label = (
+            f'FoamFile {{format binary; arch "LSB;label={bad_bits};scalar=64"; '
+            f"class cellSet; object stdinSet;}} 5(12345)"
+        ).encode()
+        with pytest.raises(ff.ParseError, match="unsupported binary label width"):
+            ff.parse(bad_label)
+
+    for bad_bits in ("16", "24", "33", "39"):
+        bad_scalar = (
+            f'FoamFile {{format binary; arch "LSB;label=32;scalar={bad_bits}"; '
+            f"class scalarField; object p;}} 1(123)"
+        ).encode()
+        with pytest.raises(ff.ParseError, match="unsupported binary scalar width"):
+            ff.parse(bad_scalar)
+
+    bad_label_24 = (
         b'FoamFile {format binary; arch "LSB;label=24;scalar=64"; '
         b"class cellSet; object stdinSet;} 5(12345)"
     )
-    with pytest.raises(ff.ParseError, match="unsupported binary label width"):
-        ff.parse(bad_label)
-
-    bad_scalar = (
-        b'FoamFile {format binary; arch "LSB;label=32;scalar=24"; '
-        b"class scalarField; object p;} 1(123)"
-    )
-    with pytest.raises(ff.ParseError, match="unsupported binary scalar width"):
-        ff.parse(bad_scalar)
-
-    (tmp_path / "stdinSet").write_bytes(bad_label)
+    (tmp_path / "stdinSet").write_bytes(bad_label_24)
     ok, msg = _verify_cellset_file(str(tmp_path), "stdinSet")
     assert not ok
     assert "not a valid OpenFOAM file" in msg
@@ -2032,3 +2100,23 @@ def test_aud002_unsupported_binary_widths_raise_parse_error_and_fail_stdin_clean
     ok_d, msg_d = _verify_cellset_file(str(tmp_path), "deepSet")
     assert not ok_d
     assert "not a valid OpenFOAM file" in msg_d
+
+    # AUD-008 / GRADE-04: 5,000-digit ASCII count must NEVER raise ValueError in stdin or compare_file.
+    huge_count = "9" * 5000
+    huge_set = (
+        "FoamFile { version 2.0; format ascii; class cellSet; object stdinSet; }\n"
+        f"{huge_count}(0 1 2 5 6)\n"
+    )
+    (tmp_path / "hugeSet").write_text(huge_set)
+    ok_h, msg_h = _verify_cellset_file(str(tmp_path), "hugeSet")
+    assert not ok_h
+    assert "valid integer label list" in msg_h
+
+    ref_set = tmp_path / "refSet"
+    ref_set.write_text(
+        "FoamFile { version 2.0; format ascii; class cellSet; object stdinSet; }\n"
+        "5(0 1 2 5 6)\n"
+    )
+    res_huge = C.compare_file(ref_set, tmp_path / "hugeSet")
+    assert not res_huge.ok
+    assert "exact list count" in res_huge.mismatches[0]

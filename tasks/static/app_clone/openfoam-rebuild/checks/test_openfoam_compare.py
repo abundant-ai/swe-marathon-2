@@ -839,7 +839,8 @@ def test_sparse_per_index_tolerances_and_legacy_reversal_guard(tmp_path: Path) -
 
 
 def test_structural_list_counts_must_be_exact_integers(tmp_path: Path) -> None:
-    """AUD-005: Structural list counts like 100000{0} must not accept 99999.0{0} or 100000.0{0}."""
+    """AUD-005 / GRADE-06: Top-level and nested structural list counts must be exact integers
+    while non-count table entries and nested floats retain ordinary numeric tolerance."""
     hdr = "FoamFile { version 2.0; format ascii; class labelList; object owner; }\n"
     ref = tmp_path / "ref"
     bad_val = tmp_path / "bad_val"
@@ -855,3 +856,37 @@ def test_structural_list_counts_must_be_exact_integers(tmp_path: Path) -> None:
     assert not res_val.ok and "exact list count" in res_val.mismatches[0]
     res_flt = C.compare_file(ref, bad_float)
     assert not res_flt.ok and "exact list count" in res_flt.mismatches[0]
+
+    # Nested faceList counts (Probe #11 / GRADE-06): 4.0, 4.00001, 4e0, and 5 must all fail.
+    fhdr = "FoamFile { version 2.0; format ascii; class faceList; object faces; }\n"
+    fref = tmp_path / "faces_ref"
+    fref.write_text(fhdr + "2(4(0 1 2 3) 4(4 5 6 7))\n")
+    for label, body in (
+        ("decimal", "2(4.0(0 1 2 3) 4(4 5 6 7))\n"),
+        ("frac", "2(4.00001(0 1 2 3) 4(4 5 6 7))\n"),
+        ("exp", "2(4e0(0 1 2 3) 4(4 5 6 7))\n"),
+        ("off_by_one", "2(5(0 1 2 3) 4(4 5 6 7))\n"),
+    ):
+        cand = tmp_path / f"faces_{label}"
+        cand.write_text(fhdr + body)
+        res = C.compare_file(fref, cand)
+        assert not res.ok, f"nested count variant {label} must fail"
+        assert "exact list count" in res.mismatches[0]
+
+    # Nested sized float list: inner float rounding passes while inner count decimal fails.
+    dhdr = "FoamFile { version 2.0; format ascii; class dictionary; object d; }\n"
+    nref = tmp_path / "nested_ref"
+    nok = tmp_path / "nested_ok"
+    nbad = tmp_path / "nested_bad"
+    nref.write_text(dhdr + "lists 2(2(1.25 2.50) 2(3.75 4.00));\n")
+    nok.write_text(dhdr + "lists 2(2(1.26 2.50) 2(3.75 4.00));\n")
+    nbad.write_text(dhdr + "lists 2(2.0(1.25 2.50) 2(3.75 4.00));\n")
+    assert C.compare_file(nref, nok).ok
+    assert not C.compare_file(nref, nbad).ok
+
+    # Non-count (time, vector) table entry retains normal integer-vs-decimal tolerance.
+    tref = tmp_path / "tbl_ref"
+    tok = tmp_path / "tbl_ok"
+    tref.write_text(dhdr + "table ((0 (1 2 3)) (1 (4 5 6)));\n")
+    tok.write_text(dhdr + "table ((0 (1 2 3)) (1.0 (4 5 6)));\n")
+    assert C.compare_file(tref, tok).ok

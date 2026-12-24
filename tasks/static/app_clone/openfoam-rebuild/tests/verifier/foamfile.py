@@ -349,7 +349,9 @@ class _Reader:
             if not isinstance(n, Num) or not n.is_int or self.peek() != b"(":
                 raise ParseError("malformed collated block")
             self.i += 1
-            size = int(n.value)
+            if len(n.text.lstrip("+-")) > 18:
+                raise ParseError("collated block size out of range")
+            size = int(n.text)
             if size < 0:
                 raise ParseError(f"negative collated block size: {size}")
             raw = self.b[self.i : self.i + size]
@@ -379,9 +381,13 @@ class _Reader:
         if arch:
             m = re.search(r"label=(\d+)", str(arch[0]))
             if m:
+                if m.group(1) not in ("32", "64"):
+                    raise ParseError(f"unsupported binary label width: {m.group(1)}")
                 self.label_bytes = int(m.group(1)) // 8
             m = re.search(r"scalar=(\d+)", str(arch[0]))
             if m:
+                if m.group(1) not in ("32", "64"):
+                    raise ParseError(f"unsupported binary scalar width: {m.group(1)}")
                 self.scalar_bytes = int(m.group(1)) // 8
 
     def entry_value(self, key: Word | Str | Num) -> list:
@@ -469,7 +475,9 @@ class _Reader:
                 else None
             )
             if self.binary and n is not None:
-                a = self.binary_list(int(n.value), hint)
+                if len(n.text.lstrip("+-")) > 18:
+                    raise ParseError("binary list length out of range")
+                a = self.binary_list(int(n.text), hint)
                 if a is not None:
                     return a
             self.token()

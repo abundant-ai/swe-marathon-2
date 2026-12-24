@@ -15,6 +15,26 @@ def test_banner_date_pid_and_clock_lines_are_removed():
     )
     assert N.normalise(text) == ["Build  : abc", "End"]
 
+    # Negative controls (GRADE-03): later Time:/Date:/PID: result lines are preserved!
+    assert N.normalise("result\nTime: 0.125\n") == ["result", "Time: 0.125"]
+    assert N.normalise("result\nDate   : Nov 19 2026\nPID    : 4242\n") == [
+        "result",
+        "Date   : Nov 19 2026",
+        "PID    : 4242",
+    ]
+    # Standalone or unterminated [stack trace] outside a complete =====...===== block is preserved!
+    assert N.normalise("result\n[stack trace]\nkept line\n") == [
+        "result",
+        "[stack trace]",
+        "kept line",
+    ]
+    assert N.normalise("result\n[stack trace]\n=====\nkept line\n") == [
+        "result",
+        "[stack trace]",
+        "=====",
+        "kept line",
+    ]
+
 
 def test_run_times_in_any_spelling_are_replaced():
     # run times are written both as "in N s" and "in N seconds"

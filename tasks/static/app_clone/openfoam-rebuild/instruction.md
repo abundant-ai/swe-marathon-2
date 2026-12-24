@@ -63,11 +63,13 @@ its sixth significant digit); an integer must match exactly, or, for non-structu
 a million, to its sixth significant digit if printed in floating-point notation (with a decimal
 point or exponent) — structural list counts must always be exact integers. Numbers
 in binary OpenFOAM files may differ by 1e-12 times the largest number in their list; other binary
-files must match byte for byte. Printed numbers that vary between identical runs of OpenFOAM are
-ignored. Numbers in its data files that vary between identical runs may differ by up to ten times
-that variation, provided calibrated arrays preserve overall magnitude, variation and orientation
-rather than collapsing to zero, a constant or an inverted distribution or inflating to an unrelated
-scale. In decomposed mesh level
+files must match byte for byte. Printed numbers and run-time CPU timing logs (such as TDAC and
+optimisation cost files) that vary between identical runs of OpenFOAM are ignored. Stochastic
+molecular-dynamics coordinate dumps (`.xmol`) must remain finite and within the expected domain
+distribution. Numbers in its data files that vary between identical runs may differ by up to ten
+times that variation, provided calibrated arrays preserve overall magnitude, variation and
+orientation rather than collapsing to zero, a constant or an inverted distribution or inflating to
+an unrelated scale. In decomposed mesh level
 files (`pointLevel` and `cellLevel`), entries mapped to valid parent-mesh indices by the
 corresponding processor addressing must match exactly, while unmapped entries only need valid
 integer labels. Each run must finish within 30 times the installed program's runtime, with a minimum

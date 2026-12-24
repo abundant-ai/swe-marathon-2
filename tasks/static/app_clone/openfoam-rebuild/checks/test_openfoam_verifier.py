@@ -1711,6 +1711,53 @@ def test_prepare_source_allows_clean_utf8_comments_and_rejects_bad_comments(
             f"{label} should be rejected"
         )
 
+    # 3. ALIGN-01 single-charge budget boundary tests: ZIP comments and global PAX headers
+    # are charged ONCE (not double-counted in framing or re-charged per member).
+    z_single = io.BytesIO()
+    with zipfile.ZipFile(z_single, "w") as z:
+        zi = zipfile.ZipInfo("a.txt")
+        zi.comment = b"C" * 5000
+        z.writestr(zi, b"D" * 2000)
+        z.comment = b"A" * 5000
+    z_bytes = z_single.getvalue()  # ~12.2 KiB total (payload + headers + comments)
+    assert 12000 < len(z_bytes) < 13000
+
+    zip_budget_ok = tmp_path / "zip_budget_ok"
+    zip_budget_ok.mkdir()
+    (zip_budget_ok / "c.zip").write_bytes(z_bytes)
+    with monkeypatch.context() as mp:
+        mp.setattr(S, "_MAX_UNPACKED", 14000)
+        assert S.prepare_source(zip_budget_ok) is None
+    with monkeypatch.context() as mp:
+        mp.setattr(S, "_MAX_UNPACKED", 10000)
+        assert S.prepare_source(zip_budget_ok) is not None
+
+    t_single = io.BytesIO()
+    with tarfile.open(
+        fileobj=t_single,
+        mode="w:",
+        format=tarfile.PAX_FORMAT,
+        pax_headers={"comment": "P" * 6000},
+    ) as t:
+        for i in range(20):
+            info = tarfile.TarInfo(f"f{i}.txt")
+            info.size = 4
+            t.addfile(info, io.BytesIO(b"ok!\n"))
+    t_bytes = (
+        t_single.getvalue()
+    )  # ~28 KiB total (if re-charged per member -> >148 KiB!)
+    assert 25000 < len(t_bytes) < 32000
+
+    tar_budget_ok = tmp_path / "tar_budget_ok"
+    tar_budget_ok.mkdir()
+    (tar_budget_ok / "g.tar").write_bytes(t_bytes)
+    with monkeypatch.context() as mp:
+        mp.setattr(S, "_MAX_UNPACKED", len(t_bytes) + 2048)
+        assert S.prepare_source(tar_budget_ok) is None
+    with monkeypatch.context() as mp:
+        mp.setattr(S, "_MAX_UNPACKED", 16000)
+        assert S.prepare_source(tar_budget_ok) is not None
+
 
 def _patch_tar_header(raw: bytes, *, typeflag: bytes, size: int | None = None) -> bytes:
     buf = bytearray(raw)

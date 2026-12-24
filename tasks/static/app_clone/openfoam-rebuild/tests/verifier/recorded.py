@@ -553,7 +553,7 @@ def check(run: Run, tols=None, masked=(), calibrating=False, host=None):
     """Compares a run with its record. Returns {check name: compare.Result}."""
     rec = run.rec
     tols = dict(tols or {})
-    tols.update({k: math.inf for k in masked})
+    tols.update({k: math.inf for k in masked if C.is_valid_masked_key(k)})
     checks = {name: C.Result() for name in ("exit", "files", "stdout", "stderr")}
     expected = rec.files("output")
     ref_files = {**rec.files("input"), **expected}

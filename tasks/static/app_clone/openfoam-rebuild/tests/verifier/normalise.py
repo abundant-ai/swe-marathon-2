@@ -12,8 +12,16 @@ _BANNER_END = re.compile(r"^\\\*-{20,}\*/\s*$")
 _BANNER_NEXT = re.compile(
     r"^(?:Build|Exec|Date|Time|Host|PID|I/O|Case|nProcs|Arch)\s*:"
 )
+_HEADER_FIELD = re.compile(
+    r"^(?:Build|Arch|Exec|Date|Time|Host|PID|I/O|Case|nProcs|trapFpe|memory pool|"
+    r"fileModificationChecking|allowSystemOperations)\s*:"
+)
 _MAX_BANNER_LINES = 15
-_DROP = re.compile(r"^(Date|Time|PID)\s*:")
+_DROP_DATE = re.compile(
+    r"^Date\s*:\s*(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{4}\s*$"
+)
+_DROP_TIME = re.compile(r"^Time\s*:\s*\d{2}:\d{2}:\d{2}\s*$")
+_DROP_PID = re.compile(r"^PID\s*:\s*\d+\s*$")
 _CLOCK = re.compile(r"^\s*ExecutionTime\s*=.*ClockTime\s*=.*$")
 _DIAG_HEADER = re.compile(r"^(?:\[\d+\]\s+)?(?:-->\s+FOAM\b|>>>\s+DEPRECATED\b)")
 _TRACE_HEADER = re.compile(
@@ -111,11 +119,11 @@ def normalise(
                 banner_end[open_banner] = idx
             open_banner = None
     out = []
-    in_stack = 0  # "=====" lines of the stack trace seen so far
     in_timings = False
     in_diagnostic = False
     diag_saw_blank = False
     in_trace = False
+    in_header = bool(lines) and bool(_HEADER_FIELD.match(lines[0]))
     idx = 0
     n_lines = len(lines)
     while idx < n_lines:
@@ -130,34 +138,43 @@ def normalise(
         if line.strip() == _TIMINGS:
             in_timings = True
         if line.strip() == _STACK:
-            in_stack = 1
-            in_diagnostic = False
-            diag_saw_blank = False
-            in_trace = True
-            out.append(_STACK)
-            continue
-        if in_stack:
-            if line.startswith("====="):
-                in_stack += 1
-                if in_stack > 2:
-                    in_stack = 0
+            # Only suppress a complete OpenFOAM stack trace block: [stack trace]\n=====\n...\n=====
+            if idx < n_lines and lines[idx].startswith("====="):
+                close_idx = None
+                for j in range(idx + 1, n_lines):
+                    if lines[j].startswith("====="):
+                        close_idx = j
+                        break
+                if close_idx is not None:
+                    in_diagnostic = False
+                    diag_saw_blank = False
                     in_trace = False
-            continue
+                    in_header = False
+                    out.append(_STACK)
+                    idx = close_idx + 1
+                    continue
         if (idx - 1) in banner_end:
             in_diagnostic = False
             diag_saw_blank = False
             in_trace = False
+            in_header = True
             idx = banner_end[idx - 1] + 1
             continue
+        if in_header:
+            if (
+                _DROP_DATE.match(line)
+                or _DROP_TIME.match(line)
+                or _DROP_PID.match(line)
+            ):
+                continue
+            if not _HEADER_FIELD.match(line):
+                in_header = False
         if _TRACE_HEADER.match(line):
             in_trace = True
         elif in_trace:
             if _FRAME.match(line):
                 continue
-            if not line.strip():
-                in_trace = False
-            else:
-                in_trace = False
+            in_trace = False
         if _DIAG_HEADER.match(line):
             in_diagnostic = True
             diag_saw_blank = False
@@ -177,7 +194,7 @@ def normalise(
             elif diag_saw_blank and not line[0].isspace():
                 in_diagnostic = False
                 diag_saw_blank = False
-        if _DROP.match(line) or _CLOCK.match(line):
+        if _CLOCK.match(line):
             continue
         line = _ELAPSED.sub("in <time> s", line)
         line = _DURATION.sub(r"\1 <time>", line)

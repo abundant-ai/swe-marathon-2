@@ -377,13 +377,13 @@ def _numbers(
                 g_rms = g_l2 / math.sqrt(g_fin.size)
                 sig_thresh = _COLLAPSE_SIG_REL * g_rms
                 n_sig_g = int(np.count_nonzero(g_abs_s >= sig_thresh))
+                if not np.any(c_fin != 0.0):
+                    res.fail(
+                        path,
+                        f"collapsed to all zeros ({n_sig_g} of {g_fin.size} expected nonzero)",
+                    )
+                    return
                 if n_sig_g >= _COLLAPSE_MIN_SIG_COUNT:
-                    if not np.any(c_fin != 0.0):
-                        res.fail(
-                            path,
-                            f"collapsed to all zeros ({n_sig_g} of {g_fin.size} expected nonzero)",
-                        )
-                        return
                     l1_ratio = c_l1 / g_l1
                     l2_ratio = c_l2 / g_l2
                     if (
@@ -665,6 +665,17 @@ def _walk(
             )
             return
         for i, (a, b) in enumerate(zip(g.items, c.items)):
+            if _is_struct_list_count(g.items, i):
+                ga = _parse_struct_int(a)
+                gb = _parse_struct_int(b) if isinstance(b, ff.Num) else None
+                if ga is None or gb is None or ga != gb:
+                    got_desc = b.text if isinstance(b, ff.Num) else _describe(b)
+                    res.fail(
+                        f"{path}[{i}]",
+                        f"exact list count {a.text} expected, got {got_desc}",
+                    )
+                    return
+                continue
             _walk(
                 f"{path}[{i}]", a, b, tols, res, calibrating, defined_masks, sparse_tols
             )
@@ -769,17 +780,14 @@ def _value(path, vg, vc, tols, res, calibrating, defined_masks=None, sparse_tols
         return
     for j, (a, b) in enumerate(zip(vg, vc)):
         # Structural list count immediately preceding a list/array must be an exact integer.
-        if (
-            j + 1 < len(vg)
-            and isinstance(a, ff.Num)
-            and a.is_int
-            and isinstance(vg[j + 1], (ff.Arr, ff.Seq))
-            and isinstance(b, ff.Num)
-        ):
-            if not b.is_int or int(a.text) != int(b.text):
+        if _is_struct_list_count(vg, j):
+            ga = _parse_struct_int(a)
+            gb = _parse_struct_int(b) if isinstance(b, ff.Num) else None
+            if ga is None or gb is None or ga != gb:
+                got_desc = b.text if isinstance(b, ff.Num) else _describe(b)
                 res.fail(
                     path if len(vg) == 1 else f"{path}#{j}",
-                    f"exact list count {a.text} expected, got {b.text}",
+                    f"exact list count {a.text} expected, got {got_desc}",
                 )
                 return
             continue
@@ -828,7 +836,7 @@ def _split_line(line: str) -> tuple[list[str], list[str]]:
 
 
 _OCC_MASKED_KEY = re.compile(r"#\d+#\d+$")
-_LEGACY_VOLATILE_PREFIX = re.compile(
+_LEGACY_TIMING_FILE_PREFIX = re.compile(
     r"^(?:(?:.+/)?optimisation/CPUcost:|(?:.+/)?TDAC/cpu_[^/:]+\.out:)$"
 )
 _LEGACY_XMOL_PREFIX = re.compile(r"^(?:.+/)?[^/:]+\.xmol:$")
@@ -837,6 +845,9 @@ _LEGACY_INDEX_BRACKET = re.compile(r"\[\d+\]$")
 _LEGACY_STOCHASTIC_MD = re.compile(r"(?:^|/)lagrangian/moleculeCloud/")
 _LEGACY_PROC_LEVEL = re.compile(
     r"(?:^|/)processor\d+/(?:.+/)?polyMesh/(?:point|cell)Level(?:\.gz)?/"
+)
+_LEGACY_REDIST_FLUX = re.compile(
+    r"(?:^|/)(?:phi|meshPhi|alphaPhi0\.water)/internalField#3$"
 )
 _LEGACY_VOLATILE_SKELETON = re.compile(
     r"(?:"
@@ -857,7 +868,7 @@ _LEGACY_VOLATILE_SKELETON = re.compile(
 def is_volatile_legacy_line_key(prefix: str, line_skeleton: str) -> bool:
     """True when an unindexed legacy mask key targets an inherently volatile timing,
     memory, CPU-cost, or stochastic xmol atom-coordinate template (d964394 compatibility)."""
-    if _LEGACY_VOLATILE_PREFIX.match(prefix):
+    if _LEGACY_TIMING_FILE_PREFIX.match(prefix):
         return True
     if _LEGACY_XMOL_PREFIX.match(prefix):
         return bool(_LEGACY_XMOL_ATOM_LINE.match(line_skeleton))
@@ -865,36 +876,51 @@ def is_volatile_legacy_line_key(prefix: str, line_skeleton: str) -> bool:
 
 
 def is_valid_tolerance_key(key: str, tol: float) -> bool:
-    """Validate a manifest `tolerances` entry against arbitrary large field-wide legacy bounds."""
+    """Validate a manifest `tolerances` entry against arbitrary field-wide legacy bounds."""
     if not isinstance(tol, (int, float)) or math.isnan(tol) or tol < 0:
         return False
     if _SPARSE_INDEX_RE.match(key) or _LEGACY_INDEX_BRACKET.search(key):
         return True
-    if tol <= 1e-3:
+    if _OCC_MASKED_KEY.search(key):
+        return True
+    if tol <= 1e-12:
+        return True
+    if _LEGACY_REDIST_FLUX.search(key) and tol <= 1e-3:
         return True
     if _LEGACY_STOCHASTIC_MD.search(key) or _LEGACY_PROC_LEVEL.search(key):
         return True
     return False
 
 
+def _split_masked_prefix(base: str) -> tuple[str, str]:
+    if base.startswith("stdout "):
+        return "stdout ", base[len("stdout ") :]
+    if base.startswith("stderr "):
+        return "stderr ", base[len("stderr ") :]
+    if ":" in base:
+        p, sg = base.split(":", 1)
+        return f"{p}:", sg
+    return "", base
+
+
 def is_valid_masked_key(key: str) -> bool:
-    """Validate a manifest `masked` key: occurrence-indexed (`#<occ>#<col>`) keys are
-    always valid; legacy unindexed (`#<col>`) keys are accepted only for verified volatile
-    templates so stable repeated lines cannot be masked ambiguously."""
-    if _OCC_MASKED_KEY.search(key):
-        return True
+    """Validate a manifest `masked` key: infinite masking applies only to printed streams
+    (occurrence-indexed or verified volatile timing/memory templates), CPU timing logs,
+    or stochastic `.xmol` atom-coordinate dumps (which are additionally bounded in compare_lines)."""
+    occ_m = _OCC_MASKED_KEY.search(key)
+    if occ_m:
+        prefix, sg = _split_masked_prefix(key[: occ_m.start()])
+        if prefix in ("stdout ", "stderr ", ""):
+            return True
+        if _LEGACY_TIMING_FILE_PREFIX.match(prefix):
+            return True
+        if _LEGACY_XMOL_PREFIX.match(prefix):
+            return bool(_LEGACY_XMOL_ATOM_LINE.match(sg))
+        return False
     base, sep, col = key.rpartition("#")
     if not sep or not col.isdigit():
         return False
-    if base.startswith("stdout "):
-        prefix, sg = "stdout ", base[len("stdout ") :]
-    elif base.startswith("stderr "):
-        prefix, sg = "stderr ", base[len("stderr ") :]
-    elif ":" in base:
-        p, sg = base.split(":", 1)
-        prefix = f"{p}:"
-    else:
-        prefix, sg = "", base
+    prefix, sg = _split_masked_prefix(base)
     return is_volatile_legacy_line_key(prefix, sg)
 
 
@@ -923,6 +949,9 @@ def compare_lines(
         sg = "#".join(lg_lits)
         occ_counts[sg] = occ_counts.get(sg, 0) + 1
     seen: dict[str, int] = {}
+    is_xmol = bool(_LEGACY_XMOL_PREFIX.match(prefix))
+    xmol_gold: list[tuple[float, float, float]] = []
+    xmol_cand: list[tuple[float, float, float]] = []
     for n, ((lg, (lg_lits, lg_nums)), lc) in enumerate(
         zip(zip(expected, parsed_expected), cand), 1
     ):
@@ -933,6 +962,7 @@ def compare_lines(
         if lg_lits != lc_lits or len(lg_nums) != len(lc_nums):
             res.fail(f"{prefix}line {n}", f"expected {lg!r}, got {lc!r}")
             continue
+        xmol_masked_line = False
         for k, (tg, tc) in enumerate(zip(lg_nums, lc_nums, strict=True)):
             occ_key = f"{prefix}{sg}#{occ}#{k}"
             if calibrating or occ_key in tols:
@@ -945,6 +975,13 @@ def compare_lines(
                     key = legacy_key
                 else:
                     key = occ_key
+            if (
+                not calibrating
+                and is_xmol
+                and _LEGACY_XMOL_ATOM_LINE.match(sg)
+                and math.isinf(tols.get(key, 0.0))
+            ):
+                xmol_masked_line = True
             g = ff.Num(float(tg), tg)
             c = ff.Num(float(tc), tc)
             sub = Result()
@@ -955,6 +992,33 @@ def compare_lines(
             if sub.n_mismatches:
                 res.fail(f"{prefix}line {n}", f"expected {lg!r}, got {lc!r}")
                 break
+        if xmol_masked_line and len(lg_nums) == 3:
+            xmol_gold.append((float(lg_nums[0]), float(lg_nums[1]), float(lg_nums[2])))
+            xmol_cand.append((float(lc_nums[0]), float(lc_nums[1]), float(lc_nums[2])))
+    if xmol_gold:
+        g_arr = np.asarray(xmol_gold, dtype=float)
+        c_arr = np.asarray(xmol_cand, dtype=float)
+        if not np.all(np.isfinite(c_arr)):
+            res.fail(prefix, "non-finite coordinates in stochastic .xmol file")
+            return res
+        lo = g_arr.min(axis=0)
+        hi = g_arr.max(axis=0)
+        span = np.maximum(hi - lo, 1e-6)
+        pad = 0.5 * span + 1e-3
+        if np.any(c_arr < lo - pad) or np.any(c_arr > hi + pad):
+            res.fail(
+                prefix,
+                "stochastic .xmol coordinates outside expected domain bounding box",
+            )
+            return res
+        if len(xmol_gold) >= 4:
+            g_std = float(g_arr.std())
+            c_std = float(c_arr.std())
+            if g_std > 1e-6 and (c_std < 0.25 * g_std or c_std > 2.5 * g_std):
+                res.fail(
+                    prefix,
+                    f"stochastic .xmol coordinate spread out of range (std ratio {c_std / g_std:.3g})",
+                )
     return res
 
 
@@ -1000,12 +1064,63 @@ def _compare_raw(
 
 
 _MAX_UNIFORM_LABEL_LIST = 50_000_000
+_MAX_STRUCT_INT_DIGITS = 18
+
+
+def _parse_struct_int(num: Any, *, max_value: int | None = None) -> int | None:
+    """Parse a bounded non-negative structural integer token without raising ValueError."""
+    if not isinstance(num, ff.Num) or not num.is_int:
+        return None
+    t = num.text[1:] if num.text.startswith("+") else num.text
+    if not t.isdigit() or len(t) > _MAX_STRUCT_INT_DIGITS:
+        return None
+    val = int(t)
+    if max_value is not None and val > max_value:
+        return None
+    return val
+
+
+def _parse_int64(num: Any) -> int | None:
+    """Parse a bounded signed 64-bit integer token without raising ValueError."""
+    if not isinstance(num, ff.Num) or not num.is_int:
+        return None
+    t = num.text
+    digits = t[1:] if t[:1] in "+-" else t
+    if not digits.isdigit() or len(digits) > 20:
+        return None
+    val = int(t)
+    if -(1 << 63) <= val < (1 << 63):
+        return val
+    return None
+
+
+def _is_struct_list_count(items: list, idx: int) -> bool:
+    """True when `items[idx]` is a structural list count immediately preceding a list/array."""
+    if idx + 1 >= len(items):
+        return False
+    a = items[idx]
+    nxt = items[idx + 1]
+    if not isinstance(a, ff.Num) or not a.is_int:
+        return False
+    ga = _parse_struct_int(a)
+    if ga is None:
+        return False
+    if isinstance(nxt, ff.Arr):
+        return len(nxt.data) == ga
+    if isinstance(nxt, ff.Seq):
+        if nxt.kind == "{":
+            return True
+        if nxt.kind == "(":
+            return len(nxt.items) in (ga, 2 * ga)
+    return False
 
 
 def _extract_label_list_from_items(items: list) -> tuple[np.ndarray | None, bool]:
     """Extract (int64_array, is_binary) from a bare label list value (explicit, uniform, or empty)."""
     if len(items) == 2 and isinstance(items[0], ff.Num) and items[0].is_int:
-        count = int(items[0].text)
+        count = _parse_struct_int(items[0])
+        if count is None:
+            return None, False
         body = items[1]
         if (
             isinstance(body, ff.Arr)
@@ -1030,8 +1145,8 @@ def _extract_label_list_from_items(items: list) -> tuple[np.ndarray | None, bool
             and body.items[0].is_int
             and 0 <= count <= _MAX_UNIFORM_LABEL_LIST
         ):
-            val = int(body.items[0].text)
-            if -(1 << 63) <= val < (1 << 63):
+            val = _parse_int64(body.items[0])
+            if val is not None:
                 return np.full(count, val, dtype=np.int64), False
         return None, False
     if len(items) == 1:
