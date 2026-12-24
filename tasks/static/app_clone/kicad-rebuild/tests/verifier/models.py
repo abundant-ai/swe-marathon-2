@@ -256,7 +256,7 @@ def _glb(data: bytes):
     if len(data) < 20 or data[:4] != b"glTF":
         raise ValueError("not a GLB file")
     version, length = struct.unpack_from("<II", data, 4)
-    if version != 2 or length != len(data):
+    if version != 2 or length != len(data) or length % 4 != 0:
         raise ValueError(
             f"GLB header invalid (version {version}, length {length} of {len(data)})"
         )
@@ -264,18 +264,37 @@ def _glb(data: bytes):
     chunk_idx = 0
     seen_bin = False
     while off < len(data):
+        if off % 4 != 0:
+            raise ValueError(
+                f"GLB chunk {chunk_idx} start offset {off} not 4-byte aligned"
+            )
         if off + 8 > len(data):
             raise ValueError("GLB chunk header truncated")
         n, kind = struct.unpack_from("<I4s", data, off)
+        if n % 4 != 0:
+            raise ValueError(f"GLB chunk {chunk_idx} length {n} not 4-byte aligned")
         if off + 8 + n > len(data):
             raise ValueError("GLB chunk truncated")
         chunk = data[off + 8 : off + 8 + n]
         if chunk_idx == 0:
             if kind != b"JSON":
                 raise ValueError("GLB chunk 0 must be JSON")
-            js = json.loads(chunk.decode("utf-8").rstrip(" \0"))
+            if n == 0:
+                raise ValueError("GLB JSON chunk is empty")
+            try:
+                raw_text = chunk.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise ValueError("GLB JSON chunk is not valid UTF-8") from exc
+            idx = len(raw_text) - len(raw_text.lstrip(" \t\r\n"))
+            try:
+                js, end = json.JSONDecoder().raw_decode(raw_text, idx)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"GLB JSON chunk invalid: {exc}") from exc
             if not isinstance(js, dict):
                 raise ValueError("GLB JSON chunk must be a JSON object")
+            tail = raw_text[end:]
+            if any(ch != " " for ch in tail):
+                raise ValueError("GLB JSON chunk padding must use space (0x20) bytes")
         elif kind == b"JSON":
             raise ValueError("duplicate GLB JSON chunk")
         elif kind == b"BIN\0":
@@ -289,6 +308,23 @@ def _glb(data: bytes):
         off += 8 + n
     if js is None:
         raise ValueError("GLB without JSON")
+    if seen_bin:
+        buffers = js.get("buffers")
+        if (
+            isinstance(buffers, list)
+            and buffers
+            and isinstance(buffers[0], dict)
+            and "uri" not in buffers[0]
+            and isinstance(buffers[0].get("byteLength"), int)
+            and not isinstance(buffers[0].get("byteLength"), bool)
+        ):
+            buf_len = buffers[0]["byteLength"]
+            if buf_len < 0 or buf_len > len(bin_) or len(bin_) - buf_len >= 4:
+                raise ValueError(
+                    f"GLB BIN chunk length {len(bin_)} incompatible with buffer byteLength {buf_len}"
+                )
+            if any(b != 0 for b in bin_[buf_len:]):
+                raise ValueError("GLB BIN chunk padding must use NUL (0x00) bytes")
     return js, bin_
 
 
@@ -632,8 +668,10 @@ def compare_ascii_ply(expected: str, got: str) -> str | None:
     return None
 
 
-_VRML_HEADER = re.compile(r"^\ufeff?\s*#VRML V2\.0(?:\s|$)")
-_VRML_TOKEN = re.compile(r'#[^\n]*|"(?:\\[\s\S]|[^"\\])*"|"|[\[\]{}]|[^\s,#\[\]{}"]+')
+_VRML_HEADER = re.compile(
+    r"^\ufeff?#VRML V2\.0 utf8(?:[ \t][^\r\n]*)?(?:\r\n|\n|\r|\Z)"
+)
+_VRML_TOKEN = re.compile(r'#[^\r\n]*|"(?:\\[\s\S]|[^"\\])*"|"|[\[\]{}]|[^\s,#\[\]{}"]+')
 _VRML_COORD_FIELDS = frozenset(
     {
         "point",
@@ -646,6 +684,16 @@ _VRML_COORD_FIELDS = frozenset(
     }
 )
 _FLOAT_TOKEN = re.compile(r"[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?\Z")
+
+
+def _strip_vrml_header(text: str) -> str | None:
+    """Validate the mandatory line-1 `#VRML V2.0 utf8` header (allowing an optional
+    UTF-8 BOM and optional trailing whitespace/comment on line 1) and return the body
+    after line 1, or None if the header is missing or invalid."""
+    m = _VRML_HEADER.match(text)
+    if not m:
+        return None
+    return text[m.end() :]
 
 
 def _vrml_tokens(text: str) -> list[tuple[str, bool]] | None:
@@ -697,12 +745,14 @@ def _vrml_tokens(text: str) -> list[tuple[str, bool]] | None:
 def compare_vrml(expected: str, got: str) -> str | None:
     """Compare VRML 2.0 files structurally: exact node/field/index tokens, float coordinate
     tolerance strictly inside typed geometry coordinate and transform fields."""
-    if not _VRML_HEADER.match(expected):
+    ebody = _strip_vrml_header(expected)
+    if ebody is None:
         return "content differs"
-    if not _VRML_HEADER.match(got):
+    gbody = _strip_vrml_header(got)
+    if gbody is None:
         return "not a VRML 2.0 file"
-    ea = _vrml_tokens(expected)
-    ga = _vrml_tokens(got)
+    ea = _vrml_tokens(ebody)
+    ga = _vrml_tokens(gbody)
     if ea is None:
         return "content differs"
     if ga is None:

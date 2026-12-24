@@ -33,7 +33,8 @@ LOCK_WARNING = re.compile(r"^.*Invalid lock file .*\n?", re.MULTILINE)
 # How long a step took ("Export time 0.929 s", "Rendering time 0.148 s"): a measurement, not output.
 DURATION = re.compile(r"(\b[Tt]ime:? )\d+(?:\.\d+)? ?(m?s)\b")
 # The ray tracer's progress lines ("Rendering: 87 %"): how many it prints depends on timing.
-PROGRESS = re.compile(r"^Rendering: \d+ %\n?", re.MULTILINE)
+# Stripped only from stdout/stderr streams (compare_stream), never from exported files.
+PROGRESS = re.compile(r"^Rendering: \d+ %(?:\r?\n|\Z)", re.MULTILINE)
 
 
 def normalise(text: str, root: str, home: str | None = None) -> str:
@@ -48,7 +49,7 @@ def normalise(text: str, root: str, home: str | None = None) -> str:
     text = TMP_JOB.sub("<TMP>/<UUID>", text)
     for pattern, token in DATES:
         text = pattern.sub(token, text)
-    text = PROGRESS.sub("", DURATION.sub(r"\1<DURATION> \2", text))
+    text = DURATION.sub(r"\1<DURATION> \2", text)
     return text
 
 
@@ -341,14 +342,12 @@ def _tarjan_sccs(nodes: list[int], adj: dict[int, list[int]]) -> list[list[int]]
                     on_stack.add(w)
                     call_stack.append((w, 0))
                 elif w in on_stack:
-                    if indices[w] < lowlink[v]:
-                        lowlink[v] = indices[w]
+                    lowlink[v] = min(lowlink[v], indices[w])
             else:
                 call_stack.pop()
                 if call_stack:
                     parent = call_stack[-1][0]
-                    if lowlink[v] < lowlink[parent]:
-                        lowlink[parent] = lowlink[v]
+                    lowlink[parent] = min(lowlink[parent], lowlink[v])
                 if lowlink[v] == indices[v]:
                     comp: list[int] = []
                     while True:
@@ -420,12 +419,12 @@ def _resolve_group_digests(
             for idx in scc:
                 r = raw_by_idx[idx]
                 resolved1 = _MEMBERS.sub(
-                    lambda m: (
+                    lambda m, _scc_gids=scc_gids: (
                         "(members "
                         + " ".join(
                             sorted(
                                 "<CYCLE>"
-                                if i.lower() in scc_gids
+                                if i.lower() in _scc_gids
                                 else names.get(i.lower(), "?")
                                 for i in re.findall(r'"([^"]*)"', m.group(1))
                             )
@@ -440,12 +439,12 @@ def _resolve_group_digests(
             for idx in scc:
                 r = raw_by_idx[idx]
                 resolved2 = _MEMBERS.sub(
-                    lambda m: (
+                    lambda m, _pass1=pass1: (
                         "(members "
                         + " ".join(
                             sorted(
-                                f"<CYCLE:{pass1[i.lower()]}>"
-                                if i.lower() in pass1
+                                f"<CYCLE:{_pass1[i.lower()]}>"
+                                if i.lower() in _pass1
                                 else names.get(i.lower(), "?")
                                 for i in re.findall(r'"([^"]*)"', m.group(1))
                             )
@@ -588,13 +587,44 @@ _ACTUAL = re.compile(r"; actual [^)]*\)")
 BRIDGE_VIOLATIONS = ("solder_mask_bridge",)
 
 
-_NET = re.compile(r"\[[^\]]*\]")
-_ALNUM = re.compile(r"[A-Za-z0-9]")
+_NET = re.compile(r"\[[^\]]+\]")
 _NIL_UUID = "00000000-0000-0000-0000-000000000000"
 _REPORT_TEXT_ITEM = re.compile(
     r"^(\s*)@\(([-+]?\d+(?:\.\d+)?)(\s*(?:mm|in|mils?|um|cm)?),\s*"
     r"([-+]?\d+(?:\.\d+)?)(\s*(?:mm|in|mils?|um|cm)?)\):\s+(.+)$"
 )
+# Valid KiCad DRC/ERC item description grammar (English C.UTF-8 GetSelectMenuText outputs).
+_PCB_ITEM_DESC = re.compile(
+    r"^(?:"
+    r"(?:(?:PTH|SMD|NPTH|Edge\s+connector|Castellated|Aperture|Custom|Mechanical|Press-fit|Through-hole)\s+pad\b.*(?:\bof\b|\bon\s+\S+))"
+    r"|(?:Pad\s+\S+.*(?:\bof\s+\S+|\bon\s+\S+))"
+    r"|(?:(?:Track|Arc(?:\s+track)?)\b.*\bon\s+\S+)"
+    r"|(?:(?:(?:Through(?:-hole)?|Blind/buried|Blind|Buried|Micro)\s+)?(?:Micro)?[Vv]ia\b.*\bon\s+\S+)"
+    r"|(?:(?:(?:Copper|Filled|Keepout)\s+)?(?:[Zz]one|Rule\s+area|Keepout(?:\s+area)?|Teardrop)\b.*(?:\bon\s+\S+|\bof\s+\S+))"
+    r"|(?:(?:Graphic\s+|PCB\s+|Copper\s+|Footprint\s+)?(?:[Ll]ine|[Aa]rc|[Cc]ircle|[Rr]ectangle|[Pp]olygon|[Bb]ezier|[Ss]egment|[Ss]hape|[Tt]ext(?:\s+box)?|[Tt]able|[Dd]imension|[Bb]ar\s?code)\b.*(?:\bon\s+\S+|\bof\s+\S+))"
+    r"|(?:(?:Reference|Value|Field)\b.*(?:\bof\s+\S+|\bon\s+\S+))"
+    r"|(?:Footprint\s+\S+)"
+    r"|(?:(?:Board\s+(?:edge|outline)|(?:(?:PTH|NPTH|Drill|Mounting)\s+)?[Hh]ole|Cutout|Net\s+tie)\b)"
+    r")"
+)
+_ERC_ITEM_DESC = re.compile(
+    r"^(?:"
+    r"(?:Symbol\s+\S+(?:.*\bPin\s+\S+|.*\[[^\]]+\]))"
+    r"|(?:(?:(?:Hierarchical|Sheet|Power(?:\s+input|\s+output)?)\s+)?[Pp]in\s+\S+)"
+    r"|(?:(?:(?:Global|Hierarchical|Local|Netclass(?:\s+directive)?)\s+)?[Ll]abel\b.*\S)"
+    r"|(?:(?:Power\s+symbol|Sheet|Wire|Bus)\s+\S+)"
+    r")"
+)
+
+
+def _is_valid_report_item_desc(desc: str, vtype: str) -> bool:
+    """True if `desc` matches a legitimate KiCad DRC/ERC item description for `vtype`."""
+    s = desc.strip()
+    if not s:
+        return False
+    if vtype == "power_pin_not_driven":
+        return bool(_ERC_ITEM_DESC.match(s))
+    return bool(_PCB_ITEM_DESC.match(s))
 
 
 def _is_finite_number(val: object) -> bool:
@@ -605,11 +635,18 @@ def _is_finite_number(val: object) -> bool:
     )
 
 
-def _normalise_report_item(item: dict, kind: str) -> dict:
+def _normalise_report_item(
+    item: dict,
+    kind: str,
+    vtype: str = "",
+) -> tuple[dict, tuple[float, float] | None, str | None, str | None]:
     """Validate and normalise a nondeterministic DRC/ERC JSON violation item dict while
-    preserving its required schema (`pos`, `uuid`, `description`, and any extra keys) so
-    stripped or malformed items never match valid KiCad reports."""
+    preserving its required schema (`pos`, `uuid`, `description`, and any extra keys) and
+    returning `(normalised, pos_xy, non_nil_uuid, raw_desc)` for violation-level checks."""
     out: dict[str, object] = {}
+    pos_xy: tuple[float, float] | None = None
+    non_nil_uuid: str | None = None
+    raw_desc: str | None = None
     for k, v in item.items():
         if k == "pos":
             if (
@@ -621,13 +658,18 @@ def _normalise_report_item(item: dict, kind: str) -> dict:
                     for ck, cv in v.items()
                 )
             ):
+                pos_xy = (float(v["x"]), float(v["y"]))
                 out[k] = {ck: "<NUM>" for ck in v}
             else:
                 out[k] = "<INVALID_POS>"
         elif k == "uuid":
             if isinstance(v, str):
                 if _ID.fullmatch(v):
-                    out[k] = "<NIL_UUID>" if v.lower() == _NIL_UUID else "<UUID>"
+                    if v.lower() == _NIL_UUID:
+                        out[k] = "<NIL_UUID>"
+                    else:
+                        non_nil_uuid = v.lower()
+                        out[k] = "<UUID>"
                 elif v == "":
                     out[k] = ""
                 else:
@@ -637,44 +679,123 @@ def _normalise_report_item(item: dict, kind: str) -> dict:
         elif k == "description":
             if not isinstance(v, str) or not v.strip():
                 out[k] = "<INVALID_DESC>"
-            elif kind == "net":
-                m = _NET.search(v)
-                if m:
-                    has_item = bool(_ALNUM.search(v[: m.start()]))
-                    out[k] = {"net": m.group(0), "has_item": has_item}
-                else:
-                    out[k] = v
-            else:  # bridge
-                if "Mask" in v:
-                    out[k] = v
-                else:
-                    has_item = bool(_ALNUM.search(_NET.sub("", v)))
-                    out[k] = {"bridged_item": has_item}
+            else:
+                raw_desc = v.strip()
+                if kind == "net":
+                    m = _NET.search(v)
+                    if m:
+                        valid_item = _is_valid_report_item_desc(v, vtype)
+                        out[k] = {"net": m.group(0), "valid_item": valid_item}
+                    else:
+                        out[k] = v
+                else:  # bridge
+                    if "Mask" in v:
+                        out[k] = v
+                    else:
+                        valid_item = _is_valid_report_item_desc(v, vtype)
+                        out[k] = {"bridged_item": valid_item}
         else:
             out[k] = v
+    return out, pos_xy, non_nil_uuid, raw_desc
+
+
+def _normalise_report_items(items: list, kind: str, vtype: str) -> list:
+    """Normalise all items of a nondeterministic DRC/ERC JSON violation and record
+    violation-level structural flags (degenerate origin-only positions, duplicate items,
+    duplicate non-nil UUIDs, and coincident endpoints in `unconnected_items`)."""
+    out: list = []
+    coords: list[tuple[float, float]] = []
+    identities: list[tuple[tuple[float, float], str]] = []
+    non_nil_uuids: list[str] = []
+    for item in items:
+        if isinstance(item, dict):
+            norm, pos_xy, uid, desc = _normalise_report_item(item, kind, vtype)
+            out.append(norm)
+            if pos_xy is not None:
+                coords.append(pos_xy)
+                if desc is not None:
+                    identities.append((pos_xy, desc))
+            if uid is not None:
+                non_nil_uuids.append(uid)
+        else:
+            out.append(item)
+    if coords and len(coords) == len(items):
+        if all(x == 0.0 and y == 0.0 for x, y in coords):
+            out.append({"<flag>": "all_origin"})
+        if vtype == "unconnected_items" and len(set(coords)) < len(coords):
+            out.append({"<flag>": "duplicate_positions"})
+    if (
+        identities
+        and len(identities) == len(items)
+        and len(set(identities)) < len(identities)
+    ):
+        out.append({"<flag>": "duplicate_items"})
+    if len(set(non_nil_uuids)) < len(non_nil_uuids):
+        out.append({"<flag>": "duplicate_uuids"})
     return out
 
 
-def _normalise_report_text_item(line: str, kind: str) -> str:
-    """Validate `@(x, y): description` syntax and item identity on a nondeterministic
-    DRC/ERC text report item line before collapsing nondeterministic item details."""
-    m = _REPORT_TEXT_ITEM.match(line)
-    if not m:
-        return f"\0invalid:{line}"
-    indent, _x, u1, _y, u2, desc = m.groups()
-    if kind == "net":
-        nm = _NET.search(desc)
-        if nm:
-            if not _ALNUM.search(desc[: nm.start()]):
-                return f"\0invalid:{line}"
-            return f"{indent}@(<NUM>{u1}, <NUM>{u2}): <item> {nm.group(0)}"
-        return f"{indent}@(<NUM>{u1}, <NUM>{u2}): {desc}"
-    # bridge
-    if "Mask" in desc:
-        return line
-    if not _ALNUM.search(_NET.sub("", desc)):
-        return f"\0invalid:{line}"
-    return f"{indent}@(<NUM>{u1}, <NUM>{u2}): <bridged item>"
+def _normalise_report_text_items(items: list[str], kind: str, vtype: str) -> list[str]:
+    """Validate `@(x, y): description` syntax, KiCad item identity, and block-level
+    non-degeneracy (origin-only positions, duplicate items, coincident `unconnected_items`
+    endpoints) on a nondeterministic DRC/ERC text report violation block."""
+    out: list[str] = []
+    coords: list[tuple[float, float]] = []
+    identities: list[tuple[tuple[float, float], str]] = []
+    for line in items:
+        m = _REPORT_TEXT_ITEM.match(line)
+        if not m:
+            out.append(f"\0invalid:{line}")
+            continue
+        indent, xs, u1, ys, u2, desc = m.groups()
+        try:
+            x, y = float(xs), float(ys)
+        except ValueError:
+            out.append(f"\0invalid:{line}")
+            continue
+        if not (math.isfinite(x) and math.isfinite(y)):
+            out.append(f"\0invalid:{line}")
+            continue
+        pos_xy = (x, y)
+        coords.append(pos_xy)
+        identities.append((pos_xy, desc.strip()))
+        if kind == "net":
+            nm = _NET.search(desc)
+            if nm:
+                if not _is_valid_report_item_desc(desc, vtype):
+                    out.append(f"\0invalid:{line}")
+                else:
+                    out.append(f"{indent}@(<NUM>{u1}, <NUM>{u2}): <item> {nm.group(0)}")
+            else:
+                out.append(f"{indent}@(<NUM>{u1}, <NUM>{u2}): {desc}")
+        else:  # bridge
+            if "Mask" in desc:
+                out.append(line)
+            elif not _is_valid_report_item_desc(desc, vtype):
+                out.append(f"\0invalid:{line}")
+            else:
+                out.append(f"{indent}@(<NUM>{u1}, <NUM>{u2}): <bridged item>")
+    if coords and len(coords) == len(items):
+        if all(x == 0.0 and y == 0.0 for x, y in coords):
+            out.append("\0all_origin")
+        if vtype == "unconnected_items" and len(set(coords)) < len(coords):
+            out.append("\0dup_positions")
+    if (
+        identities
+        and len(identities) == len(items)
+        and len(set(identities)) < len(identities)
+    ):
+        out.append("\0dup_items")
+    return out
+
+
+def _text_violation_type(line: str) -> str | None:
+    if not line.startswith("["):
+        return None
+    end = line.find("]")
+    if end <= 1:
+        return None
+    return line[1:end]
 
 
 def _sort_json_report(j):
@@ -688,20 +809,13 @@ def _sort_json_report(j):
     def fix(lst):
         for v in lst:
             if isinstance(v, dict) and isinstance(v.get("items"), list):
-                if v.get("type") in NET_VIOLATIONS:
+                vtype = v.get("type")
+                if isinstance(vtype, str) and vtype in NET_VIOLATIONS:
                     if isinstance(v.get("description"), str):
                         v["description"] = _ACTUAL.sub(")", v["description"])
-                    v["items"] = [
-                        _normalise_report_item(i, "net") if isinstance(i, dict) else i
-                        for i in v["items"]
-                    ]
-                elif v.get("type") in BRIDGE_VIOLATIONS:
-                    v["items"] = [
-                        _normalise_report_item(i, "bridge")
-                        if isinstance(i, dict)
-                        else i
-                        for i in v["items"]
-                    ]
+                    v["items"] = _normalise_report_items(v["items"], "net", vtype)
+                elif isinstance(vtype, str) and vtype in BRIDGE_VIOLATIONS:
+                    v["items"] = _normalise_report_items(v["items"], "bridge", vtype)
                 v["items"].sort(key=key)
         lst.sort(key=key)
 
@@ -732,11 +846,12 @@ def _sort_text_report(text: str) -> str:
                 j += 1
             head = [line for line in lines[i:j] if not line.lstrip().startswith("@(")]
             items = [line for line in lines[i:j] if line.lstrip().startswith("@(")]
-            if lines[i].startswith(tuple(f"[{t}]" for t in NET_VIOLATIONS)):
+            vtype = _text_violation_type(lines[i])
+            if vtype in NET_VIOLATIONS:
                 head[0] = _ACTUAL.sub(")", head[0])
-                items = [_normalise_report_text_item(line, "net") for line in items]
-            elif lines[i].startswith(tuple(f"[{t}]" for t in BRIDGE_VIOLATIONS)):
-                items = [_normalise_report_text_item(line, "bridge") for line in items]
+                items = _normalise_report_text_items(items, "net", vtype)
+            elif vtype in BRIDGE_VIOLATIONS:
+                items = _normalise_report_text_items(items, "bridge", vtype)
             items = sorted(items)
             blocks.append(tuple(head + items))
             i = j

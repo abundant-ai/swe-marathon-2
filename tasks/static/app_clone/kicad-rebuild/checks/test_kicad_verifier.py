@@ -4374,9 +4374,7 @@ def test_build_streaming_progress_handoff_accepts_large_and_rejects_sparse(
     #    chunk boundary MUST PASS without loading the entire file.
     d_large = tmp_path / "large_progress"
     d_large.mkdir()
-    prefix = (
-        b"# Progress\n" + b"a" * (TB.PROGRESS_CHUNK_BYTES - 12) + "—".encode("utf-8")
-    )
+    prefix = b"# Progress\n" + b"a" * (TB.PROGRESS_CHUNK_BYTES - 12) + "—".encode()
     (d_large / "PROGRESS.md").write_bytes(prefix + b"x" * (5 << 20))
     assert TB._check_progress_handoff(d_large) is None
 
@@ -5991,3 +5989,397 @@ def test_compare_image_3d_pcb_color_shift_and_missing_labels():
         M.compare_image(_png(rgba_base, "RGBA"), _png(rgba_no_labels, "RGBA"))
         is not None
     )
+
+
+def test_progress_stripping_only_complete_stream_lines_not_files(tmp_path: Path):
+    """AUD-01: Rendering progress lines must NEVER be stripped from exported files
+    (.kicad_pcb, .kicad_sch, text reports), and in stdout/stderr streams only complete
+    progress lines may be stripped (not prefixes of non-progress lines)."""
+    board = (
+        "(kicad_pcb\n"
+        "  (version 20260101)\n"
+        '  (net 1 "GND")\n'
+        '  (segment (start 0 0) (end 10 0) (width 1) (layer "F.Cu") (net 1))\n'
+        ")\n"
+    )
+    # 1. Progress prefix corrupting a board line MUST FAIL
+    p_prefix = tmp_path / "prefix.kicad_pcb"
+    p_prefix.write_text(
+        board.replace("  (segment", "Rendering: 10 %  (segment"), encoding="utf-8"
+    )
+    assert (
+        C.compare_file(board.encode(), str(p_prefix), "board.kicad_pcb", "/ref", "/run")
+        is not None
+    )
+
+    # 2. Standalone progress line inserted into board / schematic / exported text MUST FAIL
+    p_line = tmp_path / "line.kicad_pcb"
+    p_line.write_text("Rendering: 10 %\n" + board, encoding="utf-8")
+    assert (
+        C.compare_file(board.encode(), str(p_line), "board.kicad_pcb", "/ref", "/run")
+        is not None
+    )
+
+    sch = '(kicad_sch\n  (version 20260101)\n  (generator "eeschema")\n)\n'
+    p_sch = tmp_path / "sheet.kicad_sch"
+    p_sch.write_text(
+        sch.replace("  (generator", "Rendering: 55 %\n  (generator"), encoding="utf-8"
+    )
+    assert (
+        C.compare_file(sch.encode(), str(p_sch), "sheet.kicad_sch", "/ref", "/run")
+        is not None
+    )
+
+    txt = "Ref,Val,Footprint\nR1,10k,R_0603\n"
+    p_csv = tmp_path / "bom.csv"
+    p_csv.write_text("Rendering: 100 %\n" + txt, encoding="utf-8")
+    assert (
+        C.compare_file(txt.encode(), str(p_csv), "bom.csv", "/ref", "/run") is not None
+    )
+
+    # 3. Invariant board comparison also rejects injected progress lines/prefixes
+    assert (
+        C.compare_invariant_file(
+            board.encode(), str(p_prefix), "board.kicad_pcb", "/ref", "/run"
+        )
+        is not None
+    )
+    assert (
+        C.compare_invariant_file(
+            board.encode(), str(p_line), "board.kicad_pcb", "/ref", "/run"
+        )
+        is not None
+    )
+
+    # 4. Stream comparison strips complete Rendering progress lines (LF/CRLF/EOF)
+    assert (
+        C.compare_stream(
+            "Rendering: 12 %\nRendering: 99 %\nDone\n",
+            "Rendering: 45 %\r\nDone\nRendering: 100 %",
+            "/ref",
+            "/run",
+        )
+        is None
+    )
+    # 5. Stream comparison MUST NOT strip partial progress prefixes or trailing junk
+    assert (
+        C.compare_stream("Done\n", "Rendering: 10 % Done\n", "/ref", "/run") is not None
+    )
+    assert (
+        C.compare_stream("Done\n", "prefix Rendering: 10 %\nDone\n", "/ref", "/run")
+        is not None
+    )
+
+
+def test_drc_unconnected_items_reject_fabricated_origin_and_duplicate_endpoints(
+    tmp_path: Path,
+):
+    """AUD-02: DRC unconnected_items (both .rpt and JSON) must reject fabricated item
+    descriptions, duplicate endpoints, duplicate UUIDs, and degenerate (0, 0) endpoints
+    while preserving legitimate KiCad nondeterministic endpoint selection on the same net."""
+    u1 = "11111111-1111-4111-8111-111111111111"
+    u2 = "22222222-2222-4222-8222-222222222222"
+    u3 = "33333333-3333-4333-8333-333333333333"
+    u4 = "44444444-4444-4444-8444-444444444444"
+
+    # --- Text .rpt format ---
+    hdr = (
+        "** Drc report for board.kicad_pcb **\n"
+        "[unconnected_items]: Missing connection between items\n"
+    )
+    gold_rpt = (
+        hdr
+        + "    @(100 mm, 85 mm): Pad 2 [GND] of R4 on F.Cu\n"
+        + "    @(50 mm, 45 mm): Pad 1 [GND] of R2 on B.Cu\n"
+    )
+
+    def _cmp_rpt(got_txt: str) -> str | None:
+        gp = tmp_path / f"drc_{time.time_ns()}.rpt"
+        gp.write_text(got_txt, encoding="utf-8")
+        return C.compare_file(gold_rpt.encode(), str(gp), "drc.rpt", "/ref", "/run")
+
+    # Legitimate KiCad nondeterministic endpoint selection on same net -> PASSES
+    assert (
+        _cmp_rpt(
+            hdr
+            + "    @(112.5000 mm, 70.0000 mm): PTH pad 1 [GND] of J1\n"
+            + "    @(40.2500 mm, 30.5000 mm): Track [GND] on F.Cu, length 8.0000 mm\n"
+        )
+        is None
+    )
+    assert (
+        _cmp_rpt(
+            hdr
+            + "    @(80.0000 mm, 60.0000 mm): Via [GND] on F.Cu - B.Cu\n"
+            + "    @(20.0000 mm, 15.0000 mm): Zone [GND] on F.Cu\n"
+        )
+        is None
+    )
+
+    # Fabricated / degenerate / duplicate .rpt endpoints -> MUST FAIL
+    bad_rpts = [
+        # Exact AUD-02 probe: duplicate fictitious item at (0, 0)
+        hdr + "    @(0 mm, 0 mm): X [GND]\n" * 2,
+        # Fabricated descriptions at distinct non-zero coordinates
+        hdr
+        + "    @(100 mm, 85 mm): junk [GND]\n"
+        + "    @(50 mm, 45 mm): other [GND]\n",
+        # Bare keyword missing pad identity / ref / layer
+        hdr
+        + "    @(100 mm, 85 mm): Pad [GND]\n"
+        + "    @(50 mm, 45 mm): Pad 1 [GND] of R2 on B.Cu\n",
+        # Valid-looking pad descriptions but both collapsed to origin (0, 0)
+        hdr
+        + "    @(0 mm, 0 mm): Pad 2 [GND] of R4 on F.Cu\n"
+        + "    @(0 mm, 0 mm): Pad 1 [GND] of R2 on B.Cu\n",
+        # Valid-looking pad descriptions but coincident non-zero position
+        hdr
+        + "    @(100 mm, 85 mm): Pad 2 [GND] of R4 on F.Cu\n"
+        + "    @(100 mm, 85 mm): Pad 1 [GND] of R2 on B.Cu\n",
+        # Exact same real endpoint duplicated twice
+        hdr + "    @(100 mm, 85 mm): Pad 2 [GND] of R4 on F.Cu\n" * 2,
+    ]
+    for bad in bad_rpts:
+        assert _cmp_rpt(bad) is not None, bad
+
+    # --- JSON format ---
+    def _drc_json(items: list[dict]) -> dict:
+        return {
+            "$schema": "https://schemas.kicad.org/drc.v1.json",
+            "source": "board.kicad_pcb",
+            "violations": [],
+            "unconnected_items": [
+                {
+                    "type": "unconnected_items",
+                    "description": "Missing connection between items",
+                    "severity": "error",
+                    "items": items,
+                }
+            ],
+        }
+
+    gold_items = [
+        {
+            "description": "Pad 2 [GND] of R4 on F.Cu",
+            "pos": {"x": 100.0, "y": 85.0},
+            "uuid": u1,
+        },
+        {
+            "description": "Pad 1 [GND] of R2 on B.Cu",
+            "pos": {"x": 50.0, "y": 45.0},
+            "uuid": u2,
+        },
+    ]
+
+    def _cmp_json(items: list[dict]) -> str | None:
+        gp = tmp_path / f"drc_{time.time_ns()}.json"
+        gp.write_text(json.dumps(_drc_json(items), indent=2), encoding="utf-8")
+        return C.compare_file(
+            json.dumps(_drc_json(gold_items), indent=2).encode(),
+            str(gp),
+            "drc.json",
+            "/ref",
+            "/run",
+        )
+
+    # Legitimate alternative real items on the same net -> PASSES
+    assert (
+        _cmp_json(
+            [
+                {
+                    "description": "SMD pad 3 [GND] of U1",
+                    "pos": {"x": 120.0, "y": 75.0},
+                    "uuid": u3,
+                },
+                {
+                    "description": "Through via [GND] on F.Cu - B.Cu",
+                    "pos": {"x": 60.0, "y": 40.0},
+                    "uuid": u4,
+                },
+            ]
+        )
+        is None
+    )
+
+    # Fabricated / degenerate / duplicate JSON endpoints -> MUST FAIL
+    bad_json_items = [
+        # Exact AUD-02 JSON probe: junk [GND] at (0, 0)
+        [
+            {"description": "junk [GND]", "pos": {"x": 0.0, "y": 0.0}, "uuid": u3},
+            {"description": "junk [GND]", "pos": {"x": 0.0, "y": 0.0}, "uuid": u4},
+        ],
+        # Fabricated descriptions at valid distinct coordinates
+        [
+            {"description": "junk [GND]", "pos": {"x": 100.0, "y": 85.0}, "uuid": u3},
+            {
+                "description": "Pad 1 [GND] of R2 on B.Cu",
+                "pos": {"x": 50.0, "y": 45.0},
+                "uuid": u4,
+            },
+        ],
+        # Real-looking descriptions but both at (0, 0)
+        [
+            {
+                "description": "Pad 2 [GND] of R4 on F.Cu",
+                "pos": {"x": 0.0, "y": 0.0},
+                "uuid": u3,
+            },
+            {
+                "description": "Pad 1 [GND] of R2 on B.Cu",
+                "pos": {"x": 0.0, "y": 0.0},
+                "uuid": u4,
+            },
+        ],
+        # Real-looking descriptions at coincident non-zero position
+        [
+            {
+                "description": "Pad 2 [GND] of R4 on F.Cu",
+                "pos": {"x": 100.0, "y": 85.0},
+                "uuid": u3,
+            },
+            {
+                "description": "Pad 1 [GND] of R2 on B.Cu",
+                "pos": {"x": 100.0, "y": 85.0},
+                "uuid": u4,
+            },
+        ],
+        # Duplicate non-nil UUID across distinct items/positions
+        [
+            {
+                "description": "Pad 2 [GND] of R4 on F.Cu",
+                "pos": {"x": 100.0, "y": 85.0},
+                "uuid": u3,
+            },
+            {
+                "description": "Pad 1 [GND] of R2 on B.Cu",
+                "pos": {"x": 50.0, "y": 45.0},
+                "uuid": u3,
+            },
+        ],
+        # Duplicate (pos, description) even with distinct UUIDs
+        [
+            {
+                "description": "Pad 2 [GND] of R4 on F.Cu",
+                "pos": {"x": 100.0, "y": 85.0},
+                "uuid": u3,
+            },
+            {
+                "description": "Pad 2 [GND] of R4 on F.Cu",
+                "pos": {"x": 100.0, "y": 85.0},
+                "uuid": u4,
+            },
+        ],
+    ]
+    for bad in bad_json_items:
+        assert _cmp_json(bad) is not None, bad
+
+
+def test_glb_enforces_4byte_alignment_and_chunk_padding():
+    """AUD-03: GLB parser must enforce 4-byte alignment on header total length, every chunk
+    start & length, space (0x20) padding on JSON chunks, and NUL (0x00) padding on BIN chunks."""
+    base_json = json.dumps(
+        {
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"mesh": 0}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+            "buffers": [{"byteLength": 36}],
+            "bufferViews": [{"buffer": 0, "byteLength": 36}],
+            "accessors": [
+                {
+                    "bufferView": 0,
+                    "componentType": 5126,
+                    "count": 3,
+                    "type": "VEC3",
+                    "min": [0, 0, 0],
+                    "max": [1, 1, 0],
+                }
+            ],
+        }
+    ).encode("utf-8")
+    pad_len = -len(base_json) % 4
+    valid_json = base_json + (b" " * pad_len)
+    valid_bin = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
+
+    def _pack(chunks: list[tuple[bytes, bytes]]) -> bytes:
+        body = b"".join(struct.pack("<I4s", len(c), k) + c for k, c in chunks)
+        return b"glTF" + struct.pack("<II", 2, 12 + len(body)) + body
+
+    good = _pack([(b"JSON", valid_json), (b"BIN\0", valid_bin)])
+    assert M.compare_glb(good, good) is None
+
+    # 1. Exact AUD-03 probe: 1 extra space in JSON shifts BIN chunk off alignment (total % 4 != 0)
+    unaligned_total = _pack([(b"JSON", valid_json + b" "), (b"BIN\0", valid_bin)])
+    assert len(unaligned_total) % 4 != 0
+    assert M.compare_glb(good, unaligned_total) is not None
+
+    # 2. Correct 4-byte-aligned overall length, but misaligned BIN chunk start & unaligned chunk lengths
+    misaligned_bin_aligned_total = _pack(
+        [(b"JSON", valid_json + b" "), (b"BIN\0", valid_bin + b"\x00\x00\x00")]
+    )
+    assert len(misaligned_bin_aligned_total) % 4 == 0
+    assert M.compare_glb(good, misaligned_bin_aligned_total) is not None
+
+    # 3. JSON chunk padded with NUL (0x00) or tab (\t) instead of space (0x20) MUST FAIL
+    #    Use a JSON payload whose length is 4k+3 so 1 padding byte is required.
+    unpadded = b'{"asset":{"version":"2.0"}}'  # len == 27 -> needs 1 pad byte
+    assert len(unpadded) % 4 == 3
+    good_small = _pack([(b"JSON", unpadded + b" ")])
+    assert M.compare_glb(good_small, good_small) is None
+    for bad_pad in (b"\x00", b"\t", b"\n"):
+        bad_json_pad = _pack([(b"JSON", unpadded + bad_pad)])
+        assert M.compare_glb(good_small, bad_json_pad) is not None, bad_pad
+
+    # 4. BIN chunk trailing padding must be NUL (0x00), not space/garbage, and < 4 bytes
+    js_buf2 = json.dumps(
+        {"asset": {"version": "2.0"}, "buffers": [{"byteLength": 2}]}
+    ).encode()
+    js_buf2 += b" " * (-len(js_buf2) % 4)
+    good_bin_pad = _pack([(b"JSON", js_buf2), (b"BIN\0", b"\x01\x02\x00\x00")])
+    assert M.compare_glb(good_bin_pad, good_bin_pad) is None
+    bad_bin_pad = _pack([(b"JSON", js_buf2), (b"BIN\0", b"\x01\x02  ")])
+    assert M.compare_glb(good_bin_pad, bad_bin_pad) is not None
+    overpadded_bin = _pack(
+        [(b"JSON", js_buf2), (b"BIN\0", b"\x01\x02\x00\x00\x00\x00\x00\x00")]
+    )
+    with pytest.raises(ValueError):
+        M._glb(overpadded_bin)
+
+
+def test_vrml_requires_complete_v2_utf8_header_on_line_1(tmp_path: Path):
+    """AUD-04: VRML 2.0 comparison must require exact `#VRML V2.0 utf8` on line 1 (with
+    optional trailing whitespace/comment) before stripping comments and tokenizing geometry."""
+    body = "Shape { geometry Box { size 1 2 3 } }\n"
+    valid = "#VRML V2.0 utf8\n" + body
+
+    # Valid headers: exact, trailing whitespace, trailing comment, CRLF, UTF-8 BOM
+    for ok_hdr in (
+        "#VRML V2.0 utf8\n",
+        "#VRML V2.0 utf8   \n",
+        "#VRML V2.0 utf8 # KiCad VRML export\n",
+        "#VRML V2.0 utf8\r\n",
+        "\ufeff#VRML V2.0 utf8\n",
+    ):
+        assert M.compare_vrml(valid, ok_hdr + body) is None, ok_hdr
+
+    # Invalid headers: utf16, missing utf8, wrong encoding, leading blank/space, utf8 on line 2
+    for bad_hdr in (
+        "#VRML V2.0 utf16\n",
+        "#VRML V2.0\n",
+        "#VRML V2.0 \n",
+        "#VRML V2.0 ascii\n",
+        "#VRML V2.0 UTF8\n",
+        "#VRML V2.0 utf80\n",
+        "\n#VRML V2.0 utf8\n",
+        " #VRML V2.0 utf8\n",
+        "#VRML V2.0\nutf8\n",
+    ):
+        got = bad_hdr + body
+        assert M.compare_vrml(valid, got) is not None, bad_hdr
+        p = tmp_path / f"bad_{time.time_ns()}.wrl"
+        p.write_text(got, encoding="utf-8")
+        assert (
+            C.compare_file(valid.encode(), str(p), "out.wrl", "/ref", "/run")
+            is not None
+        )

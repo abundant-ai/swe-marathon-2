@@ -20,6 +20,7 @@ from . import models, render
 from .contracts import EvaluationError
 from .normalise import (
     _MEMBERS,
+    PROGRESS,
     _count_own_uuids,
     _has_placeholder_token,
     _masked,
@@ -470,10 +471,11 @@ def compare_stream(
     exp_home: str | None = None,
     got_home: str | None = None,
 ) -> str | None:
-    """Standard output or error; KiCad's lock-file warning is left out."""
+    """Standard output or error; KiCad's lock-file warning and ray-tracer progress lines are
+    left out."""
     return compare_text(
-        LOCK_WARNING.sub("", normalise(expected, exp_root, exp_home)),
-        LOCK_WARNING.sub("", normalise(got, got_root, got_home)),
+        PROGRESS.sub("", LOCK_WARNING.sub("", normalise(expected, exp_root, exp_home))),
+        PROGRESS.sub("", LOCK_WARNING.sub("", normalise(got, got_root, got_home))),
     )
 
 
