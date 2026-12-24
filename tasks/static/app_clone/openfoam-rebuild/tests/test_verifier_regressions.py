@@ -2722,3 +2722,92 @@ def test_decompose_par_unrecorded_uniform_directory_symlinks(tmp_path: Path) -> 
         )
         is False
     )
+
+
+def test_v7_aud011_pi_global_frame_rotation_consistency(tmp_path: Path) -> None:
+    """AUD-011: Calibrated `piGlobal` must equal candidate `Q @ pi` (allowing coherent
+    independent reseedings while rejecting untransformed `piGlobal = pi` and inverted `-Q @ pi`)."""
+    base = "0/lagrangian/moleculeCloud"
+    md_dir = (
+        _TESTS_DIR.parent
+        / "scripts/generate/cases/options_a/mdFoam_options/0.orig/lagrangian/moleculeCloud"
+    )
+    if (md_dir / "Q").is_file():
+        q_gold = next(v for k, v in ff.read(md_dir / "Q").entries if k is None)[
+            1
+        ].data.reshape(-1, 3, 3)
+        pi_gold = next(v for k, v in ff.read(md_dir / "pi").entries if k is None)[
+            1
+        ].data
+        n = pi_gold.shape[0]
+    else:
+        rng0 = np.random.default_rng(7)
+        n = 891
+        q_gold = _random_so3_batch(rng0, n).reshape(n, 3, 3)
+        pi_gold = rng0.normal(0.0, 2.75e-34, size=(n, 3))
+    pi_glb_gold = np.einsum("nij,nj->ni", q_gold, pi_gold)
+
+    def write_cloud(
+        folder: Path, q_mat: np.ndarray, pi_arr: np.ndarray, pi_glb: np.ndarray
+    ) -> dict[str, Path]:
+        folder.mkdir(parents=True, exist_ok=True)
+        out: dict[str, Path] = {}
+        qp = folder / "Q"
+        qhdr = (
+            f"FoamFile {{version 2.0; format binary; class tensorField; object Q;}}\n{n}("
+        ).encode()
+        qp.write_bytes(qhdr + q_mat.reshape(n, 9).astype("<f8").tobytes() + b")\n")
+        out[f"{base}/Q"] = qp
+        for obj, arr in (
+            ("pi", pi_arr),
+            ("piGlobal", pi_glb),
+            ("orientation1", q_mat[:, :, 0]),
+            ("orientation2", q_mat[:, :, 1]),
+            ("orientation3", q_mat[:, :, 2]),
+        ):
+            p = folder / obj
+            hdr = (
+                f"FoamFile {{version 2.0; format binary; class vectorField; object {obj};}}\n{n}("
+            ).encode()
+            p.write_bytes(hdr + arr.astype("<f8").tobytes() + b")\n")
+            out[f"{base}/{obj}"] = p
+        return out
+
+    ref_files = write_cloud(tmp_path / "gold", q_gold, pi_gold, pi_glb_gold)
+    tols = {
+        f"{base}/Q/-#1": 20.0,
+        f"{base}/pi/-#1": 2e-32,
+        f"{base}/piGlobal/-#1": 2e-32,
+    }
+
+    rng1 = np.random.default_rng(42)
+    q_new = _random_so3_batch(rng1, n).reshape(n, 3, 3)
+    pi_rms = float(np.sqrt(np.mean(pi_gold**2)))
+    pi_new = rng1.normal(0.0, pi_rms, size=(n, 3))
+    pi_glb_new = np.einsum("nij,nj->ni", q_new, pi_new)
+
+    def check_pi_global(cand_dir: Path) -> C.Result:
+        rel = f"{base}/piGlobal"
+        return C.compare_file(
+            ref_files[rel],
+            cand_dir / "piGlobal",
+            tols,
+            prefix=rel,
+            ref_files=ref_files,
+        )
+
+    # 1. Coherent independent reseeding (Q', pi', Q' @ pi') PASSES.
+    write_cloud(tmp_path / "c_ok", q_new, pi_new, pi_glb_new)
+    assert check_pi_global(tmp_path / "c_ok").ok
+
+    # 2. Untransformed piGlobal = pi FAILS.
+    write_cloud(tmp_path / "c_unrot", q_new, pi_new, pi_new)
+    res_unrot = check_pi_global(tmp_path / "c_unrot")
+    assert not res_unrot.ok
+    assert "Q @ pi" in res_unrot.mismatches[0]
+
+    # 3. Inverted piGlobal = -Q @ pi FAILS.
+    write_cloud(tmp_path / "c_inv", q_new, pi_new, -pi_glb_new)
+    res_inv = check_pi_global(tmp_path / "c_inv")
+    assert not res_inv.ok
+    assert "Q @ pi" in res_inv.mismatches[0]

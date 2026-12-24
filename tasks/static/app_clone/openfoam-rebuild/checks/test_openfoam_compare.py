@@ -915,3 +915,126 @@ def test_grade06_printed_sized_list_counts_require_exact_integers() -> None:
     assert not C.compare_lines(nested_ref, ["2(4.0(0 1 2 3) 4(4 5 6 7))", "5{0.12}"]).ok
     assert not C.compare_lines(nested_ref, ["2(4e0(0 1 2 3) 4(4 5 6 7))", "5{0.12}"]).ok
     assert not C.compare_lines(nested_ref, ["2(4(0 1 2 3) 4(4 5 6 7))", "5.0{0.12}"]).ok
+
+
+def test_aud011_pi_global_must_match_q_times_pi(tmp_path: Path) -> None:
+    """AUD-011: Calibrated `piGlobal` must equal candidate `Q @ pi` (allowing coherent
+    independent reseedings while rejecting untransformed `pi` or inverted `-Q @ pi`)."""
+    import numpy as np
+    from openfoam_verifier import foamfile as ff
+
+    md_dir = (
+        Path(__file__).resolve().parent.parent
+        / "scripts/generate/cases/options_a/mdFoam_options/0.orig/lagrangian/moleculeCloud"
+    )
+    q_gold = next(v for k, v in ff.read(md_dir / "Q").entries if k is None)[1].data
+    pi_gold = next(v for k, v in ff.read(md_dir / "pi").entries if k is None)[1].data
+    n = pi_gold.shape[0]
+    base = "0/lagrangian/moleculeCloud"
+    ref_files = {
+        f"{base}/Q": md_dir / "Q",
+        f"{base}/pi": md_dir / "pi",
+        f"{base}/piGlobal": md_dir / "piGlobal",
+        f"{base}/orientation1": md_dir / "orientation1",
+        f"{base}/orientation2": md_dir / "orientation2",
+        f"{base}/orientation3": md_dir / "orientation3",
+    }
+    tols = {
+        f"{base}/Q/-#1": 20.0,
+        f"{base}/pi/-#1": 2e-32,
+        f"{base}/piGlobal/-#1": 2e-32,
+    }
+
+    def _header(obj: str) -> str:
+        raw = (md_dir / obj).read_text()
+        return raw.split(f"\n{n}\n", 1)[0] + f"\n{n}\n"
+
+    def write_cloud(
+        folder: Path, q_mat: np.ndarray, pi_arr: np.ndarray, pi_glb: np.ndarray
+    ) -> None:
+        folder.mkdir(parents=True, exist_ok=True)
+        q_flat = q_mat.reshape(n, 9)
+        (folder / "Q").write_text(
+            _header("Q")
+            + "(\n"
+            + "\n".join("(" + " ".join(f"{v:.8g}" for v in row) + ")" for row in q_flat)
+            + "\n)\n"
+        )
+        for obj, arr in (
+            ("pi", pi_arr),
+            ("piGlobal", pi_glb),
+            ("orientation1", q_mat[:, :, 0]),
+            ("orientation2", q_mat[:, :, 1]),
+            ("orientation3", q_mat[:, :, 2]),
+        ):
+            (folder / obj).write_text(
+                _header(obj)
+                + "(\n"
+                + "\n".join(f"({x:.8g} {y:.8g} {z:.8g})" for x, y, z in arr)
+                + "\n)\n"
+            )
+
+    rng = np.random.default_rng(123)
+    a = rng.normal(size=(n, 3, 3))
+    q_new, r_mat = np.linalg.qr(a)
+    d = np.sign(np.diagonal(r_mat, axis1=-2, axis2=-1))
+    d[d == 0] = 1.0
+    q_new = q_new * d[:, None, :]
+    neg = np.linalg.det(q_new) < 0
+    q_new[neg, :, 0] *= -1.0
+    pi_rms = float(np.sqrt(np.mean(pi_gold**2)))
+    pi_new = rng.normal(0.0, pi_rms, size=(n, 3))
+    pi_glb_new = np.einsum("nij,nj->ni", q_new, pi_new)
+
+    # 1. Coherent reseeded (Q', pi', Q' @ pi') passes all three files.
+    c_ok = tmp_path / "ok"
+    write_cloud(c_ok, q_new, pi_new, pi_glb_new)
+    for rel in (f"{base}/Q", f"{base}/pi", f"{base}/piGlobal"):
+        res = C.compare_file(
+            ref_files[rel],
+            c_ok / rel.rsplit("/", 1)[-1],
+            tols,
+            prefix=rel,
+            ref_files=ref_files,
+        )
+        assert res.ok, (rel, res.mismatches)
+
+    # 2. Untransformed piGlobal = pi MUST fail.
+    c_unrot = tmp_path / "unrot"
+    write_cloud(c_unrot, q_new, pi_new, pi_new)
+    res_unrot = C.compare_file(
+        ref_files[f"{base}/piGlobal"],
+        c_unrot / "piGlobal",
+        tols,
+        prefix=f"{base}/piGlobal",
+        ref_files=ref_files,
+    )
+    assert not res_unrot.ok
+    assert "Q @ pi" in res_unrot.mismatches[0]
+
+    # 3. Inverted piGlobal = -Q @ pi MUST fail (both with new seed and gold Q).
+    c_inv = tmp_path / "inv"
+    write_cloud(c_inv, q_new, pi_new, -pi_glb_new)
+    res_inv = C.compare_file(
+        ref_files[f"{base}/piGlobal"],
+        c_inv / "piGlobal",
+        tols,
+        prefix=f"{base}/piGlobal",
+        ref_files=ref_files,
+    )
+    assert not res_inv.ok
+    assert "Q @ pi" in res_inv.mismatches[0]
+
+    c_inv_gold = tmp_path / "inv_gold"
+    q_gold_mat = q_gold.reshape(n, 3, 3)
+    write_cloud(
+        c_inv_gold, q_gold_mat, pi_gold, -np.einsum("nij,nj->ni", q_gold_mat, pi_gold)
+    )
+    res_inv_g = C.compare_file(
+        ref_files[f"{base}/piGlobal"],
+        c_inv_gold / "piGlobal",
+        tols,
+        prefix=f"{base}/piGlobal",
+        ref_files=ref_files,
+    )
+    assert not res_inv_g.ok

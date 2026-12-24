@@ -1501,6 +1501,10 @@ def _mesh_level_defined_mask(
 
 _ORIENTATION_SIBLINGS = ("orientation1", "orientation2", "orientation3")
 _ORIENTATION_CHECK_NAMES = (*_ORIENTATION_SIBLINGS, "Q")
+_FRAME_ROTATION_PAIRS = (("pi", "piGlobal"), ("tau", "tauGlobal"))
+_FRAME_ROTATION_NAMES = frozenset(
+    {"Q", *(name for pair in _FRAME_ROTATION_PAIRS for name in pair)}
+)
 
 
 def _extract_bare_float_array(doc: ff.Dict) -> np.ndarray | None:
@@ -1677,6 +1681,151 @@ def _check_orientation_triad(
         )
 
 
+def _check_frame_rotation_consistency(
+    exp_path: str | os.PathLike[str],
+    cand_path: str | os.PathLike[str],
+    prefix: str,
+    res: Result,
+    ref_files: Mapping[str, str | os.PathLike[str]] | None,
+) -> None:
+    """When comparing `Q`, `pi`/`piGlobal`, or `tau`/`tauGlobal` in a cloud where gold satisfies
+    `global == Q @ local`, require the candidate's own files to preserve `c_global ≈ c_Q @ c_local`."""
+    name = (prefix or os.path.basename(os.fspath(exp_path))).rsplit("/", 1)[-1]
+    stem = name[:-3] if name.endswith(".gz") else name
+    if stem not in _FRAME_ROTATION_NAMES:
+        return
+    pairs = (
+        _FRAME_ROTATION_PAIRS
+        if stem == "Q"
+        else tuple(p for p in _FRAME_ROTATION_PAIRS if stem in p)
+    )
+    q_found = _resolve_orientation_gold_sibling(exp_path, prefix, "Q", ref_files)
+    if q_found is None:
+        return
+    q_gpath, q_gz = q_found
+    try:
+        q_gdoc = ff.read(q_gpath)
+    except (OSError, ff.ParseError, ValueError):
+        return
+    q_garr = _extract_bare_float_array(q_gdoc)
+    if (
+        q_garr is None
+        or q_garr.ndim != 2
+        or q_garr.shape[1] != 9
+        or q_garr.shape[0] < 1
+        or not np.all(np.isfinite(q_garr))
+    ):
+        return
+    n_rows = q_garr.shape[0]
+    q_gmat = q_garr.reshape(n_rows, 3, 3)
+
+    cand_dir = os.path.dirname(os.fspath(cand_path))
+    q_cmat: np.ndarray | None = None
+    for local_name, global_name in pairs:
+        loc_found = _resolve_orientation_gold_sibling(
+            exp_path, prefix, local_name, ref_files
+        )
+        glb_found = _resolve_orientation_gold_sibling(
+            exp_path, prefix, global_name, ref_files
+        )
+        if loc_found is None or glb_found is None:
+            continue
+        loc_gpath, loc_gz = loc_found
+        glb_gpath, glb_gz = glb_found
+        try:
+            loc_gdoc = ff.read(loc_gpath)
+            glb_gdoc = ff.read(glb_gpath)
+        except (OSError, ff.ParseError, ValueError):
+            continue
+        loc_garr = _extract_bare_float_array(loc_gdoc)
+        glb_garr = _extract_bare_float_array(glb_gdoc)
+        if (
+            loc_garr is None
+            or glb_garr is None
+            or loc_garr.shape != (n_rows, 3)
+            or glb_garr.shape != (n_rows, 3)
+            or not np.all(np.isfinite(loc_garr))
+            or not np.all(np.isfinite(glb_garr))
+        ):
+            continue
+        with np.errstate(over="ignore", invalid="ignore"):
+            g_expected = np.einsum("nij,nj->ni", q_gmat, loc_garr)
+        gold_scale = max(
+            float(np.max(np.abs(glb_garr))), float(np.max(np.abs(g_expected)))
+        )
+        if not math.isfinite(gold_scale) or gold_scale <= 0.0:
+            continue
+        if float(np.max(np.abs(glb_garr - g_expected))) > 1e-3 * gold_scale:
+            continue
+
+        if q_cmat is None:
+            q_cpath = (
+                os.fspath(cand_path)
+                if stem == "Q"
+                else os.path.join(cand_dir, "Q.gz" if q_gz else "Q")
+            )
+            q_carr = _read_untrusted_foam_float_array(q_gpath, q_cpath, q_gz, q_gdoc)
+            if (
+                q_carr is None
+                or q_carr.shape != (n_rows, 9)
+                or not np.all(np.isfinite(q_carr))
+            ):
+                res.fail(
+                    prefix,
+                    f"sibling Q tensor missing or invalid for {global_name} consistency",
+                )
+                return
+            q_cmat = q_carr.reshape(n_rows, 3, 3)
+
+        loc_cpath = (
+            os.fspath(cand_path)
+            if stem == local_name
+            else os.path.join(cand_dir, f"{local_name}.gz" if loc_gz else local_name)
+        )
+        glb_cpath = (
+            os.fspath(cand_path)
+            if stem == global_name
+            else os.path.join(cand_dir, f"{global_name}.gz" if glb_gz else global_name)
+        )
+        loc_carr = _read_untrusted_foam_float_array(
+            loc_gpath, loc_cpath, loc_gz, loc_gdoc
+        )
+        glb_carr = _read_untrusted_foam_float_array(
+            glb_gpath, glb_cpath, glb_gz, glb_gdoc
+        )
+        if (
+            loc_carr is None
+            or glb_carr is None
+            or loc_carr.shape != (n_rows, 3)
+            or glb_carr.shape != (n_rows, 3)
+            or not np.all(np.isfinite(loc_carr))
+            or not np.all(np.isfinite(glb_carr))
+        ):
+            res.fail(
+                prefix,
+                f"frame-rotation sibling {local_name}/{global_name} missing or invalid",
+            )
+            return
+        with np.errstate(over="ignore", invalid="ignore"):
+            c_expected = np.einsum("nij,nj->ni", q_cmat, loc_carr)
+            c_scale = max(
+                float(np.max(np.abs(glb_carr))), float(np.max(np.abs(c_expected)))
+            )
+            c_err = float(np.max(np.abs(glb_carr - c_expected)))
+        if (
+            not math.isfinite(c_scale)
+            or c_scale <= 0.0
+            or not math.isfinite(c_err)
+            or c_err > 1e-2 * c_scale
+        ):
+            res.fail(
+                prefix,
+                f"{global_name} inconsistent with Q @ {local_name} "
+                f"(max relative error {c_err / c_scale if c_scale > 0 else float('inf'):.3g})",
+            )
+            return
+
+
 def _compare_foam(
     g: ff.Dict,
     cd: bytes,
@@ -1788,6 +1937,10 @@ def compare_file(
             )
             if not calibrating and res.ok:
                 _check_orientation_triad(exp_path, cand_path, prefix, res, ref_files)
+                if res.ok:
+                    _check_frame_rotation_consistency(
+                        exp_path, cand_path, prefix, res, ref_files
+                    )
             return res
         return _compare_raw(gd_raw, cd_raw, tols, res, prefix, calibrating)
     cap = _candidate_cap(len(gd))
@@ -1831,6 +1984,10 @@ def compare_file(
         )
         if not calibrating and res.ok:
             _check_orientation_triad(exp_path, cand_path, prefix, res, ref_files)
+            if res.ok:
+                _check_frame_rotation_consistency(
+                    exp_path, cand_path, prefix, res, ref_files
+                )
         return res
     if cand_size > cap:
         if b"\x00" in gd:
