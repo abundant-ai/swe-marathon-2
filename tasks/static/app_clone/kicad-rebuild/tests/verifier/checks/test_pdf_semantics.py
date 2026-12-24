@@ -1,0 +1,1016 @@
+"""Deterministic verification of schematic PDF interactive features and metadata:
+property popups, bidirectional hierarchical navigation links, and AUTHOR/SUBJECT metadata,
+plus each corresponding `--exclude-pdf-*` CLI flag alongside page appearance."""
+
+from __future__ import annotations
+
+import json
+import os
+import pwd
+import re
+import shutil
+import signal
+import stat
+import subprocess
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from .. import models as M
+from .. import recorded as R
+from .. import render as REN
+from ..contracts import CheckResult, EvaluationError, Test, VerificationContext
+
+AUTHOR_VALUE = "AdaLovelace"
+SUBJECT_VALUE = "HierarchicalPdfTest"
+ROOT_MPN_VALUE = "SN-K9-8842"
+SUB_MPN_VALUE = "SN-K9-9901"
+FOOTPRINT_VALUE = "Resistor_SMD:R_0603"
+
+PDF_SEMANTICS_FAMILY = "sch-pdf-semantics"
+MAX_PDF_BYTES = 16 << 20
+PER_RUN_TIMEOUT = 30.0
+MIN_PAGE_DIM = 200
+MIN_PAGE_INK_PIXELS = 200
+MAX_VARIANT_MAE = 5.0
+
+_ROOT_UUID = "11111111-1111-4111-8111-111111111111"
+_SYM1_UUID = "22222222-2222-4222-8222-222222222222"
+_SYM1_P1_UUID = "22222222-2222-4222-8222-222222222223"
+_SYM1_P2_UUID = "22222222-2222-4222-8222-222222222224"
+_WIRE1_UUID = "22222222-2222-4222-8222-222222222225"
+_SHEET_UUID = "33333333-3333-4333-8333-333333333333"
+_SHEET_PIN_UUID = "33333333-3333-4333-8333-333333333334"
+_SUB_UUID = "44444444-4444-4444-8444-444444444444"
+_HLABEL_UUID = "44444444-4444-4444-8444-444444444445"
+_WIRE2_UUID = "44444444-4444-4444-8444-444444444446"
+_SYM2_UUID = "55555555-5555-4555-8555-555555555555"
+_SYM2_P1_UUID = "55555555-5555-4555-8555-555555555556"
+_SYM2_P2_UUID = "55555555-5555-4555-8555-555555555557"
+
+_LIB_R = """\
+  (lib_symbols
+    (symbol "Device:R"
+      (pin_numbers (hide yes))
+      (pin_names (offset 0))
+      (in_bom yes)
+      (on_board yes)
+      (property "Reference" "R"
+        (at 2.032 0 90)
+        (effects (font (size 1.27 1.27)))
+      )
+      (property "Value" "R"
+        (at 0 0 90)
+        (effects (font (size 1.27 1.27)))
+      )
+      (property "Footprint" ""
+        (at -1.778 0 90)
+        (effects (font (size 1.27 1.27)) (hide yes))
+      )
+      (property "Datasheet" "~"
+        (at 0 0 0)
+        (effects (font (size 1.27 1.27)) (hide yes))
+      )
+      (symbol "R_0_1"
+        (rectangle (start -1.016 -2.54) (end 1.016 2.54)
+          (stroke (width 0.254) (type default))
+          (fill (type none))
+        )
+      )
+      (symbol "R_1_1"
+        (pin passive line (at 0 3.81 270) (length 1.27)
+          (name "~" (effects (font (size 1.27 1.27))))
+          (number "1" (effects (font (size 1.27 1.27))))
+        )
+        (pin passive line (at 0 -3.81 90) (length 1.27)
+          (name "~" (effects (font (size 1.27 1.27))))
+          (number "2" (effects (font (size 1.27 1.27))))
+        )
+      )
+    )
+  )"""
+
+_ROOT_SCH = f"""\
+(kicad_sch
+  (version 20231120)
+  (generator "eeschema")
+  (generator_version "9.0")
+  (uuid "{_ROOT_UUID}")
+  (paper "A4")
+  (title_block
+    (title "PDF Semantics Fixture")
+    (date "2025-01-01")
+    (rev "1.0")
+    (company "Fixture Corp")
+  )
+{_LIB_R}
+  (wire (pts (xy 60.96 55.88) (xy 101.6 55.88))
+    (stroke (width 0) (type default))
+    (uuid "{_WIRE1_UUID}")
+  )
+  (symbol (lib_id "Device:R") (at 60.96 59.69 0) (unit 1)
+    (in_bom yes) (on_board yes)
+    (uuid "{_SYM1_UUID}")
+    (property "Reference" "R1"
+      (at 63.5 58.42 0)
+      (effects (font (size 1.27 1.27)) (justify left))
+    )
+    (property "Value" "10k"
+      (at 63.5 60.96 0)
+      (effects (font (size 1.27 1.27)) (justify left))
+    )
+    (property "Footprint" "{FOOTPRINT_VALUE}"
+      (at 59.182 59.69 90)
+      (effects (font (size 1.27 1.27)) (hide yes))
+    )
+    (property "Datasheet" "~"
+      (at 60.96 59.69 0)
+      (effects (font (size 1.27 1.27)) (hide yes))
+    )
+    (property "MPN" "{ROOT_MPN_VALUE}"
+      (at 60.96 59.69 0)
+      (effects (font (size 1.27 1.27)) (hide yes))
+    )
+    (pin "1" (uuid "{_SYM1_P1_UUID}"))
+    (pin "2" (uuid "{_SYM1_P2_UUID}"))
+    (instances
+      (project "pdf_sem"
+        (path "/{_ROOT_UUID}"
+          (reference "R1")
+          (unit 1)
+        )
+      )
+    )
+  )
+  (sheet (at 101.6 50.8) (size 30.48 20.32)
+    (stroke (width 0.1524) (type solid))
+    (fill (color 0 0 0 0.0000))
+    (uuid "{_SHEET_UUID}")
+    (property "Sheetname" "SubSheet"
+      (at 101.6 50.0884 0)
+      (effects (font (size 1.27 1.27)) (justify left bottom))
+    )
+    (property "Sheetfile" "sub.kicad_sch"
+      (at 101.6 71.7042 0)
+      (effects (font (size 1.27 1.27)) (justify left top))
+    )
+    (pin "SIG_A" input
+      (at 101.6 55.88 180)
+      (effects (font (size 1.27 1.27)) (justify left))
+      (uuid "{_SHEET_PIN_UUID}")
+    )
+    (instances
+      (project "pdf_sem"
+        (path "/{_ROOT_UUID}"
+          (page "2")
+        )
+      )
+    )
+  )
+  (sheet_instances
+    (path "/"
+      (page "1")
+    )
+  )
+)
+"""
+
+_SUB_SCH = f"""\
+(kicad_sch
+  (version 20231120)
+  (generator "eeschema")
+  (generator_version "9.0")
+  (uuid "{_SUB_UUID}")
+  (paper "A4")
+{_LIB_R}
+  (hierarchical_label "SIG_A" (shape input) (at 50.8 55.88 180)
+    (effects (font (size 1.27 1.27)) (justify right))
+    (uuid "{_HLABEL_UUID}")
+  )
+  (wire (pts (xy 50.8 55.88) (xy 60.96 55.88))
+    (stroke (width 0) (type default))
+    (uuid "{_WIRE2_UUID}")
+  )
+  (symbol (lib_id "Device:R") (at 60.96 59.69 0) (unit 1)
+    (in_bom yes) (on_board yes)
+    (uuid "{_SYM2_UUID}")
+    (property "Reference" "R2"
+      (at 63.5 58.42 0)
+      (effects (font (size 1.27 1.27)) (justify left))
+    )
+    (property "Value" "4.7k"
+      (at 63.5 60.96 0)
+      (effects (font (size 1.27 1.27)) (justify left))
+    )
+    (property "Footprint" "{FOOTPRINT_VALUE}"
+      (at 59.182 59.69 90)
+      (effects (font (size 1.27 1.27)) (hide yes))
+    )
+    (property "Datasheet" "~"
+      (at 60.96 59.69 0)
+      (effects (font (size 1.27 1.27)) (hide yes))
+    )
+    (property "MPN" "{SUB_MPN_VALUE}"
+      (at 60.96 59.69 0)
+      (effects (font (size 1.27 1.27)) (hide yes))
+    )
+    (pin "1" (uuid "{_SYM2_P1_UUID}"))
+    (pin "2" (uuid "{_SYM2_P2_UUID}"))
+    (instances
+      (project "pdf_sem"
+        (path "/{_ROOT_UUID}/{_SHEET_UUID}"
+          (reference "R2")
+          (unit 1)
+        )
+      )
+    )
+  )
+)
+"""
+
+_PROJECT_JSON = json.dumps(
+    {
+        "meta": {"filename": "pdf_sem.kicad_pro", "version": 1},
+        "text_variables": {
+            "AUTHOR": AUTHOR_VALUE,
+            "SUBJECT": SUBJECT_VALUE,
+        },
+    },
+    indent=2,
+)
+
+
+@dataclass(frozen=True)
+class PdfSemanticsCase:
+    record: str
+    out_rel: str
+    extra_flags: tuple[str, ...]
+    expect_popups: bool
+    expect_links: bool
+    expect_metadata: bool
+
+
+PDF_SEMANTICS_CASES: tuple[PdfSemanticsCase, ...] = (
+    PdfSemanticsCase(
+        record="pdf_semantics/default",
+        out_rel="default.pdf",
+        extra_flags=(),
+        expect_popups=True,
+        expect_links=True,
+        expect_metadata=True,
+    ),
+    PdfSemanticsCase(
+        record="pdf_semantics/exclude_property_popups",
+        out_rel="no_popups.pdf",
+        extra_flags=("--exclude-pdf-property-popups",),
+        expect_popups=False,
+        expect_links=True,
+        expect_metadata=True,
+    ),
+    PdfSemanticsCase(
+        record="pdf_semantics/exclude_hierarchical_links",
+        out_rel="no_links.pdf",
+        extra_flags=("--exclude-pdf-hierarchical-links",),
+        expect_popups=True,
+        expect_links=False,
+        expect_metadata=True,
+    ),
+    PdfSemanticsCase(
+        record="pdf_semantics/exclude_metadata",
+        out_rel="no_metadata.pdf",
+        extra_flags=("--exclude-pdf-metadata",),
+        expect_popups=True,
+        expect_links=True,
+        expect_metadata=False,
+    ),
+)
+
+PDF_SEMANTICS_TESTS: tuple[Test, ...] = tuple(
+    Test(
+        record=c.record,
+        family=PDF_SEMANTICS_FAMILY,
+        checks=("exit", "pdf_semantics", "render"),
+        seconds=1.0,
+    )
+    for c in PDF_SEMANTICS_CASES
+)
+
+
+@dataclass(frozen=True)
+class PdfSemanticsInfo:
+    page_count: int
+    author: str
+    subject: str
+    page_links: frozenset[tuple[int, int]]
+    popup_annots: tuple[tuple[int, str, str], ...]
+
+
+_XMP_AUTHOR_RE = re.compile(
+    r"<(?:dc:creator|pdf:Author)\b[^>]*>(.*?)</(?:dc:creator|pdf:Author)>",
+    re.DOTALL | re.IGNORECASE,
+)
+_XMP_SUBJECT_RE = re.compile(
+    r"<(?:dc:description|pdf:Subject)\b[^>]*>(.*?)</(?:dc:description|pdf:Subject)>",
+    re.DOTALL | re.IGNORECASE,
+)
+_XML_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _decode_pdf_bytes(raw: bytes) -> str:
+    if raw.startswith(b"\xfe\xff"):
+        return raw[2:].decode("utf-16-be", errors="replace")
+    if raw.startswith(b"\xff\xfe"):
+        return raw[2:].decode("utf-16-le", errors="replace")
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return raw[3:].decode("utf-8", errors="replace")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("latin-1", errors="replace")
+
+
+def _pdf_resolve(val, objects: dict[tuple[int, int], object], max_hops: int = 16):
+    seen: set[tuple[int, int]] = set()
+    cur = val
+    for _ in range(max_hops):
+        if not isinstance(cur, M._PdfRef):
+            return cur
+        key = (cur.num, cur.gen)
+        if key in seen or key not in objects:
+            return None
+        seen.add(key)
+        cur = objects[key]
+    return None
+
+
+def _collect_pages(
+    node_ref,
+    objects: dict[tuple[int, int], object],
+    out: list[tuple[tuple[int, int] | None, dict]],
+    seen: set[tuple[int, int]],
+    max_pages: int = 64,
+) -> None:
+    if len(out) > max_pages:
+        return
+    key: tuple[int, int] | None = None
+    cur = node_ref
+    if isinstance(cur, M._PdfRef):
+        key = (cur.num, cur.gen)
+        if key in seen:
+            return
+        seen.add(key)
+        cur = objects.get(key)
+    if not isinstance(cur, dict):
+        return
+    t = cur.get("/Type")
+    if isinstance(t, M._PdfName) and t.value == "/Page":
+        out.append((key, cur))
+        return
+    kids = _pdf_resolve(cur.get("/Kids"), objects)
+    if isinstance(kids, list):
+        for kid in kids:
+            _collect_pages(kid, objects, out, seen, max_pages=max_pages)
+
+
+def _collect_named_dests(
+    root: dict, objects: dict[tuple[int, int], object]
+) -> dict[str, object]:
+    dests: dict[str, object] = {}
+    raw_dests = _pdf_resolve(root.get("/Dests"), objects)
+    if isinstance(raw_dests, dict):
+        for k, v in raw_dests.items():
+            dests[k.lstrip("/")] = v
+            dests[k] = v
+
+    names_dict = _pdf_resolve(root.get("/Names"), objects)
+    if isinstance(names_dict, dict):
+        dest_tree = _pdf_resolve(names_dict.get("/Dests"), objects)
+        seen: set[int] = set()
+        stack: list[object] = [dest_tree] if isinstance(dest_tree, dict) else []
+        budget = 4096
+        while stack and budget > 0:
+            node = stack.pop()
+            budget -= 1
+            if not isinstance(node, dict) or id(node) in seen:
+                continue
+            seen.add(id(node))
+            arr = _pdf_resolve(node.get("/Names"), objects)
+            if isinstance(arr, list):
+                for i in range(0, len(arr) - 1, 2):
+                    nk = _pdf_resolve(arr[i], objects)
+                    nv = arr[i + 1]
+                    if isinstance(nk, bytes):
+                        dests[_decode_pdf_bytes(nk)] = nv
+                    elif isinstance(nk, M._PdfName):
+                        dests[nk.value] = nv
+                        dests[nk.value.lstrip("/")] = nv
+            kids = _pdf_resolve(node.get("/Kids"), objects)
+            if isinstance(kids, list):
+                for kid in kids:
+                    resolved = _pdf_resolve(kid, objects)
+                    if isinstance(resolved, dict):
+                        stack.append(resolved)
+    return dests
+
+
+def _resolve_dest_page(
+    dest,
+    objects: dict[tuple[int, int], object],
+    page_index: dict[tuple[int, int], int],
+    page_count: int,
+    named_dests: dict[str, object],
+    depth: int = 0,
+) -> int | None:
+    if depth > 8 or dest is None:
+        return None
+    if isinstance(dest, M._PdfRef):
+        key = (dest.num, dest.gen)
+        if key in page_index:
+            return page_index[key]
+        dest = _pdf_resolve(dest, objects)
+    if isinstance(dest, bytes):
+        name = _decode_pdf_bytes(dest)
+        return _resolve_dest_page(
+            named_dests.get(name),
+            objects,
+            page_index,
+            page_count,
+            named_dests,
+            depth + 1,
+        )
+    if isinstance(dest, M._PdfName):
+        target = named_dests.get(dest.value)
+        if target is None:
+            target = named_dests.get(dest.value.lstrip("/"))
+        return _resolve_dest_page(
+            target, objects, page_index, page_count, named_dests, depth + 1
+        )
+    if isinstance(dest, dict):
+        return _resolve_dest_page(
+            dest.get("/D"), objects, page_index, page_count, named_dests, depth + 1
+        )
+    if isinstance(dest, list) and dest:
+        first = dest[0]
+        if isinstance(first, M._PdfRef):
+            return page_index.get((first.num, first.gen))
+        if isinstance(first, int) and 0 <= first < page_count:
+            return first
+    return None
+
+
+_ANNOT_TEXT_KEYS = (
+    "/Contents",
+    "/T",
+    "/TU",
+    "/V",
+    "/Subj",
+    "/RC",
+    "/NM",
+    "/CA",
+    "/JS",
+    "/Popup",
+    "/A",
+    "/AA",
+    "/AP",
+    "/Opt",
+    "/Kids",
+    "/Next",
+)
+
+
+def _extract_annot_text(
+    annot: dict,
+    objects: dict[tuple[int, int], object],
+    stream_budget: list[int],
+) -> str:
+    parts: list[str] = []
+    seen_refs: set[tuple[int, int]] = set()
+    budget = [2048]
+
+    def _walk(val, depth: int = 0) -> None:
+        if depth > 12 or budget[0] <= 0 or val is None:
+            return
+        budget[0] -= 1
+        if isinstance(val, M._PdfRef):
+            key = (val.num, val.gen)
+            if key in seen_refs:
+                return
+            seen_refs.add(key)
+            target = objects.get(key)
+            if isinstance(target, dict):
+                tt = target.get("/Type")
+                if isinstance(tt, M._PdfName) and tt.value in (
+                    "/Page",
+                    "/Pages",
+                    "/Catalog",
+                ):
+                    return
+            _walk(target, depth + 1)
+            return
+        if isinstance(val, bytes):
+            txt = _decode_pdf_bytes(val).strip()
+            if txt:
+                parts.append(txt)
+            return
+        if isinstance(val, M._PdfStream):
+            if stream_budget[0] <= 0:
+                return
+            decoded, _ = M._pdf_decode_stream(
+                val.info, val.data, objects, max_bytes=stream_budget[0]
+            )
+            stream_budget[0] -= len(decoded)
+            txt = _decode_pdf_bytes(decoded).strip()
+            if txt:
+                parts.append(txt)
+            return
+        if isinstance(val, list):
+            for item in val:
+                _walk(item, depth + 1)
+            return
+        if isinstance(val, dict):
+            tt = val.get("/Type")
+            if isinstance(tt, M._PdfName) and tt.value in (
+                "/Page",
+                "/Pages",
+                "/Catalog",
+            ):
+                return
+            for k in _ANNOT_TEXT_KEYS:
+                if k in val:
+                    _walk(val[k], depth + 1)
+            # Also follow AcroForm field /Parent (when not a Page) and appearance /N /R /D.
+            parent = val.get("/Parent")
+            if parent is not None:
+                p_obj = _pdf_resolve(parent, objects)
+                if isinstance(p_obj, dict) and any(
+                    fk in p_obj for fk in ("/FT", "/T", "/TU", "/Opt", "/V")
+                ):
+                    _walk(parent, depth + 1)
+            for ap_key in ("/N", "/R", "/D"):
+                if ap_key in val:
+                    ap_val = _pdf_resolve(val[ap_key], objects)
+                    if isinstance(ap_val, dict):
+                        for sub_v in ap_val.values():
+                            _walk(sub_v, depth + 1)
+                    else:
+                        _walk(ap_val, depth + 1)
+
+    _walk(annot, 0)
+    return "\n".join(parts)
+
+
+def inspect_schematic_pdf(data: bytes) -> PdfSemanticsInfo:
+    """Parse a schematic PDF structurally (independent of PDF serialization) and extract
+    page count, Author/Subject metadata, internal hierarchical page links, and property
+    popup annotations."""
+    objects, trailer = M._parse_pdf(data)
+    root = _pdf_resolve(trailer.get("/Root"), objects)
+    if not isinstance(root, dict):
+        raise M._PdfParseError("PDF has no /Root catalog")
+
+    pages_node = root.get("/Pages")
+    pages: list[tuple[tuple[int, int] | None, dict]] = []
+    _collect_pages(pages_node, objects, pages, set())
+    page_index: dict[tuple[int, int], int] = {
+        key: idx for idx, (key, _) in enumerate(pages) if key is not None
+    }
+    named_dests = _collect_named_dests(root, objects)
+
+    # 1. Extract Author / Subject from /Info, with XMP /Metadata fallback.
+    author = ""
+    subject = ""
+    info = _pdf_resolve(trailer.get("/Info"), objects)
+    if isinstance(info, dict):
+        raw_a = _pdf_resolve(info.get("/Author"), objects)
+        raw_s = _pdf_resolve(info.get("/Subject"), objects)
+        if isinstance(raw_a, bytes):
+            author = _decode_pdf_bytes(raw_a).strip()
+        if isinstance(raw_s, bytes):
+            subject = _decode_pdf_bytes(raw_s).strip()
+    stream_budget = [M.MAX_DECOMPRESSED_BYTES]
+    if not author or not subject:
+        meta = _pdf_resolve(root.get("/Metadata"), objects)
+        if isinstance(meta, M._PdfStream) and stream_budget[0] > 0:
+            decoded, _ = M._pdf_decode_stream(
+                meta.info, meta.data, objects, max_bytes=stream_budget[0]
+            )
+            stream_budget[0] -= len(decoded)
+            xmp = _decode_pdf_bytes(decoded)
+            if not author:
+                ma = _XMP_AUTHOR_RE.search(xmp)
+                if ma:
+                    author = _XML_TAG_RE.sub(" ", ma.group(1)).strip()
+            if not subject:
+                ms = _XMP_SUBJECT_RE.search(xmp)
+                if ms:
+                    subject = _XML_TAG_RE.sub(" ", ms.group(1)).strip()
+
+    # 2. Extract page-to-page hierarchical links and interactive popup annotations.
+    page_links: set[tuple[int, int]] = set()
+    popup_annots: list[tuple[int, str, str]] = []
+    for pidx, (_, pdict) in enumerate(pages):
+        annots = _pdf_resolve(pdict.get("/Annots"), objects)
+        if not isinstance(annots, list):
+            continue
+        for a_item in annots:
+            adict = _pdf_resolve(a_item, objects)
+            if not isinstance(adict, dict):
+                continue
+            st_obj = adict.get("/Subtype")
+            subtype = st_obj.value if isinstance(st_obj, M._PdfName) else ""
+
+            if subtype == "/Link":
+                action = _pdf_resolve(adict.get("/A"), objects)
+                action_type = ""
+                if isinstance(action, dict):
+                    s_obj = action.get("/S")
+                    if isinstance(s_obj, M._PdfName):
+                        action_type = s_obj.value
+
+                is_direct_goto = False
+                dest_obj = None
+                if "/Dest" in adict:
+                    is_direct_goto = True
+                    dest_obj = adict["/Dest"]
+                elif action_type == "/GoTo" and isinstance(action, dict):
+                    is_direct_goto = True
+                    dest_obj = action.get("/D")
+
+                if is_direct_goto:
+                    target = _resolve_dest_page(
+                        dest_obj, objects, page_index, len(pages), named_dests
+                    )
+                    if target is not None and target != pidx:
+                        page_links.add((pidx, target))
+                    # Pure navigation link unless it also carries popup/JS text.
+                    if not any(
+                        k in adict for k in ("/Contents", "/Popup", "/AA")
+                    ) and action_type in ("", "/GoTo"):
+                        continue
+                elif action_type == "/URI" and not any(
+                    k in adict for k in ("/Contents", "/Popup", "/AA")
+                ):
+                    continue
+
+            text = _extract_annot_text(adict, objects, stream_budget)
+            popup_annots.append((pidx, subtype, text))
+
+    return PdfSemanticsInfo(
+        page_count=len(pages),
+        author=author,
+        subject=subject,
+        page_links=frozenset(page_links),
+        popup_annots=tuple(popup_annots),
+    )
+
+
+def verify_pdf_semantics_info(
+    info: PdfSemanticsInfo, case: PdfSemanticsCase
+) -> str | None:
+    """Return None if `info` satisfies all semantic expectations for `case`, else the
+    first failure explanation."""
+    if info.page_count != 2:
+        return f"expected 2 PDF pages, got {info.page_count}"
+
+    # 1. Document metadata (AUTHOR / SUBJECT variables)
+    has_author = AUTHOR_VALUE in info.author
+    has_subject = SUBJECT_VALUE in info.subject
+    if case.expect_metadata:
+        if not has_author:
+            return f"PDF Author metadata missing {AUTHOR_VALUE!r} (got {info.author!r})"
+        if not has_subject:
+            return (
+                f"PDF Subject metadata missing {SUBJECT_VALUE!r} (got {info.subject!r})"
+            )
+    else:
+        if has_author or has_subject:
+            return (
+                f"--exclude-pdf-metadata did not suppress Author/Subject metadata "
+                f"(got Author={info.author!r}, Subject={info.subject!r})"
+            )
+
+    # 2. Bidirectional hierarchical navigation links (root <-> subsheet)
+    has_fwd = (0, 1) in info.page_links
+    has_rev = (1, 0) in info.page_links
+    if case.expect_links:
+        if not (has_fwd and has_rev):
+            return (
+                f"expected bidirectional hierarchical PDF links (0->1 and 1->0), "
+                f"got {sorted(info.page_links)}"
+            )
+    else:
+        if has_fwd or has_rev:
+            return (
+                f"--exclude-pdf-hierarchical-links did not suppress hierarchical "
+                f"navigation links (got {sorted(info.page_links)})"
+            )
+
+    # 3. Interactive property popups
+    root_has_mpn = any(
+        pidx == 0 and ROOT_MPN_VALUE in txt for pidx, _, txt in info.popup_annots
+    )
+    any_prop_popup = any(
+        ROOT_MPN_VALUE in txt or SUB_MPN_VALUE in txt or FOOTPRINT_VALUE in txt
+        for _, _, txt in info.popup_annots
+    )
+    if case.expect_popups:
+        if not root_has_mpn:
+            return (
+                f"expected symbol property popup on page 1 containing "
+                f"{ROOT_MPN_VALUE!r} (found {len(info.popup_annots)} popup annotations)"
+            )
+    else:
+        if any_prop_popup or info.popup_annots:
+            return (
+                f"--exclude-pdf-property-popups did not suppress property popups "
+                f"(found {len(info.popup_annots)} popup annotations)"
+            )
+    return None
+
+
+def _write_fixture(root: Path) -> None:
+    (root / "pdf_sem.kicad_pro").write_text(_PROJECT_JSON, encoding="utf-8")
+    (root / "pdf_sem.kicad_sch").write_text(_ROOT_SCH, encoding="utf-8")
+    (root / "sub.kicad_sch").write_text(_SUB_SCH, encoding="utf-8")
+
+
+def _worker_name(uid: int | None) -> str:
+    if uid is None:
+        return "dev"
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return f"worker{uid}"
+
+
+def _run_candidate_export(
+    program: str,
+    argv: list[str],
+    work_parent: Path,
+    uid: int | None,
+    gid: int | None,
+    deadline: float,
+) -> tuple[int | None, bool, str | None, bytes | None]:
+    """Run one `sch export pdf` invocation in a fresh isolated directory and return
+    `(rc, timed_out, exec_err, pdf_bytes)`."""
+    left = deadline - time.time()
+    if left <= 0:
+        return None, True, "not run in time", None
+
+    work = tempfile.mkdtemp(prefix="pdfsem_", dir=work_parent)
+    root = os.path.join(work, "p")
+    home = os.path.join(work, "home")
+    tmp = os.path.join(work, "tmp")
+    try:
+        os.makedirs(root)
+        os.makedirs(home)
+        os.makedirs(tmp)
+        _write_fixture(Path(root))
+        for sub in (root, home, tmp):
+            os.chmod(sub, 0o700)
+        if uid is not None and gid is not None:
+            os.chmod(work, 0o711)
+            for sub in (root, home, tmp):
+                R._chown_tree(sub, uid, gid)
+
+        user = _worker_name(uid)
+        env = {
+            "PATH": f"{os.path.dirname(program)}:/usr/local/bin:/usr/bin:/bin",
+            "LANG": "C.UTF-8",
+            "LC_ALL": "C.UTF-8",
+            "USER": user,
+            "LOGNAME": user,
+            "HOME": home,
+            "TMPDIR": tmp,
+            "PWD": root,
+        }
+        p: subprocess.Popen | None = None
+        exec_err: str | None = None
+        for attempt in range(R.LAUNCH_MAX_RETRIES + 1):
+            try:
+                p = subprocess.Popen(
+                    [program, *argv],
+                    cwd=root,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    user=uid,
+                    group=gid,
+                    extra_groups=[] if uid is not None else None,
+                    start_new_session=True,
+                )
+                break
+            except OSError as e:
+                if e.errno in R.CANDIDATE_EXEC_ERRNOS:
+                    exec_err = str(e)
+                    break
+                if (
+                    e.errno in R.TRANSIENT_LAUNCH_ERRNOS
+                    and attempt < R.LAUNCH_MAX_RETRIES
+                ):
+                    time.sleep(R.LAUNCH_BACKOFF_BASE * (2**attempt))
+                    continue
+                raise EvaluationError(f"pdf_semantics launch failed: {e}") from e
+
+        if p is None:
+            return None, False, exec_err or "could not launch candidate", None
+
+        rc: int | None = None
+        timed_out = False
+        stderr_tail = ""
+        try:
+            _, err_b, _, _ = R._communicate_bounded(
+                p, min(PER_RUN_TIMEOUT, left), R.MAX_STREAM_BYTES
+            )
+            rc = p.returncode if p.returncode >= 0 else 128 - p.returncode
+            stderr_tail = err_b.decode("utf-8", errors="replace").strip()[:200]
+        except subprocess.TimeoutExpired:
+            timed_out = True
+        finally:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            p.wait()
+            if uid is not None and os.geteuid() == 0:
+                R.kill_user(uid)
+                R.clean_user_temp(uid)
+                for sub in (root, home, tmp):
+                    R._chown_tree(sub, 0, 0)
+                os.chmod(work, 0o700)
+
+        if timed_out:
+            return None, True, "timed out", None
+        if rc != 0:
+            return (
+                rc,
+                False,
+                f"exit {rc}: {stderr_tail}" if stderr_tail else f"exit {rc}",
+                None,
+            )
+
+        out_rel = argv[argv.index("-o") + 1]
+        if os.path.islink(root) or not os.path.isdir(root):
+            return rc, False, "run directory missing or replaced with symlink", None
+        out_path = Path(root) / out_rel
+        try:
+            st = os.lstat(out_path)
+            resolved = out_path.resolve(strict=True)
+            inside = resolved.is_relative_to(Path(root).resolve())
+        except (OSError, RuntimeError):
+            return rc, False, f"expected output {out_rel} not created", None
+        if not (inside and stat.S_ISREG(st.st_mode)):
+            return rc, False, f"output {out_rel} is not a regular file", None
+        if st.st_size > MAX_PDF_BYTES:
+            return rc, False, f"output {out_rel} exceeds {MAX_PDF_BYTES} bytes", None
+        return rc, False, None, resolved.read_bytes()
+    finally:
+        if uid is not None and os.geteuid() == 0:
+            try:
+                R.kill_user(uid)
+                R.clean_user_temp(uid)
+            except EvaluationError:
+                pass
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _page_has_ink(img: np.ndarray) -> bool:
+    if img.ndim != 3 or img.shape[0] < MIN_PAGE_DIM or img.shape[1] < MIN_PAGE_DIM:
+        return False
+    bg = img[0, 0].astype(np.int16)
+    diff = np.abs(img.astype(np.int16) - bg).max(axis=-1)
+    return int((diff >= 32).sum()) >= MIN_PAGE_INK_PIXELS
+
+
+def _check_rendered_appearance(
+    pdf_bytes: bytes,
+    case: PdfSemanticsCase,
+    default_imgs: list[np.ndarray] | None,
+    work_parent: Path,
+) -> tuple[str | None, list[np.ndarray] | None]:
+    """Verify 2 non-blank rendered pages and visual consistency across exclusion variants."""
+    tmp_dir = tempfile.mkdtemp(prefix="pdfren_", dir=work_parent)
+    try:
+        pdf_path = os.path.join(tmp_dir, "out.pdf")
+        with open(pdf_path, "wb") as f:
+            f.write(pdf_bytes)
+        try:
+            imgs = REN.pages(pdf_path, "pdf", expected_pages=2)
+        except EvaluationError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            return f"PDF could not be rendered: {e}", None
+
+        for idx, img in enumerate(imgs, 1):
+            if not _page_has_ink(img):
+                return f"rendered page {idx} is blank or undersized", None
+
+        if default_imgs is None:
+            return None, imgs
+
+        if not case.expect_metadata:
+            for idx, (ref_img, got_img) in enumerate(zip(default_imgs, imgs), 1):
+                diff = REN.compare_images(ref_img, got_img, page=idx)
+                if diff:
+                    return (
+                        f"rendered appearance changed with --exclude-pdf-metadata: {diff}",
+                        None,
+                    )
+            return None, imgs
+
+        for idx, (ref_img, got_img) in enumerate(zip(default_imgs, imgs), 1):
+            if ref_img.shape != got_img.shape:
+                msg = (
+                    f"page {idx} size changed ({ref_img.shape[1]}x{ref_img.shape[0]} "
+                    f"vs {got_img.shape[1]}x{got_img.shape[0]})"
+                )
+                return msg, None
+            mae = float(
+                np.abs(ref_img.astype(np.float32) - got_img.astype(np.float32)).mean()
+            )
+            if mae > MAX_VARIANT_MAE:
+                msg = (
+                    f"page {idx} visual appearance diverged from default "
+                    f"(MAE {mae:.2f} > {MAX_VARIANT_MAE:.2f})"
+                )
+                return msg, None
+        return None, imgs
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def test_pdf_semantics(
+    context: VerificationContext, *, check_render: bool = True
+) -> CheckResult:
+    """Run the 2-sheet hierarchical schematic PDF export with default options and each
+    `--exclude-pdf-*` flag, checking parsed PDF semantics and rendered appearance."""
+    program = str(context.app / "bin" / "kicad-cli")
+    uid = context.uid if os.geteuid() == 0 else None
+    gid = context.gid if os.geteuid() == 0 else None
+
+    default_imgs: list[np.ndarray] | None = None
+    passed_cases = 0
+
+    for case in PDF_SEMANTICS_CASES:
+        argv = [
+            "sch",
+            "export",
+            "pdf",
+            "-D",
+            f"AUTHOR={AUTHOR_VALUE}",
+            "-D",
+            f"SUBJECT={SUBJECT_VALUE}",
+            *case.extra_flags,
+            "-o",
+            case.out_rel,
+            "pdf_sem.kicad_sch",
+        ]
+        rc, timed_out, exec_err, pdf_bytes = _run_candidate_export(
+            program, argv, context.work, uid, gid, context.deadline
+        )
+        if timed_out or exec_err is not None or pdf_bytes is None or rc != 0:
+            msg = exec_err or ("timed out" if timed_out else f"exit {rc}")
+            context.outcomes[case.record] = {
+                "exit": (False, msg),
+                "pdf_semantics": (False, msg),
+                "render": (False, msg),
+            }
+            continue
+
+        try:
+            info = inspect_schematic_pdf(pdf_bytes)
+            sem_err = verify_pdf_semantics_info(info, case)
+        except Exception as e:  # noqa: BLE001
+            sem_err = f"invalid PDF structure ({e})"
+
+        ren_err: str | None = None
+        if check_render:
+            ren_err, imgs = _check_rendered_appearance(
+                pdf_bytes, case, default_imgs, context.work
+            )
+            if case.record == "pdf_semantics/default" and ren_err is None:
+                default_imgs = imgs
+
+        out = {
+            "exit": (True, ""),
+            "pdf_semantics": (sem_err is None, sem_err or ""),
+            "render": (ren_err is None, ren_err or ""),
+        }
+        context.outcomes[case.record] = out
+        if all(ok for ok, _ in out.values()):
+            passed_cases += 1
+
+    total = len(PDF_SEMANTICS_CASES)
+    return CheckResult(
+        "pdf_semantics",
+        "passed" if passed_cases == total else "failed",
+        f"{passed_cases} of {total} schematic PDF semantics checks pass",
+        {
+            "tests": float(total),
+            "tests_passed": float(passed_cases),
+        },
+    )

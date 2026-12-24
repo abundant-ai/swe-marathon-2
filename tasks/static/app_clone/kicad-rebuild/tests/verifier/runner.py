@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .checks.test_build import test_build
+from .checks.test_pdf_semantics import PDF_SEMANTICS_TESTS, test_pdf_semantics
 from .checks.test_recorded_runs import family_scores, test_recorded_runs
 from .contracts import CheckResult, VerificationContext, VerificationResult
 
@@ -10,6 +11,7 @@ from .contracts import CheckResult, VerificationContext, VerificationResult
 CHECKS = (
     ("build", test_build, ()),
     ("recorded_runs", test_recorded_runs, ("build",)),
+    ("pdf_semantics", test_pdf_semantics, ("build",)),
 )
 ALMOST = 0.95
 
@@ -31,7 +33,7 @@ def verify(context: VerificationContext) -> VerificationResult:
             if unmet
             else function(context)
         )
-    fam = family_scores(context.tests, context.outcomes)
+    fam = family_scores((*context.tests, *PDF_SEMANTICS_TESTS), context.outcomes)
     shares = [p / n for p, n in fam.values() if n]
     raw_score = sum(shares) / len(shares) if shares else 0.0
     passed = sum(p for p, _ in fam.values())

@@ -13,46 +13,48 @@ import re
 DATES = [
     (
         re.compile(
-            r"(?<![A-Za-z0-9])(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])"
+            r"(?<![A-Za-z0-9_-])(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])"
             r"[T ](?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?"
-            r"(?:[+-](?:[01]\d|2[0-3]):?[0-5]\d|Z)?(?![A-Za-z0-9])"
+            r"(?:[+-](?:[01]\d|2[0-3]):?[0-5]\d|Z)?(?![A-Za-z0-9_-])"
         ),
         "<DATE>",
     ),
     (
         re.compile(
-            r"(?<![A-Za-z0-9])D:(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])"
-            r"(?:[01]\d|2[0-3])[0-5]\d[0-5]\d(?:[+-]\d{2}'\d{2}'?|Z)?(?![A-Za-z0-9])"
+            r"(?<![A-Za-z0-9_-])D:(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])"
+            r"(?:[01]\d|2[0-3])[0-5]\d[0-5]\d(?:[+-]\d{2}'\d{2}'?|Z)?(?![A-Za-z0-9_-])"
         ),
         "<PDFDATE>",
     ),
     # Before the bare day and time below, which would otherwise take their parts.
     (
         re.compile(
-            r"(?<![A-Za-z0-9])(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\w* [A-Za-z]+ +"
+            r"(?<![A-Za-z0-9_-])(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\w* [A-Za-z]+ +"
             r"(?:0?[1-9]|[12]\d|3[01]) (?:[01]?\d|2[0-3]):[0-5]\d:[0-5]\d "
-            r"(?:19|20)\d{2}(?![A-Za-z0-9])"
+            r"(?:19|20)\d{2}(?![A-Za-z0-9_-])"
         ),
         "<CDATE>",
     ),
     (
         re.compile(
-            r"(?<![A-Za-z0-9])(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|[12]\d|3[01])/"
+            r"(?<![A-Za-z0-9_-])(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|[12]\d|3[01])/"
             r"(?:(?:19|20)\d{2}|\d{2}) (?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?"
-            r" ?(?:[AP]M)?(?![A-Za-z0-9])"
+            r" ?(?:[AP]M)?(?![A-Za-z0-9_-])"
         ),
         "<USDATE>",
     ),
     (re.compile(r"(?<=_DATE=)\d{8}\.\d{6}"), "<ODBDATE>"),
     (
         re.compile(
-            r"(?<![A-Za-z0-9])(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-"
-            r"(?:0[1-9]|[12]\d|3[01])(?![A-Za-z0-9])"
+            r"(?<![A-Za-z0-9_-])(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-"
+            r"(?:0[1-9]|[12]\d|3[01])(?![A-Za-z0-9_-])"
         ),
         "<DAY>",
     ),
     (
-        re.compile(r"(?<![A-Za-z0-9])(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?![A-Za-z0-9])"),
+        re.compile(
+            r"(?<![A-Za-z0-9_:-])(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?![A-Za-z0-9_:-])"
+        ),
         "<TIME>",
     ),
 ]
@@ -985,7 +987,7 @@ class ShapeEntry:
     ymax: float
     uuid: str | None
     mask_layers: frozenset[str] = frozenset()
-    pts: tuple[tuple[float, float], ...] = ()
+    mask_prims: tuple[tuple[tuple[tuple[float, float], ...], float], ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1027,6 +1029,29 @@ class BoardData:
     _mask_region_cache: dict[str, dict[tuple[str, int], frozenset[int]]] = (
         dataclasses.field(default_factory=dict, repr=False)
     )
+    _known_uuids_cache: frozenset[str] | None = dataclasses.field(
+        default=None, repr=False
+    )
+
+    def known_uuids(self) -> frozenset[str]:
+        """Return lowercase UUIDs of all parsed board items."""
+        if self._known_uuids_cache is None:
+            uids: set[str] = set()
+            for seq in (
+                self.pads,
+                self.vias,
+                self.tracks,
+                self.arcs,
+                self.zones,
+                self.zone_polys,
+                self.shapes,
+                self.footprints,
+            ):
+                for item in seq:
+                    if item.uuid:
+                        uids.add(item.uuid.lower())
+            self._known_uuids_cache = frozenset(uids)
+        return self._known_uuids_cache
 
     def net_components(
         self, net: str, *, include_unfilled_zones: bool = True
@@ -1408,18 +1433,101 @@ def _expand_mask_layers(raw_layers: list[str]) -> frozenset[str]:
     return frozenset(out)
 
 
-def _shape_pts_from_expr(
-    expr: str,
-    bbox: tuple[float, float, float, float],
-    transform: tuple[float, float, float] | None = None,
+def _shape_stroke_width(expr: str) -> float:
+    for a, b in _top_items(expr):
+        sub = expr[a:b]
+        if sub.startswith("(stroke"):
+            for sa, sb in _top_items(sub):
+                sk = sub[sa:sb]
+                if sk.startswith("(width"):
+                    atoms = _head_atoms(sk)
+                    if len(atoms) >= 2:
+                        wv = _try_float(atoms[1])
+                        if wv is not None and wv >= 0.0:
+                            return wv
+        elif sub.startswith("(width"):
+            atoms = _head_atoms(sub)
+            if len(atoms) >= 2:
+                wv = _try_float(atoms[1])
+                if wv is not None and wv >= 0.0:
+                    return wv
+    return 0.0
+
+
+def _shape_is_filled(expr: str, default_filled: bool) -> bool:
+    for a, b in _top_items(expr):
+        sub = expr[a:b]
+        if sub.startswith("(fill"):
+            atoms = _head_atoms(sub)
+            if len(atoms) >= 2:
+                val = atoms[1].lower()
+                if val in ("solid", "yes"):
+                    return True
+                if val in ("none", "no"):
+                    return False
+            for sa, sb in _top_items(sub):
+                sk = sub[sa:sb]
+                if sk.startswith("(type"):
+                    tatoms = _head_atoms(sk)
+                    if len(tatoms) >= 2:
+                        tval = tatoms[1].lower()
+                        if tval in ("solid", "yes"):
+                            return True
+                        if tval in ("none", "no"):
+                            return False
+    return default_filled
+
+
+def _sample_arc_points(
+    p1: tuple[float, float],
+    pm: tuple[float, float],
+    p2: tuple[float, float],
+    steps: int = 12,
 ) -> tuple[tuple[float, float], ...]:
-    if expr.startswith(("(gr_poly", "(fp_poly")):
-        for a, b in _top_items(expr):
-            sub = expr[a:b]
-            if sub.startswith("(pts"):
-                pts = _extract_pts_list(sub, transform)
-                if len(pts) >= 3:
-                    return pts
+    """Sample `steps + 1` points along the circular arc through `(p1, pm, p2)`."""
+    x1, y1 = p1
+    xm, ym = pm
+    x2, y2 = p2
+    d = 2.0 * (x1 * (ym - y2) + xm * (y2 - y1) + x2 * (y1 - ym))
+    if abs(d) <= 1e-12:
+        return (p1, pm, p2)
+    a2 = x1 * x1 + y1 * y1
+    m2 = xm * xm + ym * ym
+    b2 = x2 * x2 + y2 * y2
+    cx = (a2 * (ym - y2) + m2 * (y2 - y1) + b2 * (y1 - ym)) / d
+    cy = (a2 * (x2 - xm) + m2 * (x1 - x2) + b2 * (xm - x1)) / d
+    r = math.hypot(x1 - cx, y1 - cy)
+    if not math.isfinite(r) or r <= 1e-12:
+        return (p1, pm, p2)
+    a1 = math.atan2(y1 - cy, x1 - cx)
+    am = math.atan2(ym - cy, xm - cx)
+    a_end = math.atan2(y2 - cy, x2 - cx)
+    tau = 2.0 * math.pi
+    dm = (am - a1) % tau
+    d_end = (a_end - a1) % tau
+    sweep = d_end if dm <= d_end else d_end - tau
+    return tuple(
+        (
+            cx + r * math.cos(a1 + sweep * i / steps),
+            cy + r * math.sin(a1 + sweep * i / steps),
+        )
+        for i in range(steps + 1)
+    )
+
+
+def _shape_mask_primitives(
+    expr: str,
+    transform: tuple[float, float, float] | None = None,
+) -> tuple[tuple[tuple[tuple[float, float], ...], float], ...]:
+    """Convert a graphic shape s-expression on a mask layer into exact `(pts, radius)`
+    aperture primitives. Unfilled shapes emit ONLY stroked boundary edges (never a filled
+    interior polygon), and unsupported shapes return `()` so intact endpoints are required."""
+    sw = _shape_stroke_width(expr)
+    half_sw = sw / 2.0
+
+    def _xform(pt: tuple[float, float]) -> tuple[float, float]:
+        return _pcb_rotate(pt[0], pt[1], *transform) if transform is not None else pt
+
     if expr.startswith(("(gr_line", "(fp_line")):
         p1, p2 = None, None
         for a, b in _top_items(expr):
@@ -1429,12 +1537,87 @@ def _shape_pts_from_expr(
             elif sub.startswith("(end"):
                 p2 = _parse_xy_pair(sub, "end")
         if p1 is not None and p2 is not None:
-            if transform is not None:
-                p1 = _pcb_rotate(p1[0], p1[1], *transform)
-                p2 = _pcb_rotate(p2[0], p2[1], *transform)
-            return (p1, p2)
-    xmin, ymin, xmax, ymax = bbox
-    return ((xmin, ymin), (xmax, ymin), (xmax, ymax), (xmin, ymax))
+            return (((_xform(p1), _xform(p2)), half_sw),)
+        return ()
+
+    if expr.startswith(("(gr_rect", "(fp_rect")):
+        p1, p2 = None, None
+        for a, b in _top_items(expr):
+            sub = expr[a:b]
+            if sub.startswith("(start"):
+                p1 = _parse_xy_pair(sub, "start")
+            elif sub.startswith("(end"):
+                p2 = _parse_xy_pair(sub, "end")
+        if p1 is None or p2 is None:
+            return ()
+        corners = tuple(
+            _xform(c)
+            for c in (
+                (p1[0], p1[1]),
+                (p2[0], p1[1]),
+                (p2[0], p2[1]),
+                (p1[0], p2[1]),
+            )
+        )
+        if _shape_is_filled(expr, default_filled=False):
+            return ((corners, half_sw),)
+        return tuple(((corners[i], corners[(i + 1) % 4]), half_sw) for i in range(4))
+
+    if expr.startswith(("(gr_poly", "(fp_poly")):
+        pts: tuple[tuple[float, float], ...] = ()
+        for a, b in _top_items(expr):
+            sub = expr[a:b]
+            if sub.startswith("(pts"):
+                pts = _extract_pts_list(sub, transform)
+                break
+        if len(pts) < 3:
+            return ()
+        if _shape_is_filled(expr, default_filled=True):
+            return ((pts, half_sw),)
+        n = len(pts)
+        return tuple(((pts[i], pts[(i + 1) % n]), half_sw) for i in range(n))
+
+    if expr.startswith(("(gr_circle", "(fp_circle")):
+        center, end_pt = None, None
+        for a, b in _top_items(expr):
+            sub = expr[a:b]
+            if sub.startswith("(center"):
+                center = _parse_xy_pair(sub, "center")
+            elif sub.startswith("(end"):
+                end_pt = _parse_xy_pair(sub, "end")
+        if center is None or end_pt is None:
+            return ()
+        c_pt = _xform(center)
+        e_pt = _xform(end_pt)
+        rad = math.hypot(e_pt[0] - c_pt[0], e_pt[1] - c_pt[1])
+        if _shape_is_filled(expr, default_filled=False):
+            return (((c_pt,), rad + half_sw),)
+        segs = 32
+        ring = [
+            (
+                c_pt[0] + rad * math.cos(2.0 * math.pi * i / segs),
+                c_pt[1] + rad * math.sin(2.0 * math.pi * i / segs),
+            )
+            for i in range(segs)
+        ]
+        return tuple(((ring[i], ring[(i + 1) % segs]), half_sw) for i in range(segs))
+
+    if expr.startswith(("(gr_arc", "(fp_arc")):
+        p1, pm, p2 = None, None, None
+        for a, b in _top_items(expr):
+            sub = expr[a:b]
+            if sub.startswith("(start"):
+                p1 = _parse_xy_pair(sub, "start")
+            elif sub.startswith("(mid"):
+                pm = _parse_xy_pair(sub, "mid")
+            elif sub.startswith("(end"):
+                p2 = _parse_xy_pair(sub, "end")
+        if p1 is None or pm is None or p2 is None:
+            return ()
+        apts = _sample_arc_points(_xform(p1), _xform(pm), _xform(p2))
+        return tuple(((apts[i], apts[i + 1]), half_sw) for i in range(len(apts) - 1))
+
+    return ()
 
 
 def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> None:
@@ -1638,7 +1821,7 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
                                 *bbox,
                                 _item_uuid(fk),
                                 mask_layers=_expand_mask_layers(sh_layers_raw),
-                                pts=_shape_pts_from_expr(fk, bbox, (fx, fy, frot)),
+                                mask_prims=_shape_mask_primitives(fk, (fx, fy, frot)),
                             )
                         )
         elif child.startswith("(via"):
@@ -1779,7 +1962,7 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
                         *bbox,
                         _item_uuid(child),
                         mask_layers=_expand_mask_layers(sh_layers_raw),
-                        pts=_shape_pts_from_expr(child, bbox),
+                        mask_prims=_shape_mask_primitives(child),
                     )
                 )
 
@@ -2743,16 +2926,11 @@ def _compute_mask_regions(
             pts, rr = _pad_mask_shape(p, board.mask_clearance)
             apertures.append((("pad", idx), pts, rr, _shape_bbox(pts, rr, bridge_gap)))
     for idx, sh in enumerate(board.shapes):
-        if side in sh.mask_layers:
-            pts = sh.pts or (
-                (sh.xmin, sh.ymin),
-                (sh.xmax, sh.ymin),
-                (sh.xmax, sh.ymax),
-                (sh.xmin, sh.ymax),
-            )
-            apertures.append(
-                (("shape", idx), pts, 0.0, _shape_bbox(pts, 0.0, bridge_gap))
-            )
+        if side in sh.mask_layers and sh.mask_prims:
+            for pts, rr in sh.mask_prims:
+                apertures.append(
+                    (("shape", idx), pts, rr, _shape_bbox(pts, rr, bridge_gap))
+                )
     n = len(apertures)
     if n == 0:
         return {}
@@ -2913,6 +3091,174 @@ def solder_mask_bridge_matches(
         if exp_common & got_common:
             return True
     return False
+
+
+_MEAS_UNIT_TO_MM = {
+    "mm": 1.0,
+    "in": 25.4,
+    "mil": 0.0254,
+    "mils": 0.0254,
+    "um": 0.001,
+    "cm": 10.0,
+}
+_CREEPAGE_ACTUAL_RE = re.compile(
+    r";\s*actual\s+([-+]?\d+(?:\.\d+)?)\s*(mm|mils?|in|um|cm)?\s*\)",
+    re.IGNORECASE,
+)
+_CREEPAGE_MIN_RE = re.compile(
+    r"\bmin(?:imum)?(?:\s+creepage)?\s+([-+]?\d+(?:\.\d+)?)\s*(mm|mils?|in|um|cm)?\b",
+    re.IGNORECASE,
+)
+
+
+def parse_creepage_measurements(
+    desc: str,
+) -> tuple[float | None, float | None, str | None]:
+    """Parse `(min_mm, actual_mm, actual_unit)` from a KiCad creepage description."""
+    m_min = _CREEPAGE_MIN_RE.search(desc)
+    m_act = _CREEPAGE_ACTUAL_RE.search(desc)
+    min_unit = (m_min.group(2) or "").lower() if m_min else ""
+    act_unit = (m_act.group(2) or "").lower() if m_act else ""
+    min_mm: float | None = None
+    if m_min:
+        val = _try_float(m_min.group(1))
+        if val is not None:
+            scale = _MEAS_UNIT_TO_MM.get(min_unit or act_unit or "mm")
+            if scale is not None:
+                min_mm = val * scale
+    actual_mm: float | None = None
+    if m_act:
+        val = _try_float(m_act.group(1))
+        if val is not None:
+            scale = _MEAS_UNIT_TO_MM.get(act_unit or min_unit or "mm")
+            if scale is not None:
+                actual_mm = val * scale
+    return min_mm, actual_mm, (act_unit or None)
+
+
+def creepage_measurements_match(exp_desc: str, got_desc: str) -> bool:
+    """Validate that a candidate creepage violation's reported `actual` measurement stays
+    within bounded discretization jitter of expected AND still violates the rule minimum."""
+    e_min, e_act, e_unit = parse_creepage_measurements(exp_desc)
+    g_min, g_act, g_unit = parse_creepage_measurements(got_desc)
+    if e_act is None:
+        return exp_desc == got_desc
+    if g_act is None or g_act < -1e-6:
+        return False
+    if e_unit and g_unit and e_unit != g_unit:
+        return False
+    if e_min is not None:
+        if g_min is not None and abs(g_min - e_min) > 1e-3:
+            return False
+        if g_act > e_min + 1e-3:
+            return False
+    tol = max(0.05, 0.05 * abs(e_act))
+    return abs(g_act - e_act) <= tol
+
+
+def _board_copper_prims(
+    key: tuple[str, int], board: BoardData
+) -> list[tuple[tuple[tuple[float, float], ...], float]] | None:
+    """Return exact 2D `(pts, radius)` copper primitives for a resolved board item key, or
+    `None` for non-copper / unsupported geometry."""
+    kind, idx = key
+    if kind == "pad" and 0 <= idx < len(board.pads):
+        return [_pad_inner_shape(board.pads[idx])]
+    if kind == "via" and 0 <= idx < len(board.vias):
+        v = board.vias[idx]
+        return [(((v.x, v.y),), v.radius)]
+    if kind == "track" and 0 <= idx < len(board.tracks):
+        t = board.tracks[idx]
+        return [(((t.x1, t.y1), (t.x2, t.y2)), t.width / 2.0)]
+    if kind == "arc" and 0 <= idx < len(board.arcs):
+        a = board.arcs[idx]
+        apts = _sample_arc_points((a.x1, a.y1), (a.xm, a.ym), (a.x2, a.y2))
+        return [((apts[i], apts[i + 1]), a.width / 2.0) for i in range(len(apts) - 1)]
+    if kind == "zone_poly" and 0 <= idx < len(board.zone_polys):
+        zp = board.zone_polys[idx]
+        return [(zp.pts, 0.0)] if len(zp.pts) >= 3 else None
+    if kind == "zone" and 0 <= idx < len(board.zones):
+        z = board.zones[idx]
+        prims = [
+            (board.zone_polys[pi].pts, 0.0)
+            for pi in z.poly_indices
+            if 0 <= pi < len(board.zone_polys) and len(board.zone_polys[pi].pts) >= 3
+        ]
+        return prims or None
+    return None
+
+
+def _copper_items_min_dist(
+    prims_a: list[tuple[tuple[tuple[float, float], ...], float]],
+    prims_b: list[tuple[tuple[tuple[float, float], ...], float]],
+) -> float:
+    best = float("inf")
+    for pa, ra in prims_a:
+        for pb, rb in prims_b:
+            d = max(0.0, _poly_dist(pa, pb) - ra - rb)
+            if d < best:
+                best = d
+                if best == 0.0:
+                    return 0.0
+    return best
+
+
+def creepage_pair_matches(
+    exp_items: list[tuple[str, float, float, str | None]],
+    got_items: list[tuple[str, float, float, str | None]],
+    exp_desc: str,
+    got_desc: str,
+    ctx: ReportContext,
+    source_name: str | None = None,
+) -> bool:
+    """Validate an alternative `creepage` endpoint pair: measurements must remain a valid
+    violation within bounded jitter, and the candidate pair's 2D Euclidean copper separation
+    (a strict lower bound on 3D surface creepage) must not exceed the reported actual
+    distance or rule threshold."""
+    if not creepage_measurements_match(exp_desc, got_desc):
+        return False
+    if len(exp_items) != 2 or len(got_items) != 2:
+        return False
+    board = ctx.select_board(source_name)
+    if board is None:
+        return False
+    k0 = resolve_board_item(*got_items[0], "creepage", board)
+    k1 = resolve_board_item(*got_items[1], "creepage", board)
+    if k0 is None or k1 is None or k0 == k1:
+        return False
+    prims0 = _board_copper_prims(k0, board)
+    prims1 = _board_copper_prims(k1, board)
+    if prims0 is None or prims1 is None:
+        return False
+    e_min, _, _ = parse_creepage_measurements(exp_desc)
+    _, g_act, _ = parse_creepage_measurements(got_desc)
+    bounds = [b for b in (e_min, g_act) if b is not None]
+    if not bounds:
+        return False
+    d_min = _copper_items_min_dist(prims0, prims1)
+    return d_min <= min(bounds) + 0.02
+
+
+def uuid_conflicts_with_board(
+    desc: str,
+    x_mm: float,
+    y_mm: float,
+    uid: str | None,
+    vtype: str,
+    ctx: ReportContext,
+    source_name: str | None = None,
+) -> bool:
+    """Return True if `uid` belongs to a known board item in `ctx` that does NOT match
+    `(desc, x_mm, y_mm)` (rejects stealing another board item's UUID on unchanged items)."""
+    if uid is None or vtype == "power_pin_not_driven":
+        return False
+    board = ctx.select_board(source_name)
+    if board is None:
+        return False
+    uid_low = uid.lower()
+    if uid_low not in board.known_uuids():
+        return False
+    return resolve_board_item(desc, x_mm, y_mm, uid_low, vtype, board) is None
 
 
 def item_matches_report_context(

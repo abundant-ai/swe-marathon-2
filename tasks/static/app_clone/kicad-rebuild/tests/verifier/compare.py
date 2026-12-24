@@ -39,10 +39,13 @@ from .normalise import (
     _text_violation_type,
     build_report_context,
     canonical,
+    creepage_measurements_match,
+    creepage_pair_matches,
     item_matches_report_context,
     normalise,
     solder_mask_bridge_matches,
     unconnected_components_match,
+    uuid_conflicts_with_board,
 )
 
 PLOTS = {".svg": "svg", ".pdf": "pdf", ".ps": "ps"}
@@ -288,22 +291,58 @@ def _json_violation_items_mm(
     return out
 
 
-def _json_group_uuids_consistent(evs: list[dict], gvs: list[dict]) -> bool:
+def _json_group_uuids_consistent(
+    evs: list[dict],
+    gvs: list[dict],
+    unit_scale: float = 1.0,
+    get_ctx=None,
+    source_name: str | None = None,
+) -> bool:
     """Verify that any non-nil JSON UUID shared between `evs` and `gvs` remains bound to
-    the exact same `(pos, description)` item (prevents swapping UUIDs on unchanged items)."""
+    the exact same `(pos, description)` item, and that any changed UUID does not steal a
+    different known board item's UUID from the trusted source context."""
     exp_by_uid: dict[str, set[tuple]] = collections.defaultdict(set)
+    exp_uids_by_key: dict[tuple, set[str]] = collections.defaultdict(set)
     for ev in evs:
         for it in ev.get("items", []):
             key_t, _, _, uid, _ = _json_item_intact_info(it)
             if uid is not None:
                 exp_by_uid[uid].add(key_t)
-    if not exp_by_uid:
-        return True
+                exp_uids_by_key[key_t].add(uid)
+    ctx = None
+    ctx_loaded = False
+    vtype = evs[0].get("type", "") if evs else ""
     for gv in gvs:
         for it in gv.get("items", []):
-            key_t, _, _, uid, _ = _json_item_intact_info(it)
-            if uid is not None and uid in exp_by_uid and key_t not in exp_by_uid[uid]:
+            key_t, x_val, y_val, uid, desc = _json_item_intact_info(it)
+            if uid is None:
+                continue
+            if uid in exp_by_uid and key_t not in exp_by_uid[uid]:
                 return False
+            if (
+                get_ctx is not None
+                and uid not in exp_uids_by_key.get(key_t, ())
+                and x_val is not None
+                and y_val is not None
+                and desc is not None
+            ):
+                if not ctx_loaded:
+                    ctx = get_ctx()
+                    ctx_loaded = True
+                if (
+                    ctx is not None
+                    and not ctx.is_empty()
+                    and uuid_conflicts_with_board(
+                        desc,
+                        x_val * unit_scale,
+                        y_val * unit_scale,
+                        uid,
+                        vtype,
+                        ctx,
+                        source_name=source_name,
+                    )
+                ):
+                    return False
     return True
 
 
@@ -314,26 +353,76 @@ def _json_violation_matches(
     get_ctx,
     source_name: str | None = None,
 ) -> bool:
+    vtype = ve["type"]
+    ve_desc = ve.get("description") if isinstance(ve.get("description"), str) else ""
+    vg_desc = vg.get("description") if isinstance(vg.get("description"), str) else ""
+    if vtype == "creepage" and not creepage_measurements_match(ve_desc, vg_desc):
+        return False
     e_info = [_json_item_intact_info(it) for it in ve["items"]]
     g_info = [_json_item_intact_info(it) for it in vg["items"]]
     exp_by_uid: dict[str, tuple] = {}
+    exp_uids_by_key: dict[tuple, set[str]] = collections.defaultdict(set)
     for key_t, _, _, uid, _ in e_info:
         if uid is not None:
             exp_by_uid[uid] = key_t
+            exp_uids_by_key[key_t].add(uid)
     for key_t, _, _, uid, _ in g_info:
         if uid is not None and uid in exp_by_uid and exp_by_uid[uid] != key_t:
             return False
     e_keys = sorted(info[0] for info in e_info)
     g_keys = sorted(info[0] for info in g_info)
     if e_keys == g_keys:
+        ctx = None
+        ctx_loaded = False
+        for key_t, x_val, y_val, uid, desc in g_info:
+            if (
+                uid is not None
+                and uid not in exp_uids_by_key.get(key_t, ())
+                and x_val is not None
+                and y_val is not None
+                and desc is not None
+            ):
+                if not ctx_loaded:
+                    ctx = get_ctx()
+                    ctx_loaded = True
+                if (
+                    ctx is not None
+                    and not ctx.is_empty()
+                    and uuid_conflicts_with_board(
+                        desc,
+                        x_val * unit_scale,
+                        y_val * unit_scale,
+                        uid,
+                        vtype,
+                        ctx,
+                        source_name=source_name,
+                    )
+                ):
+                    return False
         return True
     ctx = get_ctx()
     if ctx is None or ctx.is_empty():
         return False
     e_key_set = set(e_keys)
-    vtype = ve["type"]
     for key_t, x_val, y_val, uid, desc in g_info:
         if key_t in e_key_set:
+            if (
+                uid is not None
+                and uid not in exp_uids_by_key.get(key_t, ())
+                and x_val is not None
+                and y_val is not None
+                and desc is not None
+                and uuid_conflicts_with_board(
+                    desc,
+                    x_val * unit_scale,
+                    y_val * unit_scale,
+                    uid,
+                    vtype,
+                    ctx,
+                    source_name=source_name,
+                )
+            ):
+                return False
             continue
         if x_val is None or y_val is None or desc is None:
             return False
@@ -347,14 +436,22 @@ def _json_violation_matches(
             source_name=source_name,
         ):
             return False
+    if vtype == "creepage":
+        e_items = _json_violation_items_mm(ve, unit_scale)
+        g_items = _json_violation_items_mm(vg, unit_scale)
+        if e_items is None or g_items is None:
+            return False
+        if not creepage_pair_matches(
+            e_items, g_items, ve_desc, vg_desc, ctx, source_name=source_name
+        ):
+            return False
     if vtype in BRIDGE_VIOLATIONS:
         e_items = _json_violation_items_mm(ve, unit_scale)
         g_items = _json_violation_items_mm(vg, unit_scale)
         if e_items is None or g_items is None:
             return False
-        vdesc = ve.get("description") if isinstance(ve.get("description"), str) else ""
         if not solder_mask_bridge_matches(
-            e_items, g_items, vdesc, ctx, source_name=source_name
+            e_items, g_items, ve_desc, ctx, source_name=source_name
         ):
             return False
     return True
@@ -434,9 +531,19 @@ def _compare_json_violation_list(
         evs, gvs = exp_nd[sk], got_nd[sk]
         if len(evs) != len(gvs):
             return f"{path}: {len(evs)} violations expected, got {len(gvs)}"
-        if sorted(_json_violation_intact_key(v) for v in evs) == sorted(
-            _json_violation_intact_key(v) for v in gvs
-        ) and _json_group_uuids_consistent(evs, gvs):
+        vtype = evs[0].get("type", "")
+        if (
+            sorted(_json_violation_intact_key(v) for v in evs)
+            == sorted(_json_violation_intact_key(v) for v in gvs)
+            and (
+                vtype != "creepage"
+                or sorted(str(v.get("description", "")) for v in evs)
+                == sorted(str(v.get("description", "")) for v in gvs)
+            )
+            and _json_group_uuids_consistent(
+                evs, gvs, unit_scale, get_ctx, source_name=source_name
+            )
+        ):
             continue
         if len(evs) == 1:
             if not _json_violation_matches(
@@ -659,6 +766,10 @@ def _text_block_matches(
     get_ctx,
     source_name: str | None = None,
 ) -> bool:
+    e_head = be[0][0] if be[0] else ""
+    g_head = bg[0][0] if bg[0] else ""
+    if vtype == "creepage" and not creepage_measurements_match(e_head, g_head):
+        return False
     e_info = [_parse_text_item_intact(line) for line in be[1]]
     g_info = [_parse_text_item_intact(line) for line in bg[1]]
     e_keys = sorted(info[0] for info in e_info)
@@ -680,14 +791,22 @@ def _text_block_matches(
             desc, x_val * sx, y_val * sy, None, vtype, ctx, source_name=source_name
         ):
             return False
+    if vtype == "creepage":
+        e_items = _text_block_items_mm(be[1])
+        g_items = _text_block_items_mm(bg[1])
+        if e_items is None or g_items is None:
+            return False
+        if not creepage_pair_matches(
+            e_items, g_items, e_head, g_head, ctx, source_name=source_name
+        ):
+            return False
     if vtype in BRIDGE_VIOLATIONS:
         e_items = _text_block_items_mm(be[1])
         g_items = _text_block_items_mm(bg[1])
         if e_items is None or g_items is None:
             return False
-        vdesc = be[0][0] if be[0] else ""
         if not solder_mask_bridge_matches(
-            e_items, g_items, vdesc, ctx, source_name=source_name
+            e_items, g_items, e_head, ctx, source_name=source_name
         ):
             return False
     return True
@@ -754,6 +873,9 @@ def compare_drc_erc_text(
                 return f"line {line_no}: {len(ebs)} violations expected, got {len(gbs)}"
             if sorted(_text_block_intact_key(b[1]) for b in ebs) == sorted(
                 _text_block_intact_key(b[1]) for b in gbs
+            ) and (
+                vtype != "creepage"
+                or sorted(b[0] for b in ebs) == sorted(b[0] for b in gbs)
             ):
                 continue
             if len(ebs) == 1:

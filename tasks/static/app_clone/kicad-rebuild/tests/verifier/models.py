@@ -1716,16 +1716,26 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
 
 def _pdf_has_3d(objects: dict[tuple[int, int], object]) -> bool:
     """True if the parsed PDF contains a 3D model stream (/U3D, /PRC, /Type /3D) or 3D annot."""
-    for v in objects.values():
+    stack: list[object] = list(objects.values())
+    budget = _PDF_MAX_NODES
+    while stack and budget > 0:
+        v = stack.pop()
+        budget -= 1
         d = v.info if isinstance(v, _PdfStream) else v if isinstance(v, dict) else None
-        if not d:
-            continue
-        t = d.get("/Type")
-        st = d.get("/Subtype")
-        if isinstance(t, _PdfName) and t.value == "/3D":
-            return True
-        if isinstance(st, _PdfName) and st.value in ("/U3D", "/PRC", "/3D"):
-            return True
+        if d is not None:
+            t = d.get("/Type")
+            st = d.get("/Subtype")
+            if isinstance(t, _PdfName) and t.value == "/3D":
+                return True
+            if isinstance(st, _PdfName) and st.value in ("/U3D", "/PRC", "/3D"):
+                return True
+            for sub in d.values():
+                if isinstance(sub, (dict, list, _PdfStream)):
+                    stack.append(sub)
+        elif isinstance(v, list):
+            for sub in v:
+                if isinstance(sub, (dict, list, _PdfStream)):
+                    stack.append(sub)
     return False
 
 
@@ -1939,11 +1949,9 @@ def _canonical_pdf_doc(data: bytes) -> dict:
 def is_3d_pdf(data: bytes) -> bool:
     if data[:5] != b"%PDF-":
         return False
-    if b"/U3D" in data or b"/3D" in data or b"/PRC" in data:
-        return True
     try:
-        objects, _ = _parse_pdf(data)
-        return _pdf_has_3d(objects)
+        objects, trailer = _parse_pdf(data)
+        return "/Root" in trailer and _pdf_has_3d(objects)
     except _PdfParseError:
         return False
 
