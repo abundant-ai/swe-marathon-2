@@ -2435,8 +2435,11 @@ MOD_FEATURE_MIN_COMP = (
 MOD_FEATURE_MIN_TOTAL = (
     400  # minimum total coherent pixels across large smoothed components
 )
+THIN_FEATURE_CONTRAST = (
+    16.0  # native-resolution 2-px shift-tolerant moderate-contrast stroke threshold
+)
 THIN_FEATURE_MIN_COMP = (
-    4  # minimum 8-connected component size for native 1-2px moderate-contrast traces
+    3  # minimum 8-connected component size for native 1-2px moderate-contrast traces
 )
 THIN_FEATURE_MIN_TOTAL = (
     300  # minimum total coherent pixels for native thin moderate-contrast traces
@@ -2869,11 +2872,12 @@ def compare_image(eb: bytes, gb: bytes) -> str | None:
                     )
 
     # Bidirectional native-resolution connected moderate-contrast stroke check: catches
-    # thin (1.0-1.5 px) copper traces at compact render sizes (e.g. 480x270) whose single-
-    # pixel contrast (~35 levels) is attenuated below MOD_FEATURE_CONTRAST by 3x3 smoothing.
-    # Taking the minimum L-inf diff over a 5x5 (2 px) shift window is immune to independent
-    # +/-8 ray-tracer noise and 1-2 px AA/subpixel shifts while preserving full 1 px contrast.
-    raw_mod_bad = diff.max(axis=-1) > MOD_FEATURE_CONTRAST
+    # thin (1.0-1.5 px) and short pad-to-pad copper traces at compact render sizes
+    # (e.g. 480x270) even right next to unchanged high-contrast pads or under independent
+    # +/-8 ray-tracer noise. Taking the minimum L-inf diff over a 5x5 (2 px) shift window
+    # stays near zero for 1-2 px AA/subpixel shifts, BOX vs LANCZOS AA, and independent
+    # +/-8 noise while preserving full 1 px trace contrast without requiring flat pad margins.
+    raw_mod_bad = diff.max(axis=-1) > THIN_FEATURE_CONTRAST
     if int(raw_mod_bad.sum()) >= THIN_FEATURE_MIN_TOTAL:
         rys, rxs = np.nonzero(raw_mod_bad)
         rpa = np.pad(comp_a, ((2, 2), (2, 2), (0, 0)), mode="edge")
@@ -2885,15 +2889,37 @@ def compare_image(eb: bytes, gb: bytes) -> str | None:
         rpx = rxs[:, None] + dx
         rpatch_a = rpa[rpy, rpx]
         rpatch_b = rpb[rpy, rpx]
-        for is_missing_dir, center, other_patch in (
-            (True, comp_a[rys, rxs][:, None, :], rpatch_b),
-            (False, comp_b[rys, rxs][:, None, :], rpatch_a),
+        inner_3x3 = [r * 5 + c for r in (1, 2, 3) for c in (1, 2, 3)]
+        row_idx = np.arange(rys.size)
+        for is_missing_dir, center_arr, other_patch in (
+            (True, comp_a[rys, rxs], rpatch_b),
+            (False, comp_b[rys, rxs], rpatch_a),
         ):
-            min_diff_2px = np.abs(center - other_patch).max(axis=-1).min(axis=-1)
-            std_other = other_patch.std(axis=1).max(axis=-1)
-            is_thin = (min_diff_2px > MOD_FEATURE_CONTRAST) & (
-                std_other <= MOD_FLAT_STD
+            min_diff_2px = (
+                np.abs(center_arr[:, None, :] - other_patch).max(axis=-1).min(axis=-1)
             )
+            # Also project onto the 1D AA edge segment [darkest, brightest] in the 3x3
+            # neighborhood of `other` (with [-0.12, 1.12] Lanczos-3 lobe headroom) so
+            # BOX vs LANCZOS ringing on sharp board/pad borders never triggers falsely
+            # while omitted/added copper traces remain far off the background color.
+            o3 = other_patch[:, inner_3x3, :]
+            lum = o3.sum(axis=-1)
+            p_lo = o3[row_idx, np.argmin(lum, axis=1)]
+            p_hi = o3[row_idx, np.argmax(lum, axis=1)]
+            seg = p_hi - p_lo
+            seg_n2 = (seg * seg).sum(axis=-1, keepdims=True)
+            t = np.where(
+                seg_n2 > 1e-3,
+                np.clip(
+                    ((center_arr - p_lo) * seg).sum(axis=-1, keepdims=True)
+                    / np.maximum(seg_n2, 1e-3),
+                    -0.12,
+                    1.12,
+                ),
+                0.0,
+            )
+            seg_dist = np.abs(center_arr - (p_lo + t * seg)).max(axis=-1)
+            is_thin = np.minimum(min_diff_2px, seg_dist) > THIN_FEATURE_CONTRAST
             if int(is_thin.sum()) >= THIN_FEATURE_MIN_TOTAL:
                 thin_mask = np.zeros((h, w), dtype=bool)
                 thin_mask[rys[is_thin], rxs[is_thin]] = True
@@ -2902,10 +2928,10 @@ def compare_image(eb: bytes, gb: bytes) -> str | None:
                     if is_missing_dir:
                         return (
                             f"image missing coherent thin moderate-contrast features "
-                            f"({n_thin} pixels flat in candidate)"
+                            f"({n_thin} pixels unmatched within 2 px)"
                         )
                     return (
                         f"image has extra coherent thin moderate-contrast features "
-                        f"({n_thin} pixels flat in reference)"
+                        f"({n_thin} pixels unmatched within 2 px)"
                     )
     return None

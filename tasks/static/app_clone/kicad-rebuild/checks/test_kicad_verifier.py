@@ -11625,3 +11625,94 @@ def test_aud006_ipc2581_history_record_timestamps_normalised(tmp_path: Path):
     assert (
         C.compare_file(z_ref, str(z_bad), "out/board.zip", "/ref", "/got") is not None
     )
+
+
+def test_aud005_dense_pad_pitch_and_subpixel_noisy_1px_traces_rejected():
+    """AUD-005 (Probes #9, #14, #7): Dense short pad-to-pad connections at 9-14 px pitch
+    (2px and 3px wide, 480x270, 4x Lanczos) and 36 long 1px traces under independent ±8
+    noise across all 4 subpixel alignments (0, 0.25, 0.5, 0.75 px) MUST FAIL in both
+    directions, while BOX vs LANCZOS AA, ±8 noise, and 1-px trace shifts MUST PASS."""
+    from PIL import Image, ImageDraw
+
+    def _to_png(im: Image.Image) -> bytes:
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        return buf.getvalue()
+
+    # 1. Probes #9 & #14: dense pad arrays at 9-14 px pitch with 2px & 3px connections
+    for pitch, lw in ((9, 8), (11, 8), (11, 12), (14, 8)):
+        step = pitch * 4
+        imgs = []
+        for has_traces in (False, True):
+            im = Image.new("RGB", (1920, 1080), "white")
+            d = ImageDraw.Draw(im)
+            d.rectangle((100, 100, 1820, 980), "#12432c")
+            for x in range(160, 1760, step):
+                for y in range(160, 920, step * 2):
+                    if has_traces:
+                        d.line(((x, y), (x, y + step)), "#28662c", lw)
+                    for v in (y, y + step):
+                        d.ellipse((x - 9, v - 9, x + 9, v + 9), "gold")
+            imgs.append(im.resize((480, 270), Image.Resampling.LANCZOS))
+        p0, p1 = _to_png(imgs[0]), _to_png(imgs[1])
+        assert M.compare_image(p1, p0) is not None
+        assert M.compare_image(p0, p1) is not None
+        if (pitch, lw) == (11, 8):
+            # BOX vs LANCZOS AA on the same dense 333-pad board MUST PASS.
+            im_full = Image.new("RGB", (1920, 1080), "white")
+            df = ImageDraw.Draw(im_full)
+            df.rectangle((100, 100, 1820, 980), "#12432c")
+            for x in range(160, 1760, step):
+                for y in range(160, 920, step * 2):
+                    df.line(((x, y), (x, y + step)), "#28662c", lw)
+                    for v in (y, y + step):
+                        df.ellipse((x - 9, v - 9, x + 9, v + 9), "gold")
+            p_box = _to_png(im_full.resize((480, 270), Image.Resampling.BOX))
+            assert M.compare_image(p1, p_box) is None
+
+    # 2. Probe #7: 36 long 1px traces under independent ±8 noise across all 4 subpixel phases
+    for dx_sub in (0, 1, 2, 3):
+        arrs = []
+        for has_traces in (False, True):
+            im = Image.new("RGB", (1920, 1080), "white")
+            d = ImageDraw.Draw(im)
+            d.rectangle((112, 112, 1808, 968), "#12432c")
+            for i in range(36):
+                x = (55 + i * 10) * 4 + dx_sub
+                if has_traces:
+                    d.line(
+                        ((x, 180), (x, 440), (x + 60, 520), (x + 60, 900)),
+                        "#28662c",
+                        4,
+                    )
+                for u, v in ((x, 180), (x + 60, 900)):
+                    d.ellipse((u - 16, v - 16, u + 16, v + 16), "gold")
+            arrs.append(
+                np.asarray(im.resize((480, 270), Image.Resampling.LANCZOS), np.int16)
+            )
+        r1, r2 = np.random.default_rng(11), np.random.default_rng(22)
+        n1 = _to_png(
+            Image.fromarray(
+                np.clip(
+                    arrs[1] + r1.integers(-8, 9, size=arrs[1].shape), 0, 255
+                ).astype(np.uint8)
+            )
+        )
+        n0 = _to_png(
+            Image.fromarray(
+                np.clip(
+                    arrs[0] + r2.integers(-8, 9, size=arrs[0].shape), 0, 255
+                ).astype(np.uint8)
+            )
+        )
+        assert M.compare_image(n1, n0) is not None
+        assert M.compare_image(n0, n1) is not None
+        # Identical artwork with independent ±8 noise MUST PASS.
+        n1_b = _to_png(
+            Image.fromarray(
+                np.clip(
+                    arrs[1] + r2.integers(-8, 9, size=arrs[1].shape), 0, 255
+                ).astype(np.uint8)
+            )
+        )
+        assert M.compare_image(n1, n1_b) is None
