@@ -94,7 +94,7 @@ weight = 0.166667
 [[criterion]]
 id = "open_surface_data.3"
 description = """
-[Opening heightmap DAT and JSON data files through `File > Open`. Setup: Same session with `sample_data.json` in `/cua/sub` and `/cua/ref`.] Opening `sample_data.json` via `File > Open` creates a new untitled tab containing the matching `data = import("...sample_data.json");` statement in both (`/cua/bin/show clip`); appending `echo(data.name, data.count, data.dimensions[0]);` to that tab and pressing `F5` evaluates the imported JSON data without error and prints the exact same `ECHO: "bracket-alpha", 7, 42` line in the console (`/cua/bin/show clip-tail 10`).
+[Opening heightmap DAT and JSON data files through `File > Open`. Setup: Same session with `sample_data.json` in `/cua/sub` and `/cua/ref`.] Opening `sample_data.json` via `File > Open` matches the reference's tab reuse or creation behavior given the same preceding state (reusing the clean unmodified untitled DAT tab, or creating a new untitled tab if modified) and populates the active tab with the matching `data = import("...sample_data.json");` statement in both (`/cua/bin/show clip`); appending `echo(data.name, data.count, data.dimensions[0]);` to that tab and pressing `F5` evaluates the imported JSON data without error and prints the exact same `ECHO: "bracket-alpha", 7, 42` line in the console (`/cua/bin/show clip-tail 10`).
 """
 type = "binary"
 weight = 0.166667

@@ -482,7 +482,7 @@ def main():
     ap.add_argument("--openscad", default="/opt/openscad/bin/openscad")
     ap.add_argument("--gen", required=True)
     ap.add_argument("--display", default=":99")
-    ap.add_argument("--uid", type=int, default=0)
+    ap.add_argument("--uid", type=int, default=None)
     args = ap.parse_args()
     s = SESSIONS.get(args.session) or LIVE_SESSIONS[args.session]
     out = os.path.abspath(args.outdir)
@@ -573,7 +573,11 @@ def main():
         "XDG_RUNTIME_DIR": f"{home}/.cache",
     }
     run_as = (
-        (args.uid or int(os.environ.get("OPENSCAD_RUN_AS", "0")))
+        (
+            args.uid
+            if args.uid is not None
+            else int(os.environ.get("OPENSCAD_RUN_AS", "0"))
+        )
         if os.geteuid() == 0
         else 0
     )

@@ -389,11 +389,13 @@ def _run_driver_once(session, binary, out_dir, gen_dir, display, uid=0):
         gen_dir,
         "--display",
         display,
+        "--uid",
+        str(uid),
     ]
-    if uid:
-        cmd += ["--uid", str(uid)]
+    env = dict(os.environ, OPENSCAD_RUN_AS=str(uid))
     p = subprocess.Popen(
         cmd,
+        env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,

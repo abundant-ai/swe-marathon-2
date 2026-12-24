@@ -54,7 +54,7 @@ weight = 0.166667
 [[criterion]]
 id = "completion.3"
 description = """
-[Editor built-in and user-symbol autocomplete. Setup: Same tab with caret immediately after `peg_`.] Pressing `Ctrl+Space` again, accepting the user module suggestion (`peg_post`), completing the call `(peg_height(3));`, and verifying the resulting editor text with `/cua/bin/show clip-raw` produces exact matching source in both; pressing `F5` compiles cleanly and renders the matching cylinder preview with identical console output (`/cua/bin/show clip-tail 10`).
+[Editor built-in and user-symbol autocomplete. Setup: Same tab; after the `Ctrl+A`/`Ctrl+C` capture in `completion.2`, press `Ctrl+End` in both editors to collapse the selection and place the caret immediately after `peg_`.] Pressing `Ctrl+Space` again, accepting the user module suggestion (`peg_post`), completing the call `(peg_height(3));`, and verifying the resulting editor text with `/cua/bin/show clip-raw` produces exact matching source in both; pressing `F5` compiles cleanly and renders the matching cylinder preview with identical console output (`/cua/bin/show clip-tail 10`).
 """
 type = "binary"
 weight = 0.166667

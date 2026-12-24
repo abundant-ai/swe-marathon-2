@@ -15,7 +15,7 @@ max_turns = 75
 [[criterion]]
 id = "widescreen.1"
 description = """
-[Complete 1280x800 wide-screen GUI shell, dock and dialog layout. Setup: Open `enclosure.scad` in both programs via `/cua/bin/run-submission-wide` and `/cua/bin/run-reference-wide`, sized to `1280x800` at `(0, 0)`, confirmed via `/cua/bin/show titles`.] After pressing `F5` on `enclosure.scad` in both programs, capture unobscured full `1280x800` screenshots of REFERENCE (`/cua/bin/raise-wide REFERENCE`) and SUBMISSION (`/cua/bin/raise-wide SUBMISSION`): the complete wide-screen shell matches the reference's visual appearance and placement — menu bar, Editor dock with full unclipped editor toolbar and syntax-highlighted source, 3D viewport with full unclipped 3D view toolbar and rendered enclosure preview, Console dock with matching output (`/cua/bin/show clip-tail 15`), and full unclipped status bar showing translate, rotate, distance, fov, and version text in the same places.
+[Complete 1280x800 wide-screen GUI shell, dock and dialog layout. Setup: Open `enclosure.scad` in both programs via `/cua/bin/run-submission-wide` and `/cua/bin/run-reference-wide`, sized to `1280x800` at `(0, 0)`, confirmed via `/cua/bin/show titles` (read the printed geometry lines directly).] After pressing `F5` on `enclosure.scad` in both programs, capture unobscured full `1280x800` screenshots of REFERENCE (`/cua/bin/raise-wide REFERENCE`) and SUBMISSION (`/cua/bin/raise-wide SUBMISSION`): the complete wide-screen shell matches the reference's visual appearance, pane proportions, and placement — menu bar, Editor dock with its editor toolbar and syntax-highlighted source, 3D viewport with its 3D view toolbar (matching the reference's visible buttons and any `»` overflow behavior at `1280x800`) and rendered enclosure preview, Console dock with matching output (`/cua/bin/show clip-tail 15`), and status bar showing translate, rotate, distance, fov, and version text in the same places and visibility as the reference.
 """
 type = "binary"
 weight = 0.350000
@@ -23,7 +23,7 @@ weight = 0.350000
 [[criterion]]
 id = "widescreen.2"
 description = """
-[Complete 1280x800 wide-screen GUI shell, dock and dialog layout. Setup: Continuing on `enclosure.scad` at `1280x800` in both programs.] Open the Customizer dock (`Window > Customizer`) alongside the Editor, 3D viewport, and Console in both programs, and capture unobscured full `1280x800` screenshots of REFERENCE and SUBMISSION: all four docks/panes (Editor, 3D viewport, Console, Customizer with its Box/Lid/Vents/Label parameter groups) are arranged, proportioned, and legible like the reference without overlapping, clipped, or missing controls.
+[Complete 1280x800 wide-screen GUI shell, dock and dialog layout. Setup: Continuing on `enclosure.scad` at `1280x800` in both programs.] Open the Customizer dock (`Window > Customizer`) alongside the Editor, 3D viewport, and Console in both programs, and capture unobscured full `1280x800` screenshots of REFERENCE and SUBMISSION: all four docks/panes (Editor, 3D viewport, Console, Customizer with its Box/Lid/Vents/Label parameter groups) match the reference's arrangement, pane proportions, toolbar overflow behavior, and readability at `1280x800` without unexpected overlapping or missing controls relative to the reference.
 """
 type = "binary"
 weight = 0.325000
@@ -31,7 +31,7 @@ weight = 0.325000
 [[criterion]]
 id = "widescreen.3"
 description = """
-[Complete 1280x800 wide-screen GUI shell, dock and dialog layout. Setup: Continuing at `1280x800` in both programs.] Open `Edit > Preferences` in both programs (keep the dialog visible over the `1280x800` main window), and capture unobscured full `1280x800` screenshots of REFERENCE and SUBMISSION (plus `/cua/bin/show titles`): the Preferences dialog layout, category sidebar, active page controls, and proportions over the wide-screen shell match the reference; pressing `Escape` closes the dialog cleanly in both.
+[Complete 1280x800 wide-screen GUI shell, dock and dialog layout. Setup: Continuing at `1280x800` in both programs.] Open `Edit > Preferences` in both programs (keep the dialog visible over the `1280x800` main window), and capture initial-placement unobscured full `1280x800` screenshots of REFERENCE and SUBMISSION plus `/cua/bin/show titles` (read the printed geometry lines directly, since Preferences may be taller than `800`px): the Preferences dialog's initial placement, geometry, horizontal category strip across the top, active page controls, and initially visible extent over the wide-screen shell match the reference (matched `windowmove` actions may be used after capturing initial placement if inspecting lower controls); pressing `Escape` closes the dialog cleanly in both (`/cua/bin/show titles` confirms only the main window remains).
 """
 type = "binary"
 weight = 0.325000

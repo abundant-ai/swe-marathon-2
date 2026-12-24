@@ -42,6 +42,16 @@ def _load_show():
 
 
 show = _load_show()
+HAS_TRIMESH = importlib.util.find_spec("trimesh") is not None
+
+
+@pytest.fixture(autouse=True)
+def _allow_show_reads_on_root_tmp_path(monkeypatch):
+    """When pytest runs as root (e.g. inside Docker preflight), tmp_path sits under 0700
+    /tmp/pytest-of-root which UID 10001 cannot traverse. Bypass privilege-dropping inside
+    _run_as_submission for unit tests without altering show.SUB_UID or production show.py."""
+    if os.geteuid() == 0:
+        monkeypatch.setattr(show, "_run_as_submission", lambda fn, *args: fn(*args))
 
 
 def _make_png(
@@ -880,27 +890,30 @@ def test_source_screening_and_clean_room_partial_control(tmp_path: Path) -> None
     (sub / "src" / "main.cpp").write_text(src_cpp.read_text())
     rej, deleted = source.prepare_source(sub)
     assert rej is None and deleted == 0 and not source.is_reference(sub)
-    bin_path = sub / "openscad"
-    subprocess.run(
-        [
-            "c++",
-            "-O2",
-            "-std=c++17",
-            str(sub / "src" / "main.cpp"),
-            "-o",
-            str(bin_path),
-        ],
-        check=True,
-    )
-    p = subprocess.run(
-        [str(bin_path), "--version"], capture_output=True, text=True, check=True
-    )
-    assert "2026.11-RC1" in p.stderr
-    scad = sub / "test.scad"
-    scad.write_text('echo("hi", 42);\n')
-    out_echo = sub / "out.echo"
-    subprocess.run([str(bin_path), str(scad), "-o", str(out_echo)], check=True)
-    assert out_echo.read_text().strip() == 'ECHO: "hi", 42'
+    import shutil
+
+    if shutil.which("c++") is not None:
+        bin_path = sub / "openscad"
+        subprocess.run(
+            [
+                "c++",
+                "-O2",
+                "-std=c++17",
+                str(sub / "src" / "main.cpp"),
+                "-o",
+                str(bin_path),
+            ],
+            check=True,
+        )
+        p = subprocess.run(
+            [str(bin_path), "--version"], capture_output=True, text=True, check=True
+        )
+        assert "2026.11-RC1" in p.stderr
+        scad = sub / "test.scad"
+        scad.write_text('echo("hi", 42);\n')
+        out_echo = sub / "out.echo"
+        subprocess.run([str(bin_path), str(scad), "-o", str(out_echo)], check=True)
+        assert out_echo.read_text().strip() == 'ECHO: "hi", 42'
 
 
 # ------------------------------------------------------------------ Dockerfile & solve.sh build-jobs script
@@ -3668,6 +3681,7 @@ def test_r5_replay_live_gold_security_and_debug_dismiss(
     sub_base_modes: list[int] = []
     orig_chown_tree = replay.chown_tree
     orig_run_bounded = replay._run_bounded
+    orig_read_files = replay.safeio.read_files
 
     def trace_chown_tree(path, uid=None):
         events.append(("chown_tree", str(path)))
@@ -3682,8 +3696,12 @@ def test_r5_replay_live_gold_security_and_debug_dismiss(
             seen_cwds.append(str(cwd))
         return orig_run_bounded(argv, cwd=cwd, env=env, as_sub=False, uid=0, **kw)
 
+    def trace_read_files(paths, uid=0, **kw):
+        return orig_read_files(paths, uid=0, **kw)
+
     monkeypatch.setattr(replay, "chown_tree", trace_chown_tree)
     monkeypatch.setattr(replay, "_run_bounded", trace_run_bounded)
+    monkeypatch.setattr(replay.safeio, "read_files", trace_read_files)
     chown_calls.clear()
 
     cand_del = tmp_path / "cand_del.sh"
@@ -3730,6 +3748,7 @@ def test_r5_replay_live_gold_security_and_debug_dismiss(
     # 3. check_debug rejects trivial fake / dismissal stderr (--debug ignored, debug disabled, bare "ok")
     monkeypatch.setattr(replay, "chown_tree", orig_chown_tree)
     monkeypatch.setattr(replay, "_run_bounded", orig_run_bounded)
+    monkeypatch.setattr(replay.safeio, "read_files", orig_read_files)
     for tag, fake_msg in (
         ("ignored", "--debug ignored"),
         ("warn_ignored", "WARNING: --debug all is ignored"),
@@ -7404,38 +7423,44 @@ def test_v4_aud14_unstable_file_still_requires_existence_and_semantics(
     assert res_noop[0]["ok"] is False
     assert res_noop[0]["checks"][f"file:{f_stl}"] == [False, "missing"]
 
-    # 2. Candidate writing garbage into x.stl MUST FAIL semantic STL check
-    junk_bin = tmp_path / "junk.sh"
-    junk_bin.write_text(
-        '#!/bin/sh\nwhile [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac; done\n'
-        'printf "not an stl\\n" > "$out"\nexit 0\n',
-        encoding="utf-8",
-    )
-    junk_bin.chmod(0o755)
-    res_junk = replay.run_case(
-        case_stl, str(rec), types.SimpleNamespace(candidate=str(junk_bin)), str(master)
-    )
-    assert res_junk[0]["ok"] is False
-    assert res_junk[0]["checks"][f"file:{f_stl}"][0] is False
+    # 2 & 3. Semantic STL checks (require trimesh when comparing reordered/invalid binary STL)
+    if HAS_TRIMESH:
+        junk_bin = tmp_path / "junk.sh"
+        junk_bin.write_text(
+            '#!/bin/sh\nwhile [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac; done\n'
+            'printf "not an stl\\n" > "$out"\nexit 0\n',
+            encoding="utf-8",
+        )
+        junk_bin.chmod(0o755)
+        res_junk = replay.run_case(
+            case_stl,
+            str(rec),
+            types.SimpleNamespace(candidate=str(junk_bin)),
+            str(master),
+        )
+        assert res_junk[0]["ok"] is False
+        assert res_junk[0]["checks"][f"file:{f_stl}"][0] is False
 
-    # 3. Candidate writing valid equivalent STL (different facet ordering) PASSES
-    reordered = bytearray(cube_stl[:84])
-    facets = [cube_stl[84 + 50 * i : 84 + 50 * (i + 1)] for i in range(12)]
-    for fc in reversed(facets):
-        reordered.extend(fc)
-    reordered_path = tmp_path / "reordered.stl"
-    reordered_path.write_bytes(bytes(reordered))
-    ok_bin = tmp_path / "ok_stl.sh"
-    ok_bin.write_text(
-        f'#!/bin/sh\nwhile [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac; done\n'
-        f'cp "{reordered_path}" "$out"\nexit 0\n',
-        encoding="utf-8",
-    )
-    ok_bin.chmod(0o755)
-    res_ok = replay.run_case(
-        case_stl, str(rec), types.SimpleNamespace(candidate=str(ok_bin)), str(master)
-    )
-    assert res_ok[0]["ok"] is True, res_ok[0]["checks"]
+        reordered = bytearray(cube_stl[:84])
+        facets = [cube_stl[84 + 50 * i : 84 + 50 * (i + 1)] for i in range(12)]
+        for fc in reversed(facets):
+            reordered.extend(fc)
+        reordered_path = tmp_path / "reordered.stl"
+        reordered_path.write_bytes(bytes(reordered))
+        ok_bin = tmp_path / "ok_stl.sh"
+        ok_bin.write_text(
+            f'#!/bin/sh\nwhile [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac; done\n'
+            f'cp "{reordered_path}" "$out"\nexit 0\n',
+            encoding="utf-8",
+        )
+        ok_bin.chmod(0o755)
+        res_ok = replay.run_case(
+            case_stl,
+            str(rec),
+            types.SimpleNamespace(candidate=str(ok_bin)),
+            str(master),
+        )
+        assert res_ok[0]["ok"] is True, res_ok[0]["checks"]
 
     # 4. Unstable text file with same_file_set=True requires non-empty output (empty fails, non-empty passes)
     f_txt = "{OUT}/rand.echo"
@@ -8071,7 +8096,8 @@ def test_v4_cov_aud09_degenerate_mesh_rejection(tmp_path: Path) -> None:
     mr_stl = show.inspect_mesh("stl", cube_bin_stl)
     assert ms_stl["ok"] is True and mr_stl["ok"] is True
     assert show._meshes_match(ms_stl, mr_stl)[0] is False
-    assert compare.cmp_mesh(cube_bin_stl, stl_plus_degen, "stl")[0] is False
+    if HAS_TRIMESH:
+        assert compare.cmp_mesh(cube_bin_stl, stl_plus_degen, "stl")[0] is False
 
     # OFF clean cube vs cube + degenerate facet
     cube_off = (
@@ -8088,7 +8114,8 @@ def test_v4_cov_aud09_degenerate_mesh_rejection(tmp_path: Path) -> None:
         )[0]
         is False
     )
-    assert compare.cmp_mesh(cube_off, off_plus_degen, "off")[0] is False
+    if HAS_TRIMESH:
+        assert compare.cmp_mesh(cube_off, off_plus_degen, "off")[0] is False
 
     # OBJ clean cube vs cube + degenerate facet
     cube_obj = (
@@ -8105,7 +8132,8 @@ def test_v4_cov_aud09_degenerate_mesh_rejection(tmp_path: Path) -> None:
         )[0]
         is False
     )
-    assert compare.cmp_mesh(cube_obj, obj_plus_degen, "obj")[0] is False
+    if HAS_TRIMESH:
+        assert compare.cmp_mesh(cube_obj, obj_plus_degen, "obj")[0] is False
 
     # 3MF clean cube vs cube + degenerate triangle
     xml_3mf = _make_3mf_xml("millimeter", "2026-01-01", scale=10.0)
@@ -8118,15 +8146,17 @@ def test_v4_cov_aud09_degenerate_mesh_rejection(tmp_path: Path) -> None:
         )[0]
         is False
     )
-    p_g, p_c = tmp_path / "g.3mf", tmp_path / "c.3mf"
-    _write_3mf_opc(p_g, xml_3mf)
-    _write_3mf_opc(p_c, xml_3mf_degen)
-    assert compare.cmp_mesh(p_g.read_bytes(), p_c.read_bytes(), "3mf")[0] is False
+    if HAS_TRIMESH:
+        p_g, p_c = tmp_path / "g.3mf", tmp_path / "c.3mf"
+        _write_3mf_opc(p_g, xml_3mf)
+        _write_3mf_opc(p_c, xml_3mf_degen)
+        assert compare.cmp_mesh(p_g.read_bytes(), p_c.read_bytes(), "3mf")[0] is False
 
     # 3. Legitimate tiny cube (scale=0.01) still passes both validators cleanly
     tiny_stl = _make_cube_stl(0.01)
     assert show.inspect_mesh("stl", tiny_stl)["ok"] is True
-    assert compare.cmp_mesh(tiny_stl, tiny_stl, "stl")[0] is True
+    if HAS_TRIMESH:
+        assert compare.cmp_mesh(tiny_stl, tiny_stl, "stl")[0] is True
 
 
 def test_v4_aud16_cov_aud15_png_unknown_critical_and_scanline_length() -> None:
@@ -8250,3 +8280,90 @@ def test_v4_cua_sessions_widescreen_and_live_clipboard_registry() -> None:
     assert "clear" in inspect.signature(gui_driver.Driver.clip).parameters
     verify_py = (TASK_ROOT / "tests" / "verify.py").read_text(encoding="utf-8")
     assert '"--gold-bin"' in verify_py
+
+
+def test_v5_cov_aud01_live_gui_gold_uid_and_session_alignment(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """[v5 coverage/AUD-01, AUD-02, AUD-06, json-tab-reuse] Live gold GUI subprocess MUST NOT inherit
+    OPENSCAD_RUN_AS=10001; candidate still runs as 10001; sessions 10/11/12 match real RC1."""
+    gold_bin = tmp_path / "gold_openscad"
+    cand_bin = tmp_path / "cand_openscad"
+    gold_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    cand_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    gold_bin.chmod(0o700)
+    cand_bin.chmod(0o755)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+
+    # Simulate production verify.py exporting OPENSCAD_RUN_AS=10001 into gui_grade.py
+    monkeypatch.setenv("OPENSCAD_RUN_AS", "10001")
+    recorded: list[tuple[list[str], dict[str, str]]] = []
+
+    class _FakeProc:
+        def __init__(self, cmd, env=None, **_kw):
+            recorded.append((list(cmd), dict(env or {})))
+            self.pid = 99999
+            run_out = Path(cmd[3])
+            (run_out / "state").mkdir(parents=True, exist_ok=True)
+            (run_out / "status").write_text("ok rc=0\n", encoding="utf-8")
+            (run_out / "state" / "cut-clip.txt").write_text(
+                "cube(10);\n", encoding="utf-8"
+            )
+            (run_out / "state" / "after-cut-paste.txt").write_text(
+                "// hdr\ncube(10);\n", encoding="utf-8"
+            )
+            (run_out / "state" / "copy-clip.txt").write_text(
+                "// hdr\n", encoding="utf-8"
+            )
+            (run_out / "state" / "after-copy-paste.txt").write_text(
+                "// hdr\ncube(10);\n// hdr\n// hdr\n", encoding="utf-8"
+            )
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr(gui_grade.subprocess, "Popen", _FakeProc)
+    res = gui_grade.run_live_gui_sessions(
+        str(gold_bin),
+        str(cand_bin),
+        str(tmp_path),
+        str(out_dir),
+        deadline=1e18,
+        uid=10001,
+    )
+    assert len(res) == 1 and res[0]["passed"] == res[0]["total"] == 4
+    assert len(recorded) == 2
+    gold_cmd, gold_env = recorded[0]
+    cand_cmd, cand_env = recorded[1]
+    # Gold subprocess MUST explicitly override UID to 0 in both argv and env
+    g_uid_idx = gold_cmd.index("--uid")
+    assert gold_cmd[g_uid_idx + 1] == "0", gold_cmd
+    assert gold_env.get("OPENSCAD_RUN_AS") == "0", gold_env
+    # Candidate subprocess MUST keep isolated UID 10001 in both argv and env
+    c_uid_idx = cand_cmd.index("--uid")
+    assert cand_cmd[c_uid_idx + 1] == "10001", cand_cmd
+    assert cand_env.get("OPENSCAD_RUN_AS") == "10001", cand_env
+
+    # Verify gui_driver.py parses --uid 0 as explicit 0 (NOT falling back to OPENSCAD_RUN_AS=10001)
+    driver_src = (VERIFIER_DIR / "gui_driver.py").read_text(encoding="utf-8")
+    assert 'ap.add_argument("--uid", type=int, default=None)' in driver_src
+    assert re.search(r"args\.uid\s+if\s+args\.uid\s+is\s+not\s+None", driver_src)
+
+    # Verify session 10, 11, 12 RC1 alignment fixes
+    s10 = (
+        CUA_DIR / "sessions" / "10-picking-completion-dependency-reload.toml"
+    ).read_text(encoding="utf-8")
+    assert "Ctrl+End" in s10 and "collapse the selection" in s10
+
+    s11 = (
+        CUA_DIR / "sessions" / "11-export-guards-window-reset-data-open.toml"
+    ).read_text(encoding="utf-8")
+    assert "tab reuse or creation" in s11
+
+    s12 = (CUA_DIR / "sessions" / "12-widescreen-shell.toml").read_text(
+        encoding="utf-8"
+    )
+    assert "full unclipped 3D view toolbar" not in s12
+    assert "category sidebar" not in s12
+    assert "overflow behavior" in s12 and "horizontal category strip" in s12
