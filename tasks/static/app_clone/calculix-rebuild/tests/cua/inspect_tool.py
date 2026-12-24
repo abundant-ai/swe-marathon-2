@@ -835,6 +835,27 @@ def _compare_fbd(text_a: str, text_b: str) -> tuple[int, str]:
             ok, only_a, only_b = _match_record_bags(list(va), list(vb), _fbd_line_key, _fbd_lines_match)
             if not ok:
                 return 1, f"DIFF: entity block {idx} differs; sub_only={only_a} ref_only={only_b}\n"
+            # Preserve relative order among repeated definitions of the same (namespace, name)
+            # so overwriting `pnt A 1 0 0` then `pnt A 0 0 0` cannot swap final state.
+            def _grouped_defs(lines_list: list[str]) -> dict[tuple[str, str], list[str]]:
+                groups: dict[tuple[str, str], list[str]] = {}
+                for ln in lines_list:
+                    toks = ln.split()
+                    if len(toks) >= 2:
+                        ns = _FBD_DEF_NAMESPACE.get(toks[0].lower())
+                        if ns:
+                            groups.setdefault((ns, toks[1]), []).append(ln)
+                return groups
+
+            ga_defs = _grouped_defs(list(va))
+            gb_defs = _grouped_defs(list(vb))
+            for key, seq_b in gb_defs.items():
+                if len(seq_b) > 1:
+                    seq_a = ga_defs.get(key, [])
+                    if len(seq_a) != len(seq_b) or not all(
+                        _fbd_lines_match(la, lb) for la, lb in zip(seq_a, seq_b)
+                    ):
+                        return 1, f"DIFF: repeated definition order differs for {key[0]} '{key[1]}'\n"
     if _fbd_dependency_violation(text_b) is None:
         dep_err = _fbd_dependency_violation(text_a)
         if dep_err:

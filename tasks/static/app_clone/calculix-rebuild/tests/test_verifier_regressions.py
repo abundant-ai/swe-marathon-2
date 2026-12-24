@@ -5560,7 +5560,7 @@ class TestStageAMustFixRegressions(unittest.TestCase):
             b"    2C                  1                                     1\n"
             b" -1         1 0.00000E+00 0.00000E+00 0.00000E+00\n"
             b" -3\n"
-            b"  100CL  101  1.000000000          1                     0    1           1\n"
+            b"  100CL  101 1.000000000          1                     0    1           1\n"
             b" -4  DISP        4    1\n"
             b" -5  D1          1    2    1    0\n"
             b" -5  D2          1    2    2    0\n"
@@ -5571,28 +5571,28 @@ class TestStageAMustFixRegressions(unittest.TestCase):
             b" 9999\n"
         )
         # Bare right-aligned '1' replacing '1.000000000' MUST FAIL
-        cand_bare = gold_frd.replace(b"  1.000000000", b"            1")
+        cand_bare = gold_frd.replace(b" 1.000000000", b"           1")
         ok_bare, msg_bare = compare.compare("job.frd", gold_frd, cand_bare)
         self.assertFalse(ok_bare)
         self.assertIn("precision", msg_bare)
 
         # Truncated '1.00' replacing '1.000000000' MUST FAIL
-        cand_trunc = gold_frd.replace(b"  1.000000000", b"         1.00")
+        cand_trunc = gold_frd.replace(b" 1.000000000", b"        1.00")
         ok_trunc, msg_trunc = compare.compare("job.frd", gold_frd, cand_trunc)
         self.assertFalse(ok_trunc)
         self.assertIn("precision", msg_trunc)
 
         # Full-precision close value and signed zero normalization MUST PASS
-        cand_ok = gold_frd.replace(b"  1.000000000", b"  1.000000001")
+        cand_ok = gold_frd.replace(b" 1.000000000", b" 1.000000001")
         self.assertTrue(compare.compare("job.frd", gold_frd, cand_ok)[0])
 
-        gold_zero = gold_frd.replace(b"  1.000000000", b"  0.000000000")
-        cand_negzero = gold_frd.replace(b"  1.000000000", b" -0.000000000")
+        gold_zero = gold_frd.replace(b" 1.000000000", b" 0.000000000")
+        cand_negzero = gold_frd.replace(b" 1.000000000", b"-0.000000000")
         self.assertTrue(compare.compare("job.frd", gold_zero, cand_negzero)[0])
 
         # Fortran vs C scientific normalization in header MUST PASS
-        gold_sci = gold_frd.replace(b"  1.000000000", b" 0.123456E+03")
-        cand_sci = gold_frd.replace(b"  1.000000000", b"  1.23456E+02")
+        gold_sci = gold_frd.replace(b" 1.000000000", b"0.123456E+03")
+        cand_sci = gold_frd.replace(b" 1.000000000", b" 1.23456E+02")
         self.assertTrue(compare.compare("job.frd", gold_sci, cand_sci)[0])
 
     def test_f07_f08_and_cua_rubric_alignment(self):
@@ -5688,6 +5688,125 @@ class TestStageAMustFixRegressions(unittest.TestCase):
             )
             self.assertEqual(rc_sh, 0, out_sh)
             self.assertIn(b"PIXEL_MATCH", out_sh)
+
+    def test_aud001_rejects_non_newline_control_record_delimiters(self):
+        # Exact AUD-001 repro on supplied block.frd fixture: replacing \n with \x0b (VT) MUST FAIL
+        g_frd = (HARVEST_DIR / "features/gui/src/block.frd").read_bytes()
+        c_vt = g_frd.replace(b"\n -1", b"\x0b -1")
+        ok_frd, msg_frd = compare.compare("block.frd", g_frd, c_vt)
+        self.assertFalse(ok_frd, msg_frd)
+        # Replacing \n with \x0c (FF) or bare \r MUST also FAIL
+        self.assertFalse(compare.compare("block.frd", g_frd, g_frd.replace(b"\n -1", b"\x0c -1"))[0])
+        self.assertFalse(compare.compare("block.frd", g_frd, g_frd.replace(b"\n -1", b"\r -1"))[0])
+        # CRLF line endings remain accepted
+        self.assertTrue(compare.compare("block.frd", g_frd, g_frd.replace(b"\n", b"\r\n"))[0])
+
+        # Exact AUD-001 repro on multiline .dat file
+        g_dat = b" displacements for set NALL and time  1.0000000E+00\n\n       1  1.000000E-01  0.000000E+00  0.000000E+00\n       2  2.000000E-01  0.000000E+00  0.000000E+00\n"
+        self.assertFalse(compare.compare("job.dat", g_dat, g_dat.replace(b"\n       2", b"\x0b       2"))[0])
+        self.assertFalse(compare.compare("job.dat", g_dat, g_dat.replace(b"\n       2", b"\x0c       2"))[0])
+        # Inline \x0b inside a single .dat line substituting for space MUST FAIL
+        self.assertFalse(compare.compare("job.dat", g_dat, g_dat.replace(b"  1.000000E-01", b" \x0b1.000000E-01"))[0])
+
+    def test_aud002_frd_fixed_column_2c_3c_100c_header_validation(self):
+        # Exact AUD-002 repro on supplied block.frd fixture: oversized float displacing count & format MUST FAIL
+        g = (HARVEST_DIR / "features/gui/src/block.frd").read_bytes()
+        c_shift = g.replace(b"2.50000E-01          75", b"2.5000000000000000000000E-01          75")
+        self.assertNotEqual(g, c_shift)
+        ok, msg = compare.compare("block.frd", g, c_shift)
+        self.assertFalse(ok, msg)
+
+        # Displacing 2C or 3C node/element count or format flag MUST FAIL
+        c_2c = g.replace(
+            b"    2C                            75                                     1",
+            b"    2C                             75                                     1",
+        )
+        self.assertFalse(compare.compare("block.frd", g, c_2c)[0])
+        c_3c = g.replace(
+            b"    3C                            32                                     1",
+            b"    3C                            32                                      1",
+        )
+        self.assertFalse(compare.compare("block.frd", g, c_3c)[0])
+        # Exact oracle block.frd MUST PASS
+        self.assertTrue(compare.compare("block.frd", g, g)[0])
+
+    def test_aud003_translated_mesh_collapse_rejected_in_frd_and_vtu(self):
+        # Exact AUD-003 FRD repro: translated block.frd (x in [100000, 100020]) collapsed to 1 point MUST FAIL
+        raw = (HARVEST_DIR / "features/gui/src/block.frd").read_bytes()
+        head, rest = raw.split(b"    3C", 1)
+
+        def make_translated_frd(scale: float) -> bytes:
+            out_lines = []
+            for ln in head.split(b"\n"):
+                if ln.startswith(b" -1"):
+                    coords = b"".join(
+                        f"{100000.0 + scale * float(ln[k:k + 12]):12.5E}".encode("ascii")
+                        for k in (13, 25, 37)
+                    )
+                    out_lines.append(ln[:13] + coords)
+                else:
+                    out_lines.append(ln)
+            return b"\n".join(out_lines) + b"    3C" + rest
+
+        g_frd = make_translated_frd(1.0)
+        c_collapsed = make_translated_frd(0.0)
+        self.assertTrue(compare.compare("block.frd", g_frd, g_frd)[0])
+        ok_frd, msg_frd = compare.compare("block.frd", g_frd, c_collapsed)
+        self.assertFalse(ok_frd, msg_frd)
+        self.assertIn("NODES", msg_frd)
+
+        # Exact AUD-003 VTU repro: translated unit cube [100000, 100001] collapsed to 1 point MUST FAIL
+        unit_cube = (0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1)
+        g_vtu = _make_sample_vtu([100000.0 + float(x) for x in unit_cube], list(range(8)))
+        c_vtu_collapsed = _make_sample_vtu([100000.0 for _ in unit_cube], list(range(8)))
+        c_vtu_close = _make_sample_vtu([100000.0 + float(x) + 1e-5 for x in unit_cube], list(range(8)))
+        self.assertTrue(compare.compare("mesh.vtu", g_vtu, g_vtu)[0])
+        self.assertTrue(compare.compare("mesh.vtu", g_vtu, c_vtu_close)[0])
+        ok_vtu, msg_vtu = compare.compare("mesh.vtu", g_vtu, c_vtu_collapsed)
+        self.assertFalse(ok_vtu, msg_vtu)
+        self.assertIn("Points", msg_vtu)
+
+    def test_aud004_vtu_rejects_split_and_duplicate_points_or_cells_sections(self):
+        unit_cube = (0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1)
+        g = _make_sample_vtu([float(x) for x in unit_cube], list(range(8)))
+        self.assertIsNotNone(compare._parse_vtu(g))
+
+        # Exact AUD-004 repro 1: splitting <Cells> into two partial <Cells> sections MUST FAIL
+        c_split_cells = g.replace(
+            b'<DataArray type="Int32" Name="offsets"',
+            b'</Cells><Cells><DataArray type="Int32" Name="offsets"',
+        )
+        self.assertEqual(c_split_cells.count(b"<Cells>"), 2)
+        self.assertIsNone(compare._parse_vtu(c_split_cells))
+        self.assertFalse(compare.compare("all.vtu", g, c_split_cells)[0])
+
+        # Exact AUD-004 repro 2: empty duplicate <Points/> or <Cells/> MUST FAIL
+        c_dup_points = g.replace(b"</Points>", b"</Points><Points/>")
+        self.assertIsNone(compare._parse_vtu(c_dup_points))
+        self.assertFalse(compare.compare("all.vtu", g, c_dup_points)[0])
+
+        c_dup_cells = g.replace(b"</Cells>", b"</Cells><Cells/>")
+        self.assertIsNone(compare._parse_vtu(c_dup_cells))
+        self.assertFalse(compare.compare("all.vtu", g, c_dup_cells)[0])
+
+    def test_aud005_and_aud006_warnings_hardened(self):
+        # AUD-005: FRD_VOLATILE on ccx-stdout must not swallow a mandatory ERROR/WARNING/*INFO diagnostic
+        g_out = b"CalculiX Version 2.24\n\nJob finished\n"
+        c_err = g_out.replace(b"\n\n", b"\n    1UDATE ERROR failure\n")
+        self.assertFalse(compare.compare("stdout", g_out, c_err, "ccx-stdout")[0])
+
+        # AUD-006: repeated FBD definitions of the same entity name preserve relative order
+        rc_swap, out_swap = inspect_tool._compare_fbd(
+            "pnt A 1 0 0\npnt A 0 0 0\n",
+            "pnt A 0 0 0\npnt A 1 0 0\n",
+        )
+        self.assertEqual(rc_swap, 1, out_swap)
+        # Distinct independent entity definitions may still reorder
+        rc_indep, out_indep = inspect_tool._compare_fbd(
+            "pnt A 1 0 0\npnt B 0 0 0\n",
+            "pnt B 0 0 0\npnt A 1 0 0\n",
+        )
+        self.assertEqual(rc_indep, 0, out_indep)
 
 
 if __name__ == "__main__":

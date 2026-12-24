@@ -134,6 +134,30 @@ def output_kind(name: str, case: dict) -> str:
 
 # ------------------------------------------------------------------ text
 
+# Control line/record delimiters that Python's str.splitlines() treats as line breaks even though
+# FRD/.dat/text formats delimit records strictly with LF or CRLF.
+_CTRL_DELIM_RE = re.compile(r"[\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
+
+
+def _split_lines(text: str) -> list[str]:
+    """Split decoded text strictly on LF or CRLF (never on VT/FF/FS/GS/RS/NEL/LS/PS or bare CR)."""
+    if not text:
+        return []
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return [ln[:-1] if ln.endswith("\r") else ln for ln in lines]
+
+
+def _check_ctrl_delims(g: list[str], c: list[str]) -> str | None:
+    """Reject candidate lines containing non-newline control delimiters (VT, FF, bare CR, etc.)
+    that do not appear in the corresponding gold line."""
+    for i, (a, b) in enumerate(zip(g, c)):
+        if _CTRL_DELIM_RE.search(b) and not _CTRL_DELIM_RE.search(a):
+            return f"line {i + 1}: unexpected control delimiter character in output"
+    return None
+
+
 def _tokens(line):
     return line.split()
 
@@ -424,17 +448,23 @@ def _spans(line):
     return [(m.start(), m.end()) for m in re.finditer(r"\S+", line)]
 
 
-def _layout(i, a, b):
-    """Each token of the candidate's line starts or ends in the column the gold's does, allowing
-    column shifts caused strictly by earlier variable-width numeric tokens on the same line
-    (e.g. accepted round-off zero or %g switchover formatting)."""
+def _layout(i, a, b, allow_shift: bool = True):
+    """Each token of the candidate's line starts or ends in the column the gold's does. When
+    allow_shift=True (variable-width text formats), column shifts caused strictly by earlier
+    variable-width numeric tokens on the same line are tolerated; fixed-column formats pass
+    allow_shift=False."""
     shift = 0
     for (s1, e1), (s2, e2) in zip(_spans(a), _spans(b)):
-        if s1 != s2 and e1 != e2 and (s2 - shift) != s1 and (e2 - shift) != e1:
+        if allow_shift:
+            ok = s1 == s2 or e1 == e2 or (s2 - shift) == s1 or (e2 - shift) == e1
+        else:
+            ok = s1 == s2 or e1 == e2
+        if not ok:
             return f"line {i + 1}: '{b[s2:e2]}' at columns {s2 + 1}-{e2}, gold '{a[s1:e1]}' at {s1 + 1}-{e1}"
-        base_a, _ = _split_trailing_comma(a[s1:e1])
-        if _is_real(base_a):
-            shift += (e2 - s2) - (e1 - s1)
+        if allow_shift:
+            base_a, _ = _split_trailing_comma(a[s1:e1])
+            if _is_real(base_a):
+                shift += (e2 - s2) - (e1 - s1)
     return None
 
 
@@ -585,10 +615,13 @@ def _modal_table(g, c, s, e, kind, clusters, section_hdr: str = ""):
 
 
 def compare_text(gold: bytes, cand: bytes, name: str | None = None):
-    g = masked(gold, kind="text", name=name).decode("latin-1").splitlines()
-    c = masked(cand, kind="text", name=name).decode("latin-1").splitlines()
+    g = _split_lines(masked(gold, kind="text", name=name).decode("latin-1"))
+    c = _split_lines(masked(cand, kind="text", name=name).decode("latin-1"))
     if len(g) != len(c):
         return False, f"line count {len(c)} != {len(g)}"
+    ctrl_err = _check_ctrl_delims(g, c)
+    if ctrl_err:
+        return False, ctrl_err
     for i, (a, b) in enumerate(zip(g, c)):   # blank lines (block separators) must stay blank
         if not a.strip() and b.strip():
             return False, f"line {i + 1}: '{b.strip()[:40]}' where the gold has a blank line"
@@ -1378,11 +1411,131 @@ def _frd_header_num_format_ok(gold_tok: str, cand_tok: str) -> bool:
     return False
 
 
+def _compare_frd_fixed_header(i: int, a: str, b: str) -> str | None:
+    """Validate fixed-column FRD 2C, 3C and 100C header records independently at CalculiX's
+    defined column offsets so oversized float spellings cannot displace fixed count/format slots."""
+    if a == b:
+        return None
+    if b[:6] != a[:6]:
+        return _clip(f"line {i + 1}: record key '{b[:6]}' != gold '{a[:6]}'")
+    if a.startswith(("    2C", "    3C")):
+        if len(a) < 74:
+            return _clip(f"line {i + 1}: '{_clip(b.strip(), 200)}' != gold '{_clip(a.strip(), 200)}'")
+        if len(b) < 74:
+            return _clip(f"line {i + 1}: truncated {a[:6].strip()} header (len {len(b)} < 74)")
+        if b[6:24] != a[6:24]:
+            return _clip(f"line {i + 1}: {a[:6].strip()} header label '{b[6:24]}' != gold '{a[6:24]}'")
+        ga_cnt, gb_cnt = a[24:36].strip(), b[24:36].strip()
+        if gb_cnt != ga_cnt or _safe_int(gb_cnt) != _safe_int(ga_cnt):
+            return _clip(f"line {i + 1}: {a[:6].strip()} count '{gb_cnt}' != gold '{ga_cnt}'")
+        if b[36:73] != a[36:73]:
+            return _clip(f"line {i + 1}: {a[:6].strip()} reserved columns differ")
+        if b[73:75].rstrip() != a[73:75].rstrip():
+            return _clip(f"line {i + 1}: {a[:6].strip()} format '{b[73:75]}' != gold '{a[73:75]}'")
+        if b[75:].rstrip() != a[75:].rstrip():
+            return _clip(f"line {i + 1}: {a[:6].strip()} trailing text '{b[75:].rstrip()}' != gold '{a[75:].rstrip()}'")
+        return None
+    if a.startswith("  100C"):
+        if len(a) < 74:
+            return _clip(f"line {i + 1}: '{_clip(b.strip(), 200)}' != gold '{_clip(a.strip(), 200)}'")
+        if len(b) < 74:
+            return _clip(f"line {i + 1}: truncated 100C header (len {len(b)} < 74)")
+        if b[6:12] != a[6:12]:
+            return _clip(f"line {i + 1}: 100C set/code '{b[6:12]}' != gold '{a[6:12]}'")
+        # Fixed 12-character value slot [12:24]: must not bleed across column 24 into count [24:36]
+        ga_val, gb_val = a[12:24].strip(), b[12:24].strip()
+        if len(b) > 24 and b[23:24].strip() and b[24:25].strip():
+            return _clip(f"line {i + 1}: 100C value overflows fixed column slot [12:24]")
+        if _is_real(ga_val):
+            if not FRDNUM.match(gb_val):
+                return _clip(f"line {i + 1}: 100C value '{gb_val}' is not a valid FRD number (gold '{ga_val}')")
+            if not _frd_header_num_format_ok(ga_val, gb_val):
+                return _clip(f"line {i + 1}: precision/format of '{gb_val}' does not match gold '{ga_val}'")
+            vx, vy = _to_float(ga_val), _to_float(gb_val)
+            if not _close(vx, vy, abs(vx)):
+                return _clip(f"line {i + 1}: {gb_val} vs gold {ga_val}")
+        elif gb_val != ga_val:
+            return _clip(f"line {i + 1}: 100C value '{gb_val}' != gold '{ga_val}'")
+        # Fixed structural fields at exact FRD column offsets
+        ga_cnt, gb_cnt = a[24:36].strip(), b[24:36].strip()
+        if gb_cnt != ga_cnt or _safe_int(gb_cnt) != _safe_int(ga_cnt):
+            return _clip(f"line {i + 1}: 100C count '{gb_cnt}' != gold '{ga_cnt}'")
+        if b[36:56].strip() != a[36:56].strip():
+            return _clip(f"line {i + 1}: 100C text '{b[36:56].strip()}' != gold '{a[36:56].strip()}'")
+        if b[56:58].strip() != a[56:58].strip():
+            return _clip(f"line {i + 1}: 100C ictype '{b[56:58].strip()}' != gold '{a[56:58].strip()}'")
+        if b[58:63].strip() != a[58:63].strip():
+            return _clip(f"line {i + 1}: 100C step '{b[58:63].strip()}' != gold '{a[58:63].strip()}'")
+        if b[63:73].strip() != a[63:73].strip():
+            return _clip(f"line {i + 1}: 100C analys '{b[63:73].strip()}' != gold '{a[63:73].strip()}'")
+        if b[73:75].strip() != a[73:75].strip():
+            return _clip(f"line {i + 1}: 100C format '{b[73:75].strip()}' != gold '{a[73:75].strip()}'")
+        if b[75:].rstrip() != a[75:].rstrip():
+            return _clip(f"line {i + 1}: 100C trailing text '{b[75:].rstrip()}' != gold '{a[75:].rstrip()}'")
+        return None
+    return None
+
+
+def _compare_coords_extent(
+    g_vals: list[float],
+    c_vals: list[float],
+    ks: list[int],
+    *,
+    prec_rel: float,
+    label: str,
+) -> str | None:
+    """Compare 3D mesh node coordinates using bounding-box extent rather than absolute coordinate
+    magnitude so a translated mesh (e.g. x in [100000, 100001]) cannot collapse to a single point."""
+    axis_min: dict[int, float] = {}
+    axis_max: dict[int, float] = {}
+    axis_abs: dict[int, float] = {}
+    for k, v in zip(ks, g_vals):
+        if v == v:
+            if k not in axis_min or v < axis_min[k]:
+                axis_min[k] = v
+            if k not in axis_max or v > axis_max[k]:
+                axis_max[k] = v
+            av = abs(v)
+            if av > axis_abs.get(k, 0.0):
+                axis_abs[k] = av
+    spans = {k: axis_max[k] - axis_min[k] for k in axis_min}
+    bbox_span = max(spans.values(), default=0.0)
+    max_abs = max(axis_abs.values(), default=0.0)
+    if bbox_span <= ZERO:
+        # Degenerate single-point / coincident-node reference mesh: fall back to standard _close
+        for idx, (k, x, y) in enumerate(zip(ks, g_vals, c_vals)):
+            if not _close(x, y, axis_abs.get(k, max_abs), max_abs):
+                return f"{label}[{idx}]: {y:.6g} vs gold {x:.6g} (axis max {axis_abs.get(k, 0.0):.4g})"
+        return None
+    for idx, (k, x, y) in enumerate(zip(ks, g_vals, c_vals)):
+        if x != x:
+            if y == y:
+                return f"{label}[{idx}]: {y:.6g} vs gold NaN"
+            continue
+        if not math.isfinite(y):
+            if x != y:
+                return f"{label}[{idx}]: non-finite {y} vs gold {x:.6g}"
+            continue
+        span_k = spans.get(k, 0.0)
+        # Bound printed-precision rounding epsilon strictly below 10% of mesh extent so no mesh can collapse.
+        prec_allow = min(prec_rel * abs(x), 0.10 * bbox_span)
+        allow = TOL * span_k + FLOOR * bbox_span + prec_allow
+        if abs(x - y) > allow and x != y:
+            return (
+                f"{label}[{idx}]: {y:.6g} vs gold {x:.6g} "
+                f"(axis span {span_k:.4g}, bbox extent {bbox_span:.4g}, allow {allow:.4g})"
+            )
+    return None
+
+
 def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
-    g = masked(gold, kind="frd", name=name).decode("latin-1").splitlines()
-    c = masked(cand, kind="frd", name=name).decode("latin-1").splitlines()
+    g = _split_lines(masked(gold, kind="frd", name=name).decode("latin-1"))
+    c = _split_lines(masked(cand, kind="frd", name=name).decode("latin-1"))
     if len(g) != len(c):
         return False, f"line count {len(c)} != {len(g)}"
+    ctrl_err = _check_ctrl_delims(g, c)
+    if ctrl_err:
+        return False, ctrl_err
     # Walk both files: record lines must match; values are collected per block and compared after.
     blocks, cur, mode = [], None, None
     ctx = {"modal": False, "mode": None, "freq": None, "step": None, "hid": None, "kode": None, "ictype": None}
@@ -1455,6 +1608,11 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
                 col = 0
             cur["k"] += range(col, col + len(fa)); col += len(fa)
             continue
+        if a.startswith(("    2C", "    3C", "  100C")):
+            hdr_err = _compare_frd_fixed_header(i, a, b)
+            if hdr_err:
+                return False, hdr_err
+            continue
         ta, tb = a.split(), b.split()
         if len(ta) != len(tb):
             return False, _clip(f"line {i + 1}: '{_clip(b.strip(), 200)}' != gold '{_clip(a.strip(), 200)}'")
@@ -1467,7 +1625,7 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
                     return False, _clip(f"line {i + 1}: {y} vs gold {x}")
             elif x != y:
                 return False, _clip(f"line {i + 1}: '{_clip(b.strip(), 200)}' != gold '{_clip(a.strip(), 200)}'")
-        bad = _layout(i, a, b)
+        bad = _layout(i, a, b, allow_shift=False)
         if bad:
             return False, bad
     # Also recognize 100CL ictype == "3" blocks that carry paired complex result datasets
@@ -1501,11 +1659,21 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None):
                 if dmax > step_disp_scale.get(m_dkey, 0.0):
                     step_disp_scale[m_dkey] = dmax
     # non-modal blocks: values within TOL of component max + FLOOR of same-unit group max
+    # (NODES coordinates use mesh bounding-box extent so translated meshes cannot collapse)
     modal = {}
     for blk in blocks:
         xmax = max((abs(v) for v in blk["g"] if v == v), default=0.0)
         if blk["modal"]:
             modal.setdefault(blk["name"], []).append(blk)
+            continue
+        if blk["name"] == "NODES":
+            coord_err = _compare_coords_extent(
+                blk["g"], blk["c"], blk["k"],
+                prec_rel=2e-6,
+                label=f"block NODES at line {blk['line'] + 1}",
+            )
+            if coord_err:
+                return False, coord_err
             continue
         cmax = {}
         gmax = {}
@@ -1692,7 +1860,7 @@ _CCX_NON_PROGRESS = re.compile(
 def _split_ccx_stream(text: bytes, name: str | None = None):
     """Split a masked ccx stream into (message_blocks, non_message_nonblank_lines)."""
     msgs, other, cur = [], [], None
-    for l in masked(text, kind="ccx-stdout", name=name).decode("latin-1").splitlines():
+    for l in _split_lines(masked(text, kind="ccx-stdout", name=name).decode("latin-1")):
         if MSG.search(l):
             cur = [l.strip()]
             msgs.append(cur)
@@ -1873,20 +2041,38 @@ def _parse_vtu(data: bytes):
             return None
     grid_pieces = [el for el in grid if el.tag == "Piece"]
     grid_field_data = [el for el in grid if el.tag == "FieldData"]
+    if len(grid_field_data) > 1:
+        return None
     if len(grid_pieces) != len(root.findall(".//Piece")):
         return None
     # Points, Cells, PointData, CellData must be direct children of a <Piece> inside <UnstructuredGrid>;
     # FieldData may be a direct child of <UnstructuredGrid> (VTK spec) or of <Piece> (cgx write2vtu.c).
+    # Each <Piece> may contain at most one section of each tag (no split or empty duplicate Points/Cells).
     valid_piece_sections = 0
     valid_field_data = len(grid_field_data)
+    piece_counts: list[tuple[int, int]] = []
     for piece in grid_pieces:
+        npts = _safe_int(piece.attrib.get("NumberOfPoints", ""))
+        ncells = _safe_int(piece.attrib.get("NumberOfCells", ""))
+        if npts is None or ncells is None or npts < 0 or ncells < 0:
+            return None
+        piece_counts.append((npts, ncells))
+        sec_seen: set[str] = set()
         for sec in piece:
             if sec.tag in _VTU_PIECE_SECTIONS:
+                if sec.tag in sec_seen:
+                    return None
+                sec_seen.add(sec.tag)
                 valid_piece_sections += 1
             elif sec.tag == "FieldData":
+                if sec.tag in sec_seen:
+                    return None
+                sec_seen.add(sec.tag)
                 valid_field_data += 1
             else:
                 return None
+        if ncells > 0 and ("Cells" not in sec_seen or (npts > 0 and "Points" not in sec_seen)):
+            return None
     total_piece_sections = sum(len(root.findall(f".//{tag}")) for tag in _VTU_PIECE_SECTIONS)
     if valid_piece_sections != total_piece_sections:
         return None
@@ -1896,11 +2082,12 @@ def _parse_vtu(data: bytes):
     arrays = []
     total_values = 0
 
-    def _parse_section(piece_idx, section) -> bool:
+    def _parse_section(piece_idx, section, npts: int = 0, ncells: int = 0) -> bool:
         nonlocal total_values
+        sec_arrays: list[tuple[tuple, bool, list]] = []
         for child in section:
             if child.tag != "DataArray":
-                continue
+                return False
             dtype = child.attrib.get("type", "")
             if dtype not in _VTU_STRUCT:
                 return False
@@ -1926,7 +2113,7 @@ def _parse_vtu(data: bytes):
                 except ValueError:
                     return False
                 total_values += len(vals)
-                arrays.append((meta, is_int, vals))
+                sec_arrays.append((meta, is_int, vals))
             elif fmt == "appended":
                 if not has_appended:
                     return False
@@ -1944,18 +2131,56 @@ def _parse_vtu(data: bytes):
                     return False
                 vals = list(struct.unpack_from(f"{endian}{cnt}{code}", raw, off + hdr_size))
                 total_values += cnt
-                arrays.append((meta, is_int, vals))
+                sec_arrays.append((meta, is_int, vals))
             else:
                 return False
+        if section.tag == "Points":
+            if npts > 0:
+                if len(sec_arrays) != 1:
+                    return False
+                meta0, is_int0, vals0 = sec_arrays[0]
+                if is_int0 or meta0[4] != "3" or len(vals0) != 3 * npts:
+                    return False
+            elif len(sec_arrays) > 1 or (len(sec_arrays) == 1 and len(sec_arrays[0][2]) != 0):
+                return False
+        elif section.tag == "Cells":
+            by_name: dict[str, tuple[tuple, bool, list]] = {}
+            for item in sec_arrays:
+                aname = item[0][2]
+                if not aname or aname in by_name:
+                    return False
+                by_name[aname] = item
+            if ncells > 0:
+                if not {"connectivity", "offsets", "types"}.issubset(by_name):
+                    return False
+                conn = by_name["connectivity"][2]
+                offs = by_name["offsets"][2]
+                typs = by_name["types"][2]
+                if not (by_name["connectivity"][1] and by_name["offsets"][1] and by_name["types"][1]):
+                    return False
+                if len(offs) != ncells or len(typs) != ncells:
+                    return False
+                prev_off = 0
+                for o in offs:
+                    if o < prev_off or o > len(conn):
+                        return False
+                    prev_off = o
+                if npts > 0 and any(cid < 0 or cid >= npts for cid in conn):
+                    return False
+            else:
+                for req in ("offsets", "types"):
+                    if req in by_name and len(by_name[req][2]) != 0:
+                        return False
+        arrays.extend(sec_arrays)
         return True
 
     for fd_sec in grid_field_data:
         if not _parse_section(None, fd_sec):
             return None
-    for piece_idx, piece in enumerate(grid_pieces):
+    for piece_idx, (piece, (npts, ncells)) in enumerate(zip(grid_pieces, piece_counts)):
         pieces.append((piece.attrib.get("NumberOfPoints"), piece.attrib.get("NumberOfCells")))
         for section in piece:
-            if not _parse_section(piece_idx, section):
+            if not _parse_section(piece_idx, section, npts=npts, ncells=ncells):
                 return None
     if len(arrays) != len(root.findall(".//DataArray")):
         return None
@@ -1986,6 +2211,13 @@ def compare_vtu(gold: bytes, cand: bytes):
             for idx, (x, y) in enumerate(zip(gv, cv)):
                 if x != y:
                     return False, f"VTU DataArray {label}[{idx}] {y} != gold {x}"
+        elif gm[1] == "Points":
+            ncomp = _safe_int(gm[4]) or 3
+            ks = [idx % ncomp for idx in range(len(gv))]
+            prec_rel = 1e-12 if gm[3] == "Float64" else 1e-6
+            coord_err = _compare_coords_extent(gv, cv, ks, prec_rel=prec_rel, label=f"VTU DataArray {label}")
+            if coord_err:
+                return False, coord_err
         else:
             top = max((abs(x) for x in gv if x == x), default=0.0)
             for idx, (x, y) in enumerate(zip(gv, cv)):
@@ -2109,10 +2341,13 @@ def compare_mtx(gold: bytes, cand: bytes, name: str | None = None):
     """Compare substructure matrix (.mtx) files: comma-separated rows (such as writesubmatrix.f
     format 108/109 where negative e20.13 values have no space after the comma) are split on ',',
     with integer DOF indices exact and float values compared via _close and _num_format_ok."""
-    g = masked(gold, kind="mtx", name=name).decode("latin-1").splitlines()
-    c = masked(cand, kind="mtx", name=name).decode("latin-1").splitlines()
+    g = _split_lines(masked(gold, kind="mtx", name=name).decode("latin-1"))
+    c = _split_lines(masked(cand, kind="mtx", name=name).decode("latin-1"))
     if len(g) != len(c):
         return False, f"line count {len(c)} != {len(g)}"
+    ctrl_err = _check_ctrl_delims(g, c)
+    if ctrl_err:
+        return False, ctrl_err
     xmax = 0.0
     for line in g:
         s = line.strip()
@@ -2168,10 +2403,13 @@ _DOF_RE = re.compile(r"^\s*([+-]?\d+)\.(\d+)\s*$")
 def compare_dof(gold: bytes, cand: bytes, name: str | None = None):
     """Compare matrix degree-of-freedom (.dof) files as exact structured node.component IDs,
     preserving exact integer node IDs, exact component IDs, order, and multiplicity."""
-    g = masked(gold, kind="text", name=name).decode("latin-1").splitlines()
-    c = masked(cand, kind="text", name=name).decode("latin-1").splitlines()
+    g = _split_lines(masked(gold, kind="text", name=name).decode("latin-1"))
+    c = _split_lines(masked(cand, kind="text", name=name).decode("latin-1"))
     if len(g) != len(c):
         return False, f"line count {len(c)} != {len(g)}"
+    ctrl_err = _check_ctrl_delims(g, c)
+    if ctrl_err:
+        return False, ctrl_err
     for i, (a, b) in enumerate(zip(g, c)):
         if a == b:
             continue

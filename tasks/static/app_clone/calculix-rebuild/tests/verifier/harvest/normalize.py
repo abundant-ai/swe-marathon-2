@@ -38,12 +38,23 @@ def _is_stderr_name(name: str | None) -> bool:
     return bool(name) and name.split("@")[0] == "stderr"
 
 
+def _split_bytes_lines(b: bytes) -> list[bytes]:
+    """Split bytes strictly on LF (keeping CRLF intact, never splitting on bare CR)."""
+    if not b:
+        return []
+    parts = b.split(b"\n")
+    out = [p + b"\n" for p in parts[:-1]]
+    if parts[-1]:
+        out.append(parts[-1])
+    return out
+
+
 def masked(b: bytes, *, kind: str | None = None, name: str | None = None) -> bytes:
     if kind == "mtx":
         return b
     if kind == "frd":
         out = []
-        for line in b.splitlines(keepends=True):
+        for line in _split_bytes_lines(b):
             m = FRD_VOLATILE.match(line)
             if m:
                 out.append(m.group(1) + b" <volatile>" + m.group(2))
@@ -54,11 +65,11 @@ def masked(b: bytes, *, kind: str | None = None, name: str | None = None) -> byt
         if _is_stderr_name(name):
             return b
         out = []
-        for line in b.splitlines(keepends=True):
+        for line in _split_bytes_lines(b):
             if CCX_DROP.match(line) and not DIAG_KEEP.search(line):
                 continue
             m = FRD_VOLATILE.match(line)
-            if m:
+            if m and not DIAG_KEEP.search(line):
                 out.append(m.group(1) + b" <volatile>" + m.group(2))
                 continue
             out.append(CPUS.sub(rb"\1 <n> \2", line))
@@ -67,14 +78,14 @@ def masked(b: bytes, *, kind: str | None = None, name: str | None = None) -> byt
     stream = _is_stream_name(name)
     is_err = _is_stderr_name(name)
     out = []
-    for line in b.splitlines(keepends=True):
+    for line in _split_bytes_lines(b):
         if stream and not DIAG_KEEP.search(line):
             if CGX_STREAM_DROP.match(line):
                 continue
             if not is_err and CCX_DROP.match(line):
                 continue
         m = FRD_VOLATILE.match(line)
-        if m:
+        if m and not (stream and DIAG_KEEP.search(line)):
             out.append(m.group(1) + b" <volatile>" + m.group(2))
             continue
         m = DATE_VOLATILE.match(line)
