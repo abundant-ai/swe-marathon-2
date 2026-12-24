@@ -4996,3 +4996,167 @@ def test_r7_compare_obj_vt_vn_reference_bounds() -> None:
         )
         ok_bf, det_bf = compare.cmp_mesh(obj_gold, bad_obj, "obj")
         assert ok_bf is False and "malformed face token" in det_bf, (bad_face, det_bf)
+
+
+def test_r7_compare_3mf_mirrored_transform_winding_and_materials() -> None:
+    pytest.importorskip("trimesh")
+    pytest.importorskip("scipy")
+
+    ns = (
+        'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
+        'xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02"'
+    )
+
+    def pack_3mf(resources_xml: str, build_xml: str) -> bytes:
+        xml = (
+            f'<model {ns} unit="millimeter">'
+            f"<resources>{resources_xml}</resources>"
+            f"<build>{build_xml}</build>"
+            f"</model>"
+        )
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("[Content_Types].xml", _OPC_CONTENT_TYPES_XML)
+            z.writestr("_rels/.rels", _opc_rels_xml("/3D/3dmodel.model"))
+            z.writestr("3D/3dmodel.model", xml)
+        return buf.getvalue()
+
+    def mesh_obj_xml(
+        oid: int,
+        verts: list[tuple[float, float, float]],
+        tris: list[tuple[int, int, int, tuple[int, int, int] | None]],
+    ) -> str:
+        v_xml = "".join(f'<vertex x="{x}" y="{y}" z="{z}"/>' for x, y, z in verts)
+        t_parts = []
+        for a, b, c, cols in tris:
+            if cols is None:
+                t_parts.append(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>')
+            else:
+                p1, p2, p3 = cols
+                t_parts.append(
+                    f'<triangle v1="{a}" v2="{b}" v3="{c}" '
+                    f'pid="2" p1="{p1}" p2="{p2}" p3="{p3}"/>'
+                )
+        return (
+            f'<object id="{oid}" type="model"><mesh>'
+            f"<vertices>{v_xml}</vertices>"
+            f"<triangles>{''.join(t_parts)}</triangles>"
+            f"</mesh></object>"
+        )
+
+    # 1. Mirrored asymmetric tetrahedron with distinct per-vertex colors (p1/p2/p3)
+    tet_verts = [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (0.0, 20.0, 0.0), (0.0, 0.0, 30.0)]
+    tet_vcol = [0, 1, 2, 0]  # per-vertex palette index
+    tet_faces = [(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)]
+    pal_xml = (
+        '<m:colorgroup id="2">'
+        '<m:color color="#FF0000FF"/>'
+        '<m:color color="#00FF00FF"/>'
+        '<m:color color="#0000FFFF"/>'
+        "</m:colorgroup>"
+    )
+
+    tet_tris_orig = [
+        (a, b, c, (tet_vcol[a], tet_vcol[b], tet_vcol[c])) for a, b, c in tet_faces
+    ]
+    tet_mirrored_xform = pack_3mf(
+        pal_xml + mesh_obj_xml(1, tet_verts, tet_tris_orig),
+        '<item objectid="1" transform="-1 0 0 0 1 0 0 0 1 0 0 0"/>',
+    )
+
+    tet_verts_baked = [(-x, y, z) for x, y, z in tet_verts]
+    tet_tris_baked = [
+        (a, c, b, (tet_vcol[a], tet_vcol[c], tet_vcol[b])) for a, b, c in tet_faces
+    ]
+    tet_baked = pack_3mf(
+        pal_xml + mesh_obj_xml(1, tet_verts_baked, tet_tris_baked),
+        '<item objectid="1"/>',
+    )
+
+    # Wrong per-vertex material order (winding reversed, but p2/p3 NOT swapped)
+    tet_tris_bad_mat = [
+        (a, c, b, (tet_vcol[a], tet_vcol[b], tet_vcol[c])) for a, b, c in tet_faces
+    ]
+    tet_baked_bad_mat = pack_3mf(
+        pal_xml + mesh_obj_xml(1, tet_verts_baked, tet_tris_bad_mat),
+        '<item objectid="1"/>',
+    )
+
+    pkg_tet = compare._parse_3mf_package(tet_mirrored_xform)
+    assert pkg_tet["mesh"].volume == pytest.approx(1000.0, rel=1e-6)
+    ok_tet, det_tet = compare.cmp_mesh(tet_baked, tet_mirrored_xform, "3mf")
+    assert ok_tet is True, det_tet
+    ok_bad_mat, _ = compare.cmp_mesh(tet_baked_bad_mat, tet_mirrored_xform, "3mf")
+    assert ok_bad_mat is False
+
+    # Double reflection (component det < 0 composed with item det < 0 => net det > 0)
+    tet_double_mirrored = pack_3mf(
+        pal_xml
+        + mesh_obj_xml(1, tet_verts, tet_tris_orig)
+        + '<object id="3" type="model"><components>'
+        '<component objectid="1" transform="-1 0 0 0 1 0 0 0 1 0 0 0"/>'
+        "</components></object>",
+        '<item objectid="3" transform="1 0 0 0 -1 0 0 0 1 0 0 0"/>',
+    )
+    tet_verts_dbl = [(-x, -y, z) for x, y, z in tet_verts]
+    tet_baked_dbl = pack_3mf(
+        pal_xml + mesh_obj_xml(1, tet_verts_dbl, tet_tris_orig),
+        '<item objectid="1"/>',
+    )
+    pkg_dbl = compare._parse_3mf_package(tet_double_mirrored)
+    assert pkg_dbl["mesh"].volume == pytest.approx(1000.0, rel=1e-6)
+    ok_dbl, det_dbl = compare.cmp_mesh(tet_baked_dbl, tet_double_mirrored, "3mf")
+    assert ok_dbl is True, det_dbl
+
+    # 2. Two cubes: one identity [0,10]^3 and one mirrored across X shifted to [20,30]x[0,10]^2
+    cube_verts = [
+        (0.0, 0.0, 0.0),
+        (10.0, 0.0, 0.0),
+        (10.0, 10.0, 0.0),
+        (0.0, 10.0, 0.0),
+        (0.0, 0.0, 10.0),
+        (10.0, 0.0, 10.0),
+        (10.0, 10.0, 10.0),
+        (0.0, 10.0, 10.0),
+    ]
+    cube_faces = [
+        (0, 2, 1),
+        (0, 3, 2),
+        (4, 5, 6),
+        (4, 6, 7),
+        (0, 1, 5),
+        (0, 5, 4),
+        (2, 3, 7),
+        (2, 7, 6),
+        (0, 4, 7),
+        (0, 7, 3),
+        (1, 2, 6),
+        (1, 6, 5),
+    ]
+    cube_tris = [(a, b, c, None) for a, b, c in cube_faces]
+    two_cubes_instanced = pack_3mf(
+        mesh_obj_xml(1, cube_verts, cube_tris),
+        '<item objectid="1"/>'
+        '<item objectid="1" transform="-1 0 0 0 1 0 0 0 1 30 0 0"/>',
+    )
+    cube2_verts = [(x + 20.0, y, z) for x, y, z in cube_verts]
+    two_cubes_baked = pack_3mf(
+        mesh_obj_xml(1, cube_verts, cube_tris)
+        + mesh_obj_xml(2, cube2_verts, cube_tris),
+        '<item objectid="1"/><item objectid="2"/>',
+    )
+    pkg_two = compare._parse_3mf_package(two_cubes_instanced)
+    assert pkg_two["mesh"].volume == pytest.approx(2000.0, rel=1e-6)
+    ok_two, det_two = compare.cmp_mesh(two_cubes_baked, two_cubes_instanced, "3mf")
+    assert ok_two is True, det_two
+
+    # Truly inward-wound mesh under mirrored transform must still have negative volume and fail
+    cube_tris_inv = [(a, c, b, None) for a, b, c in cube_faces]
+    two_cubes_bad = pack_3mf(
+        mesh_obj_xml(1, cube_verts, cube_tris)
+        + mesh_obj_xml(2, cube_verts, cube_tris_inv),
+        '<item objectid="1"/>'
+        '<item objectid="2" transform="-1 0 0 0 1 0 0 0 1 30 0 0"/>',
+    )
+    ok_bad_cube, _ = compare.cmp_mesh(two_cubes_baked, two_cubes_bad, "3mf")
+    assert ok_bad_cube is False

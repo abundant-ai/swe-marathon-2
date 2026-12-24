@@ -2172,10 +2172,12 @@ def _parse_3mf_package(b):
             and len(face_idx) > 0
         ):
             tv = (verts @ xform[:3, :3]) + xform[3, :3]
+            mirrored = float(np.linalg.det(xform[:3, :3])) < 0.0
+            f_idx = face_idx[:, [0, 2, 1]] if mirrored else face_idx
             mesh_verts.append(tv)
-            mesh_faces.append(face_idx + v_offset)
+            mesh_faces.append(f_idx + v_offset)
             v_offset += len(tv)
-            all_tri_coords.append(tv[face_idx])
+            all_tri_coords.append(tv[f_idx])
             mids = [
                 (
                     intern_mat(tc1 if tc1 is not None else obj_col),
@@ -2184,7 +2186,8 @@ def _parse_3mf_package(b):
                 )
                 for tc1, tc2, tc3 in tri_mats
             ]
-            all_tri_mat_ids.append(np.array(mids, dtype=np.int32))
+            mid_arr = np.array(mids, dtype=np.int32)
+            all_tri_mat_ids.append(mid_arr[:, [0, 2, 1]] if mirrored else mid_arr)
         for c_part, cid, cx in comps:
             walk((c_part, cid), cx @ xform, obj_col, seen)
 
