@@ -63,10 +63,8 @@ terminated when it exits.
 Your program will run where KiCad is not installed, as a user that cannot write to
 `/app/rebuild`, with `HOME` and `TMPDIR` set to new empty directories. `/app/docs`, `/app/demos`,
 `/app/libraries` and `/app/samples` are not present either. Everything the program needs at
-run time, including any library data, must be in `/app/rebuild`. Each command run is stopped
-after 30 times the installed `kicad-cli`'s time for that command (minimum 10 seconds); the
-build and all command runs together share a 3 hour 45 minute overall time limit, at which any
-runs still in progress are terminated.
+run time, including any library data, must be in `/app/rebuild`. Commands should complete
+promptly on representative projects without hanging or leaving background processes behind.
 
 You choose the languages, structure and names.
 

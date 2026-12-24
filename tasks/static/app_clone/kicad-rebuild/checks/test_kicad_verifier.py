@@ -6943,3 +6943,415 @@ def test_vrml_requires_complete_v2_utf8_header_on_line_1(tmp_path: Path):
             C.compare_file(valid.encode(), str(p), "out.wrl", "/ref", "/run")
             is not None
         )
+
+
+def test_solder_mask_bridge_requires_same_aperture_region_and_uuid_binding(
+    tmp_path: Path,
+):
+    """AUD-09 & AUD-10: solder_mask_bridge alternatives must participate in the SAME
+    connected solder-mask aperture region on the reported side (never unrelated pads 70 mm
+    apart), and swapping UUIDs on unchanged (pos, desc) DRC JSON items must fail."""
+    u1 = "11111111-1111-4111-8111-111111111111"
+    u2 = "22222222-2222-4222-8222-222222222222"
+    u3 = "33333333-3333-4333-8333-333333333333"
+    u4 = "44444444-4444-4444-8444-444444444444"
+    u5 = "55555555-5555-4555-8555-555555555555"
+
+    # R1 (x=10), R5 (x=10.5), R2 (x=11) all share one connected F.Mask aperture (0.9x1.0
+    # pads + 0.1 mm pad_to_mask_clearance); R3 (x=150) and R4 (x=220) are 70 mm apart.
+    board = (
+        "(kicad_pcb (setup (pad_to_mask_clearance 0.1))\n"
+        '  (net 1 "N1") (net 2 "N2") (net 3 "N3") (net 4 "N4") (net 5 "N5")\n'
+        '  (footprint "A" (layer "F.Cu") (at 10 10) (property "Reference" "R1")\n'
+        f'    (pad "1" smd rect (at 0 0) (size 0.9 1) (layers "F.Cu" "F.Mask") (net 1 "N1") (uuid "{u1}")))\n'
+        '  (footprint "A" (layer "F.Cu") (at 11 10) (property "Reference" "R2")\n'
+        f'    (pad "1" smd rect (at 0 0) (size 0.9 1) (layers "F.Cu" "F.Mask") (net 2 "N2") (uuid "{u2}")))\n'
+        '  (footprint "A" (layer "F.Cu") (at 150 10) (property "Reference" "R3")\n'
+        f'    (pad "1" smd rect (at 0 0) (size 0.9 1) (layers "F.Cu" "F.Mask") (net 3 "N3") (uuid "{u3}")))\n'
+        '  (footprint "A" (layer "F.Cu") (at 220 10) (property "Reference" "R4")\n'
+        f'    (pad "1" smd rect (at 0 0) (size 0.9 1) (layers "F.Cu" "F.Mask") (net 4 "N4") (uuid "{u4}")))\n'
+        '  (footprint "A" (layer "F.Cu") (at 10.5 10) (property "Reference" "R5")\n'
+        f'    (pad "1" smd rect (at 0 0) (size 0.9 1) (layers "F.Cu" "F.Mask") (net 5 "N5") (uuid "{u5}")))\n'
+        ")\n"
+    )
+    ctx = N.build_report_context([("a.kicad_pcb", board)])
+    assert ctx is not None
+
+    pads = {
+        "R1": (10.0, "N1", u1),
+        "R2": (11.0, "N2", u2),
+        "R3": (150.0, "N3", u3),
+        "R4": (220.0, "N4", u4),
+        "R5": (10.5, "N5", u5),
+    }
+
+    def _rpt(a: str, b: str) -> str:
+        xa, na, _ = pads[a]
+        xb, nb, _ = pads[b]
+        return (
+            "** Drc report for a.kicad_pcb **\n"
+            "[solder_mask_bridge]: Front solder mask aperture bridges items with different nets\n"
+            "    ; error\n"
+            f"    @({xa} mm, 10 mm): Pad 1 [{na}] of {a} on F.Cu\n"
+            f"    @({xb} mm, 10 mm): Pad 1 [{nb}] of {b} on F.Cu\n"
+        )
+
+    def _js(a: str, b: str, *, swap_uuids: bool = False) -> str:
+        xa, na, ua = pads[a]
+        xb, nb, ub = pads[b]
+        if swap_uuids:
+            ua, ub = ub, ua
+        return json.dumps(
+            {
+                "$schema": "https://schemas.kicad.org/drc.v1.json",
+                "coordinate_units": "mm",
+                "source": "a.kicad_pcb",
+                "violations": [
+                    {
+                        "type": "solder_mask_bridge",
+                        "description": "Front solder mask aperture bridges items with different nets",
+                        "severity": "error",
+                        "items": [
+                            {
+                                "description": f"Pad 1 [{na}] of {a} on F.Cu",
+                                "pos": {"x": xa, "y": 10.0},
+                                "uuid": ua,
+                            },
+                            {
+                                "description": f"Pad 1 [{nb}] of {b} on F.Cu",
+                                "pos": {"x": xb, "y": 10.0},
+                                "uuid": ub,
+                            },
+                        ],
+                    }
+                ],
+                "unconnected_items": [],
+            },
+            indent=2,
+        )
+
+    exp_rpt = _rpt("R1", "R2").encode()
+    exp_js = _js("R1", "R2").encode()
+
+    # 1. Legitimate alternative within the SAME connected mask aperture (R1 + R5) -> PASSES
+    for ext, exp_b, got_s in (
+        ("rpt", exp_rpt, _rpt("R1", "R5")),
+        ("json", exp_js, _js("R1", "R5")),
+    ):
+        p = tmp_path / f"bridge_ok.{ext}"
+        p.write_text(got_s, encoding="utf-8")
+        assert (
+            C.compare_file(
+                exp_b,
+                str(p),
+                f"a.{ext}",
+                "/ref",
+                "/got",
+                report_context_loader=lambda: ctx,
+            )
+            is None
+        )
+
+    # 2. Unrelated pads 70 mm apart (R3 + R4) or one outside aperture (R1 + R3) -> MUST FAIL
+    for pair in (("R3", "R4"), ("R1", "R3")):
+        for ext, exp_b, got_s in (
+            ("rpt", exp_rpt, _rpt(*pair)),
+            ("json", exp_js, _js(*pair)),
+        ):
+            p = tmp_path / f"bridge_bad_{pair[0]}_{pair[1]}.{ext}"
+            p.write_text(got_s, encoding="utf-8")
+            assert (
+                C.compare_file(
+                    exp_b,
+                    str(p),
+                    f"a.{ext}",
+                    "/ref",
+                    "/got",
+                    report_context_loader=lambda: ctx,
+                )
+                is not None
+            ), (ext, pair)
+
+    # 3. AUD-10: Swapping ONLY the two pad UUIDs on unchanged (pos, desc) -> MUST FAIL
+    p_swap = tmp_path / "bridge_swap_uuid.json"
+    p_swap.write_text(_js("R1", "R2", swap_uuids=True), encoding="utf-8")
+    assert (
+        C.compare_file(
+            exp_js,
+            str(p_swap),
+            "a.json",
+            "/ref",
+            "/got",
+            report_context_loader=lambda: ctx,
+        )
+        is not None
+    )
+
+
+def test_roundrect_diagonal_gap_uses_full_short_side_ratio(tmp_path: Path):
+    """AUD-07: KiCad roundrect corner radius is min(sx, sy) * rratio (NOT min(hx, hy) * rratio).
+    Two 2 mm square roundrect pads at (20, 10) and (21.8, 11.8) with rratio=0.25 have a
+    0.5 mm corner radius and ~0.131 mm diagonal clearance, so they are NOT connected."""
+    u10 = "10101010-1010-4010-8010-101010101010"
+    u20 = "20202020-2020-4020-8020-202020202020"
+    u21 = "21212121-2121-4021-8021-212121212121"
+
+    ref_dir = tmp_path / "rr_proj"
+    ref_dir.mkdir()
+    (ref_dir / "board.kicad_pcb").write_text(
+        '(kicad_pcb (version 20240108) (net 1 "GND")\n'
+        '  (footprint "R:R" (layer "F.Cu") (at 10 10) (property "Reference" "R10")\n'
+        f'    (pad "1" smd roundrect (at 0 0) (size 2 2) (roundrect_rratio 0.25) (layers "F.Cu") (net 1 "GND") (uuid "{u10}")))\n'
+        '  (footprint "R:R" (layer "F.Cu") (at 20 10) (property "Reference" "R20")\n'
+        f'    (pad "1" smd roundrect (at 0 0) (size 2 2) (roundrect_rratio 0.25) (layers "F.Cu") (net 1 "GND") (uuid "{u20}")))\n'
+        '  (footprint "R:R" (layer "F.Cu") (at 21.8 11.8) (property "Reference" "R21")\n'
+        f'    (pad "1" smd roundrect (at 0 0) (size 2 2) (roundrect_rratio 0.25) (layers "F.Cu") (net 1 "GND") (uuid "{u21}")))\n'
+        '  (segment (start 10 10) (end 20 10) (width 0.25) (layer "F.Cu") (net 1))\n'
+        ")\n",
+        encoding="utf-8",
+    )
+    coords = {
+        "R10": (10.0, 10.0, u10),
+        "R20": (20.0, 10.0, u20),
+        "R21": (21.8, 11.8, u21),
+    }
+
+    def _rpt(a: str, b: str) -> str:
+        xa, ya, _ = coords[a]
+        xb, yb, _ = coords[b]
+        return (
+            "** Drc report for board.kicad_pcb **\n"
+            "[unconnected_items]: Missing connection between items\n"
+            f"    @({xa} mm, {ya} mm): Pad 1 [GND] of {a} on F.Cu\n"
+            f"    @({xb} mm, {yb} mm): Pad 1 [GND] of {b} on F.Cu\n"
+        )
+
+    def _js(a: str, b: str) -> str:
+        return json.dumps(
+            {
+                "$schema": "https://schemas.kicad.org/drc.v1.json",
+                "coordinate_units": "mm",
+                "source": "board.kicad_pcb",
+                "violations": [],
+                "unconnected_items": [
+                    {
+                        "type": "unconnected_items",
+                        "description": "Missing connection between items",
+                        "severity": "error",
+                        "items": [
+                            {
+                                "description": f"Pad 1 [GND] of {k} on F.Cu",
+                                "pos": {"x": coords[k][0], "y": coords[k][1]},
+                                "uuid": coords[k][2],
+                            }
+                            for k in (a, b)
+                        ],
+                    }
+                ],
+            },
+            indent=2,
+        )
+
+    exp_rpt = _rpt("R20", "R21").encode()
+    exp_js = _js("R20", "R21").encode()
+    for ext, exp_b, ok_s, bad_s in (
+        ("rpt", exp_rpt, _rpt("R10", "R21"), _rpt("R20", "R10")),
+        ("json", exp_js, _js("R10", "R21"), _js("R20", "R10")),
+    ):
+        p_ok = tmp_path / f"rr_ok.{ext}"
+        p_ok.write_text(ok_s, encoding="utf-8")
+        assert (
+            C.compare_file(exp_b, str(p_ok), f"drc.{ext}", str(ref_dir), "/run") is None
+        )
+        p_bad = tmp_path / f"rr_bad.{ext}"
+        p_bad.write_text(bad_s, encoding="utf-8")
+        assert (
+            C.compare_file(exp_b, str(p_bad), f"drc.{ext}", str(ref_dir), "/run")
+            is not None
+        )
+
+
+def test_jobset_zip_dispatches_renders_models_3d_pdf_and_glb_dup_keys(tmp_path: Path):
+    """QA-02 / missing-23 / AUD-11 / AUD-12: ZIP archives must use the same typed
+    comparators as standalone files (PNG renders, binary STL/GLB meshes, 3D PDF before
+    flat-plot rasterization, bounded nested archives) and GLB must reject duplicate keys."""
+    from PIL import Image
+
+    def _zip_bytes(entries: dict[str, bytes]) -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as z:
+            for k, v in entries.items():
+                z.writestr(k, v)
+        return buf.getvalue()
+
+    def _bin_stl(x: float) -> bytes:
+        hdr = b"KiCad binary STL".ljust(80, b"\x00")
+        tri = struct.pack("<12fH", 0, 0, 1, x, 0, 0, 1, 0, 0, 0, 1, 0, 0)
+        return hdr + struct.pack("<I", 1) + tri
+
+    # 1. Re-encoded PNG (different compression level, identical pixels)
+    arr = np.full((32, 32, 3), (40, 120, 60), dtype=np.uint8)
+    b1, b2 = io.BytesIO(), io.BytesIO()
+    Image.fromarray(arr).save(b1, "PNG", compress_level=1)
+    Image.fromarray(arr).save(b2, "PNG", compress_level=9)
+    png_a, png_b = b1.getvalue(), b2.getvalue()
+    assert png_a != png_b
+
+    # 2. Binary STL & GLB with permitted rounding vs large change
+    stl_a, stl_close, stl_far = _bin_stl(0.0), _bin_stl(1e-7), _bin_stl(2.0)
+    glb_a = _make_glb([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+    glb_close = _make_glb([0.0, 0.0, 0.0, 1.000001, 0.0, 0.0, 0.0, 1.0, 0.0])
+    glb_far = _make_glb([0.0, 0.0, 0.0, 2.5, 0.0, 0.0, 0.0, 1.0, 0.0])
+
+    # 3. 3D PDF with changed volatile date (PASS) vs changed/removed 3D payload (FAIL)
+    pdf3d_a = _build_3d_pdf(
+        creation_date=b"D:20261201120000Z", u3d_payload=b"U3D\x00model-v1"
+    )
+    pdf3d_date = _build_3d_pdf(
+        creation_date=b"D:20261202153000+00'00'", u3d_payload=b"U3D\x00model-v1"
+    )
+    pdf3d_mutated = _build_3d_pdf(
+        creation_date=b"D:20261201120000Z", u3d_payload=b"U3D\x00model-TAMPERED"
+    )
+    pdf3d_stripped = _build_3d_pdf(creation_date=b"D:20261201120000Z", include_3d=False)
+
+    exp_zip = _zip_bytes(
+        {
+            "render.png": png_a,
+            "board.stl": stl_a,
+            "board.glb": glb_a,
+            "board_3d.pdf": pdf3d_a,
+            "nested.zip": _zip_bytes({"inner.stl": stl_a}),
+        }
+    )
+    ok_zip = _zip_bytes(
+        {
+            "render.png": png_b,
+            "board.stl": stl_close,
+            "board.glb": glb_close,
+            "board_3d.pdf": pdf3d_date,
+            "nested.zip": _zip_bytes({"inner.stl": stl_close}),
+        }
+    )
+    p_ok = tmp_path / "job_ok.zip"
+    p_ok.write_bytes(ok_zip)
+    assert C.compare_file(exp_zip, str(p_ok), "job.zip", "/ref", "/run") is None
+
+    # Mutated 3D PDF payload, far STL, far GLB, or far nested STL inside ZIP MUST ALL FAIL
+    for name, mutated_entries in (
+        (
+            "bad_3dpdf",
+            {
+                "render.png": png_a,
+                "board.stl": stl_a,
+                "board.glb": glb_a,
+                "board_3d.pdf": pdf3d_mutated,
+                "nested.zip": _zip_bytes({"inner.stl": stl_a}),
+            },
+        ),
+        (
+            "stripped_3dpdf",
+            {
+                "render.png": png_a,
+                "board.stl": stl_a,
+                "board.glb": glb_a,
+                "board_3d.pdf": pdf3d_stripped,
+                "nested.zip": _zip_bytes({"inner.stl": stl_a}),
+            },
+        ),
+        (
+            "bad_stl",
+            {
+                "render.png": png_a,
+                "board.stl": stl_far,
+                "board.glb": glb_a,
+                "board_3d.pdf": pdf3d_a,
+                "nested.zip": _zip_bytes({"inner.stl": stl_a}),
+            },
+        ),
+        (
+            "bad_glb",
+            {
+                "render.png": png_a,
+                "board.stl": stl_a,
+                "board.glb": glb_far,
+                "board_3d.pdf": pdf3d_a,
+                "nested.zip": _zip_bytes({"inner.stl": stl_a}),
+            },
+        ),
+        (
+            "bad_nested",
+            {
+                "render.png": png_a,
+                "board.stl": stl_a,
+                "board.glb": glb_a,
+                "board_3d.pdf": pdf3d_a,
+                "nested.zip": _zip_bytes({"inner.stl": stl_far}),
+            },
+        ),
+    ):
+        p_bad = tmp_path / f"{name}.zip"
+        p_bad.write_bytes(_zip_bytes(mutated_entries))
+        assert (
+            C.compare_file(exp_zip, str(p_bad), "job.zip", "/ref", "/run") is not None
+        ), name
+
+    # AUD-12: Duplicate keys inside GLB JSON (e.g. conflicting scene nodes) MUST FAIL
+    dup_json = (
+        b'{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[],"nodes":[0]}]}'
+    )
+    dup_json += b" " * (-len(dup_json) % 4)
+    dup_glb = (
+        b"glTF"
+        + struct.pack("<III4s", 2, 12 + 8 + len(dup_json), len(dup_json), b"JSON")
+        + dup_json
+    )
+    with pytest.raises(ValueError, match="duplicate"):
+        M._glb(dup_glb)
+
+
+def test_date_normalisation_preserves_alphanumeric_part_numbers(tmp_path: Path):
+    """QA-04: Date masking must normalize real timestamps while preserving alphanumeric
+    part numbers / identifiers like ABC1234-56-78 vs ABC9876-54-32."""
+    bom_a = "Ref,Value,MPN,Generated\nR1,10k,ABC1234-56-78,2026-12-24T05:09:23Z\n"
+    bom_same_mpn_diff_ts = (
+        "Ref,Value,MPN,Generated\nR1,10k,ABC1234-56-78,2026-12-25T14:30:00+00:00\n"
+    )
+    bom_diff_mpn = (
+        "Ref,Value,MPN,Generated\nR1,10k,ABC9876-54-32,2026-12-24T05:09:23Z\n"
+    )
+    bom_alpha_prefix_date = (
+        "Ref,Value,MPN,Generated\nR1,10k,ABC2026-01-15,2026-12-24T05:09:23Z\n"
+    )
+    bom_alpha_prefix_date_2 = (
+        "Ref,Value,MPN,Generated\nR1,10k,ABC2026-02-20,2026-12-24T05:09:23Z\n"
+    )
+
+    p_ok = tmp_path / "bom_ok.csv"
+    p_ok.write_text(bom_same_mpn_diff_ts, encoding="utf-8")
+    assert C.compare_file(bom_a.encode(), str(p_ok), "bom.csv", "/ref", "/run") is None
+
+    p_diff = tmp_path / "bom_diff.csv"
+    p_diff.write_text(bom_diff_mpn, encoding="utf-8")
+    assert (
+        C.compare_file(bom_a.encode(), str(p_diff), "bom.csv", "/ref", "/run")
+        is not None
+    )
+
+    p_alpha = tmp_path / "bom_alpha2.csv"
+    p_alpha.write_text(bom_alpha_prefix_date_2, encoding="utf-8")
+    assert (
+        C.compare_file(
+            bom_alpha_prefix_date.encode(), str(p_alpha), "bom.csv", "/ref", "/run"
+        )
+        is not None
+    )
+
+    # Real bare dates, ctime dates, US dates, PDF dates, and times still normalize cleanly
+    assert N.normalise("Date: 2026-01-15 08:30:00", "/r") == "Date: <DATE>"
+    assert N.normalise("Day: 2026-01-15", "/r") == "Day: <DAY>"
+    assert N.normalise("At: 08:30:00", "/r") == "At: <TIME>"
+    assert N.normalise("Thu Dec 24 05:09:23 2026", "/r") == "<CDATE>"
+    assert N.normalise("12/24/2026 05:09:23 AM", "/r") == "<USDATE>"
+    assert N.normalise("MPN=ABC1234-56-78", "/r") == "MPN=ABC1234-56-78"
+    assert N.normalise("ID=1234-56-78", "/r") == "ID=1234-56-78"

@@ -13,20 +13,48 @@ import re
 DATES = [
     (
         re.compile(
-            r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?([+-]\d{2}:?\d{2}|Z)?"
+            r"(?<![A-Za-z0-9])(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])"
+            r"[T ](?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?"
+            r"(?:[+-](?:[01]\d|2[0-3]):?[0-5]\d|Z)?(?![A-Za-z0-9])"
         ),
         "<DATE>",
     ),
-    (re.compile(r"D:\d{14}([+-]\d{2}'\d{2}'?|Z)?"), "<PDFDATE>"),
-    # Before the bare day and time below, which would otherwise take their parts.
-    (re.compile(r"(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\w* \w+ +\d+ [\d:]+ \d{4}"), "<CDATE>"),
     (
-        re.compile(r"\d{1,2}/\d{1,2}/\d{2,4} \d{1,2}:\d{2}(:\d{2})? ?([AP]M)?"),
+        re.compile(
+            r"(?<![A-Za-z0-9])D:(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])"
+            r"(?:[01]\d|2[0-3])[0-5]\d[0-5]\d(?:[+-]\d{2}'\d{2}'?|Z)?(?![A-Za-z0-9])"
+        ),
+        "<PDFDATE>",
+    ),
+    # Before the bare day and time below, which would otherwise take their parts.
+    (
+        re.compile(
+            r"(?<![A-Za-z0-9])(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\w* [A-Za-z]+ +"
+            r"(?:0?[1-9]|[12]\d|3[01]) (?:[01]?\d|2[0-3]):[0-5]\d:[0-5]\d "
+            r"(?:19|20)\d{2}(?![A-Za-z0-9])"
+        ),
+        "<CDATE>",
+    ),
+    (
+        re.compile(
+            r"(?<![A-Za-z0-9])(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|[12]\d|3[01])/"
+            r"(?:(?:19|20)\d{2}|\d{2}) (?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?"
+            r" ?(?:[AP]M)?(?![A-Za-z0-9])"
+        ),
         "<USDATE>",
     ),
     (re.compile(r"(?<=_DATE=)\d{8}\.\d{6}"), "<ODBDATE>"),
-    (re.compile(r"\d{4}-\d{2}-\d{2}"), "<DAY>"),
-    (re.compile(r"\d{2}:\d{2}:\d{2}"), "<TIME>"),
+    (
+        re.compile(
+            r"(?<![A-Za-z0-9])(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-"
+            r"(?:0[1-9]|[12]\d|3[01])(?![A-Za-z0-9])"
+        ),
+        "<DAY>",
+    ),
+    (
+        re.compile(r"(?<![A-Za-z0-9])(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?![A-Za-z0-9])"),
+        "<TIME>",
+    ),
 ]
 # a folder a jobset run makes for itself, whatever its name (KiCad's are UUIDs)
 TMP_JOB = re.compile(r"(<TMP>|/tmp)/[^/\s\"'<>]+")
@@ -882,6 +910,8 @@ class PadEntry:
     cx: float = 0.0
     cy: float = 0.0
     rratio: float = 0.0
+    mask_layers: frozenset[str] = frozenset()
+    mask_margin: float | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -954,6 +984,8 @@ class ShapeEntry:
     xmax: float
     ymax: float
     uuid: str | None
+    mask_layers: frozenset[str] = frozenset()
+    pts: tuple[tuple[float, float], ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -987,7 +1019,12 @@ class BoardData:
     zone_polys: list[ZonePoly] = dataclasses.field(default_factory=list)
     shapes: list[ShapeEntry] = dataclasses.field(default_factory=list)
     footprints: list[FootprintEntry] = dataclasses.field(default_factory=list)
+    mask_clearance: float = 0.0
+    mask_min_width: float = 0.0
     _net_comp_cache: dict[tuple[str, bool], dict[tuple[str, int], int]] = (
+        dataclasses.field(default_factory=dict, repr=False)
+    )
+    _mask_region_cache: dict[str, dict[tuple[str, int], frozenset[int]]] = (
         dataclasses.field(default_factory=dict, repr=False)
     )
 
@@ -1002,6 +1039,15 @@ class BoardData:
                 self, net, include_unfilled_zones=include_unfilled_zones
             )
             self._net_comp_cache[key] = cached
+        return cached
+
+    def mask_regions(self, side: str) -> dict[tuple[str, int], frozenset[int]]:
+        """Return `{item_key: frozenset[mask_region_id]}` for mask apertures and exposed
+        copper items on `side` (`'F.Mask'` or `'B.Mask'`)."""
+        cached = self._mask_region_cache.get(side)
+        if cached is None:
+            cached = _compute_mask_regions(self, side)
+            self._mask_region_cache[side] = cached
         return cached
 
 
@@ -1352,6 +1398,45 @@ def _parse_zone_into_board(
     )
 
 
+def _expand_mask_layers(raw_layers: list[str]) -> frozenset[str]:
+    out: set[str] = set()
+    for name in raw_layers:
+        if name == "*.Mask":
+            out.update(("F.Mask", "B.Mask"))
+        elif name in ("F.Mask", "B.Mask"):
+            out.add(name)
+    return frozenset(out)
+
+
+def _shape_pts_from_expr(
+    expr: str,
+    bbox: tuple[float, float, float, float],
+    transform: tuple[float, float, float] | None = None,
+) -> tuple[tuple[float, float], ...]:
+    if expr.startswith(("(gr_poly", "(fp_poly")):
+        for a, b in _top_items(expr):
+            sub = expr[a:b]
+            if sub.startswith("(pts"):
+                pts = _extract_pts_list(sub, transform)
+                if len(pts) >= 3:
+                    return pts
+    if expr.startswith(("(gr_line", "(fp_line")):
+        p1, p2 = None, None
+        for a, b in _top_items(expr):
+            sub = expr[a:b]
+            if sub.startswith("(start"):
+                p1 = _parse_xy_pair(sub, "start")
+            elif sub.startswith("(end"):
+                p2 = _parse_xy_pair(sub, "end")
+        if p1 is not None and p2 is not None:
+            if transform is not None:
+                p1 = _pcb_rotate(p1[0], p1[1], *transform)
+                p2 = _pcb_rotate(p2[0], p2[1], *transform)
+            return (p1, p2)
+    xmin, ymin, xmax, ymax = bbox
+    return ((xmin, ymin), (xmax, ymin), (xmax, ymax), (xmin, ymax))
+
+
 def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> None:
     if not text.lstrip().startswith("(kicad_pcb"):
         return
@@ -1360,9 +1445,11 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
         return
     ctx.has_board = True
     children = [text[a:b] for a, b in spans]
-    # Parse declared copper layers in stackup order if present.
+    # Parse declared copper layers in stackup order and board mask setup if present.
     copper_list: list[tuple[int, str]] = []
     nets: dict[int, str] = {}
+    mask_clearance = 0.0
+    mask_min_width = 0.0
     for child in children:
         if child.startswith("(layers"):
             for la, lb in _top_items(child):
@@ -1373,6 +1460,21 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
                     except ValueError:
                         lid = len(copper_list)
                     copper_list.append((lid, latoms[1]))
+        elif child.startswith("(setup"):
+            for sa, sb in _top_items(child):
+                sk = child[sa:sb]
+                if sk.startswith("(pad_to_mask_clearance"):
+                    satoms = _head_atoms(sk)
+                    if len(satoms) >= 2:
+                        sv = _try_float(satoms[1])
+                        if sv is not None:
+                            mask_clearance = sv
+                elif sk.startswith("(solder_mask_min_width"):
+                    satoms = _head_atoms(sk)
+                    if len(satoms) >= 2:
+                        sv = _try_float(satoms[1])
+                        if sv is not None:
+                            mask_min_width = sv
         elif child.startswith(("(net ", "(net\t")):
             atoms = _head_atoms(child)
             if len(atoms) >= 3 and atoms[0] == "net":
@@ -1385,13 +1487,19 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
         copper_layers = tuple(dict.fromkeys(lname for _, lname in copper_list))
     else:
         copper_layers = ("F.Cu", "B.Cu")
-    board = BoardData(name=name, copper_layers=copper_layers)
+    board = BoardData(
+        name=name,
+        copper_layers=copper_layers,
+        mask_clearance=mask_clearance,
+        mask_min_width=mask_min_width,
+    )
 
     for child in children:
         if child.startswith(("(footprint", "(module")):
             fx, fy, frot = 0.0, 0.0, 0.0
             ref = ""
             fp_layer = "F.Cu"
+            fp_mask_margin: float | None = None
             fp_uuid = _item_uuid(child)
             fp_kids = [child[a:b] for a, b in _top_items(child)]
             for fk in fp_kids:
@@ -1403,6 +1511,12 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
                     atoms = _head_atoms(fk)
                     if len(atoms) >= 2 and atoms[1].endswith(".Cu"):
                         fp_layer = atoms[1]
+                elif fk.startswith("(solder_mask_margin"):
+                    atoms = _head_atoms(fk)
+                    if len(atoms) >= 2:
+                        mv = _try_float(atoms[1])
+                        if mv is not None:
+                            fp_mask_margin = mv
                 elif fk.startswith("(property"):
                     atoms = _head_atoms(fk)
                     if len(atoms) >= 3 and atoms[1] == "Reference":
@@ -1422,6 +1536,7 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
                     sx, sy = 0.0, 0.0
                     ox, oy = 0.0, 0.0
                     rratio = 0.25 if pad_shape == "roundrect" else 0.0
+                    pad_mask_margin = fp_mask_margin
                     pnet = ""
                     players_raw: list[str] = []
                     puuid = _item_uuid(fk)
@@ -1441,6 +1556,12 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
                                 rv = _try_float(ratoms[1])
                                 if rv is not None:
                                     rratio = max(0.0, min(0.5, rv))
+                        elif pk.startswith("(solder_mask_margin"):
+                            matoms = _head_atoms(pk)
+                            if len(matoms) >= 2:
+                                mv = _try_float(matoms[1])
+                                if mv is not None:
+                                    pad_mask_margin = mv
                         elif pk.startswith("(net"):
                             pnet = _parse_net_field(pk, nets)
                         elif pk.startswith("(layers"):
@@ -1454,10 +1575,15 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
                                         ox, oy = off
                     if players_raw:
                         players = _expand_copper_layers(players_raw, copper_layers)
+                        pmask_layers = _expand_mask_layers(players_raw)
                     elif pad_type == "thru_hole":
                         players = frozenset(copper_layers)
+                        pmask_layers = frozenset({"F.Mask", "B.Mask"})
                     else:
                         players = frozenset({fp_layer})
+                        pmask_layers = frozenset(
+                            {"B.Mask" if fp_layer == "B.Cu" else "F.Mask"}
+                        )
                     bx, by = _pcb_rotate(px, py, fx, fy, frot)
                     cx, cy = _pcb_rotate(ox, oy, bx, by, prot)
                     rad = math.hypot(sx, sy) / 2.0 + math.hypot(ox, oy)
@@ -1478,6 +1604,8 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
                             cx=cx,
                             cy=cy,
                             rratio=rratio,
+                            mask_layers=pmask_layers,
+                            mask_margin=pad_mask_margin,
                         )
                     )
                 elif fk.startswith("(zone"):
@@ -1493,9 +1621,26 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
                         "(fp_text",
                     )
                 ):
+                    sh_layers_raw: list[str] = []
+                    for sa, sb in _top_items(fk):
+                        sk = fk[sa:sb]
+                        if sk.startswith("(layers"):
+                            sh_layers_raw.extend(_head_atoms(sk)[1:])
+                        elif sk.startswith("(layer"):
+                            latoms = _head_atoms(sk)
+                            if len(latoms) >= 2:
+                                sh_layers_raw.append(latoms[1])
                     bbox = _collect_bbox(fk, (fx, fy, frot))
                     if bbox is not None:
-                        board.shapes.append(ShapeEntry("", *bbox, _item_uuid(fk)))
+                        board.shapes.append(
+                            ShapeEntry(
+                                "",
+                                *bbox,
+                                _item_uuid(fk),
+                                mask_layers=_expand_mask_layers(sh_layers_raw),
+                                pts=_shape_pts_from_expr(fk, bbox, (fx, fy, frot)),
+                            )
+                        )
         elif child.startswith("(via"):
             vx, vy, vrad = None, None, 0.0
             vnet = ""
@@ -1615,13 +1760,28 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
             )
         ):
             snet = ""
+            sh_layers_raw = []
             for a, b in _top_items(child):
                 sub = child[a:b]
                 if sub.startswith("(net"):
                     snet = _parse_net_field(sub, nets)
+                elif sub.startswith("(layers"):
+                    sh_layers_raw.extend(_head_atoms(sub)[1:])
+                elif sub.startswith("(layer"):
+                    latoms = _head_atoms(sub)
+                    if len(latoms) >= 2:
+                        sh_layers_raw.append(latoms[1])
             bbox = _collect_bbox(child)
             if bbox is not None:
-                board.shapes.append(ShapeEntry(snet, *bbox, _item_uuid(child)))
+                board.shapes.append(
+                    ShapeEntry(
+                        snet,
+                        *bbox,
+                        _item_uuid(child),
+                        mask_layers=_expand_mask_layers(sh_layers_raw),
+                        pts=_shape_pts_from_expr(child, bbox),
+                    )
+                )
 
     ctx.boards.append(board)
 
@@ -2023,7 +2183,7 @@ def _pad_inner_shape(pad: PadEntry) -> tuple[tuple[tuple[float, float], ...], fl
     if pad.shape == "oval":
         rr = min(hx, hy)
     elif pad.shape == "roundrect":
-        rr = min(hx, hy) * pad.rratio
+        rr = min(pad.sx, pad.sy) * pad.rratio
     else:
         rr = 0.0
     ihx = max(0.0, hx - rr)
@@ -2532,6 +2692,227 @@ def unconnected_components_match(
         if not matched_net:
             return False
     return True
+
+
+def _pad_mask_shape(
+    pad: PadEntry, board_mask_clearance: float
+) -> tuple[tuple[tuple[float, float], ...], float]:
+    """Return `(inner_pts, radius)` for a pad's solder-mask aperture on its mask layer."""
+    margin = pad.mask_margin if pad.mask_margin is not None else board_mask_clearance
+    if margin >= 0.0:
+        pts, rr = _pad_inner_shape(pad)
+        return pts, rr + margin
+    shrunk = dataclasses.replace(
+        pad,
+        sx=max(0.0, pad.sx + 2.0 * margin),
+        sy=max(0.0, pad.sy + 2.0 * margin),
+    )
+    return _pad_inner_shape(shrunk)
+
+
+def _shape_bbox(
+    pts: tuple[tuple[float, float], ...], radius: float, eps: float
+) -> tuple[float, float, float, float]:
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    m = radius + eps
+    return min(xs) - m, min(ys) - m, max(xs) + m, max(ys) + m
+
+
+def _compute_mask_regions(
+    board: BoardData, side: str
+) -> dict[tuple[str, int], frozenset[int]]:
+    """Build connected solder-mask aperture regions on `side` (`'F.Mask'` or `'B.Mask'`)
+    and map each mask aperture and each exposed copper item on the matching copper layer to
+    the mask region ID(s) it touches."""
+    eps = 0.005
+    bridge_gap = max(0.0, board.mask_min_width) + eps
+    cu_layer = "F.Cu" if side == "F.Mask" else "B.Cu"
+
+    # 1. Collect all mask apertures on `side` (pad mask openings + graphic mask shapes).
+    apertures: list[
+        tuple[
+            tuple[str, int],
+            tuple[tuple[float, float], ...],
+            float,
+            tuple[float, float, float, float],
+        ]
+    ] = []
+    for idx, p in enumerate(board.pads):
+        if side in p.mask_layers:
+            pts, rr = _pad_mask_shape(p, board.mask_clearance)
+            apertures.append((("pad", idx), pts, rr, _shape_bbox(pts, rr, bridge_gap)))
+    for idx, sh in enumerate(board.shapes):
+        if side in sh.mask_layers:
+            pts = sh.pts or (
+                (sh.xmin, sh.ymin),
+                (sh.xmax, sh.ymin),
+                (sh.xmax, sh.ymax),
+                (sh.xmin, sh.ymax),
+            )
+            apertures.append(
+                (("shape", idx), pts, 0.0, _shape_bbox(pts, 0.0, bridge_gap))
+            )
+    n = len(apertures)
+    if n == 0:
+        return {}
+
+    parent = list(range(n))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+
+    order = sorted(range(n), key=lambda i: apertures[i][3][0])
+    active: list[int] = []
+    for cur in order:
+        _, c_pts, c_rr, (c_xmin, c_ymin, _c_xmax, c_ymax) = apertures[cur]
+        next_active: list[int] = []
+        for prev in active:
+            _, p_pts, p_rr, (_, p_ymin, p_xmax, p_ymax) = apertures[prev]
+            if p_xmax < c_xmin:
+                continue
+            next_active.append(prev)
+            if p_ymax < c_ymin or c_ymax < p_ymin:
+                continue
+            if (
+                find(cur) != find(prev)
+                and _poly_dist(c_pts, p_pts) <= c_rr + p_rr + bridge_gap
+            ):
+                union(cur, prev)
+        next_active.append(cur)
+        active = next_active
+
+    item_regions: dict[tuple[str, int], set[int]] = collections.defaultdict(set)
+    for i in range(n):
+        item_regions[apertures[i][0]].add(find(i))
+
+    # 2. Associate copper items on `cu_layer` with every mask aperture they touch/overlap.
+    #    Use tight (eps-only, not bridge_gap) aperture bboxes for copper exposure.
+    ap_tight = [
+        (
+            find(i),
+            apertures[i][1],
+            apertures[i][2],
+            _shape_bbox(apertures[i][1], apertures[i][2], eps),
+        )
+        for i in range(n)
+    ]
+
+    def _assign_copper(
+        key: tuple[str, int],
+        pts: tuple[tuple[float, float], ...],
+        rr: float,
+    ) -> None:
+        c_xmin, c_ymin, c_xmax, c_ymax = _shape_bbox(pts, rr, eps)
+        for comp_id, a_pts, a_rr, (ax0, ay0, ax1, ay1) in ap_tight:
+            if ax1 < c_xmin or c_xmax < ax0 or ay1 < c_ymin or c_ymax < ay0:
+                continue
+            if _poly_dist(pts, a_pts) <= rr + a_rr + eps:
+                item_regions[key].add(comp_id)
+
+    for idx, p in enumerate(board.pads):
+        if cu_layer in p.layers:
+            pts, rr = _pad_inner_shape(p)
+            _assign_copper(("pad", idx), pts, rr)
+    for idx, v in enumerate(board.vias):
+        if cu_layer in v.layers:
+            _assign_copper(("via", idx), ((v.x, v.y),), v.radius)
+    for idx, t in enumerate(board.tracks):
+        if cu_layer in t.layers:
+            _assign_copper(("track", idx), ((t.x1, t.y1), (t.x2, t.y2)), t.width / 2.0)
+    for idx, a in enumerate(board.arcs):
+        if cu_layer in a.layers:
+            _assign_copper(
+                ("arc", idx),
+                ((a.x1, a.y1), (a.xm, a.ym), (a.x2, a.y2)),
+                a.width / 2.0,
+            )
+    for idx, zp in enumerate(board.zone_polys):
+        if cu_layer in zp.layers and zp.is_filled:
+            _assign_copper(("zone_poly", idx), zp.pts, 0.0)
+
+    return {k: frozenset(v) for k, v in item_regions.items()}
+
+
+def solder_mask_bridge_matches(
+    exp_items: list[tuple[str, float, float, str | None]],
+    got_items: list[tuple[str, float, float, str | None]],
+    vdesc: str,
+    ctx: ReportContext,
+    source_name: str | None = None,
+) -> bool:
+    """Verify that alternative `solder_mask_bridge` items lie within the SAME connected
+    solder-mask aperture region on the reported board side as the expected violation.
+    Returns False if the bridge region cannot be established (requiring intact endpoints)."""
+    board = ctx.select_board(source_name)
+    if board is None:
+        return False
+
+    exp_keys: list[tuple[str, int]] = []
+    for d, x, y, u in exp_items:
+        k = resolve_board_item(d, x, y, u, "solder_mask_bridge", board)
+        if k is None:
+            return False
+        exp_keys.append(k)
+    got_keys: list[tuple[str, int]] = []
+    for d, x, y, u in got_items:
+        k = resolve_board_item(d, x, y, u, "solder_mask_bridge", board)
+        if k is None:
+            return False
+        got_keys.append(k)
+
+    # Determine reported solder-mask side from description / item descriptions.
+    all_text = " ".join([vdesc] + [d for d, _, _, _ in exp_items])
+    has_front = "Front" in all_text or "F.Mask" in all_text
+    has_back = "Back" in all_text or "B.Mask" in all_text
+    if has_front and not has_back:
+        sides: tuple[str, ...] = ("F.Mask",)
+    elif has_back and not has_front:
+        sides = ("B.Mask",)
+    else:
+        sides = ("F.Mask", "B.Mask")
+
+    # If expected bridged copper items span multiple nets, require candidate to do so too.
+    exp_nets = {
+        n
+        for d, _, _, _ in exp_items
+        if "Mask" not in d
+        for n in (_extract_net_name(d),)
+        if n
+    }
+    got_nets = {
+        n
+        for d, _, _, _ in got_items
+        if "Mask" not in d
+        for n in (_extract_net_name(d),)
+        if n
+    }
+    if len(exp_nets) >= 2 and len(got_nets) < 2:
+        return False
+
+    for side in sides:
+        regions = board.mask_regions(side)
+        exp_sets = [set(regions.get(k, ())) for k in exp_keys]
+        if not exp_sets or any(not s for s in exp_sets):
+            continue
+        exp_common = set.intersection(*exp_sets)
+        if not exp_common:
+            continue
+        got_sets = [set(regions.get(k, ())) for k in got_keys]
+        if not got_sets or any(not s for s in got_sets):
+            continue
+        got_common = set.intersection(*got_sets)
+        if exp_common & got_common:
+            return True
+    return False
 
 
 def item_matches_report_context(

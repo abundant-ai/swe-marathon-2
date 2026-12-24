@@ -286,8 +286,17 @@ def _glb(data: bytes):
             except UnicodeDecodeError as exc:
                 raise ValueError("GLB JSON chunk is not valid UTF-8") from exc
             idx = len(raw_text) - len(raw_text.lstrip(" \t\r\n"))
+
+            def _unique_glb_pairs(pairs):
+                keys = [k for k, _ in pairs]
+                if len(set(keys)) != len(keys):
+                    raise ValueError("GLB JSON chunk contains duplicate object key")
+                return dict(pairs)
+
             try:
-                js, end = json.JSONDecoder().raw_decode(raw_text, idx)
+                js, end = json.JSONDecoder(
+                    object_pairs_hook=_unique_glb_pairs
+                ).raw_decode(raw_text, idx)
             except json.JSONDecodeError as exc:
                 raise ValueError(f"GLB JSON chunk invalid: {exc}") from exc
             if not isinstance(js, dict):

@@ -41,6 +41,7 @@ from .normalise import (
     canonical,
     item_matches_report_context,
     normalise,
+    solder_mask_bridge_matches,
     unconnected_components_match,
 )
 
@@ -272,6 +273,40 @@ def _json_violation_intact_key(v: dict) -> tuple:
     return tuple(sorted(_json_item_intact_info(it)[0] for it in v["items"]))
 
 
+def _json_violation_items_mm(
+    v: dict, unit_scale: float
+) -> list[tuple[str, float, float, str | None]] | None:
+    items = v.get("items")
+    if not isinstance(items, list) or not items:
+        return None
+    out: list[tuple[str, float, float, str | None]] = []
+    for it in items:
+        _, x_val, y_val, uid, desc = _json_item_intact_info(it)
+        if x_val is None or y_val is None or desc is None:
+            return None
+        out.append((desc, x_val * unit_scale, y_val * unit_scale, uid))
+    return out
+
+
+def _json_group_uuids_consistent(evs: list[dict], gvs: list[dict]) -> bool:
+    """Verify that any non-nil JSON UUID shared between `evs` and `gvs` remains bound to
+    the exact same `(pos, description)` item (prevents swapping UUIDs on unchanged items)."""
+    exp_by_uid: dict[str, set[tuple]] = collections.defaultdict(set)
+    for ev in evs:
+        for it in ev.get("items", []):
+            key_t, _, _, uid, _ = _json_item_intact_info(it)
+            if uid is not None:
+                exp_by_uid[uid].add(key_t)
+    if not exp_by_uid:
+        return True
+    for gv in gvs:
+        for it in gv.get("items", []):
+            key_t, _, _, uid, _ = _json_item_intact_info(it)
+            if uid is not None and uid in exp_by_uid and key_t not in exp_by_uid[uid]:
+                return False
+    return True
+
+
 def _json_violation_matches(
     ve: dict,
     vg: dict,
@@ -310,6 +345,16 @@ def _json_violation_matches(
             vtype,
             ctx,
             source_name=source_name,
+        ):
+            return False
+    if vtype in BRIDGE_VIOLATIONS:
+        e_items = _json_violation_items_mm(ve, unit_scale)
+        g_items = _json_violation_items_mm(vg, unit_scale)
+        if e_items is None or g_items is None:
+            return False
+        vdesc = ve.get("description") if isinstance(ve.get("description"), str) else ""
+        if not solder_mask_bridge_matches(
+            e_items, g_items, vdesc, ctx, source_name=source_name
         ):
             return False
     return True
@@ -391,7 +436,7 @@ def _compare_json_violation_list(
             return f"{path}: {len(evs)} violations expected, got {len(gvs)}"
         if sorted(_json_violation_intact_key(v) for v in evs) == sorted(
             _json_violation_intact_key(v) for v in gvs
-        ):
+        ) and _json_group_uuids_consistent(evs, gvs):
             continue
         if len(evs) == 1:
             if not _json_violation_matches(
@@ -591,6 +636,22 @@ def _text_block_unconnected_pair(
     return out[0], out[1]
 
 
+def _text_block_items_mm(
+    items: list[str],
+) -> list[tuple[str, float, float, str | None]] | None:
+    if not items:
+        return None
+    out: list[tuple[str, float, float, str | None]] = []
+    for line in items:
+        _, x_val, y_val, u1, u2, desc = _parse_text_item_intact(line)
+        if x_val is None or y_val is None or desc is None:
+            return None
+        sx = _UNIT_TO_MM.get(u1.lower(), 1.0)
+        sy = _UNIT_TO_MM.get(u2.lower(), 1.0)
+        out.append((desc, x_val * sx, y_val * sy, None))
+    return out
+
+
 def _text_block_matches(
     be: tuple[list[str], list[str]],
     bg: tuple[list[str], list[str]],
@@ -617,6 +678,16 @@ def _text_block_matches(
         sy = _UNIT_TO_MM.get(u2.lower(), 1.0)
         if not item_matches_report_context(
             desc, x_val * sx, y_val * sy, None, vtype, ctx, source_name=source_name
+        ):
+            return False
+    if vtype in BRIDGE_VIOLATIONS:
+        e_items = _text_block_items_mm(be[1])
+        g_items = _text_block_items_mm(bg[1])
+        if e_items is None or g_items is None:
+            return False
+        vdesc = be[0][0] if be[0] else ""
+        if not solder_mask_bridge_matches(
+            e_items, g_items, vdesc, ctx, source_name=source_name
         ):
             return False
     return True
@@ -966,11 +1037,29 @@ def _members(
         return None
 
 
+MAX_ARCHIVE_DEPTH = 3
+
+
 def _compare_zip(
-    eb: bytes, gb: bytes, roots, rel: str = ".zip", report_context_loader=None
+    eb: bytes,
+    gb: bytes,
+    roots,
+    rel: str = ".zip",
+    report_context_loader=None,
+    *,
+    _depth: int = 0,
+    _exp_budget: list[int] | None = None,
+    _got_budget: list[int] | None = None,
 ) -> str | None:
-    """Archives (zip, .tgz) match if they hold the same members and each member matches."""
-    e, g = _members(eb, rel), _members(gb, rel)
+    """Archives (zip, .tgz) match if they hold the same members and each member matches
+    using the same typed dispatch as standalone files (3D PDF, renders, 3D meshes, flat
+    plots, native KiCad files, DRC/ERC reports, and bounded nested archives)."""
+    if _exp_budget is None:
+        _exp_budget = [MAX_ARCHIVE_BYTES]
+    if _got_budget is None:
+        _got_budget = [MAX_ARCHIVE_BYTES]
+    e = _members(eb, rel, max_bytes=_exp_budget[0])
+    g = _members(gb, rel, max_bytes=_got_budget[0])
     if g is None:
         return (
             "not a zip archive"
@@ -979,6 +1068,8 @@ def _compare_zip(
         )
     if e is None:
         return "content differs" if eb != gb else None
+    _exp_budget[0] = max(0, _exp_budget[0] - sum(len(v) for v in e.values()))
+    _got_budget[0] = max(0, _got_budget[0] - sum(len(v) for v in g.values()))
     if sorted(e) != sorted(g):
         return f"members {sorted(e)[:6]} expected, got {sorted(g)[:6]}"
     kinds = {name: kicad_sexpr_kind_bytes(name, e[name]) for name in e}
@@ -989,8 +1080,27 @@ def _compare_zip(
         n for n in sorted(e) if kinds[n] == "pcb"
     ]
     for name in names_ordered:
-        kind = plot_kind(name)
-        if kind and e[name] != g[name]:
+        share = use_shared and kinds[name] is not None
+        if e[name] == g[name] and not share:
+            continue
+        if _is_archive(name):
+            if _depth >= MAX_ARCHIVE_DEPTH:
+                diff: str | None = "archive nesting depth exceeded"
+            else:
+                diff = _compare_zip(
+                    e[name],
+                    g[name],
+                    roots,
+                    name,
+                    report_context_loader=report_context_loader,
+                    _depth=_depth + 1,
+                    _exp_budget=_exp_budget,
+                    _got_budget=_got_budget,
+                )
+        elif _ext(name) == ".pdf" and models.is_3d_pdf(e[name]):
+            diff = models.compare_3d_pdf(e[name], g[name])
+        elif plot_kind(name):
+            kind = plot_kind(name)
             with tempfile.TemporaryDirectory() as d:
                 pe, pg = (
                     os.path.join(d, "e" + _ext(name)),
@@ -1006,12 +1116,11 @@ def _compare_zip(
                     ) from err
                 diff = render.compare_pages(want, pg, kind)
         else:
-            share = use_shared and kinds[name] is not None
-            diff = _compare_bytes(
+            diff = _binary(
                 e[name],
                 g[name],
                 name,
-                *roots,
+                roots,
                 exp_ids=exp_ids if share else None,
                 got_ids=got_ids if share else None,
                 report_context_loader=report_context_loader,
