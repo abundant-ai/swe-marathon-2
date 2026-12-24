@@ -309,7 +309,7 @@ _BDF_TO_MSH: dict[tuple[str, int], int] = {
     ("CPYRAM", 5): 7, ("CPYRAM", 13): 19,
 }
 
-MESH_EQUIV_EXTS = frozenset({".msh", ".inp", ".unv", ".vtk", ".stl", ".bdf", ".off", ".su2"})
+MESH_EQUIV_EXTS = frozenset({".msh", ".inp", ".unv", ".vtk", ".stl", ".bdf", ".off", ".su2", ".mesh"})
 
 
 def _solver_to_msh_nodes(fmt: str, mtype: int, ns: list[int]) -> list[int]:
@@ -1950,11 +1950,21 @@ class ParsedMesh:
     parametric_entities: set[tuple[int, int]] = field(default_factory=set)
     parametric_dims: set[int] = field(default_factory=set)
     entity_node_blocks: set[tuple[int, int]] = field(default_factory=set)
+    param_entity_stats: dict[
+        tuple[int, int], tuple[int, tuple[float, ...], tuple[float, ...], int, int, float]
+    ] = field(default_factory=dict)
     has_entities: bool = False
     entity_counts: tuple[int, int, int, int] | None = None
     entity_points: dict[int, tuple[float, float, float]] = field(default_factory=dict)
     entity_bounds: dict[tuple[int, int], tuple[float, float, float, float, float, float]] = field(default_factory=dict)
     entity_bnd_tags: dict[tuple[int, int], frozenset[int]] = field(default_factory=dict)
+    elem_ent_stats: dict[tuple[int, int], tuple[int, float, list[float], tuple[float, float, float]]] = field(
+        default_factory=dict
+    )
+    surf_orient_inconsistent_edges: int = 0
+    surf_ent_normals: dict[int, list[tuple[tuple[float, float, float], tuple[float, float, float]]]] = field(
+        default_factory=dict
+    )
     has_ghosts: bool = False
     ghost_elem_count: int = 0
     n_nodes: int = 0
@@ -2053,6 +2063,7 @@ def _finalize_mesh(
     stl_centroid_normals: list[tuple[tuple[float, float, float], tuple[float, float, float]]] | None = None,
     parametric_entities: set[tuple[int, int]] | None = None,
     entity_node_blocks: set[tuple[int, int]] | None = None,
+    parametric_samples: dict[tuple[int, int], list[tuple[tuple[float, float, float], tuple[float, ...]]]] | None = None,
 ) -> ParsedMesh:
     pm = ParsedMesh(
         fmt_key=fmt_key,
@@ -2105,6 +2116,7 @@ def _finalize_mesh(
     seen_conn_by_dim: dict[int, dict[tuple[int, tuple[int, ...]], list[tuple[int, tuple[int, int], tuple[int, ...]]]]] = {}
     primary_nodes: set[int] = set()
     elem_nodes_by_ent: dict[tuple[int, int], set[int]] = {}
+    ent_elem_accum: dict[tuple[int, int], list] = {}
     qualities_by_dim: dict[int, list[float]] = {}
 
     for edim, etag_ent, etype, ns, ptags, owners in raw_elems:
@@ -2268,6 +2280,22 @@ def _finalize_mesh(
         elements_by_dim.setdefault(elem_dim, []).append((etype, ns))
         if elem_dim == 2:
             surf_elems_with_ent.append((etag_ent, etype, ns))
+        if etag_ent != 0:
+            e_pts = [nodes[nid] for nid in ns[:n_prim]]
+            inv_p = 1.0 / len(e_pts)
+            ecx = sum(p[0] for p in e_pts) * inv_p
+            ecy = sum(p[1] for p in e_pts) * inv_p
+            ecz = sum(p[2] for p in e_pts) * inv_p
+            eacc = ent_elem_accum.get((elem_dim, etag_ent))
+            if eacc is None:
+                ent_elem_accum[(elem_dim, etag_ent)] = [1, meas, _update_bbox(None, e_pts), ecx, ecy, ecz]
+            else:
+                eacc[0] += 1
+                eacc[1] += meas
+                eacc[2] = _update_bbox(eacc[2], e_pts)
+                eacc[3] += ecx
+                eacc[4] += ecy
+                eacc[5] += ecz
 
         if n_partitions > 0:
             if not owners:
@@ -2390,6 +2418,98 @@ def _finalize_mesh(
             cz = sum(nodes[t_ns[k]][2] for k in range(nc_t)) * inv_nc
             cents.append((cx, cy, cz))
         pm.top_centroids = cents
+
+    # Elementary entity element geometry & classified-node bounds validation (AUD-002)
+    ent_tol = max(1e-4, 2.5e-2 * diag)
+    for ekey, (ecnt, emeas, ebb, sx, sy, sz) in ent_elem_accum.items():
+        if ebb is not None and ecnt > 0:
+            pm.elem_ent_stats[ekey] = (ecnt, emeas, ebb, (sx / ecnt, sy / ecnt, sz / ecnt))
+            if has_entities and n_partitions == 0 and ekey in pm.entity_bounds:
+                gbb = pm.entity_bounds[ekey]
+                if (
+                    ebb[0] < gbb[0] - ent_tol or ebb[1] < gbb[1] - ent_tol or ebb[2] < gbb[2] - ent_tol
+                    or ebb[3] > gbb[3] + ent_tol or ebb[4] > gbb[4] + ent_tol or ebb[5] > gbb[5] + ent_tol
+                ):
+                    errors.append(f"elements on entity {ekey} lie outside declared $Entities bounds")
+    if has_entities and n_partitions == 0 and entity_nodes:
+        for ekey, nids in entity_nodes.items():
+            if not nids:
+                continue
+            if ekey[0] == 0 and ekey[1] in pm.entity_points:
+                ep = pm.entity_points[ekey[1]]
+                if any(nid in nodes and math.dist(nodes[nid], ep) > ent_tol for nid in nids):
+                    errors.append(f"classified nodes on point {ekey[1]} disagree with $Entities point")
+            elif ekey in pm.entity_bounds:
+                gbb = pm.entity_bounds[ekey]
+                if any(
+                    nid in nodes and (
+                        nodes[nid][0] < gbb[0] - ent_tol or nodes[nid][1] < gbb[1] - ent_tol or nodes[nid][2] < gbb[2] - ent_tol
+                        or nodes[nid][0] > gbb[3] + ent_tol or nodes[nid][1] > gbb[4] + ent_tol or nodes[nid][2] > gbb[5] + ent_tol
+                    )
+                    for nid in nids
+                ):
+                    errors.append(f"classified nodes on entity {ekey} lie outside $Entities bounds")
+
+    # Parametric coordinate mapping statistics per entity (AUD-003)
+    if parametric_samples:
+        for pkey, recs in parametric_samples.items():
+            if not recs:
+                continue
+            pdim = pkey[0]
+            pmin = tuple(min(uv[j] for _, uv in recs) for j in range(pdim))
+            pmax = tuple(max(uv[j] for _, uv in recs) for j in range(pdim))
+            uniq_xyz = len({(round(x[0], 6), round(x[1], 6), round(x[2], 6)) for x, _ in recs})
+            uniq_uv = len({tuple(round(v, 6) for v in uv) for _, uv in recs})
+            det_uv = 0.0
+            if pdim == 2 and len(recs) >= 3:
+                mu = sum(uv[0] for _, uv in recs) / len(recs)
+                mv = sum(uv[1] for _, uv in recs) / len(recs)
+                cuu = sum((uv[0] - mu) ** 2 for _, uv in recs) / len(recs)
+                cvv = sum((uv[1] - mv) ** 2 for _, uv in recs) / len(recs)
+                cuv = sum((uv[0] - mu) * (uv[1] - mv) for _, uv in recs) / len(recs)
+                det_uv = max(0.0, cuu * cvv - cuv * cuv)
+            pm.param_entity_stats[pkey] = (len(recs), pmin, pmax, uniq_xyz, uniq_uv, det_uv)
+
+    # Directed shared-edge orientation consistency within each 2D surface entity (AUD-001)
+    if surf_elems_with_ent:
+        by_surf_ent: dict[int, list[tuple[int, list[int]]]] = {}
+        for s_ent, s_et, s_ns in surf_elems_with_ent:
+            by_surf_ent.setdefault(s_ent, []).append((s_et, s_ns))
+        incons_orient = 0
+        for s_ent, s_elems in by_surf_ent.items():
+            dir_e: dict[tuple[int, int], int] = {}
+            undir_e: dict[tuple[int, int], int] = {}
+            nrm_list: list[tuple[tuple[float, float, float], tuple[float, float, float]]] = []
+            for s_et, s_ns in s_elems:
+                nc_s = _SURF_CORNER_COUNT.get(s_et, 0)
+                if nc_s < 3:
+                    continue
+                for k_e in range(nc_s):
+                    u_e, v_e = s_ns[k_e], s_ns[(k_e + 1) % nc_s]
+                    dir_e[(u_e, v_e)] = dir_e.get((u_e, v_e), 0) + 1
+                    uk = (u_e, v_e) if u_e < v_e else (v_e, u_e)
+                    undir_e[uk] = undir_e.get(uk, 0) + 1
+                p0, p1, p2 = nodes[s_ns[0]], nodes[s_ns[1]], nodes[s_ns[2]]
+                ax, ay, az = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+                bx, by, bz = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
+                nx, ny, nz = ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx
+                nn = math.sqrt(nx * nx + ny * ny + nz * nz)
+                if nn > 1e-18:
+                    inv_n = 1.0 / nn
+                    inv_c = 1.0 / nc_s
+                    cent = (
+                        sum(nodes[s_ns[k]][0] for k in range(nc_s)) * inv_c,
+                        sum(nodes[s_ns[k]][1] for k in range(nc_s)) * inv_c,
+                        sum(nodes[s_ns[k]][2] for k in range(nc_s)) * inv_c,
+                    )
+                    nrm_list.append((cent, (nx * inv_n, ny * inv_n, nz * inv_n)))
+            for (u_e, v_e), tot_c in undir_e.items():
+                if tot_c == 2:
+                    if dir_e.get((u_e, v_e), 0) == 2 or dir_e.get((v_e, u_e), 0) == 2:
+                        incons_orient += 1
+            if nrm_list:
+                pm.surf_ent_normals[s_ent] = _sample_stride(nrm_list, 16)
+        pm.surf_orient_inconsistent_edges = incons_orient
 
     # 2D topology validation (overlap/folding, boundary loops, perimeter, spatial BVHs)
     if pm.max_dim == 2 and elements_by_dim.get(2):
@@ -2603,6 +2723,7 @@ def _parse_msh41_ascii(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | N
     has_entities = False
     has_parametric = False
     parametric_entities: set[tuple[int, int]] = set()
+    parametric_samples: dict[tuple[int, int], list[tuple[tuple[float, float, float], tuple[float, ...]]]] = {}
     entity_node_blocks: set[tuple[int, int]] = set()
     has_ghosts = False
     saw_format = False
@@ -2797,6 +2918,10 @@ def _parse_msh41_ascii(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | N
                             if tag in nodes:
                                 errors.append(f"duplicate node tag {tag}")
                             nodes[tag] = (cs[0], cs[1], cs[2])
+                            if param == 1 and edim in (1, 2, 3):
+                                parametric_samples.setdefault((edim, etag), []).append(
+                                    ((cs[0], cs[1], cs[2]), tuple(cs[3:3 + edim]))
+                                )
                             parsed_nodes += 1
                         i += n
                     else:
@@ -2813,6 +2938,10 @@ def _parse_msh41_ascii(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | N
                             if tag in nodes:
                                 errors.append(f"duplicate node tag {tag}")
                             nodes[tag] = (cs[0], cs[1], cs[2])
+                            if param == 1 and edim in (1, 2, 3):
+                                parametric_samples.setdefault((edim, etag), []).append(
+                                    ((cs[0], cs[1], cs[2]), tuple(cs[3:3 + edim]))
+                                )
                             parsed_nodes += 1
                         i += n
                 if parsed_nodes != total_nodes or len(nodes) != total_nodes:
@@ -2937,6 +3066,7 @@ def _parse_msh41_ascii(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | N
         ghost_records=ghost_records if has_ghosts else None,
         parametric_entities=parametric_entities,
         entity_node_blocks=entity_node_blocks,
+        parametric_samples=parametric_samples,
     )
 
 
@@ -2979,6 +3109,7 @@ def _parse_msh41_binary(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | 
     has_entities = False
     has_parametric = False
     parametric_entities: set[tuple[int, int]] = set()
+    parametric_samples: dict[tuple[int, int], list[tuple[tuple[float, float, float], tuple[float, ...]]]] = {}
     entity_node_blocks: set[tuple[int, int]] = set()
     has_ghosts = False
     vol_bound_surfs: set[int] = set()
@@ -3115,6 +3246,13 @@ def _parse_msh41_binary(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | 
                         if not all(math.isfinite(coords[off + j]) for j in range(stride)):
                             errors.append(f"non-finite binary coords for node {tag}")
                         nodes[tag] = (coords[off], coords[off + 1], coords[off + 2])
+                        if param == 1 and edim in (1, 2, 3):
+                            parametric_samples.setdefault((edim, etag_ent), []).append(
+                                (
+                                    (coords[off], coords[off + 1], coords[off + 2]),
+                                    tuple(coords[off + 3 + j] for j in range(edim)),
+                                )
+                            )
                         parsed_nodes += 1
                 if parsed_nodes != total_nodes or len(nodes) != total_nodes:
                     errors.append(f"binary $Nodes count mismatch: {parsed_nodes} vs {total_nodes}")
@@ -3204,6 +3342,7 @@ def _parse_msh41_binary(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | 
         ghost_records=ghost_records if has_ghosts else None,
         parametric_entities=parametric_entities,
         entity_node_blocks=entity_node_blocks,
+        parametric_samples=parametric_samples,
     )
 
 
@@ -3670,6 +3809,191 @@ def _parse_msh3_ascii(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | No
     )
 
 
+def _parse_msh3_binary(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | None:
+    """Parse binary MSH 3.x meshes (AUD-004)."""
+    pos = 0
+
+    def rline() -> bytes:
+        nonlocal pos
+        k = data.find(b"\n", pos)
+        if k < 0:
+            raise ValueError("unexpected EOF")
+        s = data[pos:k].rstrip(b"\r")
+        pos = k + 1
+        return s
+
+    def take(n: int) -> bytes:
+        nonlocal pos
+        if n < 0 or pos + n > len(data):
+            raise ValueError("truncated binary MSH 3 data")
+        s = data[pos:pos + n]
+        pos += n
+        return s
+
+    def rfmt(fmt: str) -> tuple:
+        sz = struct.calcsize("<" + fmt)
+        return struct.unpack("<" + fmt, take(sz))
+
+    phys_names: set[tuple[int, int, str]] = set()
+    entity_phys: dict[tuple[int, int], tuple[int, ...]] = {}
+    nodes: dict[int, tuple[float, float, float]] = {}
+    raw_elems: list[tuple[int, int, int, list[int], tuple[int, ...], tuple[int, ...]]] = []
+    periodic_raw: list[tuple[int, int, int, tuple[float, ...] | None, list[tuple[int, int]]]] = []
+    unsupported_data_sections: set[str] = set()
+    has_entities = False
+    entity_counts: tuple[int, int, int, int] | None = None
+    has_ghosts = False
+    ghost_count = 0
+    max_part = 0
+    saw_nodes = False
+    saw_elems = False
+    errors: list[str] = []
+    try:
+        while pos < len(data):
+            ln = rline()
+            if not ln:
+                continue
+            if ln == b"$MeshFormat":
+                _hdr = rline()
+                (one,) = rfmt("i")
+                if one != 1:
+                    errors.append("non-little-endian binary msh3")
+                if data[pos:pos + 1] == b"\n":
+                    pos += 1
+                if rline() != b"$EndMeshFormat":
+                    errors.append("missing $EndMeshFormat")
+            elif ln == b"$PhysicalNames":
+                cnt = int(rline())
+                for _ in range(cnt):
+                    parts = rline().decode("utf-8", "replace").strip().split(None, 2)
+                    phys_names.add((int(parts[0]), int(parts[1]), parts[2].strip('"')))
+                if rline() != b"$EndPhysicalNames":
+                    errors.append("missing $EndPhysicalNames")
+            elif ln == b"$Entities":
+                has_entities = True
+                counts = [int(v) for v in rline().split()]
+                if len(counts) != 4:
+                    errors.append("invalid binary msh3 $Entities header")
+                else:
+                    entity_counts = (counts[0], counts[1], counts[2], counts[3])
+                    for dim, cnt in enumerate(counts):
+                        for _ in range(cnt):
+                            vals = [int(v) for v in rline().split()]
+                            etag_ent = vals[0]
+                            n_phys = vals[1] if len(vals) > 1 else 0
+                            entity_phys[(dim, etag_ent)] = tuple(vals[2:2 + n_phys])
+                if rline() != b"$EndEntities":
+                    errors.append("missing $EndEntities")
+            elif ln == b"$Nodes":
+                saw_nodes = True
+                nn = int(rline())
+                for _ in range(nn):
+                    nid = rfmt("i")[0]
+                    x, y, z = rfmt("3d")
+                    ent_tag = rfmt("i")[0]
+                    if ent_tag:
+                        edim = rfmt("i")[0]
+                        if edim == 3:
+                            rfmt("3i")
+                        elif edim in (0, 1, 2):
+                            if edim > 0:
+                                rfmt(f"{edim}d")
+                        else:
+                            errors.append(f"invalid binary msh3 node entity dim {edim}")
+                    if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+                        errors.append(f"non-finite binary msh3 node {nid}")
+                    if nid in nodes:
+                        errors.append(f"duplicate binary msh3 node {nid}")
+                    nodes[nid] = (x, y, z)
+                if data[pos:pos + 1] == b"\n":
+                    pos += 1
+                if rline() != b"$EndNodes":
+                    errors.append("missing $EndNodes")
+            elif ln == b"$Elements":
+                saw_elems = True
+                ne = int(rline())
+                seen_etags: set[int] = set()
+                for _ in range(ne):
+                    etag, etype, ent_tag, ndata = rfmt("4i")
+                    if ndata < 0:
+                        raise ValueError(f"negative binary msh3 element ndata {ndata}")
+                    vals = list(rfmt(f"{ndata}i")) if ndata else []
+                    if etag <= 0 or etag in seen_etags:
+                        errors.append(f"invalid/duplicate binary msh3 element tag {etag}")
+                    seen_etags.add(etag)
+                    arity = _MSH_ARITY.get(etype)
+                    if arity is None or len(vals) < arity:
+                        errors.append(f"unknown/truncated binary msh3 element type {etype}")
+                        continue
+                    ns = vals[:arity]
+                    extra = vals[arity:]
+                    owners: tuple[int, ...] = ()
+                    if extra:
+                        np_here = extra[0]
+                        raw_p = extra[1:1 + np_here]
+                        pos_p = tuple(p for p in raw_p if p > 0)
+                        if any(p < 0 for p in raw_p):
+                            has_ghosts = True
+                            ghost_count += 1
+                        owners = pos_p
+                        if pos_p:
+                            max_part = max(max_part, max(pos_p))
+                    edim = _MSH_DIM.get(etype, 0)
+                    ptags = entity_phys.get((edim, ent_tag), ())
+                    raw_elems.append((edim, ent_tag, etype, ns, ptags, owners))
+                if data[pos:pos + 1] == b"\n":
+                    pos += 1
+                if rline() != b"$EndElements":
+                    errors.append("missing $EndElements")
+            elif ln == b"$Periodic":
+                n_links = int(rline())
+                for _ in range(n_links):
+                    pdim, slave_ent, master_ent = [int(v) for v in rline().split()]
+                    toks = rline().decode("ascii", "replace").split()
+                    affine: tuple[float, ...] | None = None
+                    if toks and toks[0] == "Affine" and len(toks) == 17:
+                        affine = tuple(float(v) for v in toks[1:])
+                        n_pairs = int(rline())
+                    else:
+                        n_pairs = int(toks[0])
+                    pairs = [tuple(int(v) for v in rline().split()[:2]) for _ in range(n_pairs)]
+                    periodic_raw.append((pdim, slave_ent, master_ent, affine, pairs))  # type: ignore[arg-type]
+                if rline() != b"$EndPeriodic":
+                    errors.append("missing $EndPeriodic")
+            elif ln.startswith(b"$"):
+                sec_name = ln[1:].decode("ascii", "replace")
+                if sec_name not in _MSH_MESH_SECTIONS:
+                    unsupported_data_sections.add(sec_name)
+                end_tok = b"$End" + ln[1:] + b"\n"
+                k = data.find(end_tok, pos)
+                if k < 0:
+                    raise ValueError(f"missing {end_tok!r}")
+                pos = k + len(end_tok)
+    except (ValueError, struct.error, IndexError) as e:
+        return ParsedMesh(fmt_key=("msh", ver_str, 1, size_t), valid=False, errors=[f"binary msh3 parse error: {e}"])
+
+    if not (saw_nodes and saw_elems):
+        errors.append("missing $Nodes or $Elements in binary msh3")
+    return _finalize_mesh(
+        fmt_key=("msh", ver_str, 1, size_t),
+        nodes=nodes,
+        raw_elems=raw_elems,
+        physical_names=phys_names,
+        periodic_raw=periodic_raw,
+        n_partitions=max_part,
+        has_parametric=False,
+        has_entities=has_entities,
+        entity_counts=entity_counts,
+        has_ghosts=has_ghosts,
+        vol_bound_surfs=set(),
+        part_vol_bound_surfs=set(),
+        part_parent={},
+        errors=errors,
+        unsupported_data_sections=unsupported_data_sections,
+        ghost_elem_count_override=ghost_count if has_ghosts else None,
+    )
+
+
 def _parse_msh1_ascii(data: bytes) -> ParsedMesh | None:
     lines = data.decode("utf-8", "replace").splitlines()
     nodes: dict[int, tuple[float, float, float]] = {}
@@ -3769,7 +4093,7 @@ def _parse_msh(data: bytes) -> ParsedMesh | None:
     if 4.0 <= ver < 4.1:
         return _parse_msh41_ascii(data, ver_str, size_t) if is_bin == 0 else None
     if 3.0 <= ver < 4.0:
-        return _parse_msh3_ascii(data, ver_str, size_t) if is_bin == 0 else None
+        return _parse_msh3_ascii(data, ver_str, size_t) if is_bin == 0 else _parse_msh3_binary(data, ver_str, size_t)
     if 2.0 <= ver < 3.0:
         return _parse_msh2_ascii(data, ver_str, size_t) if is_bin == 0 else _parse_msh2_binary(data, ver_str, size_t)
     return None
@@ -4784,6 +5108,106 @@ def _parse_su2(data: bytes) -> ParsedMesh | None:
     )
 
 
+def _parse_medit(data: bytes) -> ParsedMesh | None:
+    """Parse Medit ASCII `.mesh` files (`MeshVersionFormatted`, `Dimension`, `Vertices`, ...)."""
+    raw_lines = data.decode("utf-8", "replace").splitlines()
+    tokens: list[str] = []
+    for ln in raw_lines:
+        clean = ln.split("#", 1)[0].strip()
+        if clean:
+            tokens.extend(clean.split())
+    if not tokens or tokens[0].lower() != "meshversionformatted":
+        return None
+    nodes: dict[int, tuple[float, float, float]] = {}
+    raw_elems: list[tuple[int, int, int, list[int], tuple[int, ...], tuple[int, ...]]] = []
+    errors: list[str] = []
+    ver_str = "2"
+    dim = 3
+    saw_verts = False
+    sec_map: dict[str, tuple[int, int]] = {
+        "edges": (1, 1),
+        "triangles": (2, 2),
+        "quadrilaterals": (2, 3),
+        "tetrahedra": (3, 4),
+        "hexahedra": (3, 5),
+        "prisms": (3, 6),
+        "pyramids": (3, 7),
+    }
+    i = 0
+    n_tok = len(tokens)
+    try:
+        while i < n_tok:
+            kw = tokens[i].lower()
+            i += 1
+            if kw == "meshversionformatted":
+                ver_str = tokens[i]
+                i += 1
+            elif kw == "dimension":
+                dim = int(tokens[i])
+                if dim not in (2, 3):
+                    errors.append(f"invalid Medit Dimension {dim}")
+                i += 1
+            elif kw == "vertices":
+                saw_verts = True
+                nv = int(tokens[i])
+                i += 1
+                for k in range(nv):
+                    x = float(tokens[i])
+                    y = float(tokens[i + 1])
+                    z = float(tokens[i + 2]) if dim == 3 else 0.0
+                    # Medit vertex record ends with integer reference tag
+                    _ref = int(tokens[i + dim])
+                    i += dim + 1
+                    if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+                        errors.append(f"non-finite Medit vertex {k + 1}")
+                        continue
+                    nodes[k + 1] = (x, y, z)
+            elif kw in sec_map:
+                edim, etype = sec_map[kw]
+                arity = _MSH_ARITY[etype]
+                ne = int(tokens[i])
+                i += 1
+                for _ in range(ne):
+                    ns = [int(tokens[i + j]) for j in range(arity)]
+                    ref = int(tokens[i + arity])
+                    i += arity + 1
+                    raw_elems.append((edim, ref, etype, ns, (), ()))
+            elif kw == "corners":
+                nc = int(tokens[i])
+                i += 1 + nc
+            elif kw == "normals":
+                nn = int(tokens[i])
+                i += 1 + nn * dim
+            elif kw == "normalatvertices":
+                nn = int(tokens[i])
+                i += 1 + nn * 2
+            elif kw == "ridges":
+                nr = int(tokens[i])
+                i += 1 + nr
+            elif kw == "end":
+                break
+    except (ValueError, IndexError) as e:
+        return ParsedMesh(fmt_key=("mesh", ver_str, 0, dim), valid=False, errors=[f"medit parse error: {e}"])
+    if not saw_verts or not raw_elems:
+        return None
+    return _finalize_mesh(
+        fmt_key=("mesh", ver_str, 0, dim),
+        nodes=nodes,
+        raw_elems=raw_elems,
+        physical_names=set(),
+        periodic_raw=[],
+        n_partitions=0,
+        has_parametric=False,
+        has_entities=False,
+        entity_counts=None,
+        has_ghosts=False,
+        vol_bound_surfs=set(),
+        part_vol_bound_surfs=set(),
+        part_parent={},
+        errors=errors,
+    )
+
+
 def parse_mesh(name: str, path: Path) -> ParsedMesh | None:
     ext = Path(name).suffix.lower()
     if ext not in MESH_EQUIV_EXTS:
@@ -4805,6 +5229,8 @@ def parse_mesh(name: str, path: Path) -> ParsedMesh | None:
         return _parse_off(data)
     if ext == ".su2":
         return _parse_su2(data)
+    if ext == ".mesh":
+        return _parse_medit(data)
     return None
 
 
@@ -4949,6 +5375,25 @@ def mesh_equivalent(name: str, gold_path: Path, cand_path: Path) -> bool:
             for blk in shared_blocks:
                 if blk[0] in (1, 2, 3) and ((blk in g.parametric_entities) != (blk in c.parametric_entities)):
                     return False
+        # Parametric value non-degeneracy & range consistency per entity (AUD-003)
+        if g.n_partitions == 0:
+            for pkey in set(g.param_entity_stats) & set(c.param_entity_stats):
+                pdim = pkey[0]
+                _gn, gmin, gmax, _guxyz, guuv, gdet = g.param_entity_stats[pkey]
+                cn, cmin, cmax, cuxyz, cuuv, cdet = c.param_entity_stats[pkey]
+                if guuv >= 2 and cuxyz >= 2 and cuuv < max(2, int(0.3 * min(cuxyz, cn))):
+                    return False
+                for j in range(pdim):
+                    gs = gmax[j] - gmin[j]
+                    cs = cmax[j] - cmin[j]
+                    if gs > 1e-6:
+                        if cs <= 1e-6 or cs < 0.1 * gs:
+                            return False
+                        pad = max(1e-3, 0.25 * max(gs, abs(gmin[j]), abs(gmax[j])))
+                        if cmin[j] < gmin[j] - pad or cmax[j] > gmax[j] + pad:
+                            return False
+                if pdim == 2 and gdet > 1e-12 and cuxyz >= 3 and cdet <= 1e-12 * max(1.0, gdet):
+                    return False
 
     # 2. Exact highest dimension and positive-dimension presence parity
     if g.max_dim != c.max_dim or g.max_dim < 1:
@@ -5010,6 +5455,10 @@ def mesh_equivalent(name: str, gold_path: Path, cand_path: Path) -> bool:
         if not _measure_close(g.dim_measures[2], c.dim_measures.get(2, 0.0), rel=0.03):
             return False
     if g.top_components != c.top_components:
+        return False
+
+    # 4.0 Consistent directed shared-edge surface orientation within each 2D surface entity (AUD-001)
+    if c.surf_orient_inconsistent_edges > g.surf_orient_inconsistent_edges:
         return False
 
     # 4a. Explicit 1D lower-dimensional curve geometry & surface-edge incidence parity (AUD-005)
@@ -5097,6 +5546,19 @@ def mesh_equivalent(name: str, gold_path: Path, cand_path: Path) -> bool:
                 return False
         if g.entity_bnd_tags != c.entity_bnd_tags:
             return False
+        # Per-elementary-entity actual element geometry comparison (AUD-002: catches swapped curves/surfaces)
+        if set(g.elem_ent_stats) != set(c.elem_ent_stats):
+            return False
+        ent_bb_tol = max(1e-4, 2.5e-2 * diag)
+        ent_cent_tol = max(1e-4, 8e-2 * diag)
+        for ekey, (_gcnt, gmeas, gbb, gcent) in g.elem_ent_stats.items():
+            _ccnt, cmeas, cbb, ccent = c.elem_ent_stats[ekey]
+            if not _bbox_close(gbb, cbb, ent_bb_tol):
+                return False
+            if ekey[0] >= 1 and gmeas > 0.0 and not _measure_close(gmeas, cmeas, rel=0.04):
+                return False
+            if math.dist(gcent, ccent) > ent_cent_tol:
+                return False
 
     # 6. Physical groups (MSH $PhysicalNames, VTK CellEntityIds, INP *ELSET / *NSET)
     if g.physical_names != c.physical_names:
@@ -5205,11 +5667,34 @@ _SCRIPT_MESH_GEN_RX = re.compile(
 _STEPS_MESH_KEY_RX = re.compile(r'"key"\s*:\s*"[23]"')
 _STRICT_FMESH_PREFIXES = ("tf_", "ren_", "vis_only_empty")
 _STRICT_FMESH_EXACT = frozenset({"per3d_transfinite"})
-_TRANSFINITE_GEO_RX = re.compile(r"\bTransfinite\s+(?:Curve|Surface|Volume)\b", re.I)
+_TRANSFINITE_STRUCT_RX = re.compile(r"\bTransfinite\s+(?:Surface|Volume)\b", re.I)
+_SURF_VOL_DEF_RX = re.compile(
+    r"\b(?:Plane\s+Surface|Surface|Ruled\s+Surface|Volume)\s*\(\s*\d+\s*\)\s*=",
+    re.I,
+)
 _T6_CASE_RX = re.compile(r"(?:^|[_/])t6(?:\.geo|_|$)", re.I)
 _MESH_SURF_VOL_LOG_RX = re.compile(rb"Info\s*:\s*Meshing (?:surface|volume) \d+ \(([^)]+)\)")
 _RASTER_RENDER_EXTS = frozenset({".png", ".jpg", ".jpeg", ".ppm", ".pnm", ".pgm", ".bmp", ".tga"})
+_VECTOR_RENDER_EXTS = frozenset({".svg", ".svgz", ".pdf"})
 _CMD_SPLIT_RX = re.compile(r"(?:&&|\|\||;|\n)")
+_GEO_TOKEN_RX = re.compile(r"([A-Za-z0-9_./+-]+\.geo)\b")
+
+
+def _output_step_geo_inputs(c: Path, cmd: str, comp_name: str) -> list[Path] | None:
+    """Return the `.geo` input file(s) referenced in the specific command step that generates
+    `comp_name`, or None if `comp_name` cannot be attributed to a single step (AUD-005)."""
+    if not cmd or not comp_name or not c.is_dir():
+        return None
+    base = Path(comp_name).name
+    out_rx = re.compile(rf"(?:-o\s+|['\"\s]){re.escape(base)}(?:['\"\s;]|$)")
+    for step in _CMD_SPLIT_RX.split(cmd):
+        if out_rx.search(step):
+            geos = [c / Path(m.group(1)).name for m in _GEO_TOKEN_RX.finditer(step)]
+            existing = [p for p in geos if p.is_file()]
+            if existing:
+                return existing
+            return None
+    return None
 
 
 def _output_step_generates_mesh(cmd: str, comp_name: str) -> bool:
@@ -5231,14 +5716,46 @@ def _is_partitioning_case(cname: str, cmd: str) -> bool:
     return cl.startswith("part") or "_part" in cl or bool(re.search(r"(?:^|\s)-part\b|Partition", cmd))
 
 
-def _case_has_transfinite_input(c: Path, gold_log: Path | None) -> bool:
+def _geo_is_strictly_transfinite(text: str) -> bool:
+    """True when a `.geo` input specifies a pure structured Transfinite Surface/Volume grid.
+    Distinguishes `Transfinite Curve` only (unstructured interior) and mixed cases where some
+    surfaces/volumes are transfinite while others are meshed unstructured (AUD-005 / AUD-02)."""
+    tf_matches = list(_TRANSFINITE_STRUCT_RX.finditer(text))
+    if not tf_matches:
+        return False
+    # Check if the file explicitly mixes transfinite and unstructured surfaces/volumes
+    # (e.g. two `Plane Surface(...)` definitions with only `Transfinite Surface{1};`)
+    surf_vol_defs = _SURF_VOL_DEF_RX.findall(text)
+    if len(surf_vol_defs) >= 2 and len(tf_matches) == 1:
+        # Count explicit tags in the single Transfinite Surface/Volume directive
+        m_tags = re.search(r"\bTransfinite\s+(?:Surface|Volume)\s*\{([^}]*)\}", text, re.I)
+        if m_tags:
+            body = m_tags.group(1).strip()
+            if body and body != "*" and ":" not in body:
+                listed = [t.strip() for t in body.split(",") if t.strip()]
+                if len(listed) < len(surf_vol_defs):
+                    return False
+    return True
+
+
+def _case_has_transfinite_input(
+    c: Path,
+    gold_log: Path | None,
+    cmd: str = "",
+    comp_name: str = "",
+) -> bool:
     if c.is_dir():
-        for gf in c.glob("*.geo"):
+        scoped = _output_step_geo_inputs(c, cmd, comp_name) if (cmd and comp_name) else None
+        geo_files = scoped if scoped is not None else list(c.glob("*.geo"))
+        for gf in geo_files:
             try:
-                if _TRANSFINITE_GEO_RX.search(gf.read_text(encoding="utf-8", errors="replace")):
+                if _geo_is_strictly_transfinite(gf.read_text(encoding="utf-8", errors="replace")):
                     return True
             except OSError:
                 continue
+        if scoped is not None:
+            # Scoped input `.geo` for this specific output has no pure Transfinite Surface/Volume
+            return False
     if gold_log is not None and gold_log.is_file():
         try:
             data = gold_log.read_bytes()
@@ -5305,16 +5822,17 @@ def allows_mesh_equivalence(c: Path, comp_name: str, gold_log: Path | None = Non
     if "renumber" in cl or re.search(r"\brenumber\b", cmd, re.I):
         return False
 
-    # Fixed-input I/O family stays strictly exact
+    # Fixed-input I/O conversions stay strict; f_io cases that freshly generate meshes (e.g.
+    # med_highorder_readback) are eligible for semantic equivalence (coverage/AUD-02).
     if fam == "f_io":
-        return False
+        return _case_generates_mesh(c, cmd, gold_log)
 
     is_part = _is_partitioning_case(cname, cmd)
-    # Structured/transfinite grids stay strict unless the case specifically tests partitioning
+    # Structured/transfinite grids stay strict unless partitioning or mixed structured/unstructured
     if not is_part:
-        if "transfinite" in cl or "structured" in cl or _T6_CASE_RX.search(cname):
+        if ("transfinite" in cl and "mix" not in cl) or "structured" in cl or _T6_CASE_RX.search(cname):
             return False
-        if _case_has_transfinite_input(c, gold_log):
+        if _case_has_transfinite_input(c, gold_log, cmd=cmd, comp_name=comp_name):
             return False
 
     if fam in ("algo", "opt"):
@@ -5351,14 +5869,14 @@ def allows_mesh_equivalence(c: Path, comp_name: str, gold_log: Path | None = Non
 
 
 def allows_mesh_render_equivalence(c: Path, comp_name: str, gold_log: Path | None = None) -> bool:
-    """True iff `(c, comp_name)` is a raster render/screenshot of a freshly generated unstructured mesh
-    where interior triangulation edges may legitimately differ from gold while silhouette, colors,
-    and surrounding UI chrome remain strictly matched."""
-    if Path(comp_name).suffix.lower() not in _RASTER_RENDER_EXTS:
+    """True iff `(c, comp_name)` is a raster or vector render/screenshot of a freshly generated
+    unstructured mesh where interior triangulation edges may legitimately differ from gold while
+    format, labels, silhouette, colors, and surrounding UI chrome remain strictly matched."""
+    if Path(comp_name).suffix.lower() not in (_RASTER_RENDER_EXTS | _VECTOR_RENDER_EXTS):
         return False
     fam = c.parent.name
     cname = c.name
-    if fam not in ("gui", "guix", "f_gui", "f_post"):
+    if fam not in ("gui", "guix", "f_gui", "f_post", "api"):
         return False
     if fam == "gui":
         # Only mesh-generating scenes (`t5mesh`, `t16mesh`); pure geometry/post-processing/anim stay strict
@@ -5372,7 +5890,7 @@ def allows_mesh_render_equivalence(c: Path, comp_name: str, gold_log: Path | Non
             cmd = cmd_p.read_text(encoding="utf-8", errors="replace")
         except OSError:
             cmd = ""
-    if _case_has_transfinite_input(c, gold_log):
+    if _case_has_transfinite_input(c, gold_log, cmd=cmd, comp_name=comp_name):
         return False
     return _case_generates_mesh(c, cmd, gold_log)
 

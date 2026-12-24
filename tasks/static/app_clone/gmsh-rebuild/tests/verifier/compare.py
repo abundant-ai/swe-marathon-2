@@ -1262,13 +1262,167 @@ def _compare_rgba_mesh_render(
     return False
 
 
+def _parse_svg_scene_signature(data: bytes) -> dict | None:
+    """Extract structural, text, color, bounding-box, and coarse spatial-occupancy signature
+    from an SVG document for generated-mesh render equivalence (coverage/AUD-03)."""
+    import xml.etree.ElementTree as ET
+
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError:
+        return None
+    if not root.tag.endswith("svg"):
+        return None
+    vb = (root.attrib.get("viewBox") or "").strip()
+    w_attr = (root.attrib.get("width") or "").strip()
+    h_attr = (root.attrib.get("height") or "").strip()
+    if vb:
+        vparts = [float(x) for x in re.split(r"[\s,]+", vb) if x]
+        if len(vparts) != 4 or vparts[2] <= 0 or vparts[3] <= 0:
+            return None
+        vx0, vy0, vw, vh = vparts
+    else:
+        mw = re.match(r"([0-9.]+)", w_attr)
+        mh = re.match(r"([0-9.]+)", h_attr)
+        if not (mw and mh):
+            return None
+        vx0, vy0, vw, vh = 0.0, 0.0, float(mw.group(1)), float(mh.group(1))
+        if vw <= 0 or vh <= 0:
+            return None
+
+    texts: list[str] = []
+    colors: set[str] = set()
+    pts: list[tuple[float, float]] = []
+    n_prims = 0
+    num_rx = re.compile(r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?")
+    for elem in root.iter():
+        tag = elem.tag.rsplit("}", 1)[-1]
+        if tag == "text":
+            txt = "".join(elem.itertext()).strip()
+            if txt:
+                texts.append(txt)
+        elif tag in ("polygon", "polyline", "line", "path", "rect"):
+            n_prims += 1
+            for attr in ("fill", "stroke"):
+                val = (elem.attrib.get(attr) or "").strip().lower()
+                if val and val != "none":
+                    colors.add(val)
+            if tag in ("polygon", "polyline"):
+                nums = [float(x) for x in num_rx.findall(elem.attrib.get("points", ""))]
+                for k in range(0, len(nums) - 1, 2):
+                    pts.append((nums[k], nums[k + 1]))
+            elif tag == "line":
+                try:
+                    pts.append((float(elem.attrib["x1"]), float(elem.attrib["y1"])))
+                    pts.append((float(elem.attrib["x2"]), float(elem.attrib["y2"])))
+                except (KeyError, ValueError):
+                    pass
+            elif tag == "path":
+                nums = [float(x) for x in num_rx.findall(elem.attrib.get("d", ""))]
+                for k in range(0, len(nums) - 1, 2):
+                    pts.append((nums[k], nums[k + 1]))
+    if n_prims == 0 or not pts:
+        return None
+    # Filter out full-canvas background rectangles from foreground silhouette bbox
+    fg_pts = [
+        (x, y) for x, y in pts
+        if not (abs(x - vx0) <= 1.0 or abs(x - (vx0 + vw)) <= 1.0)
+        or not (abs(y - vy0) <= 1.0 or abs(y - (vy0 + vh)) <= 1.0)
+    ] or pts
+    xmin = min(x for x, _ in fg_pts)
+    xmax = max(x for x, _ in fg_pts)
+    ymin = min(y for _, y in fg_pts)
+    ymax = max(y for _, y in fg_pts)
+    grid = 16
+    occ: set[tuple[int, int]] = set()
+    for x, y in fg_pts:
+        gx = min(grid - 1, max(0, int(((x - vx0) / vw) * grid)))
+        gy = min(grid - 1, max(0, int(((y - vy0) / vh) * grid)))
+        occ.add((gx, gy))
+    return {
+        "width": w_attr,
+        "height": h_attr,
+        "viewBox": (round(vx0, 3), round(vy0, 3), round(vw, 3), round(vh, 3)),
+        "texts": sorted(texts),
+        "bbox": (xmin, ymin, xmax, ymax),
+        "occ": occ,
+        "colors": colors,
+    }
+
+
+def _same_svg_mesh_render(pa: Path, pb: Path, gzipped: bool = False) -> bool:
+    ba, bb = pa.read_bytes(), pb.read_bytes()
+    if gzipped:
+        ba_u, bb_u = _gunzip(ba), _gunzip(bb)
+        if ba_u is None or bb_u is None:
+            return False
+        ba, bb = ba_u, bb_u
+    sa = _parse_svg_scene_signature(ba)
+    sb = _parse_svg_scene_signature(bb)
+    if sa is None or sb is None:
+        return False
+    if sa["width"] != sb["width"] or sa["height"] != sb["height"] or sa["viewBox"] != sb["viewBox"]:
+        return False
+    if sa["texts"] != sb["texts"]:
+        return False
+    vw, vh = sa["viewBox"][2], sa["viewBox"][3]
+    tol_x, tol_y = max(2.0, 0.03 * vw), max(2.0, 0.03 * vh)
+    ba_bb, bb_bb = sa["bbox"], sb["bbox"]
+    if (
+        abs(ba_bb[0] - bb_bb[0]) > tol_x
+        or abs(ba_bb[2] - bb_bb[2]) > tol_x
+        or abs(ba_bb[1] - bb_bb[1]) > tol_y
+        or abs(ba_bb[3] - bb_bb[3]) > tol_y
+    ):
+        return False
+    union = sa["occ"] | sb["occ"]
+    if not union:
+        return False
+    inter = sa["occ"] & sb["occ"]
+    return (len(inter) / len(union)) >= 0.70
+
+
 def same_mesh_render_image(pa: Path, pb: Path, ext: str = "") -> bool:
-    """Compare two raster renders of a freshly generated unstructured mesh, tolerating interior
-    triangulation edge differences inside the OpenGL viewport while keeping image format,
-    dimensions, surrounding GUI chrome, silhouette, bounding box, and colors strict."""
+    """Compare two raster or vector renders of a freshly generated unstructured mesh, tolerating
+    interior triangulation edge differences inside the OpenGL viewport while keeping image/vector
+    format, dimensions, labels, surrounding GUI chrome, silhouette, bounding box, and colors strict."""
+    ext = (ext or Path(pa).suffix or Path(pb).suffix).lower()
+    if ext in (".svg", ".svgz"):
+        if same_file(pa.name, pa, pb):
+            return True
+        return _same_svg_mesh_render(pa, pb, gzipped=(ext == ".svgz"))
+    if ext == ".pdf":
+        if same_pdf(pa, pb):
+            return True
+        try:
+            with _Box({"a/f.pdf": pa, "b/f.pdf": pb}) as box:
+                pages = []
+                for d in ("a", "b"):
+                    box.run(
+                        ["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=png16m", "-r72",
+                         "-sOutputFile=p-%03d.png", "f.pdf"],
+                        cwd=os.path.join(box.td, d), check=True,
+                    )
+                    pages.append(sorted(x for x in os.listdir(os.path.join(box.td, d)) if x.startswith("p-")))
+                if not pages[0] or pages[0] != pages[1]:
+                    return False
+                for pg in pages[0]:
+                    la = box.run(["identify", "-format", "%w %h\n", f"a/{pg}"], text=True, check=True).stdout.strip().split()
+                    lb = box.run(["identify", "-format", "%w %h\n", f"b/{pg}"], text=True, check=True).stdout.strip().split()
+                    if len(la) != 2 or la != lb:
+                        return False
+                    w, h = int(la[0]), int(la[1])
+                    box.run(["convert", f"a/{pg}", "-depth", "8", "rgba:a.rgba"], check=True)
+                    box.run(["convert", f"b/{pg}", "-depth", "8", "rgba:b.rgba"], check=True)
+                    raw_a = (Path(box.td) / "a.rgba").read_bytes()
+                    raw_b = (Path(box.td) / "b.rgba").read_bytes()
+                    if not _compare_rgba_mesh_render(raw_a, raw_b, w, h, None):
+                        return False
+                return True
+        except (subprocess.SubprocessError, OSError, ValueError, IndexError):
+            return False
     if same_image(pa, pb, ext=ext):
         return True
-    ext = (ext or Path(pa).suffix or Path(pb).suffix).lower()
     blank = Path(pa).name.startswith("shot_")
     try:
         with _Box({f"a{ext}": pa, f"b{ext}": pb}) as box:

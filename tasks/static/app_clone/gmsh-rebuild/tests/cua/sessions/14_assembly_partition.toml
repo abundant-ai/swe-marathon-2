@@ -16,16 +16,24 @@ faces); (3) Mesh > 3D then gives matching (or, for an independent clean-room 3D 
 conforming within ~2x of reference) numbers of nodes, triangles and tetrahedra in both (on Tools >
 Statistics > Mesh), and Tools > Visibility (Elementary entities, horizontal scrollbar at the left)
 lists the exact same Volume types and numbers at the top of the list (Volume 1–4) and matching final
-rows at the bottom in both; (4) `/cua/bin/inspect diff /cua/sub/assembly.geo /cua/ref/assembly.geo`
+rows at the bottom in both, AND File > Save Mesh writes `assembly.msh` verified across the entire
+file with `/cua/bin/inspect cmp` and, if non-identical, `/cua/bin/inspect numdiff` (identical /
+within tolerance, or for an independent clean-room 3D mesher `valid: True`, matching `bbox` and
+`vol_measure` within ~2%, and `volume_interface_conformity` showing `nonconforming_coincident_faces: 0`
+with positive `shared_faces` matching the reference's `shared_vol_pairs`, proving tetrahedra across
+internal volume interfaces share identical node IDs); (4) `/cua/bin/inspect diff /cua/sub/assembly.geo /cua/ref/assembly.geo`
 shows the same appended Coherence command.
 
 Steps, the same in both programs: start both on `assembly.geo`; Tools > Statistics (screenshot
 both); Geometry > Elementary entities > Coherence once in each; Update the statistics (screenshot
 both); Mesh > 3D once (screenshot both); Tools > Statistics > Mesh, press Update (screenshot both);
+File > Save Mesh in both (saving `assembly.msh`; answer any overwrite prompt the same way in both);
 Tools > Visibility > List > Elementary entities, keep the horizontal scrollbar at the left and
 screenshot both at the top of the list showing all Volume types and numbers, then scroll vertically
-to the very bottom and screenshot both showing the final entity rows;
-`/cua/bin/inspect diff /cua/sub/assembly.geo /cua/ref/assembly.geo`.
+to the very bottom and screenshot both showing the final entity rows; run
+`/cua/bin/inspect diff /cua/sub/assembly.geo /cua/ref/assembly.geo`,
+`/cua/bin/inspect cmp /cua/sub/assembly.msh /cua/ref/assembly.msh`, and if non-identical,
+`/cua/bin/inspect numdiff /cua/sub/assembly.msh /cua/ref/assembly.msh`.
 '''
 levels = [
   '''

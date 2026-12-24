@@ -79,7 +79,7 @@ def test_rubric_names_only_provided_models():
     provided = {"bracket.step", "heatsink.geo", "beam.msh", "beam_stress.msh", "broken.geo", "phys.geo", "new.geo",
                 "parts.geo", "assembly.step", "assembly.geo", "duct.geo", "select_api.py"}
     written = {"bracket.msh", "bracket_o2.msh", "bracket.inp", "bracket.unv", "bracket.png", "iso.pos", "heatsink.msh",
-               "heatsink.geo.opt", "fltk_select_results.json"}
+               "heatsink.geo.opt", "assembly.msh", "fltk_select_results.json"}
     for name, c in _criteria():
         text = " ".join([c["description"], *c["levels"]])
         named = set(re.findall(r"\b[\w.]+\.(?:step|geo|msh|pos|inp|unv|png|opt|py|json)\b", text))

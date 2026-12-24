@@ -472,7 +472,7 @@ def test_structured_transfinite_and_renumber_cases_stay_strict(tmp_path):
         ("algo", "2d_a1_t6", '$GMSH t6.geo -2 -string "Mesh.Algorithm=1;" -o out.msh\n', None, None),
         ("suite", "tutorials__t6.geo", "cd tutorials && $GMSH t6.geo -3 -o t6.case.msh\n", None, None),
         ("opt", "Mesh.Renumber_2_t1", '$GMSH t1.geo -2 -string "Mesh.Renumber=2;" -o out.msh\n', None, None),
-        ("f_mesh", "qqs_geo_kernel_transfinite_mix", "$GMSH case.geo -2 -o out.msh\n", None, None),
+        ("f_mesh", "per3d_transfinite", "$GMSH case.geo -3 -o out.msh\n", None, None),
         ("algo", "2d_custom", "$GMSH c.geo -2 -o out.msh\n", "Transfinite Surface {1};\n", None),
         (
             "suite", "benchmarks__grid.geo", "cd b && $GMSH grid.geo -2 -o grid.case.msh\n", None,
@@ -1470,6 +1470,159 @@ def test_qa05_and_aud008_log_requires_banners_summary_and_plausible_counts(tmp_p
     cand_inf = gold_log_txt.replace("8 nodes 17 elements", "8000000 nodes 17000000 elements")
     res_i = _run_grade(tmp_path / "log_inf", "algo", "t5", cube, cube, gold_log_txt, cand_inf)
     assert "<log>" in res_i["failed"] and res_i["score"] < 1.0, res_i
+
+
+def test_v6_aud001_surface_orientation_inconsistent_flip_rejected(tmp_path):
+    """v6 AUD-001: reversing every second triangle on a planar MSH surface must fail mesh_equivalent."""
+    p = Path(__file__).resolve().parents[1] / "tests/verifier/harvest/features/io/mshread_sp_41a/in.msh"
+    s = p.read_text()
+    a, b = s.split("2 1 2 186\n", 1)
+    lines = b.splitlines(True)
+    for idx in range(0, 186, 2):
+        t, u, v, w = lines[idx].split()
+        lines[idx] = f"{t} {u} {w} {v}\n"
+    q = tmp_path / "flipped.msh"
+    q.write_text(a + "2 1 2 186\n" + "".join(lines))
+    assert mesh_equiv.mesh_equivalent("out.msh", p, p)
+    assert not mesh_equiv.mesh_equivalent("out.msh", p, q)
+
+
+def test_v6_aud002_swapped_opposite_cad_boundary_curves_rejected(tmp_path):
+    """v6 AUD-002: swapping opposite CAD curve element blocks sharing a physical tag must fail."""
+    p = Path(__file__).resolve().parents[1] / "tests/verifier/harvest/features/io/mshread_sp_41a/in.msh"
+    s = p.read_text()
+    swapped = s.replace("1 2 1 15\n", "1 4 1 15\n").replace("1 4 1 15\n21 ", "1 2 1 15\n21 ")
+    q = tmp_path / "swapped_curves.msh"
+    q.write_text(swapped)
+    assert not mesh_equiv.mesh_equivalent("out.msh", p, q)
+
+
+def test_v6_aud003_zero_filled_parametric_uv_rejected(tmp_path):
+    """v6 AUD-003: zeroing curve/surface UV parameters (or surface UVs alone) must fail."""
+    p = Path(__file__).resolve().parents[1] / "tests/verifier/harvest/features/io/mshread_sp_41a/in.msh"
+    lines = p.read_text().splitlines(True)
+    # 1. Zero all parametric curve & surface coords
+    l_all = list(lines)
+    i = l_all.index("$Nodes\n") + 2
+    for _ in range(9):
+        d, _tag, param, k = map(int, l_all[i].split())
+        i += 1 + k
+        if param:
+            for j in range(i, i + k):
+                l_all[j] = " ".join(l_all[j].split()[:3] + ["0"] * d) + "\n"
+        i += k
+    q_all = tmp_path / "zero_all.msh"
+    q_all.write_text("".join(l_all))
+    assert not mesh_equiv.mesh_equivalent("out.msh", p, q_all)
+
+    # 2. Zero ONLY the 2D surface UV pairs (Probe #20)
+    l_surf = list(lines)
+    i = l_surf.index("$Nodes\n") + 2
+    for _ in range(9):
+        d, _tag, param, k = map(int, l_surf[i].split())
+        i += 1 + k
+        if param and d == 2:
+            for j in range(i, i + k):
+                l_surf[j] = " ".join(l_surf[j].split()[:3] + ["0", "0"]) + "\n"
+        i += k
+    q_surf = tmp_path / "zero_surf.msh"
+    q_surf.write_text("".join(l_surf))
+    assert not mesh_equiv.mesh_equivalent("out.msh", p, q_surf)
+
+
+def test_v6_aud004_binary_msh3_renumbering_and_medit_mesh(tmp_path):
+    """v6 AUD-004 & coverage/AUD-02: binary MSH 3 parses and accepts permitted element renumbering,
+    rejects corrupted connectivity, and Medit .mesh supports semantic equivalence."""
+    p = Path(__file__).resolve().parents[1] / "tests/verifier/harvest/features/io/mshread_sp_3b/in.msh"
+    raw = p.read_bytes()
+    idx = raw.index(b"$Elements\n221\n") + len(b"$Elements\n221\n")
+    # Reverse element IDs of the first 186 28-byte triangles (Probe #21)
+    renum = (
+        raw[:idx]
+        + b"".join((221 - k).to_bytes(4, "little") + raw[idx + 28 * k + 4 : idx + 28 * k + 28] for k in range(186))
+        + raw[idx + 5208 :]
+    )
+    q = tmp_path / "renum_3b.msh"
+    q.write_bytes(renum)
+    pm = mesh_equiv.parse_mesh("out.msh", p)
+    assert pm is not None and pm.valid, pm.errors if pm else None
+    assert mesh_equiv.mesh_equivalent("out.msh", p, q)
+
+    # Corrupted node ref in binary MSH 3 must fail
+    bad = bytearray(raw)
+    bad[idx + 16 : idx + 20] = (999999).to_bytes(4, "little")
+    q_bad = tmp_path / "bad_3b.msh"
+    q_bad.write_bytes(bytes(bad))
+    assert not mesh_equiv.mesh_equivalent("out.msh", p, q_bad)
+
+    # Medit .mesh diagonal flip passes
+    med_a = (
+        "MeshVersionFormatted 2\nDimension 3\nVertices\n4\n"
+        "0 0 0 1\n1 0 0 2\n1 1 0 3\n0 1 0 4\n"
+        "Triangles\n2\n1 2 3 1\n1 3 4 1\nEnd\n"
+    )
+    med_b = (
+        "MeshVersionFormatted 2\nDimension 3\nVertices\n4\n"
+        "0 0 0 1\n1 0 0 2\n1 1 0 3\n0 1 0 4\n"
+        "Triangles\n2\n1 2 4 1\n2 3 4 1\nEnd\n"
+    )
+    ma, mb = tmp_path / "a.mesh", tmp_path / "b.mesh"
+    ma.write_text(med_a)
+    mb.write_text(med_b)
+    assert mesh_equiv.mesh_equivalent("out.mesh", ma, mb)
+
+
+def test_v6_aud005_per_output_transfinite_and_mixed_transfinite_and_svg_render(tmp_path):
+    """v6 AUD-005, coverage/AUD-02, coverage/AUD-03: per-output transfinite scoping, mixed
+    structured/unstructured eligibility, f_io generated mesh eligibility, and SVG mesh render equivalence."""
+    import shutil
+
+    task = Path(__file__).resolve().parents[1]
+    c_cmp = tmp_path / "f_mesh" / "cmp_curve"
+    shutil.copytree(task / "tests/verifier/harvest/features/mesh/cmp_curve", c_cmp)
+    assert mesh_equiv.allows_mesh_equivalence(c_cmp, "v_cmp_curve.msh")
+    assert mesh_equiv.allows_mesh_equivalence(c_cmp, "v_cmp_naca_curves.msh")
+
+    c_mix = tmp_path / "f_mesh" / "qqs_geo_kernel_transfinite_mix"
+    shutil.copytree(task / "tests/verifier/harvest/features/mesh/qqs_geo_kernel_transfinite_mix", c_mix)
+    assert mesh_equiv.allows_mesh_equivalence(c_mix, "out.msh")
+
+    c_med_ho = tmp_path / "f_io" / "med_highorder_readback"
+    shutil.copytree(task / "tests/verifier/harvest/features/io/med_highorder_readback", c_med_ho)
+    assert mesh_equiv.allows_mesh_equivalence(c_med_ho, "out.msh")
+
+    # Pure transfinite cases still stay strictly False
+    c_tf = tmp_path / "f_mesh" / "tf_box"
+    c_tf.mkdir(parents=True)
+    (c_tf / "cmd").write_text("$GMSH box.geo -2 -o out.msh\n")
+    (c_tf / "box.geo").write_text("Plane Surface(1) = {1};\nTransfinite Surface {1};\n")
+    assert not mesh_equiv.allows_mesh_equivalence(c_tf, "out.msh")
+
+    # SVG generated-mesh render equivalence: different interior diagonal passes, changed label or blank fails
+    from compare import same_mesh_render_image
+
+    svg_a = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="600pt" height="500pt" viewBox="0 0 600 500">'
+        '<polygon fill="#ffffff" points="0,0 600,0 600,500 0,500"/>'
+        '<polygon fill="#cccccc" stroke="#000000" points="100,100 500,100 500,400"/>'
+        '<polygon fill="#cccccc" stroke="#000000" points="100,100 500,400 100,400"/>'
+        '<text x="20" y="20">Mesh</text></svg>'
+    )
+    svg_b = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="600pt" height="500pt" viewBox="0 0 600 500">'
+        '<polygon fill="#ffffff" points="0,0 600,0 600,500 0,500"/>'
+        '<polygon fill="#cccccc" stroke="#000000" points="100,100 500,100 100,400"/>'
+        '<polygon fill="#cccccc" stroke="#000000" points="500,100 500,400 100,400"/>'
+        '<text x="20" y="20">Mesh</text></svg>'
+    )
+    svg_bad_lbl = svg_b.replace(">Mesh<", ">Wrong<")
+    sa, sb, sbad = tmp_path / "a.svg", tmp_path / "b.svg", tmp_path / "bad.svg"
+    sa.write_text(svg_a)
+    sb.write_text(svg_b)
+    sbad.write_text(svg_bad_lbl)
+    assert same_mesh_render_image(sa, sb, ext=".svg")
+    assert not same_mesh_render_image(sa, sbad, ext=".svg")
+
 
 
 

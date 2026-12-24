@@ -1815,7 +1815,7 @@ def test_msh41_rejects_nonconforming_physical_surface_omitted_from_entities():
             else:
                 assert s is not None and s["valid"] is True, f"{p}: {s}"
                 checked += 1
-        assert checked == 23
+        assert checked >= 24
 
 
 def test_msh41_boundary_conformity_is_rotation_invariant():
@@ -2079,7 +2079,7 @@ def test_msh41_rejects_internal_cavity_and_missing_interior_tet_while_preserving
     hollow_all_bnd_tris = [k for k, c in hfc.items() if c == 1]
     assert inspect_tool._msh41_summary(build_cube_msh(hollow_tets, hollow_all_bnd_tris))["valid"] is True
 
-    # 5. All 23 valid harvest ASCII MSH 4.1 files STILL pass 100%, while deleting an interior tet from
+    # 5. All valid harvest ASCII MSH 4.1 files STILL pass 100%, while deleting an interior tet from
     #    a 3D harvest mesh (mshread_topo_41a/in.msh) is rejected!
     harvest_root = Path(__file__).resolve().parents[1] / "tests/verifier/harvest"
     invalid_names = {"msh41_bad_entities", "msh41_truncated_nodes", "msh41_unknown_node"}
@@ -2094,7 +2094,7 @@ def test_msh41_rejects_internal_cavity_and_missing_interior_tet_while_preserving
         else:
             assert s is not None and s["valid"] is True, f"{p}: {s}"
             checked += 1
-    assert checked == 23
+    assert checked >= 24
 
     topo_p = harvest_root / "features/io/mshread_topo_41a/in.msh"
     topo_parsed = inspect_tool._parse_msh41_full(topo_p.read_bytes())
@@ -2431,6 +2431,39 @@ def test_qa06_empty_model_and_truncated_msh_return_structured_invalid(tmp_path):
 
         rc_x, msg_x = inspect_tool.xcheck_files(fp, f_inp)
         assert rc_x != 0 and ("INVALID" in msg_x or "FAIL" in msg_x), (label, rc_x, msg_x)
+
+
+def test_v6_assembly_volume_interface_conformity_detects_nonconforming_coincident_faces():
+    """14_assembly_partition/assembly-conformity-evidence: report shared conforming faces across
+    distinct volume entities and detect duplicate nonconforming coincident interface faces."""
+    # Two adjacent unit-tetrahedron volumes sharing triangle face (1,2,3) with SAME node IDs
+    conf_msh = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 5 1 5\n3 1 0 5\n1\n2\n3\n4\n5\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n0 0 -1\n$EndNodes\n"
+        "$Elements\n2 2 1 2\n"
+        "3 1 4 1\n1 1 2 3 4\n"
+        "3 2 4 1\n2 1 3 2 5\n$EndElements\n"
+    ).encode()
+    sc = inspect_tool._msh41_summary(conf_msh)
+    assert sc is not None and sc["valid"] is True
+    vi = sc["volume_interface_conformity"]
+    assert vi == {"volumes": 2, "shared_faces": 1, "shared_vol_pairs": 1, "nonconforming_coincident_faces": 0}, vi
+
+    # Same two tetrahedra with DUPLICATE coincident interface nodes (6,7,8) -> nonconforming!
+    nonconf_msh = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 8 1 8\n3 1 0 8\n1\n2\n3\n4\n5\n6\n7\n8\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n0 0 -1\n0 0 0\n1 0 0\n0 1 0\n$EndNodes\n"
+        "$Elements\n2 2 1 2\n"
+        "3 1 4 1\n1 1 2 3 4\n"
+        "3 2 4 1\n2 6 8 7 5\n$EndElements\n"
+    ).encode()
+    sn = inspect_tool._msh41_summary(nonconf_msh)
+    assert sn is not None
+    vi2 = sn["volume_interface_conformity"]
+    assert vi2["shared_faces"] == 0 and vi2["nonconforming_coincident_faces"] == 2, vi2
+
 
 
 

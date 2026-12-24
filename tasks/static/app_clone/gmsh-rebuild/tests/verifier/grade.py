@@ -737,7 +737,10 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
             or _cand_same(name, fb[name], fs[name])
             or (has_c and _cand_same(name, fc[name], fs[name]))
         )
-        mesh_ok = ok and allows_mesh_equivalence(c, name, gold_log=gold_log_hint)
+        mesh_ok = ok and (
+            allows_mesh_equivalence(c, name, gold_log=gold_log_hint)
+            or allows_mesh_render_equivalence(c, name, gold_log=gold_log_hint)
+        )
         if not ok and name in fs and not (s / "TRUNCATED").exists():
             if allows_mesh_equivalence(c, name, gold_log=gold_log_hint):
                 ok = (

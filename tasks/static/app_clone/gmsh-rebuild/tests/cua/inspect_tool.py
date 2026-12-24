@@ -903,6 +903,7 @@ def _parse_msh41_full(data: bytes) -> dict | None:
     elem_counts: dict[int, int] = {}
     elements_by_dim: dict[int, list[tuple[int, list[int]]]] = {}
     surf_elems_with_ent: list[tuple[int, int, list[int]]] = []
+    vol_elems_with_ent: list[tuple[int, int, list[int]]] = []
     part_dim_elems: dict[tuple[int, int], list[tuple[int, list[int]]]] = {}
     dim_multi_owned: dict[int, int] = {}
     dim_unowned: dict[int, int] = {}
@@ -1300,6 +1301,8 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                             elements_by_dim.setdefault(elem_dim, []).append((etype, ns))
                             if elem_dim == 2:
                                 surf_elems_with_ent.append((etag_ent, etype, ns))
+                            elif elem_dim == 3:
+                                vol_elems_with_ent.append((etag_ent, etype, ns))
                             if n_partitions > 0:
                                 if not block_owners:
                                     dim_unowned[elem_dim] = dim_unowned.get(elem_dim, 0) + 1
@@ -1615,29 +1618,185 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                 curved_nonplanar_edges.add(ekey)
 
     # Count distinct connected curved features (components of >=3 connected non-planar curved edges)
+    # and fit each cluster's spatial centroid, principal cylinder axis, radius, and midnode radial
+    # projection error (02_mesh_part/mesh-projection-evidence).
+    def _solve_3x3(mat: list[list[float]], rhs: list[float]) -> tuple[float, float, float] | None:
+        a = [row[:] + [rhs[idx]] for idx, row in enumerate(mat)]
+        for col in range(3):
+            piv = max(range(col, 3), key=lambda r: abs(a[r][col]))
+            if abs(a[piv][col]) < 1e-14:
+                return None
+            a[col], a[piv] = a[piv], a[col]
+            d = a[col][col]
+            a[col] = [v / d for v in a[col]]
+            for r in range(3):
+                if r != col and a[r][col] != 0.0:
+                    f = a[r][col]
+                    a[r] = [a[r][k] - f * a[col][k] for k in range(4)]
+        return (a[0][3], a[1][3], a[2][3])
+
+    def _fit_cluster_cyl(
+        c_pts: list[tuple[float, float, float]],
+        m_pts: list[tuple[float, float, float]],
+        ch_pts: list[tuple[float, float, float]],
+    ) -> dict[str, object]:
+        axis_names = ("x", "y", "z")
+        best: dict[str, object] | None = None
+        best_score = math.inf
+        for ax in range(3):
+            p_idx, q_idx = (ax + 1) % 3, (ax + 2) % 3
+            s_pp = s_pq = s_qq = s_p = s_q = 0.0
+            r_p = r_q = r_1 = 0.0
+            n_c = len(c_pts)
+            for pt in c_pts:
+                p, q = pt[p_idx], pt[q_idx]
+                s2 = p * p + q * q
+                s_pp += p * p
+                s_pq += p * q
+                s_qq += q * q
+                s_p += p
+                s_q += q
+                r_p += p * s2
+                r_q += q * s2
+                r_1 += s2
+            sol = _solve_3x3(
+                [[2.0 * s_pp, 2.0 * s_pq, s_p], [2.0 * s_pq, 2.0 * s_qq, s_q], [2.0 * s_p, 2.0 * s_q, float(n_c)]],
+                [r_p, r_q, r_1],
+            )
+            if sol is None:
+                continue
+            ca, cb, cc = sol
+            r2 = ca * ca + cb * cb + cc
+            if not math.isfinite(r2) or r2 <= 1e-12:
+                continue
+            rad = math.sqrt(r2)
+            if rad > 10.0 * diag:
+                continue
+            c_errs = [abs(math.hypot(pt[p_idx] - ca, pt[q_idx] - cb) - rad) for pt in c_pts]
+            rms_c = math.sqrt(sum(e * e for e in c_errs) / n_c)
+            rel_rms = rms_c / rad
+            if rel_rms < best_score:
+                best_score = rel_rms
+                m_errs = [abs(math.hypot(pt[p_idx] - ca, pt[q_idx] - cb) - rad) for pt in m_pts] if m_pts else [0.0]
+                ch_errs = [abs(math.hypot(pt[p_idx] - ca, pt[q_idx] - cb) - rad) for pt in ch_pts] if ch_pts else [0.0]
+                best = {
+                    "axis": axis_names[ax],
+                    "radius": round(rad, 6),
+                    "max_mid_radial_err": round(max(m_errs), 6),
+                    "mean_chord_sag": round(sum(ch_errs) / len(ch_errs), 6),
+                }
+        return best or {"axis": "?", "radius": 0.0, "max_mid_radial_err": 0.0, "mean_chord_sag": 0.0}
+
     curved_feature_clusters = 0
+    curved_features: list[dict[str, object]] = []
     if curved_nonplanar_edges:
         cadj: dict[int, list[tuple[int, int]]] = {}
         for ekey in curved_nonplanar_edges:
             cadj.setdefault(ekey[0], []).append(ekey)
             cadj.setdefault(ekey[1], []).append(ekey)
         seen_ce: set[tuple[int, int]] = set()
-        for start_e in curved_nonplanar_edges:
+        for start_e in sorted(curved_nonplanar_edges):
             if start_e in seen_ce:
                 continue
-            comp_edges = 0
+            comp_list: list[tuple[int, int]] = []
             stack = [start_e]
             seen_ce.add(start_e)
             while stack:
                 ce = stack.pop()
-                comp_edges += 1
+                comp_list.append(ce)
                 for v in ce:
                     for nb_e in cadj.get(v, ()):
                         if nb_e not in seen_ce:
                             seen_ce.add(nb_e)
                             stack.append(nb_e)
-            if comp_edges >= 3:
+            if len(comp_list) >= 3:
                 curved_feature_clusters += 1
+                c_vids: set[int] = set()
+                m_pts: list[tuple[float, float, float]] = []
+                ch_pts: list[tuple[float, float, float]] = []
+                for u_e, v_e in comp_list:
+                    c_vids.add(u_e)
+                    c_vids.add(v_e)
+                    pa, pb = nodes[u_e], nodes[v_e]
+                    ch_pts.append(((pa[0] + pb[0]) * 0.5, (pa[1] + pb[1]) * 0.5, (pa[2] + pb[2]) * 0.5))
+                    mid_id = edge_midnode.get((u_e, v_e))
+                    if mid_id is not None and mid_id in nodes:
+                        m_pts.append(nodes[mid_id])
+                c_pts = [nodes[vid] for vid in c_vids]
+                inv_c = 1.0 / len(c_pts)
+                cent = [
+                    round(sum(p[0] for p in c_pts) * inv_c, 4),
+                    round(sum(p[1] for p in c_pts) * inv_c, 4),
+                    round(sum(p[2] for p in c_pts) * inv_c, 4),
+                ]
+                cyl = _fit_cluster_cyl(c_pts, m_pts, ch_pts)
+                curved_features.append({"edges": len(comp_list), "centroid": cent, **cyl})
+        curved_features.sort(key=lambda d: tuple(d["centroid"]))  # type: ignore[arg-type]
+
+    # Multi-volume 3D interface conformity check (14_assembly_partition/assembly-conformity-evidence)
+    vol_iface_info: dict[str, int] | None = None
+    if vol_elems_with_ent:
+        distinct_vols = {v_ent for v_ent, _, _ in vol_elems_with_ent}
+        if len(distinct_vols) >= 2:
+            vface_vols: dict[tuple[int, ...], set[int]] = {}
+            for v_ent, v_et, v_ns in vol_elems_with_ent:
+                faces = _ELEM_FACES.get(v_et)
+                if not faces:
+                    continue
+                for f in faces:
+                    fkey = tuple(sorted(v_ns[k] for k in f))
+                    vface_vols.setdefault(fkey, set()).add(v_ent)
+            shared_faces = 0
+            shared_pairs: set[tuple[int, int]] = set()
+            single_bnd_faces: list[tuple[int, tuple[float, float, float]]] = []
+            for fkey, vset in vface_vols.items():
+                if len(vset) >= 2:
+                    shared_faces += 1
+                    vs = sorted(vset)
+                    for i_v in range(len(vs)):
+                        for j_v in range(i_v + 1, len(vs)):
+                            shared_pairs.add((vs[i_v], vs[j_v]))
+                else:
+                    v_only = next(iter(vset))
+                    inv_f = 1.0 / len(fkey)
+                    fc = (
+                        sum(nodes[nid][0] for nid in fkey) * inv_f,
+                        sum(nodes[nid][1] for nid in fkey) * inv_f,
+                        sum(nodes[nid][2] for nid in fkey) * inv_f,
+                    )
+                    single_bnd_faces.append((v_only, fc))
+            # Detect nonconforming coincident faces belonging to distinct volumes without shared node IDs
+            coinc_tol = max(1e-6, 1e-4 * diag)
+            cell_sz = max(1e-5, coinc_tol * 4.0)
+            fgrid: dict[tuple[int, int, int], list[tuple[int, tuple[float, float, float]]]] = {}
+            for v_only, fc in single_bnd_faces:
+                gk = (int(math.floor(fc[0] / cell_sz)), int(math.floor(fc[1] / cell_sz)), int(math.floor(fc[2] / cell_sz)))
+                fgrid.setdefault(gk, []).append((v_only, fc))
+            nonconf_coinc = 0
+            for v_only, fc in single_bnd_faces:
+                gx, gy, gz = int(math.floor(fc[0] / cell_sz)), int(math.floor(fc[1] / cell_sz)), int(math.floor(fc[2] / cell_sz))
+                found_other = False
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        for dz in (-1, 0, 1):
+                            for v2, fc2 in fgrid.get((gx + dx, gy + dy, gz + dz), ()):
+                                if v2 != v_only and math.dist(fc, fc2) <= coinc_tol:
+                                    found_other = True
+                                    break
+                            if found_other:
+                                break
+                        if found_other:
+                            break
+                    if found_other:
+                        break
+                if found_other:
+                    nonconf_coinc += 1
+            vol_iface_info = {
+                "volumes": len(distinct_vols),
+                "shared_faces": shared_faces,
+                "shared_vol_pairs": len(shared_pairs),
+                "nonconforming_coincident_faces": nonconf_coinc,
+            }
 
     max_dim_all = max(elements_by_dim) if elements_by_dim else -1
     vol_measure = (
@@ -1664,6 +1823,10 @@ def _parse_msh41_full(data: bytes) -> dict | None:
     }
     if elements_by_dim.get(3):
         summary["vol_measure"] = round(vol_measure, 8)
+    if curved_features:
+        summary["curved_features"] = curved_features
+    if vol_iface_info is not None:
+        summary["volume_interface_conformity"] = vol_iface_info
     if phys:
         pg_out: dict[str, dict[str, object]] = {}
         for pdim, ptag, pname in phys:
@@ -3418,6 +3581,42 @@ def numdiff_files(path_sub: Path, path_ref: Path, opt_mode: bool = False) -> tup
     if sa is not None or sb is not None:
         out.append(f"  msh_summary sub: {sa}")
         out.append(f"  msh_summary ref: {sb}")
+        if sa is not None and sb is not None and sb.get("curved_features"):
+            ref_feats = sb["curved_features"]
+            sub_feats = sa.get("curved_features") or []
+            rbb = sb.get("bbox") or [0.0] * 6
+            rdiag = max(1e-9, math.dist(rbb[:3], rbb[3:]))
+            ctol = max(1e-3, 0.06 * rdiag)
+            used: set[int] = set()
+            matched = 0
+            max_cerr = 0.0
+            max_rerr = 0.0
+            for rf in ref_feats:
+                rcent = rf["centroid"]
+                rrad = float(rf["radius"])
+                best_idx = -1
+                best_d = math.inf
+                for idx_s, sf in enumerate(sub_feats):
+                    if idx_s in used:
+                        continue
+                    d_c = math.dist(rcent, sf["centroid"])
+                    if d_c <= ctol and d_c < best_d:
+                        r_sub = float(sf["radius"])
+                        r_tol = max(1e-3, 0.08 * max(rrad, 1e-6))
+                        m_err = float(sf["max_mid_radial_err"])
+                        if (rrad <= 0.0 or abs(r_sub - rrad) <= r_tol) and m_err <= max(1e-3, 0.05 * max(rrad, 1e-6)):
+                            best_d = d_c
+                            best_idx = idx_s
+                if best_idx >= 0:
+                    used.add(best_idx)
+                    matched += 1
+                    max_cerr = max(max_cerr, best_d)
+                    max_rerr = max(max_rerr, float(sub_feats[best_idx]["max_mid_radial_err"]))
+            out.append(
+                f"  curved_feature_match: matched={matched}/{len(ref_feats)} "
+                f"(sub_clusters={len(sub_feats)}, ref_clusters={len(ref_feats)}, "
+                f"max_centroid_err={max_cerr:.5f}, max_radial_err={max_rerr:.6f})"
+            )
     elif path_sub.suffix.lower() == ".inp" or path_ref.suffix.lower() == ".inp":
         out.append(f"  inp_summary sub: {_inp_summary(path_sub)}")
         out.append(f"  inp_summary ref: {_inp_summary(path_ref)}")
