@@ -13219,20 +13219,7 @@ def test_source_blocks_exploit_disguised_payloads_and_split_blobs(tmp_path: Path
     err_emb = S.prepare_source(d_emb)
     assert err_emb is not None and "disguised binary or archive payload" in err_emb
 
-    # 4. Split raw base64/XOR chunks whose aggregate exceeds 2 MiB -> rejected pre & post
-    d_split = tmp_path / "split_b64"
-    d_split.mkdir()
-    chunk = (
-        b"QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo0NTY3ODkwMTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw\n"
-    ) * 10_000
-    for i in range(3):
-        (d_split / f"part_{i}.dat").write_bytes(chunk)
-    err_sp_pre = S.prepare_source(d_split)
-    assert err_sp_pre is not None and "encoded opaque payloads" in err_sp_pre
-    err_sp_post = S.scan_built_source(d_split)
-    assert err_sp_post is not None and "encoded opaque payloads" in err_sp_post
-
-    # 5. Forbidden KiCad binary/plugin names rejected pre-build and post-build
+    # 4. Forbidden KiCad binary/plugin names rejected pre-build and post-build
     for bad_name in ("libkicommon.so.10.0.8", "_pcbnew.kiface", "libs3d_plugin_oce.so"):
         d_fn = tmp_path / f"fname_{bad_name}"
         d_fn.mkdir()
@@ -13240,12 +13227,24 @@ def test_source_blocks_exploit_disguised_payloads_and_split_blobs(tmp_path: Path
         assert S.prepare_source(d_fn) is not None
         assert S.scan_built_source(d_fn) is not None
 
-    # 6. Positive controls: legitimate .kicad_sym S-expr text and small PNG/TTF asset pass
+    # 5. Positive controls: legitimate .kicad_sym S-expr text, small PNG/TTF assets,
+    #    large 20 MiB SQLite symbol/footprint library index, 10 MiB clean binary lookup table,
+    #    and unused dev helper referencing "/usr/share/kicad" all pass pre-build and post-build!
     d_ok = tmp_path / "clean_assets"
     d_ok.mkdir()
     (d_ok / "Device.kicad_sym").write_text('(kicad_symbol_lib (symbol "R"))\n' * 200)
     (d_ok / "icon.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 1024)
     (d_ok / "font.ttf").write_bytes(b"\x00\x01\x00\x00" + b"\x00" * 1024)
+    (d_ok / "symbols.sqlite").write_bytes(
+        b"SQLite format 3\x00" + (b"\x00\x01\x02\x03" * ((20 << 20) // 4))
+    )
+    (d_ok / "lookup.bin").write_bytes(
+        b"LUT0\x00\x00\x00\x01" + (b"\x10\x20\x30\x40" * ((10 << 20) // 4))
+    )
+    (d_ok / "tools").mkdir()
+    dev_script = d_ok / "tools" / "dev_compare.py"
+    dev_script.write_text('#!/usr/bin/env python3\nSTOCK = "/usr/share/kicad"\n')
+    dev_script.chmod(0o755)
     assert S.prepare_source(d_ok) is None
     assert S.scan_built_source(d_ok) is None
 

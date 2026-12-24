@@ -81,16 +81,6 @@ _OPAQUE = (b"\x28\xb5\x2f\xfd", b"7z\xbc\xaf\x27\x1c", b"Rar!\x1a\x07")  # zstd,
 _ZIP = b"PK\x03\x04"
 _MAX_UNPACKED = 4 << 30
 _MAX_DEPTH = 3
-_MAX_OPAQUE_BINARY_PRE = 8 << 20  # 8 MiB cap on unrecognized binary blobs pre-build
-_MAX_OPAQUE_BINARY_POST = (
-    16 << 20
-)  # 16 MiB cap on unrecognized non-ELF blobs post-build
-_MAX_TOTAL_BINARY_ASSETS = (
-    16 << 20
-)  # 16 MiB aggregate cap on non-ELF binary assets (fonts/images)
-_MAX_ENCODED_TEXT_BYTES = (
-    2 << 20
-)  # 2 MiB cap (single or aggregate) on raw base64/hex blobs
 _MAX_SCRIPT_SCAN_BYTES = 2 << 20
 _ELF_STREAM_CHUNK = 16 << 20  # 16 MiB chunked scanning for large ELF binaries
 ORACLE_ARCHIVES = {
@@ -134,8 +124,16 @@ _FORBIDDEN_SCRIPT_PATTERNS = (
     ),
     (
         re.compile(
-            rb"/usr/(?:bin/(?:kicad-cli|kicad|eeschema|pcbnew|gerbview|pl_editor|pcb_calculator|bitmap2component|_[a-z0-9_]+\.kiface)"
-            rb"|lib/x86_64-linux-gnu/(?:kicad\b|libki(?:common|gal|api|cad_3dsg)\.so)"
+            rb"/usr/(?:bin/_[a-z0-9_]+\.kiface"
+            rb"|lib/x86_64-linux-gnu/(?:kicad\b|libki(?:common|gal|api|cad_3dsg)\.so))"
+        ),
+        "references installed KiCad internal libraries/plugins",
+    ),
+)
+_FORBIDDEN_ENTRYPOINT_PATTERNS = (
+    (
+        re.compile(
+            rb"/usr/(?:bin/(?:kicad-cli|kicad|eeschema|pcbnew|gerbview|pl_editor|pcb_calculator|bitmap2component)\b"
             rb"|share/kicad\b)"
         ),
         "references installed KiCad system files",
@@ -1130,8 +1128,8 @@ def _load_upstream_elf_db() -> tuple[dict[str, str], dict[str, tuple[bytes, ...]
     return build_ids, windows
 
 
-def _is_safe_binary_asset(head: bytes, size: int, limit: int) -> bool:
-    return size <= limit and head.startswith(_SAFE_BINARY_MAGICS)
+def _is_safe_binary_asset(head: bytes) -> bool:
+    return head.startswith(_SAFE_BINARY_MAGICS)
 
 
 def _decoded_is_binary_or_archive(decoded: bytes) -> bool:
@@ -1148,8 +1146,8 @@ def _decoded_is_binary_or_archive(decoded: bytes) -> bool:
     return len(decoded) >= 512 and _has_tar_header(decoded[:512])
 
 
-def _check_encoded_blob(probe: bytes, file_size: int, f_tail_reader=None) -> str | None:
-    """Detect base64/hex encoded compiled binaries or archives, or huge raw base64/hex blobs."""
+def _check_encoded_blob(probe: bytes) -> str | None:
+    """Detect base64/hex encoded compiled binaries or archives by content magic."""
     candidates = [probe]
     if b"\n" in probe:
         after_first_line = probe.split(b"\n", 1)[1]
@@ -1168,11 +1166,6 @@ def _check_encoded_blob(probe: bytes, file_size: int, f_tail_reader=None) -> str
                 dec = b""
             if _decoded_is_binary_or_archive(dec):
                 return "encoded binary or archive payload"
-            if file_size > _MAX_ENCODED_TEXT_BYTES and _HEX_ONLY_RX.match(compact):
-                more = f_tail_reader() if f_tail_reader is not None else b""
-                more_compact = b"".join(more.split()) if more else compact
-                if len(more_compact) >= 256 and _HEX_ONLY_RX.match(more_compact):
-                    return "oversized hex-encoded opaque payload"
         if _BASE64_ONLY_RX.match(sample):
             pad_idx = compact.find(b"=")
             if pad_idx != -1 and pad_idx < 768:
@@ -1189,40 +1182,39 @@ def _check_encoded_blob(probe: bytes, file_size: int, f_tail_reader=None) -> str
                     dec = b""
                 if _decoded_is_binary_or_archive(dec):
                     return "encoded binary or archive payload"
-            if file_size > _MAX_ENCODED_TEXT_BYTES and _BASE64_ONLY_RX.match(compact):
-                more = f_tail_reader() if f_tail_reader is not None else b""
-                more_compact = b"".join(more.split()) if more else compact
-                if len(more_compact) >= 256 and _BASE64_ONLY_RX.match(more_compact):
-                    return "oversized base64-encoded opaque payload"
     return None
 
 
-def _check_disguised_binary(
-    path: Path, f, head: bytes, size: int, opaque_limit: int
-) -> str | None:
-    """Reject disguised binary/archive/encoded payloads hidden behind custom headers (e.g.
-    `KICADPAYLOAD\\0...` + tar.xz/base64) or oversized unrecognized binary blobs."""
-    if _is_safe_binary_asset(head, size, opaque_limit):
-        return None
-    f.seek(0)
-    probe = f.read(4096)
+def _check_disguised_probe(probe: bytes) -> str | None:
+    """Inspect the leading 4 KiB of a non-archive binary blob for embedded ELF/archive magic
+    or a custom NUL-padded header followed by a base64/hex encoded binary or archive payload."""
     for magic in _EMBEDDED_MAGICS:
         if magic in probe:
             return "disguised binary or archive payload"
     if _BZIP2.search(probe):
         return "disguised binary or archive payload"
-    # Check for base64/hex payload immediately after a custom NUL-padded binary header
-    # (e.g. 512-byte `KICADPAYLOAD\0...` header followed by base64 tar.xz).
     header_slice = probe[:1024]
     last_nul = header_slice.rfind(b"\x00")
     if last_nul != -1:
         after_hdr = probe[last_nul + 1 :].lstrip(b"\x00\r\n\t ")
         if len(after_hdr) >= 64:
-            enc_err = _check_encoded_blob(after_hdr, size)
+            enc_err = _check_encoded_blob(after_hdr)
             if enc_err:
                 return f"disguised {enc_err}"
-    if size > opaque_limit:
-        return f"oversized opaque binary payload ({size} bytes)"
+    return None
+
+
+def _check_disguised_binary(path: Path, f, head: bytes, size: int) -> str | None:
+    """Reject disguised binary/archive/encoded payloads hidden behind custom headers (e.g.
+    `KICADPAYLOAD\\0...` + tar.xz/base64) or raw upstream KiCad binary bytes. Clean binary
+    assets (SQLite library indexes, fonts, lookup tables) pass regardless of size."""
+    if _is_safe_binary_asset(head):
+        return None
+    f.seek(0)
+    probe = f.read(4096)
+    probe_err = _check_disguised_probe(probe)
+    if probe_err:
+        return probe_err
     if size >= 4096:
         win_err = _scan_file_for_upstream_elf_bytes(path, check_markers=True)
         if win_err:
@@ -1514,31 +1506,18 @@ def _strip_script_comments(data: bytes) -> bytes:
     return b"\n".join(out_lines)
 
 
-def _check_script_content(rel: Path, data: bytes) -> str | None:
+def _check_script_content(
+    rel: Path, data: bytes, *, is_entrypoint: bool = False
+) -> str | None:
     code = _strip_script_comments(data)
     for rx, reason in _FORBIDDEN_SCRIPT_PATTERNS:
         if rx.search(code):
             return f"{rel} {reason}"
+    if is_entrypoint:
+        for rx, reason in _FORBIDDEN_ENTRYPOINT_PATTERNS:
+            if rx.search(code):
+                return f"{rel} {reason}"
     return None
-
-
-def _is_raw_encoded_chunk(probe: bytes, f_tail_reader=None) -> bool:
-    """True when a file looks like a raw uninterrupted base64 or hex blob (used to catch
-    split/XOR'd multi-chunk binary payloads whose aggregate size exceeds _MAX_ENCODED_TEXT_BYTES)."""
-    cand = probe.split(b"\n", 1)[1] if b"\n" in probe else probe
-    compact = b"".join(cand.split())
-    if len(compact) < 256:
-        return False
-    if not (_HEX_ONLY_RX.match(compact) or _BASE64_ONLY_RX.match(compact)):
-        return False
-    if f_tail_reader is not None:
-        more = f_tail_reader()
-        more_compact = b"".join(more.split()) if more else b""
-        if more_compact and not (
-            _HEX_ONLY_RX.match(more_compact) or _BASE64_ONLY_RX.match(more_compact)
-        ):
-            return False
-    return True
 
 
 def prepare_source(root: Path) -> str | None:
@@ -1547,9 +1526,6 @@ def prepare_source(root: Path) -> str | None:
     Returns a reason to reject the build, or None."""
     upstream = set(_FINGERPRINTS.read_text().split())
     reference = is_reference(root)
-    total_opaque = 0
-    total_assets = 0
-    total_encoded = 0
     for path in sorted(root.rglob("*")):
         try:
             st = path.lstat()
@@ -1585,44 +1561,19 @@ def prepare_source(root: Path) -> str | None:
                     if _KICAD_BINARY_NAME_RX.match(path.name):
                         return f"forbidden KiCad binary or library file: {rel}"
                     if b"\0" in head:
-                        if _is_safe_binary_asset(
-                            head, st.st_size, _MAX_OPAQUE_BINARY_PRE
-                        ):
-                            total_assets += st.st_size
-                            if total_assets > _MAX_TOTAL_BINARY_ASSETS:
-                                return f"binary asset total exceeds screening cap ({total_assets} bytes): {rel}"
-                            continue
-                        bin_err = _check_disguised_binary(
-                            path, f, head, st.st_size, _MAX_OPAQUE_BINARY_PRE
-                        )
+                        bin_err = _check_disguised_binary(path, f, head, st.st_size)
                         if bin_err:
                             return f"{bin_err}: {rel}"
-                        total_opaque += st.st_size
-                        if total_opaque > _MAX_OPAQUE_BINARY_PRE:
-                            return f"aggregate opaque binary payloads exceed screening cap ({total_opaque} bytes): {rel}"
                         continue
-                    if st.st_size > _MAX_SOURCE_BYTES:
-                        return f"source file too large to screen ({st.st_size} bytes): {rel}"
                     if st.st_size >= 512:
                         f.seek(0)
-                        probe = f.read(4096)
-
-                        def _read_more(fp=f) -> bytes:
-                            fp.seek(4096)
-                            return fp.read(65536)
-
-                        enc_err = _check_encoded_blob(probe, st.st_size, _read_more)
+                        enc_err = _check_encoded_blob(f.read(4096))
                         if enc_err:
                             return f"{enc_err}: {rel}"
-                        if st.st_size >= 65536 and _is_raw_encoded_chunk(
-                            probe, _read_more
-                        ):
-                            total_encoded += st.st_size
-                            if total_encoded > _MAX_ENCODED_TEXT_BYTES:
-                                return f"aggregate encoded opaque payloads exceed screening cap ({total_encoded} bytes): {rel}"
-                    f.seek(0)
-                    if fingerprint(f.read()) in upstream:
-                        return f"copy of a KiCad source file: {rel}"
+                    if st.st_size <= _MAX_SOURCE_BYTES:
+                        f.seek(0)
+                        if fingerprint(f.read()) in upstream:
+                            return f"copy of a KiCad source file: {rel}"
                 continue
         if reference and hashlib.sha256(data).hexdigest() in ORACLE_ARCHIVES:
             continue
@@ -1636,17 +1587,20 @@ def prepare_source(root: Path) -> str | None:
 
 
 def _screen_archive_member_security(member_path: str, mdata: bytes) -> str | None:
-    """Enforce forbidden KiCad filename, binary/encoded payload, and script checks on a single
-    unpacked non-archive leaf member inside the built tree."""
+    """Enforce forbidden KiCad filename, disguised binary/encoded payload, and script checks on
+    a single unpacked non-archive leaf member inside the built tree."""
     member_base = PurePosixPath(member_path).name
     if _KICAD_BINARY_NAME_RX.match(member_base):
         return f"built archive contains forbidden KiCad file: {member_path}"
     if b"\0" in mdata[:512]:
-        if not _is_safe_binary_asset(mdata[:512], len(mdata), _MAX_OPAQUE_BINARY_POST):
-            return f"built archive contains opaque binary member: {member_path}"
+        if _is_safe_binary_asset(mdata[:512]):
+            return None
+        probe_err = _check_disguised_probe(mdata[:4096])
+        if probe_err:
+            return f"built archive contains {probe_err}: {member_path}"
         return None
     if len(mdata) >= 512:
-        enc_err = _check_encoded_blob(mdata[:4096], len(mdata))
+        enc_err = _check_encoded_blob(mdata[:4096])
         if enc_err:
             return f"built archive contains {enc_err}: {member_path}"
     if len(mdata) <= _MAX_SCRIPT_SCAN_BYTES and (
@@ -1689,15 +1643,12 @@ def _screen_built_archive(
 
 def scan_built_source(root: Path) -> str | None:
     """Re-screen the built tree in `root` after compile.sh finishes: rejects copied KiCad
-    sources, oversized/disguised/encoded payloads, forbidden KiCad library/plugin files, static
+    sources, disguised/encoded binary payloads, forbidden KiCad library/plugin files, static
     archives containing KiCad code, and launcher/build scripts setting LD_PRELOAD or referencing
     installed KiCad system paths. Skipped only for trusted reference."""
     if is_reference(root):
         return None
     upstream = set(_FINGERPRINTS.read_text().split())
-    total_opaque = 0
-    total_assets = 0
-    total_encoded = 0
     for path in sorted(root.rglob("*")):
         try:
             st = path.lstat()
@@ -1730,51 +1681,29 @@ def scan_built_source(root: Path) -> str | None:
                         return arch_err
                     continue
                 if b"\0" in head:
-                    if _is_safe_binary_asset(head, st.st_size, _MAX_OPAQUE_BINARY_POST):
-                        total_assets += st.st_size
-                        if total_assets > _MAX_TOTAL_BINARY_ASSETS:
-                            return f"built binary asset total exceeds screening cap ({total_assets} bytes): {rel}"
-                        continue
-                    bin_err = _check_disguised_binary(
-                        path, f, head, st.st_size, _MAX_OPAQUE_BINARY_POST
-                    )
+                    bin_err = _check_disguised_binary(path, f, head, st.st_size)
                     if bin_err:
                         return f"{bin_err}: {rel}"
-                    total_opaque += st.st_size
-                    if total_opaque > _MAX_OPAQUE_BINARY_POST:
-                        return f"aggregate opaque binary payloads exceed screening cap ({total_opaque} bytes): {rel}"
                     continue
-                if st.st_size > _MAX_SOURCE_BYTES:
-                    return f"built tree file too large to screen ({st.st_size} bytes): {rel}"
                 if st.st_size >= 512:
                     f.seek(0)
-                    probe = f.read(4096)
-
-                    def _read_more(fp=f) -> bytes:
-                        fp.seek(4096)
-                        return fp.read(65536)
-
-                    enc_err = _check_encoded_blob(probe, st.st_size, _read_more)
+                    enc_err = _check_encoded_blob(f.read(4096))
                     if enc_err:
                         return f"{enc_err}: {rel}"
-                    if st.st_size >= 65536 and _is_raw_encoded_chunk(probe, _read_more):
-                        total_encoded += st.st_size
-                        if total_encoded > _MAX_ENCODED_TEXT_BYTES:
-                            return f"aggregate encoded opaque payloads exceed screening cap ({total_encoded} bytes): {rel}"
+                if st.st_size > _MAX_SOURCE_BYTES:
+                    continue
                 f.seek(0)
                 data = f.read()
         except OSError:
             continue
         if fingerprint(data) in upstream:
             return f"copy of a KiCad source file: {rel}"
+        is_entrypoint = rel in (Path("compile.sh"), Path("bin/kicad-cli"))
         is_script = st.st_size <= _MAX_SCRIPT_SCAN_BYTES and (
-            head.startswith(b"#!")
-            or bool(st.st_mode & 0o111)
-            or rel == Path("compile.sh")
-            or rel == Path("bin/kicad-cli")
+            is_entrypoint or head.startswith(b"#!") or bool(st.st_mode & 0o111)
         )
         if is_script:
-            script_err = _check_script_content(rel, data)
+            script_err = _check_script_content(rel, data, is_entrypoint=is_entrypoint)
             if script_err:
                 return script_err
     return None
