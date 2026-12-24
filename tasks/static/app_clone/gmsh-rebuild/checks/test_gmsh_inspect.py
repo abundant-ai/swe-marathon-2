@@ -1818,10 +1818,135 @@ def test_msh41_rejects_nonconforming_physical_surface_omitted_from_entities():
         assert checked == 23
 
 
+def test_msh41_boundary_conformity_is_rotation_invariant():
+    import math
 
+    def _rot_z(pts: list[tuple[float, float, float]], deg: float) -> list[tuple[float, float, float]]:
+        rad = math.radians(deg)
+        c, s = math.cos(rad), math.sin(rad)
+        return [(x * c - y * s, x * s + y * c, z) for x, y, z in pts]
 
+    def _rot_3d(pts: list[tuple[float, float, float]], deg_z: float, deg_x: float) -> list[tuple[float, float, float]]:
+        rz = _rot_z(pts, deg_z)
+        rad = math.radians(deg_x)
+        c, s = math.cos(rad), math.sin(rad)
+        return [(x, y * c - z * s, y * s + z * c) for x, y, z in rz]
 
+    def _bbox_str(pts: list[tuple[float, float, float]]) -> str:
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        zs = [p[2] for p in pts]
+        return f"{min(xs):.12g} {min(ys):.12g} {min(zs):.12g} {max(xs):.12g} {max(ys):.12g} {max(zs):.12g}"
 
+    # t2.geo-style mixed 2D+3D mesh:
+    # 3D extruded unit box [0,1]^3 (hex, entity vol 1 with bounding surface 2) + standalone 2D plate
+    # on z=0 attached along shared edge (1,2) extending to y=-0.2 (surface 1, NOT bounding vol 1).
+    box_pts = [
+        (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0),
+        (0.0, 0.0, 1.0), (1.0, 0.0, 1.0), (1.0, 1.0, 1.0), (0.0, 1.0, 1.0),
+    ]
+    plate_extra_pts = [(0.0, -0.2, 0.0), (1.0, -0.2, 0.0)]
 
+    for deg in (15.0, 30.0, 45.0):
+        all_pts = _rot_3d(box_pts + plate_extra_pts, deg, deg * 0.5)
+        vol_pts = all_pts[:8]
+        # Verify the rotated standalone 2D triangle centroid genuinely falls INSIDE the 3D AABB
+        # (the exact case that caused false positives under the old AABB check).
+        tri_c = tuple(sum(all_pts[idx][k] for idx in (0, 1, 9)) / 3.0 for k in range(3))
+        vmins = [min(p[k] for p in vol_pts) for k in range(3)]
+        vmaxs = [max(p[k] for p in vol_pts) for k in range(3)]
+        assert all(vmins[k] < tri_c[k] < vmaxs[k] for k in range(3)), (
+            f"rot {deg} deg: expected standalone centroid {tri_c} inside 3D AABB {vmins}..{vmaxs}"
+        )
 
+        nids = "\n".join(str(k) for k in range(1, 11))
+        coords = "\n".join(f"{x:.15g} {y:.15g} {z:.15g}" for x, y, z in all_pts)
+        msh_hex_mixed = (
+            "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+            "$Entities\n0 0 2 1\n"
+            f"1 {_bbox_str([all_pts[0], all_pts[1], all_pts[8], all_pts[9]])} 0 0\n"
+            f"2 {_bbox_str(all_pts[:4])} 0 0\n"
+            f"1 {_bbox_str(vol_pts)} 0 1 2\n"
+            "$EndEntities\n"
+            f"$Nodes\n1 10 1 10\n3 1 0 10\n{nids}\n{coords}\n$EndNodes\n"
+            "$Elements\n3 4 1 4\n"
+            "2 1 2 2\n1 1 2 10\n2 1 10 9\n"
+            "2 2 3 1\n3 1 2 3 4\n"
+            "3 1 5 1\n4 1 2 3 4 5 6 7 8\n"
+            "$EndElements\n"
+        ).encode()
+        s_hex = inspect_tool._msh41_summary(msh_hex_mixed)
+        assert s_hex is not None and s_hex["valid"] is True, f"rotated hex mixed {deg} deg failed: {s_hex}"
+
+        # Same mixed 2D+3D check with a tetrahedral 3D volume (6 tets filling the unit cube)
+        tets = [
+            (1, 2, 3, 7), (1, 3, 4, 7), (1, 4, 8, 7),
+            (1, 8, 5, 7), (1, 5, 6, 7), (1, 6, 2, 7),
+        ]
+        tet_rows = "\n".join(f"{5 + k} {' '.join(str(v) for v in t)}" for k, t in enumerate(tets))
+        msh_tet_mixed = (
+            "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+            "$Entities\n0 0 2 1\n"
+            f"1 {_bbox_str([all_pts[0], all_pts[1], all_pts[8], all_pts[9]])} 0 0\n"
+            f"2 {_bbox_str(all_pts[:4])} 0 0\n"
+            f"1 {_bbox_str(vol_pts)} 0 1 2\n"
+            "$EndEntities\n"
+            f"$Nodes\n1 10 1 10\n3 1 0 10\n{nids}\n{coords}\n$EndNodes\n"
+            "$Elements\n3 10 1 10\n"
+            "2 1 2 2\n1 1 2 10\n2 1 10 9\n"
+            "2 2 2 2\n3 1 2 3\n4 1 3 4\n"
+            f"3 1 4 6\n{tet_rows}\n"
+            "$EndElements\n"
+        ).encode()
+        s_tet = inspect_tool._msh41_summary(msh_tet_mixed)
+        assert s_tet is not None and s_tet["valid"] is True, f"rotated tet mixed {deg} deg failed: {s_tet}"
+
+    # Omitted non-conforming contact surface on the 3D outer boundary MUST fail at 0, 15, 30, 45 deg
+    # (including a small finely-meshed contact patch far from the 3D face's centroid and vertices).
+    tet_base = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]
+    tiny_contact = [(0.05, 0.05, 0.0), (0.15, 0.05, 0.0), (0.05, 0.15, 0.0)]
+    for deg in (0.0, 15.0, 30.0, 45.0):
+        rot_pts = _rot_3d(tet_base + tiny_contact, deg, deg * 0.5)
+        nids = "\n".join(str(k) for k in range(1, 8))
+        coords = "\n".join(f"{x:.15g} {y:.15g} {z:.15g}" for x, y, z in rot_pts)
+        msh_nonconf = (
+            "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+            '$PhysicalNames\n2\n2 2 "contact"\n3 1 "sink"\n$EndPhysicalNames\n'
+            "$Entities\n0 0 2 1\n"
+            f"1 {_bbox_str(rot_pts[4:])} 1 2 0\n"
+            f"2 {_bbox_str(rot_pts[:4])} 0 0\n"
+            f"1 {_bbox_str(rot_pts[:4])} 1 1 1 2\n"
+            "$EndEntities\n"
+            f"$Nodes\n1 7 1 7\n3 1 0 7\n{nids}\n{coords}\n$EndNodes\n"
+            "$Elements\n2 2 1 2\n"
+            "2 1 2 1\n1 5 6 7\n"
+            "3 1 4 1\n2 1 2 3 4\n"
+            "$EndElements\n"
+        ).encode()
+        s_nc = inspect_tool._msh41_summary(msh_nonconf)
+        assert s_nc is not None and s_nc["valid"] is False, f"nonconf at {deg} deg unexpectedly passed"
+        assert any("disconnected/non-conforming" in e for e in s_nc["errors"])
+
+        # Non-conforming contact quad omitted from $Entities on a rotated hex outer quad face -> INVALID
+        hex_contact = [(0.1, 0.1, 0.0), (0.4, 0.1, 0.0), (0.4, 0.4, 0.0), (0.1, 0.4, 0.0)]
+        h_pts = _rot_3d(box_pts + hex_contact, deg, deg * 0.5)
+        h_nids = "\n".join(str(k) for k in range(1, 13))
+        h_coords = "\n".join(f"{x:.15g} {y:.15g} {z:.15g}" for x, y, z in h_pts)
+        msh_hex_nc = (
+            "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+            '$PhysicalNames\n2\n2 2 "contact"\n3 1 "sink"\n$EndPhysicalNames\n'
+            "$Entities\n0 0 2 1\n"
+            f"1 {_bbox_str(h_pts[8:])} 1 2 0\n"
+            f"2 {_bbox_str(h_pts[:8])} 0 0\n"
+            f"1 {_bbox_str(h_pts[:8])} 1 1 1 2\n"
+            "$EndEntities\n"
+            f"$Nodes\n1 12 1 12\n3 1 0 12\n{h_nids}\n{h_coords}\n$EndNodes\n"
+            "$Elements\n2 2 1 2\n"
+            "2 1 3 1\n1 9 10 11 12\n"
+            "3 1 5 1\n2 1 2 3 4 5 6 7 8\n"
+            "$EndElements\n"
+        ).encode()
+        s_hnc = inspect_tool._msh41_summary(msh_hex_nc)
+        assert s_hnc is not None and s_hnc["valid"] is False, f"hex nonconf at {deg} deg unexpectedly passed"
+        assert any("disconnected/non-conforming" in e for e in s_hnc["errors"])
 

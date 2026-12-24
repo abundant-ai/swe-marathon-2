@@ -308,6 +308,211 @@ def _tet_vol(
     return abs(_tet_signed_vol(p0, p1, p2, p3))
 
 
+def _point_tri_dist_sq(
+    p: tuple[float, float, float],
+    a: tuple[float, float, float],
+    b: tuple[float, float, float],
+    c: tuple[float, float, float],
+) -> float:
+    """Exact squared Euclidean distance from 3D point p to triangle (a, b, c) (Ericson 5.1.5)."""
+    px, py, pz = p
+    ax, ay, az = a
+    abx, aby, abz = b[0] - ax, b[1] - ay, b[2] - az
+    acx, acy, acz = c[0] - ax, c[1] - ay, c[2] - az
+    apx, apy, apz = px - ax, py - ay, pz - az
+
+    d1 = abx * apx + aby * apy + abz * apz
+    d2 = acx * apx + acy * apy + acz * apz
+    if d1 <= 0.0 and d2 <= 0.0:
+        return apx * apx + apy * apy + apz * apz
+
+    bpx, bpy, bpz = px - b[0], py - b[1], pz - b[2]
+    d3 = abx * bpx + aby * bpy + abz * bpz
+    d4 = acx * bpx + acy * bpy + acz * bpz
+    if d3 >= 0.0 and d4 <= d3:
+        return bpx * bpx + bpy * bpy + bpz * bpz
+
+    vc = d1 * d4 - d3 * d2
+    if vc <= 0.0 and d1 >= 0.0 and d3 <= 0.0:
+        denom = d1 - d3
+        v = (d1 / denom) if denom > 0.0 else 0.0
+        dx = apx - v * abx
+        dy = apy - v * aby
+        dz = apz - v * abz
+        return dx * dx + dy * dy + dz * dz
+
+    cpx, cpy, cpz = px - c[0], py - c[1], pz - c[2]
+    d5 = abx * cpx + aby * cpy + abz * cpz
+    d6 = acx * cpx + acy * cpy + acz * cpz
+    if d6 >= 0.0 and d5 <= d6:
+        return cpx * cpx + cpy * cpy + cpz * cpz
+
+    vb = d5 * d2 - d1 * d6
+    if vb <= 0.0 and d2 >= 0.0 and d6 <= 0.0:
+        denom = d2 - d6
+        w = (d2 / denom) if denom > 0.0 else 0.0
+        dx = apx - w * acx
+        dy = apy - w * acy
+        dz = apz - w * acz
+        return dx * dx + dy * dy + dz * dz
+
+    va = d3 * d6 - d5 * d4
+    if va <= 0.0 and (d4 - d3) >= 0.0 and (d5 - d6) >= 0.0:
+        d43 = d4 - d3
+        denom = d43 + (d5 - d6)
+        w = (d43 / denom) if denom > 0.0 else 0.0
+        dx = bpx - w * (c[0] - b[0])
+        dy = bpy - w * (c[1] - b[1])
+        dz = bpz - w * (c[2] - b[2])
+        return dx * dx + dy * dy + dz * dz
+
+    denom = va + vb + vc
+    if denom <= 0.0:
+        return min(
+            apx * apx + apy * apy + apz * apz,
+            bpx * bpx + bpy * bpy + bpz * bpz,
+            cpx * cpx + cpy * cpy + cpz * cpz,
+        )
+    inv_denom = 1.0 / denom
+    v = vb * inv_denom
+    w = vc * inv_denom
+    dx = apx - v * abx - w * acx
+    dy = apy - v * aby - w * acy
+    dz = apz - v * abz - w * acz
+    return dx * dx + dy * dy + dz * dz
+
+
+def _build_tri_bvh(
+    tris: list[
+        tuple[
+            tuple[float, float, float],
+            tuple[float, float, float],
+            tuple[float, float, float],
+            float, float, float, float, float, float,
+        ]
+    ],
+) -> tuple | None:
+    if not tris:
+        return None
+    xmin = min(t[3] for t in tris)
+    ymin = min(t[4] for t in tris)
+    zmin = min(t[5] for t in tris)
+    xmax = max(t[6] for t in tris)
+    ymax = max(t[7] for t in tris)
+    zmax = max(t[8] for t in tris)
+    if len(tris) <= 8:
+        return (xmin, ymin, zmin, xmax, ymax, zmax, None, None, tris)
+    dx, dy, dz = xmax - xmin, ymax - ymin, zmax - zmin
+    if dx >= dy and dx >= dz:
+        tris.sort(key=lambda t: t[3] + t[6])
+    elif dy >= dz:
+        tris.sort(key=lambda t: t[4] + t[7])
+    else:
+        tris.sort(key=lambda t: t[5] + t[8])
+    mid = len(tris) // 2
+    left = _build_tri_bvh(tris[:mid])
+    right = _build_tri_bvh(tris[mid:])
+    return (xmin, ymin, zmin, xmax, ymax, zmax, left, right, None)
+
+
+def _point_near_tri_bvh(bvh: tuple | None, p: tuple[float, float, float], tol: float) -> bool:
+    """Return True iff point p lies within Euclidean distance tol of any triangle in bvh."""
+    if bvh is None:
+        return False
+    px, py, pz = p
+    tol_sq = tol * tol
+    stack = [bvh]
+    while stack:
+        xmin, ymin, zmin, xmax, ymax, zmax, left, right, leaf = stack.pop()
+        if (
+            px < xmin - tol
+            or px > xmax + tol
+            or py < ymin - tol
+            or py > ymax + tol
+            or pz < zmin - tol
+            or pz > zmax + tol
+        ):
+            continue
+        if leaf is not None:
+            for a, b, c, tx0, ty0, tz0, tx1, ty1, tz1 in leaf:
+                if (
+                    px < tx0 - tol
+                    or px > tx1 + tol
+                    or py < ty0 - tol
+                    or py > ty1 + tol
+                    or pz < tz0 - tol
+                    or pz > tz1 + tol
+                ):
+                    continue
+                if _point_tri_dist_sq(p, a, b, c) <= tol_sq:
+                    return True
+        else:
+            if left is not None:
+                stack.append(left)
+            if right is not None:
+                stack.append(right)
+    return False
+
+
+def _build_vol_outer_tri_bvh(
+    elements_3d: list[tuple[int, list[int]]],
+    nodes: dict[int, tuple[float, float, float]],
+) -> tuple | None:
+    """Build an AABB BVH over outer boundary triangles (multiplicity 1) of 3D volume elements."""
+    face_counts: dict[tuple[int, ...], int] = {}
+    face_ordered: dict[tuple[int, ...], tuple[int, ...]] = {}
+    all_ordered: dict[tuple[int, ...], tuple[int, ...]] = {}
+    seen_elems: set[tuple[int, tuple[int, ...]]] = set()
+    for etype, ns in elements_3d:
+        faces = _ELEM_FACES.get(etype)
+        if not faces:
+            continue
+        ekey = (etype, tuple(sorted(ns)))
+        if ekey in seen_elems:
+            continue
+        seen_elems.add(ekey)
+        for f in faces:
+            ord_f = tuple(ns[k] for k in f)
+            key_f = tuple(sorted(ord_f))
+            cnt = face_counts.get(key_f, 0) + 1
+            face_counts[key_f] = cnt
+            if cnt == 1:
+                face_ordered[key_f] = ord_f
+                all_ordered[key_f] = ord_f
+            elif cnt == 2:
+                face_ordered.pop(key_f, None)
+    bnd_faces = face_ordered.values() if face_ordered else all_ordered.values()
+    tris: list[
+        tuple[
+            tuple[float, float, float],
+            tuple[float, float, float],
+            tuple[float, float, float],
+            float, float, float, float, float, float,
+        ]
+    ] = []
+    for ord_f in bnd_faces:
+        if len(ord_f) == 3:
+            a, b, c = nodes[ord_f[0]], nodes[ord_f[1]], nodes[ord_f[2]]
+            tris.append((
+                a, b, c,
+                min(a[0], b[0], c[0]), min(a[1], b[1], c[1]), min(a[2], b[2], c[2]),
+                max(a[0], b[0], c[0]), max(a[1], b[1], c[1]), max(a[2], b[2], c[2]),
+            ))
+        elif len(ord_f) == 4:
+            p0, p1, p2, p3 = nodes[ord_f[0]], nodes[ord_f[1]], nodes[ord_f[2]], nodes[ord_f[3]]
+            tris.append((
+                p0, p1, p2,
+                min(p0[0], p1[0], p2[0]), min(p0[1], p1[1], p2[1]), min(p0[2], p1[2], p2[2]),
+                max(p0[0], p1[0], p2[0]), max(p0[1], p1[1], p2[1]), max(p0[2], p1[2], p2[2]),
+            ))
+            tris.append((
+                p0, p2, p3,
+                min(p0[0], p2[0], p3[0]), min(p0[1], p2[1], p3[1]), min(p0[2], p2[2], p3[2]),
+                max(p0[0], p2[0], p3[0]), max(p0[1], p2[1], p3[1]), max(p0[2], p2[2], p3[2]),
+            ))
+    return _build_tri_bvh(tris)
+
+
 def _tet10_shape_grad(u: float, v: float, w: float) -> tuple[tuple[float, float, float], ...]:
     """Gradients (dN/du, dN/dv, dN/dw) of Gmsh type-11 10-node quadratic tetrahedron shape functions."""
     l0 = 1.0 - u - v - w
@@ -915,11 +1120,11 @@ def _parse_msh41_full(data: bytes) -> dict | None:
     if not nodes or not elem_counts:
         errors.append("missing nodes or elements")
 
-    # 3D boundary conformity: every 2D surface element bounding a 3D volume (or whose centroid
-    # lies on/inside the 3D volume bounding box, even when omitted from $Entities volume bounding
-    # lists) must conform to a 3D volume face; any genuine standalone 2D surface outside the 3D
-    # volume bbox (e.g., mixed 2D+3D models like t2.geo) still may not duplicate 3D volume node
-    # coordinates without sharing node tags.
+    # 3D boundary conformity: every 2D surface element bounding a 3D volume (or whose primary
+    # centroid lies on the 3D volume's outer boundary surface, even when omitted from $Entities
+    # volume bounding lists) must conform to a 3D volume face; any genuine standalone 2D surface
+    # off the 3D boundary (e.g., mixed 2D+3D models like t2.geo at any 3D rotation) still may not
+    # duplicate 3D volume node coordinates without sharing node tags.
     if elements_by_dim.get(3) and surf_elems_with_ent:
         vol_faces: set[tuple[int, ...]] = set()
         vol_nodes: set[int] = set()
@@ -954,6 +1159,8 @@ def _parse_msh41_full(data: bytes) -> dict | None:
             has_vol_bnd_topology = bool(vol_bound_surfs or part_vol_bound_surfs)
             nonconf_surf = 0
             extra_surf_nodes: set[int] = set()
+            bnd_bvh_built = False
+            bnd_bvh: tuple | None = None
             for etag_ent, etype, ns in surf_elems_with_ent:
                 nc = _SURF_CORNER_COUNT.get(etype)
                 if nc is None or len(ns) < nc:
@@ -967,20 +1174,20 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                     or (etag_ent in part_vol_bound_surfs)
                     or (p_dim == 2 and p_tag in vol_bound_surfs)
                 )
+                if is_vol_bound:
+                    nonconf_surf += 1
+                    continue
+                if not bnd_bvh_built:
+                    bnd_bvh_built = True
+                    bnd_bvh = _build_vol_outer_tri_bvh(elements_by_dim[3], nodes)
                 cx = sum(nodes[ns[k]][0] for k in range(nc)) / nc
                 cy = sum(nodes[ns[k]][1] for k in range(nc)) / nc
                 cz = sum(nodes[ns[k]][2] for k in range(nc)) / nc
-                in_vol_bbox = (
-                    vxmin - coinc_tol <= cx <= vxmax + coinc_tol
-                    and vymin - coinc_tol <= cy <= vymax + coinc_tol
-                    and vzmin - coinc_tol <= cz <= vzmax + coinc_tol
-                )
-                if is_vol_bound or in_vol_bbox:
+                if _point_near_tri_bvh(bnd_bvh, (cx, cy, cz), coinc_tol):
                     nonconf_surf += 1
-                if not is_vol_bound:
-                    for nid in ns:
-                        if nid not in vol_nodes:
-                            extra_surf_nodes.add(nid)
+                for nid in ns:
+                    if nid not in vol_nodes:
+                        extra_surf_nodes.add(nid)
             if nonconf_surf > 0:
                 errors.append(
                     f"{nonconf_surf} of {len(surf_elems_with_ent)} dim-2 surface element(s) "
