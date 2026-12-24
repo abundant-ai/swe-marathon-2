@@ -1,0 +1,63 @@
+"""Family scores, pairs and the weighted reward.
+
+score = sum over families f of w_f * pass_f / sum of w_f over the families the case set holds,
+with pass_f the family's fraction of units passed. A case that belongs to a pair counts only if
+both members pass. Weights are fixed by how much the requester's tools rely on each family. A
+family absent from the case set is reported in the metrics and left out of the denominator.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Mapping
+
+from .contracts import CaseResult
+
+WEIGHTS: Mapping[str, float] = {
+    "R": 0.13,
+    "B-dedup": 0.16,
+    "B-scope": 0.02,
+    "K": 0.09,
+    "V": 0.13,
+    "V-msg": 0.05,
+    "L": 0.18,
+    "M": 0.04,
+    "P": 0.04,
+    "X": 0.12,
+    "F": 0.04,
+}
+
+
+def family_pass_rates(results: list[CaseResult]) -> dict[str, dict[str, float]]:
+    """Per family: units (single cases, or pairs), units passed, and the pass fraction."""
+    units: dict[str, dict[str, bool]] = defaultdict(dict)
+    for r in results:
+        key = f"pair:{r.pair}" if r.pair else f"case:{r.case_id}"
+        units[r.family][key] = units[r.family].get(key, True) and r.passed
+    out: dict[str, dict[str, float]] = {}
+    for family, members in units.items():
+        total = len(members)
+        passed = sum(1 for ok in members.values() if ok)
+        out[family] = {
+            "units": total,
+            "passed": passed,
+            "rate": passed / total if total else 0.0,
+        }
+    return out
+
+
+def reward(rates: Mapping[str, Mapping[str, float]]) -> tuple[float, dict]:
+    """Weighted reward over the families present."""
+    total = 0.0
+    present_weight = 0.0
+    detail: dict[str, dict[str, float]] = {}
+    for family, weight in WEIGHTS.items():
+        if family not in rates:
+            detail[family] = {"weight": weight, "present": 0.0}
+            continue
+        p = rates[family]["rate"]
+        total += weight * p
+        present_weight += weight
+        detail[family] = {"weight": weight, "present": 1.0, "pass": p}
+    score = total / present_weight if present_weight else 0.0
+    return round(score, 6), detail
