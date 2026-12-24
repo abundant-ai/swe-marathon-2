@@ -2374,18 +2374,31 @@ def test_aud002_nonzero_mean_resolved_variation_rejects_flat_inverted_and_amplif
             ".8e",
             3.5,
         ),
+        (
+            "p17_stepped_ramp_6g",
+            np.repeat(0.00115 + np.arange(-15, 16, dtype=np.float64) * 1e-5, 64),
+            ".6g",
+            3.5,
+        ),
+        (
+            "p17_stepped_ramp_8e",
+            np.repeat(0.00115 + np.arange(-15, 16, dtype=np.float64) * 1e-5, 64),
+            ".8e",
+            3.5,
+        ),
     )
     for tag, x, fmt, amp in cases:
+        mean_val = float(np.mean(x))
         gold = write_ascii_field(f"{tag}_gold", x, fmt)
         assert C.compare_file(gold, gold, {key: 0.001}, prefix=prefix).ok, tag
         # Slight attenuation (0.9x) stays within tolerance and variation bounds.
-        mild = write_ascii_field(f"{tag}_mild", 0.001 + 0.9 * (x - 0.001), fmt)
+        mild = write_ascii_field(f"{tag}_mild", mean_val + 0.9 * (x - mean_val), fmt)
         assert C.compare_file(gold, mild, {key: 0.001}, prefix=prefix).ok, tag
 
         for label, arr, expected_substr in (
-            ("flat", np.full_like(x, 0.001), "variation collapsed"),
-            ("inverted", 0.002 - x, "spatially inverted"),
-            ("amplified", 0.001 + amp * (x - 0.001), "variation inflated"),
+            ("flat", np.full_like(x, mean_val), "variation collapsed"),
+            ("inverted", 2.0 * mean_val - x, "spatially inverted"),
+            ("amplified", mean_val + amp * (x - mean_val), "variation inflated"),
         ):
             cand = write_ascii_field(f"{tag}_{label}", arr, fmt)
             res = C.compare_file(gold, cand, {key: 0.001}, prefix=prefix)
