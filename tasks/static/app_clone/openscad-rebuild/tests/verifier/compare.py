@@ -217,6 +217,98 @@ def cmp_text(g, c, *, allow_numeric_tol=True, strict_json=False):
 
 
 # ------------------------------------------------------------------ meshes
+def _validate_obj(b):
+    """Validate Wavefront OBJ v/vt/vn declarations and f index bounds (including negative indices)."""
+    if b"\x00" in b:
+        raise ValueError("OBJ file contains NUL bytes")
+    txt = b.decode("utf-8", errors="replace")
+    nv = 0
+    nvt = 0
+    nvn = 0
+    pending = ""
+    for raw_line in txt.splitlines():
+        if pending:
+            raw_line = pending + raw_line
+            pending = ""
+        if raw_line.endswith("\\") and "#" not in raw_line:
+            pending = raw_line[:-1] + " "
+            continue
+        s = raw_line.split("#", 1)[0].strip()
+        if not s:
+            continue
+        parts = s.split()
+        cmd = parts[0]
+        if cmd == "v":
+            if len(parts) < 4:
+                raise ValueError("OBJ malformed vertex")
+            try:
+                x, y, z = float(parts[1]), float(parts[2]), float(parts[3])
+            except ValueError as e:
+                raise ValueError("OBJ non-numeric vertex") from e
+            if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+                raise ValueError("OBJ non-finite vertex")
+            nv += 1
+        elif cmd == "vt":
+            if len(parts) < 2:
+                raise ValueError("OBJ malformed texcoord")
+            try:
+                tcoords = [float(c) for c in parts[1:]]
+            except ValueError as e:
+                raise ValueError("OBJ non-numeric texcoord") from e
+            if not all(math.isfinite(c) for c in tcoords):
+                raise ValueError("OBJ non-finite texcoord")
+            nvt += 1
+        elif cmd == "vn":
+            if len(parts) < 4:
+                raise ValueError("OBJ malformed normal")
+            try:
+                nx, ny, nz = float(parts[1]), float(parts[2]), float(parts[3])
+            except ValueError as e:
+                raise ValueError("OBJ non-numeric normal") from e
+            if not (math.isfinite(nx) and math.isfinite(ny) and math.isfinite(nz)):
+                raise ValueError("OBJ non-finite normal")
+            nvn += 1
+        elif cmd == "f":
+            ftoks = parts[1:]
+            if len(ftoks) < 3:
+                raise ValueError("OBJ face has fewer than 3 vertices")
+            for tok in ftoks:
+                if "/" not in tok:
+                    try:
+                        vi = int(tok)
+                    except ValueError as e:
+                        raise ValueError(f"OBJ malformed face token {tok!r}") from e
+                    if vi == 0 or (vi > 0 and vi > nv) or (vi < 0 and -vi > nv):
+                        raise ValueError(f"OBJ face index {vi} out of range (nv={nv})")
+                    continue
+                fields = tok.split("/")
+                if (
+                    len(fields) > 3
+                    or not fields[0]
+                    or (len(fields) == 2 and not fields[1])
+                    or (len(fields) == 3 and not fields[2])
+                ):
+                    raise ValueError(f"OBJ malformed face token {tok!r}")
+                try:
+                    vi = int(fields[0])
+                    vti = int(fields[1]) if len(fields) > 1 and fields[1] else None
+                    vni = int(fields[2]) if len(fields) > 2 else None
+                except ValueError as e:
+                    raise ValueError(f"OBJ malformed face token {tok!r}") from e
+                if vi == 0 or (vi > 0 and vi > nv) or (vi < 0 and -vi > nv):
+                    raise ValueError(f"OBJ face index {vi} out of range (nv={nv})")
+                if vti is not None and (
+                    vti == 0 or (vti > 0 and vti > nvt) or (vti < 0 and -vti > nvt)
+                ):
+                    raise ValueError(
+                        f"OBJ texcoord index {vti} out of range (nvt={nvt})"
+                    )
+                if vni is not None and (
+                    vni == 0 or (vni > 0 and vni > nvn) or (vni < 0 and -vni > nvn)
+                ):
+                    raise ValueError(f"OBJ normal index {vni} out of range (nvn={nvn})")
+
+
 def load_mesh(b, ext):
     import trimesh
 
@@ -225,16 +317,13 @@ def load_mesh(b, ext):
     if ext == "pov":
         return load_pov(b)
     if ext == "3mf":
-        with zipfile.ZipFile(io.BytesIO(b)) as z:
-            _, opc_err = _resolve_3mf_rels_target(z)
-        if opc_err is not None:
-            raise ValueError(f"invalid 3MF OPC package: {opc_err}")
-        # 3MF: read every mesh in the package (lib3mf-independent)
-        return trimesh.load(io.BytesIO(b), file_type="3mf", force="mesh")
+        return _parse_3mf_package(b)["mesh"]
     if ext == "wrl":
         return load_wrl(b)
     if ext == "amf":
         return load_amf(b)
+    if ext == "obj":
+        _validate_obj(b)
     return trimesh.load(io.BytesIO(b), file_type=ext, force="mesh", process=False)
 
 
@@ -905,14 +994,467 @@ def _pov_sig_close(sig_a, sig_b, tol=1e-4):
     return True
 
 
+def _point_to_triangle_dist_bary(p, tris):
+    """Vectorized exact point-to-triangle Euclidean distance and barycentric coordinates.
+
+    Supports broadcasting p of shape (..., 3) against tris of shape (..., 3, 3).
+    Returns (dists, bary) where dists has shape (...) and bary has shape (..., 3).
+    """
+    import numpy as np
+
+    a = tris[..., 0, :]
+    b = tris[..., 1, :]
+    c = tris[..., 2, :]
+    ab = b - a
+    ac = c - a
+    ap = p - a
+
+    d1 = np.sum(ab * ap, axis=-1)
+    d2 = np.sum(ac * ap, axis=-1)
+
+    bp = p - b
+    d3 = np.sum(ab * bp, axis=-1)
+    d4 = np.sum(ac * bp, axis=-1)
+
+    cp = p - c
+    d5 = np.sum(ab * cp, axis=-1)
+    d6 = np.sum(ac * cp, axis=-1)
+
+    vc = d1 * d4 - d3 * d2
+    vb = d5 * d2 - d1 * d6
+    va = d3 * d6 - d5 * d4
+
+    # Default: face interior (region 7)
+    s_abc = va + vb + vc
+    safe_s = np.where(np.abs(s_abc) > 1e-30, s_abc, 1.0)
+    v_face = vb / safe_s
+    w_face = vc / safe_s
+    w0 = 1.0 - v_face - w_face
+    w1 = v_face
+    w2 = w_face
+
+    # Region 6: edge BC
+    d43 = d4 - d3
+    d56 = d5 - d6
+    m_bc = (va <= 0.0) & (d43 >= 0.0) & (d56 >= 0.0)
+    denom_bc = d43 + d56
+    t_bc = np.where(
+        denom_bc > 1e-30, d43 / np.where(denom_bc > 1e-30, denom_bc, 1.0), 0.0
+    )
+    w0 = np.where(m_bc, 0.0, w0)
+    w1 = np.where(m_bc, 1.0 - t_bc, w1)
+    w2 = np.where(m_bc, t_bc, w2)
+
+    # Region 5: edge AC
+    m_ac = (vb <= 0.0) & (d2 >= 0.0) & (d6 <= 0.0)
+    denom_ac = d2 - d6
+    t_ac = np.where(
+        denom_ac > 1e-30, d2 / np.where(denom_ac > 1e-30, denom_ac, 1.0), 0.0
+    )
+    w0 = np.where(m_ac, 1.0 - t_ac, w0)
+    w1 = np.where(m_ac, 0.0, w1)
+    w2 = np.where(m_ac, t_ac, w2)
+
+    # Region 4: vertex C
+    m_c = (d6 >= 0.0) & (d5 <= d6)
+    w0 = np.where(m_c, 0.0, w0)
+    w1 = np.where(m_c, 0.0, w1)
+    w2 = np.where(m_c, 1.0, w2)
+
+    # Region 3: edge AB
+    m_ab = (vc <= 0.0) & (d1 >= 0.0) & (d3 <= 0.0)
+    denom_ab = d1 - d3
+    t_ab = np.where(
+        denom_ab > 1e-30, d1 / np.where(denom_ab > 1e-30, denom_ab, 1.0), 0.0
+    )
+    w0 = np.where(m_ab, 1.0 - t_ab, w0)
+    w1 = np.where(m_ab, t_ab, w1)
+    w2 = np.where(m_ab, 0.0, w2)
+
+    # Region 2: vertex B
+    m_b = (d3 >= 0.0) & (d4 <= d3)
+    w0 = np.where(m_b, 0.0, w0)
+    w1 = np.where(m_b, 1.0, w1)
+    w2 = np.where(m_b, 0.0, w2)
+
+    # Region 1: vertex A
+    m_a = (d1 <= 0.0) & (d2 <= 0.0)
+    w0 = np.where(m_a, 1.0, w0)
+    w1 = np.where(m_a, 0.0, w1)
+    w2 = np.where(m_a, 0.0, w2)
+
+    closest = w0[..., None] * a + w1[..., None] * b + w2[..., None] * c
+    dists = np.linalg.norm(p - closest, axis=-1)
+    bary = np.stack([w0, w1, w2], axis=-1)
+    return dists, bary
+
+
+def _build_spatial_surface(tris, mats, diag):
+    """Prepare non-degenerate triangles, normals, altitudes, and interior sample points."""
+    import numpy as np
+
+    tris = np.asarray(tris, dtype=np.float64)
+    mats = np.asarray(mats, dtype=np.int32)
+    if len(tris) == 0:
+        return None
+    e1 = tris[:, 1] - tris[:, 0]
+    e2 = tris[:, 2] - tris[:, 0]
+    cross = np.cross(e1, e2)
+    dbl_area = np.linalg.norm(cross, axis=1)
+    keep = dbl_area > 1e-15 * (diag * diag)
+    if not np.any(keep):
+        return None
+    tris = tris[keep]
+    mats = mats[keep]
+    dbl_area = dbl_area[keep]
+    areas = 0.5 * dbl_area
+    normals = cross[keep] / dbl_area[:, None]
+    centroids = tris.mean(axis=1)
+
+    l0 = np.linalg.norm(tris[:, 2] - tris[:, 1], axis=1)
+    l1 = np.linalg.norm(tris[:, 0] - tris[:, 2], axis=1)
+    l2 = np.linalg.norm(tris[:, 1] - tris[:, 0], axis=1)
+    altitudes = np.column_stack(
+        [
+            dbl_area / np.maximum(l0, 1e-30),
+            dbl_area / np.maximum(l1, 1e-30),
+            dbl_area / np.maximum(l2, 1e-30),
+        ]
+    )
+
+    is_per_vertex = mats.ndim == 2 and bool(
+        np.any((mats[:, 0] != mats[:, 1]) | (mats[:, 0] != mats[:, 2]))
+    )
+    n_tris = len(tris)
+    if n_tris <= 10000:
+        # 3 interior points per triangle: avoids landing on opposite quad diagonals and
+        # directly captures per-vertex material gradients (e.g. 3MF p1/p2/p3).
+        p0, p1, p2 = tris[:, 0], tris[:, 1], tris[:, 2]
+        q_pts = np.vstack(
+            [
+                0.5 * p0 + 0.25 * p1 + 0.25 * p2,
+                0.25 * p0 + 0.5 * p1 + 0.25 * p2,
+                0.25 * p0 + 0.25 * p1 + 0.5 * p2,
+            ]
+        )
+        q_normals = np.vstack([normals, normals, normals])
+        a3 = areas / 3.0
+        q_areas = np.concatenate([a3, a3, a3])
+        if mats.ndim == 2:
+            q_mats = np.concatenate([mats[:, 0], mats[:, 1], mats[:, 2]])
+        else:
+            q_mats = np.concatenate([mats, mats, mats])
+    else:
+        max_pts = 40000
+        if is_per_vertex:
+            p0, p1, p2 = tris[:, 0], tris[:, 1], tris[:, 2]
+            uni = (mats[:, 0] == mats[:, 1]) & (mats[:, 0] == mats[:, 2])
+            parts_pts, parts_n, parts_a, parts_m = [], [], [], []
+            if np.any(uni):
+                parts_pts.append(centroids[uni])
+                parts_n.append(normals[uni])
+                parts_a.append(areas[uni])
+                parts_m.append(mats[uni, 0])
+            if np.any(~uni):
+                nu = ~uni
+                a3 = areas[nu] / 3.0
+                parts_pts.extend(
+                    [
+                        0.5 * p0[nu] + 0.25 * p1[nu] + 0.25 * p2[nu],
+                        0.25 * p0[nu] + 0.5 * p1[nu] + 0.25 * p2[nu],
+                        0.25 * p0[nu] + 0.25 * p1[nu] + 0.5 * p2[nu],
+                    ]
+                )
+                parts_n.extend([normals[nu], normals[nu], normals[nu]])
+                parts_a.extend([a3, a3, a3])
+                parts_m.extend([mats[nu, 0], mats[nu, 1], mats[nu, 2]])
+            q_pts = np.vstack(parts_pts)
+            q_normals = np.vstack(parts_n)
+            q_areas = np.concatenate(parts_a)
+            q_mats = np.concatenate(parts_m)
+        else:
+            q_pts = centroids
+            q_normals = normals
+            q_areas = areas
+            q_mats = mats[:, 0] if mats.ndim == 2 else mats
+
+        if len(q_pts) > max_pts:
+            # Deterministic stratified subsample across material buckets
+            uniq_m = np.unique(q_mats)
+            sel = []
+            for m in uniq_m:
+                idx = np.flatnonzero(q_mats == m)
+                quota = max(1, round(max_pts * len(idx) / len(q_pts)))
+                if len(idx) <= quota:
+                    sel.append(idx)
+                else:
+                    pick = np.linspace(0, len(idx) - 1, quota, dtype=np.int64)
+                    sel.append(idx[pick])
+            keep_q = np.concatenate(sel)
+            q_pts = q_pts[keep_q]
+            q_normals = q_normals[keep_q]
+            q_areas = q_areas[keep_q]
+            q_mats = q_mats[keep_q]
+
+    return {
+        "tris": tris,
+        "mats": mats,
+        "normals": normals,
+        "centroids": centroids,
+        "altitudes": altitudes,
+        "is_per_vertex": is_per_vertex,
+        "q_pts": q_pts,
+        "q_normals": q_normals,
+        "q_areas": q_areas,
+        "q_mats": q_mats,
+    }
+
+
+def _tri_mat_matches(qm, tri_idx, bary, dst_mats, compat):
+    if dst_mats.ndim == 1:
+        return bool(compat[qm, dst_mats[tri_idx]])
+    m0 = int(dst_mats[tri_idx, 0])
+    m1 = int(dst_mats[tri_idx, 1])
+    m2 = int(dst_mats[tri_idx, 2])
+    if m0 == m1 == m2:
+        return bool(compat[qm, m0])
+    wmax = float(max(bary[0], bary[1], bary[2]))
+    thr = wmax - 1e-4
+    return (
+        (bary[0] >= thr and bool(compat[qm, m0]))
+        or (bary[1] >= thr and bool(compat[qm, m1]))
+        or (bary[2] >= thr and bool(compat[qm, m2]))
+    )
+
+
+def _check_spatial_one_way(src, dst, compat, diag, label):
+    import numpy as np
+    from scipy.spatial import cKDTree
+
+    q_pts = src["q_pts"]
+    q_normals = src["q_normals"]
+    q_areas = src["q_areas"]
+    q_mats = src["q_mats"]
+    k_pts = len(q_pts)
+    if k_pts == 0:
+        return True, f"{label} spatial materials match"
+
+    b_tris = dst["tris"]
+    b_normals = dst["normals"]
+    b_centroids = dst["centroids"]
+    b_altitudes = dst["altitudes"]
+    b_mats = dst["mats"]
+    m_tris = len(b_tris)
+
+    surf_tol = max(1e-3 * diag, 1e-7)
+    eps_tie = max(1e-5 * diag, 1e-7)
+
+    # Stage 1: fast O(N log N) cKDTree lookup on candidate triangle centroids
+    k = min(8, m_tris)
+    tree_k = cKDTree(b_centroids)
+    _, knn_idx = tree_k.query(q_pts, k=k)
+    if k == 1:
+        knn_idx = knn_idx[:, None]
+
+    dists, bary = _point_to_triangle_dist_bary(q_pts[:, None, :], b_tris[knn_idx])
+    dots = np.einsum("ij,ikj->ik", q_normals, b_normals[knn_idx])
+    edge_dist = np.min(bary * b_altitudes[knn_idx], axis=2)
+
+    on_surf = (dists <= eps_tie) & (dots >= 0.5)
+    strict_ok = on_surf & (edge_dist > eps_tie)
+    resolved = np.zeros(k_pts, dtype=bool)
+    matched = np.zeros(k_pts, dtype=bool)
+
+    if b_mats.ndim == 1 or not dst["is_per_vertex"]:
+        dst_m_all = b_mats[knn_idx] if b_mats.ndim == 1 else b_mats[knn_idx, 0]
+        mat_ok_all = compat[q_mats[:, None], dst_m_all]
+        # Any compatible-normal covering triangle within eps_tie matching q_mats[i] is guaranteed
+        # to survive Stage 2's `ds <= dmin + eps_tie` (since dmin >= 0), so resolve immediately.
+        fast_match = np.any(on_surf & mat_ok_all, axis=1)
+        matched[fast_match] = True
+        resolved[fast_match] = True
+        # Strictly interior non-matching hits resolve as definite mismatches.
+        strict_rem = (~resolved) & np.any(strict_ok, axis=1)
+        if np.any(strict_rem):
+            res_idx = np.flatnonzero(strict_rem)
+            d_masked = np.where(strict_ok[res_idx], dists[res_idx], np.inf)
+            best_col = np.argmin(d_masked, axis=1)
+            matched[res_idx] = mat_ok_all[res_idx, best_col]
+            resolved[res_idx] = True
+    else:
+        any_surf = np.any(on_surf, axis=1)
+        for qi in np.flatnonzero(any_surf):
+            qm = int(q_mats[qi])
+            hit_cols = np.flatnonzero(on_surf[qi])
+            if any(
+                _tri_mat_matches(qm, int(knn_idx[qi, c]), bary[qi, c], b_mats, compat)
+                for c in hit_cols
+            ):
+                matched[qi] = True
+                resolved[qi] = True
+            else:
+                strict_cols = np.flatnonzero(strict_ok[qi])
+                if len(strict_cols) > 0:
+                    best_c = strict_cols[int(np.argmin(dists[qi, strict_cols]))]
+                    matched[qi] = _tri_mat_matches(
+                        qm, int(knn_idx[qi, best_c]), bary[qi, best_c], b_mats, compat
+                    )
+                    resolved[qi] = True
+
+    # Stage 2: exact AABB R-tree lookup for unresolved points (coarse/fine re-triangulation,
+    # points on diagonal edges, or slight floating-point offsets).
+    rem = np.flatnonzero(~resolved)
+    if len(rem) > 0:
+        rt = None
+        try:
+            from rtree import index as rtree_index
+
+            props = rtree_index.Property()
+            props.dimension = 3
+            bmin = b_tris.min(axis=1)
+            bmax = b_tris.max(axis=1)
+            rt = rtree_index.Index(
+                (
+                    (
+                        idx,
+                        (
+                            float(bmin[idx, 0]),
+                            float(bmin[idx, 1]),
+                            float(bmin[idx, 2]),
+                            float(bmax[idx, 0]),
+                            float(bmax[idx, 1]),
+                            float(bmax[idx, 2]),
+                        ),
+                        None,
+                    )
+                    for idx in range(m_tris)
+                ),
+                properties=props,
+            )
+        except ImportError:
+            rt = None
+
+        all_ids = np.arange(m_tris, dtype=np.int64) if rt is None else None
+        for qi in rem:
+            p = q_pts[qi]
+            if rt is not None:
+                cand_ids = list(
+                    rt.intersection(
+                        (
+                            float(p[0] - surf_tol),
+                            float(p[1] - surf_tol),
+                            float(p[2] - surf_tol),
+                            float(p[0] + surf_tol),
+                            float(p[1] + surf_tol),
+                            float(p[2] + surf_tol),
+                        )
+                    )
+                )
+                if not cand_ids:
+                    matched[qi] = False
+                    continue
+                cand_arr = np.asarray(cand_ids, dtype=np.int64)
+            elif m_tris <= 1024:
+                cand_arr = all_ids
+            else:
+                k_fb = min(64, m_tris)
+                _, fb_idx = tree_k.query(p, k=k_fb)
+                cand_arr = np.atleast_1d(fb_idx).astype(np.int64)
+
+            ds, bs = _point_to_triangle_dist_bary(p, b_tris[cand_arr])
+            in_tol = ds <= surf_tol
+            if not np.any(in_tol):
+                matched[qi] = False
+                continue
+            cand_arr = cand_arr[in_tol]
+            ds = ds[in_tol]
+            bs = bs[in_tol]
+
+            ndots = b_normals[cand_arr] @ q_normals[qi]
+            compat_n = ndots >= 0.5
+            if np.any(compat_n):
+                cand_arr = cand_arr[compat_n]
+                ds = ds[compat_n]
+                bs = bs[compat_n]
+
+            dmin = float(ds.min())
+            near = ds <= dmin + eps_tie
+            cand_arr = cand_arr[near]
+            bs = bs[near]
+            qm = int(q_mats[qi])
+            ok_q = False
+            for t_idx, b_vec in zip(cand_arr, bs):
+                if _tri_mat_matches(qm, int(t_idx), b_vec, b_mats, compat):
+                    ok_q = True
+                    break
+            matched[qi] = ok_q
+
+    total_area = float(q_areas.sum())
+    if total_area <= 0.0:
+        return True, f"{label} spatial materials match"
+    bad_mask = ~matched
+    bad_area = float(q_areas[bad_mask].sum())
+    if bad_area > 1e-3 * total_area:
+        return (
+            False,
+            f"{label} spatial material placement differs ({100.0 * bad_area / total_area:.2f}% area mismatched)",
+        )
+    for m in np.unique(q_mats):
+        m_mask = q_mats == m
+        m_area = float(q_areas[m_mask].sum())
+        if m_area > 1e-9 * total_area:
+            m_bad = float(q_areas[m_mask & bad_mask].sum())
+            if m_bad > 1e-2 * m_area:
+                return (
+                    False,
+                    f"{label} spatial material placement differs ({100.0 * m_bad / m_area:.2f}% of material area mismatched)",
+                )
+    return True, f"{label} spatial materials match"
+
+
+def _match_spatial_materials(g_tris, g_mats, c_tris, c_mats, compat, diag, label):
+    """Symmetric spatial material correspondence between two triangulated meshes."""
+    import numpy as np
+
+    g_surf = _build_spatial_surface(g_tris, g_mats, diag)
+    c_surf = _build_spatial_surface(c_tris, c_mats, diag)
+    if g_surf is None and c_surf is None:
+        return True, f"{label} spatial materials match (empty)"
+    if g_surf is None or c_surf is None:
+        return False, f"{label} spatial materials mismatch (empty vs non-empty)"
+
+    ug = np.unique(g_surf["mats"])
+    uc = np.unique(c_surf["mats"])
+    if len(ug) == 1 and len(uc) == 1:
+        if bool(compat[int(ug[0]), int(uc[0])]):
+            return True, f"{label} spatial materials match (single material)"
+        return False, f"{label} spatial material differs"
+
+    ok1, det1 = _check_spatial_one_way(g_surf, c_surf, compat, diag, label)
+    if not ok1:
+        return False, det1
+    ok2, det2 = _check_spatial_one_way(c_surf, g_surf, compat.T, diag, label)
+    if not ok2:
+        return False, det2
+    return True, f"{label} spatial materials match"
+
+
 def _pov_polygon_materials(polygons):
-    """Aggregate per-material (area_share, centroid, axis_dir_abs_share) over POV-Ray polygons."""
+    """Aggregate per-material stats and triangulated spatial material data over POV-Ray polygons."""
     import numpy as np
 
     if not polygons:
-        return 1.0, 0.0, []
+        return (
+            1.0,
+            0.0,
+            [],
+            np.zeros((0, 3, 3), dtype=np.float64),
+            np.zeros(0, dtype=np.int32),
+        )
     all_pts = []
     exact_groups = {}
+    raw_tris = []
+    raw_sigs = []
     for vs, rest in polygons:
         sig = _canon_pov_modifier_tokens(rest)
         if sig not in exact_groups:
@@ -938,6 +1480,8 @@ def _pov_polygon_materials(polygons):
             rec[0] += a
             rec[1] += a * ((p0 + p1 + p2) / 3.0)
             rec[2] += np.abs(nvec)
+            raw_tris.append((vs[0], vs[k], vs[k + 1]))
+            raw_sigs.append(sig)
 
     if all_pts:
         arr = np.array(all_pts, dtype=float)
@@ -947,22 +1491,25 @@ def _pov_polygon_materials(polygons):
 
     # Merge exact signatures within the same file whose numeric values are within rounding tol
     clusters = []
+    sig_to_cluster = {}
     for sig, rec in exact_groups.items():
         merged = False
-        for cl in clusters:
+        for cid, cl in enumerate(clusters):
             if _pov_sig_close(cl[0], sig, tol=1e-4):
                 cl[1] += rec[0]
                 cl[2] += rec[1]
                 cl[3] += rec[2]
                 cl[4] += rec[3]
+                sig_to_cluster[sig] = cid
                 merged = True
                 break
         if not merged:
+            sig_to_cluster[sig] = len(clusters)
             clusters.append([sig, rec[0], rec[1].copy(), rec[2].copy(), rec[3]])
 
     total_area = sum(cl[1] for cl in clusters)
     items = []
-    for sig, area, wctr, dir_abs, count in clusters:
+    for cid, (sig, area, wctr, dir_abs, count) in enumerate(clusters):
         if total_area > 0.0 and area > 0.0:
             items.append(
                 (
@@ -971,19 +1518,32 @@ def _pov_polygon_materials(polygons):
                     (wctr / area).tolist(),
                     (dir_abs / total_area).tolist(),
                     count,
+                    cid,
                 )
             )
         else:
-            items.append((sig, 0.0, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], count))
+            items.append((sig, 0.0, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], count, cid))
     items.sort(key=lambda it: (-it[1], -it[4]))
-    return diag, total_area, items
+    old_to_new = {it[5]: new_id for new_id, it in enumerate(items)}
+    clean_items = [it[:5] for it in items]
+    tris_arr = (
+        np.array(raw_tris, dtype=np.float64)
+        if raw_tris
+        else np.zeros((0, 3, 3), dtype=np.float64)
+    )
+    mats_arr = (
+        np.array([old_to_new[sig_to_cluster[s]] for s in raw_sigs], dtype=np.int32)
+        if raw_sigs
+        else np.zeros(0, dtype=np.int32)
+    )
+    return diag, total_area, clean_items, tris_arr, mats_arr
 
 
 def _match_pov_materials(g_info, c_info):
     import numpy as np
 
-    diag, total_g, items_g = g_info
-    _, total_c, items_c = c_info
+    diag, total_g, items_g, tris_g, mats_g = g_info
+    _, total_c, items_c, tris_c, mats_c = c_info
     if len(items_g) != len(items_c):
         return (
             False,
@@ -1019,6 +1579,17 @@ def _match_pov_materials(g_info, c_info):
 
     if not backtrack(0):
         return False, "pov polygon materials/textures differ"
+    if check_geom and len(tris_g) > 0 and len(tris_c) > 0:
+        compat = np.zeros((len(items_g), len(items_c)), dtype=bool)
+        for ig, it_g in enumerate(items_g):
+            for ic, it_c in enumerate(items_c):
+                if _pov_sig_close(it_g[0], it_c[0], tol=1e-4):
+                    compat[ig, ic] = True
+        ok_s, det_s = _match_spatial_materials(
+            tris_g, mats_g, tris_c, mats_c, compat, diag, "pov"
+        )
+        if not ok_s:
+            return False, det_s
     return True, "pov polygon materials match"
 
 
@@ -1074,11 +1645,11 @@ def _ltag(el):
 def _parse_3mf_transform(s):
     import numpy as np
 
-    if not s:
+    if not s or not s.strip():
         return np.eye(4, dtype=float)
     vals = [float(x) for x in s.split()]
-    if len(vals) != 12:
-        return np.eye(4, dtype=float)
+    if len(vals) != 12 or not all(math.isfinite(v) for v in vals):
+        raise ValueError(f"invalid 3MF transform: {s!r}")
     m = np.eye(4, dtype=float)
     # 3MF stores a 4x3 row-vector affine matrix: m00 m01 m02 m10 m11 m12 m20 m21 m22 m30 m31 m32
     m[0, :3] = vals[0:3]
@@ -1086,6 +1657,9 @@ def _parse_3mf_transform(s):
     m[2, :3] = vals[6:9]
     m[3, :3] = vals[9:12]
     return m
+
+
+_UNCOLORED_3MF = ("uncolored", "")
 
 
 def _norm_3mf_color(raw):
@@ -1106,6 +1680,19 @@ def _hex_rgba(col):
 
 
 def _3mf_color_close(a, b, max_lsb=1):
+    if isinstance(a, tuple) or isinstance(b, tuple):
+        if not (
+            isinstance(a, tuple)
+            and isinstance(b, tuple)
+            and len(a) == 2
+            and len(b) == 2
+        ):
+            return False
+        if a[0] != b[0]:
+            return False
+        if a[0] == "uncolored":
+            return True
+        a, b = a[1], b[1]
     if a == b:
         return True
     ra, rb = _hex_rgba(a), _hex_rgba(b)
@@ -1275,16 +1862,24 @@ def _resolve_3mf_rels_target(z):
     return targets[0], None
 
 
-def colours_3mf(b):
-    """Parsed 3MF (unit, sorted deduplicated #RRGGBBFF colours, metadata, per-colour area and centroid).
+def _parse_3mf_package(b):
+    """Parse a 3MF OPC archive from its resolved _rels/.rels 3dmodel target (and external p:path parts).
 
-    Validates OPC package structure ([Content_Types].xml, _rels/.rels, 3D model relationship targets,
-    and build/component object references), uses XML parsing (independent of quote style/attribute
-    order), and resolves material/colour bindings to mesh faces so swapped palette assignments are caught.
+    Returns a dict with:
+      - mesh: trimesh.Trimesh built strictly from the resolved OPC target and its build/component tree
+      - unit: model unit attribute
+      - cols: sorted deduplicated (palette_kind, #RRGGBBFF) tuples distinguishing colorgroup vs basematerials
+      - meta: sorted (name, text) non-date metadata tuples
+      - bindings: {(palette_kind, #RRGGBBFF) or ("uncolored", ""): (area_share, centroid_xyz)}
+                  normalized over TOTAL mesh area
+      - tris: (N, 3, 3) float64 world-space triangles
+      - tri_mat_ids: (N, 3) int32 indices into mat_table
+      - mat_table: list of unique material tuples used on triangles
     """
     import xml.etree.ElementTree as ET
 
     import numpy as np
+    import trimesh
 
     with zipfile.ZipFile(io.BytesIO(b)) as z:
         model, opc_err = _resolve_3mf_rels_target(z)
@@ -1309,6 +1904,30 @@ def colours_3mf(b):
         loose_cols = []
         objects = {}
         parsed_parts = set()
+
+        def _resolve_ext_path(attrib, default_part):
+            c_part = default_part
+            ext_p = None
+            for ak, av in attrib.items():
+                if ak.split("}", 1)[-1].lower() == "path":
+                    raw_p = (av or "").strip()
+                    if raw_p:
+                        norm_p = posixpath.normpath(
+                            raw_p.replace("\\", "/").lstrip("/")
+                        )
+                        if (
+                            not norm_p
+                            or norm_p in (".", "..")
+                            or norm_p.startswith("../")
+                            or not norm_p.lower().endswith(".model")
+                            or norm_p not in names
+                        ):
+                            raise ValueError(
+                                f"broken 3MF component model path {raw_p!r}"
+                            )
+                        c_part = norm_p
+                        ext_p = norm_p
+            return c_part, ext_p
 
         def lookup(part, pid, idx):
             pals = palettes_by_part.get(part, {})
@@ -1335,24 +1954,29 @@ def colours_3mf(b):
                 lt = _ltag(el)
                 if lt == "colorgroup":
                     entries = [
-                        _norm_3mf_color(c.attrib["color"])
+                        ("colorgroup", _norm_3mf_color(c.attrib.get("color", "")))
                         for c in el
-                        if _ltag(c) == "color" and "color" in c.attrib
+                        if _ltag(c) == "color"
                     ]
+                    valid_entries = [e for e in entries if e[1]]
                     if "id" in el.attrib:
-                        pals[el.attrib["id"]] = entries
+                        pals[el.attrib["id"]] = [e if e[1] else None for e in entries]
                     else:
-                        loose_cols.extend(entries)
+                        loose_cols.extend(valid_entries)
                 elif lt == "basematerials":
                     entries = [
-                        _norm_3mf_color(c.attrib["displaycolor"])
+                        (
+                            "basematerials",
+                            _norm_3mf_color(c.attrib.get("displaycolor", "")),
+                        )
                         for c in el
-                        if _ltag(c) == "base" and "displaycolor" in c.attrib
+                        if _ltag(c) == "base"
                     ]
+                    valid_entries = [e for e in entries if e[1]]
                     if "id" in el.attrib:
-                        pals[el.attrib["id"]] = entries
+                        pals[el.attrib["id"]] = [e if e[1] else None for e in entries]
                     else:
-                        loose_cols.extend(entries)
+                        loose_cols.extend(valid_entries)
 
             external_parts = []
             for el in part_root.iter():
@@ -1361,78 +1985,102 @@ def colours_3mf(b):
                 oid = el.attrib["id"]
                 opid = el.attrib.get("pid")
                 opidx = el.attrib.get("pindex", "0")
+                obj_default_mat = lookup(part_path, opid, opidx)
                 verts = None
-                tris = []
+                face_idx = None
+                tri_mats = None
                 comps = []
                 for ch in el:
                     clt = _ltag(ch)
                     if clt == "mesh":
                         vs = []
+                        t_faces = []
+                        t_mats = []
                         for mch in ch:
                             mlt = _ltag(mch)
                             if mlt == "vertices":
                                 for v in mch:
                                     if _ltag(v) == "vertex":
-                                        vs.append(
-                                            (
-                                                float(v.attrib["x"]),
-                                                float(v.attrib["y"]),
-                                                float(v.attrib["z"]),
-                                            )
-                                        )
+                                        vx = float(v.attrib["x"])
+                                        vy = float(v.attrib["y"])
+                                        vz = float(v.attrib["z"])
+                                        if not (
+                                            math.isfinite(vx)
+                                            and math.isfinite(vy)
+                                            and math.isfinite(vz)
+                                        ):
+                                            raise ValueError("non-finite 3MF vertex")
+                                        vs.append((vx, vy, vz))
                             elif mlt == "triangles":
                                 for t in mch:
                                     if _ltag(t) == "triangle":
-                                        tpid = t.attrib.get("pid", opid)
-                                        default_p1 = opidx if tpid == opid else "0"
-                                        tp1 = t.attrib.get("p1", default_p1)
-                                        tp2 = t.attrib.get("p2", tp1)
-                                        tp3 = t.attrib.get("p3", tp1)
-                                        tris.append(
+                                        ta = t.attrib
+                                        t_faces.append(
                                             (
-                                                int(t.attrib["v1"]),
-                                                int(t.attrib["v2"]),
-                                                int(t.attrib["v3"]),
-                                                lookup(part_path, tpid, tp1),
-                                                lookup(part_path, tpid, tp2),
-                                                lookup(part_path, tpid, tp3),
+                                                int(ta["v1"]),
+                                                int(ta["v2"]),
+                                                int(ta["v3"]),
                                             )
                                         )
+                                        if (
+                                            "pid" not in ta
+                                            and "p1" not in ta
+                                            and "p2" not in ta
+                                            and "p3" not in ta
+                                        ):
+                                            t_mats.append(
+                                                (
+                                                    obj_default_mat,
+                                                    obj_default_mat,
+                                                    obj_default_mat,
+                                                )
+                                            )
+                                        else:
+                                            tpid = ta.get("pid", opid)
+                                            default_p1 = opidx if tpid == opid else "0"
+                                            tp1 = ta.get("p1", default_p1)
+                                            tp2 = ta.get("p2", tp1)
+                                            tp3 = ta.get("p3", tp1)
+                                            m1 = lookup(part_path, tpid, tp1)
+                                            m2 = (
+                                                m1
+                                                if tp2 == tp1
+                                                else lookup(part_path, tpid, tp2)
+                                            )
+                                            m3 = (
+                                                m1
+                                                if tp3 == tp1
+                                                else (
+                                                    m2
+                                                    if tp3 == tp2
+                                                    else lookup(part_path, tpid, tp3)
+                                                )
+                                            )
+                                            t_mats.append((m1, m2, m3))
                         nv = len(vs)
-                        for v1, v2, v3, _, _, _ in tris:
-                            if not (0 <= v1 < nv and 0 <= v2 < nv and 0 <= v3 < nv):
-                                raise ValueError("3MF triangle index out of range")
-                        verts = (
-                            np.array(vs, dtype=float)
-                            if vs
-                            else np.zeros((0, 3), dtype=float)
+                        f_arr = (
+                            np.array(t_faces, dtype=np.int64)
+                            if t_faces
+                            else np.zeros((0, 3), dtype=np.int64)
                         )
+                        if len(f_arr) and (f_arr.min() < 0 or f_arr.max() >= nv):
+                            raise ValueError("3MF triangle index out of range")
+                        verts = (
+                            np.array(vs, dtype=np.float64)
+                            if vs
+                            else np.zeros((0, 3), dtype=np.float64)
+                        )
+                        face_idx = f_arr
+                        tri_mats = t_mats
                     elif clt == "components":
                         for c in ch:
                             if _ltag(c) == "component":
                                 raw_cid = (c.attrib.get("objectid") or "").strip()
                                 if not raw_cid:
                                     raise ValueError("3MF <component> missing objectid")
-                                c_part = part_path
-                                for ak, av in c.attrib.items():
-                                    if ak.split("}", 1)[-1].lower() == "path":
-                                        raw_p = (av or "").strip()
-                                        if raw_p:
-                                            norm_p = posixpath.normpath(
-                                                raw_p.replace("\\", "/").lstrip("/")
-                                            )
-                                            if (
-                                                not norm_p
-                                                or norm_p in (".", "..")
-                                                or norm_p.startswith("../")
-                                                or not norm_p.lower().endswith(".model")
-                                                or norm_p not in names
-                                            ):
-                                                raise ValueError(
-                                                    f"broken 3MF component model path {raw_p!r}"
-                                                )
-                                            c_part = norm_p
-                                            external_parts.append(norm_p)
+                                c_part, ext_p = _resolve_ext_path(c.attrib, part_path)
+                                if ext_p is not None:
+                                    external_parts.append(ext_p)
                                 comps.append(
                                     (
                                         c_part,
@@ -1440,12 +2088,41 @@ def colours_3mf(b):
                                         _parse_3mf_transform(c.attrib.get("transform")),
                                     )
                                 )
-                objects[(part_path, oid)] = (verts, tris, opid, opidx, comps)
+                objects[(part_path, oid)] = (
+                    verts,
+                    face_idx,
+                    tri_mats,
+                    opid,
+                    opidx,
+                    comps,
+                )
 
             for ep in external_parts:
                 parse_part(ep)
 
         parse_part(model, root)
+
+        build_items = []
+        build_ext_parts = []
+        for el in root.iter():
+            if _ltag(el) == "build":
+                for it in el:
+                    if _ltag(it) == "item":
+                        raw_oid = (it.attrib.get("objectid") or "").strip()
+                        if not raw_oid:
+                            raise ValueError("3MF <build><item> missing objectid")
+                        b_part, ext_p = _resolve_ext_path(it.attrib, model)
+                        if ext_p is not None:
+                            build_ext_parts.append(ext_p)
+                        build_items.append(
+                            (
+                                b_part,
+                                raw_oid,
+                                _parse_3mf_transform(it.attrib.get("transform")),
+                            )
+                        )
+        for ep in build_ext_parts:
+            parse_part(ep)
 
     cols = sorted(
         set(
@@ -1455,110 +2132,232 @@ def colours_3mf(b):
                 for pals in palettes_by_part.values()
                 for p in pals.values()
                 for c in p
+                if c is not None
             ]
         )
     )
 
-    build_items = []
-    for el in root.iter():
-        if _ltag(el) == "build":
-            for it in el:
-                if _ltag(it) == "item":
-                    raw_oid = (it.attrib.get("objectid") or "").strip()
-                    if not raw_oid:
-                        raise ValueError("3MF <build><item> missing objectid")
-                    build_items.append(
-                        (
-                            model,
-                            raw_oid,
-                            _parse_3mf_transform(it.attrib.get("transform")),
-                        )
-                    )
-    area_by_col = {}
-    wctr_by_col = {}
+    mat_to_id = {}
+    mat_table = []
+
+    def intern_mat(m):
+        val = m if m is not None else _UNCOLORED_3MF
+        mid = mat_to_id.get(val)
+        if mid is None:
+            mid = len(mat_table)
+            mat_to_id[val] = mid
+            mat_table.append(val)
+        return mid
+
+    mesh_verts = []
+    mesh_faces = []
+    v_offset = 0
+    all_tri_coords = []
+    all_tri_mat_ids = []
 
     def walk(key, xform, inherited_col, seen):
+        nonlocal v_offset
         if key not in objects:
             raise ValueError(f"3MF references nonexistent objectid={key[1]!r}")
         if key in seen:
             return
         seen = seen | {key}
         part_path = key[0]
-        verts, tris, opid, opidx, comps = objects[key]
+        verts, face_idx, tri_mats, opid, opidx, comps = objects[key]
         obj_col = lookup(part_path, opid, opidx) or inherited_col
-        if verts is not None and len(verts) and tris:
-            ones = np.ones((len(verts), 1), dtype=float)
-            tv = (np.hstack([verts, ones]) @ xform)[:, :3]
-            for v1, v2, v3, tc1, tc2, tc3 in tris:
-                c1 = tc1 or obj_col
-                c2 = tc2 or obj_col
-                c3 = tc3 or obj_col
-                if c1 is None and c2 is None and c3 is None:
-                    continue
-                p0, p1, p2 = tv[v1], tv[v2], tv[v3]
-                a = 0.5 * float(np.linalg.norm(np.cross(p1 - p0, p2 - p0)))
-                if a <= 0.0:
-                    continue
-                if c1 == c2 == c3 and c1 is not None:
-                    area_by_col[c1] = area_by_col.get(c1, 0.0) + a
-                    ctr = (p0 + p1 + p2) / 3.0
-                    wctr_by_col[c1] = (
-                        wctr_by_col.get(c1, np.zeros(3, dtype=float)) + a * ctr
-                    )
-                else:
-                    a3 = a / 3.0
-                    for ci, wi in (
-                        (c1, (2.0 * p0 + p1 + p2) * 0.25),
-                        (c2, (p0 + 2.0 * p1 + p2) * 0.25),
-                        (c3, (p0 + p1 + 2.0 * p2) * 0.25),
-                    ):
-                        if ci is None:
-                            continue
-                        area_by_col[ci] = area_by_col.get(ci, 0.0) + a3
-                        wctr_by_col[ci] = (
-                            wctr_by_col.get(ci, np.zeros(3, dtype=float)) + a3 * wi
-                        )
+        if (
+            verts is not None
+            and face_idx is not None
+            and len(verts) > 0
+            and len(face_idx) > 0
+        ):
+            tv = (verts @ xform[:3, :3]) + xform[3, :3]
+            mesh_verts.append(tv)
+            mesh_faces.append(face_idx + v_offset)
+            v_offset += len(tv)
+            all_tri_coords.append(tv[face_idx])
+            mids = [
+                (
+                    intern_mat(tc1 if tc1 is not None else obj_col),
+                    intern_mat(tc2 if tc2 is not None else obj_col),
+                    intern_mat(tc3 if tc3 is not None else obj_col),
+                )
+                for tc1, tc2, tc3 in tri_mats
+            ]
+            all_tri_mat_ids.append(np.array(mids, dtype=np.int32))
         for c_part, cid, cx in comps:
             walk((c_part, cid), cx @ xform, obj_col, seen)
 
     for b_part, oid, xf in build_items:
         walk((b_part, oid), xf, None, set())
 
-    total_a = sum(area_by_col.values()) or 1.0
-    bindings = {
-        c: (area_by_col[c] / total_a, (wctr_by_col[c] / area_by_col[c]).tolist())
-        for c in area_by_col
+    if mesh_verts:
+        merged_v = np.vstack(mesh_verts)
+        merged_f = np.vstack(mesh_faces)
+        mesh = trimesh.Trimesh(vertices=merged_v, faces=merged_f, process=False)
+        tris = np.vstack(all_tri_coords)
+        tri_mat_ids = np.vstack(all_tri_mat_ids)
+    else:
+        mesh = trimesh.Trimesh()
+        tris = np.zeros((0, 3, 3), dtype=np.float64)
+        tri_mat_ids = np.zeros((0, 3), dtype=np.int32)
+
+    bindings = {}
+    if len(tris) > 0:
+        p0, p1, p2 = tris[:, 0], tris[:, 1], tris[:, 2]
+        areas = 0.5 * np.linalg.norm(np.cross(p1 - p0, p2 - p0), axis=1)
+        pos = areas > 0.0
+        if np.any(pos):
+            p0, p1, p2 = p0[pos], p1[pos], p2[pos]
+            areas = areas[pos]
+            mids = tri_mat_ids[pos]
+            n_mats = len(mat_table)
+            area_acc = np.zeros(n_mats, dtype=np.float64)
+            wctr_acc = np.zeros((n_mats, 3), dtype=np.float64)
+
+            uni = (mids[:, 0] == mids[:, 1]) & (mids[:, 0] == mids[:, 2])
+            if np.any(uni):
+                um = mids[uni, 0]
+                ua = areas[uni]
+                uctr = (p0[uni] + p1[uni] + p2[uni]) / 3.0
+                area_acc += np.bincount(um, weights=ua, minlength=n_mats)
+                for ax in range(3):
+                    wctr_acc[:, ax] += np.bincount(
+                        um, weights=ua * uctr[:, ax], minlength=n_mats
+                    )
+            if np.any(~uni):
+                nu = ~uni
+                a3 = areas[nu] / 3.0
+                for col_i, w_pts in (
+                    (0, 0.5 * p0[nu] + 0.25 * p1[nu] + 0.25 * p2[nu]),
+                    (1, 0.25 * p0[nu] + 0.5 * p1[nu] + 0.25 * p2[nu]),
+                    (2, 0.25 * p0[nu] + 0.25 * p1[nu] + 0.5 * p2[nu]),
+                ):
+                    cm = mids[nu, col_i]
+                    area_acc += np.bincount(cm, weights=a3, minlength=n_mats)
+                    for ax in range(3):
+                        wctr_acc[:, ax] += np.bincount(
+                            cm, weights=a3 * w_pts[:, ax], minlength=n_mats
+                        )
+
+            total_a = float(area_acc.sum()) or 1.0
+            for mid, mat_val in enumerate(mat_table):
+                if area_acc[mid] > 0.0:
+                    bindings[mat_val] = (
+                        float(area_acc[mid] / total_a),
+                        (wctr_acc[mid] / area_acc[mid]).tolist(),
+                    )
+
+    return {
+        "mesh": mesh,
+        "unit": unit,
+        "cols": cols,
+        "meta": meta,
+        "bindings": bindings,
+        "tris": tris,
+        "tri_mat_ids": tri_mat_ids,
+        "mat_table": mat_table,
     }
-    return unit, cols, meta, bindings
 
 
-def colours_off(b):
-    """Share of the surface area per face colour of a COFF/OFF with colours ({} when plain).
-    Area, not face counts, so a different triangulation of the same coloured surface matches."""
+def colours_3mf(b):
+    """Parsed 3MF (unit, sorted deduplicated (kind, #RRGGBBFF) colours, metadata, per-material area and centroid).
+
+    Validates OPC package structure ([Content_Types].xml, _rels/.rels, 3D model relationship targets,
+    and build/component object references), distinguishes colorgroup vs basematerials palettes,
+    and normalizes bindings over TOTAL mesh area (including uncolored faces).
+    """
+    pkg = _parse_3mf_package(b)
+    return pkg["unit"], pkg["cols"], pkg["meta"], pkg["bindings"]
+
+
+def _parse_off_materials(b):
+    """Parse OFF/COFF face colours and triangulated geometry for area-share and spatial checks."""
     import numpy as np
 
     lines = [l.split("#")[0].split() for l in b.decode("utf-8", "replace").splitlines()]
     lines = [l for l in lines if l]
     if not lines or not lines[0][0].endswith("OFF"):
-        return {}
+        return {
+            "area_shares": {},
+            "has_color": False,
+            "tris": np.zeros((0, 3, 3), dtype=np.float64),
+            "mat_ids": np.zeros(0, dtype=np.int32),
+            "mat_table": [],
+        }
     head = lines[0][1:] or lines[1]
     off = 1 if lines[0][1:] else 2
     nv, nf = int(head[0]), int(head[1])
     verts = np.array(
-        [[float(x) for x in l[:3]] for l in lines[off : off + nv]] or [[0, 0, 0]]
+        [[float(x) for x in l[:3]] for l in lines[off : off + nv]] or [[0, 0, 0]],
+        dtype=np.float64,
     )
     area = {}
+    has_color = False
+    mat_to_id = {}
+    mat_table = []
+    raw_tris = []
+    raw_mids = []
+
+    def intern_off_mat(col):
+        mid = mat_to_id.get(col)
+        if mid is None:
+            mid = len(mat_table)
+            mat_to_id[col] = mid
+            mat_table.append(col)
+        return mid
+
     for l in lines[off + nv : off + nv + nf]:
         n = int(l[0])
+        if n < 3:
+            continue
         if len(l) > n + 1:
             col = tuple(round(float(v), 3) for v in l[n + 1 :])
-            p = verts[[int(i) for i in l[1 : n + 1]]]
-            a = 0.5 * np.linalg.norm(
+            has_color = True
+        else:
+            col = None
+        fidx = [int(i) for i in l[1 : n + 1]]
+        p = verts[fidx]
+        a = 0.5 * float(
+            np.linalg.norm(
                 sum(np.cross(p[0] - p[k], p[0] - p[k + 1]) for k in range(1, n - 1))
             )
-            area[col] = area.get(col, 0.0) + float(a)
-    total = sum(area.values()) or 1.0
-    return {k: v / total for k, v in area.items()}
+        )
+        if a > 0.0:
+            area[col] = area.get(col, 0.0) + a
+        mid = intern_off_mat(col)
+        p0 = p[0]
+        for k in range(1, n - 1):
+            raw_tris.append((p0, p[k], p[k + 1]))
+            raw_mids.append(mid)
+
+    if not has_color:
+        area_shares = {}
+    else:
+        total = sum(area.values()) or 1.0
+        area_shares = {k: v / total for k, v in area.items()}
+
+    tris = (
+        np.array(raw_tris, dtype=np.float64)
+        if raw_tris
+        else np.zeros((0, 3, 3), dtype=np.float64)
+    )
+    mat_ids = (
+        np.array(raw_mids, dtype=np.int32) if raw_mids else np.zeros(0, dtype=np.int32)
+    )
+    return {
+        "area_shares": area_shares,
+        "has_color": has_color,
+        "tris": tris,
+        "mat_ids": mat_ids,
+        "mat_table": mat_table,
+    }
+
+
+def colours_off(b):
+    """Share of the TOTAL surface area per face colour of a COFF/OFF with colours ({} when plain).
+    Includes uncolored faces as None when any face is colored, so stripped colors are caught."""
+    return _parse_off_materials(b)["area_shares"]
 
 
 def colours_match(cg, cc, tol=1e-3):
@@ -1749,12 +2548,22 @@ def cmp_mesh(g, c, ext):
 
     if ext in ("stl", "asciistl", "binstl") and stl_kind(g) != stl_kind(c):
         return False, f"{stl_kind(c)} STL, the gold wrote {stl_kind(g)}"
+    pkg_g = pkg_c = None
+    off_g = off_c = None
     try:
-        mg = load_mesh(g, ext)
+        if ext == "3mf":
+            pkg_g = _parse_3mf_package(g)
+            mg = pkg_g["mesh"]
+        else:
+            mg = load_mesh(g, ext)
     except Exception as e:  # noqa: BLE001
         return (g == c), f"gold unreadable ({e}); bytes compared"
     try:
-        mc = load_mesh(c, ext)
+        if ext == "3mf":
+            pkg_c = _parse_3mf_package(c)
+            mc = pkg_c["mesh"]
+        else:
+            mc = load_mesh(c, ext)
     except Exception as e:  # noqa: BLE001
         return False, f"unreadable: {e}"
     try:
@@ -1762,25 +2571,28 @@ def cmp_mesh(g, c, ext):
             ok, det = pov_scene(g, c)
             if not ok:
                 return False, det
-        c3g = c3c = None
         if ext == "3mf":
-            c3g, c3c = colours_3mf(g), colours_3mf(c)
-            if c3g[0] != c3c[0] or c3g[2] != c3c[2]:
+            if pkg_g["unit"] != pkg_c["unit"] or pkg_g["meta"] != pkg_c["meta"]:
                 return (
                     False,
-                    f"3mf unit/metadata {(c3g[0], c3g[2])} != {(c3c[0], c3c[2])}"[:300],
+                    f"3mf unit/metadata {(pkg_g['unit'], pkg_g['meta'])} != {(pkg_c['unit'], pkg_c['meta'])}"[
+                        :300
+                    ],
                 )
-            if not _match_3mf_palettes(c3g[1], c3c[1]):
-                return False, f"3mf colours {c3g[1]} != {c3c[1]}"[:300]
-        if ext == "off" and not colours_match(colours_off(g), colours_off(c)):
-            return False, "face colours differ (area per colour)"
+            if not _match_3mf_palettes(pkg_g["cols"], pkg_c["cols"]):
+                return False, f"3mf colours {pkg_g['cols']} != {pkg_c['cols']}"[:300]
+        if ext == "off":
+            off_g = _parse_off_materials(g)
+            off_c = _parse_off_materials(c)
+            if not colours_match(off_g["area_shares"], off_c["area_shares"]):
+                return False, "face colours differ (area per colour)"
     except Exception as e:  # noqa: BLE001
         return False, f"unreadable colours: {e}"
     if len(mg.faces) == 0 or len(mc.faces) == 0:
         return (len(mg.faces) == 0) == (len(mc.faces) == 0), "empty"
     diag = float(np.linalg.norm(mg.bounds[1] - mg.bounds[0])) or 1.0
-    if ext == "3mf" and (c3g[3] or c3c[3]):
-        ok_b, det_b = _match_3mf_bindings(c3g[3], c3c[3], diag)
+    if ext == "3mf" and (pkg_g["bindings"] or pkg_c["bindings"]):
+        ok_b, det_b = _match_3mf_bindings(pkg_g["bindings"], pkg_c["bindings"], diag)
         if not ok_b:
             return False, det_b
     if np.abs(mg.bounds - mc.bounds).max() > 1e-4 * diag:
@@ -1795,6 +2607,44 @@ def cmp_mesh(g, c, ext):
             False,
             f"inverted winding (signed volume {mg.volume:.6g} vs {mc.volume:.6g})",
         )
+
+    # Spatial material/color correspondence (runs BEFORE identical-triangle fast path)
+    if ext == "3mf" and len(pkg_g["tris"]) > 0 and len(pkg_c["tris"]) > 0:
+        mt_g, mt_c = pkg_g["mat_table"], pkg_c["mat_table"]
+        compat = np.zeros((len(mt_g), len(mt_c)), dtype=bool)
+        for ig, mg_val in enumerate(mt_g):
+            for ic, mc_val in enumerate(mt_c):
+                if _3mf_color_close(mg_val, mc_val, max_lsb=1):
+                    compat[ig, ic] = True
+        ok_s, det_s = _match_spatial_materials(
+            pkg_g["tris"],
+            pkg_g["tri_mat_ids"],
+            pkg_c["tris"],
+            pkg_c["tri_mat_ids"],
+            compat,
+            diag,
+            "3mf",
+        )
+        if not ok_s:
+            return False, det_s
+    if ext == "off" and (off_g["has_color"] or off_c["has_color"]):
+        mt_g, mt_c = off_g["mat_table"], off_c["mat_table"]
+        compat = np.zeros((len(mt_g), len(mt_c)), dtype=bool)
+        for ig, mg_val in enumerate(mt_g):
+            for ic, mc_val in enumerate(mt_c):
+                if mg_val == mc_val:
+                    compat[ig, ic] = True
+        ok_s, det_s = _match_spatial_materials(
+            off_g["tris"],
+            off_g["mat_ids"],
+            off_c["tris"],
+            off_c["mat_ids"],
+            compat,
+            diag,
+            "off",
+        )
+        if not ok_s:
+            return False, det_s
 
     # Fast path for identical decoded geometry (e.g. different STL binary header or facet/vertex
     # ordering): avoids building heavy R-trees over 100k+ triangles when surfaces are identical.

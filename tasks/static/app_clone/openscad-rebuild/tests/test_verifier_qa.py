@@ -4473,3 +4473,526 @@ def test_r6_compare_pov_polygon_materials() -> None:
     y_red = {**dict.fromkeys(faces_by_side, blue), "+y": red, "-y": red}
     assert compare.pov_scene(make_pov(x_red), make_pov(y_red))[0] is False
     assert compare.cmp_mesh(make_pov(x_red), make_pov(y_red), "pov")[0] is False
+
+
+def test_r7_compare_3mf_opc_geometry_and_external_component_path() -> None:
+    pytest.importorskip("trimesh")
+    pytest.importorskip("scipy")
+    pytest.importorskip("networkx")
+    pytest.importorskip("lxml")
+
+    xml_10 = _make_3mf_xml("millimeter", "2026-12-24T00:00:00Z", scale=10.0)
+    xml_25 = _make_3mf_xml("millimeter", "2026-12-24T00:00:00Z", scale=25.0)
+
+    def make_zip(files: dict[str, str]) -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for k, v in files.items():
+                z.writestr(k, v)
+        return buf.getvalue()
+
+    gold_10 = make_zip(
+        {
+            "[Content_Types].xml": _OPC_CONTENT_TYPES_XML,
+            "_rels/.rels": _opc_rels_xml("/3D/3dmodel.model"),
+            "3D/3dmodel.model": xml_10,
+        }
+    )
+
+    # _rels/.rels -> 3D/custom.model (25mm) with decoy 3D/3dmodel.model (10mm) MUST fail!
+    decoy_25 = make_zip(
+        {
+            "[Content_Types].xml": _OPC_CONTENT_TYPES_XML,
+            "_rels/.rels": _opc_rels_xml("/3D/custom.model"),
+            "3D/custom.model": xml_25,
+            "3D/3dmodel.model": xml_10,
+        }
+    )
+    ok_decoy, det_decoy = compare.cmp_mesh(gold_10, decoy_25, "3mf")
+    assert ok_decoy is False, det_decoy
+
+    # _rels/.rels -> 3D/custom.model (10mm) with decoy 3D/3dmodel.model (25mm) MUST pass!
+    valid_custom_with_decoy = make_zip(
+        {
+            "[Content_Types].xml": _OPC_CONTENT_TYPES_XML,
+            "_rels/.rels": _opc_rels_xml("/3D/custom.model"),
+            "3D/custom.model": xml_10,
+            "3D/3dmodel.model": xml_25,
+        }
+    )
+    ok_valid, det_valid = compare.cmp_mesh(gold_10, valid_custom_with_decoy, "3mf")
+    assert ok_valid is True, det_valid
+
+    # External component p:path="/3D/part.model" loaded from resolved OPC target
+    ns = (
+        'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
+        'xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06"'
+    )
+    assembly_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        f'<model unit="millimeter" {ns}>'
+        '<resources><object id="2" type="model"><components>'
+        '<component p:path="/3D/part.model" objectid="1" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>'
+        "</components></object></resources>"
+        '<build><item objectid="2"/></build></model>'
+    )
+    ext_comp_ok = make_zip(
+        {
+            "[Content_Types].xml": _OPC_CONTENT_TYPES_XML,
+            "_rels/.rels": _opc_rels_xml("/3D/custom.model"),
+            "3D/custom.model": assembly_xml,
+            "3D/part.model": xml_10,
+        }
+    )
+    assert compare.cmp_mesh(gold_10, ext_comp_ok, "3mf")[0] is True
+
+    ext_comp_wrong = make_zip(
+        {
+            "[Content_Types].xml": _OPC_CONTENT_TYPES_XML,
+            "_rels/.rels": _opc_rels_xml("/3D/custom.model"),
+            "3D/custom.model": assembly_xml,
+            "3D/part.model": xml_25,
+        }
+    )
+    assert compare.cmp_mesh(gold_10, ext_comp_wrong, "3mf")[0] is False
+
+
+def test_r7_compare_3mf_palette_kind_and_uncolored_coverage() -> None:
+    pytest.importorskip("trimesh")
+    pytest.importorskip("scipy")
+    pytest.importorskip("networkx")
+    pytest.importorskip("lxml")
+
+    cube_verts = (
+        '<vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/>'
+        '<vertex x="10" y="10" z="0"/><vertex x="0" y="10" z="0"/>'
+        '<vertex x="0" y="0" z="10"/><vertex x="10" y="0" z="10"/>'
+        '<vertex x="10" y="10" z="10"/><vertex x="0" y="10" z="10"/>'
+    )
+    # 6 outward faces, 2 triangles per face: -z, +z, -y, +y, -x, +x
+    face_tris = [
+        [(0, 2, 1), (0, 3, 2)],  # 0: -z
+        [(4, 5, 6), (4, 6, 7)],  # 1: +z
+        [(0, 1, 5), (0, 5, 4)],  # 2: -y
+        [(2, 3, 7), (2, 7, 6)],  # 3: +y
+        [(0, 4, 7), (0, 7, 3)],  # 4: -x
+        [(1, 2, 6), (1, 6, 5)],  # 5: +x
+    ]
+
+    def make_3mf(
+        *,
+        palette_kind: str,
+        hex_col: str,
+        colored_faces: set[int],
+    ) -> bytes:
+        ns = (
+            'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
+            'xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02"'
+        )
+        if palette_kind == "colorgroup":
+            pal_xml = (
+                f'<m:colorgroup id="2"><m:color color="{hex_col}"/></m:colorgroup>'
+            )
+        elif palette_kind == "basematerials":
+            pal_xml = (
+                f'<basematerials id="2">'
+                f'<base name="Red" displaycolor="{hex_col}"/>'
+                f"</basematerials>"
+            )
+        else:
+            pal_xml = ""
+        tri_parts = []
+        for f_idx, tris in enumerate(face_tris):
+            mat_attr = ' pid="2" p1="0"' if f_idx in colored_faces else ""
+            for v1, v2, v3 in tris:
+                tri_parts.append(f'<triangle v1="{v1}" v2="{v2}" v3="{v3}"{mat_attr}/>')
+        xml = (
+            f'<model {ns} unit="millimeter"><resources>{pal_xml}'
+            f'<object id="1" type="model"><mesh>'
+            f"<vertices>{cube_verts}</vertices>"
+            f"<triangles>{''.join(tri_parts)}</triangles>"
+            f'</mesh></object></resources><build><item objectid="1"/></build></model>'
+        )
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("[Content_Types].xml", _OPC_CONTENT_TYPES_XML)
+            z.writestr("_rels/.rels", _opc_rels_xml("/3D/3dmodel.model"))
+            z.writestr("3D/3dmodel.model", xml)
+        return buf.getvalue()
+
+    all_faces = {0, 1, 2, 3, 4, 5}
+    cg_all = make_3mf(
+        palette_kind="colorgroup", hex_col="#FF0000FF", colored_faces=all_faces
+    )
+    bm_all = make_3mf(
+        palette_kind="basematerials", hex_col="#FF0000FF", colored_faces=all_faces
+    )
+    bm_1lsb = make_3mf(
+        palette_kind="basematerials", hex_col="#FE0000FF", colored_faces=all_faces
+    )
+
+    # colorgroup vs basematerials with identical hex color MUST fail!
+    ok_kind, det_kind = compare.cmp_mesh(cg_all, bm_all, "3mf")
+    assert ok_kind is False, det_kind
+    ok_kind_rev, det_kind_rev = compare.cmp_mesh(bm_all, cg_all, "3mf")
+    assert ok_kind_rev is False, det_kind_rev
+
+    # basematerials vs basematerials (within 1 LSB) MUST pass!
+    assert compare.cmp_mesh(bm_all, bm_1lsb, "3mf")[0] is True
+
+    # Stripping materials from 4 of 6 faces (leaving opposite -z/+z so centroid is unchanged) MUST fail!
+    cg_partial_z = make_3mf(
+        palette_kind="colorgroup", hex_col="#FF0000FF", colored_faces={0, 1}
+    )
+    ok_strip, det_strip = compare.cmp_mesh(cg_all, cg_partial_z, "3mf")
+    assert ok_strip is False, det_strip
+
+    # Partially colored cube matches itself, but swapping which opposite faces are colored MUST fail!
+    cg_partial_x = make_3mf(
+        palette_kind="colorgroup", hex_col="#FF0000FF", colored_faces={4, 5}
+    )
+    assert compare.cmp_mesh(cg_partial_z, cg_partial_z, "3mf")[0] is True
+    ok_swap_part, det_swap_part = compare.cmp_mesh(cg_partial_z, cg_partial_x, "3mf")
+    assert ok_swap_part is False, det_swap_part
+
+
+def test_r7_compare_spatial_materials_pov_off_3mf() -> None:
+    pytest.importorskip("trimesh")
+    pytest.importorskip("scipy")
+    pytest.importorskip("networkx")
+    pytest.importorskip("lxml")
+
+    # Build a 2x2 planar grid on [0, 10] x [0, 10] at z=0 with color layout:
+    #   checker:       (0,0)=R, (1,0)=B, (0,1)=B, (1,1)=R
+    #   checker_swap:  (0,0)=B, (1,0)=R, (0,1)=R, (1,1)=B  (identical area share, centroid, normal!)
+    #   h_stripes:     4 horizontal strips y in [0,2.5]=R, [2.5,5]=B, [5,7.5]=B, [7.5,10]=R (identical centroid!)
+    def build_quads(mode: str, *, subdivide: bool = False):
+        quads = []
+        if mode in ("checker", "checker_swap"):
+            for ix in range(2):
+                for iy in range(2):
+                    col = (ix + iy) % 2
+                    if mode == "checker_swap":
+                        col = 1 - col
+                    x0, x1 = ix * 5.0, (ix + 1) * 5.0
+                    y0, y1 = iy * 5.0, (iy + 1) * 5.0
+                    if subdivide:
+                        xm, ym = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
+                        for sx0, sx1 in ((x0, xm), (xm, x1)):
+                            for sy0, sy1 in ((y0, ym), (ym, y1)):
+                                quads.append(
+                                    (
+                                        [
+                                            (sx0, sy0, 0.0),
+                                            (sx1, sy0, 0.0),
+                                            (sx1, sy1, 0.0),
+                                            (sx0, sy1, 0.0),
+                                        ],
+                                        col,
+                                    )
+                                )
+                    else:
+                        quads.append(
+                            (
+                                [
+                                    (x0, y0, 0.0),
+                                    (x1, y0, 0.0),
+                                    (x1, y1, 0.0),
+                                    (x0, y1, 0.0),
+                                ],
+                                col,
+                            )
+                        )
+        elif mode == "h_stripes":
+            strips = [
+                (0.0, 2.5, 0),
+                (2.5, 5.0, 1),
+                (5.0, 7.5, 1),
+                (7.5, 10.0, 0),
+            ]
+            for y0, y1, col in strips:
+                quads.append(
+                    (
+                        [
+                            (0.0, y0, 0.0),
+                            (10.0, y0, 0.0),
+                            (10.0, y1, 0.0),
+                            (0.0, y1, 0.0),
+                        ],
+                        col,
+                    )
+                )
+        return quads
+
+    # --- 1. POV-Ray ---
+    pov_cols = [
+        "texture { pigment { color rgb <1, 0, 0> } }",
+        "texture { pigment { color rgb <0, 0, 1> } }",
+    ]
+    pov_cols_round = [
+        "pigment { rgbf <1.00001, 0.0, 0.0, 0.0> }",
+        "pigment { rgbf <0.0, 0.0, 0.99999, 0.0> }",
+    ]
+
+    def make_pov_grid(
+        mode: str,
+        *,
+        flip_diag: bool = False,
+        subdivide: bool = False,
+        rounded: bool = False,
+    ) -> bytes:
+        lines = [
+            "camera { location <5, 5, 20> look_at <5, 5, 0> }",
+            "light_source { <10, 10, 20> color rgb <1, 1, 1> }",
+        ]
+        palette = pov_cols_round if rounded else pov_cols
+        for pts, col in build_quads(mode, subdivide=subdivide):
+            tris = (
+                [(pts[0], pts[1], pts[3]), (pts[1], pts[2], pts[3])]
+                if flip_diag
+                else [(pts[0], pts[1], pts[2]), (pts[0], pts[2], pts[3])]
+            )
+            for p0, p1, p2 in tris:
+                vec = (
+                    f"<{p0[0]},{p0[1]},{p0[2]}>, "
+                    f"<{p1[0]},{p1[1]},{p1[2]}>, "
+                    f"<{p2[0]},{p2[1]},{p2[2]}>, "
+                    f"<{p0[0]},{p0[1]},{p0[2]}>"
+                )
+                lines.append(f"polygon {{ 4, {vec} {palette[col]} }}")
+        return ("\n".join(lines) + "\n").encode("utf-8")
+
+    pov_g = make_pov_grid("checker")
+    pov_retri = make_pov_grid("checker", flip_diag=True, subdivide=True, rounded=True)
+    pov_swap = make_pov_grid("checker_swap")
+    pov_stripes = make_pov_grid("h_stripes")
+    assert compare.pov_scene(pov_g, pov_retri)[0] is True
+    assert compare.cmp_mesh(pov_g, pov_retri, "pov")[0] is True
+    assert compare.pov_scene(pov_g, pov_swap)[0] is False
+    assert compare.cmp_mesh(pov_g, pov_swap, "pov")[0] is False
+    assert compare.pov_scene(pov_g, pov_stripes)[0] is False
+    assert compare.cmp_mesh(pov_g, pov_stripes, "pov")[0] is False
+
+    # --- 2. OFF ---
+    off_cols = ["1 0 0", "0 0 1"]
+
+    def make_off_grid(
+        mode: str,
+        *,
+        triangulate: bool = False,
+        flip_diag: bool = False,
+        subdivide: bool = False,
+        drop_color_indices: set[int] | None = None,
+    ) -> bytes:
+        verts: list[tuple[float, float, float]] = []
+        vmap: dict[tuple[float, float, float], int] = {}
+        faces: list[str] = []
+
+        def add_v(pt: tuple[float, float, float]) -> int:
+            if pt not in vmap:
+                vmap[pt] = len(verts)
+                verts.append(pt)
+            return vmap[pt]
+
+        for q_idx, (pts, col) in enumerate(build_quads(mode, subdivide=subdivide)):
+            ids = [add_v(p) for p in pts]
+            cs = (
+                ""
+                if (drop_color_indices and q_idx in drop_color_indices)
+                else f" {off_cols[col]}"
+            )
+            if triangulate:
+                tris = (
+                    [(ids[0], ids[1], ids[3]), (ids[1], ids[2], ids[3])]
+                    if flip_diag
+                    else [(ids[0], ids[1], ids[2]), (ids[0], ids[2], ids[3])]
+                )
+                for a, b, c in tris:
+                    faces.append(f"3 {a} {b} {c}{cs}")
+            else:
+                faces.append(f"4 {ids[0]} {ids[1]} {ids[2]} {ids[3]}{cs}")
+        lines = ["OFF", f"{len(verts)} {len(faces)} 0"]
+        lines.extend(f"{x} {y} {z}" for x, y, z in verts)
+        lines.extend(faces)
+        return ("\n".join(lines) + "\n").encode("utf-8")
+
+    off_g = make_off_grid("checker", triangulate=False)
+    off_retri = make_off_grid(
+        "checker", triangulate=True, flip_diag=True, subdivide=True
+    )
+    off_swap = make_off_grid("checker_swap", triangulate=False)
+    off_stripes = make_off_grid("h_stripes", triangulate=False)
+    off_stripped = make_off_grid("checker", drop_color_indices={0, 1})
+    assert compare.cmp_mesh(off_g, off_retri, "off")[0] is True
+    assert compare.cmp_mesh(off_g, off_swap, "off")[0] is False
+    assert compare.cmp_mesh(off_g, off_stripes, "off")[0] is False
+    assert compare.cmp_mesh(off_g, off_stripped, "off")[0] is False
+
+    # --- 3. 3MF ---
+    def make_3mf_grid(
+        mode: str,
+        *,
+        flip_diag: bool = False,
+        subdivide: bool = False,
+        lsb_shift: bool = False,
+    ) -> bytes:
+        verts: list[tuple[float, float, float]] = []
+        vmap: dict[tuple[float, float, float], int] = {}
+        tri_xml: list[str] = []
+
+        def add_v(pt: tuple[float, float, float]) -> int:
+            if pt not in vmap:
+                vmap[pt] = len(verts)
+                verts.append(pt)
+            return vmap[pt]
+
+        for pts, col in build_quads(mode, subdivide=subdivide):
+            ids = [add_v(p) for p in pts]
+            tris = (
+                [(ids[0], ids[1], ids[3]), (ids[1], ids[2], ids[3])]
+                if flip_diag
+                else [(ids[0], ids[1], ids[2]), (ids[0], ids[2], ids[3])]
+            )
+            for a, b, c in tris:
+                tri_xml.append(
+                    f'<triangle v1="{a}" v2="{b}" v3="{c}" pid="2" p1="{col}"/>'
+                )
+        c0 = "#FE0000FF" if lsb_shift else "#FF0000FF"
+        c1 = "#0000FEFF" if lsb_shift else "#0000FFFF"
+        ns = (
+            'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
+            'xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02"'
+        )
+        v_xml = "".join(f'<vertex x="{x}" y="{y}" z="{z}"/>' for x, y, z in verts)
+        xml = (
+            f'<model {ns} unit="millimeter"><resources>'
+            f'<m:colorgroup id="2"><m:color color="{c0}"/><m:color color="{c1}"/></m:colorgroup>'
+            f'<object id="1" type="model"><mesh>'
+            f"<vertices>{v_xml}</vertices><triangles>{''.join(tri_xml)}</triangles>"
+            f'</mesh></object></resources><build><item objectid="1"/></build></model>'
+        )
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("[Content_Types].xml", _OPC_CONTENT_TYPES_XML)
+            z.writestr("_rels/.rels", _opc_rels_xml("/3D/3dmodel.model"))
+            z.writestr("3D/3dmodel.model", xml)
+        return buf.getvalue()
+
+    t3_g = make_3mf_grid("checker")
+    t3_retri = make_3mf_grid("checker", flip_diag=True, subdivide=True, lsb_shift=True)
+    t3_swap = make_3mf_grid("checker_swap")
+    t3_stripes = make_3mf_grid("h_stripes")
+    assert compare.cmp_mesh(t3_g, t3_retri, "3mf")[0] is True
+    assert compare.cmp_mesh(t3_g, t3_swap, "3mf")[0] is False
+    assert compare.cmp_mesh(t3_g, t3_stripes, "3mf")[0] is False
+
+    # Thin two-sided plate (100x100x0.01): top (+z) red, bottom (-z) blue.
+    # Re-triangulation must pass (normal disambiguates faces closer than surf_tol),
+    # while swapping top/bottom colors must fail!
+    def make_thin_plate_3mf(*, swap_tb: bool = False, flip_diag: bool = False) -> bytes:
+        vs = [
+            (0.0, 0.0, 0.0),
+            (100.0, 0.0, 0.0),
+            (100.0, 100.0, 0.0),
+            (0.0, 100.0, 0.0),
+            (0.0, 0.0, 0.01),
+            (100.0, 0.0, 0.01),
+            (100.0, 100.0, 0.01),
+            (0.0, 100.0, 0.01),
+        ]
+        top_c, bot_c = (1, 0) if swap_tb else (0, 1)
+        quads = [
+            ((0, 3, 2, 1), bot_c),
+            ((4, 5, 6, 7), top_c),
+            ((0, 1, 5, 4), 0),
+            ((2, 3, 7, 6), 0),
+            ((0, 4, 7, 3), 0),
+            ((1, 2, 6, 5), 0),
+        ]
+        tri_xml = []
+        for (a, b, c, d), col in quads:
+            ts = [(a, b, d), (b, c, d)] if flip_diag else [(a, b, c), (a, c, d)]
+            for i0, i1, i2 in ts:
+                tri_xml.append(
+                    f'<triangle v1="{i0}" v2="{i1}" v3="{i2}" pid="2" p1="{col}"/>'
+                )
+        ns = (
+            'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
+            'xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02"'
+        )
+        v_xml = "".join(f'<vertex x="{x}" y="{y}" z="{z}"/>' for x, y, z in vs)
+        xml = (
+            f'<model {ns} unit="millimeter"><resources>'
+            f'<m:colorgroup id="2"><m:color color="#FF0000FF"/><m:color color="#0000FFFF"/></m:colorgroup>'
+            f'<object id="1" type="model"><mesh>'
+            f"<vertices>{v_xml}</vertices><triangles>{''.join(tri_xml)}</triangles>"
+            f'</mesh></object></resources><build><item objectid="1"/></build></model>'
+        )
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("[Content_Types].xml", _OPC_CONTENT_TYPES_XML)
+            z.writestr("_rels/.rels", _opc_rels_xml("/3D/3dmodel.model"))
+            z.writestr("3D/3dmodel.model", xml)
+        return buf.getvalue()
+
+    plate_g = make_thin_plate_3mf()
+    assert (
+        compare.cmp_mesh(plate_g, make_thin_plate_3mf(flip_diag=True), "3mf")[0] is True
+    )
+    assert (
+        compare.cmp_mesh(plate_g, make_thin_plate_3mf(swap_tb=True), "3mf")[0] is False
+    )
+
+
+def test_r7_compare_obj_vt_vn_reference_bounds() -> None:
+    pytest.importorskip("trimesh")
+    pytest.importorskip("scipy")
+
+    obj_gold = b"v 0 0 0\nv 10 0 0\nv 0 10 0\nf 1 2 3\n"
+    obj_valid_vtvn = (
+        b"v 0 0 0\nv 10 0 0\nv 0 10 0\n"
+        b"vt 0 0\nvt 1 0\n"
+        b"vn 0 0 1\n"
+        b"f 1/1/1 2/2/1 3/-1/-1\n"
+    )
+    obj_valid_neg_v = b"v 0 0 0\nv 10 0 0\nv 0 10 0\nf -3 -2 -1\n"
+    assert compare.cmp_mesh(obj_gold, obj_valid_vtvn, "obj")[0] is True
+    assert compare.cmp_mesh(obj_gold, obj_valid_neg_v, "obj")[0] is True
+
+    # Empty OBJ remains accepted against empty gold
+    assert compare.cmp_mesh(b"# empty\n", b"# empty cand\n", "obj")[0] is True
+
+    # Nonexistent vt (zero vt declared) MUST fail
+    obj_bad_vt = b"v 0 0 0\nv 10 0 0\nv 0 10 0\nf 1/1/1 2/1/1 3/1/1\n"
+    ok_vt, det_vt = compare.cmp_mesh(obj_gold, obj_bad_vt, "obj")
+    assert ok_vt is False and "texcoord index" in det_vt
+
+    # Nonexistent vn (out of bounds) MUST fail
+    obj_bad_vn = b"v 0 0 0\nv 10 0 0\nv 0 10 0\nvt 0 0\nvn 0 0 1\nf 1/1/2 2/1/1 3/1/1\n"
+    ok_vn, det_vn = compare.cmp_mesh(obj_gold, obj_bad_vn, "obj")
+    assert ok_vn is False and "normal index" in det_vn
+
+    # Negative relative vt out of bounds MUST fail
+    obj_bad_neg_vt = (
+        b"v 0 0 0\nv 10 0 0\nv 0 10 0\nvt 0 0\nvn 0 0 1\nf 1/-2/1 2/1/1 3/1/1\n"
+    )
+    ok_nvt, det_nvt = compare.cmp_mesh(obj_gold, obj_bad_neg_vt, "obj")
+    assert ok_nvt is False and "texcoord index" in det_nvt
+
+    # Zero normal index MUST fail
+    obj_zero_vn = b"v 0 0 0\nv 10 0 0\nv 0 10 0\nvn 0 0 1\nf 1//0 2//1 3//1\n"
+    ok_zvn, det_zvn = compare.cmp_mesh(obj_gold, obj_zero_vn, "obj")
+    assert ok_zvn is False and "normal index" in det_zvn
+
+    # Malformed face tokens MUST fail
+    for bad_face in (
+        "f 1// 2// 3//",
+        "f 1/ 2/ 3/",
+        "f 1/1/ 2/1/ 3/1/",
+        "f 1/abc 2/1 3/1",
+    ):
+        bad_obj = (
+            f"v 0 0 0\nv 10 0 0\nv 0 10 0\nvt 0 0\nvn 0 0 1\n{bad_face}\n".encode()
+        )
+        ok_bf, det_bf = compare.cmp_mesh(obj_gold, bad_obj, "obj")
+        assert ok_bf is False and "malformed face token" in det_bf, (bad_face, det_bf)
