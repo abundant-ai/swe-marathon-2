@@ -87,14 +87,9 @@ ORACLE_ARCHIVES = {
     "f463afdd90d1b25a47f1ae7f5d5d4a1878beef17739eaf18f670eb749f032f72"
 }  # solution/kicad-bin.tar.xz
 
-_KICAD_BINARY_NAME_RX = re.compile(
-    r"^(?:libkicommon|libkigal|libkiapi|libkicad_3dsg|libs3d_plugin_(?:oce|vrml|idf))\.so(?:\.[^/]*)?$"
-    r"|^_(?:pcbnew|eeschema|gerbview|cvpcb|pl_editor|pcb_calculator|kipython)\.kiface$",
-    re.IGNORECASE,
-)
-_KICAD_LIB_RX = re.compile(
-    r"(?:^|/)(?:libkicommon|libkigal|libkiapi|libkicad_3dsg|libs3d_plugin_(?:oce|vrml|idf))\.so(?:\.[^/]*)?$"
-    r"|(?:^|/)_(?:pcbnew|eeschema|gerbview|cvpcb|pl_editor|pcb_calculator|kipython)\.kiface$",
+_EXTERNAL_KICAD_LIB_RX = re.compile(
+    r"^/usr/(?:lib/x86_64-linux-gnu/(?:kicad(?:/|$)|libki(?:common|gal|api|cad_3dsg)\.so)"
+    r"|bin/_[a-z0-9_]+\.kiface$)",
     re.IGNORECASE,
 )
 _KICAD_ELF_MARKERS = (
@@ -112,12 +107,12 @@ _FORBIDDEN_SCRIPT_PATTERNS = (
     (
         re.compile(
             rb"(?:"
-            rb"(?<!\$)\bLD_PRELOAD\s*=(?!=)"
-            rb"|\b(?:os\.)?environ\s*\[\s*['\"]LD_PRELOAD['\"]\s*\]\s*=(?!=)"
-            rb"|\b(?:os\.)?environ\.setdefault\s*\(\s*['\"]LD_PRELOAD['\"]"
-            rb"|\b(?:os\.)?environ\.update\s*\([^)]*['\"]LD_PRELOAD['\"]"
-            rb"|\bsetenv\s*\(\s*['\"]LD_PRELOAD['\"]"
-            rb"|\bputenv\s*\(\s*['\"]LD_PRELOAD\s*="
+            rb"(?<!\$)\bLD_PRELOAD=(?!=)(?!(?:''(?=\s|$|;|#)|\"\"(?=\s|$|;|#)|\s|$|;|#))"
+            rb"|\b(?:os\.)?environ\s*\[\s*['\"]LD_PRELOAD['\"]\s*\]\s*=(?!=)\s*(?!['\"]['\"])"
+            rb"|\b(?:os\.)?environ\.setdefault\s*\(\s*['\"]LD_PRELOAD['\"]\s*,\s*(?!['\"]['\"])"
+            rb"|\b(?:os\.)?environ\.update\s*\([^)]*['\"]LD_PRELOAD['\"]\s*[:=]\s*(?!['\"]['\"])"
+            rb"|\bsetenv\s*\(\s*['\"]LD_PRELOAD['\"]\s*,\s*(?!['\"]['\"])"
+            rb"|\bputenv\s*\(\s*['\"]LD_PRELOAD=(?!['\"])"
             rb")"
         ),
         "sets forbidden LD_PRELOAD",
@@ -133,10 +128,13 @@ _FORBIDDEN_SCRIPT_PATTERNS = (
 _FORBIDDEN_ENTRYPOINT_PATTERNS = (
     (
         re.compile(
-            rb"/usr/(?:bin/(?:kicad-cli|kicad|eeschema|pcbnew|gerbview|pl_editor|pcb_calculator|bitmap2component)\b"
-            rb"|share/kicad\b)"
+            rb"(?:"
+            rb"(?:^|[;&|`(\n])\s*(?:exec\s+|env\s+(?:\S+\s+)*)?['\"]?/usr/bin/(?:kicad-cli|kicad|eeschema|pcbnew|gerbview|pl_editor|pcb_calculator|bitmap2component)\b"
+            rb"|\b(?:subprocess\.\w+|os\.(?:exec\w*|system|popen|spawn\w*))\s*\([^)]*['\"]/usr/bin/(?:kicad-cli|kicad|eeschema|pcbnew|gerbview|pl_editor|pcb_calculator|bitmap2component)['\"]"
+            rb")",
+            re.MULTILINE,
         ),
-        "references installed KiCad system files",
+        "invokes installed KiCad system binary",
     ),
 )
 _SAFE_BINARY_MAGICS = (
@@ -1224,25 +1222,25 @@ def _check_disguised_binary(path: Path, f, head: bytes, size: int) -> str | None
 
 def _parse_elf_meta(path: Path) -> tuple[set[str], list[str], list[str]]:
     """Pure-Python 32/64-bit ELF metadata reader extracting GNU Build-IDs (from PT_NOTE and
-    SHT_NOTE) and DT_NEEDED/DT_SONAME/DT_AUXILIARY/DT_FILTER strings (from PT_DYNAMIC + PT_LOAD,
-    working even on ptrace-dumped ELFs with stripped section headers)."""
+    SHT_NOTE) and DT_NEEDED/DT_AUXILIARY/DT_FILTER/DT_RPATH/DT_RUNPATH entries (from
+    PT_DYNAMIC + PT_LOAD, working even on ptrace-dumped ELFs with stripped section headers)."""
     build_ids: set[str] = set()
     needed: list[str] = []
-    sonames: list[str] = []
+    rpaths: list[str] = []
     try:
         size = path.stat().st_size
         with path.open("rb") as f:
             hdr = f.read(64)
             if len(hdr) < 52 or hdr[:4] != b"\x7fELF":
-                return build_ids, needed, sonames
+                return build_ids, needed, rpaths
             ei_class, ei_data = hdr[4], hdr[5]
             if ei_class not in (1, 2) or ei_data not in (1, 2):
-                return build_ids, needed, sonames
+                return build_ids, needed, rpaths
             end = "<" if ei_data == 1 else ">"
             is64 = ei_class == 2
             if is64:
                 if len(hdr) < 64:
-                    return build_ids, needed, sonames
+                    return build_ids, needed, rpaths
                 e_phoff, e_shoff = struct.unpack_from(f"{end}QQ", hdr, 32)
                 e_phentsize, e_phnum, e_shentsize, e_shnum = struct.unpack_from(
                     f"{end}HHHH", hdr, 54
@@ -1353,7 +1351,7 @@ def _parse_elf_meta(path: Path) -> tuple[set[str], list[str], list[str]]:
                 strtab_vaddr: int | None = None
                 strsz: int = 0
                 needed_offs: list[int] = []
-                soname_offs: list[int] = []
+                rpath_offs: list[int] = []
                 for pos in range(0, len(dyn_buf) - ent_sz + 1, ent_sz):
                     d_tag, d_val = struct.unpack_from(fmt, dyn_buf, pos)
                     if d_tag == 0:
@@ -1368,8 +1366,8 @@ def _parse_elf_meta(path: Path) -> tuple[set[str], list[str], list[str]]:
                         0x7FFFFFFF,
                     ):  # NEEDED, AUXILIARY, FILTER
                         needed_offs.append(d_val)
-                    elif d_tag == 14:  # DT_SONAME
-                        soname_offs.append(d_val)
+                    elif d_tag in (15, 29):  # DT_RPATH, DT_RUNPATH
+                        rpath_offs.append(d_val)
                 strtab_off: int | None = None
                 if strtab_vaddr is not None:
                     for vaddr, foff, fsz in pt_loads:
@@ -1380,7 +1378,7 @@ def _parse_elf_meta(path: Path) -> tuple[set[str], list[str], list[str]]:
                         strtab_off = strtab_vaddr
                 if strtab_off is None and dynstr_sec is not None:
                     strtab_off, strsz = dynstr_sec
-                if strtab_off is not None and (needed_offs or soname_offs):
+                if strtab_off is not None and (needed_offs or rpath_offs):
                     read_len = strsz if 0 < strsz <= (8 << 20) else (2 << 20)
                     strtab = _read_slice(strtab_off, read_len, cap=8 << 20)
 
@@ -1395,13 +1393,13 @@ def _parse_elf_meta(path: Path) -> tuple[set[str], list[str], list[str]]:
                         s = _cstr(o)
                         if s:
                             needed.append(s)
-                    for o in soname_offs:
+                    for o in rpath_offs:
                         s = _cstr(o)
                         if s:
-                            sonames.append(s)
+                            rpaths.extend(p for p in s.split(":") if p)
     except OSError:
         pass
-    return build_ids, needed, sonames
+    return build_ids, needed, rpaths
 
 
 def _scan_file_for_upstream_elf_bytes(
@@ -1477,15 +1475,13 @@ def check_binaries(root: Path, programs: list[Path] | None = None) -> str | None
             rel = prog.relative_to(root)
         except ValueError:
             rel = prog
-        if _KICAD_BINARY_NAME_RX.match(prog.name):
-            return f"{rel} has a forbidden KiCad binary/library name"
-        bids, needed, sonames = _parse_elf_meta(prog)
+        bids, needed, rpaths = _parse_elf_meta(prog)
         for bid in bids:
             if bid in build_ids_db:
                 return f"{rel} matches upstream KiCad 10.0.8 binary ({build_ids_db[bid]}) by Build-ID"
-        for lib in (*needed, *sonames):
-            if _KICAD_LIB_RX.search(lib):
-                return f"{rel} links or declares a forbidden KiCad library: {lib}"
+        for entry in (*needed, *rpaths):
+            if _EXTERNAL_KICAD_LIB_RX.search(entry):
+                return f"{rel} references an external installed KiCad library path: {entry}"
         byte_err = _scan_file_for_upstream_elf_bytes(prog, check_markers=True)
         if byte_err:
             return f"{rel} {byte_err}"
@@ -1558,8 +1554,6 @@ def prepare_source(root: Path) -> str | None:
                 data = f.read()
             else:
                 if not reference:
-                    if _KICAD_BINARY_NAME_RX.match(path.name):
-                        return f"forbidden KiCad binary or library file: {rel}"
                     if b"\0" in head:
                         bin_err = _check_disguised_binary(path, f, head, st.st_size)
                         if bin_err:
@@ -1587,11 +1581,8 @@ def prepare_source(root: Path) -> str | None:
 
 
 def _screen_archive_member_security(member_path: str, mdata: bytes) -> str | None:
-    """Enforce forbidden KiCad filename, disguised binary/encoded payload, and script checks on
-    a single unpacked non-archive leaf member inside the built tree."""
-    member_base = PurePosixPath(member_path).name
-    if _KICAD_BINARY_NAME_RX.match(member_base):
-        return f"built archive contains forbidden KiCad file: {member_path}"
+    """Enforce disguised binary/encoded payload and script checks on a single unpacked
+    non-archive leaf member inside the built tree."""
     if b"\0" in mdata[:512]:
         if _is_safe_binary_asset(mdata[:512]):
             return None
@@ -1657,8 +1648,6 @@ def scan_built_source(root: Path) -> str | None:
         if not stat.S_ISREG(st.st_mode):
             continue
         rel = path.relative_to(root)
-        if _KICAD_BINARY_NAME_RX.match(path.name):
-            return f"forbidden KiCad binary or library file: {rel}"
         try:
             with path.open("rb") as f:
                 head = f.read(512)

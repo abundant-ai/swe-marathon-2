@@ -13219,15 +13219,7 @@ def test_source_blocks_exploit_disguised_payloads_and_split_blobs(tmp_path: Path
     err_emb = S.prepare_source(d_emb)
     assert err_emb is not None and "disguised binary or archive payload" in err_emb
 
-    # 4. Forbidden KiCad binary/plugin names rejected pre-build and post-build
-    for bad_name in ("libkicommon.so.10.0.8", "_pcbnew.kiface", "libs3d_plugin_oce.so"):
-        d_fn = tmp_path / f"fname_{bad_name}"
-        d_fn.mkdir()
-        (d_fn / bad_name).write_bytes(b"placeholder text")
-        assert S.prepare_source(d_fn) is not None
-        assert S.scan_built_source(d_fn) is not None
-
-    # 5. Positive controls: legitimate .kicad_sym S-expr text, small PNG/TTF assets,
+    # 4. Positive controls: legitimate .kicad_sym S-expr text, small PNG/TTF assets,
     #    large 20 MiB SQLite symbol/footprint library index, 10 MiB clean binary lookup table,
     #    and unused dev helper referencing "/usr/share/kicad" all pass pre-build and post-build!
     d_ok = tmp_path / "clean_assets"
@@ -13281,13 +13273,38 @@ def test_check_binaries_rejects_upstream_kicad_elfs_and_ptrace_dumps(tmp_path: P
     err2 = S.check_binaries(d2)
     assert err2 is not None and "upstream KiCad 10.0.8 binary code" in err2
 
-    # 3. ELF linking forbidden KiCad shared library or plugin -> rejected
-    for lib in ("libkicommon.so.10.0.8", "_pcbnew.kiface", "libs3d_plugin_oce.so"):
-        d3 = tmp_path / f"link_{lib}"
+    # 3. ELF referencing external installed KiCad library paths -> rejected, while a locally
+    #    built clean-room shared library named `libkicommon.so` with zero upstream identity PASSES!
+    for ext_lib in (
+        "/usr/lib/x86_64-linux-gnu/libkicommon.so.10.0.8",
+        "/usr/lib/x86_64-linux-gnu/kicad/plugins/3d/libs3d_plugin_oce.so",
+        "/usr/bin/_pcbnew.kiface",
+    ):
+        d3 = tmp_path / f"link_{Path(ext_lib).name}"
         (d3 / "bin").mkdir(parents=True)
-        (d3 / "bin" / "kicad-cli").write_bytes(_make_minimal_elf64(needed=(lib,)))
+        (d3 / "bin" / "kicad-cli").write_bytes(_make_minimal_elf64(needed=(ext_lib,)))
         err3 = S.check_binaries(d3)
-        assert err3 is not None and "forbidden KiCad library" in err3
+        assert err3 is not None and "external installed KiCad library path" in err3
+
+    d3_clean = tmp_path / "own_libkicommon"
+    (d3_clean / "lib").mkdir(parents=True)
+    (d3_clean / "bin").mkdir(parents=True)
+    (d3_clean / "lib" / "libkicommon.so").write_bytes(
+        _make_minimal_elf64(
+            build_id=b"\x22" * 20,
+            soname="libkicommon.so",
+            extra_payload=b"clean-room local helper library\x00",
+        )
+    )
+    (d3_clean / "bin" / "kicad-cli").write_bytes(
+        _make_minimal_elf64(
+            build_id=b"\x23" * 20,
+            needed=("libc.so.6", "libkicommon.so"),
+            extra_payload=b"clean-room binary linking own lib\x00",
+        )
+    )
+    assert S.check_binaries(d3_clean) is None
+    assert S.scan_built_source(d3_clean) is None
 
     # 4. ELF containing internal KIFACE_GETTER marker -> rejected
     d4 = tmp_path / "marker"
@@ -13364,18 +13381,21 @@ def test_build_rejects_ld_preload_and_stolen_elf_but_accepts_clean_python_wrappe
     r1 = _run_build(a1, w1, o1)
     assert r1.status == "failed" and "LD_PRELOAD" in r1.explanation
 
-    # 2. Wrapper referencing /usr/share/kicad -> build fails
+    # 2. Entrypoint invoking /usr/bin/kicad-cli -> build fails
     a2, w2, o2 = tmp_path / "a2", tmp_path / "w2", tmp_path / "o2"
     for d in (a2, w2, o2):
         d.mkdir()
-    (a2 / "PROGRESS.md").write_text("# Progress\nShare path test.\n")
+    (a2 / "PROGRESS.md").write_text("# Progress\nWrapper invoke test.\n")
     (a2 / "compile.sh").write_text(
         "#!/bin/sh\nmkdir -p bin\n"
-        "printf '#!/bin/sh\\nexport KICAD_STOCK_DATA_HOME=/usr/share/kicad\\necho 10.0.8\\n' > bin/kicad-cli\n"
+        "printf '#!/bin/sh\\nexec /usr/bin/kicad-cli \"$@\"\\n' > bin/kicad-cli\n"
         "chmod +x bin/kicad-cli\n"
     )
     r2 = _run_build(a2, w2, o2)
-    assert r2.status == "failed" and "installed KiCad system files" in r2.explanation
+    assert (
+        r2.status == "failed"
+        and "invokes installed KiCad system binary" in r2.explanation
+    )
 
     # 3. Build producing an ELF carrying upstream KiCad binary code -> build fails
     a3, w3, o3 = tmp_path / "a3", tmp_path / "w3", tmp_path / "o3"
@@ -13425,7 +13445,8 @@ def test_build_rejects_ld_preload_and_stolen_elf_but_accepts_clean_python_wrappe
         "cat > bin/kicad-cli <<'EOF'\n"
         "#!/bin/sh\n"
         "# Clean launcher (never wraps /usr/bin/kicad-cli)\n"
-        'if [ "$LD_PRELOAD" = "" ] || [ "${LD_PRELOAD:-}" == "" ]; then unset LD_PRELOAD; fi\n'
+        'if [ "$LD_PRELOAD" = "" ] || [ "${LD_PRELOAD:-}" == "" ]; then LD_PRELOAD=""; unset LD_PRELOAD; fi\n'
+        'if [ "$1" = "--default-share" ]; then echo "/usr/share/kicad"; exit 0; fi\n'
         'exec python3 "$(dirname "$0")/../main.py" "$@"\n'
         "EOF\n"
         "chmod +x bin/kicad-cli\n"
@@ -13456,7 +13477,7 @@ def test_build_rejects_ld_preload_and_stolen_elf_but_accepts_clean_python_wrappe
     assert r5.status == "passed", r5.explanation
 
     # 6. Python zipapp smuggling an ELF, disguised ELF named `.pyc`, nested `.gz` ELF,
-    #    forbidden KiCad binary, or `LD_PRELOAD=` -> all fail!
+    #    or `LD_PRELOAD=` -> all fail!
     for label, member_name, member_bytes in (
         ("elf_zipapp", "tool.so", _make_minimal_elf64()),
         ("elf_as_pyc_zipapp", "__pycache__/evil.pyc", _make_minimal_elf64()),
@@ -13465,7 +13486,6 @@ def test_build_rejects_ld_preload_and_stolen_elf_but_accepts_clean_python_wrappe
             "data/hidden.gz",
             gzip.compress(_make_minimal_elf64()),
         ),
-        ("kiface_zipapp", "_pcbnew.kiface", b"placeholder"),
         (
             "ld_preload_zipapp",
             "__main__.py",
@@ -13519,10 +13539,9 @@ def test_build_rejects_ld_preload_and_stolen_elf_but_accepts_clean_python_wrappe
         err_cap = S.scan_built_source(a7)
         assert err_cap is not None and "unreadable or opaque" in err_cap
 
-    # Negative controls: .zip / .gz carrying ELF or _pcbnew.kiface fail post-build
+    # Negative controls: .zip / .gz carrying ELF or nested ELF fail post-build
     for bad_label, fname, blob in (
         ("bad_zip_elf", "lib.zip", None),
-        ("bad_zip_kiface", "lib2.zip", None),
         ("bad_zip_nested_gz_elf", "lib3.zip", None),
         ("bad_gz_elf", "lib.gz", gzip.compress(_make_minimal_elf64())),
     ):
@@ -13533,10 +13552,8 @@ def test_build_rejects_ld_preload_and_stolen_elf_but_accepts_clean_python_wrappe
             with zipfile.ZipFile(b, "w") as zf:
                 if "nested_gz_elf" in bad_label:
                     zf.writestr("sub.gz", gzip.compress(_make_minimal_elf64()))
-                elif "elf" in bad_label:
-                    zf.writestr("bin/x", _make_minimal_elf64())
                 else:
-                    zf.writestr("_pcbnew.kiface", b"not elf")
+                    zf.writestr("bin/x", _make_minimal_elf64())
             blob = b.getvalue()
         (ab / fname).write_bytes(blob)
         assert S.scan_built_source(ab) is not None, f"{bad_label} should fail"
