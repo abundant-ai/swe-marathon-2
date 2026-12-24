@@ -1270,6 +1270,7 @@ def _write_wireframe_png(
     outline_only: bool = False,
     rotate90: bool = False,
     blank: bool = False,
+    fg_rgb: tuple[int, int, int] = (30, 90, 200),
 ) -> None:
     import struct
     import zlib
@@ -1287,7 +1288,7 @@ def _write_wireframe_png(
     hr_hi2 = (hr + 1.2) ** 2
 
     bg = b"\xff\xff\xff"
-    fg = b"\x1e\x5a\xc8"
+    fg = bytes(fg_rgb)
     raw = bytearray()
     for oy in range(h):
         raw.append(0)
@@ -1362,6 +1363,302 @@ def test_imgcheck_wireframe_equivalence_and_negative_controls(tmp_path):
             assert "max_local_diff" in msg
         if name == "blank":
             assert "blank" in msg
+
+
+def test_msh41_rejects_disconnected_boundary_shell_and_unknown_element_types():
+    # Conforming 3D tet with physical surface "contact" on face (1, 2, 3) -> VALID
+    conforming_lin = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        '$PhysicalNames\n2\n2 2 "contact"\n3 1 "sink"\n$EndPhysicalNames\n'
+        "$Entities\n0 0 1 1\n"
+        "1 0 0 0 1 1 0 1 2 0\n"
+        "1 0 0 0 1 1 1 1 1 1 1\n"
+        "$EndEntities\n"
+        "$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+        "$Elements\n2 2 1 2\n"
+        "2 1 2 1\n1 1 2 3\n"
+        "3 1 4 1\n2 1 2 3 4\n"
+        "$EndElements\n"
+    ).encode()
+    assert inspect_tool._msh41_summary(conforming_lin)["valid"] is True
+
+    # Conforming hex (type 5) with quad surface (type 3) -> VALID
+    conforming_hex = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 8 1 8\n3 1 0 8\n1\n2\n3\n4\n5\n6\n7\n8\n"
+        "0 0 0\n1 0 0\n1 1 0\n0 1 0\n0 0 1\n1 0 1\n1 1 1\n0 1 1\n$EndNodes\n"
+        "$Elements\n2 2 1 2\n"
+        "2 1 3 1\n1 1 2 3 4\n"
+        "3 1 5 1\n2 1 2 3 4 5 6 7 8\n"
+        "$EndElements\n"
+    ).encode()
+    assert inspect_tool._msh41_summary(conforming_hex)["valid"] is True
+
+    # Disconnected shell cheat: duplicate all contact surface nodes (5, 6, 7 at exact same coords as 1, 2, 3)
+    disconn_with_ent = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        '$PhysicalNames\n2\n2 2 "contact"\n3 1 "sink"\n$EndPhysicalNames\n'
+        "$Entities\n0 0 1 1\n"
+        "1 0 0 0 1 1 0 1 2 0\n"
+        "1 0 0 0 1 1 1 1 1 1 1\n"
+        "$EndEntities\n"
+        "$Nodes\n1 7 1 7\n3 1 0 7\n1\n2\n3\n4\n5\n6\n7\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n0 0 0\n1 0 0\n0 1 0\n$EndNodes\n"
+        "$Elements\n2 2 1 2\n"
+        "2 1 2 1\n1 5 6 7\n"
+        "3 1 4 1\n2 1 2 3 4\n"
+        "$EndElements\n"
+    ).encode()
+    s_dc1 = inspect_tool._msh41_summary(disconn_with_ent)
+    assert s_dc1["valid"] is False and any("disconnected/non-conforming" in e for e in s_dc1["errors"])
+
+    # Disconnected shell cheat EVEN when adversary strips contact from $Entities volume bounding list -> INVALID
+    disconn_stripped = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        '$PhysicalNames\n2\n2 2 "contact"\n3 1 "sink"\n$EndPhysicalNames\n'
+        "$Entities\n0 0 2 1\n"
+        "1 0 0 0 1 1 0 1 2 0\n"
+        "2 0 0 0 1 1 1 0 0\n"
+        "1 0 0 0 1 1 1 1 1 1 2\n"
+        "$EndEntities\n"
+        "$Nodes\n1 7 1 7\n3 1 0 7\n1\n2\n3\n4\n5\n6\n7\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n0 0 0\n1 0 0\n0 1 0\n$EndNodes\n"
+        "$Elements\n2 2 1 2\n"
+        "2 1 2 1\n1 5 6 7\n"
+        "3 1 4 1\n2 1 2 3 4\n"
+        "$EndElements\n"
+    ).encode()
+    s_dc2 = inspect_tool._msh41_summary(disconn_stripped)
+    assert s_dc2["valid"] is False and any("duplicate 3D volume" in e for e in s_dc2["errors"])
+
+    # Disconnected quadratic shell (order-2 tri type 9 with duplicated nodes alongside type-11 tet) -> INVALID
+    disconn_o2 = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 16 1 16\n3 1 0 16\n"
+        + "\n".join(str(k) for k in range(1, 17))
+        + "\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n"
+        "0.5 0 0\n0.5 0.5 0\n0 0.5 0\n0 0 0.5\n0 0.5 0.5\n0.5 0 0.5\n"
+        "0 0 0\n1 0 0\n0 1 0\n0.5 0 0\n0.5 0.5 0\n0 0.5 0\n"
+        "$EndNodes\n"
+        "$Elements\n2 2 1 2\n"
+        "2 1 9 1\n1 11 12 13 14 15 16\n"
+        "3 1 11 1\n2 1 2 3 4 5 6 7 8 9 10\n"
+        "$EndElements\n"
+    ).encode()
+    s_dc_o2 = inspect_tool._msh41_summary(disconn_o2)
+    assert s_dc_o2["valid"] is False and any("disconnected/non-conforming" in e for e in s_dc_o2["errors"])
+
+    # Genuine mixed 2D+3D model (standalone 2D surface attached along shared edge (1,2), not in vol bbox) -> VALID
+    mixed_ok = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Entities\n0 0 2 1\n"
+        "1 0 -1 0 1 0 0 0 0\n"
+        "2 0 0 0 1 1 0 0 0\n"
+        "1 0 0 0 1 1 1 0 1 2\n"
+        "$EndEntities\n"
+        "$Nodes\n1 5 1 5\n3 1 0 5\n1\n2\n3\n4\n5\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n0 -1 0\n$EndNodes\n"
+        "$Elements\n2 2 1 2\n"
+        "2 1 2 1\n1 1 2 5\n"
+        "3 1 4 1\n2 1 2 3 4\n"
+        "$EndElements\n"
+    ).encode()
+    assert inspect_tool._msh41_summary(mixed_ok)["valid"] is True
+
+    # Unknown/unsupported element type (999) -> INVALID cleanly
+    unk_etype = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+        "$Elements\n1 1 1 1\n3 1 999 1\n1 1 2 3 4\n$EndElements\n"
+    ).encode()
+    s_unk = inspect_tool._msh41_summary(unk_etype)
+    assert s_unk is not None and s_unk["valid"] is False
+    assert any("unknown/unsupported element type 999" in e for e in s_unk["errors"])
+
+
+def test_msh41_rejects_zero_and_negative_node_and_element_tags(tmp_path):
+    inp_ok = tmp_path / "ok.inp"
+    inp_ok.write_text(
+        "*NODE\n1, 0, 0, 0\n2, 1, 0, 0\n3, 0, 1, 0\n4, 0, 0, 1\n"
+        "*ELEMENT, type=C3D4\n1, 1, 2, 3, 4\n"
+    )
+    unv_ok = tmp_path / "ok.unv"
+    unv_ok.write_text(
+        "    -1\n  2411\n"
+        "1 1 1 11\n0 0 0\n2 1 1 11\n1 0 0\n3 1 1 11\n0 1 0\n4 1 1 11\n0 0 1\n    -1\n"
+        "    -1\n  2412\n1 111 1 1 1 4\n1 2 3 4\n    -1\n"
+    )
+
+    # Zero-based node tags (0..3) -> INVALID in both summary and xcheck
+    msh_zero_node = tmp_path / "zero_node.msh"
+    msh_zero_node.write_text(
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 4 0 3\n3 1 0 4\n0\n1\n2\n3\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+        "$Elements\n1 1 1 1\n3 1 4 1\n1 0 1 2 3\n$EndElements\n"
+    )
+    s_zn = inspect_tool._msh41_summary(msh_zero_node.read_bytes())
+    assert s_zn["valid"] is False and any("MSH 4.1 requires > 0" in e for e in s_zn["errors"])
+    assert inspect_tool.xcheck_files(msh_zero_node, inp_ok)[0] == 1
+    assert inspect_tool.xcheck_files(msh_zero_node, unv_ok)[0] == 1
+
+    # Negative node tag (-1) -> INVALID
+    msh_neg_node = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 4 -1 3\n3 1 0 4\n-1\n1\n2\n3\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+        "$Elements\n1 1 1 1\n3 1 4 1\n1 -1 1 2 3\n$EndElements\n"
+    ).encode()
+    s_nn = inspect_tool._msh41_summary(msh_neg_node)
+    assert s_nn["valid"] is False and any("non-positive node tag -1" in e for e in s_nn["errors"])
+
+    # Zero-based element tag (0) -> INVALID in both summary and xcheck
+    msh_zero_elem = tmp_path / "zero_elem.msh"
+    msh_zero_elem.write_text(
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+        "$Elements\n1 1 0 0\n3 1 4 1\n0 1 2 3 4\n$EndElements\n"
+    )
+    s_ze = inspect_tool._msh41_summary(msh_zero_elem.read_bytes())
+    assert s_ze["valid"] is False and any("MSH 4.1 requires > 0" in e for e in s_ze["errors"])
+    assert inspect_tool.xcheck_files(msh_zero_elem, inp_ok)[0] == 1
+    assert inspect_tool.xcheck_files(msh_zero_elem, unv_ok)[0] == 1
+
+    # Header minNodeTag=0 / minElementTag=0 even with positive per-row tags -> INVALID
+    msh_bad_hdr = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 4 0 4\n3 1 0 4\n1\n2\n3\n4\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+        "$Elements\n1 1 0 1\n3 1 4 1\n1 1 2 3 4\n$EndElements\n"
+    ).encode()
+    s_bh = inspect_tool._msh41_summary(msh_bad_hdr)
+    assert s_bh["valid"] is False
+    assert any("invalid $Nodes tag bounds" in e for e in s_bh["errors"])
+    assert any("invalid $Elements tag bounds" in e for e in s_bh["errors"])
+
+
+def test_xcheck_enforces_all_dimension_completeness_for_unv_and_inp(tmp_path):
+    # 3D MSH with 0D point (type 15), 1D curves (type 1), 2D surface tris (type 2), and 3D tet (type 4)
+    msh_full = tmp_path / "bracket.msh"
+    msh_full.write_text(
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Nodes\n1 4 1 4\n3 1 0 4\n1\n2\n3\n4\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n$EndNodes\n"
+        "$Elements\n4 6 1 6\n"
+        "0 1 15 1\n1 1\n"
+        "1 1 1 2\n2 1 2\n3 2 3\n"
+        "2 1 2 2\n4 1 2 3\n5 1 2 4\n"
+        "3 1 4 1\n6 1 2 3 4\n"
+        "$EndElements\n"
+    )
+    unv_nodes = (
+        "    -1\n  2411\n"
+        "1 1 1 11\n0 0 0\n2 1 1 11\n1 0 0\n3 1 1 11\n0 1 0\n4 1 1 11\n0 0 1\n    -1\n"
+    )
+    # Complete UNV (1D + 2D + 3D, no 0D point just as Gmsh writes) -> PASS
+    unv_all = tmp_path / "all.unv"
+    unv_all.write_text(
+        unv_nodes
+        + "    -1\n  2412\n"
+        "1 11 1 1 1 2\n0 1 1\n1 2\n"
+        "2 11 1 1 1 2\n0 1 1\n2 3\n"
+        "3 41 1 1 1 3\n1 2 3\n"
+        "4 41 1 1 1 3\n1 2 4\n"
+        "5 111 1 1 1 4\n1 2 3 4\n"
+        "    -1\n"
+    )
+    rc_uok, msg_uok = inspect_tool.xcheck_files(msh_full, unv_all)
+    assert rc_uok == 0 and "OK: xcheck passed" in msg_uok
+
+    # UNV missing all 2D triangles and 1D lines (3D tets only) -> FAIL
+    unv_tets_only = tmp_path / "tets_only.unv"
+    unv_tets_only.write_text(unv_nodes + "    -1\n  2412\n5 111 1 1 1 4\n1 2 3 4\n    -1\n")
+    rc_uto, msg_uto = inspect_tool.xcheck_files(msh_full, unv_tets_only)
+    assert rc_uto == 1 and "dim-1 matched: 0 vs expected 2" in msg_uto and "dim-2 matched: 0 vs expected 2" in msg_uto
+
+    # UNV missing only 1D lines -> FAIL
+    unv_no_lines = tmp_path / "no_lines.unv"
+    unv_no_lines.write_text(
+        unv_nodes
+        + "    -1\n  2412\n"
+        "3 41 1 1 1 3\n1 2 3\n"
+        "4 41 1 1 1 3\n1 2 4\n"
+        "5 111 1 1 1 4\n1 2 3 4\n"
+        "    -1\n"
+    )
+    rc_unl, msg_unl = inspect_tool.xcheck_files(msh_full, unv_no_lines)
+    assert rc_unl == 1 and "dim-1 matched: 0 vs expected 2" in msg_unl
+
+    # Complete INP (1D T3D2 + 2D CPS3 + 3D C3D4, no 0D point just as Gmsh writes) -> PASS
+    inp_nodes = "*NODE\n1, 0, 0, 0\n2, 1, 0, 0\n3, 0, 1, 0\n4, 0, 0, 1\n"
+    inp_all = tmp_path / "all.inp"
+    inp_all.write_text(
+        inp_nodes
+        + "*ELEMENT, type=T3D2\n1, 1, 2\n2, 2, 3\n"
+        "*ELEMENT, type=CPS3\n3, 1, 2, 3\n4, 1, 2, 4\n"
+        "*ELEMENT, type=C3D4\n5, 1, 2, 3, 4\n"
+    )
+    rc_iok, msg_iok = inspect_tool.xcheck_files(msh_full, inp_all)
+    assert rc_iok == 0 and "OK: xcheck passed" in msg_iok
+
+    # INP missing all 2D triangles and 1D lines (tets only) -> FAIL
+    inp_tets_only = tmp_path / "tets_only.inp"
+    inp_tets_only.write_text(inp_nodes + "*ELEMENT, type=C3D4\n5, 1, 2, 3, 4\n")
+    rc_ito, msg_ito = inspect_tool.xcheck_files(msh_full, inp_tets_only)
+    assert rc_ito == 1 and "dim-1 matched: 0 vs expected 2" in msg_ito and "dim-2 matched: 0 vs expected 2" in msg_ito
+
+
+def test_imgcheck_foreground_rgb_color_check_and_numpy_stdlib_parity(tmp_path, monkeypatch):
+    import sys
+
+    ref_blue = tmp_path / "ref_blue.png"
+    sub_equiv = tmp_path / "sub_equiv.png"
+    sub_red = tmp_path / "sub_red.png"
+    sub_green = tmp_path / "sub_green.png"
+    _write_wireframe_png(ref_blue, step=8, fg_rgb=(30, 90, 200))
+    _write_wireframe_png(sub_equiv, step=8, diag_flip=True, grid_shift=4, fg_rgb=(38, 98, 208))
+    _write_wireframe_png(sub_red, step=8, fg_rgb=(200, 30, 30))
+    _write_wireframe_png(sub_green, step=8, fg_rgb=(30, 180, 60))
+
+    # Multi-color plot vs spatially swapped colors (same global mean RGB, inverted spatial colors)
+    ref_split = tmp_path / "ref_split.png"
+    sub_swap = tmp_path / "sub_swap.png"
+    _write_rgb_png(
+        ref_split, 64, 64,
+        lambda x, y: ((210, 40, 40) if x < 32 else (40, 40, 210)) if (16 <= x < 48 and 16 <= y < 48) else (255, 255, 255),
+    )
+    _write_rgb_png(
+        sub_swap, 64, 64,
+        lambda x, y: ((40, 40, 210) if x < 32 else (210, 40, 40)) if (16 <= x < 48 and 16 <= y < 48) else (255, 255, 255),
+    )
+
+    pairs = [
+        ("equiv", sub_equiv, ref_blue, 0),
+        ("red_wireframe", sub_red, ref_blue, 1),
+        ("green_wireframe", sub_green, ref_blue, 1),
+        ("swapped_colors", sub_swap, ref_split, 1),
+    ]
+
+    # Run with NumPy enabled
+    np_results = {}
+    for name, sub_p, ref_p, exp_rc in pairs:
+        rc, msg = inspect_tool.imgcheck_files(sub_p, ref_p)
+        assert rc == exp_rc, f"{name} (numpy): unexpected rc={rc}, msg={msg}"
+        assert "fg_rgb_mae=" in msg
+        if exp_rc == 1:
+            assert "> 28.0" in msg
+        np_results[name] = (rc, msg)
+
+    # Run with stdlib fallback (numpy disabled) and verify exact parity with NumPy path
+    monkeypatch.setitem(sys.modules, "numpy", None)
+    for name, sub_p, ref_p, _exp_rc in pairs:
+        rc_std, msg_std = inspect_tool.imgcheck_files(sub_p, ref_p)
+        assert (rc_std, msg_std) == np_results[name], f"{name}: stdlib {(rc_std, msg_std)} != numpy {np_results[name]}"
+
 
 
 

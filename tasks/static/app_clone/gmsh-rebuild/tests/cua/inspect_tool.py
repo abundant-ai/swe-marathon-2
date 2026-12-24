@@ -209,6 +209,9 @@ _ELEM_FACES: dict[int, tuple[tuple[int, ...], ...]] = {
     16: ((0, 1), (1, 2), (2, 3), (3, 0)),
     4: ((0, 1, 2), (0, 1, 3), (1, 2, 3), (0, 2, 3)),
     11: ((0, 1, 2), (0, 1, 3), (1, 2, 3), (0, 2, 3)),
+    29: ((0, 1, 2), (0, 1, 3), (1, 2, 3), (0, 2, 3)),
+    30: ((0, 1, 2), (0, 1, 3), (1, 2, 3), (0, 2, 3)),
+    31: ((0, 1, 2), (0, 1, 3), (1, 2, 3), (0, 2, 3)),
     5: ((0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)),
     12: ((0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)),
     17: ((0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)),
@@ -218,6 +221,12 @@ _ELEM_FACES: dict[int, tuple[tuple[int, ...], ...]] = {
     7: ((0, 1, 2, 3), (0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)),
     14: ((0, 1, 2, 3), (0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)),
     19: ((0, 1, 2, 3), (0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)),
+}
+
+# Number of primary corner nodes for 2D surface element types (triangles=3, quads=4).
+_SURF_CORNER_COUNT: dict[int, int] = {
+    2: 3, 9: 3, 20: 3, 21: 3, 22: 3, 23: 3, 24: 3, 25: 3,
+    3: 4, 10: 4, 16: 4,
 }
 
 
@@ -387,11 +396,15 @@ def _parse_msh41_full(data: bytes) -> dict | None:
     phys: list[tuple[int, int, str]] = []
     phys_lookup: dict[tuple[int, int], str] = {}
     entity_phys: dict[tuple[int, int], tuple[int, ...]] = {}
+    vol_bound_surfs: set[int] = set()
+    part_vol_bound_surfs: set[int] = set()
+    part_parent: dict[tuple[int, int], tuple[int, int]] = {}
     part_owners: dict[tuple[int, int], tuple[int, ...]] = {}
     part_phys: dict[tuple[int, int], tuple[int, ...]] = {}
     nodes: dict[int, tuple[float, float, float]] = {}
     elem_counts: dict[int, int] = {}
     elements_by_dim: dict[int, list[tuple[int, list[int]]]] = {}
+    surf_elems_with_ent: list[tuple[int, int, list[int]]] = []
     part_dim_elems: dict[tuple[int, int], list[tuple[int, list[int]]]] = {}
     dim_multi_owned: dict[int, int] = {}
     dim_unowned: dict[int, int] = {}
@@ -470,7 +483,9 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                                     errors.append(f"invalid bounding tag count in $Entities dim {dim}")
                                 pos += 1
                                 for _ in range(n_bnd):
-                                    int(vals[pos])
+                                    btag = int(vals[pos])
+                                    if dim == 3:
+                                        vol_bound_surfs.add(abs(btag))
                                     pos += 1
                             if pos != len(vals):
                                 errors.append(f"unexpected trailing tokens in $Entities dim {dim}")
@@ -518,6 +533,7 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                             if len(set(pids)) != len(pids):
                                 errors.append(f"duplicate partition ids for entity ({dim}, {etag_ent})")
                             part_owners[(dim, etag_ent)] = tuple(pids)
+                            part_parent[(dim, etag_ent)] = (parent_dim, parent_tag)
                             pos = 4 + npart
                             n_coords = 3 if dim == 0 else 6
                             if pos + n_coords >= len(vals):
@@ -548,7 +564,9 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                                     continue
                                 pos += 1
                                 for k in range(n_bnd):
-                                    int(vals[pos + k])
+                                    btag = int(vals[pos + k])
+                                    if dim == 3:
+                                        part_vol_bound_surfs.add(abs(btag))
                                 pos += n_bnd
                             if pos != len(vals):
                                 errors.append(f"unexpected trailing tokens in $PartitionedEntities dim {dim}")
@@ -565,9 +583,15 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                 if len(hdr) != 4:
                     errors.append(f"invalid $Nodes header: {lines[i].strip()[:60]}")
                 nb_blocks, total_nodes, min_tag, max_tag = hdr[0], hdr[1], hdr[2], hdr[3]
+                if nb_blocks < 0 or total_nodes < 0:
+                    errors.append(f"invalid $Nodes header counts: {nb_blocks}, {total_nodes}")
+                if total_nodes > 0 and (min_tag <= 0 or max_tag <= 0 or min_tag > max_tag):
+                    errors.append(f"invalid $Nodes tag bounds [{min_tag}, {max_tag}] (MSH 4.1 requires > 0)")
+                elif total_nodes == 0 and (min_tag < 0 or max_tag < 0):
+                    errors.append(f"invalid $Nodes tag bounds [{min_tag}, {max_tag}]")
                 i += 1
                 parsed_nodes = 0
-                for _ in range(nb_blocks):
+                for _ in range(max(0, nb_blocks)):
                     bparts = [int(v) for v in lines[i].split()]
                     if len(bparts) != 4:
                         errors.append(f"invalid $Nodes block header: {lines[i].strip()[:60]}")
@@ -584,6 +608,10 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                     tags = [int(lines[i + k]) for k in range(n)]
                     i += n
                     for k, tag in enumerate(tags):
+                        if tag <= 0:
+                            errors.append(f"non-positive node tag {tag} (MSH 4.1 requires > 0)")
+                        elif not (min_tag <= tag <= max_tag):
+                            errors.append(f"node tag {tag} outside [{min_tag}, {max_tag}]")
                         coords = [float(v) for v in lines[i + k].split()]
                         if len(coords) != expected_coords or not all(math.isfinite(c) for c in coords):
                             errors.append(
@@ -591,8 +619,6 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                                 f"(expected {expected_coords} finite floats, got {len(coords)})"
                             )
                             continue
-                        if not (min_tag <= tag <= max_tag):
-                            errors.append(f"node tag {tag} outside [{min_tag}, {max_tag}]")
                         if tag in nodes:
                             errors.append(f"duplicate node tag {tag}")
                         nodes[tag] = (coords[0], coords[1], coords[2])
@@ -605,17 +631,34 @@ def _parse_msh41_full(data: bytes) -> dict | None:
             elif ln == "$Elements":
                 i += 1
                 hdr = [int(v) for v in lines[i].split()]
+                if len(hdr) != 4:
+                    errors.append(f"invalid $Elements header: {lines[i].strip()[:60]}")
                 nb_blocks, total_elems, min_tag, max_tag = hdr[0], hdr[1], hdr[2], hdr[3]
+                if nb_blocks < 0 or total_elems < 0:
+                    errors.append(f"invalid $Elements header counts: {nb_blocks}, {total_elems}")
+                if total_elems > 0 and (min_tag <= 0 or max_tag <= 0 or min_tag > max_tag):
+                    errors.append(f"invalid $Elements tag bounds [{min_tag}, {max_tag}] (MSH 4.1 requires > 0)")
+                elif total_elems == 0 and (min_tag < 0 or max_tag < 0):
+                    errors.append(f"invalid $Elements tag bounds [{min_tag}, {max_tag}]")
                 i += 1
                 parsed_elems = 0
                 seen_etags: set[int] = set()
                 seen_conn: set[tuple[int, tuple[int, ...]]] = set()
-                for _ in range(nb_blocks):
+                for _ in range(max(0, nb_blocks)):
                     parts = [int(v) for v in lines[i].split()]
+                    if len(parts) != 4:
+                        errors.append(f"invalid $Elements block header: {lines[i].strip()[:60]}")
+                        i += 1
+                        continue
                     edim, etag_ent, etype, n = parts[0], parts[1], parts[2], parts[3]
+                    if n < 0:
+                        errors.append(f"invalid $Elements block element count {n}")
+                        n = 0
                     elem_counts[etype] = elem_counts.get(etype, 0) + n
                     expected_arity = _MSH_ARITY.get(etype)
                     elem_dim = _MSH_DIM.get(etype, edim)
+                    if expected_arity is None:
+                        errors.append(f"unknown/unsupported element type {etype}")
                     if edim not in (0, 1, 2, 3):
                         errors.append(f"invalid $Elements entity dim {edim}")
                     elif etype in _MSH_DIM and _MSH_DIM[etype] != edim:
@@ -633,12 +676,14 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                             errors.append(f"truncated element row in type {etype}")
                             continue
                         etag, ns = vals[0], vals[1:]
+                        if etag <= 0:
+                            errors.append(f"non-positive element tag {etag} (MSH 4.1 requires > 0)")
+                        elif not (min_tag <= etag <= max_tag):
+                            errors.append(f"element tag {etag} outside [{min_tag}, {max_tag}]")
                         if etag in seen_etags:
                             errors.append(f"duplicate element tag {etag}")
                         else:
                             seen_etags.add(etag)
-                        if not (min_tag <= etag <= max_tag):
-                            errors.append(f"element tag {etag} outside [{min_tag}, {max_tag}]")
                         if expected_arity is not None and len(ns) != expected_arity:
                             errors.append(f"element {etag} type {etype} arity {len(ns)} != {expected_arity}")
                         if len(set(ns)) != len(ns):
@@ -646,7 +691,7 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                         bad_ref = next((nid for nid in ns if nid not in nodes), None)
                         if bad_ref is not None:
                             errors.append(f"element {etag} references missing node {bad_ref}")
-                        elif expected_arity is None or len(ns) == expected_arity:
+                        elif expected_arity is not None and len(ns) == expected_arity:
                             ckey = (etype, tuple(sorted(ns)))
                             if ckey in seen_conn:
                                 errors.append(f"duplicate element connectivity for element {etag} type {etype}")
@@ -749,6 +794,8 @@ def _parse_msh41_full(data: bytes) -> dict | None:
                                                 curved_boundary_edges.add(ekey)
 
                             elements_by_dim.setdefault(elem_dim, []).append((etype, ns))
+                            if elem_dim == 2:
+                                surf_elems_with_ent.append((etag_ent, etype, ns))
                             if n_partitions > 0:
                                 if not block_owners:
                                     dim_unowned[elem_dim] = dim_unowned.get(elem_dim, 0) + 1
@@ -820,6 +867,88 @@ def _parse_msh41_full(data: bytes) -> dict | None:
         errors.append("missing $MeshFormat")
     if not nodes or not elem_counts:
         errors.append("missing nodes or elements")
+
+    # 3D boundary conformity: every 2D surface element bounding a 3D volume must conform to a 3D
+    # volume face (and any other 2D surface element may not duplicate 3D volume node coordinates
+    # without sharing node tags, catching disconnected boundary shells even if $Entities is stripped).
+    if elements_by_dim.get(3) and surf_elems_with_ent:
+        vol_faces: set[tuple[int, ...]] = set()
+        vol_nodes: set[int] = set()
+        for etype, ns in elements_by_dim[3]:
+            vol_nodes.update(ns)
+            faces = _ELEM_FACES.get(etype)
+            if faces:
+                for f in faces:
+                    vol_faces.add(tuple(sorted(ns[k] for k in f)))
+        has_vol_bnd_topology = bool(vol_bound_surfs or part_vol_bound_surfs)
+        nonconf_surf = 0
+        extra_surf_nodes: set[int] = set()
+        for etag_ent, etype, ns in surf_elems_with_ent:
+            nc = _SURF_CORNER_COUNT.get(etype)
+            if nc is None or len(ns) < nc:
+                continue
+            if tuple(sorted(ns[:nc])) in vol_faces:
+                continue
+            p_dim, p_tag = part_parent.get((2, etag_ent), (-1, -1))
+            is_vol_bound = (
+                (not has_vol_bnd_topology)
+                or (etag_ent in vol_bound_surfs)
+                or (etag_ent in part_vol_bound_surfs)
+                or (p_dim == 2 and p_tag in vol_bound_surfs)
+            )
+            if is_vol_bound:
+                nonconf_surf += 1
+            else:
+                for nid in ns:
+                    if nid not in vol_nodes:
+                        extra_surf_nodes.add(nid)
+        if nonconf_surf > 0:
+            errors.append(
+                f"{nonconf_surf} of {len(surf_elems_with_ent)} dim-2 surface element(s) "
+                f"are disconnected/non-conforming to 3D volume faces"
+            )
+        if extra_surf_nodes and vol_nodes:
+            vxs = [nodes[nid][0] for nid in vol_nodes]
+            vys = [nodes[nid][1] for nid in vol_nodes]
+            vzs = [nodes[nid][2] for nid in vol_nodes]
+            vdiag = max(
+                1e-9,
+                math.dist((min(vxs), min(vys), min(vzs)), (max(vxs), max(vys), max(vzs))),
+            )
+            coinc_tol = max(1e-7, 1e-5 * vdiag)
+            cell = max(1e-6, coinc_tol * 10.0)
+            vgrid: dict[tuple[int, int, int], list[int]] = {}
+            for vid in vol_nodes:
+                vx, vy, vz = nodes[vid]
+                vgrid.setdefault(
+                    (int(math.floor(vx / cell)), int(math.floor(vy / cell)), int(math.floor(vz / cell))),
+                    [],
+                ).append(vid)
+            dup_bnd_nodes = 0
+            for sid in extra_surf_nodes:
+                sp = nodes[sid]
+                gx, gy, gz = int(math.floor(sp[0] / cell)), int(math.floor(sp[1] / cell)), int(math.floor(sp[2] / cell))
+                matched = False
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        for dz in (-1, 0, 1):
+                            for vid in vgrid.get((gx + dx, gy + dy, gz + dz), ()):
+                                if math.dist(sp, nodes[vid]) <= coinc_tol:
+                                    matched = True
+                                    break
+                            if matched:
+                                break
+                        if matched:
+                            break
+                    if matched:
+                        break
+                if matched:
+                    dup_bnd_nodes += 1
+            if dup_bnd_nodes > 0:
+                errors.append(
+                    f"{dup_bnd_nodes} disconnected dim-2 surface node(s) duplicate 3D volume "
+                    f"node coordinates without sharing node tags"
+                )
 
     # Partition ownership & connectivity check on highest-dimension elements
     part_elem_counts: dict[int, int] = {}
@@ -912,6 +1041,11 @@ _UNV_ARITY: dict[int, int] = {
     44: 4, 94: 4, 45: 8, 95: 8,
     111: 4, 118: 10, 112: 6, 113: 15, 115: 8, 116: 20,
 }
+
+# MSH 4.1 element types that Gmsh exports into Abaqus *ELEMENT (.inp) and UNV dataset 2412 (.unv).
+# Dim-0 point elements (type 15) are never written to *ELEMENT or dataset 2412; pyramids are supported in INP only.
+_MSH_EXPORTABLE_INP: set[int] = {1, 8, 2, 9, 3, 16, 4, 11, 5, 17, 6, 18, 7, 19}
+_MSH_EXPORTABLE_UNV: set[int] = {1, 8, 2, 9, 3, 16, 4, 11, 5, 17, 6, 18}
 
 
 def _parse_inp_full(path: Path) -> dict:
@@ -1265,44 +1399,71 @@ def xcheck_files(path_msh: Path, path_other: Path) -> tuple[int, str]:
             f"(matched {len(used_mids)}/{len(msh_nodes)} within tol={coord_tol:.3e})\n"
         )
 
-    # Check element connectivity 1-to-1 against MSH top-dim elements (multiset match so duplicate
-    # element-type names cannot hide a missing element).
+    # Check element connectivity 1-to-1 across every exportable dimension (1D, 2D, 3D) present in
+    # the MSH (matching Gmsh's writeINP / writeUNV element coverage; 0D points are never written
+    # to INP *ELEMENT or UNV dataset 2412).
+    exportable_types = _MSH_EXPORTABLE_INP if ext == ".inp" else _MSH_EXPORTABLE_UNV
     msh_by_dim: dict[int, list[tuple[int, list[int]]]] = msh["elements_by_dim"]
-    max_dim = max(msh_by_dim)
-    msh_sets_all: set[tuple[int, ...]] = {
-        tuple(sorted(ns)) for elist in msh_by_dim.values() for _, ns in elist
-    }
-    msh_top_counts: Counter[tuple[int, ...]] = Counter(
-        tuple(sorted(ns)) for _, ns in msh_by_dim[max_dim]
-    )
-    other_top_counts: Counter[tuple[int, ...]] = Counter()
+    msh_req_by_dim: dict[int, Counter[tuple[int, ...]]] = {}
+    msh_all_by_dim: dict[int, Counter[tuple[int, ...]]] = {}
+    for d in (1, 2, 3):
+        elist = msh_by_dim.get(d, [])
+        if not elist:
+            continue
+        req_c: Counter[tuple[int, ...]] = Counter(
+            tuple(sorted(ns)) for etype, ns in elist if etype in exportable_types
+        )
+        all_c: Counter[tuple[int, ...]] = Counter(tuple(sorted(ns)) for _, ns in elist)
+        if req_c:
+            msh_req_by_dim[d] = req_c
+        if all_c:
+            msh_all_by_dim[d] = all_c
+
+    other_by_dim: dict[int, Counter[tuple[int, ...]]] = {d: Counter() for d in (1, 2, 3)}
     unmatched_elems = 0
     for etype, ns in other["elements"]:
         mapped = tuple(sorted(node_map[nid] for nid in ns))
-        if mapped not in msh_sets_all:
+        edim = _inp_elem_dim(etype, len(ns)) if ext == ".inp" else _unv_elem_dim(etype)
+        if edim not in msh_all_by_dim or mapped not in msh_all_by_dim[edim]:
             unmatched_elems += 1
         else:
-            edim = _inp_elem_dim(etype, len(ns)) if ext == ".inp" else _unv_elem_dim(etype)
-            if edim == max_dim:
-                other_top_counts[mapped] += 1
+            other_by_dim[edim][mapped] += 1
 
-    expected_top = sum(msh_top_counts.values())
-    other_top_matched = sum((msh_top_counts & other_top_counts).values())
-    missing_top = sum((msh_top_counts - other_top_counts).values())
-    extra_top = sum((other_top_counts - msh_top_counts).values())
-    if unmatched_elems or other_top_counts != msh_top_counts:
+    dim_failures: list[str] = []
+    dim_ok_parts: list[str] = []
+    for d in (1, 2, 3):
+        req_c = msh_req_by_dim.get(d, Counter())
+        all_c = msh_all_by_dim.get(d, Counter())
+        oth_c = other_by_dim[d]
+        if not req_c and not oth_c:
+            continue
+        expected_d = sum(req_c.values())
+        matched_d = sum((req_c & oth_c).values())
+        missing_d = sum((req_c - oth_c).values())
+        extra_d = sum((oth_c - all_c).values())
+        if missing_d or extra_d:
+            dim_failures.append(
+                f"  dim-{d} matched: {matched_d} vs expected {expected_d} "
+                f"(missing={missing_d}, extra/dup={extra_d})"
+            )
+        else:
+            dim_ok_parts.append(f"dim-{d}={sum(oth_c.values())}")
+
+    if unmatched_elems or dim_failures:
+        details = "\n".join(dim_failures)
+        if details:
+            details += "\n"
         return 1, (
             f"DIFF: xcheck connectivity mismatch between {path_msh.name} and {path_other.name}\n"
             f"  unmatched_{ext}_elements: {unmatched_elems}\n"
-            f"  dim-{max_dim} matched: {other_top_matched} vs expected {expected_top} "
-            f"(missing={missing_top}, extra/dup={extra_top})\n"
+            f"{details}"
             f"  msh_nodes={len(msh_nodes)}, {ext}_nodes={len(other_nodes)}\n"
         )
 
     return 0, (
         f"OK: xcheck passed ({path_other.name} matches {path_msh.name}: "
         f"{len(other_nodes)}/{len(msh_nodes)} nodes matched within {coord_tol:.2e}, "
-        f"all {other_top_matched} dim-{max_dim} elements and {len(other['elements'])} total elements verified, "
+        f"all {', '.join(dim_ok_parts)} elements ({len(other['elements'])} total) verified, "
         f"bbox={other_bb})\n"
     )
 
@@ -1719,12 +1880,45 @@ def imgcheck_files(path_sub: Path, path_ref: Path) -> tuple[int, str]:
                 mae_sum += float(np.abs(mean_a - mean_b).sum())
                 mae_cnt += int(valid_cells.sum())
         coarse_mae = (mae_sum / mae_cnt) if mae_cnt else 0.0
+
+        # Foreground-only 16x16 cell RGB MAE (weighted by min foreground pixel count per shared cell)
+        fg_mask_flat_a = mask_a.ravel()
+        fg_mask_flat_b = mask_b.ravel()
+        fg_cnt_a = np.bincount(cell_idx[fg_mask_flat_a], minlength=grid_n * grid_n)
+        fg_cnt_b = np.bincount(cell_idx[fg_mask_flat_b], minlength=grid_n * grid_n)
+        shared_fg = (fg_cnt_a > 0) & (fg_cnt_b > 0)
+        if shared_fg.any():
+            w_fg = np.minimum(fg_cnt_a[shared_fg], fg_cnt_b[shared_fg]).astype(np.float64)
+            ca_f = fg_cnt_a[shared_fg].astype(np.float64)
+            cb_f = fg_cnt_b[shared_fg].astype(np.float64)
+            fg_mae_num = 0.0
+            for ch in range(3):
+                ma_fg = np.bincount(
+                    cell_idx[fg_mask_flat_a], weights=flat_a[fg_mask_flat_a, ch], minlength=grid_n * grid_n
+                )[shared_fg] / ca_f
+                mb_fg = np.bincount(
+                    cell_idx[fg_mask_flat_b], weights=flat_b[fg_mask_flat_b, ch], minlength=grid_n * grid_n
+                )[shared_fg] / cb_f
+                fg_mae_num += float((w_fg * np.abs(ma_fg - mb_fg)).sum())
+            fg_rgb_mae = fg_mae_num / (3.0 * float(w_fg.sum()))
+        elif fg_a == 0 and fg_b == 0:
+            fg_rgb_mae = 0.0
+        elif fg_a == 0 or fg_b == 0:
+            fg_rgb_mae = 255.0
+        else:
+            tot_a = flat_a[fg_mask_flat_a].mean(axis=0)
+            tot_b = flat_b[fg_mask_flat_b].mean(axis=0)
+            fg_rgb_mae = float(np.abs(tot_a - tot_b).mean())
     else:
         fg_a = fg_b = raw_inter = raw_union = 0
         bba = [wa, ha, -1, -1]
         bbb = [wb, hb, -1, -1]
         cell_a = [[0, 0, 0, 0] for _ in range(grid_n * grid_n)]
         cell_b = [[0, 0, 0, 0] for _ in range(grid_n * grid_n)]
+        fg_cell_a = [[0, 0, 0, 0] for _ in range(grid_n * grid_n)]
+        fg_cell_b = [[0, 0, 0, 0] for _ in range(grid_n * grid_n)]
+        fg_tot_a = [0, 0, 0]
+        fg_tot_b = [0, 0, 0]
         rows_a: list[int] = [0] * ha
         rows_b: list[int] = [0] * hb
         bga0, bga1, bga2 = bga
@@ -1738,6 +1932,7 @@ def imgcheck_files(path_sub: Path, path_ref: Path) -> tuple[int, str]:
                 ra, ga, ba = rgba[idx], rgba[idx + 1], rgba[idx + 2]
                 rb, gb, bb = rgbb[idx], rgbb[idx + 1], rgbb[idx + 2]
                 idx += 3
+                ci = gy_off + (x * grid_n) // wa
                 is_a = abs(ra - bga0) > 12 or abs(ga - bga1) > 12 or abs(ba - bga2) > 12
                 is_b = abs(rb - bgb0) > 12 or abs(gb - bgb1) > 12 or abs(bb - bgb2) > 12
                 if is_a:
@@ -1751,6 +1946,14 @@ def imgcheck_files(path_sub: Path, path_ref: Path) -> tuple[int, str]:
                         bba[2] = x
                     if y > bba[3]:
                         bba[3] = y
+                    fca = fg_cell_a[ci]
+                    fca[0] += ra
+                    fca[1] += ga
+                    fca[2] += ba
+                    fca[3] += 1
+                    fg_tot_a[0] += ra
+                    fg_tot_a[1] += ga
+                    fg_tot_a[2] += ba
                 if is_b:
                     fg_b += 1
                     row_b_bits |= 1 << x
@@ -1762,11 +1965,18 @@ def imgcheck_files(path_sub: Path, path_ref: Path) -> tuple[int, str]:
                         bbb[2] = x
                     if y > bbb[3]:
                         bbb[3] = y
+                    fcb = fg_cell_b[ci]
+                    fcb[0] += rb
+                    fcb[1] += gb
+                    fcb[2] += bb
+                    fcb[3] += 1
+                    fg_tot_b[0] += rb
+                    fg_tot_b[1] += gb
+                    fg_tot_b[2] += bb
                 if is_a and is_b:
                     raw_inter += 1
                 if is_a or is_b:
                     raw_union += 1
-                ci = gy_off + (x * grid_n) // wa
                 ca = cell_a[ci]
                 ca[0] += ra
                 ca[1] += ga
@@ -1797,6 +2007,27 @@ def imgcheck_files(path_sub: Path, path_ref: Path) -> tuple[int, str]:
                 mae_cnt += 3
         coarse_mae = (mae_sum / mae_cnt) if mae_cnt else 0.0
 
+        fg_w_sum = sum(
+            float(min(fca[3], fcb[3]))
+            for fca, fcb in zip(fg_cell_a, fg_cell_b)
+            if fca[3] and fcb[3]
+        )
+        if fg_w_sum > 0.0:
+            fg_mae_num = 0.0
+            for ch in range(3):
+                fg_mae_num += sum(
+                    float(min(fca[3], fcb[3])) * abs(fca[ch] / fca[3] - fcb[ch] / fcb[3])
+                    for fca, fcb in zip(fg_cell_a, fg_cell_b)
+                    if fca[3] and fcb[3]
+                )
+            fg_rgb_mae = fg_mae_num / (3.0 * fg_w_sum)
+        elif fg_a == 0 and fg_b == 0:
+            fg_rgb_mae = 0.0
+        elif fg_a == 0 or fg_b == 0:
+            fg_rgb_mae = 255.0
+        else:
+            fg_rgb_mae = sum(abs(fg_tot_a[ch] / fg_a - fg_tot_b[ch] / fg_b) for ch in range(3)) / 3.0
+
     fg_frac_a = fg_a / total
     fg_frac_b = fg_b / total
     if fg_a and fg_b:
@@ -1824,13 +2055,15 @@ def imgcheck_files(path_sub: Path, path_ref: Path) -> tuple[int, str]:
         reasons.append(f"max_bbox_shift={max_shift:.4f} > 0.04")
     if coarse_mae > 18.0:
         reasons.append(f"coarse_rgb_mae={coarse_mae:.2f} > 18.0")
+    if fg_rgb_mae > 28.0:
+        reasons.append(f"fg_rgb_mae={fg_rgb_mae:.2f} > 28.0")
 
     metrics = (
         f"size={wa}x{ha}, fg_frac_sub={fg_frac_a:.4f}, fg_frac_ref={fg_frac_b:.4f}, "
         f"fg_ratio={fg_ratio:.3f}, bbox_sub={bba}, bbox_ref={bbb}, "
         f"silhouette_iou={dil_iou:.4f}, raw_iou={raw_iou:.4f}, "
         f"max_local_diff={max_local_diff:.3f}, max_bbox_shift={max_shift:.4f}, "
-        f"coarse_rgb_mae={coarse_mae:.2f}"
+        f"coarse_rgb_mae={coarse_mae:.2f}, fg_rgb_mae={fg_rgb_mae:.2f}"
     )
     if reasons:
         return 1, f"DIFF: imgcheck failed ({'; '.join(reasons)}; {metrics})\n"
