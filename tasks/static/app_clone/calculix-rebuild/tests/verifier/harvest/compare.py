@@ -35,10 +35,16 @@ from normalize import masked  # noqa: E402
 TOL = 1e-3
 FLOOR = 1e-4   # of the block's largest value: the allowance of components that are zero but for round-off
 ZERO = 1e-10   # a block whose largest |value| is at most this is numerical zero (upstream's rule)
-REAL = re.compile(r"^[-+]?(\d+\.\d*|\.\d+|\d+)([eEdD][-+]?\d+)?$")
-INT = re.compile(r"^[-+]?\d+$")
-# A number as cgx's .frd reader (C atof) reads it whole: no Fortran D exponent, no digit separators
-FRDNUM = re.compile(r"^[-+]?(\d+\.\d*|\.\d+|\d+)([eE][-+]?\d+)?$")
+REAL = re.compile(r"^[-+]?(\d+\.\d*|\.\d+|\d+)([eEdD][-+]?\d+)?$", re.ASCII)
+INT = re.compile(r"^[-+]?\d+$", re.ASCII)
+# A number as cgx's .frd reader (C atof) reads it whole: no Fortran D exponent, no digit separators,
+# and strictly ASCII digits/whitespace (non-ASCII whitespace such as \xa0 makes C atof return 0.0).
+FRDNUM = re.compile(r"^[-+]?(\d+\.\d*|\.\d+|\d+)([eE][-+]?\d+)?$", re.ASCII)
+_FRD_WS = " \t"
+_FRD_FIELD_RE = re.compile(
+    r"^[ \t]*[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?[ \t]*$",
+    re.ASCII,
+)
 
 
 def is_binary(b: bytes) -> bool:
@@ -306,9 +312,14 @@ _DAT_MODAL_LINEAR_FIELDS = frozenset({
 })
 _DAT_PRINT_HDR_RE = re.compile(
     r"^\s*(?P<field>[a-z][a-z\s]*?)\s*(?:\([^)]*\)\s*)?"
-    r"(?:for\s+set\s+(?P<set>\S+)\s*(?:and|,)\s*|for\s+)"
-    r"(?P<kind>time|mode)\s+(?P<val>[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eEdD][-+]?\d+)?)\s*$",
-    re.IGNORECASE,
+    r"(?:for\s+(?:set|surface)\s+(?P<set>\S+)\s*(?:and|,)\s*|for\s+)"
+    r"(?P<kind>time|mode|frequency)\s+(?P<val>[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eEdD][-+]?\d+)?)\s*$",
+    re.IGNORECASE | re.ASCII,
+)
+_DAT_ANY_PRINT_HDR_RE = re.compile(
+    r"^\s*[a-z].*?\b(?:and|,|for)\s+(?:time|mode|frequency)\s+"
+    r"[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eEdD][-+]?\d+)?\s*$",
+    re.IGNORECASE | re.ASCII,
 )
 
 
@@ -997,22 +1008,26 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                 elif (BUCKV not in head
                       and not any(w in head for w in ("MODE", "BUCKLING", "FACTOR"))):
                     in_buckv = False
-        # Detect linear modal/buckling *NODE PRINT / *EL PRINT headers (either standalone header
+        # Detect *NODE PRINT / *EL PRINT / *CONTACT PRINT headers (either standalone header
         # block preceding the numeric data block, or first line of a combined header+data block).
+        # Regardless of modal status, header time/frequency must be compared separately so it
+        # never inflates data-row block tolerances (AUD-002).
         hdr_idx = s + 1 if (eig_num_match is not None and e - s > 1) else s
         hdr_m = _DAT_PRINT_HDR_RE.match(g[hdr_idx]) if not is_eigv_block else None
-        any_print_hdr = hdr_m is not None
+        any_print_hdr = (hdr_m is not None) or (
+            not is_eigv_block and _DAT_ANY_PRINT_HDR_RE.match(g[hdr_idx]) is not None
+        )
         if any_print_hdr:
             in_eigv = False
             in_buckv = False
-            if active_eig_num is not None and hdr_m.group("kind").lower() == "time":
+            if active_eig_num is not None and hdr_m is not None and hdr_m.group("kind").lower() == "time":
                 hdr_time = _to_float(hdr_m.group("val"))
                 if active_eig_time is None:
                     active_eig_time = hdr_time
                 elif not _close(active_eig_time, hdr_time, abs(active_eig_time)):
                     active_eig_num = None
                     active_eig_time = None
-        hdr_info = _parse_dat_modal_print_header(g[hdr_idx]) if any_print_hdr else None
+        hdr_info = _parse_dat_modal_print_header(g[hdr_idx]) if hdr_m is not None else None
         modal_dat_key = None
         modal_hdr_info = None
         modal_data_start = s
@@ -1035,9 +1050,12 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                 modal_dat_key, modal_hdr_info = pending_modal_meta
                 modal_data_start = s
             pending_modal_meta = None
+        data_start = (hdr_idx + 1) if (any_print_hdr and hdr_idx < e - 1) else s
+        if modal_dat_key is not None and modal_data_start > data_start:
+            data_start = modal_data_start
         xmax, col = 0.0, {}
-        for l in g[s:e]:
-            for k, t in enumerate(_tokens(l)):
+        for ln in g[data_start:e]:
+            for k, t in enumerate(_tokens(ln)):
                 bt, _ = _split_trailing_comma(t)
                 if _is_real(bt):
                     v = abs(_to_float(bt))
@@ -1047,20 +1065,6 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                         if _is_real(sub):
                             v = abs(_to_float(sub))
                             xmax = max(xmax, v); col[k] = max(col.get(k, 0.0), v)
-        if modal_dat_key is not None and modal_data_start > s:
-            # Recompute column/block scales strictly over the numeric data lines (excluding header time).
-            xmax, col = 0.0, {}
-            for l in g[modal_data_start:e]:
-                for k, t in enumerate(_tokens(l)):
-                    bt, _ = _split_trailing_comma(t)
-                    if _is_real(bt):
-                        v = abs(_to_float(bt))
-                        xmax = max(xmax, v); col[k] = max(col.get(k, 0.0), v)
-                    elif "," in t:
-                        for sub in t.split(","):
-                            if _is_real(sub):
-                                v = abs(_to_float(sub))
-                                xmax = max(xmax, v); col[k] = max(col.get(k, 0.0), v)
         col_block: dict[int, float] | None = None
         if is_eigv_block and col:
             # In EIGENVALUE OUTPUT tables, EIGENVALUE (omega^2) is orders of magnitude larger than
@@ -1104,7 +1108,7 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                     if not REAL.match(bb):
                         return False, f"line {i + 1}: '{b}' is not a number (gold '{a}')"
                     va, vb = _to_float(ba), _to_float(bb)
-                    is_hdr_line = modal_dat_key is not None and i < modal_data_start
+                    is_hdr_line = i < data_start
                     eff_col = abs(va) if is_hdr_line else col[k]
                     eff_bmax = abs(va) if is_hdr_line else bmax
                     if not _num_format_ok(ba, bb, strict_frd=False, block_max=eff_bmax):
@@ -1141,21 +1145,24 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                         if _is_real(x):
                             if not REAL.match(y):
                                 return False, _clip(f"line {i + 1}: '{_clip(y, 200)}' is not a number (gold '{_clip(x, 200)}')")
-                            if not _num_format_ok(x, y, strict_frd=False, block_max=bmax):
-                                return False, _clip(f"line {i + 1}: numeric format/precision of '{_clip(y, 200)}' does not match gold '{_clip(x, 200)}'")
                             vx, vy = _to_float(x), _to_float(y)
+                            is_hdr_line = i < data_start
+                            eff_c = abs(vx) if is_hdr_line else col.get(k, bmax)
+                            eff_b = abs(vx) if is_hdr_line else bmax
+                            if not _num_format_ok(x, y, strict_frd=False, block_max=eff_b):
+                                return False, _clip(f"line {i + 1}: numeric format/precision of '{_clip(y, 200)}' does not match gold '{_clip(x, 200)}'")
                             if in_modal_data:
                                 if degen_info is not None:
                                     degen_g_vals.append(vx)
                                     degen_c_vals.append(vy)
-                                if not _close(vx, vy, col.get(k, bmax), bmax):
+                                if not _close(vx, vy, eff_c, eff_b):
                                     modal_same_ok = False
                                     if modal_first_err is None:
-                                        modal_first_err = _clip(f"line {i + 1}: {y} vs gold {x} (column max {col.get(k, bmax):.4g}, block max {bmax:.4g})")
-                                if not _close(vx, -vy, col.get(k, bmax), bmax):
+                                        modal_first_err = _clip(f"line {i + 1}: {y} vs gold {x} (column max {eff_c:.4g}, block max {eff_b:.4g})")
+                                if not _close(vx, -vy, eff_c, eff_b):
                                     modal_flip_ok = False
-                            elif not _close(vx, vy, col.get(k, bmax), bmax):
-                                return False, _clip(f"line {i + 1}: {y} vs gold {x} (column max {col.get(k, bmax):.4g}, block max {bmax:.4g})")
+                            elif not _close(vx, vy, eff_c, eff_b):
+                                return False, _clip(f"line {i + 1}: {y} vs gold {x} (column max {eff_c:.4g}, block max {eff_b:.4g})")
                         else:
                             return False, _clip(f"line {i + 1}: '{_clip(b, 200)}' != gold '{_clip(a, 200)}'")
                 elif a != b:
@@ -1272,6 +1279,14 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
             verr = _check_legacy_vtk_geometry(g, c)
             if verr:
                 return False, verr
+        elif lname.endswith(".stl"):
+            serr = _check_stl_geometry(g, c)
+            if serr:
+                return False, serr
+        elif lname.endswith((".fbd", ".fbb")):
+            ferr = _check_fbd_geometry(g, c)
+            if ferr:
+                return False, ferr
     return True, "ok"
 
 
@@ -1279,22 +1294,23 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
 
 def _frd_start(line):
     """Column where values start: 13 in the long format (I10 numbers, written by ccx), 8 in the
-    short format (I5 numbers, written by cgx)."""
-    f = line[3:13].strip()
+    short format (I5 numbers, written by cgx). Uses strictly ASCII whitespace."""
+    f = line[3:13].strip(_FRD_WS)
     return 13 if (f == "" or _is_ascii_digits(f)) else 8
 
 
-def _frd_slots(line, width=12):
-    """Which fixed-width value slots of a -1/-2 record are filled (blank ones count too)."""
-    start = _frd_start(line)
-    rest = line[start:].rstrip("\n").rstrip()
-    return [bool(rest[i:i + width].strip()) for i in range(0, len(rest), width)]
+def _frd_slots(line, start=None, width=12):
+    """Which fixed-width value slots of a -1/-2 record are filled (blank ones count too).
+    Uses strictly ASCII whitespace so non-breaking space (0xa0) counts as occupied."""
+    start = _frd_start(line) if start is None else start
+    rest = line[start:].rstrip("\n").rstrip(_FRD_WS)
+    return [bool(rest[i:i + width].strip(_FRD_WS)) for i in range(0, len(rest), width)]
 
 
 def _frd_fields(line, start=None, width=12):
     start = _frd_start(line) if start is None else start
     rest = line[start:].rstrip("\n")
-    return [rest[i:i + width] for i in range(0, len(rest), width) if rest[i:i + width].strip()]
+    return [rest[i:i + width] for i in range(0, len(rest), width) if rest[i:i + width].strip(_FRD_WS)]
 
 
 def _subspace_ok(G, C, scale):
@@ -1705,14 +1721,14 @@ def _compare_frd_fixed_header(i: int, a: str, b: str) -> str | None:
             return _clip(f"line {i + 1}: truncated {a[:6].strip()} header (len {len(b)} < 74)")
         if b[6:24] != a[6:24]:
             return _clip(f"line {i + 1}: {a[:6].strip()} header label '{b[6:24]}' != gold '{a[6:24]}'")
-        ga_cnt, gb_cnt = a[24:36].strip(), b[24:36].strip()
+        ga_cnt, gb_cnt = a[24:36].strip(_FRD_WS), b[24:36].strip(_FRD_WS)
         if gb_cnt != ga_cnt or _safe_int(gb_cnt) != _safe_int(ga_cnt):
             return _clip(f"line {i + 1}: {a[:6].strip()} count '{gb_cnt}' != gold '{ga_cnt}'")
         if b[36:73] != a[36:73]:
             return _clip(f"line {i + 1}: {a[:6].strip()} reserved columns differ")
-        if b[73:75].rstrip() != a[73:75].rstrip():
+        if b[73:75].rstrip(_FRD_WS) != a[73:75].rstrip(_FRD_WS):
             return _clip(f"line {i + 1}: {a[:6].strip()} format '{b[73:75]}' != gold '{a[73:75]}'")
-        if b[75:].rstrip() != a[75:].rstrip():
+        if b[75:].rstrip(_FRD_WS) != a[75:].rstrip(_FRD_WS):
             return _clip(f"line {i + 1}: {a[:6].strip()} trailing text '{b[75:].rstrip()}' != gold '{a[75:].rstrip()}'")
         return None
     if a.startswith("  100C"):
@@ -1723,8 +1739,8 @@ def _compare_frd_fixed_header(i: int, a: str, b: str) -> str | None:
         if b[6:12] != a[6:12]:
             return _clip(f"line {i + 1}: 100C set/code '{b[6:12]}' != gold '{a[6:12]}'")
         # Fixed 12-character value slot [12:24]: must not bleed across column 24 into count [24:36]
-        ga_val, gb_val = a[12:24].strip(), b[12:24].strip()
-        if len(b) > 24 and b[23:24].strip() and b[24:25].strip():
+        ga_val, gb_val = a[12:24].strip(_FRD_WS), b[12:24].strip(_FRD_WS)
+        if len(b) > 24 and b[23:24].strip(_FRD_WS) and b[24:25].strip(_FRD_WS):
             return _clip(f"line {i + 1}: 100C value overflows fixed column slot [12:24]")
         if _is_real(ga_val):
             if not FRDNUM.match(gb_val):
@@ -1737,23 +1753,40 @@ def _compare_frd_fixed_header(i: int, a: str, b: str) -> str | None:
         elif gb_val != ga_val:
             return _clip(f"line {i + 1}: 100C value '{gb_val}' != gold '{ga_val}'")
         # Fixed structural fields at exact FRD column offsets
-        ga_cnt, gb_cnt = a[24:36].strip(), b[24:36].strip()
+        ga_cnt, gb_cnt = a[24:36].strip(_FRD_WS), b[24:36].strip(_FRD_WS)
         if gb_cnt != ga_cnt or _safe_int(gb_cnt) != _safe_int(ga_cnt):
             return _clip(f"line {i + 1}: 100C count '{gb_cnt}' != gold '{ga_cnt}'")
-        if b[36:56].strip() != a[36:56].strip():
+        if b[36:56].strip(_FRD_WS) != a[36:56].strip(_FRD_WS):
             return _clip(f"line {i + 1}: 100C text '{b[36:56].strip()}' != gold '{a[36:56].strip()}'")
-        if b[56:58].strip() != a[56:58].strip():
+        if b[56:58].strip(_FRD_WS) != a[56:58].strip(_FRD_WS):
             return _clip(f"line {i + 1}: 100C ictype '{b[56:58].strip()}' != gold '{a[56:58].strip()}'")
-        if b[58:63].strip() != a[58:63].strip():
+        if b[58:63].strip(_FRD_WS) != a[58:63].strip(_FRD_WS):
             return _clip(f"line {i + 1}: 100C step '{b[58:63].strip()}' != gold '{a[58:63].strip()}'")
-        if b[63:73].strip() != a[63:73].strip():
+        if b[63:73].strip(_FRD_WS) != a[63:73].strip(_FRD_WS):
             return _clip(f"line {i + 1}: 100C analys '{b[63:73].strip()}' != gold '{a[63:73].strip()}'")
-        if b[73:75].strip() != a[73:75].strip():
+        if b[73:75].strip(_FRD_WS) != a[73:75].strip(_FRD_WS):
             return _clip(f"line {i + 1}: 100C format '{b[73:75].strip()}' != gold '{a[73:75].strip()}'")
-        if b[75:].rstrip() != a[75:].rstrip():
+        if b[75:].rstrip(_FRD_WS) != a[75:].rstrip(_FRD_WS):
             return _clip(f"line {i + 1}: 100C trailing text '{b[75:].rstrip()}' != gold '{a[75:].rstrip()}'")
         return None
     return None
+
+
+def _token_half_ulp(tok: str) -> float:
+    """Printed rounding half-ULP for a decimal/scientific coordinate token (0.0 for exact integers)."""
+    s = tok.strip().lstrip("+-").replace("D", "E").replace("d", "e")
+    if "." not in s and "e" not in s:
+        return 0.0
+    if "e" in s:
+        mant, exp_s = s.split("e", 1)
+        try:
+            exp = int(exp_s)
+        except ValueError:
+            return 0.0
+    else:
+        mant, exp = s, 0
+    frac = len(mant.split(".", 1)[1]) if "." in mant else 0
+    return 0.5 * (10.0 ** (exp - frac))
 
 
 def _compare_coords_extent(
@@ -1763,6 +1796,7 @@ def _compare_coords_extent(
     *,
     prec_rel: float,
     label: str,
+    g_toks: list[str] | None = None,
 ) -> str | None:
     """Compare 3D mesh node coordinates using bounding-box extent rather than absolute coordinate
     magnitude so a translated mesh (e.g. x in [100000, 100001]) cannot collapse to a single point."""
@@ -1798,7 +1832,10 @@ def _compare_coords_extent(
             continue
         span_k = spans.get(k, 0.0)
         # Bound printed-precision rounding epsilon strictly below 10% of mesh extent so no mesh can collapse.
-        prec_allow = min(prec_rel * abs(x), 0.10 * bbox_span)
+        if g_toks is not None and idx < len(g_toks):
+            prec_allow = min(5.0 * _token_half_ulp(g_toks[idx]), 0.05 * bbox_span)
+        else:
+            prec_allow = min(prec_rel * abs(x), 0.10 * bbox_span)
         allow = TOL * span_k + FLOOR * bbox_span + prec_allow
         if abs(x - y) > allow and x != y:
             return (
@@ -2128,6 +2165,171 @@ def _check_legacy_vtk_geometry(g_lines: list[str], c_lines: list[str]) -> str | 
         return cerr
     if g_elems:
         eerr = _check_elements_geometry(gn, cn, g_elems, repr_mode=dtype, label="VTK mesh")
+        if eerr:
+            return eerr
+    return None
+
+
+def _parse_stl_mesh(lines: list[str]):
+    """Parse ASCII STL vertex coordinates and triangle facets."""
+    nodes: dict[int, tuple[float, float, float]] = {}
+    toks_flat: list[str] = []
+    elems: list[tuple[int, str, list[int]]] = []
+    cur_facet: list[int] = []
+    vid = 0
+    fid = 0
+    for raw in lines:
+        toks = raw.strip().split()
+        if not toks:
+            continue
+        kw = toks[0].lower()
+        if kw == "facet":
+            cur_facet = []
+        elif kw == "vertex" and len(toks) >= 4:
+            if REAL.match(toks[1]) and REAL.match(toks[2]) and REAL.match(toks[3]):
+                nodes[vid] = (_to_float(toks[1]), _to_float(toks[2]), _to_float(toks[3]))
+                toks_flat.extend((toks[1], toks[2], toks[3]))
+                cur_facet.append(vid)
+                vid += 1
+        elif kw in ("endloop", "endfacet") and cur_facet:
+            if len(cur_facet) >= 3:
+                fid += 1
+                shp = "tri" if len(cur_facet) == 3 else ("quad" if len(cur_facet) == 4 else "poly")
+                elems.append((fid, shp, cur_facet))
+            cur_facet = []
+    return nodes, toks_flat, elems
+
+
+def _check_stl_geometry(g_lines: list[str], c_lines: list[str]) -> str | None:
+    """Validate ASCII STL vertex coordinates by local mesh extent and printed precision,
+    and reject collapsed facet edges or zero-area / inverted triangles."""
+    gn, g_toks, g_elems = _parse_stl_mesh(g_lines)
+    cn, _c_toks, _c_elems = _parse_stl_mesh(c_lines)
+    if not gn or len(gn) != len(cn):
+        return None
+    g_flat, c_flat, ks = [], [], []
+    for vid in range(len(gn)):
+        g_flat.extend(gn[vid])
+        c_flat.extend(cn[vid])
+        ks.extend((0, 1, 2))
+    cerr = _compare_coords_extent(g_flat, c_flat, ks, prec_rel=1e-6, label="STL vertex", g_toks=g_toks)
+    if cerr:
+        return cerr
+    if g_elems:
+        xs = [p[0] for p in gn.values()]
+        ys = [p[1] for p in gn.values()]
+        zs = [p[2] for p in gn.values()]
+        bbox_span = max(max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs))
+        max_ulp = max((_token_half_ulp(t) for t in g_toks), default=0.0)
+        rmode = "float64" if max_ulp <= 1e-5 * max(bbox_span, 1e-12) else "float32"
+        eerr = _check_elements_geometry(gn, cn, g_elems, repr_mode=rmode, label="STL facet")
+        if eerr:
+            return eerr
+    return None
+
+
+def _fbd_chain_loop(edges: list[tuple[int, int]]) -> list[int] | None:
+    """Order 3 or 4 undirected line endpoints into a closed polygon loop, or None."""
+    if len(edges) not in (3, 4):
+        return None
+    rem = list(edges)
+    u0, v0 = rem.pop(0)
+    chain = [u0, v0]
+    while rem:
+        cur = chain[-1]
+        nxt_idx = None
+        for idx, (a, b) in enumerate(rem):
+            if a == cur:
+                chain.append(b)
+                nxt_idx = idx
+                break
+            if b == cur:
+                chain.append(a)
+                nxt_idx = idx
+                break
+        if nxt_idx is None:
+            return None
+        rem.pop(nxt_idx)
+    if chain[-1] != chain[0]:
+        return None
+    verts = chain[:-1]
+    return verts if len(set(verts)) == len(edges) else None
+
+
+def _parse_fbd_geometry(lines: list[str]):
+    """Parse FBD valu/pnt coordinates, line segments, and simple 3/4-line surf/gsur polygons."""
+    valus: dict[str, float] = {}
+    pnts: dict[str, int] = {}
+    nodes: dict[int, tuple[float, float, float]] = {}
+    toks_flat: list[str] = []
+    line_map: dict[str, tuple[int, int]] = {}
+    elems: list[tuple[int, str, list[int]]] = []
+    pid = 0
+    eid = 0
+
+    def _resolve(tok: str) -> float | None:
+        if REAL.match(tok):
+            return _to_float(tok)
+        return valus.get(tok)
+
+    for raw in lines:
+        s = raw.strip()
+        if not s or s.startswith("#"):
+            continue
+        toks = s.split()
+        head = toks[0].lower()
+        if head == "valu" and len(toks) >= 3 and REAL.match(toks[2]):
+            valus[toks[1]] = _to_float(toks[2])
+        elif head == "pnt" and len(toks) >= 5:
+            vx, vy, vz = _resolve(toks[2]), _resolve(toks[3]), _resolve(toks[4])
+            if vx is not None and vy is not None and vz is not None:
+                pid += 1
+                nodes[pid] = (vx, vy, vz)
+                pnts[toks[1]] = pid
+                toks_flat.extend((
+                    toks[2] if REAL.match(toks[2]) else f"{vx:.15g}",
+                    toks[3] if REAL.match(toks[3]) else f"{vy:.15g}",
+                    toks[4] if REAL.match(toks[4]) else f"{vz:.15g}",
+                ))
+        elif head == "line" and len(toks) >= 4:
+            u, v = pnts.get(toks[2]), pnts.get(toks[3])
+            if u is not None and v is not None:
+                line_map[toks[1]] = (u, v)
+                eid += 1
+                elems.append((eid, "line", [u, v]))
+        elif head in ("surf", "gsur") and len(toks) >= 5:
+            start = 4 if head == "gsur" else 2
+            lrefs = [line_map[t] for t in toks[start:] if t in line_map]
+            verts = _fbd_chain_loop(lrefs)
+            if verts is not None:
+                eid += 1
+                elems.append((eid, "tri" if len(verts) == 3 else "quad", verts))
+    return nodes, toks_flat, elems
+
+
+def _check_fbd_geometry(g_lines: list[str], c_lines: list[str]) -> str | None:
+    """Validate FBD point coordinates by local mesh extent and printed precision,
+    and reject collapsed line segments or surface loops."""
+    gn, g_toks, g_elems = _parse_fbd_geometry(g_lines)
+    cn, _c_toks, _c_elems = _parse_fbd_geometry(c_lines)
+    if not gn or len(gn) != len(cn):
+        return None
+    g_flat, c_flat, ks = [], [], []
+    for pid in range(1, len(gn) + 1):
+        g_flat.extend(gn[pid])
+        c_flat.extend(cn[pid])
+        ks.extend((0, 1, 2))
+    cerr = _compare_coords_extent(g_flat, c_flat, ks, prec_rel=1e-6, label="FBD pnt", g_toks=g_toks)
+    if cerr:
+        return cerr
+    if g_elems:
+        xs = [p[0] for p in gn.values()]
+        ys = [p[1] for p in gn.values()]
+        zs = [p[2] for p in gn.values()]
+        bbox_span = max(max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs))
+        max_ulp = max((_token_half_ulp(t) for t in g_toks), default=0.0)
+        rmode = "float64" if max_ulp <= 1e-5 * max(bbox_span, 1e-12) else "float32"
+        eerr = _check_elements_geometry(gn, cn, g_elems, repr_mode=rmode, label="FBD")
         if eerr:
             return eerr
     return None
@@ -2564,18 +2766,19 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None,
                         cur_elem[2].append(nid)
         if mode == "real" and a.startswith((" -1", " -2")):
             k0 = _frd_start(a)
-            if a[:k0] != b[:k0]:
-                return False, f"line {i + 1}: record '{b[:k0].strip()}' != gold '{a[:k0].strip()}'"
-            fa, fb = _frd_fields(a), _frd_fields(b)
-            if _frd_slots(a) != _frd_slots(b):   # every value in its own fixed-width slot
+            if a[:k0] != b[:k0] or _frd_start(b) != k0:
+                return False, f"line {i + 1}: record '{b[:k0].strip(_FRD_WS)}' != gold '{a[:k0].strip(_FRD_WS)}'"
+            fa, fb = _frd_fields(a, start=k0), _frd_fields(b, start=k0)
+            if _frd_slots(a, start=k0) != _frd_slots(b, start=k0):   # every value in its own fixed-width slot
                 return False, f"line {i + 1}: values not in the gold's columns"
             if len(fa) != len(fb):
                 return False, f"line {i + 1}: {len(fb)} values != {len(fa)}"
             for x, y in zip(fa, fb):   # each value spelled so that cgx reads all of it, with gold precision
-                if not FRDNUM.match(y.strip()) and y.strip() != x.strip():
-                    return False, f"line {i + 1}: '{y.strip()}' is not a number cgx reads whole"
-                if not _num_format_ok(x, y, strict_frd=True):
-                    return False, f"line {i + 1}: precision/format of '{y.strip()}' does not match gold '{x.strip()}'"
+                xs, ys = x.strip(_FRD_WS), y.strip(_FRD_WS)
+                if not _FRD_FIELD_RE.match(y) and ys != xs:
+                    return False, f"line {i + 1}: {y!r} is not a number cgx reads whole"
+                if not _num_format_ok(xs, ys, strict_frd=True):
+                    return False, f"line {i + 1}: precision/format of '{ys}' does not match gold '{xs}'"
             try:
                 if gold_exact is not None and cand_exact is not None and i in gold_exact and i in cand_exact:
                     rmode, gvals = gold_exact[i]
@@ -2584,7 +2787,8 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None,
                     cur["g"] += gvals
                     cur["c"] += cvals
                 else:
-                    cur["g"] += [float(x) for x in fa]; cur["c"] += [float(y) for y in fb]
+                    cur["g"] += [float(x.strip(_FRD_WS)) for x in fa]
+                    cur["c"] += [float(y.strip(_FRD_WS)) for y in fb]
             except ValueError:
                 return False, f"line {i + 1}: unreadable value"
             if a.startswith(" -1"):
@@ -2600,7 +2804,8 @@ def compare_frd(gold: bytes, cand: bytes, name: str | None = None,
             if hdr_err:
                 return False, hdr_err
             continue
-        ta, tb = a.split(), b.split()
+        ta = [t for t in re.split(r"[ \t]+", a) if t]
+        tb = [t for t in re.split(r"[ \t]+", b) if t]
         if len(ta) != len(tb):
             return False, _clip(f"line {i + 1}: '{_clip(b.strip(), 200)}' != gold '{_clip(a.strip(), 200)}'")
         for x, y in zip(ta, tb):

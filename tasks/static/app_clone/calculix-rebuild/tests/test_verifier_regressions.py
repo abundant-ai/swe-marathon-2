@@ -675,6 +675,8 @@ class TestCuaInspectAndModels(unittest.TestCase):
                 return mock.Mock(returncode=0, stdout="PNG 800 600\n", stderr="")
             if cmd[0] == "compare":
                 return mock.Mock(returncode=1, stdout="", stderr="120000\n")
+            if cmd[0] == "convert":
+                return mock.Mock(returncode=0, stdout=b"", stderr=b"")
             raise AssertionError(cmd)
 
         with mock.patch("subprocess.run", side_effect=fake_run_diff):
@@ -1614,7 +1616,17 @@ class TestRound2AuditRegressions(unittest.TestCase):
             (self.sub / name).chmod(0o644)
             return True
 
-        with mock.patch.object(inspect_tool, "_broker_allow_sub_read", side_effect=fake_allow):
+        real_open = os.open
+
+        def dac_open(path, flags, *a, **kw):
+            if os.geteuid() == 0 and isinstance(path, str) and "dir_fd" in kw:
+                st = os.lstat(path, dir_fd=kw["dir_fd"])
+                if stat.S_ISREG(st.st_mode) and (st.st_mode & 0o444) == 0:
+                    raise PermissionError(13, "Permission denied", path)
+            return real_open(path, flags, *a, **kw)
+
+        with mock.patch.object(inspect_tool, "_broker_allow_sub_read", side_effect=fake_allow), \
+                mock.patch.object(os, "open", side_effect=dac_open):
             rc_sub, out_sub, err_sub = inspect_tool.run_inspect(
                 ["inspect", "cat", str(sub_priv)], cwd=str(self.tmp), roots=self.roots,
             )
@@ -6890,6 +6902,306 @@ class TestV3MustFixRegressions(unittest.TestCase):
         ok_m_only, msg_m_only = compare.compare("a.dat", g, d((1.0, 0.0), (0.0, 1.0)))
         self.assertFalse(ok_m_only, f"effm-only swap must fail: {msg_m_only}")
         self.assertFalse(compare.compare("a.dat", g, d((1.0, 0.0), (0.0, 0.0)))[0])
+
+
+class TestV5MustFixRegressions(unittest.TestCase):
+    """Regression tests for v5 QA report must_fix items (AUD-001..AUD-004,
+    coverage/AUD-001..AUD-003, and 08-cut-center-zoom/08-frame-carryover)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="cx_v5_reg_"))
+        self.sub = self.tmp / "sub"
+        self.ref = self.tmp / "ref"
+        self.models = self.tmp / "models"
+        for d in (self.sub, self.ref, self.models):
+            d.mkdir()
+        self.roots = (str(self.sub), str(self.ref), str(self.models))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_aud001_probe12_missing_wireframe_in_ordinary_screenshot(self):
+        import os
+        import subprocess
+
+        if not shutil.which("convert") or not shutil.which("compare"):
+            self.skipTest("ImageMagick convert/compare not available")
+
+        def make_img(extra_draw: str, blur: str | None = None) -> bytes:
+            cmd = [
+                "convert", "-size", "1024x768", "xc:white",
+                "-stroke", "black", "-fill", "none",
+                "-draw", "rectangle 10,10 1010,750 line 110,690 220,690 " + extra_draw,
+            ]
+            if blur:
+                cmd += ["-blur", blur]
+            cmd.append("png:-")
+            return subprocess.check_output(cmd)
+
+        wf = "rectangle 230,150 790,480 line 230,150 790,480 line 230,480 790,150"
+        wf_shift = "rectangle 232,152 792,482 line 232,152 792,482 line 232,482 792,152"
+
+        gdir = self.tmp / "G"
+        c_empty = self.tmp / "C_empty"
+        c_aa = self.tmp / "C_aa"
+        c_shift = self.tmp / "C_shift"
+        for d, data in (
+            (gdir, make_img(wf)),
+            (c_empty, make_img("")),
+            (c_aa, make_img(wf, blur="0x0.8")),
+            (c_shift, make_img(wf_shift)),
+        ):
+            d.mkdir()
+            (d / "status").write_text("ok\n")
+            (d / "exit").write_text("0\n")
+            (d / "capture_errors").write_text("\n")
+            (d / "inventory").write_text("\n")
+            (d / "shot-final.png").write_bytes(data)
+
+        env_path = os.environ.get("PATH", "/usr/bin:/bin")
+        with mock.patch.object(gui_grade, "IMG_ENV_PATH", env_path):
+            res_empty = gui_grade.judge("mouse_view", gdir, c_empty, ["shot-final.png"])
+            self.assertFalse(res_empty["pass"], f"Probe #12 missing wireframe must fail: {res_empty}")
+            res_aa = gui_grade.judge("mouse_view", gdir, c_aa, ["shot-final.png"])
+            self.assertTrue(res_aa["pass"], f"AA-blurred wireframe must pass: {res_aa}")
+            res_shift = gui_grade.judge("mouse_view", gdir, c_shift, ["shot-final.png"])
+            self.assertTrue(res_shift["pass"], f"2px-shifted wireframe must pass: {res_shift}")
+
+    def test_aud002_probe19_nonmodal_dat_header_contiguous_and_blank_separated(self):
+        g_contig = (
+            b" displacements (vx,vy,vz) for set NALL and time 0.1000000E+01\n"
+            b" 1 1.000000E-06 2.000000E-06 3.000000E-06\n"
+        )
+        c_contig_zero = (
+            b" displacements (vx,vy,vz) for set NALL and time 0.1000000E+01\n"
+            b" 1 0.000000E+00 0.000000E+00 0.000000E+00\n"
+        )
+        c_contig_ok = (
+            b" displacements (vx,vy,vz) for set NALL and time 0.1000000E+01\n"
+            b" 1 1.000100E-06 2.000100E-06 3.000100E-06\n"
+        )
+        g_blank = g_contig.replace(b"\n", b"\n\n")
+        c_blank_zero = c_contig_zero.replace(b"\n", b"\n\n")
+
+        ok_cz, msg_cz = compare.compare("x.dat", g_contig, c_contig_zero)
+        self.assertFalse(ok_cz, f"Contiguous zeroed non-modal table must fail: {msg_cz}")
+        ok_bz, msg_bz = compare.compare("x.dat", g_blank, c_blank_zero)
+        self.assertFalse(ok_bz, f"Blank-separated zeroed non-modal table must fail: {msg_bz}")
+        ok_good, msg_good = compare.compare("x.dat", g_contig, c_contig_ok)
+        self.assertTrue(ok_good, f"Within-tolerance contiguous non-modal table must pass: {msg_good}")
+
+        # Also check non-linear field header (internal energy) contiguous with small values
+        g_en = (
+            b" internal energy (elem, integ.pnt.,energy) for set EALL and time 0.1000000E+01\n"
+            b" 1 1 5.000000E-06\n"
+        )
+        c_en_zero = (
+            b" internal energy (elem, integ.pnt.,energy) for set EALL and time 0.1000000E+01\n"
+            b" 1 1 0.000000E+00\n"
+        )
+        self.assertFalse(compare.compare("x.dat", g_en, c_en_zero)[0])
+
+    def test_aud003_probe7_frd_rejects_non_ascii_nbsp_whitespace(self):
+        g = (
+            b" -4  DISP        3    1\n"
+            b" -5  D1          1    2    1    0\n"
+            b" -5  D2          1    2    2    0\n"
+            b" -5  D3          1    2    3    0\n"
+            b" -1         1 1.00000E+00 2.00000E+00 3.00000E+00\n"
+            b" -3\n"
+        )
+        b_nbsp = g.replace(b" 1.", b"\xa01.").replace(b" 2.", b"\xa02.").replace(b" 3.", b"\xa03.")
+        ok_bad, msg_bad = compare.compare("x.frd", g, b_nbsp)
+        self.assertFalse(ok_bad, f"FRD with Latin-1 NBSP (0xa0) must fail: {msg_bad}")
+
+        # Trailing NBSP in field or occupied blank slot must also fail
+        b_trail = g.replace(b" 3.00000E+00\n", b"3.00000E+00\xa0\n")
+        self.assertFalse(compare.compare("x.frd", g, b_trail)[0])
+        b_slot = g.replace(b" 3.00000E+00\n", b" 3.00000E+00\xa0\n")
+        self.assertFalse(compare.compare("x.frd", g, b_slot)[0])
+
+        # Valid ASCII match and reference special value (NaN) exact match still pass
+        self.assertTrue(compare.compare("x.frd", g, g)[0])
+        g_nan = g.replace(b" 1.00000E+00", b"         NaN")
+        self.assertTrue(compare.compare("x.frd", g_nan, g_nan)[0])
+        self.assertFalse(compare.compare("x.frd", g_nan, g_nan.replace(b"         NaN", b"\xa0        NaN"))[0])
+
+    def test_aud004_probes17_and_18_translated_fbd_and_stl_collapse_rejected(self):
+        # Probe #17: inspect_tool._compare_fbd on translated FBD segment
+        g_fbd = "pnt A 1000000 0 0\npnt B 1000001 0 0\nline L A B 4\n"
+        rc_bad, msg_bad = inspect_tool._compare_fbd(g_fbd.replace("1000001", "1000000"), g_fbd)
+        self.assertEqual(rc_bad, 1, f"Probe #17 collapsed translated FBD must fail: {msg_bad}")
+        rc_ok, msg_ok = inspect_tool._compare_fbd(g_fbd.replace("1000001", "1000001.0001"), g_fbd)
+        self.assertEqual(rc_ok, 0, f"Valid small perturbation on translated FBD must pass: {msg_ok}")
+
+        # Probe #18a: compare.py on translated ASCII STL facet collapsing to zero area
+        g_stl = (
+            b"solid all\n"
+            b" facet normal 0.0 0.0 1.0\n"
+            b"  outer loop\n"
+            b"   vertex 1000000.000000 0.0 0.0\n"
+            b"   vertex 1000001.000000 0.0 0.0\n"
+            b"   vertex 1000000.000000 1.0 0.0\n"
+            b"  endloop\n"
+            b" endfacet\n"
+            b"endsolid all\n"
+        )
+        ok_stl_bad, msg_stl_bad = compare.compare("all.stl", g_stl, g_stl.replace(b"1000001", b"1000000"))
+        self.assertFalse(ok_stl_bad, f"Probe #18 collapsed translated STL must fail: {msg_stl_bad}")
+        ok_stl_ok, msg_stl_ok = compare.compare("all.stl", g_stl, g_stl.replace(b"1000001.000000", b"1000001.000100"))
+        self.assertTrue(ok_stl_ok, f"Valid small perturbation on translated STL must pass: {msg_stl_ok}")
+
+        # Probe #18b: compare.py on decimal translated FBD
+        g_fbd_dec = (
+            b"pnt A 1000000.000000 0.0 0.0\n"
+            b"pnt B 1000001.000000 0.0 0.0\n"
+            b"line L A B 4\n"
+        )
+        ok_fbd_bad, msg_fbd_bad = compare.compare("all.fbd", g_fbd_dec, g_fbd_dec.replace(b"1000001", b"1000000"))
+        self.assertFalse(ok_fbd_bad, f"Probe #18 collapsed decimal FBD must fail: {msg_fbd_bad}")
+        ok_fbd_ok, msg_fbd_ok = compare.compare("all.fbd", g_fbd_dec, g_fbd_dec.replace(b"1000001.000000", b"1000001.000100"))
+        self.assertTrue(ok_fbd_ok, f"Valid small perturbation on decimal FBD must pass: {msg_fbd_ok}")
+
+    def test_coverage_aud001_gif_coalesced_frame_offset_rejected(self):
+        import os
+        import subprocess
+
+        if not shutil.which("convert") or not shutil.which("compare"):
+            self.skipTest("ImageMagick convert/compare not available")
+
+        frames = []
+        for idx, (col, x0) in enumerate((("red", 60), ("blue", 140), ("green", 220), ("orange", 300))):
+            fp = self.tmp / f"f{idx}.png"
+            subprocess.run([
+                "convert", "-size", "784x672", "xc:white",
+                "-fill", col, "-draw", f"rectangle {x0},120 {x0 + 220},480",
+                str(fp),
+            ], check=True)
+            frames.append(str(fp))
+
+        ref_gif = self.ref / "movie.gif"
+        shift_gif = self.sub / "movie_shifted.gif"
+        subprocess.run(["convert", "-delay", "20", "-loop", "0", *frames, str(ref_gif)], check=True)
+        # Patch ONLY frame 0's X offset from 0 to 400 (+400+0), keeping raw sub-frame size 784x672!
+        raw = bytearray(ref_gif.read_bytes())
+        gce = raw.find(b"\x21\xf9")
+        self.assertGreaterEqual(gce, 0)
+        img_desc = raw.find(b"\x2c", gce + 6)
+        self.assertGreaterEqual(img_desc, 0)
+        raw[img_desc + 1:img_desc + 3] = (400).to_bytes(2, "little")
+        shift_gif.write_bytes(raw)
+
+        # Compact 2-frame OptimizeFrame test confirming valid delta-optimized GIFs still pass.
+        sf1, sf2 = self.tmp / "sf1.png", self.tmp / "sf2.png"
+        subprocess.run(["convert", "-size", "160x120", "xc:white", "-fill", "red", "-draw", "rectangle 20,20 70,80", str(sf1)], check=True)
+        subprocess.run(["convert", "-size", "160x120", "xc:white", "-fill", "red", "-draw", "rectangle 20,20 70,80", "-fill", "blue", "-draw", "rectangle 90,30 130,90", str(sf2)], check=True)
+        opt_ref = self.ref / "opt.gif"
+        opt_sub = self.sub / "opt.gif"
+        subprocess.run(["convert", "-delay", "20", "-loop", "0", str(sf1), str(sf2), str(opt_ref)], check=True)
+        subprocess.run(["convert", str(opt_ref), "-layers", "OptimizeFrame", str(opt_sub)], check=True)
+
+        env_path = os.environ.get("PATH", "/usr/bin:/bin")
+        with mock.patch.object(inspect_tool, "IMG_ENV_PATH", env_path), \
+                mock.patch.object(gui_grade, "IMG_ENV_PATH", env_path):
+            ok_bad, msg_bad = gui_grade.image_ok(ref_gif.read_bytes(), shift_gif.read_bytes(), ".gif")
+            self.assertFalse(ok_bad, f"gui_grade.image_ok must reject +400+0 shifted GIF frame: {msg_bad}")
+            rc_bad, out_bad, _ = inspect_tool.run_inspect(
+                ["inspect", "imgcmp", str(shift_gif), str(ref_gif)],
+                cwd=str(self.tmp), roots=self.roots,
+            )
+            self.assertEqual(rc_bad, 1, f"inspect imgcmp must reject +400+0 shifted GIF frame: {out_bad}")
+
+            ok_opt, msg_opt = gui_grade.image_ok(opt_ref.read_bytes(), opt_sub.read_bytes(), ".gif")
+            self.assertTrue(ok_opt, f"gui_grade.image_ok must accept delta-optimized GIF: {msg_opt}")
+            rc_opt, out_opt, _ = inspect_tool.run_inspect(
+                ["inspect", "imgcmp", str(opt_sub), str(opt_ref)],
+                cwd=str(self.tmp), roots=self.roots,
+            )
+            self.assertEqual(rc_opt, 0, f"inspect imgcmp must accept delta-optimized GIF: {out_opt}")
+
+    def test_coverage_aud003_popup_menu_rejects_swapped_visible_rows(self):
+        import os
+        import subprocess
+
+        if not shutil.which("convert") or not shutil.which("compare"):
+            self.skipTest("ImageMagick convert/compare not available")
+
+        fonts_out = subprocess.run(["convert", "-list", "font"], capture_output=True, text=True, check=False).stdout
+        avail = [ln.split(":", 1)[1].strip() for ln in fonts_out.splitlines() if "Font:" in ln]
+        font_a: str | None = "DejaVu-Sans" if "DejaVu-Sans" in avail else (avail[0] if avail else None)
+        font_b: str | None = next(
+            (f for f in avail if f != font_a and "Oblique" not in f and "Italic" not in f), font_a
+        )
+        if font_a is None:
+            for cand_ttf in ("/System/Library/Fonts/Helvetica.ttc", "/System/Library/Fonts/Supplemental/Arial.ttf"):
+                if Path(cand_ttf).is_file():
+                    font_a = cand_ttf
+                    break
+            for cand_ttf in ("/System/Library/Fonts/Supplemental/Verdana.ttf", "/System/Library/Fonts/Supplemental/Courier New.ttf"):
+                if Path(cand_ttf).is_file():
+                    font_b = cand_ttf
+                    break
+
+        def render_open(path: Path, rows: list[str], font: str | None = font_a, dx: int = 0, dy: int = 0, blur: str | None = None):
+            args = [
+                "convert", "-size", "1600x900", "xc:#101010",
+                "-fill", "white", "-draw", "rectangle 0,0 784,672",
+                "-fill", "#d9d9d9", "-stroke", "#808080", "-strokewidth", "1",
+                "-draw", "rectangle 193,60 390,190",
+                "-stroke", "none", "-fill", "black",
+            ]
+            if font:
+                args += ["-font", font]
+            args += ["-pointsize", "12"]
+            for i, text in enumerate(rows):
+                y = 84 + i * 17 + dy
+                args += ["-annotate", f"+{203 + dx}+{y}", text]
+            if blur:
+                args += ["-blur", blur]
+            args.append(str(path))
+            subprocess.run(args, check=True)
+
+        rows_ref = ["FILL", "LINES", "Toggle Model Edges", "Toggle Element Edges", "Illuminate Backface"]
+        rows_swap_fl = ["LINES", "FILL", "Toggle Model Edges", "Toggle Element Edges", "Illuminate Backface"]
+        rows_swap_edges = ["FILL", "LINES", "Toggle Element Edges", "Toggle Model Edges", "Illuminate Backface"]
+
+        def make_sess(name: str, rows: list[str], **kw) -> Path:
+            d = self.tmp / name
+            d.mkdir()
+            (d / "status").write_text("ok\n")
+            (d / "exit").write_text("0\n")
+            (d / "capture_errors").write_text("\n")
+            (d / "inventory").write_text("\n")
+            (d / "terminal.log").write_text("ready\n")
+            render_open(d / "shot-00-open.png", rows, **kw)
+            return d
+
+        gdir = make_sess("pm_ref", rows_ref)
+        c_swap_fl = make_sess("pm_swap_fl", rows_swap_fl)
+        c_swap_edges = make_sess("pm_swap_edges", rows_swap_edges)
+        c_shift = make_sess("pm_shift", rows_ref, dx=2, dy=2)
+        c_blur = make_sess("pm_blur", rows_ref, blur="0x0.8")
+        c_alt = make_sess("pm_alt", rows_ref, font=font_b)
+
+        env_path = os.environ.get("PATH", "/usr/bin:/bin")
+        with mock.patch.object(gui_grade, "IMG_ENV_PATH", env_path):
+            res_fl = gui_grade.judge("gui_viewing_more", gdir, c_swap_fl, ["shot-00-open.png"])
+            self.assertFalse(res_fl["pass"], f"Swapped FILL/LINES rows must fail: {res_fl}")
+            res_ed = gui_grade.judge("gui_viewing_more", gdir, c_swap_edges, ["shot-00-open.png"])
+            self.assertFalse(res_ed["pass"], f"Swapped edge-toggle rows must fail: {res_ed}")
+            res_sh = gui_grade.judge("gui_viewing_more", gdir, c_shift, ["shot-00-open.png"])
+            self.assertTrue(res_sh["pass"], f"Mildly shifted intact menu labels must pass: {res_sh}")
+            res_bl = gui_grade.judge("gui_viewing_more", gdir, c_blur, ["shot-00-open.png"])
+            self.assertTrue(res_bl["pass"], f"AA-blurred intact menu labels must pass: {res_bl}")
+            res_af = gui_grade.judge("gui_viewing_more", gdir, c_alt, ["shot-00-open.png"])
+            self.assertTrue(res_af["pass"], f"Alternate-font intact menu labels must pass: {res_af}")
+
+    def test_08_cut_center_zoom_restarts_cleanly_before_zoom(self):
+        toml_path = Path(__file__).resolve().parent / "cua" / "sessions" / "08-cut-center-zoom.toml"
+        txt = toml_path.read_text()
+        self.assertIn("restart both builds cleanly on `result.frd`", txt)
+        self.assertIn("identical `/cua/bin/at` coordinates", txt)
+        self.assertIn("second framed baseline screenshot", txt)
 
 
 if __name__ == "__main__":

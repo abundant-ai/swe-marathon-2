@@ -197,12 +197,14 @@ def _parse_ppm(data: bytes) -> tuple[int, int, bytes] | None:
     return w, h, data[idx:idx + w * h * 3]
 
 
-def _aa_residual_diff(rgb_a: bytes, rgb_b: bytes, w: int, h: int, thr: int = 26) -> tuple[int, float]:
+def _aa_residual_diff(rgb_a: bytes, rgb_b: bytes, w: int, h: int, thr: int = 26,
+                      max_residual: int | None = None) -> tuple[int, float]:
     """Count pixels differing by > thr that are NOT explained by edge-local 3x3 antialiasing or
     1px subpixel rasterization shift. A differing pixel cand(x, y) is AA-explained iff it lies
     within [min_3x3(ref)-thr, max_3x3(ref)+thr] per channel AND either ref(x, y) lies within
     [min_3x3(cand)-thr, max_3x3(cand)+thr] or cand itself has genuine local 3x3 contrast (>=24),
-    so flat-erased 1px lines still count as diffs while Gaussian/AA blur passes cleanly."""
+    so flat-erased 1px lines still count as diffs while Gaussian/AA blur passes cleanly.
+    When max_residual is set, aborts early once residual exceeds max_residual."""
     stride = w * 3
     residual = 0
     for yy in range(h):
@@ -268,6 +270,8 @@ def _aa_residual_diff(rgb_a: bytes, rgb_b: bytes, w: int, h: int, thr: int = 26)
                 if b_in_a or a_contrast:
                     continue
             residual += 1
+            if max_residual is not None and residual > max_residual:
+                return residual, residual / max(1, w * h)
     return residual, residual / max(1, w * h)
 
 
@@ -636,7 +640,7 @@ def run_imgcmp(args: list[str], cwd: str, td: str, roots: tuple[str, ...]) -> tu
                 if r.returncode != 0 or not Path(td, dst_name).is_file():
                     return 1, f"PIXEL_FAIL: {src_rel} PostScript failed to render\n"
             img_a, img_b = "a.png", "b.png"
-        id_fmt = "%m %w %h %T\n" if suf_a == ".gif" else "%m %w %h\n"
+        id_fmt = "%m %W %H %w %h %T\n" if suf_a == ".gif" else "%m %w %h\n"
         dims: list[tuple[str, int, int, int, list[tuple[int, int]], list[str]]] = []
         for label, rel in ((rel_a, img_a), (rel_b, img_b)):
             r = subprocess.run(
@@ -652,11 +656,19 @@ def run_imgcmp(args: list[str], cwd: str, td: str, roots: tuple[str, ...]) -> tu
             fmt0 = ""
             for ln in lines:
                 parts = ln.split()
-                if len(parts) < 3:
-                    return 1, f"PIXEL_FAIL: {label} unreadable geometry\n"
-                fmt0 = fmt0 or parts[0]
-                frame_dims.append((int(parts[1]), int(parts[2])))
-                delays.append(parts[3] if len(parts) > 3 else "0")
+                if suf_a == ".gif":
+                    if len(parts) < 5:
+                        return 1, f"PIXEL_FAIL: {label} unreadable geometry\n"
+                    fmt0 = fmt0 or parts[0]
+                    pw, ph, fw, fh = int(parts[1]), int(parts[2]), int(parts[3]), int(parts[4])
+                    frame_dims.append((pw if pw > 0 else fw, ph if ph > 0 else fh))
+                    delays.append(parts[5] if len(parts) > 5 else "0")
+                else:
+                    if len(parts) < 3:
+                        return 1, f"PIXEL_FAIL: {label} unreadable geometry\n"
+                    fmt0 = fmt0 or parts[0]
+                    frame_dims.append((int(parts[1]), int(parts[2])))
+                    delays.append("0")
             dims.append((fmt0, frame_dims[0][0], frame_dims[0][1], len(lines), frame_dims, delays))
         (fmt_a, wa, ha, frames_a, fdims_a, delays_a), (fmt_b, wb, hb, frames_b, fdims_b, delays_b) = dims
         if frames_a != frames_b:
@@ -674,12 +686,28 @@ def run_imgcmp(args: list[str], cwd: str, td: str, roots: tuple[str, ...]) -> tu
                 return 1, "PIXEL_FAIL: GIF metadata unreadable\n"
             if la != lb:
                 return 1, f"PIXEL_DIFF: GIF loop count {la} != {lb}\n"
+        cmp_a, cmp_b, cmp_coder = img_a, img_b, coder
+        if suf_a == ".gif":
+            # Coalesce GIFs onto their logical canvas so frame offsets, disposal methods,
+            # and transparency are faithfully compared as displayed playback frames.
+            for src_rel, dst_name, label in (
+                (img_a, "a_coal.miff", rel_a),
+                (img_b, "b_coal.miff", rel_b),
+            ):
+                rc_c = subprocess.run(
+                    ["convert", f"gif:{src_rel}", "-coalesce", f"miff:{dst_name}"],
+                    check=False, cwd=td, capture_output=True, text=True, timeout=60, env=env,
+                )
+                if rc_c.returncode != 0 or not Path(td, dst_name).is_file():
+                    return 1, f"PIXEL_FAIL: {label} GIF coalesce failed\n"
+            cmp_a, cmp_b, cmp_coder = "a_coal.miff", "b_coal.miff", "miff"
         worst_px, worst_frac, worst_idx = 0.0, 0.0, 0
         frame_fracs: list[tuple[int, float, float]] = []
         for idx in range(frames_a):
             fw, fh = fdims_a[idx]
             r = subprocess.run(
-                ["compare", "-metric", "AE", "-fuzz", IMG_FUZZ, f"{coder}:{img_a}[{idx}]", f"{coder}:{img_b}[{idx}]", "null:"],
+                ["compare", "-metric", "AE", "-fuzz", IMG_FUZZ,
+                 f"{cmp_coder}:{cmp_a}[{idx}]", f"{cmp_coder}:{cmp_b}[{idx}]", "null:"],
                 check=False, cwd=td, capture_output=True, text=True, timeout=60, env=env,
             )
             tok = (r.stderr or "").strip().split()
@@ -694,8 +722,9 @@ def run_imgcmp(args: list[str], cwd: str, td: str, roots: tuple[str, ...]) -> tu
     except subprocess.TimeoutExpired:
         return 1, "PIXEL_FAIL: timed out\n"
     cached_ppms: list[tuple[int, int, bytes]] | None = None
-    if worst_frac > IMG_TOL and worst_frac <= 0.15:
-        # Edge-local 3x3 antialiasing / 1px subpixel shift fallback before rejecting globally.
+    if worst_frac > IMG_TOL:
+        # Bounded edge-local 3x3 antialiasing / 1px subpixel shift residual check (handles dense
+        # antialiased linework whose raw AE diff exceeds 15% without a fixed raw-diff cutoff).
         aa_worst_px, aa_worst_frac, aa_worst_idx = 0.0, 0.0, 0
         aa_ok = True
         for idx, diff_px, frac in frame_fracs:
@@ -703,14 +732,15 @@ def run_imgcmp(args: list[str], cwd: str, td: str, roots: tuple[str, ...]) -> tu
                 if frac > aa_worst_frac:
                     aa_worst_px, aa_worst_frac, aa_worst_idx = diff_px, frac, idx
                 continue
-            pa = _decode_frame_ppm(img_a, coder, idx, td, env)
-            pb = _decode_frame_ppm(img_b, coder, idx, td, env)
+            pa = _decode_frame_ppm(cmp_a, cmp_coder, idx, td, env)
+            pb = _decode_frame_ppm(cmp_b, cmp_coder, idx, td, env)
             if pa is None or pb is None or pa[:2] != pb[:2]:
                 aa_ok = False
                 break
             if frames_a == 1 and idx == 0:
                 cached_ppms = [pa, pb]
-            res_px, res_frac = _aa_residual_diff(pa[2], pb[2], pa[0], pa[1], thr=26)
+            max_res = int(IMG_TOL * pa[0] * pa[1])
+            res_px, res_frac = _aa_residual_diff(pa[2], pb[2], pa[0], pa[1], thr=26, max_residual=max_res)
             if res_frac > aa_worst_frac:
                 aa_worst_px, aa_worst_frac, aa_worst_idx = float(res_px), res_frac, idx
             if res_frac > IMG_TOL:
@@ -724,7 +754,7 @@ def run_imgcmp(args: list[str], cwd: str, td: str, roots: tuple[str, ...]) -> tu
             f"PIXEL_DIFF: {fmt_a} {wa}x{ha}{tag} {int(worst_px)} px differ ({worst_frac:.2%}, fuzz={IMG_FUZZ}, tol={IMG_TOL:.0%})\n"
         )
     if frames_a == 1:
-        ann_err = _bottom_annotation_check(img_a, img_b, coder, wa, ha, td, env, ppms=cached_ppms)
+        ann_err = _bottom_annotation_check(cmp_a, cmp_b, cmp_coder, wa, ha, td, env, ppms=cached_ppms)
         if ann_err:
             return 1, f"PIXEL_DIFF: {fmt_a} {wa}x{ha} {ann_err}\n"
     tag = f" ({frames_a} frames)" if frames_a > 1 else ""
@@ -907,27 +937,195 @@ def _fbd_line_key(line: str) -> tuple[str, ...]:
     return tuple(toks)
 
 
-def _fbd_lines_match(la: str, lb: str) -> bool:
+def _fbd_lines_match(la: str, lb: str, pnt_tols: tuple[float, float, float] | None = None) -> bool:
     if la == lb:
         return True
     ta, tb = la.split(), lb.split()
     if len(ta) != len(tb):
         return False
-    is_pnt = ta[0].lower() in ("pnt", "valu")
+    head = ta[0].lower()
+    is_pnt = head == "pnt"
+    is_valu = head == "valu"
     for idx, (xa, xb) in enumerate(zip(ta, tb)):
         if xa == xb:
             continue
         if idx == 0 and xa.lower() == xb.lower():
             continue
-        if (
-            _REAL_RE.match(xa)
-            and _REAL_RE.match(xb)
-            and (is_pnt and idx >= 2 or not (_INT_RE.match(xa) and _INT_RE.match(xb)))
-            and _floats_close(_to_float(xa), _to_float(xb))
-        ):
-            continue
+        if _REAL_RE.match(xa) and _REAL_RE.match(xb):
+            if is_pnt and 2 <= idx <= 4 and pnt_tols is not None:
+                va, vb = _to_float(xa), _to_float(xb)
+                if math.isfinite(va) and math.isfinite(vb) and abs(va - vb) <= pnt_tols[idx - 2]:
+                    continue
+                return False
+            if (is_pnt or is_valu) and idx >= 2 or not (_INT_RE.match(xa) and _INT_RE.match(xb)):
+                if _floats_close(_to_float(xa), _to_float(xb)):
+                    continue
         return False
     return True
+
+
+def _token_half_ulp_coord(tok: str) -> float:
+    """Printed rounding half-ULP for a coordinate token (0.0 for exact integer tokens)."""
+    s = tok.strip().lstrip("+-").replace("D", "E").replace("d", "e")
+    if "." not in s and "e" not in s:
+        return 0.0
+    return _token_half_ulp(tok)
+
+
+def _parse_fbd_geom(text: str):
+    """Parse FBD valu/pnt coordinates, line segments, and 3/4-line surf/gsur loops."""
+    valus: dict[str, float] = {}
+    pnts: dict[str, tuple[float, float, float]] = {}
+    pnt_ulps: dict[str, tuple[float, float, float]] = {}
+    all_pts: list[tuple[float, float, float]] = []
+    all_ulps: list[tuple[float, float, float]] = []
+    line_defs: list[tuple[str, str, str, tuple[float, float, float], tuple[float, float, float],
+                          tuple[float, float, float], tuple[float, float, float]]] = []
+    line_map: dict[str, tuple[str, str]] = {}
+    surf_loops: list[tuple[str, list[str], list[tuple[float, float, float]], list[tuple[float, float, float]]]] = []
+
+    def _resolve(tok: str) -> tuple[float | None, float]:
+        if _REAL_RE.match(tok):
+            return _to_float(tok), _token_half_ulp_coord(tok)
+        v = valus.get(tok)
+        return (v, 0.0) if v is not None else (None, 0.0)
+
+    def _chain(edges: list[tuple[str, str]]) -> list[str] | None:
+        if len(edges) not in (3, 4):
+            return None
+        rem = list(edges)
+        u0, v0 = rem.pop(0)
+        chain = [u0, v0]
+        while rem:
+            cur = chain[-1]
+            nxt = None
+            for idx, (a, b) in enumerate(rem):
+                if a == cur:
+                    chain.append(b)
+                    nxt = idx
+                    break
+                if b == cur:
+                    chain.append(a)
+                    nxt = idx
+                    break
+            if nxt is None:
+                return None
+            rem.pop(nxt)
+        if chain[-1] != chain[0]:
+            return None
+        verts = chain[:-1]
+        return verts if len(set(verts)) == len(edges) else None
+
+    for raw in _split_lines(text):
+        s = re.sub(r"\s+", " ", raw.strip())
+        if not s or s.startswith("#"):
+            continue
+        toks = s.split(" ")
+        head = toks[0].lower()
+        if head == "valu" and len(toks) >= 3 and _REAL_RE.match(toks[2]):
+            valus[toks[1]] = _to_float(toks[2])
+        elif head == "pnt" and len(toks) >= 5:
+            vx, ux = _resolve(toks[2])
+            vy, uy = _resolve(toks[3])
+            vz, uz = _resolve(toks[4])
+            if vx is not None and vy is not None and vz is not None:
+                pt = (vx, vy, vz)
+                ul = (ux, uy, uz)
+                pnts[toks[1]] = pt
+                pnt_ulps[toks[1]] = ul
+                all_pts.append(pt)
+                all_ulps.append(ul)
+        elif head == "line" and len(toks) >= 4:
+            p1, p2 = toks[2], toks[3]
+            if p1 in pnts and p2 in pnts:
+                line_map[toks[1]] = (p1, p2)
+                line_defs.append((toks[1], p1, p2, pnts[p1], pnts[p2], pnt_ulps[p1], pnt_ulps[p2]))
+        elif head in ("surf", "gsur") and len(toks) >= 5:
+            start = 4 if head == "gsur" else 2
+            lrefs = [line_map[t] for t in toks[start:] if t in line_map]
+            verts = _chain(lrefs)
+            if verts is not None and all(v in pnts for v in verts):
+                surf_loops.append((toks[1], verts, [pnts[v] for v in verts], [pnt_ulps[v] for v in verts]))
+    return pnts, pnt_ulps, all_pts, all_ulps, line_defs, surf_loops
+
+
+def _fbd_coord_tols(text: str) -> tuple[float, float, float] | None:
+    """Compute extent-based per-axis coordinate tolerances from ref .fbd pnt records."""
+    _pnts, _ulps, all_pts, all_ulps, _lines, _surfs = _parse_fbd_geom(text)
+    if len(all_pts) < 2:
+        return None
+    xs = [p[0] for p in all_pts]
+    ys = [p[1] for p in all_pts]
+    zs = [p[2] for p in all_pts]
+    spans = (max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs))
+    bbox_span = max(spans)
+    if bbox_span <= 1e-10:
+        return None
+    max_ulps = (
+        max(u[0] for u in all_ulps),
+        max(u[1] for u in all_ulps),
+        max(u[2] for u in all_ulps),
+    )
+    return (
+        max(1e-3 * spans[0], 1e-4 * bbox_span, min(5.0 * max_ulps[0], 0.05 * bbox_span), 1e-9),
+        max(1e-3 * spans[1], 1e-4 * bbox_span, min(5.0 * max_ulps[1], 0.05 * bbox_span), 1e-9),
+        max(1e-3 * spans[2], 1e-4 * bbox_span, min(5.0 * max_ulps[2], 0.05 * bbox_span), 1e-9),
+    )
+
+
+def _check_fbd_elements_geometry(text_a: str, text_b: str) -> str | None:
+    """Reject collapsed FBD line segments or zero-area surface loops relative to ref."""
+    pnts_a, _ua, _apa, _aua, _la, _sa = _parse_fbd_geom(text_a)
+    _pnts_b, _ub, _apb, _aub, lines_b, surfs_b = _parse_fbd_geom(text_b)
+    for lname, p1, p2, g1, g2, u1, u2 in lines_b:
+        if p1 not in pnts_a or p2 not in pnts_a:
+            continue
+        c1, c2 = pnts_a[p1], pnts_a[p2]
+        dx_g, dy_g, dz_g = g2[0] - g1[0], g2[1] - g1[1], g2[2] - g1[2]
+        dg = math.sqrt(dx_g * dx_g + dy_g * dy_g + dz_g * dz_g)
+        if dg == 0.0:
+            continue
+        dc = math.sqrt((c2[0] - c1[0]) ** 2 + (c2[1] - c1[1]) ** 2 + (c2[2] - c1[2]) ** 2)
+        if dc == 0.0:
+            return f"line '{lname}' collapsed distinct endpoints ({p1}, {p2}) to identical coordinates"
+        e1 = (max(u1[0], 1e-15 * max(1.0, abs(g1[0]))), max(u1[1], 1e-15 * max(1.0, abs(g1[1]))), max(u1[2], 1e-15 * max(1.0, abs(g1[2]))))
+        e2 = (max(u2[0], 1e-15 * max(1.0, abs(g2[0]))), max(u2[1], 1e-15 * max(1.0, abs(g2[1]))), max(u2[2], 1e-15 * max(1.0, abs(g2[2]))))
+        edge_eps = ((e1[0] + e2[0]) * abs(dx_g) + (e1[1] + e2[1]) * abs(dy_g) + (e1[2] + e2[2]) * abs(dz_g)) / dg
+        if dg > max(2.0 * edge_eps, 1e-12) and dc < 0.5 * dg:
+            return f"line '{lname}' collapsed length ({dc:.6g} vs ref {dg:.6g})"
+    for sname, verts, gp, gu in surfs_b:
+        if not all(v in pnts_a for v in verts):
+            continue
+        cp = [pnts_a[v] for v in verts]
+        eps = [
+            (
+                max(gu[i][0], 1e-15 * max(1.0, abs(gp[i][0]))),
+                max(gu[i][1], 1e-15 * max(1.0, abs(gp[i][1]))),
+                max(gu[i][2], 1e-15 * max(1.0, abs(gp[i][2]))),
+            )
+            for i in range(len(verts))
+        ]
+        tris = ((0, 1, 2),) if len(verts) == 3 else ((0, 1, 2), (0, 2, 3))
+        ag = [0.0, 0.0, 0.0]
+        ac = [0.0, 0.0, 0.0]
+        a_noise = 0.0
+        for i0, i1, i2 in tris:
+            tg, ng = _tri_area2_and_noise(gp[i0], gp[i1], gp[i2], eps[i0], eps[i1], eps[i2])
+            tc, _ = _tri_area2_and_noise(cp[i0], cp[i1], cp[i2], eps[i0], eps[i1], eps[i2])
+            for k in range(3):
+                ag[k] += tg[k]
+                ac[k] += tc[k]
+            a_noise += ng
+        mag_g = math.sqrt(ag[0] ** 2 + ag[1] ** 2 + ag[2] ** 2)
+        a_floor = max(a_noise, 1e-15 * max(mag_g, 1.0))
+        if mag_g > 2.0 * a_floor:
+            dot = ag[0] * ac[0] + ag[1] * ac[1] + ag[2] * ac[2]
+            if dot <= 0.0:
+                return f"surface '{sname}' flattened or reversed orientation"
+            diff_mag = math.sqrt((ac[0] - ag[0]) ** 2 + (ac[1] - ag[1]) ** 2 + (ac[2] - ag[2]) ** 2)
+            if diff_mag > max(0.5 * mag_g, 10.0 * a_floor):
+                return f"surface '{sname}' area/normal distorted"
+    return None
 
 
 _FBD_DEF_NAMESPACE = {
@@ -1029,14 +1227,19 @@ def _compare_fbd(text_a: str, text_b: str) -> tuple[int, str]:
     ba, bb = split_blocks(text_a), split_blocks(text_b)
     if len(ba) != len(bb):
         return 1, f"DIFF: fbd command structure differs ({len(ba)} blocks vs {len(bb)})\n"
+    pnt_tols = _fbd_coord_tols(text_b)
+
+    def _line_eq(la: str, lb: str) -> bool:
+        return _fbd_lines_match(la, lb, pnt_tols=pnt_tols)
+
     for idx, ((ka, va), (kb, vb)) in enumerate(zip(ba, bb), 1):
         if ka != kb:
             return 1, f"DIFF: block {idx} kind {ka} != {kb}\n"
         if ka == "cmd":
-            if not _fbd_lines_match(str(va), str(vb)):
+            if not _line_eq(str(va), str(vb)):
                 return 1, f"DIFF: command block {idx}: '{va}' != '{vb}'\n"
         else:
-            ok, only_a, only_b = _match_record_bags(list(va), list(vb), _fbd_line_key, _fbd_lines_match)
+            ok, only_a, only_b = _match_record_bags(list(va), list(vb), _fbd_line_key, _line_eq)
             if not ok:
                 return 1, f"DIFF: entity block {idx} differs; sub_only={only_a} ref_only={only_b}\n"
             # Preserve relative order among repeated definitions of the same (namespace, name)
@@ -1057,13 +1260,16 @@ def _compare_fbd(text_a: str, text_b: str) -> tuple[int, str]:
                 if len(seq_b) > 1:
                     seq_a = ga_defs.get(key, [])
                     if len(seq_a) != len(seq_b) or not all(
-                        _fbd_lines_match(la, lb) for la, lb in zip(seq_a, seq_b)
+                        _line_eq(la, lb) for la, lb in zip(seq_a, seq_b)
                     ):
                         return 1, f"DIFF: repeated definition order differs for {key[0]} '{key[1]}'\n"
     if _fbd_dependency_violation(text_b) is None:
         dep_err = _fbd_dependency_violation(text_a)
         if dep_err:
             return 1, f"DIFF: fbd dependency order: {dep_err}\n"
+    geom_err = _check_fbd_elements_geometry(text_a, text_b)
+    if geom_err:
+        return 1, f"DIFF: fbd geometry error: {geom_err}\n"
     return 0, f"MATCH: equivalent fbd records (reordered within independent blocks, {len(ba)} blocks)\n"
 
 
@@ -1124,7 +1330,7 @@ def _parse_abq_nodes_elems(sections: list[tuple[str, list[str]]]):
                             ok = False
                             break
                         coords[k] = _to_float(parts[k + 1])
-                        ulps[k] = _token_half_ulp(parts[k + 1])
+                        ulps[k] = _token_half_ulp_coord(parts[k + 1])
                 if ok:
                     nodes[nid] = (coords[0], coords[1], coords[2])
                     node_ulps[nid] = (ulps[0], ulps[1], ulps[2])
@@ -1462,10 +1668,11 @@ def _node_coord_tols(sections: list[tuple[str, list[str]]]) -> tuple[float, floa
         max(u[1] for u in ulps.values()),
         max(u[2] for u in ulps.values()),
     )
+    ulp_cap = 0.05 * bbox_span if bbox_span > 1e-10 else float("inf")
     return (
-        max(1e-5 * spans[0], 1e-6 * bbox_span, 5.0 * max_ulps[0], 1e-9),
-        max(1e-5 * spans[1], 1e-6 * bbox_span, 5.0 * max_ulps[1], 1e-9),
-        max(1e-5 * spans[2], 1e-6 * bbox_span, 5.0 * max_ulps[2], 1e-9),
+        max(1e-5 * spans[0], 1e-6 * bbox_span, min(5.0 * max_ulps[0], ulp_cap), 1e-9),
+        max(1e-5 * spans[1], 1e-6 * bbox_span, min(5.0 * max_ulps[1], ulp_cap), 1e-9),
+        max(1e-5 * spans[2], 1e-6 * bbox_span, min(5.0 * max_ulps[2], ulp_cap), 1e-9),
     )
 
 
