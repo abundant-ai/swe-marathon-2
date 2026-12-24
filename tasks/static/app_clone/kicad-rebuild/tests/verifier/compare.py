@@ -118,13 +118,32 @@ def compare_plot_pages(expected_pages, got: str, rel: str) -> str | None:
     return render.compare_pages(expected_pages, got, plot_kind(rel))
 
 
-def _text(data: bytes, rel: str, root: str, home: str | None) -> str | None:
+def kicad_sexpr_kind_bytes(rel: str, data: bytes) -> str | None:
+    """Classify a recorded output blob as a KiCad board ('pcb'), schematic/footprint
+    ('sexpr'), or None without decoding the whole file."""
+    head = data[:1024].lstrip(b" \t\r\n\xef\xbb\xbf")[:16]
+    if head.startswith(b"(kicad_pcb"):
+        return "pcb"
+    if rel.endswith((".kicad_mod", ".kicad_pcb", ".kicad_sch")) or head.startswith(
+        (b"(kicad_sch", b"(footprint", b"(module")
+    ):
+        return "sexpr"
+    return None
+
+
+def _text(
+    data: bytes,
+    rel: str,
+    root: str,
+    home: str | None,
+    shared_ids: dict[str, str] | None = None,
+) -> str | None:
     """The normalised, canonical text of a file, or None if it is not UTF-8 text."""
     try:
         t = data.decode("utf-8")
     except UnicodeDecodeError:
         return None
-    return canonical(rel, normalise(t, root, home))
+    return canonical(rel, normalise(t, root, home), shared_ids=shared_ids)
 
 
 def _compare_bytes(
@@ -135,15 +154,21 @@ def _compare_bytes(
     got_root: str,
     exp_home: str | None,
     got_home: str | None,
+    exp_ids: dict[str, str] | None = None,
+    got_ids: dict[str, str] | None = None,
 ) -> str | None:
-    if eb == gb:
+    if eb == gb and exp_ids is None and got_ids is None:
         return None
-    et = _text(eb, rel, exp_root, exp_home)
-    if et is None:
-        return "content differs"
-    gt = _text(gb, rel, got_root, got_home)
-    if gt is None:
+    try:
+        edec = eb.decode("utf-8")
+    except UnicodeDecodeError:
+        return None if eb == gb else "content differs"
+    try:
+        gdec = gb.decode("utf-8")
+    except UnicodeDecodeError:
         return "not text"
+    et = canonical(rel, normalise(edec, exp_root, exp_home), shared_ids=exp_ids)
+    gt = canonical(rel, normalise(gdec, got_root, got_home), shared_ids=got_ids)
     ext = _ext(rel)
     if ext == ".stl":
         return models.compare_ascii_stl(et, gt)
@@ -158,7 +183,7 @@ def _compare_bytes(
             pass
         else:
             try:  # a duplicate key would vanish in the canonical form
-                json.loads(gb.decode("utf-8"), object_pairs_hook=_unique)
+                json.loads(gdec, object_pairs_hook=_unique)
             except ValueError:
                 return "not valid JSON (or a key given twice)"
             return compare_json(et, gt)
@@ -168,7 +193,14 @@ def _compare_bytes(
     return d
 
 
-def _binary(eb: bytes, gb: bytes, rel: str, roots) -> str | None:
+def _binary(
+    eb: bytes,
+    gb: bytes,
+    rel: str,
+    roots,
+    exp_ids: dict[str, str] | None = None,
+    got_ids: dict[str, str] | None = None,
+) -> str | None:
     """Formats compared otherwise than as text: rendered images, GLB, compressed STEP, binary
     STL and PLY, and 3D PDF (which is not plotted, so not rendered). None if `rel` is none of
     these or they match; else the first difference."""
@@ -195,7 +227,7 @@ def _binary(eb: bytes, gb: bytes, rel: str, roots) -> str | None:
         b"format ascii" not in eb[:256] or _text(eb, rel, roots[0], roots[2]) is None
     ):
         return models.compare_binary_ply(eb, gb)
-    return _compare_bytes(eb, gb, rel, *roots)
+    return _compare_bytes(eb, gb, rel, *roots, exp_ids=exp_ids, got_ids=got_ids)
 
 
 def _is_archive(rel: str) -> bool:
@@ -289,7 +321,14 @@ def _compare_zip(eb: bytes, gb: bytes, roots, rel: str = ".zip") -> str | None:
         return "content differs" if eb != gb else None
     if sorted(e) != sorted(g):
         return f"members {sorted(e)[:6]} expected, got {sorted(g)[:6]}"
-    for name in sorted(e):
+    kinds = {name: kicad_sexpr_kind_bytes(name, e[name]) for name in e}
+    use_shared = sum(1 for k in kinds.values() if k is not None) >= 2
+    exp_ids: dict[str, str] | None = {} if use_shared else None
+    got_ids: dict[str, str] | None = {} if use_shared else None
+    names_ordered = [n for n in sorted(e) if kinds[n] != "pcb"] + [
+        n for n in sorted(e) if kinds[n] == "pcb"
+    ]
+    for name in names_ordered:
         kind = plot_kind(name)
         if kind and e[name] != g[name]:
             with tempfile.TemporaryDirectory() as d:
@@ -307,13 +346,27 @@ def _compare_zip(eb: bytes, gb: bytes, roots, rel: str = ".zip") -> str | None:
                     ) from err
                 diff = render.compare_pages(want, pg, kind)
         else:
-            diff = _compare_bytes(e[name], g[name], name, *roots)
+            share = use_shared and kinds[name] is not None
+            diff = _compare_bytes(
+                e[name],
+                g[name],
+                name,
+                *roots,
+                exp_ids=exp_ids if share else None,
+                got_ids=got_ids if share else None,
+            )
         if diff:
             return f"{name}: {diff}"
     return None
 
 
-def canonical_bytes(data: bytes, rel: str, root: str, home: str | None = None) -> bytes:
+def canonical_bytes(
+    data: bytes,
+    rel: str,
+    root: str,
+    home: str | None = None,
+    shared_ids: dict[str, str] | None = None,
+) -> bytes:
     """What the comparison sees of a file: for telling whether two runs' files would compare
     equal (zip members are taken one by one)."""
     if _is_archive(rel):
@@ -338,7 +391,7 @@ def canonical_bytes(data: bytes, rel: str, root: str, home: str | None = None) -
             )
         except ValueError:
             return data
-    t = _text(data, rel, root, home)
+    t = _text(data, rel, root, home, shared_ids=shared_ids)
     if t is not None and ext in STEP:
         g = models.step_graph(t)
         if g is not None:
@@ -385,6 +438,9 @@ def compare_file(
     got_root: str,
     exp_home: str | None = None,
     got_home: str | None = None,
+    *,
+    exp_ids: dict[str, str] | None = None,
+    got_ids: dict[str, str] | None = None,
 ) -> str | None:
     """None if the file at `got` matches the recorded content `expected`, else the first
     difference. Any UTF-8 file is compared as text after normalising paths and dates with each
@@ -394,12 +450,12 @@ def compare_file(
     gb, err = _read_candidate_bytes(got)
     if err is not None:
         return err
-    if expected == gb:
+    if expected == gb and exp_ids is None and got_ids is None:
         return None
     roots = (exp_root, got_root, exp_home, got_home)
     if _is_archive(rel):
         return _compare_zip(expected, gb, roots, rel)
-    return _binary(expected, gb, rel, roots)
+    return _binary(expected, gb, rel, roots, exp_ids=exp_ids, got_ids=got_ids)
 
 
 # KiCad's warning that another instance holds a project's lock file, on stderr.
@@ -728,6 +784,7 @@ _MAX_GROUP_DEPTH = 32
 
 def _canonical_board_items_for_invariants(
     text: str,
+    shared_ids: dict[str, str] | None = None,
 ) -> list[tuple[str, object]] | None:
     """Return `(skeleton_key, payload)` for every top-level item of a `.kicad_pcb` with UUIDs
     and teardrop priorities masked, group member hashes computed over coordinate-masked
@@ -749,7 +806,7 @@ def _canonical_board_items_for_invariants(
     member_descs: dict[str, tuple[str, object]] = {}
     for r in raw_items:
         if r.startswith(_FP_PREFIXES):
-            fp_desc = _footprint_descriptor(_masked(r, uuid_counts))
+            fp_desc = _footprint_descriptor(_masked(r, uuid_counts, shared_ids))
             if fp_desc is None:
                 return None
             fp_key, fp_data = fp_desc
@@ -773,7 +830,7 @@ def _canonical_board_items_for_invariants(
                 sid = _own_id(sub)
                 if sid:
                     s_skel, s_coords = _extract_coord_skeleton(
-                        _masked(sub, uuid_counts)
+                        _masked(sub, uuid_counts, shared_ids)
                     )
                     names[sid] = hashlib.sha1(s_skel.encode()).hexdigest()[:12]
                     sub_tag = "sub_arc:" if _is_arc_skeleton(s_skel) else "sub:"
@@ -789,7 +846,9 @@ def _canonical_board_items_for_invariants(
                     if r.startswith("(zone") and "(teardrop" in r
                     else r
                 )
-                skel, coords = _extract_coord_skeleton(_masked(item_r, uuid_counts))
+                skel, coords = _extract_coord_skeleton(
+                    _masked(item_r, uuid_counts, shared_ids)
+                )
                 names[iid] = hashlib.sha1(skel.encode()).hexdigest()[:12]
                 member_descs[iid] = ("item:" + skel, coords)
 
@@ -800,14 +859,18 @@ def _canonical_board_items_for_invariants(
         kids,
         names,
         lambda resolved: hashlib.sha1(
-            _extract_coord_skeleton(_masked(resolved, uuid_counts))[0].encode()
+            _extract_coord_skeleton(_masked(resolved, uuid_counts, shared_ids))[
+                0
+            ].encode()
         ).hexdigest()[:12],
     )
 
     group_by_id: dict[str, tuple[str, str, tuple[float, ...]]] = {}
     group_info_by_idx: dict[int, tuple[str, tuple[float, ...], str | None]] = {}
     for idx, r in groups:
-        g_skel, g_coords = _extract_coord_skeleton(_masked(kids[idx], uuid_counts))
+        g_skel, g_coords = _extract_coord_skeleton(
+            _masked(kids[idx], uuid_counts, shared_ids)
+        )
         gid = _own_id(r)
         group_info_by_idx[idx] = (g_skel, g_coords, gid)
         if gid:
@@ -857,7 +920,7 @@ def _canonical_board_items_for_invariants(
             continue
         if k.startswith("(zone") and "(teardrop" in k:
             k = re.sub(r"\(priority \d+\)", "(priority <N>)", k)
-        masked = _masked(k, uuid_counts)
+        masked = _masked(k, uuid_counts, shared_ids)
         if masked.startswith(_FP_PREFIXES):
             fp_desc = _footprint_descriptor(masked)
             if fp_desc is None:
@@ -1034,12 +1097,18 @@ def _match_groups(exp_grps: list, got_grps: list) -> bool:
     return _bipartite_match(adj, len(got_grps))
 
 
-def compare_board_invariants(expected: str, got: str) -> str | None:
+def compare_board_invariants(
+    expected: str,
+    got: str,
+    *,
+    exp_ids: dict[str, str] | None = None,
+    got_ids: dict[str, str] | None = None,
+) -> str | None:
     """Compare a KiCad PCB preserving full board structure (footprints with pads, track
     widths, layers, nets, vias, zones, groups, properties) while allowing `_EASYEDA_COORD_TOL`
     jitter only on coordinate tuples `(at|start|end|mid|xy|center)`."""
-    ei = _canonical_board_items_for_invariants(expected)
-    gi = _canonical_board_items_for_invariants(got)
+    ei = _canonical_board_items_for_invariants(expected, shared_ids=exp_ids)
+    gi = _canonical_board_items_for_invariants(got, shared_ids=got_ids)
     if ei is None:
         return "content differs"
     if gi is None:
@@ -1237,25 +1306,28 @@ def compare_invariant_file(
     got_root: str,
     exp_home: str | None = None,
     got_home: str | None = None,
+    *,
+    exp_ids: dict[str, str] | None = None,
+    got_ids: dict[str, str] | None = None,
 ) -> str | None:
     """Compare observable semantic invariants for outputs whose exact coordinates vary across
     KiCad runs (such as EasyEDA Standard imports)."""
     gb, err = _read_candidate_bytes(got)
     if err is not None:
         return err
-    if expected == gb:
+    if expected == gb and exp_ids is None and got_ids is None:
         return None
     try:
         et = normalise(expected.decode("utf-8"), exp_root, exp_home)
     except UnicodeDecodeError:
-        return "content differs"
+        return None if expected == gb else "content differs"
     try:
         gt = normalise(gb.decode("utf-8"), got_root, got_home)
     except UnicodeDecodeError:
         return "not text"
     ext = _ext(rel)
     if ext == ".kicad_pcb" or et.lstrip().startswith("(kicad_pcb"):
-        return compare_board_invariants(et, gt)
+        return compare_board_invariants(et, gt, exp_ids=exp_ids, got_ids=got_ids)
     if ext == ".json":
         return compare_report_invariants(et, gt)
     return compare_text(et, gt)

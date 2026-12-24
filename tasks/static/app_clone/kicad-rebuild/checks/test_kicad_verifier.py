@@ -4698,3 +4698,550 @@ def test_build_progress_handoff_streams_entire_file_for_utf8_and_whitespace(
     d_ws_1m.mkdir()
     (d_ws_1m / "PROGRESS.md").write_bytes(b" " * (1 << 20) + b"x")
     assert TB._check_progress_handoff(d_ws_1m) is None
+
+
+def _store_blob(files_dir: Path, data: bytes) -> str:
+    h = hashlib.sha256(data).hexdigest()
+    dst = files_dir / h[:2] / f"{h}.gz"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_bytes(gzip.compress(data, mtime=0))
+    return h
+
+
+def test_stable_checks_retained_during_load_replay_and_harvest(tmp_path: Path):
+    ds = tmp_path / "ds"
+    files_dir = ds / "files"
+    (ds / "records").mkdir(parents=True)
+    files_dir.mkdir(parents=True)
+
+    changed_bytes = b"changed-content\n"
+    unchanged_bytes = b"unchanged-content\n"
+    h_changed = _store_blob(files_dir, changed_bytes)
+    h_unchanged = _store_blob(files_dir, unchanged_bytes)
+
+    rec_data = {
+        "id": "e00001",
+        "family": "sch-upgrade",
+        "argv": ["sch", "upgrade", "top.kicad_sch"],
+        "root": "/rec/p",
+        "home": "/rec/home",
+        "input": {},
+        "output": {
+            "out/changed.txt": h_changed,
+            "out/unchanged.txt": h_unchanged,
+        },
+        "removed": [],
+        "exit": 0,
+        "stdout": "",
+        "stderr": "",
+        "seconds": 0.2,
+    }
+    (ds / "records" / "e00001.json").write_text(json.dumps(rec_data))
+    # Simulate an old-harvest tests.jsonl entry where record.py dropped exit/stderr/unchanged
+    # file and marked stdout unstable.
+    (ds / "tests.jsonl").write_text(
+        json.dumps(
+            {
+                "record": "records/e00001.json",
+                "family": "sch-upgrade",
+                "checks": ["files", "file out/changed.txt"],
+                "unstable": ["stdout"],
+                "seconds": 0.2,
+            }
+        )
+        + "\n"
+    )
+
+    loaded = V.load_tests(ds)
+    assert len(loaded) == 1
+    test = loaded[0]
+    assert set(test.checks) == {
+        "exit",
+        "stderr",
+        "files",
+        "file out/changed.txt",
+        "file out/unchanged.txt",
+    }
+    assert test.unstable == ("stdout",)
+
+    def _make_app(name: str, body: str) -> Path:
+        app = tmp_path / name
+        (app / "bin").mkdir(parents=True)
+        cli = app / "bin" / "kicad-cli"
+        cli.write_text("#!/bin/sh\n" + body)
+        cli.chmod(0o755)
+        return app
+
+    work = tmp_path / "work"
+    work.mkdir()
+
+    # 1. Gold/oracle program: matches all stable checks, even with noisy unstable stdout -> PASSES
+    app_gold = _make_app(
+        "app_gold",
+        "mkdir -p out\n"
+        "printf 'changed-content\\n' > out/changed.txt\n"
+        "printf 'unchanged-content\\n' > out/unchanged.txt\n"
+        "echo 'unstable stdout noise'\n"
+        "exit 0\n",
+    )
+    out_gold = TR.replay(
+        test, str(ds), str(app_gold), None, None, str(work), time.time() + 30
+    )
+    assert all(ok for ok, _ in out_gold.values()), out_gold
+    assert "stdout" not in out_gold
+    assert TR.family_scores(loaded, {test.record: out_gold}) == {"sch-upgrade": (1, 1)}
+
+    # 2. Candidate writes right files but exits non-zero -> MUST FAIL exit (even with old subset Test)
+    subset_test = Test(
+        "records/e00001.json",
+        "sch-upgrade",
+        ("files", "file out/changed.txt"),
+        0.2,
+        unstable=("stdout",),
+    )
+    app_bad_exit = _make_app(
+        "app_bad_exit",
+        "mkdir -p out\n"
+        "printf 'changed-content\\n' > out/changed.txt\n"
+        "printf 'unchanged-content\\n' > out/unchanged.txt\n"
+        "exit 2\n",
+    )
+    out_bad_exit = TR.replay(
+        subset_test,
+        str(ds),
+        str(app_bad_exit),
+        None,
+        None,
+        str(work),
+        time.time() + 30,
+    )
+    assert out_bad_exit["exit"][0] is False
+    assert TR.family_scores((subset_test,), {subset_test.record: out_bad_exit}) == {
+        "sch-upgrade": (0, 1)
+    }
+
+    # 3. Candidate corrupts unchanged edit output file -> MUST FAIL file out/unchanged.txt
+    app_bad_unchanged = _make_app(
+        "app_bad_unchanged",
+        "mkdir -p out\n"
+        "printf 'changed-content\\n' > out/changed.txt\n"
+        "printf 'CORRUPTED\\n' > out/unchanged.txt\n"
+        "exit 0\n",
+    )
+    out_bad_unchanged = TR.replay(
+        subset_test,
+        str(ds),
+        str(app_bad_unchanged),
+        None,
+        None,
+        str(work),
+        time.time() + 30,
+    )
+    assert out_bad_unchanged["file out/unchanged.txt"][0] is False
+    assert TR.family_scores(
+        (subset_test,), {subset_test.record: out_bad_unchanged}
+    ) == {"sch-upgrade": (0, 1)}
+
+    # 4. Candidate prints unexpected stderr when KiCad was silent -> MUST FAIL stderr
+    app_bad_stderr = _make_app(
+        "app_bad_stderr",
+        "mkdir -p out\n"
+        "printf 'changed-content\\n' > out/changed.txt\n"
+        "printf 'unchanged-content\\n' > out/unchanged.txt\n"
+        "echo 'unexpected error' >&2\n"
+        "exit 0\n",
+    )
+    out_bad_stderr = TR.replay(
+        subset_test,
+        str(ds),
+        str(app_bad_stderr),
+        None,
+        None,
+        str(work),
+        time.time() + 30,
+    )
+    assert out_bad_stderr["stderr"][0] is False
+
+    # 5. nop program (exits 0, writes nothing) -> gets 0.0
+    app_nop = _make_app("app_nop", "exit 0\n")
+    out_nop = TR.replay(
+        test, str(ds), str(app_nop), None, None, str(work), time.time() + 30
+    )
+    assert out_nop["files"][0] is False
+    assert out_nop["file out/changed.txt"][0] is False
+    assert TR.family_scores(loaded, {test.record: out_nop}) == {"sch-upgrade": (0, 1)}
+
+    # 6. Verify record.py select_record_checks retains all stable checks (exit + same_as_base)
+    #    when discriminative checks exist, while dropping records with no discriminative check.
+    spec = importlib.util.spec_from_file_location(
+        "harvest_record", TASK_ROOT / "scripts" / "harvest" / "record.py"
+    )
+    assert spec is not None and spec.loader is not None
+    rec_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rec_mod)
+
+    g1 = {
+        "exit": None,
+        "stdout": "diff",
+        "stderr": None,
+        "files": None,
+        "file out/changed.txt": None,
+        "file out/unchanged.txt": None,
+    }
+    g2 = {k: None for k in g1}
+    dm = {
+        "exit": None,
+        "stdout": None,
+        "stderr": None,
+        "files": "out/changed.txt: missing",
+        "file out/changed.txt": "missing",
+        "file out/unchanged.txt": "missing",
+    }
+    kept, unst, disc = rec_mod.select_record_checks(
+        g1, g2, dm, same_as_base={"file out/unchanged.txt"}
+    )
+    assert unst == ["stdout"]
+    assert disc == ["files", "file out/changed.txt"]
+    assert kept == [
+        "exit",
+        "stderr",
+        "files",
+        "file out/changed.txt",
+        "file out/unchanged.txt",
+    ]
+
+    # Record where dummy passes every stable check -> dropped
+    g_noop = {"exit": None, "stdout": None, "stderr": None, "files": None}
+    kept_noop, unst_noop, disc_noop = rec_mod.select_record_checks(
+        g_noop, g_noop, g_noop
+    )
+    assert kept_noop == [] and unst_noop == [] and disc_noop == []
+
+    # Edit run where only unchanged file failed dummy -> dropped
+    dm_same_only = {
+        "exit": None,
+        "stdout": None,
+        "stderr": None,
+        "files": None,
+        "file out/unchanged.txt": "missing",
+    }
+    g_same = {k: None for k in dm_same_only}
+    kept_same, _, disc_same = rec_mod.select_record_checks(
+        g_same, g_same, dm_same_only, same_as_base={"file out/unchanged.txt"}
+    )
+    assert kept_same == [] and disc_same == []
+
+
+def test_cross_file_hierarchical_schematic_and_pcb_uuid_consistency(tmp_path: Path):
+    u_root = "11111111-1111-1111-1111-111111111111"
+    u_sheet_a = "22222222-2222-2222-2222-222222222222"
+    u_sheet_b = "33333333-3333-3333-3333-333333333333"
+    u_child_a = "44444444-4444-4444-4444-444444444444"
+    u_child_b = "55555555-5555-5555-5555-555555555555"
+    u_sym_a = "66666666-6666-6666-6666-666666666666"
+    u_sym_b = "77777777-7777-7777-7777-777777777777"
+    u_fp_a = "88888888-8888-8888-8888-888888888888"
+    u_fp_b = "99999999-9999-9999-9999-999999999999"
+
+    def _parent_sch(root_id: str, sa_id: str, sb_id: str) -> bytes:
+        return (
+            f"(kicad_sch (version 20250114)\n"
+            f'  (uuid "{root_id}")\n'
+            f"  (sheet (at 10 10) (size 20 20)\n"
+            f'    (uuid "{sa_id}")\n'
+            f'    (property "Sheetname" "A")\n'
+            f'    (property "Sheetfile" "child_a.kicad_sch")\n'
+            f'    (instances (project "p" (path "/{root_id}" (page "2"))))\n'
+            f"  )\n"
+            f"  (sheet (at 40 10) (size 20 20)\n"
+            f'    (uuid "{sb_id}")\n'
+            f'    (property "Sheetname" "B")\n'
+            f'    (property "Sheetfile" "child_b.kicad_sch")\n'
+            f'    (instances (project "p" (path "/{root_id}" (page "3"))))\n'
+            f"  )\n"
+            f")\n"
+        ).encode()
+
+    def _child_sch(
+        child_id: str, root_id: str, sheet_id: str, sym_id: str, ref: str
+    ) -> bytes:
+        return (
+            f"(kicad_sch (version 20250114)\n"
+            f'  (uuid "{child_id}")\n'
+            f'  (symbol (lib_id "Device:R") (at 20 20 0)\n'
+            f'    (uuid "{sym_id}")\n'
+            f'    (instances (project "p" (path "/{root_id}/{sheet_id}" (reference "{ref}") (unit 1))))\n'
+            f"  )\n"
+            f")\n"
+        ).encode()
+
+    def _board_pcb(
+        fp_a_id: str,
+        fp_b_id: str,
+        sa_id: str,
+        sb_id: str,
+        sym_a_id: str,
+        sym_b_id: str,
+        *,
+        reverse: bool = False,
+    ) -> bytes:
+        fp1 = (
+            f'  (footprint "R_0603" (layer "F.Cu") (at 10 10)\n'
+            f'    (uuid "{fp_a_id}")\n'
+            f'    (path "/{sa_id}/{sym_a_id}")\n'
+            f"  )\n"
+        )
+        fp2 = (
+            f'  (footprint "R_0603" (layer "F.Cu") (at 30 10)\n'
+            f'    (uuid "{fp_b_id}")\n'
+            f'    (path "/{sb_id}/{sym_b_id}")\n'
+            f"  )\n"
+        )
+        body = (fp2 + fp1) if reverse else (fp1 + fp2)
+        return f"(kicad_pcb\n  (version 20241229)\n{body})\n".encode()
+
+    def _run_check(
+        expected_files: dict[str, bytes],
+        got_files: dict[str, bytes],
+        *,
+        invariants: frozenset[str] = frozenset(),
+        unstable: frozenset[str] = frozenset(),
+    ) -> dict[str, str | None]:
+        files_dir = tmp_path / f"blobs_{time.time_ns()}"
+        files_dir.mkdir()
+        out_hashes = {
+            rel: _store_blob(files_dir, data) for rel, data in expected_files.items()
+        }
+        rec = R.Record(
+            id="hier",
+            family="sch-upgrade",
+            argv=["sch", "upgrade"],
+            root="/rec/p",
+            home="/rec/home",
+            input={},
+            output=out_hashes,
+            removed=[],
+            exit=0,
+            stdout="",
+            stderr="",
+            seconds=0.1,
+            blob=lambda h: str(files_dir / h[:2] / f"{h}.gz"),
+        )
+        run_root = tmp_path / f"run_{time.time_ns()}"
+        run_root.mkdir()
+        for rel, data in got_files.items():
+            dst = run_root / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(data)
+
+        class FakeRun:
+            def __init__(self):
+                self.rec = rec
+                self.root = str(run_root)
+                self.home = str(tmp_path / "home")
+                self.rc = 0
+                self.out = b""
+                self.err = b""
+                self.timed_out = False
+                self.out_truncated = False
+                self.err_truncated = False
+                self.fs_error = None
+                self.before: dict[str, str] = {}
+                self.after = R.tree(str(run_root))
+
+            def written(self):
+                return dict(self.after)
+
+            def removed(self):
+                return []
+
+        return R.check(FakeRun(), invariants=invariants, unstable=unstable)
+
+    exp_multi = {
+        "a_board.kicad_pcb": _board_pcb(
+            u_fp_a, u_fp_b, u_sheet_a, u_sheet_b, u_sym_a, u_sym_b
+        ),
+        "child_a.kicad_sch": _child_sch(u_child_a, u_root, u_sheet_a, u_sym_a, "R1"),
+        "child_b.kicad_sch": _child_sch(u_child_b, u_root, u_sheet_b, u_sym_b, "R2"),
+        "parent.kicad_sch": _parent_sch(u_root, u_sheet_a, u_sheet_b),
+    }
+
+    # Fresh consistent UUIDs across the whole project + reordered footprints in board -> PASSES
+    f_root = "aaaaaaaa-0000-0000-0000-000000000001"
+    f_sa = "aaaaaaaa-0000-0000-0000-000000000002"
+    f_sb = "aaaaaaaa-0000-0000-0000-000000000003"
+    f_ca = "aaaaaaaa-0000-0000-0000-000000000004"
+    f_cb = "aaaaaaaa-0000-0000-0000-000000000005"
+    f_syma = "aaaaaaaa-0000-0000-0000-000000000006"
+    f_symb = "aaaaaaaa-0000-0000-0000-000000000007"
+    f_fpa = "aaaaaaaa-0000-0000-0000-000000000008"
+    f_fpb = "aaaaaaaa-0000-0000-0000-000000000009"
+    got_fresh_ok = {
+        "a_board.kicad_pcb": _board_pcb(
+            f_fpa, f_fpb, f_sa, f_sb, f_syma, f_symb, reverse=True
+        ),
+        "child_a.kicad_sch": _child_sch(f_ca, f_root, f_sa, f_syma, "R1"),
+        "child_b.kicad_sch": _child_sch(f_cb, f_root, f_sb, f_symb, "R2"),
+        "parent.kicad_sch": _parent_sch(f_root, f_sa, f_sb),
+    }
+    res_ok = _run_check(exp_multi, got_fresh_ok)
+    assert all(v is None for v in res_ok.values()), res_ok
+    res_ok_inv = _run_check(
+        exp_multi, got_fresh_ok, invariants=frozenset({"file a_board.kicad_pcb"})
+    )
+    assert all(v is None for v in res_ok_inv.values()), res_ok_inv
+
+    # 1. Broken child_a -> parent sheet UUID link (even though each file alone is valid!) -> FAILS
+    got_broken_child = dict(got_fresh_ok)
+    got_broken_child["child_a.kicad_sch"] = _child_sch(
+        f_ca, f_root, "ffffffff-ffff-ffff-ffff-ffffffffffff", f_syma, "R1"
+    )
+    res_broken_child = _run_check(exp_multi, got_broken_child)
+    assert any(
+        res_broken_child[k] is not None
+        for k in ("file child_a.kicad_sch", "file parent.kicad_sch")
+    )
+
+    # 2. Byte-identical parent (eb == gb) with regenerated broken child -> MUST STILL FAIL
+    got_identical_parent_broken_child = dict(exp_multi)
+    got_identical_parent_broken_child["child_a.kicad_sch"] = _child_sch(
+        f_ca, f_root, f_sa, f_syma, "R1"
+    )
+    res_id_parent = _run_check(exp_multi, got_identical_parent_broken_child)
+    assert any(
+        res_id_parent[k] is not None
+        for k in ("file child_a.kicad_sch", "file parent.kicad_sch")
+    )
+
+    # 3. Swapped sheet A / sheet B UUID links between child_a and child_b -> FAILS
+    got_swapped_sheets = dict(got_fresh_ok)
+    got_swapped_sheets["child_a.kicad_sch"] = _child_sch(
+        f_ca, f_root, f_sb, f_syma, "R1"
+    )
+    got_swapped_sheets["child_b.kicad_sch"] = _child_sch(
+        f_cb, f_root, f_sa, f_symb, "R2"
+    )
+    res_swapped = _run_check(exp_multi, got_swapped_sheets)
+    assert any(
+        res_swapped[k] is not None
+        for k in (
+            "file child_a.kicad_sch",
+            "file child_b.kicad_sch",
+            "file parent.kicad_sch",
+        )
+    )
+
+    # 4. Broken PCB sheet path (board references random UUID not in schematics) -> FAILS
+    got_broken_pcb = dict(got_fresh_ok)
+    got_broken_pcb["a_board.kicad_pcb"] = _board_pcb(
+        f_fpa,
+        f_fpb,
+        "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+        f_sb,
+        f_syma,
+        f_symb,
+        reverse=True,
+    )
+    assert _run_check(exp_multi, got_broken_pcb)["file a_board.kicad_pcb"] is not None
+    assert (
+        _run_check(
+            exp_multi,
+            got_broken_pcb,
+            invariants=frozenset({"file a_board.kicad_pcb"}),
+        )["file a_board.kicad_pcb"]
+        is not None
+    )
+
+    # 5. Stale byte-identical PCB (old UUIDs) while schematics regenerated -> FAILS
+    got_stale_pcb = dict(got_fresh_ok)
+    got_stale_pcb["a_board.kicad_pcb"] = exp_multi["a_board.kicad_pcb"]
+    assert _run_check(exp_multi, got_stale_pcb)["file a_board.kicad_pcb"] is not None
+
+    # 6. Swapped symbol UUIDs in PCB footprints -> FAILS
+    got_swapped_pcb = dict(got_fresh_ok)
+    got_swapped_pcb["a_board.kicad_pcb"] = _board_pcb(
+        f_fpa, f_fpb, f_sa, f_sb, f_symb, f_syma
+    )
+    assert _run_check(exp_multi, got_swapped_pcb)["file a_board.kicad_pcb"] is not None
+
+    # 7. Literal <ID0> placeholder spoofing in PCB -> FAILS
+    got_spoof_pcb = dict(got_fresh_ok)
+    got_spoof_pcb["a_board.kicad_pcb"] = got_fresh_ok["a_board.kicad_pcb"].replace(
+        f_sa.encode(), b"<ID0>"
+    )
+    assert _run_check(exp_multi, got_spoof_pcb)["file a_board.kicad_pcb"] is not None
+
+    # 8. Legacy .sch files rewritten in place as (kicad_sch ...) also enforce cross-file UUIDs
+    exp_legacy = {
+        "parent.sch": _parent_sch(u_root, u_sheet_a, u_sheet_b),
+        "child_a.sch": _child_sch(u_child_a, u_root, u_sheet_a, u_sym_a, "R1"),
+    }
+    got_legacy_ok = {
+        "parent.sch": _parent_sch(f_root, f_sa, f_sb),
+        "child_a.sch": _child_sch(f_ca, f_root, f_sa, f_syma, "R1"),
+    }
+    got_legacy_bad = {
+        "parent.sch": _parent_sch(f_root, f_sa, f_sb),
+        "child_a.sch": _child_sch(
+            f_ca, f_root, "ffffffff-ffff-ffff-ffff-ffffffffffff", f_syma, "R1"
+        ),
+    }
+    assert all(v is None for v in _run_check(exp_legacy, got_legacy_ok).values())
+    assert any(v is not None for v in _run_check(exp_legacy, got_legacy_bad).values())
+
+    # 9. Multi-file zip archive with hierarchical schematics enforces cross-file UUIDs too
+    def _zip_bytes(mapping: dict[str, bytes]) -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            for k, v in mapping.items():
+                zf.writestr(k, v)
+        return buf.getvalue()
+
+    exp_zip = _zip_bytes(
+        {
+            "parent.kicad_sch": exp_multi["parent.kicad_sch"],
+            "child_a.kicad_sch": exp_multi["child_a.kicad_sch"],
+        }
+    )
+    p_zip = tmp_path / "hier.zip"
+    p_zip.write_bytes(
+        _zip_bytes(
+            {
+                "parent.kicad_sch": got_fresh_ok["parent.kicad_sch"],
+                "child_a.kicad_sch": got_fresh_ok["child_a.kicad_sch"],
+            }
+        )
+    )
+    assert C.compare_file(exp_zip, str(p_zip), "out/hier.zip", "/e", "/g") is None
+    p_zip.write_bytes(
+        _zip_bytes(
+            {
+                "parent.kicad_sch": got_fresh_ok["parent.kicad_sch"],
+                "child_a.kicad_sch": got_broken_child["child_a.kicad_sch"],
+            }
+        )
+    )
+    assert C.compare_file(exp_zip, str(p_zip), "out/hier.zip", "/e", "/g") is not None
+
+    # 10. Unstable schematic does not poison shared UUID canonicalization of stable files
+    exp_with_unstable = {
+        "a_unstable.kicad_sch": _child_sch(u_child_b, u_root, u_sheet_b, u_sym_b, "R9"),
+        "child_a.kicad_sch": exp_multi["child_a.kicad_sch"],
+        "parent.kicad_sch": exp_multi["parent.kicad_sch"],
+    }
+    got_with_unstable = {
+        # Extra symbol with extra UUID inside unstable file must not shift IDs of stable files
+        "a_unstable.kicad_sch": exp_with_unstable["a_unstable.kicad_sch"].replace(
+            b"\n)\n",
+            b'\n  (symbol (uuid "dddddddd-dddd-dddd-dddd-dddddddddddd"))\n)\n',
+        ),
+        "child_a.kicad_sch": got_fresh_ok["child_a.kicad_sch"],
+        "parent.kicad_sch": got_fresh_ok["parent.kicad_sch"],
+    }
+    res_unst = _run_check(
+        exp_with_unstable,
+        got_with_unstable,
+        unstable=frozenset({"file a_unstable.kicad_sch"}),
+    )
+    assert res_unst["file child_a.kicad_sch"] is None
+    assert res_unst["file parent.kicad_sch"] is None

@@ -49,10 +49,11 @@ UNSTABLE = Path(__file__).resolve().parent / "unstable_checks.json"
 
 
 def load_tests(dataset: Path) -> tuple[Test, ...]:
-    """The tests of tests.jsonl, without the checks listed in unstable_checks.json. Checks listed
-    under `invariants` are retained and graded via semantic invariant comparison. A run that
-    writes files is graded only if the content of at least one of them is still checked; one
-    whose outputs are all unstable is left out rather than passed on exit code alone."""
+    """The tests of tests.jsonl, retaining every stable check of each kept record (i.e. all
+    record checks not marked unstable in tests.jsonl or unstable_checks.json). Checks listed
+    under `invariants` are retained and graded via semantic invariant comparison. A record is
+    kept only if at least one of its discriminative checks from tests.jsonl remains stable (and
+    for runs that write files, at least one discriminative `file ...` check remains stable)."""
     manifest = json.loads(UNSTABLE.read_text()) if UNSTABLE.is_file() else {}
     unstable = manifest.get("checks", {})
     invariants_map = manifest.get("invariants", {})
@@ -64,17 +65,39 @@ def load_tests(dataset: Path) -> tuple[Test, ...]:
         seen.add(t["record"])
         if not (dataset / t["record"]).is_file():
             raise EvaluationError(f"dataset incomplete: {t['record']} missing")
-        checks = tuple(c for c in t["checks"] if c not in unstable.get(t["record"], ()))
+        rec_unstable = frozenset(t.get("unstable", ())) | frozenset(
+            unstable.get(t["record"], ())
+        )
+        discriminative = tuple(c for c in t["checks"] if c not in rec_unstable)
+        writes = json.loads((dataset / t["record"]).read_text()).get("output") or {}
+        if writes and not any(c.startswith("file ") for c in discriminative):
+            continue
+        if not discriminative:
+            continue
+        all_checks = ("exit", "stdout", "stderr", "files") + tuple(
+            f"file {rel}" for rel in sorted(writes)
+        )
+        checks = tuple(
+            dict.fromkeys(
+                [
+                    *(c for c in all_checks if c not in rec_unstable),
+                    *discriminative,
+                ]
+            )
+        )
         invariants = tuple(
             c for c in invariants_map.get(t["record"], ()) if c in checks
         )
-        writes = json.loads((dataset / t["record"]).read_text()).get("output") or {}
-        if writes and not any(c.startswith("file ") for c in checks):
-            continue
-        if checks:
-            tests.append(
-                Test(t["record"], t["family"], checks, t["seconds"], invariants)
+        tests.append(
+            Test(
+                t["record"],
+                t["family"],
+                checks,
+                t["seconds"],
+                invariants,
+                tuple(sorted(rec_unstable)),
             )
+        )
     if not tests:
         raise EvaluationError("dataset has no tests")
     return tuple(tests)

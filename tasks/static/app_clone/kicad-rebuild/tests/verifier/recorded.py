@@ -488,7 +488,9 @@ class Run:
 
 
 def check(
-    run: Run, invariants: set[str] | frozenset[str] = frozenset()
+    run: Run,
+    invariants: set[str] | frozenset[str] = frozenset(),
+    unstable: set[str] | frozenset[str] = frozenset(),
 ) -> dict[str, str | None]:
     """{check name: None if it passes, else the first difference} for every check of the record."""
     rec = run.rec
@@ -529,10 +531,11 @@ def check(
             f"removed files: {sorted(rec.removed)[:3]} expected, got {run.removed()[:3]}"
         )
     out["files"] = problems[0] if problems else None
+
+    loaded: list[tuple[str, list | None, bytes | None, str | None]] = []
     for rel, h in sorted(rec.output.items()):
-        got = os.path.join(run.root, rel)
         if rel not in run.after:
-            out[f"file {rel}"] = "missing"
+            loaded.append((rel, None, None, None))
             continue
         pages = None
         expected = None
@@ -547,20 +550,60 @@ def check(
             raise EvaluationError(
                 f"recorded output {rel} of {rec.id} unreadable: {type(e).__name__}"
             ) from e
+        kind = None
+        if expected is not None and f"file {rel}" not in unstable:
+            kind = C.kicad_sexpr_kind_bytes(rel, expected)
+        loaded.append((rel, pages, expected, kind))
+
+    sexpr_count = sum(1 for _, _, _, kind in loaded if kind is not None)
+    exp_ids: dict[str, str] | None = {} if sexpr_count >= 2 else None
+    got_ids: dict[str, str] | None = {} if sexpr_count >= 2 else None
+
+    # Compare non-PCB files first so schematics/footprints populate shared UUID maps before
+    # board files verify their cross-file sheet/symbol paths against those maps.
+    ordered = [item for item in loaded if item[3] != "pcb"] + [
+        item for item in loaded if item[3] == "pcb"
+    ]
+    file_results: dict[str, str | None] = {}
+    for rel, pages, expected, kind in ordered:
+        if rel not in run.after:
+            file_results[rel] = "missing"
+            continue
+        got = os.path.join(run.root, rel)
+        use_shared = kind is not None and exp_ids is not None
         try:
             if rel in rec.rendered:
                 d = C.compare_plot_pages(pages, got, rel)
             elif f"file {rel}" in invariants:
                 d = C.compare_invariant_file(
-                    expected, got, rel, rec.root, run.root, rec.home, run.home
+                    expected,
+                    got,
+                    rel,
+                    rec.root,
+                    run.root,
+                    rec.home,
+                    run.home,
+                    exp_ids=exp_ids if use_shared else None,
+                    got_ids=got_ids if use_shared else None,
                 )
             else:
                 d = C.compare_file(
-                    expected, got, rel, rec.root, run.root, rec.home, run.home
+                    expected,
+                    got,
+                    rel,
+                    rec.root,
+                    run.root,
+                    rec.home,
+                    run.home,
+                    exp_ids=exp_ids if use_shared else None,
+                    got_ids=got_ids if use_shared else None,
                 )
         except EvaluationError:
             raise
         except Exception as e:  # noqa: BLE001 - a submitted file that breaks the comparison fails it
             d = f"could not be compared ({type(e).__name__})"
-        out[f"file {rel}"] = None if d is None else d
+        file_results[rel] = None if d is None else d
+
+    for rel in sorted(rec.output):
+        out[f"file {rel}"] = file_results[rel]
     return out

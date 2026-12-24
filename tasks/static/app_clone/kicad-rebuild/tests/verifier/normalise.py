@@ -123,11 +123,13 @@ def _count_own_uuids(
     return own_counts, path_uuid_counts, path_full_counts
 
 
-def number_ids(text: str) -> str:
+def number_ids(text: str, ids: dict[str, str] | None = None) -> str:
     """Each distinct id (UUID) replaced by its order of first appearance, <ID0>, <ID1>...: ids
     may be new on each run, but an id used in several places (a group's members, a sheet path,
-    a symbol instance) must still name the same item."""
-    ids: dict[str, str] = {}
+    a symbol instance) must still name the same item. Pass a shared `ids` dict across multiple
+    KiCad s-expression files produced by one run to enforce cross-file UUID consistency."""
+    if ids is None:
+        ids = {}
 
     def one(m):
         chunk = m.group(0).replace("<ID", "<RAW_ID")
@@ -149,6 +151,7 @@ def _masked(
         | collections.Counter[str]
         | None
     ) = None,
+    shared_ids: dict[str, str] | None = None,
 ) -> str:
     if isinstance(uuid_counts, tuple):
         own_counts, path_uuid_counts, path_full_counts = uuid_counts
@@ -163,14 +166,16 @@ def _masked(
             .replace("<DUP_PATH", "<RAW_DUP_PATH")
         )
         if own_counts is not None and chunk.startswith(("(uuid", "(tstamp")):
-            return _ID.sub(
-                lambda i: (
-                    "<ID>"
-                    if own_counts.get(i.group(0).lower(), 1) <= 1
-                    else f"<DUP_ID:{own_counts[i.group(0).lower()]}>"
-                ),
-                chunk,
-            )
+
+            def sub_own(i: re.Match[str]) -> str:
+                u = i.group(0).lower()
+                cnt = own_counts.get(u, 1)
+                if shared_ids and u in shared_ids:
+                    tok = shared_ids[u]
+                    return tok if cnt <= 1 else f"{tok}<DUP_ID:{cnt}>"
+                return "<ID>" if cnt <= 1 else f"<DUP_ID:{cnt}>"
+
+            return _ID.sub(sub_own, chunk)
         if path_uuid_counts is not None and chunk.startswith("(path"):
             uuids = _ID.findall(chunk)
             if not uuids:
@@ -185,13 +190,19 @@ def _masked(
             def sub_path_uuid(i: re.Match[str]) -> str:
                 idx = seen[0]
                 seen[0] += 1
-                cnt = path_uuid_counts.get(i.group(0).lower(), 1)
-                tok = "<ID>" if cnt <= 1 else f"<DUP_ID:{cnt}>"
+                u = i.group(0).lower()
+                if shared_ids and u in shared_ids:
+                    tok = shared_ids[u]
+                else:
+                    cnt = path_uuid_counts.get(u, 1)
+                    tok = "<ID>" if cnt <= 1 else f"<DUP_ID:{cnt}>"
                 if idx == last_idx and full_cnt > 1:
                     return f"{tok}<DUP_PATH:{full_cnt}>"
                 return tok
 
             return _ID.sub(sub_path_uuid, chunk)
+        if shared_ids:
+            return _ID.sub(lambda i: shared_ids.get(i.group(0).lower(), "<ID>"), chunk)
         return _ID.sub("<ID>", chunk)
 
     return _ID_FIELD.sub(one, item)
@@ -451,6 +462,7 @@ def _sorted_items(
         | collections.Counter[str]
         | None
     ) = None,
+    shared_ids: dict[str, str] | None = None,
 ) -> str | None:
     """`text` (one s-expression) with its children sorted, ids masked; at depth 1 the children
     of each footprint too, and a teardrop zone's priority masked. A group's members, which are
@@ -468,7 +480,7 @@ def _sorted_items(
     if items is None:
         return None
     if not items:
-        return _masked(text, uuid_counts)
+        return _masked(text, uuid_counts, shared_ids)
     kids = [text[a:b] for a, b in items]
     if depth == 1:
         # Footprints get their own items sorted first, so that what an id names does not
@@ -476,7 +488,7 @@ def _sorted_items(
         sorted_kids = []
         for k in kids:
             if k.startswith(_SORTED_CHILDREN):
-                sk = _sorted_items(k, 2, uuid_counts)
+                sk = _sorted_items(k, 2, uuid_counts, shared_ids)
                 if sk is None:
                     return None
                 sorted_kids.append(sk)
@@ -503,7 +515,11 @@ def _sorted_items(
             for own, body, already_masked, ptag in subs:
                 i = _own_id(own)
                 if i:
-                    masked_body = body if already_masked else _masked(body, uuid_counts)
+                    masked_body = (
+                        body
+                        if already_masked
+                        else _masked(body, uuid_counts, shared_ids)
+                    )
                     payload = f"{ptag}|{masked_body}" if ptag else masked_body
                     names[i] = hashlib.sha1(payload.encode()).hexdigest()[:12]
 
@@ -513,7 +529,7 @@ def _sorted_items(
             kids,
             names,
             lambda resolved: hashlib.sha1(
-                _masked(resolved, uuid_counts).encode()
+                _masked(resolved, uuid_counts, shared_ids).encode()
             ).hexdigest()[:12],
         )
         kids = [
@@ -523,15 +539,15 @@ def _sorted_items(
             for k in kids
         ]
         kids = [
-            k if r.startswith(_SORTED_CHILDREN) else _masked(k, uuid_counts)
+            k if r.startswith(_SORTED_CHILDREN) else _masked(k, uuid_counts, shared_ids)
             for r, k in zip(raw, kids)
         ]
     else:
-        kids = [_masked(k, uuid_counts) for k in kids]
+        kids = [_masked(k, uuid_counts, shared_ids) for k in kids]
     return text[: items[0][0]] + "\n".join(sorted(kids)) + text[items[-1][1] :]
 
 
-def canonical_board(text: str) -> str:
+def canonical_board(text: str, shared_ids: dict[str, str] | None = None) -> str:
     """A board file as a set of items: KiCad's importers write a board's items (footprints,
     tracks, graphics, zones, groups) and the items of each footprint in a different order on
     each run, with new random ids, and KiCad gives teardrop zones different priorities on each
@@ -541,7 +557,7 @@ def canonical_board(text: str) -> str:
     s-expressions are returned untouched so they never match a valid board."""
     if _has_placeholder_token(text):
         return "\0invalid-placeholder\n" + text
-    out = _sorted_items(text, 1)
+    out = _sorted_items(text, 1, shared_ids=shared_ids)
     return text if out is None else out
 
 
@@ -649,17 +665,29 @@ def _sort_text_report(text: str) -> str:
     return "\n".join(out)
 
 
-def canonical(rel: str, text: str) -> str:
-    """Per-format canonical form, after normalise(). KiCad writes these differently on each run:
-    random ids (numbered by first appearance), the order of a board's items (canonical_board),
-    and the order of DRC/ERC violations (the checks run in parallel)."""
+def kicad_sexpr_kind(rel: str, text: str) -> str | None:
+    """Return 'pcb' for a KiCad board s-expression, 'sexpr' for other KiCad s-expression
+    files (.kicad_sch, .kicad_mod, upgraded legacy .sch), or None otherwise."""
     head = text.lstrip()[:16]
+    if head.startswith("(kicad_pcb"):
+        return "pcb"
     if rel.endswith((".kicad_mod", ".kicad_pcb", ".kicad_sch")) or head.startswith(
-        ("(kicad_pcb", "(kicad_sch", "(footprint", "(module")
+        ("(kicad_sch", "(footprint", "(module")
     ):  # also a legacy .brd or .sch that `upgrade` rewrote in place
-        return (
-            canonical_board(text) if head.startswith("(kicad_pcb") else number_ids(text)
-        )
+        return "sexpr"
+    return None
+
+
+def canonical(rel: str, text: str, shared_ids: dict[str, str] | None = None) -> str:
+    """Per-format canonical form, after normalise(). KiCad writes these differently on each run:
+    random ids (numbered by first appearance, optionally shared across files of one run), the
+    order of a board's items (canonical_board), and the order of DRC/ERC violations (the checks
+    run in parallel)."""
+    kind = kicad_sexpr_kind(rel, text)
+    if kind == "pcb":
+        return canonical_board(text, shared_ids=shared_ids)
+    if kind == "sexpr":
+        return number_ids(text, ids=shared_ids)
     head = text[:400]
     if text.lstrip().startswith("{"):
         import json

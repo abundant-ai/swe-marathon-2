@@ -74,7 +74,11 @@ def replay(
     except OSError as e:
         return {n: (False, f"run failed: {type(e).__name__}") for n in test.checks}
     try:
-        res = R.check(run, invariants=frozenset(test.invariants))
+        res = R.check(
+            run,
+            invariants=frozenset(test.invariants),
+            unstable=frozenset(test.unstable),
+        )
     except EvaluationError:
         raise  # the recorded side failed: no reward may be published
     except Exception as e:  # noqa: BLE001 - a run that breaks the comparison fails its checks
@@ -84,7 +88,9 @@ def replay(
         }
     finally:
         run.close()
-    return {n: (res.get(n) is None and n in res, res.get(n) or "") for n in test.checks}
+    unstable = frozenset(test.unstable)
+    scored = list(dict.fromkeys([*test.checks, *(n for n in res if n not in unstable)]))
+    return {n: (res.get(n) is None and n in res, res.get(n) or "") for n in scored}
 
 
 def family_scores(tests, outcomes) -> dict[str, tuple[int, int]]:
@@ -244,7 +250,7 @@ def test_recorded_runs(context: VerificationContext) -> CheckResult:
     fam = family_scores(context.tests, context.outcomes)
     passed = sum(p for p, _ in fam.values())
     total = sum(n for _, n in fam.values())
-    checks = sum(len(t.checks) for t in context.tests)
+    checks = sum(len(o) for o in context.outcomes.values())
     checks_passed = sum(ok for o in context.outcomes.values() for ok, _ in o.values())
     metrics = {
         "tests": float(total),

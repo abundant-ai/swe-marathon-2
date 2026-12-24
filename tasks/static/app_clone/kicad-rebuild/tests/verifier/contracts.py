@@ -36,6 +36,7 @@ class Test:
     checks: tuple[str, ...]
     seconds: float
     invariants: tuple[str, ...] = ()
+    unstable: tuple[str, ...] = ()
 
 
 @dataclass

@@ -11,9 +11,10 @@
    symbol and footprint libraries, project file, library tables, drawing sheets).
 2. select: each record is replayed twice more with kicad-cli (a pass over all records takes
    minutes, so the replays run at other times and in other folders) and once with a program
-   that does nothing. A check is kept if both replays pass it and the do-nothing program fails
-   it. A record is dropped if KiCad crashed, if no check is kept, or if it is an edited
-   schematic whose output equals the unedited project's.
+   that does nothing. A record is kept only if at least one stable check fails the do-nothing
+   program (and, for an edited project, differs from the unedited project's output) and KiCad
+   did not crash. Every stable check of a kept record is retained so exit codes, streams, and
+   unchanged output files are enforced during replay.
 3. DATASET/tests.jsonl lists the kept records with their kept checks; DATASET/summary.json counts.
 
 Runs as the user the tests are recorded as, with the verifier's own Run and check code.
@@ -134,7 +135,10 @@ def stage(case, store, work):
 
 def record_case(case, dataset, work):
     store = os.path.join(dataset, "files")
-    blob = lambda h: os.path.join(store, h[:2], h + ".gz")
+
+    def blob(h):
+        return os.path.join(store, h[:2], h + ".gz")
+
     inp = stage(case, store, work)
     rec = R.Record(
         case["id"],
@@ -236,8 +240,8 @@ def signature(rid, dataset):
 def prune(dataset):
     """Removes the records not in tests.jsonl and the stored files no kept record uses."""
     kept = {
-        json.loads(l)["record"]
-        for l in Path(dataset, "tests.jsonl").read_text().splitlines()
+        json.loads(line)["record"]
+        for line in Path(dataset, "tests.jsonl").read_text().splitlines()
     }
     used = set()
     for f in os.listdir(os.path.join(dataset, "records")):
@@ -254,6 +258,23 @@ def prune(dataset):
                 os.remove(os.path.join(dataset, "files", d, h))
 
 
+def select_record_checks(g1, g2, dm, same_as_base=()):
+    """Return `(kept, unstable, discriminative)` for one recorded run.
+
+    `unstable` lists checks that differed on either KiCad replay. `discriminative` lists
+    stable checks that fail the do-nothing program and (for edit runs) differ from the
+    unedited project. When at least one discriminative check exists, `kept` retains every
+    stable check so exit codes, streams, and unchanged outputs are still enforced."""
+    unstable = [n for n in g1 if g1[n] is not None or g2[n] is not None]
+    discriminative = [
+        n
+        for n in g1
+        if n not in unstable and dm[n] is not None and n not in same_as_base
+    ]
+    kept = [n for n in g1 if n not in unstable] if discriminative else []
+    return kept, unstable, discriminative
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cases")
@@ -265,7 +286,7 @@ def main():
     a = ap.parse_args()
     a.tests = os.path.abspath(a.tests)
     setup(a.tests)
-    cases = [json.loads(l) for l in Path(a.cases).read_text().splitlines()]
+    cases = [json.loads(line) for line in Path(a.cases).read_text().splitlines()]
     for d in ("records", "files"):
         os.makedirs(os.path.join(a.dataset, d), exist_ok=True)
     work = tempfile.mkdtemp(prefix="rec-")
@@ -335,16 +356,13 @@ def main():
                 passes["gold2"][rid],
                 passes["dummy"][rid],
             )
-            unstable = [n for n in g1 if g1[n] is not None or g2[n] is not None]
-            kept = [
-                n
-                for n in g1
-                if n not in unstable and dm[n] is not None and n not in same_as_base
-            ]
-            counts["checks dropped: file as in unedited project"] += len(same_as_base)
+            kept, unstable, discriminative = select_record_checks(
+                g1, g2, dm, same_as_base
+            )
+            counts["checks identical to unedited project"] += len(same_as_base)
             if unstable:
                 counts["records with unstable checks"] += 1
-            if not kept:
+            if not discriminative:
                 counts["dropped: no check kept"] += 1
                 continue
             counts["kept"] += 1
