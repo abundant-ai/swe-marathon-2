@@ -2519,23 +2519,24 @@ def _box3_mean(arr: np.ndarray) -> np.ndarray:
     return (v[:, 0:w] + v[:, 1 : w + 1] + v[:, 2 : w + 2]) * (1.0 / 3.0)
 
 
+def _box5_mean(arr: np.ndarray) -> np.ndarray:
+    """Separable 5x5 box mean over an (H, W, C) float32 array."""
+    h, w = arr.shape[:2]
+    p = np.pad(arr, ((2, 2), (2, 2), (0, 0)), mode="edge")
+    v = (p[0:h] + p[1 : h + 1] + p[2 : h + 2] + p[3 : h + 3] + p[4 : h + 4]) * 0.2
+    return (
+        v[:, 0:w]
+        + v[:, 1 : w + 1]
+        + v[:, 2 : w + 2]
+        + v[:, 3 : w + 3]
+        + v[:, 4 : w + 4]
+    ) * 0.2
+
+
 def _box5_std(arr: np.ndarray) -> np.ndarray:
     """Separable 5x5 per-channel maximum standard deviation over an (H, W, C) float32 array."""
-    h, w = arr.shape[:2]
-
-    def _mean5(x: np.ndarray) -> np.ndarray:
-        p = np.pad(x, ((2, 2), (2, 2), (0, 0)), mode="edge")
-        v = (p[0:h] + p[1 : h + 1] + p[2 : h + 2] + p[3 : h + 3] + p[4 : h + 4]) * 0.2
-        return (
-            v[:, 0:w]
-            + v[:, 1 : w + 1]
-            + v[:, 2 : w + 2]
-            + v[:, 3 : w + 3]
-            + v[:, 4 : w + 4]
-        ) * 0.2
-
-    m1 = _mean5(arr)
-    m2 = _mean5(arr * arr)
+    m1 = _box5_mean(arr)
+    m2 = _box5_mean(arr * arr)
     return np.sqrt(np.maximum(0.0, m2 - m1 * m1)).max(axis=-1)
 
 
@@ -2806,6 +2807,17 @@ def _smoothed_residual_check(
 
     min_shift_total = max(SHIFT_INTERVAL_MIN_TOTAL, int(STROKE_COMP_AREA_SHARE * h * w))
     s3_mask = np.abs(s3).max(axis=-1) > SHIFT_INTERVAL_S3_GATE
+    if int(s3_mask.sum()) >= min_shift_total:
+        # Exclude filter-blur edge redistribution (e.g. BOX vs BILINEAR on repeated
+        # circular gold pads) where BOTH images contain a strong local edge (3x3 range
+        # > 80) AND 5x5 integrated colour coverage agrees within 8 levels.
+        lo_a, hi_a = _box3_minmax(ca_adj)
+        lo_b, hi_b = _box3_minmax(cb_c)
+        both_strong_edge = ((hi_a - lo_a).max(axis=-1) > 80.0) & (
+            (hi_b - lo_b).max(axis=-1) > 80.0
+        )
+        cov_preserved = np.abs(_box5_mean(ca_adj - cb_c)).max(axis=-1) < 8.0
+        s3_mask = s3_mask & ~(both_strong_edge & cov_preserved)
     if int(s3_mask.sum()) >= min_shift_total:
         best_local = 0
         for dist in (

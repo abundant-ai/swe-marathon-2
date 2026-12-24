@@ -12388,3 +12388,69 @@ def test_aud005_probe18_split_column_traces_and_aud009_1080p_mc_noise():
         )
     )
     assert M.compare_image(hd_n1, hd_n2) is None
+
+
+def test_aud010_pad_array_multifilter_aa_passes_and_pad_edits_fail():
+    """AUD-010 (Probes #11, #13, #15): Downsampling a 16x16 circular gold pad array (at
+    10px and 12px pitch, with and without traces) with BOX, BILINEAR, BICUBIC, and LANCZOS
+    MUST PASS in all pairs and both directions, while deleting, moving, or recolouring pads
+    MUST FAIL in both directions."""
+    from PIL import Image, ImageDraw
+
+    def _to_png(im: Image.Image) -> bytes:
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        return buf.getvalue()
+
+    def _make_array(
+        pitch_hi: int = 48,
+        with_traces: bool = False,
+        drop_every: int = 0,
+        shift_x: int = 0,
+        pad_color: str = "gold",
+    ) -> Image.Image:
+        a = Image.new("RGB", (1920, 1080), "#dedede")
+        d = ImageDraw.Draw(a)
+        d.rounded_rectangle((100, 100, 1820, 980), 40, "#245f2c")
+        xs = list(range(600, 600 + 16 * pitch_hi, pitch_hi))
+        ys = list(range(180, 180 + 16 * pitch_hi, pitch_hi))
+        for i, x in enumerate(xs):
+            for j, y in enumerate(ys):
+                if with_traces and j + 1 < len(ys) and j % 2 == 0:
+                    d.line((x, y, x, y + pitch_hi), "#12432c", 8)
+                if drop_every and (i + j) % drop_every == 0:
+                    continue
+                px = x + shift_x
+                d.ellipse((px - 8, y - 8, px + 7, y + 7), pad_color)
+        return a
+
+    # 1. Exact Probe #15 (12px pitch), Probe #13 (10px pitch), Probe #11 (with traces):
+    #    ALL filter pairs (BOX, BILINEAR, BICUBIC, LANCZOS) MUST PASS in both directions.
+    filters = (
+        Image.Resampling.BOX,
+        Image.Resampling.BILINEAR,
+        Image.Resampling.BICUBIC,
+        Image.Resampling.LANCZOS,
+    )
+    base_12 = _make_array(48, with_traces=False)
+    for src in (
+        base_12,
+        _make_array(40, with_traces=False),
+        _make_array(48, with_traces=True),
+    ):
+        rendered = [_to_png(src.resize((480, 270), f)) for f in filters]
+        for i in range(len(filters)):
+            for j in range(i + 1, len(filters)):
+                assert M.compare_image(rendered[i], rendered[j]) is None
+                assert M.compare_image(rendered[j], rendered[i]) is None
+
+    # 2. Negative controls on the same 16x16 array: deleted, moved, and recoloured pads FAIL.
+    ref_box = _to_png(base_12.resize((480, 270), Image.Resampling.BOX))
+    for bad_src in (
+        _make_array(48, drop_every=4),  # 25% of pads deleted
+        _make_array(48, shift_x=16),  # pads moved by 4 px
+        _make_array(48, pad_color="#b0b8c0"),  # gold -> silver recoloured pads
+    ):
+        bad_png = _to_png(bad_src.resize((480, 270), Image.Resampling.BOX))
+        assert M.compare_image(ref_box, bad_png) is not None
+        assert M.compare_image(bad_png, ref_box) is not None
