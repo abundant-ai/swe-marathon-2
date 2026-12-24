@@ -2436,7 +2436,7 @@ MOD_FEATURE_MIN_TOTAL = (
     400  # minimum total coherent pixels across large smoothed components
 )
 THIN_FEATURE_MIN_COMP = (
-    24  # minimum 8-connected component size for native 1-2px moderate-contrast traces
+    4  # minimum 8-connected component size for native 1-2px moderate-contrast traces
 )
 THIN_FEATURE_MIN_TOTAL = (
     300  # minimum total coherent pixels for native thin moderate-contrast traces

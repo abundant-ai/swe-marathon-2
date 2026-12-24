@@ -11429,3 +11429,199 @@ def test_aud005_thin_480x270_traces_rejected():
         )
     )
     assert M.compare_image(ref_png, n8_lit) is None
+
+
+def test_aud005_short_252_traces_and_pm8_noisy_1px_traces_rejected():
+    """AUD-005 (Probes #22, #7, #11): Omitting or adding 252 short pad-to-pad traces
+    (widths 1.0..2.0 px at 480x270, 4x Lanczos) or long 1px traces under independent ±8
+    ray-tracer noise MUST FAIL in both directions, while identical boards with independent
+    ±8 noise (+ mild lighting) MUST PASS."""
+    from PIL import Image, ImageDraw
+
+    def _to_png(im: Image.Image) -> bytes:
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        return buf.getvalue()
+
+    # 1. Probe #22/#7: 252 short pad-to-pad traces at 480x270 across widths 1.0..2.0 px
+    for wpx in (1.0, 1.25, 1.5, 2.0):
+        lw = max(1, round(wpx * 4))
+        imgs = []
+        for has_traces in (False, True):
+            im = Image.new("RGB", (1920, 1080), "white")
+            d = ImageDraw.Draw(im)
+            d.rectangle((100, 100, 1820, 980), "#12432c")
+            for x in range(200, 1640, 40):
+                for y in range(180, 880, 100):
+                    if has_traces:
+                        d.line(
+                            ((x, y), (x, y + 30), (x + 20, y + 50), (x + 20, y + 80)),
+                            "#28662c",
+                            lw,
+                        )
+                    for u, v in ((x, y), (x + 20, y + 80)):
+                        d.ellipse((u - 9, v - 9, u + 9, v + 9), "gold")
+            imgs.append(_to_png(im.resize((480, 270), Image.Resampling.LANCZOS)))
+        assert M.compare_image(imgs[1], imgs[0]) is not None
+        assert M.compare_image(imgs[0], imgs[1]) is not None
+
+    # 2. Probe #11: long 1px traces at 480x270 under independent ±8 noise
+    def _long_1px(traces: bool) -> np.ndarray:
+        im = Image.new("RGB", (1920, 1080), "white")
+        d = ImageDraw.Draw(im)
+        d.rectangle((112, 112, 1808, 968), "#12432c")
+        for i in range(36):
+            x = (55 + i * 10) * 4
+            if traces:
+                d.line(((x, 180), (x, 440), (x + 60, 520), (x + 60, 900)), "#28662c", 4)
+            for u, v in ((x, 180), (x + 60, 900)):
+                d.ellipse((u - 16, v - 16, u + 16, v + 16), "gold")
+        return np.asarray(im.resize((480, 270), Image.Resampling.LANCZOS), np.int16)
+
+    a1, a0 = _long_1px(True), _long_1px(False)
+    r1, r2 = np.random.default_rng(11), np.random.default_rng(22)
+    n1 = _to_png(
+        Image.fromarray(
+            np.clip(a1 + r1.integers(-8, 9, size=a1.shape), 0, 255).astype(np.uint8)
+        )
+    )
+    n0 = _to_png(
+        Image.fromarray(
+            np.clip(a0 + r2.integers(-8, 9, size=a0.shape), 0, 255).astype(np.uint8)
+        )
+    )
+    assert M.compare_image(n1, n0) is not None
+    assert M.compare_image(n0, n1) is not None
+
+    # Same board with independent ±8 noise (and ±8 + 5 lighting) MUST PASS.
+    n1_other = _to_png(
+        Image.fromarray(
+            np.clip(a1 + r2.integers(-8, 9, size=a1.shape), 0, 255).astype(np.uint8)
+        )
+    )
+    assert M.compare_image(n1, n1_other) is None
+    n1_lit = _to_png(
+        Image.fromarray(
+            np.clip(a1 + 5 + r2.integers(-8, 9, size=a1.shape), 0, 255).astype(np.uint8)
+        )
+    )
+    assert (
+        M.compare_image(_to_png(Image.fromarray(a1.astype(np.uint8))), n1_lit) is None
+    )
+
+
+def test_aud006_ipc2581_history_record_timestamps_normalised(tmp_path: Path):
+    """AUD-006 (Probes #20, #21, #8): IPC-2581 `<HistoryRecord>` `origination` and
+    `lastChange` valid ISO date/datetime attributes must normalise cleanly in plain,
+    namespaced, multi-line, and archived XML while keeping software, revision, board data,
+    and invalid non-date values strictly compared."""
+    s20 = (
+        '<IPC-2581 revision="C">\n'
+        '<HistoryRecord number="1" origination="2025-03-12T12:25:42" '
+        'software="KiCad" lastChange="2025-03-12T12:25:42">\n'
+        "</HistoryRecord>\n"
+        "</IPC-2581>\n"
+    )
+    # Timestamp & timezone/fractional variants -> MUST PASS.
+    assert (
+        C._compare_bytes(
+            s20.encode(),
+            s20.replace("12:25:42", "12:27:03").encode(),
+            "out/board.xml",
+            "/ref",
+            "/got",
+            None,
+            None,
+        )
+        is None
+    )
+    assert (
+        C._compare_bytes(
+            s20.encode(),
+            s20.replace("2025-03-12T12:25:42", "2026-07-04T08:15:00.250Z").encode(),
+            "out/board.xml",
+            "/ref",
+            "/got",
+            None,
+            None,
+        )
+        is None
+    )
+
+    # Probe #8: date-only values -> MUST PASS.
+    s8 = s20.replace("2025-03-12T12:25:42", "2025-03-12")
+    assert (
+        C._compare_bytes(
+            s8.encode(),
+            s8.replace("2025-03-12", "2026-01-20").encode(),
+            "out/board.xml",
+            "/ref",
+            "/got",
+            None,
+            None,
+        )
+        is None
+    )
+
+    # Probe #21: namespaced multi-line HistoryRecord + FileRevision/SoftwarePackage
+    s21 = (
+        '<ipc:IPC-2581 xmlns:ipc="http://webstds.ipc.org/2581" revision="C">\n'
+        '  <ipc:HistoryRecord number="1"\n'
+        '    origination="2025-03-12T12:25:42+00:00"\n'
+        '    software="KiCad"\n'
+        '    lastChange="2025-03-12T12:25:42+00:00">\n'
+        '    <ipc:FileRevision fileRevisionId="1" comment="init">\n'
+        '      <ipc:SoftwarePackage name="KiCad" revision="10.0.8" vendor="KiCad"/>\n'
+        "    </ipc:FileRevision>\n"
+        "  </ipc:HistoryRecord>\n"
+        "</ipc:IPC-2581>\n"
+    )
+    assert (
+        C._compare_bytes(
+            s21.encode(),
+            s21.replace("12:25:42+00:00", "14:00:00Z").encode(),
+            "out/board.xml",
+            "/ref",
+            "/got",
+            None,
+            None,
+        )
+        is None
+    )
+
+    # Negative controls: altered revision, software, SoftwarePackage, or non-date origination MUST FAIL.
+    for mutated in (
+        s21.replace("10.0.8", "9.0.0"),
+        s21.replace('revision="C"', 'revision="B"'),
+        s21.replace('software="KiCad"', 'software="Other"'),
+        s21.replace("2025-03-12T12:25:42+00:00", "invalid"),
+    ):
+        assert (
+            C._compare_bytes(
+                s21.encode(),
+                mutated.encode(),
+                "out/board.xml",
+                "/ref",
+                "/got",
+                None,
+                None,
+            )
+            is not None
+        )
+
+    # Archived IPC-2581 XML inside .zip -> timestamp diff passes, software revision diff fails.
+    def _mk_zip(xml_str: str) -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("board.xml", xml_str)
+        return buf.getvalue()
+
+    z_ref = _mk_zip(s21)
+    z_ok = tmp_path / "ok.zip"
+    z_bad = tmp_path / "bad.zip"
+    z_ok.write_bytes(_mk_zip(s21.replace("12:25:42+00:00", "19:59:59Z")))
+    z_bad.write_bytes(_mk_zip(s21.replace("10.0.8", "9.0.0")))
+    assert C.compare_file(z_ref, str(z_ok), "out/board.zip", "/ref", "/got") is None
+    assert (
+        C.compare_file(z_ref, str(z_bad), "out/board.zip", "/ref", "/got") is not None
+    )

@@ -121,6 +121,32 @@ _GENERATED_FIELD_RES = (
 )
 
 
+# IPC-2581 `<HistoryRecord origination="..." lastChange="...">` timestamp attributes
+# (including XML namespace prefixes and multi-line start tags).
+_IPC_HISTORY_TAG_RE = re.compile(
+    r"<(?:[A-Za-z_][\w.-]*:)?HistoryRecord\b[^>]*>",
+    re.DOTALL,
+)
+_IPC_HISTORY_ATTR_RE = re.compile(
+    r'(\b(?:origination|lastChange)\s*=\s*)(["\'])([^"\']*)\2'
+)
+_ISO_DATE_OR_DT_RE = re.compile(
+    r"^(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])"
+    r"(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?"
+    r"(?:[+-](?:[01]\d|2[0-3]):?[0-5]\d|Z)?)?$"
+)
+
+
+def _normalise_ipc_history_tag(m: re.Match[str]) -> str:
+    def _sub_attr(am: re.Match[str]) -> str:
+        prefix, quote, val = am.group(1), am.group(2), am.group(3)
+        if _ISO_DATE_OR_DT_RE.fullmatch(val):
+            return f"{prefix}{quote}{_sub_dates(val)}{quote}"
+        return am.group(0)
+
+    return _IPC_HISTORY_ATTR_RE.sub(_sub_attr, m.group(0))
+
+
 def _sub_dates(s: str) -> str:
     for pattern, token in DATES:
         s = pattern.sub(token, s)
@@ -147,6 +173,7 @@ def _normalise_file_dates(text: str, ext: str = "") -> str:
         json_date_re = _GENERATED_FIELD_RES[0]
         return json_date_re.sub(lambda m: _sub_dates(m.group(0)), text)
     if ext_low in _XML_EXTS:
+        text = _IPC_HISTORY_TAG_RE.sub(_normalise_ipc_history_tag, text)
         xml_res = (_GENERATED_FIELD_RES[2], _GENERATED_FIELD_RES[3])
         for line in text.splitlines(keepends=True):
             if line.lstrip().startswith("<!--"):
