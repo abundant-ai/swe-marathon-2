@@ -37,7 +37,9 @@ sys.path.insert(0, str(HERE / "harvest"))
 from compare import (  # noqa: E402
     FrdError,
     _CTRL_DELIM_RE,
+    _frd_fields,
     _frd_flags,
+    _frd_start,
     _split_lines,
     compare,
     frd_binary_decode,
@@ -542,11 +544,13 @@ _DAT_NAN_RE = re.compile(r"(?:^|[\s,])(?:[-+]?nan|[-+]?inf(?:inity)?)(?:$|[\s,])
 
 def _frd_structural_summary(text: str):
     """Extract cross-build-invariant FRD structure: header/terminator, mesh node/element counts
-    and node IDs, step presence, and distinct -4/-5 field definitions with value finiteness."""
+    and node IDs, step presence, and distinct -4/-5 field definitions with value finiteness.
+    Uses exact FRD record code slices (ln[:3] for -1..-5) and fixed-width column slicing
+    (_frd_start / _frd_fields) so adjacent negative numbers and ' -4  DISP' parse reliably."""
     lines = _split_lines(text)
     if not lines:
         return None, "empty .frd"
-    has_1c = any(ln.startswith("    1C") or ln.lstrip().startswith("1C") for ln in lines[:10])
+    has_1c = any(ln.lstrip().startswith("1C") for ln in lines[:10])
     has_9999 = any(ln.strip() == "9999" for ln in lines[-5:])
     in_block: str | None = None
     cur_field: str | None = None
@@ -560,34 +564,30 @@ def _frd_structural_summary(text: str):
     unclosed = 0
 
     for ln in lines:
-        code = ln[:6].strip() if len(ln) >= 2 else ""
-        if code == "2C":
-            in_block = "2C"
-        elif code == "3C":
-            in_block = "3C"
-        elif code.startswith("100C"):
-            step_count += 1
-            in_block = "100C"
-        elif code == "-4":
-            toks = ln.split()
-            cur_field = toks[1] if len(toks) >= 2 else ""
+        c3 = ln[:3].strip()
+        ls = ln.lstrip()
+        if c3 == "-4":
+            toks = ln[3:].split()
+            cur_field = toks[0] if toks else ""
             cur_comps = []
             cur_recs = 0
             cur_max = 0.0
             in_block = "-4"
             unclosed += 1
-        elif code == "-5" and in_block == "-4":
-            toks = ln.split()
-            if len(toks) >= 2:
-                cur_comps.append(toks[1])
-        elif code == "-1":
+        elif c3 == "-5" and in_block == "-4":
+            toks = ln[3:].split()
+            if toks:
+                cur_comps.append(toks[0])
+        elif c3 == "-1":
             if in_block == "2C":
-                toks = ln.split()
-                if len(toks) < 5:
+                start = _frd_start(ln)
+                nid_s = ln[3:start].strip()
+                vals = _frd_fields(ln, start=start, width=12)
+                if not nid_s or len(vals) < 3:
                     return None, "malformed 2C node record"
                 try:
-                    nid = int(toks[1])
-                    coords = [float(t) for t in toks[2:5]]
+                    nid = int(nid_s)
+                    coords = [float(t.replace("D", "E").replace("d", "e")) for t in vals[:3]]
                 except ValueError:
                     return None, "non-numeric 2C node record"
                 if not all(math.isfinite(v) for v in coords):
@@ -596,10 +596,10 @@ def _frd_structural_summary(text: str):
             elif in_block == "3C":
                 elem_count += 1
             elif in_block == "-4":
-                body = ln[13:] if len(ln) > 13 else ""
-                toks = [body[i:i + 12].strip() for i in range(0, len(body), 12) if body[i:i + 12].strip()]
+                start = _frd_start(ln)
+                toks = _frd_fields(ln, start=start, width=12)
                 if not toks:
-                    toks = ln.split()[2:]
+                    toks = ln[start:].split()
                 if not toks:
                     return None, f"empty -1 record in {cur_field}"
                 for t in toks:
@@ -613,17 +613,27 @@ def _frd_structural_summary(text: str):
                     if av > cur_max:
                         cur_max = av
                 cur_recs += 1
-        elif code == "-3":
+        elif c3 == "-3":
             if in_block == "-4" and cur_field is not None:
                 unclosed = max(0, unclosed - 1)
-                info = fields.setdefault(cur_field, {"comps": set(), "max_abs": 0.0, "recs": 0})
+                info = fields.setdefault(cur_field, {"comps": set(), "max_abs": 0.0, "recs": 0, "blocks": 0})
                 if cur_comps:
                     info["comps"].add(tuple(cur_comps))
                 if cur_max > info["max_abs"]:
                     info["max_abs"] = cur_max
                 info["recs"] += cur_recs
+                info["blocks"] += 1
                 cur_field = None
             in_block = None
+        elif c3 == "-2":
+            continue
+        elif ls.startswith("2C"):
+            in_block = "2C"
+        elif ls.startswith("3C"):
+            in_block = "3C"
+        elif ls.startswith("100C"):
+            step_count += 1
+            in_block = "100C"
     return {
         "has_1c": has_1c,
         "has_9999": has_9999,
@@ -689,13 +699,18 @@ def _check_excluded_result(name: str, gold: bytes, cand: bytes) -> tuple[bool, s
             if _frd_flags(gold) != _frd_flags(cand):
                 return False, "binary .frd record format flags differ from gold"
             try:
-                g_text_b, _ = frd_binary_decode(gold)
-            except FrdError:
-                return True, "ok"
-            try:
                 c_text_b, _ = frd_binary_decode(cand)
             except FrdError as e:
                 return False, f"invalid binary .frd: {e}"
+            try:
+                g_text_b, _ = frd_binary_decode(gold)
+            except FrdError:
+                # Even if gold binary decode fails unexpectedly, require candidate to have valid
+                # decoded FRD structure (header/terminator/records), never an unconditional pass.
+                cs_fb, c_fb_err = _frd_structural_summary(c_text_b.decode("latin-1"))
+                if cs_fb is None or c_fb_err is not None or not cs_fb["has_9999"]:
+                    return False, c_fb_err or "malformed binary .frd"
+                return True, "ok"
             g_text = g_text_b.decode("latin-1")
             c_text = c_text_b.decode("latin-1")
         else:
@@ -703,12 +718,22 @@ def _check_excluded_result(name: str, gold: bytes, cand: bytes) -> tuple[bool, s
             c_text = cand.decode("latin-1")
             if _CTRL_DELIM_RE.search(c_text) and not _CTRL_DELIM_RE.search(g_text):
                 return False, "unexpected control delimiter character in .frd"
-        gs, g_err = _frd_structural_summary(g_text)
-        if gs is None or g_err is not None:
-            return True, "ok"
         cs, c_err = _frd_structural_summary(c_text)
         if cs is None or c_err is not None:
             return False, c_err or "malformed .frd"
+        gs, g_err = _frd_structural_summary(g_text)
+        if gs is None or g_err is not None:
+            # Never bypass candidate validation on gold parse fallback: enforce basic FRD structure.
+            g_lines = _split_lines(g_text)
+            g_has_1c = any(ln.lstrip().startswith("1C") for ln in g_lines[:10])
+            g_has_9999 = any(ln.strip() == "9999" for ln in g_lines[-5:])
+            if g_has_1c and not cs["has_1c"]:
+                return False, "missing 1C header record"
+            if g_has_9999 and not cs["has_9999"]:
+                return False, "missing 9999 terminator record"
+            if not cs["node_ids"] and not cs["fields"]:
+                return False, "empty FRD mesh and dataset records"
+            return True, "ok"
         if gs["has_1c"] and not cs["has_1c"]:
             return False, "missing 1C header record"
         if gs["has_9999"] and not cs["has_9999"]:

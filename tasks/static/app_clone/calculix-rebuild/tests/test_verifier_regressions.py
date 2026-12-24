@@ -6638,6 +6638,119 @@ class TestV3MustFixRegressions(unittest.TestCase):
         ok_ds_bad, msg_ds_bad = compare.compare("a.dat", g_ds, c_ds_bad)
         self.assertFalse(ok_ds_bad, f"stress-only swap in degenerate .dat modes must fail: {msg_ds_bad}")
 
+    def test_aud009_excluded_frd_parses_neg4_and_adjacent_neg_2c_and_never_bypasses(self):
+        # 1. block.frd with all -4 datasets stripped MUST FAIL (previously ln[:6] gave '-4  D'!)
+        g_blk = (HARVEST_DIR / "features/gui/src/block.frd").read_bytes()
+        gs_blk, gerr_blk = grade._frd_structural_summary(g_blk.decode("latin-1"))
+        self.assertIsNone(gerr_blk)
+        self.assertGreater(len(gs_blk["fields"]), 0, "block.frd must parse -4 dataset fields")
+        c_stripped = g_blk[:g_blk.index(b" -4")] + b" 9999\n"
+        ok_st, msg_st = grade._check_excluded_result("block.frd", g_blk, c_stripped)
+        self.assertFalse(ok_st, f"stripped-datasets block.frd must fail structural check: {msg_st}")
+
+        # 2. xg_axi_rx.frd has adjacent negative 2C coords (e.g. '5001-2.00000E-01'); MUST parse cleanly
+        #    and reject 1-byte dummy b'x' as well as stripped datasets.
+        g_axi = (HARVEST_DIR / "features/cgx_gap/cases/xg_axi_rx.frd").read_bytes()
+        gs_axi, gerr_axi = grade._frd_structural_summary(g_axi.decode("latin-1"))
+        self.assertIsNone(gerr_axi, f"xg_axi_rx.frd must parse cleanly: {gerr_axi}")
+        self.assertEqual(len(gs_axi["node_ids"]), 42)
+        self.assertGreater(len(gs_axi["fields"]), 0)
+        ok_axi_1b, msg_axi_1b = grade._check_excluded_result("xg_axi_rx.frd", g_axi, b"x")
+        self.assertFalse(ok_axi_1b, f"1-byte dummy against xg_axi_rx.frd must fail: {msg_axi_1b}")
+        c_axi_stripped = g_axi[:g_axi.index(b" -4")] + b" 9999\n"
+        ok_axi_st, msg_axi_st = grade._check_excluded_result("xg_axi_rx.frd", g_axi, c_axi_stripped)
+        self.assertFalse(ok_axi_st, f"stripped xg_axi_rx.frd must fail: {msg_axi_st}")
+
+        # 3. Adjacent negative coordinates across ALL 3 axes ('1-1.00000E+00-2.00000E+00-3.00000E+00')
+        g_neg = (
+            b"    1C\n"
+            b"    2C                             1                                     1\n"
+            b" -1         1-1.00000E+00-2.00000E+00-3.00000E+00\n"
+            b" -3\n"
+            b"  100CL  101 1.00000E+00           1                     0    1STATIC          1\n"
+            b" -4  DISP        4    1\n"
+            b" -5  D1          1    2    1    0\n"
+            b" -1         1-1.00000E+00-2.00000E+00-3.00000E+00\n"
+            b" -3\n"
+            b" 9999\n"
+        )
+        gs_neg, gerr_neg = grade._frd_structural_summary(g_neg.decode("latin-1"))
+        self.assertIsNone(gerr_neg)
+        self.assertEqual(gs_neg["node_ids"], {1})
+        self.assertIn("DISP", gs_neg["fields"])
+        self.assertFalse(grade._check_excluded_result("neg.frd", g_neg, b"x")[0])
+
+        # 4. Even if gold has an unparseable/malformed record, 1-byte dummy MUST STILL FAIL (no silent bypass)
+        g_weird = b"    1C\n    2C 1 1\n -1 badline\n 9999\n"
+        self.assertFalse(grade._check_excluded_result("weird.frd", g_weird, b"x")[0])
+
+    def test_aud010_quadratic_midside_collapse_and_edge_fold_rejected(self):
+        # Exact AUD-010 repro: S8 quadratic quad with midside node 5 along edge (1,2)
+        # moved to x=0.0 (collapsed), x=0.1 (singular/folded t=0.1<=0.25), x=-0.5 (folded outside) MUST FAIL;
+        # curved positive control (0.5, 0.15) MUST PASS!
+        def s8_msh(mx: float, my: float = 0.0) -> bytes:
+            pts = (
+                (0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0),
+                (mx, my), (1.0, 0.5), (0.5, 1.0), (0.0, 0.5),
+                (2000.0, 0.0),
+            )
+            lines = ["*NODE"] + [f"{i}, {x:.6f}, {y:.6f}, 0.0" for i, (x, y) in enumerate(pts, 1)]
+            lines += ["*ELEMENT,TYPE=S8", "1, 1, 2, 3, 4, 5, 6, 7, 8"]
+            return ("\n".join(lines) + "\n").encode()
+
+        g_s8 = s8_msh(0.5, 0.0)
+        self.assertTrue(compare.compare("all.msh", g_s8, g_s8)[0])
+        # Legitimate mild curved edge on gold -> candidate curved control passes when gold is curved
+        g_curved = s8_msh(0.5, 0.15)
+        self.assertTrue(compare.compare("all.msh", g_curved, s8_msh(0.5002, 0.1502))[0])
+        for bad_x in (0.0, 0.1, -0.5, 0.85):
+            ok, msg = compare.compare("all.msh", g_s8, s8_msh(bad_x, 0.0))
+            self.assertFalse(ok, f"S8 midside x={bad_x} must fail: {msg}")
+
+        # Also test inspect_tool meshcmp on S8 folded midside
+        (self.ref / "s8.msh").write_bytes(g_s8)
+        (self.sub / "s8_fold.msh").write_bytes(s8_msh(0.1, 0.0))
+        rc_s8, out_s8, _ = inspect_tool.run_inspect(
+            ["inspect", "meshcmp", str(self.sub / "s8_fold.msh"), str(self.ref / "s8.msh")],
+            cwd=str(self.tmp), roots=self.roots,
+        )
+        self.assertEqual(rc_s8, 1, f"meshcmp must reject folded S8 midside: {out_s8}")
+
+    def test_aud011_repeated_mode_dat_partf_and_disp_require_common_basis(self):
+        # Exact AUD-011 repro: repeated-frequency participation factors + printed displacements
+        # must transform by ONE common orthogonal basis: ('01','01') passes, ('10','01') and ('01','10') fail!
+        h_rep = (
+            compare.EIGV + "\n\n MODE NO EIGENVALUE FREQUENCY\n\n"
+            + "".join(f" {i} 1.0000000E+06 1.0000000E+03 1.5915494E+02 0.0000000E+00\n" for i in (1, 2))
+        )
+
+        def combined(pf_ord: str, disp_ord: str) -> bytes:
+            pf_rows = ((1.0, 0.0), (0.0, 1.0)) if pf_ord == "10" else ((0.0, 1.0), (1.0, 0.0))
+            d_rows = ((1.0, 0.0), (0.0, 1.0)) if disp_ord == "10" else ((0.0, 1.0), (1.0, 0.0))
+            pf_txt = (
+                "\n" + compare.PARTF + "\n\n"
+                + "".join(
+                    f" {i}" + "".join(f" {v:14.7E}" for v in (x, y, 0.0, 0.0, 0.0, 0.0)) + "\n"
+                    for i, (x, y) in enumerate(pf_rows, 1)
+                )
+            )
+            d_txt = "".join(
+                f"\n E I G E N V A L U E N U M B E R {i}\n\n"
+                f" displacements (vx,vy,vz) for set NALL and time 1.0000000E+00\n\n"
+                f" 1 {vx:13.6E} {vy:13.6E} {0.0:13.6E}\n\n"
+                for i, (vx, vy) in enumerate(d_rows, 1)
+            )
+            return (h_rep + pf_txt + d_txt).encode()
+
+        g = combined("10", "10")
+        self.assertTrue(compare.compare("a.dat", g, g)[0])
+        ok_both, msg_both = compare.compare("a.dat", g, combined("01", "01"))
+        self.assertTrue(ok_both, f"common swap ('01','01') must pass: {msg_both}")
+        ok_d_only, msg_d_only = compare.compare("a.dat", g, combined("10", "01"))
+        self.assertFalse(ok_d_only, f"disp-only swap ('10','01') must fail: {msg_d_only}")
+        ok_p_only, msg_p_only = compare.compare("a.dat", g, combined("01", "10"))
+        self.assertFalse(ok_p_only, f"partf-only swap ('01','10') must fail: {msg_p_only}")
+
 
 if __name__ == "__main__":
     unittest.main()

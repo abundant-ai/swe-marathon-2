@@ -1138,9 +1138,9 @@ def _parse_abq_nodes_elems(sections: list[tuple[str, list[str]]]):
             kind, ncorners = sh
             for rec in recs:
                 parts = [p for p in _abq_record_fields(rec) if p]
-                if len(parts) < 1 + ncorners or not all(_INT_RE.match(p) for p in parts[:1 + ncorners]):
+                if len(parts) < 1 + ncorners or not all(_INT_RE.match(p) for p in parts):
                     continue
-                elems[int(parts[0])] = (kind, [int(p) for p in parts[1:1 + ncorners]])
+                elems[int(parts[0])] = (kind, [int(p) for p in parts[1:]])
     return nodes, node_ulps, elems
 
 
@@ -1204,6 +1204,22 @@ _SURF_DECOMP = {
     "quad": ((0, 1, 2), (0, 2, 3)),
 }
 _QUAD_CORNER_TRIS = ((3, 0, 1), (0, 1, 2), (1, 2, 3), (2, 3, 0))
+_QUAD_EDGE_MIDNODES = {
+    ("tri", 6): ((0, 1, 3), (1, 2, 4), (2, 0, 5)),
+    ("quad", 8): ((0, 1, 4), (1, 2, 5), (2, 3, 6), (3, 0, 7)),
+    ("tet", 10): ((0, 1, 4), (1, 2, 5), (2, 0, 6), (0, 3, 7), (1, 3, 8), (2, 3, 9)),
+    ("wedge", 15): (
+        (0, 1, 6), (1, 2, 7), (2, 0, 8),
+        (3, 4, 9), (4, 5, 10), (5, 3, 11),
+        (0, 3, 12), (1, 4, 13), (2, 5, 14),
+    ),
+    ("hex", 20): (
+        (0, 1, 8), (1, 2, 9), (2, 3, 10), (3, 0, 11),
+        (4, 5, 12), (5, 6, 13), (6, 7, 14), (7, 4, 15),
+        (0, 4, 16), (1, 5, 17), (2, 6, 18), (3, 7, 19),
+    ),
+}
+_CORNER_COUNTS = {"tet": 4, "wedge": 6, "hex": 8, "tri": 3, "quad": 4}
 
 
 def _check_abq_elements_geometry(sa: list[tuple[str, list[str]]], sb: list[tuple[str, list[str]]]) -> str | None:
@@ -1213,9 +1229,13 @@ def _check_abq_elements_geometry(sa: list[tuple[str, list[str]]], sb: list[tuple
     nb, ulps_b, eb = _parse_abq_nodes_elems(sb)
     if not nb or not eb:
         return None
-    for eid, (kind, conn) in eb.items():
+    for eid, (kind, all_conn) in eb.items():
         if eid not in ea:
             continue
+        nc = _CORNER_COUNTS.get(kind, len(all_conn))
+        if len(all_conn) < nc:
+            continue
+        conn = all_conn[:nc]
         if any(n not in nb or n not in na for n in conn):
             continue
         pg = [nb[n] for n in conn]
@@ -1298,6 +1318,32 @@ def _check_abq_elements_geometry(sa: list[tuple[str, list[str]]], sb: list[tuple
                     if cmag_g > max(2.0 * ng, 1e-15 * max(cmag_g, 1.0)):
                         if tg[0] * tc[0] + tg[1] * tc[1] + tg[2] * tc[2] <= 0.0:
                             return f"surface element {eid} local quad corner folded or reversed"
+        qedges = _QUAD_EDGE_MIDNODES.get((kind, len(all_conn)))
+        if qedges:
+            for i0, i1, im in qedges:
+                n0, n1, nm = all_conn[i0], all_conn[i1], all_conn[im]
+                if any(n not in nb or n not in na for n in (n0, n1, nm)):
+                    continue
+                g0, g1, gm = nb[n0], nb[n1], nb[nm]
+                c0, c1, cm = na[n0], na[n1], na[nm]
+                dgx, dgy, dgz = g1[0] - g0[0], g1[1] - g0[1], g1[2] - g0[2]
+                lg2 = dgx * dgx + dgy * dgy + dgz * dgz
+                if lg2 == 0.0:
+                    continue
+                d_m0_g = math.sqrt((gm[0] - g0[0]) ** 2 + (gm[1] - g0[1]) ** 2 + (gm[2] - g0[2]) ** 2)
+                d_m1_g = math.sqrt((gm[0] - g1[0]) ** 2 + (gm[1] - g1[1]) ** 2 + (gm[2] - g1[2]) ** 2)
+                d_m0_c = math.sqrt((cm[0] - c0[0]) ** 2 + (cm[1] - c0[1]) ** 2 + (cm[2] - c0[2]) ** 2)
+                d_m1_c = math.sqrt((cm[0] - c1[0]) ** 2 + (cm[1] - c1[1]) ** 2 + (cm[2] - c1[2]) ** 2)
+                if (d_m0_g > 0.0 and d_m0_c == 0.0) or (d_m1_g > 0.0 and d_m1_c == 0.0):
+                    return f"element {eid} quadratic midside node {nm} collapsed onto endpoint"
+                dcx, dcy, dcz = c1[0] - c0[0], c1[1] - c0[1], c1[2] - c0[2]
+                lc2 = dcx * dcx + dcy * dcy + dcz * dcz
+                if lc2 == 0.0:
+                    return f"element {eid} quadratic edge ({n0}, {n1}) collapsed"
+                tg_r = ((gm[0] - g0[0]) * dgx + (gm[1] - g0[1]) * dgy + (gm[2] - g0[2]) * dgz) / lg2
+                tc_r = ((cm[0] - c0[0]) * dcx + (cm[1] - c0[1]) * dcy + (cm[2] - c0[2]) * dcz) / lc2
+                if 0.25001 < tg_r < 0.74999 and (tc_r <= 0.25 or tc_r >= 0.75):
+                    return f"element {eid} quadratic edge ({n0}, {n1}, {nm}) folded or singular"
     return None
 
 

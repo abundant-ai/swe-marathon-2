@@ -468,9 +468,9 @@ def _layout(i, a, b, allow_shift: bool = True):
     return None
 
 
-def _modal_table(g, c, s, e, kind, clusters, section_hdr: str = ""):
+def _modal_table(g, c, s, e, kind, clusters, section_hdr: str = "", cluster_partf_out: dict | None = None):
     """Participation factors (sign per mode), effective modal mass, complex participation factors
-    (modulus per row); degenerate clusters compared by per-column sums (of squares).
+    (modulus per row); degenerate clusters compared by full Gram matrix / sums.
     Each physical unit group uses its own column/group scale so kHz frequencies or rotational
     moments never drown out dimensionless/translational participation factors."""
     rg, rc = _rows(g, s, e), _rows(c, s, e)
@@ -558,9 +558,11 @@ def _modal_table(g, c, s, e, kind, clusters, section_hdr: str = ""):
         for k in range(n_freq + 3, n_freq + 6):
             block_scale[k] = rot_scale
     groups = {}
+    group_modes: dict = {}
     for (i, m, vg), (_, _, vc) in zip(rg, rc):
         key = clusters.get(m, ("solo", m)) if kind != "complex" else ("solo", i)
         groups.setdefault(key, []).append((i, vg, vc))
+        group_modes.setdefault(key, []).append(m)
     for key, items in groups.items():
         if len(items) == 1 or kind == "complex":
             for i, vg, vc in items:
@@ -630,6 +632,28 @@ def _modal_table(g, c, s, e, kind, clusters, section_hdr: str = ""):
                         return False, (
                             f"line {items[0][0] + 1}: cluster participation Gram entry ({a + 1}, {b + 1}) differs"
                         )
+            if cluster_partf_out is not None and kind == "partf" and isinstance(key, int) and pf_cols:
+                # Record scale-normalized signed participation vectors per mode in this repeated-
+                # frequency cluster so compare_text can enforce a single common orthogonal basis
+                # across both participation factors and linear modal .dat print blocks.
+                col_groups = (
+                    [pf_cols[:3], pf_cols[3:6]] if len(pf_cols) == 6 else [[k] for k in pf_cols]
+                )
+                norm_g = [[] for _ in items]
+                norm_c = [[] for _ in items]
+                for cg in col_groups:
+                    gscale = max((max(col_scale[k], block_scale[k]) for k in cg), default=0.0)
+                    if gscale <= ZERO:
+                        continue
+                    for idx_r, (_, vg, vc) in enumerate(items):
+                        for k in cg:
+                            norm_g[idx_r].append(vg[k] / gscale)
+                            norm_c[idx_r].append(vc[k] / gscale)
+                if norm_g and norm_g[0]:
+                    modes_in_grp = group_modes[key]
+                    cluster_partf_out.setdefault(key, []).append(
+                        {m: (norm_g[idx_r], norm_c[idx_r]) for idx_r, m in enumerate(modes_in_grp)}
+                    )
     return True, "ok"
 
 
@@ -660,6 +684,7 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
     pending_modal_meta = None
     cluster_members_by_tbl: dict[tuple[int, int], list[int]] = {}
     degen_dat_blocks: dict[tuple[int, int], dict[int, list[dict]]] = {}
+    degen_partf_blocks: dict[tuple[int, int], list[dict[int, tuple[list[float], list[float]]]]] = {}
 
     def _degen_cluster_for(mkey):
         """Return ((tbl_id, cid), mode_no) if mkey belongs to a repeated-eigenvalue cluster."""
@@ -800,9 +825,13 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
             active_eig_time = None
             pending_modal_meta = None
         elif section and _rows(g, s, e):
-            ok, msg = _modal_table(g, c, s, e, section, clusters, section_hdr=section_hdr)
+            pf_out: dict = {} if section == "partf" else None
+            ok, msg = _modal_table(g, c, s, e, section, clusters, section_hdr=section_hdr, cluster_partf_out=pf_out)
             if not ok:
                 return ok, msg
+            if pf_out:
+                for p_cid, p_maps in pf_out.items():
+                    degen_partf_blocks.setdefault((modal_table_id, p_cid), []).extend(p_maps)
             # the rows' text (mode numbers) must still match; other lines of the block (the TOTAL
             # row of the effective modal mass) are compared with decoupled translation/rotation scales
             rows = {i for i, _, _ in _rows(g, s, e)}
@@ -1129,6 +1158,14 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                 for j, b in enumerate(blks):
                     G_joint[j].extend(x / fscale for x in b["g"])
                     C_joint[j].extend(y / fscale for y in b["c"])
+        if ckey in degen_partf_blocks:
+            for p_map in degen_partf_blocks[ckey]:
+                if all(m in p_map for m in present_modes):
+                    joint_fields.append("participation factors")
+                    for j, m in enumerate(present_modes):
+                        pg_v, pc_v = p_map[m]
+                        G_joint[j].extend(pg_v)
+                        C_joint[j].extend(pc_v)
         if len(joint_fields) >= 2 and not _subspace_ok(G_joint, C_joint, 1.0):
             return False, (
                 f"line {by_mode[present_modes[0]][0]['line'] + 1}: degenerate .dat modes "
@@ -2039,6 +2076,34 @@ _SOLID_CORNER_TETS = {
     ),
 }
 _QUAD_CORNER_TRIS = ((3, 0, 1), (0, 1, 2), (1, 2, 3), (2, 3, 0))
+# Quadratic mid-edge node triples (start_corner, end_corner, mid_node) using standard Abaqus/FRD/VTK
+# numbering (identical across CalculiX FRD, Abaqus .msh, and VTK quadratic cell types).
+_QUAD_EDGE_MIDNODES = {
+    ("line", 3): ((0, 1, 2),),
+    ("tri", 6): ((0, 1, 3), (1, 2, 4), (2, 0, 5)),
+    ("quad", 8): ((0, 1, 4), (1, 2, 5), (2, 3, 6), (3, 0, 7)),
+    ("quad", 9): ((0, 1, 4), (1, 2, 5), (2, 3, 6), (3, 0, 7)),
+    ("tet", 10): ((0, 1, 4), (1, 2, 5), (2, 0, 6), (0, 3, 7), (1, 3, 8), (2, 3, 9)),
+    ("pyramid", 13): (
+        (0, 1, 5), (1, 2, 6), (2, 3, 7), (3, 0, 8),
+        (0, 4, 9), (1, 4, 10), (2, 4, 11), (3, 4, 12),
+    ),
+    ("wedge", 15): (
+        (0, 1, 6), (1, 2, 7), (2, 0, 8),
+        (3, 4, 9), (4, 5, 10), (5, 3, 11),
+        (0, 3, 12), (1, 4, 13), (2, 5, 14),
+    ),
+    ("hex", 20): (
+        (0, 1, 8), (1, 2, 9), (2, 3, 10), (3, 0, 11),
+        (4, 5, 12), (5, 6, 13), (6, 7, 14), (7, 4, 15),
+        (0, 4, 16), (1, 5, 17), (2, 6, 18), (3, 7, 19),
+    ),
+    ("hex", 27): (
+        (0, 1, 8), (1, 2, 9), (2, 3, 10), (3, 0, 11),
+        (4, 5, 12), (5, 6, 13), (6, 7, 14), (7, 4, 15),
+        (0, 4, 16), (1, 5, 17), (2, 6, 18), (3, 7, 19),
+    ),
+}
 
 
 def _check_elements_geometry(
@@ -2170,6 +2235,49 @@ def _check_elements_geometry(
                             return (
                                 f"{label} element {eid} local quad corner folded or reversed"
                             )
+        # 4. Quadratic mid-edge node check: reject collapsed mid-edge nodes or folded/singular
+        #    quadratic edges (tangent reversal at endpoints iff chord projection t <= 0.25 or >= 0.75).
+        qedges = _QUAD_EDGE_MIDNODES.get((shape, len(nids)))
+        if qedges:
+            for i0, i1, im in qedges:
+                n0, n1, nm = nids[i0], nids[i1], nids[im]
+                if n0 not in g_nodes or n1 not in g_nodes or nm not in g_nodes:
+                    continue
+                if n0 not in c_nodes or n1 not in c_nodes or nm not in c_nodes:
+                    continue
+                g0, g1, gm = g_nodes[n0], g_nodes[n1], g_nodes[nm]
+                c0, c1, cm = c_nodes[n0], c_nodes[n1], c_nodes[nm]
+                if any(not math.isfinite(x) for pt in (g0, g1, gm, c0, c1, cm) for x in pt):
+                    continue
+                dgx, dgy, dgz = g1[0] - g0[0], g1[1] - g0[1], g1[2] - g0[2]
+                lg2 = dgx * dgx + dgy * dgy + dgz * dgz
+                if lg2 == 0.0:
+                    continue
+                lg = math.sqrt(lg2)
+                qex = max(_repr_half_ulp(p[0], repr_mode) for p in (g0, g1, gm))
+                qey = max(_repr_half_ulp(p[1], repr_mode) for p in (g0, g1, gm))
+                qez = max(_repr_half_ulp(p[2], repr_mode) for p in (g0, g1, gm))
+                d_m0_g = math.sqrt((gm[0] - g0[0]) ** 2 + (gm[1] - g0[1]) ** 2 + (gm[2] - g0[2]) ** 2)
+                d_m1_g = math.sqrt((gm[0] - g1[0]) ** 2 + (gm[1] - g1[1]) ** 2 + (gm[2] - g1[2]) ** 2)
+                d_m0_c = math.sqrt((cm[0] - c0[0]) ** 2 + (cm[1] - c0[1]) ** 2 + (cm[2] - c0[2]) ** 2)
+                d_m1_c = math.sqrt((cm[0] - c1[0]) ** 2 + (cm[1] - c1[1]) ** 2 + (cm[2] - c1[2]) ** 2)
+                if (d_m0_g > 0.0 and d_m0_c == 0.0) or (d_m1_g > 0.0 and d_m1_c == 0.0):
+                    return f"{label} element {eid} quadratic midside node {nm} collapsed onto endpoint"
+                dcx, dcy, dcz = c1[0] - c0[0], c1[1] - c0[1], c1[2] - c0[2]
+                lc2 = dcx * dcx + dcy * dcy + dcz * dcz
+                if lc2 == 0.0:
+                    return f"{label} element {eid} quadratic edge ({n0}, {n1}) collapsed"
+                tg = ((gm[0] - g0[0]) * dgx + (gm[1] - g0[1]) * dgy + (gm[2] - g0[2]) * dgz) / lg2
+                tc = ((cm[0] - c0[0]) * dcx + (cm[1] - c0[1]) * dcy + (cm[2] - c0[2]) * dcz) / lc2
+                edge_eps = 2.0 * (qex * abs(dgx) + qey * abs(dgy) + qez * abs(dgz)) / lg
+                t_err = (2.0 * edge_eps) / lg if lg > 0.0 else 0.0
+                margin = max(1e-6, 4.0 * t_err)
+                if lg > max(ZERO, 2.0 * edge_eps) and (0.25 + margin) < tg < (0.75 - margin):
+                    if tc <= 0.25 or tc >= 0.75:
+                        return (
+                            f"{label} element {eid} quadratic edge ({n0}, {n1}, {nm}) folded or singular "
+                            f"(midside ratio {tc:.4g} vs gold {tg:.4g})"
+                        )
     return None
 
 
