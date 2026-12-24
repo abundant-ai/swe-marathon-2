@@ -40,7 +40,8 @@ _COLLAPSE_MAX_L1_RATIO = 2.0
 _COLLAPSE_MIN_L2_RATIO = 0.5
 _COLLAPSE_MAX_L2_RATIO = 2.0
 _COLLAPSE_MIN_SIG_RATIO = 0.25
-_COLLAPSE_MIN_GOLD_STD = 1e-3
+_COLLAPSE_MIN_GOLD_STD = 1e-9
+_COLLAPSE_NOISE_UNIT_MULT = 10.0
 _COLLAPSE_MIN_STD_RATIO = 0.05
 _COLLAPSE_MAX_STD_RATIO = 2.5
 _COLLAPSE_MIN_CORR_SIZE = 32
@@ -429,7 +430,15 @@ def _numbers(
                         ).ravel()
                         g_norm = float(np.linalg.norm(g_centered))
                         g_std = g_norm / math.sqrt(g_rows_s.size)
-                        if g_std > _COLLAPSE_MIN_GOLD_STD:
+                        u_arr = np.broadcast_to(np.asarray(units, dtype=float), g.shape)
+                        u_rows = u_arr[finite_rows] if g.ndim > 1 else u_arr[finite]
+                        u_fin = u_rows[np.isfinite(u_rows)]
+                        u_max = float(u_fin.max()) if u_fin.size else 0.0
+                        resolved_std_floor = max(
+                            _COLLAPSE_MIN_GOLD_STD,
+                            _COLLAPSE_NOISE_UNIT_MULT * (u_max / g_rows_max),
+                        )
+                        if g_std > resolved_std_floor:
                             c_centered: np.ndarray | None = None
                             c_norm = 0.0
                             if bool(np.all(c_rows == c_rows[0])):
@@ -1037,8 +1046,10 @@ def compare_lines(
             return res
         lo = g_arr.min(axis=0)
         hi = g_arr.max(axis=0)
-        span = np.maximum(hi - lo, 1e-6)
-        pad = 0.5 * span + 1e-3
+        raw_span = hi - lo
+        max_abs = np.maximum(np.abs(lo), np.abs(hi))
+        axis_eps = np.maximum(1e-15, 1e-6 * max_abs)
+        pad = 0.05 * raw_span + axis_eps
         if np.any(c_arr < lo - pad) or np.any(c_arr > hi + pad):
             res.fail(
                 prefix,
@@ -1048,8 +1059,10 @@ def compare_lines(
         if len(xmol_gold) >= 4:
             g_axis_std = g_arr.std(axis=0)
             c_axis_std = c_arr.std(axis=0)
-            for axis_name, gs, cs in zip(("x", "y", "z"), g_axis_std, c_axis_std):
-                if gs > 1e-6 and (cs < 0.25 * gs or cs > 2.5 * gs):
+            for axis_name, gs, cs, span_i, eps_i in zip(
+                ("x", "y", "z"), g_axis_std, c_axis_std, raw_span, axis_eps
+            ):
+                if span_i > eps_i and gs > 0.0 and (cs < 0.25 * gs or cs > 2.5 * gs):
                     res.fail(
                         prefix,
                         f"stochastic .xmol {axis_name}-coordinate spread out of range "

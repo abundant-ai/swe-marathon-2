@@ -150,8 +150,11 @@ def normalise(
                     diag_saw_blank = False
                     in_trace = False
                     in_header = False
-                    out.append(_STACK)
                     idx = close_idx + 1
+                    # Avoid leaving duplicate blank lines where the removed stack trace sat.
+                    if out and out[-1] == "":
+                        while idx < n_lines and not lines[idx].strip():
+                            idx += 1
                     continue
         if (idx - 1) in banner_end:
             in_diagnostic = False

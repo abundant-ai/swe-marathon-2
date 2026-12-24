@@ -71,9 +71,37 @@ def test_error_locations_and_stack_traces_are_removed():
         "",
         "",
         "FOAM exiting",
-        "[stack trace]",
         "after",
     ]
+
+
+def test_aud003_omitting_stack_trace_matches_fatal_diagnostic_and_rejects_altered_text():
+    """AUD-003 (Probe #11): A clean-room diagnostic matching OpenFOAM without a C++ stack
+    trace compares equal, while altered diagnostic text or trailing lines still fail."""
+    from openfoam_verifier import compare as C
+
+    with_trace = (
+        "--> FOAM FATAL ERROR:\n"
+        "Invalid mesh\n"
+        "\n"
+        "FOAM aborting\n"
+        "\n"
+        "[stack trace]\n"
+        "=============\n"
+        "#1 Foam::error::abort() in /opt/openfoam/lib/libOpenFOAM.so\n"
+        "=============\n"
+    )
+    without_trace = with_trace.split("[stack trace]")[0]
+    assert C.compare_lines(N.normalise(with_trace), N.normalise(without_trace)).ok
+
+    # Unrelated text after a stripped stack trace is preserved without duplicate blank lines.
+    assert N.normalise(with_trace + "\nAfter trace\n") == N.normalise(
+        without_trace + "After trace\n"
+    )
+
+    # Altered diagnostic text MUST still fail.
+    altered = without_trace.replace("Invalid mesh", "Different error")
+    assert not C.compare_lines(N.normalise(with_trace), N.normalise(altered)).ok
 
 
 def test_warning_locations_are_removed():

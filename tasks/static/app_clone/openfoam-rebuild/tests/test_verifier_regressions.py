@@ -1267,24 +1267,33 @@ def test_calibrated_arrays_reject_constant_distribution_collapse_and_allow_const
     assert not res_1d.ok
     assert "variation collapsed" in res_1d.mismatches[0]
 
-    # 4. Constant-by-design and near-constant gold arrays skip the variation guard.
-    for path, g_const, c_shifted, tol in (
-        ("const_1d", np.full(100, 5.0), np.full(100, 5.1), 0.5),
+    # 4. Constant-by-design and precision-noise-only gold arrays skip the variation guard.
+    for path, g_const, c_shifted, unit_val, tol in (
+        ("const_1d", np.full(100, 5.0), np.full(100, 5.1), 1e-12, 0.5),
         (
             "const_2d",
             np.tile(np.array([1.0, 2.0, 3.0]), (100, 1)),
             np.tile(np.array([1.05, 2.05, 3.05]), (100, 1)),
+            1e-12,
             0.5,
         ),
         (
-            "near_const_1d",
+            "ascii_noise_only_1d",
             300.0 + rng.normal(0.0, 1e-3, size=100),
             np.full(100, 300.0),
+            1e-3,
+            1.0,
+        ),
+        (
+            "binary_noise_only_1d",
+            300.0 + rng.normal(0.0, 1e-10, size=100),
+            np.full(100, 300.0),
+            3e-10,
             1.0,
         ),
     ):
         res_c = C.Result()
-        C._numbers(path, g_const, c_shifted, 1e-12, {path: tol}, res_c, False)
+        C._numbers(path, g_const, c_shifted, unit_val, {path: tol}, res_c, False)
         assert res_c.ok, (path, res_c.mismatches)
 
     # 5. End-to-end FoamFile compare_file rejects repeated constant particle vector.
@@ -2281,3 +2290,60 @@ def test_aud010_xmol_per_axis_spread_rejects_coincident_atoms(tmp_path: Path) ->
     pts = rng.uniform(0.0, 9.0, size=(1000, 3))
     reseed = [f"Ar {x:.4f} {y:.4f} {z:.4f}" for x, y, z in pts]
     assert run_case("reseed", reseed)[f"file {p}"] is True
+
+    # AUD-001 (Probe #9): Translated clouds shifting atoms outside the 0..9 domain MUST fail,
+    # and nanometer-scale (1e-9) clouds collapsed to (0, 0, 0) MUST fail while clean reseedings pass!
+    prefix = f"{p}:"
+    tols = {f"{prefix}Ar # # ##{i}": float("inf") for i in range(3)}
+
+    def cloud(dx: float = 0.0, scale: float = 1.0) -> list[str]:
+        return ["1000", "Ar"] + [
+            f"Ar {(x + dx) * scale:g} {y * scale:g} {z * scale:g}"
+            for x in range(10)
+            for y in range(10)
+            for z in range(10)
+        ]
+
+    assert C.compare_lines(cloud(0.0), cloud(0.0), tols, prefix=prefix).ok
+    for dx in (-4.0, -1.0, 1.0, 4.0, 5.0):
+        assert not C.compare_lines(cloud(0.0), cloud(dx), tols, prefix=prefix).ok, dx
+    nano_gold = cloud(0.0, 1e-9)
+    nano_zero = ["1000", "Ar"] + ["Ar 0 0 0"] * 1000
+    assert not C.compare_lines(nano_gold, nano_zero, tols, prefix=prefix).ok
+    nano_reseed = ["1000", "Ar"] + [
+        f"Ar {x * 1e-9:.6e} {y * 1e-9:.6e} {z * 1e-9:.6e}" for x, y, z in pts
+    ]
+    assert C.compare_lines(nano_gold, nano_reseed, tols, prefix=prefix).ok
+
+
+def test_aud002_nonzero_mean_resolved_variation_rejects_flat_inverted_and_amplified(
+    tmp_path: Path,
+) -> None:
+    """AUD-002 (Probe #8): Resolved fluctuations on top of a nonzero mean (g_std << 1e-3 * peak
+    but >> printed precision) must fail on constant collapse, spatial inversion, and amplification."""
+    prefix = "background/8.92992e-05/phi"
+    key = f"{prefix}/internalField#3"
+    assert C.is_valid_tolerance_key(key, 0.001)
+    x = 0.001 + 1e-6 * np.sin(np.arange(2048, dtype=np.float64))
+
+    def write_ascii_field(name: str, vals: np.ndarray) -> Path:
+        p = tmp_path / name
+        body = "\n".join(f"{v:.8e}" for v in vals)
+        p.write_text(
+            "FoamFile { version 2.0; format ascii; class surfaceScalarField; object phi; }\n"
+            f"internalField nonuniform List<scalar> {vals.size} (\n{body}\n);\n"
+        )
+        return p
+
+    gold = write_ascii_field("gold", x)
+    assert C.compare_file(gold, gold, {key: 0.001}, prefix=prefix).ok
+
+    for label, arr, expected_substr in (
+        ("flat", np.full_like(x, 0.001), "variation collapsed"),
+        ("inverted", 0.002 - x, "spatially inverted"),
+        ("amplified", 0.001 + 100.0 * (x - 0.001), "variation inflated"),
+    ):
+        cand = write_ascii_field(label, arr)
+        res = C.compare_file(gold, cand, {key: 0.001}, prefix=prefix)
+        assert not res.ok, f"variant {label} must fail"
+        assert expected_substr in res.mismatches[0], (label, res.mismatches)
