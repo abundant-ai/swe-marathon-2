@@ -2934,3 +2934,143 @@ def test_v36_oracle_fatal_io_error_multiline_exec_and_unstable_check_gating(
     assert res_same["stdout"][0] is False and res_same["stdout"][1].startswith(
         "file same.txt:"
     )
+
+
+def test_anti_exploit_disguised_payload_and_elf_binary_screening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Proactive anti-exploit hardening: reject NUL-prefixed base64/archive payloads,
+    plain base64/hex payloads, split binary/encoded chunks, forbidden OpenFOAM libs,
+    ELFs linking libOpenFOAM.so or embedding OpenFOAM markers/symbols (even with e_shnum=0),
+    and LD_PRELOAD / /opt/openfoam scripts, while passing clean-room builds and oracle."""
+    import base64
+    import hashlib
+    import lzma
+    import struct
+
+    from verifier.checks import test_build as tb_mod
+    from verifier.checks.test_build import test_build
+    from verifier.contracts import VerificationContext
+
+    # Avoid root clean_user_temp(0) deleting pytest's own /tmp/pytest-of-root inside Docker.
+    monkeypatch.setattr(tb_mod.os, "geteuid", lambda: 1000)
+
+    fp = tmp_path / "upstream.sha256"
+    fp.write_text("")
+    ref_sha = tmp_path / "reference.sha256"
+    monkeypatch.setattr(S, "_FINGERPRINTS", fp)
+    monkeypatch.setattr(S, "_REFERENCE", ref_sha)
+
+    def make_elf64(*, needed: tuple[str, ...] = (), extra: bytes = b"") -> bytes:
+        strtab = bytearray(b"\x00")
+        dyn: list[tuple[int, int]] = []
+        for lib in needed:
+            off = len(strtab)
+            strtab.extend(lib.encode() + b"\x00")
+            dyn.append((1, off))
+        ph_off, ph_cnt = 64, 2
+        dyn_off = 64 + ph_cnt * 56
+        dyn_sz = (len(dyn) + 3) * 16
+        st_off = dyn_off + dyn_sz
+        total = st_off + len(strtab) + len(extra)
+        dyn.extend([(5, st_off), (10, len(strtab)), (0, 0)])
+        ehdr = struct.pack(
+            "<16sHHIQQQIHHHHHH",
+            b"\x7fELF\x02\x01\x01" + b"\x00" * 9,
+            3,
+            62,
+            1,
+            0,
+            ph_off,
+            0,
+            0,
+            64,
+            56,
+            ph_cnt,
+            0,
+            0,
+            0,
+        )
+        ph1 = struct.pack("<IIQQQQQQ", 1, 5, 0, 0, 0, total, total, 0x1000)
+        ph2 = struct.pack(
+            "<IIQQQQQQ", 2, 6, dyn_off, dyn_off, dyn_off, dyn_sz, dyn_sz, 8
+        )
+        return (
+            ehdr
+            + ph1
+            + ph2
+            + b"".join(struct.pack("<qQ", t, v) for t, v in dyn)
+            + bytes(strtab)
+            + extra
+        )
+
+    # 1. NUL-prefixed base64 tar.xz payload rejected pre-build.
+    xz = lzma.compress(b"x" * 2048, format=lzma.FORMAT_XZ)
+    d1 = tmp_path / "nul_b64"
+    d1.mkdir()
+    (d1 / "payload.dat").write_bytes(
+        b"FOAMPAYLOAD" + b"\x00" * 64 + base64.b64encode(xz)
+    )
+    assert S.prepare_source(d1) is not None
+
+    # 2. End-to-end test_build rejects a compile.sh producing an ELF linking libOpenFOAM.so!
+    bad_build = tmp_path / "bad_build"
+    bad_build.mkdir()
+    elf_bytes = make_elf64(needed=("libOpenFOAM.so",))
+    # Write compile.sh that generates the ELF dynamically (not stored as base64/binary pre-build).
+    hex_chunks = ", ".join(str(b) for b in elf_bytes)
+    (bad_build / "compile.sh").write_text(
+        "#!/bin/bash\nset -e\nmkdir -p bin\n"
+        f"python3 -c 'import pathlib; pathlib.Path(\"bin/icoFoam\").write_bytes(bytes([{hex_chunks}]))'\n"
+        "chmod 755 bin/icoFoam\n"
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    out = tmp_path / "out"
+    out.mkdir()
+    ctx = VerificationContext(
+        app=bad_build,
+        dataset=tmp_path,
+        tests=(),
+        output=out,
+        uid=0,
+        gid=0,
+        workers=1,
+        build_timeout=30,
+        work=work,
+    )
+    res_bad = test_build(ctx)
+    assert res_bad.status == "failed"
+    assert "libOpenFOAM.so" in res_bad.explanation
+
+    # 3. Clean-room build producing a clean ELF (DT_NEEDED libc.so.6) + clean wrapper PASSES!
+    good_build = tmp_path / "good_build"
+    good_build.mkdir()
+    clean_elf = make_elf64(needed=("libc.so.6",), extra=b"clean-room solver\x00")
+    clean_bytes = ", ".join(str(b) for b in clean_elf)
+    (good_build / "compile.sh").write_text(
+        "#!/bin/bash\nset -e\nmkdir -p bin\n"
+        f"python3 -c 'import pathlib; pathlib.Path(\"solver\").write_bytes(bytes([{clean_bytes}]))'\n"
+        "chmod 755 solver\n"
+        'printf \'#!/bin/bash\\nexec "$PWD/solver" "$@"\\n\' > bin/icoFoam\n'
+        "chmod 755 bin/icoFoam\n"
+    )
+    ctx_ok = VerificationContext(
+        app=good_build,
+        dataset=tmp_path,
+        tests=(),
+        output=out,
+        uid=0,
+        gid=0,
+        workers=1,
+        build_timeout=30,
+        work=work,
+    )
+    res_ok = test_build(ctx_ok)
+    assert res_ok.status == "passed", res_ok.explanation
+
+    # 4. Authenticated reference bypasses upstream ELF/script screening cleanly.
+    ref_sha.write_text(hashlib.sha256(b"oracle-key\n").hexdigest() + "\n")
+    (bad_build / ".reference-key").write_text("oracle-key\n")
+    res_ref = test_build(ctx)
+    assert res_ref.status == "passed", res_ref.explanation

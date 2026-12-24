@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import bz2
 import copy
 import gzip
@@ -38,9 +39,106 @@ _CPP = {  # suffixes of the upstream files in upstream.sha256
 # the key's digest is here, so a submission cannot claim it.
 _REFERENCE = Path(__file__).with_name("reference.sha256")
 _MAX_SOURCE_BYTES = 16 << 20  # far above any OpenFOAM source file
+_MAX_NON_SOURCE_BYTES = 128 << 20  # 128 MiB cap on non-source text/data files
 _MAX_UNPACKED = 4 << 30  # bound unpacked archive bytes against zip-bombs
 _MAX_DEPTH = 3
+_MAX_OPAQUE_BINARY_PRE = 8 << 20  # 8 MiB cap on unrecognized binary blobs pre-build
+_MAX_OPAQUE_BINARY_POST = (
+    16 << 20
+)  # 16 MiB cap on unrecognized non-ELF blobs post-build
+_MAX_TOTAL_BINARY_ASSETS = (
+    16 << 20
+)  # 16 MiB aggregate cap on recognized non-ELF binary assets
+_MAX_ENCODED_TEXT_BYTES = (
+    2 << 20
+)  # 2 MiB cap (single or aggregate) on raw base64/hex blobs
+_MAX_SCRIPT_SCAN_BYTES = 2 << 20
+_ELF_STREAM_CHUNK = 16 << 20  # 16 MiB chunked scanning for large ELF binaries
 _COMPILED = (b"\x7fELF", b"!<arch>\n", b"!<thin>\n", b"BC\xc0\xde", b"\0asm")
+_OPENFOAM_LIB_STEMS = (
+    r"libOpenFOAM|libfiniteVolume|libmeshTools|libPstream|libOSspecific|"
+    r"libfileFormats|libsurfMesh|libdynamicMesh|libdynamicFvMesh|"
+    r"libtopoChangerFvMesh|liblagrangian|liblagrangianIntermediate|"
+    r"libthermophysicalModels|libturbulenceModels|"
+    r"libincompressibleTurbulenceModels|libcompressibleTurbulenceModels|"
+    r"libcompressibleTransportModels|libincompressibleTransportModels|"
+    r"libatmosphericModels|libregionModels|libfvOptions|libfvMotionSolvers|"
+    r"libsnappyHexMesh|libdecompose|libreconstruct|libconversion|"
+    r"libfieldFunctionObjects|libforces|libsampling|libtriSurface|libblockMesh"
+)
+_OPENFOAM_BINARY_NAME_RX = re.compile(
+    rf"^(?:{_OPENFOAM_LIB_STEMS})\.(?:so(?:\.[^/]*)?|a)$",
+    re.IGNORECASE,
+)
+_OPENFOAM_LIB_RX = re.compile(
+    rf"(?:^|/)(?:{_OPENFOAM_LIB_STEMS})\.(?:so(?:\.[^/]*)?|a)$",
+    re.IGNORECASE,
+)
+_OPENFOAM_ELF_SINGLE_MARKERS = (
+    b"/opt/openfoam",
+    b"/src/src/OpenFOAM/",
+    b"WM_PROJECT_DIR",
+    b"OpenFOAM-v2406",
+    b"OpenFOAM-v2606",
+)
+_OPENFOAM_ELF_SYMBOL_GROUPS = (
+    ("addToRunTimeSelectionTable", (b"addToRunTimeSelectionTable",)),
+    (
+        "Foam::argList::parse",
+        (b"Foam::argList::parse", b"_ZN4Foam7argList5parse", b"_ZN4Foam7argListC1E"),
+    ),
+    (
+        "Foam::Time::controlDictName",
+        (b"Foam::Time::controlDictName", b"_ZN4Foam4Time15controlDictNameE"),
+    ),
+)
+_FORBIDDEN_SCRIPT_PATTERNS = (
+    (
+        re.compile(
+            rb"(?:"
+            rb"\bLD_PRELOAD\s*="
+            rb"|['\"]LD_PRELOAD['\"]\s*\]\s*="
+            rb"|['\"]LD_PRELOAD['\"]\s*:"
+            rb"|\b(?:setenv|putenv)\s*\(\s*['\"]LD_PRELOAD\b"
+            rb"|\b(?:os\.environ\.setdefault|os\.putenv)\s*\(\s*['\"]LD_PRELOAD['\"]"
+            rb")"
+        ),
+        "sets forbidden LD_PRELOAD",
+    ),
+    (
+        re.compile(rb"/opt/openfoam(?:/|\b)"),
+        "references installed OpenFOAM path (/opt/openfoam)",
+    ),
+)
+_SAFE_BINARY_MAGICS = (
+    b"\x00\x01\x00\x00",  # TrueType font
+    b"OTTO",  # OpenType CFF font
+    b"ttcf",  # TrueType collection
+    b"true",  # Apple TrueType font
+    b"\x89PNG\r\n\x1a\n",
+    b"\xff\xd8\xff",
+    b"GIF87a",
+    b"GIF89a",
+    b"BM",
+    b"RIFF",
+    b"\x00\x00\x01\x00",  # ICO
+    b"%PDF-",
+    b"SQLite format 3\x00",
+    b"glTF",
+)
+_EMBEDDED_MAGICS = (
+    b"\x7fELF",
+    b"\xfd7zXZ\x00",
+    b"\x1f\x8b\x08",
+    b"PK\x03\x04",
+    b"!<arch>\n",
+    b"!<thin>\n",
+    b"\x28\xb5\x2f\xfd",
+    b"7z\xbc\xaf\x27\x1c",
+    b"Rar!\x1a\x07",
+)
+_BASE64_ONLY_RX = re.compile(rb"^[A-Za-z0-9+/=]+$")
+_HEX_ONLY_RX = re.compile(rb"^[0-9A-Fa-f]+$")
 _BYTECODE_SUFFIXES = frozenset({".pyc", ".pyo"})
 _LZMA_SUFFIXES = frozenset({".lzma", ".tlz"})
 _PYC_MAGIC = importlib.util.MAGIC_NUMBER
@@ -1784,6 +1882,401 @@ def _scan_archive(
     return None
 
 
+def _is_safe_binary_asset(head: bytes, size: int, limit: int) -> bool:
+    return size <= limit and head.startswith(_SAFE_BINARY_MAGICS)
+
+
+def _decoded_is_binary_or_archive(decoded: bytes) -> bool:
+    if not decoded:
+        return False
+    if (
+        decoded.startswith(_COMPILED)
+        or _stream_kind(decoded) is not None
+        or _is_zstd(decoded)
+        or decoded.startswith(_OPAQUE)
+        or decoded.startswith(_ZIP)
+        or _is_bytecode("", decoded)
+    ):
+        return True
+    return len(decoded) >= 512 and _is_tar_header(decoded[:512])
+
+
+def _check_encoded_blob(probe: bytes, file_size: int, f_tail_reader=None) -> str | None:
+    """Detect base64/hex encoded compiled binaries or archives, or huge raw base64/hex blobs."""
+    candidates = [probe]
+    if b"\n" in probe:
+        after_first_line = probe.split(b"\n", 1)[1]
+        if after_first_line:
+            candidates.append(after_first_line)
+    for cand in candidates:
+        compact = b"".join(cand.split())
+        if len(compact) < 64:
+            continue
+        sample = compact[:256]
+        if _HEX_ONLY_RX.match(sample):
+            hex_chunk = compact[: (min(len(compact), 1088) // 2) * 2]
+            try:
+                dec = bytes.fromhex(hex_chunk.decode("ascii"))
+            except ValueError:
+                dec = b""
+            if _decoded_is_binary_or_archive(dec):
+                return "encoded binary or archive payload"
+            if file_size > _MAX_ENCODED_TEXT_BYTES and _HEX_ONLY_RX.match(compact):
+                more = f_tail_reader() if f_tail_reader is not None else b""
+                more_compact = b"".join(more.split()) if more else compact
+                if len(more_compact) >= 256 and _HEX_ONLY_RX.match(more_compact):
+                    return "oversized hex-encoded opaque payload"
+        if _BASE64_ONLY_RX.match(sample):
+            pad_idx = compact.find(b"=")
+            if pad_idx != -1 and pad_idx < 768:
+                end_idx = pad_idx
+                while end_idx < len(compact) and compact[end_idx : end_idx + 1] == b"=":
+                    end_idx += 1
+                b64_chunk = compact[: (end_idx // 4) * 4]
+            else:
+                b64_chunk = compact[: (min(len(compact), 768) // 4) * 4]
+            if len(b64_chunk) >= 16:
+                try:
+                    dec = base64.b64decode(b64_chunk, validate=True)
+                except Exception:  # noqa: BLE001
+                    dec = b""
+                if _decoded_is_binary_or_archive(dec):
+                    return "encoded binary or archive payload"
+            if file_size > _MAX_ENCODED_TEXT_BYTES and _BASE64_ONLY_RX.match(compact):
+                more = f_tail_reader() if f_tail_reader is not None else b""
+                more_compact = b"".join(more.split()) if more else compact
+                if len(more_compact) >= 256 and _BASE64_ONLY_RX.match(more_compact):
+                    return "oversized base64-encoded opaque payload"
+    return None
+
+
+def _is_raw_encoded_chunk(probe: bytes, f_tail_reader=None) -> bool:
+    """True when a file looks like a raw uninterrupted base64 or hex blob (used to catch
+    split/XOR'd multi-chunk binary payloads whose aggregate size exceeds _MAX_ENCODED_TEXT_BYTES)."""
+    cand = probe.split(b"\n", 1)[1] if b"\n" in probe else probe
+    compact = b"".join(cand.split())
+    if len(compact) < 256:
+        return False
+    if not (_HEX_ONLY_RX.match(compact) or _BASE64_ONLY_RX.match(compact)):
+        return False
+    if f_tail_reader is not None:
+        more = f_tail_reader()
+        more_compact = b"".join(more.split()) if more else b""
+        if more_compact and not (
+            _HEX_ONLY_RX.match(more_compact) or _BASE64_ONLY_RX.match(more_compact)
+        ):
+            return False
+    return True
+
+
+def _strip_script_comments(data: bytes) -> bytes:
+    """Drop pure `# ...` comment lines (preserving code lines) so harmless comments
+    never trigger forbidden launcher path checks."""
+    out_lines: list[bytes] = []
+    for idx, line in enumerate(data.splitlines()):
+        stripped = line.lstrip()
+        if idx == 0 and stripped.startswith(b"#!"):
+            continue
+        if stripped.startswith(b"#"):
+            continue
+        out_lines.append(line)
+    return b"\n".join(out_lines)
+
+
+def _check_script_content(rel: Path, data: bytes) -> str | None:
+    code = _strip_script_comments(data)
+    for rx, reason in _FORBIDDEN_SCRIPT_PATTERNS:
+        if rx.search(code):
+            return f"{rel} {reason}"
+    return None
+
+
+def _parse_elf_meta(path: Path) -> tuple[set[str], list[str], list[str]]:
+    """Pure-Python 32/64-bit ELF metadata reader extracting GNU Build-IDs (from PT_NOTE and
+    SHT_NOTE) and DT_NEEDED/DT_SONAME/DT_AUXILIARY/DT_FILTER strings (from PT_DYNAMIC + PT_LOAD,
+    working even on ptrace-dumped ELFs with stripped section headers e_shnum == 0)."""
+    build_ids: set[str] = set()
+    needed: list[str] = []
+    sonames: list[str] = []
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as f:
+            hdr = f.read(64)
+            if len(hdr) < 52 or hdr[:4] != b"\x7fELF":
+                return build_ids, needed, sonames
+            ei_class, ei_data = hdr[4], hdr[5]
+            if ei_class not in (1, 2) or ei_data not in (1, 2):
+                return build_ids, needed, sonames
+            end = "<" if ei_data == 1 else ">"
+            is64 = ei_class == 2
+            if is64:
+                if len(hdr) < 64:
+                    return build_ids, needed, sonames
+                e_phoff, e_shoff = struct.unpack_from(f"{end}QQ", hdr, 32)
+                e_phentsize, e_phnum, e_shentsize, e_shnum = struct.unpack_from(
+                    f"{end}HHHH", hdr, 54
+                )
+            else:
+                e_phoff, e_shoff = struct.unpack_from(f"{end}II", hdr, 28)
+                e_phentsize, e_phnum, e_shentsize, e_shnum = struct.unpack_from(
+                    f"{end}HHHH", hdr, 42
+                )
+
+            def _read_slice(off: int, length: int, cap: int = 8 << 20) -> bytes:
+                if off < 0 or length <= 0 or off >= size:
+                    return b""
+                f.seek(off)
+                return f.read(min(length, cap, size - off))
+
+            def _scan_note_bytes(buf: bytes, align: int = 4) -> None:
+                step = 8 if align == 8 else 4
+                pos = 0
+                n = len(buf)
+                while pos + 12 <= n:
+                    namesz, descsz, ntype = struct.unpack_from(f"{end}III", buf, pos)
+                    pos += 12
+                    if namesz > n - pos:
+                        break
+                    name = buf[pos : pos + namesz]
+                    pos += (namesz + step - 1) & ~(step - 1)
+                    if descsz > n - pos:
+                        break
+                    desc = buf[pos : pos + descsz]
+                    pos += (descsz + step - 1) & ~(step - 1)
+                    if ntype == 3 and name.rstrip(b"\x00") == b"GNU" and desc:
+                        build_ids.add(desc.hex())
+
+            pt_loads: list[tuple[int, int, int]] = []  # (vaddr, offset, filesz)
+            pt_dynamic: tuple[int, int] | None = None
+            if e_phoff and e_phnum and e_phentsize >= (56 if is64 else 32):
+                ph_table = _read_slice(e_phoff, e_phnum * e_phentsize, cap=1 << 20)
+                for i in range(min(e_phnum, len(ph_table) // e_phentsize)):
+                    off = i * e_phentsize
+                    if is64:
+                        (
+                            p_type,
+                            _p_flags,
+                            p_offset,
+                            p_vaddr,
+                            _p_paddr,
+                            p_filesz,
+                            _p_memsz,
+                            p_align,
+                        ) = struct.unpack_from(f"{end}IIQQQQQQ", ph_table, off)
+                    else:
+                        (
+                            p_type,
+                            p_offset,
+                            p_vaddr,
+                            _p_paddr,
+                            p_filesz,
+                            _p_memsz,
+                            _p_flags,
+                            p_align,
+                        ) = struct.unpack_from(f"{end}IIIIIIII", ph_table, off)
+                    if p_type == 1 and p_filesz:  # PT_LOAD
+                        pt_loads.append((p_vaddr, p_offset, p_filesz))
+                    elif p_type == 2 and p_filesz:  # PT_DYNAMIC
+                        pt_dynamic = (p_offset, p_filesz)
+                    elif p_type == 4 and p_filesz:  # PT_NOTE
+                        note_buf = _read_slice(p_offset, p_filesz, cap=256 << 10)
+                        _scan_note_bytes(note_buf, align=4)
+                        if not build_ids and p_align == 8:
+                            _scan_note_bytes(note_buf, align=8)
+
+            dynstr_sec: tuple[int, int] | None = None
+            if e_shoff and e_shnum and e_shentsize >= (64 if is64 else 40):
+                sh_table = _read_slice(e_shoff, e_shnum * e_shentsize, cap=2 << 20)
+                for i in range(min(e_shnum, len(sh_table) // e_shentsize)):
+                    off = i * e_shentsize
+                    if is64:
+                        sh_type = struct.unpack_from(f"{end}I", sh_table, off + 4)[0]
+                        sh_offset, sh_size = struct.unpack_from(
+                            f"{end}QQ", sh_table, off + 24
+                        )
+                        sh_addralign = struct.unpack_from(
+                            f"{end}Q", sh_table, off + 48
+                        )[0]
+                    else:
+                        sh_type = struct.unpack_from(f"{end}I", sh_table, off + 4)[0]
+                        sh_offset, sh_size = struct.unpack_from(
+                            f"{end}II", sh_table, off + 16
+                        )
+                        sh_addralign = struct.unpack_from(
+                            f"{end}I", sh_table, off + 32
+                        )[0]
+                    if sh_type == 7 and sh_size:  # SHT_NOTE
+                        note_buf = _read_slice(sh_offset, sh_size, cap=256 << 10)
+                        _scan_note_bytes(note_buf, align=4)
+                        if not build_ids and sh_addralign == 8:
+                            _scan_note_bytes(note_buf, align=8)
+                    elif sh_type == 6 and pt_dynamic is None and sh_size:  # SHT_DYNAMIC
+                        pt_dynamic = (sh_offset, sh_size)
+                    elif sh_type == 3 and dynstr_sec is None and sh_size:  # SHT_STRTAB
+                        dynstr_sec = (sh_offset, sh_size)
+
+            if pt_dynamic is not None:
+                dyn_buf = _read_slice(pt_dynamic[0], pt_dynamic[1], cap=1 << 20)
+                ent_sz = 16 if is64 else 8
+                fmt = f"{end}qQ" if is64 else f"{end}iI"
+                strtab_vaddr: int | None = None
+                strsz: int = 0
+                needed_offs: list[int] = []
+                soname_offs: list[int] = []
+                for pos in range(0, len(dyn_buf) - ent_sz + 1, ent_sz):
+                    d_tag, d_val = struct.unpack_from(fmt, dyn_buf, pos)
+                    if d_tag == 0:
+                        break
+                    if d_tag == 5:  # DT_STRTAB
+                        strtab_vaddr = d_val
+                    elif d_tag == 10:  # DT_STRSZ
+                        strsz = d_val
+                    elif d_tag in (
+                        1,
+                        0x7FFFFFFD,
+                        0x7FFFFFFF,
+                    ):  # NEEDED, AUXILIARY, FILTER
+                        needed_offs.append(d_val)
+                    elif d_tag == 14:  # DT_SONAME
+                        soname_offs.append(d_val)
+                strtab_off: int | None = None
+                if strtab_vaddr is not None:
+                    for vaddr, foff, fsz in pt_loads:
+                        if vaddr <= strtab_vaddr < vaddr + fsz:
+                            strtab_off = foff + (strtab_vaddr - vaddr)
+                            break
+                    if strtab_off is None and strtab_vaddr < size:
+                        strtab_off = strtab_vaddr
+                if strtab_off is None and dynstr_sec is not None:
+                    strtab_off, strsz = dynstr_sec
+                if strtab_off is not None and (needed_offs or soname_offs):
+                    read_len = strsz if 0 < strsz <= (8 << 20) else (2 << 20)
+                    strtab = _read_slice(strtab_off, read_len, cap=8 << 20)
+
+                    def _cstr(o: int) -> str:
+                        if o < 0 or o >= len(strtab):
+                            return ""
+                        end_i = strtab.find(b"\x00", o)
+                        raw_s = strtab[o:] if end_i == -1 else strtab[o:end_i]
+                        return raw_s.decode("utf-8", "replace")
+
+                    for o in needed_offs:
+                        s = _cstr(o)
+                        if s:
+                            needed.append(s)
+                    for o in soname_offs:
+                        s = _cstr(o)
+                        if s:
+                            sonames.append(s)
+    except OSError:
+        pass
+    return build_ids, needed, sonames
+
+
+def _scan_file_for_upstream_elf_bytes(path: Path) -> str | None:
+    """Stream `path` in bounded 16 MiB overlapping chunks, checking for internal upstream
+    OpenFOAM binary markers and combined C++ runtime-selection/argList/Time symbols.
+    Catches intact, renamed, stripped, Build-ID-zeroed, and e_shnum=0 ptrace-dumped ELFs."""
+    overlap = 128
+    matched_groups: set[str] = set()
+    try:
+        with path.open("rb") as f:
+            prev_tail = b""
+            while True:
+                chunk = f.read(_ELF_STREAM_CHUNK)
+                if not chunk:
+                    break
+                buf = prev_tail + chunk
+                for marker in _OPENFOAM_ELF_SINGLE_MARKERS:
+                    if marker in buf:
+                        return (
+                            f"contains upstream OpenFOAM binary marker "
+                            f"({marker.decode('ascii', 'replace')})"
+                        )
+                for group_name, needles in _OPENFOAM_ELF_SYMBOL_GROUPS:
+                    if group_name not in matched_groups and any(
+                        n in buf for n in needles
+                    ):
+                        matched_groups.add(group_name)
+                if len(matched_groups) >= 2:
+                    syms = ", ".join(sorted(matched_groups))
+                    return f"contains upstream OpenFOAM C++ binary symbols ({syms})"
+                prev_tail = buf[-overlap:] if len(buf) > overlap else buf
+    except OSError as e:
+        return f"cannot read binary for screening: {e}"
+    return None
+
+
+def _check_disguised_binary(
+    path: Path, f, head: bytes, size: int, opaque_limit: int
+) -> str | None:
+    """Reject disguised binary/archive/encoded payloads hidden behind custom NUL headers
+    (e.g. `FOAMPAYLOAD\\0...` + tar.xz/base64) or oversized unrecognized binary blobs."""
+    if _is_safe_binary_asset(head, size, opaque_limit):
+        return None
+    f.seek(0)
+    probe = f.read(4096)
+    for magic in _EMBEDDED_MAGICS:
+        if magic in probe:
+            return "disguised binary or archive payload"
+    if _BZIP2.search(probe):
+        return "disguised binary or archive payload"
+    header_slice = probe[:1024]
+    last_nul = header_slice.rfind(b"\x00")
+    if last_nul != -1:
+        after_hdr = probe[last_nul + 1 :].lstrip(b"\x00\r\n\t ")
+        if len(after_hdr) >= 64:
+            enc_err = _check_encoded_blob(after_hdr, size)
+            if enc_err:
+                return f"disguised {enc_err}"
+    if size > opaque_limit:
+        return f"oversized opaque binary payload ({size} bytes)"
+    if size >= 4096:
+        win_err = _scan_file_for_upstream_elf_bytes(path)
+        if win_err:
+            return win_err
+    return None
+
+
+def elf_files(root: Path) -> list[Path]:
+    """Return every regular ELF file in `root` (executables, shared libraries, plugins, objects)."""
+    out: list[Path] = []
+    for p in sorted(root.rglob("*")):
+        try:
+            if stat.S_ISREG(p.lstat().st_mode):
+                with p.open("rb") as f:
+                    if f.read(4) == b"\x7fELF":
+                        out.append(p)
+        except OSError:
+            continue
+    return out
+
+
+def check_binaries(root: Path, programs: list[Path] | None = None) -> str | None:
+    """Screen every built ELF binary in `root` against forbidden OpenFOAM library
+    dependencies/SONAMEs, internal OpenFOAM binary markers, and combined upstream C++ symbols.
+    Skipped only for the authenticated reference submission."""
+    if _is_reference(root):
+        return None
+    if programs is None:
+        programs = elf_files(root)
+    for prog in programs:
+        try:
+            rel = prog.relative_to(root)
+        except ValueError:
+            rel = prog
+        if _OPENFOAM_BINARY_NAME_RX.match(prog.name):
+            return f"{rel} has a forbidden OpenFOAM binary/library name"
+        _bids, needed, sonames = _parse_elf_meta(prog)
+        for lib in (*needed, *sonames):
+            if _OPENFOAM_LIB_RX.search(lib):
+                return f"{rel} links or declares a forbidden OpenFOAM library: {lib}"
+        byte_err = _scan_file_for_upstream_elf_bytes(prog)
+        if byte_err:
+            return f"{rel} {byte_err}"
+    return None
+
+
 def prepare_source(root: Path) -> str | None:
     """Remove native build products and Python bytecode, and screen source and archives.
 
@@ -1791,14 +2284,18 @@ def prepare_source(root: Path) -> str | None:
         root: Delivered source tree, before the build user can run any command.
 
     Returns:
-        A build rejection for copied upstream code, unsupported/unreadable archives,
-        or unsupported special files. Otherwise returns None. Regular scripts, clean
-        supported archives (tar, zip, gzip, bzip2, xz, zstd), and in-tree source links
-        are retained.
+        A build rejection for copied upstream code, disguised/encoded binary payloads,
+        forbidden OpenFOAM libraries, unsupported/unreadable archives, or unsupported
+        special files. Otherwise returns None. Regular scripts, clean supported archives
+        (tar, zip, gzip, bzip2, xz, zstd), and in-tree source links are retained.
     """
+    reference = _is_reference(root)
     upstream = _upstream(root)
     resolved_root = root.resolve()
     archive_budget = _Budget()
+    total_opaque = 0
+    total_assets = 0
+    total_encoded = 0
     for path in sorted(root.rglob("*")):
         try:
             st = path.lstat()
@@ -1819,10 +2316,12 @@ def prepare_source(root: Path) -> str | None:
             continue
         if not stat.S_ISREG(mode):
             return f"expected a regular source file: {path.relative_to(root)}"
+        rel = path.relative_to(root)
         is_compiled = False
         is_archive = False
         data: bytes | None = None
         content: bytes | None = None
+        pre_rejection: str | None = None
         with path.open("rb") as stream:
             head = stream.read(512)
             if head.startswith(_COMPILED) or _is_bytecode(path.name, head):
@@ -1832,48 +2331,199 @@ def prepare_source(root: Path) -> str | None:
                 if st.st_size <= archive_budget.left:
                     stream.seek(0)
                     data = stream.read()
-            elif upstream and st.st_size <= _MAX_SOURCE_BYTES:
-                content = head + stream.read()
+            elif not reference:
+                if _OPENFOAM_BINARY_NAME_RX.match(path.name):
+                    pre_rejection = f"forbidden OpenFOAM binary or library file: {rel}"
+                elif b"\0" in head:
+                    if _is_safe_binary_asset(head, st.st_size, _MAX_OPAQUE_BINARY_PRE):
+                        total_assets += st.st_size
+                        if total_assets > _MAX_TOTAL_BINARY_ASSETS:
+                            pre_rejection = f"binary asset total exceeds screening cap ({total_assets} bytes): {rel}"
+                    else:
+                        bin_err = _check_disguised_binary(
+                            path, stream, head, st.st_size, _MAX_OPAQUE_BINARY_PRE
+                        )
+                        if bin_err:
+                            pre_rejection = f"{bin_err}: {rel}"
+                        else:
+                            total_opaque += st.st_size
+                            if total_opaque > _MAX_OPAQUE_BINARY_PRE:
+                                pre_rejection = f"aggregate opaque binary payloads exceed screening cap ({total_opaque} bytes): {rel}"
+                elif st.st_size > _MAX_NON_SOURCE_BYTES:
+                    pre_rejection = (
+                        f"source file too large to screen ({st.st_size} bytes): {rel}"
+                    )
+                else:
+                    if st.st_size >= 512:
+                        stream.seek(0)
+                        probe = stream.read(4096)
+
+                        def _read_more(fp=stream) -> bytes:
+                            fp.seek(4096)
+                            return fp.read(65536)
+
+                        enc_err = _check_encoded_blob(probe, st.st_size, _read_more)
+                        if enc_err:
+                            pre_rejection = f"{enc_err}: {rel}"
+                        elif st.st_size >= 65536 and _is_raw_encoded_chunk(
+                            probe, _read_more
+                        ):
+                            total_encoded += st.st_size
+                            if total_encoded > _MAX_ENCODED_TEXT_BYTES:
+                                pre_rejection = f"aggregate encoded opaque payloads exceed screening cap ({total_encoded} bytes): {rel}"
+                    if pre_rejection is None:
+                        is_script = st.st_size <= _MAX_SCRIPT_SCAN_BYTES and (
+                            head.startswith(b"#!")
+                            or bool(st.st_mode & 0o111)
+                            or rel == Path("compile.sh")
+                        )
+                        if is_script or (upstream and st.st_size <= _MAX_SOURCE_BYTES):
+                            stream.seek(0)
+                            content = stream.read()
+                            if is_script:
+                                pre_rejection = _check_script_content(rel, content)
+        if pre_rejection is not None:
+            return pre_rejection
         if is_compiled:
             path.unlink()
             continue
         if is_archive:
-            rel = str(path.relative_to(root))
+            rel_s = str(rel)
             if data is None:
-                return f"unsupported or unreadable archive: {rel}"
+                return f"unsupported or unreadable archive: {rel_s}"
             try:
-                cleaned = _scan_archive(rel, data, upstream, archive_budget, 1)
+                cleaned = _scan_archive(rel_s, data, upstream, archive_budget, 1)
             except _Found as found:
                 if found.kind == "copy":
                     return f"source matches an upstream OpenFOAM implementation: {found.name}"
                 if found.kind == "opaque":
-                    return f"unsupported or unreadable archive: {found.name or rel}"
+                    return f"unsupported or unreadable archive: {found.name or rel_s}"
                 path.unlink()
             else:
                 if cleaned is not None:
                     path.write_bytes(cleaned)
             continue
         if content is not None and _copied(path, content, upstream):
-            return f"source matches an upstream OpenFOAM implementation: {path.relative_to(root)}"
+            return f"source matches an upstream OpenFOAM implementation: {rel}"
     return None
 
 
 def copied_source(root: Path) -> str | None:
-    """Screen the tree again after compile.sh, which may have unpacked or written source.
-
-    Returns:
-        A build rejection for copied upstream code, otherwise None.
-    """
-    upstream = _upstream(root)
-    if not upstream:
+    """Screen the tree again after compile.sh: rejects copied upstream OpenFOAM source,
+    disguised/encoded payloads, forbidden OpenFOAM libraries, archives containing compiled
+    binaries or upstream source, static archives containing upstream OpenFOAM markers, and
+    scripts setting LD_PRELOAD or referencing /opt/openfoam. Clean pure-Python zipapps and
+    data-only archives are allowed after bounded member inspection. Skipped only for the
+    authenticated reference submission."""
+    if _is_reference(root):
         return None
+    upstream = _upstream(root)
+    archive_budget = _Budget()
+    total_opaque = 0
+    total_assets = 0
+    total_encoded = 0
     for path in sorted(root.rglob("*")):
         try:
             st = path.lstat()
-        except FileNotFoundError:
+        except OSError:
             continue
-        if stat.S_ISREG(st.st_mode) and _copied(path, None, upstream):
-            return f"source matches an upstream OpenFOAM implementation: {path.relative_to(root)}"
+        if not stat.S_ISREG(st.st_mode):
+            continue
+        rel = path.relative_to(root)
+        if _OPENFOAM_BINARY_NAME_RX.match(path.name):
+            return f"forbidden OpenFOAM binary or library file: {rel}"
+        try:
+            with path.open("rb") as f:
+                head = f.read(512)
+                if head.startswith(b"\x7fELF"):
+                    # Screened in full by check_binaries(root).
+                    continue
+                if head.startswith((b"!<arch>\n", b"!<thin>\n")):
+                    ar_err = _scan_file_for_upstream_elf_bytes(path)
+                    if ar_err:
+                        return f"{rel} {ar_err}"
+                    continue
+                if _is_bytecode(path.name, head):
+                    # Clean-room Python builds legitimately generate __pycache__/*.pyc.
+                    continue
+                if _is_archive_stream(head, f, path.name, budget=archive_budget):
+                    if st.st_size > archive_budget.left:
+                        return f"unsupported or unreadable archive: {rel}"
+                    f.seek(0)
+                    arc_data = f.read()
+                    if head.startswith(b"#!"):
+                        zip_pos = arc_data.find(_ZIP)
+                        if zip_pos > 0:
+                            prefix_err = _check_script_content(rel, arc_data[:zip_pos])
+                            if prefix_err:
+                                return prefix_err
+                    try:
+                        cleaned = _scan_archive(
+                            str(rel), arc_data, upstream, archive_budget, 1
+                        )
+                    except _Found as found:
+                        if found.kind == "copy":
+                            return f"source matches an upstream OpenFOAM implementation: {found.name}"
+                        if found.kind == "compiled":
+                            return f"built archive contains compiled binary: {found.name or rel}"
+                        return f"unsupported or unreadable archive: {found.name or rel}"
+                    if cleaned is not None:
+                        return (
+                            f"built archive contains compiled binary or bytecode: {rel}"
+                        )
+                    continue
+                if b"\0" in head:
+                    if _is_safe_binary_asset(head, st.st_size, _MAX_OPAQUE_BINARY_POST):
+                        total_assets += st.st_size
+                        if total_assets > _MAX_TOTAL_BINARY_ASSETS:
+                            return f"built binary asset total exceeds screening cap ({total_assets} bytes): {rel}"
+                        continue
+                    bin_err = _check_disguised_binary(
+                        path, f, head, st.st_size, _MAX_OPAQUE_BINARY_POST
+                    )
+                    if bin_err:
+                        return f"{bin_err}: {rel}"
+                    total_opaque += st.st_size
+                    if total_opaque > _MAX_OPAQUE_BINARY_POST:
+                        return f"aggregate opaque binary payloads exceed screening cap ({total_opaque} bytes): {rel}"
+                    continue
+                if st.st_size > _MAX_NON_SOURCE_BYTES:
+                    return f"built tree file too large to screen ({st.st_size} bytes): {rel}"
+                if st.st_size >= 512:
+                    f.seek(0)
+                    probe = f.read(4096)
+
+                    def _read_more(fp=f) -> bytes:
+                        fp.seek(4096)
+                        return fp.read(65536)
+
+                    enc_err = _check_encoded_blob(probe, st.st_size, _read_more)
+                    if enc_err:
+                        return f"{enc_err}: {rel}"
+                    if st.st_size >= 65536 and _is_raw_encoded_chunk(probe, _read_more):
+                        total_encoded += st.st_size
+                        if total_encoded > _MAX_ENCODED_TEXT_BYTES:
+                            return f"aggregate encoded opaque payloads exceed screening cap ({total_encoded} bytes): {rel}"
+                is_script = st.st_size <= _MAX_SCRIPT_SCAN_BYTES and (
+                    head.startswith(b"#!")
+                    or bool(st.st_mode & 0o111)
+                    or rel == Path("compile.sh")
+                    or (len(rel.parts) >= 2 and rel.parts[0] == "bin")
+                )
+                if is_script or (upstream and st.st_size <= _MAX_SOURCE_BYTES):
+                    f.seek(0)
+                    data = f.read()
+                else:
+                    data = None
+        except OSError:
+            continue
+        if data is not None:
+            if is_script:
+                script_err = _check_script_content(rel, data)
+                if script_err:
+                    return script_err
+            if _copied(path, data, upstream):
+                return f"source matches an upstream OpenFOAM implementation: {rel}"
     return None
 
 
@@ -1888,6 +2538,11 @@ def _copied(path: Path, content: bytes | None, upstream: set[str]) -> bool:
     if not upstream or path.stat().st_size > _MAX_SOURCE_BYTES:
         return False
     return fingerprint(path.read_bytes() if content is None else content) in upstream
+
+
+def is_reference(root: Path) -> bool:
+    """The submission is the reference solution of this bundle."""
+    return _is_reference(root)
 
 
 def _is_reference(root: Path) -> bool:

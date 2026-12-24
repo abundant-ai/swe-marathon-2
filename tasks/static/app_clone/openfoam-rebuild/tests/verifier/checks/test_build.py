@@ -20,7 +20,7 @@ from ..recorded import (
     clean_user_temp,
     kill_user,
 )
-from ..source import copied_source, prepare_source
+from ..source import check_binaries, copied_source, prepare_source
 
 
 def _valid_compile_script(app: Path, script: Path) -> bool:
@@ -171,6 +171,9 @@ def test_build(context: VerificationContext) -> CheckResult:
             "build", "failed", f"unreadable build output path: {walk_errors[0]}"
         )
     rejection = copied_source(app)
+    if rejection:
+        return CheckResult("build", "failed", rejection)
+    rejection = check_binaries(app)
     if rejection:
         return CheckResult("build", "failed", rejection)
     if exec_error is not None:
