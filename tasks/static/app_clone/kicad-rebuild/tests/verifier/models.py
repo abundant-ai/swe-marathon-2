@@ -2425,6 +2425,14 @@ MAX_SHIFTED_FG_TILE_SHARE = (
 FEATURE_CONTRAST = 56.0  # high-contrast feature diff & reference 5x5 spread threshold
 FLAT_CAND_STD = 12.0  # max 5x5 per-channel std for candidate to count as locally flat
 MAX_MISSING_FEATURE_PIXELS = 32  # clustered missing-on-flat feature pixels allowed
+MOD_FEATURE_CONTRAST = 18.0  # moderate-contrast persistent smoothed-feature threshold
+MOD_FLAT_STD = (
+    10.0  # max 5x5 per-channel std on smoothed other side for flat background
+)
+MOD_FEATURE_MIN_COMP = (
+    64  # minimum 8-connected component size for coherent low-contrast artwork
+)
+MOD_FEATURE_MIN_TOTAL = 400  # minimum total coherent pixels across large components
 
 
 def _foreground_mask(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -2445,6 +2453,46 @@ def _foreground_mask(a: np.ndarray, b: np.ndarray) -> np.ndarray:
         return np.zeros(a.shape[:2], dtype=bool)
     is_bg_b = np.abs(b[..., :3] - bg).max(axis=-1) <= 16.0
     return (~is_bg_a) | (~is_bg_b)
+
+
+def _box3_mean(arr: np.ndarray) -> np.ndarray:
+    """Separable 3x3 box mean over an (H, W, C) float32 array to suppress independent
+    per-pixel ray-tracer noise while preserving coherent multi-pixel traces and artwork."""
+    h, w = arr.shape[:2]
+    p = np.pad(arr, ((1, 1), (1, 1), (0, 0)), mode="edge")
+    v = (p[0:h, :] + p[1 : h + 1, :] + p[2 : h + 2, :]) * (1.0 / 3.0)
+    return (v[:, 0:w] + v[:, 1 : w + 1] + v[:, 2 : w + 2]) * (1.0 / 3.0)
+
+
+def _large_component_pixels(mask: np.ndarray, min_comp: int) -> int:
+    """Total pixel count belonging to 8-connected True components of size >= `min_comp`."""
+    ys, xs = np.nonzero(mask)
+    if ys.size < min_comp:
+        return 0
+    h, w = mask.shape
+    unvisited = mask.copy()
+    total = 0
+    for sy, sx in zip(ys.tolist(), xs.tolist()):
+        if not unvisited[sy, sx]:
+            continue
+        unvisited[sy, sx] = False
+        stack = [(sy, sx)]
+        comp_size = 0
+        while stack:
+            cy, cx = stack.pop()
+            comp_size += 1
+            y0 = cy - 1 if cy > 0 else 0
+            y1 = cy + 2 if cy + 1 < h else h
+            x0 = cx - 1 if cx > 0 else 0
+            x1 = cx + 2 if cx + 1 < w else w
+            for ny in range(y0, y1):
+                for nx in range(x0, x1):
+                    if unvisited[ny, nx]:
+                        unvisited[ny, nx] = False
+                        stack.append((ny, nx))
+        if comp_size >= min_comp:
+            total += comp_size
+    return total
 
 
 def _smooth_tile_mask(comp_a: np.ndarray, th: int, tw: int) -> np.ndarray:
@@ -2768,5 +2816,47 @@ def compare_image(eb: bytes, gb: bytes) -> str | None:
                     return (
                         f"image has extra coherent features ({n_clustered} high-contrast "
                         f"pixels flat in reference)"
+                    )
+
+    # Bidirectional persistent moderate-contrast coherent-feature check (e.g. omitted or
+    # added copper traces under solder mask whose contrast ~30-40 lies below NOISE=48):
+    # light 3x3 smoothing suppresses independent Monte Carlo ray-tracer noise and fireflies
+    # while preserving multi-pixel traces; a 2-px neighborhood search preserves AA/subpixel
+    # shift tolerance, and requiring large 8-connected components (>= 64 px each, >= 400 px
+    # total) prevents small shadow rims or speckles from triggering false rejections.
+    sm_a = _box3_mean(comp_a)
+    sm_b = _box3_mean(comp_b)
+    mod_bad = np.abs(sm_a - sm_b).max(axis=-1) > MOD_FEATURE_CONTRAST
+    if int(mod_bad.sum()) >= MOD_FEATURE_MIN_TOTAL:
+        mys, mxs = np.nonzero(mod_bad)
+        psa = np.pad(sm_a, ((2, 2), (2, 2), (0, 0)), mode="edge")
+        psb = np.pad(sm_b, ((2, 2), (2, 2), (0, 0)), mode="edge")
+        offsets = np.arange(5)
+        dy = np.repeat(offsets, 5)[None, :]
+        dx = np.tile(offsets, 5)[None, :]
+        py = mys[:, None] + dy
+        px = mxs[:, None] + dx
+        spatch_a = psa[py, px]
+        spatch_b = psb[py, px]
+        for is_missing_dir, center, other_patch in (
+            (True, sm_a[mys, mxs][:, None, :], spatch_b),
+            (False, sm_b[mys, mxs][:, None, :], spatch_a),
+        ):
+            min_diff_2px = np.abs(center - other_patch).max(axis=-1).min(axis=-1)
+            std_other = other_patch.std(axis=1).max(axis=-1)
+            is_mod = (min_diff_2px > MOD_FEATURE_CONTRAST) & (std_other <= MOD_FLAT_STD)
+            if int(is_mod.sum()) >= MOD_FEATURE_MIN_TOTAL:
+                mod_mask = np.zeros((h, w), dtype=bool)
+                mod_mask[mys[is_mod], mxs[is_mod]] = True
+                n_large = _large_component_pixels(mod_mask, MOD_FEATURE_MIN_COMP)
+                if n_large >= MOD_FEATURE_MIN_TOTAL:
+                    if is_missing_dir:
+                        return (
+                            f"image missing coherent moderate-contrast features "
+                            f"({n_large} pixels flat in candidate)"
+                        )
+                    return (
+                        f"image has extra coherent moderate-contrast features "
+                        f"({n_large} pixels flat in reference)"
                     )
     return None

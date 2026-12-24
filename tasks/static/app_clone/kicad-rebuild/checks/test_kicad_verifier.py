@@ -11211,3 +11211,92 @@ def test_aud003_board_path_uuid_sheet_membership_preserved():
         C._compare_bytes(ref_b, spoof, "out.kicad_pcb", "/ref", "/got", None, None)
         is not None
     )
+
+
+def test_aud005_compare_image_rejects_omitted_or_added_low_contrast_traces():
+    """AUD-005 (Probes #11/#12/#13): `compare_image` must reject omitted or added layers of
+    moderate-contrast copper traces under solder mask (`#28662c` over `#12432c`) cleanly,
+    with Lanczos antialiasing, and with independent seeded ±4-level noise in both
+    directions, while accepting BOX vs LANCZOS AA, independent ±4..±8 noise, and mild
+    lighting shifts on identical artwork."""
+    from PIL import Image, ImageDraw
+
+    def _to_png(im: Image.Image) -> bytes:
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        return buf.getvalue()
+
+    def _board(traces: bool, *, scale: int = 1, filt=Image.Resampling.LANCZOS):
+        w, h = 960 * scale, 640 * scale
+        im = Image.new("RGB", (w, h), "white")
+        d = ImageDraw.Draw(im)
+        d.rectangle((55 * scale, 55 * scale, 905 * scale, 585 * scale), "#12432c")
+        for x in range(135, 855, 30):
+            if traces:
+                d.line(
+                    (
+                        (x * scale, 100 * scale),
+                        (x * scale, 240 * scale),
+                        ((x + 50) * scale, 290 * scale),
+                        ((x + 50) * scale, 540 * scale),
+                    ),
+                    "#28662c",
+                    4 * scale,
+                )
+            for u, v in ((x, 100), (x + 50, 540)):
+                d.ellipse(
+                    (
+                        (u - 11) * scale,
+                        (v - 11) * scale,
+                        (u + 11) * scale,
+                        (v + 11) * scale,
+                    ),
+                    "gold",
+                )
+        if scale > 1:
+            im = im.resize((960, 640), filt)
+        return im
+
+    # 1. Probe #13: clean traces omitted or added MUST FAIL in both directions.
+    p1 = _to_png(_board(True, scale=1))
+    p0 = _to_png(_board(False, scale=1))
+    e_miss = M.compare_image(p1, p0)
+    e_extra = M.compare_image(p0, p1)
+    assert e_miss is not None and "missing coherent moderate-contrast" in e_miss
+    assert e_extra is not None and "extra coherent moderate-contrast" in e_extra
+
+    # 2. Probe #11: Lanczos AA traces omitted or added MUST FAIL in both directions;
+    #    BOX vs LANCZOS AA of the identical board MUST PASS in both directions.
+    aa1 = _board(True, scale=2, filt=Image.Resampling.LANCZOS)
+    aa0 = _board(False, scale=2, filt=Image.Resampling.LANCZOS)
+    box1 = _board(True, scale=2, filt=Image.Resampling.BOX)
+    pa1, pa0, pbox1 = _to_png(aa1), _to_png(aa0), _to_png(box1)
+    assert M.compare_image(pa1, pa0) is not None
+    assert M.compare_image(pa0, pa1) is not None
+    assert M.compare_image(pbox1, pa1) is None
+    assert M.compare_image(pa1, pbox1) is None
+
+    # 3. Probe #12: independent seeded +-4-level noise with traces omitted/added MUST FAIL;
+    #    independent +-4 / +-8 noise + mild lighting on identical artwork MUST PASS.
+    rng1 = np.random.default_rng(11)
+    rng2 = np.random.default_rng(22)
+    arr1 = np.clip(
+        np.asarray(aa1, np.int16) + rng1.integers(-4, 5, size=(640, 960, 3)), 0, 255
+    ).astype(np.uint8)
+    arr0 = np.clip(
+        np.asarray(aa0, np.int16) + rng2.integers(-4, 5, size=(640, 960, 3)), 0, 255
+    ).astype(np.uint8)
+    pn1 = _to_png(Image.fromarray(arr1))
+    pn0 = _to_png(Image.fromarray(arr0))
+    assert M.compare_image(pn1, pn0) is not None
+    assert M.compare_image(pn0, pn1) is not None
+
+    arr1_other = np.clip(
+        np.asarray(aa1, np.int16) + rng2.integers(-4, 5, size=(640, 960, 3)), 0, 255
+    ).astype(np.uint8)
+    assert M.compare_image(pn1, _to_png(Image.fromarray(arr1_other))) is None
+
+    arr1_lit = np.clip(
+        np.asarray(aa1, np.int16) + 5 + rng2.integers(-8, 9, size=(640, 960, 3)), 0, 255
+    ).astype(np.uint8)
+    assert M.compare_image(pa1, _to_png(Image.fromarray(arr1_lit))) is None
