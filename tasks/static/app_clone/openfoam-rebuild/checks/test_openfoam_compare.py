@@ -743,3 +743,50 @@ def test_mixed_numeric_lists_preserve_large_integer_precision(tmp_path: Path) ->
     diff_huge = write("diff_huge", f"coeffs ({huge + 1} 0.5);\n")
     assert C.compare_file(ref_huge, same_huge).ok
     assert not C.compare_file(ref_huge, diff_huge).ok
+
+
+def test_leading_foamfile_header_position_enforced(tmp_path: Path) -> None:
+    """When the reference starts with FoamFile, the candidate must also lead with FoamFile."""
+    hdr = "FoamFile { version 2.0; format ascii; class volScalarField; object p; }\n"
+    body = (
+        "dimensions [0 2 -2 0 0 0 0];\ninternalField uniform 100;\nboundaryField {}\n"
+    )
+    ref = tmp_path / "ref"
+    misplaced = tmp_path / "misplaced"
+    reordered = tmp_path / "reordered"
+    ref.write_text(hdr + body)
+    misplaced.write_text(body + hdr)
+    reordered.write_text(
+        "// comment\nFoamFile { object p; class volScalarField; format ascii; version 2.0; }\n"
+        "boundaryField {}\ndimensions [0 2 -2 0 0 0 0];\ninternalField uniform 100;\n"
+    )
+    assert not C.compare_file(ref, misplaced).ok
+    assert C.compare_file(ref, reordered).ok
+
+
+def test_compare_lines_occurrence_indexed_masks_and_legacy_fallback() -> None:
+    """Occurrence-indexed line masks isolate varying occurrences while keeping legacy keys working."""
+    g = ["p = 100", "p = 2"]
+    cal = C.compare_lines(g, ["p = 100", "p = 3"], calibrating=True)
+    assert cal.spreads == {"p = ##1#0": 1.0}
+    m = dict.fromkeys(cal.spreads, float("inf"))
+    assert not C.compare_lines(g, ["p = 0", "p = 0"], m).ok
+    assert C.compare_lines(g, ["p = 100", "p = 0"], m).ok
+    assert C.compare_lines(g, ["p = 0", "p = 0"], {"p = ##0": float("inf")}).ok
+
+
+def test_sparse_per_index_tolerances_and_legacy_reversal_guard(tmp_path: Path) -> None:
+    """Sparse per-index calibration prevents a single varying cell from excusing full-field reversal."""
+    h = "FoamFile { version 2.0; format ascii; class scalarField; object T; }\n"
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.write_text(f"{h}100({' '.join(map(str, range(100)))})\n")
+    b.write_text(f"{h}100({' '.join(map(str, (10, *range(1, 100))))})\n")
+    t = {
+        k: 10 * v
+        for k, v in C.compare_file(a, b, calibrating=True).spreads.items()
+        if v
+    }
+    assert t == {"/-#1@0": 100.0}
+    b.write_text(f"{h}100({' '.join(map(str, reversed(range(100))))})\n")
+    assert not C.compare_file(a, b, t).ok
+    assert not C.compare_file(a, b, {"/-#1": 100.0}).ok

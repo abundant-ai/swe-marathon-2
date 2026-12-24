@@ -1234,3 +1234,438 @@ def test_calibrated_arrays_reject_constant_distribution_collapse_and_allow_const
     res_e2e = C.compare_file(ref_v, const_v, tols={f"{rel}/-#1": 20_000.0}, prefix=rel)
     assert not res_e2e.ok
     assert "variation collapsed" in res_e2e.mismatches[0]
+
+
+# ---- 10. AUD-003: Leading FoamFile header placement ----
+
+
+def test_aud003_leading_foamfile_header_required_when_reference_has_one(
+    tmp_path: Path,
+) -> None:
+    """When reference begins with FoamFile (after comments), candidate must too;
+    reordering keys inside the header and inside the body separately still passes."""
+    hdr = "FoamFile { version 2.0; format ascii; class volScalarField; object p; }\n"
+    body = (
+        "dimensions [0 2 -2 0 0 0 0];\ninternalField uniform 100;\nboundaryField {}\n"
+    )
+
+    ref = tmp_path / "ref"
+    misplaced = tmp_path / "misplaced"
+    ref.write_text(hdr + body)
+    misplaced.write_text(body + hdr)
+
+    # Exact audit reproducer: FoamFile after body MUST fail.
+    res = C.compare_file(ref, misplaced)
+    assert not res.ok
+    assert "FoamFile header must be the first entry" in res.mismatches[0]
+
+    # Leading comments + reordered header keys + reordered body keys MUST pass.
+    reordered = tmp_path / "reordered"
+    reordered.write_text(
+        "/* banner comment */\n// line comment\n"
+        "FoamFile { object p; class volScalarField; format ascii; version 2.0; }\n"
+        "boundaryField {}\ninternalField uniform 100;\ndimensions [0 2 -2 0 0 0 0];\n"
+    )
+    assert C.compare_file(ref, reordered).ok
+
+    # Quoted "FoamFile" or directive before FoamFile MUST fail.
+    quoted = tmp_path / "quoted"
+    quoted.write_text(
+        '"FoamFile" { version 2.0; format ascii; class volScalarField; object p; }\n'
+        + body
+    )
+    assert not C.compare_file(ref, quoted).ok
+
+    directive_first = tmp_path / "directive_first"
+    directive_first.write_text('#include "extra"\n' + hdr + body)
+    assert not C.compare_file(ref, directive_first).ok
+
+    # Bare list before FoamFile MUST fail.
+    sf_ref = tmp_path / "sf_ref"
+    sf_bad = tmp_path / "sf_bad"
+    sf_hdr = "FoamFile { version 2.0; format ascii; class scalarField; object T; }\n"
+    sf_ref.write_text(sf_hdr + "3(1 2 3)\n")
+    sf_bad.write_text("3(1 2 3)\n" + sf_hdr)
+    assert not C.compare_file(sf_ref, sf_bad).ok
+
+    # Gzipped FoamFile with misplaced header MUST also fail.
+    ref_gz = tmp_path / "ref.gz"
+    bad_gz = tmp_path / "bad.gz"
+    ref_gz.write_bytes(gzip.compress((hdr + body).encode()))
+    bad_gz.write_bytes(gzip.compress((body + hdr).encode()))
+    assert not C.compare_file(ref_gz, bad_gz).ok
+
+    # decomposedBlockData: inner block with leading FoamFile enforced; headerless blocks still pass.
+    def wrap_block(payload: bytes) -> bytes:
+        return (
+            b"FoamFile { version 2.0; format ascii; class decomposedBlockData; "
+            b"data.format ascii; data.class dictionary; object d; }\n"
+            + f"{len(payload)}(".encode()
+            + payload
+            + b")\n"
+        )
+
+    inner_ok = (hdr + body).encode()
+    inner_bad = (body + hdr).encode()
+    col_ref = tmp_path / "col_ref"
+    col_bad = tmp_path / "col_bad"
+    col_ref.write_bytes(wrap_block(inner_ok))
+    col_bad.write_bytes(wrap_block(inner_bad))
+    assert C.compare_file(col_ref, col_ref).ok
+    assert not C.compare_file(col_ref, col_bad).ok
+
+    col_hdrless_a = tmp_path / "col_hdrless_a"
+    col_hdrless_b = tmp_path / "col_hdrless_b"
+    col_hdrless_a.write_bytes(wrap_block(b"a 1; b 2;\n"))
+    col_hdrless_b.write_bytes(wrap_block(b"b 2; a 1;\n"))
+    assert C.compare_file(col_hdrless_a, col_hdrless_b).ok
+
+
+# ---- 11. AUD-001: Occurrence-indexed compare_lines keys + legacy compatibility ----
+
+
+def test_aud001_compare_lines_occurrence_indexed_and_legacy_compat(
+    tmp_path: Path,
+) -> None:
+    """Occurrence-indexed calibration keys isolate varying line occurrences while
+    remaining backwards-compatible with legacy unindexed d964394 masks."""
+    import hashlib
+
+    from verifier import recorded as R
+
+    # 1. Exact audit reproducer (integers).
+    g = ("p = 100", "p = 2")
+    cal = C.compare_lines(list(g), [g[0], "p = 3"], calibrating=True)
+    assert cal.spreads == {"p = ##1#0": 1.0}
+    m = dict.fromkeys(cal.spreads, float("inf"))
+    assert not C.compare_lines(list(g), ["p = 0", "p = 0"], m).ok
+    assert C.compare_lines(list(g), ["p = 100", "p = 0"], m).ok
+    assert not C.compare_lines(list(g), ["p = 99", "p = 3"], m).ok
+
+    # 2. Float lines: stable occurrence 0 has 0.0 spread and is NOT added to spreads.
+    gf = ("p = 100.0", "p = 2.0")
+    cal_f = C.compare_lines(list(gf), [gf[0], "p = 3.0"], calibrating=True)
+    assert cal_f.spreads == {"p = ##1#0": 1.0}
+    mf = dict.fromkeys(cal_f.spreads, float("inf"))
+    assert not C.compare_lines(list(gf), ["p = 0.0", "p = 0.0"], mf).ok
+    assert C.compare_lines(list(gf), ["p = 100.0", "p = 0.0"], mf).ok
+
+    # 3. Multi-column lines: varying col 1 on occurrence 1 leaves col 0 and occ 0 strict.
+    gm = ["step 1: t = 0.01", "step 2: t = 0.02"]
+    cal_m = C.compare_lines(
+        gm, ["step 1: t = 0.01", "step 2: t = 0.09"], calibrating=True
+    )
+    assert list(cal_m.spreads) == ["step #: t = ##1#1"]
+    mm = dict.fromkeys(cal_m.spreads, float("inf"))
+    assert C.compare_lines(gm, ["step 1: t = 0.01", "step 2: t = 9.99"], mm).ok
+    assert not C.compare_lines(gm, ["step 1: t = 9.99", "step 2: t = 9.99"], mm).ok
+    assert not C.compare_lines(gm, ["step 1: t = 0.01", "step 9: t = 9.99"], mm).ok
+
+    # 4. Backwards compatibility with legacy unindexed d964394 masks and tolerances.
+    legacy_mask = {"p = ##0": float("inf")}
+    assert C.compare_lines(list(g), ["p = 0", "p = 0"], legacy_mask).ok
+    assert C.compare_lines(list(g), ["p = 100", "p = 3"], legacy_mask).ok
+
+    # Occurrence-specific key takes precedence over legacy key when both exist.
+    mixed = {"p = ##0": float("inf"), "p = ##0#0": 0.0}
+    assert not C.compare_lines(list(g), ["p = 0", "p = 0"], mixed).ok
+    assert C.compare_lines(list(g), ["p = 100", "p = 0"], mixed).ok
+
+    # 5. End-to-end recorded.check with both occurrence-indexed and legacy masked lists.
+    store_dir = tmp_path / "store"
+    out_bytes = b"p = 100\np = 2\n"
+    h_out = hashlib.sha256(out_bytes).hexdigest()
+    (store_dir / h_out[:2]).mkdir(parents=True)
+    (store_dir / h_out[:2] / h_out).write_bytes(out_bytes)
+
+    def _run_with(stdout_body: str, file_body: str):
+        prog = tmp_path / "prog.sh"
+        prog.write_text(
+            "#!/bin/bash\n"
+            f"cat <<'__OUT__'\n{stdout_body}__OUT__\n"
+            f"cat <<'__FILE__' > out.txt\n{file_body}__FILE__\n"
+        )
+        prog.chmod(0o755)
+        rec = R.Record(
+            command={
+                "root": "/tmp/case",
+                "cwd": ".",
+                "program": str(prog),
+                "args": [],
+                "host": "rec",
+                "home": "/home/dev",
+            },
+            input={},
+            output={"out.txt": h_out},
+            removed=set(),
+            exit=0,
+            stdout="p = 100\np = 2\n",
+            stderr="",
+            blob=lambda h: str(store_dir / h[:2] / h),
+        )
+        return R.Run(
+            rec,
+            R.Limits(env={"PATH": "/usr/bin:/bin"}, timeout=10.0),
+            work_root=str(tmp_path),
+        )
+
+    # Calibrating run records occurrence-indexed stdout and text-file spreads.
+    run_cal = _run_with("p = 100\np = 3\n", "p = 100\np = 3\n")
+    try:
+        cal_checks = R.check(run_cal, calibrating=True)
+        assert cal_checks["stdout"].spreads == {"stdout p = ##1#0": 1.0}
+        assert cal_checks["file out.txt"].spreads == {"out.txt:p = ##1#0": 1.0}
+    finally:
+        run_cal.close()
+
+    # Candidate zeroing both lines fails under occurrence-indexed masks, passes under legacy.
+    run_zero = _run_with("p = 0\np = 0\n", "p = 0\np = 0\n")
+    try:
+        indexed_res = R.check(
+            run_zero, masked=("stdout p = ##1#0", "out.txt:p = ##1#0")
+        )
+        assert not indexed_res["stdout"].ok
+        assert not indexed_res["file out.txt"].ok
+
+        legacy_res = R.check(run_zero, masked=("stdout p = ##0", "out.txt:p = ##0"))
+        assert legacy_res["stdout"].ok
+        assert legacy_res["file out.txt"].ok
+    finally:
+        run_zero.close()
+
+    # Candidate changing only occurrence 2 passes under occurrence-indexed masks.
+    run_occ2 = _run_with("p = 100\np = 999\n", "p = 100\np = 999\n")
+    try:
+        occ2_res = R.check(run_occ2, masked=("stdout p = ##1#0", "out.txt:p = ##1#0"))
+        assert occ2_res["stdout"].ok
+        assert occ2_res["file out.txt"].ok
+    finally:
+        run_occ2.close()
+
+
+# ---- 12. AUD-002: Sparse per-index tolerances + legacy scalar compatibility ----
+
+
+def test_aud002_sparse_per_index_tolerances_and_legacy_reversals(
+    tmp_path: Path,
+) -> None:
+    """Calibration records sparse per-index spreads so stable cells stay strict;
+    legacy scalar tolerances also reject full-array spatial reversals."""
+    h = "FoamFile { version 2.0; format ascii; class scalarField; object T; }\n"
+
+    def write_sf(name: str, vals) -> Path:
+        p = tmp_path / name
+        vals = list(vals)
+        p.write_text(f"{h}{len(vals)}({' '.join(map(str, vals))})\n")
+        return p
+
+    # 1. Exact audit reproducer: only cell 0 varied during calibration.
+    a = write_sf("a", range(100))
+    b_cal = write_sf("b_cal", (10, *range(1, 100)))
+    cal = C.compare_file(a, b_cal, calibrating=True)
+    assert cal.spreads == {"/-#1@0": 10.0}
+    t = {k: 10 * v for k, v in cal.spreads.items() if v}
+    assert t == {"/-#1@0": 100.0}
+
+    # Reversal fails under sparse tolerance AND under legacy scalar tolerance.
+    b_rev = write_sf("b_rev", reversed(range(100)))
+    assert not C.compare_file(a, b_rev, t).ok
+    res_legacy_rev = C.compare_file(a, b_rev, {"/-#1": 100.0})
+    assert not res_legacy_rev.ok
+    assert "spatially inverted" in res_legacy_rev.mismatches[0]
+
+    # Modifying ONLY cell 0 within 100.0 passes; beyond 100.0 fails; stable cell fails.
+    assert C.compare_file(a, write_sf("b_ok0", (50, *range(1, 100))), t).ok
+    assert not C.compare_file(a, write_sf("b_big0", (101, *range(1, 100))), t).ok
+    assert not C.compare_file(
+        a, write_sf("b_bad50", [*range(50), 51, *range(51, 100)]), t
+    ).ok
+
+    # 2. Float scalarField: sparse calibration isolates index 0, leaves 1..99 strict.
+    af = write_sf("af", [float(i) for i in range(100)])
+    bf_cal = write_sf("bf_cal", [10.0, *(float(i) for i in range(1, 100))])
+    tf = {
+        k: 10 * v
+        for k, v in C.compare_file(af, bf_cal, calibrating=True).spreads.items()
+        if v
+    }
+    assert tf == {"/-#1@0": 100.0}
+    assert C.compare_file(
+        af, write_sf("bf_ok", [50.0, *(float(i) for i in range(1, 100))]), tf
+    ).ok
+    assert not C.compare_file(
+        af, write_sf("bf_rev", [float(i) for i in reversed(range(100))]), tf
+    ).ok
+    assert not C.compare_file(
+        af, write_sf("bf_one", [0.0, 2.0, *(float(i) for i in range(2, 100))]), tf
+    ).ok
+
+    # 3. 2D vectorField: per-index AND per-component override (7, 2) only.
+    vh = "FoamFile { version 2.0; format ascii; class vectorField; object U; }\n"
+
+    def write_vf(name: str, arr: np.ndarray) -> Path:
+        p = tmp_path / name
+        body = " ".join(f"({x:.6g} {y:.6g} {z:.6g})" for x, y, z in arr)
+        p.write_text(f"{vh}{len(arr)}({body})\n")
+        return p
+
+    v_ref = np.arange(300, dtype=float).reshape(100, 3) / 10.0
+    v_cal = v_ref.copy()
+    v_cal[7, 2] += 0.5
+    va = write_vf("va", v_ref)
+    vb = write_vf("vb", v_cal)
+    tv = {
+        k: 10 * v
+        for k, v in C.compare_file(va, vb, calibrating=True).spreads.items()
+        if v
+    }
+    assert list(tv) == ["/-#1@7,2"]
+    assert tv["/-#1@7,2"] == pytest.approx(5.0)
+
+    v_ok = v_ref.copy()
+    v_ok[7, 2] += 4.0
+    assert C.compare_file(va, write_vf("v_ok", v_ok), tv).ok
+
+    # Same row 7, different component (7, 1) stays strict and fails!
+    v_wrong_comp = v_ref.copy()
+    v_wrong_comp[7, 1] += 1.0
+    assert not C.compare_file(va, write_vf("v_wc", v_wrong_comp), tv).ok
+
+    # Reversed vector field fails under both sparse and legacy scalar tolerances.
+    assert not C.compare_file(va, write_vf("v_rev", v_ref[::-1]), tv).ok
+    assert not C.compare_file(va, write_vf("v_rev2", v_ref[::-1]), {"/-#1": 100.0}).ok
+
+    # 4. Dense variation (> _MAX_SPARSE_SPREADS): caps emitted keys without letting one
+    # outlier widen the bulk tolerance.
+    n_big = C._MAX_SPARSE_SPREADS + 500
+    g_big = np.linspace(0.0, 100.0, n_big)
+    c_big = g_big + 1e-4
+    c_big[0] += 50.0  # single large outlier
+    res_big_cal = C.Result()
+    C._numbers("/-#1", g_big, c_big, 1e-12, {}, res_big_cal, calibrating=True)
+    assert len(res_big_cal.spreads) <= C._MAX_SPARSE_SPREADS + 1
+    assert "/-#1" in res_big_cal.spreads
+    assert res_big_cal.spreads["/-#1"] == pytest.approx(1e-4, rel=1e-3)
+    assert "/-#1@0" in res_big_cal.spreads
+    assert res_big_cal.spreads["/-#1@0"] == pytest.approx(50.0, rel=1e-3)
+
+    t_big = {k: 10 * v for k, v in res_big_cal.spreads.items() if v}
+    # Bulk cell perturbed by 5.0 (far above 10*1e-4, below outlier 500.0) MUST fail!
+    c_bad_bulk = g_big.copy()
+    c_bad_bulk[100] += 5.0
+    res_bad_bulk = C.Result()
+    C._numbers("/-#1", g_big, c_bad_bulk, 1e-12, t_big, res_bad_bulk, calibrating=False)
+    assert not res_bad_bulk.ok
+
+    # Outlier cell 0 perturbed by 200.0 + tiny bulk noise passes!
+    c_ok_big = g_big + 5e-4
+    c_ok_big[0] += 200.0
+    res_ok_big = C.Result()
+    C._numbers("/-#1", g_big, c_ok_big, 1e-12, t_big, res_ok_big, calibrating=False)
+    assert res_ok_big.ok
+
+    # 5. Integer labelList (ASCII and binary) with sparse override keeps other entries exact.
+    lbl_ref = tmp_path / "lbl_ref"
+    lbl_ok = tmp_path / "lbl_ok"
+    lbl_bad = tmp_path / "lbl_bad"
+    lbl_ref.write_text(_ascii_label_list("owner", [0, 1, 2, 3, 4]))
+    lbl_ok.write_text(_ascii_label_list("owner", [9, 1, 2, 3, 4]))
+    lbl_bad.write_text(_ascii_label_list("owner", [9, 2, 2, 3, 4]))
+    assert C.compare_file(lbl_ref, lbl_ok, tols={"/-#1@0": 10.0}).ok
+    assert not C.compare_file(lbl_ref, lbl_bad, tols={"/-#1@0": 10.0}).ok
+
+    bin_ref = tmp_path / "bin_ref"
+    bin_ok = tmp_path / "bin_ok"
+    bin_bad = tmp_path / "bin_bad"
+    bin_ref.write_bytes(_bin_label_list("owner", np.array([0, 1, 2, 3, 4])))
+    bin_ok.write_bytes(_bin_label_list("owner", np.array([9, 1, 2, 3, 4])))
+    bin_bad.write_bytes(_bin_label_list("owner", np.array([9, 2, 2, 3, 4])))
+    assert C.compare_file(bin_ref, bin_ok, tols={"/-#1@0": 10.0}).ok
+    assert not C.compare_file(bin_ref, bin_bad, tols={"/-#1@0": 10.0}).ok
+
+
+def test_aud002_legacy_scalar_tolerances_pass_700_stochastic_md_reseedings() -> None:
+    """All 700 independent stochastic MD reseedings (Q, orientation1, v, pi) pass under
+    pinned d964394 legacy scalar tolerances, while negated/reversed fields fail."""
+    md_dir = (
+        _TESTS_DIR.parent
+        / "scripts/generate/cases/options_a/mdFoam_options/0.orig/lagrangian/moleculeCloud"
+    )
+    if (md_dir / "Q").is_file():
+        q_gold = next(v for k, v in ff.read(md_dir / "Q").entries if k is None)[1].data
+        v_gold = next(v for k, v in ff.read(md_dir / "v").entries if k is None)[1].data
+        pi_gold = next(v for k, v in ff.read(md_dir / "pi").entries if k is None)[
+            1
+        ].data
+        o1_gold = next(
+            v for k, v in ff.read(md_dir / "orientation1").entries if k is None
+        )[1].data
+        n = q_gold.shape[0]
+    else:
+        init_rng = np.random.default_rng(7)
+        n = 891
+        q_gold = _random_so3_batch(init_rng, n)
+        o1_gold = q_gold[:, :3]
+        v_gold = init_rng.normal(0.0, 375.0, size=(n, 3))
+        pi_gold = init_rng.normal(0.0, 2.75e-34, size=(n, 3))
+
+    v_rms = float(np.sqrt(np.mean(v_gold**2)))
+    pi_rms = float(np.sqrt(np.mean(pi_gold**2)))
+
+    # 700 stochastic reseedings x 4 fields = 2,800 checks MUST all pass.
+    for seed in range(700):
+        srng = np.random.default_rng(seed)
+        q_s = _random_so3_batch(srng, n)
+        for label, g, c_s, tol in (
+            ("0/lagrangian/molecules/Q/-#1", q_gold, q_s, 20.0),
+            ("0/lagrangian/molecules/orientation1/-#1", o1_gold, q_s[:, :3], 20.0),
+            (
+                "0/lagrangian/molecules/v/-#1",
+                v_gold,
+                srng.normal(0.0, v_rms, size=v_gold.shape),
+                20_000.0,
+            ),
+            (
+                "0/lagrangian/molecules/pi/-#1",
+                pi_gold,
+                srng.normal(0.0, pi_rms, size=pi_gold.shape),
+                2e-32,
+            ),
+        ):
+            res = C.Result()
+            C._numbers(
+                label,
+                g,
+                c_s,
+                1e-12 * np.abs(g),
+                {label: tol},
+                res,
+                calibrating=False,
+            )
+            assert res.ok, (seed, label, res.mismatches)
+
+    # Negating an entire MD field (corr = -1.0) MUST fail under legacy scalar tolerance.
+    for label, g, tol in (
+        ("0/lagrangian/molecules/Q/-#1", q_gold, 20.0),
+        ("0/lagrangian/molecules/v/-#1", v_gold, 20_000.0),
+        ("0/lagrangian/molecules/pi/-#1", pi_gold, 2e-32),
+    ):
+        res_neg = C.Result()
+        C._numbers(
+            label, g, -g, 1e-12 * np.abs(g), {label: tol}, res_neg, calibrating=False
+        )
+        assert not res_neg.ok, label
+        assert "spatially inverted" in res_neg.mismatches[0]
+
+    # Explicit masking (tol = inf) still allows any finite replacement (including -g).
+    res_inf = C.Result()
+    C._numbers(
+        "0/lagrangian/molecules/v/-#1",
+        v_gold,
+        -v_gold,
+        1e-12 * np.abs(v_gold),
+        {"0/lagrangian/molecules/v/-#1": float("inf")},
+        res_inf,
+        calibrating=False,
+    )
+    assert res_inf.ok

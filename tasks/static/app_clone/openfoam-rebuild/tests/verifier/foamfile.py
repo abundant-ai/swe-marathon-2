@@ -55,6 +55,7 @@ class Arr:
 @dataclass
 class Dict:
     entries: list = field(default_factory=list)
+    has_leading_header: bool = False
 
     def get(self, key, default=None):
         for k, v in self.entries:
@@ -311,9 +312,18 @@ class _Reader:
                 raise ParseError(f"unexpected {key!r} at top level")
             if isinstance(key, Num):
                 key = Word(key.text)
-            top.entries.append((key, self.entry_value(key)))
-            if key == "FoamFile":
-                self.read_header(top.entries[-1][1])
+            is_first = not top.entries
+            val = self.entry_value(key)
+            top.entries.append((key, val))
+            if (
+                is_first
+                and isinstance(key, Word)
+                and key == "FoamFile"
+                and val
+                and isinstance(val[0], Dict)
+            ):
+                top.has_leading_header = True
+                self.read_header(val)
                 if self.file_class == "decomposedBlockData":
                     top.entries.append((None, self.blocks()))
                     return top

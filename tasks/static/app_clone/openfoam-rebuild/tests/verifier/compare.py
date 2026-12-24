@@ -44,6 +44,11 @@ _COLLAPSE_MIN_L2_RATIO = 0.5
 _COLLAPSE_MIN_SIG_RATIO = 0.25
 _COLLAPSE_MIN_GOLD_STD = 1e-3
 _COLLAPSE_MIN_STD_RATIO = 0.05
+_COLLAPSE_MIN_CORR_SIZE = 32
+_COLLAPSE_MIN_CORR = -0.75
+_SPARSE_INDEX_SEP = "@"
+_SPARSE_INDEX_RE = re.compile(r"^(?P<base>.*)@(?P<idx>\d+(?:,\d+)*)$")
+_MAX_SPARSE_SPREADS = 4096
 _BINARY_REL = 1e-12
 MAX_REPORTED = 20
 MAX_CANDIDATE_FOAM_BYTES = 512 << 20
@@ -89,7 +94,104 @@ class Result:
             self.mismatches.append(f"{path}: {msg}")
 
     def spread(self, path: str, d: float):
-        self.spreads[path] = max(self.spreads.get(path, 0.0), d)
+        if d > 0:
+            self.spreads[path] = max(self.spreads.get(path, 0.0), d)
+
+
+SparseTolMap = dict[str, list[tuple[tuple[int, ...], float]]]
+
+
+def _index_sparse_tols(tols: Mapping[str, float]) -> SparseTolMap:
+    """Group per-index tolerance overrides (`<path>@i` or `<path>@i,j`) by base path."""
+    indexed: SparseTolMap = {}
+    for key, val in tols.items():
+        if _SPARSE_INDEX_SEP not in key:
+            continue
+        m = _SPARSE_INDEX_RE.match(key)
+        if not m:
+            continue
+        idx = tuple(int(part) for part in m.group("idx").split(","))
+        indexed.setdefault(m.group("base"), []).append((idx, float(val)))
+    return indexed
+
+
+def _get_sparse_overrides(
+    path: str,
+    shape: tuple[int, ...],
+    tols: Mapping[str, float],
+    sparse_tols: Mapping[str, list[tuple[tuple[int, ...], float]]] | None,
+) -> list[tuple[tuple[int, ...], float]]:
+    """Return valid in-bounds (multi_index, tol) overrides for `path`."""
+    if sparse_tols is not None:
+        raw = sparse_tols.get(path)
+    elif tols:
+        prefix = f"{path}{_SPARSE_INDEX_SEP}"
+        raw = []
+        for key, val in tols.items():
+            if not key.startswith(prefix):
+                continue
+            suffix = key[len(prefix) :]
+            parts = suffix.split(",")
+            if not suffix or not all(p.isdigit() for p in parts):
+                continue
+            raw.append((tuple(int(p) for p in parts), float(val)))
+    else:
+        return []
+    if not raw:
+        return []
+    ndim = len(shape)
+    out: list[tuple[tuple[int, ...], float]] = []
+    for idx, val in raw:
+        if len(idx) == ndim and all(0 <= i < s for i, s in zip(idx, shape)):
+            out.append((idx, val))
+    return out
+
+
+def _record_array_spreads(
+    path: str,
+    d: np.ndarray,
+    res: Result,
+    *,
+    mark_int: bool = False,
+) -> None:
+    """Record sparse per-index spreads for differing array positions, capping key count."""
+    if not d.size:
+        return
+    if d.size == 1:
+        val = float(d.flat[0])
+        if val > 0:
+            res.spread(path, val)
+            if mark_int:
+                res.int_paths.add(path)
+        return
+    nz = np.argwhere(d > 0)
+    n_var = len(nz)
+    if n_var == 0:
+        return
+    if n_var <= _MAX_SPARSE_SPREADS:
+        for idx_arr in nz:
+            idx = tuple(int(i) for i in idx_arr)
+            k = f"{path}{_SPARSE_INDEX_SEP}{','.join(str(i) for i in idx)}"
+            res.spread(k, float(d[idx]))
+            if mark_int:
+                res.int_paths.add(k)
+        return
+    # Too many varying positions for purely sparse keys: store a base spread for the bulk
+    # and sparse overrides only for positions exceeding that base.
+    flat = d.ravel()
+    cutoff_pos = flat.size - _MAX_SPARSE_SPREADS
+    part = np.partition(flat, cutoff_pos)
+    base = float(part[cutoff_pos - 1]) if cutoff_pos > 0 else 0.0
+    if base > 0:
+        res.spread(path, base)
+        if mark_int:
+            res.int_paths.add(path)
+    for idx_arr in np.argwhere(d > base):
+        idx = tuple(int(i) for i in idx_arr)
+        k = f"{path}{_SPARSE_INDEX_SEP}{','.join(str(i) for i in idx)}"
+        res.spread(k, float(d[idx]))
+        if mark_int:
+            res.int_paths.add(k)
 
 
 def _numbers(
@@ -102,6 +204,7 @@ def _numbers(
     calibrating: bool,
     *,
     is_int: bool = False,
+    sparse_tols: Mapping[str, list[tuple[tuple[int, ...], float]]] | None = None,
 ) -> None:
     """Compare equally shaped numeric data and update the shared result.
 
@@ -115,9 +218,11 @@ def _numbers(
         g: Reference values.
         c: Candidate values.
         units: Rounding allowances derived solely from the reference.
-        tols: Empirical absolute tolerances by path.
+        tols: Empirical absolute tolerances by path (field-wide or per-index `@i[,j]`).
         res: Accumulates the first mismatch or the measured spread.
         calibrating: Whether this compares two reference runs.
+        is_int: Whether the expected array holds integer labels.
+        sparse_tols: Optional pre-indexed per-index overrides from `tols`.
     """
     try:
         g = np.asarray(g, dtype=float)
@@ -131,14 +236,22 @@ def _numbers(
         d = np.where(both_nan | same_inf, 0.0, np.abs(g - c))
     d = np.where(np.isnan(d), np.inf, d)
     if calibrating:
-        res.spread(path, float(d.max()) if d.size else 0.0)
+        _record_array_spreads(path, d, res)
         return
-    tol = tols.get(path, 0.0)
+    base_tol = tols.get(path, 0.0)
+    overrides = _get_sparse_overrides(path, g.shape, tols, sparse_tols)
+    if overrides:
+        tol_arr: np.ndarray | float = np.full(g.shape, base_tol, dtype=float)
+        for idx, val in overrides:
+            tol_arr[idx] = max(tol_arr[idx], val)
+    else:
+        tol_arr = base_tol
     finite = np.isfinite(g) & np.isfinite(c)
     nonfinite_bad = ~finite & ~(both_nan | same_inf)
     if (
-        tol > 0
-        and math.isfinite(tol)
+        not overrides
+        and base_tol > 0
+        and math.isfinite(base_tol)
         and g.size >= _MESH_LEVEL_MIN_SIZE
         and _MESH_LEVEL_PATH.search(path)
     ):
@@ -161,7 +274,7 @@ def _numbers(
             f"expected {g[i]!r}, got {c[i]!r} (allowed {float(np.broadcast_to(units, g.shape)[i]):.3g})",
         )
         return
-    allowed = np.maximum(tol, units)
+    allowed = np.maximum(tol_arr, units)
     # plus the error of reading the two printed numbers into floats
     roundoff = np.where(finite & (allowed > 0), 4 * np.finfo(float).eps * np.abs(g), 0)
     bad = (finite & (d > allowed + roundoff)) | nonfinite_bad
@@ -174,7 +287,12 @@ def _numbers(
             f"expected {g[i]!r}, got {c[i]!r} (allowed {float(np.broadcast_to(allowed, g.shape)[i]):.3g})",
         )
         return
-    if not is_int and tol > 0 and math.isfinite(tol) and g.size >= _COLLAPSE_MIN_SIZE:
+    has_finite_pos_tol = (
+        bool(np.any((tol_arr > 0) & np.isfinite(tol_arr)))
+        if overrides
+        else (base_tol > 0 and math.isfinite(base_tol))
+    )
+    if not is_int and has_finite_pos_tol and g.size >= _COLLAPSE_MIN_SIZE:
         unit_roundoff = np.where(
             finite & (units > 0), 4 * np.finfo(float).eps * np.abs(g), 0
         )
@@ -237,15 +355,14 @@ def _numbers(
                         g_rows_max = float(np.abs(g_rows).max())
                         if g_rows_max > 0.0:
                             g_rows_s = g_rows / g_rows_max
-                            g_std = float(
-                                np.linalg.norm(
-                                    (
-                                        g_rows_s - g_rows_s.mean(axis=0, keepdims=True)
-                                    ).ravel()
-                                )
-                                / math.sqrt(g_rows_s.size)
-                            )
+                            g_centered = (
+                                g_rows_s - g_rows_s.mean(axis=0, keepdims=True)
+                            ).ravel()
+                            g_norm = float(np.linalg.norm(g_centered))
+                            g_std = g_norm / math.sqrt(g_rows_s.size)
                             if g_std > _COLLAPSE_MIN_GOLD_STD:
+                                c_centered: np.ndarray | None = None
+                                c_norm = 0.0
                                 if bool(np.all(c_rows == c_rows[0])):
                                     c_std = 0.0
                                 else:
@@ -254,15 +371,11 @@ def _numbers(
                                         c_std = 0.0
                                     else:
                                         c_unit = c_rows / c_scale
-                                        c_std_unit = float(
-                                            np.linalg.norm(
-                                                (
-                                                    c_unit
-                                                    - c_unit.mean(axis=0, keepdims=True)
-                                                ).ravel()
-                                            )
-                                            / math.sqrt(c_unit.size)
-                                        )
+                                        c_centered = (
+                                            c_unit - c_unit.mean(axis=0, keepdims=True)
+                                        ).ravel()
+                                        c_norm = float(np.linalg.norm(c_centered))
+                                        c_std_unit = c_norm / math.sqrt(c_unit.size)
                                         if c_std_unit == 0.0:
                                             c_std = 0.0
                                         else:
@@ -277,6 +390,21 @@ def _numbers(
                                         f"field variation collapsed (std ratio {std_ratio:.3g})",
                                     )
                                     return
+                                if (
+                                    c_centered is not None
+                                    and g_norm > 0.0
+                                    and c_norm > 0.0
+                                    and g_rows.size >= _COLLAPSE_MIN_CORR_SIZE
+                                ):
+                                    corr = float(np.dot(g_centered, c_centered)) / (
+                                        g_norm * c_norm
+                                    )
+                                    if corr <= _COLLAPSE_MIN_CORR:
+                                        res.fail(
+                                            path,
+                                            f"field spatially inverted (correlation {corr:.3g})",
+                                        )
+                                        return
 
 
 def _walk(
@@ -287,6 +415,7 @@ def _walk(
     res: Result,
     calibrating: bool,
     defined_masks: Mapping[str, np.ndarray] | None = None,
+    sparse_tols: Mapping[str, list[tuple[tuple[int, ...], float]]] | None = None,
 ) -> None:
     """Compare two parsed subtrees and record differences at their source path.
 
@@ -358,16 +487,17 @@ def _walk(
                         f"expected {int(g_i64[i])!r}, got {int(c_i64[i])!r}",
                     )
             return
-        if g.is_int and (c.is_int or g.texts is None) and path not in tols:
+        overrides = (
+            []
+            if calibrating
+            else _get_sparse_overrides(path, g.data.shape, tols, sparse_tols)
+        )
+        has_tol = path in tols or bool(overrides)
+        if g.is_int and (c.is_int or g.texts is None) and not has_tol:
             if not np.array_equal(g.data.astype(object), c.data.astype(object)):
                 if calibrating:
-                    res.spread(
-                        path,
-                        float(
-                            np.abs(g.data.astype(object) - c.data.astype(object)).max()
-                        ),
-                    )
-                    res.int_paths.add(path)
+                    diff = np.abs(g.data.astype(object) - c.data.astype(object))
+                    _record_array_spreads(path, diff.astype(float), res, mark_int=True)
                 else:
                     res.fail(path, "integer list differs")
             return
@@ -388,35 +518,66 @@ def _walk(
                             relaxed[ti] = True
                             units[ti] = 10.0 ** (np.floor(np.log10(float(val))) - 5)
                 exact = np.isnan(g.texts) & ~relaxed
+                if overrides and path not in tols and exact.any():
+                    tolerated = np.zeros(g.data.shape, dtype=bool)
+                    for idx, val in overrides:
+                        if val > 0:
+                            tolerated[idx] = True
+                    exact = exact & ~tolerated
                 if path not in tols and exact.any():
                     if not np.array_equal(
                         g.data[exact].astype(object), c.data[exact].astype(object)
                     ):
                         if calibrating:
-                            res.spread(
-                                path,
-                                float(
-                                    np.abs(
-                                        g.data[exact].astype(object)
-                                        - c.data[exact].astype(object)
-                                    ).max()
-                                ),
-                            )
-                            res.int_paths.add(path)
+                            diff = np.zeros(g.data.shape, dtype=float)
+                            diff[exact] = np.abs(
+                                g.data[exact].astype(object)
+                                - c.data[exact].astype(object)
+                            ).astype(float)
+                            _record_array_spreads(path, diff, res, mark_int=True)
                         else:
                             res.fail(path, "integer list differs")
                             return
                     if g.data.dtype == object or c.data.dtype == object:
                         g_num = np.where(exact, 0.0, g.data)
                         c_num = np.where(exact, 0.0, c.data)
-            _numbers(path, g_num, c_num, units, tols, res, calibrating, is_int=g.is_int)
+            _numbers(
+                path,
+                g_num,
+                c_num,
+                units,
+                tols,
+                res,
+                calibrating,
+                is_int=g.is_int,
+                sparse_tols=sparse_tols,
+            )
             return
         elif g.is_int:
+            if overrides and path not in tols:
+                tolerated = np.zeros(g.data.shape, dtype=bool)
+                for idx, val in overrides:
+                    if val > 0:
+                        tolerated[idx] = True
+                untol = ~tolerated
+                if untol.any() and not np.array_equal(g.data[untol], c.data[untol]):
+                    res.fail(path, "integer list differs")
+                    return
             units = 0.0
         else:
             finite = np.abs(g.data[np.isfinite(g.data)])
             units = _BINARY_REL * (finite.max() if finite.size else 0.0)
-        _numbers(path, g.data, c.data, units, tols, res, calibrating, is_int=g.is_int)
+        _numbers(
+            path,
+            g.data,
+            c.data,
+            units,
+            tols,
+            res,
+            calibrating,
+            is_int=g.is_int,
+            sparse_tols=sparse_tols,
+        )
         return
     if (
         isinstance(g, ff.Arr)
@@ -440,9 +601,14 @@ def _walk(
             )
             return
         for i, (a, b) in enumerate(zip(g.items, c.items)):
-            _walk(f"{path}[{i}]", a, b, tols, res, calibrating, defined_masks)
+            _walk(
+                f"{path}[{i}]", a, b, tols, res, calibrating, defined_masks, sparse_tols
+            )
         return
     if isinstance(g, ff.Dict):
+        if g.has_leading_header and not c.has_leading_header:
+            res.fail(path or "/", "FoamFile header must be the first entry")
+            return
         # entries in any order; a key written twice is matched in order
         kg = [_dict_key(k) for k, _ in g.entries]
         kc = [_dict_key(k) for k, _ in c.entries]
@@ -478,6 +644,7 @@ def _walk(
                 res,
                 calibrating,
                 defined_masks,
+                sparse_tols,
             )
         return
     res.fail(path, f"cannot compare {_describe(g)}")
@@ -500,7 +667,7 @@ def _format_dict_key(k: Any) -> str:
     return str(k)
 
 
-def _value(path, vg, vc, tols, res, calibrating, defined_masks=None):
+def _value(path, vg, vc, tols, res, calibrating, defined_masks=None, sparse_tols=None):
     if len(vg) != len(vc):
         res.fail(path, f"{len(vg)} items expected, got {len(vc)}")
         return
@@ -513,6 +680,7 @@ def _value(path, vg, vc, tols, res, calibrating, defined_masks=None):
             res,
             calibrating,
             defined_masks,
+            sparse_tols,
         )
 
 
@@ -557,7 +725,7 @@ def compare_lines(
     calibrating=False,
 ) -> Result:
     """Line by line: text exact, numbers within tolerance. A number's path is the line with
-    numbers replaced by '#', plus its position in the line."""
+    numbers replaced by '#', plus its skeleton occurrence index and column position in the line."""
     tols = tols or {}
     res = res or Result()
     if len(expected) != len(cand):
@@ -567,15 +735,23 @@ def compare_lines(
             + _first_diff(expected, cand),
         )
         return res
+    seen: dict[str, int] = {}
     for n, (lg, lc) in enumerate(zip(expected, cand), 1):
         lg_lits, lg_nums = _split_line(lg)
         lc_lits, lc_nums = _split_line(lc)
+        sg = "#".join(lg_lits)
+        occ = seen.get(sg, 0)
+        seen[sg] = occ + 1
         if lg_lits != lc_lits or len(lg_nums) != len(lc_nums):
             res.fail(f"{prefix}line {n}", f"expected {lg!r}, got {lc!r}")
             continue
-        sg = "#".join(lg_lits)
         for k, (tg, tc) in enumerate(zip(lg_nums, lc_nums, strict=True)):
-            key = f"{prefix}{sg}#{k}"
+            occ_key = f"{prefix}{sg}#{occ}#{k}"
+            if calibrating or occ_key in tols:
+                key = occ_key
+            else:
+                legacy_key = f"{prefix}{sg}#{k}"
+                key = legacy_key if legacy_key in tols else occ_key
             g = ff.Num(float(tg), tg)
             c = ff.Num(float(tc), tc)
             sub = Result()
@@ -838,7 +1014,8 @@ def _compare_foam(
     ) as e:  # e.g. brackets nested too deep to read, a number of 5,000 digits
         res.fail(prefix, f"not a valid OpenFOAM file: {type(e).__name__}")
         return res
-    _walk(prefix, g, c, tols, res, calibrating, defined_masks)
+    sparse_tols = None if calibrating else _index_sparse_tols(tols)
+    _walk(prefix, g, c, tols, res, calibrating, defined_masks, sparse_tols)
     return res
 
 
