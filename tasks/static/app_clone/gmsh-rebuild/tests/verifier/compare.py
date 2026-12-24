@@ -1413,11 +1413,19 @@ def _parse_svg_scene_signature(data: bytes) -> dict | None:
     prims: list[tuple[list[tuple[float, float]], list[tuple[tuple[int, int, int], float]]]] = []
 
     def _is_full_canvas(pts_list: list[tuple[float, float]]) -> bool:
-        if len(pts_list) < 3:
+        if len(pts_list) < 4:
             return False
         xs = [p[0] for p in pts_list]
         ys = [p[1] for p in pts_list]
-        return (max(xs) - min(xs)) >= 0.95 * vw and (max(ys) - min(ys)) >= 0.95 * vh
+        if (max(xs) - min(xs)) < 0.95 * vw or (max(ys) - min(ys)) < 0.95 * vh:
+            return False
+        area2 = 0.0
+        n = len(pts_list)
+        for k in range(n):
+            x0, y0 = pts_list[k]
+            x1, y1 = pts_list[(k + 1) % n]
+            area2 += x0 * y1 - x1 * y0
+        return abs(area2) * 0.5 >= 0.98 * vw * vh
 
     def _walk(elem, state: dict) -> None:
         nonlocal bg_rgb

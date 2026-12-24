@@ -1655,6 +1655,38 @@ def test_v6_aud005_per_output_transfinite_and_mixed_transfinite_and_svg_render(t
         assert not same_mesh_render_image(sa, p_bad, ext=".svg"), f"SVG tamper {name} unexpectedly passed!"
 
 
+def test_v6_svg_full_canvas_triangles_not_background(tmp_path):
+    """Two full-canvas stroke-free triangles spanning 0..600 x 0..500 must be treated as
+    foreground mesh geometry (area <= 0.5 * canvas), not full-canvas background rects."""
+    from compare import same_mesh_render_image
+
+    tri_diag1 = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="600pt" height="500pt" viewBox="0 0 600 500">'
+        '<rect x="0" y="0" width="600" height="500" fill="#ffffff"/>'
+        '<polygon fill="#0000ff" stroke="none" points="0,0 600,0 600,500"/>'
+        '<polygon fill="#0000ff" stroke="none" points="0,0 600,500 0,500"/>'
+        '</svg>'
+    )
+    tri_diag2 = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="600pt" height="500pt" viewBox="0 0 600 500">'
+        '<rect x="0" y="0" width="600" height="500" fill="#ffffff"/>'
+        '<polygon fill="#0000ff" stroke="none" points="0,0 600,0 0,500"/>'
+        '<polygon fill="#0000ff" stroke="none" points="600,0 600,500 0,500"/>'
+        '</svg>'
+    )
+    tri_white = tri_diag2.replace('#0000ff', '#ffffff')
+    tri_red = tri_diag2.replace('#0000ff', '#ff0000')
+    p1, p2, pw, pr = tmp_path / "t1.svg", tmp_path / "t2.svg", tmp_path / "tw.svg", tmp_path / "tr.svg"
+    p1.write_text(tri_diag1)
+    p2.write_text(tri_diag2)
+    pw.write_text(tri_white)
+    pr.write_text(tri_red)
+    assert same_mesh_render_image(p1, p2, ext=".svg")
+    assert not same_mesh_render_image(p1, pw, ext=".svg")
+    assert not same_mesh_render_image(p1, pr, ext=".svg")
+
+
+
 
 
 
