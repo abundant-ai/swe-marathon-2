@@ -3117,20 +3117,21 @@ _CCX_NON_PROGRESS = re.compile(
 
 # Ordinary ccx solver progress / step / banner boundary lines that terminate a preceding
 # *WARNING / *INFO / ERROR continuation block even when ccx omits a blank separator line.
+# Accepts normalized placeholders (<n>, <t>) produced by normalize.masked().
 _CCX_PROGRESS_BOUNDARY = re.compile(
     r"^(?:"
-    r"increment\s+\d+\s+attempt\s+\d+\b"
+    r"increment\s+(?:\d+|<n>)\s+attempt\s+(?:\d+|<n>)\b"
     r"|increment\s+size\s*="
     r"|sum\s+of\s+previous\s+increments\s*="
     r"|actual\s+(?:step|total)\s+time\s*="
-    r"|iteration\s+\d+\b"
+    r"|iteration\s+(?:\d+|<n>)\b"
     r"|[A-Za-z][A-Za-z0-9 ,/-]*\s+analysis\s+was\s+selected\b"
     r"|Nonlinear\s+(?:geometric\s+effects|material\s+laws)\s+are\s+taken\s+into\s+account\b"
     r"|Linear\s+geometric\s+effects\b"
     r"|Newton-Raphson\s+iterative\s+procedure\b"
     r"|Decascading\s+the\s+MPC"
     r"|Determining\s+the\s+structure\s+of\s+the\s+matrix\b"
-    r"|Using\s+(?:up\s+to\s+)?\d+\s+cpu"
+    r"|Using\s+(?:up\s+to\s+)?(?:\d+|<n>)\s+cpu"
     r"|Factoring\s+the\s+system\s+of\s+equations\b"
     r"|Solving\s+the\s+system\s+of\s+equations\b"
     r"|number\s+of\s+(?:equations|nonzero\s+lower\s+triangular\s+matrix\s+elements)\b"
@@ -3139,7 +3140,7 @@ _CCX_PROGRESS_BOUNDARY = re.compile(
     r"|largest\s+(?:residual|increment|correction)\b"
     r"|(?:No\s+)?convergence\s*$"
     r"|divergence[;:]"
-    r"|STEP\s+\d+\s*$"
+    r"|STEP\s+(?:\d+|<n>)\s*$"
     r"|The\s+numbers\s+below\s+are\s+(?:the\s+)?estimated\b"
     r"|You\s+are\s+using\s+an\s+executable\b"
     r"|Job\s+finished\s*$"

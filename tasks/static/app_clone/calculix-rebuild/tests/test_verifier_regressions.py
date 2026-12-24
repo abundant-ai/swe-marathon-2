@@ -7428,6 +7428,63 @@ class TestV6MustFixRegressions(unittest.TestCase):
         self.assertFalse(grade._check_excluded_result("job.dat", g_dat, c_dat_const)[0])
         self.assertTrue(grade._check_excluded_result("job.dat", g_dat, c_dat_drift)[0])
 
+        # 5. Spatially constant vector [(1,0,0)]*3 vs varying [(1,0,0),(2,0,0),(3,0,0)] MUST FAIL
+        #    in both FRD and DAT (pooling across components would otherwise report span 1-0=1).
+        g_vec_dat = (
+            b" displacements (vx,vy,vz) for set NALL and time  0.1000000E+01\n\n"
+            b"         1  1.000000E+00  0.000000E+00  0.000000E+00\n"
+            b"         2  2.000000E+00  0.000000E+00  0.000000E+00\n"
+            b"         3  3.000000E+00  0.000000E+00  0.000000E+00\n"
+        )
+        c_vec_dat_const = (
+            b" displacements (vx,vy,vz) for set NALL and time  0.1000000E+01\n\n"
+            b"         1  1.000000E+00  0.000000E+00  0.000000E+00\n"
+            b"         2  1.000000E+00  0.000000E+00  0.000000E+00\n"
+            b"         3  1.000000E+00  0.000000E+00  0.000000E+00\n"
+        )
+        ok_vdc, msg_vdc = grade._check_excluded_result("vec.dat", g_vec_dat, c_vec_dat_const)
+        self.assertFalse(ok_vdc, f"Spatially constant vector DAT must fail: {msg_vdc}")
+
+        frd_hdr = (
+            b"    1Ctest\n"
+            b"    2C                  3                                     1\n"
+            b" -1         1 0.00000E+00 0.00000E+00 0.00000E+00\n"
+            b" -1         2 1.00000E+00 0.00000E+00 0.00000E+00\n"
+            b" -1         3 2.00000E+00 0.00000E+00 0.00000E+00\n"
+            b" -3\n"
+            b"  100CL  101 1.000000000         3                     0    1           1\n"
+            b" -4  DISP        4    1\n"
+            b" -5  D1          1    2    1    0\n"
+            b" -5  D2          1    2    2    0\n"
+            b" -5  D3          1    2    3    0\n"
+            b" -5  ALL         1    2    0    0    1ALL\n"
+        )
+        g_vec_frd = (
+            frd_hdr
+            + b" -1         1 1.00000E+00 0.00000E+00 0.00000E+00\n"
+            + b" -1         2 2.00000E+00 0.00000E+00 0.00000E+00\n"
+            + b" -1         3 3.00000E+00 0.00000E+00 0.00000E+00\n"
+            + b" -3\n9999\n"
+        )
+        c_vec_frd_const = (
+            frd_hdr
+            + b" -1         1 1.00000E+00 0.00000E+00 0.00000E+00\n"
+            + b" -1         2 1.00000E+00 0.00000E+00 0.00000E+00\n"
+            + b" -1         3 1.00000E+00 0.00000E+00 0.00000E+00\n"
+            + b" -3\n9999\n"
+        )
+        c_vec_frd_rot = (
+            frd_hdr
+            + b" -1         1 0.00000E+00 1.00000E+00 0.00000E+00\n"
+            + b" -1         2 0.00000E+00 2.00000E+00 0.00000E+00\n"
+            + b" -1         3 0.00000E+00 3.00000E+00 0.00000E+00\n"
+            + b" -3\n9999\n"
+        )
+        ok_vfc, msg_vfc = grade._check_excluded_result("vec.frd", g_vec_frd, c_vec_frd_const)
+        self.assertFalse(ok_vfc, f"Spatially constant vector FRD must fail: {msg_vfc}")
+        ok_vfr, msg_vfr = grade._check_excluded_result("vec.frd", g_vec_frd, c_vec_frd_rot)
+        self.assertTrue(ok_vfr, f"Rotated spatially varying vector FRD must pass: {msg_vfr}")
+
     def test_coverage_aud001_ccx_stream_progress_boundaries(self):
         # 1. Real f_mat_creep_ortho_user_orient_nlgeom stdout pattern:
         #    *WARNING followed immediately (no blank line) by 'increment 2 attempt 1'
@@ -7491,6 +7548,13 @@ class TestV6MustFixRegressions(unittest.TestCase):
         self.assertTrue(ok2, f"Reworded/separated Static analysis progress line must pass: {msg2}")
         ok2_bad, _ = compare.compare("stdout", g_surf, c_surf_bad_cont, "ccx-stdout")
         self.assertFalse(ok2_bad, "Altering genuine *INFO continuation line must fail")
+
+        # 3. Normalized '<n>' placeholder in 'Using up to 1 cpu(s) ...' right after *INFO
+        ok_cpu, msg_cpu = compare.compare_ccx_stdout(
+            b"*INFO in solver\nUsing up to 1 cpu(s) for the stress calculation.\n",
+            b"*INFO in solver\n\nComputing stresses\n",
+        )
+        self.assertTrue(ok_cpu, f"Normalized 'Using up to <n> cpu(s)' progress boundary must pass: {msg_cpu}")
 
 
 if __name__ == "__main__":

@@ -565,6 +565,8 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
     cur_sum = 0.0
     cur_sum_sq = 0.0
     cur_cnt = 0
+    cur_col_stats: dict[int, dict] = {}
+    cur_comp_idx = 0
     cur_ent_id: int | None = None
     cur_ent_vals = 0
     cur_blk_eids: list[int] = []
@@ -613,6 +615,8 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
             cur_sum = 0.0
             cur_sum_sq = 0.0
             cur_cnt = 0
+            cur_col_stats = {}
+            cur_comp_idx = 0
             cur_blk_eids = []
             cur_blk_widths = set()
             in_block = "-4"
@@ -661,6 +665,7 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
                     cur_ent_id = int(eid_s)
                 except ValueError:
                     return None, f"malformed -1 entity id in {cur_field}"
+                cur_comp_idx = 0
                 if exact_vals is not None and ln_idx in exact_vals:
                     _, num_vals = exact_vals[ln_idx]
                     if not num_vals:
@@ -678,6 +683,23 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
                         cur_sum += v
                         cur_sum_sq += v * v
                         cur_cnt += 1
+                        cs_k = cur_col_stats.get(cur_comp_idx)
+                        if cs_k is None:
+                            cur_col_stats[cur_comp_idx] = {
+                                "min_val": v, "max_val": v, "max_abs": av,
+                                "sum_v": v, "sum_sq": v * v, "count": 1,
+                            }
+                        else:
+                            if v < cs_k["min_val"]:
+                                cs_k["min_val"] = v
+                            if v > cs_k["max_val"]:
+                                cs_k["max_val"] = v
+                            if av > cs_k["max_abs"]:
+                                cs_k["max_abs"] = av
+                            cs_k["sum_v"] += v
+                            cs_k["sum_sq"] += v * v
+                            cs_k["count"] += 1
+                        cur_comp_idx += 1
                     cur_ent_vals = len(num_vals)
                 else:
                     toks = _frd_fields(ln, start=start, width=12)
@@ -702,6 +724,23 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
                         cur_sum += v
                         cur_sum_sq += v * v
                         cur_cnt += 1
+                        cs_k = cur_col_stats.get(cur_comp_idx)
+                        if cs_k is None:
+                            cur_col_stats[cur_comp_idx] = {
+                                "min_val": v, "max_val": v, "max_abs": av,
+                                "sum_v": v, "sum_sq": v * v, "count": 1,
+                            }
+                        else:
+                            if v < cs_k["min_val"]:
+                                cs_k["min_val"] = v
+                            if v > cs_k["max_val"]:
+                                cs_k["max_val"] = v
+                            if av > cs_k["max_abs"]:
+                                cs_k["max_abs"] = av
+                            cs_k["sum_v"] += v
+                            cs_k["sum_sq"] += v * v
+                            cs_k["count"] += 1
+                        cur_comp_idx += 1
                     cur_ent_vals = len(toks)
                 cur_recs += 1
         elif c3 == "-2":
@@ -737,6 +776,23 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
                     cur_sum += v
                     cur_sum_sq += v * v
                     cur_cnt += 1
+                    cs_k = cur_col_stats.get(cur_comp_idx)
+                    if cs_k is None:
+                        cur_col_stats[cur_comp_idx] = {
+                            "min_val": v, "max_val": v, "max_abs": av,
+                            "sum_v": v, "sum_sq": v * v, "count": 1,
+                        }
+                    else:
+                        if v < cs_k["min_val"]:
+                            cs_k["min_val"] = v
+                        if v > cs_k["max_val"]:
+                            cs_k["max_val"] = v
+                        if av > cs_k["max_abs"]:
+                            cs_k["max_abs"] = av
+                        cs_k["sum_v"] += v
+                        cs_k["sum_sq"] += v * v
+                        cs_k["count"] += 1
+                    cur_comp_idx += 1
                 cur_ent_vals += len(toks)
         elif c3 == "-3":
             _flush_elem()
@@ -751,6 +807,7 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
                     "sum_v": 0.0,
                     "sum_sq": 0.0,
                     "val_count": 0,
+                    "col_stats": {},
                     "non_const_blocks": 0,
                     "recs": 0,
                     "blocks": 0,
@@ -770,8 +827,27 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
                     info["sum_v"] += cur_sum
                     info["sum_sq"] += cur_sum_sq
                     info["val_count"] += cur_cnt
-                    if cur_cnt >= 2 and (cur_max_v - cur_min) > 1e-9 * max(1.0, cur_max):
+                    blk_col_varies = any(
+                        cs_k["count"] >= 2
+                        and (cs_k["max_val"] - cs_k["min_val"]) > 1e-9 * max(1.0, cs_k["max_abs"])
+                        for cs_k in cur_col_stats.values()
+                    )
+                    if blk_col_varies:
                         info["non_const_blocks"] += 1
+                    for k_c, cs_k in cur_col_stats.items():
+                        dst = info["col_stats"].get(k_c)
+                        if dst is None:
+                            info["col_stats"][k_c] = dict(cs_k)
+                        else:
+                            if cs_k["min_val"] < dst["min_val"]:
+                                dst["min_val"] = cs_k["min_val"]
+                            if cs_k["max_val"] > dst["max_val"]:
+                                dst["max_val"] = cs_k["max_val"]
+                            if cs_k["max_abs"] > dst["max_abs"]:
+                                dst["max_abs"] = cs_k["max_abs"]
+                            dst["sum_v"] += cs_k["sum_v"]
+                            dst["sum_sq"] += cs_k["sum_sq"]
+                            dst["count"] += cs_k["count"]
                 info["recs"] += cur_recs
                 info["blocks"] += 1
                 info["val_widths"].update(cur_blk_widths)
@@ -846,10 +922,12 @@ def _dat_structural_summary(text: str):
             "sum_v": 0.0,
             "sum_sq": 0.0,
             "count": 0,
+            "col_stats": {},
         }
 
     def _acc_stat(st: dict, vals: list[float]) -> None:
-        for v in vals:
+        cols = st["col_stats"]
+        for k, v in enumerate(vals):
             if not math.isfinite(v):
                 continue
             av = abs(v)
@@ -862,6 +940,22 @@ def _dat_structural_summary(text: str):
             st["sum_v"] += v
             st["sum_sq"] += v * v
             st["count"] += 1
+            ck = cols.get(k)
+            if ck is None:
+                cols[k] = {
+                    "min_val": v, "max_val": v, "max_abs": av,
+                    "sum_v": v, "sum_sq": v * v, "count": 1,
+                }
+            else:
+                if v < ck["min_val"]:
+                    ck["min_val"] = v
+                if v > ck["max_val"]:
+                    ck["max_val"] = v
+                if av > ck["max_abs"]:
+                    ck["max_abs"] = av
+                ck["sum_v"] += v
+                ck["sum_sq"] += v * v
+                ck["count"] += 1
 
     all_stat = _new_stat()
     for ln in nonempty:
@@ -954,6 +1048,43 @@ def _check_excluded_field_invariants(label: str, g_st: dict, c_st: dict) -> str 
                     f"{label} has constant-valued step block(s) "
                     f"({c_st['non_const_blocks']}/{c_st['blocks']} varying)"
                 )
+    # Per-component spatial variation check: pooling vector/tensor components into one flat list
+    # would let a spatially constant vector [(1,0,0), (1,0,0), (1,0,0)] pass via max-min across
+    # distinct components. Require at least one component column to vary spatially when gold has
+    # spatially varying component columns (still allowing orthogonal modal basis rotations).
+    g_cols = g_st.get("col_stats") or {}
+    c_cols = c_st.get("col_stats") or {}
+    g_varying_spans: list[float] = []
+    g_varying_rels: list[float] = []
+    for gc in g_cols.values():
+        if gc["count"] < 2:
+            continue
+        gc_max = gc["max_abs"]
+        gc_span = gc["max_val"] - gc["min_val"]
+        gc_mean = gc["sum_v"] / gc["count"]
+        gc_std = math.sqrt(max(0.0, gc["sum_sq"] / gc["count"] - gc_mean * gc_mean))
+        gc_rel = gc_span / max(gc_max, 1e-30)
+        if gc_span > 1e-9 * max(1.0, gc_max) and gc_std > 1e-9 * max(1.0, gc_max) and gc_rel >= 1e-3:
+            g_varying_spans.append(gc_span)
+            g_varying_rels.append(gc_rel)
+    if g_varying_spans and c_cols:
+        min_rel_req = min(1e-4, 0.01 * max(g_varying_rels))
+        max_c_span = 0.0
+        any_c_col_varies = False
+        for cc in c_cols.values():
+            if cc["count"] < 2:
+                continue
+            cc_max = cc["max_abs"]
+            cc_span = cc["max_val"] - cc["min_val"]
+            cc_mean = cc["sum_v"] / cc["count"]
+            cc_std = math.sqrt(max(0.0, cc["sum_sq"] / cc["count"] - cc_mean * cc_mean))
+            cc_rel = cc_span / max(cc_max, 1e-30)
+            if cc_span > max_c_span:
+                max_c_span = cc_span
+            if cc_span > 0.0 and cc_std > 0.0 and cc_rel >= min_rel_req:
+                any_c_col_varies = True
+        if not any_c_col_varies or max_c_span < 1e-4 * max(g_varying_spans):
+            return f"{label} is spatially constant across component columns"
     return None
 
 
