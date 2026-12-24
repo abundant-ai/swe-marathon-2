@@ -511,6 +511,7 @@ def check(run: Run, tols=None, masked=(), calibrating=False, host=None):
     tols.update({k: math.inf for k in masked})
     checks = {name: C.Result() for name in ("exit", "files", "stdout", "stderr")}
     expected = rec.files("output")
+    ref_files = {**rec.files("input"), **expected}
     for rel in expected:
         checks[f"file {rel}"] = C.Result()
     if run.timed_out or run.rc is None:
@@ -598,7 +599,15 @@ def check(run: Run, tols=None, masked=(), calibrating=False, host=None):
         if size > MAX_FILE_BYTES:
             checks[f"file {rel}"].fail(rel, "larger than any file OpenFOAM writes here")
             continue
-        C.compare_file(src, got, tols, checks[f"file {rel}"], rel, calibrating)
+        C.compare_file(
+            src,
+            got,
+            tols,
+            checks[f"file {rel}"],
+            rel,
+            calibrating,
+            ref_files=ref_files,
+        )
     return checks
 
 

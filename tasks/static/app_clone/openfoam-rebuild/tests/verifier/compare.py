@@ -25,9 +25,23 @@ from . import normalise as N
 _NUM = re.compile(
     r"(?<![\w.])[-+]?(?:\d+\.\d+|\d+\.(?=[eE][+-]?\d+)|\.\d+|\d+)(?:[eE][+-]?\d+)?(?![\w]|\.(?:[\w.]))"
 )
-_MESH_LEVEL_PATH = re.compile(r"(?:^|/)polyMesh/(?:point|cell)Level/-#\d+$")
+_MESH_LEVEL_PATH = re.compile(
+    r"(?:^|/)polyMesh/(?:point|cell)Level(?:\.gz)?/-(?:#\d+)?$"
+)
+_PROC_MESH_LEVEL_REL = re.compile(
+    r"^(?P<base>(?:.+/)?)"
+    r"(?P<proc>processor\d+)/"
+    r"(?P<subpath>(?:.+/)?polyMesh)/"
+    r"(?P<kind>point|cell)Level(?P<gz>\.gz)?$"
+)
 _MESH_LEVEL_OUTLIER_FRACTION = 0.001
 _MESH_LEVEL_MIN_SIZE = 1000
+_COLLAPSE_MIN_SIZE = 8
+_COLLAPSE_MIN_SIG_COUNT = 4
+_COLLAPSE_SIG_REL = 1e-6
+_COLLAPSE_MIN_L1_RATIO = 0.5
+_COLLAPSE_MIN_L2_RATIO = 0.5
+_COLLAPSE_MIN_SIG_RATIO = 0.25
 _BINARY_REL = 1e-12
 MAX_REPORTED = 20
 MAX_CANDIDATE_FOAM_BYTES = 512 << 20
@@ -84,6 +98,8 @@ def _numbers(
     tols: Mapping[str, float],
     res: Result,
     calibrating: bool,
+    *,
+    is_int: bool = False,
 ) -> None:
     """Compare equally shaped numeric data and update the shared result.
 
@@ -155,10 +171,69 @@ def _numbers(
             f"{int(bad.sum())} of {g.size} numbers differ; first at {list(i)}: "
             f"expected {g[i]!r}, got {c[i]!r} (allowed {float(np.broadcast_to(allowed, g.shape)[i]):.3g})",
         )
+        return
+    if not is_int and tol > 0 and math.isfinite(tol) and g.size >= _COLLAPSE_MIN_SIZE:
+        unit_roundoff = np.where(
+            finite & (units > 0), 4 * np.finfo(float).eps * np.abs(g), 0
+        )
+        if not (finite & (d > units + unit_roundoff)).any():
+            return
+        g_fin = g[finite]
+        c_fin = c[finite]
+        if g_fin.size >= _COLLAPSE_MIN_SIZE:
+            g_abs = np.abs(g_fin)
+            g_max = float(g_abs.max())
+            if g_max > 0.0:
+                with np.errstate(over="ignore"):
+                    g_scaled = g_fin / g_max
+                    c_scaled = c_fin / g_max
+                g_abs_s = np.abs(g_scaled)
+                c_abs_s = np.abs(c_scaled)
+                g_l1 = float(g_abs_s.sum())
+                c_l1 = float(c_abs_s.sum())
+                g_l2 = float(np.linalg.norm(g_scaled))
+                c_l2 = float(np.linalg.norm(c_scaled))
+                g_rms = g_l2 / math.sqrt(g_fin.size)
+                sig_thresh = _COLLAPSE_SIG_REL * g_rms
+                n_sig_g = int(np.count_nonzero(g_abs_s >= sig_thresh))
+                if n_sig_g >= _COLLAPSE_MIN_SIG_COUNT:
+                    if not np.any(c_fin != 0.0):
+                        res.fail(
+                            path,
+                            f"collapsed to all zeros ({n_sig_g} of {g_fin.size} expected nonzero)",
+                        )
+                        return
+                    l1_ratio = c_l1 / g_l1
+                    l2_ratio = c_l2 / g_l2
+                    if (
+                        l1_ratio < _COLLAPSE_MIN_L1_RATIO
+                        or l2_ratio < _COLLAPSE_MIN_L2_RATIO
+                    ):
+                        res.fail(
+                            path,
+                            f"field norm collapsed (L1 ratio {l1_ratio:.3g}, L2 ratio {l2_ratio:.3g})",
+                        )
+                        return
+                    n_sig_c = int(np.count_nonzero(c_abs_s >= sig_thresh))
+                    if (
+                        n_sig_g >= _COLLAPSE_MIN_SIZE
+                        and n_sig_c / n_sig_g < _COLLAPSE_MIN_SIG_RATIO
+                    ):
+                        res.fail(
+                            path,
+                            f"too many nonzero entries collapsed ({n_sig_c} of {n_sig_g} remain)",
+                        )
+                        return
 
 
 def _walk(
-    path: str, g: Any, c: Any, tols: Mapping[str, float], res: Result, calibrating: bool
+    path: str,
+    g: Any,
+    c: Any,
+    tols: Mapping[str, float],
+    res: Result,
+    calibrating: bool,
+    defined_masks: Mapping[str, np.ndarray] | None = None,
 ) -> None:
     """Compare two parsed subtrees and record differences at their source path.
 
@@ -196,6 +271,7 @@ def _walk(
             tols,
             res,
             calibrating,
+            is_int=g.is_int,
         )
         return
     if isinstance(g, ff.Arr) and isinstance(c, ff.Arr):
@@ -209,6 +285,25 @@ def _walk(
                 if g.texts is None
                 else "ascii list expected, got binary list",
             )
+            return
+        if not calibrating and defined_masks and path in defined_masks:
+            defined = defined_masks[path]
+            if not c.is_int or c.data.dtype.kind != "i":
+                res.fail(path, "integer list with finite 64-bit labels expected")
+                return
+            if defined.any():
+                g_i64 = g.data.astype(np.int64, copy=False)
+                c_i64 = c.data.astype(np.int64, copy=False)
+                diff = defined & (g_i64 != c_i64)
+                if diff.any():
+                    idx = np.argwhere(diff)
+                    i = tuple(idx[0])
+                    res.fail(
+                        path,
+                        f"{int(diff.sum())} of {int(defined.sum())} defined mesh-level "
+                        f"numbers differ; first at {list(i)}: "
+                        f"expected {int(g_i64[i])!r}, got {int(c_i64[i])!r}",
+                    )
             return
         if g.is_int and (c.is_int or g.texts is None) and path not in tols:
             if not np.array_equal(g.data.astype(object), c.data.astype(object)):
@@ -261,14 +356,14 @@ def _walk(
                     if g.data.dtype == object or c.data.dtype == object:
                         g_num = np.where(exact, 0.0, g.data)
                         c_num = np.where(exact, 0.0, c.data)
-            _numbers(path, g_num, c_num, units, tols, res, calibrating)
+            _numbers(path, g_num, c_num, units, tols, res, calibrating, is_int=g.is_int)
             return
         elif g.is_int:
             units = 0.0
         else:
             finite = np.abs(g.data[np.isfinite(g.data)])
             units = _BINARY_REL * (finite.max() if finite.size else 0.0)
-        _numbers(path, g.data, c.data, units, tols, res, calibrating)
+        _numbers(path, g.data, c.data, units, tols, res, calibrating, is_int=g.is_int)
         return
     if (
         isinstance(g, ff.Arr)
@@ -292,7 +387,7 @@ def _walk(
             )
             return
         for i, (a, b) in enumerate(zip(g.items, c.items)):
-            _walk(f"{path}[{i}]", a, b, tols, res, calibrating)
+            _walk(f"{path}[{i}]", a, b, tols, res, calibrating, defined_masks)
         return
     if isinstance(g, ff.Dict):
         # entries in any order; a key written twice is matched in order
@@ -329,6 +424,7 @@ def _walk(
                 tols,
                 res,
                 calibrating,
+                defined_masks,
             )
         return
     res.fail(path, f"cannot compare {_describe(g)}")
@@ -351,12 +447,20 @@ def _format_dict_key(k: Any) -> str:
     return str(k)
 
 
-def _value(path, vg, vc, tols, res, calibrating):
+def _value(path, vg, vc, tols, res, calibrating, defined_masks=None):
     if len(vg) != len(vc):
         res.fail(path, f"{len(vg)} items expected, got {len(vc)}")
         return
     for j, (a, b) in enumerate(zip(vg, vc)):
-        _walk(path if len(vg) == 1 else f"{path}#{j}", a, b, tols, res, calibrating)
+        _walk(
+            path if len(vg) == 1 else f"{path}#{j}",
+            a,
+            b,
+            tols,
+            res,
+            calibrating,
+            defined_masks,
+        )
 
 
 def _describe(x):
@@ -473,6 +577,192 @@ def _compare_raw(
     return compare_lines(gl, cl, tols, res, prefix + ":", calibrating)
 
 
+_MAX_UNIFORM_LABEL_LIST = 50_000_000
+
+
+def _extract_label_list(doc: ff.Dict) -> np.ndarray | None:
+    """Extract a 1D signed-integer label list from a parsed labelIOList/labelList FoamFile."""
+    bare = [vals for k, vals in doc.entries if k is None]
+    if len(bare) != 1:
+        return None
+    items = bare[0]
+    if len(items) == 2 and isinstance(items[0], ff.Num) and items[0].is_int:
+        count = int(items[0].text)
+        body = items[1]
+        if (
+            isinstance(body, ff.Arr)
+            and body.is_int
+            and body.data.ndim == 1
+            and body.data.dtype.kind == "i"
+            and len(body.data) == count
+        ):
+            return body.data.astype(np.int64, copy=False)
+        if (
+            isinstance(body, ff.Seq)
+            and body.kind == "("
+            and not body.items
+            and count == 0
+        ):
+            return np.empty(0, dtype=np.int64)
+        if (
+            isinstance(body, ff.Seq)
+            and body.kind == "{"
+            and len(body.items) == 1
+            and isinstance(body.items[0], ff.Num)
+            and body.items[0].is_int
+            and 0 <= count <= _MAX_UNIFORM_LABEL_LIST
+        ):
+            val = int(body.items[0].text)
+            if -(1 << 63) <= val < (1 << 63):
+                return np.full(count, val, dtype=np.int64)
+        return None
+    if len(items) == 1:
+        body = items[0]
+        if (
+            isinstance(body, ff.Arr)
+            and body.is_int
+            and body.data.ndim == 1
+            and body.data.dtype.kind == "i"
+        ):
+            return body.data.astype(np.int64, copy=False)
+        if isinstance(body, ff.Seq) and body.kind == "(" and not body.items:
+            return np.empty(0, dtype=np.int64)
+    return None
+
+
+def _extract_gold_level_array(
+    doc: ff.Dict, prefix: str
+) -> tuple[str, np.ndarray] | None:
+    """Return (walk_path, int64_array) for a non-uniform bare label list in `doc`."""
+    bare = [vals for k, vals in doc.entries if k is None]
+    if len(bare) != 1:
+        return None
+    items = bare[0]
+    if (
+        len(items) == 2
+        and isinstance(items[0], ff.Num)
+        and items[0].is_int
+        and isinstance(items[1], ff.Arr)
+    ):
+        arr = items[1]
+        if arr.is_int and arr.data.ndim == 1 and arr.data.dtype.kind == "i":
+            return f"{prefix}/-#1", arr.data.astype(np.int64, copy=False)
+    if len(items) == 1 and isinstance(items[0], ff.Arr):
+        arr = items[0]
+        if arr.is_int and arr.data.ndim == 1 and arr.data.dtype.kind == "i":
+            return f"{prefix}/-", arr.data.astype(np.int64, copy=False)
+    return None
+
+
+def _resolve_ref_mesh_files(
+    exp_path: str | os.PathLike[str],
+    prefix: str,
+    ref_files: Mapping[str, str | os.PathLike[str]] | None,
+) -> tuple[str | os.PathLike[str], str | os.PathLike[str]] | None:
+    """Locate trusted `{kind}ProcAddressing` and parent `{kind}Level` for a processor mesh level."""
+    norm_exp = os.fspath(exp_path).replace(os.sep, "/")
+    if prefix:
+        m = _PROC_MESH_LEVEL_REL.match(prefix)
+    else:
+        m = _PROC_MESH_LEVEL_REL.match(norm_exp)
+    if not m:
+        return None
+    base = m.group("base")
+    proc = m.group("proc")
+    subpath = m.group("subpath")
+    kind = m.group("kind")
+    gz = m.group("gz")
+    suffixes = (".gz", "") if gz else ("", ".gz")
+    addr_name = f"{kind}ProcAddressing"
+    level_name = f"{kind}Level"
+
+    subpaths = [subpath]
+    if not subpath.startswith("constant/") and "/" in subpath:
+        subpaths.append("constant/" + subpath.split("/", 1)[1])
+
+    addr_rels = [
+        f"{base}{proc}/{sp}/{addr_name}{s}" for sp in subpaths for s in suffixes
+    ]
+    parent_rels = [f"{base}{sp}/{level_name}{s}" for sp in subpaths for s in suffixes]
+
+    if ref_files is not None:
+        addr_path = next(
+            (
+                ref_files[r]
+                for r in addr_rels
+                if r in ref_files and os.path.isfile(ref_files[r])
+            ),
+            None,
+        )
+        parent_path = next(
+            (
+                ref_files[r]
+                for r in parent_rels
+                if r in ref_files and os.path.isfile(ref_files[r])
+            ),
+            None,
+        )
+        return (addr_path, parent_path) if addr_path and parent_path else None
+
+    if prefix:
+        if norm_exp == prefix:
+            root_dir = "."
+        elif norm_exp.endswith("/" + prefix):
+            root_dir = norm_exp[: -(len(prefix) + 1)] or "/"
+        else:
+            return None
+        addr_path = next(
+            (p for r in addr_rels if os.path.isfile(p := os.path.join(root_dir, r))),
+            None,
+        )
+        parent_path = next(
+            (p for r in parent_rels if os.path.isfile(p := os.path.join(root_dir, r))),
+            None,
+        )
+        return (addr_path, parent_path) if addr_path and parent_path else None
+
+    addr_path = next((r for r in addr_rels if os.path.isfile(r)), None)
+    parent_path = next((r for r in parent_rels if os.path.isfile(r)), None)
+    return (addr_path, parent_path) if addr_path and parent_path else None
+
+
+def _mesh_level_defined_mask(
+    g: ff.Dict,
+    exp_path: str | os.PathLike[str],
+    prefix: str,
+    ref_files: Mapping[str, str | os.PathLike[str]] | None,
+) -> dict[str, np.ndarray] | None:
+    """Build an exact defined-index mask for decomposed `pointLevel`/`cellLevel` files.
+
+    In OpenFOAM `decomposePar`, `pointProcAddressing`/`cellProcAddressing` can contain indices
+    >= len(parent_level), where OpenFOAM leaves uninitialized values in the processor level file.
+    When trusted sibling addressing and parent level files are present and every in-bounds entry
+    of `g` matches `parent[addr]`, returns `{arr_path: defined_bool_mask}` so comparison enforces
+    exact equality on defined positions and only requires valid finite labels on undefined ones.
+    """
+    extracted = _extract_gold_level_array(g, prefix)
+    if extracted is None:
+        return None
+    arr_path, gold_arr = extracted
+    resolved = _resolve_ref_mesh_files(exp_path, prefix, ref_files)
+    if resolved is None:
+        return None
+    addr_path, parent_path = resolved
+    try:
+        addr_doc = ff.read(addr_path)
+        parent_doc = ff.read(parent_path)
+    except (OSError, ff.ParseError, ValueError):
+        return None
+    addr = _extract_label_list(addr_doc)
+    parent = _extract_label_list(parent_doc)
+    if addr is None or parent is None or addr.shape != gold_arr.shape:
+        return None
+    defined = (addr >= 0) & (addr < len(parent))
+    if defined.any() and not np.array_equal(gold_arr[defined], parent[addr[defined]]):
+        return None
+    return {arr_path: defined}
+
+
 def _compare_foam(
     g: ff.Dict,
     cd: bytes,
@@ -482,6 +772,7 @@ def _compare_foam(
     calibrating: bool,
     *,
     decompress: bool = False,
+    defined_masks: Mapping[str, np.ndarray] | None = None,
 ) -> Result:
     max_tokens = max(1_000_000, 8 * _count_nodes(g))
     try:
@@ -494,7 +785,7 @@ def _compare_foam(
     ) as e:  # e.g. brackets nested too deep to read, a number of 5,000 digits
         res.fail(prefix, f"not a valid OpenFOAM file: {type(e).__name__}")
         return res
-    _walk(prefix, g, c, tols, res, calibrating)
+    _walk(prefix, g, c, tols, res, calibrating, defined_masks)
     return res
 
 
@@ -505,6 +796,8 @@ def compare_file(
     res: Result | None = None,
     prefix: str = "",
     calibrating: bool = False,
+    *,
+    ref_files: Mapping[str, str | os.PathLike[str]] | None = None,
 ) -> Result:
     """Compare a reference file with the corresponding submitted output.
 
@@ -563,8 +856,20 @@ def compare_file(
                 g = ff.parse(gd_raw, decompress=False)
             except ff.ParseError:
                 return _compare_raw(gd_raw, cd_raw, tols, res, prefix, calibrating)
+            defined_masks = (
+                None
+                if calibrating
+                else _mesh_level_defined_mask(g, exp_path, prefix, ref_files)
+            )
             return _compare_foam(
-                g, cd_raw, tols, res, prefix, calibrating, decompress=False
+                g,
+                cd_raw,
+                tols,
+                res,
+                prefix,
+                calibrating,
+                decompress=False,
+                defined_masks=defined_masks,
             )
         return _compare_raw(gd_raw, cd_raw, tols, res, prefix, calibrating)
     cap = _candidate_cap(len(gd))
@@ -591,7 +896,21 @@ def compare_file(
             return res
         with open(cand_path, "rb") as f:
             cd = f.read()
-        return _compare_foam(g, cd, tols, res, prefix, calibrating, decompress=False)
+        defined_masks = (
+            None
+            if calibrating
+            else _mesh_level_defined_mask(g, exp_path, prefix, ref_files)
+        )
+        return _compare_foam(
+            g,
+            cd,
+            tols,
+            res,
+            prefix,
+            calibrating,
+            decompress=False,
+            defined_masks=defined_masks,
+        )
     if cand_size > cap:
         if b"\x00" in gd:
             res.fail(prefix, "binary file differs")
