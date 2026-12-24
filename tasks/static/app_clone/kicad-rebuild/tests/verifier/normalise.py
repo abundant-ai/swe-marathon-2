@@ -1249,6 +1249,8 @@ class TrackEntry:
     width: float
     uuid: str | None
     layers: frozenset[str] = frozenset({"F.Cu"})
+    mask_layers: frozenset[str] = frozenset()
+    mask_margin: float | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1263,6 +1265,8 @@ class ArcEntry:
     width: float
     uuid: str | None
     layers: frozenset[str] = frozenset({"F.Cu"})
+    mask_layers: frozenset[str] = frozenset()
+    mask_margin: float | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -2236,6 +2240,7 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
         elif child.startswith("(segment"):
             p1, p2, width, snet = None, None, 0.0, ""
             slayers_raw: list[str] = []
+            smask_margin: float | None = None
             suuid = _item_uuid(child)
             for a, b in _top_items(child):
                 sub = child[a:b]
@@ -2249,22 +2254,43 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
                         wv = _try_float(watoms[1])
                         if wv is not None:
                             width = wv
+                elif sub.startswith("(layers"):
+                    slayers_raw.extend(_head_atoms(sub)[1:])
                 elif sub.startswith("(layer"):
                     latoms = _head_atoms(sub)
                     if len(latoms) >= 2:
                         slayers_raw.append(latoms[1])
+                elif sub.startswith("(solder_mask_margin"):
+                    matoms = _head_atoms(sub)
+                    if len(matoms) >= 2:
+                        mv = _try_float(matoms[1])
+                        if mv is not None:
+                            smask_margin = mv
                 elif sub.startswith("(net"):
                     snet = _parse_net_field(sub, nets)
             if p1 is not None and p2 is not None:
                 slayers = _expand_copper_layers(
                     slayers_raw, copper_layers
                 ) or frozenset({"F.Cu"})
+                smask_layers = _expand_mask_layers(slayers_raw)
                 board.tracks.append(
-                    TrackEntry(snet, p1[0], p1[1], p2[0], p2[1], width, suuid, slayers)
+                    TrackEntry(
+                        snet,
+                        p1[0],
+                        p1[1],
+                        p2[0],
+                        p2[1],
+                        width,
+                        suuid,
+                        slayers,
+                        mask_layers=smask_layers,
+                        mask_margin=smask_margin,
+                    )
                 )
         elif child.startswith("(arc"):
             p1, pm, p2, width, anet = None, None, None, 0.0, ""
             alayers_raw: list[str] = []
+            amask_margin: float | None = None
             auuid = _item_uuid(child)
             for a, b in _top_items(child):
                 sub = child[a:b]
@@ -2280,16 +2306,25 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
                         wv = _try_float(watoms[1])
                         if wv is not None:
                             width = wv
+                elif sub.startswith("(layers"):
+                    alayers_raw.extend(_head_atoms(sub)[1:])
                 elif sub.startswith("(layer"):
                     latoms = _head_atoms(sub)
                     if len(latoms) >= 2:
                         alayers_raw.append(latoms[1])
+                elif sub.startswith("(solder_mask_margin"):
+                    matoms = _head_atoms(sub)
+                    if len(matoms) >= 2:
+                        mv = _try_float(matoms[1])
+                        if mv is not None:
+                            amask_margin = mv
                 elif sub.startswith("(net"):
                     anet = _parse_net_field(sub, nets)
             if p1 is not None and pm is not None and p2 is not None:
                 alayers = _expand_copper_layers(
                     alayers_raw, copper_layers
                 ) or frozenset({"F.Cu"})
+                amask_layers = _expand_mask_layers(alayers_raw)
                 board.arcs.append(
                     ArcEntry(
                         anet,
@@ -2302,6 +2337,8 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
                         width,
                         auuid,
                         alayers,
+                        mask_layers=amask_layers,
+                        mask_margin=amask_margin,
                     )
                 )
         elif child.startswith("(zone"):
@@ -3036,6 +3073,10 @@ def _compute_net_components(
 
 _STATED_ON_RE = re.compile(r"\bon\s+([^\n]+)$")
 _CU_LAYER_TOKEN_RE = re.compile(r"\b([A-Za-z0-9_]+\.Cu)\b")
+_TRACK_LEN_RE = re.compile(
+    r",\s*length\s+([-+]?\d+(?:\.\d+)?)\s*(mm|mils?|in|um|cm)\b",
+    re.IGNORECASE,
+)
 
 
 def _extract_stated_copper_layers(
@@ -3133,6 +3174,7 @@ def resolve_board_item(
     # 4. Tracks
     if _TRACK_PREFIX_RE.match(s):
         net = _extract_net_name(s)
+        matches: list[tuple[int, TrackEntry]] = []
         for idx, trk in enumerate(board.tracks):
             if net is not None and trk.net != net:
                 continue
@@ -3145,8 +3187,26 @@ def resolve_board_item(
                 _point_to_segment_dist(x_mm, y_mm, trk.x1, trk.y1, trk.x2, trk.y2)
                 <= tol
             ):
-                return ("track", idx)
-        return None
+                matches.append((idx, trk))
+        if not matches:
+            return None
+        if len(matches) == 1:
+            return ("track", matches[0][0])
+        m_len = _TRACK_LEN_RE.search(s)
+        if m_len:
+            lval = _try_float(m_len.group(1))
+            lscale = _MEAS_UNIT_TO_MM.get(m_len.group(2).lower())
+            if lval is not None and lscale is not None:
+                target_len = lval * lscale
+                best_idx, _ = min(
+                    matches,
+                    key=lambda pair: abs(
+                        math.hypot(pair[1].x2 - pair[1].x1, pair[1].y2 - pair[1].y1)
+                        - target_len
+                    ),
+                )
+                return ("track", best_idx)
+        return ("track", matches[0][0])
 
     # 5. Zones / teardrops / rule areas
     if _ZONE_PREFIX_RE.match(s):
@@ -3257,6 +3317,145 @@ def _forest_signature(
     return rank, frozenset(frozenset(g) for g in groups.values())
 
 
+def _item_zone_island_cids(
+    key: tuple[str, int],
+    board: BoardData,
+    comps: dict[tuple[str, int], int],
+) -> tuple[int, ...]:
+    """Return candidate copper-island component IDs for `key`. Non-zone items return
+    their exact singleton `(comps[key],)`. A `zone_poly`/`zone` whose parent `ZoneEntry`
+    spans multiple disconnected filled islands returns all of that specific zone's own
+    island component IDs (since KiCad's `ZONE::GetPosition()` always reports the zone
+    outline's first vertex regardless of which filled island is unconnected)."""
+    cid = comps.get(key)
+    zidx: int | None = None
+    if key[0] == "zone_poly" and 0 <= key[1] < len(board.zone_polys):
+        zidx = board.zone_polys[key[1]].zone_idx
+    elif key[0] == "zone" and 0 <= key[1] < len(board.zones):
+        zidx = key[1]
+    if zidx is not None and 0 <= zidx < len(board.zones):
+        z = board.zones[zidx]
+        if len(z.poly_indices) > 1:
+            cids = sorted(
+                {
+                    comps[("zone_poly", pi)]
+                    for pi in z.poly_indices
+                    if ("zone_poly", pi) in comps
+                }
+            )
+            if len(cids) > 1:
+                return tuple(cids)
+    return (cid,) if cid is not None else ()
+
+
+def _zone_ambiguous_forest_matches(
+    e_key_pairs: list[tuple[tuple[str, int], tuple[str, int]]],
+    g_key_pairs: list[tuple[tuple[str, int], tuple[str, int]]],
+    board: BoardData,
+    comps: dict[tuple[str, int], int],
+    e_sig: tuple[int, frozenset[frozenset[int]]] | None,
+) -> bool:
+    """When one or more endpoints refer to a multi-island `ZoneEntry` (ambiguous at
+    `ZONE::GetPosition()`), check via bounded backtracking whether assigning each such
+    zone endpoint to one of that specific zone's own filled islands yields the exact
+    expected spanning-forest signature (with non-zone items fixed to their exact island)."""
+    e_cands = [
+        (
+            _item_zone_island_cids(k0, board, comps),
+            _item_zone_island_cids(k1, board, comps),
+        )
+        for k0, k1 in e_key_pairs
+    ]
+    g_cands = [
+        (
+            _item_zone_island_cids(k0, board, comps),
+            _item_zone_island_cids(k1, board, comps),
+        )
+        for k0, k1 in g_key_pairs
+    ]
+    if any(not a or not b for a, b in e_cands) or any(
+        not a or not b for a, b in g_cands
+    ):
+        return False
+    e_has_multi = any(len(a) > 1 or len(b) > 1 for a, b in e_cands)
+    g_has_multi = any(len(a) > 1 or len(b) > 1 for a, b in g_cands)
+    if not e_has_multi and not g_has_multi:
+        return False
+
+    def _can_match_target(
+        cand_pairs: list[tuple[tuple[int, ...], tuple[int, ...]]],
+        target_sig: tuple[int, frozenset[frozenset[int]]],
+    ) -> bool:
+        target_nodes = frozenset().union(*target_sig[1])
+        pruned: list[tuple[tuple[int, ...], tuple[int, ...]]] = []
+        for a, b in cand_pairs:
+            pa = tuple(c for c in a if c in target_nodes)
+            pb = tuple(c for c in b if c in target_nodes)
+            if not pa or not pb:
+                return False
+            pruned.append((pa, pb))
+        # Order fixed edges first, then smallest-branching zone edges.
+        pruned.sort(key=lambda ab: len(ab[0]) * len(ab[1]))
+        budget = [256]
+        chosen: list[tuple[int, int]] = []
+
+        def _dfs(idx: int) -> bool:
+            if budget[0] <= 0:
+                return False
+            if idx == len(pruned):
+                budget[0] -= 1
+                return _forest_signature(chosen) == target_sig
+            a, b = pruned[idx]
+            for ca in a:
+                for cb in b:
+                    if ca == cb:
+                        continue
+                    chosen.append((ca, cb))
+                    if _dfs(idx + 1):
+                        return True
+                    chosen.pop()
+                    if budget[0] <= 0:
+                        return False
+            return False
+
+        return _dfs(0)
+
+    if not e_has_multi and e_sig is not None:
+        return _can_match_target(g_cands, e_sig)
+
+    if not g_has_multi:
+        g_sig = _forest_signature([(a[0], b[0]) for a, b in g_cands])
+        return g_sig is not None and _can_match_target(e_cands, g_sig)
+
+    # Both expected and candidate have multi-island zone endpoints: enumerate valid
+    # expected signatures (bounded) and check if candidate can match one.
+    e_sorted = sorted(e_cands, key=lambda ab: len(ab[0]) * len(ab[1]))
+    ebudget = [64]
+    echosen: list[tuple[int, int]] = []
+
+    def _edfs(idx: int) -> bool:
+        if ebudget[0] <= 0:
+            return False
+        if idx == len(e_sorted):
+            ebudget[0] -= 1
+            sig = _forest_signature(echosen)
+            return sig is not None and _can_match_target(g_cands, sig)
+        a, b = e_sorted[idx]
+        for ca in a:
+            for cb in b:
+                if ca == cb:
+                    continue
+                echosen.append((ca, cb))
+                if _edfs(idx + 1):
+                    return True
+                echosen.pop()
+                if ebudget[0] <= 0:
+                    return False
+        return False
+
+    return _edfs(0)
+
+
 def unconnected_components_match(
     exp_pairs: list[
         tuple[
@@ -3331,20 +3530,37 @@ def unconnected_components_match(
                     break
                 e_edges.append((c0, c1))
             if not valid_exp:
+                if _zone_ambiguous_forest_matches(
+                    e_key_pairs, g_key_pairs, board, comps, None
+                ):
+                    matched_net = True
+                    break
                 continue
             e_sig = _forest_signature(e_edges)
             if e_sig is None:
+                if _zone_ambiguous_forest_matches(
+                    e_key_pairs, g_key_pairs, board, comps, None
+                ):
+                    matched_net = True
+                    break
                 continue
             g_edges: list[tuple[int, int]] = []
+            g_direct_ok = True
             for k0, k1 in g_key_pairs:
                 c0, c1 = comps.get(k0), comps.get(k1)
                 if c0 is None or c1 is None or c0 == c1:
-                    return False
+                    g_direct_ok = False
+                    break
                 g_edges.append((c0, c1))
-            if _forest_signature(g_edges) != e_sig:
-                return False
-            matched_net = True
-            break
+            if g_direct_ok and _forest_signature(g_edges) == e_sig:
+                matched_net = True
+                break
+            if _zone_ambiguous_forest_matches(
+                e_key_pairs, g_key_pairs, board, comps, e_sig
+            ):
+                matched_net = True
+                break
+            return False
         if not matched_net:
             return False
     return True
@@ -3403,6 +3619,28 @@ def _compute_mask_regions(
             for pts, rr in sh.mask_prims:
                 apertures.append(
                     (("shape", idx), pts, rr, _shape_bbox(pts, rr, bridge_gap))
+                )
+    for idx, t in enumerate(board.tracks):
+        if side in t.mask_layers:
+            margin = (
+                t.mask_margin if t.mask_margin is not None else board.mask_clearance
+            )
+            rr = max(0.0, t.width / 2.0 + margin)
+            pts = ((t.x1, t.y1), (t.x2, t.y2))
+            apertures.append(
+                (("track", idx), pts, rr, _shape_bbox(pts, rr, bridge_gap))
+            )
+    for idx, a in enumerate(board.arcs):
+        if side in a.mask_layers:
+            margin = (
+                a.mask_margin if a.mask_margin is not None else board.mask_clearance
+            )
+            rr = max(0.0, a.width / 2.0 + margin)
+            apts = _sample_arc_points((a.x1, a.y1), (a.xm, a.ym), (a.x2, a.y2))
+            for i in range(len(apts) - 1):
+                seg = (apts[i], apts[i + 1])
+                apertures.append(
+                    (("arc", idx), seg, rr, _shape_bbox(seg, rr, bridge_gap))
                 )
     n = len(apertures)
     if n == 0:

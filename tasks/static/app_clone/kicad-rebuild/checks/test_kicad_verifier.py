@@ -12901,3 +12901,121 @@ def test_codex_lock_check_zone_layers_and_collinear_creepage():
     ]
     assert N.creepage_pair_matches(inner, inner, desc, desc, ctx, "b.kicad_pcb")
     assert not N.creepage_pair_matches(inner, outer, desc, desc, ctx, "b.kicad_pcb")
+
+
+def test_oracle_final4_exposed_track_mask_corner_length_and_multi_island_zone():
+    """Live KiCad 10.0.8 oracle parity for the final 4 DRC cases:
+    - Exposed/tinned tracks with `(layers "F.Cu" "F.Mask") (solder_mask_margin ...)`
+      contribute solder-mask apertures (`c26150` / `issue18878`).
+    - Multi-track corners disambiguate via `, length <L> <unit>` (`c28292` /
+      `creepage_malformed_edge`).
+    - Multi-island zones whose `ZONE::GetPosition()` reports the outline anchor match
+      any of that specific zone's own filled islands symmetrically (`c03268`/`c03269` /
+      `interf_u`) without allowing unrelated or collapsed islands."""
+    u_z = "cccccccc-3333-4333-8333-333333333333"
+    board_txt = (
+        "(kicad_pcb (version 20260101)\n"
+        '  (layers (0 "F.Cu" signal) (2 "B.Cu" signal))\n'
+        '  (net 0 "") (net 1 "SPI_MOSI") (net 2 "SPI_SSEL") (net 3 "SPI_FAR")'
+        '  (net 4 "GND") (net 5 "HV")\n'
+        # 1. Exposed F.Mask track (SPI_MOSI) bridging adjacent SPI_SSEL (1.1 mm away), not SPI_FAR (50 mm)
+        '  (segment (start 32.25 10) (end 32.25 40) (width 0.2) (layers "F.Cu" "F.Mask") (solder_mask_margin 1) (net "SPI_MOSI"))\n'
+        '  (segment (start 33.35 10) (end 33.35 40) (width 0.2) (layer "F.Cu") (net "SPI_SSEL"))\n'
+        '  (segment (start 83.35 10) (end 83.35 40) (width 0.2) (layer "F.Cu") (net "SPI_FAR"))\n'
+        # 2. Corner with a 27.84 mm track (earlier) and a 0.43 mm track meeting at (74.88, 107.41)
+        '  (segment (start 94.57 87.72) (end 74.88 107.41) (width 0.2) (layer "F.Cu") (net "GND"))\n'
+        '  (segment (start 74.88 107.84) (end 86.00 107.84) (width 0.2) (layer "F.Cu") (net "GND"))\n'
+        '  (segment (start 74.88 107.41) (end 74.88 107.84) (width 0.2) (layer "F.Cu") (net "GND"))\n'
+        '  (footprint "R:R" (layer "F.Cu") (at 71.43 109.39) (property "Reference" "R1")\n'
+        '    (pad "1" thru_hole circle (at 0 0) (size 1.4 1.4) (layers "*.Cu") (net "HV")))\n'
+        # 3. Multi-island GND zone (island A at x=10..15 touching R10, island B at x=30..35 touching R20) + isolated R30
+        '  (footprint "R:R" (layer "F.Cu") (at 12 12) (property "Reference" "R10")\n'
+        '    (pad "1" smd rect (at 0 0) (size 1 1) (layers "B.Cu") (net "GND")))\n'
+        '  (footprint "R:R" (layer "F.Cu") (at 32 12) (property "Reference" "R20")\n'
+        '    (pad "1" smd rect (at 0 0) (size 1 1) (layers "B.Cu") (net "GND")))\n'
+        '  (footprint "R:R" (layer "F.Cu") (at 60 12) (property "Reference" "R30")\n'
+        '    (pad "1" smd rect (at 0 0) (size 1 1) (layers "B.Cu") (net "GND")))\n'
+        f'  (zone (net "GND") (layer "B.Cu") (uuid "{u_z}")\n'
+        "    (polygon (pts (xy 10 10) (xy 40 10) (xy 40 20) (xy 10 20)))\n"
+        '    (filled_polygon (layer "B.Cu") (pts (xy 10 10) (xy 15 10) (xy 15 15) (xy 10 15)))\n'
+        '    (filled_polygon (layer "B.Cu") (pts (xy 30 10) (xy 35 10) (xy 35 15) (xy 30 15))))\n'
+        ")\n"
+    )
+    ctx = N.build_report_context(boards=[("b.kicad_pcb", board_txt)])
+    assert ctx is not None
+    board = ctx.select_board("b.kicad_pcb")
+    assert board is not None
+
+    # 1. Exposed F.Mask track bridges adjacent track, rejects distant track
+    bridge_hdr = "[solder_mask_bridge]: Front solder mask aperture bridges items with different nets"
+    ok_bridge = [
+        ("Track [SPI_MOSI] on F.Cu, length 30.0000 mm", 32.25, 10.0, None),
+        ("Track [SPI_SSEL] on F.Cu, length 30.0000 mm", 33.35, 10.0, None),
+    ]
+    bad_bridge = [
+        ("Track [SPI_MOSI] on F.Cu, length 30.0000 mm", 32.25, 10.0, None),
+        ("Track [SPI_FAR] on F.Cu, length 30.0000 mm", 83.35, 10.0, None),
+    ]
+    assert N.solder_mask_bridge_matches(
+        ok_bridge, ok_bridge, bridge_hdr, ctx, "b.kicad_pcb"
+    )
+    assert not N.solder_mask_bridge_matches(
+        ok_bridge, bad_bridge, bridge_hdr, ctx, "b.kicad_pcb"
+    )
+
+    # 2. Corner track length disambiguation (0.0169 in == 0.43 mm -> track index 5, not 3)
+    assert N.resolve_board_item(
+        "Track [GND] on F.Cu, length 0.0169 in",
+        74.88,
+        107.41,
+        None,
+        "creepage",
+        board,
+    ) == ("track", 5)
+    cdesc = "[creepage]: Creepage violation (rule 'GND-HV_CRE' creepage 0.3150 in; actual 0.1174 in)"
+    c_a = [
+        ("Track [GND] on F.Cu, length 0.4378 in", 74.88, 107.84, None),
+        ("PTH pad 1 [HV] of R1", 71.43, 109.39, None),
+    ]
+    c_b = [
+        ("Track [GND] on F.Cu, length 0.0169 in", 74.88, 107.41, None),
+        ("PTH pad 1 [HV] of R1", 71.43, 109.39, None),
+    ]
+    assert N.creepage_pair_matches(c_a, c_b, cdesc, cdesc, ctx, "b.kicad_pcb")
+    assert N.creepage_pair_matches(c_b, c_a, cdesc, cdesc, ctx, "b.kicad_pcb")
+
+    # 3. Multi-island zone anchor (10, 10) matches island B (R20) symmetrically in both directions,
+    #    while omitting R30 fails.
+    p_pad = [
+        (
+            ("Pad 1 [GND] of R10 on B.Cu", 12.0, 12.0, None),
+            ("Pad 1 [GND] of R30 on B.Cu", 60.0, 12.0, None),
+        ),
+        (
+            ("Pad 1 [GND] of R20 on B.Cu", 32.0, 12.0, None),
+            ("Pad 1 [GND] of R30 on B.Cu", 60.0, 12.0, None),
+        ),
+    ]
+    p_zone = [
+        (
+            ("Pad 1 [GND] of R10 on B.Cu", 12.0, 12.0, None),
+            ("Pad 1 [GND] of R30 on B.Cu", 60.0, 12.0, None),
+        ),
+        (
+            ("Zone [GND] on B.Cu, priority 0", 10.0, 10.0, u_z),
+            ("Pad 1 [GND] of R30 on B.Cu", 60.0, 12.0, None),
+        ),
+    ]
+    p_bad_omit_r30 = [
+        (
+            ("Pad 1 [GND] of R10 on B.Cu", 12.0, 12.0, None),
+            ("Pad 1 [GND] of R20 on B.Cu", 32.0, 12.0, None),
+        ),
+        (
+            ("Zone [GND] on B.Cu, priority 0", 10.0, 10.0, u_z),
+            ("Pad 1 [GND] of R20 on B.Cu", 32.0, 12.0, None),
+        ),
+    ]
+    assert N.unconnected_components_match(p_pad, p_zone, ctx, "b.kicad_pcb")
+    assert N.unconnected_components_match(p_zone, p_pad, ctx, "b.kicad_pcb")
+    assert not N.unconnected_components_match(p_pad, p_bad_omit_r30, ctx, "b.kicad_pcb")
