@@ -62,7 +62,7 @@ DATES = [
 TMP_JOB = re.compile(r"(<TMP>|/tmp)/[^/\s\"'<>]+")
 LOCK_WARNING = re.compile(r"^.*Invalid lock file .*\n?", re.MULTILINE)
 # How long a KiCad step took ("Export time 0.929 s", "Rendering time 0.148 s", "Elapsed time: 12 ms"):
-# restricted to recognized KiCad timing/elapsed labels so component specs like "Delay time: 2 ms" stay intact.
+# applied ONLY on stdout/stderr streams (is_stream=True), NEVER inside exported files.
 DURATION = re.compile(
     r"(\b(?:Export|Render(?:ing)?|Elapsed|Total|Load(?:ing)?|Import(?:ing)?|"
     r"Build(?:ing)?|Process(?:ing)?|Execut(?:ion|ing)|Generat(?:ion|ing)|"
@@ -74,20 +74,91 @@ DURATION = re.compile(
 # Stripped only from stdout/stderr streams (compare_stream), never from exported files.
 PROGRESS = re.compile(r"^Rendering: \d+ %(?:\r?\n|\Z)", re.MULTILINE)
 
+# Lines in exported files that are comments or generated timestamp headers where KiCad emits
+# run dates/times (Gerber, Drill, Pos, DRC/ERC reports, VRML, PS, STEP, IPC-D-356, GenCAD, etc.).
+_GENERATED_LINE_PREFIXES = (
+    "#",
+    ";",
+    "//",
+    "**",
+    "%%",
+    "G04",
+    "C  ",
+    "<!--",
+    "*",
+    "!",
+    "FILE_NAME(",
+    "DATE ",
+    "TIME ",
+    "ERC report (",
+    "Date:",
+    "Created",
+    "Generated",
+    "Exported",
+    "Timestamp",
+    "<title>",
+    "<desc>",
+)
+# Inline structured generated-timestamp fields in exported files (JSON, s-expr, XML, Gerber, ODB++).
+_GENERATED_FIELD_RES = (
+    re.compile(
+        r'"(?:date|creationdate|created|timestamp|datetime)"\s*:\s*"[^"]*"',
+        re.IGNORECASE,
+    ),
+    re.compile(r'\(\s*date\s+(?:"[^"]*"|[^\s()"]+)\s*\)', re.IGNORECASE),
+    re.compile(
+        r"<(?:date|DateTime|CreationDate|Timestamp)\b[^>]*>[^<]*</(?:date|DateTime|CreationDate|Timestamp)>",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:dateTime|creationDate|CreationDate|CREATION_DATE|SAVE_DATE|_DATE)\s*[:=,]\s*[\"']?[^\"',*<>)\s]+[\"']?",
+        re.IGNORECASE,
+    ),
+)
 
-def normalise(text: str, root: str, home: str | None = None) -> str:
+
+def _sub_dates(s: str) -> str:
+    for pattern, token in DATES:
+        s = pattern.sub(token, s)
+    return s
+
+
+def _normalise_file_dates(text: str) -> str:
+    """Normalise timestamps in exported files ONLY on recognized generated header/comment
+    lines or inside explicit generated timestamp metadata fields, leaving stable component
+    data cells (such as quoted BOM dates or timing specs) untouched."""
+    out_lines: list[str] = []
+    for line in text.splitlines(keepends=True):
+        stripped = line.lstrip()
+        if stripped.startswith(_GENERATED_LINE_PREFIXES):
+            out_lines.append(_sub_dates(line))
+            continue
+        cur = line
+        for field_re in _GENERATED_FIELD_RES:
+            cur = field_re.sub(lambda m: _sub_dates(m.group(0)), cur)
+        out_lines.append(cur)
+    return "".join(out_lines)
+
+
+def normalise(
+    text: str, root: str, home: str | None = None, *, is_stream: bool = True
+) -> str:
     """`text` with the run folder `root` written as <ROOT>, HOME as <HOME>, TMPDIR (HOME's
-    sibling `tmp`) as <TMP>, the folders jobsets make there or in /tmp as <TMP>/<UUID>, and dates
-    replaced."""
+    sibling `tmp`) as <TMP>, and jobset temp folders as <TMP>/<UUID>. When `is_stream=True`
+    (stdout/stderr), applies full date and KiCad step-duration masking; when `is_stream=False`
+    (exported files), normalises dates only in recognized generated metadata fields/headers
+    and never masks durations."""
     text = text.replace(root, "<ROOT>")
     if home:
         if home.endswith("/home"):
             text = text.replace(home[: -len("home")] + "tmp", "<TMP>")
         text = text.replace(home, "<HOME>")
     text = TMP_JOB.sub("<TMP>/<UUID>", text)
-    for pattern, token in DATES:
-        text = pattern.sub(token, text)
-    text = DURATION.sub(r"\1<DURATION> \2", text)
+    if is_stream:
+        text = _sub_dates(text)
+        text = DURATION.sub(r"\1<DURATION> \2", text)
+    else:
+        text = _normalise_file_dates(text)
     return text
 
 
@@ -848,11 +919,7 @@ def _sort_json_report(j):
         for v in lst:
             if isinstance(v, dict) and isinstance(v.get("items"), list):
                 vtype = v.get("type")
-                if (
-                    isinstance(vtype, str)
-                    and vtype in NET_VIOLATIONS
-                    and isinstance(v.get("description"), str)
-                ):
+                if vtype == "creepage" and isinstance(v.get("description"), str):
                     v["description"] = _ACTUAL.sub(")", v["description"])
                 v["items"].sort(key=key)
         lst.sort(key=key)
@@ -885,7 +952,7 @@ def _sort_text_report(text: str) -> str:
             head = [line for line in lines[i:j] if not line.lstrip().startswith("@(")]
             items = [line for line in lines[i:j] if line.lstrip().startswith("@(")]
             vtype = _text_violation_type(lines[i])
-            if vtype in NET_VIOLATIONS:
+            if vtype == "creepage":
                 head[0] = _ACTUAL.sub(")", head[0])
             items = sorted(items)
             blocks.append(tuple(head + items))
@@ -2633,6 +2700,22 @@ def _compute_net_components(
     return {nodes[i][0]: find(i) for i in range(n)}
 
 
+_STATED_ON_RE = re.compile(r"\bon\s+([^\n]+)$")
+_CU_LAYER_TOKEN_RE = re.compile(r"\b([A-Za-z0-9_]+\.Cu)\b")
+
+
+def _extract_stated_copper_layers(desc: str) -> frozenset[str]:
+    """Extract explicit non-wildcard `.Cu` layer names stated after `on ...` in a DRC
+    item description (e.g. `on F.Cu` -> `{'F.Cu'}`)."""
+    m = _STATED_ON_RE.search(desc)
+    if not m:
+        return frozenset()
+    tail = m.group(1)
+    if "*.Cu" in tail or "F&B.Cu" in tail:
+        return frozenset()
+    return frozenset(_CU_LAYER_TOKEN_RE.findall(tail))
+
+
 def resolve_board_item(
     desc: str,
     x_mm: float,
@@ -2647,6 +2730,7 @@ def resolve_board_item(
     s = desc.strip()
     pos_tol = 0.02
     edge_mode = vtype in ("creepage", "solder_mask_bridge")
+    stated_cu = _extract_stated_copper_layers(s)
 
     # 1. Pads
     pad_info = _parse_pad_desc(s)
@@ -2658,6 +2742,8 @@ def resolve_board_item(
             if pad_num is not None and pad_num != "" and pad.pad_num != pad_num:
                 continue
             if net is not None and pad.net != net:
+                continue
+            if stated_cu and not stated_cu.issubset(pad.layers):
                 continue
             if uid is not None and pad.uuid is not None and pad.uuid != uid:
                 continue
@@ -2672,6 +2758,8 @@ def resolve_board_item(
         for idx, via in enumerate(board.vias):
             if net is not None and via.net != net:
                 continue
+            if stated_cu and not stated_cu.issubset(via.layers):
+                continue
             if uid is not None and via.uuid is not None and via.uuid != uid:
                 continue
             tol = (via.radius + 0.05) if edge_mode else pos_tol
@@ -2684,6 +2772,8 @@ def resolve_board_item(
         net = _extract_net_name(s)
         for idx, trk in enumerate(board.tracks):
             if net is not None and trk.net != net:
+                continue
+            if stated_cu and not stated_cu.issubset(trk.layers):
                 continue
             if uid is not None and trk.uuid is not None and trk.uuid != uid:
                 continue
@@ -2701,6 +2791,8 @@ def resolve_board_item(
         for idx, arc in enumerate(board.arcs):
             if net is not None and arc.net != net:
                 continue
+            if stated_cu and not stated_cu.issubset(arc.layers):
+                continue
             if uid is not None and arc.uuid is not None and arc.uuid != uid:
                 continue
             tol = arc.width / 2.0 + 0.05
@@ -2715,12 +2807,16 @@ def resolve_board_item(
         for idx, zp in enumerate(board.zone_polys):
             if net is not None and zp.net != net:
                 continue
+            if stated_cu and not stated_cu.issubset(zp.layers):
+                continue
             if uid is not None and zp.uuid is not None and zp.uuid != uid:
                 continue
             if _point_in_or_near_polygon(x_mm, y_mm, zp, margin):
                 return ("zone_poly", idx)
         for idx, z in enumerate(board.zones):
             if net is not None and z.net != net:
+                continue
+            if stated_cu and not stated_cu.issubset(z.layers):
                 continue
             if uid is not None and z.uuid is not None and z.uuid != uid:
                 continue
@@ -3208,6 +3304,39 @@ def _copper_items_min_dist(
     return best
 
 
+def _board_item_net(key: tuple[str, int], board: BoardData) -> str:
+    kind, idx = key
+    if kind == "pad" and 0 <= idx < len(board.pads):
+        return board.pads[idx].net
+    if kind == "via" and 0 <= idx < len(board.vias):
+        return board.vias[idx].net
+    if kind == "track" and 0 <= idx < len(board.tracks):
+        return board.tracks[idx].net
+    if kind == "arc" and 0 <= idx < len(board.arcs):
+        return board.arcs[idx].net
+    if kind == "zone_poly" and 0 <= idx < len(board.zone_polys):
+        return board.zone_polys[idx].net
+    if kind == "zone" and 0 <= idx < len(board.zones):
+        return board.zones[idx].net
+    return ""
+
+
+def _board_item_component_tag(
+    key: tuple[str, int], board: BoardData
+) -> tuple[str, int] | None:
+    net = _board_item_net(key, board)
+    if not net:
+        return None
+    comps = board.net_components(net)
+    cid = comps.get(key)
+    if cid is None and key[0] == "zone" and 0 <= key[1] < len(board.zones):
+        for pi in board.zones[key[1]].poly_indices:
+            cid = comps.get(("zone_poly", pi))
+            if cid is not None:
+                break
+    return (net, cid) if cid is not None else None
+
+
 def creepage_pair_matches(
     exp_items: list[tuple[str, float, float, str | None]],
     got_items: list[tuple[str, float, float, str | None]],
@@ -3217,9 +3346,10 @@ def creepage_pair_matches(
     source_name: str | None = None,
 ) -> bool:
     """Validate an alternative `creepage` endpoint pair: measurements must remain a valid
-    violation within bounded jitter, and the candidate pair's 2D Euclidean copper separation
-    (a strict lower bound on 3D surface creepage) must not exceed the reported actual
-    distance or rule threshold."""
+    violation within bounded jitter, the candidate pair's 2D Euclidean copper separation
+    must not exceed the reported distance or rule minimum, AND both endpoints must resolve
+    to the same physical violation site (same copper-component pair and within local
+    proximity of the expected violation pair)."""
     if not creepage_measurements_match(exp_desc, got_desc):
         return False
     if len(exp_items) != 2 or len(got_items) != 2:
@@ -3227,21 +3357,102 @@ def creepage_pair_matches(
     board = ctx.select_board(source_name)
     if board is None:
         return False
-    k0 = resolve_board_item(*got_items[0], "creepage", board)
-    k1 = resolve_board_item(*got_items[1], "creepage", board)
-    if k0 is None or k1 is None or k0 == k1:
+    ek0 = resolve_board_item(*exp_items[0], "creepage", board)
+    ek1 = resolve_board_item(*exp_items[1], "creepage", board)
+    gk0 = resolve_board_item(*got_items[0], "creepage", board)
+    gk1 = resolve_board_item(*got_items[1], "creepage", board)
+    if (
+        ek0 is None
+        or ek1 is None
+        or gk0 is None
+        or gk1 is None
+        or ek0 == ek1
+        or gk0 == gk1
+    ):
         return False
-    prims0 = _board_copper_prims(k0, board)
-    prims1 = _board_copper_prims(k1, board)
-    if prims0 is None or prims1 is None:
+    e_prims0 = _board_copper_prims(ek0, board)
+    e_prims1 = _board_copper_prims(ek1, board)
+    g_prims0 = _board_copper_prims(gk0, board)
+    g_prims1 = _board_copper_prims(gk1, board)
+    if e_prims0 is None or e_prims1 is None or g_prims0 is None or g_prims1 is None:
         return False
     e_min, _, _ = parse_creepage_measurements(exp_desc)
     _, g_act, _ = parse_creepage_measurements(got_desc)
     bounds = [b for b in (e_min, g_act) if b is not None]
     if not bounds:
         return False
-    d_min = _copper_items_min_dist(prims0, prims1)
-    return d_min <= min(bounds) + 0.02
+    d_min = _copper_items_min_dist(g_prims0, g_prims1)
+    if d_min > min(bounds) + 0.02:
+        return False
+
+    # Candidate must lie on the same unordered copper-component pair as the expected site.
+    ec0 = _board_item_component_tag(ek0, board)
+    ec1 = _board_item_component_tag(ek1, board)
+    gc0 = _board_item_component_tag(gk0, board)
+    gc1 = _board_item_component_tag(gk1, board)
+    if (
+        ec0 is not None
+        and ec1 is not None
+        and gc0 is not None
+        and gc1 is not None
+        and {ec0, ec1} != {gc0, gc1}
+    ):
+        return False
+
+    # Candidate endpoints must also remain within local physical proximity of the expected
+    # violation site (prevents a shared-bus distant site from impersonating this site).
+    site_tol = max(2.0, 2.0 * (e_min if e_min is not None else 0.5))
+    e_net0, e_net1 = _board_item_net(ek0, board), _board_item_net(ek1, board)
+    g_net0, g_net1 = _board_item_net(gk0, board), _board_item_net(gk1, board)
+    direct_ok = (
+        (not e_net0 or not g_net0 or e_net0 == g_net0)
+        and (not e_net1 or not g_net1 or e_net1 == g_net1)
+        and _copper_items_min_dist(e_prims0, g_prims0) <= site_tol
+        and _copper_items_min_dist(e_prims1, g_prims1) <= site_tol
+    )
+    swapped_ok = (
+        (not e_net0 or not g_net1 or e_net0 == g_net1)
+        and (not e_net1 or not g_net0 or e_net1 == g_net0)
+        and _copper_items_min_dist(e_prims0, g_prims1) <= site_tol
+        and _copper_items_min_dist(e_prims1, g_prims0) <= site_tol
+    )
+    return direct_ok or swapped_ok
+
+
+def creepage_group_sites_consistent(
+    exp_item_lists: list[list[tuple[str, float, float, str | None]]],
+    got_item_lists: list[list[tuple[str, float, float, str | None]]],
+    ctx: ReportContext,
+    source_name: str | None = None,
+) -> bool:
+    """Prevent distinct expected creepage pairs in a group from collapsing onto repeated
+    copies of a single candidate pair while preserving legitimate duplicate multiplicities."""
+    board = ctx.select_board(source_name)
+    if board is None:
+        return False
+    exp_sites: list[frozenset[tuple[str, int]]] = []
+    got_sites: list[frozenset[tuple[str, int]]] = []
+    for items in exp_item_lists:
+        if len(items) != 2:
+            return False
+        k0 = resolve_board_item(*items[0], "creepage", board)
+        k1 = resolve_board_item(*items[1], "creepage", board)
+        if k0 is None or k1 is None or k0 == k1:
+            return False
+        exp_sites.append(frozenset((k0, k1)))
+    for items in got_item_lists:
+        if len(items) != 2:
+            return False
+        k0 = resolve_board_item(*items[0], "creepage", board)
+        k1 = resolve_board_item(*items[1], "creepage", board)
+        if k0 is None or k1 is None or k0 == k1:
+            return False
+        got_sites.append(frozenset((k0, k1)))
+    exp_counts = collections.Counter(exp_sites)
+    got_counts = collections.Counter(got_sites)
+    return len(got_counts) >= len(exp_counts) and max(got_counts.values()) <= max(
+        exp_counts.values()
+    )
 
 
 def uuid_conflicts_with_board(

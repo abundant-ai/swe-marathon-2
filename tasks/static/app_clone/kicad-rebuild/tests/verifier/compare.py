@@ -39,6 +39,7 @@ from .normalise import (
     _text_violation_type,
     build_report_context,
     canonical,
+    creepage_group_sites_consistent,
     creepage_measurements_match,
     creepage_pair_matches,
     item_matches_report_context,
@@ -262,7 +263,7 @@ def _json_violation_skeleton(v: dict) -> str:
     for k, val in v.items():
         if k == "items":
             continue
-        if k == "description" and kind == "net" and isinstance(val, str):
+        if k == "description" and vtype == "creepage" and isinstance(val, str):
             head[k] = _ACTUAL.sub(")", val)
         else:
             head[k] = val
@@ -568,6 +569,23 @@ def _compare_json_violation_list(
             ]
             if not _bipartite_match(adj, len(gvs)):
                 return f"{path}: violation items differ in position or identity"
+        if vtype == "creepage" and len(evs) > 1:
+            ctx = get_ctx()
+            if ctx is None or ctx.is_empty():
+                return f"{path}: violation items differ in position or identity"
+            exp_lists = [_json_violation_items_mm(v, unit_scale) for v in evs]
+            got_lists = [_json_violation_items_mm(v, unit_scale) for v in gvs]
+            if (
+                any(x is None for x in exp_lists)
+                or any(x is None for x in got_lists)
+                or not creepage_group_sites_consistent(
+                    exp_lists,  # type: ignore[arg-type]
+                    got_lists,  # type: ignore[arg-type]
+                    ctx,
+                    source_name=source_name,
+                )
+            ):
+                return f"{path}: creepage violations collapse distinct physical sites"
         if evs[0].get("type") == "unconnected_items":
             ctx = get_ctx()
             if ctx is None or ctx.is_empty():
@@ -709,7 +727,7 @@ def _parse_text_item_intact(
 def _text_block_skeleton(head: list[str], items: list[str], vtype: str) -> tuple:
     kind = "net" if vtype in NET_VIOLATIONS else "bridge"
     h = list(head)
-    if kind == "net":
+    if vtype == "creepage":
         h[0] = _ACTUAL.sub(")", h[0])
     norm = tuple(sorted(_normalise_report_text_items(items, kind, vtype)))
     return tuple(h), norm
@@ -908,6 +926,23 @@ def compare_drc_erc_text(
                 ]
                 if not _bipartite_match(adj, len(gbs)):
                     return f"line {line_no}: violation items differ in position or identity"
+            if vtype == "creepage" and len(ebs) > 1:
+                ctx = get_ctx()
+                if ctx is None or ctx.is_empty():
+                    return f"line {line_no}: violation items differ in position or identity"
+                exp_lists = [_text_block_items_mm(b[1]) for b in ebs]
+                got_lists = [_text_block_items_mm(b[1]) for b in gbs]
+                if (
+                    any(x is None for x in exp_lists)
+                    or any(x is None for x in got_lists)
+                    or not creepage_group_sites_consistent(
+                        exp_lists,  # type: ignore[arg-type]
+                        got_lists,  # type: ignore[arg-type]
+                        ctx,
+                        source_name=source_name,
+                    )
+                ):
+                    return f"line {line_no}: creepage violations collapse distinct physical sites"
             if vtype == "unconnected_items":
                 ctx = get_ctx()
                 if ctx is None or ctx.is_empty():
@@ -966,7 +1001,9 @@ def _text(
         t = data.decode("utf-8")
     except UnicodeDecodeError:
         return None
-    return canonical(rel, normalise(t, root, home), shared_ids=shared_ids)
+    return canonical(
+        rel, normalise(t, root, home, is_stream=False), shared_ids=shared_ids
+    )
 
 
 def _compare_bytes(
@@ -991,8 +1028,8 @@ def _compare_bytes(
         gdec = gb.decode("utf-8")
     except UnicodeDecodeError:
         return "not text"
-    enorm = normalise(edec, exp_root, exp_home)
-    gnorm = normalise(gdec, got_root, got_home)
+    enorm = normalise(edec, exp_root, exp_home, is_stream=False)
+    gnorm = normalise(gdec, got_root, got_home, is_stream=False)
     if enorm.lstrip().startswith("{"):
         try:
             ej_raw = json.loads(enorm)
@@ -2232,11 +2269,11 @@ def compare_invariant_file(
     if expected == gb and exp_ids is None and got_ids is None:
         return None
     try:
-        et = normalise(expected.decode("utf-8"), exp_root, exp_home)
+        et = normalise(expected.decode("utf-8"), exp_root, exp_home, is_stream=False)
     except UnicodeDecodeError:
         return None if expected == gb else "content differs"
     try:
-        gt = normalise(gb.decode("utf-8"), got_root, got_home)
+        gt = normalise(gb.decode("utf-8"), got_root, got_home, is_stream=False)
     except UnicodeDecodeError:
         return "not text"
     ext = _ext(rel)
