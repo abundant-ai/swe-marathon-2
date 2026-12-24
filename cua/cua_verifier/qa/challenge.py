@@ -705,9 +705,13 @@ async def exercise(
             variant=case.variant,
         )
         if not fresh and saved.exists():
-            report = CuaReport.model_validate_json(saved.read_bytes())
+            try:
+                report = CuaReport.model_validate_json(saved.read_bytes())
+            except (OSError, ValueError):
+                report = None
             if (
-                report.provenance.get("rubric_sha256")
+                report is not None
+                and report.provenance.get("rubric_sha256")
                 == Rubric(sessions=[session]).sha256
             ):
                 row = observed_grade(

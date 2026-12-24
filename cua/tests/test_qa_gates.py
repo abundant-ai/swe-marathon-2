@@ -30,10 +30,10 @@ from cua_verifier.qa import (
     check_unit_tests,
     has_cua_rubric,
     load_audit_result,
-    validate_audit_proofs,
     render,
     run_preflight,
     run_qa,
+    validate_audit_proofs,
     validate_task_dir,
 )
 from cua_verifier.qa.agents import AUDIT_INSTRUCTIONS
@@ -922,7 +922,7 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_recheck(
     )
     assert len(audit_calls) == 2
 
-    # --fresh runs a 100% blind audit with empty prior_findings.
+    # --fresh ignores audit cache and passes any remaining open prior findings (none here).
     assert (
         qa_main(
             [
@@ -940,6 +940,78 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_recheck(
     )
     assert len(audit_calls) == 3
     assert audit_calls[-1]["prior_findings"] == []
+
+    # --fresh with an OPEN prior AUD-1 still passes AUD-1 for retest so it can be closed.
+    out_fresh_open = tmp_path / "qa-report-fresh-open"
+    open_calls: list[dict[str, Any]] = []
+
+    async def fake_audit_open_then_fix(model, t, directory, context, seconds, **kwargs):
+        open_calls.append(context)
+        if len(open_calls) == 1:
+            return _audit_res(
+                findings=[
+                    Finding(
+                        id="1",
+                        area="grading",
+                        severity="must_fix",
+                        title="False pass",
+                        evidence="probe #1",
+                        fix="fix it",
+                        repro_probes=[1],
+                    )
+                ],
+                summary="Found AUD-1.",
+            )
+        return _audit_res(
+            findings=[
+                Finding(
+                    id="AUD-1",
+                    area="grading",
+                    severity="must_fix",
+                    title="False pass",
+                    evidence="probe #1",
+                    fix="fix it",
+                    status="fixed",
+                    retest="probe #1 confirmed fixed",
+                    repro_probes=[1],
+                )
+            ],
+            summary="Closed AUD-1 on --fresh retest.",
+        )
+
+    monkeypatch.setattr(
+        "cua_verifier.qa.review.audit_verifier", fake_audit_open_then_fix
+    )
+    assert (
+        qa_main(
+            [
+                "check",
+                str(task),
+                "--model",
+                "m",
+                "--review-only",
+                "--report",
+                str(out_fresh_open),
+            ]
+        )
+        == 1
+    )
+    assert (
+        qa_main(
+            [
+                "check",
+                str(task),
+                "--model",
+                "m",
+                "--review-only",
+                "--fresh",
+                "--report",
+                str(out_fresh_open),
+            ]
+        )
+        == 0
+    )
+    assert [f["id"] for f in open_calls[-1]["prior_findings"]] == ["AUD-1"]
 
     # 4. Audit error rolls up INCOMPLETE cleanly (exit 2), including missing Docker runtime.
     async def boom_audit(*args, **kwargs):

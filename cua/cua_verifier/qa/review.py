@@ -342,9 +342,11 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
         budget = max(1, int(stage_a_deadline - time.monotonic()))
         print(f"Verifier audit · {budget}s", file=sys.stderr)
         audit_ctx = {
-            "prior_findings": (
-                [] if cfg.fresh else [f.model_dump() for f in earlier_audit]
-            ),
+            "prior_findings": [
+                f.model_dump()
+                for f in earlier_audit
+                if not cfg.fresh or f.severity == "must_fix"
+            ],
             "verifier_files": [
                 p.relative_to(cfg.task).as_posix()
                 for p in verifier_code_files(cfg.task)
