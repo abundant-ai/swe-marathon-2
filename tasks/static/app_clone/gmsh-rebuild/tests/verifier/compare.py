@@ -1262,9 +1262,124 @@ def _compare_rgba_mesh_render(
     return False
 
 
+_SVG_NAMED_COLORS: dict[str, tuple[int, int, int]] = {
+    "black": (0, 0, 0),
+    "white": (255, 255, 255),
+    "red": (255, 0, 0),
+    "lime": (0, 255, 0),
+    "green": (0, 128, 0),
+    "blue": (0, 0, 255),
+    "yellow": (255, 255, 0),
+    "cyan": (0, 255, 255),
+    "aqua": (0, 255, 255),
+    "magenta": (255, 0, 255),
+    "fuchsia": (255, 0, 255),
+    "silver": (192, 192, 192),
+    "gray": (128, 128, 128),
+    "grey": (128, 128, 128),
+    "darkgray": (169, 169, 169),
+    "darkgrey": (169, 169, 169),
+    "lightgray": (211, 211, 211),
+    "lightgrey": (211, 211, 211),
+    "maroon": (128, 0, 0),
+    "olive": (128, 128, 0),
+    "purple": (128, 0, 128),
+    "teal": (0, 128, 128),
+    "navy": (0, 0, 128),
+    "orange": (255, 165, 0),
+    "brown": (165, 42, 42),
+    "pink": (255, 192, 203),
+    "gold": (255, 215, 0),
+}
+
+
+def _parse_svg_color(raw: str | None) -> tuple[int, int, int] | None:
+    if not raw:
+        return None
+    s = raw.strip().lower()
+    if not s or s in ("none", "transparent"):
+        return None
+    if s in _SVG_NAMED_COLORS:
+        return _SVG_NAMED_COLORS[s]
+    if s.startswith("#"):
+        h = s[1:]
+        try:
+            if len(h) == 3:
+                return (int(h[0] * 2, 16), int(h[1] * 2, 16), int(h[2] * 2, 16))
+            if len(h) == 4:
+                if int(h[3] * 2, 16) <= 2:
+                    return None
+                return (int(h[0] * 2, 16), int(h[1] * 2, 16), int(h[2] * 2, 16))
+            if len(h) == 6:
+                return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+            if len(h) == 8:
+                if int(h[6:8], 16) <= 2:
+                    return None
+                return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+        except ValueError:
+            return None
+        return None
+    m = re.match(r"rgba?\(\s*([^)]+)\s*\)$", s)
+    if m:
+        parts = [p.strip() for p in re.split(r"[\s,/]+", m.group(1).strip()) if p.strip()]
+        if len(parts) not in (3, 4):
+            return None
+        try:
+            if len(parts) == 4:
+                a_s = parts[3]
+                a = float(a_s[:-1]) / 100.0 if a_s.endswith("%") else float(a_s)
+                if a <= 0.01:
+                    return None
+            rgb = []
+            for p in parts[:3]:
+                v = float(p[:-1]) * 2.55 if p.endswith("%") else float(p)
+                rgb.append(max(0, min(255, int(round(v)))))
+            return (rgb[0], rgb[1], rgb[2])
+        except ValueError:
+            return None
+    return None
+
+
+def _parse_svg_float(val: str | None, default: float) -> float:
+    if val is None:
+        return default
+    s = val.strip().lower()
+    if not s or s == "inherit":
+        return default
+    m = re.match(r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?", s)
+    if not m:
+        return default
+    try:
+        v = float(m.group(0))
+        if s.endswith("%"):
+            v /= 100.0
+        return v
+    except ValueError:
+        return default
+
+
+def _parse_svg_style_map(elem) -> dict[str, str]:
+    props: dict[str, str] = {}
+    for k in ("display", "visibility", "opacity", "fill", "stroke", "fill-opacity", "stroke-opacity", "stroke-width"):
+        v = elem.attrib.get(k)
+        if v is not None:
+            props[k] = v.strip().lower()
+    style = elem.attrib.get("style")
+    if style:
+        for decl in style.split(";"):
+            if ":" in decl:
+                k, v = decl.split(":", 1)
+                k = k.strip().lower()
+                v = v.strip().lower()
+                if k and v:
+                    props[k] = v
+    return props
+
+
 def _parse_svg_scene_signature(data: bytes) -> dict | None:
-    """Extract structural, text, color, bounding-box, and coarse spatial-occupancy signature
-    from an SVG document for generated-mesh render equivalence (coverage/AUD-03)."""
+    """Extract structural, visible text, color distribution, bounding-box, and coarse
+    per-cell spatial/color occupancy signature from an SVG document for generated-mesh
+    render equivalence (coverage/AUD-03)."""
     import xml.etree.ElementTree as ET
 
     try:
@@ -1290,63 +1405,214 @@ def _parse_svg_scene_signature(data: bytes) -> dict | None:
         if vw <= 0 or vh <= 0:
             return None
 
-    texts: list[str] = []
-    colors: set[str] = set()
-    pts: list[tuple[float, float]] = []
-    n_prims = 0
+    non_rendering_tags = {"defs", "clipPath", "mask", "symbol", "pattern", "title", "desc", "metadata", "style"}
     num_rx = re.compile(r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?")
-    for elem in root.iter():
+    bg_rgb: tuple[int, int, int] = (255, 255, 255)
+    texts: list[str] = []
+    # Each entry: (pts, visible_colors_with_weights)
+    prims: list[tuple[list[tuple[float, float]], list[tuple[tuple[int, int, int], float]]]] = []
+
+    def _is_full_canvas(pts_list: list[tuple[float, float]]) -> bool:
+        if len(pts_list) < 3:
+            return False
+        xs = [p[0] for p in pts_list]
+        ys = [p[1] for p in pts_list]
+        return (max(xs) - min(xs)) >= 0.95 * vw and (max(ys) - min(ys)) >= 0.95 * vh
+
+    def _walk(elem, state: dict) -> None:
+        nonlocal bg_rgb
         tag = elem.tag.rsplit("}", 1)[-1]
-        if tag == "text":
-            txt = "".join(elem.itertext()).strip()
-            if txt:
-                texts.append(txt)
-        elif tag in ("polygon", "polyline", "line", "path", "rect"):
-            n_prims += 1
-            for attr in ("fill", "stroke"):
-                val = (elem.attrib.get(attr) or "").strip().lower()
-                if val and val != "none":
-                    colors.add(val)
-            if tag in ("polygon", "polyline"):
-                nums = [float(x) for x in num_rx.findall(elem.attrib.get("points", ""))]
-                for k in range(0, len(nums) - 1, 2):
-                    pts.append((nums[k], nums[k + 1]))
-            elif tag == "line":
-                try:
-                    pts.append((float(elem.attrib["x1"]), float(elem.attrib["y1"])))
-                    pts.append((float(elem.attrib["x2"]), float(elem.attrib["y2"])))
-                except (KeyError, ValueError):
-                    pass
-            elif tag == "path":
-                nums = [float(x) for x in num_rx.findall(elem.attrib.get("d", ""))]
-                for k in range(0, len(nums) - 1, 2):
-                    pts.append((nums[k], nums[k + 1]))
-    if n_prims == 0 or not pts:
+        if tag in non_rendering_tags:
+            return
+        props = _parse_svg_style_map(elem)
+        if props.get("display") == "none":
+            return
+        eff_opacity = state["opacity"] * max(0.0, min(1.0, _parse_svg_float(props.get("opacity"), 1.0)))
+        if eff_opacity <= 0.01:
+            return
+        vis = props.get("visibility", state["visibility"])
+        if vis == "inherit":
+            vis = state["visibility"]
+        fill_raw = props.get("fill", state["fill"])
+        if fill_raw == "inherit":
+            fill_raw = state["fill"]
+        stroke_raw = props.get("stroke", state["stroke"])
+        if stroke_raw == "inherit":
+            stroke_raw = state["stroke"]
+        fill_op = _parse_svg_float(props.get("fill-opacity"), state["fill_opacity"])
+        stroke_op = _parse_svg_float(props.get("stroke-opacity"), state["stroke_opacity"])
+        stroke_w = _parse_svg_float(props.get("stroke-width"), state["stroke_width"])
+        cur = {
+            "opacity": eff_opacity,
+            "visibility": vis,
+            "fill": fill_raw,
+            "stroke": stroke_raw,
+            "fill_opacity": max(0.0, min(1.0, fill_op)),
+            "stroke_opacity": max(0.0, min(1.0, stroke_op)),
+            "stroke_width": max(0.0, stroke_w),
+        }
+
+        if vis not in ("hidden", "collapse"):
+            fill_rgb = _parse_svg_color(cur["fill"]) if (eff_opacity * cur["fill_opacity"]) > 0.01 else None
+            stroke_rgb = (
+                _parse_svg_color(cur["stroke"])
+                if (eff_opacity * cur["stroke_opacity"]) > 0.01 and cur["stroke_width"] > 0.0
+                else None
+            )
+            if tag == "text":
+                txt = "".join(elem.itertext()).strip()
+                if txt and (fill_rgb is not None or stroke_rgb is not None):
+                    # Store raw text with its paint colors; filter against final bg_rgb after traversal
+                    texts.append((txt, fill_rgb, stroke_rgb))
+            elif tag in ("polygon", "polyline", "line", "path", "rect", "circle", "ellipse"):
+                e_pts: list[tuple[float, float]] = []
+                if tag in ("polygon", "polyline"):
+                    nums = [float(x) for x in num_rx.findall(elem.attrib.get("points", ""))]
+                    for k in range(0, len(nums) - 1, 2):
+                        e_pts.append((nums[k], nums[k + 1]))
+                elif tag == "line":
+                    try:
+                        e_pts.append((float(elem.attrib["x1"]), float(elem.attrib["y1"])))
+                        e_pts.append((float(elem.attrib["x2"]), float(elem.attrib["y2"])))
+                    except (KeyError, ValueError):
+                        pass
+                elif tag == "path":
+                    nums = [float(x) for x in num_rx.findall(elem.attrib.get("d", ""))]
+                    for k in range(0, len(nums) - 1, 2):
+                        e_pts.append((nums[k], nums[k + 1]))
+                elif tag == "rect":
+                    try:
+                        rx = float(elem.attrib.get("x", "0"))
+                        ry = float(elem.attrib.get("y", "0"))
+                        rw = float(elem.attrib.get("width", "0"))
+                        rh = float(elem.attrib.get("height", "0"))
+                        if rw > 0 and rh > 0:
+                            e_pts = [(rx, ry), (rx + rw, ry), (rx + rw, ry + rh), (rx, ry + rh)]
+                    except ValueError:
+                        pass
+                elif tag == "circle":
+                    try:
+                        cx = float(elem.attrib.get("cx", "0"))
+                        cy = float(elem.attrib.get("cy", "0"))
+                        cr = float(elem.attrib.get("r", "0"))
+                        if cr > 0:
+                            e_pts = [(cx, cy)]
+                    except ValueError:
+                        pass
+                elif tag == "ellipse":
+                    try:
+                        cx = float(elem.attrib.get("cx", "0"))
+                        cy = float(elem.attrib.get("cy", "0"))
+                        erx = float(elem.attrib.get("rx", "0"))
+                        ery = float(elem.attrib.get("ry", "0"))
+                        if erx > 0 and ery > 0:
+                            e_pts = [(cx, cy)]
+                    except ValueError:
+                        pass
+
+                if e_pts:
+                    if tag in ("rect", "polygon") and _is_full_canvas(e_pts):
+                        if fill_rgb is not None and stroke_rgb is None:
+                            bg_rgb = fill_rgb
+                            return
+                        if fill_rgb is not None:
+                            bg_rgb = fill_rgb
+                    # Estimate geometric weight for color distribution
+                    perim = 1.0
+                    if len(e_pts) >= 2:
+                        perim = sum(
+                            ((e_pts[k + 1][0] - e_pts[k][0]) ** 2 + (e_pts[k + 1][1] - e_pts[k][1]) ** 2) ** 0.5
+                            for k in range(len(e_pts) - 1)
+                        )
+                    c_entries: list[tuple[tuple[int, int, int], float]] = []
+                    if fill_rgb is not None and tag not in ("polyline", "line"):
+                        c_entries.append((fill_rgb, max(1.0, perim)))
+                    if stroke_rgb is not None:
+                        c_entries.append((stroke_rgb, max(1.0, perim * max(0.5, cur["stroke_width"]))))
+                    if c_entries:
+                        prims.append((e_pts, c_entries))
+
+        for child in elem:
+            _walk(child, cur)
+
+    _walk(
+        root,
+        {
+            "opacity": 1.0,
+            "visibility": "visible",
+            "fill": "black",
+            "stroke": "none",
+            "fill_opacity": 1.0,
+            "stroke_opacity": 1.0,
+            "stroke_width": 1.0,
+        },
+    )
+
+    def _visible_vs_bg(rgb: tuple[int, int, int]) -> bool:
+        return max(abs(rgb[0] - bg_rgb[0]), abs(rgb[1] - bg_rgb[1]), abs(rgb[2] - bg_rgb[2])) > 10
+
+    vis_texts = sorted(
+        t for t, fr, sr in texts
+        if (fr is not None and _visible_vs_bg(fr)) or (sr is not None and _visible_vs_bg(sr))
+    )
+
+    grid = 16
+    fg_pts: list[tuple[float, float]] = []
+    occ: set[tuple[int, int]] = set()
+    cell_rgb: dict[tuple[int, int], list[float]] = {}
+    color_weights: dict[tuple[int, int, int], float] = {}
+    total_cw = 0.0
+    for e_pts, c_entries in prims:
+        vis_c = [(rgb, w) for rgb, w in c_entries if _visible_vs_bg(rgb)]
+        if not vis_c:
+            continue
+        p_w = sum(w for _, w in vis_c)
+        pr_avg = sum(rgb[0] * w for rgb, w in vis_c) / p_w
+        pg_avg = sum(rgb[1] * w for rgb, w in vis_c) / p_w
+        pb_avg = sum(rgb[2] * w for rgb, w in vis_c) / p_w
+        for rgb, w in vis_c:
+            color_weights[rgb] = color_weights.get(rgb, 0.0) + w
+            total_cw += w
+        per_pt_w = p_w / len(e_pts)
+        for x, y in e_pts:
+            fg_pts.append((x, y))
+            gx = min(grid - 1, max(0, int(((x - vx0) / vw) * grid)))
+            gy = min(grid - 1, max(0, int(((y - vy0) / vh) * grid)))
+            cell = (gx, gy)
+            occ.add(cell)
+            acc = cell_rgb.get(cell)
+            if acc is None:
+                cell_rgb[cell] = [pr_avg * per_pt_w, pg_avg * per_pt_w, pb_avg * per_pt_w, per_pt_w]
+            else:
+                acc[0] += pr_avg * per_pt_w
+                acc[1] += pg_avg * per_pt_w
+                acc[2] += pb_avg * per_pt_w
+                acc[3] += per_pt_w
+
+    if not fg_pts or total_cw <= 0.0:
         return None
-    # Filter out full-canvas background rectangles from foreground silhouette bbox
-    fg_pts = [
-        (x, y) for x, y in pts
-        if not (abs(x - vx0) <= 1.0 or abs(x - (vx0 + vw)) <= 1.0)
-        or not (abs(y - vy0) <= 1.0 or abs(y - (vy0 + vh)) <= 1.0)
-    ] or pts
     xmin = min(x for x, _ in fg_pts)
     xmax = max(x for x, _ in fg_pts)
     ymin = min(y for _, y in fg_pts)
     ymax = max(y for _, y in fg_pts)
-    grid = 16
-    occ: set[tuple[int, int]] = set()
-    for x, y in fg_pts:
-        gx = min(grid - 1, max(0, int(((x - vx0) / vw) * grid)))
-        gy = min(grid - 1, max(0, int(((y - vy0) / vh) * grid)))
-        occ.add((gx, gy))
+    mean_rgb = (
+        sum(rgb[0] * w for rgb, w in color_weights.items()) / total_cw,
+        sum(rgb[1] * w for rgb, w in color_weights.items()) / total_cw,
+        sum(rgb[2] * w for rgb, w in color_weights.items()) / total_cw,
+    )
+    major_colors = [rgb for rgb, w in color_weights.items() if (w / total_cw) >= 0.05]
     return {
         "width": w_attr,
         "height": h_attr,
         "viewBox": (round(vx0, 3), round(vy0, 3), round(vw, 3), round(vh, 3)),
-        "texts": sorted(texts),
+        "bg_rgb": bg_rgb,
+        "texts": vis_texts,
         "bbox": (xmin, ymin, xmax, ymax),
         "occ": occ,
-        "colors": colors,
+        "cell_rgb": {c: (a[0] / a[3], a[1] / a[3], a[2] / a[3]) for c, a in cell_rgb.items()},
+        "mean_rgb": mean_rgb,
+        "colors": set(color_weights.keys()),
+        "major_colors": major_colors,
     }
 
 
@@ -1362,6 +1628,8 @@ def _same_svg_mesh_render(pa: Path, pb: Path, gzipped: bool = False) -> bool:
     if sa is None or sb is None:
         return False
     if sa["width"] != sb["width"] or sa["height"] != sb["height"] or sa["viewBox"] != sb["viewBox"]:
+        return False
+    if max(abs(sa["bg_rgb"][i] - sb["bg_rgb"][i]) for i in range(3)) > 15:
         return False
     if sa["texts"] != sb["texts"]:
         return False
@@ -1379,7 +1647,29 @@ def _same_svg_mesh_render(pa: Path, pb: Path, gzipped: bool = False) -> bool:
     if not union:
         return False
     inter = sa["occ"] & sb["occ"]
-    return (len(inter) / len(union)) >= 0.70
+    if (len(inter) / len(union)) < 0.70:
+        return False
+    # Compare global mean foreground RGB and major color palettes
+    if max(abs(sa["mean_rgb"][i] - sb["mean_rgb"][i]) for i in range(3)) > 30.0:
+        return False
+    for c_ref in sa["major_colors"]:
+        if not any(max(abs(c_ref[i] - c_cand[i]) for i in range(3)) <= 45 for c_cand in sb["colors"]):
+            return False
+    for c_cand in sb["major_colors"]:
+        if not any(max(abs(c_cand[i] - c_ref[i]) for i in range(3)) <= 45 for c_ref in sa["colors"]):
+            return False
+    # Compare per-cell visible foreground RGB on shared occupied cells
+    cell_errs: list[float] = []
+    for cell in inter:
+        ra, ga, ba_c = sa["cell_rgb"][cell]
+        rb, gb, bb_c = sb["cell_rgb"][cell]
+        err = (abs(ra - rb) + abs(ga - gb) + abs(ba_c - bb_c)) / 3.0
+        cell_errs.append(err)
+        if err > 55.0:
+            return False
+    if cell_errs and (sum(cell_errs) / len(cell_errs)) > 25.0:
+        return False
+    return True
 
 
 def same_mesh_render_image(pa: Path, pb: Path, ext: str = "") -> bool:

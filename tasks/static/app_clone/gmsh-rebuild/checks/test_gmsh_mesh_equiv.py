@@ -1623,6 +1623,38 @@ def test_v6_aud005_per_output_transfinite_and_mixed_transfinite_and_svg_render(t
     assert same_mesh_render_image(sa, sb, ext=".svg")
     assert not same_mesh_render_image(sa, sbad, ext=".svg")
 
+    # Visibility, opacity, white-on-white, and color palette tampering must all FAIL
+    svg_opacity_zero = svg_b.replace('<polygon fill="#cccccc"', '<polygon opacity="0" fill="#cccccc"')
+    svg_group_opacity_zero = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="600pt" height="500pt" viewBox="0 0 600 500">'
+        '<polygon fill="#ffffff" points="0,0 600,0 600,500 0,500"/>'
+        '<g opacity="0">'
+        '<polygon fill="#cccccc" stroke="#000000" points="100,100 500,100 500,400"/>'
+        '<polygon fill="#cccccc" stroke="#000000" points="500,100 500,400 100,400"/>'
+        '</g><text x="20" y="20">Mesh</text></svg>'
+    )
+    svg_fill_stroke_op0 = svg_b.replace(
+        'fill="#cccccc" stroke="#000000"',
+        'style="fill:#cccccc;fill-opacity:0;stroke:#000000;stroke-opacity:0"',
+    )
+    svg_hidden = svg_b.replace('<polygon fill="#cccccc"', '<polygon visibility="hidden" fill="#cccccc"')
+    svg_display_none = svg_b.replace('<polygon fill="#cccccc"', '<polygon display="none" fill="#cccccc"')
+    svg_white_on_white = svg_b.replace('fill="#cccccc" stroke="#000000"', 'fill="white" stroke="#ffffff"')
+    svg_wrong_color = svg_b.replace('fill="#cccccc" stroke="#000000"', 'fill="red" stroke="#ff0000"')
+    for name, bad_svg in (
+        ("op0", svg_opacity_zero),
+        ("gop0", svg_group_opacity_zero),
+        ("fsop0", svg_fill_stroke_op0),
+        ("hidden", svg_hidden),
+        ("dnone", svg_display_none),
+        ("wow", svg_white_on_white),
+        ("red", svg_wrong_color),
+    ):
+        p_bad = tmp_path / f"bad_{name}.svg"
+        p_bad.write_text(bad_svg)
+        assert not same_mesh_render_image(sa, p_bad, ext=".svg"), f"SVG tamper {name} unexpectedly passed!"
+
+
 
 
 
