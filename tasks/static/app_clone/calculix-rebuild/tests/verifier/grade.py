@@ -37,6 +37,9 @@ sys.path.insert(0, str(HERE / "harvest"))
 from compare import (  # noqa: E402
     FrdError,
     _CTRL_DELIM_RE,
+    _FRD_ELEM_SHAPE,
+    _check_elements_geometry,
+    _compare_coords_extent,
     _frd_fields,
     _frd_flags,
     _frd_start,
@@ -542,10 +545,11 @@ _DAT_NUM_SUB_RE = re.compile(r"[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eEdD][-+]?\d+)?")
 _DAT_NAN_RE = re.compile(r"(?:^|[\s,])(?:[-+]?nan|[-+]?inf(?:inity)?)(?:$|[\s,])", re.I)
 
 
-def _frd_structural_summary(text: str):
-    """Extract cross-build-invariant FRD structure: header/terminator, mesh node IDs, exact 3C
-    element IDs/types/connectivity, step presence, and distinct -4/-5 field definitions with
-    entity sets, stored component widths, and value finiteness."""
+def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[float]]] | None = None):
+    """Extract cross-build-invariant FRD structure and physical invariants: header/terminator,
+    mesh node IDs & coordinates, exact 3C element IDs/types/connectivity, step presence, and
+    distinct -4/-5 field definitions with entity sets, stored component widths, value finiteness,
+    magnitude, and spatial variation."""
     lines = _split_lines(text)
     if not lines:
         return None, "empty .frd"
@@ -556,6 +560,11 @@ def _frd_structural_summary(text: str):
     cur_comps: list[str] = []
     cur_recs = 0
     cur_max = 0.0
+    cur_min = float("inf")
+    cur_max_v = float("-inf")
+    cur_sum = 0.0
+    cur_sum_sq = 0.0
+    cur_cnt = 0
     cur_ent_id: int | None = None
     cur_ent_vals = 0
     cur_blk_eids: list[int] = []
@@ -564,6 +573,8 @@ def _frd_structural_summary(text: str):
     cur_elem_type: int | None = None
     cur_elem_nodes: list[int] = []
     node_ids: set[int] = set()
+    nodes: dict[int, tuple[float, float, float]] = {}
+    node_repr_mode = "frd5"
     elems: dict[int, tuple[int, tuple[int, ...]]] = {}
     elem_count = 0
     step_count = 0
@@ -586,7 +597,7 @@ def _frd_structural_summary(text: str):
         cur_ent_id = None
         cur_ent_vals = 0
 
-    for ln in lines:
+    for ln_idx, ln in enumerate(lines):
         c3 = ln[:3].strip()
         ls = ln.lstrip()
         if c3 == "-4":
@@ -597,6 +608,11 @@ def _frd_structural_summary(text: str):
             cur_comps = []
             cur_recs = 0
             cur_max = 0.0
+            cur_min = float("inf")
+            cur_max_v = float("-inf")
+            cur_sum = 0.0
+            cur_sum_sq = 0.0
+            cur_cnt = 0
             cur_blk_eids = []
             cur_blk_widths = set()
             in_block = "-4"
@@ -614,12 +630,17 @@ def _frd_structural_summary(text: str):
                     return None, "malformed 2C node record"
                 try:
                     nid = int(nid_s)
-                    coords = [float(t.replace("D", "E").replace("d", "e")) for t in vals[:3]]
+                    if exact_vals is not None and ln_idx in exact_vals:
+                        node_repr_mode, ev = exact_vals[ln_idx]
+                        coords = list(ev[:3])
+                    else:
+                        coords = [float(t.replace("D", "E").replace("d", "e")) for t in vals[:3]]
                 except ValueError:
                     return None, "non-numeric 2C node record"
-                if not all(math.isfinite(v) for v in coords):
+                if len(coords) < 3 or not all(math.isfinite(v) for v in coords):
                     return None, "non-finite 2C node coordinate"
                 node_ids.add(nid)
+                nodes[nid] = (coords[0], coords[1], coords[2])
             elif in_block == "3C":
                 _flush_elem()
                 etoks = ln[3:].split()
@@ -640,22 +661,48 @@ def _frd_structural_summary(text: str):
                     cur_ent_id = int(eid_s)
                 except ValueError:
                     return None, f"malformed -1 entity id in {cur_field}"
-                toks = _frd_fields(ln, start=start, width=12)
-                if not toks:
-                    toks = ln[start:].split()
-                if not toks:
-                    return None, f"empty -1 record in {cur_field}"
-                for t in toks:
-                    try:
-                        v = float(t.replace("D", "E").replace("d", "e"))
-                    except ValueError:
-                        return None, f"non-numeric value {t!r} in {cur_field}"
-                    if not math.isfinite(v):
-                        return None, f"non-finite value {t!r} in {cur_field}"
-                    av = abs(v)
-                    if av > cur_max:
-                        cur_max = av
-                cur_ent_vals = len(toks)
+                if exact_vals is not None and ln_idx in exact_vals:
+                    _, num_vals = exact_vals[ln_idx]
+                    if not num_vals:
+                        return None, f"empty -1 record in {cur_field}"
+                    for v in num_vals:
+                        if not math.isfinite(v):
+                            return None, f"non-finite value {v!r} in {cur_field}"
+                        av = abs(v)
+                        if av > cur_max:
+                            cur_max = av
+                        if v < cur_min:
+                            cur_min = v
+                        if v > cur_max_v:
+                            cur_max_v = v
+                        cur_sum += v
+                        cur_sum_sq += v * v
+                        cur_cnt += 1
+                    cur_ent_vals = len(num_vals)
+                else:
+                    toks = _frd_fields(ln, start=start, width=12)
+                    if not toks:
+                        toks = ln[start:].split()
+                    if not toks:
+                        return None, f"empty -1 record in {cur_field}"
+                    for t in toks:
+                        try:
+                            v = float(t.replace("D", "E").replace("d", "e"))
+                        except ValueError:
+                            return None, f"non-numeric value {t!r} in {cur_field}"
+                        if not math.isfinite(v):
+                            return None, f"non-finite value {t!r} in {cur_field}"
+                        av = abs(v)
+                        if av > cur_max:
+                            cur_max = av
+                        if v < cur_min:
+                            cur_min = v
+                        if v > cur_max_v:
+                            cur_max_v = v
+                        cur_sum += v
+                        cur_sum_sq += v * v
+                        cur_cnt += 1
+                    cur_ent_vals = len(toks)
                 cur_recs += 1
         elif c3 == "-2":
             if in_block == "3C":
@@ -683,6 +730,13 @@ def _frd_structural_summary(text: str):
                     av = abs(v)
                     if av > cur_max:
                         cur_max = av
+                    if v < cur_min:
+                        cur_min = v
+                    if v > cur_max_v:
+                        cur_max_v = v
+                    cur_sum += v
+                    cur_sum_sq += v * v
+                    cur_cnt += 1
                 cur_ent_vals += len(toks)
         elif c3 == "-3":
             _flush_elem()
@@ -692,6 +746,12 @@ def _frd_structural_summary(text: str):
                 info = fields.setdefault(cur_field, {
                     "comps": set(),
                     "max_abs": 0.0,
+                    "min_val": float("inf"),
+                    "max_val": float("-inf"),
+                    "sum_v": 0.0,
+                    "sum_sq": 0.0,
+                    "val_count": 0,
+                    "non_const_blocks": 0,
                     "recs": 0,
                     "blocks": 0,
                     "val_widths": set(),
@@ -702,6 +762,16 @@ def _frd_structural_summary(text: str):
                     info["comps"].add(tuple(cur_comps))
                 if cur_max > info["max_abs"]:
                     info["max_abs"] = cur_max
+                if cur_cnt > 0:
+                    if cur_min < info["min_val"]:
+                        info["min_val"] = cur_min
+                    if cur_max_v > info["max_val"]:
+                        info["max_val"] = cur_max_v
+                    info["sum_v"] += cur_sum
+                    info["sum_sq"] += cur_sum_sq
+                    info["val_count"] += cur_cnt
+                    if cur_cnt >= 2 and (cur_max_v - cur_min) > 1e-9 * max(1.0, cur_max):
+                        info["non_const_blocks"] += 1
                 info["recs"] += cur_recs
                 info["blocks"] += 1
                 info["val_widths"].update(cur_blk_widths)
@@ -730,6 +800,8 @@ def _frd_structural_summary(text: str):
         "has_1c": has_1c,
         "has_9999": has_9999,
         "node_ids": node_ids,
+        "nodes": nodes,
+        "node_repr_mode": node_repr_mode,
         "elems": elems,
         "elem_count": elem_count,
         "step_count": step_count,
@@ -755,7 +827,8 @@ _DAT_FIXED_SET_HDR_PREFIXES = (
 
 def _dat_structural_summary(text: str):
     """Extract cross-build-invariant .dat structure: table headers preceding numeric rows,
-    numeric row column widths, fixed-set entity IDs, non-empty text lines, and NaN/Inf presence."""
+    numeric row column widths, fixed-set entity IDs, numeric value ranges/variation, non-empty
+    text lines, and NaN/Inf presence."""
     lines = _split_lines(text)
     nonempty = [ln.strip() for ln in lines if ln.strip()]
     if not nonempty:
@@ -763,21 +836,58 @@ def _dat_structural_summary(text: str):
     is_num_row = []
     row_widths: set[int] = set()
     first_ints: list[int | None] = []
+    row_reals: list[list[float]] = []
+
+    def _new_stat() -> dict:
+        return {
+            "min_val": float("inf"),
+            "max_val": float("-inf"),
+            "max_abs": 0.0,
+            "sum_v": 0.0,
+            "sum_sq": 0.0,
+            "count": 0,
+        }
+
+    def _acc_stat(st: dict, vals: list[float]) -> None:
+        for v in vals:
+            if not math.isfinite(v):
+                continue
+            av = abs(v)
+            if av > st["max_abs"]:
+                st["max_abs"] = av
+            if v < st["min_val"]:
+                st["min_val"] = v
+            if v > st["max_val"]:
+                st["max_val"] = v
+            st["sum_v"] += v
+            st["sum_sq"] += v * v
+            st["count"] += 1
+
+    all_stat = _new_stat()
     for ln in nonempty:
         toks = ln.split()
         if len(toks) >= 2 and all(_DAT_NUM_RE.match(t) for t in toks):
             is_num_row.append(True)
             row_widths.add(len(toks))
             first_ints.append(int(toks[0]) if re.match(r"^\d+$", toks[0]) else None)
+            reals = [
+                float(t.replace("D", "E").replace("d", "e"))
+                for t in toks[1:]
+                if ("." in t or "e" in t or "E" in t or "d" in t or "D" in t)
+            ]
+            row_reals.append(reals)
+            _acc_stat(all_stat, reals)
         else:
             is_num_row.append(False)
             first_ints.append(None)
+            row_reals.append([])
 
     def _norm_hdr(s: str) -> str:
         return re.sub(r"\s+", " ", _DAT_NUM_SUB_RE.sub("#", s.lower())).strip()
 
     headers: set[str] = set()
     hdr_eids: dict[str, list[frozenset[int]]] = {}
+    hdr_stats: dict[str, dict] = {}
     for idx, ln in enumerate(nonempty):
         if is_num_row[idx] or not re.search(r"[A-Za-z]{3,}", ln):
             continue
@@ -785,26 +895,66 @@ def _dat_structural_summary(text: str):
         if first_num is not None:
             nh = _norm_hdr(ln)
             headers.add(nh)
-            if any(nh.startswith(pfx) for pfx in _DAT_FIXED_SET_HDR_PREFIXES) and " for set " in nh:
-                eids = set()
-                j = first_num
-                while j < len(nonempty) and is_num_row[j]:
-                    if first_ints[j] is not None:
-                        eids.add(first_ints[j])
-                    j += 1
-                if eids:
-                    hdr_eids.setdefault(nh, []).append(frozenset(eids))
+            st = hdr_stats.setdefault(nh, _new_stat())
+            j = first_num
+            eids = set()
+            collect_eids = any(nh.startswith(pfx) for pfx in _DAT_FIXED_SET_HDR_PREFIXES) and " for set " in nh
+            while j < len(nonempty) and is_num_row[j]:
+                _acc_stat(st, row_reals[j])
+                if collect_eids and first_ints[j] is not None:
+                    eids.add(first_ints[j])
+                j += 1
+            if eids:
+                hdr_eids.setdefault(nh, []).append(frozenset(eids))
     alpha_lines = {_norm_hdr(ln) for idx, ln in enumerate(nonempty)
                    if not is_num_row[idx] and re.search(r"[A-Za-z]{3,}", ln)}
     has_nan_inf = bool(_DAT_NAN_RE.search(text))
     return {
         "headers": headers,
         "hdr_eids": hdr_eids,
+        "hdr_stats": hdr_stats,
+        "all_stat": all_stat,
         "row_widths": row_widths,
         "num_rows": sum(is_num_row),
         "alpha_lines": alpha_lines,
         "has_nan_inf": has_nan_inf,
     }
+
+
+def _check_excluded_field_invariants(label: str, g_st: dict, c_st: dict) -> str | None:
+    """Verify robust physical invariants (plausible magnitude and non-collapsed spatial variation)
+    for excluded solver result datasets while allowing generous cross-build numeric drift."""
+    g_cnt = g_st.get("val_count", g_st.get("count", 0))
+    c_cnt = c_st.get("val_count", c_st.get("count", 0))
+    g_max = g_st["max_abs"]
+    c_max = c_st["max_abs"]
+    if g_max > 1e-9:
+        if c_max == 0.0:
+            return f"{label} is identically zero"
+        if c_max < 1e-3 * g_max or c_max > 1e3 * g_max:
+            return f"{label} magnitude ({c_max:.4g}) implausible vs gold ({g_max:.4g})"
+    if g_cnt >= 2 and c_cnt >= 2:
+        g_span = g_st["max_val"] - g_st["min_val"]
+        c_span = c_st["max_val"] - c_st["min_val"]
+        g_mean = g_st["sum_v"] / g_cnt
+        g_std = math.sqrt(max(0.0, g_st["sum_sq"] / g_cnt - g_mean * g_mean))
+        c_mean = c_st["sum_v"] / c_cnt
+        c_std = math.sqrt(max(0.0, c_st["sum_sq"] / c_cnt - c_mean * c_mean))
+        g_rel_span = g_span / max(g_max, 1e-30)
+        c_rel_span = c_span / max(c_max, 1e-30)
+        if g_span > 1e-9 * max(1.0, g_max) and g_std > 1e-9 * max(1.0, g_max) and g_rel_span >= 1e-3:
+            if c_span == 0.0 or c_std == 0.0:
+                return f"{label} has zero spatial variation (constant {c_st['min_val']:.6g})"
+            if c_rel_span < min(1e-4, 0.01 * g_rel_span):
+                return f"{label} spatial variation collapsed ({c_span:.4g} vs gold {g_span:.4g})"
+            if ("blocks" in g_st and "non_const_blocks" in g_st
+                    and g_st["blocks"] > 0 and g_st["non_const_blocks"] == g_st["blocks"]
+                    and c_st.get("non_const_blocks", 0) < c_st.get("blocks", 0)):
+                return (
+                    f"{label} has constant-valued step block(s) "
+                    f"({c_st['non_const_blocks']}/{c_st['blocks']} varying)"
+                )
+    return None
 
 
 def _check_excluded_result(name: str, gold: bytes, cand: bytes) -> tuple[bool, str]:
@@ -819,19 +969,21 @@ def _check_excluded_result(name: str, gold: bytes, cand: bytes) -> tuple[bool, s
         g_bin, c_bin = is_binary(gold), is_binary(cand)
         if g_bin != c_bin:
             return False, "binary/text .frd format mismatch"
+        g_exact = None
+        c_exact = None
         if g_bin:
             if _frd_flags(gold) != _frd_flags(cand):
                 return False, "binary .frd record format flags differ from gold"
             try:
-                c_text_b, _ = frd_binary_decode(cand)
+                c_text_b, c_exact = frd_binary_decode(cand)
             except FrdError as e:
                 return False, f"invalid binary .frd: {e}"
             try:
-                g_text_b, _ = frd_binary_decode(gold)
+                g_text_b, g_exact = frd_binary_decode(gold)
             except FrdError:
                 # Even if gold binary decode fails unexpectedly, require candidate to have valid
                 # decoded FRD structure (header/terminator/records), never an unconditional pass.
-                cs_fb, c_fb_err = _frd_structural_summary(c_text_b.decode("latin-1"))
+                cs_fb, c_fb_err = _frd_structural_summary(c_text_b.decode("latin-1"), exact_vals=c_exact)
                 if cs_fb is None or c_fb_err is not None or not cs_fb["has_9999"]:
                     return False, c_fb_err or "malformed binary .frd"
                 return True, "ok"
@@ -842,10 +994,10 @@ def _check_excluded_result(name: str, gold: bytes, cand: bytes) -> tuple[bool, s
             c_text = cand.decode("latin-1")
             if _CTRL_DELIM_RE.search(c_text) and not _CTRL_DELIM_RE.search(g_text):
                 return False, "unexpected control delimiter character in .frd"
-        cs, c_err = _frd_structural_summary(c_text)
+        cs, c_err = _frd_structural_summary(c_text, exact_vals=c_exact)
         if cs is None or c_err is not None:
             return False, c_err or "malformed .frd"
-        gs, g_err = _frd_structural_summary(g_text)
+        gs, g_err = _frd_structural_summary(g_text, exact_vals=g_exact)
         if gs is None or g_err is not None:
             # Never bypass candidate validation on gold parse fallback: enforce basic FRD structure.
             g_lines = _split_lines(g_text)
@@ -866,10 +1018,38 @@ def _check_excluded_result(name: str, gold: bytes, cand: bytes) -> tuple[bool, s
             return False, "unclosed -4 dataset block (missing -3)"
         if cs["node_ids"] != gs["node_ids"]:
             return False, f"2C mesh node set mismatch (cand={len(cs['node_ids'])}, gold={len(gs['node_ids'])})"
+        if gs["nodes"]:
+            sorted_nids = sorted(gs["nodes"])
+            g_flat: list[float] = []
+            c_flat: list[float] = []
+            ks: list[int] = []
+            for nid in sorted_nids:
+                g_flat.extend(gs["nodes"][nid])
+                c_flat.extend(cs["nodes"][nid])
+                ks.extend((0, 1, 2))
+            rmode = gs.get("node_repr_mode", "frd5")
+            coord_prec = 1e-12 if rmode == "float64" else (1e-6 if rmode == "float32" else 2e-6)
+            coord_err = _compare_coords_extent(g_flat, c_flat, ks, prec_rel=coord_prec, label="2C NODES")
+            if coord_err:
+                return False, coord_err
         if cs["elem_count"] != gs["elem_count"]:
             return False, f"3C mesh element count {cs['elem_count']} != gold {gs['elem_count']}"
         if cs["elems"] != gs["elems"]:
             return False, "3C element types or -2 connectivity differ from gold"
+        if gs["nodes"] and gs["elems"]:
+            frd_elems = [
+                (eid, _FRD_ELEM_SHAPE[etyp][0], list(conn))
+                for eid, (etyp, conn) in gs["elems"].items()
+                if etyp in _FRD_ELEM_SHAPE
+            ]
+            if frd_elems:
+                elem_err = _check_elements_geometry(
+                    gs["nodes"], cs["nodes"], frd_elems,
+                    repr_mode=gs.get("node_repr_mode", "frd5"),
+                    label="FRD mesh",
+                )
+                if elem_err:
+                    return False, elem_err
         if gs["step_count"] > 0 and cs["step_count"] == 0:
             return False, "missing 100C result step blocks"
         for fname, ginfo in gs["fields"].items():
@@ -889,8 +1069,9 @@ def _check_excluded_result(name: str, gold: bytes, cand: bytes) -> tuple[bool, s
                 return False, f"duplicate entity IDs inside -4 result block {fname}"
             if ginfo["eid_sets"] and not cinfo["eid_sets"].issubset(ginfo["eid_sets"]):
                 return False, f"entity ID set for -4 result block {fname} differs from gold"
-            if ginfo["max_abs"] > 1e-3 and cinfo["max_abs"] == 0.0:
-                return False, f"result field {fname} is identically zero"
+            inv_err = _check_excluded_field_invariants(f"result field {fname}", ginfo, cinfo)
+            if inv_err:
+                return False, inv_err
         return True, "ok"
     if name.endswith(".dat"):
         if is_binary(cand) and not is_binary(gold):
@@ -921,6 +1102,15 @@ def _check_excluded_result(name: str, gold: bytes, cand: bytes) -> tuple[bool, s
                 c_sets = cs["hdr_eids"].get(nh, [])
                 if not c_sets or any(s != want_eids for s in c_sets):
                     return False, f".dat fixed-set entities under '{nh[:60]}' differ from gold"
+        dat_inv_err = _check_excluded_field_invariants(".dat numeric results", gs["all_stat"], cs["all_stat"])
+        if dat_inv_err:
+            return False, dat_inv_err
+        for nh, g_st in gs["hdr_stats"].items():
+            c_st = cs["hdr_stats"].get(nh)
+            if c_st is not None:
+                h_err = _check_excluded_field_invariants(f".dat table '{nh[:50]}'", g_st, c_st)
+                if h_err:
+                    return False, h_err
         if gs["num_rows"] == 0 and gs["alpha_lines"]:
             if not (gs["alpha_lines"] & cs["alpha_lines"]):
                 return False, "missing expected text content in .dat"

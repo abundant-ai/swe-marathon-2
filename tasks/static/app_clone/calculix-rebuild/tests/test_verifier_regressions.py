@@ -7204,5 +7204,294 @@ class TestV5MustFixRegressions(unittest.TestCase):
         self.assertIn("second framed baseline screenshot", txt)
 
 
+class TestV6MustFixRegressions(unittest.TestCase):
+    """Regression tests for v6 QA report must_fix items (05/hardcopy-local-color-loss,
+    11/sweep-numeric-id-key, AUD-001 excluded mesh/constant-field invariants, and
+    coverage/AUD-001 ccx progress boundaries)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="cx_v6_reg_"))
+        self.sub = self.tmp / "sub"
+        self.ref = self.tmp / "ref"
+        self.models = self.tmp / "models"
+        for d in (self.sub, self.ref, self.models):
+            d.mkdir()
+        self.roots = (str(self.sub), str(self.ref), str(self.models))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_05_hardcopy_local_color_loss_rejected_aa_jitter_accepted(self):
+        import os
+        import subprocess
+
+        if not shutil.which("convert") or not shutil.which("compare"):
+            self.skipTest("ImageMagick convert/compare not available")
+
+        ref_png = self.ref / "hcpy_2.png"
+        red_png = self.sub / "hcpy_2_red.png"
+        aa_png = self.sub / "hcpy_2_aa.png"
+        jitter_png = self.sub / "hcpy_2_jitter.png"
+
+        # 784x672 CGX hardcopy with left legend, bottom frame, ruler, and ~140x140 model
+        # (matching the ~19.6k foreground px model where a 68x68 red patch is 0.89% globally).
+        subprocess.run([
+            "convert", "-size", "784x672", "xc:white",
+            "-stroke", "black", "-strokewidth", "2", "-fill", "none",
+            "-draw", "line 185,595 765,595",
+            "-fill", "black", "-stroke", "none",
+            "-draw", "rectangle 20,582 140,592 rectangle 220,636 420,646",
+            "-fill", "#e03030", "-draw", "rectangle 24,220 56,320",
+            "-fill", "#30c030", "-draw", "rectangle 24,320 56,420",
+            "-fill", "#3050e0", "-draw", "rectangle 24,420 56,540",
+            "-stroke", "black", "-strokewidth", "2", "-fill", "none",
+            "-draw", "line 470,564 700,564 line 470,554 470,572 line 700,554 700,572",
+            # Colored fringe bands inside a 140x140 model (x=370..510, y=295..435)
+            "-stroke", "none",
+            "-fill", "#3060ff", "-draw", "rectangle 370,295 440,365",
+            "-fill", "#30c030", "-draw", "rectangle 440,295 510,365",
+            "-fill", "#30c030", "-draw", "rectangle 370,365 440,435",
+            "-fill", "#e8d020", "-draw", "rectangle 440,365 510,435",
+            "-stroke", "black", "-strokewidth", "1", "-fill", "none",
+            "-draw", "rectangle 370,295 510,435 line 440,295 440,435 line 370,365 510,365",
+            str(ref_png),
+        ], check=True)
+        # Replace the 68x68 lower-right quarter (~4,692 px = 0.89% < 2% global tol) with solid red
+        subprocess.run([
+            "convert", str(ref_png), "-fill", "red", "-draw", "rectangle 440,365 507,433", str(red_png),
+        ], check=True)
+        # AA blur and 1px edge jitter must still pass
+        subprocess.run(["convert", str(ref_png), "-blur", "0x0.8", str(aa_png)], check=True)
+        subprocess.run(["convert", str(ref_png), "-roll", "+1+0", str(jitter_png)], check=True)
+
+        env_path = os.environ.get("PATH", "/usr/bin:/bin")
+        with mock.patch.object(inspect_tool, "IMG_ENV_PATH", env_path):
+            rc_red, out_red, _ = inspect_tool.run_inspect(
+                ["inspect", "imgcmp", str(red_png), str(ref_png)],
+                cwd=str(self.tmp), roots=self.roots,
+            )
+            self.assertEqual(rc_red, 1, f"68x68 red patch on model must fail imgcmp: {out_red}")
+            self.assertIn(b"foreground model color mismatch", out_red)
+
+            rc_aa, out_aa, _ = inspect_tool.run_inspect(
+                ["inspect", "imgcmp", str(aa_png), str(ref_png)],
+                cwd=str(self.tmp), roots=self.roots,
+            )
+            self.assertEqual(rc_aa, 0, f"AA-blurred hardcopy must pass imgcmp: {out_aa}")
+
+            rc_jit, out_jit, _ = inspect_tool.run_inspect(
+                ["inspect", "imgcmp", str(jitter_png), str(ref_png)],
+                cwd=str(self.tmp), roots=self.roots,
+            )
+            self.assertEqual(rc_jit, 0, f"1px jittered hardcopy must pass imgcmp: {out_jit}")
+
+    def test_11_sweep_numeric_id_key_canonicalization(self):
+        ref_msh = (
+            "*NODE, NSET=NALL\n"
+            " 1, 8.000000000000e+00, 6.000000000000e+00, 0.000000000000e+00\n"
+            " 2, 9.000000000000e+00, 6.000000000000e+00, 0.000000000000e+00\n"
+            " 3, 9.000000000000e+00, 7.000000000000e+00, 0.000000000000e+00\n"
+            " 4, 8.000000000000e+00, 7.000000000000e+00, 0.000000000000e+00\n"
+            "*ELEMENT, TYPE=S4, ELSET=EALL\n"
+            " 1, 1, 2, 3, 4\n"
+            "*NSET, NSET=NFIX\n"
+            " 1, 4\n"
+        )
+        sub_padded = (
+            "*NODE, NSET=NALL\n"
+            " 04, 8.000000000000e+00, 7.000000000000e+00, 0.000000000000e+00\n"
+            " 01, 8.000000000000e+00, 6.000000000000e+00, 0.000000000000e+00\n"
+            " 02, 9.000000000000e+00, 6.000000000000e+00, 0.000000000000e+00\n"
+            " 03, 9.000000000000e+00, 7.000000000000e+00, 0.000000000000e+00\n"
+            "*ELEMENT, TYPE=S4, ELSET=EALL\n"
+            " 01, 01, 02, 03, 04\n"
+            "*NSET, NSET=NFIX\n"
+            " 04, 01\n"
+        )
+        sub_swapped = ref_msh.replace(" 1, 1, 2, 3, 4\n", " 01, 01, 02, 04, 03\n")
+        sub_dup = ref_msh.replace(
+            " 2, 9.000000000000e+00, 6.000000000000e+00, 0.000000000000e+00\n",
+            " 01, 8.000000000000e+00, 6.000000000000e+00, 0.000000000000e+00\n",
+        )
+
+        (self.ref / "all.msh").write_text(ref_msh)
+        for name, txt, expect_rc in (
+            ("padded.msh", sub_padded, 0),
+            ("swapped.msh", sub_swapped, 1),
+            ("dup.msh", sub_dup, 1),
+        ):
+            (self.sub / name).write_text(txt)
+            rc, out, _ = inspect_tool.run_inspect(
+                ["inspect", "meshcmp", str(self.sub / name), str(self.ref / "all.msh")],
+                cwd=str(self.tmp), roots=self.roots,
+            )
+            self.assertEqual(rc, expect_rc, f"{name} expected rc={expect_rc}, got {rc}: {out}")
+
+    def test_aud001_excluded_frd_and_dat_reject_constant_field_and_zeroed_mesh(self):
+        cant_bytes = (HARVEST_DIR / "features/cgx_am/cant.frd").read_bytes()
+        lines = cant_bytes.decode("latin-1").splitlines(True)
+
+        # 1. Probe #12: replace every dataset value with constant 1.00000E+00 -> MUST FAIL
+        in_res = False
+        const_lines = []
+        for ln in lines:
+            c3 = ln[:3].strip()
+            if c3 == "-4":
+                in_res = True
+                const_lines.append(ln)
+            elif c3 == "-3":
+                in_res = False
+                const_lines.append(ln)
+            elif in_res and c3 in ("-1", "-2"):
+                start = compare._frd_start(ln)
+                nvals = len(compare._frd_fields(ln, start=start, width=12))
+                const_lines.append(ln[:start] + (" 1.00000E+00" * nvals) + "\n")
+            else:
+                const_lines.append(ln)
+        cand_const = "".join(const_lines).encode("latin-1")
+        ok_const, msg_const = grade._check_excluded_result("cant.frd", cant_bytes, cand_const)
+        self.assertFalse(ok_const, f"Constant 1.0 FRD datasets must fail: {msg_const}")
+
+        # Verify _grade_case rejects constant-field excluded FRD on stream-only roster entry
+        args = mock.MagicMock()
+        args.bundle = self.tmp
+        args.gold_bin = self.tmp / "gold"
+        args.cand_bin = self.tmp / "cand"
+        args.timeout = 10
+        args.workroot = self.tmp / "work"
+        args.deadline = None
+        case = {"id": "f_dyn_cyc_oversample", "family": "dynamics", "rc": 0, "graded": ["stdout", "stderr"]}
+        g_out = {"stdout": b"CalculiX Version 2.24\n\nJob finished\n", "stderr": b"", "cant.frd": cant_bytes}
+        c_out = {"stdout": b"CalculiX Version 2.24\n\nJob finished\n", "stderr": b"", "cant.frd": cand_const}
+        with mock.patch.object(grade, "run_case", side_effect=[(0, g_out), (0, c_out)]):
+            res = grade._grade_case(case, args, None)
+        self.assertFalse(res["pass"], f"Constant excluded FRD must fail _grade_case: {res}")
+
+        # 2. Probe #11: zero all 2C mesh node coordinates -> MUST FAIL
+        in_2c = False
+        zero_mesh_lines = []
+        for ln in lines:
+            ls = ln.lstrip()
+            c3 = ln[:3].strip()
+            if ls.startswith("2C"):
+                in_2c = True
+                zero_mesh_lines.append(ln)
+            elif c3 == "-3":
+                in_2c = False
+                zero_mesh_lines.append(ln)
+            elif in_2c and c3 == "-1":
+                start = compare._frd_start(ln)
+                zero_mesh_lines.append(ln[:start] + (" 0.00000E+00" * 3) + "\n")
+            else:
+                zero_mesh_lines.append(ln)
+        cand_zmesh = "".join(zero_mesh_lines).encode("latin-1")
+        ok_zm, msg_zm = grade._check_excluded_result("cant.frd", cant_bytes, cand_zmesh)
+        self.assertFalse(ok_zm, f"Zeroed 2C mesh in excluded FRD must fail: {msg_zm}")
+
+        # 3. Modest realistic cross-build numerical drift (+8% field scaling, intact mesh) -> MUST PASS
+        in_res = False
+        drift_lines = []
+        for ln in lines:
+            c3 = ln[:3].strip()
+            if c3 == "-4":
+                in_res = True
+                drift_lines.append(ln)
+            elif c3 == "-3":
+                in_res = False
+                drift_lines.append(ln)
+            elif in_res and c3 in ("-1", "-2"):
+                start = compare._frd_start(ln)
+                toks = compare._frd_fields(ln, start=start, width=12)
+                drift_lines.append(ln[:start] + "".join(f"{float(t) * 1.08:12.5E}" for t in toks) + "\n")
+            else:
+                drift_lines.append(ln)
+        cand_drift = "".join(drift_lines).encode("latin-1")
+        ok_dr, msg_dr = grade._check_excluded_result("cant.frd", cant_bytes, cand_drift)
+        self.assertTrue(ok_dr, f"Realistic 8% cross-build drift on cant.frd must pass: {msg_dr}")
+
+        # 4. Excluded .dat: constant 1.0 table MUST FAIL; realistic 8% drift MUST PASS
+        g_dat = (
+            b" displacements (vx,vy,vz) for set NALL and time  0.1000000E+01\n\n"
+            b"         1  1.000000E-02 -2.000000E-03  0.000000E+00\n"
+            b"         2  2.500000E-02 -5.000000E-03  1.000000E-04\n"
+        )
+        c_dat_const = (
+            b" displacements (vx,vy,vz) for set NALL and time  0.1000000E+01\n\n"
+            b"         1  1.000000E+00  1.000000E+00  1.000000E+00\n"
+            b"         2  1.000000E+00  1.000000E+00  1.000000E+00\n"
+        )
+        c_dat_drift = (
+            b" displacements (vx,vy,vz) for set NALL and time  0.1000000E+01\n\n"
+            b"         1  1.080000E-02 -2.160000E-03  0.000000E+00\n"
+            b"         2  2.700000E-02 -5.400000E-03  1.080000E-04\n"
+        )
+        self.assertFalse(grade._check_excluded_result("job.dat", g_dat, c_dat_const)[0])
+        self.assertTrue(grade._check_excluded_result("job.dat", g_dat, c_dat_drift)[0])
+
+    def test_coverage_aud001_ccx_stream_progress_boundaries(self):
+        # 1. Real f_mat_creep_ortho_user_orient_nlgeom stdout pattern:
+        #    *WARNING followed immediately (no blank line) by 'increment 2 attempt 1'
+        g_creep = (
+            b"CalculiX Version 2.24\n\n"
+            b" *WARNING in printoutint: SDV cannot be\n"
+            b"          printed in the local system\n"
+            b"          results are in the global system\n"
+            b" increment 2 attempt 1 \n"
+            b" increment size= 1.000000e-01\n\n"
+            b"Job finished\n"
+        )
+        c_creep_reworded = (
+            b"CalculiX Version 2.24\n\n"
+            b" *WARNING in printoutint: SDV cannot be\n"
+            b"          printed in the local system\n"
+            b"          results are in the global system\n\n"
+            b"Progress update\n\n"
+            b"Job finished\n"
+        )
+        c_creep_missing_cont = (
+            b"CalculiX Version 2.24\n\n"
+            b" *WARNING in printoutint: SDV cannot be\n"
+            b"          printed in the local system\n\n"
+            b"Progress update\n\n"
+            b"Job finished\n"
+        )
+        ok1, msg1 = compare.compare("stdout", g_creep, c_creep_reworded, "ccx-stdout")
+        self.assertTrue(ok1, f"Reworded/separated increment progress line must pass: {msg1}")
+        ok1_bad, _ = compare.compare("stdout", g_creep, c_creep_missing_cont, "ccx-stdout")
+        self.assertFalse(ok1_bad, "Dropping genuine warning continuation line must fail")
+
+        # 2. Real f_con_change_surface_behavior stdout pattern:
+        #    *INFO followed immediately (no blank line) by 'Static analysis was selected'
+        g_surf = (
+            b"CalculiX Version 2.24\n\n"
+            b" *INFO reading *SURFACE BEHAVIOR: the tension\n"
+            b"       value at large clearances\n"
+            b"       (only relevant for node-to-surface contact)\n"
+            b"       must be strictly positive\n"
+            b"       the following default will be used:   3.0000000000000000     \n"
+            b"       the user is advised to analyze the results\n"
+            b"       carefully\n"
+            b" Static analysis was selected\n\n"
+            b"Job finished\n"
+        )
+        c_surf_reworded = (
+            b"CalculiX Version 2.24\n\n"
+            b" *INFO reading *SURFACE BEHAVIOR: the tension\n"
+            b"       value at large clearances\n"
+            b"       (only relevant for node-to-surface contact)\n"
+            b"       must be strictly positive\n"
+            b"       the following default will be used:   3.0000000000000000     \n"
+            b"       the user is advised to analyze the results\n"
+            b"       carefully\n\n"
+            b"Progress update\n\n"
+            b"Job finished\n"
+        )
+        c_surf_bad_cont = c_surf_reworded.replace(b"carefully", b"casually")
+        ok2, msg2 = compare.compare("stdout", g_surf, c_surf_reworded, "ccx-stdout")
+        self.assertTrue(ok2, f"Reworded/separated Static analysis progress line must pass: {msg2}")
+        ok2_bad, _ = compare.compare("stdout", g_surf, c_surf_bad_cont, "ccx-stdout")
+        self.assertFalse(ok2_bad, "Altering genuine *INFO continuation line must fail")
+
+
 if __name__ == "__main__":
     unittest.main()

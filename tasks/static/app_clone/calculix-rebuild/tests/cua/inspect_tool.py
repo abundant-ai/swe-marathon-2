@@ -34,8 +34,8 @@ BLOCKED_FLAG_PREFIXES = (
     "-f", "--file", "--from-file", "--exclude-from", "-X",
     "--ignore-file", "@",
 )
-_REAL_RE = re.compile(r"^[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eEdD][-+]?\d+)?$")
-_INT_RE = re.compile(r"^[-+]?\d+$")
+_REAL_RE = re.compile(r"^[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eEdD][-+]?\d+)?$", re.ASCII)
+_INT_RE = re.compile(r"^[-+]?\d+$", re.ASCII)
 _CTRL_DELIM_RE = re.compile(r"[\x00\x0b\x0c\x1c-\x1f\x85\u2028\u2029]")
 _FLOAT_RTOL = 1e-3
 _FLOAT_ATOL = 1e-6
@@ -595,6 +595,99 @@ def _bottom_annotation_check(img_a: str, img_b: str, coder: str, w: int, h: int,
                     f"unexpected extra model/element edge contours in drawing area "
                     f"({unmatched_sub}/{len(sub_edges)} sub contour px unmatched in ref)"
                 )
+
+        # 5. Foreground-local color comparison inside the rendered model drawing area
+        #    (excluding background and left legend margin): catches solid/localized color
+        #    patches on the model that stay below the 2% full-canvas pixel allowance, while
+        #    tolerating 3x3 edge-local antialiasing and 1px subpixel shifts.
+        bg_thr = 20
+        fg_total = 0
+        fg_diff_pts: list[tuple[int, int]] = []
+        for yy in range(edge_y0, edge_y1):
+            row = yy * row_stride
+            for xx in range(edge_x0, edge_x1):
+                o = row + xx * 3
+                ra, ga, ba = rgb_a[o], rgb_a[o + 1], rgb_a[o + 2]
+                rb, gb, bb = rgb_b[o], rgb_b[o + 1], rgb_b[o + 2]
+                in_fg_b = (
+                    abs(rb - br_b) > bg_thr
+                    or abs(gb - bg_b_g) > bg_thr
+                    or abs(bb - bb_b) > bg_thr
+                )
+                in_fg_a = (
+                    abs(ra - br_a) > bg_thr
+                    or abs(ga - bg_a_g) > bg_thr
+                    or abs(ba - bb_a) > bg_thr
+                )
+                if not (in_fg_b or in_fg_a):
+                    continue
+                fg_total += 1
+                if abs(ra - rb) > thr or abs(ga - gb) > thr or abs(ba - bb) > thr:
+                    fg_diff_pts.append((xx, yy))
+        if fg_total >= 400 and len(fg_diff_pts) >= 200:
+            fg_err = 0
+            for xx, yy in fg_diff_pts:
+                o = yy * row_stride + xx * 3
+                ra, ga, ba = rgb_a[o], rgb_a[o + 1], rgb_a[o + 2]
+                rb, gb, bb = rgb_b[o], rgb_b[o + 1], rgb_b[o + 2]
+                y0_n = yy - 1 if yy > 0 else 0
+                y1_n = yy + 1 if yy + 1 < ha else ha - 1
+                x0_n = xx - 1 if xx > 0 else 0
+                x1_n = xx + 1 if xx + 1 < wa else wa - 1
+                br_min = bg_min = bb_min = 255
+                br_max = bg_max = bb_max = 0
+                ar_min = ag_min = ab_min = 255
+                ar_max = ag_max = ab_max = 0
+                for ny in range(y0_n, y1_n + 1):
+                    nrow = ny * row_stride
+                    for nx in range(x0_n, x1_n + 1):
+                        no = nrow + nx * 3
+                        r2, g2, b2 = rgb_b[no], rgb_b[no + 1], rgb_b[no + 2]
+                        if r2 < br_min:
+                            br_min = r2
+                        if r2 > br_max:
+                            br_max = r2
+                        if g2 < bg_min:
+                            bg_min = g2
+                        if g2 > bg_max:
+                            bg_max = g2
+                        if b2 < bb_min:
+                            bb_min = b2
+                        if b2 > bb_max:
+                            bb_max = b2
+                        r1, g1, b1 = rgb_a[no], rgb_a[no + 1], rgb_a[no + 2]
+                        if r1 < ar_min:
+                            ar_min = r1
+                        if r1 > ar_max:
+                            ar_max = r1
+                        if g1 < ag_min:
+                            ag_min = g1
+                        if g1 > ag_max:
+                            ag_max = g1
+                        if b1 < ab_min:
+                            ab_min = b1
+                        if b1 > ab_max:
+                            ab_max = b1
+                a_in_b = (
+                    br_min - thr <= ra <= br_max + thr
+                    and bg_min - thr <= ga <= bg_max + thr
+                    and bb_min - thr <= ba <= bb_max + thr
+                )
+                if a_in_b:
+                    b_in_a = (
+                        ar_min - thr <= rb <= ar_max + thr
+                        and ag_min - thr <= gb <= ag_max + thr
+                        and ab_min - thr <= bb <= ab_max + thr
+                    )
+                    a_contrast = (ar_max - ar_min) >= 24 or (ag_max - ag_min) >= 24 or (ab_max - ab_min) >= 24
+                    if b_in_a or a_contrast:
+                        continue
+                fg_err += 1
+            if fg_err >= 200 and fg_err / fg_total > 0.05:
+                return (
+                    f"foreground model color mismatch in drawing area "
+                    f"({fg_err}/{fg_total} foreground px differ, {fg_err / fg_total:.1%})"
+                )
     return None
 
 
@@ -880,17 +973,24 @@ def _abq_records_match(rec_a: str, rec_b: str, hdr: str) -> bool:
     return True
 
 
+def _canon_int_tok(tok: str) -> str:
+    """Canonicalize valid ASCII integer labels ('01' -> '1') while keeping floats/names unchanged."""
+    if len(tok) <= 64 and _INT_RE.match(tok):
+        return str(int(tok))
+    return tok
+
+
 def _abq_record_key(rec: str, hdr: str) -> tuple[str, ...]:
     fields = _abq_record_fields(rec)
     if hdr.startswith("*NODE") and fields:
-        return (fields[0],)
+        return (_canon_int_tok(fields[0]),)
     if hdr.startswith("*CLOAD") and len(fields) >= 2:
-        return (fields[0], fields[1])
+        return (_canon_int_tok(fields[0]), _canon_int_tok(fields[1]))
     if hdr.startswith("*BOUNDARY") and len(fields) >= 3:
-        return (fields[0], fields[1], fields[2])
+        return (_canon_int_tok(fields[0]), _canon_int_tok(fields[1]), _canon_int_tok(fields[2]))
     if hdr == "" and len(fields) >= 2:
-        return (fields[0], fields[1])
-    return tuple(fields)
+        return (_canon_int_tok(fields[0]), _canon_int_tok(fields[1]))
+    return tuple(_canon_int_tok(f) for f in fields)
 
 
 def _match_record_bags(ra: list[str], rb: list[str], key_fn, eq_fn) -> tuple[bool, list[str], list[str]]:
@@ -1741,7 +1841,8 @@ def run_meshcmp(args: list[str], cwd: str, td: str, roots: tuple[str, ...]) -> t
     for (hdr, ra), (_, rb) in zip(sa, sb):
         total_recs += len(rb)
         if _is_set_header(hdr):
-            ca, cb = Counter(ra), Counter(rb)
+            ca = Counter(_canon_int_tok(x) for x in ra)
+            cb = Counter(_canon_int_tok(x) for x in rb)
             if ca != cb:
                 only_a = list((ca - cb).elements())[:5]
                 only_b = list((cb - ca).elements())[:5]
