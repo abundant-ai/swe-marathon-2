@@ -12454,3 +12454,47 @@ def test_aud010_pad_array_multifilter_aa_passes_and_pad_edits_fail():
         bad_png = _to_png(bad_src.resize((480, 270), Image.Resampling.BOX))
         assert M.compare_image(ref_box, bad_png) is not None
         assert M.compare_image(bad_png, ref_box) is not None
+
+    # 3. Probe #16 & #14: Through-hole annular pads (gold ring + #dedede hole) + traces + IC
+    #    at 10px, 12px, 16px pitch MUST PASS across all 4 filters in both directions, while
+    #    missing drill holes or removed traces MUST FAIL both ways.
+    def _make_p16(holes: bool = True, traces: bool = True) -> Image.Image:
+        a = Image.new("RGB", (1920, 1080), "#dedede")
+        d = ImageDraw.Draw(a)
+        d.rounded_rectangle((100, 100, 1820, 980), 40, "#245f2c")
+        pads = [(x, y) for x in range(300, 1621, 48) for y in (220, 268, 812, 860)]
+        if traces:
+            for x, y in pads:
+                d.line((x, y, 960, 540), "#247532", 5)
+        d.rectangle((780, 390, 1140, 690), "#191919")
+        for x, y in pads:
+            d.ellipse((x - 12, y - 12, x + 11, y + 11), "gold")
+            if holes:
+                d.ellipse((x - 6, y - 6, x + 5, y + 5), "#dedede")
+        return a
+
+    p16 = _make_p16()
+    p16_rendered = [_to_png(p16.resize((480, 270), f)) for f in filters]
+    for i in range(len(filters)):
+        for j in range(i + 1, len(filters)):
+            assert M.compare_image(p16_rendered[i], p16_rendered[j]) is None
+            assert M.compare_image(p16_rendered[j], p16_rendered[i]) is None
+
+    for pitch_hi in (40, 48, 64):
+        arr = Image.new("RGB", (1920, 1080), "#dedede")
+        da = ImageDraw.Draw(arr)
+        da.rounded_rectangle((100, 100, 1820, 980), 40, "#245f2c")
+        for x in range(300, 1620, pitch_hi):
+            for y in range(200, 880, pitch_hi):
+                da.ellipse((x - 12, y - 12, x + 11, y + 11), "gold")
+                da.ellipse((x - 6, y - 6, x + 5, y + 5), "#dedede")
+        pb = _to_png(arr.resize((480, 270), Image.Resampling.BILINEAR))
+        pl = _to_png(arr.resize((480, 270), Image.Resampling.LANCZOS))
+        assert M.compare_image(pb, pl) is None
+        assert M.compare_image(pl, pb) is None
+
+    p16_lanc = p16_rendered[3]
+    for bad_p16 in (_make_p16(holes=False), _make_p16(traces=False)):
+        bp = _to_png(bad_p16.resize((480, 270), Image.Resampling.LANCZOS))
+        assert M.compare_image(p16_lanc, bp) is not None
+        assert M.compare_image(bp, p16_lanc) is not None

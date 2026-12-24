@@ -2774,10 +2774,27 @@ def _smoothed_residual_check(
             )
 
     s3 = _box3_mean(raw_clipped)
-    best_exc = _one_sided_excess(s3, SIGNED_RESIDUAL_THRESH)
     min_signed_exc = max(
         SIGNED_RESIDUAL_MIN_EXCESS, int(STROKE_COMP_AREA_SHARE * h * w)
     )
+    min_shift_total = max(SHIFT_INTERVAL_MIN_TOTAL, int(STROKE_COMP_AREA_SHARE * h * w))
+    s3_abs = np.abs(s3).max(axis=-1)
+    if int((s3_abs > SHIFT_INTERVAL_S3_GATE).sum()) >= min_shift_total:
+        # Exclude filter-blur edge redistribution (e.g. BOX/BILINEAR vs LANCZOS on solid
+        # or annular through-hole gold pads) where BOTH images contain a strong local edge
+        # (3x3 range > 80) AND 5x5 integrated colour coverage agrees within 8 levels.
+        lo_a, hi_a = _box3_minmax(ca_adj)
+        lo_b, hi_b = _box3_minmax(cb_c)
+        both_strong_edge = ((hi_a - lo_a).max(axis=-1) > 80.0) & (
+            (hi_b - lo_b).max(axis=-1) > 80.0
+        )
+        cov_preserved = np.abs(_box5_mean(ca_adj - cb_c)).max(axis=-1) < 8.0
+        filter_edge = both_strong_edge & cov_preserved
+        if filter_edge.any():
+            s3 = np.where(filter_edge[..., None], 0.0, s3)
+            s3_abs = np.where(filter_edge, 0.0, s3_abs)
+
+    best_exc = _one_sided_excess(s3, SIGNED_RESIDUAL_THRESH)
     if best_exc < min_signed_exc and h >= 16 and w >= 16:
         base_mask = fg if fg.any() else np.ones((h, w), dtype=bool)
         padded = np.pad(
@@ -2805,19 +2822,7 @@ def _smoothed_residual_check(
             f"({best_exc} excess smoothed pixels)"
         )
 
-    min_shift_total = max(SHIFT_INTERVAL_MIN_TOTAL, int(STROKE_COMP_AREA_SHARE * h * w))
-    s3_mask = np.abs(s3).max(axis=-1) > SHIFT_INTERVAL_S3_GATE
-    if int(s3_mask.sum()) >= min_shift_total:
-        # Exclude filter-blur edge redistribution (e.g. BOX vs BILINEAR on repeated
-        # circular gold pads) where BOTH images contain a strong local edge (3x3 range
-        # > 80) AND 5x5 integrated colour coverage agrees within 8 levels.
-        lo_a, hi_a = _box3_minmax(ca_adj)
-        lo_b, hi_b = _box3_minmax(cb_c)
-        both_strong_edge = ((hi_a - lo_a).max(axis=-1) > 80.0) & (
-            (hi_b - lo_b).max(axis=-1) > 80.0
-        )
-        cov_preserved = np.abs(_box5_mean(ca_adj - cb_c)).max(axis=-1) < 8.0
-        s3_mask = s3_mask & ~(both_strong_edge & cov_preserved)
+    s3_mask = s3_abs > SHIFT_INTERVAL_S3_GATE
     if int(s3_mask.sum()) >= min_shift_total:
         best_local = 0
         for dist in (
