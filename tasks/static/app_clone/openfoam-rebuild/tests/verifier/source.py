@@ -75,11 +75,8 @@ _OPENFOAM_LIB_RX = re.compile(
     re.IGNORECASE,
 )
 _OPENFOAM_ELF_SINGLE_MARKERS = (
-    b"/opt/openfoam",
+    b"/opt/openfoam/",
     b"/src/src/OpenFOAM/",
-    b"WM_PROJECT_DIR",
-    b"OpenFOAM-v2406",
-    b"OpenFOAM-v2606",
 )
 _OPENFOAM_ELF_SYMBOL_GROUPS = (
     ("addToRunTimeSelectionTable", (b"addToRunTimeSelectionTable",)),
@@ -88,8 +85,12 @@ _OPENFOAM_ELF_SYMBOL_GROUPS = (
         (b"Foam::argList::parse", b"_ZN4Foam7argList5parse", b"_ZN4Foam7argListC1E"),
     ),
     (
-        "Foam::Time::controlDictName",
-        (b"Foam::Time::controlDictName", b"_ZN4Foam4Time15controlDictNameE"),
+        "Foam::Time",
+        (
+            b"Foam::Time::controlDictName",
+            b"_ZN4Foam4Time15controlDictNameE",
+            b"_ZN4Foam4TimeC1E",
+        ),
     ),
 )
 _FORBIDDEN_SCRIPT_PATTERNS = (

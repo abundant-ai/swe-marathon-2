@@ -185,7 +185,8 @@ def test_disguised_payload_encoded_blob_and_elf_screening(lists, tmp_path):
     (clean / "mesh.gz").write_bytes(gzip.compress(b"FoamFile { version 2.0; }\n"))
     (clean / "solver").write_bytes(
         _build_minimal_elf64(
-            needed=("libc.so.6",), extra_rodata=b"OpenFOAM Version 2606\x00"
+            needed=("libc.so.6",),
+            extra_rodata=b"OpenFOAM-v2606\x00OpenFOAM-v2406\x00WM_PROJECT_DIR\x00",
         )
     )
     assert S.copied_source(clean) is None
@@ -282,13 +283,13 @@ def test_disguised_payload_encoded_blob_and_elf_screening(lists, tmp_path):
     rej = S.check_binaries(elf_syms)
     assert rej is not None and "OpenFOAM C++ binary symbols" in rej
 
-    # 9. Static archive containing upstream markers.
+    # 9. Static archive containing upstream OpenFOAM build-path / C++ symbol markers.
     ar_app = fresh("ar_marker")
     (ar_app / "libcustom.a").write_bytes(
-        b"!<arch>\n" + b"WM_PROJECT_DIR" + b"\x00" * 64
+        b"!<arch>\n" + b"/src/src/OpenFOAM/db/Time/Time.C" + b"\x00" * 64
     )
     rej = S.copied_source(ar_app)
-    assert rej is not None and "WM_PROJECT_DIR" in rej
+    assert rej is not None and "/src/src/OpenFOAM/" in rej
 
     # 10. Wrapper scripts using LD_PRELOAD or /opt/openfoam rejected (comments allowed).
     for tag, body in (

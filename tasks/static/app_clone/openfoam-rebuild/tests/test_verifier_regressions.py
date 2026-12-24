@@ -3043,10 +3043,14 @@ def test_anti_exploit_disguised_payload_and_elf_binary_screening(
     assert res_bad.status == "failed"
     assert "libOpenFOAM.so" in res_bad.explanation
 
-    # 3. Clean-room build producing a clean ELF (DT_NEEDED libc.so.6) + clean wrapper PASSES!
+    # 3. Clean-room build producing a clean ELF (DT_NEEDED libc.so.6) containing OpenFOAM
+    # version/banner strings and WM_PROJECT_DIR + clean wrapper PASSES!
     good_build = tmp_path / "good_build"
     good_build.mkdir()
-    clean_elf = make_elf64(needed=("libc.so.6",), extra=b"clean-room solver\x00")
+    clean_elf = make_elf64(
+        needed=("libc.so.6",),
+        extra=b"OpenFOAM-v2606\x00OpenFOAM-v2406\x00WM_PROJECT_DIR\x00clean-room solver\x00",
+    )
     clean_bytes = ", ".join(str(b) for b in clean_elf)
     (good_build / "compile.sh").write_text(
         "#!/bin/bash\nset -e\nmkdir -p bin\n"
