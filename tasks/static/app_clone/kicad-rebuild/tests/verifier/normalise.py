@@ -123,11 +123,41 @@ def _sub_dates(s: str) -> str:
     return s
 
 
-def _normalise_file_dates(text: str) -> str:
-    """Normalise timestamps in exported files ONLY on recognized generated header/comment
-    lines or inside explicit generated timestamp metadata fields, leaving stable component
-    data cells (such as quoted BOM dates or timing specs) untouched."""
+_TABULAR_EXTS = frozenset({".csv", ".tsv"})
+_JSON_EXTS = frozenset({".json", ".gbrjob"})
+_XML_EXTS = frozenset({".xml", ".cvg", ".xao"})
+
+
+def _normalise_file_dates(text: str, ext: str = "") -> str:
+    """Normalise timestamps in exported files using format-aware rules:
+    - CSV/TSV: preserve all data rows verbatim (mask dates only on `#`-comment lines).
+    - JSON/gbrjob: mask dates only inside explicit generated timestamp keys.
+    - XML: mask dates only in XML comments and `<date>` / `dateTime=` / `creationDate=` fields.
+    - Other text formats (Gerber, Drill, Pos, DRC/ERC `.rpt`, netlists, STEP, VRML, ODB++):
+      mask dates on recognized generated header/comment lines or inline metadata fields."""
+    ext_low = ext.lower()
     out_lines: list[str] = []
+    if ext_low in _TABULAR_EXTS:
+        for line in text.splitlines(keepends=True):
+            if line.lstrip().startswith("#"):
+                out_lines.append(_sub_dates(line))
+            else:
+                out_lines.append(line)
+        return "".join(out_lines)
+    if ext_low in _JSON_EXTS:
+        json_date_re = _GENERATED_FIELD_RES[0]
+        return json_date_re.sub(lambda m: _sub_dates(m.group(0)), text)
+    if ext_low in _XML_EXTS:
+        xml_res = (_GENERATED_FIELD_RES[2], _GENERATED_FIELD_RES[3])
+        for line in text.splitlines(keepends=True):
+            if line.lstrip().startswith("<!--"):
+                out_lines.append(_sub_dates(line))
+                continue
+            cur = line
+            for field_re in xml_res:
+                cur = field_re.sub(lambda m: _sub_dates(m.group(0)), cur)
+            out_lines.append(cur)
+        return "".join(out_lines)
     for line in text.splitlines(keepends=True):
         stripped = line.lstrip()
         if stripped.startswith(_GENERATED_LINE_PREFIXES):
@@ -141,13 +171,18 @@ def _normalise_file_dates(text: str) -> str:
 
 
 def normalise(
-    text: str, root: str, home: str | None = None, *, is_stream: bool = True
+    text: str,
+    root: str,
+    home: str | None = None,
+    *,
+    is_stream: bool = True,
+    ext: str = "",
 ) -> str:
     """`text` with the run folder `root` written as <ROOT>, HOME as <HOME>, TMPDIR (HOME's
     sibling `tmp`) as <TMP>, and jobset temp folders as <TMP>/<UUID>. When `is_stream=True`
     (stdout/stderr), applies full date and KiCad step-duration masking; when `is_stream=False`
-    (exported files), normalises dates only in recognized generated metadata fields/headers
-    and never masks durations."""
+    (exported files), normalises dates using format-aware rules for `ext` and never masks
+    durations."""
     text = text.replace(root, "<ROOT>")
     if home:
         if home.endswith("/home"):
@@ -158,7 +193,7 @@ def normalise(
         text = _sub_dates(text)
         text = DURATION.sub(r"\1<DURATION> \2", text)
     else:
-        text = _normalise_file_dates(text)
+        text = _normalise_file_dates(text, ext=ext)
     return text
 
 
@@ -1694,6 +1729,24 @@ def _shape_mask_primitives(
     return ()
 
 
+_INNER_CU_RE = re.compile(r"^In(\d+)\.Cu$")
+
+
+def _copper_stack_sort_key(item: tuple[int, str]) -> tuple[int, int, int, str]:
+    """Order copper layers physically: `F.Cu` first, numbered `In1.Cu..In30.Cu` in stack
+    order, any other custom copper layer next, and `B.Cu` last (handles both legacy
+    `B.Cu=31` and modern KiCad 9/10 `F.Cu=0, B.Cu=2, In1.Cu=4, In2.Cu=6` numbering)."""
+    lid, name = item
+    if name == "F.Cu":
+        return (0, 0, lid, name)
+    m = _INNER_CU_RE.match(name)
+    if m:
+        return (1, int(m.group(1)), lid, name)
+    if name == "B.Cu":
+        return (3, 0, lid, name)
+    return (2, 0, lid, name)
+
+
 def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> None:
     if not text.lstrip().startswith("(kicad_pcb"):
         return
@@ -1740,7 +1793,7 @@ def _parse_board_into_context(text: str, ctx: ReportContext, name: str = "") -> 
                 except ValueError:
                     pass
     if copper_list:
-        copper_list.sort()
+        copper_list.sort(key=_copper_stack_sort_key)
         copper_layers = tuple(dict.fromkeys(lname for _, lname in copper_list))
     else:
         copper_layers = ("F.Cu", "B.Cu")

@@ -7729,10 +7729,13 @@ def _build_schematic_semantics_pdf(
     include_sub_popup: bool = True,
     include_links: bool = True,
     include_metadata: bool = True,
+    author: str | None = None,
+    subject: str | None = None,
     popup_style: str = "js",
     use_utf16_info: bool = False,
     nm_only_popup: bool = False,
     zero_area_link: bool = False,
+    bare_dest_link: bool = False,
     margin_placed: bool = False,
     extra_unrelated_annot: bool = False,
     vector_only_streams: bool = False,
@@ -7741,6 +7744,9 @@ def _build_schematic_semantics_pdf(
     popups (root R1 + subsheet R2), bidirectional hierarchical links anchored to fixture
     element regions, and Author/Subject metadata."""
     from verifier.checks import test_pdf_semantics as PS
+
+    author_val = PS.AUTHOR_VALUE if author is None else author
+    subject_val = PS.SUBJECT_VALUE if subject is None else subject
 
     objs: dict[int, bytes] = {}
     objs[1] = b"<< /Type /Catalog /Pages 2 0 R >>"
@@ -7763,9 +7769,10 @@ def _build_schematic_semantics_pdf(
     sym_rect = "[10 10 30 30]" if margin_placed else "[164 411 193 439]"
 
     if include_links:
+        p1_dest = "[4 0 R]" if bare_dest_link else "[4 0 R /Fit]"
         objs[next_id] = (
             f"<< /Type /Annot /Subtype /Link /Rect {subsheet_rect} "
-            f"/Border [0 0 0] /Dest [4 0 R /Fit] >>"
+            f"/Border [0 0 0] /Dest {p1_dest} >>"
         ).encode("ascii")
         p1_annots.append(f"{next_id} 0 R")
         next_id += 1
@@ -7798,6 +7805,36 @@ def _build_schematic_semantics_pdf(
                     f"<< /Type /Annot /Subtype /Link /Rect {sym_rect} "
                     f"/A << /S /JavaScript /JS (// MPN: {mpn}) >> >>"
                 ).encode("latin-1")
+            elif popup_style == "commented_alert":
+                js_code = (
+                    f'// app.alert("MPN: {mpn}");\n/* popUpMenu("{mpn}"); */'
+                ).encode("latin-1")
+                objs[next_id] = (
+                    f"<< /Type /Annot /Subtype /Link /Rect {sym_rect} ".encode("ascii")
+                    + b"/A << /S /JavaScript /JS ("
+                    + js_code
+                    + b") >> >>"
+                )
+            elif popup_style == "unrelated_alert":
+                js_code = f'// MPN: {mpn}\napp.alert("unrelated message");'.encode(
+                    "latin-1"
+                )
+                objs[next_id] = (
+                    f"<< /Type /Annot /Subtype /Link /Rect {sym_rect} ".encode("ascii")
+                    + b"/A << /S /JavaScript /JS ("
+                    + js_code
+                    + b") >> >>"
+                )
+            elif popup_style == "aa_mouseup":
+                js_code = f'app.alert("Reference: {ref} MPN: {mpn}");'.encode("latin-1")
+                objs[next_id] = (
+                    f"<< /Type /Annot /Subtype /Widget /Rect {sym_rect} ".encode(
+                        "ascii"
+                    )
+                    + b"/AA << /U << /S /JavaScript /JS ("
+                    + js_code
+                    + b") >> >> >>"
+                )
             elif popup_style == "js":
                 js_code = (
                     f'app.popUpMenu("Reference: {ref}", "MPN: {mpn}", '
@@ -7862,15 +7899,15 @@ def _build_schematic_semantics_pdf(
     info_id = next_id
     if include_metadata:
         if use_utf16_info:
-            a_hex = (b"\xfe\xff" + PS.AUTHOR_VALUE.encode("utf-16-be")).hex().upper()
-            s_hex = (b"\xfe\xff" + PS.SUBJECT_VALUE.encode("utf-16-be")).hex().upper()
+            a_hex = (b"\xfe\xff" + author_val.encode("utf-16-be")).hex().upper()
+            s_hex = (b"\xfe\xff" + subject_val.encode("utf-16-be")).hex().upper()
             objs[info_id] = (
                 f"<< /Creator (KiCad) /Author <{a_hex}> /Subject <{s_hex}> >>"
             ).encode("ascii")
         else:
             objs[info_id] = (
-                f"<< /Creator (KiCad) /Author ({PS.AUTHOR_VALUE}) "
-                f"/Subject ({PS.SUBJECT_VALUE}) >>"
+                f"<< /Creator (KiCad) /Author ({author_val}) "
+                f"/Subject ({subject_val}) >>"
             ).encode("ascii")
     else:
         objs[info_id] = b"<< /Creator (KiCad) >>"
@@ -7925,10 +7962,14 @@ def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkey
     from verifier.checks import test_pdf_semantics as PS
     from verifier.contracts import CheckResult
 
-    # 1. Pure PDF semantic parser accepts JS-menu and /Text popups (with both R1 & R2) + UTF-16BE,
-    # including pure vector-only stroke-font streams with zero selectable PDF text.
+    # 0. QA-13: All cases use the exact same neutral output basename.
+    assert {c.out_rel for c in PS.PDF_SEMANTICS_CASES} == {PS.NEUTRAL_OUTPUT_NAME}
+
+    # 1. Pure PDF semantic parser accepts direct JS, /AA /U mouse-up JS, and /Text popups
+    # (with both R1 & R2) + UTF-16BE + pure vector-only stroke-font streams.
     for style, utf16, vec_only in (
         ("js", False, False),
+        ("aa_mouseup", False, False),
         ("text", True, True),
     ):
         pdf_def = _build_schematic_semantics_pdf(
@@ -7941,18 +7982,22 @@ def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkey
         )
         info = PS.inspect_schematic_pdf(pdf_def)
         assert PS.verify_pdf_semantics_info(info, PS.PDF_SEMANTICS_CASES[0]) is None
-        for excl_case in PS.PDF_SEMANTICS_CASES[1:]:
+        for excl_case in PS.PDF_SEMANTICS_CASES[1:4]:
             assert PS.verify_pdf_semantics_info(info, excl_case) is not None
 
-    # 2. QA-09 negative checks: missing subsheet popup, /NM-only, zero-area link,
-    # margin-moved annotations, /FreeText static text, and inert JS comment.
+    # 2. QA-09 & AUD-20 negative checks: missing subsheet popup, /NM-only, zero-area link,
+    # bare 1-element [page_ref] destination, margin-moved annotations, /FreeText, inert JS,
+    # commented-out alert, and unrelated alert with MPN only in comment.
     for bad_kwargs in (
         {"include_sub_popup": False},
         {"nm_only_popup": True},
         {"zero_area_link": True},
+        {"bare_dest_link": True},
         {"margin_placed": True},
         {"popup_style": "freetext"},
         {"popup_style": "inert_js"},
+        {"popup_style": "commented_alert"},
+        {"popup_style": "unrelated_alert"},
     ):
         bad_pdf = _build_schematic_semantics_pdf(**bad_kwargs)
         assert (
@@ -7989,7 +8034,7 @@ def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkey
         cli = bin_dir / "kicad-cli"
         cli.write_text(
             f"#!{sys.executable}\n"
-            "import sys\n"
+            "import json, sys\n"
             "from pathlib import Path\n"
             f"sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n"
             f"sys.path.insert(0, {str(TESTS_DIR)!r})\n"
@@ -7999,6 +8044,13 @@ def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkey
             "if MODE == 'nop':\n"
             "    sys.exit(1)\n"
             "out = args[args.index('-o') + 1]\n"
+            "pro = json.loads(Path('pdf_sem.kicad_pro').read_text(encoding='utf-8'))\n"
+            "tv = dict(pro.get('text_variables', {}))\n"
+            "if MODE != 'ignore_override':\n"
+            "    for i, a in enumerate(args):\n"
+            "        if a == '-D' and i + 1 < len(args) and '=' in args[i + 1]:\n"
+            "            k, v = args[i + 1].split('=', 1)\n"
+            "            tv[k] = v\n"
             "popups = '--exclude-pdf-property-popups' not in args or MODE == 'ignore_popups'\n"
             "links = '--exclude-pdf-hierarchical-links' not in args or MODE == 'ignore_links'\n"
             "meta = '--exclude-pdf-metadata' not in args or MODE == 'ignore_meta'\n"
@@ -8006,6 +8058,8 @@ def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkey
             "    include_popups=popups,\n"
             "    include_links=links,\n"
             "    include_metadata=meta,\n"
+            "    author=tv.get('AUTHOR', ''),\n"
+            "    subject=tv.get('SUBJECT', ''),\n"
             "    vector_only_streams=(MODE == 'vector'),\n"
             ")\n"
             "Path(out).write_bytes(pdf)\n",
@@ -8030,26 +8084,27 @@ def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkey
             work=work,
         )
 
-    # 3. Compliant stub (and pure vector-font PDF with zero selectable text!) passes all 4 cases.
+    # 3. Compliant stub (and pure vector-font PDF with zero selectable text!) passes all 5 cases.
     for mode in ("ok", "vector"):
         ctx_ok = _ctx(_make_stub_cli(mode))
         res_ok = PS.test_pdf_semantics(ctx_ok)
         assert res_ok.status == "passed"
-        assert res_ok.metrics["tests_passed"] == 4.0
+        assert res_ok.metrics["tests_passed"] == 5.0
         assert all(
             all(ok for ok, _ in out.values()) for out in ctx_ok.outcomes.values()
         )
 
-    # 4. Ignoring each flag individually fails the corresponding case.
+    # 4. Ignoring each flag (or -D override) individually fails the corresponding case.
     for mode, failed_rec in (
         ("ignore_popups", "pdf_semantics/exclude_property_popups"),
         ("ignore_links", "pdf_semantics/exclude_hierarchical_links"),
         ("ignore_meta", "pdf_semantics/exclude_metadata"),
+        ("ignore_override", "pdf_semantics/define_var_override"),
     ):
         ctx_bad = _ctx(_make_stub_cli(mode))
         res_bad = PS.test_pdf_semantics(ctx_bad)
         assert res_bad.status == "failed"
-        assert res_bad.metrics["tests_passed"] == 3.0
+        assert res_bad.metrics["tests_passed"] == 4.0
         assert ctx_bad.outcomes[failed_rec]["pdf_semantics"][0] is False
 
     # 5. QA-10: Border-only blank-interior pages and missing wires fail render on all variants.
@@ -8111,7 +8166,7 @@ def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkey
 
     vr_bad = RUNNER.verify(_ctx(_make_stub_cli("ignore_popups")))
     assert vr_bad.passed is False
-    assert vr_bad.metrics["family/sch-pdf-semantics"] == 0.75
+    assert vr_bad.metrics["family/sch-pdf-semantics"] == 0.8
     assert vr_bad.metrics["reward"] == 0.0
 
 
@@ -8525,3 +8580,168 @@ def test_creepage_rejects_repeated_copies_wrong_layer_and_skew_actual(tmp_path: 
             )
             is not None
         )
+
+
+def test_modern_copper_layer_ids_preserve_through_via_inner_layers(tmp_path: Path):
+    """AUD-19: Modern KiCad 9/10 copper layer numbering (`F.Cu=0, B.Cu=2, In1.Cu=4, In2.Cu=6`)
+    must sort physically (`F.Cu, In1.Cu, In2.Cu, B.Cu`) so through-vias `(layers F.Cu B.Cu)`
+    connect inner layers while blind/buried vias span only their physical layer slice."""
+    u1 = "11111111-1111-4111-8111-111111111111"
+    u2 = "22222222-2222-4222-8222-222222222222"
+    u3 = "33333333-3333-4333-8333-333333333333"
+    u4 = "44444444-4444-4444-8444-444444444444"
+    board = (
+        "(kicad_pcb\n"
+        "  (layers\n"
+        '    (0 "F.Cu" signal)\n'
+        '    (2 "B.Cu" signal)\n'
+        '    (4 "In1.Cu" signal)\n'
+        '    (6 "In2.Cu" signal)\n'
+        "  )\n"
+        '  (net 1 "SIG")\n'
+        f'  (via (at 10 10) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1) (uuid "{u1}"))\n'
+        f'  (via (at 20 10) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1) (uuid "{u2}"))\n'
+        f'  (via (at 50 10) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1) (uuid "{u3}"))\n'
+        f'  (segment (start 10 10) (end 20 10) (width 0.25) (layer "In1.Cu") (net 1) (uuid "{u4}"))\n'
+        ")\n"
+    )
+    ctx = C.build_report_context([("modern.kicad_pcb", board)])
+    b = ctx.select_board("modern.kicad_pcb")
+    assert b is not None
+    assert b.copper_layers == ("F.Cu", "In1.Cu", "In2.Cu", "B.Cu")
+    assert b.vias[0].layers == frozenset({"F.Cu", "In1.Cu", "In2.Cu", "B.Cu"})
+
+    # Vias 1 and 2 are connected via In1.Cu track, via 3 is isolated:
+    # exchanging (via2, via3) -> (via1, via3) passes; (via1, via2) fails in both text & JSON.
+    exp_t = (
+        b"** Drc report for modern.kicad_pcb **\n"
+        b"[unconnected_items]: Missing connection between items\n"
+        b"    ; error\n"
+        b"    @(20 mm, 10 mm): Via [SIG] on F.Cu - B.Cu\n"
+        b"    @(50 mm, 10 mm): Via [SIG] on F.Cu - B.Cu\n"
+    )
+    gt_ok = tmp_path / "mod_ok.rpt"
+    gt_ok.write_text(
+        "** Drc report for modern.kicad_pcb **\n"
+        "[unconnected_items]: Missing connection between items\n"
+        "    ; error\n"
+        "    @(10 mm, 10 mm): Via [SIG] on F.Cu - B.Cu\n"
+        "    @(50 mm, 10 mm): Via [SIG] on F.Cu - B.Cu\n",
+        encoding="utf-8",
+    )
+    assert (
+        C.compare_file(
+            exp_t,
+            str(gt_ok),
+            "a.rpt",
+            "/ref",
+            "/got",
+            report_context_loader=lambda: ctx,
+        )
+        is None
+    )
+
+    gt_bad = tmp_path / "mod_bad.rpt"
+    gt_bad.write_text(
+        "** Drc report for modern.kicad_pcb **\n"
+        "[unconnected_items]: Missing connection between items\n"
+        "    ; error\n"
+        "    @(10 mm, 10 mm): Via [SIG] on F.Cu - B.Cu\n"
+        "    @(20 mm, 10 mm): Via [SIG] on F.Cu - B.Cu\n",
+        encoding="utf-8",
+    )
+    assert (
+        C.compare_file(
+            exp_t,
+            str(gt_bad),
+            "a.rpt",
+            "/ref",
+            "/got",
+            report_context_loader=lambda: ctx,
+        )
+        is not None
+    )
+
+    def _j(pair):
+        return json.dumps(
+            {
+                "source": "modern.kicad_pcb",
+                "coordinate_units": "mm",
+                "violations": [],
+                "unconnected_items": [
+                    {
+                        "type": "unconnected_items",
+                        "description": "Missing connection between items",
+                        "severity": "error",
+                        "items": [
+                            {
+                                "description": "Via [SIG] on F.Cu - B.Cu",
+                                "uuid": uid,
+                                "pos": {"x": x, "y": 10},
+                            }
+                            for x, uid in pair
+                        ],
+                    }
+                ],
+            }
+        )
+
+    exp_j = _j(((20, u2), (50, u3))).encode()
+    gj_ok = tmp_path / "mod_ok.json"
+    gj_ok.write_text(_j(((10, u1), (50, u3))), encoding="utf-8")
+    assert (
+        C.compare_file(
+            exp_j,
+            str(gj_ok),
+            "a.json",
+            "/ref",
+            "/got",
+            report_context_loader=lambda: ctx,
+        )
+        is None
+    )
+    gj_bad = tmp_path / "mod_bad.json"
+    gj_bad.write_text(_j(((10, u1), (20, u2))), encoding="utf-8")
+    assert (
+        C.compare_file(
+            exp_j,
+            str(gj_bad),
+            "a.json",
+            "/ref",
+            "/got",
+            report_context_loader=lambda: ctx,
+        )
+        is not None
+    )
+
+
+def test_csv_data_rows_with_header_like_prefixes_are_preserved(tmp_path: Path):
+    """QA-04: CSV/TSV BOM rows whose values begin with header-like words such as
+    `Generated,2024-01-01` vs `Generated,2025-02-02` must NEVER be masked as timestamps,
+    while genuine generated headers in Gerber/Drill/Pos/XML/JSON/Netlist still normalize."""
+    csv_a = "Value,MPN\nGenerated,2024-01-01\nCreated,2024-01-01\n"
+    csv_b = "Value,MPN\nGenerated,2025-02-02\nCreated,2024-01-01\n"
+    csv_c = "Value,MPN\nGenerated,2024-01-01\nCreated,2025-02-02\n"
+    for bad in (csv_b, csv_c):
+        p = tmp_path / "bom_pref.csv"
+        p.write_text(bad, encoding="utf-8")
+        assert C.compare_file(csv_a.encode(), str(p), "bom.csv", "/r", "/g") is not None
+
+    tsv_a = "Value\tMPN\nGenerated\t2024-01-01\n"
+    tsv_b = "Value\tMPN\nGenerated\t2025-02-02\n"
+    pt = tmp_path / "bom_pref.tsv"
+    pt.write_text(tsv_b, encoding="utf-8")
+    assert C.compare_file(tsv_a.encode(), str(pt), "bom.tsv", "/r", "/g") is not None
+
+    # Genuine generated timestamps across KiCad formats still normalize cleanly.
+    gbr_a = b"%TF.CreationDate,2024-01-01T10:00:00+00:00*%\nG04 Created 2024-01-01*\n"
+    gbr_b = b"%TF.CreationDate,2026-09-09T12:34:56+00:00*%\nG04 Created 2026-09-09*\n"
+    pg = tmp_path / "a.gbr"
+    pg.write_bytes(gbr_b)
+    assert C.compare_file(gbr_a, str(pg), "a.gbr", "/r", "/g") is None
+
+    xml_a = b"<export><design><date>2024-01-01T10:00:00Z</date></design></export>\n"
+    xml_b = b"<export><design><date>2026-09-09T12:00:00Z</date></design></export>\n"
+    px = tmp_path / "bom.xml"
+    px.write_bytes(xml_b)
+    assert C.compare_file(xml_a, str(px), "bom.xml", "/r", "/g") is None

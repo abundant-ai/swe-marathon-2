@@ -28,9 +28,12 @@ from ..contracts import CheckResult, EvaluationError, Test, VerificationContext
 
 AUTHOR_VALUE = "AdaLovelace"
 SUBJECT_VALUE = "HierarchicalPdfTest"
+OVERRIDE_AUTHOR_VALUE = "GraceHopper"
+OVERRIDE_SUBJECT_VALUE = "OverrideMetadataTest"
 ROOT_MPN_VALUE = "SN-K9-8842"
 SUB_MPN_VALUE = "SN-K9-9901"
 FOOTPRINT_VALUE = "Resistor_SMD:R_0603"
+NEUTRAL_OUTPUT_NAME = "schematic.pdf"
 
 PDF_SEMANTICS_FAMILY = "sch-pdf-semantics"
 MAX_PDF_BYTES = 16 << 20
@@ -256,12 +259,14 @@ class PdfSemanticsCase:
     expect_popups: bool
     expect_links: bool
     expect_metadata: bool
+    expected_author: str = AUTHOR_VALUE
+    expected_subject: str = SUBJECT_VALUE
 
 
 PDF_SEMANTICS_CASES: tuple[PdfSemanticsCase, ...] = (
     PdfSemanticsCase(
         record="pdf_semantics/default",
-        out_rel="default.pdf",
+        out_rel=NEUTRAL_OUTPUT_NAME,
         extra_flags=(),
         expect_popups=True,
         expect_links=True,
@@ -269,7 +274,7 @@ PDF_SEMANTICS_CASES: tuple[PdfSemanticsCase, ...] = (
     ),
     PdfSemanticsCase(
         record="pdf_semantics/exclude_property_popups",
-        out_rel="no_popups.pdf",
+        out_rel=NEUTRAL_OUTPUT_NAME,
         extra_flags=("--exclude-pdf-property-popups",),
         expect_popups=False,
         expect_links=True,
@@ -277,7 +282,7 @@ PDF_SEMANTICS_CASES: tuple[PdfSemanticsCase, ...] = (
     ),
     PdfSemanticsCase(
         record="pdf_semantics/exclude_hierarchical_links",
-        out_rel="no_links.pdf",
+        out_rel=NEUTRAL_OUTPUT_NAME,
         extra_flags=("--exclude-pdf-hierarchical-links",),
         expect_popups=True,
         expect_links=False,
@@ -285,11 +290,26 @@ PDF_SEMANTICS_CASES: tuple[PdfSemanticsCase, ...] = (
     ),
     PdfSemanticsCase(
         record="pdf_semantics/exclude_metadata",
-        out_rel="no_metadata.pdf",
+        out_rel=NEUTRAL_OUTPUT_NAME,
         extra_flags=("--exclude-pdf-metadata",),
         expect_popups=True,
         expect_links=True,
         expect_metadata=False,
+    ),
+    PdfSemanticsCase(
+        record="pdf_semantics/define_var_override",
+        out_rel=NEUTRAL_OUTPUT_NAME,
+        extra_flags=(
+            "-D",
+            f"AUTHOR={OVERRIDE_AUTHOR_VALUE}",
+            "-D",
+            f"SUBJECT={OVERRIDE_SUBJECT_VALUE}",
+        ),
+        expect_popups=True,
+        expect_links=True,
+        expect_metadata=True,
+        expected_author=OVERRIDE_AUTHOR_VALUE,
+        expected_subject=OVERRIDE_SUBJECT_VALUE,
     ),
 )
 
@@ -460,6 +480,32 @@ def _collect_named_dests(
     return dests
 
 
+_PDF_DEST_MIN_LEN = {
+    "/Fit": 2,
+    "/FitB": 2,
+    "/FitH": 3,
+    "/FitV": 3,
+    "/FitBH": 3,
+    "/FitBV": 3,
+    "/XYZ": 5,
+    "/FitR": 6,
+}
+
+
+def _valid_dest_params(
+    mode: str, params: list, objects: dict[tuple[int, int], object]
+) -> bool:
+    for p in params:
+        rp = _pdf_resolve(p, objects)
+        if rp is None:
+            if mode == "/FitR":
+                return False
+            continue
+        if isinstance(rp, bool) or not isinstance(rp, (int, float, Decimal)):
+            return False
+    return True
+
+
 def _resolve_dest_page(
     dest,
     objects: dict[tuple[int, int], object],
@@ -471,9 +517,6 @@ def _resolve_dest_page(
     if depth > 8 or dest is None:
         return None
     if isinstance(dest, M._PdfRef):
-        key = (dest.num, dest.gen)
-        if key in page_index:
-            return page_index[key]
         dest = _pdf_resolve(dest, objects)
     if isinstance(dest, bytes):
         name = _decode_pdf_bytes(dest)
@@ -496,11 +539,23 @@ def _resolve_dest_page(
         return _resolve_dest_page(
             dest.get("/D"), objects, page_index, page_count, named_dests, depth + 1
         )
-    if isinstance(dest, list) and dest:
+    if isinstance(dest, list) and len(dest) >= 2:
+        mode_obj = _pdf_resolve(dest[1], objects)
+        if not isinstance(mode_obj, M._PdfName):
+            return None
+        min_len = _PDF_DEST_MIN_LEN.get(mode_obj.value)
+        if min_len is None or len(dest) < min_len:
+            return None
+        if not _valid_dest_params(mode_obj.value, dest[2:min_len], objects):
+            return None
         first = dest[0]
         if isinstance(first, M._PdfRef):
             return page_index.get((first.num, first.gen))
-        if isinstance(first, int) and 0 <= first < page_count:
+        if (
+            isinstance(first, int)
+            and not isinstance(first, bool)
+            and 0 <= first < page_count
+        ):
             return first
     return None
 
@@ -587,11 +642,141 @@ def _clickable_norm_rect(
 
 _POPUP_CONTENT_KEYS = ("/Contents", "/RC", "/Popup")
 _WIDGET_DISPLAY_KEYS = ("/Contents", "/TU", "/Popup")
-_ACTION_KEYS = ("/A", "/AA", "/JS", "/Next")
-_JS_POPUP_CALL_RE = re.compile(
-    r"\b(?:app\.)?(?:popUpMenu(?:Ex)?|alert|execDialog)\s*\(",
-    re.IGNORECASE,
-)
+_AA_EVENT_KEYS = ("/U", "/D", "/E", "/X", "/Fo", "/Bl")
+_JS_DISPLAY_FUNCS = frozenset({"popupmenu", "popupmenuex", "alert", "execdialog"})
+
+
+def _collect_js_scripts(
+    adict: dict,
+    objects: dict[tuple[int, int], object],
+    stream_budget: list[int],
+) -> list[str]:
+    """Collect executable JavaScript code strings from `/A` and supported `/AA` activation
+    events (`/U`, `/D`, `/E`, `/X`, `/Fo`, `/Bl`), following `/Next` action chains."""
+    scripts: list[str] = []
+    queue: list[object] = []
+    if "/A" in adict:
+        queue.append(adict["/A"])
+    aa = _pdf_resolve(adict.get("/AA"), objects)
+    if isinstance(aa, dict):
+        for ek in _AA_EVENT_KEYS:
+            if ek in aa:
+                queue.append(aa[ek])
+    seen: set[int] = set()
+    budget = 64
+    while queue and budget > 0:
+        budget -= 1
+        act = _pdf_resolve(queue.pop(0), objects)
+        if isinstance(act, list):
+            queue.extend(act)
+            continue
+        if not isinstance(act, dict) or id(act) in seen:
+            continue
+        seen.add(id(act))
+        s_obj = _pdf_resolve(act.get("/S"), objects)
+        if isinstance(s_obj, M._PdfName) and s_obj.value == "/JavaScript":
+            js_val = _pdf_resolve(act.get("/JS"), objects)
+            if isinstance(js_val, bytes):
+                scripts.append(_decode_pdf_bytes(js_val))
+            elif isinstance(js_val, M._PdfStream) and stream_budget[0] > 0:
+                decoded, _ = M._pdf_decode_stream(
+                    js_val.info, js_val.data, objects, max_bytes=stream_budget[0]
+                )
+                stream_budget[0] -= len(decoded)
+                scripts.append(_decode_pdf_bytes(decoded))
+        if "/Next" in act:
+            queue.append(act["/Next"])
+    return scripts
+
+
+def _extract_js_display_payload(script: str) -> str:
+    """Strip JavaScript `//` and `/* ... */` comments (respecting string literals) and
+    return ONLY the string/argument payloads actually passed to a popup/display call
+    (`popUpMenu`, `popUpMenuEx`, `alert`, `execDialog`)."""
+    # Tokenize into ('code', text) or ('str', unescaped_text), discarding comments.
+    tokens: list[tuple[str, str]] = []
+    n = len(script)
+    i = 0
+    code_buf: list[str] = []
+
+    def _flush_code() -> None:
+        if code_buf:
+            tokens.append(("code", "".join(code_buf)))
+            code_buf.clear()
+
+    while i < n:
+        c = script[i]
+        if c == "/" and i + 1 < n and script[i + 1] == "/":
+            _flush_code()
+            nl = script.find("\n", i + 2)
+            i = n if nl == -1 else nl + 1
+            continue
+        if c == "/" and i + 1 < n and script[i + 1] == "*":
+            _flush_code()
+            end = script.find("*/", i + 2)
+            i = n if end == -1 else end + 2
+            continue
+        if c in ("'", '"', "`"):
+            _flush_code()
+            quote = c
+            i += 1
+            s_chars: list[str] = []
+            while i < n and script[i] != quote:
+                if script[i] == "\\" and i + 1 < n:
+                    s_chars.append(script[i + 1])
+                    i += 2
+                else:
+                    s_chars.append(script[i])
+                    i += 1
+            if i < n and script[i] == quote:
+                i += 1
+            tokens.append(("str", "".join(s_chars)))
+            continue
+        code_buf.append(c)
+        i += 1
+    _flush_code()
+
+    # Walk comment-free tokens to find display-call invocations and collect their argument strings.
+    payloads: list[str] = []
+    # Flatten into fine-grained scan units preserving string token boundaries.
+    units: list[tuple[str, str]] = []
+    for kind, val in tokens:
+        if kind == "str":
+            units.append(("str", val))
+        else:
+            for m in re.finditer(
+                r"[A-Za-z_$][A-Za-z0-9_$]*|[().]|[^\sA-Za-z0-9_$().]+", val
+            ):
+                units.append(("code", m.group(0)))
+
+    u_len = len(units)
+    idx = 0
+    while idx < u_len:
+        kind, val = units[idx]
+        if (
+            kind == "code"
+            and val.lower() in _JS_DISPLAY_FUNCS
+            and idx + 1 < u_len
+            and units[idx + 1] == ("code", "(")
+        ):
+            depth = 1
+            j = idx + 2
+            arg_strs: list[str] = []
+            while j < u_len and depth > 0:
+                uk, uv = units[j]
+                if uk == "code" and uv == "(":
+                    depth += 1
+                elif uk == "code" and uv == ")":
+                    depth -= 1
+                elif uk == "str" and uv.strip():
+                    arg_strs.append(uv.strip())
+                j += 1
+            if depth == 0 and arg_strs:
+                payloads.append("\n".join(arg_strs))
+            idx = j
+            continue
+        idx += 1
+    return "\n".join(payloads)
 
 
 def _extract_keys_text(
@@ -670,23 +855,6 @@ def _extract_keys_text(
     return "\n".join(parts)
 
 
-def _has_js_action(adict: dict, objects: dict[tuple[int, int], object]) -> bool:
-    for ak in ("/A", "/AA"):
-        act = _pdf_resolve(adict.get(ak), objects)
-        if not isinstance(act, dict):
-            continue
-        candidates = (
-            [act] if ak == "/A" else [_pdf_resolve(v, objects) for v in act.values()]
-        )
-        for cand in candidates:
-            if not isinstance(cand, dict):
-                continue
-            s_obj = cand.get("/S")
-            if isinstance(s_obj, M._PdfName) and s_obj.value == "/JavaScript":
-                return True
-    return False
-
-
 def _extract_interactive_popup_text(
     adict: dict,
     subtype: str,
@@ -694,17 +862,20 @@ def _extract_interactive_popup_text(
     stream_budget: list[int],
 ) -> str | None:
     """Extract interactive property-popup content from a functioning PDF popup annotation.
-    Rejects static `/FreeText`, `/NM`-only identifiers, and inert JavaScript without an
-    actual popup display call."""
+    Rejects static `/FreeText`, `/NM`-only identifiers, and commented-out or unrelated JS."""
     if subtype == "/FreeText":
         return None
     if subtype in ("/Text", "/Popup") or "/Popup" in adict:
         txt = _extract_keys_text(adict, _POPUP_CONTENT_KEYS, objects, stream_budget)
         return txt if txt else None
-    if subtype in ("/Link", "/Widget") and _has_js_action(adict, objects):
-        js_txt = _extract_keys_text(adict, _ACTION_KEYS, objects, stream_budget)
-        if js_txt and _JS_POPUP_CALL_RE.search(js_txt):
-            return js_txt
+    if subtype in ("/Link", "/Widget"):
+        scripts = _collect_js_scripts(adict, objects, stream_budget)
+        if scripts:
+            js_payloads = [
+                p for sc in scripts if (p := _extract_js_display_payload(sc))
+            ]
+            if js_payloads:
+                return "\n".join(js_payloads)
     if subtype == "/Widget":
         txt = _extract_keys_text(
             adict,
@@ -859,17 +1030,24 @@ def verify_pdf_semantics_info(
         return f"expected 2 PDF pages, got {info.page_count}"
 
     # 1. Document metadata (AUTHOR / SUBJECT variables)
-    has_author = AUTHOR_VALUE in info.author
-    has_subject = SUBJECT_VALUE in info.subject
+    exp_author = case.expected_author
+    exp_subject = case.expected_subject
+    has_author = exp_author in info.author
+    has_subject = exp_subject in info.subject
     if case.expect_metadata:
         if not has_author:
-            return f"PDF Author metadata missing {AUTHOR_VALUE!r} (got {info.author!r})"
+            return f"PDF Author metadata missing {exp_author!r} (got {info.author!r})"
         if not has_subject:
             return (
-                f"PDF Subject metadata missing {SUBJECT_VALUE!r} (got {info.subject!r})"
+                f"PDF Subject metadata missing {exp_subject!r} (got {info.subject!r})"
             )
     else:
-        if has_author or has_subject:
+        if (
+            AUTHOR_VALUE in info.author
+            or SUBJECT_VALUE in info.subject
+            or OVERRIDE_AUTHOR_VALUE in info.author
+            or OVERRIDE_SUBJECT_VALUE in info.subject
+        ):
             return (
                 f"--exclude-pdf-metadata did not suppress Author/Subject metadata "
                 f"(got Author={info.author!r}, Subject={info.subject!r})"
@@ -1234,10 +1412,6 @@ def test_pdf_semantics(
             "sch",
             "export",
             "pdf",
-            "-D",
-            f"AUTHOR={AUTHOR_VALUE}",
-            "-D",
-            f"SUBJECT={SUBJECT_VALUE}",
             *case.extra_flags,
             "-o",
             case.out_rel,

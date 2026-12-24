@@ -1002,7 +1002,9 @@ def _text(
     except UnicodeDecodeError:
         return None
     return canonical(
-        rel, normalise(t, root, home, is_stream=False), shared_ids=shared_ids
+        rel,
+        normalise(t, root, home, is_stream=False, ext=_ext(rel)),
+        shared_ids=shared_ids,
     )
 
 
@@ -1028,8 +1030,9 @@ def _compare_bytes(
         gdec = gb.decode("utf-8")
     except UnicodeDecodeError:
         return "not text"
-    enorm = normalise(edec, exp_root, exp_home, is_stream=False)
-    gnorm = normalise(gdec, got_root, got_home, is_stream=False)
+    ext = _ext(rel)
+    enorm = normalise(edec, exp_root, exp_home, is_stream=False, ext=ext)
+    gnorm = normalise(gdec, got_root, got_home, is_stream=False, ext=ext)
     if enorm.lstrip().startswith("{"):
         try:
             ej_raw = json.loads(enorm)
@@ -2268,15 +2271,17 @@ def compare_invariant_file(
         return err
     if expected == gb and exp_ids is None and got_ids is None:
         return None
+    ext = _ext(rel)
     try:
-        et = normalise(expected.decode("utf-8"), exp_root, exp_home, is_stream=False)
+        et = normalise(
+            expected.decode("utf-8"), exp_root, exp_home, is_stream=False, ext=ext
+        )
     except UnicodeDecodeError:
         return None if expected == gb else "content differs"
     try:
-        gt = normalise(gb.decode("utf-8"), got_root, got_home, is_stream=False)
+        gt = normalise(gb.decode("utf-8"), got_root, got_home, is_stream=False, ext=ext)
     except UnicodeDecodeError:
         return "not text"
-    ext = _ext(rel)
     if ext == ".kicad_pcb" or et.lstrip().startswith("(kicad_pcb"):
         return compare_board_invariants(et, gt, exp_ids=exp_ids, got_ids=got_ids)
     if ext == ".json":
