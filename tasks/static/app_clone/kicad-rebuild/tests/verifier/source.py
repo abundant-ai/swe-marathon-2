@@ -774,7 +774,7 @@ def _check_empty_zip_dir_stream(
                 and not unused
             )
             return valid, unused
-    except Exception:
+    except Exception:  # noqa: BLE001 - malformed compressed stream returns False
         return False, b""
     return False, b""
 

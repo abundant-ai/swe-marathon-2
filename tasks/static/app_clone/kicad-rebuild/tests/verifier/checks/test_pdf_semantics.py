@@ -4,6 +4,7 @@ plus each corresponding `--exclude-pdf-*` CLI flag alongside page appearance."""
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import os
@@ -25,6 +26,27 @@ from .. import models as M
 from .. import recorded as R
 from .. import render as REN
 from ..contracts import CheckResult, EvaluationError, Test, VerificationContext
+
+_FIXTURES_DIR = Path(__file__).resolve().parent.parent / "fixtures"
+_PDF_REF_PAGE_FILES = (
+    _FIXTURES_DIR / "pdf_semantics_page1.png",
+    _FIXTURES_DIR / "pdf_semantics_page2.png",
+)
+
+
+@functools.lru_cache(maxsize=1)
+def _load_pdf_reference_pages() -> tuple[np.ndarray, ...]:
+    """Load the KiCad-rendered reference pages for the 2-sheet schematic PDF fixture."""
+    pages: list[np.ndarray] = []
+    for path in _PDF_REF_PAGE_FILES:
+        try:
+            pages.append(REN.load_png(path.read_bytes()))
+        except Exception as exc:
+            raise EvaluationError(
+                f"schematic PDF reference fixture {path.name} unreadable: {exc}"
+            ) from exc
+    return tuple(pages)
+
 
 AUTHOR_VALUE = "AdaLovelace"
 SUBJECT_VALUE = "HierarchicalPdfTest"
@@ -689,11 +711,9 @@ def _collect_js_scripts(
     return scripts
 
 
-def _extract_js_display_payload(script: str) -> str:
-    """Strip JavaScript `//` and `/* ... */` comments (respecting string literals) and
-    return ONLY the string/argument payloads actually passed to a popup/display call
-    (`popUpMenu`, `popUpMenuEx`, `alert`, `execDialog`)."""
-    # Tokenize into ('code', text) or ('str', unescaped_text), discarding comments.
+def _tokenize_js(script: str) -> list[tuple[str, str]]:
+    """Tokenize JavaScript into `('code', token)` and `('str', unescaped_text)` units
+    while stripping `//` and `/* ... */` comments outside string literals."""
     tokens: list[tuple[str, str]] = []
     n = len(script)
     i = 0
@@ -736,31 +756,157 @@ def _extract_js_display_payload(script: str) -> str:
         i += 1
     _flush_code()
 
-    # Walk comment-free tokens to find display-call invocations and collect their argument strings.
-    payloads: list[str] = []
-    # Flatten into fine-grained scan units preserving string token boundaries.
     units: list[tuple[str, str]] = []
     for kind, val in tokens:
         if kind == "str":
             units.append(("str", val))
         else:
             for m in re.finditer(
-                r"[A-Za-z_$][A-Za-z0-9_$]*|[().]|[^\sA-Za-z0-9_$().]+", val
+                r"[A-Za-z_$][A-Za-z0-9_$]*|[(){}.]|[^\sA-Za-z0-9_$(){}.]+", val
             ):
                 units.append(("code", m.group(0)))
+    return units
 
+
+def _collect_doc_js_display_funcs(
+    root: dict,
+    objects: dict[tuple[int, int], object],
+    stream_budget: list[int],
+) -> frozenset[str]:
+    """Inspect document-level `/Names /JavaScript` scripts and return the set of display
+    function names (lowercase): built-in `_JS_DISPLAY_FUNCS` plus any document helper
+    functions (such as KiCad 10's `ShM`) whose comment-free body invokes a display function
+    directly or via `.apply`/`.call`."""
+    scripts: list[str] = []
+    names_dict = _pdf_resolve(root.get("/Names"), objects)
+    if isinstance(names_dict, dict):
+        js_tree = _pdf_resolve(names_dict.get("/JavaScript"), objects)
+        seen: set[int] = set()
+        stack: list[object] = [js_tree] if isinstance(js_tree, dict) else []
+        budget = 4096
+        while stack and budget > 0:
+            node = stack.pop()
+            budget -= 1
+            if not isinstance(node, dict) or id(node) in seen:
+                continue
+            seen.add(id(node))
+            arr = _pdf_resolve(node.get("/Names"), objects)
+            if isinstance(arr, list):
+                for i in range(0, len(arr) - 1, 2):
+                    val = _pdf_resolve(arr[i + 1], objects)
+                    if isinstance(val, dict):
+                        js_val = _pdf_resolve(val.get("/JS"), objects)
+                    else:
+                        js_val = val
+                    if isinstance(js_val, bytes):
+                        scripts.append(_decode_pdf_bytes(js_val))
+                    elif isinstance(js_val, M._PdfStream) and stream_budget[0] > 0:
+                        decoded, _ = M._pdf_decode_stream(
+                            js_val.info,
+                            js_val.data,
+                            objects,
+                            max_bytes=stream_budget[0],
+                        )
+                        stream_budget[0] -= len(decoded)
+                        scripts.append(_decode_pdf_bytes(decoded))
+            kids = _pdf_resolve(node.get("/Kids"), objects)
+            if isinstance(kids, list):
+                for kid in kids:
+                    resolved = _pdf_resolve(kid, objects)
+                    if isinstance(resolved, dict):
+                        stack.append(resolved)
+
+    func_calls: dict[str, set[str]] = {}
+    for sc in scripts:
+        units = _tokenize_js(sc)
+        u_len = len(units)
+        idx = 0
+        while idx < u_len:
+            if (
+                units[idx] == ("code", "function")
+                and idx + 2 < u_len
+                and units[idx + 1][0] == "code"
+                and re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", units[idx + 1][1])
+                and units[idx + 2] == ("code", "(")
+            ):
+                fname = units[idx + 1][1].lower()
+                j = idx + 3
+                pdepth = 1
+                while j < u_len and pdepth > 0:
+                    if units[j] == ("code", "("):
+                        pdepth += 1
+                    elif units[j] == ("code", ")"):
+                        pdepth -= 1
+                    j += 1
+                if pdepth == 0 and j < u_len and units[j] == ("code", "{"):
+                    bdepth = 1
+                    k = j + 1
+                    called: set[str] = func_calls.setdefault(fname, set())
+                    while k < u_len and bdepth > 0:
+                        uk, uv = units[k]
+                        if uk == "code" and uv == "{":
+                            bdepth += 1
+                        elif uk == "code" and uv == "}":
+                            bdepth -= 1
+                        elif (
+                            uk == "code"
+                            and re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", uv)
+                            and (
+                                (k + 1 < u_len and units[k + 1] == ("code", "("))
+                                or (
+                                    k + 3 < u_len
+                                    and units[k + 1] == ("code", ".")
+                                    and units[k + 2][0] == "code"
+                                    and units[k + 2][1].lower() in ("apply", "call")
+                                    and units[k + 3] == ("code", "(")
+                                )
+                            )
+                        ):
+                            called.add(uv.lower())
+                        k += 1
+                    idx = k
+                    continue
+            idx += 1
+
+    display_funcs: set[str] = set(_JS_DISPLAY_FUNCS)
+    changed = True
+    while changed:
+        changed = False
+        for fname, called in func_calls.items():
+            if fname not in display_funcs and (called & display_funcs):
+                display_funcs.add(fname)
+                changed = True
+    return frozenset(display_funcs)
+
+
+def _extract_js_display_payload(
+    script: str, display_funcs: frozenset[str] = _JS_DISPLAY_FUNCS
+) -> str:
+    """Strip JavaScript `//` and `/* ... */` comments (respecting string literals) and
+    return ONLY the string/argument payloads actually passed to a popup/display call
+    (`popUpMenu`, `popUpMenuEx`, `alert`, `execDialog`, or a document-level wrapper
+    calling one of them, including via `.apply`/`.call`)."""
+    units = _tokenize_js(script)
+    payloads: list[str] = []
     u_len = len(units)
     idx = 0
     while idx < u_len:
         kind, val = units[idx]
-        if (
-            kind == "code"
-            and val.lower() in _JS_DISPLAY_FUNCS
-            and idx + 1 < u_len
-            and units[idx + 1] == ("code", "(")
-        ):
+        arg_start = -1
+        if kind == "code" and val.lower() in display_funcs:
+            if idx + 1 < u_len and units[idx + 1] == ("code", "("):
+                arg_start = idx + 2
+            elif (
+                idx + 3 < u_len
+                and units[idx + 1] == ("code", ".")
+                and units[idx + 2][0] == "code"
+                and units[idx + 2][1].lower() in ("apply", "call")
+                and units[idx + 3] == ("code", "(")
+            ):
+                arg_start = idx + 4
+        if arg_start >= 0:
             depth = 1
-            j = idx + 2
+            j = arg_start
             arg_strs: list[str] = []
             while j < u_len and depth > 0:
                 uk, uv = units[j]
@@ -860,6 +1006,7 @@ def _extract_interactive_popup_text(
     subtype: str,
     objects: dict[tuple[int, int], object],
     stream_budget: list[int],
+    display_funcs: frozenset[str] = _JS_DISPLAY_FUNCS,
 ) -> str | None:
     """Extract interactive property-popup content from a functioning PDF popup annotation.
     Rejects static `/FreeText`, `/NM`-only identifiers, and commented-out or unrelated JS."""
@@ -872,7 +1019,9 @@ def _extract_interactive_popup_text(
         scripts = _collect_js_scripts(adict, objects, stream_budget)
         if scripts:
             js_payloads = [
-                p for sc in scripts if (p := _extract_js_display_payload(sc))
+                p
+                for sc in scripts
+                if (p := _extract_js_display_payload(sc, display_funcs))
             ]
             if js_payloads:
                 return "\n".join(js_payloads)
@@ -935,6 +1084,7 @@ def inspect_schematic_pdf(data: bytes) -> PdfSemanticsInfo:
                     subject = _XML_TAG_RE.sub(" ", ms.group(1)).strip()
 
     # 2. Extract page-to-page hierarchical links and interactive popup annotations.
+    display_funcs = _collect_doc_js_display_funcs(root, objects, stream_budget)
     page_links: set[tuple[int, int]] = set()
     link_annots: list[tuple[int, int, tuple[float, float, float, float] | None]] = []
     popup_annots: list[
@@ -990,7 +1140,7 @@ def inspect_schematic_pdf(data: bytes) -> PdfSemanticsInfo:
                     continue
 
             text = _extract_interactive_popup_text(
-                adict, subtype, objects, stream_budget
+                adict, subtype, objects, stream_budget, display_funcs=display_funcs
             )
             if text is not None:
                 popup_annots.append((pidx, subtype, text, norm_rect))
@@ -1197,6 +1347,7 @@ def _run_candidate_export(
 
         rc: int | None = None
         timed_out = False
+        leftover_procs = False
         stderr_tail = ""
         try:
             _, err_b, _, _ = R._communicate_bounded(
@@ -1207,6 +1358,10 @@ def _run_candidate_export(
         except subprocess.TimeoutExpired:
             timed_out = True
         finally:
+            if not timed_out and uid is not None and os.geteuid() == 0:
+                p.wait()
+                if R.detect_leftover_user_procs(uid):
+                    leftover_procs = True
             try:
                 os.killpg(p.pid, signal.SIGKILL)
             except ProcessLookupError:
@@ -1221,6 +1376,8 @@ def _run_candidate_export(
 
         if timed_out:
             return None, True, "timed out", None
+        if leftover_procs:
+            return rc, False, "background process left running", None
         if rc != 0:
             return (
                 rc,
@@ -1313,77 +1470,20 @@ def _check_schematic_page_image(img: np.ndarray, page_no: int) -> str | None:
 def _check_rendered_appearance(
     pdf_bytes: bytes,
     case: PdfSemanticsCase,
-    default_imgs: list[np.ndarray] | None,
     work_parent: Path,
-) -> tuple[str | None, list[np.ndarray] | None]:
-    """Verify A4 landscape schematic geometry, localized drawn fixture elements on both
-    pages (works identically for stroke and TrueType fonts without text extraction),
-    distinct root/subsheet pages, and visual parity against the default PDF."""
-    if case.record != "pdf_semantics/default" and default_imgs is None:
-        return (
-            "default schematic PDF failed to render; cannot verify variant appearance",
-            None,
-        )
+    ref_pages: list[np.ndarray] | tuple[np.ndarray, ...] | None = None,
+) -> str | None:
+    """Compare each rendered schematic PDF page independently against the KiCad-rendered
+    reference pages for this exact fixture using `render.compare_pages`."""
+    expected_pages = (
+        list(_load_pdf_reference_pages()) if ref_pages is None else list(ref_pages)
+    )
     tmp_dir = tempfile.mkdtemp(prefix="pdfren_", dir=work_parent)
     try:
         pdf_path = os.path.join(tmp_dir, "out.pdf")
         with open(pdf_path, "wb") as f:
             f.write(pdf_bytes)
-        try:
-            imgs = REN.pages(pdf_path, "pdf", expected_pages=2)
-        except EvaluationError:
-            raise
-        except Exception as e:  # noqa: BLE001
-            return f"PDF could not be rendered: {e}", None
-
-        for idx, img in enumerate(imgs, 1):
-            img_err = _check_schematic_page_image(img, idx)
-            if img_err:
-                return img_err, None
-
-        # Root and subsheet must not render to identical pages.
-        if imgs[0].shape == imgs[1].shape:
-            pdiff = int(
-                (
-                    np.abs(imgs[0].astype(np.int16) - imgs[1].astype(np.int16)).max(
-                        axis=-1
-                    )
-                    >= 32
-                ).sum()
-            )
-            if pdiff < MIN_PAGE_DIFF_PIXELS:
-                return "rendered pages 1 and 2 are visually identical", None
-
-        if default_imgs is None:
-            return None, imgs
-
-        if not case.expect_metadata:
-            for idx, (ref_img, got_img) in enumerate(zip(default_imgs, imgs), 1):
-                diff = REN.compare_images(ref_img, got_img, page=idx)
-                if diff:
-                    return (
-                        f"rendered appearance changed with --exclude-pdf-metadata: {diff}",
-                        None,
-                    )
-            return None, imgs
-
-        for idx, (ref_img, got_img) in enumerate(zip(default_imgs, imgs), 1):
-            if ref_img.shape != got_img.shape:
-                msg = (
-                    f"page {idx} size changed ({ref_img.shape[1]}x{ref_img.shape[0]} "
-                    f"vs {got_img.shape[1]}x{got_img.shape[0]})"
-                )
-                return msg, None
-            mae = float(
-                np.abs(ref_img.astype(np.float32) - got_img.astype(np.float32)).mean()
-            )
-            if mae > MAX_VARIANT_MAE:
-                msg = (
-                    f"page {idx} visual appearance diverged from default "
-                    f"(MAE {mae:.2f} > {MAX_VARIANT_MAE:.2f})"
-                )
-                return msg, None
-        return None, imgs
+        return REN.compare_pages(expected_pages, pdf_path, "pdf")
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -1392,12 +1492,13 @@ def test_pdf_semantics(
     context: VerificationContext, *, check_render: bool = True
 ) -> CheckResult:
     """Run the 2-sheet hierarchical schematic PDF export with default options and each
-    `--exclude-pdf-*` flag, checking parsed PDF semantics and rendered appearance."""
+    `--exclude-pdf-*` / `-D` variant, independently verifying parsed PDF semantics and
+    rendered appearance against the KiCad reference pages."""
     program = str(context.app / "bin" / "kicad-cli")
     uid = context.uid if os.geteuid() == 0 else None
     gid = context.gid if os.geteuid() == 0 else None
 
-    default_imgs: list[np.ndarray] | None = None
+    ref_pages = _load_pdf_reference_pages() if check_render else None
     passed_cases = 0
 
     for case in PDF_SEMANTICS_CASES:
@@ -1430,11 +1531,9 @@ def test_pdf_semantics(
 
         ren_err: str | None = None
         if check_render:
-            ren_err, imgs = _check_rendered_appearance(
-                pdf_bytes, case, default_imgs, context.work
+            ren_err = _check_rendered_appearance(
+                pdf_bytes, case, context.work, ref_pages=ref_pages
             )
-            if case.record == "pdf_semantics/default" and ren_err is None:
-                default_imgs = imgs
 
         out = {
             "exit": (True, ""),

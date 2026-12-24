@@ -5,6 +5,7 @@ from __future__ import annotations
 from .checks.test_build import test_build
 from .checks.test_pdf_semantics import PDF_SEMANTICS_TESTS, test_pdf_semantics
 from .checks.test_recorded_runs import family_scores, test_recorded_runs
+from .checks.test_svg_alpha import SVG_ALPHA_TESTS, test_svg_alpha
 from .contracts import CheckResult, VerificationContext, VerificationResult
 
 # (requirement, check, prerequisites)
@@ -12,7 +13,12 @@ CHECKS = (
     ("build", test_build, ()),
     ("recorded_runs", test_recorded_runs, ("build",)),
     ("pdf_semantics", test_pdf_semantics, ("build",)),
+    ("svg_alpha", test_svg_alpha, ("build",)),
 )
+EXTRA_TESTS = {
+    "pdf_semantics": PDF_SEMANTICS_TESTS,
+    "svg_alpha": SVG_ALPHA_TESTS,
+}
 ALMOST = 0.95
 
 
@@ -33,7 +39,8 @@ def verify(context: VerificationContext) -> VerificationResult:
             if unmet
             else function(context)
         )
-    fam = family_scores((*context.tests, *PDF_SEMANTICS_TESTS), context.outcomes)
+    extra_tests = tuple(t for name, _, _ in CHECKS for t in EXTRA_TESTS.get(name, ()))
+    fam = family_scores((*context.tests, *extra_tests), context.outcomes)
     shares = [p / n for p, n in fam.values() if n]
     raw_score = sum(shares) / len(shares) if shares else 0.0
     passed = sum(p for p, _ in fam.values())

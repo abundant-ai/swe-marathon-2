@@ -132,10 +132,9 @@ def _statements(section: str) -> list[str] | None:
     return out
 
 
-def step_graph(text: str) -> tuple[str, collections.Counter] | None:
-    """(normalised header, multiset of entity hashes) of a STEP file; None if it is not one.
-    An entity's hash covers its own text with every reference replaced by the referred
-    entity's hash, so two files match when their entity graphs are the same."""
+def _parse_step(text: str) -> tuple[str, dict[str, str]] | None:
+    """Parse a STEP file into `(normalised_header, {entity_id: normalised_body})`, or None
+    if it is not a valid ISO-10303-21 STEP file."""
     cleaned = _strip_step_comments(text)
     if cleaned is None:
         return None
@@ -164,6 +163,17 @@ def step_graph(text: str) -> tuple[str, collections.Counter] | None:
         if not k or k.group(1) in body:  # not an entity, or one defined twice
             return None
         body[k.group(1)] = _normalise_step_ws(k.group(2))
+    return header, body
+
+
+def step_graph(text: str) -> tuple[str, collections.Counter] | None:
+    """(normalised header, multiset of entity hashes) of a STEP file; None if it is not one.
+    An entity's hash covers its own text with every reference replaced by the referred
+    entity's hash."""
+    parsed = _parse_step(text)
+    if parsed is None:
+        return None
+    header, body = parsed
     refs = {n: _REF.findall(_STR.sub("''", t)) for n, t in body.items()}
     memo: dict[str, str] = {}
     on_path: set[str] = set()
@@ -208,19 +218,314 @@ def step_graph(text: str) -> tuple[str, collections.Counter] | None:
     return header, collections.Counter(memo.values())
 
 
+_STEP_ISO_MAX_STEPS = 50_000
+
+
+def _step_indexed_graph(
+    body: dict[str, str],
+) -> tuple[
+    list[str],
+    list[tuple[int | None, ...]],
+    list[list[tuple[int, int]]],
+    list[tuple[int, ...]],
+]:
+    """Convert a parsed STEP entity map into compact integer-indexed structures:
+    `(skeletons, out_refs, in_refs, intra_ref_patterns)` preserving exact ordered
+    reference slots, self/repeated reference sharing, and missing-ref positions."""
+    id_to_idx = {nid: idx for idx, nid in enumerate(body)}
+    n = len(body)
+    skels: list[str] = [""] * n
+    out_refs: list[tuple[int | None, ...]] = [()] * n
+    in_refs: list[list[tuple[int, int]]] = [[] for _ in range(n)]
+    intra_pats: list[tuple[int, ...]] = [()] * n
+    for nid, idx in id_to_idx.items():
+        raw = body[nid]
+        parts = _STR.split(raw)
+        strings = _STR.findall(raw)
+        skel_parts: list[str] = []
+        refs: list[int | None] = []
+        for pi, p in enumerate(parts):
+
+            def _rep(m: re.Match[str], _refs: list[int | None] = refs) -> str:
+                target = id_to_idx.get(m.group(1))
+                _refs.append(target)
+                return "#?" if target is not None else "#<missing>"
+
+            skel_parts.append(_REF.sub(_rep, p))
+            if pi < len(strings):
+                skel_parts.append(strings[pi])
+        skels[idx] = "".join(skel_parts)
+        out_t = tuple(refs)
+        out_refs[idx] = out_t
+        first_seen: dict[int, int] = {}
+        pat: list[int] = []
+        for slot, target in enumerate(out_t):
+            if target is None:
+                pat.append(-1)
+            else:
+                in_refs[target].append((idx, slot))
+                pat.append(first_seen.setdefault(target, slot))
+        intra_pats[idx] = tuple(pat)
+    return skels, out_refs, in_refs, intra_pats
+
+
+def _step_graphs_isomorphic(ebody: dict[str, str], gbody: dict[str, str]) -> str | None:
+    """Verify a consistent 1-to-1 entity bijection between two STEP DATA sections,
+    preserving entity templates, ordered references, sharing, and multiplicity.
+    Uses bidirectional 1-WL color refinement followed by iterative forward-checking
+    backtracking on any remaining symmetric color classes."""
+    n = len(ebody)
+    if n != len(gbody):
+        return f"STEP entities differ: {n} expected, got {len(gbody)}"
+    if n == 0:
+        return None
+
+    e_skel, e_out, e_in, e_intra = _step_indexed_graph(ebody)
+    g_skel, g_out, g_in, g_intra = _step_indexed_graph(gbody)
+
+    # Round 0 colors: exact skeleton + intra-entity sharing pattern + out-degree + in-degree.
+    color_ids: dict[object, int] = {}
+
+    def _cid(key: object) -> int:
+        c = color_ids.get(key)
+        if c is None:
+            c = len(color_ids)
+            color_ids[key] = c
+        return c
+
+    e_col = [
+        _cid((e_skel[u], e_intra[u], len(e_out[u]), len(e_in[u]))) for u in range(n)
+    ]
+    g_col = [
+        _cid((g_skel[v], g_intra[v], len(g_out[v]), len(g_in[v]))) for v in range(n)
+    ]
+    ec = collections.Counter(e_col)
+    gc = collections.Counter(g_col)
+    if ec != gc:
+        missing = sum((ec - gc).values())
+        extra = sum((gc - ec).values())
+        return f"STEP entities differ: {missing} of {n} expected not found, {extra} unexpected"
+
+    # Bidirectional 1-WL color refinement (ordered outgoing colors + incoming (color, slot) multiset).
+    prev_classes = len(ec)
+    for _ in range(min(n, 64)):
+        next_ids: dict[object, int] = {}
+
+        def _ncid(key: object, _ids: dict[object, int] = next_ids) -> int:
+            c = _ids.get(key)
+            if c is None:
+                c = len(_ids)
+                _ids[key] = c
+            return c
+
+        e_next = [
+            _ncid(
+                (
+                    e_col[u],
+                    tuple(e_col[r] if r is not None else -1 for r in e_out[u]),
+                    tuple(
+                        sorted(
+                            collections.Counter(
+                                (e_col[src], slot) for src, slot in e_in[u]
+                            ).items()
+                        )
+                    ),
+                )
+            )
+            for u in range(n)
+        ]
+        g_next = [
+            _ncid(
+                (
+                    g_col[v],
+                    tuple(g_col[r] if r is not None else -1 for r in g_out[v]),
+                    tuple(
+                        sorted(
+                            collections.Counter(
+                                (g_col[src], slot) for src, slot in g_in[v]
+                            ).items()
+                        )
+                    ),
+                )
+            )
+            for v in range(n)
+        ]
+        ec = collections.Counter(e_next)
+        gc = collections.Counter(g_next)
+        if ec != gc:
+            missing = sum((ec - gc).values())
+            extra = sum((gc - ec).values())
+            return f"STEP entities differ: {missing} of {n} expected not found, {extra} unexpected"
+        e_col, g_col = e_next, g_next
+        if len(ec) == prev_classes:
+            break
+        prev_classes = len(ec)
+
+    e_by_col: dict[int, list[int]] = collections.defaultdict(list)
+    g_by_col: dict[int, list[int]] = collections.defaultdict(list)
+    for u, c in enumerate(e_col):
+        e_by_col[c].append(u)
+    for v, c in enumerate(g_col):
+        g_by_col[c].append(v)
+
+    phi = [-1] * n
+    inv = [-1] * n
+    trail: list[tuple[int, int]] = []
+
+    def _assign_and_propagate(u0: int, v0: int) -> bool:
+        q = collections.deque([(u0, v0)])
+        while q:
+            a, b = q.popleft()
+            if phi[a] != -1:
+                if phi[a] != b:
+                    return False
+                continue
+            if inv[b] != -1 or e_col[a] != g_col[b]:
+                return False
+            phi[a] = b
+            inv[b] = a
+            trail.append((a, b))
+            # Ordered outgoing references are uniquely forced.
+            for ea, gb in zip(e_out[a], g_out[b]):
+                if (ea is None) != (gb is None):
+                    return False
+                if ea is None:
+                    continue
+                if phi[ea] != -1:
+                    if phi[ea] != gb:
+                        return False
+                else:
+                    q.append((ea, gb))
+            # Already-assigned predecessors must point to the matching target.
+            for src_e, slot in e_in[a]:
+                ps = phi[src_e]
+                if ps != -1 and g_out[ps][slot] != b:
+                    return False
+            for src_g, slot in g_in[b]:
+                isrc = inv[src_g]
+                if isrc != -1 and e_out[isrc][slot] != a:
+                    return False
+        return True
+
+    def _undo(mark: int) -> None:
+        while len(trail) > mark:
+            a, b = trail.pop()
+            phi[a] = -1
+            inv[b] = -1
+
+    # Fix every singleton color class first (resolves almost all entities in O(N)).
+    for c, us in e_by_col.items():
+        if len(us) == 1 and not _assign_and_propagate(us[0], g_by_col[c][0]):
+            return "STEP entity reference topology differs"
+
+    if len(trail) < n:
+        ambiguous_colors = sorted(
+            (c for c, us in e_by_col.items() if len(us) > 1),
+            key=lambda c: len(e_by_col[c]),
+        )
+
+        def _pick_next() -> tuple[int, list[int]] | None:
+            best_u = -1
+            best_cands: list[int] | None = None
+            for c in ambiguous_colors:
+                for u in e_by_col[c]:
+                    if phi[u] != -1:
+                        continue
+                    # Intersect unassigned nodes in g_by_col[c] with constraints from any
+                    # already-assigned outgoing target of `u`.
+                    cands: list[int] | None = None
+                    for slot, ea in enumerate(e_out[u]):
+                        if ea is not None and phi[ea] != -1:
+                            target_g = phi[ea]
+                            allowed = {
+                                src_g
+                                for src_g, s in g_in[target_g]
+                                if s == slot and inv[src_g] == -1 and g_col[src_g] == c
+                            }
+                            if cands is None:
+                                cands = sorted(allowed)
+                            else:
+                                cands = [v for v in cands if v in allowed]
+                            if not cands:
+                                return u, []
+                    if cands is None:
+                        cands = [v for v in g_by_col[c] if inv[v] == -1]
+                    if best_cands is None or len(cands) < len(best_cands):
+                        best_u = u
+                        best_cands = cands
+                        if len(best_cands) <= 1:
+                            return best_u, best_cands
+            if best_u == -1 or best_cands is None:
+                return None
+            return best_u, best_cands
+
+        # Iterative backtracking search over remaining symmetric classes.
+        stack: list[tuple[int, list[int], int, int]] = []
+        steps = 0
+        while len(trail) < n:
+            nxt = _pick_next()
+            if nxt is None:
+                break
+            u, cands = nxt
+            matched = False
+            mark = len(trail)
+            for idx, v in enumerate(cands):
+                steps += 1
+                if steps > _STEP_ISO_MAX_STEPS:
+                    return "STEP entity reference topology differs"
+                if _assign_and_propagate(u, v):
+                    stack.append((u, cands, idx + 1, mark))
+                    matched = True
+                    break
+                _undo(mark)
+            if matched:
+                continue
+            # Backtrack iteratively.
+            while stack:
+                pu, pcands, pnext, pmark = stack.pop()
+                _undo(pmark)
+                found_alt = False
+                for idx in range(pnext, len(pcands)):
+                    steps += 1
+                    if steps > _STEP_ISO_MAX_STEPS:
+                        return "STEP entity reference topology differs"
+                    if _assign_and_propagate(pu, pcands[idx]):
+                        stack.append((pu, pcands, idx + 1, pmark))
+                        found_alt = True
+                        break
+                    _undo(pmark)
+                if found_alt:
+                    break
+            else:
+                return "STEP entity reference topology differs"
+
+    # Final O(V + E) verification of the complete bijection.
+    if len(trail) != n:
+        return "STEP entity reference topology differs"
+    for u in range(n):
+        v = phi[u]
+        if v < 0 or e_skel[u] != g_skel[v]:
+            return "STEP entity reference topology differs"
+        eo, go = e_out[u], g_out[v]
+        if len(eo) != len(go):
+            return "STEP entity reference topology differs"
+        for ea, gb in zip(eo, go):
+            if (ea is None) != (gb is None):
+                return "STEP entity reference topology differs"
+            if ea is not None and phi[ea] != gb:
+                return "STEP entity reference topology differs"
+    return None
+
+
 def compare_step(expected: str, got: str) -> str | None:
-    e, g = step_graph(expected), step_graph(got)
+    e, g = _parse_step(expected), _parse_step(got)
     if g is None:
         return "not a STEP file"
     if e is None:
         return "content differs"
     if e[0] != g[0]:
         return "STEP header differs"
-    if e[1] != g[1]:
-        missing = sum((e[1] - g[1]).values())
-        extra = sum((g[1] - e[1]).values())
-        return f"STEP entities differ: {missing} of {sum(e[1].values())} expected not found, {extra} unexpected"
-    return None
+    return _step_graphs_isomorphic(e[1], g[1])
 
 
 MAX_DECOMPRESSED_BYTES = 256 << 20  # 256 MiB cap on decoded streams and gzip payloads
@@ -540,6 +845,16 @@ def compare_binary_ply(eb: bytes, gb: bytes) -> str | None:
 # ---------- ASCII STL / PLY / VRML ----------
 _PLY_FLOAT_TYPES = frozenset({"float", "double", "float32", "float64"})
 _INT_RE = re.compile(r"[-+]?\d+\Z")
+_FLOAT_TOKEN = re.compile(r"[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?\Z")
+
+
+def _parse_ascii_float(tok: str) -> float | None:
+    """Strictly parse an ASCII decimal or scientific-notation float token, rejecting
+    Python-specific numeric separators (e.g. `1_0_0`) and non-finite literals."""
+    if not _FLOAT_TOKEN.match(tok):
+        return None
+    val = float(tok)
+    return val if math.isfinite(val) else None
 
 
 def compare_ascii_stl(expected: str, got: str) -> str | None:
@@ -563,20 +878,18 @@ def compare_ascii_stl(expected: str, got: str) -> str | None:
             and wb[:2] == ["facet", "normal"]
             and len(wb) == 5
         ):
-            try:
-                fa = [float(x) for x in wa[2:]]
-                fb = [float(x) for x in wb[2:]]
-            except ValueError:
+            fa = [_parse_ascii_float(x) for x in wa[2:]]
+            fb = [_parse_ascii_float(x) for x in wb[2:]]
+            if any(x is None for x in fa) or any(x is None for x in fb):
                 return f"ASCII STL line {i}: invalid normal"
-            if all(_close_scalar(x, y) for x, y in zip(fa, fb)):
+            if all(_close_scalar(x, y) for x, y in zip(fa, fb)):  # type: ignore[arg-type]
                 continue
         elif len(wa) == 4 and wa[0] == "vertex" and wb[0] == "vertex" and len(wb) == 4:
-            try:
-                fa = [float(x) for x in wa[1:]]
-                fb = [float(x) for x in wb[1:]]
-            except ValueError:
+            fa = [_parse_ascii_float(x) for x in wa[1:]]
+            fb = [_parse_ascii_float(x) for x in wb[1:]]
+            if any(x is None for x in fa) or any(x is None for x in fb):
                 return f"ASCII STL line {i}: invalid vertex"
-            if all(_close_scalar(x, y) for x, y in zip(fa, fb)):
+            if all(_close_scalar(x, y) for x, y in zip(fa, fb)):  # type: ignore[arg-type]
                 continue
         return f"ASCII STL line {i}: expected {a[:120]!r}, got {b[:120]!r}"
     return None
@@ -639,11 +952,10 @@ def compare_ascii_ply(expected: str, got: str) -> str | None:
                     if xa == xb:
                         continue
                     if ptype in _PLY_FLOAT_TYPES:
-                        try:
-                            if _close_scalar(float(xa), float(xb)):
-                                continue
-                        except ValueError:
-                            pass
+                        fa = _parse_ascii_float(xa)
+                        fb = _parse_ascii_float(xb)
+                        if fa is not None and fb is not None and _close_scalar(fa, fb):
+                            continue
                     return f"PLY {name} {pname} row {r}: expected {xa!r}, got {xb!r}"
                 else:
                     _, _ctype, itype, pname = prop
@@ -662,11 +974,14 @@ def compare_ascii_ply(expected: str, got: str) -> str | None:
                         if xa == xb:
                             continue
                         if itype in _PLY_FLOAT_TYPES:
-                            try:
-                                if _close_scalar(float(xa), float(xb)):
-                                    continue
-                            except ValueError:
-                                pass
+                            fa = _parse_ascii_float(xa)
+                            fb = _parse_ascii_float(xb)
+                            if (
+                                fa is not None
+                                and fb is not None
+                                and _close_scalar(fa, fb)
+                            ):
+                                continue
                         return (
                             f"PLY {name} {pname} row {r}: expected {xa!r}, got {xb!r}"
                         )
@@ -692,7 +1007,6 @@ _VRML_COORD_FIELDS = frozenset(
         "center",
     }
 )
-_FLOAT_TOKEN = re.compile(r"[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?\Z")
 
 
 def _strip_vrml_header(text: str) -> str | None:
@@ -1309,12 +1623,12 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
     classic_xrefs: dict[
         int, tuple[dict[int, tuple[str, int, object]], dict[str, object], int]
     ] = {}
+    classic_xref_valid: dict[int, bool] = {}
     xref_streams: dict[int, tuple[_PdfStream, int]] = {}
-    linear_xref_sections: list[tuple[str, object, dict[str, object], int]] = []
-    linear_trailers: list[dict[str, object]] = []
     indirect_ints: dict[tuple[int, int], int] | None = None
     last_startxref: int | None = None
     last_startxref_pos = -1
+    last_startxref_end = -1
     last_xref_or_trailer_pos = -1
     xref_entries = 0
     xref_budget = [MAX_DECOMPRESSED_BYTES]
@@ -1334,7 +1648,6 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
             if j + 1 < n and data[j : j + 2] == b"<<":
                 td, i = _pdf_parse_value(data, j)
                 if isinstance(td, dict):
-                    linear_trailers.append(td)
                     last_xref_or_trailer_pos = max(last_xref_or_trailer_pos, tpos)
                 continue
             i += 7
@@ -1345,6 +1658,7 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
             seq += 1
             xref_seq = seq
             sec_entries: dict[int, tuple[str, int, object]] = {}
+            had_bad_entry = False
             j = _pdf_skip_ws(data, i + 4)
             while j < n:
                 j = _pdf_skip_ws(data, j)
@@ -1359,6 +1673,7 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
                     and len(tok_first) <= _PDF_MAX_NUM_LEN
                     and len(tok_cnt) <= _PDF_MAX_NUM_LEN
                 ):
+                    had_bad_entry = True
                     break
                 first_obj = int(tok_first)
                 cnt = int(tok_cnt)
@@ -1389,10 +1704,13 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
                         None if t_flag == b"f" else int(t_off),
                     )
                 if bad_entry:
+                    had_bad_entry = True
                     break
             td_dict: dict[str, object] = {}
+            has_trailer = False
             j = _pdf_skip_ws(data, j)
             if not data.startswith(b"trailer", j):
+                had_bad_entry = True
                 nxt = data.find(b"trailer", j)
                 j = nxt if nxt >= 0 else n
             if j < n and data.startswith(b"trailer", j):
@@ -1401,12 +1719,13 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
                     parsed_td, i = _pdf_parse_value(data, tj)
                     if isinstance(parsed_td, dict):
                         td_dict = parsed_td
+                        has_trailer = True
                 else:
                     i = j + 7
             else:
                 i = n
             classic_xrefs[xref_pos] = (sec_entries, td_dict, xref_seq)
-            linear_xref_sections.append(("classic", sec_entries, td_dict, xref_seq))
+            classic_xref_valid[xref_pos] = not had_bad_entry and has_trailer
             last_xref_or_trailer_pos = max(last_xref_or_trailer_pos, xref_pos)
             continue
         if data.startswith(b"startxref", i) and (i + 9 >= n or data[i + 9] in _PDF_WS):
@@ -1416,6 +1735,7 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
             if sx_tok.isdigit() and len(sx_tok) <= _PDF_MAX_NUM_LEN:
                 last_startxref = int(sx_tok)
                 last_startxref_pos = sx_pos
+                last_startxref_end = i
             continue
         # Indirect object: N G obj ... endobj
         obj_start = i
@@ -1486,7 +1806,6 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
                         and val.info["/Type"].value == "/XRef"
                     ):
                         xref_streams[obj_start] = (val, seq)
-                        linear_xref_sections.append(("stream", val, val.info, seq))
                         last_xref_or_trailer_pos = max(
                             last_xref_or_trailer_pos, obj_start
                         )
@@ -1511,137 +1830,113 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
                     return ("stream", pos_cand, stm, stm.info, xseq)
         return None
 
-    use_active_chain = False
-    if (
-        last_startxref is not None
-        and last_startxref_pos > last_xref_or_trailer_pos
-        and _lookup_xref(last_startxref) is not None
+    # Validate final startxref + %%EOF container trailer and reachable xref section/chain;
+    # never fall back to recovery-mode linear object scanning.
+    if last_startxref is None or last_startxref_pos <= last_xref_or_trailer_pos:
+        raise _PdfParseError("PDF missing valid final startxref")
+    eof_pos = last_startxref_end
+    while eof_pos < n and data[eof_pos] in _PDF_WS:
+        eof_pos += 1
+    if not data.startswith(b"%%EOF", eof_pos):
+        raise _PdfParseError("PDF missing final %%EOF marker")
+    after_eof = eof_pos + 5
+    while after_eof < n and data[after_eof] in _PDF_WS:
+        after_eof += 1
+    if after_eof != n:
+        raise _PdfParseError("PDF has trailing non-whitespace data after %%EOF")
+    if _lookup_xref(last_startxref) is None:
+        raise _PdfParseError(
+            f"PDF startxref offset {last_startxref} does not point to a valid xref section"
+        )
+
+    chain = []
+    visited_xrefs: set[int] = set()
+    cur_off: int | None = last_startxref
+    while cur_off is not None:
+        if len(chain) >= _PDF_MAX_XREF_CHAIN:
+            raise _PdfParseError("PDF xref /Prev chain exceeds depth limit")
+        node = _lookup_xref(cur_off)
+        if node is None:
+            raise _PdfParseError(
+                f"PDF xref /Prev offset {cur_off} does not point to a valid xref section"
+            )
+        kind, real_off, _payload, td_dict, _xseq = node
+        if kind == "classic" and not classic_xref_valid.get(real_off, False):
+            raise _PdfParseError("malformed PDF classic xref table or missing trailer")
+        if real_off in visited_xrefs:
+            raise _PdfParseError("cycle in PDF xref /Prev chain")
+        visited_xrefs.add(real_off)
+        chain.append(node)
+        prev = td_dict.get("/Prev")
+        if prev is None:
+            cur_off = None
+        elif isinstance(prev, int) and not isinstance(prev, bool) and prev >= 0:
+            cur_off = prev
+        else:
+            raise _PdfParseError("invalid PDF /Prev offset")
+    chain_entries = 0
+    for step_idx, (kind, _real_off, payload, td_dict, _xseq) in enumerate(
+        reversed(chain), 1
     ):
-        use_active_chain = True
-        chain = []
-        visited_xrefs: set[int] = set()
-        cur_off: int | None = last_startxref
-        while cur_off is not None:
-            if len(chain) >= _PDF_MAX_XREF_CHAIN:
-                raise _PdfParseError("PDF xref /Prev chain exceeds depth limit")
-            node = _lookup_xref(cur_off)
-            if node is None:
-                raise _PdfParseError(
-                    f"PDF xref /Prev offset {cur_off} does not point to a valid xref section"
-                )
-            _kind, real_off, _payload, td_dict, _xseq = node
-            if real_off in visited_xrefs:
-                raise _PdfParseError("cycle in PDF xref /Prev chain")
-            visited_xrefs.add(real_off)
-            chain.append(node)
-            prev = td_dict.get("/Prev")
-            if prev is None:
-                cur_off = None
-            elif isinstance(prev, int) and not isinstance(prev, bool) and prev >= 0:
-                cur_off = prev
-            else:
-                raise _PdfParseError("invalid PDF /Prev offset")
-        chain_entries = 0
-        for step_idx, (kind, _real_off, payload, td_dict, _xseq) in enumerate(
-            reversed(chain), 1
-        ):
-            for k in ("/Root", "/Info"):
-                if k in td_dict:
-                    trailer[k] = td_dict[k]
-            if kind == "classic":
-                for onum, (ekind, egen, eloc) in payload.items():
-                    xref_state[onum] = (ekind, egen, eloc, step_idx)
-                xref_stm_off = td_dict.get("/XRefStm")
+        for k in ("/Root", "/Info"):
+            if k in td_dict:
+                trailer[k] = td_dict[k]
+        if kind == "classic":
+            for onum, (ekind, egen, eloc) in payload.items():
+                xref_state[onum] = (ekind, egen, eloc, step_idx)
+            xref_stm_off = td_dict.get("/XRefStm")
+            if xref_stm_off is not None:
                 if (
-                    isinstance(xref_stm_off, int)
-                    and not isinstance(xref_stm_off, bool)
-                    and xref_stm_off >= 0
+                    not isinstance(xref_stm_off, int)
+                    or isinstance(xref_stm_off, bool)
+                    or xref_stm_off < 0
                 ):
-                    stm_node = _lookup_xref(xref_stm_off)
-                    if stm_node is not None and stm_node[0] == "stream":
-                        chain_entries = _pdf_parse_xref_stream(
-                            stm_node[2],
-                            objects,
-                            xref_state,
-                            chain_entries,
-                            xref_budget,
-                            step_idx,
-                        )
-            else:
+                    raise _PdfParseError("invalid PDF /XRefStm offset")
+                stm_node = _lookup_xref(xref_stm_off)
+                if stm_node is None or stm_node[0] != "stream":
+                    raise _PdfParseError(
+                        f"PDF /XRefStm offset {xref_stm_off} does not point to an /XRef stream"
+                    )
                 chain_entries = _pdf_parse_xref_stream(
-                    payload,
+                    stm_node[2],
                     objects,
                     xref_state,
                     chain_entries,
                     xref_budget,
                     step_idx,
                 )
-        active_objects: dict[tuple[int, int], object] = {}
-        active_seq: dict[tuple[int, int], int] = {}
-        for onum, (ekind, egen, eloc, xseq) in xref_state.items():
-            if ekind != "n" or not isinstance(eloc, int):
+        else:
+            chain_entries = _pdf_parse_xref_stream(
+                payload,
+                objects,
+                xref_state,
+                chain_entries,
+                xref_budget,
+                step_idx,
+            )
+    active_objects: dict[tuple[int, int], object] = {}
+    active_seq: dict[tuple[int, int], int] = {}
+    for onum, (ekind, egen, eloc, xseq) in xref_state.items():
+        if ekind != "n" or not isinstance(eloc, int):
+            continue
+        found = None
+        for cand_off in (eloc, head_pos + eloc if head_pos else -1):
+            if cand_off < 0 or cand_off >= n:
                 continue
-            found = None
-            for cand_off in (eloc, head_pos + eloc if head_pos else -1):
-                if cand_off < 0 or cand_off >= n:
-                    continue
-                if (onum, egen, cand_off) in obj_by_offset:
-                    found = obj_by_offset[(onum, egen, cand_off)]
-                    break
-                ws_off = _pdf_skip_ws(data, cand_off)
-                if (onum, egen, ws_off) in obj_by_offset:
-                    found = obj_by_offset[(onum, egen, ws_off)]
-                    break
-            if found is not None:
-                active_objects[(onum, egen)] = found
-                active_seq[(onum, egen)] = xseq
-        objects = active_objects
-        obj_seq = active_seq
-    else:
-        for td_dict in linear_trailers:
-            for k in ("/Root", "/Info"):
-                if k in td_dict:
-                    trailer[k] = td_dict[k]
-        for kind, payload, td_dict, xseq in linear_xref_sections:
-            for k in ("/Root", "/Info"):
-                if k in td_dict:
-                    trailer[k] = td_dict[k]
-            if kind == "classic":
-                for onum, (ekind, egen, eloc) in payload.items():
-                    xref_state[onum] = (ekind, egen, eloc, xseq)
-            else:
-                xref_entries = _pdf_parse_xref_stream(
-                    payload, objects, xref_state, xref_entries, xref_budget, xseq
-                )
-        # Reconcile uncompressed objects against classic xref tables and /XRef streams
-        if xref_state:
-            for obj_key in list(objects):
-                obj_num, gen_num = obj_key
-                state = xref_state.get(obj_num)
-                if state is None:
-                    continue
-                kind, xgen, xloc, xseq = state
-                if xseq < obj_seq.get(obj_key, 0):
-                    continue
-                if kind == "f" or kind == "c":
-                    del objects[obj_key]
-                    obj_seq.pop(obj_key, None)
-                elif kind == "n":
-                    if xgen != gen_num:
-                        del objects[obj_key]
-                        obj_seq.pop(obj_key, None)
-                    elif isinstance(xloc, int):
-                        if (obj_num, gen_num, xloc) in obj_by_offset:
-                            objects[obj_key] = obj_by_offset[(obj_num, gen_num, xloc)]
-                        elif (
-                            head_pos
-                            and (obj_num, gen_num, head_pos + xloc) in obj_by_offset
-                        ):
-                            objects[obj_key] = obj_by_offset[
-                                (obj_num, gen_num, head_pos + xloc)
-                            ]
-    # Unpack PDF 1.5+ compressed object streams (/ObjStm) in file order so newer
-    # updates overwrite older definitions while respecting /XRef state
+            if (onum, egen, cand_off) in obj_by_offset:
+                found = obj_by_offset[(onum, egen, cand_off)]
+                break
+            ws_off = _pdf_skip_ws(data, cand_off)
+            if (onum, egen, ws_off) in obj_by_offset:
+                found = obj_by_offset[(onum, egen, ws_off)]
+                break
+        if found is not None:
+            active_objects[(onum, egen)] = found
+            active_seq[(onum, egen)] = xseq
+    objects = active_objects
+    obj_seq = active_seq
+    # Unpack PDF 1.5+ compressed object streams (/ObjStm) in active chain order while
+    # strictly respecting the resolved /XRef state.
     objstms = [
         (key, v, obj_seq.get(key, 0))
         for key, v in objects.items()
@@ -1681,29 +1976,15 @@ def _parse_pdf(data: bytes) -> tuple[dict[tuple[int, int], object], dict[str, ob
                 pairs.append((onum, ooff))
         for idx, (onum, ooff) in enumerate(pairs):
             state = xref_state.get(onum)
-            if use_active_chain:
-                if state is None:
-                    continue
-                kind, _xgen, xloc, _xseq = state
-                if kind != "c" or not (
-                    isinstance(xloc, tuple)
-                    and len(xloc) == 2
-                    and stm_key[0] == xloc[0]
-                    and idx == xloc[1]
-                ):
-                    continue
-            elif state is not None and state[3] >= stm_seq:
-                kind, _xgen, xloc, _xseq = state
-                if kind != "c":
-                    continue
-                if not (
-                    isinstance(xloc, tuple)
-                    and len(xloc) == 2
-                    and stm_key[0] == xloc[0]
-                    and idx == xloc[1]
-                ):
-                    continue
-            elif (onum, 0) in objects and obj_seq.get((onum, 0), 0) > stm_seq:
+            if state is None:
+                continue
+            kind, _xgen, xloc, _xseq = state
+            if kind != "c" or not (
+                isinstance(xloc, tuple)
+                and len(xloc) == 2
+                and stm_key[0] == xloc[0]
+                and idx == xloc[1]
+            ):
                 continue
             end_off = (
                 first + pairs[idx + 1][1] if idx + 1 < len(pairs) else len(decoded)

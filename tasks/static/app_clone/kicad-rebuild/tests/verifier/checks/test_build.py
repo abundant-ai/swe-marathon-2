@@ -18,7 +18,6 @@ from ..recorded import (
 )
 from ..source import prepare_source, scan_built_source
 
-
 PROGRESS_CHUNK_BYTES = 64 << 10  # 64 KiB streaming read chunk (O(1) RAM)
 
 

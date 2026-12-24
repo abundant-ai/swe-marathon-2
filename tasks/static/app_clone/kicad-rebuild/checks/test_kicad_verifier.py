@@ -159,10 +159,39 @@ def _build_3d_pdf(
     return bytes(buf)
 
 
+def _finalize_classic_pdf(
+    objs: list[tuple[int, bytes]],
+    *,
+    root: int = 1,
+    info: int | None = None,
+    version: bytes = b"1.6",
+) -> bytes:
+    """Assemble a structurally valid classic-xref PDF with exact byte offsets, startxref, and %%EOF."""
+    buf = bytearray(b"%PDF-" + version + b"\n")
+    offs: dict[int, int] = {}
+    for oid, body in objs:
+        offs[oid] = len(buf)
+        buf.extend(f"{oid} 0 obj\n".encode() + body + b"\nendobj\n")
+    xref_off = len(buf)
+    max_id = max(offs) if offs else 0
+    buf.extend(f"xref\n0 {max_id + 1}\n0000000000 65535 f \n".encode())
+    for oid in range(1, max_id + 1):
+        if oid in offs:
+            buf.extend(f"{offs[oid]:010d} 00000 n \n".encode())
+        else:
+            buf.extend(b"0000000000 65535 f \n")
+    info_s = f" /Info {info} 0 R" if info is not None else ""
+    buf.extend(
+        f"trailer\n<< /Size {max_id + 1} /Root {root} 0 R{info_s} >>\n"
+        f"startxref\n{xref_off}\n%%EOF\n".encode()
+    )
+    return bytes(buf)
+
+
 def _build_pdf_with_objstm(
     u3d_payload: bytes = b"U3D\x00\x01\x02\x03\x04mesh-payload",
 ) -> bytes:
-    """Build a PDF 1.5+ 3D PDF using /ObjStm and /XRef streams."""
+    """Build a valid PDF 1.5+ 3D PDF using /ObjStm and a populated /XRef stream."""
     # Objects 1 (Catalog), 2 (Pages), 3 (Page), 5 (3D Annot), 7 (Info) inside ObjStm 10
     embedded = [
         (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
@@ -190,24 +219,45 @@ def _build_pdf_with_objstm(
 
     content_raw = b"q 1 0 0 1 0 0 cm Q"
     buf = bytearray(b"%PDF-1.6\n")
+    off_4 = len(buf)
     buf.extend(
         f"4 0 obj\n<< /Length {len(content_raw)} >>\nstream\n".encode()
         + content_raw
         + b"\nendstream\nendobj\n"
     )
+    off_6 = len(buf)
     buf.extend(
         f"6 0 obj\n<< /Type /3D /Subtype /U3D /Length {len(u3d_payload)} >>\nstream\n".encode()
         + u3d_payload
         + b"\nendstream\nendobj\n"
     )
+    off_10 = len(buf)
     buf.extend(
         f"10 0 obj\n<< /Type /ObjStm /N {len(embedded)} /First {len(hdr)} /Filter /FlateDecode /Length {len(stm_comp)} >>\nstream\n".encode()
         + stm_comp
         + b"\nendstream\nendobj\n"
     )
+    off_11 = len(buf)
+    # Build /XRef entries for objects 0..11 (W = [1, 4, 2])
+    xref_rows: dict[int, tuple[int, int, int]] = {
+        0: (0, 0, 65535),
+        4: (1, off_4, 0),
+        6: (1, off_6, 0),
+        10: (1, off_10, 0),
+        11: (1, off_11, 0),
+    }
+    for emb_idx, (oid, _) in enumerate(embedded):
+        xref_rows[oid] = (2, 10, emb_idx)
+    raw_xref = b"".join(
+        struct.pack(">BIH", *xref_rows.get(i, (0, 0, 0))) for i in range(12)
+    )
+    xref_comp = zlib.compress(raw_xref)
     buf.extend(
-        b"11 0 obj\n<< /Type /XRef /Size 12 /Root 1 0 R /Info 7 0 R /ID [<aa><bb>] /W [1 2 1] /Length 0 >>\nstream\n\nendstream\nendobj\n"
-        b"startxref\n0\n%%EOF\n"
+        f"11 0 obj\n<< /Type /XRef /Size 12 /Root 1 0 R /Info 7 0 R /ID [<aa><bb>] "
+        f"/W [1 4 2] /Filter /FlateDecode /Length {len(xref_comp)} >>\nstream\n".encode()
+        + xref_comp
+        + b"\nendstream\nendobj\n"
+        + f"startxref\n{off_11}\n%%EOF\n".encode()
     )
     return bytes(buf)
 
@@ -322,14 +372,14 @@ def test_3d_pdf_rejects_modified_3d_payload_and_geometry():
 
 
 def test_3d_pdf_dag_bomb_fails_cleanly():
-    # Construct an exponential DAG: obj k references obj k+1 twice -> 2^30 nodes.
-    lines = [b"%PDF-1.4\n"]
-    lines.append(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Subtype /3D >>\nendobj\n")
+    # Construct a valid-xref exponential DAG: obj k references obj k+1 twice -> 2^30 nodes.
+    objs: list[tuple[int, bytes]] = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R /Subtype /3D >>")
+    ]
     for k in range(2, 34):
-        lines.append(f"{k} 0 obj\n[{k + 1} 0 R {k + 1} 0 R]\nendobj\n".encode())
-    lines.append(b"34 0 obj\n<< /Type /3D /Subtype /U3D >>\nendobj\n")
-    lines.append(b"trailer\n<< /Root 1 0 R >>\n%%EOF\n")
-    bomb = b"".join(lines)
+        objs.append((k, f"[{k + 1} 0 R {k + 1} 0 R]".encode()))
+    objs.append((34, b"<< /Type /3D /Subtype /U3D >>"))
+    bomb = _finalize_classic_pdf(objs, root=1, version=b"1.4")
     base = _build_3d_pdf()
     err = M.compare_3d_pdf(base, bomb)
     assert err is not None and "node limit" in err
@@ -1245,23 +1295,34 @@ def test_pdf_parser_hardening_numbers_nesting_filters_predictors_and_bombs():
             tiff_encoded.append((row[x] - row[x - 1]) & 0xFF)
     z_tiff = zlib.compress(bytes(tiff_encoded))
     pdf_plain = _build_3d_pdf(u3d_payload=raw_u3d)
-    pdf_tiff = (
-        b"%PDF-1.6\n"
-        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
-        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
-        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Annots [5 0 R] >>\nendobj\n"
-        b"4 0 obj\n<< /Length 18 >>\nstream\nq 1 0 0 1 0 0 cm Q\nendstream\nendobj\n"
-        b"5 0 obj\n<< /Type /Annot /Subtype /3D /Rect [0 0 612 792] /3DD 6 0 R >>\nendobj\n"
-        b"6 0 obj\n<< /Type /3D /Subtype /U3D /Filter [8 0 R] "
-        b"/DecodeParms << /Predictor 2 /Columns 4 /Colors 1 /BitsPerComponent 8 >> /Length 9 0 R >>\nstream\n"
-        + z_tiff
-        + b"\nendstream\nendobj\n"
-        b"7 0 obj\n<< /Creator (KiCad) /CreationDate (D:20261201120000Z) >>\nendobj\n"
-        b"8 0 obj\n/FlateDecode\nendobj\n"
-        b"9 0 obj % length with comment\n"
-        + str(len(z_tiff)).encode()
-        + b" % trailing comment\nendobj\n"
-        b"trailer\n<< /Root 1 0 R /Info 7 0 R >>\n%%EOF\n"
+    pdf_tiff = _finalize_classic_pdf(
+        [
+            (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+            (2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+            (
+                3,
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Annots [5 0 R] >>",
+            ),
+            (4, b"<< /Length 18 >>\nstream\nq 1 0 0 1 0 0 cm Q\nendstream"),
+            (5, b"<< /Type /Annot /Subtype /3D /Rect [0 0 612 792] /3DD 6 0 R >>"),
+            (
+                6,
+                b"<< /Type /3D /Subtype /U3D /Filter [8 0 R] "
+                b"/DecodeParms << /Predictor 2 /Columns 4 /Colors 1 /BitsPerComponent 8 >> /Length 9 0 R >>\nstream\n"
+                + z_tiff
+                + b"\nendstream",
+            ),
+            (7, b"<< /Creator (KiCad) /CreationDate (D:20261201120000Z) >>"),
+            (8, b"/FlateDecode"),
+            (
+                9,
+                b"% length with comment\n"
+                + str(len(z_tiff)).encode()
+                + b" % trailing comment",
+            ),
+        ],
+        root=1,
+        info=7,
     )
     assert M.compare_3d_pdf(pdf_plain, pdf_tiff) is None
 
@@ -1520,17 +1581,24 @@ def test_pdf_oom_and_bounds_vectors():
     payload = b"U3D\x00" + b"A" * 1024
     z_payload = zlib.compress(payload)
     refs = b" ".join([b"4 0 R"] * 500)
-    many_refs_pdf = (
-        b"%PDF-1.6\n"
-        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Extra [" + refs + b"] >>\nendobj\n"
-        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
-        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /Annots [<< /Type /Annot /Subtype /3D /3DD 4 0 R >>] >>\nendobj\n"
-        b"4 0 obj\n<< /Type /3D /Subtype /U3D /Filter /FlateDecode /Length "
-        + str(len(z_payload)).encode()
-        + b" >>\nstream\n"
-        + z_payload
-        + b"\nendstream\nendobj\n"
-        b"trailer\n<< /Root 1 0 R >>\n%%EOF\n"
+    many_refs_pdf = _finalize_classic_pdf(
+        [
+            (1, b"<< /Type /Catalog /Pages 2 0 R /Extra [" + refs + b"] >>"),
+            (2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+            (
+                3,
+                b"<< /Type /Page /Parent 2 0 R /Annots [<< /Type /Annot /Subtype /3D /3DD 4 0 R >>] >>",
+            ),
+            (
+                4,
+                b"<< /Type /3D /Subtype /U3D /Filter /FlateDecode /Length "
+                + str(len(z_payload)).encode()
+                + b" >>\nstream\n"
+                + z_payload
+                + b"\nendstream",
+            ),
+        ],
+        root=1,
     )
     orig_decode = M._pdf_decode_stream
     decode_calls = {"n": 0}
@@ -3076,6 +3144,7 @@ def test_3d_pdf_incremental_xref_stream_and_compressed_objstm_updates():
         entries: list[tuple[int, int, int]],
         *,
         size: int,
+        prev: int | None = None,
         root: int = 1,
         info: int = 7,
         predictor12: bool = False,
@@ -3085,33 +3154,43 @@ def test_3d_pdf_incremental_xref_stream_and_compressed_objstm_updates():
         if predictor12:
             # PNG Up predictor (filter byte 2 per 7-byte row)
             row_w = 7
-            prev = bytes(row_w)
+            prev_row = bytes(row_w)
             enc_rows = bytearray()
             for off in range(0, len(raw), row_w):
                 row = raw[off : off + row_w]
                 enc_rows.append(2)
-                enc_rows.extend((row[k] - prev[k]) & 0xFF for k in range(row_w))
-                prev = row
+                enc_rows.extend((row[k] - prev_row[k]) & 0xFF for k in range(row_w))
+                prev_row = row
             comp = zlib.compress(bytes(enc_rows))
             filt = b"/Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 7 >> "
         else:
             comp = zlib.compress(raw)
             filt = b"/Filter /FlateDecode "
         idx_str = " ".join(str(x) for x in index_arr).encode()
+        prev_s = f" /Prev {prev}" if prev is not None else ""
         return (
             f"{obj_num} 0 obj\n"
             f"<< /Type /XRef /Size {size} /Index [{idx_str.decode()}] /W [1 4 2] "
-            f"/Root {root} 0 R /Info {info} 0 R "
+            f"/Root {root} 0 R /Info {info} 0 R{prev_s} "
             f"{filt.decode()}/Length {len(comp)} >>\nstream\n".encode()
             + comp
             + b"\nendstream\nendobj\n"
         )
 
+    base_xref_off = base.find(b"\nxref\n") + 1
+    assert base_xref_off > 0
+
     # 1. Incremental /Type /XRef stream (with PNG Up predictor 12) freeing 3D stream obj 6 -> MUST FAIL
+    xref_free_off = len(base)
     xref_free_6 = _pack_xref_stream(
-        10, [6, 1, 10, 1], [(0, 0, 1), (1, len(base), 0)], size=11, predictor12=True
+        10,
+        [6, 1, 10, 1],
+        [(0, 0, 1), (1, xref_free_off, 0)],
+        size=11,
+        prev=base_xref_off,
+        predictor12=True,
     )
-    pdf_freed_3d = base + xref_free_6 + b"startxref\n0\n%%EOF\n"
+    pdf_freed_3d = base + xref_free_6 + f"startxref\n{xref_free_off}\n%%EOF\n".encode()
     assert M.compare_3d_pdf(base, pdf_freed_3d) is not None
 
     # 2. Incremental update replacing Page (obj 3) via a NEW compressed /ObjStm (obj 10)
@@ -3132,30 +3211,39 @@ def test_3d_pdf_incremental_xref_stream_and_compressed_objstm_updates():
         [3, 1, 10, 2],
         [(2, 10, 0), (1, objstm_off, 0), (1, xref_off, 0)],
         size=12,
+        prev=base_xref_off,
         predictor12=True,
     )
-    pdf_inc_objstm = base + objstm_bytes + xref_upd + b"startxref\n0\n%%EOF\n"
+    pdf_inc_objstm = (
+        base + objstm_bytes + xref_upd + f"startxref\n{xref_off}\n%%EOF\n".encode()
+    )
     expected_800x600 = _build_3d_pdf(media_box=b"[0 0 800 600]")
     # Must NOT match old 612x792 base; MUST match 800x600 reference!
     assert M.compare_3d_pdf(base, pdf_inc_objstm) is not None
     assert M.compare_3d_pdf(expected_800x600, pdf_inc_objstm) is None
 
-    # 3. Even without an /XRef stream body, a newer /ObjStm must overwrite older uncompressed obj 3
+    # 3. Missing startxref/EOF recovery-mode container with an empty /XRef stream MUST FAIL (AUD-01)
     pdf_inc_no_xref_body = (
         base
         + objstm_bytes
         + b"11 0 obj\n<< /Type /XRef /Size 12 /Root 1 0 R /Info 7 0 R /W [1 2 1] /Length 0 >>\nstream\n\nendstream\nendobj\n%%EOF\n"
     )
     assert M.compare_3d_pdf(base, pdf_inc_no_xref_body) is not None
-    assert M.compare_3d_pdf(expected_800x600, pdf_inc_no_xref_body) is None
+    assert M.compare_3d_pdf(expected_800x600, pdf_inc_no_xref_body) is not None
 
-    # 4. Conversely, a newer uncompressed obj 3 after an older /ObjStm must overwrite the /ObjStm copy
+    # 4. Conversely, a valid incremental update with uncompressed obj 3 after an older /ObjStm
+    #    overwrites the /ObjStm copy cleanly when linked via /Prev and startxref.
     base_objstm = _build_pdf_with_objstm()
+    prev_xref_off = base_objstm.rfind(b"11 0 obj")
+    new_obj3_off = len(base_objstm)
+    new_obj3 = b"3 0 obj\n" + new_page + b"\nendobj\n"
+    upd_xref_off = new_obj3_off + len(new_obj3)
     uncomp_upd = (
         base_objstm
-        + b"3 0 obj\n"
-        + new_page
-        + b"\nendobj\ntrailer\n<< /Root 1 0 R /Info 7 0 R >>\n%%EOF\n"
+        + new_obj3
+        + f"xref\n3 1\n{new_obj3_off:010d} 00000 n \n"
+        f"trailer\n<< /Size 12 /Root 1 0 R /Info 7 0 R /Prev {prev_xref_off} >>\n"
+        f"startxref\n{upd_xref_off}\n%%EOF\n".encode()
     )
     assert M.compare_3d_pdf(base, uncomp_upd) is not None
     assert M.compare_3d_pdf(expected_800x600, uncomp_upd) is None
@@ -3594,7 +3682,7 @@ def test_pre_dimension_image_check_and_ps_page_cap(tmp_path: Path):
 
 
 def test_models_pdf_objstm_linear_cached_length_and_startxref_prev_chain():
-    # 1. O(N) /ObjStm parsing: 5,000 entries inside one /ObjStm completes quickly
+    # 1. O(N) /ObjStm parsing: 5,000 entries inside one /ObjStm with valid /XRef stream completes quickly
     n_objs = 5000
     hdr_parts = []
     body_parts = []
@@ -3607,28 +3695,42 @@ def test_models_pdf_objstm_linear_cached_length_and_startxref_prev_chain():
         off += len(body) + 1
     hdr = b" ".join(hdr_parts) + b"\n"
     stm_comp = zlib.compress(hdr + b"\n".join(body_parts))
-    big_objstm_pdf = (
-        b"%PDF-1.6\n"
-        + f"10 0 obj\n<< /Type /ObjStm /N {n_objs} /First {len(hdr)} /Filter /FlateDecode /Length {len(stm_comp)} >>\nstream\n".encode()
+    buf = bytearray(b"%PDF-1.6\n")
+    off_10 = len(buf)
+    buf.extend(
+        f"10 0 obj\n<< /Type /ObjStm /N {n_objs} /First {len(hdr)} /Filter /FlateDecode /Length {len(stm_comp)} >>\nstream\n".encode()
         + stm_comp
         + b"\nendstream\nendobj\n"
-        + b"trailer\n<< /Root 100 0 R >>\n%%EOF\n"
     )
+    off_11 = len(buf)
+    xref_raw = (
+        struct.pack(">BIH", 1, off_10, 0)
+        + struct.pack(">BIH", 1, off_11, 0)
+        + b"".join(struct.pack(">BIH", 2, 10, idx) for idx in range(n_objs))
+    )
+    xref_comp = zlib.compress(xref_raw)
+    buf.extend(
+        f"11 0 obj\n<< /Type /XRef /Size {100 + n_objs} /Index [10 2 100 {n_objs}] /W [1 4 2] "
+        f"/Root 100 0 R /Filter /FlateDecode /Length {len(xref_comp)} >>\nstream\n".encode()
+        + xref_comp
+        + b"\nendstream\nendobj\n"
+        + f"startxref\n{off_11}\n%%EOF\n".encode()
+    )
+    big_objstm_pdf = bytes(buf)
     t0 = time.perf_counter()
     objs, _ = M._parse_pdf(big_objstm_pdf)
     assert time.perf_counter() - t0 < 2.0
     assert (100, 0) in objs and (100 + n_objs - 1, 0) in objs
 
     # 2. Cached indirect /Length resolution: 500 streams index indirect ints only ONCE
-    parts = [b"%PDF-1.6\n"]
+    stream_objs: list[tuple[int, bytes]] = []
     for idx in range(1, 501):
         len_id = 1000 + idx
-        parts.append(
-            f"{idx} 0 obj\n<< /Length {len_id} 0 R >>\nstream\nabc\nendstream\nendobj\n".encode()
+        stream_objs.append(
+            (idx, f"<< /Length {len_id} 0 R >>\nstream\nabc\nendstream".encode())
         )
-        parts.append(f"{len_id} 0 obj\n3\nendobj\n".encode())
-    parts.append(b"trailer\n<< /Root 1 0 R >>\n%%EOF\n")
-    many_streams_pdf = b"".join(parts)
+        stream_objs.append((len_id, b"3"))
+    many_streams_pdf = _finalize_classic_pdf(stream_objs, root=1)
 
     index_calls = 0
     real_indexer = M._pdf_index_indirect_ints
@@ -8031,11 +8133,17 @@ def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkey
         is None
     )
 
-    # Mock renderer with realistic A4-landscape schematic pages.
-    p1_good, p2_good = _mock_schematic_pages()
-    p1_border_only, p2_border_only = _mock_schematic_pages(border_only=True)
-    p1_no_wire, p2_no_wire = _mock_schematic_pages(omit_p1_wire=True)
-    blank_page = np.full((420, 595, 3), 255, dtype=np.int16)
+    # Mock renderer using the authentic KiCad-rendered reference pages for this fixture.
+    ref1, ref2 = PS._load_pdf_reference_pages()
+    p1_good, p2_good = ref1.copy(), ref2.copy()
+    p1_wrong_val = ref1.copy()
+    # Corrupt visible R1 value region ("10k" -> black block / wrong text) while keeping annotations intact.
+    p1_wrong_val[220:260, 240:300] = 0
+    p1_disconnected = ref1.copy()
+    # Erase the wire between R1 and SubSheet (x=61..101 mm, y=55.88 mm -> ~240..400 px, y~215..225 px).
+    bg_color = ref1[10, 10]
+    p1_disconnected[205:235, 250:390] = bg_color
+    blank_page = np.full(ref1.shape, 255, dtype=np.int16)
     monkeypatch.setattr(
         REN, "pages", lambda p, k, **kw: [p1_good.copy(), p2_good.copy()]
     )
@@ -8120,10 +8228,11 @@ def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkey
         assert res_bad.metrics["tests_passed"] == 4.0
         assert ctx_bad.outcomes[failed_rec]["pdf_semantics"][0] is False
 
-    # 5. QA-10: Border-only blank-interior pages and missing wires fail render on all variants.
+    # 5. Independent KiCad reference appearance check rejects wrong visible values,
+    #    disconnected wires, blank pages, and duplicated pages even when annotations match.
     for bad_imgs in (
-        (p1_border_only, p2_border_only),
-        (p1_no_wire, p2_no_wire),
+        (p1_wrong_val, p2_good),
+        (p1_disconnected, p2_good),
         (blank_page, blank_page),
         (p1_good, p1_good),
     ):
@@ -8137,8 +8246,8 @@ def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkey
         assert res_bad_img.status == "failed"
         assert ctx_bad_img.outcomes["pdf_semantics/default"]["render"][0] is False
 
-    # 6. QA-10 & QA-12: Render timeout/failure on default fails all variants cleanly
-    # (no ink-only fallback, no uncaught TimeoutExpired aborting reward publication).
+    # 6. Decoupled variants: render timeout/failure ONLY on default fails ONLY default
+    #    while the 4 working non-default variants still pass independently!
     render_calls = {"n": 0}
 
     def _timeout_first_render(p, k, **kw):
@@ -8151,8 +8260,10 @@ def test_schematic_pdf_semantics_check_and_runner_scoring(tmp_path: Path, monkey
     ctx_def_fail = _ctx(_make_stub_cli("ok"))
     res_def_fail = PS.test_pdf_semantics(ctx_def_fail)
     assert res_def_fail.status == "failed"
-    assert res_def_fail.metrics["tests_passed"] == 0.0
-    assert all(out["render"][0] is False for out in ctx_def_fail.outcomes.values())
+    assert res_def_fail.metrics["tests_passed"] == 4.0
+    assert ctx_def_fail.outcomes["pdf_semantics/default"]["render"][0] is False
+    for non_def in PS.PDF_SEMANTICS_CASES[1:]:
+        assert all(ok for ok, _ in ctx_def_fail.outcomes[non_def.record].values())
 
     # 7. Nop stub fails all 4 cases (0/4).
     monkeypatch.setattr(
@@ -8791,3 +8902,695 @@ def test_csv_data_rows_with_header_like_prefixes_are_preserved(tmp_path: Path):
     px = tmp_path / "bom.xml"
     px.write_bytes(xml_b)
     assert C.compare_file(xml_a, str(px), "bom.xml", "/r", "/g") is None
+
+
+# ---------- v5 QA Regression Tests (AUD-01..06 & coverage findings) ----------
+
+
+def test_aud01_3d_pdf_requires_valid_xref_startxref_and_eof():
+    """AUD-01: 3D PDF comparison must reject documents missing xref/startxref/%%EOF or
+    carrying trailing garbage, while preserving support for valid incremental updates."""
+    base = _build_3d_pdf()
+    assert M.is_3d_pdf(base)
+
+    # Probe #7 reproduction: strip xref, startxref, and %%EOF (body + bare trailer only).
+    xref_idx = base.find(b"\nxref\n")
+    trailer_idx = base.find(b"\ntrailer\n")
+    startxref_idx = base.find(b"\nstartxref\n")
+    assert xref_idx > 0 and trailer_idx > xref_idx and startxref_idx > trailer_idx
+    body_plus_trailer = base[:xref_idx] + base[trailer_idx:startxref_idx] + b"\n"
+    assert M.compare_3d_pdf(base, body_plus_trailer) is not None
+    assert not M.is_3d_pdf(body_plus_trailer)
+
+    # Missing %%EOF after valid startxref -> must fail.
+    no_eof = base[: base.rfind(b"%%EOF")]
+    assert M.compare_3d_pdf(base, no_eof) is not None
+
+    # Trailing non-whitespace garbage after %%EOF -> must fail.
+    trailing_junk = base + b"JUNK\n"
+    assert M.compare_3d_pdf(base, trailing_junk) is not None
+
+    # Broken startxref offset pointing to non-xref offset -> must fail.
+    bad_startxref = base[:startxref_idx] + b"\nstartxref\n12\n%%EOF\n"
+    assert M.compare_3d_pdf(base, bad_startxref) is not None
+
+    # Malformed classic xref missing trailer dictionary -> must fail.
+    no_trailer = base[:trailer_idx] + f"\nstartxref\n{xref_idx + 1}\n%%EOF\n".encode()
+    assert M.compare_3d_pdf(base, no_trailer) is not None
+
+    # Valid incremental update with /Prev chain + renumbering still passes.
+    upd_off = len(base)
+    upd_obj7 = (
+        b"7 0 obj\n<< /Creator (KiCad) /CreationDate (D:20261205101010Z) >>\nendobj\n"
+    )
+    upd_xref_off = upd_off + len(upd_obj7)
+    inc_valid = (
+        base
+        + upd_obj7
+        + f"xref\n7 1\n{upd_off:010d} 00000 n \n"
+        f"trailer\n<< /Size 8 /Root 1 0 R /Info 7 0 R /Prev {xref_idx + 1} >>\n"
+        f"startxref\n{upd_xref_off}\n%%EOF\n".encode()
+    )
+    assert M.compare_3d_pdf(base, inc_valid) is None
+
+
+def test_aud02_ascii_stl_and_ply_reject_python_underscore_floats(tmp_path: Path):
+    """AUD-02: ASCII STL and PLY must full-match strict ASCII decimal/scientific float
+    grammar (rejecting `1_0_0` in normals, vertices, scalar floats, and list floats)
+    while accepting valid scientific notation and finite rounding."""
+    stl_ref = (
+        "solid board\n"
+        "facet normal 0 0 1\n"
+        "outer loop\n"
+        "vertex 0 0 0\n"
+        "vertex 100 0 0\n"
+        "vertex 0 100 0\n"
+        "endloop\n"
+        "endfacet\n"
+        "endsolid board\n"
+    )
+    p_stl = tmp_path / "board.stl"
+    # Probe #10: underscore vertex literal must fail.
+    p_stl.write_text(stl_ref.replace("100", "1_0_0"), encoding="utf-8")
+    assert (
+        C.compare_file(stl_ref.encode(), str(p_stl), "board.stl", "/r", "/g")
+        is not None
+    )
+    # Underscore normal literal must fail.
+    p_stl.write_text(
+        stl_ref.replace("normal 0 0 1", "normal 0 0 1_0e-1"), encoding="utf-8"
+    )
+    assert (
+        C.compare_file(stl_ref.encode(), str(p_stl), "board.stl", "/r", "/g")
+        is not None
+    )
+    # Valid scientific notation + rounding within tolerance must pass.
+    p_stl.write_text(
+        stl_ref.replace("100", "1.0000001e+02").replace(
+            "normal 0 0 1", "normal 0.0 0.0 1.0e0"
+        ),
+        encoding="utf-8",
+    )
+    assert C.compare_file(stl_ref.encode(), str(p_stl), "board.stl", "/r", "/g") is None
+
+    ply_ref = (
+        "ply\n"
+        "format ascii 1.0\n"
+        "element vertex 3\n"
+        "property float x\n"
+        "property float y\n"
+        "property float z\n"
+        "element face 1\n"
+        "property list uchar int vertex_indices\n"
+        "property list uchar float texcoord\n"
+        "end_header\n"
+        "0 0 0\n"
+        "100 0 0\n"
+        "0 100 0\n"
+        "3 0 1 2 2 100.0 0.5\n"
+    )
+    p_ply = tmp_path / "board.ply"
+    # Underscore scalar float must fail.
+    p_ply.write_text(ply_ref.replace("100 0 0", "1_0_0 0 0"), encoding="utf-8")
+    assert (
+        C.compare_file(ply_ref.encode(), str(p_ply), "board.ply", "/r", "/g")
+        is not None
+    )
+    # Underscore list float must fail.
+    p_ply.write_text(ply_ref.replace("100.0 0.5", "1_0_0.0 0.5"), encoding="utf-8")
+    assert (
+        C.compare_file(ply_ref.encode(), str(p_ply), "board.ply", "/r", "/g")
+        is not None
+    )
+    # Valid exponent notation in both scalar and list floats must pass.
+    p_ply.write_text(
+        ply_ref.replace("100 0 0", "1e2 0 0").replace("100.0 0.5", "1.0e+2 5.0E-1"),
+        encoding="utf-8",
+    )
+    assert C.compare_file(ply_ref.encode(), str(p_ply), "board.ply", "/r", "/g") is None
+
+
+def test_aud03_odb_tgz_rejects_corrupt_header_and_trailing_garbage(tmp_path: Path):
+    """AUD-03: ODB++ .tgz archive comparison must verify complete tar stream consumption
+    with zero-only end blocks, rejecting corrupt headers and trailing nonzero data while
+    preserving valid USTAR/PAX/GNU archives."""
+    buf = io.BytesIO()
+    with tarfile.open(mode="w", fileobj=buf) as t:
+        for name in ("board/matrix/matrix", "board/steps/pcb/layers/top/features"):
+            ti = tarfile.TarInfo(name)
+            ti.size = 7
+            t.addfile(ti, io.BytesIO(b"FEATURE"))
+    valid_tar = buf.getvalue()
+    valid_tgz = gzip.compress(valid_tar)
+
+    p = tmp_path / "odb.tgz"
+    # Probe #11: corrupt nonzero 512-byte header after expected members -> MUST FAIL.
+    corrupt_tar = (
+        valid_tar[:2048]
+        + b"bad header"
+        + b"\x00" * 502
+        + valid_tar[512:1024]
+        + valid_tar[2048:]
+    )
+    p.write_bytes(gzip.compress(corrupt_tar))
+    assert C.compare_file(valid_tgz, str(p), "odb.tgz", "/r", "/g") is not None
+
+    # Truncated tar missing mandatory 1024-byte zero trailer -> MUST FAIL.
+    p.write_bytes(gzip.compress(valid_tar[:2048]))
+    assert C.compare_file(valid_tgz, str(p), "odb.tgz", "/r", "/g") is not None
+
+    # Nonzero garbage after two zero end blocks -> MUST FAIL.
+    trailing_tar = valid_tar[:2048] + b"\x00" * 1024 + b"junk" + b"\x00" * 508
+    p.write_bytes(gzip.compress(trailing_tar))
+    assert C.compare_file(valid_tgz, str(p), "odb.tgz", "/r", "/g") is not None
+
+    # Valid recompressed archives in PAX and GNU formats (including long names) -> MUST PASS.
+    for fmt in (tarfile.PAX_FORMAT, tarfile.GNU_FORMAT):
+        f_ref = io.BytesIO()
+        f_got = io.BytesIO()
+        long_name = "board/steps/pcb/layers/" + ("layer_" * 20) + "/features"
+        for target_buf, mtime in ((f_ref, 1000), (f_got, 2000)):
+            with tarfile.open(mode="w", fileobj=target_buf, format=fmt) as t:
+                for name in ("board/matrix/matrix", long_name):
+                    ti = tarfile.TarInfo(name)
+                    ti.size = 7
+                    ti.mtime = mtime
+                    t.addfile(ti, io.BytesIO(b"FEATURE"))
+        p.write_bytes(gzip.compress(f_got.getvalue(), mtime=999))
+        assert (
+            C.compare_file(
+                gzip.compress(f_ref.getvalue(), mtime=1), str(p), "odb.tgz", "/r", "/g"
+            )
+            is None
+        )
+
+
+def test_aud04_footprint_local_groups_resolved_in_both_paths(tmp_path: Path):
+    """AUD-04: Footprint-local `(group ... (members ...))` must resolve member targets
+    (including nested groups) in both `compare_file` and `compare_board_invariants`,
+    rejecting moved or dangling members while accepting UUID regeneration & reordering."""
+    u = "11111111-1111-4111-8111-111111111111"
+    v = "22222222-2222-4222-8222-222222222222"
+    g = "33333333-3333-4333-8333-333333333333"
+    g_outer = "44444444-4444-4444-8444-444444444444"
+    dangling = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+
+    base = (
+        f'(kicad_pcb (version 20260101) (footprint "Test" (layer "F.Cu") (at 25 30) '
+        f'(fp_line (start 0 0) (end 1 0) (layer "F.SilkS") (uuid "{u}")) '
+        f'(fp_line (start 5 0) (end 6 0) (layer "F.SilkS") (uuid "{v}")) '
+        f'(group "left" (uuid "{g}") (members "{u}")) '
+        f'(group "outer" (uuid "{g_outer}") (members "{g}"))))'
+    )
+    p = tmp_path / "x.kicad_pcb"
+
+    # Probe #8: moving group member from `u` to `v` or to dangling UUID MUST FAIL in BOTH paths.
+    for bad_member in (v, dangling):
+        bad = base.replace(f'(members "{u}")', f'(members "{bad_member}")')
+        p.write_text(bad, encoding="utf-8")
+        assert (
+            C.compare_file(base.encode(), str(p), "x.kicad_pcb", "/r", "/g") is not None
+        )
+        assert C.compare_board_invariants(base, bad) is not None
+
+    # Moving nested outer group to point to dangling or wrong member MUST FAIL in BOTH paths.
+    bad_outer = base.replace(f'(members "{g}")', f'(members "{v}")')
+    p.write_text(bad_outer, encoding="utf-8")
+    assert C.compare_file(base.encode(), str(p), "x.kicad_pcb", "/r", "/g") is not None
+    assert C.compare_board_invariants(base, bad_outer) is not None
+
+    # Consistent UUID regeneration + child reordering inside the footprint MUST PASS in BOTH paths.
+    u2 = "91111111-1111-4111-8111-111111111111"
+    v2 = "92222222-2222-4222-8222-222222222222"
+    g2 = "93333333-3333-4333-8333-333333333333"
+    go2 = "94444444-4444-4444-8444-444444444444"
+    reordered = (
+        f'(kicad_pcb (version 20260101) (footprint "Test" (layer "F.Cu") (at 25 30) '
+        f'(group "outer" (uuid "{go2}") (members "{g2}")) '
+        f'(fp_line (start 5 0) (end 6 0) (layer "F.SilkS") (uuid "{v2}")) '
+        f'(group "left" (uuid "{g2}") (members "{u2}")) '
+        f'(fp_line (start 0 0) (end 1 0) (layer "F.SilkS") (uuid "{u2}"))))'
+    )
+    p.write_text(reordered, encoding="utf-8")
+    assert C.compare_file(base.encode(), str(p), "x.kicad_pcb", "/r", "/g") is None
+    assert C.compare_board_invariants(base, reordered) is None
+
+
+def test_board_literal_uuid_text_is_never_masked_or_seeded(tmp_path: Path):
+    """coverage/board-literal-masking: String-aware s-expression scanning must leave literal
+    UUID-like text inside quoted strings (`gr_text`, `property`) intact while still masking
+    genuinely regenerated item IDs."""
+    u1 = "11111111-1111-4111-8111-111111111111"
+    u2 = "22222222-2222-4222-8222-222222222222"
+    lit1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    lit2 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+
+    pcb_a = (
+        f"(kicad_pcb (version 20260101) "
+        f'(gr_text "(uuid {lit1})" (at 10 20) (layer "F.SilkS") (uuid "{u1}")) '
+        f'(gr_text "(priority 5) (uuid \\"<ID>\\")" (at 10 30) (layer "F.SilkS") (uuid "{u2}")))'
+    )
+    # Regenerating real item UUIDs passes; changing literal text UUID MUST FAIL!
+    pcb_regen = pcb_a.replace(u1, "33333333-3333-4333-8333-333333333333").replace(
+        u2, "44444444-4444-4444-8444-444444444444"
+    )
+    pcb_changed_literal = pcb_a.replace(lit1, lit2)
+
+    p = tmp_path / "lit.kicad_pcb"
+    p.write_text(pcb_regen, encoding="utf-8")
+    assert C.compare_file(pcb_a.encode(), str(p), "lit.kicad_pcb", "/r", "/g") is None
+
+    p.write_text(pcb_changed_literal, encoding="utf-8")
+    assert (
+        C.compare_file(pcb_a.encode(), str(p), "lit.kicad_pcb", "/r", "/g") is not None
+    )
+
+    # seed_ids and number_ids on schematics also ignore quoted literal `(uuid ...)` / `(path ...)`
+    sch_a = (
+        f'(kicad_sch (version 20231120) (uuid "{u1}") '
+        f'(text "(uuid {lit1}) (path \\"/{lit1}\\")" (at 10 10 0) (uuid "{u2}")))'
+    )
+    sch_regen = sch_a.replace(u1, "55555555-5555-4555-8555-555555555555").replace(
+        u2, "66666666-6666-4666-8666-666666666666"
+    )
+    sch_changed_literal = sch_a.replace(lit1, lit2)
+    seeded: dict[str, str] = {}
+    N.seed_ids(sch_a, seeded)
+    assert lit1 not in seeded and u1 in seeded and u2 in seeded
+
+    ps = tmp_path / "lit.kicad_sch"
+    ps.write_text(sch_regen, encoding="utf-8")
+    assert C.compare_file(sch_a.encode(), str(ps), "lit.kicad_sch", "/r", "/g") is None
+    ps.write_text(sch_changed_literal, encoding="utf-8")
+    assert (
+        C.compare_file(sch_a.encode(), str(ps), "lit.kicad_sch", "/r", "/g") is not None
+    )
+
+
+def test_step_topology_bijection_rejects_collapsed_vertices_and_cycles():
+    """coverage/step-topology & AUD-05: STEP comparison must enforce a true 1-to-1 entity
+    bijection preserving ordered references, endpoint sharing, and cycle structure."""
+    hdr = (
+        "ISO-10303-21;\nHEADER;\n"
+        "FILE_DESCRIPTION(('KiCad'),'2;1');\n"
+        "FILE_NAME('b.step','2026-01-01T00:00:00',(''),(''),'','','');\n"
+        "FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n"
+    )
+    tail = "ENDSEC;\nEND-ISO-10303-21;\n"
+
+    # 1. Two distinct coincident VERTEX_POINTs: EDGE_CURVE(#1, #2) vs EDGE_CURVE(#1, #1)
+    edge_ref = (
+        hdr
+        + "#10=CARTESIAN_POINT('',(0.,0.,0.));\n"
+        + "#1=VERTEX_POINT('',#10);\n"
+        + "#2=VERTEX_POINT('',#10);\n"
+        + "#3=LINE('',#10,#10);\n"
+        + "#4=EDGE_CURVE('',#1,#2,#3,.T.);\n"
+        + tail
+    )
+    edge_collapsed = edge_ref.replace(
+        "EDGE_CURVE('',#1,#2,#3,.T.)", "EDGE_CURVE('',#1,#1,#3,.T.)"
+    )
+    assert M.compare_step(edge_ref, edge_collapsed) is not None
+
+    # Pure renumbering of the valid edge passes.
+    edge_renum = (
+        hdr
+        + "#99=CARTESIAN_POINT('',(0.,0.,0.));\n"
+        + "#41=VERTEX_POINT('',#99);\n"
+        + "#42=VERTEX_POINT('',#99);\n"
+        + "#77=LINE('',#99,#99);\n"
+        + "#88=EDGE_CURVE('',#42,#41,#77,.T.);\n"
+        + tail
+    )
+    assert M.compare_step(edge_ref, edge_renum) is None
+
+    # 2. AUD-05 probe: two VERTEX_LOOPs pointing to two distinct coincident vertices vs same vertex
+    loop_ref = (
+        hdr
+        + "#10=CARTESIAN_POINT('',(1.,2.,3.));\n"
+        + "#1=VERTEX_POINT('',#10);\n"
+        + "#2=VERTEX_POINT('',#10);\n"
+        + "#3=VERTEX_LOOP('',#1);\n"
+        + "#4=VERTEX_LOOP('',#2);\n"
+        + tail
+    )
+    loop_collapsed = loop_ref.replace(
+        "#4=VERTEX_LOOP('',#2);", "#4=VERTEX_LOOP('',#1);"
+    )
+    assert M.compare_step(loop_ref, loop_collapsed) is not None
+
+    # 3. Hard 1-WL-equivalent non-isomorphic cycle structure: two 2-cycles vs one 4-cycle
+    two_2cycles = (
+        hdr
+        + "#1=NODE('',#2);\n#2=NODE('',#1);\n#3=NODE('',#4);\n#4=NODE('',#3);\n"
+        + tail
+    )
+    one_4cycle = (
+        hdr
+        + "#1=NODE('',#2);\n#2=NODE('',#3);\n#3=NODE('',#4);\n#4=NODE('',#1);\n"
+        + tail
+    )
+    assert M.compare_step(two_2cycles, one_4cycle) is not None
+    # Renumbered two 2-cycles passes.
+    two_2cycles_renum = (
+        hdr
+        + "#11=NODE('',#22);\n#22=NODE('',#11);\n#33=NODE('',#44);\n#44=NODE('',#33);\n"
+        + tail
+    )
+    assert M.compare_step(two_2cycles, two_2cycles_renum) is None
+
+
+def test_aud06_lock_warning_suppressed_only_on_stderr_for_valid_diagnostic():
+    """AUD-06: Lock-file warning suppression must apply ONLY on stderr and ONLY to KiCad's
+    transient `Invalid lock file '<path>'.` warning, never stdout or arbitrary text."""
+    # Probe #4: arbitrary line starting with "Invalid lock file" fails on BOTH stdout and stderr.
+    assert C.compare_stream("", "Invalid lock file extra\n", "/ref", "/got") is not None
+    assert (
+        C.compare_stream(
+            "", "Invalid lock file extra\n", "/ref", "/got", stream="stderr"
+        )
+        is not None
+    )
+
+    real_warn = "12:34:56: Warning: Invalid lock file '/tmp/run/~proj.lck'.\n"
+    # On stdout, even the real lock warning format must NOT be suppressed.
+    assert C.compare_stream("", real_warn, "/ref", "/got", stream="stdout") is not None
+    # On stderr, the genuine transient lock warning IS suppressed.
+    assert C.compare_stream("", real_warn, "/ref", "/got", stream="stderr") is None
+    assert (
+        C.compare_stream(
+            "Done\n",
+            "Invalid lock file '/ref/~proj.lck'\nDone\n",
+            "/ref",
+            "/got",
+            stream="stderr",
+        )
+        is None
+    )
+
+
+def test_runtime_lifecycle_detects_surviving_background_processes(
+    tmp_path: Path, monkeypatch
+):
+    """coverage/runtime-lifecycle & coverage/missing-28: Surviving non-zombie processes under
+    the isolated worker UID after normal command exit must fail the run (and still be cleaned
+    up), while clean exits / reaped zombies pass."""
+    from verifier.checks import test_pdf_semantics as PS
+
+    # 1. detect_leftover_user_procs polls briefly and returns surviving PIDs, or [] when gone.
+    calls = {"n": 0}
+
+    def _always_alive(uid: int) -> list[int]:
+        calls["n"] += 1
+        return [42424]
+
+    monkeypatch.setattr(R, "live_user_pids", _always_alive)
+    assert R.detect_leftover_user_procs(10100, grace=0.06, poll_interval=0.02) == [
+        42424
+    ]
+    assert calls["n"] >= 2
+
+    # Exits during grace window -> returns [].
+    dying_calls = {"n": 0}
+
+    def _exits_quickly(uid: int) -> list[int]:
+        dying_calls["n"] += 1
+        return [42424] if dying_calls["n"] == 1 else []
+
+    monkeypatch.setattr(R, "live_user_pids", _exits_quickly)
+    assert R.detect_leftover_user_procs(10100, grace=0.1, poll_interval=0.01) == []
+
+    # 2. recorded.Run + recorded.check records failure on surviving child and still calls kill_user.
+    prog = tmp_path / "ok_cli.sh"
+    prog.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+    prog.chmod(0o755)
+    rec, _ = _make_record(tmp_path, ["version"], exit_code=0, stdout="ok\n")
+
+    killed: list[int] = []
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(R, "_chown_tree", lambda *a, **kw: None)
+    monkeypatch.setattr(R, "kill_user", lambda uid: killed.append(uid))
+    monkeypatch.setattr(R, "clean_user_temp", lambda uid: None)
+    monkeypatch.setattr(R, "detect_leftover_user_procs", lambda uid: [99999])
+    real_popen = subprocess.Popen
+
+    def _popen_no_user(*a, **kw):
+        kw.pop("user", None)
+        kw.pop("group", None)
+        kw.pop("extra_groups", None)
+        return real_popen(*a, **kw)
+
+    monkeypatch.setattr(subprocess, "Popen", _popen_no_user)
+    run = R.Run(
+        rec,
+        R.Limits(env={"PATH": os.environ["PATH"]}, timeout=5.0, uid=10100, gid=10100),
+        work_root=str(tmp_path),
+        program=str(prog),
+    )
+    try:
+        assert run.leftover_procs is True
+        assert 10100 in killed
+        res = R.check(run)
+        assert all(v == "background process left running" for v in res.values())
+    finally:
+        run.close()
+
+    # Reaped / no surviving process passes cleanly.
+    monkeypatch.setattr(R, "detect_leftover_user_procs", lambda uid: [])
+    run_ok = R.Run(
+        rec,
+        R.Limits(env={"PATH": os.environ["PATH"]}, timeout=5.0, uid=10100, gid=10100),
+        work_root=str(tmp_path),
+        program=str(prog),
+    )
+    try:
+        assert run_ok.leftover_procs is False
+        res_ok = R.check(run_ok)
+        assert all(v is None for v in res_ok.values())
+    finally:
+        run_ok.close()
+
+    # 3. test_pdf_semantics._run_candidate_export also flags surviving background processes.
+    monkeypatch.setattr(R, "detect_leftover_user_procs", lambda uid: [88888])
+    _rc, timed_out, err, pdf_b = PS._run_candidate_export(
+        str(prog),
+        ["sch", "export", "pdf", "-o", "schematic.pdf", "pdf_sem.kicad_sch"],
+        tmp_path,
+        10100,
+        10100,
+        time.time() + 10.0,
+    )
+    assert not timed_out and pdf_b is None and err == "background process left running"
+
+
+def test_svg_alpha_comparison_and_paired_check(tmp_path: Path, monkeypatch):
+    """coverage/svg-alpha: RGBA SVG comparison catches replacing a transparent background
+    with opaque white (and vice versa), while keeping legacy 3-channel RGB pages working."""
+    from verifier.checks import test_svg_alpha as SA
+
+    bg_refs = SA._load_svg_reference_pages("svg_bg")
+    nobg_refs = SA._load_svg_reference_pages("svg_nobg")
+
+    # Identical RGBA fixtures pass on both white and dark composites.
+    assert REN.compare_images(bg_refs[0], bg_refs[0]) is None
+    assert REN.compare_images(nobg_refs[0], nobg_refs[0]) is None
+
+    # Replacing transparent background with opaque white MUST FAIL.
+    white_flat = REN.composite_rgba(nobg_refs[0], (255, 255, 255))
+    opaque_white_rgba = np.concatenate(
+        [white_flat, np.full((*white_flat.shape[:2], 1), 255, dtype=np.int16)], axis=-1
+    )
+    err_white = REN.compare_images(nobg_refs[0], opaque_white_rgba)
+    assert err_white is not None and "transparency mismatch" in err_white
+
+    # Swapping default opaque background and --no-background-color MUST FAIL in both directions.
+    assert REN.compare_images(bg_refs[0], nobg_refs[0]) is not None
+    assert REN.compare_images(nobg_refs[0], bg_refs[0]) is not None
+
+    # Legacy 3-channel RGB PNGs still round-trip and compare cleanly (immutable dataset parity).
+    rgb_bytes = REN.to_png(white_flat)
+    loaded_rgb = REN.load_png(rgb_bytes)
+    assert loaded_rgb.shape[-1] == 3
+    assert REN.compare_images(loaded_rgb, loaded_rgb) is None
+
+    # Paired test_svg_alpha check passes when candidate honors --no-background-color and fails
+    # when candidate ignores --no-background-color (returns opaque background for both).
+    def _make_svg_cli(ignore_nobg: bool) -> Path:
+        app = tmp_path / f"svg_app_{ignore_nobg}"
+        (app / "bin").mkdir(parents=True, exist_ok=True)
+        cli = app / "bin" / "kicad-cli"
+        cli.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\nfrom pathlib import Path\n"
+            "args = sys.argv[1:]\n"
+            "out = Path(args[args.index('-o') + 1])\n"
+            "out.mkdir(parents=True, exist_ok=True)\n"
+            f"nobg = ('--no-background-color' in args) and (not {ignore_nobg!r})\n"
+            "tag = 'NOBG' if nobg else 'BG'\n"
+            "(out / 'pdf_sem.svg').write_text(f'<svg><!-- {tag}:1 --></svg>')\n"
+            "(out / 'pdf_sem-SubSheet.svg').write_text(f'<svg><!-- {tag}:2 --></svg>')\n",
+            encoding="utf-8",
+        )
+        cli.chmod(0o755)
+        return app
+
+    def _mock_svg_pages(path: str, kind: str, **kw):
+        assert kind == "svg" and kw.get("preserve_alpha") is True
+        txt = Path(path).read_text(encoding="utf-8")
+        refs = nobg_refs if "NOBG" in txt else bg_refs
+        idx = 0 if ":1" in txt else 1
+        return [refs[idx].copy()]
+
+    monkeypatch.setattr(REN, "pages", _mock_svg_pages)
+    work = tmp_path / "svg_work"
+    work.mkdir()
+
+    def _ctx(app: Path) -> VerificationContext:
+        return VerificationContext(
+            app=app,
+            dataset=tmp_path,
+            tests=(),
+            output=tmp_path,
+            uid=0,
+            gid=0,
+            workers=1,
+            build_timeout=60.0,
+            work=work,
+        )
+
+    res_ok = SA.test_svg_alpha(_ctx(_make_svg_cli(False)))
+    assert res_ok.status == "passed" and res_ok.metrics["tests_passed"] == 2.0
+
+    ctx_bad = _ctx(_make_svg_cli(True))
+    res_bad = SA.test_svg_alpha(ctx_bad)
+    assert res_bad.status == "failed" and res_bad.metrics["tests_passed"] == 1.0
+    assert ctx_bad.outcomes["svg_alpha/default_background"]["render"][0] is True
+    assert ctx_bad.outcomes["svg_alpha/no_background_color"]["render"][0] is False
+
+
+def test_pdf_semantics_doc_js_wrapper_and_default_failure_isolation(
+    tmp_path: Path, monkeypatch
+):
+    """Verify KiCad 10's document-level JS helper (`ShM` calling `app.popUpMenuEx.apply`) is
+    accepted while inert helper wrappers are rejected, and that a failing default CLI
+    invocation still passes the 4 working non-default PDF variants."""
+    from verifier.checks import test_pdf_semantics as PS
+
+    # 1. Document-level JS helper wrapper `ShM` calling `app.popUpMenuEx.apply(...)`
+    def _build_pdf_with_doc_js(doc_js: bytes, r1_js: bytes, r2_js: bytes) -> bytes:
+        objs: list[tuple[int, bytes]] = [
+            (
+                1,
+                b"<< /Type /Catalog /Pages 2 0 R /Names << /JavaScript << /Names [(JSInit) << /S /JavaScript /JS ("
+                + doc_js
+                + b") >>] >> >> >>",
+            ),
+            (2, b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>"),
+            (
+                3,
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Annots [5 0 R 6 0 R] >>",
+            ),
+            (
+                4,
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Annots [7 0 R 8 0 R] >>",
+            ),
+            (
+                5,
+                b"<< /Type /Annot /Subtype /Link /Rect [288 387 375 458] /Dest [4 0 R /FitB] >>",
+            ),
+            (
+                6,
+                b"<< /Type /Annot /Subtype /Link /Rect [170 414 190 438] /A << /S /JavaScript /JS ("
+                + r1_js
+                + b") >> >>",
+            ),
+            (
+                7,
+                b"<< /Type /Annot /Subtype /Link /Rect [125 434 145 439] /Dest [3 0 R /FitB] >>",
+            ),
+            (
+                8,
+                b"<< /Type /Annot /Subtype /Link /Rect [170 414 192 438] /A << /S /JavaScript /JS ("
+                + r2_js
+                + b") >> >>",
+            ),
+            (
+                9,
+                f"<< /Author ({PS.AUTHOR_VALUE}) /Subject ({PS.SUBJECT_VALUE}) >>".encode(),
+            ),
+        ]
+        return _finalize_classic_pdf(objs, root=1, info=9)
+
+    r1_call = f'ShM([["Reference = R1"], ["MPN = {PS.ROOT_MPN_VALUE}"]]);'.encode()
+    r2_call = f'ShM([["Reference = R2"], ["MPN = {PS.SUB_MPN_VALUE}"]]);'.encode()
+    kicad_shm = b"function ShM(a) { app.popUpMenuEx.apply(app, a); }"
+    inert_shm = b"function ShM(a) { return a; }"
+
+    pdf_kicad = _build_pdf_with_doc_js(kicad_shm, r1_call, r2_call)
+    assert (
+        PS.verify_pdf_semantics_info(
+            PS.inspect_schematic_pdf(pdf_kicad), PS.PDF_SEMANTICS_CASES[0]
+        )
+        is None
+    )
+
+    pdf_inert = _build_pdf_with_doc_js(inert_shm, r1_call, r2_call)
+    assert (
+        PS.verify_pdf_semantics_info(
+            PS.inspect_schematic_pdf(pdf_inert), PS.PDF_SEMANTICS_CASES[0]
+        )
+        is not None
+    )
+
+    # 2. Control that fails ONLY the default invocation still passes all 4 non-default variants.
+    ref1, ref2 = PS._load_pdf_reference_pages()
+    monkeypatch.setattr(REN, "pages", lambda p, k, **kw: [ref1.copy(), ref2.copy()])
+    app = tmp_path / "app_fail_default"
+    (app / "bin").mkdir(parents=True, exist_ok=True)
+    cli = app / "bin" / "kicad-cli"
+    cli.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\nfrom pathlib import Path\n"
+        f"sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n"
+        f"sys.path.insert(0, {str(TESTS_DIR)!r})\n"
+        "from test_kicad_verifier import _build_schematic_semantics_pdf\n"
+        "args = sys.argv[1:]\n"
+        "if not any(a.startswith('--exclude-pdf-') or a == '-D' for a in args):\n"
+        "    sys.exit(2)\n"
+        "out = args[args.index('-o') + 1]\n"
+        "pro = json.loads(Path('pdf_sem.kicad_pro').read_text(encoding='utf-8'))\n"
+        "tv = dict(pro.get('text_variables', {}))\n"
+        "for i, a in enumerate(args):\n"
+        "    if a == '-D' and i + 1 < len(args) and '=' in args[i + 1]:\n"
+        "        k, v = args[i + 1].split('=', 1)\n"
+        "        tv[k] = v\n"
+        "pdf = _build_schematic_semantics_pdf(\n"
+        "    include_popups='--exclude-pdf-property-popups' not in args,\n"
+        "    include_links='--exclude-pdf-hierarchical-links' not in args,\n"
+        "    include_metadata='--exclude-pdf-metadata' not in args,\n"
+        "    author=tv.get('AUTHOR', ''),\n"
+        "    subject=tv.get('SUBJECT', ''),\n"
+        ")\n"
+        "Path(out).write_bytes(pdf)\n",
+        encoding="utf-8",
+    )
+    cli.chmod(0o755)
+    work = tmp_path / "pdf_work"
+    work.mkdir()
+    ctx = VerificationContext(
+        app=app,
+        dataset=tmp_path,
+        tests=(),
+        output=tmp_path,
+        uid=0,
+        gid=0,
+        workers=1,
+        build_timeout=60.0,
+        work=work,
+    )
+    res = PS.test_pdf_semantics(ctx)
+    assert res.status == "failed" and res.metrics["tests_passed"] == 4.0
+    assert ctx.outcomes["pdf_semantics/default"]["exit"][0] is False
+    for non_def in PS.PDF_SEMANTICS_CASES[1:]:
+        assert all(ok for ok, _ in ctx.outcomes[non_def.record].values())

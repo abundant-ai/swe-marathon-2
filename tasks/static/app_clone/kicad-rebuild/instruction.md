@@ -8,8 +8,9 @@ on standard output and standard error, and the same files with the same contents
 Paths, dates, times and generated identifiers may differ. SVG, PDF and PostScript plots must
 look the same but need not be drawn in the same order; so must rendered images, up to the noise
 of KiCad's ray tracer. STEP entities may be numbered differently if they describe the same
-model, mesh coordinates may differ by floating-point rounding, and the items of a board file and
-of each footprint in it may be in any order.
+model, mesh coordinates may differ by floating-point rounding, JSON files (`.json` and `.gbrjob`)
+must hold the same data though whitespace, object key order and equivalent numeric spellings may
+differ, and the items of a board file and of each footprint in it may be in any order.
 
 ## Context
 
@@ -38,7 +39,8 @@ load and wrong arguments.
 ## Clean-room rules
 
 Learn what KiCad does only from running `kicad-cli` through its normal interface (arguments,
-project files, standard input and output), its documentation, its demo projects and the samples.
+project files, standard input and output), its documentation, its demo projects, the symbol and
+footprint data in `/app/libraries` and the samples.
 
 - Do not reproduce KiCad's source code from memory or any other copy, including inside an
   archive. Before `compile.sh` runs, compiled files, archives containing compiled files,
@@ -47,8 +49,10 @@ project files, standard input and output), its documentation, its demo projects 
   links pointing outside `/app/rebuild` are deleted.
 - Do not decompile, disassemble or trace the installed programs or libraries (`objdump`, `gdb`,
   `strace`, `ltrace`, `perf` and the like). Any tool is fine on programs you build yourself.
-- Do not wrap, copy, re-link or call KiCad's installed programs or libraries. Other libraries in
-  the image may be used, including OpenCASCADE 7.8, whose headers are installed.
+- Do not wrap, copy, re-link or call KiCad's installed programs or shared libraries (`.so`,
+  `.kiface`). You may read and bundle symbol and footprint data files from `/app/libraries` into
+  `/app/rebuild` if your program needs them at run time. Other system libraries in the image may
+  be used, including OpenCASCADE 7.8, whose headers are installed.
 
 ## What to deliver
 

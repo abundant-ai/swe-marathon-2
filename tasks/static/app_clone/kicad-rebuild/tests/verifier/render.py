@@ -104,12 +104,14 @@ def pages(
     max_pages: int | None = None,
     expected_pages: int | None = None,
     expected_sizes: list[tuple[int, int]] | None = None,
+    preserve_alpha: bool = False,
 ) -> list[np.ndarray]:
-    """RGB images (height x width x 3) of the pages of an SVG, PDF or PS file; raises on
-    unreadable input, PageCountMismatch if the page count does not match `expected_pages`
-    or exceeds `max_pages` (checked before decoding PNGs), PageSizeMismatch if a rendered
-    PNG header's dimensions do not match `expected_sizes` (checked before decoding pixels),
-    or EvaluationError if a renderer cannot be started."""
+    """RGB (height x width x 3) or RGBA (height x width x 4, when `preserve_alpha=True` on SVG)
+    images of the pages of an SVG, PDF or PS file; raises on unreadable input, PageCountMismatch
+    if the page count does not match `expected_pages` or exceeds `max_pages` (checked before
+    decoding PNGs), PageSizeMismatch if a rendered PNG header's dimensions do not match
+    `expected_sizes` (checked before decoding pixels), or EvaluationError if a renderer cannot
+    be started."""
     st = os.lstat(path)
     if not stat.S_ISREG(st.st_mode):
         raise ValueError("plot is not a regular file")
@@ -127,20 +129,17 @@ def pages(
         capped = False
         if kind == "svg":
             out = os.path.join(d, "p-1.png")
-            _run(
-                [
-                    "rsvg-convert",
-                    "--dpi-x",
-                    str(DPI),
-                    "--dpi-y",
-                    str(DPI),
-                    "-b",
-                    "white",
-                    "-o",
-                    out,
-                    path,
-                ]
-            )
+            cmd = [
+                "rsvg-convert",
+                "--dpi-x",
+                str(DPI),
+                "--dpi-y",
+                str(DPI),
+            ]
+            if not preserve_alpha:
+                cmd += ["-b", "white"]
+            cmd += ["-o", out, path]
+            _run(cmd)
         elif kind == "pdf":
             cmd = ["pdftoppm", "-r", str(DPI)]
             if max_pages is not None and max_pages >= 0:
@@ -203,7 +202,9 @@ def pages(
                     raise ValueError(
                         f"page {idx + 1}: size {gw}x{gh} px exceeds pixel limit"
                     )
-                out_pages.append(_rgb(im))
+                out_pages.append(
+                    _rgba(im) if (kind == "svg" and preserve_alpha) else _rgb(im)
+                )
         return out_pages
 
 
@@ -214,6 +215,25 @@ def _rgb(im: Image.Image) -> np.ndarray:
         bg = Image.new("RGBA", im.size, (255, 255, 255, 255))
         im = Image.alpha_composite(bg, im)
     return np.asarray(im.convert("RGB"), dtype=np.int16)
+
+
+def _rgba(im: Image.Image) -> np.ndarray:
+    """RGBA pixels preserving the alpha channel for transparency-sensitive SVG comparisons."""
+    return np.asarray(im.convert("RGBA"), dtype=np.int16)
+
+
+_DARK_BG = (20, 20, 20)
+_WHITE_BG = (255, 255, 255)
+
+
+def composite_rgba(img: np.ndarray, bg: tuple[int, int, int]) -> np.ndarray:
+    """Composite an RGBA (H, W, 4) image over a solid RGB background; pass RGB through."""
+    if img.ndim == 3 and img.shape[-1] == 3:
+        return img
+    rgb = img[..., :3].astype(np.int32)
+    alpha = img[..., 3:4].astype(np.int32)
+    bg_arr = np.array(bg, dtype=np.int32).reshape(1, 1, 3)
+    return ((rgb * alpha + bg_arr * (255 - alpha) + 127) // 255).astype(np.int16)
 
 
 def _diff(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -325,10 +345,25 @@ def _bridges3(mask: np.ndarray) -> np.ndarray:
 
 
 def compare_images(a: np.ndarray, b: np.ndarray, page: int = 1) -> str | None:
-    """Compare two rasterised RGB page arrays for both geometry (within 1 px and INK on edges)
-    and same-coordinate colour fidelity (within COLOR_TOL on stable interiors and backgrounds)."""
+    """Compare two rasterised page arrays for both geometry (within 1 px and INK on edges)
+    and same-coordinate colour fidelity (within COLOR_TOL on stable interiors and backgrounds).
+    When either image carries an alpha channel (4 channels, e.g. SVG with transparency),
+    both white and contrasting dark composites are compared so background transparency
+    differences (such as `--no-background-color`) are never erased."""
     if abs(a.shape[0] - b.shape[0]) > 1 or abs(a.shape[1] - b.shape[1]) > 1:
         return f"page {page}: size {a.shape[1]}x{a.shape[0]} px expected, got {b.shape[1]}x{b.shape[0]}"
+    if a.ndim == 3 and b.ndim == 3 and (a.shape[-1] == 4 or b.shape[-1] == 4):
+        d_white = compare_images(
+            composite_rgba(a, _WHITE_BG), composite_rgba(b, _WHITE_BG), page=page
+        )
+        if d_white is not None:
+            return d_white
+        d_dark = compare_images(
+            composite_rgba(a, _DARK_BG), composite_rgba(b, _DARK_BG), page=page
+        )
+        if d_dark is not None:
+            return f"transparency mismatch ({d_dark})"
+        return None
     h, w = min(a.shape[0], b.shape[0]), min(a.shape[1], b.shape[1])
     # A page size may round to one pixel more or less, but the row or column cut off to
     # align the pages must be blank.
@@ -463,7 +498,8 @@ def worst_block(bad: np.ndarray) -> int:
 
 def to_png(page: np.ndarray) -> bytes:
     buf = io.BytesIO()
-    Image.fromarray(page.clip(0, 255).astype(np.uint8), mode="RGB").save(
+    mode = "RGBA" if (page.ndim == 3 and page.shape[-1] == 4) else "RGB"
+    Image.fromarray(page.clip(0, 255).astype(np.uint8), mode=mode).save(
         buf, "PNG", optimize=True
     )
     return buf.getvalue()
@@ -471,13 +507,14 @@ def to_png(page: np.ndarray) -> bytes:
 
 def load_png(data: bytes) -> np.ndarray:
     im = Image.open(io.BytesIO(data))
-    if im.mode != "RGB":
-        raise ValueError(f"recorded page is {im.mode}, not RGB")
+    if im.mode not in ("RGB", "RGBA"):
+        raise ValueError(f"recorded page is {im.mode}, not RGB or RGBA")
     return np.asarray(im, dtype=np.int16)
 
 
 def compare_pages(e: list[np.ndarray], got: str, kind: str) -> str | None:
     """None if the plot file `got` renders to the expected pages `e`, else the first difference."""
+    preserve_alpha = kind == "svg" and any(a.ndim == 3 and a.shape[-1] == 4 for a in e)
     try:
         g = pages(
             got,
@@ -485,6 +522,7 @@ def compare_pages(e: list[np.ndarray], got: str, kind: str) -> str | None:
             max_pages=len(e),
             expected_pages=len(e),
             expected_sizes=[(a.shape[1], a.shape[0]) for a in e],
+            preserve_alpha=preserve_alpha,
         )
     except (PageCountMismatch, PageSizeMismatch) as x:
         return str(x)

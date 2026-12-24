@@ -52,6 +52,10 @@ TRANSIENT_LAUNCH_ERRNOS = frozenset(
 LAUNCH_MAX_RETRIES = 4
 LAUNCH_BACKOFF_BASE = 0.05
 MAX_STREAM_BYTES = 64 << 20  # 64 MiB streaming capture cap per stdout/stderr stream
+SHUTDOWN_GRACE_SECONDS = (
+    0.25  # bounded post-exit wait before flagging surviving children
+)
+SHUTDOWN_POLL_INTERVAL = 0.05
 
 
 def _chown_tree(root: str | os.PathLike, uid: int, gid: int) -> None:
@@ -179,23 +183,53 @@ def _proc_matches_uid(pid_dir: str, uid: int) -> bool:
     )
 
 
+def live_user_pids(uid: int) -> list[int]:
+    """Return PIDs of live (non-zombie) processes currently owned by `uid` (excluding self)."""
+    if not os.path.isdir("/proc"):
+        return []
+    self_pid = os.getpid()
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return []
+    pids: list[int] = []
+    for d in entries:
+        if d.isdigit():
+            pid = int(d)
+            if pid != self_pid and _proc_matches_uid(f"/proc/{d}", uid):
+                pids.append(pid)
+    return pids
+
+
+def detect_leftover_user_procs(
+    uid: int,
+    grace: float = SHUTDOWN_GRACE_SECONDS,
+    poll_interval: float = SHUTDOWN_POLL_INTERVAL,
+) -> list[int]:
+    """Check whether any live non-zombie processes still run under isolated worker `uid`
+    after normal command exit. Returns immediately with `[]` when no processes remain; if
+    any are present, polls up to `grace` seconds to allow dying children to finish exiting,
+    then returns any surviving PIDs."""
+    pids = live_user_pids(uid)
+    if not pids or grace <= 0:
+        return pids
+    deadline = time.monotonic() + grace
+    while pids:
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            break
+        time.sleep(min(poll_interval, rem))
+        pids = live_user_pids(uid)
+    return pids
+
+
 def kill_user(uid: int) -> None:
     """SIGKILL every process owned by `uid` (including setsid daemons and grandchildren),
     waiting until none remain in /proc."""
     if not os.path.isdir("/proc"):
         return
-    self_pid = os.getpid()
     for _ in range(100):
-        pids = []
-        try:
-            entries = os.listdir("/proc")
-        except OSError:
-            return
-        for d in entries:
-            if d.isdigit():
-                pid = int(d)
-                if pid != self_pid and _proc_matches_uid(f"/proc/{d}", uid):
-                    pids.append(pid)
+        pids = live_user_pids(uid)
         if not pids:
             return
         for pid in pids:
@@ -401,6 +435,7 @@ class Run:
             env = {**limits.env, "HOME": self.home, "TMPDIR": tmp, "PWD": self.root}
             t0 = time.time()
             self.timed_out = False
+            self.leftover_procs = False
             self.out_truncated = False
             self.err_truncated = False
             self.fs_error: str | None = None
@@ -429,6 +464,14 @@ class Run:
                     self.out_truncated = False
                     self.err_truncated = False
                 finally:
+                    if (
+                        not self.timed_out
+                        and limits.uid is not None
+                        and os.geteuid() == 0
+                    ):
+                        p.wait()
+                        if detect_leftover_user_procs(limits.uid):
+                            self.leftover_procs = True
                     try:
                         os.killpg(p.pid, signal.SIGKILL)
                     except ProcessLookupError:
@@ -512,6 +555,8 @@ def check(
     names = rec.check_names()
     if run.timed_out:
         return {n: "timed out" for n in names}
+    if getattr(run, "leftover_procs", False):
+        return {n: "background process left running" for n in names}
     if getattr(run, "fs_error", None):
         return {n: run.fs_error for n in names}
     out = {}
@@ -534,6 +579,7 @@ def check(
             run.root,
             rec.home,
             run.home,
+            stream=stream,
         )
         out[stream] = None if d is None else f"{stream} {d}"
     written = run.written()

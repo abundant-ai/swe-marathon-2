@@ -21,15 +21,17 @@ from .contracts import EvaluationError
 from .normalise import (
     _ACTUAL,
     _ID,
-    _MEMBERS,
     _NIL_UUID,
     _REPORT_TEXT_ITEM,
     BRIDGE_VIOLATIONS,
+    LOCK_WARNING,
     NET_VIOLATIONS,
     PROGRESS,
     _count_own_uuids,
     _has_placeholder_token,
     _is_finite_number,
+    _iter_members_lists,
+    _mask_teardrop_priority,
     _masked,
     _normalise_report_items,
     _normalise_report_text_items,
@@ -1177,7 +1179,7 @@ def _members(
                     out[i.filename] = chunk
         else:
             raw_tar = models.gunzip(data, max_bytes=max_bytes)
-            if raw_tar is None:
+            if raw_tar is None or len(raw_tar) < 1024 or len(raw_tar) % 512 != 0:
                 return None
             seen_entries = 0
             seen_paths = set()
@@ -1200,10 +1202,17 @@ def _members(
                     if f is None:
                         return None
                     chunk = f.read(remaining + 1)
-                    if len(chunk) > remaining:
+                    if len(chunk) > remaining or len(chunk) != m.size:
                         return None
                     remaining -= len(chunk)
                     out[m.name] = chunk
+                end_offset = t.offset
+            # Verify complete tar stream consumption: the region after the final member must
+            # contain at least the two mandatory 512-byte zero end-of-archive blocks and zero
+            # padding only (rejecting corrupt nonzero headers or trailing nonzero garbage).
+            tail = raw_tar[end_offset:]
+            if len(tail) < 1024 or tail.strip(b"\x00"):
+                return None
         return out
     except (zipfile.BadZipFile, tarfile.TarError, OSError, EOFError):
         return None
@@ -1281,7 +1290,11 @@ def _compare_zip(
                 Path(pe).write_bytes(e[name])
                 Path(pg).write_bytes(g[name])
                 try:  # the recorded plot failing to render is the verifier's fault
-                    want = render.pages(pe, kind)
+                    want = (
+                        render.pages(pe, kind, preserve_alpha=True)
+                        if kind == "svg"
+                        else render.pages(pe, kind)
+                    )
                 except Exception as err:
                     raise EvaluationError(
                         f"recorded plot {name} could not be rendered"
@@ -1411,10 +1424,6 @@ def compare_file(
     )
 
 
-# KiCad's warning that another instance holds a project's lock file, on stderr.
-LOCK_WARNING = re.compile(r"^.*Invalid lock file .*\n?", re.MULTILINE)
-
-
 def compare_stream(
     expected: str,
     got: str,
@@ -1422,13 +1431,17 @@ def compare_stream(
     got_root: str,
     exp_home: str | None = None,
     got_home: str | None = None,
+    *,
+    stream: str = "stdout",
 ) -> str | None:
-    """Standard output or error; KiCad's lock-file warning and ray-tracer progress lines are
-    left out."""
-    return compare_text(
-        PROGRESS.sub("", LOCK_WARNING.sub("", normalise(expected, exp_root, exp_home))),
-        PROGRESS.sub("", LOCK_WARNING.sub("", normalise(got, got_root, got_home))),
-    )
+    """Standard output or error; KiCad's lock-file warning (stderr only) and ray-tracer
+    progress lines are left out."""
+    e_norm = normalise(expected, exp_root, exp_home)
+    g_norm = normalise(got, got_root, got_home)
+    if stream == "stderr":
+        e_norm = LOCK_WARNING.sub("", e_norm)
+        g_norm = LOCK_WARNING.sub("", g_norm)
+    return compare_text(PROGRESS.sub("", e_norm), PROGRESS.sub("", g_norm))
 
 
 _EASYEDA_COORD_RE = re.compile(
@@ -1651,28 +1664,163 @@ def _match_arc_vectors(
     return _bipartite_match(adj, len(got_sorted))
 
 
-def _footprint_descriptor(
-    chunk: str,
-) -> tuple[str, tuple[tuple[float, ...], dict[str, list[tuple[float, ...]]]]] | None:
-    """Build a coordinate-jitter-independent key and per-child-skeleton coordinate map for a
-    footprint, avoiding quantization-boundary sort flips on sibling children. Returns None if
-    `chunk` is not a balanced s-expression or contains stray non-whitespace between children."""
-    sub_spans = _strict_top_items(chunk, allow_head_atoms=True)
+def _resolve_footprint_for_invariants(
+    raw_fp: str,
+    uuid_counts,
+    shared_ids: dict[str, str] | None,
+    group_budget: list[int],
+) -> (
+    tuple[
+        str,
+        tuple[tuple[float, ...], dict[str, list]],
+        list[tuple[str, str, str, object]],
+    ]
+    | None
+):
+    """Build a coordinate-jitter-independent key and per-child-skeleton payload map for a
+    footprint, resolving footprint-local `(group ... (members ...))` references (including
+    nested groups and member coordinates) before masking IDs.
+
+    Returns `(fp_key, fp_data, sub_entries)` where `sub_entries` lists
+    `(sub_uuid, sub_digest, member_desc_key, member_desc_payload)` for each child item of
+    the footprint that has an own UUID (used if a board-level group references it), or None
+    if malformed or over group expansion budget."""
+    sub_spans = _strict_top_items(raw_fp, allow_head_atoms=True)
     if sub_spans is None:
         return None
     if not sub_spans:
-        skel, coords = _extract_coord_skeleton(chunk)
-        return skel, (coords, {})
-    head_skel, head_coords = _extract_coord_skeleton(chunk[: sub_spans[0][0]])
-    tail_skel, tail_coords = _extract_coord_skeleton(chunk[sub_spans[-1][1] :])
-    child_groups: dict[str, list[tuple[float, ...]]] = collections.defaultdict(list)
+        skel, coords = _extract_coord_skeleton(_masked(raw_fp, uuid_counts, shared_ids))
+        return skel, (coords, {}), []
+
+    raw_subs = [raw_fp[sa:sb] for sa, sb in sub_spans]
+    resolved_subs = list(raw_subs)
+    fp_names: dict[str, str] = {}
+    fp_member_descs: dict[str, tuple[str, object]] = {}
+    non_group_skels: dict[int, tuple[str, tuple[float, ...]]] = {}
+    for idx, sub in enumerate(raw_subs):
+        if sub.startswith("(group"):
+            continue
+        s_skel, s_coords = _extract_coord_skeleton(
+            _masked(sub, uuid_counts, shared_ids)
+        )
+        non_group_skels[idx] = (s_skel, s_coords)
+        sid = _own_id(sub)
+        if sid:
+            fp_names[sid] = hashlib.sha1(s_skel.encode()).hexdigest()[:12]
+            fp_member_descs[sid] = (s_skel, s_coords)
+
+    fp_groups = [(i, sub) for i, sub in enumerate(raw_subs) if sub.startswith("(group")]
+    if fp_groups:
+        _resolve_group_digests(
+            fp_groups,
+            resolved_subs,
+            fp_names,
+            lambda resolved: hashlib.sha1(
+                _extract_coord_skeleton(_masked(resolved, uuid_counts, shared_ids))[
+                    0
+                ].encode()
+            ).hexdigest()[:12],
+        )
+
+    fp_group_by_id: dict[str, tuple[str, str, tuple[float, ...]]] = {}
+    fp_group_info_by_idx: dict[int, tuple[str, tuple[float, ...], str | None]] = {}
+    for gidx, graw in fp_groups:
+        g_skel, g_coords = _extract_coord_skeleton(
+            _masked(resolved_subs[gidx], uuid_counts, shared_ids)
+        )
+        gid = _own_id(graw)
+        fp_group_info_by_idx[gidx] = (g_skel, g_coords, gid)
+        if gid:
+            fp_group_by_id[gid] = (graw, g_skel, g_coords)
+
+    def _fp_group_members(
+        group_raw: str, ancestors: frozenset[str], depth: int = 0
+    ) -> dict[str, list[object]] | None:
+        if depth > _MAX_GROUP_DEPTH:
+            return None
+        mg: dict[str, list[object]] = collections.defaultdict(list)
+        for member_args in _iter_members_lists(group_raw):
+            for raw_id in re.findall(r'"([^"]*)"', member_args):
+                group_budget[0] -= 1
+                if group_budget[0] < 0:
+                    return None
+                mid = raw_id.lower()
+                if mid in fp_group_by_id:
+                    if mid in ancestors:
+                        mg["cycle"].append(())
+                    else:
+                        child_raw, child_skel, child_coords = fp_group_by_id[mid]
+                        child_mg = _fp_group_members(
+                            child_raw, ancestors | {mid}, depth + 1
+                        )
+                        if child_mg is None:
+                            return None
+                        mg["group:" + child_skel].append((child_coords, child_mg))
+                elif mid in fp_member_descs:
+                    mskel, mpayload = fp_member_descs[mid]
+                    mg[mskel].append(mpayload)
+                else:
+                    mg["?"].append(())
+        return dict(mg)
+
+    head_skel, head_coords = _extract_coord_skeleton(
+        _masked(raw_fp[: sub_spans[0][0]], uuid_counts, shared_ids)
+    )
+    tail_skel, tail_coords = _extract_coord_skeleton(
+        _masked(raw_fp[sub_spans[-1][1] :], uuid_counts, shared_ids)
+    )
+    child_groups: dict[str, list] = collections.defaultdict(list)
     child_skels: list[str] = []
-    for sa, sb in sub_spans:
-        s_skel, s_coords = _extract_coord_skeleton(chunk[sa:sb])
-        child_skels.append(s_skel)
-        child_groups[s_skel].append(s_coords)
-    key = head_skel + "\n".join(sorted(child_skels)) + tail_skel
-    return key, (head_coords + tail_coords, dict(child_groups))
+    group_payloads: dict[
+        int, tuple[str, tuple[tuple[float, ...], dict[str, list]]]
+    ] = {}
+    for idx in range(len(raw_subs)):
+        if idx in fp_group_info_by_idx:
+            g_skel, g_coords, gid = fp_group_info_by_idx[idx]
+            anc = frozenset({gid}) if gid else frozenset()
+            mg = _fp_group_members(raw_subs[idx], anc)
+            if mg is None:
+                return None
+            g_key = "group:" + g_skel
+            child_skels.append(g_key)
+            child_groups[g_key].append((g_coords, mg))
+            group_payloads[idx] = (g_key, (g_coords, mg))
+        else:
+            s_skel, s_coords = non_group_skels[idx]
+            child_skels.append(s_skel)
+            child_groups[s_skel].append(s_coords)
+
+    fp_key = head_skel + "\n".join(sorted(child_skels)) + tail_skel
+    fp_data = (head_coords + tail_coords, dict(child_groups))
+    fp_at = tuple(
+        coord
+        for cskel in sorted(fp_data[1])
+        if cskel.startswith("(at") and len(cskel) > 3 and cskel[3].isspace()
+        for cvec in sorted(fp_data[1][cskel])
+        for coord in cvec
+    )
+    parent_coords = fp_data[0] + fp_at
+
+    sub_entries: list[tuple[str, str, str, object]] = []
+    for idx, sub in enumerate(raw_subs):
+        sid = _own_id(sub)
+        if not sid:
+            continue
+        if idx in group_payloads:
+            g_key, g_payload = group_payloads[idx]
+            sub_entries.append((sid, fp_names[sid], g_key, g_payload))
+        else:
+            s_skel, s_coords = non_group_skels[idx]
+            sub_tag = "sub_arc:" if _is_arc_skeleton(s_skel) else "sub:"
+            sub_entries.append(
+                (
+                    sid,
+                    fp_names[sid],
+                    f"{sub_tag}{fp_key}|{s_skel}",
+                    (parent_coords, s_coords),
+                )
+            )
+    return fp_key, fp_data, sub_entries
 
 
 def _board_top_item_spans(text: str) -> list[tuple[int, int]] | None:
@@ -1754,49 +1902,34 @@ def _canonical_board_items_for_invariants(
     raw_items = [text[a:b] for a, b in spans]
 
     # Compute coordinate-invariant hashes AND exact geometric descriptors for every
-    # board/footprint item UUID so `(group ...)` member hashes never flip on coordinate
-    # jitter while group matching still enforces member coordinates within tolerance.
+    # board/footprint item UUID (including footprint-local groups) so `(group ...)` member
+    # hashes never flip on coordinate jitter while group matching still enforces member
+    # coordinates within tolerance.
+    group_budget = [_MAX_GROUP_EXPANSION_NODES]
     names: dict[str, str] = {}
     member_descs: dict[str, tuple[str, object]] = {}
-    for r in raw_items:
+    resolved_fps: dict[int, tuple[str, tuple[tuple[float, ...], dict[str, list]]]] = {}
+    for idx, r in enumerate(raw_items):
         if r.startswith(_FP_PREFIXES):
-            fp_desc = _footprint_descriptor(_masked(r, uuid_counts, shared_ids))
-            if fp_desc is None:
-                return None
-            fp_key, fp_data = fp_desc
-            fp_at = tuple(
-                coord
-                for cskel in sorted(fp_data[1])
-                if cskel.startswith("(at") and len(cskel) > 3 and cskel[3].isspace()
-                for cvec in sorted(fp_data[1][cskel])
-                for coord in cvec
+            fp_res = _resolve_footprint_for_invariants(
+                r, uuid_counts, shared_ids, group_budget
             )
-            parent_coords = fp_data[0] + fp_at
+            if fp_res is None:
+                return None
+            fp_key, fp_data, sub_entries = fp_res
+            resolved_fps[idx] = (fp_key, fp_data)
             fid = _own_id(r)
             if fid:
                 names[fid] = hashlib.sha1(fp_key.encode()).hexdigest()[:12]
                 member_descs[fid] = ("fp:" + fp_key, fp_data)
-            sub_spans = _strict_top_items(r, allow_head_atoms=True)
-            if sub_spans is None:
-                return None
-            for sa, sb in sub_spans:
-                sub = r[sa:sb]
-                sid = _own_id(sub)
-                if sid:
-                    s_skel, s_coords = _extract_coord_skeleton(
-                        _masked(sub, uuid_counts, shared_ids)
-                    )
-                    names[sid] = hashlib.sha1(s_skel.encode()).hexdigest()[:12]
-                    sub_tag = "sub_arc:" if _is_arc_skeleton(s_skel) else "sub:"
-                    member_descs[sid] = (
-                        f"{sub_tag}{fp_key}|{s_skel}",
-                        (parent_coords, s_coords),
-                    )
+            for sid, sdigest, mkey, mpayload in sub_entries:
+                names[sid] = sdigest
+                member_descs[sid] = (mkey, mpayload)
         elif not r.startswith("(group"):
             iid = _own_id(r)
             if iid:
                 item_r = (
-                    re.sub(r"\(priority \d+\)", "(priority <N>)", r)
+                    _mask_teardrop_priority(r)
                     if r.startswith("(zone") and "(teardrop" in r
                     else r
                 )
@@ -1830,16 +1963,14 @@ def _canonical_board_items_for_invariants(
         if gid:
             group_by_id[gid] = (r, g_skel, g_coords)
 
-    group_budget = [_MAX_GROUP_EXPANSION_NODES]
-
     def _group_member_groups(
         group_raw: str, ancestors: frozenset[str], depth: int = 0
     ) -> dict[str, list[object]] | None:
         if depth > _MAX_GROUP_DEPTH:
             return None
         mg: dict[str, list[object]] = collections.defaultdict(list)
-        for mm in _MEMBERS.finditer(group_raw):
-            for raw_id in re.findall(r'"([^"]*)"', mm.group(1)):
+        for member_args in _iter_members_lists(group_raw):
+            for raw_id in re.findall(r'"([^"]*)"', member_args):
                 group_budget[0] -= 1
                 if group_budget[0] < 0:
                     return None
@@ -1872,18 +2003,15 @@ def _canonical_board_items_for_invariants(
                 return None
             out.append(("group:" + g_skel, (g_coords, mg)))
             continue
-        if k.startswith("(zone") and "(teardrop" in k:
-            k = re.sub(r"\(priority \d+\)", "(priority <N>)", k)
-        masked = _masked(k, uuid_counts, shared_ids)
-        if masked.startswith(_FP_PREFIXES):
-            fp_desc = _footprint_descriptor(masked)
-            if fp_desc is None:
-                return None
-            fp_key, fp_data = fp_desc
+        if idx in resolved_fps:
+            fp_key, fp_data = resolved_fps[idx]
             out.append(("fp:" + fp_key, fp_data))
-        else:
-            skel, coords = _extract_coord_skeleton(masked)
-            out.append(("item:" + skel, coords))
+            continue
+        if k.startswith("(zone") and "(teardrop" in k:
+            k = _mask_teardrop_priority(k)
+        masked = _masked(k, uuid_counts, shared_ids)
+        skel, coords = _extract_coord_skeleton(masked)
+        out.append(("item:" + skel, coords))
     return out
 
 
@@ -1940,8 +2068,8 @@ def _match_coord_vectors(
 
 
 def _footprints_match(
-    efp: tuple[tuple[float, ...], dict[str, list[tuple[float, ...]]]],
-    gfp: tuple[tuple[float, ...], dict[str, list[tuple[float, ...]]]],
+    efp: tuple[tuple[float, ...], dict[str, list]],
+    gfp: tuple[tuple[float, ...], dict[str, list]],
 ) -> bool:
     ec, eg = efp
     gc, gg = gfp
@@ -1951,12 +2079,16 @@ def _footprints_match(
         return False
     if eg.keys() != gg.keys():
         return False
-    return all(
-        _match_arc_vectors(eg[k], gg[k])
-        if _is_arc_skeleton(k)
-        else _match_coord_vectors(eg[k], gg[k])
-        for k in eg
-    )
+    for k in eg:
+        if k.startswith("group:"):
+            if not _match_groups(eg[k], gg[k]):
+                return False
+        elif _is_arc_skeleton(k):
+            if not _match_arc_vectors(eg[k], gg[k]):
+                return False
+        elif not _match_coord_vectors(eg[k], gg[k]):
+            return False
+    return True
 
 
 def _match_footprints(exp_fps: list, got_fps: list) -> bool:

@@ -60,7 +60,10 @@ DATES = [
 ]
 # a folder a jobset run makes for itself, whatever its name (KiCad's are UUIDs)
 TMP_JOB = re.compile(r"(<TMP>|/tmp)/[^/\s\"'<>]+")
-LOCK_WARNING = re.compile(r"^.*Invalid lock file .*\n?", re.MULTILINE)
+LOCK_WARNING = re.compile(
+    r"^(?:(?:<TIME>|\d{2}:\d{2}:\d{2}):\s*)?(?:(?:Warning|Error):\s*)?Invalid lock file '[^'\r\n]+'\.?\r?\n?",
+    re.MULTILINE,
+)
 # How long a KiCad step took ("Export time 0.929 s", "Rendering time 0.148 s", "Elapsed time: 12 ms"):
 # applied ONLY on stdout/stderr streams (is_stream=True), NEVER inside exported files.
 DURATION = re.compile(
@@ -222,21 +225,64 @@ _ID = re.compile(
 _SORTED_CHILDREN = ("(footprint", "(module")
 
 
-# Where a board holds generated ids: its items' (uuid ...), sheet (path ...), group (members ...)
-# and old (tstamp ...); not text strings that happen to look like one.
-_ID_FIELD = re.compile(r"\((?:uuid|tstamp|path|members)\b[^()]*")
-_OWN_ID_FIELD = re.compile(r"\((?:uuid|tstamp)\b[^()]*")
-_PATH_FIELD = re.compile(r"\(path\b[^()]*")
+# Where a board/schematic holds generated ids: its items' (uuid ...), sheet (path ...),
+# group (members ...) and old (tstamp ...); scanned string-aware so literal quoted text
+# such as `(gr_text "(uuid ...)")` is never treated as a generated identifier.
+_SEXPR_STR = r'"(?:\\[\s\S]|[^"\\])*(?:"|\Z)'
+_SEXPR_ID_OR_STR = re.compile(
+    rf'{_SEXPR_STR}|(\((?:uuid|tstamp|path|members)(?=[\s")])(?:[^()"]|{_SEXPR_STR})*)'
+)
+_SEXPR_OWN_ID_OR_STR = re.compile(
+    rf'{_SEXPR_STR}|(\((?:uuid|tstamp)(?=[\s")])(?:[^()"]|{_SEXPR_STR})*)'
+)
+_SEXPR_PATH_OR_STR = re.compile(
+    rf'{_SEXPR_STR}|(\(path(?=[\s")])(?:[^()"]|{_SEXPR_STR})*)'
+)
+_SEXPR_PRIORITY_OR_STR = re.compile(rf"{_SEXPR_STR}|(\(priority\s+(?:\d+|<N>)\))")
+_SEXPR_TEARDROP_PRIORITY_OR_STR = re.compile(rf"{_SEXPR_STR}|(\(priority \d+\))")
+_SEXPR_MEMBERS_OR_STR = re.compile(
+    rf'{_SEXPR_STR}|(\(members((?:\s+"(?:\\[\s\S]|[^"\\])*")*)\s*\))'
+)
 _PLACEHOLDER_ID = re.compile(r"<(?:ID\d*|DUP_ID:\d+|DUP_PATH:\d+)>")
 _PLACEHOLDER_PRIORITY = re.compile(r"\(priority\s+<N>\)")
 
 
+def _mask_teardrop_priority(text: str) -> str:
+    """Replace `(priority <digits>)` with `(priority <N>)` only outside quoted strings."""
+    return _SEXPR_TEARDROP_PRIORITY_OR_STR.sub(
+        lambda m: "(priority <N>)" if m.group(1) is not None else m.group(0),
+        text,
+    )
+
+
+def _iter_members_lists(text: str):
+    """Yield the raw member-argument substring of each unquoted `(members ...)` form."""
+    for m in _SEXPR_MEMBERS_OR_STR.finditer(text):
+        if m.group(1) is not None:
+            yield m.group(2)
+
+
+def _sub_members_lists(text: str, repl_fn) -> str:
+    """Substitute each unquoted `(members ...)` form using `repl_fn(args_str)`, leaving
+    quoted strings untouched."""
+    return _SEXPR_MEMBERS_OR_STR.sub(
+        lambda m: repl_fn(m.group(2)) if m.group(1) is not None else m.group(0),
+        text,
+    )
+
+
 def _has_placeholder_token(text: str) -> bool:
-    """True if `text` already contains literal verifier placeholder tokens inside an id
-    field or teardrop priority (which must never be allowed to spoof masked output)."""
-    if any(_PLACEHOLDER_ID.search(m.group(0)) for m in _ID_FIELD.finditer(text)):
-        return True
-    return bool(_PLACEHOLDER_PRIORITY.search(text))
+    """True if `text` already contains literal verifier placeholder tokens inside an unquoted
+    id field or teardrop priority (which must never be allowed to spoof masked output)."""
+    for m in _SEXPR_ID_OR_STR.finditer(text):
+        chunk = m.group(1)
+        if chunk is not None and _PLACEHOLDER_ID.search(chunk):
+            return True
+    for m in _SEXPR_PRIORITY_OR_STR.finditer(text):
+        chunk = m.group(1)
+        if chunk is not None and _PLACEHOLDER_PRIORITY.search(chunk):
+            return True
+    return False
 
 
 def _count_own_uuids(
@@ -244,18 +290,22 @@ def _count_own_uuids(
 ) -> tuple[
     collections.Counter[str], collections.Counter[str], collections.Counter[str]
 ]:
-    """Count occurrences of each UUID across `(uuid ...)`/`(tstamp ...)` fields, plus
-    per-UUID and per-full-path counts across `(path ...)` fields so collapsing distinct
+    """Count occurrences of each UUID across unquoted `(uuid ...)`/`(tstamp ...)` fields, plus
+    per-UUID and per-full-path counts across unquoted `(path ...)` fields so collapsing distinct
     footprints onto the same schematic symbol UUID is detected while fresh UUIDs and
     shared hierarchical sheet prefixes still match."""
     own_counts: collections.Counter[str] = collections.Counter()
-    for m in _OWN_ID_FIELD.finditer(text):
-        for u in _ID.findall(m.group(0)):
-            own_counts[u.lower()] += 1
+    for m in _SEXPR_OWN_ID_OR_STR.finditer(text):
+        chunk = m.group(1)
+        if chunk is not None:
+            for u in _ID.findall(chunk):
+                own_counts[u.lower()] += 1
     path_uuid_counts: collections.Counter[str] = collections.Counter()
     path_full_counts: collections.Counter[str] = collections.Counter()
-    for m in _PATH_FIELD.finditer(text):
-        chunk = m.group(0)
+    for m in _SEXPR_PATH_OR_STR.finditer(text):
+        chunk = m.group(1)
+        if chunk is None:
+            continue
         uuids = _ID.findall(chunk)
         if uuids:
             for u in uuids:
@@ -265,12 +315,14 @@ def _count_own_uuids(
 
 
 def seed_ids(text: str, ids: dict[str, str]) -> None:
-    """Register every UUID in KiCad s-expression id fields of `text` into `ids` in first-
-    appearance order, anchoring unchanged project files identically on both expected and
+    """Register every UUID in unquoted KiCad s-expression id fields of `text` into `ids` in
+    first-appearance order, anchoring unchanged project files identically on both expected and
     candidate runs."""
-    for m in _ID_FIELD.finditer(text):
-        for u in _ID.findall(m.group(0)):
-            ids.setdefault(u.lower(), f"<ID{len(ids)}>")
+    for m in _SEXPR_ID_OR_STR.finditer(text):
+        chunk = m.group(1)
+        if chunk is not None:
+            for u in _ID.findall(chunk):
+                ids.setdefault(u.lower(), f"<ID{len(ids)}>")
 
 
 def number_ids(text: str, ids: dict[str, str] | None = None) -> str:
@@ -281,13 +333,16 @@ def number_ids(text: str, ids: dict[str, str] | None = None) -> str:
     if ids is None:
         ids = {}
 
-    def one(m):
-        chunk = m.group(0).replace("<ID", "<RAW_ID")
+    def one(m: re.Match[str]) -> str:
+        chunk = m.group(1)
+        if chunk is None:
+            return m.group(0)
+        chunk = chunk.replace("<ID", "<RAW_ID")
         return _ID.sub(
             lambda i: ids.setdefault(i.group(0).lower(), f"<ID{len(ids)}>"), chunk
         )
 
-    return _ID_FIELD.sub(one, text)
+    return _SEXPR_ID_OR_STR.sub(one, text)
 
 
 def _masked(
@@ -309,9 +364,11 @@ def _masked(
         own_counts, path_uuid_counts, path_full_counts = uuid_counts, None, None
 
     def one(m: re.Match[str]) -> str:
+        raw_chunk = m.group(1)
+        if raw_chunk is None:
+            return m.group(0)
         chunk = (
-            m.group(0)
-            .replace("<ID", "<RAW_ID")
+            raw_chunk.replace("<ID", "<RAW_ID")
             .replace("<DUP_ID", "<RAW_DUP_ID")
             .replace("<DUP_PATH", "<RAW_DUP_PATH")
         )
@@ -355,7 +412,7 @@ def _masked(
             return _ID.sub(lambda i: shared_ids.get(i.group(0).lower(), "<ID>"), chunk)
         return _ID.sub("<ID>", chunk)
 
-    return _ID_FIELD.sub(one, item)
+    return _SEXPR_ID_OR_STR.sub(one, item)
 
 
 _MEMBERS = re.compile(r'\(members((?:\s+"[^"]*")*)\s*\)')
@@ -523,8 +580,8 @@ def _resolve_group_digests(
     adj: dict[int, list[int]] = {}
     for idx, r in groups:
         nbrs: list[int] = []
-        for mm in _MEMBERS.finditer(r):
-            for raw_id in re.findall(r'"([^"]*)"', mm.group(1)):
+        for member_args in _iter_members_lists(r):
+            for raw_id in re.findall(r'"([^"]*)"', member_args):
                 target = idx_by_gid.get(raw_id.lower())
                 if target is not None:
                     nbrs.append(target)
@@ -535,18 +592,18 @@ def _resolve_group_digests(
         if not is_cyclic:
             idx = scc[0]
             r = raw_by_idx[idx]
-            resolved = _MEMBERS.sub(
-                lambda m: (
+            resolved = _sub_members_lists(
+                r,
+                lambda args: (
                     "(members "
                     + " ".join(
                         sorted(
                             names.get(i.lower(), "?")
-                            for i in re.findall(r'"([^"]*)"', m.group(1))
+                            for i in re.findall(r'"([^"]*)"', args)
                         )
                     )
                     + ")"
                 ),
-                r,
             )
             kids[idx] = resolved
             gid = gid_by_idx[idx]
@@ -557,45 +614,89 @@ def _resolve_group_digests(
             pass1: dict[str, str] = {}
             for idx in scc:
                 r = raw_by_idx[idx]
-                resolved1 = _MEMBERS.sub(
-                    lambda m, _scc_gids=scc_gids: (
+                resolved1 = _sub_members_lists(
+                    r,
+                    lambda args, _scc_gids=scc_gids: (
                         "(members "
                         + " ".join(
                             sorted(
                                 "<CYCLE>"
                                 if i.lower() in _scc_gids
                                 else names.get(i.lower(), "?")
-                                for i in re.findall(r'"([^"]*)"', m.group(1))
+                                for i in re.findall(r'"([^"]*)"', args)
                             )
                         )
                         + ")"
                     ),
-                    r,
                 )
                 gid = gid_by_idx[idx]
                 if gid:
                     pass1[gid] = digest_fn(resolved1)
             for idx in scc:
                 r = raw_by_idx[idx]
-                resolved2 = _MEMBERS.sub(
-                    lambda m, _pass1=pass1: (
+                resolved2 = _sub_members_lists(
+                    r,
+                    lambda args, _pass1=pass1: (
                         "(members "
                         + " ".join(
                             sorted(
                                 f"<CYCLE:{_pass1[i.lower()]}>"
                                 if i.lower() in _pass1
                                 else names.get(i.lower(), "?")
-                                for i in re.findall(r'"([^"]*)"', m.group(1))
+                                for i in re.findall(r'"([^"]*)"', args)
                             )
                         )
                         + ")"
                     ),
-                    r,
                 )
                 kids[idx] = resolved2
                 gid = gid_by_idx[idx]
                 if gid:
                     names[gid] = digest_fn(resolved2)
+
+
+def _resolve_footprint_children(
+    text: str,
+    uuid_counts,
+    shared_ids: dict[str, str] | None,
+) -> tuple[str, list[tuple[str, str]]] | None:
+    """Resolve footprint-local `(group ... (members ...))` references against the footprint's
+    children (including nested groups), mask IDs, and sort the footprint's children.
+    Returns `(canonical_fp_text, [(raw_child, resolved_masked_child), ...])` or None if
+    `text` is not a well-formed s-expression."""
+    items = _strict_top_items(text, allow_head_atoms=True)
+    if items is None:
+        return None
+    if not items:
+        return _masked(text, uuid_counts, shared_ids), []
+    raw_kids = [text[a:b] for a, b in items]
+    kids = list(raw_kids)
+    fp_names: dict[str, str] = {}
+    for r in raw_kids:
+        if r.startswith("(group"):
+            continue
+        cid = _own_id(r)
+        if cid:
+            fp_names[cid] = hashlib.sha1(
+                _masked(r, uuid_counts, shared_ids).encode()
+            ).hexdigest()[:12]
+    fp_groups = [(idx, r) for idx, r in enumerate(raw_kids) if r.startswith("(group")]
+    if fp_groups:
+        _resolve_group_digests(
+            fp_groups,
+            kids,
+            fp_names,
+            lambda resolved: hashlib.sha1(
+                _masked(resolved, uuid_counts, shared_ids).encode()
+            ).hexdigest()[:12],
+        )
+    masked_kids = [_masked(k, uuid_counts, shared_ids) for k in kids]
+    head = _masked(text[: items[0][0]], uuid_counts, shared_ids)
+    tail = _masked(text[items[-1][1] :], uuid_counts, shared_ids)
+    return (
+        head + "\n".join(sorted(masked_kids)) + tail,
+        list(zip(raw_kids, masked_kids)),
+    )
 
 
 def _sorted_items(
@@ -613,85 +714,77 @@ def _sorted_items(
     shared_ids: dict[str, str] | None = None,
 ) -> str | None:
     """`text` (one s-expression) with its children sorted, ids masked; at depth 1 the children
-    of each footprint too, and a teardrop zone's priority masked. A group's members, which are
-    ids, become the sorted list of what those items are (a hash of their canonical text).
-    Returns None if `text` is not a well-formed balanced s-expression."""
+    of each footprint too (including footprint-local groups), and a teardrop zone's priority
+    masked. A group's members, which are ids, become the sorted list of what those items are
+    (a hash of their canonical text). Returns None if `text` is not a well-formed balanced
+    s-expression."""
     if depth == 1:
         if _has_placeholder_token(text):
             return None
         uuid_counts = _count_own_uuids(text)
-    items = (
-        _strict_top_items(text, expected_head="kicad_pcb", allow_head_atoms=False)
-        if depth == 1
-        else _strict_top_items(text, allow_head_atoms=True)
-    )
+    if depth != 1:
+        fp_res = _resolve_footprint_children(text, uuid_counts, shared_ids)
+        return None if fp_res is None else fp_res[0]
+    items = _strict_top_items(text, expected_head="kicad_pcb", allow_head_atoms=False)
     if items is None:
         return None
     if not items:
         return _masked(text, uuid_counts, shared_ids)
-    kids = [text[a:b] for a, b in items]
-    if depth == 1:
-        # Footprints get their own items sorted first, so that what an id names does not
-        # depend on their order.
-        sorted_kids = []
-        for k in kids:
-            if k.startswith(_SORTED_CHILDREN):
-                sk = _sorted_items(k, 2, uuid_counts, shared_ids)
-                if sk is None:
-                    return None
-                sorted_kids.append(sk)
-            else:
-                sorted_kids.append(k)
-        kids = sorted_kids
-        raw = [text[a:b] for a, b in items]
-        names = {}
-        for r, k in zip(
-            raw, kids
-        ):  # what each id names: a board item or a footprint's item
-            is_sorted_child = r.startswith(_SORTED_CHILDREN)
-            parent_tag = (
-                hashlib.sha1(k.encode()).hexdigest()[:12] if is_sorted_child else ""
-            )
-            subs = [(r, k, is_sorted_child, "")] + (
-                [
-                    (r[a:b], r[a:b], False, parent_tag)
-                    for a, b in (_strict_top_items(r, allow_head_atoms=True) or ())
-                ]
-                if is_sorted_child
-                else []
-            )
-            for own, body, already_masked, ptag in subs:
-                i = _own_id(own)
-                if i:
-                    masked_body = (
-                        body
-                        if already_masked
-                        else _masked(body, uuid_counts, shared_ids)
-                    )
-                    payload = f"{ptag}|{masked_body}" if ptag else masked_body
-                    names[i] = hashlib.sha1(payload.encode()).hexdigest()[:12]
-
-        groups = [(i, r) for i, r in enumerate(raw) if r.startswith("(group")]
-        _resolve_group_digests(
-            groups,
-            kids,
-            names,
-            lambda resolved: hashlib.sha1(
-                _masked(resolved, uuid_counts, shared_ids).encode()
-            ).hexdigest()[:12],
+    raw = [text[a:b] for a, b in items]
+    # Footprints get their own items (and footprint-local groups) resolved and sorted first,
+    # so that what an id names does not depend on their order.
+    kids: list[str] = []
+    fp_resolved_subs: dict[int, list[tuple[str, str]]] = {}
+    for idx, r in enumerate(raw):
+        if r.startswith(_SORTED_CHILDREN):
+            fp_res = _resolve_footprint_children(r, uuid_counts, shared_ids)
+            if fp_res is None:
+                return None
+            sk, subs_pairs = fp_res
+            kids.append(sk)
+            fp_resolved_subs[idx] = subs_pairs
+        else:
+            kids.append(r)
+    names: dict[str, str] = {}
+    for idx, (r, k) in enumerate(
+        zip(raw, kids)
+    ):  # what each id names: a board item or a footprint's item
+        is_sorted_child = r.startswith(_SORTED_CHILDREN)
+        parent_tag = (
+            hashlib.sha1(k.encode()).hexdigest()[:12] if is_sorted_child else ""
         )
-        kids = [
-            re.sub(r"\(priority \d+\)", "(priority <N>)", k)
-            if k.startswith("(zone") and "(teardrop" in k
-            else k
-            for k in kids
-        ]
-        kids = [
-            k if r.startswith(_SORTED_CHILDREN) else _masked(k, uuid_counts, shared_ids)
-            for r, k in zip(raw, kids)
-        ]
-    else:
-        kids = [_masked(k, uuid_counts, shared_ids) for k in kids]
+        subs: list[tuple[str, str, bool, str]] = [(r, k, is_sorted_child, "")]
+        if is_sorted_child:
+            subs.extend(
+                (raw_sub, masked_sub, True, parent_tag)
+                for raw_sub, masked_sub in fp_resolved_subs[idx]
+            )
+        for own, body, already_masked, ptag in subs:
+            i = _own_id(own)
+            if i:
+                masked_body = (
+                    body if already_masked else _masked(body, uuid_counts, shared_ids)
+                )
+                payload = f"{ptag}|{masked_body}" if ptag else masked_body
+                names[i] = hashlib.sha1(payload.encode()).hexdigest()[:12]
+
+    groups = [(i, r) for i, r in enumerate(raw) if r.startswith("(group")]
+    _resolve_group_digests(
+        groups,
+        kids,
+        names,
+        lambda resolved: hashlib.sha1(
+            _masked(resolved, uuid_counts, shared_ids).encode()
+        ).hexdigest()[:12],
+    )
+    kids = [
+        _mask_teardrop_priority(k) if k.startswith("(zone") and "(teardrop" in k else k
+        for k in kids
+    ]
+    kids = [
+        k if r.startswith(_SORTED_CHILDREN) else _masked(k, uuid_counts, shared_ids)
+        for r, k in zip(raw, kids)
+    ]
     return text[: items[0][0]] + "\n".join(sorted(kids)) + text[items[-1][1] :]
 
 

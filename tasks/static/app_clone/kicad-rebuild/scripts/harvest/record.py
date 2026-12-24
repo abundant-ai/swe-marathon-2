@@ -168,7 +168,9 @@ def record_case(case, dataset, work):
                 try:
                     rendered[rel] = [
                         put_bytes(store, C.render.to_png(pg))
-                        for pg in C.render.pages(p, kind)
+                        for pg in C.render.pages(
+                            p, kind, preserve_alpha=(kind == "svg")
+                        )
                     ]
                 except Exception:  # noqa: BLE001 - KiCad wrote a plot nothing renders
                     rendered[rel] = []  # no page to compare
