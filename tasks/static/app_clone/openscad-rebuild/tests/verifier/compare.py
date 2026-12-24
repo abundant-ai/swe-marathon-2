@@ -169,8 +169,40 @@ def _mask_summary_cache(obj, *, allow_sentinel=False):
     return out
 
 
-def _cmp_summary_geom(ag, bg, rel=1e-6):
-    """Compare summary 'geometry' dicts: exact non-volatile fields, required volatile ints masked."""
+def _bbox_is_nonempty(bb):
+    """True when a summary bounding_box dict describes a positive-extent geometry."""
+    if not isinstance(bb, dict):
+        return False
+    sz = bb.get("size")
+    if isinstance(sz, list) and any(
+        not isinstance(v, bool)
+        and isinstance(v, (int, float))
+        and math.isfinite(v)
+        and v > 0
+        for v in sz
+    ):
+        return True
+    mn, mx = bb.get("min"), bb.get("max")
+    if isinstance(mn, list) and isinstance(mx, list) and len(mn) == len(mx):
+        return any(
+            not isinstance(a, bool)
+            and not isinstance(b, bool)
+            and isinstance(a, (int, float))
+            and isinstance(b, (int, float))
+            and math.isfinite(a)
+            and math.isfinite(b)
+            and b > a
+            for a, b in zip(mn, mx)
+        )
+    return False
+
+
+def _cmp_summary_geom(ag, bg, rel=1e-6, *, nonempty_hint=False):
+    """Compare summary 'geometry' dicts: exact non-volatile fields, required volatile ints masked.
+
+    Preserves triangulation flexibility across backends while requiring strictly positive counts
+    whenever gold reports a nonempty mesh/bounding box (and preserving 0 == 0 for empty models).
+    """
     if not isinstance(ag, dict) or not isinstance(bg, dict):
         return False
     ka_exact = ag.keys() - SUMMARY_GEOM_SKIP
@@ -190,6 +222,21 @@ def _cmp_summary_geom(ag, bg, rel=1e-6):
             return False
     for k in kb_vol:
         if not _is_nonneg_int(bg[k]):
+            return False
+    gold_nonempty = bool(
+        nonempty_hint
+        or _bbox_is_nonempty(ag.get("bounding_box"))
+        or any(isinstance(ag[k], int) and ag[k] > 0 for k in ka_vol)
+    )
+    for k in kb_vol:
+        gv = ag.get(k)
+        cv = bg[k]
+        if isinstance(gv, int):
+            if gv > 0 and cv <= 0:
+                return False
+            if gv == 0 and cv != 0:
+                return False
+        elif gold_nonempty and cv <= 0:
             return False
     return True
 
@@ -220,6 +267,7 @@ def cmp_json(a, b, rel=1e-6, *, allow_legacy_extra_time=False):
             or _mask_summary_time(b["time"], allow_sentinel=False) is None
         ):
             return False
+        top_nonempty = _bbox_is_nonempty(a.get("bounding_box"))
         for k in a:
             if k == "time":
                 ma = _mask_summary_time(a["time"], allow_sentinel=True)
@@ -232,7 +280,9 @@ def cmp_json(a, b, rel=1e-6, *, allow_legacy_extra_time=False):
                 if ma is None or mb is None or not _cmp_json_inner(ma, mb, rel):
                     return False
             elif k == "geometry":
-                if not _cmp_summary_geom(a["geometry"], b["geometry"], rel):
+                if not _cmp_summary_geom(
+                    a["geometry"], b["geometry"], rel, nonempty_hint=top_nonempty
+                ):
                     return False
             elif not _cmp_json_inner(a[k], b[k], rel):
                 return False
@@ -2231,6 +2281,53 @@ def pov_scene(g, c):
     return True, "scene"
 
 
+_THREE_MF_CORE_NS = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
+_THREE_MF_CORE_GEOM_TAGS = frozenset(
+    {
+        "model",
+        "resources",
+        "object",
+        "mesh",
+        "vertices",
+        "vertex",
+        "triangles",
+        "triangle",
+        "components",
+        "component",
+        "build",
+        "item",
+    }
+)
+
+
+def _tag_ns_local(el):
+    tag = el.tag
+    if isinstance(tag, str) and tag.startswith("{") and "}" in tag:
+        ns, local = tag[1:].split("}", 1)
+        return ns, local.lower()
+    return "", str(tag).lower()
+
+
+def _validate_3mf_part_ns(part_root, part_label):
+    ns, local = _tag_ns_local(part_root)
+    if local != "model":
+        raise ValueError(
+            f"invalid 3MF model root <{local}> in {part_label!r} (expected <model>)"
+        )
+    if ns != _THREE_MF_CORE_NS:
+        raise ValueError(
+            f"invalid 3MF core XML namespace {ns!r} on <model> in {part_label!r} "
+            f"(expected {_THREE_MF_CORE_NS!r})"
+        )
+    for el in part_root.iter():
+        ens, eloc = _tag_ns_local(el)
+        if eloc in _THREE_MF_CORE_GEOM_TAGS and ens != _THREE_MF_CORE_NS:
+            raise ValueError(
+                f"invalid 3MF core XML namespace {ens!r} on <{eloc}> in {part_label!r} "
+                f"(expected {_THREE_MF_CORE_NS!r})"
+            )
+
+
 def _ltag(el):
     return el.tag.split("}", 1)[-1].lower()
 
@@ -2510,15 +2607,12 @@ def _parse_3mf_package(b):
             raise ValueError(f"invalid 3MF OPC package: {opc_err}")
         names = set(z.namelist())
         root = ET.fromstring(z.read(model))
-        if _ltag(root) != "model":
-            raise ValueError(
-                f"invalid 3MF model root <{root.tag.split('}', 1)[-1]}> (expected <model>)"
-            )
+        _validate_3mf_part_ns(root, model)
         unit = root.attrib.get("unit", "millimeter")
         meta = sorted(
             (el.attrib.get("name", ""), el.text or "")
             for el in root.iter()
-            if _ltag(el) == "metadata"
+            if _tag_ns_local(el) == (_THREE_MF_CORE_NS, "metadata")
             and el.attrib.get("name", "").lower()
             not in ("creationdate", "modificationdate")
         )
@@ -2569,8 +2663,7 @@ def _parse_3mf_package(b):
             parsed_parts.add(part_path)
             if part_root is None:
                 part_root = ET.fromstring(z.read(part_path))
-                if _ltag(part_root) != "model":
-                    raise ValueError(f"invalid 3MF model root in {part_path!r}")
+                _validate_3mf_part_ns(part_root, part_path)
             pals = {}
             palettes_by_part[part_path] = pals
             for el in part_root.iter():

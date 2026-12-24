@@ -29,6 +29,9 @@ TIMING = re.compile(
     r"^(Total rendering time|Rendering finished|   Total rendering time).*$",
     re.MULTILINE,
 )
+CACHE_SUMMARY_LINE = re.compile(
+    r"(?m)^\s*(?:Geometries in cache|Geometry cache size(?:\s+in\s+bytes)?|CGAL Polyhedrons in cache|CGAL cache size(?:\s+in\s+bytes)?):\s*\d+"
+)
 TIMEOUT = 120
 XFAIL = b"Unable to open a connection to the X server"
 # message lines: what a user reads in the console (the rest is statistics)
@@ -286,7 +289,14 @@ def run_group(case, args, run_idx, master):
         finally:
             if stdin_fh is not None:
                 stdin_fh.close()
-        err = TIMING.sub("", unfill(se.decode("utf-8", "replace")))
+        raw_err = unfill(se.decode("utf-8", "replace"))
+        stderr_has_time = bool(
+            re.search(
+                r"(?m)^\s*Total rendering time:\s*\d+:\d{2}:\d{2}\.\d{3}\s*$", raw_err
+            )
+        )
+        stderr_has_cache = bool(CACHE_SUMMARY_LINE.search(raw_err))
+        err = TIMING.sub("", raw_err)
         err = re.sub(r"\n{2,}", "\n", err)
         after = snapshot(work)
         written = sorted(
@@ -315,6 +325,8 @@ def run_group(case, args, run_idx, master):
                 "stdout": sha(so),
                 "stdout_size": len(so),
                 "stderr": sha(err.encode()),
+                "stderr_has_time": stderr_has_time,
+                "stderr_has_cache": stderr_has_cache,
                 "messages": sha(
                     "\n".join(l for l in err.splitlines() if MESSAGE.match(l)).encode()
                 ),

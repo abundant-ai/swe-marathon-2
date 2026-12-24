@@ -68,7 +68,7 @@ weight = 0.111111
 [[criterion]]
 id = "export.8"
 description = """
-[Exports, their options dialogs and the written files. Setup: `enclosure.scad` and `nameplate.scad` (copies in `/cua/sub` and `/cua/ref`). Inspect written files with `/cua/bin/show file`, `show png`, `show zip` and `show pdf`.] Exporting PDF shows the same options dialog as the reference's; with paper size A4 and landscape chosen, `/cua/bin/show pdf` reports the same page size for both files.
+[Exports, their options dialogs and the written files. Setup: `enclosure.scad` and `nameplate.scad` (copies in `/cua/sub` and `/cua/ref`). Inspect written files with `/cua/bin/show file`, `show png`, `show zip` and `show pdf`.] Exporting PDF shows the same options dialog as the reference's; with paper size A4 and landscape chosen, `/cua/bin/show pdf` confirms matching page count, A4 landscape page size (`PAGE SIZE: SAME`), and matching non-blank rendered page 1 artwork in both.
 """
 type = "binary"
 weight = 0.111111

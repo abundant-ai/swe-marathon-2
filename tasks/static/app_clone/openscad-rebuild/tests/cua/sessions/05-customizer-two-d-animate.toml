@@ -2,14 +2,14 @@
 description = """
 ## This session
 
-This session tests only the checks below; other sessions test the rest. Budget: about 95 turns on `customizer` (9 checks); about 30 turns on `two_d` (4 checks); about 40 turns on `animate` (4 checks).
+This session tests only the checks below; other sessions test the rest. Budget: about 105 turns on `customizer` (10 checks); about 30 turns on `two_d` (4 checks); about 40 turns on `animate` (4 checks).
 
 Setup for each criterion (each check's id starts with its criterion's id):
 - `customizer` (Customizer on a realistic model, with parameter sets): `enclosure.scad`, Window > Customizer in both. Hide the Editor dock or apply matched `View > View All` / zoom-out after default framing so the lid label and enclosure details are clearly visible at 796x836.
 - `two_d` (2D models: display, render, customizer text): `nameplate.scad`. Capture default F5 framing first, then hide the Editor dock or apply matched `View > View All` / zoom-out so the engraved text, ring groove and both edge holes are fully visible.
 - `animate` (Animation: panel, playback, stepping and frame dumps): `anim.scad`, `Window > Animate`, then click the `Animate` tab in the bottom tab bar so the animation controls are visible (switch to the `Console` tab separately when copying playback echoes).
 """
-max_turns = 180
+max_turns = 195
 
 [[criterion]]
 id = "customizer.1"
@@ -17,7 +17,7 @@ description = """
 [Customizer on a realistic model, with parameter sets. Setup: `enclosure.scad`, Window > Customizer in both.] The panel shows the groups Box, Lid, Vents and Label (no Hidden group) and, for every parameter, the same kind of widget, label, description and value as the reference (name each parameter and its widget).
 """
 type = "binary"
-weight = 0.111111
+weight = 0.100000
 
 [[criterion]]
 id = "customizer.2"
@@ -25,7 +25,7 @@ description = """
 [Customizer on a realistic model, with parameter sets. Setup: `enclosure.scad`, Window > Customizer in both.] Each of the four Show Details choices changes the panel the same way as in the reference.
 """
 type = "binary"
-weight = 0.111111
+weight = 0.100000
 
 [[criterion]]
 id = "customizer.3"
@@ -33,7 +33,7 @@ description = """
 [Customizer on a realistic model, with parameter sets. Setup: `enclosure.scad`, Window > Customizer in both.] Setting `label` to NONCE (six letters you choose now) changes the lid's text in the preview in both (widen/fit the 3D view identically so the lid text is clearly visible).
 """
 type = "binary"
-weight = 0.111111
+weight = 0.100000
 
 [[criterion]]
 id = "customizer.4"
@@ -41,7 +41,7 @@ description = """
 [Customizer on a realistic model, with parameter sets. Setup: `enclosure.scad`, Window > Customizer in both.] Setting `inner_height` to NONCE2 (a value from 10 to 80 on its 0.5 grid that you choose now) with its spin box updates the preview and the ECHO line identically in both.
 """
 type = "binary"
-weight = 0.111111
+weight = 0.100000
 
 [[criterion]]
 id = "customizer.5"
@@ -49,7 +49,7 @@ description = """
 [Customizer on a realistic model, with parameter sets. Setup: `enclosure.scad`, Window > Customizer in both.] Choosing `Flat` for `lid_style` removes the snap rim from the lid in both.
 """
 type = "binary"
-weight = 0.111111
+weight = 0.100000
 
 [[criterion]]
 id = "customizer.6"
@@ -57,7 +57,7 @@ description = """
 [Customizer on a realistic model, with parameter sets. Setup: `enclosure.scad`, Window > Customizer in both.] With Automatic Preview off, changing `vent_count` does not update the view until F5, as in the reference.
 """
 type = "binary"
-weight = 0.111111
+weight = 0.100000
 
 [[criterion]]
 id = "customizer.7"
@@ -65,7 +65,7 @@ description = """
 [Customizer on a realistic model, with parameter sets. Setup: `enclosure.scad`, Window > Customizer in both.] Keep the automatically created `New set 1` entry and use `+` to create a second named parameter set `NONCE3` (a word you choose now, e.g. `Cedar`) from the edited values, then save; both programs write `enclosure.json` next to the model holding both `New set 1` and `NONCE3` with the changed values (`/cua/bin/show file enclosure.json 60`).
 """
 type = "binary"
-weight = 0.111111
+weight = 0.100000
 
 [[criterion]]
 id = "customizer.8"
@@ -73,7 +73,7 @@ description = """
 [Customizer on a realistic model, with parameter sets. Setup: `enclosure.scad`, Window > Customizer in both.] Switching back to the design default values and then to NONCE3 restores the values the same way as in the reference.
 """
 type = "binary"
-weight = 0.111111
+weight = 0.100000
 
 [[criterion]]
 id = "customizer.9"
@@ -81,7 +81,15 @@ description = """
 [Customizer on a realistic model, with parameter sets. Setup: `enclosure.scad`, Window > Customizer in both.] With both `New set 1` and `NONCE3` present, select and delete the second parameter set (`NONCE3`) and save; `/cua/bin/show file enclosure.json 60` confirms only `NONCE3` disappears from `enclosure.json` while `New set 1` remains identically in both.
 """
 type = "binary"
-weight = 0.111111
+weight = 0.100000
+
+[[criterion]]
+id = "customizer.10"
+description = """
+[Customizer on a realistic model, with parameter sets. Setup: `enclosure.scad`, Window > Customizer in both.] While editing `enclosure.scad` with its Customizer parameter set active, pressing F5 creates matching companion backup files (`enclosure-backup-*.scad` and `enclosure-backup-*.json` sharing the same backup ID in `~/.local/share/OpenSCAD/backups/`) in both; after changing a parameter value and pressing F5 again, the companion `.json` backup reflects the updated values (`/cua/bin/show backups 40`), and quitting both cleanly removes both companion backups (`/cua/bin/show procs` and `/cua/bin/show backups 40`).
+"""
+type = "binary"
+weight = 0.100000
 
 [[criterion]]
 id = "two_d.1"

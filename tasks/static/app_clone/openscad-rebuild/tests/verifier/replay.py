@@ -90,7 +90,7 @@ SUMMARY_NOISE = re.compile(
     r"|Compiling design|Compile and preview finished)"
 )
 SUMMARY_MESH_COUNTS = re.compile(
-    r"(?m)^(\s*(?:Vertices|Facets|Triangles|Halfedges|Edges|Halffacets):)\s*\d+"
+    r"(?m)^(\s*(?:Vertices|Facets|Triangles|Halfedges|Edges|Halffacets):)\s*[1-9]\d*\b"
 )
 CLI_STDERR_NOISE = re.compile(
     r"^\s*(Total rendering time|Rendering finished|Geometries in cache|Geometry cache size"
@@ -104,6 +104,9 @@ CACHE_SUMMARY_LINE = re.compile(
 )
 SUMMARY_TIME_STDERR_RE = re.compile(
     r"(?m)^\s*Total rendering time:\s*\d+:\d{2}:\d{2}\.\d{3}\s*$"
+)
+RENDER_SUMMARY_SECTION_RE = re.compile(
+    r"(?m)^\s*(?:Top level object is a |Bounding box:|Camera:|Geometries in cache:|Geometry cache size|CGAL Polyhedrons in cache:|CGAL cache size)"
 )
 CSG_NORMALIZED_ELEMENTS = re.compile(
     r"(?m)^(\s*Normalized CSG tree has )\d+( elements)\s*$"
@@ -746,8 +749,17 @@ def run_case(case, rec_dir, args, master):
         if has_summary and not has_summary_file and gold_stderr_raw is not None:
             gs = normalise_summary_stderr(gold_stderr_raw)
             cs = normalise_summary_stderr(err)
-            gold_has_cache = bool(CACHE_SUMMARY_LINE.search(gold_stderr_raw))
-            gold_has_render_summary = bool(gs or gold_has_cache)
+            gold_has_cache = (
+                bool(gold["stderr_has_cache"])
+                if "stderr_has_cache" in gold
+                else bool(CACHE_SUMMARY_LINE.search(gold_stderr_raw))
+            )
+            gold_has_time = gold.get("stderr_has_time")
+            gold_has_render_summary = bool(
+                gold_has_cache
+                or gold_has_time
+                or RENDER_SUMMARY_SECTION_RE.search(gold_stderr_raw)
+            )
             if gold_has_render_summary:
                 ok_s, det_s = (
                     compare("summary.txt", gs.encode(), cs.encode())
@@ -755,13 +767,19 @@ def run_case(case, rec_dir, args, master):
                     else (True, "")
                 )
                 if ok_s and not is_quiet:
-                    if (gold_has_cache or (summary_kinds & {"cache", "all"})) and not (
-                        CACHE_SUMMARY_LINE.search(raw_se_text)
-                    ):
+                    need_cache = gold_has_cache or (
+                        "stderr_has_cache" not in gold
+                        and str(gold["rc"]) == "0"
+                        and bool(summary_kinds & {"cache", "all"})
+                    )
+                    need_time = (gold_has_time is True) or (
+                        gold_has_time is None
+                        and str(gold["rc"]) == "0"
+                        and bool(summary_kinds & {"time", "all"})
+                    )
+                    if need_cache and not CACHE_SUMMARY_LINE.search(raw_se_text):
                         ok_s, det_s = False, "missing cache summary lines on stderr"
-                    elif (summary_kinds & {"time", "all"}) and not (
-                        SUMMARY_TIME_STDERR_RE.search(raw_se_text)
-                    ):
+                    elif need_time and not SUMMARY_TIME_STDERR_RE.search(raw_se_text):
                         ok_s, det_s = (
                             False,
                             "missing 'Total rendering time' summary line on stderr",

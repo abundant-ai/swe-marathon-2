@@ -377,7 +377,10 @@ def test_show_titles_clip_tail_and_zip_3mf(tmp_path: Path, capsys, monkeypatch) 
     sub, ref = tmp_path / "sub", tmp_path / "ref"
     sub.mkdir()
     ref.mkdir()
-    ns = 'xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06"'
+    ns = (
+        'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
+        'xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06"'
+    )
     m1 = f'<model {ns} unit="inch" p:UUID="11111111-1111-1111-1111-111111111111"><resources/></model>'
     m2 = f'<model {ns} unit="inch" p:UUID="22222222-2222-2222-2222-222222222222"><resources/></model>'
     _ct_xml = (
@@ -6525,7 +6528,7 @@ def test_qa19_qa20_qa22_and_session_02_03_04_06_09_regressions(
     s09 = (
         CUA_DIR / "sessions" / "09-design-windows-measurement-heavy-render.toml"
     ).read_text(encoding="utf-8")
-    assert "xdotool key F6 sleep 1 mousemove X Y click 1" in s09
+    assert "xdotool key F6 sleep 3 mousemove X Y click 1" in s09
     s11 = (
         CUA_DIR / "sessions" / "11-export-guards-window-reset-data-open.toml"
     ).read_text(encoding="utf-8")
@@ -8367,3 +8370,572 @@ def test_v5_cov_aud01_live_gui_gold_uid_and_session_alignment(
     assert "full unclipped 3D view toolbar" not in s12
     assert "category sidebar" not in s12
     assert "overflow behavior" in s12 and "horizontal category strip" in s12
+
+
+def test_v7_aud01_3mf_core_namespace_validation(tmp_path: Path) -> None:
+    """[v7 AUD-01] Both show.py and compare.py require the 3MF core namespace on root and external parts."""
+    core_ns = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
+    prod_ns = "http://schemas.microsoft.com/3dmanufacturing/production/2015/06"
+    rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Target="/3D/3dmodel.model" Id="rel0" '
+        'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
+        "</Relationships>"
+    )
+
+    ct_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>'
+        "</Types>"
+    )
+
+    def _pack_3mf(parts: dict[str, str]) -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("[Content_Types].xml", ct_xml)
+            zf.writestr("_rels/.rels", rels_xml)
+            for k, v in parts.items():
+                zf.writestr(k, v)
+        return buf.getvalue()
+
+    def _cube_body(pfx: str = "") -> str:
+        t = (lambda name: f"{pfx}:{name}") if pfx else (lambda name: name)
+        verts = [
+            (0, 0, 0),
+            (10, 0, 0),
+            (10, 10, 0),
+            (0, 10, 0),
+            (0, 0, 10),
+            (10, 0, 10),
+            (10, 10, 10),
+            (0, 10, 10),
+        ]
+        tris = [
+            (0, 2, 1),
+            (0, 3, 2),
+            (4, 5, 6),
+            (4, 6, 7),
+            (0, 1, 5),
+            (0, 5, 4),
+            (2, 3, 7),
+            (2, 7, 6),
+            (0, 4, 7),
+            (0, 7, 3),
+            (1, 2, 6),
+            (1, 6, 5),
+        ]
+        v_xml = "".join(
+            f'<{t("vertex")} x="{x}" y="{y}" z="{z}"/>' for x, y, z in verts
+        )
+        t_xml = "".join(
+            f'<{t("triangle")} v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in tris
+        )
+        return (
+            f'<{t("resources")}><{t("object")} id="1" type="model">'
+            f"<{t('mesh')}><{t('vertices')}>{v_xml}</{t('vertices')}>"
+            f"<{t('triangles')}>{t_xml}</{t('triangles')}></{t('mesh')}>"
+            f"</{t('object')}></{t('resources')}>"
+            f'<{t("build")}><{t("item")} objectid="1"/></{t("build")}>'
+        )
+
+    valid_default = _pack_3mf(
+        {
+            "3D/3dmodel.model": (
+                f'<?xml version="1.0" encoding="UTF-8"?>'
+                f'<model unit="millimeter" xmlns="{core_ns}">{_cube_body()}</model>'
+            )
+        }
+    )
+    valid_prefixed = _pack_3mf(
+        {
+            "3D/3dmodel.model": (
+                f'<?xml version="1.0" encoding="UTF-8"?>'
+                f'<c:model unit="millimeter" xmlns:c="{core_ns}">{_cube_body("c")}</c:model>'
+            )
+        }
+    )
+    foreign_ns = _pack_3mf(
+        {
+            "3D/3dmodel.model": (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                f'<model unit="millimeter" xmlns="http://www.w3.org/2000/svg">{_cube_body()}</model>'
+            )
+        }
+    )
+    missing_ns = _pack_3mf(
+        {
+            "3D/3dmodel.model": (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                f'<model unit="millimeter">{_cube_body()}</model>'
+            )
+        }
+    )
+    bad_ext_part = _pack_3mf(
+        {
+            "3D/3dmodel.model": (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                f'<model unit="millimeter" xmlns="{core_ns}" xmlns:p="{prod_ns}">'
+                '<resources><object id="2" type="model"><components>'
+                '<component objectid="1" p:path="/3D/Objects/ext.model"/>'
+                "</components></object></resources>"
+                '<build><item objectid="2"/></build></model>'
+            ),
+            "3D/Objects/ext.model": (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                f'<model unit="millimeter" xmlns="http://www.w3.org/2000/svg">{_cube_body()}</model>'
+            ),
+        }
+    )
+
+    # show.py: valid default & prefixed accepted; foreign, missing, and bad external part rejected
+    def _inspect_show(pkg_bytes: bytes) -> dict:
+        with zipfile.ZipFile(io.BytesIO(pkg_bytes)) as zf:
+            xml_txt = zf.read("3D/3dmodel.model").decode("utf-8")
+            return show.inspect_3mf_model(xml_txt, zf=zf, model_path="3D/3dmodel.model")
+
+    info_def = _inspect_show(valid_default)
+    info_pfx = _inspect_show(valid_prefixed)
+    assert info_def["ok"] is True and info_def["faces"] == 12
+    assert info_pfx["ok"] is True and info_pfx["faces"] == 12
+    assert _inspect_show(foreign_ns)["ok"] is False
+    assert _inspect_show(missing_ns)["ok"] is False
+    assert _inspect_show(bad_ext_part)["ok"] is False
+
+    # compare.py namespace validator runs even without trimesh; full package parser & cmp_mesh run when trimesh is present
+    import xml.etree.ElementTree as ET
+
+    with zipfile.ZipFile(io.BytesIO(valid_default)) as zf:
+        compare._validate_3mf_part_ns(
+            ET.fromstring(zf.read("3D/3dmodel.model")), "3D/3dmodel.model"
+        )
+    with zipfile.ZipFile(io.BytesIO(valid_prefixed)) as zf:
+        compare._validate_3mf_part_ns(
+            ET.fromstring(zf.read("3D/3dmodel.model")), "3D/3dmodel.model"
+        )
+    for bad_pkg in (foreign_ns, missing_ns):
+        with zipfile.ZipFile(io.BytesIO(bad_pkg)) as zf:
+            with pytest.raises(ValueError, match="namespace"):
+                compare._validate_3mf_part_ns(
+                    ET.fromstring(zf.read("3D/3dmodel.model")), "3D/3dmodel.model"
+                )
+
+    if HAS_TRIMESH:
+        assert compare._parse_3mf_package(valid_default)["unit"] == "millimeter"
+        assert compare._parse_3mf_package(valid_prefixed)["unit"] == "millimeter"
+        for bad_pkg in (foreign_ns, missing_ns, bad_ext_part):
+            with pytest.raises(ValueError, match="namespace"):
+                compare._parse_3mf_package(bad_pkg)
+        assert compare.cmp_mesh(valid_default, valid_prefixed, "3mf")[0] is True
+        assert compare.cmp_mesh(valid_default, foreign_ns, "3mf")[0] is False
+        assert compare.cmp_mesh(valid_default, missing_ns, "3mf")[0] is False
+        assert compare.cmp_mesh(valid_default, bad_ext_part, "3mf")[0] is False
+
+
+def test_v7_aud02_zeroed_geometry_statistics_rejected() -> None:
+    """[v7 AUD-02] Zeroed geometry counts fail on nonempty models; nonzero alternate counts and 0==0 empty models pass."""
+    ref_summary = {
+        "geometry": {
+            "dimensions": 3,
+            "convex": True,
+            "triangles": 12,
+            "facets": 12,
+            "vertices": 8,
+            "edges": 18,
+            "halfedges": 36,
+            "halffacets": 24,
+            "simple": True,
+        },
+        "bounding_box": {"min": [0, 0, 0], "max": [10, 10, 10], "size": [10, 10, 10]},
+    }
+    cand_alt_tri = {
+        "geometry": {
+            "dimensions": 3,
+            "convex": True,
+            "triangles": 24,
+            "facets": 24,
+            "vertices": 14,
+            "edges": 36,
+            "halfedges": 72,
+            "halffacets": 48,
+            "simple": True,
+        },
+        "bounding_box": {"min": [0, 0, 0], "max": [10, 10, 10], "size": [10, 10, 10]},
+    }
+    cand_zero_facets = json.loads(json.dumps(ref_summary))
+    cand_zero_facets["geometry"]["facets"] = 0
+    cand_zero_verts = json.loads(json.dumps(ref_summary))
+    cand_zero_verts["geometry"]["vertices"] = 0
+
+    assert (
+        compare.compare(
+            "summary.json",
+            json.dumps(ref_summary).encode(),
+            json.dumps(cand_alt_tri).encode(),
+        )[0]
+        is True
+    )
+    assert (
+        compare.compare(
+            "summary.json",
+            json.dumps(ref_summary).encode(),
+            json.dumps(cand_zero_facets).encode(),
+        )[0]
+        is False
+    )
+    assert (
+        compare.compare(
+            "summary.json",
+            json.dumps(ref_summary).encode(),
+            json.dumps(cand_zero_verts).encode(),
+        )[0]
+        is False
+    )
+
+    # Empty-model control: 0 == 0 passes; nonempty vs 0 fails
+    ref_empty = {
+        "geometry": {"dimensions": 3, "facets": 0, "vertices": 0},
+        "bounding_box": {"min": [0, 0, 0], "max": [0, 0, 0], "size": [0, 0, 0]},
+    }
+    cand_empty = json.loads(json.dumps(ref_empty))
+    cand_nonempty = json.loads(json.dumps(ref_empty))
+    cand_nonempty["geometry"]["facets"] = 12
+    assert (
+        compare.compare(
+            "summary.json",
+            json.dumps(ref_empty).encode(),
+            json.dumps(cand_empty).encode(),
+        )[0]
+        is True
+    )
+    assert (
+        compare.compare(
+            "summary.json",
+            json.dumps(ref_empty).encode(),
+            json.dumps(cand_nonempty).encode(),
+        )[0]
+        is False
+    )
+
+    # Human-readable summary/console masking preserves 0 vs positive counts across all 3 normalizers
+    txt_pos1 = "Top level object is a 3D object:\n   Vertices:          8\n   Facets:           12\n"
+    txt_pos2 = "Top level object is a 3D object:\n   Vertices:         16\n   Facets:           24\n"
+    txt_zero = "Top level object is a 3D object:\n   Vertices:          0\n   Facets:            0\n"
+    assert replay.normalise_summary_stderr(txt_pos1) == replay.normalise_summary_stderr(
+        txt_pos2
+    )
+    assert replay.normalise_summary_stderr(txt_pos1) != replay.normalise_summary_stderr(
+        txt_zero
+    )
+    assert replay.normalise_render_stderr(txt_pos1) == replay.normalise_render_stderr(
+        txt_pos2
+    )
+    assert replay.normalise_render_stderr(txt_pos1) != replay.normalise_render_stderr(
+        txt_zero
+    )
+    assert show.as_compared(txt_pos1) == show.as_compared(txt_pos2)
+    assert show.as_compared(txt_pos1) != show.as_compared(txt_zero)
+    assert gui_grade.normalise_state(
+        "s", "console.txt", txt_pos1.encode()
+    ) == gui_grade.normalise_state("s", "console.txt", txt_pos2.encode())
+    assert gui_grade.normalise_state(
+        "s", "console.txt", txt_pos1.encode()
+    ) != gui_grade.normalise_state("s", "console.txt", txt_zero.encode())
+
+
+def test_v7_cov_aud01_summary_stderr_non_render_diagnostics(tmp_path: Path) -> None:
+    """[v7 coverage/AUD-01] --summary stderr does not falsely demand cache/time on non-render ECHO/parser-error steps."""
+    import hashlib
+
+    master = tmp_path / "master"
+    for d in ("data", "examples", "libraries", "gen"):
+        (master / d).mkdir(parents=True)
+    (master / "gen" / "ok.scad").write_text('echo("hi"); cube(3);\n', encoding="utf-8")
+    (master / "gen" / "bad.scad").write_text("cube(;\n", encoding="utf-8")
+    rec = tmp_path / "rec"
+
+    def _run_case(
+        group: str,
+        argv: list[str],
+        gold_rc: int,
+        gold_err: str,
+        gold_files: dict[str, bytes],
+        fake_script: str,
+        *,
+        stderr_has_time: bool | None = None,
+        stderr_has_cache: bool | None = None,
+    ) -> dict:
+        g_dir = rec / "files" / group / "1" / "0"
+        g_dir.mkdir(parents=True, exist_ok=True)
+        (g_dir / "stderr").write_text(gold_err, encoding="utf-8")
+        (g_dir / "stdout").write_bytes(b"")
+        rec_files = {}
+        stab_files = {}
+        for rel, body in gold_files.items():
+            dst = g_dir / "outputs" / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(body)
+            rec_files[rel] = {
+                "sha": hashlib.sha256(body).hexdigest()[:16],
+                "size": len(body),
+            }
+            stab_files[rel] = True
+        msg_lines = "\n".join(
+            l for l in gold_err.splitlines() if replay.MESSAGE.match(l)
+        ).encode()
+        step_rec: dict = {
+            "rc": gold_rc,
+            "time": 0.01,
+            "stdout": hashlib.sha256(b"").hexdigest()[:16],
+            "stdout_size": 0,
+            "stderr": hashlib.sha256(gold_err.encode()).hexdigest()[:16],
+            "messages": hashlib.sha256(msg_lines).hexdigest()[:16],
+            "files": rec_files,
+            "fixtures": [],
+            "stable": {
+                "rc": True,
+                "stdout": True,
+                "stderr": True,
+                "messages": True,
+                "same_file_set": True,
+                "files": stab_files,
+            },
+        }
+        if stderr_has_time is not None:
+            step_rec["stderr_has_time"] = stderr_has_time
+        if stderr_has_cache is not None:
+            step_rec["stderr_has_cache"] = stderr_has_cache
+        case = {
+            "group": group,
+            "source": "gen",
+            "suite": "cli-summary",
+            "steps": [{"argv": argv}],
+            "record": [step_rec],
+        }
+        fake = tmp_path / f"fake_{group}.py"
+        fake.write_text("#!/usr/bin/env python3\n" + fake_script, encoding="utf-8")
+        fake.chmod(0o755)
+        args_ns = types.SimpleNamespace(candidate=str(fake), deadline=float("inf"))
+        steps_res = replay.run_case(case, str(rec), args_ns, str(master))
+        return {
+            "pass": all(s["ok"] for s in steps_res),
+            "steps": steps_res,
+        }
+
+    # 1. Non-render CSG export with --summary all and ECHO: "hi" (legacy record without flags) -> PASS
+    csg_body = b"cube(size = [3, 3, 3], center = false);\n"
+    res_csg = _run_case(
+        "csg_echo",
+        ["-o", "{OUT}/a.csg", "--summary", "all", "{GEN}/ok.scad"],
+        0,
+        'ECHO: "hi"\n',
+        {"{OUT}/a.csg": csg_body},
+        (
+            "import sys\n"
+            "out = sys.argv[sys.argv.index('-o') + 1]\n"
+            f"open(out, 'wb').write({csg_body!r})\n"
+            "sys.stderr.write('ECHO: \"hi\"\\n')\n"
+        ),
+    )
+    assert res_csg["pass"] is True, res_csg
+    assert "summary-stderr" not in res_csg["steps"][0]["checks"]
+
+    # 2. Failed parser error with --summary all (rc=1, no cache/time lines) -> PASS
+    err_parse = "ERROR: Parser error: syntax error in file {GEN}/bad.scad, line 1\n"
+    res_bad = _run_case(
+        "bad_parse",
+        ["-o", "{OUT}/bad.stl", "--summary", "all", "{GEN}/bad.scad"],
+        1,
+        err_parse,
+        {},
+        (
+            "import sys\n"
+            "scad = sys.argv[-1]\n"
+            'sys.stderr.write(f"ERROR: Parser error: syntax error in file {scad}, line 1\\n")\n'
+            "sys.exit(1)\n"
+        ),
+    )
+    assert res_bad["pass"] is True, res_bad
+    assert "summary-stderr" not in res_bad["steps"][0]["checks"]
+
+    # 3. Real render summary omitting time/cache MUST still FAIL
+    gold_render_err = (
+        "Geometries in cache: 1\n"
+        "Geometry cache size in bytes: 856\n"
+        "Top level object is a 3D object (PolySet):\n"
+        "   Convex:       yes\n"
+        "   Facets:         6\n"
+    )
+    cube_stl = _make_cube_stl(3.0)
+    res_missing_time = _run_case(
+        "render_no_time",
+        ["-o", "{OUT}/a.stl", "--summary", "all", "{GEN}/ok.scad"],
+        0,
+        gold_render_err,
+        {"{OUT}/a.stl": cube_stl},
+        (
+            "import sys\n"
+            "out = sys.argv[sys.argv.index('-o') + 1]\n"
+            f"open(out, 'wb').write({cube_stl!r})\n"
+            f"sys.stderr.write({gold_render_err!r})\n"
+        ),
+        stderr_has_time=True,
+        stderr_has_cache=True,
+    )
+    assert res_missing_time["pass"] is False
+    assert (
+        "missing 'Total rendering time'"
+        in res_missing_time["steps"][0]["checks"]["summary-stderr"][1]
+    )
+
+
+def test_v7_export_pdf_1px_shift_and_page_size_verdict(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """[v7 06-export/export-pdf-raster-overgrade] 1-2px PDF registration shift passes with PAGE SIZE: SAME; blank/wrong artwork/wrong size fail."""
+    from PIL import Image, ImageChops, ImageDraw
+
+    def _make_thin_artwork() -> Image.Image:
+        img = Image.new("RGB", (300, 200), (255, 255, 255))
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([40, 40, 250, 150], outline=(40, 40, 40), width=1)
+        draw.ellipse([70, 70, 120, 120], outline=(40, 40, 40), width=1)
+        draw.line([140, 70, 220, 120], fill=(40, 40, 40), width=1)
+        return img
+
+    ref_img = _make_thin_artwork()
+    shift1_img = ImageChops.offset(ref_img, 1, 1)
+    shift2_img = ImageChops.offset(ref_img, -2, 1)
+    blank_img = Image.new("RGB", (300, 200), (255, 255, 255))
+    wrong_img = ImageChops.offset(ref_img, 40, 0)
+
+    def _to_png_bytes(im: Image.Image) -> bytes:
+        b = io.BytesIO()
+        im.save(b, format="PNG")
+        return b.getvalue()
+
+    assert (
+        show._compare_pdf_rasters(_to_png_bytes(shift1_img), _to_png_bytes(ref_img))[0]
+        is True
+    )
+    assert (
+        show._compare_pdf_rasters(_to_png_bytes(shift2_img), _to_png_bytes(ref_img))[0]
+        is True
+    )
+    assert (
+        show._compare_pdf_rasters(_to_png_bytes(blank_img), _to_png_bytes(ref_img))[0]
+        is False
+    )
+    assert (
+        show._compare_pdf_rasters(_to_png_bytes(wrong_img), _to_png_bytes(ref_img))[0]
+        is False
+    )
+
+    # End-to-end cmd_pdf output check (PAGE SIZE: SAME + RESULT: SAME for 1px shift; DIFFERENT for wrong page size)
+    sub, ref = tmp_path / "sub", tmp_path / "ref"
+    sub.mkdir()
+    ref.mkdir()
+    (sub / "out.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+    (ref / "out.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+    monkeypatch.setattr(
+        show,
+        "SIDES",
+        (
+            ("SUBMISSION", str(sub), str(sub), ":2"),
+            ("REFERENCE", str(ref), str(ref), ":3"),
+        ),
+    )
+    a4_raw = b"Pages:          1\nPage size:      841.89 x 595.28 pts (A4)\n"
+    letter_raw = b"Pages:          1\nPage size:      612 x 792 pts (letter)\n"
+
+    def _fake_pdfinfo(cmd, input=None, **_kw):
+        assert cmd[:1] == ["pdfinfo"]
+        out = letter_raw if input == b"%PDF-1.4\nLETTER\n%%EOF\n" else a4_raw
+        return types.SimpleNamespace(returncode=0, stdout=out, stderr=b"")
+
+    monkeypatch.setattr(show.subprocess, "run", _fake_pdfinfo)
+    monkeypatch.setattr(
+        show,
+        "_raster_pdf_first_page",
+        lambda b: (
+            _to_png_bytes(shift1_img)
+            if b == b"%PDF-1.4\nSUB\n%%EOF\n"
+            else _to_png_bytes(ref_img),
+            "",
+        ),
+    )
+    (sub / "out.pdf").write_bytes(b"%PDF-1.4\nSUB\n%%EOF\n")
+    (ref / "out.pdf").write_bytes(b"%PDF-1.4\nREF\n%%EOF\n")
+    show.cmd_pdf(["out.pdf"])
+    out_ok = capsys.readouterr().out
+    assert "PAGE SIZE: SAME" in out_ok and "RESULT: SAME" in out_ok
+
+    (sub / "out.pdf").write_bytes(b"%PDF-1.4\nLETTER\n%%EOF\n")
+    show.cmd_pdf(["out.pdf"])
+    out_sz = capsys.readouterr().out
+    assert "PAGE SIZE: DIFFERENT" in out_sz and "RESULT: DIFFERENT" in out_sz
+
+
+def test_v7_cov_aud02_aud03_docks_focus_customizer_backups_and_fixtures(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """[v7 coverage/AUD-02, AUD-03, 05-anim-fixture] Companion backup ID parity, focus nav & backup criteria, and canonical models."""
+    sub_h, ref_h = tmp_path / "hsub", tmp_path / "href"
+    sub_b = sub_h / ".local" / "share" / "OpenSCAD" / "backups"
+    ref_b = ref_h / ".local" / "share" / "OpenSCAD" / "backups"
+    sub_b.mkdir(parents=True)
+    ref_b.mkdir(parents=True)
+    monkeypatch.setattr(
+        show,
+        "SIDES",
+        (
+            ("SUBMISSION", str(tmp_path), str(sub_h), ":2"),
+            ("REFERENCE", str(tmp_path), str(ref_h), ":3"),
+        ),
+    )
+    scad_body = "cube(10);\n"
+    json_body = (
+        '{"fileFormatVersion": "1", "parameterSets": {"New set 1": {"w": "10"}}}\n'
+    )
+    (ref_b / "enclosure-backup-RefID01.scad").write_text(scad_body, encoding="utf-8")
+    (ref_b / "enclosure-backup-RefID01.json").write_text(json_body, encoding="utf-8")
+    (sub_b / "enclosure-backup-SubID99.scad").write_text(scad_body, encoding="utf-8")
+    (sub_b / "enclosure-backup-SubID99.json").write_text(json_body, encoding="utf-8")
+
+    show.cmd_backups(["40"])
+    out_same = capsys.readouterr().out
+    assert "RESULT: SAME" in out_same
+
+    # Mismatched companion backup IDs on submission MUST FAIL
+    (sub_b / "enclosure-backup-SubID99.json").unlink()
+    (sub_b / "enclosure-backup-SubOther.json").write_text(json_body, encoding="utf-8")
+    show.cmd_backups(["40"])
+    out_mismatch = capsys.readouterr().out
+    assert (
+        "RESULT: DIFFERENT" in out_mismatch and "companion backup files" in out_mismatch
+    )
+
+    # Canonical models & CUA criteria presence
+    assert (CUA_DIR / "models" / "anim.scad").is_file()
+    assert (CUA_DIR / "models" / "solid.scad").is_file()
+    assert "$t" in (CUA_DIR / "models" / "anim.scad").read_text(encoding="utf-8")
+
+    s05 = (CUA_DIR / "sessions" / "05-customizer-two-d-animate.toml").read_text(
+        encoding="utf-8"
+    )
+    assert 'id = "customizer.10"' in s05 and "enclosure-backup-*.json" in s05
+
+    s06 = (CUA_DIR / "sessions" / "06-export.toml").read_text(encoding="utf-8")
+    assert "PAGE SIZE: SAME" in s06
+
+    s07 = (CUA_DIR / "sessions" / "07-docks-preferences.toml").read_text(
+        encoding="utf-8"
+    )
+    assert (
+        'id = "docks.7"' in s07
+        and "Ctrl+J" in s07
+        and "Ctrl+K" in s07
+        and "Ctrl+H" in s07
+    )

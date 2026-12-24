@@ -73,7 +73,7 @@ NOISE = re.compile(
 )
 # Tessellation-dependent mesh counts in console render summaries (matching gui_grade.py, CONSOLE_MESH_COUNTS).
 CONSOLE_MESH_COUNTS = re.compile(
-    r"(?m)^(\s*(?:Vertices|Facets|Triangles|Halfedges|Edges|Halffacets):)\s*\d+"
+    r"(?m)^(\s*(?:Vertices|Facets|Triangles|Halfedges|Edges|Halffacets):)\s*[1-9]\d*\b"
 )
 _QUOTED_OR_NUM = re.compile(
     r'(?P<str>"(?:\\.|[^"\\])*")|(?P<num>(?<![A-Za-z0-9_])-?\d+\.?\d*(?:[eE][-+]?\d+)?(?![A-Za-z0-9_]))'
@@ -2062,6 +2062,52 @@ def _parse_3mf_xform(raw: str | None) -> tuple[tuple[float, ...] | None, str | N
     return vals, None
 
 
+_THREE_MF_CORE_NS = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
+_THREE_MF_CORE_GEOM_TAGS = frozenset(
+    {
+        "model",
+        "resources",
+        "object",
+        "mesh",
+        "vertices",
+        "vertex",
+        "triangles",
+        "triangle",
+        "components",
+        "component",
+        "build",
+        "item",
+    }
+)
+
+
+def _tag_ns_local(el: ET.Element) -> tuple[str, str]:
+    tag = el.tag
+    if isinstance(tag, str) and tag.startswith("{") and "}" in tag:
+        ns, local = tag[1:].split("}", 1)
+        return ns, local.lower()
+    return "", str(tag).lower()
+
+
+def _validate_3mf_part_ns(part_root: ET.Element, part_label: str) -> str | None:
+    ns, local = _tag_ns_local(part_root)
+    if local != "model":
+        return f"root element is <{local}> in {part_label!r}, expected <model>"
+    if ns != _THREE_MF_CORE_NS:
+        return (
+            f"invalid 3MF core XML namespace {ns!r} on <model> in {part_label!r} "
+            f"(expected {_THREE_MF_CORE_NS!r})"
+        )
+    for el in part_root.iter():
+        ens, eloc = _tag_ns_local(el)
+        if eloc in _THREE_MF_CORE_GEOM_TAGS and ens != _THREE_MF_CORE_NS:
+            return (
+                f"invalid 3MF core XML namespace {ens!r} on <{eloc}> in {part_label!r} "
+                f"(expected {_THREE_MF_CORE_NS!r})"
+            )
+    return None
+
+
 def inspect_3mf_model(
     raw_txt: str,
     *,
@@ -2073,18 +2119,16 @@ def inspect_3mf_model(
         root = ET.fromstring(raw_txt)
     except ET.ParseError as e:
         return {"ok": False, "error": f"unparseable XML: {e}"}
-    if _ltag(root) != "model":
-        return {
-            "ok": False,
-            "error": f"root element is <{_ltag(root)}>, expected <model>",
-        }
     norm_root_path = posixpath.normpath(model_path.replace("\\", "/").lstrip("/"))
+    ns_err = _validate_3mf_part_ns(root, norm_root_path)
+    if ns_err is not None:
+        return {"ok": False, "error": ns_err}
     archive_names = set(zf.namelist()) if zf is not None else {norm_root_path}
     unit = root.attrib.get("unit", "millimeter")
     meta = sorted(
         (el.attrib.get("name", ""), (el.text or "").strip())
         for el in root.iter()
-        if _ltag(el) == "metadata"
+        if _tag_ns_local(el) == (_THREE_MF_CORE_NS, "metadata")
         and el.attrib.get("name", "").lower()
         not in ("creationdate", "modificationdate")
     )
@@ -2149,8 +2193,9 @@ def inspect_3mf_model(
                 OSError,
             ) as e:
                 return f"unparseable external 3MF part {part_path!r}: {e}"
-            if _ltag(part_root) != "model":
-                return f"invalid 3MF model root <{_ltag(part_root)}> in {part_path!r}"
+            ext_ns_err = _validate_3mf_part_ns(part_root, part_path)
+            if ext_ns_err is not None:
+                return ext_ns_err
         ext_parts: list[str] = []
         for el in part_root.iter():
             if _ltag(el) != "object" or "id" not in el.attrib:
@@ -3430,6 +3475,137 @@ def _parse_pdfinfo_summary(out: str) -> dict | None:
     return {"pages": pages, "page_size": page_size}
 
 
+def _dilate_mask_1px(mask):
+    """3x3 binary dilation using pure numpy so thin 1px vector strokes tolerate 1px antialiasing."""
+    import numpy as np
+
+    h, w = mask.shape
+    padded = np.pad(mask, 1, mode="constant", constant_values=False)
+    out = np.zeros_like(mask, dtype=bool)
+    for dy in range(3):
+        for dx in range(3):
+            out |= padded[dy : dy + h, dx : dx + w]
+    return out
+
+
+def _compare_pdf_rasters(
+    sub_png: bytes,
+    ref_png: bytes,
+    *,
+    iou_min: float = 0.90,
+    col_max: float = 0.08,
+    size_tol: float = 0.02,
+    max_shift: int = 2,
+) -> tuple[bool, str, str, str]:
+    """Compare rasterized PDF page 1 while tolerating small (+/-2px) registration or thin-stroke
+    antialiasing shifts, while strictly rejecting blank, wrong-dimension, or wrong-artwork PDFs."""
+    ok_exact, det_exact, sub_info, ref_info = compare_png_bytes(
+        sub_png, ref_png, iou_min=iou_min, col_max=col_max, size_tol=size_tol
+    )
+    if ok_exact:
+        return True, det_exact, sub_info, ref_info
+    if (
+        "blank" in det_exact
+        or "dimensions differ" in det_exact
+        or "multi-frame" in det_exact
+    ):
+        return False, det_exact, sub_info, ref_info
+    sub_rgba, _, _ = decode_png(sub_png)
+    ref_rgba, _, _ = decode_png(ref_png)
+    if sub_rgba is None or ref_rgba is None:
+        return False, det_exact, sub_info, ref_info
+    try:
+        import numpy as np
+        from PIL import Image
+    except ImportError:
+        return False, det_exact, sub_info, ref_info
+
+    rw, rh = ref_rgba.size
+    sub_cmp = (
+        sub_rgba.resize((rw, rh), Image.Resampling.LANCZOS)
+        if sub_rgba.size != (rw, rh)
+        else sub_rgba
+    )
+    as_full = np.asarray(_composite_rgb(sub_cmp, (255, 255, 255, 255)), dtype=int)
+    ar_full = np.asarray(_composite_rgb(ref_rgba, (255, 255, 255, 255)), dtype=int)
+    bgs, bgr = as_full[0, 0], ar_full[0, 0]
+    bg_diff = float(np.abs(bgs - bgr).max()) / 255.0
+    if bg_diff > col_max:
+        return False, det_exact, sub_info, ref_info
+    ms_full = np.abs(as_full - bgs).sum(axis=2) > 24
+    mr_full = np.abs(ar_full - bgr).sum(axis=2) > 24
+    if mr_full.any() and not ms_full.any():
+        return (
+            False,
+            f"submission PDF page 1 is blank while reference has {int(mr_full.sum())} foreground pixels",
+            sub_info,
+            ref_info,
+        )
+    if not (ms_full.any() or mr_full.any()):
+        return True, f"both empty, bg_diff={bg_diff:.3f}", sub_info, ref_info
+
+    h, w = mr_full.shape
+    pad = min(max_shift, max(0, (h - 2) // 4), max(0, (w - 2) // 4))
+    best_iou = 0.0
+    best_cov = 0.0
+    best_shift = (0, 0)
+    best_col = 1.0
+    for dy in range(-pad, pad + 1):
+        for dx in range(-pad, pad + 1):
+            ry0, ry1 = max(0, -dy), h - max(0, dy)
+            rx0, rx1 = max(0, -dx), w - max(0, dx)
+            sy0, sy1 = max(0, dy), h - max(0, -dy)
+            sx0, sx1 = max(0, dx), w - max(0, -dx)
+            mr = mr_full[ry0:ry1, rx0:rx1]
+            ms = ms_full[sy0:sy1, sx0:sx1]
+            union = mr | ms
+            if not union.any():
+                continue
+            iou = float((mr & ms).sum()) / float(union.sum())
+            if iou >= iou_min:
+                as_s = as_full[sy0:sy1, sx0:sx1]
+                ar_s = ar_full[ry0:ry1, rx0:rx1]
+                col = float(np.abs(as_s - ar_s)[union].mean()) / 255.0
+                if col <= col_max:
+                    return (
+                        True,
+                        f"fg_iou={iou:.4f} at shift=({dx},{dy}), colour_diff={col:.3f}, bg_diff={bg_diff:.3f}",
+                        sub_info,
+                        ref_info,
+                    )
+            if iou > best_iou:
+                best_iou = iou
+                best_shift = (dx, dy)
+            # Also evaluate 1px-dilated symmetric coverage for thin-stroke antialiasing differences
+            mr_n = int(mr.sum())
+            ms_n = int(ms.sum())
+            if mr_n > 0 and ms_n > 0 and 0.5 <= (ms_n / mr_n) <= 2.0:
+                mr_dil = _dilate_mask_1px(mr)
+                ms_dil = _dilate_mask_1px(ms)
+                cov_s = float((ms & mr_dil).sum()) / float(ms_n)
+                cov_r = float((mr & ms_dil).sum()) / float(mr_n)
+                cov = min(cov_s, cov_r)
+                if cov > best_cov:
+                    best_cov = cov
+                    best_shift = (dx, dy)
+                    mean_s = as_full[sy0:sy1, sx0:sx1][ms].mean(axis=0)
+                    mean_r = ar_full[ry0:ry1, rx0:rx1][mr].mean(axis=0)
+                    best_col = float(np.abs(mean_s - mean_r).mean()) / 255.0
+    if best_cov >= 0.95 and best_col <= col_max:
+        return (
+            True,
+            f"dilated_cov={best_cov:.4f} at shift={best_shift}, fg_colour_diff={best_col:.3f}, bg_diff={bg_diff:.3f}",
+            sub_info,
+            ref_info,
+        )
+    return (
+        False,
+        f"{det_exact}; best_shift={best_shift} fg_iou={best_iou:.4f} dilated_cov={best_cov:.4f}",
+        sub_info,
+        ref_info,
+    )
+
+
 def cmd_pdf(args: list[str]) -> None:
     infos: list[dict | None] = []
     datas: list[bytes | None] = []
@@ -3480,17 +3656,20 @@ def cmd_pdf(args: list[str]) -> None:
     sw, sh = sub_pdf["page_size"]
     rw, rh = ref_pdf["page_size"]
     if abs(sw - rw) > 0.5 or abs(sh - rh) > 0.5:
+        print(f"PAGE SIZE: DIFFERENT ({sw:g}x{sh:g} pts vs {rw:g}x{rh:g} pts)")
         result(
             False,
             f"(page size differs: {sw:g}x{sh:g} pts vs {rw:g}x{rh:g} pts)",
         )
         return
-    # Also rasterize page 1 and compare rendered content so blank PDFs with matching page size fail.
+    print(f"PAGE SIZE: SAME ({sw:g}x{sh:g} pts, {sub_pdf['pages']} page(s))")
+    # Also rasterize page 1 and compare rendered content with +/-2px registration tolerance so
+    # blank/wrong-artwork PDFs fail while 1-2px vector rendering shifts do not falsely fail.
     if datas[0] is not None and datas[1] is not None:
         png_sub, err_sub = _raster_pdf_first_page(datas[0])
         png_ref, err_ref = _raster_pdf_first_page(datas[1])
         if png_sub is not None and png_ref is not None:
-            ok_p, detail_p, sub_info, ref_info = compare_png_bytes(
+            ok_p, detail_p, sub_info, ref_info = _compare_pdf_rasters(
                 png_sub, png_ref, iou_min=0.90, col_max=0.08, size_tol=0.02
             )
             print(f"SUBMISSION page 1 {sub_info}")
@@ -3940,6 +4119,30 @@ def cmd_backups(args: list[str]) -> None:
             f"(backup file sets differ: {sorted(sub_b.keys())} vs {sorted(ref_b.keys())})",
         )
         return
+
+    # Verify companion .scad/.json backup pairs share the same raw backup ID per design stem
+    # whenever the reference's companion backups share an ID.
+    def _stem_id_groups(
+        side_map: dict[str, list[tuple[str, bytes | None, str]]],
+    ) -> dict[str, set[str]]:
+        by_stem: dict[str, set[str]] = collections.defaultdict(set)
+        for items in side_map.values():
+            for raw_entry, _, _ in items:
+                m = BACKUP_ID_RE.search(raw_entry)
+                if m:
+                    stem = raw_entry[: m.start()]
+                    by_stem[stem].add(m.group(2))
+        return by_stem
+
+    ref_ids = _stem_id_groups(ref_b)
+    sub_ids = _stem_id_groups(sub_b)
+    for stem, r_set in ref_ids.items():
+        if len(r_set) == 1 and len(sub_ids.get(stem, set())) > 1:
+            result(
+                False,
+                f"(companion backup files for {stem!r} do not share a matching backup ID)",
+            )
+            return
     for masked in sorted(ref_b.keys()):
         s_items, r_items = sub_b[masked], ref_b[masked]
         if len(s_items) != len(r_items):

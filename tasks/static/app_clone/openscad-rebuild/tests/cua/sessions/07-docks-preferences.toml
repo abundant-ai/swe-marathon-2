@@ -2,13 +2,13 @@
 description = """
 ## This session
 
-This session tests only the checks below; other sessions test the rest. Budget: about 65 turns on `docks` (6 checks); about 95 turns on `preferences` (8 checks).
+This session tests only the checks below; other sessions test the rest. Budget: about 80 turns on `docks` (7 checks); about 95 turns on `preferences` (8 checks).
 
 Setup for each criterion (each check's id starts with its criterion's id):
 - `docks` (Error log, font list, colour list, viewport control and library info): `project/main.scad` after F5.
 - `preferences` (Preferences pages, defaults, effects, persistence and backend switching): Edit > Preferences in both.
 """
-max_turns = 175
+max_turns = 195
 
 [[criterion]]
 id = "docks.1"
@@ -16,7 +16,7 @@ description = """
 [Error log, font list, colour list and viewport control. Setup: `project/main.scad` after F5.] Window > Error Log shows the same columns, the same rows and the same Show filter as the reference's; filtering to ERROR hides the warning rows (empty table in both), and then filtering to WARNING restores both warning rows identically in both.
 """
 type = "binary"
-weight = 0.125000
+weight = 0.107143
 
 [[criterion]]
 id = "docks.2"
@@ -24,7 +24,7 @@ description = """
 [Error log, font list, colour list and viewport control. Setup: `project/main.scad` after F5.] Window > Font List shows the same columns and filter fields; filtering for `Liberation Mono` shows the same rows (their order follows the font configuration and may differ).
 """
 type = "binary"
-weight = 0.125000
+weight = 0.107143
 
 [[criterion]]
 id = "docks.3"
@@ -32,7 +32,7 @@ description = """
 [Error log, font list, colour list and viewport control. Setup: `project/main.scad` after F5.] Window > Color List shows the colour swatches with the same filter, sort and selection controls; filtering for `steel` shows the same colours.
 """
 type = "binary"
-weight = 0.125000
+weight = 0.107143
 
 [[criterion]]
 id = "docks.4"
@@ -40,7 +40,7 @@ description = """
 [Error log, font list, colour list and viewport control. Setup: `project/main.scad` after F5.] Window > Viewport Control shows the same groups of camera fields; entering the same rotation and the same distance in both moves and zooms the view the same way (verify via status bar or `Edit > Copy Viewport Distance` and `/cua/bin/show clip-raw`).
 """
 type = "binary"
-weight = 0.125000
+weight = 0.107143
 
 [[criterion]]
 id = "docks.5"
@@ -48,7 +48,7 @@ description = """
 [Error log, font list, colour list and viewport control. Setup: `project/main.scad` after F5.] The docks can be closed and reopened from the Window menu in both, which shows their checked state like the reference's.
 """
 type = "binary"
-weight = 0.125000
+weight = 0.107143
 
 [[criterion]]
 id = "docks.6"
@@ -56,7 +56,15 @@ description = """
 [Error log, font list, colour list, viewport control and library info. Setup: `project/main.scad` after F5.] Help > Library Info opens a dialog titled `Lib & Build Info — OpenSCAD` in both (`/cua/bin/show titles`) displaying non-empty library and build information (exact library versions may differ for a clean-room implementation).
 """
 type = "binary"
-weight = 0.125000
+weight = 0.107143
+
+[[criterion]]
+id = "docks.7"
+description = """
+[Error log, font list, colour list, viewport control, library info and dock focus navigation. Setup: `project/main.scad` after F5 with Editor and Console visible and at least one other dock hidden.] Using `Window > Jump To` (`Ctrl+J`) opens the focus-jump menu/popup listing the open docks and focuses `Console` so `Ctrl+A` then `Ctrl+C` copies the console text without clicking it (`/cua/bin/show clip-tail 8`); from there, `Window > Next Window` (`Ctrl+K`) and `Window > Previous Window` (`Ctrl+H`) cycle focus across visible docks while skipping hidden ones identically to the reference, returning focus to `Editor` so typing `// FOCUS_NONCE` without clicking updates the editor buffer (`Ctrl+A`, `Ctrl+C`, `/cua/bin/show clip-raw 30`).
+"""
+type = "binary"
+weight = 0.107143
 
 [[criterion]]
 id = "preferences.1"

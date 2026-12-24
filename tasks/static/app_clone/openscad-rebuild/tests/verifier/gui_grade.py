@@ -60,7 +60,7 @@ CONSOLE_NOISE = re.compile(
 )
 # Tessellation-dependent mesh counts in console render summaries (consistent with compare.py JSON masking).
 CONSOLE_MESH_COUNTS = re.compile(
-    r"(?m)^(\s*(?:Vertices|Facets|Triangles|Halfedges|Edges|Halffacets):)\s*\d+"
+    r"(?m)^(\s*(?:Vertices|Facets|Triangles|Halfedges|Edges|Halffacets):)\s*[1-9]\d*\b"
 )
 RUN_AS = int(os.environ.get("OPENSCAD_RUN_AS", "0")) if os.geteuid() == 0 else 0
 WORKER_UID = RUN_AS
