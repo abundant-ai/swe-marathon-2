@@ -1189,10 +1189,21 @@ _SOLID_DECOMP = {
     "wedge": ((0, 1, 2, 3), (1, 2, 3, 4), (2, 3, 4, 5)),
     "hex": ((0, 1, 3, 4), (1, 2, 3, 6), (1, 4, 5, 6), (3, 4, 6, 7), (1, 3, 4, 6)),
 }
+_SOLID_CORNER_TETS = {
+    "hex": (
+        (0, 1, 3, 4), (1, 2, 0, 5), (2, 3, 1, 6), (3, 0, 2, 7),
+        (4, 7, 5, 0), (5, 4, 6, 1), (6, 5, 7, 2), (7, 6, 4, 3),
+    ),
+    "wedge": (
+        (0, 1, 2, 3), (1, 2, 0, 4), (2, 0, 1, 5),
+        (3, 5, 4, 0), (4, 3, 5, 1), (5, 4, 3, 2),
+    ),
+}
 _SURF_DECOMP = {
     "tri": ((0, 1, 2),),
     "quad": ((0, 1, 2), (0, 2, 3)),
 }
+_QUAD_CORNER_TRIS = ((3, 0, 1), (0, 1, 2), (1, 2, 3), (2, 3, 0))
 
 
 def _check_abq_elements_geometry(sa: list[tuple[str, list[str]]], sb: list[tuple[str, list[str]]]) -> str | None:
@@ -1252,6 +1263,12 @@ def _check_abq_elements_geometry(sa: list[tuple[str, list[str]]], sb: list[tuple
                     return f"element {eid} collapsed or inverted signed volume ({vc / 6.0:.6g} vs ref {vg / 6.0:.6g})"
                 if abs(vc) < 0.5 * abs(vg):
                     return f"element {eid} collapsed signed volume ({vc / 6.0:.6g} vs ref {vg / 6.0:.6g})"
+            for a_, b_, c_, d_ in _SOLID_CORNER_TETS.get(kind, ()):
+                tg, ng = _tet_vol6_and_noise(pg[a_], pg[b_], pg[c_], pg[d_], eps[a_], eps[b_], eps[c_], eps[d_])
+                tc, _ = _tet_vol6_and_noise(pc[a_], pc[b_], pc[c_], pc[d_], eps[a_], eps[b_], eps[c_], eps[d_])
+                c_floor = max(ng, 1e-15 * max(abs(tg), 1.0))
+                if abs(tg) > 2.0 * c_floor and tc * tg <= 0.0:
+                    return f"element {eid} local corner Jacobian collapsed or inverted"
         tris = _SURF_DECOMP.get(kind)
         if tris:
             ag = [0.0, 0.0, 0.0]
@@ -1273,6 +1290,14 @@ def _check_abq_elements_geometry(sa: list[tuple[str, list[str]]], sb: list[tuple
                 diff_mag = math.sqrt((ac[0] - ag[0]) ** 2 + (ac[1] - ag[1]) ** 2 + (ac[2] - ag[2]) ** 2)
                 if diff_mag > max(0.5 * mag_g, 10.0 * a_floor):
                     return f"surface element {eid} area/normal distorted"
+            if kind == "quad":
+                for a_, b_, c_ in _QUAD_CORNER_TRIS:
+                    tg, ng = _tri_area2_and_noise(pg[a_], pg[b_], pg[c_], eps[a_], eps[b_], eps[c_])
+                    tc, _ = _tri_area2_and_noise(pc[a_], pc[b_], pc[c_], eps[a_], eps[b_], eps[c_])
+                    cmag_g = math.sqrt(tg[0] * tg[0] + tg[1] * tg[1] + tg[2] * tg[2])
+                    if cmag_g > max(2.0 * ng, 1e-15 * max(cmag_g, 1.0)):
+                        if tg[0] * tc[0] + tg[1] * tc[1] + tg[2] * tc[2] <= 0.0:
+                            return f"surface element {eid} local quad corner folded or reversed"
     return None
 
 

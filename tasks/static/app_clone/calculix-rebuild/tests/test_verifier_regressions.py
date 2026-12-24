@@ -6519,6 +6519,125 @@ class TestV3MustFixRegressions(unittest.TestCase):
             )
             self.assertEqual(rc_ok, 0, f"CRLF {fname} must pass meshcmp, got: {out_ok}")
 
+    def test_aud006_folded_quad_and_locally_inverted_brick_rejected(self):
+        # Exact AUD-006 repro 1: folded bowtie quad quad(0.4) vs quad(-0.2) MUST FAIL
+        def quad(x: float) -> bytes:
+            s = "*NODE\n" + "".join(
+                f"{i}, {a:.6f}, {b:.6f}, 0.\n"
+                for i, (a, b) in enumerate(((0, 0), (1, 0), (x, 1), (0, 1), (2000, 0), (2000, 1)), 1)
+            )
+            return (s + "*ELEMENT,TYPE=S4\n1,1,2,3,4\n2,2,5,6,3\n").encode()
+
+        self.assertTrue(compare.compare("all.msh", quad(0.4), quad(0.4))[0])
+        self.assertTrue(compare.compare("all.msh", quad(0.4), quad(0.4001))[0])
+        ok_q, msg_q = compare.compare("all.msh", quad(0.4), quad(-0.2))
+        self.assertFalse(ok_q, f"folded quad must fail: {msg_q}")
+
+        # Exact AUD-006 repro 2: brick(1) vs brick(-1) (locally inverted corner Jacobian, positive total volume) MUST FAIL
+        def brick(h: float) -> bytes:
+            pts = (
+                (0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0),
+                (0, 0, h), (1, 0, 1), (1, 1, 1), (0, 1, 1), (0, 0, 2000),
+            )
+            return _make_sample_vtu([float(a) for pt in pts for a in pt], list(range(8)))
+
+        self.assertTrue(compare.compare("a.vtu", brick(1.0), brick(1.0))[0])
+        self.assertTrue(compare.compare("a.vtu", brick(1.0), brick(1.0001))[0])
+        ok_b, msg_b = compare.compare("a.vtu", brick(1.0), brick(-1.0))
+        self.assertFalse(ok_b, f"locally inverted brick corner must fail: {msg_b}")
+        self.assertIn("corner", msg_b)
+
+    def test_aud007_repeated_mode_dat_partf_full_gram_matrix(self):
+        # Exact AUD-007 repro: participation factor rank loss ((1,0),(0,1)) -> ((1,1),(0,0)) MUST FAIL,
+        # while valid orthogonal rotation / permutation across the repeated-frequency cluster MUST PASS.
+        h = (
+            compare.EIGV + "\n\n MODE NO EIGENVALUE FREQUENCY\n\n"
+            + "".join(f" {i} 1.0000000E+06 1.0000000E+03 1.5915494E+02 0.0000000E+00\n" for i in (1, 2))
+        )
+
+        def pf(rows):
+            return (
+                h + "\n" + compare.PARTF + "\n\n"
+                + "".join(
+                    f" {i}" + "".join(f" {v:14.7E}" for v in (x, y, 0.0, 0.0, 0.0, 0.0)) + "\n"
+                    for i, (x, y) in enumerate(rows, 1)
+                )
+            ).encode()
+
+        g = pf(((1.0, 0.0), (0.0, 1.0)))
+        c_rank_loss = pf(((1.0, 1.0), (0.0, 0.0)))
+        s2 = 0.7071068
+        c_rot = pf(((s2, s2), (-s2, s2)))
+        c_perm = pf(((0.0, 1.0), (1.0, 0.0)))
+
+        self.assertTrue(compare.compare("a.dat", g, g)[0])
+        self.assertTrue(compare.compare("a.dat", g, c_rot)[0])
+        self.assertTrue(compare.compare("a.dat", g, c_perm)[0])
+        ok_bad, msg_bad = compare.compare("a.dat", g, c_rank_loss)
+        self.assertFalse(ok_bad, f"rank-loss participation matrix must fail: {msg_bad}")
+        self.assertIn("Gram", msg_bad)
+
+    def test_aud008_repeated_frequency_dat_linear_print_blocks_common_orthogonal_basis(self):
+        # Exact AUD-008 repro: repeated-frequency displacements in reversed mode order MUST PASS,
+        # orthogonal rotation MUST PASS, non-orthogonal/rank-loss MUST FAIL, stress-only swap MUST FAIL,
+        # and distinct-frequency swap MUST FAIL.
+        h_rep = (
+            compare.EIGV + "\n\n MODE NO EIGENVALUE FREQUENCY\n\n"
+            + "".join(f" {i} 1.0000000E+06 1.0000000E+03 1.5915494E+02 0.0000000E+00\n" for i in (1, 2))
+        )
+        h_dist = (
+            compare.EIGV + "\n\n MODE NO EIGENVALUE FREQUENCY\n\n"
+            " 1 1.0000000E+06 1.0000000E+03 1.5915494E+02 0.0000000E+00\n"
+            " 2 2.0000000E+06 1.4142136E+03 2.2507908E+02 0.0000000E+00\n"
+        )
+
+        def disp(hdr: str, pairs):
+            return (
+                hdr + "".join(
+                    f"\n E I G E N V A L U E N U M B E R {i}\n\n"
+                    f" displacements (vx,vy,vz) for set NALL and time 1.0000000E+00\n\n"
+                    f" 1 {vx:13.6E} {vy:13.6E} {0.0:13.6E}\n\n"
+                    for i, (vx, vy) in enumerate(pairs, 1)
+                )
+            ).encode()
+
+        g_rep = disp(h_rep, ((1.0, 0.0), (0.0, 1.0)))
+        c_rev = disp(h_rep, ((0.0, 1.0), (1.0, 0.0)))
+        s2 = 0.7071068
+        c_rot = disp(h_rep, ((s2, s2), (-s2, s2)))
+        c_nonorth = disp(h_rep, ((1.0, 0.0), (1.0, 0.0)))
+
+        ok_rev, msg_rev = compare.compare("a.dat", g_rep, c_rev)
+        self.assertTrue(ok_rev, f"reversed repeated-frequency .dat modes must pass: {msg_rev}")
+        ok_rot, msg_rot = compare.compare("a.dat", g_rep, c_rot)
+        self.assertTrue(ok_rot, f"rotated repeated-frequency .dat modes must pass: {msg_rot}")
+        self.assertFalse(compare.compare("a.dat", g_rep, c_nonorth)[0])
+
+        # Distinct eigenvalues MUST STILL reject swapped modes
+        g_dist = disp(h_dist, ((1.0, 0.0), (0.0, 1.0)))
+        c_dist_rev = disp(h_dist, ((0.0, 1.0), (1.0, 0.0)))
+        self.assertFalse(compare.compare("a.dat", g_dist, c_dist_rev)[0])
+
+        # Multi-field (displacements + stresses): common swap passes, stress-only swap MUST FAIL
+        def disp_stress(dpairs, spairs):
+            return (
+                h_rep + "".join(
+                    f"\n E I G E N V A L U E N U M B E R {i}\n\n"
+                    f" displacements (vx,vy,vz) for set NALL and time 1.0000000E+00\n\n"
+                    f" 1 {dx:13.6E} {dy:13.6E} {0.0:13.6E}\n\n"
+                    f" stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz) for set EALL and time 1.0000000E+00\n\n"
+                    f" 1 1 {sx:13.6E} {sy:13.6E} {0.0:13.6E} {0.0:13.6E} {0.0:13.6E} {0.0:13.6E}\n\n"
+                    for i, ((dx, dy), (sx, sy)) in enumerate(zip(dpairs, spairs), 1)
+                )
+            ).encode()
+
+        g_ds = disp_stress(((1.0, 0.0), (0.0, 1.0)), ((1.0, 0.0), (0.0, 1.0)))
+        c_ds_both = disp_stress(((0.0, 1.0), (1.0, 0.0)), ((0.0, 1.0), (1.0, 0.0)))
+        c_ds_bad = disp_stress(((1.0, 0.0), (0.0, 1.0)), ((0.0, 1.0), (1.0, 0.0)))
+        self.assertTrue(compare.compare("a.dat", g_ds, c_ds_both)[0])
+        ok_ds_bad, msg_ds_bad = compare.compare("a.dat", g_ds, c_ds_bad)
+        self.assertFalse(ok_ds_bad, f"stress-only swap in degenerate .dat modes must fail: {msg_ds_bad}")
+
 
 if __name__ == "__main__":
     unittest.main()

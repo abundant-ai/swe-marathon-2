@@ -588,6 +588,7 @@ def _modal_table(g, c, s, e, kind, clusters, section_hdr: str = ""):
                     return False, f"line {items[0][0] + 1}: cluster column {k + 1} differs"
         else:
             rt_m = math.sqrt(len(items))
+            pf_cols: list[int] = []
             for k in range(ncol):
                 if any(vg[k] != vg[k] for _, vg, _ in items):
                     for i, vg, vc in items:
@@ -604,13 +605,31 @@ def _modal_table(g, c, s, e, kind, clusters, section_hdr: str = ""):
                         if not _close(vg[k], vc[k], col_scale[k], block_scale[k]):
                             return False, f"line {i + 1}: cluster frequency column {k + 1} differs"
                     continue
-                max_v = max([col_scale[k], block_scale[k]] + [abs(vc[k]) for _, _, vc in items])
-                if max_v <= ZERO:
+                pf_cols.append(k)
+            # Under any orthogonal rotation C = Q G across the degenerate cluster (Q^T Q = I),
+            # the full Gram matrix C^T C == G^T G over all non-frequency participation columns
+            # is invariant (diagonal norms alone miss rank loss such as ((1,1),(0,0))).
+            for idx_a, a in enumerate(pf_cols):
+                sa = max([col_scale[a], block_scale[a]] + [abs(vc[a]) for _, _, vc in items])
+                if sa <= ZERO:
                     continue
-                ng = max_v * math.sqrt(sum((vg[k] / max_v) ** 2 for _, vg, _ in items))
-                nc = max_v * math.sqrt(sum((vc[k] / max_v) ** 2 for _, _, vc in items))
-                if not _close(ng, nc, col_scale[k] * rt_m, block_scale[k] * rt_m):
-                    return False, f"line {items[0][0] + 1}: cluster column {k + 1} differs"
+                da_n = (TOL * col_scale[a] + FLOOR * block_scale[a]) / sa
+                na_n = math.sqrt(sum((vg[a] / sa) ** 2 for _, vg, _ in items))
+                for b in pf_cols[idx_a:]:
+                    sb = max([col_scale[b], block_scale[b]] + [abs(vc[b]) for _, _, vc in items])
+                    if sb <= ZERO:
+                        continue
+                    db_n = (TOL * col_scale[b] + FLOOR * block_scale[b]) / sb
+                    nb_n = math.sqrt(sum((vg[b] / sb) ** 2 for _, vg, _ in items))
+                    dot_g = sum((vg[a] / sa) * (vg[b] / sb) for _, vg, _ in items)
+                    dot_c = sum((vc[a] / sa) * (vc[b] / sb) for _, _, vc in items)
+                    lim_n = 2.0 * (na_n * rt_m * db_n + nb_n * rt_m * da_n + len(items) * da_n * db_n) + ZERO
+                    if abs(dot_c - dot_g) > lim_n:
+                        if a == b:
+                            return False, f"line {items[0][0] + 1}: cluster column {a + 1} differs"
+                        return False, (
+                            f"line {items[0][0] + 1}: cluster participation Gram entry ({a + 1}, {b + 1}) differs"
+                        )
     return True, "ok"
 
 
@@ -638,7 +657,30 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
     active_eig_time: float | None = None
     dat_mode_signs: dict[tuple, set[int]] = {}
     dat_field_occ: dict[tuple, int] = {}
-    pending_modal_key = None
+    pending_modal_meta = None
+    cluster_members_by_tbl: dict[tuple[int, int], list[int]] = {}
+    degen_dat_blocks: dict[tuple[int, int], dict[int, list[dict]]] = {}
+
+    def _degen_cluster_for(mkey):
+        """Return ((tbl_id, cid), mode_no) if mkey belongs to a repeated-eigenvalue cluster."""
+        if not isinstance(mkey, tuple) or len(mkey) != 2:
+            return None
+        tbl_id, mid = mkey
+        if tbl_id != modal_table_id:
+            return None
+        if isinstance(mid, int):
+            mode_no = mid
+        elif isinstance(mid, tuple) and len(mid) == 2 and isinstance(mid[1], int):
+            mode_no = mid[1]
+        else:
+            return None
+        cid = clusters.get(mode_no)
+        if cid is None:
+            return None
+        ckey = (tbl_id, cid)
+        if len(cluster_members_by_tbl.get(ckey, ())) > 1:
+            return ckey, mode_no
+        return None
 
     def _resolve_modal_print_key(hdr_info):
         """Map a parsed linear .dat printout header to a mode key, or None if non-modal."""
@@ -686,7 +728,7 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
             active_modal_modes = []
             active_eig_num = None
             active_eig_time = None
-            pending_modal_key = None
+            pending_modal_meta = None
         if EIGV in head:
             in_eigv = True
             in_buckv = False
@@ -697,7 +739,7 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
             active_modal_modes = []
             active_eig_num = None
             active_eig_time = None
-            pending_modal_key = None
+            pending_modal_meta = None
         elif BUCKV in head:
             in_buckv = True
             in_eigv = False
@@ -707,7 +749,7 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
             active_modal_modes = []
             active_eig_num = None
             active_eig_time = None
-            pending_modal_key = None
+            pending_modal_meta = None
         elif eig_num_match is not None:
             in_eigv = False
             in_buckv = False
@@ -715,7 +757,7 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
             section_hdr = ""
             active_eig_num = _safe_int(eig_num_match.group(1))
             active_eig_time = None
-            pending_modal_key = None
+            pending_modal_meta = None
         elif active_eig_num is not None and _DAT_SPACED_HDR_RE.match(g[s]):
             active_eig_num = None
             active_eig_time = None
@@ -723,7 +765,7 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                 modal_table_id += 1
             else:
                 active_modal_modes = []
-            pending_modal_key = None
+            pending_modal_meta = None
         if PARTF in head and "F O R   M O D E" in head:
             in_eigv = False
             in_buckv = False
@@ -731,7 +773,7 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
             section_hdr = head
             active_eig_num = None
             active_eig_time = None
-            pending_modal_key = None
+            pending_modal_meta = None
         elif _PARTF_FREQ_RE.search(head):
             in_eigv = False
             in_buckv = False
@@ -740,7 +782,7 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
             active_modal_modes = []
             active_eig_num = None
             active_eig_time = None
-            pending_modal_key = None
+            pending_modal_meta = None
         elif PARTF in head:
             in_eigv = False
             in_buckv = False
@@ -748,7 +790,7 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
             section_hdr = head
             active_eig_num = None
             active_eig_time = None
-            pending_modal_key = None
+            pending_modal_meta = None
         elif EFFM in head:
             in_eigv = False
             in_buckv = False
@@ -756,7 +798,7 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
             section_hdr = head
             active_eig_num = None
             active_eig_time = None
-            pending_modal_key = None
+            pending_modal_meta = None
         elif section and _rows(g, s, e):
             ok, msg = _modal_table(g, c, s, e, section, clusters, section_hdr=section_hdr)
             if not ok:
@@ -796,11 +838,11 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                         return False, f"line {i + 1}: '{b_}' != gold '{a_}'"
             section = None
             section_hdr = ""
-            pending_modal_key = None
+            pending_modal_meta = None
             continue
         elif section and not any(_is_real(t) for l in g[s:e] for t in _tokens(l)):
             section_hdr = (section_hdr + " " + head).strip()
-            pending_modal_key = None
+            pending_modal_meta = None
             pass  # column headers between a section title and its rows
         else:
             section = None
@@ -816,6 +858,8 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                     blk_cl = _eigen_clusters_in_block(g, s, e)
                     if blk_cl:
                         clusters = blk_cl
+                        for m_id, m_cid in blk_cl.items():
+                            cluster_members_by_tbl.setdefault((modal_table_id, m_cid), []).append(m_id)
                         is_eigv_block = True
                         active_modal_modes.extend(
                             _eigen_entries_in_block(g, s, e, has_eig_col=(eigv_has_eig_col or not eigv_saw_hdr))
@@ -850,25 +894,27 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                     active_eig_time = None
         hdr_info = _parse_dat_modal_print_header(g[hdr_idx]) if any_print_hdr else None
         modal_dat_key = None
+        modal_hdr_info = None
         modal_data_start = s
         if hdr_info is not None:
             resolved_key = _resolve_modal_print_key(hdr_info)
             if hdr_idx == e - 1:
-                pending_modal_key = resolved_key
+                pending_modal_meta = (resolved_key, hdr_info) if resolved_key is not None else None
             else:
                 modal_dat_key = resolved_key
+                modal_hdr_info = hdr_info
                 modal_data_start = hdr_idx + 1
-                pending_modal_key = None
+                pending_modal_meta = None
         elif any_print_hdr:
             # Non-linear printout header (e.g. internal energy, equivalent plastic strain, volume):
             # clear any prior pending linear modal header so it can never leak onto this block.
-            pending_modal_key = None
-        elif pending_modal_key is not None:
+            pending_modal_meta = None
+        elif pending_modal_meta is not None:
             # Apply pending modal key only if this block contains numeric data (not another header).
             if any(_is_real(_split_trailing_comma(t)[0]) for l in g[s:e] for t in _tokens(l)):
-                modal_dat_key = pending_modal_key
+                modal_dat_key, modal_hdr_info = pending_modal_meta
                 modal_data_start = s
-            pending_modal_key = None
+            pending_modal_meta = None
         xmax, col = 0.0, {}
         for l in g[s:e]:
             for k, t in enumerate(_tokens(l)):
@@ -917,6 +963,10 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                     rad_scale = max(col[rcols[1]], col[rcols[3]])
                     col_block[rcols[1]] = rad_scale
                     col_block[rcols[3]] = rad_scale
+        degen_info = _degen_cluster_for(modal_dat_key) if modal_dat_key is not None else None
+        degen_g_vals: list[float] = []
+        degen_c_vals: list[float] = []
+        degen_entity_sig: list[tuple[str, ...]] = []
         modal_same_ok = True
         modal_flip_ok = True
         modal_first_err = None
@@ -925,6 +975,7 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
             if len(tg) != len(tc):
                 return False, f"line {i + 1}: {len(tc)} tokens != {len(tg)}"
             in_modal_data = modal_dat_key is not None and i >= modal_data_start
+            line_nonreal: list[str] = []
             for k, (a, b) in enumerate(zip(tg, tc)):
                 ba, ca = _split_trailing_comma(a)
                 bb, cb = _split_trailing_comma(b)
@@ -939,6 +990,9 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                     if not _num_format_ok(ba, bb, strict_frd=False, block_max=eff_bmax):
                         return False, f"line {i + 1}: numeric format/precision of '{b}' does not match gold '{a}'"
                     if in_modal_data:
+                        if degen_info is not None:
+                            degen_g_vals.append(va)
+                            degen_c_vals.append(vb)
                         if not _close(va, vb, eff_col, eff_bmax):
                             modal_same_ok = False
                             if modal_first_err is None:
@@ -956,8 +1010,13 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                         if x == y:
                             if in_modal_data and _is_real(x):
                                 vx = _to_float(x)
+                                if degen_info is not None:
+                                    degen_g_vals.append(vx)
+                                    degen_c_vals.append(vx)
                                 if not _close(vx, -vx, col.get(k, bmax), bmax):
                                     modal_flip_ok = False
+                            elif in_modal_data:
+                                line_nonreal.append(x)
                             continue
                         if _is_real(x):
                             if not REAL.match(y):
@@ -966,6 +1025,9 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                                 return False, _clip(f"line {i + 1}: numeric format/precision of '{_clip(y, 200)}' does not match gold '{_clip(x, 200)}'")
                             vx, vy = _to_float(x), _to_float(y)
                             if in_modal_data:
+                                if degen_info is not None:
+                                    degen_g_vals.append(vx)
+                                    degen_c_vals.append(vy)
                                 if not _close(vx, vy, col.get(k, bmax), bmax):
                                     modal_same_ok = False
                                     if modal_first_err is None:
@@ -978,20 +1040,100 @@ def compare_text(gold: bytes, cand: bytes, name: str | None = None):
                             return False, _clip(f"line {i + 1}: '{_clip(b, 200)}' != gold '{_clip(a, 200)}'")
                 elif a != b:
                     return False, _clip(f"line {i + 1}: '{_clip(b, 200)}' != gold '{_clip(a, 200)}'")
+                elif in_modal_data:
+                    line_nonreal.append(a)
+            if in_modal_data and degen_info is not None:
+                degen_entity_sig.append(tuple(line_nonreal))
             bad = _layout(i, g[i], c[i])
             if bad:
                 return False, bad
         if modal_dat_key is not None:
-            if not (modal_same_ok or modal_flip_ok):
-                return False, modal_first_err or f"line {modal_data_start + 1}: modal block differs (also with sign flipped)"
-            allowed = ({1} if modal_same_ok else set()) | ({-1} if modal_flip_ok else set())
-            prev_signs = dat_mode_signs.get(modal_dat_key, {1, -1})
-            joined = prev_signs & allowed
-            if not joined:
-                return False, (
-                    f"line {modal_data_start + 1}: modal .dat block has inconsistent eigenvector sign across fields"
-                )
-            dat_mode_signs[modal_dat_key] = joined
+            if degen_info is not None and degen_g_vals:
+                ckey, mode_no = degen_info
+                f_label = (modal_hdr_info[0], modal_hdr_info[1]) if modal_hdr_info is not None else ("", "")
+                degen_dat_blocks.setdefault(ckey, {}).setdefault(mode_no, []).append({
+                    "field": f_label[0],
+                    "set": f_label[1],
+                    "sig": tuple(degen_entity_sig),
+                    "g": degen_g_vals,
+                    "c": degen_c_vals,
+                    "line": modal_data_start,
+                    "same_ok": modal_same_ok,
+                    "flip_ok": modal_flip_ok,
+                    "first_err": modal_first_err,
+                    "mkey": modal_dat_key,
+                })
+            else:
+                if not (modal_same_ok or modal_flip_ok):
+                    return False, modal_first_err or f"line {modal_data_start + 1}: modal block differs (also with sign flipped)"
+                allowed = ({1} if modal_same_ok else set()) | ({-1} if modal_flip_ok else set())
+                prev_signs = dat_mode_signs.get(modal_dat_key, {1, -1})
+                joined = prev_signs & allowed
+                if not joined:
+                    return False, (
+                        f"line {modal_data_start + 1}: modal .dat block has inconsistent eigenvector sign across fields"
+                    )
+                dat_mode_signs[modal_dat_key] = joined
+    # Evaluate deferred degenerate-eigenvalue linear .dat print blocks by cluster: require one
+    # common orthogonal transformation across all corresponding linear fields (matching FRD).
+    for ckey, by_mode in degen_dat_blocks.items():
+        expected_modes = cluster_members_by_tbl.get(ckey, [])
+        present_modes = [m for m in expected_modes if m in by_mode]
+        if len(present_modes) < 2 or len(present_modes) != len(expected_modes):
+            # Partial cluster printout: fall back to strict per-mode sign-flip consistency.
+            for m in sorted(by_mode):
+                for blk in by_mode[m]:
+                    if not (blk["same_ok"] or blk["flip_ok"]):
+                        return False, blk["first_err"] or f"line {blk['line'] + 1}: modal block differs"
+                    allowed = ({1} if blk["same_ok"] else set()) | ({-1} if blk["flip_ok"] else set())
+                    prev_signs = dat_mode_signs.get(blk["mkey"], {1, -1})
+                    joined = prev_signs & allowed
+                    if not joined:
+                        return False, f"line {blk['line'] + 1}: modal .dat block has inconsistent eigenvector sign across fields"
+                    dat_mode_signs[blk["mkey"]] = joined
+            continue
+        # Group blocks per mode by (field, set, occurrence_index) and verify matching entity structure.
+        per_mode_keyed: dict[int, dict[tuple[str, str, int], dict]] = {}
+        for m in present_modes:
+            occ_c: dict[tuple[str, str], int] = {}
+            km: dict[tuple[str, str, int], dict] = {}
+            for blk in by_mode[m]:
+                fs = (blk["field"], blk["set"])
+                idx = occ_c.get(fs, 0)
+                occ_c[fs] = idx + 1
+                km[(fs[0], fs[1], idx)] = blk
+            per_mode_keyed[m] = km
+        ref_keys = list(per_mode_keyed[present_modes[0]].keys())
+        if any(list(per_mode_keyed[m].keys()) != ref_keys for m in present_modes[1:]):
+            # Modes in this cluster printed different field sets; fall back per-mode.
+            for m in present_modes:
+                for blk in by_mode[m]:
+                    if not (blk["same_ok"] or blk["flip_ok"]):
+                        return False, blk["first_err"] or f"line {blk['line'] + 1}: modal block differs"
+            continue
+        G_joint: list[list[float]] = [[] for _ in present_modes]
+        C_joint: list[list[float]] = [[] for _ in present_modes]
+        joint_fields: list[str] = []
+        for fkey in ref_keys:
+            blks = [per_mode_keyed[m][fkey] for m in present_modes]
+            if any(b["sig"] != blks[0]["sig"] or len(b["g"]) != len(blks[0]["g"]) for b in blks[1:]):
+                for b in blks:
+                    if not (b["same_ok"] or b["flip_ok"]):
+                        return False, b["first_err"] or f"line {b['line'] + 1}: modal block differs"
+                continue
+            fscale = max((abs(v) for b in blks for v in b["g"] if math.isfinite(v)), default=0.0)
+            if not _subspace_ok([b["g"] for b in blks], [b["c"] for b in blks], fscale):
+                return False, f"line {blks[0]['line'] + 1}: degenerate .dat modal {fkey[0]} subspace differs"
+            if fscale > ZERO:
+                joint_fields.append(fkey[0])
+                for j, b in enumerate(blks):
+                    G_joint[j].extend(x / fscale for x in b["g"])
+                    C_joint[j].extend(y / fscale for y in b["c"])
+        if len(joint_fields) >= 2 and not _subspace_ok(G_joint, C_joint, 1.0):
+            return False, (
+                f"line {by_mode[present_modes[0]][0]['line'] + 1}: degenerate .dat modes "
+                f"have inconsistent eigenvector basis across fields ({', '.join(joint_fields)})"
+            )
     if name:
         lname = name.lower()
         if lname.endswith(".msh"):
@@ -1883,6 +2025,22 @@ def _tri_area2_and_noise(
     return (ax, ay, az), math.sqrt(dax * dax + day * day + daz * daz)
 
 
+_SOLID_CORNER_TETS = {
+    "hex": (
+        (0, 1, 3, 4), (1, 2, 0, 5), (2, 3, 1, 6), (3, 0, 2, 7),
+        (4, 7, 5, 0), (5, 4, 6, 1), (6, 5, 7, 2), (7, 6, 4, 3),
+    ),
+    "wedge": (
+        (0, 1, 2, 3), (1, 2, 0, 4), (2, 0, 1, 5),
+        (3, 5, 4, 0), (4, 3, 5, 1), (5, 4, 3, 2),
+    ),
+    "pyramid": (
+        (0, 1, 3, 4), (1, 2, 0, 4), (2, 3, 1, 4), (3, 0, 2, 4),
+    ),
+}
+_QUAD_CORNER_TRIS = ((3, 0, 1), (0, 1, 2), (1, 2, 3), (2, 3, 0))
+
+
 def _check_elements_geometry(
     g_nodes: dict[int, tuple[float, float, float]],
     c_nodes: dict[int, tuple[float, float, float]],
@@ -1964,6 +2122,15 @@ def _check_elements_geometry(
                         f"{label} element {eid} volume distorted "
                         f"(cand {vc / 6.0:.6g} vs gold {vg / 6.0:.6g})"
                     )
+            for i0, i1, i2, i3 in _SOLID_CORNER_TETS.get(shape, ()):
+                tvg, tverr = _tet_vol6_and_noise(gp[i0], gp[i1], gp[i2], gp[i3], ex, ey, ez)
+                tvc, _ = _tet_vol6_and_noise(cp[i0], cp[i1], cp[i2], cp[i3], ex, ey, ez)
+                c_floor = max(ZERO ** 3, tverr)
+                if abs(tvg) > c_floor and tvc * tvg <= 0.0:
+                    return (
+                        f"{label} element {eid} local corner Jacobian collapsed or inverted "
+                        f"(cand {tvc / 6.0:.6g} vs gold {tvg / 6.0:.6g})"
+                    )
         elif shape in ("tri", "quad"):
             tri_list = ((0, 1, 2),) if shape == "tri" else ((0, 1, 2), (0, 2, 3))
             ag = [0.0, 0.0, 0.0]
@@ -1992,6 +2159,17 @@ def _check_elements_geometry(
                         f"{label} element {eid} surface area/orientation distorted "
                         f"(cand area {mag_c / 2.0:.6g} vs gold {mag_g / 2.0:.6g})"
                     )
+            if shape == "quad":
+                for i0, i1, i2 in _QUAD_CORNER_TRIS:
+                    cg, cerr = _tri_area2_and_noise(gp[i0], gp[i1], gp[i2], ex, ey, ez)
+                    cc, _ = _tri_area2_and_noise(cp[i0], cp[i1], cp[i2], ex, ey, ez)
+                    cmag_g = math.sqrt(cg[0] ** 2 + cg[1] ** 2 + cg[2] ** 2)
+                    if cmag_g > max(ZERO ** 2, cerr):
+                        cdot = cg[0] * cc[0] + cg[1] * cc[1] + cg[2] * cc[2]
+                        if cdot <= 0.0:
+                            return (
+                                f"{label} element {eid} local quad corner folded or reversed"
+                            )
     return None
 
 
