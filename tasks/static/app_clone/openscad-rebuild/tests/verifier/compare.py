@@ -3348,8 +3348,11 @@ def cmp_mesh(g, c, ext):
     nc_f, dc_f = _count_strict_degenerate_faces(mc, diag)
     if nc_f > 0 and dc_f == nc_f and not (ng_f > 0 and dg_f == ng_f):
         return False, f"all {nc_f} face(s) are degenerate / zero-area"
-    if dg_f == 0 and dc_f > 0:
-        return False, f"mesh has {dc_f} degenerate/zero-area face(s) on clean reference"
+    if dg_f == 0 and dc_f > 0 and (dc_f / nc_f) > 0.005:
+        return (
+            False,
+            f"mesh has {dc_f} degenerate/zero-area face(s) ({dc_f / nc_f:.2%}) on clean reference",
+        )
     if ext == "3mf" and (pkg_g["bindings"] or pkg_c["bindings"]):
         ok_b, det_b = _match_3mf_bindings(pkg_g["bindings"], pkg_c["bindings"], diag)
         if not ok_b:

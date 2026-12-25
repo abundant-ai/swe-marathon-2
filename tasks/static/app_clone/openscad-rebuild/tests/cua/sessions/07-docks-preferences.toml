@@ -2,13 +2,13 @@
 description = """
 ## This session
 
-This session tests only the checks below; other sessions test the rest. Budget: about 80 turns on `docks` (7 checks); about 95 turns on `preferences` (8 checks).
+This session tests only the checks below; other sessions test the rest. Budget: about 100 turns on `docks` (7 checks); about 110 turns on `preferences` (8 checks).
 
 Setup for each criterion (each check's id starts with its criterion's id):
 - `docks` (Error log, font list, colour list, viewport control and library info): `project/main.scad` after F5.
 - `preferences` (Preferences pages, defaults, effects, persistence and backend switching): Edit > Preferences in both.
 """
-max_turns = 195
+max_turns = 230
 
 [[criterion]]
 id = "docks.1"

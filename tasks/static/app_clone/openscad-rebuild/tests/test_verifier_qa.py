@@ -8161,6 +8161,31 @@ def test_v4_cov_aud09_degenerate_mesh_rejection(tmp_path: Path) -> None:
     if HAS_TRIMESH:
         assert compare.cmp_mesh(tiny_stl, tiny_stl, "stl")[0] is True
 
+    # 4. Large clean mesh (>1000 faces) with <=0.5% floating-point sliver faces (e.g. CGAL/Manifold
+    # minkowski-rounded) must pass both compare.py and show.py, while >0.5% degenerate faces still fail.
+    if HAS_TRIMESH:
+        import trimesh as _tm
+
+        sphere = _tm.creation.icosphere(subdivisions=4, radius=10.0)  # 5120 faces
+        g_stl = sphere.export(file_type="stl")
+        n_orig = struct.unpack("<I", g_stl[80:84])[0]
+        assert n_orig >= 1000
+        sliver = struct.pack(
+            "<3f3f3f3fH",
+            0.0, 0.0, 1.0,
+            0.0, 0.0, 10.0,
+            0.0, 0.0, 10.0,
+            1e-6, 0.0, 10.0,
+            0,
+        )
+        c_sliver_ok = g_stl[:80] + struct.pack("<I", n_orig + 2) + g_stl[84:] + sliver * 2
+        assert compare.cmp_mesh(g_stl, c_sliver_ok, "stl")[0] is True
+        assert show._meshes_match(show.inspect_mesh("stl", c_sliver_ok), show.inspect_mesh("stl", g_stl))[0] is True
+        n_bad = int(n_orig * 0.01) + 5  # >1% degenerate faces must fail
+        c_sliver_bad = g_stl[:80] + struct.pack("<I", n_orig + n_bad) + g_stl[84:] + sliver * n_bad
+        assert compare.cmp_mesh(g_stl, c_sliver_bad, "stl")[0] is False
+        assert show._meshes_match(show.inspect_mesh("stl", c_sliver_bad), show.inspect_mesh("stl", g_stl))[0] is False
+
 
 def test_v4_aud16_cov_aud15_png_unknown_critical_and_scanline_length() -> None:
     """[AUD-16 & coverage/AUD-15] PNG validators reject unknown critical chunks and wrong decompressed scanline lengths."""

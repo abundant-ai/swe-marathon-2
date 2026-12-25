@@ -2528,13 +2528,16 @@ def _meshes_match(
             False,
             f"mesh has {ms['duplicate_faces']} duplicate face(s) (unique={ms.get('unique_faces')}, total={ms.get('faces')})",
         )
+    s_faces = max(1, ms.get("faces", 0))
     if (
         mr.get("strict_degenerate_faces", 0) == 0
         and ms.get("strict_degenerate_faces", 0) > 0
+        and (ms["strict_degenerate_faces"] / s_faces) > 0.005
     ):
         return (
             False,
-            f"mesh has {ms['strict_degenerate_faces']} degenerate/zero-area face(s) on clean reference",
+            f"mesh has {ms['strict_degenerate_faces']} degenerate/zero-area face(s) "
+            f"({ms['strict_degenerate_faces'] / s_faces:.2%}) on clean reference",
         )
     if mr.get("unique_faces", 0) >= 4 and ms.get("unique_faces", 0) < 4:
         return (
