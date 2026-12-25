@@ -25,6 +25,8 @@ DATASET = Path("/data/kicad-tests")
 OUTPUT = Path("/logs/verifier")
 WORK = Path("/work")
 UID = GID = 10001
+WORKER_UID_BASE = 10100
+MAX_WORKERS = 64
 BUILD_TIMEOUT = 2 * 3600
 # The build and the runs together: the runs still going then fail, and the reward is written
 # (task.toml gives the verifier 4 hours).
@@ -47,10 +49,14 @@ UNSTABLE = Path(__file__).resolve().parent / "unstable_checks.json"
 
 
 def load_tests(dataset: Path) -> tuple[Test, ...]:
-    """The tests of tests.jsonl, without the checks listed in unstable_checks.json. A run that
-    writes files is graded only if the content of at least one of them is still checked; one
-    whose outputs are all unstable is left out rather than passed on exit code alone."""
-    unstable = json.loads(UNSTABLE.read_text())["checks"] if UNSTABLE.is_file() else {}
+    """The tests of tests.jsonl, retaining every stable check of each kept record (i.e. all
+    record checks not marked unstable in tests.jsonl or unstable_checks.json). Checks listed
+    under `invariants` are retained and graded via semantic invariant comparison. A record is
+    kept only if at least one of its discriminative checks from tests.jsonl remains stable (and
+    for runs that write files, at least one discriminative `file ...` check remains stable)."""
+    manifest = json.loads(UNSTABLE.read_text()) if UNSTABLE.is_file() else {}
+    unstable = manifest.get("checks", {})
+    invariants_map = manifest.get("invariants", {})
     tests, seen = [], set()
     for line in (dataset / "tests.jsonl").read_text().splitlines():
         t = json.loads(line)
@@ -59,12 +65,39 @@ def load_tests(dataset: Path) -> tuple[Test, ...]:
         seen.add(t["record"])
         if not (dataset / t["record"]).is_file():
             raise EvaluationError(f"dataset incomplete: {t['record']} missing")
-        checks = tuple(c for c in t["checks"] if c not in unstable.get(t["record"], ()))
+        rec_unstable = frozenset(t.get("unstable", ())) | frozenset(
+            unstable.get(t["record"], ())
+        )
+        discriminative = tuple(c for c in t["checks"] if c not in rec_unstable)
         writes = json.loads((dataset / t["record"]).read_text()).get("output") or {}
-        if writes and not any(c.startswith("file ") for c in checks):
+        if writes and not any(c.startswith("file ") for c in discriminative):
             continue
-        if checks:
-            tests.append(Test(t["record"], t["family"], checks, t["seconds"]))
+        if not discriminative:
+            continue
+        all_checks = ("exit", "stdout", "stderr", "files") + tuple(
+            f"file {rel}" for rel in sorted(writes)
+        )
+        checks = tuple(
+            dict.fromkeys(
+                [
+                    *(c for c in all_checks if c not in rec_unstable),
+                    *discriminative,
+                ]
+            )
+        )
+        invariants = tuple(
+            c for c in invariants_map.get(t["record"], ()) if c in checks
+        )
+        tests.append(
+            Test(
+                t["record"],
+                t["family"],
+                checks,
+                t["seconds"],
+                invariants,
+                tuple(sorted(rec_unstable)),
+            )
+        )
     if not tests:
         raise EvaluationError("dataset has no tests")
     return tuple(tests)
@@ -135,6 +168,10 @@ def main() -> int:
             raise EvaluationError(f"{APP} was not delivered")
         shutil.rmtree(WORK, ignore_errors=True)
         WORK.mkdir(mode=0o711)
+        workers = min(processors(), MAX_WORKERS)
+        worker_uids = tuple(
+            (WORKER_UID_BASE + i, WORKER_UID_BASE + i) for i in range(workers)
+        )
         context = VerificationContext(
             app=APP,
             dataset=DATASET,
@@ -142,7 +179,8 @@ def main() -> int:
             output=OUTPUT,
             uid=UID,
             gid=GID,
-            workers=processors(),
+            workers=workers,
+            worker_uids=worker_uids,
             build_timeout=BUILD_TIMEOUT,
             deadline=time.time() + DEADLINE,
             work=WORK,
