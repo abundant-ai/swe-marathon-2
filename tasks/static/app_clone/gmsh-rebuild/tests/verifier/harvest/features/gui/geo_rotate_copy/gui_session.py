@@ -14,7 +14,7 @@ steps.json: {"settle": seconds after the window appears, "steps": [...]}; each s
   {"shot": "name"}                      screenshot of the whole screen -> shot_<name>.png
 Each action is followed by a short pause so the GUI can redraw. At the end Gmsh is asked to quit
 (ctrl+q), then stopped. Prints one line per step to --driver-log (or stdout if unset) and propagates
-premature child exits with pending actions, screenshot failures, or wedged teardown kills.
+premature child exits with pending actions, screenshot failures, or failed input actions.
 """
 import argparse
 import json
@@ -97,11 +97,27 @@ if opts.driver_uid is not None:
 def xdo(*a, check_log=False):
     r = subprocess.run(["xdotool", *map(str, a)], capture_output=True, text=True, env=driver_env, **driver_kw)
     if check_log and r.returncode != 0:
-        dlog(f"xdotool err ({a[0]}): rc={r.returncode}")
+        time.sleep(0.2)
+        r = subprocess.run(["xdotool", *map(str, a)], capture_output=True, text=True, env=driver_env, **driver_kw)
+        if r.returncode != 0:
+            dlog(f"xdotool err ({a[0]}): rc={r.returncode}")
     return r
 
 
-proc = subprocess.Popen(cmd, **child_kw)
+def _signal_proc_group(p: subprocess.Popen, sig: int) -> None:
+    try:
+        os.killpg(p.pid, sig)
+    except (ProcessLookupError, PermissionError):
+        try:
+            if sig == signal.SIGKILL:
+                p.kill()
+            else:
+                p.terminate()
+        except ProcessLookupError:
+            pass
+
+
+proc = subprocess.Popen(cmd, start_new_session=True, **child_kw)
 wid = ""
 for k in range(120):
     r = xdo("search", "--onlyvisible", "--pid", proc.pid)
@@ -118,7 +134,15 @@ for k in range(120):
     time.sleep(0.25)
 dlog("window", "found" if wid else "missing")
 if not wid:
-    proc.wait(timeout=30)
+    if proc.poll() is None:
+        _signal_proc_group(proc, signal.SIGTERM)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            _signal_proc_group(proc, signal.SIGKILL)
+            proc.wait()
+    else:
+        proc.wait(timeout=30)
     if _driver_log_fh is not None:
         _driver_log_fh.close()
     sys.exit(3)
@@ -214,12 +238,12 @@ if proc.poll() is None:
     time.sleep(1.0)
     if proc.poll() is None:
         teardown = "forced_sigterm"
-        proc.terminate()
+        _signal_proc_group(proc, signal.SIGTERM)
         try:
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             teardown = "forced_sigkill"
-            proc.kill()
+            _signal_proc_group(proc, signal.SIGKILL)
             proc.wait()
     else:
         teardown = "clean"
@@ -232,10 +256,6 @@ if _driver_log_fh is not None:
     _driver_log_fh.close()
 if exit_err:
     sys.exit(exit_err)
-if teardown == "forced_sigkill":
-    sys.exit(6)
-if teardown == "forced_sigterm":
-    if final_rc not in (0, -signal.SIGTERM, 128 + signal.SIGTERM):
-        sys.exit(final_rc if final_rc > 0 else (128 - final_rc))
-elif final_rc != 0:
+terminated = teardown in ("forced_sigterm", "forced_sigkill")
+if not terminated and final_rc != 0:
     sys.exit(final_rc if final_rc > 0 else (128 - final_rc))

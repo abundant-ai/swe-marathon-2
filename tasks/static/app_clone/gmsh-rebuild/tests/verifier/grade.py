@@ -794,7 +794,7 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
     ):
         skip.add("<log>")
     comps, unstable, failed = [], [], []
-    has_eligible_mesh_comp = False
+    eligible_mesh_names: list[str] = []
     cand_mesh_counts: tuple[int, int] | None = None
     gold_mesh_counts: tuple[int, int] | None = None
     gold_log_hint = fa.get("gmsh.log") if (is_gui_sess and "gmsh.log" in fa) else fa.get("<log>")
@@ -865,26 +865,30 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
                     if ok:
                         mesh_ok = True
         if mesh_ok:
-            has_eligible_mesh_comp = True
-            if cand_mesh_counts is None and name in fs:
-                try:
-                    pm_c = parse_mesh(name, fs[name])
-                    if pm_c is not None and pm_c.valid:
-                        cand_mesh_counts = (pm_c.n_nodes, sum(pm_c.elem_counts.values()))
-                except (ValueError, OSError):
-                    pass
-            if gold_mesh_counts is None and name in fa:
-                try:
-                    pm_g = parse_mesh(name, fa[name])
-                    if pm_g is not None and pm_g.valid:
-                        gold_mesh_counts = (pm_g.n_nodes, sum(pm_g.elem_counts.values()))
-                except (ValueError, OSError):
-                    pass
+            eligible_mesh_names.append(name)
         if not ok:
             failed.append(name)
-    if has_eligible_mesh_comp and rs == ra == "0" and not truncated:
-        for log_name in ("<log>", "gmsh.log"):
-            if log_name in failed and log_name in fa and log_name in fs:
+    if eligible_mesh_names and rs == ra == "0" and not truncated:
+        failed_logs = [ln for ln in ("<log>", "gmsh.log") if ln in failed and ln in fa and ln in fs]
+        if failed_logs:
+            for mname in eligible_mesh_names:
+                if cand_mesh_counts is None and mname in fs:
+                    try:
+                        pm_c = parse_mesh(mname, fs[mname])
+                        if pm_c is not None and pm_c.valid:
+                            cand_mesh_counts = (pm_c.n_nodes, sum(pm_c.elem_counts.values()))
+                    except (ValueError, OSError):
+                        pass
+                if gold_mesh_counts is None and mname in fa:
+                    try:
+                        pm_g = parse_mesh(mname, fa[mname])
+                        if pm_g is not None and pm_g.valid:
+                            gold_mesh_counts = (pm_g.n_nodes, sum(pm_g.elem_counts.values()))
+                    except (ValueError, OSError):
+                        pass
+                if cand_mesh_counts is not None and gold_mesh_counts is not None:
+                    break
+            for log_name in failed_logs:
                 log_golds = _unique_gold_paths(
                     [fa[log_name]]
                     + ([fb[log_name]] if log_name in fb else [])
@@ -1032,9 +1036,17 @@ def main() -> int:
             f["not_graded"] += 1
     for name, f in fams.items():
         listed = sum(1 for r in results if r["family"] == name and r["status"] != "excluded")
-        dropped = sum(1 for r in results if r["family"] == name and (
-            r["status"] == "gold-unstable" or (r["status"] == "no-output" and r.get("unstable"))))
+        dropped_cases = [
+            r for r in results if r["family"] == name and (
+                r["status"] == "gold-unstable" or (r["status"] == "no-output" and r.get("unstable"))
+            )
+        ]
+        dropped = len(dropped_cases)
         if dropped > MAX_DROPPED * listed:
+            sample = ", ".join(
+                f"{r['case']}({r['status']}, rc={r.get('rc')})" for r in dropped_cases[:10]
+            )
+            print(f"dropped in {name} (showing {min(10, dropped)}/{dropped}): {sample}", flush=True)
             raise GradingError(f"family {name}: the gold dropped {dropped} of {listed} cases live")
         if not f["graded"]:
             raise GradingError(f"family {name} has no gradable case")

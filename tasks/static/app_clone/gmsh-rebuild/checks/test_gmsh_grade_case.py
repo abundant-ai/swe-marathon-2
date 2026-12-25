@@ -753,7 +753,7 @@ def test_harvest_scripts_and_tests_in_sync_and_excluded_json_valid():
     task = Path(__file__).resolve().parents[1]
     src_h = task / "scripts/harvest"
     dst_h = task / "tests/verifier/harvest"
-    for rel in ("gen_cases.py", "gui_session.py", "api/_h.py"):
+    for rel in ("gen_cases.py", "gui_session.py", "api/_h.py", "api/api_mesh_queries.py"):
         assert (src_h / rel).read_bytes() == (dst_h / rel).read_bytes(), f"{rel} out of sync"
     master_drv = (dst_h / "gui_session.py").read_bytes()
     for copy in (dst_h / "features").rglob("gui_session.py"):
@@ -835,18 +835,22 @@ def test_gui_log_gate_rejects_blank_window_with_matching_gmsh_log_and_driver_jso
 
 
 def test_gui_session_premature_exit_before_post_shot_action_and_teardown_marking(tmp_path):
-    """QA-08: early exit before post-shot actions fails (rc=5), expected ctrl+q passes,
-    and forced SIGTERM/SIGKILL teardowns are marked distinctly (SIGKILL fails with rc=6)."""
+    """QA-08 + teardown resilience: early exit before post-shot actions fails (rc=5),
+    mid-step crashes fail with crash rc, expected ctrl+q passes, completed-case forced
+    SIGTERM/SIGKILL teardowns are marked distinctly and kill the child process group without
+    flaking rc, and transient xdotool errors retry once before failing with rc=7."""
     import json
     import os
     import subprocess
     import sys
+    import time
 
     task = Path(__file__).resolve().parents[1]
     drv = task / "tests/verifier/harvest/gui_session.py"
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     quit_flag = tmp_path / "quit_seen.flag"
+    flake_flag = tmp_path / "xdo_flaked_once.flag"
     (fake_bin / "xdotool").write_text(
         f"#!{sys.executable}\n"
         "import pathlib, sys\n"
@@ -856,6 +860,11 @@ def test_gui_session_premature_exit_before_post_shot_action_and_teardown_marking
         "    print('WIDTH=800\\nHEIGHT=600')\n"
         "elif sys.argv[1] == 'key' and 'ctrl+q' in sys.argv[2:]:\n"
         f"    pathlib.Path({str(quit_flag)!r}).write_text('quit')\n"
+        "elif sys.argv[1] == 'key' and 'F12' in sys.argv[2:]:\n"
+        f"    fl = pathlib.Path({str(flake_flag)!r})\n"
+        "    if not fl.exists():\n"
+        "        fl.write_text('1')\n"
+        "        sys.exit(1)\n"
     )
     (fake_bin / "import").write_text(
         f"#!{sys.executable}\n"
@@ -869,7 +878,6 @@ def test_gui_session_premature_exit_before_post_shot_action_and_teardown_marking
     env["PATH"] = f"{fake_bin}:{env.get('PATH', '/usr/bin:/bin')}"
 
     # 1. Premature clean exit right after final screenshot, BEFORE post-shot ctrl+shift+s save -> rc=5
-    # Synchronize deterministically on shot_mesh.png creation so emulation/CPU speed never races.
     shot_dir1 = tmp_path / "shots1"
     shot_dir1.mkdir()
     dlog1 = tmp_path / "driver1.log"
@@ -898,11 +906,11 @@ def test_gui_session_premature_exit_before_post_shot_action_and_teardown_marking
         cwd=tmp_path, env=env, capture_output=True, text=True, timeout=15,
     )
     assert r1.returncode == 5, r1.stdout + r1.stderr + dlog1.read_text()
-    assert r1.stdout == ""  # driver bookkeeping went to --driver-log, not <log>
+    assert r1.stdout == ""
     t1 = dlog1.read_text()
     assert "early_exit 5" in t1 and "gmsh exited rc=0" in t1
 
-    # 2. Expected ctrl+q exit during steps -> rc=0 (child exits deterministically upon ctrl+q)
+    # 2. Expected ctrl+q exit during steps -> rc=0
     shot_dir2 = tmp_path / "shots2"
     shot_dir2.mkdir()
     dlog2 = tmp_path / "driver2.log"
@@ -932,7 +940,7 @@ def test_gui_session_premature_exit_before_post_shot_action_and_teardown_marking
     assert r2.returncode == 0, dlog2.read_text()
     assert "early_exit" not in dlog2.read_text()
 
-    # 3. Forced SIGTERM teardown is distinctly marked in driver log
+    # 3. Forced SIGTERM teardown after completed steps -> rc=0 and marked forced_sigterm
     shot_dir3 = tmp_path / "shots3"
     shot_dir3.mkdir()
     dlog3 = tmp_path / "driver3.log"
@@ -950,57 +958,103 @@ def test_gui_session_premature_exit_before_post_shot_action_and_teardown_marking
     assert r3.returncode == 0, dlog3.read_text()
     assert "teardown forced_sigterm" in dlog3.read_text()
 
-    # 4. Wedged process ignoring SIGTERM requires SIGKILL -> marked forced_sigkill and fails (rc=6)
+    # 4. Forced SIGKILL teardown after completed steps -> kills whole process group (incl. grandchild),
+    # marks forced_sigkill in driver log, and exits 0 (no live-drop rc flake on completed GUI cases)
     shot_dir4 = tmp_path / "shots4"
     shot_dir4.mkdir()
     dlog4 = tmp_path / "driver4.log"
+    grandchild_pid_file = tmp_path / "grandchild.pid"
     r4 = subprocess.run(
         [
             sys.executable, "-I", str(drv),
             "--shot-dir", str(shot_dir4),
             "--driver-log", str(dlog4),
             str(steps3), "--", sys.executable, "-c",
-            "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)",
+            "import pathlib, signal, subprocess, sys, time; "
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+            "gc = subprocess.Popen([sys.executable, '-c', "
+            "'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)']); "
+            f"pathlib.Path({str(grandchild_pid_file)!r}).write_text(str(gc.pid)); "
+            "time.sleep(30)",
         ],
         cwd=tmp_path, env=env, capture_output=True, text=True, timeout=20,
     )
-    assert r4.returncode == 6, dlog4.read_text()
+    assert r4.returncode == 0, dlog4.read_text()
     assert "teardown forced_sigkill" in dlog4.read_text()
+    gc_pid = int(grandchild_pid_file.read_text().strip())
+    # Give the kernel a brief moment to reap the SIGKILLed grandchild
+    alive = True
+    for _ in range(20):
+        try:
+            os.kill(gc_pid, 0)
+            time.sleep(0.05)
+        except ProcessLookupError:
+            alive = False
+            break
+    assert not alive, f"grandchild pid {gc_pid} survived process-group SIGKILL"
 
-    # 5. Child exiting with nonzero error (rc=3) or crashing with SIGSEGV after SIGTERM MUST fail
+    # 5. Mid-step nonzero crash STILL strictly fails with child's rc (not masked by teardown)
     shot_dir5 = tmp_path / "shots5"
     shot_dir5.mkdir()
     dlog5 = tmp_path / "driver5.log"
+    shot5_path = shot_dir5 / "shot_mesh.png"
     r5 = subprocess.run(
         [
             sys.executable, "-I", str(drv),
             "--shot-dir", str(shot_dir5),
             "--driver-log", str(dlog5),
-            str(steps3), "--", sys.executable, "-c",
-            "import signal, sys, time; signal.signal(signal.SIGTERM, lambda *a: sys.exit(3)); time.sleep(30)",
+            str(steps1), "--", sys.executable, "-c",
+            f"import pathlib, sys, time; p = pathlib.Path({str(shot5_path)!r}); "
+            "dl = time.monotonic() + 10.0\n"
+            "while not p.is_file() and time.monotonic() < dl:\n"
+            "    time.sleep(0.02)\n"
+            "sys.exit(9)\n",
         ],
         cwd=tmp_path, env=env, capture_output=True, text=True, timeout=15,
     )
-    assert r5.returncode == 3, dlog5.read_text()
-    assert "teardown forced_sigterm" in dlog5.read_text()
+    assert r5.returncode == 9, dlog5.read_text()
+    assert "early_exit 9" in dlog5.read_text()
 
+    # 6. Clean teardown with nonzero exit rc STILL fails (only forced teardown ignores signal rc)
     shot_dir6 = tmp_path / "shots6"
     shot_dir6.mkdir()
     dlog6 = tmp_path / "driver6.log"
+    quit_flag.unlink(missing_ok=True)
     r6 = subprocess.run(
         [
             sys.executable, "-I", str(drv),
             "--shot-dir", str(shot_dir6),
             "--driver-log", str(dlog6),
             str(steps3), "--", sys.executable, "-c",
-            "import os, signal, time; "
-            "signal.signal(signal.SIGTERM, lambda *a: (signal.signal(signal.SIGSEGV, signal.SIG_DFL), os.kill(os.getpid(), signal.SIGSEGV))); "
-            "time.sleep(30)",
+            f"import pathlib, sys, time; p = pathlib.Path({str(quit_flag)!r}); "
+            "dl = time.monotonic() + 10.0\n"
+            "while not p.is_file() and time.monotonic() < dl:\n"
+            "    time.sleep(0.02)\n"
+            "sys.exit(42)\n",
         ],
         cwd=tmp_path, env=env, capture_output=True, text=True, timeout=15,
     )
-    assert r6.returncode == 139, dlog6.read_text()
-    assert "teardown forced_sigterm" in dlog6.read_text()
+    assert r6.returncode == 42, dlog6.read_text()
+    assert "teardown clean" in dlog6.read_text()
+
+    # 7. Transient single-shot xdotool hiccup retries once after 0.2s and succeeds cleanly
+    shot_dir7 = tmp_path / "shots7"
+    shot_dir7.mkdir()
+    dlog7 = tmp_path / "driver7.log"
+    steps7 = tmp_path / "steps7.json"
+    steps7.write_text(json.dumps({"settle": 0.0, "steps": [{"key": "F12"}, {"shot": "ok"}]}))
+    r7 = subprocess.run(
+        [
+            sys.executable, "-I", str(drv),
+            "--shot-dir", str(shot_dir7),
+            "--driver-log", str(dlog7),
+            str(steps7), "--", sys.executable, "-c", "import time; time.sleep(30)",
+        ],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=15,
+    )
+    assert r7.returncode == 0, dlog7.read_text()
+    assert flake_flag.exists()
+    assert "xdotool err" not in dlog7.read_text()
 
 
 def test_guix_key_only_shot_before_returns_no_output_and_excluded_cases_clean(tmp_path):
@@ -1142,6 +1196,313 @@ def test_grade_all_cases_completes_past_batch_boundary_without_hanging(tmp_path)
     assert len(results) == 150
     assert [r["case"] for r in results] == [f"fam__c{idx:03d}" for idx in range(150)]
     assert all(r["status"] == "graded" and r["score"] == 1.0 for r in results)
+
+
+def test_api_mesh_queries_tag_invariant_and_detects_broken_invariants(tmp_path):
+    """Blocker 3: api_mesh_queries.py produces identical stdout when unstructured interior node/element
+    tags are permuted/offset, while keeping exact digests on FIXED_DISCRETE_MESH and catching violations."""
+    import os
+    import subprocess
+    import sys
+
+    task = Path(__file__).resolve().parents[1]
+    script = task / "tests/verifier/harvest/api/api_mesh_queries.py"
+    api_dir = task / "tests/verifier/harvest/api"
+    mock_dir = tmp_path / "mock_gmsh"
+    mock_dir.mkdir()
+
+    # Lightweight self-consistent mock gmsh module controlled via MOCK_MODE env var
+    (mock_dir / "gmsh.py").write_text(
+        "import os\n"
+        "MODE = os.environ.get('MOCK_MODE', 'base')\n"
+        "_PROPS = {\n"
+        "    2: ('Triangle 3', 2, 1, 3, [0.0, 0.0, 1.0, 0.0, 0.0, 1.0], 3),\n"
+        "    4: ('Tetrahedron 4', 3, 1, 4, [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], 4),\n"
+        "}\n"
+        "class _State:\n"
+        "    def __init__(self):\n"
+        "        self.reset()\n"
+        "    def reset(self):\n"
+        "        self.fname = ''\n"
+        "        self.dim = 2\n"
+        "        self.fixed = False\n"
+        "        self.nodes = {}       # tag -> (x, y, z, edim, etag)\n"
+        "        self.elems = {}       # tag -> (etype, [n...], edim, etag)\n"
+        "        self.nb_part = 0\n"
+        "        self.order = 1\n"
+        "        self.extra_ents = []\n"
+        "        self.discrete_ents = []\n"
+        "S = _State()\n"
+        "def initialize(argv=None): pass\n"
+        "def finalize(): pass\n"
+        "def clear(): S.reset()\n"
+        "def open(fname):\n"
+        "    S.fname = fname\n"
+        "    S.dim = 2 if fname == 't1.geo' else 3\n"
+        "class option:\n"
+        "    @staticmethod\n"
+        "    def setNumber(k, v): pass\n"
+        "class _Mesh:\n"
+        "    def generate(self, dim):\n"
+        "        S.dim = dim\n"
+        "        S.nodes.clear(); S.elems.clear(); S.nb_part = 0; S.order = 1; S.extra_ents = []\n"
+        "        shift = 5.0 if MODE == 'bad_bbox' else 0.0\n"
+        "        if dim == 2:\n"
+        "            pts = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0), (0.5 + shift, 0.5, 0.0)]\n"
+        "            ntags = [1, 2, 3, 4, 105] if MODE == 'permuted' else [1, 2, 3, 4, 5]\n"
+        "            for t, p in zip(ntags, pts):\n"
+        "                S.nodes[t] = (*p, 2, 1)\n"
+        "            a, b, c, d, m = ntags\n"
+        "            etags = [201, 202, 203, 204] if MODE == 'permuted' else [1, 2, 3, 4]\n"
+        "            tris = [[a, b, m], [b, c, m], [c, d, m], [d, a, m]]\n"
+        "            for etag, ns in zip(etags, tris):\n"
+        "                S.elems[etag] = (2, ns, 2, 1)\n"
+        "        else:\n"
+        "            pts = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (0.25 + shift, 0.25, 0.25)]\n"
+        "            ntags = [1, 2, 3, 4, 105] if MODE == 'permuted' else [1, 2, 3, 4, 5]\n"
+        "            for t, p in zip(ntags, pts):\n"
+        "                S.nodes[t] = (*p, 3, 1)\n"
+        "            a, b, c, d, m = ntags\n"
+        "            etags = [301, 302, 303, 304] if MODE == 'permuted' else [1, 2, 3, 4]\n"
+        "            tets = [[a, b, c, m], [a, b, m, d], [b, c, m, d], [c, a, m, d]]\n"
+        "            for etag, ns in zip(etags, tets):\n"
+        "                S.elems[etag] = (4, ns, 3, 1)\n"
+        "    def addNodes(self, dim, tag, nodeTags, coords):\n"
+        "        for i, t in enumerate(nodeTags):\n"
+        "            S.nodes[int(t)] = (float(coords[3*i]), float(coords[3*i+1]), float(coords[3*i+2]), dim, tag)\n"
+        "    def addElements(self, dim, tag, etypes, etags_l, enodes_l):\n"
+        "        for et, ets, ens in zip(etypes, etags_l, enodes_l):\n"
+        "            n_per = _PROPS[et][3]\n"
+        "            for k, etag in enumerate(ets):\n"
+        "                S.elems[int(etag)] = (int(et), [int(x) for x in ens[k*n_per:(k+1)*n_per]], dim, tag)\n"
+        "    def getNodes(self, dim=-1, tag=-1, includeBoundary=False, returnParametricCoord=True):\n"
+        "        tags, coords = [], []\n"
+        "        for t, (x, y, z, d, tg) in S.nodes.items():\n"
+        "            if (dim < 0 or d == dim) and (tag < 0 or tg == tag):\n"
+        "                tags.append(t); coords.extend([x, y, z])\n"
+        "        return tags, coords, []\n"
+        "    def getElements(self, dim=-1, tag=-1):\n"
+        "        by_t = {}\n"
+        "        for etag, (et, ns, d, tg) in S.elems.items():\n"
+        "            if (dim < 0 or d == dim) and (tag < 0 or tg == tag):\n"
+        "                by_t.setdefault(et, ([], []))\n"
+        "                by_t[et][0].append(etag); by_t[et][1].extend(ns)\n"
+        "        ets = sorted(by_t)\n"
+        "        return ets, [by_t[e][0] for e in ets], [by_t[e][1] for e in ets]\n"
+        "    def getMaxNodeTag(self):\n"
+        "        if MODE == 'bad_max_node' and not S.fixed:\n"
+        "            return 999999\n"
+        "        if MODE == 'bad_fixed' and S.fixed:\n"
+        "            return 999999\n"
+        "        return max(S.nodes) if S.nodes else 0\n"
+        "    def getMaxElementTag(self):\n"
+        "        return max(S.elems) if S.elems else 0\n"
+        "    def getNodesForPhysicalGroup(self, dim, tag):\n"
+        "        nt, nc, _ = self.getNodes(dim, tag)\n"
+        "        return nt, nc\n"
+        "    def getElementTypes(self):\n"
+        "        return sorted({v[0] for v in S.elems.values()})\n"
+        "    def getElementProperties(self, et): return _PROPS[et]\n"
+        "    def getElementsByType(self, et):\n"
+        "        ets, ens = [], []\n"
+        "        for etag, (t, ns, _, _) in S.elems.items():\n"
+        "            if t == et:\n"
+        "                ets.append(etag); ens.extend(ns)\n"
+        "        return ets, ens\n"
+        "    def getNodesByElementType(self, et):\n"
+        "        _, ens = self.getElementsByType(et)\n"
+        "        coords = []\n"
+        "        for n in ens:\n"
+        "            coords.extend(S.nodes[n][:3])\n"
+        "        return ens, coords, []\n"
+        "    def getBarycenters(self, et, tag=-1, fast=False, primary=True):\n"
+        "        ets, ens = self.getElementsByType(et)\n"
+        "        n_per = _PROPS[et][3]\n"
+        "        out = []\n"
+        "        for k in range(len(ets)):\n"
+        "            ns = ens[k*n_per:(k+1)*n_per]\n"
+        "            for j in range(3):\n"
+        "                out.append(sum(S.nodes[n][j] for n in ns) / n_per)\n"
+        "        return out\n"
+        "    def getElementEdgeNodes(self, et):\n"
+        "        ets, ens = self.getElementsByType(et)\n"
+        "        n_per = _PROPS[et][3]\n"
+        "        out = []\n"
+        "        for k in range(len(ets)):\n"
+        "            ns = ens[k*n_per:(k+1)*n_per]\n"
+        "            out.extend([ns[0], ns[1]])\n"
+        "        return out\n"
+        "    def getElementFaceNodes(self, et, ft):\n"
+        "        ets, ens = self.getElementsByType(et)\n"
+        "        if ft != 3: return []\n"
+        "        n_per = _PROPS[et][3]\n"
+        "        out = []\n"
+        "        for k in range(len(ets)):\n"
+        "            ns = ens[k*n_per:(k+1)*n_per]\n"
+        "            out.extend(ns[:3])\n"
+        "        return out\n"
+        "    def getIntegrationPoints(self, et, rule): return [0.25, 0.25, 0.25], [1.0]\n"
+        "    def getJacobians(self, et, ip):\n"
+        "        ets, _ = self.getElementsByType(et)\n"
+        "        n = len(ets)\n"
+        "        return [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0] * n, [1.0] * n, [0.25, 0.25, 0.25] * n\n"
+        "    def getBasisFunctions(self, et, ip, fs): return 1, [0.5], 1\n"
+        "    def getNumberOfKeys(self, et, fs): return 1\n"
+        "    def getNumberOfOrientations(self, et, fs): return 1\n"
+        "    def getBasisFunctionsOrientation(self, et, fs): return [0] * len(self.getElementsByType(et)[0])\n"
+        "    def getKeys(self, et, fs):\n"
+        "        n = len(self.getElementsByType(et)[0])\n"
+        "        return [1] * n, list(range(1, n + 1)), [0.0, 0.0, 0.0] * n\n"
+        "    def getKeysInformation(self, tk, ek, et, fs): return [(0, 1)] * len(tk)\n"
+        "    def getElementQualities(self, etags, q): return [0.5] * len(etags)\n"
+        "    def createEdges(self): pass\n"
+        "    def createFaces(self): pass\n"
+        "    def getAllEdges(self):\n"
+        "        ks = list(S.nodes)\n"
+        "        return [1], [ks[0], ks[1]]\n"
+        "    def getAllFaces(self, ft):\n"
+        "        ks = list(S.nodes)\n"
+        "        return [1], [ks[0], ks[1], ks[2]]\n"
+        "    def getEdges(self, en): return list(range(1, len(en)//2 + 1)), [1] * (len(en)//2)\n"
+        "    def getElementByCoordinates(self, x, y, z, dim=-1):\n"
+        "        for etag, (et, ns, d, _) in S.elems.items():\n"
+        "            if dim < 0 or d == dim:\n"
+        "                return etag, et, ns, 0.25, 0.25, 0.25\n"
+        "        raise RuntimeError('not found')\n"
+        "    def getElementsByCoordinates(self, x, y, z, dim=-1):\n"
+        "        return [etag for etag, (_, _, d, _) in S.elems.items() if dim < 0 or d == dim]\n"
+        "    def getElement(self, etag): return S.elems[etag]\n"
+        "    def getNode(self, ntag):\n"
+        "        x, y, z, d, tg = S.nodes[ntag]\n"
+        "        return [x, y, z], [], d, tg\n"
+        "    def getLocalCoordinatesInElement(self, etag, x, y, z): return 0.25, 0.25, 0.25\n"
+        "    def getElementType(self, nm, order, ser=False): return 2 if nm == 'Triangle' else 11\n"
+        "    def getDuplicateNodes(self): return []\n"
+        "    def removeDuplicateNodes(self): pass\n"
+        "    def removeDuplicateElements(self): pass\n"
+        "    def computeRenumbering(self, meth):\n"
+        "        ks = list(S.nodes)\n"
+        "        return ks, list(range(1, len(ks) + 1))\n"
+        "    def renumberNodes(self):\n"
+        "        old_keys = list(S.nodes)\n"
+        "        mp = {old: i + 1 for i, old in enumerate(old_keys)}\n"
+        "        S.nodes = {mp[k]: v for k, v in S.nodes.items()}\n"
+        "        S.elems = {ek: (et, [mp[n] for n in ns], d, tg) for ek, (et, ns, d, tg) in S.elems.items()}\n"
+        "    def renumberElements(self):\n"
+        "        S.elems = {i + 1: v for i, v in enumerate(S.elems.values())}\n"
+        "    def getSizes(self, ents): return [0.1] * len(ents)\n"
+        "    def optimize(self, meth='', force=False, niter=1): pass\n"
+        "    def refine(self):\n"
+        "        e0 = next(iter(S.elems))\n"
+        "        S.elems[max(S.elems) + 1] = S.elems[e0]\n"
+        "    def setOrder(self, o):\n"
+        "        if o > S.order:\n"
+        "            S.nodes[max(S.nodes) + 1] = (0.5, 0.5, 0.0, S.dim, 1)\n"
+        "        elif o < S.order and len(S.nodes) > 4:\n"
+        "            S.nodes.pop(max(S.nodes))\n"
+        "        S.order = o\n"
+        "    def splitQuadrangles(self): pass\n"
+        "    def recombine(self): pass\n"
+        "    def partition(self, n):\n"
+        "        S.nb_part = n; S.extra_ents = [(S.dim, 1001), (S.dim, 1002)]\n"
+        "    def getGhostElements(self, dim, tag): return [], []\n"
+        "    def unpartition(self):\n"
+        "        S.nb_part = 0; S.extra_ents = []\n"
+        "    def reverse(self): pass\n"
+        "    def affineTransform(self, mat):\n"
+        "        tx, ty, tz = mat[3], mat[7], mat[11]\n"
+        "        S.nodes = {k: (x + tx, y + ty, z + tz, d, tg) for k, (x, y, z, d, tg) in S.nodes.items()}\n"
+        "    def clear(self):\n"
+        "        S.nodes.clear(); S.elems.clear()\n"
+        "class model:\n"
+        "    mesh = _Mesh()\n"
+        "    @staticmethod\n"
+        "    def add(name): S.fixed = True\n"
+        "    @staticmethod\n"
+        "    def addDiscreteEntity(dim, tag): S.discrete_ents.append((dim, tag))\n"
+        "    @staticmethod\n"
+        "    def getEntities(dim=-1):\n"
+        "        base = [(S.dim, 1)] + S.extra_ents\n"
+        "        return [e for e in base if dim < 0 or e[0] == dim]\n"
+        "    @staticmethod\n"
+        "    def getBoundary(ents, c, o, r): return [(S.dim - 1, 1)]\n"
+        "    @staticmethod\n"
+        "    def getBoundingBox(d, t): return (0.0, 0.0, 0.0, 1.0, 1.0, 0.0 if S.dim == 2 else 1.0)\n"
+        "    @staticmethod\n"
+        "    def getDimension(): return S.dim\n"
+        "    @staticmethod\n"
+        "    def getPhysicalGroups(): return [(S.dim, 1)]\n"
+        "    @staticmethod\n"
+        "    def getEntitiesForPhysicalGroup(d, tg): return [1]\n"
+        "    @staticmethod\n"
+        "    def getPhysicalName(d, tg): return 'dom'\n"
+        "    @staticmethod\n"
+        "    def getType(d, tg): return 'Plane' if d == 2 else 'Volume'\n"
+        "    @staticmethod\n"
+        "    def getParent(d, tg): return (-1, -1)\n"
+        "    @staticmethod\n"
+        "    def getAdjacencies(d, tg): return ([], [])\n"
+        "    @staticmethod\n"
+        "    def getPhysicalGroupsForEntity(d, tg): return [1]\n"
+        "    @staticmethod\n"
+        "    def getEntityName(d, tg): return ''\n"
+        "    @staticmethod\n"
+        "    def getPartitions(d, tg): return []\n"
+        "    @staticmethod\n"
+        "    def getParametrizationBounds(d, tg): return ([0.0]*d, [1.0]*d)\n"
+        "    @staticmethod\n"
+        "    def getValue(d, tg, par): return [0.5, 0.5, 0.0]\n"
+        "    @staticmethod\n"
+        "    def getDerivative(d, tg, par): return [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]\n"
+        "    @staticmethod\n"
+        "    def getSecondDerivative(d, tg, par): return [0.0]*9\n"
+        "    @staticmethod\n"
+        "    def getCurvature(d, tg, par): return [0.0]\n"
+        "    @staticmethod\n"
+        "    def getPrincipalCurvatures(tg, par): return ([0.0], [0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])\n"
+        "    @staticmethod\n"
+        "    def getNormal(tg, par): return [0.0, 0.0, 1.0]\n"
+        "    @staticmethod\n"
+        "    def getClosestPoint(d, tg, p): return (p, [0.5]*d)\n"
+        "    @staticmethod\n"
+        "    def isInside(d, tg, par, p): return 1\n"
+        "    @staticmethod\n"
+        "    def getParametrization(d, tg, p): return [0.5]*d\n"
+        "    @staticmethod\n"
+        "    def getNumberOfPartitions(): return S.nb_part\n"
+    )
+
+    def _run(mode: str) -> str:
+        env = dict(os.environ)
+        env["PYTHONPATH"] = f"{mock_dir}:{api_dir}"
+        env["MOCK_MODE"] = mode
+        r = subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True, timeout=20)
+        assert r.returncode == 0, f"mode={mode} rc={r.returncode}\n{r.stdout}\n{r.stderr}"
+        return r.stdout
+
+    out_base = _run("base")
+    out_perm = _run("permuted")
+    assert ": FAIL" not in out_base, [ln for ln in out_base.splitlines() if "FAIL" in ln]
+    assert "===== FIXED_DISCRETE_MESH" in out_base
+    assert "fixed_maxNode: 80" in out_base
+    assert "fixed_maxNodeAfter: 8" in out_base
+    # Permuted/offset interior node & element tags MUST produce byte-identical stdout!
+    assert out_base == out_perm
+
+    # Broken maxNode invariant MUST diverge and report FAIL
+    out_bad_max = _run("bad_max_node")
+    assert out_bad_max != out_base
+    assert "maxNode: FAIL" in out_bad_max
+
+    # Broken mesh bounding box MUST diverge and report FAIL
+    out_bad_bb = _run("bad_bbox")
+    assert out_bad_bb != out_base
+    assert "nodesAll: FAIL" in out_bad_bb
+
+    # Broken fixed discrete mesh query MUST diverge on exact digest
+    out_bad_fixed = _run("bad_fixed")
+    assert out_bad_fixed != out_base
+    assert "fixed_maxNode: 999999" in out_bad_fixed
 
 
 

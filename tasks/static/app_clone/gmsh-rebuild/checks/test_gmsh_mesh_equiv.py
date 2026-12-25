@@ -1923,6 +1923,253 @@ def test_grade_all_cases_multiprocess_matches_serial(tmp_path):
     assert parallel == serial
 
 
+def test_wrl_x3d_key_vtu_pvtu_and_ascii_export_equivalence(tmp_path):
+    """Blocker 2: native parsers for .wrl, .x3d, .key, .vtu (ASCII & binary), .pvtu, .m/.matlab,
+    .tochnog, .rad, .neu, and .celum accept renumbered/permuted meshes and reject corrupted ones."""
+    import base64
+
+    # 1. VRML97 (.wrl)
+    wrl_gold = (
+        "#VRML V2.0 utf8\n"
+        "Shape { geometry IndexedFaceSet {\n"
+        "  coord Coordinate { point [\n"
+        "    0 0 0, 1 0 0, 1 1 0, 0 1 0\n"
+        "  ] }\n"
+        "  coordIndex [ 0, 1, 2, -1, 0, 2, 3, -1 ]\n"
+        "} }\n"
+    )
+    wrl_perm = (
+        "#VRML V2.0 utf8\n"
+        "Shape { geometry IndexedFaceSet {\n"
+        "  coord Coordinate { point [\n"
+        "    0 1 0, 1 1 0, 1 0 0, 0 0 0\n"
+        "  ] }\n"
+        "  coordIndex [ 3, 1, 0, -1, 3, 2, 1, -1 ]\n"
+        "} }\n"
+    )
+    wrl_bad = wrl_gold.replace("0, 2, 3, -1", "")  # missing second triangle
+    wg, wp, wb = tmp_path / "g.wrl", tmp_path / "p.wrl", tmp_path / "b.wrl"
+    wg.write_text(wrl_gold)
+    wp.write_text(wrl_perm)
+    wb.write_text(wrl_bad)
+    assert mesh_equiv.mesh_equivalent("out.wrl", wg, wp)
+    assert not mesh_equiv.mesh_equivalent("out.wrl", wg, wb)
+
+    # 2. X3D (.x3d)
+    x3d_gold = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<X3D profile="Interchange" version="3.3"><Scene><Shape>\n'
+        '  <IndexedFaceSet coordIndex="0 1 2 -1 0 2 3 -1">\n'
+        '    <Coordinate point="0 0 0 1 0 0 1 1 0 0 1 0"/>\n'
+        '  </IndexedFaceSet>\n'
+        '</Shape></Scene></X3D>\n'
+    )
+    x3d_perm = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<X3D profile="Interchange" version="3.3"><Scene><Shape>\n'
+        '  <IndexedFaceSet coordIndex="3 1 0 -1 3 2 1 -1">\n'
+        '    <Coordinate point="0 1 0 1 1 0 1 0 0 0 0 0"/>\n'
+        '  </IndexedFaceSet>\n'
+        '</Shape></Scene></X3D>\n'
+    )
+    x3d_bad = x3d_gold.replace("1 1 0", "2 1 0")
+    x3d_xxe = '<!DOCTYPE foo [<!ENTITY xxe "bad">]>\n' + x3d_gold
+    xg, xp, xb, xxe = tmp_path / "g.x3d", tmp_path / "p.x3d", tmp_path / "b.x3d", tmp_path / "xxe.x3d"
+    xg.write_text(x3d_gold)
+    xp.write_text(x3d_perm)
+    xb.write_text(x3d_bad)
+    xxe.write_text(x3d_xxe)
+    assert mesh_equiv.mesh_equivalent("out.x3d", xg, xp)
+    assert not mesh_equiv.mesh_equivalent("out.x3d", xg, xb)
+    assert not mesh_equiv.mesh_equivalent("out.x3d", xg, xxe)
+
+    # 3. LS-DYNA (.key) with degenerate-hex tet4 + shell tris
+    key_gold = (
+        "*KEYWORD\n*NODE\n"
+        "1, 0, 0, 0\n2, 1, 0, 0\n3, 0, 1, 0\n4, 0, 0, 1\n"
+        "*ELEMENT_SOLID\n1, 10, 1, 2, 3, 3, 4, 4, 4, 4\n"
+        "*END\n"
+    )
+    key_perm = (
+        "*KEYWORD\n*NODE\n"
+        "10, 0, 0, 1\n20, 0, 1, 0\n30, 1, 0, 0\n40, 0, 0, 0\n"
+        "*ELEMENT_SOLID\n5, 10, 40, 30, 20, 20, 10, 10, 10, 10\n"
+        "*END\n"
+    )
+    key_inv = key_perm.replace("40, 30, 20, 20", "40, 20, 30, 30")  # inverted tet
+    kg, kp, ki = tmp_path / "g.key", tmp_path / "p.key", tmp_path / "i.key"
+    kg.write_text(key_gold)
+    kp.write_text(key_perm)
+    ki.write_text(key_inv)
+    assert mesh_equiv.mesh_equivalent("out.key", kg, kp)
+    assert not mesh_equiv.mesh_equivalent("out.key", kg, ki)
+
+    # 4. VTU ASCII & Binary + PVTU
+    vtu_gold = (
+        '<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian">\n'
+        '<UnstructuredGrid><Piece NumberOfPoints="4" NumberOfCells="2">\n'
+        '  <Points><DataArray type="Float64" NumberOfComponents="3" format="ascii">'
+        '0 0 0 1 0 0 1 1 0 0 1 0</DataArray></Points>\n'
+        '  <Cells>\n'
+        '    <DataArray type="Int32" Name="connectivity" format="ascii">0 1 2 0 2 3</DataArray>\n'
+        '    <DataArray type="Int32" Name="offsets" format="ascii">3 6</DataArray>\n'
+        '    <DataArray type="UInt8" Name="types" format="ascii">5 5</DataArray>\n'
+        '  </Cells>\n'
+        '</Piece></UnstructuredGrid></VTKFile>\n'
+    )
+    # Binary base64 VTU with split 4-byte header and reversed vertex order
+    def _b64_arr(fmt: str, vals: list) -> str:
+        payload = struct.pack(f"<{len(vals)}{fmt}", *vals)
+        hdr = struct.pack("<I", len(payload))
+        return base64.b64encode(hdr).decode() + base64.b64encode(payload).decode()
+
+    vtu_bin = (
+        '<VTKFile type="UnstructuredGrid" version="0.1" byte_order="LittleEndian">\n'
+        '<UnstructuredGrid><Piece NumberOfPoints="4" NumberOfCells="2">\n'
+        f'  <Points><DataArray type="Float64" NumberOfComponents="3" format="binary">'
+        f'{_b64_arr("d", [0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0])}</DataArray></Points>\n'
+        '  <Cells>\n'
+        f'    <DataArray type="Int32" Name="connectivity" format="binary">{_b64_arr("i", [3, 2, 1, 3, 1, 0])}</DataArray>\n'
+        f'    <DataArray type="Int32" Name="offsets" format="binary">{_b64_arr("i", [3, 6])}</DataArray>\n'
+        f'    <DataArray type="UInt8" Name="types" format="binary">{_b64_arr("B", [5, 5])}</DataArray>\n'
+        '  </Cells>\n'
+        '</Piece></UnstructuredGrid></VTKFile>\n'
+    )
+    vtu_bad = vtu_gold.replace("1 1 0", "5 5 0")
+    vg, vb_ok, vb_bad = tmp_path / "g.vtu", tmp_path / "ok.vtu", tmp_path / "bad.vtu"
+    vg.write_text(vtu_gold)
+    vb_ok.write_text(vtu_bin)
+    vb_bad.write_text(vtu_bad)
+    assert mesh_equiv.mesh_equivalent("out.vtu", vg, vb_ok)
+    assert not mesh_equiv.mesh_equivalent("out.vtu", vg, vb_bad)
+
+    # PVTU combining sibling pieces
+    pdir_g, pdir_c = tmp_path / "pvtu_g", tmp_path / "pvtu_c"
+    pdir_g.mkdir()
+    pdir_c.mkdir()
+    (pdir_g / "p0.vtu").write_text(vtu_gold)
+    (pdir_c / "p0.vtu").write_text(vtu_bin)
+    pvtu_xml = '<VTKFile type="PUnstructuredGrid"><PUnstructuredGrid><Piece Source="p0.vtu"/></PUnstructuredGrid></VTKFile>\n'
+    (pdir_g / "out.pvtu").write_text(pvtu_xml)
+    (pdir_c / "out.pvtu").write_text(pvtu_xml)
+    assert mesh_equiv.mesh_equivalent("out.pvtu", pdir_g / "out.pvtu", pdir_c / "out.pvtu")
+    # Unsafe traversal piece path rejected
+    (pdir_c / "evil.pvtu").write_text(pvtu_xml.replace("p0.vtu", "../g.vtu"))
+    assert not mesh_equiv.mesh_equivalent("out.pvtu", pdir_g / "out.pvtu", pdir_c / "evil.pvtu")
+
+    # 5. MATLAB (.m), Tochnog (.tochnog), Radioss (.rad), Gambit Neutral (.neu), CELUM (.celum_f/.celum_s)
+    mat_g = "msh.POS = [\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n];\nmsh.TRIANGLES = [\n1 2 3 1\n1 3 4 1\n];\n"
+    mat_p = "msh.POS = [\n0 1 0\n1 1 0\n1 0 0\n0 0 0\n];\nmsh.TRIANGLES = [\n4 3 2 1\n4 2 1 1\n];\n"
+    mg, mp = tmp_path / "g.m", tmp_path / "p.m"
+    mg.write_text(mat_g)
+    mp.write_text(mat_p)
+    assert mesh_equiv.mesh_equivalent("out.m", mg, mp)
+
+    toc_g = "node 1 0 0 0\nnode 2 1 0 0\nnode 3 1 1 0\nnode 4 0 1 0\nelement 1 -tria3 1 2 3\nelement 2 -tria3 1 3 4\n"
+    toc_p = "node 10 0 1 0\nnode 20 1 1 0\nnode 30 1 0 0\nnode 40 0 0 0\nelement 5 -tria3 40 30 20\nelement 6 -tria3 40 20 10\n"
+    tg, tp = tmp_path / "g.tochnog", tmp_path / "p.tochnog"
+    tg.write_text(toc_g)
+    tp.write_text(toc_p)
+    assert mesh_equiv.mesh_equivalent("out.tochnog", tg, tp)
+
+    rad_g = "#RADIOSS\n/NODE\n1 0 0 0\n2 1 0 0\n3 1 1 0\n4 0 1 0\n/SH3N/1\n1 1 2 3\n2 1 3 4\n/END\n"
+    rad_p = "#RADIOSS\n/NODE\n11 0 1 0\n12 1 1 0\n13 1 0 0\n14 0 0 0\n/SH3N/1\n5 14 13 12\n6 14 12 11\n/END\n"
+    rg, rp = tmp_path / "g.rad", tmp_path / "p.rad"
+    rg.write_text(rad_g)
+    rp.write_text(rad_p)
+    assert mesh_equiv.mesh_equivalent("out.rad", rg, rp)
+
+    neu_g = (
+        "        CONTROL INFO 2.4.6\nENDOFSECTION\n"
+        "   NODAL COORDINATES 2.4.6\n1 0 0 0\n2 1 0 0\n3 1 1 0\n4 0 1 0\nENDOFSECTION\n"
+        "      ELEMENTS/CELLS 2.4.6\n1 3 3 1 2 3\n2 3 3 1 3 4\nENDOFSECTION\n"
+    )
+    neu_p = (
+        "        CONTROL INFO 2.4.6\nENDOFSECTION\n"
+        "   NODAL COORDINATES 2.4.6\n10 0 1 0\n20 1 1 0\n30 1 0 0\n40 0 0 0\nENDOFSECTION\n"
+        "      ELEMENTS/CELLS 2.4.6\n5 3 3 40 30 20\n6 3 3 40 20 10\nENDOFSECTION\n"
+    )
+    ng, np_ = tmp_path / "g.neu", tmp_path / "p.neu"
+    ng.write_text(neu_g)
+    np_.write_text(neu_p)
+    assert mesh_equiv.mesh_equivalent("out.neu", ng, np_)
+
+    cdir_g, cdir_p = tmp_path / "cel_g", tmp_path / "cel_p"
+    cdir_g.mkdir()
+    cdir_p.mkdir()
+    (cdir_g / "out.celum_s").write_text("4\n\n1 0 0 0\n2 1 0 0\n3 1 1 0\n4 0 1 0\n")
+    (cdir_g / "out.celum_f").write_text("2\n\n1 3 1 2 3 0 0 0 0 0 0 0 0 0 0 0 0\n2 3 1 3 4 0 0 0 0 0 0 0 0 0 0 0 0\n")
+    (cdir_p / "out.celum_s").write_text("4\n\n1 0 1 0\n2 1 1 0\n3 1 0 0\n4 0 0 0\n")
+    (cdir_p / "out.celum_f").write_text("2\n\n1 3 4 3 2 0 0 0 0 0 0 0 0 0 0 0 0\n2 3 4 2 1 0 0 0 0 0 0 0 0 0 0 0 0\n")
+    assert mesh_equiv.mesh_equivalent("out.celum_f", cdir_g / "out.celum_f", cdir_p / "out.celum_f")
+    assert mesh_equiv.mesh_equivalent("out.celum_s", cdir_g / "out.celum_s", cdir_p / "out.celum_s")
+
+
+def test_med_cgns_converter_routing_and_equivalence(tmp_path, monkeypatch):
+    """Blocker 2: .med/.cgns/.wrl route through allows_mesh_equivalence for generated fmt cases,
+    stay strict for read_*/renumber*, reject smuggled raw MSH, and validate via sandboxed Gmsh converter."""
+    import os
+    import sys
+
+    # 1. Routing checks
+    for cname, ext in (
+        ("med_t1", ".med"), ("cgns_t1", ".cgns"), ("wrl_t1", ".wrl"),
+        ("x3d_t1", ".x3d"), ("key_t1", ".key"), ("vtu_t1", ".vtu"),
+    ):
+        c_gen = tmp_path / "cases" / "fmt" / cname
+        c_gen.mkdir(parents=True, exist_ok=True)
+        assert mesh_equiv.allows_mesh_equivalence(c_gen, f"out{ext}"), (cname, ext)
+
+    for fam, cname, ext in (
+        ("fmt", "read_med_t1_msh", ".msh"),
+        ("fmt", "read_cgns_t1_msh", ".msh"),
+        ("f_io", "med_plain_readback", ".med"),
+        ("opt", "Mesh.Renumber_2_t1", ".med"),
+    ):
+        c_strict = tmp_path / "cases" / fam / cname
+        c_strict.mkdir(parents=True, exist_ok=True)
+        assert not mesh_equiv.allows_mesh_equivalence(c_strict, f"out{ext}"), (fam, cname)
+
+    # 2. Fake gold Gmsh converter script that unwraps HDF5 magic + MSH4.1 payload into -o out.msh
+    fake_gmsh = tmp_path / "fake_gmsh.py"
+    fake_gmsh.write_text(
+        f"#!{sys.executable}\n"
+        "import pathlib, sys\n"
+        "args = sys.argv[1:]\n"
+        "inp = pathlib.Path(args[0]).read_bytes()\n"
+        "out_p = pathlib.Path(args[args.index('-o') + 1])\n"
+        "hdr = b'\\x89HDF\\r\\n\\x1a\\n'\n"
+        "if not inp.startswith(hdr):\n"
+        "    sys.exit(2)\n"
+        "out_p.write_bytes(inp[len(hdr):])\n"
+    )
+    os.chmod(fake_gmsh, 0o755)
+    monkeypatch.setenv("GMSH_GOLD_BIN", str(fake_gmsh))
+
+    hdf_magic = b"\x89HDF\r\n\x1a\n"
+    m5 = _cube_5tet_msh(tag_offset=0).encode()
+    m6 = _cube_6tet_msh(tag_offset=100).encode()
+    m_cav = _cube_5tet_msh(tag_offset=10, delete_center=True).encode()
+
+    for ext in (".med", ".cgns"):
+        pg = tmp_path / f"gold{ext}"
+        pc_ok = tmp_path / f"cand_ok{ext}"
+        pc_bad = tmp_path / f"cand_bad{ext}"
+        pc_smuggle = tmp_path / f"cand_smuggle{ext}"
+        pg.write_bytes(hdf_magic + m5)
+        pc_ok.write_bytes(hdf_magic + m6)
+        pc_bad.write_bytes(hdf_magic + m_cav)
+        pc_smuggle.write_bytes(m5)  # raw MSH without HDF5 magic -> must fail!
+
+        assert mesh_equiv.mesh_equivalent(f"out{ext}", pg, pc_ok), ext
+        assert not mesh_equiv.mesh_equivalent(f"out{ext}", pg, pc_bad), ext
+        assert not mesh_equiv.mesh_equivalent(f"out{ext}", pg, pc_smuggle), ext
+
+    # 3. Missing gold Gmsh binary fails closed cleanly (returns None, no exception)
+    monkeypatch.setenv("GMSH_GOLD_BIN", str(tmp_path / "nonexistent_gmsh"))
+    assert mesh_equiv.parse_mesh("out.med", tmp_path / "gold.med") is None
+
+
 
 
 

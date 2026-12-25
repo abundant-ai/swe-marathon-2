@@ -8,9 +8,15 @@ geometry, structured transfinite grids, renumbering tests, and non-mesh outputs 
 """
 from __future__ import annotations
 
+import base64
 import math
+import os
 import re
+import shutil
 import struct
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -311,7 +317,19 @@ _BDF_TO_MSH: dict[tuple[str, int], int] = {
 
 MESH_EQUIV_EXTS = frozenset({
     ".msh", ".inp", ".unv", ".vtk", ".stl", ".bdf", ".off", ".su2", ".mesh", ".obj", ".ply2",
+    ".wrl", ".x3d", ".key", ".vtu", ".pvtu",
+    ".med", ".cgns", ".p3d", ".diff", ".ir3", ".mail", ".dat",
+    ".neu", ".rad", ".tochnog", ".m", ".matlab", ".celum", ".celum_f", ".celum_s",
 })
+
+_INSPECT_UID = 10002
+_GMSH_CONVERT_MAX_BYTES = 64 * 2**20
+_GMSH_CONVERT_TIMEOUT = 60
+_HDF5_MAGIC = b"\x89HDF\r\n\x1a\n"
+_ADF_MAGIC = b"ADF "
+_GMSH_CONVERT_EXTS = frozenset({".med", ".cgns", ".p3d", ".diff", ".ir3", ".mail", ".dat"})
+_FLOAT_TOKEN_RX = re.compile(r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?")
+_INT_TOKEN_RX = re.compile(r"[-+]?\d+")
 
 
 def _solver_to_msh_nodes(fmt: str, mtype: int, ns: list[int]) -> list[int]:
@@ -5474,10 +5492,1244 @@ def _parse_ply2(data: bytes) -> ParsedMesh | None:
     )
 
 
+def _extract_brace_blocks(text: str, keyword: str) -> list[str]:
+    """Extract brace-balanced `{ ... }` bodies immediately following `keyword`."""
+    blocks: list[str] = []
+    rx = re.compile(rf"\b{re.escape(keyword)}\s*\{{")
+    pos = 0
+    n = len(text)
+    while True:
+        m = rx.search(text, pos)
+        if not m:
+            break
+        start = m.end()
+        depth = 1
+        i = start
+        while i < n and depth > 0:
+            ch = text[i]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+            i += 1
+        if depth == 0:
+            blocks.append(text[start : i - 1])
+            pos = i
+        else:
+            break
+    return blocks
+
+
+def _extract_bracket_body(text: str, field_name: str) -> str | None:
+    m = re.search(rf"\b{re.escape(field_name)}\s*\[([^\]]*)\]", text, re.S)
+    return m.group(1) if m else None
+
+
+def _parse_wrl(data: bytes) -> ParsedMesh | None:
+    """Parse VRML97 (`#VRML V2.0`) `IndexedFaceSet` / `IndexedLineSet` surface/line meshes."""
+    raw = data.decode("utf-8", "replace")
+    # Strip VRML `#` comments while preserving line structure
+    text = "\n".join(ln.split("#", 1)[0] for ln in raw.splitlines())
+    face_blocks = _extract_brace_blocks(text, "IndexedFaceSet")
+    line_blocks = _extract_brace_blocks(text, "IndexedLineSet")
+    if not face_blocks and not line_blocks:
+        return None
+    nodes: dict[int, tuple[float, float, float]] = {}
+    raw_elems: list[tuple[int, int, int, list[int], tuple[int, ...], tuple[int, ...]]] = []
+    errors: list[str] = []
+    next_nid = 1
+
+    # Support `DEF <name> Coordinate { point [ ... ] }` referenced via `USE <name>`
+    def_coords: dict[str, list[int]] = {}
+    for m_def in re.finditer(r"\bDEF\s+([A-Za-z_][\w.-]*)\s+Coordinate\s*\{", text):
+        cname = m_def.group(1)
+        start = m_def.end()
+        depth = 1
+        i = start
+        while i < len(text) and depth > 0:
+            if text[i] == "{":
+                depth += 1
+            elif text[i] == "}":
+                depth -= 1
+            i += 1
+        if depth == 0:
+            pbody = _extract_bracket_body(text[start : i - 1], "point")
+            if pbody is not None:
+                vals = [float(t) for t in _FLOAT_TOKEN_RX.findall(pbody)]
+                if len(vals) % 3 != 0:
+                    errors.append(f"VRML DEF Coordinate {cname} point count not divisible by 3")
+                else:
+                    local_ids: list[int] = []
+                    for k in range(0, len(vals), 3):
+                        x, y, z = vals[k], vals[k + 1], vals[k + 2]
+                        if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+                            errors.append(f"non-finite VRML vertex in {cname}")
+                            local_ids.append(-1)
+                            continue
+                        nodes[next_nid] = (x, y, z)
+                        local_ids.append(next_nid)
+                        next_nid += 1
+                    def_coords[cname] = local_ids
+
+    def _block_local_nodes(body: str) -> list[int] | None:
+        nonlocal next_nid
+        m_use = re.search(r"\bcoord\s+USE\s+([A-Za-z_][\w.-]*)\b", body)
+        if m_use:
+            return def_coords.get(m_use.group(1))
+        m_def_in = re.search(r"\bcoord\s+DEF\s+([A-Za-z_][\w.-]*)\s+Coordinate\b", body)
+        if m_def_in and m_def_in.group(1) in def_coords:
+            return def_coords[m_def_in.group(1)]
+        pbody = _extract_bracket_body(body, "point")
+        if pbody is None:
+            return None
+        vals = [float(t) for t in _FLOAT_TOKEN_RX.findall(pbody)]
+        if len(vals) % 3 != 0:
+            errors.append("VRML point array length not divisible by 3")
+            return None
+        local_ids: list[int] = []
+        for k in range(0, len(vals), 3):
+            x, y, z = vals[k], vals[k + 1], vals[k + 2]
+            if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+                errors.append("non-finite VRML vertex")
+                local_ids.append(-1)
+                continue
+            nodes[next_nid] = (x, y, z)
+            local_ids.append(next_nid)
+            next_nid += 1
+        return local_ids
+
+    try:
+        for body in face_blocks:
+            local_ids = _block_local_nodes(body)
+            cbody = _extract_bracket_body(body, "coordIndex")
+            if local_ids is None or cbody is None:
+                errors.append("VRML IndexedFaceSet missing point or coordIndex")
+                continue
+            idxs = [int(t) for t in _INT_TOKEN_RX.findall(cbody)]
+            poly: list[int] = []
+            for idx in [*idxs, -1]:
+                if idx == -1:
+                    if not poly:
+                        continue
+                    if len(poly) < 3:
+                        errors.append(f"degenerate VRML face with {len(poly)} vertices")
+                        poly = []
+                        continue
+                    if any(v < 0 or v >= len(local_ids) or local_ids[v] < 0 for v in poly):
+                        errors.append("out-of-range VRML coordIndex")
+                        poly = []
+                        continue
+                    gverts = [local_ids[v] for v in poly]
+                    if len(set(gverts)) != len(gverts):
+                        errors.append("duplicate vertex in VRML face")
+                        poly = []
+                        continue
+                    if len(gverts) == 3:
+                        raw_elems.append((2, 0, 2, gverts, (), ()))
+                    elif len(gverts) == 4:
+                        raw_elems.append((2, 0, 3, gverts, (), ()))
+                    else:
+                        for j in range(1, len(gverts) - 1):
+                            raw_elems.append((2, 0, 2, [gverts[0], gverts[j], gverts[j + 1]], (), ()))
+                    poly = []
+                else:
+                    poly.append(idx)
+
+        for body in line_blocks:
+            local_ids = _block_local_nodes(body)
+            cbody = _extract_bracket_body(body, "coordIndex")
+            if local_ids is None or cbody is None:
+                continue
+            idxs = [int(t) for t in _INT_TOKEN_RX.findall(cbody)]
+            poly = []
+            for idx in [*idxs, -1]:
+                if idx == -1:
+                    if len(poly) >= 2:
+                        if any(v < 0 or v >= len(local_ids) or local_ids[v] < 0 for v in poly):
+                            errors.append("out-of-range VRML line coordIndex")
+                        else:
+                            for j in range(len(poly) - 1):
+                                a, b = local_ids[poly[j]], local_ids[poly[j + 1]]
+                                if a != b:
+                                    raw_elems.append((1, 0, 1, [a, b], (), ()))
+                    poly = []
+                else:
+                    poly.append(idx)
+    except (ValueError, IndexError) as e:
+        return ParsedMesh(fmt_key=("wrl", "2", 0, 0), valid=False, errors=[f"wrl parse error: {e}"])
+
+    if not nodes or not raw_elems:
+        if errors:
+            return ParsedMesh(fmt_key=("wrl", "2", 0, 0), valid=False, errors=errors)
+        return None
+    return _finalize_mesh(
+        fmt_key=("wrl", "2", 0, 0),
+        nodes=nodes,
+        raw_elems=raw_elems,
+        physical_names=set(),
+        periodic_raw=[],
+        n_partitions=0,
+        has_parametric=False,
+        has_entities=False,
+        entity_counts=None,
+        has_ghosts=False,
+        vol_bound_surfs=set(),
+        part_vol_bound_surfs=set(),
+        part_parent={},
+        errors=errors,
+    )
+
+
+def _parse_x3d(data: bytes) -> ParsedMesh | None:
+    """Parse X3D XML (`IndexedFaceSet`, `IndexedTriangleSet`, `IndexedLineSet` + `Coordinate`)."""
+    if b"<!ENTITY" in data or b"<!DOCTYPE" in data:
+        return ParsedMesh(fmt_key=("x3d", "1", 0, 0), valid=False, errors=["disallowed XML DOCTYPE/ENTITY"])
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError as e:
+        return ParsedMesh(fmt_key=("x3d", "1", 0, 0), valid=False, errors=[f"x3d XML parse error: {e}"])
+    rtag = root.tag.rsplit("}", 1)[-1]
+    if rtag not in ("X3D", "Scene"):
+        return None
+
+    nodes: dict[int, tuple[float, float, float]] = {}
+    raw_elems: list[tuple[int, int, int, list[int], tuple[int, ...], tuple[int, ...]]] = []
+    def_coords: dict[str, list[int]] = {}
+    errors: list[str] = []
+    next_nid = 1
+
+    def _parse_coord_elem(ce: ET.Element) -> list[int] | None:
+        nonlocal next_nid
+        use_name = ce.attrib.get("USE")
+        if use_name:
+            return def_coords.get(use_name)
+        pt_str = ce.attrib.get("point", "")
+        vals = [float(t) for t in _FLOAT_TOKEN_RX.findall(pt_str)]
+        if not vals or len(vals) % 3 != 0:
+            errors.append("invalid X3D Coordinate point list")
+            return None
+        local_ids: list[int] = []
+        for k in range(0, len(vals), 3):
+            x, y, z = vals[k], vals[k + 1], vals[k + 2]
+            if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+                errors.append("non-finite X3D Coordinate point")
+                local_ids.append(-1)
+                continue
+            nodes[next_nid] = (x, y, z)
+            local_ids.append(next_nid)
+            next_nid += 1
+        def_name = ce.attrib.get("DEF")
+        if def_name:
+            def_coords[def_name] = local_ids
+        return local_ids
+
+    try:
+        for elem in root.iter():
+            tag = elem.tag.rsplit("}", 1)[-1]
+            if tag not in ("IndexedFaceSet", "IndexedTriangleSet", "IndexedLineSet"):
+                continue
+            coord_el = None
+            for child in elem:
+                if child.tag.rsplit("}", 1)[-1] == "Coordinate":
+                    coord_el = child
+                    break
+            if coord_el is None:
+                errors.append(f"X3D {tag} missing Coordinate child")
+                continue
+            local_ids = _parse_coord_elem(coord_el)
+            if local_ids is None:
+                continue
+            if tag == "IndexedFaceSet":
+                idxs = [int(t) for t in _INT_TOKEN_RX.findall(elem.attrib.get("coordIndex", ""))]
+                poly: list[int] = []
+                for idx in [*idxs, -1]:
+                    if idx == -1:
+                        if not poly:
+                            continue
+                        if len(poly) < 3:
+                            errors.append(f"degenerate X3D face with {len(poly)} vertices")
+                            poly = []
+                            continue
+                        if any(v < 0 or v >= len(local_ids) or local_ids[v] < 0 for v in poly):
+                            errors.append("out-of-range X3D coordIndex")
+                            poly = []
+                            continue
+                        gverts = [local_ids[v] for v in poly]
+                        if len(set(gverts)) != len(gverts):
+                            errors.append("duplicate vertex in X3D face")
+                            poly = []
+                            continue
+                        if len(gverts) == 3:
+                            raw_elems.append((2, 0, 2, gverts, (), ()))
+                        elif len(gverts) == 4:
+                            raw_elems.append((2, 0, 3, gverts, (), ()))
+                        else:
+                            for j in range(1, len(gverts) - 1):
+                                raw_elems.append((2, 0, 2, [gverts[0], gverts[j], gverts[j + 1]], (), ()))
+                        poly = []
+                    else:
+                        poly.append(idx)
+            elif tag == "IndexedTriangleSet":
+                idxs = [int(t) for t in _INT_TOKEN_RX.findall(elem.attrib.get("index", ""))]
+                if len(idxs) % 3 != 0:
+                    errors.append("X3D IndexedTriangleSet index count not divisible by 3")
+                    continue
+                for k in range(0, len(idxs), 3):
+                    tri = idxs[k : k + 3]
+                    if any(v < 0 or v >= len(local_ids) or local_ids[v] < 0 for v in tri):
+                        errors.append("out-of-range X3D triangle index")
+                        continue
+                    gverts = [local_ids[v] for v in tri]
+                    if len(set(gverts)) != 3:
+                        errors.append("duplicate vertex in X3D triangle")
+                        continue
+                    raw_elems.append((2, 0, 2, gverts, (), ()))
+            elif tag == "IndexedLineSet":
+                idxs = [int(t) for t in _INT_TOKEN_RX.findall(elem.attrib.get("coordIndex", ""))]
+                poly = []
+                for idx in [*idxs, -1]:
+                    if idx == -1:
+                        if len(poly) >= 2:
+                            if any(v < 0 or v >= len(local_ids) or local_ids[v] < 0 for v in poly):
+                                errors.append("out-of-range X3D line coordIndex")
+                            else:
+                                for j in range(len(poly) - 1):
+                                    a, b = local_ids[poly[j]], local_ids[poly[j + 1]]
+                                    if a != b:
+                                        raw_elems.append((1, 0, 1, [a, b], (), ()))
+                        poly = []
+                    else:
+                        poly.append(idx)
+    except (ValueError, IndexError) as e:
+        return ParsedMesh(fmt_key=("x3d", "1", 0, 0), valid=False, errors=[f"x3d parse error: {e}"])
+
+    if not nodes or not raw_elems:
+        if errors:
+            return ParsedMesh(fmt_key=("x3d", "1", 0, 0), valid=False, errors=errors)
+        return None
+    return _finalize_mesh(
+        fmt_key=("x3d", "1", 0, 0),
+        nodes=nodes,
+        raw_elems=raw_elems,
+        physical_names=set(),
+        periodic_raw=[],
+        n_partitions=0,
+        has_parametric=False,
+        has_entities=False,
+        entity_counts=None,
+        has_ghosts=False,
+        vol_bound_surfs=set(),
+        part_vol_bound_surfs=set(),
+        part_parent={},
+        errors=errors,
+    )
+
+
+def _key_split_fields(line: str, widths: tuple[int, ...] | None = None) -> list[str]:
+    if "," in line:
+        return [p.strip() for p in line.split(",") if p.strip()]
+    toks = line.split()
+    if widths is None:
+        return toks
+    if len(toks) >= len(widths):
+        return toks
+    # Fixed-width fallback (e.g. negative exponents without separating spaces)
+    out: list[str] = []
+    pos = 0
+    for w in widths:
+        if pos >= len(line):
+            break
+        fld = line[pos : pos + w].strip()
+        if fld:
+            out.append(fld)
+        pos += w
+    return out
+
+
+def _parse_key(data: bytes) -> ParsedMesh | None:
+    """Parse LS-DYNA keyword (`.key`) meshes (`*NODE`, `*ELEMENT_BEAM`, `*ELEMENT_SHELL`, `*ELEMENT_SOLID`)."""
+    lines = data.decode("utf-8", "replace").splitlines()
+    nodes: dict[int, tuple[float, float, float]] = {}
+    raw_elems: list[tuple[int, int, int, list[int], tuple[int, ...], tuple[int, ...]]] = []
+    errors: list[str] = []
+    sec = ""
+    pending_solid_hdr: tuple[int, int] | None = None
+    pending_solid_nodes: list[int] | None = None
+
+    def _emit_solid(pid: int, ns: list[int]) -> None:
+        ptags = (pid,) if pid > 0 else ()
+        if len(ns) == 4:
+            raw_elems.append((3, 0, 4, ns, ptags, ()))
+        elif len(ns) == 10:
+            raw_elems.append((3, 0, 11, ns, ptags, ()))
+        elif len(ns) == 8:
+            if ns[4] == ns[5] == ns[6] == ns[7] and ns[2] == ns[3]:
+                raw_elems.append((3, 0, 4, [ns[0], ns[1], ns[2], ns[4]], ptags, ()))
+            elif ns[4] == ns[5] == ns[6] == ns[7]:
+                raw_elems.append((3, 0, 7, [ns[0], ns[1], ns[2], ns[3], ns[4]], ptags, ()))
+            elif ns[2] == ns[3] and ns[6] == ns[7]:
+                raw_elems.append((3, 0, 6, [ns[0], ns[1], ns[2], ns[4], ns[5], ns[6]], ptags, ()))
+            else:
+                raw_elems.append((3, 0, 5, ns, ptags, ()))
+        else:
+            errors.append(f"unsupported LS-DYNA solid arity {len(ns)}")
+
+    def _flush_pending_solid() -> None:
+        nonlocal pending_solid_hdr, pending_solid_nodes
+        if pending_solid_hdr is not None:
+            if pending_solid_nodes:
+                _emit_solid(pending_solid_hdr[1], pending_solid_nodes)
+            else:
+                errors.append("truncated multi-line LS-DYNA *ELEMENT_SOLID record")
+            pending_solid_hdr = None
+            pending_solid_nodes = None
+
+    try:
+        for raw_ln in lines:
+            s = raw_ln.strip()
+            if not s or s.startswith("$"):
+                continue
+            if s.startswith("*"):
+                _flush_pending_solid()
+                sec = s.upper().split()[0]
+                if sec == "*END":
+                    break
+                continue
+            if sec == "*NODE":
+                flds = _key_split_fields(raw_ln, (8, 16, 16, 16))
+                if len(flds) < 4:
+                    errors.append("truncated LS-DYNA *NODE line")
+                    continue
+                nid = int(flds[0])
+                x, y, z = float(flds[1]), float(flds[2]), float(flds[3])
+                if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+                    errors.append(f"non-finite LS-DYNA node {nid}")
+                    continue
+                nodes[nid] = (x, y, z)
+            elif sec.startswith("*ELEMENT_BEAM"):
+                flds = _key_split_fields(raw_ln, (8,) * 10)
+                if len(flds) < 4:
+                    continue
+                _eid, pid = int(flds[0]), int(flds[1])
+                n1, n2 = int(flds[2]), int(flds[3])
+                ptags = (pid,) if pid > 0 else ()
+                raw_elems.append((1, 0, 1, [n1, n2], ptags, ()))
+            elif sec.startswith("*ELEMENT_SHELL"):
+                flds = _key_split_fields(raw_ln, (8,) * 10)
+                if len(flds) < 5:
+                    errors.append("truncated LS-DYNA *ELEMENT_SHELL line")
+                    continue
+                _eid, pid = int(flds[0]), int(flds[1])
+                ns = [int(v) for v in flds[2:]]
+                ptags = (pid,) if pid > 0 else ()
+                if len(ns) >= 8 and ns[4] != 0:
+                    if ns[2] == ns[3] and ns[6] == ns[7]:
+                        raw_elems.append((2, 0, 9, [ns[0], ns[1], ns[2], ns[4], ns[5], ns[6]], ptags, ()))
+                    else:
+                        raw_elems.append((2, 0, 16, ns[:8], ptags, ()))
+                elif len(ns) == 6:
+                    raw_elems.append((2, 0, 9, ns, ptags, ()))
+                elif len(ns) >= 4:
+                    if ns[2] == ns[3] or ns[3] == 0:
+                        raw_elems.append((2, 0, 2, ns[:3], ptags, ()))
+                    else:
+                        raw_elems.append((2, 0, 3, ns[:4], ptags, ()))
+                elif len(ns) == 3:
+                    raw_elems.append((2, 0, 2, ns, ptags, ()))
+            elif sec.startswith("*ELEMENT_SOLID"):
+                flds = _key_split_fields(raw_ln, (8,) * 10)
+                if not flds:
+                    continue
+                if pending_solid_hdr is not None:
+                    vals = [int(v) for v in flds]
+                    if pending_solid_nodes is None:
+                        pending_solid_nodes = vals
+                        if len(pending_solid_nodes) in (4, 8, 10):
+                            # Could be complete 8-node or first 8 of 10-node; keep waiting only if 10-node expected
+                            if len(pending_solid_nodes) == 10:
+                                _flush_pending_solid()
+                    else:
+                        if len(pending_solid_nodes) == 8 and len(vals) == 2:
+                            pending_solid_nodes.extend(vals)
+                            _flush_pending_solid()
+                        else:
+                            _flush_pending_solid()
+                            # Re-process current line as new record
+                            if len(vals) == 2:
+                                pending_solid_hdr = (vals[0], vals[1])
+                            elif len(vals) >= 6:
+                                _emit_solid(vals[1], vals[2:])
+                    continue
+                vals = [int(v) for v in flds]
+                if len(vals) == 2:
+                    pending_solid_hdr = (vals[0], vals[1])
+                elif len(vals) >= 6:
+                    _emit_solid(vals[1], vals[2:])
+                else:
+                    errors.append("truncated LS-DYNA *ELEMENT_SOLID line")
+        _flush_pending_solid()
+    except (ValueError, IndexError) as e:
+        return ParsedMesh(fmt_key=("key", "1", 0, 0), valid=False, errors=[f"key parse error: {e}"])
+
+    if not nodes or not raw_elems:
+        if errors:
+            return ParsedMesh(fmt_key=("key", "1", 0, 0), valid=False, errors=errors)
+        return None
+    return _finalize_mesh(
+        fmt_key=("key", "1", 0, 0),
+        nodes=nodes,
+        raw_elems=raw_elems,
+        physical_names=set(),
+        periodic_raw=[],
+        n_partitions=0,
+        has_parametric=False,
+        has_entities=False,
+        entity_counts=None,
+        has_ghosts=False,
+        vol_bound_surfs=set(),
+        part_vol_bound_surfs=set(),
+        part_parent={},
+        errors=errors,
+    )
+
+
+_VTU_DTYPE_FMT: dict[str, tuple[str, bool]] = {
+    "Float32": ("f", True),
+    "Float64": ("d", True),
+    "Int8": ("b", False),
+    "UInt8": ("B", False),
+    "Int16": ("h", False),
+    "UInt16": ("H", False),
+    "Int32": ("i", False),
+    "UInt32": ("I", False),
+    "Int64": ("q", False),
+    "UInt64": ("Q", False),
+}
+
+
+def _vtu_decode_array(
+    da: ET.Element, endian: str, hdr_fmt: str, compressor: str,
+) -> list[float] | list[int] | None:
+    fmt = da.attrib.get("format", "ascii").strip().lower()
+    dtype = da.attrib.get("type", "").strip()
+    spec = _VTU_DTYPE_FMT.get(dtype)
+    if spec is None:
+        return None
+    sfmt, is_float = spec
+    text = (da.text or "").strip()
+    if fmt == "ascii":
+        if not text:
+            return []
+        if is_float:
+            return [float(t) for t in text.split()]
+        return [int(t) for t in text.split()]
+    if fmt == "binary":
+        if compressor:
+            return None
+        b64 = "".join(text.split())
+        if not b64:
+            return []
+        hdr_size = struct.calcsize(hdr_fmt)
+        hdr_b64_len = 8 if hdr_size == 4 else 12
+        try:
+            if "=" in b64[:hdr_b64_len]:
+                hdr_bytes = base64.b64decode(b64[:hdr_b64_len])
+                payload = base64.b64decode(b64[hdr_b64_len:])
+            else:
+                raw = base64.b64decode(b64)
+                hdr_bytes, payload = raw[:hdr_size], raw[hdr_size:]
+        except (ValueError, base64.binascii.Error):
+            return None
+        if len(hdr_bytes) < hdr_size:
+            return None
+        nbytes = struct.unpack(f"{endian}{hdr_fmt}", hdr_bytes[:hdr_size])[0]
+        if nbytes > len(payload) or nbytes > _GMSH_CONVERT_MAX_BYTES:
+            return None
+        item_sz = struct.calcsize(sfmt)
+        if nbytes % item_sz != 0:
+            return None
+        count = nbytes // item_sz
+        return list(struct.unpack(f"{endian}{count}{sfmt}", payload[:nbytes]))
+    return None
+
+
+def _parse_vtu_pieces(
+    data: bytes,
+    nodes: dict[int, tuple[float, float, float]],
+    raw_elems: list[tuple[int, int, int, list[int], tuple[int, ...], tuple[int, ...]]],
+    solver_codes: set[str],
+    vtk_cell_scalars: set[str],
+    errors: list[str],
+    next_nid: int,
+) -> tuple[bool, int]:
+    """Parse one VTU XML document into accumulated `nodes` / `raw_elems`.
+    Returns `(ok_recognized, updated_next_nid)`."""
+    if b"<!ENTITY" in data or b"<!DOCTYPE" in data:
+        errors.append("disallowed XML DOCTYPE/ENTITY in VTU")
+        return False, next_nid
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError as e:
+        errors.append(f"vtu XML parse error: {e}")
+        return False, next_nid
+    if root.tag.rsplit("}", 1)[-1] != "VTKFile" or root.attrib.get("type") != "UnstructuredGrid":
+        return False, next_nid
+    endian = ">" if root.attrib.get("byte_order", "LittleEndian") == "BigEndian" else "<"
+    hdr_fmt = "Q" if root.attrib.get("header_type", "UInt32") == "UInt64" else "I"
+    compressor = root.attrib.get("compressor", "").strip()
+
+    ug = None
+    for child in root:
+        if child.tag.rsplit("}", 1)[-1] == "UnstructuredGrid":
+            ug = child
+            break
+    if ug is None:
+        return False, next_nid
+
+    found_piece = False
+    for piece in ug:
+        if piece.tag.rsplit("}", 1)[-1] != "Piece":
+            continue
+        found_piece = True
+        try:
+            npts = int(piece.attrib["NumberOfPoints"])
+            ncells = int(piece.attrib["NumberOfCells"])
+        except (KeyError, ValueError) as e:
+            errors.append(f"invalid VTU Piece counts: {e}")
+            continue
+        pts_da = None
+        cells_el = None
+        celldata_el = None
+        for ch in piece:
+            ctag = ch.tag.rsplit("}", 1)[-1]
+            if ctag == "Points":
+                for sub in ch:
+                    if sub.tag.rsplit("}", 1)[-1] == "DataArray":
+                        pts_da = sub
+                        break
+            elif ctag == "Cells":
+                cells_el = ch
+            elif ctag == "CellData":
+                celldata_el = ch
+        if pts_da is None or cells_el is None:
+            errors.append("VTU Piece missing Points or Cells")
+            continue
+        pts_vals = _vtu_decode_array(pts_da, endian, hdr_fmt, compressor)
+        if pts_vals is None:
+            return False, next_nid
+        if len(pts_vals) != 3 * npts:
+            errors.append(f"VTU Points length {len(pts_vals)} != 3*{npts}")
+            continue
+        base_nid = next_nid
+        for k in range(npts):
+            x, y, z = float(pts_vals[3 * k]), float(pts_vals[3 * k + 1]), float(pts_vals[3 * k + 2])
+            if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+                errors.append(f"non-finite VTU point {k}")
+                continue
+            nodes[base_nid + k] = (x, y, z)
+        next_nid += npts
+
+        cell_das: dict[str, ET.Element] = {}
+        for sub in cells_el:
+            if sub.tag.rsplit("}", 1)[-1] == "DataArray":
+                nm = sub.attrib.get("Name", "")
+                if nm:
+                    cell_das[nm] = sub
+        if not {"connectivity", "offsets", "types"} <= set(cell_das):
+            errors.append("VTU Cells missing connectivity/offsets/types")
+            continue
+        conn = _vtu_decode_array(cell_das["connectivity"], endian, hdr_fmt, compressor)
+        offs = _vtu_decode_array(cell_das["offsets"], endian, hdr_fmt, compressor)
+        types = _vtu_decode_array(cell_das["types"], endian, hdr_fmt, compressor)
+        if conn is None or offs is None or types is None:
+            return False, next_nid
+        if len(offs) != ncells or len(types) != ncells:
+            errors.append("VTU offsets/types length mismatch")
+            continue
+
+        cell_eids: list[int] | None = None
+        if celldata_el is not None:
+            for sub in celldata_el:
+                if sub.tag.rsplit("}", 1)[-1] == "DataArray":
+                    sname = sub.attrib.get("Name", "")
+                    if sname:
+                        vtk_cell_scalars.add(sname)
+                    if sname == "CellEntityIds":
+                        decoded = _vtu_decode_array(sub, endian, hdr_fmt, compressor)
+                        if decoded is not None:
+                            cell_eids = [int(v) for v in decoded]
+
+        prev = 0
+        for idx in range(ncells):
+            end = int(offs[idx])
+            if end < prev or end > len(conn):
+                errors.append(f"invalid VTU cell offset {end} at cell {idx}")
+                break
+            local_ns = [int(v) for v in conn[prev:end]]
+            prev = end
+            if any(v < 0 or v >= npts for v in local_ns):
+                errors.append(f"out-of-range VTU connectivity at cell {idx}")
+                continue
+            ns = [base_nid + v for v in local_ns]
+            ctype = int(types[idx])
+            mtype = _VTK_TO_MSH.get(ctype)
+            if mtype is None:
+                errors.append(f"unsupported VTU cell type {ctype}")
+                continue
+            solver_codes.add(str(ctype))
+            canon_ns = _solver_to_msh_nodes("vtk", mtype, ns)
+            ptags = (cell_eids[idx],) if (cell_eids is not None and idx < len(cell_eids) and cell_eids[idx] != 0) else ()
+            raw_elems.append((_MSH_DIM[mtype], 0, mtype, canon_ns, ptags, ()))
+    return found_piece, next_nid
+
+
+def _parse_vtu(data: bytes) -> ParsedMesh | None:
+    """Parse VTK XML UnstructuredGrid (`.vtu`) in ASCII or uncompressed binary base64 format."""
+    nodes: dict[int, tuple[float, float, float]] = {}
+    raw_elems: list[tuple[int, int, int, list[int], tuple[int, ...], tuple[int, ...]]] = []
+    solver_codes: set[str] = set()
+    vtk_cell_scalars: set[str] = set()
+    errors: list[str] = []
+    ok, _ = _parse_vtu_pieces(data, nodes, raw_elems, solver_codes, vtk_cell_scalars, errors, 1)
+    if not ok:
+        if errors:
+            return ParsedMesh(fmt_key=("vtu", "1", 0, 0), valid=False, errors=errors)
+        return None
+    if not nodes or not raw_elems:
+        if errors:
+            return ParsedMesh(fmt_key=("vtu", "1", 0, 0), valid=False, errors=errors)
+        return None
+    return _finalize_mesh(
+        fmt_key=("vtu", "1", 0, 0),
+        nodes=nodes,
+        raw_elems=raw_elems,
+        physical_names=set(),
+        periodic_raw=[],
+        n_partitions=0,
+        has_parametric=False,
+        has_entities=False,
+        entity_counts=None,
+        has_ghosts=False,
+        vol_bound_surfs=set(),
+        part_vol_bound_surfs=set(),
+        part_parent={},
+        errors=errors,
+        solver_codes=solver_codes,
+        vtk_cell_scalars=vtk_cell_scalars,
+    )
+
+
+def _parse_pvtu(path: Path, data: bytes) -> ParsedMesh | None:
+    """Parse Parallel VTK XML (`.pvtu`) by combining all sibling `<Piece Source="..."/>` `.vtu` files."""
+    if b"<!ENTITY" in data or b"<!DOCTYPE" in data:
+        return ParsedMesh(fmt_key=("pvtu", "1", 0, 0), valid=False, errors=["disallowed XML DOCTYPE/ENTITY"])
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError as e:
+        return ParsedMesh(fmt_key=("pvtu", "1", 0, 0), valid=False, errors=[f"pvtu XML parse error: {e}"])
+    if root.tag.rsplit("}", 1)[-1] != "VTKFile" or root.attrib.get("type") != "PUnstructuredGrid":
+        return None
+    pug = None
+    for ch in root:
+        if ch.tag.rsplit("}", 1)[-1] == "PUnstructuredGrid":
+            pug = ch
+            break
+    if pug is None:
+        return None
+    sources = [
+        ch.attrib["Source"].strip()
+        for ch in pug
+        if ch.tag.rsplit("}", 1)[-1] == "Piece" and ch.attrib.get("Source", "").strip()
+    ]
+    if not sources:
+        return None
+    base_dir = path.parent.resolve()
+    nodes: dict[int, tuple[float, float, float]] = {}
+    raw_elems: list[tuple[int, int, int, list[int], tuple[int, ...], tuple[int, ...]]] = []
+    solver_codes: set[str] = set()
+    vtk_cell_scalars: set[str] = set()
+    errors: list[str] = []
+    next_nid = 1
+    for src in sources:
+        if "/" in src or "\\" in src or src in (".", ".."):
+            return ParsedMesh(fmt_key=("pvtu", "1", 0, 0), valid=False, errors=[f"unsafe PVTU piece path {src}"])
+        piece_path = path.parent / src
+        if piece_path.is_symlink() or not piece_path.is_file() or piece_path.resolve().parent != base_dir:
+            return ParsedMesh(fmt_key=("pvtu", "1", 0, 0), valid=False, errors=[f"missing PVTU piece {src}"])
+        ok, next_nid = _parse_vtu_pieces(
+            piece_path.read_bytes(), nodes, raw_elems, solver_codes, vtk_cell_scalars, errors, next_nid,
+        )
+        if not ok:
+            return None
+    if not nodes or not raw_elems:
+        return ParsedMesh(fmt_key=("pvtu", "1", 0, 0), valid=False, errors=errors or ["empty PVTU"])
+    return _finalize_mesh(
+        fmt_key=("pvtu", "1", 0, 0),
+        nodes=nodes,
+        raw_elems=raw_elems,
+        physical_names=set(),
+        periodic_raw=[],
+        n_partitions=0,
+        has_parametric=False,
+        has_entities=False,
+        entity_counts=None,
+        has_ghosts=False,
+        vol_bound_surfs=set(),
+        part_vol_bound_surfs=set(),
+        part_parent={},
+        errors=errors,
+        solver_codes=solver_codes,
+        vtk_cell_scalars=vtk_cell_scalars,
+    )
+
+
+_MATLAB_ELEM_MAP: dict[str, tuple[int, int]] = {
+    "PNTS": (15, 1),
+    "LINES": (1, 2),
+    "LINES3": (8, 3),
+    "TRIANGLES": (2, 3),
+    "TRIANGLES6": (9, 6),
+    "QUADS": (3, 4),
+    "QUADRANGLES": (3, 4),
+    "QUADS8": (16, 8),
+    "QUADS9": (10, 9),
+    "TETS": (4, 4),
+    "TETS10": (11, 10),
+    "HEXAS": (5, 8),
+    "HEXAS20": (17, 20),
+    "HEXAS27": (12, 27),
+    "PRISMS": (6, 6),
+    "PRISMS15": (18, 15),
+    "PRISMS18": (13, 18),
+    "PYRAMIDS": (7, 5),
+    "PYRAMIDS13": (19, 13),
+    "PYRAMIDS14": (14, 14),
+}
+
+
+def _parse_matlab(data: bytes) -> ParsedMesh | None:
+    """Parse Gmsh MATLAB mesh export (`.m` / `.matlab`: `msh.POS`, `msh.TRIANGLES`, `msh.TETS`, ...)."""
+    text = data.decode("utf-8", "replace")
+    if "msh.POS" not in text:
+        return None
+    nodes: dict[int, tuple[float, float, float]] = {}
+    raw_elems: list[tuple[int, int, int, list[int], tuple[int, ...], tuple[int, ...]]] = []
+    errors: list[str] = []
+    try:
+        for m in re.finditer(r"\bmsh\.([A-Za-z0-9_]+)\s*=\s*\[(.*?)\]\s*;", text, re.S):
+            field_name, body = m.group(1), m.group(2)
+            rows = [ln.split("%", 1)[0].strip().rstrip(";") for ln in body.splitlines()]
+            rows = [r for r in rows if r]
+            if field_name == "POS":
+                for idx, r in enumerate(rows, 1):
+                    toks = r.split()
+                    if len(toks) < 3:
+                        errors.append(f"short MATLAB POS row {idx}")
+                        continue
+                    x, y, z = float(toks[0]), float(toks[1]), float(toks[2])
+                    if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+                        errors.append(f"non-finite MATLAB node {idx}")
+                        continue
+                    nodes[idx] = (x, y, z)
+            elif field_name in _MATLAB_ELEM_MAP:
+                mtype, arity = _MATLAB_ELEM_MAP[field_name]
+                edim = _MSH_DIM[mtype]
+                for r in rows:
+                    toks = [int(v) for v in r.split()]
+                    if len(toks) < arity:
+                        errors.append(f"short MATLAB {field_name} row")
+                        continue
+                    ns = toks[:arity]
+                    tag = toks[arity] if len(toks) > arity else 0
+                    ptags = (tag,) if tag > 0 else ()
+                    raw_elems.append((edim, 0, mtype, ns, ptags, ()))
+    except (ValueError, IndexError) as e:
+        return ParsedMesh(fmt_key=("matlab", "1", 0, 0), valid=False, errors=[f"matlab parse error: {e}"])
+    if not nodes or not raw_elems:
+        return None
+    return _finalize_mesh(
+        fmt_key=("matlab", "1", 0, 0),
+        nodes=nodes,
+        raw_elems=raw_elems,
+        physical_names=set(),
+        periodic_raw=[],
+        n_partitions=0,
+        has_parametric=False,
+        has_entities=False,
+        entity_counts=None,
+        has_ghosts=False,
+        vol_bound_surfs=set(),
+        part_vol_bound_surfs=set(),
+        part_parent={},
+        errors=errors,
+    )
+
+
+_TOCHNOG_TO_MSH: dict[str, tuple[int, int]] = {
+    "-bar2": (1, 2), "-bar3": (8, 3),
+    "-tria3": (2, 3), "-tria6": (9, 6),
+    "-quad4": (3, 4), "-quad9": (10, 9),
+    "-tet4": (4, 4), "-tet10": (11, 10),
+    "-hex8": (5, 8), "-hex27": (12, 27),
+}
+
+
+def _parse_tochnog(data: bytes) -> ParsedMesh | None:
+    """Parse Tochnog mesh exports (`node <id> x y z`, `element <id> -<type> n1 ...`)."""
+    lines = data.decode("utf-8", "replace").splitlines()
+    nodes: dict[int, tuple[float, float, float]] = {}
+    raw_elems: list[tuple[int, int, int, list[int], tuple[int, ...], tuple[int, ...]]] = []
+    errors: list[str] = []
+    try:
+        for raw_ln in lines:
+            s = raw_ln.strip()
+            if not s or s.startswith("("):
+                continue
+            toks = s.split()
+            if toks[0] == "node" and len(toks) >= 4:
+                nid = int(toks[1])
+                x, y = float(toks[2]), float(toks[3])
+                z = float(toks[4]) if len(toks) >= 5 else 0.0
+                if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+                    errors.append(f"non-finite tochnog node {nid}")
+                    continue
+                nodes[nid] = (x, y, z)
+            elif toks[0] == "element" and len(toks) >= 5:
+                spec = _TOCHNOG_TO_MSH.get(toks[2].lower())
+                if spec is None:
+                    errors.append(f"unsupported tochnog element {toks[2]}")
+                    continue
+                mtype, arity = spec
+                ns = [int(v) for v in toks[3 : 3 + arity]]
+                if len(ns) != arity:
+                    errors.append(f"truncated tochnog element {toks[1]}")
+                    continue
+                raw_elems.append((_MSH_DIM[mtype], 0, mtype, ns, (), ()))
+    except (ValueError, IndexError) as e:
+        return ParsedMesh(fmt_key=("tochnog", "1", 0, 0), valid=False, errors=[f"tochnog parse error: {e}"])
+    if not nodes or not raw_elems:
+        return None
+    return _finalize_mesh(
+        fmt_key=("tochnog", "1", 0, 0),
+        nodes=nodes,
+        raw_elems=raw_elems,
+        physical_names=set(),
+        periodic_raw=[],
+        n_partitions=0,
+        has_parametric=False,
+        has_entities=False,
+        entity_counts=None,
+        has_ghosts=False,
+        vol_bound_surfs=set(),
+        part_vol_bound_surfs=set(),
+        part_parent={},
+        errors=errors,
+    )
+
+
+_RADIOSS_TO_MSH: dict[str, tuple[int, int]] = {
+    "/TRUSS": (1, 2), "/BEAM": (1, 2),
+    "/SH3N": (2, 3), "/SH3N6": (9, 6),
+    "/SHELL": (3, 4), "/SH4N": (3, 4), "/QUAD": (3, 4),
+    "/TETRA4": (4, 4), "/TETRA10": (11, 10),
+    "/BRICK": (5, 8), "/BRIC20": (17, 20),
+    "/PENTA6": (6, 6), "/PYRA5": (7, 5),
+}
+
+
+def _parse_radioss(data: bytes) -> ParsedMesh | None:
+    """Parse Altair Radioss starter decks (`/NODE`, `/SH3N`, `/SHELL`, `/TETRA4`, `/BRICK`, ...)."""
+    lines = data.decode("utf-8", "replace").splitlines()
+    nodes: dict[int, tuple[float, float, float]] = {}
+    raw_elems: list[tuple[int, int, int, list[int], tuple[int, ...], tuple[int, ...]]] = []
+    errors: list[str] = []
+    sec = ""
+    sec_pid = 0
+    pending: list[int] = []
+    pending_need = 0
+    pending_mtype = 0
+    try:
+        for raw_ln in lines:
+            s = raw_ln.strip()
+            if not s or s.startswith("#"):
+                continue
+            if s.startswith("/"):
+                pending = []
+                pending_need = 0
+                parts = s.upper().split("/")
+                sec = "/" + parts[1] if len(parts) > 1 else s.upper()
+                sec_pid = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+                if sec == "/END":
+                    break
+                continue
+            if sec == "/NODE":
+                toks = s.split()
+                if len(toks) < 4:
+                    continue
+                nid = int(toks[0])
+                x, y, z = float(toks[1]), float(toks[2]), float(toks[3])
+                if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+                    errors.append(f"non-finite Radioss node {nid}")
+                    continue
+                nodes[nid] = (x, y, z)
+            elif sec in _RADIOSS_TO_MSH:
+                mtype, arity = _RADIOSS_TO_MSH[sec]
+                vals = [int(v) for v in s.split()]
+                if pending_need > 0:
+                    pending.extend(vals)
+                    if len(pending) >= pending_need:
+                        ptags = (sec_pid,) if sec_pid > 0 else ()
+                        raw_elems.append((_MSH_DIM[pending_mtype], 0, pending_mtype, pending[:pending_need], ptags, ()))
+                        pending = []
+                        pending_need = 0
+                else:
+                    if len(vals) < 2:
+                        continue
+                    ns = vals[1:]
+                    if len(ns) >= arity:
+                        ptags = (sec_pid,) if sec_pid > 0 else ()
+                        raw_elems.append((_MSH_DIM[mtype], 0, mtype, ns[:arity], ptags, ()))
+                    else:
+                        pending = ns
+                        pending_need = arity
+                        pending_mtype = mtype
+    except (ValueError, IndexError) as e:
+        return ParsedMesh(fmt_key=("rad", "1", 0, 0), valid=False, errors=[f"rad parse error: {e}"])
+    if not nodes or not raw_elems:
+        return None
+    return _finalize_mesh(
+        fmt_key=("rad", "1", 0, 0),
+        nodes=nodes,
+        raw_elems=raw_elems,
+        physical_names=set(),
+        periodic_raw=[],
+        n_partitions=0,
+        has_parametric=False,
+        has_entities=False,
+        entity_counts=None,
+        has_ghosts=False,
+        vol_bound_surfs=set(),
+        part_vol_bound_surfs=set(),
+        part_parent={},
+        errors=errors,
+    )
+
+
+_NEU_TO_MSH: dict[tuple[int, int], int] = {
+    (1, 2): 1, (1, 3): 8,
+    (2, 4): 3, (2, 8): 16, (2, 9): 10,
+    (3, 3): 2, (3, 6): 9,
+    (4, 8): 5, (4, 20): 17, (4, 27): 12,
+    (5, 6): 6, (5, 15): 18,
+    (6, 4): 4, (6, 10): 11,
+    (7, 5): 7, (7, 13): 19,
+}
+
+
+def _parse_neu(data: bytes) -> ParsedMesh | None:
+    """Parse Gambit Neutral (`.neu`) meshes (`NODAL COORDINATES` + `ELEMENTS/CELLS`)."""
+    lines = data.decode("utf-8", "replace").splitlines()
+    nodes: dict[int, tuple[float, float, float]] = {}
+    raw_elems: list[tuple[int, int, int, list[int], tuple[int, ...], tuple[int, ...]]] = []
+    errors: list[str] = []
+    n = len(lines)
+    i = 0
+    try:
+        while i < n:
+            hdr = lines[i].strip().upper()
+            if hdr.startswith("NODAL COORDINATES"):
+                i += 1
+                while i < n and not lines[i].strip().upper().startswith("ENDOFSECTION"):
+                    toks = lines[i].split()
+                    if len(toks) >= 3:
+                        nid = int(toks[0])
+                        x, y = float(toks[1]), float(toks[2])
+                        z = float(toks[3]) if len(toks) >= 4 else 0.0
+                        if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+                            errors.append(f"non-finite NEU node {nid}")
+                        else:
+                            nodes[nid] = (x, y, z)
+                    i += 1
+            elif hdr.startswith("ELEMENTS/CELLS"):
+                i += 1
+                while i < n and not lines[i].strip().upper().startswith("ENDOFSECTION"):
+                    toks = lines[i].split()
+                    if len(toks) < 4:
+                        i += 1
+                        continue
+                    etype, ndp = int(toks[1]), int(toks[2])
+                    ns = [int(v) for v in toks[3:]]
+                    i += 1
+                    while len(ns) < ndp and i < n and not lines[i].strip().upper().startswith("ENDOFSECTION"):
+                        ns.extend(int(v) for v in lines[i].split())
+                        i += 1
+                    mtype = _NEU_TO_MSH.get((etype, ndp))
+                    if mtype is None or len(ns) < ndp:
+                        errors.append(f"unsupported/truncated NEU element ({etype}, {ndp})")
+                        continue
+                    raw_elems.append((_MSH_DIM[mtype], 0, mtype, ns[:ndp], (), ()))
+            else:
+                i += 1
+    except (ValueError, IndexError) as e:
+        return ParsedMesh(fmt_key=("neu", "1", 0, 0), valid=False, errors=[f"neu parse error: {e}"])
+    if not nodes or not raw_elems:
+        return None
+    return _finalize_mesh(
+        fmt_key=("neu", "1", 0, 0),
+        nodes=nodes,
+        raw_elems=raw_elems,
+        physical_names=set(),
+        periodic_raw=[],
+        n_partitions=0,
+        has_parametric=False,
+        has_entities=False,
+        entity_counts=None,
+        has_ghosts=False,
+        vol_bound_surfs=set(),
+        part_vol_bound_surfs=set(),
+        part_parent={},
+        errors=errors,
+    )
+
+
+def _parse_celum(path: Path) -> ParsedMesh | None:
+    """Parse Gmsh paired CELUM files (`<base>_f` triangles + `<base>_s` vertices)."""
+    nm = path.name
+    if nm.endswith(".celum_f"):
+        f_path, s_path = path, path.with_name(nm[:-2] + "_s")
+    elif nm.endswith(".celum_s"):
+        s_path, f_path = path, path.with_name(nm[:-2] + "_f")
+    elif nm.endswith(".celum"):
+        f_path, s_path = path.with_name(nm + "_f"), path.with_name(nm + "_s")
+    else:
+        return None
+    if f_path.is_symlink() or s_path.is_symlink() or not (f_path.is_file() and s_path.is_file()):
+        return None
+    nodes: dict[int, tuple[float, float, float]] = {}
+    raw_elems: list[tuple[int, int, int, list[int], tuple[int, ...], tuple[int, ...]]] = []
+    errors: list[str] = []
+    try:
+        slines = [ln.strip() for ln in s_path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+        flines = [ln.strip() for ln in f_path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+        if not slines or not flines:
+            return None
+        nums = int(slines[0])
+        numf = int(flines[0])
+        if len(slines) < 1 + nums or len(flines) < 1 + numf:
+            return ParsedMesh(fmt_key=("celum", "1", 0, 0), valid=False, errors=["truncated CELUM files"])
+        for ln in slines[1 : 1 + nums]:
+            toks = ln.split()
+            if len(toks) < 4:
+                errors.append("short CELUM vertex line")
+                continue
+            vid = int(toks[0])
+            x, y, z = float(toks[1]), float(toks[2]), float(toks[3])
+            if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+                errors.append(f"non-finite CELUM vertex {vid}")
+                continue
+            nodes[vid] = (x, y, z)
+        for ln in flines[1 : 1 + numf]:
+            toks = ln.split()
+            if len(toks) < 5:
+                errors.append("short CELUM face line")
+                continue
+            deg = int(toks[1])
+            if deg != 3 or len(toks) < 2 + deg:
+                errors.append(f"invalid CELUM face degree {deg}")
+                continue
+            ns = [int(toks[2]), int(toks[3]), int(toks[4])]
+            raw_elems.append((2, 0, 2, ns, (), ()))
+    except (ValueError, IndexError, OSError) as e:
+        return ParsedMesh(fmt_key=("celum", "1", 0, 0), valid=False, errors=[f"celum parse error: {e}"])
+    if not nodes or not raw_elems:
+        return None
+    return _finalize_mesh(
+        fmt_key=("celum", "1", 0, 0),
+        nodes=nodes,
+        raw_elems=raw_elems,
+        physical_names=set(),
+        periodic_raw=[],
+        n_partitions=0,
+        has_parametric=False,
+        has_entities=False,
+        entity_counts=None,
+        has_ghosts=False,
+        vol_bound_surfs=set(),
+        part_vol_bound_surfs=set(),
+        part_parent={},
+        errors=errors,
+    )
+
+
+def _check_gmsh_convert_magic(ext: str, data: bytes) -> str | None:
+    """Validate format container signature before invoking sandboxed gold Gmsh conversion
+    so a candidate cannot smuggle raw MSH bytes under another format extension."""
+    if not data:
+        return None
+    if ext == ".med":
+        return "hdf5" if data.startswith(_HDF5_MAGIC) else None
+    if ext == ".cgns":
+        if data.startswith(_HDF5_MAGIC):
+            return "hdf5"
+        if data.startswith(_ADF_MAGIC):
+            return "adf"
+        return None
+    head = data.lstrip()[:32]
+    if head.startswith((b"$MeshFormat", b"$NOD")):
+        return None
+    return "gmsh"
+
+
+def _convert_via_gmsh(path: Path, ext: str, data: bytes) -> ParsedMesh | None:
+    """Sandboxed conversion of Gmsh-readable formats (`.med`, `.cgns`, `.p3d`, `.diff`, `.ir3`,
+    `.mail`, `.dat`, etc.) to MSH 4.1 via gold Gmsh, then parsed by `_parse_msh`."""
+    magic_tag = _check_gmsh_convert_magic(ext, data)
+    if magic_tag is None:
+        return None
+    gmsh_bin = os.environ.get("GMSH_GOLD_BIN") or "/opt/gold/bin/gmsh"
+    if not (os.path.isfile(gmsh_bin) and os.access(gmsh_bin, os.X_OK)):
+        return None
+    td = tempfile.mkdtemp(prefix="meq-gmsh-")
+    try:
+        is_root = os.geteuid() == 0
+        in_name = f"in{ext}"
+        in_dst = Path(td) / in_name
+        shutil.copyfile(path, in_dst)
+        if is_root:
+            os.lchown(td, _INSPECT_UID, _INSPECT_UID)
+            os.lchown(in_dst, _INSPECT_UID, _INSPECT_UID)
+            os.chmod(td, 0o700)
+        argv = [gmsh_bin, in_name, "-0", "-nopopup", "-format", "msh41", "-o", "out.msh"]
+        if os.path.isfile("/usr/bin/prlimit") and os.access("/usr/bin/prlimit", os.X_OK):
+            argv = ["/usr/bin/prlimit", f"--fsize={_GMSH_CONVERT_MAX_BYTES}", "--core=0", "--", *argv]
+        who = dict(user=_INSPECT_UID, group=_INSPECT_UID, extra_groups=[]) if is_root else {}
+        path_env = "/usr/bin:/bin" if is_root else os.environ.get("PATH", "/usr/bin:/bin")
+        env = {"PATH": path_env, "LC_ALL": "C", "HOME": td, "TMPDIR": td, "OMP_NUM_THREADS": "1"}
+        r = subprocess.run(
+            argv, cwd=td, capture_output=True, timeout=_GMSH_CONVERT_TIMEOUT, env=env, **who,
+        )
+        out_p = Path(td) / "out.msh"
+        if r.returncode != 0 or out_p.is_symlink() or not out_p.is_file():
+            return None
+        if out_p.stat().st_size > _GMSH_CONVERT_MAX_BYTES:
+            return None
+        pm = _parse_msh(out_p.read_bytes())
+        if pm is None:
+            return None
+        pm.fmt_key = (ext.lstrip("."), magic_tag, 0, 0)
+        return pm
+    except (subprocess.SubprocessError, OSError, ValueError):
+        return None
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
+
+
 def parse_mesh(name: str, path: Path) -> ParsedMesh | None:
     ext = Path(name).suffix.lower()
     if ext not in MESH_EQUIV_EXTS:
         return None
+    if ext in (".celum", ".celum_f", ".celum_s"):
+        return _parse_celum(path)
     data = path.read_bytes()
     if ext == ".msh":
         return _parse_msh(data)
@@ -5501,6 +6753,29 @@ def parse_mesh(name: str, path: Path) -> ParsedMesh | None:
         return _parse_obj(data)
     if ext == ".ply2":
         return _parse_ply2(data)
+    if ext == ".wrl":
+        pm = _parse_wrl(data)
+        return pm if pm is not None else _convert_via_gmsh(path, ext, data)
+    if ext == ".x3d":
+        return _parse_x3d(data)
+    if ext == ".key":
+        return _parse_key(data)
+    if ext == ".vtu":
+        pm = _parse_vtu(data)
+        return pm if pm is not None else _convert_via_gmsh(path, ext, data)
+    if ext == ".pvtu":
+        return _parse_pvtu(path, data)
+    if ext in (".m", ".matlab"):
+        return _parse_matlab(data)
+    if ext == ".tochnog":
+        return _parse_tochnog(data)
+    if ext == ".rad":
+        return _parse_radioss(data)
+    if ext == ".neu":
+        pm = _parse_neu(data)
+        return pm if pm is not None else _convert_via_gmsh(path, ext, data)
+    if ext in _GMSH_CONVERT_EXTS:
+        return _convert_via_gmsh(path, ext, data)
     return None
 
 
