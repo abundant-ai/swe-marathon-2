@@ -1,0 +1,7 @@
+config:
+  edition: 3
+
+streams:
+  council_assets:
+    auto_subscribe: true
+    query: SELECT * FROM "%".assets WHERE assets.schema() = auth.parameter('council')

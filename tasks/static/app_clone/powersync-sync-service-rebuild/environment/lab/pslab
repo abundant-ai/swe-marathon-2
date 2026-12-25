@@ -1,0 +1,66 @@
+#!/usr/bin/python3 -I
+"""pslab: run PowerSync Service 1.29.1 on your own inputs, within the project's fixed quota.
+
+  pslab validate SCHEMA.sql SYNC.yaml   the service's answer to POST /api/admin/v1/validate for
+                                        SYNC.yaml, against a database holding SCHEMA.sql
+  pslab run SESSION.json                a recorded session: every line each connection received
+  pslab allowance                       what is left of the allowance
+
+Answers are printed as JSON on standard output. See /app/docs/LAB.md.
+"""
+
+import json
+import socket
+import sys
+
+SOCK = "/run/pslab/sock"
+
+
+def call(req):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.connect(SOCK)
+    except OSError as e:
+        sys.stderr.write("pslab: the lab is not reachable ({})\n".format(e.strerror or e))
+        sys.exit(3)
+    s.sendall(json.dumps(req, ensure_ascii=False).encode("utf-8") + b"\n")
+    chunks = []
+    while True:
+        b = s.recv(1 << 20)
+        if not b:
+            break
+        chunks.append(b)
+    s.close()
+    try:
+        return json.loads(b"".join(chunks).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        sys.stderr.write("pslab: the lab closed the connection without an answer\n")
+        sys.exit(3)
+
+
+def read(path):
+    with open(path, encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+def main(argv):
+    if len(argv) == 3 and argv[0] == "validate":
+        ans = call({"call": "validate", "schema": read(argv[1]), "config": read(argv[2])})
+    elif len(argv) == 2 and argv[0] == "run":
+        try:
+            episode = json.loads(read(argv[1]))
+        except ValueError as e:
+            sys.stderr.write("pslab: {} is not JSON: {}\n".format(argv[1], e))
+            return 2
+        ans = call({"call": "run", "episode": episode})
+    elif argv == ["allowance"]:
+        ans = call({"call": "allowance"})
+    else:
+        sys.stderr.write(__doc__)
+        return 2
+    sys.stdout.write(json.dumps(ans, ensure_ascii=False, indent=1) + "\n")
+    return 0 if ans.get("ok") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

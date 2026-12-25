@@ -1,0 +1,12 @@
+config:
+  edition: 3
+
+streams:
+  marking:
+    with:
+      my_classes: SELECT class_id FROM class_teachers WHERE teacher = auth.user_id()
+      my_assignments: SELECT id FROM assignments WHERE class_id IN my_classes
+    query: |
+      SELECT * FROM submissions
+      WHERE assignment_id = subscription.parameter('assignment')
+        AND assignment_id IN my_assignments

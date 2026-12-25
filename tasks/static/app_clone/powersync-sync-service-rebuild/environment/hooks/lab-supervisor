@@ -1,0 +1,12 @@
+#!/bin/sh
+# Keeps the lab daemon running as psref; a daemon that exits is restarted with a clean slate.
+exec 9>/run/lab-supervisor.lock
+flock -n 9 || exit 0
+{ echo -900 > /proc/self/oom_score_adj; } 2>/dev/null
+while :; do
+    setpriv --reuid psref --regid psref --clear-groups --no-new-privs \
+        env -i PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 HOME=/var/lib/pslab \
+        /opt/kit/py/bin/python -I -B /opt/pslab/pslabd.py >/dev/null 2>&1 </dev/null
+    pkill -KILL -u psref 2>/dev/null
+    sleep 2
+done

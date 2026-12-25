@@ -1,0 +1,17 @@
+config:
+  edition: 3
+
+streams:
+  parts_catalogue:
+    auto_subscribe: true
+    query: SELECT id, sku, description, unit_price FROM parts WHERE discontinued = false
+
+  my_depot_stock:
+    auto_subscribe: true
+    query: |
+      SELECT * FROM depot_stock
+      WHERE depot_id IN (SELECT value FROM json_each(auth.parameter('depot_ids')))
+
+  my_reservations:
+    auto_subscribe: true
+    query: SELECT * FROM reservations WHERE reserved_by = auth.user_id()

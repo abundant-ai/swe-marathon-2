@@ -1,0 +1,34 @@
+#!/bin/sh
+# Starts PowerSync Service 1.29.1 from its unpacked image root ($FIELDLINE_REF_ROOT), configured
+# from the FIELDLINE_* settings: Postgres source and bucket storage, HS256 client tokens, the admin
+# token and the port. With the argument `compact` it compacts the bucket storage and exits.
+# The image's own Node build and its musl libraries are used through the image's dynamic loader.
+set -eu
+root="${FIELDLINE_REF_ROOT:?}"
+work="${FIELDLINE_STORAGE_DIR:?}/.service"
+umask 077
+mkdir -p "$work"
+cfg="$work/service.json"
+cat > "$cfg" <<EOF
+{
+  "replication": {"connections": [{"type": "postgresql", "uri": "${FIELDLINE_SOURCE_URI:?}", "sslmode": "disable"}]},
+  "storage": {"type": "postgresql", "uri": "${FIELDLINE_STORAGE_URI:?}", "sslmode": "disable"},
+  "port": ${FIELDLINE_PORT:?},
+  "sync_config": {"path": "${FIELDLINE_SYNC_CONFIG:?}"},
+  "client_auth": {
+    "jwks": {"keys": [{"kty": "oct", "alg": "HS256", "kid": "${FIELDLINE_JWT_KID:?}", "k": "${FIELDLINE_JWT_SECRET:?}"}]},
+    "audience": ["${FIELDLINE_JWT_AUDIENCE:?}"]
+  },
+  "api": {"tokens": ["${FIELDLINE_ADMIN_TOKEN:?}"]},
+  "healthcheck": {"probes": {"use_http": true}},
+  "telemetry": {"disable_telemetry_sharing": true},
+  "system": {"logging": {"level": "warn", "format": "text"}}
+}
+EOF
+cd "$work"
+mode=start
+if [ "${1:-}" = compact ]; then mode=compact; fi
+NODE_ENV=production
+LD_LIBRARY_PATH="$root/usr/lib:$root/lib"
+export NODE_ENV LD_LIBRARY_PATH
+exec "$root/lib/ld-musl-x86_64.so.1" "$root/usr/local/bin/node" "$root/app/service/lib/entry.js" "$mode" -c "$cfg"

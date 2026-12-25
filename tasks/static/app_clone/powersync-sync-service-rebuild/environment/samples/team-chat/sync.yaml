@@ -1,0 +1,12 @@
+config:
+  edition: 3
+  timestamp_max_precision: milliseconds
+
+streams:
+  my_channels:
+    auto_subscribe: true
+    priority: 0
+    query: SELECT c.* FROM channels AS c JOIN channel_members AS m ON m.channel_id = c.id WHERE m.member = auth.user_id()
+
+  channel_messages:
+    query: 'SELECT * FROM messages WHERE channel_id = subscription.parameter(''channel'') AND channel_id IN (SELECT channel_id FROM channel_members WHERE member = auth.user_id())'

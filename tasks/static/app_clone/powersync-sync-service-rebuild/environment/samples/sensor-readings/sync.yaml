@@ -1,0 +1,12 @@
+config:
+  edition: 3
+  fixed_booleans_in_json: true
+
+streams:
+  my_stations:
+    auto_subscribe: true
+    query: SELECT * FROM stations WHERE id IN (SELECT station_id FROM station_techs WHERE tech = auth.user_id())
+  station_readings:
+    auto_subscribe: true
+    priority: 2
+    query: SELECT * FROM readings WHERE station_id IN (SELECT station_id FROM station_techs WHERE tech = auth.user_id())

@@ -1,0 +1,33 @@
+{
+ "identities": {
+  "ana": {
+   "sub": "ana",
+   "claims": {}
+  }
+ },
+ "timeline": [
+  {
+   "op": "connect",
+   "conn": "laptop",
+   "identity": "ana",
+   "client_id": "depot-3",
+   "streams": {
+    "include_defaults": true,
+    "subscriptions": []
+   }
+  },
+  {
+   "op": "barrier"
+  },
+  {
+   "op": "sql",
+   "statements": [
+    "UPDATE stations SET online = false, settings = '{\"auto\": false}' WHERE id = 'st1'",
+    "INSERT INTO readings VALUES ('rd3', 'st1', 'Infinity', 12.5, ARRAY[true], '2026-11-20 05:10:00+00')"
+   ]
+  },
+  {
+   "op": "barrier"
+  }
+ ]
+}

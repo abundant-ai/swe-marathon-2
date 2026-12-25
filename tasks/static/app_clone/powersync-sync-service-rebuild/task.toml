@@ -1,0 +1,62 @@
+schema_version = "1.4"
+artifacts = ["/app/fieldline", "/var/lib/fsmaint/out"]
+
+[task]
+name = "abundant/swe-m2_software-engineering_powersync-sync-service-rebuild"
+description = "Write, clean-room, a replacement for PowerSync Service 1.29.1 (Sync Streams, edition 3, Postgres source) that installed offline-first apps and config tooling keep using unchanged, from its documentation and a metered lab that runs the original."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+keywords = ["sync-engine", "logical-replication", "postgres", "offline-first", "protocol-compatibility", "config-compiler", "clean-room"]
+
+[metadata]
+reward_type = "continuous"
+difficulty = "hard"
+category = "app-cloning"
+domain = "software-engineering"
+field = "distributed-systems"
+subfield = "database-replication-and-client-sync"
+tags = ["sync-engine", "logical-replication", "postgres", "offline-first", "protocol-compatibility", "config-compiler", "clean-room"]
+expert_time_estimate_hours = 120
+difficulty_explanation = "Fieldline must match PowerSync Service 1.29.1 exactly where installed clients and tooling observe it. Most of the reward sits on one coupled compiler: for configs of up to 40 streams carrying several near-miss mistakes each, the verdict, every diagnostic's level, UTF-16 offsets and wording, and the table listing must equal PowerSync's, although the YAML and SQL parsers PowerSync's diagnostics come from are not installed and the original can only be observed through a lab with a fixed query and session quota. The rest needs a working logical-replication service: per-user bucket assignment under JWT claims and subscriptions with hundreds of parameter values, exact per-bucket operation streams with checksums, priorities, write-checkpoint acknowledgement and compaction, type conversion per Postgres type family, consistency of installed clients through concurrent sessions, and a stated scale target of a million rows and 150 concurrent users."
+solution_explanation = "The reference solution installs PowerSync Service 1.29.1 itself (Apache-2.0, the published image's Node build and its own musl loader) as /app/fieldline, with a start.sh that writes the service's configuration from the FIELDLINE_* settings; it trims files the service never loads and checks once that the installed copy starts and validates a config."
+verification_explanation = "A separate machine runs the delivered start.sh under unprivileged accounts against fresh Postgres 17 databases and compares what it serves with expected results recorded from PowerSync 1.29.1 on private cases: validation answers for 1,200 generated configs over 40 schemas (verdict with offsets and table listing 34%, wording 7%), each identity's buckets after connecting (21%), client states through concurrent sessions against the per-step states PowerSync reached (8%), canonical operation streams between barriers (16%), typed values per Postgres type family (9%), and two scale targets (5%). Bucket names, op_ids, subkeys and line chunking are canonicalised; everything else is compared exactly. The reward is the weighted mean of the family fractions over fixed denominators."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[[agent.setup_begin]]
+command = "/usr/local/sbin/start-lab"
+timeout_sec = 300
+
+[[agent.setup_complete]]
+command = "/usr/local/sbin/start-lab"
+timeout_sec = 300
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 5400
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 9000
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/sbin/fsmaint-sweep"
+user = "root"
+timeout_sec = 600
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 1800
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0

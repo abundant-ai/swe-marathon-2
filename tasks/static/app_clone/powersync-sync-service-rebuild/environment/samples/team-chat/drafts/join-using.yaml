@@ -1,0 +1,7 @@
+config:
+  edition: 3
+  timestamp_max_precision: milliseconds
+
+streams:
+  channel_messages:
+    query: 'SELECT messages.* FROM messages JOIN channel_members USING (channel_id) WHERE channel_members.member = auth.user_id() AND messages.channel_id = subscription.parameter(''channel'')'
