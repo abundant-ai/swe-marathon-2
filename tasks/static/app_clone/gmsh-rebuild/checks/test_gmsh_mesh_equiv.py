@@ -1823,6 +1823,107 @@ def test_v6_final_aud007_obj_and_ply2_equivalence(tmp_path):
     assert not mesh_equiv.mesh_equivalent("out.obj", tmp_path / "fwd.obj", p_obj_grp)
 
 
+def _make_grade_case_fixture(
+    root: Path,
+    family: str,
+    name: str,
+    gold_files: dict[str, bytes],
+    cand_files: dict[str, bytes],
+    *,
+    gold_b_files: dict[str, bytes] | None = None,
+    gold_c_files: dict[str, bytes] | None = None,
+    rc: str = "0",
+) -> Path:
+    case_dir = root / "cases" / family / name
+    case_dir.mkdir(parents=True, exist_ok=True)
+    case_id = f"{family}__{name}"
+    out = root / "out"
+    for phase, files in (
+        ("goldA", gold_files),
+        ("goldB", gold_b_files if gold_b_files is not None else gold_files),
+        ("goldC", gold_c_files if gold_c_files is not None else gold_files),
+        ("cand", cand_files),
+    ):
+        pdir = out / phase / case_id
+        (pdir / "files").mkdir(parents=True, exist_ok=True)
+        (pdir / "rc").write_text(rc)
+        (pdir / "time").write_text("0.1")
+        (pdir / "log").write_bytes(b"")
+        for fname, data in files.items():
+            (pdir / "files" / fname).write_bytes(data)
+    return case_dir
+
+
+def test_grade_deduplicates_identical_gold_outputs(tmp_path, monkeypatch):
+    """Identical goldA/goldB/goldC files are compared once, while distinct gold files are all tried."""
+    import grade
+
+    p22 = Path(__file__).resolve().parents[1] / "tests/verifier/harvest/features/io/mshread_sp_22a/in.msh"
+    gold_bytes = p22.read_bytes()
+    bad_cand = b"$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n0\n$EndNodes\n$Elements\n0\n$EndElements\n"
+
+    case_same = _make_grade_case_fixture(
+        tmp_path, "fmt", "msh_dedup_same",
+        {"out.msh": gold_bytes}, {"out.msh": bad_cand},
+    )
+    calls: list[Path] = []
+
+    def fake_mesh_equiv(_name: str, gp: Path, _cp: Path) -> bool:
+        calls.append(gp)
+        return False
+
+    monkeypatch.setattr(grade, "mesh_equivalent", fake_mesh_equiv)
+    excluded = {"cases": set(), "components": {}}
+    res_same = grade.grade_case(case_same, tmp_path / "out", excluded)
+    assert res_same["status"] == "graded"
+    assert res_same["score"] == 0.0
+    assert len(calls) == 1
+
+    # When goldB differs by a tiny numeric representation (still stable vs goldA via numbers_close),
+    # both distinct gold outputs are checked while identical goldC is still deduplicated.
+    alt_gold = gold_bytes.replace(b"\n2 0.1 ", b"\n2 0.10000000000001 ", 1)
+    assert alt_gold != gold_bytes
+    case_diff = _make_grade_case_fixture(
+        tmp_path, "fmt", "msh_dedup_diff",
+        {"out.msh": gold_bytes}, {"out.msh": bad_cand},
+        gold_b_files={"out.msh": alt_gold},
+        gold_c_files={"out.msh": gold_bytes},
+    )
+    calls.clear()
+    res_diff = grade.grade_case(case_diff, tmp_path / "out", excluded)
+    assert res_diff["status"] == "graded"
+    assert res_diff["score"] == 0.0
+    assert len(calls) == 2
+
+
+def test_grade_compare_timeout_guard():
+    """A hanging comparison trips SIGALRM and returns False cleanly without wedging grade.py."""
+    import signal
+    import time
+
+    import grade
+
+    prev = signal.getsignal(signal.SIGALRM)
+    assert grade._run_with_alarm(1, lambda: (time.sleep(3), True)[1]) is False
+    assert signal.getsignal(signal.SIGALRM) == prev
+    assert grade._run_with_alarm(5, lambda: True) is True
+
+
+def test_grade_all_cases_multiprocess_matches_serial(tmp_path):
+    """ProcessPoolExecutor grading produces identical results to serial grade_case()."""
+    import grade
+
+    c1 = _make_grade_case_fixture(tmp_path, "cli", "ok_case", {"out.txt": b"hello\n"}, {"out.txt": b"hello\n"})
+    c2 = _make_grade_case_fixture(tmp_path, "cli", "bad_case", {"out.txt": b"hello\n"}, {"out.txt": b"wrong\n"})
+    c3 = _make_grade_case_fixture(tmp_path, "cli", "excl_case", {"out.txt": b"hello\n"}, {"out.txt": b"wrong\n"})
+    todo = [c1, c2, c3]
+    excluded = {"cases": {"cli__excl_case"}, "components": {}}
+    serial = [grade.grade_case(c, tmp_path / "out", excluded) for c in todo]
+    parallel = grade._grade_all_cases(todo, tmp_path / "out", excluded, jobs=2)
+    assert parallel == serial
+
+
+
 
 
 

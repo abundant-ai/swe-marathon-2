@@ -28,6 +28,7 @@ Family share = mean case score; written to OUT/summary.json with per-case result
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import platform
@@ -43,7 +44,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -58,6 +59,7 @@ from mesh_equiv import (  # noqa: E402
 
 WORK, HOMES, CTRL = Path("/work"), Path("/tmp/case-homes"), Path("/tmp/gmsh-ctrl")
 GOLD_TIMEOUT = 300
+COMPARE_TIMEOUT = 120          # cap any single candidate file/mesh/image comparison (seconds)
 CRASH = {"124", "134", "137", "139", "-9", "-6", "-11"}
 MAX_UNSTABLE = 0.03            # more unstable components than this voids the grading
 MAX_UNSTABLE_NO_SETARCH = 0.15 # allowance when sandbox blocks setarch -R (ASLR across gold A/B/C)
@@ -82,6 +84,93 @@ _MAX_DIFF_BYTES = 256 * 1024
 
 class GradingError(Exception):
     pass
+
+
+class _CompareTimeout(Exception):
+    pass
+
+
+_WORKER_OUT: Path | None = None
+_WORKER_EXCLUDED: dict | None = None
+
+
+def _run_with_alarm(seconds: int, fn: Callable[[], bool]) -> bool:
+    """Run a comparison with a per-call SIGALRM guard (no-op off the main thread)."""
+    if (
+        seconds <= 0
+        or threading.current_thread() is not threading.main_thread()
+        or not hasattr(signal, "SIGALRM")
+    ):
+        return fn()
+
+    def _on_alarm(_signum: int, _frame: object) -> None:
+        raise _CompareTimeout
+
+    prev_handler = signal.signal(signal.SIGALRM, _on_alarm)
+    prev_alarm = signal.alarm(seconds)
+    try:
+        return fn()
+    except _CompareTimeout:
+        return False
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, prev_handler)
+        if prev_alarm > 0:
+            signal.alarm(prev_alarm)
+
+
+def _file_sha256(path: Path) -> bytes | None:
+    try:
+        h = hashlib.sha256()
+        with path.open("rb") as f:
+            while chunk := f.read(1024 * 1024):
+                h.update(chunk)
+        return h.digest()
+    except OSError:
+        return None
+
+
+def _unique_gold_paths(paths: list[Path]) -> list[Path]:
+    """Deduplicate byte-identical gold outputs (goldA/goldB/goldC) before slow comparisons."""
+    if len(paths) <= 1:
+        return list(paths)
+    unique: list[Path] = []
+    seen: set[bytes] = set()
+    for p in paths:
+        digest = _file_sha256(p)
+        if digest is None:
+            unique.append(p)
+        elif digest not in seen:
+            seen.add(digest)
+            unique.append(p)
+    return unique
+
+
+def _init_grade_worker(out: Path, excluded: dict) -> None:
+    global _WORKER_OUT, _WORKER_EXCLUDED
+    _WORKER_OUT = out
+    _WORKER_EXCLUDED = excluded
+
+
+def _grade_case_worker(c: Path) -> dict:
+    assert _WORKER_OUT is not None and _WORKER_EXCLUDED is not None
+    return grade_case(c, _WORKER_OUT, _WORKER_EXCLUDED)
+
+
+def _grade_all_cases(todo: list[Path], out: Path, excluded: dict, jobs: int) -> list[dict]:
+    """Grade all cases across worker processes (pure-Python comparisons are CPU/GIL-bound)."""
+    t0 = time.monotonic()
+    if jobs > 1 and len(todo) > 1:
+        with ProcessPoolExecutor(
+            max_workers=jobs,
+            initializer=_init_grade_worker,
+            initargs=(out, excluded),
+        ) as ex:
+            results = list(ex.map(_grade_case_worker, todo, chunksize=1))
+    else:
+        results = [grade_case(c, out, excluded) for c in todo]
+    print(f"grading: {len(todo)} cases in {time.monotonic() - t0:.0f} s", flush=True)
+    return results
 
 
 def _next_display() -> int:
@@ -703,7 +792,7 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
 
     def _cand_same(comp_name: str, gold_path: Path, cand_path: Path) -> bool:
         try:
-            return same_file(comp_name, gold_path, cand_path)
+            return _run_with_alarm(COMPARE_TIMEOUT, lambda: same_file(comp_name, gold_path, cand_path))
         except (ValueError, OverflowError, UnicodeError, OSError):
             return False
 
@@ -711,16 +800,30 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
         try:
             if gold_path.stat().st_size > NUMERIC_MAX or cand_path.stat().st_size > NUMERIC_MAX:
                 return False
-            return mesh_equivalent(comp_name, gold_path, cand_path)
+            return _run_with_alarm(COMPARE_TIMEOUT, lambda: mesh_equivalent(comp_name, gold_path, cand_path))
         except (ValueError, OverflowError, UnicodeError, OSError):
             return False
 
     def _cand_mesh_render(comp_name: str, gold_path: Path, cand_path: Path) -> bool:
         try:
-            return same_mesh_render_image(gold_path, cand_path, ext=Path(comp_name).suffix.lower())
+            ext = Path(comp_name).suffix.lower()
+            return _run_with_alarm(COMPARE_TIMEOUT, lambda: same_mesh_render_image(gold_path, cand_path, ext=ext))
         except (ValueError, OverflowError, UnicodeError, OSError):
             return False
 
+    def _cand_mesh_log(gold_path: Path, cand_path: Path) -> bool:
+        try:
+            return _run_with_alarm(
+                COMPARE_TIMEOUT,
+                lambda: mesh_gen_log_equivalent(
+                    gold_path, cand_path, mask,
+                    cand_mesh_counts=cand_mesh_counts, gold_mesh_counts=gold_mesh_counts,
+                ),
+            )
+        except (ValueError, OverflowError, UnicodeError, OSError):
+            return False
+
+    truncated = (s / "TRUNCATED").exists()
     for name in sorted(fa):
         if name in skip:
             continue
@@ -732,32 +835,26 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
             unstable.append(name)
             continue
         comps.append(name)
-        ok = name in fs and not (s / "TRUNCATED").exists() and (
-            _cand_same(name, fa[name], fs[name])
-            or _cand_same(name, fb[name], fs[name])
-            or (has_c and _cand_same(name, fc[name], fs[name]))
-        )
-        mesh_ok = ok and (
-            allows_mesh_equivalence(c, name, gold_log=gold_log_hint)
-            or allows_mesh_render_equivalence(c, name, gold_log=gold_log_hint)
-        )
-        if not ok and name in fs and not (s / "TRUNCATED").exists():
-            if allows_mesh_equivalence(c, name, gold_log=gold_log_hint):
-                ok = (
-                    _cand_mesh_equiv(name, fa[name], fs[name])
-                    or _cand_mesh_equiv(name, fb[name], fs[name])
-                    or (has_c and _cand_mesh_equiv(name, fc[name], fs[name]))
-                )
-                if ok:
-                    mesh_ok = True
-            elif allows_mesh_render_equivalence(c, name, gold_log=gold_log_hint):
-                ok = (
-                    _cand_mesh_render(name, fa[name], fs[name])
-                    or _cand_mesh_render(name, fb[name], fs[name])
-                    or (has_c and _cand_mesh_render(name, fc[name], fs[name]))
-                )
-                if ok:
-                    mesh_ok = True
+        ok = False
+        mesh_ok = False
+        if name in fs and not truncated:
+            gold_paths = _unique_gold_paths(
+                [fa[name], fb[name]] + ([fc[name]] if has_c else [])
+            )
+            ok = any(_cand_same(name, gp, fs[name]) for gp in gold_paths)
+            mesh_ok = ok and (
+                allows_mesh_equivalence(c, name, gold_log=gold_log_hint)
+                or allows_mesh_render_equivalence(c, name, gold_log=gold_log_hint)
+            )
+            if not ok:
+                if allows_mesh_equivalence(c, name, gold_log=gold_log_hint):
+                    ok = any(_cand_mesh_equiv(name, gp, fs[name]) for gp in gold_paths)
+                    if ok:
+                        mesh_ok = True
+                elif allows_mesh_render_equivalence(c, name, gold_log=gold_log_hint):
+                    ok = any(_cand_mesh_render(name, gp, fs[name]) for gp in gold_paths)
+                    if ok:
+                        mesh_ok = True
         if mesh_ok:
             has_eligible_mesh_comp = True
             if cand_mesh_counts is None and name in fs:
@@ -776,35 +873,16 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
                     pass
         if not ok:
             failed.append(name)
-    if has_eligible_mesh_comp and rs == ra == "0" and not (s / "TRUNCATED").exists():
+    if has_eligible_mesh_comp and rs == ra == "0" and not truncated:
         for log_name in ("<log>", "gmsh.log"):
-            if (
-                log_name in failed
-                and log_name in fa
-                and log_name in fs
-                and (
-                    mesh_gen_log_equivalent(
-                        fa[log_name], fs[log_name], mask,
-                        cand_mesh_counts=cand_mesh_counts, gold_mesh_counts=gold_mesh_counts,
-                    )
-                    or (
-                        log_name in fb
-                        and mesh_gen_log_equivalent(
-                            fb[log_name], fs[log_name], mask,
-                            cand_mesh_counts=cand_mesh_counts, gold_mesh_counts=gold_mesh_counts,
-                        )
-                    )
-                    or (
-                        has_c
-                        and log_name in fc
-                        and mesh_gen_log_equivalent(
-                            fc[log_name], fs[log_name], mask,
-                            cand_mesh_counts=cand_mesh_counts, gold_mesh_counts=gold_mesh_counts,
-                        )
-                    )
+            if log_name in failed and log_name in fa and log_name in fs:
+                log_golds = _unique_gold_paths(
+                    [fa[log_name]]
+                    + ([fb[log_name]] if log_name in fb else [])
+                    + ([fc[log_name]] if has_c and log_name in fc else [])
                 )
-            ):
-                failed.remove(log_name)
+                if any(_cand_mesh_log(gp, fs[log_name]) for gp in log_golds):
+                    failed.remove(log_name)
     # "The same files": a file only the submission wrote is a difference too. Each counts as one
     # failed component against the case's fixed number of components (those of the gold). Only
     # where all gold runs wrote the same set of files, so the set itself is stable.
@@ -928,8 +1006,7 @@ def main() -> int:
     finally:
         if nonet_script is not None:
             shutil.rmtree(nonet_script.parent, ignore_errors=True)
-    with ThreadPoolExecutor(a.jobs) as ex:
-        results = list(ex.map(lambda c: grade_case(c, a.out, excluded), todo))
+    results = _grade_all_cases(todo, a.out, excluded, a.jobs)
     graded = [r for r in results if r["status"] == "graded"]
     n_comp = sum(r["components"] for r in graded)
     n_unst = sum(len(r.get("unstable", [])) for r in results if r["status"] in ("graded", "no-output"))
