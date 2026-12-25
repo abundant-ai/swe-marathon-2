@@ -64,7 +64,10 @@ SUBMISSION_INSTALL = (
 
 
 def _install(roots: tuple[str, ...]):
-    alt = "|".join(re.escape(r) for r in roots)
+    expanded = list(roots)
+    if RECORDED_INSTALL in expanded and "/src/src" not in expanded:
+        expanded.append("/src/src")
+    alt = "|".join(re.escape(r) for r in expanded)
     return re.compile(rf"(?:{alt})\b(?:/[^\s\"']*)?")
 
 
@@ -194,6 +197,12 @@ def normalise(
             if _FRAME.match(line):
                 continue
             in_trace = False
+        if _is_from_line(line) and idx < n_lines and _IN_FILE.match(lines[idx]):
+            idx += 1
+            in_diagnostic = False
+            diag_is_fatal = False
+            diag_saw_blank = False
+            continue
         if _DIAG_HEADER.match(line):
             in_diagnostic = True
             diag_is_fatal = bool(_DIAG_FATAL.match(line))

@@ -3102,3 +3102,41 @@ def test_anti_exploit_disguised_payload_and_elf_binary_screening(
     (bad_build / ".reference-key").write_text("oracle-key\n")
     res_ref = test_build(ctx)
     assert res_ref.status == "passed", res_ref.explanation
+
+
+def test_normalise_strips_paired_from_in_file_without_foam_header() -> None:
+    """InfoInFunction / FatalErrorInFunction From+in_file pairs strip source paths even without a --> FOAM header."""
+    gold_info = (
+        "    From bool Foam::MeshedSurface<Face>::stitchFaces(Foam::scalar, bool) [with Face = Foam::face]\n"
+        "    in file /src/src/surfMesh/lnInclude/MeshedSurface.C at line 706\n"
+        "Renumbering all faces\n"
+    )
+    cand_info = (
+        "    From bool clean::stitchFaces(double, bool)\n"
+        "    in file /app/rebuild/openfoam/src/surfMesh/lnInclude/MeshedSurface.C at line 99\n"
+        "Renumbering all faces\n"
+    )
+    assert N.normalise(gold_info, install=(N.RECORDED_INSTALL,)) == [
+        "Renumbering all faces"
+    ]
+    assert N.normalise(cand_info, install=N.SUBMISSION_INSTALL) == [
+        "Renumbering all faces"
+    ]
+
+    gold_fatal = (
+        "    From const Type& Foam::objectRegistry::lookupObject(const Foam::word&, bool) const [with Type = Foam::volScalarField]\n"
+        "    in file /src/src/OpenFOAM/lnInclude/objectRegistryTemplates.C at line 627.\n"
+        "FOAM exiting\n"
+    )
+    cand_fatal = gold_fatal.replace(
+        "/src/src/OpenFOAM/lnInclude/objectRegistryTemplates.C at line 627.",
+        "/app/rebuild/openfoam/src/OpenFOAM/lnInclude/objectRegistryTemplates.C at line 627.",
+    )
+    assert N.normalise(gold_fatal, install=(N.RECORDED_INSTALL,)) == ["FOAM exiting"]
+    assert N.normalise(cand_fatal, install=N.SUBMISSION_INSTALL) == ["FOAM exiting"]
+
+    # Lone `in file ...` outside a From pair or diagnostic header remains preserved.
+    assert N.normalise("result\n    in file foo.C at line 10.\n") == [
+        "result",
+        "    in file foo.C at line 10.",
+    ]
