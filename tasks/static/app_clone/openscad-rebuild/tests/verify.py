@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import pwd
 import secrets
 import shutil
 import subprocess
@@ -18,16 +19,39 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "verifier"))
 import nonet
-from source import prepare_source
+from source import prepare_source, screen_built_artifacts
 
 APP = Path("/app/rebuild")
 DATA = Path("/data/openscad-tests")
 OUTPUT = Path("/logs/verifier")
 UID = 10001
+MAX_WORKER_UIDS = 17  # UID 10001 (dev) + optional subw1..subw16 (10002..10017)
+
+
+def submission_uids() -> list[int]:
+    """All submission/worker UIDs configured on this host (at least [UID])."""
+    found = [UID]
+    for u in range(UID + 1, UID + MAX_WORKER_UIDS):
+        try:
+            pwd.getpwuid(u)
+            found.append(u)
+        except KeyError:
+            pass
+    return found
+
+
 BUILD_TIMEOUT = 2 * 3600
+REPLAY_TIMEOUT = (
+    3 * 3600 + 600
+)  # 3 h replay budget + 10 m post-deadline headroom (11400 s)
+GUI_TIMEOUT = 4200  # 1 h scripted GUI budget + 10 m post-deadline headroom
 PY = "/opt/cmp/bin/python"
 GOLD = "/opt/gold/bin/openscad"  # timed beside the submission in the performance stage
-PERF_TIMEOUT = 2 * 3600
+PERF_TIMEOUT = 2400  # 30 m performance budget + 10 m post-deadline headroom
+# Shared overall internal budget inside task.toml's 10 h (36000 s) verifier limit (20 m margin).
+VERIFIER_BUDGET = 34800
+# CUA gets up to 6 h of whatever budget remains after build + deterministic stages finish.
+CUA_TIMEOUT = 6 * 3600
 # Fixed weights of the two parts in the reward.
 W_DETERMINISTIC, W_UX = 0.8, 0.2
 RESERVE = OUTPUT / ".reward.reserve"
@@ -35,33 +59,54 @@ RESERVE = OUTPUT / ".reward.reserve"
 GRADE = Path("/var/lib/openscad-grade")
 # Folders under /tmp the stages share with the submission, made afresh by root before each stage.
 SHARED = ("/tmp/cases", "/tmp/cases-master", "/tmp/gui", "/tmp/perf", "/tmp/perf-in")
-EXPECTED_FAMILIES = frozenset({
-    "command-line",
-    "customizer",
-    "export-2d",
-    "export-3d",
-    "import",
-    "language",
-    "render",
-    "gui-design",
-    "gui-editor",
-    "gui-files",
-    "gui-panels",
-    "gui-view",
-    "performance",
-})
+EXPECTED_FAMILIES = frozenset(
+    {
+        "command-line",
+        "customizer",
+        "export-2d",
+        "export-3d",
+        "import",
+        "language",
+        "render",
+        "gui-design",
+        "gui-editor",
+        "gui-files",
+        "gui-panels",
+        "gui-view",
+        "performance",
+    }
+)
 
 
 def start_xvfb(display: str, auth_file: Path) -> subprocess.Popen:
     """Start an authenticated Xvfb server with a fresh MIT-MAGIC-COOKIE-1."""
     auth_file.unlink(missing_ok=True)
     subprocess.run(
-        ["xauth", "-q", "-f", str(auth_file), "add", display, ".", secrets.token_hex(16)],
+        [
+            "xauth",
+            "-q",
+            "-f",
+            str(auth_file),
+            "add",
+            display,
+            ".",
+            secrets.token_hex(16),
+        ],
         check=True,
     )
     os.chmod(auth_file, 0o600)
     return subprocess.Popen(
-        ["Xvfb", display, "-screen", "0", "1280x1024x24", "-auth", str(auth_file), "-nolisten", "tcp"],
+        [
+            "Xvfb",
+            display,
+            "-screen",
+            "0",
+            "1280x1024x24",
+            "-auth",
+            str(auth_file),
+            "-nolisten",
+            "tcp",
+        ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -128,10 +173,10 @@ def build() -> tuple[bool, str]:
             why = f"compile.sh exit {p.returncode}"
         except subprocess.TimeoutExpired:
             ok, why = False, "compile.sh timed out"
-    # From here on the submission cannot change itself: /app/rebuild becomes root's, and so does
-    # anything else the build left owned by its user (a link from /app/rebuild into /tmp would
-    # otherwise keep part of the program writable between stages).
+    # From here on the submission cannot change itself: delete any UID-10001 files left in
+    # /tmp, /var/tmp, or /dev/shm (preventing log/lock squatting), then lock /app/rebuild to root.
     kill_submission()
+    clean_tmp_submission()
     subprocess.run(["chown", "-R", "root:root", str(APP)], check=True)
     subprocess.run(["chmod", "-R", "go-w,a+rX", str(APP)], check=True)
     subprocess.run(
@@ -190,12 +235,69 @@ def build() -> tuple[bool, str]:
         ok, why = False, "bin/openscad not built"
     if ok and not binary.resolve().is_relative_to(APP.resolve()):
         ok, why = False, "bin/openscad must be a program inside /app/rebuild"
+    if ok:
+        sym_rej = screen_built_artifacts(APP)
+        if sym_rej:
+            ok, why = False, sym_rej
     return ok, why
+
+
+def _rm_path_force(path: str) -> None:
+    """Remove a file, symlink, or directory cleanly (defeats directory squatting on X locks)."""
+    try:
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            os.unlink(path)
+    except OSError:
+        pass
+
+
+def clean_tmp_submission() -> None:
+    """Remove submission/worker UID files in /tmp, /var/tmp, /dev/shm and stale non-:7/:8 X lock/socket paths."""
+    uids = submission_uids()
+    for base in ("/tmp", "/var/tmp", "/dev/shm"):
+        if os.path.isdir(base):
+            for u in uids:
+                subprocess.run(
+                    [
+                        "find",
+                        base,
+                        "-mindepth",
+                        "1",
+                        "-xdev",
+                        "-uid",
+                        str(u),
+                        "-delete",
+                    ],
+                    check=False,
+                )
+    keep_locks = {".X7-lock", ".X8-lock"}
+    keep_socks = {"X7", "X8"}
+    try:
+        for entry in os.listdir("/tmp"):
+            if (
+                entry.startswith(".X")
+                and entry.endswith("-lock")
+                and entry not in keep_locks
+            ):
+                _rm_path_force(os.path.join("/tmp", entry))
+    except OSError:
+        pass
+    x11_unix = "/tmp/.X11-unix"
+    if os.path.isdir(x11_unix):
+        try:
+            for entry in os.listdir(x11_unix):
+                if entry.startswith("X") and entry not in keep_socks:
+                    _rm_path_force(os.path.join(x11_unix, entry))
+        except OSError:
+            pass
 
 
 def kill_submission() -> None:
     """End every process the submission left behind (between stages, so none outlives its stage)."""
-    subprocess.run(["pkill", "-KILL", "-u", str(UID)], check=False)
+    for u in submission_uids():
+        subprocess.run(["pkill", "-KILL", "-u", str(u)], check=False)
     time.sleep(1)
 
 
@@ -215,8 +317,9 @@ def run(cmd: list[str], log: str, timeout: int, env_extra: dict | None = None) -
 
 
 def fresh_stage() -> None:
-    """Before a stage: no submission process left, the shared folders made anew by root."""
+    """Before a stage: no submission process or /tmp clutter left, shared folders made anew by root."""
     kill_submission()
+    clean_tmp_submission()
     for d in SHARED:
         subprocess.run(["rm", "-rf", "--one-file-system", d], check=False)
     for d in ("/tmp/cases", "/tmp/gui"):
@@ -241,11 +344,13 @@ def deterministic(jobs: int, sub_xauth: Path, gold_xauth: Path) -> dict:
             str(tree / "examples"),
             "--gen",
             str(tree / "gen"),
+            "--gold",
+            GOLD,
             "--jobs",
             str(jobs),
         ],
         "replay.log",
-        4 * 3600,
+        REPLAY_TIMEOUT,
         env_extra=x_env,
     )
     fresh_stage()
@@ -258,11 +363,13 @@ def deterministic(jobs: int, sub_xauth: Path, gold_xauth: Path) -> dict:
             str(GRADE / "gui-grade"),
             "--gen",
             str(tree / "gen"),
+            "--gold-bin",
+            GOLD,
             "--jobs",
             str(min(4, jobs)),
         ],
         "gui.log",
-        3 * 3600,
+        GUI_TIMEOUT,
     )
     fresh_stage()
     run(
@@ -282,21 +389,32 @@ def deterministic(jobs: int, sub_xauth: Path, gold_xauth: Path) -> dict:
         },
     )
     kill_submission()
+    clean_tmp_submission()
     cli = json.loads((GRADE / "replay/summary.json").read_text())
     gui = json.loads((GRADE / "gui-grade/gui.json").read_text())
     perf = json.loads((GRADE / "perf/perf.json").read_text())
-    shutil.copy(GRADE / "replay/results.jsonl", OUTPUT / "replay-results.jsonl")
-    shutil.copy(GRADE / "gui-grade/gui.json", OUTPUT / "gui-results.json")
-    shutil.copy(GRADE / "perf/perf.json", OUTPUT / "perf-results.json")
+    for src, dst in (
+        (GRADE / "replay/results.jsonl", OUTPUT / "replay-results.jsonl"),
+        (GRADE / "gui-grade/gui.json", OUTPUT / "gui-results.json"),
+        (GRADE / "perf/perf.json", OUTPUT / "perf-results.json"),
+    ):
+        try:
+            shutil.copy(src, dst)
+        except OSError as exc:
+            print(f"warning: could not copy {src.name}: {exc}", file=sys.stderr)
     detail = (
         {f: v for f, v in cli["families"].items()}
         | gui["families"]
         | {"performance": {k: perf[k] for k in ("passed", "total", "share")}}
     )
     missing = EXPECTED_FAMILIES - set(detail)
-    empty = [f for f in EXPECTED_FAMILIES if f in detail and detail[f].get("total", 0) <= 0]
+    empty = [
+        f for f in EXPECTED_FAMILIES if f in detail and detail[f].get("total", 0) <= 0
+    ]
     if missing or empty:
-        raise EvaluationError(f"incomplete deterministic suite: missing={sorted(missing)} empty={sorted(empty)}")
+        raise EvaluationError(
+            f"incomplete deterministic suite: missing={sorted(missing)} empty={sorted(empty)}"
+        )
     families = {f: detail[f]["share"] for f in sorted(EXPECTED_FAMILIES)}
     return {
         "families": families,
@@ -305,12 +423,20 @@ def deterministic(jobs: int, sub_xauth: Path, gold_xauth: Path) -> dict:
     }
 
 
-def cua() -> float:
+def _stage_timeout(deadline: float, cap: int) -> int:
+    """Return a stage subprocess timeout bounded by both `cap` and the shared `deadline`."""
+    remaining = int(deadline - time.monotonic())
+    if remaining <= 0:
+        raise EvaluationError("overall verifier budget exhausted before stage started")
+    return min(cap, remaining)
+
+
+def cua(timeout: int = CUA_TIMEOUT) -> float:
     """The computer-use rubric (cua/cua_stage.sh). A grader failure raises."""
     if os.environ.get("OPENSCAD_CUA", "on") == "off":  # authoring runs only
         return float("nan")
     p = subprocess.run(
-        ["bash", str(HERE / "cua/cua_stage.sh")], timeout=4 * 3600, check=False
+        ["bash", str(HERE / "cua/cua_stage.sh")], timeout=timeout, check=False
     )
     if p.returncode != 0:
         raise EvaluationError("CUA grader failed")
@@ -333,12 +459,17 @@ def main() -> int:
     # which needs no space, so a submission that fills the disk cannot block the reward.
     RESERVE.write_bytes(b" " * 4096)
     t0 = time.time()
+    deadline = time.monotonic() + VERIFIER_BUDGET
     report: dict = {}
     try:
         if os.geteuid() != 0:
             raise EvaluationError(
                 "the verifier must start as root to run the submission as another user"
             )
+        # Defense-in-depth: keep verifier-only Python geometry environments root-only.
+        for priv_dir in ("/opt/cmp", "/opt/cua-venv"):
+            if os.path.isdir(priv_dir):
+                os.chmod(priv_dir, 0o700)
         if not DATA.is_dir():
             raise EvaluationError(f"{DATA} missing")
         if not APP.is_dir():
@@ -355,7 +486,8 @@ def main() -> int:
             if built:
                 det = deterministic(processors(), sub_xauth, gold_xauth)
                 kill_submission()
-                ux = cua()
+                clean_tmp_submission()
+                ux = cua(_stage_timeout(deadline, CUA_TIMEOUT))
                 kill_submission()
             else:
                 det = {"families": {}, "score": 0.0, "detail": {}}
@@ -378,21 +510,29 @@ def main() -> int:
         }
         reward = max(0.0, min(1.0, round(10.0 * raw_score - 9.0, 14)))
         metrics = {**raw_scores, "reward": reward, "seconds": round(time.time() - t0)}
-        (OUTPUT / "report.json").write_text(json.dumps(report, indent=1))
-        (OUTPUT / "metrics.json").write_text(json.dumps(metrics, indent=1))
-        (OUTPUT / "raw_scores.json").write_text(
-            json.dumps(raw_scores, allow_nan=False) + "\n"
-        )
+        # Publish the pre-reserved reward.json first so ENOSPC on large auxiliary reports cannot lose it.
         with open(RESERVE, "r+b") as f:
             f.write(json.dumps({"reward": reward}).encode().ljust(4096, b" "))
         RESERVE.rename(OUTPUT / "reward.json")
+        for fname, payload in (
+            ("raw_scores.json", json.dumps(raw_scores, allow_nan=False) + "\n"),
+            ("metrics.json", json.dumps(metrics, indent=1)),
+            ("report.json", json.dumps(report, indent=1)),
+        ):
+            try:
+                (OUTPUT / fname).write_text(payload)
+            except OSError as exc:
+                print(f"warning: could not write {fname}: {exc}", file=sys.stderr)
         print(json.dumps(metrics))
         return 0
     except Exception as e:  # noqa: BLE001
         report["error"] = f"{type(e).__name__}: {e}"
         for name in ("raw_scores.json", "reward.json", "reward.txt", ".reward.reserve"):
             (OUTPUT / name).unlink(missing_ok=True)
-        (OUTPUT / "report.json").write_text(json.dumps(report, indent=1))
+        try:
+            (OUTPUT / "report.json").write_text(json.dumps(report, indent=1))
+        except OSError as exc:
+            print(f"warning: could not write error report.json: {exc}", file=sys.stderr)
         print(f"evaluation error: {report['error']}", file=sys.stderr)
         return 1
 

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Run one scripted OpenSCAD GUI session under Xvfb with xdotool.
 
 usage: gui_driver.py SESSION OUTDIR --openscad BIN --gen GENDIR [--display :N]
@@ -14,6 +13,7 @@ Each session has its own D-Bus session bus and accessibility (AT-SPI) bus, start
 program's user; the program gets QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1, and a11y_dump.py, also run as
 that user, reads the widget tree for ("tree", ...) captures.
 """
+
 import argparse
 import os
 import secrets
@@ -21,19 +21,21 @@ import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import nonet  # noqa: E402
-import safeio  # noqa: E402
+import nonet
+import safeio
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gui_sessions import SESSIONS  # noqa: E402
+from gui_sessions import LIVE_SESSIONS, SESSIONS
 
 W, H = 1280, 800
 CLIP_MAX = 20_000_000
-A11Y_SOURCE = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "a11y_dump.py")).read()
+with open(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "a11y_dump.py")
+) as _a11y_fh:
+    A11Y_SOURCE = _a11y_fh.read()
 
 
 def start_buses(root, run_as, env):
@@ -43,16 +45,45 @@ def start_buses(root, run_as, env):
     if run_as:
         os.chown(f"{root}/bus", run_as, run_as)
     addr = f"unix:path={root}/bus/session"
-    kw = {"user": run_as, "group": run_as, "extra_groups": [], "preexec_fn": nonet.install} if run_as else {}
+    kw = (
+        {
+            "user": run_as,
+            "group": run_as,
+            "extra_groups": [],
+            "preexec_fn": nonet.install,
+        }
+        if run_as
+        else {}
+    )
     benv = dict(env, DBUS_SESSION_BUS_ADDRESS=addr)
-    procs = [subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--nopidfile", f"--address={addr}"],
-                              env=benv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)]
+    procs = [
+        subprocess.Popen(
+            [
+                "dbus-daemon",
+                "--session",
+                "--nofork",
+                "--nopidfile",
+                f"--address={addr}",
+            ],
+            env=benv,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            **kw,
+        )
+    ]
     for _ in range(50):
         if os.path.exists(f"{root}/bus/session"):
             break
         time.sleep(0.1)
-    procs.append(subprocess.Popen(["/usr/libexec/at-spi-bus-launcher", "--launch-immediately"], env=benv,
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw))
+    procs.append(
+        subprocess.Popen(
+            ["/usr/libexec/at-spi-bus-launcher", "--launch-immediately"],
+            env=benv,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            **kw,
+        )
+    )
     time.sleep(1.5)
     return procs, addr
 
@@ -63,8 +94,16 @@ def x_ready(display, xauth=None, timeout=30):
         env["XAUTHORITY"] = xauth
     t = time.time()
     while time.time() - t < timeout:
-        if subprocess.run(["xdpyinfo"], env=env,
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+        if (
+            subprocess.run(
+                ["xdpyinfo"],
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            ).returncode
+            == 0
+        ):
             return True
         time.sleep(0.2)
     return False
@@ -84,8 +123,9 @@ class Driver:
         self.a11y_env = {}
 
     def x(self, *a, check=False):
-        return subprocess.run(["xdotool", *a], env=self.env, capture_output=True, text=True,
-                              check=check).stdout.strip()
+        return subprocess.run(
+            ["xdotool", *a], env=self.env, capture_output=True, text=True, check=check
+        ).stdout.strip()
 
     def main_window(self, timeout=120):
         """The editor window ("<file> — OpenSCAD"); the welcome screen is titled "OpenSCAD"."""
@@ -117,7 +157,11 @@ class Driver:
     def active(self):
         """The newest titled OpenSCAD window other than the main one (a dialog), or the
         main one. Popups (menus, completion lists, tooltips) have no title."""
-        others = [w for w in self.windows() if w not in self.base and self.x("getwindowname", w)]
+        others = [
+            w
+            for w in self.windows()
+            if w not in self.base and self.x("getwindowname", w)
+        ]
         return max(others, key=int) if others else self.win
 
     def wait_dialog(self, timeout=8):
@@ -144,51 +188,90 @@ class Driver:
     def shot(self, name):
         self.n += 1
         p = f"{self.out}/shots/{self.n:02d}-{name}.png"
-        subprocess.run(["import", "-window", "root", p], env=self.env, capture_output=True)
+        subprocess.run(
+            ["import", "-window", "root", p],
+            env=self.env,
+            capture_output=True,
+            check=False,
+        )
 
-    def clip(self, name, kind="txt"):
+    def clip(self, name, kind="txt", clear=True):
         """Save the clipboard (text, or the PNG image the program offers) as state/NAME.KIND, then
-        replace it with a marker so a later capture cannot pick up stale content."""
+        optionally replace it with a marker so a later capture cannot pick up stale content."""
         time.sleep(0.5)
-        cmd = ["xclip", "-selection", "clipboard", "-o"] + (["-t", "image/png"] if kind == "png" else [])
-        p = subprocess.Popen(cmd, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        cmd = ["xclip", "-selection", "clipboard", "-o"] + (
+            ["-t", "image/png"] if kind == "png" else []
+        )
+        p = subprocess.Popen(
+            cmd, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+        )
         timer = __import__("threading").Timer(15, p.kill)
         timer.start()
-        data = p.stdout.read(CLIP_MAX)  # at most CLIP_MAX bytes: a capture cannot fill the disk
+        data = p.stdout.read(
+            CLIP_MAX
+        )  # at most CLIP_MAX bytes: a capture cannot fill the disk
         p.kill()
         p.wait()
         timer.cancel()
         os.makedirs(f"{self.out}/state", exist_ok=True)
-        open(f"{self.out}/state/{name}.{kind}", "wb").write(data)
-        subprocess.Popen(["xclip", "-selection", "clipboard", "-i"], env=self.env, stdin=subprocess.PIPE,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).communicate(b"<cleared>", timeout=15)
+        with open(f"{self.out}/state/{name}.{kind}", "wb") as fh:
+            fh.write(data)
+        if clear:
+            subprocess.Popen(
+                ["xclip", "-selection", "clipboard", "-i"],
+                env=self.env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            ).communicate(b"<cleared>", timeout=15)
 
     def tree(self, name, scope):
         """The visible widgets in SCOPE (a11y_dump.py), read as the program's user over the
         session's bus; saved as state/tree-NAME.txt."""
         time.sleep(0.8)
-        kw = {"user": self.run_as, "group": self.run_as, "extra_groups": [], "preexec_fn": nonet.install} \
-            if self.run_as else {}
+        kw = (
+            {
+                "user": self.run_as,
+                "group": self.run_as,
+                "extra_groups": [],
+                "preexec_fn": nonet.install,
+            }
+            if self.run_as
+            else {}
+        )
         try:
             # The script's text, read here: the grader's folders are not readable by the program's user.
-            r = subprocess.run(["/usr/bin/python3", "-I", "-c", A11Y_SOURCE, scope], env=self.a11y_env,
-                               capture_output=True, timeout=40, **kw)
+            r = subprocess.run(
+                ["/usr/bin/python3", "-I", "-c", A11Y_SOURCE, scope],
+                env=self.a11y_env,
+                capture_output=True,
+                timeout=40,
+                check=False,
+                **kw,
+            )
             data = r.stdout[:CLIP_MAX]
             if not data.strip():
-                self.log.append(f"tree {name}: empty (rc={r.returncode}) "
-                                + r.stderr.decode("utf-8", "replace").strip().splitlines()[-1:][0][:200]
-                                if r.stderr.strip() else f"tree {name}: empty (rc={r.returncode})")
+                self.log.append(
+                    f"tree {name}: empty (rc={r.returncode}) "
+                    + r.stderr.decode("utf-8", "replace")
+                    .strip()
+                    .splitlines()[-1:][0][:200]
+                    if r.stderr.strip()
+                    else f"tree {name}: empty (rc={r.returncode})"
+                )
         except subprocess.TimeoutExpired:
             data = b""
             self.log.append(f"tree {name}: timeout")
         os.makedirs(f"{self.out}/state", exist_ok=True)
-        open(f"{self.out}/state/tree-{name}.txt", "wb").write(data)
+        with open(f"{self.out}/state/tree-{name}.txt", "wb") as fh:
+            fh.write(data)
 
     def titles(self, name):
         """The titles of the program's visible windows, sorted (dialogs and main windows)."""
         t = sorted({self.x("getwindowname", w) for w in self.windows()} - {""})
         os.makedirs(f"{self.out}/state", exist_ok=True)
-        open(f"{self.out}/state/{name}.txt", "w").write("\n".join(t) + "\n")
+        with open(f"{self.out}/state/{name}.txt", "w") as fh:
+            fh.write("\n".join(t) + "\n")
 
     def run(self, ops, work):
         for op in ops:
@@ -207,7 +290,9 @@ class Driver:
             elif kind == "type":
                 self.x("type", "--delay", "15", a[0])
                 time.sleep(0.3)
-            elif kind == "menu":  # alt+<menu letter>, then accelerator letters, Return if asked
+            elif (
+                kind == "menu"
+            ):  # alt+<menu letter>, then accelerator letters, Return if asked
                 self.focus_main()
                 self.x("key", "alt+" + a[0])
                 time.sleep(0.6)
@@ -216,15 +301,29 @@ class Driver:
                     time.sleep(0.4)
                 time.sleep(0.4)
                 # a menu still open (ambiguous letter, disabled item): close it
-                popups = [w for w in self.windows() - self.base if not self.x("getwindowname", w)]
+                popups = [
+                    w
+                    for w in self.windows() - self.base
+                    if not self.x("getwindowname", w)
+                ]
                 if popups and self.active() == self.win:
                     self.log.append(f"menu left open after {a}")
                     self.x("key", "Escape")
                     self.x("key", "Escape")
                     self.x("key", "Escape")
-            elif kind == "dock":  # Window menu: Next, Previous, Jump To, then the dock toggles
-                order = ["Editor", "Console", "Customizer", "Error Log", "Animate", "Font List",
-                         "Color List", "Viewport Control"]
+            elif (
+                kind == "dock"
+            ):  # Window menu: Next, Previous, Jump To, then the dock toggles
+                order = [
+                    "Editor",
+                    "Console",
+                    "Customizer",
+                    "Error Log",
+                    "Animate",
+                    "Font List",
+                    "Color List",
+                    "Viewport Control",
+                ]
                 self.focus_main()
                 self.x("key", "alt+w")
                 time.sleep(0.6)
@@ -253,21 +352,38 @@ class Driver:
                 self.x("mousemove", "--sync", str(x1), str(y1))
                 self.x("mousedown", str(btn))
                 for i in range(1, 11):
-                    self.x("mousemove", "--sync", str(x1 + (x2 - x1) * i // 10), str(y1 + (y2 - y1) * i // 10))
+                    self.x(
+                        "mousemove",
+                        "--sync",
+                        str(x1 + (x2 - x1) * i // 10),
+                        str(y1 + (y2 - y1) * i // 10),
+                    )
                     time.sleep(0.03)
                 self.x("mouseup", str(btn))
                 time.sleep(0.4)
             elif kind == "scroll":
                 x, y, n = a
                 self.x("mousemove", "--sync", str(x), str(y))
-                self.x("click", "--repeat", str(abs(n)), "--delay", "50", "4" if n > 0 else "5")
+                self.x(
+                    "click",
+                    "--repeat",
+                    str(abs(n)),
+                    "--delay",
+                    "50",
+                    "4" if n > 0 else "5",
+                )
                 time.sleep(0.4)
             elif kind == "path":  # wait for a file dialog, replace the name and accept
                 if not self.wait_dialog():
                     self.log.append(f"no dialog for {a[0]}")
                     continue
-                self.log.append(f"path {a[0]}: windows " + "; ".join(
-                    f"{w}={self.x('getwindowname', w)!r}" for w in sorted(self.windows() - self.base)))
+                self.log.append(
+                    f"path {a[0]}: windows "
+                    + "; ".join(
+                        f"{w}={self.x('getwindowname', w)!r}"
+                        for w in sorted(self.windows() - self.base)
+                    )
+                )
                 self.x("key", "ctrl+a")
                 self.x("type", "--delay", "10", a[0].replace("{WORK}", work))
                 self.x("key", "Return")
@@ -283,14 +399,32 @@ class Driver:
                 self.x("mousemove", "--sync", "1260", "520")
                 self.x("click", "1")
                 time.sleep(0.3)
-            elif kind == "shell":  # edits in the submission's folder: as its user, never as root
-                run_as = int(os.environ.get("OPENSCAD_RUN_AS", "0")) if os.geteuid() == 0 else 0
-                subprocess.run(a[0].replace("{WORK}", work), shell=True, cwd=work, timeout=60,
-                               env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"},
-                               **({"user": run_as, "group": run_as, "extra_groups": []} if run_as else {}))
-            elif kind == "clip":  # ("clip", name[, "png"])
-                self.clip(a[0], a[1] if len(a) > 1 else "txt")
-            elif kind == "editor":  # the editor's whole text: click into it, select all, copy
+            elif (
+                kind == "shell"
+            ):  # edits in the submission's folder: as its user, never as root
+                run_as = self.run_as if os.geteuid() == 0 else 0
+                subprocess.run(
+                    a[0].replace("{WORK}", work),
+                    shell=True,
+                    cwd=work,
+                    timeout=60,
+                    env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"},
+                    check=False,
+                    **(
+                        {"user": run_as, "group": run_as, "extra_groups": []}
+                        if run_as
+                        else {}
+                    ),
+                )
+            elif kind == "clip":  # ("clip", name[, "png"[, clear]])
+                self.clip(
+                    a[0],
+                    a[1] if len(a) > 1 else "txt",
+                    clear=bool(a[2]) if len(a) > 2 else True,
+                )
+            elif (
+                kind == "editor"
+            ):  # the editor's whole text: click into it, select all, copy
                 self.focus_main()
                 self.x("mousemove", "--sync", "450", "740")
                 self.x("click", "1")
@@ -298,7 +432,9 @@ class Driver:
                 self.x("key", "ctrl+a")
                 self.x("key", "ctrl+c")
                 self.clip(a[0])
-            elif kind == "console":  # ("console", name[, x, y]): the console's whole text
+            elif (
+                kind == "console"
+            ):  # ("console", name[, x, y]): the console's whole text
                 self.focus_main()
                 cx, cy = (a[1], a[2]) if len(a) > 2 else (1000, 700)
                 self.x("mousemove", "--sync", str(cx), str(cy))
@@ -306,8 +442,12 @@ class Driver:
                 time.sleep(0.3)
                 self.x("key", "ctrl+a")
                 self.x("key", "ctrl+c")
-                self.clip("console-" + a[0])  # compared without timings, caches and backup files
-            elif kind == "dlgtext":  # the text of the dialog that has focus (AST, CSG tree, About)
+                self.clip(
+                    "console-" + a[0]
+                )  # compared without timings, caches and backup files
+            elif (
+                kind == "dlgtext"
+            ):  # the text of the dialog that has focus (AST, CSG tree, About)
                 if self.active() != self.win:
                     self.x("windowfocus", "--sync", self.active())
                 self.x("key", "ctrl+a")
@@ -315,9 +455,13 @@ class Driver:
                 self.clip(a[0])
             elif kind == "titles":
                 self.titles(a[0])
-            elif kind == "tree":  # ("tree", name, scope): the visible widgets (a11y_dump.py)
+            elif (
+                kind == "tree"
+            ):  # ("tree", name, scope): the visible widgets (a11y_dump.py)
                 self.tree(a[0], a[1])
-            elif kind == "openmenu":  # ("openmenu", letter[, keys...]): open a menu and leave it open
+            elif (
+                kind == "openmenu"
+            ):  # ("openmenu", letter[, keys...]): open a menu and leave it open
                 self.focus_main()
                 self.x("key", "alt+" + a[0])
                 time.sleep(0.8)
@@ -338,8 +482,9 @@ def main():
     ap.add_argument("--openscad", default="/opt/openscad/bin/openscad")
     ap.add_argument("--gen", required=True)
     ap.add_argument("--display", default=":99")
+    ap.add_argument("--uid", type=int, default=None)
     args = ap.parse_args()
-    s = SESSIONS[args.session]
+    s = SESSIONS.get(args.session) or LIVE_SESSIONS[args.session]
     out = os.path.abspath(args.outdir)
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(f"{out}/shots")
@@ -356,59 +501,145 @@ def main():
         os.makedirs(f"{home}/{sub}")
     if s.get("conf"):  # preset settings (INI text)
         os.makedirs(f"{home}/.config/OpenSCAD", exist_ok=True)
-        open(f"{home}/.config/OpenSCAD/OpenSCAD.conf", "w").write(s["conf"])
+        with open(f"{home}/.config/OpenSCAD/OpenSCAD.conf", "w") as fh:
+            fh.write(s["conf"])
     server_xauth = f"{out}/server.xauth"
     if os.path.exists(server_xauth):
         os.unlink(server_xauth)
-    subprocess.run(["xauth", "-q", "-f", server_xauth, "add", args.display, ".", secrets.token_hex(16)], check=True)
+    subprocess.run(
+        [
+            "xauth",
+            "-q",
+            "-f",
+            server_xauth,
+            "add",
+            args.display,
+            ".",
+            secrets.token_hex(16),
+        ],
+        check=True,
+    )
     os.chmod(server_xauth, 0o600)
     sub_xauth = f"{home}/.Xauthority"
     shutil.copyfile(server_xauth, sub_xauth)
     os.chmod(sub_xauth, 0o600)
-    for _ in range(3):  # the session's own authenticated X server, up and answering before the program starts
-        xvfb = subprocess.Popen(["Xvfb", args.display, "-screen", "0", f"{W}x{H}x24",
-                                 "-auth", server_xauth, "-nolisten", "tcp"],
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    disp_num = args.display.lstrip(":")
+    for lock_path in (f"/tmp/.X{disp_num}-lock", f"/tmp/.X11-unix/X{disp_num}"):
+        try:
+            if os.path.isdir(lock_path) and not os.path.islink(lock_path):
+                shutil.rmtree(lock_path, ignore_errors=True)
+            else:
+                os.unlink(lock_path)
+        except OSError:
+            pass
+    for _ in range(
+        3
+    ):  # the session's own authenticated X server, up and answering before the program starts
+        xvfb = subprocess.Popen(
+            [
+                "Xvfb",
+                args.display,
+                "-screen",
+                "0",
+                f"{W}x{H}x24",
+                "-auth",
+                server_xauth,
+                "-nolisten",
+                "tcp",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         if x_ready(args.display, server_xauth):
             break
         xvfb.kill()
         xvfb.wait()
     else:  # the grader's failure, not the program's
-        open(f"{out}/status", "w").write(f"grader-error: X server {args.display} did not start\n")
+        with open(f"{out}/status", "w") as fh:
+            fh.write(f"grader-error: X server {args.display} did not start\n")
         sys.exit(3)
     # Only what the program needs: nothing of the grader's environment (no credentials) reaches it.
-    env = dict(PATH="/usr/local/bin:/usr/bin:/bin", DISPLAY=args.display, XAUTHORITY=sub_xauth,
-               HOME=home, LC_ALL="C.UTF-8", LANG="C.UTF-8",
-               OPENSCAD_FONT_PATH="", XDG_CONFIG_HOME=f"{home}/.config",
-               XDG_DATA_HOME=f"{home}/.local/share", XDG_CACHE_HOME=f"{home}/.cache",
-               XDG_RUNTIME_DIR=f"{home}/.cache")
-    run_as = int(os.environ.get("OPENSCAD_RUN_AS", "0")) if os.geteuid() == 0 else 0
+    env = {
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "DISPLAY": args.display,
+        "XAUTHORITY": sub_xauth,
+        "HOME": home,
+        "LC_ALL": "C.UTF-8",
+        "LANG": "C.UTF-8",
+        "OPENSCAD_FONT_PATH": "",
+        "XDG_CONFIG_HOME": f"{home}/.config",
+        "XDG_DATA_HOME": f"{home}/.local/share",
+        "XDG_CACHE_HOME": f"{home}/.cache",
+        "XDG_RUNTIME_DIR": f"{home}/.cache",
+    }
+    run_as = (
+        (
+            args.uid
+            if args.uid is not None
+            else int(os.environ.get("OPENSCAD_RUN_AS", "0"))
+        )
+        if os.geteuid() == 0
+        else 0
+    )
     if run_as:
         for dd, ds, fs in os.walk(root):
             for n in ds + fs:
                 os.lchown(os.path.join(dd, n), run_as, run_as)
         os.chown(root, run_as, run_as)
+        os.chmod(root, 0o700)
     buses, bus = start_buses(root, run_as, env)
     env.update(DBUS_SESSION_BUS_ADDRESS=bus, QT_LINUX_ACCESSIBILITY_ALWAYS_ON="1")
     argv = [args.openscad] + [a.replace("{WORK}", work) for a in s.get("argv", [])]
-    log = open(f"{out}/openscad.log", "w")
-    before = {os.path.relpath(os.path.join(dd, f), work): os.stat(os.path.join(dd, f)).st_mtime_ns
-              for dd, _, fs in os.walk(work) for f in fs}
+    log = open(f"{out}/openscad.log", "w")  # noqa: SIM115
+    before = {
+        os.path.relpath(os.path.join(dd, f), work): os.stat(
+            os.path.join(dd, f)
+        ).st_mtime_ns
+        for dd, _, fs in os.walk(work)
+        for f in fs
+    }
     try:
-        p = subprocess.Popen(argv, cwd=work, env=env, stdout=log, stderr=subprocess.STDOUT,
-                             **({"user": run_as, "group": run_as, "extra_groups": [],
-                                 "preexec_fn": nonet.install} if run_as else {}))
+        p = subprocess.Popen(
+            argv,
+            cwd=work,
+            env=env,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            **(
+                {
+                    "user": run_as,
+                    "group": run_as,
+                    "extra_groups": [],
+                    "preexec_fn": nonet.install,
+                }
+                if run_as
+                else {}
+            ),
+        )
     except OSError as e:  # the program cannot start: a failed session, not a hang
+        log.close()
         for b in buses:
             b.kill()
         xvfb.terminate()
-        open(f"{out}/status", "w").write(f"error: cannot start {argv[0]}: {e} rc=None\n")
+        with open(f"{out}/status", "w") as fh:
+            fh.write(f"error: cannot start {argv[0]}: {e} rc=None\n")
         print(args.session, "error: cannot start", e)
         return
     d = Driver(args, out, xauth=server_xauth)
     d.run_as = run_as
-    d.a11y_env = {k: env[k] for k in ("PATH", "DISPLAY", "XAUTHORITY", "HOME", "LC_ALL", "LANG",
-                                      "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")}
+    d.a11y_env = {
+        k: env[k]
+        for k in (
+            "PATH",
+            "DISPLAY",
+            "XAUTHORITY",
+            "HOME",
+            "LC_ALL",
+            "LANG",
+            "XDG_RUNTIME_DIR",
+            "DBUS_SESSION_BUS_ADDRESS",
+        )
+    }
     status = "ok"
     try:
         for op in s.get("before_main", []):  # e.g. the welcome screen
@@ -463,19 +694,27 @@ def main():
     if status == "ok" and p.returncode != 0:
         status = f"exit {p.returncode}"
     # files the session wrote, read as the program's user (its folders may hold links it planted)
-    snap = safeio.snapshot(work)
-    changed = [f for f, (_, mtime, kind) in snap.items()
-               if kind == stat.S_IFREG and before.get(os.path.relpath(f, work)) != mtime]
+    snap = safeio.snapshot(work, uid=run_as)
+    changed = [
+        f
+        for f, (_, mtime, kind) in snap.items()
+        if kind == stat.S_IFREG and before.get(os.path.relpath(f, work)) != mtime
+    ]
     conf = f"{home}/.config/OpenSCAD/OpenSCAD.conf"
-    got = safeio.read_files(changed + [conf])
+    # Read OpenSCAD.conf FIRST so large workspace exports cannot starve it via MAX_TOTAL_READ.
+    got = safeio.read_files([conf] + changed, uid=run_as)
     for full in changed:
         if got.get(full) is not None:
             dst = f"{out}/files/{os.path.relpath(full, work)}"
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            open(dst, "wb").write(got[full])
+            with open(dst, "wb") as fh:
+                fh.write(got[full])
     if got.get(conf) is not None:
-        open(f"{out}/OpenSCAD.conf", "wb").write(got[conf])
-    open(f"{out}/status", "w").write(f"{status} rc={p.returncode}\n" + "\n".join(d.log) + "\n")
+        with open(f"{out}/OpenSCAD.conf", "wb") as fh:
+            fh.write(got[conf])
+    with open(f"{out}/status", "w") as fh:
+        fh.write(f"{status} rc={p.returncode}\n" + "\n".join(d.log) + "\n")
+    log.close()
     shutil.rmtree(root, ignore_errors=True)
     print(args.session, status, p.returncode)
 

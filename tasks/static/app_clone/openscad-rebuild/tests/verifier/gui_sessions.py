@@ -612,3 +612,52 @@ for page in ("3d", "editor", "advanced", "dialogs"):
 
 # Baseline session (family=None): opens a file and quits to capture default startup settings.
 add("_baseline", None, ["solid.scad"], [("wait", 2)])
+
+# Live-gold supplemental GUI sessions (recorded live against /opt/gold/bin/openscad during grading
+# so pinned HuggingFace gold checkpoints remain untouched while closing coverage gaps such as
+# real cut/copy/paste without clipboard clobbering).
+LIVE_SESSIONS = {}
+
+
+def add_live(name, family, argv, ops, checkpoints, **kw):
+    assert name not in SESSIONS and name not in LIVE_SESSIONS, name
+    LIVE_SESSIONS[name] = {
+        "family": family,
+        "argv": argv,
+        "ops": ops,
+        "checkpoints": list(checkpoints),
+        **kw,
+    }
+
+
+add_live(
+    "e-clipboard-live",
+    "gui-editor",
+    ["solid.scad"],
+    [
+        ("mkey", "ctrl+Home"),
+        ("key", "Down", "shift+Down", "shift+Down"),
+        ("mkey", "ctrl+x"),
+        ("clip", "cut-clip", "txt", False),
+        ("mkey", "ctrl+End"),
+        ("key", "Return"),
+        ("mkey", "ctrl+v"),
+        ("editor", "after-cut-paste"),
+        ("mkey", "ctrl+Home"),
+        ("key", "shift+End"),
+        ("mkey", "ctrl+c"),
+        ("clip", "copy-clip", "txt", False),
+        ("mkey", "ctrl+End"),
+        ("key", "Return"),
+        ("mkey", "ctrl+v"),
+        ("key", "Return"),
+        ("mkey", "ctrl+v"),
+        ("editor", "after-copy-paste"),
+    ],
+    checkpoints=[
+        "state:cut-clip.txt",
+        "state:after-cut-paste.txt",
+        "state:copy-clip.txt",
+        "state:after-copy-paste.txt",
+    ],
+)

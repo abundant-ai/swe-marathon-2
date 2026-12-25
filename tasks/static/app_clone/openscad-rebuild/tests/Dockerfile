@@ -8,18 +8,29 @@ ARG TESTS_IMAGE=tests
 FROM python:3.13-slim AS tests
 ARG DATASET=AdnanElAssadi/openscad-rebuild-tests
 ARG DATASET_REVISION=9c1abce774579b3a04c20a50aff1babe91b07802
-RUN pip install --no-cache-dir huggingface_hub==2.4.0 hf_xet==1.8.0 \
-    && python -c "from huggingface_hub import snapshot_download; \
-snapshot_download('$DATASET', repo_type='dataset', revision='$DATASET_REVISION', local_dir='/dl')" \
-    && mkdir -p /data && cat /dl/dataset.tar.[0-9]* | tar xf - -C /data \
-    && mv /data/dataset /data/openscad-tests && rm -rf /dl
+RUN set -eux; \
+    pip install --no-cache-dir --retries 5 --timeout 60 huggingface_hub==2.4.0 hf_xet==1.8.0; \
+    for attempt in 1 2 3 4 5; do \
+      xet=""; \
+      if [ "$attempt" -gt 1 ]; then xet="HF_HUB_DISABLE_XET=1"; fi; \
+      if env $xet HF_HUB_ETAG_TIMEOUT=60 HF_HUB_DOWNLOAD_TIMEOUT=120 \
+        timeout -k 10 900 python3 -c "from huggingface_hub import snapshot_download; \
+snapshot_download('$DATASET', repo_type='dataset', revision='$DATASET_REVISION', local_dir='/dl')"; then \
+        break; \
+      fi; \
+      rm -rf /dl/.cache; \
+      if [ "$attempt" -eq 5 ]; then exit 1; fi; \
+      sleep $((attempt * 10)); \
+    done; \
+    mkdir -p /data && cat /dl/dataset.tar.[0-9]* | tar xf - -C /data; \
+    mv /data/dataset /data/openscad-tests && rm -rf /dl
 
 FROM ${TESTS_IMAGE} AS dataset
 
 # The gold, built exactly as in environment/Dockerfile.
 FROM debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS build
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
         bison build-essential cmake ca-certificates curl flex gettext git lib3mf-dev \
         libboost-program-options-dev libboost-regex-dev libboost-system-dev libcairo2-dev libcgal-dev \
         libdouble-conversion-dev libeigen3-dev libfontconfig-dev libfreetype-dev libgl1-mesa-dev \
@@ -40,25 +51,21 @@ RUN git clone --depth 1 --branch openscad-2026.11-RC1 --recurse-submodules --sha
 # layer never carries another machine's count.
 RUN printf '%s\n' '#!/bin/sh' \
       'm=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)' \
-      '[ "$m" = max ] && m=$(awk "/MemAvailable/{print \\$2*1024}" /proc/meminfo)' \
-      'j=$(( m / 3221225472 )); [ "$j" -lt 1 ] && j=1; [ "$j" -gt "$(nproc)" ] && j=$(nproc); echo "$j"' \
+      'case "$m" in ""|*[!0-9]*) m=$(awk '\''/MemAvailable/{print $2*1024}'\'' /proc/meminfo 2>/dev/null || echo 0) ;; esac' \
+      'case "$m" in ""|*[!0-9]*) m=0 ;; esac' \
+      'n=$(nproc); j=$(( m / 3221225472 )); [ "$j" -lt 1 ] && j=1; [ "$j" -gt "$n" ] && j=$n; echo "$j"' \
       > /usr/local/bin/build-jobs && chmod +x /usr/local/bin/build-jobs && build-jobs
 RUN cmake -S /src -B /b -G Ninja -DCMAKE_BUILD_TYPE=Release -DEXPERIMENTAL=OFF -DENABLE_PYTHON=OFF \
         -DUSE_CCACHE=OFF -DENABLE_TESTS=OFF -DOPENSCAD_VERSION=2026.11-RC1 -DOPENSCAD_COMMIT=2127234 \
         -DCMAKE_INSTALL_PREFIX=/opt/openscad \
     && cmake --build /b -j"$(build-jobs)" && cmake --install /b
-# The offline manual (what Help > Offline Documentation downloads) and the man page.
-RUN curl -sSfL -o /manual.zip https://files.openscad.org/documentation/manual.zip \
-    && echo "416829294ffedc0785fef03afc5d6cb528c5fa2ec22bb1d08cf5d27e8ab25076  /manual.zip" | sha256sum -c \
-    && mkdir -p /docs/manual && unzip -q /manual.zip -d /docs/manual \
-    && sed -e "s/@OPENSCAD_VERSION@/2026.11-RC1/g" /src/doc/openscad.1.in > /docs/openscad.1
 
 FROM debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
 ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 LANG=C.UTF-8
 # Same packages as the agent's environment, so compile.sh builds the same way, plus the comparison
 # tools (librsvg, poppler), the desktop Computer1 drives (XFCE, Chromium) and the nested X servers
 # (Xephyr) the two programs run in during the CUA stage.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
         build-essential cmake ninja-build pkg-config git bison flex gettext ca-certificates \
         lib3mf-dev libboost-program-options-dev libboost-regex-dev libboost-system-dev libcairo2-dev \
         libdouble-conversion-dev libeigen3-dev libfontconfig-dev libfreetype-dev \
@@ -71,18 +78,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ripgrep jq less procps file unzip xz-utils bzip2 \
         at-spi2-core python3-gi gir1.2-atspi-2.0 dbus \
         librsvg2-bin poppler-utils xfce4 xserver-xephyr chromium scrot dbus-x11 wmctrl curl webp \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* /usr/include/boost/geometry* /usr/include/boost/polygon*
 COPY --from=build /opt/openscad/bin/openscad /opt/gold/bin/openscad
 COPY --from=build /opt/openscad/share/ /opt/gold/share/
-RUN ldconfig && useradd --uid 10001 --create-home --shell /bin/bash dev && mkdir -p /app/rebuild \
+RUN ldconfig && useradd --uid 10001 --create-home --shell /bin/bash dev \
+    && for i in $(seq 1 16); do useradd --uid $((10001 + i)) --no-create-home --shell /usr/sbin/nologin "subw$i"; done \
+    && mkdir -p /app/rebuild \
     && python3 -m venv /opt/cmp && /opt/cmp/bin/pip install --no-cache-dir \
         numpy==2.2.6 trimesh==4.6.10 shapely==2.1.1 ezdxf==1.4.2 pillow==11.2.1 rtree==1.4.0 \
         scipy==1.15.3 networkx==3.5 lxml==5.4.0 charset-normalizer==3.4.2 \
     && python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-dir \
-        "cua-verifier[logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.3/cua_verifier-0.1.3-py3-none-any.whl"
+        "cua-verifier[logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.4/cua_verifier-0.1.4-py3-none-any.whl"
 COPY --from=dataset /data/ /data/
 COPY test.sh verify.py /tests/
 COPY verifier/ /tests/verifier/
 COPY cua/ /tests/cua/
-RUN chmod -R go-rwx /tests /data /opt/gold && chmod 700 /tests/test.sh
+RUN chmod -R go-rwx /tests /data /opt/gold /opt/cmp /opt/cua-venv && chmod 700 /tests/test.sh
 WORKDIR /app

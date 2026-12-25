@@ -15,8 +15,7 @@ status = "rated"
 scale_max = 5
 stage = "implementation"
 rated_at = "2026-11-30T18:47:32Z"
-source_ref = "commit f8fe8928 (PR #24), Oddish task version 16"
-harbor_report = "experiment/review-v16/check_report.json"
+source_ref = "commit f8fe8928"
 rubric_sha256 = "8bab3bf5ac37c5130c5bc50067b96d7340cf2604f2880811f237bc8c8c646df5"
 
 [metadata.task_rating.scores]
@@ -39,7 +38,7 @@ user = "dev"
 
 [environment]
 network_mode = "no-network"
-build_timeout_sec = 10800
+build_timeout_sec = 3600
 cpus = 16
 memory_mb = 65536  # agents run many parallel builds and geometry stress tests
 storage_mb = 102400
@@ -51,13 +50,13 @@ environment_mode = "separate"
 # The computer-use rubric stage calls the model API; nothing else is reachable.
 network_mode = "allowlist"
 allowed_hosts = ["api.anthropic.com"]
-timeout_sec = 52200  # every verifier stage at its own limit: build 2 h, replay 3 h, GUI 2.6 h, performance 2 h, CUA 4 h
+timeout_sec = 36000  # stage limits total 9.83 h (build 2 h, replay 3.17 h, GUI 1.17 h, perf 0.67 h, CUA 2.83 h) within 23 h platform cap
 user = "root"
 
 [verifier.environment]
 network_mode = "allowlist"
 allowed_hosts = ["api.anthropic.com"]
-build_timeout_sec = 10800
+build_timeout_sec = 3600
 cpus = 16
 memory_mb = 65536
 storage_mb = 102400
