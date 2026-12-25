@@ -510,14 +510,17 @@ def task_run_config(task: Path) -> TaskRunConfig:
     )
     reset_raw = _flag_val("--reset-cmd")
     reset_cmd = reset_raw.strip() if reset_raw and "$" not in reset_raw else None
+    has_bash_user_flag = any(
+        tok == "--bash-user" or tok.startswith("--bash-user=") for tok in tokens
+    )
     bash_user_raw = _flag_val("--bash-user")
     policy_error: str | None = None
-    if bash_user_raw is not None:
-        cleaned_user = bash_user_raw.strip()
-        if not cleaned_user or "$" in cleaned_user:
+    if has_bash_user_flag:
+        cleaned_user = (bash_user_raw or "").strip()
+        if not cleaned_user or cleaned_user.startswith("-") or "$" in cleaned_user:
             bash_user = None
             policy_error = (
-                f"Unresolved production --bash-user {bash_user_raw!r} in tests/cua/cua_stage.sh "
+                f"Invalid or unresolved production --bash-user {bash_user_raw!r} in tests/cua/cua_stage.sh "
                 "(calibration cannot match production bash confinement)"
             )
         else:
@@ -666,7 +669,7 @@ async def grade_variant(
         if bash_user_spec is not None:
             uid, gid, home, uname = bash_user_spec
             cmd_to_run = (
-                f"(cd {shlex.quote(home)} 2>/dev/null || cd /) && "
+                f"{{ cd {shlex.quote(home)} 2>/dev/null || cd /; }} && "
                 f"exec env -i PATH=/usr/local/bin:/usr/bin:/bin "
                 f"HOME={shlex.quote(home)} USER={shlex.quote(uname)} "
                 f"LOGNAME={shlex.quote(uname)} DISPLAY={shlex.quote(DISPLAY)} "

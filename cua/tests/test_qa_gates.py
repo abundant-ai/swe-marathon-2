@@ -2106,7 +2106,7 @@ cua-verify run \\
         and "USER=cuaobs" in c
         and "LOGNAME=cuaobs" in c
         and "/bin/sh -c" in c
-        and "cd /cua/home-obs" in c
+        and "{ cd /cua/home-obs 2>/dev/null || cd /; } &&" in c
         for c in executed_cmds
     )
 
@@ -2139,29 +2139,34 @@ cua-verify run \\
     assert comment_cfg.bash_user == "cuaobs"
     assert comment_cfg.block_patterns == ("/app/rebuild::blocked",)
 
-    # Unresolved --bash-user "$OBSERVER" must fail closed (policy_error), never fall back to root.
-    unresolved_task = tmp_path / "unresolved-stage"
-    (unresolved_task / "tests/cua").mkdir(parents=True)
-    (unresolved_task / "tests/cua/cua_stage.sh").write_text(
-        '#!/usr/bin/env bash\ncua-verify run --enable-bash --bash-user "$OBSERVER"\n',
-        encoding="utf-8",
-    )
-    unresolved_cfg = task_run_config(unresolved_task)
-    assert unresolved_cfg.policy_error is not None
-    with pytest.raises(ValueError, match="Unresolved production --bash-user"):
-        asyncio.run(
-            grade_variant(
-                exec_with_user,
-                sess,
-                tmp_path / "out-unresolved",
-                "test:m",
-                "true",
-                {},
-                allow=r".*",
-                judge_output=[],
-                run_config=unresolved_cfg,
-            )
+    # Unresolved or dangling --bash-user must fail closed (policy_error), never fall back to root.
+    for case_name, stage_line in (
+        ("unresolved-stage", 'cua-verify run --enable-bash --bash-user "$OBSERVER"\n'),
+        ("dangling-stage", "cua-verify run --enable-bash --bash-user\n"),
+        ("flag-as-user-stage", "cua-verify run --bash-user --enable-bash\n"),
+    ):
+        bad_task = tmp_path / case_name
+        (bad_task / "tests/cua").mkdir(parents=True)
+        (bad_task / "tests/cua/cua_stage.sh").write_text(
+            f"#!/usr/bin/env bash\n{stage_line}",
+            encoding="utf-8",
         )
+        bad_cfg = task_run_config(bad_task)
+        assert bad_cfg.policy_error is not None
+        with pytest.raises(ValueError, match="production --bash-user"):
+            asyncio.run(
+                grade_variant(
+                    exec_with_user,
+                    sess,
+                    tmp_path / f"out-{case_name}",
+                    "test:m",
+                    "true",
+                    {},
+                    allow=r".*",
+                    judge_output=[],
+                    run_config=bad_cfg,
+                )
+            )
 
 
 def test_fresh_preflight_keeps_disputed_audit_trail_and_report_hides_upload_on_audit_fail(
