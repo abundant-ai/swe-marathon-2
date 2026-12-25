@@ -1,0 +1,6 @@
+The PM7 parameter tables in pm7/pm7_data.py, pm7/pm7_data_d.py and pm7/sym_data.py and the algorithms of this port are
+derived from MOPAC 23.2.5 (https://github.com/openmopac/mopac), distributed under the Apache License, Version 2.0
+(a copy is in LICENSE-MOPAC).
+
+Molecular Orbital PACkage (MOPAC)
+Copyright 2021 Virginia Polytechnic Institute and State University

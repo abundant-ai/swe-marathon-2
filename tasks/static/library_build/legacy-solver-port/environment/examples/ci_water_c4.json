@@ -1,0 +1,44 @@
+{
+ "kind": "ci",
+ "elements": [
+  "O",
+  "H",
+  "H"
+ ],
+ "keywords": "PM7 1SCF C.I.=4 MECI AUX(PRECISION=9) NOINTER XYZ",
+ "heat_of_formation": -56.689785361588,
+ "atom_charges": [
+  -0.6731815029759,
+  0.33869244591641,
+  0.33448905705948
+ ],
+ "ionization_potential": 12.5809095665007,
+ "dipole": 1.96454207278839,
+ "state_energy": -0.0673291731678903,
+ "excitation_energy": 0.0,
+ "state_energies": [
+  0.0,
+  5.980461,
+  7.532538,
+  7.935055,
+  8.386859,
+  9.100197,
+  9.817618,
+  10.443955,
+  11.769789,
+  15.025356
+ ],
+ "state_multiplicities": [
+  1,
+  3,
+  1,
+  1,
+  3,
+  3,
+  1,
+  3,
+  1,
+  5
+ ],
+ "n_configurations": 36
+}

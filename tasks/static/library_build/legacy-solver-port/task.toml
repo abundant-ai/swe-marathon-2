@@ -1,29 +1,51 @@
 schema_version = "1.4"
-multi_step_reward_strategy = "mean"
-artifacts = ["/workspace/solver", "/workspace/NOTES.md"]
+artifacts = ["/workspace/solver"]
 
 [task]
 name = "abundant/swe-m2_scientific-computing_legacy-solver-port"
-description = "Port MOPAC's PM7 method from 145k lines of Fortran 90 to Python, then add FORCE, protein-scale single points, legacy input formats, COSMO implicit solvation and solvent gradients across six dependent steps graded against the original program, whose references exist only in the verifier."
+description = "Reimplement MOPAC 23.2.5's PM7 calculations in Python from its parameter tables and sample outputs, without its source. Match molecular and protein calculations, legacy formats, solvent and periodic models, SCF recovery, reaction paths, transition states and excited states in a single session."
 authors = [{ name = "Jack", email = "jkaisun1@gmail.com" }]
-keywords = ["fortran", "legacy-code", "mopac", "semiempirical-chemistry", "multi-step", "numerical-parity", "scaling"]
+keywords = ["fortran", "legacy-code", "mopac", "semiempirical-chemistry", "numerical-parity", "scaling"]
 
 [metadata]
 category = "scientific-computing"
-reward_type = "fraction of hidden reference cases passed, cumulative over steps 1..N with fixed denominators (mean over steps)"
-tags = ["fortran", "legacy-code", "mopac", "semiempirical-chemistry", "multi-step", "numerical-parity", "scaling"]
-difficulty_explanation = "Port a 145k-line Fortran code to numerically identical Python, then add FORCE with the original program's symmetry-reduced Hessian, protein-scale single points (up to about 12,000 atoms in 30 min on 8 cores) and Z-matrix/PDB input. One claude-opus-5 trial (about 10 h, 260 steps) scored 0.88 (steps 0.946, 0.855, 0.811, 0.906): it missed 8 of 32 FORCE cases (frequency errors up to 313 cm-1) and 4 of 5 hidden proteins (timeouts, with a solver that depended on a compiler). Pilots (one agent per step) took about 3.8 h in total, below the five-day target. See README.md."
-solution_explanation = "Reference solution is a pure numpy/scipy PM7 solver (steps 1-2), extended with a divide-and-conquer SCF for proteins (step 3) and Z-matrix/PDB readers (step 4); steps 3 and 4 ship the same solver. Local Harbor oracle in Linux Docker: reward 1.0 on every step. See README.md."
-verification_explanation = "References are MOPAC 23.2.5 outputs generated offline on Linux (Debian, gfortran, system OpenBLAS, env -i, AUX PRECISION=9) and stored under steps/*/tests/private (Git-ignored, staged into each verifier image by scripts/package_task.py); common/verifier/verify_core.py reruns the solver on every hidden case of steps 1..N with fixed denominators (hidden: 35, 32, 5, 75, 34, 34). See README.md for excluded cases and tolerances."
+reward_type = "Fraction of 15 equally weighted areas where every hidden job and every example passes. score_raw is the unweighted mean of the hidden pass fractions."
+tags = ["fortran", "legacy-code", "mopac", "semiempirical-chemistry", "numerical-parity", "scaling"]
+difficulty_explanation = "Rebuild MOPAC (145k lines of Fortran, not provided: only its parameter tables as JSON and 31 example jobs) as numerically identical Python (PM7 single points and optimization), then reproduce its FORCE with the symmetry-reduced Hessian, protein-scale single points (about 640 and 3,300 to 4,500 atoms, 30 min on 8 cores), Z-matrix and PDB input, COSMO implicit solvation (energy, charges, area, volume) and its analytic gradients, PM7 for 13 elements with d orbitals (Al, Si, As, I, Ti, Fe, Co, Ni, Cu, Zr, Mo, Pd, Ag), RHF half-electron SCF with multi-electron configuration interaction (C.I.=, OPEN, EXCI, BIRAD, ROOT=) for excited singlet, triplet, doublet and quartet states, and the geometry after exactly n cycles of the original's L-BFGS optimizer on proteins of 640 to 900 atoms (the pair-wise energy gradient with the original's finite-difference stencil, the optimizer with its step limits and its line-search state, and the SCF with the early stop that the original uses far from a minimum), and the original's cluster treatment of periodic cells (image sums of the integrals, nearest-image exchange, truncated point charges, its periodic SCF, dispersion and hydrogen-bond corrections with images, and the gradient over images as the original files it) for polymers, layers and crystals of up to about 65 atoms, all in one session without the original binary. The numbers must match the original program to the stated tolerances, including its SCF stopping behavior. The added workflows couple electronic-state selection and SCF recovery with optimization, finite differences, vibrational analysis and solvent response. Every area except the fixed-cycle protein optimization also has jobs that name AM1, PM3 or PM6, so the port must reproduce those Hamiltonians as well: their own parameter sets, core-core terms (MNDO-style with Gaussians for AM1 and PM3, pair-specific for PM6), corrections (PM6 has no dispersion or hydrogen-bond terms and its own nitrogen term), integral feathering only for PM7 and for PM6 proteins, and point-charge integrals for 3-D cells. Further jobs, with no examples, ask for features of the original that only its (unavailable) Fortran defines: thermochemistry, transition dipoles and reduced masses after FORCE (THERMO), finite-field polarizabilities (STATIC), bond orders, valencies and Mulliken charges (BONDS MULLIK), electrostatic-potential charges in solution (ESP), C.I. restricted to single, double or triple excitations (CIS, CISD, CISDT), and the first points of the original's intrinsic reaction coordinate from a saddle (IRC=1, IRC=-1) and of its dynamic reaction coordinate from rest (DRC, DRC=t), which follow its own time steps, energy bookkeeping and interpolated printing. The port must be pure Python with NumPy and SciPy and run in a container with no compiler, and the agent has no MOPAC source at all: every integral, correction, SCF convergence rule, optimizer and file convention must be reconstructed from knowledge of the methods, the parameter tables and the examples, to the original's numbers, as vectorized array code fast enough for the protein jobs and the time budget."
+solution_explanation = "The Python port uses NumPy and SciPy. It implements PM7, AM1, PM3 and PM6, FORCE, protein calculations, Z-matrix and PDB input, COSMO, d orbitals, configuration interaction, periodic single points, SCF recovery, relaxed scans, saddle searches with signed normal modes, solvent optimization and excited-state relaxation, plus THERMO, STATIC, BONDS MULLIK, ESP, CIS/CISD/CISDT, IRC and DRC."
+verification_explanation = "The verifier compares the solver's outputs to private MOPAC 23.2.5 references. It stages each job in a fresh directory under an unprivileged user. The verifier image has no compiler; it starts run.py with an audit hook that refuses other programs and native calls through ctypes, and it does not copy executables, libraries, bytecode or archives. The release manifest fixes 1675 hidden jobs and 31 examples across 15 areas and checks their file hashes. A job needs every required field within its inclusive limit and must meet both the individual and aggregate time limits. Each area counts once and requires all its jobs. The verifier reports mean per-area and pooled hidden pass fractions separately. The agent image has no MOPAC source: it ships the original's parameter tables as JSON (environment/params, written by scripts/make_params.py from the reference solver's own data modules, so both use the same numbers) and the examples."
+
+[metadata.task_rating]
+schema_version = 1
+status = "rated"
+scale_max = 5
+stage = "implementation"
+rated_at = "2026-12-14T01:42:27Z"
+source_ref = "Oddish publishable SHA-256 ee2c046a10bf9d8e01f2e292cb1db42a7c5cae407b4b4fbcfef8460e4507e2e6"
+rubric_sha256 = "5fcba0cf139695f1ed5390085b37ed71d64023ea2ae6c44d340dea7e7e31db70"
+
+[metadata.task_rating.scores]
+novelty = 3
+verifiability = 3
+realism = 4
+difficulty = 5
+initial_feasibility = 4
+
+[metadata.task_rating.confidence]
+novelty = "medium"
+verifiability = "high"
+realism = "high"
+difficulty = "medium"
+initial_feasibility = "high"
 
 [agent]
-timeout_sec = 28800
+timeout_sec = 43200
 network_mode = "no-network"
 
 [verifier]
 environment_mode = "separate"
 network_mode = "no-network"
-timeout_sec = 21600
+timeout_sec = 37800
 user = "root"
 
 [verifier.environment]
@@ -41,45 +63,3 @@ memory_mb = 16384
 storage_mb = 20480
 network_mode = "no-network"
 workdir = "/workspace"
-
-[[steps]]
-name = "01-port-pm7"
-[steps.agent]
-timeout_sec = 7200
-[steps.verifier]
-timeout_sec = 3600
-
-[[steps]]
-name = "02-force-frequencies"
-[steps.agent]
-timeout_sec = 7200
-[steps.verifier]
-timeout_sec = 3600
-
-[[steps]]
-name = "03-protein-scale"
-[steps.agent]
-timeout_sec = 10800
-[steps.verifier]
-timeout_sec = 21600
-
-[[steps]]
-name = "04-input-formats"
-[steps.agent]
-timeout_sec = 3600
-[steps.verifier]
-timeout_sec = 21600
-
-[[steps]]
-name = "05-solvation"
-[steps.agent]
-timeout_sec = 14400
-[steps.verifier]
-timeout_sec = 21600
-
-[[steps]]
-name = "06-solvent-gradients"
-[steps.agent]
-timeout_sec = 14400
-[steps.verifier]
-timeout_sec = 21600
