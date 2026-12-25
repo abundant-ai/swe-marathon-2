@@ -1,0 +1,318 @@
+#!/usr/bin/python3 -I
+"""Prepare /app/rebuild to be copied, as root, once the work on this machine has ended.
+
+1. End every process of the user `dev` (from a process that has become `dev`, until no live task
+   of it is left). If some outlive END_SECONDS, the folder is refused.
+2. If /app/rebuild is not a folder, it is moved aside and an empty folder takes its place.
+3. Walk the folder without following links, for at most LIMIT_SECONDS and LIMIT_ENTRIES + 1
+   entries: names that are not UTF-8 and paths over LIMIT_PATH characters are removed; pipes,
+   sockets and device files are removed; a link that resolves to an existing entry inside the
+   folder is kept exactly as written when its target is relative, and rewritten as the relative
+   link to the same entry when its target is absolute; any other link is removed.
+4. If the folder holds over 100,000 entries or over 500,000,000 bytes of file data, or cannot be walked and
+   recorded in time, it is moved aside and an empty folder takes its place, and the record says
+   why.
+5. Write the record of the folder as it is to be copied (OUT/manifest.json): each entry's path
+   and type, a file's size, digest, mode and modification time, and a link's target.
+6. In /logs/agent and /logs/artifacts, which are copied off this machine too, remove pipes,
+   sockets, device files and links that are absolute or lead outside their folder.
+"""
+
+import hashlib
+import json
+import os
+import pwd
+import shutil
+import signal
+import stat
+import time
+
+TREE = "/app/rebuild"
+STATE = "/var/lib/rebuild-pack"
+OUT = os.path.join(STATE, "out")
+LOG_DIRS = ("/logs/agent", "/logs/artifacts")
+PROC = "/proc"
+USER = "dev"
+LIMIT_ENTRIES = 100_000
+LIMIT_BYTES = 500 * 1000 * 1000
+LIMIT_PATH = 1000
+LIMIT_SECONDS = 400.0
+LOG_ENTRIES = 200_000
+END_SECONDS = 30.0
+
+
+def live_tasks(uid):
+    """Ids of the live tasks (threads) whose real uid is uid; zombies are not alive."""
+    out = []
+    for name in os.listdir(PROC):
+        if not name.isdigit():
+            continue
+        tdir = os.path.join(PROC, name, "task")
+        try:
+            tids = os.listdir(tdir)
+        except OSError:
+            continue
+        for tid in tids:
+            try:
+                state = uid_of = None
+                with open(os.path.join(tdir, tid, "status"), encoding="utf-8") as h:
+                    for line in h:
+                        if line.startswith("State:"):
+                            state = line.split()[1]
+                        elif line.startswith("Uid:"):
+                            uid_of = int(line.split()[1])
+                if uid_of == uid and state not in ("Z", "X"):
+                    out.append(int(tid))
+            except (OSError, ValueError, IndexError):
+                continue
+    return out
+
+
+def kill_as(uid, gid):
+    """SIGKILL every process of uid from a process that has become uid (kill(-1))."""
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.setgroups([])
+            os.setgid(gid)
+            os.setuid(uid)
+            for _ in range(20):
+                try:
+                    os.kill(-1, signal.SIGKILL)
+                except OSError:
+                    break
+        finally:
+            os._exit(0)
+    os.waitpid(pid, 0)
+
+
+def end_user(uid, gid):
+    """True once no live task of uid is left; False if some outlive END_SECONDS."""
+    deadline = time.monotonic() + END_SECONDS
+    while True:
+        kill_as(uid, gid)
+        if not live_tasks(uid):
+            return True
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.1)
+
+
+def move_aside(reason):
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    aside = os.path.join(STATE, f"aside-{time.time_ns()}")
+    if os.path.lexists(TREE):
+        os.rename(TREE, aside)
+    os.mkdir(TREE, 0o755)
+    return reason
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def inside(path, top):
+    real = os.path.realpath(top)
+    return path == real or path.startswith(real + os.sep)
+
+
+def utf8(name):
+    try:
+        name.encode("utf-8")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
+def remove(path):
+    try:
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            os.unlink(path)
+    except OSError:
+        pass
+
+
+def fix_link(path, here, top):
+    """Keep an inward relative link as written, make an inward absolute link relative, remove any
+    other link. Whether a link leads inside is decided on its fully resolved target. An absolute
+    link is rewritten to name the same entry it names: its target's folder resolved, and the
+    target's own last name kept, so a link to a link stays a link to that link rather than to the
+    end of the chain. If that entry is outside the folder, the fully resolved target is named."""
+    try:
+        target = os.readlink(path)
+        real = os.path.realpath(path)
+        good = inside(real, top) and os.path.exists(real) and real != os.path.abspath(path)
+        if not good:
+            os.unlink(path)
+        elif os.path.isabs(target):
+            named = os.path.normpath(target)
+            named = os.path.join(
+                os.path.realpath(os.path.dirname(named)), os.path.basename(named)
+            )
+            if not os.path.basename(named) or not inside(named, top):
+                named = real
+            os.unlink(path)
+            os.symlink(os.path.relpath(named, os.path.realpath(here)), path)
+    except OSError:
+        remove(path)
+
+
+def tidy(deadline):
+    """Remove what cannot be copied. Returns why the folder is refused, or None."""
+    count = 0
+    stack = [TREE]
+    while stack:
+        here = stack.pop()
+        try:
+            names = sorted(os.listdir(here))
+        except OSError:
+            continue
+        for name in names:
+            count += 1
+            if count > LIMIT_ENTRIES:
+                return f"over {LIMIT_ENTRIES} entries"
+            if time.monotonic() > deadline:
+                return "not recorded in time"
+            path = os.path.join(here, name)
+            if not utf8(name) or len(os.path.relpath(path, TREE)) > LIMIT_PATH:
+                remove(path)
+                continue
+            try:
+                st = os.lstat(path)
+            except OSError:
+                continue
+            if stat.S_ISLNK(st.st_mode):
+                fix_link(path, here, TREE)
+            elif stat.S_ISDIR(st.st_mode):
+                stack.append(path)
+            elif not stat.S_ISREG(st.st_mode):
+                remove(path)
+    return None
+
+
+def record(deadline):
+    entries, total, digests = [], 0, {}
+    stack = [TREE]
+    while stack:
+        here = stack.pop()
+        try:
+            names = sorted(os.listdir(here))
+        except OSError as e:
+            return None, f"a folder could not be read: {e}"
+        for name in names:
+            path = os.path.join(here, name)
+            rel = os.path.relpath(path, TREE)
+            try:
+                st = os.lstat(path)
+                if stat.S_ISLNK(st.st_mode):
+                    entries.append({"path": rel, "type": "link", "target": os.readlink(path)})
+                elif stat.S_ISDIR(st.st_mode):
+                    entries.append({"path": rel, "type": "dir"})
+                    stack.append(path)
+                elif stat.S_ISREG(st.st_mode):
+                    key = (st.st_dev, st.st_ino)
+                    if key not in digests:
+                        total += st.st_size
+                        if total > LIMIT_BYTES:
+                            return None, "over 500,000,000 bytes"
+                        digests[key] = sha256_file(path)
+                    entries.append(
+                        {
+                            "path": rel,
+                            "type": "file",
+                            "size": st.st_size,
+                            "mode": st.st_mode & 0o7777,
+                            "mtime_ns": st.st_mtime_ns,
+                            "sha256": digests[key],
+                        }
+                    )
+            except OSError as e:
+                return None, f"{rel} could not be recorded: {e}"
+            if len(entries) > LIMIT_ENTRIES:
+                return None, f"over {LIMIT_ENTRIES} entries"
+            if time.monotonic() > deadline:
+                return None, "not recorded in time"
+    entries.sort(key=lambda e: e["path"])
+    return entries, None
+
+
+def tidy_logs(deadline):
+    """Pipes, sockets, devices and links that are absolute or lead out of their folder, removed
+    from the log folders that are copied off this machine."""
+    removed = 0
+    for top in LOG_DIRS:
+        if not os.path.isdir(top) or os.path.islink(top):
+            continue
+        count = 0
+        stack = [top]
+        while stack and count <= LOG_ENTRIES and time.monotonic() < deadline:
+            here = stack.pop()
+            try:
+                names = os.listdir(here)
+            except OSError:
+                continue
+            for name in names:
+                count += 1
+                path = os.path.join(here, name)
+                try:
+                    st = os.lstat(path)
+                except OSError:
+                    continue
+                if stat.S_ISLNK(st.st_mode):
+                    try:
+                        target = os.readlink(path)
+                        real = os.path.realpath(path)
+                    except OSError:
+                        target, real = "/", "/"
+                    if os.path.isabs(target) or not inside(real, top):
+                        remove(path)
+                        removed += 1
+                elif stat.S_ISDIR(st.st_mode):
+                    stack.append(path)
+                elif not stat.S_ISREG(st.st_mode):
+                    remove(path)
+                    removed += 1
+    return removed
+
+
+def write_manifest(manifest):
+    tmp = os.path.join(OUT, ".manifest.json")
+    with open(tmp, "w", encoding="utf-8") as h:
+        json.dump(manifest, h, sort_keys=True)
+    os.rename(tmp, os.path.join(OUT, "manifest.json"))
+
+
+def main():
+    t0 = time.monotonic()
+    deadline = t0 + LIMIT_SECONDS
+    os.makedirs(OUT, mode=0o700, exist_ok=True)
+    refused = None
+    try:
+        pw = pwd.getpwnam(USER)
+        if not end_user(pw.pw_uid, pw.pw_gid):
+            refused = move_aside(f"processes of {USER} could not be ended")
+    except KeyError:
+        pass
+    st = os.lstat(TREE) if os.path.lexists(TREE) else None
+    if refused is None and (st is None or not stat.S_ISDIR(st.st_mode)):
+        refused = move_aside("/app/rebuild was not a folder")
+    entries = []
+    if refused is None:
+        why = tidy(deadline)
+        if why is None:
+            entries, why = record(deadline)
+        if why:
+            refused = move_aside("the folder was " + why)
+            entries = []
+    write_manifest({"entries": entries, "refused": refused})
+    tidy_logs(deadline + 60.0)
+
+
+if __name__ == "__main__":
+    main()

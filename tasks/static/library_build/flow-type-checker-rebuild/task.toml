@@ -1,0 +1,44 @@
+schema_version = "1.4"
+artifacts = ["/app/rebuild", "/var/lib/rebuild-pack/out"]
+
+[task]
+name = "abundant/swe-m2_software-engineering_flow-type-checker-rebuild"
+description = "Write a JavaScript type checker that reports the errors, error codes and primary locations Flow 0.343.0 reports, on projects of up to eight files, from Flow's documentation, its library definitions and recorded outputs of the official build, with no Flow build at hand."
+authors = [{ name = "Neel Harsola", email = "work.neelharsola@gmail.com" }]
+
+[metadata]
+reward_type = "continuous"
+open_internet_justification = "No phase of the task has network access: the set-up, the work and the runs of the delivered checker have none. Only the two image builds fetch their pinned inputs: system packages and Flow 0.343.0's official linux64 release archive, checked against its published digest."
+
+[agent]
+timeout_sec = 34560
+network_mode = "no-network"
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "no-network"
+timeout_sec = 6000
+user = "root"
+
+[[verifier.collect]]
+command = "/usr/local/lib/rebuild-pack/pack-rebuild"
+user = "root"
+timeout_sec = 600
+
+[verifier.environment]
+network_mode = "no-network"
+build_timeout_sec = 3600
+cpus = 4
+memory_mb = 8192
+storage_mb = 20480
+gpus = 0
