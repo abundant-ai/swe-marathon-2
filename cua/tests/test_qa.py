@@ -1096,6 +1096,7 @@ def test_ensure_desktop_image_overlay_caching_and_fallbacks(
         cached_overlay: bool = False,
         probe_out: str = "APT=1\n",
         meta_out: str = "linux|amd64||dev\n",
+        meta_rc: int = 0,
         build_rc: int = 0,
     ):
         calls: list[list[str]] = []
@@ -1118,7 +1119,7 @@ def test_ensure_desktop_image_overlay_caching_and_fallbacks(
                             cmd, 0, overlay_digest + "\n", ""
                         )
                     return subprocess.CompletedProcess(cmd, 1, "", "not found")
-                return subprocess.CompletedProcess(cmd, 0, meta_out, "")
+                return subprocess.CompletedProcess(cmd, meta_rc, meta_out, "")
             if cmd[:2] == ["docker", "run"]:
                 return subprocess.CompletedProcess(cmd, 0, probe_out, "")
             if cmd[:2] == ["docker", "tag"]:
@@ -1203,4 +1204,15 @@ def test_ensure_desktop_image_overlay_caching_and_fallbacks(
     )
     monkeypatch.setattr(qa_desktop.subprocess, "run", run)
     assert qa_desktop.ensure_desktop_image("deb:weirduser") == base_digest
+    assert dfs == []
+
+    # 8. Failed metadata inspection falls back to the base image instead of dropping USER to root.
+    run, calls, dfs = make_fake_docker(
+        base_name="deb:badmeta",
+        probe_out="APT=1\nMISSING=Xephyr\n",
+        meta_rc=1,
+        meta_out="",
+    )
+    monkeypatch.setattr(qa_desktop.subprocess, "run", run)
+    assert qa_desktop.ensure_desktop_image("deb:badmeta") == base_digest
     assert dfs == []

@@ -567,12 +567,23 @@ def check_unit_tests(
     stripped_for_errors = re.sub(
         r"ImportError while importing test module\b", "", combined
     )
-    other_errors = [
-        m.group(0)
-        for m in _EXCEPTION_NAME_RE.finditer(stripped_for_errors)
-        if m.group(0) != "ModuleNotFoundError"
-    ]
-    if non_local_missing and not local_missing and not other_errors:
+    has_other_failure = (
+        any(
+            m.group(0) != "ModuleNotFoundError"
+            for m in _EXCEPTION_NAME_RE.finditer(stripped_for_errors)
+        )
+        or any(
+            "ModuleNotFoundError" not in line
+            for line in summary_lines
+            if line.startswith("FAILED ")
+        )
+        or any(
+            not re.match(r"^E\s+ModuleNotFoundError:", line)
+            for line in summary_lines
+            if re.match(r"^E\s+", line)
+        )
+    )
+    if non_local_missing and not local_missing and not has_other_failure:
         return PreflightCheck(
             name="unit_tests",
             status="SKIPPED",

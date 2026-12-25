@@ -312,8 +312,8 @@ def _probe_desktop_tools(base_digest: str) -> tuple[list[str], bool]:
     return missing_packages, has_apt
 
 
-def _inspect_image_meta(base_digest: str) -> tuple[str | None, str]:
-    """Return (platform, user) metadata for a local Docker image digest."""
+def _inspect_image_meta(base_digest: str) -> tuple[str | None, str] | None:
+    """Return ``(platform, user)`` metadata for a local Docker image digest, or ``None`` on failure."""
     try:
         result = subprocess.run(
             [
@@ -331,12 +331,12 @@ def _inspect_image_meta(base_digest: str) -> tuple[str | None, str]:
             timeout=20,
         )
     except (OSError, subprocess.SubprocessError):
-        return None, ""
+        return None
     if result.returncode != 0:
-        return None, ""
+        return None
     parts = result.stdout.strip().split("|", 3)
     if len(parts) != 4:
-        return None, ""
+        return None
     os_name, arch, variant, user = (p.strip() for p in parts)
     platform = (
         "/".join(p for p in (os_name, arch, variant) if p) if os_name and arch else None
@@ -348,7 +348,10 @@ def _build_desktop_overlay(
     base_digest: str, overlay_tag: str, packages: list[str]
 ) -> str | None:
     """Build a cached apt overlay adding missing desktop tools; returns None on failure."""
-    platform, orig_user = _inspect_image_meta(base_digest)
+    meta = _inspect_image_meta(base_digest)
+    if meta is None:
+        return None
+    platform, orig_user = meta
     base_tag = f"cua-qa-base:{overlay_tag.split(':', 1)[1]}-{uuid4().hex[:8]}"
     dockerfile_lines = [
         f"FROM {base_tag}",

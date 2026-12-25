@@ -381,20 +381,20 @@ def test_preflight_unit_tests_isolated_runner_and_no_host_fallback(
     assert res_skip.status == "SKIPPED"
     assert "nonexistent_third_party_pkg_xyz_999" in res_skip.detail
 
-    # Real exception (e.g. ZeroDivisionError) alongside a missing optional dep must FAIL, not SKIP.
-    res_mixed = check_unit_tests(
-        task,
-        runner=lambda t, f, img, to: subprocess.CompletedProcess(
-            ["docker"],
-            1,
-            (
-                "E   ZeroDivisionError: division by zero\n"
-                "E   ModuleNotFoundError: No module named 'nonexistent_third_party_pkg_xyz_999'\n"
+    # Real failures (ZeroDivisionError or bare pytest `E   assert` / `E   Failed:`) alongside a
+    # missing optional dep must FAIL, not SKIP.
+    for failure_out in (
+        "E   ZeroDivisionError: division by zero\nE   ModuleNotFoundError: No module named 'missing_dep'\n",
+        "E   assert 1 == 2\nE   ModuleNotFoundError: No module named 'missing_dep'\n2 failed in 0.02s\n",
+        "E   Failed: boom\nE   ModuleNotFoundError: No module named 'missing_dep'\n2 failed in 0.02s\n",
+    ):
+        res_mixed = check_unit_tests(
+            task,
+            runner=lambda t, f, img, to, out=failure_out: subprocess.CompletedProcess(
+                ["docker"], 1, out, ""
             ),
-            "",
-        ),
-    )
-    assert res_mixed.status == "FAIL"
+        )
+        assert res_mixed.status == "FAIL"
 
     res_fail = check_unit_tests(
         task,
