@@ -202,7 +202,11 @@ def test_from_and_time_mem_avoid_quadratic_backtracking():
     assert N.normalise("result\n#1 inlet\n") == ["result", "#1 inlet"]
     assert N.normalise(
         "result\n    From Foam::foo()\n    in file foo.C at line 1\n"
-    ) == ["result", "    From Foam::foo()", "    in file foo.C at line 1"]
+    ) == ["result"]
+    assert N.normalise("result\n    in file foo.C at line 1\n") == [
+        "result",
+        "    in file foo.C at line 1",
+    ]
     assert N.normalise(
         "--> FOAM Warning :\n    something\n\nresult\n    From inlet\n"
     ) == ["--> FOAM Warning :", "    something", "", "result", "    From inlet"]
