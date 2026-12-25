@@ -61,7 +61,7 @@ weight = 0.107143
 [[criterion]]
 id = "docks.7"
 description = """
-[Error log, font list, colour list, viewport control, library info and dock focus navigation. Setup: `project/main.scad` after F5 with Editor and Console visible and at least one other dock (such as Error Log) hidden.] Using `Window > Jump To` (`Ctrl+J`) opens the focus-jump menu/popup listing the docks identically to the reference; choosing a hidden dock (such as `Error Log`) from `Jump To` shows and raises it in both, and choosing `Editor` from `Jump To` focuses the editor so typing `// FOCUS_NONCE` without clicking updates the editor buffer (`Ctrl+A`, `Ctrl+C`, `/cua/bin/show clip-raw 30`); `Window > Next Window` (`Ctrl+K`) and `Window > Previous Window` (`Ctrl+H`) cycle focus/highlight across the visible docks while skipping hidden ones identically to the reference.
+[Error log, font list, colour list, viewport control, library info and dock focus navigation. Setup: `project/main.scad` after F5 with Editor and Console visible and Error Log hidden (fresh dock state).] Using `Window > Jump To` (`Ctrl+J`) opens the focus-jump menu/popup listing the docks identically to the reference; choosing `Error Log` from `Jump To` reveals the `Error Log` dock/tab (matching the reference's tab and foreground state), and choosing `Editor` from `Jump To` focuses the editor so typing `// FOCUS_NONCE` without clicking updates the editor buffer (`Ctrl+A`, `Ctrl+C`, `/cua/bin/show clip-raw 30`); from `Editor`, `Window > Next Window` (`Ctrl+K`) cycles forward to foreground `Error Log` while skipping hidden docks, and `Window > Previous Window` (`Ctrl+H`) cycles back to `Console` identically to the reference without opening hidden docks.
 """
 type = "binary"
 weight = 0.107143
