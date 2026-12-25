@@ -71,12 +71,10 @@ RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 instal
       xterm xserver-xephyr xrestop x11-xserver-utils xfce4 xfce4-terminal x11vnc chromium scrot \
       dbus-x11 wmctrl curl webp \
     && rm -rf /var/lib/apt/lists/*
-# The shared CUA verifier (this repository's cua/ package, release cua-v0.1.1), in its own venv,
-# with its model libraries pinned to the versions in cua/uv.lock.
+# The shared CUA verifier (this repository's cua/ package, release cua-v0.1.4), in its own venv.
 RUN useradd --uid 10001 --create-home --shell /bin/bash dev && mkdir -p /app/rebuild \
     && python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --retries 5 --no-cache-dir \
-        "cua-verifier[logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.1/cua_verifier-0.1.1-py3-none-any.whl" \
-        "pydantic-ai-slim[anthropic,openai,google]==2.79.0" "anthropic==2.17.0" \
+        "cua-verifier[logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.4/cua_verifier-0.1.4-py3-none-any.whl" \
     && /opt/cua-venv/bin/cua-verify run --help > /dev/null
 COPY --from=gold /opt/deps/ /opt/deps/
 COPY --from=gold /opt/gmsh/bin/ /opt/gold/bin/

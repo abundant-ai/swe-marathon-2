@@ -255,6 +255,7 @@ DISPLAY=:1 ANTHROPIC_API_KEY="${GMSH_CUA_API_KEY:?GMSH_CUA_API_KEY is not set}" 
   --judge-bash-output '^\s*/cua/bin/inspect (?:[^;&|<>`$\x27\n\r]|\x27[^\x27;&|<>`\n\r]*\x27)+$' \
   --evidence-reruns 1 \
   --explorer-model anthropic:claude-opus-5-5 --judge-model anthropic:claude-opus-5-5 \
+  --judge-concurrency 8 \
   --timeout-s 2700 --infra-retries 5 --rate-limit-backoff-s 180 --transient-backoff-s 30 \
   --trace-name swem2.gmsh-rebuild.test_accuracy.jugde.cua_rubric
 rc=$?

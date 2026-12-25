@@ -1123,6 +1123,28 @@ def test_qa04_gui_session_negative_coords_use_double_dash_and_fail_on_xdo_error(
     assert r_fail.returncode == 7, r_fail.stdout + r_fail.stderr
 
 
+def test_grade_all_cases_completes_past_batch_boundary_without_hanging(tmp_path):
+    """Regression: >128 cases must complete across recycled worker batches (no Python 3.13 hang)."""
+    out = tmp_path / "out"
+    cases_dir = tmp_path / "cases" / "fam"
+    todo = []
+    for idx in range(150):
+        c = cases_dir / f"c{idx:03d}"
+        c.mkdir(parents=True)
+        todo.append(c)
+        for tag in ("goldA", "goldB", "cand"):
+            d = out / tag / f"fam__c{idx:03d}"
+            (d / "files").mkdir(parents=True)
+            (d / "rc").write_text("0\n")
+            (d / "time").write_text("0.1\n")
+            (d / "log").write_text("Info : ok\n")
+    results = grade._grade_all_cases(todo, out, EMPTY, jobs=4)
+    assert len(results) == 150
+    assert [r["case"] for r in results] == [f"fam__c{idx:03d}" for idx in range(150)]
+    assert all(r["status"] == "graded" and r["score"] == 1.0 for r in results)
+
+
+
 
 
 

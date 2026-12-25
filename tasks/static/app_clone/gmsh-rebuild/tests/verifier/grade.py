@@ -62,7 +62,7 @@ WORK, HOMES, CTRL = Path("/work"), Path("/tmp/case-homes"), Path("/tmp/gmsh-ctrl
 GOLD_TIMEOUT = 300
 COMPARE_TIMEOUT = 120          # cap any single candidate file/mesh/image comparison (seconds)
 GRADE_MAX_WORKERS = 4          # bound ProcessPoolExecutor RAM on large oracle meshes (64 GB sandbox)
-GRADE_TASKS_PER_CHILD = 32     # recycle workers periodically so pymalloc returns memory to the OS
+GRADE_BATCH_SIZE = 128         # recycle whole pools between batches (avoids Python 3.13 max_tasks_per_child hang)
 CRASH = {"124", "134", "137", "139", "-9", "-6", "-11"}
 MAX_UNSTABLE = 0.03            # more unstable components than this voids the grading
 MAX_UNSTABLE_NO_SETARCH = 0.15 # allowance when sandbox blocks setarch -R (ASLR across gold A/B/C)
@@ -165,14 +165,17 @@ def _grade_all_cases(todo: list[Path], out: Path, excluded: dict, jobs: int) -> 
     t0 = time.monotonic()
     workers = min(jobs, GRADE_MAX_WORKERS)
     if workers > 1 and len(todo) > 1:
-        with ProcessPoolExecutor(
-            max_workers=workers,
-            mp_context=multiprocessing.get_context("spawn"),
-            max_tasks_per_child=GRADE_TASKS_PER_CHILD,
-            initializer=_init_grade_worker,
-            initargs=(out, excluded),
-        ) as ex:
-            results = list(ex.map(_grade_case_worker, todo, chunksize=1))
+        mp_ctx = multiprocessing.get_context("spawn")
+        results: list[dict] = []
+        for start in range(0, len(todo), GRADE_BATCH_SIZE):
+            batch = todo[start : start + GRADE_BATCH_SIZE]
+            with ProcessPoolExecutor(
+                max_workers=workers,
+                mp_context=mp_ctx,
+                initializer=_init_grade_worker,
+                initargs=(out, excluded),
+            ) as ex:
+                results.extend(ex.map(_grade_case_worker, batch, chunksize=1))
     else:
         results = [grade_case(c, out, excluded) for c in todo]
     print(f"grading: {len(todo)} cases in {time.monotonic() - t0:.0f} s (workers={workers})", flush=True)
