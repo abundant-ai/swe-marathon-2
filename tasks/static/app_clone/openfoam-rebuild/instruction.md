@@ -30,10 +30,19 @@ Learn what OpenFOAM does only from running its programs through their normal int
 
 Your source code in `/app/rebuild` and a build script `/app/rebuild/compile.sh`. Run from
 `/app/rebuild` on a fresh copy of your source, without network access and within two hours, it must
-build an executable for each OpenFOAM program from your source into `/app/rebuild/bin`, named like
-the program. Compiled build products (executables, archives, object files, bitcode, and WebAssembly
-modules) and the `/app/rebuild/bin` directory are cleared before `compile.sh` runs, so keep all
-source files outside `/app/rebuild/bin`.
+build an executable from your source into `/app/rebuild/bin`, under the same name, for each
+executable file installed in `/opt/openfoam/platforms/*/bin` and directly in `/opt/openfoam/bin`
+(sourced helpers under `/opt/openfoam/bin/tools` are excluded). Compiled build products
+(executables, static archives, object files, bitcode, WebAssembly modules, and Python bytecode such
+as `.pyc` files and `__pycache__` directories) and the `/app/rebuild/bin` directory are cleared
+before `compile.sh` runs, so keep all source files outside `/app/rebuild/bin`. Keep source and
+run-time data files uncompressed or in standard unencrypted `tar`, `zip`, `gzip`, `bzip2`, `xz`, or
+`zstd` archives (at most three levels deep and 4 GiB unpacked in total, counting each archive
+header, padding, metadata region, and unpacked payload once), using regular files, directories,
+links, standard POSIX PAX metadata (bounded by the overall archive budget) and plain UTF-8 comments
+(up to 64 KiB each) without sparse members or custom extended attributes; `7z`,
+`rar`, and other unsupported or unreadable archive formats are not accepted. Any symbolic links
+inside `/app/rebuild` must resolve within `/app/rebuild`.
 
 `compile.sh` and your programs run in a copy of this environment where OpenFOAM, `/app/docs` and
 `/app/tutorials` are not installed and none of OpenFOAM's environment variables are set, with
@@ -45,13 +54,26 @@ You choose the languages, structure and names.
 ## Compatibility requirements
 
 Each program must reproduce the installed OpenFOAM program's exit code, standard output, standard
-error, and file changes in the case directory (excluding `log.*` files). Run-specific details such
-as dates, host names, paths and timings are ignored, and dictionary entries may come in any order.
-Other text must match exactly. A printed number may differ by one unit in the last digit OpenFOAM
-printed (in exponent form, by at most one unit in its sixth significant digit); an integer must
-match exactly, or, below a million, to its sixth significant digit if printed in floating-point
-notation (with a decimal point or exponent). Numbers in binary files may differ by 1e-12 times the
-largest number in their list; other binary files must match byte for byte. Printed numbers that
-vary between identical runs of OpenFOAM are ignored, and numbers in its data files that vary may
-differ by ten times that variation. Each run must finish within 30 times the installed program's
-runtime, with a minimum budget of 10 seconds.
+error, and file changes in the case directory (excluding `log.*` files and empty directories).
+The OpenFOAM startup banner, run-specific details such as dates, host names, paths, timings and
+memory figures, C++ source locations and stack traces inside OpenFOAM diagnostics, trailing line
+whitespace and trailing blank lines on standard output and error are ignored, and entries in
+OpenFOAM dictionary files may come in any order. Other text must match exactly. A printed number
+may differ by one unit in the last digit OpenFOAM printed (in exponent form, by at most one unit in
+its sixth significant digit); an integer must match exactly, or, for non-structural values below
+a million, to its sixth significant digit if printed in floating-point notation (with a decimal
+point or exponent) — structural list counts must always be exact integers. Numbers
+in binary OpenFOAM files may differ by 1e-12 times the largest number in their list; other binary
+files must match byte for byte. Printed numbers and run-time CPU timing logs (such as TDAC and
+optimisation cost files) that vary between identical runs of OpenFOAM are ignored. Stochastic
+molecular-dynamics coordinate dumps (`.xmol`) must remain finite, stay within the expected domain
+bounding box, and preserve per-axis coordinate spread along every non-flat axis. Numbers in data
+files that vary between identical runs may differ by up to ten times that variation (tracked per
+entry on calibrated fields, or across verified stochastic molecular-dynamics clouds, parallel
+redistributed fluxes, and sub-`1e-12` numerical roundoff), provided calibrated arrays preserve
+overall magnitude, variation and orientation rather than collapsing to zero, a constant or an
+inverted distribution or inflating to an unrelated scale. In decomposed mesh level
+files (`pointLevel` and `cellLevel`), entries mapped to valid parent-mesh indices by the
+corresponding processor addressing must match exactly, while unmapped entries only need valid
+integer labels. Each run must finish within 30 times the installed program's runtime, with a minimum
+budget of 10 seconds.

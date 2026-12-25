@@ -55,6 +55,7 @@ class Arr:
 @dataclass
 class Dict:
     entries: list = field(default_factory=list)
+    has_leading_header: bool = False
 
     def get(self, key, default=None):
         for k, v in self.entries:
@@ -107,16 +108,34 @@ _CLASS_TYPE = {
 
 _SPACE = b" \t\r\n\f\v"
 _NUM_RE = re.compile(rb"[-+]?(\d+\.?\d*([eE][-+]?\d+)?|\.\d+([eE][-+]?\d+)?)")
+_MAX_BLOCK_DEPTH = 2
+_GUNZIP_CHUNK_INIT = 512
+_GUNZIP_CHUNK_MAX = 65536
 
 
 class _Reader:
-    def __init__(self, data: bytes):
+    def __init__(
+        self,
+        data: bytes,
+        *,
+        max_tokens: int | None = None,
+        _token_budget: list[int] | None = None,
+        _depth: int = 0,
+    ):
         self.b = data
         self.i = 0
         self.binary = False
         self.label_bytes = 4
         self.scalar_bytes = 8
         self.file_class = None
+        self.header = Dict()
+        self._depth = _depth
+        if _token_budget is not None:
+            self._token_budget: list[int] | None = _token_budget
+        elif max_tokens is not None:
+            self._token_budget = [max_tokens]
+        else:
+            self._token_budget = None
 
     # ---- lexing ----
     def skip(self):
@@ -146,6 +165,10 @@ class _Reader:
         b, n = self.b, len(self.b)
         if self.i >= n:
             return None
+        if self._token_budget is not None:
+            self._token_budget[0] -= 1
+            if self._token_budget[0] < 0:
+                raise ParseError("file has too many tokens")
         c = b[self.i : self.i + 1]
         if c in (b"(", b")", b"{", b"}", b"[", b"]", b";"):
             self.i += 1
@@ -214,22 +237,93 @@ class _Reader:
         return Word(w.decode())
 
     # ---- structure ----
+    def _brace_looks_like_dict(self) -> bool:
+        """Assuming next token is '{', return True if the braced body looks like a dictionary
+        rather than a uniform list N{value}."""
+        saved = self.i
+        saved_budget = self._token_budget[0] if self._token_budget is not None else None
+        try:
+            if self.token() != b"{":
+                return False
+            c = self.peek()
+            if c == b"}":
+                return True  # empty dictionary {}
+            while True:
+                c = self.peek()
+                if c == b"":
+                    return False
+                if c == b"{":
+                    return True
+                if c == b"}":
+                    return False
+                if c == b";":
+                    return True
+                t = self.token()
+                if t is None:
+                    return False
+        except ParseError:
+            return False
+        finally:
+            self.i = saved
+            if self._token_budget is not None and saved_budget is not None:
+                self._token_budget[0] = saved_budget
+
+    def _starts_bare_list(self) -> bool:
+        """True if the next top-level construct is a bare list (e.g. (...), N(...), N{val})
+        rather than a dictionary entry (including numerically-keyed dicts like cellTable)."""
+        c = self.peek()
+        if c == b"(":
+            return True
+        if self.file_class in {"dictionary", "IOdictionary"}:
+            return False
+        if not _NUM_RE.match(self.b, self.i):
+            return False
+        saved = self.i
+        saved_budget = self._token_budget[0] if self._token_budget is not None else None
+        try:
+            tok = self.token()
+            if not isinstance(tok, Num):
+                return False
+            nxt = self.peek()
+            if nxt == b"(":
+                return True
+            if nxt == b"{":
+                if _class_type(self.file_class) is not None:
+                    return True
+                return not self._brace_looks_like_dict()
+            return nxt in (b"", b";")
+        finally:
+            self.i = saved
+            if self._token_budget is not None and saved_budget is not None:
+                self._token_budget[0] = saved_budget
+
     def parse_file(self) -> Dict:
         top = Dict()
         while True:
             self.skip()
             if self.i >= len(self.b):
                 return top
-            if self.peek() in (b"(",) or _NUM_RE.match(self.b, self.i):
+            if self._starts_bare_list():
                 # bare top-level list (mesh files, sets, zones)
                 top.entries.append((None, self.value_until_end()))
                 continue
             key = self.token()
             if isinstance(key, bytes):
                 raise ParseError(f"unexpected {key!r} at top level")
-            top.entries.append((key, self.entry_value(key)))
-            if key == "FoamFile":
-                self.read_header(top.entries[-1][1])
+            if isinstance(key, Num):
+                key = Word(key.text)
+            is_first = not top.entries
+            val = self.entry_value(key)
+            top.entries.append((key, val))
+            if (
+                is_first
+                and isinstance(key, Word)
+                and key == "FoamFile"
+                and val
+                and isinstance(val[0], Dict)
+            ):
+                top.has_leading_header = True
+                self.read_header(val)
                 if self.file_class == "decomposedBlockData":
                     top.entries.append((None, self.blocks()))
                     return top
@@ -237,6 +331,8 @@ class _Reader:
     def blocks(self) -> list:
         """Collated file: one sized block per processor. Blocks without their own header take
         the format and class of the file's data.format and data.class."""
+        if self._depth >= _MAX_BLOCK_DEPTH:
+            raise ParseError("nested decomposedBlockData too deep")
         out = []
         hdr = self.header
         ctx = {
@@ -253,12 +349,24 @@ class _Reader:
             if not isinstance(n, Num) or not n.is_int or self.peek() != b"(":
                 raise ParseError("malformed collated block")
             self.i += 1
-            size = int(n.value)
+            if len(n.text.lstrip("+-")) > 18:
+                raise ParseError("collated block size out of range")
+            size = int(n.text)
+            if size < 0:
+                raise ParseError(f"negative collated block size: {size}")
             raw = self.b[self.i : self.i + size]
             if len(raw) != size or self.b[self.i + size : self.i + size + 1] != b")":
                 raise ParseError("collated block truncated")
             self.i += size + 1
-            out.append(parse(raw, ctx))
+            out.append(
+                parse(
+                    raw,
+                    ctx,
+                    decompress=False,
+                    _token_budget=self._token_budget,
+                    _depth=self._depth + 1,
+                )
+            )
 
     def read_header(self, value):
         d = value[0] if value and isinstance(value[0], Dict) else None
@@ -273,9 +381,13 @@ class _Reader:
         if arch:
             m = re.search(r"label=(\d+)", str(arch[0]))
             if m:
+                if m.group(1) not in ("32", "64"):
+                    raise ParseError(f"unsupported binary label width: {m.group(1)}")
                 self.label_bytes = int(m.group(1)) // 8
             m = re.search(r"scalar=(\d+)", str(arch[0]))
             if m:
+                if m.group(1) not in ("32", "64"):
+                    raise ParseError(f"unsupported binary scalar width: {m.group(1)}")
                 self.scalar_bytes = int(m.group(1)) // 8
 
     def entry_value(self, key: Word | Str | Num) -> list:
@@ -289,7 +401,10 @@ class _Reader:
         """
         if self.peek() == b"{":
             self.token()
-            return [self.dict_body()]
+            body = self.dict_body()
+            if self.peek() == b";":
+                self.token()
+            return [body]
         if isinstance(key, Word) and key.startswith("#"):
             t = self.token()  # directive: one argument, no ';'
             return [t]
@@ -337,6 +452,8 @@ class _Reader:
             key = self.token()
             if isinstance(key, bytes):
                 raise ParseError(f"unexpected {key!r} in dictionary")
+            if isinstance(key, Num):
+                key = Word(key.text)
             d.entries.append((key, self.entry_value(key)))
 
     def item(self, hint: str | None, prev: list, *, element: bool = False) -> object:
@@ -358,7 +475,9 @@ class _Reader:
                 else None
             )
             if self.binary and n is not None:
-                a = self.binary_list(int(n.value), hint)
+                if len(n.text.lstrip("+-")) > 18:
+                    raise ParseError("binary list length out of range")
+                a = self.binary_list(int(n.text), hint)
                 if a is not None:
                     return a
             self.token()
@@ -407,22 +526,34 @@ class _Reader:
 
     def _dtype(self, typ):
         if typ == "label":
+            if self.label_bytes not in (4, 8):
+                raise ParseError(
+                    f"unsupported binary label width: {self.label_bytes * 8}"
+                )
             return np.dtype(f"<i{self.label_bytes}")
         if typ == "bool":
             return np.dtype("u1")
+        if self.scalar_bytes not in (4, 8):
+            raise ParseError(
+                f"unsupported binary scalar width: {self.scalar_bytes * 8}"
+            )
         return np.dtype(f"<f{self.scalar_bytes}")
 
     def binary_list(self, n: int, typ):
-        """N values of a declared type as raw bytes, or None if the list is written as text
-        (OpenFOAM writes some lists as text in binary files)."""
+        """N values of a declared type as raw bytes, or None if the list is untyped
+        (e.g. a list of dictionaries in a binary file)."""
         if typ not in _NCOMP:
             return None
+        if n < 0:
+            raise ParseError(f"negative binary list length: {n}")
         self.skip()
         start = self.i + 1
         dt, k = self._dtype(typ), _NCOMP[typ]
         end = start + n * k * dt.itemsize
-        if self.b[end : end + 1] != b")":
-            return None
+        if end < start or end >= len(self.b) or self.b[end : end + 1] != b")":
+            raise ParseError(
+                f"invalid binary {typ} list payload of length {n} at {self.i}"
+            )
         self.i = end + 1
         a = np.frombuffer(self.b[start:end], dtype=dt).astype(
             np.int64 if dt.kind in "iu" else np.float64
@@ -447,6 +578,7 @@ def _decimals(t: str) -> int:
 
 
 FLOAT_ZERO = 1e-15
+_EXACT_FLOAT_INT = 1 << 53
 
 
 def unit(t: str, float_field: bool = False) -> float:
@@ -462,6 +594,12 @@ def unit(t: str, float_field: bool = False) -> float:
     value = abs(float(t))
     if re.fullmatch(r"[-+]?\d+", t):
         return FLOAT_ZERO if (value == 0 and float_field) else math.nan
+    if re.fullmatch(r"[-+]?\d+\.", t):
+        if value == 0:
+            return FLOAT_ZERO
+        if value < 1e6:
+            return 10.0 ** (math.floor(math.log10(value)) - 5)
+        return math.nan
     if not math.isfinite(value):
         return math.nan
     exponent = -_decimals(t)
@@ -485,20 +623,40 @@ def _as_array(kind: str, items: list) -> Arr | Seq:
     if kind == "(" and items:
         if all(isinstance(x, Num) for x in items):
             integral = all(x.is_int for x in items)
+            if integral:
+                data = np.array([int(x.text) for x in items])
+            elif any(x.is_int and abs(x.value) >= _EXACT_FLOAT_INT for x in items):
+                data = np.array(
+                    [int(x.text) if x.is_int else x.value for x in items],
+                    dtype=object,
+                )
+            else:
+                data = np.array([x.value for x in items])
             return Arr(
-                np.array(
-                    [int(x.text) for x in items]
-                    if integral
-                    else [x.value for x in items]
-                ),
+                data,
                 integral and not any(x.float_field for x in items),
                 np.array([unit(x.text, x.float_field) for x in items]),
             )
         if all(isinstance(x, Arr) and x.data.ndim == 1 for x in items):
             k = len(items[0].data)
             if k and all(len(x.data) == k for x in items):
+                has_float = any(x.data.dtype.kind == "f" for x in items)
+                has_large_int = any(
+                    x.data.dtype.kind in "iu"
+                    and bool(
+                        np.any(
+                            (x.data >= _EXACT_FLOAT_INT) | (x.data <= -_EXACT_FLOAT_INT)
+                        )
+                    )
+                    for x in items
+                )
+                arrays = (
+                    [x.data.astype(object) for x in items]
+                    if has_float and has_large_int
+                    else [x.data for x in items]
+                )
                 return Arr(
-                    np.stack([x.data for x in items]),
+                    np.stack(arrays),
                     all(x.is_int for x in items),
                     np.stack([x.texts for x in items]),
                 )
@@ -508,35 +666,71 @@ def _as_array(kind: str, items: list) -> Arr | Seq:
 MAX_GUNZIPPED = 4 << 30
 
 
-def _gunzip(data: bytes) -> bytes:
-    """Decode one gzip file for the FOAM reader.
+def _gunzip(data: bytes, *, max_bytes: int | None = None) -> bytes:
+    """Decode one or more concatenated RFC 1952 gzip members in O(N) time for the FOAM reader.
 
     Args:
         data: Encoded bytes.
+        max_bytes: Optional tighter cap than MAX_GUNZIPPED.
     Returns:
         Uncompressed content within the configured size limit.
     Raises:
-        ParseError: The stream is invalid or too large.
+        ParseError: The stream is invalid, truncated, or exceeds the size limit.
     """
-    z = zlib.decompressobj(zlib.MAX_WBITS | 16)
-    try:
-        out = z.decompress(data, MAX_GUNZIPPED)
-        if z.unconsumed_tail:
-            raise ParseError("compressed content too large")
-        tail = z.flush()
-    except zlib.error as exc:
-        raise ParseError("invalid gzip data") from exc
-    if len(out) + len(tail) > MAX_GUNZIPPED:
-        raise ParseError("compressed content too large")
-    if not z.eof:
+    if not data:
         raise ParseError("truncated gzip data")
-    return out + tail
+    limit = MAX_GUNZIPPED if max_bytes is None else min(MAX_GUNZIPPED, max_bytes)
+    mv = memoryview(data)
+    n = len(data)
+    pos = 0
+    parts: list[bytes] = []
+    total = 0
+    while pos < n:
+        z = zlib.decompressobj(zlib.MAX_WBITS | 16)
+        step = _GUNZIP_CHUNK_INIT
+        try:
+            while not z.eof:
+                if pos >= n:
+                    raise ParseError("truncated gzip data")
+                chunk_in = mv[pos : pos + step]
+                pos += len(chunk_in)
+                if step < _GUNZIP_CHUNK_MAX:
+                    step = min(_GUNZIP_CHUNK_MAX, step * 2)
+                remaining = limit - total
+                # Pass remaining + 1 (always >= 1) because max_length=0 is unlimited in zlib.
+                out = z.decompress(chunk_in, remaining + 1)
+                if out:
+                    total += len(out)
+                    parts.append(out)
+                if total > limit or z.unconsumed_tail:
+                    raise ParseError("compressed content too large")
+            tail = z.flush()
+        except zlib.error as exc:
+            raise ParseError("invalid gzip data") from exc
+        if tail:
+            total += len(tail)
+            parts.append(tail)
+        if total > limit:
+            raise ParseError("compressed content too large")
+        if not z.eof:
+            raise ParseError("truncated gzip data")
+        pos -= len(z.unused_data)
+    return b"".join(parts)
 
 
-def parse(data: bytes, context: dict | None = None) -> Dict:
-    if data[:2] == b"\x1f\x8b":
-        data = _gunzip(data)
-    r = _Reader(data)
+def parse(
+    data: bytes,
+    context: dict | None = None,
+    *,
+    decompress: bool = True,
+    max_bytes: int | None = None,
+    max_tokens: int | None = None,
+    _token_budget: list[int] | None = None,
+    _depth: int = 0,
+) -> Dict:
+    if decompress and data[:2] == b"\x1f\x8b":
+        data = _gunzip(data, max_bytes=max_bytes)
+    r = _Reader(data, max_tokens=max_tokens, _token_budget=_token_budget, _depth=_depth)
     for k, v in (context or {}).items():
         setattr(r, k, v)
     return r.parse_file()
