@@ -1,0 +1,33 @@
+{
+ "name": "quickstart",
+ "backends": [
+  {
+   "id": "b1",
+   "kind": "http",
+   "port": 3001
+  }
+ ],
+ "requests": [
+  {
+   "id": "r1",
+   "proto": "http",
+   "port": 8888,
+   "host": "www.yard.mbf.internal",
+   "path": "/"
+  },
+  {
+   "id": "r2",
+   "proto": "http",
+   "port": 8888,
+   "host": "www.yard.mbf.internal",
+   "path": "/manifests/42"
+  },
+  {
+   "id": "r3",
+   "proto": "http",
+   "port": 8888,
+   "host": "other.yard.mbf.internal",
+   "path": "/"
+  }
+ ]
+}

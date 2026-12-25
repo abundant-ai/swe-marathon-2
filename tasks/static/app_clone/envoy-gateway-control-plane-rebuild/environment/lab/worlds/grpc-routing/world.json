@@ -1,0 +1,31 @@
+{
+ "name": "grpc-routing",
+ "backends": [
+  {
+   "id": "b1",
+   "kind": "http",
+   "port": 3001
+  },
+  {
+   "id": "b2",
+   "kind": "grpc",
+   "port": 3002
+  }
+ ],
+ "requests": [
+  {
+   "id": "r1",
+   "proto": "grpc",
+   "port": 8888,
+   "host": "www.yard.mbf.internal",
+   "path": "/mbf.yard.v1.Tally/Count"
+  },
+  {
+   "id": "r2",
+   "proto": "grpc",
+   "port": 8888,
+   "host": "www.yard.mbf.internal",
+   "path": "/mbf.yard.v1.Tally/Reset"
+  }
+ ]
+}

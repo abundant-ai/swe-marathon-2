@@ -1,0 +1,54 @@
+{
+ "name": "http-routing",
+ "backends": [
+  {
+   "id": "b1",
+   "kind": "http",
+   "port": 3001
+  },
+  {
+   "id": "b2",
+   "kind": "http",
+   "port": 3002
+  }
+ ],
+ "requests": [
+  {
+   "id": "r1",
+   "proto": "http",
+   "port": 8888,
+   "host": "www.yard.mbf.internal",
+   "path": "/dock",
+   "headers": []
+  },
+  {
+   "id": "r2",
+   "proto": "http",
+   "port": 8888,
+   "host": "www.yard.mbf.internal",
+   "path": "/dock/7",
+   "headers": []
+  },
+  {
+   "id": "r3",
+   "proto": "http",
+   "port": 8888,
+   "host": "www.yard.mbf.internal",
+   "path": "/docks",
+   "headers": []
+  },
+  {
+   "id": "r4",
+   "proto": "http",
+   "port": 8888,
+   "host": "www.yard.mbf.internal",
+   "path": "/",
+   "headers": [
+    [
+     "x-lane",
+     "reefer"
+    ]
+   ]
+  }
+ ]
+}

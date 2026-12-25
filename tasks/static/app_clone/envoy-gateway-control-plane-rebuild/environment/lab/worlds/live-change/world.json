@@ -1,0 +1,39 @@
+{
+ "name": "live-change",
+ "backends": [
+  {
+   "id": "b1",
+   "kind": "http",
+   "port": 3001
+  }
+ ],
+ "requests": [
+  {
+   "id": "r1",
+   "proto": "http",
+   "port": 8888,
+   "host": "www.yard.mbf.internal",
+   "path": "/v1/x"
+  }
+ ],
+ "steps": [
+  {
+   "checks": [
+    {
+     "id": "s2-c1",
+     "proto": "http",
+     "port": 8888,
+     "host": "www.yard.mbf.internal",
+     "path": "/v2/x"
+    },
+    {
+     "id": "s2-c2",
+     "proto": "http",
+     "port": 8888,
+     "host": "www.yard.mbf.internal",
+     "path": "/v1/x"
+    }
+   ]
+  }
+ ]
+}

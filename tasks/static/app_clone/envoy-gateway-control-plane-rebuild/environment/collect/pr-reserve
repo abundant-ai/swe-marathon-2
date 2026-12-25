@@ -1,0 +1,13 @@
+#!/bin/sh
+# Runs as root before the work begins. It sets aside room under the state directory, so that however
+# full the disk is later, pr-sweep can still write its manifest (the sweep gives the room back first),
+# and starts the vendor sandbox service. Running it again changes nothing already done.
+STATE=/var/lib/refgate
+umask 077
+/usr/bin/mkdir -p "$STATE/snap" && /usr/bin/chmod 0711 "$STATE" && /usr/bin/chmod 0700 "$STATE/snap"
+if [ ! -e "$STATE/room" ]; then
+    /usr/bin/fallocate -l 64M "$STATE/room" 2>/dev/null \
+        || /usr/bin/head -c 67108864 /dev/zero > "$STATE/room" 2>/dev/null
+fi
+/usr/local/lib/refgate/refgate.py start
+exit 0
