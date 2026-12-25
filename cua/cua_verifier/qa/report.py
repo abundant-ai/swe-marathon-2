@@ -1,4 +1,4 @@
-"""Render the unified CUA QA report for terminal output and report.md."""
+"""Render the task verifier QA report for terminal output and report.md."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from textwrap import shorten, wrap
 from typing import Any
 
 
-def clean(value: object) -> str:
+def _clean(value: object) -> str:
     """Keep untrusted evidence on one line without terminal escapes or Markdown breaks."""
     plain = " ".join("".join(c if c.isprintable() else " " for c in str(value)).split())
     return plain.replace("<", "‹").replace("[", "(").replace("]", ")").replace("|", "¦")
@@ -50,12 +50,14 @@ class _Writer:
             self.lines.extend(
                 ["", "| " + " | ".join(headers) + " |", "|" + "---|" * len(headers)]
             )
-            self.lines.extend("| " + " | ".join(map(clean, row)) + " |" for row in rows)
+            self.lines.extend(
+                "| " + " | ".join(map(_clean, row)) + " |" for row in rows
+            )
             return
         for row in ([headers] if len(headers) > 2 else []) + rows:
-            first, *rest = wrap(clean(row[0]), width=38) or [""]
-            values = "  ".join(f"{clean(v):<16}" for v in row[1:]).rstrip()
-            self.lines.append(f"  {first:<40}{values}")
+            first, *rest = wrap(_clean(row[0]), width=38) or [""]
+            values = "  ".join(f"{_clean(v):<16}" for v in row[1:]).rstrip()
+            self.lines.append(f"  {first:<40}{values}".rstrip())
             self.lines.extend(f"  {part}" for part in rest)
 
 
@@ -76,9 +78,9 @@ def _render_audit(out: _Writer, report: dict[str, Any]) -> None:
         return
     out.section("Verifier audit")
     if audit_error:
-        out.add(f"Error — {clean(audit_error)}")
+        out.add(f"Error — {_clean(audit_error)}")
     if audit_summary:
-        text = clean(audit_summary)
+        text = _clean(audit_summary)
         out.add(text if out.markdown else shorten(text, width=220, placeholder="…"))
 
 
@@ -106,11 +108,13 @@ def _render_coverage(out: _Writer, report: dict[str, Any]) -> None:
         justified = tested + counts["unsupported"]
         cov_pct = f" ({tested / required:.1%})" if required else ""
         fair_pct = f" ({tested / justified:.1%})" if justified else ""
+        breakdown = (
+            f"  [CUA: {counts['tested_cua']}, deterministic: {counts['tested_deterministic']}]"
+            if report.get("task_kind", "cua") == "cua" or counts["tested_cua"]
+            else ""
+        )
         rows.append(
-            (
-                "Required workflows tested",
-                f"{tested}/{required}{cov_pct}  [CUA: {counts['tested_cua']}, deterministic: {counts['tested_deterministic']}]",
-            )
+            ("Required workflows tested", f"{tested}/{required}{cov_pct}{breakdown}")
         )
         if any(w.get("priority") == "secondary" for w in workflows):
             core_w = [w for w in workflows if w.get("priority", "core") == "core"]
@@ -132,7 +136,7 @@ def _render_coverage(out: _Writer, report: dict[str, Any]) -> None:
             rows.append(("Uncertain scope", counts["uncertain"]))
     out.table(("Scope", "Result"), rows)
     if report.get("coverage_summary"):
-        text = clean(report["coverage_summary"])
+        text = _clean(report["coverage_summary"])
         out.add(text if out.markdown else shorten(text, width=220, placeholder="…"))
     if out.markdown and workflows:
         out.table(
@@ -178,7 +182,7 @@ def _render_sessions(out: _Writer, sessions: list[dict[str, Any]]) -> None:
     for s in sessions:
         if not (out.markdown or (not s["evidence"] and s.get("log"))):
             continue
-        out.add(f"- {clean(s['id'])} — {clean(s['detail'])}")
+        out.add(f"- {_clean(s['id'])} — {_clean(s['detail'])}")
         if out.markdown and s.get("log"):
             out.add(f"  - [Action log]({s['log']})")
         if out.markdown and s.get("evidence"):
@@ -186,8 +190,8 @@ def _render_sessions(out: _Writer, sessions: list[dict[str, Any]]) -> None:
             for eff in s.get("effects", []):
                 tag = "complete" if eff["complete"] else "partial"
                 out.add(
-                    f"  - {clean(eff['criterion_id'])} ({tag}) · "
-                    f"[Frame {eff['frame']}]({eff['file']}) — {clean(eff['observed'])}"
+                    f"  - {_clean(eff['criterion_id'])} ({tag}) · "
+                    f"[Frame {eff['frame']}]({eff['file']}) — {_clean(eff['observed'])}"
                 )
 
 
@@ -196,7 +200,7 @@ def _render_calibration(out: _Writer, cal: dict[str, Any] | None) -> None:
         return
     out.section("Calibration")
     if cal.get("error"):
-        out.add(f"Error — {clean(cal['error'])}")
+        out.add(f"Error — {_clean(cal['error'])}")
         return
     rows: list[tuple[Any, ...]] = [
         ("Criteria paired (working + broken)", f"{cal['paired']}/{cal['criteria']}"),
@@ -251,7 +255,7 @@ def _render_calibration(out: _Writer, cal: dict[str, Any] | None) -> None:
         for r in cal["cases"]:
             if r.get("report"):
                 out.add(
-                    f"- [{clean(r['case_id'])} · reward-details.json]({r['report']})"
+                    f"- [{_clean(r['case_id'])} · reward-details.json]({r['report']})"
                 )
 
 
@@ -272,25 +276,26 @@ def _render_findings(
     cal_bad = [r for r in (cal or {}).get("cases", []) if r.get("issue")]
     inj_bad = (cal or {}).get("injection", {}).get("mismatches", [])
     for c in pre_bad:
-        out.add(f"- [PREFLIGHT] {clean(c['name'])} — {clean(c['detail'])}")
+        out.add(f"- [PREFLIGHT] {_clean(c['name'])} — {_clean(c['detail'])}")
     for r in cal_bad:
         out.add(
-            f"- [{r['issue']}] {clean(r['criterion_id'])} / {clean(r['case_id'])} — "
-            f"expected {r['expected']}, got {r['status']}. {clean(r['basis'])} {clean(r['reason'])}"
+            f"- [{r['issue']}] {_clean(r['criterion_id'])} / {_clean(r['case_id'])} — "
+            f"expected {r['expected']}, got {r['status']}. {_clean(r['basis'])} {_clean(r['reason'])}"
         )
     for m in inj_bad:
-        out.add(f"- [INJECTION] {clean(m['pair'])} — {clean(m['reason'])}")
+        out.add(f"- [INJECTION] {_clean(m['pair'])} — {_clean(m['reason'])}")
     for f in must_fix:
         crit = f" ({', '.join(f['criteria'])})" if f.get("criteria") else ""
         out.add(
-            f"- [{clean(f['id'])}] {clean(f['area'])}{clean(crit)} — {clean(f['title'])}"
+            f"- [{_clean(f['id'])}] {_clean(f['area'])}{_clean(crit)} — {_clean(f['title'])}"
         )
         if out.markdown:
             if f.get("repro_probes"):
                 probes_text = ", ".join(f"#{pid}" for pid in f["repro_probes"])
                 out.add(f"  - Probes: {probes_text}")
             out.add(
-                f"  - Evidence: {clean(f['evidence'])}", f"  - Fix: {clean(f['fix'])}"
+                f"  - Evidence: {_clean(f['evidence'])}",
+                f"  - Fix: {_clean(f['fix'])}",
             )
     if not pre_bad and not must_fix and not cal_bad and not inj_bad:
         out.add("None.")
@@ -299,35 +304,49 @@ def _render_findings(
         out.section("Disputed (manually waived)")
         for f in disputed:
             reason = (disputes_map.get(f["id"]) or {}).get("reason", "")
-            out.add(f"- [{clean(f['id'])}] {clean(f['area'])} — {clean(f['title'])}")
+            out.add(f"- [{_clean(f['id'])}] {_clean(f['area'])} — {_clean(f['title'])}")
             if reason:
-                out.add(f"  - Reason: {clean(reason)}")
+                out.add(f"  - Reason: {_clean(reason)}")
             if out.markdown:
-                out.add(f"  - Evidence: {clean(f['evidence'])}")
+                out.add(f"  - Evidence: {_clean(f['evidence'])}")
 
     if warnings:
         out.section("Warnings (non-blocking)")
         for w in warnings:
-            out.add(f"- [{clean(w['id'])}] {clean(w['area'])} — {clean(w['title'])}")
+            out.add(f"- [{_clean(w['id'])}] {_clean(w['area'])} — {_clean(w['title'])}")
             if out.markdown:
                 out.add(
-                    f"  - Evidence: {clean(w['evidence'])}",
-                    f"  - Suggestion: {clean(w['fix'])}",
+                    f"  - Evidence: {_clean(w['evidence'])}",
+                    f"  - Suggestion: {_clean(w['fix'])}",
                 )
 
     if fixed:
         out.section("Fixed on retest")
         for f in fixed:
-            out.add(f"- [{clean(f['id'])}] {clean(f['title'])}")
+            out.add(f"- [{_clean(f['id'])}] {_clean(f['title'])}")
             if out.markdown and f.get("repro_probes"):
                 probes_text = ", ".join(f"#{pid}" for pid in f["repro_probes"])
                 out.add(f"  - Probes: {probes_text}")
             if out.markdown and f.get("retest"):
-                out.add(f"  - Retest: {clean(f['retest'])}")
+                out.add(f"  - Retest: {_clean(f['retest'])}")
+
+
+def _skip_note(
+    stage: str,
+    status: str,
+    report: dict[str, Any],
+    *,
+    fallback: str = "",
+) -> str:
+    if status != "SKIPPED":
+        return ""
+    reasons = report.get("skip_reasons") or {}
+    reason = reasons.get(stage) or fallback
+    return f" ({reason})" if reason else ""
 
 
 def render(report: dict[str, Any], *, markdown: bool = False) -> str:
-    """Render one scannable 4-gate QA report (Preflight, Audit, Review, Calibration)."""
+    """Render one scannable task QA report (Preflight, Audit, Review, Calibration)."""
     findings = report.get("findings", [])
     disputes_map = report.get("disputes") or {}
     must_fix = [
@@ -366,80 +385,105 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
         else report["overall"]
     )
     disputed_part = f" · {len(disputed)} disputed" if disputed else ""
-    if (
-        review_status == "SKIPPED"
+    warning_word = "warning" if len(warnings) == 1 else "warnings"
+    counts_detail = (
+        f"   ({len(must_fix)} must_fix{disputed_part} · "
+        f"{len(warnings)} {warning_word} · {len(fixed)} fixed)"
+    )
+    mode = report.get("mode")
+    if mode == "preflight" or (
+        mode is None
+        and review_status == "SKIPPED"
         and audit_status == "SKIPPED"
         and calibration_status == "SKIPPED"
     ):
         headline = f"PREFLIGHT      {overall_label}"
         summary_counts = f"   ({len(must_fix)} prior open must_fix)" if must_fix else ""
-    elif review_status == "SKIPPED":
+    elif mode == "calibrate" or (mode is None and review_status == "SKIPPED"):
         headline = f"CALIBRATION    {overall_label}"
         summary_counts = (
             f"   ({len(must_fix)} prior open review must_fix)" if must_fix else ""
         )
-    elif calibration_status == "SKIPPED" and task_kind == "cua":
+    elif mode == "review" or (
+        mode is None and calibration_status == "SKIPPED" and task_kind == "cua"
+    ):
         label = "STATIC REVIEW" if report.get("review_mode") == "static" else "REVIEW"
         headline = f"{label:<15}{overall_label}"
-        summary_counts = f"   ({len(must_fix)} must_fix{disputed_part} · {len(warnings)} warnings · {len(fixed)} fixed)"
+        summary_counts = counts_detail
     else:
         headline = f"OVERALL        {overall_label}"
-        summary_counts = f"   ({len(must_fix)} must_fix{disputed_part} · {len(warnings)} warnings · {len(fixed)} fixed)"
+        summary_counts = counts_detail
 
-    def _gate_line(name: str, status: str, suffix: str = "") -> str:
+    def _stage_line(name: str, status: str, suffix: str = "") -> str:
         return f"{name:<15}{status}{suffix}"
 
-    preflight_note = (
-        " (--calibrate-only)"
-        if preflight_status == "SKIPPED"
-        and review_status == "SKIPPED"
-        and audit_status == "SKIPPED"
-        and calibration_status != "SKIPPED"
+    preflight_note = _skip_note(
+        "preflight",
+        preflight_status,
+        report,
+        fallback=(
+            "--calibrate-only"
+            if review_status == "SKIPPED"
+            and audit_status == "SKIPPED"
+            and calibration_status != "SKIPPED"
+            else ""
+        ),
+    )
+    audit_fallback = (
+        "--preflight-only"
+        if review_status == "SKIPPED" and calibration_status == "SKIPPED"
+        else "--calibrate-only"
+        if review_status == "SKIPPED" and preflight_status == "SKIPPED"
+        else "scoped to --criterion"
+        if report.get("scoped")
+        else "invalid rubric"
+        if report.get("lint_error")
+        else "no verifier code"
+    )
+    audit_note = _skip_note("audit", audit_status, report, fallback=audit_fallback)
+    review_fallback = (
+        "--preflight-only"
+        if preflight_status != "SKIPPED" and calibration_status == "SKIPPED"
+        else "--calibrate-only"
+        if calibration_status != "SKIPPED"
         else ""
     )
-    audit_note = ""
-    if audit_status == "SKIPPED":
-        if review_status == "SKIPPED" and calibration_status == "SKIPPED":
-            audit_note = " (--preflight-only)"
-        elif review_status == "SKIPPED" and preflight_status == "SKIPPED":
-            audit_note = " (--calibrate-only)"
-        elif report.get("scoped"):
-            audit_note = " (scoped to --criterion)"
-        else:
-            audit_note = " (no verifier code)"
-    review_note = review_mode
-    if review_status == "SKIPPED":
-        if preflight_status != "SKIPPED" and calibration_status == "SKIPPED":
-            review_note = " (--preflight-only)"
-        elif calibration_status != "SKIPPED":
-            review_note = " (--calibrate-only)"
-    calibration_note = ""
-    if calibration_status == "SKIPPED":
-        if task_kind == "cli":
-            calibration_note = " (no CUA rubric)"
-        elif review_status == "SKIPPED" and audit_status == "SKIPPED":
-            calibration_note = " (--preflight-only)"
-        else:
-            calibration_note = " (--review-only)"
+    review_note = (
+        _skip_note("review", review_status, report, fallback=review_fallback)
+        if review_status == "SKIPPED"
+        else review_mode
+    )
+    cal_fallback = (
+        "no CUA rubric"
+        if task_kind == "cli"
+        else "invalid rubric"
+        if report.get("lint_error")
+        else "--preflight-only"
+        if review_status == "SKIPPED" and audit_status == "SKIPPED"
+        else "--review-only"
+    )
+    calibration_note = _skip_note(
+        "calibration", calibration_status, report, fallback=cal_fallback
+    )
 
     out = _Writer(markdown)
     out.add(
-        f"{'# ' if markdown else ''}{clean(report['task'])} — Task Verifier QA",
+        f"{'# ' if markdown else ''}{_clean(report['task'])} — Task Verifier QA",
         "",
-        f"{headline}{summary_counts}{scope_tag}",
-        _gate_line("Preflight", preflight_status, preflight_note),
-        _gate_line("Audit", audit_status, audit_note),
-        _gate_line("Review", review_status, review_note),
-        _gate_line("Calibration", calibration_status, calibration_note),
+        f"{headline}{summary_counts}{scope_tag}".rstrip(),
+        _stage_line("Preflight", preflight_status, preflight_note),
+        _stage_line("Audit", audit_status, audit_note),
+        _stage_line("Review", review_status, review_note),
+        _stage_line("Calibration", calibration_status, calibration_note),
     )
     if markdown:
-        out.add("", f"Revision `{clean(report.get('revision', ''))}`")
+        out.add("", f"Revision `{_clean(report.get('revision', ''))}`")
     if report.get("error"):
-        out.add("", f"Error — {clean(report['error'])}")
+        out.add("", f"Error — {_clean(report['error'])}")
     if report.get("lint_error"):
-        out.add("", f"Rubric lint error — {clean(report['lint_error'])}")
+        out.add("", f"Rubric lint error — {_clean(report['lint_error'])}")
     if report.get("coverage_error"):
-        out.add("", f"Coverage discovery — {clean(report['coverage_error'])}")
+        out.add("", f"Coverage discovery — {_clean(report['coverage_error'])}")
 
     _render_preflight(out, report.get("preflight"))
     _render_audit(out, report)
@@ -467,6 +511,6 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
     ):
         out.section("Next step")
         out.add(
-            "Review passed. Ready to upload to Oddish for live trials/calibration, or rerun with --reference-image / --cases."
+            "Review passed. Ready for live trials, or rerun with --reference-image / --cases for local calibration."
         )
     return "\n".join(out.lines) + "\n"

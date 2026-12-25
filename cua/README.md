@@ -219,6 +219,8 @@ If the switch fails, verification stops with an infrastructure error.
 - `--samples N` runs up to N rollouts per session. `--judge-samples N`
   collects up to N votes per criterion on the same evidence. Both default
   to one and stop early when a majority decides the result.
+- `--judge-concurrency N` caps how many criteria are judged in parallel
+  within a session (or during `rejudge`). Defaults to `4`.
 - `--evidence-reruns N` retries only criteria marked `insufficient_evidence`.
   The new verdict replaces the previous one.
 - `--defect-reruns N` retests non-negated criteria marked `app_defect`.

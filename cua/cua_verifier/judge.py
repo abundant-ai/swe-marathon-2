@@ -8,7 +8,7 @@ import json
 import re
 import time
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -650,6 +650,47 @@ def recorded_judge_inputs(
             )
 
 
+async def grade_items_bounded[T](
+    items: Sequence[T],
+    grade_one: Callable[[T], Awaitable[tuple[CriterionVerdict, str | None]]],
+    *,
+    concurrency: int,
+) -> tuple[list[CriterionVerdict], str | None]:
+    """Run ``grade_one`` across ``items`` with bounded concurrency, preserving order.
+
+    Shared by ``executor._grade_criteria`` and ``rejudge_run`` so parallel judge
+    execution and resolved-model selection behave identically in both paths.
+
+    Args:
+        items: Sequence of criterion inputs to grade in rubric order.
+        grade_one: Async callable returning ``(verdict, resolved_model)`` for
+            one item. Callers handle per-item exceptions inside ``grade_one``.
+        concurrency: Maximum concurrent judge calls (must be >= 1).
+
+    Returns:
+        ``(verdicts, resolved_model)`` where ``verdicts`` matches ``items``
+        order and ``resolved_model`` is the last non-empty model string.
+
+    Raises:
+        ValueError: ``concurrency`` is less than 1.
+    """
+    if concurrency < 1:
+        raise ValueError("judge_concurrency must be >= 1")
+    if concurrency == 1 or len(items) <= 1:
+        results = [await grade_one(item) for item in items]
+    else:
+        sem = asyncio.Semaphore(concurrency)
+
+        async def _run(item: T) -> tuple[CriterionVerdict, str | None]:
+            async with sem:
+                return await grade_one(item)
+
+        results = list(await asyncio.gather(*(_run(item) for item in items)))
+    verdicts = [verdict for verdict, _ in results]
+    judge_resolved = next((res for _, res in reversed(results) if res), None)
+    return verdicts, judge_resolved
+
+
 async def rejudge_run(
     run_dir: Path,
     rubric: Rubric,
@@ -670,6 +711,7 @@ async def rejudge_run(
         judge: Judge to call with each selected attempt.
         params: Rendered rubric parameters to store in the new report.
         judge_samples: Maximum Judge votes per criterion on the same evidence.
+        judge_concurrency: Maximum criteria judged in parallel (must be >= 1).
         reward_details: Original report path, defaulting to the run's reward-details.json.
         reselect_shots: Apply the Judge's current screenshot budget instead of
             replaying the recorded selection. Does not change attempt selection.
@@ -678,6 +720,10 @@ async def rejudge_run(
     Returns:
         Fresh verdicts, with infrastructure errors for missing or ambiguous attempts.
         Votes across multiple Explorer samples are not recomputed.
+
+    Raises:
+        ValueError: ``judge_concurrency`` is less than 1 or ``criterion_ids``
+            names an unknown criterion.
     """
     if judge_concurrency < 1:
         raise ValueError("judge_concurrency must be >= 1")
@@ -706,9 +752,11 @@ async def rejudge_run(
     ]
 
     async def _grade_item(
-        session_desc: str, criterion: Criterion
+        pair: tuple[str, Criterion],
     ) -> tuple[CriterionVerdict, str | None]:
+        session_desc, criterion = pair
         ev = None
+        started = time.monotonic()
         try:
             ev, shots = _replay_evidence(
                 criterion.id,
@@ -731,26 +779,15 @@ async def rejudge_run(
                     failure_source="infra_error",
                     weight=criterion.weight,
                     reason=f"{type(exc).__name__}: {exc}",
+                    latency_s=round(time.monotonic() - started, 2),
                     artifacts_dir=ev.artifacts_dir if ev else None,
                 ),
                 None,
             )
 
-    if judge_concurrency == 1 or len(items) <= 1:
-        results = [await _grade_item(desc, crit) for desc, crit in items]
-    else:
-        sem = asyncio.Semaphore(judge_concurrency)
-
-        async def _bounded(
-            session_desc: str, criterion: Criterion
-        ) -> tuple[CriterionVerdict, str | None]:
-            async with sem:
-                return await _grade_item(session_desc, criterion)
-
-        results = list(await asyncio.gather(*(_bounded(d, c) for d, c in items)))
-
-    verdicts = [verdict for verdict, _ in results]
-    judge_resolved = next((res for _, res in reversed(results) if res), None)
+    verdicts, judge_resolved = await grade_items_bounded(
+        items, _grade_item, concurrency=judge_concurrency
+    )
 
     rubric_sha = rubric.sha256
     return CuaReport(

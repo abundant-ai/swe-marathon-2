@@ -1,4 +1,4 @@
-"""Unified 4-gate task QA orchestration: preflight, audit, review and calibration."""
+"""Task verifier QA orchestration: preflight, code audit, review, and calibration."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any
+from typing import Any, Literal
 
 from pydantic_ai.exceptions import AgentRunError, ModelAPIError, UserError
 
@@ -63,6 +63,11 @@ from cua_verifier.qa.report import render
 from cua_verifier.schema import Rubric, SessionSpec
 
 DISPUTES_FILE = "disputes.json"
+TASK_SRC_DIRS = ("tests", "checks", "environment", "solution")
+DESKTOP_REQUIRED_ERROR = (
+    "Desktop evidence required for full PASS "
+    "(pass --reference-image or run --review-only)."
+)
 
 
 @dataclass
@@ -72,6 +77,7 @@ class _RunConfig:
     has_cua: bool
     rubric: Rubric | None
     target_sessions: list[SessionSpec]
+    verifier_files: list[str]
     report_dir: Path
     revision: str
     shared_exec_sha: str
@@ -83,12 +89,11 @@ class _RunConfig:
     supplied_plan: Challenges | None
     baseline: Path | None
     selected: set[str] | None
-    preflight_only: bool
-    review_only: bool
-    calibrate_only: bool
+    mode: Literal["full", "review", "calibrate"]
     run_audit: bool
     run_review: bool
     run_calibration: bool
+    skip_reasons: dict[str, str]
     preflight: PreflightResult
     deadline: float
     concurrency: int
@@ -100,7 +105,7 @@ class _RunConfig:
 
 
 @dataclass
-class _StageA:
+class _ReviewOutputs:
     audit: AuditResult | None = None
     audit_error: str | None = None
     coverage: CoverageResult | None = None
@@ -113,6 +118,135 @@ class _StageA:
 
 def _short_hash(obj: Any) -> str:
     return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def _make_report(
+    *,
+    task: str,
+    task_kind: Literal["cua", "cli"],
+    revision: str,
+    mode: str = "full",
+    params: dict[str, Any] | None = None,
+    model: str | None = None,
+    image: str | None = None,
+    selected: set[str] | None = None,
+    overall: str = "INCOMPLETE",
+    manually_verified: bool = False,
+    preflight_status: str = "SKIPPED",
+    audit_status: str = "SKIPPED",
+    review_status: str = "SKIPPED",
+    review_mode: str | None = None,
+    calibration_status: str = "SKIPPED",
+    skip_reasons: dict[str, str] | None = None,
+    error: str | None = None,
+    lint_error: str | None = None,
+    preflight: dict[str, Any] | None = None,
+    audit_error: str | None = None,
+    audit_summary: str | None = None,
+    coverage_error: str | None = None,
+    coverage_summary: str | None = None,
+    workflows: list[dict[str, Any]] | None = None,
+    sessions: list[dict[str, Any]] | None = None,
+    source_coverage: list[dict[str, Any]] | None = None,
+    findings: list[dict[str, Any]] | None = None,
+    disputes: dict[str, dict[str, Any]] | None = None,
+    calibration: dict[str, Any] | None = None,
+    proposed_challenges: dict[str, list[dict[str, Any]]] | None = None,
+) -> dict[str, Any]:
+    """Construct a schema-complete QA report dictionary."""
+    return {
+        "task": task,
+        "task_kind": task_kind,
+        "mode": mode,
+        "revision": revision,
+        "params": params or {},
+        "model": model,
+        "image": image,
+        "scoped": bool(selected),
+        "selected_criteria": sorted(selected) if selected else [],
+        "overall": overall,
+        "manually_verified": manually_verified,
+        "preflight_status": preflight_status,
+        "audit_status": audit_status,
+        "review_status": review_status,
+        "review_mode": review_mode,
+        "calibration_status": calibration_status,
+        "skip_reasons": skip_reasons or {},
+        "error": error,
+        "lint_error": lint_error,
+        "preflight": preflight or {"status": preflight_status, "checks": []},
+        "audit_error": audit_error,
+        "audit_summary": audit_summary,
+        "coverage_error": coverage_error,
+        "coverage_summary": coverage_summary,
+        "workflows": workflows or [],
+        "sessions": sessions or [],
+        "source_coverage": source_coverage or [],
+        "findings": findings or [],
+        "disputes": disputes or {},
+        "calibration": calibration,
+        "proposed_challenges": proposed_challenges or {},
+    }
+
+
+def write_report(report_dir: Path, report: dict[str, Any]) -> None:
+    """Persist ``report.json`` and rendered ``report.md`` into ``report_dir``."""
+    report_dir.mkdir(parents=True, exist_ok=True)
+    (report_dir / "report.json").write_text(
+        json.dumps(report, indent=2) + "\n", encoding="utf-8"
+    )
+    (report_dir / "report.md").write_text(
+        render(report, markdown=True), encoding="utf-8"
+    )
+
+
+def write_blocked_report(
+    task: Path,
+    report_dir: Path,
+    *,
+    error: str,
+    model: str | None = None,
+    selected: set[str] | None = None,
+) -> dict[str, Any]:
+    """Build a blocked report and update ``report_dir`` when it safely belongs to ``task``."""
+    resolved_task = task.resolve()
+    report = _make_report(
+        task=resolved_task.name,
+        task_kind="cua" if has_cua_rubric(resolved_task) else "cli",
+        revision="blocked",
+        model=model,
+        selected=selected,
+        overall="INCOMPLETE",
+        error=error,
+    )
+    in_task_src = any(
+        report_dir.resolve().is_relative_to((resolved_task / folder).resolve())
+        for folder in TASK_SRC_DIRS
+    )
+    if not in_task_src and report_dir.exists():
+        prior_file = report_dir / "report.json"
+        can_update = True
+        if prior_file.is_file():
+            try:
+                prior_raw = json.loads(prior_file.read_bytes())
+            except (OSError, ValueError):
+                prior_raw = None
+            if (
+                isinstance(prior_raw, dict)
+                and prior_raw.get("task") != resolved_task.name
+            ):
+                can_update = False
+            elif isinstance(prior_raw, dict) and isinstance(
+                prior_raw.get("findings"), list
+            ):
+                report["findings"] = [
+                    f
+                    for f in prior_raw["findings"]
+                    if isinstance(f, dict) and f.get("status") == "open"
+                ]
+        if can_update:
+            write_report(report_dir, report)
+    return report
 
 
 def _append_challenge_plans(
@@ -185,8 +319,7 @@ def _dispute_matches(dispute: Dispute, task_name: str, finding: Finding) -> bool
     """True only when a dispute targets the same task, gate stage, finding ID, and title."""
     finding_stage = "audit" if _is_audit_finding(finding) else "review"
     return (
-        bool(dispute.task and dispute.title and dispute.stage)
-        and dispute.task == task_name
+        dispute.task == task_name
         and dispute.stage == finding_stage
         and dispute.finding_id == finding.id
         and dispute.title == finding.title
@@ -208,7 +341,7 @@ def load_disputes(report_dir: Path) -> dict[str, Dispute]:
         )
     out: dict[str, Dispute] = {}
     for fid, payload in raw.items():
-        if not isinstance(fid, str) or not isinstance(payload, dict):
+        if not isinstance(payload, dict):
             raise TypeError(f"Invalid dispute entry {fid!r} in {path}")
         dispute = Dispute.model_validate(payload)
         if dispute.finding_id != fid:
@@ -324,11 +457,16 @@ def apply_disputes(
             for s in (preflight_status, audit_status, review_status, calibration_status)
             if s != "SKIPPED"
         ]
+        mode = updated.get("mode")
+        full_run = (
+            mode == "full"
+            if mode is not None
+            else (review_status != "SKIPPED" and calibration_status != "SKIPPED")
+        )
         missing_desktop = (
-            updated.get("task_kind") == "cua"
+            full_run
+            and updated.get("task_kind") == "cua"
             and updated.get("image") is None
-            and review_status != "SKIPPED"
-            and calibration_status != "SKIPPED"
         )
         if "FAIL" in active:
             overall = "FAIL"
@@ -341,14 +479,8 @@ def apply_disputes(
             and overall == "INCOMPLETE"
             and all(s == "PASS" for s in active)
         ):
-            updated["error"] = (
-                "Desktop evidence required for full PASS (pass --reference-image or run --review-only)."
-            )
-        elif (
-            updated.get("error")
-            == "Desktop evidence required for full PASS (pass --reference-image or run --review-only)."
-            and overall != "INCOMPLETE"
-        ):
+            updated["error"] = DESKTOP_REQUIRED_ERROR
+        elif updated.get("error") == DESKTOP_REQUIRED_ERROR and overall != "INCOMPLETE":
             updated["error"] = None
 
     effective_disputes = [
@@ -439,53 +571,32 @@ def dispute_finding(
 
     save_disputes(report_dir, disputes)
     updated = apply_disputes(report, disputes)
-    report_file.write_text(json.dumps(updated, indent=2) + "\n", encoding="utf-8")
-    (report_dir / "report.md").write_text(
-        render(updated, markdown=True), encoding="utf-8"
-    )
+    write_report(report_dir, updated)
     return updated
 
 
 def _namespace_findings(
-    source: str,
     items: list[Finding],
-    known_review_ids: set[str],
     *,
-    reserved_audit_ids: set[str] | frozenset[str] = frozenset(),
+    stage: Literal["audit", "review"],
+    prefix: str,
+    known_ids: set[str],
+    reserved_ids: set[str] | frozenset[str] = frozenset(),
 ) -> list[Finding]:
-    """Namespace newly emitted review findings by reviewer/session so IDs never collide across gates."""
+    """Namespace newly emitted findings by owning stage/source so IDs never collide across stages."""
     out: list[Finding] = []
     for item in items:
         fid = item.id
-        if (
-            fid in reserved_audit_ids
-            or fid.startswith("AUD-")
-            or (fid not in known_review_ids and "/" not in fid)
-        ):
-            fid = f"{source}/{fid}"
-        while fid in reserved_audit_ids:
-            fid = f"{source}/{fid}"
-        out.append(item.model_copy(update={"id": fid, "stage": "review"}))
-    return out
-
-
-def _namespace_audit_findings(
-    items: list[Finding],
-    known_audit_ids: set[str],
-    *,
-    reserved_review_ids: set[str] | frozenset[str] = frozenset(),
-) -> list[Finding]:
-    """Prefix newly emitted Gate 2 audit findings with AUD- while preventing cross-gate collisions."""
-    out: list[Finding] = []
-    for item in items:
-        fid = item.id
-        if fid in reserved_review_ids or (
-            fid not in known_audit_ids and not fid.startswith("AUD-")
-        ):
-            fid = f"AUD-{fid}"
-        while fid in reserved_review_ids:
-            fid = f"AUD-{fid}"
-        out.append(item.model_copy(update={"id": fid, "stage": "audit"}))
+        needs_prefix = fid in reserved_ids or (
+            (fid not in known_ids and not fid.startswith(prefix))
+            if stage == "audit"
+            else (fid.startswith("AUD-") or (fid not in known_ids and "/" not in fid))
+        )
+        if needs_prefix:
+            fid = f"{prefix}{fid}"
+        while fid in reserved_ids:
+            fid = f"{prefix}{fid}"
+        out.append(item.model_copy(update={"id": fid, "stage": stage}))
     return out
 
 
@@ -582,11 +693,13 @@ def _enforce_workflow_findings(
     return _merge_findings([], out)
 
 
-def _summarize_sessions(cfg: _RunConfig, stage_a: _StageA) -> list[dict[str, Any]]:
+def _summarize_sessions(
+    cfg: _RunConfig, outputs: _ReviewOutputs
+) -> list[dict[str, Any]]:
     rows = []
     for session in cfg.target_sessions:
-        item = stage_a.sessions.get(session.id)
-        s_dir = stage_a.session_dirs.get(session.id)
+        item = outputs.sessions.get(session.id)
+        s_dir = outputs.session_dirs.get(session.id)
         cids = [c.id for c in session.criteria]
         done = (
             {e.criterion_id for e in item.output.effects if e.complete}
@@ -607,7 +720,7 @@ def _summarize_sessions(cfg: _RunConfig, stage_a: _StageA) -> list[dict[str, Any
                 "log": f"{rel}/attempt.jsonl"
                 if s_dir and (s_dir / "attempt.jsonl").is_file() and rel
                 else None,
-                "detail": stage_a.session_errors.get(session.id)
+                "detail": outputs.session_errors.get(session.id)
                 or (item.output.notes if item else "Not run"),
                 "effects": [
                     {
@@ -625,19 +738,32 @@ def _summarize_sessions(cfg: _RunConfig, stage_a: _StageA) -> list[dict[str, Any
     return rows
 
 
-async def _run_stage_a(cfg: _RunConfig) -> _StageA:
-    """Run Gate 2 (verifier code audit) and Gate 3 (coverage + CUA reference sessions) in parallel."""
+def _format_agent_error(
+    exc: Exception, *, subject: str, actor: str, timeout_hint: str
+) -> str:
+    """Format model, timeout, agent, and runtime failures into a consistent message."""
+    if isinstance(exc, (UserError, ModelAPIError)):
+        return f"{actor} unavailable ({type(exc).__name__}). Check model and login."
+    if isinstance(exc, TimeoutError):
+        return f"{subject} timed out. {timeout_hint}"
+    if isinstance(exc, AgentRunError):
+        return f"{subject} stopped: {type(exc).__name__}"
+    return str(exc)
+
+
+async def _run_audit_and_review(cfg: _RunConfig) -> _ReviewOutputs:
+    """Run verifier code audit, coverage discovery, and reference desktop sessions in parallel."""
     if not cfg.model:
         raise ValueError("Provide --model (or TASK_QA_MODEL) to run QA review")
 
-    stage_a = _StageA()
+    outputs = _ReviewOutputs()
     total_left = max(1, int(cfg.deadline - time.monotonic()))
-    stage_a_seconds = (
+    review_seconds = (
         total_left
         if not cfg.run_calibration or not cfg.digest
         else min(total_left, max(15, int(total_left * 0.6)))
     )
-    stage_a_deadline = time.monotonic() + stage_a_seconds
+    review_deadline = time.monotonic() + review_seconds
     earlier_review = [f for f in cfg.earlier_findings if not _is_audit_finding(f)]
     earlier_audit = [f for f in cfg.earlier_findings if _is_audit_finding(f)]
     shared_ctx = {
@@ -661,9 +787,9 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
         audit_dir = cfg.report_dir / "audit" / audit_key
         audit_file = audit_dir / "audit.json"
         if not cfg.fresh and (cached := load_audit_result(audit_file)) is not None:
-            stage_a.audit = cached
+            outputs.audit = cached
             return
-        budget = max(1, int(stage_a_deadline - time.monotonic()))
+        budget = max(1, int(review_deadline - time.monotonic()))
         print(f"Verifier audit · {budget}s", file=sys.stderr)
         audit_ctx = {
             "prior_findings": [
@@ -671,10 +797,7 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
                 for f in earlier_audit
                 if not cfg.fresh or f.severity == "must_fix"
             ],
-            "verifier_files": [
-                p.relative_to(cfg.task).as_posix()
-                for p in verifier_code_files(cfg.task)
-            ],
+            "verifier_files": cfg.verifier_files,
         }
         try:
             result = await audit_verifier(
@@ -685,18 +808,23 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
                 budget,
                 image=cfg.digest,
             )
-        except (UserError, ModelAPIError) as exc:
-            stage_a.audit_error = (
-                f"Auditor unavailable ({type(exc).__name__}). Check model and login."
+        except (
+            UserError,
+            ModelAPIError,
+            TimeoutError,
+            AgentRunError,
+            RuntimeError,
+            OSError,
+            subprocess.SubprocessError,
+        ) as exc:
+            outputs.audit_error = _format_agent_error(
+                exc,
+                subject="Verifier audit",
+                actor="Auditor",
+                timeout_hint="Rerun with more --minutes.",
             )
-        except TimeoutError:
-            stage_a.audit_error = "Verifier audit timed out. Rerun with more --minutes."
-        except AgentRunError as exc:
-            stage_a.audit_error = f"Verifier audit stopped: {type(exc).__name__}"
-        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
-            stage_a.audit_error = str(exc)
         else:
-            stage_a.audit = result
+            outputs.audit = result
             _write_json_atomic(audit_file, result.model_dump_json(indent=2))
 
     async def run_coverage_job() -> None:
@@ -713,9 +841,9 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
         cov_dir = cfg.report_dir / "coverage" / cov_key
         cov_file = cov_dir / "coverage.json"
         if not cfg.fresh and (cached := load_coverage_result(cov_file)) is not None:
-            stage_a.coverage = cached
+            outputs.coverage = cached
             return
-        budget = max(1, int(stage_a_deadline - time.monotonic()))
+        budget = max(1, int(review_deadline - time.monotonic()))
         print(
             f"Coverage discovery · {'desktop' if cfg.digest else 'static'} · {budget}s",
             file=sys.stderr,
@@ -724,35 +852,32 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
             result = await discover_coverage(
                 cfg.model,
                 cfg.task,
-                cfg.rubric,
                 cov_dir,
                 shared_ctx,
                 budget,
                 archive_path=cfg.archive_path,
                 digest=cfg.digest,
             )
-        except (UserError, ModelAPIError) as exc:
-            stage_a.coverage_error = (
-                f"Reviewer unavailable ({type(exc).__name__}). Check model and login."
+        except (
+            UserError,
+            ModelAPIError,
+            TimeoutError,
+            AgentRunError,
+            RuntimeError,
+            OSError,
+            subprocess.SubprocessError,
+        ) as exc:
+            outputs.coverage_error = _format_agent_error(
+                exc,
+                subject="Coverage discovery",
+                actor="Reviewer",
+                timeout_hint="Rerun with more --minutes.",
             )
-        except TimeoutError:
-            stage_a.coverage_error = (
-                "Coverage discovery timed out. Rerun with more --minutes."
-            )
-        except AgentRunError as exc:
-            stage_a.coverage_error = f"Coverage discovery stopped: {type(exc).__name__}"
-        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
-            stage_a.coverage_error = str(exc)
         else:
-            stage_a.coverage = result
+            outputs.coverage = result
             _write_json_atomic(cov_file, result.model_dump_json(indent=2))
 
-    require_bash = (cfg.task / "tests/cua/cua_stage.sh").is_file() and (
-        "--enable-bash"
-        in (cfg.task / "tests/cua/cua_stage.sh").read_text(
-            encoding="utf-8", errors="replace"
-        )
-    )
+    require_bash = task_run_config(cfg.task).enable_bash
     sem = asyncio.Semaphore(max(1, cfg.concurrency))
 
     async def run_session_job(index: int, session: SessionSpec) -> None:
@@ -773,7 +898,7 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
         )
         s_dir = cfg.report_dir / "sessions" / f"{index:02d}-{s_key}"
         s_file = s_dir / "visit.json"
-        stage_a.session_dirs[session.id] = s_dir
+        outputs.session_dirs[session.id] = s_dir
         need_challenges = cfg.run_calibration and cfg.supplied_plan is None
         prior = None if cfg.fresh else load_session_result(s_file)
         prior_plans_for_session = prior.challenges if prior else []
@@ -783,16 +908,16 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
             else []
         )
         if prior is not None:
-            stage_a.sessions[session.id] = prior
+            outputs.sessions[session.id] = prior
             if prior.challenges:
-                stage_a.proposed_plans[session.id] = list(prior.challenges)
+                outputs.proposed_plans[session.id] = list(prior.challenges)
             if session_complete(session, prior, need_challenges=need_challenges):
                 return
 
         async with sem:
-            left = int(stage_a_deadline - time.monotonic())
+            left = int(review_deadline - time.monotonic())
             if left < 15:
-                stage_a.session_errors[session.id] = "Waiting for review budget"
+                outputs.session_errors[session.id] = "Waiting for review budget"
                 return
             share = (left * max(1, cfg.concurrency)) // max(1, len(cfg.target_sessions))
             per_session = max(15, min(left, max(240, share)))
@@ -822,31 +947,29 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
                     allow_propose=need_challenges and bool(missing_ch),
                     require_bash=require_bash,
                 )
-            except (UserError, ModelAPIError) as exc:
-                stage_a.session_errors[session.id] = (
-                    f"Reviewer unavailable ({type(exc).__name__}). Check model and login."
+            except (
+                UserError,
+                ModelAPIError,
+                TimeoutError,
+                AgentRunError,
+                RuntimeError,
+                OSError,
+                subprocess.SubprocessError,
+            ) as exc:
+                outputs.session_errors[session.id] = _format_agent_error(
+                    exc,
+                    subject="Session",
+                    actor="Reviewer",
+                    timeout_hint="See attempt.jsonl and rerun to resume.",
                 )
-                return
-            except TimeoutError:
-                stage_a.session_errors[session.id] = (
-                    "Session timed out. See attempt.jsonl and rerun to resume."
-                )
-                return
-            except AgentRunError as exc:
-                stage_a.session_errors[session.id] = (
-                    f"Session stopped: {type(exc).__name__}"
-                )
-                return
-            except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
-                stage_a.session_errors[session.id] = str(exc)
                 return
             merged_plans = _append_challenge_plans(
                 prior_plans_for_session, result.challenges
             )
             if merged_plans:
                 result = result.model_copy(update={"challenges": merged_plans})
-                stage_a.proposed_plans[session.id] = merged_plans
-            stage_a.sessions[session.id] = result
+                outputs.proposed_plans[session.id] = merged_plans
+            outputs.sessions[session.id] = result
             _write_json_atomic(s_file, result.model_dump_json(indent=2))
 
     jobs = []
@@ -861,15 +984,15 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
             )
     if jobs:
         await asyncio.gather(*jobs)
-    return stage_a
+    return outputs
 
 
-async def _run_stage_b(
+async def _run_calibration(
     cfg: _RunConfig, proposed_plans: dict[str, list[Challenges]]
 ) -> tuple[list[Observation], str | None]:
     """Score saved controls or execute working/defective/injection variants in parallel."""
     rows: list[Observation] = []
-    error: str | None = None
+    errors: list[str] = []
     if cfg.rubric is None:
         return rows, None
     if cfg.cases is not None:
@@ -878,7 +1001,7 @@ async def _run_stage_b(
                 read_controls(cfg.task, cfg.cases, expected_params=cfg.params or None)
             )
         except (OSError, ValueError) as exc:
-            error = str(exc)
+            errors.append(str(exc))
 
     plans = (
         [cfg.supplied_plan]
@@ -897,7 +1020,7 @@ async def _run_stage_b(
                 filtered.append(plan.model_copy(update={"cases": scoped_cases}))
         plans = filtered
     if not plans:
-        return rows, error
+        return rows, ("; ".join(errors) if errors else None)
     if not cfg.digest or cfg.archive_path is None:
         return rows, "Running challenge variants requires --reference-image"
     if not cfg.model:
@@ -906,11 +1029,15 @@ async def _run_stage_b(
     cal_sem = asyncio.Semaphore(max(1, cfg.concurrency))
     run_cfg = task_run_config(cfg.task)
 
-    async def run_plan(plan: Challenges) -> list[Observation]:
-        nonlocal error
-        assert cfg.rubric is not None
+    async def run_plan(plan: Challenges) -> tuple[list[Observation], str | None]:
+        assert (
+            cfg.rubric is not None
+            and cfg.archive_path is not None
+            and cfg.digest is not None
+            and cfg.model is not None
+        )
         try:
-            return await exercise(
+            batch = await exercise(
                 plan,
                 cfg.rubric,
                 cfg.archive_path,
@@ -925,22 +1052,24 @@ async def _run_stage_b(
                 fresh=cfg.fresh,
                 run_config=run_cfg,
             )
+            return batch, None
         except ValueError as exc:
-            error = str(exc)
-            return []
+            return [], str(exc)
 
-    for batch in await asyncio.gather(*(run_plan(p) for p in plans)):
+    for batch, plan_error in await asyncio.gather(*(run_plan(p) for p in plans)):
         rows.extend(batch)
-    return rows, error
+        if plan_error is not None:
+            errors.append(plan_error)
+    return rows, ("; ".join(dict.fromkeys(errors)) if errors else None)
 
 
 def _build_report(
     cfg: _RunConfig,
-    stage_a: _StageA,
+    outputs: _ReviewOutputs,
     cal_rows: list[Observation],
     cal_error: str | None,
 ) -> dict[str, Any]:
-    """Merge all 4 independent gates and compute overall status."""
+    """Merge preflight, audit, review, and calibration results into one QA report."""
     earlier_audit = [f for f in cfg.earlier_findings if _is_audit_finding(f)]
     earlier_review = [f for f in cfg.earlier_findings if not _is_audit_finding(f)]
     disputed_audit = [f for f in cfg.disputed_earlier if _is_audit_finding(f)]
@@ -949,64 +1078,65 @@ def _build_report(
     known_review_ids = {f.id for f in earlier_review + disputed_review}
 
     fresh_audit = (
-        _namespace_audit_findings(
-            stage_a.audit.output.findings,
-            known_audit_ids,
-            reserved_review_ids=known_review_ids,
+        _namespace_findings(
+            outputs.audit.output.findings,
+            stage="audit",
+            prefix="AUD-",
+            known_ids=known_audit_ids,
+            reserved_ids=known_review_ids,
         )
-        if stage_a.audit
+        if outputs.audit
         else []
     )
     audit_findings = _merge_findings(earlier_audit + disputed_audit, fresh_audit)
     all_audit_ids = {f.id for f in audit_findings}
 
     fresh_review: list[Finding] = []
-    if stage_a.coverage:
+    if outputs.coverage:
         fresh_review.extend(
             _namespace_findings(
-                "coverage",
-                stage_a.coverage.output.findings,
-                known_review_ids,
-                reserved_audit_ids=all_audit_ids,
+                outputs.coverage.output.findings,
+                stage="review",
+                prefix="coverage/",
+                known_ids=known_review_ids,
+                reserved_ids=all_audit_ids,
             )
         )
-    for sid, item in stage_a.sessions.items():
+    for sid, item in outputs.sessions.items():
         fresh_review.extend(
             _namespace_findings(
-                sid,
                 item.output.findings,
-                known_review_ids,
-                reserved_audit_ids=all_audit_ids,
+                stage="review",
+                prefix=f"{sid}/",
+                known_ids=known_review_ids,
+                reserved_ids=all_audit_ids,
             )
         )
     review_findings = _merge_findings(earlier_review + disputed_review, fresh_review)
-    workflows = stage_a.coverage.output.workflows if stage_a.coverage else []
+    workflows = outputs.coverage.output.workflows if outputs.coverage else []
     if workflows:
         review_findings = _enforce_workflow_findings(workflows, review_findings)
 
     findings = _combine_gate_findings(audit_findings, review_findings)
-
     sessions_summary = (
-        _summarize_sessions(cfg, stage_a) if cfg.run_review and cfg.has_cua else []
+        _summarize_sessions(cfg, outputs) if cfg.run_review and cfg.has_cua else []
     )
     source_coverage = [
         m.model_dump()
         for m in (
-            (stage_a.coverage.source_coverage if stage_a.coverage else [])
+            (outputs.coverage.source_coverage if outputs.coverage else [])
             + [m for row in cal_rows for m in row.source]
         )
     ]
 
-    # Gate 1: Preflight
     preflight_status = cfg.preflight.status
 
-    # Gate 2: Audit
-    audit_error = stage_a.audit_error
+    audit_error = outputs.audit_error
     if (
         cfg.run_audit
         and audit_error is None
-        and stage_a.audit is not None
-        and not stage_a.audit.probes
+        and outputs.audit is not None
+        and not outputs.audit.probes
     ):
         audit_error = (
             "Verifier audit executed zero run_python probes against verifier code."
@@ -1016,15 +1146,14 @@ def _build_report(
     ]
     if not cfg.run_audit:
         audit_status = "SKIPPED"
-    elif audit_error is not None or stage_a.audit is None:
+    elif audit_error is not None or outputs.audit is None:
         audit_status = "INCOMPLETE"
     elif open_audit_must_fix:
         audit_status = "FAIL"
     else:
         audit_status = "PASS"
 
-    # Gate 3: Review (coverage + CUA sessions)
-    coverage_error = stage_a.coverage_error
+    coverage_error = outputs.coverage_error
     if cfg.run_review and coverage_error is None and _coverage_all_uncertain(workflows):
         coverage_error = "Coverage discovery resolved zero tested workflows (all core scope uncertain)."
     open_review_must_fix = [
@@ -1035,7 +1164,7 @@ def _build_report(
     elif open_review_must_fix:
         review_status = "FAIL"
     elif (
-        (not (cfg.selected and cfg.digest) and stage_a.coverage is None)
+        (not (cfg.selected and cfg.digest) and outputs.coverage is None)
         or coverage_error is not None
         or (
             cfg.has_cua
@@ -1047,7 +1176,6 @@ def _build_report(
     else:
         review_status = "PASS"
 
-    # Gate 4: Calibration
     calibration_summary: dict[str, Any] | None = None
     if not cfg.run_calibration and not cal_rows and cal_error is None:
         calibration_status = "SKIPPED"
@@ -1077,64 +1205,40 @@ def _build_report(
                 "cases": [],
             }
 
-    active = [
-        s
-        for s in (preflight_status, audit_status, review_status, calibration_status)
-        if s != "SKIPPED"
-    ]
-    full_run = not (cfg.preflight_only or cfg.review_only or cfg.calibrate_only)
-    missing_desktop = full_run and cfg.has_cua and cfg.digest is None
-    if "FAIL" in active:
-        overall = "FAIL"
-    elif active and all(s == "PASS" for s in active) and not missing_desktop:
-        overall = "PASS"
-    else:
-        overall = "INCOMPLETE"
-    error_note = (
-        "Desktop evidence required for full PASS (pass --reference-image or run --review-only)."
-        if missing_desktop
-        and overall == "INCOMPLETE"
-        and all(s == "PASS" for s in active)
-        else None
-    )
-    report = {
-        "task": cfg.task_name,
-        "task_kind": "cua" if cfg.has_cua else "cli",
-        "revision": cfg.revision,
-        "params": cfg.params,
-        "model": cfg.model,
-        "image": cfg.digest,
-        "scoped": bool(cfg.selected),
-        "selected_criteria": sorted(cfg.selected) if cfg.selected else [],
-        "overall": overall,
-        "manually_verified": False,
-        "preflight_status": preflight_status,
-        "audit_status": audit_status,
-        "review_status": review_status,
-        "review_mode": (
+    report = _make_report(
+        task=cfg.task_name,
+        task_kind="cua" if cfg.has_cua else "cli",
+        mode=cfg.mode,
+        revision=cfg.revision,
+        params=cfg.params,
+        model=cfg.model,
+        image=cfg.digest,
+        selected=cfg.selected,
+        preflight_status=preflight_status,
+        audit_status=audit_status,
+        review_status=review_status,
+        review_mode=(
             None if not cfg.run_review else ("desktop" if cfg.digest else "static")
         ),
-        "calibration_status": calibration_status,
-        "error": error_note,
-        "lint_error": None,
-        "preflight": cfg.preflight.model_dump(),
-        "audit_error": audit_error,
-        "audit_summary": stage_a.audit.output.summary if stage_a.audit else None,
-        "coverage_error": coverage_error,
-        "coverage_summary": (
-            stage_a.coverage.output.summary if stage_a.coverage else None
+        calibration_status=calibration_status,
+        skip_reasons=cfg.skip_reasons,
+        preflight=cfg.preflight.model_dump(),
+        audit_error=audit_error,
+        audit_summary=outputs.audit.output.summary if outputs.audit else None,
+        coverage_error=coverage_error,
+        coverage_summary=(
+            outputs.coverage.output.summary if outputs.coverage else None
         ),
-        "workflows": [w.model_dump() for w in workflows],
-        "sessions": sessions_summary,
-        "source_coverage": source_coverage,
-        "findings": [f.model_dump() for f in findings],
-        "disputes": {},
-        "calibration": calibration_summary,
-        "proposed_challenges": {
+        workflows=[w.model_dump() for w in workflows],
+        sessions=sessions_summary,
+        source_coverage=source_coverage,
+        findings=[f.model_dump() for f in findings],
+        calibration=calibration_summary,
+        proposed_challenges={
             k: [p.model_dump() for p in plans]
-            for k, plans in stage_a.proposed_plans.items()
+            for k, plans in outputs.proposed_plans.items()
         },
-    }
+    )
     return apply_disputes(report, cfg.disputes)
 
 
@@ -1158,14 +1262,14 @@ async def run_qa(
     concurrency: int = 3,
     fresh: bool = False,
 ) -> dict[str, Any]:
-    """Run unified 4-gate task QA (preflight, audit, review, calibration)."""
+    """Run task verifier QA (preflight, verifier audit, review, and calibration)."""
     task = task.resolve()
     if (path_error := validate_task_dir(task)) is not None:
         raise ValueError(path_error)
     task_name = task.name
     if any(
         report_dir.resolve().is_relative_to((task / folder).resolve())
-        for folder in ("tests", "checks", "environment", "solution")
+        for folder in TASK_SRC_DIRS
     ):
         raise ValueError(
             "Choose a report directory outside tests, checks, environment and solution"
@@ -1179,11 +1283,12 @@ async def run_qa(
         for f in (prior_raw or {}).get("findings", [])
         if isinstance(f, dict) and f.get("status") == "open"
     ]
-    has_verifier = bool(verifier_code_files(task))
-    will_run_audit = (
+    verifier_files = [p.relative_to(task).as_posix() for p in verifier_code_files(task)]
+    has_verifier = bool(verifier_files)
+    run_audit = (
         (not preflight_only) and (not calibrate_only) and has_verifier and not selected
     )
-    will_run_review = (not preflight_only) and (not calibrate_only)
+    run_review = (not preflight_only) and (not calibrate_only)
     earlier_findings = [
         f
         for f in all_earlier_open
@@ -1197,18 +1302,15 @@ async def run_qa(
         and _dispute_matches(disputes[f.id], task_name, f)
         and (
             not fresh
-            or (_is_audit_finding(f) and not will_run_audit)
-            or (not _is_audit_finding(f) and not will_run_review)
+            or (_is_audit_finding(f) and not run_audit)
+            or (not _is_audit_finding(f) and not run_review)
         )
     ]
-    prior_plans: dict[str, list[Challenges]] = {}
-    for sid, raw_plans in (prior_raw or {}).get("proposed_challenges", {}).items():
-        if isinstance(raw_plans, list):
-            prior_plans[sid] = [
-                Challenges.model_validate(p) for p in raw_plans if isinstance(p, dict)
-            ]
-        elif isinstance(raw_plans, dict):
-            prior_plans[sid] = [Challenges.model_validate(raw_plans)]
+    prior_plans: dict[str, list[Challenges]] = {
+        sid: [Challenges.model_validate(p) for p in raw_plans if isinstance(p, dict)]
+        for sid, raw_plans in (prior_raw or {}).get("proposed_challenges", {}).items()
+        if isinstance(raw_plans, list)
+    }
 
     has_cua = rubric is not None or lint_error is not None or has_cua_rubric(task)
     if calibrate_only:
@@ -1224,6 +1326,16 @@ async def run_qa(
             ignore_paths=(report_dir,),
         )
     report_dir.mkdir(parents=True, exist_ok=True)
+    task_kind: Literal["cua", "cli"] = "cua" if has_cua else "cli"
+    mode_name = (
+        "preflight"
+        if preflight_only
+        else "calibrate"
+        if calibrate_only
+        else "review"
+        if review_only
+        else "full"
+    )
 
     def _early_report(
         *,
@@ -1233,60 +1345,60 @@ async def run_qa(
         review_status: str = "SKIPPED",
         review_mode: str | None = None,
         calibration_status: str = "SKIPPED",
+        skip_reasons: dict[str, str] | None = None,
         error: str | None = None,
         lint_err: str | None = None,
     ) -> dict[str, Any]:
-        return {
-            "task": task_name,
-            "task_kind": "cua" if has_cua else "cli",
-            "revision": revision,
-            "params": params or {},
-            "model": model,
-            "image": None,
-            "scoped": bool(selected),
-            "selected_criteria": sorted(selected) if selected else [],
-            "overall": overall,
-            "manually_verified": False,
-            "preflight_status": preflight.status,
-            "audit_status": audit_status,
-            "review_status": review_status,
-            "review_mode": review_mode,
-            "calibration_status": calibration_status,
-            "error": error,
-            "lint_error": lint_err,
-            "preflight": preflight.model_dump(),
-            "audit_error": None,
-            "audit_summary": None,
-            "coverage_error": None,
-            "coverage_summary": None,
-            "findings": [f.model_dump() for f in (earlier_findings + disputed_earlier)],
-            "disputes": {
+        return _make_report(
+            task=task_name,
+            task_kind=task_kind,
+            mode=mode_name,
+            revision=revision,
+            params=params,
+            model=model,
+            selected=selected,
+            overall=overall,
+            preflight_status=preflight.status,
+            audit_status=audit_status,
+            review_status=review_status,
+            review_mode=review_mode,
+            calibration_status=calibration_status,
+            skip_reasons=skip_reasons,
+            error=error,
+            lint_error=lint_err,
+            preflight=preflight.model_dump(),
+            findings=[f.model_dump() for f in (earlier_findings + disputed_earlier)],
+            disputes={
                 f.id: disputes[f.id].model_dump()
                 for f in disputed_earlier
                 if f.id in disputes
             },
-            "workflows": [],
-            "sessions": [],
-            "source_coverage": [],
-            "calibration": None,
-            "proposed_challenges": {
+            proposed_challenges={
                 k: [p.model_dump() for p in plans] for k, plans in prior_plans.items()
             },
-        }
+        )
 
+    revision_error: str | None = None
     try:
         revision = digest_paths(task)
     except (OSError, ValueError) as exc:
-        if preflight_only:
-            return _early_report(
-                overall="INCOMPLETE",
-                revision="blocked",
-                error=str(exc),
-                lint_err=lint_error,
-            )
+        revision_error = str(exc)
         revision = "invalid" if (has_cua and rubric is None) else "blocked"
 
     if preflight_only:
+        skip_reasons = {
+            "audit": "--preflight-only",
+            "review": "--preflight-only",
+            "calibration": "no CUA rubric" if not has_cua else "--preflight-only",
+        }
+        if revision_error is not None:
+            return _early_report(
+                overall="INCOMPLETE",
+                revision="blocked",
+                skip_reasons=skip_reasons,
+                error=revision_error,
+                lint_err=lint_error,
+            )
         pre_overall = (
             "INCOMPLETE" if preflight.status == "SKIPPED" else preflight.status
         )
@@ -1298,6 +1410,7 @@ async def run_qa(
         return _early_report(
             overall=pre_overall,
             revision=revision,
+            skip_reasons=skip_reasons,
             error=pre_error,
             lint_err=lint_error,
         )
@@ -1307,15 +1420,30 @@ async def run_qa(
             overall="FAIL",
             revision="invalid",
             review_status="FAIL",
+            skip_reasons={"audit": "invalid rubric", "calibration": "invalid rubric"},
             lint_err=lint_error or "Invalid rubric",
         )
 
-    has_verifier = bool(verifier_code_files(task))
-    run_audit = (not calibrate_only) and has_verifier and not selected
-    run_review = not calibrate_only
     run_calibration = not review_only and (
         has_cua or cases is not None or challenges_path is not None
     )
+    skip_reasons = {}
+    if calibrate_only:
+        skip_reasons["preflight"] = "--calibrate-only"
+    if not run_audit:
+        skip_reasons["audit"] = (
+            "--calibrate-only"
+            if calibrate_only
+            else "scoped to --criterion"
+            if selected
+            else "no verifier code"
+        )
+    if not run_review:
+        skip_reasons["review"] = "--calibrate-only"
+    if not run_calibration:
+        skip_reasons["calibration"] = (
+            "no CUA rubric" if not has_cua else "--review-only"
+        )
 
     def _blocked_report(message: str, *, rev: str = "blocked") -> dict[str, Any]:
         return _early_report(
@@ -1327,6 +1455,7 @@ async def run_qa(
                 None if not run_review else ("desktop" if image else "static")
             ),
             calibration_status="INCOMPLETE" if run_calibration else "SKIPPED",
+            skip_reasons=skip_reasons,
             error=message,
         )
 
@@ -1372,8 +1501,10 @@ async def run_qa(
                 f"Sessions need rendered parameters (pass --params JSON_OR_FILE or use --review-only): {shown}{more}"
             )
 
+    if revision_error is not None:
+        return _blocked_report(revision_error)
+
     try:
-        revision = digest_paths(task)
         supplied_plan = (
             Challenges.model_validate_json(challenges_path.read_bytes())
             if challenges_path
@@ -1385,6 +1516,9 @@ async def run_qa(
     except (OSError, ValueError) as exc:
         return _blocked_report(str(exc))
 
+    run_mode: Literal["full", "review", "calibrate"] = (
+        "calibrate" if calibrate_only else "review" if review_only else "full"
+    )
     with TemporaryDirectory(prefix="cua-qa-snap-") as snap_dir:
         archive_path = (
             write_snapshot(task, Path(snap_dir) / "task.tar") if digest else None
@@ -1395,6 +1529,7 @@ async def run_qa(
             has_cua=has_cua,
             rubric=rubric,
             target_sessions=target_sessions,
+            verifier_files=verifier_files,
             report_dir=report_dir,
             revision=revision,
             shared_exec_sha=shared_exec_digest(task),
@@ -1406,12 +1541,11 @@ async def run_qa(
             supplied_plan=supplied_plan,
             baseline=baseline,
             selected=selected,
-            preflight_only=preflight_only,
-            review_only=review_only,
-            calibrate_only=calibrate_only,
+            mode=run_mode,
             run_audit=run_audit,
             run_review=run_review,
             run_calibration=run_calibration,
+            skip_reasons=skip_reasons,
             preflight=preflight,
             deadline=time.monotonic() + minutes * 60,
             concurrency=concurrency,
@@ -1428,14 +1562,14 @@ async def run_qa(
             and (prior_raw.get("params") or {}) == cfg.params
             and prior_raw.get("image") == digest
         )
-        stage_a = (
-            _StageA(proposed_plans=dict(prior_plans) if reuse_plans else {})
+        outputs = (
+            _ReviewOutputs(proposed_plans=dict(prior_plans) if reuse_plans else {})
             if not (run_audit or run_review)
-            else await _run_stage_a(cfg)
+            else await _run_audit_and_review(cfg)
         )
         cal_rows, cal_error = (
             ([], None)
             if not run_calibration
-            else await _run_stage_b(cfg, stage_a.proposed_plans)
+            else await _run_calibration(cfg, outputs.proposed_plans)
         )
-    return _build_report(cfg, stage_a, cal_rows, cal_error)
+    return _build_report(cfg, outputs, cal_rows, cal_error)

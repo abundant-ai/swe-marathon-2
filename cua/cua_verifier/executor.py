@@ -16,7 +16,12 @@ from typing import Any, Literal
 import httpx
 
 from cua_verifier.explorer import CuaExplorer
-from cua_verifier.judge import MultimodalJudge, aggregate_verdicts, majority_decided
+from cua_verifier.judge import (
+    MultimodalJudge,
+    aggregate_verdicts,
+    grade_items_bounded,
+    majority_decided,
+)
 from cua_verifier.schema import (
     Criterion,
     CriterionVerdict,
@@ -75,25 +80,35 @@ class RetryPolicy:
     transient_backoff_s: float = 15.0
 
     def is_transient(self, exc: Exception) -> bool:
-        if isinstance(exc, _NON_RETRYABLE_TYPES):
-            return False
+        """Return True when ``exc`` or a linked cause represents a retryable transient failure.
+
+        Inspects the full ``__cause__``/``__context__`` chain first so non-retryable
+        errors (such as TLS certificate verification failures wrapped inside
+        ``httpx.ConnectError``) are never retried.
+        """
+        chain: list[BaseException] = []
         seen: set[int] = set()
         cur: BaseException | None = exc
         while cur is not None and id(cur) not in seen:
             seen.add(id(cur))
-            if isinstance(cur, ssl.SSLCertVerificationError):
+            chain.append(cur)
+            cur = cur.__cause__ or cur.__context__
+        for item in chain:
+            if isinstance(item, (*_NON_RETRYABLE_TYPES, ssl.SSLCertVerificationError)):
                 return False
+            if "CERTIFICATE_VERIFY_FAILED" in str(item):
+                return False
+        for item in chain:
             if isinstance(
-                cur,
+                item,
                 (TimeoutError, SessionDeadError, ssl.SSLError, httpx.TransportError),
             ):
                 return True
-            text = f"{type(cur).__name__}: {cur}"
+            text = f"{type(item).__name__}: {item}"
             if any(marker in text for marker in _TRANSIENT_MARKERS) or bool(
                 _TRANSIENT_STATUS_RE.search(text)
             ):
                 return True
-            cur = cur.__cause__ or cur.__context__
         return False
 
     def delay_for(self, exc: Exception, attempt: int) -> float:
@@ -122,6 +137,7 @@ class Policy:
     - `unmeasured`: what a criterion still `insufficient_evidence` after the reruns does to the
       reward: `fail` scores it as judged; `exclude` leaves it out of the weighted mean, and more
       than `max_unmeasured_weight` of the rubric weight left out is an infrastructure error.
+    - `judge_concurrency`: maximum criteria judged concurrently per rollout (default 4, >= 1).
     """
 
     samples: int = 1
@@ -204,44 +220,27 @@ async def _grade_criteria(
     session_dir: Path,
     policy: Policy,
 ) -> tuple[list[CriterionVerdict], str | None]:
-    """Grade all criteria in a session with bounded concurrency, preserving rubric order."""
-    if policy.judge_concurrency == 1 or len(criteria) <= 1:
-        verdicts: list[CriterionVerdict] = []
-        judge_resolved: str | None = None
-        for criterion in criteria:
-            c_started = time.monotonic()
-            try:
-                verdict, resolved = await judge.grade_criterion(
-                    criterion,
-                    evidence,
-                    rubric_description=rubric_description,
-                    samples=policy.judge_samples,
-                )
-                judge_resolved = resolved or judge_resolved
-                verdicts.append(verdict)
-            except Exception as exc:  # noqa: BLE001
-                verdicts.append(_error_verdict(criterion, exc, c_started, session_dir))
-        return verdicts, judge_resolved
+    """Grade all criteria in one rollout with bounded concurrency, preserving rubric order.
 
-    sem = asyncio.Semaphore(policy.judge_concurrency)
+    Per-criterion exceptions are converted into ``status="error"`` verdicts so
+    a single failure does not discard sibling verdicts.
+    """
 
     async def _grade_one(criterion: Criterion) -> tuple[CriterionVerdict, str | None]:
-        async with sem:
-            c_started = time.monotonic()
-            try:
-                return await judge.grade_criterion(
-                    criterion,
-                    evidence,
-                    rubric_description=rubric_description,
-                    samples=policy.judge_samples,
-                )
-            except Exception as exc:  # noqa: BLE001
-                return _error_verdict(criterion, exc, c_started, session_dir), None
+        c_started = time.monotonic()
+        try:
+            return await judge.grade_criterion(
+                criterion,
+                evidence,
+                rubric_description=rubric_description,
+                samples=policy.judge_samples,
+            )
+        except Exception as exc:  # noqa: BLE001
+            return _error_verdict(criterion, exc, c_started, session_dir), None
 
-    results = await asyncio.gather(*(_grade_one(c) for c in criteria))
-    verdicts = [verdict for verdict, _ in results]
-    judge_resolved = next((res for _, res in reversed(results) if res), None)
-    return verdicts, judge_resolved
+    return await grade_items_bounded(
+        criteria, _grade_one, concurrency=policy.judge_concurrency
+    )
 
 
 async def _run_explorer_session_once(

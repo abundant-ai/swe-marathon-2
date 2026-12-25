@@ -1,4 +1,4 @@
-"""Unit and integration tests for the unified 4-gate task QA architecture."""
+"""Unit and integration tests for task verifier QA (preflight, audit, review, calibration)."""
 
 from __future__ import annotations
 
@@ -15,36 +15,73 @@ from typing import Any
 import pytest
 from cua_verifier.cli import build_parser
 from cua_verifier.cli import main as qa_main
-from cua_verifier.qa import (
-    AuditOutput,
-    AuditResult,
-    CoverageOutput,
-    CoverageResult,
-    Finding,
-    ProbeRecord,
-    WorkflowItem,
+from cua_verifier.qa import challenge as ch_mod
+from cua_verifier.qa import review as rev_mod
+from cua_verifier.qa.agents import (
+    _make_static_tools,
     audit_verifier,
-    check_cua_lint,
-    check_dockerfile_sanity,
-    check_reference_key,
-    check_unit_tests,
-    has_cua_rubric,
     load_audit_result,
-    render,
-    run_preflight,
-    run_qa,
     validate_audit_proofs,
-    validate_task_dir,
 )
-from cua_verifier.qa.agents import AUDIT_INSTRUCTIONS
+from cua_verifier.qa.challenge import TaskRunConfig, grade_variant, task_run_config
 from cua_verifier.qa.desktop import (
     python_sandbox,
     resolve_python_image,
     run_isolated_pytest,
 )
+from cua_verifier.qa.models import (
+    AuditOutput,
+    AuditResult,
+    CoverageOutput,
+    CoverageResult,
+    Dispute,
+    Finding,
+    PreflightCheck,
+    PreflightResult,
+    ProbeRecord,
+    WorkflowItem,
+)
+from cua_verifier.qa.preflight import (
+    check_cua_lint,
+    check_dockerfile_sanity,
+    check_packaging_hygiene,
+    check_reference_key,
+    check_unit_tests,
+    has_cua_rubric,
+    run_preflight,
+    validate_task_dir,
+)
+from cua_verifier.qa.report import render
+from cua_verifier.qa.review import (
+    _make_report,
+    apply_disputes,
+    dispute_finding,
+    load_disputes,
+    run_qa,
+    save_disputes,
+)
+from cua_verifier.schema import Criterion, CuaReport, SessionSpec
+from cua_verifier.session import BashPolicy, run_guarded_bash
 from pydantic_ai.exceptions import UserError
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+
+def _stub_passing_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        rev_mod,
+        "run_preflight",
+        lambda *a, **kw: (
+            PreflightResult(
+                status="PASS",
+                checks=[
+                    PreflightCheck(name="dockerfile_sanity", status="PASS", detail="ok")
+                ],
+            ),
+            None,
+            None,
+        ),
+    )
 
 
 def _make_cli_task(tmp_path: Path, name: str = "cli-solver") -> Path:
@@ -141,11 +178,6 @@ def test_pyproject_alias_and_cli_flags(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(SystemExit) as exc2:
         qa_main(["check", "/tmp/x", "--review-only", "--cases", "/tmp/c.jsonl"])
     assert exc2.value.code == 2
-
-    # --audit-only was intentionally dropped to keep the CLI surface minimal.
-    with pytest.raises(SystemExit) as exc3:
-        qa_main(["check", "/tmp/x", "--audit-only"])
-    assert exc3.value.code == 2
 
 
 def test_preflight_cua_lint_reference_key_and_dockerfile(tmp_path: Path) -> None:
@@ -340,11 +372,29 @@ def test_preflight_unit_tests_isolated_runner_and_no_host_fallback(
             ["docker"],
             2,
             "",
-            "ModuleNotFoundError: No module named 'nonexistent_third_party_pkg_xyz_999'\n",
+            (
+                "ImportError while importing test module '/task/tests/test_grade.py'.\n"
+                "ModuleNotFoundError: No module named 'nonexistent_third_party_pkg_xyz_999'\n"
+            ),
         ),
     )
     assert res_skip.status == "SKIPPED"
     assert "nonexistent_third_party_pkg_xyz_999" in res_skip.detail
+
+    # Real exception (e.g. ZeroDivisionError) alongside a missing optional dep must FAIL, not SKIP.
+    res_mixed = check_unit_tests(
+        task,
+        runner=lambda t, f, img, to: subprocess.CompletedProcess(
+            ["docker"],
+            1,
+            (
+                "E   ZeroDivisionError: division by zero\n"
+                "E   ModuleNotFoundError: No module named 'nonexistent_third_party_pkg_xyz_999'\n"
+            ),
+            "",
+        ),
+    )
+    assert res_mixed.status == "FAIL"
 
     res_fail = check_unit_tests(
         task,
@@ -505,20 +555,17 @@ def test_python_sandbox_docker_command_and_no_host_fallback(
     assert resolve_python_image() is None
 
 
-def test_audit_verifier_per_finding_probe_binding_and_prompt_rules(
+def test_audit_verifier_per_finding_probe_binding(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Verify AUDIT_INSTRUCTIONS captures reproduction gate, probe IDs, failure classes, and full-audit scope.
-    low = AUDIT_INSTRUCTIONS.casefold()
-    assert "run_python" in low
-    assert "repro_probes" in low
-    assert "material false pass" in low
-    assert "clean-room false fail" in low
-    assert "prior_findings" in low
-    assert "diff_scoped" not in low
-    assert "app_clone" not in low
-
     task = _make_cli_task(tmp_path, "sandbox-task")
+    # Static file reader must preserve leading dots in dotfiles like solution/.reference-key.
+    (task / "solution").mkdir(parents=True, exist_ok=True)
+    (task / "solution/.reference-key").write_text("ref-token\n", encoding="utf-8")
+    _, read_task_file = _make_static_tools(task)
+    assert "1: ref-token" in read_task_file("solution/.reference-key")
+    assert "1: ref-token" in read_task_file("./solution/.reference-key")
+
     executed_probes: list[tuple[int, str]] = []
 
     @asynccontextmanager
@@ -880,7 +927,6 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_recheck(
     assert rep1["review_status"] == "PASS"  # Independent from audit FAIL!
     assert rep1["calibration_status"] == "SKIPPED"
     assert audit_calls[0]["prior_findings"] == []
-    assert "retest_mode" not in audit_calls[0]
     assert any(f["id"] == "AUD-1" and f["stage"] == "audit" for f in rep1["findings"])
 
     # Re-running with no file changes hits audit cache (audit_verifier NOT called again).
@@ -902,8 +948,6 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_recheck(
     assert len(audit_calls) == 2
     last_ctx = audit_calls[-1]
     assert [f["id"] for f in last_ctx["prior_findings"]] == ["AUD-1"]
-    assert "changed_files" not in last_ctx
-    assert "diff_excerpt" not in last_ctx
 
     rep_pass = json.loads((out2 / "report.json").read_text(encoding="utf-8"))
     assert rep_pass["overall"] == "PASS"
@@ -919,6 +963,8 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_recheck(
     assert "Audit          PASS" in md
     assert "Review         PASS (static)" in md
     assert "Calibration    SKIPPED" in md
+    assert "1 warning" in md
+    assert "[CUA:" not in md
     assert "Oddish" not in md
 
     # Re-running again with no further edits hits the updated cache cleanly.
@@ -1174,11 +1220,9 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_recheck(
     assert "INCOMPLETE" in (out / "report.md").read_text(encoding="utf-8")
 
 
-def test_calibration_bash_output_matches_production_middle_clip(tmp_path: Path) -> None:
-    from cua_verifier.qa.challenge import TaskRunConfig, grade_variant, task_run_config
-    from cua_verifier.schema import Criterion, SessionSpec
-    from cua_verifier.session import BashPolicy, run_guarded_bash
-
+def test_calibration_bash_output_matches_production_middle_clip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # Default judge_output_max_chars matches production BashPolicy (4000, not 12000).
     assert (
         TaskRunConfig().judge_output_max_chars
@@ -1197,18 +1241,11 @@ def test_calibration_bash_output_matches_production_middle_clip(tmp_path: Path) 
             return 0, payload[:limit]
         return 0, b""
 
-    import cua_verifier.qa.challenge as ch_mod
-
-    orig_run_cua = ch_mod.run_cua
-    orig_write = ch_mod.write_reward_outputs
-
     async def fake_run_cua(target, rubric, out_dir, *, explorer, judge, policy, params):
         res = await run_guarded_bash("show check", explorer.bash_policy)
         captured_judge_output.append(
             res.format_for_judge(explorer.bash_policy.judge_output_max_chars)
         )
-        from cua_verifier.schema import CuaReport
-
         return CuaReport(
             backend="desktop",
             explorer_model="m",
@@ -1220,30 +1257,26 @@ def test_calibration_bash_output_matches_production_middle_clip(tmp_path: Path) 
             provenance={"rubric_sha256": rubric.sha256},
         )
 
-    ch_mod.run_cua = fake_run_cua
-    ch_mod.write_reward_outputs = lambda *a, **kw: 1.0
-    try:
-        sess = SessionSpec(
-            id="s1",
-            description="g",
-            criteria=[Criterion(id="c1", description="d")],
+    monkeypatch.setattr(ch_mod, "run_cua", fake_run_cua)
+    monkeypatch.setattr(ch_mod, "write_reward_outputs", lambda *a, **kw: 1.0)
+    sess = SessionSpec(
+        id="s1",
+        description="g",
+        criteria=[Criterion(id="c1", description="d")],
+    )
+    asyncio.run(
+        grade_variant(
+            fake_exec,
+            sess,
+            tmp_path / "run",
+            "test:m",
+            "true",
+            {},
+            allow=r"show check",
+            judge_output=[r"show check"],
+            run_config=TaskRunConfig(),
         )
-        asyncio.run(
-            grade_variant(
-                fake_exec,
-                sess,
-                tmp_path / "run",
-                "test:m",
-                "true",
-                {},
-                allow=r"show check",
-                judge_output=[r"show check"],
-                run_config=TaskRunConfig(),
-            )
-        )
-    finally:
-        ch_mod.run_cua = orig_run_cua
-        ch_mod.write_reward_outputs = orig_write
+    )
 
     assert len(captured_judge_output) == 1
     out_txt = captured_judge_output[0]
@@ -1252,80 +1285,54 @@ def test_calibration_bash_output_matches_production_middle_clip(tmp_path: Path) 
 
 
 def test_dispute_cli_flips_pass_preserves_audit_trail_and_withdraws(
-    tmp_path: Path, capsys
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from cua_verifier.cli import main
-    from cua_verifier.qa import load_disputes
-
     out = tmp_path / "rep"
     out.mkdir()
-    base = {
-        "task": "demo-cli",
-        "task_kind": "cli",
-        "revision": "rev123",
-        "params": {},
-        "model": "test:m",
-        "image": None,
-        "scoped": False,
-        "selected_criteria": [],
-        "overall": "FAIL",
-        "manually_verified": False,
-        "preflight_status": "PASS",
-        "audit_status": "FAIL",
-        "review_status": "PASS",
-        "review_mode": "static",
-        "calibration_status": "SKIPPED",
-        "error": None,
-        "lint_error": None,
-        "preflight": {"status": "PASS", "checks": []},
-        "audit_error": None,
-        "audit_summary": "Found one edge case.",
-        "coverage_error": None,
-        "coverage_summary": "Coverage checked.",
-        "workflows": [],
-        "sessions": [],
-        "source_coverage": [],
-        "findings": [
-            {
-                "id": "AUD-001",
-                "area": "grading",
-                "severity": "must_fix",
-                "criteria": [],
-                "title": "Architectural exception",
-                "evidence": "Probe #1",
-                "fix": "Do something",
-                "status": "open",
-                "retest": None,
-                "stage": "audit",
-                "repro_probes": [1],
-            },
-            {
-                "id": "AUD-002",
-                "area": "alignment",
-                "severity": "warning",
-                "criteria": [],
-                "title": "Minor note",
-                "evidence": "Obs",
-                "fix": "Optional",
-                "status": "open",
-                "retest": None,
-                "stage": "audit",
-                "repro_probes": [],
-            },
+    base = _make_report(
+        task="demo-cli",
+        task_kind="cli",
+        revision="rev123",
+        model="test:m",
+        overall="FAIL",
+        preflight_status="PASS",
+        audit_status="FAIL",
+        review_status="PASS",
+        review_mode="static",
+        calibration_status="SKIPPED",
+        audit_summary="Found one edge case.",
+        coverage_summary="Coverage checked.",
+        findings=[
+            Finding(
+                id="AUD-001",
+                area="grading",
+                severity="must_fix",
+                title="Architectural exception",
+                evidence="Probe #1",
+                fix="Do something",
+                stage="audit",
+                repro_probes=[1],
+            ).model_dump(),
+            Finding(
+                id="AUD-002",
+                area="alignment",
+                severity="warning",
+                title="Minor note",
+                evidence="Obs",
+                fix="Optional",
+                stage="audit",
+            ).model_dump(),
         ],
-        "disputes": {},
-        "calibration": None,
-        "proposed_challenges": {},
-    }
+    )
     (out / "report.json").write_text(json.dumps(base, indent=2), encoding="utf-8")
 
     # Warnings and preflight cannot be disputed.
-    assert main(["dispute", str(out), "AUD-002", "--reason", "not blocking"]) == 2
-    assert main(["dispute", str(out), "PREFLIGHT", "--reason", "ignore"]) == 2
+    assert qa_main(["dispute", str(out), "AUD-002", "--reason", "not blocking"]) == 2
+    assert qa_main(["dispute", str(out), "PREFLIGHT", "--reason", "ignore"]) == 2
     capsys.readouterr()
 
     # Disputing the sole blocking audit finding flips OVERALL to PASS (manually verified).
-    rc = main(["dispute", str(out), "AUD-001", "--reason", "Expected oracle design"])
+    rc = qa_main(["dispute", str(out), "AUD-001", "--reason", "Expected oracle design"])
     assert rc == 0
     stdout = capsys.readouterr().out
     assert "PASS (manually verified)" in stdout
@@ -1343,7 +1350,7 @@ def test_dispute_cli_flips_pass_preserves_audit_trail_and_withdraws(
     assert "Expected oracle design" in md
 
     # Withdrawing restores FAIL and removes disputes.json.
-    rc_w = main(["dispute", str(out), "AUD-001", "--withdraw"])
+    rc_w = qa_main(["dispute", str(out), "AUD-001", "--withdraw"])
     assert rc_w == 1
     assert not (out / "disputes.json").exists()
     reverted = json.loads((out / "report.json").read_text(encoding="utf-8"))
@@ -1354,23 +1361,8 @@ def test_dispute_cli_flips_pass_preserves_audit_trail_and_withdraws(
 
 
 def test_dispute_never_waives_preflight_or_calibration_and_stops_retest_spiral(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from cua_verifier.qa import (
-        AuditOutput,
-        AuditResult,
-        CoverageOutput,
-        CoverageResult,
-        Dispute,
-        Finding,
-        PreflightCheck,
-        PreflightResult,
-        WorkflowItem,
-        apply_disputes,
-        run_qa,
-        save_disputes,
-    )
-
     # 1. Preflight FAIL and Calibration FAIL remain FAIL even when all audit/review findings are disputed.
     disputes = {
         "AUD-001": Dispute(
@@ -1382,16 +1374,16 @@ def test_dispute_never_waives_preflight_or_calibration_and_stops_retest_spiral(
             created_at="2026-12-24T00:00:00+00:00",
         )
     }
-    rep_pre = {
-        "task": "demo",
-        "task_kind": "cli",
-        "revision": "rev1",
-        "overall": "FAIL",
-        "preflight_status": "FAIL",
-        "audit_status": "FAIL",
-        "review_status": "PASS",
-        "calibration_status": "SKIPPED",
-        "findings": [
+    rep_pre = _make_report(
+        task="demo",
+        task_kind="cli",
+        revision="rev1",
+        overall="FAIL",
+        preflight_status="FAIL",
+        audit_status="FAIL",
+        review_status="PASS",
+        calibration_status="SKIPPED",
+        findings=[
             Finding(
                 id="AUD-001",
                 area="grading",
@@ -1403,7 +1395,7 @@ def test_dispute_never_waives_preflight_or_calibration_and_stops_retest_spiral(
                 repro_probes=[1],
             ).model_dump()
         ],
-    }
+    )
     res_pre = apply_disputes(rep_pre, disputes)
     assert res_pre["audit_status"] == "PASS"
     assert res_pre["preflight_status"] == "FAIL"
@@ -1459,53 +1451,18 @@ def test_dispute_never_waives_preflight_or_calibration_and_stops_retest_spiral(
         },
     )
 
-    seen_prior: list[list[Finding]] = []
+    seen_prior: list[list[dict[str, Any]]] = []
 
-    async def fake_audit(*args, prior_findings=(), **kwargs):
-        seen_prior.append(list(prior_findings))
-        from cua_verifier.qa.models import ProbeRecord
-
-        return AuditResult(
-            output=AuditOutput(summary="No new defects.", findings=[]),
-            actions=[],
-            probes=[ProbeRecord(probe_id=1, code_sha256="a" * 64, rc=0)],
-        )
+    async def fake_audit(model, t, directory, context, seconds, **kwargs):
+        seen_prior.append(list(context.get("prior_findings", [])))
+        return _audit_res(summary="No new defects.")
 
     async def fake_cov(*args, **kwargs):
-        return CoverageResult(
-            output=CoverageOutput(
-                summary="All covered.",
-                workflows=[
-                    WorkflowItem(
-                        area="CLI",
-                        workflow="Build and run CLI",
-                        status="tested_deterministic",
-                        evidence="tests/grade.py",
-                    )
-                ],
-                findings=[],
-            ),
-            actions=[],
-        )
-
-    import cua_verifier.qa.review as rev_mod
+        return _cli_cov()
 
     monkeypatch.setattr(rev_mod, "audit_verifier", fake_audit)
     monkeypatch.setattr(rev_mod, "discover_coverage", fake_cov)
-    monkeypatch.setattr(
-        rev_mod,
-        "run_preflight",
-        lambda *a, **kw: (
-            PreflightResult(
-                status="PASS",
-                checks=[
-                    PreflightCheck(name="dockerfile_sanity", status="PASS", detail="ok")
-                ],
-            ),
-            None,
-            None,
-        ),
-    )
+    _stub_passing_preflight(monkeypatch)
 
     final = asyncio.run(run_qa(task, None, report_dir, model="test:m"))
     assert seen_prior == [[]], (
@@ -1520,8 +1477,6 @@ def test_dispute_never_waives_preflight_or_calibration_and_stops_retest_spiral(
 def test_dispute_scopes_to_task_and_title_and_preserves_incomplete_or_skipped_gates(
     tmp_path: Path,
 ) -> None:
-    from cua_verifier.qa import Dispute, Finding, apply_disputes, dispute_finding
-
     # 1. Stale dispute for coverage/missing-1 ("Export PDF") must NOT waive a new finding
     #    with the same positional ID ("Delete account") or a different task.
     stale_disputes = {
@@ -1543,18 +1498,18 @@ def test_dispute_scopes_to_task_and_title_and_preserves_incomplete_or_skipped_ga
         fix="Add test",
         stage="review",
     )
-    rep_renamed = {
-        "task": "task-a",
-        "task_kind": "cli",
-        "revision": "rev2",
-        "overall": "FAIL",
-        "preflight_status": "PASS",
-        "audit_status": "PASS",
-        "review_status": "FAIL",
-        "calibration_status": "SKIPPED",
-        "coverage_summary": "Checked.",
-        "findings": [new_finding.model_dump()],
-    }
+    rep_renamed = _make_report(
+        task="task-a",
+        task_kind="cli",
+        revision="rev2",
+        overall="FAIL",
+        preflight_status="PASS",
+        audit_status="PASS",
+        review_status="FAIL",
+        calibration_status="SKIPPED",
+        coverage_summary="Checked.",
+        findings=[new_finding.model_dump()],
+    )
     res_renamed = apply_disputes(rep_renamed, stale_disputes)
     assert res_renamed["overall"] == "FAIL"
     assert res_renamed["review_status"] == "FAIL"
@@ -1595,20 +1550,20 @@ def test_dispute_scopes_to_task_and_title_and_preserves_incomplete_or_skipped_ga
         fix="Fix",
         stage="review",
     ).model_dump()
-    rep_inc = {
-        "task": "gui-task",
-        "task_kind": "cua",
-        "image": "sha256:abc",
-        "revision": "rev1",
-        "overall": "INCOMPLETE",
-        "preflight_status": "PASS",
-        "audit_status": "PASS",
-        "review_status": "INCOMPLETE",
-        "calibration_status": "PASS",
-        "coverage_summary": "Done.",
-        "sessions": [],
-        "findings": [f_rev],
-    }
+    rep_inc = _make_report(
+        task="gui-task",
+        task_kind="cua",
+        image="sha256:abc",
+        revision="rev1",
+        overall="INCOMPLETE",
+        preflight_status="PASS",
+        audit_status="PASS",
+        review_status="INCOMPLETE",
+        calibration_status="PASS",
+        coverage_summary="Done.",
+        sessions=[],
+        findings=[f_rev],
+    )
     res_inc = apply_disputes(rep_inc, match_dispute)
     assert res_inc["review_status"] == "INCOMPLETE"
     assert res_inc["overall"] == "INCOMPLETE"
@@ -1622,17 +1577,15 @@ def test_dispute_scopes_to_task_and_title_and_preserves_incomplete_or_skipped_ga
 
     # 3. Preflight-only (skipped review gate) never marks itself manually_verified and
     #    dispute_finding refuses disputing findings on skipped gates.
-    rep_pre_only = {
-        "task": "gui-task",
-        "task_kind": "cua",
-        "revision": "rev1",
-        "overall": "PASS",
-        "preflight_status": "PASS",
-        "audit_status": "SKIPPED",
-        "review_status": "SKIPPED",
-        "calibration_status": "SKIPPED",
-        "findings": [f_rev],
-    }
+    rep_pre_only = _make_report(
+        task="gui-task",
+        task_kind="cua",
+        mode="preflight",
+        revision="rev1",
+        overall="PASS",
+        preflight_status="PASS",
+        findings=[f_rev],
+    )
     res_pre_only = apply_disputes(rep_pre_only, match_dispute)
     assert res_pre_only["manually_verified"] is False
 
@@ -1642,51 +1595,28 @@ def test_dispute_scopes_to_task_and_title_and_preserves_incomplete_or_skipped_ga
     with pytest.raises(ValueError, match="SKIPPED gate"):
         dispute_finding(out, "coverage/AUD-1", reason="Should fail")
 
-    # 4. Legacy disputes.json lacking task/title loads without crashing and stays inactive.
-    legacy_dir = tmp_path / "legacy_rep"
-    legacy_dir.mkdir()
-    (legacy_dir / "disputes.json").write_text(
+    # 4. Malformed disputes.json lacking required scoping fields fails validation cleanly.
+    bad_dir = tmp_path / "bad_disputes"
+    bad_dir.mkdir()
+    (bad_dir / "disputes.json").write_text(
         json.dumps(
             {
                 "coverage/AUD-1": {
                     "finding_id": "coverage/AUD-1",
-                    "reason": "Old format",
+                    "reason": "Missing task/stage/title",
                     "created_at": "2026-12-24T00:00:00+00:00",
                 }
             }
         ),
         encoding="utf-8",
     )
-    from cua_verifier.qa import load_disputes
-
-    loaded_legacy = load_disputes(legacy_dir)
-    assert "coverage/AUD-1" in loaded_legacy
-    res_legacy = apply_disputes(
-        dict(
-            rep_inc,
-            review_status="FAIL",
-            overall="FAIL",
-            sessions=[{"id": "s1", "evidence": "ok", "missing": []}],
-        ),
-        loaded_legacy,
-    )
-    assert res_legacy["overall"] == "FAIL"
-    assert res_legacy["disputes"] == {}
+    with pytest.raises(ValueError):
+        load_disputes(bad_dir)
 
 
-def test_task_verify_naming_env_fallbacks_and_skip_reasons(monkeypatch) -> None:
-    from cua_verifier.cli import build_parser
-    from cua_verifier.qa import render
-
-    # TASK_QA_* takes precedence; legacy CUA_QA_* works as fallback.
-    monkeypatch.delenv("TASK_QA_MODEL", raising=False)
-    monkeypatch.delenv("TASK_QA_IMAGE", raising=False)
-    monkeypatch.setenv("CUA_QA_MODEL", "legacy:m")
-    monkeypatch.setenv("CUA_QA_IMAGE", "legacy:img")
-    ns_legacy = build_parser().parse_args(["check", "some-task"])
-    assert ns_legacy.model == "legacy:m"
-    assert ns_legacy.reference_image == "legacy:img"
-
+def test_task_verify_naming_env_vars_and_skip_reasons(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setenv("TASK_QA_MODEL", "primary:m")
     monkeypatch.setenv("TASK_QA_IMAGE", "primary:img")
     ns_primary = build_parser().parse_args(["check", "some-task"])
@@ -1694,40 +1624,60 @@ def test_task_verify_naming_env_fallbacks_and_skip_reasons(monkeypatch) -> None:
     assert ns_primary.reference_image == "primary:img"
 
     # Unified "Task Verifier QA" header and plain-English SKIPPED reasons.
-    cli_rep = {
-        "task": "cli-demo",
-        "task_kind": "cli",
-        "overall": "PASS",
-        "preflight_status": "PASS",
-        "audit_status": "PASS",
-        "review_status": "PASS",
-        "review_mode": "static",
-        "calibration_status": "SKIPPED",
-        "findings": [],
-    }
+    cli_rep = _make_report(
+        task="cli-demo",
+        task_kind="cli",
+        revision="rev1",
+        overall="PASS",
+        preflight_status="PASS",
+        audit_status="PASS",
+        review_status="PASS",
+        review_mode="static",
+        calibration_status="SKIPPED",
+        skip_reasons={"calibration": "no CUA rubric"},
+    )
     cli_txt = render(cli_rep)
     assert "cli-demo — Task Verifier QA" in cli_txt
     assert "Calibration    SKIPPED (no CUA rubric)" in cli_txt
 
-    gui_rev = {
-        "task": "gui-demo",
-        "task_kind": "cua",
-        "overall": "PASS",
-        "preflight_status": "PASS",
-        "audit_status": "PASS",
-        "review_status": "PASS",
-        "review_mode": "desktop",
-        "calibration_status": "SKIPPED",
-        "findings": [],
-    }
+    gui_rev = _make_report(
+        task="gui-demo",
+        task_kind="cua",
+        mode="review",
+        revision="rev1",
+        overall="PASS",
+        preflight_status="PASS",
+        audit_status="PASS",
+        review_status="PASS",
+        review_mode="desktop",
+        calibration_status="SKIPPED",
+        skip_reasons={"calibration": "--review-only"},
+    )
     gui_txt = render(gui_rev)
     assert "gui-demo — Task Verifier QA" in gui_txt
     assert "Calibration    SKIPPED (--review-only)" in gui_txt
 
+    # CUA rubric lint failure must report (invalid rubric), never (no verifier code) or (--review-only).
+    lint_fail_rep = _make_report(
+        task="broken-gui",
+        task_kind="cua",
+        revision="invalid",
+        overall="FAIL",
+        preflight_status="FAIL",
+        audit_status="SKIPPED",
+        review_status="FAIL",
+        calibration_status="SKIPPED",
+        skip_reasons={"audit": "invalid rubric", "calibration": "invalid rubric"},
+        lint_error="Bad TOML",
+    )
+    lint_txt = render(lint_fail_rep)
+    assert "Audit          SKIPPED (invalid rubric)" in lint_txt
+    assert "Calibration    SKIPPED (invalid rubric)" in lint_txt
+    assert "no verifier code" not in lint_txt
+    assert "--review-only" not in lint_txt
+
 
 def test_preflight_packaging_hygiene_warns_non_blocking(tmp_path: Path) -> None:
-    from cua_verifier.qa.preflight import check_packaging_hygiene, run_preflight
-
     task = tmp_path / "clean-task"
     (task / "environment").mkdir(parents=True)
     (task / "solution").mkdir()
@@ -1767,9 +1717,6 @@ def test_preflight_packaging_hygiene_warns_non_blocking(tmp_path: Path) -> None:
 def test_default_report_dir_does_not_self_flag_packaging_or_promote_bare_task(
     tmp_path: Path,
 ) -> None:
-    from cua_verifier.qa import run_qa
-    from cua_verifier.qa.preflight import check_packaging_hygiene, run_preflight
-
     # 1. Instruction-only task with default report dir (TASK/experiment/task-qa) must stay SKIPPED.
     bare = tmp_path / "bare-task"
     bare.mkdir()
@@ -1788,13 +1735,13 @@ def test_default_report_dir_does_not_self_flag_packaging_or_promote_bare_task(
     pkg2 = next(c for c in rep2["preflight"]["checks"] if c["name"] == "packaging")
     assert pkg2["status"] == "SKIPPED"
 
-    # 2. Clean Harbor task with default report dir gets packaging PASS (no self-warning).
-    clean = tmp_path / "clean-harbor"
+    # 2. Clean task with default report dir gets packaging PASS (no self-warning).
+    clean = tmp_path / "clean-task"
     (clean / "environment").mkdir(parents=True)
     (clean / "environment/Dockerfile").write_text("FROM python:3.13-slim\n")
     (clean / "solution").mkdir()
     (clean / "tests").mkdir()
-    (clean / "task.toml").write_text('[task]\nname = "clean-harbor"\n')
+    (clean / "task.toml").write_text('[task]\nname = "clean-task"\n')
     (clean / "instruction.md").write_text("Build it.\n")
     clean_rep = asyncio.run(
         run_qa(clean, None, clean / "experiment/task-qa", preflight_only=True)
@@ -1829,23 +1776,8 @@ def test_default_report_dir_does_not_self_flag_packaging_or_promote_bare_task(
 
 
 def test_cross_gate_finding_id_collision_cannot_waive_audit_blocker(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import cua_verifier.qa.review as rev_mod
-    from cua_verifier.qa import (
-        AuditOutput,
-        AuditResult,
-        CoverageOutput,
-        CoverageResult,
-        Finding,
-        PreflightCheck,
-        PreflightResult,
-        WorkflowItem,
-        dispute_finding,
-        run_qa,
-    )
-    from cua_verifier.qa.models import ProbeRecord
-
     task = tmp_path / "collision-task"
     (task / "tests").mkdir(parents=True)
     (task / "instruction.md").write_text("Build CLI.\n")
@@ -1876,11 +1808,7 @@ def test_cross_gate_finding_id_collision_cannot_waive_audit_blocker(
     )
 
     async def fake_audit(*args, **kwargs):
-        return AuditResult(
-            output=AuditOutput(summary="Rechecked", findings=[]),
-            actions=[],
-            probes=[ProbeRecord(probe_id=1, code_sha256="a" * 64, rc=0)],
-        )
+        return _audit_res(summary="Rechecked")
 
     # Coverage emits a DIFFERENT finding also using id="AUD-1".
     async def fake_cov(*args, **kwargs):
@@ -1911,20 +1839,7 @@ def test_cross_gate_finding_id_collision_cannot_waive_audit_blocker(
 
     monkeypatch.setattr(rev_mod, "audit_verifier", fake_audit)
     monkeypatch.setattr(rev_mod, "discover_coverage", fake_cov)
-    monkeypatch.setattr(
-        rev_mod,
-        "run_preflight",
-        lambda *a, **kw: (
-            PreflightResult(
-                status="PASS",
-                checks=[
-                    PreflightCheck(name="dockerfile_sanity", status="PASS", detail="ok")
-                ],
-            ),
-            None,
-            None,
-        ),
-    )
+    _stub_passing_preflight(monkeypatch)
 
     rep = asyncio.run(run_qa(task, None, report_dir, model="test:m"))
     (report_dir / "report.json").write_text(json.dumps(rep, indent=2), encoding="utf-8")
@@ -1942,19 +1857,17 @@ def test_cross_gate_finding_id_collision_cannot_waive_audit_blocker(
     assert after_one["overall"] == "FAIL"
 
     # A review dispute must NEVER waive a later audit finding that shares the same ID and title.
-    from cua_verifier.qa import apply_disputes, load_disputes
-
-    cross_gate_rep = {
-        "task": task.name,
-        "task_kind": "cli",
-        "revision": "rev2",
-        "overall": "FAIL",
-        "preflight_status": "PASS",
-        "audit_status": "FAIL",
-        "review_status": "PASS",
-        "calibration_status": "SKIPPED",
-        "coverage_summary": "ok",
-        "findings": [
+    cross_gate_rep = _make_report(
+        task=task.name,
+        task_kind="cli",
+        revision="rev2",
+        overall="FAIL",
+        preflight_status="PASS",
+        audit_status="FAIL",
+        review_status="PASS",
+        calibration_status="SKIPPED",
+        coverage_summary="ok",
+        findings=[
             Finding(
                 id="coverage/AUD-1",
                 area="grading",
@@ -1966,7 +1879,7 @@ def test_cross_gate_finding_id_collision_cannot_waive_audit_blocker(
                 repro_probes=[1],
             ).model_dump()
         ],
-    }
+    )
     checked = apply_disputes(cross_gate_rep, load_disputes(report_dir))
     assert checked["audit_status"] == "FAIL"
     assert checked["overall"] == "FAIL"
@@ -1974,8 +1887,6 @@ def test_cross_gate_finding_id_collision_cannot_waive_audit_blocker(
 
 
 def test_multistep_root_rejected_with_actionable_diagnostic(tmp_path: Path) -> None:
-    from cua_verifier.qa.preflight import validate_task_dir
-
     root = tmp_path / "legacy-solver-port"
     (root / "steps/01-port").mkdir(parents=True)
     (root / "steps/02-verify").mkdir(parents=True)
@@ -1998,11 +1909,9 @@ def test_multistep_root_rejected_with_actionable_diagnostic(tmp_path: Path) -> N
     assert "multi-step" in err_with_instr.lower()
 
 
-def test_calibration_production_policy_parity(tmp_path: Path, monkeypatch) -> None:
-    from cua_verifier.qa.challenge import grade_variant, task_run_config
-    from cua_verifier.schema import Criterion, CuaReport, SessionSpec
-    from cua_verifier.session import run_guarded_bash
-
+def test_calibration_production_policy_parity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     stage = tmp_path / "tests/cua/cua_stage.sh"
     stage.parent.mkdir(parents=True)
     stage.write_text(
@@ -2079,10 +1988,8 @@ cua-verify run \\
             provenance={"rubric_sha256": rubric.sha256},
         )
 
-    monkeypatch.setattr("cua_verifier.qa.challenge.run_cua", fake_run_cua)
-    monkeypatch.setattr(
-        "cua_verifier.qa.challenge.write_reward_outputs", lambda *a, **k: 1.0
-    )
+    monkeypatch.setattr(ch_mod, "run_cua", fake_run_cua)
+    monkeypatch.setattr(ch_mod, "write_reward_outputs", lambda *a, **k: 1.0)
     asyncio.run(
         grade_variant(
             exec_with_user,
@@ -2169,18 +2076,9 @@ cua-verify run \\
             )
 
 
-def test_fresh_preflight_keeps_disputed_audit_trail_and_report_hides_upload_on_audit_fail(
+def test_fresh_preflight_keeps_disputed_audit_trail_and_next_step_guard(
     tmp_path: Path,
 ) -> None:
-    from cua_verifier.qa import (
-        Dispute,
-        Finding,
-        dispute_finding,
-        render,
-        run_qa,
-        save_disputes,
-    )
-
     task = tmp_path / "dispute-fresh"
     (task / "environment").mkdir(parents=True)
     (task / "environment/Dockerfile").write_text("FROM python:3.13-slim\n")
@@ -2201,19 +2099,18 @@ def test_fresh_preflight_keeps_disputed_audit_trail_and_report_hides_upload_on_a
     )
     (rep_dir / "report.json").write_text(
         json.dumps(
-            {
-                "task": task.name,
-                "task_kind": "cli",
-                "revision": "rev1",
-                "overall": "PASS",
-                "manually_verified": True,
-                "preflight_status": "PASS",
-                "audit_status": "PASS",
-                "review_status": "PASS",
-                "calibration_status": "SKIPPED",
-                "findings": [f.model_dump()],
-                "disputes": {},
-            }
+            _make_report(
+                task=task.name,
+                task_kind="cli",
+                revision="rev1",
+                overall="PASS",
+                manually_verified=True,
+                preflight_status="PASS",
+                audit_status="PASS",
+                review_status="PASS",
+                calibration_status="SKIPPED",
+                findings=[f.model_dump()],
+            )
         ),
         encoding="utf-8",
     )
@@ -2238,58 +2135,49 @@ def test_fresh_preflight_keeps_disputed_audit_trail_and_report_hides_upload_on_a
     assert withdrawn["disputes"] == {}
     assert any(item["id"] == "AUD-1" for item in withdrawn["findings"])
 
-    # Report must NOT recommend uploading when Audit failed even if Review passed.
-    failed_audit_cua = {
-        "task": "demo-cua",
-        "task_kind": "cua",
-        "overall": "FAIL",
-        "preflight_status": "PASS",
-        "audit_status": "FAIL",
-        "review_status": "PASS",
-        "review_mode": "static",
-        "calibration_status": "SKIPPED",
-        "findings": [f.model_dump()],
-    }
-    rendered = render(failed_audit_cua, markdown=True)
-    assert "Ready to upload to Oddish" not in rendered
+    # Report recommends live trials ONLY when Preflight/Audit/Review all pass.
+    passing_cua = _make_report(
+        task="demo-cua",
+        task_kind="cua",
+        mode="review",
+        revision="rev1",
+        overall="PASS",
+        preflight_status="PASS",
+        audit_status="PASS",
+        review_status="PASS",
+        review_mode="static",
+        calibration_status="SKIPPED",
+    )
+    assert "Ready for live trials" in render(passing_cua, markdown=True)
+
+    failed_audit_cua = dict(
+        passing_cua, overall="FAIL", audit_status="FAIL", findings=[f.model_dump()]
+    )
+    assert "Ready for live trials" not in render(failed_audit_cua, markdown=True)
+
+    incomplete_audit_cua = dict(
+        passing_cua, overall="INCOMPLETE", audit_status="INCOMPLETE"
+    )
+    assert "Ready for live trials" not in render(incomplete_audit_cua, markdown=True)
 
 
 def test_minimum_evidence_guards_subprocess_handling_and_multi_refkey(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import subprocess as sp
-
-    import cua_verifier.qa.review as rev_mod
-    from cua_verifier.qa import (
-        AuditOutput,
-        AuditResult,
-        CoverageOutput,
-        CoverageResult,
-        PreflightCheck,
-        PreflightResult,
-        WorkflowItem,
-        run_qa,
-    )
-    from cua_verifier.qa.desktop import resolve_python_image
-    from cua_verifier.qa.preflight import check_reference_key
-
     # 1. Multiple conflicting reference.sha256 digests must FAIL instead of checking only first.
     rk_task = tmp_path / "rk-task"
     (rk_task / "tests/verifier").mkdir(parents=True)
     (rk_task / "solution").mkdir()
     (rk_task / "solution/reference.key").write_text("secret\n")
-    import hashlib
-
     good_sha = hashlib.sha256(b"secret\n").hexdigest()
     bad_sha = "0" * 64
     (rk_task / "tests/verifier/reference.sha256").write_text(f"{good_sha}\n{bad_sha}\n")
     rk = check_reference_key(rk_task)
     assert rk.status == "FAIL"
 
-    # 2. TASK_QA_PYTHON_IMAGE env var is honored before CUA_QA_PYTHON_IMAGE.
+    # 2. TASK_QA_PYTHON_IMAGE env var is honored.
     seen_img: list[str] = []
     monkeypatch.setenv("TASK_QA_PYTHON_IMAGE", "my-task-py:latest")
-    monkeypatch.setenv("CUA_QA_PYTHON_IMAGE", "legacy-py:latest")
     monkeypatch.setattr(
         "cua_verifier.qa.desktop._inspect_image_id",
         lambda name: seen_img.append(name) or "sha256:" + "a" * 64,
@@ -2337,27 +2225,14 @@ def test_minimum_evidence_guards_subprocess_handling_and_multi_refkey(
 
     monkeypatch.setattr(rev_mod, "audit_verifier", zero_probe_audit)
     monkeypatch.setattr(rev_mod, "discover_coverage", all_uncertain_cov)
-    monkeypatch.setattr(
-        rev_mod,
-        "run_preflight",
-        lambda *a, **kw: (
-            PreflightResult(
-                status="PASS",
-                checks=[
-                    PreflightCheck(name="dockerfile_sanity", status="PASS", detail="ok")
-                ],
-            ),
-            None,
-            None,
-        ),
-    )
+    _stub_passing_preflight(monkeypatch)
     rep = asyncio.run(run_qa(task, None, tmp_path / "rep1", model="test:m"))
     assert rep["audit_status"] == "INCOMPLETE"
     assert rep["review_status"] == "INCOMPLETE"
     assert rep["overall"] == "INCOMPLETE"
 
     async def crashing_cov(*args, **kwargs):
-        raise sp.CalledProcessError(1, ["docker", "run"])
+        raise subprocess.CalledProcessError(1, ["docker", "run"])
 
     monkeypatch.setattr(rev_mod, "discover_coverage", crashing_cov)
     rep2 = asyncio.run(run_qa(task, None, tmp_path / "rep2", model="test:m"))

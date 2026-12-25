@@ -10,22 +10,26 @@ import re
 import subprocess
 import sys
 import tarfile
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Protocol
 from uuid import uuid4
 
 # Copy only runtime task inputs — never author checks, scripts or credentials.
 TASK_INPUTS = ("instruction.md", "task.toml", "tests", "environment", "solution")
 DEFAULT_PYTHON_IMAGE = "python:3.13-slim"
 _PYTHON_FALLBACK_IMAGES = (DEFAULT_PYTHON_IMAGE, "python:3.12-slim")
+PYTHON_IMAGE_UNAVAILABLE_MSG = (
+    "Isolated Docker Python runtime unavailable "
+    "(pull python:3.13-slim or set TASK_QA_PYTHON_IMAGE)"
+)
 _PYTEST_PACKAGES = (
     "pytest",
     "pluggy",
     "iniconfig",
     "packaging",
     "pygments",
-    "exceptiongroup",
-    "tomli",
 )
 
 # Tools expected inside calibration desktop images so image checks and nested X displays run faithfully.
@@ -33,17 +37,66 @@ DESKTOP_TOOL_PACKAGES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("imagemagick", ("identify", "compare", "import")),
     ("xserver-xephyr", ("Xephyr",)),
 )
-_OVERLAY_SPEC_VERSION = "v1"
 
 DISPLAY = ":99"
+DISPLAY_WIDTH = 1680
+DISPLAY_HEIGHT = 950
 DISPLAY_START = (
-    "Xvfb :99 -screen 0 1680x950x24 -nolisten tcp >/tmp/display.log 2>&1 </dev/null &"
+    f"Xvfb {DISPLAY} -screen 0 {DISPLAY_WIDTH}x{DISPLAY_HEIGHT}x24 "
+    "-nolisten tcp >/tmp/display.log 2>&1 </dev/null &"
 )
 CAPTURE = (
     'python3 -c "from PIL import ImageGrab; import sys; '
     "ImageGrab.grab().save(sys.stdout.buffer,'PNG')\" "
     "2>/dev/null || import -window root png:-"
 )
+
+
+class DesktopExec(Protocol):
+    """Async shell executor bound to one isolated reference desktop container."""
+
+    async def __call__(self, command: str, limit: int = 12000) -> tuple[int, bytes]: ...
+
+
+class PythonExec(Protocol):
+    """Async Python snippet executor bound to one isolated audit container."""
+
+    async def __call__(
+        self,
+        code: str,
+        *,
+        probe_id: int,
+        timeout_s: int = 20,
+        limit: int = 12_000,
+    ) -> tuple[int, str, str]: ...
+
+
+def is_valid_png(data: bytes) -> bool:
+    """Return True when ``data`` has a complete PNG header and IEND trailer."""
+    return data.startswith(b"\x89PNG\r\n\x1a\n") and data.endswith(b"IEND\xaeB`\x82")
+
+
+def _docker_isolated_run_cmd(
+    image: str,
+    *,
+    entrypoint: str,
+    cmd: list[str],
+    extra: list[str] | None = None,
+) -> list[str]:
+    """Build a ``docker run`` invocation with offline, no-pull, no-new-privileges defaults."""
+    return [
+        "docker",
+        "run",
+        "--rm",
+        "--pull=never",
+        "--network=none",
+        "--security-opt=no-new-privileges",
+        *(extra or ()),
+        "--entrypoint",
+        entrypoint,
+        image,
+        *cmd,
+    ]
 
 
 def iter_task_files(task: Path, roots: tuple[str, ...] = TASK_INPUTS) -> list[Path]:
@@ -128,10 +181,7 @@ def resolve_python_image(preferred: str | None = None) -> str | None:
         if re.fullmatch(r"sha256:[0-9a-f]{64}", preferred):
             return preferred
         return _inspect_image_id(preferred)
-    override = (
-        os.environ.get("TASK_QA_PYTHON_IMAGE", "").strip()
-        or os.environ.get("CUA_QA_PYTHON_IMAGE", "").strip()
-    )
+    override = os.environ.get("TASK_QA_PYTHON_IMAGE", "").strip()
     candidates = (override,) if override else _PYTHON_FALLBACK_IMAGES
     for candidate in candidates:
         digest = _inspect_image_id(candidate)
@@ -182,39 +232,36 @@ def run_isolated_pytest(
         "  echo \"ModuleNotFoundError: No module named 'pytest'\" >&2; exit 1; "
         "fi"
     )
-    cmd = [
-        "docker",
-        "run",
-        "--rm",
-        "--pull=never",
-        "--network=none",
-        "--security-opt=no-new-privileges",
-        "--pids-limit=256",
-        "--memory=2g",
-        "--cpus=2",
-        *mounts,
-        "-w",
-        "/task",
-        "-e",
-        "PYTHONPATH=/task/tests:/task",
-        "-e",
-        "PYTHONDONTWRITEBYTECODE=1",
-        "-e",
-        "HOME=/tmp",
-        "-e",
-        "TMPDIR=/tmp",
-        "--entrypoint",
-        "/bin/sh",
+    cmd = _docker_isolated_run_cmd(
         image,
-        "-c",
-        runner_script,
-        "_",
-        "-q",
-        "--tb=short",
-        "-o",
-        "cache_dir=/tmp/pytest_cache",
-        *container_tests,
-    ]
+        entrypoint="/bin/sh",
+        extra=[
+            "--pids-limit=256",
+            "--memory=2g",
+            "--cpus=2",
+            *mounts,
+            "-w",
+            "/task",
+            "-e",
+            "PYTHONPATH=/task/tests:/task",
+            "-e",
+            "PYTHONDONTWRITEBYTECODE=1",
+            "-e",
+            "HOME=/tmp",
+            "-e",
+            "TMPDIR=/tmp",
+        ],
+        cmd=[
+            "-c",
+            runner_script,
+            "_",
+            "-q",
+            "--tb=short",
+            "-o",
+            "cache_dir=/tmp/pytest_cache",
+            *container_tests,
+        ],
+    )
     return subprocess.run(
         cmd,
         check=False,
@@ -224,22 +271,10 @@ def run_isolated_pytest(
     )
 
 
-def image_id(image: str) -> str:
-    """Resolve a trusted local Docker image digest without pulling or building."""
-    digest = _inspect_image_id(image)
-    if digest is None:
-        raise ValueError(
-            "Reference image unavailable. Check Docker and the local image name."
-        )
-    return digest
-
-
 def _overlay_tag(base_digest: str) -> str:
     """Deterministic cache tag for the tool-augmented calibration desktop overlay."""
     spec = ",".join(f"{pkg}:{'+'.join(bins)}" for pkg, bins in DESKTOP_TOOL_PACKAGES)
-    key = hashlib.sha256(
-        f"{base_digest}\0{spec}\0{_OVERLAY_SPEC_VERSION}".encode()
-    ).hexdigest()[:16]
+    key = hashlib.sha256(f"{base_digest}\0{spec}".encode()).hexdigest()[:16]
     return f"cua-qa-desktop:{key}"
 
 
@@ -252,19 +287,9 @@ def _probe_desktop_tools(base_digest: str) -> tuple[list[str], bool]:
     )
     try:
         result = subprocess.run(
-            [
-                "docker",
-                "run",
-                "--rm",
-                "--pull=never",
-                "--network=none",
-                "--security-opt=no-new-privileges",
-                "--entrypoint",
-                "/bin/sh",
-                base_digest,
-                "-c",
-                probe,
-            ],
+            _docker_isolated_run_cmd(
+                base_digest, entrypoint="/bin/sh", cmd=["-c", probe]
+            ),
             check=False,
             capture_output=True,
             text=True,
@@ -334,12 +359,9 @@ def _build_desktop_overlay(
             "&& rm -rf /var/lib/apt/lists/*"
         ),
     ]
-    if (
-        orig_user
-        and orig_user != "root"
-        and "\n" not in orig_user
-        and "\r" not in orig_user
-    ):
+    if "\n" in orig_user or "\r" in orig_user:
+        return None
+    if orig_user and orig_user != "root":
         dockerfile_lines.append(f"USER {orig_user}")
     dockerfile = "\n".join(dockerfile_lines) + "\n"
 
@@ -373,13 +395,16 @@ def _build_desktop_overlay(
     except (OSError, subprocess.SubprocessError):
         return None
     finally:
-        subprocess.run(
-            ["docker", "rmi", base_tag],
-            check=False,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=20,
-        )
+        try:
+            subprocess.run(
+                ["docker", "rmi", base_tag],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=20,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
 
 
 def ensure_desktop_image(image: str) -> str:
@@ -388,7 +413,11 @@ def ensure_desktop_image(image: str) -> str:
     Uses a deterministic cached overlay tag when packages are added, leaves images that
     already have all tools untouched, and falls back safely when offline or non-Debian.
     """
-    base_digest = image_id(image)
+    base_digest = _inspect_image_id(image)
+    if base_digest is None:
+        raise ValueError(
+            "Reference image unavailable. Check Docker and the local image name."
+        )
     overlay_tag = _overlay_tag(base_digest)
     cached = _inspect_image_id(overlay_tag)
     if cached is not None:
@@ -418,30 +447,24 @@ def ensure_desktop_image(image: str) -> str:
 
 def _start_container(name: str, archive_path: Path, image: str) -> None:
     subprocess.run(
-        [
-            "docker",
-            "run",
-            "--rm",
-            "--name",
-            name,
-            "--pull=never",
-            "--network=none",
-            "--security-opt=no-new-privileges",
-            "--pids-limit=512",
-            "--memory=6g",
-            "--cpus=4",
-            "--shm-size=512m",
-            "--detach",
-            "-w",
-            "/task",
-            "-e",
-            f"DISPLAY={DISPLAY}",
-            "--entrypoint",
-            "/bin/bash",
+        _docker_isolated_run_cmd(
             image,
-            "-c",
-            "exec sleep 15000",
-        ],
+            entrypoint="/bin/bash",
+            extra=[
+                "--name",
+                name,
+                "--pids-limit=512",
+                "--memory=6g",
+                "--cpus=4",
+                "--shm-size=512m",
+                "--detach",
+                "-w",
+                "/task",
+                "-e",
+                f"DISPLAY={DISPLAY}",
+            ],
+            cmd=["-c", "exec sleep 15000"],
+        ),
         check=True,
         stdout=subprocess.DEVNULL,
         timeout=30,
@@ -465,8 +488,18 @@ def _stop_container(name: str) -> None:
     )
 
 
+async def _read_bounded(stream: asyncio.StreamReader | None, limit: int) -> bytes:
+    if stream is None:
+        return b""
+    data = bytearray()
+    while chunk := await stream.read(65536):
+        if len(data) < limit:
+            data.extend(chunk[: limit - len(data)])
+    return bytes(data)
+
+
 @asynccontextmanager
-async def desktop(archive_path: Path, image: str):
+async def desktop(archive_path: Path, image: str) -> AsyncIterator[DesktopExec]:
     """Run one fresh, disconnected container with /task staged and no host mounts."""
     name = "cua-qa-" + uuid4().hex
     try:
@@ -489,10 +522,8 @@ async def desktop(archive_path: Path, image: str):
             )
             try:
                 async with asyncio.timeout(70):
-                    data = bytearray()
-                    while chunk := await process.stdout.read(65536):
-                        data.extend(chunk[: max(0, limit - len(data))])
-                    return await process.wait(), bytes(data)
+                    data = await _read_bounded(process.stdout, limit)
+                    return await process.wait(), data
             finally:
                 if process.returncode is None:
                     process.kill()
@@ -505,41 +536,35 @@ async def desktop(archive_path: Path, image: str):
 
 def _start_python_container(name: str, task: Path, image: str) -> None:
     subprocess.run(
-        [
-            "docker",
-            "run",
-            "--rm",
-            "--name",
-            name,
-            "--pull=never",
-            "--network=none",
-            "--security-opt=no-new-privileges",
-            "--pids-limit=256",
-            "--memory=2g",
-            "--cpus=2",
-            "--tmpfs",
-            "/work:rw,mode=1777",
-            "--detach",
-            "-v",
-            f"{task.resolve()}:/task:ro",
-            "-w",
-            "/work",
-            "-e",
-            "PYTHONPATH=/task/tests:/task",
-            "-e",
-            "TASK_DIR=/task",
-            "-e",
-            "PYTHONDONTWRITEBYTECODE=1",
-            "-e",
-            "HOME=/work",
-            "-e",
-            "TMPDIR=/work",
-            "--entrypoint",
-            "/bin/sh",
+        _docker_isolated_run_cmd(
             image,
-            "-c",
-            "exec sleep 15000",
-        ],
+            entrypoint="/bin/sh",
+            extra=[
+                "--name",
+                name,
+                "--pids-limit=256",
+                "--memory=2g",
+                "--cpus=2",
+                "--tmpfs",
+                "/work:rw,mode=1777",
+                "--detach",
+                "-v",
+                f"{task.resolve()}:/task:ro",
+                "-w",
+                "/work",
+                "-e",
+                "PYTHONPATH=/task/tests:/task",
+                "-e",
+                "TASK_DIR=/task",
+                "-e",
+                "PYTHONDONTWRITEBYTECODE=1",
+                "-e",
+                "HOME=/work",
+                "-e",
+                "TMPDIR=/work",
+            ],
+            cmd=["-c", "exec sleep 15000"],
+        ),
         check=True,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
@@ -547,18 +572,8 @@ def _start_python_container(name: str, task: Path, image: str) -> None:
     )
 
 
-async def _read_bounded(stream: asyncio.StreamReader | None, limit: int) -> bytes:
-    if stream is None:
-        return b""
-    data = bytearray()
-    while chunk := await stream.read(65536):
-        if len(data) < limit:
-            data.extend(chunk[: limit - len(data)])
-    return bytes(data)
-
-
 @asynccontextmanager
-async def python_sandbox(task: Path, image: str):
+async def python_sandbox(task: Path, image: str) -> AsyncIterator[PythonExec]:
     """Run one long-lived --network=none container with /task:ro and writable /work."""
     name = "cua-qa-py-" + uuid4().hex
     try:

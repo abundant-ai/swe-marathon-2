@@ -11,7 +11,8 @@ import subprocess
 import sys
 import time
 from collections import Counter
-from dataclasses import dataclass, field, replace
+from collections.abc import Awaitable, Callable
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +26,16 @@ from cua_verifier.executor import (
 )
 from cua_verifier.explorer import PydanticAiExplorer
 from cua_verifier.judge import MultimodalJudge
-from cua_verifier.qa.desktop import CAPTURE, DISPLAY, DISPLAY_START, desktop
+from cua_verifier.qa.desktop import (
+    CAPTURE,
+    DISPLAY,
+    DISPLAY_HEIGHT,
+    DISPLAY_START,
+    DISPLAY_WIDTH,
+    DesktopExec,
+    desktop,
+    is_valid_png,
+)
 from cua_verifier.qa.models import (
     Challenges,
     Control,
@@ -33,12 +43,15 @@ from cua_verifier.qa.models import (
     Observation,
     SourceMeasure,
     Variant,
+    source_counts,
 )
 from cua_verifier.schema import CuaReport, Rubric, SessionSpec, lint_task
 from cua_verifier.session import (
     MAX_BASH_OUTPUT_BYTES,
+    USER_PATH,
     BashPolicy,
     BashResult,
+    parse_blocked_patterns,
     truncate_bash_output,
 )
 from cua_verifier.target import AppTarget, TargetResetError
@@ -120,30 +133,6 @@ def read_controls(
                 )
             reports[path] = report
         rows.append(observed_grade(case, reports[path], report_path=str(case.report)))
-    return rows
-
-
-def source_counts(raw: bytes, *, source: str = "") -> list[SourceMeasure]:
-    """Read instrumented counts from gcovr --json-summary, never from model guesses."""
-    summary = json.loads(raw)
-    if not isinstance(summary, dict) or "gcovr/summary_format_version" not in summary:
-        raise ValueError("Expected a gcovr --json-summary document")
-    rows: list[SourceMeasure] = []
-    for key, label in (
-        ("line", "Lines"),
-        ("function", "Functions"),
-        ("branch", "Branches"),
-    ):
-        total = summary.get(key + "_total", 0)
-        hits = summary.get(key + "_covered", None if total else 0)
-        if type(total) is not int or type(hits) is not int or not 0 <= hits <= total:
-            raise ValueError(f"Invalid {key} counts in gcovr summary")
-        if total:
-            rows.append(
-                SourceMeasure(label=label, hits=hits, total=total, source=source)
-            )
-    if not rows:
-        raise ValueError("No instrumented code in the gcovr summary")
     return rows
 
 
@@ -297,7 +286,7 @@ def compare_baseline(
     old = raw.get("calibration", raw) if isinstance(raw, dict) else None
     old_task = raw.get("task") if isinstance(raw, dict) else None
     if not isinstance(old, dict) or not isinstance(old.get("cases"), list):
-        raise TypeError("Baseline must be a prior cua-qa report.json")
+        raise TypeError("Baseline must be a prior task-qa report.json")
     clean_cases = [
         Observation.model_validate({k: v for k, v in row.items() if k != "issue"})
         for row in old["cases"]
@@ -390,42 +379,11 @@ class TaskRunConfig:
     policy_error: str | None = None
 
     def cache_dict(self) -> dict[str, Any]:
-        return {
-            "samples": self.policy.samples,
-            "judge_samples": self.policy.judge_samples,
-            "judge_concurrency": self.policy.judge_concurrency,
-            "on_turn_limit": self.policy.on_turn_limit,
-            "evidence_reruns": self.policy.evidence_reruns,
-            "defect_reruns": self.policy.defect_reruns,
-            "unmeasured": self.policy.unmeasured,
-            "max_unmeasured_weight": self.policy.max_unmeasured_weight,
-            "infra_retries": self.policy.retry.infra_retries,
-            "rate_limit_backoff_s": self.policy.retry.rate_limit_backoff_s,
-            "transient_backoff_s": self.policy.retry.transient_backoff_s,
-            "judge_output_max_chars": self.judge_output_max_chars,
-            "max_judge_shots": self.max_judge_shots,
-            "include_explorer_report": self.include_explorer_report,
-            "reset_cmd": self.reset_cmd,
-            "has_stage_script": self.has_stage_script,
-            "enable_bash": self.enable_bash,
-            "bash_user": self.bash_user,
-            "block_patterns": list(self.block_patterns),
-            "judge_output_patterns": list(self.judge_output_patterns),
-            "policy_error": self.policy_error,
-        }
-
-
-def _parse_block_patterns(
-    entries: tuple[str, ...] | list[str],
-) -> list[tuple[str, str]]:
-    out: list[tuple[str, str]] = []
-    for item in entries:
-        if "::" in item:
-            pat, msg = item.split("::", 1)
-            out.append((pat, msg))
-        else:
-            out.append((item, "blocked by verifier bash policy"))
-    return out
+        """Return a JSON-serializable snapshot of all cache-relevant execution settings."""
+        data = asdict(self)
+        data["block_patterns"] = list(self.block_patterns)
+        data["judge_output_patterns"] = list(self.judge_output_patterns)
+        return data
 
 
 def task_run_config(task: Path) -> TaskRunConfig:
@@ -560,14 +518,12 @@ def task_run_config(task: Path) -> TaskRunConfig:
         judge_output_max_chars=_int(
             "--judge-bash-output-chars", BashPolicy.judge_output_max_chars, minimum=1
         ),
-        max_judge_shots=_int(
-            ("--max-judge-shots", "--max-judge-screenshots"), 16, minimum=1
-        ),
+        max_judge_shots=_int("--max-judge-shots", 16, minimum=1),
         include_explorer_report="--include-explorer-report" in tokens,
-        reset_cmd=reset_cmd or None,
+        reset_cmd=reset_cmd,
         has_stage_script=True,
         enable_bash="--enable-bash" in tokens,
-        bash_user=bash_user or None,
+        bash_user=bash_user,
         block_patterns=block_patterns,
         judge_output_patterns=judge_output_patterns,
         policy_error=policy_error,
@@ -577,7 +533,9 @@ def task_run_config(task: Path) -> TaskRunConfig:
 class _ContainerTarget(AppTarget):
     """Desktop AppTarget whose reset() runs inside the isolated QA container."""
 
-    def __init__(self, execute: Any, reset_cmd: str | None = None, **kwargs: Any):
+    def __init__(
+        self, execute: DesktopExec, reset_cmd: str | None = None, **kwargs: Any
+    ) -> None:
         super().__init__(**kwargs)
         self._execute = execute
         self._container_reset_cmd = reset_cmd
@@ -594,8 +552,59 @@ class _ContainerTarget(AppTarget):
             raise TargetResetError(f"Reset command failed ({rc}): {detail or cmd}")
 
 
+async def _resolve_container_bash_user(
+    execute: DesktopExec, bash_user: str
+) -> tuple[str, str, str, str]:
+    """Resolve ``(uid, gid, home, username)`` inside the container and require ``setpriv``."""
+    quoted = shlex.quote(bash_user)
+    probe_cmd = (
+        f"command -v setpriv >/dev/null 2>&1 && "
+        f"u=$(id -u {quoted} 2>/dev/null) && "
+        f"g=$(id -g {quoted} 2>/dev/null) && "
+        f"h=$(getent passwd {quoted} | cut -d: -f6) && "
+        f'printf "%s\\n%s\\n%s\\n" "$u" "$g" "$h"'
+    )
+    rc, out = await execute(probe_cmd)
+    lines = [
+        ln.strip() for ln in out.decode(errors="replace").splitlines() if ln.strip()
+    ]
+    if rc != 0 or len(lines) < 3 or not lines[0].isdigit() or not lines[1].isdigit():
+        raise ValueError(
+            f"Production --bash-user {bash_user!r} is unavailable in the reference image "
+            "(calibration cannot match production bash confinement)"
+        )
+    return lines[0], lines[1], lines[2], bash_user
+
+
+def _make_container_shell_runner(
+    execute: DesktopExec, bash_user_spec: tuple[str, str, str, str] | None
+) -> Callable[[str, float], Awaitable[BashResult]]:
+    """Build a BashPolicy runner that executes commands inside the calibration container."""
+
+    async def shell(text: str, timeout: float) -> BashResult:
+        cmd_to_run = text
+        if bash_user_spec is not None:
+            uid, gid, home, uname = bash_user_spec
+            cmd_to_run = (
+                f"{{ cd {shlex.quote(home)} 2>/dev/null || cd /; }} && "
+                f"exec env -i PATH={shlex.quote(USER_PATH)} "
+                f"HOME={shlex.quote(home)} USER={shlex.quote(uname)} "
+                f"LOGNAME={shlex.quote(uname)} DISPLAY={shlex.quote(DISPLAY)} "
+                f"setpriv --reuid={uid} --regid={gid} --clear-groups --no-new-privs "
+                f"/bin/sh -c {shlex.quote(text)}"
+            )
+        try:
+            async with asyncio.timeout(min(timeout, 60)):
+                rc_sh, raw = await execute(cmd_to_run, MAX_BASH_OUTPUT_BYTES + 1)
+        except TimeoutError:
+            return BashResult("", "Command timed out", 124)
+        return truncate_bash_output(raw, b"", rc_sh)
+
+    return shell
+
+
 async def grade_variant(
-    execute,
+    execute: DesktopExec,
     session: SessionSpec,
     directory: Path,
     model: str,
@@ -616,8 +625,8 @@ async def grade_variant(
         reset_cmd=cfg.reset_cmd,
         kind="desktop",
         display=DISPLAY,
-        width=1680,
-        height=950,
+        width=DISPLAY_WIDTH,
+        height=DISPLAY_HEIGHT,
     )
     await execute(DISPLAY_START)
     rc, output = await execute("set -eo pipefail\n" + setup)
@@ -626,10 +635,12 @@ async def grade_variant(
             f"Challenge setup failed ({rc}): {output[-400:].decode(errors='replace')}"
         )
 
-    async def command(args, env, timeout):
+    async def command(
+        args: list[str], env: dict[str, str], timeout: float
+    ) -> tuple[int, bytes, bytes]:
         if args[0] in ("import", "scrot"):
             rc_cap, png = await execute(CAPTURE, 8_000_000)
-            if not rc_cap and png.startswith(b"\x89PNG"):
+            if not rc_cap and is_valid_png(png):
                 Path(args[-1]).write_bytes(png)
                 return 0, b"", b""
             return 1, b"", b"Desktop capture failed"
@@ -637,51 +648,12 @@ async def grade_variant(
             return (*await execute(shlex.join(args)), b"")
 
     bash_enabled = cfg.enable_bash if cfg.has_stage_script else bool(allow)
-    bash_user_spec: tuple[str, str, str, str] | None = None
-    if bash_enabled and cfg.bash_user:
-        probe_cmd = (
-            f"command -v setpriv >/dev/null 2>&1 && "
-            f"u=$(id -u {shlex.quote(cfg.bash_user)} 2>/dev/null) && "
-            f"g=$(id -g {shlex.quote(cfg.bash_user)} 2>/dev/null) && "
-            f"h=$(getent passwd {shlex.quote(cfg.bash_user)} | cut -d: -f6) && "
-            f'printf "%s\\n%s\\n%s\\n" "$u" "$g" "$h"'
-        )
-        rc_u, out_u = await execute(probe_cmd)
-        lines_u = [
-            ln.strip()
-            for ln in out_u.decode(errors="replace").splitlines()
-            if ln.strip()
-        ]
-        if (
-            rc_u != 0
-            or len(lines_u) < 3
-            or not lines_u[0].isdigit()
-            or not lines_u[1].isdigit()
-        ):
-            raise ValueError(
-                f"Production --bash-user {cfg.bash_user!r} is unavailable in the reference image "
-                "(calibration cannot match production bash confinement)"
-            )
-        bash_user_spec = (lines_u[0], lines_u[1], lines_u[2], cfg.bash_user)
-
-    async def shell(text: str, timeout: float) -> BashResult:
-        cmd_to_run = text
-        if bash_user_spec is not None:
-            uid, gid, home, uname = bash_user_spec
-            cmd_to_run = (
-                f"{{ cd {shlex.quote(home)} 2>/dev/null || cd /; }} && "
-                f"exec env -i PATH=/usr/local/bin:/usr/bin:/bin "
-                f"HOME={shlex.quote(home)} USER={shlex.quote(uname)} "
-                f"LOGNAME={shlex.quote(uname)} DISPLAY={shlex.quote(DISPLAY)} "
-                f"setpriv --reuid={uid} --regid={gid} --clear-groups --no-new-privs "
-                f"/bin/sh -c {shlex.quote(text)}"
-            )
-        try:
-            async with asyncio.timeout(min(timeout, 60)):
-                rc_sh, raw = await execute(cmd_to_run, MAX_BASH_OUTPUT_BYTES + 1)
-        except TimeoutError:
-            return BashResult("", "Command timed out", 124)
-        return truncate_bash_output(raw, b"", rc_sh)
+    bash_user_spec = (
+        await _resolve_container_bash_user(execute, cfg.bash_user)
+        if bash_enabled and cfg.bash_user
+        else None
+    )
+    shell = _make_container_shell_runner(execute, bash_user_spec)
 
     effective_judge_output = (
         list(cfg.judge_output_patterns) if cfg.has_stage_script else list(judge_output)
@@ -689,7 +661,7 @@ async def grade_variant(
     policy = BashPolicy(
         enabled=bash_enabled,
         runner=shell,
-        blocked_patterns=_parse_block_patterns(cfg.block_patterns),
+        blocked_patterns=parse_blocked_patterns(cfg.block_patterns),
         judge_output_patterns=effective_judge_output,
         judge_output_max_chars=cfg.judge_output_max_chars,
         validator=(

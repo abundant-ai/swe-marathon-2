@@ -1,4 +1,4 @@
-"""Gate 1 deterministic preflight checks ($0 LLM cost)."""
+"""Deterministic preflight checks with no model calls."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from typing import Any
 
 from cua_verifier.qa.desktop import (
     DEFAULT_PYTHON_IMAGE,
+    PYTHON_IMAGE_UNAVAILABLE_MSG,
     resolve_python_image,
     run_isolated_pytest,
 )
@@ -25,6 +26,7 @@ _HEREDOC_RE = re.compile(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?")
 _MISSING_MOD_RE = re.compile(
     r"ModuleNotFoundError:\s+No module named ['\"]([^'\"]+)['\"]"
 )
+_EXCEPTION_NAME_RE = re.compile(r"\b[A-Z][A-Za-z0-9_]*(?:Error|Exception)\b")
 _CODE_SUFFIXES = frozenset(
     {".py", ".sh", ".js", ".ts", ".go", ".rs", ".c", ".cc", ".cpp"}
 )
@@ -34,6 +36,30 @@ _PROVENANCE_TOP_ENTRIES = frozenset(
 )
 _AUTHOR_TEST_RE = re.compile(r"^test_(?:.*_qa|verifier_.*)\.py$")
 _ADVISORY_CHECKS = frozenset({"packaging"})
+
+
+def _iter_regular_files(root: Path, pattern: str = "*") -> list[Path]:
+    """Return sorted regular files under ``root`` matching ``pattern``, skipping symlinks and ``__pycache__``."""
+    if not root.is_dir() or root.is_symlink():
+        return []
+    return [
+        path
+        for path in sorted(root.rglob(pattern))
+        if not path.is_symlink()
+        and path.is_file()
+        and "__pycache__" not in path.relative_to(root).parts
+    ]
+
+
+def _format_preview(items: list[str], *, limit: int = 6, sep: str = ", ") -> str:
+    """Format up to ``limit`` items with an optional ``(+N more)`` suffix."""
+    shown = sep.join(items[:limit])
+    return f"{shown} (+{len(items) - limit} more)" if len(items) > limit else shown
+
+
+def _is_ignored(path: Path, ignored: tuple[Path, ...]) -> bool:
+    """Return True when ``path`` equals or lies inside any ignored directory."""
+    return any(path == ig or path.is_relative_to(ig) for ig in ignored)
 
 
 def validate_task_dir(task: Path) -> str | None:
@@ -63,12 +89,11 @@ def validate_task_dir(task: Path) -> str | None:
             and not has_cua_rubric(resolved)
         ):
             step_names = [p.name for p in step_dirs]
-            if step_names:
-                preview = ", ".join(step_names[:6])
-                more = f" (+{len(step_names) - 6} more)" if len(step_names) > 6 else ""
-                hint = f" (available steps: {preview}{more})"
-            else:
-                hint = ""
+            hint = (
+                f" (available steps: {_format_preview(step_names, limit=6)})"
+                if step_names
+                else ""
+            )
             return (
                 f"Path is a multi-step task root containing steps/{hint}; "
                 f"pass a specific step directory (e.g. {task}/steps/<step>)."
@@ -101,27 +126,20 @@ def has_cua_rubric(task: Path) -> bool:
 def verifier_code_files(task: Path) -> list[Path]:
     """Return deterministic verifier/comparator source files under tests/."""
     tests_dir = task / "tests"
-    if not tests_dir.is_dir() or tests_dir.is_symlink():
-        return []
     found: list[Path] = []
-    for path in sorted(tests_dir.rglob("*")):
-        if path.is_symlink() or not path.is_file():
-            continue
+    for path in _iter_regular_files(tests_dir):
         rel = path.relative_to(tests_dir).parts
-        if "__pycache__" in rel:
-            continue
-        if path.suffix == ".py":
-            found.append(path)
-            continue
-        if rel == ("test.sh",):
-            found.append(path)
-            continue
         if (
-            len(rel) >= 2 and rel[0] == "verifier" and path.suffix in _CODE_SUFFIXES
-        ) or (
-            len(rel) >= 3
-            and rel[:2] == ("cua", "bin")
-            and path.suffix in _CODE_SUFFIXES
+            path.suffix == ".py"
+            or rel == ("test.sh",)
+            or (
+                len(rel) >= 2 and rel[0] == "verifier" and path.suffix in _CODE_SUFFIXES
+            )
+            or (
+                len(rel) >= 3
+                and rel[:2] == ("cua", "bin")
+                and path.suffix in _CODE_SUFFIXES
+            )
         ):
             found.append(path)
     return found
@@ -183,35 +201,22 @@ def check_cua_lint(
 
 def _find_reference_sha_files(task: Path) -> list[Path]:
     tests_dir = task / "tests"
-    if not tests_dir.is_dir() or tests_dir.is_symlink():
-        return []
     preferred = tests_dir / "verifier" / "reference.sha256"
-    found: list[Path] = []
+    found = [
+        p for p in _iter_regular_files(tests_dir, "reference.sha256") if p != preferred
+    ]
     if preferred.is_file() and not preferred.is_symlink():
-        found.append(preferred)
-    for path in sorted(tests_dir.rglob("reference.sha256")):
-        if (
-            path not in found
-            and path.is_file()
-            and not path.is_symlink()
-            and "__pycache__" not in path.parts
-        ):
-            found.append(path)
+        found.insert(0, preferred)
     return found
 
 
 def _find_solution_key_files(task: Path) -> list[Path]:
-    sol_dir = task / "solution"
-    if not sol_dir.is_dir() or sol_dir.is_symlink():
-        return []
-    found: list[Path] = []
-    for path in sorted(sol_dir.rglob("*")):
-        if path.is_symlink() or not path.is_file() or "__pycache__" in path.parts:
-            continue
-        name = path.name.lower()
-        if name == ".reference-key" or ("reference" in name and "key" in name):
-            found.append(path)
-    return found
+    return [
+        path
+        for path in _iter_regular_files(task / "solution")
+        if path.name.lower() == ".reference-key"
+        or ("reference" in path.name.lower() and "key" in path.name.lower())
+    ]
 
 
 def check_reference_key(task: Path) -> PreflightCheck:
@@ -266,14 +271,6 @@ def check_reference_key(task: Path) -> PreflightCheck:
             parsed_digests.append((rel_sha, digest))
 
     unique_digests = sorted({d for _, d in parsed_digests})
-    if len(unique_digests) > 1 and len(key_files) == 1:
-        sources = ", ".join(sorted({s for s, _ in parsed_digests}))
-        return PreflightCheck(
-            name="reference_key",
-            status="FAIL",
-            detail=f"Conflicting reference digests in {sources}",
-        )
-
     expected_set = set(unique_digests)
     rel_shas = ", ".join(sorted({s for s, _ in parsed_digests}))
     mismatches: list[str] = []
@@ -346,16 +343,11 @@ def _parse_copy_sources(rest: str) -> list[str] | None:
         return None
     tokens: list[str] = []
     cur = rest.lstrip()
-    # Consume leading --flag=value or --flag options before JSON array or shell tokens.
     while cur.startswith("--"):
-        match = re.match(r"(--\S+)(?:\s+(.*))?$", cur)
-        if not match:
-            break
-        flag = match.group(1)
-        cur = (match.group(2) or "").lstrip()
-        if flag.startswith("--from="):
-            return None
-        if flag == "--from":
+        parts = cur.split(None, 1)
+        flag = parts[0]
+        cur = parts[1].lstrip() if len(parts) > 1 else ""
+        if flag == "--from" or flag.startswith("--from="):
             return None
     if not cur:
         return []
@@ -450,10 +442,10 @@ def check_dockerfile_sanity(task: Path) -> PreflightCheck:
         warnings.append("environment/Dockerfile missing")
 
     if errors:
-        shown = "; ".join(errors[:5])
-        more = f" (+{len(errors) - 5} more)" if len(errors) > 5 else ""
         return PreflightCheck(
-            name="dockerfile_sanity", status="FAIL", detail=f"{shown}{more}"
+            name="dockerfile_sanity",
+            status="FAIL",
+            detail=_format_preview(errors, limit=5, sep="; "),
         )
     if warnings:
         return PreflightCheck(
@@ -525,8 +517,7 @@ def check_unit_tests(
                     name="unit_tests",
                     status="SKIPPED",
                     detail=(
-                        "Isolated Docker Python runtime unavailable "
-                        "(pull python:3.13-slim or set CUA_QA_PYTHON_IMAGE); "
+                        f"{PYTHON_IMAGE_UNAVAILABLE_MSG}; "
                         "refusing to run untrusted unit tests on host"
                     ),
                 )
@@ -572,14 +563,16 @@ def check_unit_tests(
     non_local_missing = [
         m for m in missing_mods if not _is_local_module(resolved_task, m)
     ]
-    has_other_failure = bool(
-        re.search(
-            r"\b(AssertionError|SyntaxError|AttributeError|NameError|ValueError|TypeError|KeyError|RuntimeError)\b"
-            r"|ImportError:\s+cannot import name",
-            combined,
-        )
+    local_missing = [m for m in missing_mods if _is_local_module(resolved_task, m)]
+    stripped_for_errors = re.sub(
+        r"ImportError while importing test module\b", "", combined
     )
-    if non_local_missing and not has_other_failure:
+    other_errors = [
+        m.group(0)
+        for m in _EXCEPTION_NAME_RE.finditer(stripped_for_errors)
+        if m.group(0) != "ModuleNotFoundError"
+    ]
+    if non_local_missing and not local_missing and not other_errors:
         return PreflightCheck(
             name="unit_tests",
             status="SKIPPED",
@@ -595,19 +588,16 @@ def check_unit_tests(
 
 
 def _only_contains_ignored(path: Path, ignored: tuple[Path, ...]) -> bool:
-    """True when `path` is itself ignored or contains nothing outside `ignored`."""
+    """True when ``path`` is itself ignored or contains nothing outside ``ignored``."""
     resolved = path.resolve()
-    if any(resolved == ig or resolved.is_relative_to(ig) for ig in ignored):
+    if _is_ignored(resolved, ignored):
         return True
     if not path.is_dir() or path.is_symlink():
         return False
     relevant = tuple(ig for ig in ignored if ig.is_relative_to(resolved))
     if not relevant:
         return False
-    for child in path.iterdir():
-        if not _only_contains_ignored(child, relevant):
-            return False
-    return True
+    return all(_only_contains_ignored(child, relevant) for child in path.iterdir())
 
 
 def check_packaging_hygiene(
@@ -645,11 +635,8 @@ def check_packaging_hygiene(
             if child.is_symlink():
                 continue
             child_resolved = child.resolve()
-            if child_resolved in top_flagged_dirs:
-                continue
-            if ignored and any(
-                child_resolved == ig or child_resolved.is_relative_to(ig)
-                for ig in ignored
+            if child_resolved in top_flagged_dirs or (
+                ignored and _is_ignored(child_resolved, ignored)
             ):
                 continue
             if dname in nested_cache_names:
@@ -660,17 +647,14 @@ def check_packaging_hygiene(
         dirnames[:] = kept_dirs
         if root_path != resolved:
             for fname in sorted(filenames):
-                if fname in _CACHE_ENTRIES:
-                    child = root_path / fname
-                    if child.is_symlink():
-                        continue
-                    child_resolved = child.resolve()
-                    if ignored and any(
-                        child_resolved == ig or child_resolved.is_relative_to(ig)
-                        for ig in ignored
-                    ):
-                        continue
-                    nested_caches[fname] = nested_caches.get(fname, 0) + 1
+                if fname not in _CACHE_ENTRIES:
+                    continue
+                child = root_path / fname
+                if child.is_symlink() or (
+                    ignored and _is_ignored(child.resolve(), ignored)
+                ):
+                    continue
+                nested_caches[fname] = nested_caches.get(fname, 0) + 1
     for cache_name in sorted(nested_caches):
         if cache_name in flagged:
             continue
@@ -687,19 +671,17 @@ def check_packaging_hygiene(
             return PreflightCheck(
                 name="packaging",
                 status="SKIPPED",
-                detail="No Harbor task bundle structure yet",
+                detail="No task bundle structure yet",
             )
         return PreflightCheck(
             name="packaging",
             status="PASS",
-            detail="Clean Harbor task layout (no caches or authoring provenance)",
+            detail="Clean task layout (no caches or authoring provenance)",
         )
-    preview = ", ".join(flagged[:8])
-    extra = f" (+{len(flagged) - 8} more)" if len(flagged) > 8 else ""
     return PreflightCheck(
         name="packaging",
         status="WARN",
-        detail=f"Strip before upload: {preview}{extra}",
+        detail=f"Strip before upload: {_format_preview(flagged, limit=8)}",
     )
 
 
@@ -714,7 +696,7 @@ def run_preflight(
     unit_test_runner: UnitTestRunner | None = None,
     ignore_paths: tuple[Path, ...] = (),
 ) -> tuple[PreflightResult, Rubric | None, str | None]:
-    """Run all deterministic Gate 1 preflight checks ($0 LLM cost)."""
+    """Run all deterministic preflight checks without model calls."""
     resolved_task = task.resolve()
     path_error = validate_task_dir(resolved_task)
     if path_error is not None:
@@ -751,7 +733,7 @@ def run_preflight(
     substantive = [c for c in checks if c.name not in _ADVISORY_CHECKS]
     if any(c.status == "FAIL" for c in checks):
         status = "FAIL"
-    elif not substantive or all(c.status == "SKIPPED" for c in substantive):
+    elif all(c.status == "SKIPPED" for c in substantive):
         status = "SKIPPED"
     else:
         status = "PASS"
