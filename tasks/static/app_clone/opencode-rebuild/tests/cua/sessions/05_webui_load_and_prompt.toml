@@ -1,0 +1,19 @@
+[cua]
+max_turns = 100
+
+[[criterion]]
+id = "webui_load_and_coding_prompt"
+weight = 1.0
+type = "rubric"
+description = '''
+Opening the embedded Web UI at `/` in Chromium renders the workspace cleanly offline, submits a coding prompt, updates `app.py`, and lets the user inspect the resulting Git diff and switch agents/models.
+
+All of these must hold: (1) the Web UI loads cleanly offline in Chromium with no blank screen, 401 error, or broken assets; (2) submitting "Fix app.py" streams the assistant response and tool execution in the browser UI; (3) the browser UI exposes working agent/model selection controls and displays the `app.py` diff cleanly; (4) `/cua/bin/inspect demo_app/app.py` reports `MATCH: SAME` with `FIXED_{P:trial_token}`.
+
+Steps: `/cua/bin/reset`; `/cua/bin/run-web-submission demo_app`; `/cua/bin/run-web-reference demo_app`; screenshot both browsers; submit "Fix app.py" in both; open the Git Diff view and verify agent/model selectors are visible (screenshot); run `/cua/bin/inspect demo_app/app.py`.
+'''
+levels = [
+  "No higher level applies: Web UI fails to load, shows blank/broken page, or cannot submit a prompt that edits app.py.",
+  "Web UI loads and edits app.py, but diff inspection, agent/model controls, or streaming transcript rendering differs materially.",
+  "Web UI load, streaming session view, diff view, agent/model controls, and `/cua/bin/inspect demo_app/app.py` all match the reference.",
+]

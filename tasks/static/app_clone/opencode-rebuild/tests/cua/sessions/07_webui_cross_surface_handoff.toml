@@ -1,0 +1,19 @@
+[cua]
+max_turns = 90
+
+[[criterion]]
+id = "cross_surface_tui_to_webui_handoff"
+weight = 1.0
+type = "rubric"
+description = '''
+Starting a session in the terminal TUI and opening the embedded Web UI displays the exact same session history and lets the user continue working in the browser.
+
+All of these must hold: (1) a session started and prompted via the TUI on `demo_app` appears in the Web UI session list when opened against the same server; (2) opening that session in Chromium shows the prior turn's messages cleanly; (3) sending a follow-up prompt in the Web UI updates the workspace and transcript consistently.
+
+Steps: `/cua/bin/reset`; launch both TUIs on `demo_app`, send a prompt, wait for reply, then open Chromium Web UIs against the running servers; screenshot the shared session in both browsers; send "Fix app.py" in the Web UI; run `/cua/bin/inspect demo_app/app.py`.
+'''
+levels = [
+  "No higher level applies: session started in TUI does not appear in Web UI or follow-up prompt fails.",
+  "Session appears in Web UI, but transcript history or follow-up edit differs materially.",
+  "Cross-surface session handoff, transcript continuity, and `/cua/bin/inspect demo_app/app.py` all match the reference.",
+]

@@ -1,0 +1,19 @@
+[cua]
+max_turns = 80
+
+[[criterion]]
+id = "tui_agent_switch_and_dialogs"
+weight = 1.0
+type = "rubric"
+description = '''
+Switching between `build` and `plan` agents via Tab and opening slash command/model dialogs in the TUI matches the reference.
+
+All of these must hold: (1) pressing `Tab` toggles the active agent between `build` and `plan` visibly in both TUIs; (2) typing `/` shows slash command autocomplete or command selection matching the reference; (3) closing dialogs with `Escape` returns cleanly to the prompt without corrupting the terminal layout.
+
+Steps: `/cua/bin/reset`; launch both TUIs on `demo_app`; press `Tab` in both (screenshot); press `Tab` again (screenshot); type `/` in both (screenshot); press `Escape` (screenshot).
+'''
+levels = [
+  "No higher level applies: TUI crashes, Tab does not toggle agent, or slash menu fails to appear.",
+  "Agent toggle works, but slash menu or Escape recovery differs materially from the reference.",
+  "All three conditions match the reference in the screenshots.",
+]

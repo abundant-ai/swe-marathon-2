@@ -1,0 +1,19 @@
+[cua]
+max_turns = 80
+
+[[criterion]]
+id = "tui_permission_prompt_approval"
+weight = 1.0
+type = "rubric"
+description = '''
+Triggering a permission-gated shell tool call in `demo_perm` displays an approval prompt in the TUI and executes the command only after approval.
+
+All of these must hold: (1) submitting "Run permission shell check" pauses before shell execution and displays a clear permission prompt matching the reference; (2) approving the permission in the TUI allows the shell command to run and streams the completion message; (3) `/cua/bin/inspect demo_perm/approved.txt` reports `MATCH: SAME` containing `{P:perm_marker}`.
+
+Steps: `/cua/bin/reset`; launch both TUIs on `demo_perm`; submit "Run permission shell check" in both; screenshot the pending permission prompt; approve in both; screenshot completion; run `/cua/bin/inspect demo_perm/approved.txt`.
+'''
+levels = [
+  "No higher level applies: permission prompt never appears, executes without approval, or approval fails to write approved.txt.",
+  "Permission prompt appears and approves, but UI state or completion feedback differs materially.",
+  "Permission prompt, approval flow, and `/cua/bin/inspect demo_perm/approved.txt` all match the reference.",
+]

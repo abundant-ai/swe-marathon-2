@@ -1,0 +1,19 @@
+[cua]
+max_turns = 80
+
+[[criterion]]
+id = "tui_home_and_coding_prompt"
+weight = 1.0
+type = "rubric"
+description = '''
+Launches OpenCode TUI on `demo_app`, submits a coding prompt to fix `app.py`, and updates the file cleanly.
+
+All of these must hold: (1) the TUI opens cleanly with a prompt input area, model indicator, and agent indicator matching the reference; (2) submitting "Fix app.py" streams the assistant response and tool execution cleanly in the session timeline; (3) `/cua/bin/inspect demo_app/app.py` reports `MATCH: SAME` with `FIXED_{P:trial_token}` applied on both sides.
+
+Steps: `/cua/bin/reset`; `/cua/bin/run-tui-submission demo_app`; `/cua/bin/run-tui-reference demo_app`; screenshot both; submit "Fix app.py" in both; wait for completion and screenshot; run `/cua/bin/inspect demo_app/app.py`.
+'''
+levels = [
+  "No higher level applies: TUI fails to launch, prompt submission breaks, or app.py is not edited.",
+  "TUI launches and edits app.py, but the timeline or tool output rendering differs materially from the reference.",
+  "All three conditions match the reference in screenshots and inspect output.",
+]

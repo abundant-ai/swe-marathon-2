@@ -1,0 +1,5 @@
+# Local experiments, packaged bundles, caches, and staged oracle artifacts
+experiment/
+**/__pycache__/
+solution/*.tar.xz
+solution/.reference-key
