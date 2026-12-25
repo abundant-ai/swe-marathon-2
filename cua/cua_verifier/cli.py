@@ -76,6 +76,7 @@ async def _cmd_run(
     policy = Policy(
         samples=args.samples,
         judge_samples=args.judge_samples,
+        judge_concurrency=args.judge_concurrency,
         timeout_s=args.timeout_s,
         on_turn_limit=args.on_turn_limit,
         evidence_reruns=args.evidence_reruns,
@@ -173,6 +174,7 @@ async def _cmd_rejudge(
             judge,
             params=params,
             judge_samples=args.judge_samples,
+            judge_concurrency=args.judge_concurrency,
             reward_details=args.reward_details,
             reselect_shots=args.max_judge_shots is not None,
             criterion_ids=set(args.criterion) if args.criterion else None,
@@ -489,6 +491,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Judge samples per criterion per rollout",
     )
     run_p.add_argument(
+        "--judge-concurrency",
+        type=int,
+        default=default_policy.judge_concurrency,
+        help="Maximum criteria judged in parallel per session (default: 4)",
+    )
+    run_p.add_argument(
         "--on-turn-limit",
         choices=["error", "judge"],
         default=default_policy.on_turn_limit,
@@ -588,6 +596,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=1,
         help="Judge samples per criterion (early-stop majority)",
+    )
+    rej_p.add_argument(
+        "--judge-concurrency",
+        type=int,
+        default=default_policy.judge_concurrency,
+        help="Maximum criteria judged in parallel (default: 4)",
     )
     rej_p.add_argument(
         "--max-judge-shots",

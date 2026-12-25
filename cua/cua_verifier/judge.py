@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
@@ -656,6 +657,7 @@ async def rejudge_run(
     *,
     params: dict[str, Any] | None = None,
     judge_samples: int = 1,
+    judge_concurrency: int = 4,
     reward_details: Path | None = None,
     reselect_shots: bool = False,
     criterion_ids: set[str] | None = None,
@@ -677,6 +679,8 @@ async def rejudge_run(
         Fresh verdicts, with infrastructure errors for missing or ambiguous attempts.
         Votes across multiple Explorer samples are not recomputed.
     """
+    if judge_concurrency < 1:
+        raise ValueError("judge_concurrency must be >= 1")
     selected = _selected_ids(rubric, criterion_ids)
     if reward_details is None:
         default = run_dir / "reward-details.json"
@@ -694,40 +698,59 @@ async def rejudge_run(
         evidences = [
             ev for ev in evidences if criterion_ids.intersection(ev.criterion_ids)
         ]
-    verdicts: list[CriterionVerdict] = []
-    judge_resolved: str | None = None
-    for session in rubric.sessions:
-        for criterion in session.criteria:
-            if criterion.id not in selected:
-                continue
-            ev = None
-            try:
-                ev, shots = _replay_evidence(
-                    criterion.id,
-                    evidence_by_criterion.get(criterion.id, {}),
-                    recorded,
-                    reselect=reselect_shots,
-                )
-                verdict, resolved = await judge.grade_criterion(
-                    criterion,
-                    ev,
-                    rubric_description=session.description,
-                    samples=judge_samples,
-                    shots=shots,
-                )
-                judge_resolved = resolved
-                verdicts.append(verdict)
-            except Exception as exc:  # noqa: BLE001
-                verdicts.append(
-                    CriterionVerdict(
-                        criterion_id=criterion.id,
-                        status="error",
-                        failure_source="infra_error",
-                        weight=criterion.weight,
-                        reason=f"{type(exc).__name__}: {exc}",
-                        artifacts_dir=ev.artifacts_dir if ev else None,
-                    )
-                )
+    items = [
+        (session.description, criterion)
+        for session in rubric.sessions
+        for criterion in session.criteria
+        if criterion.id in selected
+    ]
+
+    async def _grade_item(
+        session_desc: str, criterion: Criterion
+    ) -> tuple[CriterionVerdict, str | None]:
+        ev = None
+        try:
+            ev, shots = _replay_evidence(
+                criterion.id,
+                evidence_by_criterion.get(criterion.id, {}),
+                recorded,
+                reselect=reselect_shots,
+            )
+            return await judge.grade_criterion(
+                criterion,
+                ev,
+                rubric_description=session_desc,
+                samples=judge_samples,
+                shots=shots,
+            )
+        except Exception as exc:  # noqa: BLE001
+            return (
+                CriterionVerdict(
+                    criterion_id=criterion.id,
+                    status="error",
+                    failure_source="infra_error",
+                    weight=criterion.weight,
+                    reason=f"{type(exc).__name__}: {exc}",
+                    artifacts_dir=ev.artifacts_dir if ev else None,
+                ),
+                None,
+            )
+
+    if judge_concurrency == 1 or len(items) <= 1:
+        results = [await _grade_item(desc, crit) for desc, crit in items]
+    else:
+        sem = asyncio.Semaphore(judge_concurrency)
+
+        async def _bounded(
+            session_desc: str, criterion: Criterion
+        ) -> tuple[CriterionVerdict, str | None]:
+            async with sem:
+                return await _grade_item(session_desc, criterion)
+
+        results = list(await asyncio.gather(*(_bounded(d, c) for d, c in items)))
+
+    verdicts = [verdict for verdict, _ in results]
+    judge_resolved = next((res for _, res in reversed(results) if res), None)
 
     rubric_sha = rubric.sha256
     return CuaReport(

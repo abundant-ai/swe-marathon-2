@@ -2700,3 +2700,133 @@ def test_lint_flat_task(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> N
     (gui / "sessions").mkdir()
     assert cli_main(["lint", str(tmp_path)]) == 1
     assert "both" in capsys.readouterr().err
+
+
+def test_judge_concurrency_bounds_and_preserves_order(tmp_path: Path) -> None:
+    """Concurrent judging bounds in-flight calls and keeps verdicts in rubric order for run_cua and rejudge_run."""
+    from cua_verifier.judge import rejudge_run
+
+    ids = [f"c{i}" for i in range(6)]
+    rubric = Rubric(
+        sessions=[
+            SessionSpec(
+                id="s1",
+                description="test",
+                criteria=[Criterion(id=cid, description=f"Check {cid}") for cid in ids],
+            )
+        ]
+    )
+    target = AppTarget(kind="desktop", display=":99")
+
+    class _Explorer:
+        name = "fake"
+        model = "fake-explorer"
+        system_prompt_sha256 = "e" * 64
+
+        async def explore_session(
+            self,
+            _target: AppTarget,
+            session_id: str,
+            criteria: list[Criterion],
+            *,
+            max_turns: int,
+            artifacts_dir: Path,
+            rubric_description: str,
+        ) -> SessionEvidence:
+            del max_turns, rubric_description
+            shot = artifacts_dir / "step_01.png"
+            shot.write_bytes(b"\x89PNG\r\n\x1a\n")
+            ev = SessionEvidence(
+                session_id=session_id,
+                criterion_ids=[c.id for c in criteria],
+                artifacts_dir=str(artifacts_dir),
+                screenshots=[shot.name],
+            )
+            (artifacts_dir / "evidence.json").write_text(
+                ev.model_dump_json(), encoding="utf-8"
+            )
+            return ev
+
+    class _Judge:
+        model = "fake-judge"
+        system_prompt_sha256 = "p" * 64
+        schema_sha256 = "s" * 64
+        include_explorer_report = False
+
+        def __init__(self) -> None:
+            self.active = 0
+            self.peak = 0
+
+        async def grade_criterion(
+            self,
+            criterion: Criterion,
+            evidence: SessionEvidence,
+            *,
+            rubric_description: str = "",
+            samples: int = 1,
+            shots: list[Path] | None = None,
+        ) -> tuple[CriterionVerdict, str]:
+            del rubric_description, samples, shots
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+            try:
+                # Reverse completion delay so out-of-order finishes prove rubric ordering is preserved.
+                idx = int(criterion.id[1:])
+                await asyncio.sleep(0.02 * (len(ids) - idx))
+            finally:
+                self.active -= 1
+            return (
+                CriterionVerdict(
+                    criterion_id=criterion.id,
+                    status="pass",
+                    score=1.0,
+                    weight=criterion.weight,
+                    reason=f"ok {criterion.id}",
+                    artifacts_dir=evidence.artifacts_dir,
+                    shots_judged=["step_01.png"],
+                ),
+                "fake-judge-v1",
+            )
+
+    judge = _Judge()
+    out_dir = tmp_path / "run"
+    report = asyncio.run(
+        run_cua(
+            target,
+            rubric,
+            out_dir,
+            explorer=_Explorer(),  # type: ignore[arg-type]
+            judge=judge,  # type: ignore[arg-type]
+            policy=Policy(judge_concurrency=3),
+        )
+    )
+    assert [v.criterion_id for v in report.verdicts] == ids
+    assert 2 <= judge.peak <= 3
+    assert report.judge_model_resolved == "fake-judge-v1"
+
+    (out_dir / "reward-details.json").write_text(
+        report.model_dump_json(), encoding="utf-8"
+    )
+    rejudge_judge = _Judge()
+    rejudged = asyncio.run(
+        rejudge_run(
+            out_dir,
+            rubric,
+            rejudge_judge,  # type: ignore[arg-type]
+            judge_concurrency=3,
+        )
+    )
+    assert [v.criterion_id for v in rejudged.verdicts] == ids
+    assert 2 <= rejudge_judge.peak <= 3
+
+    with pytest.raises(ValueError, match="judge_concurrency"):
+        Policy(judge_concurrency=0)
+    with pytest.raises(ValueError, match="judge_concurrency"):
+        asyncio.run(
+            rejudge_run(
+                out_dir,
+                rubric,
+                rejudge_judge,  # type: ignore[arg-type]
+                judge_concurrency=0,
+            )
+        )

@@ -1717,3 +1717,42 @@ def test_task_verify_naming_env_fallbacks_and_skip_reasons(monkeypatch) -> None:
     gui_txt = render(gui_rev)
     assert "gui-demo — Task Verifier QA" in gui_txt
     assert "Calibration    SKIPPED (--review-only)" in gui_txt
+
+
+def test_preflight_packaging_hygiene_warns_non_blocking(tmp_path: Path) -> None:
+    from cua_verifier.qa.preflight import check_packaging_hygiene, run_preflight
+
+    task = tmp_path / "clean-task"
+    (task / "environment").mkdir(parents=True)
+    (task / "solution").mkdir()
+    (task / "tests").mkdir()
+    (task / "task.toml").write_text('[task]\nname = "clean-task"\n')
+    (task / "instruction.md").write_text("Build the tool.\n")
+    (task / "tests/test.sh").write_text("#!/bin/sh\nexit 0\n")
+
+    clean = check_packaging_hygiene(task)
+    assert clean.name == "packaging"
+    assert clean.status == "PASS"
+
+    # Authoring provenance and local caches trigger a non-blocking WARN (Preflight stays PASS).
+    (task / "README.md").write_text("Author notes; not shipped.\n")
+    (task / "scripts").mkdir()
+    (task / ".ruff_cache").mkdir()
+    (task / "tests/test_verifier_qa.py").write_text("def test_x(): pass\n")
+    (task / "tests/__pycache__").mkdir()
+
+    dirty = check_packaging_hygiene(task)
+    assert dirty.status == "WARN"
+    for expected in (
+        "README.md",
+        "scripts/",
+        ".ruff_cache/",
+        "tests/test_verifier_qa.py",
+        "__pycache__/",
+    ):
+        assert expected in dirty.detail
+
+    pre, _, _ = run_preflight(task)
+    assert pre.status == "PASS"
+    pkg = next(c for c in pre.checks if c.name == "packaging")
+    assert pkg.status == "WARN"

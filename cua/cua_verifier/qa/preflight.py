@@ -27,6 +27,11 @@ _MISSING_MOD_RE = re.compile(
 _CODE_SUFFIXES = frozenset(
     {".py", ".sh", ".js", ".ts", ".go", ".rs", ".c", ".cc", ".cpp"}
 )
+_CACHE_ENTRIES = frozenset({".ruff_cache", ".pytest_cache", ".mypy_cache", ".DS_Store"})
+_PROVENANCE_TOP_ENTRIES = frozenset(
+    {"README.md", "scripts", "checks", "experiment", "review", ".gitignore"}
+)
+_AUTHOR_TEST_RE = re.compile(r"^test_(?:.*_qa|verifier_.*)\.py$")
 
 
 def validate_task_dir(task: Path) -> str | None:
@@ -532,6 +537,49 @@ def check_unit_tests(
     )
 
 
+def check_packaging_hygiene(task: Path) -> PreflightCheck:
+    """Warn about local caches or authoring provenance files that should be stripped before upload."""
+    resolved = task.resolve()
+    flagged: list[str] = []
+    for entry in sorted(resolved.iterdir(), key=lambda p: p.name):
+        name = entry.name
+        if name in _CACHE_ENTRIES or name in _PROVENANCE_TOP_ENTRIES:
+            flagged.append(f"{name}/" if entry.is_dir() else name)
+    tests_dir = resolved / "tests"
+    if tests_dir.is_dir() and not tests_dir.is_symlink():
+        for child in sorted(tests_dir.iterdir(), key=lambda p: p.name):
+            if child.is_file() and _AUTHOR_TEST_RE.match(child.name):
+                flagged.append(f"tests/{child.name}")
+    pycache_count = sum(1 for p in resolved.rglob("__pycache__") if p.is_dir())
+    if pycache_count:
+        flagged.append(f"__pycache__/ ({pycache_count})")
+    if not flagged:
+        has_bundle = (
+            (resolved / "task.toml").is_file()
+            or (resolved / "tests").is_dir()
+            or (resolved / "environment").is_dir()
+            or (resolved / "solution").is_dir()
+        )
+        if not has_bundle:
+            return PreflightCheck(
+                name="packaging",
+                status="SKIPPED",
+                detail="No Harbor task bundle structure yet",
+            )
+        return PreflightCheck(
+            name="packaging",
+            status="PASS",
+            detail="Clean Harbor task layout (no caches or authoring provenance)",
+        )
+    preview = ", ".join(flagged[:8])
+    extra = f" (+{len(flagged) - 8} more)" if len(flagged) > 8 else ""
+    return PreflightCheck(
+        name="packaging",
+        status="WARN",
+        detail=f"Strip before upload: {preview}{extra}",
+    )
+
+
 def run_preflight(
     task: Path,
     *,
@@ -568,6 +616,7 @@ def run_preflight(
         lint_check,
         check_reference_key(resolved_task),
         check_dockerfile_sanity(resolved_task),
+        check_packaging_hygiene(resolved_task),
         check_unit_tests(
             resolved_task,
             timeout_s=unit_test_timeout_s,

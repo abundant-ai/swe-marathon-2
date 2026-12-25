@@ -126,6 +126,7 @@ class Policy:
 
     samples: int = 1
     judge_samples: int = 1
+    judge_concurrency: int = 4
     timeout_s: float = 900.0
     on_turn_limit: Literal["error", "judge"] = "judge"
     retry: RetryPolicy = field(default_factory=RetryPolicy)
@@ -139,6 +140,8 @@ class Policy:
             raise ValueError("Policy.samples must be >= 1")
         if self.judge_samples < 1:
             raise ValueError("Policy.judge_samples must be >= 1")
+        if self.judge_concurrency < 1:
+            raise ValueError("Policy.judge_concurrency must be >= 1")
         if self.evidence_reruns < 0:
             raise ValueError("Policy.evidence_reruns must be >= 0")
         if self.defect_reruns < 0:
@@ -192,6 +195,55 @@ def _error_verdict(
     )
 
 
+async def _grade_criteria(
+    criteria: list[Criterion],
+    evidence: SessionEvidence,
+    judge: MultimodalJudge,
+    *,
+    rubric_description: str,
+    session_dir: Path,
+    policy: Policy,
+) -> tuple[list[CriterionVerdict], str | None]:
+    """Grade all criteria in a session with bounded concurrency, preserving rubric order."""
+    if policy.judge_concurrency == 1 or len(criteria) <= 1:
+        verdicts: list[CriterionVerdict] = []
+        judge_resolved: str | None = None
+        for criterion in criteria:
+            c_started = time.monotonic()
+            try:
+                verdict, resolved = await judge.grade_criterion(
+                    criterion,
+                    evidence,
+                    rubric_description=rubric_description,
+                    samples=policy.judge_samples,
+                )
+                judge_resolved = resolved or judge_resolved
+                verdicts.append(verdict)
+            except Exception as exc:  # noqa: BLE001
+                verdicts.append(_error_verdict(criterion, exc, c_started, session_dir))
+        return verdicts, judge_resolved
+
+    sem = asyncio.Semaphore(policy.judge_concurrency)
+
+    async def _grade_one(criterion: Criterion) -> tuple[CriterionVerdict, str | None]:
+        async with sem:
+            c_started = time.monotonic()
+            try:
+                return await judge.grade_criterion(
+                    criterion,
+                    evidence,
+                    rubric_description=rubric_description,
+                    samples=policy.judge_samples,
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _error_verdict(criterion, exc, c_started, session_dir), None
+
+    results = await asyncio.gather(*(_grade_one(c) for c in criteria))
+    verdicts = [verdict for verdict, _ in results]
+    judge_resolved = next((res for _, res in reversed(results) if res), None)
+    return verdicts, judge_resolved
+
+
 async def _run_explorer_session_once(
     target: AppTarget,
     explorer: CuaExplorer,
@@ -240,21 +292,14 @@ async def _run_explorer_session_once(
             None,
         )
 
-    verdicts: list[CriterionVerdict] = []
-    judge_resolved: str | None = None
-    for criterion in criteria:
-        c_started = time.monotonic()
-        try:
-            verdict, resolved = await judge.grade_criterion(
-                criterion,
-                evidence,
-                rubric_description=rubric_description,
-                samples=policy.judge_samples,
-            )
-            judge_resolved = resolved
-            verdicts.append(verdict)
-        except Exception as exc:  # noqa: BLE001
-            verdicts.append(_error_verdict(criterion, exc, c_started, session_dir))
+    verdicts, judge_resolved = await _grade_criteria(
+        criteria,
+        evidence,
+        judge,
+        rubric_description=rubric_description,
+        session_dir=session_dir,
+        policy=policy,
+    )
     return evidence, verdicts, judge_resolved
 
 
