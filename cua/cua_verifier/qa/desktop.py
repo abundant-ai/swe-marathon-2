@@ -128,7 +128,10 @@ def resolve_python_image(preferred: str | None = None) -> str | None:
         if re.fullmatch(r"sha256:[0-9a-f]{64}", preferred):
             return preferred
         return _inspect_image_id(preferred)
-    override = os.environ.get("CUA_QA_PYTHON_IMAGE", "").strip()
+    override = (
+        os.environ.get("TASK_QA_PYTHON_IMAGE", "").strip()
+        or os.environ.get("CUA_QA_PYTHON_IMAGE", "").strip()
+    )
     candidates = (override,) if override else _PYTHON_FALLBACK_IMAGES
     for candidate in candidates:
         digest = _inspect_image_id(candidate)

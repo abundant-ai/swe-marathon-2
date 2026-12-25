@@ -382,11 +382,17 @@ class TaskRunConfig:
     max_judge_shots: int = 16
     include_explorer_report: bool = False
     reset_cmd: str | None = None
+    has_stage_script: bool = False
+    enable_bash: bool = False
+    bash_user: str | None = None
+    block_patterns: tuple[str, ...] = ()
+    judge_output_patterns: tuple[str, ...] = ()
 
     def cache_dict(self) -> dict[str, Any]:
         return {
             "samples": self.policy.samples,
             "judge_samples": self.policy.judge_samples,
+            "judge_concurrency": self.policy.judge_concurrency,
             "on_turn_limit": self.policy.on_turn_limit,
             "evidence_reruns": self.policy.evidence_reruns,
             "defect_reruns": self.policy.defect_reruns,
@@ -399,7 +405,25 @@ class TaskRunConfig:
             "max_judge_shots": self.max_judge_shots,
             "include_explorer_report": self.include_explorer_report,
             "reset_cmd": self.reset_cmd,
+            "has_stage_script": self.has_stage_script,
+            "enable_bash": self.enable_bash,
+            "bash_user": self.bash_user,
+            "block_patterns": list(self.block_patterns),
+            "judge_output_patterns": list(self.judge_output_patterns),
         }
+
+
+def _parse_block_patterns(
+    entries: tuple[str, ...] | list[str],
+) -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
+    for item in entries:
+        if "::" in item:
+            pat, msg = item.split("::", 1)
+            out.append((pat, msg))
+        else:
+            out.append((item, "blocked by verifier bash policy"))
+    return out
 
 
 def task_run_config(task: Path) -> TaskRunConfig:
@@ -429,14 +453,21 @@ def task_run_config(task: Path) -> TaskRunConfig:
             tokens = tokens[:idx]
             break
 
+    def _flag_vals(*names: str) -> list[str]:
+        found: list[str] = []
+        for i, tok in enumerate(tokens):
+            if tok in names and i + 1 < len(tokens):
+                found.append(_expand_shell_vars(tokens[i + 1], vars_map))
+            else:
+                for name in names:
+                    if tok.startswith(name + "="):
+                        found.append(_expand_shell_vars(tok.split("=", 1)[1], vars_map))
+                        break
+        return found
+
     def _flag_val(*names: str) -> str | None:
-        for name in names:
-            for i, tok in enumerate(tokens):
-                if tok == name and i + 1 < len(tokens):
-                    return _expand_shell_vars(tokens[i + 1], vars_map)
-                if tok.startswith(name + "="):
-                    return _expand_shell_vars(tok.split("=", 1)[1], vars_map)
-        return None
+        vals = _flag_vals(*names)
+        return vals[-1] if vals else None
 
     def _int(names: str | tuple[str, ...], default: int, *, minimum: int = 0) -> int:
         keys = (names,) if isinstance(names, str) else names
@@ -472,6 +503,12 @@ def task_run_config(task: Path) -> TaskRunConfig:
     )
     reset_raw = _flag_val("--reset-cmd")
     reset_cmd = reset_raw.strip() if reset_raw and "$" not in reset_raw else None
+    bash_user_raw = _flag_val("--bash-user")
+    bash_user = (
+        bash_user_raw.strip() if bash_user_raw and "$" not in bash_user_raw else None
+    )
+    block_patterns = tuple(p for p in _flag_vals("--block-pattern") if p)
+    judge_output_patterns = tuple(p for p in _flag_vals("--judge-bash-output") if p)
 
     retry = RetryPolicy(
         infra_retries=_int("--infra-retries", default_retry.infra_retries, minimum=0),
@@ -485,6 +522,9 @@ def task_run_config(task: Path) -> TaskRunConfig:
     policy = Policy(
         samples=_int("--samples", defaults.samples, minimum=1),
         judge_samples=_int("--judge-samples", defaults.judge_samples, minimum=1),
+        judge_concurrency=_int(
+            "--judge-concurrency", defaults.judge_concurrency, minimum=1
+        ),
         timeout_s=_float("--timeout-s", defaults.timeout_s, minimum=60.0),
         on_turn_limit=on_turn,
         retry=retry,
@@ -505,6 +545,11 @@ def task_run_config(task: Path) -> TaskRunConfig:
         ),
         include_explorer_report="--include-explorer-report" in tokens,
         reset_cmd=reset_cmd or None,
+        has_stage_script=True,
+        enable_bash="--enable-bash" in tokens,
+        bash_user=bash_user or None,
+        block_patterns=block_patterns,
+        judge_output_patterns=judge_output_patterns,
     )
 
 
@@ -568,18 +613,60 @@ async def grade_variant(
         async with asyncio.timeout(timeout):
             return (*await execute(shlex.join(args)), b"")
 
+    bash_enabled = (
+        (cfg.enable_bash and bool(allow)) if cfg.has_stage_script else bool(allow)
+    )
+    bash_user_spec: tuple[str, str, str] | None = None
+    if bash_enabled and cfg.bash_user:
+        probe_cmd = (
+            f"command -v setpriv >/dev/null 2>&1 && "
+            f"u=$(id -u {shlex.quote(cfg.bash_user)} 2>/dev/null) && "
+            f"g=$(id -g {shlex.quote(cfg.bash_user)} 2>/dev/null) && "
+            f"h=$(getent passwd {shlex.quote(cfg.bash_user)} | cut -d: -f6) && "
+            f'printf "%s\\n%s\\n%s\\n" "$u" "$g" "$h"'
+        )
+        rc_u, out_u = await execute(probe_cmd)
+        lines_u = [
+            ln.strip()
+            for ln in out_u.decode(errors="replace").splitlines()
+            if ln.strip()
+        ]
+        if (
+            rc_u != 0
+            or len(lines_u) < 3
+            or not lines_u[0].isdigit()
+            or not lines_u[1].isdigit()
+        ):
+            raise ValueError(
+                f"Production --bash-user {cfg.bash_user!r} is unavailable in the reference image "
+                "(calibration cannot match production bash confinement)"
+            )
+        bash_user_spec = (lines_u[0], lines_u[1], lines_u[2])
+
     async def shell(text: str, timeout: float) -> BashResult:
+        cmd_to_run = text
+        if bash_user_spec is not None:
+            uid, gid, home = bash_user_spec
+            cmd_to_run = (
+                f"setpriv --reuid={uid} --regid={gid} --clear-groups --no-new-privs "
+                f"env -i PATH=/usr/bin:/bin DISPLAY={shlex.quote(DISPLAY)} "
+                f"HOME={shlex.quote(home)} /bin/bash -lc {shlex.quote(text)}"
+            )
         try:
             async with asyncio.timeout(min(timeout, 60)):
-                rc_sh, raw = await execute(text, MAX_BASH_OUTPUT_BYTES + 1)
+                rc_sh, raw = await execute(cmd_to_run, MAX_BASH_OUTPUT_BYTES + 1)
         except TimeoutError:
             return BashResult("", "Command timed out", 124)
         return truncate_bash_output(raw, b"", rc_sh)
 
+    effective_judge_output = (
+        list(cfg.judge_output_patterns) if cfg.has_stage_script else list(judge_output)
+    )
     policy = BashPolicy(
-        enabled=bool(allow),
+        enabled=bash_enabled,
         runner=shell,
-        judge_output_patterns=judge_output,
+        blocked_patterns=_parse_block_patterns(cfg.block_patterns),
+        judge_output_patterns=effective_judge_output,
         judge_output_max_chars=cfg.judge_output_max_chars,
         validator=lambda cmd, cwd: (
             None

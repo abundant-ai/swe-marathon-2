@@ -774,6 +774,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "dispute":
         return _cmd_dispute(parser, args)
     if args.command == "run":
+        if args.samples < 1:
+            parser.error("--samples must be >= 1")
+        if args.judge_samples < 1:
+            parser.error("--judge-samples must be >= 1")
+        if args.judge_concurrency < 1:
+            parser.error("--judge-concurrency must be >= 1")
+        if args.evidence_reruns < 0:
+            parser.error("--evidence-reruns must be >= 0")
+        if args.defect_reruns < 0:
+            parser.error("--defect-reruns must be >= 0")
+        if not 0.0 <= args.max_unmeasured_weight <= 1.0:
+            parser.error("--max-unmeasured-weight must be between 0 and 1")
         if args.judge_bash_output and not args.enable_bash:
             parser.error("--judge-bash-output requires --enable-bash")
         for pattern in args.judge_bash_output or []:
@@ -785,6 +797,13 @@ def main(argv: list[str] | None = None) -> int:
                 )
         if args.judge_bash_output_chars < 1:
             parser.error("--judge-bash-output-chars must be >= 1")
+    if args.command == "rejudge":
+        if args.judge_samples < 1:
+            parser.error("--judge-samples must be >= 1")
+        if args.judge_concurrency < 1:
+            parser.error("--judge-concurrency must be >= 1")
+        if not 0.0 <= args.max_unmeasured_weight <= 1.0:
+            parser.error("--max-unmeasured-weight must be between 0 and 1")
     if args.task is not None and args.context_file is not None:
         parser.error("use --rubric with --context-file to specify custom paths")
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -32,6 +33,7 @@ _PROVENANCE_TOP_ENTRIES = frozenset(
     {"README.md", "scripts", "checks", "experiment", "review", ".gitignore"}
 )
 _AUTHOR_TEST_RE = re.compile(r"^test_(?:.*_qa|verifier_.*)\.py$")
+_ADVISORY_CHECKS = frozenset({"packaging"})
 
 
 def validate_task_dir(task: Path) -> str | None:
@@ -41,16 +43,37 @@ def validate_task_dir(task: Path) -> str | None:
         return f"Task path does not exist: {task}"
     if not resolved.is_dir():
         return f"Task path is not a directory: {task}"
+    steps_dir = resolved / "steps"
+    if (
+        steps_dir.is_dir()
+        and not (resolved / "instruction.md").is_file()
+        and not (resolved / "tests").is_dir()
+        and not has_cua_rubric(resolved)
+    ):
+        step_names = [
+            p.name
+            for p in sorted(steps_dir.iterdir(), key=lambda p: p.name)
+            if p.is_dir() and not p.name.startswith(".")
+        ]
+        if step_names:
+            preview = ", ".join(step_names[:6])
+            more = f" (+{len(step_names) - 6} more)" if len(step_names) > 6 else ""
+            hint = f" (available steps: {preview}{more})"
+        else:
+            hint = ""
+        return (
+            f"Path is a multi-step task root containing steps/{hint}; "
+            f"pass a specific step directory (e.g. {task}/steps/<step>)."
+        )
     has_marker = (
         (resolved / "instruction.md").is_file()
         or (resolved / "task.toml").is_file()
-        or (resolved / "steps").is_dir()
         or has_cua_rubric(resolved)
     )
     if not has_marker:
         return (
             "Directory does not look like a task "
-            f"(missing instruction.md, task.toml, steps/, and tests/cua/): {task}"
+            f"(missing instruction.md, task.toml, and tests/cua/): {task}"
         )
     return None
 
@@ -208,46 +231,72 @@ def check_reference_key(task: Path) -> PreflightCheck:
             detail=f"Found {rel_key} but no reference.sha256 under tests/",
         )
 
-    sha_path = sha_files[0]
-    rel_sha = sha_path.relative_to(task).as_posix()
-    lines = [
-        line.strip()
-        for line in sha_path.read_text(encoding="utf-8", errors="replace").splitlines()
-        if line.strip() and not line.lstrip().startswith("#")
-    ]
-    if not lines:
+    parsed_digests: list[tuple[str, str]] = []
+    for sha_path in sha_files:
+        rel_sha = sha_path.relative_to(task).as_posix()
+        lines = [
+            line.strip()
+            for line in sha_path.read_text(
+                encoding="utf-8", errors="replace"
+            ).splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        if not lines:
+            return PreflightCheck(
+                name="reference_key",
+                status="FAIL",
+                detail=f"{rel_sha} is empty",
+            )
+        for line in lines:
+            digest = line.split()[0].lower()
+            if not _SHA256_RE.fullmatch(digest):
+                return PreflightCheck(
+                    name="reference_key",
+                    status="FAIL",
+                    detail=f"{rel_sha} does not contain a valid 64-hex SHA-256 digest",
+                )
+            parsed_digests.append((rel_sha, digest))
+
+    unique_digests = sorted({d for _, d in parsed_digests})
+    if len(unique_digests) > 1 and len(key_files) == 1:
+        sources = ", ".join(sorted({s for s, _ in parsed_digests}))
         return PreflightCheck(
             name="reference_key",
             status="FAIL",
-            detail=f"{rel_sha} is empty",
-        )
-    expected = lines[0].split()[0].lower()
-    if not _SHA256_RE.fullmatch(expected):
-        return PreflightCheck(
-            name="reference_key",
-            status="FAIL",
-            detail=f"{rel_sha} does not contain a valid 64-hex SHA-256 digest",
+            detail=f"Conflicting reference digests in {sources}",
         )
 
+    expected_set = set(unique_digests)
+    rel_shas = ", ".join(sorted({s for s, _ in parsed_digests}))
     mismatches: list[str] = []
     matched: list[str] = []
+    seen_digests: set[str] = set()
     for key_path in key_files:
         rel_key = key_path.relative_to(task).as_posix()
         actual = hashlib.sha256(key_path.read_bytes()).hexdigest()
-        if actual == expected:
+        if actual in expected_set:
             matched.append(rel_key)
+            seen_digests.add(actual)
         else:
-            mismatches.append(f"{rel_key} ({actual[:12]}… != {expected[:12]}…)")
+            expected_preview = ", ".join(f"{d[:12]}…" for d in unique_digests[:3])
+            mismatches.append(f"{rel_key} ({actual[:12]}… != {expected_preview})")
+    unmatched = [d for d in unique_digests if d not in seen_digests]
+    if unmatched:
+        mismatches.append(
+            "unmatched digest(s) in "
+            f"{rel_shas}: {', '.join(f'{d[:12]}…' for d in unmatched[:3])}"
+        )
     if mismatches:
         return PreflightCheck(
             name="reference_key",
             status="FAIL",
-            detail=f"SHA-256 mismatch against {rel_sha}: {'; '.join(mismatches)}",
+            detail=f"SHA-256 mismatch against {rel_shas}: {'; '.join(mismatches)}",
         )
+    preview = ", ".join(f"{d[:12]}…" for d in unique_digests[:3])
     return PreflightCheck(
         name="reference_key",
         status="PASS",
-        detail=f"{', '.join(matched)} matches {rel_sha} ({expected[:12]}…)",
+        detail=f"{', '.join(matched)} matches {rel_shas} ({preview})",
     )
 
 
@@ -537,22 +586,88 @@ def check_unit_tests(
     )
 
 
-def check_packaging_hygiene(task: Path) -> PreflightCheck:
+def _only_contains_ignored(path: Path, ignored: tuple[Path, ...]) -> bool:
+    """True when `path` is itself ignored or contains nothing outside `ignored`."""
+    resolved = path.resolve()
+    if any(resolved == ig or resolved.is_relative_to(ig) for ig in ignored):
+        return True
+    if not path.is_dir() or path.is_symlink():
+        return False
+    relevant = tuple(ig for ig in ignored if ig.is_relative_to(resolved))
+    if not relevant:
+        return False
+    for child in path.iterdir():
+        if not _only_contains_ignored(child, relevant):
+            return False
+    return True
+
+
+def check_packaging_hygiene(
+    task: Path, *, ignore_paths: tuple[Path, ...] = ()
+) -> PreflightCheck:
     """Warn about local caches or authoring provenance files that should be stripped before upload."""
     resolved = task.resolve()
+    ignored = tuple(p.resolve() for p in ignore_paths)
     flagged: list[str] = []
+    top_flagged_dirs: set[Path] = set()
     for entry in sorted(resolved.iterdir(), key=lambda p: p.name):
         name = entry.name
         if name in _CACHE_ENTRIES or name in _PROVENANCE_TOP_ENTRIES:
+            if ignored and _only_contains_ignored(entry, ignored):
+                continue
             flagged.append(f"{name}/" if entry.is_dir() else name)
+            if entry.is_dir() and not entry.is_symlink():
+                top_flagged_dirs.add(entry.resolve())
     tests_dir = resolved / "tests"
     if tests_dir.is_dir() and not tests_dir.is_symlink():
         for child in sorted(tests_dir.iterdir(), key=lambda p: p.name):
-            if child.is_file() and _AUTHOR_TEST_RE.match(child.name):
+            if (
+                not child.is_symlink()
+                and child.is_file()
+                and _AUTHOR_TEST_RE.match(child.name)
+            ):
                 flagged.append(f"tests/{child.name}")
-    pycache_count = sum(1 for p in resolved.rglob("__pycache__") if p.is_dir())
-    if pycache_count:
-        flagged.append(f"__pycache__/ ({pycache_count})")
+    nested_caches: dict[str, int] = {}
+    nested_cache_names = _CACHE_ENTRIES | {"__pycache__"}
+    for root_str, dirnames, filenames in os.walk(resolved, followlinks=False):
+        root_path = Path(root_str)
+        kept_dirs: list[str] = []
+        for dname in sorted(dirnames):
+            child = root_path / dname
+            if child.is_symlink():
+                continue
+            child_resolved = child.resolve()
+            if child_resolved in top_flagged_dirs:
+                continue
+            if ignored and any(
+                child_resolved == ig or child_resolved.is_relative_to(ig)
+                for ig in ignored
+            ):
+                continue
+            if dname in nested_cache_names:
+                key = f"{dname}/"
+                nested_caches[key] = nested_caches.get(key, 0) + 1
+                continue
+            kept_dirs.append(dname)
+        dirnames[:] = kept_dirs
+        if root_path != resolved:
+            for fname in sorted(filenames):
+                if fname in _CACHE_ENTRIES:
+                    child = root_path / fname
+                    if child.is_symlink():
+                        continue
+                    child_resolved = child.resolve()
+                    if ignored and any(
+                        child_resolved == ig or child_resolved.is_relative_to(ig)
+                        for ig in ignored
+                    ):
+                        continue
+                    nested_caches[fname] = nested_caches.get(fname, 0) + 1
+    for cache_name in sorted(nested_caches):
+        if cache_name in flagged:
+            continue
+        count = nested_caches[cache_name]
+        flagged.append(f"{cache_name} ({count})" if count > 1 else cache_name)
     if not flagged:
         has_bundle = (
             (resolved / "task.toml").is_file()
@@ -589,6 +704,7 @@ def run_preflight(
     unit_test_timeout_s: int = 120,
     image: str | None = None,
     unit_test_runner: UnitTestRunner | None = None,
+    ignore_paths: tuple[Path, ...] = (),
 ) -> tuple[PreflightResult, Rubric | None, str | None]:
     """Run all deterministic Gate 1 preflight checks ($0 LLM cost)."""
     resolved_task = task.resolve()
@@ -616,7 +732,7 @@ def run_preflight(
         lint_check,
         check_reference_key(resolved_task),
         check_dockerfile_sanity(resolved_task),
-        check_packaging_hygiene(resolved_task),
+        check_packaging_hygiene(resolved_task, ignore_paths=ignore_paths),
         check_unit_tests(
             resolved_task,
             timeout_s=unit_test_timeout_s,
@@ -624,9 +740,10 @@ def run_preflight(
             runner=unit_test_runner,
         ),
     ]
+    substantive = [c for c in checks if c.name not in _ADVISORY_CHECKS]
     if any(c.status == "FAIL" for c in checks):
         status = "FAIL"
-    elif all(c.status == "SKIPPED" for c in checks):
+    elif not substantive or all(c.status == "SKIPPED" for c in substantive):
         status = "SKIPPED"
     else:
         status = "PASS"

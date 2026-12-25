@@ -459,6 +459,9 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
 
     if (
         task_kind == "cua"
+        and report.get("overall") != "FAIL"
+        and preflight_status in ("PASS", "SKIPPED")
+        and audit_status in ("PASS", "SKIPPED")
         and review_status == "PASS"
         and calibration_status in ("INCOMPLETE", "SKIPPED")
     ):

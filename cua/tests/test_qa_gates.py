@@ -1461,10 +1461,12 @@ def test_dispute_never_waives_preflight_or_calibration_and_stops_retest_spiral(
 
     async def fake_audit(*args, prior_findings=(), **kwargs):
         seen_prior.append(list(prior_findings))
+        from cua_verifier.qa.models import ProbeRecord
+
         return AuditResult(
             output=AuditOutput(summary="No new defects.", findings=[]),
             actions=[],
-            probes=[],
+            probes=[ProbeRecord(probe_id=1, code_sha256="a" * 64, rc=0)],
         )
 
     async def fake_cov(*args, **kwargs):
@@ -1756,3 +1758,493 @@ def test_preflight_packaging_hygiene_warns_non_blocking(tmp_path: Path) -> None:
     assert pre.status == "PASS"
     pkg = next(c for c in pre.checks if c.name == "packaging")
     assert pkg.status == "WARN"
+
+
+def test_default_report_dir_does_not_self_flag_packaging_or_promote_bare_task(
+    tmp_path: Path,
+) -> None:
+    from cua_verifier.qa import run_qa
+    from cua_verifier.qa.preflight import check_packaging_hygiene, run_preflight
+
+    # 1. Instruction-only task with default report dir (TASK/experiment/task-qa) must stay SKIPPED.
+    bare = tmp_path / "bare-task"
+    bare.mkdir()
+    (bare / "instruction.md").write_text("Only an instruction.\n")
+    default_report = bare / "experiment/task-qa"
+
+    rep = asyncio.run(run_qa(bare, None, default_report, preflight_only=True))
+    assert rep["preflight_status"] == "SKIPPED"
+    assert rep["overall"] == "INCOMPLETE"
+    pkg = next(c for c in rep["preflight"]["checks"] if c["name"] == "packaging")
+    assert pkg["status"] == "SKIPPED"
+
+    # Re-running against the same default report dir must NOT warn about its own experiment/task-qa.
+    rep2 = asyncio.run(run_qa(bare, None, default_report, preflight_only=True))
+    assert rep2["preflight_status"] == "SKIPPED"
+    pkg2 = next(c for c in rep2["preflight"]["checks"] if c["name"] == "packaging")
+    assert pkg2["status"] == "SKIPPED"
+
+    # 2. Clean Harbor task with default report dir gets packaging PASS (no self-warning).
+    clean = tmp_path / "clean-harbor"
+    (clean / "environment").mkdir(parents=True)
+    (clean / "environment/Dockerfile").write_text("FROM python:3.13-slim\n")
+    (clean / "solution").mkdir()
+    (clean / "tests").mkdir()
+    (clean / "task.toml").write_text('[task]\nname = "clean-harbor"\n')
+    (clean / "instruction.md").write_text("Build it.\n")
+    clean_rep = asyncio.run(
+        run_qa(clean, None, clean / "experiment/task-qa", preflight_only=True)
+    )
+    assert clean_rep["preflight_status"] == "PASS"
+    clean_pkg = next(
+        c for c in clean_rep["preflight"]["checks"] if c["name"] == "packaging"
+    )
+    assert clean_pkg["status"] == "PASS"
+
+    # 3. Nested caches are caught, and file symlinks in tests/ are not followed.
+    (clean / "tests/sub/.ruff_cache").mkdir(parents=True)
+    (clean / "tests/sub/.DS_Store").write_text("junk")
+    ext = tmp_path / "outside.py"
+    ext.write_text("x = 1\n")
+    (clean / "tests/test_verifier_qa.py").symlink_to(ext)
+    nested_pkg = check_packaging_hygiene(
+        clean, ignore_paths=(clean / "experiment/task-qa",)
+    )
+    assert nested_pkg.status == "WARN"
+    assert ".ruff_cache/" in nested_pkg.detail
+    assert ".DS_Store" in nested_pkg.detail
+    assert "tests/test_verifier_qa.py" not in nested_pkg.detail
+
+    # Advisory packaging WARN alone on a task without substantive checks never promotes SKIPPED -> PASS.
+    only_readme = tmp_path / "readme-only"
+    only_readme.mkdir()
+    (only_readme / "instruction.md").write_text("Only instruction.\n")
+    (only_readme / "README.md").write_text("Notes.\n")
+    pre_warn, _, _ = run_preflight(only_readme)
+    assert pre_warn.status == "SKIPPED"
+
+
+def test_cross_gate_finding_id_collision_cannot_waive_audit_blocker(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from cua_verifier.qa import (
+        AuditOutput,
+        AuditResult,
+        CoverageOutput,
+        CoverageResult,
+        Finding,
+        PreflightCheck,
+        PreflightResult,
+        WorkflowItem,
+        dispute_finding,
+        run_qa,
+    )
+    from cua_verifier.qa.models import ProbeRecord
+    import cua_verifier.qa.review as rev_mod
+
+    task = tmp_path / "collision-task"
+    (task / "tests").mkdir(parents=True)
+    (task / "instruction.md").write_text("Build CLI.\n")
+    (task / "tests/grade.py").write_text("def grade(): return 1\n")
+    report_dir = tmp_path / "rep"
+    report_dir.mkdir()
+
+    # Pre-existing open audit finding AUD-1.
+    prior_audit = Finding(
+        id="AUD-1",
+        area="grading",
+        severity="must_fix",
+        title="Audit blocker",
+        evidence="Probe #1",
+        fix="Fix comparator",
+        stage="audit",
+        repro_probes=[1],
+    )
+    (report_dir / "report.json").write_text(
+        json.dumps(
+            {
+                "task": task.name,
+                "revision": "old",
+                "findings": [prior_audit.model_dump()],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    async def fake_audit(*args, **kwargs):
+        return AuditResult(
+            output=AuditOutput(summary="Rechecked", findings=[]),
+            actions=[],
+            probes=[ProbeRecord(probe_id=1, code_sha256="a" * 64, rc=0)],
+        )
+
+    # Coverage emits a DIFFERENT finding also using id="AUD-1".
+    async def fake_cov(*args, **kwargs):
+        return CoverageResult(
+            output=CoverageOutput(
+                summary="Coverage issue",
+                workflows=[
+                    WorkflowItem(
+                        area="CLI",
+                        workflow="Main command",
+                        status="tested_deterministic",
+                        evidence="tests/grade.py",
+                    )
+                ],
+                findings=[
+                    Finding(
+                        id="AUD-1",
+                        area="coverage",
+                        severity="must_fix",
+                        title="Unrelated coverage blocker",
+                        evidence="instruction.md",
+                        fix="Add check",
+                    )
+                ],
+            ),
+            actions=[],
+        )
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", fake_audit)
+    monkeypatch.setattr(rev_mod, "discover_coverage", fake_cov)
+    monkeypatch.setattr(
+        rev_mod,
+        "run_preflight",
+        lambda *a, **kw: (
+            PreflightResult(
+                status="PASS",
+                checks=[
+                    PreflightCheck(name="dockerfile_sanity", status="PASS", detail="ok")
+                ],
+            ),
+            None,
+            None,
+        ),
+    )
+
+    rep = asyncio.run(run_qa(task, None, report_dir, model="test:m"))
+    (report_dir / "report.json").write_text(json.dumps(rep, indent=2), encoding="utf-8")
+    ids = {f["id"] for f in rep["findings"]}
+    assert "AUD-1" in ids
+    assert "coverage/AUD-1" in ids
+    assert rep["audit_status"] == "FAIL"
+    assert rep["review_status"] == "FAIL"
+    assert rep["overall"] == "FAIL"
+
+    # Disputing only the coverage finding must leave audit_status FAIL and overall FAIL.
+    after_one = dispute_finding(report_dir, "coverage/AUD-1", reason="Waived coverage")
+    assert after_one["review_status"] == "PASS"
+    assert after_one["audit_status"] == "FAIL"
+    assert after_one["overall"] == "FAIL"
+
+
+def test_multistep_root_rejected_with_actionable_diagnostic(tmp_path: Path) -> None:
+    from cua_verifier.qa.preflight import validate_task_dir
+
+    root = tmp_path / "legacy-solver-port"
+    (root / "steps/01-port").mkdir(parents=True)
+    (root / "steps/02-verify").mkdir(parents=True)
+    (root / "task.toml").write_text('[task]\nname = "legacy"\n')
+
+    err = validate_task_dir(root)
+    assert err is not None
+    assert "multi-step" in err.lower()
+    assert "01-port" in err and "02-verify" in err
+
+    # Individual step dir with instruction.md is accepted.
+    step1 = root / "steps/01-port"
+    (step1 / "instruction.md").write_text("Port step 1.\n")
+    assert validate_task_dir(step1) is None
+
+
+def test_calibration_production_policy_parity(tmp_path: Path, monkeypatch) -> None:
+    from cua_verifier.qa.challenge import grade_variant, task_run_config
+    from cua_verifier.schema import Criterion, CuaReport, SessionSpec
+    from cua_verifier.session import run_guarded_bash
+
+    stage = tmp_path / "tests/cua/cua_stage.sh"
+    stage.parent.mkdir(parents=True)
+    stage.write_text(
+        """#!/usr/bin/env bash
+cua-verify run \\
+  --enable-bash --bash-user cuaobs \\
+  --judge-bash-output '^/cua/bin/inspect [^;&|]+$' \\
+  --block-pattern '/app/rebuild::blocked source tree' \\
+  --judge-concurrency 7
+""",
+        encoding="utf-8",
+    )
+    cfg = task_run_config(tmp_path)
+    assert cfg.has_stage_script is True
+    assert cfg.enable_bash is True
+    assert cfg.bash_user == "cuaobs"
+    assert cfg.block_patterns == ("/app/rebuild::blocked source tree",)
+    assert cfg.judge_output_patterns == (r"^/cua/bin/inspect [^;&|]+$",)
+    assert cfg.policy.judge_concurrency == 7
+
+    sess = SessionSpec(
+        id="s1",
+        description="g",
+        criteria=[Criterion(id="c1", description="d")],
+    )
+
+    # Missing production --bash-user in reference image must fail calibration instead of running as root.
+    async def exec_missing_user(cmd: str, limit: int = 12000) -> tuple[int, bytes]:
+        if "id -u" in cmd:
+            return 1, b""
+        return 0, b""
+
+    with pytest.raises(ValueError, match="Production --bash-user 'cuaobs'"):
+        asyncio.run(
+            grade_variant(
+                exec_missing_user,
+                sess,
+                tmp_path / "out-missing",
+                "test:m",
+                "true",
+                {},
+                allow=r".*",
+                judge_output=[r".*"],
+                run_config=cfg,
+            )
+        )
+
+    # When --bash-user exists, commands run under setpriv, production --block-pattern blocks /app/rebuild,
+    # and production --judge-bash-output overrides wider proposed plan patterns.
+    executed_cmds: list[str] = []
+    policy_checks: dict[str, Any] = {}
+
+    async def exec_with_user(cmd: str, limit: int = 12000) -> tuple[int, bytes]:
+        executed_cmds.append(cmd)
+        if "id -u" in cmd:
+            return 0, b"10002\n10002\n/cua/home-obs\n"
+        return 0, b"inspected ok\n"
+
+    async def fake_run_cua(target, rubric, out_dir, *, explorer, judge, policy, params):
+        bp = explorer.bash_policy
+        policy_checks["blocked"] = bp.check("cat /app/rebuild/main.c")
+        policy_checks["judge_inspect"] = bp.judge_sees_output("/cua/bin/inspect foo")
+        policy_checks["judge_other"] = bp.judge_sees_output("echo secret")
+        policy_checks["concurrency"] = policy.judge_concurrency
+        await run_guarded_bash("/cua/bin/inspect foo", bp)
+        return CuaReport(
+            backend="desktop",
+            explorer_model="m",
+            judge_model="m",
+            all_passed=True,
+            reward=1.0,
+            verdicts=[],
+            sessions=[],
+            provenance={"rubric_sha256": rubric.sha256},
+        )
+
+    monkeypatch.setattr("cua_verifier.qa.challenge.run_cua", fake_run_cua)
+    monkeypatch.setattr(
+        "cua_verifier.qa.challenge.write_reward_outputs", lambda *a, **k: 1.0
+    )
+    asyncio.run(
+        grade_variant(
+            exec_with_user,
+            sess,
+            tmp_path / "out-ok",
+            "test:m",
+            "true",
+            {},
+            allow=r".*",
+            judge_output=[r".*"],
+            run_config=cfg,
+        )
+    )
+    assert policy_checks["blocked"] == "blocked source tree"
+    assert policy_checks["judge_inspect"] is True
+    assert policy_checks["judge_other"] is False
+    assert policy_checks["concurrency"] == 7
+    assert any("setpriv --reuid=10002 --regid=10002" in c for c in executed_cmds)
+
+
+def test_fresh_preflight_keeps_disputed_audit_trail_and_report_hides_upload_on_audit_fail(
+    tmp_path: Path,
+) -> None:
+    from cua_verifier.qa import (
+        Dispute,
+        Finding,
+        dispute_finding,
+        render,
+        run_qa,
+        save_disputes,
+    )
+
+    task = tmp_path / "dispute-fresh"
+    (task / "environment").mkdir(parents=True)
+    (task / "environment/Dockerfile").write_text("FROM python:3.13-slim\n")
+    (task / "tests").mkdir()
+    (task / "instruction.md").write_text("Build it.\n")
+    rep_dir = tmp_path / "rep"
+    rep_dir.mkdir()
+
+    f = Finding(
+        id="AUD-1",
+        area="grading",
+        severity="must_fix",
+        title="Edge case",
+        evidence="Probe #1",
+        fix="Fix",
+        stage="audit",
+        repro_probes=[1],
+    )
+    (rep_dir / "report.json").write_text(
+        json.dumps(
+            {
+                "task": task.name,
+                "task_kind": "cli",
+                "revision": "rev1",
+                "overall": "PASS",
+                "manually_verified": True,
+                "preflight_status": "PASS",
+                "audit_status": "PASS",
+                "review_status": "PASS",
+                "calibration_status": "SKIPPED",
+                "findings": [f.model_dump()],
+                "disputes": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    save_disputes(
+        rep_dir,
+        {
+            "AUD-1": Dispute(
+                finding_id="AUD-1",
+                task=task.name,
+                title=f.title,
+                reason="Intentional",
+                created_at="2026-12-25T00:00:00+00:00",
+            )
+        },
+    )
+    rep = asyncio.run(run_qa(task, None, rep_dir, preflight_only=True, fresh=True))
+    (rep_dir / "report.json").write_text(json.dumps(rep, indent=2), encoding="utf-8")
+    assert "AUD-1" in rep["disputes"]
+    assert any(item["id"] == "AUD-1" for item in rep["findings"])
+    withdrawn = dispute_finding(rep_dir, "AUD-1", withdraw=True)
+    assert withdrawn["disputes"] == {}
+    assert any(item["id"] == "AUD-1" for item in withdrawn["findings"])
+
+    # Report must NOT recommend uploading when Audit failed even if Review passed.
+    failed_audit_cua = {
+        "task": "demo-cua",
+        "task_kind": "cua",
+        "overall": "FAIL",
+        "preflight_status": "PASS",
+        "audit_status": "FAIL",
+        "review_status": "PASS",
+        "review_mode": "static",
+        "calibration_status": "SKIPPED",
+        "findings": [f.model_dump()],
+    }
+    rendered = render(failed_audit_cua, markdown=True)
+    assert "Ready to upload to Oddish" not in rendered
+
+
+def test_minimum_evidence_guards_subprocess_handling_and_multi_refkey(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import subprocess as sp
+
+    from cua_verifier.qa import (
+        AuditOutput,
+        AuditResult,
+        CoverageOutput,
+        CoverageResult,
+        PreflightCheck,
+        PreflightResult,
+        WorkflowItem,
+        run_qa,
+    )
+    from cua_verifier.qa.desktop import resolve_python_image
+    from cua_verifier.qa.preflight import check_reference_key
+    import cua_verifier.qa.review as rev_mod
+
+    # 1. Multiple conflicting reference.sha256 digests must FAIL instead of checking only first.
+    rk_task = tmp_path / "rk-task"
+    (rk_task / "tests/verifier").mkdir(parents=True)
+    (rk_task / "solution").mkdir()
+    (rk_task / "solution/reference.key").write_text("secret\n")
+    import hashlib
+
+    good_sha = hashlib.sha256(b"secret\n").hexdigest()
+    bad_sha = "0" * 64
+    (rk_task / "tests/verifier/reference.sha256").write_text(f"{good_sha}\n{bad_sha}\n")
+    rk = check_reference_key(rk_task)
+    assert rk.status == "FAIL"
+
+    # 2. TASK_QA_PYTHON_IMAGE env var is honored before CUA_QA_PYTHON_IMAGE.
+    seen_img: list[str] = []
+    monkeypatch.setenv("TASK_QA_PYTHON_IMAGE", "my-task-py:latest")
+    monkeypatch.setenv("CUA_QA_PYTHON_IMAGE", "legacy-py:latest")
+    monkeypatch.setattr(
+        "cua_verifier.qa.desktop._inspect_image_id",
+        lambda name: seen_img.append(name) or "sha256:" + "a" * 64,
+    )
+    assert resolve_python_image() == "sha256:" + "a" * 64
+    assert seen_img == ["my-task-py:latest"]
+
+    # 3. Zero-probe audit + exclusively uncertain workflows + subprocess error all produce INCOMPLETE.
+    task = tmp_path / "ev-task"
+    (task / "tests").mkdir(parents=True)
+    (task / "instruction.md").write_text("Build it.\n")
+    (task / "tests/grade.py").write_text("def ok(): return 1\n")
+
+    async def zero_probe_audit(*args, **kwargs):
+        return AuditResult(
+            output=AuditOutput(summary="Looks fine", findings=[]),
+            actions=[],
+            probes=[],
+        )
+
+    async def all_uncertain_cov(*args, **kwargs):
+        return CoverageResult(
+            output=CoverageOutput(
+                summary="Cannot inspect",
+                workflows=[
+                    WorkflowItem(
+                        area="Core",
+                        workflow="Main feature",
+                        priority="core",
+                        status="uncertain",
+                        evidence="Not visible",
+                    )
+                ],
+                findings=[],
+            ),
+            actions=[],
+        )
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", zero_probe_audit)
+    monkeypatch.setattr(rev_mod, "discover_coverage", all_uncertain_cov)
+    monkeypatch.setattr(
+        rev_mod,
+        "run_preflight",
+        lambda *a, **kw: (
+            PreflightResult(
+                status="PASS",
+                checks=[
+                    PreflightCheck(name="dockerfile_sanity", status="PASS", detail="ok")
+                ],
+            ),
+            None,
+            None,
+        ),
+    )
+    rep = asyncio.run(run_qa(task, None, tmp_path / "rep1", model="test:m"))
+    assert rep["audit_status"] == "INCOMPLETE"
+    assert rep["review_status"] == "INCOMPLETE"
+    assert rep["overall"] == "INCOMPLETE"
+
+    async def crashing_cov(*args, **kwargs):
+        raise sp.CalledProcessError(1, ["docker", "run"])
+
+    monkeypatch.setattr(rev_mod, "discover_coverage", crashing_cov)
+    rep2 = asyncio.run(run_qa(task, None, tmp_path / "rep2", model="test:m"))
+    assert rep2["review_status"] == "INCOMPLETE"
+    assert rep2["coverage_error"] is not None

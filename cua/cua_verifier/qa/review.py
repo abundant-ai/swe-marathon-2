@@ -155,7 +155,32 @@ def _load_prior_report(report_dir: Path, task_name: str) -> dict[str, Any] | Non
 
 
 def _is_audit_finding(item: Finding) -> bool:
-    return item.stage == "audit" or (item.stage is None and item.id.startswith("AUD-"))
+    if item.stage == "audit":
+        return True
+    if item.stage == "review":
+        return False
+    return item.id.startswith("AUD-")
+
+
+def _coverage_all_uncertain(workflows: list[Any]) -> bool:
+    """True when workflows were listed but zero were tested and all core/listed scope is uncertain."""
+    if not workflows:
+        return False
+    statuses: list[tuple[str, str]] = []
+    for item in workflows:
+        if isinstance(item, WorkflowItem):
+            statuses.append((item.priority, item.status))
+        elif isinstance(item, dict):
+            statuses.append(
+                (str(item.get("priority", "core")), str(item.get("status", "")))
+            )
+    if not statuses:
+        return False
+    if any(st in ("tested_cua", "tested_deterministic") for _, st in statuses):
+        return False
+    core = [st for prio, st in statuses if prio == "core"]
+    target = core if core else [st for _, st in statuses]
+    return bool(target) and all(st == "uncertain" for st in target)
 
 
 def _dispute_matches(dispute: Dispute, task_name: str, finding: Finding) -> bool:
@@ -264,10 +289,14 @@ def apply_disputes(
         if updated.get("lint_error") or open_review:
             review_status = "FAIL"
         else:
-            coverage_incomplete = bool(updated.get("coverage_error")) or (
-                not (updated.get("scoped") and updated.get("image"))
-                and updated.get("coverage_summary") is None
-                and not updated.get("workflows")
+            coverage_incomplete = (
+                bool(updated.get("coverage_error"))
+                or _coverage_all_uncertain(updated.get("workflows") or [])
+                or (
+                    not (updated.get("scoped") and updated.get("image"))
+                    and updated.get("coverage_summary") is None
+                    and not updated.get("workflows")
+                )
             )
             sessions = updated.get("sessions") or []
             sessions_incomplete = (
@@ -417,39 +446,63 @@ def dispute_finding(
 
 
 def _namespace_findings(
-    source: str, items: list[Finding], known_ids: set[str]
+    source: str,
+    items: list[Finding],
+    known_review_ids: set[str],
+    *,
+    reserved_audit_ids: set[str] | frozenset[str] = frozenset(),
 ) -> list[Finding]:
-    """Namespace newly emitted review findings by reviewer/session so parallel IDs never collide."""
-    return [
-        item.model_copy(
-            update={
-                "id": item.id
-                if (item.id in known_ids or "/" in item.id)
-                else f"{source}/{item.id}",
-                "stage": "review",
-            }
-        )
-        for item in items
-    ]
+    """Namespace newly emitted review findings by reviewer/session so IDs never collide across gates."""
+    out: list[Finding] = []
+    for item in items:
+        fid = item.id
+        if fid in reserved_audit_ids or fid.startswith("AUD-"):
+            fid = f"{source}/{fid}"
+        elif fid not in known_review_ids and "/" not in fid:
+            fid = f"{source}/{fid}"
+        while fid in reserved_audit_ids:
+            fid = f"{source}/{fid}"
+        out.append(item.model_copy(update={"id": fid, "stage": "review"}))
+    return out
 
 
 def _namespace_audit_findings(
-    items: list[Finding], known_ids: set[str]
+    items: list[Finding],
+    known_audit_ids: set[str],
+    *,
+    reserved_review_ids: set[str] | frozenset[str] = frozenset(),
 ) -> list[Finding]:
-    """Prefix newly emitted Gate 2 audit findings with AUD- while preserving known IDs."""
-    return [
-        item.model_copy(
-            update={
-                "id": item.id
-                if (
-                    item.id in known_ids or item.id.startswith("AUD-") or "/" in item.id
-                )
-                else f"AUD-{item.id}",
-                "stage": "audit",
-            }
+    """Prefix newly emitted Gate 2 audit findings with AUD- while preventing cross-gate collisions."""
+    out: list[Finding] = []
+    for item in items:
+        fid = item.id
+        if fid in reserved_review_ids or (
+            fid not in known_audit_ids and not fid.startswith("AUD-")
+        ):
+            fid = f"AUD-{fid}"
+        while fid in reserved_review_ids:
+            fid = f"AUD-{fid}"
+        out.append(item.model_copy(update={"id": fid, "stage": "audit"}))
+    return out
+
+
+def _combine_gate_findings(
+    audit_findings: list[Finding], review_findings: list[Finding]
+) -> list[Finding]:
+    """Combine separately merged audit and review findings while guaranteeing disjoint IDs."""
+    audit_ids = {f.id for f in audit_findings}
+    disjoint_review: list[Finding] = []
+    for item in review_findings:
+        fid = item.id
+        while fid in audit_ids:
+            fid = f"review/{fid}"
+        disjoint_review.append(
+            item if fid == item.id else item.model_copy(update={"id": fid})
         )
-        for item in items
-    ]
+    return sorted(
+        [*audit_findings, *disjoint_review],
+        key=lambda f: (f.status == "fixed", f.severity != "must_fix", f.id),
+    )
 
 
 def _merge_findings(earlier: list[Finding], fresh: list[Finding]) -> list[Finding]:
@@ -685,6 +738,8 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
             )
         except AgentRunError as exc:
             stage_a.coverage_error = f"Coverage discovery stopped: {type(exc).__name__}"
+        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            stage_a.coverage_error = str(exc)
         else:
             stage_a.coverage = result
             _write_json_atomic(cov_file, result.model_dump_json(indent=2))
@@ -778,6 +833,9 @@ async def _run_stage_a(cfg: _RunConfig) -> _StageA:
                 stage_a.session_errors[session.id] = (
                     f"Session stopped: {type(exc).__name__}"
                 )
+                return
+            except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+                stage_a.session_errors[session.id] = str(exc)
                 return
             merged_plans = _append_challenge_plans(
                 prior_plans_for_session, result.challenges
@@ -880,34 +938,50 @@ def _build_report(
     cal_error: str | None,
 ) -> dict[str, Any]:
     """Merge all 4 independent gates and compute overall status."""
-    known_ids = {f.id for f in cfg.earlier_findings} | {
-        f.id for f in cfg.disputed_earlier
-    }
     earlier_audit = [f for f in cfg.earlier_findings if _is_audit_finding(f)]
     earlier_review = [f for f in cfg.earlier_findings if not _is_audit_finding(f)]
     disputed_audit = [f for f in cfg.disputed_earlier if _is_audit_finding(f)]
     disputed_review = [f for f in cfg.disputed_earlier if not _is_audit_finding(f)]
+    known_audit_ids = {f.id for f in earlier_audit + disputed_audit}
+    known_review_ids = {f.id for f in earlier_review + disputed_review}
 
     fresh_audit = (
-        _namespace_audit_findings(stage_a.audit.output.findings, known_ids)
+        _namespace_audit_findings(
+            stage_a.audit.output.findings,
+            known_audit_ids,
+            reserved_review_ids=known_review_ids,
+        )
         if stage_a.audit
         else []
     )
     audit_findings = _merge_findings(earlier_audit + disputed_audit, fresh_audit)
+    all_audit_ids = {f.id for f in audit_findings}
 
     fresh_review: list[Finding] = []
     if stage_a.coverage:
         fresh_review.extend(
-            _namespace_findings("coverage", stage_a.coverage.output.findings, known_ids)
+            _namespace_findings(
+                "coverage",
+                stage_a.coverage.output.findings,
+                known_review_ids,
+                reserved_audit_ids=all_audit_ids,
+            )
         )
     for sid, item in stage_a.sessions.items():
-        fresh_review.extend(_namespace_findings(sid, item.output.findings, known_ids))
+        fresh_review.extend(
+            _namespace_findings(
+                sid,
+                item.output.findings,
+                known_review_ids,
+                reserved_audit_ids=all_audit_ids,
+            )
+        )
     review_findings = _merge_findings(earlier_review + disputed_review, fresh_review)
     workflows = stage_a.coverage.output.workflows if stage_a.coverage else []
     if workflows:
         review_findings = _enforce_workflow_findings(workflows, review_findings)
 
-    findings = _merge_findings([], audit_findings + review_findings)
+    findings = _combine_gate_findings(audit_findings, review_findings)
 
     sessions_summary = (
         _summarize_sessions(cfg, stage_a) if cfg.run_review and cfg.has_cua else []
@@ -924,12 +998,22 @@ def _build_report(
     preflight_status = cfg.preflight.status
 
     # Gate 2: Audit
+    audit_error = stage_a.audit_error
+    if (
+        cfg.run_audit
+        and audit_error is None
+        and stage_a.audit is not None
+        and not stage_a.audit.probes
+    ):
+        audit_error = (
+            "Verifier audit executed zero run_python probes against verifier code."
+        )
     open_audit_must_fix = [
         f for f in audit_findings if f.status == "open" and f.severity == "must_fix"
     ]
     if not cfg.run_audit:
         audit_status = "SKIPPED"
-    elif stage_a.audit_error is not None or stage_a.audit is None:
+    elif audit_error is not None or stage_a.audit is None:
         audit_status = "INCOMPLETE"
     elif open_audit_must_fix:
         audit_status = "FAIL"
@@ -937,6 +1021,9 @@ def _build_report(
         audit_status = "PASS"
 
     # Gate 3: Review (coverage + CUA sessions)
+    coverage_error = stage_a.coverage_error
+    if cfg.run_review and coverage_error is None and _coverage_all_uncertain(workflows):
+        coverage_error = "Coverage discovery resolved zero tested workflows (all core scope uncertain)."
     open_review_must_fix = [
         f for f in review_findings if f.status == "open" and f.severity == "must_fix"
     ]
@@ -946,7 +1033,7 @@ def _build_report(
         review_status = "FAIL"
     elif (
         (not (cfg.selected and cfg.digest) and stage_a.coverage is None)
-        or stage_a.coverage_error is not None
+        or coverage_error is not None
         or (
             cfg.has_cua
             and cfg.digest
@@ -1028,9 +1115,9 @@ def _build_report(
         "error": error_note,
         "lint_error": None,
         "preflight": cfg.preflight.model_dump(),
-        "audit_error": stage_a.audit_error,
+        "audit_error": audit_error,
         "audit_summary": stage_a.audit.output.summary if stage_a.audit else None,
-        "coverage_error": stage_a.coverage_error,
+        "coverage_error": coverage_error,
         "coverage_summary": (
             stage_a.coverage.output.summary if stage_a.coverage else None
         ),
@@ -1080,30 +1167,37 @@ async def run_qa(
         raise ValueError(
             "Choose a report directory outside tests, checks, environment and solution"
         )
-    report_dir.mkdir(parents=True, exist_ok=True)
-    disputes = load_disputes(report_dir)
-    prior_raw = _load_prior_report(report_dir, task_name)
+    disputes = load_disputes(report_dir) if report_dir.exists() else {}
+    prior_raw = (
+        _load_prior_report(report_dir, task_name) if report_dir.exists() else None
+    )
     all_earlier_open = [
         Finding.model_validate(f)
         for f in (prior_raw or {}).get("findings", [])
         if isinstance(f, dict) and f.get("status") == "open"
     ]
+    has_verifier = bool(verifier_code_files(task))
+    will_run_audit = (
+        (not preflight_only) and (not calibrate_only) and has_verifier and not selected
+    )
+    will_run_review = (not preflight_only) and (not calibrate_only)
     earlier_findings = [
         f
         for f in all_earlier_open
         if not (f.id in disputes and _dispute_matches(disputes[f.id], task_name, f))
     ]
-    disputed_earlier = (
-        []
-        if fresh
-        else [
-            f
-            for f in all_earlier_open
-            if f.severity == "must_fix"
-            and f.id in disputes
-            and _dispute_matches(disputes[f.id], task_name, f)
-        ]
-    )
+    disputed_earlier = [
+        f
+        for f in all_earlier_open
+        if f.severity == "must_fix"
+        and f.id in disputes
+        and _dispute_matches(disputes[f.id], task_name, f)
+        and (
+            not fresh
+            or (_is_audit_finding(f) and not will_run_audit)
+            or (not _is_audit_finding(f) and not will_run_review)
+        )
+    ]
     prior_plans: dict[str, list[Challenges]] = {}
     for sid, raw_plans in (prior_raw or {}).get("proposed_challenges", {}).items():
         if isinstance(raw_plans, list):
@@ -1124,7 +1218,9 @@ async def run_qa(
             rubric=rubric,
             lint_error=lint_error,
             image=image,
+            ignore_paths=(report_dir,),
         )
+    report_dir.mkdir(parents=True, exist_ok=True)
 
     def _early_report(
         *,

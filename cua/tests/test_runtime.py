@@ -2830,3 +2830,111 @@ def test_judge_concurrency_bounds_and_preserves_order(tmp_path: Path) -> None:
                 judge_concurrency=0,
             )
         )
+
+    # Positional Policy(samples, judge_samples, timeout_s) compatibility preserved.
+    pos_policy = Policy(1, 1, 60)
+    assert pos_policy.timeout_s == 60
+    assert pos_policy.judge_concurrency == 4
+
+    # CLI rejects invalid --judge-concurrency cleanly (exit code 2, no uncaught ValueError).
+    from cua_verifier.cli import main as cli_main
+
+    for bad_argv in (
+        [
+            "run",
+            "--rubric",
+            str(tmp_path),
+            "--out-dir",
+            str(tmp_path / "o"),
+            "--explorer-model",
+            "m",
+            "--judge-concurrency",
+            "0",
+        ],
+        [
+            "rejudge",
+            "--run-dir",
+            str(out_dir),
+            "--rubric",
+            str(tmp_path),
+            "--judge-model",
+            "m",
+            "--judge-concurrency",
+            "0",
+        ],
+    ):
+        with pytest.raises(SystemExit) as exc_info:
+            cli_main(bad_argv)
+        assert exc_info.value.code == 2
+
+    # Concurrent judge error isolation: one failing criterion records an error verdict while siblings still pass in rubric order.
+    class _FailingJudge(_Judge):
+        async def grade_criterion(
+            self,
+            criterion: Criterion,
+            evidence: SessionEvidence,
+            *,
+            rubric_description: str = "",
+            samples: int = 1,
+            shots: list[Path] | None = None,
+        ) -> tuple[CriterionVerdict, str]:
+            if criterion.id == "c3":
+                await asyncio.sleep(0.01)
+                raise RuntimeError("boom on c3")
+            return await super().grade_criterion(
+                criterion,
+                evidence,
+                rubric_description=rubric_description,
+                samples=samples,
+                shots=shots,
+            )
+
+    failed_rep = asyncio.run(
+        rejudge_run(
+            out_dir,
+            rubric,
+            _FailingJudge(),  # type: ignore[arg-type]
+            judge_concurrency=3,
+        )
+    )
+    assert [v.criterion_id for v in failed_rep.verdicts] == ids
+    by_id = {v.criterion_id: v for v in failed_rep.verdicts}
+    assert by_id["c3"].status == "error"
+    assert "boom on c3" in by_id["c3"].reason
+    assert all(by_id[cid].status == "pass" for cid in ids if cid != "c3")
+
+    # Parent cancellation stops concurrent judge tasks cleanly without hanging.
+    async def _cancel_mid_rejudge() -> None:
+        class _SlowJudge(_Judge):
+            async def grade_criterion(
+                self,
+                criterion: Criterion,
+                evidence: SessionEvidence,
+                *,
+                rubric_description: str = "",
+                samples: int = 1,
+                shots: list[Path] | None = None,
+            ) -> tuple[CriterionVerdict, str]:
+                await asyncio.sleep(10)
+                return await super().grade_criterion(
+                    criterion,
+                    evidence,
+                    rubric_description=rubric_description,
+                    samples=samples,
+                    shots=shots,
+                )
+
+        task_run = asyncio.create_task(
+            rejudge_run(
+                out_dir,
+                rubric,
+                _SlowJudge(),  # type: ignore[arg-type]
+                judge_concurrency=3,
+            )
+        )
+        await asyncio.sleep(0.02)
+        task_run.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task_run
+
+    asyncio.run(_cancel_mid_rejudge())

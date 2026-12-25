@@ -126,7 +126,6 @@ class Policy:
 
     samples: int = 1
     judge_samples: int = 1
-    judge_concurrency: int = 4
     timeout_s: float = 900.0
     on_turn_limit: Literal["error", "judge"] = "judge"
     retry: RetryPolicy = field(default_factory=RetryPolicy)
@@ -134,6 +133,7 @@ class Policy:
     defect_reruns: int = 0
     unmeasured: Literal["fail", "exclude"] = "fail"
     max_unmeasured_weight: float = 0.15
+    judge_concurrency: int = 4
 
     def __post_init__(self) -> None:
         if self.samples < 1:
