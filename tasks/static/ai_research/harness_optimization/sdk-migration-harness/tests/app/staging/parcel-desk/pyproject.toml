@@ -1,0 +1,12 @@
+[project]
+name = "parcel-desk"
+version = "5.7.2"
+description = "parcel-desk runs the claims desk and its payouts"
+requires-python = ">=3.12"
+
+[tool.wharfline]
+service = "parcel_desk.service:SERVICE"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

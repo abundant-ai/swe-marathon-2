@@ -1,0 +1,12 @@
+[project]
+name = "claims-office"
+version = "6.1.5"
+description = "claims-office books and charges freight for the depots it serves"
+requires-python = ">=3.12"
+
+[tool.wharfline]
+service = "claims_office.service:SERVICE"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

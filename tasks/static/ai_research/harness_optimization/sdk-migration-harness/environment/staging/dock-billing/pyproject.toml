@@ -1,0 +1,12 @@
+[project]
+name = "dock-billing"
+version = "7.8.7"
+description = "dock-billing handles the money side of shipments: fees, top-ups and claims"
+requires-python = ">=3.12"
+
+[tool.wharfline]
+service = "dock_billing.service:SERVICE"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

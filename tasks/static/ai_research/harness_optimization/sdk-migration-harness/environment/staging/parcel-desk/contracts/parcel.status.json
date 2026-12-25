@@ -1,0 +1,10 @@
+{
+  "topic": "parcel.status",
+  "envelope": 2,
+  "fields": {
+    "shipmentId": "string",
+    "status": "string",
+    "statusNote": "string, absent when there is none"
+  },
+  "field_names": "free"
+}

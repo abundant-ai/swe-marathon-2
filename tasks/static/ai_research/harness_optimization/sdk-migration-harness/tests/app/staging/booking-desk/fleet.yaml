@@ -1,0 +1,3 @@
+service: booking-desk
+wave: 2
+publishes: {}

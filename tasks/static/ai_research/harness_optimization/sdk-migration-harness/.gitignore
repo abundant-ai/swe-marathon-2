@@ -1,0 +1,8 @@
+# The rest of the fleet, its cases and its generator plugin (seed, phrasing banks, scenario
+# strategy) stay out of the repository; so do the reviewed migrations the reference agent carries,
+# which include those of the private services. Both are made by scripts/fleetgen/fleet.py and
+# added to the bundle by scripts/package.py. experiment/ holds local reports and bundles.
+tests/private/
+solution/gold/
+experiment/
+__pycache__/
