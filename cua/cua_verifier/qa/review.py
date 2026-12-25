@@ -163,7 +163,7 @@ def _is_audit_finding(item: Finding) -> bool:
 
 
 def _coverage_all_uncertain(workflows: list[Any]) -> bool:
-    """True when workflows were listed but zero were tested and all core/listed scope is uncertain."""
+    """True when core workflows (or all listed workflows) are exclusively uncertain."""
     if not workflows:
         return False
     statuses: list[tuple[str, str]] = []
@@ -176,18 +176,18 @@ def _coverage_all_uncertain(workflows: list[Any]) -> bool:
             )
     if not statuses:
         return False
-    if any(st in ("tested_cua", "tested_deterministic") for _, st in statuses):
-        return False
     core = [st for prio, st in statuses if prio == "core"]
     target = core if core else [st for _, st in statuses]
     return bool(target) and all(st == "uncertain" for st in target)
 
 
 def _dispute_matches(dispute: Dispute, task_name: str, finding: Finding) -> bool:
-    """True only when a dispute targets the same task, finding ID, and finding title."""
+    """True only when a dispute targets the same task, gate stage, finding ID, and title."""
+    finding_stage = "audit" if _is_audit_finding(finding) else "review"
     return (
-        bool(dispute.task and dispute.title)
+        bool(dispute.task and dispute.title and dispute.stage)
         and dispute.task == task_name
+        and dispute.stage == finding_stage
         and dispute.finding_id == finding.id
         and dispute.title == finding.title
     )
@@ -431,6 +431,7 @@ def dispute_finding(
         disputes[finding_id] = Dispute(
             finding_id=finding_id,
             task=task_name,
+            stage="audit" if _is_audit_finding(target) else "review",
             title=target.title,
             reason=clean_reason,
             created_at=datetime.now(UTC).isoformat(timespec="seconds"),
@@ -456,9 +457,11 @@ def _namespace_findings(
     out: list[Finding] = []
     for item in items:
         fid = item.id
-        if fid in reserved_audit_ids or fid.startswith("AUD-"):
-            fid = f"{source}/{fid}"
-        elif fid not in known_review_ids and "/" not in fid:
+        if (
+            fid in reserved_audit_ids
+            or fid.startswith("AUD-")
+            or (fid not in known_review_ids and "/" not in fid)
+        ):
             fid = f"{source}/{fid}"
         while fid in reserved_audit_ids:
             fid = f"{source}/{fid}"

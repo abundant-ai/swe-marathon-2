@@ -1376,6 +1376,7 @@ def test_dispute_never_waives_preflight_or_calibration_and_stops_retest_spiral(
         "AUD-001": Dispute(
             finding_id="AUD-001",
             task="demo",
+            stage="audit",
             title="Edge",
             reason="Waived",
             created_at="2026-12-24T00:00:00+00:00",
@@ -1450,6 +1451,7 @@ def test_dispute_never_waives_preflight_or_calibration_and_stops_retest_spiral(
             "AUD-001": Dispute(
                 finding_id="AUD-001",
                 task=task.name,
+                stage="audit",
                 title=prior_finding.title,
                 reason="Waived",
                 created_at="2026-12-24T00:00:00+00:00",
@@ -1526,6 +1528,7 @@ def test_dispute_scopes_to_task_and_title_and_preserves_incomplete_or_skipped_ga
         "coverage/missing-1": Dispute(
             finding_id="coverage/missing-1",
             task="task-a",
+            stage="review",
             title="Missing check for Export PDF",
             reason="PDF export waived",
             created_at="2026-12-24T00:00:00+00:00",
@@ -1577,6 +1580,7 @@ def test_dispute_scopes_to_task_and_title_and_preserves_incomplete_or_skipped_ga
         "coverage/AUD-1": Dispute(
             finding_id="coverage/AUD-1",
             task="gui-task",
+            stage="review",
             title="Minor gap",
             reason="Waived",
             created_at="2026-12-24T00:00:00+00:00",
@@ -1827,6 +1831,7 @@ def test_default_report_dir_does_not_self_flag_packaging_or_promote_bare_task(
 def test_cross_gate_finding_id_collision_cannot_waive_audit_blocker(
     tmp_path: Path, monkeypatch
 ) -> None:
+    import cua_verifier.qa.review as rev_mod
     from cua_verifier.qa import (
         AuditOutput,
         AuditResult,
@@ -1840,7 +1845,6 @@ def test_cross_gate_finding_id_collision_cannot_waive_audit_blocker(
         run_qa,
     )
     from cua_verifier.qa.models import ProbeRecord
-    import cua_verifier.qa.review as rev_mod
 
     task = tmp_path / "collision-task"
     (task / "tests").mkdir(parents=True)
@@ -1937,6 +1941,37 @@ def test_cross_gate_finding_id_collision_cannot_waive_audit_blocker(
     assert after_one["audit_status"] == "FAIL"
     assert after_one["overall"] == "FAIL"
 
+    # A review dispute must NEVER waive a later audit finding that shares the same ID and title.
+    from cua_verifier.qa import apply_disputes, load_disputes
+
+    cross_gate_rep = {
+        "task": task.name,
+        "task_kind": "cli",
+        "revision": "rev2",
+        "overall": "FAIL",
+        "preflight_status": "PASS",
+        "audit_status": "FAIL",
+        "review_status": "PASS",
+        "calibration_status": "SKIPPED",
+        "coverage_summary": "ok",
+        "findings": [
+            Finding(
+                id="coverage/AUD-1",
+                area="grading",
+                severity="must_fix",
+                title="Unrelated coverage blocker",
+                evidence="Probe #1",
+                fix="Fix",
+                stage="audit",
+                repro_probes=[1],
+            ).model_dump()
+        ],
+    }
+    checked = apply_disputes(cross_gate_rep, load_disputes(report_dir))
+    assert checked["audit_status"] == "FAIL"
+    assert checked["overall"] == "FAIL"
+    assert checked["disputes"] == {}
+
 
 def test_multistep_root_rejected_with_actionable_diagnostic(tmp_path: Path) -> None:
     from cua_verifier.qa.preflight import validate_task_dir
@@ -1955,6 +1990,12 @@ def test_multistep_root_rejected_with_actionable_diagnostic(tmp_path: Path) -> N
     step1 = root / "steps/01-port"
     (step1 / "instruction.md").write_text("Port step 1.\n")
     assert validate_task_dir(step1) is None
+
+    # Root with steps containing step tasks is STILL rejected even if root also has instruction.md.
+    (root / "instruction.md").write_text("Top-level overview.\n")
+    err_with_instr = validate_task_dir(root)
+    assert err_with_instr is not None
+    assert "multi-step" in err_with_instr.lower()
 
 
 def test_calibration_production_policy_parity(tmp_path: Path, monkeypatch) -> None:
@@ -2059,7 +2100,68 @@ cua-verify run \\
     assert policy_checks["judge_inspect"] is True
     assert policy_checks["judge_other"] is False
     assert policy_checks["concurrency"] == 7
+    assert any(
+        "setpriv --reuid=10002 --regid=10002" in c
+        and "PATH=/usr/local/bin:/usr/bin:/bin" in c
+        and "USER=cuaobs" in c
+        and "LOGNAME=cuaobs" in c
+        and "/bin/sh -c" in c
+        and "cd /cua/home-obs" in c
+        for c in executed_cmds
+    )
+
+    # Empty allow must NOT silently disable production --enable-bash.
+    executed_cmds.clear()
+    asyncio.run(
+        grade_variant(
+            exec_with_user,
+            sess,
+            tmp_path / "out-empty-allow",
+            "test:m",
+            "true",
+            {},
+            allow="",
+            judge_output=[],
+            run_config=cfg,
+        )
+    )
     assert any("setpriv --reuid=10002 --regid=10002" in c for c in executed_cmds)
+
+    # Trailing shell comment with apostrophe parses cleanly without falling back to unrestricted config.
+    comment_task = tmp_path / "comment-stage"
+    (comment_task / "tests/cua").mkdir(parents=True)
+    (comment_task / "tests/cua/cua_stage.sh").write_text(
+        "#!/usr/bin/env bash\ncua-verify run --enable-bash --bash-user cuaobs --block-pattern '/app/rebuild::blocked' # don't drop confinement\n",
+        encoding="utf-8",
+    )
+    comment_cfg = task_run_config(comment_task)
+    assert comment_cfg.policy_error is None
+    assert comment_cfg.bash_user == "cuaobs"
+    assert comment_cfg.block_patterns == ("/app/rebuild::blocked",)
+
+    # Unresolved --bash-user "$OBSERVER" must fail closed (policy_error), never fall back to root.
+    unresolved_task = tmp_path / "unresolved-stage"
+    (unresolved_task / "tests/cua").mkdir(parents=True)
+    (unresolved_task / "tests/cua/cua_stage.sh").write_text(
+        '#!/usr/bin/env bash\ncua-verify run --enable-bash --bash-user "$OBSERVER"\n',
+        encoding="utf-8",
+    )
+    unresolved_cfg = task_run_config(unresolved_task)
+    assert unresolved_cfg.policy_error is not None
+    with pytest.raises(ValueError, match="Unresolved production --bash-user"):
+        asyncio.run(
+            grade_variant(
+                exec_with_user,
+                sess,
+                tmp_path / "out-unresolved",
+                "test:m",
+                "true",
+                {},
+                allow=r".*",
+                judge_output=[],
+                run_config=unresolved_cfg,
+            )
+        )
 
 
 def test_fresh_preflight_keeps_disputed_audit_trail_and_report_hides_upload_on_audit_fail(
@@ -2116,6 +2218,7 @@ def test_fresh_preflight_keeps_disputed_audit_trail_and_report_hides_upload_on_a
             "AUD-1": Dispute(
                 finding_id="AUD-1",
                 task=task.name,
+                stage="audit",
                 title=f.title,
                 reason="Intentional",
                 created_at="2026-12-25T00:00:00+00:00",
@@ -2151,6 +2254,7 @@ def test_minimum_evidence_guards_subprocess_handling_and_multi_refkey(
 ) -> None:
     import subprocess as sp
 
+    import cua_verifier.qa.review as rev_mod
     from cua_verifier.qa import (
         AuditOutput,
         AuditResult,
@@ -2163,7 +2267,6 @@ def test_minimum_evidence_guards_subprocess_handling_and_multi_refkey(
     )
     from cua_verifier.qa.desktop import resolve_python_image
     from cua_verifier.qa.preflight import check_reference_key
-    import cua_verifier.qa.review as rev_mod
 
     # 1. Multiple conflicting reference.sha256 digests must FAIL instead of checking only first.
     rk_task = tmp_path / "rk-task"
@@ -2213,7 +2316,14 @@ def test_minimum_evidence_guards_subprocess_handling_and_multi_refkey(
                         priority="core",
                         status="uncertain",
                         evidence="Not visible",
-                    )
+                    ),
+                    WorkflowItem(
+                        area="Secondary",
+                        workflow="Version flag",
+                        priority="secondary",
+                        status="tested_deterministic",
+                        evidence="tests/grade.py",
+                    ),
                 ],
                 findings=[],
             ),

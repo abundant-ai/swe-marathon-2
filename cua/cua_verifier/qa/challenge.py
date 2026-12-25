@@ -387,6 +387,7 @@ class TaskRunConfig:
     bash_user: str | None = None
     block_patterns: tuple[str, ...] = ()
     judge_output_patterns: tuple[str, ...] = ()
+    policy_error: str | None = None
 
     def cache_dict(self) -> dict[str, Any]:
         return {
@@ -410,6 +411,7 @@ class TaskRunConfig:
             "bash_user": self.bash_user,
             "block_patterns": list(self.block_patterns),
             "judge_output_patterns": list(self.judge_output_patterns),
+            "policy_error": self.policy_error,
         }
 
 
@@ -443,9 +445,14 @@ def task_run_config(task: Path) -> TaskRunConfig:
     if not match:
         return TaskRunConfig()
     try:
-        tokens = shlex.split(match.group(1))
-    except ValueError:
-        return TaskRunConfig()
+        tokens = shlex.split(match.group(1), comments=True)
+    except ValueError as exc:
+        return TaskRunConfig(
+            has_stage_script=True,
+            policy_error=(
+                f"Cannot parse production cua-verify run flags in tests/cua/cua_stage.sh: {exc}"
+            ),
+        )
     for idx, tok in enumerate(tokens):
         if tok in (";", "&&", "||", "|", "&", ">", ">>") or re.fullmatch(
             r"\d*>>?&?\d*", tok
@@ -504,9 +511,19 @@ def task_run_config(task: Path) -> TaskRunConfig:
     reset_raw = _flag_val("--reset-cmd")
     reset_cmd = reset_raw.strip() if reset_raw and "$" not in reset_raw else None
     bash_user_raw = _flag_val("--bash-user")
-    bash_user = (
-        bash_user_raw.strip() if bash_user_raw and "$" not in bash_user_raw else None
-    )
+    policy_error: str | None = None
+    if bash_user_raw is not None:
+        cleaned_user = bash_user_raw.strip()
+        if not cleaned_user or "$" in cleaned_user:
+            bash_user = None
+            policy_error = (
+                f"Unresolved production --bash-user {bash_user_raw!r} in tests/cua/cua_stage.sh "
+                "(calibration cannot match production bash confinement)"
+            )
+        else:
+            bash_user = cleaned_user
+    else:
+        bash_user = None
     block_patterns = tuple(p for p in _flag_vals("--block-pattern") if p)
     judge_output_patterns = tuple(p for p in _flag_vals("--judge-bash-output") if p)
 
@@ -550,6 +567,7 @@ def task_run_config(task: Path) -> TaskRunConfig:
         bash_user=bash_user or None,
         block_patterns=block_patterns,
         judge_output_patterns=judge_output_patterns,
+        policy_error=policy_error,
     )
 
 
@@ -587,7 +605,9 @@ async def grade_variant(
 ) -> CuaReport:
     """Run the production Explorer and Judge against one isolated offline desktop."""
     cfg = run_config or TaskRunConfig()
-    pattern = re.compile(allow)
+    if cfg.policy_error:
+        raise ValueError(cfg.policy_error)
+    pattern = re.compile(allow) if allow else None
     target = _ContainerTarget(
         execute,
         reset_cmd=cfg.reset_cmd,
@@ -613,10 +633,8 @@ async def grade_variant(
         async with asyncio.timeout(timeout):
             return (*await execute(shlex.join(args)), b"")
 
-    bash_enabled = (
-        (cfg.enable_bash and bool(allow)) if cfg.has_stage_script else bool(allow)
-    )
-    bash_user_spec: tuple[str, str, str] | None = None
+    bash_enabled = cfg.enable_bash if cfg.has_stage_script else bool(allow)
+    bash_user_spec: tuple[str, str, str, str] | None = None
     if bash_enabled and cfg.bash_user:
         probe_cmd = (
             f"command -v setpriv >/dev/null 2>&1 && "
@@ -641,16 +659,19 @@ async def grade_variant(
                 f"Production --bash-user {cfg.bash_user!r} is unavailable in the reference image "
                 "(calibration cannot match production bash confinement)"
             )
-        bash_user_spec = (lines_u[0], lines_u[1], lines_u[2])
+        bash_user_spec = (lines_u[0], lines_u[1], lines_u[2], cfg.bash_user)
 
     async def shell(text: str, timeout: float) -> BashResult:
         cmd_to_run = text
         if bash_user_spec is not None:
-            uid, gid, home = bash_user_spec
+            uid, gid, home, uname = bash_user_spec
             cmd_to_run = (
+                f"(cd {shlex.quote(home)} 2>/dev/null || cd /) && "
+                f"exec env -i PATH=/usr/local/bin:/usr/bin:/bin "
+                f"HOME={shlex.quote(home)} USER={shlex.quote(uname)} "
+                f"LOGNAME={shlex.quote(uname)} DISPLAY={shlex.quote(DISPLAY)} "
                 f"setpriv --reuid={uid} --regid={gid} --clear-groups --no-new-privs "
-                f"env -i PATH=/usr/bin:/bin DISPLAY={shlex.quote(DISPLAY)} "
-                f"HOME={shlex.quote(home)} /bin/bash -lc {shlex.quote(text)}"
+                f"/bin/sh -c {shlex.quote(text)}"
             )
         try:
             async with asyncio.timeout(min(timeout, 60)):
@@ -668,10 +689,16 @@ async def grade_variant(
         blocked_patterns=_parse_block_patterns(cfg.block_patterns),
         judge_output_patterns=effective_judge_output,
         judge_output_max_chars=cfg.judge_output_max_chars,
-        validator=lambda cmd, cwd: (
-            None
-            if pattern.fullmatch(cmd.strip())
-            else "Use one allowed command at a time."
+        validator=(
+            (
+                lambda cmd, cwd: (
+                    None
+                    if pattern.fullmatch(cmd.strip())
+                    else "Use one allowed command at a time."
+                )
+            )
+            if pattern is not None
+            else None
         ),
     )
     explorer = PydanticAiExplorer(

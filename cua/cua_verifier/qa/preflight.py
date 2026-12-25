@@ -44,27 +44,35 @@ def validate_task_dir(task: Path) -> str | None:
     if not resolved.is_dir():
         return f"Task path is not a directory: {task}"
     steps_dir = resolved / "steps"
-    if (
-        steps_dir.is_dir()
-        and not (resolved / "instruction.md").is_file()
-        and not (resolved / "tests").is_dir()
-        and not has_cua_rubric(resolved)
-    ):
-        step_names = [
-            p.name
+    if steps_dir.is_dir():
+        step_dirs = [
+            p
             for p in sorted(steps_dir.iterdir(), key=lambda p: p.name)
             if p.is_dir() and not p.name.startswith(".")
         ]
-        if step_names:
-            preview = ", ".join(step_names[:6])
-            more = f" (+{len(step_names) - 6} more)" if len(step_names) > 6 else ""
-            hint = f" (available steps: {preview}{more})"
-        else:
-            hint = ""
-        return (
-            f"Path is a multi-step task root containing steps/{hint}; "
-            f"pass a specific step directory (e.g. {task}/steps/<step>)."
+        has_step_tasks = any(
+            (p / "instruction.md").is_file()
+            or (p / "tests").is_dir()
+            or (p / "task.toml").is_file()
+            or has_cua_rubric(p)
+            for p in step_dirs
         )
+        if has_step_tasks or (
+            not (resolved / "instruction.md").is_file()
+            and not (resolved / "tests").is_dir()
+            and not has_cua_rubric(resolved)
+        ):
+            step_names = [p.name for p in step_dirs]
+            if step_names:
+                preview = ", ".join(step_names[:6])
+                more = f" (+{len(step_names) - 6} more)" if len(step_names) > 6 else ""
+                hint = f" (available steps: {preview}{more})"
+            else:
+                hint = ""
+            return (
+                f"Path is a multi-step task root containing steps/{hint}; "
+                f"pass a specific step directory (e.g. {task}/steps/<step>)."
+            )
     has_marker = (
         (resolved / "instruction.md").is_file()
         or (resolved / "task.toml").is_file()

@@ -90,6 +90,7 @@ class Dispute(Record):
 
     finding_id: Text
     task: str = ""
+    stage: Literal["audit", "review"] | None = None
     title: str = ""
     reason: Text
     created_at: Text
