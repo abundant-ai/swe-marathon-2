@@ -8029,6 +8029,51 @@ class TestV7MustFixRegressions(unittest.TestCase):
             res_bad = grade._grade_case(case, ns, 20001)
         self.assertFalse(res_bad["pass"], "Buggy cgx stdout must still fail after gold cgx replay")
 
+    def test_excluded_frd_allows_gold_matched_nonfinite_but_rejects_new_nonfinite(self):
+        """An excluded FRD field where upstream gold itself writes NaN (e.g. CFD TT3DF) must not
+        reject the oracle or a matching solver, while new candidate NaN in finite fields still fails."""
+        def _mk_frd(tt_vals, disp_vals):
+            lines = [
+                "    1Ctest",
+                "    2C                  4                                     1",
+                " -1         1 0.00000E+00 0.00000E+00 0.00000E+00",
+                " -1         2 1.00000E+00 0.00000E+00 0.00000E+00",
+                " -1         3 1.00000E+00 1.00000E+00 0.00000E+00",
+                " -1         4 0.00000E+00 1.00000E+00 0.00000E+00",
+                " -3",
+                "  100CL  101 1.00000E+00           4                     0    1           1",
+                " -4  TT3DF       1    1",
+                " -5  T           1    1    0    0",
+            ]
+            for i, v in enumerate(tt_vals, 1):
+                lines.append(f" -1{i:10d}{v:>12s}")
+            lines += [
+                " -3",
+                " -4  DISP        1    1",
+                " -5  D1          1    1    0    0",
+            ]
+            for i, v in enumerate(disp_vals, 1):
+                lines.append(f" -1{i:10d}{v:>12s}")
+            lines += [" -3", " 9999"]
+            return ("\n".join(lines) + "\n").encode("ascii")
+
+        gold = _mk_frd(["NaN", "NaN", "NaN", "NaN"], ["1.00000E+00", "2.00000E+00", "3.00000E+00", "4.00000E+00"])
+        # Matching NaN in TT3DF + slightly drifted finite DISP must PASS
+        cand_ok = _mk_frd(["NaN", "NaN", "NaN", "NaN"], ["1.01000E+00", "2.02000E+00", "3.03000E+00", "4.04000E+00"])
+        ok, msg = grade._check_excluded_result("inc_hex8r_outputs.frd", gold, cand_ok)
+        self.assertTrue(ok, f"Gold-matched NaN in excluded FRD must pass: {msg}")
+
+        # Candidate NaN in finite DISP must STILL FAIL
+        cand_bad_disp = _mk_frd(["NaN", "NaN", "NaN", "NaN"], ["NaN", "2.00000E+00", "3.00000E+00", "4.00000E+00"])
+        ok_bad, msg_bad = grade._check_excluded_result("inc_hex8r_outputs.frd", gold, cand_bad_disp)
+        self.assertFalse(ok_bad, "Candidate NaN in gold-finite DISP must fail")
+        self.assertIn("non-finite", msg_bad)
+
+        # Partially-NaN gold field: candidate replacing all finite values with NaN must STILL FAIL
+        gold_partial = _mk_frd(["NaN", "1.00000E+00", "2.00000E+00", "3.00000E+00"], ["1.00000E+00", "2.00000E+00", "3.00000E+00", "4.00000E+00"])
+        ok_all_nan, _ = grade._check_excluded_result("inc_hex8r_outputs.frd", gold_partial, cand_ok)
+        self.assertFalse(ok_all_nan, "Candidate with all-NaN when gold has finite values must fail")
+
 
 if __name__ == "__main__":
     unittest.main()

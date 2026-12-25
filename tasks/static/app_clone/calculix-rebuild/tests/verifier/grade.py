@@ -672,6 +672,8 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
             cur_blk_vals = {}
             cur_blk_eids = []
             cur_blk_widths = set()
+            cur_nonfinite = 0
+            cur_first_nonfinite = None
             in_block = "-4"
             unclosed += 1
         elif c3 == "-5" and in_block == "-4":
@@ -728,7 +730,12 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
                         return None, f"empty -1 record in {cur_field}"
                     for v in num_vals:
                         if not math.isfinite(v):
-                            return None, f"non-finite value {v!r} in {cur_field}"
+                            cur_nonfinite += 1
+                            if cur_first_nonfinite is None:
+                                cur_first_nonfinite = v
+                            cur_ent_vals_list.append(v)
+                            cur_comp_idx += 1
+                            continue
                         av = abs(v)
                         if av > cur_max:
                             cur_max = av
@@ -770,7 +777,12 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
                         except ValueError:
                             return None, f"non-numeric value {t!r} in {cur_field}"
                         if not math.isfinite(v):
-                            return None, f"non-finite value {t!r} in {cur_field}"
+                            cur_nonfinite += 1
+                            if cur_first_nonfinite is None:
+                                cur_first_nonfinite = t
+                            cur_ent_vals_list.append(v)
+                            cur_comp_idx += 1
+                            continue
                         av = abs(v)
                         if av > cur_max:
                             cur_max = av
@@ -823,7 +835,12 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
                     except ValueError:
                         return None, f"non-numeric continuation value {t!r} in {cur_field}"
                     if not math.isfinite(v):
-                        return None, f"non-finite continuation value {t!r} in {cur_field}"
+                        cur_nonfinite += 1
+                        if cur_first_nonfinite is None:
+                            cur_first_nonfinite = t
+                        cur_ent_vals_list.append(v)
+                        cur_comp_idx += 1
+                        continue
                     av = abs(v)
                     if av > cur_max:
                         cur_max = av
@@ -878,7 +895,13 @@ def _frd_structural_summary(text: str, exact_vals: dict[int, tuple[str, list[flo
                     "step_modal": {},
                     "step_last": {},
                     "all_times": [],
+                    "nonfinite_count": 0,
+                    "first_nonfinite": None,
                 })
+                if cur_nonfinite > 0:
+                    info["nonfinite_count"] += cur_nonfinite
+                    if info["first_nonfinite"] is None:
+                        info["first_nonfinite"] = cur_first_nonfinite
                 if cur_comps:
                     info["comps"].add(tuple(cur_comps))
                 if cur_max > info["max_abs"]:
@@ -1263,7 +1286,12 @@ def _check_excluded_spatial_pattern(label: str, fname: str, g_blk: dict, c_blk: 
     ncomp = len(g_vals[common_ids[0]])
     if ncomp <= 0:
         return None
-    ids = [eid for eid in common_ids if len(g_vals[eid]) == ncomp and len(c_vals[eid]) == ncomp]
+    ids = [
+        eid for eid in common_ids
+        if len(g_vals[eid]) == ncomp and len(c_vals[eid]) == ncomp
+        and all(math.isfinite(x) for x in g_vals[eid])
+        and all(math.isfinite(x) for x in c_vals[eid])
+    ]
     if len(ids) < 4:
         return None
     comps = g_blk.get("comps") or []
@@ -1354,6 +1382,9 @@ def _check_excluded_result(name: str, gold: bytes, cand: bytes) -> tuple[bool, s
                 cs_fb, c_fb_err = _frd_structural_summary(c_text_b.decode("latin-1"), exact_vals=c_exact)
                 if cs_fb is None or c_fb_err is not None or not cs_fb["has_9999"]:
                     return False, c_fb_err or "malformed binary .frd"
+                for fname_fb, finfo_fb in cs_fb["fields"].items():
+                    if finfo_fb["nonfinite_count"] > 0:
+                        return False, f"non-finite value {finfo_fb['first_nonfinite']!r} in {fname_fb}"
                 return True, "ok"
             g_text = g_text_b.decode("latin-1")
             c_text = c_text_b.decode("latin-1")
@@ -1377,6 +1408,9 @@ def _check_excluded_result(name: str, gold: bytes, cand: bytes) -> tuple[bool, s
                 return False, "missing 9999 terminator record"
             if not cs["node_ids"] and not cs["fields"]:
                 return False, "empty FRD mesh and dataset records"
+            for fname_fb, finfo_fb in cs["fields"].items():
+                if finfo_fb["nonfinite_count"] > 0:
+                    return False, f"non-finite value {finfo_fb['first_nonfinite']!r} in {fname_fb}"
             return True, "ok"
         if gs["has_1c"] and not cs["has_1c"]:
             return False, "missing 1C header record"
@@ -1420,10 +1454,15 @@ def _check_excluded_result(name: str, gold: bytes, cand: bytes) -> tuple[bool, s
                     return False, elem_err
         if gs["step_count"] > 0 and cs["step_count"] == 0:
             return False, "missing 100C result step blocks"
+        for fname_c, cinfo_c in cs["fields"].items():
+            if cinfo_c["nonfinite_count"] > 0 and gs["fields"].get(fname_c, {}).get("nonfinite_count", 0) == 0:
+                return False, f"non-finite value {cinfo_c['first_nonfinite']!r} in {fname_c}"
         for fname, ginfo in gs["fields"].items():
             if fname not in cs["fields"]:
                 return False, f"missing -4 result block {fname}"
             cinfo = cs["fields"][fname]
+            if ginfo["val_count"] > 0 and cinfo["val_count"] == 0:
+                return False, f"all values in {fname} are non-finite"
             if ginfo["recs"] > 0 and cinfo["recs"] == 0:
                 return False, f"empty -4 result block {fname}"
             if ginfo["comps"] and not (ginfo["comps"] & cinfo["comps"]):
