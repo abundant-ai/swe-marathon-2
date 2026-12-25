@@ -101,7 +101,11 @@ def test_agent_image_ships_tables_but_no_source():
     copies = [
         line.split()[1] for line in dockerfile.splitlines() if line.startswith("COPY ")
     ]
-    assert sorted(copies) == ["examples", "params"]
+    assert sorted(copies) == ["docs", "examples", "params"]
+    assert sorted(p.name for p in (env / "docs").iterdir()) == [
+        "INTERFACE.md",
+        "JOBS.md",
+    ]
     banned = (".f90", ".f", ".f77", ".for", ".h", ".c", ".inc", ".cmake")
     for path in env.rglob("*"):
         assert path.suffix.lower() not in banned, path
@@ -119,6 +123,17 @@ def test_agent_image_ships_tables_but_no_source():
     ]
     for p in params.glob("*.json"):
         json.loads(p.read_text())
+
+
+def test_brief_is_short_and_points_to_the_docs():
+    """Version 52: the brief is a short task statement; the contract and the job descriptions are in
+    environment/docs/ (INTERFACE.md and JOBS.md), which the agent image copies to /workspace/docs/."""
+    brief = (TASK / "instruction.md").read_text()
+    assert len(brief.split()) < 600
+    for name in ("INTERFACE.md", "JOBS.md"):
+        assert f"/workspace/docs/{name}" in brief
+    jobs = (TASK / "environment" / "docs" / "JOBS.md").read_text()
+    assert jobs.count("\n## ") == 14
 
 
 def test_params_hold_every_constant_of_the_empirical_terms(tmp_path):

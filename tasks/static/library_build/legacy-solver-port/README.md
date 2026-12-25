@@ -3,7 +3,16 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
-## Update 2026-12-21 (latest): version 51 (no MOPAC source)
+## Update 2026-12-24 (latest): version 52 (short brief)
+
+Reviewer feedback: the brief was bulky (about 5,400 words). Version 52 follows the layout of the GoogleSQL static analyzer task: `instruction.md` (about 400 words) gives the story, the deliverable, the documents to read and the constraints, and the details move into the agent image unchanged.
+
+- `environment/docs/INTERFACE.md` (copied to `/workspace/docs/`): how reference values are defined and compared, the `out.json` format, the time budget, the source-tree rules, and how AM1, PM3 and PM6 jobs relate to PM7. This is the old brief's general paragraphs word for word, except that "below" now reads "in `JOBS.md`".
+- `environment/docs/JOBS.md`: the 14 job sections of the old brief, word for word.
+- No job, reference, limit, time limit or grading rule changed. The language and process constraints (Python only, no native code, no other programs, `shared_memory`, read-only portable solver) stay in `instruction.md` word for word.
+- `checks/` now expects `docs` in the agent image and a brief under 600 words that names both documents.
+
+## Update 2026-12-21: version 51 (no MOPAC source)
 
 Why: every change that only adds work failed against Fable 5.2. Version 47 added path-dependent jobs (0.87), version 49
 added seven new features (0.933), and version 50 required pure Python with no compiler (trial 363: 0.867 after 3.2 h with
