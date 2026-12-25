@@ -30,7 +30,7 @@ RUN curl -fsSLO http://www.dhondt.de/ccx_2.24.src.tar.bz2 \
  # provenance-okay
  && curl -fsSL -o arpack-ng-3.9.1.tar.gz https://github.com/opencollab/arpack-ng/archive/refs/tags/3.9.1.tar.gz \
  && printf '%s\n' \
-  '99fb4f9b0ec19b100a914c3a097ea1e7f0c22f715b96338acc4a66b63306a2e2  ccx_2.24.src.tar.bz2' \
+  'aacf7a861a3612f742171dfbe6e3dbecf4b1b59ddd1188f3a45fd51b25639005  ccx_2.24.src.tar.bz2' \
   '788bfafbfd2bf334af567b317decdd528129ecdcf7036a070cfd39076631531d  ccx_2.24.test.tar.bz2' \
   'be2ab25972ae95264ff6ab7fd16d7122179cfb867dc373f41bb1d63b98688b00  ccx_2.24.SPOOLEScorrection.tar.bz2' \
   'e93738ea1cf3a9bc7d2f98a597d8aea694370a8b660c9a68ed13b3d026d187fd  cgx_2.24.all.tar.bz2' \

@@ -7,28 +7,38 @@
 FROM debian:trixie AS gold
 ARG JOBS=8
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      build-essential gfortran cmake curl ca-certificates bzip2 \
-      libgl-dev libglu1-mesa-dev libx11-dev libxi-dev libxmu-dev libxext-dev libxt-dev \
-    && rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+    apt_opts="-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"; \
+    for attempt in 1 2 3 4 5; do \
+      if apt-get $apt_opts update && apt-get $apt_opts install -y --no-install-recommends --fix-missing \
+        build-essential gfortran cmake curl ca-certificates bzip2 \
+        libgl-dev libglu1-mesa-dev libx11-dev libxi-dev libxmu-dev libxext-dev libxt-dev; then \
+        break; \
+      fi; \
+      if [ "$attempt" -eq 5 ]; then exit 1; fi; \
+      sleep $((attempt * 5)); \
+    done; \
+    rm -rf /var/lib/apt/lists/*
 WORKDIR /dl
 # Official CalculiX 2.24 sources (sha256 pinned, from www.dhondt.de).
 # LAPACK and arpack-ng come from GitHub release archives (dependencies, no git history), hence provenance-okay.
-RUN curl -fsSLO http://www.dhondt.de/ccx_2.24.src.tar.bz2 \
- && curl -fsSLO http://www.dhondt.de/ccx_2.24.test.tar.bz2 \
- && curl -fsSLO http://www.dhondt.de/ccx_2.24.fluidtest.tar.bz2 \
- && curl -fsSLO http://www.dhondt.de/ccx_2.24.SPOOLEScorrection.tar.bz2 \
- && curl -fsSLO http://www.dhondt.de/ccx_2.24.htm.tar.bz2 \
- && curl -fsSLO http://www.dhondt.de/cgx_2.24.all.tar.bz2 \
- && curl -fsSLO http://www.dhondt.de/cgx_2.24.exa.tar.bz2 \
- && curl -fsSLO http://www.dhondt.de/cgx_2.24.htm.tar.bz2 \
- && curl -fsSL -o spooles.2.2.tgz https://www.netlib.org/linalg/spooles/spooles.2.2.tgz \
+RUN set -eux; \
+    CURL_FLAGS="--retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 30 --max-time 300 -fsSL"; \
+    curl $CURL_FLAGS -O http://www.dhondt.de/ccx_2.24.src.tar.bz2 \
+ && curl $CURL_FLAGS -O http://www.dhondt.de/ccx_2.24.test.tar.bz2 \
+ && curl $CURL_FLAGS -O http://www.dhondt.de/ccx_2.24.fluidtest.tar.bz2 \
+ && curl $CURL_FLAGS -O http://www.dhondt.de/ccx_2.24.SPOOLEScorrection.tar.bz2 \
+ && curl $CURL_FLAGS -O http://www.dhondt.de/ccx_2.24.htm.tar.bz2 \
+ && curl $CURL_FLAGS -O http://www.dhondt.de/cgx_2.24.all.tar.bz2 \
+ && curl $CURL_FLAGS -O http://www.dhondt.de/cgx_2.24.exa.tar.bz2 \
+ && curl $CURL_FLAGS -O http://www.dhondt.de/cgx_2.24.htm.tar.bz2 \
+ && curl $CURL_FLAGS -o spooles.2.2.tgz https://www.netlib.org/linalg/spooles/spooles.2.2.tgz \
  # provenance-okay
- && curl -fsSL -o lapack-3.12.1.tar.gz https://github.com/Reference-LAPACK/lapack/archive/refs/tags/v3.12.1.tar.gz \
+ && curl $CURL_FLAGS -o lapack-3.12.1.tar.gz https://github.com/Reference-LAPACK/lapack/archive/refs/tags/v3.12.1.tar.gz \
  # provenance-okay
- && curl -fsSL -o arpack-ng-3.9.1.tar.gz https://github.com/opencollab/arpack-ng/archive/refs/tags/3.9.1.tar.gz \
+ && curl $CURL_FLAGS -o arpack-ng-3.9.1.tar.gz https://github.com/opencollab/arpack-ng/archive/refs/tags/3.9.1.tar.gz \
  && printf '%s\n' \
-  '99fb4f9b0ec19b100a914c3a097ea1e7f0c22f715b96338acc4a66b63306a2e2  ccx_2.24.src.tar.bz2' \
+  'aacf7a861a3612f742171dfbe6e3dbecf4b1b59ddd1188f3a45fd51b25639005  ccx_2.24.src.tar.bz2' \
   '788bfafbfd2bf334af567b317decdd528129ecdcf7036a070cfd39076631531d  ccx_2.24.test.tar.bz2' \
   '1c5a86765bbf3e5184a4fe952e1cee281b01f7e4072cc8bc4cc2d7476f880245  ccx_2.24.fluidtest.tar.bz2' \
   'be2ab25972ae95264ff6ab7fd16d7122179cfb867dc373f41bb1d63b98688b00  ccx_2.24.SPOOLEScorrection.tar.bz2' \
@@ -77,14 +87,22 @@ RUN mkdir -p /tests/ccx /tests/cgx \
 # ---------------------------------------------------------------- agent image
 FROM debian:trixie
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      build-essential gfortran g++ cmake ninja-build make pkg-config git ca-certificates \
-      python3 python3-venv rustc cargo \
-      libblas-dev liblapack-dev \
-      libgl-dev libglu1-mesa-dev freeglut3-dev libx11-dev libxi-dev libxmu-dev libxext-dev libxt-dev \
-      libgl1-mesa-dri xvfb xterm xdotool x11-utils imagemagick \
-      perl bzip2 xz-utils file less vim-tiny procps \
-    && rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+    apt_opts="-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"; \
+    for attempt in 1 2 3 4 5; do \
+      if apt-get $apt_opts update && apt-get $apt_opts install -y --no-install-recommends --fix-missing \
+        build-essential gfortran g++ cmake ninja-build make pkg-config git ca-certificates \
+        python3 python3-venv rustc cargo \
+        libblas-dev liblapack-dev \
+        libgl-dev libglu1-mesa-dev freeglut3-dev libx11-dev libxi-dev libxmu-dev libxext-dev libxt-dev \
+        libgl1-mesa-dri xvfb xterm xdotool x11-utils imagemagick \
+        perl bzip2 xz-utils file less vim-tiny procps; then \
+        break; \
+      fi; \
+      if [ "$attempt" -eq 5 ]; then exit 1; fi; \
+      sleep $((attempt * 5)); \
+    done; \
+    rm -rf /var/lib/apt/lists/*
 RUN groupadd -f gold && useradd -m -s /bin/bash dev
 COPY --from=gold /opt/calculix/bin/ccx /usr/local/bin/ccx
 COPY --from=gold /opt/calculix/bin/cgx /usr/local/bin/cgx

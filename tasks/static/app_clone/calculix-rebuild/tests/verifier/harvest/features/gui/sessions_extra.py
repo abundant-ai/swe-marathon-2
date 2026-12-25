@@ -12,12 +12,13 @@ Geometry used for picking (window at (0,0), drawing area x 172..775, y 7..608):
 after `rot -z` + `frame` on a 20 x 20 model in the xy plane (plate.fbd, block.frd top face,
 the meshed plate), model (X, Y) lies at pixel (234 + 24 X, 546 - 24 Y).
 
-Menus: GLUT pop-ups opened at (20, 20). Main entry k is centred at y = 29 + 13 k; in a menu
-opened from an entry centred at y, entry j is centred at y + 2 + 13 j. Main entries are
-shifted up by one when there are no datasets (no "Datasets" entry, e.g. `cgx -b`), and down
-by one after a `menu` command created the "User" entry (between Graph and Orientation).
+Menus: GLUT pop-ups opened at (20, 20) on the 1600x900x24 Xvfb display (main popup width 173 px,
+x=20..192, 17 px rows). Main entry k is centred at y = 31 + 17 k; in a submenu opened from an
+entry centred at y, entry j is centred at y + 2 + 17 j. Main entries are shifted up by one when
+there are no datasets (no "Datasets" entry, e.g. `cgx -b`), and down by one after a `menu` command
+created the "User" entry (between Graph and Orientation).
 """
-import argparse, json, os, shutil, subprocess, sys, tempfile, time
+import argparse, json, os, shutil, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -53,13 +54,13 @@ def menu(main, *subs, ds=True, user=False, xs=None):
     else:
         k = MAINS.index(main) - (0 if ds else 1) + (1 if user and MAINS.index(main) > 8 else 0)
     lists = {"Viewing": VIEW, "Animate": ANIM, "Cut": CUT, "Hardcopy": HARD}
-    y = 29 + 13 * k
-    pts = [(60, y)]
-    xs = list(xs or [160, 360, 560])
+    y = G.MAIN_Y0 + G.ROW_H * k
+    pts = [(G.MAIN_X, y)]
+    xs = list(xs or [225, 450, 610])
     for lvl, s in enumerate(subs):
         if isinstance(s, str):
             s = (lists[main] if lvl == 0 else CMAPS).index(s)
-        y = y + 2 + 13 * s
+        y = y + G.SUB_DY + G.ROW_H * s
         pts.append((xs[lvl], y))
     return ("menu", pts)
 
@@ -86,16 +87,21 @@ def pk(key, mx, my):
 
 class Sess(G.Session):
     def menupath(self, pts, shot=None):
-        b = self._frame_hash()
-        self.xdo("mousemove", 20, 20); self.xdo("mousedown", 1); self.wait_quiescent(0.4, before=b)
-        for x, y in pts:
+        pre_menu = self._frame_hash()
+        self.xdo("mousemove", 20, 20); self.xdo("mousedown", 1); self.wait_quiescent(0.4, before=pre_menu)
+        prev_y = None
+        for idx, (x, y) in enumerate(pts):
+            # Step horizontally into each opened submenu before sliding down to the target row
+            if idx > 0 and prev_y is not None and y != prev_y:
+                self.xdo("mousemove", x, prev_y); time.sleep(0.1)
             b = self._frame_hash()
             self.xdo("mousemove", x, y); self.wait_quiescent(0.5, before=b)
+            prev_y = y
         if shot:   # the open menus, the entry about to be chosen highlighted
             self.shot(shot)
         b = self._frame_hash()
-        self.xdo("mouseup", 1); self.wait_quiescent(1.5, before=b)
-    # close(): gui_sessions.Session.close (types `quit`, waits for cgx's exit, returns its status)
+        self.xdo("mouseup", 1); self.wait_quiescent(1.5, max_wait=3.5, before=(b, pre_menu))
+    # close(): gui_sessions.Session.close (types `quit` or menu QUIT, waits for cgx's exit, returns status)
 
 
 def do(s, act, out, i):
@@ -103,34 +109,42 @@ def do(s, act, out, i):
     if kind == "cmd":
         s.cmd(act[1], act[2] if len(act) > 2 else 1.5)
     elif kind == "cmdw0":  # type a command with the pointer outside the drawing area
-        s.xdo("mousemove", *W0); s.xdo("type", "--delay", 20, act[1]); s.xdo("key", "Return")
         w = act[2] if len(act) > 2 else 1.5
+        b = s._frame_hash() if w > 0 else None
+        s.xdo("mousemove", *W0); s.xdo("type", "--delay", 20, act[1]); s.xdo("key", "Return")
         if w > 0:
-            s.wait_quiescent(w, max_wait=max(3.0, w))
+            s.wait_quiescent(w, max_wait=max(3.5, w + 0.5), before=b)
     elif kind == "hcpy":
-        s.cmd(f"hcpy png {act[1]}", 2.5)
+        s.cmd(f"hcpy png {act[1]}", 2.5, visual=False)
     elif kind == "hcpyw0":
         s.xdo("mousemove", *W0); s.xdo("type", "--delay", 20, f"hcpy png {act[1]}"); s.xdo("key", "Return")
-        s.wait_quiescent(2.5, max_wait=3.0)
+        s.wait_quiescent(2.5, max_wait=3.5)
     elif kind == "menu":
         s.menupath(act[1], shot=out / f"shot-{i:02d}-open.png")
     elif kind == "keyat":  # a key pressed with the pointer at (x, y)
-        s.xdo("mousemove", act[2], act[3]); time.sleep(0.3); s.xdo("key", act[1]); s.wait_quiescent(0.8, max_wait=3.0)
+        b = s._frame_hash()
+        s.xdo("mousemove", act[2], act[3]); time.sleep(0.3); s.xdo("key", act[1])
+        s.wait_quiescent(0.8, max_wait=3.5, before=b)
     elif kind == "key":  # keys at the current pointer position
+        b = s._frame_hash()
         for k in act[1].split():
             s.xdo("key", k); time.sleep(0.4)
-        s.wait_quiescent(0.6, max_wait=3.0)
+        s.wait_quiescent(0.6, max_wait=3.5, before=b)
     elif kind == "type":  # text without Return at the current pointer position
-        s.xdo("type", "--delay", 30, act[1]); s.wait_quiescent(0.6, max_wait=3.0)
+        b = s._frame_hash()
+        s.xdo("type", "--delay", 30, act[1]); s.wait_quiescent(0.6, max_wait=3.5, before=b)
     elif kind == "move":
         s.xdo("mousemove", act[1], act[2]); time.sleep(0.5)
     elif kind == "click":  # button, x, y
-        s.xdo("mousemove", act[2], act[3]); time.sleep(0.3); s.xdo("click", act[1]); s.wait_quiescent(1.0, max_wait=3.0)
+        b = s._frame_hash()
+        s.xdo("mousemove", act[2], act[3]); time.sleep(0.3); s.xdo("click", act[1])
+        s.wait_quiescent(1.0, max_wait=3.5, before=b)
     elif kind == "wheel":  # button 4/5, x, y, n
+        b = s._frame_hash()
         s.xdo("mousemove", act[2], act[3]); time.sleep(0.3)
         for _ in range(act[4]):
             s.xdo("click", act[1]); time.sleep(0.15)
-        s.wait_quiescent(0.8, max_wait=3.0)
+        s.wait_quiescent(0.8, max_wait=3.5, before=b)
     elif kind == "drag":
         s.drag(*act[1:])
     elif kind == "sleep":
@@ -153,17 +167,40 @@ def run(name, out: Path, cgx, display):
     before = G.snapshot(work) or {}
     out.mkdir(parents=True, exist_ok=True)
     s = Sess(cgx, display, work, out / "terminal.log", home)
+    s.has_ds = any(f.endswith(".frd") for f in spec["inputs"])
     status = "ok"
     if not s.start(spec["args"]):
         status = "display-error" if s.display_failed else "no-window"
     else:
         for i, act in enumerate(spec["actions"]):
+            if not s.display_alive():
+                status = "display-error"
+                break
+            if not s.alive():
+                status = "display-error" if (not s.display_alive() or s.xdo("getdisplaygeometry").returncode != 0) else "exited-early"
+                break
             do(s, act, out, i)
-        s.shot(out / "shot-final.png")
-    code = s.close()
+            if not s.display_alive():
+                status = "display-error"
+                break
+            if not s.alive():
+                status = "display-error" if (not s.display_alive() or s.xdo("getdisplaygeometry").returncode != 0) else "exited-early"
+                break
+        if status == "ok":
+            if not s.display_alive():
+                status = "display-error"
+            elif not s.alive():
+                status = "display-error" if (not s.display_alive() or s.xdo("getdisplaygeometry").returncode != 0) else "exited-early"
+            else:
+                s.shot(out / "shot-final.png")
+    code = s.close(via_menu=bool(spec.get("quit_via_menu")))
     shutil.rmtree(s.tools, ignore_errors=True)
     shutil.rmtree(s.auth_dir, ignore_errors=True)
-    if status == "ok" and code is None:
+    if s.display_failed:
+        status = "display-error"
+    elif status == "ok" and s.exited_early:
+        status = "exited-early"
+    elif status == "ok" and code is None:
         status = "killed"
     G.safe_collect(work, before, out)
     (out / "capture_errors").write_text("".join(n + "\n" for n in s.capture_errors))
@@ -174,7 +211,7 @@ def run(name, out: Path, cgx, display):
 
 
 SESSIONS = {}
-DSX = [160, 450, 740]  # x of dataset menu levels for block.frd
+DSX = [260, 485, 610]  # x of dataset menu levels for block.frd
 
 # Datasets menu: step submenus, datasets, the -Entity- submenu and its -Parameter- submenu
 SESSIONS["gui_datasets_menu"] = {
@@ -184,8 +221,14 @@ SESSIONS["gui_datasets_menu"] = {
                 menu("Datasets", 3, 1, xs=DSX), menu("Datasets", 0, 6, xs=DSX), ("hcpy", "ds3"),
                 menu("Datasets", 0, 11, xs=DSX), ("hcpy", "ds4"),
                 menu("Datasets", 4, 2, xs=DSX), menu("Datasets", 0, 0, xs=DSX), ("hcpy", "ds5"),
-                menu("Datasets", 1, 1, xs=DSX), menu("Datasets", 0, 14, 0, xs=[160, 450, 740]), ("hcpy", "ds6"),
+                menu("Datasets", 1, 1, xs=DSX), menu("Datasets", 0, 14, 0, xs=DSX), ("hcpy", "ds6"),
                 cmd("prnt se")],
+}
+
+# Paired FRD + solver deck launch with -read forcing full dataset loading and solver-defined sets
+SESSIONS["gui_mode_read_pair"] = {
+    "inputs": ["src/block.frd", "src/block.inp"], "args": ["-read", "-v", "block.frd", "block.inp"],
+    "actions": [cmd("prnt se"), cmd("ds 1 e 4"), ("hcpy", "rp1"), cmd("send all frd")],
 }
 
 TOP = ["rot -z", "frame"]
@@ -256,8 +299,9 @@ SESSIONS["gui_hardcopy_menu"] = dict(BLK, actions=[
     menu("Hardcopy", "Gif-Hardcopy"), ("sleep", 2), menu("Hardcopy", "Ps-Hardcopy"), ("sleep", 3),
     cmd("rot x"), menu("Hardcopy", "Png-Hardcopy"), ("sleep", 2), menu("Hardcopy", "Tga-Hardcopy"), ("sleep", 1)])
 
-# Help menu: quick reference to the terminal; manual entries start the (redefined) browser
-SESSIONS["gui_help_menu"] = dict(BLK, actions=[
+# Help menu: quick reference to the terminal; manual entries start the (redefined) browser;
+# exits via the main menu QUIT entry rather than typed `quit`.
+SESSIONS["gui_help_menu"] = dict(BLK, quit_via_menu=True, actions=[
     menu("Help", 0), cmd("asgn browser true"), cmd("asgn cgxhelpfile cgx.html"), cmd("asgn ccxhelpfile ccx.html"),
     menu("Help", 1), menu("Help", 2), cmd("help")])
 
@@ -322,31 +366,33 @@ SESSIONS["gui_qsets_geo"] = dict(PLATE, actions=GEO + [
     cmd("qdel"), pk("s", 5, 15), pk("l", 0, 15), pk("a", 10, 10), ("keyat", "r", 600, 450),
     ("keyat", "r", 740, 580), pk("p", 20, 0), pk("q", 10, 10), cmd("prnt se"), cmd("prnt se all"), ("hcpy", "q1")])
 
-AX = [160, 360]  # x of the Animate menu levels
+AX = [240, 450]  # x of the Animate menu levels
 BIG = [("keyat", "r", 180, 15), ("keyat", "r", 770, 600)]  # pick area covering the drawing area
 
 # Animate menu: tune value, steps and time per period, real displacements, static edges, start,
-# frame stepping with the mouse in the menu area, dataset sequence chosen in the Datasets menu
+# frame stepping with the mouse in the menu area, dataset sequence chosen in the Datasets menu.
+# Mid-animation hardcopies are omitted because paused animation phase depends on wall-clock load;
+# menu checkpoints, terminal outputs and the final stopped hardcopy/screenshot are deterministic.
 SESSIONS["gui_animate_menu"] = dict(BLK, actions=[cmd("ds 1 e 4")] + [
     menu("Animate", "Tune-Value", m, xs=AX) for m in (1, 2, 3, 4, 5, 6, 0, 3)] + [
     menu("Animate", "Steps per Period", m, xs=AX) for m in (0, 1, 3, 4, 5, 2)] + [
     menu("Animate", "Time per Period", m, xs=AX) for m in (0, 1, 2, 3, 4, 5)] + [
     menu("Animate", "Toggle Static Model Edges"), menu("Animate", "Toggle Static Element Edges"),
-    menu("Animate", "Start"), ("click", 2, *W0), ("click", 3, *W0), ("click", 3, *W0), ("hcpyw0", "a1"),
+    menu("Animate", "Start"), ("click", 2, *W0), ("click", 3, *W0), ("click", 3, *W0),
     menu("Animate", "Toggle Real Displacements"), ("click", 3, *W0), ("click", 2, *W0),
-    ("click", 2, *W0), ("hcpyw0", "a2"), menu("Animate", "Toggle Real Displacements"),
+    ("click", 2, *W0), menu("Animate", "Toggle Real Displacements"),
     menu("Animate", "Toggle Static Model Edges"), menu("Animate", "Toggle Static Element Edges"),
     menu("Animate", "Toggle Dataset Sequence"), menu("Datasets", 1, 0, xs=DSX), menu("Datasets", 2, 0, xs=DSX),
     menu("Datasets", 4, 0, xs=DSX), menu("Datasets", 0, 3, xs=DSX), ("click", 2, *W0), ("click", 3, *W0),
-    ("hcpyw0", "a3"), menu("Animate", "Toggle Dataset Sequence"),
+    menu("Animate", "Toggle Dataset Sequence"),
     ("cmdw0", "ds 2 e 7"), ("hcpyw0", "a4")])
 
-# Toggle CommandLine: commands typed into the graphics window, history and cursor keys,
-# PAGE_UP/PAGE_DOWN stepping through sets and datasets
+# Toggle CommandLine: commands typed into the graphics window, in-progress editing/backspacing
+# shots before Return, history and cursor keys, PAGE_UP/PAGE_DOWN stepping through sets and datasets
 SESSIONS["gui_commandline"] = dict(BLK, actions=[
     menu("Toggle CommandLine"), cmd("ds 2 e 7"), cmd("rot x"), ("hcpy", "k1"),
     ("move", 450, 300), ("type", "rot y"), ("key", "Return"), ("key", "Up Up Up"), ("key", "Return"),
-    ("type", "ds 5 e 17"), ("key", "Left BackSpace"), ("key", "Right Right"), ("key", "Return"),
+    ("type", "ds 5 e 17"), ("shot",), ("key", "Left BackSpace"), ("shot",), ("key", "Right Right"), ("key", "Return"),
     ("key", "Up Down Up"), ("key", "Return"), ("hcpy", "k2"),
     menu("Toggle CommandLine"), ("move", 450, 300), ("key", "Up Up"), ("key", "BackSpace"), ("type", "4"),
     ("key", "Return"), ("hcpy", "k3"),
@@ -359,9 +405,10 @@ SESSIONS["gui_commandline"] = dict(BLK, actions=[
 # User menu built from `menu` and `subm` lines in $HOME/.cgx
 SESSIONS["gui_user_menu"] = {
     "inputs": ["src/block.frd", "src/.cgx"], "args": ["block.frd"],
-    "actions": [menu("Orientation", 0, user=True), menu("User", 0, user=True), ("hcpy", "u1"),
-                menu("User", 1, user=True), ("hcpy", "u2"), menu("User", 2, 0, user=True, xs=[160, 260]),
-                ("hcpy", "u3"), menu("User", 2, 1, user=True, xs=[160, 260]), ("hcpy", "u4"), cmd("prnt se")]}
+    "actions": [menu("Orientation", 0, user=True), menu("User", 0, user=True, xs=[220, 305]), ("hcpy", "u1"),
+                menu("User", 1, user=True, xs=[220, 305]), ("hcpy", "u2"),
+                menu("User", 2, 0, user=True, xs=[220, 305]), ("hcpy", "u3"),
+                menu("User", 2, 1, user=True, xs=[220, 305]), ("hcpy", "u4"), cmd("prnt se")]}
 
 # interactive post-processing commands on result nodes, elements, faces and texts
 SESSIONS["gui_qpost"] = dict(BLK, actions=[cmd("asgn graph off"), cmd("ds 2 e 7")] + [cmd(c) for c in TOP] + [
