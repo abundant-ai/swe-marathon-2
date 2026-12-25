@@ -1,0 +1,11 @@
+# Material staged into the bundle at packaging time and kept out of the repository: the case
+# pairs (tests/private/) and the reference build's inputs (solution/roc-src/, solution/zig/,
+# solution/zig-packages/), which scripts/package.py takes from folders outside it.
+tests/private/
+solution/roc-src/
+solution/zig/
+solution/zig-packages/
+experiment/
+**/__pycache__
+**/*.pyc
+**/.ruff_cache
