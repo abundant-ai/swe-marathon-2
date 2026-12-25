@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import multiprocessing
 import os
 import platform
 import queue
@@ -60,6 +61,8 @@ from mesh_equiv import (  # noqa: E402
 WORK, HOMES, CTRL = Path("/work"), Path("/tmp/case-homes"), Path("/tmp/gmsh-ctrl")
 GOLD_TIMEOUT = 300
 COMPARE_TIMEOUT = 120          # cap any single candidate file/mesh/image comparison (seconds)
+GRADE_MAX_WORKERS = 4          # bound ProcessPoolExecutor RAM on large oracle meshes (64 GB sandbox)
+GRADE_TASKS_PER_CHILD = 32     # recycle workers periodically so pymalloc returns memory to the OS
 CRASH = {"124", "134", "137", "139", "-9", "-6", "-11"}
 MAX_UNSTABLE = 0.03            # more unstable components than this voids the grading
 MAX_UNSTABLE_NO_SETARCH = 0.15 # allowance when sandbox blocks setarch -R (ASLR across gold A/B/C)
@@ -160,16 +163,19 @@ def _grade_case_worker(c: Path) -> dict:
 def _grade_all_cases(todo: list[Path], out: Path, excluded: dict, jobs: int) -> list[dict]:
     """Grade all cases across worker processes (pure-Python comparisons are CPU/GIL-bound)."""
     t0 = time.monotonic()
-    if jobs > 1 and len(todo) > 1:
+    workers = min(jobs, GRADE_MAX_WORKERS)
+    if workers > 1 and len(todo) > 1:
         with ProcessPoolExecutor(
-            max_workers=jobs,
+            max_workers=workers,
+            mp_context=multiprocessing.get_context("spawn"),
+            max_tasks_per_child=GRADE_TASKS_PER_CHILD,
             initializer=_init_grade_worker,
             initargs=(out, excluded),
         ) as ex:
             results = list(ex.map(_grade_case_worker, todo, chunksize=1))
     else:
         results = [grade_case(c, out, excluded) for c in todo]
-    print(f"grading: {len(todo)} cases in {time.monotonic() - t0:.0f} s", flush=True)
+    print(f"grading: {len(todo)} cases in {time.monotonic() - t0:.0f} s (workers={workers})", flush=True)
     return results
 
 
