@@ -386,16 +386,51 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
         headline = f"OVERALL        {overall_label}"
         summary_counts = f"   ({len(must_fix)} must_fix{disputed_part} · {len(warnings)} warnings · {len(fixed)} fixed)"
 
-    title_suffix = "Task Verifier QA" if task_kind == "cli" else "CUA Verifier QA"
+    def _gate_line(name: str, status: str, suffix: str = "") -> str:
+        return f"{name:<15}{status}{suffix}"
+
+    preflight_note = (
+        " (--calibrate-only)"
+        if preflight_status == "SKIPPED"
+        and review_status == "SKIPPED"
+        and audit_status == "SKIPPED"
+        and calibration_status != "SKIPPED"
+        else ""
+    )
+    audit_note = ""
+    if audit_status == "SKIPPED":
+        if review_status == "SKIPPED" and calibration_status == "SKIPPED":
+            audit_note = " (--preflight-only)"
+        elif review_status == "SKIPPED" and preflight_status == "SKIPPED":
+            audit_note = " (--calibrate-only)"
+        elif report.get("scoped"):
+            audit_note = " (scoped to --criterion)"
+        else:
+            audit_note = " (no verifier code)"
+    review_note = review_mode
+    if review_status == "SKIPPED":
+        if preflight_status != "SKIPPED" and calibration_status == "SKIPPED":
+            review_note = " (--preflight-only)"
+        elif calibration_status != "SKIPPED":
+            review_note = " (--calibrate-only)"
+    calibration_note = ""
+    if calibration_status == "SKIPPED":
+        if task_kind == "cli":
+            calibration_note = " (no CUA rubric)"
+        elif review_status == "SKIPPED" and audit_status == "SKIPPED":
+            calibration_note = " (--preflight-only)"
+        else:
+            calibration_note = " (--review-only)"
+
     out = _Writer(markdown)
     out.add(
-        f"{'# ' if markdown else ''}{clean(report['task'])} — {title_suffix}",
+        f"{'# ' if markdown else ''}{clean(report['task'])} — Task Verifier QA",
         "",
         f"{headline}{summary_counts}{scope_tag}",
-        f"Preflight      {preflight_status}",
-        f"Audit          {audit_status}",
-        f"Review         {review_status}{review_mode}",
-        f"Calibration    {calibration_status}",
+        _gate_line("Preflight", preflight_status, preflight_note),
+        _gate_line("Audit", audit_status, audit_note),
+        _gate_line("Review", review_status, review_note),
+        _gate_line("Calibration", calibration_status, calibration_note),
     )
     if markdown:
         out.add("", f"Revision `{clean(report.get('revision', ''))}`")

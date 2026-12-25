@@ -263,7 +263,7 @@ def _cmd_check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int
             print(path_error, file=sys.stderr)
         return 1
 
-    report_dir = args.report or (task / "experiment/cua-qa")
+    report_dir = args.report or (task / "experiment/task-qa")
     try:
         params = _parse_params(args.params) if args.params else {}
     except (OSError, TypeError, ValueError) as exc:
@@ -623,13 +623,13 @@ def build_parser() -> argparse.ArgumentParser:
     check_p.add_argument("task", type=Path, help="Path to the task or step directory")
     check_p.add_argument(
         "--model",
-        default=os.environ.get("CUA_QA_MODEL"),
-        help="Pydantic AI model ID (or set CUA_QA_MODEL), e.g. openai-codex:MODEL",
+        default=os.environ.get("TASK_QA_MODEL") or os.environ.get("CUA_QA_MODEL"),
+        help="Pydantic AI model ID (or set TASK_QA_MODEL), e.g. openai-codex:MODEL",
     )
     check_p.add_argument(
         "--reference-image",
-        default=os.environ.get("CUA_QA_IMAGE"),
-        help="Local Docker image for isolated reference desktop & challenges (or set CUA_QA_IMAGE)",
+        default=os.environ.get("TASK_QA_IMAGE") or os.environ.get("CUA_QA_IMAGE"),
+        help="Local Docker image for isolated reference desktop & challenges (or set TASK_QA_IMAGE)",
     )
     check_p.add_argument(
         "--preflight-only",
@@ -687,7 +687,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--report",
         type=Path,
         metavar="DIR",
-        help="Directory for report.md, report.json and session caches (default TASK/experiment/cua-qa)",
+        help="Directory for report.md, report.json and session caches (default TASK/experiment/task-qa)",
     )
     check_p.add_argument(
         "--fresh",

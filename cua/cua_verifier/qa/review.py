@@ -572,7 +572,7 @@ def _summarize_sessions(cfg: _RunConfig, stage_a: _StageA) -> list[dict[str, Any
 async def _run_stage_a(cfg: _RunConfig) -> _StageA:
     """Run Gate 2 (verifier code audit) and Gate 3 (coverage + CUA reference sessions) in parallel."""
     if not cfg.model:
-        raise ValueError("Provide --model (or CUA_QA_MODEL) to run QA review")
+        raise ValueError("Provide --model (or TASK_QA_MODEL) to run QA review")
 
     stage_a = _StageA()
     total_left = max(1, int(cfg.deadline - time.monotonic()))
@@ -1281,7 +1281,7 @@ async def run_qa(
             else None
         )
         if (run_audit or run_review) and not model:
-            raise ValueError("Provide --model (or CUA_QA_MODEL) to run QA review")
+            raise ValueError("Provide --model (or TASK_QA_MODEL) to run QA review")
         digest = ensure_desktop_image(image) if image else None
     except (OSError, ValueError) as exc:
         return _blocked_report(str(exc))

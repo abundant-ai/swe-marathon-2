@@ -1,43 +1,43 @@
-# Unified Task QA (`task-verify check` / `cua-verify check`)
+# Unified Task QA (`task-verify check`)
 
-`task-verify check` (alias for `cua-verify check`) runs an independent 4-gate pre-trial QA pipeline for both **CUA tasks** (with `tests/cua/`) and **CLI-only tasks** (without `tests/cua/`).
+`task-verify check` runs an independent 4-gate pre-trial QA pipeline for both **deterministic/CLI tasks** (without `tests/cua/`) and **GUI/CUA tasks** (with `tests/cua/`). (`cua-verify check` remains available as an alias.)
 
 ```text
-task-verify check    # Unified 4-gate task QA (alias: cua-verify check)
+task-verify check    # Comprehensive pre-trial task QA (deterministic + GUI tasks)
 task-verify dispute  # Dispute (or withdraw a dispute on) a non-preflight finding
-cua-verify lint      # Validate CUA rubric syntax
-cua-verify run       # Grade a CUA submission
-cua-verify rejudge   # Regrade saved CUA evidence
+cua-verify lint      # Validate GUI rubric syntax
+cua-verify run       # Grade GUI submissions
+cua-verify rejudge   # Regrade recorded GUI evidence
 ```
 
 ## Quick start
 
-Configure your model once (and a local verifier Docker image when checking a CUA task):
+Configure your model once (and a local verifier Docker image when checking a GUI/CUA task):
 
 ```bash
-export CUA_QA_MODEL="openai-codex:<model>"   # or anthropic:<model>, openai:<model>, google-gla:<model>
+export TASK_QA_MODEL="openai-codex:<model>"   # or anthropic:<model>, openai:<model>, google-gla:<model>
 
-# CLI-only task (no CUA rubric/sessions; no --reference-image required)
+# Deterministic / CLI task (no CUA rubric/sessions; no --reference-image required)
 task-verify check tasks/static/app_clone/kicad-rebuild
 
-# CUA task (full 4-gate check with isolated reference desktop)
+# GUI / CUA task (full 4-gate check with isolated reference desktop)
 docker build -t gmsh-verifier tasks/static/app_clone/gmsh-rebuild/tests
-export CUA_QA_IMAGE="gmsh-verifier"
-cua-verify check tasks/static/app_clone/gmsh-rebuild --params /path/to/params.json
+export TASK_QA_IMAGE="gmsh-verifier"
+task-verify check tasks/static/app_clone/gmsh-rebuild --params /path/to/params.json
 ```
 
 Focused gate modes and common options:
 
 ```bash
 task-verify check "$task" --preflight-only                # Gate 1 only ($0 LLM cost)
-cua-verify check "$task" --review-only                    # Gates 1–3 without calibration
-cua-verify check "$task" --calibrate-only                 # Gate 4 only (--cases, --challenges or cached plans)
-cua-verify check "$task" --criterion onelab_parameters    # Scope review/calibration to one CUA criterion
-cua-verify check "$task" --fresh                          # Ignore cached audit/coverage/sessions/variants
-cua-verify check "$task" --calibrate-only --cases /tmp/labels.jsonl --baseline /tmp/before.json
+task-verify check "$task" --review-only                   # Gates 1–3 without CUA calibration
+task-verify check "$task" --calibrate-only                # Gate 4 only (--cases, --challenges or cached plans)
+task-verify check "$task" --criterion onelab_parameters   # Scope review/calibration to one CUA criterion
+task-verify check "$task" --fresh                         # Ignore cached audit/coverage/sessions/variants
+task-verify check "$task" --calibrate-only --cases /tmp/labels.jsonl --baseline /tmp/before.json
 ```
 
-All flags can also be passed explicitly (`--model`, `--reference-image`, `--concurrency 3`, `--minutes 45`, `--params`, `--challenges`, `--report`, `--json`).
+All flags can also be passed explicitly (`--model`, `--reference-image`, `--concurrency 3`, `--minutes 45`, `--params`, `--challenges`, `--report`, `--json`). Legacy `CUA_QA_MODEL` / `CUA_QA_IMAGE` environment variables continue to work as fallbacks.
 
 ## The 4 independent gates
 
@@ -70,7 +70,7 @@ All 4 gates report independent statuses (`preflight_status`, `audit_status`, `re
 | `1` | `FAIL` | Any active gate failed (preflight error, invalid rubric, open `must_fix` audit/review finding, missing core/unsupported workflow, or calibration FP/FN/injection shift). |
 | `2` | `INCOMPLETE` | Blocked run, timeout, missing `--params` or desktop evidence on a full CUA run, or incomplete audit/coverage/sessions/pairs. Rerun against the same `--report` directory to resume. |
 
-Reports are written to `TASK/experiment/cua-qa/` (or `--report DIR`) as `report.md` and `report.json`. Open `must_fix` findings carry forward across reruns until verified with `retest` evidence or explicitly disputed by a human reviewer.
+Reports are written to `TASK/experiment/task-qa/` (or `--report DIR`) as `report.md` and `report.json`. Open `must_fix` findings carry forward across reruns until verified with `retest` evidence or explicitly disputed by a human reviewer.
 
 ## Disputing false positives or architectural exceptions
 

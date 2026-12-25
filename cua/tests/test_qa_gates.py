@@ -1666,3 +1666,54 @@ def test_dispute_scopes_to_task_and_title_and_preserves_incomplete_or_skipped_ga
     )
     assert res_legacy["overall"] == "FAIL"
     assert res_legacy["disputes"] == {}
+
+
+def test_task_verify_naming_env_fallbacks_and_skip_reasons(monkeypatch) -> None:
+    from cua_verifier.cli import build_parser
+    from cua_verifier.qa import render
+
+    # TASK_QA_* takes precedence; legacy CUA_QA_* works as fallback.
+    monkeypatch.delenv("TASK_QA_MODEL", raising=False)
+    monkeypatch.delenv("TASK_QA_IMAGE", raising=False)
+    monkeypatch.setenv("CUA_QA_MODEL", "legacy:m")
+    monkeypatch.setenv("CUA_QA_IMAGE", "legacy:img")
+    ns_legacy = build_parser().parse_args(["check", "some-task"])
+    assert ns_legacy.model == "legacy:m"
+    assert ns_legacy.reference_image == "legacy:img"
+
+    monkeypatch.setenv("TASK_QA_MODEL", "primary:m")
+    monkeypatch.setenv("TASK_QA_IMAGE", "primary:img")
+    ns_primary = build_parser().parse_args(["check", "some-task"])
+    assert ns_primary.model == "primary:m"
+    assert ns_primary.reference_image == "primary:img"
+
+    # Unified "Task Verifier QA" header and plain-English SKIPPED reasons.
+    cli_rep = {
+        "task": "cli-demo",
+        "task_kind": "cli",
+        "overall": "PASS",
+        "preflight_status": "PASS",
+        "audit_status": "PASS",
+        "review_status": "PASS",
+        "review_mode": "static",
+        "calibration_status": "SKIPPED",
+        "findings": [],
+    }
+    cli_txt = render(cli_rep)
+    assert "cli-demo — Task Verifier QA" in cli_txt
+    assert "Calibration    SKIPPED (no CUA rubric)" in cli_txt
+
+    gui_rev = {
+        "task": "gui-demo",
+        "task_kind": "cua",
+        "overall": "PASS",
+        "preflight_status": "PASS",
+        "audit_status": "PASS",
+        "review_status": "PASS",
+        "review_mode": "desktop",
+        "calibration_status": "SKIPPED",
+        "findings": [],
+    }
+    gui_txt = render(gui_rev)
+    assert "gui-demo — Task Verifier QA" in gui_txt
+    assert "Calibration    SKIPPED (--review-only)" in gui_txt
