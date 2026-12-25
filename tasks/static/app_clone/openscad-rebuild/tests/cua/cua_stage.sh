@@ -171,6 +171,7 @@ ANTHROPIC_API_KEY="$OPENSCAD_CUA_API_KEY" /opt/cua-venv/bin/cua-verify run \
   --block-pattern '/opt/cmp::verifier comparison environment is off-limits to the explorer' \
   --block-pattern '/opt/cua-venv::verifier runtime is off-limits to the explorer' \
   --explorer-model anthropic:claude-opus-5-5 --judge-model anthropic:claude-opus-5-5 \
+  --judge-concurrency 8 \
   --timeout-s 3600 --infra-retries 5 --rate-limit-backoff-s 180 --transient-backoff-s 30 \
   --trace-name swem2.openscad-rebuild.test_accuracy.jugde.cua_rubric
 rc=$?
