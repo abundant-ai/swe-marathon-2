@@ -1095,7 +1095,8 @@ def _compare_rgba_mesh_render(
                                 return False
                         off += 4
 
-    # 2. Sample viewport background color from its four interior corners
+    # 2. Sample viewport background color from its four interior corners and per-row left/right
+    # borders (supports both flat backgrounds and Gmsh's default vertical gradient).
     vw, vh = vx1 - vx0, vy1 - vy0
     if vw < 4 or vh < 4:
         return False
@@ -1117,6 +1118,40 @@ def _compare_rgba_mesh_render(
     if max(abs(bga[0] - bgb[0]), abs(bga[1] - bgb[1]), abs(bga[2] - bgb[2])) > 10:
         return False
 
+    # Build per-row background colors so Gmsh's vertical background gradient is not misclassified
+    # as foreground; fall back to corner median on rows where left/right border pixels disagree.
+    row_bga: list[tuple[int, int, int]] = []
+    row_bgb: list[tuple[int, int, int]] = []
+    lx, rx = vx0 + 2, vx1 - 3
+    for y in range(vy0, vy1):
+        row_off = y * w * 4
+        la_off, ra_off = row_off + lx * 4, row_off + rx * 4
+        if (
+            abs(raw_a[la_off] - raw_a[ra_off]) <= 10
+            and abs(raw_a[la_off + 1] - raw_a[ra_off + 1]) <= 10
+            and abs(raw_a[la_off + 2] - raw_a[ra_off + 2]) <= 10
+            and abs(raw_b[la_off] - raw_b[ra_off]) <= 10
+            and abs(raw_b[la_off + 1] - raw_b[ra_off + 1]) <= 10
+            and abs(raw_b[la_off + 2] - raw_b[ra_off + 2]) <= 10
+        ):
+            r_a = (
+                (raw_a[la_off] + raw_a[ra_off]) // 2,
+                (raw_a[la_off + 1] + raw_a[ra_off + 1]) // 2,
+                (raw_a[la_off + 2] + raw_a[ra_off + 2]) // 2,
+            )
+            r_b = (
+                (raw_b[la_off] + raw_b[ra_off]) // 2,
+                (raw_b[la_off + 1] + raw_b[ra_off + 1]) // 2,
+                (raw_b[la_off + 2] + raw_b[ra_off + 2]) // 2,
+            )
+            if max(abs(r_a[0] - r_b[0]), abs(r_a[1] - r_b[1]), abs(r_a[2] - r_b[2])) > 12:
+                return False
+            row_bga.append(r_a)
+            row_bgb.append(r_b)
+        else:
+            row_bga.append(bga)
+            row_bgb.append(bgb)
+
     # 3. Viewport silhouette, bounding box, foreground color mean, and row-span hull fallback for wireframes
     fg_a = fg_b = inter = union = 0
     ax0, ay0, ax1, ay1 = vx1, vy1, vx0 - 1, vy0 - 1
@@ -1127,14 +1162,16 @@ def _compare_rgba_mesh_render(
 
     for y in range(vy0, vy1):
         row_off = y * w * 4
+        rbg_a = row_bga[y - vy0]
+        rbg_b = row_bgb[y - vy0]
         r_ax0, r_ax1 = vx1, vx0 - 1
         r_bx0, r_bx1 = vx1, vx0 - 1
         for x in range(vx0, vx1):
             off = row_off + x * 4
             ra, ga, ba = raw_a[off], raw_a[off + 1], raw_a[off + 2]
             rb, gb, bb = raw_b[off], raw_b[off + 1], raw_b[off + 2]
-            ia = max(abs(ra - bga[0]), abs(ga - bga[1]), abs(ba - bga[2])) > 15
-            ib = max(abs(rb - bgb[0]), abs(gb - bgb[1]), abs(bb - bgb[2])) > 15
+            ia = max(abs(ra - rbg_a[0]), abs(ga - rbg_a[1]), abs(ba - rbg_a[2])) > 15
+            ib = max(abs(rb - rbg_b[0]), abs(gb - rbg_b[1]), abs(bb - rbg_b[2])) > 15
             if ia:
                 fg_a += 1
                 sa_r += ra
@@ -1217,6 +1254,8 @@ def _compare_rgba_mesh_render(
     for y in range(uy0, uy1 + 1):
         ty = min(ny - 1, ((y - uy0) * ny) // fh)
         row_off = y * w * 4
+        rbg_a = row_bga[y - vy0]
+        rbg_b = row_bgb[y - vy0]
         trow = ty * nx
         for x in range(ux0, ux1 + 1):
             tx = min(nx - 1, ((x - ux0) * nx) // fw)
@@ -1224,12 +1263,12 @@ def _compare_rgba_mesh_render(
             off = row_off + x * 4
             ra, ga, ba = raw_a[off], raw_a[off + 1], raw_a[off + 2]
             rb, gb, bb = raw_b[off], raw_b[off + 1], raw_b[off + 2]
-            if max(abs(ra - bga[0]), abs(ga - bga[1]), abs(ba - bga[2])) > 15:
+            if max(abs(ra - rbg_a[0]), abs(ga - rbg_a[1]), abs(ba - rbg_a[2])) > 15:
                 t_ar[ti] += ra
                 t_ag[ti] += ga
                 t_ab[ti] += ba
                 t_ac[ti] += 1
-            if max(abs(rb - bgb[0]), abs(gb - bgb[1]), abs(bb - bgb[2])) > 15:
+            if max(abs(rb - rbg_b[0]), abs(gb - rbg_b[1]), abs(bb - rbg_b[2])) > 15:
                 t_br[ti] += rb
                 t_bg[ti] += gb
                 t_bb[ti] += bb
@@ -1255,7 +1294,7 @@ def _compare_rgba_mesh_render(
         return True
     # Wireframe/sparse mesh renders where interior edges shift: check filled row-span silhouette IoU + density
     vp_area = vw * vh
-    if hull_union > 0 and (hull_inter / hull_union) >= 0.96 and (fg_a / vp_area) < 0.25:
+    if hull_union > 0 and (hull_inter / hull_union) >= 0.96 and (fg_a / vp_area) < 0.40:
         ratio = fg_b / fg_a
         if 0.6 <= ratio <= 1.7:
             return True

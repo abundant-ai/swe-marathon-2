@@ -407,9 +407,9 @@ WALK = ["Tab", "Tab", "Tab", "shift+Tab", "space", "Return", "Down", "Up", "Righ
 
 def gen_guix():
     rnd = random.Random(42)
-    scenes = {"t5": ([t(5)], "t5.geo", [{"key": "2"}, {"wait": 1.0}]),
+    scenes = {"t5": ([t(5)], "t5.geo", [{"key": "2"}, {"wait": 2.0}]),
               "v1": ([VIEWS["v1"], t(1)], "t1.geo view1.pos", []),
-              "t16": ([t(16)], "t16.geo", [{"key": "2"}, {"wait": 1.5}]),
+              "t16": ([t(16)], "t16.geo", [{"key": "2"}, {"wait": 2.0}]),
               "t3": ([t(3)], "t3.geo", [])}   # ONELAB parameters (DefineConstant) in the tree
     drv = HERE / "gui_session.py"
 

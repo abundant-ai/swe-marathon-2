@@ -46,9 +46,10 @@ both); File > Save Model Options; run `/cua/bin/inspect head -12 /cua/sub/heatsi
 choose File > Save Options As Default, quit both cleanly (File > Quit or Ctrl+Q), relaunch both on
 `bracket.step` (without running `/cua/bin/reset` so HOME persists), open Tools > Options > Geometry
 > Visibility and screenshot both showing Curves still unchecked, then open File > Open Recent and
-screenshot both showing heatsink.geo persisted in the session history (consecutive side-specific
-Open Recent captures with no intervening file action are acceptable if the desktop only allows one
-open popup menu at a time).
+capture and save a separate screenshot for the reference window AND a separate screenshot for the
+submission window, each clearly showing heatsink.geo persisted in the session history (consecutive
+side-specific Open Recent captures with no intervening file action are required since FLTK only
+keeps one popup menu open at a time — do not omit the submission's Open Recent screenshot).
 '''
 levels = [
   '''

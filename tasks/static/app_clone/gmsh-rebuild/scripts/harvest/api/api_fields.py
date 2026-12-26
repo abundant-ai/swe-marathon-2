@@ -1,9 +1,32 @@
 """Every mesh size field type, as background mesh on a 2D and a 3D model."""
+import math
 import gmsh
 from _h import call, start
 
 start()
 m, f = gmsh.model, gmsh.model.mesh.field
+
+
+def _check_nodes(dim):
+    nt, coords, _ = m.mesh.getNodes()
+    n = len(nt)
+    if n == 0:
+        return "empty"
+    if len(coords) != 3 * n:
+        return "bad_len"
+    vals = [float(x) for x in coords]
+    if not all(math.isfinite(x) for x in vals):
+        return "nonfinite"
+    xs, ys, zs = vals[0::3], vals[1::3], vals[2::3]
+    ok = (
+        min(xs) >= -1e-4 and max(xs) <= 1.0 + 1e-4 and (max(xs) - min(xs)) >= 0.99
+        and min(ys) >= -1e-4 and max(ys) <= 1.0 + 1e-4 and (max(ys) - min(ys)) >= 0.99
+    )
+    if dim == 3:
+        ok = ok and min(zs) >= -1e-4 and max(zs) <= 1.0 + 1e-4 and (max(zs) - min(zs)) >= 0.99
+    else:
+        ok = ok and max(abs(z) for z in zs) <= 1e-4
+    return "ok" if ok else "bad_bbox"
 SET = {
     "Ball": {"Radius": 0.3, "VIn": 0.02, "VOut": 0.2, "XCenter": 0.5, "YCenter": 0.5},
     "Box": {"VIn": 0.02, "VOut": 0.2, "XMin": 0.3, "XMax": 0.6, "YMin": 0.3, "YMax": 0.6, "ZMax": 1, "Thickness": 0.2},
@@ -67,7 +90,9 @@ for model, dim in [("2d", 2), ("3d", 3)]:
             call("asbg", f.setAsBackgroundMesh, k)
         gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
         gmsh.option.setNumber("Mesh.MeshSizeMin", 0.005)
+        gmsh.option.setNumber("General.Terminal", 0)
         call("gen", m.mesh.generate, dim)
-        call("nodes", m.mesh.getNodes)
+        gmsh.option.setNumber("General.Terminal", 1)
+        call("nodes_ok", _check_nodes, dim)
         call("types", m.mesh.getElementTypes)
 gmsh.finalize()

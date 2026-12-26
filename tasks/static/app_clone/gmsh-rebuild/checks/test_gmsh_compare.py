@@ -923,6 +923,54 @@ def test_mesh_render_equivalence_allows_interior_edges_rejects_chrome_color_shif
     assert compare._compare_rgba_mesh_render(rb_gold, rb_swapped, w, h, vp) is False
 
 
+def test_v49_mesh_render_vertical_gradient_wireframe_tolerance():
+    """v49: Gmsh's default vertical viewport background gradient (General.BackgroundGradient=1)
+    must not be misclassified as foreground in _compare_rgba_mesh_render, so shifted wireframe
+    interior diagonals pass while shifted silhouettes, wrong colors, or gradient changes fail."""
+    w, h = 120, 120
+    vp = (20, 20, 100, 100)
+
+    def render_grad_wireframe(diag: str, fg=(20, 20, 20), shift_x=0, flip_grad=False, chrome_bug=False) -> bytes:
+        buf = bytearray(w * h * 4)
+        for y in range(h):
+            t = (y - vp[1]) / max(1, vp[3] - vp[1] - 1)
+            if flip_grad:
+                t = 1.0 - t
+            bg = (int(208 + 47 * t), int(215 + 40 * t), 255)
+            for x in range(w):
+                off = (y * w + x) * 4
+                if not (vp[0] <= x < vp[2] and vp[1] <= y < vp[3]):
+                    rgb = (230, 230, 230)
+                    if chrome_bug and 2 <= x < 16 and 2 <= y < 16:
+                        rgb = (255, 0, 0)
+                else:
+                    sx0, sx1, sy0, sy1 = 35 + shift_x, 85 + shift_x, 35, 85
+                    on_border = (sx0 <= x <= sx1 and y in (sy0, sy1)) or (sy0 <= y <= sy1 and x in (sx0, sx1))
+                    on_diag = (
+                        sx0 < x < sx1
+                        and sy0 < y < sy1
+                        and (
+                            ((x - sx0) == (y - sy0)) if diag == "main" else ((x - sx0) + (y - sy0) == (sx1 - sx0))
+                        )
+                    )
+                    rgb = fg if (on_border or on_diag) else bg
+                buf[off : off + 4] = bytes((*rgb, 255))
+        return bytes(buf)
+
+    gold = render_grad_wireframe("main")
+    cand_alt = render_grad_wireframe("anti")
+    cand_shift = render_grad_wireframe("main", shift_x=8)
+    cand_color = render_grad_wireframe("main", fg=(220, 40, 40))
+    cand_flip_bg = render_grad_wireframe("main", flip_grad=True)
+    cand_chrome = render_grad_wireframe("anti", chrome_bug=True)
+
+    assert compare._compare_rgba_mesh_render(gold, cand_alt, w, h, vp) is True
+    assert compare._compare_rgba_mesh_render(gold, cand_shift, w, h, vp) is False
+    assert compare._compare_rgba_mesh_render(gold, cand_color, w, h, vp) is False
+    assert compare._compare_rgba_mesh_render(gold, cand_flip_bg, w, h, vp) is False
+    assert compare._compare_rgba_mesh_render(gold, cand_chrome, w, h, vp) is False
+
+
 def test_qa12_onelab_db_and_json_work_path_normalization(tmp_path):
     """QA-12: native ONELAB `.db` length-prefixed path records and `.db.json` creation dates
     compare equal across different /work/<case_id>/ lengths while rejecting real value changes."""

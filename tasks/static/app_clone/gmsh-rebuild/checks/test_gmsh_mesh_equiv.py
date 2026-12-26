@@ -2296,6 +2296,210 @@ def test_v48_first_tags_exact_start_and_f_io_createtopologymsh2_routing(tmp_path
     assert not mesh_equiv.allows_mesh_equivalence(c_unpart, "out_msh41.msh")
 
 
+def test_v49_mixed_structured_unstructured_rc3d_hybrid_pyramids(tmp_path):
+    """cf_2f497cf1fba2: mixed structured/unstructured cases (like rc3d_hybrid_pyramids,
+    ho3d_incomplete_mixed, opt_netgen_hybrid, ref_refine_hex_prism_pyr, hom_pyramid_hom) must
+    allow mesh_equivalent while pure transfinite cases stay strict, and hybrid hex+pyr+tet
+    equivalence must pass interior renumbering in the unstructured volume while rejecting broken
+    hexes or broken quad-to-pyramid interfaces."""
+    harvest = Path(__file__).resolve().parents[1] / "tests" / "verifier" / "harvest" / "features"
+
+    # Mixed structured/unstructured shipped cases -> eligible for mesh_equivalent
+    mixed_cases = [
+        ("f_mesh", harvest / "mesh" / "rc3d_hybrid_pyramids", "out.msh"),
+        ("f_mesh", harvest / "mesh" / "ho3d_incomplete_mixed", "out.msh"),
+        ("f_mesh", harvest / "mesh" / "opt_netgen_hybrid", "out.msh"),
+        ("f_mesh", harvest / "mesh" / "ref_refine_hex_prism_pyr", "out.msh"),
+        ("f_occ", harvest / "occ" / "hom_pyramid_hom", "out.msh"),
+        ("f_mesh", harvest / "mesh" / "vis_only_empty", "first.msh"),
+        ("f_mesh", harvest / "mesh" / "vis_only_empty_api", "out.msh"),
+    ]
+    for fam, src_dir, comp in mixed_cases:
+        c = tmp_path / "mixed" / fam / src_dir.name
+        c.parent.mkdir(parents=True, exist_ok=True)
+        import shutil
+
+        shutil.copytree(src_dir, c)
+        assert mesh_equiv.allows_mesh_equivalence(c, comp), f"{fam}__{src_dir.name} should allow mesh_equiv"
+
+    # Purely structured/transfinite shipped cases -> stay strict
+    strict_cases = [
+        ("f_mesh", harvest / "mesh" / "tf_occ_auto", "out.msh"),
+        ("f_mesh", harvest / "mesh" / "per3d_transfinite", "out.msh"),
+        ("f_occ", harvest / "occ" / "transfinite_occ_box", "out.msh"),
+        ("f_occ", harvest / "occ" / "hom_boxhole_hom_hex", "out.msh"),
+    ]
+    for fam, src_dir, comp in strict_cases:
+        c = tmp_path / "strict" / fam / src_dir.name
+        c.parent.mkdir(parents=True, exist_ok=True)
+        import shutil
+
+        shutil.copytree(src_dir, c)
+        assert not mesh_equiv.allows_mesh_equivalence(c, comp), f"{fam}__{src_dir.name} must stay strict"
+
+    # Single-.geo log override: if gold_log reports a non-transfinite mesher alongside Transfinite,
+    # _case_has_transfinite_input returns False even if a .geo has Transfinite directives.
+    c_log = tmp_path / "log_mixed" / "f_mesh" / "custom_hybrid"
+    c_log.mkdir(parents=True)
+    (c_log / "case.geo").write_text("Box(1)={0,0,0,1,1,1};\nTransfinite Surface{:};\nTransfinite Volume{:};\n")
+    (c_log / "cmd").write_text("$GMSH case.geo -3 -nopopup -o out.msh\n")
+    glog = tmp_path / "gold.log"
+    glog.write_text(
+        "Info    : Meshing surface 1 (Transfinite)\n"
+        "Info    : Meshing volume 1 (Transfinite)\n"
+        "Info    : Meshing volume 2 (Delaunay)\n"
+    )
+    assert not mesh_equiv._case_has_transfinite_input(c_log, glog, cmd=(c_log / "cmd").read_text(), comp_name="out.msh")
+
+    # Build a conforming two-volume hybrid MSH 4.1 mesh matching rc3d_hybrid_pyramids:
+    # Vol 1: [0,1]^3 single hex (type 5)
+    # Vol 2: [1,2]x[0,1]^2 with 1 pyramid (type 7) on the x=1 quad interface + 10 tets (type 4)
+    #        meeting at interior apex node (1.5, 0.5, 0.5).
+    def _build_hybrid_msh(apex_tag: int = 13, vol2_elem_offset: int = 0, break_vol1_hex: bool = False, drop_pyramid: bool = False) -> str:
+        # 12 box corners + 1 interior apex
+        coords = {
+            1: (0.0, 0.0, 0.0), 2: (1.0, 0.0, 0.0), 3: (1.0, 1.0, 0.0), 4: (0.0, 1.0, 0.0),
+            5: (0.0, 0.0, 1.0), 6: (1.0, 0.0, 1.0), 7: (1.0, 1.0, 1.0), 8: (0.0, 1.0, 1.0),
+            9: (2.0, 0.0, 0.0), 10: (2.0, 1.0, 0.0), 11: (2.0, 0.0, 1.0), 12: (2.0, 1.0, 1.0),
+            apex_tag: (1.5, 0.5, 0.5),
+        }
+        ntags = sorted(coords)
+        # 5 outer quad faces of Vol 1 + shared quad face at x=1 -> 6 quads on surf 1..6;
+        # 5 outer faces of Vol 2 split into 10 triangles on surf 7..11 (for clean conformity with tets)
+        surf_quads = [
+            (1, (1, 4, 3, 2)),
+            (2, (5, 6, 7, 8)),
+            (3, (1, 2, 6, 5)),
+            (4, (4, 8, 7, 3)),
+            (5, (1, 5, 8, 4)),
+            (6, (2, 3, 7, 6)),  # shared quad interface at x=1
+        ]
+        # 5 outer faces of Box 2 as outward-oriented triangles (10 tris)
+        vol2_tris = [
+            (2, 10, 9), (2, 3, 10),    # z=0
+            (6, 11, 12), (6, 12, 7),   # z=1
+            (2, 9, 11), (2, 11, 6),    # y=0
+            (3, 7, 12), (3, 12, 10),   # y=1
+            (9, 10, 12), (9, 12, 11),  # x=2
+        ]
+        blocks: list[tuple[int, int, int, list[tuple[int, tuple[int, ...]]]]] = []
+        eid = 1
+        # 2D quad boundary faces on surface entity 1
+        q_elems = []
+        for _, qn in surf_quads:
+            q_elems.append((eid, qn))
+            eid += 1
+        blocks.append((2, 1, 3, q_elems))
+        # 2D tri boundary faces on surface entity 2
+        t_elems = []
+        for tn in vol2_tris:
+            t_elems.append((eid, tn))
+            eid += 1
+        blocks.append((2, 2, 2, t_elems))
+
+        # Vol 1: 1 hex (or broken into 6 tets when break_vol1_hex=True)
+        if not break_vol1_hex:
+            blocks.append((3, 1, 5, [(eid, (1, 2, 3, 4, 5, 6, 7, 8))]))
+            eid += 1
+        else:
+            # Replace hex with 6 tets (violating Vol 1 structured hex family)
+            hex_tets = [
+                (1, 2, 3, 7), (1, 3, 4, 7), (1, 4, 8, 7),
+                (1, 8, 5, 7), (1, 5, 6, 7), (1, 6, 2, 7),
+            ]
+            blocks.append((3, 1, 4, [(eid + k, tn) for k, tn in enumerate(hex_tets)]))
+            eid += len(hex_tets)
+
+        # Vol 2: 1 pyramid on x=1 quad face (base (2,3,7,6), apex apex_tag) + 10 tets
+        v2_eid = eid + vol2_elem_offset
+        if not drop_pyramid:
+            blocks.append((3, 2, 7, [(v2_eid, (2, 3, 7, 6, apex_tag))]))
+            v2_eid += 1
+        tet_list = []
+        raw_tets = list(vol2_tris)
+        if drop_pyramid:
+            # Split the x=1 quad face into 2 tets instead of a pyramid -> breaks quad-hex conformity!
+            raw_tets.extend([(2, 3, 7), (2, 7, 6)])
+        for k, (a, b, c) in enumerate(raw_tets):
+            if mesh_equiv._tet_signed_vol(coords[a], coords[b], coords[c], coords[apex_tag]) < 0.0:
+                a, b = b, a
+            tet_list.append((v2_eid + k, (a, b, c, apex_tag)))
+        blocks.append((3, 2, 4, tet_list))
+
+        all_eids = [e for _, _, _, elist in blocks for e, _ in elist]
+        ebody = []
+        for dim, etag, etype, elist in blocks:
+            ebody.append(f"{dim} {etag} {etype} {len(elist)}")
+            for e, ns in elist:
+                ebody.append(f"{e} " + " ".join(str(n) for n in ns))
+
+        return (
+            "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+            f"$Nodes\n1 {len(ntags)} {min(ntags)} {max(ntags)}\n3 1 0 {len(ntags)}\n"
+            + "\n".join(str(n) for n in ntags) + "\n"
+            + "\n".join(f"{coords[n][0]} {coords[n][1]} {coords[n][2]}" for n in ntags) + "\n"
+            "$EndNodes\n"
+            f"$Elements\n{len(blocks)} {len(all_eids)} {min(all_eids)} {max(all_eids)}\n"
+            + "\n".join(ebody) + "\n"
+            "$EndElements\n"
+        )
+
+    pg = tmp_path / "hybrid_gold.msh"
+    pc_renum = tmp_path / "hybrid_renum.msh"
+    pc_nohex = tmp_path / "hybrid_nohex.msh"
+    pc_nopyr = tmp_path / "hybrid_nopyr.msh"
+    pg.write_text(_build_hybrid_msh(apex_tag=13, vol2_elem_offset=0))
+    pc_renum.write_text(_build_hybrid_msh(apex_tag=99, vol2_elem_offset=500))
+    pc_nohex.write_text(_build_hybrid_msh(apex_tag=13, break_vol1_hex=True))
+    pc_nopyr.write_text(_build_hybrid_msh(apex_tag=13, drop_pyramid=True))
+
+    assert mesh_equiv.mesh_equivalent("out.msh", pg, pc_renum)
+    assert not mesh_equiv.mesh_equivalent("out.msh", pg, pc_nohex)
+    assert not mesh_equiv.mesh_equivalent("out.msh", pg, pc_nopyr)
+
+
+def test_v49_harvest_scripts_invariant_and_mirrored():
+    """cf_ad702b4040d8 & full sweep: optimizer/mesh-metric scripts must not print raw
+    1e-6-sensitive unstructured quality floats or raw unstructured node/element counts, and
+    scripts/harvest must stay byte-identical to tests/verifier/harvest."""
+    root = Path(__file__).resolve().parents[1]
+    src_h = root / "scripts" / "harvest"
+    dst_h = root / "tests" / "verifier" / "harvest"
+
+    checked = [
+        "features/mesh/opt_api_force_niter/case.py",
+        "features/mesh/ho_api_optimize/case.py",
+        "features/mesh/blext_api_second/case.py",
+        "features/mesh/ref_api_split_quads/case.py",
+        "features/mesh/vis_only_empty_api/case.py",
+        "features/mesh/bl2d_api_naca/case.py",
+        "features/occ/api_occ_mesh_setsize_sync/case.py",
+        "features/occ/api_physicals_and_mesh_on_occ/case.py",
+        "features/numeric/api_entities/api_entities.py",
+        "features/numeric/api_misc_extra/api_misc_extra.py",
+        "features/numeric/distance_pde_2d/distance.py",
+        "features/numeric/distance_pde_3d/distance.py",
+        "features/io/cgns_view_write_read/case.py",
+        "features/io/med_fields_write_read/case.py",
+        "api/api_fields.py",
+        "api/api_misc.py",
+        "api/api_view.py",
+        "gen_cases.py",
+    ]
+    for rel in checked:
+        assert (src_h / rel).read_bytes() == (dst_h / rel).read_bytes(), f"mirror drift in {rel}"
+
+    opt_txt = (dst_h / "features/mesh/opt_api_force_niter/case.py").read_text()
+    assert '"General.Terminal", 0' in opt_txt
+    assert "%.5f" not in opt_txt
+    ho_txt = (dst_h / "features/mesh/ho_api_optimize/case.py").read_text()
+    assert '"General.Terminal", 0' in ho_txt
+    assert "%.6f" not in ho_txt
+    fields_txt = (dst_h / "api/api_fields.py").read_text()
+    assert 'call("nodes", m.mesh.getNodes)' not in fields_txt
+
+
+
 
 
 

@@ -227,5 +227,14 @@ def test_post_animation_requires_intermediate_previous_captures():
     assert "indices 2, 1, and 0" in desc
 
 
+def test_v49_end_to_end_requires_both_open_recent_screenshots():
+    """v49: end_to_end explicitly instructs capturing separate File > Open Recent screenshots
+    for both the reference and submission windows."""
+    e2e = next(c for _, c in _criteria() if c["id"] == "end_to_end")
+    desc = " ".join(e2e["description"].split())
+    assert "separate screenshot for the reference window AND a separate screenshot for the submission window" in desc
+    assert "do not omit the submission's Open Recent screenshot" in desc
+
+
 
 

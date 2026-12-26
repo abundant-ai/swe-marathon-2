@@ -8,6 +8,7 @@ geometry, structured transfinite grids, renumbering tests, and non-mesh outputs 
 """
 from __future__ import annotations
 
+import atexit
 import base64
 import math
 import os
@@ -6726,6 +6727,34 @@ def _check_gmsh_convert_magic(ext: str, data: bytes) -> str | None:
     return "gmsh"
 
 
+_STAGED_GMSH_CACHE: dict[str, tuple[str, str]] = {}
+
+
+def _staged_inspect_gmsh_bin(gmsh_bin: str) -> str | None:
+    """When running as root, stage `gmsh_bin` into a private `0750 root:_INSPECT_UID` directory
+    so `_INSPECT_UID` (10002) can execute it even when `/opt/gold` is `0700 root:root`, while
+    keeping both `/opt/gold` and the staged copy completely inaccessible to uid 10001."""
+    if os.geteuid() != 0:
+        return gmsh_bin
+    cached = _STAGED_GMSH_CACHE.get(gmsh_bin)
+    if cached is not None and os.path.isfile(cached[1]):
+        return cached[1]
+    stage_dir = tempfile.mkdtemp(prefix="meq-gmsh-bin-")
+    staged = os.path.join(stage_dir, "gmsh")
+    try:
+        shutil.copyfile(gmsh_bin, staged)
+        os.lchown(stage_dir, 0, _INSPECT_UID)
+        os.chmod(stage_dir, 0o750)
+        os.lchown(staged, 0, _INSPECT_UID)
+        os.chmod(staged, 0o550)
+    except OSError:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+        return None
+    _STAGED_GMSH_CACHE[gmsh_bin] = (stage_dir, staged)
+    atexit.register(shutil.rmtree, stage_dir, True)
+    return staged
+
+
 def _convert_via_gmsh(path: Path, ext: str, data: bytes) -> ParsedMesh | None:
     """Sandboxed conversion of Gmsh-readable formats (`.med`, `.cgns`, `.p3d`, `.diff`, `.ir3`,
     `.mail`, `.dat`, etc.) to MSH 4.1 via gold Gmsh, then parsed by `_parse_msh`."""
@@ -6734,6 +6763,9 @@ def _convert_via_gmsh(path: Path, ext: str, data: bytes) -> ParsedMesh | None:
         return None
     gmsh_bin = os.environ.get("GMSH_GOLD_BIN") or "/opt/gold/bin/gmsh"
     if not (os.path.isfile(gmsh_bin) and os.access(gmsh_bin, os.X_OK)):
+        return None
+    exec_bin = _staged_inspect_gmsh_bin(gmsh_bin)
+    if exec_bin is None:
         return None
     td = tempfile.mkdtemp(prefix="meq-gmsh-")
     try:
@@ -6745,7 +6777,7 @@ def _convert_via_gmsh(path: Path, ext: str, data: bytes) -> ParsedMesh | None:
             os.lchown(td, _INSPECT_UID, _INSPECT_UID)
             os.lchown(in_dst, _INSPECT_UID, _INSPECT_UID)
             os.chmod(td, 0o700)
-        argv = [gmsh_bin, in_name, "-0", "-nopopup", "-string", "Mesh.SaveAll=1;", "-format", "msh41", "-o", "out.msh"]
+        argv = [exec_bin, in_name, "-0", "-nopopup", "-string", "Mesh.SaveAll=1;", "-format", "msh41", "-o", "out.msh"]
         if os.path.isfile("/usr/bin/prlimit") and os.access("/usr/bin/prlimit", os.X_OK):
             argv = ["/usr/bin/prlimit", f"--fsize={_GMSH_CONVERT_MAX_BYTES}", "--core=0", "--", *argv]
         who = dict(user=_INSPECT_UID, group=_INSPECT_UID, extra_groups=[]) if is_root else {}
@@ -7377,15 +7409,26 @@ _SCRIPT_MESH_GEN_RX = re.compile(
     re.I,
 )
 _STEPS_MESH_KEY_RX = re.compile(r'"key"\s*:\s*"[23]"')
-_STRICT_FMESH_PREFIXES = ("tf_", "ren_", "vis_only_empty")
+_STRICT_FMESH_PREFIXES = ("tf_", "ren_")
 _STRICT_FMESH_EXACT = frozenset({"per3d_transfinite"})
+_GEO_BLOCK_COMMENT_RX = re.compile(r"/\*.*?\*/", re.S)
+_GEO_LINE_COMMENT_RX = re.compile(r"//[^\n]*")
 _TRANSFINITE_STRUCT_RX = re.compile(r"\bTransfinite\s+(?:Surface|Volume)\b", re.I)
-_SURF_VOL_DEF_RX = re.compile(
-    r"\b(?:Plane\s+Surface|Surface|Ruled\s+Surface|Volume)\s*\(\s*\d+\s*\)\s*=",
+_TRANSFINITE_SURF_RX = re.compile(r"\bTransfinite\s+Surface\s*\{([^}]*)\}", re.I)
+_TRANSFINITE_VOL_RX = re.compile(r"\bTransfinite\s+Volume\s*\{([^}]*)\}", re.I)
+_SURF_DEF_RX = re.compile(
+    r"\b(?:Plane\s+Surface|Ruled\s+Surface|Surface|Rectangle|Disk)\s*\([^)]*\)\s*=",
     re.I,
 )
+_VOL_DEF_RX = re.compile(
+    r"\b(?:Volume|Box|Sphere|Cylinder|Cone|Torus|Wedge|Block)\s*\([^)]*\)\s*=",
+    re.I,
+)
+_OCC_3D_SOLID_RX = re.compile(r"\b(?:Box|Sphere|Cylinder|Cone|Torus|Wedge|Block)\s*\([^)]*\)\s*=", re.I)
+_EXTRUDE_SURF_RX = re.compile(r"\bExtrude\b[^{]*\{[^}]*\}\s*\{([^}]*Surface\s*\{[^}]*\}[^}]*)\}", re.I | re.S)
 _T6_CASE_RX = re.compile(r"(?:^|[_/])t6(?:\.geo|_|$)", re.I)
 _MESH_SURF_VOL_LOG_RX = re.compile(rb"Info\s*:\s*Meshing (?:surface|volume) \d+ \(([^)]+)\)")
+_STRUCTURED_LOG_ALGOS = frozenset({b"transfinite", b"extruded"})
 _RASTER_RENDER_EXTS = frozenset({".png", ".jpg", ".jpeg", ".ppm", ".pnm", ".pgm", ".bmp", ".tga"})
 _VECTOR_RENDER_EXTS = frozenset({".svg", ".svgz", ".pdf"})
 _CMD_SPLIT_RX = re.compile(r"(?:&&|\|\||;|\n)")
@@ -7428,25 +7471,76 @@ def _is_partitioning_case(cname: str, cmd: str) -> bool:
     return cl.startswith("part") or "_part" in cl or bool(re.search(r"(?:^|\s)-part\b|Partition", cmd))
 
 
+def _count_transfinite_targets(matches: list[re.Match[str]]) -> tuple[bool, int]:
+    """Return `(is_wildcard_or_dynamic, explicit_tag_count)` for a list of Transfinite directives."""
+    if not matches:
+        return False, 0
+    tags: set[str] = set()
+    for m in matches:
+        body = m.group(1).strip()
+        if not body or body in ("*", ":") or ":" in body or "*" in body or "[" in body:
+            return True, 0
+        for tok in body.split(","):
+            t = tok.strip()
+            if not t:
+                continue
+            if not re.fullmatch(r"[-+]?\d+", t):
+                return True, 0
+            tags.add(t.lstrip("+"))
+    return False, len(tags)
+
+
+_GEO_PHYSICAL_LEVELSET_RX = re.compile(
+    r"\b(?:Physical\s+(?:Point|Curve|Line|Surface|Volume)|Levelset\s+\w+)\s*\([^)]*\)\s*=",
+    re.I,
+)
+
+
 def _geo_is_strictly_transfinite(text: str) -> bool:
     """True when a `.geo` input specifies a pure structured Transfinite Surface/Volume grid.
     Distinguishes `Transfinite Curve` only (unstructured interior) and mixed cases where some
-    surfaces/volumes are transfinite while others are meshed unstructured (AUD-005 / AUD-02)."""
-    tf_matches = list(_TRANSFINITE_STRUCT_RX.finditer(text))
-    if not tf_matches:
+    surfaces or volumes are transfinite while others are meshed unstructured (e.g. hybrid
+    box-pair `rc3d_hybrid_pyramids` / `ho3d_incomplete_mixed` / `hom_pyramid_hom`)."""
+    clean = _GEO_LINE_COMMENT_RX.sub("", _GEO_BLOCK_COMMENT_RX.sub("", text))
+    if not _TRANSFINITE_STRUCT_RX.search(clean):
         return False
-    # Check if the file explicitly mixes transfinite and unstructured surfaces/volumes
-    # (e.g. two `Plane Surface(...)` definitions with only `Transfinite Surface{1};`)
-    surf_vol_defs = _SURF_VOL_DEF_RX.findall(text)
-    if len(surf_vol_defs) >= 2 and len(tf_matches) == 1:
-        # Count explicit tags in the single Transfinite Surface/Volume directive
-        m_tags = re.search(r"\bTransfinite\s+(?:Surface|Volume)\s*\{([^}]*)\}", text, re.I)
-        if m_tags:
-            body = m_tags.group(1).strip()
-            if body and body != "*" and ":" not in body:
-                listed = [t.strip() for t in body.split(",") if t.strip()]
-                if len(listed) < len(surf_vol_defs):
-                    return False
+
+    tf_surfs = list(_TRANSFINITE_SURF_RX.finditer(clean))
+    tf_vols = list(_TRANSFINITE_VOL_RX.finditer(clean))
+    surf_wild, n_tf_surfs = _count_transfinite_targets(tf_surfs)
+    vol_wild, n_tf_vols = _count_transfinite_targets(tf_vols)
+
+    # Strip `Physical Surface/Volume(...) =` and `Levelset Sphere/Cone(...) =` before counting
+    # actual geometric surface/volume entity definitions.
+    geom_clean = _GEO_PHYSICAL_LEVELSET_RX.sub("", clean)
+
+    # Count non-layered 3D volumes (explicit Volume(...), OCC solids, and unlayered surface Extrudes)
+    n_vol_defs = len(_VOL_DEF_RX.findall(geom_clean))
+    n_occ_solids = len(_OCC_3D_SOLID_RX.findall(geom_clean))
+    n_unlayered_ext_vols = 0
+    for em in _EXTRUDE_SURF_RX.finditer(geom_clean):
+        if not re.search(r"\bLayers\s*\{", em.group(1), re.I):
+            n_unlayered_ext_vols += 1
+    n_total_vols = n_vol_defs + n_unlayered_ext_vols
+
+    # If the model defines 3D volumes (beyond structured `Extrude ... Layers{}`), every volume
+    # must be covered by `Transfinite Volume` — otherwise at least one volume is unstructured.
+    if n_total_vols > 0:
+        if not tf_vols:
+            return False
+        if not vol_wild and n_tf_vols < n_total_vols:
+            return False
+
+    # Check 2D surface coverage when not using a wildcard/range `Transfinite Surface`
+    if not surf_wild and tf_surfs:
+        n_surf_defs = len(_SURF_DEF_RX.findall(geom_clean))
+        # An OCC 3D solid (e.g. Box) contributes multiple surfaces; listing only 1 surface leaves
+        # the remaining faces unstructured (e.g. `hom_pyramid_hom`).
+        if n_occ_solids > 0 and not tf_vols:
+            return False
+        if n_surf_defs >= 2 and n_tf_surfs < n_surf_defs:
+            return False
+
     return True
 
 
@@ -7456,9 +7550,24 @@ def _case_has_transfinite_input(
     cmd: str = "",
     comp_name: str = "",
 ) -> bool:
+    all_geos = list(c.glob("*.geo")) if c.is_dir() else []
+    log_algos: list[bytes] = []
+    if gold_log is not None and gold_log.is_file():
+        try:
+            data = gold_log.read_bytes()
+        except OSError:
+            data = b""
+        log_algos = [m.group(1).strip().lower() for m in _MESH_SURF_VOL_LOG_RX.finditer(data)]
+
+    # For single-.geo cases where gold_log reports surface/volume meshing algorithms, any
+    # non-transfinite/non-extruded mesher in the log proves part of the mesh is unstructured.
+    if log_algos and len(all_geos) <= 1:
+        if not all(a in _STRUCTURED_LOG_ALGOS for a in log_algos):
+            return False
+
     if c.is_dir():
         scoped = _output_step_geo_inputs(c, cmd, comp_name) if (cmd and comp_name) else None
-        geo_files = scoped if scoped is not None else list(c.glob("*.geo"))
+        geo_files = scoped if scoped is not None else all_geos
         for gf in geo_files:
             try:
                 if _geo_is_strictly_transfinite(gf.read_text(encoding="utf-8", errors="replace")):
@@ -7468,14 +7577,8 @@ def _case_has_transfinite_input(
         if scoped is not None:
             # Scoped input `.geo` for this specific output has no pure Transfinite Surface/Volume
             return False
-    if gold_log is not None and gold_log.is_file():
-        try:
-            data = gold_log.read_bytes()
-        except OSError:
-            return False
-        algos = [m.group(1).strip().lower() for m in _MESH_SURF_VOL_LOG_RX.finditer(data)]
-        if algos and all(a == b"transfinite" for a in algos):
-            return True
+    if log_algos and all(a == b"transfinite" for a in log_algos):
+        return True
     return False
 
 
