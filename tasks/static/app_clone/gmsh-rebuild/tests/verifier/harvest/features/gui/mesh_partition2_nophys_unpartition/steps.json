@@ -11,6 +11,8 @@
 {"click": [320, 361]},
 {"wait": 2.0},
 {"shot": "parts"},
+{"key": "Escape"},
+{"wait": 0.5},
 {"click": [84, 308]},
 {"wait": 1.5},
 {"click": [400, 13]},

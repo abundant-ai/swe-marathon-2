@@ -120,7 +120,7 @@ def gen_cli():
     # files and views
     case("cli", "merge_views", "$GMSH t1.geo view1.pos view2.pos -2 -nopopup -o out.msh", [t(1), VIEWS["v1"], VIEWS["v2"]])
     case("cli", "combine", "$GMSH view1.pos view1.pos -combine -nopopup -0 -o out.pos", [VIEWS["v1"]])
-    case("cli", "convert", "$GMSH -convert view1.pos view5.msh -nopopup; ls", [VIEWS["v1"], VIEWS["v5"]])
+    case("cli", "convert", "$GMSH -convert view1.pos view5.msh -nopopup; rc=$?; ls; exit $rc", [VIEWS["v1"], VIEWS["v5"]])
     case("cli", "new", "$GMSH t1.geo -new t5.geo -2 -nopopup -o out.msh", [t(1), t(5)])
     case("cli", "merge", "$GMSH t1.geo -merge view1.pos -2 -nopopup -o out.msh", [t(1), VIEWS["v1"]])
     case("cli", "open", "$GMSH -open t1.geo -2 -nopopup -o out.msh", [t(1)])
@@ -201,7 +201,7 @@ def alt(desc, dv):
 
 
 FMT_HINT = {"Bdf": "bdf", "Stl": "stl", "Unv": "unv", "Cgns": "cgns", "Med": "med", "Vtk": "vtk",
-            "Msh": "msh", "Ply": "ply2", "Stl": "stl", "Save": "msh", "Binary": "msh", "Inp": "inp",
+            "Msh": "msh", "Ply": "ply2", "Save": "msh", "Binary": "msh", "Inp": "inp",
             "Su2": "su2", "X3d": "x3d", "Neu": "neu", "Key": "key", "Off": "off", "Tochnog": "tochnog"}
 
 
@@ -241,7 +241,11 @@ def gen_fmt():
                 cid = f"{f}{'_bin' if b else ''}_{mname}"
                 out = f"out.{EXT[f]}"
                 cmd = g(mname, m, dim, f"{extra} -format {f} {b}", out)
-                cmd += f" ; $GMSH {out} -0 -nopopup -o back.msh"   # read it back
+                cmd += (
+                    f' ; rc1=$?; echo "step1_rc=$rc1"; '
+                    f'$GMSH {out} -0 -nopopup -o back.msh; rc2=$?; echo "step2_rc=$rc2"; '
+                    f'[ "$rc1" -eq 0 ] && exit "$rc2" || exit "$rc1"'
+                )
                 case("fmt", cid, cmd, m)
         for sv in ["Mesh.SaveAll=1;", "Mesh.SaveGroupsOfNodes=1;", "Mesh.SaveGroupsOfElements=1;",
                    "Mesh.SaveElementTagType=2;", "Mesh.SaveElementTagType=3;"]:
@@ -254,7 +258,9 @@ def gen_fmt():
         files = [m] + ([TUT / "t20_data.step"] if mname == "t20" else [])
         for ext in ["brep", "step", "iges", "xao", "geo_unrolled", "stl", "opt", "pos"]:
             case("fmt", f"geo_{ext}_{mname}",
-                 f"$GMSH {m.name} -0 -nopopup -o out.{ext} ; $GMSH out.{ext} -2 -nopopup -o back.msh", files)
+                 f'$GMSH {m.name} -0 -nopopup -o out.{ext} ; rc1=$?; echo "step1_rc=$rc1"; '
+                 f'$GMSH out.{ext} -2 -nopopup -o back.msh; rc2=$?; echo "step2_rc=$rc2"; '
+                 f'[ "$rc1" -eq 0 ] && exit "$rc2" || exit "$rc1"', files)
     for tut in sorted(TUT.glob("t*.geo")):
         if tut.stem in ("t17",):
             continue
@@ -263,7 +269,7 @@ def gen_fmt():
     for vname, v in VIEWS.items():
         for pf in range(0, 11):
             case("fmt", f"view_fmt{pf}_{vname}",
-                 f'$GMSH {v.name} -0 -nopopup -string "PostProcessing.Format={pf};" -o out.pos ; ls', [v])
+                 f'$GMSH {v.name} -0 -nopopup -string "PostProcessing.Format={pf};" -o out.pos; rc=$?; ls; exit $rc', [v])
         for ext in ["pos", "msh", "txt", "x3d", "stl", "vtk"]:
             case("fmt", f"view_ext_{ext}_{vname}", f"$GMSH {v.name} -0 -nopopup -o out.{ext}", [v])
 
@@ -401,9 +407,9 @@ WALK = ["Tab", "Tab", "Tab", "shift+Tab", "space", "Return", "Down", "Up", "Righ
 
 def gen_guix():
     rnd = random.Random(42)
-    scenes = {"t5": ([t(5)], "t5.geo", [{"key": "2"}, {"wait": 1.0}]),
+    scenes = {"t5": ([t(5)], "t5.geo", [{"key": "2"}, {"wait": 2.0}]),
               "v1": ([VIEWS["v1"], t(1)], "t1.geo view1.pos", []),
-              "t16": ([t(16)], "t16.geo", [{"key": "2"}, {"wait": 1.5}]),
+              "t16": ([t(16)], "t16.geo", [{"key": "2"}, {"wait": 2.0}]),
               "t3": ([t(3)], "t3.geo", [])}   # ONELAB parameters (DefineConstant) in the tree
     drv = HERE / "gui_session.py"
 
@@ -443,6 +449,20 @@ def gen_guix():
                 if j % 4 == 3:
                     steps.append({"shot": f"m{j}"})
             sess(f"mouse_{sc}_{seed}", sc, steps)
+    # Initial module launch modes (-g/-m/-s/-p), explicit -display, and -watch pattern (click-free)
+    for mflag, mname, sc in [
+        ('-g -display "$DISPLAY"', "mode_geom_display", "v1"),
+        ("-m", "mode_mesh", "t5"),
+        ("-s", "mode_solver", "t3"),
+        ("-p", "mode_post", "v1"),
+    ]:
+        files, args, _ = scenes[sc]
+        js = json.dumps({"settle": 2.0, "steps": [{"shot": "init"}]})
+        case("guix", mname, f"python3 gui_session.py steps.json -- $GMSH {args} {mflag}", [drv, *files],
+             kind="gui", text={"steps.json": js})
+    watch_js = json.dumps({"settle": 2.0, "steps": [{"wait": 1.0}, {"shot": "watched"}]})
+    case("guix", "watch_pattern", 'python3 gui_session.py steps.json -- $GMSH -watch "view*.pos"',
+         [drv, VIEWS["v1"]], kind="gui", text={"steps.json": watch_js})
 
 
 # --- api
@@ -484,6 +504,9 @@ def tree_case(family, rel, base, cmd, kind):
     N += 1
 
 
+_NOPOPUP_NOOP_API = frozenset({"examples/api/gui.py", "examples/api/split_window.py"})
+
+
 def gen_suite():
     for top in ("tutorials", "examples", "benchmarks"):
         for f in sorted((SRC / top).rglob("*.geo")):
@@ -493,6 +516,8 @@ def gen_suite():
     for top in ("tutorials/python", "examples/api"):
         for f in sorted((SRC / top).glob("*.py")):
             rel = str(f.relative_to(SRC))
+            if rel in _NOPOPUP_NOOP_API:
+                continue
             tree_case("api", rel, str(f.parent.parent.relative_to(SRC)),
                       f"cd {f.parent.relative_to(SRC)} && python3 {f.name} -nopopup", "py")
 

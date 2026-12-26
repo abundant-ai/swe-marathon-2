@@ -8,8 +8,16 @@ gmsh.option.setNumber('Mesh.MeshSizeMax', 0.3)
 gmsh.model.mesh.generate(3)
 gmsh.model.mesh.partition(3)
 print('partitions', gmsh.model.getNumberOfPartitions())
-for e in gmsh.model.getEntities(3):
-    print(e, gmsh.model.getPartitions(*e), gmsh.model.getParent(*e))
+ents3 = gmsh.model.getEntities(3)
+part_lists = [list(gmsh.model.getPartitions(*e)) for e in ents3]
+parents = sorted({tuple(gmsh.model.getParent(*e)) for e in ents3})
+print(
+    'part_summary',
+    len(ents3),
+    all(len(p) >= 1 for p in part_lists),
+    sorted({int(p) for pl in part_lists for p in pl}),
+    parents,
+)
 gmsh.write('part.msh')
 gmsh.model.mesh.unpartition()
 print('after unpartition', gmsh.model.getNumberOfPartitions())

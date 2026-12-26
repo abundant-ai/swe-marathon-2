@@ -22,7 +22,7 @@ WEIGHTS = {"main_window": 0.75, "cad_import": 1.0, "mesh_3d": 1.0, "mesh_quality
            "post_animation": 1.0, "export_files": 1.0, "geometry_gui": 1.0, "onelab_parameters": 1.0,
            "errors_console": 0.75, "size_fields": 1.0, "physical_groups": 0.75, "clipping": 0.75, "end_to_end": 1.0,
            "cad_boolean": 1.0, "assembly_coherence": 1.0, "boundary_layer": 1.0, "structured_mesh": 1.0,
-           "mesh_partition": 0.75, "post_line_plot": 1.0}
+           "mesh_partition": 0.75, "post_line_plot": 1.0, "fltk_interactive_select": 1.0}
 
 
 def _criteria():
@@ -51,7 +51,7 @@ def _stage_option(name: str) -> list[str]:
 
 
 def test_sessions_are_valid_rubrics():
-    assert len(SESSIONS) == 17
+    assert len(SESSIONS) == 18
     seen = {}
     for name, c in _criteria():
         assert set(c) == {"id", "weight", "type", "description", "levels"}, (name, sorted(c))
@@ -77,12 +77,12 @@ def test_placeholders_have_values():
 
 def test_rubric_names_only_provided_models():
     provided = {"bracket.step", "heatsink.geo", "beam.msh", "beam_stress.msh", "broken.geo", "phys.geo", "new.geo",
-                "parts.geo", "assembly.step", "assembly.geo", "duct.geo"}
+                "parts.geo", "assembly.step", "assembly.geo", "duct.geo", "select_api.py"}
     written = {"bracket.msh", "bracket_o2.msh", "bracket.inp", "bracket.unv", "bracket.png", "iso.pos", "heatsink.msh",
-               "heatsink.geo.opt"}
+               "heatsink.geo.opt", "assembly.msh", "fltk_select_results.json"}
     for name, c in _criteria():
         text = " ".join([c["description"], *c["levels"]])
-        named = set(re.findall(r"\b[\w.]+\.(?:step|geo|msh|pos|inp|unv|png|opt)\b", text))
+        named = set(re.findall(r"\b[\w.]+\.(?:step|geo|msh|pos|inp|unv|png|opt|py|json)\b", text))
         assert named <= provided | written, f"{c['id']}: {named - provided - written}"
     context = (CUA / "context.md").read_text()
     assert all(f"`{m}`" in context for m in provided)
@@ -121,7 +121,9 @@ def test_submission_files_are_read_only_through_inspect():
         assert refused(command), command
     for command in ["/cua/bin/inspect diff /cua/sub/out.msh /cua/ref/out.msh",
                     "/cua/bin/inspect grep -c Tetra /cua/sub/bracket.msh", "/cua/bin/inspect ls -l /cua/sub",
-                    "/cua/bin/run-submission bracket.step", "/cua/bin/run-reference bracket.step", "/cua/bin/stop-all",
+                    "/cua/bin/run-submission bracket.step", "/cua/bin/run-reference bracket.step",
+                    "/cua/bin/run-submission-py select_api.py", "/cua/bin/run-reference-py select_api.py",
+                    "/cua/bin/stop-all",
                     "DISPLAY=:1 xdotool search --name 'SUBMISSION display'",
                     "DISPLAY=:1 xdotool search --name 'Gmsh - /cua/ref/bracket.step' windowmove 850 0"]:
         assert not refused(command), command
@@ -131,3 +133,108 @@ def test_rate_limits_wait_minutes():
     """The org's rate limit is shared with other runs: back off for minutes, not seconds."""
     assert float(re.search(r"--rate-limit-backoff-s (\d+)", STAGE).group(1)) >= 180
     assert int(re.search(r"--infra-retries (\d+)", STAGE).group(1)) >= 5
+
+
+def test_stage_exports_ssl_cert_file_and_installs_nonet():
+    assert "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" in STAGE
+    assert "/cua/bin/nonet.py" in STAGE
+    assert "inspect_tool.py" in STAGE
+    assert "iptables -C OUTPUT" in STAGE and "ip6tables -C OUTPUT" in STAGE
+
+
+def test_judge_accepts_numdiff():
+    (judged,) = _stage_option("judge-bash-output")
+    assert re.search(judged, "/cua/bin/inspect numdiff /cua/sub/bracket_o2.msh /cua/ref/bracket_o2.msh")
+    assert re.search(judged, "/cua/bin/inspect numdiff --opt /cua/sub/heatsink.geo.opt /cua/ref/heatsink.geo.opt")
+    assert re.search(judged, "/cua/bin/inspect xcheck /cua/sub/bracket.msh /cua/sub/bracket.inp")
+    assert re.search(judged, "/cua/bin/inspect imgcheck /cua/sub/bracket.png /cua/ref/bracket.png")
+    assert re.search(judged, "/cua/bin/inspect grep '$PhysicalNames' /cua/sub/heatsink.msh")
+    assert not re.search(judged, "/cua/bin/inspect grep '$PhysicalNames' /cua/sub/a; echo ok")
+    assert not re.search(judged, "/cua/bin/inspect numdiff /cua/sub/a /cua/ref/a\recho ok")
+
+
+def test_instruction_has_no_forbidden_reference_word():
+    text = (CUA.parents[1] / "instruction.md").read_text()
+    assert "reference" not in text.lower()
+
+
+def test_post_animation_avoids_subsecond_cadence():
+    anim = next(c for _, c in _criteria() if c["id"] == "post_animation")
+    desc = " ".join(anim["description"].split())
+    for bad in ("0.17 s", "0.25 s", "0.6 s", "1.0 s"):
+        assert bad not in desc, f"post_animation still demands sub-second cadence {bad!r}"
+    assert "at least two distinct" in desc
+    assert "three stable identical stopped frames" in desc
+    assert "Play icon restored" in desc
+    assert "stop on different steps" in desc
+
+
+def test_mesh_quality_allows_secondary_min_gamma_tradeoff_on_cleanroom_optimizer():
+    mq = next(c for _, c in _criteria() if c["id"] == "mesh_quality")
+    desc = " ".join(mq["description"].split())
+    assert "primary SICN" in desc
+    assert "minimum gamma" in desc
+    assert "valid and positive" in desc
+
+
+def test_fltk_interactive_select_session_and_python_launchers():
+    """QA-02: interactive FLTK selection API session and launchers are wired and valid."""
+    crit = next(c for _, c in _criteria() if c["id"] == "fltk_interactive_select")
+    desc = crit["description"]
+    for api in ("fltk.selectEntities", "fltk.selectElements", "fltk.selectViews", "fltk.run()"):
+        assert api in desc
+    assert "/cua/bin/run-submission-py select_api.py" in desc
+    assert "/cua/bin/run-reference-py select_api.py" in desc
+    assert "run-submission-py" in STAGE and "run-reference-py" in STAGE
+    assert "/cua/api-sub/libgmsh.so.4.15" in STAGE and "/cua/api-ref/libgmsh.so.4.15" in STAGE
+    # Every inspect command in session 18 is single-line and accepted by judge-bash-output
+    (judged,) = _stage_option("judge-bash-output")
+    for raw_cmd in re.findall(r"`(/cua/bin/inspect [^`]*)`", desc):
+        assert "\n" not in raw_cmd and "\r" not in raw_cmd, raw_cmd
+        assert re.search(judged, raw_cmd), raw_cmd
+    # Generated select_api.py template parses as valid Python once placeholders are formatted
+    mm_src = (CUA / "make_models.py").read_text()
+    assert "gmsh.fltk.selectEntities(1)" in mm_src
+    assert "gmsh.fltk.selectElements()" in mm_src
+    assert "gmsh.fltk.selectViews()" in mm_src
+    assert "gmsh.fltk.run()" in mm_src
+    assert "post_run_reached" in mm_src
+
+
+def test_end_to_end_mesh_stat_keys_match_inspect_tool_exactly():
+    """end_to_end-stat-keys: rubric exempt mesh-stat key list and inspect_tool._OPT_MESH_STAT_KEYS
+    must be 100% identical."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("inspect_tool_chk", CUA / "inspect_tool.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    tool_keys = {k.decode("ascii") for k in mod._OPT_MESH_STAT_KEYS}
+
+    e2e = next(c for _, c in _criteria() if c["id"] == "end_to_end")
+    m = re.search(r"read-only mesh count/quality keys—(.*?)—is\s+exempt", e2e["description"], re.S)
+    assert m is not None, "could not locate mesh count/quality keys clause in 08_end_to_end.toml"
+    rubric_keys = set(re.findall(r"`(Mesh\.[A-Za-z0-9_]+)`", m.group(1)))
+    assert rubric_keys == tool_keys, f"mismatch: rubric-tool={rubric_keys - tool_keys}, tool-rubric={tool_keys - rubric_keys}"
+
+
+def test_post_animation_requires_intermediate_previous_captures():
+    """animation-rewind-evidence: post_animation must specify Previous beside Play (not Rewind)
+    and require captures for steps 2, 1, and 0."""
+    anim = next(c for _, c in _criteria() if c["id"] == "post_animation")
+    desc = " ".join(anim["description"].split())
+    assert "not Rewind" in desc or "NOT the Rewind" in desc
+    assert "indices 2, 1, and 0" in desc
+
+
+def test_v49_end_to_end_requires_both_open_recent_screenshots():
+    """v49: end_to_end explicitly instructs capturing separate File > Open Recent screenshots
+    for both the reference and submission windows."""
+    e2e = next(c for _, c in _criteria() if c["id"] == "end_to_end")
+    desc = " ".join(e2e["description"].split())
+    assert "separate screenshot for the reference window AND a separate screenshot for the submission window" in desc
+    assert "do not omit the submission's Open Recent screenshot" in desc
+
+
+
+

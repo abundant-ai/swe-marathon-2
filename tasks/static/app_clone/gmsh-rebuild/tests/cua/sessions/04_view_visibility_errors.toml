@@ -14,9 +14,12 @@ in the status bar give the same views, and 1:1 resets the scale like the referen
 set in Tools > Options > General draws the same axes with the same tick labels.
 
 Steps, the same in both programs: start both on `bracket.step`; in each: drag left from the centre
-to the right by a quarter of the area; drag right; scroll up 3 notches; click X, Y, Z in the status
-bar; click 1:1; screenshot both after each; then set Axes mode (Ruler) in General options
-(screenshot both).
+to the right by a quarter of the area (screenshot both); drag right (screenshot both); scroll up 3
+notches (screenshot both); click X, then Y, then Z in the status bar (screenshot both after each
+preset); click `1:1` in the status bar and take a visible screenshot of both showing the restored
+scale; then open Tools > Options > General > Axes and set Axes mode = Ruler, dismissing or moving
+the Options dialog clear of the model so the drawn ruler and all tick labels are clearly visible,
+and take a visible screenshot of both.
 '''
 levels = [
   '''
@@ -41,22 +44,27 @@ Physical groups and visibility on a parametric model.
 
 All of these must hold, on heatsink.geo: (1) Tools > Visibility, Physical groups, lists the same
 groups (sink, contact, convection) with the same dimensions and tags in both; (2) after Mesh > 2D,
-with every group selected but 'convection' (click its row, then '-', Invert selection), Apply
-changes the drawing the same way in both (the same faces hidden or kept, compared with the same view
-rotation; Apply works recursively by default, so faces bounding the still-selected volume group may
-stay drawn, in both alike), and selecting all again ('*') and Apply gives the same drawing in both;
-the selection method matters only through the list shown in the screenshots; (3) Visibility's Mesh
-entities or Elementary entities list has the same entries in both.
+selecting only `contact` and pressing Apply hides the fins in both (leaving only the flat contact
+patch), then pressing `-` (Invert selection, selecting `sink` and `convection`) and Apply restores
+the fins (visibly different from the contact-only view), then selecting only `contact` and Apply
+hides the fins again, and pressing `*` (Select all) and Apply restores the full mesh with fins in
+both (visibly different from the preceding contact-only state); the selection method matters only
+through the list shown in the screenshots, and for an independent clean-room 2D mesher of comparable
+conforming density, different interior 2D triangle placement/connectivity and the resulting interior
+mesh edges in the viewport are allowed provided the Physical groups list, selected rows, contact
+patch extent and disappearance/restoration of the fin geometry match exactly; (3) Visibility's
+Elementary entities list has the same entries in both across the sampled top, middle and bottom
+viewports.
 
 Steps, the same in both programs: start both on `heatsink.geo`; Mesh > 2D in each; Tools >
-Visibility, select the Physical groups list (screenshot both); to hide 'convection': click its row
-once (a plain click selects only that row), then the '-' button at the top left of the list (Invert
-selection: every row but 'convection' selected), Apply (screenshot both lists and drawings; say in
-the report, for each program, which faces disappeared and which stayed; rotate both the same way to
-see the contact face if needed); then the '*' button at the top left (select all), Apply (screenshot
-both); show the Elementary entities list (screenshot both). The '*' button toggles: it selects
-every row unless every row is already selected, so before clicking it check that both lists show the
-same rows selected, and keep both Visibility windows open from the first step to the last.
+Visibility, select the Physical groups list (screenshot both); click only `contact`, Apply
+(screenshot both: fins disappear, only the flat contact patch remains); press `-` (Invert selection:
+`sink` and `convection` selected), Apply (screenshot both lists and drawings: fins reappear); click
+only `contact`, Apply (screenshot both: fins hidden again); then press `*` (select all), Apply
+(screenshot both: full mesh with fins visibly restored); show the Elementary entities list
+(screenshot both at top, scrolled mid-way and scrolled to the very end, horizontal scrollbar at the
+left). The `*` button toggles: check that both lists show the same rows selected before clicking it,
+and keep both Visibility windows open from the first step to the last.
 '''
 levels = [
   '''
@@ -80,9 +88,11 @@ description = '''
 A script error deep in a real model.
 
 All of these must hold: (1) File > Open of broken.geo (a plate with four holes, an error on line
-{P:broken_line}) shows the same error message, naming line {P:broken_line}, in the status line and
-in Tools > Message Console in both; (2) what was defined before the error (the plate outline and the
-four holes) is drawn alike in both; (3) both keep running and then open heatsink.geo normally.
+{P:broken_line}) shows the same error indicator/prefix in the fixed-width status line and the same
+complete error message naming line {P:broken_line} in Tools > Message Console in both (ignore
+startup build-host, build-options, FLTK and PETSc banner lines in the console); (2) what was
+defined before the error (the plate outline and the four holes) is drawn alike in both; (3) both
+keep running and then open heatsink.geo normally.
 
 Steps, the same in both programs: start both on `heatsink.geo`; File > Open > broken.geo in each
 (screenshot both); Tools > Message Console (screenshot both, scrolled to the error); File > Open >

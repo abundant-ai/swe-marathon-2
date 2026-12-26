@@ -4,7 +4,15 @@ from _h import call, start
 
 start()
 m, v = gmsh.model, gmsh.view
-gmsh.open("t5.geo"); m.mesh.generate(3)
+m.add("view_cube")
+gmsh.model.occ.addBox(0, 0, 0, 1, 1, 1)
+gmsh.model.occ.synchronize()
+for _, ctag in m.getEntities(1):
+    m.mesh.setTransfiniteCurve(ctag, 5)
+for _, stag in m.getEntities(2):
+    m.mesh.setTransfiniteSurface(stag)
+m.mesh.setTransfiniteVolume(1)
+m.mesh.generate(3)
 nt, nx, _ = m.mesh.getNodes()
 et, etags, en = m.mesh.getElements(3)
 t1 = call("add", v.add, "nodedata")

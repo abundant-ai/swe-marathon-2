@@ -17,7 +17,8 @@ groups) in both with that name and tag; (3) `/cua/bin/inspect diff /cua/sub/phys
 Steps, the same in both programs: start both on `phys.geo`; Geometry > Physical groups > Add > Curve
 in each (screenshot both dialogs); type {P:phys_name}, click curve 1 and curve 3 (the bottom and top
 edges), 'e' (screenshot both); Tools > Visibility, Physical groups (screenshot both);
-`/cua/bin/inspect tail -3` both phys.geo and `/cua/bin/inspect diff` them.
+`/cua/bin/inspect tail -3 /cua/sub/phys.geo`, `/cua/bin/inspect tail -3 /cua/ref/phys.geo`, and
+`/cua/bin/inspect diff /cua/sub/phys.geo /cua/ref/phys.geo`.
 '''
 levels = [
   '''

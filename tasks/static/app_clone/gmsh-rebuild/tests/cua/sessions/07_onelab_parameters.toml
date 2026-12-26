@@ -10,14 +10,28 @@ A parameter study through ONELAB.
 
 All of these must hold, on heatsink.geo: (1) the tree shows the Parameters group with the same four
 parameters (fin count, fin height, fin thickness, mesh size), values, ranges and widgets in both;
-(2) changing the fin count to {P:heatsink_nfin_new} rebuilds the model with that many fins in both;
-(3) Mesh > 3D then gives the same statistics (nodes, triangles, tetrahedra) in both.
+(2) changing the fin count to {P:heatsink_nfin_new} and pressing Enter rebuilds the model with that
+many fins immediately in both; (3) Mesh > 3D then meshes the rebuilt {P:heatsink_nfin_new}-fin
+geometry (visibly showing {P:heatsink_nfin_new} fins in the post-mesh screenshot) and File > Save
+Mesh writes `heatsink.msh` in both, verified with `/cua/bin/inspect cmp` and
+`/cua/bin/inspect numdiff`: either identical / within numeric tolerance with matching Tools > Statistics counts, or
+(for an independent clean-room 3D mesher) a structurally valid MSH 4.1 3D mesh (`valid: True`,
+positive minimum quality in Statistics, comparable node/triangle/tetrahedron counts within ~2x of
+reference that agree with each side's own Statistics counts, and matching `physical_groups` measures
+for `sink` volume plus `contact` and `convection` areas within ~2% of reference, ruling out stale
+meshes from the pre-edit fin count).
 
-Steps, the same in both programs: start both on `heatsink.geo`; expand Parameters in each
-(screenshot both); click the range button (':') next to each numeric parameter to show its min : max
-: step, in both (screenshot both); set Fin count = {P:heatsink_nfin_new} with the same widget in
-each, press Enter (and Run once if the model has not been rebuilt; do the same in both) (screenshot
-both); Mesh > 3D once; Tools > Statistics (screenshot both).
+Steps, the same in both programs: start both on `heatsink.geo`; leave Parameters expanded if already
+open (or expand it) and widen both internal tree panes equally using the vertical splitter — without
+resizing either main window — until all four labels and default values are legible (screenshot
+both); click the range button (':') next to each numeric parameter in turn to show its min : max :
+step, cancelling between rows (screenshot each in both); set Fin count = {P:heatsink_nfin_new} with
+the same widget in each, press Enter, wait for redraw and screenshot both BEFORE pressing Run (so
+Enter-triggered rebuild is directly observed; only if a program did not rebuild on Enter, press Run
+in both afterwards to proceed to meshing); Mesh > 3D once (screenshot both showing the meshed
+{P:heatsink_nfin_new}-fin geometry); Tools > Statistics, Update (screenshot both); File > Save Mesh
+in each (if an overwrite prompt appears, answer Replace/Yes in both); run `/cua/bin/inspect cmp /cua/sub/heatsink.msh /cua/ref/heatsink.msh`
+and, if non-identical, `/cua/bin/inspect numdiff /cua/sub/heatsink.msh /cua/ref/heatsink.msh`.
 '''
 levels = [
   '''
@@ -26,7 +40,8 @@ describe; or the screenshots and command output do not show the submission meeti
 step was not done, or no screenshot follows the action).
 ''',
   '''
-Only this case: the parameters are listed alike but the rebuilt model or its mesh differ.
+Only this case: the parameters are listed alike, but the rebuilt model or its mesh fail beyond the
+clean-room allowances in the description.
 ''',
   '''
 Every condition is shown to hold for the submission and to match the reference.

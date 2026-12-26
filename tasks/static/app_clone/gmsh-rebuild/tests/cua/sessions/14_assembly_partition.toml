@@ -12,14 +12,28 @@ All of these must hold, on assembly.geo (it merges assembly.step: two blocks and
 joint, three overlapping solids): (1) after opening, Tools > Statistics shows the same numbers of
 points, curves, surfaces and volumes in both; (2) Geometry > Elementary entities > Coherence changes
 those numbers the same way in both (the overlaps are split into separate volumes sharing their
-faces); (3) Mesh > 3D then gives the same numbers of nodes, triangles and tetrahedra in both, and
-Tools > Visibility lists the same volumes; (4) `/cua/bin/inspect diff /cua/sub/assembly.geo
-/cua/ref/assembly.geo` shows the same appended Coherence command.
+faces); (3) Mesh > 3D then gives matching (or, for an independent clean-room 3D mesher, comparable
+conforming within ~2x of reference) numbers of nodes, triangles and tetrahedra in both (on Tools >
+Statistics > Mesh), and Tools > Visibility (Elementary entities, horizontal scrollbar at the left)
+lists the exact same Volume types and numbers at the top of the list (Volume 1–4) and matching final
+rows at the bottom in both, AND File > Save Mesh writes `assembly.msh` verified across the entire
+file with `/cua/bin/inspect cmp` and, if non-identical, `/cua/bin/inspect numdiff` (identical /
+within tolerance, or for an independent clean-room 3D mesher `valid: True`, matching `bbox` and
+`vol_measure` within ~2%, and `volume_interface_conformity` showing `nonconforming_coincident_faces: 0`
+with positive `shared_faces` matching the reference's `shared_vol_pairs`, proving tetrahedra across
+internal volume interfaces share identical node IDs); (4) `/cua/bin/inspect diff /cua/sub/assembly.geo /cua/ref/assembly.geo`
+shows the same appended Coherence command.
 
 Steps, the same in both programs: start both on `assembly.geo`; Tools > Statistics (screenshot
 both); Geometry > Elementary entities > Coherence once in each; Update the statistics (screenshot
-both); Mesh > 3D once (screenshot both); Tools > Statistics (screenshot both); Tools > Visibility
-(screenshot both lists); `/cua/bin/inspect diff /cua/sub/assembly.geo /cua/ref/assembly.geo`.
+both); Mesh > 3D once (screenshot both); Tools > Statistics > Mesh, press Update (screenshot both);
+File > Save Mesh in both (saving `assembly.msh`; answer any overwrite prompt the same way in both);
+Tools > Visibility > List > Elementary entities, keep the horizontal scrollbar at the left and
+screenshot both at the top of the list showing all Volume types and numbers, then scroll vertically
+to the very bottom and screenshot both showing the final entity rows; run
+`/cua/bin/inspect diff /cua/sub/assembly.geo /cua/ref/assembly.geo`,
+`/cua/bin/inspect cmp /cua/sub/assembly.msh /cua/ref/assembly.msh`, and if non-identical,
+`/cua/bin/inspect numdiff /cua/sub/assembly.msh /cua/ref/assembly.msh`.
 '''
 levels = [
   '''
@@ -29,7 +43,8 @@ show the submission meeting the conditions (a step was not done, or no screensho
 action).
 ''',
   '''
-Only this case: (1) holds but Coherence or the mesh differ.
+Only this case: (1) holds, but Coherence fails or the mesh differs beyond the clean-room allowances
+in the description.
 ''',
   '''
 Every condition is shown to hold for the submission and to match the reference.
@@ -45,16 +60,29 @@ Partitioning a mesh for a parallel solver.
 
 All of these must hold, with bracket.step meshed in 3D with Element size factor {P:size_factor}: (1)
 Mesh > Partition opens the same dialog in both (Partitioner, Number of partitions, options); (2)
-partitioning into {P:nparts} parts colours the mesh by partition the same way in both (same regions,
-same colours); (3) File > Save Mesh writes bracket.msh files that `/cua/bin/inspect diff` shows
-identical (with the same $PartitionedEntities); (4) Mesh > Unpartition restores the unpartitioned
-drawing in both.
+partitioning into {P:nparts} parts colours the mesh into {P:nparts} distinct contiguous partitions
+in both, visibly verified in an oblique 3D view exposing both the base plate and the upright
+(matching the reference, or for an independent clean-room graph partitioner distinct contiguous
+coloured regions on visible surfaces with full 3D volume partition count and connectivity verified
+via the saved file summary in (3)); (3) File > Save Mesh writes bracket.msh files verified across
+the entire file with `/cua/bin/inspect cmp` and `/cua/bin/inspect numdiff` (identical / within
+tolerance, or for an independent clean-room partitioner a structurally valid MSH 4.1 3D volume mesh
+with `valid: True`, `partition_dim: 3`, positive type-4 tetrahedron count within ~2x of reference in
+`elements_by_type`, matching 3D `vol_measure` within ~2% of reference, `partitions = {P:nparts}` in
+`$PartitionedEntities`, matching bounding box, all `{P:nparts}` partitions non-empty in
+`partition_elem_counts` whose sum equals the type-4 tetrahedron count, balanced with
+`partition_balance_ratio <= 2.0`, and contiguous tetrahedron components in `partition_components` in
+the `numdiff` MSH summary); (4) Mesh > Unpartition restores the unpartitioned drawing in both in the
+same oblique 3D orientation.
 
 Steps, the same in both programs: start both on `bracket.step`; Tools > Options > Mesh > General:
 Element size factor = {P:size_factor}, Enter; Mesh > 3D once; Mesh > Partition (screenshot both
-dialogs); Number of partitions = {P:nparts}, press Partition (screenshot both drawings); File > Save
-Mesh (answer an overwrite prompt the same way in both); `/cua/bin/inspect cmp` then
-`/cua/bin/inspect diff` of the two bracket.msh; Mesh > Unpartition (screenshot both).
+dialogs); Number of partitions = {P:nparts}, press Partition, then set an oblique 3D view via Tools
+> Manipulator (Rotation X = -60, Z = 30, Enter) in both so both the plate and upright partitions are
+clearly visible (screenshot both drawings); File > Save Mesh (answer an overwrite prompt the same
+way in both); run `/cua/bin/inspect cmp /cua/sub/bracket.msh /cua/ref/bracket.msh` and, if
+non-identical, `/cua/bin/inspect numdiff /cua/sub/bracket.msh /cua/ref/bracket.msh`; Mesh >
+Unpartition in that same oblique orientation (screenshot both).
 '''
 levels = [
   '''
@@ -63,7 +91,8 @@ not describe; or the screenshots and command output do not show the submission m
 conditions (a step was not done, or no screenshot follows the action).
 ''',
   '''
-Only this case: the dialog and the colouring match but the saved file differs.
+Only this case: the dialog and the colouring match, but the saved file fails beyond the clean-room
+allowances in the description.
 ''',
   '''
 Every condition is shown to hold for the submission and to match the reference.

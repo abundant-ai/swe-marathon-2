@@ -4,10 +4,12 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
+import tempfile
 import time
 from pathlib import Path
 
-SHARED = ["/work", "/tmp/case-homes", "/tmp/.X11-unix"]
+SHARED = ["/work", "/tmp/case-homes", "/tmp/gmsh-ctrl", "/tmp/.X11-unix"]
 
 
 def processors() -> int:
@@ -55,11 +57,39 @@ def netns_works(uid: int) -> bool:
         return False
 
 
+def stage_nonet(dst_dir: Path | None = None) -> Path:
+    """Copy nonet.py into a root-owned, world-readable folder so uid 10001 can execute it
+    even when /tests is mode 0700."""
+    d = dst_dir or Path(tempfile.mkdtemp(prefix="gmsh-nonet_", dir="/tmp"))
+    d.mkdir(parents=True, exist_ok=True)
+    os.chmod(d, 0o755)
+    p = d / "nonet.py"
+    shutil.copyfile(Path(__file__).with_name("nonet.py"), p)
+    os.chmod(p, 0o644)
+    return p
+
+
+def nonet_works(uid: int) -> bool:
+    """Whether the seccomp network-blocking wrapper runs for uid (works where unshare --net
+    and iptables are both refused by the sandbox)."""
+    d = Path(tempfile.mkdtemp(prefix="gmsh-nonet-probe_", dir="/tmp"))
+    try:
+        script = stage_nonet(d)
+        kw = dict(user=uid, group=uid, extra_groups=[]) if os.geteuid() == 0 else {}
+        r = subprocess.run([sys.executable, "-I", str(script), "true"],
+                           capture_output=True, timeout=20, **kw)
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def block_network(uid: int) -> dict:
-    """The verifier may reach the model API (CUA stage); the submission's user may not. Two layers:
-    a packet filter on the user's traffic (where the sandbox allows it) and, for every process of
-    the submission (build, cases, GUI), a network namespace of its own (NETNS, where user
-    namespaces work). The report says which applied."""
+    """The verifier may reach the model API (CUA stage); the submission's user may not. Three
+    layers: a packet filter on the user's traffic (where the sandbox allows it), a network
+    namespace of its own (NETNS, where user namespaces work), and a seccomp socket filter
+    (nonet.py, blocking non-Unix/netlink sockets and io_uring). The report says which applied."""
     blocked = {}
     for tool in ("iptables", "ip6tables"):
         try:
@@ -69,4 +99,5 @@ def block_network(uid: int) -> dict:
         except FileNotFoundError:
             blocked[tool] = False
     blocked["netns"] = netns_works(uid)
+    blocked["nonet"] = nonet_works(uid)
     return blocked
