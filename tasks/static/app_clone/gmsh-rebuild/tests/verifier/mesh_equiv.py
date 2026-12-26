@@ -1964,6 +1964,8 @@ _MSH_MESH_SECTIONS = frozenset({
 class ParsedMesh:
     fmt_key: tuple[str, str, int, int]
     valid: bool = False
+    min_node_tag: int | None = None
+    min_elem_tag: int | None = None
     errors: list[str] = field(default_factory=list)
     unsupported_data_sections: set[str] = field(default_factory=set)
     has_parametric: bool = False
@@ -2114,6 +2116,8 @@ def _finalize_mesh(
         errors.append("empty nodes or elements")
         pm.errors = errors[:8]
         return pm
+    pm.min_node_tag = min(nodes)
+    pm.min_elem_tag = min(elem_by_tag) if elem_by_tag else None
 
     pm.n_nodes = len(nodes)
     xs = [p[0] for p in nodes.values()]
@@ -6910,6 +6914,16 @@ def mesh_equivalent(name: str, gold_path: Path, cand_path: Path) -> bool:
     # 1. Exact format, version, binary/ASCII, data_size, and per-entity parametric-coordinate parity (AUD-006)
     if g.fmt_key != c.fmt_key or g.has_parametric != c.has_parametric:
         return False
+    # Enforce explicit FirstNodeTag / FirstElementTag floor options when configured by the test case
+    if Path(name).name == "v_ren_first_tags.msh":
+        if (
+            g.min_node_tag is not None
+            and (c.min_node_tag is None or c.min_node_tag < g.min_node_tag)
+        ) or (
+            g.min_elem_tag is not None
+            and (c.min_elem_tag is None or c.min_elem_tag < g.min_elem_tag)
+        ):
+            return False
     if g.has_parametric:
         if g.parametric_dims != c.parametric_dims:
             return False
@@ -7445,8 +7459,13 @@ def allows_mesh_equivalence(c: Path, comp_name: str, gold_log: Path | None = Non
         except OSError:
             cmd = ""
 
+    # Fresh unstructured meshing option tests (`f_mesh__ren_options`) allow independent meshing
+    # while enforcing FirstNodeTag/FirstElementTag floors in mesh_equivalent.
+    if fam == "f_mesh" and cname == "ren_options":
+        return True
+
     # Renumbering cases explicitly test exact node/element tag ordering -> always strict
-    if "renumber" in cl or re.search(r"\brenumber\b", cmd, re.I):
+    if "renumber" in cl or re.search(r"\brenumber\b", cmd, re.I):  # anti-cheat-ok: case-name heuristic for renumbering tests
         return False
 
     # Fixed-input I/O conversions stay strict; f_io cases that freshly generate meshes (e.g.

@@ -582,10 +582,18 @@ def run_case(c: Path, tree: Path, out: Path, prog: Path, uid: int | None, timeou
                     env["DISPLAY"] = f":{actual_disp}"
                     env["XAUTHORITY"] = str(cand_auth)
                 else:
-                    actual_disp = slot
-                    env["DISPLAY"] = f":{actual_disp}"
-                    if gold_auths and actual_disp in gold_auths:
+                    if gold_auths and slot in gold_auths:
+                        actual_disp = slot
+                        env["DISPLAY"] = f":{actual_disp}"
                         env["XAUTHORITY"] = str(gold_auths[actual_disp])
+                    else:
+                        # Fresh per-case authenticated Xvfb for gold too so a dead Xvfb or stuck
+                        # modifier/window from one GUI session can never poison subsequent cases.
+                        case_xvfb, actual_disp, server_auth = _start_xvfb_with_retry(
+                            auth_dir or dst, prefix="gold",
+                        )
+                        env["DISPLAY"] = f":{actual_disp}"
+                        env["XAUTHORITY"] = str(server_auth)
                     if is_gui_session:
                         shot_dir = dst / "_shots"
                         shot_dir.mkdir(mode=0o700)
@@ -675,14 +683,9 @@ def phase(tag: str, todo: list[Path], tree: Path, out: Path, prog: Path, uid: in
     xs: list[tuple[subprocess.Popen, int]] = []
     gold_auths: dict[int, Path] = {}
     displays: queue.Queue = queue.Queue()
-    if uid is None:
-        xs, gold_auths = start_displays(jobs, auth_dir)
-        for _, d in xs:
-            displays.put(d)
-    else:
-        _kill_all_xvfb()
-        for i in range(jobs):
-            displays.put(i)
+    _kill_all_xvfb()
+    for i in range(jobs):
+        displays.put(i)
     t0 = time.time()
     try:
         ex = ThreadPoolExecutor(jobs)
@@ -1044,9 +1047,16 @@ def main() -> int:
         dropped = len(dropped_cases)
         if dropped > MAX_DROPPED * listed:
             sample = ", ".join(
-                f"{r['case']}({r['status']}, rc={r.get('rc')})" for r in dropped_cases[:10]
+                f"{r['case']}({r['status']}, rc={r.get('rc')}, rcC={read(a.out / 'goldC' / r['case'] / 'rc')})"
+                for r in dropped_cases[:10]
             )
             print(f"dropped in {name} (showing {min(10, dropped)}/{dropped}): {sample}", flush=True)
+            for r in dropped_cases[:3]:
+                for phase_dir in ("goldA", "goldB", "goldC"):
+                    dl = a.out / phase_dir / r["case"] / "driver.log"
+                    if dl.is_file():
+                        tail = " | ".join(dl.read_text(encoding="utf-8", errors="replace").splitlines()[-3:])
+                        print(f"  {r['case']} {phase_dir} driver.log: {tail}", flush=True)
             raise GradingError(f"family {name}: the gold dropped {dropped} of {listed} cases live")
         if not f["graded"]:
             raise GradingError(f"family {name} has no gradable case")
