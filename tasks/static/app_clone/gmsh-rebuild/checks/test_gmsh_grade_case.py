@@ -753,8 +753,17 @@ def test_harvest_scripts_and_tests_in_sync_and_excluded_json_valid():
     task = Path(__file__).resolve().parents[1]
     src_h = task / "scripts/harvest"
     dst_h = task / "tests/verifier/harvest"
-    for rel in ("gen_cases.py", "gui_session.py", "api/_h.py", "api/api_mesh_queries.py"):
+    for rel in (
+        "gen_cases.py",
+        "gui_session.py",
+        "api/_h.py",
+        "api/api_mesh_queries.py",
+        "features/numeric/api_mesh_edit/api_mesh_edit.py",
+    ):
         assert (src_h / rel).read_bytes() == (dst_h / rel).read_bytes(), f"{rel} out of sync"
+    assert (
+        src_h / "features/numeric/_gen/numsrc/api_mesh_edit.py"
+    ).read_bytes() == (dst_h / "features/numeric/api_mesh_edit/api_mesh_edit.py").read_bytes()
     master_drv = (dst_h / "gui_session.py").read_bytes()
     for copy in (dst_h / "features").rglob("gui_session.py"):
         assert copy.read_bytes() == master_drv, f"stale gui_session.py in {copy}"
@@ -1503,6 +1512,416 @@ def test_api_mesh_queries_tag_invariant_and_detects_broken_invariants(tmp_path):
     out_bad_fixed = _run("bad_fixed")
     assert out_bad_fixed != out_base
     assert "fixed_maxNode: 999999" in out_bad_fixed
+
+
+def test_cf_b4d4492c_split_partition_bijection_matching(tmp_path):
+    """cf_b4d4492c: split partition mesh files (`out_1.msh`, `out_2.msh`, `out_3.msh`) pass when
+    partition IDs are permuted 1-to-1 with matching geometry and internal partition tags, while
+    duplicate partitions, wrong internal partition IDs, and swapped unpartitioned files fail."""
+    def _split_msh41(pid: int, n_parts: int, x0: float, ent_tag: int) -> str:
+        x1 = x0 + 1.0
+        return (
+            "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+            "$Entities\n0 0 1 0\n"
+            "1 0 0 0 3 1 0 0 0\n"
+            "$EndEntities\n"
+            "$PartitionedEntities\n"
+            f"{n_parts}\n0\n"
+            "0 0 1 0\n"
+            f"{ent_tag} 2 1 1 {pid} {x0} 0 0 {x1} 1 0 0 0\n"
+            "$EndPartitionedEntities\n"
+            "$Nodes\n1 4 1 4\n"
+            f"2 {ent_tag} 0 4\n"
+            "1\n2\n3\n4\n"
+            f"{x0} 0 0\n{x1} 0 0\n{x1} 1 0\n{x0} 1 0\n"
+            "$EndNodes\n"
+            "$Elements\n1 2 1 2\n"
+            f"2 {ent_tag} 2 2\n"
+            "1 1 2 3\n"
+            "2 1 3 4\n"
+            "$EndElements\n"
+        )
+
+    def _unpart_msh41(x0: float) -> str:
+        x1 = x0 + 1.0
+        return (
+            "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+            "$Nodes\n1 4 1 4\n2 1 0 4\n1\n2\n3\n4\n"
+            f"{x0} 0 0\n{x1} 0 0\n{x1} 1 0\n{x0} 1 0\n"
+            "$EndNodes\n"
+            "$Elements\n1 2 1 2\n2 1 2 2\n1 1 2 3\n2 1 3 4\n$EndElements\n"
+        )
+
+    g1 = _split_msh41(1, 3, 0.0, ent_tag=10)
+    g2 = _split_msh41(2, 3, 1.0, ent_tag=11)
+    g3 = _split_msh41(3, 3, 2.0, ent_tag=12)
+
+    # Candidate permutes partition IDs: cand_1 has gold_2's region, cand_2 has gold_3's, cand_3 has gold_1's
+    c1_perm = _split_msh41(1, 3, 1.0, ent_tag=20)
+    c2_perm = _split_msh41(2, 3, 2.0, ent_tag=21)
+    c3_perm = _split_msh41(3, 3, 0.0, ent_tag=22)
+
+    gold_log = "Info : Running 'gmsh'\nInfo : Meshing 2D...\nInfo : Done meshing 2D\nInfo : Partitioning mesh...\nInfo : Done partitioning mesh\nInfo : 12 nodes 6 elements\n"
+    cand_log = "Info : Running 'gmsh'\nInfo : Meshing 2D...\nInfo : Done meshing 2D\nInfo : Partitioning mesh...\nInfo : Done partitioning mesh\nInfo : 14 nodes 6 elements\n"
+
+    # 1. Valid 3-way permutation passes (score 1.0, including <log> via mesh_gen_log_equivalent)
+    c_case = tmp_path / "p1" / "f_mesh" / "part_savetopology_split"
+    c_case.mkdir(parents=True)
+    (c_case / "cmd").write_text("$GMSH case.geo -2 -part 3 -o out.msh")
+    out1 = tmp_path / "o1"
+    for ph, fls, lg in [
+        ("goldA", {"out_1.msh": g1, "out_2.msh": g2, "out_3.msh": g3}, gold_log),
+        ("goldB", {"out_1.msh": g1, "out_2.msh": g2, "out_3.msh": g3}, gold_log),
+        ("cand", {"out_1.msh": c1_perm, "out_2.msh": c2_perm, "out_3.msh": c3_perm}, cand_log),
+    ]:
+        d = out1 / ph / "f_mesh__part_savetopology_split"
+        (d / "files").mkdir(parents=True)
+        (d / "rc").write_text("0\n")
+        (d / "log").write_text(lg)
+        for fn, txt in fls.items():
+            (d / "files" / fn).write_text(txt)
+    r_ok = grade.grade_case(c_case, out1, {"cases": set(), "components": {}})
+    assert r_ok["status"] == "graded" and r_ok["score"] == 1.0, r_ok
+
+    # 2. Duplicate partition geometry (cand_1 and cand_2 both cover x=[0,1]) MUST FAIL (no bijection!)
+    out2 = tmp_path / "o2"
+    c1_dup = _split_msh41(1, 3, 0.0, ent_tag=30)
+    c2_dup = _split_msh41(2, 3, 0.0, ent_tag=31)
+    c3_dup = _split_msh41(3, 3, 2.0, ent_tag=32)
+    for ph, fls in [
+        ("goldA", {"out_1.msh": g1, "out_2.msh": g2, "out_3.msh": g3}),
+        ("goldB", {"out_1.msh": g1, "out_2.msh": g2, "out_3.msh": g3}),
+        ("cand", {"out_1.msh": c1_dup, "out_2.msh": c2_dup, "out_3.msh": c3_dup}),
+    ]:
+        d = out2 / ph / "f_mesh__part_savetopology_split"
+        (d / "files").mkdir(parents=True)
+        (d / "rc").write_text("0\n")
+        (d / "log").write_text(gold_log)
+        for fn, txt in fls.items():
+            (d / "files" / fn).write_text(txt)
+    r_dup = grade.grade_case(c_case, out2, {"cases": set(), "components": {}})
+    assert r_dup["status"] == "graded" and r_dup["score"] < 1.0, r_dup
+
+    # 3. Wrong internal partition tag (out_1.msh internally claims partition 2) MUST FAIL!
+    out3 = tmp_path / "o3"
+    c1_bad_pid = _split_msh41(2, 3, 1.0, ent_tag=20)  # filename _1 but internal pid 2!
+    for ph, fls in [
+        ("goldA", {"out_1.msh": g1, "out_2.msh": g2, "out_3.msh": g3}),
+        ("goldB", {"out_1.msh": g1, "out_2.msh": g2, "out_3.msh": g3}),
+        ("cand", {"out_1.msh": c1_bad_pid, "out_2.msh": c2_perm, "out_3.msh": c3_perm}),
+    ]:
+        d = out3 / ph / "f_mesh__part_savetopology_split"
+        (d / "files").mkdir(parents=True)
+        (d / "rc").write_text("0\n")
+        (d / "log").write_text(gold_log)
+        for fn, txt in fls.items():
+            (d / "files" / fn).write_text(txt)
+    r_bad_pid = grade.grade_case(c_case, out3, {"cases": set(), "components": {}})
+    assert r_bad_pid["status"] == "graded" and r_bad_pid["score"] < 1.0, r_bad_pid
+
+    # 4. Unpartitioned mesh_1.msh / mesh_2.msh swapped MUST NOT pass via split-partition bijection!
+    c_unp = tmp_path / "p4" / "f_mesh" / "two_steps"
+    c_unp.mkdir(parents=True)
+    (c_unp / "cmd").write_text("$GMSH a.geo -2 -o mesh_1.msh && $GMSH b.geo -2 -o mesh_2.msh")
+    out4 = tmp_path / "o4"
+    u1, u2 = _unpart_msh41(0.0), _unpart_msh41(5.0)
+    for ph, fls in [
+        ("goldA", {"mesh_1.msh": u1, "mesh_2.msh": u2}),
+        ("goldB", {"mesh_1.msh": u1, "mesh_2.msh": u2}),
+        ("cand", {"mesh_1.msh": u2, "mesh_2.msh": u1}),
+    ]:
+        d = out4 / ph / "f_mesh__two_steps"
+        (d / "files").mkdir(parents=True)
+        (d / "rc").write_text("0\n")
+        (d / "log").write_text("ok\n")
+        for fn, txt in fls.items():
+            (d / "files" / fn).write_text(txt)
+    r_unp = grade.grade_case(c_unp, out4, {"cases": set(), "components": {}})
+    assert r_unp["status"] == "graded" and r_unp["score"] == 0.0, r_unp
+
+
+def test_cf_f3a86c3b_api_mesh_edit_tag_and_count_invariant(tmp_path):
+    """cf_f3a86c3b: api_mesh_edit.py produces byte-identical stdout when unstructured node/element
+    tags and counts vary, while catching broken reverse/reorder/remove/callback invariants and
+    diverging on broken FIXED_DISCRETE_MESH tag-level operations."""
+    import os
+    import subprocess
+    import sys
+
+    task = Path(__file__).resolve().parents[1]
+    script_dir = task / "tests/verifier/harvest/features/numeric/api_mesh_edit"
+    script = script_dir / "api_mesh_edit.py"
+    mock_dir = tmp_path / "mock_gmsh_edit"
+    mock_dir.mkdir()
+
+    (mock_dir / "gmsh.py").write_text(
+        "import os\n"
+        "MODE = os.environ.get('MOCK_MODE', 'base')\n"
+        "class _State:\n"
+        "    def __init__(self):\n"
+        "        self.reset()\n"
+        "    def reset(self):\n"
+        "        self.stage = 'none'\n"
+        "        self.embedded = {}\n"
+        "        self.nodes = {}          # tag -> (x, y, z, dim, ent)\n"
+        "        self.elems = []          # list of [etag, etype, [n...], dim, ent]\n"
+        "        self.edges = []          # list of (etag, n0, n1)\n"
+        "        self.faces3 = []         # list of (ftag, n0, n1, n2)\n"
+        "        self.transfinite = False\n"
+        "        self.cb = None\n"
+        "        self.hom_reqs = []\n"
+        "        self.phys = []\n"
+        "        self.fields = {}\n"
+        "        self.fixed = False\n"
+        "S = _State()\n"
+        "def initialize(argv=None): pass\n"
+        "def finalize(): pass\n"
+        "def clear(): S.reset()\n"
+        "class option:\n"
+        "    @staticmethod\n"
+        "    def setNumber(k, v): pass\n"
+        "class _Occ:\n"
+        "    def addBox(self, *a): S.stage = 'box_rect' if S.stage == 'none' else S.stage; return 1\n"
+        "    def addRectangle(self, *a):\n"
+        "        if S.stage == 'circle_rect': return 2\n"
+        "        S.stage = 'box_rect'; return 7\n"
+        "    def addCylinder(self, *a): S.stage = 'box_cyl'; return 2\n"
+        "    def addCircle(self, *a): S.stage = 'circle_rect'; return 1\n"
+        "    def addPoint(self, *a): return 10\n"
+        "    def addLine(self, *a): return 20\n"
+        "    def synchronize(self): pass\n"
+        "class _Field:\n"
+        "    def add(self, typ):\n"
+        "        fid = len(S.fields) + 1\n"
+        "        S.fields[fid] = {'type': typ, 'Sampling': 20.0}\n"
+        "        return fid\n"
+        "    def setNumbers(self, fid, opt, vals): S.fields[fid][opt] = list(vals)\n"
+        "    def getNumbers(self, fid, opt):\n"
+        "        if fid not in S.fields: raise ValueError('bad field')\n"
+        "        if opt not in S.fields[fid]: raise ValueError('bad opt')\n"
+        "        return S.fields[fid][opt]\n"
+        "    def getNumber(self, fid, opt): return S.fields[fid][opt]\n"
+        "    def getString(self, fid, opt): raise ValueError('not string')\n"
+        "    def getType(self, fid): return S.fields[fid]['type']\n"
+        "    def list(self): return sorted(S.fields)\n"
+        "    def remove(self, fid):\n"
+        "        if fid not in S.fields: raise ValueError('bad field')\n"
+        "        del S.fields[fid]\n"
+        "class _Mesh:\n"
+        "    field = _Field()\n"
+        "    def embed(self, dim, tags, inDim, inTag):\n"
+        "        S.embedded.setdefault((inDim, inTag), []).extend([(dim, t) for t in tags])\n"
+        "    def getEmbedded(self, dim, tag):\n"
+        "        if dim not in (2, 3) or tag == 9999: raise ValueError('bad entity')\n"
+        "        return list(S.embedded.get((dim, tag), []))\n"
+        "    def removeEmbedded(self, dimTags, dim=-1):\n"
+        "        for dt in dimTags:\n"
+        "            if dt[1] == 99: raise ValueError('bad entity')\n"
+        "            if dim < 0: S.embedded.pop(dt, None)\n"
+        "            else: S.embedded[dt] = [x for x in S.embedded.get(dt, []) if x[0] != dim]\n"
+        "    def clear(self, dimTags=None):\n"
+        "        if dimTags:\n"
+        "            dts = set(dimTags)\n"
+        "            S.elems = [e for e in S.elems if (e[3], e[4]) not in dts]\n"
+        "        else:\n"
+        "            S.nodes.clear(); S.elems.clear()\n"
+        "    def _populate_s7(self, off):\n"
+        "        # Unit square [2,3]x[0,1] split into 4 triangles (base) or 6 triangles (permuted)\n"
+        "        pts = [(2.0,0.0,0.0),(3.0,0.0,0.0),(3.0,1.0,0.0),(2.0,1.0,0.0),(2.5,0.5,0.0)]\n"
+        "        ids = [off+10+i for i in range(5)]\n"
+        "        for tid, p in zip(ids, pts): S.nodes[tid] = (*p, 2, 7)\n"
+        "        # Embedded curve c=20 shares node ids[4]\n"
+        "        S.nodes[ids[4]] = (2.5, 0.5, 0.0, 1, 20)\n"
+        "        if MODE == 'permuted':\n"
+        "            mid = off + 99\n"
+        "            S.nodes[mid] = (2.5, 0.0, 0.0, 2, 7)\n"
+        "            tris = [[ids[0],mid,ids[4]],[mid,ids[1],ids[4]],[ids[1],ids[2],ids[4]],[ids[2],ids[3],ids[4]],[ids[3],ids[0],ids[4]]]\n"
+        "        else:\n"
+        "            tris = [[ids[0],ids[1],ids[4]],[ids[1],ids[2],ids[4]],[ids[2],ids[3],ids[4]],[ids[3],ids[0],ids[4]]]\n"
+        "        for k, ns in enumerate(tris):\n"
+        "            S.elems.append([off + 500 + k, 2, list(ns), 2, 7])\n"
+        "    def generate(self, dim):\n"
+        "        off = 1000 if MODE == 'permuted' else 0\n"
+        "        if S.stage == 'box_rect':\n"
+        "            if dim == 2 and S.nodes:\n"
+        "                self._populate_s7(off + 200)\n"
+        "                return\n"
+        "            S.nodes.clear(); S.elems.clear()\n"
+        "            # Embedded point p=10 at (0.5,0.5,0.5)\n"
+        "            pid = off + 1\n"
+        "            S.nodes[pid] = (0.5, 0.5, 0.5, 0, 10)\n"
+        "            for k, p in enumerate([(0,0,0),(1,0,0),(0,1,0),(0,0,1)], start=2):\n"
+        "                S.nodes[off+k] = (float(p[0]), float(p[1]), float(p[2]), 3, 1)\n"
+        "            S.elems.append([off+100, 4, [off+2, off+3, off+4, pid], 3, 1])\n"
+        "            S.elems.append([off+101, 2, [off+2, off+3, off+4], 2, 1])\n"
+        "            self._populate_s7(off)\n"
+        "        elif S.stage == 'box_cyl':\n"
+        "            S.nodes.clear(); S.elems.clear()\n"
+        "            for k in range(1, 9): S.nodes[off+k] = (0.0, 0.0, 0.0, 3, 1)\n"
+        "            S.elems.append([off+1, 15, [off+1], 0, 1])\n"
+        "            n_lines = 5 if MODE == 'permuted' else 4\n"
+        "            for k in range(n_lines): S.elems.append([off+10+k, 1, [off+1, off+2], 1, 1])\n"
+        "            S.elems.append([off+50, 2, [off+1, off+2, off+3], 2, 2])\n"
+        "            n_tets = 12 if MODE == 'permuted' else 8\n"
+        "            for k in range(n_tets): S.elems.append([off+200+k, 4, [off+1, off+2, off+3, off+4], 3, 2])\n"
+        "            if S.transfinite:\n"
+        "                n_quads = 12 if MODE == 'permuted' else 8\n"
+        "                for k in range(n_quads): S.elems.append([off+300+k, 3, [off+1,off+2,off+3,off+4], 2, 1])\n"
+        "                n_hex = 16 if MODE == 'permuted' else 8\n"
+        "                for k in range(n_hex): S.elems.append([off+400+k, 5, [off+1]*8, 3, 1])\n"
+        "        elif S.stage == 'circle_rect':\n"
+        "            S.nodes.clear(); S.elems.clear()\n"
+        "            if S.cb is not None:\n"
+        "                S.cb(2, 1, 3.5, 0.5, 0.0, 1.0)\n"
+        "                cnt = 4 if MODE == 'bad_callback' else (40 if MODE == 'permuted' else 30)\n"
+        "            else:\n"
+        "                cnt = 12 if MODE == 'permuted' else 10\n"
+        "            for k in range(1, cnt + 1): S.nodes[off+k] = (float(k), 0.0, 0.0, 1, 1)\n"
+        "    def addNodes(self, dim, tag, ntags, coords):\n"
+        "        for i, t in enumerate(ntags):\n"
+        "            S.nodes[int(t)] = (float(coords[3*i]), float(coords[3*i+1]), float(coords[3*i+2]), dim, tag)\n"
+        "    def addElements(self, dim, tag, etypes, etags_l, enodes_l):\n"
+        "        for et, ets, ens in zip(etypes, etags_l, enodes_l):\n"
+        "            n_per = 3 if et == 2 else 4\n"
+        "            for k, etag in enumerate(ets):\n"
+        "                S.elems.append([int(etag), int(et), [int(x) for x in ens[k*n_per:(k+1)*n_per]], dim, tag])\n"
+        "    def getNodes(self, dim=-1, tag=-1, includeBoundary=False):\n"
+        "        tags, coords = [], []\n"
+        "        for t, (x, y, z, d, tg) in S.nodes.items():\n"
+        "            if (dim < 0 or d == dim) and (tag < 0 or tg == tag):\n"
+        "                tags.append(t); coords.extend([x, y, z])\n"
+        "        if includeBoundary and dim == 3 and tag == 1 and not tags:\n"
+        "            for t, (x, y, z, d, tg) in S.nodes.items():\n"
+        "                tags.append(t); coords.extend([x, y, z]); break\n"
+        "        return tags, coords, []\n"
+        "    def getElements(self, dim=-1, tag=-1):\n"
+        "        by_t = {}\n"
+        "        for etag, et, ns, d, tg in S.elems:\n"
+        "            if (dim < 0 or d == dim) and (tag < 0 or tg == tag):\n"
+        "                by_t.setdefault(et, ([], []))\n"
+        "                by_t[et][0].append(etag); by_t[et][1].extend(ns)\n"
+        "        ets = sorted(by_t)\n"
+        "        return ets, [by_t[e][0] for e in ets], [by_t[e][1] for e in ets]\n"
+        "    def getElementsByType(self, et, tag=-1):\n"
+        "        ets, ens = [], []\n"
+        "        for etag, t, ns, d, tg in S.elems:\n"
+        "            if t == et and (tag < 0 or tg == tag):\n"
+        "                ets.append(etag); ens.extend(ns)\n"
+        "        return ets, ens\n"
+        "    def getElement(self, etag):\n"
+        "        for t, et, ns, d, tg in S.elems:\n"
+        "            if t == etag: return et, list(ns), d, tg\n"
+        "        raise ValueError('unknown element')\n"
+        "    def createEdges(self):\n"
+        "        S.edges = [(1, 1, 2), (2, 2, 3)]\n"
+        "    def createFaces(self):\n"
+        "        S.faces3 = [(1, 1, 2, 3), (2, 2, 3, 4)]\n"
+        "    def getFaces(self, ftype, nodes):\n"
+        "        if ftype not in (3, 4): raise ValueError('bad face type')\n"
+        "        if len(nodes) % ftype != 0: raise ValueError('wrong size')\n"
+        "        if ftype == 4: return [0] * (len(nodes) // 4), [1] * (len(nodes) // 4)\n"
+        "        k = len(nodes) // 3\n"
+        "        return list(range(10, 10 + k)), [1] * k\n"
+        "    def getEdges(self, nodes):\n"
+        "        if len(nodes) % 2 != 0: raise ValueError('odd')\n"
+        "        raise ValueError('unknown node')\n"
+        "    def addEdges(self, tags, nodes):\n"
+        "        if len(nodes) != 2 * len(tags): raise ValueError('mismatch')\n"
+        "    def addFaces(self, ftype, tags, nodes):\n"
+        "        if ftype not in (3, 4): raise ValueError('bad type')\n"
+        "        if len(nodes) != ftype * len(tags): raise ValueError('mismatch')\n"
+        "    def getAllEdges(self):\n"
+        "        return [e[0] for e in S.edges], [n for e in S.edges for n in e[1:]]\n"
+        "    def getAllFaces(self, ftype):\n"
+        "        if ftype == 4: return [], []\n"
+        "        return [f[0] for f in S.faces3], [n for f in S.faces3 for n in f[1:]]\n"
+        "    def reverseElements(self, tags):\n"
+        "        if any(t == 999999 for t in tags): raise ValueError('unknown')\n"
+        "        if MODE == 'bad_reverse' and not S.fixed: return\n"
+        "        if MODE == 'bad_fixed' and S.fixed: return\n"
+        "        tset = set(tags)\n"
+        "        for e in S.elems:\n"
+        "            if e[0] in tset and len(e[2]) == 3:\n"
+        "                e[2] = [e[2][0], e[2][2], e[2][1]]\n"
+        "    def reorderElements(self, et, tag, ordering):\n"
+        "        if et == 99 or tag == 9999: raise ValueError('bad')\n"
+        "        idxs = [i for i, e in enumerate(S.elems) if e[1] == et and e[4] == tag]\n"
+        "        if len(ordering) != len(idxs) or any(o < 0 or o >= len(idxs) for o in ordering):\n"
+        "            raise ValueError('bad ordering')\n"
+        "        if MODE == 'bad_reorder' and not S.fixed: return\n"
+        "        old = [S.elems[i] for i in idxs]\n"
+        "        for pos, idx in enumerate(idxs):\n"
+        "            S.elems[idx] = old[ordering[pos]]\n"
+        "    def removeElements(self, dim, tag, tags=None):\n"
+        "        if tag == 9999: raise ValueError('bad entity')\n"
+        "        if MODE == 'bad_remove' and not S.fixed and tags: return\n"
+        "        if tags is None:\n"
+        "            S.elems = [e for e in S.elems if not (e[3] == dim and e[4] == tag)]\n"
+        "        else:\n"
+        "            tset = set(tags)\n"
+        "            S.elems = [e for e in S.elems if not (e[3] == dim and e[4] == tag and e[0] in tset)]\n"
+        "    def reclassifyNodes(self): pass\n"
+        "    def getLastEntityError(self): return []\n"
+        "    def getLastNodeError(self): return []\n"
+        "    def setTransfiniteAutomatic(self, dimTags=None, cornerAngle=2.35, recombine=True):\n"
+        "        if dimTags and any(t == 99 for _, t in dimTags): raise ValueError('bad')\n"
+        "        S.transfinite = True\n"
+        "    def removeConstraints(self, dimTags=None):\n"
+        "        if dimTags and any(t == 99 for _, t in dimTags): raise ValueError('bad')\n"
+        "        S.transfinite = False\n"
+        "    def getElementTypes(self): return sorted({e[1] for e in S.elems})\n"
+        "    def setSizeAtParametricPoints(self, dim, tag, pts, sizes):\n"
+        "        if dim != 1 or tag == 99 or len(pts) != len(sizes): raise ValueError('bad')\n"
+        "    def setSizeCallback(self, cb): S.cb = cb\n"
+        "    def removeSizeCallback(self): S.cb = None\n"
+        "    def addHomologyRequest(self, typ, dom=None, sub=None, dims=None):\n"
+        "        if typ not in ('Homology', 'Cohomology'): raise ValueError('bad type')\n"
+        "        S.hom_reqs.append((typ, tuple(dims or ())))\n"
+        "    def clearHomologyRequests(self): S.hom_reqs.clear()\n"
+        "    def computeHomology(self):\n"
+        "        if not S.hom_reqs: return []\n"
+        "        S.phys = [(0, 1), (1, 1)]\n"
+        "        return list(S.phys)\n"
+        "class model:\n"
+        "    occ = _Occ()\n"
+        "    mesh = _Mesh()\n"
+        "    @staticmethod\n"
+        "    def add(name): S.fixed = (name == 'fixed_edit')\n"
+        "    @staticmethod\n"
+        "    def addDiscreteEntity(d, tg): pass\n"
+        "    @staticmethod\n"
+        "    def getPhysicalGroups(): return list(S.phys)\n"
+    )
+
+    def _run(mode: str) -> str:
+        env = dict(os.environ)
+        env["PYTHONPATH"] = f"{mock_dir}:{script_dir}"
+        env["MOCK_MODE"] = mode
+        r = subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True, timeout=20)
+        assert r.returncode == 0, f"mode={mode} rc={r.returncode}\n{r.stdout}\n{r.stderr}"
+        return r.stdout
+
+    out_base = _run("base")
+    out_perm = _run("permuted")
+    assert ": FAIL" not in out_base, [ln for ln in out_base.splitlines() if "FAIL" in ln]
+    assert "===== FIXED_DISCRETE_MESH" in out_base
+    assert out_base == out_perm
+
+    out_bad_rev = _run("bad_reverse")
+    assert out_bad_rev != out_base and "element after reverse: FAIL" in out_bad_rev
+
+    out_bad_reord = _run("bad_reorder")
+    assert out_bad_reord != out_base and "after reorder: FAIL" in out_bad_reord
+
+    out_bad_rem = _run("bad_remove")
+    assert out_bad_rem != out_base and "after removal: FAIL" in out_bad_rem
+
+    out_bad_cb = _run("bad_callback")
+    assert out_bad_cb != out_base and "nodes without callback: FAIL" in out_bad_cb
+
+    out_bad_fixed = _run("bad_fixed")
+    assert out_bad_fixed != out_base
+
 
 
 

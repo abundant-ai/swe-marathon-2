@@ -53,6 +53,7 @@ def _total_elems(elems_res):
 
 
 start()
+gmsh.option.setNumber("General.Terminal", 0)
 m = gmsh.model
 
 for fname, dim in [("t1.geo", 2), ("t5.geo", 3), ("t16.geo", 3), ("t3.geo", 3)]:

@@ -2170,6 +2170,133 @@ def test_med_cgns_converter_routing_and_equivalence(tmp_path, monkeypatch):
     assert mesh_equiv.parse_mesh("out.med", tmp_path / "gold.med") is None
 
 
+def test_v48_cgns_saveall_and_entity_zone_order_invariance(tmp_path, monkeypatch):
+    """v48: _convert_via_gmsh passes Mesh.SaveAll=1; and ignores MSH-synthetic $Entities/parametric
+    zone tags across ASLR-reordered CGNS conversions while still rejecting shifted/corrupted meshes."""
+    import os
+    import sys
+
+    fake_gmsh = tmp_path / "fake_gmsh_cgns.py"
+    fake_gmsh.write_text(
+        f"#!{sys.executable}\n"
+        "import pathlib, sys\n"
+        "args = sys.argv[1:]\n"
+        "assert '-string' in args and 'Mesh.SaveAll=1;' in args, args\n"
+        "inp = pathlib.Path(args[0]).read_bytes()\n"
+        "out_p = pathlib.Path(args[args.index('-o') + 1])\n"
+        "hdr = b'\\x89HDF\\r\\n\\x1a\\n'\n"
+        "if not inp.startswith(hdr):\n"
+        "    sys.exit(2)\n"
+        "out_p.write_bytes(inp[len(hdr):])\n"
+    )
+    os.chmod(fake_gmsh, 0o755)
+    monkeypatch.setenv("GMSH_GOLD_BIN", str(fake_gmsh))
+
+    def _msh_with_entities(surf_tag: int, pt_order: list[tuple[int, float, float, float]], dx: float = 0.0) -> bytes:
+        p_lines = "\n".join(f"{tag} {x + dx} {y} {z} 0" for tag, x, y, z in pt_order)
+        return (
+            "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+            "$Entities\n"
+            f"4 0 1 0\n"
+            f"{p_lines}\n"
+            f"{surf_tag} {0.0 + dx} 0 0 {1.0 + dx} 1 0 0 0\n"
+            "$EndEntities\n"
+            "$Nodes\n"
+            "1 4 1 4\n"
+            f"2 {surf_tag} 0 4\n"
+            "1\n2\n3\n4\n"
+            f"{0.0 + dx} 0 0\n{1.0 + dx} 0 0\n{1.0 + dx} 1 0\n{0.0 + dx} 1 0\n"
+            "$EndNodes\n"
+            "$Elements\n"
+            "1 2 1 2\n"
+            f"2 {surf_tag} 2 2\n"
+            "1 1 2 3\n"
+            "2 1 3 4\n"
+            "$EndElements\n"
+        ).encode()
+
+    hdf = b"\x89HDF\r\n\x1a\n"
+    gold_msh = _msh_with_entities(
+        surf_tag=1,
+        pt_order=[(1, 0, 0, 0), (2, 1, 0, 0), (3, 1, 1, 0), (4, 0, 1, 0)],
+    )
+    cand_reordered_msh = _msh_with_entities(
+        surf_tag=42,
+        pt_order=[(1, 1, 1, 0), (2, 0, 1, 0), (3, 0, 0, 0), (4, 1, 0, 0)],
+    )
+    cand_shifted_msh = _msh_with_entities(
+        surf_tag=42,
+        pt_order=[(1, 1, 1, 0), (2, 0, 1, 0), (3, 0, 0, 0), (4, 1, 0, 0)],
+        dx=0.5,
+    )
+
+    pg = tmp_path / "gold.cgns"
+    pc_ok = tmp_path / "cand_ok.cgns"
+    pc_bad = tmp_path / "cand_bad.cgns"
+    pg.write_bytes(hdf + gold_msh)
+    pc_ok.write_bytes(hdf + cand_reordered_msh)
+    pc_bad.write_bytes(hdf + cand_shifted_msh)
+
+    # Different discrete entity tags & point ordering must pass for .cgns
+    assert mesh_equiv.mesh_equivalent("out.cgns", pg, pc_ok)
+    # Shifted geometry must still fail!
+    assert not mesh_equiv.mesh_equivalent("out.cgns", pg, pc_bad)
+    # Raw .msh (without conversion) still enforces strict CAD $Entities matching!
+    pg_m = tmp_path / "gold.msh"
+    pc_m = tmp_path / "cand.msh"
+    pg_m.write_bytes(gold_msh)
+    pc_m.write_bytes(cand_reordered_msh)
+    assert not mesh_equiv.mesh_equivalent("out.msh", pg_m, pc_m)
+
+
+def test_v48_first_tags_exact_start_and_f_io_createtopologymsh2_routing(tmp_path):
+    """cf_d95af8d4: v_ren_first_tags.msh requires exact min_node_tag/min_elem_tag match (not >=);
+    f_io partitioned CreateTopologyMsh2 case allows mesh equivalence while unpartitioned stays strict."""
+    def _square_with_starts(n0: int, e0: int, perm_interior: bool = False) -> str:
+        ntags = [n0, n0 + 1, n0 + 2, n0 + 3] if not perm_interior else [n0, n0 + 3, n0 + 1, n0 + 2]
+        coords = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+        etags = [e0, e0 + 1] if not perm_interior else [e0 + 1, e0]
+        return (
+            "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+            f"$Nodes\n1 4 {min(ntags)} {max(ntags)}\n2 1 0 4\n"
+            + "\n".join(str(t) for t in ntags) + "\n"
+            + "\n".join(f"{x} {y} {z}" for x, y, z in coords) + "\n"
+            "$EndNodes\n"
+            f"$Elements\n1 2 {min(etags)} {max(etags)}\n2 1 2 2\n"
+            f"{etags[0]} {ntags[0]} {ntags[1]} {ntags[2]}\n"
+            f"{etags[1]} {ntags[0]} {ntags[2]} {ntags[3]}\n"
+            "$EndElements\n"
+        )
+
+    pg = tmp_path / "g.msh"
+    pc_exact = tmp_path / "c_exact.msh"
+    pc_high_node = tmp_path / "c_high_node.msh"
+    pc_high_elem = tmp_path / "c_high_elem.msh"
+    pc_low_node = tmp_path / "c_low_node.msh"
+    pg.write_text(_square_with_starts(1000, 500, perm_interior=False))
+    pc_exact.write_text(_square_with_starts(1000, 500, perm_interior=True))
+    pc_high_node.write_text(_square_with_starts(1001, 500))
+    pc_high_elem.write_text(_square_with_starts(1000, 501))
+    pc_low_node.write_text(_square_with_starts(999, 500))
+
+    assert mesh_equiv.mesh_equivalent("v_ren_first_tags.msh", pg, pc_exact)
+    assert not mesh_equiv.mesh_equivalent("v_ren_first_tags.msh", pg, pc_high_node)
+    assert not mesh_equiv.mesh_equivalent("v_ren_first_tags.msh", pg, pc_high_elem)
+    assert not mesh_equiv.mesh_equivalent("v_ren_first_tags.msh", pg, pc_low_node)
+
+    # Routing check for f_io__mshopt_part2d_22a_createtopologymsh2_1 vs unpartitioned t1
+    c_part = tmp_path / "cases" / "f_io" / "mshopt_part2d_22a_createtopologymsh2_1"
+    c_part.mkdir(parents=True)
+    (c_part / "cmd").write_text("$GMSH in.msh -0 -nopopup -setnumber Mesh.CreateTopologyMsh2 1 -format msh41 -o out_msh41.msh")
+    assert mesh_equiv.allows_mesh_equivalence(c_part, "out_msh41.msh")
+
+    c_unpart = tmp_path / "cases" / "f_io" / "mshopt_t1_22a_createtopologymsh2_1"
+    c_unpart.mkdir(parents=True)
+    (c_unpart / "cmd").write_text("$GMSH in.msh -0 -nopopup -setnumber Mesh.CreateTopologyMsh2 1 -format msh41 -o out_msh41.msh")
+    assert not mesh_equiv.allows_mesh_equivalence(c_unpart, "out_msh41.msh")
+
+
+
 
 
 

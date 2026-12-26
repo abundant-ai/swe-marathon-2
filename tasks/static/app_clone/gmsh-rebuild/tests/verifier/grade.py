@@ -51,6 +51,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from compare import INSPECT_UID, NUMERIC_MAX, mask, same_file, same_mesh_render_image  # noqa: E402
 from mesh_equiv import (  # noqa: E402
+    MESH_EQUIV_EXTS,
     allows_mesh_equivalence,
     allows_mesh_render_equivalence,
     mesh_equivalent,
@@ -83,6 +84,8 @@ _NEXT_DISPLAY = CASE_DISPLAY_MIN
 _GUI_SESSION_PREFIX = "python3 gui_session.py steps.json -- "
 _MAX_RC_LOG_BYTES = 65536
 _MAX_DIFF_BYTES = 256 * 1024
+_SPLIT_PART_RX = re.compile(r"^(?P<stem>.+)_(?P<pid>\d+)(?P<ext>\.[^./]+)$")
+_MAX_SPLIT_PARTS = 32
 
 
 class GradingError(Exception):
@@ -808,11 +811,29 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
         except (ValueError, OverflowError, UnicodeError, OSError):
             return False
 
-    def _cand_mesh_equiv(comp_name: str, gold_path: Path, cand_path: Path) -> bool:
+    def _cand_mesh_equiv(
+        comp_name: str,
+        gold_path: Path,
+        cand_path: Path,
+        *,
+        gold_split_pid: int | None = None,
+        cand_split_pid: int | None = None,
+    ) -> bool:
         try:
             if gold_path.stat().st_size > NUMERIC_MAX or cand_path.stat().st_size > NUMERIC_MAX:
                 return False
-            return _run_with_alarm(COMPARE_TIMEOUT, lambda: mesh_equivalent(comp_name, gold_path, cand_path))
+            if gold_split_pid is None and cand_split_pid is None:
+                return _run_with_alarm(COMPARE_TIMEOUT, lambda: mesh_equivalent(comp_name, gold_path, cand_path))
+            return _run_with_alarm(
+                COMPARE_TIMEOUT,
+                lambda: mesh_equivalent(
+                    comp_name,
+                    gold_path,
+                    cand_path,
+                    gold_split_pid=gold_split_pid,
+                    cand_split_pid=cand_split_pid,
+                ),
+            )
         except (ValueError, OverflowError, UnicodeError, OSError):
             return False
 
@@ -871,6 +892,82 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
             eligible_mesh_names.append(name)
         if not ok:
             failed.append(name)
+    # Split-partition bijection matching: allow arbitrary 1-to-1 permutation of partition IDs across
+    # `stem_<pid>.ext` split mesh files (e.g. `Mesh.PartitionSplitMeshFiles = 1`) when every file
+    # is a valid single-partition mesh and a full bijection exists between gold and candidate files.
+    if failed and not truncated:
+        split_groups: dict[tuple[str, str], list[tuple[str, int]]] = {}
+        for name in comps:
+            sm = _SPLIT_PART_RX.match(name)
+            if sm and sm.group("ext").lower() in MESH_EQUIV_EXTS:
+                pid_val = int(sm.group("pid"))
+                if pid_val >= 1:
+                    split_groups.setdefault((sm.group("stem"), sm.group("ext").lower()), []).append((name, pid_val))
+        for group in split_groups.values():
+            k = len(group)
+            if k < 2 or k > _MAX_SPLIT_PARTS:
+                continue
+            g_names = [n for n, _ in group]
+            g_pids = [p for _, p in group]
+            if not any(n in failed for n in g_names):
+                continue
+            if not all(n in fs and allows_mesh_equivalence(c, n, gold_log=gold_log_hint) for n in g_names):
+                continue
+            # Require every gold file in the group to actually be a valid partitioned split mesh
+            gold_is_split_part = True
+            for gn, gp_id in group:
+                try:
+                    pm_g = parse_mesh(gn, fa[gn], split_partition_pid=gp_id)
+                except (ValueError, OverflowError, UnicodeError, OSError):
+                    pm_g = None
+                if pm_g is None or not pm_g.valid or pm_g.n_partitions <= 0:
+                    gold_is_split_part = False
+                    break
+            if not gold_is_split_part:
+                continue
+            gold_paths_by_idx = [
+                _unique_gold_paths([fa[gn], fb[gn]] + ([fc[gn]] if has_c else []))
+                for gn in g_names
+            ]
+            edge_cache: dict[tuple[int, int], bool] = {}
+
+            def _edge(gi: int, ci: int) -> bool:
+                key = (gi, ci)
+                if key in edge_cache:
+                    return edge_cache[key]
+                gn, gp_id = g_names[gi], g_pids[gi]
+                cn, cp_id = g_names[ci], g_pids[ci]
+                if gi == ci and gn not in failed:
+                    res_e = True
+                else:
+                    gpaths = gold_paths_by_idx[gi]
+                    res_e = (gi == ci and any(_cand_same(gn, gp, fs[cn]) for gp in gpaths)) or any(
+                        _cand_mesh_equiv(gn, gp, fs[cn], gold_split_pid=gp_id, cand_split_pid=cp_id)
+                        for gp in gpaths
+                    )
+                edge_cache[key] = res_e
+                return res_e
+
+            match_c: dict[int, int] = {}
+
+            def _augment(gi: int, seen: set[int]) -> bool:
+                order = [gi, *(ci for ci in range(k) if ci != gi)]
+                for ci in order:
+                    if ci in seen:
+                        continue
+                    if _edge(gi, ci):
+                        seen.add(ci)
+                        if ci not in match_c or _augment(match_c[ci], seen):
+                            match_c[ci] = gi
+                            return True
+                return False
+
+            if all(_augment(gi, set()) for gi in range(k)):
+                for gn in g_names:
+                    if gn in failed:
+                        failed.remove(gn)
+                    if gn not in eligible_mesh_names:
+                        eligible_mesh_names.append(gn)
     if eligible_mesh_names and rs == ra == "0" and not truncated:
         failed_logs = [ln for ln in ("<log>", "gmsh.log") if ln in failed and ln in fa and ln in fs]
         if failed_logs:

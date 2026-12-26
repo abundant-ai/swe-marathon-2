@@ -2089,6 +2089,7 @@ def _finalize_mesh(
     parametric_entities: set[tuple[int, int]] | None = None,
     entity_node_blocks: set[tuple[int, int]] | None = None,
     parametric_samples: dict[tuple[int, int], list[tuple[tuple[float, float, float], tuple[float, ...]]]] | None = None,
+    split_partition_pid: int | None = None,
 ) -> ParsedMesh:
     pm = ParsedMesh(
         fmt_key=fmt_key,
@@ -2636,16 +2637,25 @@ def _finalize_mesh(
         if dim_unowned.get(md, 0) > 0:
             errors.append(f"{dim_unowned[md]} dim-{md} element(s) have no partition owner")
         empty_parts = []
+        active_parts = []
         for pid in range(1, n_partitions + 1):
             pele = part_dim_elems.get((md, pid), [])
             pm.part_elem_counts[pid] = len(pele)
             if not pele:
                 empty_parts.append(pid)
             else:
+                active_parts.append(pid)
                 pm.part_components[pid] = _count_face_components(pele) if md in (2, 3) else 1
         if sum(pm.part_elem_counts.values()) != len(elements_by_dim[md]):
             errors.append("partitioned top-dim element sum mismatch")
-        if empty_parts:
+        if split_partition_pid is not None:
+            if active_parts != [split_partition_pid]:
+                errors.append(
+                    f"split partition file expects sole active partition [{split_partition_pid}], got {active_parts}"
+                )
+            else:
+                pm.part_balance_ratio = 1.0
+        elif empty_parts:
             errors.append(f"empty partition(s): {empty_parts}")
         else:
             vals_c = list(pm.part_elem_counts.values())
@@ -2686,7 +2696,9 @@ def _finalize_mesh(
                         continue
                     gnode_set = set(gns)
                     if any(
-                        not (1 <= gp <= n_partitions) or gp == owner_p or not (gnode_set & part_nodes.get(gp, set()))
+                        not (1 <= gp <= n_partitions)
+                        or gp == owner_p
+                        or (split_partition_pid is None and not (gnode_set & part_nodes.get(gp, set())))
                         for gp in gparts
                     ):
                         bad_ghosts += 1
@@ -2736,7 +2748,9 @@ def _expect_end(lines: list[str], idx: int, end_tag: str, errors: list[str]) -> 
     return idx
 
 
-def _parse_msh41_ascii(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | None:
+def _parse_msh41_ascii(
+    data: bytes, ver_str: str, size_t: int, split_partition_pid: int | None = None,
+) -> ParsedMesh | None:
     lines = data.decode("utf-8", "replace").splitlines()
     phys_names: set[tuple[int, int, str]] = set()
     entity_phys: dict[tuple[int, int], tuple[int, ...]] = {}
@@ -3095,10 +3109,13 @@ def _parse_msh41_ascii(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | N
         parametric_entities=parametric_entities,
         entity_node_blocks=entity_node_blocks,
         parametric_samples=parametric_samples,
+        split_partition_pid=split_partition_pid,
     )
 
 
-def _parse_msh41_binary(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | None:
+def _parse_msh41_binary(
+    data: bytes, ver_str: str, size_t: int, split_partition_pid: int | None = None,
+) -> ParsedMesh | None:
     zf = "Q" if size_t == 8 else "I"
     zsz = size_t
     pos = 0
@@ -3371,10 +3388,13 @@ def _parse_msh41_binary(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | 
         parametric_entities=parametric_entities,
         entity_node_blocks=entity_node_blocks,
         parametric_samples=parametric_samples,
+        split_partition_pid=split_partition_pid,
     )
 
 
-def _parse_msh2_ascii(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | None:
+def _parse_msh2_ascii(
+    data: bytes, ver_str: str, size_t: int, split_partition_pid: int | None = None,
+) -> ParsedMesh | None:
     lines = data.decode("utf-8", "replace").splitlines()
     phys_names: set[tuple[int, int, str]] = set()
     nodes: dict[int, tuple[float, float, float]] = {}
@@ -3537,10 +3557,13 @@ def _parse_msh2_ascii(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | No
         ghost_elem_count_override=ghost_count if has_ghosts else None,
         parametric_entities=parametric_entities,
         parametric_samples=parametric_samples,
+        split_partition_pid=split_partition_pid,
     )
 
 
-def _parse_msh2_binary(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | None:
+def _parse_msh2_binary(
+    data: bytes, ver_str: str, size_t: int, split_partition_pid: int | None = None,
+) -> ParsedMesh | None:
     pos = 0
 
     def take(n: int) -> bytes:
@@ -3690,10 +3713,13 @@ def _parse_msh2_binary(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | N
         errors=errors,
         unsupported_data_sections=unsupported_data_sections,
         ghost_elem_count_override=ghost_count if has_ghosts else None,
+        split_partition_pid=split_partition_pid,
     )
 
 
-def _parse_msh3_ascii(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | None:
+def _parse_msh3_ascii(
+    data: bytes, ver_str: str, size_t: int, split_partition_pid: int | None = None,
+) -> ParsedMesh | None:
     lines = data.decode("utf-8", "replace").splitlines()
     phys_names: set[tuple[int, int, str]] = set()
     entity_phys: dict[tuple[int, int], tuple[int, ...]] = {}
@@ -3886,10 +3912,13 @@ def _parse_msh3_ascii(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | No
         entity_bnd_tags=entity_bnd_tags,
         elem_by_tag=elem_by_tag,
         ghost_records=ghost_records if has_ghosts else None,
+        split_partition_pid=split_partition_pid,
     )
 
 
-def _parse_msh3_binary(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | None:
+def _parse_msh3_binary(
+    data: bytes, ver_str: str, size_t: int, split_partition_pid: int | None = None,
+) -> ParsedMesh | None:
     """Parse binary MSH 3.x meshes (AUD-004, AUD-006)."""
     pos = 0
 
@@ -4108,6 +4137,7 @@ def _parse_msh3_binary(data: bytes, ver_str: str, size_t: int) -> ParsedMesh | N
         entity_bnd_tags=entity_bnd_tags,
         elem_by_tag=elem_by_tag,
         ghost_records=ghost_records if has_ghosts else None,
+        split_partition_pid=split_partition_pid,
     )
 
 
@@ -4189,7 +4219,7 @@ def _parse_msh1_ascii(data: bytes) -> ParsedMesh | None:
     )
 
 
-def _parse_msh(data: bytes) -> ParsedMesh | None:
+def _parse_msh(data: bytes, split_partition_pid: int | None = None) -> ParsedMesh | None:
     if data.lstrip().startswith(b"$NOD"):
         return _parse_msh1_ascii(data)
     m = re.match(rb"\$MeshFormat\r?\n(\d+(?:\.\d+)?) (\d+) (\d+)\r?\n", data)
@@ -4204,15 +4234,27 @@ def _parse_msh(data: bytes) -> ParsedMesh | None:
     if ver >= 4.1:
         if size_t not in (4, 8):
             return ParsedMesh(fmt_key=("msh", ver_str, is_bin, size_t), valid=False, errors=["invalid $MeshFormat data_size"])
-        return _parse_msh41_ascii(data, ver_str, size_t) if is_bin == 0 else _parse_msh41_binary(data, ver_str, size_t)
+        return (
+            _parse_msh41_ascii(data, ver_str, size_t, split_partition_pid=split_partition_pid)
+            if is_bin == 0
+            else _parse_msh41_binary(data, ver_str, size_t, split_partition_pid=split_partition_pid)
+        )
     if size_t != 8:
         return ParsedMesh(fmt_key=("msh", ver_str, is_bin, size_t), valid=False, errors=["invalid $MeshFormat data_size"])
     if 4.0 <= ver < 4.1:
-        return _parse_msh41_ascii(data, ver_str, size_t) if is_bin == 0 else None
+        return _parse_msh41_ascii(data, ver_str, size_t, split_partition_pid=split_partition_pid) if is_bin == 0 else None
     if 3.0 <= ver < 4.0:
-        return _parse_msh3_ascii(data, ver_str, size_t) if is_bin == 0 else _parse_msh3_binary(data, ver_str, size_t)
+        return (
+            _parse_msh3_ascii(data, ver_str, size_t, split_partition_pid=split_partition_pid)
+            if is_bin == 0
+            else _parse_msh3_binary(data, ver_str, size_t, split_partition_pid=split_partition_pid)
+        )
     if 2.0 <= ver < 3.0:
-        return _parse_msh2_ascii(data, ver_str, size_t) if is_bin == 0 else _parse_msh2_binary(data, ver_str, size_t)
+        return (
+            _parse_msh2_ascii(data, ver_str, size_t, split_partition_pid=split_partition_pid)
+            if is_bin == 0
+            else _parse_msh2_binary(data, ver_str, size_t, split_partition_pid=split_partition_pid)
+        )
     return None
 
 
@@ -6703,7 +6745,7 @@ def _convert_via_gmsh(path: Path, ext: str, data: bytes) -> ParsedMesh | None:
             os.lchown(td, _INSPECT_UID, _INSPECT_UID)
             os.lchown(in_dst, _INSPECT_UID, _INSPECT_UID)
             os.chmod(td, 0o700)
-        argv = [gmsh_bin, in_name, "-0", "-nopopup", "-format", "msh41", "-o", "out.msh"]
+        argv = [gmsh_bin, in_name, "-0", "-nopopup", "-string", "Mesh.SaveAll=1;", "-format", "msh41", "-o", "out.msh"]
         if os.path.isfile("/usr/bin/prlimit") and os.access("/usr/bin/prlimit", os.X_OK):
             argv = ["/usr/bin/prlimit", f"--fsize={_GMSH_CONVERT_MAX_BYTES}", "--core=0", "--", *argv]
         who = dict(user=_INSPECT_UID, group=_INSPECT_UID, extra_groups=[]) if is_root else {}
@@ -6720,6 +6762,20 @@ def _convert_via_gmsh(path: Path, ext: str, data: bytes) -> ParsedMesh | None:
         pm = _parse_msh(out_p.read_bytes())
         if pm is None:
             return None
+        # Clear MSH-synthetic $Entities/parametric fields that .cgns/.med/etc. do not preserve
+        # across ASLR-varying zone ordering during Gmsh conversion.
+        pm.has_entities = False
+        pm.entity_counts = None
+        pm.entity_points = {}
+        pm.entity_bounds = {}
+        pm.entity_bnd_tags = {}
+        pm.elem_ent_stats = {}
+        pm.has_parametric = False
+        pm.parametric_entities = set()
+        pm.parametric_dims = set()
+        pm.entity_node_blocks = set()
+        pm.param_entity_stats = {}
+        pm.param_entity_samples = {}
         pm.fmt_key = (ext.lstrip("."), magic_tag, 0, 0)
         return pm
     except (subprocess.SubprocessError, OSError, ValueError):
@@ -6728,7 +6784,7 @@ def _convert_via_gmsh(path: Path, ext: str, data: bytes) -> ParsedMesh | None:
         shutil.rmtree(td, ignore_errors=True)
 
 
-def parse_mesh(name: str, path: Path) -> ParsedMesh | None:
+def parse_mesh(name: str, path: Path, *, split_partition_pid: int | None = None) -> ParsedMesh | None:
     ext = Path(name).suffix.lower()
     if ext not in MESH_EQUIV_EXTS:
         return None
@@ -6736,7 +6792,7 @@ def parse_mesh(name: str, path: Path) -> ParsedMesh | None:
         return _parse_celum(path)
     data = path.read_bytes()
     if ext == ".msh":
-        return _parse_msh(data)
+        return _parse_msh(data, split_partition_pid=split_partition_pid)
     if ext == ".inp":
         return _parse_inp(data)
     if ext == ".unv":
@@ -6899,11 +6955,18 @@ def _points_near_geom(
     return True
 
 
-def mesh_equivalent(name: str, gold_path: Path, cand_path: Path) -> bool:
+def mesh_equivalent(
+    name: str,
+    gold_path: Path,
+    cand_path: Path,
+    *,
+    gold_split_pid: int | None = None,
+    cand_split_pid: int | None = None,
+) -> bool:
     """Return True iff `cand_path` is a valid, geometrically, topologically, physically,
     periodically, and partition-wise equivalent mesh to `gold_path`."""
-    g = parse_mesh(name, gold_path)
-    c = parse_mesh(name, cand_path)
+    g = parse_mesh(name, gold_path, split_partition_pid=gold_split_pid)
+    c = parse_mesh(name, cand_path, split_partition_pid=cand_split_pid)
     if g is None or c is None or not g.valid or not c.valid:
         return False
 
@@ -6914,14 +6977,14 @@ def mesh_equivalent(name: str, gold_path: Path, cand_path: Path) -> bool:
     # 1. Exact format, version, binary/ASCII, data_size, and per-entity parametric-coordinate parity (AUD-006)
     if g.fmt_key != c.fmt_key or g.has_parametric != c.has_parametric:
         return False
-    # Enforce explicit FirstNodeTag / FirstElementTag floor options when configured by the test case
+    # Enforce explicit FirstNodeTag / FirstElementTag exact start values when configured by the test case
     if Path(name).name == "v_ren_first_tags.msh":
         if (
             g.min_node_tag is not None
-            and (c.min_node_tag is None or c.min_node_tag < g.min_node_tag)
+            and (c.min_node_tag is None or c.min_node_tag != g.min_node_tag)
         ) or (
             g.min_elem_tag is not None
-            and (c.min_elem_tag is None or c.min_elem_tag < g.min_elem_tag)
+            and (c.min_elem_tag is None or c.min_elem_tag != g.min_elem_tag)
         ):
             return False
     if g.has_parametric:
@@ -7280,7 +7343,15 @@ def mesh_equivalent(name: str, gold_path: Path, cand_path: Path) -> bool:
             return False
 
     # 9. Partitioning invariants: exact count, ghost presence/counts, balance, and contiguity
-    if g.n_partitions != c.n_partitions or g.has_ghosts != c.has_ghosts:
+    is_split = gold_split_pid is not None and cand_split_pid is not None
+    if is_split:
+        if g.n_partitions <= 0 or c.n_partitions <= 0:
+            return False
+        if g.fmt_key[0] == "msh" and g.fmt_key[1].startswith("4") and g.n_partitions != c.n_partitions:
+            return False
+    elif g.n_partitions != c.n_partitions:
+        return False
+    if g.has_ghosts != c.has_ghosts:
         return False
     if g.has_ghosts and g.ghost_elem_count > 0:
         if c.ghost_elem_count == 0 or not _count_close(g.ghost_elem_count, c.ghost_elem_count):
@@ -7469,8 +7540,11 @@ def allows_mesh_equivalence(c: Path, comp_name: str, gold_log: Path | None = Non
         return False
 
     # Fixed-input I/O conversions stay strict; f_io cases that freshly generate meshes (e.g.
-    # med_highorder_readback) are eligible for semantic equivalence (coverage/AUD-02).
+    # med_highorder_readback) or reconstruct discrete partition topology (`Mesh.CreateTopologyMsh2 1`
+    # on partitioned MSH 2.2) are eligible for semantic equivalence (coverage/AUD-02).
     if fam == "f_io":
+        if _is_partitioning_case(cname, cmd) and re.search(r"Mesh\.CreateTopologyMsh2\s+1\b", cmd):
+            return True
         return _case_generates_mesh(c, cmd, gold_log)
 
     is_part = _is_partitioning_case(cname, cmd)
