@@ -2594,6 +2594,152 @@ def test_v50_all_img_fmts_render_equivalence_allowed(tmp_path):
         assert mesh_equiv.allows_mesh_render_equivalence(c_geo, f"out.{fmt}") is False, fmt
 
 
+def test_v51_suffixless_cli_formats_mesh_equivalence(tmp_path):
+    """cf_08ec979c52cd: suffix-less `-format <fmt> -o out_<fmt>` outputs in `f_geo/cli_formats`
+    enable mesh equivalence and parse cleanly for renumbered meshes while rejecting wrong formats."""
+    c_cli = tmp_path / "f_geo" / "cli_formats"
+    c_cli.mkdir(parents=True)
+    (c_cli / "cmd").write_text(
+        'for f in auto msh1 msh2 msh22 msh3 msh40 msh41 msh unv vtk stl off obj; do '
+        '$GMSH t1.geo -2 -format $f -nopopup -o out_$f > /dev/null 2>&1; done\n'
+    )
+    for out_name in ("out_msh41", "out_msh22", "out_auto", "out_vtk", "out_stl", "out_off"):
+        assert mesh_equiv.allows_mesh_equivalence(c_cli, out_name) is True, out_name
+    assert mesh_equiv.allows_mesh_equivalence(c_cli, "notes") is False
+
+    msh_gold = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Entities\n0 0 1 0\n1 0 0 0 1 1 0 0 0\n$EndEntities\n"
+        "$Nodes\n1 4 1 4\n2 1 0 4\n1\n2\n3\n4\n"
+        "0 0 0\n1 0 0\n1 1 0\n0 1 0\n$EndNodes\n"
+        "$Elements\n1 2 1 2\n2 1 2 2\n1 1 2 3\n2 1 3 4\n$EndElements\n"
+    )
+    msh_renum = (
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n"
+        "$Entities\n0 0 1 0\n1 0 0 0 1 1 0 0 0\n$EndEntities\n"
+        "$Nodes\n1 4 101 104\n2 1 0 4\n101\n102\n103\n104\n"
+        "0 0 0\n1 0 0\n1 1 0\n0 1 0\n$EndNodes\n"
+        "$Elements\n1 2 501 502\n2 1 2 2\n501 101 102 104\n502 102 103 104\n$EndElements\n"
+    )
+    p_gold = tmp_path / "out_msh41_g"
+    p_renum = tmp_path / "out_msh41_c"
+    p_bad = tmp_path / "out_msh41_bad"
+    p_gold.write_text(msh_gold)
+    p_renum.write_text(msh_renum)
+    p_bad.write_text("not a mesh\n")
+
+    pm = mesh_equiv.parse_mesh("out_msh41", p_gold)
+    assert pm is not None and pm.valid and pm.fmt_key == ("msh", "4.1", 0, 8)
+    assert mesh_equiv.mesh_equivalent("out_msh41", p_gold, p_renum) is True
+    assert mesh_equiv.mesh_equivalent("out_msh41", p_gold, p_bad) is False
+
+
+def test_v51_numeric_jac_tag_and_count_invariant(tmp_path):
+    """cf_aafff16e88a9: `jac.py` (and sibling numeric scripts) produce identical stdout when
+    element/node tags are shifted and element count varies, while still flagging bad Jacobians."""
+    import os
+    import subprocess
+    import sys
+
+    root = Path(__file__).resolve().parents[1]
+    src_h = root / "scripts/harvest/features/numeric"
+    dst_h = root / "tests/verifier/harvest/features/numeric"
+    for case_dir, fn in [
+        ("jac_tri_o3", "jac.py"),
+        ("amq_tri_o2", "amq.py"),
+        ("basis_tri_h1_o2", "basis.py"),
+        ("intpts_tri", "intpts.py"),
+        ("api_periodic_o1", "api_periodic.py"),
+        ("capi_prealloc", "capi_prealloc.py"),
+    ]:
+        assert (src_h / case_dir / fn).read_bytes() == (dst_h / case_dir / fn).read_bytes()
+
+    mock_dir = tmp_path / "mock_gmsh"
+    mock_dir.mkdir()
+    (mock_dir / "gmsh.py").write_text(
+        "import os\n"
+        "SHIFT = int(os.environ.get('TAG_SHIFT', '0'))\n"
+        "NEL = int(os.environ.get('N_ELEMS', '4'))\n"
+        "BAD_JAC = os.environ.get('BAD_JAC', '0') == '1'\n"
+        "def initialize(argv=None): pass\n"
+        "def finalize(): pass\n"
+        "def clear(): pass\n"
+        "class option:\n"
+        "    @staticmethod\n"
+        "    def setNumber(k, v): pass\n"
+        "class _Occ:\n"
+        "    def addDisk(self, *a, **k): return 1\n"
+        "    def synchronize(self): pass\n"
+        "class _Mesh:\n"
+        "    def generate(self, d): pass\n"
+        "    def setOrder(self, o): pass\n"
+        "    def getElementType(self, name, order, inc=False): return 21\n"
+        "    def getElementProperties(self, et): return ('Triangle 10', 2, 3, 10, [0.0]*20, 3)\n"
+        "    def getElementsByType(self, et, tag=-1):\n"
+        "        tags = [SHIFT + i + 1 for i in range(NEL)]\n"
+        "        ntags = [SHIFT + 100 + (k % 12) + 1 for k in range(NEL * 10)]\n"
+        "        return tags, ntags\n"
+        "    def getNodes(self):\n"
+        "        nt = [SHIFT + 100 + i + 1 for i in range(12)]\n"
+        "        return nt, [0.0]*(3*len(nt)), []\n"
+        "    def getIntegrationPoints(self, et, rule): return [0.1, 0.2, 0.0, 0.3, 0.4, 0.0], [0.5, 0.5]\n"
+        "    def getJacobians(self, et, ip, tag=-1, task=0, numTasks=1):\n"
+        "        if not ip: return [], [], []\n"
+        "        n_q = len(ip)//3\n"
+        "        cnt = (NEL // 2) if numTasks == 2 and task == 0 else (NEL - NEL // 2 if numTasks == 2 else NEL)\n"
+        "        return [1.0]*(9*cnt*n_q), [0.5]*(cnt*n_q), [0.1]*(3*cnt*n_q)\n"
+        "    def getJacobian(self, e, ip):\n"
+        "        if e == 999999: raise RuntimeError('Element 999999 does not exist')\n"
+        "        if not ip: return [], [], []\n"
+        "        n_q = len(ip)//3\n"
+        "        det = [9.9]*n_q if BAD_JAC else [0.5]*n_q\n"
+        "        return [1.0]*(9*n_q), det, [0.1]*(3*n_q)\n"
+        "    def getElementQualities(self, tags, q='minSICN', task=0, numTasks=1):\n"
+        "        if q == 'Foo': raise RuntimeError('Unknown quality')\n"
+        "        if numTasks == 0: raise RuntimeError('Bad numTasks')\n"
+        "        if 999999 in tags: raise RuntimeError('Bad tag')\n"
+        "        n = len(tags)\n"
+        "        cnt = (n // 2) if numTasks == 2 and task == 0 else (n - n // 2 if numTasks == 2 else n)\n"
+        "        return [0.8]*cnt\n"
+        "    def getBarycenters(self, et, tag=-1, fast=False, primary=True): return [0.2, 0.3, 0.0]*NEL\n"
+        "    def getLocalCoordinatesInElement(self, e, x, y, z):\n"
+        "        if e == 999999: raise RuntimeError('Bad element')\n"
+        "        return 0.25, 0.25, 0.0\n"
+        "    def getElementByCoordinates(self, x, y, z, dim=-1, strict=False):\n"
+        "        if x > 10: raise RuntimeError('Not found')\n"
+        "        return SHIFT + 1, 21, [SHIFT + 101], 0.25, 0.25, 0.0\n"
+        "    def getElementsByCoordinates(self, x, y, z, dim=-1, strict=False):\n"
+        "        return [] if x > 10 else [SHIFT + 1]\n"
+        "    def getElementEdgeNodes(self, et, tag=-1, primary=False): return [SHIFT + 101, SHIFT + 102]*NEL\n"
+        "    def getElementFaceNodes(self, et, nf, tag=-1, primary=False): return [SHIFT + 101]*3*NEL\n"
+        "    def getNodesByElementType(self, et, tag=-1, param=True):\n"
+        "        nt = [SHIFT + 101]*10*NEL\n"
+        "        return nt, [0.0]*3*len(nt), ([0.0]*2*len(nt) if param else [])\n"
+        "    def getBasisFunctions(self, et, ip, fs): return 1, [0.5, 0.5], 0\n"
+        "class model:\n"
+        "    occ = _Occ()\n"
+        "    mesh = _Mesh()\n"
+        "    @staticmethod\n"
+        "    def add(name): pass\n"
+        "    @staticmethod\n"
+        "    def getEntities(dim=-1): return [(2, 1)]\n"
+    )
+    script = dst_h / "jac_tri_o3/jac.py"
+    base_env = {**os.environ, "PYTHONPATH": f"{mock_dir}:{script.parent}"}
+    r1 = subprocess.run([sys.executable, str(script), "tri", "3"], env={**base_env, "TAG_SHIFT": "0", "N_ELEMS": "4"},
+                        capture_output=True, text=True, timeout=15)
+    r2 = subprocess.run([sys.executable, str(script), "tri", "3"], env={**base_env, "TAG_SHIFT": "5000", "N_ELEMS": "7"},
+                        capture_output=True, text=True, timeout=15)
+    r_bad = subprocess.run([sys.executable, str(script), "tri", "3"],
+                           env={**base_env, "TAG_SHIFT": "0", "N_ELEMS": "4", "BAD_JAC": "1"},
+                           capture_output=True, text=True, timeout=15)
+    assert r1.returncode == 0 and r2.returncode == 0, (r1.stderr, r2.stderr)
+    assert ": FAIL" not in r1.stdout, r1.stdout
+    assert r1.stdout == r2.stdout
+    assert "jacobian #0: FAIL" in r_bad.stdout
+
+
+
 
 
 

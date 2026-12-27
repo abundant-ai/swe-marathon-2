@@ -329,8 +329,70 @@ _GMSH_CONVERT_TIMEOUT = 60
 _HDF5_MAGIC = b"\x89HDF\r\n\x1a\n"
 _ADF_MAGIC = b"ADF "
 _GMSH_CONVERT_EXTS = frozenset({".med", ".cgns", ".p3d", ".diff", ".ir3", ".mail", ".dat"})
+_FORMAT_TO_EXT: dict[str, str] = {
+    "auto": ".msh", "msh": ".msh", "msh1": ".msh", "msh2": ".msh", "msh22": ".msh",
+    "msh3": ".msh", "msh4": ".msh", "msh40": ".msh", "msh41": ".msh",
+    "unv": ".unv", "vtk": ".vtk", "wrl": ".wrl", "mail": ".mail", "stl": ".stl",
+    "p3d": ".p3d", "mesh": ".mesh", "bdf": ".bdf", "cgns": ".cgns", "med": ".med",
+    "diff": ".diff", "ir3": ".ir3", "inp": ".inp", "ply2": ".ply2", "celum": ".celum",
+    "su2": ".su2", "x3d": ".x3d", "dat": ".dat", "neu": ".neu", "m": ".m",
+    "key": ".key", "off": ".off", "rad": ".rad", "obj": ".obj", "tochnog": ".tochnog",
+    "vtu": ".vtu", "pvtu": ".pvtu", "matlab": ".matlab",
+}
+_FMT_OUT_RX = re.compile(r"-format\s+([A-Za-z0-9_]+)\b.*?-o\s+([^\s;|&]+)")
 _FLOAT_TOKEN_RX = re.compile(r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?")
 _INT_TOKEN_RX = re.compile(r"[-+]?\d+")
+
+
+def _infer_mesh_ext(name: str, path: Path | None = None, cmd: str = "") -> str:
+    """Resolve the effective mesh extension for `name`, supporting suffix-less `-format <fmt> -o <name>`
+    outputs such as `cli_formats`'s `out_msh41`, `out_vtk`, etc. (cf_08ec979c52cd)."""
+    ext = Path(name).suffix.lower()
+    if ext:
+        return ext
+    base = Path(name).name
+    if cmd:
+        for m in _FMT_OUT_RX.finditer(cmd):
+            fmt_tok, out_tok = m.group(1).lower(), Path(m.group(2).strip("'\"")).name
+            if out_tok == base and fmt_tok in _FORMAT_TO_EXT:
+                return _FORMAT_TO_EXT[fmt_tok]
+    if base.startswith("out_"):
+        fmt_tok = base[4:].lower()
+        if fmt_tok in _FORMAT_TO_EXT:
+            return _FORMAT_TO_EXT[fmt_tok]
+    if path is not None and path.is_file():
+        try:
+            head = path.read_bytes()[:256]
+        except OSError:
+            return ""
+        hs = head.lstrip()
+        if hs.startswith((b"$MeshFormat", b"$NOD")):
+            return ".msh"
+        if hs.startswith(b"# vtk DataFile"):
+            return ".vtk"
+        if hs.startswith(b"NDIME="):
+            return ".su2"
+        if hs.startswith(b"OFF\n") or hs.startswith(b"OFF\r\n"):
+            return ".off"
+        if hs.startswith(b"MeshVersionFormatted"):
+            return ".mesh"
+        if hs.startswith(b"#VRML"):
+            return ".wrl"
+        if hs.startswith(b"<X3D") or b"<X3D" in hs[:128]:
+            return ".x3d"
+        if hs.startswith(b"*KEYWORD"):
+            return ".key"
+        if hs.startswith(b"#RADIOSS"):
+            return ".rad"
+        if hs.startswith(b"CONTROL_INFO"):
+            return ".neu"
+        if hs.startswith((b"*HEADING", b"*Heading", b"*NODE", b"*Node")):
+            return ".inp"
+        if hs.startswith((b"BEGIN BULK", b"GRID ", b"GRID*")):
+            return ".bdf"
+        if hs.startswith(b"solid ") or hs.startswith(b"solid\n"):
+            return ".stl"
+    return ""
 
 
 def _solver_to_msh_nodes(fmt: str, mtype: int, ns: list[int]) -> list[int]:
@@ -7108,7 +7170,7 @@ def _convert_via_gmsh(path: Path, ext: str, data: bytes) -> ParsedMesh | None:
 
 
 def parse_mesh(name: str, path: Path, *, split_partition_pid: int | None = None) -> ParsedMesh | None:
-    ext = Path(name).suffix.lower()
+    ext = _infer_mesh_ext(name, path=path)
     if ext not in MESH_EQUIV_EXTS:
         return None
     if ext in (".celum", ".celum_f", ".celum_s"):
@@ -7918,8 +7980,6 @@ def allows_mesh_equivalence(c: Path, comp_name: str, gold_log: Path | None = Non
     Fixed-input read/write conversions, deterministic geometry, structured transfinite grids,
     renumbering tests, and non-mesh artifacts always return False (strict comparison only).
     """
-    if Path(comp_name).suffix.lower() not in MESH_EQUIV_EXTS:
-        return False
     fam = c.parent.name
     cname = c.name
     cl = cname.lower()
@@ -7930,6 +7990,8 @@ def allows_mesh_equivalence(c: Path, comp_name: str, gold_log: Path | None = Non
             cmd = cmd_p.read_text(encoding="utf-8", errors="replace")
         except OSError:
             cmd = ""
+    if _infer_mesh_ext(comp_name, cmd=cmd) not in MESH_EQUIV_EXTS:
+        return False
 
     # Fresh unstructured meshing option tests (`f_mesh__ren_options`) allow independent meshing
     # while enforcing FirstNodeTag/FirstElementTag floors in mesh_equivalent.

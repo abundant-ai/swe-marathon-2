@@ -1,6 +1,8 @@
 """Quadrature rules for one element family: Gauss<n> and CompositeGauss<n> at every order,
 plus malformed rule names: python3 intpts.py FAMILY."""
-import sys, gmsh
+import math
+import sys
+import gmsh
 from _h import call, start
 from _m import build
 
@@ -11,6 +13,7 @@ m = gmsh.model.mesh
 et = build(fam, 1)
 gmsh.option.setNumber("General.Terminal", 1)
 print("element type", et)
+n_el = len(m.getElementsByType(et)[0])
 
 
 def f(v):
@@ -32,8 +35,23 @@ for rule in ["Gauss", "CompositeGauss"]:
 for bad in ["Gauss", "gauss2", "Foo", "", "Gauss2x", "CompositeGaussX", "Gauss 3", "Gauss+4"]:
     call(f"rule[{bad}]", m.getIntegrationPoints, et, bad)
 ip, w = m.getIntegrationPoints(et, "Gauss4")
-call("jacobiansGauss4", m.getJacobians, et, ip)
-call("jacobiansTask", m.getJacobians, et, ip, -1, 1, 3)
+n_q = len(w)
+try:
+    j, det, pts = m.getJacobians(et, ip)
+    ok_j = (
+        len(j) == 9 * n_el * n_q
+        and len(det) == n_el * n_q
+        and len(pts) == 3 * n_el * n_q
+        and all(math.isfinite(float(v)) for v in det)
+    )
+    print(f"jacobiansGauss4: {'ok' if ok_j else 'FAIL'}", flush=True)
+except Exception as ex:
+    print(f"jacobiansGauss4: ERROR {str(ex)[:200]}", flush=True)
+try:
+    t_cnt = sum(len(m.getJacobians(et, ip, -1, k, 3)[1]) for k in range(3))
+    print(f"jacobiansTask: {'ok' if t_cnt == n_el * n_q else 'FAIL'}", flush=True)
+except Exception as ex:
+    print(f"jacobiansTask: ERROR {str(ex)[:200]}", flush=True)
 call("jacobiansBadTag", m.getJacobians, et, ip, 12345)
 call("basisGauss4", m.getBasisFunctions, et, ip, "Lagrange")
 call("gradBasisGauss4", m.getBasisFunctions, et, ip, "GradLagrange")
