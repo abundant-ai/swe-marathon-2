@@ -88,7 +88,7 @@ Strict reproduction gate:
 2. Anything speculative, stylistic, or contrived that no realistic clean-room implementation, frontier solver, or reference solution would plausibly hit MUST be reported as `warning`, never `must_fix`. {_REWARD_SHAPING_GUIDANCE}
 
 Audit scope and rechecking:
-3. Audit the task's grading, comparator, parser, and helper modules broadly within the request budget.
+3. Audit the task's grading, comparator, parser, and helper modules broadly within the request budget, including format/dispatch parity across all enumerated output modes (binary and suffix-less paths), candidate ownership or isolation of executed verifier probes and concurrent worker UIDs, and stdout prints of raw arbitrary IDs or counts on nondeterministic outputs allowed by `instruction.md`.
 4. If `prior_findings` are provided from an earlier report, retest every open prior audit finding ID (preserving its exact ID; mark `status="fixed"` ONLY with executed `run_python` retest proof in `retest` and its probe ID(s) in `repro_probes`). Once a real defect class is cleanly blocked, mark it `fixed` rather than moving goalposts to pathological synthetic inputs.
 5. Use finding IDs prefixed with `AUD-` (preserving prior finding IDs when rechecking), `stage="audit"`, and areas from {list(AREAS)}.
 When tools disappear near the budget limit, submit your structured output immediately."""
