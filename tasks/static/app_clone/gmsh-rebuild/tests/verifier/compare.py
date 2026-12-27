@@ -1719,15 +1719,431 @@ def _same_svg_mesh_render(pa: Path, pb: Path, gzipped: bool = False) -> bool:
     return True
 
 
+def _infer_raw_yuv420_dims(y_plane: bytes, n_pix: int) -> tuple[int, int] | None:
+    """Infer even (w, h) dimensions for headerless Gmsh planar YUV 4:2:0 (`gl2yuv.cpp`)
+    from vertical luminance smoothness across candidate even factorizations of `n_pix`."""
+    if n_pix < 16:
+        return None
+    cands: list[tuple[int, int]] = []
+    limit = int(n_pix ** 0.5)
+    for d in range(2, limit + 1, 2):
+        if n_pix % d != 0:
+            continue
+        q = n_pix // d
+        if q % 2 != 0:
+            continue
+        for w, h in ((q, d), (d, q)) if q != d else ((d, q),):
+            if w >= 4 and h >= 4 and 0.25 <= (w / h) <= 4.0:
+                cands.append((w, h))
+    if not cands:
+        return None
+    if len(cands) == 1:
+        return cands[0]
+    best: tuple[float, float, int, int] | None = None
+    for w, h in cands:
+        row_step = max(1, (h - 1) // 24)
+        col_step = max(1, w // 32)
+        diff_sum = 0
+        samples = 0
+        for y in range(0, h - 1, row_step):
+            off0 = y * w
+            off1 = off0 + w
+            for x in range(0, w, col_step):
+                diff_sum += abs(y_plane[off0 + x] - y_plane[off1 + x])
+                samples += 1
+        score = diff_sum / max(1, samples)
+        aspect_pen = abs((w / h) - 1.25)
+        key = (score, aspect_pen, -w, -h)
+        if best is None or key < best:
+            best = key
+    assert best is not None
+    return -best[2], -best[3]
+
+
+def _decode_yuv_to_rgba(
+    data: bytes, dims: tuple[int, int] | None = None,
+) -> tuple[bytes, int, int, bytes] | None:
+    """Decode raw Gmsh planar YUV 4:2:0 (`gl2yuv.cpp`) or single-frame YUV4MPEG2 to 8-bit RGBA.
+    Returns `(rgba_bytes, w, h, header_sig)` or None if malformed."""
+    if not data:
+        return None
+    header_sig = b""
+    subsampling = "420"
+    payload = data
+    w: int | None = None
+    h: int | None = None
+    if data.startswith(b"YUV4MPEG2"):
+        nl = data.find(b"\n")
+        if nl < 0:
+            return None
+        hdr = data[:nl]
+        header_sig = hdr
+        for tok in hdr.split()[1:]:
+            if tok.startswith(b"W") and tok[1:].isdigit():
+                w = int(tok[1:])
+            elif tok.startswith(b"H") and tok[1:].isdigit():
+                h = int(tok[1:])
+            elif tok.startswith(b"C"):
+                cs = tok[1:].decode("ascii", "replace")
+                if cs.startswith("444"):
+                    subsampling = "444"
+                elif cs.startswith("422"):
+                    subsampling = "422"
+                elif cs.startswith("420"):
+                    subsampling = "420"
+                else:
+                    return None
+        if w is None or h is None or w <= 0 or h <= 0:
+            return None
+        frame_nl = data.find(b"\n", nl + 1)
+        if frame_nl < 0 or not data[nl + 1:frame_nl].startswith(b"FRAME"):
+            return None
+        payload = data[frame_nl + 1:]
+    else:
+        if len(data) % 6 != 0:
+            return None
+        n_pix = (len(data) * 2) // 3
+        if dims is not None:
+            w, h = dims
+            if w <= 0 or h <= 0 or w * h != n_pix or (w % 2) or (h % 2):
+                return None
+        else:
+            inferred = _infer_raw_yuv420_dims(data[:n_pix], n_pix)
+            if inferred is None:
+                return None
+            w, h = inferred
+
+    if subsampling == "420":
+        if (w % 2) or (h % 2):
+            return None
+        cw, ch = w // 2, h // 2
+    elif subsampling == "422":
+        if w % 2:
+            return None
+        cw, ch = w // 2, h
+    else:
+        cw, ch = w, h
+
+    y_len = w * h
+    c_len = cw * ch
+    if len(payload) != y_len + 2 * c_len:
+        return None
+    y_buf = payload[:y_len]
+    u_buf = payload[y_len:y_len + c_len]
+    v_buf = payload[y_len + c_len:]
+
+    try:
+        import numpy as np
+        y_arr = np.frombuffer(y_buf, dtype=np.uint8).reshape(h, w).astype(np.float32)
+        u_arr = np.frombuffer(u_buf, dtype=np.uint8).reshape(ch, cw).astype(np.float32) - 128.0
+        v_arr = np.frombuffer(v_buf, dtype=np.uint8).reshape(ch, cw).astype(np.float32) - 128.0
+        if ch != h:
+            u_arr = np.repeat(u_arr, 2, axis=0)
+            v_arr = np.repeat(v_arr, 2, axis=0)
+        if cw != w:
+            u_arr = np.repeat(u_arr, 2, axis=1)
+            v_arr = np.repeat(v_arr, 2, axis=1)
+        r = np.clip(np.rint(y_arr + 1.402 * v_arr), 0, 255).astype(np.uint8)
+        g = np.clip(np.rint(y_arr - 0.344136 * u_arr - 0.714136 * v_arr), 0, 255).astype(np.uint8)
+        b = np.clip(np.rint(y_arr + 1.772 * u_arr), 0, 255).astype(np.uint8)
+        rgba = np.empty((h, w, 4), dtype=np.uint8)
+        rgba[:, :, 0] = r
+        rgba[:, :, 1] = g
+        rgba[:, :, 2] = b
+        rgba[:, :, 3] = 255
+        return rgba.tobytes(), w, h, header_sig
+    except ImportError:
+        out = bytearray(w * h * 4)
+        for row in range(h):
+            crow = row // 2 if ch != h else row
+            y_off = row * w
+            c_off = crow * cw
+            o_off = row * w * 4
+            for col in range(w):
+                ccol = col // 2 if cw != w else col
+                yv = y_buf[y_off + col]
+                uv = u_buf[c_off + ccol] - 128
+                vv = v_buf[c_off + ccol] - 128
+                r_i = int(round(yv + 1.402 * vv))
+                g_i = int(round(yv - 0.344136 * uv - 0.714136 * vv))
+                b_i = int(round(yv + 1.772 * uv))
+                p = o_off + col * 4
+                out[p] = 0 if r_i < 0 else (255 if r_i > 255 else r_i)
+                out[p + 1] = 0 if g_i < 0 else (255 if g_i > 255 else g_i)
+                out[p + 2] = 0 if b_i < 0 else (255 if b_i > 255 else b_i)
+                out[p + 3] = 255
+        return bytes(out), w, h, header_sig
+
+
+def _same_yuv_mesh_render(pa: Path, pb: Path) -> bool:
+    """Mesh-aware YUV / YUV4MPEG2 render comparison: enforces identical byte size and Y4M header
+    (if present), decodes BT.601 planar YUV to RGBA, and delegates to `_compare_rgba_mesh_render`."""
+    a, b = pa.read_bytes(), pb.read_bytes()
+    if same_yuv(a, b):
+        return True
+    if not a or len(a) != len(b):
+        return False
+    if a.startswith(b"YUV4MPEG2") != b.startswith(b"YUV4MPEG2"):
+        return False
+    dec_a = _decode_yuv_to_rgba(a)
+    if dec_a is None:
+        return False
+    raw_a, w, h, hdr_a = dec_a
+    dec_b = _decode_yuv_to_rgba(b, dims=(w, h))
+    if dec_b is None:
+        return False
+    raw_b, wb, hb, hdr_b = dec_b
+    if w != wb or h != hb or hdr_a != hdr_b:
+        return False
+    return _compare_rgba_mesh_render(raw_a, raw_b, w, h, None)
+
+
+def _same_ps_mesh_render(pa: Path, pb: Path, ext: str) -> bool:
+    """Mesh-aware EPS / PS / EPSZ vector render comparison: validates gzip (for .epsz) and
+    PostScript magic (`%!PS`), renders both via Ghostscript as INSPECT_UID, and compares pages
+    with `_compare_rgba_mesh_render`."""
+    ba, bb = pa.read_bytes(), pb.read_bytes()
+    if ext == ".epsz":
+        ba_u, bb_u = _gunzip(ba), _gunzip(bb)
+        if ba_u is None or bb_u is None:
+            return False
+        ba, bb = ba_u, bb_u
+    if not (ba.lstrip().startswith(b"%!PS") and bb.lstrip().startswith(b"%!PS")):
+        return False
+    is_eps = ext in (".eps", ".epsz")
+    fname = "f.eps" if is_eps else "f.ps"
+    try:
+        with _Box({}) as box:
+            for d, content in (("a", ba), ("b", bb)):
+                ddir = Path(box.td) / d
+                ddir.mkdir(parents=True, exist_ok=True)
+                fp = ddir / fname
+                fp.write_bytes(content)
+                if box.root:
+                    os.chown(ddir, INSPECT_UID, INSPECT_UID)
+                    os.chown(fp, INSPECT_UID, INSPECT_UID)
+            pages = []
+            gs_cmd = ["gs", "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE"]
+            if is_eps:
+                gs_cmd.append("-dEPSCrop")
+            gs_cmd.extend(["-sDEVICE=png16m", "-r72", "-sOutputFile=p-%03d.png", fname])
+            for d in ("a", "b"):
+                box.run(gs_cmd, cwd=os.path.join(box.td, d), check=True)
+                pages.append(sorted(x for x in os.listdir(os.path.join(box.td, d)) if x.startswith("p-")))
+            if not pages[0] or pages[0] != pages[1]:
+                return False
+            for pg in pages[0]:
+                la = box.run(["identify", "-format", "%w %h\n", f"a/{pg}"], text=True, check=True).stdout.strip().split()
+                lb = box.run(["identify", "-format", "%w %h\n", f"b/{pg}"], text=True, check=True).stdout.strip().split()
+                if len(la) != 2 or la != lb:
+                    return False
+                w, h = int(la[0]), int(la[1])
+                box.run(["convert", f"a/{pg}", "-depth", "8", "rgba:a.rgba"], check=True)
+                box.run(["convert", f"b/{pg}", "-depth", "8", "rgba:b.rgba"], check=True)
+                raw_a = (Path(box.td) / "a.rgba").read_bytes()
+                raw_b = (Path(box.td) / "b.rgba").read_bytes()
+                if not _compare_rgba_mesh_render(raw_a, raw_b, w, h, None):
+                    return False
+            return True
+    except (subprocess.SubprocessError, OSError, ValueError, IndexError):
+        return False
+
+
+_PGF_COLOR_RX = re.compile(
+    r"\\definecolor\{([^}]+)\}\{rgb\}\{\s*([-+]?\d*\.?\d+)\s*,\s*([-+]?\d*\.?\d+)\s*,\s*([-+]?\d*\.?\d+)\s*\}"
+)
+_PGF_PT_RX = re.compile(r"\\pgfpoint\{\s*([-+]?\d*\.?\d+)pt\s*\}\{\s*([-+]?\d*\.?\d+)pt\s*\}")
+_PGF_TEXT_RX = re.compile(r"\\pgftext(?:\[[^\]]*\])?\{(.*)\}")
+
+
+def _parse_pgf_scene_signature(data: bytes) -> dict | None:
+    """Parse a GL2PS PGF vector render (`\\begin{pgfpicture}...\\end{pgfpicture}`) into a
+    geometric + color + label scene signature analogous to `_parse_svg_scene_signature`."""
+    try:
+        text = data.decode("utf-8", "replace")
+    except Exception:
+        return None
+    if "\\begin{pgfpicture}" not in text or "\\end{pgfpicture}" not in text:
+        return None
+    cur_rgb = (0, 0, 0)
+    bg_rgb = (255, 255, 255)
+    canvas_bb: tuple[float, float, float, float] | None = None
+    texts: list[tuple[str, tuple[int, int, int]]] = []
+    prims: list[tuple[list[tuple[float, float]], tuple[int, int, int]]] = []
+    cur_pts: list[tuple[float, float]] = []
+
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith("%"):
+            continue
+        cm = _PGF_COLOR_RX.search(s)
+        if cm:
+            r = max(0, min(255, int(round(float(cm.group(2)) * 255.0))))
+            g = max(0, min(255, int(round(float(cm.group(3)) * 255.0))))
+            b = max(0, min(255, int(round(float(cm.group(4)) * 255.0))))
+            cur_rgb = (r, g, b)
+            continue
+        if "\\pgfpathrectanglecorners" in s:
+            pts = [(float(m.group(1)), float(m.group(2))) for m in _PGF_PT_RX.finditer(s)]
+            if len(pts) >= 2:
+                x0, x1 = min(pts[0][0], pts[1][0]), max(pts[0][0], pts[1][0])
+                y0, y1 = min(pts[0][1], pts[1][1]), max(pts[0][1], pts[1][1])
+                if canvas_bb is None:
+                    canvas_bb = (x0, y0, x1, y1)
+                    bg_rgb = cur_rgb
+                else:
+                    cur_pts.extend(pts)
+            continue
+        tm = _PGF_TEXT_RX.search(s)
+        if tm:
+            lbl = tm.group(1).strip()
+            if lbl:
+                texts.append((lbl, cur_rgb))
+            continue
+        pts = [(float(m.group(1)), float(m.group(2))) for m in _PGF_PT_RX.finditer(s)]
+        if pts:
+            cur_pts.extend(pts)
+        if "\\pgfusepath" in s:
+            if cur_pts:
+                prims.append((cur_pts, cur_rgb))
+                cur_pts = []
+    if cur_pts:
+        prims.append((cur_pts, cur_rgb))
+
+    def _visible_vs_bg(rgb: tuple[int, int, int]) -> bool:
+        return max(abs(rgb[0] - bg_rgb[0]), abs(rgb[1] - bg_rgb[1]), abs(rgb[2] - bg_rgb[2])) > 10
+
+    vis_texts = sorted(t for t, rgb in texts if _visible_vs_bg(rgb))
+    vis_prims = [(pts, rgb) for pts, rgb in prims if _visible_vs_bg(rgb)]
+    if not vis_prims:
+        return None
+    all_pts = [p for pts, _ in vis_prims for p in pts]
+    xmin = min(x for x, _ in all_pts)
+    xmax = max(x for x, _ in all_pts)
+    ymin = min(y for _, y in all_pts)
+    ymax = max(y for _, y in all_pts)
+    if canvas_bb is not None:
+        vx0, vy0, vx1, vy1 = canvas_bb
+    else:
+        vx0, vy0, vx1, vy1 = xmin, ymin, xmax, ymax
+    vw = max(1e-6, vx1 - vx0)
+    vh = max(1e-6, vy1 - vy0)
+
+    grid = 16
+    occ: set[tuple[int, int]] = set()
+    cell_rgb: dict[tuple[int, int], list[float]] = {}
+    color_weights: dict[tuple[int, int, int], float] = {}
+    total_cw = 0.0
+    for pts, rgb in vis_prims:
+        perim = 1.0
+        if len(pts) >= 2:
+            perim = max(
+                1.0,
+                sum(((pts[k + 1][0] - pts[k][0]) ** 2 + (pts[k + 1][1] - pts[k][1]) ** 2) ** 0.5 for k in range(len(pts) - 1)),
+            )
+        color_weights[rgb] = color_weights.get(rgb, 0.0) + perim
+        total_cw += perim
+        per_pt_w = perim / len(pts)
+        for x, y in pts:
+            gx = min(grid - 1, max(0, int(((x - vx0) / vw) * grid)))
+            gy = min(grid - 1, max(0, int(((y - vy0) / vh) * grid)))
+            cell = (gx, gy)
+            occ.add(cell)
+            acc = cell_rgb.get(cell)
+            if acc is None:
+                cell_rgb[cell] = [rgb[0] * per_pt_w, rgb[1] * per_pt_w, rgb[2] * per_pt_w, per_pt_w]
+            else:
+                acc[0] += rgb[0] * per_pt_w
+                acc[1] += rgb[1] * per_pt_w
+                acc[2] += rgb[2] * per_pt_w
+                acc[3] += per_pt_w
+
+    mean_rgb = (
+        sum(rgb[0] * w for rgb, w in color_weights.items()) / total_cw,
+        sum(rgb[1] * w for rgb, w in color_weights.items()) / total_cw,
+        sum(rgb[2] * w for rgb, w in color_weights.items()) / total_cw,
+    )
+    major_colors = [rgb for rgb, w in color_weights.items() if (w / total_cw) >= 0.05]
+    return {
+        "canvas": (round(vx0, 3), round(vy0, 3), round(vw, 3), round(vh, 3)),
+        "bg_rgb": bg_rgb,
+        "texts": vis_texts,
+        "bbox": (xmin, ymin, xmax, ymax),
+        "occ": occ,
+        "cell_rgb": {c: (a[0] / a[3], a[1] / a[3], a[2] / a[3]) for c, a in cell_rgb.items()},
+        "mean_rgb": mean_rgb,
+        "colors": set(color_weights.keys()),
+        "major_colors": major_colors,
+    }
+
+
+def _same_pgf_mesh_render(pa: Path, pb: Path) -> bool:
+    sa = _parse_pgf_scene_signature(pa.read_bytes())
+    sb = _parse_pgf_scene_signature(pb.read_bytes())
+    if sa is None or sb is None:
+        return False
+    if sa["canvas"] != sb["canvas"]:
+        return False
+    if max(abs(sa["bg_rgb"][i] - sb["bg_rgb"][i]) for i in range(3)) > 15:
+        return False
+    if sa["texts"] != sb["texts"]:
+        return False
+    vw, vh = sa["canvas"][2], sa["canvas"][3]
+    tol_x, tol_y = max(2.0, 0.03 * vw), max(2.0, 0.03 * vh)
+    ba_bb, bb_bb = sa["bbox"], sb["bbox"]
+    if (
+        abs(ba_bb[0] - bb_bb[0]) > tol_x
+        or abs(ba_bb[2] - bb_bb[2]) > tol_x
+        or abs(ba_bb[1] - bb_bb[1]) > tol_y
+        or abs(ba_bb[3] - bb_bb[3]) > tol_y
+    ):
+        return False
+    union = sa["occ"] | sb["occ"]
+    if not union:
+        return False
+    inter = sa["occ"] & sb["occ"]
+    if (len(inter) / len(union)) < 0.70:
+        return False
+    if max(abs(sa["mean_rgb"][i] - sb["mean_rgb"][i]) for i in range(3)) > 30.0:
+        return False
+    for c_ref in sa["major_colors"]:
+        if not any(max(abs(c_ref[i] - c_cand[i]) for i in range(3)) <= 45 for c_cand in sb["colors"]):
+            return False
+    for c_cand in sb["major_colors"]:
+        if not any(max(abs(c_cand[i] - c_ref[i]) for i in range(3)) <= 45 for c_ref in sa["colors"]):
+            return False
+    cell_errs: list[float] = []
+    for cell in inter:
+        ra, ga, ba_c = sa["cell_rgb"][cell]
+        rb, gb, bb_c = sb["cell_rgb"][cell]
+        err = (abs(ra - rb) + abs(ga - gb) + abs(ba_c - bb_c)) / 3.0
+        cell_errs.append(err)
+        if err > 55.0:
+            return False
+    if cell_errs and (sum(cell_errs) / len(cell_errs)) > 25.0:
+        return False
+    return True
+
+
 def same_mesh_render_image(pa: Path, pb: Path, ext: str = "") -> bool:
     """Compare two raster or vector renders of a freshly generated unstructured mesh, tolerating
     interior triangulation edge differences inside the OpenGL viewport while keeping image/vector
     format, dimensions, labels, surrounding GUI chrome, silhouette, bounding box, and colors strict."""
     ext = (ext or Path(pa).suffix or Path(pb).suffix).lower()
+    if ext == ".yuv":
+        return _same_yuv_mesh_render(pa, pb)
     if ext in (".svg", ".svgz"):
         if same_file(pa.name, pa, pb):
             return True
         return _same_svg_mesh_render(pa, pb, gzipped=(ext == ".svgz"))
+    if ext == ".pgf":
+        if same_file(pa.name, pa, pb):
+            return True
+        return _same_pgf_mesh_render(pa, pb)
+    if ext in (".eps", ".ps", ".epsz"):
+        if same_file(pa.name, pa, pb):
+            return True
+        return _same_ps_mesh_render(pa, pb, ext)
     if ext == ".pdf":
         if same_pdf(pa, pb):
             return True

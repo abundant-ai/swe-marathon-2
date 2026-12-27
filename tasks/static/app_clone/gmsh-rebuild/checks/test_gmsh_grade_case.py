@@ -1923,6 +1923,84 @@ def test_cf_f3a86c3b_api_mesh_edit_tag_and_count_invariant(tmp_path):
     assert out_bad_fixed != out_base
 
 
+def test_v50_probe_isolation_and_per_slot_uids(tmp_path, monkeypatch):
+    """cf_8fa44f4efbd1: executed verifier `.py` probes live outside candidate-owned `w` in a
+    read-only directory, concurrent candidate slots use distinct UIDs disjoint from INSPECT_UID,
+    and `/tmp/gmsh-probes` is cleaned in harness.SHARED."""
+    import harness
+
+    assert "/tmp/gmsh-probes" in harness.SHARED
+    uids = grade._allocate_candidate_uids(10001, 8)
+    assert len(uids) == 8 and len(set(uids)) == 8
+    assert 0 not in uids and 10001 not in uids and grade.INSPECT_UID not in uids
+
+    work = tmp_path / "work"
+    homes = tmp_path / "homes"
+    probes = tmp_path / "probes"
+    work.mkdir()
+    homes.mkdir()
+    probes.mkdir()
+    monkeypatch.setattr(grade, "WORK", work)
+    monkeypatch.setattr(grade, "HOMES", homes)
+    monkeypatch.setattr(grade, "PROBES", probes)
+
+    prog = tmp_path / "prog"
+    (prog / "bin").mkdir(parents=True)
+    (prog / "lib").mkdir(parents=True)
+    (prog / "bin/gmsh").write_text("#!/bin/sh\nexit 0\n")
+    (prog / "bin/gmsh").chmod(0o755)
+    tree = tmp_path / "tree"
+    (tree / "tutorials/python").mkdir(parents=True)
+    (tree / "tutorials/python/input.txt").write_text("hello-tree\n")
+    (tree / "tutorials/python/demo.py").write_text(
+        "from pathlib import Path\n"
+        "import sys\n"
+        "p = Path(__file__).parent\n"
+        "assert not (p / 'demo.py').exists(), 'probe leaked into candidate workdir'\n"
+        "data = (p / 'input.txt').read_text().strip()\n"
+        "(p / 'out.txt').write_text(f'{data}:{sys.argv[1:]}\\n')\n"
+    )
+
+    # Case B: shipped case.py + helper _h.py (like model_elementdata9_msh22)
+    c_feat = tmp_path / "cases/f_post/model_probe_test"
+    c_feat.mkdir(parents=True)
+    (c_feat / "kind").write_text("py\n")
+    (c_feat / "cmd").write_text("python3 case.py\n")
+    (c_feat / "_h.py").write_text("VAL = 42\n")
+    (c_feat / "case.py").write_text(
+        "import os, _h\n"
+        "from pathlib import Path\n"
+        "assert not Path('case.py').exists(), 'case.py must not be inside candidate workdir'\n"
+        "assert not Path('_h.py').exists(), '_h.py must not be inside candidate workdir'\n"
+        "assert not os.access(__file__, os.W_OK), 'probe script must be read-only'\n"
+        "Path('result.txt').write_text(f'ok:{_h.VAL}\\n')\n"
+    )
+
+    # Case A: tree-backed upstream Python script using __file__
+    c_tree = tmp_path / "cases/suite/py_demo"
+    c_tree.mkdir(parents=True)
+    (c_tree / "kind").write_text("py\n")
+    (c_tree / "tree").write_text("tutorials\n")
+    (c_tree / "cmd").write_text("cd tutorials/python && python3 demo.py -nopopup\n")
+
+    out = tmp_path / "out"
+    import queue
+    displays: queue.Queue = queue.Queue()
+    grade.run_case(c_feat, tree, out, prog, None, 30.0, displays, aslr=True)
+    assert (out / "f_post__model_probe_test/rc").read_text().strip() == "0", (
+        (out / "f_post__model_probe_test/log").read_text()
+    )
+    assert (out / "f_post__model_probe_test/files/result.txt").read_text().strip() == "ok:42"
+
+    grade.run_case(c_tree, tree, out, prog, None, 30.0, displays, aslr=True)
+    assert (out / "suite__py_demo/rc").read_text().strip() == "0", (
+        (out / "suite__py_demo/log").read_text()
+    )
+    assert (out / "suite__py_demo/files/tutorials/python/out.txt").read_text().strip() == "hello-tree:['-nopopup']"
+    assert list(probes.iterdir()) == []
+
+
+
 
 
 

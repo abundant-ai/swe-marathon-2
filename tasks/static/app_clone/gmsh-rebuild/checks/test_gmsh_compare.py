@@ -1012,4 +1012,147 @@ def test_qa12_onelab_db_and_json_work_path_normalization(tmp_path):
     assert not same(tmp_path, "case.db.json", j_gold, j_bad)
 
 
+def _rgb_to_gmsh_yuv420(rgb: bytearray, w: int, h: int, y4m: bool = False) -> bytes:
+    """Encode an RGB buffer using the exact BT.601 planar 4:2:0 formula from Gmsh `gl2yuv.cpp`."""
+    y_plane = bytearray(w * h)
+    u_plane = bytearray((w // 2) * (h // 2))
+    v_plane = bytearray((w // 2) * (h // 2))
+    for y in range(0, h, 2):
+        for x in range(0, w, 2):
+            cb_acc = 0.0
+            cr_acc = 0.0
+            for dy in (0, 1):
+                for dx in (0, 1):
+                    off = ((y + dy) * w + (x + dx)) * 3
+                    r, g, b = rgb[off], rgb[off + 1], rgb[off + 2]
+                    yv = int(0.299 * r + 0.587 * g + 0.114 * b)
+                    y_plane[(y + dy) * w + (x + dx)] = max(0, min(255, yv))
+                    cb_acc += -0.16874 * r - 0.33126 * g + 0.5 * b
+                    cr_acc += 0.5 * r - 0.41869 * g - 0.08131 * b
+            co = (y // 2) * (w // 2) + (x // 2)
+            u_plane[co] = max(0, min(255, int(cb_acc / 4.0) + 128))
+            v_plane[co] = max(0, min(255, int(cr_acc / 4.0) + 128))
+    raw = bytes(y_plane) + bytes(u_plane) + bytes(v_plane)
+    if y4m:
+        return f"YUV4MPEG2 W{w} H{h} F25:1 Ip A0:0 C420jpeg\nFRAME\n".encode("ascii") + raw
+    return raw
+
+
+def _draw_wire_square_rgb(
+    w: int, h: int, *, diag: str = "main", shift_x: int = 0, fg: tuple[int, int, int] = (20, 40, 220),
+    empty: bool = False,
+) -> bytearray:
+    buf = bytearray(w * h * 3)
+    for y in range(h):
+        bg_r = 210 + (30 * y) // max(1, h - 1)
+        bg_g = 220 + (25 * y) // max(1, h - 1)
+        bg_b = 240
+        for x in range(w):
+            off = (y * w + x) * 3
+            buf[off], buf[off + 1], buf[off + 2] = bg_r, bg_g, bg_b
+    if empty:
+        return buf
+    x0, y0, x1, y1 = 12 + shift_x, 8, 52 + shift_x, 40
+    for y in range(y0, y1 + 1):
+        for x in range(x0, x1 + 1):
+            if not (0 <= x < w and 0 <= y < h):
+                continue
+            on_border = x in (x0, x1) or y in (y0, y1)
+            if diag == "main":
+                exp_x = x0 + round((x1 - x0) * (y - y0) / (y1 - y0))
+            else:
+                exp_x = x1 - round((x1 - x0) * (y - y0) / (y1 - y0))
+            on_diag = abs(x - exp_x) <= 1
+            if on_border or on_diag:
+                off = (y * w + x) * 3
+                buf[off], buf[off + 1], buf[off + 2] = fg
+    return buf
+
+
+def test_v50_yuv_mesh_render_equivalence(tmp_path):
+    """cf_445f4e342d51: both raw Gmsh planar YUV 4:2:0 and Y4M tolerate moved interior
+    unstructured mesh edges while keeping format, size, silhouette, and colors strict."""
+    w, h = 64, 48
+    rgb_gold = _draw_wire_square_rgb(w, h, diag="main")
+    rgb_alt = _draw_wire_square_rgb(w, h, diag="anti")
+    rgb_shift = _draw_wire_square_rgb(w, h, diag="main", shift_x=8)
+    rgb_color = _draw_wire_square_rgb(w, h, diag="main", fg=(220, 30, 30))
+    rgb_empty = _draw_wire_square_rgb(w, h, empty=True)
+
+    for y4m in (False, True):
+        tag = "y4m" if y4m else "raw"
+        p_gold = tmp_path / f"gold_{tag}.yuv"
+        p_alt = tmp_path / f"alt_{tag}.yuv"
+        p_shift = tmp_path / f"shift_{tag}.yuv"
+        p_color = tmp_path / f"color_{tag}.yuv"
+        p_empty = tmp_path / f"empty_{tag}.yuv"
+        p_gold.write_bytes(_rgb_to_gmsh_yuv420(rgb_gold, w, h, y4m=y4m))
+        p_alt.write_bytes(_rgb_to_gmsh_yuv420(rgb_alt, w, h, y4m=y4m))
+        p_shift.write_bytes(_rgb_to_gmsh_yuv420(rgb_shift, w, h, y4m=y4m))
+        p_color.write_bytes(_rgb_to_gmsh_yuv420(rgb_color, w, h, y4m=y4m))
+        p_empty.write_bytes(_rgb_to_gmsh_yuv420(rgb_empty, w, h, y4m=y4m))
+
+        assert compare.same_yuv(p_gold.read_bytes(), p_alt.read_bytes()) is False
+        assert compare.same_mesh_render_image(p_gold, p_alt, ext=".yuv") is True
+        assert compare.same_mesh_render_image(p_gold, p_shift, ext=".yuv") is False
+        assert compare.same_mesh_render_image(p_gold, p_color, ext=".yuv") is False
+        assert compare.same_mesh_render_image(p_gold, p_empty, ext=".yuv") is False
+
+    # Format mismatch (raw vs Y4M) must fail
+    assert compare.same_mesh_render_image(tmp_path / "gold_raw.yuv", tmp_path / "gold_y4m.yuv", ext=".yuv") is False
+
+
+def test_v50_pgf_and_ps_mesh_render_equivalence(tmp_path):
+    """IMG_FMTS parity: PGF vector renders tolerate moved interior triangulation edges while
+    keeping canvas, labels, silhouette, and colors strict; EPS/EPSZ enforce magic & gzip."""
+    def _mk_pgf(diag_pts: tuple[tuple[float, float], tuple[float, float]], *, label: str = "Mesh",
+                rgb: tuple[float, float, float] = (0.1, 0.2, 0.8), shift: float = 0.0) -> bytes:
+        (x0, y0), (x1, y1) = diag_pts
+        return (
+            "% Title: t5mesh\n"
+            "\\begin{pgfpicture}\n"
+            "\\definecolor{gl2pscolor}{rgb}{1.000,1.000,1.000}\n"
+            "\\pgfpathrectanglecorners{\\pgfpoint{0.0pt}{0.0pt}}{\\pgfpoint{200.0pt}{200.0pt}}\n"
+            "\\pgfusepath{fill}\n"
+            f"\\definecolor{{gl2pscolor}}{{rgb}}{{{rgb[0]:.3f},{rgb[1]:.3f},{rgb[2]:.3f}}}\n"
+            f"\\pgfpathmoveto{{\\pgfpoint{{{20 + shift:.1f}pt}}{{20.0pt}}}}\n"
+            f"\\pgflineto{{\\pgfpoint{{{180 + shift:.1f}pt}}{{20.0pt}}}}\n"
+            f"\\pgflineto{{\\pgfpoint{{{180 + shift:.1f}pt}}{{180.0pt}}}}\n"
+            f"\\pgflineto{{\\pgfpoint{{{20 + shift:.1f}pt}}{{180.0pt}}}}\n"
+            "\\pgfpathclose\n\\pgfusepath{stroke}\n"
+            f"\\pgfpathmoveto{{\\pgfpoint{{{x0 + shift:.1f}pt}}{{{y0:.1f}pt}}}}\n"
+            f"\\pgflineto{{\\pgfpoint{{{x1 + shift:.1f}pt}}{{{y1:.1f}pt}}}}\n"
+            "\\pgfusepath{stroke}\n"
+            f"\\pgftext[base]{{\\color{{gl2pscolor}}{label}}}\n"
+            "\\end{pgfpicture}\n"
+        ).encode("utf-8")
+
+    p_gold = tmp_path / "g.pgf"
+    p_alt = tmp_path / "a.pgf"
+    p_lbl = tmp_path / "l.pgf"
+    p_col = tmp_path / "c.pgf"
+    p_sh = tmp_path / "s.pgf"
+    p_gold.write_bytes(_mk_pgf(((20, 20), (180, 180))))
+    p_alt.write_bytes(_mk_pgf(((20, 180), (180, 20))))
+    p_lbl.write_bytes(_mk_pgf(((20, 20), (180, 180)), label="Wrong"))
+    p_col.write_bytes(_mk_pgf(((20, 20), (180, 180)), rgb=(0.9, 0.1, 0.1)))
+    p_sh.write_bytes(_mk_pgf(((20, 20), (180, 180)), shift=30.0))
+
+    assert compare.same_mesh_render_image(p_gold, p_alt, ext=".pgf") is True
+    assert compare.same_mesh_render_image(p_gold, p_lbl, ext=".pgf") is False
+    assert compare.same_mesh_render_image(p_gold, p_col, ext=".pgf") is False
+    assert compare.same_mesh_render_image(p_gold, p_sh, ext=".pgf") is False
+
+    # Malformed EPS / corrupt EPSZ must fail closed
+    bad_eps = tmp_path / "bad.eps"
+    bad_eps.write_bytes(b"NOT POSTSCRIPT\n")
+    ok_eps = tmp_path / "ok.eps"
+    ok_eps.write_bytes(b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 10 10\nshowpage\n")
+    assert compare.same_mesh_render_image(ok_eps, bad_eps, ext=".eps") is False
+    bad_epsz = tmp_path / "bad.epsz"
+    bad_epsz.write_bytes(b"not-gzip")
+    assert compare.same_mesh_render_image(ok_eps, bad_epsz, ext=".epsz") is False
+
+
+
 

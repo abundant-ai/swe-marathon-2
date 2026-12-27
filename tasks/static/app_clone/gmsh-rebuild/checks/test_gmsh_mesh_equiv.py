@@ -2499,6 +2499,102 @@ def test_v49_harvest_scripts_invariant_and_mirrored():
     assert 'call("nodes", m.mesh.getNodes)' not in fields_txt
 
 
+def _build_msh40_binary(
+    node_tags: list[int],
+    coords: list[tuple[float, float, float]],
+    tris: list[tuple[int, int, int, int]],
+    *,
+    ver_str: str = "4.0",
+    phys_tag: int = 10,
+) -> bytes:
+    """Build a valid binary MSH 4.0 file matching `compare.py:290-330`."""
+    import struct
+
+    out = bytearray()
+    out += f"$MeshFormat\n{ver_str} 1 8\n".encode("ascii")
+    out += struct.pack("<i", 1) + b"\n$EndMeshFormat\n"
+    out += f'$PhysicalNames\n1\n2 {phys_tag} "surf"\n$EndPhysicalNames\n'.encode("ascii")
+
+    # $Entities: 4 points, 0 curves, 1 surface, 0 volumes (6 doubles even on dim 0 in MSH 4.0)
+    out += b"$Entities\n"
+    out += struct.pack("<4Q", 0, 0, 1, 0)
+    out += struct.pack("<i6dQ", 1, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1)
+    out += struct.pack("<i", phys_tag)
+    out += struct.pack("<Q", 0)
+    out += b"\n$EndEntities\n"
+
+    # $Nodes: 2 size_t (numBlocks, totalNodes), block (entityTag, entityDim, param, numNodes),
+    # interleaved (int32 tag, 3 doubles)
+    out += b"$Nodes\n"
+    out += struct.pack("<2Q", 1, len(node_tags))
+    out += struct.pack("<3iQ", 1, 2, 0, len(node_tags))
+    for tag, (x, y, z) in zip(node_tags, coords):
+        out += struct.pack("<i3d", tag, x, y, z)
+    out += b"\n$EndNodes\n"
+
+    # $Elements: 2 size_t (numBlocks, totalElems), block (entityTag, entityDim, elemType, numElems),
+    # (1 + 3) int32 per triangle
+    out += b"$Elements\n"
+    out += struct.pack("<2Q", 1, len(tris))
+    out += struct.pack("<3iQ", 1, 2, 2, len(tris))
+    for etag, n0, n1, n2 in tris:
+        out += struct.pack("<4i", etag, n0, n1, n2)
+    out += b"\n$EndElements\n"
+    return bytes(out)
+
+
+def test_v50_msh40_binary_renumbered_equivalence(tmp_path):
+    """cf_88ead1e85a11: binary MSH 4.0 parser handles permitted node/element renumbering and
+    independent triangulation while strictly enforcing format version, physical groups, and geometry."""
+    sq_coords = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0)]
+    gold_b = _build_msh40_binary([1, 2, 3, 4], sq_coords, [(1, 1, 2, 3), (2, 1, 3, 4)])
+    # Renumbered node tags + element tags + flipped interior diagonal of the same unit square
+    cand_b = _build_msh40_binary([101, 102, 103, 104], sq_coords, [(501, 101, 102, 104), (502, 102, 103, 104)])
+    # Wrong physical tag
+    bad_phys_b = _build_msh40_binary([101, 102, 103, 104], sq_coords, [(501, 101, 102, 104), (502, 102, 103, 104)], phys_tag=99)
+    # Wrong geometry (2x1 rectangle)
+    bad_geo_b = _build_msh40_binary(
+        [1, 2, 3, 4], [(0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (2.0, 1.0, 0.0), (0.0, 1.0, 0.0)],
+        [(1, 1, 2, 3), (2, 1, 3, 4)],
+    )
+
+    p_gold = tmp_path / "gold.msh"
+    p_cand = tmp_path / "cand.msh"
+    p_bad_phys = tmp_path / "bad_phys.msh"
+    p_bad_geo = tmp_path / "bad_geo.msh"
+    p_gold.write_bytes(gold_b)
+    p_cand.write_bytes(cand_b)
+    p_bad_phys.write_bytes(bad_phys_b)
+    p_bad_geo.write_bytes(bad_geo_b)
+
+    pm_g = mesh_equiv.parse_mesh("out.msh", p_gold)
+    assert pm_g is not None and pm_g.valid
+    assert pm_g.fmt_key == ("msh", "4.0", 1, 8)
+    assert compare.msh_close(gold_b, cand_b) is False
+    assert mesh_equiv.mesh_equivalent("out.msh", p_gold, p_cand) is True
+    assert mesh_equiv.mesh_equivalent("out.msh", p_gold, p_bad_phys) is False
+    assert mesh_equiv.mesh_equivalent("out.msh", p_gold, p_bad_geo) is False
+
+
+def test_v50_all_img_fmts_render_equivalence_allowed(tmp_path):
+    """cf_445f4e342d51: every scored raster/vector image format in IMG_FMTS enables mesh-aware
+    render equivalence on freshly meshed unstructured scenes (`t5mesh`, `t16mesh`) and stays strict
+    on pure-geometry scenes (`t1geo`)."""
+    render_fmts = [
+        "png", "jpg", "ppm", "gif", "svg", "pdf", "eps", "ps", "pgf", "yuv",
+        "bmp", "tga", "pnm", "pgm", "svgz", "epsz",
+    ]
+    gui_dir = tmp_path / "gui"
+    for fmt in render_fmts:
+        c_mesh = gui_dir / f"print_{fmt}_t5mesh"
+        c_geo = gui_dir / f"print_{fmt}_t1geo"
+        c_mesh.mkdir(parents=True, exist_ok=True)
+        c_geo.mkdir(parents=True, exist_ok=True)
+        assert mesh_equiv.allows_mesh_render_equivalence(c_mesh, f"out.{fmt}") is True, fmt
+        assert mesh_equiv.allows_mesh_render_equivalence(c_geo, f"out.{fmt}") is False, fmt
+
+
+
 
 
 
