@@ -441,11 +441,20 @@ def test_fixed_input_serialization_and_structured_grids_remain_strict(tmp_path):
         ("f_io", "f_io", "msh41_roundtrip", "$GMSH in.msh -0 -nopopup -o out.msh\n"),
         ("fmt_read", "fmt", "read_med_t5_msh", "$GMSH in.med -0 -nopopup -o out.msh\n"),
         ("f_mesh_tf", "f_mesh", "tf_hex_volumes", "$GMSH case.geo -3 -nopopup -o out.msh\n"),
-        ("f_mesh_ren", "f_mesh", "ren_commands", "$GMSH case.geo -3 -nopopup -o out.msh\n"),
+        ("f_mesh_ren_fixed", "f_mesh", "renumber_fixed", "$GMSH in.msh -0 -nopopup -o out.msh\n"),
         ("cli_0", "cli", "0_t5", "$GMSH t5.geo -0 -nopopup -o out.msh\n"),
     ):
         r = _run_grade(tmp_path / sub, fam, cname, gold, renumbered, cmd=cmd)
         assert r["score"] == 0.0, (fam, cname, r)
+
+    # Fresh unstructured 3D meshing + renumbering cases (`ren_commands`, `ren_api_rcm_hilbert`)
+    # allow independent 3D meshes via semantic mesh equivalence
+    for sub, cname, cmd in (
+        ("f_mesh_ren_cmd", "ren_commands", "$GMSH case.geo -parse_and_exit -nopopup\n"),
+        ("f_mesh_ren_api", "ren_api_rcm_hilbert", "python3 case.py -nopopup\n"),
+    ):
+        r = _run_grade(tmp_path / sub, "f_mesh", cname, gold, _cube_6tet_msh(tag_offset=50), cmd=cmd)
+        assert r["score"] == 1.0, (cname, r)
 
     # Generated mesh format conversion (fmt msh41_t5) with matching step1_rc/step2_rc passes equivalence
     r_fmt_gen = _run_grade(

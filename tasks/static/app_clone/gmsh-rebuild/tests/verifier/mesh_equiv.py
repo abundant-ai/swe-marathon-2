@@ -7794,7 +7794,7 @@ def _cmd_has_meshing_flag(cmd: str) -> bool:
             if tok == "-1" and (idx == 0 or toks[idx - 1] not in _CLI_VALUE_FLAGS):
                 return True
     return False
-_STRICT_FMESH_PREFIXES = ("tf_", "ren_")
+_STRICT_FMESH_PREFIXES = ("tf_",)
 _STRICT_FMESH_EXACT = frozenset({"per3d_transfinite"})
 _GEO_BLOCK_COMMENT_RX = re.compile(r"/\*.*?\*/", re.S)
 _GEO_LINE_COMMENT_RX = re.compile(r"//[^\n]*")
@@ -8332,11 +8332,11 @@ def mesh_statreport_equivalent(gold_path: Path, cand_path: Path) -> bool:
     if not glines or len(glines) != len(clines):
         return False
     for gl, cl in zip(glines, clines):
-        if gl.lstrip().startswith("2D stats"):
-            if gl.split() != cl.split():
+        gt, ct = gl.split(), cl.split()
+        if gl.lstrip().startswith("2D ") and len(gt) >= 15:
+            if gt != ct:
                 return False
             continue
-        gt, ct = gl.split(), cl.split()
         if len(gt) != 14 or len(ct) != 14:
             return False
         if gt[0] != ct[0]:

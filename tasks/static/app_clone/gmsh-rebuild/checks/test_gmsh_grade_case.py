@@ -2057,6 +2057,7 @@ def test_saved_cli_log_and_debug_mesh_equivalence(tmp_path):
     `-v 99` debug traces use semantic mesh-log equivalence while rejecting missing/empty/bogus
     logs or dropped debug verbosity."""
     import compare
+    import re
     import mesh_equiv
 
     c = tmp_path / "cases/cli/log_t1"
@@ -2136,6 +2137,7 @@ def test_1d_cli_mesh_renumbering_and_statreport_equivalence(tmp_path):
     """1D CLI meshing (`cli__1_t1`, `-1`) permits clean-room node/element tag relabeling while
     rejecting wrong geometry/lengths and keeping `-clmax -1` strict; `-statreport` tables allow
     density-equivalent triangle/edge counts while rejecting missing/unappended/bogus rows."""
+    import re
     import mesh_equiv
 
     # `-1` standalone is a 1D meshing flag; `-clmax -1` is a negative numeric argument (strict)
@@ -2201,6 +2203,15 @@ def test_1d_cli_mesh_renumbering_and_statreport_equivalence(tmp_path):
     assert mesh_equiv.mesh_statreport_equivalent(g_stat, c_stat_ok)
     assert not mesh_equiv.mesh_statreport_equivalent(g_stat, c_stat_short)
     assert not mesh_equiv.mesh_statreport_equivalent(g_stat, c_stat_badq)
+
+    # Also verify sed-mangled header from `f_geo/cli_mesh_flags` (`sed 's/[0-9.e+-]*s//g'`)
+    hdr_sed = re.sub(r"[0-9.e+-]*s", "", hdr)
+    g_sed = tmp_path / "g_sed.txt"
+    c_sed = tmp_path / "c_sed.txt"
+    g_sed.write_text(hdr_sed + row_2d + row_1d)
+    c_sed.write_text(hdr_sed + row_2d_alt + row_1d)
+    assert mesh_equiv.mesh_statreport_equivalent(g_sed, c_sed)
+    assert not mesh_equiv.mesh_statreport_equivalent(g_sed, c_stat_ok)
 
 
 
