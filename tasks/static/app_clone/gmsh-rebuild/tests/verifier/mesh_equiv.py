@@ -1,5 +1,5 @@
 """Principled geometric, topological, physical, quality, periodic, and partition equivalence
-for independently generated unstructured meshes and partitioned meshes (QA-01).
+for independently generated unstructured meshes and partitioned meshes.
 
 Called ONLY as a fallback after strict exact/numeric comparison (`compare.same_file`) fails
 on eligible mesh-generation and partitioning cases (`algo`, `opt`, generated `fmt`, `suite`,
@@ -2416,7 +2416,7 @@ def _finalize_mesh(
             pm.quality_mean = sum(top_q) / len(top_q)
             pm.quality_min = min(top_q)
 
-    # Duplicate element connectivity check (QA-13): strictly reject duplicates for top-dimensional
+    # Duplicate element connectivity check: strictly reject duplicates for top-dimensional
     # cells, unpartitioned meshes, repeated records on the same entity, or identical (parent, owners);
     # allow distinct lower-dimensional partitioned boundary/interface entities with different parents/owners.
     for edim_k, cmap in seen_conn_by_dim.items():
@@ -2458,7 +2458,7 @@ def _finalize_mesh(
             obvh, osamp = _build_vol_outer_tri_data(pelems, nodes)
             pm.phys_geom[(pdim, ptag)] = ("tri", obvh, _sample_stride(osamp, 600))
 
-    # Explicit 1D curve geometry & surface-edge incidence breakdown (AUD-005)
+    # Explicit 1D curve geometry & surface-edge incidence breakdown
     if elements_by_dim.get(1):
         segs_1d: list[tuple[tuple[float, float, float], tuple[float, float, float]]] = []
         bb1: list[float] | None = None
@@ -2497,7 +2497,7 @@ def _finalize_mesh(
         pm.line_int_len_1d = int_len
         pm.line_free_len_1d = free_len
 
-    # Strided top-dimensional element centroids for spatial size/density distribution comparison (QA-02)
+    # Strided top-dimensional element centroids for spatial size/density distribution comparison
     if pm.max_dim >= 1 and elements_by_dim.get(pm.max_dim):
         top_elems = _sample_stride(elements_by_dim[pm.max_dim], 16384)
         cents: list[tuple[float, float, float]] = []
@@ -2510,7 +2510,7 @@ def _finalize_mesh(
             cents.append((cx, cy, cz))
         pm.top_centroids = cents
 
-    # Elementary entity element geometry & classified-node bounds validation (AUD-002)
+    # Elementary entity element geometry & classified-node bounds validation
     ent_tol = max(1e-4, 2.5e-2 * diag)
     for ekey, (ecnt, emeas, ebb, sx, sy, sz) in ent_elem_accum.items():
         if ebb is not None and ecnt > 0:
@@ -2541,7 +2541,7 @@ def _finalize_mesh(
                 ):
                     errors.append(f"classified nodes on entity {ekey} lie outside $Entities bounds")
 
-    # Parametric coordinate mapping statistics per entity (AUD-003)
+    # Parametric coordinate mapping statistics per entity
     if parametric_samples:
         for pkey, recs in parametric_samples.items():
             if not recs:
@@ -2562,7 +2562,7 @@ def _finalize_mesh(
             pm.param_entity_stats[pkey] = (len(recs), pmin, pmax, uniq_xyz, uniq_uv, det_uv)
             pm.param_entity_samples[pkey] = _sample_stride(recs, 2000)
 
-    # Directed shared-edge orientation consistency within each 2D surface entity (AUD-001)
+    # Directed shared-edge orientation consistency within each 2D surface entity
     if surf_elems_with_ent:
         by_surf_ent: dict[int, list[tuple[int, list[int]]]] = {}
         for s_ent, s_et, s_ns in surf_elems_with_ent:
@@ -2627,7 +2627,7 @@ def _finalize_mesh(
         )
         pm.outer_tri_bvh_3d, pm.outer_sample_pts_3d = _build_vol_outer_tri_data(elements_by_dim[3], nodes)
 
-    # Periodic node-pair, slave-closure, unique-master, high-order policy, and affine validation (QA-11)
+    # Periodic node-pair, slave-closure, unique-master, high-order policy, and affine validation
     per_tol = max(1e-5, 1e-3 * diag)
     for pdim, slave_ent, master_ent, affine, pairs in periodic_raw:
         if affine is not None:
@@ -2724,7 +2724,7 @@ def _finalize_mesh(
             vals_c = list(pm.part_elem_counts.values())
             pm.part_balance_ratio = max(vals_c) / min(vals_c) if min(vals_c) > 0 else None
 
-        # Validate MSH 4.x $GhostElements records (QA-04: unique top-dim element tags, valid owner &
+        # Validate MSH 4.x $GhostElements records (unique top-dim element tags, valid owner &
         # neighbor partitions, node adjacency, AND complete coverage of every face-adjacent interface)
         if ghost_records is not None:
             pm.ghost_elem_count = len(ghost_records)
@@ -3982,7 +3982,7 @@ def _parse_msh3_ascii(
 def _parse_msh3_binary(
     data: bytes, ver_str: str, size_t: int, split_partition_pid: int | None = None,
 ) -> ParsedMesh | None:
-    """Parse binary MSH 3.x meshes (AUD-004, AUD-006)."""
+    """Parse binary MSH 3.x meshes."""
     pos = 0
 
     def rline() -> bytes:
@@ -5722,7 +5722,7 @@ def _parse_medit(data: bytes) -> ParsedMesh | None:
 
 
 def _parse_obj(data: bytes) -> ParsedMesh | None:
-    """Parse Wavefront OBJ surface/line meshes with optional `g`/`o` groups (AUD-007)."""
+    """Parse Wavefront OBJ surface/line meshes with optional `g`/`o` groups."""
     lines = data.decode("utf-8", "replace").splitlines()
     nodes: dict[int, tuple[float, float, float]] = {}
     raw_elems: list[tuple[int, int, int, list[int], tuple[int, ...], tuple[int, ...]]] = []
@@ -5831,7 +5831,7 @@ def _parse_obj(data: bytes) -> ParsedMesh | None:
 
 
 def _parse_ply2(data: bytes) -> ParsedMesh | None:
-    """Parse PLY2 ASCII surface meshes (nv, nf, vertices, degree+0-based face indices) (AUD-007)."""
+    """Parse PLY2 ASCII surface meshes (nv, nf, vertices, degree+0-based face indices)."""
     lines = [ln.strip() for ln in data.decode("utf-8", "replace").splitlines() if ln.strip()]
     if len(lines) < 3:
         return None
@@ -7262,7 +7262,7 @@ def _spatial_density_equivalent(
     c_cents: list[tuple[float, float, float]],
 ) -> bool:
     """Compare spatial distribution of top-dimensional element centroids across the domain
-    bounding box (QA-02). Calibrated on independent Gmsh 4.15.2 algorithms (del2d/front2d/
+    bounding box. Calibrated on independent Gmsh 4.15.2 algorithms (del2d/front2d/
     del3d/hxt) to pass genuine remeshes while decisively rejecting misplaced refinement zones."""
     axes = [d for d in range(3) if bbox[d + 3] - bbox[d] > 1e-6 * diag]
     if not axes:
@@ -7366,7 +7366,7 @@ def mesh_equivalent(
     if g.unsupported_data_sections or c.unsupported_data_sections:
         return False
 
-    # 1. Exact format, version, binary/ASCII, data_size, and per-entity parametric-coordinate parity (AUD-006)
+    # 1. Exact format, version, binary/ASCII, data_size, and per-entity parametric-coordinate parity
     if g.fmt_key != c.fmt_key or g.has_parametric != c.has_parametric:
         return False
     # Enforce explicit FirstNodeTag / FirstElementTag exact start values when configured by the test case
@@ -7389,7 +7389,7 @@ def mesh_equivalent(
             for blk in shared_blocks:
                 if blk[0] in (1, 2, 3) and ((blk in g.parametric_entities) != (blk in c.parametric_entities)):
                     return False
-        # Parametric value non-degeneracy, range, AND paired (XYZ, UV) consistency per entity (AUD-003)
+        # Parametric value non-degeneracy, range, AND paired (XYZ, UV) consistency per entity
         if g.n_partitions == 0:
             p_diag = max(1e-9, math.dist((g.bbox[0], g.bbox[1], g.bbox[2]), (g.bbox[3], g.bbox[4], g.bbox[5])))
             xyz_coinc_tol = max(1e-5, 1e-4 * p_diag)
@@ -7550,11 +7550,11 @@ def mesh_equivalent(
     if g.top_components != c.top_components:
         return False
 
-    # 4.0 Consistent directed shared-edge surface orientation within each 2D surface entity (AUD-001)
+    # 4.0 Consistent directed shared-edge surface orientation within each 2D surface entity
     if c.surf_orient_inconsistent_edges > g.surf_orient_inconsistent_edges:
         return False
 
-    # 4a. Explicit 1D lower-dimensional curve geometry & surface-edge incidence parity (AUD-005)
+    # 4a. Explicit 1D lower-dimensional curve geometry & surface-edge incidence parity
     if 1 in g.present_dims:
         g_len1 = g.dim_measures.get(1, 0.0)
         c_len1 = c.dim_measures.get(1, 0.0)
@@ -7598,7 +7598,7 @@ def mesh_equivalent(
                 return False
             if not _points_near_geom(c.sample_pts_2d, "tri", g.tri_bvh_2d, spatial_tol):
                 return False
-            # STL surface orientation check against gold (AUD-006): signed volume sign for closed
+            # STL surface orientation check against gold: signed volume sign for closed
             # shells plus bidirectional matched-centroid normal orientation (rejects all-flipped STLs).
             if g.fmt_key[0] == "stl":
                 if g.bnd_loops_2d == 0 and abs(g.stl_signed_vol) > 1e-12 * (diag ** 3):
@@ -7641,7 +7641,7 @@ def mesh_equivalent(
             return False
 
     # Per-elementary-entity actual element geometry comparison for non-partitioned MSH
-    # (independent of whether a separate $Entities section exists — AUD-002 catches swapped curves in MSH 2.2)
+    # (independent of whether a separate $Entities section exists — catches swapped curves in MSH 2.2)
     if g.fmt_key[0] == "msh" and g.n_partitions == 0 and (g.elem_ent_stats or c.elem_ent_stats):
         if set(g.elem_ent_stats) != set(c.elem_ent_stats):
             return False
@@ -7719,7 +7719,7 @@ def mesh_equivalent(
             ):
                 return False
 
-    # 8. Mesh density, spatial size-field distribution (QA-02), & quality within tolerance
+    # 8. Mesh density, spatial size-field distribution, & quality within tolerance
     if not _count_close(g.top_elem_count, c.top_elem_count):
         return False
     if not _count_close(g.n_nodes, c.n_nodes):
@@ -7797,7 +7797,7 @@ _GEO_TOKEN_RX = re.compile(r"([A-Za-z0-9_./+-]+\.geo)\b")
 
 def _output_step_geo_inputs(c: Path, cmd: str, comp_name: str) -> list[Path] | None:
     """Return the `.geo` input file(s) referenced in the specific command step that generates
-    `comp_name`, or None if `comp_name` cannot be attributed to a single step (AUD-005)."""
+    `comp_name`, or None if `comp_name` cannot be attributed to a single step."""
     if not cmd or not comp_name or not c.is_dir():
         return None
     base = Path(comp_name).name
@@ -7814,7 +7814,7 @@ def _output_step_geo_inputs(c: Path, cmd: str, comp_name: str) -> list[Path] | N
 
 def _output_step_generates_mesh(cmd: str, comp_name: str) -> bool:
     """True when the specific command step that writes `comp_name` invokes 2D/3D mesh generation
-    or partitioning (AUD-002: keeps `out.brep`/`out.stl` written with `-0` strict while allowing
+    or partitioning (keeps `out.brep`/`out.stl` written with `-0` strict while allowing
     `back.msh` written by a subsequent `-2`/`-3` remesh step)."""
     if not cmd:
         return False
@@ -8004,7 +8004,7 @@ def allows_mesh_equivalence(c: Path, comp_name: str, gold_log: Path | None = Non
 
     # Fixed-input I/O conversions stay strict; f_io cases that freshly generate meshes (e.g.
     # med_highorder_readback) or reconstruct discrete partition topology (`Mesh.CreateTopologyMsh2 1`
-    # on partitioned MSH 2.2) are eligible for semantic equivalence (coverage/AUD-02).
+    # on partitioned MSH 2.2) are eligible for semantic equivalence.
     if fam == "f_io":
         if _is_partitioning_case(cname, cmd) and re.search(r"Mesh\.CreateTopologyMsh2\s+1\b", cmd):
             return True

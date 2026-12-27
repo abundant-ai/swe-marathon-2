@@ -13,7 +13,6 @@ variant = sys.argv[3] if len(sys.argv) > 3 else ""
 start(sys.argv[:1])
 gmsh.option.setNumber("General.Terminal", 0)
 et = build(fam, order, lc=1.6 if variant == "coarse" else (0.9 if fam == "pyr" else 0.6), incomplete=variant == "incomplete")
-gmsh.option.setNumber("General.Terminal", 1)
 el_tags = gmsh.model.mesh.getElementsByType(et)[0]
 print("element type", et, "has_elems", len(el_tags) > 0, flush=True)
 P = "AnalyseMeshQuality"
@@ -36,7 +35,7 @@ def run(label, **opts):
             continue
         name = gmsh.view.option.getString(t, "Name")
         vals = [float(v[0]) for v in data[2]]
-        ok = len(vals) > 0 and all(math.isfinite(v) for v in vals)
+        ok = len(vals) > 0 and all(math.isfinite(v) for v in vals) and any(abs(v) > 1e-12 for v in vals)
         print(f"  view {name!r}: {'ok' if ok else 'FAIL'}", flush=True)
 
 
@@ -59,7 +58,8 @@ for q in ["minSICN", "minSIGE", "minSJ", "minDetJac", "maxDetJac"]:
     tags = gmsh.model.mesh.getElementsByType(et)[0]
     try:
         vals = gmsh.model.mesh.getElementQualities(list(tags), q)
-        ok = len(vals) == len(tags) and all(math.isfinite(float(v)) for v in vals)
+        fvals = [float(v) for v in vals]
+        ok = len(fvals) == len(tags) and all(math.isfinite(v) for v in fvals) and any(abs(v) > 1e-12 for v in fvals)
         print(f"{q}: {'ok' if ok else 'FAIL'}", flush=True)
     except Exception as ex:
         print(f"{q}: ERROR {str(ex)[:200]}", flush=True)

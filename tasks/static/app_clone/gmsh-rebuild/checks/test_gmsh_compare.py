@@ -1153,6 +1153,24 @@ def test_v50_pgf_and_ps_mesh_render_equivalence(tmp_path):
     bad_epsz.write_bytes(b"not-gzip")
     assert compare.same_mesh_render_image(ok_eps, bad_epsz, ext=".epsz") is False
 
+    # Transparent RGBA image & PGF `\pgfusepath{discard}` must NOT pass as visible renders
+    p_discard = tmp_path / "discard.pgf"
+    p_discard.write_bytes(_mk_pgf(((20, 20), (180, 180))).replace(b"\\pgfusepath{stroke}", b"\\pgfusepath{discard}"))
+    assert compare.same_mesh_render_image(p_gold, p_discard, ext=".pgf") is False
+
+    w, h = 64, 48
+    rgb = _draw_wire_square_rgb(w, h, diag="main")
+    opaque_rgba = bytearray(w * h * 4)
+    transp_rgba = bytearray(w * h * 4)
+    for idx in range(w * h):
+        opaque_rgba[4 * idx:4 * idx + 3] = rgb[3 * idx:3 * idx + 3]
+        opaque_rgba[4 * idx + 3] = 255
+        transp_rgba[4 * idx:4 * idx + 3] = rgb[3 * idx:3 * idx + 3]
+        transp_rgba[4 * idx + 3] = 0
+    assert compare._compare_rgba_mesh_render(bytes(opaque_rgba), bytes(opaque_rgba), w, h, None) is True
+    assert compare._compare_rgba_mesh_render(bytes(opaque_rgba), bytes(transp_rgba), w, h, None) is False
+
+
 
 
 

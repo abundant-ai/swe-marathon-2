@@ -1109,21 +1109,22 @@ def _compare_rgba_mesh_render(
         (vx1 - 3, vy1 - 3),
     )
 
-    def _bg_rgb(buf: bytes) -> tuple[int, int, int]:
+    def _bg_rgba(buf: bytes) -> tuple[int, int, int, int]:
         rs = sorted(buf[(cy * w + cx) * 4] for cx, cy in corners)
         gs = sorted(buf[(cy * w + cx) * 4 + 1] for cx, cy in corners)
         bs = sorted(buf[(cy * w + cx) * 4 + 2] for cx, cy in corners)
-        return rs[1], gs[1], bs[1]
+        al = sorted(buf[(cy * w + cx) * 4 + 3] for cx, cy in corners)
+        return rs[1], gs[1], bs[1], al[1]
 
-    bga = _bg_rgb(raw_a)
-    bgb = _bg_rgb(raw_b)
-    if max(abs(bga[0] - bgb[0]), abs(bga[1] - bgb[1]), abs(bga[2] - bgb[2])) > 10:
+    bga = _bg_rgba(raw_a)
+    bgb = _bg_rgba(raw_b)
+    if max(abs(bga[i] - bgb[i]) for i in range(4)) > 10:
         return False
 
     # Build per-row background colors so Gmsh's vertical background gradient is not misclassified
     # as foreground; fall back to corner median on rows where left/right border pixels disagree.
-    row_bga: list[tuple[int, int, int]] = []
-    row_bgb: list[tuple[int, int, int]] = []
+    row_bga: list[tuple[int, int, int, int]] = []
+    row_bgb: list[tuple[int, int, int, int]] = []
     lx, rx = vx0 + 2, vx1 - 3
     for y in range(vy0, vy1):
         row_off = y * w * 4
@@ -1132,21 +1133,25 @@ def _compare_rgba_mesh_render(
             abs(raw_a[la_off] - raw_a[ra_off]) <= 10
             and abs(raw_a[la_off + 1] - raw_a[ra_off + 1]) <= 10
             and abs(raw_a[la_off + 2] - raw_a[ra_off + 2]) <= 10
+            and abs(raw_a[la_off + 3] - raw_a[ra_off + 3]) <= 10
             and abs(raw_b[la_off] - raw_b[ra_off]) <= 10
             and abs(raw_b[la_off + 1] - raw_b[ra_off + 1]) <= 10
             and abs(raw_b[la_off + 2] - raw_b[ra_off + 2]) <= 10
+            and abs(raw_b[la_off + 3] - raw_b[ra_off + 3]) <= 10
         ):
             r_a = (
                 (raw_a[la_off] + raw_a[ra_off]) // 2,
                 (raw_a[la_off + 1] + raw_a[ra_off + 1]) // 2,
                 (raw_a[la_off + 2] + raw_a[ra_off + 2]) // 2,
+                (raw_a[la_off + 3] + raw_a[ra_off + 3]) // 2,
             )
             r_b = (
                 (raw_b[la_off] + raw_b[ra_off]) // 2,
                 (raw_b[la_off + 1] + raw_b[ra_off + 1]) // 2,
                 (raw_b[la_off + 2] + raw_b[ra_off + 2]) // 2,
+                (raw_b[la_off + 3] + raw_b[ra_off + 3]) // 2,
             )
-            if max(abs(r_a[0] - r_b[0]), abs(r_a[1] - r_b[1]), abs(r_a[2] - r_b[2])) > 12:
+            if max(abs(r_a[i] - r_b[i]) for i in range(4)) > 12:
                 return False
             row_bga.append(r_a)
             row_bgb.append(r_b)
@@ -1154,12 +1159,12 @@ def _compare_rgba_mesh_render(
             row_bga.append(bga)
             row_bgb.append(bgb)
 
-    # 3. Viewport silhouette, bounding box, foreground color mean, and row-span hull fallback for wireframes
+    # 3. Viewport silhouette, bounding box, foreground color/alpha mean, and row-span hull fallback for wireframes
     fg_a = fg_b = inter = union = 0
     ax0, ay0, ax1, ay1 = vx1, vy1, vx0 - 1, vy0 - 1
     bx0, by0, bx1, by1 = vx1, vy1, vx0 - 1, vy0 - 1
-    sa_r = sa_g = sa_b = 0
-    sb_r = sb_g = sb_b = 0
+    sa_r = sa_g = sa_b = sa_a = 0
+    sb_r = sb_g = sb_b = sb_a = 0
     hull_inter = hull_union = 0
 
     for y in range(vy0, vy1):
@@ -1170,15 +1175,16 @@ def _compare_rgba_mesh_render(
         r_bx0, r_bx1 = vx1, vx0 - 1
         for x in range(vx0, vx1):
             off = row_off + x * 4
-            ra, ga, ba = raw_a[off], raw_a[off + 1], raw_a[off + 2]
-            rb, gb, bb = raw_b[off], raw_b[off + 1], raw_b[off + 2]
-            ia = max(abs(ra - rbg_a[0]), abs(ga - rbg_a[1]), abs(ba - rbg_a[2])) > 15
-            ib = max(abs(rb - rbg_b[0]), abs(gb - rbg_b[1]), abs(bb - rbg_b[2])) > 15
+            ra, ga, ba, aa = raw_a[off], raw_a[off + 1], raw_a[off + 2], raw_a[off + 3]
+            rb, gb, bb, ab = raw_b[off], raw_b[off + 1], raw_b[off + 2], raw_b[off + 3]
+            ia = aa > 15 and max(abs(ra - rbg_a[0]), abs(ga - rbg_a[1]), abs(ba - rbg_a[2]), abs(aa - rbg_a[3])) > 15
+            ib = ab > 15 and max(abs(rb - rbg_b[0]), abs(gb - rbg_b[1]), abs(bb - rbg_b[2]), abs(ab - rbg_b[3])) > 15
             if ia:
                 fg_a += 1
                 sa_r += ra
                 sa_g += ga
                 sa_b += ba
+                sa_a += aa
                 if x < ax0:
                     ax0 = x
                 if x > ax1:
@@ -1196,6 +1202,7 @@ def _compare_rgba_mesh_render(
                 sb_r += rb
                 sb_g += gb
                 sb_b += bb
+                sb_a += ab
                 if x < bx0:
                     bx0 = x
                 if x > bx1:
@@ -1231,12 +1238,12 @@ def _compare_rgba_mesh_render(
     if max(abs(ax0 - bx0), abs(ay0 - by0), abs(ax1 - bx1), abs(ay1 - by1)) > 4:
         return False
 
-    mean_a = (sa_r / fg_a, sa_g / fg_a, sa_b / fg_a)
-    mean_b = (sb_r / fg_b, sb_g / fg_b, sb_b / fg_b)
-    if max(abs(mean_a[0] - mean_b[0]), abs(mean_a[1] - mean_b[1]), abs(mean_a[2] - mean_b[2])) > 18.0:
+    mean_a = (sa_r / fg_a, sa_g / fg_a, sa_b / fg_a, sa_a / fg_a)
+    mean_b = (sb_r / fg_b, sb_g / fg_b, sb_b / fg_b, sb_a / fg_b)
+    if max(abs(mean_a[i] - mean_b[i]) for i in range(4)) > 18.0:
         return False
 
-    # 4. Coarse spatial RGB grid check over the union foreground bounding box (AUD-005):
+    # 4. Coarse spatial RGB grid check over the union foreground bounding box:
     # catches left-right/regional color swaps that share global foreground RGB means while
     # tolerating shifted 1-px interior triangulation edges.
     ux0, uy0 = min(ax0, bx0), min(ay0, by0)
@@ -1263,14 +1270,14 @@ def _compare_rgba_mesh_render(
             tx = min(nx - 1, ((x - ux0) * nx) // fw)
             ti = trow + tx
             off = row_off + x * 4
-            ra, ga, ba = raw_a[off], raw_a[off + 1], raw_a[off + 2]
-            rb, gb, bb = raw_b[off], raw_b[off + 1], raw_b[off + 2]
-            if max(abs(ra - rbg_a[0]), abs(ga - rbg_a[1]), abs(ba - rbg_a[2])) > 15:
+            ra, ga, ba, aa = raw_a[off], raw_a[off + 1], raw_a[off + 2], raw_a[off + 3]
+            rb, gb, bb, ab = raw_b[off], raw_b[off + 1], raw_b[off + 2], raw_b[off + 3]
+            if aa > 15 and max(abs(ra - rbg_a[0]), abs(ga - rbg_a[1]), abs(ba - rbg_a[2]), abs(aa - rbg_a[3])) > 15:
                 t_ar[ti] += ra
                 t_ag[ti] += ga
                 t_ab[ti] += ba
                 t_ac[ti] += 1
-            if max(abs(rb - rbg_b[0]), abs(gb - rbg_b[1]), abs(bb - rbg_b[2])) > 15:
+            if ab > 15 and max(abs(rb - rbg_b[0]), abs(gb - rbg_b[1]), abs(bb - rbg_b[2]), abs(ab - rbg_b[3])) > 15:
                 t_br[ti] += rb
                 t_bg[ti] += gb
                 t_bb[ti] += bb
@@ -1420,7 +1427,7 @@ def _parse_svg_style_map(elem) -> dict[str, str]:
 def _parse_svg_scene_signature(data: bytes) -> dict | None:
     """Extract structural, visible text, color distribution, bounding-box, and coarse
     per-cell spatial/color occupancy signature from an SVG document for generated-mesh
-    render equivalence (coverage/AUD-03)."""
+    render equivalence."""
     import xml.etree.ElementTree as ET
 
     try:
@@ -1956,6 +1963,8 @@ _PGF_COLOR_RX = re.compile(
 )
 _PGF_PT_RX = re.compile(r"\\pgfpoint\{\s*([-+]?\d*\.?\d+)pt\s*\}\{\s*([-+]?\d*\.?\d+)pt\s*\}")
 _PGF_TEXT_RX = re.compile(r"\\pgftext(?:\[[^\]]*\])?\{(.*)\}")
+_PGF_USEPATH_RX = re.compile(r"\\pgfusepath\{([^}]*)\}")
+_PGF_PAINT_OPS = frozenset({"fill", "stroke", "draw"})
 
 
 def _parse_pgf_scene_signature(data: bytes) -> dict | None:
@@ -2005,12 +2014,12 @@ def _parse_pgf_scene_signature(data: bytes) -> dict | None:
         pts = [(float(m.group(1)), float(m.group(2))) for m in _PGF_PT_RX.finditer(s)]
         if pts:
             cur_pts.extend(pts)
-        if "\\pgfusepath" in s:
-            if cur_pts:
+        um = _PGF_USEPATH_RX.search(s)
+        if um:
+            ops = {tok.strip().lower() for tok in um.group(1).split(",") if tok.strip()}
+            if cur_pts and (ops & _PGF_PAINT_OPS):
                 prims.append((cur_pts, cur_rgb))
-                cur_pts = []
-    if cur_pts:
-        prims.append((cur_pts, cur_rgb))
+            cur_pts = []
 
     def _visible_vs_bg(rgb: tuple[int, int, int]) -> bool:
         return max(abs(rgb[0] - bg_rgb[0]), abs(rgb[1] - bg_rgb[1]), abs(rgb[2] - bg_rgb[2])) > 10

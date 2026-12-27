@@ -2661,6 +2661,9 @@ def test_v51_numeric_jac_tag_and_count_invariant(tmp_path):
         "SHIFT = int(os.environ.get('TAG_SHIFT', '0'))\n"
         "NEL = int(os.environ.get('N_ELEMS', '4'))\n"
         "BAD_JAC = os.environ.get('BAD_JAC', '0') == '1'\n"
+        "ZERO_J = os.environ.get('ZERO_J', '0') == '1'\n"
+        "ZERO_PTS = os.environ.get('ZERO_PTS', '0') == '1'\n"
+        "ZERO_QUAL = os.environ.get('ZERO_QUAL', '0') == '1'\n"
         "def initialize(argv=None): pass\n"
         "def finalize(): pass\n"
         "def clear(): pass\n"
@@ -2681,26 +2684,32 @@ def test_v51_numeric_jac_tag_and_count_invariant(tmp_path):
         "        return tags, ntags\n"
         "    def getNodes(self):\n"
         "        nt = [SHIFT + 100 + i + 1 for i in range(12)]\n"
-        "        return nt, [0.0]*(3*len(nt)), []\n"
+        "        co = [0.5 * (i % 3) for i in range(3 * len(nt))]\n"
+        "        return nt, co, []\n"
         "    def getIntegrationPoints(self, et, rule): return [0.1, 0.2, 0.0, 0.3, 0.4, 0.0], [0.5, 0.5]\n"
+        "    def _jmat(self):\n"
+        "        if ZERO_J: return [0.0]*9\n"
+        "        return [0.5, 0.0, 0.0,  0.0, 1.0, 0.0,  0.0, 0.0, 1.0]\n"
         "    def getJacobians(self, et, ip, tag=-1, task=0, numTasks=1):\n"
         "        if not ip: return [], [], []\n"
         "        n_q = len(ip)//3\n"
         "        cnt = (NEL // 2) if numTasks == 2 and task == 0 else (NEL - NEL // 2 if numTasks == 2 else NEL)\n"
-        "        return [1.0]*(9*cnt*n_q), [0.5]*(cnt*n_q), [0.1]*(3*cnt*n_q)\n"
+        "        pts = [0.0]*(3*cnt*n_q) if ZERO_PTS else [0.25]*(3*cnt*n_q)\n"
+        "        return self._jmat()*(cnt*n_q), [0.5]*(cnt*n_q), pts\n"
         "    def getJacobian(self, e, ip):\n"
         "        if e == 999999: raise RuntimeError('Element 999999 does not exist')\n"
         "        if not ip: return [], [], []\n"
         "        n_q = len(ip)//3\n"
         "        det = [9.9]*n_q if BAD_JAC else [0.5]*n_q\n"
-        "        return [1.0]*(9*n_q), det, [0.1]*(3*n_q)\n"
+        "        pts = [0.0]*(3*n_q) if ZERO_PTS else [0.25]*(3*n_q)\n"
+        "        return self._jmat()*n_q, det, pts\n"
         "    def getElementQualities(self, tags, q='minSICN', task=0, numTasks=1):\n"
         "        if q == 'Foo': raise RuntimeError('Unknown quality')\n"
         "        if numTasks == 0: raise RuntimeError('Bad numTasks')\n"
         "        if 999999 in tags: raise RuntimeError('Bad tag')\n"
         "        n = len(tags)\n"
         "        cnt = (n // 2) if numTasks == 2 and task == 0 else (n - n // 2 if numTasks == 2 else n)\n"
-        "        return [0.8]*cnt\n"
+        "        return [0.0]*cnt if ZERO_QUAL else [0.8]*cnt\n"
         "    def getBarycenters(self, et, tag=-1, fast=False, primary=True): return [0.2, 0.3, 0.0]*NEL\n"
         "    def getLocalCoordinatesInElement(self, e, x, y, z):\n"
         "        if e == 999999: raise RuntimeError('Bad element')\n"
@@ -2733,10 +2742,23 @@ def test_v51_numeric_jac_tag_and_count_invariant(tmp_path):
     r_bad = subprocess.run([sys.executable, str(script), "tri", "3"],
                            env={**base_env, "TAG_SHIFT": "0", "N_ELEMS": "4", "BAD_JAC": "1"},
                            capture_output=True, text=True, timeout=15)
+    r_zero_j = subprocess.run([sys.executable, str(script), "tri", "3"],
+                              env={**base_env, "TAG_SHIFT": "0", "N_ELEMS": "4", "ZERO_J": "1"},
+                              capture_output=True, text=True, timeout=15)
+    r_zero_pts = subprocess.run([sys.executable, str(script), "tri", "3"],
+                                env={**base_env, "TAG_SHIFT": "0", "N_ELEMS": "4", "ZERO_PTS": "1"},
+                                capture_output=True, text=True, timeout=15)
+    r_zero_q = subprocess.run([sys.executable, str(script), "tri", "3"],
+                              env={**base_env, "TAG_SHIFT": "0", "N_ELEMS": "4", "ZERO_QUAL": "1"},
+                              capture_output=True, text=True, timeout=15)
     assert r1.returncode == 0 and r2.returncode == 0, (r1.stderr, r2.stderr)
     assert ": FAIL" not in r1.stdout, r1.stdout
     assert r1.stdout == r2.stdout
     assert "jacobian #0: FAIL" in r_bad.stdout
+    assert "jacobians Gauss2: FAIL" in r_zero_j.stdout
+    assert "jacobians Gauss2: FAIL" in r_zero_pts.stdout
+    assert "quality gamma: FAIL" in r_zero_q.stdout
+    assert '"General.Terminal", 1' not in (dst_h / "amq_tri_o2/amq.py").read_text()
 
 
 

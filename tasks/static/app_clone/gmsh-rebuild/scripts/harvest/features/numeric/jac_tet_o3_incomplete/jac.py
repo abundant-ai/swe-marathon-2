@@ -12,17 +12,23 @@ start(sys.argv[:1])
 gmsh.option.setNumber("General.Terminal", 0)
 m = gmsh.model.mesh
 et = build(fam, order, incomplete=inc)
-gmsh.option.setNumber("General.Terminal", 1)
 props = call("properties", m.getElementProperties, et)   # fails for prisms of order >= 3
 tags, ntags = m.getElementsByType(et)
 tag_list = [int(t) for t in tags]
 tag_set = set(tag_list)
 n_el = len(tag_list)
-all_ntags = {int(t) for t in m.getNodes()[0]}
+node_tags, node_coords, _ = m.getNodes()
+all_ntags = {int(t) for t in node_tags}
+xs = [float(node_coords[i]) for i in range(0, len(node_coords), 3)]
+ys = [float(node_coords[i + 1]) for i in range(0, len(node_coords), 3)]
+zs = [float(node_coords[i + 2]) for i in range(0, len(node_coords), 3)]
+bmin = (min(xs) - 1.0, min(ys) - 1.0, min(zs) - 1.0)
+bmax = (max(xs) + 1.0, max(ys) + 1.0, max(zs) + 1.0)
 if props is None:
     props = (None, DIM[fam], order, len(ntags) // max(1, n_el), None)
+dim = int(props[1])
 n_nodes_el = int(props[3])
-print("element type", et, props[0], "dim", props[1], "order", props[2], "nodes", n_nodes_el, flush=True)
+print("element type", et, props[0], "dim", dim, "order", props[2], "nodes", n_nodes_el, flush=True)
 print("has_mesh", n_el > 0 and len(all_ntags) > 0, flush=True)
 sel = [tag_list[k] for k in range(0, n_el, max(1, n_el // 4))][:4]
 tag_idx = {t: i for i, t in enumerate(tag_list)}
@@ -32,16 +38,41 @@ def _all_finite(seq):
     return all(math.isfinite(float(v)) for v in seq)
 
 
+def _det3x3(j, off):
+    a00, a10, a20 = float(j[off]), float(j[off + 1]), float(j[off + 2])
+    a01, a11, a21 = float(j[off + 3]), float(j[off + 4]), float(j[off + 5])
+    a02, a12, a22 = float(j[off + 6]), float(j[off + 7]), float(j[off + 8])
+    return (
+        a00 * (a11 * a22 - a12 * a21)
+        - a01 * (a10 * a22 - a12 * a20)
+        + a02 * (a10 * a21 - a11 * a20)
+    )
+
+
 def _check_jac_tuple(r, expect_el, n_q):
     j, det, pts = r
-    return (
-        len(j) == 9 * expect_el * n_q
-        and len(det) == expect_el * n_q
-        and len(pts) == 3 * expect_el * n_q
-        and _all_finite(j)
-        and _all_finite(det)
-        and _all_finite(pts)
-    )
+    total = expect_el * n_q
+    if len(j) != 9 * total or len(det) != total or len(pts) != 3 * total:
+        return False
+    if not (_all_finite(j) and _all_finite(det) and _all_finite(pts)):
+        return False
+    if total == 0:
+        return True
+    # Check 3x3 Jacobian matrix determinant matches reported det and evaluation coords are non-degenerate
+    step = max(1, total // 32)
+    max_coord = 0.0
+    for k in range(0, total, step):
+        dk = float(det[k])
+        d3 = _det3x3(j, 9 * k)
+        if abs(abs(d3) - abs(dk)) > 1e-5 * max(1.0, abs(dk), abs(d3)):
+            return False
+        if dim > 0 and abs(dk) <= 1e-15:
+            return False
+        px, py, pz = float(pts[3 * k]), float(pts[3 * k + 1]), float(pts[3 * k + 2])
+        if not (bmin[0] <= px <= bmax[0] and bmin[1] <= py <= bmax[1] and bmin[2] <= pz <= bmax[2]):
+            return False
+        max_coord = max(max_coord, abs(px), abs(py), abs(pz))
+    return max_coord > 1e-6
 
 
 gauss2_det = None
@@ -52,7 +83,7 @@ for rule in ["Gauss1", "Gauss2", "Gauss5", "CompositeGauss2"]:
         r = m.getJacobians(et, ip)
         ok = _check_jac_tuple(r, n_el, n_q)
         vol = sum(float(w[i % n_q]) * float(r[1][i]) for i in range(len(r[1])))
-        ok = ok and math.isfinite(vol) and (vol > 0.0 if props[1] > 0 else True)
+        ok = ok and math.isfinite(vol) and (vol > 0.0 if dim > 0 else True)
         print(f"jacobians {rule}: {'ok' if ok else 'FAIL'}", flush=True)
         if rule == "Gauss2":
             gauss2_det = [float(v) for v in r[1]]
@@ -62,15 +93,14 @@ for rule in ["Gauss1", "Gauss2", "Gauss5", "CompositeGauss2"]:
 ip, w = m.getIntegrationPoints(et, "Gauss2")
 n_q = len(w)
 if props[4] is not None:
-    d = props[1]
-    loc = [c for i in range(n_nodes_el) for c in (list(props[4][i * d:(i + 1) * d]) + [0.0] * (3 - d))]
+    loc = [c for i in range(n_nodes_el) for c in (list(props[4][i * dim:(i + 1) * dim]) + [0.0] * (3 - dim))]
     try:
         r = m.getJacobians(et, loc)
         print(f"jacobians at nodes: {'ok' if _check_jac_tuple(r, n_el, n_nodes_el) else 'FAIL'}", flush=True)
     except Exception as ex:
         print(f"jacobians at nodes: ERROR {str(ex)[:200]}", flush=True)
 call("jacobians no points", m.getJacobians, et, [])
-ent0 = gmsh.model.getEntities(props[1])[0][1]
+ent0 = gmsh.model.getEntities(dim)[0][1]
 try:
     r = m.getJacobians(et, ip, ent0)
     n_ent = len(m.getElementsByType(et, ent0)[0])
@@ -82,8 +112,8 @@ try:
     r1 = m.getJacobians(et, ip, -1, 1, 2)
     ok_t = (
         len(r0[1]) + len(r1[1]) == n_el * n_q
-        and _all_finite(r0[1])
-        and _all_finite(r1[1])
+        and _check_jac_tuple(r0, len(r0[1]) // max(1, n_q), n_q)
+        and _check_jac_tuple(r1, len(r1[1]) // max(1, n_q), n_q)
     )
     print(f"jacobians task 2/2: {'ok' if ok_t else 'FAIL'}", flush=True)
 except Exception as ex:
@@ -111,22 +141,31 @@ call("jacobian no points", m.getJacobian, sel[0], [])
 
 qn = ["minSICN", "minSIGE", "minSJ", "gamma", "eta", "minIsotropy", "angleShape", "volume",
       "minEdge", "maxEdge", "outerRadius", "innerRadius", "minDetJac", "maxDetJac", "Foo"]
+pos_all = {"minEdge", "maxEdge", "volume", "minDetJac", "maxDetJac"}
+pos_2d3d = {"gamma", "eta", "outerRadius", "innerRadius", "minSICN", "minSIGE", "minSJ"}
 for q in qn:
     try:
         vals = m.getElementQualities(tag_list, q)
-        ok_q = len(vals) == n_el and _all_finite(vals)
+        fvals = [float(v) for v in vals]
+        ok_q = len(fvals) == n_el and _all_finite(fvals)
+        if ok_q and q in pos_all and dim >= 1:
+            ok_q = min(fvals) > 0.0
+        elif ok_q and q in pos_2d3d and dim >= 2:
+            ok_q = max(fvals) > 0.0
         print(f"quality {q}: {'ok' if ok_q else 'FAIL'}", flush=True)
     except Exception as ex:
         print(f"quality {q}: ERROR {str(ex)[:200]}", flush=True)
 try:
-    vals = m.getElementQualities(sel)
-    print(f"quality default: {'ok' if len(vals) == len(sel) and _all_finite(vals) else 'FAIL'}", flush=True)
+    vals = [float(v) for v in m.getElementQualities(sel)]
+    ok_d = len(vals) == len(sel) and _all_finite(vals) and (max(vals) > 0.0 if dim >= 2 else True)
+    print(f"quality default: {'ok' if ok_d else 'FAIL'}", flush=True)
 except Exception as ex:
     print(f"quality default: ERROR {str(ex)[:200]}", flush=True)
 try:
-    q0 = m.getElementQualities(tag_list, "gamma", 0, 2)
-    q1 = m.getElementQualities(tag_list, "gamma", 1, 2)
-    print(f"quality task: {'ok' if len(q0) + len(q1) == n_el and _all_finite(q0) and _all_finite(q1) else 'FAIL'}", flush=True)
+    q0 = [float(v) for v in m.getElementQualities(tag_list, "gamma", 0, 2)]
+    q1 = [float(v) for v in m.getElementQualities(tag_list, "gamma", 1, 2)]
+    ok_qt = len(q0) + len(q1) == n_el and _all_finite(q0) and _all_finite(q1) and (max(q0 + q1) > 0.0 if dim >= 2 else True)
+    print(f"quality task: {'ok' if ok_qt else 'FAIL'}", flush=True)
 except Exception as ex:
     print(f"quality task: ERROR {str(ex)[:200]}", flush=True)
 call("quality bad tag", m.getElementQualities, [999999], "gamma")
@@ -136,9 +175,9 @@ call("quality bad numTasks", m.getElementQualities, sel, "gamma", 0, 0)
 for fast in (False, True):
     for prim in (False, True):
         try:
-            bc = m.getBarycenters(et, -1, fast, prim)
-            print(f"barycenters fast={fast} primary={prim}: {'ok' if len(bc) == 3 * n_el and _all_finite(bc) else 'FAIL'}",
-                  flush=True)
+            bc = [float(v) for v in m.getBarycenters(et, -1, fast, prim)]
+            ok_b = len(bc) == 3 * n_el and _all_finite(bc) and max(abs(v) for v in bc) > 1e-6
+            print(f"barycenters fast={fast} primary={prim}: {'ok' if ok_b else 'FAIL'}", flush=True)
         except Exception as ex:
             print(f"barycenters fast={fast} primary={prim}: ERROR {str(ex)[:200]}", flush=True)
 
@@ -165,7 +204,7 @@ for k, e in enumerate(sel):
     for strict in (False, True):
         sfx = " strict" if strict else ""
         try:
-            res = m.getElementByCoordinates(x, y, z, props[1], strict)
+            res = m.getElementByCoordinates(x, y, z, dim, strict)
             ok_c = (
                 int(res[0]) in tag_set
                 and int(res[1]) == et
@@ -176,7 +215,7 @@ for k, e in enumerate(sel):
         except Exception as ex:
             print(f"element by coords #{k}{sfx}: ERROR {str(ex)[:200]}", flush=True)
         try:
-            res_l = m.getElementsByCoordinates(x, y, z, props[1], strict)
+            res_l = m.getElementsByCoordinates(x, y, z, dim, strict)
             ok_l = all(int(t) in tag_set for t in res_l) and (len(res_l) >= 1 if not strict else True)
             print(f"elements by coords #{k}{sfx}: {'ok' if ok_l else 'FAIL'}", flush=True)
         except Exception as ex:
