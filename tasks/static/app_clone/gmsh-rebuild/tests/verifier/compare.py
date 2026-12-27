@@ -164,6 +164,7 @@ _GLOBAL_MASKS = [
     (re.compile(rb"/work/[\w.+-]+/"), b""),
     (re.compile(rb"(?<=['\"\s(])\./(?=[\w.+-])"), b""),
     (re.compile(rb"/tmp/case-homes/[\w.+-]+/"), b"/tmp/case-homes/CASE/"),
+    (re.compile(rb"/tmp/gmsh-probes/[\w.+-]+/"), b"/tmp/gmsh-probes/CASE/"),
     # paths of the program under test; the submission may keep its executable anywhere in its tree
     # (bin/gmsh may be a link or a launcher) and print that path where Gmsh prints its own: under
     # any name where Gmsh prints the program it was started as, or bare 'gmsh', under gmsh elsewhere
@@ -401,6 +402,7 @@ _ONELAB_DB_REC_LEN = re.compile(rb"(\d+) ")
 _ONELAB_PATH_MASKS = [
     (re.compile(rb"/work/[\w.+-]+/"), b""),
     (re.compile(rb"/tmp/case-homes/[\w.+-]+/"), b"/tmp/case-homes/CASE/"),
+    (re.compile(rb"/tmp/gmsh-probes/[\w.+-]+/"), b"/tmp/gmsh-probes/CASE/"),
     (re.compile(rb"/(?:private/var/folders/[^/]+/[^/]+/T|tmp)/tmp[._]?\w+"), b"/tmp/X"),
     (re.compile(rb"/(?:opt/gold|app/rebuild)/(?:bin|lib)\b"), b"GMSH_PREFIX"),
 ]

@@ -54,6 +54,7 @@ from compare import INSPECT_UID, NUMERIC_MAX, mask, same_file, same_mesh_render_
 from mesh_equiv import (  # noqa: E402
     MESH_EQUIV_EXTS,
     allows_mesh_equivalence,
+    allows_mesh_log_equivalence,
     allows_mesh_render_equivalence,
     mesh_equivalent,
     mesh_gen_log_equivalent,
@@ -1133,7 +1134,14 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
                         failed.remove(gn)
                     if gn not in eligible_mesh_names:
                         eligible_mesh_names.append(gn)
-    if eligible_mesh_names and rs == ra == "0" and not truncated:
+    if (
+        not truncated
+        and rs == ra
+        and (
+            (eligible_mesh_names and rs == "0")
+            or allows_mesh_log_equivalence(c, gold_log=gold_log_hint)
+        )
+    ):
         failed_logs = [ln for ln in ("<log>", "gmsh.log") if ln in failed and ln in fa and ln in fs]
         if failed_logs:
             for mname in eligible_mesh_names:

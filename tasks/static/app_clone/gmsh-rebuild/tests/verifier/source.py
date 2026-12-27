@@ -1127,7 +1127,7 @@ def check_c_abi_client(
         except subprocess.TimeoutExpired:
             return "C ABI client timed out"
         if r.returncode != 0:
-            detail = (r.stderr or r.stdout).strip()[:300]
+            detail = (r.stderr or r.stdout).strip()[-1500:]
             return f"C ABI client failed (rc={r.returncode}): {detail}"
         return None
     finally:

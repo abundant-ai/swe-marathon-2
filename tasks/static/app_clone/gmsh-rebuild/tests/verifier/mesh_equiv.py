@@ -346,7 +346,7 @@ _INT_TOKEN_RX = re.compile(r"[-+]?\d+")
 
 def _infer_mesh_ext(name: str, path: Path | None = None, cmd: str = "") -> str:
     """Resolve the effective mesh extension for `name`, supporting suffix-less `-format <fmt> -o <name>`
-    outputs such as `cli_formats`'s `out_msh41`, `out_vtk`, etc. (cf_08ec979c52cd)."""
+    outputs such as `cli_formats`'s `out_msh41`, `out_vtk`, etc."""
     ext = Path(name).suffix.lower()
     if ext:
         return ext
@@ -8049,6 +8049,46 @@ def allows_mesh_equivalence(c: Path, comp_name: str, gold_log: Path | None = Non
             return False
         return _case_generates_mesh(c, cmd, gold_log)
     return False
+
+
+def allows_mesh_log_equivalence(c: Path, gold_log: Path | None = None) -> bool:
+    """True iff `(c, gold_log)` is a log-only unstructured meshing case (e.g. `Mesh 2` without `-o`,
+    including parser-error cases run after unstructured meshing) where `Info : N nodes M elements`
+    counts may vary with density tolerance while all errors, warnings, stages, and non-Info lines
+    remain strictly verified."""
+    fam = c.parent.name
+    cname = c.name
+    cl = cname.lower()
+    if fam == "f_numeric" and cname.startswith(("jac_", "basis_", "intpts_", "elemtypes_", "fuzz_", "amq_", "capi_", "api_mesh_edit")):
+        return False
+    cmd = ""
+    cmd_p = c / "cmd"
+    if cmd_p.is_file():
+        try:
+            cmd = cmd_p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            cmd = ""
+    if "renumber" in cl or re.search(r"\brenumber\b", cmd, re.I):  # anti-cheat-ok: case-name heuristic for renumbering tests
+        return False
+    is_part = _is_partitioning_case(cname, cmd)
+    if not is_part:
+        if ("transfinite" in cl and "mix" not in cl) or "structured" in cl or _T6_CASE_RX.search(cname):
+            return False
+        if _case_has_transfinite_input(c, gold_log, cmd=cmd):
+            return False
+    if not _case_generates_mesh(c, cmd, gold_log):
+        return False
+    if gold_log is None or not gold_log.is_file():
+        return False
+    try:
+        raw = gold_log.read_bytes()
+    except OSError:
+        return False
+    return any(
+        _GMSH_INFO_LINE.match(ln.strip()) and _LOG_COUNT_SUMMARY_PAT.match(_GMSH_INFO_LINE.match(ln.strip()).group(1).strip())  # type: ignore[union-attr]
+        for ln in raw.splitlines()
+        if ln.strip()
+    )
 
 
 def allows_mesh_render_equivalence(c: Path, comp_name: str, gold_log: Path | None = None) -> bool:

@@ -2000,6 +2000,59 @@ def test_v50_probe_isolation_and_per_slot_uids(tmp_path, monkeypatch):
     assert list(probes.iterdir()) == []
 
 
+def test_v52_log_only_meshing_and_probe_path_mask(tmp_path):
+    """cf_942689321cee & probe traceback mask: log-only unstructured meshing cases (such as
+    `f_mesh/ls_errors`) allow density-equivalent node/element counts while keeping parser Error
+    diagnostics strict; `/tmp/gmsh-probes/<case>_<hex>/` traceback paths normalize cleanly."""
+    import compare
+
+    tb_a = b'  File "/tmp/gmsh-probes/f_io__elem_type1/probe.py", line 12, in <module>\n'
+    tb_b = b'  File "/tmp/gmsh-probes/f_io__elem_type1_1c94594121d4/probe.py", line 12, in <module>\n'
+    assert compare.mask(tb_a) == compare.mask(tb_b)
+
+    c = tmp_path / "cases/f_mesh/ls_errors"
+    c.mkdir(parents=True)
+    (c / "cmd").write_text("$GMSH case.geo -parse_and_exit -nopopup\n")
+    (c / "kind").write_text("cli\n")
+    (c / "case.geo").write_text(
+        'SetFactory("OpenCASCADE");\nRectangle(1) = {-1,-1,0, 2,2};\nMesh.MeshSizeMax = 0.25;\nMesh 2;\n'
+        'Levelset Plane(1) = {1, 2};\n'
+    )
+
+    out = tmp_path / "out"
+    cid_s = "f_mesh__ls_errors"
+    gold_log = (
+        "Info    : Running 'gmsh case.geo -parse_and_exit -nopopup'\n"
+        "Info    : Meshing 1D...\n"
+        "Info    : Done meshing 1D (Wall 0.01s)\n"
+        "Info    : Meshing 2D...\n"
+        "Info    : Done meshing 2D (Wall 0.02s)\n"
+        "Info    : 185 nodes 372 elements\n"
+        "Error   : 'case.geo', line 5: syntax error\n"
+    )
+    cand_ok = gold_log.replace("185 nodes 372 elements", "186 nodes 374 elements")
+    cand_bad_err = cand_ok.replace("syntax error", "different error")
+    cand_bad_cnt = gold_log.replace("185 nodes 372 elements", "5 nodes 4 elements")
+
+    for phase_dir in ("goldA", "goldB"):
+        d = out / phase_dir / cid_s
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "rc").write_text("1\n")
+        (d / "log").write_text(gold_log)
+
+    def _grade_cand(log_text: str) -> dict:
+        d = out / "cand" / cid_s
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "rc").write_text("1\n")
+        (d / "log").write_text(log_text)
+        return grade.grade_case(c, out, {"cases": set(), "components": {}, "layout_components": {}})
+
+    assert _grade_cand(cand_ok)["score"] == 1.0
+    assert _grade_cand(cand_bad_err)["score"] == 0.0
+    assert _grade_cand(cand_bad_cnt)["score"] == 0.0
+
+
+
 
 
 
