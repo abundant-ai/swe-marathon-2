@@ -56,8 +56,10 @@ from mesh_equiv import (  # noqa: E402
     allows_mesh_equivalence,
     allows_mesh_log_equivalence,
     allows_mesh_render_equivalence,
+    allows_statreport_equivalence,
     mesh_equivalent,
     mesh_gen_log_equivalent,
+    mesh_statreport_equivalent,
     parse_mesh,
 )
 
@@ -1172,6 +1174,22 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
                 )
                 if any(_cand_mesh_log(gp, fs[log_name]) for gp in log_golds):
                     failed.remove(log_name)
+    if not truncated and rs == ra == "0" and eligible_mesh_names:
+        failed_stats = [
+            sn for sn in failed
+            if sn in fa and sn in fs and allows_statreport_equivalence(c, sn)
+        ]
+        for stat_name in failed_stats:
+            stat_golds = _unique_gold_paths(
+                [fa[stat_name]]
+                + ([fb[stat_name]] if stat_name in fb else [])
+                + ([fc[stat_name]] if has_c and stat_name in fc else [])
+            )
+            if any(
+                _run_with_alarm(COMPARE_TIMEOUT, lambda gp=gp: mesh_statreport_equivalent(gp, fs[stat_name]))
+                for gp in stat_golds
+            ):
+                failed.remove(stat_name)
     # "The same files": a file only the submission wrote is a difference too. Each counts as one
     # failed component against the case's fixed number of components (those of the gold). Only
     # where all gold runs wrote the same set of files, so the set itself is stable.

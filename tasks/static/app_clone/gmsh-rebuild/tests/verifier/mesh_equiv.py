@@ -7762,13 +7762,38 @@ def mesh_equivalent(
     return True
 
 
-_MESHING_CMD_RX = re.compile(r"(?:^|\s)(?:-[23]|-part\b|-refine\b|-barycentric_refine\b|-reclassify\b|-reparam\b)")
+_MESHING_CMD_RX = re.compile(r"(?:^|\s)(?:-[23]\b|-part\b|-refine\b|-barycentric_refine\b|-reclassify\b|-reparam\b)")
+_CLI_VALUE_FLAGS = frozenset({
+    "-clscale", "-clmin", "-clmax", "-clextend", "-clcurv", "-aniso_max",
+    "-smooth", "-smooth_ratio", "-epslc1d", "-swapangle", "-rand", "-tol",
+    "-order", "-v", "-nt", "-link", "-numsubedges", "-part", "-algo",
+    "-format", "-o", "-log", "-option", "-string", "-setnumber", "-setstring",
+    "-reclassify", "-reparam", "-optimize_threshold", "-ho_min", "-ho_max",
+    "-ho_nlayers", "-statreport", "-append_statreport", "-edgelmin", "-meshscale",
+    "-bgm", "-watch", "-windows", "-tiles", "-bg", "-fontsize", "-deltafontsize",
+    "-theme", "-display", "-part_weight",
+})
 _NON_MESH_CLI_RX = re.compile(r"(?:^|\s)(?:-0\b|-parse_and_exit\b|-convert\b|-combine\b|-check\b|-version\b|-info\b|-help\b)")
 _SCRIPT_MESH_GEN_RX = re.compile(
-    r"(?:\bmesh\.generate\s*\(\s*[23]\s*\)|\bMesh\s+[23]\s*;|\bmesh\.partition\s*\(|\bmesh\.refine\s*\()",
+    r"(?:\bmesh\.generate\s*\(\s*[123]\s*\)|\bMesh\s+[123]\s*;|\bmesh\.partition\s*\(|\bmesh\.refine\s*\()",
     re.I,
 )
-_STEPS_MESH_KEY_RX = re.compile(r'"key"\s*:\s*"[23]"')
+_STEPS_MESH_KEY_RX = re.compile(r'"key"\s*:\s*"[123]"')
+
+
+def _cmd_has_meshing_flag(cmd: str) -> bool:
+    """True when `cmd` invokes 1D/2D/3D mesh generation or partitioning on the CLI.
+    Distinguishes standalone `-1` (1D meshing) from negative numeric flag values like `-clmax -1`."""
+    if not cmd:
+        return False
+    if _MESHING_CMD_RX.search(cmd):
+        return True
+    for step in _CMD_SPLIT_RX.split(cmd):
+        toks = step.split()
+        for idx, tok in enumerate(toks):
+            if tok == "-1" and (idx == 0 or toks[idx - 1] not in _CLI_VALUE_FLAGS):
+                return True
+    return False
 _STRICT_FMESH_PREFIXES = ("tf_", "ren_")
 _STRICT_FMESH_EXACT = frozenset({"per3d_transfinite"})
 _GEO_BLOCK_COMMENT_RX = re.compile(r"/\*.*?\*/", re.S)
@@ -7822,7 +7847,7 @@ def _output_step_generates_mesh(cmd: str, comp_name: str) -> bool:
     out_rx = re.compile(rf"(?:-o\s+|['\"\s]){re.escape(base)}(?:['\"\s;]|$)")
     for step in _CMD_SPLIT_RX.split(cmd):
         if out_rx.search(step):
-            return bool(_MESHING_CMD_RX.search(step))
+            return _cmd_has_meshing_flag(step)
     return False
 
 
@@ -7944,8 +7969,8 @@ def _case_has_transfinite_input(
 
 def _case_generates_mesh(c: Path, cmd: str, gold_log: Path | None) -> bool:
     """True when the case provenance (CLI flags, script/geo source, steps.json, or gold log)
-    actually invokes 2D/3D unstructured mesh generation or partitioning."""
-    if cmd and _MESHING_CMD_RX.search(cmd):
+    actually invokes 1D/2D/3D unstructured mesh generation or partitioning."""
+    if cmd and _cmd_has_meshing_flag(cmd):
         return True
     if c.is_dir():
         steps_p = c / "steps.json"
@@ -7968,7 +7993,7 @@ def _case_generates_mesh(c: Path, cmd: str, gold_log: Path | None) -> bool:
             data = gold_log.read_bytes()
         except OSError:
             return False
-        if re.search(rb"Info\s*:\s*(?:Meshing [23]D|Partitioning mesh)\b", data):
+        if re.search(rb"Info\s*:\s*(?:Meshing [123]D|Partitioning mesh)\b", data):
             return True
     return False
 
@@ -8038,9 +8063,9 @@ def allows_mesh_equivalence(c: Path, comp_name: str, gold_log: Path | None = Non
         if cname.startswith(("misc_", "0_", "parse_", "check_", "convert", "combine")):
             return False
         if cmd:
-            if _NON_MESH_CLI_RX.search(cmd) and not _MESHING_CMD_RX.search(cmd):
+            if _NON_MESH_CLI_RX.search(cmd) and not _cmd_has_meshing_flag(cmd):
                 return False
-            return bool(_MESHING_CMD_RX.search(cmd))
+            return _cmd_has_meshing_flag(cmd)
         return False
     if fam in ("f_geo", "f_occ", "f_gui", "api", "mutate", "post", "f_post", "f_numeric"):
         if cname.endswith("_errors"):
@@ -8275,3 +8300,84 @@ def mesh_gen_log_equivalent(
         ln for ln in clines if not _GMSH_INFO_WARN_LINE.match(ln) and not _GMSH_DEBUG_LINE.match(ln)
     ]
     return g_non_info == c_non_info
+
+
+_STATREPORT_FLAG_RX = re.compile(r"(?:^|\s)-(?:append_)?statreport\s+([^\s;'\"|]+)")
+
+
+def allows_statreport_equivalence(c: Path, comp_name: str) -> bool:
+    """True when `comp_name` is explicitly written via `-statreport` / `-append_statreport`
+    by the case's command."""
+    cmd_p = c / "cmd"
+    if not cmd_p.is_file():
+        return False
+    try:
+        cmd = cmd_p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    base = Path(comp_name).name
+    targets = {Path(m.group(1)).name for m in _STATREPORT_FLAG_RX.finditer(cmd)}
+    return base in targets
+
+
+def mesh_statreport_equivalent(gold_path: Path, cand_path: Path) -> bool:
+    """Compare Gmsh `-statreport` / `-append_statreport` tables for an independent unstructured
+    mesher: header, row count, model names, face/failure counts must match verbatim; triangle and
+    edge counts must stay within mesh density tolerance; quality metrics and ratios must be valid."""
+    try:
+        glines = [ln for ln in gold_path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+        clines = [ln for ln in cand_path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+    except OSError:
+        return False
+    if not glines or len(glines) != len(clines):
+        return False
+    for gl, cl in zip(glines, clines):
+        if gl.lstrip().startswith("2D stats"):
+            if gl.split() != cl.split():
+                return False
+            continue
+        gt, ct = gl.split(), cl.split()
+        if len(gt) != 14 or len(ct) != 14:
+            return False
+        if gt[0] != ct[0]:
+            return False
+        try:
+            g_faces, g_fail, g_t = int(gt[1]), int(gt[2]), int(gt[3])
+            g_qavg = float(gt[4])
+            g_e = int(gt[9])
+            c_faces, c_fail, c_t = int(ct[1]), int(ct[2]), int(ct[3])
+            c_qavg, c_qbest, c_qworst = float(ct[4]), float(ct[5]), float(ct[6])
+            c_q90, c_q90r = int(ct[7]), float(ct[8])
+            c_e, c_tau = int(ct[9]), float(ct[10])
+            c_egood, c_egoodr, c_cpu = int(ct[11]), float(ct[12]), float(ct[13])
+        except ValueError:
+            return False
+        if c_faces != g_faces or c_fail != g_fail:
+            return False
+        if g_t == 0:
+            if c_t != 0:
+                return False
+        else:
+            if c_t <= 0 or not _count_close(g_t, c_t):
+                return False
+            if not (math.isfinite(c_qavg) and math.isfinite(c_qbest) and math.isfinite(c_qworst)):
+                return False
+            if not (0.0 <= c_qworst <= c_qavg + 1e-6 and c_qavg <= c_qbest + 1e-6 and c_qbest <= 1.0 + 1e-6):
+                return False
+            if math.isfinite(g_qavg) and c_qavg < min(0.30, 0.65 * g_qavg):
+                return False
+            if not (0 <= c_q90 <= c_t and math.isfinite(c_q90r) and 0.0 <= c_q90r <= 1.0 + 1e-6):
+                return False
+        if g_e == 0:
+            if c_e != 0:
+                return False
+        else:
+            if c_e <= 0 or not _count_close(g_e, c_e):
+                return False
+            if not (math.isfinite(c_tau) and c_tau >= 0.0):
+                return False
+            if not (0 <= c_egood <= c_e and math.isfinite(c_egoodr) and 0.0 <= c_egoodr <= 1.0 + 1e-6):
+                return False
+        if not (math.isfinite(c_cpu) and c_cpu >= 0.0):
+            return False
+    return True

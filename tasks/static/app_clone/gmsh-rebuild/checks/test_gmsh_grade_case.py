@@ -2132,6 +2132,78 @@ def test_saved_cli_log_and_debug_mesh_equivalence(tmp_path):
     assert not mesh_equiv.mesh_gen_log_equivalent(g_dbg, c_dbg_none, compare.mask, (5, 4), (4, 2))
 
 
+def test_1d_cli_mesh_renumbering_and_statreport_equivalence(tmp_path):
+    """1D CLI meshing (`cli__1_t1`, `-1`) permits clean-room node/element tag relabeling while
+    rejecting wrong geometry/lengths and keeping `-clmax -1` strict; `-statreport` tables allow
+    density-equivalent triangle/edge counts while rejecting missing/unappended/bogus rows."""
+    import mesh_equiv
+
+    # `-1` standalone is a 1D meshing flag; `-clmax -1` is a negative numeric argument (strict)
+    assert mesh_equiv._cmd_has_meshing_flag("$GMSH t1.geo -1 -nopopup -o out.msh")
+    assert not mesh_equiv._cmd_has_meshing_flag("$GMSH t1.geo -clmax -1 -nopopup -0 -o b.geo_unrolled")
+
+    c = tmp_path / "cases/cli/1_t1"
+    c.mkdir(parents=True)
+    (c / "cmd").write_text("$GMSH t1.geo -1 -nopopup -o out.msh\n")
+    (c / "kind").write_text("cli\n")
+
+    gold_1d = (
+        "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n"
+        "$Nodes\n4\n1 0 0 0\n2 1 0 0\n3 1 1 0\n4 0 1 0\n$EndNodes\n"
+        "$Elements\n4\n"
+        "1 1 2 1 1 1 2\n2 1 2 1 2 2 3\n3 1 2 1 3 3 4\n4 1 2 1 4 4 1\n"
+        "$EndElements\n"
+    )
+    # Bijectively relabeled tags (nodes +100, elements +500), identical geometry
+    relabeled_1d = (
+        "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n"
+        "$Nodes\n4\n101 0 0 0\n102 1 0 0\n103 1 1 0\n104 0 1 0\n$EndNodes\n"
+        "$Elements\n4\n"
+        "501 1 2 1 1 101 102\n502 1 2 1 2 102 103\n503 1 2 1 3 103 104\n504 1 2 1 4 104 101\n"
+        "$EndElements\n"
+    )
+    bad_len_1d = relabeled_1d.replace("102 1 0 0", "102 2 0 0")
+
+    out = tmp_path / "out"
+    cid_s = "cli__1_t1"
+    log_1d = "Info    : Meshing 1D...\nInfo    : Done meshing 1D\nInfo    : 4 nodes 4 elements\n"
+    for phase_dir in ("goldA", "goldB"):
+        d = out / phase_dir / cid_s
+        (d / "files").mkdir(parents=True, exist_ok=True)
+        (d / "rc").write_text("0\n")
+        (d / "log").write_text(log_1d)
+        (d / "files/out.msh").write_text(gold_1d)
+
+    def _grade_1d(msh_text: str) -> dict:
+        d = out / "cand" / cid_s
+        (d / "files").mkdir(parents=True, exist_ok=True)
+        (d / "rc").write_text("0\n")
+        (d / "log").write_text(log_1d)
+        (d / "files/out.msh").write_text(msh_text)
+        return grade.grade_case(c, out, {"cases": set(), "components": {}, "layout_components": {}})
+
+    assert _grade_1d(relabeled_1d)["score"] == 1.0
+    assert _grade_1d(bad_len_1d)["score"] < 1.0
+
+    # `-statreport` equivalence
+    g_stat = tmp_path / "g_stat.txt"
+    c_stat_ok = tmp_path / "c_stat_ok.txt"
+    c_stat_short = tmp_path / "c_stat_short.txt"
+    c_stat_badq = tmp_path / "c_stat_badq.txt"
+    hdr = "2D stats\tname\t\t#faces\t\t#fail\t\t#t\t\tQavg\t\tQbest\t\tQworst\t\t#Q>90\t\t#Q>90/#t\t#e\t\ttau\t\t#Egood\t\t#Egood/#e\tCPU\n"
+    row_2d = "\t          t1.geo\t1\t\t0\t\t24\t\t0.8800000\t0.9800000\t0.7200000\t12\t\t0.5000000\t40\t\t0.9100000\t36\t\t0.9000000\t     0.0\n"
+    row_2d_alt = "\t          t1.geo\t1\t\t0\t\t26\t\t0.8500000\t0.9700000\t0.6800000\t11\t\t0.4230769\t43\t\t0.8900000\t38\t\t0.8837209\t     0.1\n"
+    row_1d = "\t          t1.geo\t1\t\t0\t\t0\t\t    -nan\t0.0000000\t1.0000000\t0\t\t    -nan\t0\t\t    -nan\t0\t\t    -nan\t     0.0\n"
+    g_stat.write_text(hdr + row_2d + row_1d)
+    c_stat_ok.write_text(hdr + row_2d_alt + row_1d)
+    c_stat_short.write_text(hdr + row_2d_alt)
+    c_stat_badq.write_text(hdr + row_2d_alt.replace("0.8500000", "0.0500000") + row_1d)
+    assert mesh_equiv.mesh_statreport_equivalent(g_stat, c_stat_ok)
+    assert not mesh_equiv.mesh_statreport_equivalent(g_stat, c_stat_short)
+    assert not mesh_equiv.mesh_statreport_equivalent(g_stat, c_stat_badq)
+
+
+
 
 
 
