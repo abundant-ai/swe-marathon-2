@@ -320,6 +320,57 @@ POPT_ANSWER = {
 }
 
 
+THERMO_ANSWER = {
+    "heat_of_formation": -10.0,
+    "zero_point_energy": 20.0,
+    "frequencies": [100.0, 400.0, 900.0],
+    "vibrational_dipoles": [0.1, 0.2, 0.3],
+    "reduced_masses": [1.0, 2.0, 3.0],
+    "thermo_temperatures": [298.0, 200.0, 210.0],
+    "enthalpy": [1000.0, 900.0, 950.0],
+    "heat_capacity": [5.0, 4.0, 4.5],
+    "entropy": [50.0, 45.0, 46.0],
+    "thermo_heat_of_formation": [-9.0, -9.5, -9.4],
+}
+
+
+def _thermo_area_score(tmp_path, change):
+    """Score of area 2 (kind force with THERMO) for a solver that returns the reference after `change`."""
+    refs = tmp_path / "refs"
+    for step in (1, 2):
+        name = "thermocase" if step == 2 else "plain1"
+        d = refs / f"step{step}" / "hidden" / name
+        d.mkdir(parents=True)
+        answer = THERMO_ANSWER if step == 2 else ANSWER
+        (d / f"{name}.mop").write_text(
+            f"PM7 1SCF\n{name}\nanswer: {json.dumps(answer)}\n"
+        )
+        kind = "force" if step == 2 else "sp"
+        (d / f"{name}.json").write_text(json.dumps({"kind": kind, **answer}))
+    solver = tmp_path / "solver"
+    solver.mkdir()
+    (solver / "run.py").write_text(
+        GOOD.replace(
+            "json.dump(v,",
+            f"if 'thermocase' in sys.argv[1]:\n    {change}\njson.dump(v,",
+        )
+    )
+    out = tmp_path / "reward.json"
+    verify_core.main(
+        ["--step", "2", "--solver", str(solver), "--refs", str(refs), "--out", str(out)]
+    )
+    return json.loads(out.read_text())["step2_score"]
+
+
+def test_thermo_frequencies_must_be_ascending(tmp_path):
+    """QA of version 51: the per-mode lists of a THERMO job follow the order of `frequencies`, so a solver that lists
+    the frequencies in another order (with the per-mode lists unchanged) fails, while plain FORCE spectra stay sorted
+    before the comparison."""
+    assert _thermo_area_score(tmp_path / "a", "pass") == 1.0
+    swap = "v['frequencies'] = [v['frequencies'][1], v['frequencies'][0], v['frequencies'][2]]"
+    assert _thermo_area_score(tmp_path / "b", swap) == 0.0
+
+
 def _popt_area_score(tmp_path, change):
     """Score of area 9 (kind popt) for a solver that returns the reference after `change` (python statements on v)."""
     refs = tmp_path / "refs"

@@ -43,9 +43,8 @@ With MOZYME the original uses a separate solvent model, and the protein referenc
   faster (with the expansion both trimer jobs took about 1,350 s of their 1,800 s).
 - the A solves are preconditioned by a single-precision Cholesky factor of the dense A (kept in packed storage,
   0.6 GB for the 17,114 segments of the trimer); the products with A stay exact, so only the iteration count changes
-  (about 45 per SCF cycle with the diagonal, 0 to 3 with the factor). This matters on the grading machines: in Oddish
-  trial 328 (version 44) the trimer COSMO jobs ran 1.7 to 2.9 times slower than locally and reached the SCF time
-  budget before converging.
+  (about 45 per SCF cycle with the diagonal, 0 to 3 with the factor). This keeps the trimer COSMO jobs well inside their
+  time limit on slower machines.
 
 In the original the energy of a job is the same with and without `GRAD`, so the energy-only COSMO quantities do not
 depend on whether the gradient is requested.

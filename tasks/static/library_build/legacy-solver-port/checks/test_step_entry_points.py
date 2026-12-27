@@ -16,7 +16,7 @@ def test_entry_point_scores_every_released_area_with_the_area_reward():
     release = json.loads((TASK / "tests" / "release.json").read_text())
     counts = [(a["hidden"], a["visible"]) for a in release]
     assert counts[:10] == [
-        (144, 1),
+        (147, 1),
         (114, 4),
         (14, 1),
         (282, 2),

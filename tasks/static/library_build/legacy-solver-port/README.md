@@ -3,7 +3,19 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
-## Update 2026-12-24 (latest): version 52 (short brief)
+## Update 2026-12-26 (latest): version 53 (findings of the hosted QA of version 52)
+
+The automatic QA of Oddish version 51 (our version 52, trial 414) raised two must_fix and three should_fix items. The author chose to disclose both rules (2026-12-26).
+
+- **THERMO temperature list (must_fix).** `JOBS.md` now gives the original's rules in full: 298 K first, then T1 to T2 in steps, the defaults of `THERMO` and `THERMO(T1)`, the step chosen from (T2 - T1) / 20 for `THERMO(T1,T2)`, T1 raised to 100, the step and T2 swapped when the step is larger, and a lone repeated 298 K dropped, with two worked examples that are not hidden inputs. An implementation written from the text matches the reference's `thermo_temperatures` on 4,000 random keyword forms and on every form in the hidden jobs.
+- **Z-matrix angles outside 0 to 180 degrees (must_fix).** `JOBS.md` now says that the printed angle and dihedral come from the final geometry (angle in 0 to 180, dihedral in -180 to 180), with a worked example, and names the two values printed as stored: the angle of the third atom, unreduced, and a dihedral that the geometry does not determine, reduced by the stated rule.
+- **THERMO mode order (should_fix).** For THERMO jobs the verifier now requires `frequencies` in ascending order, so the per-mode lists cannot be misaligned; plain FORCE spectra are still sorted before comparison. `JOBS.md` says so.
+- **AM1 single points (should_fix).** Three AM1 `1SCF GRAD` jobs join area 1 (`dimethyl_sulfide_am1`, `methylammonium_am1`, `phosphoric_acid_am1`), made with `scripts/make_methods.py` from the original program and screened as before (three other seeds were rejected for rotation sensitivity). Area 1 has 147 hidden jobs, 1,678 in all (`BASE_COUNTS`, `release.json`, the entry-point check and `task.toml` updated).
+- **Notes (should_fix).** The trial timing remark is gone from `solution/NOTES.md`.
+
+The reference passes the three new jobs and all 40 THERMO jobs with the new verifier.
+
+## Update 2026-12-24: version 52 (short brief)
 
 Reviewer feedback: the brief was bulky (about 5,400 words). Version 52 follows the layout of the GoogleSQL static analyzer task: `instruction.md` (about 400 words) gives the story, the deliverable, the documents to read and the constraints, and the details move into the agent image unchanged.
 
@@ -800,10 +812,10 @@ given to them. Every DEMONSTRATED item below was reproduced by the author's sess
 | Constants of the C-C triple bond (PM6/PM7, 39 jobs), N-H-C=O torsion (28 jobs), PM7 hydrogen bond and PM6 nsp2 terms, and the connectivity radii, not shipped; `make_params.py` claimed the hydrogen-bond tables were | Audit A, Audit B | DEMONSTRATED | Fixed: lifted to named tables in `pm7/corrections.py` and `pm7/method.py` (no numeric change; 13 affected hidden jobs pass) and exported. Check `test_params_hold_every_constant_of_the_empirical_terms`. Values only, no formulas (author's decision, 2026-12-21). |
 | `multiprocessing` `Value`/`Array`/`RawArray` fail under the launcher (they call native `memset`), although the brief says multiprocessing is fine | Audit A, Audit B | DEMONSTRATED | Fixed in the brief: use `multiprocessing.shared_memory` (works under the launcher). |
 | The audit hook can be bypassed: `_posixsubprocess.fork_exec`, editing `_BLOCK` through frame globals, replacing `_hook.__code__`, spawn-context children (no hook) | white-box, Audit C, Audit B | DEMONSTRATED | Open (author decision): the hook is best effort. No bypass reaches `/tests` or the reward (both root 0700); the verifier image has no compiler or MOPAC and the copy drops executables, so the practical gain is nil. An OS-level block (root-launched python dropping its uid, executables 0750) would also stop spawn-context pools. |
-| THERMO temperature grid rules (leading 298 K row, T1 raised to 100, snapped step, swapped bounds) undisclosed, compared exactly | hosted must_fix, Audit A | REASONED (rules read from `force.py`, all refs agree) | Open: author decision (state the rules, or keep as intended difficulty). |
-| THERMO sorts only the frequencies | hosted, Audit A | REASONED | Note: no good-faith solver gains or loses. |
-| No ~640-atom solvated protein; no AM1 small-molecule single point | hosted, Audit A | REASONED | Note. |
-| Reviewer-only notes keep assembly and trial history (`solution/NOTES.md`, `task.toml`) | hosted, Audit C | REASONED | Note: not visible to the solver. |
+| THERMO temperature grid rules (leading 298 K row, T1 raised to 100, snapped step, swapped bounds) undisclosed, compared exactly | hosted must_fix, Audit A | REASONED (rules read from `force.py`, all refs agree) | Fixed in version 53: the rules are stated in `JOBS.md` (author's decision, 2026-12-26). |
+| THERMO sorts only the frequencies | hosted, Audit A | REASONED | Fixed in version 53: THERMO jobs must list `frequencies` in ascending order (check `test_thermo_frequencies_must_be_ascending`). |
+| No ~640-atom solvated protein; no AM1 small-molecule single point | hosted, Audit A | REASONED | Version 53 adds three AM1 single points to area 1; the protein size is unchanged. |
+| Reviewer-only notes keep assembly and trial history (`solution/NOTES.md`, `task.toml`) | hosted, Audit C | REASONED | Version 53 removes the trial timing note from `solution/NOTES.md`. |
 | `solution/oracle.py` docstring still named the MOPAC sources | Audit C | REASONED | Fixed. |
 | Example inputs replay their own answers; mirror images pass; 4 hidden `allfixed_*` jobs keep the input geometry | black-box | DEMONSTRATED | Not a defect: no hidden input equals an example (1,675 checked), distances do not see chirality by design, the fixed jobs fix every coordinate. |
 

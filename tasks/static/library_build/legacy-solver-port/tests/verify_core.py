@@ -24,6 +24,7 @@ import argparse
 import errno
 import glob
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -1009,6 +1010,10 @@ def run_case(
                 ok[k] = within(a, b, tv)
                 if ref["kind"] == "ts" and k == "frequencies":
                     ok[k] = ok[k] and sum(x < 0 for x in a) == 1
+                if k == "frequencies" and "vibrational_dipoles" in ref:
+                    # THERMO jobs: the dipoles and reduced masses follow the order of `frequencies`, which is ascending.
+                    seq = got[k]
+                    ok[k] = ok[k] and all(x <= y for x, y in itertools.pairwise(seq))
     except MemoryError:
         print(
             f"{name}: verifier out of memory while reading or comparing out.json",
