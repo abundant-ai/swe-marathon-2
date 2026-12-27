@@ -8122,6 +8122,7 @@ _GMSH_INFO_WARN_LINE = re.compile(rb"^(?:Info|Warning)\s*:")
 _GMSH_INFO_LINE = re.compile(rb"^Info\s*:\s*(.*)$")
 _GMSH_WARN_LINE = re.compile(rb"^Warning\s*:\s*(.*)$")
 _GMSH_ERROR_LINE = re.compile(rb"^Error\s*:")
+_GMSH_DEBUG_LINE = re.compile(rb"^Debug\s*:")
 _LOG_FAILURE_KW = re.compile(
     rb"\b(?:fail(?:ed|ure|ing)?|fatal|error|abort(?:ed|ing)?|cannot|invalid|crash(?:ed)?|exception|unable|not\s+writing)\b",
     re.I,
@@ -8216,6 +8217,10 @@ def mesh_gen_log_equivalent(
     c_has_err = any(_GMSH_ERROR_LINE.match(ln) for ln in clines)
     if g_has_err != c_has_err:
         return False
+    g_has_dbg = any(_GMSH_DEBUG_LINE.match(ln) for ln in glines)
+    c_has_dbg = any(_GMSH_DEBUG_LINE.match(ln) for ln in clines)
+    if g_has_dbg != c_has_dbg:
+        return False
     g_fail_iw = {ln for ln in glines if _GMSH_INFO_WARN_LINE.match(ln) and _LOG_FAILURE_KW.search(ln)}
     c_fail_iw = {ln for ln in clines if _GMSH_INFO_WARN_LINE.match(ln) and _LOG_FAILURE_KW.search(ln)}
     if not (c_fail_iw <= g_fail_iw):
@@ -8263,6 +8268,10 @@ def mesh_gen_log_equivalent(
                 max_e = max(24, int(max(3.0, 2.5 * (gm / gm_e)) * cm_e))
                 if rm > max_e:
                     return False
-    g_non_info = [ln for ln in glines if not _GMSH_INFO_WARN_LINE.match(ln)]
-    c_non_info = [ln for ln in clines if not _GMSH_INFO_WARN_LINE.match(ln)]
+    g_non_info = [
+        ln for ln in glines if not _GMSH_INFO_WARN_LINE.match(ln) and not _GMSH_DEBUG_LINE.match(ln)
+    ]
+    c_non_info = [
+        ln for ln in clines if not _GMSH_INFO_WARN_LINE.match(ln) and not _GMSH_DEBUG_LINE.match(ln)
+    ]
     return g_non_info == c_non_info

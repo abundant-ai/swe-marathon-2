@@ -2052,6 +2052,87 @@ def test_v52_log_only_meshing_and_probe_path_mask(tmp_path):
     assert _grade_cand(cand_bad_cnt)["score"] == 0.0
 
 
+def test_saved_cli_log_and_debug_mesh_equivalence(tmp_path):
+    """Saved CLI `-log run.log` files on unstructured meshing cases (e.g. `cli__log_t1`) and
+    `-v 99` debug traces use semantic mesh-log equivalence while rejecting missing/empty/bogus
+    logs or dropped debug verbosity."""
+    import compare
+    import mesh_equiv
+
+    c = tmp_path / "cases/cli/log_t1"
+    c.mkdir(parents=True)
+    (c / "cmd").write_text("$GMSH t1.geo -2 -log run.log -nopopup -o out.msh\n")
+    (c / "kind").write_text("cli\n")
+
+    # Two equivalent 2D triangulations of the unit square [0,1]^2: 4 nodes/2 tris vs 5 nodes/4 tris
+    gold_msh = (
+        "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n"
+        "$Nodes\n4\n1 0 0 0\n2 1 0 0\n3 1 1 0\n4 0 1 0\n$EndNodes\n"
+        "$Elements\n2\n1 2 2 1 1 1 2 3\n2 2 2 1 1 1 3 4\n$EndElements\n"
+    )
+    cand_msh = (
+        "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n"
+        "$Nodes\n5\n1 0 0 0\n2 1 0 0\n3 1 1 0\n4 0 1 0\n5 0.5 0.5 0\n$EndNodes\n"
+        "$Elements\n4\n"
+        "1 2 2 1 1 1 2 5\n2 2 2 1 1 2 3 5\n3 2 2 1 1 3 4 5\n4 2 2 1 1 4 1 5\n"
+        "$EndElements\n"
+    )
+    gold_log = (
+        "Info    : Running 'gmsh t1.geo -2 -log run.log -nopopup -o out.msh'\n"
+        "Info    : Reading 't1.geo'...\n"
+        "Info    : Done reading 't1.geo'\n"
+        "Info    : Meshing 1D...\n"
+        "Info    : Done meshing 1D (Wall 0.01s)\n"
+        "Info    : Meshing 2D...\n"
+        "Info    : Done meshing 2D (Wall 0.02s)\n"
+        "Info    : 4 nodes 2 elements\n"
+        "Info    : Writing 'out.msh'...\n"
+        "Info    : Done writing 'out.msh'\n"
+    )
+    cand_log_ok = gold_log.replace("4 nodes 2 elements", "5 nodes 4 elements")
+
+    out = tmp_path / "out"
+    cid_s = "cli__log_t1"
+    for phase_dir in ("goldA", "goldB"):
+        d = out / phase_dir / cid_s
+        (d / "files").mkdir(parents=True, exist_ok=True)
+        (d / "rc").write_text("0\n")
+        (d / "log").write_text(gold_log)
+        (d / "files/out.msh").write_text(gold_msh)
+        (d / "files/run.log").write_text(gold_log)
+
+    def _grade(run_log_text: str | None) -> dict:
+        d = out / "cand" / cid_s
+        (d / "files").mkdir(parents=True, exist_ok=True)
+        (d / "rc").write_text("0\n")
+        (d / "log").write_text(cand_log_ok)
+        (d / "files/out.msh").write_text(cand_msh)
+        rl = d / "files/run.log"
+        if run_log_text is None:
+            rl.unlink(missing_ok=True)
+        else:
+            rl.write_text(run_log_text)
+        return grade.grade_case(c, out, {"cases": set(), "components": {}, "layout_components": {}})
+
+    assert _grade(cand_log_ok)["score"] == 1.0
+    assert _grade(None)["score"] < 1.0
+    assert _grade("")["score"] < 1.0
+    assert _grade(cand_log_ok.replace("5 nodes 4 elements", "50000 nodes 90000 elements"))["score"] < 1.0
+    assert _grade(cand_log_ok.replace("Info    : Writing 'out.msh'...\n", ""))["score"] < 1.0
+    assert _grade(cand_log_ok + "Error   : failed\n")["score"] < 1.0
+
+    # `-v 99` Debug traces: alternative debug lines pass when both emit Debug; dropping Debug fails
+    g_dbg = tmp_path / "g_dbg.log"
+    c_dbg_ok = tmp_path / "c_dbg_ok.log"
+    c_dbg_none = tmp_path / "c_dbg_none.log"
+    g_dbg.write_text(gold_log + "Debug   : internal delaunay pass 1\n")
+    c_dbg_ok.write_text(cand_log_ok + "Debug   : clean-room frontal pass 7\n")
+    c_dbg_none.write_text(cand_log_ok)
+    assert mesh_equiv.mesh_gen_log_equivalent(g_dbg, c_dbg_ok, compare.mask, (5, 4), (4, 2))
+    assert not mesh_equiv.mesh_gen_log_equivalent(g_dbg, c_dbg_none, compare.mask, (5, 4), (4, 2))
+
+
+
 
 
 

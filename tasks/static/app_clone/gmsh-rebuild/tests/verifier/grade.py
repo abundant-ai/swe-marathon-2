@@ -1142,7 +1142,10 @@ def grade_case(c: Path, out: Path, excluded: dict) -> dict:
             or allows_mesh_log_equivalence(c, gold_log=gold_log_hint)
         )
     ):
-        failed_logs = [ln for ln in ("<log>", "gmsh.log") if ln in failed and ln in fa and ln in fs]
+        failed_logs = [
+            ln for ln in failed
+            if ln != "<gmsh_rcs>" and _is_log_component(ln) and ln in fa and ln in fs
+        ]
         if failed_logs:
             for mname in eligible_mesh_names:
                 if cand_mesh_counts is None and mname in fs:
