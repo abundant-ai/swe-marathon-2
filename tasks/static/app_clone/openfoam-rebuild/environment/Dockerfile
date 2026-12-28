@@ -2,18 +2,32 @@
 # run-time data and tutorials. Build context: this folder plus reference/.
 FROM ubuntu:26.04 AS openfoam
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential flex libfl-dev bison cmake zlib1g-dev \
-        libboost-system-dev libboost-thread-dev libopenmpi-dev openmpi-bin \
-        libreadline-dev libncurses-dev libscotch-dev libptscotch-dev libfftw3-dev \
-        libcgal-dev libgmp-dev libmpfr-dev libmetis-dev ca-certificates git \
+RUN for attempt in 1 2 3 4 5; do \
+        if apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update \
+            && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y --fix-missing --no-install-recommends \
+                build-essential flex libfl-dev bison cmake zlib1g-dev \
+                libboost-system-dev libboost-thread-dev libopenmpi-dev openmpi-bin \
+                libreadline-dev libncurses-dev libscotch-dev libptscotch-dev libfftw3-dev \
+                libcgal-dev libgmp-dev libmpfr-dev libmetis-dev ca-certificates git; then \
+            break; \
+        fi; \
+        if [ "$attempt" -eq 5 ]; then exit 1; fi; \
+        sleep $((attempt * 5)); \
+    done \
     && rm -rf /var/lib/apt/lists/* \
     && ln -sf bash /bin/sh
 ARG OPENFOAM_TAG=OpenFOAM-v2606
 ARG OPENFOAM_COMMIT=481094fdf34f11ed6d0d603ee59a858a0124236d
 # Build stage only: shallow clone of upstream OpenFOAM v2606; .git is removed and only build products leave this stage.
-# provenance-okay
-RUN git clone --quiet --depth 1 --branch "$OPENFOAM_TAG" https://gitlab.com/openfoam/core/openfoam.git /src \
+RUN for attempt in 1 2 3 4 5; do \
+        rm -rf /src; \
+        if GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60 \
+            git clone --quiet --depth 1 --branch "$OPENFOAM_TAG" https://gitlab.com/openfoam/core/openfoam.git /src; then \
+            break; \
+        fi; \
+        if [ "$attempt" -eq 5 ]; then exit 1; fi; \
+        sleep $((attempt * 10)); \
+    done \
     && test "$(git -C /src rev-parse HEAD)" = "$OPENFOAM_COMMIT" \
     && rm -rf /src/.git
 COPY reference/ /reference/
@@ -24,12 +38,19 @@ RUN cp -a /src/META-INFO /opt/openfoam/META-INFO
 
 FROM ubuntu:26.04
 ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 LANG=C.UTF-8
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential cmake python3 python-is-python3 golang-go rustc cargo \
-        flex libfl-dev bison libcgal-dev zlib1g-dev libopenmpi-dev openmpi-bin libreadline-dev libncurses-dev \
-        libscotch-dev libptscotch-dev libfftw3-dev libgmp-dev libmpfr-dev libmetis-dev \
-        libboost-system-dev libboost-thread-dev \
-        m4 perl bc gnuplot-nox unzip xz-utils bzip2 git ripgrep jq less procps ca-certificates \
+RUN for attempt in 1 2 3 4 5; do \
+        if apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update \
+            && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y --fix-missing --no-install-recommends \
+                build-essential cmake python3 python-is-python3 golang-go rustc cargo \
+                flex libfl-dev bison libcgal-dev zlib1g-dev libopenmpi-dev openmpi-bin libreadline-dev libncurses-dev \
+                libscotch-dev libptscotch-dev libfftw3-dev libgmp-dev libmpfr-dev libmetis-dev \
+                libboost-system-dev libboost-thread-dev \
+                m4 perl bc gnuplot-nox unzip xz-utils bzip2 git ripgrep jq less procps ca-certificates; then \
+            break; \
+        fi; \
+        if [ "$attempt" -eq 5 ]; then exit 1; fi; \
+        sleep $((attempt * 5)); \
+    done \
     && rm -rf /var/lib/apt/lists/* \
     && ln -sf bash /bin/sh
 COPY --from=openfoam /opt/openfoam /opt/openfoam

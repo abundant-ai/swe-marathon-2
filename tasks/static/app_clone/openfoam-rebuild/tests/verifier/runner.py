@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from .checks.test_build import test_build
 from .checks.test_recorded_runs import test_recorded_runs
+from .checks.test_stdin import STDIN_CHECK_COUNT, test_stdin
 from .contracts import CheckResult, VerificationContext, VerificationResult
 
 # (requirement, check, prerequisites)
 CHECKS = (
     ("build", test_build, ()),
     ("recorded_runs", test_recorded_runs, ("build",)),
+    ("stdin", test_stdin, ("build",)),
 )
 ALMOST = 0.95
 
@@ -31,8 +33,13 @@ def verify(context: VerificationContext) -> VerificationResult:
             if unmet
             else function(context)
         )
-    total = sum(len(t.checks) for t in context.tests)
-    passed = results["recorded_runs"].metrics.get("checks_passed", 0.0)
+    has_stdin = "stdin" in results
+    total = sum(len(t.checks) for t in context.tests) + (
+        STDIN_CHECK_COUNT if has_stdin else 0
+    )
+    passed = results["recorded_runs"].metrics.get("checks_passed", 0.0) + (
+        results["stdin"].metrics.get("checks_passed", 0.0) if has_stdin else 0.0
+    )
     raw_score = passed / total if total else 0.0
     metrics = {
         "raw_score": raw_score,

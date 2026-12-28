@@ -1,8 +1,10 @@
 #!/bin/bash
-# Reference solution: OpenFOAM v2606 itself. Its source (tag OpenFOAM-v2606, commit 481094fdf34f,
-# without tutorials and doc, with the installed build's hardening) goes into the submission with the
-# installed OpenFOAM's build script; compile.sh builds it the same way and makes bin/<program>
-# run each program with OpenFOAM's environment set up from that build.
+# Upstream oracle control: builds OpenFOAM v2606 itself (tag OpenFOAM-v2606, commit 481094fdf34f,
+# without tutorials and doc, with the installed build's hardening) to validate the verifier and
+# replay harness end-to-end (authenticated by the bundle's .reference-key). For a clean-room
+# source-only partial control, see solution/solve_partial.sh (run automatically when the upstream
+# tarball is absent). compile.sh builds OpenFOAM the same way and wraps both compiled executables
+# and helper scripts into /app/rebuild/bin with OpenFOAM's environment sourced from that build.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 if [[ ! -f "$here/openfoam-v2606-src.tar.xz" ]]; then
@@ -22,9 +24,11 @@ bash reference/build.sh "$PWD/openfoam" "$PWD/install" "$(nproc)"
 cp -a openfoam/META-INFO install/META-INFO
 ln -s "$(cat install/WM_OPTIONS)" install/platforms/current
 mkdir -p bin
-for p in install/platforms/current/bin/*; do
+for p in install/platforms/current/bin/* install/bin/*; do
+  [ -f "$p" ] && [ -x "$p" ] || continue
   n=$(basename "$p")
-  printf '#!/bin/bash\n_args=("$@"); set --; source %q/install/etc/bashrc; set -- "${_args[@]}"\nexec -a %s %q/%s "$@"\n' \
+  [ -e "bin/$n" ] && continue
+  printf '#!/bin/bash\n_args=("$@"); set --; source %q/install/etc/bashrc; set -- "${_args[@]}"\nexec -a %q %q/%s "$@"\n' \
     "$PWD" "$n" "$PWD" "$p" > "bin/$n"
   chmod 755 "bin/$n"
 done

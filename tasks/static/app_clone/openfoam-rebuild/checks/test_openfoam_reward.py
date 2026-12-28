@@ -47,7 +47,11 @@ def with_checks(monkeypatch, build_status, passed):
 def test_missing_compile_script_scores_zero(tmp_path):
     result = runner.verify(context(tmp_path))
     statuses = {c.requirement: c.status for c in result.checks}
-    assert statuses == {"build": "failed", "recorded_runs": "skipped"}
+    assert statuses == {
+        "build": "failed",
+        "recorded_runs": "skipped",
+        "stdin": "skipped",
+    }
     assert result.metrics["reward"] == 0.0 and not result.passed
 
 
@@ -84,3 +88,52 @@ def test_almost_at_95_percent(tmp_path, monkeypatch):
     assert runner.verify(context(tmp_path, (20,))).metrics["almost"] == 1.0
     with_checks(monkeypatch, "passed", 18)
     assert runner.verify(context(tmp_path, (20,))).metrics["almost"] == 0.0
+
+
+def test_stdin_check_counts_toward_total_and_resolution(tmp_path, monkeypatch):
+    def build(ctx):
+        return CheckResult("build", "passed", "")
+
+    def recorded(ctx):
+        return CheckResult("recorded_runs", "passed", "", {"checks_passed": 8.0})
+
+    def stdin_fail(ctx):
+        return CheckResult(
+            "stdin", "failed", "1 of 2", {"checks": 2.0, "checks_passed": 1.0}
+        )
+
+    def stdin_pass(ctx):
+        return CheckResult(
+            "stdin", "passed", "2 of 2", {"checks": 2.0, "checks_passed": 2.0}
+        )
+
+    monkeypatch.setattr(
+        runner,
+        "CHECKS",
+        (
+            ("build", build, ()),
+            ("recorded_runs", recorded, ("build",)),
+            ("stdin", stdin_fail, ("build",)),
+        ),
+    )
+    res_fail = runner.verify(context(tmp_path, (8,)))
+    assert res_fail.metrics["checks"] == 10.0
+    assert res_fail.metrics["checks_passed"] == 9.0
+    assert res_fail.metrics["resolved"] == 0.0
+    assert not res_fail.passed
+
+    monkeypatch.setattr(
+        runner,
+        "CHECKS",
+        (
+            ("build", build, ()),
+            ("recorded_runs", recorded, ("build",)),
+            ("stdin", stdin_pass, ("build",)),
+        ),
+    )
+    res_pass = runner.verify(context(tmp_path, (8,)))
+    assert res_pass.metrics["checks"] == 10.0
+    assert res_pass.metrics["checks_passed"] == 10.0
+    assert res_pass.metrics["resolved"] == 1.0
+    assert res_pass.metrics["reward"] == 1.0
+    assert res_pass.passed
