@@ -3,7 +3,15 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
-## Update 2026-12-26 (latest): version 53 (findings of the hosted QA of version 52)
+## Update 2026-12-27 (latest): version 54 (linearity test disclosed)
+
+On Oddish version 52 (our version 53) the oracle scored 1.0 (trial 417, 1,678/1,678 hidden, 31/31 examples) and the nop 0 (trial 416). The automatic QA (trial 418) found that both THERMO and Z-matrix items were resolved and raised one new must_fix: `JOBS.md` said that a nearly linear molecule can count as linear in `FORCE` but did not give the test, so the frequency count of a slightly bent molecule could not be derived.
+
+- **Linearity test (must_fix).** `JOBS.md` now gives the original's test: the molecule counts as linear (3N-5 frequencies) when its smallest principal moment of inertia about the centre of mass is below 3×10⁻⁴ amu·Å², otherwise 3N-6. Applied to the input geometry (or the saddle geometry for the saddle jobs), this test reproduces the frequency count of all 181 references that have frequencies. The one near-linear case lies far below the cutoff, and every bent molecule lies far above it.
+
+No grading change.
+
+## Update 2026-12-26: version 53 (findings of the hosted QA of version 52)
 
 The automatic QA of Oddish version 51 (our version 52, trial 414) raised two must_fix and three should_fix items. The author chose to disclose both rules (2026-12-26).
 

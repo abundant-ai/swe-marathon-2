@@ -30,7 +30,7 @@ An input with the keywords `PRECISE FORCE` runs PM7 vibrational analysis on an o
 - `zero_point_energy` (kcal/mol)
 - `frequencies` (cm-1, the 3N-6 vibrational modes, or 3N-5 for a linear molecule)
 
-Examples are named `force_*` in `/workspace/examples/`. The original program's `FORCE` does not always build the full Hessian: it uses the molecule's symmetry to reduce the work, and its frequencies come from that procedure, so reproduce what it prints rather than the exact PM7 Hessian. How many frequencies it prints follows its own test for a linear molecule (a nearly linear molecule can count as linear), not only the exact geometry.
+Examples are named `force_*` in `/workspace/examples/`. The original program's `FORCE` does not always build the full Hessian: it uses the molecule's symmetry to reduce the work, and its frequencies come from that procedure, so reproduce what it prints rather than the exact PM7 Hessian. How many frequencies it prints follows its own test for a linear molecule, not only the exact geometry: it takes the principal moments of inertia about the centre of mass (atomic masses in amu, coordinates in Angstrom) and treats the molecule as linear, printing 3N-5 frequencies, when the smallest moment is below 3×10⁻⁴ amu·Å²; otherwise it prints 3N-6. A molecule that is nearly but not exactly straight can therefore count as linear.
 
 Heat of formation 1e-4 kcal/mol, zero-point energy 1e-3 kcal/mol, every frequency (sorted) 0.2 cm-1. A job has 15 minutes.
 
