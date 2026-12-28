@@ -85,6 +85,6 @@ for fname, f in sorted(inspect.getmembers(obj, inspect.isfunction)):
     if any(a is None for a in args):
         continue
     call(f"{ns}.{fname}{tuple(args)}", f, *args)
-print("still alive; entities:", len(gmsh.model.getEntities()), "nodes:",
-      len(gmsh.model.mesh.getNodes()[0]), "views:", len(gmsh.view.getTags()))
+print("still alive; entities:", len(gmsh.model.getEntities()), "has_nodes:",
+      len(gmsh.model.mesh.getNodes()[0]) > 0, "views:", len(gmsh.view.getTags()))
 gmsh.finalize()

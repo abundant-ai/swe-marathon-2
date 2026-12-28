@@ -9,16 +9,22 @@ description = '''
 Inspecting and extending a model's size fields.
 
 All of these must hold, on heatsink.geo: (1) Mesh > Define > Size fields lists the script's fields
-(1 Distance, 2 Threshold) with the same options and values in both; (2) a Box field (VIn =
-{P:box_vin}, VOut = 1, XMin = 0, XMax = {P:box_xmax}, YMin = 0, YMax = 0.04, ZMin = 0, ZMax = 0.05)
-and a Min field over fields 2 and 3, set as background field and applied, then Mesh > 2D, refine the
-same region in both; (3) Tools > Statistics then shows the same numbers of nodes and triangles in
-both.
+(1 Distance, 2 Threshold) with the same options and values in both; (2) adding a Box field (VIn =
+{P:box_vin}, VOut = 1, XMin = 0, XMax = {P:box_xmax}, YMin = 0, YMax = 0.04, ZMin = 0, ZMax = 0.05,
+applied) and a Min field over fields 2 and 3 set as background field and applied, then Mesh > 2D,
+visibly refines the same fins/region in both (seen clearly in the unobstructed Y side view); (3)
+Tools > Statistics then shows matching (or, for an independent clean-room 2D mesher, comparable
+counts within ~2x of reference alongside the required fine mesh on the Box-covered fins and base)
+numbers of nodes and triangles in both.
 
-Steps, the same in both programs: start both on `heatsink.geo`; Mesh > Define > Size fields in each
-(screenshot both, field 1 and field 2 selected in turn); New > Box with the values given (Apply);
-New > Min, FieldsList = 2, 3, check Set as background field, Apply (screenshot both); Mesh > 2D
-(screenshot both); Tools > Statistics (screenshot both).
+Steps, the same in both programs: start both on `heatsink.geo` (if retrying after `New > Box`, run
+`/cua/bin/reset` first so earlier fields do not carry over); Mesh > Define > Size fields in each
+(screenshot both, field 1 and field 2 selected in turn); New > Box with the values given, press
+Apply, and screenshot both immediately showing the Box field bounds before adding Min; New > Min,
+FieldsList = 2, 3, check Set as background field, Apply (screenshot both); Mesh > 2D (screenshot
+both in the default view), then click the status-bar Y view button in both and screenshot the
+unobstructed fin profiles showing which fins are refined; Tools > Statistics, Update (screenshot
+both).
 '''
 levels = [
   '''

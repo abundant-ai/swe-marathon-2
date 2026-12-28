@@ -1,1 +1,1 @@
-python3 case.py ; ls ; rm -f *.med *.cgns
+python3 case.py; rc=$?; ls; rm -f *.med *.cgns; exit $rc

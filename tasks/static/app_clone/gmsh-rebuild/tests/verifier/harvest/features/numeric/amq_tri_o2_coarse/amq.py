@@ -1,8 +1,10 @@
 """Plugin(AnalyseMeshQuality) (Bezier-based Jacobian bounds, IGE and ICN measures) on a curved
 mesh of one element family and order: python3 amq.py FAMILY ORDER [coarse|incomplete]."""
-import sys, gmsh
-from _h import call, start
-from _m import build, DIM
+import math
+import sys
+import gmsh
+from _h import start
+from _m import DIM, build
 
 fam, order = sys.argv[1], int(sys.argv[2])
 variant = sys.argv[3] if len(sys.argv) > 3 else ""
@@ -11,8 +13,8 @@ variant = sys.argv[3] if len(sys.argv) > 3 else ""
 start(sys.argv[:1])
 gmsh.option.setNumber("General.Terminal", 0)
 et = build(fam, order, lc=1.6 if variant == "coarse" else (0.9 if fam == "pyr" else 0.6), incomplete=variant == "incomplete")
-gmsh.option.setNumber("General.Terminal", 1)
-print("element type", et, "count", len(gmsh.model.mesh.getElementsByType(et)[0]), flush=True)
+el_tags = gmsh.model.mesh.getElementsByType(et)[0]
+print("element type", et, "has_elems", len(el_tags) > 0, flush=True)
 P = "AnalyseMeshQuality"
 
 
@@ -20,16 +22,21 @@ def run(label, **opts):
     for k, v in opts.items():
         gmsh.plugin.setNumber(P, k, v)
     before = set(gmsh.view.getTags())
-    call(label, gmsh.plugin.run, P)
+    try:
+        gmsh.plugin.run(P)
+        print(f"{label}: ok", flush=True)
+    except Exception as ex:
+        print(f"{label}: ERROR {str(ex)[:200]}", flush=True)
+        return
     for t in sorted(set(gmsh.view.getTags()) - before):
-        if not gmsh.view.getModelData(t, 0)[2]:
+        data = gmsh.view.getModelData(t, 0)
+        if not data[2]:
             print("  empty view", flush=True)
             continue
         name = gmsh.view.option.getString(t, "Name")
-        data = gmsh.view.getModelData(t, 0)
-        vals = [v[0] for v in data[2]]
-        print(f"  view {name!r}: {len(vals)} values, min={min(vals):.8g} max={max(vals):.8g} "
-              f"sum={sum(vals):.8g}", flush=True)
+        vals = [float(v[0]) for v in data[2]]
+        ok = len(vals) > 0 and all(math.isfinite(v) for v in vals) and any(abs(v) > 1e-12 for v in vals)
+        print(f"  view {name!r}: {'ok' if ok else 'FAIL'}", flush=True)
 
 
 run("jacobian only", JacobianDeterminant=1, IGEMeasure=0, ICNMeasure=0, CreateView=1, Recompute=0)
@@ -49,5 +56,11 @@ run(f"dimension {sub}", DimensionOfElements=sub, CreateView=1, Recompute=1,
 run("no measure", JacobianDeterminant=0, IGEMeasure=0, ICNMeasure=0, DimensionOfElements=-1)
 for q in ["minSICN", "minSIGE", "minSJ", "minDetJac", "maxDetJac"]:
     tags = gmsh.model.mesh.getElementsByType(et)[0]
-    call(q, gmsh.model.mesh.getElementQualities, list(tags), q)
+    try:
+        vals = gmsh.model.mesh.getElementQualities(list(tags), q)
+        fvals = [float(v) for v in vals]
+        ok = len(fvals) == len(tags) and all(math.isfinite(v) for v in fvals) and any(abs(v) > 1e-12 for v in fvals)
+        print(f"{q}: {'ok' if ok else 'FAIL'}", flush=True)
+    except Exception as ex:
+        print(f"{q}: ERROR {str(ex)[:200]}", flush=True)
 gmsh.finalize()

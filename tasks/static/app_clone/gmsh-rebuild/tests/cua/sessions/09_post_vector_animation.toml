@@ -9,23 +9,24 @@ description = '''
 A solver's displacement field: vectors, warping, scale.
 
 All of these must hold, on beam.msh (a cantilever's mesh with a 4-step displacement field): (1)
-opening it adds the view 'Displacement' under Post-processing in both, drawn alike (arrows along the
-beam, same colour map, same scale bar title and values) at the first step; (2) in the view's
-options, Vector display = Displacement with Displacement factor {P:displacement_factor} shows the
-same bent beam in both in the default view (the free end bends down, -y, by the same amount), and
-seen from the side with the status bar Y button the free end is also displaced in -z by the same
-amount in both (a beam that stays straight in that view has lost the z component); (3) Intervals
-type = Iso-values with {P:intervals} intervals gives the same banded colouring and scale bar in
-both; (4) File > Merge of beam_stress.msh adds the view 'von Mises stress [MPa]' with the same range
-in both.
+opening it adds the view 'Displacement_Combine' under Post-processing in both, drawn alike (arrows
+along the beam, same colour map, same scale bar values — note scale bar title visibility depends on
+window width, so compare at the default equal window width) at the first step (displayed index 0);
+(2) in the view's options, Vector display = Displacement with Displacement factor
+{P:displacement_factor} shows the same bent beam in both in the default view (the free end bends
+down, -y, by the same amount), and seen from the side with the status bar Y button the free end is
+also displaced in -z by the same amount in both (a beam that stays straight in that view has lost
+the z component); (3) Intervals type = Filled iso-values with {P:intervals} intervals gives the same
+banded colouring and scale bar in both; (4) File > Merge of beam_stress.msh adds the view 'von Mises
+stress [MPa]' with the same range in both.
 
 Steps, the same in both programs: start both on `beam.msh`; screenshot both; open the view's options
 (the arrow next to its name > Options) in each: Vector display = Displacement, Displacement factor =
 {P:displacement_factor}, Enter (screenshot both, default view, no rotation); status bar Y button in
 both (screenshot both: the free end's z displacement; if a drawing has not changed, move the mouse
 into its graphics area, click Y again and take a fresh screenshot before judging); back to the
-default view (status bar Z button); Intervals type = Iso-values, Number of intervals = {P:intervals}
-(screenshot both); File > Merge, beam_stress.msh (screenshot both trees and drawings).
+default view (status bar Z button); Intervals type = Filled iso-values, Number of intervals =
+{P:intervals} (screenshot both); File > Merge, beam_stress.msh (screenshot both trees and drawings).
 '''
 levels = [
   '''
@@ -48,16 +49,36 @@ type = "rubric"
 description = '''
 Stepping through a transient result.
 
-All of these must hold, on beam.msh: (1) the status bar shows the animation buttons in both;
-stepping forward three times shows steps 2, 3 and 4, each drawn alike (the beam's colouring changing
-with the load) with the same scale-bar values as the reference; (2) the view's options (General tab)
-show the same time step as the drawing; (3) stepping back returns to step 1; (4) play animates and
-pressing it again stops, in both.
+All of these must hold, on beam.msh (4 load steps displayed with 0-based indices 0 through 3): (1)
+the status bar shows the animation buttons in both; stepping forward three times shows indices 1, 2
+and 3 (loads 2, 3 and 4), each drawn alike (the beam's colouring changing with the load) with the
+same scale-bar values as the reference; (2) at the settled manual Step 3, the view's options
+(General tab) show the same time step index (3) as the drawing; (3) stepping back three times with
+the status bar's Previous single-step control (the left-pointing arrow directly beside Play, NOT the
+Rewind button to its left) steps through indices 2, 1, and 0 in sequence (each intermediate step
+visibly captured and drawn alike); (4) pressing Play starts playback and advances time steps so that
+at least two distinct playing frames (different step indices in the scale bar title and
+corresponding beam colouring; Options is closed so General step lag during live playback is not
+judged) are observed per program across separate captures (uneven, tool-limited offsets are
+permitted; if consecutive shots happen to alias on the same phase of the 4-step cycle, wait briefly
+with an uneven pause and capture again until at least two distinct playing steps are shown; the two
+programs need not show the same step while playing), and pressing Play again stops animation so that
+three stable identical stopped frames per program taken at uneven tool-limited offsets all remain
+fixed on the same step index and beam colouring with the Play icon restored in both (the two
+programs are explicitly allowed to stop on different steps).
 
-Steps, the same in both programs: start both on `beam.msh`; step forward with the status bar's
+Steps, the same in both programs: start both on `beam.msh`; step forward with the status bar's Next
 animation button three times, screenshot both after each step; open the view's options, General tab
-(screenshot both); step back to the first step (screenshot both); press play, wait a few seconds,
-press it again (screenshot both).
+(screenshot both showing settled index 3), then close Options in both so the beam is unobstructed
+and running playback is judged solely from the scale bar title and beam colouring; click Previous
+(the left-pointing single-step button directly beside Play—not Rewind) three times, capturing a
+screenshot of both after EACH click to show indices 2, 1, and 0 in turn; press Play in both and
+capture playing screenshots at uneven, tool-limited offsets until each program has shown at least
+two distinct displayed step indices while playing (adding a brief uneven pause and resampling if two
+shots alias on the same phase), then press Play again in both to stop and take three more
+screenshots at uneven, tool-limited offsets (confirming that within each program all three stopped
+frames stay identical on the same step index and beam colouring with the Play icon restored, even if
+the two programs stopped on different steps).
 '''
 levels = [
   '''

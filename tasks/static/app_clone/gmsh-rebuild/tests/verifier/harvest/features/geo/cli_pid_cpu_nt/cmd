@@ -1,1 +1,1 @@
-$GMSH case.geo -2 -cpu -nt 1 -nopopup -o a.msh 2>&1 | grep -c 'CPU'; $GMSH case.geo -term -2 -nopopup -o b.msh
+$GMSH -pid -version -nopopup 2>&1 | awk 'NR==1{print ($0 ~ /^[0-9]+$/ ? "PID_OK" : "PID_BAD")} NR>1{print}'; $GMSH case.geo -2 -cpu -nt 1 -nopopup -o a.msh 2>&1 | grep -c 'CPU'; $GMSH case.geo -term -2 -nopopup -o b.msh

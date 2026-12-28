@@ -8,21 +8,30 @@ type = "rubric"
 description = '''
 Interactive CAD editing: a boolean cut and a fillet.
 
-All of these must hold, on parts.geo (a plate and a cylinder): (1) Geometry > Elementary entities >
-Boolean > Difference, with the plate as object and the cylinder as tool ('Delete object' and 'Delete
-tool' checked, as by default), bores the plate the same way in both; (2) Geometry > Elementary
-entities > Fillet with Radius {P:fillet_r} on the bored plate, choosing the same top edge of the
-bore in both (the same curve tag, read from the curve labels), rounds that edge the same way in
-both; (3) Tools > Statistics then shows the same numbers of points, curves, surfaces and volumes in
-both; (4) `/cua/bin/inspect diff /cua/sub/parts.geo /cua/ref/parts.geo` shows the same appended
+All of these must hold, on parts.geo (a plate Box(1) and an off-center cylinder Cylinder(2) with
+distinct volume center markers): (1) Geometry > Elementary entities > Boolean > Difference, with the
+plate (Volume 1) as object and the cylinder (Volume 2) as tool ('Delete object' and 'Delete tool'
+checked, as by default), bores the plate the same way in both; (2) Geometry > Elementary entities >
+Fillet with Radius {P:fillet_r} on the bored plate, choosing the same top edge of the bore in both
+(the same numeric curve tag, read with Label type = Elementary tag), rounds that edge the same way
+in both; (3) Tools > Statistics then shows the same numbers of points, curves, surfaces and volumes
+in both; (4) `/cua/bin/inspect diff /cua/sub/parts.geo /cua/ref/parts.geo` shows the same appended
 BooleanDifference and Fillet commands.
 
-Steps, the same in both programs: start both on `parts.geo`; Boolean > Difference: click the plate,
-'e', click the cylinder, 'e' (screenshot both); Tools > Options > Geometry > Visibility: check curve
-labels; Geometry > Elementary entities > Fillet: in the window that opens set Radius = {P:fillet_r};
-click the plate, 'e', click the top circle of the bore (the same tag in both), 'e' (screenshot both,
-rotated the same way); Tools > Statistics (screenshot both); `/cua/bin/inspect diff
-/cua/sub/parts.geo /cua/ref/parts.geo` and `/cua/bin/inspect tail -4` of both.
+Steps, the same in both programs: start both on `parts.geo`; set an oblique view via Tools >
+Manipulator (Rotation X = -60, Z = 30, Enter) in both so the plate and off-center cylinder volume
+markers are clearly separated; Geometry > Elementary entities > Boolean > Difference (ensure
+Selection mode = Volumes in the selection panel if offered): click Volume 1's center marker as
+object, 'e', click Volume 2's center marker as tool, 'e', 'q' (screenshot both showing the bored
+plate); Tools > Options > Geometry > Visibility: set Label type = Elementary tag and check curve
+labels, then close/move Options clear of the drawing; Geometry > Elementary entities > Fillet: set
+Radius = {P:fillet_r}, click the bored volume, 'e', click the top circle of the bore (same numeric
+tag in both; move the pointer into blank graphics space in each view so no hover tooltip obscures
+the selected bore edge, then screenshot both with the selected edge visible before pressing 'e'),
+then press
+'e' and 'q' (screenshot both showing the filleted bore); Tools > Statistics, Update (screenshot
+both); `/cua/bin/inspect tail -4 /cua/sub/parts.geo`, `/cua/bin/inspect tail -4 /cua/ref/parts.geo`,
+and `/cua/bin/inspect diff /cua/sub/parts.geo /cua/ref/parts.geo`.
 '''
 levels = [
   '''

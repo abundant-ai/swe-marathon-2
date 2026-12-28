@@ -100,9 +100,13 @@ def main() -> int:
             flush=True,
         )
         nb = context.report["submission_network_blocked"]
-        if not (nb.get("netns") or (nb.get("iptables") and nb.get("ip6tables"))):
+        if not (
+            nb.get("netns")
+            or nb.get("nonet")
+            or (nb.get("iptables") and nb.get("ip6tables"))
+        ):
             raise EvaluationError(
-                "cannot cut the submission's network: neither a network namespace nor iptables"
+                "cannot cut the submission's network: neither a network namespace, seccomp nonet, nor iptables"
             )
         result = verify(context)
         kill_user(UID)

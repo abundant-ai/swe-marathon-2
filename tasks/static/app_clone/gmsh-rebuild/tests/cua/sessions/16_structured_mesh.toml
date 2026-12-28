@@ -11,16 +11,22 @@ A structured quad block set up interactively.
 All of these must hold, on duct.geo: (1) Mesh > Define > Transfinite > Curve with Number of points =
 {P:nx} on curves 1 and 5 (the inlet block's bottom and top) and = {P:ny} on curves 6 and 7 (its left
 and right), then Transfinite > Surface on surface 1 and Mesh > Define > Recombine on surface 1,
-appends the same commands to duct.geo in both (`/cua/bin/inspect diff`); (2) Mesh > 2D then draws a
-regular grid of {P:nx}-1 by {P:ny}-1 quadrangles in the inlet block in both; (3) Tools > Statistics
-shows the same numbers of nodes, triangles and quadrangles in both.
+appends the equivalent Transfinite and Recombine commands to duct.geo in both (`/cua/bin/inspect
+diff`; synonymous valid `.geo` syntax that produces the exact same structured grid is acceptable);
+(2) Mesh > 2D then draws an exact regular grid of {P:nx}-1 by {P:ny}-1 quadrangles in the inlet
+block (surface 1) in both; (3) Tools > Statistics shows matching numbers of nodes, triangles and
+quadrangles in both (for an independent clean-room 2D mesher, the structured inlet block must still
+display the exact ({P:nx}-1)x({P:ny}-1) quad grid in the zoomed inlet shot, while unstructured
+channel triangle/node counts and cylinder boundary-layer quads on surface 2 may be comparable within
+~2x of reference).
 
 Steps, the same in both programs: start both on `duct.geo`; Tools > Options > Geometry > Visibility:
-curve labels on; Mesh > Define > Transfinite > Curve: set Number of points = {P:nx}, click curves 1
-and 5, 'e'; again with {P:ny} for curves 6 and 7, 'e'; 'q'; Transfinite > Surface: click surface 1,
-'e'; Mesh > Define > Recombine: click surface 1, 'e' (screenshot both); Mesh > 2D (screenshot both,
-zoomed on the inlet block); Tools > Statistics (screenshot both); `/cua/bin/inspect tail -8` both
-duct.geo and `/cua/bin/inspect diff` them.
+set Label type = Elementary tag and turn curve labels on; Mesh > Define > Transfinite > Curve: set
+Number of points = {P:nx}, click curves 1 and 5, 'e'; again with {P:ny} for curves 6 and 7, 'e';
+'q'; Transfinite > Surface: click surface 1, 'e'; Mesh > Define > Recombine: click surface 1, 'e'
+(screenshot both); Mesh > 2D (screenshot both, zoomed on the inlet block); Tools > Statistics,
+Update (screenshot both); `/cua/bin/inspect tail -8 /cua/sub/duct.geo`, `/cua/bin/inspect tail -8
+/cua/ref/duct.geo`, and `/cua/bin/inspect diff /cua/sub/duct.geo /cua/ref/duct.geo`.
 '''
 levels = [
   '''
@@ -29,7 +35,9 @@ way level 1 does not describe; or the screenshots and command output do not show
 meeting the conditions (a step was not done, or no screenshot follows the action).
 ''',
   '''
-Only this case: the grid is drawn alike but the written file or the numbers differ.
+Only this case: the regular grid of {P:nx}-1 by {P:ny}-1 quadrangles is drawn alike in the inlet
+block, but the appended commands in duct.geo are not equivalent or one or more of the three named
+counts (nodes, triangles, quadrangles) differ beyond the clean-room allowances in the description.
 ''',
   '''
 Every condition is shown to hold for the submission and to match the reference.

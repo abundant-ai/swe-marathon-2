@@ -14,5 +14,6 @@
 {"wait": 6},
 {"click": [400, 13]},
 {"key": "ctrl+shift+s"},
-{"wait": 1.0}
+{"wait": 1.0},
+{"shot": "done"}
 ]}

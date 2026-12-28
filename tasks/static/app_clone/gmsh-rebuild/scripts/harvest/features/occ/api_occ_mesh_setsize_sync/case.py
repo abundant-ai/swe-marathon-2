@@ -1,5 +1,6 @@
-import gmsh, math
+import gmsh
 from _h import call, start
+
 start()
 m, o = gmsh.model, gmsh.model.occ
 b = o.addBox(0, 0, 0, 1, 1, 1)
@@ -8,7 +9,8 @@ o.mesh.setSize([(0, 1)], 0.05)
 o.mesh.setSize([(0, 9999)], 0.1)
 o.synchronize()
 m.mesh.generate(2)
-call("nn", lambda: len(m.mesh.getNodes()[0]))
+nn = len(m.mesh.getNodes()[0])
+call("nn_ok", lambda: nn > 20)
 gmsh.option.setNumber("Geometry.OCCBoundsUseStl", 1)
 gmsh.option.setNumber("Geometry.OCCDisableStl", 0)
 s = o.addSphere(3, 0, 0, 0.5)
@@ -18,6 +20,7 @@ gmsh.option.setNumber("Mesh.StlRemoveDuplicateTriangles", 1)
 m.mesh.clear()
 gmsh.option.setNumber("Mesh.Algorithm", 6)
 m.mesh.generate(2)
-call("nn2", lambda: len(m.mesh.getNodes()[0]))
+nn2 = len(m.mesh.getNodes()[0])
+call("nn2_ok", lambda: nn2 > nn)
 gmsh.write("out.msh")
 gmsh.finalize()

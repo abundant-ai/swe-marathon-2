@@ -1,0 +1,64 @@
+[cua]
+max_turns = 150
+
+[[criterion]]
+id = "fltk_interactive_select"
+weight = 1.0
+type = "rubric"
+description = '''
+Interactive FLTK selection API (`fltk.selectEntities`, `fltk.selectElements`, `fltk.selectViews`)
+and `fltk.run()` returning control cleanly to Python after window close.
+
+All of these must hold, running `select_api.py` through `/cua/bin/run-submission-py select_api.py`
+and `/cua/bin/run-reference-py select_api.py`:
+(1) `gmsh.fltk.initialize()` opens the GUI displaying the 2D plate with curve labels 1–4 and the
+Stage 1 status message; clicking top curve 3 returns status `1` with `dimTags == [[1, 3]]` and
+pressing `e` finishes selection returning status `4` with `dimTags == []`;
+(2) Stage 2 (`selectEntities(1)` cancel) returns status `0` with `dimTags == []` when `q` is
+pressed;
+(3) Stage 3 (`selectElements()`) displays the 2x2 quad mesh; clicking a quad element returns status
+`1` with `count >= 1` and `all_valid_2d == true`, and pressing `q` ends/cancels returning status
+`0`;
+(4) Stage 4 (`selectViews()`) displays the colored scalar view; pressing `q` in Stage 4a cancels
+returning status `0` with `viewTags == []`, and clicking the colored view in Stage 4b returns status
+`1` with `viewTags == [expected_view_tag]`;
+(5) Stage 5 enters `gmsh.fltk.run()`; pressing `Ctrl+Q` closes the GUI window and returns control
+cleanly to Python so the script continues past `fltk.run()`, writing `fltk_select_results.json` with
+`before_run == true`, `post_run_reached == true`, `fltk_available_after_run == 0`,
+`model_after_run == "fltk_select_demo"`, `views_after_run == [expected_view_tag]`, and
+`post_run_token == "{P:sel_token}"`, verified via `/cua/bin/inspect diff /cua/sub/fltk_select_results.json /cua/ref/fltk_select_results.json`
+and `/cua/bin/inspect cat /cua/sub/fltk_select_results.json` (both files matching across all
+recorded statuses, curve/view tags, `all_valid_2d`, and post-run fields).
+
+Steps, the same in both programs: start both with `/cua/bin/run-submission-py select_api.py` and
+`/cua/bin/run-reference-py select_api.py`; wait for both Gmsh windows to show the labeled 2D plate
+and Stage 1 status prompt (screenshot both); click the top edge (curve 3) in each graphics area
+(verify `[STAGE 1] ret=1 dimTags=[(1, 3)]` in each terminal, screenshot both), then focus each
+window and press `e` to finish Stage 1; at Stage 2, focus each window and press `q` to cancel entity
+selection (verify `[STAGE 2] ret=0 dimTags=[]`); at Stage 3, once the 2x2 quad mesh is drawn,
+screenshot both, click inside one quad element in each graphics area (verify `[STAGE 3] ret=1` with
+`all_valid_2d=True`), then press `q` to end element selection; at Stage 4a, once the colored view
+is drawn, screenshot both and press `q` to cancel view selection (verify `[STAGE 4a] ret=0`); at
+Stage 4b, click inside the colored view in each graphics area (verify `[STAGE 4b] ret=1` with the
+view tag, screenshot both showing Stage 5 `fltk.run()` active); focus each Gmsh window and press
+`Ctrl+Q` to close the window (screenshot both after both windows close and terminals finish); run
+`/cua/bin/inspect cat /cua/sub/fltk_select_results.json`,
+`/cua/bin/inspect cat /cua/ref/fltk_select_results.json`, and
+`/cua/bin/inspect diff /cua/sub/fltk_select_results.json /cua/ref/fltk_select_results.json`.
+'''
+levels = [
+  '''
+No higher level applies: the Python API GUI fails to open; or interactive selection crashes, hangs,
+or does not return from `fltk.run()`; or more than one stage fails; or the screenshots and inspect
+output do not show all five stages completing in both programs.
+''',
+  '''
+Only this case: the GUI opens via Python API, `fltk.run()` returns cleanly after `Ctrl+Q` with
+`post_run_reached == true` and matching `post_run_token`, and at least two of the three selection
+APIs (`selectEntities`, `selectElements`, `selectViews`) return the exact expected statuses and
+tags while exactly one selection API differs.
+''',
+  '''
+Every condition is shown to hold for the submission and to match the reference.
+''',
+]

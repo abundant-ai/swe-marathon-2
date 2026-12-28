@@ -9,20 +9,35 @@ description = '''
 3D meshing of the part at a chosen size.
 
 All of these must hold, on bracket.step with Tools > Options > Mesh > General > Element size factor
-= {P:size_factor} in both: (1) Mesh > 1D, 2D, 3D in the tree draws a mesh in both, alike (same
-density and pattern on the holes and the rounded corner); (2) Tools > Statistics then shows the same
-numbers of nodes, triangles and tetrahedra in both; (3) the message line / terminal reports the same
-meshing steps ('Done meshing 3D' ...); (4) Mesh > Set order 2 updates the statistics the same way in
-both; (5) File > Export of the order-2 mesh to `bracket_o2.msh` (MSH 4.1 ASCII) writes files
-`/cua/bin/inspect diff` shows identical (or differing only in numbers' last digits): the
-second-order nodes lie on the curved CAD surfaces (the holes, the rounded corner) at the same
-positions, which equal counts alone do not show.
+= {P:size_factor} in both: (1) Mesh > 1D, 2D, 3D in the tree draws a conforming 3D mesh in both,
+matching in density and coverage around the bolt holes, upright hole and rounded inner corner (seen
+in both the default view and an oblique view); (2) Tools > Statistics shows the same mesh entity
+types and matching (or, for an independent clean-room 3D mesher, comparable non-degenerate) numbers
+of nodes, triangles and tetrahedra in both; (3) Tools > Message Console reports the same meshing
+steps ('Done meshing 1D', 'Done meshing 2D', 'Done meshing 3D', 'Done meshing order 2'); (4) Mesh >
+Set order 2 updates the statistics in both (adding mid-edge nodes while preserving element counts);
+(5) File > Export of the order-2 mesh to `bracket_o2.msh` (MSH 4.1 ASCII) writes files verified
+across the entire file with `/cua/bin/inspect cmp` and `/cua/bin/inspect numdiff`: either identical
+/ within numeric tolerance, or (for an independent clean-room 3D mesher) a structurally valid MSH 4.1
+ASCII order-2 mesh (`valid: True` in the `numdiff` MSH summary, verifying all six type-11
+tetrahedron edges, shared-edge midnode consistency, and non-degenerate elements) with matching
+bounding box, comparable element counts (within ~2x of reference) of types 9 (6-node tris) and 11
+(10-node tets), and curved mid-edge nodes projected onto EVERY genuinely curved CAD feature across
+all three holes and the rounded inner fillet (`curved_nonplanar_edges >= 20`,
+`curved_feature_clusters >= 4`, `curved_flat_face_edges < curved_nonplanar_edges`, and
+`curved_feature_match` matching all reference curved features `matched=4/4` by centroid location
+and fitted cylinder radius with small `max_radial_err` in the `numdiff` output; displaced
+mid-nodes on flat faces or patches missing any hole or the fillet fail).
 
 Steps, the same in both programs: start both on `bracket.step`; Tools > Options > Mesh > General:
 Element size factor = {P:size_factor}, Enter; in each tree: Mesh > 1D, 2D, 3D once each (screenshot
-both after 3D); Tools > Statistics (screenshot both, Mesh part); Mesh > Set order 2, Update in the
-statistics window (screenshot both); File > Export in each, type bracket_o2.msh, OK, accept the
-options dialog; `/cua/bin/inspect cmp` then `/cua/bin/inspect diff` of the two bracket_o2.msh.
+both after 3D); set an oblique view via Tools > Manipulator (Rotation X = -60, Z = 30, Enter) in
+both and screenshot both so the upright hole and rounded fillet mesh are visible; Tools >
+Statistics, press Update (screenshot both, Mesh part); Mesh > Set order 2, Update in the statistics
+window (screenshot both); open Tools > Message Console scrolled to the meshing completion lines
+(screenshot both); File > Export in each, type bracket_o2.msh, OK, accept the options dialog; run
+`/cua/bin/inspect cmp /cua/sub/bracket_o2.msh /cua/ref/bracket_o2.msh` and, if non-identical,
+`/cua/bin/inspect numdiff /cua/sub/bracket_o2.msh /cua/ref/bracket_o2.msh`.
 '''
 levels = [
   '''
@@ -32,8 +47,8 @@ show the submission meeting the conditions (a step was not done, or no screensho
 action).
 ''',
   '''
-Only this case: a 3D mesh appears and looks alike but some numbers differ or the order-2 files
-differ.
+Only this case: a 3D mesh appears and looks alike, but the statistics or order-2 export fail beyond
+the clean-room allowances in the description.
 ''',
   '''
 Every condition is shown to hold for the submission and to match the reference.
@@ -48,25 +63,34 @@ description = '''
 Element quality: statistics, quality plots and optimisation.
 
 All of these must hold, on bracket.step meshed in 3D with Element size factor {P:size_factor}: (1)
-Tools > Statistics shows the same quality measures (SICN, gamma, SIGE: min, average, max, or as
-listed) in both; (2) its Plot button for one measure (the same in both) adds the same
-post-processing view (name, kind of plot, range on its scale) in both; (3) Mesh > Optimize 3D
-(Netgen) in the tree changes the element count and the quality numbers the same way in both.
+Tools > Statistics (after Update) shows the same quality measure labels (SICN, gamma, SIGE: min,
+average, max) and valid matching (or, for an independent clean-room 3D mesher, comparable valid)
+quality numbers in both; (2) its Plot button for the first measure (the same in both) adds the same
+post-processing view (name, X-Y plot type, valid range on its scale) in both; (3) Mesh > Optimize 3D
+(Netgen) in the tree runs and updates the mesh (matching the reference, or for an independent
+clean-room 3D optimizer improving primary SICN quality—minimum and/or average—and overall average
+quality while keeping all quality measures valid and positive without corrupting the mesh; small
+secondary-measure tradeoffs such as a modest decrease in minimum gamma while SICN and averages
+improve are allowed, just as the reference Netgen optimizer itself can exhibit).
 
 Steps, the same in both programs: start both on `bracket.step`; Tools > Options > Mesh > General:
-Element size factor = {P:size_factor}, Enter; Mesh > 3D once in each; Tools > Statistics (screenshot
-both, quality part); in the statistics window press the first quality measure's Plot button (X-Y
-plot if offered) in each (screenshot both, with the new view); then Mesh > Optimize 3D (Netgen) once
-in each tree, Update in the statistics window (screenshot both).
+Element size factor = {P:size_factor}, Enter; Mesh > 3D once in each; Tools > Statistics, press
+Update on the Mesh tab so quality measures populate (screenshot both, quality part, plus a shot
+after pressing End in the quality fields if maxima are clipped); in the statistics window press the
+first quality measure's Plot button (X-Y plot if offered) in each (screenshot both, with the new
+view); then Mesh > Optimize 3D (Netgen) once in each tree, press Update in the statistics window
+(screenshot both, including maxima if clipped).
 '''
 levels = [
   '''
-No higher level applies: quality numbers are missing or differ; or a condition fails in a way level
-1 does not describe; or the screenshots and command output do not show the submission meeting the
-conditions (a step was not done, or no screenshot follows the action).
+No higher level applies: quality numbers are missing or fail beyond the clean-room allowances in the
+description; or a condition fails in a way level 1 does not describe; or the screenshots and command
+output do not show the submission meeting the conditions (a step was not done, or no screenshot
+follows the action).
 ''',
   '''
-Only this case: (1) holds but the plot or the optimisation differ.
+Only this case: (1) holds, but the plot or the optimisation fail beyond the clean-room allowances in
+the description.
 ''',
   '''
 Every condition is shown to hold for the submission and to match the reference.

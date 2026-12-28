@@ -26,9 +26,18 @@ p = m.getEntities(0)[-1][1]
 call("set coordinates", m.setCoordinates, p, 6, 6, 6)
 call("bbox after set coordinates", m.getBoundingBox, 0, p)
 call("set coordinates bad", m.setCoordinates, 9999, 0, 0, 0)
+gmsh.option.setNumber("General.Terminal", 0)
 m.mesh.generate(2)
+gmsh.option.setNumber("General.Terminal", 1)
 call("set coordinates on meshed point", m.setCoordinates, 1, -1, -1, -1)
-call("node of point 1", m.mesh.getNodes, 0, 1)
+
+
+def _node_of_point_1():
+    nt, coords, param = m.mesh.getNodes(0, 1)
+    return (len(nt) == 1 and int(nt[0]) > 0, [float(x) for x in coords], [float(x) for x in param])
+
+
+call("node of point 1", _node_of_point_1)
 for dt in [(2, 9999), (4, 1), (1, -1)]:
     call(f"entity name {dt}", m.getEntityName, *dt)
     call(f"physical name {dt}", m.getPhysicalName, *dt)

@@ -1,5 +1,5 @@
 """The computer-use rubric: an explorer drives the submission's GUI beside the real Gmsh's and a judge
-scores 24 comparative criteria on models built for the trial (cua/cua_stage.sh, which runs the
+scores 25 comparative criteria on models built for the trial (cua/cua_stage.sh, which runs the
 repository's shared CUA verifier). Metric: the weighted rubric score."""
 from __future__ import annotations
 

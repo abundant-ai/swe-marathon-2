@@ -8,7 +8,7 @@ FROM debian:trixie AS gold
 ARG JOBS=8
 ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
       build-essential cmake curl file ca-certificates python3 texinfo \
       libocct-foundation-dev libocct-modeling-data-dev libocct-modeling-algorithms-dev \
       libocct-ocaf-dev libocct-data-exchange-dev libocct-visualization-dev \
@@ -21,11 +21,11 @@ WORKDIR /dl
 # Gmsh archive in src/ (scripts/package.sh puts it there) is used in place of the download, so
 # the build does not depend on gitlab.onelab.info answering; the checksum is checked either way.
 COPY src/ /dl/
-RUN { [ -s gmsh-gmsh_4_15_2.tar.gz ] || curl -fsSL -o gmsh-gmsh_4_15_2.tar.gz \
+RUN { [ -s gmsh-gmsh_4_15_2.tar.gz ] || curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o gmsh-gmsh_4_15_2.tar.gz \
  # provenance-okay
       https://gitlab.onelab.info/gmsh/gmsh/-/archive/gmsh_4_15_2/gmsh-gmsh_4_15_2.tar.gz ; } \
  # provenance-okay
- && curl -fsSL -o mmg-5.8.0.tar.gz https://github.com/MmgTools/mmg/archive/refs/tags/v5.8.0.tar.gz \
+ && curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o mmg-5.8.0.tar.gz https://github.com/MmgTools/mmg/archive/refs/tags/v5.8.0.tar.gz \
  && printf '%s\n' \
   '19e2a736149aef51682a2a51c8625c584d45f1fa4736f3caec79d39a3a0cd95a  gmsh-gmsh_4_15_2.tar.gz' \
   '686eaab84de79c072f3aedf26cd11ced44c84b435d51ce34e016ad203172922f  mmg-5.8.0.tar.gz' \
@@ -53,12 +53,12 @@ RUN rm -rf /b/rel
 COPY verifier/harvest/ /h/
 RUN GOLD_GMSH=/opt/gmsh/bin/gmsh python3 /h/gen_cases.py /src/gmsh /data/cases \
  && mkdir -p /data/tree /data/api && cp -a /src/gmsh/tutorials /src/gmsh/examples /src/gmsh/benchmarks /data/tree/ \
- && cp /src/gmsh/api/gmsh.py /data/api/
+ && cp /src/gmsh/api/gmsh.py /src/gmsh/api/gmshc.h /data/api/
 
 # ---------------------------------------------------------------- verifier image
 FROM debian:trixie
 ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 LANG=C.UTF-8
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
       build-essential g++ gfortran cmake ninja-build make pkg-config git ca-certificates \
       python3 python3-venv python3-dev python3-numpy rustc cargo \
       libocct-foundation-dev libocct-modeling-data-dev libocct-modeling-algorithms-dev \
@@ -71,12 +71,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       xterm xserver-xephyr xrestop x11-xserver-utils xfce4 xfce4-terminal x11vnc chromium scrot \
       dbus-x11 wmctrl curl webp \
     && rm -rf /var/lib/apt/lists/*
-# The shared CUA verifier (this repository's cua/ package, release cua-v0.1.1), in its own venv,
-# with its model libraries pinned to the versions in cua/uv.lock.
+# The shared CUA verifier (this repository's cua/ package, release cua-v0.1.4), in its own venv.
 RUN useradd --uid 10001 --create-home --shell /bin/bash dev && mkdir -p /app/rebuild \
-    && python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --no-cache-dir \
-        "cua-verifier[logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.1/cua_verifier-0.1.1-py3-none-any.whl" \
-        "pydantic-ai-slim[anthropic,openai,google]==2.79.0" "anthropic==2.17.0" \
+    && python3 -m venv /opt/cua-venv && /opt/cua-venv/bin/pip install --retries 5 --no-cache-dir \
+        "cua-verifier[logfire] @ https://github.com/abundant-ai/swe-marathon-2/releases/download/cua-v0.1.4/cua_verifier-0.1.4-py3-none-any.whl" \
     && /opt/cua-venv/bin/cua-verify run --help > /dev/null
 COPY --from=gold /opt/deps/ /opt/deps/
 COPY --from=gold /opt/gmsh/bin/ /opt/gold/bin/

@@ -18,7 +18,16 @@ here=$(cd "$(dirname "$0")" && pwd)
 UX=/logs/verifier/ux
 W=1680; H=950                       # the desktop: both programs side by side
 mkdir -p "$UX" && chmod 700 "$UX"   # holds the rubric trajectory; root only
-rm -rf /cua && mkdir -p /cua/models /cua/sub /cua/ref /cua/home-sub /cua/home-ref /cua/bin
+rm -rf /cua && mkdir -p /cua/models /cua/sub /cua/ref /cua/home-sub /cua/home-ref /cua/bin /cua/api-sub /cua/api-ref
+install -m 644 "$here/../verifier/nonet.py" /cua/bin/nonet.py
+# Stage stock gmsh.py alongside each side's libgmsh.so.4.15 so interactive Python API sessions
+# load the submission's library through stock gmsh.py without exposing /data or /opt/gold.
+install -m 644 /data/api/gmsh.py /cua/api-sub/gmsh.py
+ln -sfn /app/rebuild/lib/libgmsh.so.4.15 /cua/api-sub/libgmsh.so.4.15
+chmod 755 /cua/api-sub
+install -m 644 /data/api/gmsh.py /cua/api-ref/gmsh.py
+ln -sfn /opt/gold/lib/libgmsh.so.4.15 /cua/api-ref/libgmsh.so.4.15
+chmod 700 /cua/api-ref
 T=/data/tree/tutorials
 # This trial's models (a STEP bracket, a parametric heat sink, a cantilever's transient results, a
 # script with an error), built now by the gold Gmsh with dimensions and values drawn per trial: none
@@ -49,11 +58,13 @@ if [ ! -S /tmp/.X11-unix/X2 ]; then
   printf 'Xft.dpi: 96\nXft.hintstyle: hintnone\nXft.rgba: none\n' | DISPLAY=:2 xrdb -merge >/dev/null 2>&1 || true
   DISPLAY="${DISPLAY:-:1}" xdotool search --sync --name "SUBMISSION display" windowmove 0 0 >/dev/null 2>&1
 fi
-# no network for the submission: a network namespace of its own where user namespaces work
+# no network for the submission: a network namespace where user namespaces work, else seccomp nonet.py
 NS=""
 if setpriv --reuid=10001 --regid=10001 --clear-groups unshare --user --map-current-user --net -- true 2>/dev/null; then
   NS="unshare --user --map-current-user --net --"
-elif ! iptables -C OUTPUT ! -o lo -m owner --uid-owner 10001 -j REJECT 2>/dev/null; then
+elif setpriv --reuid=10001 --regid=10001 --clear-groups python3 -I /cua/bin/nonet.py true 2>/dev/null; then
+  NS="python3 -I /cua/bin/nonet.py"
+elif ! { iptables -C OUTPUT ! -o lo -m owner --uid-owner 10001 -j REJECT 2>/dev/null && ip6tables -C OUTPUT ! -o lo -m owner --uid-owner 10001 -j REJECT 2>/dev/null; }; then
   echo "refused: the submission's network cannot be cut here" >&2; exit 1
 fi
 setsid setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i PATH=/usr/bin:/bin DISPLAY=:2 \
@@ -76,6 +87,43 @@ setsid env -i PATH=/usr/bin:/bin DISPLAY="${DISPLAY:-:1}" HOME=/cua/home-ref TMP
   done ) >/dev/null 2>&1 </dev/null &
 echo "started the reference in /cua/ref: $*"
 X
+cat > /cua/bin/run-submission-py <<'X'
+#!/bin/sh
+cd /cua/sub || exit 1
+if [ ! -S /tmp/.X11-unix/X2 ]; then
+  DISPLAY="${DISPLAY:-:1}" Xephyr :2 -screen 830x930 -dpi 96 -title "SUBMISSION display" -no-host-grab -nolisten tcp -noreset \
+    >/logs/verifier/ux/desktop/xephyr.log 2>&1 &
+  for i in $(seq 1 20); do [ -S /tmp/.X11-unix/X2 ] && break; sleep 0.5; done
+  printf 'Xft.dpi: 96\nXft.hintstyle: hintnone\nXft.rgba: none\n' | DISPLAY=:2 xrdb -merge >/dev/null 2>&1 || true
+  DISPLAY="${DISPLAY:-:1}" xdotool search --sync --name "SUBMISSION display" windowmove 0 0 >/dev/null 2>&1
+fi
+NS=""
+if setpriv --reuid=10001 --regid=10001 --clear-groups unshare --user --map-current-user --net -- true 2>/dev/null; then
+  NS="unshare --user --map-current-user --net --"
+elif setpriv --reuid=10001 --regid=10001 --clear-groups python3 -I /cua/bin/nonet.py true 2>/dev/null; then
+  NS="python3 -I /cua/bin/nonet.py"
+elif ! { iptables -C OUTPUT ! -o lo -m owner --uid-owner 10001 -j REJECT 2>/dev/null && ip6tables -C OUTPUT ! -o lo -m owner --uid-owner 10001 -j REJECT 2>/dev/null; }; then
+  echo "refused: the submission's network cannot be cut here" >&2; exit 1
+fi
+setsid setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i PATH=/usr/bin:/bin DISPLAY=:2 \
+  HOME=/cua/home-sub TMPDIR=/cua/home-sub PYTHONPATH=/cua/api-sub PYTHONDONTWRITEBYTECODE=1 \
+  LC_ALL=C.UTF-8 LANG=C.UTF-8 OMP_NUM_THREADS=1 LIBGL_ALWAYS_SOFTWARE=1 \
+  xterm -geometry 110x12+0+740 -T "SUBMISSION terminal" -e python3 -u "$@" >/dev/null 2>&1 </dev/null &
+echo "started the submission Python API script in /cua/sub: $*"
+X
+cat > /cua/bin/run-reference-py <<'X'
+#!/bin/sh
+cd /cua/ref || exit 1
+setsid env -i PATH=/usr/bin:/bin DISPLAY="${DISPLAY:-:1}" HOME=/cua/home-ref TMPDIR=/cua/home-ref \
+  PYTHONPATH=/cua/api-ref PYTHONDONTWRITEBYTECODE=1 LC_ALL=C.UTF-8 LANG=C.UTF-8 OMP_NUM_THREADS=1 LIBGL_ALWAYS_SOFTWARE=1 \
+  xterm -geometry 110x12+840+740 -T "REFERENCE terminal" -e python3 -u "$@" >/dev/null 2>&1 </dev/null &
+( for i in $(seq 1 60); do
+    w=$(DISPLAY="${DISPLAY:-:1}" xdotool search --name '^Gmsh( - |$)' 2>/dev/null)
+    [ -n "$w" ] && { for x in $w; do DISPLAY="${DISPLAY:-:1}" xdotool windowmove "$x" 845 0; done; break; }
+    sleep 0.5
+  done ) >/dev/null 2>&1 </dev/null &
+echo "started the reference Python API script in /cua/ref: $*"
+X
 # Stops both programs (and their terminals).
 cat > /cua/bin/stop-all <<'X'
 #!/bin/sh
@@ -83,6 +131,7 @@ pkill -KILL -u 10001 2>/dev/null
 # the reference and its terminal, by the start of their command lines: a pattern that matched
 # anywhere would also kill the caller's shell when its command names them
 pkill -KILL -f '^/opt/gold/bin/gmsh( |$)' 2>/dev/null
+pkill -KILL -f '^python3 -u select_api\.py' 2>/dev/null
 pkill -KILL -f '^xterm .*-T REFERENCE terminal ' 2>/dev/null
 sleep 1; echo "stopped"
 X
@@ -123,51 +172,13 @@ chmod 644 /cua/sub/* /cua/ref/*
 chown 10001:10001 /cua/sub/*   # the programs rewrite their input files (Geometry > Add appends to new.geo)
 X
 # File inspection for the agent: the submission's files are never read by root's tools. Named files
-# under /cua/{sub,ref,models} are opened without following links, copied into a private folder
-# (in /cua/inspect: root's, not listable), and the tool runs there as a user of its own (10002),
-# so the submission's live processes (uid 10001) can neither read the reference's copies nor
-# touch the tool.
+# under /cua/{sub,ref,models} are opened via dir_fd + O_NOFOLLOW, copied into a private folder
+# (in /cua/inspect: root's, not listable), and tools (including full-file `numdiff`) run there as
+# uid 10002, so the submission's live processes (uid 10001) can neither read the reference's copies
+# nor touch the tool.
 mkdir -p /cua/inspect && chown root:root /cua/inspect && chmod 711 /cua/inspect
-cat > /cua/bin/inspect <<'X'
-#!/usr/bin/python3 -I
-import os, shutil, stat, subprocess, sys, tempfile
-TOOLS = {"diff", "cmp", "head", "tail", "cat", "wc", "file", "identify", "compare", "md5sum", "sha256sum", "grep", "ls"}
-if len(sys.argv) < 3 or sys.argv[1] not in TOOLS:
-    sys.exit(f"usage: inspect {{{','.join(sorted(TOOLS))}}} [options] FILE...")
-td = tempfile.mkdtemp(prefix="i.", dir="/cua/inspect")
-args = []
-for a in sys.argv[2:]:
-    p = os.path.normpath(os.path.join(os.getcwd(), a)) if not a.startswith("-") else ""
-    parent, name = os.path.split(p)
-    if parent in ("/cua/sub", "/cua/ref", "/cua/models") and name and os.path.lexists(p):
-        side = os.path.basename(parent)
-        os.makedirs(os.path.join(td, side), exist_ok=True)
-        dst = os.path.join(td, side, name)
-        try:
-            fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        except OSError as e:
-            sys.exit(f"inspect: {a}: {e.strerror} (links are not followed)")
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_size > 2**30:
-            sys.exit(f"inspect: {a}: not a regular file (or over 1 GiB)")
-        with os.fdopen(fd, "rb") as fi, open(dst, "wb") as fo:
-            shutil.copyfileobj(fi, fo)
-        args.append(os.path.join(side, name))
-    else:
-        args.append(a)
-subprocess.run(["chown", "-R", "10002:10002", td], check=True)
-try:
-    r = subprocess.run(["setpriv", "--reuid=10002", "--regid=10002", "--clear-groups", "env", "-i",
-                        "PATH=/usr/bin:/bin", "LC_ALL=C.UTF-8", sys.argv[1], *args],
-                       cwd=td, capture_output=True, timeout=120)
-    sys.stdout.buffer.write(r.stdout[:1 << 20]); sys.stderr.buffer.write(r.stderr[:1 << 16])
-    rc = r.returncode
-except subprocess.TimeoutExpired:
-    print("inspect: timed out", file=sys.stderr); rc = 124
-shutil.rmtree(td, ignore_errors=True)
-sys.exit(rc)
-X
-chmod 755 /cua/bin/*
+install -m 755 "$here/inspect_tool.py" /cua/bin/inspect
+chmod 755 /cua/bin/run-submission /cua/bin/run-reference /cua/bin/run-submission-py /cua/bin/run-reference-py /cua/bin/stop-all /cua/bin/drag /cua/bin/reset
 /cua/bin/reset || { echo "[cua] cannot prepare the working folders" >&2; exit 1; }
 # The desktop X server, locked down.
 # The submission's user ran earlier (build and case grading): nothing it may have left in the
@@ -227,6 +238,7 @@ rm -f "$UX/display_violation.log"
 ) &
 watchdog=$!
 export NO_PROXY="127.0.0.1,localhost,::1${NO_PROXY:+,$NO_PROXY}" no_proxy="127.0.0.1,localhost,::1${no_proxy:+,$no_proxy}"
+[ -z "${SSL_CERT_FILE:-}" ] && [ -f /etc/ssl/certs/ca-certificates.crt ] && export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 # The explorer's shell commands: the submission starts only through its launcher, and its files are
 # read only through /cua/bin/inspect (no links followed, a user of its own), never by root's tools.
 # The judge reads the output of an inspect command run on its own, and of no other command.
@@ -240,9 +252,10 @@ DISPLAY=:1 ANTHROPIC_API_KEY="${GMSH_CUA_API_KEY:?GMSH_CUA_API_KEY is not set}" 
   --reset-cmd /cua/bin/reset --enable-bash \
   --block-pattern '/app/rebuild|rebuild/bin::refused: start the submission with /cua/bin/run-submission' \
   --block-pattern "^(?=[\\s\\S]*(/cua/sub|sub/))[\\s\\S]*(?<!/cua/bin/inspect )(?<![\\w/.-])($READERS)(?![\\w/.-])::refused: read files under /cua/sub with /cua/bin/inspect TOOL FILE... (e.g. /cua/bin/inspect diff /cua/sub/out.msh /cua/ref/out.msh)" \
-  --judge-bash-output '^\s*/cua/bin/inspect [^;&|<>`$\n]+$' \
+  --judge-bash-output '^\s*/cua/bin/inspect (?:[^;&|<>`$\x27\n\r]|\x27[^\x27;&|<>`\n\r]*\x27)+$' \
   --evidence-reruns 1 \
   --explorer-model anthropic:claude-opus-5-5 --judge-model anthropic:claude-opus-5-5 \
+  --judge-concurrency 8 \
   --timeout-s 2700 --infra-retries 5 --rate-limit-backoff-s 180 --transient-backoff-s 30 \
   --trace-name swem2.gmsh-rebuild.test_accuracy.jugde.cua_rubric
 rc=$?

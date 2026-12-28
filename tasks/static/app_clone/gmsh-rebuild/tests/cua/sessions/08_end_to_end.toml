@@ -9,28 +9,58 @@ description = '''
 A full job: parameters, 3D second-order mesh, solver files.
 
 All of these must hold, on heatsink.geo: (1) Fin count = {P:heatsink_nfin_new}, Mesh > 3D, Mesh >
-Set order 2 in both, with the same statistics; (2) File > Save Mesh writes heatsink.msh in both and
-`/cua/bin/inspect diff` shows them identical (or only last-digit differences), with the three
-physical groups in $PhysicalNames; (3) File > Save Model Options writes the same heatsink.geo.opt in
-both (lines of window positions and sizes, General.Graphics*/ *Position*/ *Width/Height, may differ:
-the submission runs on a nested display).
+Set order 2 in both, with matching (or, for an independent clean-room 3D mesher, comparable valid
+order-2 within ~2x of reference counts) statistics; (2) File > Save Mesh writes heatsink.msh in
+both, verified across the entire file with `/cua/bin/inspect cmp` and `/cua/bin/inspect numdiff`
+(identical or within numeric tolerance, or for an independent clean-room 3D mesher a valid MSH 4.1
+order-2 mesh with `valid: True`—all six type-11 edges valid, shared-edge consistent, non-degenerate
+tetrahedra—matching overall bounding box, the exact same three physical groups in `$PhysicalNames`,
+and in `physical_groups` all three groups `sink`, `contact`, and `convection` non-empty with
+matching bounding boxes—`contact` on the z=0 base plane—and geometric measures within ~2% of the
+reference); (3) File > Save Model Options writes the same heatsink.geo.opt in both, verified with
+`/cua/bin/inspect numdiff --opt` (only window/dialog geometry keys, `General.ExecutableFileName`,
+`General.Build*`, and `Mesh.CpuTime` are exempt by default; `DIFF (mesh-stats-only)` on identical
+read-only mesh count/quality keys—`Mesh.NbNodes`, `Mesh.NbPoints`, `Mesh.NbLines`,
+`Mesh.NbTriangles`, `Mesh.NbQuadrangles`, `Mesh.NbTetrahedra`, `Mesh.NbHexahedra`, `Mesh.NbPrisms`,
+`Mesh.NbPyramids`, `Mesh.NbTrihedra`, `Mesh.NbElements`, `Mesh.NbVertices`, `Mesh.NbRegions`,
+`Mesh.NbFaces`, `Mesh.NbEdges`, `Mesh.MinQuality`, `Mesh.AvgQuality`, and `Mesh.MaxQuality`—is
+exempt ONLY for independent clean-room 3D meshers (and any non-zero element-type count key, such as
+`Mesh.NbTrihedra`, must agree with the submitted mesh's element types); any persistent option
+mismatch such as `Mesh.NbPartitions`, `Mesh.Algorithm*`,
+`Mesh.LineWidth`, or `General.OptionsFileName` fails); (4) toggling a user preference (Geometry >
+Visibility > Curves
+off), choosing File > Save Options As Default, quitting cleanly and relaunching on a different model
+(`bracket.step`, without resetting HOME) preserves both that preference (Curves still unchecked) and
+the saved user session (heatsink.geo listed under File > Open Recent) across the restart in both.
 
 Steps, the same in both programs: start both on `heatsink.geo`; set Fin count =
 {P:heatsink_nfin_new} (as in onelab_parameters); Mesh > 3D once (running 3D again re-optimises: if
-it happens in either program, restart both and start over); Mesh > Set order 2; Tools > Statistics
-(screenshot both); File > Save Mesh (if a program asks whether to replace an existing heatsink.msh,
-find that dialog, which may open behind the main window, and answer Replace/Yes in both); File >
-Save Model Options; `/cua/bin/inspect head -12` both heatsink.msh, `/cua/bin/inspect cmp` and
-`/cua/bin/inspect diff` them, and diff the .opt files.
+it happens in either program, restart both and start over); Mesh > Set order 2; Tools > Statistics,
+Update (screenshot both); File > Save Mesh (if a program asks whether to replace an existing
+heatsink.msh, find that dialog, which may open behind the main window, and answer Replace/Yes in
+both); File > Save Model Options; run `/cua/bin/inspect head -12 /cua/sub/heatsink.msh`,
+`/cua/bin/inspect head -12 /cua/ref/heatsink.msh`, `/cua/bin/inspect cmp /cua/sub/heatsink.msh
+/cua/ref/heatsink.msh` and, if non-identical, `/cua/bin/inspect numdiff /cua/sub/heatsink.msh
+/cua/ref/heatsink.msh`, and `/cua/bin/inspect numdiff --opt /cua/sub/heatsink.geo.opt
+/cua/ref/heatsink.geo.opt`; then open Tools > Options > Geometry > Visibility, uncheck Curves,
+choose File > Save Options As Default, quit both cleanly (File > Quit or Ctrl+Q), relaunch both on
+`bracket.step` (without running `/cua/bin/reset` so HOME persists), open Tools > Options > Geometry
+> Visibility and screenshot both showing Curves still unchecked, then open File > Open Recent and
+capture and save a separate screenshot for the reference window AND a separate screenshot for the
+submission window, each clearly showing heatsink.geo persisted in the session history (consecutive
+side-specific Open Recent captures with no intervening file action are required since FLTK only
+keeps one popup menu open at a time — do not omit the submission's Open Recent screenshot).
 '''
 levels = [
   '''
-No higher level applies: the mesh cannot be made or saved; or a condition fails in a way level 1
-does not describe; or the screenshots and command output do not show the submission meeting the
-conditions (a step was not done, or no screenshot follows the action).
+No higher level applies: the mesh cannot be made or saved, a required file is missing, persistence
+in (4) fails, or (1) fails; or a condition fails in a way level 1 does not describe; or the
+screenshots and command output do not show the submission meeting the conditions (a step was not
+done, or no screenshot follows the action).
 ''',
   '''
-Only this case: the statistics match but a written file differs.
+Only this case: conditions (1) and (4) hold, both heatsink.msh and heatsink.geo.opt exist, and at
+least one non-exempt content mismatch occurs in (2) or (3).
 ''',
   '''
 Every condition is shown to hold for the submission and to match the reference.

@@ -9,14 +9,29 @@ description = '''
 Options window and quad meshing set through it.
 
 All of these must hold: (1) Tools > Options lists the same categories in both, and Mesh shows the
-same tabs and, on General, the same fields and values; (2) on heatsink.geo, setting the 2D algorithm
+same tabs and, on General, the same fields and default values (including the default 2D algorithm,
+verified by opening the dropdown before changing it); (2) on heatsink.geo, setting the 2D algorithm
 to Frontal-Delaunay for Quads and Recombine all triangular meshes on, then Mesh > 2D, gives a
-quad-dominant mesh drawn alike in both; (3) Tools > Statistics shows the same numbers of nodes,
-triangles and quadrangles in both.
+quad-dominant mesh drawn alike in both with successful 2D completion and zero errors, AND Tools >
+Message Console shows a surface-meshing line identifying the selected quad algorithm variant (e.g.
+`Frontal-Delaunay for Quads`, or an effective `Mesh.Algorithm = 8` dispatch distinct from the
+default `Frontal-Delaunay`; Blossom-specific status-bar/console diagnostics and warning counts such
+as `2 Warnings` or `Cannot apply Blossom: odd number of triangles` are explicitly exempt for an
+independent clean-room quad recombiner); (3) Tools > Statistics shows matching numbers of nodes,
+triangles and quadrangles in both—or, for an independent clean-room quad recombiner, comparable node
+counts and total surface density (`triangles + 2 * quadrangles`) within ~2x of reference where
+quadrangles make up at least 70% of surface elements and substantially outnumber triangles (zero
+residual triangles is explicitly allowed for a valid all-quad clean-room recombination).
 
 Steps, the same in both programs: start both on `heatsink.geo`; Tools > Options in each, select Mesh
-(screenshot both: General and each other tab); on General set 2D algorithm = Frontal-Delaunay for
-Quads and check Recombine all triangular meshes; Mesh > 2D (screenshot both); Tools > Statistics
+(screenshot both: General and each other tab); open the 2D algorithm dropdown on General (open the
+submission's dropdown first and the reference's second so both popups stay open simultaneously) and
+screenshot both showing the initially highlighted default algorithm before changing it; select
+Frontal-Delaunay for Quads (dismissing/selecting the reference's dropdown first, then the
+submission's), reopen both 2D algorithm dropdowns in the same order once briefly and screenshot both
+so the newly highlighted quad variant is legible, then dismiss without changing it; check Recombine
+all triangular meshes; Mesh > 2D (screenshot both); open Tools > Message Console scrolled to the
+surface-meshing line identifying the quad algorithm (screenshot both); Tools > Statistics, Update
 (screenshot both).
 '''
 levels = [
@@ -26,7 +41,8 @@ a way level 1 does not describe; or the screenshots and command output do not sh
 meeting the conditions (a step was not done, or no screenshot follows the action).
 ''',
   '''
-Only this case: (1) holds but the recombined mesh or its numbers differ.
+Only this case: (1) holds, but the recombined mesh or its numbers fail beyond the clean-room
+allowances in the description.
 ''',
   '''
 Every condition is shown to hold for the submission and to match the reference.

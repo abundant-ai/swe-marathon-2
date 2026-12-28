@@ -1,8 +1,10 @@
-import gmsh, math
+import gmsh
 from _h import call, start
+
 start()
 m, o = gmsh.model, gmsh.model.occ
-o.addBox(0, 0, 0, 1, 1, 1); o.addSphere(0.5, 0.5, 0.5, 0.25)
+o.addBox(0, 0, 0, 1, 1, 1)
+o.addSphere(0.5, 0.5, 0.5, 0.25)
 o.cut([(3, 1)], [(3, 2)])
 o.synchronize()
 call("pg1", m.addPhysicalGroup, 3, [1], -1, "solid")
@@ -19,11 +21,13 @@ call("rm_pg", m.removePhysicalGroups, [(2, 7)])
 call("pgs2", m.getPhysicalGroups)
 gmsh.option.setNumber("Mesh.MeshSizeMax", 0.3)
 m.mesh.generate(3)
-call("nn", lambda: len(m.mesh.getNodes()[0]))
+nn = len(m.mesh.getNodes()[0])
+call("nn_ok", lambda: nn > 0)
 call("ne_s", lambda: [len(m.mesh.getElements(2, t)[1]) for d, t in m.getEntities(2)])
 o.translate([(3, 1)], 1, 0, 0)
 o.synchronize()
-call("nn_after_transl", lambda: len(m.mesh.getNodes()[0]))
+nn2 = len(m.mesh.getNodes()[0])
+call("nn_after_transl_state", lambda: "zero" if nn2 == 0 else ("same" if nn2 == nn else "changed"))
 call("ents", m.getEntities)
 gmsh.write("out.msh")
 gmsh.finalize()

@@ -9,15 +9,20 @@ description = '''
 Opens a CAD part with the same main window.
 
 All of these must hold: (1) opening bracket.step shows a main window with the menu bar (File, Tools,
-Window, Help), the module tree (Geometry, Mesh, Solver, Post-processing), the graphics area drawing
-the bracket (a plate with two bolt holes, an upright with one hole, the rounded inner corner) in the
-same place, orientation and colours as the reference, and the status bar with its buttons and
-message line; (2) File, Tools and Window list the same entries in the same order with the same
-shortcuts; (3) expanding Geometry and Mesh in the tree shows the same sub-entries.
+Window, Help), the module tree (Geometry, Mesh, Solver — Post-processing only appears once a view is
+loaded), the graphics area drawing the bracket (a plate with two bolt holes, an upright with one
+hole, the rounded inner corner) in the same place, orientation and colours as the reference, and the
+status bar with its buttons and message line; (2) File, Tools and Window list the same entries in
+the same order with the same shortcuts; (3) expanding Geometry and Mesh in the tree shows the same
+sub-entries.
 
-Steps, the same in both programs: start both on `bracket.step`; screenshot both; open File, Tools
-and Window in each (screenshot each open menu in both); expand Geometry and Mesh in each tree;
-screenshot both.
+Steps, the same in both programs: start both on `bracket.step`; screenshot both at the default
+unmodified layout; open File, Tools and Window in each (screenshot each open menu in both); set an
+oblique view via Tools > Manipulator (Rotation X = -60, Z = 30, Enter) in both and screenshot both
+at default viewport width so the upright, bolt holes and rounded inner corner are clearly visible;
+then expand Geometry and Mesh in each tree and drag both internal tree dividers right equally
+(without resizing either main window) until every expanded Geometry and Mesh sub-entry name is
+completely visible without right-clipping, and screenshot both.
 '''
 levels = [
   '''
@@ -42,14 +47,19 @@ STEP import: the same topology, labels and geometry statistics.
 
 All of these must hold, on bracket.step: (1) Tools > Statistics, Geometry part, shows the same
 numbers of points, curves, surfaces and volumes in both; (2) Tools > Visibility, Elementary
-entities, lists the same entities (type and tag, same first and last rows, same number of rows) in
-both; (3) Tools > Options > Geometry > Visibility: turning on surface labels (tags) puts the same
-tags on the same faces in both, and turning on curve labels does the same for curves.
+entities, matches in both across the sampled top, middle and bottom viewports (same entity types,
+tags, first and last rows); (3) Tools > Options > Geometry > Visibility with Label type = Elementary
+tag (numeric tags only, so labels do not overlap): turning on surface labels puts the same numeric
+tags on the same faces in both, turning on curve labels does the same for curves, and unchecking
+curve labels clears them in both.
 
 Steps, the same in both programs: start both on `bracket.step`; Tools > Statistics (screenshot both,
-Geometry part); Tools > Visibility (screenshot both lists, scrolled to the end too); Tools > Options
-> Geometry > Visibility: check surface labels (screenshot both), then curve labels (screenshot
-both), uncheck them again.
+Geometry part); Tools > Visibility (screenshot both lists at top, scrolled mid-way and scrolled to
+the very end, horizontal scrollbar at the left); set an oblique view via Tools > Manipulator
+(Rotation X = -60, Z = 30, Enter) in both; Tools > Options > Geometry > Visibility: set Label type =
+Elementary tag, check surface labels, move/close Options clear of the drawing (screenshot both),
+reopen Options to uncheck surface labels and check curve labels, move/close Options clear of the
+drawing (screenshot both), then uncheck curve labels and screenshot both showing labels cleared.
 '''
 levels = [
   '''
