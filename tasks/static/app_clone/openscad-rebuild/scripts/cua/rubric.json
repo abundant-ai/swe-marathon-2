@@ -27,7 +27,7 @@
    "checks": [
     "F5 on `enclosure.scad`: the box (steel blue) and the lid beside it (lighter blue, with the white `SENSOR-01` label) look like the reference's, with the same framing, background and axes.",
     "After that F5, the console shows the same lines as the reference's (the ECHO line with the enclosure size and style, the compile and CSG lines), apart from timings.",
-    "F6 on `enclosure.scad`: the rendered model looks like the reference's render (shapes and colours), and the console prints the same render summary lines (top-level object, volumes; vertex and facet counts may differ).",
+    "F6 on `enclosure.scad`: the rendered model looks like the reference's render (shapes and colours), and the console prints the same render summary lines (top-level object and status/topology summary lines; vertex and facet counts may differ).",
     "F5 and F6 on `gear.scad`: both gears with their teeth, bore and keyway look like the reference's, and the ECHO line with the pitch diameters, centre distance and ratio is the same.",
     "F5 on `vase.scad`: the revolved vase is drawn semi-transparent and the twisted one opaque, like the reference's, and the ECHO line is the same.",
     "F5 on `modifiers.scad`: the `#` cylinder is highlighted, the `%` sphere drawn as a transparent background object and the `*` sphere absent, like the reference's.",
@@ -48,23 +48,23 @@
     "After the same number of scroll-wheel steps in both, the status bar's distance is the same as the reference's (within 2 %).",
     "After the same right-button (pan) drag in both, the status bar's translation is the same as the reference's (within 2 %).",
     "View All and Reset View (both in the View menu; Reset View has no shortcut) give the same status bar values as the reference's.",
-    "Edit > Copy Viewport Rotation, Translation and Distance put the same text on the clipboard as the reference's (run `/cua/bin/show clip` after each copy)."
+    "Edit > Copy Viewport Rotation, Translation and Distance put the same text on the clipboard as the reference's (run `/cua/bin/show clip-raw` after each copy)."
    ]
   },
   {
    "id": "editor",
    "label": "Editing: highlighting, folding, find and replace, comments, nudging, undo",
    "weight": 1.0,
-   "setup": "`enclosure.scad`. To compare the editors' text, press Ctrl+A then Ctrl+C in each editor and run `/cua/bin/show clip`.",
+   "setup": "`enclosure.scad`. To compare the editors' text, press Ctrl+A then Ctrl+C in each editor and run `/cua/bin/show clip-raw 80`.",
    "checks": [
     "Keywords, built-in modules, numbers, strings, comments and the customizer comments are coloured the same way as in the reference, with line numbers and folding markers like the reference's.",
     "Folding the `shell` module (its marker in the margin) hides its body like the reference's, and unfolding restores it.",
     "Changing `inner_width = 60` to NONCE (a whole number from 35 to 140 you choose now) and pressing F5 updates the model and the ECHO line shows the outer width NONCE + 4 in both.",
     "Find and Replace (Ctrl+Alt+F): replacing every `SteelBlue` with `Tomato` turns the box tomato-red after F5, and the find bar shows the same fields and buttons as the reference's.",
-    "Selecting the three lines starting at `module rounded_rect` and pressing Ctrl+D, then Ctrl+Shift+D, gives the same editor text as the reference after each step (`show clip`).",
-    "Indent and Unindent (Edit menu) on the same selection give the same editor text as the reference (`show clip`).",
-    "Alt+Up twice with the cursor in the number of `wall = 2` gives the same number as the reference (nudging).",
-    "Undo back to the start and Redo once give the same editor text as the reference (`show clip`)."
+    "Selecting the three lines starting at `module rounded_rect` and pressing Ctrl+D, then re-selecting those same three lines (after any Ctrl+A/C capture) and pressing Ctrl+Shift+D, gives the same non-empty editor text as the reference after each step (`show clip-raw 80`).",
+    "Selecting the three lines starting at `module rounded_rect`, applying Edit > Indent, then re-selecting those same three lines and applying Edit > Unindent gives the same non-empty editor text as the reference after each step (`show clip-raw 80`).",
+    "With the caret placed immediately after `2` (before `;`) in `wall = 2;` and no text selected, pressing Alt+Up twice gives the same number as the reference (nudging).",
+    "On a fresh `enclosure.scad`, after the two Alt+Up nudges on `wall = 2`, Undo twice back to the start and Redo once give the same non-empty editor text as the reference (`show clip-raw 80`)."
    ]
   },
   {
@@ -73,11 +73,11 @@
    "weight": 1.0,
    "setup": "`project/main.scad` (includes `params.scad`, uses `parts.scad`), then `enclosure.scad`.",
    "checks": [
-    "F5 on `project/main.scad`: the console shows the same warnings as the reference's, with the same wording, file names and line numbers (the overwritten `count` in params.scad, the unknown variable in parts.scad), and the same ECHO lines.",
+    "F5 on `project/main.scad`: the console shows the same non-empty warnings as the reference's, with the same wording, file names and line numbers (the overwritten `count` in params.scad, the unknown variable in parts.scad), and the same ECHO lines (`/cua/bin/show clip-tail`).",
     "Window > Error Log lists the same rows (group, file, line, message) as the reference's.",
-    "Clicking a warning's file link in the console, or double-clicking its row in the Error Log, opens or shows `parts.scad` at that line in the editor, as in the reference.",
+    "Both navigation paths work identically to the reference: clicking the `parts.scad` warning's file link in the console opens `parts.scad` at line 17 in the editor; then after closing the `parts.scad` tab, returning to `main.scad` and pressing F5 to repopulate the Error Log, double-clicking the `parts.scad` warning row in the Error Log also opens `parts.scad` at line 17 in the editor.",
     "Adding a last line `cube(NONCE` (NONCE a number you choose now, the parenthesis left open) to `main.scad` and pressing F5 gives the same parser error message and line number as the reference, and marks the line in the editor the same way.",
-    "Removing the broken line and pressing F5 gives a clean preview again in both, with the same console lines as before the error.",
+    "Removing the broken line and pressing F5 gives a clean preview again in both, with the same latest console output as before the error (`/cua/bin/show clip-tail`).",
     "In `enclosure.scad`, setting `inner_width = 10` and pressing F5 fails the assertion with the same ERROR and TRACE lines as the reference's.",
     "With Edit > Preferences > Advanced > Stop on the first warning switched on, F5 on `project/main.scad` stops at the first warning with the same message as the reference's (switch it off again afterwards)."
    ]
@@ -88,12 +88,12 @@
    "weight": 1.0,
    "setup": "Start each program without a file (File > New after the welcome screen if one shows). Type the same text in both with `xdotool type`, line by line with Return, letting the editor indent.",
    "checks": [
-    "Type a new model of about ten lines that you write now: a customizer-annotated parameter `size = NONCE; // [5:50]` (NONCE a whole number from 6 to 49), a module with a `for` loop and a `difference()`, and a call to it. The editor's text after typing (Ctrl+A, Ctrl+C, then `/cua/bin/show clip`) is the same in both, including the indentation the editor added.",
+    "Type a new model of about ten lines that you write now: a customizer-annotated parameter `size = NONCE; // [5:50]` (NONCE a whole number from 6 to 49), a module with a `for` loop and a `difference()`, and a call to it. The editor's text after typing (Ctrl+A, Ctrl+C, then `/cua/bin/show clip-raw`) is the same non-empty text in both, including indentation and the final newline.",
     "F5 shows the same model in both, and the console shows the same lines.",
     "Save As `scratch.scad` (in `/cua/sub` and `/cua/ref`) writes the file with the same content in both (`/cua/bin/show file scratch.scad`), and the window title changes to `scratch.scad — OpenSCAD`.",
     "Window > Customizer shows the `size` parameter with the value NONCE as a slider from 5 to 50, like the reference's.",
     "Changing `size` in the customizer to another value you choose updates the preview the same way in both.",
-    "F6 then File > Export > STL writes `scratch.stl` in both; importing it in a new tab with `import(\"scratch.stl\");` and F6 shows the same shape and the same volume summary line as the reference's."
+    "F6 then File > Export > STL writes `scratch.stl` in both (`/cua/bin/show file scratch.stl`); opening a new tab, typing `import(\"scratch.stl\");`, saving it as `reimport.scad` in `/cua/sub` and `/cua/ref`, and pressing F6 shows the same non-empty shape and the same render summary lines in the latest console output as the reference's (`/cua/bin/show clip-tail`; vertex and facet counts may differ)."
    ]
   },
   {
@@ -116,12 +116,12 @@
    "id": "export",
    "label": "Exports, their options dialogs, the written files and a round trip",
    "weight": 1.0,
-   "setup": "`enclosure.scad` and `nameplate.scad` (copies in `/cua/sub` and `/cua/ref`). Inspect written files with `/cua/bin/show file`, `show zip` and `show pdf`.",
+   "setup": "`enclosure.scad` and `nameplate.scad` (copies in `/cua/sub` and `/cua/ref`). Inspect written files with `/cua/bin/show file`, `show png`, `show zip` and `show pdf`.",
    "checks": [
     "File > Export lists the same formats in the same order as the reference's (name each).",
-    "After F6 on `enclosure.scad`, exporting STL, OFF and OBJ each opens a save dialog and writes the named file in both; each file is a valid mesh of that format (`show file` on each).",
+    "After F6 on `enclosure.scad`, exporting STL, OFF and OBJ each opens a save dialog and writes the named file in both; `/cua/bin/show file` confirms each file is a valid non-empty mesh of that format with matching bounding box, surface area and volume.",
     "The 3MF export options dialog shows the same fields, choices and defaults as the reference's; choosing the unit `inch` writes a 3MF whose model file declares `unit=\"inch\"` in both (`/cua/bin/show zip FILE 3D/3dmodel.model`).",
-    "Export as Image writes a PNG of the view in both (`show file`).",
+    "Export as Image writes a PNG of the view in both; `/cua/bin/show png` confirms both files decode as valid PNGs of matching dimensions whose rendered foreground and colours match the reference view.",
     "After F6 on `nameplate.scad`, exporting STL, OFF and 3MF (each one) refuses with the same message as the reference's.",
     "Exporting SVG shows the same options dialog (fields and defaults) as the reference's and writes an SVG in both; `show file` shows an `<svg` element with the same width and height in each.",
     "Exporting DXF writes a DXF in both; `show file` shows the same DXF section header lines in each.",
@@ -159,7 +159,7 @@
    "weight": 0.75,
    "setup": "`project/main.scad` after F5.",
    "checks": [
-    "Window > Error Log shows the same columns, the same rows and the same Show filter as the reference's; filtering to warnings only gives the same rows.",
+    "Window > Error Log shows the same columns, the same rows and the same Show filter as the reference's; filtering to ERROR hides the warning rows (empty table in both), and then filtering to WARNING restores both warning rows identically in both.",
     "Window > Font List shows the same columns and filter fields; filtering for `Liberation Mono` shows the same rows (their order follows the font configuration and may differ).",
     "Window > Color List shows the colour swatches with the same filter, sort and selection controls; filtering for `steel` shows the same colours.",
     "Window > Viewport Control shows the same groups of camera fields; entering the same rotation in both moves the view the same way.",
@@ -178,7 +178,7 @@
     "Buttons, Mouse and Dialogs pages show the same groups, labels, controls and defaults as the reference's.",
     "Choosing the colour scheme `Sunset` changes the 3D view at once, as in the reference.",
     "Changing the editor font size changes the editor at once, as in the reference.",
-    "After quitting and restarting, the colour scheme and font size are kept in both."
+    "After quitting both programs cleanly (verify zero running processes with `/cua/bin/show procs`) and restarting both without resetting their homes, the Sunset colour scheme and changed editor font size are kept and visibly applied in both."
    ]
   },
   {
@@ -188,9 +188,9 @@
    "setup": "Start each program without a file.",
    "checks": [
     "The welcome screen shows the same parts (recent files, examples, New / Open / Help) as the reference's.",
-    "New, then Open of `gear.scad` and `vase.scad` give three tabs named like the reference's; Ctrl+Tab cycles them the same way.",
+    "New, type a comment line so the untitled tab is not reused, then Open of `gear.scad` and `vase.scad` give three tabs named like the reference's; Ctrl+Tab cycles them the same way.",
     "File > Recent Files lists the opened files in the same order as the reference's.",
-    "Changing a file on disk with `bash` (append a line to `/cua/sub/gear.scad` and `/cua/ref/gear.scad`) and using File > Reload shows the new text in both.",
+    "With Design > Automatic Reload and Preview switched off in both, appending `// NONCE` (a token you choose now) to `/cua/sub/gear.scad` and `/cua/ref/gear.scad` on disk (`/cua/bin/show grep NONCE gear.scad`) leaves the open editors unchanged until File > Reload, which loads the new line identically in both (`/cua/bin/show clip-raw 60`).",
     "Closing a modified tab asks with the same text and buttons as the reference's dialog; Cancel keeps the tab.",
     "Quitting with unsaved changes asks the same question as the reference's; Discard quits.",
     "File > New Window opens a second main window in both."
@@ -200,13 +200,13 @@
    "id": "design_windows",
    "label": "AST, CSG tree and CSG products windows, validity check",
    "weight": 0.5,
-   "setup": "`gear.scad` after F5. To compare a window's text, press Ctrl+A then Ctrl+C in it in each program and run `/cua/bin/show clip`.",
+   "setup": "`gear.scad` after F5. To compare a window's text, press Ctrl+A then Ctrl+C in it in each program and run `/cua/bin/show clip-raw 80` (or `/cua/bin/show clip-tail` for console output).",
    "checks": [
-    "Design > Display AST opens a window titled like the reference's whose text is the same as the reference's (`show clip`).",
-    "Design > Display CSG Tree shows the same text as the reference's (`show clip`).",
-    "Design > Display CSG Products shows the same text as the reference's (`show clip`).",
+    "Design > Display AST opens a window titled like the reference's (`/cua/bin/show titles`) whose text is the same as the reference's (`/cua/bin/show clip-raw 80`).",
+    "Design > Display CSG Tree shows the same text as the reference's (`/cua/bin/show clip-raw 80`).",
+    "Design > Display CSG Products shows the same text as the reference's (`/cua/bin/show clip-raw 80`).",
     "After F6, Design > Check Validity prints the same console line as the reference's.",
-    "Design > Flush Caches then F6 prints the same console lines as the reference's, apart from the timing and cache lines."
+    "Design > Flush Caches then F6 prints the same console lines as the reference's, apart from the timing and cache lines (vertex and facet counts may differ)."
    ]
   },
   {
@@ -215,8 +215,8 @@
    "weight": 0.5,
    "setup": "`enclosure.scad` after F6, View > Top in both, the same window size.",
    "checks": [
-    "Design > Measure > Distance, then clicks on the same two corners of the box in both, prints a distance in the console like the reference's (within 2 %).",
-    "Design > Measure > Angle with three clicks on the same points prints an angle like the reference's (within 2 degrees).",
+    "Design > Measure Distance, then clicks on the same two corners of the box in both, prints a distance in the console like the reference's (within 2 %).",
+    "Design > Measure Angle with three clicks on the same points prints an angle like the reference's (within 2 degrees).",
     "Escape leaves measuring mode in both, and the 3D view's controls work again."
    ]
   },
@@ -229,7 +229,7 @@
     "F6 shows a progress indicator (a progress bar with a count and a cancel button) while rendering, like the reference's (the count itself may differ).",
     "During the render the window stays responsive, as in the reference: a menu opens and closes, and clicking in the editor moves its cursor.",
     "Cancelling a render early (as in the setup) stops it with the same console message as the reference's.",
-    "Rendering again to the end shows the model like the reference's render, and the console prints the same summary lines (top-level object, volumes; counts may differ)."
+    "Rendering again to the end shows the model like the reference's render, and the console prints the same summary lines (top-level object and status/topology summary lines; counts may differ)."
    ]
   }
  ]

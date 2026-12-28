@@ -1,0 +1,100 @@
+[cua]
+description = """
+## This session
+
+This session tests only the checks below; other sessions test the rest. Budget: about 65 turns on `export_guards` (5 checks); about 45 turns on `reset_window_settings` (3 checks); about 45 turns on `open_surface_data` (3 checks).
+
+Setup for each criterion (each check's id starts with its criterion's id):
+- `export_guards` (Stale-after-edit, cross-tab, and existing-file overwrite export confirmation guards): Open `solid.scad` (Tab A) in both programs and press `F6` to render it.
+- `reset_window_settings` (`--reset-window-settings` startup restoration and preservation of unrelated preferences): Start fresh instances on `solid.scad`, configure non-default settings solely through the GUI, quit cleanly, relaunch with `--reset-window-settings`, then restart normally.
+- `open_surface_data` (Opening heightmap DAT and JSON data files through `File > Open`): Fresh instances with `/cua/sub` and `/cua/ref` containing `heightmap.dat` and `sample_data.json`.
+"""
+max_turns = 175
+
+[[criterion]]
+id = "export_guards.1"
+description = """
+[Stale-after-edit and cross-tab export confirmation guards. Setup: `solid.scad` (Tab A) rendered with `F6` in both.] After editing Tab A (`solid.scad`) in the editor without pressing `F6` (for example appending `translate([30, 0, 0]) cube(6);`) and triggering `File > Export > Export as STL` (`F7`), both programs display the same confirmation dialog warning that the current tab has been modified since its last render (`Yes` / `No`, screenshot in both); clicking `No` declines the export without opening a save dialog or writing an STL file (`/cua/bin/show ls`).
+"""
+type = "binary"
+weight = 0.125000
+
+[[criterion]]
+id = "export_guards.2"
+description = """
+[Stale-after-edit and cross-tab export confirmation guards. Setup: Open `gear.scad` as Tab B, press `F6` on Tab B once so Tab B is marked rendered, then switch back to Tab A (`solid.scad`, undo any unsaved edit if needed) and press `F6` so Tab A owns the rendered geometry.] Switching to Tab B (`gear.scad`, without editing it) and triggering `File > Export > Export as STL` (`F7`) displays the same cross-tab confirmation warning in both stating that the rendered data belongs to a different tab (screenshot in both); clicking `No` cancels the export without writing any file (`/cua/bin/show ls`).
+"""
+type = "binary"
+weight = 0.125000
+
+[[criterion]]
+id = "export_guards.3"
+description = """
+[Stale-after-edit and cross-tab export confirmation guards. Setup: Continuing from `export_guards.2`, with Tab B (`gear.scad`) active while Tab A (`solid.scad`) holds the last `F6` render.] Triggering `File > Export > Export as STL` (`F7`), accepting the cross-tab confirmation dialog (`Yes`), and saving as `prior_tab.stl` in `/cua/sub` and `/cua/ref` writes matching valid STL meshes (`/cua/bin/show file prior_tab.stl`) whose geometry matches Tab A (`solid.scad`), not `gear.scad`.
+"""
+type = "binary"
+weight = 0.125000
+
+[[criterion]]
+id = "export_guards.4"
+description = """
+[Stale-after-edit and cross-tab export confirmation guards. Setup: Return to Tab A (`solid.scad`).] Editing Tab A (`solid.scad`) to add a clearly larger shape (such as `translate([30, 0, 0]) cube([10, 10, 10]);`), pressing `F6` to re-render, and exporting via `File > Export > Export as STL` (`F7`) as `updated_tab.stl` proceeds directly to the save dialog without a stale-export warning and writes matching valid STL meshes (`/cua/bin/show file updated_tab.stl`) with larger bounding box and volume than `prior_tab.stl`.
+"""
+type = "binary"
+weight = 0.100000
+
+[[criterion]]
+id = "export_guards.5"
+description = """
+[Existing-file overwrite confirmation on export. Setup: Continuing from `export_guards.4`, where `updated_tab.stl` already exists in `/cua/sub` and `/cua/ref`.] Edit Tab A (`solid.scad`) to change its geometry distinctly (for example replace the added cube with `translate([30, 0, 0]) cube([20, 20, 20]);`), press `F6` to re-render, and trigger `File > Export > Export as STL` (`F7`) targeting the existing filename `updated_tab.stl`. Both programs show the same overwrite confirmation modal (`already exists. Do you want to replace it?` with `No` focused as default, screenshot in both): click `No` to decline and close/cancel the save dialog, then run `/cua/bin/show file updated_tab.stl` to verify the previous smaller mesh survived intact on disk. Trigger `F7` targeting `updated_tab.stl` a second time, accept the overwrite confirmation (`Yes`), and run `/cua/bin/show file updated_tab.stl` to confirm both programs replaced the file with matching valid STL meshes reflecting the larger re-rendered geometry.
+"""
+type = "binary"
+weight = 0.100000
+
+[[criterion]]
+id = "reset_window_settings.1"
+description = """
+[`--reset-window-settings` startup restoration and preservation of unrelated preferences. Setup: Fresh instances on `solid.scad`.] Through the GUI, seed non-default settings in both programs: in `Edit > Preferences`, change Editor font size to `16` (`editor/fontsize`) and 3D View colour scheme to `Sunset` (`3dview/colorscheme`, an unrelated preference); hide the Editor dock via `Window > Editor`, show the Customizer dock via `Window > Customizer`, and move/resize the main window to a non-default placement (`680x740` at `50,40` via `xdotool`). Capture a screenshot of the customized state, quit cleanly (`Ctrl+Q`, confirm 0 procs via `/cua/bin/show procs`), and verify `OpenSCAD.conf` persists the seeded settings under their exact INI sections (`/cua/bin/show conf 3dview/colorscheme` reports `RESULT: SAME` with `[3dview] colorscheme=Sunset`, `/cua/bin/show conf editor/fontsize` reports `RESULT: SAME` with `[editor] fontsize=16`, and `/cua/bin/show conf window/state` confirms `[window] state=` is present on both sides). Then restart both programs normally once (without `--reset-window-settings`) to confirm the customized hidden Editor, visible Customizer, and `Sunset` scheme actually persisted across a normal restart (capture a screenshot of that restored layout in both); then temporarily show the Editor dock (`Window > Editor`) to visually verify the larger `16`pt editor font is applied in both programs (capture a screenshot), uncheck `Window > Editor` again to restore the hidden-editor state, and quit cleanly (`Ctrl+Q`, `/cua/bin/show procs`).
+"""
+type = "binary"
+weight = 0.166667
+
+[[criterion]]
+id = "reset_window_settings.2"
+description = """
+[`--reset-window-settings` startup restoration and preservation of unrelated preferences. Setup: Using the same homes seeded and verified in `reset_window_settings.1`.] Relaunch both programs with `--reset-window-settings` (`/cua/bin/run-submission --reset-window-settings solid.scad` and `/cua/bin/run-reference --reset-window-settings solid.scad`) and capture the restored window before manually resizing (then fit identically if needed for inspection): visible defaults are restored identically to the reference (`Window > Editor` dock visible again at default font size, `Window > Customizer` dock hidden, default layout/placement) while the unrelated `Sunset` colour scheme remains visibly applied in the 3D view. Quit cleanly (`Ctrl+Q`, `/cua/bin/show procs`) and verify the resulting INI reflects the reset (`/cua/bin/show conf 3dview/colorscheme` reports `RESULT: SAME` with `[3dview] colorscheme=Sunset`, while `/cua/bin/show conf editor/fontsize` reports `RESULT: EMPTY`, confirming the `editor/fontsize` override was cleared on both sides).
+"""
+type = "binary"
+weight = 0.166667
+
+[[criterion]]
+id = "reset_window_settings.3"
+description = """
+[`--reset-window-settings` startup restoration and preservation of unrelated preferences. Setup: Using the same homes after `reset_window_settings.2`.] Restarting both programs normally without `--reset-window-settings` on `solid.scad` stays clean: screenshots confirm the restored default editor font and dock visibility persist while the unrelated `Sunset` colour scheme remains active, and `/cua/bin/show conf 3dview/colorscheme` reports `RESULT: SAME` with `[3dview] colorscheme=Sunset`.
+"""
+type = "binary"
+weight = 0.166667
+
+[[criterion]]
+id = "open_surface_data.1"
+description = """
+[Opening heightmap DAT and JSON data files through `File > Open`. Setup: Fresh instances with `/cua/sub` and `/cua/ref` containing `heightmap.dat` and `sample_data.json`.] Opening `heightmap.dat` via `File > Open` (entering `heightmap.dat` in the file dialog or switching the filter to All Files) creates an untitled tab containing the matching `surface("...heightmap.dat");` statement in both (`/cua/bin/show clip`, which normalizes `{WORK}` paths).
+"""
+type = "binary"
+weight = 0.166667
+
+[[criterion]]
+id = "open_surface_data.2"
+description = """
+[Opening heightmap DAT and JSON data files through `File > Open`. Setup: Continuing on the untitled `surface(...)` tab from `open_surface_data.1`.] Pressing `F5` and then `F6` renders the stepped 3D heightfield surface identically in both (hide the Editor dock via `Window > Editor` or apply `View > View All` identically so the full surface is visible in screenshots), and the console prints matching render summary lines (`/cua/bin/show clip-tail 10`, ignoring timings, cache lines, and vertex/facet/triangle counts).
+"""
+type = "binary"
+weight = 0.166667
+
+[[criterion]]
+id = "open_surface_data.3"
+description = """
+[Opening heightmap DAT and JSON data files through `File > Open`. Setup: Same session with `sample_data.json` in `/cua/sub` and `/cua/ref`.] Opening `sample_data.json` via `File > Open` matches the reference's tab reuse or creation behavior given the same preceding state (reusing the clean unmodified untitled DAT tab, or creating a new untitled tab if modified) and populates the active tab with the matching `data = import("...sample_data.json");` statement in both (`/cua/bin/show clip`); appending `echo(data.name, data.count, data.dimensions[0]);` to that tab and pressing `F5` evaluates the imported JSON data without error and prints the exact same `ECHO: "bracket-alpha", 7, 42` line in the console (`/cua/bin/show clip-tail 10`).
+"""
+type = "binary"
+weight = 0.166667
