@@ -288,7 +288,12 @@ class Session:
         # other program of the caller's user is on the session's display while cgx runs.
         prog = f"{self.cgx} {' '.join(args)}"
         if RUN_AS:
-            prog = (f"prlimit --fsize={MAX_FILE} setpriv --reuid={RUN_AS} --regid={RUN_AS} --clear-groups env -i PATH=/usr/bin:/bin "
+            nonet_prefix = ""
+            for cand_nonet in (Path("/tests/verifier/nonet.py"), Path(__file__).resolve().parents[1] / "nonet.py"):
+                if cand_nonet.is_file():
+                    nonet_prefix = f"python3 -I {cand_nonet} --best-effort "
+                    break
+            prog = (f"{nonet_prefix}prlimit --fsize={MAX_FILE} setpriv --reuid={RUN_AS} --regid={RUN_AS} --clear-groups env -i PATH=/usr/bin:/bin "
                     f"HOME={self.home} DISPLAY={self.display} XAUTHORITY={self.xauth} LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 {GL_ENV} {prog}")
         cmd = f"cd {self.work} && exec {prog} > {self.log} 2>&1 < /dev/null"
         # cgx's own HOME is a folder of its own (it reads $HOME/.cgx); with RUN_AS it is set by setpriv
@@ -326,10 +331,16 @@ class Session:
         self.xdo("windowmove", self.wid, 0, 0); time.sleep(1.5)
         return True
 
-    def cmd(self, text, wait=1.5):
+    _NON_VISUAL_CMDS = ("prnt", "send", "seta", "elty", "asgn", "save", "hcpy", "quit")
+
+    def cmd(self, text, wait=1.5, visual=None):
+        if visual is None:
+            head = text.lstrip().split(None, 1)[0].lower() if text.strip() else ""
+            visual = head not in self._NON_VISUAL_CMDS
+        b = self._frame_hash() if visual and wait > 0 else None
         self.xdo("mousemove", 450, 300); self.xdo("type", "--delay", 20, text); self.xdo("key", "Return")
         if wait > 0:
-            self.wait_quiescent(wait, max_wait=max(3.0, wait))
+            self.wait_quiescent(wait, max_wait=max(3.5, wait + 0.5), before=b)
 
     def _frame_hash(self):
         try:
@@ -462,9 +473,11 @@ def run(name, out: Path, cgx, display):
             elif kind == "drag":
                 s.drag(*act[1:])
             elif kind == "keyat":  # a key pressed with the pointer at (x, y): picking
-                s.xdo("mousemove", act[2], act[3]); time.sleep(0.3); s.xdo("key", act[1]); s.wait_quiescent(0.8, max_wait=3.0)
+                b = s._frame_hash()
+                s.xdo("mousemove", act[2], act[3]); time.sleep(0.3); s.xdo("key", act[1])
+                s.wait_quiescent(0.8, max_wait=3.5, before=b)
             elif kind == "hcpy":
-                s.cmd(f"hcpy png {act[1]}", 2)
+                s.cmd(f"hcpy png {act[1]}", 2, visual=False)
             s.shot(out / f"shot-{i:02d}.png") if kind in ("menu", "drag") else None
         s.shot(out / "shot-final.png")
     code = s.close()

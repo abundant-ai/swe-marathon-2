@@ -20,11 +20,12 @@
 # the submission needs root: cua_broker.py does that on the observer's request (the /cua/bin
 # launchers). Screenshots, the judge and all model calls stay in the root process.
 set -uo pipefail
+[ -z "${SSL_CERT_FILE:-}" ] && [ -f /etc/ssl/certs/ca-certificates.crt ] && export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 here=$(cd "$(dirname "$0")" && pwd)
 UX=/logs/verifier/ux
 OBS=10002
 mkdir -p "$UX" && chmod 700 /logs/verifier "$UX"   # the rubric trajectory and the reward; root only
-rm -f "$UX/infra_error.txt" "$UX/over_limit.txt" "$UX/starts.txt" "$UX/reward.json" "$UX/cua_error.json"
+rm -f "$UX/infra_error.txt" "$UX/over_limit.txt" "$UX/starts.txt" "$UX/reward.json" "$UX/reward-details.json" "$UX/cua_error.json"
 getent group $OBS >/dev/null || groupadd --gid $OBS cuaobs
 getent passwd $OBS >/dev/null || useradd --uid $OBS --gid $OBS --no-create-home --home-dir /cua/home-obs \
   --shell /usr/sbin/nologin cuaobs || { echo "cannot create the observer's user" >&2; exit 1; }
@@ -32,6 +33,8 @@ getent passwd $OBS >/dev/null || useradd --uid $OBS --gid $OBS --no-create-home 
 rm -rf /cua && mkdir -p /cua/models /cua/sub /cua/ref /cua/home-sub /cua/home-ref /cua/home-obs /cua/bin \
   /cua/gold/bin /cua/broker
 chmod 755 /cua /cua/bin /cua/models
+[ -r /data/examples/result.frd ] && [ -r /data/examples/geometry.fbd ] \
+  || { echo "required upstream examples missing under /data/examples" >&2; exit 1; }
 cp /data/examples/result.frd /data/examples/geometry.fbd /cua/models/
 cp /cua/models/* /cua/sub/; cp /cua/models/* /cua/ref/
 chmod 644 /cua/models/* /cua/sub/* /cua/ref/*   # /data is root-only: the copies keep its 0600 otherwise
@@ -48,11 +51,14 @@ cp /opt/gold/bin/cgx /opt/gold/bin/ccx /cua/gold/bin/ && chown -R root:$OBS /cua
   && chmod 710 /cua/gold /cua/gold/bin /cua/gold/bin/cgx /cua/gold/bin/ccx \
   || { echo "cannot install the reference binaries" >&2; exit 1; }
 # The submission's tree stays root's and unwritable; only the submission's group may enter it (the
-# observer could otherwise run the submission as itself).
+# observer could otherwise run the submission as itself). Also hide /app/tests and /app/docs from
+# runtime submission processes (defense-in-depth alongside verify.py).
 chown root:10001 /app/rebuild && chmod 750 /app/rebuild
+for p in /app/tests /app/docs; do [ -e "$p" ] && [ ! -L "$p" ] && chown root:root "$p" && chmod 700 "$p"; done
 # The broker: root, reachable by root and the observer's group only.
 chown root:$OBS /cua/broker && chmod 750 /cua/broker
 cp "$here/cua_broker.py" /cua/bin/cua-call
+install -m 644 "$here/../verifier/nonet.py" /cua/bin/nonet.py
 # Launchers. cgx reads its command line from the terminal it was started in, so each program opens
 # with its own xterm. The submission runs as its own user, with nothing of this environment (no
 # credentials), on the nested display (the broker starts it); the reference as the observer, on the
@@ -74,11 +80,14 @@ cat > /cua/bin/run-reference <<'EOF'
 #!/bin/sh
 cd "${PWD:-/cua/ref}"
 exec env -i PATH=/usr/bin:/bin DISPLAY="${DISPLAY:-:1}" HOME=/cua/home-ref LC_ALL=C.UTF-8 LANG=C.UTF-8 \
-  xterm -geometry 100x14+800+640 -T "REFERENCE terminal" -e /cua/gold/bin/cgx "$@"
+  xterm -geometry 100x14+800+676 -T "REFERENCE terminal" -e /cua/gold/bin/cgx "$@"
 EOF
 cat > /cua/bin/run-reference-ccx <<'EOF'
 #!/bin/sh
-exec env -i PATH=/usr/bin:/bin HOME=/cua/home-ref LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 /cua/gold/bin/ccx "$@"
+env -i PATH=/usr/bin:/bin HOME=/cua/home-ref LC_ALL=C.UTF-8 OMP_NUM_THREADS=1 /cua/gold/bin/ccx "$@"
+rc=$?
+printf '%s ref ccx %s -> exit=%s\n' "$(date +%H:%M:%S)" "$*" "$rc" >> /cua/home-obs/ccx-runs.log
+exit $rc
 EOF
 # Exact pointer and key input in one program's graphics window, at window-relative pixels, so the
 # same pick or menu lands on the same spot in both programs:
@@ -88,113 +97,108 @@ EOF
 # the root process.)
 cat > /cua/bin/at <<'EOF'
 #!/usr/bin/env python3
-"""at sub|ref STEP...: input to that program's cgx graphics window at window-relative pixels.
+"""at sub|ref [win:WID] STEP...: input to that program's cgx graphics window at window-relative pixels.
 STEP: move:X,Y  key:K  type:TEXT  click:B  down:B  up:B  drag:B:X1,Y1:X2,Y2  sleep:SEC"""
-import subprocess, sys, tempfile, time
+import re, shutil, subprocess, sys, tempfile, time
 if len(sys.argv) < 3 or sys.argv[1] not in ("sub", "ref"):
     sys.exit(__doc__)
-tools = tempfile.mkdtemp(prefix="at-")          # root-only cwd and HOME for xdotool
-env = {"PATH": "/usr/bin:/bin", "HOME": tools, "DISPLAY": ":2" if sys.argv[1] == "sub" else ":1"}
-def xdo(*a):
-    return subprocess.run(["xdotool", *map(str, a)], env=env, cwd=tools, capture_output=True, text=True)
-wins = [w for w in xdo("search", "--onlyvisible", "--name", "^CalculiX GraphiX").stdout.split() if w]
-if not wins:
-    sys.exit(f"no cgx graphics window on the {sys.argv[1]} display")
-win = wins[-1]
-# Keys go to the window that holds the keyboard focus. Make that this program's graphics window
-# first, so input cannot land in a terminal or another window that was used last (the desktop has
-# a window manager, which is asked; the submission's display has none).
+side = sys.argv[1]
+steps = sys.argv[2:]
+explicit_win = None
+if steps and steps[0].startswith("win:"):
+    explicit_win = steps[0].split(":", 1)[1].strip()
+    steps = steps[1:]
+    if not steps or not explicit_win.isdigit():
+        sys.exit(__doc__)
+tools = tempfile.mkdtemp(prefix="at-")          # private cwd and HOME for xdotool
 try:
-    subprocess.run(["xdotool"] + (["windowactivate", "--sync", win] if sys.argv[1] == "ref" else ["windowfocus", win]),
-                   env=env, cwd=tools, capture_output=True, timeout=5)
-except subprocess.TimeoutExpired:
-    pass
-if xdo("getwindowfocus").stdout.strip() != win:
-    print(f"warning: the {sys.argv[1]} graphics window does not hold the keyboard focus; typed keys may be lost")
-def move(x, y):
-    xdo("mousemove", "--window", win, int(x), int(y))
-for step in sys.argv[2:]:
-    op, _, arg = step.partition(":")
-    if op == "move":
-        move(*arg.split(","))
-    elif op == "key":
-        xdo("key", arg)
-    elif op == "type":
-        xdo("type", "--delay", 20, arg)
-    elif op in ("click", "down", "up"):
-        xdo({"click": "click", "down": "mousedown", "up": "mouseup"}[op], arg)
-    elif op == "drag":
-        b, p1, p2 = arg.split(":")
-        (x1, y1), (x2, y2) = [tuple(map(int, p.split(","))) for p in (p1, p2)]
-        move(x1, y1); xdo("mousedown", b)
-        for t in range(1, 11):
-            move(x1 + (x2 - x1) * t // 10, y1 + (y2 - y1) * t // 10); time.sleep(0.05)
-        xdo("mouseup", b)
-    elif op == "sleep":
-        time.sleep(float(arg))
+    env = {"PATH": "/usr/bin:/bin", "HOME": tools, "DISPLAY": ":2" if side == "sub" else ":1"}
+    def xdo(*a):
+        return subprocess.run(["xdotool", *map(str, a)], env=env, cwd=tools, capture_output=True, text=True)
+    def win_geom(w):
+        out = xdo("getwindowgeometry", w).stdout
+        m = re.search(r"Geometry:\s*(\d+)x(\d+)", out)
+        return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+    win = None
+    if explicit_win is not None:
+        if xdo("getwindowgeometry", explicit_win).returncode != 0:
+            sys.exit(f"explicit window {explicit_win} not found on the {side} display")
+        win = explicit_win
     else:
-        sys.exit(f"unknown step {step}\n{__doc__}")
-    time.sleep(0.15)
-g = " ".join(xdo("getwindowgeometry", win).stdout.split())
-print(f"done in window {win}: {g}")
-EOF
-# File evidence for the judge: /cua/bin/inspect TOOL [options] FILE... runs a read-only tool on
-# files directly in /cua/sub, /cua/ref or /cua/models. Each file is opened without following links
-# (a link the submission plants cannot stand in for another file), must be a regular file, and is
-# copied into a private folder of the observer's first; the tool runs on the copies. The judge
-# reads the output of an inspect command run on its own, and of no other command.
-cat > /cua/bin/inspect <<'EOF'
-#!/usr/bin/python3 -I
-"""inspect TOOL [options] FILE...: a read-only tool on files directly in /cua/sub, /cua/ref or
-/cua/models (shown as sub/NAME, ref/NAME, models/NAME). Links are not followed.
-TOOL: ls head tail cat wc diff cmp file identify md5sum grep"""
-import os, shutil, stat, subprocess, sys, tempfile
-TOOLS = {"ls", "head", "tail", "cat", "wc", "diff", "cmp", "file", "identify", "md5sum", "grep"}
-ROOTS = ("/cua/sub", "/cua/ref", "/cua/models")
-MAX = 256 * 2**20
-if len(sys.argv) < 3 or sys.argv[1] not in TOOLS:
-    sys.exit(__doc__)
-td = tempfile.mkdtemp(prefix="inspect.", dir=os.environ.get("HOME") or None)
-args, rc = [], 0
-try:
-    for a in sys.argv[2:]:
-        p = os.path.normpath(os.path.join(os.getcwd(), a))
-        parent, name = os.path.split(p)
-        if a.startswith("-") or not ("/" in a or os.path.lexists(p)):
-            args.append(a)                       # an option, a number or a pattern
-        elif p in ROOTS and sys.argv[1] == "ls":
-            args.append(p)                       # a listing of the folder itself: names and sizes only
-        elif parent in ROOTS and name:
-            side = os.path.basename(parent)
-            os.makedirs(os.path.join(td, side), exist_ok=True)
-            args.append(os.path.join(side, name))
-            try:
-                fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            except FileNotFoundError:
-                continue                         # the tool reports the missing file itself
-            except OSError as e:
-                sys.exit(f"inspect: {a}: {e.strerror} (links are not followed)")
-            with os.fdopen(fd, "rb") as fi:
-                st = os.fstat(fi.fileno())
-                if not stat.S_ISREG(st.st_mode) or st.st_size > MAX:
-                    sys.exit(f"inspect: {a}: not a regular file, or larger than {MAX} bytes")
-                with open(os.path.join(td, side, name), "wb") as fo:
-                    shutil.copyfileobj(fi, fo)
-        else:
-            sys.exit(f"inspect: {a}: only files directly in {', '.join(ROOTS)}")
+        wins = [w for w in xdo("search", "--onlyvisible", "--name", "^CalculiX GraphiX").stdout.split() if w]
+        if wins:
+            win = wins[-1]
+        elif side == "sub":
+            # Submission display (:2) only holds the submission's terminal and its graphics window.
+            # If the submission titles its graphics window differently, fall back to the sole/largest
+            # visible non-terminal client window with non-trivial geometry (window titles are immaterial).
+            cands = []
+            for w in xdo("search", "--onlyvisible", "--name", ".").stdout.split():
+                if not w:
+                    continue
+                nm = xdo("getwindowname", w).stdout.strip()
+                if nm.startswith("SUBMISSION terminal"):
+                    continue
+                gw, gh = win_geom(w)
+                if gw >= 100 and gh >= 100:
+                    cands.append((gw * gh, w, nm))
+            if cands:
+                cands.sort()
+                _, win, nm = cands[-1]
+                print(f"note: targeting non-default title graphics window {win} ({nm!r}) on sub display")
+    if not win:
+        sys.exit(f"no cgx graphics window on the {side} display")
+    # Keys go to the window that holds the keyboard focus. Make that this program's graphics window
+    # first, so input cannot land in a terminal or another window that was used last (the desktop has
+    # a window manager, which is asked; the submission's display has none).
     try:
-        r = subprocess.run([sys.argv[1], *args], cwd=td, capture_output=True, timeout=60, stdin=subprocess.DEVNULL,
-                           env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8", "HOME": td})
-        sys.stdout.buffer.write(r.stdout[:1 << 20]); sys.stderr.buffer.write(r.stderr[:1 << 16])
-        rc = r.returncode
+        subprocess.run(["xdotool"] + (["windowactivate", "--sync", win] if side == "ref" else ["windowfocus", win]),
+                       env=env, cwd=tools, capture_output=True, timeout=5)
     except subprocess.TimeoutExpired:
-        print("inspect: timed out", file=sys.stderr); rc = 124
+        pass
+    if xdo("getwindowfocus").stdout.strip() != win:
+        print(f"warning: the {side} graphics window does not hold the keyboard focus; typed keys may be lost")
+    def move(x, y):
+        xdo("mousemove", "--window", win, int(x), int(y))
+    for step in steps:
+        op, _, arg = step.partition(":")
+        if op == "move":
+            move(*arg.split(","))
+        elif op == "key":
+            xdo("key", arg)
+        elif op == "type":
+            xdo("type", "--delay", 20, arg)
+        elif op in ("click", "down", "up"):
+            xdo({"click": "click", "down": "mousedown", "up": "mouseup"}[op], arg)
+        elif op == "drag":
+            b, p1, p2 = arg.split(":")
+            (x1, y1), (x2, y2) = [tuple(map(int, p.split(","))) for p in (p1, p2)]
+            move(x1, y1); xdo("mousedown", b)
+            for t in range(1, 11):
+                move(x1 + (x2 - x1) * t // 10, y1 + (y2 - y1) * t // 10); time.sleep(0.05)
+            xdo("mouseup", b)
+        elif op == "sleep":
+            time.sleep(float(arg))
+        else:
+            sys.exit(f"unknown step {step}\n{__doc__}")
+        time.sleep(0.15)
+    g = " ".join(xdo("getwindowgeometry", win).stdout.split())
+    print(f"done in window {win}: {g}")
 finally:
-    shutil.rmtree(td, ignore_errors=True)
-sys.exit(rc)
+    shutil.rmtree(tools, ignore_errors=True)
 EOF
-chmod 755 /cua/bin/*
-python3 "$here/make_models.py" /cua/models || { echo "model generation failed" >&2; exit 1; }
+# File evidence for the judge: /cua/bin/inspect TOOL [options] FILE... runs a confined read-only
+# tool on files directly in /cua/sub, /cua/ref or /cua/models (opened via directory fd + O_NOFOLLOW
+# + regular-file check, copied into a private folder first). Also provides imgcmp (strict PNG/PS
+# decode + pixel comparison), meshcmp (record-aware mesh/BC/FBD comparison) and ccx-log (trusted
+# solver launch exit codes). The judge reads the output of an inspect command run on its own.
+install -m 755 "$here/inspect_tool.py" /cua/bin/inspect
+chmod 755 /cua/bin/run-submission /cua/bin/run-submission-ccx /cua/bin/stop-submission \
+  /cua/bin/run-reference /cua/bin/run-reference-ccx /cua/bin/at /cua/bin/cua-call /cua/bin/inspect
+chmod 644 /cua/bin/nonet.py
+# Write params.json to root-only $UX/params.json (never inside /cua/models or /cua/sub).
+python3 "$here/make_models.py" /cua/models --params-out "$UX/params.json" || { echo "model generation failed" >&2; exit 1; }
+chmod 600 "$UX/params.json"
 cp -n /cua/models/* /cua/sub/; cp -n /cua/models/* /cua/ref/; chmod 644 /cua/sub/* /cua/ref/*
 chown $OBS:$OBS /cua/sub/* /cua/ref/*
 # The desktop X server, locked down.
@@ -257,6 +261,8 @@ as_obs 'env | grep -qiE "key|token|secret|password|credential"' && leaks="$leaks
 # and as the submission's user: the reference not runnable, its own tree not writable
 as_sub() { setpriv --reuid=10001 --regid=10001 --clear-groups --no-new-privs env -i PATH=/usr/bin:/bin /bin/sh -c "$1"; }
 as_sub 'test -x /cua/gold/bin/cgx || test -x /cua/gold/bin/ccx || test -r /cua/gold/bin/cgx' && leaks="$leaks (the reference runnable by the submission)"
+as_sub 'test -r /app/tests || test -r /app/docs' && leaks="$leaks (/app/tests or /app/docs readable by the submission)"
+as_sub "test -r '$UX/params.json' || test -e /cua/models/params.json || test -e /cua/sub/params.json" && leaks="$leaks (params.json exposed to submission)"
 as_sub 'test -w /app/rebuild || test -w /app/rebuild/bin' && leaks="$leaks (/app/rebuild writable by the submission)"
 as_sub 'test -x /app/rebuild/bin/cgx' || leaks="$leaks (the submission cannot run its own cgx)"
 echo "observer_uid=$OBS observer_confinement=${leaks:-ok}" >> "$UX/isolation.txt"
@@ -271,7 +277,7 @@ fi
 # output of /cua/bin/inspect alone, run on its own: the files the programs wrote are shown that way.
 [ -n "${CALCULIX_CUA_API_KEY:-}" ] || { echo "CALCULIX_CUA_API_KEY is not set" >&2; kill $watchdog $broker 2>/dev/null; exit 1; }
 ANTHROPIC_API_KEY="$CALCULIX_CUA_API_KEY" DISPLAY=:1 /opt/cua-venv/bin/cua-verify run \
-  --rubric "$here/sessions" --context-file "$here/context.md" --params /cua/models/params.json \
+  --rubric "$here/sessions" --context-file "$here/context.md" --params "$UX/params.json" \
   --out-dir "$UX" \
   --target-kind desktop --display :1 --width "$W" --height "$H" \
   --reset-cmd "python3 $here/cua_reset.py $UX" \
@@ -286,7 +292,6 @@ ANTHROPIC_API_KEY="$CALCULIX_CUA_API_KEY" DISPLAY=:1 /opt/cua-venv/bin/cua-verif
 rc=$?
 tail -c 3000 "$UX/cua_verify.log" >&2
 python3 "$here/cua_reset.py" "$UX" --final; reset_rc=$?
-cp /cua/models/params.json "$UX/params.json" 2>/dev/null   # lets `cua-verify rejudge` re-grade the run
 kill $watchdog $broker 2>/dev/null
 pkill -KILL -u 10001 2>/dev/null; pkill -KILL -u $OBS 2>/dev/null; pkill -f "Xephyr :2" 2>/dev/null
 pkill -x xfwm4 2>/dev/null

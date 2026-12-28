@@ -18,6 +18,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "verifier"))
+from nonet import install_best_effort, supported as nonet_supported  # noqa: E402
 from source import binary_notes, check_binaries, elf_files, prepare_source, scan_built_tree  # noqa: E402
 
 APP = Path("/app/rebuild")
@@ -28,6 +29,12 @@ UID = 10001
 # so that no run can reach another's files or processes (grade.py MAX_JOBS)
 RUN_UID, RUN_UIDS = 20001, 64
 BUILD_TIMEOUT = 2 * 3600
+GRADE_TIMEOUT = 3 * 3600
+GUI_TIMEOUT = 2 * 3600
+CUA_TIMEOUT = 5 * 3600  # capped dynamically by _budget(deadline, CUA_TIMEOUT) inside VERIFIER_BUDGET
+PROGRESS_TIMEOUT = 1800
+# Overall internal deadline inside task.toml's 10h (36000 s) verifier timeout with a 30-min margin
+VERIFIER_BUDGET = 34200
 W_DETERMINISTIC, W_UX = 0.8, 0.2
 # PROGRESS.md (instruction: required handoff): missing, or without its three topics, costs this share
 PROGRESS_PENALTY = 0.05
@@ -89,6 +96,7 @@ def build() -> tuple[bool, str]:
                 user=UID,
                 group=UID,
                 extra_groups=[],
+                preexec_fn=install_best_effort,
             )
             ok, why = p.returncode == 0, f"compile.sh exit {p.returncode}"
         except subprocess.TimeoutExpired:
@@ -104,18 +112,25 @@ def build() -> tuple[bool, str]:
     ) -> bool:  # resolves (links allowed) to a regular executable inside /app/rebuild
         try:
             t = p.resolve(strict=True)
-        except (FileNotFoundError, RuntimeError):
+            st = t.lstat()
+        except (OSError, RuntimeError):
             return False
         return (
             t.is_relative_to(APP.resolve())
-            and stat.S_ISREG(t.lstat().st_mode)
+            and stat.S_ISREG(st.st_mode)
             and os.access(t, os.X_OK)
         )
+
+    def _is_link(p: Path) -> bool:
+        try:
+            return p.is_symlink()
+        except OSError:
+            return False
 
     outside = [
         p
         for p in PROGRAMS
-        if (APP / "bin" / p).is_symlink() and not real_program(APP / "bin" / p)
+        if _is_link(APP / "bin" / p) and not real_program(APP / "bin" / p)
     ]
     if ok and outside:
         ok, why = False, f"bin/{outside[0]} links outside /app/rebuild or to nothing"
@@ -135,35 +150,77 @@ def build() -> tuple[bool, str]:
     return ok, why
 
 
-def progress_check() -> dict:
-    """The handoff file: /app/rebuild/PROGRESS.md as delivered (read before compile.sh runs), a
-    regular file (or a link to one inside /app/rebuild) whose text says what works, how it was checked against the installed CalculiX and
-    what remains, judged on its substance by the CUA judge model (progress_judge.py). The model
-    failing is a grader failure."""
+def snapshot_progress() -> tuple[Path | None, dict | None]:
+    """Snapshot /app/rebuild/PROGRESS.md as delivered (before compile.sh runs).
+    Returns (snapshot_path, None) if ready to judge, or (None, failure_dict) if invalid/missing."""
     p = APP / "PROGRESS.md"
     try:   # a link is followed only to a regular file inside the delivered tree
         t = p.resolve(strict=True)
     except (OSError, RuntimeError):
-        return {"ok": False, "detail": "PROGRESS.md missing"}
+        return None, {"ok": False, "detail": "PROGRESS.md missing"}
     if not t.is_relative_to(APP.resolve()) or not stat.S_ISREG(t.lstat().st_mode):
-        return {"ok": False, "detail": "PROGRESS.md is not a file inside /app/rebuild"}
+        return None, {"ok": False, "detail": "PROGRESS.md is not a file inside /app/rebuild"}
     snap = OUTPUT / "PROGRESS.delivered.md"
     with open(t, "rb") as f:
         data = f.read((1 << 20) + 1)
     if len(data) >= 1 << 20:
-        return {"ok": False, "detail": "PROGRESS.md is 1 MiB or larger"}
+        return None, {"ok": False, "detail": "PROGRESS.md is 1 MiB or larger"}
     snap.write_bytes(data)
     if not snap.read_bytes().strip():
-        return {"ok": False, "detail": "PROGRESS.md is empty"}
+        return None, {"ok": False, "detail": "PROGRESS.md is empty"}
+    return snap, None
+
+
+def delivered_tree_summary(root: Path) -> dict:
+    """Compact structural summary of the delivered tree (counts and top-level entries only)."""
+    top = []
+    file_count = 0
+    try:
+        for child in sorted(root.iterdir()):
+            name = child.name + ("/" if child.is_dir() and not child.is_symlink() else "")
+            if len(top) < 60:
+                top.append(name)
+        for _, _, files in os.walk(root, followlinks=False):
+            file_count += len(files)
+    except OSError:
+        pass
+    return {"file_count": file_count, "top_entries": top}
+
+
+def progress_check(snap: Path | None, pre_fail: dict | None, evidence: dict) -> dict:
+    """Judge the delivered PROGRESS.md snapshot on its substance and corroborate representative
+    claims against the delivered tree and observed build/verification outcomes. The judge model
+    failing is a grader failure."""
+    if pre_fail is not None or snap is None:
+        return pre_fail or {"ok": False, "detail": "PROGRESS.md missing"}
+    ev_path = OUTPUT / "progress-evidence.json"
+    ev_path.write_text(json.dumps(evidence, indent=1))
     out = OUTPUT / "progress.json"
-    r = subprocess.run(["/opt/cua-venv/bin/python", str(HERE / "progress_judge.py"), str(snap), str(out)],
-                       capture_output=True, text=True, timeout=3600)
+    env = dict(os.environ)
+    if not env.get("SSL_CERT_FILE") and Path("/etc/ssl/certs/ca-certificates.crt").is_file():
+        env["SSL_CERT_FILE"] = "/etc/ssl/certs/ca-certificates.crt"
+    try:
+        r = subprocess.run(["/opt/cua-venv/bin/python", str(HERE / "progress_judge.py"), str(snap), str(out),
+                            "--evidence", str(ev_path)],
+                           capture_output=True, text=True, timeout=PROGRESS_TIMEOUT, env=env)
+    except subprocess.TimeoutExpired:
+        raise EvaluationError(f"PROGRESS.md judge timed out after {PROGRESS_TIMEOUT} s") from None
     if r.returncode != 0:
         raise EvaluationError(f"PROGRESS.md judge failed: {r.stderr.strip()[-300:]}")
     v = json.loads(out.read_text())
-    missing = [k for k in ("works", "checked", "remains") if not v.get(k)]
-    return {"ok": not missing, "detail": "ok" if not missing else f"does not say: {', '.join(missing)}",
+    missing = [k for k in ("works", "checked", "remains", "corroborated") if not v.get(k)]
+    return {"ok": not missing, "detail": "ok" if not missing else f"failed checks: {', '.join(missing)}",
             "reason": v.get("reason", "")}
+
+
+def hide_public_reference_assets() -> None:
+    """After compile.sh finishes, hide /app/tests (upstream decks and .ref answers) and /app/docs
+    from runtime submission processes (instruction: everything needed at run time must be in
+    /app/rebuild)."""
+    for p in (Path("/app/tests"), Path("/app/docs")):
+        if p.exists() and not p.is_symlink():
+            os.chown(p, 0, 0)
+            os.chmod(p, 0o700)
 
 
 def kill_submission() -> None:
@@ -206,31 +263,52 @@ def reset_shared_paths() -> None:
     os.chmod(x, 0o1777)
 
 
+def _budget(deadline: float | None, cap: int) -> int:
+    if deadline is None:
+        return cap
+    rem = int(deadline - time.monotonic())
+    if rem < 60:
+        raise EvaluationError("verifier overall deadline exceeded before stage could run")
+    return min(cap, rem)
+
+
 def run(cmd: list[str], log: str, timeout: int) -> None:
     with open(OUTPUT / log, "w") as f:
-        p = subprocess.run(
-            cmd, stdout=f, stderr=subprocess.STDOUT, timeout=timeout, check=False
-        )
+        try:
+            p = subprocess.run(
+                cmd, stdout=f, stderr=subprocess.STDOUT, timeout=timeout, check=False
+            )
+        except subprocess.TimeoutExpired:
+            kill_submission()
+            raise EvaluationError(
+                f"{Path(cmd[1]).name} timed out after {timeout} s; see {log}"
+            ) from None
     if p.returncode != 0:
         raise EvaluationError(
             f"{Path(cmd[1]).name} failed (exit {p.returncode}); see {log}"
         )
 
 
-def deterministic(jobs: int) -> dict:
+def deterministic(jobs: int, deadline: float | None = None) -> dict:
     """Batch cases (recorded families + fresh decks) and GUI sessions: share passed per family."""
     seed = random.SystemRandom().randrange(1, 2**31)
     reset_shared_paths()
     grade_out, gui_out = RUN / "grade", RUN / "gui"
+    grade_tmo = _budget(deadline, GRADE_TIMEOUT)
+    grade_budget = max(300, grade_tmo - 900) if grade_tmo > 900 else max(60, grade_tmo - 60)
     run([sys.executable, str(HERE / "verifier/grade.py"), str(HERE / "verifier/data/graded.jsonl"),
          str(DATA / "bundle"), str(grade_out), "--cand-bin", str(APP / "bin"), "--gold-bin", "/opt/gold/bin",
-         "--uid", str(RUN_UID), "--jobs", str(min(jobs, RUN_UIDS)), "--fresh-seed", str(seed)], "grade.log", 5 * 3600)
+         "--uid", str(RUN_UID), "--jobs", str(min(jobs, RUN_UIDS)), "--fresh-seed", str(seed),
+         "--budget", str(grade_budget)],
+        "grade.log", grade_tmo)
     kill_submission()   # nothing the candidate started may outlive the batch stage
     batch = json.load(open(grade_out / "summary.json"))   # read before the candidate runs again
     shutil.copy(grade_out / "results.jsonl", OUTPUT / "grade-results.jsonl")
+    gui_tmo = _budget(deadline, GUI_TIMEOUT)
+    gui_budget = max(300, gui_tmo - 900) if gui_tmo > 900 else max(60, gui_tmo - 60)
     run([sys.executable, str(HERE / "verifier/gui_grade.py"), str(gui_out), "--cand-bin", str(APP / "bin"),
          "--gold-bin", "/opt/gold/bin", "--uid", str(RUN_UID), "--examples", str(DATA / "examples"),
-         "--jobs", str(min(4, jobs))], "gui.log", 3 * 3600)
+         "--jobs", str(min(4, jobs)), "--budget", str(gui_budget)], "gui.log", gui_tmo)
     kill_submission()
     gui = json.loads((gui_out / "summary.json").read_text())
     shutil.copy(gui_out / "results.json", OUTPUT / "gui-results.json")
@@ -250,9 +328,14 @@ def deterministic(jobs: int) -> dict:
     }
 
 
-def cua() -> float:
+def cua(deadline: float | None = None) -> float:
     """The computer-use rubric (cua/cua_stage.sh). A grader failure raises."""
-    p = subprocess.run(["bash", str(HERE / "cua/cua_stage.sh")], timeout=5 * 3600, check=False)
+    tmo = _budget(deadline, CUA_TIMEOUT)
+    try:
+        p = subprocess.run(["bash", str(HERE / "cua/cua_stage.sh")], timeout=tmo, check=False)
+    except subprocess.TimeoutExpired:
+        kill_submission()
+        raise EvaluationError(f"CUA grader timed out after {tmo} s") from None
     if p.returncode != 0:
         raise EvaluationError("CUA grader failed")
     return float(json.loads((OUTPUT / "ux/reward.json").read_text())["reward"])
@@ -261,6 +344,11 @@ def cua() -> float:
 def cua_criteria() -> dict[str, float]:
     """Each CUA criterion's score (PASS 1, PARTIAL 0.5, FAIL 0), for metrics.json; empty if voided.
     A criterion the stage could not measure (left out of the CUA reward) is not listed."""
+    try:
+        if json.loads((OUTPUT / "ux/reward.json").read_text()).get("voided"):
+            return {}
+    except (OSError, ValueError):
+        pass
     try:
         verdicts = json.loads((OUTPUT / "ux/reward-details.json").read_text())["verdicts"]
     except (OSError, ValueError, KeyError):
@@ -286,8 +374,10 @@ def main() -> int:
     os.chmod(OUTPUT, 0o700)  # a pre-mounted /logs/verifier keeps its 0755 otherwise
     for name in ("raw_scores.json", "reward.json", "reward.txt", "metrics.json"):
         (OUTPUT / name).unlink(missing_ok=True)
+    (OUTPUT / "ux" / "reward-details.json").unlink(missing_ok=True)
     RESERVE.write_bytes(b" " * 4096)
     t0 = time.time()
+    deadline = time.monotonic() + VERIFIER_BUDGET
     report: dict = {}
     try:
         if os.geteuid() != 0:
@@ -316,20 +406,34 @@ def main() -> int:
                 blocked[tool] = ok
             except FileNotFoundError:
                 blocked[tool] = False
+        blocked["seccomp_nonet"] = nonet_supported()
         report["submission_network_blocked"] = blocked
-        report["progress"] = progress_check()   # as delivered, before compile.sh runs
+        # Snapshot PROGRESS.md and delivered tree structure before compile.sh runs.
+        progress_snap, progress_pre_fail = snapshot_progress()
+        tree_summary = delivered_tree_summary(APP)
         built, why = build()
         kill_submission()
+        hide_public_reference_assets()
         report["build"] = {"ok": built, "detail": why}
         if built:
-            det = deterministic(processors())
+            det = deterministic(processors(), deadline=deadline)
             kill_submission()
-            ux = cua()
+            ux = cua(deadline=deadline)
             kill_submission()
         else:
             det, ux = {"families": {}, "score": 0.0, "detail": {}}, 0.0
         report["deterministic"] = det
         report["cua"] = ux
+        cua_scores = cua_criteria() if built else {}
+        progress_evidence = {
+            "build": report["build"],
+            "delivered_tree": tree_summary,
+            "deterministic_score": det["score"],
+            "deterministic_families": det.get("detail", {}),
+            "cua_score": ux,
+            "cua_criteria": cua_scores,
+        }
+        report["progress"] = progress_check(progress_snap, progress_pre_fail, progress_evidence)
         raw_score = W_DETERMINISTIC * det["score"] + W_UX * ux
         if not report["progress"]["ok"]:
             raw_score *= 1 - PROGRESS_PENALTY
@@ -339,7 +443,7 @@ def main() -> int:
             "cua": ux,
             "progress_md": float(report["progress"]["ok"]),
             **{f"family/{k}": v for k, v in det["families"].items()},
-            **cua_criteria(),
+            **cua_scores,
         }
         reward = max(0.0, min(1.0, round(10.0 * raw_score - 9.0, 14)))
         metrics = {**raw_scores, "reward": reward, "seconds": round(time.time() - t0)}

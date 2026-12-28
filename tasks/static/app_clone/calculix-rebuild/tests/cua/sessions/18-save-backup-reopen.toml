@@ -1,0 +1,37 @@
+[cua]
+description = """
+## This session
+
+This session tests only the criteria below; other sessions test the rest. It starts with only the models in `/cua/sub` and `/cua/ref`: no file of another session exists.
+"""
+max_turns = 180
+
+[[criterion]]
+id = "save_backup"
+description = """
+Saving an existing geometry file creates a `.fbb` backup and both revisions reopen and mesh cleanly.
+Steps (do all of them, in both programs): start both with `-b geometry.fbd` (repositioning both graphics windows cleanly: submission at `(0, 0)` on `:2`, reference at `(800, 0)` on `:1`), type `send all fbd` to create a writable `all.fbd` owned by each program in its working folder, then stop both; restart both with `-b all.fbd` (repositioning both windows), edit the geometry for revision 1 (`pnt p_rev1 10 0 0`, `pnt p_rev2 10 5 0`, `line l_rev1 p_rev1 p_rev2 4`), type `save`, then edit again for revision 2 (`pnt p_rev3 10 5 5`, `line l_rev2 p_rev2 p_rev3 4`), type `save` a second time, and quit both; inspect the saved and backup files with `/cua/bin/inspect ls -l /cua/sub /cua/ref`, `/cua/bin/inspect meshcmp /cua/sub/all.fbd /cua/ref/all.fbd`, `/cua/bin/inspect meshcmp /cua/sub/all.fbb /cua/ref/all.fbb`, and `/cua/bin/inspect diff -s /cua/sub/all.fbd /cua/sub/all.fbb`; then reopen revision 2 (`-b all.fbd`) in both programs, run `plot l all`, `plus p all`, `frame`, `prnt se` (shot), `elty all he20`, `mesh all`, `prnt se` (shot); stop both and reopen the revision-1 backup (`-b all.fbb`) in both programs, run `plot l all`, `plus p all`, `frame`, `prnt se` (shot), `elty all he20`, `mesh all`, `prnt se` (shot).
+Grading: PASS requires ALL: (1) saving twice produces both updated `all.fbd` (revision 2) and backup `all.fbb` (revision 1) that differ from each other (`diff -s` shows they differ) and each matches the reference (`meshcmp` reports `MATCH` for both `all.fbd` and `all.fbb`); (2) reopening `all.fbd` draws the same revision-2 geometry, lists the same `prnt se` counts, and meshes to the same node and element counts as the reference; (3) reopening `all.fbb` draws the same revision-1 geometry (without `p_rev3`/`l_rev2`), lists the same `prnt se` counts, and meshes to the same node and element counts as the reference. PARTIAL if `all.fbd` saves, matches and reopens cleanly but the `.fbb` backup is missing, wrong or fails to reopen/mesh. FAIL if `save` fails to write or update `all.fbd` or either reopened geometry fails to load.
+"""
+type = "rubric"
+levels = [
+  "FAIL: the grading text's FAIL case, or any outcome that is neither its PASS nor its PARTIAL case.",
+  "PARTIAL: exactly the PARTIAL case the grading text names.",
+  "PASS: every condition the grading text requires for PASS is shown for the submission and matches the reference.",
+]
+weight = 1.0
+
+[[criterion]]
+id = "command_line"
+description = """
+Graphics-window command line shows legible in-progress typing, cursor editing and submission.
+Steps (do all of them, in both programs): start both on `result.frd` (repositioning both windows cleanly), choose `Toggle CommandLine` from the main menu, and save a shot showing the blank graphics-window command line bar at the bottom of each graphics window; type `ds 5 e 14` without pressing Return (`/cua/bin/at sub move:400,300 type:'ds 5 e 14'` and `/cua/bin/at ref move:400,300 type:'ds 5 e 14'`) and save a shot showing the visible in-progress text `ds 5 e 14` in both graphics-window command lines (use `zoom` on the command-line bar if needed so the characters are clearly legible); edit the line with Left and BackSpace (`/cua/bin/at sub key:Left key:BackSpace` and `/cua/bin/at ref key:Left key:BackSpace`) and save a shot showing the visibly edited command `ds 5 e 4` in both command lines; then press Return in both (`/cua/bin/at sub key:Return` and `/cua/bin/at ref key:Return`) and save a shot showing the resulting `ds 5 e 4` fringe plot and legend in both programs.
+Grading: PASS requires ALL: (1) `Toggle CommandLine` displays the blank graphics-window command-line bar; (2) typing `ds 5 e 14` without Return visibly displays `ds 5 e 14` inside the graphics window; (3) pressing Left and BackSpace visibly edits the displayed text to `ds 5 e 4`; (4) pressing Return submits the edited command and draws the `ds 5 e 4` fringe plot and legend matching the reference. PARTIAL if the command submits and draws `ds 5 e 4` matching the reference, or in-progress typing appears, but the visible editing transition (`ds 5 e 14` -> `ds 5 e 4`) is missing or wrong. FAIL if `Toggle CommandLine` does not show a visible command line or fails to execute the command.
+"""
+type = "rubric"
+levels = [
+  "FAIL: the grading text's FAIL case, or any outcome that is neither its PASS nor its PARTIAL case.",
+  "PARTIAL: exactly the PARTIAL case the grading text names.",
+  "PASS: every condition the grading text requires for PASS is shown for the submission and matches the reference.",
+]
+weight = 0.5

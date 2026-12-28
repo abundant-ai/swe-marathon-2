@@ -103,34 +103,42 @@ def do(s, act, out, i):
     if kind == "cmd":
         s.cmd(act[1], act[2] if len(act) > 2 else 1.5)
     elif kind == "cmdw0":  # type a command with the pointer outside the drawing area
-        s.xdo("mousemove", *W0); s.xdo("type", "--delay", 20, act[1]); s.xdo("key", "Return")
         w = act[2] if len(act) > 2 else 1.5
+        b = s._frame_hash() if w > 0 else None
+        s.xdo("mousemove", *W0); s.xdo("type", "--delay", 20, act[1]); s.xdo("key", "Return")
         if w > 0:
-            s.wait_quiescent(w, max_wait=max(3.0, w))
+            s.wait_quiescent(w, max_wait=max(3.5, w + 0.5), before=b)
     elif kind == "hcpy":
-        s.cmd(f"hcpy png {act[1]}", 2.5)
+        s.cmd(f"hcpy png {act[1]}", 2.5, visual=False)
     elif kind == "hcpyw0":
         s.xdo("mousemove", *W0); s.xdo("type", "--delay", 20, f"hcpy png {act[1]}"); s.xdo("key", "Return")
-        s.wait_quiescent(2.5, max_wait=3.0)
+        s.wait_quiescent(2.5, max_wait=3.5)
     elif kind == "menu":
         s.menupath(act[1], shot=out / f"shot-{i:02d}-open.png")
     elif kind == "keyat":  # a key pressed with the pointer at (x, y)
-        s.xdo("mousemove", act[2], act[3]); time.sleep(0.3); s.xdo("key", act[1]); s.wait_quiescent(0.8, max_wait=3.0)
+        b = s._frame_hash()
+        s.xdo("mousemove", act[2], act[3]); time.sleep(0.3); s.xdo("key", act[1])
+        s.wait_quiescent(0.8, max_wait=3.5, before=b)
     elif kind == "key":  # keys at the current pointer position
+        b = s._frame_hash()
         for k in act[1].split():
             s.xdo("key", k); time.sleep(0.4)
-        s.wait_quiescent(0.6, max_wait=3.0)
+        s.wait_quiescent(0.6, max_wait=3.5, before=b)
     elif kind == "type":  # text without Return at the current pointer position
-        s.xdo("type", "--delay", 30, act[1]); s.wait_quiescent(0.6, max_wait=3.0)
+        b = s._frame_hash()
+        s.xdo("type", "--delay", 30, act[1]); s.wait_quiescent(0.6, max_wait=3.5, before=b)
     elif kind == "move":
         s.xdo("mousemove", act[1], act[2]); time.sleep(0.5)
     elif kind == "click":  # button, x, y
-        s.xdo("mousemove", act[2], act[3]); time.sleep(0.3); s.xdo("click", act[1]); s.wait_quiescent(1.0, max_wait=3.0)
+        b = s._frame_hash()
+        s.xdo("mousemove", act[2], act[3]); time.sleep(0.3); s.xdo("click", act[1])
+        s.wait_quiescent(1.0, max_wait=3.5, before=b)
     elif kind == "wheel":  # button 4/5, x, y, n
+        b = s._frame_hash()
         s.xdo("mousemove", act[2], act[3]); time.sleep(0.3)
         for _ in range(act[4]):
             s.xdo("click", act[1]); time.sleep(0.15)
-        s.wait_quiescent(0.8, max_wait=3.0)
+        s.wait_quiescent(0.8, max_wait=3.5, before=b)
     elif kind == "drag":
         s.drag(*act[1:])
     elif kind == "sleep":

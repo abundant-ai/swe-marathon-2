@@ -42,6 +42,21 @@ def draw(seed: int) -> dict:
         "value": r.randint(1013, 9871),
     }
     p["face_nodes"] = (p["nW"] + 1) * (p["nH"] + 1)   # nodes on one end face of the he8 mesh
+    # Independent cantilever parameters for Session 13 (engineer_session), distinct from seeded.inp/frd
+    # so a submission cannot copy seeded.frd results instead of solving its own job.
+    eng_nW = r.randint(2, 4)
+    eng_nH = r.randint(2, 3)
+    p.update({
+        "eng_L": r.choice([v for v in range(80, 161, 5) if v != p["L"]]),
+        "eng_W": r.choice([v for v in range(12, 31, 2) if v != p["W"]]),
+        "eng_H": r.choice([v for v in range(8, 21, 2) if v != p["H"]]),
+        "eng_nL": r.randint(8, 14),
+        "eng_nW": eng_nW,
+        "eng_nH": eng_nH,
+        "eng_E": r.choice([v for v in range(150000, 220001, 5000) if v != p["E"]]),
+        "eng_F": r.choice([v for v in range(120, 990, 7) if v != p["F"]]),
+        "eng_face_nodes": (eng_nW + 1) * (eng_nH + 1),
+    })
     return p
 
 
@@ -85,9 +100,9 @@ def mixed(p: dict) -> str:
     nodes, elems, sets = [], [], {}
     def node(x, y, z):
         nodes.append((x, y, z)); return len(nodes)
-    def mid(i, j):
+    def mid(i, j, dx=0.0, dy=0.0, dz=0.0):
         (x1, y1, z1), (x2, y2, z2) = nodes[i - 1], nodes[j - 1]
-        return node((x1 + x2) / 2, (y1 + y2) / 2, (z1 + z2) / 2)
+        return node((x1 + x2) / 2 + dx, (y1 + y2) / 2 + dy, (z1 + z2) / 2 + dz)
     x0 = 0.0
     def block(x, quad):
         c = [node(x, 0, 0), node(x + a, 0, 0), node(x + a, a, 0), node(x, a, 0),
@@ -109,17 +124,22 @@ def mixed(p: dict) -> str:
     def quad4(x, quad):
         c = [node(x, 0, 0), node(x + a, 0, 0), node(x + a, a, 0), node(x, a, 0)]
         if quad:
-            c += [mid(c[i], c[j]) for i, j in ((0, 1), (1, 2), (2, 3), (3, 0))]
+            # Bow midside nodes smoothly outward and upward so quadratic curvature is unmistakable.
+            bow = 0.15 * a
+            offsets = ((0.0, -bow, bow), (bow, 0.0, bow), (0.0, bow, bow), (-bow, 0.0, bow))
+            c += [mid(c[i], c[j], *off) for (i, j), off in zip(((0, 1), (1, 2), (2, 3), (3, 0)), offsets)]
         return c
     def tri(x, quad):
         c = [node(x, 0, 0), node(x + a, 0, 0), node(x, a, 0)]
         if quad:
-            c += [mid(c[i], c[j]) for i, j in ((0, 1), (1, 2), (2, 0))]
+            bow = 0.15 * a
+            offsets = ((0.0, -bow, bow), (0.12 * a, 0.12 * a, bow), (-bow, 0.0, bow))
+            c += [mid(c[i], c[j], *off) for (i, j), off in zip(((0, 1), (1, 2), (2, 0)), offsets)]
         return c
     def beam(x, quad):
         c = [node(x, 0, 0)]
         if quad:
-            c.append(node(x + a / 2, a / 2, 0))
+            c.append(node(x + a / 2, a / 2, 0.2 * a))
         c.append(node(x + a, a, 0))
         return c
     shapes = [("C3D8", block, False), ("C3D20", block, True), ("C3D6", wedge, False), ("C3D15", wedge, True),
@@ -142,8 +162,11 @@ def mixed(p: dict) -> str:
 def main() -> int:
     d = Path(sys.argv[1])
     seed = int(sys.argv[sys.argv.index("--seed") + 1]) if "--seed" in sys.argv else random.SystemRandom().randrange(1, 2**31)
+    params_out = Path(sys.argv[sys.argv.index("--params-out") + 1]) if "--params-out" in sys.argv else (d / "params.json")
     p = draw(seed)
-    (d / "params.json").write_text(json.dumps(p, indent=1) + "\n")
+    params_out.parent.mkdir(parents=True, exist_ok=True)
+    params_out.write_text(json.dumps(p, indent=1) + "\n")
+    os.chmod(params_out, 0o600 if "--params-out" in sys.argv else 0o644)
     (d / "seeded.inp").write_text(deck(p))
     (d / "blank.fbd").write_text("# empty model: build the part with typed commands\n")
     (d / "mixed.inp").write_text(mixed(p))
@@ -156,9 +179,10 @@ def main() -> int:
             print(r.stdout[-2000:], r.stderr[-2000:], file=sys.stderr)
             return 1
         shutil.copy(frd, d / "seeded.frd")
-    for f in ("params.json", "seeded.inp", "seeded.frd", "blank.fbd", "mixed.inp"):
+    for f in ("seeded.inp", "seeded.frd", "blank.fbd", "mixed.inp"):
         os.chmod(d / f, 0o644)
-    print(f"[models] seed {seed}: L={p['L']} W={p['W']} H={p['H']} mesh {p['nL']}x{p['nW']}x{p['nH']}")
+    print(f"[models] seed {seed}: L={p['L']} W={p['W']} H={p['H']} mesh {p['nL']}x{p['nW']}x{p['nH']}; "
+          f"eng L={p['eng_L']} W={p['eng_W']} H={p['eng_H']} mesh {p['eng_nL']}x{p['eng_nW']}x{p['eng_nH']}")
     return 0
 
 

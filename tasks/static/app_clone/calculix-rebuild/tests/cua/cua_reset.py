@@ -30,10 +30,17 @@ MAX_START_BYTES = 1024 * 2**20   # all files one start of a program may write (i
 
 def stop_programs() -> None:
     """Ends the cgx and ccx instances a session left running (both programs, and anything else
-    the explorer's shell started)."""
+    the explorer's shell started), and resets the nested Xephyr :2 server so keyboard, pointer
+    and display state do not carry across sessions."""
     for args in (["-KILL", "-u", str(SUB_UID)], ["-KILL", "-u", str(OBS_UID)],
-                 ["-KILL", "-f", "/cua/gold/bin/"], ["-f", "xterm -geometry"]):
+                 ["-KILL", "-f", "/cua/gold/bin/"], ["-f", "xterm -geometry"],
+                 ["-KILL", "-f", "Xephyr :2"]):
         subprocess.run(["pkill", *args], capture_output=True, check=False)
+    for p in ("/tmp/.X11-unix/X2", "/tmp/.X2-lock"):
+        try:
+            os.unlink(p)
+        except FileNotFoundError:
+            pass
     time.sleep(1)
 
 
