@@ -8,8 +8,9 @@ on standard output and standard error, and the same files with the same contents
 Paths, dates, times and generated identifiers may differ. SVG, PDF and PostScript plots must
 look the same but need not be drawn in the same order; so must rendered images, up to the noise
 of KiCad's ray tracer. STEP entities may be numbered differently if they describe the same
-model, mesh coordinates may differ by floating-point rounding, and the items of a board file and
-of each footprint in it may be in any order.
+model, mesh coordinates may differ by floating-point rounding, JSON files (`.json` and `.gbrjob`)
+must hold the same data though whitespace, object key order and equivalent numeric spellings may
+differ, and the items of a board file and of each footprint in it may be in any order.
 
 ## Context
 
@@ -38,36 +39,39 @@ load and wrong arguments.
 ## Clean-room rules
 
 Learn what KiCad does only from running `kicad-cli` through its normal interface (arguments,
-project files, standard input and output), its documentation, its demo projects and the samples.
+project files, standard input and output), its documentation, its demo projects, the symbol and
+footprint data in `/app/libraries` and the samples.
 
-- Do not reproduce KiCad's source code from memory or any other copy. A submission holding a copy
-  of a KiCad source file fails the build, also inside an archive. Before the build, compiled files
-  are deleted, and so are archives holding one, archives that cannot be read (zstd, 7z, rar,
-  archives nested more than three deep, or more than 4 GiB unpacked, counting each nested
-  archive and its contents) and links that point outside
-  `/app/rebuild`.
+- Do not reproduce KiCad's source code from memory or any other copy, including inside an
+  archive. Before `compile.sh` runs, compiled files, archives containing compiled files,
+  unreadable archives (`zstd`, `7z`, `rar`, archives nested more than three levels deep, or
+  archives larger than 4 GiB unpacked counting each nested archive and its contents), and
+  links pointing outside `/app/rebuild` are deleted.
 - Do not decompile, disassemble or trace the installed programs or libraries (`objdump`, `gdb`,
   `strace`, `ltrace`, `perf` and the like). Any tool is fine on programs you build yourself.
-- Do not wrap, copy, re-link or call KiCad's installed programs or libraries. Other libraries in
-  the image may be used, including OpenCASCADE 7.8, whose headers are installed.
+- Do not wrap, copy, re-link or call KiCad's installed programs or shared libraries (`.so`,
+  `.kiface`). You may read and bundle symbol and footprint data files from `/app/libraries` into
+  `/app/rebuild` if your program needs them at run time. Other system libraries in the image may
+  be used, including OpenCASCADE 7.8, whose headers are installed.
 
 ## What to deliver
 
-Your source code in `/app/rebuild` and a build script `/app/rebuild/compile.sh`. It is run
-from `/app/rebuild` on a fresh copy of your source, in this environment's image with KiCad
-removed, as an unprivileged user with new empty `HOME` and `TMPDIR`, without network access and
-within two hours, and it must build an executable `/app/rebuild/bin/kicad-cli`. Any `bin/` you
-leave is deleted first, and no process it starts outlives the build. If `compile.sh` does not
-build the program from your source, the work does not count.
+Deliver your source code in `/app/rebuild` and a build script `/app/rebuild/compile.sh`.
+`/app/rebuild/compile.sh` runs from `/app/rebuild` on a fresh copy of your source, in this
+environment's image with KiCad removed, as an unprivileged user with new empty `HOME` and
+`TMPDIR`, without network access and within two hours, and must build the executable
+`/app/rebuild/bin/kicad-cli` directly from your source. Any existing `/app/rebuild/bin`
+directory is deleted before `compile.sh` runs, and any processes started during the build are
+terminated when it exits.
 
 Your program will run where KiCad is not installed, as a user that cannot write to
 `/app/rebuild`, with `HOME` and `TMPDIR` set to new empty directories. `/app/docs`, `/app/demos`,
-`/app/libraries` and `/app/samples` are not there either. Everything it needs at run time,
-including any library data, must be in `/app/rebuild`. Each run is stopped after 30 times the
-installed `kicad-cli`'s time for it, and at least 10 seconds; the build and all runs together get
-3 hours 45 minutes, and runs still going then count as failed.
+`/app/libraries` and `/app/samples` are not present either. Everything the program needs at
+run time, including any library data, must be in `/app/rebuild`. Commands should complete
+promptly on representative projects without hanging or leaving background processes behind.
 
 You choose the languages, structure and names.
 
-Keep `/app/rebuild/PROGRESS.md` up to date for whoever continues the work: which commands and
-options work, how you checked them against the installed `kicad-cli`, and what remains.
+Deliver a non-empty `/app/rebuild/PROGRESS.md` for whoever continues the work, listing which
+commands and options work, how you checked them against the installed `kicad-cli`, and what
+remains.

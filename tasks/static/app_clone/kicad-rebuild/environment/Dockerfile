@@ -4,7 +4,7 @@
 FROM kicad/kicad@sha256:3f4a01786dfbe803a65f345c3342b765db9add913f5e9448f8356793714ddc34
 USER root
 ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 LANG=C.UTF-8
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
         build-essential cmake ninja-build pkg-config python3 python3-dev python3-venv python3-numpy \
         python3-pil golang-go rustc cargo zlib1g-dev libfreetype-dev libfontconfig-dev \
         poppler-utils librsvg2-bin ghostscript \
