@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import time
@@ -143,6 +144,7 @@ def _make_report(
     preflight: dict[str, Any] | None = None,
     audit_error: str | None = None,
     audit_summary: str | None = None,
+    audit_probes: int | None = None,
     coverage_error: str | None = None,
     coverage_summary: str | None = None,
     workflows: list[dict[str, Any]] | None = None,
@@ -177,6 +179,7 @@ def _make_report(
         "preflight": preflight or {"status": preflight_status, "checks": []},
         "audit_error": audit_error,
         "audit_summary": audit_summary,
+        "audit_probes": audit_probes,
         "coverage_error": coverage_error,
         "coverage_summary": coverage_summary,
         "workflows": workflows or [],
@@ -649,6 +652,78 @@ def _merge_findings(earlier: list[Finding], fresh: list[Finding]) -> list[Findin
     )
 
 
+_STOPWORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "for",
+        "from",
+        "in",
+        "into",
+        "is",
+        "it",
+        "no",
+        "not",
+        "of",
+        "on",
+        "or",
+        "the",
+        "their",
+        "this",
+        "to",
+        "under",
+        "use",
+        "using",
+        "via",
+        "with",
+        "without",
+    }
+)
+
+
+def _sig_tokens(text: str) -> set[str]:
+    return {
+        tok
+        for tok in re.findall(r"[a-z0-9]{3,}", text.casefold())
+        if tok not in _STOPWORDS
+    }
+
+
+def _workflow_covered_by_finding(
+    item: WorkflowItem,
+    finding: Finding,
+    *,
+    area: str,
+    severity: str,
+) -> bool:
+    if finding.status != "open":
+        return False
+    if finding.severity != "must_fix" and finding.severity != severity:
+        return False
+    if item.finding_id:
+        ref = item.finding_id.strip()
+        raw_ref = ref.removeprefix("coverage/")
+        if finding.id in (ref, raw_ref, f"coverage/{raw_ref}"):
+            return True
+    if finding.area != area:
+        return False
+    haystack = f"{finding.title} {finding.evidence}".casefold()
+    if item.workflow.casefold() in haystack:
+        return True
+    wf_tokens = _sig_tokens(f"{item.area} {item.workflow}")
+    if len(wf_tokens) >= 3:
+        shared = wf_tokens & _sig_tokens(haystack)
+        if len(shared) >= 3 and (len(shared) / len(wf_tokens)) >= 0.35:
+            return True
+    return False
+
+
 def _enforce_workflow_findings(
     workflows: list[WorkflowItem], findings: list[Finding]
 ) -> list[Finding]:
@@ -663,10 +738,7 @@ def _enforce_workflow_findings(
             "warning" if is_missing and item.priority == "secondary" else "must_fix"
         )
         already_covered = any(
-            f.status == "open"
-            and (f.severity == "must_fix" or f.severity == severity)
-            and f.area == area
-            and item.workflow.casefold() in f"{f.title} {f.evidence}".casefold()
+            _workflow_covered_by_finding(item, f, area=area, severity=severity)
             for f in out
         )
         if already_covered:
@@ -1225,6 +1297,7 @@ def _build_report(
         preflight=cfg.preflight.model_dump(),
         audit_error=audit_error,
         audit_summary=outputs.audit.output.summary if outputs.audit else None,
+        audit_probes=len(outputs.audit.probes) if outputs.audit else None,
         coverage_error=coverage_error,
         coverage_summary=(
             outputs.coverage.output.summary if outputs.coverage else None

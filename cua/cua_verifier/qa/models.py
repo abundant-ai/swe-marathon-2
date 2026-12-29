@@ -134,7 +134,7 @@ class Dispute(Record):
 
 
 class WorkflowItem(Record):
-    """One distinct user-visible app workflow mapped to its actual verification."""
+    """One distinct user-visible workflow mapped to its actual verification."""
 
     area: Text
     workflow: Text
@@ -143,6 +143,7 @@ class WorkflowItem(Record):
     ]
     priority: Literal["core", "secondary"] = "core"
     evidence: Text
+    finding_id: str = ""
 
 
 class Effect(Record):

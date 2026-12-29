@@ -540,7 +540,8 @@ def test_python_sandbox_docker_command_and_no_host_fallback(
     assert "--memory=2g" in start_cmd
     assert "--cpus=2" in start_cmd
     assert f"{task.resolve()}:/task:ro" in start_cmd
-    assert "/work:rw,mode=1777" in start_cmd
+    assert "--init" in start_cmd
+    assert "/work:rw,exec,mode=1777" in start_cmd
     assert "PYTHONPATH=/task/tests:/task" in start_cmd
     assert "TASK_DIR=/task" in start_cmd
     assert all("SUPER_SECRET_API_KEY" not in arg for arg in start_cmd)
@@ -562,9 +563,11 @@ def test_audit_verifier_per_finding_probe_binding(
     # Static file reader must preserve leading dots in dotfiles like solution/.reference-key.
     (task / "solution").mkdir(parents=True, exist_ok=True)
     (task / "solution/.reference-key").write_text("ref-token\n", encoding="utf-8")
-    _, read_task_file = _make_static_tools(task)
+    list_task_files, search_task_files, read_task_file = _make_static_tools(task)
     assert "1: ref-token" in read_task_file("solution/.reference-key")
     assert "1: ref-token" in read_task_file("./solution/.reference-key")
+    assert "solution/.reference-key" in list_task_files("solution")
+    assert "solution/.reference-key:1: ref-token" in search_task_files("ref-token")
 
     executed_probes: list[tuple[int, str]] = []
 
@@ -2238,3 +2241,190 @@ def test_minimum_evidence_guards_subprocess_handling_and_multi_refkey(
     rep2 = asyncio.run(run_qa(task, None, tmp_path / "rep2", model="test:m"))
     assert rep2["review_status"] == "INCOMPLETE"
     assert rep2["coverage_error"] is not None
+
+
+def test_packager_aware_preflight_and_unit_test_isolation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1. Source checkout with scripts/package.sh gets WARN (not FAIL) for staged
+    # reference_key and COPY inputs, while a packaged bundle without packager FAILS.
+    src_task = tmp_path / "src-checkout"
+    (src_task / "environment").mkdir(parents=True)
+    (src_task / "tests/verifier").mkdir(parents=True)
+    (src_task / "scripts").mkdir(parents=True)
+    (src_task / "scripts/package.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+    (src_task / "environment/Dockerfile").write_text(
+        "FROM python:3.13-slim\nCOPY vendor/archive.tar.gz /tmp/\n", encoding="utf-8"
+    )
+    (src_task / "tests/verifier/reference.sha256").write_text(
+        "a" * 64 + "\n", encoding="utf-8"
+    )
+
+    df_src = check_dockerfile_sanity(src_task)
+    assert df_src.status == "WARN"
+    assert "package.sh" in df_src.detail
+    rk_src = check_reference_key(src_task)
+    assert rk_src.status == "WARN"
+    assert "package.sh" in rk_src.detail
+
+    # Removing the packager script simulates a packaged bundle: both must FAIL.
+    (src_task / "scripts/package.sh").unlink()
+    assert check_dockerfile_sanity(src_task).status == "FAIL"
+    assert check_reference_key(src_task).status == "FAIL"
+
+    # 2. run_isolated_pytest passes --init, unprivileged uid, and exec tmpfs,
+    # and check_unit_tests strips Docker's platform warning from PASS detail.
+    recorded: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        recorded.append(list(cmd))
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            stdout="12 passed in 1.23s\n",
+            stderr=(
+                "WARNING: The requested image's platform (linux/amd64) does not match "
+                "the detected host platform (linux/arm64/v8) and no specific platform was requested\n"
+            ),
+        )
+
+    monkeypatch.setattr("cua_verifier.qa.desktop.subprocess.run", fake_run)
+    monkeypatch.setattr(
+        "cua_verifier.qa.preflight.resolve_python_image", lambda img=None: "img:1"
+    )
+    (src_task / "tests/test_ok.py").write_text("def test_x(): assert True\n")
+    ut = check_unit_tests(src_task)
+    assert ut.status == "PASS"
+    assert ut.detail == "12 passed in 1.23s"
+    assert "--init" in recorded[0]
+    assert "--user" in recorded[0] and "65534:65534" in recorded[0]
+    assert "/tmp:rw,exec,mode=1777" in recorded[0]
+
+
+def test_workflow_finding_dedup_and_large_tree_tools(tmp_path: Path) -> None:
+    # 1. finding_id and token-overlap deduplication prevent duplicate coverage/missing-*
+    # findings while still synthesizing an entry for a genuinely uncovered missing core workflow.
+    workflows = [
+        WorkflowItem(
+            area="CLI",
+            workflow="Interactive REPL prompt history and multiline editing",
+            priority="core",
+            status="missing",
+            evidence="Not tested",
+            finding_id="COV-1",
+        ),
+        WorkflowItem(
+            area="Export",
+            workflow="Exporting parametric models to DXF format with layer names",
+            priority="core",
+            status="missing",
+            evidence="No DXF export test",
+        ),
+        WorkflowItem(
+            area="Plugins",
+            workflow="Custom plugin hot-reload lifecycle",
+            priority="core",
+            status="missing",
+            evidence="No plugin tests",
+        ),
+    ]
+    existing = [
+        Finding(
+            id="COV-1",
+            area="grading",
+            severity="must_fix",
+            title="REPL untested",
+            evidence="No tests cover interactive prompt.",
+            fix="Add REPL tests.",
+        ),
+        Finding(
+            id="COV-2",
+            area="coverage",
+            severity="must_fix",
+            title="Missing DXF export layer validation",
+            evidence="Exporting parametric models to DXF format is absent from tests.",
+            fix="Add DXF export test.",
+        ),
+    ]
+    enforced = rev_mod._enforce_workflow_findings(workflows, existing)
+    ids = [f.id for f in enforced]
+    assert "COV-1" in ids and "COV-2" in ids
+    # Only the genuinely uncovered 3rd workflow should synthesize a coverage/missing-* finding.
+    synthesized = [f for f in enforced if f.id.startswith("coverage/missing-")]
+    assert len(synthesized) == 1
+    assert "Custom plugin hot-reload lifecycle" in synthesized[0].title
+
+    # 2. list_task_files summarizes large trees and search_task_files finds matches.
+    big = tmp_path / "big-task"
+    for i in range(15):
+        p = big / f"tests/cases/c{i:02d}.txt"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(
+            f"case {i}\n" + ("needle_token\n" if i == 7 else ""), encoding="utf-8"
+        )
+    list_files, search_files, _ = _make_static_tools(big)
+    capped = list_files("", 5)
+    assert any("15 files" in entry and "tests/cases/" in entry for entry in capped)
+    hit = search_files("needle_token", "tests")
+    assert "tests/cases/c07.txt:2: needle_token" in hit
+
+
+def test_calibration_reset_reapplies_variant_and_scoped_next_step() -> None:
+    # 1. _ContainerTarget.reset() must re-apply variant_setup after reset_cmd on reruns
+    # so evidence_reruns / defect_reruns never grade an unmutated stock submission.
+    cmds: list[str] = []
+
+    async def fake_exec(cmd: str, limit: int = 128_000) -> tuple[int, bytes]:
+        cmds.append(cmd)
+        return 0, b"ok"
+
+    target = ch_mod._ContainerTarget(
+        fake_exec,
+        reset_cmd="/cua/bin/reset",
+        variant_setup="sed -i 's/1/2/' /cua/sub/app.txt",
+        kind="desktop",
+        display=":99",
+        width=1600,
+        height=900,
+    )
+    asyncio.run(target.reset())  # 1st attempt: initial setup already ran -> no-op
+    assert cmds == []
+
+    asyncio.run(target.reset())  # 2nd attempt (rerun): reset_cmd + variant_setup!
+    assert len(cmds) == 2
+    assert "/cua/bin/reset" in cmds[0]
+    assert "sed -i 's/1/2/' /cua/sub/app.txt" in cmds[1]
+
+    # If variant re-setup fails after reset, reset() must raise TargetResetError loudly.
+    async def failing_variant(cmd: str, limit: int = 128_000) -> tuple[int, bytes]:
+        return (1, b"missing file") if "sed -i" in cmd else (0, b"ok")
+
+    bad_target = ch_mod._ContainerTarget(
+        failing_variant,
+        reset_cmd="/cua/bin/reset",
+        variant_setup="sed -i 's/1/2/' /cua/sub/app.txt",
+        kind="desktop",
+        display=":99",
+        width=1600,
+        height=900,
+    )
+    asyncio.run(bad_target.reset())
+    with pytest.raises(ch_mod.TargetResetError, match="Variant re-setup"):
+        asyncio.run(bad_target.reset())
+
+    # 2. A scoped CUA run must NEVER recommend "Ready for live trials".
+    scoped_cua = _make_report(
+        task="demo-cua",
+        revision="rev1",
+        model="m",
+        overall="INCOMPLETE",
+        preflight_status="PASS",
+        audit_status="SKIPPED",
+        review_status="PASS",
+        calibration_status="INCOMPLETE",
+        task_kind="cua",
+        selected={"errors.1"},
+    )
+    rendered = render(scoped_cua, markdown=True)
+    assert "Ready for live trials" not in rendered
+    assert "Scoped run only" in rendered

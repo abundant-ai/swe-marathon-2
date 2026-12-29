@@ -76,7 +76,13 @@ def _render_audit(out: _Writer, report: dict[str, Any]) -> None:
     audit_summary = report.get("audit_summary")
     if not (audit_error or audit_summary):
         return
-    out.section("Verifier audit")
+    probes = report.get("audit_probes")
+    heading = (
+        f"Verifier audit ({probes} {'probe' if probes == 1 else 'probes'})"
+        if isinstance(probes, int) and probes > 0
+        else "Verifier audit"
+    )
+    out.section(heading)
     if audit_error:
         out.add(f"Error — {_clean(audit_error)}")
     if audit_summary:
@@ -503,6 +509,7 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
 
     if (
         task_kind == "cua"
+        and not report.get("scoped")
         and report.get("overall") != "FAIL"
         and preflight_status in ("PASS", "SKIPPED")
         and audit_status in ("PASS", "SKIPPED")
@@ -513,4 +520,7 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
         out.add(
             "Review passed. Ready for live trials, or rerun with --reference-image / --cases for local calibration."
         )
+    elif report.get("scoped") and report.get("overall") != "FAIL":
+        out.section("Next step")
+        out.add("Scoped run only — rerun without --criterion to verify the full task.")
     return "\n".join(out.lines) + "\n"

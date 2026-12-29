@@ -534,11 +534,16 @@ class _ContainerTarget(AppTarget):
     """Desktop AppTarget whose reset() runs inside the isolated QA container."""
 
     def __init__(
-        self, execute: DesktopExec, reset_cmd: str | None = None, **kwargs: Any
+        self,
+        execute: DesktopExec,
+        reset_cmd: str | None = None,
+        variant_setup: str | None = None,
+        **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
         self._execute = execute
         self._container_reset_cmd = reset_cmd
+        self._variant_setup = (variant_setup or "").strip()
         self._resets = 0
 
     async def reset(self) -> None:
@@ -550,6 +555,15 @@ class _ContainerTarget(AppTarget):
         if rc != 0:
             detail = out[-400:].decode(errors="replace").strip()
             raise TargetResetError(f"Reset command failed ({rc}): {detail or cmd}")
+        if self._variant_setup:
+            rc_v, out_v = await self._execute(
+                "set -eo pipefail\n" + self._variant_setup
+            )
+            if rc_v != 0:
+                detail_v = out_v[-400:].decode(errors="replace").strip()
+                raise TargetResetError(
+                    f"Variant re-setup after reset failed ({rc_v}): {detail_v}"
+                )
 
 
 async def _resolve_container_bash_user(
@@ -614,22 +628,28 @@ async def grade_variant(
     allow: str,
     judge_output: list[str],
     run_config: TaskRunConfig | None = None,
+    variant_setup: str | None = None,
 ) -> CuaReport:
     """Run the production Explorer and Judge against one isolated offline desktop."""
     cfg = run_config or TaskRunConfig()
     if cfg.policy_error:
         raise ValueError(cfg.policy_error)
     pattern = re.compile(allow) if allow else None
+    reapply_setup = setup if variant_setup is None else variant_setup
     target = _ContainerTarget(
         execute,
         reset_cmd=cfg.reset_cmd,
+        variant_setup=reapply_setup,
         kind="desktop",
         display=DISPLAY,
         width=DISPLAY_WIDTH,
         height=DISPLAY_HEIGHT,
     )
     await execute(DISPLAY_START)
-    rc, output = await execute("set -eo pipefail\n" + setup)
+    initial_setup = (
+        setup if variant_setup is None else f"{setup}\n{variant_setup}".strip()
+    )
+    rc, output = await execute("set -eo pipefail\n" + initial_setup)
     if rc:
         raise ValueError(
             f"Challenge setup failed ({rc}): {output[-400:].decode(errors='replace')}"
@@ -852,11 +872,12 @@ async def exercise(
                                 session,
                                 path,
                                 model,
-                                plan.setup + "\n" + case.variant,
+                                plan.setup,
                                 params,
                                 allow=plan.allow,
                                 judge_output=plan.judge_output,
                                 run_config=variant_cfg,
+                                variant_setup=case.variant,
                             )
                             if plan.gcovr_summary:
                                 rc_cov, raw_cov = await execute(
