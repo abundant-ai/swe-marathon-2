@@ -2302,8 +2302,9 @@ def test_packager_aware_preflight_and_unit_test_isolation(
 
 
 def test_workflow_finding_dedup_and_large_tree_tools(tmp_path: Path) -> None:
-    # 1. finding_id and token-overlap deduplication prevent duplicate coverage/missing-*
-    # findings while still synthesizing an entry for a genuinely uncovered missing core workflow.
+    # 1. Explicit finding_id and exact workflow-substring deduplication prevent duplicate
+    # coverage/missing-* findings WITHOUT letting overlapping words suppress a distinct workflow
+    # (e.g., "Import a project archive" must never waive "Export a project archive").
     workflows = [
         WorkflowItem(
             area="CLI",
@@ -2314,18 +2315,18 @@ def test_workflow_finding_dedup_and_large_tree_tools(tmp_path: Path) -> None:
             finding_id="COV-1",
         ),
         WorkflowItem(
-            area="Export",
-            workflow="Exporting parametric models to DXF format with layer names",
+            area="Archive",
+            workflow="Import a project archive",
             priority="core",
             status="missing",
-            evidence="No DXF export test",
+            evidence="No import test",
         ),
         WorkflowItem(
-            area="Plugins",
-            workflow="Custom plugin hot-reload lifecycle",
+            area="Archive",
+            workflow="Export a project archive",
             priority="core",
             status="missing",
-            evidence="No plugin tests",
+            evidence="No export test",
         ),
     ]
     existing = [
@@ -2341,35 +2342,44 @@ def test_workflow_finding_dedup_and_large_tree_tools(tmp_path: Path) -> None:
             id="COV-2",
             area="coverage",
             severity="must_fix",
-            title="Missing DXF export layer validation",
-            evidence="Exporting parametric models to DXF format is absent from tests.",
-            fix="Add DXF export test.",
+            title="Missing archive import check",
+            evidence="Import a project archive is absent from tests.",
+            fix="Add archive import test.",
         ),
     ]
     enforced = rev_mod._enforce_workflow_findings(workflows, existing)
     ids = [f.id for f in enforced]
     assert "COV-1" in ids and "COV-2" in ids
-    # Only the genuinely uncovered 3rd workflow should synthesize a coverage/missing-* finding.
     synthesized = [f for f in enforced if f.id.startswith("coverage/missing-")]
     assert len(synthesized) == 1
-    assert "Custom plugin hot-reload lifecycle" in synthesized[0].title
+    assert "Export a project archive" in synthesized[0].title
 
-    # 2. list_task_files summarizes large trees and search_task_files finds matches.
+    # 2. list_task_files preserves nested directory summaries + explicit truncation notice
+    # even when shallow files exceed limit, and search_task_files honors anchored ^regex.
     big = tmp_path / "big-task"
-    for i in range(15):
-        p = big / f"tests/cases/c{i:02d}.txt"
+    for i in range(10):
+        p = big / f"tests/c{i:02d}.txt"
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(
-            f"case {i}\n" + ("needle_token\n" if i == 7 else ""), encoding="utf-8"
+            f"case {i}\n" + ("def needle_fn():\n" if i == 7 else ""), encoding="utf-8"
         )
+    nested = big / "tests/verifier/deep/grade.py"
+    nested.parent.mkdir(parents=True, exist_ok=True)
+    nested.write_text("def grade(): return 1\n", encoding="utf-8")
+
     list_files, search_files, _ = _make_static_tools(big)
     capped = list_files("", 5)
-    assert any("15 files" in entry and "tests/cases/" in entry for entry in capped)
-    hit = search_files("needle_token", "tests")
-    assert "tests/cases/c07.txt:2: needle_token" in hit
+    assert len(capped) <= 5
+    assert any("tests/verifier/" in entry and "1 files" in entry for entry in capped)
+    assert any("more files truncated" in entry for entry in capped)
+
+    hit = search_files(r"^def needle_fn", "tests")
+    assert "tests/c07.txt:2: def needle_fn():" in hit
 
 
-def test_calibration_reset_reapplies_variant_and_scoped_next_step() -> None:
+def test_calibration_reset_reapplies_variant_and_scoped_next_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # 1. _ContainerTarget.reset() must re-apply variant_setup after reset_cmd on reruns
     # so evidence_reruns / defect_reruns never grade an unmutated stock submission.
     cmds: list[str] = []
@@ -2395,6 +2405,25 @@ def test_calibration_reset_reapplies_variant_and_scoped_next_step() -> None:
     assert "/cua/bin/reset" in cmds[0]
     assert "sed -i 's/1/2/' /cua/sub/app.txt" in cmds[1]
 
+    # Direct callers without variant_setup only run reset_cmd on rerun (never replay setup).
+    direct_cmds: list[str] = []
+
+    async def direct_exec(cmd: str, limit: int = 128_000) -> tuple[int, bytes]:
+        direct_cmds.append(cmd)
+        return 0, b"ok"
+
+    direct_target = ch_mod._ContainerTarget(
+        direct_exec,
+        reset_cmd="/cua/bin/reset",
+        kind="desktop",
+        display=":99",
+        width=1600,
+        height=900,
+    )
+    asyncio.run(direct_target.reset())
+    asyncio.run(direct_target.reset())
+    assert len(direct_cmds) == 1 and "/cua/bin/reset" in direct_cmds[0]
+
     # If variant re-setup fails after reset, reset() must raise TargetResetError loudly.
     async def failing_variant(cmd: str, limit: int = 128_000) -> tuple[int, bytes]:
         return (1, b"missing file") if "sed -i" in cmd else (0, b"ok")
@@ -2412,7 +2441,46 @@ def test_calibration_reset_reapplies_variant_and_scoped_next_step() -> None:
     with pytest.raises(ch_mod.TargetResetError, match="Variant re-setup"):
         asyncio.run(bad_target.reset())
 
-    # 2. A scoped CUA run must NEVER recommend "Ready for live trials".
+    # 2. grade_variant executes setup and variant_setup in separate shells so variant
+    # scripts are verified self-contained on attempt 1 (matching reruns).
+    gv_cmds: list[str] = []
+
+    async def gv_exec(cmd: str, limit: int = 128_000) -> tuple[int, bytes]:
+        gv_cmds.append(cmd)
+        return 0, b"ok"
+
+    async def fake_run_cua(target_arg, rubric, directory, **kwargs):
+        return CuaReport(
+            backend="pydantic_ai",
+            explorer_model="m",
+            judge_model="m",
+            verdicts=[],
+        )
+
+    monkeypatch.setattr(ch_mod, "run_cua", fake_run_cua)
+    monkeypatch.setattr(ch_mod, "write_reward_outputs", lambda r, d: None)
+    session = SessionSpec(
+        id="01-s",
+        description="demo",
+        criteria=[Criterion(id="c1", description="check")],
+    )
+    asyncio.run(
+        grade_variant(
+            gv_exec,
+            session,
+            tmp_path / "gv",
+            "openai:gpt-4o",
+            "echo base_setup",
+            {},
+            allow="",
+            judge_output=[],
+            variant_setup="echo variant_only",
+        )
+    )
+    assert any("echo base_setup" in c and "echo variant_only" not in c for c in gv_cmds)
+    assert any("echo variant_only" in c and "echo base_setup" not in c for c in gv_cmds)
+
+    # 3. A scoped CUA run must NEVER recommend "Ready for live trials".
     scoped_cua = _make_report(
         task="demo-cua",
         revision="rev1",

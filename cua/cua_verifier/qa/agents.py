@@ -402,20 +402,36 @@ def _make_static_tools(task: Path) -> list[Callable[..., Any]]:
         if len(matches) <= cap:
             return matches
         prefix_depth = len(Path(norm_prefix).parts) if norm_prefix else 0
-        out: list[str] = []
+        shallow: list[str] = []
         bucket_counts: dict[str, int] = {}
         for rel in matches:
             parts = Path(rel).parts
             if len(parts) <= prefix_depth + 2:
-                out.append(rel)
+                shallow.append(rel)
             else:
                 bucket = "/".join(parts[: prefix_depth + 2]) + "/"
                 bucket_counts[bucket] = bucket_counts.get(bucket, 0) + 1
-        for bucket, count in sorted(bucket_counts.items()):
-            out.append(
-                f"{bucket} ({count} files — pass a narrower prefix or use search_task_files)"
+        summaries = [
+            f"{bucket} ({count} files — pass a narrower prefix or use search_task_files)"
+            for bucket, count in sorted(bucket_counts.items())
+        ]
+        if len(shallow) + len(summaries) <= cap:
+            return shallow + summaries
+        if len(summaries) < cap:
+            keep_shallow = max(0, cap - len(summaries) - 1)
+            omitted = len(shallow) - keep_shallow
+            return (
+                shallow[:keep_shallow]
+                + [
+                    f"... ({omitted} more files truncated — pass a narrower prefix or use search_task_files)"
+                ]
+                + summaries
             )
-        return out[:cap]
+        keep_summaries = max(0, cap - 1)
+        omitted_dirs = len(summaries) - keep_summaries
+        return summaries[:keep_summaries] + [
+            f"... ({omitted_dirs} more directories and {len(shallow)} files truncated — pass a narrower prefix or use search_task_files)"
+        ]
 
     def search_task_files(
         pattern: str, prefix: str = "", max_matches: int = 80
@@ -443,8 +459,6 @@ def _make_static_tools(task: Path) -> list[Callable[..., Any]]:
             if b"\x00" in raw[:4096]:
                 continue
             text = raw.decode("utf-8", errors="replace")
-            if not rx.search(text):
-                continue
             for line_no, line in enumerate(text.splitlines(), 1):
                 if rx.search(line):
                     hits.append(f"{rel}:{line_no}: {line.strip()[:220]}")

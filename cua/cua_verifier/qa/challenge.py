@@ -635,7 +635,7 @@ async def grade_variant(
     if cfg.policy_error:
         raise ValueError(cfg.policy_error)
     pattern = re.compile(allow) if allow else None
-    reapply_setup = setup if variant_setup is None else variant_setup
+    reapply_setup = variant_setup or ""
     target = _ContainerTarget(
         execute,
         reset_cmd=cfg.reset_cmd,
@@ -646,14 +646,17 @@ async def grade_variant(
         height=DISPLAY_HEIGHT,
     )
     await execute(DISPLAY_START)
-    initial_setup = (
-        setup if variant_setup is None else f"{setup}\n{variant_setup}".strip()
-    )
-    rc, output = await execute("set -eo pipefail\n" + initial_setup)
+    rc, output = await execute("set -eo pipefail\n" + setup)
     if rc:
         raise ValueError(
             f"Challenge setup failed ({rc}): {output[-400:].decode(errors='replace')}"
         )
+    if reapply_setup.strip():
+        rc_v, output_v = await execute("set -eo pipefail\n" + reapply_setup)
+        if rc_v:
+            raise ValueError(
+                f"Challenge variant failed ({rc_v}): {output_v[-400:].decode(errors='replace')}"
+            )
 
     async def command(
         args: list[str], env: dict[str, str], timeout: float
@@ -736,6 +739,7 @@ def _variant_cache_dir(
     """Cache each variant by image, model, shared execution inputs, policy, session and setup."""
     cfg = run_config or TaskRunConfig()
     identity = {
+        "calibration_version": 2,
         "image": digest,
         "model": model,
         "shared_exec_sha": shared_exec_sha,

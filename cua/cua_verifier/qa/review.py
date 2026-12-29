@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import re
 import subprocess
 import sys
 import time
@@ -652,49 +651,6 @@ def _merge_findings(earlier: list[Finding], fresh: list[Finding]) -> list[Findin
     )
 
 
-_STOPWORDS = frozenset(
-    {
-        "a",
-        "an",
-        "and",
-        "are",
-        "as",
-        "at",
-        "be",
-        "by",
-        "for",
-        "from",
-        "in",
-        "into",
-        "is",
-        "it",
-        "no",
-        "not",
-        "of",
-        "on",
-        "or",
-        "the",
-        "their",
-        "this",
-        "to",
-        "under",
-        "use",
-        "using",
-        "via",
-        "with",
-        "without",
-    }
-)
-
-
-def _sig_tokens(text: str) -> set[str]:
-    return {
-        tok
-        for tok in re.findall(r"[a-z0-9]{3,}", text.casefold())
-        if tok not in _STOPWORDS
-    }
-
-
 def _workflow_covered_by_finding(
     item: WorkflowItem,
     finding: Finding,
@@ -713,15 +669,7 @@ def _workflow_covered_by_finding(
             return True
     if finding.area != area:
         return False
-    haystack = f"{finding.title} {finding.evidence}".casefold()
-    if item.workflow.casefold() in haystack:
-        return True
-    wf_tokens = _sig_tokens(f"{item.area} {item.workflow}")
-    if len(wf_tokens) >= 3:
-        shared = wf_tokens & _sig_tokens(haystack)
-        if len(shared) >= 3 and (len(shared) / len(wf_tokens)) >= 0.35:
-            return True
-    return False
+    return item.workflow.casefold() in f"{finding.title} {finding.evidence}".casefold()
 
 
 def _enforce_workflow_findings(
