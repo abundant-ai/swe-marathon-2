@@ -2496,3 +2496,90 @@ def test_calibration_reset_reapplies_variant_and_scoped_next_step(
     rendered = render(scoped_cua, markdown=True)
     assert "Ready for live trials" not in rendered
     assert "Scoped run only" in rendered
+
+
+def test_stop_container_timeout_does_not_discard_results_and_desktop_sem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from cua_verifier.qa import desktop as desk_mod
+
+    # 1. A docker rm -f timeout in _stop_container must warn to stderr rather than raise out of finally:.
+    def slow_rm(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd, 30)
+
+    monkeypatch.setattr(desk_mod.subprocess, "run", slow_rm)
+    desk_mod._stop_container("cua-qa-stuck")
+    assert "failed to remove container cua-qa-stuck" in capsys.readouterr().err
+
+    # 2. Desktop coverage discovery shares the desktop concurrency semaphore with sessions.
+    task = tmp_path / "cua-sem"
+    (task / "tests/cua/sessions").mkdir(parents=True)
+    (task / "instruction.md").write_text("Build app.\n")
+    (task / "tests/cua/sessions/01-s.toml").write_text(
+        '[cua]\ndescription = "S"\n\n[[criterion]]\nid = "c1"\ndescription = "Check"\n'
+    )
+    active = 0
+    peak = 0
+
+    async def fake_cov(*args, **kwargs):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.03)
+        active -= 1
+        return CoverageResult(
+            output=CoverageOutput(
+                summary="ok",
+                workflows=[
+                    WorkflowItem(
+                        area="A",
+                        workflow="W",
+                        priority="core",
+                        status="tested_cua",
+                        evidence="e",
+                    )
+                ],
+                findings=[],
+            ),
+            actions=[],
+        )
+
+    async def fake_visit(*args, **kwargs):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.03)
+        active -= 1
+        from cua_verifier.qa.models import Effect, SessionOutput, SessionResult
+
+        return SessionResult(
+            session_id="01-s",
+            output=SessionOutput(
+                effects=[
+                    Effect(criterion_id="c1", frame=1, complete=True, observed="ok")
+                ],
+                findings=[],
+                notes="ok",
+            ),
+            actions=[{"frame": 1, "file": "f1.png", "sha256": "0" * 64}],
+            challenges=[],
+        )
+
+    monkeypatch.setattr(
+        rev_mod, "ensure_desktop_image", lambda img: "sha256:" + "a" * 64
+    )
+    monkeypatch.setattr(rev_mod, "discover_coverage", fake_cov)
+    monkeypatch.setattr(rev_mod, "visit_session", fake_visit)
+    rep = asyncio.run(
+        run_qa(
+            task,
+            None,
+            tmp_path / "out",
+            model="test:m",
+            image="ref:img",
+            concurrency=1,
+            review_only=True,
+        )
+    )
+    assert rep["review_status"] == "PASS"
+    assert peak == 1

@@ -847,6 +847,8 @@ async def _run_audit_and_review(cfg: _RunConfig) -> _ReviewOutputs:
             outputs.audit = result
             _write_json_atomic(audit_file, result.model_dump_json(indent=2))
 
+    sem = asyncio.Semaphore(max(1, cfg.concurrency))
+
     async def run_coverage_job() -> None:
         assert cfg.model is not None
         cov_key = _short_hash(
@@ -863,42 +865,49 @@ async def _run_audit_and_review(cfg: _RunConfig) -> _ReviewOutputs:
         if not cfg.fresh and (cached := load_coverage_result(cov_file)) is not None:
             outputs.coverage = cached
             return
-        budget = max(1, int(review_deadline - time.monotonic()))
-        print(
-            f"Coverage discovery · {'desktop' if cfg.digest else 'static'} · {budget}s",
-            file=sys.stderr,
-        )
-        try:
-            result = await discover_coverage(
-                cfg.model,
-                cfg.task,
-                cov_dir,
-                shared_ctx,
-                budget,
-                archive_path=cfg.archive_path,
-                digest=cfg.digest,
+
+        async def _execute_coverage() -> None:
+            budget = max(1, int(review_deadline - time.monotonic()))
+            print(
+                f"Coverage discovery · {'desktop' if cfg.digest else 'static'} · {budget}s",
+                file=sys.stderr,
             )
-        except (
-            UserError,
-            ModelAPIError,
-            TimeoutError,
-            AgentRunError,
-            RuntimeError,
-            OSError,
-            subprocess.SubprocessError,
-        ) as exc:
-            outputs.coverage_error = _format_agent_error(
-                exc,
-                subject="Coverage discovery",
-                actor="Reviewer",
-                timeout_hint="Rerun with more --minutes.",
-            )
+            try:
+                result = await discover_coverage(
+                    cfg.model,
+                    cfg.task,
+                    cov_dir,
+                    shared_ctx,
+                    budget,
+                    archive_path=cfg.archive_path,
+                    digest=cfg.digest,
+                )
+            except (
+                UserError,
+                ModelAPIError,
+                TimeoutError,
+                AgentRunError,
+                RuntimeError,
+                OSError,
+                subprocess.SubprocessError,
+            ) as exc:
+                outputs.coverage_error = _format_agent_error(
+                    exc,
+                    subject="Coverage discovery",
+                    actor="Reviewer",
+                    timeout_hint="Rerun with more --minutes.",
+                )
+            else:
+                outputs.coverage = result
+                _write_json_atomic(cov_file, result.model_dump_json(indent=2))
+
+        if cfg.digest:
+            async with sem:
+                await _execute_coverage()
         else:
-            outputs.coverage = result
-            _write_json_atomic(cov_file, result.model_dump_json(indent=2))
+            await _execute_coverage()
 
     require_bash = task_run_config(cfg.task).enable_bash
-    sem = asyncio.Semaphore(max(1, cfg.concurrency))
 
     async def run_session_job(index: int, session: SessionSpec) -> None:
         assert (

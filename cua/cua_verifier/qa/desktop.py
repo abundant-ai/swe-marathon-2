@@ -488,13 +488,19 @@ def _start_container(name: str, archive_path: Path, image: str) -> None:
 
 
 def _stop_container(name: str) -> None:
-    subprocess.run(
-        ["docker", "rm", "-f", name],
-        check=False,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        timeout=30,
-    )
+    try:
+        subprocess.run(
+            ["docker", "rm", "-f", name],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(
+            f"Warning: failed to remove container {name}: {exc}",
+            file=sys.stderr,
+        )
 
 
 async def _read_bounded(stream: asyncio.StreamReader | None, limit: int) -> bytes:
