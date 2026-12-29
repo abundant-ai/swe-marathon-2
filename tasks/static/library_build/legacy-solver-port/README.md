@@ -3,7 +3,31 @@
 Family: scientific-computing. Proposed name: `abundant/swe-m2_scicomp_legacy-solver-port`.
 Author: Jack (jkaisun1@gmail.com). Status (historical line from 2026-11-17; see the sections dated 2026-11-25 for the current state): idea-stage; pilots only, no harness task built. Full evidence: `PROPOSAL.md`, `DESIGN.md` (section 17 = pilots).
 
-## Update 2026-12-27 (latest): version 54 (linearity test disclosed)
+## Update 2026-12-29 (latest): first Fable result without the source (version 54)
+
+Fable 5.2 (claude-code, reasoning effort max, Oddish trial 437 on Oddish version 53 = our version 54) finished on its own after 7.6 h for $914 and scored **0.067**: one of 15 areas complete, 830 of 1,678 hidden jobs and 22 of 31 examples passed. The six trials before it (386, 391, 396, 401, 406, 432) ended on provider errors and say nothing about difficulty.
+
+| Area | Hidden jobs passed |
+|---|---|
+| 1 Small molecules | 75.5% |
+| 2 Vibrational analysis | 54.4% |
+| 3 Proteins | 0% |
+| 4 Other input formats | 90.4% |
+| 5 Solution single points | 0% |
+| 6 Solution gradients | 0% |
+| 7 d-orbital elements | 42.9% |
+| 8 Configuration interaction | 61.0% |
+| 9 Protein optimization (fixed cycles) | 0% |
+| 10 Polymers, layers and crystals | 0% |
+| 11 SCF recovery in AlX3 | **100% (complete)** |
+| 12 Relaxed reaction paths | 38.8% |
+| 13 Transition states | 33.9% |
+| 14 Optimization in solution | 0% |
+| 16 Excited-state optimization | 88.9% |
+
+The agent ran nine background workers and matched the PM7 energy core to about 1e-6 kcal/mol on the examples. By its own final report, it could not rebuild the COSMO cavity closure from the examples, and it did not know the angular terms of the hydrogen-bond correction exactly (crambin off by 1.29 kcal/mol). Most other areas passed their examples but failed a part of the hidden jobs, so the examples alone did not pin down the behaviour of the original.
+
+## Update 2026-12-27: version 54 (linearity test disclosed)
 
 On Oddish version 52 (our version 53) the oracle scored 1.0 (trial 417, 1,678/1,678 hidden, 31/31 examples) and the nop 0 (trial 416). The automatic QA (trial 418) found that both THERMO and Z-matrix items were resolved and raised one new must_fix: `JOBS.md` said that a nearly linear molecule can count as linear in `FORCE` but did not give the test, so the frequency count of a slightly bent molecule could not be derived.
 
