@@ -9,22 +9,27 @@ description = '''
 Adding a child node (`Label`) via Create New Node (`Ctrl+A`), renaming it to `{P:added_node}`,
 saving (`Ctrl+S`), and undoing (`Ctrl+Z`) matches the reference's Scene Tree and saved `.tscn`.
 
-All of these must hold: (1) pressing `Ctrl+A` opens the Create New Node dialog with a searchable
-class tree matching the reference; (2) creating a `Label` node under `Main`, renaming it to
-`{P:added_node}`, and pressing `Ctrl+S` places `{P:added_node}` in the Scene Tree under `Main` and
-writes it into `demo_2d/main.tscn`, verified via `/cua/bin/inspect demo_2d/main.tscn`; (3) pressing
-`Ctrl+Z` once immediately after saving (with no intervening edit) reverts ONLY the rename so the child
-remains under `Main` named `Label` (marking the scene dirty while `main.tscn` on disk still retains
-`{P:added_node}`), matching the reference.
+Pre-undo predicate: (1) pressing `Ctrl+A` opens the Create New Node dialog with a searchable class tree
+matching the reference; (2) creating a `Label` under `Main`, renaming it to `{P:added_node}`, and
+pressing `Ctrl+S` displays `{P:added_node}` under `Main` in the live Scene Tree (preserving existing
+`Box` and `Title`) and persists a parsed `{P:added_node}:Label` entry with `parent=.` in `NODES_SUB`
+(note: `NODES_SUB` also prints `off=(...),size=(...)` inside the parentheses — judge the parsed name,
+type, and `parent=.`, NOT a literal closing parenthesis) AND `MATCH: SAME` in pre-undo
+`/cua/bin/inspect demo_2d/main.tscn` (confirming no unauthorized edits to other nodes or properties).
+
+Post-undo predicate: (3) pressing `Ctrl+Z` once immediately after saving (with no intervening edit)
+reverts ONLY the rename so the child remains under `Main` named `Label` with a dirty tab marker `(*)`,
+while post-undo `/cua/bin/inspect demo_2d/main.tscn` still retains `{P:added_node}:Label` (`parent=.`)
+and `MATCH: SAME` on disk.
 
 Steps: launch both on `demo_2d`; select `Main`; press `Ctrl+A` (screenshot dialog); search `Label`
-and create it; rename to `{P:added_node}` (screenshot); save (`Ctrl+S`); run
+and create it; rename to `{P:added_node}` (screenshot live Scene Tree); save (`Ctrl+S`); run
 `/cua/bin/inspect demo_2d/main.tscn`; press `Ctrl+Z` once with NO further save (screenshot Scene Tree
 showing `Label` under `Main` and dirty tab marker `(*)`); run `/cua/bin/inspect demo_2d/main.tscn`
 again to confirm `{P:added_node}` remains persisted on disk.
 '''
 levels = [
-  "Create New Node dialog fails to open, node creation or rename fails to save into main.tscn, OR pre-undo `NODES_SUB` in `/cua/bin/inspect demo_2d/main.tscn` does not contain `{P:added_node}:Label(parent=.)`.",
-  "Create New Node dialog opens and pre-undo creation/rename/save persists `{P:added_node}:Label(parent=.)` in `main.tscn`, but dialog search filtering differs OR any post-undo check fails (Ctrl+Z is a no-op, deletes the node instead of reverting only the rename to `Label`, omits the dirty marker, or overwrites `{P:added_node}` on disk).",
-  "All checks match the reference: Create New Node search, saved `{P:added_node}:Label(parent=.)` in pre-undo inspect, and single Ctrl+Z leaving `Label` under `Main` with a dirty marker while post-undo `/cua/bin/inspect demo_2d/main.tscn` still retains `{P:added_node}` on disk.",
+  "Create New Node dialog fails to open, pre-undo live Scene Tree fails to show `{P:added_node}` as a child of `Main`, OR pre-undo `NODES_SUB` in `/cua/bin/inspect demo_2d/main.tscn` lacks a parsed `{P:added_node}:Label` entry with `parent=.`.",
+  "Create New Node dialog opens, pre-undo live Scene Tree shows `{P:added_node}` under `Main`, and pre-undo `NODES_SUB` persists `{P:added_node}:Label` with `parent=.`, but pre-undo `MATCH` is `DIFFERENT` (unintended property/scene edits), dialog search filtering differs, OR any post-undo check fails (Ctrl+Z is a no-op, deletes the node instead of reverting only the rename to `Label`, omits the dirty marker, or modifies `main.tscn` on disk).",
+  "All pre-undo and post-undo checks match the reference: Create New Node search, live Scene Tree hierarchy, parsed `{P:added_node}:Label` (`parent=.`) with `MATCH: SAME` in pre-undo inspect, and single Ctrl+Z leaving `Label` under `Main` with a dirty marker while post-undo `/cua/bin/inspect demo_2d/main.tscn` still retains `{P:added_node}` and `MATCH: SAME` on disk.",
 ]

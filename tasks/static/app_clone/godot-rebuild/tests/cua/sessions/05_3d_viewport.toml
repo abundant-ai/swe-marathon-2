@@ -22,6 +22,6 @@ post-drag screenshot of both.
 '''
 levels = [
   "3D scene fails to render the box and floor, Cube Transform is missing or displays wrong values in the Inspector, OR the middle-button drag produces no camera rotation, pans instead of orbiting, or changes Cube's Transform.",
-  "3D scene renders, Inspector shows the exact reference Cube Transform before and after drag, and middle-button drag produces a real camera orbit leaving Cube's Transform unchanged, but initial framing, orbit direction, or lighting/shading differs noticeably.",
-  "3D rendering and framing, exact Inspector Transform3D before and after drag, and camera orbit direction (with Cube Transform unchanged) all match the reference.",
+  "3D scene renders the box and floor, Inspector shows the exact reference Cube Transform before and after drag, and middle-button drag produces a real camera orbit leaving Cube's Transform unchanged, but the 3D floor grid is missing OR initial framing, orbit direction, or lighting/shading differs noticeably.",
+  "Full 3D rendering (grid, lit box, floor, framing, and shading), exact Inspector Transform3D before and after drag, and camera orbit direction (with Cube Transform unchanged) all match the reference.",
 ]

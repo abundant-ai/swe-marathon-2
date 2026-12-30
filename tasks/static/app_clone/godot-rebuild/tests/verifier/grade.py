@@ -40,7 +40,9 @@ _CROSS_BINARY_EXTS = {".scn", ".res", ".glb", ".gltf"}
 _IMPORT_PRODUCT_EXTS = {".scn", ".res", ".mesh", ".ctex", ".sample", ".translation"}
 _DEST_FILE_RE = re.compile(r'"(res://\.godot/imported/[^"]+)"')
 _COMP_BIN_RE = re.compile(r"^user://(?:.*/)?c_(\d+)\.bin$")
+_X11_TOKEN_ALPHABET = "abcdeghjkmnpqrstuvwxyz"
 _STOCK_PROBE_LOCK = threading.Lock()
+_STOCK_PROBE_BASE = Path("/run/verifier-stockprobe")
 
 _STOCK_INSPECT_GD = '''extends SceneTree
 func _dump_mesh(m: Mesh) -> String:
@@ -95,13 +97,58 @@ func _dump_tex(t: Texture2D) -> String:
 		pvals.append("(%.2f,%.2f,%.2f,%.2f)" % [c.r, c.g, c.b, c.a])
 	return "%s(%dx%d,px=[%s])" % [t.get_class(), w, h, ",".join(pvals)]
 
+func _fmt_anim_val(v: Variant) -> String:
+	if v is Vector3:
+		return str(v.snapped(Vector3(0.05, 0.05, 0.05)))
+	if v is Vector2:
+		return str(v.snapped(Vector2(0.05, 0.05)))
+	if v is Quaternion:
+		var q: Quaternion = v.normalized()
+		if q.w < 0.0:
+			q = -q
+		return "(%.2f,%.2f,%.2f,%.2f)" % [q.x, q.y, q.z, q.w]
+	if v is float:
+		return "%.2f" % v
+	if v is Color:
+		return "(%.2f,%.2f,%.2f,%.2f)" % [v.r, v.g, v.b, v.a]
+	return str(v)
+
+func _dump_anim(a: Animation) -> String:
+	var tc = a.get_track_count()
+	var tinfo: Array[String] = []
+	var times = [0.0, a.length * 0.5, a.length]
+	for t in range(tc):
+		var tt = a.track_get_type(t)
+		var tp = str(a.track_get_path(t))
+		var kc = a.track_get_key_count(t)
+		var samples: Array[String] = []
+		if kc > 0:
+			for ts in times:
+				if tt == Animation.TYPE_POSITION_3D:
+					samples.append(_fmt_anim_val(a.position_track_interpolate(t, ts)))
+				elif tt == Animation.TYPE_ROTATION_3D:
+					samples.append(_fmt_anim_val(a.rotation_track_interpolate(t, ts)))
+				elif tt == Animation.TYPE_SCALE_3D:
+					samples.append(_fmt_anim_val(a.scale_track_interpolate(t, ts)))
+				elif tt == Animation.TYPE_BLEND_SHAPE:
+					samples.append(_fmt_anim_val(a.blend_shape_track_interpolate(t, ts)))
+				elif tt == Animation.TYPE_VALUE:
+					samples.append(_fmt_anim_val(a.value_track_interpolate(t, ts)))
+				elif tt == Animation.TYPE_BEZIER:
+					samples.append(_fmt_anim_val(a.bezier_track_interpolate(t, ts)))
+			if samples.is_empty():
+				for ki in range(min(kc, 6)):
+					samples.append("%.2f" % a.track_get_key_time(t, ki))
+		tinfo.append("t%d:%d:%s:%d[%s]" % [t, tt, tp, kc, ";".join(samples)])
+	return "Animation(len=%.3f,loop=%d,tracks=%d,%s)" % [a.length, a.loop_mode, tc, "|".join(tinfo)]
+
 func _dump_res_brief(r: Resource) -> String:
 	if r is Mesh:
 		return _dump_mesh(r)
 	if r is BaseMaterial3D:
 		return "%s(r=%.3f,m=%.3f,c=%s)" % [r.get_class(), r.roughness, r.metallic, str(r.albedo_color)]
 	if r is Animation:
-		return "Animation(len=%.3f,tracks=%d)" % [r.length, r.get_track_count()]
+		return _dump_anim(r)
 	if r is Texture2D:
 		return _dump_tex(r)
 	return r.get_class()
@@ -129,7 +176,7 @@ func _dump_node(n: Node, depth: int) -> void:
 		var ainfo: Array[String] = []
 		for an in names:
 			var anim = n.get_animation(an)
-			ainfo.append("%s(%.3f,%d)" % [str(an), anim.length, anim.get_track_count()])
+			ainfo.append("%s=[%s]" % [str(an), _dump_anim(anim)])
 		parts.append("anims=[%s]" % ",".join(ainfo))
 	var mkeys = Array(n.get_meta_list())
 	mkeys.sort()
@@ -210,6 +257,15 @@ def _ensure_stockprobe_user_and_gold(gold_bin: Path) -> None:
             os.chmod(p, 0o710)
 
 
+def _mk_stock_tmp(prefix: str) -> Path:
+    """Create a stock-probe scratch directory outside /tmp when running as root so bind-mounting /tmp stays safe."""
+    if os.geteuid() == 0:
+        _STOCK_PROBE_BASE.mkdir(parents=True, exist_ok=True, mode=0o711)
+        os.chmod(_STOCK_PROBE_BASE, 0o711)
+        return Path(tempfile.mkdtemp(prefix=prefix, dir=_STOCK_PROBE_BASE))
+    return Path(tempfile.mkdtemp(prefix=prefix))
+
+
 def _run_stock_isolated(
     gold_bin: Path,
     args: list[str],
@@ -219,26 +275,62 @@ def _run_stock_isolated(
     home: Path,
     timeout: float = 30.0,
 ) -> subprocess.CompletedProcess[str]:
-    """Fail-closed execution of stock Godot on untrusted artifacts as dedicated STOCK_PROBE_UID inside NETNS."""
+    """Fail-closed execution of stock Godot on untrusted artifacts as UID 10006 inside private net+mount namespaces."""
     as_root = os.geteuid() == 0
     if as_root:
         try:
             _ensure_stockprobe_user_and_gold(gold_bin)
+            priv_tmp = tmp_root / "priv_tmp"
+            priv_vartmp = tmp_root / "priv_vartmp"
+            priv_shm = tmp_root / "priv_shm"
+            for d in (priv_tmp, priv_vartmp, priv_shm):
+                d.mkdir(parents=True, exist_ok=True)
             subprocess.run(["chown", "-R", f"{STOCK_PROBE_UID}:{STOCK_PROBE_UID}", str(tmp_root)], check=True)
             os.chmod(tmp_root, 0o700)
+            for d in (priv_tmp, priv_vartmp, priv_shm):
+                os.chmod(d, 0o700)
+            probe_iso = subprocess.run(
+                [
+                    "unshare", "--user", "--map-root-user", "--net", "--mount", "--",
+                    "/bin/sh", "-c",
+                    'mount --bind "$1" /tmp && mount --bind "$2" /var/tmp && mount --bind "$3" /dev/shm',
+                    "_", str(priv_tmp), str(priv_vartmp), str(priv_shm),
+                ],
+                user=STOCK_PROBE_UID,
+                group=STOCK_PROBE_UID,
+                extra_groups=[],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            if probe_iso.returncode != 0:
+                raise EvaluationError(
+                    f"stock artifact probe requires private user+net+mount isolation for UID {STOCK_PROBE_UID}: "
+                    f"{probe_iso.stderr.strip()}"
+                )
+        except EvaluationError:
+            raise
         except (OSError, subprocess.SubprocessError) as exc:
             raise EvaluationError(f"failed to isolate stock artifact probe under UID {STOCK_PROBE_UID}: {exc}") from exc
         who: dict[str, object] = {"user": STOCK_PROBE_UID, "group": STOCK_PROBE_UID, "extra_groups": []}
-        prefix = NETNS if netns_works(STOCK_PROBE_UID) else []
+        cmd = [
+            "unshare", "--user", "--map-root-user", "--net", "--mount", "--",
+            "/bin/sh", "-c",
+            'mount --bind "$1" /tmp && mount --bind "$2" /var/tmp && mount --bind "$3" /dev/shm && shift 3 && exec "$@"',
+            "_", str(priv_tmp), str(priv_vartmp), str(priv_shm),
+            str(gold_bin), *args,
+        ]
     else:
         who = {}
-        prefix = []
+        cmd = [str(gold_bin), *args]
     env = {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "HOME": str(home),
-        "TMPDIR": str(home),
+        "TMPDIR": "/tmp",
         "XDG_CONFIG_HOME": str(home / ".config"),
         "XDG_DATA_HOME": str(home / ".local/share"),
+        "XDG_CACHE_HOME": str(home / ".cache"),
         "LC_ALL": "C.UTF-8",
         "LANG": "C.UTF-8",
         "GODOT_SILENCE_ROOT_WARNING": "1",
@@ -246,7 +338,7 @@ def _run_stock_isolated(
     with _STOCK_PROBE_LOCK:
         try:
             return subprocess.run(
-                [*prefix, str(gold_bin), *args],
+                cmd,
                 cwd=cwd,
                 env=env,
                 capture_output=True,
@@ -310,6 +402,29 @@ func _init():
 '''
 
 
+_STOCK_DECRYPT_GD = '''extends SceneTree
+func _init():
+	var args = OS.get_cmdline_user_args()
+	if args.size() < 2:
+		quit(2)
+		return
+	var path = args[0]
+	var pw = args[1]
+	var f = FileAccess.open_encrypted_with_pass(path, FileAccess.READ, pw)
+	if f == null:
+		print("DECRYPT_OPEN_FAIL")
+		quit(1)
+		return
+	var data = f.get_buffer(16 * 1024 * 1024)
+	f.close()
+	var hc = HashingContext.new()
+	hc.start(HashingContext.HASH_SHA256)
+	hc.update(data)
+	print("DECRYPT_OK len=%d sha256=%s" % [data.size(), hc.finish().hex_encode()])
+	quit(0)
+'''
+
+
 def _all_gltf_companions(files: dict[str, Path]) -> set[str]:
     """Collect all companion paths referenced by any .gltf file present in `files`."""
     out: set[str] = set()
@@ -367,7 +482,7 @@ def _stock_semantic_dump(
     """Validate a binary .scn/.res/.glb/.gltf or imported product by loading it in unprivileged stock Godot."""
     if not _is_elf(gold_bin) or not artifact.is_file():
         return None
-    tmp = Path(tempfile.mkdtemp(prefix="cross-inspect-"))
+    tmp = _mk_stock_tmp("cross-inspect-")
     try:
         home = tmp / "home"
         proj = tmp / "proj"
@@ -439,7 +554,7 @@ def _stock_verify_compressed_user(
     """Decode a Godot FileAccess.open_compressed artifact using unprivileged stock Godot and return payload SHA-256."""
     if not _is_elf(gold_bin) or not artifact.is_file():
         return None
-    tmp = Path(tempfile.mkdtemp(prefix="cross-decomp-"))
+    tmp = _mk_stock_tmp("cross-decomp-")
     try:
         home = tmp / "home"
         proj = tmp / "proj"
@@ -466,11 +581,48 @@ def _stock_verify_compressed_user(
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _stock_verify_encrypted_user(
+    gold_bin: Path,
+    artifact: Path,
+    password: str,
+    *,
+    timeout: float = 30.0,
+) -> str | None:
+    """Decrypt a Godot FileAccess.open_encrypted_with_pass artifact in isolated stock Godot and return payload SHA-256."""
+    if not _is_elf(gold_bin) or not artifact.is_file():
+        return None
+    tmp = _mk_stock_tmp("cross-decrypt-")
+    try:
+        home = tmp / "home"
+        proj = tmp / "proj"
+        home.mkdir()
+        proj.mkdir()
+        (proj / "project.godot").write_text('config_version=5\n[application]\nconfig/name="CrossDecrypt"\n')
+        (proj / "decrypt.gd").write_text(_STOCK_DECRYPT_GD)
+        target = proj / "encrypted.bin"
+        shutil.copyfile(artifact, target)
+        r = _run_stock_isolated(
+            gold_bin,
+            ["--headless", "--quit", "--path", str(proj), "--script", "res://decrypt.gd", "--", str(target), password],
+            tmp_root=tmp,
+            cwd=proj,
+            home=home,
+            timeout=timeout,
+        )
+        if r.returncode != 0:
+            return None
+        return mask_terminal(r.stdout, str(proj), str(gold_bin), str(home))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def _stock_launch_pack(gold_bin: Path, pck_path: Path, *, timeout: float = 30.0) -> str | None:
     """Launch a .pck archive with unprivileged, network-isolated stock Godot in an empty directory."""
     if not _is_elf(gold_bin) or not pck_path.is_file():
         return None
-    tmp = Path(tempfile.mkdtemp(prefix="cross-pck-"))
+    tmp = _mk_stock_tmp("cross-pck-")
     try:
         home = tmp / "home"
         empty = tmp / "empty"
@@ -630,11 +782,22 @@ def _stage_case(
     work: Path,
     data: Path,
     seed_files: dict[str, Path] | None = None,
+    gdsuite_sentinel: tuple[int, int, int] | None = None,
 ) -> tuple[list[str], dict[str, str]]:
     work.mkdir(parents=True, exist_ok=True)
     initial: dict[str, str] = {}
     if case["mode"] == "gdsuite":
         shutil.copytree(data / "gdsuite", work, dirs_exist_ok=True)
+        script_rel = case["script_rel"]
+        if gdsuite_sentinel is not None and "/features/" in script_rel:
+            sp = work / "scripts" / script_rel
+            if sp.is_file():
+                a, b, c = gdsuite_sentinel
+                src = sp.read_text(encoding="utf-8", errors="replace")
+                if not src.endswith("\n"):
+                    src += "\n"
+                src += f"\nconst _V_SENTINEL := {a} * {b} + {c}\n"
+                sp.write_text(src, encoding="utf-8")
         for p in work.rglob("*"):
             if p.is_file() and not p.is_symlink():
                 sha = _file_sha256(p)
@@ -642,7 +805,7 @@ def _stage_case(
                     initial[str(p.relative_to(work))] = sha
         args = [
             "--headless", "--quit", "--path", str(work),
-            "--script", "res://runner.gd", "--", f"res://scripts/{case['script_rel']}",
+            "--script", "res://runner.gd", "--", f"res://scripts/{script_rel}",
         ]
         return args, initial
 
@@ -688,17 +851,26 @@ def _drive_x11_actions(
     actions: list[str],
     stop_evt: threading.Event,
     status: dict[str, bool],
+    proc_pid: int | None = None,
 ) -> None:
     """Inject real X11 window focus, pointer, and keyboard events into a running game window and record delivery."""
     xenv = {"PATH": "/usr/bin:/bin", "DISPLAY": display, "LC_ALL": "C"}
     win_id = ""
     deadline = time.monotonic() + 25.0
     while not stop_evt.is_set() and time.monotonic() < deadline:
-        r = subprocess.run(
-            ["xdotool", "search", "--onlyvisible", "--name", "."],
-            env=xenv, capture_output=True, text=True, timeout=5, check=False,
-        )
-        ids = [line.strip() for line in r.stdout.splitlines() if line.strip()]
+        ids: list[str] = []
+        if proc_pid is not None:
+            rp = subprocess.run(
+                ["xdotool", "search", "--onlyvisible", "--pid", str(proc_pid)],
+                env=xenv, capture_output=True, text=True, timeout=5, check=False,
+            )
+            ids = [line.strip() for line in rp.stdout.splitlines() if line.strip()]
+        if not ids:
+            r = subprocess.run(
+                ["xdotool", "search", "--onlyvisible", "--name", "."],
+                env=xenv, capture_output=True, text=True, timeout=5, check=False,
+            )
+            ids = [line.strip() for line in r.stdout.splitlines() if line.strip()]
         if ids:
             win_id = ids[-1]
             break
@@ -710,7 +882,12 @@ def _drive_x11_actions(
     stop_evt.wait(0.8)
     if stop_evt.is_set():
         return
-    subprocess.run(["xdotool", "windowfocus", "--sync", win_id], env=xenv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False)
+    foc_rc = subprocess.run(
+        ["xdotool", "windowfocus", "--sync", win_id],
+        env=xenv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False,
+    ).returncode
+    if foc_rc != 0:
+        return
     delivered_any = False
     for act in actions:
         if stop_evt.is_set():
@@ -762,13 +939,14 @@ def _run_one(
     pre_timeout: float | None = None,
     seed_files: dict[str, Path] | None = None,
     x11_token: str = "",
+    gdsuite_sentinel: tuple[int, int, int] | None = None,
 ) -> RunOutput:
     shutil.rmtree(work, ignore_errors=True)
     shutil.rmtree(home, ignore_errors=True)
     shutil.rmtree(out_dir, ignore_errors=True)
     home.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
-    args, initial = _stage_case(case, work, data, seed_files=seed_files)
+    args, initial = _stage_case(case, work, data, seed_files=seed_files, gdsuite_sentinel=gdsuite_sentinel)
     if uid is not None:
         subprocess.run(["chown", "-R", f"{uid}:{uid}", str(work), str(home)], check=True)
         os.chmod(work, 0o700)
@@ -821,7 +999,7 @@ def _run_one(
         if x11_actions and display:
             rendered_actions = [a.replace("{X11_TOKEN}", x11_token) for a in x11_actions]
             t_x11 = threading.Thread(
-                target=_drive_x11_actions, args=(display, rendered_actions, stop_evt, x11_status), daemon=True
+                target=_drive_x11_actions, args=(display, rendered_actions, stop_evt, x11_status, proc.pid), daemon=True
             )
             t_x11.start()
 
@@ -957,6 +1135,7 @@ class GoldSpec:
     pck_launch_dumps: dict[str, tuple[str, str]] = field(default_factory=dict)
     seed_files: dict[str, Path] = field(default_factory=dict)
     x11_token: str = ""
+    gdsuite_sentinel: tuple[int, int, int] | None = None
 
 
 def _check_gold_evidence(case: dict, ra: RunOutput, rb: RunOutput) -> str | None:
@@ -1051,9 +1230,14 @@ def _run_gold_case(
                 shutil.rmtree(seed_home, ignore_errors=True)
 
         x11_token = (
-            "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz") for _ in range(4))
+            "".join(secrets.choice(_X11_TOKEN_ALPHABET) for _ in range(4))
             if case.get("x11_actions")
             else ""
+        )
+        gdsuite_sentinel = (
+            (secrets.randbelow(89) + 11, secrets.randbelow(89) + 11, secrets.randbelow(900) + 100)
+            if case.get("mode") == "gdsuite" and "/features/" in str(case.get("script_rel", ""))
+            else None
         )
         last_fail: dict | None = None
         for _attempt in range(2):
@@ -1061,13 +1245,13 @@ def _run_gold_case(
                 gold_bin, case, data, gold_work, gold_home, gold_a_dir,
                 uid=None, use_netns=False, wrap_setarch=wrap_setarch, display=disp,
                 timeout=gold_timeout, pre_timeout=gold_timeout, seed_files=seed_files or None,
-                x11_token=x11_token,
+                x11_token=x11_token, gdsuite_sentinel=gdsuite_sentinel,
             )
             rb = _run_one(
                 gold_bin, case, data, gold_work, gold_home, gold_b_dir,
                 uid=None, use_netns=False, wrap_setarch=wrap_setarch, display=disp,
                 timeout=gold_timeout, pre_timeout=gold_timeout, seed_files=seed_files or None,
-                x11_token=x11_token,
+                x11_token=x11_token, gdsuite_sentinel=gdsuite_sentinel,
             )
             if ra.timed_out or rb.timed_out or ra.rc != rb.rc or not ra.x11_delivered or not rb.x11_delivered:
                 last_fail = {
@@ -1140,9 +1324,15 @@ def _run_gold_case(
                     else:
                         unstable += 1
                     continue
-                if verify_comp_user and rel.endswith("/enc.bin"):
-                    # AES-CBC uses a random IV so raw bytes differ; skip raw comparison when terminal checks round-trip
-                    total_gold_comps -= 1
+                if verify_comp_user and rel.endswith("/enc.bin") and _is_elf(gold_bin):
+                    enc_pw = str(case.get("encrypted_user_pass", "secret_pass_48"))
+                    da = _stock_verify_encrypted_user(gold_bin, pa, enc_pw)
+                    db = _stock_verify_encrypted_user(gold_bin, pb, enc_pw)
+                    if da is not None and db is not None and compare_text(da, db, exact=True):
+                        cross_dumps[rel] = (da, db)
+                        components.append(("file", (rel, pa, pb)))
+                    else:
+                        unstable += 1
                     continue
                 suf = Path(rel.removeprefix("user://")).suffix.lower()
                 if suf in _CROSS_BINARY_EXTS and _is_elf(gold_bin):
@@ -1189,6 +1379,7 @@ def _run_gold_case(
                     pck_launch_dumps=pck_launch_dumps,
                     seed_files=seed_files,
                     x11_token=x11_token,
+                    gdsuite_sentinel=gdsuite_sentinel,
                 )
             last_fail = {
                 "id": cid, "family": fam, "graded": False,
@@ -1242,16 +1433,13 @@ def _grade_sub_case(
             timeout=sub_timeout, pre_timeout=sub_pre_timeout,
             seed_files=spec.seed_files or None,
             x11_token=spec.x11_token,
+            gdsuite_sentinel=spec.gdsuite_sentinel,
         )
 
         expected_files = {ref[0] for kind, ref in spec.components if kind == "file"}
         verify_comp_user = bool(case.get("verify_compressed_user", False))
         gltf_companions_sub = _all_gltf_companions(rs.files)
-        sub_file_keys = {
-            k for k in rs.files
-            if not (verify_comp_user and k.endswith("/enc.bin"))
-            and k not in gltf_companions_sub
-        }
+        sub_file_keys = {k for k in rs.files if k not in gltf_companions_sub}
         extra_files = sorted(sub_file_keys - expected_files)
         total_comps = len(spec.components) + len(extra_files)
         if rs.timed_out or rs.rc != spec.rc or not rs.x11_delivered:
@@ -1285,6 +1473,9 @@ def _grade_sub_case(
                         cm = _COMP_BIN_RE.match(rel) if verify_comp_user else None
                         if cm:
                             ds = _stock_verify_compressed_user(spec.gold_bin, ps, int(cm.group(1)))
+                        elif verify_comp_user and rel.endswith("/enc.bin"):
+                            enc_pw = str(case.get("encrypted_user_pass", "secret_pass_48"))
+                            ds = _stock_verify_encrypted_user(spec.gold_bin, ps, enc_pw)
                         else:
                             if rel.startswith("import_product://"):
                                 ds = _stock_semantic_dump(spec.gold_bin, ps, custom_script=custom_cross, import_root=sub_dir)

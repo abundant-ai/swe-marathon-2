@@ -454,7 +454,7 @@ func _ready():
     add_child(edit)
 
 func _input(event: InputEvent):
-    if event.is_action_pressed("fire"):
+    if event.is_action_pressed("fire") and not edit.has_focus():
         fire_presses += 1
 
 func _process(delta):

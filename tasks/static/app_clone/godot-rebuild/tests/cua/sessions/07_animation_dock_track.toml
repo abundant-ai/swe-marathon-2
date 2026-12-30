@@ -14,20 +14,24 @@ Dock predicate: switching to `2D` and selecting `AnimPlayer` opens the Animation
 `{P:anim_name}` selected (open the picker dropdown if truncated) AND the `Mover:position` track with
 keyframes at `0.0` and `1.0`.
 
-All of these must hold: (1) the Dock predicate holds matching the reference; (2) setting the timeline
-cursor to `0.5` visibly shifts `Mover` right in the 2D viewport at unchanged zoom in both programs;
-(3) keeping the timeline cursor at `0.5` on both sides, changing the animation length spinbox to `2.0`,
-and pressing `Ctrl+S` persists `{P:anim_name}` with exact length `2.0` (or `2`), verified via
-`ANIM_MAP_SUB` and `ANIM_LENGTH_EXACT_MATCH: True` in `/cua/bin/inspect demo_anim/anim_scene.tscn`
-(judge persistence by the resolved `{P:anim_name}` length, not incidental preview pose differences).
+All of these must hold: (1) the Dock predicate holds matching the reference; (2) **Scrub predicate:**
+setting the timeline cursor to `0.5` moves `Mover` approximately to the reference midpoint pose
+(~120 px rightward from its `0.0` start at `(40, 60)` to `(160, 60)`, NOT jumping to the end pose)
+relative to fixed 2D viewport axes without panning or zooming; (3) **Length persistence predicate:**
+keeping the timeline cursor at `0.5` on both sides, changing the animation length spinbox to `2.0`,
+and pressing `Ctrl+S` persists `{P:anim_name}` on `AnimPlayer` with exact effective length `2` (or `2.0`),
+verified via `ANIM_MAP_SUB` containing `{P:anim_name}` at `2` AND `ANIM_LENGTH_EXACT_MATCH: True` in
+`/cua/bin/inspect demo_anim/anim_scene.tscn` (judge persistence by `ANIM_MAP_SUB` and
+`ANIM_LENGTH_EXACT_MATCH`, not whole-file `MATCH` or incidental preview pose differences).
 
 Steps: launch both on `demo_anim`; switch both to `2D` and select `AnimPlayer` (screenshot Animation
-dock with `{P:anim_name}` and `0.0`/`1.0` keys, plus initial `0.0` pose); set timeline cursor to `0.5`
-(screenshot moved `Mover`); with both cursors at `0.5`, change animation length to `2.0` and save
-(`Ctrl+S`); run `/cua/bin/inspect demo_anim/anim_scene.tscn`.
+dock with `{P:anim_name}` and `0.0`/`1.0` keys, plus initial `0.0` pose with viewport origin visible);
+set timeline cursor to `0.5` without panning/zooming (screenshot `Mover` at the midpoint pose); with
+both cursors at `0.5`, change animation length to `2.0` and save (`Ctrl+S`); run
+`/cua/bin/inspect demo_anim/anim_scene.tscn`.
 '''
 levels = [
-  "The Dock predicate fails (Animation dock fails to open, `{P:anim_name}` is missing, or `Mover:position` lacks keyframes at `0.0` and `1.0`), OR both viewport scrubbing at `0.5` and exact `{P:anim_name}` length `2` persistence fail.",
-  "The Dock predicate holds completely AND exactly one of the two downstream checks succeeds (either 2D viewport scrubbing moves `Mover` at `0.5`, OR `/cua/bin/inspect demo_anim/anim_scene.tscn` reports `ANIM_LENGTH_EXACT_MATCH: True` with `{P:anim_name}` length `2`/`2.0`).",
-  "All three checks match the reference: complete Dock predicate (`{P:anim_name}` + `Mover:position` keys at `0.0` and `1.0`), 2D viewport scrub movement at `0.5`, and `ANIM_LENGTH_EXACT_MATCH: True` (`{P:anim_name}` length `2`/`2.0`) in `/cua/bin/inspect demo_anim/anim_scene.tscn`.",
+  "The Dock predicate fails (Animation dock fails to open, `{P:anim_name}` is missing, or `Mover:position` lacks keyframes at `0.0` and `1.0`), OR both the Scrub predicate (reaching approximately the reference midpoint pose at `0.5` relative to fixed viewport axes) and the Length persistence predicate (`ANIM_LENGTH_EXACT_MATCH: True` with `{P:anim_name}` at `2` in `ANIM_MAP_SUB`) fail.",
+  "The Dock predicate holds completely AND exactly one of the two downstream predicates succeeds (either the Scrub predicate reaches approximately the reference midpoint pose at `0.5` without pan/zoom, OR the Length persistence predicate reports `ANIM_LENGTH_EXACT_MATCH: True` with `{P:anim_name}` at `2` in `ANIM_MAP_SUB`), while the other fails (for example, scrubbing jumps to the end pose instead of midpoint, pans the viewport, or fails to persist length `2`).",
+  "All three predicates match the reference: complete Dock predicate (`{P:anim_name}` + `Mover:position` keys at `0.0` and `1.0`), Scrub predicate reaching approximately the reference midpoint pose at `0.5` relative to fixed viewport axes without pan/zoom, and Length persistence predicate (`ANIM_LENGTH_EXACT_MATCH: True` with `{P:anim_name}` at `2` in `/cua/bin/inspect demo_anim/anim_scene.tscn`).",
 ]

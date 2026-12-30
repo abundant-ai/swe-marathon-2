@@ -21,6 +21,7 @@ OUTPUT = Path("/logs/verifier")
 RUN = Path("/run/verifier")
 UID = 10001
 COMPARE_UID = 10002
+STOCK_PROBE_UID = 10006
 SUB_WORKER_UIDS = (10001, 10003, 10004, 10005)
 BUILD_TIMEOUT = 2 * 3600
 GRADE_TIMEOUT = 3 * 3600
@@ -81,7 +82,7 @@ def main() -> int:
             cua_timeout=CUA_TIMEOUT,
         )
         nb = block_network(UID)
-        for wuid in (*SUB_WORKER_UIDS[1:], COMPARE_UID):
+        for wuid in (*SUB_WORKER_UIDS[1:], COMPARE_UID, STOCK_PROBE_UID):
             wnb = block_network(wuid)
             for k in ("iptables", "ip6tables", "netns"):
                 nb[k] = bool(nb.get(k) and wnb.get(k))
@@ -91,7 +92,7 @@ def main() -> int:
             raise EvaluationError("cannot block submission network: neither netns nor iptables available")
 
         result = verify(context)
-        for wuid in (*SUB_WORKER_UIDS, COMPARE_UID):
+        for wuid in (*SUB_WORKER_UIDS, COMPARE_UID, STOCK_PROBE_UID):
             kill_user(wuid)
         for c in result.checks:
             print(_safe_str(f"{c.requirement}: {c.status} - {c.explanation}"), flush=True)

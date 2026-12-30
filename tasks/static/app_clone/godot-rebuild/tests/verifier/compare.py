@@ -73,29 +73,25 @@ def _bracket_balance(line: str, state: list[object]) -> None:
     state[1] = in_quote
 
 
-def _canonicalize_resource_sections(text: str) -> str:
-    """Sort order-independent key = value property assignments within each section while preserving section order."""
-    sections: list[tuple[str | None, list[str]]] = []
+def _parse_resource_sections(text: str) -> list[tuple[str | None, list[str]]]:
+    """Parse a Godot .tscn/.tres/.import file into (header, sorted-property-body-lines) sections."""
+    raw_sections: list[tuple[str | None, list[str]]] = []
     cur_header: str | None = None
     cur_body: list[str] = []
     for raw_line in text.splitlines():
         stripped = raw_line.strip()
         if stripped.startswith("[") and stripped.endswith("]") and "=" not in stripped.split(" ", 1)[0]:
             if cur_header is not None or cur_body:
-                sections.append((cur_header, cur_body))
+                raw_sections.append((cur_header, cur_body))
             cur_header = stripped
             cur_body = []
         else:
             cur_body.append(raw_line.rstrip())
     if cur_header is not None or cur_body:
-        sections.append((cur_header, cur_body))
+        raw_sections.append((cur_header, cur_body))
 
-    out_lines: list[str] = []
-    for header, body in sections:
-        if header is not None:
-            if out_lines:
-                out_lines.append("")
-            out_lines.append(header)
+    parsed: list[tuple[str | None, list[str]]] = []
+    for header, body in raw_sections:
         props: list[tuple[str, str]] = []
         misc: list[str] = []
         idx = 0
@@ -121,28 +117,29 @@ def _canonicalize_resource_sections(text: str) -> str:
             props.append((key, "\n".join(chunk)))
         # Stable sort by property key ONLY so duplicate assignments to the same key retain their effective order
         props.sort(key=lambda kv: kv[0])
-        for _, block in props:
-            out_lines.append(block)
-        out_lines.extend(misc)
+        parsed.append((header, [block for _, block in props] + misc))
+    return parsed
+
+
+def _format_resource_sections(sections: list[tuple[str | None, list[str]]]) -> str:
+    out_lines: list[str] = []
+    for header, body in sections:
+        if header is not None:
+            if out_lines:
+                out_lines.append("")
+            out_lines.append(header)
+        out_lines.extend(body)
     return "\n".join(out_lines)
 
 
+def _canonicalize_resource_sections(text: str) -> str:
+    """Sort order-independent key = value property assignments within each section while preserving section order."""
+    return _format_resource_sections(_parse_resource_sections(text))
+
+
 def normalize_tscn(text: str) -> str:
-    """Normalize .tscn/.tres/.import property order, ext/sub resource IDs, and header-only unique_id/uid:// metadata."""
-    text = _canonicalize_resource_sections(text)
-    ext_map: dict[str, str] = {}
-    sub_map: dict[str, str] = {}
-
-    def _map_id(table: dict[str, str], prefix_tag: str, val: str) -> str:
-        if val not in table:
-            table[val] = f"{prefix_tag}{len(table)}"
-        return table[val]
-
-    def sub_ext(m: re.Match[str]) -> str:
-        return f'{m.group(1)}{_map_id(ext_map, "EXT", m.group(2))}"'
-
-    def sub_int(m: re.Match[str]) -> str:
-        return f'{m.group(1)}{_map_id(sub_map, "SUB", m.group(2))}"'
+    """Normalize .tscn/.tres/.import property order, independent ext/sub declaration order, IDs, and header UIDs."""
+    sections = _parse_resource_sections(text)
 
     uid_map: dict[str, str] = {}
 
@@ -160,24 +157,130 @@ def normalize_tscn(text: str) -> str:
             str_uid_map[k] = f'uid="uid://NORM{len(str_uid_map)}"'
         return str_uid_map[k]
 
-    def _sub_header_unique_id(hm: re.Match[str]) -> str:
-        # Only normalize unique_id attributes outside quoted attribute values (never inside name="... unique_id=...")
-        parts = _QUOTED_SPLIT_RE.split(hm.group(0))
-        for i in range(0, len(parts), 2):
-            parts[i] = _UNIQUE_ID_RE.sub(sub_uid, parts[i])
-        return "".join(parts)
+    def _norm_header(hdr: str | None) -> str | None:
+        if hdr is None:
+            return None
+        if hdr.startswith("[node "):
+            parts = _QUOTED_SPLIT_RE.split(hdr)
+            for i in range(0, len(parts), 2):
+                parts[i] = _UNIQUE_ID_RE.sub(sub_uid, parts[i])
+            return "".join(parts)
+        if _RES_HEADER_RE.match(hdr):
+            return _UID_STR_RE.sub(sub_str_uid, hdr)
+        return hdr
 
-    # Declarations first, then references within their respective resource namespaces
-    text = _EXT_DECL_RE.sub(sub_ext, text)
-    text = _SUB_DECL_RE.sub(sub_int, text)
-    text = _EXT_REF_RE.sub(sub_ext, text)
-    text = _SUB_REF_RE.sub(sub_int, text)
-    # Scope unique_id and uid:// normalization strictly to unquoted header attributes and [remap] uid lines
-    text = _NODE_HEADER_RE.sub(_sub_header_unique_id, text)
-    text = _RES_HEADER_RE.sub(lambda hm: _UID_STR_RE.sub(sub_str_uid, hm.group(0)), text)
-    text = _REMAP_UID_RE.sub(lambda m: f'{m.group(1)}uid://NORM_REMAP{m.group(2)}', text)
-    text = _BARE_UID_RE.sub("uid://NORM", text)
-    return text
+    # Separate header/declarations from body sections while preserving exact order of [node]/[resource]/[connection]
+    leading: list[tuple[str | None, list[str]]] = []
+    ext_decls: list[tuple[str, str, list[str]]] = []
+    sub_decls: list[tuple[str, str, list[str]]] = []
+    body_sections: list[tuple[str | None, list[str]]] = []
+    ext_by_id: dict[str, tuple[str, list[str]]] = {}
+    sub_by_id: dict[str, tuple[str, list[str]]] = {}
+    dup_decl_id = False
+
+    for raw_hdr, body in sections:
+        hdr = _norm_header(raw_hdr)
+        norm_body = [_REMAP_UID_RE.sub(r"\1uid://NORM_REMAP\2", _BARE_UID_RE.sub("uid://NORM", ln)) for ln in body]
+        if hdr is not None and hdr.startswith("[ext_resource "):
+            m = _EXT_DECL_RE.match(hdr)
+            if m:
+                eid = m.group(2)
+                if eid in ext_by_id:
+                    dup_decl_id = True
+                ext_by_id[eid] = (hdr, norm_body)
+                ext_decls.append((eid, hdr, norm_body))
+                continue
+        if hdr is not None and hdr.startswith("[sub_resource "):
+            m = _SUB_DECL_RE.match(hdr)
+            if m:
+                sid = m.group(2)
+                if sid in sub_by_id:
+                    dup_decl_id = True
+                # Reject forward references between sub_resources (invalid in Godot .tscn/.tres)
+                for sm in _SUB_REF_RE.finditer("\n".join(norm_body)):
+                    if sm.group(2) not in sub_by_id:
+                        dup_decl_id = True
+                sub_by_id[sid] = (hdr, norm_body)
+                sub_decls.append((sid, hdr, norm_body))
+                continue
+        if hdr is not None and hdr.startswith(("[gd_scene", "[gd_resource")) and not body_sections and not ext_decls and not sub_decls:
+            leading.append((hdr, norm_body))
+        else:
+            body_sections.append((hdr, norm_body))
+
+    # Build canonical ID order by traversing references from ordered body sections (DFS into sub_resources)
+    ext_order: list[str] = []
+    sub_order: list[str] = []
+    ext_seen: set[str] = set()
+    sub_seen: set[str] = set()
+
+    def _visit_text(blob: str) -> None:
+        for em in _EXT_REF_RE.finditer(blob):
+            eid = em.group(2)
+            if eid in ext_by_id and eid not in ext_seen:
+                ext_seen.add(eid)
+                ext_order.append(eid)
+        for sm in _SUB_REF_RE.finditer(blob):
+            sid = sm.group(2)
+            if sid in sub_by_id and sid not in sub_seen:
+                sub_seen.add(sid)
+                shdr, sbody = sub_by_id[sid]
+                _visit_text(shdr + "\n" + "\n".join(sbody))
+                # Post-order: emit dependencies before dependents (matching valid Godot topological order)
+                sub_order.append(sid)
+
+    if not dup_decl_id:
+        for hdr, body in body_sections:
+            _visit_text((hdr or "") + "\n" + "\n".join(body))
+        # Deterministic tie-break for any unreferenced declarations (masking their raw id)
+        unref_ext = [
+            (eid, _EXT_DECL_RE.sub(r'\1_"', hdr) + "\n" + "\n".join(body))
+            for eid, hdr, body in ext_decls
+            if eid not in ext_seen
+        ]
+        unref_ext.sort(key=lambda item: item[1])
+        ext_order.extend(eid for eid, _ in unref_ext)
+
+        unref_sub = [
+            (sid, _SUB_DECL_RE.sub(r'\1_"', hdr) + "\n" + "\n".join(body))
+            for sid, hdr, body in sub_decls
+            if sid not in sub_seen
+        ]
+        unref_sub.sort(key=lambda item: item[1])
+        sub_order.extend(sid for sid, _ in unref_sub)
+    else:
+        ext_order = [eid for eid, _, _ in ext_decls]
+        sub_order = [sid for sid, _, _ in sub_decls]
+
+    ext_map = {eid: f"EXT{i}" for i, eid in enumerate(ext_order)}
+    sub_map = {sid: f"SUB{i}" for i, sid in enumerate(sub_order)}
+
+    def _remap_refs(s: str) -> str:
+        s = _EXT_REF_RE.sub(lambda m: f'{m.group(1)}{ext_map[m.group(2)]}"' if m.group(2) in ext_map else m.group(0), s)
+        s = _SUB_REF_RE.sub(lambda m: f'{m.group(1)}{sub_map[m.group(2)]}"' if m.group(2) in sub_map else m.group(0), s)
+        return s
+
+    rebuilt: list[tuple[str | None, list[str]]] = []
+    for hdr, body in leading:
+        rebuilt.append((hdr, [_remap_refs(ln) for ln in body]))
+    if not dup_decl_id:
+        for eid in ext_order:
+            hdr, body = ext_by_id[eid]
+            nhdr = _EXT_DECL_RE.sub(lambda m: f'{m.group(1)}{ext_map[m.group(2)]}"', hdr)
+            rebuilt.append((nhdr, [_remap_refs(ln) for ln in body]))
+        for sid in sub_order:
+            hdr, body = sub_by_id[sid]
+            nhdr = _SUB_DECL_RE.sub(lambda m: f'{m.group(1)}{sub_map[m.group(2)]}"', hdr)
+            rebuilt.append((nhdr, [_remap_refs(ln) for ln in body]))
+    else:
+        for eid, hdr, body in ext_decls:
+            rebuilt.append((_EXT_DECL_RE.sub(lambda m: f'{m.group(1)}{ext_map[m.group(2)]}"', hdr), [_remap_refs(ln) for ln in body]))
+        for sid, hdr, body in sub_decls:
+            rebuilt.append((_SUB_DECL_RE.sub(lambda m: f'{m.group(1)}{sub_map[m.group(2)]}"', hdr), [_remap_refs(ln) for ln in body]))
+    for hdr, body in body_sections:
+        rebuilt.append((_remap_refs(hdr) if hdr is not None else None, [_remap_refs(ln) for ln in body]))
+
+    return _format_resource_sections(rebuilt)
 
 
 def mask_terminal(text: str, work_dir: str = "", bin_path: str = "", home_dir: str = "") -> str:

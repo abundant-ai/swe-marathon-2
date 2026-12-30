@@ -11,18 +11,23 @@ Opening `main.gd` in the Script workspace, editing the constant to `{P:script_va
 
 All of these must hold: (1) switching to the Script workspace (clicking the `Script` tab or pressing
 `Ctrl+F3`) and opening `main.gd` displays the script text with line numbers and syntax highlighting
-matching the reference; (2) changing ONLY the integer literal assigned to `SCORE_VALUE` to
-`{P:script_val}` (keeping exact integer syntax `const SCORE_VALUE := {P:script_val}` and leaving the
-rest of the script unchanged) and pressing `Ctrl+S` writes the updated script to `demo_2d/main.gd`,
-verified via `/cua/bin/inspect demo_2d/main.gd`.
+matching the reference; (2) changing ONLY the integer literal assigned to `SCORE_VALUE` from
+`{P:init_score}` to `{P:script_val}` (keeping exact integer syntax `const SCORE_VALUE := {P:script_val}`
+and leaving the rest of the script unchanged) shows the edited value in the editor while pre-save
+`/cua/bin/inspect demo_2d/main.gd` still shows `GD_CONSTS_SUB: ['SCORE_VALUE={P:init_score}']` on disk;
+(3) pressing `Ctrl+S` writes the updated script to `demo_2d/main.gd`, verified via post-save
+`/cua/bin/inspect demo_2d/main.gd` reporting BOTH `GD_CONSTS_SUB: ['SCORE_VALUE={P:script_val}']` AND
+exact byte-level `MATCH: SAME` (note: `MATCH: SAME` while both files still contain `{P:init_score}`
+does NOT count as a save).
 
 Steps: launch both on `demo_2d`; click the `Script` tab (or press `Ctrl+F3`) and open `main.gd`
 (collapse the left script list sidebar if needed so the full code lines are visible; screenshot);
-change ONLY the integer literal on `SCORE_VALUE` to `{P:script_val}`; save (`Ctrl+S`); screenshot;
-run `/cua/bin/inspect demo_2d/main.gd`.
+change ONLY the integer literal on `SCORE_VALUE` to `{P:script_val}` WITHOUT saving yet, screenshot,
+and run pre-save `/cua/bin/inspect demo_2d/main.gd` (confirming `{P:init_score}` is still on disk);
+press `Ctrl+S`, screenshot, and run post-save `/cua/bin/inspect demo_2d/main.gd`.
 '''
 levels = [
-  "Script editor fails to open main.gd, the edit is not shown, OR `/cua/bin/inspect demo_2d/main.gd` does not report exact byte-level `MATCH: SAME` (meaning the saved file is missing `const SCORE_VALUE := {P:script_val}` or contains unauthorized extra edits).",
-  "Script opens and `/cua/bin/inspect demo_2d/main.gd` reports exact `MATCH: SAME` with only `SCORE_VALUE` changed to `{P:script_val}`, but syntax highlighting or line numbers are missing or materially incorrect.",
-  "Script display (line numbers and syntax highlighting), editing, and exact `MATCH: SAME` in `/cua/bin/inspect demo_2d/main.gd` match the reference.",
+  "Script editor fails to open main.gd, the edit to `{P:script_val}` is not shown, OR post-save `/cua/bin/inspect demo_2d/main.gd` does not report BOTH `GD_CONSTS_SUB: ['SCORE_VALUE={P:script_val}']` AND exact byte-level `MATCH: SAME` (meaning the edit was not persisted or contains unauthorized extra changes).",
+  "Script opens and post-save `/cua/bin/inspect demo_2d/main.gd` reports `GD_CONSTS_SUB: ['SCORE_VALUE={P:script_val}']` and exact `MATCH: SAME`, but either the file was already written before `Ctrl+S` OR syntax highlighting or line numbers are missing or materially incorrect.",
+  "Script display (line numbers and syntax highlighting), pre-save baseline showing `{P:init_score}` on disk before `Ctrl+S`, and post-save `GD_CONSTS_SUB: ['SCORE_VALUE={P:script_val}']` with exact `MATCH: SAME` in `/cua/bin/inspect demo_2d/main.gd` all match the reference.",
 ]

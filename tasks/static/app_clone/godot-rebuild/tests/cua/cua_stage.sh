@@ -36,12 +36,22 @@ proj=${1:-demo_2d}
 [ -d "/cua/sub/$proj" ] || { echo "refused: missing submission project /cua/sub/$proj" >&2; exit 1; }
 [ -x /app/rebuild/bin/godot ] || { echo "refused: submission executable /app/rebuild/bin/godot not found or not executable" >&2; exit 1; }
 cd /cua/sub || exit 1
-NS=""
-if setpriv --reuid=10001 --regid=10001 --clear-groups unshare --user --map-current-user --net -- true 2>/dev/null; then
-  NS="unshare --user --map-current-user --net --"
+USE_NETNS=0
+if setpriv --reuid=10001 --regid=10001 --clear-groups unshare --user --map-root-user --net -- true 2>/dev/null; then
+  USE_NETNS=1
 elif ! iptables -C OUTPUT ! -o lo -m owner --uid-owner 10001 -j REJECT 2>/dev/null; then
   echo "refused: cannot isolate submission network" >&2; exit 1
 fi
+_run_sub_net() {
+  if [ "$USE_NETNS" = 1 ]; then
+    setpriv --reuid=10001 --regid=10001 --clear-groups \
+      unshare --user --map-root-user --net -- \
+      python3 -I -c 'import fcntl,os,socket,struct,sys; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); fcntl.ioctl(s.fileno(),0x8914,struct.pack("16sH14x",b"lo",0x49)); s.close(); os.execvp(sys.argv[1],sys.argv[1:])' \
+      "$@"
+  else
+    setpriv --reuid=10001 --regid=10001 --clear-groups "$@"
+  fi
+}
 if [ ! -S /tmp/.X11-unix/X2 ]; then
   DISPLAY="${DISPLAY:-:1}" Xephyr :2 -screen 950x980 -dpi 96 -title "SUBMISSION display" \
     -no-host-grab -nolisten tcp -noreset -extension XTEST \
@@ -52,34 +62,54 @@ if [ ! -S /tmp/.X11-unix/X2 ]; then
 fi
 if ! pgrep -u 10001 -x openbox >/dev/null 2>&1; then
   printf 'Xft.dpi: 96\nXft.hintstyle: hintnone\nXft.rgba: none\n' \
-    | setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i PATH=/usr/bin:/bin DISPLAY=:2 HOME=/cua/home-sub xrdb -merge >/dev/null 2>&1 || true
-  setsid setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i \
-    PATH=/usr/bin:/bin DISPLAY=:2 HOME=/cua/home-sub XDG_CONFIG_HOME=/cua/openbox-sub \
-    openbox --config-file /cua/openbox-sub/rc.xml \
-    >/logs/verifier/ux/desktop/openbox2.log 2>&1 </dev/null &
+    | _run_sub_net env -i PATH=/usr/bin:/bin DISPLAY=:2 HOME=/cua/home-sub xrdb -merge >/dev/null 2>&1 || true
+  setsid sh -c '
+    if [ "$1" = 1 ]; then
+      exec setpriv --reuid=10001 --regid=10001 --clear-groups unshare --user --map-root-user --net -- \
+        python3 -I -c '\''import fcntl,os,socket,struct,sys; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); fcntl.ioctl(s.fileno(),0x8914,struct.pack("16sH14x",b"lo",0x49)); s.close(); os.execvp(sys.argv[1],sys.argv[1:])'\'' \
+        env -i PATH=/usr/bin:/bin DISPLAY=:2 HOME=/cua/home-sub XDG_CONFIG_HOME=/cua/openbox-sub \
+        openbox --config-file /cua/openbox-sub/rc.xml
+    else
+      exec setpriv --reuid=10001 --regid=10001 --clear-groups \
+        env -i PATH=/usr/bin:/bin DISPLAY=:2 HOME=/cua/home-sub XDG_CONFIG_HOME=/cua/openbox-sub \
+        openbox --config-file /cua/openbox-sub/rc.xml
+    fi
+  ' _ "$USE_NETNS" >/logs/verifier/ux/desktop/openbox2.log 2>&1 </dev/null &
   sleep 0.5
 fi
-setsid setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i \
-  PATH=/usr/bin:/bin DISPLAY=:2 HOME=/cua/home-sub TMPDIR=/cua/home-sub \
-  XDG_CONFIG_HOME=/cua/home-sub/.config XDG_DATA_HOME=/cua/home-sub/.local/share \
-  LC_ALL=C.UTF-8 LANG=C.UTF-8 OMP_NUM_THREADS=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe LP_NUM_THREADS=1 \
-  xterm -geometry 120x8+0+830 -T "SUBMISSION terminal" \
-    -e /app/rebuild/bin/godot --editor --path "/cua/sub/$proj" --rendering-driver opengl3 --single-window --windowed --resolution 940x800 --position 0,0 \
-    >/dev/null 2>&1 </dev/null &
+setsid sh -c '
+  if [ "$1" = 1 ]; then
+    exec setpriv --reuid=10001 --regid=10001 --clear-groups unshare --user --map-root-user --net -- \
+      python3 -I -c '\''import fcntl,os,socket,struct,sys; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); fcntl.ioctl(s.fileno(),0x8914,struct.pack("16sH14x",b"lo",0x49)); s.close(); os.execvp(sys.argv[1],sys.argv[1:])'\'' \
+      env -i PATH=/usr/bin:/bin DISPLAY=:2 HOME=/cua/home-sub TMPDIR=/cua/home-sub \
+      XDG_CONFIG_HOME=/cua/home-sub/.config XDG_DATA_HOME=/cua/home-sub/.local/share \
+      LC_ALL=C.UTF-8 LANG=C.UTF-8 OMP_NUM_THREADS=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe LP_NUM_THREADS=1 \
+      GODOT_SILENCE_ROOT_WARNING=1 \
+      xterm -geometry 120x8+0+830 -T "SUBMISSION terminal" \
+        -e /app/rebuild/bin/godot --editor --path "/cua/sub/$2" --rendering-driver opengl3 --single-window --windowed --resolution 940x800 --position 0,0
+  else
+    exec setpriv --reuid=10001 --regid=10001 --clear-groups \
+      env -i PATH=/usr/bin:/bin DISPLAY=:2 HOME=/cua/home-sub TMPDIR=/cua/home-sub \
+      XDG_CONFIG_HOME=/cua/home-sub/.config XDG_DATA_HOME=/cua/home-sub/.local/share \
+      LC_ALL=C.UTF-8 LANG=C.UTF-8 OMP_NUM_THREADS=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe LP_NUM_THREADS=1 \
+      xterm -geometry 120x8+0+830 -T "SUBMISSION terminal" \
+        -e /app/rebuild/bin/godot --editor --path "/cua/sub/$2" --rendering-driver opengl3 --single-window --windowed --resolution 940x800 --position 0,0
+  fi
+' _ "$USE_NETNS" "$proj" >/dev/null 2>&1 </dev/null &
 ready=0
 for i in $(seq 1 30); do
-  w=$(setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool search --onlyvisible --name 'Godot Engine' 2>/dev/null | tail -1)
+  w=$(_run_sub_net env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool search --onlyvisible --name 'Godot Engine' 2>/dev/null | tail -1)
   if [ -n "$w" ]; then
-    setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool windowmove "$w" 0 0 windowsize "$w" 940 800 >/dev/null 2>&1 || true
+    _run_sub_net env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool windowmove "$w" 0 0 windowsize "$w" 940 800 >/dev/null 2>&1 || true
     ready=1
     break
   fi
   sleep 0.5
 done
 if [ "$ready" = 0 ]; then
-  w=$(setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool search --onlyvisible --name 'Godot' 2>/dev/null | tail -1)
+  w=$(_run_sub_net env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool search --onlyvisible --name 'Godot' 2>/dev/null | tail -1)
   if [ -n "$w" ]; then
-    setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool windowmove "$w" 0 0 windowsize "$w" 940 800 >/dev/null 2>&1 || true
+    _run_sub_net env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool windowmove "$w" 0 0 windowsize "$w" 940 800 >/dev/null 2>&1 || true
     ready=1
   fi
 fi
@@ -148,6 +178,19 @@ done
 b=${5:-1}
 case $b in 1|2|3) ;; *) echo "drag: button must be 1, 2, or 3, got '$b'" >&2; exit 2;; esac
 export DISPLAY="${DISPLAY:-:1}"
+geom=$(xdotool getdisplaygeometry 2>/dev/null || true)
+set -- $geom "$1" "$2" "$3" "$4" "$b"
+if [ $# -eq 7 ]; then
+  dw=$1; dh=$2; x1=$3; y1=$4; x2=$5; y2=$6; b=$7
+  if [ "$x1" -ge "$dw" ] || [ "$x2" -ge "$dw" ] || [ "$y1" -ge "$dh" ] || [ "$y2" -ge "$dh" ]; then
+    echo "drag: coordinates ($x1,$y1)->($x2,$y2) exceed display bounds ${dw}x${dh}" >&2
+    exit 2
+  fi
+  set -- "$x1" "$y1" "$x2" "$y2" "$b"
+else
+  # getdisplaygeometry unavailable; restore original args
+  shift $(( $# - 5 ))
+fi
 n=10
 xdotool mousemove "$1" "$2" || exit 1
 sleep 0.4
@@ -226,7 +269,7 @@ done
 DISPLAY=:1 wmctrl -n 1 >/dev/null 2>&1 || true
 DISPLAY=:1 wmctrl -s 0 >/dev/null 2>&1 || true
 
-setsid python3 -I "$here/cua_broker.py" serve /cua/broker/sock >> "$LOGS/broker.log" 2>&1 < /dev/null &
+DISPLAY=:1 setsid python3 -I "$here/cua_broker.py" serve /cua/broker/sock >> "$LOGS/broker.log" 2>&1 < /dev/null &
 broker_pid=$!
 for i in $(seq 1 20); do [ -S /cua/broker/sock ] && break; sleep 0.25; done
 [ -S /cua/broker/sock ] || { echo "CUA broker failed to start" >&2; exit 1; }
@@ -253,7 +296,7 @@ DISPLAY=:1 ANTHROPIC_API_KEY="${GODOT_CUA_API_KEY:-${ANTHROPIC_API_KEY:?API key 
   --reset-cmd /cua/priv/reset --enable-bash --bash-user inspector \
   --block-pattern '/app/rebuild|rebuild/bin::refused: start the submission with /cua/bin/run-submission' \
   --block-pattern "^(?=[\\s\\S]*(/cua/sub|sub/))[\\s\\S]*(?<!/cua/bin/inspect )(?<![\\w/.-])($READERS)(?![\\w/.-])::refused: read files under /cua/sub with /cua/bin/inspect REL_PATH" \
-  --judge-bash-output '^\s*/cua/bin/inspect [^;&|<>`$\n]+$' \
+  --judge-bash-output '^\s*/cua/bin/inspect[ \t]+[^;&|<>`$\n]+$' \
   --evidence-reruns 1 \
   --explorer-model anthropic:claude-opus-5-5 --judge-model anthropic:claude-opus-5-5 \
   --timeout-s 900 --infra-retries 3 --rate-limit-backoff-s 180 --transient-backoff-s 30 \

@@ -282,14 +282,14 @@ def test_normalize_tscn_independent_ext_and_sub_namespaces() -> None:
     )
     assert compare.compare_text(gold, sub, tscn=True)
 
-    # Swapping a second sub_resource reference must still fail
+    # Swapping a second distinct sub_resource reference must still fail
     gold2 = gold.replace(
         '[sub_resource type="BoxMesh" id="BoxMesh_99xyz"]\n',
-        '[sub_resource type="BoxMesh" id="BoxMesh_1"]\n[sub_resource type="BoxMesh" id="BoxMesh_2"]\n',
+        '[sub_resource type="BoxMesh" id="BoxMesh_1"]\n[sub_resource type="BoxMesh" id="BoxMesh_2"]\nsize = Vector3(2, 2, 2)\n',
     ).replace('mesh = SubResource("BoxMesh_99xyz")', 'mesh = SubResource("BoxMesh_2")')
     sub2_wrong = sub.replace(
         '[sub_resource type="BoxMesh" id="1"]\n',
-        '[sub_resource type="BoxMesh" id="1"]\n[sub_resource type="BoxMesh" id="2"]\n',
+        '[sub_resource type="BoxMesh" id="1"]\n[sub_resource type="BoxMesh" id="2"]\nsize = Vector3(2, 2, 2)\n',
     )
     assert not compare.compare_text(gold2, sub2_wrong, tscn=True)
 
@@ -938,7 +938,7 @@ def test_cua_inspect_uid_resolution_anim_length_bus_and_binary_rejection(monkeyp
     monkeypatch.setattr(sys, "argv", ["inspect", "demo_empty/a.tscn"])
     assert mod.main() == 0
     out2b = capsys.readouterr().out
-    assert "ANIM_MAP_SUB: {'slide_10': '1.0'}" in out2b
+    assert "ANIM_MAP_SUB: {'slide_10': '1'}" in out2b
     assert "ANIM_LENGTH_EXACT_MATCH: False" in out2b
 
     # 4. Non-UTF-8 binary rejection
@@ -1003,7 +1003,7 @@ def test_cua_inspect_uid_resolution_anim_length_bus_and_binary_rejection(monkeyp
     monkeypatch.setattr(sys, "argv", ["inspect", "demo_empty/ui.tscn"])
     assert mod.main() == 0
     out6 = capsys.readouterr().out
-    assert "NODES_REF: Box:ColorRect(parent=<root>,off=(145.0,90.0,265.0,170.0),size=(120.0,80.0))" in out6
+    assert "NODES_REF: Box:ColorRect(parent=<root>,off=(145,90,265,170),size=(120,80),eff_size=(120,80),anchors=(0,0,0,0))" in out6
     assert "MATCH: DIFFERENT" in out6
 
 
@@ -1074,3 +1074,185 @@ def test_aud_round4_streaming_zip64_import_uid_quoted_node_uid_and_gltf_companio
     }))
     comps = grade._gltf_companion_uris(gltf_p, "sub/out.gltf")
     assert comps == {"sub/custom_buf_0.bin", "sub/textures/albedo.png"}
+
+
+def test_round5_subresource_order_x11_alphabet_and_inspect_regressions(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import importlib.util
+
+    from verifier import grade
+
+    # 1. Swapping independent [sub_resource] declarations preserves equality; swapping references or forward refs fails
+    s_a = (
+        '[gd_scene load_steps=3 format=3]\n\n'
+        '[sub_resource type="BoxMesh" id="Box_1"]\nsize = Vector3(1, 2, 3)\n\n'
+        '[sub_resource type="SphereMesh" id="Sph_1"]\nradius = 0.5\n\n'
+        '[node name="Root" type="Node3D"]\n\n'
+        '[node name="M1" type="MeshInstance3D" parent="."]\nmesh = SubResource("Box_1")\n\n'
+        '[node name="M2" type="MeshInstance3D" parent="."]\nmesh = SubResource("Sph_1")\n'
+    )
+    s_swapped_decls = (
+        '[gd_scene load_steps=3 format=3]\n\n'
+        '[sub_resource type="SphereMesh" id="Sph_99"]\nradius = 0.5\n\n'
+        '[sub_resource type="BoxMesh" id="Box_88"]\nsize = Vector3(1, 2, 3)\n\n'
+        '[node name="Root" type="Node3D"]\n\n'
+        '[node name="M1" type="MeshInstance3D" parent="."]\nmesh = SubResource("Box_88")\n\n'
+        '[node name="M2" type="MeshInstance3D" parent="."]\nmesh = SubResource("Sph_99")\n'
+    )
+    s_swapped_refs = s_swapped_decls.replace('mesh = SubResource("Box_88")', 'mesh = SubResource("TMP")').replace(
+        'mesh = SubResource("Sph_99")', 'mesh = SubResource("Box_88")'
+    ).replace('mesh = SubResource("TMP")', 'mesh = SubResource("Sph_99")')
+    assert compare.compare_text(s_a, s_swapped_decls, tscn=True)
+    assert not compare.compare_text(s_a, s_swapped_refs, tscn=True)
+
+    # Forward sub_resource reference (dependent declared before dependency) must NOT match valid order
+    dep_ok = (
+        '[gd_scene format=3]\n'
+        '[sub_resource type="StandardMaterial3D" id="Mat_1"]\nroughness = 0.5\n'
+        '[sub_resource type="BoxMesh" id="Box_1"]\nmaterial = SubResource("Mat_1")\n'
+        '[node name="M" type="MeshInstance3D"]\nmesh = SubResource("Box_1")\n'
+    )
+    dep_fwd = (
+        '[gd_scene format=3]\n'
+        '[sub_resource type="BoxMesh" id="Box_1"]\nmaterial = SubResource("Mat_1")\n'
+        '[sub_resource type="StandardMaterial3D" id="Mat_1"]\nroughness = 0.5\n'
+        '[node name="M" type="MeshInstance3D"]\nmesh = SubResource("Box_1")\n'
+    )
+    assert not compare.compare_text(dep_ok, dep_fwd, tscn=True)
+
+    # 2. X11 random token alphabet must never include 'f' (the fire action key)
+    assert "f" not in grade._X11_TOKEN_ALPHABET
+
+    # 3. inspect.py Round-5 regressions
+    spec = importlib.util.spec_from_file_location("cua_inspect_r5", TASK / "tests/cua/inspect.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    ref_root = tmp_path / "ref"
+    sub_root = tmp_path / "sub"
+    (ref_root / "p").mkdir(parents=True)
+    (sub_root / "p").mkdir(parents=True)
+    monkeypatch.setattr(mod, "REF_ROOT", ref_root)
+    monkeypatch.setattr(mod, "SUB_ROOT", sub_root)
+
+    # 3a. Orphaned AnimationLibrary, duplicate length override, named library, scientific notation + inline comment
+    base_anim = (
+        '[gd_scene format=3]\n'
+        '[sub_resource type="Animation" id="A1"]\n{len_body}'
+        '[sub_resource type="AnimationLibrary" id="L1"]\n_data = {{\n&"slide_48": SubResource("A1")\n}}\n'
+        '[node name="AnimPlayer" type="AnimationPlayer"]\n{lib_body}'
+    )
+    (ref_root / "p/anim.tscn").write_text(base_anim.format(len_body="length = 2.0\n", lib_body='libraries = {\n&"": SubResource("L1")\n}\n'))
+    # Orphaned library (no libraries= on AnimPlayer)
+    (sub_root / "p/anim.tscn").write_text(base_anim.format(len_body="length = 2.0\n", lib_body=""))
+    monkeypatch.setattr(sys, "argv", ["inspect", "p/anim.tscn"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "ANIM_MAP_SUB: {}" in o and "ANIM_LENGTH_EXACT_MATCH: False" in o
+    # Duplicate length override (2.0 then 1.5 -> effective 1.5)
+    (sub_root / "p/anim.tscn").write_text(base_anim.format(len_body="length = 2.0\nlength = 1.5\n", lib_body='libraries = {\n&"": SubResource("L1")\n}\n'))
+    mod.main()
+    o = capsys.readouterr().out
+    assert "ANIM_MAP_SUB: {'slide_48': '1.5'}" in o and "ANIM_LENGTH_EXACT_MATCH: False" in o
+    # Named library prefix libraries/other -> other/slide_48
+    (sub_root / "p/anim.tscn").write_text(base_anim.format(len_body="length = 2.0\n", lib_body='libraries/other = SubResource("L1")\n'))
+    mod.main()
+    o = capsys.readouterr().out
+    assert "ANIM_MAP_SUB: {'other/slide_48': '2'}" in o and "ANIM_LENGTH_EXACT_MATCH: False" in o
+    # Scientific notation + inline comment -> valid 2
+    (sub_root / "p/anim.tscn").write_text(base_anim.format(len_body="length = 2e0 ; saved duration\n", lib_body='libraries = {\n&"": SubResource("L1")\n}\n'))
+    mod.main()
+    o = capsys.readouterr().out
+    assert "ANIM_MAP_SUB: {'slide_48': '2'}" in o and "ANIM_LENGTH_EXACT_MATCH: True" in o
+
+    # 3b. default_bus_layout.tres: misplaced [resource] vs valid indented whitespace + spaces in SubResource(...)
+    (ref_root / "p/default_bus_layout.tres").write_text(
+        '[gd_resource type="AudioBusLayout" format=3]\n'
+        '[sub_resource type="AudioEffectReverb" id="R1"]\n'
+        '[resource]\nbus/1/name = &"FX_28"\nbus/1/effect/0/effect = SubResource("R1")\nbus/1/effect/0/enabled = true\n'
+    )
+    (sub_root / "p/default_bus_layout.tres").write_text(
+        '[gd_resource type="AudioBusLayout" format=3]\n'
+        '[sub_resource type="AudioEffectReverb" id="R1"]\n'
+        'bus/1/name = &"FX_28"\nbus/1/effect/0/effect = SubResource("R1")\nbus/1/effect/0/enabled = true\n'
+        '[resource]\n'
+    )
+    monkeypatch.setattr(sys, "argv", ["inspect", "p/default_bus_layout.tres"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "BUS_LAYOUT_SUB: \n" in o and "BUS_LAYOUT_MATCH: False" in o
+    (sub_root / "p/default_bus_layout.tres").write_text(
+        '[gd_resource type="AudioBusLayout" format=3]\n'
+        '[sub_resource type="AudioEffectReverb" id="R9"]\n'
+        '[resource]\n  bus/1/name = &"FX_28" ; fx\n  bus/1/effect/0/effect = SubResource( "R9" )\n  bus/1/effect/0/enabled = true\n'
+    )
+    mod.main()
+    o = capsys.readouterr().out
+    assert "BUS_LAYOUT_SUB: 1:FX_28[eff0:AudioEffectReverb(enabled=true)]" in o and "BUS_LAYOUT_MATCH: True" in o
+
+    # 3c. project.godot inline comments, overrides, &"res://...", non-string override, unloadable scene
+    (ref_root / "p/first_scene.tscn").write_text('[gd_scene format=3]\n[node name="Node2D" type="Node2D"]\n')
+    (sub_root / "p/first_scene.tscn").write_text('[gd_scene format=3]\n[node name="Node2D" type="Node2D"]\n')
+    (ref_root / "p/project.godot").write_text('config_version=5\n[application]\nconfig/name="Arena_51"\nrun/main_scene="res://first_scene.tscn"\n')
+    (sub_root / "p/project.godot").write_text(
+        'config_version=5\n[application]\nconfig/name = "Arena_51" ; valid comment\nrun/main_scene=&"res://first_scene.tscn" ; first\n'
+    )
+    monkeypatch.setattr(sys, "argv", ["inspect", "p/project.godot"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "PROJECT_NAME_SUB: Arena_51" in o and "MAIN_SCENE_RESOLVED_SUB: res://first_scene.tscn" in o and "MAIN_SCENE_LOADABLE_SUB: True" in o
+    # Non-string override run/main_scene=false
+    (sub_root / "p/project.godot").write_text(
+        'config_version=5\n[application]\nconfig/name="Arena_51"\nconfig/name="Demo2D" ; valid override\n'
+        'run/main_scene="res://first_scene.tscn"\nrun/main_scene=false\n'
+    )
+    mod.main()
+    o = capsys.readouterr().out
+    assert "PROJECT_NAME_SUB: Demo2D" in o and "MAIN_SCENE_RESOLVED_SUB: INVALID(false)" in o and "MAIN_SCENE_LOADABLE_SUB: False" in o
+    # Unloadable target scene
+    (sub_root / "p/project.godot").write_text('config_version=5\n[application]\nconfig/name="Arena_51"\nrun/main_scene="res://first_scene.tscn"\n')
+    (sub_root / "p/first_scene.tscn").write_text("ostensibly_not_a_scene\n")
+    mod.main()
+    o = capsys.readouterr().out
+    assert "MAIN_SCENE_RESOLVED_SUB: res://first_scene.tscn" in o and "MAIN_SCENE_LOADABLE_SUB: False" in o
+
+    # 3d. Control custom_minimum_size, anchors, inline comments on node header & offset, instance + script
+    (ref_root / "p/s.tscn").write_text(
+        '[gd_scene format=3]\n'
+        '[ext_resource type="PackedScene" path="res://alt_scene.tscn" id="1"]\n'
+        '[ext_resource type="Script" path="res://title.gd" id="2"]\n'
+        '[node name="Main" type="Node2D"]\n'
+        '[node name="Box" type="ColorRect" parent="."]\noffset_left = 143.0 ; x\noffset_top = 118.0\noffset_right = 263.0\noffset_bottom = 198.0\n'
+        '[node name="HeroLabel_47" type="Label" parent="."] ; label node\noffset_right = 40.0\noffset_bottom = 23.0\nscript = ExtResource("2")\n'
+        '[node name="AltMain" parent="." instance=ExtResource("1")]\n'
+    )
+    (sub_root / "p/s.tscn").write_text(
+        '[gd_scene format=3]\n[node name="Main" type="Node2D"]\n'
+        '[node name="Box" type="ColorRect" parent="."]\ncustom_minimum_size = Vector2(180, 80)\n'
+        'anchor_left = 0.5\nanchor_right = 0.5\noffset_left = 143.0\noffset_top = 118.0\noffset_right = 263.0\noffset_bottom = 198.0\n'
+    )
+    monkeypatch.setattr(sys, "argv", ["inspect", "p/s.tscn"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "HeroLabel_47:Label(parent=.,script=res://title.gd,off=(0,0,40,23),size=(40,23),eff_size=(40,23),anchors=(0,0,0,0))" in o
+    assert "AltMain:Instance(parent=.,instance=res://alt_scene.tscn)" in o
+    assert "min=(180,80),eff_size=(180,80),anchors=(0.5,0,0.5,0)" in o
+
+    # 3e. Commented ALBEDO ignored & inline ALBEDO detected in .gdshader; GD_CONSTS in .gd
+    (ref_root / "p/sh.gdshader").write_text("shader_type spatial;\nvoid fragment() {\n\tALBEDO = vec3(0.85, 0.15, 0.15);\n}\n")
+    (sub_root / "p/sh.gdshader").write_text(
+        "shader_type spatial;\n/*\nALBEDO = vec3(0.85, 0.15, 0.15);\n*/\nvoid fragment() { ALBEDO = vec3(0.19, 0.8, 0.22); }\n"
+    )
+    monkeypatch.setattr(sys, "argv", ["inspect", "p/sh.gdshader"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "SHADER_ALBEDO_SUB: ['vec3(0.19, 0.8, 0.22)']" in o
+
+    (ref_root / "p/m.gd").write_text("extends Node2D\nconst SCORE_VALUE := 362\n")
+    (sub_root / "p/m.gd").write_text("extends Node2D\nconst SCORE_VALUE := 31\n")
+    monkeypatch.setattr(sys, "argv", ["inspect", "p/m.gd"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "GD_CONSTS_REF: ['SCORE_VALUE=362']" in o and "GD_CONSTS_SUB: ['SCORE_VALUE=31']" in o

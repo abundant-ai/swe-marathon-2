@@ -10,12 +10,13 @@ Opening `demo_shader` and editing `cube.gdshader` in the Shader Editor to set `A
 updates the 3D cube's live colour in the viewport and persists the edited shader on save (`Ctrl+S`).
 
 Core predicates:
-- **Live preview:** replacing `vec3(0.85, 0.15, 0.15)` with `{P:shader_rgb}` in the Shader Editor
-  WITHOUT pressing `Ctrl+S` recolours `ShaderBox` to green in the 3D viewport while pre-save
-  `/cua/bin/inspect demo_shader/cube.gdshader` still reports `SHADER_ALBEDO_SUB: ['vec3(0.85, 0.15, 0.15)']`
-  on disk.
-- **Persistence:** pressing `Ctrl+S` writes `ALBEDO = {P:shader_rgb};` to disk, verified via exact
-  `SHADER_ALBEDO_SUB` and `MATCH: SAME` in post-save `/cua/bin/inspect demo_shader/cube.gdshader`.
+- **Unsaved Live preview:** replacing `vec3(0.85, 0.15, 0.15)` with `{P:shader_rgb}` in the Shader
+  Editor WITHOUT pressing `Ctrl+S` recolours `ShaderBox` to green in the 3D viewport while pre-save
+  `/cua/bin/inspect demo_shader/cube.gdshader` confirms the file on disk is still byte-for-byte
+  identical to the initial red shader (`MATCH: SAME` and `SHADER_ALBEDO_SUB: ['vec3(0.85, 0.15, 0.15)']`).
+- **Save Persistence:** pressing `Ctrl+S` persists exact `ALBEDO = {P:shader_rgb};` to disk, verified
+  via post-save `/cua/bin/inspect demo_shader/cube.gdshader` reporting exact `SHADER_ALBEDO_SUB: ['{P:shader_rgb}']`
+  AND byte-exact `MATCH: SAME` (and transitioning from the pre-save red bytes on disk to target bytes).
 
 Steps: launch both on `demo_shader`; open `cube.gdshader` in the Shader Editor and collapse the Shader
 Editor's left document list sidebar (and zoom out code if needed) so the full `ALBEDO = ...` line and
@@ -25,7 +26,7 @@ capture settled pre-save screenshot, and run pre-save `/cua/bin/inspect demo_sha
 press `Ctrl+S` and run post-save `/cua/bin/inspect demo_shader/cube.gdshader`.
 '''
 levels = [
-  "Shader Editor fails to open `cube.gdshader`, OR neither Live preview (pre-save recolour with original red vector still on disk) nor Persistence (exact `{P:shader_rgb}` written by Ctrl+S) succeeds.",
-  "Shader Editor opens `cube.gdshader` AND at least one core predicate succeeds (Live preview or Persistence), but either the other core predicate fails (for example, recompiling only on save or saving immediately before Ctrl+S) OR syntax highlighting is missing or materially incorrect.",
-  "Both core predicates (pre-save Live preview and post-save Persistence with exact `SHADER_ALBEDO_SUB` / `MATCH: SAME`) AND matching syntax highlighting succeed.",
+  "Shader Editor fails to open `cube.gdshader`, OR BOTH the 3D cube fails to recolour to green AND post-save `/cua/bin/inspect demo_shader/cube.gdshader` fails to match target `{P:shader_rgb}` (`MATCH: SAME`).",
+  "Shader Editor opens `cube.gdshader` and at least one visible/persisted outcome succeeds, but full parity fails on one or more of: (a) cube only recolours after `Ctrl+S` (no unsaved live preview), (b) editor eagerly wrote `{P:shader_rgb}` to disk before `Ctrl+S` (pre-save disk was not byte-identical to the original red shader, so `Ctrl+S` was a no-op), (c) post-save `cube.gdshader` fails exact `MATCH: SAME` / `{P:shader_rgb}` even though unsaved live preview recoloured the cube, OR (d) syntax highlighting is missing or materially incorrect.",
+  "Both core predicates succeed — Unsaved Live preview (green cube while pre-save disk is still byte-exact `MATCH: SAME` with `vec3(0.85, 0.15, 0.15)`) AND Save Persistence (`Ctrl+S` writes exact `{P:shader_rgb}` with post-save `MATCH: SAME`) — along with matching syntax highlighting.",
 ]

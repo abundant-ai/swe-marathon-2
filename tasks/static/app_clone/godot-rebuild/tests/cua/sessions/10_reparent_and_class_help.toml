@@ -13,21 +13,24 @@ matches the reference.
 This criterion evaluates two independent halves:
 - **Reparent half:** selecting `Title`, pressing `Ctrl+D`, renaming the duplicate to `{P:dup_name}`,
   reparenting it under `Box` via the Scene Tree right-click `Reparent...` dialog with `Keep Global
-  Transform` checked on BOTH sides, and pressing `Ctrl+S` places `{P:dup_name}` under `Box` in the
-  Scene Tree (leaving original `Title` under `Main`) and persists `NODES_SUB` in
-  `/cua/bin/inspect demo_2d/main.tscn` containing `{P:dup_name}:Label(parent=Box,...)` with the exact
-  reference offsets preserved by `Keep Global Transform` (ignoring generated `unique_id` values).
+  Transform` checked on BOTH sides, and pressing `Ctrl+S` satisfies ALL of: (a) `{P:dup_name}` sits
+  under `Box` in the Scene Tree while original `Title` remains under `Main`, (b) `{P:dup_name}` stays
+  at the same global position as `Title` in the 2D viewport, and (c) `NODES_SUB` in
+  `/cua/bin/inspect demo_2d/main.tscn` reports `{P:dup_name}:Label` with `parent=Box`, exact
+  Keep-Global-Transform offsets `off=(0,100,200,130)` (matching `NODES_REF`), `eff_size=(200,30)`,
+  and `anchors=(0,0,0,0)` (judged by this semantic `NODES_SUB` geometry predicate, NOT whole-file
+  `MATCH`).
 - **Class Help half:** pressing `F1`, searching `{P:help_class}`, and opening its documentation page
   displays the `{P:help_class}` class reference with populated Description, Properties, and Methods
-  sections matching the reference.
+  section bodies matching the reference.
 
 Steps: launch both on `demo_2d`; select `Title`; press `Ctrl+D`, rename duplicate to `{P:dup_name}`,
 right-click -> `Reparent...` -> select `Box` with `Keep Global Transform` checked (screenshot Scene
-Tree); save (`Ctrl+S`); run `/cua/bin/inspect demo_2d/main.tscn`; press `F1`, search `{P:help_class}`,
-open its doc page (screenshot description and properties/methods).
+Tree + 2D viewport); save (`Ctrl+S`); run `/cua/bin/inspect demo_2d/main.tscn`; press `F1`, search
+`{P:help_class}`, open its doc page (screenshot populated Description, Properties, and Methods bodies).
 '''
 levels = [
-  "Neither half succeeds completely: Reparent half fails to persist `{P:dup_name}:Label(parent=Box)` with matching Keep-Global-Transform offsets in `NODES_SUB` AND F1 Class Reference fails to display `{P:help_class}` with Description/Properties/Methods.",
-  "Exactly one half succeeds completely (either the Reparent half including Keep-Global-Transform offsets in `NODES_SUB`, OR F1 Class Reference displaying `{P:help_class}` Description/Properties/Methods), but not both.",
-  "Both the Reparent half (`NODES_SUB` showing `{P:dup_name}:Label(parent=Box)` with matching Keep-Global-Transform offsets) and the F1 Class Help half for `{P:help_class}` match the reference.",
+  "Neither half succeeds completely: Reparent half fails any part of its predicate (dialog, hierarchy, unchanged viewport global position, or `NODES_SUB` `{P:dup_name}:Label` with `parent=Box`, exact offsets `off=(0,100,200,130)`, `eff_size=(200,30)`, and `anchors=(0,0,0,0)`) AND Class Help half fails to display `{P:help_class}` with populated Description, Properties, and Methods.",
+  "Exactly one half succeeds completely (either the complete Reparent half including dialog, hierarchy, unchanged global position, exact `NODES_SUB` offsets/size, and `anchors=(0,0,0,0)`, OR the complete F1 Class Help half for `{P:help_class}`), but not both.",
+  "Both the complete Reparent half and the complete F1 Class Help half for `{P:help_class}` match the reference.",
 ]

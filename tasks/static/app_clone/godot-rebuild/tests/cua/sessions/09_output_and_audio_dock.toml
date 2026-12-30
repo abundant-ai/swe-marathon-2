@@ -10,23 +10,28 @@ Opening `demo_2d`, adding an audio bus `{P:bus_name}` with a `Reverb` effect in 
 dock persists to `default_bus_layout.tres`, and opening the Output bottom dock displays the editor
 output panel matching the reference.
 
-This criterion evaluates two independent halves:
+This criterion evaluates two independent halves (check Output FIRST so Audio edits never alter Output
+message counts):
+- **Output half:** clicking the `Output` bottom dock button (use bottom-bar scroll arrows if needed)
+  and scrolling the Output log to the top displays the engine startup banner alongside filter and clear
+  controls matching the reference (ignore incidental port numbers, display-driver warnings, or
+  incidental info-counter differences).
 - **Audio half:** clicking the `Audio` bottom dock button (use bottom-bar scroll arrows if needed)
   shows the `Master` strip with volume slider, S/M/B buttons, and `Add Bus`; clicking `Add Bus`,
   renaming the new bus to `{P:bus_name}`, and adding an enabled `Reverb` effect (`Add Effect > Reverb`)
-  auto-persists `{P:bus_name}` and enabled `AudioEffectReverb` into `demo_2d/default_bus_layout.tres`,
-  verified via `BUS_LAYOUT_REF` / `BUS_LAYOUT_SUB` in `/cua/bin/inspect demo_2d/default_bus_layout.tres`.
-- **Output half:** clicking the `Output` bottom dock button (use bottom-bar scroll arrows if needed)
-  and scrolling the Output log to the top displays the engine startup banner alongside filter and clear
-  controls matching the reference (ignore incidental port numbers or display-driver warnings).
+  auto-persists `{P:bus_name}` and enabled `AudioEffectReverb` in the `[resource]` section of
+  `demo_2d/default_bus_layout.tres`, verified via `BUS_LAYOUT_SUB` showing
+  `1:{P:bus_name}[eff0:AudioEffectReverb(enabled=true)]` AND `BUS_LAYOUT_MATCH: True` in
+  `/cua/bin/inspect demo_2d/default_bus_layout.tres` (judge by `BUS_LAYOUT_SUB` and `BUS_LAYOUT_MATCH`,
+  not whole-file `MATCH`).
 
-Steps: launch both on `demo_2d`; open `Audio` bottom dock (screenshot `Master` controls); click
-`Add Bus`, rename new bus to `{P:bus_name}`, add `Reverb` via `Add Effect` (screenshot); wait briefly
-for autosave and run `/cua/bin/inspect demo_2d/default_bus_layout.tres`; open `Output` bottom dock,
-scroll Output log to top, and screenshot both.
+Steps: launch both on `demo_2d`; FIRST open `Output` bottom dock, scroll Output log to the top, and
+screenshot both; NEXT open `Audio` bottom dock (screenshot `Master` controls); click `Add Bus`, rename
+new bus to `{P:bus_name}`, add `Reverb` via `Add Effect` (screenshot); wait briefly for autosave and
+run `/cua/bin/inspect demo_2d/default_bus_layout.tres`.
 '''
 levels = [
-  "Neither half succeeds completely: Audio half is missing strip controls, `{P:bus_name}`, enabled `Reverb`, or persisted `default_bus_layout.tres` AND Output half fails to open or show startup log + filter/clear controls.",
-  "Exactly one half succeeds completely (either the complete Audio half including Master strip controls, `{P:bus_name}`, enabled `Reverb`, and persisted `default_bus_layout.tres`, OR the complete Output half with startup banner and filter/clear controls), but not both.",
-  "Both the complete Audio half (strip controls, `{P:bus_name}`, enabled `Reverb`, `/cua/bin/inspect demo_2d/default_bus_layout.tres`) and the complete Output half match the reference.",
+  "Neither half succeeds completely: Output half fails to open or show the startup banner + filter/clear controls AND Audio half is missing strip controls, `{P:bus_name}`, enabled `Reverb`, or `BUS_LAYOUT_MATCH: True` in `/cua/bin/inspect demo_2d/default_bus_layout.tres`.",
+  "Exactly one half succeeds completely (either the complete Output half with startup banner and filter/clear controls, OR the complete Audio half including Master strip controls, `{P:bus_name}`, enabled `Reverb`, and `BUS_LAYOUT_MATCH: True` in `default_bus_layout.tres`), but not both.",
+  "Both the complete Output half and the complete Audio half (strip controls, `{P:bus_name}`, enabled `Reverb`, `BUS_LAYOUT_MATCH: True` in `/cua/bin/inspect demo_2d/default_bus_layout.tres`) match the reference.",
 ]

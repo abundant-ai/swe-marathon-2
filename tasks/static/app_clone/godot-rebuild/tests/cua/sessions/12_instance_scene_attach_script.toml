@@ -1,0 +1,39 @@
+[cua]
+max_turns = 95
+
+[[criterion]]
+id = "instance_scene_and_attach_script"
+weight = 1.0
+type = "rubric"
+description = '''
+In `demo_2d`, instantiating a reusable child scene (`alt_scene.tscn`) under `Main` via Instantiate
+Child Scene (`Ctrl+Shift+A`), attaching a new GDScript (`res://title.gd`) to `Title` via Attach Script,
+saving (`Ctrl+S`), and reopening persists both the instanced PackedScene and the attached script.
+
+This criterion evaluates two independent halves:
+- **Instance Scene half:** selecting `Main`, triggering Instantiate Child Scene (`Ctrl+Shift+A` or the
+  chain-link icon in the Scene dock), choosing `alt_scene.tscn`, and saving (`Ctrl+S`) adds `AltMain`
+  as an instanced child scene under `Main` (rendering its blue `AltBanner` / `ALT-{P:title_text}` in
+  the 2D viewport), persists `AltMain:Instance(parent=.,instance=res://alt_scene.tscn)` in `NODES_SUB`
+  of `/cua/bin/inspect demo_2d/main.tscn`, and restores `AltMain` under `Main` after `/cua/bin/stop-all`
+  and relaunching `demo_2d`.
+- **Attach Script half:** selecting `Title`, triggering Attach Script (toolbar scroll-plus icon or
+  right-click > `Attach Script...`), keeping the default `res://title.gd` path inheriting `Label`,
+  creating the script, and saving (`Ctrl+S`) opens `title.gd` in the Script Editor showing
+  `extends Label`, persists `script=res://title.gd` on `Title:Label` in `NODES_SUB` of
+  `/cua/bin/inspect demo_2d/main.tscn`, writes a valid `extends Label` GDScript file verified via
+  `/cua/bin/inspect demo_2d/title.gd`, and restores the script icon on `Title` after reopening `demo_2d`.
+
+Steps: launch both on `demo_2d`; switch to `2D`, select `Main`, press `Ctrl+Shift+A` (or click
+Instantiate Child Scene), select `alt_scene.tscn`, and confirm (screenshot `AltMain` under `Main` and
+blue `AltBanner` in 2D); select `Title`, click Attach Script, confirm default `res://title.gd`
+(screenshot `title.gd` in Script Editor); save all (`Ctrl+S` on scene and script); run standalone
+`/cua/bin/inspect demo_2d/main.tscn` and `/cua/bin/inspect demo_2d/title.gd`; run `/cua/bin/stop-all`,
+relaunch both on `demo_2d`, wait briefly for `main.tscn` to restore, and screenshot the reopened Scene
+Tree showing both `AltMain` and the script icon on `Title`.
+'''
+levels = [
+  "Neither half succeeds completely: Instance Scene half fails to instantiate/persist/reopen `AltMain:Instance(parent=.,instance=res://alt_scene.tscn)` AND Attach Script half fails to create/attach/persist/reopen `res://title.gd` (`extends Label`) on `Title`.",
+  "Exactly one half succeeds completely (either the complete Instance Scene half including 2D render, `NODES_SUB` `instance=res://alt_scene.tscn`, and reopen persistence, OR the complete Attach Script half including `Attach Script` dialog, `extends Label` in `demo_2d/title.gd`, `NODES_SUB` `script=res://title.gd`, and reopen persistence), but not both.",
+  "Both the complete Instance Scene half (`AltMain` instanced from `res://alt_scene.tscn` + reopened) and the complete Attach Script half (`res://title.gd` created/attached on `Title` + reopened) match the reference.",
+]

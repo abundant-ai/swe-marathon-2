@@ -15,24 +15,27 @@ All of these must hold: (1) opening `demo_empty` presents the empty Scene Tree c
 (`2D Scene`, `3D Scene`, `User Interface`, `Other Node`) matching the reference; (2) creating a 2D
 root scene, adding a `Label` child named `{P:first_node}`, saving as `first_scene.tscn`, and setting
 it as the project's Main Scene persists both `demo_empty/first_scene.tscn` (`Node2D` root + `Label`
-child `{P:first_node}`) and `run/main_scene` resolving to `res://first_scene.tscn` (either literal
-path or a valid `uid://` matching `first_scene.tscn`'s header UID), verified via
-`/cua/bin/inspect demo_empty/first_scene.tscn` and `MAIN_SCENE_RESOLVED_REF`/`MAIN_SCENE_RESOLVED_SUB`
+child `{P:first_node}` parsed in `NODES_SUB`) and `run/main_scene` resolving to a loadable
+`res://first_scene.tscn` (either literal path or a valid `uid://` matching `first_scene.tscn`'s header
+UID), verified via `MAIN_SCENE_RESOLVED_SUB: res://first_scene.tscn` AND `MAIN_SCENE_LOADABLE_SUB: True`
 in `/cua/bin/inspect demo_empty/project.godot`; (3) stopping and relaunching both editors on
-`demo_empty` reopens `first_scene.tscn` with `{P:first_node}` visible in the Scene Tree, and pressing
-`F5` launches the project cleanly.
+`demo_empty` (note: launcher return indicates window readiness only — wait briefly for the restored
+`first_scene.tscn` tab and `{P:first_node}` child to finish loading) reopens `first_scene.tscn` with
+`{P:first_node}` visible in the Scene Tree, and closing the `first_scene.tscn` tab then pressing `F5`
+launches the project cleanly showing `Node2D > {P:first_node}` in the Remote scene tree.
 
 Steps: launch both on `demo_empty` (screenshot empty scene dock); click `2D Scene`; add a `Label`
 child renamed `{P:first_node}`; save with `Ctrl+S` as `first_scene.tscn`; set `first_scene.tscn` as
 Main Scene; run `/cua/bin/inspect demo_empty/first_scene.tscn` and
 `/cua/bin/inspect demo_empty/project.godot`; run `/cua/bin/stop-all`, relaunch both on `demo_empty`,
-screenshot the reopened Scene Tree showing `{P:first_node}`; close the `first_scene.tscn` editor tab
-so no scene tab is active (distinguishing `F5` Play Project from `F6` Play Current Scene), press `F5`,
-and screenshot the running game + Remote scene tree showing `Node2D > {P:first_node}` (capture one
-running side at a time if game windows overlap).
+wait briefly for `first_scene.tscn` to finish restoring, and screenshot the reopened Scene Tree showing
+`{P:first_node}`; close the `first_scene.tscn` editor tab so no scene tab is active (distinguishing
+`F5` Play Project from `F6` Play Current Scene), press `F5`, move the game window aside if it covers
+the Scene dock, click `Remote` and expand `Node2D`, and screenshot the running game + Remote tree
+showing `Node2D > {P:first_node}` (run one side at a time if game windows overlap).
 '''
 levels = [
-  "Empty project fails to open with scene creation choices, OR `NODES_SUB` in `/cua/bin/inspect demo_empty/first_scene.tscn` does not persist `Node2D` + `{P:first_node}:Label`.",
-  "Empty project opens and `first_scene.tscn` persists `Node2D` + `{P:first_node}:Label`, but `MAIN_SCENE_RESOLVED_SUB` fails to resolve to `res://first_scene.tscn`, reopening fails to restore `{P:first_node}`, OR pressing `F5` with the tab closed fails to launch `first_scene.tscn`.",
-  "Empty project startup, `first_scene.tscn` persistence, `MAIN_SCENE_RESOLVED_SUB: res://first_scene.tscn` in `project.godot`, reopened Scene Tree with `{P:first_node}`, and `F5` project launch with the scene tab closed all match the reference.",
+  "Empty project fails to open with scene creation choices, OR `NODES_SUB` in `/cua/bin/inspect demo_empty/first_scene.tscn` does not persist a parsed `Node2D` root and `{P:first_node}:Label` child.",
+  "Empty project opens and `first_scene.tscn` persists `Node2D` + `{P:first_node}:Label`, but `MAIN_SCENE_RESOLVED_SUB` is not `res://first_scene.tscn`, `MAIN_SCENE_LOADABLE_SUB` is not `True`, reopening fails to restore `{P:first_node}`, OR pressing `F5` with the tab closed fails to launch `first_scene.tscn` and show `Node2D > {P:first_node}` in the Remote tree.",
+  "Empty project startup, `first_scene.tscn` persistence, `MAIN_SCENE_RESOLVED_SUB: res://first_scene.tscn` with `MAIN_SCENE_LOADABLE_SUB: True` in `project.godot`, reopened Scene Tree with `{P:first_node}`, and `F5` project launch with the scene tab closed showing `Node2D > {P:first_node}` in Remote all match the reference.",
 ]
