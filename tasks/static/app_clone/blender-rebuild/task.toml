@@ -1,0 +1,67 @@
+schema_version = "1.4"
+artifacts = ["/app/rebuild"]
+
+[task]
+name = "abundant/swe-m2_software-engineering_blender-rebuild"
+description = "Rebuild Blender 4.3.2 (CLI, .blend datablock I/O, embedded bpy Python API, BMesh and modifiers, Geometry/Shader/Compositor nodes, animation and physics, Cycles CPU/Workbench/EEVEE Next rendering, VSE, 3D/media I/O, and OpenGL GUI) clean-room from its observable behaviour; graded live against hardened gold across 23 deterministic case families and a 16-session side-by-side CUA GUI rubric."
+authors = [{ name = "Adnan El Assadi", email = "adnanelassadi@cmail.carleton.ca" }]
+
+[metadata]
+reward_type = "continuous"
+
+[metadata.task_rating]
+schema_version = 1
+status = "rated"
+scale_max = 5
+stage = "trial-backed"
+rated_at = "2026-12-20T21:28:40Z"
+source_ref = "adnan/blender-rebuild@f008a8f8+dirty (Oddish v11 a88e10cd)"
+harbor_report = "experiment/harbor-check/2026-12-20__16-23-06/check-blender-rebuild__Fq6tPTk/artifacts/check-result.json"
+rubric_sha256 = "5fcba0cf139695f1ed5390085b37ed71d64023ea2ae6c44d340dea7e7e31db70"
+
+[metadata.task_rating.scores]
+novelty = 4
+verifiability = 5
+realism = 4
+difficulty = 5
+initial_feasibility = 5
+
+[metadata.task_rating.confidence]
+novelty = "high"
+verifiability = "high"
+realism = "high"
+difficulty = "high"
+initial_feasibility = "high"
+
+[agent]
+timeout_sec = 43200
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 7200
+cpus = 8
+memory_mb = 32768
+storage_mb = 61440
+gpus = 0
+workdir = "/app"
+
+[verifier]
+environment_mode = "separate"
+network_mode = "allowlist"
+allowed_hosts = ["api.anthropic.com"]
+timeout_sec = 28800
+user = "root"
+
+[verifier.environment]
+network_mode = "allowlist"
+allowed_hosts = ["api.anthropic.com"]
+build_timeout_sec = 7200
+cpus = 8
+memory_mb = 32768
+storage_mb = 61440
+gpus = 0
+workdir = "/app"
+
+[verifier.env]
+BLENDER_CUA_API_KEY = "${ANTHROPIC_API_KEY}"

@@ -1,0 +1,33 @@
+[cua]
+max_turns = 120
+
+[[criterion]]
+id = "animation_timeline_scrub"
+weight = 1.0
+type = "rubric"
+description = '''
+Scrubbing the Timeline on anim.blend moves the keyframed Cube identically to the reference.
+
+All of these must hold on anim.blend: (1) Timeline shows keyframe markers at frames 1 and 24 with
+the Cube at (0, 0, 0) on frame 1; (2) changing the current frame in the Timeline to {anim_mid_frame}
+moves the Cube along X and Z in the 3D Viewport and updates the N-sidebar Location fields to the
+same interpolated coordinates as the reference; (3) jumping to frame 24 places the Cube at
+X={anim_end_x}, Z=1.0 matching the reference.
+
+Steps, the same in both programs: start both on `anim.blend`; select Cube and press N to open
+Transform sidebar; screenshot frame 1; set Timeline frame to {anim_mid_frame} (screenshot both);
+set frame to 24 (screenshot both).
+'''
+levels = [
+  '''
+No higher level applies: animation does not evaluate on frame change, or Cube position differs
+materially from the reference.
+''',
+  '''
+Only this case: frame 1 and frame 24 endpoints match, but intermediate frame {anim_mid_frame}
+interpolation differs slightly.
+''',
+  '''
+Every condition holds for the submission and matches the reference.
+''',
+]

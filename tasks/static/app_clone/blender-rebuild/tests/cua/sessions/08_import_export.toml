@@ -1,0 +1,33 @@
+[cua]
+max_turns = 120
+
+[[criterion]]
+id = "import_export_obj_gui"
+weight = 1.0
+type = "rubric"
+description = '''
+Importing part.obj and exporting out.obj through the File > Import / File > Export dialogs.
+
+All of these must hold: (1) starting Blender on the default scene, selecting File > Import >
+Wavefront (.obj) and importing `part.obj` adds the Cone and Icosphere meshes visibly in the 3D
+Viewport and Outliner matching the reference; (2) selecting File > Export > Wavefront (.obj) and
+saving `out.obj` produces a valid OBJ file with matching vertex (`v`), face (`f`), triangle counts
+and 3D bounding box verified via `/cua/bin/inspect obj /cua/sub/out.obj /cua/ref/out.obj`.
+
+Steps, the same in both programs: start both with no file argument; File > Import > Wavefront (.obj)
+on `part.obj` (screenshot both); File > Export > Wavefront (.obj) to `out.obj`; run
+`/cua/bin/inspect obj /cua/sub/out.obj /cua/ref/out.obj`.
+'''
+levels = [
+  '''
+No higher level applies: OBJ import dialog or mesh display fails, or exported `out.obj` is missing
+or differs substantially in geometry.
+''',
+  '''
+Only this case: import displays the meshes cleanly in the viewport, but the exported OBJ file has
+a minor count or formatting discrepancy.
+''',
+  '''
+Every condition holds for the submission and matches the reference.
+''',
+]

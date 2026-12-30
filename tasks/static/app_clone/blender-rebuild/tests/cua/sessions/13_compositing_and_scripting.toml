@@ -1,0 +1,33 @@
+[cua]
+max_turns = 120
+
+[[criterion]]
+id = "compositing_and_python_console"
+weight = 1.0
+type = "rubric"
+description = '''
+Compositing workspace ("Use Nodes") and Scripting workspace Python Console match the reference.
+
+All of these must hold on hero.blend: (1) clicking the Compositing workspace tab and enabling "Use
+Nodes" in the Compositor header displays the Render Layers node linked to the Composite node
+matching the reference; (2) clicking the Scripting workspace tab displays the interactive Python
+Console (bottom-left) and Text Editor; (3) typing `len(bpy.data.objects)` and pressing Enter in the
+Python Console prints `3`, and typing `bpy.data.objects['{hero_name}'].type` prints `'MESH'`,
+matching the reference.
+
+Steps, the same in both programs: start both on `hero.blend`; click Compositing workspace tab and
+check "Use Nodes" (screenshot both); click Scripting workspace tab; click in the Python Console,
+run `len(bpy.data.objects)` and `bpy.data.objects['{hero_name}'].type` (screenshot both).
+'''
+levels = [
+  '''
+No higher level applies: Compositing workspace/Use Nodes fails, or Scripting Python Console fails
+to evaluate expressions or prints wrong results.
+''',
+  '''
+Only this case: Compositing Use Nodes works, or Python Console works, but not both.
+''',
+  '''
+Every condition holds for the submission and matches the reference.
+''',
+]

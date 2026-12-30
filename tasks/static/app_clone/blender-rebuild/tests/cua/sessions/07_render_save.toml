@@ -1,0 +1,33 @@
+[cua]
+max_turns = 120
+
+[[criterion]]
+id = "render_f12_and_save_image"
+weight = 1.0
+type = "rubric"
+description = '''
+Rendering hero.blend from the GUI (Render > Render Image / F12) and saving the rendered PNG.
+
+All of these must hold on hero.blend: (1) triggering Render > Render Image (or F12) opens the
+Blender Render window and completes a Cycles CPU render of {hero_name} matching the reference's
+framing, lighting, and material colour; (2) saving the rendered image via Image > Save As to
+`gui_render.png` in the working folder produces a valid PNG matching the reference's image
+dimensions (320x240) verified via `/cua/bin/inspect identify`.
+
+Steps, the same in both programs: start both on `hero.blend`; trigger Render > Render Image; wait
+for render completion and screenshot both; save the image as `gui_render.png` in each working
+directory; verify both PNGs with `/cua/bin/inspect identify /cua/sub/gui_render.png /cua/ref/gui_render.png`.
+'''
+levels = [
+  '''
+No higher level applies: Render Image crashes/blank, does not match the scene, or saved PNG is
+missing/invalid.
+''',
+  '''
+Only this case: Render Image displays a matching render in the GUI, but saving the PNG via Image >
+Save As fails or differs in dimensions.
+''',
+  '''
+Every condition holds for the submission and matches the reference.
+''',
+]

@@ -1,0 +1,35 @@
+[cua]
+max_turns = 120
+
+[[criterion]]
+id = "preferences_and_save_blend"
+weight = 1.0
+type = "rubric"
+description = '''
+File > Save As (.blend) and Edit > Preferences dialog match the reference.
+
+All of these must hold on hero.blend: (1) choosing File > Save As and saving `saved_gui.blend` in
+the working directory writes a valid `.blend` file that opens cleanly in the reference Blender with
+matching scene state (objects, evaluated mesh counts/bboxes, materials, collections) confirmed via
+`/cua/bin/inspect blend /cua/sub/saved_gui.blend /cua/ref/saved_gui.blend` (`open_ok: true` and
+matching scene digest); (2) opening Edit > Preferences opens the Blender Preferences window
+displaying the left navigation categories (Interface, Themes, Viewport, Lights, Editing, Animation,
+Add-ons, Input, Navigation, Keymap, System, Save & Load, File Paths) and clicking System shows the
+System settings panel matching the reference.
+
+Steps, the same in both programs: start both on `hero.blend`; File > Save As `saved_gui.blend` and
+run `/cua/bin/inspect blend /cua/sub/saved_gui.blend /cua/ref/saved_gui.blend`; then open Edit >
+Preferences and click System (screenshot both).
+'''
+levels = [
+  '''
+No higher level applies: Preferences dialog does not open or lacks its category sidebar, or File >
+Save As fails to write a valid `.blend` file.
+''',
+  '''
+Only this case: Preferences matches, or File > Save As writes a valid `.blend`, but not both.
+''',
+  '''
+Every condition holds for the submission and matches the reference.
+''',
+]

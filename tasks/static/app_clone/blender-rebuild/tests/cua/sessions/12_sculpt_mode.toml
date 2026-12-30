@@ -1,0 +1,35 @@
+[cua]
+max_turns = 120
+
+[[criterion]]
+id = "sculpt_mode_and_mask_operations"
+weight = 1.0
+type = "rubric"
+description = '''
+Entering Sculpt Mode on {hero_name} displays the Sculpt UI and applies Sculpt Mask operations.
+
+All of these must hold on hero.blend: (1) selecting {hero_name} and switching to the Sculpting
+workspace (or Mode dropdown > Sculpt Mode) activates Sculpt Mode, displaying the Sculpt Mode header
+with Symmetry X/Y/Z toggles, Dyntopo, Remesh, and Options, the Sculpt toolbar, and matcap viewport
+shading on {hero_name} matching the reference; (2) running Mask > Invert Mask (from the Sculpt Mode
+3D Viewport header Mask menu) darkens the entire {hero_name} surface with the Sculpt mask overlay in
+both programs matching the reference; (3) running Mask > Clear Mask removes the mask overlay and
+restores the unmasked shaded {hero_name} mesh matching the reference.
+
+Steps, the same in both programs: start both on `hero.blend`; select {hero_name}; switch to the
+Sculpting workspace / Sculpt Mode (screenshot both); click Mask > Invert Mask in the viewport header
+(screenshot both); click Mask > Clear Mask in the viewport header (screenshot both).
+'''
+levels = [
+  '''
+No higher level applies: Sculpt Mode does not activate, Sculpt controls are missing, or Mask > Invert
+Mask / Clear Mask fails to darken and restore the mesh surface.
+''',
+  '''
+Only this case: Sculpt Mode UI matches, or Mask Invert/Clear works, but there is a minor visual or
+header discrepancy.
+''',
+  '''
+Every condition holds for the submission and matches the reference.
+''',
+]

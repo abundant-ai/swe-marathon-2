@@ -1,0 +1,31 @@
+[cua]
+max_turns = 120
+
+[[criterion]]
+id = "viewport_sidebar_and_shading"
+weight = 1.0
+type = "rubric"
+description = '''
+3D Viewport Sidebar (N), Toolbar (T), and shading modes match the reference.
+
+All of these must hold on hero.blend: (1) pressing N with the pointer in the 3D Viewport toggles
+the right Sidebar showing Item > Transform (Location, Rotation, Scale, Dimensions) with the same
+numeric values for {hero_name} as the reference; (2) switching viewport shading to Wireframe (Z ->
+Wireframe or header wireframe button) draws the torus wireframe in both; (3) switching back to Solid
+restores shaded drawing.
+
+Steps, the same in both programs: start both on `hero.blend`; click {hero_name} in the viewport;
+press N and screenshot both; switch to Wireframe shading and screenshot both; switch back to Solid
+and screenshot both.
+'''
+levels = [
+  '''
+No higher level applies: Sidebar does not open, Transform values differ, or Wireframe shading fails.
+''',
+  '''
+Only this case: Sidebar opens with matching Transform values, or Wireframe matches, but not both.
+''',
+  '''
+Every condition holds for the submission and matches the reference.
+''',
+]

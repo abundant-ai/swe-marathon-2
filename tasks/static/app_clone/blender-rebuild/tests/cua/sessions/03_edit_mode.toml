@@ -1,0 +1,36 @@
+[cua]
+max_turns = 120
+
+[[criterion]]
+id = "edit_mode_and_mesh_subdivide"
+weight = 1.0
+type = "rubric"
+description = '''
+Edit Mode entry, mesh selection, and Subdivide match the reference.
+
+All of these must hold on hero.blend: (1) selecting {hero_name} and pressing Tab enters Edit Mode,
+updating the viewport header to "Edit Mode", showing Vertex/Edge/Face select toggles and Edit Mode
+left toolbar icons, and highlighting mesh vertices/edges in orange; (2) pressing A selects all and
+Edge > Subdivide (or context menu Subdivide) increases the mesh subdivision visibly in the viewport
+just like the reference (ignore transient Adjust Last Operation / redo popups if dismissed by focus
+clicks); (3) returning to Object Mode (via the Mode dropdown > Object Mode or pressing Tab) restores
+Object Mode with the shaded torus matching the reference (ignore intermediate selection/wireframe
+highlight changes caused by refocus clicks before leaving Edit Mode).
+
+Steps, the same in both programs: start both on `hero.blend`; select {hero_name}; enter Edit Mode
+via Tab or Mode dropdown (screenshot both); select all (A) and run Edge > Subdivide (screenshot
+both); return to Object Mode via Mode dropdown > Object Mode (screenshot both).
+'''
+levels = [
+  '''
+No higher level applies: Edit Mode does not activate, vertices/edges are not drawn, or Subdivide
+fails to modify the mesh.
+''',
+  '''
+Only this case: Edit Mode activates and draws correctly, but Subdivide or return to Object Mode
+has a minor visual discrepancy.
+''',
+  '''
+Every condition holds for the submission and matches the reference.
+''',
+]

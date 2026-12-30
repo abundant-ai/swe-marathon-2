@@ -1,0 +1,33 @@
+[cua]
+max_turns = 120
+
+[[criterion]]
+id = "modifiers_panel"
+weight = 1.0
+type = "rubric"
+description = '''
+Adding and configuring a Subdivision Surface and Bevel modifier via the Properties panel.
+
+All of these must hold on hero.blend: (1) opening the Modifiers tab (wrench icon) in the Properties
+editor and clicking Add Modifier > Generate > Subdivision Surface adds a Subdivision modifier panel
+and visibly smooths {hero_name} in the 3D Viewport; (2) adding a Bevel modifier and setting Amount
+to {bevel_width} and Segments to {bevel_segments} updates both the Properties UI fields and the
+viewport geometry to match the reference.
+
+Steps, the same in both programs: start both on `hero.blend`; select {hero_name}; open the Modifiers
+tab; add Subdivision Surface (screenshot both); add Bevel, set Amount={bevel_width} and
+Segments={bevel_segments} (screenshot both).
+'''
+levels = [
+  '''
+No higher level applies: Modifiers tab or Add Modifier menu is missing, or modifiers do not alter
+viewport geometry.
+''',
+  '''
+Only this case: one modifier works and matches while the second modifier's controls or viewport
+effect differs.
+''',
+  '''
+Every condition holds for the submission and matches the reference.
+''',
+]

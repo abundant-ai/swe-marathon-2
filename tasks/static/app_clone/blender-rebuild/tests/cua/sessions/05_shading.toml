@@ -1,0 +1,35 @@
+[cua]
+max_turns = 120
+
+[[criterion]]
+id = "shading_workspace_and_nodes"
+weight = 1.0
+type = "rubric"
+description = '''
+Shading workspace and Shader Editor display HeroMat's Principled BSDF graph matching the reference.
+
+All of these must hold on hero.blend: (1) switching to the Shading workspace (by clicking the
+Shading tab in the top bar—scrolling the tab bar if needed—or pressing Ctrl+PageDown to reach
+Shading) opens the split layout with a 3D Viewport (top) and Shader Editor (bottom); (2) with
+{hero_name} selected, the Shader Editor displays the Principled BSDF node linked to the Material
+Output node with Metallic 0.600 and Roughness 0.300 matching the reference (ignore node
+selection-outline highlight differences).
+
+Steps, the same in both programs: start both on `hero.blend`; select {hero_name}; switch to the
+Shading workspace (click the Shading tab, or use Ctrl+PageDown if the tab bar is clipped) and wait
+~12–15 seconds for software OpenGL (`llvmpipe`) Material Preview shader compilation to finish before
+taking the screenshot of both.
+'''
+levels = [
+  '''
+No higher level applies: Shading workspace does not open, Shader Editor is blank/missing, or the
+Principled BSDF -> Material Output graph does not match.
+''',
+  '''
+Only this case: Shading workspace opens and shows the Principled BSDF node, but node layout or
+socket values have a minor mismatch.
+''',
+  '''
+Every condition holds for the submission and matches the reference.
+''',
+]

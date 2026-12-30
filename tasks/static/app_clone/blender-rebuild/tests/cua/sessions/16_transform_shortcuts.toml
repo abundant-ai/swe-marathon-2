@@ -1,0 +1,33 @@
+[cua]
+max_turns = 120
+
+[[criterion]]
+id = "interactive_transform_shortcuts"
+weight = 1.0
+type = "rubric"
+description = '''
+Interactive keyboard transforms (G X {move_x}, R Z {rot_z}) update viewport pose and Transform UI.
+
+All of these must hold on hero.blend: (1) with {hero_name} selected and the N-sidebar Item >
+Transform panel visible, pressing G, then X, typing `{move_x}`, and pressing Enter moves {hero_name}
+along +X in the 3D Viewport and updates Location X to `{move_x} m` matching the reference; (2) next
+pressing R, then Z, typing `{rot_z}`, and pressing Enter rotates {hero_name} around Z and updates
+Rotation Z to `{rot_z}°` matching the reference (ignore transient Adjust Last Operation popups if
+dismissed).
+
+Steps, the same in both programs: start both on `hero.blend`; select {hero_name} and press N to open
+Transform sidebar; with pointer in the 3D Viewport run G -> X -> `{move_x}` -> Enter (screenshot
+both); run R -> Z -> `{rot_z}` -> Enter (screenshot both).
+'''
+levels = [
+  '''
+No higher level applies: G/X translate or R/Z rotate fails to move/rotate {hero_name} or Transform
+sidebar values do not match `{move_x}` / `{rot_z}`.
+''',
+  '''
+Only this case: one of G/X translate or R/Z rotate matches while the other has a minor discrepancy.
+''',
+  '''
+Every condition holds for the submission and matches the reference.
+''',
+]

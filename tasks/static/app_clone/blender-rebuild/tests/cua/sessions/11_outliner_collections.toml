@@ -1,0 +1,33 @@
+[cua]
+max_turns = 120
+
+[[criterion]]
+id = "outliner_collections_and_visibility"
+weight = 1.0
+type = "rubric"
+description = '''
+Outliner visibility toggles and new Collection creation match the reference.
+
+All of these must hold on hero.blend: (1) clicking the eye (Hide in Viewport) icon next to
+{hero_name} in the Outliner hides {hero_name} from the 3D Viewport while keeping Camera and Light
+visible, matching the reference; (2) clicking the eye icon again restores {hero_name} in the 3D
+Viewport; (3) clicking the "New Collection" button in the Outliner header (or right-click Scene
+Collection > New Collection) adds a new collection entry in the Outliner hierarchy matching the
+reference.
+
+Steps, the same in both programs: start both on `hero.blend`; click the eye icon beside {hero_name}
+in the Outliner (screenshot both); click the eye icon again to unhide (screenshot both); create a
+new collection in the Outliner (screenshot both).
+'''
+levels = [
+  '''
+No higher level applies: Outliner visibility toggle fails to hide/show {hero_name} in the viewport,
+or creating a new collection fails.
+''',
+  '''
+Only this case: visibility toggling works, or creating a new collection works, but not both.
+''',
+  '''
+Every condition holds for the submission and matches the reference.
+''',
+]

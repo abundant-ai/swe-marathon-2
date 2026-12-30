@@ -1,0 +1,34 @@
+[cua]
+max_turns = 120
+
+[[criterion]]
+id = "geometry_nodes_workspace_and_edit"
+weight = 1.0
+type = "rubric"
+description = '''
+Geometry Nodes workspace creates a node tree on {hero_name} and updates the 3D Viewport live.
+
+All of these must hold on hero.blend: (1) clicking the Geometry Nodes workspace tab opens the
+Geometry Nodes editor alongside the 3D Viewport and Spreadsheet matching the reference; (2) with
+{hero_name} selected, clicking "New" in the Geometry Nodes editor header creates a node group
+showing Group Input linked to Group Output; (3) inserting a Subdivide Mesh node (Add > Mesh >
+Operations > Subdivide Mesh) between Group Input and Group Output visibly subdivides/smooths
+{hero_name} in the 3D Viewport and shows the connected node in the graph matching the reference.
+
+Steps, the same in both programs: start both on `hero.blend`; select {hero_name}; click Geometry
+Nodes workspace tab; click "New" in the Geometry Nodes editor (screenshot both); add and link a
+Subdivide Mesh node between Group Input and Group Output (screenshot both).
+'''
+levels = [
+  '''
+No higher level applies: Geometry Nodes workspace does not open, creating a node tree fails, or
+inserting Subdivide Mesh does not update the viewport mesh.
+''',
+  '''
+Only this case: Geometry Nodes workspace opens and creates Group Input -> Group Output, but
+inserting or evaluating the Subdivide Mesh node has a minor visual or layout discrepancy.
+''',
+  '''
+Every condition holds for the submission and matches the reference.
+''',
+]
