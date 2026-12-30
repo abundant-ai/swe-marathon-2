@@ -95,12 +95,59 @@ func _dump_mesh(m: Mesh) -> String:
 				umin.x = minf(umin.x, u.x); umin.y = minf(umin.y, u.y)
 				umax.x = maxf(umax.x, u.x); umax.y = maxf(umax.y, u.y)
 				usum += u
-			uv_s = "uv=%d:%s..%s:%s" % [uvs.size(), str(umin.snapped(Vector2(0.02, 0.02))), str(umax.snapped(Vector2(0.02, 0.02))), str((usum / float(uvs.size())).snapped(Vector2(0.02, 0.02)))]
+			var vcent := Vector3.ZERO
+			if vcnt > 0:
+				for v in verts:
+					vcent += v
+				vcent /= float(vcnt)
+			var uv_area := 0.0
+			var ux_mom := Vector3.ZERO
+			var uy_mom := Vector3.ZERO
+			var un_mom := Vector3.ZERO
+			var pair_n = mini(vcnt, uvs.size())
+			if pair_n > 0:
+				for k in range(pair_n):
+					var dv: Vector3 = verts[k] - vcent
+					var uk: Vector2 = uvs[k]
+					ux_mom += dv * uk.x
+					uy_mom += dv * uk.y
+					if k < norms.size():
+						un_mom += dv.cross(norms[k]) * uk.x
+				ux_mom /= float(pair_n)
+				uy_mom /= float(pair_n)
+				un_mom /= float(pair_n)
+			if icnt >= 3 and uvs.size() >= vcnt:
+				for t in range(0, icnt - 2, 3):
+					var uv0: Vector2 = uvs[idxs[t]]
+					var uv1: Vector2 = uvs[idxs[t + 1]]
+					var uv2: Vector2 = uvs[idxs[t + 2]]
+					var d1: Vector2 = uv1 - uv0
+					var d2: Vector2 = uv2 - uv0
+					uv_area += 0.5 * (d1.x * d2.y - d1.y * d2.x)
+			elif pair_n >= 3:
+				for t in range(0, pair_n - 2, 3):
+					var uv0: Vector2 = uvs[t]
+					var uv1: Vector2 = uvs[t + 1]
+					var uv2: Vector2 = uvs[t + 2]
+					var d1: Vector2 = uv1 - uv0
+					var d2: Vector2 = uv2 - uv0
+					uv_area += 0.5 * (d1.x * d2.y - d1.y * d2.x)
+			uv_s = "uv=%d:%s..%s:%s:a=%.3f:ux=%s:uy=%s:un=%s" % [
+				uvs.size(),
+				str(umin.snapped(Vector2(0.02, 0.02))),
+				str(umax.snapped(Vector2(0.02, 0.02))),
+				str((usum / float(uvs.size())).snapped(Vector2(0.02, 0.02))),
+				uv_area,
+				str(ux_mom.snapped(Vector3(0.02, 0.02, 0.02))),
+				str(uy_mom.snapped(Vector3(0.02, 0.02, 0.02))),
+				str(un_mom.snapped(Vector3(0.02, 0.02, 0.02))),
+			]
 		var smat = m.surface_get_material(i)
-		var mat_s = "mat=(1.00,1.00,1.00,1.00,r=1.00,m=0.00)"
+		var mat_s = "mat=(1.00,1.00,1.00,1.00,r=1.00,m=0.00,atex=null)"
 		if smat is BaseMaterial3D:
 			var ac: Color = smat.albedo_color
-			mat_s = "mat=(%.2f,%.2f,%.2f,%.2f,r=%.2f,m=%.2f)" % [ac.r, ac.g, ac.b, ac.a, smat.roughness, smat.metallic]
+			var atex_s = _dump_tex(smat.albedo_texture) if smat.albedo_texture != null else "null"
+			mat_s = "mat=(%.2f,%.2f,%.2f,%.2f,r=%.2f,m=%.2f,atex=%s)" % [ac.r, ac.g, ac.b, ac.a, smat.roughness, smat.metallic, atex_s]
 		elif smat != null:
 			mat_s = "mat=%s" % smat.get_class()
 		sinfo.append("%d:%d:vol=%.3f:n=%s:%s:%s:%s" % [vcnt, icnt, svol, str(nsum.snapped(Vector3(0.01, 0.01, 0.01))), vn_s, uv_s, mat_s])
@@ -240,6 +287,16 @@ func _dump_node(n: Node, depth: int) -> void:
 		parts.append("mesh=[%s]" % _dump_mesh(n.mesh))
 		if n.material_override is Resource:
 			parts.append("mat=[%s]" % _dump_res_brief(n.material_override))
+	if n is Camera3D:
+		parts.append("cam=(proj=%d,fov=%.1f,near=%.3f,far=%.1f)" % [n.projection, n.fov, n.near, n.far])
+	if n is Light3D:
+		var lc: Color = n.light_color
+		var lx := ""
+		if n is OmniLight3D:
+			lx = ",range=%.1f" % n.omni_range
+		elif n is SpotLight3D:
+			lx = ",range=%.1f,angle=%.1f" % [n.spot_range, n.spot_angle]
+		parts.append("light=(e=%.2f,c=(%.2f,%.2f,%.2f)%s)" % [n.light_energy, lc.r, lc.g, lc.b, lx])
 	if n is AnimationPlayer:
 		var names = Array(n.get_animation_list())
 		names.sort()
@@ -543,7 +600,7 @@ def _file_sha256(path: Path) -> str | None:
 
 
 def _validate_glb_container(path: Path) -> bool:
-    """Validate GLB v2 binary container header, total length, and 4-byte aligned JSON/BIN chunk framing."""
+    """Validate GLB v2 binary container header, strict UTF-8 JSON chunk + space padding, and chunk ordering."""
     import struct
 
     try:
@@ -557,6 +614,7 @@ def _validate_glb_container(path: Path) -> bool:
         return False
     off = 12
     chunk_idx = 0
+    seen_bin = False
     while off < total_len:
         if off + 8 > total_len:
             return False
@@ -564,8 +622,31 @@ def _validate_glb_container(path: Path) -> bool:
         off += 8
         if (clen % 4) != 0 or off + clen > total_len:
             return False
-        if chunk_idx == 0 and ctype != 0x4E4F534A:  # JSON
-            return False
+        chunk = raw[off : off + clen]
+        if chunk_idx == 0:
+            if ctype != 0x4E4F534A or clen == 0:  # JSON
+                return False
+            # GLB 2.0 spec: JSON chunk must be strict UTF-8 JSON padded ONLY with ASCII space (0x20), never NUL
+            if b"\x00" in chunk:
+                return False
+            try:
+                decoded = chunk.decode("utf-8", errors="strict")
+                parsed = json.loads(decoded)
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                return False
+            if not isinstance(parsed, dict):
+                return False
+            # Trailing padding after the closing '}' of the root JSON object must be 0x20 spaces only
+            rbrace = chunk.rfind(b"}")
+            if rbrace == -1 or any(b != 0x20 for b in chunk[rbrace + 1 :]):
+                return False
+        else:
+            if ctype == 0x4E4F534A:  # Duplicate JSON chunk forbidden
+                return False
+            if ctype == 0x004E4942:  # BIN chunk must be chunk 1 and appear at most once
+                if chunk_idx != 1 or seen_bin:
+                    return False
+                seen_bin = True
         off += clen
         chunk_idx += 1
     return chunk_idx >= 1 and off == total_len
@@ -857,23 +938,50 @@ def _collect_new_files(
                 marker.write_bytes(b"DELETED")
                 found[f"deleted://{rel}"] = marker
 
-    # Collect imported products referenced by *.import sidecars (dest_files=[...])
+    # Collect imported products referenced by *.import sidecars keyed by (sidecar, role_idx, ext)
+    # rather than raw cache filename, while still rejecting dangling paths and unreferenced outputs.
     if collect_import_products:
-        for rel, imp_path in list(found.items()):
+        referenced_names: set[str] = set()
+        for rel, imp_path in sorted(found.items()):
             if not rel.endswith(".import"):
                 continue
             try:
                 imp_txt = imp_path.read_text(errors="replace")
             except OSError:
                 continue
-            for res_uri in sorted(set(_DEST_FILE_RE.findall(imp_txt))):
+            seen_uris: list[str] = []
+            for res_uri in _DEST_FILE_RE.findall(imp_txt):
+                if res_uri not in seen_uris:
+                    seen_uris.append(res_uri)
+            for role_idx, res_uri in enumerate(seen_uris):
                 rel_prod = res_uri.removeprefix("res://")
                 prod_src = work / rel_prod
                 prod_name = Path(rel_prod).name
-                prod_key = f"import_product://{rel}:{prod_name}"
+                prod_ext = Path(rel_prod).suffix.lower()
+                referenced_names.add(prod_name)
+                prod_key = f"import_product://{rel}#{role_idx}{prod_ext}"
                 prod_dst = dest / ".godot" / "imported" / prod_name
                 if _copy_regular_nofollow(prod_src, prod_dst):
                     found[prod_key] = prod_dst
+                else:
+                    dangling_marker = dest / "_dangling_import_" / f"{rel.replace('/', '_')}_{role_idx}"
+                    dangling_marker.parent.mkdir(parents=True, exist_ok=True)
+                    dangling_marker.write_bytes(b"DANGLING")
+                    found[f"dangling_import://{rel}#{role_idx}{prod_ext}"] = dangling_marker
+        imported_dir = work / ".godot" / "imported"
+        if imported_dir.is_dir() and not imported_dir.is_symlink():
+            for item in sorted(imported_dir.iterdir()):
+                if item.is_symlink() or not item.is_file():
+                    continue
+                if item.name in referenced_names:
+                    continue
+                # Stock Godot writes internal .md5 reimport bookkeeping hashes for every imported source
+                if item.suffix.lower() == ".md5":
+                    continue
+                unref_marker = dest / "_unref_import_" / item.name
+                unref_marker.parent.mkdir(parents=True, exist_ok=True)
+                unref_marker.write_bytes(b"UNREFERENCED")
+                found[f"unreferenced_import://{item.name}"] = unref_marker
 
     if home is not None:
         userdata_root = home / ".local/share/godot/app_userdata"
@@ -1422,6 +1530,9 @@ def _run_gold_case(
                 pa = ra.files.get(rel)
                 pb = rb.files.get(rel)
                 if pa is None or pb is None:
+                    unstable += 1
+                    continue
+                if rel.startswith(("dangling_import://", "unreferenced_import://")):
                     unstable += 1
                     continue
                 if rel.startswith("deleted://"):

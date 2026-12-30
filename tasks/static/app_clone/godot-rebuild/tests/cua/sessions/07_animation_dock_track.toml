@@ -29,23 +29,26 @@ AFTER inserting the key and BEFORE `Ctrl+S` MUST report `EXACT_TO_SEED_SUB: True
 did NOT eagerly overwrite disk); then pressing `Ctrl+S` transitions post-save
 `/cua/bin/inspect demo_anim/anim_scene.tscn` to `SCENE_LOADABLE_SUB: True`, `EXACT_TO_SEED_SUB: False`,
 `ANIM_TARGET_LEN_EXACT_2_SUB: True` (exact double length `2.0` on `AnimRoot/AnimPlayer/{P:anim_name}`,
-zero tolerance, independent of `RESET`), AND `ANIM_TARGET_KEY_1_5_SUB: True` (proving `Mover:position`
-is enabled, resolves to `Mover`, has `type=value`, exact times `[0,1,1.5]`, and exact values
-`[(40,60),(280,60),(200,60)]`), and scrubbing to `1.0` then `1.5` after saving visibly moves `Mover`
-to the authored `(200, 60)` pose. (Verify reference also achieved `ANIM_TARGET_LEN_EXACT_2_REF: True`
-and `ANIM_TARGET_KEY_1_5_REF: True`; retry reference commit if needed rather than downgrading a correct
-submission.)
+zero tolerance, independent of `RESET`), AND `ANIM_TARGET_KEY_1_5_SUB: True` (proving `AnimPlayer` is
+active, there is a single enabled `Mover:position` track resolving to `Mover` with `type=value`, exact
+times `[0,1,1.5]`, exact values `[(40,60),(280,60),(200,60)]`, AND live playback sampling on a fresh
+stock instance moves `Mover` to `(280,60)` at `1.0` and `(200,60)` at `1.5`), and scrubbing to `1.0`
+then `1.5` after saving visibly moves `Mover` to the authored `(200, 60)` pose. (Verify reference also
+achieved `ANIM_TARGET_LEN_EXACT_2_REF: True` and `ANIM_TARGET_KEY_1_5_REF: True`; retry reference
+commit if needed rather than downgrading a correct submission.)
 
-Steps: launch both on `demo_anim` and wait for `anim_scene.tscn` to settle; switch both to `2D` and
-select `AnimPlayer` (screenshot Animation dock with `{P:anim_name}` and `0.0`/`1.0` keys, plus initial
-`0.0` pose with viewport origin visible); set timeline cursor to `0.5` without panning/zooming
-(screenshot `Mover` at midpoint pose); change animation length spinbox to `2.0` and press `Enter`
-(`Return`) to commit; set cursor spinbox to `1.5` and press `Enter`; select `Mover`, set Inspector
-`Position.x` to `200` (`Enter`), and click the key icon next to `Position` WITHOUT saving yet
-(screenshot 3 keys on `Mover:position`) and run pre-save `/cua/bin/inspect demo_anim/anim_scene.tscn`
-(confirming `EXACT_TO_SEED_SUB: True`); press `Ctrl+S` and run post-save
-`/cua/bin/inspect demo_anim/anim_scene.tscn`; scrub cursor to `1.0` then `1.5` (screenshot confirming
-altered pose at `1.5`).
+Steps (capture named, criterion-tagged screenshots so all required checkpoints survive judge sampling):
+launch both on `demo_anim` and wait for `anim_scene.tscn` to settle; switch both to `2D` and select
+`AnimPlayer` (named screenshot `cua07_dock_0` showing Animation dock with `{P:anim_name}`, `0.0`/`1.0`
+keys, and initial `0.0` pose with viewport origin visible); set timeline cursor to `0.5` without
+panning/zooming (named screenshot `cua07_scrub_05` showing `Mover` at midpoint pose); change animation
+length spinbox to `2.0` and press `Enter` (`Return`) to commit; set cursor spinbox to `1.5` and press
+`Enter`; select `Mover`, set Inspector `Position.x` to `200` (`Enter`), and click the key icon next to
+`Position` WITHOUT saving yet (named screenshot `cua07_keys_presave` showing 3 keys on `Mover:position`)
+and run pre-save `/cua/bin/inspect demo_anim/anim_scene.tscn` (confirming `EXACT_TO_SEED_SUB: True`);
+press `Ctrl+S` and run post-save `/cua/bin/inspect demo_anim/anim_scene.tscn`; scrub cursor to `1.0`
+then `1.5` (named screenshot `cua07_postsave_15` confirming altered pose at `1.5`). Treat any missing
+named checkpoint in the judge payload as incomplete evidence, not an app failure.
 '''
 levels = [
   "The Dock predicate fails (Animation dock fails to open, `{P:anim_name}` is missing, or `Mover:position` lacks keyframes at `0.0` and `1.0`), OR BOTH the Scrub predicate (reaching approximately the reference midpoint pose at `0.5` without pan/zoom) AND exact length `2` persistence on `AnimRoot/AnimPlayer/{P:anim_name}` (`SCENE_LOADABLE_SUB: True` and `ANIM_TARGET_LEN_EXACT_2_SUB: True`) fail.",

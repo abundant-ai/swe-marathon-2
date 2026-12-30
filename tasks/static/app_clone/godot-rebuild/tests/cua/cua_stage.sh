@@ -328,6 +328,7 @@ DISPLAY=:1 ANTHROPIC_API_KEY="${GODOT_CUA_API_KEY:-${ANTHROPIC_API_KEY:?API key 
   --block-pattern "^(?=[\\s\\S]*(/cua/sub|sub/))[\\s\\S]*(?<!/cua/bin/inspect )(?<![\\w/.-])($READERS)(?![\\w/.-])::refused: read files under /cua/sub with /cua/bin/inspect REL_PATH" \
   --judge-bash-output '^\s*/cua/bin/inspect[ \t]+[^;&|<>`$\n]+$' \
   --evidence-reruns 1 \
+  --unmeasured exclude --max-unmeasured-weight 0.2 \
   --explorer-model anthropic:claude-opus-5-5 --judge-model anthropic:claude-opus-5-5 \
   --timeout-s 900 --infra-retries 3 --rate-limit-backoff-s 180 --transient-backoff-s 30 \
   --trace-name swem2.godot-rebuild.test_accuracy.jugde.cua_rubric

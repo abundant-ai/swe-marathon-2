@@ -24,12 +24,15 @@ reference also achieved `EXACT_TO_TARGET_REF: True`; retry saving reference if `
 is `False`, and never downgrade a submission with `EXACT_TO_TARGET_SUB: True` due to an incomplete
 reference replay.)
 
-Steps: launch both on `demo_2d`; click `Script` (or press `Ctrl+F3`) and open `main.gd` (collapse the
-left script list sidebar if needed so full code lines are visible; screenshot); change ONLY the
-integer literal on `SCORE_VALUE` to `{P:script_val}` WITHOUT saving yet, screenshot (showing
+Steps (capture named, criterion-tagged screenshots interleaved with standalone inspects so no
+required checkpoint is dropped by judge sampling): launch both on `demo_2d`; click `Script` (or press
+`Ctrl+F3`) and open `main.gd` (collapse the left script list sidebar if needed so full code lines are
+visible; named screenshot `cua04_opened`); change ONLY the integer literal on `SCORE_VALUE` to
+`{P:script_val}` WITHOUT saving yet, take named screenshot `cua04_presave_edited` (showing
 `{P:script_val}` in the buffer), and run pre-save `/cua/bin/inspect demo_2d/main.gd` (confirming
-`EXACT_TO_SEED_SUB: True`); press `Ctrl+S`, screenshot, and run post-save
-`/cua/bin/inspect demo_2d/main.gd`.
+`EXACT_TO_SEED_SUB: True`); press `Ctrl+S`, take named screenshot `cua04_saved`, and run post-save
+`/cua/bin/inspect demo_2d/main.gd`. Treat any required named checkpoint missing from the judge payload
+as insufficient evidence rather than a proven editor failure.
 '''
 levels = [
   "Script editor fails to open `main.gd`, the edited literal `{P:script_val}` is not shown in the editor before `Ctrl+S`, OR post-save `/cua/bin/inspect demo_2d/main.gd` fails any of `EXACT_TO_SEED_SUB: False`, `EXACT_TO_TARGET_SUB: True`, or `GD_CONSTS_SUB: ['SCORE_VALUE={P:script_val}']`.",

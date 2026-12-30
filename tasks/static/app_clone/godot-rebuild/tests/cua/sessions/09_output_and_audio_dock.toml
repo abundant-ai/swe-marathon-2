@@ -28,10 +28,13 @@ alter Output message counts):
   variable-length bus strings; verify reference also achieved `BUS_TARGET_OK_REF: True` and retry
   reference if incomplete rather than downgrading a correct submission).
 
-Steps: launch both on `demo_2d`; FIRST open `Output` bottom dock, scroll Output log to the top, and
-screenshot both; NEXT open `Audio` bottom dock (screenshot `Master` controls); click `Add Bus`, rename
-new bus to `{P:bus_name}`, add `Reverb` via `Add Effect` (screenshot); wait briefly for autosave and
-run `/cua/bin/inspect demo_2d/default_bus_layout.tres`.
+Steps (capture named, criterion-tagged screenshots so all required checkpoints survive judge sampling):
+launch both on `demo_2d`; FIRST open `Output` bottom dock, scroll Output log to the top, and capture
+named screenshot `cua09_output`; NEXT open `Audio` bottom dock (named screenshot `cua09_audio_master`
+showing `Master` controls); click `Add Bus`, rename new bus to `{P:bus_name}`, add `Reverb` via
+`Add Effect` (named screenshot `cua09_audio_reverb`); wait briefly for autosave and run
+`/cua/bin/inspect demo_2d/default_bus_layout.tres`. Treat any missing named checkpoint in the judge
+payload as incomplete evidence, not an app failure.
 '''
 levels = [
   "Neither complete half succeeds (both the Output half and the Audio half fail one or more of their required checks).",

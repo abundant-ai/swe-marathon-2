@@ -27,27 +27,31 @@ This criterion evaluates two complete, independent halves (each attributed to it
   right-click > `Attach Script...`), keeping the default `res://title.gd` path inheriting `Label`, and
   creating the script opens `title.gd` in the Script Editor showing `extends Label` (note: stock writes
   `title.gd` on Create while leaving `main.tscn` dirty until `Ctrl+S`); IMMEDIATELY after Create and
-  BEFORE `Ctrl+S`, `/cua/bin/inspect demo_2d/main.tscn` confirms exact-path `Title` in
-  `TARGET_NODES_SUB` does NOT yet have `script=res://title.gd` on disk (while `title.gd` itself may
+  BEFORE `Ctrl+S`, `/cua/bin/inspect demo_2d/main.tscn` confirms exact-path `Title:Label` (`parent=.`)
+  exists in bounded `TARGET_NODES_SUB` with NO `script=` link on disk (while `title.gd` itself may
   already exist); pressing `Ctrl+S` persists `SCENE_LOADABLE_SUB: True` and `script=res://title.gd` on
   exact-path `Title:Label` (`parent=.`) in bounded `TARGET_NODES_SUB` of
   `/cua/bin/inspect demo_2d/main.tscn`, writes a syntactically valid outer `extends Label` GDScript
   file verified via `/cua/bin/inspect demo_2d/title.gd` reporting BOTH `SCRIPT_SYNTAX_OK_SUB: True`
-  (non-executing Godot `--check-only` with faithful project dependencies) AND `SCRIPT_BASE_SUB: Label`,
-  and restores the script icon on `Title` after reopening `demo_2d`.
+  (non-executing Godot `--check-only` with project global class cache and dependencies) AND
+  `SCRIPT_BASE_SUB: Label`, and restores the script icon on `Title` after reopening `demo_2d`.
 
-Steps: launch both on `demo_2d` and wait for `main.tscn` to settle; switch to `2D`, select `Main`,
-press `Ctrl+Shift+A` (or click Instantiate Child Scene), select `alt_scene.tscn`, and confirm
-(screenshot `AltMain` under `Main`, blue `AltBanner` above `Title`, and `ALT-{P:title_text}` below
-`Title`), then run post-instance/pre-save `/cua/bin/inspect demo_2d/main.tscn` (confirming
-`EXACT_TO_SEED_SUB: True`); NEXT select `Title`, click Attach Script, confirm default `res://title.gd`
-WITHOUT saving `main.tscn` yet (screenshot `title.gd` in Script Editor) and run post-create/pre-save
-`/cua/bin/inspect demo_2d/main.tscn` (confirming direct `Title` has no `script=` yet on disk); save
-scene (`Ctrl+S`); run standalone post-save `/cua/bin/inspect demo_2d/main.tscn` and
-`/cua/bin/inspect demo_2d/title.gd`; run `/cua/bin/stop-all`, relaunch both on `demo_2d`, wait for
-`main.tscn` and Scene Tree to restore, switch to `2D`, and screenshot BOTH the reopened Scene Tree
-(`AltMain` + script icon on `Title`) AND the 2D viewport showing the blue `AltBanner` and
-`ALT-{P:title_text}` visibly rendered.
+Steps (capture named, criterion-tagged screenshots so all required checkpoints survive judge sampling):
+launch both on `demo_2d` and wait for `main.tscn` to settle; switch to `2D`, select `Main`, press
+`Ctrl+Shift+A` (or click Instantiate Child Scene), select `alt_scene.tscn`, and confirm (named
+screenshot `cua12_instanced_presave` showing `AltMain` under `Main`, blue `AltBanner` above `Title`,
+and `ALT-{P:title_text}` below `Title`), then run post-instance/pre-save
+`/cua/bin/inspect demo_2d/main.tscn` (confirming `EXACT_TO_SEED_SUB: True`); NEXT select `Title`,
+click Attach Script, confirm default `res://title.gd` WITHOUT saving `main.tscn` yet (named screenshot
+`cua12_script_created` showing `title.gd` in Script Editor) and run post-create/pre-save
+`/cua/bin/inspect demo_2d/main.tscn` (confirming direct `Title:Label` exists and has NO `script=`
+attribute yet on disk); save scene (`Ctrl+S`); run standalone post-save
+`/cua/bin/inspect demo_2d/main.tscn` and `/cua/bin/inspect demo_2d/title.gd`; run `/cua/bin/stop-all`,
+relaunch both on `demo_2d`, wait for `main.tscn` and Scene Tree to restore, switch to `2D`, and
+capture named screenshot `cua12_reopened_2d` showing BOTH the reopened Scene Tree (`AltMain` + script
+icon on `Title`) AND the 2D viewport with the blue `AltBanner` and `ALT-{P:title_text}` visibly
+rendered. Treat any missing named checkpoint in the judge payload as incomplete evidence, not an app
+failure.
 '''
 levels = [
   "Neither complete half succeeds (both the Instance Scene half and the Attach Script half fail one or more of their required checks).",

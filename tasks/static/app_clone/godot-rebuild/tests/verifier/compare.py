@@ -43,6 +43,7 @@ _SUB_REF_RE = re.compile(r'(\bSubResource\(")([^"]+)"')
 _NODE_HEADER_RE = re.compile(r"(?m)^\[node\b[^\n]*\]$")
 _RES_HEADER_RE = re.compile(r"(?m)^\[(?:gd_scene|gd_resource|ext_resource|sub_resource)\b[^\n]*\]$")
 _REMAP_UID_RE = re.compile(r'(?m)^(uid\s*=\s*")uid://[a-z0-9]+(")$')
+_IMPORTED_URI_RE = re.compile(r'res://\.godot/imported/([^"\s\]]+)(\.[A-Za-z0-9_]+)')
 _UNIQUE_ID_RE = re.compile(r"\bunique_id=(\d+)\b")
 _UID_STR_RE = re.compile(r'\buid="uid://[a-z0-9]+"')
 _BARE_UID_RE = re.compile(r"(?m)^uid://[a-z0-9]+$")
@@ -75,14 +76,14 @@ def _bracket_balance(line: str, state: list[object]) -> None:
 
 
 def _canonicalize_value_ws(val: str) -> str:
-    """Canonicalize insignificant grammatical whitespace outside quoted literals in Godot resource values."""
+    """Canonicalize insignificant grammatical whitespace (including line breaks) outside quoted literals."""
     parts = _QUOTED_SPLIT_RE.split(val)
     for i in range(0, len(parts), 2):
         seg = parts[i]
-        seg = re.sub(r"[ \t]*([,:])[ \t]*", r"\1 ", seg)
-        seg = re.sub(r"([(\[{])[ \t]+", r"\1", seg)
-        seg = re.sub(r"[ \t]+([)\]}])", r"\1", seg)
-        seg = re.sub(r"[ \t]+", " ", seg)
+        seg = re.sub(r"[ \t\r\n]*([,:])[ \t\r\n]*", r"\1 ", seg)
+        seg = re.sub(r"([(\[{])[ \t\r\n]+", r"\1", seg)
+        seg = re.sub(r"[ \t\r\n]+([)\]}])", r"\1", seg)
+        seg = re.sub(r"[ \t\r\n]+", " ", seg)
         parts[i] = seg
     return "".join(parts).strip()
 
@@ -130,7 +131,7 @@ def _parse_resource_sections(text: str) -> list[tuple[str | None, list[str]]]:
                 val_chunks.append(body[idx])
                 _bracket_balance(body[idx], state)
                 idx += 1
-            norm_val = "\n".join(_canonicalize_value_ws(c) for c in val_chunks)
+            norm_val = _canonicalize_value_ws("\n".join(val_chunks))
             block = f"{key} = {norm_val}" if norm_val else f"{key} ="
             props.append((key, block))
         # Stable sort by property key ONLY so duplicate assignments to the same key retain their effective order
@@ -174,6 +175,15 @@ def normalize_tscn(text: str) -> str:
         if k not in str_uid_map:
             str_uid_map[k] = f'uid="uid://NORM{len(str_uid_map)}"'
         return str_uid_map[k]
+
+    imp_uri_map: dict[str, str] = {}
+
+    def sub_imp_uri(m: re.Match[str]) -> str:
+        full = m.group(0)
+        ext = m.group(2).lower()
+        if full not in imp_uri_map:
+            imp_uri_map[full] = f"res://.godot/imported/IMPORTED_{len(imp_uri_map)}{ext}"
+        return imp_uri_map[full]
 
     def _canonicalize_section_header(hdr: str) -> tuple[str, bool]:
         if not (hdr.startswith("[") and hdr.endswith("]")):
@@ -267,7 +277,12 @@ def normalize_tscn(text: str) -> str:
         hdr, hdr_ok = _norm_header_node_uid(raw_hdr)
         if not hdr_ok:
             invalid_layout = True
-        norm_body = [_REMAP_UID_RE.sub(r"\1uid://NORM_REMAP\2", _BARE_UID_RE.sub("uid://NORM", ln)) for ln in body]
+        norm_body = [
+            _REMAP_UID_RE.sub(r"\1uid://NORM_REMAP\2", _BARE_UID_RE.sub("uid://NORM", ln))
+            for ln in body
+        ]
+        if hdr in ("[remap]", "[deps]"):
+            norm_body = [_IMPORTED_URI_RE.sub(sub_imp_uri, ln) for ln in norm_body]
         if hdr is not None and hdr.startswith("[ext_resource "):
             if body_sections:
                 # Late [ext_resource] after [node]/[resource] is invalid in Godot; preserve raw order

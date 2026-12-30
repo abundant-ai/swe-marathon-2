@@ -1758,3 +1758,158 @@ def test_round9_tres_array_ws_pck_validate_bom_signal_presets_and_import(
     mod.main()
     o = capsys.readouterr().out
     assert "IMPORT_MIPMAPS_PARAM_REF: True" in o and "IMPORT_MIPMAPS_PARAM_SUB: False" in o
+
+
+def test_round10_aud_and_cua_regressions(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import importlib.util
+    import json
+
+    from verifier import grade
+
+    # 1. AUD-TRES-MULTILINE-ARRAY-FALSE-FAIL: multiline array outside quotes matches; newline inside quotes stays distinct
+    tr_one = '[gd_resource type="Gradient" format=3]\n[resource]\noffsets = PackedFloat32Array(0, 1, 0.5)\nnote = "line1\nline2"\n'
+    tr_multi = '[gd_resource type="Gradient" format=3]\n[resource]\noffsets = PackedFloat32Array(0,\n 1, 0.5)\nnote = "line1\nline2"\n'
+    tr_qdiff = '[gd_resource type="Gradient" format=3]\n[resource]\noffsets = PackedFloat32Array(0, 1, 0.5)\nnote = "line1 line2"\n'
+    assert compare.compare_text(tr_one, tr_multi, tscn=True)
+    assert not compare.compare_text(tr_one, tr_qdiff, tscn=True)
+
+    # 2. AUD-GLB-INVALID-JSON-CHUNK: reject NUL padding in JSON chunk, duplicate JSON, and out-of-order BIN
+    def _make_glb(chunks: list[tuple[int, bytes]]) -> bytes:
+        body = b"".join(struct.pack("<II", len(data), ctype) + data for ctype, data in chunks)
+        return b"glTF" + struct.pack("<II", 2, 12 + len(body)) + body
+
+    good_json = b'{"asset":{"version":"2.0"}} '  # 28 bytes (space padded)
+    nul_json = b'{"asset":{"version":"2.0"}}\x00'  # 28 bytes (illegal NUL pad)
+    bin_chunk = b"\x00\x01\x02\x03"
+    ext_chunk = b"ABCD"
+    p_ok = tmp_path / "ok.glb"
+    p_nul = tmp_path / "nul.glb"
+    p_dup = tmp_path / "dup.glb"
+    p_badbin = tmp_path / "badbin.glb"
+    p_ext = tmp_path / "ext.glb"
+    p_ok.write_bytes(_make_glb([(0x4E4F534A, good_json), (0x004E4942, bin_chunk)]))
+    p_nul.write_bytes(_make_glb([(0x4E4F534A, nul_json), (0x004E4942, bin_chunk)]))
+    p_dup.write_bytes(_make_glb([(0x4E4F534A, good_json), (0x004E4942, bin_chunk), (0x4E4F534A, good_json)]))
+    p_badbin.write_bytes(_make_glb([(0x4E4F534A, good_json), (0x54584545, ext_chunk), (0x004E4942, bin_chunk)]))
+    p_ext.write_bytes(_make_glb([(0x4E4F534A, good_json), (0x004E4942, bin_chunk), (0x54584545, ext_chunk)]))
+    assert grade._validate_glb_container(p_ok)
+    assert grade._validate_glb_container(p_ext)
+    assert not grade._validate_glb_container(p_nul)
+    assert not grade._validate_glb_container(p_dup)
+    assert not grade._validate_glb_container(p_badbin)
+
+    # 3. AUD-IMPORT-CACHE-PATH-IDENTITY: renamed .ctex cache path matches .import and role key; dangling/unreferenced rejected
+    imp_a = '[remap]\nimporter="texture"\npath="res://.godot/imported/icon.svg-aaa111.ctex"\n[deps]\nsource_file="res://icon.svg"\ndest_files=["res://.godot/imported/icon.svg-aaa111.ctex"]\n'
+    imp_b = '[remap]\nimporter="texture"\npath="res://.godot/imported/icon.svg-custom99.ctex"\n[deps]\nsource_file="res://icon.svg"\ndest_files=["res://.godot/imported/icon.svg-custom99.ctex"]\n'
+    imp_inconsistent = '[remap]\nimporter="texture"\npath="res://.godot/imported/icon.svg-custom99.ctex"\n[deps]\nsource_file="res://icon.svg"\ndest_files=["res://.godot/imported/icon.svg-other.ctex"]\n'
+    assert compare.compare_text(imp_a, imp_b, tscn=True)
+    assert not compare.compare_text(imp_a, imp_inconsistent, tscn=True)
+
+    w1 = tmp_path / "imp_w1"
+    w2 = tmp_path / "imp_w2"
+    (w1 / ".godot/imported").mkdir(parents=True)
+    (w2 / ".godot/imported").mkdir(parents=True)
+    (w1 / "icon.svg.import").write_text(imp_a)
+    (w1 / ".godot/imported/icon.svg-aaa111.ctex").write_bytes(b"CTEX")
+    (w1 / ".godot/imported/icon.svg-aaa111.md5").write_bytes(b"md5")
+    (w2 / "icon.svg.import").write_text(imp_b)
+    (w2 / ".godot/imported/icon.svg-custom99.ctex").write_bytes(b"CTEX")
+    (w2 / ".godot/imported/orphan.ctex").write_bytes(b"EXTRA")
+    f1 = grade._collect_new_files(w1, {}, tmp_path / "d1", family="cli_pack_mutate", mode="cli", collect_import_products=True)
+    f2 = grade._collect_new_files(w2, {}, tmp_path / "d2", family="cli_pack_mutate", mode="cli", collect_import_products=True)
+    assert "import_product://icon.svg.import#0.ctex" in f1
+    assert "import_product://icon.svg.import#0.ctex" in f2
+    assert not any(k.startswith("unreferenced_import://") for k in f1)
+    assert "unreferenced_import://orphan.ctex" in f2
+
+    # 4. inspect.py Round-10 checks
+    spec = importlib.util.spec_from_file_location("cua_inspect_r10", TASK / "tests/cua/inspect.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    # 4a. _extract_gd_base accepts @tool extends Label, class_name CuaTitle extends Label, and trailing-backslash comments
+    assert mod._extract_gd_base("@tool extends Label\n") == "Label"
+    assert mod._extract_gd_base("class_name CuaTitle extends Label\n") == "Label"
+    assert mod._extract_gd_base("# comment ending in \\\nextends Label\n") == "Label"
+    assert mod._extract_gd_base("class Inner:\n\textends Label\n") == "RefCounted"
+
+    # 4b. Static global_script_class_cache.cfg builder
+    gproj = tmp_path / "gproj"
+    gproj.mkdir()
+    (gproj / "dep.gd").write_text("class_name CuaBadgeDep\nextends RefCounted\n")
+    mod._write_global_class_cache(gproj)
+    cache_txt = (gproj / ".godot/global_script_class_cache.cfg").read_text()
+    assert '&"CuaBadgeDep"' in cache_txt and '"res://dep.gd"' in cache_txt
+
+    # 4c. Bounded text in _format_stock_node prevents huge strings from blowing judge cap
+    big_fmt = mod._format_stock_node({"name": "Title", "type": "Label", "parent": ".", "text": "W" * 8200, "vlayer": 0})
+    assert len(big_fmt) < 200 and "len=8200" in big_fmt and "vlayer=0" in big_fmt
+
+    # 4d. Animation active=False and duplicate enabled Mover:position tracks rejected
+    tr_ok = {
+        "path": "Mover:position",
+        "type": 0,
+        "enabled": True,
+        "resolves_direct_mover": True,
+        "times": [0.0, 1.0, 1.5],
+        "vals": [[40.0, 60.0], [280.0, 60.0], [200.0, 60.0]],
+        "vtypes": ["Vector2", "Vector2", "Vector2"],
+    }
+    tr_dup = dict(tr_ok, times=[0.0, 1.5], vals=[[40.0, 60.0], [240.0, 60.0]], vtypes=["Vector2", "Vector2"])
+    assert not mod._evaluate_anim_target({"AnimRoot/AnimPlayer": {"slide_1": {"len": 2.0, "len_exact_2": True, "ap_active": False, "tracks": [tr_ok]}}}, "slide_1")[2]
+    assert not mod._evaluate_anim_target({"AnimRoot/AnimPlayer": {"slide_1": {"len": 2.0, "len_exact_2": True, "ap_active": True, "tracks": [tr_ok, tr_dup]}}}, "slide_1")[2]
+    assert mod._evaluate_anim_target({"AnimRoot/AnimPlayer": {"slide_1": {"len": 2.0, "len_exact_2": True, "ap_active": True, "sampled": {"p1": [280.0, 60.0], "p15": [200.0, 60.0]}, "tracks": [tr_ok]}}}, "slide_1")[2]
+
+    # 4e. FILE_EXISTS_*, oversized file distinction, canonical ./rel alias, one-shot signal rejection, contiguous presets, GD_HAS_BOX_HANDLER_SUB
+    ref_root, sub_root, seed_root = tmp_path / "r10_ref", tmp_path / "r10_sub", tmp_path / "r10_seed"
+    for r in (ref_root, sub_root, seed_root):
+        (r / "demo_2d").mkdir(parents=True)
+    params_path = tmp_path / "r10_params.json"
+    params_path.write_text(json.dumps({"init_score": "42", "script_val": "770", "title_text": "Stage-123"}))
+    monkeypatch.setattr(mod, "REF_ROOT", ref_root)
+    monkeypatch.setattr(mod, "SUB_ROOT", sub_root)
+    monkeypatch.setattr(mod, "SEED_ROOT", seed_root)
+    monkeypatch.setattr(mod, "PARAMS_PATHS", (params_path,))
+    monkeypatch.setattr(mod, "GOLD_BIN", tmp_path / "missing_godot")
+
+    # Oversized existing file -> FILE_EXISTS_SUB: True + SUB_ERROR: file too large
+    (sub_root / "demo_2d/big.tscn").write_text(";" + ("x" * (140 * 1024)))
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_2d/big.tscn"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "FILE_EXISTS_REF: False" in o and "FILE_EXISTS_SUB: True" in o and "file too large" in o
+
+    # Canonical ./demo_2d/main.gd alias preserves EXACT_TO_TARGET + GD_HAS_BOX_HANDLER_SUB with missing ref
+    seed_gd = "extends Node2D\n\nconst SCORE_VALUE := 42\n"
+    (seed_root / "demo_2d/main.gd").write_text(seed_gd)
+    (sub_root / "demo_2d/main.gd").write_text(seed_gd.replace("42", "770"))
+    monkeypatch.setattr(sys, "argv", ["inspect", "./demo_2d/main.gd"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "FILE: demo_2d/main.gd" in o and "EXACT_TO_TARGET_SUB: True" in o and "--- SUBMISSION ---" in o
+
+    # 24 comment lines before handler still emits GD_HAS_BOX_HANDLER_SUB: True
+    (sub_root / "demo_2d/logic_89.gd").write_text(("# " + "x" * 80 + "\n") * 24 + "extends Node2D\nfunc _on_box_mouse_entered() -> void:\n\tpass\n")
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_2d/logic_89.gd"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "GD_HAS_BOX_HANDLER_SUB: True" in o and "--- SUBMISSION ---" in o
+
+    # Signal flags=6 (one-shot) rejected
+    s_oneshot = '[gd_scene format=3]\n[ext_resource type="Script" path="res://main.gd" id="1"]\n[node name="Main" type="Node2D"]\nscript = ExtResource("1")\n[node name="Box" type="ColorRect" parent="."]\n[connection signal="mouse_entered" from="Box" to="." method="_on_box_mouse_entered" flags=6]\n'
+    (sub_root / "demo_2d/main.tscn").write_text(s_oneshot)
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_2d/main.tscn"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "SIGNAL_CONN_OK_SUB: False" in o
+
+    # export_presets.cfg rejects [preset.fake] and lone [preset.1]
+    (ref_root / "demo_2d/export_presets.cfg").write_text('[preset.fake]\nname="Linux"\nplatform="Linux"\n')
+    (sub_root / "demo_2d/export_presets.cfg").write_text('[preset.1]\nname="Linux"\nplatform="Linux"\n')
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_2d/export_presets.cfg"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "EXPORT_LINUX_PRESET_REF: False" in o and "EXPORT_LINUX_PRESET_SUB: False" in o
