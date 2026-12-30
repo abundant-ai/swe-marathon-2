@@ -228,12 +228,13 @@ func _init():
     quit(0)
 """))
 
-    cases.append(_gd_case("core_io/files_compression_zip", "core_io_formats", """extends SceneTree
+    cases.append({
+        **_gd_case("core_io/files_compression_zip", "core_io_formats", """extends SceneTree
 func _init():
     var base = "res://io_out"
     DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(base))
     var payload = "Godot 4.8 compression & archive test! ".repeat(50).to_utf8_buffer()
-    # Compressed file modes (written to user:// so codec-specific bytes are checked via round-trip)
+    # Compressed file modes (collected from user:// and verified via stock decompression)
     for mode in [FileAccess.COMPRESSION_FASTLZ, FileAccess.COMPRESSION_DEFLATE, FileAccess.COMPRESSION_ZSTD, FileAccess.COMPRESSION_GZIP]:
         var p = "user://c_" + str(mode) + ".bin"
         var fw = FileAccess.open_compressed(p, FileAccess.WRITE, mode)
@@ -275,7 +276,11 @@ func _init():
     tr.add_plural_message("APPLE", PackedStringArray(["POMME", "POMMES"]))
     print("tr:", tr.get_message("HELLO"), tr.get_plural_message("APPLE", "", 2))
     quit(0)
-"""))
+"""),
+        "expect_rc": 0,
+        "collect_user": True,
+        "verify_compressed_user": True,
+    })
 
     # 3. ClassDB Exhaustive Sweep (huge coverage across core/, scene/, servers/, modules/)
     cases.append(_gd_case("classdb/sweep_resources_and_nodes", "classdb_sweep", """extends SceneTree
@@ -384,13 +389,23 @@ func _init():
         "id": "cli/export_pack_pck",
         "family": "cli_pack_mutate",
         "mode": "headless",
+        "expect_rc": 0,
+        "verify_pack_launch": True,
         "files": {
-            "project.godot": BASE_PROJECT,
-            "main.gd": "extends Node\nfunc _ready(): print('PACK_OK')\n",
+            "project.godot": BASE_PROJECT + 'run/main_scene="res://main.tscn"\n',
+            "main.tscn": (
+                '[gd_scene load_steps=2 format=3 uid="uid://c1packmain001"]\n\n'
+                '[ext_resource type="Script" uid="uid://c1packcode001" path="res://main.gd" id="1_exp"]\n\n'
+                '[node name="Main" type="Node" unique_id=100000001]\n'
+                'script = ExtResource("1_exp")\n'
+            ),
+            "main.gd": "extends Node\nfunc _ready():\n\tprint('PACK_OK')\n\tget_tree().quit(0)\n",
+            "main.gd.uid": "uid://c1packcode001\n",
             "data.json": '{"a": 1, "b": [2, 3]}\n',
             "export_presets.cfg": (
                 '[preset.0]\nname="Linux"\nplatform="Linux"\nrunnable=true\n'
-                'export_filter="all_resources"\nexport_path="out.pck"\n[preset.0.options]\n'
+                'export_filter="all_resources"\ninclude_filter=""\nexclude_filter=""\n'
+                'export_path="out.pck"\n[preset.0.options]\n'
             ),
         },
         "args": ["--headless", "--path", "{WORK}", "--export-pack", "Linux", "{WORK}/out.pck"],

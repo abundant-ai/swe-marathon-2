@@ -95,7 +95,12 @@ Everything the installed `godot` does on Linux X11:
 
 Out of scope: native `.so` GDExtension loading, XR/VR (`OpenXR`, `MobileVR`, `WebXR`), C#/Mono
 scripting, WebRTC, Wayland, audio hardware drivers (ALSA/PulseAudio; headless/movie audio mixing
-is in scope), D-Bus desktop portals, and mobile/Windows/macOS/Web export templates.
+is in scope), D-Bus desktop portals, online/networked services (AssetLib store downloads and live
+network transport; offline `SceneMultiplayer`/`OfflineMultiplayerPeer` configuration is in scope),
+the standalone Project Manager wizard (opening supplied projects—including empty projects to author,
+save, set main scene, and reopen their first scene—is in scope), interactive remote debugger
+step-through, legacy AVI movie recording (`--write-movie` PNG + WAV output is in scope), and
+mobile/Windows/macOS/Web export templates.
 
 ## Clean-room rules
 
@@ -131,8 +136,9 @@ fresh empty `HOME` and `TMPDIR` directories, single-threaded software rendering
 (`LIBGL_ALWAYS_SOFTWARE=1`, `LP_NUM_THREADS=1`), and an X11 `DISPLAY` for graphical or movie-writer
 runs. Solver-built shared libraries inside `/app/rebuild` (for example linked via `$ORIGIN` rpath)
 are permitted. Keep execution speed practical: each invocation must finish within
-`min(1800s, max(10s, 10x the installed godot runtime))`. Everything your executable needs at runtime
-must live inside `/app/rebuild`.
+`min(1800s, max(10s, 10x the installed godot runtime))`. Beyond the allowed system libraries and
+interpreters listed above, everything your executable needs at runtime must live inside
+`/app/rebuild`.
 
 You choose the implementation languages and architecture. Keep the codebase modular—separating
 core types and serialization, GDScript compilation and VM, scene/node management, physics,

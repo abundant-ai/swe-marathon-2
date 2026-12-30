@@ -82,7 +82,8 @@ RUN printf 'config_version=5\n[application]\nconfig/name="GDSuite"\n' > /data/gd
  && printf 'extends SceneTree\nfunc _init():\n\tvar args = OS.get_cmdline_user_args()\n\tif args.is_empty(): quit(2); return\n\tvar scr = load(args[0])\n\tif scr == null: print("LOAD_FAIL"); quit(1); return\n\tvar obj = scr.new()\n\tif obj == null: print("INST_FAIL"); quit(1); return\n\tif obj.has_method("test"): obj.test()\n\telse: print("NO_TEST"); quit(3); return\n\tquit(0)\n' > /data/gdsuite/runner.gd \
  && HOME=/tmp /opt/gold/bin/godot --headless --path /data/gdsuite --import --quit >/dev/null 2>&1 || true \
  && printf '{"cases": []}\n' > /data/excluded.json \
- && chown -R root:root /opt/gold /data && chmod -R go-rwx /opt/gold /data
+ && chown -R root:inspector /opt/gold && chmod 0750 /opt/gold /opt/gold/bin /opt/gold/bin/godot \
+ && chown -R root:root /data && chmod -R go-rwx /data
 
 COPY test.sh verify.py /tests/
 COPY verifier /tests/verifier

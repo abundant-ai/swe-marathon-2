@@ -10,17 +10,21 @@ Opening `demo_shader` and editing `cube.gdshader` in the Shader Editor to set `A
 updates the 3D cube's live colour in the viewport and persists the edited shader on save (`Ctrl+S`).
 
 All of these must hold: (1) opening `demo_shader` shows the red-shaded `ShaderBox` in the 3D viewport
-and opening `cube.gdshader` (via FileSystem or bottom Shader Editor) displays the shader code with
-syntax highlighting matching the reference; (2) changing the `ALBEDO` vector to `{P:shader_rgb}` and
-saving (`Ctrl+S`) recolours `ShaderBox` to green in the live 3D viewport in both programs; (3)
-`/cua/bin/inspect demo_shader/cube.gdshader` confirms the edited shader was written to disk.
+and opening `cube.gdshader` displays the shader code with syntax highlighting matching the reference;
+(2) replacing `vec3(0.85, 0.15, 0.15)` with `{P:shader_rgb}` in the editor WITHOUT saving first
+recolours `ShaderBox` to green in the live 3D viewport BEFORE `Ctrl+S` (verified by a settled pre-save
+screenshot alongside pre-save `/cua/bin/inspect demo_shader/cube.gdshader` still showing the original
+red vector on disk); (3) pressing `Ctrl+S` writes `ALBEDO = {P:shader_rgb};` to disk, verified via
+post-save `/cua/bin/inspect demo_shader/cube.gdshader`.
 
-Steps: launch both on `demo_shader`; screenshot initial red 3D cube; open `cube.gdshader` in the
-Shader Editor (screenshot); replace `vec3(0.85, 0.15, 0.15)` with `{P:shader_rgb}`; save (`Ctrl+S`);
-screenshot updated green 3D cube; run `/cua/bin/inspect demo_shader/cube.gdshader`.
+Steps: launch both on `demo_shader`; screenshot initial red 3D cube and opened `cube.gdshader`; replace
+`vec3(0.85, 0.15, 0.15)` with `{P:shader_rgb}` WITHOUT pressing `Ctrl+S`; wait for live recompile and
+capture settled pre-save screenshot showing both the edited line and green cube; run pre-save
+`/cua/bin/inspect demo_shader/cube.gdshader`; press `Ctrl+S`; run post-save
+`/cua/bin/inspect demo_shader/cube.gdshader`.
 '''
 levels = [
-  "No higher level applies: Shader Editor does not open cube.gdshader, 3D cube does not recolour, or saved cube.gdshader lacks the new colour.",
-  "Shader edits save to disk, or 3D viewport recolours, but not both, or syntax highlighting is missing.",
-  "Shader Editor display, live 3D viewport recolouring, and `/cua/bin/inspect demo_shader/cube.gdshader` all match the reference.",
+  "Shader Editor fails to open `cube.gdshader`, OR neither live 3D viewport recolouring nor post-save disk persistence of `{P:shader_rgb}` works.",
+  "Shader Editor opens `cube.gdshader` and demonstrates at least one core effect (viewport recolouring or post-save disk persistence of `{P:shader_rgb}`), but is missing pre-save live update (recompiles only on save), missing the other core effect, or missing syntax highlighting.",
+  "All three conditions match the reference: syntax-highlighted Shader Editor, pre-save live 3D viewport recolouring before Ctrl+S, and post-save `/cua/bin/inspect demo_shader/cube.gdshader` showing `{P:shader_rgb}`.",
 ]

@@ -23,6 +23,7 @@ from cases_round2 import build_round2_cases
 from cases_round3 import build_round3_cases
 from cases_round4_engine import build_round4_engine_cases
 from cases_round4_shaders_gui import build_round4_shaders_gui_cases
+from cases_round5_interop import build_round5_interop_cases
 from cases_sim import build_sim_cases
 
 
@@ -75,13 +76,18 @@ def main() -> None:
     cases.extend(build_round3_cases())
     cases.extend(build_round4_shaders_gui_cases())
     cases.extend(build_round4_engine_cases())
+    cases.extend(build_round5_interop_cases())
     cases.extend(build_editor_cases())
 
     # Apply realistic physical tolerances for multi-tick 2D/3D physics simulation trajectories
+    # and explicit expected exit codes for every custom harvest case
+    neg_ids = {"cli/check_only_syntax_error"}
     for c in cases:
         if c["family"] in ("physics_2d", "physics_3d"):
             c.setdefault("rel_tol", 0.05)
             c.setdefault("abs_tol", 0.15)
+        if c.get("mode") != "gdsuite":
+            c.setdefault("expect_rc", "nonzero" if c["id"] in neg_ids else 0)
 
     args.out.mkdir(parents=True, exist_ok=True)
     manifest_path = args.out / "cases.json"

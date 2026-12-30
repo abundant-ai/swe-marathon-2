@@ -10,17 +10,19 @@ Adding a child node (`Label`) via Create New Node (`Ctrl+A`), renaming it to `{P
 saving (`Ctrl+S`), and undoing (`Ctrl+Z`) matches the reference's Scene Tree and saved `.tscn`.
 
 All of these must hold: (1) pressing `Ctrl+A` opens the Create New Node dialog with a searchable
-class tree matching the reference; (2) creating a `Label` node and renaming it to `{P:added_node}`
-places it in the Scene Tree under `Main` and saves it into `demo_2d/main.tscn` (`Ctrl+S`), shown
-via `/cua/bin/inspect demo_2d/main.tscn`; (3) undoing via `Ctrl+Z` reverts the rename/addition in
-the Scene Tree just as in the reference.
+class tree matching the reference; (2) creating a `Label` node under `Main`, renaming it to
+`{P:added_node}`, and pressing `Ctrl+S` places `{P:added_node}` in the Scene Tree under `Main` and
+writes it into `demo_2d/main.tscn`, verified via `/cua/bin/inspect demo_2d/main.tscn`; (3) pressing
+`Ctrl+Z` once immediately after saving (with no intervening edit) reverts ONLY the rename so the child
+remains under `Main` named `Label` (marking the scene dirty while `main.tscn` on disk still retains
+`{P:added_node}`), matching the reference.
 
 Steps: launch both on `demo_2d`; select `Main`; press `Ctrl+A` (screenshot dialog); search `Label`
 and create it; rename to `{P:added_node}` (screenshot); save (`Ctrl+S`); run
-`/cua/bin/inspect demo_2d/main.tscn`; undo with `Ctrl+Z` (screenshot).
+`/cua/bin/inspect demo_2d/main.tscn`; press `Ctrl+Z` once (screenshot Scene Tree showing `Label` under `Main`).
 '''
 levels = [
-  "No higher level applies: dialog fails to open, node is not created/saved in main.tscn, or undo does not work.",
-  "Node creation and save succeed in main.tscn, but dialog search or undo differs.",
-  "Create New Node dialog, renamed node in Scene Tree and main.tscn, and undo all match the reference.",
+  "Create New Node dialog fails to open, node creation or rename fails to save into main.tscn, or the saved file is missing {P:added_node}.",
+  "Create New Node dialog, node creation, rename, and main.tscn persistence succeed, but dialog search filtering differs OR single Ctrl+Z is a no-op / deletes the node instead of reverting only the rename to Label.",
+  "Create New Node dialog search, renamed node in Scene Tree and main.tscn, and single-step Ctrl+Z reverting the rename to Label all match the reference.",
 ]

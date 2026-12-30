@@ -275,10 +275,17 @@ func _ready():
 """, frames=6))
 
     # 8. Audio WAV (16-bit PCM + looping + pitch_scale + 3D spatial attenuation)
-    cases.append(_movie_case("audio_dsp/wav_loop_pitch_spatial", "audio_dsp", """extends Node3D
+    cases.append({
+        **_movie_case("audio_dsp/wav_loop_pitch_spatial", "audio_dsp", """extends Node3D
 func _ready():
-    var listener = AudioListener3D.new(); listener.position = Vector3.ZERO; listener.make_current()
+    var cam = Camera3D.new()
+    cam.position = Vector3(0, 0, 2.0)
+    add_child(cam)
+    cam.make_current()
+    var listener = AudioListener3D.new()
+    listener.position = Vector3.ZERO
     add_child(listener)
+    listener.make_current()
     # Build deterministic 16-bit PCM AudioStreamWAV
     var wav = AudioStreamWAV.new()
     wav.format = AudioStreamWAV.FORMAT_16_BITS
@@ -300,6 +307,9 @@ func _ready():
     p3.pitch_scale = 1.25
     add_child(p3)
     p3.play()
-""", root_type="Node3D", frames=8, w=64, h=64))
+""", root_type="Node3D", frames=8, w=64, h=64),
+        "expect_rc": 0,
+        "require_non_silent_wav": True,
+    })
 
     return cases

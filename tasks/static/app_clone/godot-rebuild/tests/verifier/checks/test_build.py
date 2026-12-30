@@ -91,6 +91,7 @@ def _build(context: VerificationContext) -> tuple[bool, str]:
                     proc.kill()
                 except OSError:
                     pass
+                kill_user(uid)
 
             timer = threading.Timer(context.build_timeout, _kill_timeout)
             timer.start()

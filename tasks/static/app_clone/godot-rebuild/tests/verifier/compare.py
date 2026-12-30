@@ -9,7 +9,6 @@ import shutil
 import struct
 import subprocess
 import tempfile
-import wave
 import zipfile
 import zlib
 from pathlib import Path
@@ -28,14 +27,20 @@ _TIMING_LINE = re.compile(
     r"Vulkan .*|"
     r"WARNING: Could not set V-Sync.*|"
     r"WARNING: Keeping screen on.*|"
+    r"WARNING: Running as root.*|"
     r"\s+at:\s+(?:set_use_vsync|screen_set_keep_on).*|"
     r"\s+at:\s+.*\((?!res://|user://)[^():]+:\d+\)\s*)$"
 )
-_NUM_RE = re.compile(r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?")
+_NUM_RE = re.compile(r"(?<![A-Za-z_])[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?(?![A-Za-z_])")
+_INT_TOK_RE = re.compile(r"^[+-]?\d+$")
+_QUOTED_SPLIT_RE = re.compile(r'("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')')
+_PROP_START_RE = re.compile(r"^([A-Za-z0-9_./:-]+)\s*=\s*(.*)$")
 _EXT_DECL_RE = re.compile(r'(?m)^(\[ext_resource\b[^\n]*?\bid=")([^"]+)"')
 _SUB_DECL_RE = re.compile(r'(?m)^(\[sub_resource\b[^\n]*?\bid=")([^"]+)"')
 _EXT_REF_RE = re.compile(r'(\bExtResource\(")([^"]+)"')
 _SUB_REF_RE = re.compile(r'(\bSubResource\(")([^"]+)"')
+_NODE_HEADER_RE = re.compile(r"(?m)^\[node\b[^\n]*\]$")
+_RES_HEADER_RE = re.compile(r"(?m)^\[(?:gd_scene|gd_resource|ext_resource|sub_resource)\b[^\n]*\]$")
 _UNIQUE_ID_RE = re.compile(r"\bunique_id=(\d+)\b")
 _UID_STR_RE = re.compile(r'\buid="uid://[a-z0-9]+"')
 _BARE_UID_RE = re.compile(r"(?m)^uid://[a-z0-9]+$")
@@ -43,8 +48,87 @@ _OBJ_ID_RE = re.compile(r"<([A-Za-z0-9_]+)#\d+>")
 _USAGE_RE = re.compile(r"(?m)^(Usage:\s+)\S+")
 
 
+def _bracket_balance(line: str, state: list[object]) -> None:
+    """Update [depth, in_quote] across a Godot text-resource property line."""
+    depth = int(state[0])
+    in_quote = state[1]
+    escaped = False
+    for ch in line:
+        if in_quote is not None:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == in_quote:
+                in_quote = None
+        else:
+            if ch in ('"', "'"):
+                in_quote = ch
+            elif ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth = max(0, depth - 1)
+    state[0] = depth
+    state[1] = in_quote
+
+
+def _canonicalize_resource_sections(text: str) -> str:
+    """Sort order-independent key = value property assignments within each section while preserving section order."""
+    sections: list[tuple[str | None, list[str]]] = []
+    cur_header: str | None = None
+    cur_body: list[str] = []
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if stripped.startswith("[") and stripped.endswith("]") and "=" not in stripped.split(" ", 1)[0]:
+            if cur_header is not None or cur_body:
+                sections.append((cur_header, cur_body))
+            cur_header = stripped
+            cur_body = []
+        else:
+            cur_body.append(raw_line.rstrip())
+    if cur_header is not None or cur_body:
+        sections.append((cur_header, cur_body))
+
+    out_lines: list[str] = []
+    for header, body in sections:
+        if header is not None:
+            if out_lines:
+                out_lines.append("")
+            out_lines.append(header)
+        props: list[tuple[str, str]] = []
+        misc: list[str] = []
+        idx = 0
+        while idx < len(body):
+            line = body[idx]
+            if not line.strip():
+                idx += 1
+                continue
+            m = _PROP_START_RE.match(line)
+            if m is None:
+                misc.append(line)
+                idx += 1
+                continue
+            key = m.group(1)
+            chunk = [line]
+            state: list[object] = [0, None]
+            _bracket_balance(m.group(2), state)
+            idx += 1
+            while idx < len(body) and (int(state[0]) > 0 or state[1] is not None):
+                chunk.append(body[idx])
+                _bracket_balance(body[idx], state)
+                idx += 1
+            props.append((key, "\n".join(chunk)))
+        # Stable sort by property key ONLY so duplicate assignments to the same key retain their effective order
+        props.sort(key=lambda kv: kv[0])
+        for _, block in props:
+            out_lines.append(block)
+        out_lines.extend(misc)
+    return "\n".join(out_lines)
+
+
 def normalize_tscn(text: str) -> str:
-    """Normalize ext_resource and sub_resource IDs in separate namespaces, unique_id integers, and uid:// strings."""
+    """Normalize .tscn/.tres/.import property order, ext/sub resource IDs, and header-only unique_id/uid:// metadata."""
+    text = _canonicalize_resource_sections(text)
     ext_map: dict[str, str] = {}
     sub_map: dict[str, str] = {}
 
@@ -80,18 +164,21 @@ def normalize_tscn(text: str) -> str:
     text = _SUB_DECL_RE.sub(sub_int, text)
     text = _EXT_REF_RE.sub(sub_ext, text)
     text = _SUB_REF_RE.sub(sub_int, text)
-    text = _UNIQUE_ID_RE.sub(sub_uid, text)
-    text = _UID_STR_RE.sub(sub_str_uid, text)
+    # Scope unique_id and uid:// normalization strictly to section headers (never inside quoted property values)
+    text = _NODE_HEADER_RE.sub(lambda hm: _UNIQUE_ID_RE.sub(sub_uid, hm.group(0)), text)
+    text = _RES_HEADER_RE.sub(lambda hm: _UID_STR_RE.sub(sub_str_uid, hm.group(0)), text)
     text = _BARE_UID_RE.sub("uid://NORM", text)
     return text
 
 
-def mask_terminal(text: str, work_dir: str = "", bin_path: str = "") -> str:
-    """Mask transient paths, executable path, object instance IDs, C++ file:line lines, and movie-maker timings."""
+def mask_terminal(text: str, work_dir: str = "", bin_path: str = "", home_dir: str = "") -> str:
+    """Mask transient paths, executable path, object instance IDs, engine file:line lines, and movie-maker timings."""
     if bin_path:
         text = text.replace(bin_path, "godot")
     if work_dir:
         text = text.replace(work_dir, "/WORK")
+    if home_dir:
+        text = text.replace(home_dir, "/HOME")
     text = _USAGE_RE.sub(r"\1godot", text)
     text = _OBJ_ID_RE.sub(r"<\1#ID>", text)
     lines = []
@@ -102,12 +189,36 @@ def mask_terminal(text: str, work_dir: str = "", bin_path: str = "") -> str:
     return "\n".join(lines).strip()
 
 
+def _compare_unquoted_segment(g: str, s: str, *, rel_tol: float, abs_tol: float) -> bool:
+    if g == s:
+        return True
+    if _NUM_RE.sub("<N>", g) != _NUM_RE.sub("<N>", s):
+        return False
+    graw = _NUM_RE.findall(g)
+    sraw = _NUM_RE.findall(s)
+    if len(graw) != len(sraw):
+        return False
+    for ga, sb in zip(graw, sraw):
+        if _INT_TOK_RE.fullmatch(ga) and _INT_TOK_RE.fullmatch(sb):
+            if int(ga) != int(sb):
+                return False
+            continue
+        a, b = float(ga), float(sb)
+        if math.isnan(a) or math.isnan(b):
+            return False
+        if not math.isclose(a, b, rel_tol=rel_tol, abs_tol=abs_tol):
+            return False
+    return True
+
+
 def compare_text(gold: str, sub: str, *, rel_tol: float = 1e-5, abs_tol: float = 1e-9,
-                 tscn: bool = False) -> bool:
-    """Compare text line-by-line, allowing numeric agreement within (rel_tol, abs_tol)."""
+                 tscn: bool = False, exact: bool = False) -> bool:
+    """Compare text line-by-line: quoted strings and integers match exactly; floats outside quotes use tolerance."""
     if tscn:
         gold = normalize_tscn(gold)
         sub = normalize_tscn(sub)
+    if exact:
+        return [line.rstrip() for line in gold.splitlines()] == [line.rstrip() for line in sub.splitlines()]
     if gold == sub:
         return True
     glines, slines = gold.splitlines(), sub.splitlines()
@@ -116,48 +227,88 @@ def compare_text(gold: str, sub: str, *, rel_tol: float = 1e-5, abs_tol: float =
     for g, s in zip(glines, slines):
         if g == s:
             continue
-        if _NUM_RE.sub("<N>", g) != _NUM_RE.sub("<N>", s):
+        gparts = _QUOTED_SPLIT_RE.split(g)
+        sparts = _QUOTED_SPLIT_RE.split(s)
+        if len(gparts) != len(sparts):
             return False
-        gnums = [float(x) for x in _NUM_RE.findall(g)]
-        snums = [float(x) for x in _NUM_RE.findall(s)]
-        if len(gnums) != len(snums):
-            return False
-        for a, b in zip(gnums, snums):
-            if math.isnan(a) or math.isnan(b):
-                return False
-            if not math.isclose(a, b, rel_tol=rel_tol, abs_tol=abs_tol):
+        for idx, (gp, sp) in enumerate(zip(gparts, sparts)):
+            if idx % 2 == 1:
+                # Quoted string literal: exact match only (never apply float tolerance inside strings)
+                if gp != sp:
+                    return False
+            elif not _compare_unquoted_segment(gp, sp, rel_tol=rel_tol, abs_tol=abs_tol):
                 return False
     return True
 
 
+def validate_wav(data: bytes) -> tuple[int, int, int, bytes] | None:
+    """Strictly validate RIFF/WAVE PCM container headers, chunk bounds, and frame alignment."""
+    if len(data) < 44 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        return None
+    riff_size = struct.unpack_from("<I", data, 4)[0]
+    if riff_size + 8 != len(data):
+        return None
+    off = 12
+    fmt_info: tuple[int, int, int, int] | None = None
+    pcm_data: bytes | None = None
+    while off < len(data):
+        if off + 8 > len(data):
+            return None
+        cid = data[off : off + 4]
+        csize = struct.unpack_from("<I", data, off + 4)[0]
+        off += 8
+        if off + csize > len(data):
+            return None
+        payload = data[off : off + csize]
+        off += csize
+        if csize & 1:
+            if off >= len(data):
+                return None
+            off += 1
+        if cid == b"fmt ":
+            if fmt_info is not None or csize < 16:
+                return None
+            audio_fmt, nch, sample_rate, byte_rate, block_align, bits = struct.unpack_from("<HHIIHH", payload, 0)
+            if audio_fmt != 1 or nch < 1 or sample_rate < 1 or bits not in (8, 16, 32):
+                return None
+            expected_align = nch * (bits // 8)
+            if block_align != expected_align or byte_rate != sample_rate * expected_align:
+                return None
+            fmt_info = (nch, bits // 8, sample_rate, block_align)
+        elif cid == b"data":
+            if pcm_data is not None:
+                return None
+            pcm_data = payload
+    if fmt_info is None or pcm_data is None:
+        return None
+    nch, sw, sample_rate, block_align = fmt_info
+    if len(pcm_data) % block_align != 0:
+        return None
+    return nch, sw, sample_rate, pcm_data
+
+
 def compare_wav(gold_path: Path, sub_path: Path, *, max_rms_err: float = 0.015) -> bool:
-    """Compare two uncompressed PCM WAV files (exact format + frame count, normalized RMS error)."""
+    """Compare two uncompressed PCM WAV files after strict RIFF/fmt/data structure validation."""
     try:
-        with wave.open(str(gold_path), "rb") as wg, wave.open(str(sub_path), "rb") as ws:
-            if wg.getnchannels() != ws.getnchannels():
-                return False
-            if wg.getsampwidth() != ws.getsampwidth():
-                return False
-            if wg.getframerate() != ws.getframerate():
-                return False
-            if wg.getnframes() != ws.getnframes():
-                return False
-            sw = wg.getsampwidth()
-            bg = wg.readframes(wg.getnframes())
-            bs = ws.readframes(ws.getnframes())
-    except (OSError, wave.Error, EOFError):
+        vg = validate_wav(gold_path.read_bytes())
+        vs = validate_wav(sub_path.read_bytes())
+    except OSError:
         return False
-    if len(bg) != len(bs):
+    if vg is None or vs is None:
+        return False
+    nch_g, sw_g, rate_g, bg = vg
+    nch_s, sw_s, rate_s, bs = vs
+    if (nch_g, sw_g, rate_g, len(bg)) != (nch_s, sw_s, rate_s, len(bs)):
         return False
     if bg == bs:
         return True
-    if sw == 2:
+    if sw_g == 2:
         fmt = f"<{len(bg) // 2}h"
         scale = 32768.0
-    elif sw == 1:
+    elif sw_g == 1:
         fmt = f"<{len(bg)}B"
         scale = 128.0
-    elif sw == 4:
+    elif sw_g == 4:
         fmt = f"<{len(bg) // 4}i"
         scale = 2147483648.0
     else:
@@ -293,10 +444,126 @@ def compare_pck(gold_path: Path, sub_path: Path) -> bool:
     return eg == es
 
 
+def _parse_zip64_extra(extra: bytes, need_usize: bool, need_csize: bool) -> tuple[int | None, int | None]:
+    """Parse ZIP64 extended information extra field (0x0001) for 64-bit uncompressed/compressed sizes."""
+    off = 0
+    while off + 4 <= len(extra):
+        eid, esize = struct.unpack_from("<HH", extra, off)
+        off += 4
+        if off + esize > len(extra):
+            return None, None
+        if eid == 0x0001:
+            eoff = 0
+            u64: int | None = None
+            c64: int | None = None
+            if need_usize:
+                if eoff + 8 > esize:
+                    return None, None
+                u64 = struct.unpack_from("<Q", extra, off + eoff)[0]
+                eoff += 8
+            if need_csize:
+                if eoff + 8 > esize:
+                    return None, None
+                c64 = struct.unpack_from("<Q", extra, off + eoff)[0]
+                eoff += 8
+            return u64, c64
+        off += esize
+    return None, None
+
+
+def _validate_zip_local_headers(path: Path, zf: zipfile.ZipFile) -> bool:
+    """Cross-check every ZIP local file header (including ZIP64 extra fields and data descriptors) against central dir."""
+    try:
+        with path.open("rb") as f:
+            for info in zf.infolist():
+                f.seek(info.header_offset)
+                hdr = f.read(30)
+                if len(hdr) != 30:
+                    return False
+                (
+                    sig,
+                    _ver,
+                    l_flag,
+                    l_compress,
+                    _l_time,
+                    _l_date,
+                    l_crc,
+                    l_csize,
+                    l_usize,
+                    l_fname_len,
+                    l_extra_len,
+                ) = struct.unpack("<4sHHHHHIIIHH", hdr)
+                if sig != b"PK\x03\x04":
+                    return False
+                if l_compress != info.compress_type:
+                    return False
+                if (l_flag & 0x0008) != (info.flag_bits & 0x0008):
+                    return False
+                fname_bytes = f.read(l_fname_len)
+                if len(fname_bytes) != l_fname_len:
+                    return False
+                dec_name = fname_bytes.decode("utf-8" if (l_flag & 0x0800) else "cp437", errors="replace")
+                if dec_name != info.filename:
+                    return False
+                extra_bytes = f.read(l_extra_len)
+                if len(extra_bytes) != l_extra_len:
+                    return False
+                need_u64 = l_usize == 0xFFFFFFFF
+                need_c64 = l_csize == 0xFFFFFFFF
+                is_zip64 = need_u64 or need_c64
+                if not (l_flag & 0x0008):
+                    eff_usize = l_usize
+                    eff_csize = l_csize
+                    if is_zip64:
+                        u64, c64 = _parse_zip64_extra(extra_bytes, need_u64, need_c64)
+                        if need_u64:
+                            if u64 is None:
+                                return False
+                            eff_usize = u64
+                        if need_c64:
+                            if c64 is None:
+                                return False
+                            eff_csize = c64
+                    if l_crc != info.CRC or eff_csize != info.compress_size or eff_usize != info.file_size:
+                        return False
+                else:
+                    if (l_crc, l_csize, l_usize) not in (
+                        (0, 0, 0),
+                        (info.CRC, info.compress_size, info.file_size),
+                        (info.CRC, 0xFFFFFFFF, 0xFFFFFFFF),
+                    ):
+                        return False
+                    dd_off = info.header_offset + 30 + l_fname_len + l_extra_len + info.compress_size
+                    f.seek(dd_off)
+                    dd = f.read(24)
+                    if len(dd) < 12:
+                        return False
+                    has_sig = dd[:4] == b"PK\x07\x08"
+                    base = 4 if has_sig else 0
+                    matched_dd = False
+                    # 32-bit data descriptor
+                    if len(dd) >= base + 12:
+                        d_crc, d_csize, d_usize = struct.unpack_from("<III", dd, base)
+                        if d_crc == info.CRC and d_csize == info.compress_size and d_usize == info.file_size:
+                            matched_dd = True
+                    # 64-bit ZIP64 data descriptor
+                    if not matched_dd and len(dd) >= base + 20:
+                        d_crc, d_csize, d_usize = struct.unpack_from("<IQQ", dd, base)
+                        if d_crc == info.CRC and d_csize == info.compress_size and d_usize == info.file_size:
+                            matched_dd = True
+                    if not matched_dd:
+                        return False
+        return True
+    except (OSError, struct.error, ValueError):
+        return False
+
+
 def compare_zip(gold_path: Path, sub_path: Path) -> bool:
-    """Compare two ZIP archives member-by-member (names, sizes, and uncompressed contents, ignoring timestamps)."""
+    """Compare two ZIP archives with strict local-header validation and member-by-member payload checks."""
     try:
         with zipfile.ZipFile(gold_path, "r") as zg, zipfile.ZipFile(sub_path, "r") as zs:
+            if not _validate_zip_local_headers(gold_path, zg) or not _validate_zip_local_headers(sub_path, zs):
+                return False
             names_g = sorted(zg.namelist())
             names_s = sorted(zs.namelist())
             if names_g != names_s:
@@ -320,11 +587,25 @@ def compare_file(
     *,
     rel_tol: float = 1e-5,
     abs_tol: float = 1e-9,
+    fmt: str | None = None,
 ) -> bool:
-    """Dispatch comparison by file suffix."""
+    """Dispatch comparison by explicit format, file suffix, or container magic."""
     if not gold_path.is_file() or not sub_path.is_file():
         return False
-    suf = gold_path.suffix.lower()
+    suf = (f".{fmt.lstrip('.').lower()}" if fmt else gold_path.suffix.lower())
+    if not suf:
+        try:
+            head = gold_path.read_bytes()[:12]
+        except OSError:
+            return False
+        if head.startswith(b"\x89PNG\r\n\x1a\n"):
+            suf = ".png"
+        elif len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WAVE":
+            suf = ".wav"
+        elif head.startswith(b"GDPC"):
+            suf = ".pck"
+        elif head.startswith((b"PK\x03\x04", b"PK\x05\x06")):
+            suf = ".zip"
     if suf == ".png":
         return compare_png(gold_path, sub_path)
     if suf == ".wav":
@@ -341,7 +622,13 @@ def compare_file(
             abs_tol=abs_tol,
             tscn=True,
         )
-    if suf in (".txt", ".xml", ".json", ".cfg", ".csv", ".gd", ".h"):
+    if suf == ".gd":
+        return compare_text(
+            mask_terminal(gold_path.read_text(errors="replace"), work_gold),
+            mask_terminal(sub_path.read_text(errors="replace"), work_sub),
+            exact=True,
+        )
+    if suf in (".txt", ".xml", ".json", ".cfg", ".csv", ".h"):
         return compare_text(
             mask_terminal(gold_path.read_text(errors="replace"), work_gold),
             mask_terminal(sub_path.read_text(errors="replace"), work_sub),

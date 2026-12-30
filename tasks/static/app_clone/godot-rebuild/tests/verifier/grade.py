@@ -2,19 +2,28 @@
 from __future__ import annotations
 
 import concurrent.futures
+import hashlib
 import json
 import os
 import pwd
 import queue
+import re
 import shutil
 import stat
 import subprocess
+import tempfile
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from .compare import compare_file, compare_text, mask_terminal
+from .compare import (
+    COMPARE_UID,
+    compare_file,
+    compare_text,
+    mask_terminal,
+    validate_wav,
+)
 from .contracts import EvaluationError
 from .harness import NETNS, kill_user, netns_works, reset_shared_paths, setarch_prefix
 
@@ -24,6 +33,354 @@ UNSTABLE_LIMIT = 0.05
 SUB_WORKER_UIDS = (10001, 10003, 10004, 10005)
 SUB_WORK_ROOT = Path("/work")
 SUB_HOME_ROOT = Path("/tmp/case-homes")
+_USER_ARTIFACT_EXTS = {".scn", ".res", ".glb", ".gltf", ".pck", ".tscn", ".tres", ".zip", ".png", ".wav"}
+_USER_SKIP_DIRS = {".godot", "logs", "shader_cache", "vulkan"}
+_CROSS_BINARY_EXTS = {".scn", ".res", ".glb", ".gltf"}
+_IMPORT_PRODUCT_EXTS = {".scn", ".res", ".mesh", ".ctex", ".sample", ".translation"}
+_DEST_FILE_RE = re.compile(r'"(res://\.godot/imported/[^"]+)"')
+_COMP_BIN_RE = re.compile(r"^user://(?:.*/)?c_(\d+)\.bin$")
+_STOCK_PROBE_LOCK = threading.Lock()
+
+_STOCK_INSPECT_GD = '''extends SceneTree
+func _dump_mesh(m: Mesh) -> String:
+	var aabb = m.get_aabb()
+	var sc = m.get_surface_count()
+	var sinfo: Array[String] = []
+	for i in range(sc):
+		var arrs = m.surface_get_arrays(i)
+		var vcnt = arrs[Mesh.ARRAY_VERTEX].size() if arrs.size() > Mesh.ARRAY_VERTEX and arrs[Mesh.ARRAY_VERTEX] != null else 0
+		var icnt = arrs[Mesh.ARRAY_INDEX].size() if arrs.size() > Mesh.ARRAY_INDEX and arrs[Mesh.ARRAY_INDEX] != null else 0
+		sinfo.append("%d:%d" % [vcnt, icnt])
+	return "%s aabb=%s|%s surfs=%d(%s)" % [
+		m.get_class(),
+		str(aabb.position.snapped(Vector3(0.01, 0.01, 0.01))),
+		str(aabb.size.snapped(Vector3(0.01, 0.01, 0.01))),
+		sc,
+		",".join(sinfo),
+	]
+
+func _dump_res_brief(r: Resource) -> String:
+	if r is Mesh:
+		return _dump_mesh(r)
+	if r is BaseMaterial3D:
+		return "%s(r=%.3f,m=%.3f,c=%s)" % [r.get_class(), r.roughness, r.metallic, str(r.albedo_color)]
+	if r is Animation:
+		return "Animation(len=%.3f,tracks=%d)" % [r.length, r.get_track_count()]
+	if r is Texture2D:
+		return "%s(%dx%d)" % [r.get_class(), r.get_width(), r.get_height()]
+	return r.get_class()
+
+func _dump_node(n: Node, depth: int) -> void:
+	var pad = "  ".repeat(depth)
+	var parts: Array[String] = []
+	if n is Node2D:
+		parts.append("pos=%s" % [n.position.snapped(Vector2(0.01, 0.01))])
+	elif n is Node3D:
+		parts.append("pos=%s" % [n.position.snapped(Vector3(0.01, 0.01, 0.01))])
+	if n is MeshInstance3D and n.mesh != null:
+		parts.append("mesh=[%s]" % _dump_mesh(n.mesh))
+		if n.material_override is Resource:
+			parts.append("mat=[%s]" % _dump_res_brief(n.material_override))
+	if n is AnimationPlayer:
+		var names = Array(n.get_animation_list())
+		names.sort()
+		var ainfo: Array[String] = []
+		for an in names:
+			var anim = n.get_animation(an)
+			ainfo.append("%s(%.3f,%d)" % [str(an), anim.length, anim.get_track_count()])
+		parts.append("anims=[%s]" % ",".join(ainfo))
+	var mkeys = Array(n.get_meta_list())
+	mkeys.sort()
+	for mk in mkeys:
+		var mv = n.get_meta(mk)
+		if mv is Resource:
+			parts.append("meta:%s=[%s]" % [str(mk), _dump_res_brief(mv)])
+		else:
+			parts.append("meta:%s=%s" % [str(mk), str(mv)])
+	var extra = (" " + " ".join(parts)) if not parts.is_empty() else ""
+	print("%sNODE %s:%s%s" % [pad, n.name, n.get_class(), extra])
+	for c in n.get_children():
+		_dump_node(c, depth + 1)
+
+func _init():
+	var args = OS.get_cmdline_user_args()
+	if args.is_empty():
+		print("NO_ARG")
+		quit(2)
+		return
+	var target = args[0]
+	var low = target.to_lower()
+	if low.ends_with(".glb") or low.ends_with(".gltf"):
+		var doc = GLTFDocument.new()
+		var st = GLTFState.new()
+		var err = doc.append_from_file(target, st)
+		if err != OK:
+			print("GLTF_ERR=%d" % err)
+			quit(1)
+			return
+		var scene = doc.generate_scene(st)
+		if scene == null:
+			print("GLTF_NULL")
+			quit(1)
+			return
+		print("GLTF_OK nodes=%d meshes=%d anims=%d" % [st.get_nodes().size(), st.get_meshes().size(), st.get_animations().size()])
+		_dump_node(scene, 0)
+		scene.free()
+		quit(0)
+		return
+	var res = ResourceLoader.load(target, "", ResourceLoader.CACHE_MODE_IGNORE)
+	if res == null:
+		print("LOAD_NULL")
+		quit(1)
+		return
+	print("RES_CLASS=%s" % res.get_class())
+	if res is PackedScene:
+		var inst = res.instantiate()
+		if inst == null:
+			print("INST_NULL")
+			quit(1)
+			return
+		_dump_node(inst, 0)
+		inst.free()
+	else:
+		print("RES_DETAIL=%s" % _dump_res_brief(res))
+	quit(0)
+'''
+
+_STOCK_DECOMPRESS_GD = '''extends SceneTree
+func _init():
+	var args = OS.get_cmdline_user_args()
+	if args.size() < 2:
+		quit(2)
+		return
+	var path = args[0]
+	var mode = int(args[1])
+	var f = FileAccess.open_compressed(path, FileAccess.READ, mode)
+	if f == null:
+		print("DECOMP_OPEN_FAIL")
+		quit(1)
+		return
+	var data = f.get_buffer(16 * 1024 * 1024)
+	f.close()
+	var hc = HashingContext.new()
+	hc.start(HashingContext.HASH_SHA256)
+	hc.update(data)
+	print("DECOMP_OK len=%d sha256=%s" % [data.size(), hc.finish().hex_encode()])
+	quit(0)
+'''
+
+
+def _ensure_inspector_gold(gold_bin: Path) -> None:
+    """Allow UID COMPARE_UID (inspector) execute-only access to gold_bin while blocking submission UIDs."""
+    if os.geteuid() != 0:
+        return
+    try:
+        pwd.getpwuid(COMPARE_UID)
+    except KeyError:
+        return
+    for p in (gold_bin.parent.parent, gold_bin.parent, gold_bin):
+        try:
+            st = p.stat()
+            if st.st_gid != COMPARE_UID or (st.st_mode & 0o077) != 0o050:
+                os.chown(p, 0, COMPARE_UID)
+                os.chmod(p, 0o750)
+        except OSError:
+            pass
+
+
+def _run_stock_isolated(
+    gold_bin: Path,
+    args: list[str],
+    *,
+    tmp_root: Path,
+    cwd: Path,
+    home: Path,
+    timeout: float = 30.0,
+) -> subprocess.CompletedProcess[str]:
+    """Execute stock Godot on untrusted submission artifacts as unprivileged COMPARE_UID inside NETNS."""
+    as_root = os.geteuid() == 0
+    use_unpriv = False
+    if as_root:
+        try:
+            pwd.getpwuid(COMPARE_UID)
+            _ensure_inspector_gold(gold_bin)
+            subprocess.run(["chown", "-R", f"{COMPARE_UID}:{COMPARE_UID}", str(tmp_root)], check=True)
+            os.chmod(tmp_root, 0o700)
+            use_unpriv = True
+        except (KeyError, OSError, subprocess.SubprocessError):
+            use_unpriv = False
+    who = {"user": COMPARE_UID, "group": COMPARE_UID, "extra_groups": []} if use_unpriv else {}
+    prefix = NETNS if (use_unpriv and netns_works(COMPARE_UID)) else []
+    env = {
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "HOME": str(home),
+        "TMPDIR": str(home),
+        "XDG_CONFIG_HOME": str(home / ".config"),
+        "XDG_DATA_HOME": str(home / ".local/share"),
+        "LC_ALL": "C.UTF-8",
+        "LANG": "C.UTF-8",
+        "GODOT_SILENCE_ROOT_WARNING": "1",
+    }
+    with _STOCK_PROBE_LOCK:
+        try:
+            return subprocess.run(
+                [*prefix, str(gold_bin), *args],
+                cwd=cwd,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+                **who,
+            )
+        finally:
+            if use_unpriv:
+                kill_user(COMPARE_UID)
+
+
+def _is_elf(path: Path) -> bool:
+    try:
+        with path.open("rb") as f:
+            return f.read(4) == b"\x7fELF"
+    except OSError:
+        return False
+
+
+def _file_sha256(path: Path) -> str | None:
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            return None
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_FILE_BYTES:
+            os.close(fd)
+            return None
+        h = hashlib.sha256()
+        with os.fdopen(fd, "rb") as f:
+            fd = -1
+            while chunk := f.read(1024 * 1024):
+                h.update(chunk)
+        return h.hexdigest()
+    except OSError:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        return None
+
+
+def _stock_semantic_dump(
+    gold_bin: Path,
+    artifact: Path,
+    *,
+    custom_script: str | None = None,
+    companions: list[Path] | None = None,
+    timeout: float = 30.0,
+) -> str | None:
+    """Validate a binary .scn/.res/.glb/.gltf or imported product by loading it in unprivileged stock Godot."""
+    if not _is_elf(gold_bin) or not artifact.is_file():
+        return None
+    tmp = Path(tempfile.mkdtemp(prefix="cross-inspect-"))
+    try:
+        home = tmp / "home"
+        proj = tmp / "proj"
+        home.mkdir()
+        proj.mkdir()
+        (proj / "project.godot").write_text('config_version=5\n[application]\nconfig/name="CrossInspect"\n')
+        (proj / "inspect_artifact.gd").write_text(custom_script or _STOCK_INSPECT_GD)
+        suf = artifact.suffix.lower()
+        target_name = artifact.name if suf == ".gltf" else f"artifact{suf}"
+        shutil.copyfile(artifact, proj / target_name)
+        if companions:
+            for cp in companions:
+                if cp.is_file() and cp != artifact:
+                    shutil.copyfile(cp, proj / cp.name)
+        target_arg = str(proj / target_name) if suf in (".glb", ".gltf") else f"res://{target_name}"
+        r = _run_stock_isolated(
+            gold_bin,
+            ["--headless", "--quit", "--path", str(proj), "--script", "res://inspect_artifact.gd", "--", target_arg],
+            tmp_root=tmp,
+            cwd=proj,
+            home=home,
+            timeout=timeout,
+        )
+        if r.returncode != 0:
+            return None
+        return mask_terminal(r.stdout, str(proj), str(gold_bin), str(home))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _stock_verify_compressed_user(
+    gold_bin: Path,
+    artifact: Path,
+    mode: int,
+    *,
+    timeout: float = 30.0,
+) -> str | None:
+    """Decode a Godot FileAccess.open_compressed artifact using unprivileged stock Godot and return payload SHA-256."""
+    if not _is_elf(gold_bin) or not artifact.is_file():
+        return None
+    tmp = Path(tempfile.mkdtemp(prefix="cross-decomp-"))
+    try:
+        home = tmp / "home"
+        proj = tmp / "proj"
+        home.mkdir()
+        proj.mkdir()
+        (proj / "project.godot").write_text('config_version=5\n[application]\nconfig/name="CrossDecomp"\n')
+        (proj / "decomp.gd").write_text(_STOCK_DECOMPRESS_GD)
+        target = proj / "compressed.bin"
+        shutil.copyfile(artifact, target)
+        r = _run_stock_isolated(
+            gold_bin,
+            ["--headless", "--quit", "--path", str(proj), "--script", "res://decomp.gd", "--", str(target), str(mode)],
+            tmp_root=tmp,
+            cwd=proj,
+            home=home,
+            timeout=timeout,
+        )
+        if r.returncode != 0:
+            return None
+        return mask_terminal(r.stdout, str(proj), str(gold_bin), str(home))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _stock_launch_pack(gold_bin: Path, pck_path: Path, *, timeout: float = 30.0) -> str | None:
+    """Launch a .pck archive with unprivileged, network-isolated stock Godot in an empty directory."""
+    if not _is_elf(gold_bin) or not pck_path.is_file():
+        return None
+    tmp = Path(tempfile.mkdtemp(prefix="cross-pck-"))
+    try:
+        home = tmp / "home"
+        empty = tmp / "empty"
+        home.mkdir()
+        empty.mkdir()
+        pck_copy = tmp / "bundle.pck"
+        shutil.copyfile(pck_path, pck_copy)
+        r = _run_stock_isolated(
+            gold_bin,
+            ["--headless", "--quit", "--main-pack", str(pck_copy)],
+            tmp_root=tmp,
+            cwd=empty,
+            home=home,
+            timeout=timeout,
+        )
+        if r.returncode != 0:
+            return None
+        return mask_terminal(r.stdout, str(empty), str(gold_bin), str(home))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 @dataclass
@@ -67,20 +424,31 @@ def _copy_regular_nofollow(src: Path, dst: Path) -> bool:
 
 def _collect_new_files(
     work: Path,
-    initial: set[str],
+    initial: dict[str, str] | set[str],
     dest: Path,
     *,
     family: str,
     mode: str,
     grade_av: bool = False,
+    home: Path | None = None,
+    collect_user: bool = False,
+    collect_import_products: bool = False,
 ) -> dict[str, Path]:
+    """Collect new, modified, and deleted project files, plus user:// and referenced .import products."""
     found: dict[str, Path] = {}
+    present_rels: set[str] = set()
     for root, dirs, fnames in os.walk(work, followlinks=False):
         dirs[:] = [d for d in dirs if d != ".godot"]
         for fn in fnames:
             p = Path(root) / fn
             rel = str(p.relative_to(work))
-            if rel in initial:
+            present_rels.add(rel)
+            if isinstance(initial, dict):
+                if rel in initial:
+                    cur_sha = _file_sha256(p)
+                    if cur_sha is None or cur_sha == initial[rel]:
+                        continue
+            elif rel in initial:
                 continue
             suf = p.suffix.lower()
             # Skip auto-generated random .uid sidecars
@@ -96,17 +464,69 @@ def _collect_new_files(
             dst = dest / rel
             if _copy_regular_nofollow(p, dst):
                 found[rel] = dst
+
+    # Record deletions of pre-existing staged files
+    if isinstance(initial, dict):
+        for rel in sorted(initial):
+            if rel not in present_rels and not rel.startswith(".godot/") and not rel.endswith(".uid"):
+                marker = dest / "_deleted_" / rel
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.write_bytes(b"DELETED")
+                found[f"deleted://{rel}"] = marker
+
+    # Collect imported products referenced by *.import sidecars (dest_files=[...])
+    if collect_import_products:
+        for rel, imp_path in list(found.items()):
+            if not rel.endswith(".import"):
+                continue
+            try:
+                imp_txt = imp_path.read_text(errors="replace")
+            except OSError:
+                continue
+            for res_uri in sorted(set(_DEST_FILE_RE.findall(imp_txt))):
+                rel_prod = res_uri.removeprefix("res://")
+                prod_src = work / rel_prod
+                prod_name = Path(rel_prod).name
+                prod_key = f"import_product://{rel}:{prod_name}"
+                prod_dst = dest / "_imported_" / prod_name
+                if _copy_regular_nofollow(prod_src, prod_dst):
+                    found[prod_key] = prod_dst
+
+    if home is not None:
+        userdata_root = home / ".local/share/godot/app_userdata"
+        if userdata_root.is_dir() and not userdata_root.is_symlink():
+            for root, dirs, fnames in os.walk(userdata_root, followlinks=False):
+                dirs[:] = [d for d in dirs if d not in _USER_SKIP_DIRS]
+                for fn in fnames:
+                    p = Path(root) / fn
+                    suf = p.suffix.lower()
+                    if suf == ".uid":
+                        continue
+                    if not collect_user and suf not in _USER_ARTIFACT_EXTS:
+                        continue
+                    rel_u = str(p.relative_to(userdata_root))
+                    key = f"user://{rel_u}"
+                    dst = dest / "_user_" / rel_u
+                    if _copy_regular_nofollow(p, dst):
+                        found[key] = dst
     return found
 
 
-def _stage_case(case: dict, work: Path, data: Path) -> tuple[list[str], set[str]]:
+def _stage_case(
+    case: dict,
+    work: Path,
+    data: Path,
+    seed_files: dict[str, Path] | None = None,
+) -> tuple[list[str], dict[str, str]]:
     work.mkdir(parents=True, exist_ok=True)
-    initial: set[str] = set()
+    initial: dict[str, str] = {}
     if case["mode"] == "gdsuite":
         shutil.copytree(data / "gdsuite", work, dirs_exist_ok=True)
         for p in work.rglob("*"):
-            if p.is_file():
-                initial.add(str(p.relative_to(work)))
+            if p.is_file() and not p.is_symlink():
+                sha = _file_sha256(p)
+                if sha is not None:
+                    initial[str(p.relative_to(work))] = sha
         args = [
             "--headless", "--quit", "--path", str(work),
             "--script", "res://runner.gd", "--", f"res://scripts/{case['script_rel']}",
@@ -116,8 +536,24 @@ def _stage_case(case: dict, work: Path, data: Path) -> tuple[list[str], set[str]
     for rel, content in case.get("files", {}).items():
         p = work / rel
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(content)
-        initial.add(rel)
+        if isinstance(content, str) and content.startswith("base64:"):
+            import base64
+
+            raw = base64.b64decode(content[7:])
+            p.write_bytes(raw)
+        else:
+            p.write_text(content)
+        sha = _file_sha256(p)
+        if sha is not None:
+            initial[rel] = sha
+    if seed_files:
+        for rel, src_path in seed_files.items():
+            p = work / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src_path, p)
+            sha = _file_sha256(p)
+            if sha is not None:
+                initial[rel] = sha
     args = [a.replace("{WORK}", str(work)) for a in case["args"]]
     return args, initial
 
@@ -134,6 +570,49 @@ def _read_capped(stream, limit: int, out_buf: list[bytes]) -> None:
             total += len(take)
 
 
+def _drive_x11_actions(display: str, actions: list[str], stop_evt: threading.Event) -> None:
+    """Inject real X11 window focus, pointer, and keyboard events into a running game window."""
+    xenv = {"PATH": "/usr/bin:/bin", "DISPLAY": display, "LC_ALL": "C"}
+    win_id = ""
+    deadline = time.monotonic() + 25.0
+    while not stop_evt.is_set() and time.monotonic() < deadline:
+        r = subprocess.run(
+            ["xdotool", "search", "--onlyvisible", "--name", "."],
+            env=xenv, capture_output=True, text=True, timeout=5, check=False,
+        )
+        ids = [line.strip() for line in r.stdout.splitlines() if line.strip()]
+        if ids:
+            win_id = ids[-1]
+            break
+        stop_evt.wait(0.2)
+    if not win_id or stop_evt.is_set():
+        return
+    # Give the engine a brief moment to finish _ready() and focus setup
+    stop_evt.wait(0.8)
+    if stop_evt.is_set():
+        return
+    subprocess.run(["xdotool", "windowactivate", "--sync", win_id], env=xenv, timeout=5, check=False)
+    for act in actions:
+        if stop_evt.is_set():
+            return
+        parts = act.split()
+        if not parts:
+            continue
+        op = parts[0]
+        if op == "sleep":
+            stop_evt.wait(float(parts[1]))
+        elif op == "click" and len(parts) == 3:
+            subprocess.run(
+                ["xdotool", "mousemove", "--window", win_id, parts[1], parts[2], "click", "1"],
+                env=xenv, timeout=5, check=False,
+            )
+        elif op == "type":
+            txt = act[len("type ") :]
+            subprocess.run(["xdotool", "type", "--delay", "40", txt], env=xenv, timeout=10, check=False)
+        elif op == "key" and len(parts) >= 2:
+            subprocess.run(["xdotool", "key", "--delay", "40", *parts[1:]], env=xenv, timeout=5, check=False)
+
+
 def _run_one(
     binary: Path,
     case: dict,
@@ -148,13 +627,14 @@ def _run_one(
     display: str | None,
     timeout: float,
     pre_timeout: float | None = None,
+    seed_files: dict[str, Path] | None = None,
 ) -> RunOutput:
     shutil.rmtree(work, ignore_errors=True)
     shutil.rmtree(home, ignore_errors=True)
     shutil.rmtree(out_dir, ignore_errors=True)
     home.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
-    args, initial = _stage_case(case, work, data)
+    args, initial = _stage_case(case, work, data, seed_files=seed_files)
     if uid is not None:
         subprocess.run(["chown", "-R", f"{uid}:{uid}", str(work), str(home)], check=True)
         os.chmod(work, 0o700)
@@ -172,6 +652,7 @@ def _run_one(
         "GALLIUM_DRIVER": "llvmpipe",
         "LP_NUM_THREADS": "1",
         "VK_LOADER_DRIVERS_SELECT": "*lvp*",
+        "GODOT_SILENCE_ROOT_WARNING": "1",
     }
     if display:
         env["DISPLAY"] = display
@@ -184,8 +665,13 @@ def _run_one(
 
     who = {"user": uid, "group": uid, "extra_groups": []} if uid is not None else {}
 
-    def _exec_step(step_args: list[str], step_timeout: float) -> tuple[int, bytes, bytes, bool]:
+    def _exec_step(
+        step_args: list[str],
+        step_timeout: float,
+        x11_actions: list[str] | None = None,
+    ) -> tuple[int, bytes, bytes, bool]:
         timed_out = [False]
+        stop_evt = threading.Event()
         proc = subprocess.Popen(
             [*cmd_prefix, *step_args], cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **who,
         )
@@ -196,9 +682,14 @@ def _run_one(
         t_err = threading.Thread(target=_read_capped, args=(proc.stderr, MAX_OUTPUT_BYTES, err_chunks), daemon=True)
         t_out.start()
         t_err.start()
+        t_x11: threading.Thread | None = None
+        if x11_actions and display:
+            t_x11 = threading.Thread(target=_drive_x11_actions, args=(display, x11_actions, stop_evt), daemon=True)
+            t_x11.start()
 
         def _on_timeout() -> None:
             timed_out[0] = True
+            stop_evt.set()
             try:
                 proc.kill()
             except OSError:
@@ -211,9 +702,12 @@ def _run_one(
         try:
             step_rc = proc.wait()
         finally:
+            stop_evt.set()
             timer.cancel()
             t_out.join(timeout=5)
             t_err.join(timeout=5)
+            if t_x11 is not None:
+                t_x11.join(timeout=5)
         if uid is not None:
             kill_user(uid)
         return step_rc, b"".join(out_chunks), b"".join(err_chunks), timed_out[0]
@@ -222,6 +716,8 @@ def _run_one(
     pre_elapsed = 0.0
     pre_args = [a.replace("{WORK}", str(work)) for a in case.get("pre_args", [])]
     grade_av = bool(case.get("grade_av", False))
+    collect_user = bool(case.get("collect_user", False))
+    collect_import_products = bool(case.get("collect_import_products", False))
     if pre_args:
         t_pre = time.monotonic()
         pre_lim = pre_timeout if pre_timeout is not None else timeout
@@ -231,7 +727,9 @@ def _run_one(
             return RunOutput(-1, "", "", {}, time.monotonic() - t0, True, pre_elapsed=pre_elapsed, main_elapsed=0.0)
         if pre_rc != 0:
             files = _collect_new_files(
-                work, initial, out_dir, family=case["family"], mode=case["mode"], grade_av=grade_av
+                work, initial, out_dir, family=case["family"], mode=case["mode"],
+                grade_av=grade_av, home=home, collect_user=collect_user,
+                collect_import_products=collect_import_products,
             )
             return RunOutput(
                 pre_rc,
@@ -245,12 +743,17 @@ def _run_one(
             )
 
     t_main = time.monotonic()
-    rc, out_b, err_b, step_to = _exec_step(args, timeout)
+    x11_actions = case.get("x11_actions") or None
+    rc, out_b, err_b, step_to = _exec_step(args, timeout, x11_actions=x11_actions)
     main_elapsed = time.monotonic() - t_main
     elapsed = time.monotonic() - t0
     if step_to:
         return RunOutput(-1, "", "", {}, elapsed, True, pre_elapsed=pre_elapsed, main_elapsed=main_elapsed)
-    files = _collect_new_files(work, initial, out_dir, family=case["family"], mode=case["mode"], grade_av=grade_av)
+    files = _collect_new_files(
+        work, initial, out_dir, family=case["family"], mode=case["mode"],
+        grade_av=grade_av, home=home, collect_user=collect_user,
+        collect_import_products=collect_import_products,
+    )
     return RunOutput(
         rc,
         out_b.decode("utf-8", errors="replace"),
@@ -308,6 +811,41 @@ class GoldSpec:
     b_dir: Path
     pre_elapsed_max: float = 0.0
     main_elapsed_max: float = 0.0
+    gold_bin: Path | None = None
+    home_dir: str = ""
+    cross_dumps: dict[str, tuple[str, str]] = field(default_factory=dict)
+    pck_launch_dumps: dict[str, tuple[str, str]] = field(default_factory=dict)
+    seed_files: dict[str, Path] = field(default_factory=dict)
+
+
+def _check_gold_evidence(case: dict, ra: RunOutput, rb: RunOutput) -> str | None:
+    """Validate explicit feature-success assertions on both reference runs before differential grading."""
+    expect_rc = case.get("expect_rc")
+    if expect_rc == "nonzero":
+        if ra.rc == 0 or rb.rc == 0:
+            return f"expected nonzero rc, got {ra.rc}/{rb.rc}"
+    elif isinstance(expect_rc, int) and (ra.rc != expect_rc or rb.rc != expect_rc):
+        return f"expected rc={expect_rc}, got {ra.rc}/{rb.rc}"
+
+    for marker in case.get("require_stdout", []):
+        if marker not in ra.stdout or marker not in rb.stdout:
+            return f"missing required stdout marker {marker!r}"
+
+    require_non_silent = bool(
+        case.get(
+            "require_non_silent_wav",
+            (case["mode"].startswith("movie_") and (case["family"] == "audio_dsp" or case.get("grade_av"))),
+        )
+    )
+    if require_non_silent:
+        wavs = [p for rel, p in ra.files.items() if rel.lower().endswith(".wav")]
+        if not wavs:
+            return "missing required WAV output"
+        for wp in wavs:
+            vw = validate_wav(wp.read_bytes())
+            if vw is None or not any(b != 0 for b in vw[3]):
+                return f"invalid or silent reference WAV: {wp.name}"
+    return None
 
 
 def _available_sub_uids(primary_uid: int) -> list[int]:
@@ -336,7 +874,7 @@ def _run_gold_case(
     fam = case["family"]
     rel_tol = float(case.get("rel_tol", 1e-5))
     abs_tol = float(case.get("abs_tol", 1e-9))
-    needs_x = case["mode"] in ("movie_gl", "movie_vk", "editor_gui")
+    needs_x = case["mode"] in ("movie_gl", "movie_vk", "editor_gui", "game_x11")
     disp_num = 100 + disp_slot
     disp = f":{disp_num}" if needs_x else None
     xvfb = _start_xvfb(disp_num) if needs_x else None
@@ -345,19 +883,43 @@ def _run_gold_case(
     gold_home = run_root / "gold_home" / f"c_{idx}"
     gold_a_dir = run_root / f"c_{idx}_a"
     gold_b_dir = run_root / f"c_{idx}_b"
+    seed_dir = run_root / f"c_{idx}_seed"
     try:
         gold_timeout = float(case.get("timeout_s", 120.0))
+        seed_files: dict[str, Path] = {}
+        seed_gen = case.get("seed_gold")
+        if seed_gen and _is_elf(gold_bin):
+            seed_work = run_root / "gold_seed_work" / f"c_{idx}"
+            seed_home = run_root / "gold_seed_home" / f"c_{idx}"
+            try:
+                seed_out = _run_one(
+                    gold_bin, seed_gen, data, seed_work, seed_home, seed_dir,
+                    uid=None, use_netns=False, wrap_setarch=wrap_setarch, display=disp,
+                    timeout=gold_timeout, pre_timeout=gold_timeout,
+                )
+                if seed_out.timed_out or seed_out.rc != 0:
+                    return {
+                        "id": cid, "family": fam, "graded": False, "reason": "seed_gold_failed",
+                        "unstable": 1, "gold_comps": 1,
+                    }
+                for rel, path in seed_out.files.items():
+                    if not rel.startswith("user://"):
+                        seed_files[rel] = path
+            finally:
+                shutil.rmtree(seed_work, ignore_errors=True)
+                shutil.rmtree(seed_home, ignore_errors=True)
+
         last_fail: dict | None = None
         for _attempt in range(2):
             ra = _run_one(
                 gold_bin, case, data, gold_work, gold_home, gold_a_dir,
                 uid=None, use_netns=False, wrap_setarch=wrap_setarch, display=disp,
-                timeout=gold_timeout, pre_timeout=gold_timeout,
+                timeout=gold_timeout, pre_timeout=gold_timeout, seed_files=seed_files or None,
             )
             rb = _run_one(
                 gold_bin, case, data, gold_work, gold_home, gold_b_dir,
                 uid=None, use_netns=False, wrap_setarch=wrap_setarch, display=disp,
-                timeout=gold_timeout, pre_timeout=gold_timeout,
+                timeout=gold_timeout, pre_timeout=gold_timeout, seed_files=seed_files or None,
             )
             if ra.timed_out or rb.timed_out or ra.rc != rb.rc:
                 last_fail = {
@@ -366,15 +928,25 @@ def _run_gold_case(
                 }
                 continue
 
+            ev_err = _check_gold_evidence(case, ra, rb)
+            if ev_err is not None:
+                last_fail = {
+                    "id": cid, "family": fam, "graded": False, "reason": f"gold_evidence_failed:{ev_err}",
+                    "unstable": 1, "gold_comps": 1,
+                }
+                continue
+
             components: list[tuple[str, object]] = []
+            cross_dumps: dict[str, tuple[str, str]] = {}
+            pck_launch_dumps: dict[str, tuple[str, str]] = {}
             unstable = 0
             total_gold_comps = 0
             if not case["mode"].startswith("movie_") and case["mode"] != "editor_gui":
                 total_gold_comps += 1
-                out_a = mask_terminal(ra.stdout, str(gold_work), str(gold_bin))
-                out_b = mask_terminal(rb.stdout, str(gold_work), str(gold_bin))
-                err_a = mask_terminal(ra.stderr, str(gold_work), str(gold_bin))
-                err_b = mask_terminal(rb.stderr, str(gold_work), str(gold_bin))
+                out_a = mask_terminal(ra.stdout, str(gold_work), str(gold_bin), str(gold_home))
+                out_b = mask_terminal(rb.stdout, str(gold_work), str(gold_bin), str(gold_home))
+                err_a = mask_terminal(ra.stderr, str(gold_work), str(gold_bin), str(gold_home))
+                err_b = mask_terminal(rb.stderr, str(gold_work), str(gold_bin), str(gold_home))
                 if compare_text(out_a, out_b, rel_tol=rel_tol, abs_tol=abs_tol) and compare_text(
                     err_a, err_b, rel_tol=rel_tol, abs_tol=abs_tol
                 ):
@@ -382,12 +954,76 @@ def _run_gold_case(
                 else:
                     unstable += 1
 
-            for rel, pa in sorted(ra.files.items()):
+            all_rels = sorted(set(ra.files.keys()) | set(rb.files.keys()))
+            custom_cross = case.get("cross_verify_script")
+            verify_pck_launch = bool(case.get("verify_pack_launch", False))
+            verify_comp_user = bool(case.get("verify_compressed_user", False))
+            gltf_stems = {
+                Path(k).stem for k in all_rels
+                if not k.startswith(("user://", "deleted://", "import_product://")) and k.lower().endswith(".gltf")
+            }
+            for rel in all_rels:
+                if (
+                    not rel.startswith(("user://", "deleted://", "import_product://"))
+                    and rel.lower().endswith(".bin")
+                    and Path(rel).stem in gltf_stems
+                ):
+                    # Companion .bin buffer is semantically validated when stock Godot loads the .gltf
+                    continue
                 total_gold_comps += 1
+                pa = ra.files.get(rel)
                 pb = rb.files.get(rel)
-                if pb is not None and compare_file(
+                if pa is None or pb is None:
+                    unstable += 1
+                    continue
+                if rel.startswith("deleted://"):
+                    components.append(("file", (rel, pa, pb)))
+                    continue
+                if rel.startswith("import_product://") and _is_elf(gold_bin):
+                    da = _stock_semantic_dump(gold_bin, pa, custom_script=custom_cross)
+                    db = _stock_semantic_dump(gold_bin, pb, custom_script=custom_cross)
+                    if da is not None and db is not None and compare_text(da, db, rel_tol=rel_tol, abs_tol=abs_tol):
+                        cross_dumps[rel] = (da, db)
+                        components.append(("file", (rel, pa, pb)))
+                    else:
+                        unstable += 1
+                    continue
+                cm = _COMP_BIN_RE.match(rel) if verify_comp_user else None
+                if cm and _is_elf(gold_bin):
+                    mode_int = int(cm.group(1))
+                    da = _stock_verify_compressed_user(gold_bin, pa, mode_int)
+                    db = _stock_verify_compressed_user(gold_bin, pb, mode_int)
+                    if da is not None and db is not None and compare_text(da, db, exact=True):
+                        cross_dumps[rel] = (da, db)
+                        components.append(("file", (rel, pa, pb)))
+                    else:
+                        unstable += 1
+                    continue
+                if verify_comp_user and rel.endswith("/enc.bin"):
+                    # AES-CBC uses a random IV so raw bytes differ; skip raw comparison when terminal checks round-trip
+                    total_gold_comps -= 1
+                    continue
+                suf = Path(rel.removeprefix("user://")).suffix.lower()
+                if suf in _CROSS_BINARY_EXTS and _is_elf(gold_bin):
+                    comps_a = [p for k, p in ra.files.items() if not k.startswith(("user://", "deleted://", "import_product://"))] if suf == ".gltf" else None
+                    comps_b = [p for k, p in rb.files.items() if not k.startswith(("user://", "deleted://", "import_product://"))] if suf == ".gltf" else None
+                    da = _stock_semantic_dump(gold_bin, pa, custom_script=custom_cross, companions=comps_a)
+                    db = _stock_semantic_dump(gold_bin, pb, custom_script=custom_cross, companions=comps_b)
+                    if da is not None and db is not None and compare_text(da, db, rel_tol=rel_tol, abs_tol=abs_tol):
+                        cross_dumps[rel] = (da, db)
+                        components.append(("file", (rel, pa, pb)))
+                    else:
+                        unstable += 1
+                elif compare_file(
                     pa, pb, str(gold_work), str(gold_work), rel_tol=rel_tol, abs_tol=abs_tol
                 ):
+                    if suf == ".pck" and verify_pck_launch and _is_elf(gold_bin):
+                        la = _stock_launch_pack(gold_bin, pa)
+                        lb = _stock_launch_pack(gold_bin, pb)
+                        if la is None or lb is None or not compare_text(la, lb, rel_tol=rel_tol, abs_tol=abs_tol):
+                            unstable += 1
+                            continue
+                        pck_launch_dumps[rel] = (la, lb)
                     components.append(("file", (rel, pa, pb)))
                 else:
                     unstable += 1
@@ -406,6 +1042,11 @@ def _run_gold_case(
                     b_dir=gold_b_dir,
                     pre_elapsed_max=max(ra.pre_elapsed, rb.pre_elapsed),
                     main_elapsed_max=max(ra.main_elapsed, rb.main_elapsed),
+                    gold_bin=gold_bin,
+                    home_dir=str(gold_home),
+                    cross_dumps=cross_dumps,
+                    pck_launch_dumps=pck_launch_dumps,
+                    seed_files=seed_files,
                 )
             last_fail = {
                 "id": cid, "family": fam, "graded": False,
@@ -415,6 +1056,7 @@ def _run_gold_case(
 
         shutil.rmtree(gold_a_dir, ignore_errors=True)
         shutil.rmtree(gold_b_dir, ignore_errors=True)
+        shutil.rmtree(seed_dir, ignore_errors=True)
         assert last_fail is not None
         return last_fail
     finally:
@@ -439,7 +1081,7 @@ def _grade_sub_case(
     fam = case["family"]
     rel_tol = float(case.get("rel_tol", 1e-5))
     abs_tol = float(case.get("abs_tol", 1e-9))
-    needs_x = case["mode"] in ("movie_gl", "movie_vk", "editor_gui")
+    needs_x = case["mode"] in ("movie_gl", "movie_vk", "editor_gui", "game_x11")
     disp_num = 140 + slot_idx
     disp = f":{disp_num}" if needs_x else None
     xvfb = _start_xvfb(disp_num) if needs_x else None
@@ -456,18 +1098,37 @@ def _grade_sub_case(
             sub_bin, case, data, sub_work, sub_home, sub_dir,
             uid=slot_uid, use_netns=use_netns, wrap_setarch=wrap_setarch, display=disp,
             timeout=sub_timeout, pre_timeout=sub_pre_timeout,
+            seed_files=spec.seed_files or None,
         )
 
+        expected_files = {ref[0] for kind, ref in spec.components if kind == "file"}
+        verify_comp_user = bool(case.get("verify_compressed_user", False))
+        gltf_stems = {
+            Path(k).stem for k in expected_files
+            if not k.startswith(("user://", "deleted://", "import_product://")) and k.lower().endswith(".gltf")
+        }
+        sub_file_keys = {
+            k for k in rs.files
+            if not (verify_comp_user and k.endswith("/enc.bin"))
+            and not (
+                not k.startswith(("user://", "deleted://", "import_product://"))
+                and k.lower().endswith(".bin")
+                and Path(k).stem in gltf_stems
+            )
+        }
+        extra_files = sorted(sub_file_keys - expected_files)
+        total_comps = len(spec.components) + len(extra_files)
         if rs.timed_out or rs.rc != spec.rc:
             score = 0.0
             passed = 0
         else:
             passed = 0
+            custom_cross = case.get("cross_verify_script")
             for kind, ref in spec.components:
                 if kind == "terminal":
                     (out_a, err_a), (out_b, err_b) = ref
-                    out_s = mask_terminal(rs.stdout, str(sub_work), str(sub_bin))
-                    err_s = mask_terminal(rs.stderr, str(sub_work), str(sub_bin))
+                    out_s = mask_terminal(rs.stdout, str(sub_work), str(sub_bin), str(sub_home))
+                    err_s = mask_terminal(rs.stderr, str(sub_work), str(sub_bin), str(sub_home))
                     match_a = compare_text(out_a, out_s, rel_tol=rel_tol, abs_tol=abs_tol) and compare_text(
                         err_a, err_s, rel_tol=rel_tol, abs_tol=abs_tol
                     )
@@ -479,12 +1140,40 @@ def _grade_sub_case(
                 else:
                     rel, pa, pb = ref
                     ps = rs.files.get(rel)
-                    if ps is not None and (
+                    if ps is None:
+                        continue
+                    if rel.startswith("deleted://"):
+                        passed += 1
+                        continue
+                    if rel in spec.cross_dumps and spec.gold_bin is not None:
+                        cm = _COMP_BIN_RE.match(rel) if verify_comp_user else None
+                        if cm:
+                            ds = _stock_verify_compressed_user(spec.gold_bin, ps, int(cm.group(1)))
+                        else:
+                            suf = Path(rel.removeprefix("user://")).suffix.lower()
+                            comps_s = [p for k, p in rs.files.items() if not k.startswith(("user://", "deleted://", "import_product://"))] if suf == ".gltf" else None
+                            ds = _stock_semantic_dump(spec.gold_bin, ps, custom_script=custom_cross, companions=comps_s)
+                        da, db = spec.cross_dumps[rel]
+                        if ds is not None and (
+                            compare_text(da, ds, rel_tol=rel_tol, abs_tol=abs_tol)
+                            or compare_text(db, ds, rel_tol=rel_tol, abs_tol=abs_tol)
+                        ):
+                            passed += 1
+                    elif (
                         compare_file(pa, ps, spec.work_dir, str(sub_work), rel_tol=rel_tol, abs_tol=abs_tol)
                         or compare_file(pb, ps, spec.work_dir, str(sub_work), rel_tol=rel_tol, abs_tol=abs_tol)
                     ):
-                        passed += 1
-            score = passed / len(spec.components)
+                        if rel in spec.pck_launch_dumps and spec.gold_bin is not None:
+                            ls = _stock_launch_pack(spec.gold_bin, ps)
+                            la, lb = spec.pck_launch_dumps[rel]
+                            if ls is not None and (
+                                compare_text(la, ls, rel_tol=rel_tol, abs_tol=abs_tol)
+                                or compare_text(lb, ls, rel_tol=rel_tol, abs_tol=abs_tol)
+                            ):
+                                passed += 1
+                        else:
+                            passed += 1
+            score = passed / total_comps
 
         return {
             "id": cid,
@@ -492,7 +1181,8 @@ def _grade_sub_case(
             "graded": True,
             "score": score,
             "passed": passed,
-            "total": len(spec.components),
+            "total": total_comps,
+            "extra_files": extra_files,
             "unstable": spec.unstable,
             "gold_comps": spec.gold_comps,
             "rc_gold": spec.rc,
@@ -503,7 +1193,7 @@ def _grade_sub_case(
         if slot_uid is not None:
             kill_user(slot_uid)
         _stop_xvfb(xvfb, disp_num)
-        for d in (sub_work, sub_home, sub_dir, spec.a_dir, spec.b_dir):
+        for d in (sub_work, sub_home, sub_dir, spec.a_dir, spec.b_dir, run_root / f"c_{spec.idx}_seed"):
             shutil.rmtree(d, ignore_errors=True)
 
 

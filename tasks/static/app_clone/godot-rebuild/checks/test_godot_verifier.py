@@ -686,3 +686,239 @@ def test_cleanroom_partial_control_passes_source_screen_and_cli(tmp_path: Path) 
         )
         assert r_ok.returncode == 0
         assert r_bad.returncode != 0
+
+
+def test_aud_exact_integers_rejects_float_tolerance_drift() -> None:
+    assert compare.compare_text("MARSHALLS -987654321012 42", "MARSHALLS -987654321012 42")
+    assert not compare.compare_text("MARSHALLS -987654321012", "MARSHALLS -987654000000")
+    assert not compare.compare_text("count=1000000", "count=1000001", rel_tol=1e-4, abs_tol=1e-4)
+    # Floating-point tokens still obey tolerance
+    assert compare.compare_text("pos=(1.00000, 2.50000)", "pos=(1.000005, 2.500001)", rel_tol=1e-4, abs_tol=1e-4)
+
+
+def test_aud_resource_property_order_normalized(tmp_path: Path) -> None:
+    a = tmp_path / "a.tres"
+    b = tmp_path / "b.tres"
+    a.write_text('[gd_resource type="StandardMaterial3D" format=3]\n\n[resource]\nroughness = 0.4\nmetallic = 0.8\n')
+    b.write_text('[gd_resource type="StandardMaterial3D" format=3]\n\n[resource]\nmetallic = 0.8\nroughness = 0.4\n')
+    assert compare.compare_file(a, b)
+    # Scene-tree sibling order MUST still matter
+    sa = '[gd_scene format=3]\n\n[node name="Root" type="Node"]\n\n[node name="First" type="Node" parent="."]\n\n[node name="Second" type="Node" parent="."]\n'
+    sb = '[gd_scene format=3]\n\n[node name="Root" type="Node"]\n\n[node name="Second" type="Node" parent="."]\n\n[node name="First" type="Node" parent="."]\n'
+    assert not compare.compare_text(sa, sb, tscn=True)
+
+
+def test_aud_wav_structure_rejects_corrupt_headers(tmp_path: Path) -> None:
+    import wave
+
+    good = tmp_path / "good.wav"
+    with wave.open(str(good), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(struct.pack("<8h", 1000, -1000, 2000, -2000, 1000, -1000, 2000, -2000))
+    raw = good.read_bytes()
+    assert compare.compare_wav(good, good)
+
+    # 1. Oversized RIFF chunk size
+    bad_riff = bytearray(raw)
+    struct.pack_into("<I", bad_riff, 4, len(raw) + 8000)
+    p1 = tmp_path / "bad_riff.wav"
+    p1.write_bytes(bytes(bad_riff))
+    assert not compare.compare_wav(good, p1)
+
+    # 2. Zero block_align
+    bad_align = bytearray(raw)
+    struct.pack_into("<H", bad_align, 32, 0)
+    p2 = tmp_path / "bad_align.wav"
+    p2.write_bytes(bytes(bad_align))
+    assert not compare.compare_wav(good, p2)
+
+    # 3. Zero byte_rate
+    bad_rate = bytearray(raw)
+    struct.pack_into("<I", bad_rate, 28, 0)
+    p3 = tmp_path / "bad_rate.wav"
+    p3.write_bytes(bytes(bad_rate))
+    assert not compare.compare_wav(good, p3)
+
+
+def test_aud_zip_local_header_validation_and_corrupt_source_zip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import zipfile
+
+    good = tmp_path / "good.zip"
+    with zipfile.ZipFile(good, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("dir/hello.txt", b"hello1234")
+        zf.writestr("data.bin", b"\x01\x02\x03\x04")
+    assert compare.compare_zip(good, good)
+
+    # Zero local header CRC / compressed size / uncompressed size (without bit 3 data descriptor)
+    raw = bytearray(good.read_bytes())
+    struct.pack_into("<III", raw, 14, 0, 0, 0)
+    bad_hdr = tmp_path / "bad_hdr.zip"
+    bad_hdr.write_bytes(bytes(raw))
+    assert not compare.compare_zip(good, bad_hdr)
+
+    # Malformed DEFLATE payload in a submission tree must NOT crash source.prepare_source()
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    corrupt_zip = bytearray(good.read_bytes())
+    # Corrupt compressed bytes right after the 30-byte header + filename ("dir/hello.txt" = 13 bytes)
+    corrupt_zip[43] ^= 0xFF
+    corrupt_zip[44] ^= 0xFF
+    (sub / "test-corrupt-deflate.zip").write_bytes(bytes(corrupt_zip))
+    monkeypatch.setattr(source, "_FINGERPRINTS", tmp_path / "none.sha256")
+    monkeypatch.setattr(source, "_REFERENCE", tmp_path / "none2.sha256")
+    rej, deleted = source.prepare_source(sub)
+    assert rej is None and deleted == 0
+
+
+def test_aud_extra_movie_frames_in_place_edits_and_user_outputs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from verifier import grade
+
+    monkeypatch.setattr(grade, "SUB_WORK_ROOT", tmp_path / "work")
+    monkeypatch.setattr(grade, "SUB_HOME_ROOT", tmp_path / "homes")
+    monkeypatch.setattr(grade, "kill_user", lambda _u: None)
+    monkeypatch.setattr(grade, "_start_xvfb", lambda _n: None)
+    monkeypatch.setattr(grade, "_stop_xvfb", lambda *_a: None)
+
+    # 1. Extra movie frame must reduce score below 1.0
+    g_mov = tmp_path / "g_mov.sh"
+    s_mov = tmp_path / "s_mov.sh"
+    g_mov.write_text("#!/bin/sh\nprintf '\\211PNG\\r\\n\\032\\nIEND' > frame00000000.png\n")
+    s_mov.write_text(
+        "#!/bin/sh\n"
+        "printf '\\211PNG\\r\\n\\032\\nIEND' > frame00000000.png\n"
+        "printf '\\211PNG\\r\\n\\032\\nIEND' > frame00000001.png\n"
+    )
+    g_mov.chmod(0o755)
+    s_mov.chmod(0o755)
+    mov_case = {"id": "r/mov", "family": "render_2d", "mode": "movie_gl", "files": {}, "args": []}
+    run_root = tmp_path / "run_mov"
+    run_root.mkdir()
+    spec = grade._run_gold_case(0, mov_case, g_mov, tmp_path, run_root, [], 0)
+    assert isinstance(spec, grade.GoldSpec)
+    res_extra = grade._grade_sub_case(spec, s_mov, tmp_path, run_root, 0, None, False, [], 1e18)  # type: ignore[arg-type]
+    assert res_extra["score"] < 1.0 and res_extra["extra_files"] == ["frame00000001.png"]
+
+    # 2. user:// outputs written under $XDG_DATA_HOME/godot/app_userdata MUST be collected and graded
+    g_usr = tmp_path / "g_usr.sh"
+    s_usr = tmp_path / "s_usr.sh"
+    g_usr.write_text(
+        '#!/bin/sh\nmkdir -p "$XDG_DATA_HOME/godot/app_userdata/Case"\n'
+        'printf "RSRC_OK" > "$XDG_DATA_HOME/godot/app_userdata/Case/bundle.scn"\n'
+        'echo DONE\n'
+    )
+    s_usr.write_text('#!/bin/sh\necho DONE\n')
+    g_usr.chmod(0o755)
+    s_usr.chmod(0o755)
+    usr_case = {"id": "c/usr", "family": "classdb_sweep", "mode": "cli", "files": {}, "args": []}
+    spec_u = grade._run_gold_case(1, usr_case, g_usr, tmp_path, run_root, [], 0)
+    assert isinstance(spec_u, grade.GoldSpec)
+    assert any(k == "file" and r[0] == "user://Case/bundle.scn" for k, r in spec_u.components)
+    res_missing_u = grade._grade_sub_case(spec_u, s_usr, tmp_path, run_root, 0, None, False, [], 1e18)  # type: ignore[arg-type]
+    assert res_missing_u["score"] < 1.0
+
+    # 3. In-place modification of a staged file MUST be detected and graded
+    g_mod = tmp_path / "g_mod.sh"
+    s_nomod = tmp_path / "s_nomod.sh"
+    g_mod.write_text('#!/bin/sh\necho "updated" > existing.txt\necho OK\n')
+    s_nomod.write_text('#!/bin/sh\necho OK\n')
+    g_mod.chmod(0o755)
+    s_nomod.chmod(0o755)
+    mod_case = {
+        "id": "e/mod", "family": "editor_plugins", "mode": "cli",
+        "files": {"existing.txt": "original\n"}, "args": [],
+    }
+    spec_m = grade._run_gold_case(2, mod_case, g_mod, tmp_path, run_root, [], 0)
+    assert isinstance(spec_m, grade.GoldSpec)
+    assert any(k == "file" and r[0] == "existing.txt" for k, r in spec_m.components)
+    res_nomod = grade._grade_sub_case(spec_m, s_nomod, tmp_path, run_root, 0, None, False, [], 1e18)  # type: ignore[arg-type]
+    assert res_nomod["score"] < 1.0
+
+
+def test_aud_round2_zip64_duplicate_keys_quoted_strings_gd_exact_and_deletions(tmp_path: Path) -> None:
+    import zipfile
+
+    from verifier import grade
+
+    # 1. Valid ZIP64 local headers must compare equal to regular ZIP with identical members
+    z_reg = tmp_path / "reg.zip"
+    z_64 = tmp_path / "z64.zip"
+    with zipfile.ZipFile(z_reg, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("dir/hello.txt", b"hello_zip")
+        zf.writestr("data.bin", b"A" * 1900)
+    with zipfile.ZipFile(z_64, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        with zf.open("dir/hello.txt", "w", force_zip64=True) as f:
+            f.write(b"hello_zip")
+        with zf.open("data.bin", "w", force_zip64=True) as f:
+            f.write(b"A" * 1900)
+    assert compare.compare_zip(z_reg, z_64)
+
+    # 2. Duplicate property keys in .tscn must preserve effective order (40 then 252 != 252 then 40)
+    t_a = '[gd_scene format=3]\n\n[node name="Box" type="ColorRect"]\noffset_left = 40.0\noffset_left = 252.0\n'
+    t_b = '[gd_scene format=3]\n\n[node name="Box" type="ColorRect"]\noffset_left = 252.0\noffset_left = 40.0\n'
+    assert not compare.compare_text(t_a, t_b, tscn=True)
+
+    # 3. Quoted strings must match exact text (never float-tolerated or unique_id-normalized)
+    assert not compare.compare_text('text = "Stage-640"', 'text = "Stage-640.0"', tscn=True)
+    assert not compare.compare_text('bus/1/name = &"FX_43"', 'bus/1/name = &"FX_043"', tscn=True)
+    assert not compare.compare_text('text = "Build unique_id=123"', 'text = "Build unique_id=456"', tscn=True)
+
+    # 4. .gd file comparison must be exact (605 != 605.0)
+    gd_a = tmp_path / "a.gd"
+    gd_b = tmp_path / "b.gd"
+    gd_a.write_text("const SCORE_VALUE := 605\n")
+    gd_b.write_text("const SCORE_VALUE := 605.0\n")
+    assert not compare.compare_file(gd_a, gd_b)
+
+    # 5. Deletion of pre-existing staged files must be recorded by _collect_new_files
+    work = tmp_path / "del_work"
+    dest = tmp_path / "del_dest"
+    work.mkdir()
+    p = work / "keep.txt"
+    p.write_text("hi")
+    initial = {"keep.txt": grade._file_sha256(p) or ""}
+    p.unlink()
+    got = grade._collect_new_files(work, initial, dest, family="cli_pack_mutate", mode="cli")
+    assert "deleted://keep.txt" in got
+
+
+def test_cua_inspect_uid_resolution_anim_length_bus_and_binary_rejection(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("cua_inspect_r2", TASK / "tests/cua/inspect.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    ref_root = tmp_path / "ref"
+    sub_root = tmp_path / "sub"
+    (ref_root / "demo_empty").mkdir(parents=True)
+    (sub_root / "demo_empty").mkdir(parents=True)
+    monkeypatch.setattr(mod, "REF_ROOT", ref_root)
+    monkeypatch.setattr(mod, "SUB_ROOT", sub_root)
+
+    # 1. Binary files rejected cleanly
+    (ref_root / "demo_empty/bin.dat").write_bytes(b"\x00\x01\x02\x03")
+    txt, err = mod._read_safe(ref_root, "demo_empty/bin.dat")
+    assert txt is None and err and "binary" in err
+
+    # 2. Valid distinct main_scene UIDs resolving to the same first_scene.tscn match cleanly
+    (ref_root / "demo_empty/first_scene.tscn").write_text('[gd_scene format=3 uid="uid://refuid0001"]\n[node name="Root" type="Node2D"]\n')
+    (sub_root / "demo_empty/first_scene.tscn").write_text('[gd_scene format=3 uid="uid://subuid9999"]\n[node name="Root" type="Node2D"]\n')
+    (ref_root / "demo_empty/project.godot").write_text('config_version=5\n[application]\nrun/main_scene="uid://refuid0001"\n')
+    (sub_root / "demo_empty/project.godot").write_text('config_version=5\n[application]\nrun/main_scene="uid://subuid9999"\n')
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_empty/project.godot"])
+    assert mod.main() == 0
+    out = capsys.readouterr().out
+    assert "MAIN_SCENE_RESOLVED_REF: res://first_scene.tscn" in out
+    assert "MAIN_SCENE_RESOLVED_SUB: res://first_scene.tscn" in out
+    assert "MATCH: SAME" in out
+
+    # 3. Animation length exact Decimal check rejects 2.00001 vs 2.0 and accepts 2 vs 2.0
+    (ref_root / "demo_empty/a.tscn").write_text('[gd_scene format=3]\n[sub_resource type="Animation" id="1"]\nlength = 2.0\n')
+    (sub_root / "demo_empty/a.tscn").write_text('[gd_scene format=3]\n[sub_resource type="Animation" id="1"]\nlength = 2.00001\n')
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_empty/a.tscn"])
+    assert mod.main() == 0
+    out2 = capsys.readouterr().out
+    assert "ANIM_LENGTH_EXACT_MATCH: False" in out2

@@ -14,8 +14,8 @@ def main() -> None:
     rng = secrets.SystemRandom()
 
     title_text = f"Stage-{rng.randint(100, 999)}"
-    new_x = rng.randint(140, 260)
-    new_y = rng.randint(90, 180)
+    new_x = rng.randint(95, 165)
+    new_y = rng.randint(75, 125)
     added_node = f"Tag_{rng.randint(10, 99)}"
     init_score = rng.randint(10, 95)
     script_val = rng.randint(200, 899)
@@ -24,6 +24,7 @@ def main() -> None:
     bus_name = f"FX_{rng.randint(10, 99)}"
     help_class = rng.choice(["CharacterBody3D", "RigidBody2D", "AnimationPlayer", "TileMapLayer"])
     dup_name = f"SubLabel_{rng.randint(10, 99)}"
+    first_node = f"HeroLabel_{rng.randint(10, 99)}"
     box_r = round(rng.uniform(0.65, 0.95), 2)
     box_g = round(rng.uniform(0.15, 0.35), 2)
     box_b = round(rng.uniform(0.15, 0.45), 2)
@@ -62,6 +63,22 @@ def main() -> None:
         'offset_right = 240.0\n'
         'offset_bottom = 170.0\n'
         f'text = "{title_text}"\n'
+    )
+    (d2 / "alt_scene.tscn").write_text(
+        '[gd_scene format=3]\n\n'
+        '[node name="AltMain" type="Node2D"]\n\n'
+        '[node name="AltBanner" type="ColorRect" parent="."]\n'
+        'offset_left = 40.0\n'
+        'offset_top = 40.0\n'
+        'offset_right = 220.0\n'
+        'offset_bottom = 120.0\n'
+        'color = Color(0.20, 0.35, 0.85, 1)\n\n'
+        '[node name="AltLabel" type="Label" parent="."]\n'
+        'offset_left = 40.0\n'
+        'offset_top = 140.0\n'
+        'offset_right = 280.0\n'
+        'offset_bottom = 170.0\n'
+        f'text = "ALT-{title_text}"\n'
     )
 
     # 2. demo_3d
@@ -172,6 +189,15 @@ def main() -> None:
         'surface_material_override/0 = SubResource("ShaderMaterial_sh001")\n'
     )
 
+    # 5. demo_empty (minimal project with zero scenes for first-scene creation/save/reopen)
+    de = out / "demo_empty"
+    de.mkdir(parents=True, exist_ok=True)
+    (de / "project.godot").write_text(
+        'config_version=5\n\n[application]\nconfig/name="EmptyProject"\n\n'
+        '[rendering]\nrenderer/rendering_method="gl_compatibility"\n'
+        'renderer/rendering_method.mobile="gl_compatibility"\n'
+    )
+
     params = {
         "title_text": title_text,
         "new_x": str(new_x),
@@ -184,6 +210,7 @@ def main() -> None:
         "bus_name": bus_name,
         "help_class": help_class,
         "dup_name": dup_name,
+        "first_node": first_node,
         "shader_rgb": f"vec3({sh_r}, {sh_g}, {sh_b})",
     }
     (out / "params.json").write_text(json.dumps(params, indent=2) + "\n")

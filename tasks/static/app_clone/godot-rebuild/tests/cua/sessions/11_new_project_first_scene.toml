@@ -1,0 +1,35 @@
+[cua]
+max_turns = 95
+
+[[criterion]]
+id = "new_project_author_save_reopen_first_scene"
+weight = 1.0
+type = "rubric"
+description = '''
+Starting from an empty project (`demo_empty`, containing only a minimal `project.godot` and no scenes),
+authoring its first 2D scene, adding a named child node `{P:first_node}`, saving the scene as
+`first_scene.tscn`, setting it as the project's main scene, and reopening the editor loads the saved
+scene cleanly.
+
+All of these must hold: (1) opening `demo_empty` presents the empty Scene Tree creation choices
+(`2D Scene`, `3D Scene`, `User Interface`, `Other Node`) matching the reference; (2) creating a 2D
+root scene, adding a `Label` child named `{P:first_node}`, saving as `first_scene.tscn`, and setting
+it as the project's Main Scene persists both `demo_empty/first_scene.tscn` (`Node2D` root + `Label`
+child `{P:first_node}`) and `run/main_scene` resolving to `res://first_scene.tscn` (either literal
+path or a valid `uid://` matching `first_scene.tscn`'s header UID), verified via
+`/cua/bin/inspect demo_empty/first_scene.tscn` and `MAIN_SCENE_RESOLVED_REF`/`MAIN_SCENE_RESOLVED_SUB`
+in `/cua/bin/inspect demo_empty/project.godot`; (3) stopping and relaunching both editors on
+`demo_empty` reopens `first_scene.tscn` with `{P:first_node}` visible in the Scene Tree, and pressing
+`F5` launches the project cleanly.
+
+Steps: launch both on `demo_empty` (screenshot empty scene dock); click `2D Scene`; add a `Label`
+child renamed `{P:first_node}`; save with `Ctrl+S` as `first_scene.tscn`; set `first_scene.tscn` as
+Main Scene; run `/cua/bin/inspect demo_empty/first_scene.tscn` and
+`/cua/bin/inspect demo_empty/project.godot`; run `/cua/bin/stop-all`, relaunch both on `demo_empty`,
+screenshot the reopened Scene Tree, and press `F5` (screenshot running scene).
+'''
+levels = [
+  "Empty project fails to open with scene creation choices, OR `first_scene.tscn` is not created and persisted to disk with `{P:first_node}`.",
+  "Empty project opens and `first_scene.tscn` with `{P:first_node}` is created and persisted on disk, but `run/main_scene` fails to resolve to `res://first_scene.tscn` in `project.godot`, reopening fails to restore `{P:first_node}`, or `F5` fails to run.",
+  "Empty project startup, `first_scene.tscn` persistence, `MAIN_SCENE_RESOLVED` pointing to `res://first_scene.tscn` in `project.godot`, reopened Scene Tree with `{P:first_node}`, and `F5` launch all match the reference.",
+]

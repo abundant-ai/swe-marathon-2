@@ -47,6 +47,8 @@ Fresh projects are prepared in `/cua/projects`, copied into `/cua/sub` (for the 
   `AnimPlayer` `AnimationPlayer` containing a position animation).
 - `demo_shader/`: a 3D project with `shader_scene.tscn` (`ShaderRoot`, `Sun`, `Camera3D`, and
   `ShaderBox` using external `cube.gdshader`).
+- `demo_empty/`: a fresh minimal project containing only `project.godot` and zero scenes, used to
+  author, save, set as main scene, and reopen a project's first scene.
 
 ## Operating the two programs
 

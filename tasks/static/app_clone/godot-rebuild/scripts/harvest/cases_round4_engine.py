@@ -143,11 +143,16 @@ func _initialize():
     soft.simulation_precision = 3
     root_n.add_child(soft)
 
+var soft_y0 := 0.0
+
 func _physics_process(delta):
     tick += 1
+    if tick == 1:
+        soft_y0 = PhysicsServer3D.soft_body_get_point_global_position(soft.get_physics_rid(), 0).y
     char_b.velocity = Vector3(2.5, char_b.velocity.y - 9.8 * delta, 0.0)
     char_b.move_and_slide()
     if tick == 45:
+        var soft_dy = PhysicsServer3D.soft_body_get_point_global_position(soft.get_physics_rid(), 0).y - soft_y0
         var space = root_n.get_world_3d().direct_space_state
         var rq = PhysicsRayQueryParameters3D.create(Vector3(0, 8, 0), Vector3(0, -2, 0))
         var rhit = space.intersect_ray(rq)
@@ -161,11 +166,12 @@ func _physics_process(delta):
         var cm = space.cast_motion(sq)
         var cols = space.collide_shape(sq)
         var rest = space.get_rest_info(sq)
-        print("T45 box=(%.3f,%.3f) cyl=(%.3f,%.3f) char=(%.3f,%.3f,flr=%s) veh=(%.3f,%.3f) ov=%d ray=%s pt=%d shp=%d cm=%.3f col=%d rest=%s" % [
+        print("T45 box=(%.3f,%.3f) cyl=(%.3f,%.3f) char=(%.3f,%.3f,flr=%s) veh=(%.3f,%.3f) soft_dy=%.3f ov=%d ray=%s pt=%d shp=%d cm=%.3f col=%d rest=%s" % [
             rb_box.position.x, rb_box.position.y,
             rb_cyl.position.x, rb_cyl.position.y,
             char_b.position.x, char_b.position.y, str(char_b.is_on_floor()),
             veh.position.x, veh.position.z,
+            soft_dy,
             area.get_overlapping_bodies().size(),
             str(not rhit.is_empty()), phits.size(), shits.size(), cm[0], cols.size(), str(not rest.is_empty())
         ])
@@ -177,6 +183,8 @@ func _physics_process(delta):
         "id": cid,
         "family": "physics_3d",
         "mode": "gdscript",
+        "expect_rc": 0,
+        "require_stdout": ["T45 box=", "soft_dy="],
         "files": {"project.godot": proj, "test.gd": script},
         "args": ["--headless", "--fixed-fps", "60", "--path", "{WORK}", "--script", "res://test.gd"],
     }
@@ -945,6 +953,8 @@ func _ready():
         "id": "cli/import_collada_obj_csv_svg",
         "family": "cli_pack_mutate",
         "mode": "cli",
+        "expect_rc": 0,
+        "collect_import_products": True,
         "files": {
             "project.godot": 'config_version=5\n[application]\nconfig/name="ImportAll"\n',
             "model.dae": collada_dae,
@@ -973,6 +983,7 @@ func _ready():
     cases.append({
         **_movie_case("render_2d/av_sync_movie_png_wav", "render_2d", r"""extends Node2D
 var gen_pb: AudioStreamGeneratorPlayback
+var tri: Polygon2D
 var phase := 0.0
 var frame_idx := 0
 
@@ -982,41 +993,48 @@ func _ready():
     bg.size = Vector2(320, 240)
     add_child(bg)
 
-    var p = Polygon2D.new()
-    p.polygon = PackedVector2Array([Vector2(40, 190), Vector2(160, 40), Vector2(280, 190)])
-    p.color = Color(0.95, 0.55, 0.15, 1.0)
-    add_child(p)
+    tri = Polygon2D.new()
+    tri.polygon = PackedVector2Array([Vector2(40, 190), Vector2(160, 40), Vector2(280, 190)])
+    tri.color = Color(0.25, 0.25, 0.35, 1.0)
+    add_child(tri)
 
     var lbl = Label.new()
-    lbl.text = "AV SYNC 440Hz"
-    lbl.position = Vector2(96, 204)
+    lbl.text = "AV SYNC BURST F3"
+    lbl.position = Vector2(88, 204)
     add_child(lbl)
 
     var gen = AudioStreamGenerator.new()
     gen.mix_rate = 44100.0
-    gen.buffer_length = 0.5
+    gen.buffer_length = 0.05
     var player = AudioStreamPlayer.new()
     player.stream = gen
     add_child(player)
     player.play()
     gen_pb = player.get_stream_playback()
-    _fill_audio()
+    _fill_audio(false)
 
-func _fill_audio():
+func _fill_audio(active: bool):
     if gen_pb == null:
         return
     var inc = 440.0 / 44100.0
     var frames = gen_pb.get_frames_available()
     for _i in range(frames):
-        var s = sin(phase * TAU) * 0.45
+        var s = (sin(phase * TAU) * 0.45) if active else 0.0
         gen_pb.push_frame(Vector2(s, s))
         phase = fmod(phase + inc, 1.0)
 
 func _process(_delta):
     frame_idx += 1
-    _fill_audio()
-""", root_type="Node2D", frames=6, w=320, h=240),
+    var burst = frame_idx >= 3
+    tri.color = Color(0.98, 0.92, 0.20, 1.0) if burst else Color(0.25, 0.25, 0.35, 1.0)
+    _fill_audio(burst)
+    if frame_idx == 3:
+        print("AV_SYNC_BURST_OK")
+""", root_type="Node2D", frames=10, w=320, h=240),
         "grade_av": True,
+        "expect_rc": 0,
+        "require_stdout": ["AV_SYNC_BURST_OK"],
+        "require_non_silent_wav": True,
     })
 
     cases.append(_movie_case("nav_csg_mesh/tilemap_full_api_and_render", "nav_csg_mesh", r"""extends Node2D

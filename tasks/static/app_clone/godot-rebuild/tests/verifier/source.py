@@ -23,6 +23,7 @@ import stat
 import subprocess
 import tarfile
 import zipfile
+import zlib
 from pathlib import Path
 
 _FINGERPRINTS = Path(__file__).with_name("upstream.sha256")
@@ -116,17 +117,20 @@ def _screen_archive(path: Path, rel: str, head: bytes, upstream: set[str]) -> st
                     mname = _safe_str(info.filename)
                     if info.file_size > MAX_SCAN:
                         return f"archive member exceeds 1 GiB limit ({info.file_size} bytes): {rel}:{mname}"
-                    with zf.open(info, "r") as mf:
-                        mhead = mf.read(8)
-                        if mhead.startswith(_NATIVE):
-                            return f"archive contains prebuilt native payload: {rel}:{mname}"
-                        if Path(mname).suffix.lower() in _C_EXTS and info.file_size <= MAX_TEXT_SCAN:
-                            total_read += info.file_size
-                            if total_read > MAX_ARCHIVE_SCAN:
-                                return f"archive C/C++ source payload exceeds 1 GiB scan limit: {rel}"
-                            if fingerprint(mhead + mf.read(MAX_TEXT_SCAN)) in upstream:
-                                return f"archive contains a Godot 4.8-stable source file: {rel}:{mname}"
-        except (OSError, zipfile.BadZipFile, RuntimeError, ValueError, NotImplementedError):
+                    try:
+                        with zf.open(info, "r") as mf:
+                            mhead = mf.read(8)
+                            if mhead.startswith(_NATIVE):
+                                return f"archive contains prebuilt native payload: {rel}:{mname}"
+                            if Path(mname).suffix.lower() in _C_EXTS and info.file_size <= MAX_TEXT_SCAN:
+                                total_read += info.file_size
+                                if total_read > MAX_ARCHIVE_SCAN:
+                                    return f"archive C/C++ source payload exceeds 1 GiB scan limit: {rel}"
+                                if fingerprint(mhead + mf.read(MAX_TEXT_SCAN)) in upstream:
+                                    return f"archive contains a Godot 4.8-stable source file: {rel}:{mname}"
+                    except (OSError, zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, ValueError, NotImplementedError):
+                        continue
+        except (OSError, zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, ValueError, NotImplementedError):
             return None
         return None
 
@@ -141,7 +145,7 @@ def _screen_archive(path: Path, rel: str, head: bytes, upstream: set[str]) -> st
                 uhead = cf.read(8)
                 if uhead.startswith(_NATIVE):
                     return f"compressed file contains prebuilt native payload: {rel}"
-        except (OSError, EOFError, lzma.LZMAError):
+        except (OSError, EOFError, zlib.error, lzma.LZMAError):
             pass
 
     try:
@@ -170,7 +174,7 @@ def _screen_archive(path: Path, rel: str, head: bytes, upstream: set[str]) -> st
                             return f"archive C/C++ source payload exceeds 1 GiB scan limit: {rel}"
                         if fingerprint(mhead + ef.read(MAX_TEXT_SCAN)) in upstream:
                             return f"archive contains a Godot 4.8-stable source file: {rel}:{mname}"
-    except (OSError, tarfile.TarError, EOFError, lzma.LZMAError):
+    except (OSError, tarfile.TarError, EOFError, zlib.error, lzma.LZMAError):
         return None
     return None
 

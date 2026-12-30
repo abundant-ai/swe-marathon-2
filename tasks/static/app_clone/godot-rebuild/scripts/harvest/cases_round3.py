@@ -253,12 +253,19 @@ func _init():
     quit(0)
 """))
 
-    # 5. Interactive Music & AudioStreams (AudioStreamPlaylist, AudioStreamSynchronized, AudioStreamInteractive, AudioBusLayout)
-    cases.append(_movie_case("audio_dsp/interactive_playlist_synchronized", "audio_dsp", """extends Node
+    # 5. Interactive Music & AudioStreams (AudioStreamPlaylist, AudioStreamSynchronized, AudioStreamInteractive, active clip switch)
+    cases.append({
+        **_movie_case("audio_dsp/interactive_playlist_synchronized", "audio_dsp", """extends Node
+var asp: AudioStreamPlayer
+var frame_idx := 0
+var switched := false
+
 func _make_tone(freq: float) -> AudioStreamWAV:
     var w = AudioStreamWAV.new()
     w.format = AudioStreamWAV.FORMAT_16_BITS
     w.mix_rate = 22050
+    w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+    w.loop_end = 2205
     var buf = PackedByteArray(); buf.resize(2205 * 2)
     for i in range(2205):
         buf.encode_s16(i * 2, int(round(sin(i * TAU * freq / 22050.0) * 10000.0)))
@@ -268,7 +275,7 @@ func _make_tone(freq: float) -> AudioStreamWAV:
 func _ready():
     var t1 = _make_tone(261.63)
     var t2 = _make_tone(329.63)
-    var t3 = _make_tone(392.00)
+    var t3 = _make_tone(880.00)
 
     var sync = AudioStreamSynchronized.new()
     sync.stream_count = 2
@@ -287,13 +294,26 @@ func _ready():
     inter.set_clip_stream(0, plist)
     inter.set_clip_name(1, &"Loop")
     inter.set_clip_stream(1, t3)
-    inter.add_transition(0, 1, AudioStreamInteractive.TRANSITION_FROM_TIME_IMMEDIATE, AudioStreamInteractive.TRANSITION_TO_TIME_START, AudioStreamInteractive.FADE_CROSS, 0.05)
+    inter.add_transition(0, 1, AudioStreamInteractive.TRANSITION_FROM_TIME_IMMEDIATE, AudioStreamInteractive.TRANSITION_TO_TIME_START, AudioStreamInteractive.FADE_CROSS, 0.02)
 
-    var asp = AudioStreamPlayer.new()
+    asp = AudioStreamPlayer.new()
     asp.stream = inter
     add_child(asp)
     asp.play()
-""", root_type="Node", frames=8, w=64, h=64))
+
+func _process(_delta):
+    frame_idx += 1
+    if frame_idx == 3 and not switched:
+        var pb = asp.get_stream_playback()
+        if pb != null and pb.has_method("switch_to_clip_by_name"):
+            pb.switch_to_clip_by_name(&"Loop")
+            switched = true
+            print("INTERACTIVE_CLIP_SWITCH_OK")
+""", root_type="Node", frames=8, w=64, h=64),
+        "expect_rc": 0,
+        "require_stdout": ["INTERACTIVE_CLIP_SWITCH_OK"],
+        "require_non_silent_wav": True,
+    })
 
     # 6. Vulkan Mobile renderer (hits servers/rendering/renderer_rd/forward_mobile/)
     cases.append(_movie_case("render_vulkan/mobile_renderer_pbr_2d", "render_vulkan", """extends Node3D

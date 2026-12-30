@@ -9,16 +9,19 @@ description = '''
 Opening `main.gd` in the Script workspace, editing the constant to `{P:script_val}`, and saving
 (`Ctrl+S`) persists the edited GDScript file.
 
-All of these must hold: (1) switching to Script (`Ctrl+F3`) and opening `main.gd` displays the
-script text with line numbers and syntax highlighting matching the reference; (2) changing the
-printed/constant value to `{P:script_val}` and pressing `Ctrl+S` writes the updated script to
-`demo_2d/main.gd`, verified via `/cua/bin/inspect demo_2d/main.gd`.
+All of these must hold: (1) switching to the Script workspace (clicking the `Script` tab or pressing
+`Ctrl+F3`) and opening `main.gd` displays the script text with line numbers and syntax highlighting
+matching the reference; (2) changing ONLY the integer literal assigned to `SCORE_VALUE` to
+`{P:script_val}` (keeping exact integer syntax `const SCORE_VALUE := {P:script_val}` and leaving the
+rest of the script unchanged) and pressing `Ctrl+S` writes the updated script to `demo_2d/main.gd`,
+verified via `/cua/bin/inspect demo_2d/main.gd`.
 
-Steps: launch both on `demo_2d`; open `main.gd` in Script workspace (screenshot); update the value
-to `{P:script_val}`; save (`Ctrl+S`); screenshot; run `/cua/bin/inspect demo_2d/main.gd`.
+Steps: launch both on `demo_2d`; click the `Script` tab (or press `Ctrl+F3`) and open `main.gd`
+(screenshot); change `SCORE_VALUE` to the exact integer `{P:script_val}`; save (`Ctrl+S`); screenshot;
+run `/cua/bin/inspect demo_2d/main.gd`.
 '''
 levels = [
-  "No higher level applies: script editor does not open main.gd, edit is not shown, or saved main.gd does not contain the new value.",
-  "Script opens and saves the new value, but syntax highlighting or line numbers are missing.",
-  "Script display, editing, and `/cua/bin/inspect demo_2d/main.gd` all match the reference.",
+  "Script editor fails to open main.gd, the edit is not shown, or `/cua/bin/inspect demo_2d/main.gd` does not show the exact updated integer `const SCORE_VALUE := {P:script_val}`.",
+  "Script opens and persists the exact `const SCORE_VALUE := {P:script_val}` edit to main.gd, but syntax highlighting or line numbers are missing or materially incorrect.",
+  "Script display (line numbers and syntax highlighting), editing, and exact `/cua/bin/inspect demo_2d/main.gd` match the reference.",
 ]

@@ -9,17 +9,19 @@ description = '''
 Opening `demo_3d` renders the 3D scene (`scene3d.tscn`) with grid, lit box and floor, responds to
 3D viewport orbit drag, and shows matching 3D Transform values in the Inspector.
 
-All of these must hold: (1) opening `demo_3d` renders the lit coloured box over the ground plane in
-the 3D viewport with matching framing and colours as the reference; (2) selecting `Cube` in the
-Scene Tree shows its 3D Transform position in the Inspector matching the reference; (3) orbiting the
-3D viewport with a middle-button drag via `/cua/bin/drag` rotates the 3D camera in the same
-direction in both programs.
+All of these must hold: (1) opening `demo_3d` and clicking the `3D` workspace tab renders the lit
+coloured box over the ground plane in the 3D viewport with matching framing and colours as the
+reference; (2) selecting `Cube` in the Scene Tree shows its 3D Transform position in the Inspector
+matching the reference; (3) orbiting the 3D viewport with an equal middle-button drag (`+100px` right,
+`+45px` down via `/cua/bin/drag` starting near each 3D viewport's center) visibly rotates the 3D camera
+in the same direction in both programs while leaving `Cube`'s Inspector Transform unchanged.
 
-Steps: launch both on `demo_3d`; switch to 3D (`Ctrl+F2`) and select `Cube` (screenshot); run the
-same middle-button `/cua/bin/drag` in each 3D viewport; screenshot both.
+Steps: launch both on `demo_3d`; click the `3D` tab and select `Cube` (settled pre-drag screenshot);
+run equal viewport-relative middle-button `/cua/bin/drag` calls in each 3D viewport; capture settled
+post-drag screenshot of both.
 '''
 levels = [
-  "No higher level applies: 3D scene fails to render, Cube Transform is missing, or camera drag does not orbit.",
-  "3D scene renders and Inspector matches, but camera orbit direction or shading differs noticeably.",
-  "3D rendering, Inspector Transform3D, and camera orbit all match the reference.",
+  "3D scene fails to render, Cube Transform is missing in Inspector, or the middle-button drag produces no camera rotation, pans instead of orbiting, or moves Cube's Transform.",
+  "3D scene renders, Inspector Transform matches, and middle-button drag produces a real camera orbit with Cube's Transform unchanged, but orbit direction or lighting/shading differs noticeably.",
+  "3D rendering, Inspector Transform3D, and camera orbit direction (with Cube Transform unchanged) all match the reference.",
 ]

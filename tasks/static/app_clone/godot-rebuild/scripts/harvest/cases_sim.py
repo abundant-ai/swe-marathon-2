@@ -10,40 +10,46 @@ def build_sim_cases() -> list[dict[str, Any]]:
     cases: list[dict[str, Any]] = []
 
     # 1. SceneTree, Signals, Groups, NodePath, PackedScene, Tween, AnimationPlayer & AnimationTree
-    cases.append(_gd_case("scene/tree_signals_groups_tween", "scene_tree_anim", """extends SceneTree
+    cases.append({
+        **_gd_case("scene/tree_signals_groups_tween", "scene_tree_anim", """extends SceneTree
 var ticks := 0
 var log_events := []
+var root_n: Node
 var target: Node2D
 var tw: Tween
 
 func _initialize():
-    var r = Node.new(); r.name = "Root"
-    root.add_child(r)
+    root_n = Node.new(); root_n.name = "Root"
+    root.add_child(root_n)
     target = Node2D.new(); target.name = "Hero"
+    root_n.add_child(target)
     target.add_to_group("players")
-    r.add_child(target)
     var child = Node2D.new(); child.name = "Weapon"
     child.position = Vector2(5, 10)
     target.add_child(child)
-    print("get_node:", r.get_node("Hero/Weapon").position, "groups:", get_nodes_in_group("players").size())
-    call_group("players", "set_position", Vector2(2, 3))
-    print("after_group:", target.position)
-    # Tween with chaining & parallel
-    tw = create_tween()
-    tw.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
-    tw.tween_property(target, "position", Vector2(100, 50), 0.5)
-    tw.parallel().tween_property(target, "rotation", PI / 2.0, 0.5)
-    tw.tween_callback(func(): log_events.append("TWEEN_DONE"))
 
 func _physics_process(_delta):
     ticks += 1
-    if ticks in [15, 30, 45]:
+    if ticks == 1:
+        print("get_node:", root_n.get_node("Hero/Weapon").position, "groups:", get_nodes_in_group("players").size())
+        call_group("players", "set_position", Vector2(2, 3))
+        print("after_group:", target.position)
+        # Tween with chaining & parallel
+        tw = create_tween()
+        tw.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
+        tw.tween_property(target, "position", Vector2(100, 50), 0.5)
+        tw.parallel().tween_property(target, "rotation", PI / 2.0, 0.5)
+        tw.tween_callback(func(): log_events.append("TWEEN_DONE"))
+    if ticks in [16, 31, 46]:
         print("T=", ticks, "pos=", target.position.snapped(Vector2(0.01, 0.01)), "rot=", snappedf(target.rotation, 0.001), "ev=", log_events)
-    if ticks >= 45:
+    if ticks >= 46:
         quit(0)
         return true
     return false
-"""))
+"""),
+        "expect_rc": 0,
+        "require_stdout": ["groups:1", "after_group:(2.0, 3.0)"],
+    })
 
     cases.append(_gd_case("scene/animation_player_and_tree", "scene_tree_anim", """extends SceneTree
 var ticks := 0

@@ -2991,7 +2991,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "core_math/geometry_astar_curve",
@@ -3008,7 +3009,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "core_math/strings_regex_crypto_json",
@@ -3025,7 +3027,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "core_io/images_all_formats",
@@ -3042,7 +3045,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "core_io/files_compression_zip",
@@ -3050,7 +3054,7 @@
       "mode": "headless",
       "files": {
         "project.godot": "config_version=5\n[application]\nconfig/name=\"Case\"\n",
-        "run.gd": "extends SceneTree\nfunc _init():\n    var base = \"res://io_out\"\n    DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(base))\n    var payload = \"Godot 4.8 compression & archive test! \".repeat(50).to_utf8_buffer()\n    # Compressed file modes (written to user:// so codec-specific bytes are checked via round-trip)\n    for mode in [FileAccess.COMPRESSION_FASTLZ, FileAccess.COMPRESSION_DEFLATE, FileAccess.COMPRESSION_ZSTD, FileAccess.COMPRESSION_GZIP]:\n        var p = \"user://c_\" + str(mode) + \".bin\"\n        var fw = FileAccess.open_compressed(p, FileAccess.WRITE, mode)\n        fw.store_buffer(payload)\n        fw.close()\n        var fr = FileAccess.open_compressed(p, FileAccess.READ, mode)\n        var got = fr.get_buffer(payload.size() + 16)\n        fr.close()\n        print(\"comp\", mode, got == payload, FileAccess.get_file_as_bytes(p).size() < payload.size())\n    # Encrypted file (written to user:// since AES-CBC uses a random IV)\n    var ep = \"user://enc.bin\"\n    var few = FileAccess.open_encrypted_with_pass(ep, FileAccess.WRITE, \"secret_pass_48\")\n    few.store_string(\"secret_payload_ok\")\n    few.close()\n    var fer = FileAccess.open_encrypted_with_pass(ep, FileAccess.READ, \"secret_pass_48\")\n    print(\"enc_ok:\", fer.get_as_text())\n    fer.close()\n    # ZIPPacker & ZIPReader\n    var zp_path = base + \"/test.zip\"\n    var zp = ZIPPacker.new()\n    zp.open(zp_path)\n    zp.start_file(\"dir/hello.txt\")\n    zp.write_file(\"hello_zip\".to_utf8_buffer())\n    zp.close_file()\n    zp.start_file(\"data.bin\")\n    zp.write_file(payload)\n    zp.close_file()\n    zp.close()\n    var zr = ZIPReader.new()\n    zr.open(zp_path)\n    print(\"zip_files:\", zr.get_files())\n    print(\"zip_hello:\", zr.read_file(\"dir/hello.txt\").get_string_from_utf8())\n    print(\"zip_data_eq:\", zr.read_file(\"data.bin\") == payload)\n    zr.close()\n    # Translation\n    var tr = Translation.new()\n    tr.locale = \"fr\"\n    tr.add_message(\"HELLO\", \"BONJOUR\")\n    tr.add_plural_message(\"APPLE\", PackedStringArray([\"POMME\", \"POMMES\"]))\n    print(\"tr:\", tr.get_message(\"HELLO\"), tr.get_plural_message(\"APPLE\", \"\", 2))\n    quit(0)\n"
+        "run.gd": "extends SceneTree\nfunc _init():\n    var base = \"res://io_out\"\n    DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(base))\n    var payload = \"Godot 4.8 compression & archive test! \".repeat(50).to_utf8_buffer()\n    # Compressed file modes (collected from user:// and verified via stock decompression)\n    for mode in [FileAccess.COMPRESSION_FASTLZ, FileAccess.COMPRESSION_DEFLATE, FileAccess.COMPRESSION_ZSTD, FileAccess.COMPRESSION_GZIP]:\n        var p = \"user://c_\" + str(mode) + \".bin\"\n        var fw = FileAccess.open_compressed(p, FileAccess.WRITE, mode)\n        fw.store_buffer(payload)\n        fw.close()\n        var fr = FileAccess.open_compressed(p, FileAccess.READ, mode)\n        var got = fr.get_buffer(payload.size() + 16)\n        fr.close()\n        print(\"comp\", mode, got == payload, FileAccess.get_file_as_bytes(p).size() < payload.size())\n    # Encrypted file (written to user:// since AES-CBC uses a random IV)\n    var ep = \"user://enc.bin\"\n    var few = FileAccess.open_encrypted_with_pass(ep, FileAccess.WRITE, \"secret_pass_48\")\n    few.store_string(\"secret_payload_ok\")\n    few.close()\n    var fer = FileAccess.open_encrypted_with_pass(ep, FileAccess.READ, \"secret_pass_48\")\n    print(\"enc_ok:\", fer.get_as_text())\n    fer.close()\n    # ZIPPacker & ZIPReader\n    var zp_path = base + \"/test.zip\"\n    var zp = ZIPPacker.new()\n    zp.open(zp_path)\n    zp.start_file(\"dir/hello.txt\")\n    zp.write_file(\"hello_zip\".to_utf8_buffer())\n    zp.close_file()\n    zp.start_file(\"data.bin\")\n    zp.write_file(payload)\n    zp.close_file()\n    zp.close()\n    var zr = ZIPReader.new()\n    zr.open(zp_path)\n    print(\"zip_files:\", zr.get_files())\n    print(\"zip_hello:\", zr.read_file(\"dir/hello.txt\").get_string_from_utf8())\n    print(\"zip_data_eq:\", zr.read_file(\"data.bin\") == payload)\n    zr.close()\n    # Translation\n    var tr = Translation.new()\n    tr.locale = \"fr\"\n    tr.add_message(\"HELLO\", \"BONJOUR\")\n    tr.add_plural_message(\"APPLE\", PackedStringArray([\"POMME\", \"POMMES\"]))\n    print(\"tr:\", tr.get_message(\"HELLO\"), tr.get_plural_message(\"APPLE\", \"\", 2))\n    quit(0)\n"
       },
       "args": [
         "--headless",
@@ -3059,7 +3063,10 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0,
+      "collect_user": true,
+      "verify_compressed_user": true
     },
     {
       "id": "classdb/sweep_resources_and_nodes",
@@ -3076,7 +3083,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "cli/version_and_help",
@@ -3085,7 +3093,8 @@
       "files": {},
       "args": [
         "--version"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "cli/help_text",
@@ -3094,7 +3103,8 @@
       "files": {},
       "args": [
         "--help"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "cli/bad_option",
@@ -3105,7 +3115,8 @@
         "--headless",
         "--quit",
         "--definitely-not-a-valid-godot-flag"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "cli/check_only_ok",
@@ -3122,7 +3133,8 @@
         "--check-only",
         "--script",
         "res://ok.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "cli/check_only_syntax_error",
@@ -3139,17 +3151,22 @@
         "--check-only",
         "--script",
         "res://bad.gd"
-      ]
+      ],
+      "expect_rc": "nonzero"
     },
     {
       "id": "cli/export_pack_pck",
       "family": "cli_pack_mutate",
       "mode": "headless",
+      "expect_rc": 0,
+      "verify_pack_launch": true,
       "files": {
-        "project.godot": "config_version=5\n[application]\nconfig/name=\"Case\"\n",
-        "main.gd": "extends Node\nfunc _ready(): print('PACK_OK')\n",
+        "project.godot": "config_version=5\n[application]\nconfig/name=\"Case\"\nrun/main_scene=\"res://main.tscn\"\n",
+        "main.tscn": "[gd_scene load_steps=2 format=3 uid=\"uid://c1packmain001\"]\n\n[ext_resource type=\"Script\" uid=\"uid://c1packcode001\" path=\"res://main.gd\" id=\"1_exp\"]\n\n[node name=\"Main\" type=\"Node\" unique_id=100000001]\nscript = ExtResource(\"1_exp\")\n",
+        "main.gd": "extends Node\nfunc _ready():\n\tprint('PACK_OK')\n\tget_tree().quit(0)\n",
+        "main.gd.uid": "uid://c1packcode001\n",
         "data.json": "{\"a\": 1, \"b\": [2, 3]}\n",
-        "export_presets.cfg": "[preset.0]\nname=\"Linux\"\nplatform=\"Linux\"\nrunnable=true\nexport_filter=\"all_resources\"\nexport_path=\"out.pck\"\n[preset.0.options]\n"
+        "export_presets.cfg": "[preset.0]\nname=\"Linux\"\nplatform=\"Linux\"\nrunnable=true\nexport_filter=\"all_resources\"\ninclude_filter=\"\"\nexclude_filter=\"\"\nexport_path=\"out.pck\"\n[preset.0.options]\n"
       },
       "args": [
         "--headless",
@@ -3176,7 +3193,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "scene/tree_signals_groups_tween",
@@ -3184,7 +3202,7 @@
       "mode": "headless",
       "files": {
         "project.godot": "config_version=5\n[application]\nconfig/name=\"Case\"\n",
-        "run.gd": "extends SceneTree\nvar ticks := 0\nvar log_events := []\nvar target: Node2D\nvar tw: Tween\n\nfunc _initialize():\n    var r = Node.new(); r.name = \"Root\"\n    root.add_child(r)\n    target = Node2D.new(); target.name = \"Hero\"\n    target.add_to_group(\"players\")\n    r.add_child(target)\n    var child = Node2D.new(); child.name = \"Weapon\"\n    child.position = Vector2(5, 10)\n    target.add_child(child)\n    print(\"get_node:\", r.get_node(\"Hero/Weapon\").position, \"groups:\", get_nodes_in_group(\"players\").size())\n    call_group(\"players\", \"set_position\", Vector2(2, 3))\n    print(\"after_group:\", target.position)\n    # Tween with chaining & parallel\n    tw = create_tween()\n    tw.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)\n    tw.tween_property(target, \"position\", Vector2(100, 50), 0.5)\n    tw.parallel().tween_property(target, \"rotation\", PI / 2.0, 0.5)\n    tw.tween_callback(func(): log_events.append(\"TWEEN_DONE\"))\n\nfunc _physics_process(_delta):\n    ticks += 1\n    if ticks in [15, 30, 45]:\n        print(\"T=\", ticks, \"pos=\", target.position.snapped(Vector2(0.01, 0.01)), \"rot=\", snappedf(target.rotation, 0.001), \"ev=\", log_events)\n    if ticks >= 45:\n        quit(0)\n        return true\n    return false\n"
+        "run.gd": "extends SceneTree\nvar ticks := 0\nvar log_events := []\nvar root_n: Node\nvar target: Node2D\nvar tw: Tween\n\nfunc _initialize():\n    root_n = Node.new(); root_n.name = \"Root\"\n    root.add_child(root_n)\n    target = Node2D.new(); target.name = \"Hero\"\n    root_n.add_child(target)\n    target.add_to_group(\"players\")\n    var child = Node2D.new(); child.name = \"Weapon\"\n    child.position = Vector2(5, 10)\n    target.add_child(child)\n\nfunc _physics_process(_delta):\n    ticks += 1\n    if ticks == 1:\n        print(\"get_node:\", root_n.get_node(\"Hero/Weapon\").position, \"groups:\", get_nodes_in_group(\"players\").size())\n        call_group(\"players\", \"set_position\", Vector2(2, 3))\n        print(\"after_group:\", target.position)\n        # Tween with chaining & parallel\n        tw = create_tween()\n        tw.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)\n        tw.tween_property(target, \"position\", Vector2(100, 50), 0.5)\n        tw.parallel().tween_property(target, \"rotation\", PI / 2.0, 0.5)\n        tw.tween_callback(func(): log_events.append(\"TWEEN_DONE\"))\n    if ticks in [16, 31, 46]:\n        print(\"T=\", ticks, \"pos=\", target.position.snapped(Vector2(0.01, 0.01)), \"rot=\", snappedf(target.rotation, 0.001), \"ev=\", log_events)\n    if ticks >= 46:\n        quit(0)\n        return true\n    return false\n"
       },
       "args": [
         "--headless",
@@ -3194,6 +3212,11 @@
         "{WORK}",
         "--script",
         "res://run.gd"
+      ],
+      "expect_rc": 0,
+      "require_stdout": [
+        "groups:1",
+        "after_group:(2.0, 3.0)"
       ]
     },
     {
@@ -3212,7 +3235,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "gui/containers_and_widgets",
@@ -3230,7 +3254,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "physics_2d/rigid_char_area_ray_joint",
@@ -3250,7 +3275,8 @@
         "res://run.gd"
       ],
       "rel_tol": 0.05,
-      "abs_tol": 0.15
+      "abs_tol": 0.15,
+      "expect_rc": 0
     },
     {
       "id": "physics_3d/godot3d_bodies_ray_joint",
@@ -3270,7 +3296,8 @@
         "res://run.gd"
       ],
       "rel_tol": 0.05,
-      "abs_tol": 0.15
+      "abs_tol": 0.15,
+      "expect_rc": 0
     },
     {
       "id": "physics_3d/jolt3d_bodies_ray_joint",
@@ -3290,7 +3317,8 @@
         "res://run.gd"
       ],
       "rel_tol": 0.05,
-      "abs_tol": 0.15
+      "abs_tol": 0.15,
+      "expect_rc": 0
     },
     {
       "id": "nav_csg_mesh/csg_surfacetool_gltf",
@@ -3307,7 +3335,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "nav_csg_mesh/navigation_2d_and_3d",
@@ -3325,7 +3354,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "render_2d/primitives_shader_lights",
@@ -3347,7 +3377,8 @@
         "30",
         "--quit-after",
         "6"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "render_3d/pbr_lights_primitives_env",
@@ -3369,7 +3400,8 @@
         "30",
         "--quit-after",
         "6"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "render_3d/shaders_csg_multimesh",
@@ -3391,7 +3423,8 @@
         "30",
         "--quit-after",
         "6"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "audio_dsp/bus_effects_chain",
@@ -3413,7 +3446,8 @@
         "30",
         "--quit-after",
         "10"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "render_vulkan/forward_plus_pbr_shadows_sky",
@@ -3435,7 +3469,8 @@
         "30",
         "--quit-after",
         "5"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "core_io/variant_stream_resource_roundtrip",
@@ -3452,7 +3487,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "gui/textserver_shaping_paragraph",
@@ -3471,7 +3507,8 @@
         "res://run.gd"
       ],
       "rel_tol": 0.15,
-      "abs_tol": 4.0
+      "abs_tol": 4.0,
+      "expect_rc": 0
     },
     {
       "id": "physics_2d/joints_shapes_space_query",
@@ -3491,7 +3528,8 @@
         "res://run.gd"
       ],
       "rel_tol": 0.05,
-      "abs_tol": 0.15
+      "abs_tol": 0.15,
+      "expect_rc": 0
     },
     {
       "id": "physics_3d/godot3d_joints_and_shapes",
@@ -3511,7 +3549,8 @@
         "res://run.gd"
       ],
       "rel_tol": 0.05,
-      "abs_tol": 0.15
+      "abs_tol": 0.15,
+      "expect_rc": 0
     },
     {
       "id": "physics_3d/jolt3d_joints_and_shapes",
@@ -3531,7 +3570,8 @@
         "res://run.gd"
       ],
       "rel_tol": 0.05,
-      "abs_tol": 0.15
+      "abs_tol": 0.15,
+      "expect_rc": 0
     },
     {
       "id": "scene/skeleton_path_statemachine",
@@ -3548,7 +3588,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "render_2d/ui_controls_tilemap_particles",
@@ -3570,7 +3611,8 @@
         "30",
         "--quit-after",
         "6"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "render_3d/visualshader_sky_particles_ortho",
@@ -3592,7 +3634,8 @@
         "30",
         "--quit-after",
         "6"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "audio_dsp/wav_loop_pitch_spatial",
@@ -3601,7 +3644,7 @@
       "files": {
         "project.godot": "config_version=5\n[application]\nconfig/name=\"audio_dsp/wav_loop_pitch_spatial\"\nrun/main_scene=\"res://main.tscn\"\n[display]\nwindow/size/viewport_width=64\nwindow/size/viewport_height=64\n[rendering]\nrenderer/rendering_method=\"gl_compatibility\"\nrenderer/rendering_method.mobile=\"gl_compatibility\"\n",
         "main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Main\" type=\"Node3D\"]\nscript = ExtResource(\"1\")\n",
-        "main.gd": "extends Node3D\nfunc _ready():\n    var listener = AudioListener3D.new(); listener.position = Vector3.ZERO; listener.make_current()\n    add_child(listener)\n    # Build deterministic 16-bit PCM AudioStreamWAV\n    var wav = AudioStreamWAV.new()\n    wav.format = AudioStreamWAV.FORMAT_16_BITS\n    wav.mix_rate = 22050\n    wav.stereo = false\n    wav.loop_mode = AudioStreamWAV.LOOP_FORWARD\n    wav.loop_begin = 0\n    wav.loop_end = 2205\n    var buf = PackedByteArray()\n    buf.resize(2205 * 2)\n    for i in range(2205):\n        var s = int(round(sin(i * TAU * 440.0 / 22050.0) * 12000.0))\n        buf.encode_s16(i * 2, s)\n    wav.data = buf\n\n    var p3 = AudioStreamPlayer3D.new()\n    p3.stream = wav\n    p3.position = Vector3(2.0, 0.0, -1.0)\n    p3.pitch_scale = 1.25\n    add_child(p3)\n    p3.play()\n"
+        "main.gd": "extends Node3D\nfunc _ready():\n    var cam = Camera3D.new()\n    cam.position = Vector3(0, 0, 2.0)\n    add_child(cam)\n    cam.make_current()\n    var listener = AudioListener3D.new()\n    listener.position = Vector3.ZERO\n    add_child(listener)\n    listener.make_current()\n    # Build deterministic 16-bit PCM AudioStreamWAV\n    var wav = AudioStreamWAV.new()\n    wav.format = AudioStreamWAV.FORMAT_16_BITS\n    wav.mix_rate = 22050\n    wav.stereo = false\n    wav.loop_mode = AudioStreamWAV.LOOP_FORWARD\n    wav.loop_begin = 0\n    wav.loop_end = 2205\n    var buf = PackedByteArray()\n    buf.resize(2205 * 2)\n    for i in range(2205):\n        var s = int(round(sin(i * TAU * 440.0 / 22050.0) * 12000.0))\n        buf.encode_s16(i * 2, s)\n    wav.data = buf\n\n    var p3 = AudioStreamPlayer3D.new()\n    p3.stream = wav\n    p3.position = Vector3(2.0, 0.0, -1.0)\n    p3.pitch_scale = 1.25\n    add_child(p3)\n    p3.play()\n"
       },
       "args": [
         "--path",
@@ -3614,7 +3657,9 @@
         "30",
         "--quit-after",
         "8"
-      ]
+      ],
+      "expect_rc": 0,
+      "require_non_silent_wav": true
     },
     {
       "id": "classdb/schema_inheritance_enums_signals",
@@ -3631,7 +3676,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "core_io/pckpacker_image_conversions_time",
@@ -3648,7 +3694,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "scene/animation_tracks_bezier_statemachine",
@@ -3666,7 +3713,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "nav_csg_mesh/tilemap_iso_hex_csgpolygon",
@@ -3683,7 +3731,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "physics_2d/concave_shapecast_groove_queries",
@@ -3703,7 +3752,8 @@
         "res://run.gd"
       ],
       "rel_tol": 0.05,
-      "abs_tol": 0.15
+      "abs_tol": 0.15,
+      "expect_rc": 0
     },
     {
       "id": "physics_3d/godot3d_advanced_joints_shapecast",
@@ -3723,7 +3773,8 @@
         "res://run.gd"
       ],
       "rel_tol": 0.05,
-      "abs_tol": 0.15
+      "abs_tol": 0.15,
+      "expect_rc": 0
     },
     {
       "id": "render_2d/custom_draw_stylebox_subviewport",
@@ -3745,7 +3796,8 @@
         "30",
         "--quit-after",
         "4"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "render_3d/materials_transparency_meshes_label3d",
@@ -3767,7 +3819,8 @@
         "30",
         "--quit-after",
         "4"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "audio_dsp/remaining_effects_eq21_pitch_phaser",
@@ -3789,7 +3842,8 @@
         "30",
         "--quit-after",
         "8"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "render_3d/visual_shader_all_nodes",
@@ -3811,7 +3865,8 @@
         "30",
         "--quit-after",
         "4"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "nav_csg_mesh/tilemap_terrains_patterns_physics",
@@ -3828,7 +3883,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "nav_csg_mesh/gltf_full_scene_anim_lights_cam",
@@ -3845,7 +3901,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "core_io/xatlas_vhacd_codecs_jsonrpc",
@@ -3862,7 +3919,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "audio_dsp/interactive_playlist_synchronized",
@@ -3871,7 +3929,7 @@
       "files": {
         "project.godot": "config_version=5\n[application]\nconfig/name=\"audio_dsp/interactive_playlist_synchronized\"\nrun/main_scene=\"res://main.tscn\"\n[display]\nwindow/size/viewport_width=64\nwindow/size/viewport_height=64\n[rendering]\nrenderer/rendering_method=\"gl_compatibility\"\nrenderer/rendering_method.mobile=\"gl_compatibility\"\n",
         "main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Main\" type=\"Node\"]\nscript = ExtResource(\"1\")\n",
-        "main.gd": "extends Node\nfunc _make_tone(freq: float) -> AudioStreamWAV:\n    var w = AudioStreamWAV.new()\n    w.format = AudioStreamWAV.FORMAT_16_BITS\n    w.mix_rate = 22050\n    var buf = PackedByteArray(); buf.resize(2205 * 2)\n    for i in range(2205):\n        buf.encode_s16(i * 2, int(round(sin(i * TAU * freq / 22050.0) * 10000.0)))\n    w.data = buf\n    return w\n\nfunc _ready():\n    var t1 = _make_tone(261.63)\n    var t2 = _make_tone(329.63)\n    var t3 = _make_tone(392.00)\n\n    var sync = AudioStreamSynchronized.new()\n    sync.stream_count = 2\n    sync.set_sync_stream(0, t1)\n    sync.set_sync_stream(1, t2)\n    sync.set_sync_stream_volume(1, -6.0)\n\n    var plist = AudioStreamPlaylist.new()\n    plist.stream_count = 2\n    plist.set_list_stream(0, sync)\n    plist.set_list_stream(1, t3)\n\n    var inter = AudioStreamInteractive.new()\n    inter.clip_count = 2\n    inter.set_clip_name(0, &\"Intro\")\n    inter.set_clip_stream(0, plist)\n    inter.set_clip_name(1, &\"Loop\")\n    inter.set_clip_stream(1, t3)\n    inter.add_transition(0, 1, AudioStreamInteractive.TRANSITION_FROM_TIME_IMMEDIATE, AudioStreamInteractive.TRANSITION_TO_TIME_START, AudioStreamInteractive.FADE_CROSS, 0.05)\n\n    var asp = AudioStreamPlayer.new()\n    asp.stream = inter\n    add_child(asp)\n    asp.play()\n"
+        "main.gd": "extends Node\nvar asp: AudioStreamPlayer\nvar frame_idx := 0\nvar switched := false\n\nfunc _make_tone(freq: float) -> AudioStreamWAV:\n    var w = AudioStreamWAV.new()\n    w.format = AudioStreamWAV.FORMAT_16_BITS\n    w.mix_rate = 22050\n    w.loop_mode = AudioStreamWAV.LOOP_FORWARD\n    w.loop_end = 2205\n    var buf = PackedByteArray(); buf.resize(2205 * 2)\n    for i in range(2205):\n        buf.encode_s16(i * 2, int(round(sin(i * TAU * freq / 22050.0) * 10000.0)))\n    w.data = buf\n    return w\n\nfunc _ready():\n    var t1 = _make_tone(261.63)\n    var t2 = _make_tone(329.63)\n    var t3 = _make_tone(880.00)\n\n    var sync = AudioStreamSynchronized.new()\n    sync.stream_count = 2\n    sync.set_sync_stream(0, t1)\n    sync.set_sync_stream(1, t2)\n    sync.set_sync_stream_volume(1, -6.0)\n\n    var plist = AudioStreamPlaylist.new()\n    plist.stream_count = 2\n    plist.set_list_stream(0, sync)\n    plist.set_list_stream(1, t3)\n\n    var inter = AudioStreamInteractive.new()\n    inter.clip_count = 2\n    inter.set_clip_name(0, &\"Intro\")\n    inter.set_clip_stream(0, plist)\n    inter.set_clip_name(1, &\"Loop\")\n    inter.set_clip_stream(1, t3)\n    inter.add_transition(0, 1, AudioStreamInteractive.TRANSITION_FROM_TIME_IMMEDIATE, AudioStreamInteractive.TRANSITION_TO_TIME_START, AudioStreamInteractive.FADE_CROSS, 0.02)\n\n    asp = AudioStreamPlayer.new()\n    asp.stream = inter\n    add_child(asp)\n    asp.play()\n\nfunc _process(_delta):\n    frame_idx += 1\n    if frame_idx == 3 and not switched:\n        var pb = asp.get_stream_playback()\n        if pb != null and pb.has_method(\"switch_to_clip_by_name\"):\n            pb.switch_to_clip_by_name(&\"Loop\")\n            switched = true\n            print(\"INTERACTIVE_CLIP_SWITCH_OK\")\n"
       },
       "args": [
         "--path",
@@ -3884,7 +3942,12 @@
         "30",
         "--quit-after",
         "8"
-      ]
+      ],
+      "expect_rc": 0,
+      "require_stdout": [
+        "INTERACTIVE_CLIP_SWITCH_OK"
+      ],
+      "require_non_silent_wav": true
     },
     {
       "id": "render_vulkan/mobile_renderer_pbr_2d",
@@ -3906,7 +3969,8 @@
         "30",
         "--quit-after",
         "5"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "classdb/serialize_resource_bundle",
@@ -3923,7 +3987,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "render_3d/visual_shader_full_codegen",
@@ -3940,7 +4005,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "render_3d/shader_language_all_modes",
@@ -3957,7 +4023,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "gui/text_edit_code_edit_line_edit",
@@ -3974,7 +4041,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "gui/rich_tree_graph_popup_picker_widgets",
@@ -3991,7 +4059,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "gui/render_complex_widgets_movie",
@@ -4013,7 +4082,8 @@
         "30",
         "--quit-after",
         "3"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "scene/animation_full_tracks_compress_blend",
@@ -4031,7 +4101,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "core_io/image_codecs_compress_ops",
@@ -4048,7 +4119,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "core_math/input_marshalls_ustring_variant",
@@ -4065,15 +4137,21 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "physics_3d/all_shapes_joints_vehicle_softbody_godot",
       "family": "physics_3d",
       "mode": "gdscript",
+      "expect_rc": 0,
+      "require_stdout": [
+        "T45 box=",
+        "soft_dy="
+      ],
       "files": {
         "project.godot": "config_version=5\n[application]\nconfig/name=\"physics_3d/all_shapes_joints_vehicle_softbody_godot\"\n[physics]\ncommon/physics_ticks_per_second=60\n3d/physics_engine=\"GodotPhysics3D\"\n",
-        "test.gd": "extends SceneTree\nvar tick := 0\nvar root_n: Node3D\nvar rb_box: RigidBody3D\nvar rb_cyl: RigidBody3D\nvar char_b: CharacterBody3D\nvar veh: VehicleBody3D\nvar area: Area3D\nvar soft: SoftBody3D\n\nfunc _initialize():\n    root_n = Node3D.new()\n    root.add_child(root_n)\n\n    # Static floor with wide BoxShape3D + Box ramp + HeightMap + Concave trimesh\n    var floor_sb = StaticBody3D.new()\n    var fbox_cs = CollisionShape3D.new()\n    var fbox = BoxShape3D.new(); fbox.size = Vector3(40, 1.0, 40)\n    fbox_cs.shape = fbox; fbox_cs.position = Vector3(0, -0.5, 0)\n    floor_sb.add_child(fbox_cs)\n    var ramp = CollisionShape3D.new()\n    var rbox = BoxShape3D.new(); rbox.size = Vector3(6, 0.5, 6)\n    ramp.shape = rbox; ramp.position = Vector3(6, 0.5, 0); ramp.rotation_degrees = Vector3(0, 0, 15)\n    floor_sb.add_child(ramp)\n    var hm_cs = CollisionShape3D.new()\n    var hm = HeightMapShape3D.new()\n    hm.map_width = 4; hm.map_depth = 4\n    hm.map_data = PackedFloat32Array([0,0,0,0, 0,0.4,0.4,0, 0,0.4,0.6,0, 0,0,0,0])\n    hm_cs.shape = hm; hm_cs.position = Vector3(-8, 0, 0)\n    floor_sb.add_child(hm_cs)\n    var conc_cs = CollisionShape3D.new()\n    var conc = ConcavePolygonShape3D.new()\n    conc.set_faces(PackedVector3Array([\n        Vector3(-2, 0, -2), Vector3(2, 0, -2), Vector3(2, 0, 2),\n        Vector3(-2, 0, -2), Vector3(2, 0, 2), Vector3(-2, 0, 2),\n    ]))\n    conc_cs.shape = conc; conc_cs.position = Vector3(0, 0.05, -8)\n    floor_sb.add_child(conc_cs)\n    root_n.add_child(floor_sb)\n\n    # RigidBodies covering Box, Sphere, Capsule, Cylinder, ConvexPolygon, SeparationRay\n    rb_box = RigidBody3D.new(); rb_box.position = Vector3(0, 3.0, 0)\n    var cs1 = CollisionShape3D.new(); var sh1 = BoxShape3D.new(); sh1.size = Vector3(1, 1, 1); cs1.shape = sh1\n    rb_box.add_child(cs1); root_n.add_child(rb_box)\n\n    var rb_sph = RigidBody3D.new(); rb_sph.position = Vector3(0.2, 5.0, 0.1)\n    var cs2 = CollisionShape3D.new(); var sh2 = SphereShape3D.new(); sh2.radius = 0.5; cs2.shape = sh2\n    rb_sph.add_child(cs2); root_n.add_child(rb_sph)\n\n    var rb_cap = RigidBody3D.new(); rb_cap.position = Vector3(-2.5, 3.0, 0)\n    var cs3 = CollisionShape3D.new(); var sh3 = CapsuleShape3D.new(); sh3.radius = 0.4; sh3.height = 1.4; cs3.shape = sh3\n    rb_cap.add_child(cs3); root_n.add_child(rb_cap)\n\n    rb_cyl = RigidBody3D.new(); rb_cyl.position = Vector3(-2.5, 5.0, 0)\n    var cs4 = CollisionShape3D.new(); var sh4 = CylinderShape3D.new(); sh4.radius = 0.45; sh4.height = 1.0; cs4.shape = sh4\n    rb_cyl.add_child(cs4); root_n.add_child(rb_cyl)\n\n    var rb_cvx = RigidBody3D.new(); rb_cvx.position = Vector3(2.5, 3.0, 0)\n    var cs5 = CollisionShape3D.new(); var sh5 = ConvexPolygonShape3D.new()\n    sh5.points = PackedVector3Array([\n        Vector3(0, 0.7, 0), Vector3(-0.5, -0.5, -0.5), Vector3(0.5, -0.5, -0.5),\n        Vector3(0.5, -0.5, 0.5), Vector3(-0.5, -0.5, 0.5)\n    ])\n    cs5.shape = sh5; rb_cvx.add_child(cs5); root_n.add_child(rb_cvx)\n\n    var rb_ray = RigidBody3D.new(); rb_ray.position = Vector3(0, 2.0, -8)\n    var cs6 = CollisionShape3D.new(); var sh6 = SeparationRayShape3D.new(); sh6.length = 1.0; cs6.shape = sh6\n    rb_ray.add_child(cs6); root_n.add_child(rb_ray)\n\n    # All 5 3D Joint types (add to tree first so get_path_to works cleanly)\n    var j_pin = PinJoint3D.new(); j_pin.position = Vector3(0, 4.0, 0)\n    root_n.add_child(j_pin)\n    j_pin.node_a = j_pin.get_path_to(rb_box); j_pin.node_b = j_pin.get_path_to(rb_sph)\n\n    var j_hinge = HingeJoint3D.new(); j_hinge.position = Vector3(-2.5, 4.0, 0)\n    j_hinge.set_flag(HingeJoint3D.FLAG_USE_LIMIT, true)\n    j_hinge.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, true)\n    j_hinge.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, 1.5)\n    root_n.add_child(j_hinge)\n    j_hinge.node_a = j_hinge.get_path_to(rb_cap); j_hinge.node_b = j_hinge.get_path_to(rb_cyl)\n\n    var anchor = StaticBody3D.new(); anchor.position = Vector3(2.5, 5.0, 0); root_n.add_child(anchor)\n    var j_slider = SliderJoint3D.new(); j_slider.position = Vector3(2.5, 4.0, 0)\n    root_n.add_child(j_slider)\n    j_slider.node_a = j_slider.get_path_to(anchor); j_slider.node_b = j_slider.get_path_to(rb_cvx)\n\n    var rb_ct = RigidBody3D.new(); rb_ct.position = Vector3(4.5, 3.0, -4)\n    var cs7 = CollisionShape3D.new(); cs7.shape = SphereShape3D.new(); rb_ct.add_child(cs7); root_n.add_child(rb_ct)\n    var j_cone = ConeTwistJoint3D.new(); j_cone.position = Vector3(4.5, 4.5, -4)\n    root_n.add_child(j_cone)\n    j_cone.node_a = j_cone.get_path_to(anchor); j_cone.node_b = j_cone.get_path_to(rb_ct)\n\n    var rb_6d = RigidBody3D.new(); rb_6d.position = Vector3(-4.5, 3.0, -4)\n    var cs8 = CollisionShape3D.new(); cs8.shape = BoxShape3D.new(); rb_6d.add_child(cs8); root_n.add_child(rb_6d)\n    var j_6d = Generic6DOFJoint3D.new(); j_6d.position = Vector3(-4.5, 4.5, -4)\n    j_6d.set_flag_x(Generic6DOFJoint3D.FLAG_ENABLE_LINEAR_SPRING, true)\n    root_n.add_child(j_6d)\n    j_6d.node_a = j_6d.get_path_to(anchor); j_6d.node_b = j_6d.get_path_to(rb_6d)\n\n    # CharacterBody3D moving up ramp\n    char_b = CharacterBody3D.new(); char_b.position = Vector3(4.5, 1.5, 0)\n    var csc = CollisionShape3D.new(); var capc = CapsuleShape3D.new(); capc.radius = 0.4; capc.height = 1.2; csc.shape = capc\n    char_b.add_child(csc); root_n.add_child(char_b)\n\n    # Area3D with gravity override\n    area = Area3D.new(); area.position = Vector3(0, 1.5, 0)\n    area.gravity_space_override = Area3D.SPACE_OVERRIDE_REPLACE; area.gravity = 4.0\n    var csa = CollisionShape3D.new(); var asph = SphereShape3D.new(); asph.radius = 3.0; csa.shape = asph\n    area.add_child(csa); root_n.add_child(area)\n\n    # VehicleBody3D with 4 VehicleWheel3D\n    veh = VehicleBody3D.new(); veh.position = Vector3(0, 1.5, 6); veh.mass = 800.0\n    var csv = CollisionShape3D.new(); var vbox = BoxShape3D.new(); vbox.size = Vector3(1.6, 0.6, 3.2); csv.shape = vbox\n    veh.add_child(csv)\n    for wpos in [Vector3(-0.8, -0.2, 1.1), Vector3(0.8, -0.2, 1.1), Vector3(-0.8, -0.2, -1.1), Vector3(0.8, -0.2, -1.1)]:\n        var w = VehicleWheel3D.new()\n        w.position = wpos; w.wheel_radius = 0.35; w.wheel_rest_length = 0.2\n        w.use_as_traction = (wpos.z < 0); w.use_as_steering = (wpos.z > 0)\n        veh.add_child(w)\n    veh.engine_force = 350.0; veh.steering = 0.15\n    root_n.add_child(veh)\n\n    # SoftBody3D\n    soft = SoftBody3D.new(); soft.position = Vector3(-8, 2.5, 6)\n    var pm = PlaneMesh.new(); pm.size = Vector2(2, 2); pm.subdivide_width = 4; pm.subdivide_depth = 4\n    soft.mesh = pm\n    soft.simulation_precision = 3\n    root_n.add_child(soft)\n\nfunc _physics_process(delta):\n    tick += 1\n    char_b.velocity = Vector3(2.5, char_b.velocity.y - 9.8 * delta, 0.0)\n    char_b.move_and_slide()\n    if tick == 45:\n        var space = root_n.get_world_3d().direct_space_state\n        var rq = PhysicsRayQueryParameters3D.create(Vector3(0, 8, 0), Vector3(0, -2, 0))\n        var rhit = space.intersect_ray(rq)\n        var pq = PhysicsPointQueryParameters3D.new(); pq.position = Vector3(0, 0.5, 0)\n        var phits = space.intersect_point(pq)\n        var sq = PhysicsShapeQueryParameters3D.new()\n        var ssph = SphereShape3D.new(); ssph.radius = 2.0\n        sq.shape = ssph; sq.transform = Transform3D(Basis(), Vector3(0, 1.5, 0))\n        var shits = space.intersect_shape(sq)\n        sq.motion = Vector3(0, -1.5, 0)\n        var cm = space.cast_motion(sq)\n        var cols = space.collide_shape(sq)\n        var rest = space.get_rest_info(sq)\n        print(\"T45 box=(%.3f,%.3f) cyl=(%.3f,%.3f) char=(%.3f,%.3f,flr=%s) veh=(%.3f,%.3f) ov=%d ray=%s pt=%d shp=%d cm=%.3f col=%d rest=%s\" % [\n            rb_box.position.x, rb_box.position.y,\n            rb_cyl.position.x, rb_cyl.position.y,\n            char_b.position.x, char_b.position.y, str(char_b.is_on_floor()),\n            veh.position.x, veh.position.z,\n            area.get_overlapping_bodies().size(),\n            str(not rhit.is_empty()), phits.size(), shits.size(), cm[0], cols.size(), str(not rest.is_empty())\n        ])\n        quit(0)\n        return true\n    return false\n"
+        "test.gd": "extends SceneTree\nvar tick := 0\nvar root_n: Node3D\nvar rb_box: RigidBody3D\nvar rb_cyl: RigidBody3D\nvar char_b: CharacterBody3D\nvar veh: VehicleBody3D\nvar area: Area3D\nvar soft: SoftBody3D\n\nfunc _initialize():\n    root_n = Node3D.new()\n    root.add_child(root_n)\n\n    # Static floor with wide BoxShape3D + Box ramp + HeightMap + Concave trimesh\n    var floor_sb = StaticBody3D.new()\n    var fbox_cs = CollisionShape3D.new()\n    var fbox = BoxShape3D.new(); fbox.size = Vector3(40, 1.0, 40)\n    fbox_cs.shape = fbox; fbox_cs.position = Vector3(0, -0.5, 0)\n    floor_sb.add_child(fbox_cs)\n    var ramp = CollisionShape3D.new()\n    var rbox = BoxShape3D.new(); rbox.size = Vector3(6, 0.5, 6)\n    ramp.shape = rbox; ramp.position = Vector3(6, 0.5, 0); ramp.rotation_degrees = Vector3(0, 0, 15)\n    floor_sb.add_child(ramp)\n    var hm_cs = CollisionShape3D.new()\n    var hm = HeightMapShape3D.new()\n    hm.map_width = 4; hm.map_depth = 4\n    hm.map_data = PackedFloat32Array([0,0,0,0, 0,0.4,0.4,0, 0,0.4,0.6,0, 0,0,0,0])\n    hm_cs.shape = hm; hm_cs.position = Vector3(-8, 0, 0)\n    floor_sb.add_child(hm_cs)\n    var conc_cs = CollisionShape3D.new()\n    var conc = ConcavePolygonShape3D.new()\n    conc.set_faces(PackedVector3Array([\n        Vector3(-2, 0, -2), Vector3(2, 0, -2), Vector3(2, 0, 2),\n        Vector3(-2, 0, -2), Vector3(2, 0, 2), Vector3(-2, 0, 2),\n    ]))\n    conc_cs.shape = conc; conc_cs.position = Vector3(0, 0.05, -8)\n    floor_sb.add_child(conc_cs)\n    root_n.add_child(floor_sb)\n\n    # RigidBodies covering Box, Sphere, Capsule, Cylinder, ConvexPolygon, SeparationRay\n    rb_box = RigidBody3D.new(); rb_box.position = Vector3(0, 3.0, 0)\n    var cs1 = CollisionShape3D.new(); var sh1 = BoxShape3D.new(); sh1.size = Vector3(1, 1, 1); cs1.shape = sh1\n    rb_box.add_child(cs1); root_n.add_child(rb_box)\n\n    var rb_sph = RigidBody3D.new(); rb_sph.position = Vector3(0.2, 5.0, 0.1)\n    var cs2 = CollisionShape3D.new(); var sh2 = SphereShape3D.new(); sh2.radius = 0.5; cs2.shape = sh2\n    rb_sph.add_child(cs2); root_n.add_child(rb_sph)\n\n    var rb_cap = RigidBody3D.new(); rb_cap.position = Vector3(-2.5, 3.0, 0)\n    var cs3 = CollisionShape3D.new(); var sh3 = CapsuleShape3D.new(); sh3.radius = 0.4; sh3.height = 1.4; cs3.shape = sh3\n    rb_cap.add_child(cs3); root_n.add_child(rb_cap)\n\n    rb_cyl = RigidBody3D.new(); rb_cyl.position = Vector3(-2.5, 5.0, 0)\n    var cs4 = CollisionShape3D.new(); var sh4 = CylinderShape3D.new(); sh4.radius = 0.45; sh4.height = 1.0; cs4.shape = sh4\n    rb_cyl.add_child(cs4); root_n.add_child(rb_cyl)\n\n    var rb_cvx = RigidBody3D.new(); rb_cvx.position = Vector3(2.5, 3.0, 0)\n    var cs5 = CollisionShape3D.new(); var sh5 = ConvexPolygonShape3D.new()\n    sh5.points = PackedVector3Array([\n        Vector3(0, 0.7, 0), Vector3(-0.5, -0.5, -0.5), Vector3(0.5, -0.5, -0.5),\n        Vector3(0.5, -0.5, 0.5), Vector3(-0.5, -0.5, 0.5)\n    ])\n    cs5.shape = sh5; rb_cvx.add_child(cs5); root_n.add_child(rb_cvx)\n\n    var rb_ray = RigidBody3D.new(); rb_ray.position = Vector3(0, 2.0, -8)\n    var cs6 = CollisionShape3D.new(); var sh6 = SeparationRayShape3D.new(); sh6.length = 1.0; cs6.shape = sh6\n    rb_ray.add_child(cs6); root_n.add_child(rb_ray)\n\n    # All 5 3D Joint types (add to tree first so get_path_to works cleanly)\n    var j_pin = PinJoint3D.new(); j_pin.position = Vector3(0, 4.0, 0)\n    root_n.add_child(j_pin)\n    j_pin.node_a = j_pin.get_path_to(rb_box); j_pin.node_b = j_pin.get_path_to(rb_sph)\n\n    var j_hinge = HingeJoint3D.new(); j_hinge.position = Vector3(-2.5, 4.0, 0)\n    j_hinge.set_flag(HingeJoint3D.FLAG_USE_LIMIT, true)\n    j_hinge.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, true)\n    j_hinge.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, 1.5)\n    root_n.add_child(j_hinge)\n    j_hinge.node_a = j_hinge.get_path_to(rb_cap); j_hinge.node_b = j_hinge.get_path_to(rb_cyl)\n\n    var anchor = StaticBody3D.new(); anchor.position = Vector3(2.5, 5.0, 0); root_n.add_child(anchor)\n    var j_slider = SliderJoint3D.new(); j_slider.position = Vector3(2.5, 4.0, 0)\n    root_n.add_child(j_slider)\n    j_slider.node_a = j_slider.get_path_to(anchor); j_slider.node_b = j_slider.get_path_to(rb_cvx)\n\n    var rb_ct = RigidBody3D.new(); rb_ct.position = Vector3(4.5, 3.0, -4)\n    var cs7 = CollisionShape3D.new(); cs7.shape = SphereShape3D.new(); rb_ct.add_child(cs7); root_n.add_child(rb_ct)\n    var j_cone = ConeTwistJoint3D.new(); j_cone.position = Vector3(4.5, 4.5, -4)\n    root_n.add_child(j_cone)\n    j_cone.node_a = j_cone.get_path_to(anchor); j_cone.node_b = j_cone.get_path_to(rb_ct)\n\n    var rb_6d = RigidBody3D.new(); rb_6d.position = Vector3(-4.5, 3.0, -4)\n    var cs8 = CollisionShape3D.new(); cs8.shape = BoxShape3D.new(); rb_6d.add_child(cs8); root_n.add_child(rb_6d)\n    var j_6d = Generic6DOFJoint3D.new(); j_6d.position = Vector3(-4.5, 4.5, -4)\n    j_6d.set_flag_x(Generic6DOFJoint3D.FLAG_ENABLE_LINEAR_SPRING, true)\n    root_n.add_child(j_6d)\n    j_6d.node_a = j_6d.get_path_to(anchor); j_6d.node_b = j_6d.get_path_to(rb_6d)\n\n    # CharacterBody3D moving up ramp\n    char_b = CharacterBody3D.new(); char_b.position = Vector3(4.5, 1.5, 0)\n    var csc = CollisionShape3D.new(); var capc = CapsuleShape3D.new(); capc.radius = 0.4; capc.height = 1.2; csc.shape = capc\n    char_b.add_child(csc); root_n.add_child(char_b)\n\n    # Area3D with gravity override\n    area = Area3D.new(); area.position = Vector3(0, 1.5, 0)\n    area.gravity_space_override = Area3D.SPACE_OVERRIDE_REPLACE; area.gravity = 4.0\n    var csa = CollisionShape3D.new(); var asph = SphereShape3D.new(); asph.radius = 3.0; csa.shape = asph\n    area.add_child(csa); root_n.add_child(area)\n\n    # VehicleBody3D with 4 VehicleWheel3D\n    veh = VehicleBody3D.new(); veh.position = Vector3(0, 1.5, 6); veh.mass = 800.0\n    var csv = CollisionShape3D.new(); var vbox = BoxShape3D.new(); vbox.size = Vector3(1.6, 0.6, 3.2); csv.shape = vbox\n    veh.add_child(csv)\n    for wpos in [Vector3(-0.8, -0.2, 1.1), Vector3(0.8, -0.2, 1.1), Vector3(-0.8, -0.2, -1.1), Vector3(0.8, -0.2, -1.1)]:\n        var w = VehicleWheel3D.new()\n        w.position = wpos; w.wheel_radius = 0.35; w.wheel_rest_length = 0.2\n        w.use_as_traction = (wpos.z < 0); w.use_as_steering = (wpos.z > 0)\n        veh.add_child(w)\n    veh.engine_force = 350.0; veh.steering = 0.15\n    root_n.add_child(veh)\n\n    # SoftBody3D\n    soft = SoftBody3D.new(); soft.position = Vector3(-8, 2.5, 6)\n    var pm = PlaneMesh.new(); pm.size = Vector2(2, 2); pm.subdivide_width = 4; pm.subdivide_depth = 4\n    soft.mesh = pm\n    soft.simulation_precision = 3\n    root_n.add_child(soft)\n\nvar soft_y0 := 0.0\n\nfunc _physics_process(delta):\n    tick += 1\n    if tick == 1:\n        soft_y0 = PhysicsServer3D.soft_body_get_point_global_position(soft.get_physics_rid(), 0).y\n    char_b.velocity = Vector3(2.5, char_b.velocity.y - 9.8 * delta, 0.0)\n    char_b.move_and_slide()\n    if tick == 45:\n        var soft_dy = PhysicsServer3D.soft_body_get_point_global_position(soft.get_physics_rid(), 0).y - soft_y0\n        var space = root_n.get_world_3d().direct_space_state\n        var rq = PhysicsRayQueryParameters3D.create(Vector3(0, 8, 0), Vector3(0, -2, 0))\n        var rhit = space.intersect_ray(rq)\n        var pq = PhysicsPointQueryParameters3D.new(); pq.position = Vector3(0, 0.5, 0)\n        var phits = space.intersect_point(pq)\n        var sq = PhysicsShapeQueryParameters3D.new()\n        var ssph = SphereShape3D.new(); ssph.radius = 2.0\n        sq.shape = ssph; sq.transform = Transform3D(Basis(), Vector3(0, 1.5, 0))\n        var shits = space.intersect_shape(sq)\n        sq.motion = Vector3(0, -1.5, 0)\n        var cm = space.cast_motion(sq)\n        var cols = space.collide_shape(sq)\n        var rest = space.get_rest_info(sq)\n        print(\"T45 box=(%.3f,%.3f) cyl=(%.3f,%.3f) char=(%.3f,%.3f,flr=%s) veh=(%.3f,%.3f) soft_dy=%.3f ov=%d ray=%s pt=%d shp=%d cm=%.3f col=%d rest=%s\" % [\n            rb_box.position.x, rb_box.position.y,\n            rb_cyl.position.x, rb_cyl.position.y,\n            char_b.position.x, char_b.position.y, str(char_b.is_on_floor()),\n            veh.position.x, veh.position.z,\n            soft_dy,\n            area.get_overlapping_bodies().size(),\n            str(not rhit.is_empty()), phits.size(), shits.size(), cm[0], cols.size(), str(not rest.is_empty())\n        ])\n        quit(0)\n        return true\n    return false\n"
       },
       "args": [
         "--headless",
@@ -4091,9 +4169,14 @@
       "id": "physics_3d/all_shapes_joints_vehicle_softbody_jolt",
       "family": "physics_3d",
       "mode": "gdscript",
+      "expect_rc": 0,
+      "require_stdout": [
+        "T45 box=",
+        "soft_dy="
+      ],
       "files": {
         "project.godot": "config_version=5\n[application]\nconfig/name=\"physics_3d/all_shapes_joints_vehicle_softbody_jolt\"\n[physics]\ncommon/physics_ticks_per_second=60\n3d/physics_engine=\"Jolt Physics\"\n",
-        "test.gd": "extends SceneTree\nvar tick := 0\nvar root_n: Node3D\nvar rb_box: RigidBody3D\nvar rb_cyl: RigidBody3D\nvar char_b: CharacterBody3D\nvar veh: VehicleBody3D\nvar area: Area3D\nvar soft: SoftBody3D\n\nfunc _initialize():\n    root_n = Node3D.new()\n    root.add_child(root_n)\n\n    # Static floor with wide BoxShape3D + Box ramp + HeightMap + Concave trimesh\n    var floor_sb = StaticBody3D.new()\n    var fbox_cs = CollisionShape3D.new()\n    var fbox = BoxShape3D.new(); fbox.size = Vector3(40, 1.0, 40)\n    fbox_cs.shape = fbox; fbox_cs.position = Vector3(0, -0.5, 0)\n    floor_sb.add_child(fbox_cs)\n    var ramp = CollisionShape3D.new()\n    var rbox = BoxShape3D.new(); rbox.size = Vector3(6, 0.5, 6)\n    ramp.shape = rbox; ramp.position = Vector3(6, 0.5, 0); ramp.rotation_degrees = Vector3(0, 0, 15)\n    floor_sb.add_child(ramp)\n    var hm_cs = CollisionShape3D.new()\n    var hm = HeightMapShape3D.new()\n    hm.map_width = 4; hm.map_depth = 4\n    hm.map_data = PackedFloat32Array([0,0,0,0, 0,0.4,0.4,0, 0,0.4,0.6,0, 0,0,0,0])\n    hm_cs.shape = hm; hm_cs.position = Vector3(-8, 0, 0)\n    floor_sb.add_child(hm_cs)\n    var conc_cs = CollisionShape3D.new()\n    var conc = ConcavePolygonShape3D.new()\n    conc.set_faces(PackedVector3Array([\n        Vector3(-2, 0, -2), Vector3(2, 0, -2), Vector3(2, 0, 2),\n        Vector3(-2, 0, -2), Vector3(2, 0, 2), Vector3(-2, 0, 2),\n    ]))\n    conc_cs.shape = conc; conc_cs.position = Vector3(0, 0.05, -8)\n    floor_sb.add_child(conc_cs)\n    root_n.add_child(floor_sb)\n\n    # RigidBodies covering Box, Sphere, Capsule, Cylinder, ConvexPolygon, SeparationRay\n    rb_box = RigidBody3D.new(); rb_box.position = Vector3(0, 3.0, 0)\n    var cs1 = CollisionShape3D.new(); var sh1 = BoxShape3D.new(); sh1.size = Vector3(1, 1, 1); cs1.shape = sh1\n    rb_box.add_child(cs1); root_n.add_child(rb_box)\n\n    var rb_sph = RigidBody3D.new(); rb_sph.position = Vector3(0.2, 5.0, 0.1)\n    var cs2 = CollisionShape3D.new(); var sh2 = SphereShape3D.new(); sh2.radius = 0.5; cs2.shape = sh2\n    rb_sph.add_child(cs2); root_n.add_child(rb_sph)\n\n    var rb_cap = RigidBody3D.new(); rb_cap.position = Vector3(-2.5, 3.0, 0)\n    var cs3 = CollisionShape3D.new(); var sh3 = CapsuleShape3D.new(); sh3.radius = 0.4; sh3.height = 1.4; cs3.shape = sh3\n    rb_cap.add_child(cs3); root_n.add_child(rb_cap)\n\n    rb_cyl = RigidBody3D.new(); rb_cyl.position = Vector3(-2.5, 5.0, 0)\n    var cs4 = CollisionShape3D.new(); var sh4 = CylinderShape3D.new(); sh4.radius = 0.45; sh4.height = 1.0; cs4.shape = sh4\n    rb_cyl.add_child(cs4); root_n.add_child(rb_cyl)\n\n    var rb_cvx = RigidBody3D.new(); rb_cvx.position = Vector3(2.5, 3.0, 0)\n    var cs5 = CollisionShape3D.new(); var sh5 = ConvexPolygonShape3D.new()\n    sh5.points = PackedVector3Array([\n        Vector3(0, 0.7, 0), Vector3(-0.5, -0.5, -0.5), Vector3(0.5, -0.5, -0.5),\n        Vector3(0.5, -0.5, 0.5), Vector3(-0.5, -0.5, 0.5)\n    ])\n    cs5.shape = sh5; rb_cvx.add_child(cs5); root_n.add_child(rb_cvx)\n\n    var rb_ray = RigidBody3D.new(); rb_ray.position = Vector3(0, 2.0, -8)\n    var cs6 = CollisionShape3D.new(); var sh6 = SeparationRayShape3D.new(); sh6.length = 1.0; cs6.shape = sh6\n    rb_ray.add_child(cs6); root_n.add_child(rb_ray)\n\n    # All 5 3D Joint types (add to tree first so get_path_to works cleanly)\n    var j_pin = PinJoint3D.new(); j_pin.position = Vector3(0, 4.0, 0)\n    root_n.add_child(j_pin)\n    j_pin.node_a = j_pin.get_path_to(rb_box); j_pin.node_b = j_pin.get_path_to(rb_sph)\n\n    var j_hinge = HingeJoint3D.new(); j_hinge.position = Vector3(-2.5, 4.0, 0)\n    j_hinge.set_flag(HingeJoint3D.FLAG_USE_LIMIT, true)\n    j_hinge.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, true)\n    j_hinge.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, 1.5)\n    root_n.add_child(j_hinge)\n    j_hinge.node_a = j_hinge.get_path_to(rb_cap); j_hinge.node_b = j_hinge.get_path_to(rb_cyl)\n\n    var anchor = StaticBody3D.new(); anchor.position = Vector3(2.5, 5.0, 0); root_n.add_child(anchor)\n    var j_slider = SliderJoint3D.new(); j_slider.position = Vector3(2.5, 4.0, 0)\n    root_n.add_child(j_slider)\n    j_slider.node_a = j_slider.get_path_to(anchor); j_slider.node_b = j_slider.get_path_to(rb_cvx)\n\n    var rb_ct = RigidBody3D.new(); rb_ct.position = Vector3(4.5, 3.0, -4)\n    var cs7 = CollisionShape3D.new(); cs7.shape = SphereShape3D.new(); rb_ct.add_child(cs7); root_n.add_child(rb_ct)\n    var j_cone = ConeTwistJoint3D.new(); j_cone.position = Vector3(4.5, 4.5, -4)\n    root_n.add_child(j_cone)\n    j_cone.node_a = j_cone.get_path_to(anchor); j_cone.node_b = j_cone.get_path_to(rb_ct)\n\n    var rb_6d = RigidBody3D.new(); rb_6d.position = Vector3(-4.5, 3.0, -4)\n    var cs8 = CollisionShape3D.new(); cs8.shape = BoxShape3D.new(); rb_6d.add_child(cs8); root_n.add_child(rb_6d)\n    var j_6d = Generic6DOFJoint3D.new(); j_6d.position = Vector3(-4.5, 4.5, -4)\n    j_6d.set_flag_x(Generic6DOFJoint3D.FLAG_ENABLE_LINEAR_SPRING, true)\n    root_n.add_child(j_6d)\n    j_6d.node_a = j_6d.get_path_to(anchor); j_6d.node_b = j_6d.get_path_to(rb_6d)\n\n    # CharacterBody3D moving up ramp\n    char_b = CharacterBody3D.new(); char_b.position = Vector3(4.5, 1.5, 0)\n    var csc = CollisionShape3D.new(); var capc = CapsuleShape3D.new(); capc.radius = 0.4; capc.height = 1.2; csc.shape = capc\n    char_b.add_child(csc); root_n.add_child(char_b)\n\n    # Area3D with gravity override\n    area = Area3D.new(); area.position = Vector3(0, 1.5, 0)\n    area.gravity_space_override = Area3D.SPACE_OVERRIDE_REPLACE; area.gravity = 4.0\n    var csa = CollisionShape3D.new(); var asph = SphereShape3D.new(); asph.radius = 3.0; csa.shape = asph\n    area.add_child(csa); root_n.add_child(area)\n\n    # VehicleBody3D with 4 VehicleWheel3D\n    veh = VehicleBody3D.new(); veh.position = Vector3(0, 1.5, 6); veh.mass = 800.0\n    var csv = CollisionShape3D.new(); var vbox = BoxShape3D.new(); vbox.size = Vector3(1.6, 0.6, 3.2); csv.shape = vbox\n    veh.add_child(csv)\n    for wpos in [Vector3(-0.8, -0.2, 1.1), Vector3(0.8, -0.2, 1.1), Vector3(-0.8, -0.2, -1.1), Vector3(0.8, -0.2, -1.1)]:\n        var w = VehicleWheel3D.new()\n        w.position = wpos; w.wheel_radius = 0.35; w.wheel_rest_length = 0.2\n        w.use_as_traction = (wpos.z < 0); w.use_as_steering = (wpos.z > 0)\n        veh.add_child(w)\n    veh.engine_force = 350.0; veh.steering = 0.15\n    root_n.add_child(veh)\n\n    # SoftBody3D\n    soft = SoftBody3D.new(); soft.position = Vector3(-8, 2.5, 6)\n    var pm = PlaneMesh.new(); pm.size = Vector2(2, 2); pm.subdivide_width = 4; pm.subdivide_depth = 4\n    soft.mesh = pm\n    soft.simulation_precision = 3\n    root_n.add_child(soft)\n\nfunc _physics_process(delta):\n    tick += 1\n    char_b.velocity = Vector3(2.5, char_b.velocity.y - 9.8 * delta, 0.0)\n    char_b.move_and_slide()\n    if tick == 45:\n        var space = root_n.get_world_3d().direct_space_state\n        var rq = PhysicsRayQueryParameters3D.create(Vector3(0, 8, 0), Vector3(0, -2, 0))\n        var rhit = space.intersect_ray(rq)\n        var pq = PhysicsPointQueryParameters3D.new(); pq.position = Vector3(0, 0.5, 0)\n        var phits = space.intersect_point(pq)\n        var sq = PhysicsShapeQueryParameters3D.new()\n        var ssph = SphereShape3D.new(); ssph.radius = 2.0\n        sq.shape = ssph; sq.transform = Transform3D(Basis(), Vector3(0, 1.5, 0))\n        var shits = space.intersect_shape(sq)\n        sq.motion = Vector3(0, -1.5, 0)\n        var cm = space.cast_motion(sq)\n        var cols = space.collide_shape(sq)\n        var rest = space.get_rest_info(sq)\n        print(\"T45 box=(%.3f,%.3f) cyl=(%.3f,%.3f) char=(%.3f,%.3f,flr=%s) veh=(%.3f,%.3f) ov=%d ray=%s pt=%d shp=%d cm=%.3f col=%d rest=%s\" % [\n            rb_box.position.x, rb_box.position.y,\n            rb_cyl.position.x, rb_cyl.position.y,\n            char_b.position.x, char_b.position.y, str(char_b.is_on_floor()),\n            veh.position.x, veh.position.z,\n            area.get_overlapping_bodies().size(),\n            str(not rhit.is_empty()), phits.size(), shits.size(), cm[0], cols.size(), str(not rest.is_empty())\n        ])\n        quit(0)\n        return true\n    return false\n"
+        "test.gd": "extends SceneTree\nvar tick := 0\nvar root_n: Node3D\nvar rb_box: RigidBody3D\nvar rb_cyl: RigidBody3D\nvar char_b: CharacterBody3D\nvar veh: VehicleBody3D\nvar area: Area3D\nvar soft: SoftBody3D\n\nfunc _initialize():\n    root_n = Node3D.new()\n    root.add_child(root_n)\n\n    # Static floor with wide BoxShape3D + Box ramp + HeightMap + Concave trimesh\n    var floor_sb = StaticBody3D.new()\n    var fbox_cs = CollisionShape3D.new()\n    var fbox = BoxShape3D.new(); fbox.size = Vector3(40, 1.0, 40)\n    fbox_cs.shape = fbox; fbox_cs.position = Vector3(0, -0.5, 0)\n    floor_sb.add_child(fbox_cs)\n    var ramp = CollisionShape3D.new()\n    var rbox = BoxShape3D.new(); rbox.size = Vector3(6, 0.5, 6)\n    ramp.shape = rbox; ramp.position = Vector3(6, 0.5, 0); ramp.rotation_degrees = Vector3(0, 0, 15)\n    floor_sb.add_child(ramp)\n    var hm_cs = CollisionShape3D.new()\n    var hm = HeightMapShape3D.new()\n    hm.map_width = 4; hm.map_depth = 4\n    hm.map_data = PackedFloat32Array([0,0,0,0, 0,0.4,0.4,0, 0,0.4,0.6,0, 0,0,0,0])\n    hm_cs.shape = hm; hm_cs.position = Vector3(-8, 0, 0)\n    floor_sb.add_child(hm_cs)\n    var conc_cs = CollisionShape3D.new()\n    var conc = ConcavePolygonShape3D.new()\n    conc.set_faces(PackedVector3Array([\n        Vector3(-2, 0, -2), Vector3(2, 0, -2), Vector3(2, 0, 2),\n        Vector3(-2, 0, -2), Vector3(2, 0, 2), Vector3(-2, 0, 2),\n    ]))\n    conc_cs.shape = conc; conc_cs.position = Vector3(0, 0.05, -8)\n    floor_sb.add_child(conc_cs)\n    root_n.add_child(floor_sb)\n\n    # RigidBodies covering Box, Sphere, Capsule, Cylinder, ConvexPolygon, SeparationRay\n    rb_box = RigidBody3D.new(); rb_box.position = Vector3(0, 3.0, 0)\n    var cs1 = CollisionShape3D.new(); var sh1 = BoxShape3D.new(); sh1.size = Vector3(1, 1, 1); cs1.shape = sh1\n    rb_box.add_child(cs1); root_n.add_child(rb_box)\n\n    var rb_sph = RigidBody3D.new(); rb_sph.position = Vector3(0.2, 5.0, 0.1)\n    var cs2 = CollisionShape3D.new(); var sh2 = SphereShape3D.new(); sh2.radius = 0.5; cs2.shape = sh2\n    rb_sph.add_child(cs2); root_n.add_child(rb_sph)\n\n    var rb_cap = RigidBody3D.new(); rb_cap.position = Vector3(-2.5, 3.0, 0)\n    var cs3 = CollisionShape3D.new(); var sh3 = CapsuleShape3D.new(); sh3.radius = 0.4; sh3.height = 1.4; cs3.shape = sh3\n    rb_cap.add_child(cs3); root_n.add_child(rb_cap)\n\n    rb_cyl = RigidBody3D.new(); rb_cyl.position = Vector3(-2.5, 5.0, 0)\n    var cs4 = CollisionShape3D.new(); var sh4 = CylinderShape3D.new(); sh4.radius = 0.45; sh4.height = 1.0; cs4.shape = sh4\n    rb_cyl.add_child(cs4); root_n.add_child(rb_cyl)\n\n    var rb_cvx = RigidBody3D.new(); rb_cvx.position = Vector3(2.5, 3.0, 0)\n    var cs5 = CollisionShape3D.new(); var sh5 = ConvexPolygonShape3D.new()\n    sh5.points = PackedVector3Array([\n        Vector3(0, 0.7, 0), Vector3(-0.5, -0.5, -0.5), Vector3(0.5, -0.5, -0.5),\n        Vector3(0.5, -0.5, 0.5), Vector3(-0.5, -0.5, 0.5)\n    ])\n    cs5.shape = sh5; rb_cvx.add_child(cs5); root_n.add_child(rb_cvx)\n\n    var rb_ray = RigidBody3D.new(); rb_ray.position = Vector3(0, 2.0, -8)\n    var cs6 = CollisionShape3D.new(); var sh6 = SeparationRayShape3D.new(); sh6.length = 1.0; cs6.shape = sh6\n    rb_ray.add_child(cs6); root_n.add_child(rb_ray)\n\n    # All 5 3D Joint types (add to tree first so get_path_to works cleanly)\n    var j_pin = PinJoint3D.new(); j_pin.position = Vector3(0, 4.0, 0)\n    root_n.add_child(j_pin)\n    j_pin.node_a = j_pin.get_path_to(rb_box); j_pin.node_b = j_pin.get_path_to(rb_sph)\n\n    var j_hinge = HingeJoint3D.new(); j_hinge.position = Vector3(-2.5, 4.0, 0)\n    j_hinge.set_flag(HingeJoint3D.FLAG_USE_LIMIT, true)\n    j_hinge.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, true)\n    j_hinge.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, 1.5)\n    root_n.add_child(j_hinge)\n    j_hinge.node_a = j_hinge.get_path_to(rb_cap); j_hinge.node_b = j_hinge.get_path_to(rb_cyl)\n\n    var anchor = StaticBody3D.new(); anchor.position = Vector3(2.5, 5.0, 0); root_n.add_child(anchor)\n    var j_slider = SliderJoint3D.new(); j_slider.position = Vector3(2.5, 4.0, 0)\n    root_n.add_child(j_slider)\n    j_slider.node_a = j_slider.get_path_to(anchor); j_slider.node_b = j_slider.get_path_to(rb_cvx)\n\n    var rb_ct = RigidBody3D.new(); rb_ct.position = Vector3(4.5, 3.0, -4)\n    var cs7 = CollisionShape3D.new(); cs7.shape = SphereShape3D.new(); rb_ct.add_child(cs7); root_n.add_child(rb_ct)\n    var j_cone = ConeTwistJoint3D.new(); j_cone.position = Vector3(4.5, 4.5, -4)\n    root_n.add_child(j_cone)\n    j_cone.node_a = j_cone.get_path_to(anchor); j_cone.node_b = j_cone.get_path_to(rb_ct)\n\n    var rb_6d = RigidBody3D.new(); rb_6d.position = Vector3(-4.5, 3.0, -4)\n    var cs8 = CollisionShape3D.new(); cs8.shape = BoxShape3D.new(); rb_6d.add_child(cs8); root_n.add_child(rb_6d)\n    var j_6d = Generic6DOFJoint3D.new(); j_6d.position = Vector3(-4.5, 4.5, -4)\n    j_6d.set_flag_x(Generic6DOFJoint3D.FLAG_ENABLE_LINEAR_SPRING, true)\n    root_n.add_child(j_6d)\n    j_6d.node_a = j_6d.get_path_to(anchor); j_6d.node_b = j_6d.get_path_to(rb_6d)\n\n    # CharacterBody3D moving up ramp\n    char_b = CharacterBody3D.new(); char_b.position = Vector3(4.5, 1.5, 0)\n    var csc = CollisionShape3D.new(); var capc = CapsuleShape3D.new(); capc.radius = 0.4; capc.height = 1.2; csc.shape = capc\n    char_b.add_child(csc); root_n.add_child(char_b)\n\n    # Area3D with gravity override\n    area = Area3D.new(); area.position = Vector3(0, 1.5, 0)\n    area.gravity_space_override = Area3D.SPACE_OVERRIDE_REPLACE; area.gravity = 4.0\n    var csa = CollisionShape3D.new(); var asph = SphereShape3D.new(); asph.radius = 3.0; csa.shape = asph\n    area.add_child(csa); root_n.add_child(area)\n\n    # VehicleBody3D with 4 VehicleWheel3D\n    veh = VehicleBody3D.new(); veh.position = Vector3(0, 1.5, 6); veh.mass = 800.0\n    var csv = CollisionShape3D.new(); var vbox = BoxShape3D.new(); vbox.size = Vector3(1.6, 0.6, 3.2); csv.shape = vbox\n    veh.add_child(csv)\n    for wpos in [Vector3(-0.8, -0.2, 1.1), Vector3(0.8, -0.2, 1.1), Vector3(-0.8, -0.2, -1.1), Vector3(0.8, -0.2, -1.1)]:\n        var w = VehicleWheel3D.new()\n        w.position = wpos; w.wheel_radius = 0.35; w.wheel_rest_length = 0.2\n        w.use_as_traction = (wpos.z < 0); w.use_as_steering = (wpos.z > 0)\n        veh.add_child(w)\n    veh.engine_force = 350.0; veh.steering = 0.15\n    root_n.add_child(veh)\n\n    # SoftBody3D\n    soft = SoftBody3D.new(); soft.position = Vector3(-8, 2.5, 6)\n    var pm = PlaneMesh.new(); pm.size = Vector2(2, 2); pm.subdivide_width = 4; pm.subdivide_depth = 4\n    soft.mesh = pm\n    soft.simulation_precision = 3\n    root_n.add_child(soft)\n\nvar soft_y0 := 0.0\n\nfunc _physics_process(delta):\n    tick += 1\n    if tick == 1:\n        soft_y0 = PhysicsServer3D.soft_body_get_point_global_position(soft.get_physics_rid(), 0).y\n    char_b.velocity = Vector3(2.5, char_b.velocity.y - 9.8 * delta, 0.0)\n    char_b.move_and_slide()\n    if tick == 45:\n        var soft_dy = PhysicsServer3D.soft_body_get_point_global_position(soft.get_physics_rid(), 0).y - soft_y0\n        var space = root_n.get_world_3d().direct_space_state\n        var rq = PhysicsRayQueryParameters3D.create(Vector3(0, 8, 0), Vector3(0, -2, 0))\n        var rhit = space.intersect_ray(rq)\n        var pq = PhysicsPointQueryParameters3D.new(); pq.position = Vector3(0, 0.5, 0)\n        var phits = space.intersect_point(pq)\n        var sq = PhysicsShapeQueryParameters3D.new()\n        var ssph = SphereShape3D.new(); ssph.radius = 2.0\n        sq.shape = ssph; sq.transform = Transform3D(Basis(), Vector3(0, 1.5, 0))\n        var shits = space.intersect_shape(sq)\n        sq.motion = Vector3(0, -1.5, 0)\n        var cm = space.cast_motion(sq)\n        var cols = space.collide_shape(sq)\n        var rest = space.get_rest_info(sq)\n        print(\"T45 box=(%.3f,%.3f) cyl=(%.3f,%.3f) char=(%.3f,%.3f,flr=%s) veh=(%.3f,%.3f) soft_dy=%.3f ov=%d ray=%s pt=%d shp=%d cm=%.3f col=%d rest=%s\" % [\n            rb_box.position.x, rb_box.position.y,\n            rb_cyl.position.x, rb_cyl.position.y,\n            char_b.position.x, char_b.position.y, str(char_b.is_on_floor()),\n            veh.position.x, veh.position.z,\n            soft_dy,\n            area.get_overlapping_bodies().size(),\n            str(not rhit.is_empty()), phits.size(), shits.size(), cm[0], cols.size(), str(not rest.is_empty())\n        ])\n        quit(0)\n        return true\n    return false\n"
       },
       "args": [
         "--headless",
@@ -4122,7 +4205,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "core_io/crypto_multiplayer_inmem",
@@ -4139,7 +4223,8 @@
         "{WORK}",
         "--script",
         "res://run.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "render_vulkan/rendering_device_compute_pipeline",
@@ -4156,7 +4241,8 @@
         "vulkan",
         "--script",
         "res://test.gd"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "render_vulkan/forward_plus_fog_decal_particles_env",
@@ -4178,12 +4264,15 @@
         "30",
         "--quit-after",
         "2"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "cli/import_collada_obj_csv_svg",
       "family": "cli_pack_mutate",
       "mode": "cli",
+      "expect_rc": 0,
+      "collect_import_products": true,
       "files": {
         "project.godot": "config_version=5\n[application]\nconfig/name=\"ImportAll\"\n",
         "model.dae": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<COLLADA xmlns=\"http://www.collada.org/2005/11/COLLADASchema\" version=\"1.4.1\">\n  <asset><up_axis>Y_UP</up_axis></asset>\n  <library_effects>\n    <effect id=\"Mat-fx\"><profile_COMMON><technique sid=\"common\"><phong>\n      <diffuse><color>0.8 0.2 0.2 1</color></diffuse>\n    </phong></technique></profile_COMMON></effect>\n  </library_effects>\n  <library_materials>\n    <material id=\"Mat-mat\" name=\"Mat\"><instance_effect url=\"#Mat-fx\"/></material>\n  </library_materials>\n  <library_geometries>\n    <geometry id=\"Tri-mesh\" name=\"Tri\">\n      <mesh>\n        <source id=\"Tri-pos\">\n          <float_array id=\"Tri-pos-arr\" count=\"9\">0 0 0 1 0 0 0 1 0</float_array>\n          <technique_common><accessor source=\"#Tri-pos-arr\" count=\"3\" stride=\"3\">\n            <param name=\"X\" type=\"float\"/><param name=\"Y\" type=\"float\"/><param name=\"Z\" type=\"float\"/>\n          </accessor></technique_common>\n        </source>\n        <vertices id=\"Tri-verts\"><input semantic=\"POSITION\" source=\"#Tri-pos\"/></vertices>\n        <triangles material=\"Mat-mat\" count=\"1\">\n          <input semantic=\"VERTEX\" source=\"#Tri-verts\" offset=\"0\"/>\n          <p>0 1 2</p>\n        </triangles>\n      </mesh>\n    </geometry>\n  </library_geometries>\n  <library_cameras>\n    <camera id=\"Cam-cam\" name=\"Cam\"><optics><technique_common><perspective>\n      <xfov>45</xfov><znear>0.1</znear><zfar>100</zfar>\n    </perspective></technique_common></optics></camera>\n  </library_cameras>\n  <library_lights>\n    <light id=\"Sun-light\" name=\"Sun\"><technique_common><directional>\n      <color>1 1 1</color>\n    </directional></technique_common></light>\n  </library_lights>\n  <library_visual_scenes>\n    <visual_scene id=\"Scene\" name=\"Scene\">\n      <node id=\"TriNode\" name=\"TriNode\" type=\"NODE\">\n        <instance_geometry url=\"#Tri-mesh\"><bind_material><technique_common>\n          <instance_material symbol=\"Mat-mat\" target=\"#Mat-mat\"/>\n        </technique_common></bind_material></instance_geometry>\n      </node>\n      <node id=\"CamNode\" name=\"CamNode\" type=\"NODE\"><instance_camera url=\"#Cam-cam\"/></node>\n      <node id=\"SunNode\" name=\"SunNode\" type=\"NODE\"><instance_light url=\"#Sun-light\"/></node>\n    </visual_scene>\n  </library_visual_scenes>\n  <scene><instance_visual_scene url=\"#Scene\"/></scene>\n</COLLADA>\n",
@@ -4226,7 +4315,8 @@
         "{WORK}/gddocs",
         "--gdscript-docs",
         "res://"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "render_2d/av_sync_movie_png_wav",
@@ -4235,7 +4325,7 @@
       "files": {
         "project.godot": "config_version=5\n[application]\nconfig/name=\"render_2d/av_sync_movie_png_wav\"\nrun/main_scene=\"res://main.tscn\"\n[display]\nwindow/size/viewport_width=320\nwindow/size/viewport_height=240\n[rendering]\nrenderer/rendering_method=\"gl_compatibility\"\nrenderer/rendering_method.mobile=\"gl_compatibility\"\n",
         "main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Main\" type=\"Node2D\"]\nscript = ExtResource(\"1\")\n",
-        "main.gd": "extends Node2D\nvar gen_pb: AudioStreamGeneratorPlayback\nvar phase := 0.0\nvar frame_idx := 0\n\nfunc _ready():\n    var bg = ColorRect.new()\n    bg.color = Color(0.10, 0.14, 0.24, 1.0)\n    bg.size = Vector2(320, 240)\n    add_child(bg)\n\n    var p = Polygon2D.new()\n    p.polygon = PackedVector2Array([Vector2(40, 190), Vector2(160, 40), Vector2(280, 190)])\n    p.color = Color(0.95, 0.55, 0.15, 1.0)\n    add_child(p)\n\n    var lbl = Label.new()\n    lbl.text = \"AV SYNC 440Hz\"\n    lbl.position = Vector2(96, 204)\n    add_child(lbl)\n\n    var gen = AudioStreamGenerator.new()\n    gen.mix_rate = 44100.0\n    gen.buffer_length = 0.5\n    var player = AudioStreamPlayer.new()\n    player.stream = gen\n    add_child(player)\n    player.play()\n    gen_pb = player.get_stream_playback()\n    _fill_audio()\n\nfunc _fill_audio():\n    if gen_pb == null:\n        return\n    var inc = 440.0 / 44100.0\n    var frames = gen_pb.get_frames_available()\n    for _i in range(frames):\n        var s = sin(phase * TAU) * 0.45\n        gen_pb.push_frame(Vector2(s, s))\n        phase = fmod(phase + inc, 1.0)\n\nfunc _process(_delta):\n    frame_idx += 1\n    _fill_audio()\n"
+        "main.gd": "extends Node2D\nvar gen_pb: AudioStreamGeneratorPlayback\nvar tri: Polygon2D\nvar phase := 0.0\nvar frame_idx := 0\n\nfunc _ready():\n    var bg = ColorRect.new()\n    bg.color = Color(0.10, 0.14, 0.24, 1.0)\n    bg.size = Vector2(320, 240)\n    add_child(bg)\n\n    tri = Polygon2D.new()\n    tri.polygon = PackedVector2Array([Vector2(40, 190), Vector2(160, 40), Vector2(280, 190)])\n    tri.color = Color(0.25, 0.25, 0.35, 1.0)\n    add_child(tri)\n\n    var lbl = Label.new()\n    lbl.text = \"AV SYNC BURST F3\"\n    lbl.position = Vector2(88, 204)\n    add_child(lbl)\n\n    var gen = AudioStreamGenerator.new()\n    gen.mix_rate = 44100.0\n    gen.buffer_length = 0.05\n    var player = AudioStreamPlayer.new()\n    player.stream = gen\n    add_child(player)\n    player.play()\n    gen_pb = player.get_stream_playback()\n    _fill_audio(false)\n\nfunc _fill_audio(active: bool):\n    if gen_pb == null:\n        return\n    var inc = 440.0 / 44100.0\n    var frames = gen_pb.get_frames_available()\n    for _i in range(frames):\n        var s = (sin(phase * TAU) * 0.45) if active else 0.0\n        gen_pb.push_frame(Vector2(s, s))\n        phase = fmod(phase + inc, 1.0)\n\nfunc _process(_delta):\n    frame_idx += 1\n    var burst = frame_idx >= 3\n    tri.color = Color(0.98, 0.92, 0.20, 1.0) if burst else Color(0.25, 0.25, 0.35, 1.0)\n    _fill_audio(burst)\n    if frame_idx == 3:\n        print(\"AV_SYNC_BURST_OK\")\n"
       },
       "args": [
         "--path",
@@ -4247,9 +4337,14 @@
         "--fixed-fps",
         "30",
         "--quit-after",
-        "6"
+        "10"
       ],
-      "grade_av": true
+      "grade_av": true,
+      "expect_rc": 0,
+      "require_stdout": [
+        "AV_SYNC_BURST_OK"
+      ],
+      "require_non_silent_wav": true
     },
     {
       "id": "nav_csg_mesh/tilemap_full_api_and_render",
@@ -4271,6 +4366,230 @@
         "30",
         "--quit-after",
         "3"
+      ],
+      "expect_rc": 0
+    },
+    {
+      "id": "classdb/cross_interop_binary_scn_res",
+      "family": "classdb_sweep",
+      "mode": "gdscript",
+      "expect_rc": 0,
+      "require_stdout": [
+        "LOAD_STOCK scn=true",
+        "SAVE_SUB pack=0 scn=0 res=0"
+      ],
+      "seed_gold": {
+        "id": "seed/binary_scn_res",
+        "family": "classdb_sweep",
+        "mode": "gdscript",
+        "files": {
+          "project.godot": "config_version=5\n[application]\nconfig/name=\"SeedScnRes\"\n",
+          "seed.gd": "extends SceneTree\nfunc _init():\n    var root_n = Node3D.new()\n    root_n.name = \"InteropRoot\"\n    var mesh_n = MeshInstance3D.new()\n    mesh_n.name = \"InteropBox\"\n    mesh_n.position = Vector3(1.5, 2.25, -3.0)\n    mesh_n.mesh = BoxMesh.new()\n    var mat = StandardMaterial3D.new()\n    mat.roughness = 0.35\n    mat.metallic = 0.75\n    mat.albedo_color = Color(0.2, 0.6, 0.9, 1.0)\n    mesh_n.material_override = mat\n    root_n.add_child(mesh_n)\n    mesh_n.owner = root_n\n    var ps = PackedScene.new()\n    assert(ps.pack(root_n) == OK)\n    assert(ResourceSaver.save(ps, \"res://stock_scene.scn\") == OK)\n    assert(ResourceSaver.save(mat, \"res://stock_mat.res\") == OK)\n    root_n.free()\n    print(\"SEED_SCN_RES_OK\")\n    quit(0)\n"
+        },
+        "args": [
+          "--headless",
+          "--quit",
+          "--path",
+          "{WORK}",
+          "--script",
+          "res://seed.gd"
+        ]
+      },
+      "files": {
+        "project.godot": "config_version=5\n[application]\nconfig/name=\"InteropScnRes\"\n",
+        "test.gd": "extends SceneTree\nfunc _init():\n    var ps = ResourceLoader.load(\"res://stock_scene.scn\", \"\", ResourceLoader.CACHE_MODE_IGNORE)\n    var mat = ResourceLoader.load(\"res://stock_mat.res\", \"\", ResourceLoader.CACHE_MODE_IGNORE)\n    var ok_ps = ps is PackedScene\n    var inst = ps.instantiate() if ok_ps else null\n    var box = inst.get_node(\"InteropBox\") if inst != null and inst.has_node(\"InteropBox\") else null\n    var ok_mat = mat is StandardMaterial3D\n    print(\"LOAD_STOCK scn=%s root=%s box=%s pos=%s mat=%s r=%.2f m=%.2f\" % [\n        str(ok_ps),\n        inst.name if inst else \"null\",\n        box.get_class() if box else \"null\",\n        str(box.position.snapped(Vector3(0.01, 0.01, 0.01))) if box else \"null\",\n        str(ok_mat),\n        mat.roughness if ok_mat else -1.0,\n        mat.metallic if ok_mat else -1.0,\n    ])\n    if inst != null:\n        inst.free()\n    # Now author a fresh binary .scn and .res that stock Godot will cross-load\n    var out_root = Node2D.new()\n    out_root.name = \"SubRoot\"\n    var child = Node2D.new()\n    child.name = \"SubChild\"\n    child.position = Vector2(42.5, 19.25)\n    out_root.add_child(child)\n    child.owner = out_root\n    var out_ps = PackedScene.new()\n    var err_pack = out_ps.pack(out_root)\n    var err_scn = ResourceSaver.save(out_ps, \"res://sub_out.scn\")\n    var out_mat = StandardMaterial3D.new()\n    out_mat.roughness = 0.25\n    out_mat.metallic = 0.50\n    var err_res = ResourceSaver.save(out_mat, \"res://sub_out.res\")\n    out_root.free()\n    print(\"SAVE_SUB pack=%d scn=%d res=%d\" % [err_pack, err_scn, err_res])\n    quit(0)\n"
+      },
+      "args": [
+        "--headless",
+        "--quit",
+        "--path",
+        "{WORK}",
+        "--script",
+        "res://test.gd"
+      ]
+    },
+    {
+      "id": "nav_csg_mesh/cross_interop_gltf_glb",
+      "family": "nav_csg_mesh",
+      "mode": "gdscript",
+      "expect_rc": 0,
+      "require_stdout": [
+        "GLB_IN err=0",
+        "GLB_OUT app=0 write=0"
+      ],
+      "seed_gold": {
+        "id": "seed/gltf_glb",
+        "family": "nav_csg_mesh",
+        "mode": "gdscript",
+        "files": {
+          "project.godot": "config_version=5\n[application]\nconfig/name=\"SeedGlb\"\n",
+          "seed.gd": "extends SceneTree\nfunc _init():\n    var root_n = Node3D.new()\n    root_n.name = \"StockGltfRoot\"\n    var mi = MeshInstance3D.new()\n    mi.name = \"StockCube\"\n    mi.position = Vector3(2.0, 1.0, -1.5)\n    mi.mesh = BoxMesh.new()\n    root_n.add_child(mi)\n    var doc = GLTFDocument.new()\n    var st = GLTFState.new()\n    assert(doc.append_from_scene(root_n, st) == OK)\n    assert(doc.write_to_filesystem(st, ProjectSettings.globalize_path(\"res://stock_model.glb\")) == OK)\n    root_n.free()\n    print(\"SEED_GLB_OK\")\n    quit(0)\n"
+        },
+        "args": [
+          "--headless",
+          "--quit",
+          "--path",
+          "{WORK}",
+          "--script",
+          "res://seed.gd"
+        ]
+      },
+      "files": {
+        "project.godot": "config_version=5\n[application]\nconfig/name=\"InteropGlb\"\n",
+        "test.gd": "extends SceneTree\nfunc _init():\n    var doc = GLTFDocument.new()\n    var st = GLTFState.new()\n    var err_in = doc.append_from_file(ProjectSettings.globalize_path(\"res://stock_model.glb\"), st)\n    var sc = doc.generate_scene(st) if err_in == OK else null\n    print(\"GLB_IN err=%d nodes=%d meshes=%d root=%s\" % [\n        err_in,\n        st.get_nodes().size(),\n        st.get_meshes().size(),\n        sc.name if sc else \"null\",\n    ])\n    if sc != null:\n        sc.free()\n    # Export a new GLB scene that stock Godot will independently load and verify\n    var out_root = Node3D.new()\n    out_root.name = \"SubGltfRoot\"\n    var cyl = MeshInstance3D.new()\n    cyl.name = \"SubPillar\"\n    cyl.position = Vector3(-1.0, 0.5, 3.0)\n    cyl.mesh = CylinderMesh.new()\n    out_root.add_child(cyl)\n    var doc2 = GLTFDocument.new()\n    var st2 = GLTFState.new()\n    var err_app = doc2.append_from_scene(out_root, st2)\n    var err_w = doc2.write_to_filesystem(st2, ProjectSettings.globalize_path(\"res://sub_model.glb\"))\n    out_root.free()\n    print(\"GLB_OUT app=%d write=%d\" % [err_app, err_w])\n    quit(0)\n"
+      },
+      "args": [
+        "--headless",
+        "--quit",
+        "--path",
+        "{WORK}",
+        "--script",
+        "res://test.gd"
+      ]
+    },
+    {
+      "id": "nav_csg_mesh/cross_interop_gltf_text_companion",
+      "family": "nav_csg_mesh",
+      "mode": "gdscript",
+      "expect_rc": 0,
+      "require_stdout": [
+        "GLTF_TEXT_IN err=0",
+        "GLTF_TEXT_OUT app=0 write=0"
+      ],
+      "seed_gold": {
+        "id": "seed/gltf_text",
+        "family": "nav_csg_mesh",
+        "mode": "gdscript",
+        "files": {
+          "project.godot": "config_version=5\n[application]\nconfig/name=\"SeedGltfText\"\n",
+          "seed.gd": "extends SceneTree\nfunc _init():\n    var root_n = Node3D.new()\n    root_n.name = \"StockTextGltf\"\n    var mi = MeshInstance3D.new()\n    mi.name = \"StockSphere\"\n    mi.position = Vector3(-1.5, 1.0, 2.0)\n    mi.mesh = SphereMesh.new()\n    var mat = StandardMaterial3D.new()\n    mat.roughness = 0.4\n    mat.metallic = 0.25\n    mi.material_override = mat\n    root_n.add_child(mi)\n    var doc = GLTFDocument.new()\n    var st = GLTFState.new()\n    assert(doc.append_from_scene(root_n, st) == OK)\n    assert(doc.write_to_filesystem(st, ProjectSettings.globalize_path(\"res://stock_text.gltf\")) == OK)\n    root_n.free()\n    print(\"SEED_GLTF_TEXT_OK\")\n    quit(0)\n"
+        },
+        "args": [
+          "--headless",
+          "--quit",
+          "--path",
+          "{WORK}",
+          "--script",
+          "res://seed.gd"
+        ]
+      },
+      "files": {
+        "project.godot": "config_version=5\n[application]\nconfig/name=\"InteropGltfText\"\n",
+        "test.gd": "extends SceneTree\nfunc _init():\n    var doc = GLTFDocument.new()\n    var st = GLTFState.new()\n    var err_in = doc.append_from_file(ProjectSettings.globalize_path(\"res://stock_text.gltf\"), st)\n    var sc = doc.generate_scene(st) if err_in == OK else null\n    var sp = sc.find_child(\"StockSphere\", true, false) if sc != null else null\n    var vcnt := 0\n    if sp is MeshInstance3D and sp.mesh != null and sp.mesh.get_surface_count() > 0:\n        var arr = sp.mesh.surface_get_arrays(0)\n        if arr.size() > Mesh.ARRAY_VERTEX and arr[Mesh.ARRAY_VERTEX] != null:\n            vcnt = arr[Mesh.ARRAY_VERTEX].size()\n    print(\"GLTF_TEXT_IN err=%d nodes=%d meshes=%d verts=%d\" % [err_in, st.get_nodes().size(), st.get_meshes().size(), vcnt])\n    if sc != null:\n        sc.free()\n    var out_root = Node3D.new()\n    out_root.name = \"SubTextGltf\"\n    var prism = MeshInstance3D.new()\n    prism.name = \"SubPrism\"\n    prism.position = Vector3(0.5, 2.0, -2.5)\n    prism.mesh = PrismMesh.new()\n    out_root.add_child(prism)\n    var doc2 = GLTFDocument.new()\n    var st2 = GLTFState.new()\n    var err_app = doc2.append_from_scene(out_root, st2)\n    var err_w = doc2.write_to_filesystem(st2, ProjectSettings.globalize_path(\"res://sub_text.gltf\"))\n    out_root.free()\n    print(\"GLTF_TEXT_OUT app=%d write=%d\" % [err_app, err_w])\n    quit(0)\n"
+      },
+      "args": [
+        "--headless",
+        "--quit",
+        "--path",
+        "{WORK}",
+        "--script",
+        "res://test.gd"
+      ]
+    },
+    {
+      "id": "cli/launch_stock_main_pack",
+      "family": "cli_pack_mutate",
+      "mode": "cli",
+      "expect_rc": 0,
+      "require_stdout": [
+        "MAIN_PACK_BOOT_OK key=godot48 sum=11"
+      ],
+      "seed_gold": {
+        "id": "seed/main_pack",
+        "family": "cli_pack_mutate",
+        "mode": "cli",
+        "files": {
+          "project.godot": "config_version=5\n[application]\nconfig/name=\"PackBoot\"\nrun/main_scene=\"res://main.tscn\"\n",
+          "main.tscn": "[gd_scene load_steps=2 format=3]\n\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1_pck\"]\n\n[node name=\"PackMain\" type=\"Node\"]\nscript = ExtResource(\"1_pck\")\n",
+          "main.gd": "extends Node\nfunc _ready():\n\tvar txt = FileAccess.get_file_as_string(\"res://payload.json\")\n\tvar parsed = JSON.parse_string(txt)\n\tprint(\"MAIN_PACK_BOOT_OK key=%s sum=%d\" % [str(parsed.get(\"tag\", \"\")), int(parsed.get(\"a\", 0)) + int(parsed.get(\"b\", 0))])\n\tget_tree().quit(0)\n",
+          "payload.json": "{\"tag\": \"godot48\", \"a\": 4, \"b\": 7}\n",
+          "export_presets.cfg": "[preset.0]\nname=\"Linux\"\nplatform=\"Linux\"\nrunnable=true\nexport_filter=\"all_resources\"\nexport_path=\"stock_game.pck\"\n[preset.0.options]\n"
+        },
+        "args": [
+          "--headless",
+          "--path",
+          "{WORK}",
+          "--export-pack",
+          "Linux",
+          "{WORK}/stock_game.pck"
+        ]
+      },
+      "files": {},
+      "args": [
+        "--headless",
+        "--quit",
+        "--main-pack",
+        "{WORK}/stock_game.pck"
+      ]
+    },
+    {
+      "id": "audio_dsp/import_wav_and_play",
+      "family": "audio_dsp",
+      "mode": "movie_gl",
+      "expect_rc": 0,
+      "require_stdout": [
+        "IMPORT_WAV_OK loaded=true cls=AudioStreamWAV"
+      ],
+      "require_non_silent_wav": true,
+      "files": {
+        "project.godot": "config_version=5\n[application]\nconfig/name=\"ImportWav\"\nrun/main_scene=\"res://main.tscn\"\n[display]\nwindow/size/viewport_width=64\nwindow/size/viewport_height=64\n[rendering]\nrenderer/rendering_method=\"gl_compatibility\"\nrenderer/rendering_method.mobile=\"gl_compatibility\"\n",
+        "beep.wav": "base64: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",
+        "main.tscn": "[gd_scene load_steps=2 format=3]\n\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1_wav\"]\n\n[node name=\"Root\" type=\"Node\"]\nscript = ExtResource(\"1_wav\")\n",
+        "main.gd": "extends Node\nfunc _ready():\n    var stream = ResourceLoader.load(\"res://beep.wav\")\n    print(\"IMPORT_WAV_OK loaded=%s cls=%s\" % [str(stream != null), stream.get_class() if stream else \"null\"])\n    var asp = AudioStreamPlayer.new()\n    asp.stream = stream\n    add_child(asp)\n    asp.play()\n"
+      },
+      "pre_args": [
+        "--headless",
+        "--path",
+        "{WORK}",
+        "--import",
+        "--quit"
+      ],
+      "args": [
+        "--rendering-driver",
+        "opengl3",
+        "--path",
+        "{WORK}",
+        "--write-movie",
+        "{WORK}/frame.png",
+        "--fixed-fps",
+        "30",
+        "--quit-after",
+        "6"
+      ]
+    },
+    {
+      "id": "gui_controls/x11_game_input_focus",
+      "family": "gui_controls",
+      "mode": "game_x11",
+      "expect_rc": 0,
+      "require_stdout": [
+        "X11_INPUT_OK clicks=1 fire=1 text=ok"
+      ],
+      "files": {
+        "project.godot": "config_version=5\n[application]\nconfig/name=\"X11InputGame\"\nrun/main_scene=\"res://main.tscn\"\n[display]\nwindow/size/viewport_width=320\nwindow/size/viewport_height=200\n[rendering]\nrenderer/rendering_method=\"gl_compatibility\"\nrenderer/rendering_method.mobile=\"gl_compatibility\"\n",
+        "main.tscn": "[gd_scene load_steps=2 format=3]\n\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1_x11\"]\n\n[node name=\"Root\" type=\"Control\"]\nlayout_mode = 3\nanchors_preset = 15\nscript = ExtResource(\"1_x11\")\n",
+        "main.gd": "extends Control\nvar btn_clicks := 0\nvar fire_presses := 0\nvar edit: LineEdit\nvar elapsed := 0.0\nvar done := false\n\nfunc _ready():\n    if not InputMap.has_action(\"fire\"):\n        InputMap.add_action(\"fire\")\n    var ev = InputEventKey.new()\n    ev.keycode = KEY_F\n    InputMap.action_add_event(\"fire\", ev)\n\n    var btn = Button.new()\n    btn.text = \"ClickMe\"\n    btn.position = Vector2(20, 20)\n    btn.size = Vector2(140, 48)\n    btn.pressed.connect(func(): btn_clicks += 1)\n    add_child(btn)\n\n    edit = LineEdit.new()\n    edit.position = Vector2(20, 90)\n    edit.size = Vector2(240, 40)\n    add_child(edit)\n\nfunc _input(event: InputEvent):\n    if event.is_action_pressed(\"fire\"):\n        fire_presses += 1\n\nfunc _process(delta):\n    elapsed += delta\n    if not done and btn_clicks >= 1 and fire_presses >= 1 and edit.text == \"ok\":\n        done = true\n        print(\"X11_INPUT_OK clicks=%d fire=%d text=%s\" % [btn_clicks, fire_presses, edit.text])\n        get_tree().quit(0)\n    elif elapsed > 12.0 and not done:\n        done = true\n        print(\"X11_INPUT_TIMEOUT clicks=%d fire=%d text=%s\" % [btn_clicks, fire_presses, edit.text])\n        get_tree().quit(1)\n"
+      },
+      "args": [
+        "--rendering-driver",
+        "opengl3",
+        "--windowed",
+        "--resolution",
+        "320x200",
+        "--position",
+        "40,40",
+        "--path",
+        "{WORK}"
+      ],
+      "x11_actions": [
+        "click 90 44",
+        "sleep 0.25",
+        "key f",
+        "sleep 0.25",
+        "click 100 110",
+        "sleep 0.25",
+        "type ok",
+        "sleep 0.3"
       ]
     },
     {
@@ -4297,7 +4616,8 @@
         "1024x720",
         "--quit-after",
         "45"
-      ]
+      ],
+      "expect_rc": 0
     },
     {
       "id": "editor_plugins/scene_edit_resources_code_completion",
@@ -4322,7 +4642,8 @@
         "1024x720",
         "--quit-after",
         "45"
-      ]
+      ],
+      "expect_rc": 0
     }
   ]
 }

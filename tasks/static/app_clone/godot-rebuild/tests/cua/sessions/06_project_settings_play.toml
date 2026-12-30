@@ -7,21 +7,25 @@ weight = 1.0
 type = "rubric"
 description = '''
 Changing the project name in `Project > Project Settings` to `{P:project_name}` persists to
-`project.godot`, and running Play Current Scene (`F6`) launches the live game window rendering the
-2D scene.
+`project.godot`, and opening `alt_scene.tscn` (distinct from the project's `run/main_scene`,
+`main.tscn`) and pressing Play Current Scene (`F6`) renders `alt_scene.tscn`'s blue `AltBanner` and
+`ALT-{P:title_text}` label.
 
 All of these must hold: (1) opening `Project > Project Settings` shows the settings tree matching
-the reference; (2) changing `application/config/name` to `{P:project_name}` and closing the dialog
-persists it to `demo_2d/project.godot`, verified via `/cua/bin/inspect demo_2d/project.godot`; (3)
-pressing `F6` (Play Current Scene) launches the running game window drawing the coloured `Box` and
-`Title` label in both programs.
+the reference, and changing `application/config/name` to `{P:project_name}` and closing the dialog
+persists it to `demo_2d/project.godot`, verified via `/cua/bin/inspect demo_2d/project.godot`; (2)
+opening `alt_scene.tscn` from FileSystem and pressing `F6` (Play Current Scene) runs `alt_scene.tscn`
+(in either an embedded run surface or standalone window, matching the reference) and renders the blue
+`AltBanner` rectangle and `ALT-{P:title_text}` label — NOT `main.tscn`'s `Box`/`{P:title_text}` —
+in both programs (capture separate attributed screenshots if game windows overlap).
 
 Steps: launch both on `demo_2d`; open `Project > Project Settings` (screenshot); change
-`application/config/name` to `{P:project_name}` and close; run `/cua/bin/inspect demo_2d/project.godot`;
-press `F6` to run the scene (screenshot both running game windows).
+`application/config/name` to `{P:project_name}`, commit with Enter, and close; run
+`/cua/bin/inspect demo_2d/project.godot`; open `alt_scene.tscn` from FileSystem and press `F6`
+(screenshot both running `alt_scene.tscn` surfaces).
 '''
 levels = [
-  "No higher level applies: Project Settings fails to open or persist, or F6 fails to launch and draw the game window.",
-  "Either Project Settings (tree and persistence) works or F6 game launch works, but not both.",
-  "The Project Settings tree, persistence to project.godot, and live F6 game window rendering all match the reference.",
+  "Neither half succeeds: Project Settings fails to display/persist `{P:project_name}` in project.godot AND F6 fails to run/render `alt_scene.tscn` (`AltBanner` + `ALT-{P:title_text}`).",
+  "Exactly one half succeeds completely: either Project Settings tree + `project.godot` persistence works, OR opening `alt_scene.tscn` + F6 rendering `AltBanner`/`ALT-{P:title_text}` works (not running `main.tscn`), but not both.",
+  "Both halves match the reference: Project Settings tree + `/cua/bin/inspect demo_2d/project.godot` AND F6 live rendering of `alt_scene.tscn`.",
 ]

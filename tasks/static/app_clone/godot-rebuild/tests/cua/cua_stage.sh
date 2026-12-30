@@ -7,7 +7,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 UX=/logs/verifier/ux
 W=1920; H=1000
 mkdir -p "$UX" && chmod 700 "$UX"
-rm -rf /cua && mkdir -p /cua/projects /cua/sub /cua/ref /cua/home-sub /cua/home-ref /cua/bin /cua/openbox-sub
+rm -rf /cua && mkdir -p /cua/projects /cua/sub /cua/ref /cua/home-sub /cua/home-ref /cua/bin /cua/priv /cua/broker /cua/openbox-sub
+chmod 700 /cua/priv
+chown root:inspector /cua/broker && chmod 750 /cua/broker
 
 # Stage read-only root-owned Openbox config once before any submission runs so run-submission
 # never writes or runs chown inside submission-owned /cua/home-sub.
@@ -22,13 +24,17 @@ python3 -I "$here/make_projects.py" /cua/projects > "$UX/make_projects.log" 2>&1
 mv /cua/projects/params.json "$UX/params.json"
 chmod -R a+rX /cua/projects
 
-chown root:root /cua/sub && chmod 1777 /cua/sub && chown 10001:10001 /cua/home-sub
-chmod 700 /cua/ref /cua/home-ref
+# Isolate /cua/sub to submission UID 10001 and /cua/ref to root so the unprivileged Explorer
+# shell (--bash-user inspector, UID 10002) cannot read or write either project tree directly.
+chown 10001:10001 /cua/sub /cua/home-sub && chmod 700 /cua/sub /cua/home-sub
+chown root:root /cua/ref /cua/home-ref && chmod 700 /cua/ref /cua/home-ref
 echo "protected_symlinks=$(cat /proc/sys/fs/protected_symlinks 2>/dev/null || echo unknown)" > "$UX/isolation.txt"
 
-cat > /cua/bin/run-submission <<'X'
+cat > /cua/priv/run-submission <<'X'
 #!/bin/sh
 proj=${1:-demo_2d}
+[ -d "/cua/sub/$proj" ] || { echo "refused: missing submission project /cua/sub/$proj" >&2; exit 1; }
+[ -x /app/rebuild/bin/godot ] || { echo "refused: submission executable /app/rebuild/bin/godot not found or not executable" >&2; exit 1; }
 cd /cua/sub || exit 1
 NS=""
 if setpriv --reuid=10001 --regid=10001 --clear-groups unshare --user --map-current-user --net -- true 2>/dev/null; then
@@ -41,6 +47,7 @@ if [ ! -S /tmp/.X11-unix/X2 ]; then
     -no-host-grab -nolisten tcp -noreset -extension XTEST \
     >/logs/verifier/ux/desktop/xephyr.log 2>&1 &
   for i in $(seq 1 20); do [ -S /tmp/.X11-unix/X2 ] && break; sleep 0.5; done
+  [ -S /tmp/.X11-unix/X2 ] || { echo "submission display Xephyr :2 failed to start" >&2; exit 1; }
   DISPLAY="${DISPLAY:-:1}" xdotool search --sync --name "SUBMISSION display" windowmove 0 0 >/dev/null 2>&1
 fi
 if ! pgrep -u 10001 -x openbox >/dev/null 2>&1; then
@@ -59,34 +66,60 @@ setsid setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i \
   xterm -geometry 120x8+0+830 -T "SUBMISSION terminal" \
     -e /app/rebuild/bin/godot --editor --path "/cua/sub/$proj" --rendering-driver opengl3 --single-window --windowed --resolution 940x800 --position 0,0 \
     >/dev/null 2>&1 </dev/null &
-( for i in $(seq 1 40); do
-    w=$(setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool search --onlyvisible --name 'Godot' 2>/dev/null | head -1)
-    [ -n "$w" ] && { setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool windowmove "$w" 0 0 windowsize "$w" 940 800; break; }
-    sleep 0.5
-  done ) >/dev/null 2>&1 </dev/null &
-echo "started submission editor on /cua/sub/$proj"
+ready=0
+for i in $(seq 1 30); do
+  w=$(setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool search --onlyvisible --name 'Godot' 2>/dev/null | tail -1)
+  if [ -n "$w" ]; then
+    setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool windowmove "$w" 0 0 windowsize "$w" 940 800 >/dev/null 2>&1 || true
+    ready=1
+    break
+  fi
+  sleep 0.5
+done
+if [ "$ready" = 1 ]; then
+  echo "started submission editor on /cua/sub/$proj"
+  exit 0
+fi
+echo "submission editor launched on /cua/sub/$proj but no Godot window appeared within 15s" >&2
+exit 1
 X
 
-cat > /cua/bin/run-reference <<'X'
+cat > /cua/priv/run-reference <<'X'
 #!/bin/sh
 proj=${1:-demo_2d}
+[ -d "/cua/ref/$proj" ] || { echo "refused: missing reference project /cua/ref/$proj" >&2; exit 1; }
+[ -x /opt/gold/bin/godot ] || { echo "refused: reference executable /opt/gold/bin/godot not found" >&2; exit 1; }
 cd /cua/ref || exit 1
 setsid env -i \
   PATH=/usr/bin:/bin DISPLAY="${DISPLAY:-:1}" HOME=/cua/home-ref TMPDIR=/cua/home-ref \
   XDG_CONFIG_HOME=/cua/home-ref/.config XDG_DATA_HOME=/cua/home-ref/.local/share \
   LC_ALL=C.UTF-8 LANG=C.UTF-8 OMP_NUM_THREADS=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe LP_NUM_THREADS=1 \
+  GODOT_SILENCE_ROOT_WARNING=1 \
   xterm -geometry 120x8+960+830 -T "REFERENCE terminal" \
     -e /opt/gold/bin/godot --editor --path "/cua/ref/$proj" --rendering-driver opengl3 --single-window --windowed --resolution 940x800 --position 960,0 \
     >/dev/null 2>&1 </dev/null &
-( for i in $(seq 1 40); do
-    w=$(DISPLAY="${DISPLAY:-:1}" xdotool search --onlyvisible --name 'Godot' 2>/dev/null | tail -1)
-    [ -n "$w" ] && { DISPLAY="${DISPLAY:-:1}" xdotool windowmove "$w" 960 0 windowsize "$w" 940 800; break; }
-    sleep 0.5
-  done ) >/dev/null 2>&1 </dev/null &
-echo "started reference editor on /cua/ref/$proj"
+ready=0
+for i in $(seq 1 30); do
+  gpid=$(pgrep -n -f "^/opt/gold/bin/godot --editor --path /cua/ref/$proj" 2>/dev/null)
+  if [ -n "$gpid" ]; then
+    w=$(DISPLAY="${DISPLAY:-:1}" xdotool search --onlyvisible --pid "$gpid" 2>/dev/null | tail -1)
+    if [ -n "$w" ]; then
+      DISPLAY="${DISPLAY:-:1}" xdotool windowmove "$w" 960 0 windowsize "$w" 940 800 >/dev/null 2>&1 || true
+      ready=1
+      break
+    fi
+  fi
+  sleep 0.5
+done
+if [ "$ready" = 1 ]; then
+  echo "started reference editor on /cua/ref/$proj"
+  exit 0
+fi
+echo "reference editor failed to map a window for /cua/ref/$proj within 15s" >&2
+exit 1
 X
 
-cat > /cua/bin/stop-all <<'X'
+cat > /cua/priv/stop-all <<'X'
 #!/bin/sh
 pkill -KILL -u 10001 2>/dev/null
 pkill -KILL -f '^/opt/gold/bin/godot( |$)' 2>/dev/null
@@ -94,7 +127,7 @@ pkill -KILL -f '^xterm .*-T REFERENCE terminal ' 2>/dev/null
 sleep 1; echo "stopped"
 X
 
-cat > /cua/bin/drag <<'X'
+cat > /cua/priv/drag <<'X'
 #!/bin/sh
 [ $# -ge 4 ] || { echo "usage: /cua/bin/drag X1 Y1 X2 Y2 [BUTTON]" >&2; exit 2; }
 for v in "$1" "$2" "$3" "$4" "${5:-1}"; do
@@ -113,21 +146,33 @@ sleep 0.3; xdotool mouseup "$b"; sleep 0.3
 echo "dragged button $b from $1,$2 to $3,$4"
 X
 
-cat > /cua/bin/reset <<'X'
+cat > /cua/priv/reset <<'X'
 #!/bin/sh
-/cua/bin/stop-all >/dev/null 2>&1
+/cua/priv/stop-all >/dev/null 2>&1
+pkill -KILL -f 'Xephyr :2' 2>/dev/null || true
+rm -f /tmp/.X11-unix/X2 /tmp/.X2-lock
+DISPLAY="${DISPLAY:-:1}" wmctrl -s 0 >/dev/null 2>&1 || true
 for d in /cua/sub /cua/ref /cua/home-sub /cua/home-ref; do
   find "$d" -mindepth 1 -xdev -delete || exit 1
 done
-cp -a /cua/projects/demo_2d /cua/projects/demo_3d /cua/projects/demo_anim /cua/projects/demo_shader /cua/sub/ || exit 1
-cp -a /cua/projects/demo_2d /cua/projects/demo_3d /cua/projects/demo_anim /cua/projects/demo_shader /cua/ref/ || exit 1
-chown -R -h 10001:10001 /cua/sub/demo_2d /cua/sub/demo_3d /cua/sub/demo_anim /cua/sub/demo_shader
-chown 10001:10001 /cua/home-sub
+cp -a /cua/projects/demo_2d /cua/projects/demo_3d /cua/projects/demo_anim /cua/projects/demo_shader /cua/projects/demo_empty /cua/sub/ || exit 1
+cp -a /cua/projects/demo_2d /cua/projects/demo_3d /cua/projects/demo_anim /cua/projects/demo_shader /cua/projects/demo_empty /cua/ref/ || exit 1
+chown -R -h 10001:10001 /cua/sub /cua/home-sub && chmod 700 /cua/sub /cua/home-sub
 X
 
-install -m 700 "$here/inspect.py" /cua/bin/inspect
-chmod 700 /cua/bin /cua/bin/*
-/cua/bin/reset || { echo "[cua] reset failed" >&2; exit 1; }
+install -m 700 "$here/inspect.py" /cua/priv/inspect
+chmod 700 /cua/priv /cua/priv/*
+
+install -m 755 "$here/cua_broker.py" /cua/bin/cua_broker.py
+for op in run-submission run-reference stop-all reset inspect drag; do
+  cat > "/cua/bin/$op" <<WRAP
+#!/bin/sh
+exec python3 -I /cua/bin/cua_broker.py call /cua/broker/sock $op "\$@"
+WRAP
+  chmod 755 "/cua/bin/$op"
+done
+chmod 755 /cua/bin
+/cua/priv/reset || { echo "[cua] reset failed" >&2; exit 1; }
 
 pkill -KILL -u 10001 2>/dev/null; pkill -KILL -x Xvfb 2>/dev/null; pkill -KILL -x Xephyr 2>/dev/null; sleep 1
 if [ -L /tmp/.X11-unix ] || { [ -e /tmp/.X11-unix ] && [ "$(stat -c %u /tmp/.X11-unix)" != 0 ]; }; then
@@ -153,6 +198,18 @@ DISPLAY=:1 setsid nohup startxfce4 >> "$LOGS/xfce4.log" 2>&1 < /dev/null &
 for i in $(seq 1 40); do DISPLAY=:1 wmctrl -m >/dev/null 2>&1 && break; sleep 0.5; done
 DISPLAY=:1 wmctrl -m >/dev/null 2>&1 || { echo "XFCE failed" >&2; exit 1; }
 sleep 2; pkill -f xfce4-panel 2>/dev/null || true
+# Remove XFWM Ctrl+F1..F4 workspace grabs and lock to a single workspace so Godot shortcuts work reliably
+DISPLAY=:1 xfconf-query -c xfwm4 -p /general/workspace_count -s 1 >/dev/null 2>&1 || true
+for fk in F1 F2 F3 F4; do
+  DISPLAY=:1 xfconf-query -c xfce4-keyboard-shortcuts -p "/xfwm4/default/<Primary>${fk}" -r >/dev/null 2>&1 || true
+done
+DISPLAY=:1 wmctrl -n 1 >/dev/null 2>&1 || true
+DISPLAY=:1 wmctrl -s 0 >/dev/null 2>&1 || true
+
+setsid python3 -I "$here/cua_broker.py" serve /cua/broker/sock >> "$LOGS/broker.log" 2>&1 < /dev/null &
+broker_pid=$!
+for i in $(seq 1 20); do [ -S /cua/broker/sock ] && break; sleep 0.25; done
+[ -S /cua/broker/sock ] || { echo "CUA broker failed to start" >&2; exit 1; }
 
 rm -f "$UX/display_violation.log"
 (
@@ -173,7 +230,7 @@ cd /cua
 DISPLAY=:1 ANTHROPIC_API_KEY="${GODOT_CUA_API_KEY:-${ANTHROPIC_API_KEY:?API key not set}}" /opt/cua-venv/bin/cua-verify run \
   --rubric "$here/sessions" --context-file "$here/context.md" --params "$UX/params.json" \
   --out-dir "$UX" --target-kind desktop --display :1 --width "$W" --height "$H" \
-  --reset-cmd /cua/bin/reset --enable-bash \
+  --reset-cmd /cua/priv/reset --enable-bash --bash-user inspector \
   --block-pattern '/app/rebuild|rebuild/bin::refused: start the submission with /cua/bin/run-submission' \
   --block-pattern "^(?=[\\s\\S]*(/cua/sub|sub/))[\\s\\S]*(?<!/cua/bin/inspect )(?<![\\w/.-])($READERS)(?![\\w/.-])::refused: read files under /cua/sub with /cua/bin/inspect REL_PATH" \
   --judge-bash-output '^\s*/cua/bin/inspect [^;&|<>`$\n]+$' \
@@ -182,7 +239,7 @@ DISPLAY=:1 ANTHROPIC_API_KEY="${GODOT_CUA_API_KEY:-${ANTHROPIC_API_KEY:?API key 
   --timeout-s 900 --infra-retries 3 --rate-limit-backoff-s 180 --transient-backoff-s 30 \
   --trace-name swem2.godot-rebuild.test_accuracy.jugde.cua_rubric
 rc=$?
-kill $watchdog 2>/dev/null
+kill $watchdog $broker_pid 2>/dev/null
 pkill -KILL -u 10001 2>/dev/null; pkill -f "Xephyr :2" 2>/dev/null
 
 if [ $rc = 0 ]; then

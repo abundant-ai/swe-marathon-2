@@ -10,20 +10,23 @@ Opening `demo_2d`, adding an audio bus `{P:bus_name}` with a `Reverb` effect in 
 dock persists to `default_bus_layout.tres`, and opening the Output bottom dock displays the editor
 output panel matching the reference.
 
-All of these must hold: (1) clicking the `Audio` bottom dock button shows the `Master` bus strip with
-volume slider, mute/solo/bypass buttons, and `Add Bus` matching the reference; (2) clicking `Add Bus`,
-renaming the new bus to `{P:bus_name}`, adding a `Reverb` effect (`Add Effect > Reverb`), and saving
-the bus layout shows both `Master` and `{P:bus_name}` with `Reverb` in the Audio dock and persists
-`{P:bus_name}` and `AudioEffectReverb` into `demo_2d/default_bus_layout.tres`, verified via
-`/cua/bin/inspect demo_2d/default_bus_layout.tres`; (3) clicking the `Output` bottom dock button
-displays the Output panel with the engine startup log and filter/clear controls matching the reference.
+This criterion evaluates two independent halves:
+- **Audio half:** clicking the `Audio` bottom dock button (use bottom-bar scroll arrows if needed)
+  shows the `Master` strip with volume slider, S/M/B buttons, and `Add Bus`; clicking `Add Bus`,
+  renaming the new bus to `{P:bus_name}`, and adding an enabled `Reverb` effect (`Add Effect > Reverb`)
+  auto-persists `{P:bus_name}` and enabled `AudioEffectReverb` into `demo_2d/default_bus_layout.tres`,
+  verified via `BUS_LAYOUT_REF` / `BUS_LAYOUT_SUB` in `/cua/bin/inspect demo_2d/default_bus_layout.tres`.
+- **Output half:** clicking the `Output` bottom dock button (use bottom-bar scroll arrows if needed)
+  and scrolling the Output log to the top displays the engine startup banner alongside filter and clear
+  controls matching the reference (ignore incidental port numbers or display-driver warnings).
 
-Steps: launch both on `demo_2d`; open `Audio` bottom dock (screenshot); click `Add Bus`, rename the
-new bus to `{P:bus_name}`, add a `Reverb` effect via `Add Effect` (screenshot); run
-`/cua/bin/inspect demo_2d/default_bus_layout.tres`; click `Output` bottom dock and screenshot both.
+Steps: launch both on `demo_2d`; open `Audio` bottom dock (screenshot `Master` controls); click
+`Add Bus`, rename new bus to `{P:bus_name}`, add `Reverb` via `Add Effect` (screenshot); wait briefly
+for autosave and run `/cua/bin/inspect demo_2d/default_bus_layout.tres`; open `Output` bottom dock,
+scroll Output log to top, and screenshot both.
 '''
 levels = [
-  "No higher level applies: Audio dock fails to add/rename the bus or add Reverb, default_bus_layout.tres lacks the changes, or Output dock does not open.",
-  "Audio bus creation/Reverb persistence works or Output dock display works, but not both.",
-  "Audio bus creation, Reverb effect, `/cua/bin/inspect demo_2d/default_bus_layout.tres`, and Output bottom dock all match the reference.",
+  "Neither half succeeds completely: Audio half is missing strip controls, `{P:bus_name}`, enabled `Reverb`, or persisted `default_bus_layout.tres` AND Output half fails to open or show startup log + filter/clear controls.",
+  "Exactly one half succeeds completely (either the complete Audio half including Master strip controls, `{P:bus_name}`, enabled `Reverb`, and persisted `default_bus_layout.tres`, OR the complete Output half with startup banner and filter/clear controls), but not both.",
+  "Both the complete Audio half (strip controls, `{P:bus_name}`, enabled `Reverb`, `/cua/bin/inspect demo_2d/default_bus_layout.tres`) and the complete Output half match the reference.",
 ]
