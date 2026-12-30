@@ -18,17 +18,20 @@ menu bar (Scene, Project, Debug, Editor, Help), workspace tabs (2D, 3D, Script),
 required core docks (Scene Tree listing `Main > Box, Title`; FileSystem listing `main.tscn, main.gd`;
 Inspector; bottom dock bar); (2) clicking the `2D` tab renders the coloured `Box` rectangle (matching
 position, size, and colour) and the `Title` label (`{P:title_text}`, matching visible text, glyph
-position, and colour — invisible unselected `Label` Control box dimensions are not graded here), and
-selecting `Box` populates the Inspector with `ColorRect` and `Control` properties; (3) clicking `3D`,
-`Script`, and then back to `2D` switches cleanly to each corresponding workspace in both programs.
+position, and glyph colour — invisible unselected `Label` Control box dimensions are not graded here),
+and selecting `Box` populates the Inspector with `ColorRect` and `Control` properties; (3) clicking
+`3D`, `Script`, and then back to `2D` switches cleanly to each corresponding workspace in both programs.
 
-Steps: launch both on `demo_2d` and wait for `main.tscn` and Scene Tree (`Main > Box, Title`) to
-settle; click `2D` and select `Box` (screenshot showing 2D scene + populated Inspector); click `3D`
-(screenshot); click `Script` (screenshot); click `2D` again (screenshot confirming round-trip back
-to the 2D canvas).
+Steps (capture five explicitly named, criterion-tagged screenshots so all checkpoints are retained in
+the judge payload): launch both on `demo_2d` and wait for `main.tscn` and Scene Tree (`Main > Box, Title`)
+to settle (named screenshot `cua01_startup`); click `2D` and select `Box` (named screenshot `cua01_2d_box`
+showing 2D scene + populated Inspector); click `3D` (named screenshot `cua01_3d`); click `Script` (named
+screenshot `cua01_script`); click `2D` again (named screenshot `cua01_2d_return` confirming round-trip
+back to the 2D canvas). Treat any checkpoint omitted from the judge payload as incomplete evidence
+rather than a Level-0 submission failure.
 '''
 levels = [
-  "Editor fails to open, crashes, omits any of the four required core docks (Scene Tree, FileSystem, Inspector, bottom bar), fails to render recognizable Box and Title in 2D, fails all workspace switches (none of 3D, Script, or return to 2D switches displayed workspace content; merely highlighting a tab does not count), or screenshots do not show the steps.",
+  "Editor fails to open, crashes, omits any of the four required core docks (Scene Tree, FileSystem, Inspector, bottom bar), fails to render recognizable Box and Title in 2D, or fails all workspace switches (none of 3D, Script, or return to 2D switches displayed workspace content; merely highlighting a tab does not count).",
   "All Level-0 prerequisites pass (all four core docks open, recognizable Box and Title render in 2D, and at least one workspace tab switch changes content), but any Level-2 check fails (for example: missing required Scene Tree or FileSystem entries, wrong Box position/size/colour, wrong visible Title text/glyph position/glyph colour, incomplete Box Inspector or top menus, or one or more workspace switches failing).",
-  "All three conditions match the reference: all four core docks (with complete Scene Tree `Main > Box, Title` and FileSystem `main.tscn, main.gd`) + top menus, 2D viewport Box geometry/colour and visible Title text/position/glyph colour + populated Box Inspector, and all workspace switches (`3D`, `Script`, and round-trip back to `2D`) displaying the corresponding workspaces.",
+  "All three conditions match the reference across all five checkpoints: all four core docks (with complete Scene Tree `Main > Box, Title` and FileSystem `main.tscn, main.gd`) + top menus, 2D viewport Box geometry/colour and visible Title text/position/glyph colour + populated Box Inspector, and all workspace switches (`3D`, `Script`, and round-trip back to `2D`) displaying the corresponding workspaces.",
 ]

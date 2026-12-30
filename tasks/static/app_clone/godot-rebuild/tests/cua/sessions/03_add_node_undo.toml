@@ -1,5 +1,5 @@
 [cua]
-max_turns = 90
+max_turns = 100
 
 [[criterion]]
 id = "add_node_rename_save_undo"
@@ -7,7 +7,8 @@ weight = 1.0
 type = "rubric"
 description = '''
 Adding a child node (`Label`) via Create New Node (`Ctrl+A`), renaming it to `{P:added_node}`,
-saving (`Ctrl+S`), and undoing (`Ctrl+Z`) matches the reference's Scene Tree and saved `.tscn`.
+saving (`Ctrl+S`), undoing (`Ctrl+Z`), and exercising dirty-scene close protection (`Cancel` then
+`Don't Save` + reopen) matches the reference's Scene Tree and saved `.tscn`.
 
 Pre-save & save predicate: (1) pressing `Ctrl+A` opens the Create New Node dialog with a searchable
 class tree matching the reference; (2) creating a `Label` under `Main` and renaming it to
@@ -15,25 +16,33 @@ class tree matching the reference; (2) creating a `Label` under `Main` and renam
 marker while pre-save `/cua/bin/inspect demo_2d/main.tscn` reports `EXACT_TO_SEED_SUB: True` (proving
 rename did NOT eagerly write to disk before `Ctrl+S`); (3) pressing `Ctrl+S` persists a loadable scene
 (`SCENE_LOADABLE_SUB: True`, `EXACT_TO_SEED_SUB: False`) whose exact-path `TARGET_NODES_SUB` lists
-`Main:Node2D`, `Box:ColorRect`, `Title:Label`, AND `{P:added_node}:Label` (`parent=.`) (judged by
-loadability and `TARGET_NODES_SUB`, allowing valid stock-loadable serialization variants without
-requiring whole-file `MATCH: SAME`; record `RAW_SHA256_SUB` from this post-save inspect).
+`Main:Node2D`, `Box:ColorRect` (preserving its seed `color` matching `TARGET_NODES_REF`), `Title:Label`
+(preserving `text='{P:title_text}'`), AND `{P:added_node}:Label` (`parent=.`) (judged by loadability
+and `TARGET_NODES_SUB`, allowing valid stock-loadable serialization variants without requiring
+whole-file `MATCH: SAME`; record `RAW_SHA256_SUB` from this post-save inspect).
 
-Post-undo predicate: (4) pressing `Ctrl+Z` once immediately after saving (with no intervening edit)
-reverts ONLY the rename so the child remains under `Main` named `Label` with a dirty tab marker `(*)`,
-while post-undo `/cua/bin/inspect demo_2d/main.tscn` reports the EXACT SAME `RAW_SHA256_SUB` digest as
-the post-save inspect (proving `Ctrl+Z` did NOT touch or rewrite `main.tscn` on disk, even with
-normalized-equivalent changes) along with `{P:added_node}:Label` (`parent=.`) in `TARGET_NODES_SUB`.
+Post-undo & dirty-close predicate: (4) pressing `Ctrl+Z` once immediately after saving (with no
+intervening edit) reverts ONLY the rename so the child remains under `Main` named `Label` with a
+dirty tab marker `(*)`, while post-undo `/cua/bin/inspect demo_2d/main.tscn` reports the EXACT SAME
+`RAW_SHA256_SUB` digest as the post-save inspect (confirming saved file bytes on disk remain unchanged)
+along with `{P:added_node}:Label` (`parent=.`) in `TARGET_NODES_SUB`; (5) attempting to close the
+dirty `main.tscn` tab (`Ctrl+W` or tab close `×`) prompts with `Don't Save`, `Cancel`, and
+`Save & Close`: clicking `Cancel` keeps `main.tscn(*)` open with `Label` in the live tree, and closing
+again -> clicking `Don't Save` -> reopening `main.tscn` from FileSystem restores `{P:added_node}` from
+disk while `RAW_SHA256_SUB` remains unchanged.
 
 Steps: launch both on `demo_2d`; select `Main`; press `Ctrl+A` (screenshot dialog); search `Label`
 and create it; rename to `{P:added_node}` WITHOUT saving yet (screenshot live Scene Tree) and run
 pre-save `/cua/bin/inspect demo_2d/main.tscn` (confirming `EXACT_TO_SEED_SUB: True`); save (`Ctrl+S`)
 and run post-save `/cua/bin/inspect demo_2d/main.tscn` (noting `RAW_SHA256_SUB`); press `Ctrl+Z` once
-with NO further save (screenshot Scene Tree showing `Label` under `Main` and dirty tab marker `(*)`);
-run post-undo `/cua/bin/inspect demo_2d/main.tscn` to confirm `RAW_SHA256_SUB` is unchanged.
+with NO further save (screenshot Scene Tree showing `Label` under `Main` and dirty tab marker `(*)`)
+and run post-undo `/cua/bin/inspect demo_2d/main.tscn`; close the dirty `main.tscn` tab (`Ctrl+W`,
+screenshot Save Changes dialog with `Don't Save`/`Cancel`/`Save & Close`), click `Cancel` (confirm
+`Label` and `(*)` remain), close again and click `Don't Save`, then reopen `main.tscn` from FileSystem
+(screenshot restored `{P:added_node}` under `Main`) and confirm `RAW_SHA256_SUB` is unchanged.
 '''
 levels = [
   "Create New Node dialog fails to open, pre-undo live Scene Tree fails to show `{P:added_node}` as a child of `Main`, OR post-save `/cua/bin/inspect demo_2d/main.tscn` fails `SCENE_LOADABLE_SUB: True` or lacks `{P:added_node}:Label` (`parent=.`) in `TARGET_NODES_SUB`.",
-  "All Level-0 prerequisites pass (dialog opens, `{P:added_node}` appears under `Main` in pre-undo live tree, and post-save inspect reports loadable `{P:added_node}:Label` with `parent=.` in `TARGET_NODES_SUB`), but any Level-2 check fails (for example: pre-save `EXACT_TO_SEED_SUB` was `False` due to eager disk write before `Ctrl+S`, existing `Box` or `Title` missing from live tree or `TARGET_NODES_SUB`, dialog search filtering differs, or any post-undo check fails such as `Ctrl+Z` being a no-op, deleting the node, omitting `(*)`, or changing `RAW_SHA256_SUB` on disk).",
-  "All pre-save, post-save, and post-undo checks match the reference: Create New Node search, live Scene Tree preserving `Box`, `Title`, and `{P:added_node}` under `Main`, pre-save `EXACT_TO_SEED_SUB: True`, post-save loadable `Main`, `Box`, `Title`, and `{P:added_node}:Label` (`parent=.`) in `TARGET_NODES_SUB`, and single `Ctrl+Z` leaving `Label` under `Main` with `(*)` while post-undo `RAW_SHA256_SUB` is identical to post-save `RAW_SHA256_SUB`.",
+  "All Level-0 prerequisites pass (dialog opens, `{P:added_node}` appears under `Main` in pre-undo live tree, and post-save inspect reports loadable `{P:added_node}:Label` with `parent=.` in `TARGET_NODES_SUB`), but any Level-2 check fails (for example: pre-save `EXACT_TO_SEED_SUB` was `False`, `Box` colour or `Title` text was corrupted or missing in `TARGET_NODES_SUB`, dialog search filtering differs, `Ctrl+Z` fails or alters `RAW_SHA256_SUB`, OR dirty-scene close prompt/Cancel/Don't Save+reopen fails).",
+  "All pre-save, post-save, post-undo, and dirty-close checks match the reference: Create New Node search, live Scene Tree preserving `Box`, `Title`, and `{P:added_node}` under `Main`, pre-save `EXACT_TO_SEED_SUB: True`, post-save loadable `Main`, `Box` (preserved `color`), `Title` (preserved `text`), and `{P:added_node}:Label` (`parent=.`) in `TARGET_NODES_SUB`, single `Ctrl+Z` leaving `Label` with `(*)` and unchanged `RAW_SHA256_SUB`, AND dirty close dialog (`Cancel` keeps `Label`, `Don't Save` + reopen restores `{P:added_node}` with unchanged `RAW_SHA256_SUB`).",
 ]

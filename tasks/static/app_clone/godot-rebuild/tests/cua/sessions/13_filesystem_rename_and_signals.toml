@@ -1,5 +1,5 @@
 [cua]
-max_turns = 95
+max_turns = 100
 
 [[criterion]]
 id = "filesystem_rename_and_signal_connect"
@@ -8,39 +8,48 @@ type = "rubric"
 description = '''
 In `demo_2d`, renaming a referenced script (`main.gd` -> `{P:renamed_script}.gd`) through the
 FileSystem dock updates dependent references in `main.tscn`, and connecting `Box`'s `mouse_entered`
-signal to `Main` via the Signals dock persists both the scene connection and generated callback.
+signal to `Main` via the Signals dock persists both the scene connection and a callable callback.
 
 This criterion evaluates two complete, independent halves:
 - **FileSystem Rename half:** in the FileSystem dock, right-clicking `main.gd` -> `Rename...` and
-  renaming it to `{P:renamed_script}.gd` (committing with Enter, saving scene with `Ctrl+S` if dirty)
-  moves the file to `demo_2d/{P:renamed_script}.gd` AND updates `Main`'s script reference in
-  `demo_2d/main.tscn`, verified via `/cua/bin/inspect demo_2d/main.tscn` reporting
-  `SCENE_LOADABLE_SUB: True` and exact-path `Main` in `TARGET_NODES_SUB` showing
-  `script=res://{P:renamed_script}.gd`, AND `/cua/bin/inspect demo_2d/{P:renamed_script}.gd` reporting
-  `SCRIPT_SYNTAX_OK_SUB: True` and `GD_CONSTS_SUB: ['SCORE_VALUE={P:init_score}']`, and after
-  `/cua/bin/stop-all` and relaunching `demo_2d`, `main.tscn` reopens cleanly with `{P:renamed_script}.gd`
-  in FileSystem and the script icon preserved on `Main`.
+  renaming it to `{P:renamed_script}.gd` (committing with Enter, saving `main.tscn` if dirty) moves
+  the file so `/cua/bin/inspect demo_2d/main.gd` reports `SUB_ERROR` (old path gone), creates valid
+  `demo_2d/{P:renamed_script}.gd` (`SCRIPT_SYNTAX_OK_SUB: True` and
+  `GD_CONSTS_SUB: ['SCORE_VALUE={P:init_score}']`), AND immediately updates `Main`'s script reference
+  in `demo_2d/main.tscn` BEFORE any signal connect (verified via post-rename
+  `/cua/bin/inspect demo_2d/main.tscn` reporting `SCENE_LOADABLE_SUB: True`, exact-path `Main` in
+  `TARGET_NODES_SUB` showing `script=res://{P:renamed_script}.gd`, and `SIGNAL_CONN_OK_SUB: False`;
+  record `RAW_SHA256_SUB` here as `rename_sha`), and after `/cua/bin/stop-all` and relaunching
+  `demo_2d`, `main.tscn` reopens cleanly with `{P:renamed_script}.gd` in FileSystem and the script icon
+  preserved on `Main`.
 - **Signal Authoring half:** selecting `Box` in the Scene Tree, opening the `Node` / `Signals` dock
   next to the Inspector, selecting `mouse_entered` -> `Connect...` -> picking `Main` (keeping default
   receiver method `_on_box_mouse_entered`) -> clicking `Connect` generates `func _on_box_mouse_entered`
-  in `Main`'s attached script and adds a signal connection icon on `Box`; pressing `Ctrl+S` persists
-  both the scene connection (`SCENE_LOADABLE_SUB: True` and `CONNECTIONS_SUB` containing
-  `Box.mouse_entered->.:_on_box_mouse_entered` in `/cua/bin/inspect demo_2d/main.tscn`) and a valid
-  script containing `_on_box_mouse_entered` (`SCRIPT_SYNTAX_OK_SUB: True` in
-  `/cua/bin/inspect demo_2d/{P:renamed_script}.gd`, or `demo_2d/main.gd` if rename failed), and after
+  in `Main`'s attached script and adds a signal connection icon on `Box`; IMMEDIATELY after `Connect`
+  and BEFORE pressing `Ctrl+S`, `/cua/bin/inspect demo_2d/main.tscn` confirms `RAW_SHA256_SUB` still
+  equals `rename_sha` and `SIGNAL_CONN_OK_SUB: False` (proving `Connect` did not eagerly write
+  `main.tscn` before `Ctrl+S`), while `/cua/bin/inspect demo_2d/{P:renamed_script}.gd` confirms the
+  generated handler is already in the script; then pressing `Ctrl+S` persists a loadable scene with
+  fixed-size `SIGNAL_CONN_OK_SUB: True` in post-save `/cua/bin/inspect demo_2d/main.tscn` (proving
+  `Box.mouse_entered->.:_on_box_mouse_entered` has 0 bound/unbound args AND that `Main`'s real script
+  defines a 0-argument-callable `_on_box_mouse_entered`) and `SCRIPT_SYNTAX_OK_SUB: True`, and after
   reopening `demo_2d`, the signal connection icon persists on `Box`.
 
 Steps: launch both on `demo_2d` and wait for `main.tscn` to settle; right-click `main.gd` in
-FileSystem -> `Rename...` -> `{P:renamed_script}.gd` + Enter (screenshot updated FileSystem); select
-`Box`, open the `Node` / `Signals` dock, connect `mouse_entered` to `Main` (`_on_box_mouse_entered`,
-screenshot Connect dialog and generated handler in Script Editor); save scene and script (`Ctrl+S`);
-run standalone `/cua/bin/inspect demo_2d/main.tscn` and `/cua/bin/inspect demo_2d/{P:renamed_script}.gd`;
-run `/cua/bin/stop-all`, relaunch both on `demo_2d`, wait for `main.tscn` to restore, and screenshot
-the reopened Scene Tree + FileSystem showing `{P:renamed_script}.gd`, `Main`'s script icon, and `Box`'s
-signal connection icon.
+FileSystem -> `Rename...` -> `{P:renamed_script}.gd` + Enter (save scene if dirty; screenshot updated
+FileSystem); run post-rename `/cua/bin/inspect demo_2d/main.gd`,
+`/cua/bin/inspect demo_2d/{P:renamed_script}.gd`, and `/cua/bin/inspect demo_2d/main.tscn` (recording
+`rename_sha`); select `Box`, open the `Node` / `Signals` dock, connect `mouse_entered` to `Main`
+(`_on_box_mouse_entered`, screenshot Connect dialog and generated handler in Script Editor) WITHOUT
+saving `main.tscn` yet, and run pre-save `/cua/bin/inspect demo_2d/main.tscn` (confirming
+`RAW_SHA256_SUB == rename_sha` and `SIGNAL_CONN_OK_SUB: False`); press `Ctrl+S` on scene and script;
+run post-save `/cua/bin/inspect demo_2d/main.tscn` (confirming `SIGNAL_CONN_OK_SUB: True`) and
+`/cua/bin/inspect demo_2d/{P:renamed_script}.gd`; run `/cua/bin/stop-all`, relaunch both on `demo_2d`,
+wait for `main.tscn` to restore, and screenshot the reopened Scene Tree + FileSystem showing
+`{P:renamed_script}.gd`, `Main`'s script icon, and `Box`'s signal connection icon.
 '''
 levels = [
   "Neither complete half succeeds (both the FileSystem Rename half and the Signal Authoring half fail one or more of their required checks).",
-  "Exactly one complete half succeeds (either the complete FileSystem Rename half updating `Main` to `script=res://{P:renamed_script}.gd` with valid script + reopen persistence, OR the complete Signal Authoring half persisting `Box.mouse_entered->.:_on_box_mouse_entered` in `CONNECTIONS_SUB`, valid handler in script, and reopened signal badge), while the other half fails.",
-  "Both the complete FileSystem Rename half (`main.gd` -> `{P:renamed_script}.gd` with updated scene link and reopen persistence) and the complete Signal Authoring half (`Box.mouse_entered->.:_on_box_mouse_entered` persisted in `main.tscn` + valid handler + reopened badge) match the reference.",
+  "Exactly one complete half succeeds (either the complete FileSystem Rename half removing `main.gd`, updating `Main` to `script=res://{P:renamed_script}.gd` prior to signal connect with valid script + reopen persistence, OR the complete Signal Authoring half keeping `main.tscn` unchanged before `Ctrl+S`, persisting `SIGNAL_CONN_OK_SUB: True` after `Ctrl+S` with valid script + reopened signal badge), while the other half fails.",
+  "Both the complete FileSystem Rename half (`main.gd` removed, `Main` linked to `{P:renamed_script}.gd` + reopened) and the complete Signal Authoring half (unchanged `main.tscn` before `Ctrl+S`, `SIGNAL_CONN_OK_SUB: True` after `Ctrl+S` + valid callable handler + reopened badge) match the reference.",
 ]

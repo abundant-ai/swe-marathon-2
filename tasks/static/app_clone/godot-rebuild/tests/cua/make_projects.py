@@ -4,8 +4,19 @@ from __future__ import annotations
 
 import json
 import secrets
+import struct
 import sys
+import zlib
 from pathlib import Path
+
+
+def _write_solid_png(path: Path, w: int, h: int, rgba: bytes) -> None:
+    def _chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    raw = b"".join(b"\x00" + rgba * w for _ in range(h))
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(raw)) + _chunk(b"IEND", b""))
 
 
 def main() -> None:
@@ -82,6 +93,7 @@ def main() -> None:
         'offset_bottom = 210.0\n'
         f'text = "ALT-{title_text}"\n'
     )
+    _write_solid_png(d2 / "swatch.png", 16, 16, bytes([48, 160, 224, 255]))
 
     # 2. demo_3d
     d3 = out / "demo_3d"

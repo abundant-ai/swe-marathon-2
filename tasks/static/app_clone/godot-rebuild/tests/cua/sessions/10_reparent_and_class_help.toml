@@ -19,25 +19,29 @@ This criterion evaluates two complete, independent halves:
   while original `Title` remains under `Main`, (b) `{P:dup_name}` stays at the same global position
   as `Title` in the 2D viewport, and (c) post-save `/cua/bin/inspect demo_2d/main.tscn` reports
   `SCENE_LOADABLE_SUB: True`, `EXACT_TO_SEED_SUB: False`, and exact-path `Box/{P:dup_name}` in bounded
-  `TARGET_NODES_SUB` showing `{P:dup_name}:Label` with `parent=Box`, `vis=true`, exact unrounded
-  `gpos=(40,140)` (no `top_level=true` drift), exact `off=(0,100,200,130)`, exact post-layout settled
-  `eff_size=(200,30)`, `scale=(1,1)`, `rsize=(200,30)`, `cbasis=IDENTITY`, and `anchors=(0,0,0,0)`
-  (judged by this exact-path predicate, NOT whole-file `MATCH`; retry reference if reference missed
-  save rather than penalizing submission).
+  `TARGET_NODES_SUB` showing `{P:dup_name}:Label` with `parent=Box`, drawable (`vis=true`, opaque
+  `alpha=1`, NOT `clipped=true`, `text='{P:title_text}'`), exact unrounded `gpos=(40,140)` (no
+  `top_level=true` drift), exact `off=(0,100,200,130)`, exact post-layout settled `eff_size=(200,30)`,
+  `scale=(1,1)`, `rsize=(200,30)`, `cbasis=IDENTITY`, and `anchors=(0,0,0,0)` (judged by this
+  exact-path predicate, NOT whole-file `MATCH`; retry reference if reference missed save rather than
+  penalizing submission).
 - **Class Help half:** pressing `F1`, searching `{P:help_class}`, waiting for the exact match and
-  clicking `Open` displays the `{P:help_class}` class reference with separate visible captures of the
-  populated `Description`, `Properties`, and `Methods` section bodies whose visible rows, types,
-  defaults, and descriptions match the reference.
+  clicking `Open` displays the `{P:help_class}` class reference with three separate visible overview
+  captures matching the reference: (1) top-level class `Description` prose, (2) the visible top rows
+  of the `Properties` summary table (property names, types, and defaults), and (3) the visible top rows
+  of the `Methods` summary table (method return types and signatures). (Separate `Property Descriptions`
+  and `Method Descriptions` detail sections are not scored here.)
 
 Steps: launch both on `demo_2d`; select `Title`; press `Ctrl+D`, rename duplicate to `{P:dup_name}`,
 right-click -> `Reparent...` -> select `Box` with `Keep Global Transform` checked WITHOUT saving yet
 (screenshot Scene Tree + 2D viewport) and run pre-save `/cua/bin/inspect demo_2d/main.tscn`
 (confirming `EXACT_TO_SEED_SUB: True`); save (`Ctrl+S`) and run post-save
 `/cua/bin/inspect demo_2d/main.tscn`; press `F1`, search `{P:help_class}`, click `Open` to view its
-doc page (capture separate screenshots of populated `Description`, `Properties`, and `Methods` bodies).
+doc page (capture separate screenshots of top-level `Description`, top of `Properties` summary table,
+and top of `Methods` summary table).
 '''
 levels = [
-  "Neither complete half succeeds (both the Reparent half and the Class Help half fail one or more of their required checks, including body-content parity in Class Help).",
-  "Exactly one complete half succeeds (either the complete Reparent half including pre-save `EXACT_TO_SEED_SUB: True` and post-save exact-path `Box/{P:dup_name}` geometry, OR the complete F1 Class Help half for `{P:help_class}` with matching populated Description, Properties, and Methods content), while the other half fails.",
+  "Neither complete half succeeds (both the Reparent half and the Class Help half fail one or more of their required checks, including overview content parity in Class Help).",
+  "Exactly one complete half succeeds (either the complete Reparent half including pre-save `EXACT_TO_SEED_SUB: True` and post-save exact-path drawable `Box/{P:dup_name}` geometry, OR the complete F1 Class Help half for `{P:help_class}` with matching top-level Description and top Properties/Methods summary rows), while the other half fails.",
   "Both the complete Reparent half and the complete F1 Class Help half for `{P:help_class}` succeed matching the reference.",
 ]

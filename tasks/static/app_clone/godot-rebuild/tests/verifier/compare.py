@@ -74,6 +74,19 @@ def _bracket_balance(line: str, state: list[object]) -> None:
     state[1] = in_quote
 
 
+def _canonicalize_value_ws(val: str) -> str:
+    """Canonicalize insignificant grammatical whitespace outside quoted literals in Godot resource values."""
+    parts = _QUOTED_SPLIT_RE.split(val)
+    for i in range(0, len(parts), 2):
+        seg = parts[i]
+        seg = re.sub(r"[ \t]*([,:])[ \t]*", r"\1 ", seg)
+        seg = re.sub(r"([(\[{])[ \t]+", r"\1", seg)
+        seg = re.sub(r"[ \t]+([)\]}])", r"\1", seg)
+        seg = re.sub(r"[ \t]+", " ", seg)
+        parts[i] = seg
+    return "".join(parts).strip()
+
+
 def _parse_resource_sections(text: str) -> list[tuple[str | None, list[str]]]:
     """Parse a Godot .tscn/.tres/.import file into (header, sorted-property-body-lines) sections."""
     raw_sections: list[tuple[str | None, list[str]]] = []
@@ -108,16 +121,18 @@ def _parse_resource_sections(text: str) -> list[tuple[str | None, list[str]]]:
                 continue
             key = m.group(1)
             val_first = m.group(2)
-            # Canonicalize insignificant spaces around '=' while preserving exact value tokens
-            chunk = [f"{key} = {val_first}" if val_first else f"{key} ="]
+            # Canonicalize insignificant spaces around '=' and inside value containers while preserving quoted literals
+            val_chunks = [val_first]
             state: list[object] = [0, None]
             _bracket_balance(val_first, state)
             idx += 1
             while idx < len(body) and (int(state[0]) > 0 or state[1] is not None):
-                chunk.append(body[idx])
+                val_chunks.append(body[idx])
                 _bracket_balance(body[idx], state)
                 idx += 1
-            props.append((key, "\n".join(chunk)))
+            norm_val = "\n".join(_canonicalize_value_ws(c) for c in val_chunks)
+            block = f"{key} = {norm_val}" if norm_val else f"{key} ="
+            props.append((key, block))
         # Stable sort by property key ONLY so duplicate assignments to the same key retain their effective order
         props.sort(key=lambda kv: kv[0])
         parsed.append((header, [block for _, block in props] + misc))
@@ -589,69 +604,77 @@ def compare_png(gold_path: Path, sub_path: Path, *, max_bad_frac: float = 0.002,
         shutil.rmtree(stage, ignore_errors=True)
 
 
+def _parse_pck_bytes(b: bytes) -> tuple[int, dict[str, tuple[int, int, str]]] | None:
+    """Parse and MD5-verify a single Godot GDPC (.pck v2/v3/v4) archive with no equality shortcut."""
+    if len(b) < 32 or b[:4] != b"GDPC":
+        return None
+    fmt_ver, maj, min_, _pat = struct.unpack_from("<4I", b, 4)
+    # Match Godot 4.8-stable PackSourcePCK::try_open_pack (core/io/file_access_pack.cpp)
+    if fmt_ver not in (2, 3, 4):
+        return None
+    if maj > 4 or (maj == 4 and min_ > 8):
+        return None
+    if fmt_ver in (3, 4):
+        if len(b) < 40:
+            return None
+        pack_flags, file_base, dir_off = struct.unpack_from("<IQQ", b, 20)
+        off = dir_off
+    else:
+        if len(b) < 96:
+            return None
+        pack_flags, file_base = struct.unpack_from("<IQ", b, 20)
+        off = 96
+    # Unknown flags or encrypted/sparse directories cannot be semantically unpacked without key/bundle
+    if pack_flags & ~0x7 or (pack_flags & 0x1) or (pack_flags & 0x4):
+        return None
+    if file_base > len(b) or off + 4 > len(b):
+        return None
+    file_count = struct.unpack_from("<I", b, off)[0]
+    off += 4
+    entries: dict[str, tuple[int, int, str]] = {}
+    for _ in range(file_count):
+        if off + 4 > len(b):
+            return None
+        plen = struct.unpack_from("<I", b, off)[0]
+        off += 4
+        entry_tail = 16 + 16 + 4
+        if plen > 65536 or off + plen + entry_tail > len(b):
+            return None
+        name = b[off : off + plen].rstrip(b"\0").decode("utf-8", errors="replace")
+        off += plen
+        foff, fsize = struct.unpack_from("<QQ", b, off)
+        md5_stored = b[off + 16 : off + 32]
+        eflags = struct.unpack_from("<I", b, off + 32)[0]
+        off += entry_tail
+        if eflags & 0x1:  # PACK_FILE_ENCRYPTED
+            return None
+        start = file_base + foff
+        end = start + fsize
+        if start < 0 or end > len(b):
+            return None
+        payload = b[start:end]
+        if hashlib.md5(payload).digest() != md5_stored:
+            return None
+        entries[name] = (fsize, eflags, hashlib.sha256(payload).hexdigest())
+    return pack_flags & 0x5, entries
+
+
+def validate_pck_file(path: Path) -> bool:
+    """Validate a single Godot .pck archive's header, bounds, non-empty directory, and per-member MD5."""
+    try:
+        parsed = _parse_pck_bytes(path.read_bytes())
+    except OSError:
+        return False
+    return parsed is not None and len(parsed[1]) > 0
+
+
 def compare_pck(gold_path: Path, sub_path: Path) -> bool:
     """Compare two Godot GDPC (.pck v2/v3/v4) archives by header/flags, bounds, MD5 integrity, and member contents."""
     try:
         bg, bs = gold_path.read_bytes(), sub_path.read_bytes()
     except OSError:
         return False
-    if bg == bs:
-        return True
-
-    def parse_pck(b: bytes) -> tuple[int, dict[str, tuple[int, int, str]]] | None:
-        if len(b) < 32 or b[:4] != b"GDPC":
-            return None
-        fmt_ver, maj, min_, _pat = struct.unpack_from("<4I", b, 4)
-        # Match Godot 4.8-stable PackSourcePCK::try_open_pack (core/io/file_access_pack.cpp)
-        if fmt_ver not in (2, 3, 4):
-            return None
-        if maj > 4 or (maj == 4 and min_ > 8):
-            return None
-        if fmt_ver in (3, 4):
-            if len(b) < 40:
-                return None
-            pack_flags, file_base, dir_off = struct.unpack_from("<IQQ", b, 20)
-            off = dir_off
-        else:
-            if len(b) < 96:
-                return None
-            pack_flags, file_base = struct.unpack_from("<IQ", b, 20)
-            off = 96
-        # Unknown flags or encrypted/sparse directories cannot be semantically unpacked without key/bundle
-        if pack_flags & ~0x7 or (pack_flags & 0x1) or (pack_flags & 0x4):
-            return None
-        if file_base > len(b) or off + 4 > len(b):
-            return None
-        file_count = struct.unpack_from("<I", b, off)[0]
-        off += 4
-        entries: dict[str, tuple[int, int, str]] = {}
-        for _ in range(file_count):
-            if off + 4 > len(b):
-                return None
-            plen = struct.unpack_from("<I", b, off)[0]
-            off += 4
-            entry_tail = 16 + 16 + 4
-            if plen > 65536 or off + plen + entry_tail > len(b):
-                return None
-            name = b[off : off + plen].rstrip(b"\0").decode("utf-8", errors="replace")
-            off += plen
-            foff, fsize = struct.unpack_from("<QQ", b, off)
-            md5_stored = b[off + 16 : off + 32]
-            eflags = struct.unpack_from("<I", b, off + 32)[0]
-            off += entry_tail
-            if eflags & 0x1:  # PACK_FILE_ENCRYPTED
-                return None
-            start = file_base + foff
-            end = start + fsize
-            if start < 0 or end > len(b):
-                return None
-            payload = b[start:end]
-            if hashlib.md5(payload).digest() != md5_stored:
-                return None
-            entries[name] = (fsize, eflags, hashlib.sha256(payload).hexdigest())
-        return pack_flags & 0x5, entries
-
-    eg, es = parse_pck(bg), parse_pck(bs)
+    eg, es = _parse_pck_bytes(bg), _parse_pck_bytes(bs)
     if eg is None or es is None:
         return False
     return eg == es

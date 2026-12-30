@@ -15,7 +15,7 @@ This criterion evaluates two complete, independent halves:
 - **Settings half:** opening `Project > Project Settings` displays the `Application > Config` settings
   tree (`Name`, `Run > Main Scene`) matching the reference, and changing `application/config/name` to
   `{P:project_name}`, committing with Enter, and closing persists an engine-valid `config_version=5`
-  project with no `override.cfg` or feature-tag overrides (`PROJECT_CONFIG_VALID_SUB: True`,
+  project with no `override.cfg`, `project.binary`, or feature-tag overrides (`PROJECT_CONFIG_VALID_SUB: True`,
   `OVERRIDE_CFG_SUB: False`), `PROJECT_NAME_SUB: {P:project_name}`,
   `MAIN_SCENE_RESOLVED_SUB: res://main.tscn`, and `MAIN_SCENE_LOADABLE_SUB: True` in
   `/cua/bin/inspect demo_2d/project.godot`.

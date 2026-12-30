@@ -1645,3 +1645,116 @@ def test_round8_aud_header_attrs_xml_and_inspect_exact_paths(
     mod.main()
     o = capsys.readouterr().out
     assert "OVERRIDE_CFG_SUB: True" in o
+
+
+def test_round9_tres_array_ws_pck_validate_bom_signal_presets_and_import(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import importlib.util
+    import json
+
+    # 1. AUD-TRES-ARRAY-WHITESPACE: compact array/vector whitespace matches while quoted strings stay exact
+    tr1 = '[gd_resource type="Gradient" format=3]\n[resource]\noffsets = PackedFloat32Array(0, 0.5, 1)\ncolors = PackedColorArray(0, 0, 0, 1, 0.1, 0.8, 0.2, 1)\nmeta = "a,b  c"\n'
+    tr2 = '[gd_resource type="Gradient" format=3]\n[resource]\noffsets = PackedFloat32Array(0,0.5,1)\ncolors = PackedColorArray(0,0,0,1,0.1,0.8,0.2,1)\nmeta = "a,b  c"\n'
+    tr_qdiff = tr2.replace('"a,b  c"', '"a, b c"')
+    assert compare.compare_text(tr1, tr2, tscn=True)
+    assert not compare.compare_text(tr1, tr_qdiff, tscn=True)
+
+    # 2. cua14/pck-self-compare: validate_pck_file rejects non-PCK and 1-byte corrupted PCK (no equality shortcut!)
+    bad_txt = tmp_path / "not_a_pck.pck"
+    bad_txt.write_text("not an archive\n")
+    assert not compare.validate_pck_file(bad_txt)
+    assert not compare.compare_pck(bad_txt, bad_txt)
+
+    good_pck = tmp_path / "good.pck"
+    payload = b"hello_pck"
+    file_base = 96
+    dir_off = file_base + len(payload)
+    hdr = b"GDPC" + struct.pack("<4IIQQ", 3, 4, 8, 0, 0, file_base, dir_off) + b"\x00" * 56
+    nb = b"res://a.txt\x00"
+    directory = (
+        struct.pack("<I", 1)
+        + struct.pack("<I", len(nb))
+        + nb
+        + struct.pack("<QQ", 0, len(payload))
+        + hashlib.md5(payload).digest()
+        + struct.pack("<I", 0)
+    )
+    good_pck.write_bytes(hdr + payload + directory)
+    assert compare.validate_pck_file(good_pck)
+    corrupt_pck = tmp_path / "corrupt.pck"
+    corrupt_raw = bytearray(good_pck.read_bytes())
+    corrupt_raw[file_base] ^= 0xFF
+    corrupt_pck.write_bytes(bytes(corrupt_raw))
+    assert not compare.validate_pck_file(corrupt_pck)
+
+    # 3. inspect.py Round-9 checks
+    spec = importlib.util.spec_from_file_location("cua_inspect_r9", TASK / "tests/cua/inspect.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    # 3a. UTF-8 BOM and backslash line continuation in _extract_gd_base
+    assert mod._extract_gd_base("\ufeffextends Label\n") == "Label"
+    assert mod._extract_gd_base("extends \\\n\tLabel\n") == "Label"
+
+    # 3b. Animation exact len_exact_2 + resolves_direct_mover + Vector2 type enforcement
+    tr_ok = {
+        "path": "Mover:position",
+        "type": 0,
+        "enabled": True,
+        "resolves_direct_mover": True,
+        "times": [0.0, 1.0, 1.5],
+        "vals": [[40.0, 60.0], [280.0, 60.0], [200.0, 60.0]],
+        "vtypes": ["Vector2", "Vector2", "Vector2"],
+    }
+    assert mod._evaluate_anim_target({"AnimRoot/AnimPlayer": {"slide_1": {"len": 2.0, "len_exact_2": True, "tracks": [tr_ok]}}}, "slide_1")[1:] == (True, True)
+    assert not mod._evaluate_anim_target({"AnimRoot/AnimPlayer": {"slide_1": {"len": 2.0, "len_exact_2": False, "tracks": [tr_ok]}}}, "slide_1")[1]
+    assert not mod._evaluate_anim_target({"AnimRoot/AnimPlayer": {"slide_1": {"len": 2.0, "len_exact_2": True, "tracks": [dict(tr_ok, resolves_direct_mover=False)]}}}, "slide_1")[2]
+    assert not mod._evaluate_anim_target({"AnimRoot/AnimPlayer": {"slide_1": {"len": 2.0, "len_exact_2": True, "tracks": [dict(tr_ok, vtypes=["Vector2", "Vector2", "String"])]}}}, "slide_1")[2]
+
+    # 3c. export_presets.cfg parsing, project.binary override flag, signal binds rejection, .import parsing
+    ref_root, sub_root, seed_root = tmp_path / "ref", tmp_path / "sub", tmp_path / "seed"
+    for r in (ref_root, sub_root, seed_root):
+        (r / "demo_2d").mkdir(parents=True)
+    params_path = tmp_path / "params.json"
+    params_path.write_text(json.dumps({"init_score": "42", "title_text": "Stage-123"}))
+    monkeypatch.setattr(mod, "REF_ROOT", ref_root)
+    monkeypatch.setattr(mod, "SUB_ROOT", sub_root)
+    monkeypatch.setattr(mod, "SEED_ROOT", seed_root)
+    monkeypatch.setattr(mod, "PARAMS_PATHS", (params_path,))
+    monkeypatch.setattr(mod, "GOLD_BIN", tmp_path / "missing_godot")
+
+    (ref_root / "demo_2d/export_presets.cfg").write_text('[preset.0]\nname="Linux"\nplatform="Linux"\n')
+    (sub_root / "demo_2d/export_presets.cfg").write_text('[not_a_preset]\nplatform="Linux"\n')
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_2d/export_presets.cfg"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "EXPORT_LINUX_PRESET_REF: True" in o and "EXPORT_LINUX_PRESET_SUB: False" in o
+
+    (ref_root / "demo_2d/project.godot").write_text('config_version=5\n[application]\nconfig/name="Arena_10"\nrun/main_scene="res://main.tscn"\n')
+    (sub_root / "demo_2d/project.godot").write_text('config_version=5\n[application]\nconfig/name="Arena_10"\nrun/main_scene="res://main.tscn"\n')
+    (sub_root / "demo_2d/project.binary").write_bytes(b"ECFG")
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_2d/project.godot"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "OVERRIDE_CFG_REF: False" in o and "OVERRIDE_CFG_SUB: True" in o
+
+    # Signal binds=[1] rejected & SIGNAL_CONN_OK_SUB printed before CONNECTIONS_SUB
+    s_ok = '[gd_scene format=3]\n[ext_resource type="Script" path="res://main.gd" id="1"]\n[node name="Main" type="Node2D"]\nscript = ExtResource("1")\n[node name="Box" type="ColorRect" parent="."]\n[connection signal="mouse_entered" from="Box" to="." method="_on_box_mouse_entered"]\n'
+    s_bad_bind = s_ok.replace('method="_on_box_mouse_entered"]', 'method="_on_box_mouse_entered" binds=[1]]')
+    (ref_root / "demo_2d/main.tscn").write_text(s_ok)
+    (sub_root / "demo_2d/main.tscn").write_text(s_bad_bind)
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_2d/main.tscn"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "SIGNAL_CONN_OK_REF: True" in o and "SIGNAL_CONN_OK_SUB: False" in o
+    assert o.index("SIGNAL_CONN_OK_SUB:") < o.index("CONNECTIONS_SUB:")
+
+    # .import mipmaps param
+    (ref_root / "demo_2d/swatch.png.import").write_text('[remap]\npath="res://.godot/imported/swatch.ctex"\n[params]\nmipmaps/generate=true\n')
+    (sub_root / "demo_2d/swatch.png.import").write_text('[remap]\npath="res://.godot/imported/swatch.ctex"\n[params]\nmipmaps/generate=false\n')
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_2d/swatch.png.import"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "IMPORT_MIPMAPS_PARAM_REF: True" in o and "IMPORT_MIPMAPS_PARAM_SUB: False" in o

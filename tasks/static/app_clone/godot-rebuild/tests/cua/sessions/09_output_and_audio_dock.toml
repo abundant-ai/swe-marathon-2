@@ -10,18 +10,19 @@ Opening `demo_2d`, adding an audio bus `{P:bus_name}` with a `Reverb` effect in 
 dock persists to `default_bus_layout.tres`, and opening the Output bottom dock displays the editor
 output panel matching the reference.
 
-This criterion evaluates two independent halves (check Output FIRST so Audio edits never alter Output
-message counts):
+This criterion evaluates two complete, independent halves (check Output FIRST so Audio edits never
+alter Output message counts):
 - **Output half:** clicking the `Output` bottom dock button (use bottom-bar scroll arrows if needed)
   and scrolling the Output log to the top displays the engine startup banner alongside filter and clear
-  controls matching the reference (ignore incidental port numbers, display-driver warnings, or
-  incidental info-counter differences).
+  controls in a layout matching the reference (ignore incidental port numbers, display-driver warnings,
+  or incidental info-counter differences).
 - **Audio half:** clicking the `Audio` bottom dock button (use bottom-bar scroll arrows if needed)
   shows the `Master` strip with volume slider, S/M/B buttons, and `Add Bus`; clicking `Add Bus`,
   renaming the new bus to `{P:bus_name}`, and adding an enabled `Reverb` effect (`Add Effect > Reverb`,
-  leaving bus bypass OFF) auto-persists `{P:bus_name}` and active `AudioEffectReverb` in a valid
-  `AudioBusLayout` resource at `demo_2d/default_bus_layout.tres`, verified via
-  `BUS_LAYOUT_VALID_SUB: True` AND `BUS_TARGET_OK_SUB: True` in
+  leaving bus bypass OFF) auto-persists `{P:bus_name}` and active `AudioEffectReverb` in the project's
+  active `AudioBusLayout` at `demo_2d/default_bus_layout.tres`, verified via
+  `BUS_LAYOUT_VALID_SUB: True`, `BUS_LAYOUT_ACTIVE_SUB: True` (proving `project.godot` did not redirect
+  `audio/buses/default_bus_layout` to an alternate file), AND `BUS_TARGET_OK_SUB: True` in
   `/cua/bin/inspect demo_2d/default_bus_layout.tres` (which independently verifies bus 1 is named
   `{P:bus_name}`, `bypass=false`, and `eff0:AudioEffectReverb(enabled=true)` via AudioServer before
   variable-length bus strings; verify reference also achieved `BUS_TARGET_OK_REF: True` and retry
@@ -33,7 +34,7 @@ new bus to `{P:bus_name}`, add `Reverb` via `Add Effect` (screenshot); wait brie
 run `/cua/bin/inspect demo_2d/default_bus_layout.tres`.
 '''
 levels = [
-  "Neither half succeeds completely: Output half fails to open or show the startup banner + filter/clear controls AND Audio half is missing strip controls, `{P:bus_name}`, active (non-bypassed) enabled `Reverb`, or `BUS_LAYOUT_VALID_SUB: True` + `BUS_TARGET_OK_SUB: True` in `/cua/bin/inspect demo_2d/default_bus_layout.tres`.",
-  "Exactly one half succeeds completely (either the complete Output half with startup banner and filter/clear controls, OR the complete Audio half including Master strip controls, `{P:bus_name}`, active non-bypassed enabled `Reverb`, `BUS_LAYOUT_VALID_SUB: True`, and `BUS_TARGET_OK_SUB: True` in `default_bus_layout.tres`), but not both.",
-  "Both the complete Output half and the complete Audio half (strip controls, `{P:bus_name}`, active non-bypassed enabled `Reverb`, `BUS_LAYOUT_VALID_SUB: True`, and `BUS_TARGET_OK_SUB: True` in `/cua/bin/inspect demo_2d/default_bus_layout.tres`) match the reference.",
+  "Neither complete half succeeds (both the Output half and the Audio half fail one or more of their required checks).",
+  "Exactly one complete half succeeds (either the complete Output half matching the reference, OR the complete Audio half including Master strip controls, `{P:bus_name}`, active non-bypassed enabled `Reverb`, `BUS_LAYOUT_VALID_SUB: True`, `BUS_LAYOUT_ACTIVE_SUB: True`, and `BUS_TARGET_OK_SUB: True` in `default_bus_layout.tres`), while the other half fails.",
+  "Both the complete Output half and the complete Audio half (strip controls, `{P:bus_name}`, active non-bypassed enabled `Reverb`, `BUS_LAYOUT_VALID_SUB: True`, `BUS_LAYOUT_ACTIVE_SUB: True`, and `BUS_TARGET_OK_SUB: True` in `/cua/bin/inspect demo_2d/default_bus_layout.tres`) succeed matching the reference.",
 ]

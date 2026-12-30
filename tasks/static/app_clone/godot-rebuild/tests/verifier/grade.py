@@ -74,6 +74,28 @@ func _dump_mesh(m: Mesh) -> String:
 				var cr = (v1 - v0).cross(v2 - v0)
 				nsum += cr
 				svol += v0.dot(v1.cross(v2)) / 6.0
+		var norms = arrs[Mesh.ARRAY_NORMAL] if arrs.size() > Mesh.ARRAY_NORMAL and arrs[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+		var uvs = arrs[Mesh.ARRAY_TEX_UV] if arrs.size() > Mesh.ARRAY_TEX_UV and arrs[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+		var has_n = norms.size() > 0
+		var has_uv = uvs.size() > 0
+		var vn_s = "vn=none"
+		if has_n:
+			var nabs := Vector3.ZERO
+			var nvec := Vector3.ZERO
+			for nv in norms:
+				nabs += Vector3(absf(nv.x), absf(nv.y), absf(nv.z))
+				nvec += nv
+			vn_s = "vn=%d:%s:%s" % [norms.size(), str((nabs / float(norms.size())).snapped(Vector3(0.02, 0.02, 0.02))), str((nvec / float(norms.size())).snapped(Vector3(0.02, 0.02, 0.02)))]
+		var uv_s = "uv=none"
+		if has_uv:
+			var umin := Vector2(1e9, 1e9)
+			var umax := Vector2(-1e9, -1e9)
+			var usum := Vector2.ZERO
+			for u in uvs:
+				umin.x = minf(umin.x, u.x); umin.y = minf(umin.y, u.y)
+				umax.x = maxf(umax.x, u.x); umax.y = maxf(umax.y, u.y)
+				usum += u
+			uv_s = "uv=%d:%s..%s:%s" % [uvs.size(), str(umin.snapped(Vector2(0.02, 0.02))), str(umax.snapped(Vector2(0.02, 0.02))), str((usum / float(uvs.size())).snapped(Vector2(0.02, 0.02)))]
 		var smat = m.surface_get_material(i)
 		var mat_s = "mat=(1.00,1.00,1.00,1.00,r=1.00,m=0.00)"
 		if smat is BaseMaterial3D:
@@ -81,7 +103,7 @@ func _dump_mesh(m: Mesh) -> String:
 			mat_s = "mat=(%.2f,%.2f,%.2f,%.2f,r=%.2f,m=%.2f)" % [ac.r, ac.g, ac.b, ac.a, smat.roughness, smat.metallic]
 		elif smat != null:
 			mat_s = "mat=%s" % smat.get_class()
-		sinfo.append("%d:%d:vol=%.3f:n=%s:%s" % [vcnt, icnt, svol, str(nsum.snapped(Vector3(0.01, 0.01, 0.01))), mat_s])
+		sinfo.append("%d:%d:vol=%.3f:n=%s:%s:%s:%s" % [vcnt, icnt, svol, str(nsum.snapped(Vector3(0.01, 0.01, 0.01))), vn_s, uv_s, mat_s])
 	return "%s aabb=%s|%s surfs=%d(%s)" % [
 		m.get_class(),
 		str(aabb.position.snapped(Vector3(0.01, 0.01, 0.01))),
@@ -157,7 +179,7 @@ func _dump_anim(a: Animation) -> String:
 			if samples.is_empty():
 				for ki in range(min(kc, 6)):
 					samples.append("%.2f" % a.track_get_key_time(t, ki))
-		tinfo.append("t%d:%d:%s:%d[%s]" % [t, tt, tp, kc, ";".join(samples)])
+		tinfo.append("t%d:%d:c%d:%s:%d[%s]" % [t, tt, 1 if a.track_is_compressed(t) else 0, tp, kc, ";".join(samples)])
 	return "Animation(len=%.3f,loop=%d,tracks=%d,%s)" % [a.length, a.loop_mode, tc, "|".join(tinfo)]
 
 func _dump_res_brief(r: Resource) -> String:
@@ -1305,7 +1327,8 @@ def _run_gold_case(
     gold_b_dir = run_root / f"c_{idx}_b"
     seed_dir = run_root / f"c_{idx}_seed"
     try:
-        gold_timeout = float(case.get("timeout_s", 120.0))
+        default_gold_timeout = 240.0 if case["mode"] == "movie_vk" else 120.0
+        gold_timeout = float(case.get("timeout_s", default_gold_timeout))
         seed_files: dict[str, Path] = {}
         seed_gen = case.get("seed_gold")
         if seed_gen and _is_elf(gold_bin):
@@ -1689,7 +1712,7 @@ def run_all_cases(
     specs.sort(key=lambda sp: sp.idx)
 
     # Zero silent gold-case dropping: any ungradable/unstable required case invalidates the run.
-    ungradable = [r["id"] for r in results if r.get("reason") not in (None, "excluded")]
+    ungradable = [(r["id"], r.get("reason")) for r in results if r.get("reason") not in (None, "excluded")]
     if ungradable:
         for sp in specs:
             shutil.rmtree(sp.a_dir, ignore_errors=True)
