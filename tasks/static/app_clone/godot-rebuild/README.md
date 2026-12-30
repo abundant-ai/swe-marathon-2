@@ -381,3 +381,40 @@ Highest unresolved severity: 🟡 YELLOW / MEDIUM (rewritten source copies from 
     (`raw_score = 0.0448`), `#115` `perplexity-orchestrator/anthropic/claude-opus-5-5` cancelled
     after repeated `429` provider token rate limits, and `#112` hosted QA confirmed **0 verifier,
     security, fairness, or spec defects** (only the structural upstream-Godot oracle check).
+
+### 2026-12-30
+
+- **`task-verify` hardening (Rounds 1–12 on Modal `amd64`, zero local Docker):**
+  - Expanded the CUA editor suite from 10 to **15 randomized sessions** (`11_new_project_first_scene`,
+    `12_instance_scene_attach_script`, `13_filesystem_rename_and_signals`, `14_export_preset_pck`,
+    `15_import_dock_reimport`), plus Delete/Undo/Redo and all three dirty-close branches (`Cancel`,
+    `Don't Save`, `Save & Close`) in `03_add_node_undo`.
+  - Upgraded `tests/cua/inspect.py` to isolate all ground-truth checks under UID 10006 (`stockprobe`
+    in private user/net/mount namespaces): exact `config_version=5` and effective `ProjectSettings`
+    readback, separate `OVERRIDE_SHA256_*` fingerprinting, startup `AudioServer` and canonicalized
+    bus-layout checks, live `AnimationPlayer` seek sampling, structural vs script-binding/syntax
+    loadability split (`SCENE_LOADABLE_*` vs `SCENE_SCRIPTS_VALID_*`), static
+    `.godot/global_script_class_cache.cfg` generation with Unicode identifiers, `CanvasItem`
+    drawability (`vlayer`, `clipc`, `falpha`, `vchars`) and `MeshInstance3D` `layers` +
+    `get_active_material(0)` precedence, synchronous non-one-shot non-refcounted signal flags and
+    zero-arg `_init`/callback verification, contiguous 0-based `String`/`StringName` export presets,
+    in-viewport `.pck` startup scene checks with strict column-1 `SCORE=` matching, and source-remap
+    `.import` loading with per-mip-level decoded pixel checks. Enabled `--unmeasured exclude
+    --max-unmeasured-weight 0.2` in `tests/cua/cua_stage.sh`.
+  - Hardened deterministic grading in `tests/verifier/compare.py`, `tests/verifier/grade.py`, and
+    `tests/data/cases/cases.json`: header-agnostic DDS container/pixel validation, strict GLB JSON
+    chunk UTF-8/space-padding/chunk-order validation, triangle-corner-expanded mesh/UV/normal
+    invariants (accepting equivalent unindexed triangle lists while catching mirrored UVs),
+    `full_scene.glb` semantic validation (camera, lights, albedo texture, animation), pixel
+    verification across all image codecs, sidecar-role-based import product keys with `.import` URI
+    normalization (rejecting dangling/unreferenced cache outputs), multiline TRES array whitespace
+    normalization outside quotes, `fmt ` before `data` enforcement in `validate_wav`, PNG trailing
+    bytes after `IEND` rejection, key-order-independent `ECFG` `project.binary` comparison in
+    `compare_pck`, and generic stored-property dumps for binary scene/resource bundles (`BoxShape3D`,
+    etc.).
+  - Verified **556/556** deterministic cases stock-vs-stock (`score = 1.0`, `0/658` unstable
+    components, including `render_vulkan/forward_plus_fog_decal_particles_env`), **48/48** pytest
+    unit/regression tests, `0` Ruff errors, `15/15` CUA rubric lint, and 100% pass across all live
+    stock Godot `4.8-stable` Modal probes. Note: `cua-v0.1.3`'s `select_shots_for_criterion` has an
+    upstream budget-edge bug when `len(all_existing)` is near `max_shots` (14–16 generic frames);
+    outside this task directory (`tests/Dockerfile` pins `cua-v0.1.3`).

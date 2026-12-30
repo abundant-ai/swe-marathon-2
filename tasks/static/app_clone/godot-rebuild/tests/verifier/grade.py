@@ -78,70 +78,74 @@ func _dump_mesh(m: Mesh) -> String:
 		var uvs = arrs[Mesh.ARRAY_TEX_UV] if arrs.size() > Mesh.ARRAY_TEX_UV and arrs[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
 		var has_n = norms.size() > 0
 		var has_uv = uvs.size() > 0
+		var use_idx = icnt >= 3
+		var tri_cnt = (icnt / 3) if use_idx else (vcnt / 3)
+		var corner_cnt = tri_cnt * 3
 		var vn_s = "vn=none"
-		if has_n:
+		if has_n and corner_cnt > 0:
 			var nabs := Vector3.ZERO
 			var nvec := Vector3.ZERO
-			for nv in norms:
-				nabs += Vector3(absf(nv.x), absf(nv.y), absf(nv.z))
-				nvec += nv
-			vn_s = "vn=%d:%s:%s" % [norms.size(), str((nabs / float(norms.size())).snapped(Vector3(0.02, 0.02, 0.02))), str((nvec / float(norms.size())).snapped(Vector3(0.02, 0.02, 0.02)))]
+			var nc := 0
+			for ci in range(corner_cnt):
+				var vi = idxs[ci] if use_idx else ci
+				if vi >= 0 and vi < norms.size():
+					var nv: Vector3 = norms[vi]
+					nabs += Vector3(absf(nv.x), absf(nv.y), absf(nv.z))
+					nvec += nv
+					nc += 1
+			if nc > 0:
+				vn_s = "vn=%s:%s" % [str((nabs / float(nc)).snapped(Vector3(0.02, 0.02, 0.02))), str((nvec / float(nc)).snapped(Vector3(0.02, 0.02, 0.02)))]
 		var uv_s = "uv=none"
-		if has_uv:
+		if has_uv and corner_cnt > 0:
 			var umin := Vector2(1e9, 1e9)
 			var umax := Vector2(-1e9, -1e9)
 			var usum := Vector2.ZERO
-			for u in uvs:
-				umin.x = minf(umin.x, u.x); umin.y = minf(umin.y, u.y)
-				umax.x = maxf(umax.x, u.x); umax.y = maxf(umax.y, u.y)
-				usum += u
 			var vcent := Vector3.ZERO
-			if vcnt > 0:
-				for v in verts:
-					vcent += v
-				vcent /= float(vcnt)
-			var uv_area := 0.0
-			var ux_mom := Vector3.ZERO
-			var uy_mom := Vector3.ZERO
-			var un_mom := Vector3.ZERO
-			var pair_n = mini(vcnt, uvs.size())
-			if pair_n > 0:
-				for k in range(pair_n):
-					var dv: Vector3 = verts[k] - vcent
-					var uk: Vector2 = uvs[k]
-					ux_mom += dv * uk.x
-					uy_mom += dv * uk.y
-					if k < norms.size():
-						un_mom += dv.cross(norms[k]) * uk.x
-				ux_mom /= float(pair_n)
-				uy_mom /= float(pair_n)
-				un_mom /= float(pair_n)
-			if icnt >= 3 and uvs.size() >= vcnt:
-				for t in range(0, icnt - 2, 3):
-					var uv0: Vector2 = uvs[idxs[t]]
-					var uv1: Vector2 = uvs[idxs[t + 1]]
-					var uv2: Vector2 = uvs[idxs[t + 2]]
-					var d1: Vector2 = uv1 - uv0
-					var d2: Vector2 = uv2 - uv0
-					uv_area += 0.5 * (d1.x * d2.y - d1.y * d2.x)
-			elif pair_n >= 3:
-				for t in range(0, pair_n - 2, 3):
-					var uv0: Vector2 = uvs[t]
-					var uv1: Vector2 = uvs[t + 1]
-					var uv2: Vector2 = uvs[t + 2]
-					var d1: Vector2 = uv1 - uv0
-					var d2: Vector2 = uv2 - uv0
-					uv_area += 0.5 * (d1.x * d2.y - d1.y * d2.x)
-			uv_s = "uv=%d:%s..%s:%s:a=%.3f:ux=%s:uy=%s:un=%s" % [
-				uvs.size(),
-				str(umin.snapped(Vector2(0.02, 0.02))),
-				str(umax.snapped(Vector2(0.02, 0.02))),
-				str((usum / float(uvs.size())).snapped(Vector2(0.02, 0.02))),
-				uv_area,
-				str(ux_mom.snapped(Vector3(0.02, 0.02, 0.02))),
-				str(uy_mom.snapped(Vector3(0.02, 0.02, 0.02))),
-				str(un_mom.snapped(Vector3(0.02, 0.02, 0.02))),
-			]
+			var valid_c := 0
+			for ci in range(corner_cnt):
+				var vi = idxs[ci] if use_idx else ci
+				if vi >= 0 and vi < vcnt and vi < uvs.size():
+					var u: Vector2 = uvs[vi]
+					umin.x = minf(umin.x, u.x); umin.y = minf(umin.y, u.y)
+					umax.x = maxf(umax.x, u.x); umax.y = maxf(umax.y, u.y)
+					usum += u
+					vcent += verts[vi]
+					valid_c += 1
+			if valid_c > 0:
+				vcent /= float(valid_c)
+				var ux_mom := Vector3.ZERO
+				var uy_mom := Vector3.ZERO
+				var un_mom := Vector3.ZERO
+				for ci in range(corner_cnt):
+					var vi = idxs[ci] if use_idx else ci
+					if vi >= 0 and vi < vcnt and vi < uvs.size():
+						var dv: Vector3 = verts[vi] - vcent
+						var uk: Vector2 = uvs[vi]
+						ux_mom += dv * uk.x
+						uy_mom += dv * uk.y
+						if vi < norms.size():
+							un_mom += dv.cross(norms[vi]) * uk.x
+				ux_mom /= float(valid_c)
+				uy_mom /= float(valid_c)
+				un_mom /= float(valid_c)
+				var uv_area := 0.0
+				for t in range(0, corner_cnt - 2, 3):
+					var i0 = idxs[t] if use_idx else t
+					var i1 = idxs[t + 1] if use_idx else (t + 1)
+					var i2 = idxs[t + 2] if use_idx else (t + 2)
+					if i0 < uvs.size() and i1 < uvs.size() and i2 < uvs.size():
+						var d1: Vector2 = uvs[i1] - uvs[i0]
+						var d2: Vector2 = uvs[i2] - uvs[i0]
+						uv_area += 0.5 * (d1.x * d2.y - d1.y * d2.x)
+				uv_s = "uv=%s..%s:%s:a=%.3f:ux=%s:uy=%s:un=%s" % [
+					str(umin.snapped(Vector2(0.02, 0.02))),
+					str(umax.snapped(Vector2(0.02, 0.02))),
+					str((usum / float(valid_c)).snapped(Vector2(0.02, 0.02))),
+					uv_area,
+					str(ux_mom.snapped(Vector3(0.02, 0.02, 0.02))),
+					str(uy_mom.snapped(Vector3(0.02, 0.02, 0.02))),
+					str(un_mom.snapped(Vector3(0.02, 0.02, 0.02))),
+				]
 		var smat = m.surface_get_material(i)
 		var mat_s = "mat=(1.00,1.00,1.00,1.00,r=1.00,m=0.00,atex=null)"
 		if smat is BaseMaterial3D:
@@ -150,7 +154,7 @@ func _dump_mesh(m: Mesh) -> String:
 			mat_s = "mat=(%.2f,%.2f,%.2f,%.2f,r=%.2f,m=%.2f,atex=%s)" % [ac.r, ac.g, ac.b, ac.a, smat.roughness, smat.metallic, atex_s]
 		elif smat != null:
 			mat_s = "mat=%s" % smat.get_class()
-		sinfo.append("%d:%d:vol=%.3f:n=%s:%s:%s:%s" % [vcnt, icnt, svol, str(nsum.snapped(Vector3(0.01, 0.01, 0.01))), vn_s, uv_s, mat_s])
+		sinfo.append("tris=%d:vol=%.3f:n=%s:%s:%s:%s" % [tri_cnt, svol, str(nsum.snapped(Vector3(0.01, 0.01, 0.01))), vn_s, uv_s, mat_s])
 	return "%s aabb=%s|%s surfs=%d(%s)" % [
 		m.get_class(),
 		str(aabb.position.snapped(Vector3(0.01, 0.01, 0.01))),
@@ -268,7 +272,57 @@ func _dump_res_brief(r: Resource) -> String:
 		return _dump_anim(r)
 	if r is Texture2D:
 		return _dump_tex(r)
-	return r.get_class()
+	return _dump_generic_res(r, 0)
+
+func _fmt_prop_val(v: Variant, depth: int) -> String:
+	if v == null:
+		return "null"
+	if v is float:
+		return "%.3f" % v
+	if v is Vector2:
+		return str(v.snapped(Vector2(0.001, 0.001)))
+	if v is Vector3:
+		return str(v.snapped(Vector3(0.001, 0.001, 0.001)))
+	if v is Color:
+		return "(%.3f,%.3f,%.3f,%.3f)" % [v.r, v.g, v.b, v.a]
+	if v is Resource:
+		if depth >= 2:
+			return v.get_class()
+		return _dump_res_brief(v)
+	if v is Array:
+		var out: Array[String] = []
+		for i in range(mini(v.size(), 16)):
+			out.append(_fmt_prop_val(v[i], depth + 1))
+		return "[%s](n=%d)" % [",".join(out), v.size()]
+	if v is PackedFloat32Array or v is PackedInt32Array or v is PackedVector2Array or v is PackedVector3Array or v is PackedColorArray:
+		var out: Array[String] = []
+		for i in range(mini(v.size(), 16)):
+			out.append(_fmt_prop_val(v[i], depth + 1))
+		return "P[%s](n=%d)" % [",".join(out), v.size()]
+	if v is PackedByteArray:
+		var hc = HashingContext.new()
+		hc.start(HashingContext.HASH_SHA256)
+		hc.update(v)
+		return "Bytes(%d:%s)" % [v.size(), hc.finish().hex_encode().substr(0, 12)]
+	return str(v).substr(0, 64)
+
+func _dump_generic_res(r: Resource, depth: int) -> String:
+	var pnames: Array[String] = []
+	for prop in r.get_property_list():
+		var usage = int(prop.get("usage", 0))
+		if (usage & PROPERTY_USAGE_STORAGE) == 0:
+			continue
+		var pn = str(prop.get("name", ""))
+		if pn == "" or pn == "script" or pn.begins_with("resource_") or pn.begins_with("metadata/"):
+			continue
+		pnames.append(pn)
+	pnames.sort()
+	var kv: Array[String] = []
+	for pn in pnames:
+		kv.append("%s=%s" % [pn, _fmt_prop_val(r.get(pn), depth + 1)])
+	if kv.is_empty():
+		return r.get_class()
+	return "%s(%s)" % [r.get_class(), ",".join(kv)]
 
 func _dump_node(n: Node, depth: int) -> void:
 	var pad = "  ".repeat(depth)

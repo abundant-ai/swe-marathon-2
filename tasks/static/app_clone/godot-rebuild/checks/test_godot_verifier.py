@@ -782,14 +782,22 @@ def test_aud_extra_movie_frames_in_place_edits_and_user_outputs(monkeypatch: pyt
     monkeypatch.setattr(grade, "_stop_xvfb", lambda *_a: None)
 
     # 1. Extra movie frame must reduce score below 1.0
+    import zlib as _z
+
+    def _pchunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", _z.crc32(tag + data) & 0xFFFFFFFF)
+
+    valid_png_p = tmp_path / "valid_1x1.png"
+    valid_png_p.write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + _pchunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
+        + _pchunk(b"IDAT", _z.compress(b"\x00\xff\x00\x00\xff"))
+        + _pchunk(b"IEND", b"")
+    )
     g_mov = tmp_path / "g_mov.sh"
     s_mov = tmp_path / "s_mov.sh"
-    g_mov.write_text("#!/bin/sh\nprintf '\\211PNG\\r\\n\\032\\nIEND' > frame00000000.png\n")
-    s_mov.write_text(
-        "#!/bin/sh\n"
-        "printf '\\211PNG\\r\\n\\032\\nIEND' > frame00000000.png\n"
-        "printf '\\211PNG\\r\\n\\032\\nIEND' > frame00000001.png\n"
-    )
+    g_mov.write_text(f"#!/bin/sh\ncp '{valid_png_p}' frame00000000.png\n")
+    s_mov.write_text(f"#!/bin/sh\ncp '{valid_png_p}' frame00000000.png\ncp '{valid_png_p}' frame00000001.png\n")
     g_mov.chmod(0o755)
     s_mov.chmod(0o755)
     mov_case = {"id": "r/mov", "family": "render_2d", "mode": "movie_gl", "files": {}, "args": []}
@@ -1940,3 +1948,57 @@ def test_round10_aud_and_cua_regressions(
     assert len(long_scr) < 220 and "clipc=1" in long_scr and "vchars=0/0" in long_scr
     flr_fmt = mod._format_stock_node({"name": "Floor", "type": "MeshInstance3D", "parent": ".", "layers": 1, "has_mesh": True, "psize": [8.0, 8.0]})
     assert "layers=1" in flr_fmt and "psize=(8,8)" in flr_fmt
+
+    # 6. Round-12 regressions: WAV data-before-fmt, PNG trailing bytes after IEND, PCK reordered project.binary, flags=10 refcount signal
+    pcm = b"\x01\x00\x02\x00"
+    fmt_chunk = b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 44100, 88200, 2, 16)
+    data_chunk = b"data" + struct.pack("<I", len(pcm)) + pcm
+    wav_ok = b"RIFF" + struct.pack("<I", 4 + len(fmt_chunk) + len(data_chunk)) + b"WAVE" + fmt_chunk + data_chunk
+    wav_reord = b"RIFF" + struct.pack("<I", 4 + len(fmt_chunk) + len(data_chunk)) + b"WAVE" + data_chunk + fmt_chunk
+    assert compare.validate_wav(wav_ok) is not None
+    assert compare.validate_wav(wav_reord) is None
+
+    # PNG with trailing bytes after IEND rejected
+    import zlib as _zlib
+
+    def _png_chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", _zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    png_ok = b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)) + _png_chunk(b"IDAT", _zlib.compress(b"\x00\xff\x00\x00\xff")) + _png_chunk(b"IEND", b"")
+    p_png1, p_png2 = tmp_path / "p1.png", tmp_path / "p2.png"
+    p_png1.write_bytes(png_ok)
+    p_png2.write_bytes(png_ok + b"junk")
+    assert compare._validate_png_container(p_png1)
+    assert not compare._validate_png_container(p_png2)
+    assert not compare.compare_png(p_png1, p_png2)
+
+    # PCK reordered project.binary matches; changed value or duplicate key fails
+    def _make_ecfg(items: list[tuple[bytes, bytes]]) -> bytes:
+        body = b"".join(struct.pack("<I", len(k)) + k + struct.pack("<I", len(v)) + v for k, v in items)
+        return b"ECFG" + struct.pack("<I", len(items)) + body
+
+    def _make_pck_single(fname: bytes, data: bytes) -> bytes:
+        fbase = 96
+        doff = fbase + len(data)
+        h = b"GDPC" + struct.pack("<4IIQQ", 3, 4, 8, 0, 0, fbase, doff) + b"\x00" * 56
+        nb = fname + b"\x00"
+        d = struct.pack("<II", 1, len(nb)) + nb + struct.pack("<QQ", 0, len(data)) + hashlib.md5(data).digest() + struct.pack("<I", 0)
+        return h + data + d
+
+    ec1 = _make_ecfg([(b"application/config/name", b"AAA"), (b"application/run/main_scene", b"BBB")])
+    ec2 = _make_ecfg([(b"application/run/main_scene", b"BBB"), (b"application/config/name", b"AAA")])
+    ec_bad = _make_ecfg([(b"application/config/name", b"AAA"), (b"application/config/name", b"AAA")])
+    pck1, pck2, pck_bad = tmp_path / "e1.pck", tmp_path / "e2.pck", tmp_path / "eb.pck"
+    pck1.write_bytes(_make_pck_single(b"res://project.binary", ec1))
+    pck2.write_bytes(_make_pck_single(b"res://project.binary", ec2))
+    pck_bad.write_bytes(_make_pck_single(b"res://project.binary", ec_bad))
+    assert compare.compare_pck(pck1, pck2)
+    assert not compare.validate_pck_file(pck_bad)
+
+    # Signal flags=10 (CONNECT_REFERENCE_COUNTED) rejected
+    s_refcnt = s_oneshot.replace("flags=6", "flags=10")
+    (sub_root / "demo_2d/main.tscn").write_text(s_refcnt)
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_2d/main.tscn"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "SIGNAL_CONN_OK_SUB: False" in o

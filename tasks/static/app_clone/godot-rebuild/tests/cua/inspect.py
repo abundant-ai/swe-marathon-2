@@ -605,14 +605,22 @@ func _init() -> void:
 	var scr = ResourceLoader.load(script_path, "Script", ResourceLoader.CACHE_MODE_IGNORE)
 	var ok = false
 	if scr is Script and scr.can_instantiate():
+		var base_t = scr.get_instance_base_type()
+		var base_ok = (base_t == "Node2D" or ClassDB.is_parent_class("Node2D", base_t))
+		var init_ok = true
+		var method_ok = false
 		for m in scr.get_script_method_list():
-			if str(m.get("name", "")) == method_name:
-				var margs = m.get("args", [])
-				var mdefs = m.get("default_args", [])
-				var min_req = margs.size() - mdefs.size()
+			var mname = str(m.get("name", ""))
+			var margs = m.get("args", [])
+			var mdefs = m.get("default_args", [])
+			var min_req = margs.size() - mdefs.size()
+			if mname == "_init":
+				if min_req > 0:
+					init_ok = false
+			elif mname == method_name:
 				if min_req <= 0:
-					ok = true
-				break
+					method_ok = true
+		ok = base_ok and init_ok and method_ok
 	print("SIG_CALLABLE:" + ("true" if ok else "false"))
 	quit(0)
 '''
@@ -2001,7 +2009,7 @@ def _evaluate_signal_conn_ok(
             and c.get("method") == "_on_box_mouse_entered"
             and c.get("binds_count", 0) == 0
             and c.get("unbinds", 0) == 0
-            and (flags_int & 5) == 0  # Reject CONNECT_DEFERRED (0x1) and CONNECT_ONE_SHOT (0x4)
+            and (flags_int & 0x1D) == 0  # Reject DEFERRED (1), ONE_SHOT (4), REFERENCE_COUNTED (8), APPEND_SOURCE (16)
         ):
             if not root_script_res or not proj_name:
                 return False

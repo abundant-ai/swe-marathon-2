@@ -519,7 +519,7 @@ def validate_wav(data: bytes) -> tuple[int, int, int, bytes] | None:
                 return None
             fmt_info = (nch, bits // 8, sample_rate, block_align)
         elif cid == b"data":
-            if pcm_data is not None:
+            if fmt_info is None or pcm_data is not None:
                 return None
             pcm_data = payload
     if fmt_info is None or pcm_data is None:
@@ -568,8 +568,37 @@ def compare_wav(gold_path: Path, sub_path: Path, *, max_rms_err: float = 0.015) 
     return rms <= max_rms_err
 
 
+def _validate_png_container(path: Path) -> bool:
+    """Validate PNG signature and chunk framing, ensuring IHDR is first and IEND terminates the file."""
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return False
+    if len(raw) < 33 or raw[:8] != b"\x89PNG\r\n\x1a\n":
+        return False
+    off = 8
+    first = True
+    while off < len(raw):
+        if off + 12 > len(raw):
+            return False
+        clen = struct.unpack_from(">I", raw, off)[0]
+        ctype = raw[off + 4 : off + 8]
+        off += 8
+        if off + clen + 4 > len(raw):
+            return False
+        if first and ctype != b"IHDR":
+            return False
+        first = False
+        off += clen + 4
+        if ctype == b"IEND":
+            return off == len(raw)
+    return False
+
+
 def compare_png(gold_path: Path, sub_path: Path, *, max_bad_frac: float = 0.002, fuzz_pct: int = 2) -> bool:
     """Compare two PNGs of identical size using ImageMagick as uid 10002 with clean env and netns isolation."""
+    if not _validate_png_container(gold_path) or not _validate_png_container(sub_path):
+        return False
     try:
         if gold_path.read_bytes() == sub_path.read_bytes():
             return True
@@ -617,6 +646,45 @@ def compare_png(gold_path: Path, sub_path: Path, *, max_bad_frac: float = 0.002,
         return False
     finally:
         shutil.rmtree(stage, ignore_errors=True)
+
+
+def _canonical_project_binary_hash(payload: bytes) -> str | None:
+    """Parse a Godot ECFG project.binary payload and return a key-order-independent SHA-256 hash."""
+    if len(payload) < 8 or payload[:4] != b"ECFG":
+        return None
+    count = struct.unpack_from("<I", payload, 4)[0]
+    off = 8
+    records: list[tuple[bytes, bytes]] = []
+    seen_keys: set[bytes] = set()
+    for _ in range(count):
+        if off + 4 > len(payload):
+            return None
+        klen = struct.unpack_from("<I", payload, off)[0]
+        off += 4
+        if klen > 65536 or off + klen + 4 > len(payload):
+            return None
+        key_b = payload[off : off + klen]
+        off += klen
+        vlen = struct.unpack_from("<I", payload, off)[0]
+        off += 4
+        if off + vlen > len(payload):
+            return None
+        val_b = payload[off : off + vlen]
+        off += vlen
+        if key_b in seen_keys:
+            return None
+        seen_keys.add(key_b)
+        records.append((key_b, val_b))
+    if off != len(payload):
+        return None
+    records.sort(key=lambda kv: kv[0])
+    h = hashlib.sha256()
+    h.update(b"ECFG_CANON\x00")
+    for kb, vb in records:
+        h.update(struct.pack("<II", len(kb), len(vb)))
+        h.update(kb)
+        h.update(vb)
+    return h.hexdigest()
 
 
 def _parse_pck_bytes(b: bytes) -> tuple[int, dict[str, tuple[int, int, str]]] | None:
@@ -670,7 +738,14 @@ def _parse_pck_bytes(b: bytes) -> tuple[int, dict[str, tuple[int, int, str]]] | 
         payload = b[start:end]
         if hashlib.md5(payload).digest() != md5_stored:
             return None
-        entries[name] = (fsize, eflags, hashlib.sha256(payload).hexdigest())
+        norm_name = name.removeprefix("res://")
+        if norm_name == "project.binary":
+            canon_h = _canonical_project_binary_hash(payload)
+            if canon_h is None:
+                return None
+            entries[name] = (fsize, eflags, f"ecfg:{canon_h}")
+        else:
+            entries[name] = (fsize, eflags, hashlib.sha256(payload).hexdigest())
     return pack_flags & 0x5, entries
 
 

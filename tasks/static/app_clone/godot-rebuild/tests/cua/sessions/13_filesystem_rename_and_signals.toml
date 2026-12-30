@@ -11,11 +11,13 @@ FileSystem dock updates dependent references in `main.tscn`, and connecting `Box
 signal to `Main` via the Signals dock persists both the scene connection and a callable callback.
 
 This criterion evaluates two complete, independent halves:
-- **FileSystem Rename half:** in the FileSystem dock, right-clicking `main.gd` -> `Rename...` and
-  renaming it to `{P:renamed_script}.gd` (committing with Enter, saving `main.tscn` if dirty) moves
-  the file so `/cua/bin/inspect demo_2d/main.gd` explicitly reports `FILE_EXISTS_SUB: False` (old path
-  gone — do NOT accept generic `SUB_ERROR` if `FILE_EXISTS_SUB: True`), creates valid
-  `demo_2d/{P:renamed_script}.gd` (`FILE_EXISTS_SUB: True`, `SCRIPT_SYNTAX_OK_SUB: True`, and
+- **FileSystem Rename half:** first record `orig_script_sha = RAW_SHA256_SUB` from initial
+  `/cua/bin/inspect demo_2d/main.gd` before renaming; then in the FileSystem dock, right-clicking
+  `main.gd` -> `Rename...` and renaming it to `{P:renamed_script}.gd` (committing with Enter, saving
+  `main.tscn` if dirty) moves the file so `/cua/bin/inspect demo_2d/main.gd` explicitly reports
+  `FILE_EXISTS_SUB: False` (old path gone — do NOT accept generic `SUB_ERROR` if `FILE_EXISTS_SUB: True`),
+  creates valid `demo_2d/{P:renamed_script}.gd` preserving the original script content
+  (`FILE_EXISTS_SUB: True`, `RAW_SHA256_SUB == orig_script_sha`, `SCRIPT_SYNTAX_OK_SUB: True`, and
   `GD_CONSTS_SUB: ['SCORE_VALUE={P:init_score}']`), AND immediately updates `Main`'s script reference
   in `demo_2d/main.tscn` BEFORE any signal connect (verified via post-rename
   `/cua/bin/inspect demo_2d/main.tscn` reporting `SCENE_LOADABLE_SUB: True`, exact-path `Main` in
@@ -43,11 +45,12 @@ This criterion evaluates two complete, independent halves:
   and after `/cua/bin/stop-all` and relaunching `demo_2d`, the signal connection icon persists on `Box`.
 
 Steps (capture named, criterion-tagged screenshots so all required checkpoints survive judge sampling):
-launch both on `demo_2d` and wait for `main.tscn` to settle; right-click `main.gd` in FileSystem ->
-`Rename...` -> `{P:renamed_script}.gd` + Enter (save scene if dirty; named screenshot `cua13_renamed_fs`);
-run post-rename `/cua/bin/inspect demo_2d/main.gd` (confirming `FILE_EXISTS_SUB: False`),
-`/cua/bin/inspect demo_2d/{P:renamed_script}.gd`, and `/cua/bin/inspect demo_2d/main.tscn`; run
-rename-only `/cua/bin/stop-all`, relaunch both on `demo_2d`, wait for `main.tscn` to restore, and
+launch both on `demo_2d` and wait for `main.tscn` to settle; run initial `/cua/bin/inspect demo_2d/main.gd`
+(recording `orig_script_sha = RAW_SHA256_SUB`); right-click `main.gd` in FileSystem -> `Rename...` ->
+`{P:renamed_script}.gd` + Enter (save scene if dirty; named screenshot `cua13_renamed_fs`); run
+post-rename `/cua/bin/inspect demo_2d/main.gd` (confirming `FILE_EXISTS_SUB: False`),
+`/cua/bin/inspect demo_2d/{P:renamed_script}.gd` (confirming `RAW_SHA256_SUB == orig_script_sha`), and
+`/cua/bin/inspect demo_2d/main.tscn`; run rename-only `/cua/bin/stop-all`, relaunch both on `demo_2d`, wait for `main.tscn` to restore, and
 capture named screenshot `cua13_rename_reopened` confirming `{P:renamed_script}.gd` in FileSystem and
 `Main`'s script badge BEFORE any signal connect (recording `pre_connect_sha` from `main.tscn`); NEXT
 select `Box`, open `Node` / `Signals`, connect `mouse_entered` to `Main` (`_on_box_mouse_entered`;
