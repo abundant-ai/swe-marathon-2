@@ -20,12 +20,13 @@ This criterion evaluates two complete, independent halves:
   as `Title` in the 2D viewport, and (c) post-save `/cua/bin/inspect demo_2d/main.tscn` reports
   `SCENE_LOADABLE_SUB: True`, `EXACT_TO_SEED_SUB: False`, and exact-path `Box/{P:dup_name}` in bounded
   `TARGET_NODES_SUB` showing `{P:dup_name}:Label` with `parent=Box`, drawable (`vis=true`, `vlayer=1`,
-  opaque effective `alpha=1` and resolved font `falpha=1` — catching transparent font/LabelSettings
-  overrides, NOT `clipped=true`, `text='{P:title_text}'`), exact unrounded `gpos=(40,140)` (no
-  `top_level=true` drift), exact `off=(0,100,200,130)`, exact post-layout settled `eff_size=(200,30)`,
-  `scale=(1,1)`, `rsize=(200,30)`, `cbasis=IDENTITY`, and `anchors=(0,0,0,0)` (judged by this
-  bounded exact-path predicate, NOT whole-file `MATCH`; retry reference if reference missed save rather
-  than penalizing submission).
+  `clipc=0`, opaque effective `alpha=1` and resolved font `falpha=1` — catching transparent font/LabelSettings
+  overrides, NOT `clipped=true`, `text='{P:title_text}'`, `vchars=all` — catching `visible_characters=0`
+  or truncated `visible_ratio`), exact unrounded `gpos=(40,140)` (no `top_level=true` drift), exact
+  `off=(0,100,200,130)`, exact post-layout settled `eff_size=(200,30)`, `scale=(1,1)`,
+  `rsize=(200,30)`, `cbasis=IDENTITY`, and `anchors=(0,0,0,0)` (judged by this bounded exact-path
+  predicate, NOT whole-file `MATCH`; retry reference if reference missed save rather than penalizing
+  submission).
 - **Class Help half:** pressing `F1`, searching `{P:help_class}`, waiting for the exact match and
   clicking `Open` displays the `{P:help_class}` class reference with three separate visible overview
   captures matching the reference: (1) top-level class `Description` prose, (2) the visible top rows

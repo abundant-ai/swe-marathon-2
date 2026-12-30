@@ -1913,3 +1913,30 @@ def test_round10_aud_and_cua_regressions(
     mod.main()
     o = capsys.readouterr().out
     assert "EXPORT_LINUX_PRESET_REF: False" in o and "EXPORT_LINUX_PRESET_SUB: False" in o
+
+    # 5. Round-11 regressions: deferred signal flags=3, Unicode class_name/extends, gapped presets [0]+[2], StringName presets, bounded script path, clipc/vchars/layers/psize
+    s_deferred = s_oneshot.replace("flags=6", "flags=3")
+    (sub_root / "demo_2d/main.tscn").write_text(s_deferred)
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_2d/main.tscn"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "SIGNAL_CONN_OK_SUB: False" in o
+
+    assert mod._extract_gd_base("class_name Étiquette extends Label\n") == "Label"
+    uproj = tmp_path / "uproj"
+    uproj.mkdir()
+    (uproj / "et.gd").write_text("class_name Étiquette\nextends RefCounted\n", encoding="utf-8")
+    mod._write_global_class_cache(uproj)
+    assert '&"Étiquette"' in (uproj / ".godot/global_script_class_cache.cfg").read_text(encoding="utf-8")
+
+    (ref_root / "demo_2d/export_presets.cfg").write_text('[preset.0]\nname=&"Linux"\nplatform=&"Linux"\n')
+    (sub_root / "demo_2d/export_presets.cfg").write_text('[preset.0]\nname="Linux"\nplatform="Linux"\n[preset.2]\nname="Linux 2"\nplatform="Linux"\n')
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_2d/export_presets.cfg"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "EXPORT_LINUX_PRESET_REF: True" in o and "EXPORT_LINUX_PRESET_SUB: False" in o
+
+    long_scr = mod._format_stock_node({"name": "Alt", "type": "Label", "parent": ".", "script": "res://" + "a" * 1500 + ".gd", "clipc": 1, "text": "Hi", "vchars": 0, "vratio": 0.0})
+    assert len(long_scr) < 220 and "clipc=1" in long_scr and "vchars=0/0" in long_scr
+    flr_fmt = mod._format_stock_node({"name": "Floor", "type": "MeshInstance3D", "parent": ".", "layers": 1, "has_mesh": True, "psize": [8.0, 8.0]})
+    assert "layers=1" in flr_fmt and "psize=(8,8)" in flr_fmt

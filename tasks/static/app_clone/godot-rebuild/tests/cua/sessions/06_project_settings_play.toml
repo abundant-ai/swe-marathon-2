@@ -16,22 +16,24 @@ This criterion evaluates two complete, independent halves:
   and `Application > Run` (`Main Scene`) settings matching the reference, and changing
   `application/config/name` to `{P:project_name}`, committing with Enter, and closing persists an
   engine-valid project with exact integer `config_version=5` and no `override.cfg`, `project.binary`,
-  or feature-tag overrides (`PROJECT_CONFIG_VALID_SUB: True`, `OVERRIDE_CFG_SUB: False`),
-  `PROJECT_NAME_SUB: {P:project_name}`, `MAIN_SCENE_RESOLVED_SUB: res://main.tscn`, and
-  `MAIN_SCENE_LOADABLE_SUB: True` in `/cua/bin/inspect demo_2d/project.godot` (record `RAW_SHA256_SUB`
-  and `OVERRIDE_CFG_SUB` here as the pre-play baseline).
+  or feature-tag overrides on the scored application settings (`application/config/name.*` or
+  `application/run/main_scene.*`, unrelated seed renderer overrides excepted) (`PROJECT_CONFIG_VALID_SUB: True`,
+  `OVERRIDE_CFG_SUB: False`), `PROJECT_NAME_SUB: {P:project_name}`,
+  `MAIN_SCENE_RESOLVED_SUB: res://main.tscn`, and `MAIN_SCENE_LOADABLE_SUB: True` in
+  `/cua/bin/inspect demo_2d/project.godot` (record `RAW_SHA256_SUB` and `OVERRIDE_SHA256_SUB` here as
+  the pre-play baseline).
 - **Play half:** with `alt_scene.tscn` opened from FileSystem as the active scene tab, pressing `F6`
   (Play Current Scene — verify the `F6` key event in the timeline, not FileSystem > Play Scene)
   launches `alt_scene.tscn` (either embedded or standalone window is acceptable) rendering the blue
   `AltBanner` rectangle and `ALT-{P:title_text}` label; then stopping that game and pressing `F5`
   (Play Project) with `alt_scene.tscn` STILL the active tab launches `main.tscn` rendering the original
   red-orange `Box` matching the reference and `{P:title_text}` (proving `F6` vs `F5` are genuinely
-  distinct), while post-run `/cua/bin/inspect demo_2d/project.godot` confirms `RAW_SHA256_SUB` and
-  `OVERRIDE_CFG_SUB` did NOT change from the pre-play baseline (a pre-existing override from Settings is
-  charged ONLY to the Settings half, never double-penalizing Play) with
-  `MAIN_SCENE_RESOLVED_SUB: res://main.tscn` and `MAIN_SCENE_LOADABLE_SUB: True`, AND post-run
-  `/cua/bin/inspect demo_2d/main.tscn` confirms `EXACT_TO_SEED_SUB: True` (proving `main.tscn` was
-  not overwritten or mutated).
+  distinct), while post-run `/cua/bin/inspect demo_2d/project.godot` confirms BOTH `RAW_SHA256_SUB`
+  and `OVERRIDE_SHA256_SUB` did NOT change from the pre-play baseline (any pre-existing `override.cfg`
+  or `config_version` defect from Settings is charged ONLY to Settings, never double-penalizing Play)
+  with effective `MAIN_SCENE_RESOLVED_SUB: res://main.tscn` and `MAIN_SCENE_LOADABLE_SUB: True`, AND
+  post-run `/cua/bin/inspect demo_2d/main.tscn` confirms `EXACT_TO_SEED_SUB: True` (proving `main.tscn`
+  was not overwritten or mutated).
 
 Steps (capture named, criterion-tagged screenshots so all required Settings and gameplay captures
 survive judge sampling): launch both on `demo_2d`; open `Project > Project Settings` (named screenshots

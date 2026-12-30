@@ -18,8 +18,9 @@ This criterion evaluates two complete, independent halves (each attributed to it
   `AltBanner` overlaying the original `Box` above `Title`, and its `ALT-{P:title_text}` label below
   `Title` in the 2D viewport); IMMEDIATELY after instancing (and BEFORE attaching a script or pressing
   `Ctrl+S`), `/cua/bin/inspect demo_2d/main.tscn` MUST report `EXACT_TO_SEED_SUB: True` (proving
-  instancing did not eagerly write `main.tscn`); pressing `Ctrl+S` persists `SCENE_LOADABLE_SUB: True`,
-  `EXACT_TO_SEED_SUB: False`, and exact-path `AltMain` in bounded `TARGET_NODES_SUB` showing
+  instancing did not eagerly write `main.tscn`); pressing `Ctrl+S` persists structural loadability
+  (`SCENE_LOADABLE_SUB: True`, independent of `title.gd` syntax), `EXACT_TO_SEED_SUB: False`, and
+  exact-path `AltMain` in bounded `TARGET_NODES_SUB` showing
   `AltMain:Instance(parent=.,instance=res://alt_scene.tscn,vis=true,...)`; stopping and relaunching
   `demo_2d` (wait until `main.tscn` finishes restoring) restores `AltMain` under `Main` AND renders the
   blue `AltBanner` and `ALT-{P:title_text}` visibly in the 2D viewport.
@@ -29,8 +30,8 @@ This criterion evaluates two complete, independent halves (each attributed to it
   `title.gd` on Create while leaving `main.tscn` dirty until `Ctrl+S`); IMMEDIATELY after Create and
   BEFORE `Ctrl+S`, `/cua/bin/inspect demo_2d/main.tscn` confirms exact-path `Title:Label` (`parent=.`)
   exists in bounded `TARGET_NODES_SUB` with NO `script=` link on disk (while `title.gd` itself may
-  already exist); pressing `Ctrl+S` persists `SCENE_LOADABLE_SUB: True` and `script=res://title.gd` on
-  exact-path `Title:Label` (`parent=.`) in bounded `TARGET_NODES_SUB` of
+  already exist); pressing `Ctrl+S` persists `SCENE_LOADABLE_SUB: True`, `SCENE_SCRIPTS_VALID_SUB: True`,
+  and `script=res://title.gd` on exact-path `Title:Label` (`parent=.`) in bounded `TARGET_NODES_SUB` of
   `/cua/bin/inspect demo_2d/main.tscn`, writes a syntactically valid outer `extends Label` GDScript
   file verified via `/cua/bin/inspect demo_2d/title.gd` reporting BOTH `SCRIPT_SYNTAX_OK_SUB: True`
   (non-executing Godot `--check-only` with project global class cache and dependencies) AND

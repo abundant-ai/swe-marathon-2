@@ -27,8 +27,9 @@ stock `ProjectSettings` main scene resolves to `MAIN_SCENE_RESOLVED_SUB: res://f
 `MAIN_SCENE_LOADABLE_SUB: True`; (3) **Reopen & F5 Remote:** stopping and relaunching both editors on
 `demo_empty` (wait briefly after launcher return for the restored `first_scene.tscn` tab and
 `{P:first_node}` child to finish loading) reopens `first_scene.tscn` with `{P:first_node}` visible in
-the Scene Tree, and closing the `first_scene.tscn` tab then pressing `F5` launches the project cleanly
-showing `Node2D > {P:first_node}` in the Remote scene tree.
+the Scene Tree, and closing the `first_scene.tscn` tab then pressing `F5` launches `res://first_scene.tscn`
+cleanly showing `Node2D > {P:first_node}` in the Remote scene tree with `Node2D`'s Remote tooltip or
+scene-source confirming `res://first_scene.tscn`.
 
 Steps (capture named, criterion-tagged screenshots so all required checkpoints survive judge sampling):
 launch both on `demo_empty` (named screenshot `cua11_empty_choices` showing empty scene dock with all

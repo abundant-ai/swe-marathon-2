@@ -22,17 +22,20 @@ remap without reimport), `IMPORT_PRODUCT_MIPMAPS_SUB: False`, and `IMPORT_PRODUC
 (decoded 16x16 texture matches the seeded blue `swatch.png` pixels).
 (2) **Pending staging before Reimport click:** checking `Mipmaps > Generate` WITHOUT clicking
 `Reimport` yet shows the checked box and pending `Reimport (*)` state while a pre-click
-`/cua/bin/inspect demo_2d/swatch.png.import` STILL reports `IMPORT_VALID_SUB: True`,
-`IMPORT_MIPMAPS_PARAM_SUB: False`, and `IMPORT_PRODUCT_MIPMAPS_SUB: False` (proving toggling stages
-the setting rather than eagerly writing or reusing a pre-mipmapped cache).
+`/cua/bin/inspect demo_2d/swatch.png.import` STILL reports ALL FIVE initial semantic results
+(`IMPORT_VALID_SUB: True`, `IMPORT_MIPMAPS_PARAM_SUB: False`, `IMPORT_PRODUCT_LOADABLE_SUB: True`,
+`IMPORT_PRODUCT_MIPMAPS_SUB: False`, and `IMPORT_PRODUCT_CONTENT_OK_SUB: True` — proving toggling
+stages the setting without deleting, corrupting, eagerly rewriting, or substituting a pre-mipmapped
+product).
 (3) **Committed reimport & regenerated swatch product:** clicking `Reimport` commits the change,
 clears the pending `(*)` state, updates `demo_2d/swatch.png.import`, and regenerates a usable
 mipmapped `.ctex` product, verified via post-reimport `/cua/bin/inspect demo_2d/swatch.png.import`
 reporting ALL FIVE `True`: `IMPORT_VALID_SUB: True`, `IMPORT_MIPMAPS_PARAM_SUB: True`,
 `IMPORT_PRODUCT_LOADABLE_SUB: True` (loaded via `res://swatch.png` remap),
-`IMPORT_PRODUCT_MIPMAPS_SUB: True`, and `IMPORT_PRODUCT_CONTENT_OK_SUB: True` (decoded 16x16 pixels
-and alpha still match seeded blue `swatch.png`). (Verify reference also achieved all five `*_REF: True`
-flags; retry reference reimport if incomplete rather than penalizing submission.)
+`IMPORT_PRODUCT_MIPMAPS_SUB: True`, and `IMPORT_PRODUCT_CONTENT_OK_SUB: True` (validating decoded
+RGBA pixels and expected dimensions across EVERY mip level against the seeded blue `swatch.png`,
+with tight lossless tolerance). (Verify reference also achieved all five `*_REF: True` flags; retry
+reference reimport if incomplete rather than penalizing submission.)
 
 Steps (capture named, criterion-tagged screenshots so all required checkpoints survive judge sampling):
 launch both on `demo_2d` and wait for `main.tscn` and initial import to settle; select `swatch.png`

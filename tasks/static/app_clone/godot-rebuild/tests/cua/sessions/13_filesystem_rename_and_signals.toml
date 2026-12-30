@@ -23,22 +23,22 @@ This criterion evaluates two complete, independent halves:
   AND after an isolated rename-only `/cua/bin/stop-all` and relaunch of `demo_2d` (BEFORE any signal
   connect), `main.tscn` reopens cleanly with `{P:renamed_script}.gd` in FileSystem and the script icon
   preserved on `Main`.
-- **Signal Authoring half:** evaluated independently using whichever script is currently attached to
-  `Main` (`demo_2d/{P:renamed_script}.gd` if Rename succeeded, or `demo_2d/main.gd` if Rename failed —
-  record `pre_connect_sha = RAW_SHA256_SUB` from `/cua/bin/inspect demo_2d/main.tscn` right before
-  connecting; if a broken rename left `Main` without a usable script, run `/cua/bin/reset` and replay
-  Signal Authoring on a fresh `demo_2d` seed). Selecting `Box` in the Scene Tree, opening the `Node` /
+- **Signal Authoring half:** evaluated independently by ALWAYS inspecting whichever usable script is
+  currently attached to `Main` in `demo_2d/main.tscn` (`TARGET_NODES_SUB`), regardless of whether the
+  FileSystem Rename half passed or failed (record `pre_connect_sha = RAW_SHA256_SUB` from
+  `/cua/bin/inspect demo_2d/main.tscn` right before connecting; reset with `/cua/bin/reset` ONLY if
+  `Main` no longer has a usable attached script). Selecting `Box` in the Scene Tree, opening the `Node` /
   `Signals` dock next to the Inspector, selecting `mouse_entered` -> `Connect...` -> picking `Main`
-  (keeping default receiver method `_on_box_mouse_entered` and default non-one-shot connection flags)
+  (keeping default receiver method `_on_box_mouse_entered` and default synchronous repeatable flags)
   -> clicking `Connect` generates `func _on_box_mouse_entered` in `Main`'s attached script and adds a
   signal connection icon on `Box`; IMMEDIATELY after `Connect` and BEFORE pressing `Ctrl+S`,
   `/cua/bin/inspect demo_2d/main.tscn` confirms `RAW_SHA256_SUB == pre_connect_sha` and
   `SIGNAL_CONN_OK_SUB: False` (proving `Connect` did not eagerly write `main.tscn` before `Ctrl+S`),
-  while `/cua/bin/inspect` on `Main`'s attached script confirms fixed-size `GD_HAS_BOX_HANDLER_SUB: True`
-  (even if the reference side has a different script filename or long comments); then pressing `Ctrl+S`
-  persists a loadable scene with fixed-size `SIGNAL_CONN_OK_SUB: True` in post-save
-  `/cua/bin/inspect demo_2d/main.tscn` (proving `Box.mouse_entered->.:_on_box_mouse_entered` has 0
-  binds/unbinds, non-one-shot repeatable connection flags, AND a real 0-arg callable
+  while `/cua/bin/inspect` on `Main`'s actual attached script confirms fixed-size
+  `GD_HAS_BOX_HANDLER_SUB: True` (even if the reference side has a different script filename or long
+  comments); then pressing `Ctrl+S` persists a loadable scene with fixed-size `SIGNAL_CONN_OK_SUB: True`
+  in post-save `/cua/bin/inspect demo_2d/main.tscn` (proving `Box.mouse_entered->.:_on_box_mouse_entered`
+  has 0 binds/unbinds, default synchronous non-one-shot flags, AND a real 0-arg callable
   `_on_box_mouse_entered` in `Main`'s attached script) and `SCRIPT_SYNTAX_OK_SUB: True` on that script,
   and after `/cua/bin/stop-all` and relaunching `demo_2d`, the signal connection icon persists on `Box`.
 

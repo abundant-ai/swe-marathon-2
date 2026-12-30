@@ -67,7 +67,7 @@ _PROJ_CFG_ERR_RE = re.compile(
     r"(?:config_version.*incompatible|(?:project\.godot|override\.cfg).*(?:Parse Error|Couldn't load|error code))"
 )
 _PCK_STDERR_ERR_RE = re.compile(r"(?:^|\n)\s*(?:ERROR:|SCRIPT ERROR:)")
-_GD_CLASS_NAME_RE = re.compile(r"\bclass_name\s+([A-Za-z_][A-Za-z0-9_]*)")
+_GD_CLASS_NAME_RE = re.compile(r"\bclass_name\s+([^\W\d]\w*)")
 _GD_BOX_HANDLER_RE = re.compile(r"(?m)^func\s+_on_box_mouse_entered\s*\(")
 _ANIM_TRACK_TYPE_NAMES = {
     0: "value",
@@ -128,6 +128,7 @@ func _walk_nodes(n: Node, root_n: Node, out: Array, anims: Dictionary) -> void:
 	if n is CanvasItem:
 		item["vis"] = n.is_visible_in_tree()
 		item["vlayer"] = n.visibility_layer
+		item["clipc"] = int(n.clip_children)
 		var ea = _eff_canvas_alpha(n)
 		if n is ColorRect:
 			item["color"] = [n.color.r, n.color.g, n.color.b, n.color.a]
@@ -144,13 +145,20 @@ func _walk_nodes(n: Node, root_n: Node, out: Array, anims: Dictionary) -> void:
 		item["vis"] = n.is_visible_in_tree()
 	if n is Label:
 		item["text"] = n.text
+		item["vchars"] = n.visible_characters
+		item["vratio"] = n.visible_ratio
 	if n is MeshInstance3D:
+		item["layers"] = n.layers
 		item["has_mesh"] = (n.mesh != null)
-		var smat = n.get_surface_override_material(0)
-		if smat == null:
+		if n.mesh is PlaneMesh:
+			item["psize"] = [n.mesh.size.x, n.mesh.size.y]
+		elif n.mesh is BoxMesh:
+			item["bsize"] = [n.mesh.size.x, n.mesh.size.y, n.mesh.size.z]
+		var smat = null
+		if n.mesh != null and n.mesh.get_surface_count() > 0:
+			smat = n.get_active_material(0)
+		elif n.material_override != null:
 			smat = n.material_override
-		if smat == null and n.mesh != null and n.mesh.get_surface_count() > 0:
-			smat = n.mesh.surface_get_material(0)
 		if smat is ShaderMaterial and smat.shader != null and smat.shader.resource_path != "":
 			item["shader"] = smat.shader.resource_path
 		else:
@@ -299,47 +307,36 @@ func _initialize() -> void:
 			var ocf = ConfigFile.new()
 			ov_valid = (ocf.load("res://override.cfg") == OK)
 		var feat_override = false
-		if err == OK and cf.has_section("application"):
-			for k in cf.get_section_keys("application"):
-				var ks = str(k)
-				if ks.begins_with("config/name.") or ks.begins_with("run/main_scene."):
-					feat_override = true
+		if err == OK:
+			for sec in cf.get_sections():
+				for k in cf.get_section_keys(sec):
+					var full_k = ("%s/%s" % [str(sec), str(k)]) if str(sec) != "" else str(k)
+					if full_k.begins_with("application/config/name.") or full_k.begins_with("application/run/main_scene."):
+						feat_override = true
 		var any_override = ov_present or bin_present or feat_override
 		res_out["override_cfg"] = any_override
 		res_out["config_valid"] = (err == OK) and ver_ok and ov_valid
 		res_out["ok"] = (err == OK) and ver_ok and ov_valid
-		if err == OK and ver_ok and ov_valid:
-			var raw_name = cf.get_value("application", "config/name", null)
+		if err == OK and ov_valid:
 			var ps_name = ProjectSettings.get_setting_with_override("application/config/name")
-			var eff_name = null
-			if raw_name != null and not (raw_name is String or raw_name is StringName):
-				eff_name = "INVALID(%s)" % str(raw_name)
-			elif ps_name != null and not (ps_name is String or ps_name is StringName):
-				eff_name = "INVALID(%s)" % str(ps_name)
+			if ps_name != null and not (ps_name is String or ps_name is StringName):
+				res_out["project_name"] = "INVALID(%s)" % str(ps_name)
 			elif ps_name != null and str(ps_name) != "":
-				eff_name = str(ps_name)
-			elif raw_name != null:
-				eff_name = str(raw_name)
-			res_out["project_name"] = eff_name
+				res_out["project_name"] = str(ps_name)
+			else:
+				res_out["project_name"] = null
 
-			var has_raw_ms = cf.has_section_key("application", "run/main_scene")
-			var raw_ms = cf.get_value("application", "run/main_scene", null) if has_raw_ms else null
 			var ps_ms = ProjectSettings.get_setting_with_override("application/run/main_scene")
-			if has_raw_ms and not (raw_ms is String or raw_ms is StringName):
-				res_out["main_scene"] = "INVALID(%s)" % str(raw_ms)
-				res_out["main_scene_loadable"] = false
-			elif ps_ms != null and not (ps_ms is String or ps_ms is StringName):
+			if ps_ms != null and not (ps_ms is String or ps_ms is StringName):
 				res_out["main_scene"] = "INVALID(%s)" % str(ps_ms)
 				res_out["main_scene_loadable"] = false
+			elif ps_ms != null and str(ps_ms) != "":
+				var rr = _resolve_main_scene(ps_ms)
+				res_out["main_scene"] = rr["resolved"]
+				res_out["main_scene_loadable"] = rr["loadable"]
 			else:
-				var eff_mv = ps_ms if (ps_ms != null and str(ps_ms) != "") else raw_ms
-				if eff_mv != null and str(eff_mv) != "":
-					var rr = _resolve_main_scene(eff_mv)
-					res_out["main_scene"] = rr["resolved"]
-					res_out["main_scene_loadable"] = rr["loadable"]
-				else:
-					res_out["main_scene"] = null
-					res_out["main_scene_loadable"] = false
+				res_out["main_scene"] = null
+				res_out["main_scene_loadable"] = false
 		else:
 			res_out["project_name"] = "INVALID_CONFIG"
 			res_out["main_scene"] = "INVALID_CONFIG"
@@ -349,11 +346,18 @@ func _initialize() -> void:
 		quit(0)
 	elif kind == "bus":
 		var bcf = ConfigFile.new()
-		var has_explicit_bus = (bcf.load("res://project.godot") == OK and bcf.has_section_key("audio", "buses/default_bus_layout"))
+		var has_explicit_bus = false
+		if bcf.load("res://project.godot") == OK:
+			for sec in bcf.get_sections():
+				for k in bcf.get_section_keys(sec):
+					var full_k = ("%s/%s" % [str(sec), str(k)]) if str(sec) != "" else str(k)
+					if full_k == "audio/buses/default_bus_layout" or full_k.begins_with("audio/buses/default_bus_layout."):
+						has_explicit_bus = true
 		var eff_bus_path = str(ProjectSettings.get_setting_with_override("audio/buses/default_bus_layout"))
-		var expected_path = "res://" + rel
-		var layout_is_active = (eff_bus_path == expected_path) or (eff_bus_path == "" and (not has_explicit_bus) and expected_path == "res://default_bus_layout.tres")
-		res_out["active_layout"] = eff_bus_path if eff_bus_path != "" else ("EMPTY_EXPLICIT" if has_explicit_bus else "res://default_bus_layout.tres")
+		var expected_path = ("res://" + rel).simplify_path()
+		var eff_norm = eff_bus_path.simplify_path() if eff_bus_path != "" else ""
+		var layout_is_active = (eff_norm == expected_path) or (eff_bus_path == "" and (not has_explicit_bus) and expected_path == "res://default_bus_layout.tres")
+		res_out["active_layout"] = eff_norm if eff_norm != "" else ("EMPTY_EXPLICIT" if has_explicit_bus else "res://default_bus_layout.tres")
 		res_out["layout_is_active"] = layout_is_active
 		# Capture AudioServer startup state BEFORE calling set_bus_layout()
 		var startup_buses := []
@@ -402,18 +406,36 @@ func _initialize() -> void:
 		var err = cf.load("res://" + rel)
 		var has_linux = false
 		var presets := []
+		var contiguous_ok = false
 		if err == OK:
-			var pidx := 0
-			while cf.has_section("preset.%d" % pidx):
-				var sec = "preset.%d" % pidx
-				var plat = cf.get_value(sec, "platform", "")
-				var pname = cf.get_value(sec, "name", "")
-				presets.append({"section": sec, "name": str(pname), "platform": str(plat)})
-				if plat is String and plat == "Linux" and pname is String and pname != "":
-					has_linux = true
-				pidx += 1
+			var seen_indices: Array[int] = []
+			var bad_preset_sec = false
+			for sec in cf.get_sections():
+				if sec.begins_with("preset.") and not sec.ends_with(".options"):
+					var tail = sec.substr(7)
+					if not tail.is_valid_int() or int(tail) < 0 or str(int(tail)) != tail:
+						bad_preset_sec = true
+						break
+					seen_indices.append(int(tail))
+			seen_indices.sort()
+			if (not bad_preset_sec) and (not seen_indices.is_empty()):
+				contiguous_ok = true
+				for i in range(seen_indices.size()):
+					if seen_indices[i] != i:
+						contiguous_ok = false
+						break
+			if contiguous_ok:
+				for pidx in seen_indices:
+					var sec = "preset.%d" % pidx
+					var plat = cf.get_value(sec, "platform", "")
+					var pname = cf.get_value(sec, "name", "")
+					var plat_ok = (plat is String or plat is StringName) and str(plat) == "Linux"
+					var name_ok = (pname is String or pname is StringName) and str(pname) != ""
+					presets.append({"section": sec, "name": str(pname), "platform": str(plat)})
+					if plat_ok and name_ok:
+						has_linux = true
 		res_out["ok"] = (err == OK)
-		res_out["has_linux"] = has_linux
+		res_out["has_linux"] = has_linux and contiguous_ok
 		res_out["presets"] = presets
 		print("CUA_JSON:" + JSON.stringify(res_out))
 		_done = true
@@ -449,16 +471,39 @@ func _initialize() -> void:
 						if src_img != null and cmp_img.get_width() == src_img.get_width() and cmp_img.get_height() == src_img.get_height():
 							var w = src_img.get_width()
 							var h = src_img.get_height()
-							var tot_err := 0.0
-							var max_a_err := 0.0
-							for py in range(h):
-								for px in range(w):
-									var c1 = cmp_img.get_pixel(px, py)
-									var c2 = src_img.get_pixel(px, py)
-									tot_err += absf(c1.r - c2.r) + absf(c1.g - c2.g) + absf(c1.b - c2.b) + absf(c1.a - c2.a)
-									max_a_err = maxf(max_a_err, absf(c1.a - c2.a))
-							var mean_err = tot_err / float(w * h * 4)
-							content_ok = (mean_err <= 0.05 and max_a_err <= 0.05)
+							var ref_col = src_img.get_pixel(0, 0)
+							var raw_bytes = cmp_img.get_data()
+							var fmt = cmp_img.get_format()
+							var mcount = cmp_img.get_mipmap_count() if cmp_img.has_mipmaps() else 0
+							var all_lv_ok = true
+							for lv in range(mcount + 1):
+								var mw = maxi(1, w >> lv)
+								var mh = maxi(1, h >> lv)
+								var lv_img: Image = cmp_img
+								if lv > 0:
+									var m_off = cmp_img.get_mipmap_offset(lv)
+									var m_sz = cmp_img.get_mipmap_byte_size(lv)
+									if m_off < 0 or m_sz <= 0 or m_off + m_sz > raw_bytes.size():
+										all_lv_ok = false
+										break
+									lv_img = Image.create_from_data(mw, mh, false, fmt, raw_bytes.slice(m_off, m_off + m_sz))
+								if lv_img == null or lv_img.get_width() != mw or lv_img.get_height() != mh:
+									all_lv_ok = false
+									break
+								var tot_err := 0.0
+								var max_err := 0.0
+								for py in range(mh):
+									for px in range(mw):
+										var c1 = lv_img.get_pixel(px, py)
+										var c2 = src_img.get_pixel(px, py) if lv == 0 else ref_col
+										var derr = maxf(maxf(absf(c1.r - c2.r), absf(c1.g - c2.g)), maxf(absf(c1.b - c2.b), absf(c1.a - c2.a)))
+										max_err = maxf(max_err, derr)
+										tot_err += absf(c1.r - c2.r) + absf(c1.g - c2.g) + absf(c1.b - c2.b) + absf(c1.a - c2.a)
+								var mean_err = tot_err / float(mw * mh * 4)
+								if mean_err > 0.02 or max_err > 0.04:
+									all_lv_ok = false
+									break
+							content_ok = all_lv_ok
 			res_out["product_loadable"] = prod_ok
 			res_out["product_mipmaps"] = prod_mips
 			res_out["product_content_ok"] = content_ok
@@ -492,10 +537,21 @@ func _initialize() -> void:
 			conns.sort()
 			var inst = ps.instantiate()
 			if inst != null:
+				var script_bind_ok := true
+				for ni in range(st.get_node_count()):
+					for pi in range(st.get_node_property_count(ni)):
+						if st.get_node_property_name(ni, pi) == &"script":
+							var pval = st.get_node_property_value(ni, pi)
+							if pval != null:
+								var np = st.get_node_path(ni)
+								var target = inst.get_node_or_null(np)
+								if target == null or target.get_script() == null:
+									script_bind_ok = false
 				root.add_child(inst)
 				_pending_inst = inst
 				_pending_conns = conns
 				_pending_conn_objs = conn_objs
+				inst.set_meta("_cua_script_bind_ok", script_bind_ok)
 				return
 		res_out["ok"] = false
 		print("CUA_JSON:" + JSON.stringify(res_out))
@@ -519,6 +575,7 @@ func _process(_delta: float) -> bool:
 		_walk_nodes(_pending_inst, _pending_inst, nodes, anims)
 		var res_out := {
 			"ok": true,
+			"script_bind_ok": bool(_pending_inst.get_meta("_cua_script_bind_ok", true)),
 			"nodes": nodes,
 			"anims": anims,
 			"connections": _pending_conns,
@@ -622,15 +679,33 @@ func _process(_delta: float) -> bool:
 			if title.label_settings != null:
 				fa = title.label_settings.font_color.a
 			var title_a = _eff_alpha(title) * fa
+			var vp_w = float(ProjectSettings.get_setting_with_override("display/window/size/viewport_width"))
+			var vp_h = float(ProjectSettings.get_setting_with_override("display/window/size/viewport_height"))
+			if vp_w <= 0.0:
+				vp_w = 1152.0
+			if vp_h <= 0.0:
+				vp_h = 648.0
+			var vp_rect := Rect2(Vector2.ZERO, Vector2(vp_w, vp_h))
+			var bxf: Transform2D = box.get_global_transform_with_canvas()
+			var brect := Rect2(bxf * Vector2.ZERO, Vector2.ZERO).expand(bxf * Vector2(box.size.x, 0.0)).expand(bxf * Vector2(0.0, box.size.y)).expand(bxf * box.size)
+			var txf: Transform2D = title.get_global_transform_with_canvas()
+			var trect := Rect2(txf * Vector2.ZERO, Vector2.ZERO).expand(txf * Vector2(title.size.x, 0.0)).expand(txf * Vector2(0.0, title.size.y)).expand(txf * title.size)
+			var box_in_vp = vp_rect.intersects(brect)
+			var title_in_vp = vp_rect.intersects(trect)
+			var title_chars_ok = (title.visible_characters == -1 or title.visible_characters >= title.text.length()) and title.visible_ratio >= 1.0
 			if (
 				box.is_visible_in_tree()
 				and box.visibility_layer != 0
+				and int(box.clip_children) == 0
 				and box_a > 0.5
 				and box.size.x > 0.0
 				and box.size.y > 0.0
+				and box_in_vp
 				and title.is_visible_in_tree()
 				and title.visibility_layer != 0
 				and title_a > 0.5
+				and title_chars_ok
+				and title_in_vp
 				and title.text == _want_title
 			):
 				ok = true
@@ -1033,14 +1108,14 @@ def _extract_gd_base(gd_txt: str) -> str:
         # Strip leading top-level annotations (@tool, @icon("..."), etc.) and optional class_name <Ident>
         rest = cleaned
         while rest.startswith("@"):
-            m_ann = re.match(r'^@[A-Za-z_][A-Za-z0-9_]*(?:\s*\([^)]*\))?\s*', rest)
+            m_ann = re.match(r'^@[^\W\d]\w*(?:\s*\([^)]*\))?\s*', rest)
             if not m_ann:
                 break
             rest = rest[m_ann.end() :]
-        m_cn = re.match(r"^class_name\s+[A-Za-z_][A-Za-z0-9_]*\s*", rest)
+        m_cn = re.match(r"^class_name\s+[^\W\d]\w*\s*", rest)
         if m_cn:
             rest = rest[m_cn.end() :]
-        m = re.match(r'^extends\s+(?:"([^"]+)"|\'([^\']+)\'|([A-Za-z_][A-Za-z0-9_.]*))', rest)
+        m = re.match(r'^extends\s+(?:"([^"]+)"|\'([^\']+)\'|([^\W\d][\w.]*))', rest)
         if m:
             return m.group(1) or m.group(2) or m.group(3)
     return "RefCounted"
@@ -1311,22 +1386,36 @@ def _format_stock_node(nd: dict[str, object]) -> str:
     parent = nd.get("parent", "<root>")
     details: list[str] = [f"parent={parent}"]
     if "instance" in nd:
-        details.append(f"instance={nd['instance']}")
+        inst_s = str(nd["instance"])
+        if len(inst_s) > 80:
+            inst_s = f"{inst_s[:36]}...{inst_s[-28:]}(len={len(inst_s)})"
+        details.append(f"instance={inst_s}")
         ntype = "Instance"
     if "script" in nd:
-        details.append(f"script={nd['script']}")
+        scr_s = str(nd["script"])
+        if len(scr_s) > 80:
+            scr_s = f"{scr_s[:36]}...{scr_s[-28:]}(len={len(scr_s)})"
+        details.append(f"script={scr_s}")
     if "vis" in nd:
         details.append(f"vis={'true' if nd['vis'] else 'false'}")
     if "vlayer" in nd and isinstance(nd["vlayer"], int):
         details.append(f"vlayer={nd['vlayer']}")
+    if "clipc" in nd and isinstance(nd["clipc"], int):
+        details.append(f"clipc={nd['clipc']}")
     if "eff_alpha" in nd and isinstance(nd["eff_alpha"], (int, float)):
         details.append(f"alpha={_fmt_f32(nd['eff_alpha'])}")
     if "font_alpha" in nd and isinstance(nd["font_alpha"], (int, float)):
         details.append(f"falpha={_fmt_f32(nd['font_alpha'])}")
     if nd.get("clipped"):
         details.append("clipped=true")
+    if "layers" in nd and isinstance(nd["layers"], int):
+        details.append(f"layers={nd['layers']}")
     if "has_mesh" in nd:
         details.append(f"mesh={'true' if nd['has_mesh'] else 'false'}")
+    if "psize" in nd and isinstance(nd["psize"], list):
+        details.append(f"psize=({','.join(_fmt_f32(x) for x in nd['psize'])})")
+    if "bsize" in nd and isinstance(nd["bsize"], list):
+        details.append(f"bsize=({','.join(_fmt_f32(x) for x in nd['bsize'])})")
     if "shader" in nd and isinstance(nd["shader"], str):
         details.append(f"shader={nd['shader']}")
     if "color" in nd and isinstance(nd["color"], list):
@@ -1337,6 +1426,13 @@ def _format_stock_node(nd: dict[str, object]) -> str:
             details.append(f"text={txt[:64]!r}...(len={len(txt)})")
         else:
             details.append(f"text={txt!r}")
+        if "vchars" in nd or "vratio" in nd:
+            vc = nd.get("vchars", -1)
+            vr = nd.get("vratio", 1.0)
+            vc_ok = (isinstance(vc, int) and (vc == -1 or vc >= len(txt))) and (
+                isinstance(vr, (int, float)) and float(vr) >= 1.0
+            )
+            details.append("vchars=all" if vc_ok else f"vchars={vc}/{_fmt_f32(vr)}")
     if "off" in nd:
         off = nd["off"]
         size = nd["size"]
@@ -1395,14 +1491,15 @@ def _is_key_node_dict(nd: dict[str, object]) -> bool:
 def _target_paths_for_scene(rel: str, params: dict[str, str]) -> list[tuple[str, bool]]:
     """Return ordered list of (exact_root_relative_path, report_if_absent) for each fixture."""
     if rel == "demo_2d/main.tscn":
-        paths: list[tuple[str, bool]] = [(".", True), ("Box", True), ("Title", True), ("AltMain", False)]
+        paths: list[tuple[str, bool]] = [(".", True), ("Box", True), ("Title", True)]
         if params.get("added_node"):
             paths.append((params["added_node"], False))
         if params.get("dup_name"):
             paths.append((f"Box/{params['dup_name']}", False))
+        paths.append(("AltMain", False))
         return paths
     if rel == "demo_3d/scene3d.tscn":
-        return [(".", True), ("Cube", True)]
+        return [(".", True), ("Cube", True), ("Floor", True)]
     if rel == "demo_shader/shader_scene.tscn":
         return [(".", True), ("ShaderBox", True)]
     if rel == "demo_anim/anim_scene.tscn":
@@ -1904,7 +2001,7 @@ def _evaluate_signal_conn_ok(
             and c.get("method") == "_on_box_mouse_entered"
             and c.get("binds_count", 0) == 0
             and c.get("unbinds", 0) == 0
-            and (flags_int & 4) == 0  # Reject CONNECT_ONE_SHOT (0x4)
+            and (flags_int & 5) == 0  # Reject CONNECT_DEFERRED (0x1) and CONNECT_ONE_SHOT (0x4)
         ):
             if not root_script_res or not proj_name:
                 return False
@@ -2108,13 +2205,13 @@ def _inspect_pck_side(root: Path, rel: str, params: dict[str, str]) -> dict[str,
                 if has_err:
                     err_lines = [ln.strip() for ln in r.stderr.splitlines() if "ERROR:" in ln]
                     info["pck_launch_err"] = err_lines[0][:160] if err_lines else "stderr error"
-                # 2. Exact SCORE=<init_score> line check (strip ONLY line ending, reject whitespace drift & blank SCORE=)
+                # 2. Exact SCORE=<init_score> line check (detect candidates after lstrip, verify exact raw line)
                 want_score = params.get("init_score")
                 if want_score:
                     score_lines = [
                         ln.rstrip("\r\n")
                         for ln in r.stdout.splitlines()
-                        if ln.rstrip("\r\n").startswith("SCORE=")
+                        if ln.lstrip().startswith("SCORE=")
                     ]
                     info["pck_score_exact"] = bool(score_lines) and all(
                         ln == f"SCORE={want_score}" for ln in score_lines
@@ -2151,18 +2248,26 @@ def _inspect_pck_side(root: Path, rel: str, params: dict[str, str]) -> dict[str,
 
 def _parse_export_presets_fallback(cfg_txt: str) -> tuple[bool, bool]:
     sec_map: dict[str, dict[str, str]] = {}
+    seen_indices: list[int] = []
     for hdr, body in _parse_sections(cfg_txt):
         if hdr.startswith("[") and hdr.endswith("]"):
-            sec_map[hdr[1:-1].strip()] = _parse_section_props(body)
+            sname = hdr[1:-1].strip()
+            sec_map[sname] = _parse_section_props(body)
+            if sname.startswith("preset.") and not sname.endswith(".options"):
+                tail = sname[7:]
+                if not tail.isdigit() or str(int(tail)) != tail:
+                    return True, False
+                seen_indices.append(int(tail))
+    seen_indices.sort()
+    if not seen_indices or seen_indices != list(range(len(seen_indices))):
+        return True, False
     has_linux = False
-    pidx = 0
-    while f"preset.{pidx}" in sec_map:
+    for pidx in seen_indices:
         props = sec_map[f"preset.{pidx}"]
         plat = _parse_godot_string(props.get("platform", ""))
         pname = _parse_godot_string(props.get("name", ""))
         if plat == "Linux" and pname:
             has_linux = True
-        pidx += 1
     return True, has_linux
 
 
@@ -2203,24 +2308,28 @@ def _analyze_side(
     if is_proj:
         stock = _stock_inspect_cua(root, rel, "project")
         _, _, _, norm, ov_fb, ver_fb = _parse_project_application_fallback(root, rel, txt)
+        proj_dir_rel = Path(rel).parent
+        ov_hash = hashlib.sha256()
+        has_ov_file = False
+        for ov_name in ("override.cfg", "project.binary"):
+            ov_raw, ov_err = _read_bytes_safe(root, str(proj_dir_rel / ov_name))
+            if ov_err is None and ov_raw is not None:
+                has_ov_file = True
+                ov_hash.update(ov_name.encode() + b"\x00" + ov_raw + b"\x00")
+        info["override_sha256"] = ov_hash.hexdigest()[:16] if has_ov_file else "NONE"
         if stock is not None:
             info["config_valid"] = bool(stock.get("config_valid", False)) and bool(stock.get("ok", False))
             info["override_cfg"] = bool(stock.get("override_cfg", False))
-            if info["config_valid"]:
-                info["project_name"] = stock.get("project_name")
-                info["main_scene"] = stock.get("main_scene")
-                info["main_scene_loadable"] = bool(stock.get("main_scene_loadable", False))
-            else:
-                info["project_name"] = "INVALID_CONFIG"
-                info["main_scene"] = "INVALID_CONFIG"
-                info["main_scene_loadable"] = False
+            info["project_name"] = stock.get("project_name", "INVALID_CONFIG")
+            info["main_scene"] = stock.get("main_scene", "INVALID_CONFIG")
+            info["main_scene_loadable"] = bool(stock.get("main_scene_loadable", False))
         else:
             app_name, ms, loadable, _, _, _ = _parse_project_application_fallback(root, rel, txt)
             info["config_valid"] = ver_fb
             info["override_cfg"] = ov_fb
-            info["project_name"] = app_name if ver_fb else "INVALID_CONFIG"
-            info["main_scene"] = ms if ver_fb else "INVALID_CONFIG"
-            info["main_scene_loadable"] = loadable if ver_fb else False
+            info["project_name"] = app_name
+            info["main_scene"] = ms
+            info["main_scene_loadable"] = loadable
         info["proj_norm"] = norm
 
     if is_presets:
@@ -2275,8 +2384,8 @@ def _analyze_side(
                     if schk is False:
                         scripts_valid = False
                         break
-                info["scene_scripts_valid"] = scripts_valid
-                info["scene_loadable"] = scripts_valid
+                info["scene_scripts_valid"] = bool(stock.get("script_bind_ok", True)) and scripts_valid
+                info["scene_loadable"] = True
                 all_s = "; ".join(_format_stock_node(nd) for nd in nodes_raw)
                 key_s = "; ".join(_format_stock_node(nd) for nd in nodes_raw if _is_key_node_dict(nd))
                 tgt_s = _select_target_nodes(rel, nodes_raw, params)
@@ -2508,12 +2617,14 @@ def main() -> int:
         if "config_valid" in ref_info:
             print(f"PROJECT_CONFIG_VALID_REF: {ref_info['config_valid']}")
             print(f"OVERRIDE_CFG_REF: {ref_info['override_cfg']}")
+            print(f"OVERRIDE_SHA256_REF: {ref_info.get('override_sha256', 'NONE')}")
             print(f"PROJECT_NAME_REF: {ref_info['project_name']}")
             print(f"MAIN_SCENE_RESOLVED_REF: {ref_info['main_scene']}")
             print(f"MAIN_SCENE_LOADABLE_REF: {ref_info['main_scene_loadable']}")
         if "config_valid" in sub_info:
             print(f"PROJECT_CONFIG_VALID_SUB: {sub_info['config_valid']}")
             print(f"OVERRIDE_CFG_SUB: {sub_info['override_cfg']}")
+            print(f"OVERRIDE_SHA256_SUB: {sub_info.get('override_sha256', 'NONE')}")
             print(f"PROJECT_NAME_SUB: {sub_info['project_name']}")
             print(f"MAIN_SCENE_RESOLVED_SUB: {sub_info['main_scene']}")
             print(f"MAIN_SCENE_LOADABLE_SUB: {sub_info['main_scene_loadable']}")

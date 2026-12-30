@@ -13,22 +13,25 @@ persists `export_presets.cfg` and produces a valid, runnable `.pck` archive.
 All of these must hold: (1) opening `Project > Export...` displays the Export dialog with an `Add...`
 preset menu containing `Linux` matching the reference; (2) clicking `Add...` -> `Linux` creates the
 Linux export preset and persists a stock-discoverable `demo_2d/export_presets.cfg` using contiguous
-0-based `[preset.0]`, `[preset.1]`, ... sections, verified via `/cua/bin/inspect demo_2d/export_presets.cfg`
-reporting BOTH `EXPORT_PRESETS_VALID_SUB: True` AND `EXPORT_LINUX_PRESET_SUB: True`; (3) clicking
+0-based `[preset.0]`, `[preset.1]`, ... sections (no non-numeric or gapped indices; both `String` and
+`StringName` values accepted), verified via `/cua/bin/inspect demo_2d/export_presets.cfg` reporting
+BOTH `EXPORT_PRESETS_VALID_SUB: True` AND `EXPORT_LINUX_PRESET_SUB: True`; (3) clicking
 `Export PCK/ZIP...` and saving the pack as `{P:pack_name}.pck` in the `demo_2d` project root produces
 a valid, intact Godot `.pck` archive that stock Godot launches cleanly without errors, prints exact
-`SCORE={P:init_score}` (exact line with no extra spaces or blank conflicting `SCORE=` lines), and
-boots its configured startup scene with drawable in-tree `Box` and `Title` (`{P:title_text}`),
-verified via `/cua/bin/inspect demo_2d/{P:pack_name}.pck` reporting ALL FOUR of `PCK_VALID_SUB: True`
+`SCORE={P:init_score}` starting at column 1 (any leading whitespace, trailing space, or extra/blank
+`SCORE=` candidate disqualifies the score), and boots its configured startup scene with drawable,
+in-viewport `Box` and `Title` (`{P:title_text}`), verified via
+`/cua/bin/inspect demo_2d/{P:pack_name}.pck` reporting ALL FOUR of `PCK_VALID_SUB: True`
 (single-archive header/bounds/MD5 validation), `PCK_LAUNCH_OK_SUB: True` (exit 0 and no
 `ERROR:`/`SCRIPT ERROR:`), `PCK_SCORE_EXACT_SUB: True`, AND `PCK_SCENE_OK_SUB: True` (pack's actual
-startup scene instantiates in-tree visible opaque `Box` and `Title` `{P:title_text}`). (Verify
-reference also achieved all four `*_REF: True` flags; retry reference export if incomplete rather
-than penalizing submission.)
+startup scene instantiates in-tree visible opaque `Box` and `Title` `{P:title_text}` intersecting the
+startup viewport rect). (Verify reference also achieved all four `*_REF: True` flags; retry reference
+export if incomplete rather than penalizing submission.)
 
 Steps (capture named, criterion-tagged screenshots so all required checkpoints survive judge sampling):
 launch both on `demo_2d` and wait for `main.tscn` to settle; open `Project > Export...` (named
-screenshot `cua14_export_dialog`); click `Add...` -> `Linux` (named screenshot `cua14_linux_preset`);
+screenshot `cua14_export_dialog`); click `Add...` so its preset menu opens showing `Linux` before
+selection (named screenshot `cua14_add_menu`); select `Linux` (named screenshot `cua14_linux_preset`);
 click `Export PCK/ZIP...`, enter `{P:pack_name}.pck` (uncheck Export As Patch if enabled), and confirm
 export; close the Export dialog (named screenshot `cua14_exported`); run standalone
 `/cua/bin/inspect demo_2d/export_presets.cfg` and `/cua/bin/inspect demo_2d/{P:pack_name}.pck`. Treat

@@ -26,13 +26,15 @@ parity; exact pixel-to-world ratio need not be identical) and increases its Insp
 unchanged; pre-save `/cua/bin/inspect demo_3d/scene3d.tscn` AFTER the drag and BEFORE `Ctrl+S` MUST
 report `EXACT_TO_SEED_SUB: True` (proving mouse-up did not eagerly write to disk); pressing `Ctrl+S`
 then transitions post-save `/cua/bin/inspect demo_3d/scene3d.tscn` to `SCENE_LOADABLE_SUB: True`,
-`EXACT_TO_SEED_SUB: False`, and exact-path `Cube` in bounded `TARGET_NODES_SUB` showing `vis=true`,
-`mesh=true` (proving `Cube`'s mesh resource was preserved on disk), `pos3` X strictly greater than the
-seed X and matching the observed Inspector `Position.x` within `0.01` (accounting for Inspector
-2-decimal display rounding), with exact `Y=0.6`, `Z=0`, `scale3=(1,1,1)`, and `basis=IDENTITY`; and
-closing and reopening `scene3d.tscn` (or stopping and relaunching `demo_3d`) displays the moved lit
-cube and floor intact. (Verify reference's saved direct `Cube` X also strictly increased over seed X;
-retry the reference drag/save if unchanged rather than penalizing submission.)
+`EXACT_TO_SEED_SUB: False`, exact-path `Cube` in bounded `TARGET_NODES_SUB` showing `vis=true`,
+`layers=1`, `mesh=true`, `bsize=(1.2,1.2,1.2)`, `pos3` X strictly greater than the seed X and matching
+the observed Inspector `Position.x` within `0.01` (accounting for Inspector 2-decimal display rounding),
+with exact `Y=0.6`, `Z=0`, `scale3=(1,1,1)`, and `basis=IDENTITY`, AND exact-path `Floor` in
+`TARGET_NODES_SUB` preserved intact (`vis=true`, `layers=1`, `mesh=true`, `psize=(8,8)`,
+`pos3=(0,0,0)`, `scale3=(1,1,1)`, `basis=IDENTITY`); and closing and reopening `scene3d.tscn` (or
+stopping and relaunching `demo_3d`) displays the moved lit cube and floor intact. (Verify reference's
+saved direct `Cube` X also strictly increased over seed X; retry the reference drag/save if unchanged
+rather than penalizing submission.)
 
 Steps (capture named, criterion-tagged screenshots so all required checkpoints survive judge sampling):
 launch both on `demo_3d` and wait for `scene3d.tscn` to settle; click `3D`, select `Cube`, expand
