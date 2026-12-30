@@ -1,0 +1,28 @@
+[cua]
+max_turns = 90
+
+[[criterion]]
+id = "animation_dock_scrub_and_length"
+weight = 1.0
+type = "rubric"
+description = '''
+Opening `demo_anim`, selecting `AnimPlayer` opens the Animation bottom dock displaying `{P:anim_name}`
+and its `Mover:position` track; scrubbing the timeline moves `Mover` in the 2D viewport, and updating
+the animation length to `2.0` and saving (`Ctrl+S`) persists the change in `anim_scene.tscn`.
+
+All of these must hold: (1) selecting `AnimPlayer` in the Scene Tree opens the Animation bottom dock
+showing `{P:anim_name}` and the `Mover:position` track with keyframes at `0.0` and `1.0` matching the
+reference; (2) scrubbing/setting the animation time cursor to `0.5` moves `Mover` visibly right in the
+2D viewport in both programs; (3) changing the animation length spinbox to `2.0` and pressing `Ctrl+S`
+persists `length = 2.0` (or `length = 2`) into `demo_anim/anim_scene.tscn`, verified via
+`/cua/bin/inspect demo_anim/anim_scene.tscn`.
+
+Steps: launch both on `demo_anim`; select `AnimPlayer` in Scene Tree (screenshot Animation dock);
+set timeline position to `0.5` (screenshot moved `Mover`); change animation length to `2.0`; save
+(`Ctrl+S`); run `/cua/bin/inspect demo_anim/anim_scene.tscn`.
+'''
+levels = [
+  "No higher level applies: Animation dock fails to display the track, scrubbing does not move Mover, or anim_scene.tscn lacks the updated length.",
+  "Animation dock opens and displays the track, but either viewport scrubbing or saved length differs from the reference.",
+  "Animation dock track display, 2D viewport scrub movement, and `/cua/bin/inspect demo_anim/anim_scene.tscn` all match the reference.",
+]

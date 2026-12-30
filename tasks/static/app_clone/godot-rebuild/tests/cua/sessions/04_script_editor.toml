@@ -1,0 +1,24 @@
+[cua]
+max_turns = 80
+
+[[criterion]]
+id = "script_editor_edit_save"
+weight = 1.0
+type = "rubric"
+description = '''
+Opening `main.gd` in the Script workspace, editing the constant to `{P:script_val}`, and saving
+(`Ctrl+S`) persists the edited GDScript file.
+
+All of these must hold: (1) switching to Script (`Ctrl+F3`) and opening `main.gd` displays the
+script text with line numbers and syntax highlighting matching the reference; (2) changing the
+printed/constant value to `{P:script_val}` and pressing `Ctrl+S` writes the updated script to
+`demo_2d/main.gd`, verified via `/cua/bin/inspect demo_2d/main.gd`.
+
+Steps: launch both on `demo_2d`; open `main.gd` in Script workspace (screenshot); update the value
+to `{P:script_val}`; save (`Ctrl+S`); screenshot; run `/cua/bin/inspect demo_2d/main.gd`.
+'''
+levels = [
+  "No higher level applies: script editor does not open main.gd, edit is not shown, or saved main.gd does not contain the new value.",
+  "Script opens and saves the new value, but syntax highlighting or line numbers are missing.",
+  "Script display, editing, and `/cua/bin/inspect demo_2d/main.gd` all match the reference.",
+]

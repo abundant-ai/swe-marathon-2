@@ -1,0 +1,25 @@
+[cua]
+max_turns = 80
+
+[[criterion]]
+id = "editor_main_window_2d"
+weight = 1.0
+type = "rubric"
+description = '''
+Opens `demo_2d` in the Godot Editor with matching layout, Scene Tree, FileSystem, Inspector and 2D viewport.
+
+All of these must hold: (1) the editor opens `demo_2d` showing the top menu bar (Scene, Project,
+Debug, Editor, Help), workspace tabs (2D, 3D, Script), Scene Tree listing `Main` with children
+`Box` and `Title`, FileSystem listing `main.tscn` and `main.gd`, and the bottom dock bar; (2) the
+2D viewport renders the coloured `Box` rectangle and `Title` label (`{P:title_text}`) in the same
+positions and colours as the reference; (3) switching workspaces between `2D`, `3D`, and `Script`
+(by clicking the top workspace tabs) displays the corresponding workspace in both programs.
+
+Steps: launch both on `demo_2d`; screenshot both; click the `2D` tab (screenshot); click the `3D`
+tab (screenshot); click the `Script` tab (screenshot).
+'''
+levels = [
+  "No higher level applies: editor fails to open, crashes, omits core docks or 2D viewport content, or screenshots do not show the steps.",
+  "Editor opens and shows the 2D scene, but one dock, menu, or workspace switch differs materially from the reference.",
+  "All three conditions match the reference in the screenshots.",
+]

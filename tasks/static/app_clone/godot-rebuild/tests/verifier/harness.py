@@ -1,0 +1,117 @@
+"""Process, network-namespace, and folder housekeeping shared by checks (run as root)."""
+from __future__ import annotations
+
+import os
+import platform
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+SHARED = ["/work", "/tmp/case-homes", "/tmp/.X11-unix"]
+NETNS = ["unshare", "--user", "--map-current-user", "--net", "--"]
+
+
+def processors() -> int:
+    n = len(os.sched_getaffinity(0))
+    try:
+        with open("/sys/fs/cgroup/cpu.max") as fh:
+            quota, period = fh.read().split()
+        if quota != "max":
+            n = min(n, max(1, int(quota) // int(period)))
+    except (OSError, ValueError):
+        pass
+    return n
+
+
+def kill_user(uid: int) -> None:
+    r = subprocess.run(["pkill", "-KILL", "-u", str(uid)], check=False)
+    if r.returncode == 0:
+        time.sleep(0.5)
+
+
+def clean_world_tmp() -> None:
+    """Remove all non-root files from shared sticky directories (/tmp, /var/tmp, /dev/shm)."""
+    for d in ("/tmp", "/var/tmp", "/dev/shm"):
+        p = Path(d)
+        if not p.is_dir():
+            continue
+        for entry in list(p.iterdir()):
+            if entry.name == ".X11-unix":
+                continue
+            try:
+                if entry.lstat().st_uid == 0:
+                    continue
+                if entry.is_symlink() or not entry.is_dir():
+                    entry.unlink(missing_ok=True)
+                else:
+                    shutil.rmtree(entry, ignore_errors=True)
+            except OSError:
+                pass
+
+
+def reset_shared_paths(run: Path, uid: int) -> None:
+    """Remove grader scratch folders before and after grading so uid 10001 cannot pre-plant links."""
+    kill_user(uid)
+    clean_world_tmp()
+    for d in [run, *map(Path, SHARED)]:
+        if d.is_symlink() or d.is_file():
+            d.unlink()
+        elif d.exists():
+            shutil.rmtree(d)
+    for n in range(100, 200):
+        Path(f"/tmp/.X{n}-lock").unlink(missing_ok=True)
+    run.mkdir(mode=0o700, parents=True)
+    os.chown(run, 0, 0)
+    os.chmod(run, 0o700)
+    x = Path("/tmp/.X11-unix")
+    x.mkdir()
+    os.chmod(x, 0o1777)
+
+
+def setarch_prefix() -> list[str]:
+    """Return ['setarch', arch, '-R'] if personality(ADDR_NO_RANDOMIZE) is permitted, else []."""
+    arch = platform.machine()
+    cmd = ["setarch", arch, "-R"]
+    try:
+        r = subprocess.run([*cmd, "true"], capture_output=True, timeout=10, check=False)
+        if r.returncode == 0:
+            return cmd
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return []
+
+
+def netns_works(uid: int) -> bool:
+    """Whether uid can enter an isolated network namespace with no external interfaces."""
+    try:
+        r = subprocess.run(
+            [*NETNS, "true"],
+            capture_output=True,
+            user=uid,
+            group=uid,
+            extra_groups=[],
+            timeout=20,
+            check=False,
+        )
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def block_network(uid: int) -> dict[str, bool]:
+    """Apply iptables where permitted and record whether unprivileged netns isolation works."""
+    blocked: dict[str, bool] = {}
+    for tool in ("iptables", "ip6tables"):
+        try:
+            r = subprocess.run(
+                [tool, "-A", "OUTPUT", "!", "-o", "lo", "-m", "owner", "--uid-owner", str(uid), "-j", "REJECT"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            blocked[tool] = r.returncode == 0
+        except FileNotFoundError:
+            blocked[tool] = False
+    blocked["netns"] = netns_works(uid)
+    return blocked

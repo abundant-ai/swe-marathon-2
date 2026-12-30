@@ -1,0 +1,27 @@
+[cua]
+max_turns = 90
+
+[[criterion]]
+id = "project_settings_and_play_scene"
+weight = 1.0
+type = "rubric"
+description = '''
+Changing the project name in `Project > Project Settings` to `{P:project_name}` persists to
+`project.godot`, and running Play Current Scene (`F6`) launches the live game window rendering the
+2D scene.
+
+All of these must hold: (1) opening `Project > Project Settings` shows the settings tree matching
+the reference; (2) changing `application/config/name` to `{P:project_name}` and closing the dialog
+persists it to `demo_2d/project.godot`, verified via `/cua/bin/inspect demo_2d/project.godot`; (3)
+pressing `F6` (Play Current Scene) launches the running game window drawing the coloured `Box` and
+`Title` label in both programs.
+
+Steps: launch both on `demo_2d`; open `Project > Project Settings` (screenshot); change
+`application/config/name` to `{P:project_name}` and close; run `/cua/bin/inspect demo_2d/project.godot`;
+press `F6` to run the scene (screenshot both running game windows).
+'''
+levels = [
+  "No higher level applies: Project Settings fails to open or persist, or F6 fails to launch and draw the game window.",
+  "Either Project Settings (tree and persistence) works or F6 game launch works, but not both.",
+  "The Project Settings tree, persistence to project.godot, and live F6 game window rendering all match the reference.",
+]

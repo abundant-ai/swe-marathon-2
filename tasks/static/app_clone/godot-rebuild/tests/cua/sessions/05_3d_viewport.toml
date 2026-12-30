@@ -1,0 +1,25 @@
+[cua]
+max_turns = 90
+
+[[criterion]]
+id = "viewport_3d_orbit_and_inspector"
+weight = 1.0
+type = "rubric"
+description = '''
+Opening `demo_3d` renders the 3D scene (`scene3d.tscn`) with grid, lit box and floor, responds to
+3D viewport orbit drag, and shows matching 3D Transform values in the Inspector.
+
+All of these must hold: (1) opening `demo_3d` renders the lit coloured box over the ground plane in
+the 3D viewport with matching framing and colours as the reference; (2) selecting `Cube` in the
+Scene Tree shows its 3D Transform position in the Inspector matching the reference; (3) orbiting the
+3D viewport with a middle-button drag via `/cua/bin/drag` rotates the 3D camera in the same
+direction in both programs.
+
+Steps: launch both on `demo_3d`; switch to 3D (`Ctrl+F2`) and select `Cube` (screenshot); run the
+same middle-button `/cua/bin/drag` in each 3D viewport; screenshot both.
+'''
+levels = [
+  "No higher level applies: 3D scene fails to render, Cube Transform is missing, or camera drag does not orbit.",
+  "3D scene renders and Inspector matches, but camera orbit direction or shading differs noticeably.",
+  "3D rendering, Inspector Transform3D, and camera orbit all match the reference.",
+]

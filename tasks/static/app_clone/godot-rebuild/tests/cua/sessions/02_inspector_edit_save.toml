@@ -1,0 +1,26 @@
+[cua]
+max_turns = 90
+
+[[criterion]]
+id = "inspector_edit_and_save_tscn"
+weight = 1.0
+type = "rubric"
+description = '''
+Selecting `Box` in the Scene Tree, updating its position in the Inspector to ({P:new_x}, {P:new_y}),
+and saving (`Ctrl+S`) moves the rectangle in the 2D viewport and persists the change to `main.tscn`.
+
+All of these must hold: (1) clicking `Box` in the Scene Tree populates the Inspector with `ColorRect`
+and `Control` properties matching the reference; (2) changing the horizontal/vertical offset (or
+position) to ({P:new_x}, {P:new_y}) visibly moves `Box` in the 2D viewport in both programs; (3)
+saving with `Ctrl+S` writes the updated coordinates into `demo_2d/main.tscn`, verified with
+`/cua/bin/inspect demo_2d/main.tscn`.
+
+Steps: launch both on `demo_2d`; select `Box` in Scene Tree (screenshot); edit position to
+`({P:new_x}, {P:new_y})` in Inspector (screenshot); save with `Ctrl+S`; run
+`/cua/bin/inspect demo_2d/main.tscn`.
+'''
+levels = [
+  "No higher level applies: Inspector does not show node properties, edit fails, viewport does not update, or saved main.tscn lacks the updated coordinates.",
+  "Inspector displays and viewport updates, or main.tscn saves partially, with one minor discrepancy.",
+  "Inspector, 2D viewport movement, and `/cua/bin/inspect demo_2d/main.tscn` all match the reference.",
+]
