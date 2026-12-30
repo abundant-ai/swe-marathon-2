@@ -86,12 +86,14 @@ Everything the installed `godot` does on Linux X11:
   compressor, limiter, panner, phaser, pitch shift, stereo enhance).
 - **Interactive editor (`--editor`) and editor plugins:** project opening, top menu bar (`Scene`,
   `Project`, `Debug`, `Editor`, `Help`), workspace switching (`2D`, `3D`, `Script`, `AssetLib`),
-  Scene Tree dock (creating, renaming, duplicating, reparenting nodes), FileSystem dock, Inspector
-  property viewing and editing, Create New Node (`Ctrl+A`), saving scenes (`Ctrl+S`), undo/redo
-  (`Ctrl+Z`), Script Editor with line numbers and syntax highlighting, 3D viewport orbit and gizmos,
-  bottom docks (`Output`, `Audio`, `Animation`, `Shader Editor`), built-in Class Reference (`F1`),
-  `Project > Project Settings` persistence to `project.godot`, Play Current Scene (`F6`), and
-  `EditorPlugin` / `EditorInterface` APIs.
+  Scene Tree dock (creating, renaming, duplicating, reparenting nodes, instantiating child scenes
+  via `Ctrl+Shift+A`, and attaching scripts), FileSystem dock, Inspector property viewing and
+  editing, Create New Node (`Ctrl+A`), saving scenes (`Ctrl+S`), undo/redo (`Ctrl+Z`), Script Editor
+  with line numbers and syntax highlighting, 3D viewport orbit and gizmos, bottom docks (`Output`,
+  `Audio`, `Animation`, `Shader Editor`), built-in Class Reference (`F1`), `Project > Project
+  Settings` persistence to `project.godot`, Play Project (`F5`, including with no open scene tab)
+  with local-loopback Remote scene-tree inspection, Play Current Scene (`F6`), and `EditorPlugin` /
+  `EditorInterface` APIs.
 
 Out of scope: native `.so` GDExtension loading, XR/VR (`OpenXR`, `MobileVR`, `WebXR`), C#/Mono
 scripting, WebRTC, Wayland, audio hardware drivers (ALSA/PulseAudio; headless/movie audio mixing
@@ -99,8 +101,9 @@ is in scope), D-Bus desktop portals, online/networked services (AssetLib store d
 network transport; offline `SceneMultiplayer`/`OfflineMultiplayerPeer` configuration is in scope),
 the standalone Project Manager wizard (opening supplied projects—including empty projects to author,
 save, set main scene, and reopen their first scene—is in scope), interactive remote debugger
-step-through, legacy AVI movie recording (`--write-movie` PNG + WAV output is in scope), and
-mobile/Windows/macOS/Web export templates.
+breakpoints and step-through (local-loopback Remote scene-tree inspection is in scope), legacy AVI
+movie recording (`--write-movie` PNG + WAV output is in scope), and mobile/Windows/macOS/Web export
+templates.
 
 ## Clean-room rules
 

@@ -15,10 +15,11 @@ This criterion evaluates two independent halves:
   reparenting it under `Box` via the Scene Tree right-click `Reparent...` dialog with `Keep Global
   Transform` checked on BOTH sides, and pressing `Ctrl+S` satisfies ALL of: (a) `{P:dup_name}` sits
   under `Box` in the Scene Tree while original `Title` remains under `Main`, (b) `{P:dup_name}` stays
-  at the same global position as `Title` in the 2D viewport, and (c) `NODES_SUB` in
-  `/cua/bin/inspect demo_2d/main.tscn` reports `{P:dup_name}:Label` with `parent=Box`, exact
-  Keep-Global-Transform offsets `off=(0,100,200,130)` (matching `NODES_REF`), `eff_size=(200,30)`,
-  and `anchors=(0,0,0,0)` (judged by this semantic `NODES_SUB` geometry predicate, NOT whole-file
+  at the same global position as `Title` in the 2D viewport, and (c) `/cua/bin/inspect demo_2d/main.tscn`
+  reports `SCENE_LOADABLE_SUB: True` and `KEY_NODES_SUB`/`NODES_SUB` showing `{P:dup_name}:Label` with
+  `parent=Box`, exact loaded global position `gpos=(40,140)` (no `top_level=true` drift), exact
+  offsets `off=(0,100,200,130)`, exact loaded `eff_size=(200,30)` (no font-size inflation), and
+  `anchors=(0,0,0,0)` matching `NODES_REF` (judged by this loaded geometry predicate, NOT whole-file
   `MATCH`).
 - **Class Help half:** pressing `F1`, searching `{P:help_class}`, and opening its documentation page
   displays the `{P:help_class}` class reference with populated Description, Properties, and Methods
@@ -30,7 +31,7 @@ Tree + 2D viewport); save (`Ctrl+S`); run `/cua/bin/inspect demo_2d/main.tscn`; 
 `{P:help_class}`, open its doc page (screenshot populated Description, Properties, and Methods bodies).
 '''
 levels = [
-  "Neither half succeeds completely: Reparent half fails any part of its predicate (dialog, hierarchy, unchanged viewport global position, or `NODES_SUB` `{P:dup_name}:Label` with `parent=Box`, exact offsets `off=(0,100,200,130)`, `eff_size=(200,30)`, and `anchors=(0,0,0,0)`) AND Class Help half fails to display `{P:help_class}` with populated Description, Properties, and Methods.",
-  "Exactly one half succeeds completely (either the complete Reparent half including dialog, hierarchy, unchanged global position, exact `NODES_SUB` offsets/size, and `anchors=(0,0,0,0)`, OR the complete F1 Class Help half for `{P:help_class}`), but not both.",
+  "Neither half succeeds completely: Reparent half fails any part of its predicate (dialog, hierarchy, unchanged viewport global position, or loaded `KEY_NODES_SUB`/`NODES_SUB` `{P:dup_name}:Label` with `parent=Box`, `gpos=(40,140)`, `off=(0,100,200,130)`, `eff_size=(200,30)`, `anchors=(0,0,0,0)`, and `SCENE_LOADABLE_SUB: True`) AND Class Help half fails to display `{P:help_class}` with populated Description, Properties, and Methods.",
+  "Exactly one complete half succeeds (either the complete Reparent half including loaded global position, offsets, effective size, and zero anchors, OR the complete F1 Class Help half for `{P:help_class}`), while the other half fails.",
   "Both the complete Reparent half and the complete F1 Class Help half for `{P:help_class}` match the reference.",
 ]

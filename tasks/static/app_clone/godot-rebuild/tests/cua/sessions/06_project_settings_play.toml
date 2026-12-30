@@ -11,26 +11,30 @@ Changing the project name in `Project > Project Settings` to `{P:project_name}` 
 `main.tscn`) and pressing Play Current Scene (`F6`) renders `alt_scene.tscn`'s blue `AltBanner` and
 `ALT-{P:title_text}` label.
 
-All of these must hold: (1) **Project Settings half:** opening `Project > Project Settings` shows the
-settings tree matching the reference, and changing `application/config/name` to `{P:project_name}` and
-closing the dialog persists `PROJECT_NAME_SUB: {P:project_name}` to `demo_2d/project.godot` while
-keeping `MAIN_SCENE_RESOLVED_SUB: res://main.tscn` and `MAIN_SCENE_LOADABLE_SUB: True`, verified via
-`/cua/bin/inspect demo_2d/project.godot`; (2) **Play Current Scene half:** opening `alt_scene.tscn` from
-FileSystem and pressing the `F6` key (Play Current Scene — verify the `F6` key action in the timeline,
-not FileSystem > Play Scene) runs `alt_scene.tscn` (in either an embedded run surface or standalone
-window, matching the reference) and renders the blue `AltBanner` rectangle and `ALT-{P:title_text}`
-label — NOT `main.tscn`'s `Box`/`{P:title_text}` — while post-F6 `/cua/bin/inspect demo_2d/project.godot`
-confirms `MAIN_SCENE_RESOLVED_SUB: res://main.tscn` remained distinct from `alt_scene.tscn` (capture
-one running game at a time if game windows overlap).
+This criterion evaluates two complete, independent halves:
+- **Settings half:** opening `Project > Project Settings` displays the `Application > Config` settings
+  tree (`Name`, `Run > Main Scene`) matching the reference, and changing `application/config/name` to
+  `{P:project_name}`, committing with Enter, and closing persists `PROJECT_NAME_SUB: {P:project_name}`,
+  `MAIN_SCENE_RESOLVED_SUB: res://main.tscn`, and `MAIN_SCENE_LOADABLE_SUB: True` in
+  `/cua/bin/inspect demo_2d/project.godot`.
+- **Play half:** with `alt_scene.tscn` opened from FileSystem as the active scene tab, pressing `F6`
+  (Play Current Scene — verify the `F6` key event in the timeline, not FileSystem > Play Scene)
+  launches `alt_scene.tscn` (either embedded or standalone window is acceptable) rendering the blue
+  `AltBanner` rectangle and `ALT-{P:title_text}` label; then stopping that game and pressing `F5`
+  (Play Project) with `alt_scene.tscn` STILL the active tab launches `main.tscn` rendering the original
+  red-orange `Box` and `{P:title_text}` (proving `F6` vs `F5` are genuinely distinct and `main.tscn`
+  was not overwritten), while post-run `/cua/bin/inspect demo_2d/project.godot` confirms
+  `MAIN_SCENE_RESOLVED_SUB: res://main.tscn` and `MAIN_SCENE_LOADABLE_SUB: True`.
 
-Steps: launch both on `demo_2d`; open `Project > Project Settings` (screenshot); change
-`application/config/name` to `{P:project_name}`, commit with Enter, and close; run
-`/cua/bin/inspect demo_2d/project.godot`; open `alt_scene.tscn` from FileSystem and press `F6`
-(screenshot each running `alt_scene.tscn` surface cleanly); stop the game and run a post-F6
-`/cua/bin/inspect demo_2d/project.godot` confirming `MAIN_SCENE_RESOLVED_SUB: res://main.tscn`.
+Steps: launch both on `demo_2d`; open `Project > Project Settings` (screenshot `Application > Config`);
+change `application/config/name` to `{P:project_name}`, press Enter, and close; run
+`/cua/bin/inspect demo_2d/project.godot`; open `alt_scene.tscn` from FileSystem, press `F6` (screenshot
+each side's running blue `AltBanner` + `ALT-{P:title_text}` one at a time), stop the game; with
+`alt_scene.tscn` still active, press `F5` (screenshot each side's running red-orange `Box` +
+`{P:title_text}`), stop the game, and run a final `/cua/bin/inspect demo_2d/project.godot`.
 '''
 levels = [
-  "Neither half succeeds: Project Settings fails to display/persist `PROJECT_NAME_SUB: {P:project_name}` in `project.godot` AND the Play Current Scene (`F6`) half fails (F6 does not launch `alt_scene.tscn` rendering `AltBanner` + `ALT-{P:title_text}`, or `run/main_scene` was changed away from `res://main.tscn`).",
-  "Exactly one half succeeds completely: either the Project Settings half (`PROJECT_NAME_SUB: {P:project_name}` in `project.godot`), OR the Play Current Scene (`F6`) half (rendering `AltBanner`/`ALT-{P:title_text}` via `F6` while post-F6 inspect confirms `MAIN_SCENE_RESOLVED_SUB: res://main.tscn`), but not both.",
-  "Both halves match the reference: Project Settings tree + `PROJECT_NAME_SUB: {P:project_name}` in `/cua/bin/inspect demo_2d/project.godot` AND `F6` live rendering of `alt_scene.tscn` with `MAIN_SCENE_RESOLVED_SUB: res://main.tscn` preserved through the run.",
+  "Neither complete half succeeds (both the Settings half and the Play half fail one or more of their required checks).",
+  "Exactly one complete half succeeds (either the complete Settings half OR the complete Play half, including all checks listed in its definition), while the other half fails.",
+  "Both complete halves succeed (Settings half AND Play half with distinct `F6` `alt_scene.tscn` vs `F5` `main.tscn` renders and verified `project.godot`).",
 ]

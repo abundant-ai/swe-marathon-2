@@ -115,12 +115,6 @@
       "script_rel": "runtime/features/compare_null_not_equals_builtin.gd"
     },
     {
-      "id": "gdscript_runtime/runtime_features_const_class_reference",
-      "family": "gdscript_runtime",
-      "mode": "gdsuite",
-      "script_rel": "runtime/features/const_class_reference.gd"
-    },
-    {
       "id": "gdscript_runtime/runtime_features_constants_are_read_only",
       "family": "gdscript_runtime",
       "mode": "gdsuite",
@@ -179,12 +173,6 @@
       "family": "gdscript_runtime",
       "mode": "gdsuite",
       "script_rel": "runtime/features/does_not_override_temp_values.gd"
-    },
-    {
-      "id": "gdscript_runtime/runtime_features_emit_after_await",
-      "family": "gdscript_runtime",
-      "mode": "gdsuite",
-      "script_rel": "runtime/features/emit_after_await.gd"
     },
     {
       "id": "gdscript_runtime/runtime_features_emit_one_shot_is_non_recursive",
@@ -403,12 +391,6 @@
       "script_rel": "runtime/features/self_destruction.gd"
     },
     {
-      "id": "gdscript_runtime/runtime_features_set_does_not_leak",
-      "family": "gdscript_runtime",
-      "mode": "gdsuite",
-      "script_rel": "runtime/features/set_does_not_leak.gd"
-    },
-    {
       "id": "gdscript_runtime/runtime_features_setter_chain_shared_types",
       "family": "gdscript_runtime",
       "mode": "gdsuite",
@@ -425,12 +407,6 @@
       "family": "gdscript_runtime",
       "mode": "gdsuite",
       "script_rel": "runtime/features/simple_setter_chain_call_setter.gd"
-    },
-    {
-      "id": "gdscript_runtime/runtime_features_single_underscore_node_name",
-      "family": "gdscript_runtime",
-      "mode": "gdsuite",
-      "script_rel": "runtime/features/single_underscore_node_name.gd"
     },
     {
       "id": "gdscript_runtime/runtime_features_standalone_calls_do_not_write_to_nil",
@@ -751,22 +727,10 @@
       "script_rel": "parser/features/class_inheritance_access.gd"
     },
     {
-      "id": "gdscript_parser/parser_features_class_name",
-      "family": "gdscript_parser",
-      "mode": "gdsuite",
-      "script_rel": "parser/features/class_name.gd"
-    },
-    {
       "id": "gdscript_parser/parser_features_concatenation",
       "family": "gdscript_parser",
       "mode": "gdsuite",
       "script_rel": "parser/features/concatenation.gd"
-    },
-    {
-      "id": "gdscript_parser/parser_features_constants",
-      "family": "gdscript_parser",
-      "mode": "gdsuite",
-      "script_rel": "parser/features/constants.gd"
     },
     {
       "id": "gdscript_parser/parser_features_continuation_lines_comments.bin",
@@ -797,12 +761,6 @@
       "family": "gdscript_parser",
       "mode": "gdsuite",
       "script_rel": "parser/features/dollar_and_percent_get_node.gd"
-    },
-    {
-      "id": "gdscript_parser/parser_features_dollar_node_paths",
-      "family": "gdscript_parser",
-      "mode": "gdsuite",
-      "script_rel": "parser/features/dollar_node_paths.gd"
     },
     {
       "id": "gdscript_parser/parser_features_enum",
@@ -955,46 +913,16 @@
       "script_rel": "parser/features/mixed_indentation_on_blank_lines.gd"
     },
     {
-      "id": "gdscript_parser/parser_features_multiline_arrays",
-      "family": "gdscript_parser",
-      "mode": "gdsuite",
-      "script_rel": "parser/features/multiline_arrays.gd"
-    },
-    {
       "id": "gdscript_parser/parser_features_multiline_assert",
       "family": "gdscript_parser",
       "mode": "gdsuite",
       "script_rel": "parser/features/multiline_assert.gd"
     },
     {
-      "id": "gdscript_parser/parser_features_multiline_dictionaries",
-      "family": "gdscript_parser",
-      "mode": "gdsuite",
-      "script_rel": "parser/features/multiline_dictionaries.gd"
-    },
-    {
-      "id": "gdscript_parser/parser_features_multiline_if",
-      "family": "gdscript_parser",
-      "mode": "gdsuite",
-      "script_rel": "parser/features/multiline_if.gd"
-    },
-    {
       "id": "gdscript_parser/parser_features_multiline_preload",
       "family": "gdscript_parser",
       "mode": "gdsuite",
       "script_rel": "parser/features/multiline_preload.gd"
-    },
-    {
-      "id": "gdscript_parser/parser_features_multiline_strings",
-      "family": "gdscript_parser",
-      "mode": "gdsuite",
-      "script_rel": "parser/features/multiline_strings.gd"
-    },
-    {
-      "id": "gdscript_parser/parser_features_multiline_vector",
-      "family": "gdscript_parser",
-      "mode": "gdsuite",
-      "script_rel": "parser/features/multiline_vector.gd"
     },
     {
       "id": "gdscript_parser/parser_features_nested_arithmetic",
@@ -1069,12 +997,6 @@
       "script_rel": "parser/features/r_strings.gd"
     },
     {
-      "id": "gdscript_parser/parser_features_reserved_keywords_as_attribute",
-      "family": "gdscript_parser",
-      "mode": "gdsuite",
-      "script_rel": "parser/features/reserved_keywords_as_attribute.gd"
-    },
-    {
       "id": "gdscript_parser/parser_features_semicolon_as_end_statement",
       "family": "gdscript_parser",
       "mode": "gdsuite",
@@ -1097,18 +1019,6 @@
       "family": "gdscript_parser",
       "mode": "gdsuite",
       "script_rel": "parser/features/single_line_declaration.gd"
-    },
-    {
-      "id": "gdscript_parser/parser_features_space_indentation",
-      "family": "gdscript_parser",
-      "mode": "gdsuite",
-      "script_rel": "parser/features/space_indentation.gd"
-    },
-    {
-      "id": "gdscript_parser/parser_features_static_typing",
-      "family": "gdscript_parser",
-      "mode": "gdsuite",
-      "script_rel": "parser/features/static_typing.gd"
     },
     {
       "id": "gdscript_parser/parser_features_str_preserves_case",
@@ -1777,12 +1687,6 @@
       "script_rel": "analyzer/features/allow_void_function_to_return_void.gd"
     },
     {
-      "id": "gdscript_analyzer/analyzer_features_annotation_constant_expression_parameters",
-      "family": "gdscript_analyzer",
-      "mode": "gdsuite",
-      "script_rel": "analyzer/features/annotation_constant_expression_parameters.gd"
-    },
-    {
       "id": "gdscript_analyzer/analyzer_features_array_string_stringname_equivalent",
       "family": "gdscript_analyzer",
       "mode": "gdsuite",
@@ -1987,12 +1891,6 @@
       "script_rel": "analyzer/features/enum_typecheck_inner_class.gd"
     },
     {
-      "id": "gdscript_analyzer/analyzer_features_enum_unnamed_depend",
-      "family": "gdscript_analyzer",
-      "mode": "gdsuite",
-      "script_rel": "analyzer/features/enum_unnamed_depend.gd"
-    },
-    {
       "id": "gdscript_analyzer/analyzer_features_enum_value_from_parent",
       "family": "gdscript_analyzer",
       "mode": "gdsuite",
@@ -2051,18 +1949,6 @@
       "family": "gdscript_analyzer",
       "mode": "gdsuite",
       "script_rel": "analyzer/features/function_match_parent_signature_with_extra_parameters.gd"
-    },
-    {
-      "id": "gdscript_analyzer/analyzer_features_function_param_type_contravariance",
-      "family": "gdscript_analyzer",
-      "mode": "gdsuite",
-      "script_rel": "analyzer/features/function_param_type_contravariance.gd"
-    },
-    {
-      "id": "gdscript_analyzer/analyzer_features_function_return_type_covariance",
-      "family": "gdscript_analyzer",
-      "mode": "gdsuite",
-      "script_rel": "analyzer/features/function_return_type_covariance.gd"
     },
     {
       "id": "gdscript_analyzer/analyzer_features_getter_return_type",
@@ -2189,12 +2075,6 @@
       "family": "gdscript_analyzer",
       "mode": "gdsuite",
       "script_rel": "analyzer/features/preload_constant_types_are_inferred.gd"
-    },
-    {
-      "id": "gdscript_analyzer/analyzer_features_preload_cyclic_reference",
-      "family": "gdscript_analyzer",
-      "mode": "gdsuite",
-      "script_rel": "analyzer/features/preload_cyclic_reference.gd"
     },
     {
       "id": "gdscript_analyzer/analyzer_features_preload_script_native_type",
@@ -2351,12 +2231,6 @@
       "family": "gdscript_analyzer",
       "mode": "gdsuite",
       "script_rel": "analyzer/features/virtual_method_implemented.gd"
-    },
-    {
-      "id": "gdscript_analyzer/analyzer_features_warning_ignore_targets",
-      "family": "gdscript_analyzer",
-      "mode": "gdsuite",
-      "script_rel": "analyzer/features/warning_ignore_targets.gd"
     },
     {
       "id": "gdscript_analyzer/analyzer_features_warning_ignore_warnings",
@@ -3195,6 +3069,72 @@
         "res://run.gd"
       ],
       "expect_rc": 0
+    },
+    {
+      "id": "gdscript_parser/parser_constants_and_multiline_literals",
+      "family": "gdscript_parser",
+      "mode": "headless",
+      "files": {
+        "project.godot": "config_version=5\n[application]\nconfig/name=\"Case\"\n",
+        "run.gd": "extends SceneTree\nfunc _init():\n    const _TEST = 12 + 34 - 56 * 78\n    const _STRING = \"yes\"\n    const _VECTOR = Vector2(5, 6)\n    const _ARRAY = [1, 2, 3]\n    const _DICTIONARY = {\"this\": \"dictionary\", \"n\": 42}\n    const _FLOAT1 = 1e2\n    const _FLOAT2 = 1E2\n    const _HELLO = PI + TAU\n    const _INFINITY = INF\n    const _NOT_A_NUMBER = NAN\n    var md1 = {\n        \"multiline\": \"dictionary\",\"should\": \"work\",\n        \"even with\": \"a trailing comma\",\n    }\n    var md2 = {\n        this_also_applies = \"to the\",\n        lua_style_syntax = null,        foo = 7,\n    }\n    var ma = [\n        \"line1\",\n        \"line2\",\n    ]\n    var mv = Vector3(\n        1.5,\n        2.5,\n        3.5,\n    )\n    var cond_ok := false\n    if (\n        _TEST < 0\n        and md1[\"multiline\"] == \"dictionary\"\n        and md2[\"foo\"] == 7\n    ):\n        cond_ok = true\n    print(\"PARSER_CONSTS=%d:%s:%s:%d:%s:%.1f:%.1f:%.4f:%s:%s\" % [\n        _TEST, _STRING, str(_VECTOR), _ARRAY.size(), _DICTIONARY[\"this\"],\n        _FLOAT1, _FLOAT2, _HELLO, str(is_inf(_INFINITY)), str(is_nan(_NOT_A_NUMBER)),\n    ])\n    print(\"PARSER_MULTI=%s:%s:%s:%d:%s:%s\" % [\n        md1[\"even with\"], md2[\"this_also_applies\"], str(md2[\"lua_style_syntax\"]),\n        ma.size(), str(mv), str(cond_ok),\n    ])\n    quit(0)\n"
+      },
+      "args": [
+        "--headless",
+        "--quit",
+        "--path",
+        "{WORK}",
+        "--script",
+        "res://run.gd"
+      ],
+      "expect_rc": 0
+    },
+    {
+      "id": "gdscript_analyzer/analyzer_annotation_const_expr_and_variance",
+      "family": "gdscript_analyzer",
+      "mode": "headless",
+      "files": {
+        "project.godot": "config_version=5\n[application]\nconfig/name=\"Case\"\n",
+        "run.gd": "extends SceneTree\nconst BEFORE = 3\n@export_range(-10, 10) var a = 0\n@export_range(1 + 2, absi(-10) + 1) var b = 5\n@export_range(BEFORE + 1, BEFORE + AFTER + 1) var c = 5\nconst AFTER = 14\nenum { E_BASE = 10, E_NEXT = E_BASE + 5 }\n\nclass BaseObj:\n    func make() -> Resource:\n        return Resource.new()\n    func accept(x: Mesh) -> String:\n        return x.get_class()\n\nclass DerivedObj extends BaseObj:\n    func make() -> BoxMesh:\n        return BoxMesh.new()\n    func accept(x: Resource) -> String:\n        return \"derived:\" + x.get_class()\n\nfunc _init():\n    var scr: Script = get_script()\n    var hints: Array[String] = []\n    for p in scr.get_script_property_list():\n        var pn = str(p.get(\"name\", \"\"))\n        if pn in [\"a\", \"b\", \"c\"]:\n            hints.append(\"%s=%s\" % [pn, str(p.get(\"hint_string\", \"\"))])\n    var d = DerivedObj.new()\n    var bm = d.make()\n    var acc = d.accept(bm)\n    print(\"ANALYZER_HINTS=%s ENUM=%d,%d VAR=%s:%s\" % [\",\".join(hints), E_BASE, E_NEXT, bm.get_class(), acc])\n    quit(0)\n"
+      },
+      "args": [
+        "--headless",
+        "--quit",
+        "--path",
+        "{WORK}",
+        "--script",
+        "res://run.gd"
+      ],
+      "expect_rc": 0
+    },
+    {
+      "id": "cli/doctool_native_class_xml",
+      "family": "cli_pack_mutate",
+      "mode": "cli",
+      "expect_rc": 0,
+      "require_stdout": [
+        "NATIVE_XML_OK node=true anim=true n3d=true"
+      ],
+      "files": {
+        "project.godot": "config_version=5\n[application]\nconfig/name=\"Case\"\n",
+        ".godot/native_docs/.keep": "",
+        "verify.gd": "extends SceneTree\nfunc _init():\n    var node_xml = FileAccess.get_file_as_string(\"res://.godot/native_docs/doc/classes/Node.xml\")\n    var anim_xml = FileAccess.get_file_as_string(\"res://.godot/native_docs/doc/classes/AnimationPlayer.xml\")\n    var n3d_xml = FileAccess.get_file_as_string(\"res://.godot/native_docs/doc/classes/Node3D.xml\")\n    var ok_node = node_xml.contains('<class name=\"Node\"') and node_xml.contains('name=\"add_child\"')\n    var ok_anim = anim_xml.contains('<class name=\"AnimationPlayer\"') and anim_xml.contains('name=\"play\"')\n    var ok_n3d = n3d_xml.contains('<class name=\"Node3D\"') and n3d_xml.contains('name=\"transform\"')\n    print(\"NATIVE_XML_OK node=%s anim=%s n3d=%s\" % [str(ok_node), str(ok_anim), str(ok_n3d)])\n    quit(0 if (ok_node and ok_anim and ok_n3d) else 1)\n"
+      },
+      "pre_args": [
+        "--headless",
+        "--path",
+        "{WORK}",
+        "--doctool",
+        "{WORK}/.godot/native_docs",
+        "--quit"
+      ],
+      "args": [
+        "--headless",
+        "--quit",
+        "--path",
+        "{WORK}",
+        "--script",
+        "res://verify.gd"
+      ]
     },
     {
       "id": "scene/tree_signals_groups_tween",

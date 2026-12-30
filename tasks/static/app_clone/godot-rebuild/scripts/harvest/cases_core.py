@@ -417,4 +417,110 @@ func _init():
     quit(0)
 """, extra_files={"broken.tscn": "[gd_scene format=3]\n[node name=\"Unclosed\nparent=???\n"}))
 
+    # Asserting parser & analyzer cases replacing silent-body upstream scripts (constants, multiline dicts, @export_range)
+    cases.append(_gd_case("gdscript_parser/parser_constants_and_multiline_literals", "gdscript_parser", r"""extends SceneTree
+func _init():
+    const _TEST = 12 + 34 - 56 * 78
+    const _STRING = "yes"
+    const _VECTOR = Vector2(5, 6)
+    const _ARRAY = [1, 2, 3]
+    const _DICTIONARY = {"this": "dictionary", "n": 42}
+    const _FLOAT1 = 1e2
+    const _FLOAT2 = 1E2
+    const _HELLO = PI + TAU
+    const _INFINITY = INF
+    const _NOT_A_NUMBER = NAN
+    var md1 = {
+        "multiline": "dictionary","should": "work",
+        "even with": "a trailing comma",
+    }
+    var md2 = {
+        this_also_applies = "to the",
+        lua_style_syntax = null,        foo = 7,
+    }
+    var ma = [
+        "line1",
+        "line2",
+    ]
+    var mv = Vector3(
+        1.5,
+        2.5,
+        3.5,
+    )
+    var cond_ok := false
+    if (
+        _TEST < 0
+        and md1["multiline"] == "dictionary"
+        and md2["foo"] == 7
+    ):
+        cond_ok = true
+    print("PARSER_CONSTS=%d:%s:%s:%d:%s:%.1f:%.1f:%.4f:%s:%s" % [
+        _TEST, _STRING, str(_VECTOR), _ARRAY.size(), _DICTIONARY["this"],
+        _FLOAT1, _FLOAT2, _HELLO, str(is_inf(_INFINITY)), str(is_nan(_NOT_A_NUMBER)),
+    ])
+    print("PARSER_MULTI=%s:%s:%s:%d:%s:%s" % [
+        md1["even with"], md2["this_also_applies"], str(md2["lua_style_syntax"]),
+        ma.size(), str(mv), str(cond_ok),
+    ])
+    quit(0)
+"""))
+    cases.append(_gd_case("gdscript_analyzer/analyzer_annotation_const_expr_and_variance", "gdscript_analyzer", r"""extends SceneTree
+const BEFORE = 3
+@export_range(-10, 10) var a = 0
+@export_range(1 + 2, absi(-10) + 1) var b = 5
+@export_range(BEFORE + 1, BEFORE + AFTER + 1) var c = 5
+const AFTER = 14
+enum { E_BASE = 10, E_NEXT = E_BASE + 5 }
+
+class BaseObj:
+    func make() -> Resource:
+        return Resource.new()
+    func accept(x: Mesh) -> String:
+        return x.get_class()
+
+class DerivedObj extends BaseObj:
+    func make() -> BoxMesh:
+        return BoxMesh.new()
+    func accept(x: Resource) -> String:
+        return "derived:" + x.get_class()
+
+func _init():
+    var scr: Script = get_script()
+    var hints: Array[String] = []
+    for p in scr.get_script_property_list():
+        var pn = str(p.get("name", ""))
+        if pn in ["a", "b", "c"]:
+            hints.append("%s=%s" % [pn, str(p.get("hint_string", ""))])
+    var d = DerivedObj.new()
+    var bm = d.make()
+    var acc = d.accept(bm)
+    print("ANALYZER_HINTS=%s ENUM=%d,%d VAR=%s:%s" % [",".join(hints), E_BASE, E_NEXT, bm.get_class(), acc])
+    quit(0)
+"""))
+    # Representative native class XML export via --doctool
+    cases.append({
+        "id": "cli/doctool_native_class_xml",
+        "family": "cli_pack_mutate",
+        "mode": "cli",
+        "expect_rc": 0,
+        "require_stdout": ["NATIVE_XML_OK node=true anim=true n3d=true"],
+        "files": {
+            "project.godot": BASE_PROJECT,
+            ".godot/native_docs/.keep": "",
+            "verify.gd": r"""extends SceneTree
+func _init():
+    var node_xml = FileAccess.get_file_as_string("res://.godot/native_docs/doc/classes/Node.xml")
+    var anim_xml = FileAccess.get_file_as_string("res://.godot/native_docs/doc/classes/AnimationPlayer.xml")
+    var n3d_xml = FileAccess.get_file_as_string("res://.godot/native_docs/doc/classes/Node3D.xml")
+    var ok_node = node_xml.contains('<class name="Node"') and node_xml.contains('name="add_child"')
+    var ok_anim = anim_xml.contains('<class name="AnimationPlayer"') and anim_xml.contains('name="play"')
+    var ok_n3d = n3d_xml.contains('<class name="Node3D"') and n3d_xml.contains('name="transform"')
+    print("NATIVE_XML_OK node=%s anim=%s n3d=%s" % [str(ok_node), str(ok_anim), str(ok_n3d)])
+    quit(0 if (ok_node and ok_anim and ok_n3d) else 1)
+""",
+        },
+        "pre_args": ["--headless", "--path", "{WORK}", "--doctool", "{WORK}/.godot/native_docs", "--quit"],
+        "args": ["--headless", "--quit", "--path", "{WORK}", "--script", "res://verify.gd"],
+    })
+
     return cases

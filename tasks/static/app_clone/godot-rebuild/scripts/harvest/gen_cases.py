@@ -49,6 +49,8 @@ def build_upstream_gdscript_cases(godot_src: pathlib.Path) -> list[dict]:
                 txt = gd.read_text(errors="ignore")
                 if re.search(r"\bTest[A-Z]\w+", txt):
                     continue
+                if sub.endswith("/features") and "print" not in txt:
+                    continue
                 rel = f"{sub}/{gd.name}"
                 cases.append({
                     "id": f"{family}/{sub.replace('/', '_')}_{gd.stem}",

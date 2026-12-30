@@ -47,7 +47,7 @@ def main() -> None:
         "\tprint(\"SCORE=\", SCORE_VALUE)\n"
     )
     (d2 / "main.tscn").write_text(
-        '[gd_scene load_steps=2 format=3]\n\n'
+        '[gd_scene load_steps=2 format=3 uid="uid://cua2dmain0001"]\n\n'
         '[ext_resource type="Script" path="res://main.gd" id="1"]\n\n'
         '[node name="Main" type="Node2D"]\n'
         'script = ExtResource("1")\n\n'
@@ -65,7 +65,7 @@ def main() -> None:
         f'text = "{title_text}"\n'
     )
     (d2 / "alt_scene.tscn").write_text(
-        '[gd_scene format=3]\n\n'
+        '[gd_scene format=3 uid="uid://cua2daltscn01"]\n\n'
         '[node name="AltMain" type="Node2D"]\n\n'
         '[node name="AltBanner" type="ColorRect" parent="."]\n'
         'offset_left = 40.0\n'
@@ -75,9 +75,9 @@ def main() -> None:
         'color = Color(0.20, 0.35, 0.85, 1)\n\n'
         '[node name="AltLabel" type="Label" parent="."]\n'
         'offset_left = 40.0\n'
-        'offset_top = 140.0\n'
+        'offset_top = 180.0\n'
         'offset_right = 280.0\n'
-        'offset_bottom = 170.0\n'
+        'offset_bottom = 210.0\n'
         f'text = "ALT-{title_text}"\n'
     )
 
@@ -91,7 +91,7 @@ def main() -> None:
     )
     cube_x = round(rng.uniform(-0.8, 0.8), 2)
     (d3 / "scene3d.tscn").write_text(
-        '[gd_scene load_steps=5 format=3]\n\n'
+        '[gd_scene load_steps=5 format=3 uid="uid://cua3dscene001"]\n\n'
         '[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_box01"]\n'
         f'albedo_color = Color({box_r}, {box_g}, {box_b}, 1)\n\n'
         '[sub_resource type="BoxMesh" id="BoxMesh_box01"]\n'
@@ -124,7 +124,7 @@ def main() -> None:
         'renderer/rendering_method.mobile="gl_compatibility"\n'
     )
     (da / "anim_scene.tscn").write_text(
-        '[gd_scene load_steps=3 format=3]\n\n'
+        '[gd_scene load_steps=3 format=3 uid="uid://cuaanimscn001"]\n\n'
         '[sub_resource type="Animation" id="Animation_mv001"]\n'
         f'resource_name = "{anim_name}"\n'
         'length = 1.0\n'
@@ -172,7 +172,7 @@ def main() -> None:
         "}\n"
     )
     (ds / "shader_scene.tscn").write_text(
-        '[gd_scene load_steps=4 format=3]\n\n'
+        '[gd_scene load_steps=4 format=3 uid="uid://cuashaderscn1"]\n\n'
         '[ext_resource type="Shader" path="res://cube.gdshader" id="1"]\n\n'
         '[sub_resource type="ShaderMaterial" id="ShaderMaterial_sh001"]\n'
         'render_priority = 0\n'

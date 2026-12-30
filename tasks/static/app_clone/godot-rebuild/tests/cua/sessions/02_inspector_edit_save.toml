@@ -9,23 +9,26 @@ description = '''
 Selecting `Box` in the Scene Tree, updating its position in the Inspector to ({P:new_x}, {P:new_y}),
 and saving (`Ctrl+S`) moves the rectangle in the 2D viewport and persists the change to `main.tscn`.
 
-All of these must hold: (1) clicking the `2D` tab and selecting `Box` in the Scene Tree populates
-the Inspector with core `ColorRect` and `Control` properties (`Color` swatch, `Layout > Transform >
-Position`, and `Size`) matching the reference; (2) updating `Layout > Transform > Position` to
-`({P:new_x}, {P:new_y})` (committing each coordinate with Enter and preserving `Size` at `(120, 80)`)
-visibly moves `Box` in the 2D viewport relative to `Title` in both programs (pan or zoom both viewports
-equally before editing if needed so both original and target positions fit cleanly); (3) saving with
-`Ctrl+S` writes exact Box offsets (`offset_left = {P:new_x}`, `offset_top = {P:new_y}`), unchanged
-effective size (`size=(120,80)` and `eff_size=(120,80)` with no geometry-changing `custom_minimum_size`
-override), and `anchors=(0,0,0,0)` into `demo_2d/main.tscn`, verified via `NODES_SUB` in
-`/cua/bin/inspect demo_2d/main.tscn`.
+All of these must hold: (1) after launching `demo_2d` (wait until `main.tscn` and `Main > Box` are
+loaded), clicking `2D` and selecting `Box` populates the Inspector with `ColorRect` (`Color` swatch)
+and `Control` (`Layout > Transform > Position` reading `(40, 40)` and `Size` reading `(120, 80)`)
+matching the reference; (2) updating `Layout > Transform > Position` to `({P:new_x}, {P:new_y})`
+(committing each coordinate with Enter) updates the Inspector readout to `({P:new_x}, {P:new_y})` with
+`Size` `(120, 80)` and visibly moves `Box` in the 2D viewport relative to `Title` (pan or zoom both
+viewports equally before editing if needed so both original and target positions fit cleanly); (3)
+saving with `Ctrl+S` writes a loadable `demo_2d/main.tscn` (`SCENE_LOADABLE_SUB: True`) whose `Box`
+entry in `KEY_NODES_SUB`/`NODES_SUB` of `/cua/bin/inspect demo_2d/main.tscn` reports effective loaded
+position `gpos=({P:new_x},{P:new_y})`, offsets `off=({P:new_x},{P:new_y},...)`, effective size
+`eff_size=(120,80)` (no shrinking `custom_maximum_size` or expanding `custom_minimum_size` override),
+and `anchors=(0,0,0,0)`.
 
-Steps: launch both on `demo_2d`; click `2D`, select `Box`, ensure `Box` and target area fit in view
-(screenshot); edit `Layout > Transform > Position` to `({P:new_x}, {P:new_y})` in Inspector (screenshot);
-save with `Ctrl+S`; run `/cua/bin/inspect demo_2d/main.tscn`.
+Steps: launch both on `demo_2d` and wait for `main.tscn` and `Box` to load; click `2D`, select `Box`,
+ensure `Box` and target area fit in view (screenshot showing Position `(40,40)` and Size `(120,80)`);
+edit `Layout > Transform > Position` to `({P:new_x}, {P:new_y})` in Inspector (screenshot showing
+updated readout and moved `Box`); save with `Ctrl+S`; run `/cua/bin/inspect demo_2d/main.tscn`.
 '''
 levels = [
-  "Inspector fails to display Box's core Position/Size properties, Position edit fails to move Box to ({P:new_x}, {P:new_y}) while preserving Size (120, 80) in the 2D viewport, OR `NODES_SUB` in `/cua/bin/inspect demo_2d/main.tscn` does not persist exact Box offsets ({P:new_x}, {P:new_y}), `size=(120,80)`, `eff_size=(120,80)`, and `anchors=(0,0,0,0)`.",
-  "Position/Size display, 2D viewport movement to ({P:new_x}, {P:new_y}) preserving Size (120, 80), and exact `NODES_SUB` offsets, `eff_size=(120,80)`, and `anchors=(0,0,0,0)` all succeed, but Inspector has a wrong Color swatch or one or more minor cosmetic or property-presentation discrepancies.",
-  "Core Inspector properties (Position, Size, and Color swatch), 2D viewport movement preserving Size (120, 80), and exact `NODES_SUB` offsets, `eff_size=(120,80)`, and `anchors=(0,0,0,0)` in `/cua/bin/inspect demo_2d/main.tscn` all match the reference.",
+  "Inspector fails to display Box's Position/Size fields, Position edit fails to move Box to ({P:new_x}, {P:new_y}) while preserving Size (120, 80) in the 2D viewport, OR `/cua/bin/inspect demo_2d/main.tscn` fails `SCENE_LOADABLE_SUB: True` or lacks Box with exact `off=({P:new_x},{P:new_y},...)`, `gpos=({P:new_x},{P:new_y})`, `eff_size=(120,80)`, and `anchors=(0,0,0,0)`.",
+  "All Level-0 prerequisites pass (Box moves to ({P:new_x}, {P:new_y}) preserving Size (120, 80) in 2D and persists exact loadable effective geometry in `/cua/bin/inspect demo_2d/main.tscn`), but any Level-2 Inspector detail fails (for example: wrong numeric Position/Size readout before or after edit, wrong Color swatch, or minor presentation discrepancies).",
+  "Accurate Inspector readouts (Color swatch, Position `(40,40)` -> `({P:new_x},{P:new_y})`, Size `(120,80)`), 2D viewport movement preserving Size `(120,80)`, and exact loadable `Box` effective geometry in `/cua/bin/inspect demo_2d/main.tscn` all match the reference.",
 ]

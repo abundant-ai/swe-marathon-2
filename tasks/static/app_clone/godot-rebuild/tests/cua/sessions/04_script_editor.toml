@@ -13,21 +13,22 @@ All of these must hold: (1) switching to the Script workspace (clicking the `Scr
 `Ctrl+F3`) and opening `main.gd` displays the script text with line numbers and syntax highlighting
 matching the reference; (2) changing ONLY the integer literal assigned to `SCORE_VALUE` from
 `{P:init_score}` to `{P:script_val}` (keeping exact integer syntax `const SCORE_VALUE := {P:script_val}`
-and leaving the rest of the script unchanged) shows the edited value in the editor while pre-save
-`/cua/bin/inspect demo_2d/main.gd` still shows `GD_CONSTS_SUB: ['SCORE_VALUE={P:init_score}']` on disk;
-(3) pressing `Ctrl+S` writes the updated script to `demo_2d/main.gd`, verified via post-save
-`/cua/bin/inspect demo_2d/main.gd` reporting BOTH `GD_CONSTS_SUB: ['SCORE_VALUE={P:script_val}']` AND
-exact byte-level `MATCH: SAME` (note: `MATCH: SAME` while both files still contain `{P:init_score}`
-does NOT count as a save).
+and leaving all other bytes unchanged) shows the edited value in the editor while pre-save
+`/cua/bin/inspect demo_2d/main.gd` reports `EXACT_TO_SEED_SUB: True` (proving the original seed bytes
+are still untouched on disk before `Ctrl+S`); (3) pressing `Ctrl+S` writes the exact target script to
+`demo_2d/main.gd` (ensure reference also saved — if `EXACT_TO_SEED_REF` is still `True`, retry saving
+reference before grading submission), verified via post-save `/cua/bin/inspect demo_2d/main.gd`
+reporting `EXACT_TO_SEED_SUB: False`, `GD_CONSTS_SUB: ['SCORE_VALUE={P:script_val}']`, and true
+byte-exact `MATCH: SAME` (including line endings; no CRLF drift or unauthorized edits).
 
-Steps: launch both on `demo_2d`; click the `Script` tab (or press `Ctrl+F3`) and open `main.gd`
-(collapse the left script list sidebar if needed so the full code lines are visible; screenshot);
-change ONLY the integer literal on `SCORE_VALUE` to `{P:script_val}` WITHOUT saving yet, screenshot,
-and run pre-save `/cua/bin/inspect demo_2d/main.gd` (confirming `{P:init_score}` is still on disk);
-press `Ctrl+S`, screenshot, and run post-save `/cua/bin/inspect demo_2d/main.gd`.
+Steps: launch both on `demo_2d`; click `Script` (or press `Ctrl+F3`) and open `main.gd` (collapse the
+left script list sidebar if needed so full code lines are visible; screenshot); change ONLY the
+integer literal on `SCORE_VALUE` to `{P:script_val}` WITHOUT saving yet, screenshot, and run pre-save
+`/cua/bin/inspect demo_2d/main.gd` (confirming `EXACT_TO_SEED_SUB: True`); press `Ctrl+S`, screenshot,
+and run post-save `/cua/bin/inspect demo_2d/main.gd`.
 '''
 levels = [
-  "Script editor fails to open main.gd, the edit to `{P:script_val}` is not shown, OR post-save `/cua/bin/inspect demo_2d/main.gd` does not report BOTH `GD_CONSTS_SUB: ['SCORE_VALUE={P:script_val}']` AND exact byte-level `MATCH: SAME` (meaning the edit was not persisted or contains unauthorized extra changes).",
-  "Script opens and post-save `/cua/bin/inspect demo_2d/main.gd` reports `GD_CONSTS_SUB: ['SCORE_VALUE={P:script_val}']` and exact `MATCH: SAME`, but either the file was already written before `Ctrl+S` OR syntax highlighting or line numbers are missing or materially incorrect.",
-  "Script display (line numbers and syntax highlighting), pre-save baseline showing `{P:init_score}` on disk before `Ctrl+S`, and post-save `GD_CONSTS_SUB: ['SCORE_VALUE={P:script_val}']` with exact `MATCH: SAME` in `/cua/bin/inspect demo_2d/main.gd` all match the reference.",
+  "Script editor fails to open `main.gd`, the edit to `{P:script_val}` is not shown, OR post-save `/cua/bin/inspect demo_2d/main.gd` fails any of `EXACT_TO_SEED_SUB: False`, `GD_CONSTS_SUB: ['SCORE_VALUE={P:script_val}']`, or byte-exact `MATCH: SAME` against the saved reference (meaning the target bytes were not persisted or contain extra/newline edits).",
+  "Script opens and post-save `/cua/bin/inspect demo_2d/main.gd` passes `EXACT_TO_SEED_SUB: False`, `GD_CONSTS_SUB: ['SCORE_VALUE={P:script_val}']`, and byte-exact `MATCH: SAME`, but any Level-2 check fails (for example: pre-save `EXACT_TO_SEED_SUB` was `False` because disk changed before `Ctrl+S`, or syntax highlighting or line numbers are missing or materially incorrect).",
+  "Script display (line numbers and syntax highlighting), pre-save `EXACT_TO_SEED_SUB: True` before `Ctrl+S`, and post-save `EXACT_TO_SEED_SUB: False`, `GD_CONSTS_SUB: ['SCORE_VALUE={P:script_val}']`, and byte-exact `MATCH: SAME` in `/cua/bin/inspect demo_2d/main.gd` all match the reference.",
 ]

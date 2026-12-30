@@ -43,6 +43,7 @@ _COMP_BIN_RE = re.compile(r"^user://(?:.*/)?c_(\d+)\.bin$")
 _X11_TOKEN_ALPHABET = "abcdeghjkmnpqrstuvwxyz"
 _STOCK_PROBE_LOCK = threading.Lock()
 _STOCK_PROBE_BASE = Path("/run/verifier-stockprobe")
+_STOCK_ISO_VERIFIED = False
 
 _STOCK_INSPECT_GD = '''extends SceneTree
 func _dump_mesh(m: Mesh) -> String:
@@ -73,7 +74,14 @@ func _dump_mesh(m: Mesh) -> String:
 				var cr = (v1 - v0).cross(v2 - v0)
 				nsum += cr
 				svol += v0.dot(v1.cross(v2)) / 6.0
-		sinfo.append("%d:%d:vol=%.3f:n=%s" % [vcnt, icnt, svol, str(nsum.snapped(Vector3(0.01, 0.01, 0.01)))])
+		var smat = m.surface_get_material(i)
+		var mat_s = "mat=(1.00,1.00,1.00,1.00,r=1.00,m=0.00)"
+		if smat is BaseMaterial3D:
+			var ac: Color = smat.albedo_color
+			mat_s = "mat=(%.2f,%.2f,%.2f,%.2f,r=%.2f,m=%.2f)" % [ac.r, ac.g, ac.b, ac.a, smat.roughness, smat.metallic]
+		elif smat != null:
+			mat_s = "mat=%s" % smat.get_class()
+		sinfo.append("%d:%d:vol=%.3f:n=%s:%s" % [vcnt, icnt, svol, str(nsum.snapped(Vector3(0.01, 0.01, 0.01))), mat_s])
 	return "%s aabb=%s|%s surfs=%d(%s)" % [
 		m.get_class(),
 		str(aabb.position.snapped(Vector3(0.01, 0.01, 0.01))),
@@ -276,54 +284,8 @@ def _run_stock_isolated(
     timeout: float = 30.0,
 ) -> subprocess.CompletedProcess[str]:
     """Fail-closed execution of stock Godot on untrusted artifacts as UID 10006 inside private net+mount namespaces."""
+    global _STOCK_ISO_VERIFIED
     as_root = os.geteuid() == 0
-    if as_root:
-        try:
-            _ensure_stockprobe_user_and_gold(gold_bin)
-            priv_tmp = tmp_root / "priv_tmp"
-            priv_vartmp = tmp_root / "priv_vartmp"
-            priv_shm = tmp_root / "priv_shm"
-            for d in (priv_tmp, priv_vartmp, priv_shm):
-                d.mkdir(parents=True, exist_ok=True)
-            subprocess.run(["chown", "-R", f"{STOCK_PROBE_UID}:{STOCK_PROBE_UID}", str(tmp_root)], check=True)
-            os.chmod(tmp_root, 0o700)
-            for d in (priv_tmp, priv_vartmp, priv_shm):
-                os.chmod(d, 0o700)
-            probe_iso = subprocess.run(
-                [
-                    "unshare", "--user", "--map-root-user", "--net", "--mount", "--",
-                    "/bin/sh", "-c",
-                    'mount --bind "$1" /tmp && mount --bind "$2" /var/tmp && mount --bind "$3" /dev/shm',
-                    "_", str(priv_tmp), str(priv_vartmp), str(priv_shm),
-                ],
-                user=STOCK_PROBE_UID,
-                group=STOCK_PROBE_UID,
-                extra_groups=[],
-                capture_output=True,
-                text=True,
-                timeout=15,
-                check=False,
-            )
-            if probe_iso.returncode != 0:
-                raise EvaluationError(
-                    f"stock artifact probe requires private user+net+mount isolation for UID {STOCK_PROBE_UID}: "
-                    f"{probe_iso.stderr.strip()}"
-                )
-        except EvaluationError:
-            raise
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise EvaluationError(f"failed to isolate stock artifact probe under UID {STOCK_PROBE_UID}: {exc}") from exc
-        who: dict[str, object] = {"user": STOCK_PROBE_UID, "group": STOCK_PROBE_UID, "extra_groups": []}
-        cmd = [
-            "unshare", "--user", "--map-root-user", "--net", "--mount", "--",
-            "/bin/sh", "-c",
-            'mount --bind "$1" /tmp && mount --bind "$2" /var/tmp && mount --bind "$3" /dev/shm && shift 3 && exec "$@"',
-            "_", str(priv_tmp), str(priv_vartmp), str(priv_shm),
-            str(gold_bin), *args,
-        ]
-    else:
-        who = {}
-        cmd = [str(gold_bin), *args]
     env = {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "HOME": str(home),
@@ -336,6 +298,55 @@ def _run_stock_isolated(
         "GODOT_SILENCE_ROOT_WARNING": "1",
     }
     with _STOCK_PROBE_LOCK:
+        if as_root:
+            try:
+                _ensure_stockprobe_user_and_gold(gold_bin)
+                priv_tmp = tmp_root / "priv_tmp"
+                priv_vartmp = tmp_root / "priv_vartmp"
+                priv_shm = tmp_root / "priv_shm"
+                for d in (priv_tmp, priv_vartmp, priv_shm):
+                    d.mkdir(parents=True, exist_ok=True)
+                subprocess.run(["chown", "-R", f"{STOCK_PROBE_UID}:{STOCK_PROBE_UID}", str(tmp_root)], check=True)
+                os.chmod(tmp_root, 0o700)
+                for d in (priv_tmp, priv_vartmp, priv_shm):
+                    os.chmod(d, 0o700)
+                if not _STOCK_ISO_VERIFIED:
+                    probe_iso = subprocess.run(
+                        [
+                            "unshare", "--user", "--map-root-user", "--net", "--mount", "--",
+                            "/bin/sh", "-c",
+                            'mount --bind "$1" /tmp && mount --bind "$2" /var/tmp && mount --bind "$3" /dev/shm',
+                            "_", str(priv_tmp), str(priv_vartmp), str(priv_shm),
+                        ],
+                        user=STOCK_PROBE_UID,
+                        group=STOCK_PROBE_UID,
+                        extra_groups=[],
+                        capture_output=True,
+                        text=True,
+                        timeout=15,
+                        check=False,
+                    )
+                    if probe_iso.returncode != 0:
+                        raise EvaluationError(
+                            f"stock artifact probe requires private user+net+mount isolation for UID {STOCK_PROBE_UID}: "
+                            f"{probe_iso.stderr.strip()}"
+                        )
+                    _STOCK_ISO_VERIFIED = True
+            except EvaluationError:
+                raise
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise EvaluationError(f"failed to isolate stock artifact probe under UID {STOCK_PROBE_UID}: {exc}") from exc
+            who: dict[str, object] = {"user": STOCK_PROBE_UID, "group": STOCK_PROBE_UID, "extra_groups": []}
+            cmd = [
+                "unshare", "--user", "--map-root-user", "--net", "--mount", "--",
+                "/bin/sh", "-c",
+                'mount --bind "$1" /tmp && mount --bind "$2" /var/tmp && mount --bind "$3" /dev/shm && shift 3 && exec "$@"',
+                "_", str(priv_tmp), str(priv_vartmp), str(priv_shm),
+                str(gold_bin), *args,
+            ]
+        else:
+            who = {}
+            cmd = [str(gold_bin), *args]
         try:
             return subprocess.run(
                 cmd,
@@ -469,6 +480,35 @@ def _file_sha256(path: Path) -> str | None:
         return None
 
 
+def _validate_glb_container(path: Path) -> bool:
+    """Validate GLB v2 binary container header, total length, and 4-byte aligned JSON/BIN chunk framing."""
+    import struct
+
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return False
+    if len(raw) < 20 or raw[:4] != b"glTF":
+        return False
+    version, total_len = struct.unpack_from("<II", raw, 4)
+    if version != 2 or total_len != len(raw) or (total_len % 4) != 0:
+        return False
+    off = 12
+    chunk_idx = 0
+    while off < total_len:
+        if off + 8 > total_len:
+            return False
+        clen, ctype = struct.unpack_from("<II", raw, off)
+        off += 8
+        if (clen % 4) != 0 or off + clen > total_len:
+            return False
+        if chunk_idx == 0 and ctype != 0x4E4F534A:  # JSON
+            return False
+        off += clen
+        chunk_idx += 1
+    return chunk_idx >= 1 and off == total_len
+
+
 def _stock_semantic_dump(
     gold_bin: Path,
     artifact: Path,
@@ -481,6 +521,8 @@ def _stock_semantic_dump(
 ) -> str | None:
     """Validate a binary .scn/.res/.glb/.gltf or imported product by loading it in unprivileged stock Godot."""
     if not _is_elf(gold_bin) or not artifact.is_file():
+        return None
+    if artifact.suffix.lower() == ".glb" and not _validate_glb_container(artifact):
         return None
     tmp = _mk_stock_tmp("cross-inspect-")
     try:

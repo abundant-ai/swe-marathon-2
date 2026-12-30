@@ -41,7 +41,7 @@ _EXT_REF_RE = re.compile(r'(\bExtResource\(")([^"]+)"')
 _SUB_REF_RE = re.compile(r'(\bSubResource\(")([^"]+)"')
 _NODE_HEADER_RE = re.compile(r"(?m)^\[node\b[^\n]*\]$")
 _RES_HEADER_RE = re.compile(r"(?m)^\[(?:gd_scene|gd_resource|ext_resource|sub_resource)\b[^\n]*\]$")
-_REMAP_UID_RE = re.compile(r'(?m)^(uid=")uid://[a-z0-9]+(")$')
+_REMAP_UID_RE = re.compile(r'(?m)^(uid\s*=\s*")uid://[a-z0-9]+(")$')
 _UNIQUE_ID_RE = re.compile(r"\bunique_id=(\d+)\b")
 _UID_STR_RE = re.compile(r'\buid="uid://[a-z0-9]+"')
 _BARE_UID_RE = re.compile(r"(?m)^uid://[a-z0-9]+$")
@@ -106,9 +106,11 @@ def _parse_resource_sections(text: str) -> list[tuple[str | None, list[str]]]:
                 idx += 1
                 continue
             key = m.group(1)
-            chunk = [line]
+            val_first = m.group(2)
+            # Canonicalize insignificant spaces around '=' while preserving exact value tokens
+            chunk = [f"{key} = {val_first}" if val_first else f"{key} ="]
             state: list[object] = [0, None]
-            _bracket_balance(m.group(2), state)
+            _bracket_balance(val_first, state)
             idx += 1
             while idx < len(body) and (int(state[0]) > 0 or state[1] is not None):
                 chunk.append(body[idx])
@@ -157,16 +159,21 @@ def normalize_tscn(text: str) -> str:
             str_uid_map[k] = f'uid="uid://NORM{len(str_uid_map)}"'
         return str_uid_map[k]
 
-    def _norm_header(hdr: str | None) -> str | None:
+    def _norm_header_spacing(hdr: str) -> str:
+        parts = _QUOTED_SPLIT_RE.split(hdr)
+        for i in range(0, len(parts), 2):
+            parts[i] = re.sub(r"\s*=\s*", "=", parts[i])
+        return "".join(parts)
+
+    def _norm_header_node_uid(hdr: str | None) -> str | None:
         if hdr is None:
             return None
+        hdr = _norm_header_spacing(hdr)
         if hdr.startswith("[node "):
             parts = _QUOTED_SPLIT_RE.split(hdr)
             for i in range(0, len(parts), 2):
                 parts[i] = _UNIQUE_ID_RE.sub(sub_uid, parts[i])
             return "".join(parts)
-        if _RES_HEADER_RE.match(hdr):
-            return _UID_STR_RE.sub(sub_str_uid, hdr)
         return hdr
 
     # Separate header/declarations from body sections while preserving exact order of [node]/[resource]/[connection]
@@ -176,30 +183,40 @@ def normalize_tscn(text: str) -> str:
     body_sections: list[tuple[str | None, list[str]]] = []
     ext_by_id: dict[str, tuple[str, list[str]]] = {}
     sub_by_id: dict[str, tuple[str, list[str]]] = {}
-    dup_decl_id = False
+    invalid_layout = False
 
     for raw_hdr, body in sections:
-        hdr = _norm_header(raw_hdr)
+        hdr = _norm_header_node_uid(raw_hdr)
         norm_body = [_REMAP_UID_RE.sub(r"\1uid://NORM_REMAP\2", _BARE_UID_RE.sub("uid://NORM", ln)) for ln in body]
         if hdr is not None and hdr.startswith("[ext_resource "):
+            if body_sections:
+                # Late [ext_resource] after [node]/[resource] is invalid in Godot; preserve raw order
+                invalid_layout = True
+                body_sections.append((hdr, norm_body))
+                continue
             m = _EXT_DECL_RE.match(hdr)
             if m:
                 eid = m.group(2)
                 if eid in ext_by_id:
-                    dup_decl_id = True
+                    invalid_layout = True
                 ext_by_id[eid] = (hdr, norm_body)
                 ext_decls.append((eid, hdr, norm_body))
                 continue
         if hdr is not None and hdr.startswith("[sub_resource "):
+            if body_sections:
+                # Late [sub_resource] after [node]/[resource] is invalid in Godot; preserve raw order
+                invalid_layout = True
+                body_sections.append((hdr, norm_body))
+                continue
             m = _SUB_DECL_RE.match(hdr)
             if m:
                 sid = m.group(2)
                 if sid in sub_by_id:
-                    dup_decl_id = True
+                    invalid_layout = True
                 # Reject forward references between sub_resources (invalid in Godot .tscn/.tres)
                 for sm in _SUB_REF_RE.finditer("\n".join(norm_body)):
                     if sm.group(2) not in sub_by_id:
-                        dup_decl_id = True
+                        invalid_layout = True
                 sub_by_id[sid] = (hdr, norm_body)
                 sub_decls.append((sid, hdr, norm_body))
                 continue
@@ -229,12 +246,12 @@ def normalize_tscn(text: str) -> str:
                 # Post-order: emit dependencies before dependents (matching valid Godot topological order)
                 sub_order.append(sid)
 
-    if not dup_decl_id:
+    if not invalid_layout:
         for hdr, body in body_sections:
             _visit_text((hdr or "") + "\n" + "\n".join(body))
-        # Deterministic tie-break for any unreferenced declarations (masking their raw id)
+        # Deterministic tie-break for any unreferenced declarations (masking raw id and uid)
         unref_ext = [
-            (eid, _EXT_DECL_RE.sub(r'\1_"', hdr) + "\n" + "\n".join(body))
+            (eid, _UID_STR_RE.sub('uid="_"', _EXT_DECL_RE.sub(r'\1_"', hdr)) + "\n" + "\n".join(body))
             for eid, hdr, body in ext_decls
             if eid not in ext_seen
         ]
@@ -242,7 +259,7 @@ def normalize_tscn(text: str) -> str:
         ext_order.extend(eid for eid, _ in unref_ext)
 
         unref_sub = [
-            (sid, _SUB_DECL_RE.sub(r'\1_"', hdr) + "\n" + "\n".join(body))
+            (sid, _UID_STR_RE.sub('uid="_"', _SUB_DECL_RE.sub(r'\1_"', hdr)) + "\n" + "\n".join(body))
             for sid, hdr, body in sub_decls
             if sid not in sub_seen
         ]
@@ -256,14 +273,25 @@ def normalize_tscn(text: str) -> str:
     sub_map = {sid: f"SUB{i}" for i, sid in enumerate(sub_order)}
 
     def _remap_refs(s: str) -> str:
-        s = _EXT_REF_RE.sub(lambda m: f'{m.group(1)}{ext_map[m.group(2)]}"' if m.group(2) in ext_map else m.group(0), s)
-        s = _SUB_REF_RE.sub(lambda m: f'{m.group(1)}{sub_map[m.group(2)]}"' if m.group(2) in sub_map else m.group(0), s)
+        # Keep unresolved references explicitly distinct so dangling ExtResource("EXT0") cannot collide with canonical EXT0
+        s = _EXT_REF_RE.sub(
+            lambda m: f'{m.group(1)}{ext_map[m.group(2)]}"'
+            if m.group(2) in ext_map
+            else f'{m.group(1)}UNRESOLVED:{m.group(2)}"',
+            s,
+        )
+        s = _SUB_REF_RE.sub(
+            lambda m: f'{m.group(1)}{sub_map[m.group(2)]}"'
+            if m.group(2) in sub_map
+            else f'{m.group(1)}UNRESOLVED:{m.group(2)}"',
+            s,
+        )
         return s
 
     rebuilt: list[tuple[str | None, list[str]]] = []
     for hdr, body in leading:
         rebuilt.append((hdr, [_remap_refs(ln) for ln in body]))
-    if not dup_decl_id:
+    if not invalid_layout:
         for eid in ext_order:
             hdr, body = ext_by_id[eid]
             nhdr = _EXT_DECL_RE.sub(lambda m: f'{m.group(1)}{ext_map[m.group(2)]}"', hdr)
@@ -280,7 +308,13 @@ def normalize_tscn(text: str) -> str:
     for hdr, body in body_sections:
         rebuilt.append((_remap_refs(hdr) if hdr is not None else None, [_remap_refs(ln) for ln in body]))
 
-    return _format_resource_sections(rebuilt)
+    # Normalize header uid="uid://..." tokens AFTER canonical ordering so independent saves get identical NORM indices
+    final_sections: list[tuple[str | None, list[str]]] = []
+    for hdr, body in rebuilt:
+        if hdr is not None and _RES_HEADER_RE.match(hdr):
+            hdr = _UID_STR_RE.sub(sub_str_uid, hdr)
+        final_sections.append((hdr, body))
+    return _format_resource_sections(final_sections)
 
 
 def mask_terminal(text: str, work_dir: str = "", bin_path: str = "", home_dir: str = "") -> str:
@@ -330,7 +364,7 @@ def compare_text(gold: str, sub: str, *, rel_tol: float = 1e-5, abs_tol: float =
         gold = normalize_tscn(gold)
         sub = normalize_tscn(sub)
     if strict_bytes:
-        return gold.replace("\r\n", "\n") == sub.replace("\r\n", "\n")
+        return gold == sub
     if exact:
         return [line.rstrip() for line in gold.splitlines()] == [line.rstrip() for line in sub.splitlines()]
     if gold == sub:

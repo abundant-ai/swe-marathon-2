@@ -12,18 +12,22 @@ and workspace switching.
 Required core docks: Scene Tree (listing `Main` with children `Box` and `Title`), FileSystem (listing
 `main.tscn` and `main.gd`), Inspector, and bottom dock bar.
 
-All of these must hold: (1) the editor opens `demo_2d` showing the top menu bar (Scene, Project,
-Debug, Editor, Help), workspace tabs (2D, 3D, Script), and all four required core docks; (2) clicking
-the `2D` tab (note: cold launch may initially show `3D`) renders the coloured `Box` rectangle and
-`Title` label (`{P:title_text}`) in matching positions and colours, and selecting `Box` populates the
-Inspector with `ColorRect` and `Control` properties; (3) clicking the `3D` and `Script` workspace tabs
-switches to the corresponding workspaces in both programs.
+All of these must hold: (1) after launching `demo_2d` (wait briefly after launcher return until
+`main.tscn` finishes loading with Scene Tree and FileSystem populated), the editor shows the top
+menu bar (Scene, Project, Debug, Editor, Help), workspace tabs (2D, 3D, Script), and all four
+required core docks (Scene Tree listing `Main > Box, Title`; FileSystem listing `main.tscn, main.gd`;
+Inspector; bottom dock bar); (2) clicking the `2D` tab renders the coloured `Box` rectangle and
+`Title` label (`{P:title_text}`) in matching positions, sizes, and colours, and selecting `Box`
+populates the Inspector with `ColorRect` and `Control` properties; (3) clicking `3D`, `Script`, and
+then back to `2D` switches cleanly to each corresponding workspace in both programs.
 
-Steps: launch both on `demo_2d`; click the `2D` tab and select `Box` in Scene Tree (screenshot showing
-2D scene + populated Inspector); click the `3D` tab (screenshot); click the `Script` tab (screenshot).
+Steps: launch both on `demo_2d` and wait for `main.tscn` and Scene Tree (`Main > Box, Title`) to
+settle; click `2D` and select `Box` (screenshot showing 2D scene + populated Inspector); click `3D`
+(screenshot); click `Script` (screenshot); click `2D` again (screenshot confirming round-trip back
+to the 2D canvas).
 '''
 levels = [
-  "Editor fails to open, crashes, omits any required core dock (Scene Tree, FileSystem, Inspector, bottom bar), fails to render Box and Title in 2D, fails both workspace tab switches (3D and Script do not display the corresponding workspace; merely highlighting a tab without switching content does not count), or screenshots do not show the steps.",
-  "Editor opens with all four required core docks, renders recognizable Box and Title in 2D, and succeeds on at least one workspace tab switch, but fails full parity on one or more details: Inspector population on selecting Box, top menus, missing required Scene Tree or FileSystem entries (e.g. `main.gd`), wrong 2D Box colour/position or Title text, or exactly one workspace tab switch.",
-  "All three conditions match the reference: all four core docks (with complete Scene Tree `Main > Box, Title` and FileSystem `main.tscn, main.gd` entries) + top menus, 2D viewport Box/Title geometry, text, and colour + populated Box Inspector, and both 3D and Script workspace switches displaying the corresponding workspaces.",
+  "Editor fails to open, crashes, omits any of the four required core docks (Scene Tree, FileSystem, Inspector, bottom bar), fails to render recognizable Box and Title in 2D, fails all workspace switches (none of 3D, Script, or return to 2D switches displayed workspace content; merely highlighting a tab does not count), or screenshots do not show the steps.",
+  "All Level-0 prerequisites pass (all four core docks open, recognizable Box and Title render in 2D, and at least one workspace tab switch changes content), but any Level-2 check fails (for example: missing required Scene Tree or FileSystem entries, wrong Box or Title position/size/colour/text, incomplete Box Inspector or top menus, or one or more workspace switches failing).",
+  "All three conditions match the reference: all four core docks (with complete Scene Tree `Main > Box, Title` and FileSystem `main.tscn, main.gd`) + top menus, 2D viewport Box and Title geometry/text/colour + populated Box Inspector, and all workspace switches (`3D`, `Script`, and round-trip back to `2D`) displaying the corresponding workspaces.",
 ]

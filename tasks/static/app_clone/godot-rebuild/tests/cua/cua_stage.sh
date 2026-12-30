@@ -36,6 +36,7 @@ proj=${1:-demo_2d}
 [ -d "/cua/sub/$proj" ] || { echo "refused: missing submission project /cua/sub/$proj" >&2; exit 1; }
 [ -x /app/rebuild/bin/godot ] || { echo "refused: submission executable /app/rebuild/bin/godot not found or not executable" >&2; exit 1; }
 cd /cua/sub || exit 1
+mkdir -p /logs/verifier/ux/desktop 2>/dev/null || true
 USE_NETNS=0
 if setpriv --reuid=10001 --regid=10001 --clear-groups unshare --user --map-root-user --net -- true 2>/dev/null; then
   USE_NETNS=1
@@ -77,16 +78,21 @@ if ! pgrep -u 10001 -x openbox >/dev/null 2>&1; then
   ' _ "$USE_NETNS" >/logs/verifier/ux/desktop/openbox2.log 2>&1 </dev/null &
   sleep 0.5
 fi
+# Allocate xterm's PTY OUTSIDE the user namespace (xterm chowns /dev/pts/*), then apply isolated
+# netns+loopback strictly inside the child process before execing /app/rebuild/bin/godot.
+SUB_LOG="/logs/verifier/ux/desktop/sub-launch.log"
+rm -f "$SUB_LOG"
 setsid sh -c '
   if [ "$1" = 1 ]; then
-    exec setpriv --reuid=10001 --regid=10001 --clear-groups unshare --user --map-root-user --net -- \
-      python3 -I -c '\''import fcntl,os,socket,struct,sys; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); fcntl.ioctl(s.fileno(),0x8914,struct.pack("16sH14x",b"lo",0x49)); s.close(); os.execvp(sys.argv[1],sys.argv[1:])'\'' \
+    exec setpriv --reuid=10001 --regid=10001 --clear-groups \
       env -i PATH=/usr/bin:/bin DISPLAY=:2 HOME=/cua/home-sub TMPDIR=/cua/home-sub \
       XDG_CONFIG_HOME=/cua/home-sub/.config XDG_DATA_HOME=/cua/home-sub/.local/share \
       LC_ALL=C.UTF-8 LANG=C.UTF-8 OMP_NUM_THREADS=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe LP_NUM_THREADS=1 \
       GODOT_SILENCE_ROOT_WARNING=1 \
       xterm -geometry 120x8+0+830 -T "SUBMISSION terminal" \
-        -e /app/rebuild/bin/godot --editor --path "/cua/sub/$2" --rendering-driver opengl3 --single-window --windowed --resolution 940x800 --position 0,0
+        -e unshare --user --map-root-user --net -- \
+        python3 -I -c '\''import fcntl,os,socket,struct,sys; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); fcntl.ioctl(s.fileno(),0x8914,struct.pack("16sH14x",b"lo",0x49)); s.close(); os.execvp(sys.argv[1],sys.argv[1:])'\'' \
+        /app/rebuild/bin/godot --editor --path "/cua/sub/$2" --rendering-driver opengl3 --single-window --windowed --resolution 940x800 --position 0,0
   else
     exec setpriv --reuid=10001 --regid=10001 --clear-groups \
       env -i PATH=/usr/bin:/bin DISPLAY=:2 HOME=/cua/home-sub TMPDIR=/cua/home-sub \
@@ -95,29 +101,40 @@ setsid sh -c '
       xterm -geometry 120x8+0+830 -T "SUBMISSION terminal" \
         -e /app/rebuild/bin/godot --editor --path "/cua/sub/$2" --rendering-driver opengl3 --single-window --windowed --resolution 940x800 --position 0,0
   fi
-' _ "$USE_NETNS" "$proj" >/dev/null 2>&1 </dev/null &
+' _ "$USE_NETNS" "$proj" >"$SUB_LOG" 2>&1 </dev/null &
+expect_scene=0
+grep -q 'run/main_scene' "/cua/sub/$proj/project.godot" 2>/dev/null && expect_scene=1
 ready=0
-for i in $(seq 1 30); do
+seen_win=""
+for i in $(seq 1 40); do
   w=$(_run_sub_net env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool search --onlyvisible --name 'Godot Engine' 2>/dev/null | tail -1)
   if [ -n "$w" ]; then
-    _run_sub_net env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool windowmove "$w" 0 0 windowsize "$w" 940 800 >/dev/null 2>&1 || true
-    ready=1
-    break
+    seen_win="$w"
+    title=$(_run_sub_net env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool getwindowname "$w" 2>/dev/null || true)
+    if [ "$expect_scene" = 0 ]; then
+      ready=1; break
+    fi
+    case "$title" in
+      *".tscn - "*|*"(*) - "*)
+        ready=1; break ;;
+    esac
   fi
   sleep 0.5
 done
+if [ "$ready" = 0 ] && [ -n "$seen_win" ]; then
+  w="$seen_win"; ready=1
+fi
 if [ "$ready" = 0 ]; then
   w=$(_run_sub_net env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool search --onlyvisible --name 'Godot' 2>/dev/null | tail -1)
-  if [ -n "$w" ]; then
-    _run_sub_net env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool windowmove "$w" 0 0 windowsize "$w" 940 800 >/dev/null 2>&1 || true
-    ready=1
-  fi
+  [ -n "$w" ] && ready=1
 fi
 if [ "$ready" = 1 ]; then
+  _run_sub_net env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool windowmove "$w" 0 0 windowsize "$w" 940 800 >/dev/null 2>&1 || true
   echo "started submission editor on /cua/sub/$proj"
   exit 0
 fi
-echo "submission editor launched on /cua/sub/$proj but no Godot window appeared within 15s" >&2
+echo "submission editor launched on /cua/sub/$proj but no Godot window appeared within 20s" >&2
+[ -s "$SUB_LOG" ] && head -c 500 "$SUB_LOG" >&2
 exit 1
 X
 
@@ -135,7 +152,10 @@ setsid env -i \
   xterm -geometry 120x8+960+830 -T "REFERENCE terminal" \
     -e /opt/gold/bin/godot --editor --path "/cua/ref/$proj" --rendering-driver opengl3 --single-window --windowed --resolution 940x800 --position 960,0 \
     >/dev/null 2>&1 </dev/null &
+expect_scene=0
+grep -q 'run/main_scene' "/cua/ref/$proj/project.godot" 2>/dev/null && expect_scene=1
 ready=0
+seen_win=""
 for i in $(seq 1 40); do
   gpid=$(pgrep -n -f "^/opt/gold/bin/godot --editor --path /cua/ref/$proj" 2>/dev/null)
   if [ -n "$gpid" ]; then
@@ -144,16 +164,25 @@ for i in $(seq 1 40); do
       title=$(DISPLAY="${DISPLAY:-:1}" xdotool getwindowname "$w" 2>/dev/null || true)
       case "$title" in
         *" - Godot Engine"*)
-          DISPLAY="${DISPLAY:-:1}" xdotool windowmove "$w" 960 0 windowsize "$w" 940 800 >/dev/null 2>&1 || true
-          ready=1
-          break
+          seen_win="$w"
+          if [ "$expect_scene" = 0 ]; then
+            ready=1; break
+          fi
+          case "$title" in
+            *".tscn - "*|*"(*) - "*)
+              ready=1; break ;;
+          esac
           ;;
       esac
     fi
   fi
   sleep 0.5
 done
+if [ "$ready" = 0 ] && [ -n "$seen_win" ]; then
+  w="$seen_win"; ready=1
+fi
 if [ "$ready" = 1 ]; then
+  DISPLAY="${DISPLAY:-:1}" xdotool windowmove "$w" 960 0 windowsize "$w" 940 800 >/dev/null 2>&1 || true
   echo "started reference editor on /cua/ref/$proj"
   exit 0
 fi

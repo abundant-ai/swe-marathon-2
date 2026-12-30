@@ -35,7 +35,7 @@ the Scene dock, click `Remote` and expand `Node2D`, and screenshot the running g
 showing `Node2D > {P:first_node}` (run one side at a time if game windows overlap).
 '''
 levels = [
-  "Empty project fails to open with scene creation choices, OR `NODES_SUB` in `/cua/bin/inspect demo_empty/first_scene.tscn` does not persist a parsed `Node2D` root and `{P:first_node}:Label` child.",
-  "Empty project opens and `first_scene.tscn` persists `Node2D` + `{P:first_node}:Label`, but `MAIN_SCENE_RESOLVED_SUB` is not `res://first_scene.tscn`, `MAIN_SCENE_LOADABLE_SUB` is not `True`, reopening fails to restore `{P:first_node}`, OR pressing `F5` with the tab closed fails to launch `first_scene.tscn` and show `Node2D > {P:first_node}` in the Remote tree.",
-  "Empty project startup, `first_scene.tscn` persistence, `MAIN_SCENE_RESOLVED_SUB: res://first_scene.tscn` with `MAIN_SCENE_LOADABLE_SUB: True` in `project.godot`, reopened Scene Tree with `{P:first_node}`, and `F5` project launch with the scene tab closed showing `Node2D > {P:first_node}` in Remote all match the reference.",
+  "Empty project fails to open with scene creation choices, OR `/cua/bin/inspect demo_empty/first_scene.tscn` fails `SCENE_LOADABLE_SUB: True` or lacks a parsed `Node2D` root and `{P:first_node}:Label` child in `KEY_NODES_SUB`/`NODES_SUB`.",
+  "Empty project opens and `first_scene.tscn` persists a loadable `Node2D` + `{P:first_node}:Label`, but any Level-2 check fails (for example: `MAIN_SCENE_RESOLVED_SUB` is not `res://first_scene.tscn`, `MAIN_SCENE_LOADABLE_SUB` is not `True`, reopening fails to restore `{P:first_node}`, OR pressing `F5` with the tab closed fails to launch `first_scene.tscn` and show `Node2D > {P:first_node}` in the Remote tree).",
+  "Empty project startup, loadable `first_scene.tscn` persistence, `MAIN_SCENE_RESOLVED_SUB: res://first_scene.tscn` with `MAIN_SCENE_LOADABLE_SUB: True` in `project.godot`, reopened Scene Tree with `{P:first_node}`, and `F5` project launch with the scene tab closed showing `Node2D > {P:first_node}` in Remote all match the reference.",
 ]

@@ -938,7 +938,7 @@ def test_cua_inspect_uid_resolution_anim_length_bus_and_binary_rejection(monkeyp
     monkeypatch.setattr(sys, "argv", ["inspect", "demo_empty/a.tscn"])
     assert mod.main() == 0
     out2b = capsys.readouterr().out
-    assert "ANIM_MAP_SUB: {'slide_10': '1'}" in out2b
+    assert "ANIM_MAP_SUB: {'AnimPlayer': {'slide_10': '1'}}" in out2b
     assert "ANIM_LENGTH_EXACT_MATCH: False" in out2b
 
     # 4. Non-UTF-8 binary rejection
@@ -1150,22 +1150,22 @@ def test_round5_subresource_order_x11_alphabet_and_inspect_regressions(
     monkeypatch.setattr(sys, "argv", ["inspect", "p/anim.tscn"])
     mod.main()
     o = capsys.readouterr().out
-    assert "ANIM_MAP_SUB: {}" in o and "ANIM_LENGTH_EXACT_MATCH: False" in o
+    assert "ANIM_MAP_SUB: {'AnimPlayer': {}}" in o and "ANIM_LENGTH_EXACT_MATCH: False" in o
     # Duplicate length override (2.0 then 1.5 -> effective 1.5)
     (sub_root / "p/anim.tscn").write_text(base_anim.format(len_body="length = 2.0\nlength = 1.5\n", lib_body='libraries = {\n&"": SubResource("L1")\n}\n'))
     mod.main()
     o = capsys.readouterr().out
-    assert "ANIM_MAP_SUB: {'slide_48': '1.5'}" in o and "ANIM_LENGTH_EXACT_MATCH: False" in o
+    assert "ANIM_MAP_SUB: {'AnimPlayer': {'slide_48': '1.5'}}" in o and "ANIM_LENGTH_EXACT_MATCH: False" in o
     # Named library prefix libraries/other -> other/slide_48
     (sub_root / "p/anim.tscn").write_text(base_anim.format(len_body="length = 2.0\n", lib_body='libraries/other = SubResource("L1")\n'))
     mod.main()
     o = capsys.readouterr().out
-    assert "ANIM_MAP_SUB: {'other/slide_48': '2'}" in o and "ANIM_LENGTH_EXACT_MATCH: False" in o
+    assert "ANIM_MAP_SUB: {'AnimPlayer': {'other/slide_48': '2'}}" in o and "ANIM_LENGTH_EXACT_MATCH: False" in o
     # Scientific notation + inline comment -> valid 2
     (sub_root / "p/anim.tscn").write_text(base_anim.format(len_body="length = 2e0 ; saved duration\n", lib_body='libraries = {\n&"": SubResource("L1")\n}\n'))
     mod.main()
     o = capsys.readouterr().out
-    assert "ANIM_MAP_SUB: {'slide_48': '2'}" in o and "ANIM_LENGTH_EXACT_MATCH: True" in o
+    assert "ANIM_MAP_SUB: {'AnimPlayer': {'slide_48': '2'}}" in o and "ANIM_LENGTH_EXACT_MATCH: True" in o
 
     # 3b. default_bus_layout.tres: misplaced [resource] vs valid indented whitespace + spaces in SubResource(...)
     (ref_root / "p/default_bus_layout.tres").write_text(
@@ -1256,3 +1256,133 @@ def test_round5_subresource_order_x11_alphabet_and_inspect_regressions(
     mod.main()
     o = capsys.readouterr().out
     assert "GD_CONSTS_REF: ['SCORE_VALUE=362']" in o and "GD_CONSTS_SUB: ['SCORE_VALUE=31']" in o
+
+
+def test_round6_glb_container_tscn_late_decl_compact_ws_strict_crlf_and_inspect(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import importlib.util
+
+    from verifier import grade
+
+    # 1. GLB container validator catches zero declared length & accepts valid GLB v2
+    good_glb = tmp_path / "ok.glb"
+    json_chunk = b'{"asset":{"version":"2.0"}} '  # 28 bytes (4-byte aligned)
+    total = 12 + 8 + len(json_chunk)
+    good_glb.write_bytes(b"glTF" + struct.pack("<IIII", 2, total, len(json_chunk), 0x4E4F534A) + json_chunk)
+    assert grade._validate_glb_container(good_glb)
+    bad_glb = tmp_path / "zero.glb"
+    raw_bad = bytearray(good_glb.read_bytes())
+    struct.pack_into("<I", raw_bad, 8, 0)
+    bad_glb.write_bytes(bytes(raw_bad))
+    assert not grade._validate_glb_container(bad_glb)
+
+    # 2. Compact TSCN assignments match; late sub_resource fails; dangling EXT0 ref fails; UID order normalized
+    t_norm = (
+        '[gd_scene format=3 uid="uid://a1"]\n'
+        '[ext_resource type="Script" uid="uid://s1" path="res://a.gd" id="1"]\n'
+        '[sub_resource type="BoxMesh" id="B1"]\nsize = Vector3(1, 1, 1)\n'
+        '[node name="Root" type="Node3D"]\nscript = ExtResource("1")\nmetadata/res = SubResource("B1")\n'
+    )
+    t_compact = t_norm.replace("metadata/res = ", "metadata/res=").replace('name="Root"', 'name = "Root"')
+    assert compare.compare_text(t_norm, t_compact, tscn=True)
+
+    t_late = (
+        '[gd_scene format=3 uid="uid://a1"]\n'
+        '[ext_resource type="Script" uid="uid://s1" path="res://a.gd" id="1"]\n'
+        '[node name="Root" type="Node3D"]\nscript = ExtResource("1")\nmetadata/res = SubResource("B1")\n'
+        '[sub_resource type="BoxMesh" id="B1"]\nsize = Vector3(1, 1, 1)\n'
+    )
+    assert not compare.compare_text(t_norm, t_late, tscn=True)
+
+    t_dangling_ext0 = t_norm.replace('script = ExtResource("1")', 'script = ExtResource("EXT0")')
+    assert not compare.compare_text(t_norm, t_dangling_ext0, tscn=True)
+
+    # Swapping ext_resource declaration order with distinct uid:// tokens must normalize identically
+    t_uid1 = (
+        '[gd_scene format=3 uid="uid://scene1"]\n'
+        '[ext_resource type="Script" uid="uid://aaa111" path="res://a.gd" id="1"]\n'
+        '[ext_resource type="PackedScene" uid="uid://bbb222" path="res://b.tscn" id="2"]\n'
+        '[node name="Root" type="Node2D"]\nscript = ExtResource("1")\n'
+        '[node name="Sub" parent="." instance=ExtResource("2")]\n'
+    )
+    t_uid2 = (
+        '[gd_scene format=3 uid="uid://scene9"]\n'
+        '[ext_resource type="PackedScene" uid="uid://zzz999" path="res://b.tscn" id="9"]\n'
+        '[ext_resource type="Script" uid="uid://yyy888" path="res://a.gd" id="8"]\n'
+        '[node name="Root" type="Node2D"]\nscript = ExtResource("8")\n'
+        '[node name="Sub" parent="." instance=ExtResource("9")]\n'
+    )
+    assert compare.compare_text(t_uid1, t_uid2, tscn=True)
+
+    # 3. strict_bytes=True rejects CRLF vs LF
+    assert not compare.compare_text("a\nb\n", "a\r\nb\r\n", strict_bytes=True)
+
+    # 4. inspect.py Round-6 regressions (fallback parser)
+    spec = importlib.util.spec_from_file_location("cua_inspect_r6", TASK / "tests/cua/inspect.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    ref_root, sub_root, seed_root = tmp_path / "ref", tmp_path / "sub", tmp_path / "seed"
+    for r in (ref_root, sub_root, seed_root):
+        (r / "p").mkdir(parents=True)
+    monkeypatch.setattr(mod, "REF_ROOT", ref_root)
+    monkeypatch.setattr(mod, "SUB_ROOT", sub_root)
+    monkeypatch.setattr(mod, "SEED_ROOT", seed_root)
+    monkeypatch.setattr(mod, "GOLD_BIN", tmp_path / "missing_godot")
+
+    # 4a. CRLF vs LF rejected on .gd and EXACT_TO_SEED reported
+    (seed_root / "p/m.gd").write_bytes(b"extends Node2D\nconst SCORE_VALUE := 31\n")
+    (ref_root / "p/m.gd").write_bytes(b"extends Node2D\nconst SCORE_VALUE := 31\n")
+    (sub_root / "p/m.gd").write_bytes(b"extends Node2D\r\nconst SCORE_VALUE := 31\r\n")
+    monkeypatch.setattr(sys, "argv", ["inspect", "p/m.gd"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "MATCH: DIFFERENT" in o and "EXACT_TO_SEED_REF: True" in o and "EXACT_TO_SEED_SUB: False" in o
+
+    # 4b. Escaped project name & main_scene path decoded
+    (ref_root / "p/first_scene.tscn").write_text('[gd_scene format=3]\n[node name="Node2D" type="Node2D"]\n')
+    (sub_root / "p/first_scene.tscn").write_text('[gd_scene format=3]\n[node name="Node2D" type="Node2D"]\n')
+    (ref_root / "p/project.godot").write_text('config_version=5\n[application]\nconfig/name="Arena_51"\nrun/main_scene="res://first_scene.tscn"\n')
+    (sub_root / "p/project.godot").write_text(r'config_version=5' + '\n[application]\n' + r'config/name="Arena_\u0035\u0031"' + '\n' + r'run/main_scene="res://first_sc\u0065ne.tscn"' + '\n')
+    monkeypatch.setattr(sys, "argv", ["inspect", "p/project.godot"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "PROJECT_NAME_SUB: Arena_51" in o and "MAIN_SCENE_RESOLVED_SUB: res://first_scene.tscn" in o
+
+    # 4c. AudioBusLayout rejects Array-wrapped SubResource & wrong root type; accepts bus/0/name & bus/01/
+    (ref_root / "p/default_bus_layout.tres").write_text(
+        '[gd_resource type="AudioBusLayout" format=3]\n[sub_resource type="AudioEffectReverb" id="R1"]\n'
+        '[resource]\nbus/1/name = &"FX_28"\nbus/1/effect/0/effect = SubResource("R1")\nbus/1/effect/0/enabled = true\n'
+    )
+    (sub_root / "p/default_bus_layout.tres").write_text(
+        '[gd_resource type="AudioBusLayout" format=3]\n[sub_resource type="AudioEffectReverb" id="R1"]\n'
+        '[resource]\nbus/1/name = &"FX_28"\nbus/1/effect/0/effect = [SubResource("R1")]\nbus/1/effect/0/enabled = true\n'
+    )
+    monkeypatch.setattr(sys, "argv", ["inspect", "p/default_bus_layout.tres"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "BUS_LAYOUT_MATCH: False" in o
+    (sub_root / "p/default_bus_layout.tres").write_text(
+        '[gd_resource type="AudioBusLayout" format=3]\n[sub_resource type="AudioEffectReverb" id="R9"]\n'
+        '[resource]\nbus/0/name = &"Master"\nbus/01/name = &"FX_28"\nbus/01/effect/0/effect = SubResource("R9")\nbus/01/effect/0/enabled = true\n'
+    )
+    mod.main()
+    o = capsys.readouterr().out
+    assert "BUS_LAYOUT_MATCH: True" in o
+
+    # 4d. Spaced node header attributes + custom_maximum_size + top_level
+    (ref_root / "p/n.tscn").write_text(
+        '[gd_scene format=3]\n[ext_resource type="PackedScene" path="res://alt.tscn" id="1"]\n'
+        '[node name = "Main" type = "Node2D"]\n'
+        '[node name = "AltMain" parent = "." instance = ExtResource("1")]\n'
+        '[node name = "Box" type = "ColorRect" parent = "."]\ncustom_maximum_size = Vector2(90, 60)\ntop_level = true\n'
+        'offset_left = 143\noffset_top = 118\noffset_right = 263\noffset_bottom = 198\n'
+    )
+    (sub_root / "p/n.tscn").write_text((ref_root / "p/n.tscn").read_text())
+    monkeypatch.setattr(sys, "argv", ["inspect", "p/n.tscn"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "AltMain:Instance(parent=.,instance=res://alt.tscn)" in o
+    assert "max=(90,60),eff_size=(90,60),anchors=(0,0,0,0),top_level=true" in o
