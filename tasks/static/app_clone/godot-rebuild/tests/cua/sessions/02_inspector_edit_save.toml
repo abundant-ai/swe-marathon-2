@@ -22,7 +22,7 @@ Steps: launch both on `demo_2d`; click `2D`, select `Box`, ensure `Box` and targ
 save with `Ctrl+S`; run `/cua/bin/inspect demo_2d/main.tscn`.
 '''
 levels = [
-  "Inspector fails to display Box properties, Position edit fails to move Box in the 2D viewport, or saved main.tscn does not persist the updated Position coordinates.",
-  "All three core steps work (Inspector populates, Box moves visibly to the target Position, and main.tscn persists the updated coordinates), with one minor cosmetic or property-presentation discrepancy.",
-  "Inspector properties, 2D viewport movement preserving Size, and `/cua/bin/inspect demo_2d/main.tscn` all match the reference.",
+  "Inspector fails to display Box properties, Position edit fails to move Box to ({P:new_x}, {P:new_y}) while preserving Size (120, 80) in the 2D viewport, OR `NODES_SUB` in `/cua/bin/inspect demo_2d/main.tscn` does not persist exact Box offsets ({P:new_x}, {P:new_y}) with Size (120, 80).",
+  "All three core checks pass (Inspector populates Box, 2D viewport moves Box to ({P:new_x}, {P:new_y}) preserving Size (120, 80), and `NODES_SUB` persists exact offsets and Size (120, 80)), with one minor cosmetic or property-presentation discrepancy.",
+  "Inspector properties, 2D viewport movement preserving Size (120, 80), and exact `NODES_SUB` offsets/size in `/cua/bin/inspect demo_2d/main.tscn` all match the reference.",
 ]

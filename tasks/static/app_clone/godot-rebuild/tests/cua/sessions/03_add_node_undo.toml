@@ -19,10 +19,12 @@ remains under `Main` named `Label` (marking the scene dirty while `main.tscn` on
 
 Steps: launch both on `demo_2d`; select `Main`; press `Ctrl+A` (screenshot dialog); search `Label`
 and create it; rename to `{P:added_node}` (screenshot); save (`Ctrl+S`); run
-`/cua/bin/inspect demo_2d/main.tscn`; press `Ctrl+Z` once (screenshot Scene Tree showing `Label` under `Main`).
+`/cua/bin/inspect demo_2d/main.tscn`; press `Ctrl+Z` once with NO further save (screenshot Scene Tree
+showing `Label` under `Main` and dirty tab marker `(*)`); run `/cua/bin/inspect demo_2d/main.tscn`
+again to confirm `{P:added_node}` remains persisted on disk.
 '''
 levels = [
-  "Create New Node dialog fails to open, node creation or rename fails to save into main.tscn, or the saved file is missing {P:added_node}.",
-  "Create New Node dialog, node creation, rename, and main.tscn persistence succeed, but dialog search filtering differs OR single Ctrl+Z is a no-op / deletes the node instead of reverting only the rename to Label.",
-  "Create New Node dialog search, renamed node in Scene Tree and main.tscn, and single-step Ctrl+Z reverting the rename to Label all match the reference.",
+  "Create New Node dialog fails to open, node creation or rename fails to save into main.tscn, OR pre-undo `NODES_SUB` in `/cua/bin/inspect demo_2d/main.tscn` does not contain `{P:added_node}:Label(parent=.)`.",
+  "Create New Node dialog opens and pre-undo creation/rename/save persists `{P:added_node}:Label(parent=.)` in `main.tscn`, but dialog search filtering differs OR any post-undo check fails (Ctrl+Z is a no-op, deletes the node instead of reverting only the rename to `Label`, omits the dirty marker, or overwrites `{P:added_node}` on disk).",
+  "All checks match the reference: Create New Node search, saved `{P:added_node}:Label(parent=.)` in pre-undo inspect, and single Ctrl+Z leaving `Label` under `Main` with a dirty marker while post-undo `/cua/bin/inspect demo_2d/main.tscn` still retains `{P:added_node}` on disk.",
 ]

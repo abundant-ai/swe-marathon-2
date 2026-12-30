@@ -10,23 +10,24 @@ Opening `demo_anim`, selecting `AnimPlayer` opens the Animation bottom dock disp
 and its `Mover:position` track; scrubbing the timeline moves `Mover` in the 2D viewport, and updating
 the animation length to `2.0` and saving (`Ctrl+S`) persists the change in `anim_scene.tscn`.
 
-All of these must hold: (1) switching both editors to the `2D` workspace and selecting `AnimPlayer`
-in the Scene Tree opens the Animation bottom dock showing `{P:anim_name}` (open the animation picker
-dropdown if the toolbar truncates the name) and the `Mover:position` track with keyframes at `0.0`
-and `1.0` matching the reference; (2) setting the timeline cursor to `0.5` visibly shifts `Mover`
-right in the 2D viewport at unchanged zoom in both programs; (3) keeping the timeline cursor at `0.5`
-on both sides, changing the animation length spinbox to `2.0`, and pressing `Ctrl+S` persists an exact
-animation length of `2.0` (or `2`), verified via `ANIM_LENGTH_EXACT_MATCH: True` and `ANIM_LENGTH_SUB`
-in `/cua/bin/inspect demo_anim/anim_scene.tscn` (judge persistence by the parsed animation length, not
-incidental preview pose differences).
+Dock predicate: switching to `2D` and selecting `AnimPlayer` opens the Animation bottom dock showing
+`{P:anim_name}` selected (open the picker dropdown if truncated) AND the `Mover:position` track with
+keyframes at `0.0` and `1.0`.
+
+All of these must hold: (1) the Dock predicate holds matching the reference; (2) setting the timeline
+cursor to `0.5` visibly shifts `Mover` right in the 2D viewport at unchanged zoom in both programs;
+(3) keeping the timeline cursor at `0.5` on both sides, changing the animation length spinbox to `2.0`,
+and pressing `Ctrl+S` persists `{P:anim_name}` with exact length `2.0` (or `2`), verified via
+`ANIM_MAP_SUB` and `ANIM_LENGTH_EXACT_MATCH: True` in `/cua/bin/inspect demo_anim/anim_scene.tscn`
+(judge persistence by the resolved `{P:anim_name}` length, not incidental preview pose differences).
 
 Steps: launch both on `demo_anim`; switch both to `2D` and select `AnimPlayer` (screenshot Animation
-dock and initial `0.0` pose); set timeline cursor to `0.5` (screenshot moved `Mover`); with both
-cursors at `0.5`, change animation length to `2.0` and save (`Ctrl+S`); run
-`/cua/bin/inspect demo_anim/anim_scene.tscn`.
+dock with `{P:anim_name}` and `0.0`/`1.0` keys, plus initial `0.0` pose); set timeline cursor to `0.5`
+(screenshot moved `Mover`); with both cursors at `0.5`, change animation length to `2.0` and save
+(`Ctrl+S`); run `/cua/bin/inspect demo_anim/anim_scene.tscn`.
 '''
 levels = [
-  "Animation dock fails to open/display the `{P:anim_name}` `Mover:position` track, OR both viewport scrubbing at `0.5` and exact saved `length = 2` persistence fail.",
-  "Animation dock displays the `{P:anim_name}` `Mover:position` track AND exactly one of the two downstream checks succeeds (either 2D viewport scrubbing moves `Mover` at `0.5`, OR `/cua/bin/inspect demo_anim/anim_scene.tscn` reports `ANIM_LENGTH_EXACT_MATCH: True` with length `2`/`2.0`).",
-  "All three checks match the reference: Animation dock track display, 2D viewport scrub movement at `0.5`, and `ANIM_LENGTH_EXACT_MATCH: True` (`2`/`2.0`) in `/cua/bin/inspect demo_anim/anim_scene.tscn`.",
+  "The Dock predicate fails (Animation dock fails to open, `{P:anim_name}` is missing, or `Mover:position` lacks keyframes at `0.0` and `1.0`), OR both viewport scrubbing at `0.5` and exact `{P:anim_name}` length `2` persistence fail.",
+  "The Dock predicate holds completely AND exactly one of the two downstream checks succeeds (either 2D viewport scrubbing moves `Mover` at `0.5`, OR `/cua/bin/inspect demo_anim/anim_scene.tscn` reports `ANIM_LENGTH_EXACT_MATCH: True` with `{P:anim_name}` length `2`/`2.0`).",
+  "All three checks match the reference: complete Dock predicate (`{P:anim_name}` + `Mover:position` keys at `0.0` and `1.0`), 2D viewport scrub movement at `0.5`, and `ANIM_LENGTH_EXACT_MATCH: True` (`{P:anim_name}` length `2`/`2.0`) in `/cua/bin/inspect demo_anim/anim_scene.tscn`.",
 ]

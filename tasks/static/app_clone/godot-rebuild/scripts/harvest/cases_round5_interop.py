@@ -268,6 +268,71 @@ func _init():
         "args": ["--headless", "--quit", "--path", "{WORK}", "--script", "res://test.gd"],
     })
 
+    # 2c. Project asset --import of standalone .gltf (with companion .bin + texture) -> PackedScene instantiation
+    seed_gltf_imp_gd = r"""extends SceneTree
+func _init():
+    var root_n = Node3D.new()
+    root_n.name = "ImportGltfAsset"
+    var mi = MeshInstance3D.new()
+    mi.name = "AssetBox"
+    mi.position = Vector3(1.0, 0.5, -2.0)
+    mi.mesh = BoxMesh.new()
+    var img = Image.create(16, 16, false, Image.FORMAT_RGBA8)
+    img.fill(Color(0.15, 0.75, 0.35, 1.0))
+    var mat = StandardMaterial3D.new()
+    mat.albedo_texture = ImageTexture.create_from_image(img)
+    mat.roughness = 0.5
+    mi.material_override = mat
+    root_n.add_child(mi)
+    var doc = GLTFDocument.new()
+    var st = GLTFState.new()
+    assert(doc.append_from_scene(root_n, st) == OK)
+    assert(doc.write_to_filesystem(st, ProjectSettings.globalize_path("res://asset.gltf")) == OK)
+    root_n.free()
+    print("SEED_GLTF_IMPORT_OK")
+    quit(0)
+"""
+    verify_gltf_imp_gd = r"""extends SceneTree
+func _init():
+    var ps = ResourceLoader.load("res://asset.gltf")
+    var ok_ps = ps is PackedScene
+    var inst = ps.instantiate() if ok_ps else null
+    var mi = inst.find_child("AssetBox", true, false) if inst != null else null
+    var vcnt := 0
+    if mi is MeshInstance3D and mi.mesh != null and mi.mesh.get_surface_count() > 0:
+        var arr = mi.mesh.surface_get_arrays(0)
+        if arr.size() > Mesh.ARRAY_VERTEX and arr[Mesh.ARRAY_VERTEX] != null:
+            vcnt = arr[Mesh.ARRAY_VERTEX].size()
+    print("GLTF_IMPORT_OK ps=%s node=%s verts=%d" % [str(ok_ps), mi.name if mi else "null", vcnt])
+    if inst != null:
+        inst.free()
+    quit(0)
+"""
+    cases.append({
+        "id": "cli/import_gltf_project_asset",
+        "family": "cli_pack_mutate",
+        "mode": "cli",
+        "expect_rc": 0,
+        "require_stdout": ["GLTF_IMPORT_OK ps=true node=AssetBox"],
+        "collect_import_products": True,
+        "seed_gold": {
+            "id": "seed/gltf_import_asset",
+            "family": "cli_pack_mutate",
+            "mode": "gdscript",
+            "files": {
+                "project.godot": 'config_version=5\n[application]\nconfig/name="SeedGltfImp"\n',
+                "seed.gd": seed_gltf_imp_gd,
+            },
+            "args": ["--headless", "--quit", "--path", "{WORK}", "--script", "res://seed.gd"],
+        },
+        "files": {
+            "project.godot": 'config_version=5\n[application]\nconfig/name="GltfImportProj"\n',
+            "verify.gd": verify_gltf_imp_gd,
+        },
+        "pre_args": ["--headless", "--path", "{WORK}", "--import", "--quit"],
+        "args": ["--headless", "--quit", "--path", "{WORK}", "--script", "res://verify.gd"],
+    })
+
     # 3. Launch a stock-exported .pck with ZERO loose source files (--main-pack)
     pack_main_tscn = (
         '[gd_scene load_steps=2 format=3]\n\n'
@@ -394,7 +459,7 @@ func _input(event: InputEvent):
 
 func _process(delta):
     elapsed += delta
-    if not done and btn_clicks >= 1 and fire_presses >= 1 and edit.text == "ok":
+    if not done and btn_clicks >= 1 and fire_presses >= 1 and edit.text.length() == 4:
         done = true
         print("X11_INPUT_OK clicks=%d fire=%d text=%s" % [btn_clicks, fire_presses, edit.text])
         get_tree().quit(0)
@@ -408,7 +473,7 @@ func _process(delta):
         "family": "gui_controls",
         "mode": "game_x11",
         "expect_rc": 0,
-        "require_stdout": ["X11_INPUT_OK clicks=1 fire=1 text=ok"],
+        "require_stdout": ["X11_INPUT_OK clicks=1 fire=1 text="],
         "files": {
             "project.godot": (
                 'config_version=5\n[application]\nconfig/name="X11InputGame"\nrun/main_scene="res://main.tscn"\n'
@@ -431,7 +496,7 @@ func _process(delta):
             "sleep 0.25",
             "click 100 110",
             "sleep 0.25",
-            "type ok",
+            "type {X11_TOKEN}",
             "sleep 0.3",
         ],
     })

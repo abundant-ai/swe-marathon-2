@@ -124,17 +124,18 @@ func _initialize():
     var csa = CollisionShape3D.new(); var asph = SphereShape3D.new(); asph.radius = 3.0; csa.shape = asph
     area.add_child(csa); root_n.add_child(area)
 
-    # VehicleBody3D with 4 VehicleWheel3D
-    veh = VehicleBody3D.new(); veh.position = Vector3(0, 1.5, 6); veh.mass = 800.0
-    var csv = CollisionShape3D.new(); var vbox = BoxShape3D.new(); vbox.size = Vector3(1.6, 0.6, 3.2); csv.shape = vbox
+    # VehicleBody3D with 4 VehicleWheel3D (AWD traction + front steering, driven once physics ticks start)
+    veh = VehicleBody3D.new(); veh.position = Vector3(0, 0.55, 6); veh.mass = 40.0
+    var csv = CollisionShape3D.new(); var vbox = BoxShape3D.new(); vbox.size = Vector3(1.6, 0.4, 3.0); csv.shape = vbox; csv.position = Vector3(0, 0.25, 0)
     veh.add_child(csv)
-    for wpos in [Vector3(-0.8, -0.2, 1.1), Vector3(0.8, -0.2, 1.1), Vector3(-0.8, -0.2, -1.1), Vector3(0.8, -0.2, -1.1)]:
+    for wpos in [Vector3(-0.8, 0.0, 1.1), Vector3(0.8, 0.0, 1.1), Vector3(-0.8, 0.0, -1.1), Vector3(0.8, 0.0, -1.1)]:
         var w = VehicleWheel3D.new()
         w.position = wpos; w.wheel_radius = 0.35; w.wheel_rest_length = 0.2
-        w.use_as_traction = (wpos.z < 0); w.use_as_steering = (wpos.z > 0)
+        w.suspension_travel = 0.2; w.suspension_stiffness = 60.0; w.damping_compression = 2.0; w.damping_relaxation = 3.0
+        w.use_as_traction = true; w.use_as_steering = (wpos.z > 0)
         veh.add_child(w)
-    veh.engine_force = 350.0; veh.steering = 0.15
     root_n.add_child(veh)
+    veh.engine_force = 120.0; veh.steering = 0.35
 
     # SoftBody3D
     soft = SoftBody3D.new(); soft.position = Vector3(-8, 2.5, 6)
@@ -149,6 +150,8 @@ func _physics_process(delta):
     tick += 1
     if tick == 1:
         soft_y0 = PhysicsServer3D.soft_body_get_point_global_position(soft.get_physics_rid(), 0).y
+        veh.engine_force = 120.0
+        veh.steering = 0.35
     char_b.velocity = Vector3(2.5, char_b.velocity.y - 9.8 * delta, 0.0)
     char_b.move_and_slide()
     if tick == 45:
@@ -166,11 +169,11 @@ func _physics_process(delta):
         var cm = space.cast_motion(sq)
         var cols = space.collide_shape(sq)
         var rest = space.get_rest_info(sq)
-        print("T45 box=(%.3f,%.3f) cyl=(%.3f,%.3f) char=(%.3f,%.3f,flr=%s) veh=(%.3f,%.3f) soft_dy=%.3f ov=%d ray=%s pt=%d shp=%d cm=%.3f col=%d rest=%s" % [
+        print("T45 box=(%.3f,%.3f) cyl=(%.3f,%.3f) char=(%.3f,%.3f,flr=%s) veh=(%.3f,%.3f,yaw=%.3f) soft_dy=%.3f ov=%d ray=%s pt=%d shp=%d cm=%.3f col=%d rest=%s" % [
             rb_box.position.x, rb_box.position.y,
             rb_cyl.position.x, rb_cyl.position.y,
             char_b.position.x, char_b.position.y, str(char_b.is_on_floor()),
-            veh.position.x, veh.position.z,
+            veh.position.x, veh.position.z, veh.rotation.y,
             soft_dy,
             area.get_overlapping_bodies().size(),
             str(not rhit.is_empty()), phits.size(), shits.size(), cm[0], cols.size(), str(not rest.is_empty())

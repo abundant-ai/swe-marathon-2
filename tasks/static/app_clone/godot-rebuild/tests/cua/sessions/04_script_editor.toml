@@ -17,11 +17,12 @@ rest of the script unchanged) and pressing `Ctrl+S` writes the updated script to
 verified via `/cua/bin/inspect demo_2d/main.gd`.
 
 Steps: launch both on `demo_2d`; click the `Script` tab (or press `Ctrl+F3`) and open `main.gd`
-(screenshot); change `SCORE_VALUE` to the exact integer `{P:script_val}`; save (`Ctrl+S`); screenshot;
+(collapse the left script list sidebar if needed so the full code lines are visible; screenshot);
+change ONLY the integer literal on `SCORE_VALUE` to `{P:script_val}`; save (`Ctrl+S`); screenshot;
 run `/cua/bin/inspect demo_2d/main.gd`.
 '''
 levels = [
-  "Script editor fails to open main.gd, the edit is not shown, or `/cua/bin/inspect demo_2d/main.gd` does not show the exact updated integer `const SCORE_VALUE := {P:script_val}`.",
-  "Script opens and persists the exact `const SCORE_VALUE := {P:script_val}` edit to main.gd, but syntax highlighting or line numbers are missing or materially incorrect.",
-  "Script display (line numbers and syntax highlighting), editing, and exact `/cua/bin/inspect demo_2d/main.gd` match the reference.",
+  "Script editor fails to open main.gd, the edit is not shown, OR `/cua/bin/inspect demo_2d/main.gd` does not report exact byte-level `MATCH: SAME` (meaning the saved file is missing `const SCORE_VALUE := {P:script_val}` or contains unauthorized extra edits).",
+  "Script opens and `/cua/bin/inspect demo_2d/main.gd` reports exact `MATCH: SAME` with only `SCORE_VALUE` changed to `{P:script_val}`, but syntax highlighting or line numbers are missing or materially incorrect.",
+  "Script display (line numbers and syntax highlighting), editing, and exact `MATCH: SAME` in `/cua/bin/inspect demo_2d/main.gd` match the reference.",
 ]

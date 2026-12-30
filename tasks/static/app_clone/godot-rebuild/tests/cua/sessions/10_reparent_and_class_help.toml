@@ -14,9 +14,9 @@ This criterion evaluates two independent halves:
 - **Reparent half:** selecting `Title`, pressing `Ctrl+D`, renaming the duplicate to `{P:dup_name}`,
   reparenting it under `Box` via the Scene Tree right-click `Reparent...` dialog with `Keep Global
   Transform` checked on BOTH sides, and pressing `Ctrl+S` places `{P:dup_name}` under `Box` in the
-  Scene Tree (leaving original `Title` under `Main`) and writes a `Label` node with `name="{P:dup_name}"`,
-  `type="Label"`, and `parent="Box"` (ignoring generated `unique_id` values) into `demo_2d/main.tscn`,
-  verified via `/cua/bin/inspect demo_2d/main.tscn`.
+  Scene Tree (leaving original `Title` under `Main`) and persists `NODES_SUB` in
+  `/cua/bin/inspect demo_2d/main.tscn` containing `{P:dup_name}:Label(parent=Box,...)` with the exact
+  reference offsets preserved by `Keep Global Transform` (ignoring generated `unique_id` values).
 - **Class Help half:** pressing `F1`, searching `{P:help_class}`, and opening its documentation page
   displays the `{P:help_class}` class reference with populated Description, Properties, and Methods
   sections matching the reference.
@@ -27,7 +27,7 @@ Tree); save (`Ctrl+S`); run `/cua/bin/inspect demo_2d/main.tscn`; press `F1`, se
 open its doc page (screenshot description and properties/methods).
 '''
 levels = [
-  "Neither half succeeds completely: duplicate/reparent fails to persist `name=\"{P:dup_name}\"` `type=\"Label\"` `parent=\"Box\"` in `main.tscn` AND F1 Class Reference fails to display `{P:help_class}` with Description/Properties/Methods.",
-  "Exactly one half succeeds completely (either Scene Tree duplicate/reparent persistence in `main.tscn`, OR F1 Class Reference displaying `{P:help_class}` Description/Properties/Methods), but not both.",
-  "Both the Reparent half (`/cua/bin/inspect demo_2d/main.tscn` showing `name=\"{P:dup_name}\"`, `type=\"Label\"`, `parent=\"Box\"`) and the F1 Class Help half for `{P:help_class}` match the reference.",
+  "Neither half succeeds completely: Reparent half fails to persist `{P:dup_name}:Label(parent=Box)` with matching Keep-Global-Transform offsets in `NODES_SUB` AND F1 Class Reference fails to display `{P:help_class}` with Description/Properties/Methods.",
+  "Exactly one half succeeds completely (either the Reparent half including Keep-Global-Transform offsets in `NODES_SUB`, OR F1 Class Reference displaying `{P:help_class}` Description/Properties/Methods), but not both.",
+  "Both the Reparent half (`NODES_SUB` showing `{P:dup_name}:Label(parent=Box)` with matching Keep-Global-Transform offsets) and the F1 Class Help half for `{P:help_class}` match the reference.",
 ]

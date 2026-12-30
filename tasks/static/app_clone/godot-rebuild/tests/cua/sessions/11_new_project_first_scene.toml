@@ -26,10 +26,13 @@ Steps: launch both on `demo_empty` (screenshot empty scene dock); click `2D Scen
 child renamed `{P:first_node}`; save with `Ctrl+S` as `first_scene.tscn`; set `first_scene.tscn` as
 Main Scene; run `/cua/bin/inspect demo_empty/first_scene.tscn` and
 `/cua/bin/inspect demo_empty/project.godot`; run `/cua/bin/stop-all`, relaunch both on `demo_empty`,
-screenshot the reopened Scene Tree, and press `F5` (screenshot running scene).
+screenshot the reopened Scene Tree showing `{P:first_node}`; close the `first_scene.tscn` editor tab
+so no scene tab is active (distinguishing `F5` Play Project from `F6` Play Current Scene), press `F5`,
+and screenshot the running game + Remote scene tree showing `Node2D > {P:first_node}` (capture one
+running side at a time if game windows overlap).
 '''
 levels = [
-  "Empty project fails to open with scene creation choices, OR `first_scene.tscn` is not created and persisted to disk with `{P:first_node}`.",
-  "Empty project opens and `first_scene.tscn` with `{P:first_node}` is created and persisted on disk, but `run/main_scene` fails to resolve to `res://first_scene.tscn` in `project.godot`, reopening fails to restore `{P:first_node}`, or `F5` fails to run.",
-  "Empty project startup, `first_scene.tscn` persistence, `MAIN_SCENE_RESOLVED` pointing to `res://first_scene.tscn` in `project.godot`, reopened Scene Tree with `{P:first_node}`, and `F5` launch all match the reference.",
+  "Empty project fails to open with scene creation choices, OR `NODES_SUB` in `/cua/bin/inspect demo_empty/first_scene.tscn` does not persist `Node2D` + `{P:first_node}:Label`.",
+  "Empty project opens and `first_scene.tscn` persists `Node2D` + `{P:first_node}:Label`, but `MAIN_SCENE_RESOLVED_SUB` fails to resolve to `res://first_scene.tscn`, reopening fails to restore `{P:first_node}`, OR pressing `F5` with the tab closed fails to launch `first_scene.tscn`.",
+  "Empty project startup, `first_scene.tscn` persistence, `MAIN_SCENE_RESOLVED_SUB: res://first_scene.tscn` in `project.godot`, reopened Scene Tree with `{P:first_node}`, and `F5` project launch with the scene tab closed all match the reference.",
 ]

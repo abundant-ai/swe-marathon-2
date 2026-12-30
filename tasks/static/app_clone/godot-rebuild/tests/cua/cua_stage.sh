@@ -68,7 +68,7 @@ setsid setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i \
     >/dev/null 2>&1 </dev/null &
 ready=0
 for i in $(seq 1 30); do
-  w=$(setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool search --onlyvisible --name 'Godot' 2>/dev/null | tail -1)
+  w=$(setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool search --onlyvisible --name 'Godot Engine' 2>/dev/null | tail -1)
   if [ -n "$w" ]; then
     setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool windowmove "$w" 0 0 windowsize "$w" 940 800 >/dev/null 2>&1 || true
     ready=1
@@ -76,6 +76,13 @@ for i in $(seq 1 30); do
   fi
   sleep 0.5
 done
+if [ "$ready" = 0 ]; then
+  w=$(setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool search --onlyvisible --name 'Godot' 2>/dev/null | tail -1)
+  if [ -n "$w" ]; then
+    setpriv --reuid=10001 --regid=10001 --clear-groups $NS env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool windowmove "$w" 0 0 windowsize "$w" 940 800 >/dev/null 2>&1 || true
+    ready=1
+  fi
+fi
 if [ "$ready" = 1 ]; then
   echo "started submission editor on /cua/sub/$proj"
   exit 0
@@ -99,14 +106,19 @@ setsid env -i \
     -e /opt/gold/bin/godot --editor --path "/cua/ref/$proj" --rendering-driver opengl3 --single-window --windowed --resolution 940x800 --position 960,0 \
     >/dev/null 2>&1 </dev/null &
 ready=0
-for i in $(seq 1 30); do
+for i in $(seq 1 40); do
   gpid=$(pgrep -n -f "^/opt/gold/bin/godot --editor --path /cua/ref/$proj" 2>/dev/null)
   if [ -n "$gpid" ]; then
     w=$(DISPLAY="${DISPLAY:-:1}" xdotool search --onlyvisible --pid "$gpid" 2>/dev/null | tail -1)
     if [ -n "$w" ]; then
-      DISPLAY="${DISPLAY:-:1}" xdotool windowmove "$w" 960 0 windowsize "$w" 940 800 >/dev/null 2>&1 || true
-      ready=1
-      break
+      title=$(DISPLAY="${DISPLAY:-:1}" xdotool getwindowname "$w" 2>/dev/null || true)
+      case "$title" in
+        *" - Godot Engine"*)
+          DISPLAY="${DISPLAY:-:1}" xdotool windowmove "$w" 960 0 windowsize "$w" 940 800 >/dev/null 2>&1 || true
+          ready=1
+          break
+          ;;
+      esac
     fi
   fi
   sleep 0.5
@@ -115,7 +127,7 @@ if [ "$ready" = 1 ]; then
   echo "started reference editor on /cua/ref/$proj"
   exit 0
 fi
-echo "reference editor failed to map a window for /cua/ref/$proj within 15s" >&2
+echo "reference editor failed to finish loading scene window for /cua/ref/$proj within 20s" >&2
 exit 1
 X
 
@@ -133,16 +145,23 @@ cat > /cua/priv/drag <<'X'
 for v in "$1" "$2" "$3" "$4" "${5:-1}"; do
   case $v in ''|*[!0-9]*) echo "drag: integer coordinates required, got '$v'" >&2; exit 2;; esac
 done
+b=${5:-1}
+case $b in 1|2|3) ;; *) echo "drag: button must be 1, 2, or 3, got '$b'" >&2; exit 2;; esac
 export DISPLAY="${DISPLAY:-:1}"
-b=${5:-1}; n=10
-xdotool mousemove "$1" "$2"; sleep 0.4
-xdotool mousedown "$b"; sleep 0.3
+n=10
+xdotool mousemove "$1" "$2" || exit 1
+sleep 0.4
+xdotool mousedown "$b" || exit 1
+sleep 0.3
 i=1
 while [ $i -le $n ]; do
-  xdotool mousemove $(( $1 + ($3 - $1) * i / n )) $(( $2 + ($4 - $2) * i / n )); sleep 0.08
+  xdotool mousemove $(( $1 + ($3 - $1) * i / n )) $(( $2 + ($4 - $2) * i / n )) || exit 1
+  sleep 0.08
   i=$((i + 1))
 done
-sleep 0.3; xdotool mouseup "$b"; sleep 0.3
+sleep 0.3
+xdotool mouseup "$b" || exit 1
+sleep 0.3
 echo "dragged button $b from $1,$2 to $3,$4"
 X
 
@@ -198,10 +217,11 @@ DISPLAY=:1 setsid nohup startxfce4 >> "$LOGS/xfce4.log" 2>&1 < /dev/null &
 for i in $(seq 1 40); do DISPLAY=:1 wmctrl -m >/dev/null 2>&1 && break; sleep 0.5; done
 DISPLAY=:1 wmctrl -m >/dev/null 2>&1 || { echo "XFCE failed" >&2; exit 1; }
 sleep 2; pkill -f xfce4-panel 2>/dev/null || true
-# Remove XFWM Ctrl+F1..F4 workspace grabs and lock to a single workspace so Godot shortcuts work reliably
+# Remove XFWM Ctrl+F1..F4 workspace grabs (both default and custom) and lock to a single workspace
 DISPLAY=:1 xfconf-query -c xfwm4 -p /general/workspace_count -s 1 >/dev/null 2>&1 || true
 for fk in F1 F2 F3 F4; do
   DISPLAY=:1 xfconf-query -c xfce4-keyboard-shortcuts -p "/xfwm4/default/<Primary>${fk}" -r >/dev/null 2>&1 || true
+  DISPLAY=:1 xfconf-query -c xfce4-keyboard-shortcuts -p "/xfwm4/custom/<Primary>${fk}" -r >/dev/null 2>&1 || true
 done
 DISPLAY=:1 wmctrl -n 1 >/dev/null 2>&1 || true
 DISPLAY=:1 wmctrl -s 0 >/dev/null 2>&1 || true

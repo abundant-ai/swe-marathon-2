@@ -915,10 +915,162 @@ def test_cua_inspect_uid_resolution_anim_length_bus_and_binary_rejection(monkeyp
     assert "MAIN_SCENE_RESOLVED_SUB: res://first_scene.tscn" in out
     assert "MATCH: SAME" in out
 
-    # 3. Animation length exact Decimal check rejects 2.00001 vs 2.0 and accepts 2 vs 2.0
-    (ref_root / "demo_empty/a.tscn").write_text('[gd_scene format=3]\n[sub_resource type="Animation" id="1"]\nlength = 2.0\n')
-    (sub_root / "demo_empty/a.tscn").write_text('[gd_scene format=3]\n[sub_resource type="Animation" id="1"]\nlength = 2.00001\n')
+    # 3. Animation length exact Decimal check via AnimationPlayer -> AnimationLibrary (&"" key)
+    anim_tpl = (
+        '[gd_scene format=3]\n'
+        '[sub_resource type="Animation" id="Anim_real"]\n{length_line}'
+        '[sub_resource type="Animation" id="Anim_decoy"]\nlength = 2.0\n'
+        '[sub_resource type="AnimationLibrary" id="Lib_1"]\n'
+        '_data = {{\n&"slide_10": SubResource("Anim_real")\n}}\n'
+        '[node name="AnimPlayer" type="AnimationPlayer"]\n'
+        'libraries = {{\n&"": SubResource("Lib_1")\n}}\n'
+    )
+    (ref_root / "demo_empty/a.tscn").write_text(anim_tpl.format(length_line="length = 2.0\n"))
+    (sub_root / "demo_empty/a.tscn").write_text(anim_tpl.format(length_line="length = 2.00001\n"))
     monkeypatch.setattr(sys, "argv", ["inspect", "demo_empty/a.tscn"])
     assert mod.main() == 0
     out2 = capsys.readouterr().out
     assert "ANIM_LENGTH_EXACT_MATCH: False" in out2
+    assert "MATCH: DIFFERENT" in out2
+
+    # Default omitted length=1.0 vs explicit length=2.0 must NOT match (even with decoy Animation at 2.0)
+    (sub_root / "demo_empty/a.tscn").write_text(anim_tpl.format(length_line=""))
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_empty/a.tscn"])
+    assert mod.main() == 0
+    out2b = capsys.readouterr().out
+    assert "ANIM_MAP_SUB: {'slide_10': '1.0'}" in out2b
+    assert "ANIM_LENGTH_EXACT_MATCH: False" in out2b
+
+    # 4. Non-UTF-8 binary rejection
+    (ref_root / "demo_empty/bad_utf8.txt").write_bytes(b"\xff\xfe\xfd")
+    txt_bad, err_bad = mod._read_safe(ref_root, "demo_empty/bad_utf8.txt")
+    assert txt_bad is None and err_bad and "UTF-8" in err_bad
+
+    # 5. Spaced & duplicate project.godot keys + missing main_scene target
+    (ref_root / "demo_empty/project.godot").write_text(
+        'config_version=5\n[application]\nconfig/name="Arena_77"\nrun/main_scene="res://first_scene.tscn"\n'
+    )
+    (sub_root / "demo_empty/project.godot").write_text(
+        'config_version=5\n[application]\n; config/name="Ignored"\nconfig/name = "Old"\nconfig/name = "Arena_77"\n'
+        'run/main_scene = "res://nonexistent.tscn"\n'
+    )
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_empty/project.godot"])
+    assert mod.main() == 0
+    out3 = capsys.readouterr().out
+    assert "PROJECT_NAME_SUB: Arena_77" in out3
+    assert "MAIN_SCENE_RESOLVED_SUB: MISSING(res://nonexistent.tscn)" in out3
+    assert "MATCH: DIFFERENT" in out3
+
+    # 6. Audio bus layout SubResource resolution (detects dangling SubResource ID & wrong effect type)
+    (ref_root / "demo_empty/default_bus_layout.tres").write_text(
+        '[gd_resource type="AudioBusLayout" format=3]\n'
+        '[sub_resource type="AudioEffectReverb" id="Rev_1"]\n'
+        '[resource]\n'
+        'bus/1/name = &"FX_42"\n'
+        'bus/1/effect/0/effect = SubResource("Rev_1")\n'
+        'bus/1/effect/0/enabled = true\n'
+    )
+    (sub_root / "demo_empty/default_bus_layout.tres").write_text(
+        '[gd_resource type="AudioBusLayout" format=3]\n'
+        '[sub_resource type="AudioEffectReverb" id="Rev_1"]\n'
+        '[resource]\n'
+        'bus/1/name = &"FX_42"\n'
+        'bus/1/effect/0/effect = SubResource("Missing_99")\n'
+        'bus/1/effect/0/enabled = true\n'
+    )
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_empty/default_bus_layout.tres"])
+    assert mod.main() == 0
+    out4 = capsys.readouterr().out
+    assert "BUS_LAYOUT_REF: 1:FX_42[eff0:AudioEffectReverb(enabled=true)]" in out4
+    assert "BUS_LAYOUT_SUB: 1:FX_42[eff0:UNRESOLVED(Missing_99)(enabled=true)]" in out4
+
+    # 7. .gdshader byte-exact check + SHADER_ALBEDO summary, and .tscn 0-tolerance node offsets
+    (ref_root / "demo_empty/c.gdshader").write_text("shader_type spatial;\nvoid fragment() {\n\tALBEDO = vec3(0.20, 0.80, 0.30);\n}\n")
+    (sub_root / "demo_empty/c.gdshader").write_text("shader_type spatial;\nvoid fragment() {\n\tALBEDO = vec3(0.20, 0.800001, 0.30);\n}\n")
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_empty/c.gdshader"])
+    assert mod.main() == 0
+    out5 = capsys.readouterr().out
+    assert "SHADER_ALBEDO_REF: ['vec3(0.20, 0.80, 0.30)']" in out5
+    assert "SHADER_ALBEDO_SUB: ['vec3(0.20, 0.800001, 0.30)']" in out5
+    assert "MATCH: DIFFERENT" in out5
+
+    (ref_root / "demo_empty/ui.tscn").write_text(
+        '[gd_scene format=3]\n[node name="Box" type="ColorRect"]\noffset_left = 145.0\noffset_top = 90.0\noffset_right = 265.0\noffset_bottom = 170.0\n'
+    )
+    (sub_root / "demo_empty/ui.tscn").write_text(
+        '[gd_scene format=3]\n[node name="Box" type="ColorRect"]\noffset_left = 145.001\noffset_top = 90.0\noffset_right = 265.001\noffset_bottom = 170.0\n'
+    )
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_empty/ui.tscn"])
+    assert mod.main() == 0
+    out6 = capsys.readouterr().out
+    assert "NODES_REF: Box:ColorRect(parent=<root>,off=(145.0,90.0,265.0,170.0),size=(120.0,80.0))" in out6
+    assert "MATCH: DIFFERENT" in out6
+
+
+def test_aud_round4_streaming_zip64_import_uid_quoted_node_uid_and_gltf_companions(tmp_path: Path) -> None:
+    import json
+    import zipfile
+
+    from verifier import grade
+
+    # 1. Genuine streaming ZIP64 (non-seekable stream with bit-3 data descriptor + 64-bit sizes) must pass
+    z_reg = tmp_path / "r4_reg.zip"
+    z_s64 = tmp_path / "r4_s64.zip"
+    with zipfile.ZipFile(z_reg, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("a.txt", b"stream_zip64_payload")
+
+    class _NonSeekable:
+        def __init__(self) -> None:
+            self.buf = bytearray()
+
+        def write(self, b: bytes) -> int:
+            self.buf.extend(b)
+            return len(b)
+
+        def flush(self) -> None:
+            pass
+
+        def tell(self) -> int:
+            return len(self.buf)
+
+        def seekable(self) -> bool:
+            return False
+
+    ns = _NonSeekable()
+    with (
+        zipfile.ZipFile(ns, "w", compression=zipfile.ZIP_DEFLATED) as zf,  # type: ignore[arg-type]
+        zf.open("a.txt", "w", force_zip64=True) as f,
+    ):
+        f.write(b"stream_zip64_payload")
+    z_s64.write_bytes(bytes(ns.buf))
+    assert compare.compare_zip(z_reg, z_s64)
+    # Also accept streaming ZIP64 writer that emits (0, 0xFFFFFFFF, 0xFFFFFFFF) placeholder in local header
+    raw64 = bytearray(ns.buf)
+    struct.pack_into("<III", raw64, 14, 0, 0xFFFFFFFF, 0xFFFFFFFF)
+    z_s64_ff = tmp_path / "r4_s64_ff.zip"
+    z_s64_ff.write_bytes(bytes(raw64))
+    assert compare.compare_zip(z_reg, z_s64_ff)
+
+    # 2. [remap] uid normalization in .import files
+    imp_a = '[remap]\nimporter="texture"\nuid="uid://abc123def"\npath="res://.godot/imported/a.ctex"\n[deps]\nsource_file="res://a.png"\n'
+    imp_b = '[remap]\nimporter="texture"\nuid="uid://zzz999qqq"\npath="res://.godot/imported/a.ctex"\n[deps]\nsource_file="res://a.png"\n'
+    imp_bad = imp_b.replace('importer="texture"', 'importer="other"')
+    assert compare.compare_text(imp_a, imp_b, tscn=True)
+    assert not compare.compare_text(imp_a, imp_bad, tscn=True)
+
+    # 3. Quoted unique_id inside [node name="..."] must NOT be stripped
+    n_a = '[gd_scene format=3]\n[node name="Build unique_id=123" type="Node" unique_id=111111]\n'
+    n_b = '[gd_scene format=3]\n[node name="Build unique_id=123" type="Node" unique_id=222222]\n'
+    n_c = '[gd_scene format=3]\n[node name="Build unique_id=456" type="Node" unique_id=222222]\n'
+    assert compare.compare_text(n_a, n_b, tscn=True)
+    assert not compare.compare_text(n_a, n_c, tscn=True)
+
+    # 4. glTF companion URI resolution handles renamed buffers & images and ignores data: / traversal URIs
+    gltf_p = tmp_path / "out.gltf"
+    gltf_p.write_text(json.dumps({
+        "asset": {"version": "2.0"},
+        "buffers": [{"uri": "custom_buf_0.bin"}, {"uri": "data:application/octet-stream;base64,AAAA"}],
+        "images": [{"uri": "textures/albedo.png"}, {"uri": "../escape.png"}],
+    }))
+    comps = grade._gltf_companion_uris(gltf_p, "sub/out.gltf")
+    assert comps == {"sub/custom_buf_0.bin", "sub/textures/albedo.png"}

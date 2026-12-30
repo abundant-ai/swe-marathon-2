@@ -41,6 +41,7 @@ _EXT_REF_RE = re.compile(r'(\bExtResource\(")([^"]+)"')
 _SUB_REF_RE = re.compile(r'(\bSubResource\(")([^"]+)"')
 _NODE_HEADER_RE = re.compile(r"(?m)^\[node\b[^\n]*\]$")
 _RES_HEADER_RE = re.compile(r"(?m)^\[(?:gd_scene|gd_resource|ext_resource|sub_resource)\b[^\n]*\]$")
+_REMAP_UID_RE = re.compile(r'(?m)^(uid=")uid://[a-z0-9]+(")$')
 _UNIQUE_ID_RE = re.compile(r"\bunique_id=(\d+)\b")
 _UID_STR_RE = re.compile(r'\buid="uid://[a-z0-9]+"')
 _BARE_UID_RE = re.compile(r"(?m)^uid://[a-z0-9]+$")
@@ -159,14 +160,22 @@ def normalize_tscn(text: str) -> str:
             str_uid_map[k] = f'uid="uid://NORM{len(str_uid_map)}"'
         return str_uid_map[k]
 
+    def _sub_header_unique_id(hm: re.Match[str]) -> str:
+        # Only normalize unique_id attributes outside quoted attribute values (never inside name="... unique_id=...")
+        parts = _QUOTED_SPLIT_RE.split(hm.group(0))
+        for i in range(0, len(parts), 2):
+            parts[i] = _UNIQUE_ID_RE.sub(sub_uid, parts[i])
+        return "".join(parts)
+
     # Declarations first, then references within their respective resource namespaces
     text = _EXT_DECL_RE.sub(sub_ext, text)
     text = _SUB_DECL_RE.sub(sub_int, text)
     text = _EXT_REF_RE.sub(sub_ext, text)
     text = _SUB_REF_RE.sub(sub_int, text)
-    # Scope unique_id and uid:// normalization strictly to section headers (never inside quoted property values)
-    text = _NODE_HEADER_RE.sub(lambda hm: _UNIQUE_ID_RE.sub(sub_uid, hm.group(0)), text)
+    # Scope unique_id and uid:// normalization strictly to unquoted header attributes and [remap] uid lines
+    text = _NODE_HEADER_RE.sub(_sub_header_unique_id, text)
     text = _RES_HEADER_RE.sub(lambda hm: _UID_STR_RE.sub(sub_str_uid, hm.group(0)), text)
+    text = _REMAP_UID_RE.sub(lambda m: f'{m.group(1)}uid://NORM_REMAP{m.group(2)}', text)
     text = _BARE_UID_RE.sub("uid://NORM", text)
     return text
 
@@ -212,11 +221,13 @@ def _compare_unquoted_segment(g: str, s: str, *, rel_tol: float, abs_tol: float)
 
 
 def compare_text(gold: str, sub: str, *, rel_tol: float = 1e-5, abs_tol: float = 1e-9,
-                 tscn: bool = False, exact: bool = False) -> bool:
+                 tscn: bool = False, exact: bool = False, strict_bytes: bool = False) -> bool:
     """Compare text line-by-line: quoted strings and integers match exactly; floats outside quotes use tolerance."""
     if tscn:
         gold = normalize_tscn(gold)
         sub = normalize_tscn(sub)
+    if strict_bytes:
+        return gold.replace("\r\n", "\n") == sub.replace("\r\n", "\n")
     if exact:
         return [line.rstrip() for line in gold.splitlines()] == [line.rstrip() for line in sub.splitlines()]
     if gold == sub:
@@ -529,6 +540,7 @@ def _validate_zip_local_headers(path: Path, zf: zipfile.ZipFile) -> bool:
                 else:
                     if (l_crc, l_csize, l_usize) not in (
                         (0, 0, 0),
+                        (0, 0xFFFFFFFF, 0xFFFFFFFF),
                         (info.CRC, info.compress_size, info.file_size),
                         (info.CRC, 0xFFFFFFFF, 0xFFFFFFFF),
                     ):

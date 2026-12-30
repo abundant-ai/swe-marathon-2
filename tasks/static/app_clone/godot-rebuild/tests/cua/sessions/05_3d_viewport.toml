@@ -21,7 +21,7 @@ run equal viewport-relative middle-button `/cua/bin/drag` calls in each 3D viewp
 post-drag screenshot of both.
 '''
 levels = [
-  "3D scene fails to render, Cube Transform is missing in Inspector, or the middle-button drag produces no camera rotation, pans instead of orbiting, or moves Cube's Transform.",
-  "3D scene renders, Inspector Transform matches, and middle-button drag produces a real camera orbit with Cube's Transform unchanged, but orbit direction or lighting/shading differs noticeably.",
-  "3D rendering, Inspector Transform3D, and camera orbit direction (with Cube Transform unchanged) all match the reference.",
+  "3D scene fails to render the box and floor, Cube Transform is missing or displays wrong values in the Inspector, OR the middle-button drag produces no camera rotation, pans instead of orbiting, or changes Cube's Transform.",
+  "3D scene renders, Inspector shows the exact reference Cube Transform before and after drag, and middle-button drag produces a real camera orbit leaving Cube's Transform unchanged, but initial framing, orbit direction, or lighting/shading differs noticeably.",
+  "3D rendering and framing, exact Inspector Transform3D before and after drag, and camera orbit direction (with Cube Transform unchanged) all match the reference.",
 ]
