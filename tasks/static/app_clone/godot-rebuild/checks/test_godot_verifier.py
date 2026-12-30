@@ -938,7 +938,7 @@ def test_cua_inspect_uid_resolution_anim_length_bus_and_binary_rejection(monkeyp
     monkeypatch.setattr(sys, "argv", ["inspect", "demo_empty/a.tscn"])
     assert mod.main() == 0
     out2b = capsys.readouterr().out
-    assert "ANIM_MAP_SUB: {'AnimPlayer': {'slide_10': '1'}}" in out2b
+    assert "ANIM_MAP_SUB: {'AnimPlayer': {'slide_10': 'len=1'}}" in out2b
     assert "ANIM_LENGTH_EXACT_MATCH: False" in out2b
 
     # 4. Non-UTF-8 binary rejection
@@ -1003,7 +1003,7 @@ def test_cua_inspect_uid_resolution_anim_length_bus_and_binary_rejection(monkeyp
     monkeypatch.setattr(sys, "argv", ["inspect", "demo_empty/ui.tscn"])
     assert mod.main() == 0
     out6 = capsys.readouterr().out
-    assert "NODES_REF: Box:ColorRect(parent=<root>,off=(145,90,265,170),size=(120,80),eff_size=(120,80),anchors=(0,0,0,0))" in out6
+    assert "NODES_REF: Box:ColorRect(parent=<root>,off=(145,90,265,170),size=(120,80),eff_size=(120,80),scale=(1,1),rsize=(120,80),anchors=(0,0,0,0))" in out6
     assert "MATCH: DIFFERENT" in out6
 
 
@@ -1155,17 +1155,17 @@ def test_round5_subresource_order_x11_alphabet_and_inspect_regressions(
     (sub_root / "p/anim.tscn").write_text(base_anim.format(len_body="length = 2.0\nlength = 1.5\n", lib_body='libraries = {\n&"": SubResource("L1")\n}\n'))
     mod.main()
     o = capsys.readouterr().out
-    assert "ANIM_MAP_SUB: {'AnimPlayer': {'slide_48': '1.5'}}" in o and "ANIM_LENGTH_EXACT_MATCH: False" in o
+    assert "ANIM_MAP_SUB: {'AnimPlayer': {'slide_48': 'len=1.5'}}" in o and "ANIM_LENGTH_EXACT_MATCH: False" in o
     # Named library prefix libraries/other -> other/slide_48
     (sub_root / "p/anim.tscn").write_text(base_anim.format(len_body="length = 2.0\n", lib_body='libraries/other = SubResource("L1")\n'))
     mod.main()
     o = capsys.readouterr().out
-    assert "ANIM_MAP_SUB: {'AnimPlayer': {'other/slide_48': '2'}}" in o and "ANIM_LENGTH_EXACT_MATCH: False" in o
+    assert "ANIM_MAP_SUB: {'AnimPlayer': {'other/slide_48': 'len=2'}}" in o and "ANIM_LENGTH_EXACT_MATCH: False" in o
     # Scientific notation + inline comment -> valid 2
     (sub_root / "p/anim.tscn").write_text(base_anim.format(len_body="length = 2e0 ; saved duration\n", lib_body='libraries = {\n&"": SubResource("L1")\n}\n'))
     mod.main()
     o = capsys.readouterr().out
-    assert "ANIM_MAP_SUB: {'AnimPlayer': {'slide_48': '2'}}" in o and "ANIM_LENGTH_EXACT_MATCH: True" in o
+    assert "ANIM_MAP_SUB: {'AnimPlayer': {'slide_48': 'len=2'}}" in o and "ANIM_LENGTH_EXACT_MATCH: True" in o
 
     # 3b. default_bus_layout.tres: misplaced [resource] vs valid indented whitespace + spaces in SubResource(...)
     (ref_root / "p/default_bus_layout.tres").write_text(
@@ -1236,9 +1236,9 @@ def test_round5_subresource_order_x11_alphabet_and_inspect_regressions(
     monkeypatch.setattr(sys, "argv", ["inspect", "p/s.tscn"])
     mod.main()
     o = capsys.readouterr().out
-    assert "HeroLabel_47:Label(parent=.,script=res://title.gd,off=(0,0,40,23),size=(40,23),eff_size=(40,23),anchors=(0,0,0,0))" in o
+    assert "HeroLabel_47:Label(parent=.,script=res://title.gd,off=(0,0,40,23),size=(40,23),eff_size=(40,23),scale=(1,1),rsize=(40,23),anchors=(0,0,0,0))" in o
     assert "AltMain:Instance(parent=.,instance=res://alt_scene.tscn)" in o
-    assert "min=(180,80),eff_size=(180,80),anchors=(0.5,0,0.5,0)" in o
+    assert "min=(180,80),eff_size=(180,80),scale=(1,1),rsize=(180,80),anchors=(0.5,0,0.5,0)" in o
 
     # 3e. Commented ALBEDO ignored & inline ALBEDO detected in .gdshader; GD_CONSTS in .gd
     (ref_root / "p/sh.gdshader").write_text("shader_type spatial;\nvoid fragment() {\n\tALBEDO = vec3(0.85, 0.15, 0.15);\n}\n")
@@ -1385,4 +1385,136 @@ def test_round6_glb_container_tscn_late_decl_compact_ws_strict_crlf_and_inspect(
     mod.main()
     o = capsys.readouterr().out
     assert "AltMain:Instance(parent=.,instance=res://alt.tscn)" in o
-    assert "max=(90,60),eff_size=(90,60),anchors=(0,0,0,0),top_level=true" in o
+    assert "max=(90,60),eff_size=(90,60),scale=(1,1),rsize=(90,60),anchors=(0,0,0,0),top_level=true" in o
+
+
+def test_round7_inspect_precision_targets_overrides_anim_and_gd_base(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import importlib.util
+    import json
+
+    spec = importlib.util.spec_from_file_location("cua_inspect_r7", TASK / "tests/cua/inspect.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    # 1. Float32 exact round-trip formatting: zero rounding slop on 143.0004 and 2.0000005, clean -0.61 and 143
+    assert mod._fmt_f32(143.0) == "143"
+    assert mod._fmt_f32(143.0004) == "143.0004"
+    assert mod._fmt_f32(2.0000005) == "2.0000005"
+    assert mod._fmt_f32(2.00000000000000001) == "2"
+    assert mod._fmt_f32(-0.61) == "-0.61"
+    assert mod._fmt_f32(-0.0) == "0"
+
+    # 2. AnimationPlayer target evaluation: exact float32 length 2, ignore RESET, require Mover:position 0/1/1.5 distinct
+    good_aps = {
+        "AnimRoot/AnimPlayer": {
+            "RESET": {"len": 0.001, "tracks": []},
+            "slide_65": {
+                "len": 2.0,
+                "tracks": [
+                    {"path": "Mover:position", "type": 0, "times": [0.0, 1.0, 1.5], "vals": [[40.0, 60.0], [280.0, 60.0], [200.0, 60.0]]}
+                ],
+            },
+        }
+    }
+    no_reset_aps = {"AnimRoot/AnimPlayer": {"slide_65": good_aps["AnimRoot/AnimPlayer"]["slide_65"]}}
+    bad_len_aps = {
+        "AnimRoot/AnimPlayer": {
+            "slide_65": {"len": 2.0000005, "tracks": good_aps["AnimRoot/AnimPlayer"]["slide_65"]["tracks"]}
+        }
+    }
+    bad_time_aps = {
+        "AnimRoot/AnimPlayer": {
+            "slide_65": {
+                "len": 2.0,
+                "tracks": [
+                    {"path": "Mover:position", "type": 0, "times": [0.0, 1.0, 1.7], "vals": [[40.0, 60.0], [280.0, 60.0], [200.0, 60.0]]}
+                ],
+            }
+        }
+    }
+    same_val_aps = {
+        "AnimRoot/AnimPlayer": {
+            "slide_65": {
+                "len": 2.0,
+                "tracks": [
+                    {"path": "Mover:position", "type": 0, "times": [0.0, 1.0, 1.5], "vals": [[40.0, 60.0], [280.0, 60.0], [280.0, 60.0]]}
+                ],
+            }
+        }
+    }
+    assert mod._anim_players_equal(good_aps, no_reset_aps)
+    assert not mod._anim_players_equal(good_aps, bad_len_aps)
+    _, len2, k15 = mod._evaluate_anim_target(good_aps, "slide_65")
+    assert len2 and k15
+    assert not mod._evaluate_anim_target(bad_len_aps, "slide_65")[1]
+    assert not mod._evaluate_anim_target(bad_time_aps, "slide_65")[2]
+    assert not mod._evaluate_anim_target(same_val_aps, "slide_65")[2]
+
+    # 3. Header-only UID extraction ignores comments
+    assert mod._header_uid_from_tscn('[gd_scene format=3 uid="uid://abc123"]\n') == "uid://abc123"
+    assert mod._header_uid_from_tscn('[gd_scene format=3]\n; uid="uid://abc123"\n') is None
+
+    # 4. Comment-aware GDScript extends extraction
+    assert mod._extract_gd_base('# extends Node\nextends Label\n') == "Label"
+    assert mod._extract_gd_base('var s = "extends Label"\n') == "RefCounted"
+
+    # 5. End-to-end inspect: EXACT_TO_TARGET, RAW_SHA256, bounded TARGET_NODES before 120 decoy Labels, canonical res://./main.tscn, override.cfg
+    ref_root, sub_root, seed_root = tmp_path / "ref", tmp_path / "sub", tmp_path / "seed"
+    for r in (ref_root, sub_root, seed_root):
+        (r / "demo_2d").mkdir(parents=True)
+        (r / "demo_shader").mkdir(parents=True)
+    params_path = tmp_path / "params.json"
+    params_path.write_text(
+        json.dumps({
+            "init_score": "42",
+            "script_val": "368",
+            "shader_rgb": "vec3(0.2, 0.9, 0.34)",
+            "added_node": "Tag_76",
+            "dup_name": "SubLabel_77",
+        })
+    )
+    monkeypatch.setattr(mod, "REF_ROOT", ref_root)
+    monkeypatch.setattr(mod, "SUB_ROOT", sub_root)
+    monkeypatch.setattr(mod, "SEED_ROOT", seed_root)
+    monkeypatch.setattr(mod, "PARAMS_PATHS", (params_path,))
+    monkeypatch.setattr(mod, "GOLD_BIN", tmp_path / "missing_godot")
+
+    # 5a. EXACT_TO_TARGET catches mutual corruption and avoids downgrading valid sub when ref forgot to save
+    seed_gd = b'extends Node2D\n\nconst SCORE_VALUE := 42\n\nfunc _ready() -> void:\n\tprint("SCORE=", SCORE_VALUE)\n'
+    target_gd = seed_gd.replace(b"const SCORE_VALUE := 42", b"const SCORE_VALUE := 368")
+    (seed_root / "demo_2d/main.gd").write_bytes(seed_gd)
+    (ref_root / "demo_2d/main.gd").write_bytes(seed_gd)  # ref forgot to save!
+    (sub_root / "demo_2d/main.gd").write_bytes(target_gd)
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_2d/main.gd"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "EXACT_TO_TARGET_REF: False" in o and "EXACT_TO_TARGET_SUB: True" in o and "SCRIPT_BASE_SUB: Node2D" in o
+
+    # 5b. 120 decoy Labels before Tag_76 still surface Tag_76 in TARGET_NODES_SUB within first 1000 chars
+    decoys = "".join(f'[node name="Decoy_{i}" type="Label" parent="."]\n' for i in range(120))
+    tscn = (
+        '[gd_scene format=3]\n[node name="Main" type="Node2D"]\n'
+        + decoys
+        + '[node name="Tag_76" type="Label" parent="."]\n'
+    )
+    (seed_root / "demo_2d/main.tscn").write_text('[gd_scene format=3]\n[node name="Main" type="Node2D"]\n')
+    (ref_root / "demo_2d/main.tscn").write_text(tscn)
+    (sub_root / "demo_2d/main.tscn").write_text(tscn)
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_2d/main.tscn"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "TARGET_NODES_SUB:" in o[:1000] and "Tag_76:Label(parent=.)" in o[:1000]
+    assert "RAW_SHA256_SUB:" in o[:500] and "EXACT_TO_SEED_SUB: False" in o[:500]
+
+    # 5c. Canonical res://./main.tscn & override.cfg flag
+    (ref_root / "demo_2d/project.godot").write_text('config_version=5\n[application]\nconfig/name="Arena_50"\nrun/main_scene="res://main.tscn"\n')
+    (sub_root / "demo_2d/project.godot").write_text('config_version=5\n[application]\nconfig/name="Arena_50"\nrun/main_scene="res://./main.tscn"\n')
+    (sub_root / "demo_2d/override.cfg").write_text('[application]\nconfig/name="Demo2D"\n')
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_2d/project.godot"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "MAIN_SCENE_RESOLVED_SUB: res://main.tscn" in o
+    assert "OVERRIDE_CFG_REF: False" in o and "OVERRIDE_CFG_SUB: True" in o

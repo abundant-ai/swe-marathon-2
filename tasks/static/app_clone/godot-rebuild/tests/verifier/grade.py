@@ -899,6 +899,7 @@ def _drive_x11_actions(
     xenv = {"PATH": "/usr/bin:/bin", "DISPLAY": display, "LC_ALL": "C"}
     win_id = ""
     deadline = time.monotonic() + 25.0
+    pid_grace = time.monotonic() + 4.0
     while not stop_evt.is_set() and time.monotonic() < deadline:
         ids: list[str] = []
         if proc_pid is not None:
@@ -907,7 +908,7 @@ def _drive_x11_actions(
                 env=xenv, capture_output=True, text=True, timeout=5, check=False,
             )
             ids = [line.strip() for line in rp.stdout.splitlines() if line.strip()]
-        if not ids:
+        if not ids and (proc_pid is None or time.monotonic() >= pid_grace):
             r = subprocess.run(
                 ["xdotool", "search", "--onlyvisible", "--name", "."],
                 env=xenv, capture_output=True, text=True, timeout=5, check=False,

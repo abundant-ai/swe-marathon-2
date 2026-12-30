@@ -16,11 +16,12 @@ matching the reference; (2) updating `Layout > Transform > Position` to `({P:new
 (committing each coordinate with Enter) updates the Inspector readout to `({P:new_x}, {P:new_y})` with
 `Size` `(120, 80)` and visibly moves `Box` in the 2D viewport relative to `Title` (pan or zoom both
 viewports equally before editing if needed so both original and target positions fit cleanly); (3)
-saving with `Ctrl+S` writes a loadable `demo_2d/main.tscn` (`SCENE_LOADABLE_SUB: True`) whose `Box`
-entry in `KEY_NODES_SUB`/`NODES_SUB` of `/cua/bin/inspect demo_2d/main.tscn` reports effective loaded
-position `gpos=({P:new_x},{P:new_y})`, offsets `off=({P:new_x},{P:new_y},...)`, effective size
-`eff_size=(120,80)` (no shrinking `custom_maximum_size` or expanding `custom_minimum_size` override),
-and `anchors=(0,0,0,0)`.
+saving with `Ctrl+S` writes a loadable `demo_2d/main.tscn` (`SCENE_LOADABLE_SUB: True`) whose bounded
+`TARGET_NODES_SUB` entry for `Box` in `/cua/bin/inspect demo_2d/main.tscn` reports exact (unrounded,
+zero-tolerance) loaded position `gpos=({P:new_x},{P:new_y})`, offsets `off=({P:new_x},{P:new_y},...)`,
+effective size `eff_size=(120,80)` (no shrinking `custom_maximum_size` or expanding
+`custom_minimum_size` override), unscaled rendered transform `scale=(1,1)` and `rsize=(120,80)` (no
+hidden scale/rotation transform altering the reloaded rectangle), and `anchors=(0,0,0,0)`.
 
 Steps: launch both on `demo_2d` and wait for `main.tscn` and `Box` to load; click `2D`, select `Box`,
 ensure `Box` and target area fit in view (screenshot showing Position `(40,40)` and Size `(120,80)`);
@@ -28,7 +29,7 @@ edit `Layout > Transform > Position` to `({P:new_x}, {P:new_y})` in Inspector (s
 updated readout and moved `Box`); save with `Ctrl+S`; run `/cua/bin/inspect demo_2d/main.tscn`.
 '''
 levels = [
-  "Inspector fails to display Box's Position/Size fields, Position edit fails to move Box to ({P:new_x}, {P:new_y}) while preserving Size (120, 80) in the 2D viewport, OR `/cua/bin/inspect demo_2d/main.tscn` fails `SCENE_LOADABLE_SUB: True` or lacks Box with exact `off=({P:new_x},{P:new_y},...)`, `gpos=({P:new_x},{P:new_y})`, `eff_size=(120,80)`, and `anchors=(0,0,0,0)`.",
-  "All Level-0 prerequisites pass (Box moves to ({P:new_x}, {P:new_y}) preserving Size (120, 80) in 2D and persists exact loadable effective geometry in `/cua/bin/inspect demo_2d/main.tscn`), but any Level-2 Inspector detail fails (for example: wrong numeric Position/Size readout before or after edit, wrong Color swatch, or minor presentation discrepancies).",
-  "Accurate Inspector readouts (Color swatch, Position `(40,40)` -> `({P:new_x},{P:new_y})`, Size `(120,80)`), 2D viewport movement preserving Size `(120,80)`, and exact loadable `Box` effective geometry in `/cua/bin/inspect demo_2d/main.tscn` all match the reference.",
+  "Inspector fails to display Box's Position/Size fields, Position edit fails to move Box to ({P:new_x}, {P:new_y}) while preserving Size (120, 80) in the 2D viewport, OR `/cua/bin/inspect demo_2d/main.tscn` fails `SCENE_LOADABLE_SUB: True` or lacks Box in `TARGET_NODES_SUB` with exact (unrounded) `off=({P:new_x},{P:new_y},...)`, `gpos=({P:new_x},{P:new_y})`, `eff_size=(120,80)`, `scale=(1,1)`, `rsize=(120,80)`, and `anchors=(0,0,0,0)`.",
+  "All Level-0 prerequisites pass (Box moves to ({P:new_x}, {P:new_y}) preserving Size (120, 80) in 2D and persists exact loadable effective geometry and unscaled rendered bounds in `TARGET_NODES_SUB` of `/cua/bin/inspect demo_2d/main.tscn`), but any Level-2 Inspector detail fails (for example: wrong numeric Position/Size readout before or after edit, wrong Color swatch, or minor presentation discrepancies).",
+  "Accurate Inspector readouts (Color swatch, Position `(40,40)` -> `({P:new_x},{P:new_y})`, Size `(120,80)`), 2D viewport movement preserving Size `(120,80)`, and exact unrounded loadable `Box` effective geometry + rendered transform (`scale=(1,1)`, `rsize=(120,80)`) in `TARGET_NODES_SUB` of `/cua/bin/inspect demo_2d/main.tscn` all match the reference.",
 ]

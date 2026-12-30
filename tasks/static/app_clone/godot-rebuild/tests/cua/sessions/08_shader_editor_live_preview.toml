@@ -10,26 +10,30 @@ Opening `demo_shader` and editing `cube.gdshader` in the Shader Editor to set `A
 updates the 3D cube's live colour in the viewport and persists the edited shader on save (`Ctrl+S`).
 
 Core predicates:
-- **Unsaved Live preview:** replacing `vec3(0.85, 0.15, 0.15)` with `{P:shader_rgb}` in the Shader
+- **Unsaved Live preview:** after waiting for the editor loading overlay to clear and `ShaderRoot` /
+  `ShaderBox` to populate, replacing `vec3(0.85, 0.15, 0.15)` with `{P:shader_rgb}` in the Shader
   Editor WITHOUT pressing `Ctrl+S` recolours `ShaderBox` to green in the 3D viewport while pre-save
-  `/cua/bin/inspect demo_shader/cube.gdshader` reports `EXACT_TO_SEED_SUB: True` and true byte-exact
-  `MATCH: SAME` (no CRLF or comment drift; the file on disk is still byte-for-byte identical to the
-  original seed shader).
+  `/cua/bin/inspect demo_shader/cube.gdshader` reports `EXACT_TO_SEED_SUB: True` (no CRLF or comment
+  drift; the file on disk is still byte-for-byte identical to the original seed shader).
 - **Save Persistence:** pressing `Ctrl+S` writes exact `ALBEDO = {P:shader_rgb};` to disk, verified
   via post-save `/cua/bin/inspect demo_shader/cube.gdshader` reporting `EXACT_TO_SEED_SUB: False`,
-  `SHADER_ALBEDO_SUB: ['{P:shader_rgb}']`, and true byte-exact `MATCH: SAME` (including exact line
-  endings; confirm reference also saved with `EXACT_TO_SEED_REF: False`).
+  `EXACT_TO_TARGET_SUB: True` (computed independently from the immutable seed and `{P:shader_rgb}`,
+  enforcing byte-exact LF equality with zero unauthorized edits), and
+  `SHADER_ALBEDO_SUB: ['{P:shader_rgb}']`. (Verify reference also achieved `EXACT_TO_TARGET_REF: True`;
+  retry saving reference if `EXACT_TO_TARGET_REF` is `False`, and never downgrade a submission with
+  `EXACT_TO_TARGET_SUB: True` due to an incomplete reference replay.)
 
-Steps: launch both on `demo_shader`; open `cube.gdshader` in the Shader Editor and collapse the Shader
-Editor's left document list sidebar (and zoom out code if needed) so the full `ALBEDO = ...` line and
-3D cube are visible simultaneously (screenshot initial red cube + highlighted code); replace
+Steps: launch both on `demo_shader` and wait for the loading overlay to disappear and `ShaderRoot` /
+`ShaderBox` to populate; open `cube.gdshader` in the Shader Editor and collapse the Shader Editor's
+left document list sidebar (and zoom out code if needed) so the full `ALBEDO = ...` line and 3D cube
+are visible simultaneously (screenshot initial red cube + highlighted code); replace
 `vec3(0.85, 0.15, 0.15)` with `{P:shader_rgb}` WITHOUT pressing `Ctrl+S`; wait for live recompile,
 capture settled pre-save screenshot, and run pre-save `/cua/bin/inspect demo_shader/cube.gdshader`
 (confirming `EXACT_TO_SEED_SUB: True`); press `Ctrl+S` and run post-save
 `/cua/bin/inspect demo_shader/cube.gdshader`.
 '''
 levels = [
-  "Shader Editor fails to open `cube.gdshader`, OR BOTH the 3D cube fails to recolour to green at any point AND post-save `/cua/bin/inspect demo_shader/cube.gdshader` fails byte-exact `MATCH: SAME` with `EXACT_TO_SEED_SUB: False` and `SHADER_ALBEDO_SUB: ['{P:shader_rgb}']`.",
-  "Shader Editor opens `cube.gdshader` and at least one visible or persisted outcome succeeds (either the cube recolours to green OR post-save `/cua/bin/inspect demo_shader/cube.gdshader` matches target bytes), but any Level-2 check fails (for example: cube never recolours even though file saves, cube only recolours after `Ctrl+S`, any premature disk change caused pre-save `EXACT_TO_SEED_SUB: False`, post-save bytes fail exact `MATCH: SAME`, or syntax highlighting is missing or materially incorrect).",
-  "Both core predicates succeed — Unsaved Live preview (green cube while pre-save disk reports `EXACT_TO_SEED_SUB: True` and byte-exact `MATCH: SAME`) AND Save Persistence (`Ctrl+S` transitions disk to `EXACT_TO_SEED_SUB: False`, `SHADER_ALBEDO_SUB: ['{P:shader_rgb}']`, and byte-exact `MATCH: SAME`) — along with matching syntax highlighting.",
+  "Shader Editor fails to open `cube.gdshader`, OR BOTH the 3D cube fails to recolour to green at any point AND post-save `/cua/bin/inspect demo_shader/cube.gdshader` fails any of `EXACT_TO_SEED_SUB: False`, `EXACT_TO_TARGET_SUB: True`, or `SHADER_ALBEDO_SUB: ['{P:shader_rgb}']`.",
+  "Shader Editor opens `cube.gdshader` and at least one visible or persisted outcome succeeds (either the cube recolours to green OR post-save `/cua/bin/inspect demo_shader/cube.gdshader` passes `EXACT_TO_SEED_SUB: False`, `EXACT_TO_TARGET_SUB: True`, and `SHADER_ALBEDO_SUB: ['{P:shader_rgb}']`), but any Level-2 check fails (for example: cube never recolours even though file saves, cube only recolours after `Ctrl+S`, any premature disk change caused pre-save `EXACT_TO_SEED_SUB: False`, post-save `EXACT_TO_TARGET_SUB` is `False`, or syntax highlighting is missing or materially incorrect).",
+  "Both core predicates succeed — Unsaved Live preview (green cube while pre-save disk reports `EXACT_TO_SEED_SUB: True`) AND Save Persistence (`Ctrl+S` transitions disk to `EXACT_TO_SEED_SUB: False`, `EXACT_TO_TARGET_SUB: True`, and `SHADER_ALBEDO_SUB: ['{P:shader_rgb}']`) — along with matching syntax highlighting.",
 ]

@@ -17,16 +17,18 @@ This criterion evaluates two independent halves:
   `alt_scene.tscn`, and saving (`Ctrl+S`) adds `AltMain` as an instanced child scene under `Main`
   (rendering its blue `AltBanner` and `ALT-{P:title_text}` below `Title` in the 2D viewport), persists
   `SCENE_LOADABLE_SUB: True` and `AltMain:Instance(parent=.,instance=res://alt_scene.tscn)` in
-  `KEY_NODES_SUB`/`NODES_SUB` of `/cua/bin/inspect demo_2d/main.tscn` (judge by these semantic link
+  bounded `TARGET_NODES_SUB` of `/cua/bin/inspect demo_2d/main.tscn` (judge by these semantic link
   fields, NOT whole-file `MATCH`), and restores `AltMain` under `Main` after `/cua/bin/stop-all` and
   relaunching `demo_2d` (wait until `main.tscn` tab finishes restoring).
 - **Attach Script half:** selecting `Title`, triggering Attach Script (toolbar scroll-plus icon or
   right-click > `Attach Script...`), keeping the default `res://title.gd` path inheriting `Label`,
   creating the script, and saving (`Ctrl+S`) opens `title.gd` in the Script Editor showing
   `extends Label`, persists `SCENE_LOADABLE_SUB: True` and `script=res://title.gd` on `Title:Label`
-  (`parent=.`) in `KEY_NODES_SUB`/`NODES_SUB` of `/cua/bin/inspect demo_2d/main.tscn`, writes a valid
-  `extends Label` GDScript file verified via `/cua/bin/inspect demo_2d/title.gd`, and restores the
-  script icon on `Title` after reopening `demo_2d`.
+  (`parent=.`) in bounded `TARGET_NODES_SUB` of `/cua/bin/inspect demo_2d/main.tscn`, writes a
+  syntactically valid `extends Label` GDScript file verified via `/cua/bin/inspect demo_2d/title.gd`
+  reporting BOTH `SCRIPT_SYNTAX_OK_SUB: True` (real non-executing Godot `--check-only` syntax check on
+  the original `title.gd`) AND `SCRIPT_BASE_SUB: Label`, and restores the script icon on `Title` after
+  reopening `demo_2d`.
 
 Steps: launch both on `demo_2d` and wait for `main.tscn` to settle; switch to `2D`, select `Main`,
 press `Ctrl+Shift+A` (or click Instantiate Child Scene), select `alt_scene.tscn`, and confirm
@@ -39,6 +41,6 @@ all (`Ctrl+S` on scene and script); run standalone `/cua/bin/inspect demo_2d/mai
 '''
 levels = [
   "Neither complete half succeeds (both the Instance Scene half and the Attach Script half fail one or more of their required checks).",
-  "Exactly one complete half succeeds (either the complete Instance Scene half including 2D render, loadable `KEY_NODES_SUB`/`NODES_SUB` `AltMain:Instance(parent=.,instance=res://alt_scene.tscn)`, and reopen persistence, OR the complete Attach Script half including `Attach Script` dialog, `extends Label` in `demo_2d/title.gd`, loadable `script=res://title.gd` on `Title:Label` (`parent=.`), and reopen persistence), while the other half fails.",
-  "Both the complete Instance Scene half (`AltMain` instanced from `res://alt_scene.tscn` + reopened) and the complete Attach Script half (`res://title.gd` created/attached on `Title` + reopened) match the reference.",
+  "Exactly one complete half succeeds (either the complete Instance Scene half including 2D render, loadable `TARGET_NODES_SUB` `AltMain:Instance(parent=.,instance=res://alt_scene.tscn)`, and reopen persistence, OR the complete Attach Script half including `Attach Script` dialog, `SCRIPT_SYNTAX_OK_SUB: True` and `SCRIPT_BASE_SUB: Label` in `/cua/bin/inspect demo_2d/title.gd`, loadable `script=res://title.gd` on `Title:Label` (`parent=.`), and reopen persistence), while the other half fails.",
+  "Both the complete Instance Scene half (`AltMain` instanced from `res://alt_scene.tscn` + reopened) and the complete Attach Script half (`res://title.gd` created with `SCRIPT_SYNTAX_OK_SUB: True` and `SCRIPT_BASE_SUB: Label`, attached on `Title`, and reopened) match the reference.",
 ]

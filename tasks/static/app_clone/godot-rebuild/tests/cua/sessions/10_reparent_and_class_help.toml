@@ -16,22 +16,24 @@ This criterion evaluates two independent halves:
   Transform` checked on BOTH sides, and pressing `Ctrl+S` satisfies ALL of: (a) `{P:dup_name}` sits
   under `Box` in the Scene Tree while original `Title` remains under `Main`, (b) `{P:dup_name}` stays
   at the same global position as `Title` in the 2D viewport, and (c) `/cua/bin/inspect demo_2d/main.tscn`
-  reports `SCENE_LOADABLE_SUB: True` and `KEY_NODES_SUB`/`NODES_SUB` showing `{P:dup_name}:Label` with
-  `parent=Box`, exact loaded global position `gpos=(40,140)` (no `top_level=true` drift), exact
-  offsets `off=(0,100,200,130)`, exact loaded `eff_size=(200,30)` (no font-size inflation), and
-  `anchors=(0,0,0,0)` matching `NODES_REF` (judged by this loaded geometry predicate, NOT whole-file
-  `MATCH`).
-- **Class Help half:** pressing `F1`, searching `{P:help_class}`, and opening its documentation page
-  displays the `{P:help_class}` class reference with populated Description, Properties, and Methods
-  section bodies matching the reference.
+  reports `SCENE_LOADABLE_SUB: True` and bounded `TARGET_NODES_SUB` showing `{P:dup_name}:Label` with
+  `parent=Box`, exact (unrounded, zero-tolerance) loaded global position `gpos=(40,140)` (no
+  `top_level=true` drift), exact offsets `off=(0,100,200,130)`, exact post-layout settled
+  `eff_size=(200,30)` (measured after deferred layout settles, catching font-size inflation),
+  unscaled rendered bounds `scale=(1,1)` and `rsize=(200,30)`, and `anchors=(0,0,0,0)` matching
+  `TARGET_NODES_REF` (judged by this loaded geometry predicate, NOT whole-file `MATCH`).
+- **Class Help half:** pressing `F1`, searching `{P:help_class}`, waiting for the exact match and
+  clicking `Open` displays the `{P:help_class}` class reference with populated Description, Properties,
+  and Methods section bodies matching the reference.
 
 Steps: launch both on `demo_2d`; select `Title`; press `Ctrl+D`, rename duplicate to `{P:dup_name}`,
 right-click -> `Reparent...` -> select `Box` with `Keep Global Transform` checked (screenshot Scene
 Tree + 2D viewport); save (`Ctrl+S`); run `/cua/bin/inspect demo_2d/main.tscn`; press `F1`, search
-`{P:help_class}`, open its doc page (screenshot populated Description, Properties, and Methods bodies).
+`{P:help_class}`, click `Open` to view its doc page (screenshot populated Description, Properties,
+and Methods bodies).
 '''
 levels = [
-  "Neither half succeeds completely: Reparent half fails any part of its predicate (dialog, hierarchy, unchanged viewport global position, or loaded `KEY_NODES_SUB`/`NODES_SUB` `{P:dup_name}:Label` with `parent=Box`, `gpos=(40,140)`, `off=(0,100,200,130)`, `eff_size=(200,30)`, `anchors=(0,0,0,0)`, and `SCENE_LOADABLE_SUB: True`) AND Class Help half fails to display `{P:help_class}` with populated Description, Properties, and Methods.",
-  "Exactly one complete half succeeds (either the complete Reparent half including loaded global position, offsets, effective size, and zero anchors, OR the complete F1 Class Help half for `{P:help_class}`), while the other half fails.",
+  "Neither half succeeds completely: Reparent half fails any part of its predicate (dialog, hierarchy, unchanged viewport global position, or bounded `TARGET_NODES_SUB` `{P:dup_name}:Label` with `parent=Box`, exact `gpos=(40,140)`, `off=(0,100,200,130)`, settled `eff_size=(200,30)`, `scale=(1,1)`, `rsize=(200,30)`, `anchors=(0,0,0,0)`, and `SCENE_LOADABLE_SUB: True`) AND Class Help half fails to display `{P:help_class}` with populated Description, Properties, and Methods.",
+  "Exactly one complete half succeeds (either the complete Reparent half including exact post-layout global position, offsets, effective size, unscaled rendered bounds, and zero anchors, OR the complete F1 Class Help half for `{P:help_class}`), while the other half fails.",
   "Both the complete Reparent half and the complete F1 Class Help half for `{P:help_class}` match the reference.",
 ]

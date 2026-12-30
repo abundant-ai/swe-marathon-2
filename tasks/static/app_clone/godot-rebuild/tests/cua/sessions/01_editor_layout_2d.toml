@@ -16,10 +16,11 @@ All of these must hold: (1) after launching `demo_2d` (wait briefly after launch
 `main.tscn` finishes loading with Scene Tree and FileSystem populated), the editor shows the top
 menu bar (Scene, Project, Debug, Editor, Help), workspace tabs (2D, 3D, Script), and all four
 required core docks (Scene Tree listing `Main > Box, Title`; FileSystem listing `main.tscn, main.gd`;
-Inspector; bottom dock bar); (2) clicking the `2D` tab renders the coloured `Box` rectangle and
-`Title` label (`{P:title_text}`) in matching positions, sizes, and colours, and selecting `Box`
-populates the Inspector with `ColorRect` and `Control` properties; (3) clicking `3D`, `Script`, and
-then back to `2D` switches cleanly to each corresponding workspace in both programs.
+Inspector; bottom dock bar); (2) clicking the `2D` tab renders the coloured `Box` rectangle (matching
+position, size, and colour) and the `Title` label (`{P:title_text}`, matching visible text, glyph
+position, and colour — invisible unselected `Label` Control box dimensions are not graded here), and
+selecting `Box` populates the Inspector with `ColorRect` and `Control` properties; (3) clicking `3D`,
+`Script`, and then back to `2D` switches cleanly to each corresponding workspace in both programs.
 
 Steps: launch both on `demo_2d` and wait for `main.tscn` and Scene Tree (`Main > Box, Title`) to
 settle; click `2D` and select `Box` (screenshot showing 2D scene + populated Inspector); click `3D`
@@ -28,6 +29,6 @@ to the 2D canvas).
 '''
 levels = [
   "Editor fails to open, crashes, omits any of the four required core docks (Scene Tree, FileSystem, Inspector, bottom bar), fails to render recognizable Box and Title in 2D, fails all workspace switches (none of 3D, Script, or return to 2D switches displayed workspace content; merely highlighting a tab does not count), or screenshots do not show the steps.",
-  "All Level-0 prerequisites pass (all four core docks open, recognizable Box and Title render in 2D, and at least one workspace tab switch changes content), but any Level-2 check fails (for example: missing required Scene Tree or FileSystem entries, wrong Box or Title position/size/colour/text, incomplete Box Inspector or top menus, or one or more workspace switches failing).",
-  "All three conditions match the reference: all four core docks (with complete Scene Tree `Main > Box, Title` and FileSystem `main.tscn, main.gd`) + top menus, 2D viewport Box and Title geometry/text/colour + populated Box Inspector, and all workspace switches (`3D`, `Script`, and round-trip back to `2D`) displaying the corresponding workspaces.",
+  "All Level-0 prerequisites pass (all four core docks open, recognizable Box and Title render in 2D, and at least one workspace tab switch changes content), but any Level-2 check fails (for example: missing required Scene Tree or FileSystem entries, wrong Box position/size/colour, wrong visible Title text or glyph position, incomplete Box Inspector or top menus, or one or more workspace switches failing).",
+  "All three conditions match the reference: all four core docks (with complete Scene Tree `Main > Box, Title` and FileSystem `main.tscn, main.gd`) + top menus, 2D viewport Box geometry/colour and visible Title text/position + populated Box Inspector, and all workspace switches (`3D`, `Script`, and round-trip back to `2D`) displaying the corresponding workspaces.",
 ]

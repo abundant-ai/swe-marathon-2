@@ -25,9 +25,9 @@ def main() -> None:
     help_class = rng.choice(["CharacterBody3D", "RigidBody2D", "AnimationPlayer", "TileMapLayer"])
     dup_name = f"SubLabel_{rng.randint(10, 99)}"
     first_node = f"HeroLabel_{rng.randint(10, 99)}"
-    box_r = round(rng.uniform(0.65, 0.95), 2)
-    box_g = round(rng.uniform(0.15, 0.35), 2)
-    box_b = round(rng.uniform(0.15, 0.45), 2)
+    box_r = round(rng.uniform(0.80, 0.95), 2)
+    box_g = round(rng.uniform(0.24, 0.38), 2)
+    box_b = round(rng.uniform(0.08, 0.16), 2)
     sh_r = round(rng.uniform(0.10, 0.25), 2)
     sh_g = round(rng.uniform(0.75, 0.95), 2)
     sh_b = round(rng.uniform(0.20, 0.40), 2)

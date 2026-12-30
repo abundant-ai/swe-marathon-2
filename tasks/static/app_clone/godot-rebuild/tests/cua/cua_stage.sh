@@ -21,6 +21,7 @@ chown -R root:root /cua/openbox-sub && chmod 755 /cua/openbox-sub && chmod 644 /
 
 python3 -I "$here/make_projects.py" /cua/projects > "$UX/make_projects.log" 2>&1 \
   || { echo "[cua] failed to generate trial projects" >&2; exit 1; }
+install -m 600 /cua/projects/params.json /cua/priv/params.json
 mv /cua/projects/params.json "$UX/params.json"
 chmod -R a+rX /cua/projects
 
