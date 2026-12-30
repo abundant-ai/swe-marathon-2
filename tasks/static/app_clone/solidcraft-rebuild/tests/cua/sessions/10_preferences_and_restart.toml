@@ -1,0 +1,22 @@
+[cua]
+max_turns = 80
+
+[[criterion]]
+id = "render_workspace_and_preferences_persist"
+weight = 1.0
+type = "rubric"
+description = '''
+Opens `--sample`, opens Preferences (gear icon), toggles a visible UI setting (such as light/dark theme), restarts SolidCraft, and verifies the setting persists cleanly across restart.
+
+All of these must hold:
+(1) Clicking the Preferences gear icon opens the Preferences window on both sides showing General/Appearance/Units settings;
+(2) Switching the UI theme (e.g., Dark -> Light) visibly updates the application chrome on both sides;
+(3) Closing both apps cleanly via normal GUI quit (`/cua/bin/quit-all`, which triggers Ctrl+Q and waits for orderly exit before cleanup) and relaunching `--sample` preserves the selected theme on both sides.
+
+Steps: run `/cua/bin/run-submission --sample` and `/cua/bin/run-reference --sample`; open Preferences on both sides, switch theme to Light, take screenshot; run `/cua/bin/quit-all` to close both cleanly; relaunch both with `--sample`; take screenshot verifying theme persisted.
+'''
+levels = [
+  "No higher level applies: Preferences dialog fails to open, theme switch has no effect, or setting resets after restart.",
+  "Preferences opens and applies live, but fails to persist across restart or breaks viewport rendering.",
+  "All three conditions hold and are supported by before-and-after restart screenshots.",
+]

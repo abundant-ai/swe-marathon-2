@@ -1,0 +1,21 @@
+[cua]
+max_turns = 80
+
+[[criterion]]
+id = "main_window_and_sample_viewport"
+weight = 1.0
+type = "rubric"
+description = '''
+Opens SolidCraft with `--sample` showing the matching desktop layout, ribbon tabs, Browser tree, History timeline, ViewCube, and interactive 3D viewport.
+
+All of these must hold:
+(1) Both submission and reference open `--sample` showing the top menu bar (`File`, Undo/Redo, `Sample Plate` document tab), Workspace selector (`Design`), ribbon tabs (`Model`, `Surface`, `Assemble`, `Insert`, `Inspect`, `Annotate`, `Manage`, `View`, `Sheet Metal`, `Weldments`), Browser tree (`Sample Plate`, `Bodies -> Plate`, `Sketches`), bottom History timeline with feature icons and rollback bar, top-right ViewCube, and the shaded 3D sample plate with boss and mounting holes;
+(2) Clicking or dragging the 3D viewport (or clicking a face on the ViewCube) rotates/updates the 3D view interactively on both sides without crashing or blanking the canvas.
+
+Steps: run `/cua/bin/run-submission --sample` and `/cua/bin/run-reference --sample`; wait for both windows; take screenshot; on both sides drag inside the 3D viewport using `/cua/bin/drag` (or click a ViewCube axis) to rotate the camera; take screenshot.
+'''
+levels = [
+  "No higher level applies: app fails to open, crashes, shows a blank/broken 3D viewport, or omits core UI panels (ribbon, Browser, History).",
+  "App opens and renders the 3D sample plate, but major UI elements (ribbon tabs, Browser, History, ViewCube) or viewport interaction differ materially from the reference.",
+  "All conditions hold and are clearly supported by before-and-after screenshots.",
+]

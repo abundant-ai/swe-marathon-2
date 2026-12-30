@@ -1,0 +1,22 @@
+[cua]
+max_turns = 80
+
+[[criterion]]
+id = "step_export_and_reload_parity"
+weight = 1.0
+type = "rubric"
+description = '''
+Opens `part_param/design.sc`, exports it to STEP (`part_param/exported.step`) from the desktop app, and verifies exact B-rep geometric parity.
+
+All of these must hold:
+(1) Opening `part_param/design.sc` renders the parametric plate with hole on both sides;
+(2) Exporting STEP (`File -> Export` or Command Search `file.export {"path": "..."}`) writes `part_param/exported.step` on both sides without error;
+(3) `/cua/bin/inspect part_param/exported.step` reports `MATCH: SAME` (matching evaluated B-rep volume, surface area, body count, and bounding box against the reference STEP).
+
+Steps: run `/cua/bin/run-submission part_param/design.sc` and `/cua/bin/run-reference part_param/design.sc`; export STEP to `/cua/sub/part_param/exported.step` (submission) and `/cua/ref/part_param/exported.step` (reference); take screenshot; run `/cua/bin/inspect part_param/exported.step`.
+'''
+levels = [
+  "No higher level applies: STEP export fails or `/cua/bin/inspect` shows missing/invalid/mismatched STEP geometry.",
+  "STEP file is written, but volume, surface area, or bounding box differs materially from reference.",
+  "All three conditions hold and are supported by screenshots and `/cua/bin/inspect part_param/exported.step`.",
+]

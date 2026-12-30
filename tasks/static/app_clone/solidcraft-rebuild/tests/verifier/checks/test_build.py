@@ -1,0 +1,174 @@
+"""Build check: screens submitted source, runs compile.sh offline as uid 10001, screens binaries."""
+from __future__ import annotations
+
+import os
+import shutil
+import stat
+import subprocess
+import threading
+from pathlib import Path
+
+from ..contracts import CheckResult, VerificationContext
+from ..harness import NETNS, clean_world_tmp, kill_user, netns_works
+from ..source import (
+    Uninspectable,
+    check_binaries,
+    elf_files,
+    is_reference,
+    prepare_source,
+    scan_built_tree,
+)
+
+PROGRAMS = ("bin/solidcraft", "bin/solidcraft-cli")
+MAX_BUILD_LOG = 16 * 1024 * 1024
+
+
+def real_file(app: Path, p: Path, executable: bool) -> bool:
+    """Resolve p (links allowed) to a regular file inside app."""
+    try:
+        t = p.resolve(strict=True)
+    except (FileNotFoundError, RuntimeError, OSError):
+        return False
+    return (
+        t.is_relative_to(app.resolve())
+        and stat.S_ISREG(t.lstat().st_mode)
+        and (not executable or os.access(t, os.X_OK))
+    )
+
+
+def test_build(context: VerificationContext) -> CheckResult:
+    """Screen submitted source, run compile.sh offline as uid 10001, and verify required executables."""
+    ok, why = _build(context)
+    kill_user(context.uid)
+    return CheckResult("build", "passed" if ok else "failed", why)
+
+
+def _has_populated_bin(app: Path) -> bool:
+    bin_path = app / "bin"
+    if bin_path.is_symlink() or bin_path.is_file():
+        return True
+    if not bin_path.is_dir():
+        return False
+    return any(p.is_symlink() or not p.is_dir() for p in bin_path.rglob("*"))
+
+
+def _build(context: VerificationContext) -> tuple[bool, str]:
+    app, uid = context.app, context.uid
+    if not real_file(app, app / "compile.sh", False):
+        return False, "compile.sh missing or invalid"
+    ref = is_reference(app)
+    bin_path = app / "bin"
+    has_prebuilt_bin = _has_populated_bin(app)
+    if bin_path.is_symlink() or bin_path.is_file():
+        bin_path.unlink()
+    elif bin_path.is_dir():
+        shutil.rmtree(bin_path)
+    rejection, deleted = prepare_source(app)
+    if not ref and (has_prebuilt_bin or deleted > 0):
+        return False, f"submission contains prebuilt artifacts (populated_bin={has_prebuilt_bin}, native_files={deleted})"
+    if rejection:
+        return False, rejection
+    subprocess.run(["chown", "-R", f"{uid}:{uid}", str(app)], check=True)
+    home = Path("/tmp/build-home")
+    shutil.rmtree(home, ignore_errors=True)
+    home.mkdir()
+    os.chown(home, uid, uid)
+    env = {
+        "PATH": "/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin",
+        "HOME": str(home),
+        "TMPDIR": str(home),
+        "LC_ALL": "C.UTF-8",
+        "LANG": "C.UTF-8",
+        "RUSTUP_HOME": "/usr/local/rustup",
+        "RUSTUP_TOOLCHAIN": "1.100.1",
+        "CARGO_INCREMENTAL": "0",
+    }
+    gold_cargo = Path("/opt/gold-cargo")
+    granted_cargo = False
+    if ref and gold_cargo.is_dir():
+        subprocess.run(["chown", "-R", f"{uid}:{uid}", str(gold_cargo)], check=True)
+        granted_cargo = True
+        env["CARGO_HOME"] = str(gold_cargo)
+    try:
+        with open(context.output / "build.log", "wb") as log:
+            try:
+                proc = subprocess.Popen(
+                    [*(NETNS if netns_works(uid) else []), "bash", "compile.sh"],
+                    cwd=app,
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    user=uid,
+                    group=uid,
+                    extra_groups=[],
+                )
+                written = 0
+                truncated = False
+                timed_out = [False]
+
+                def _kill_timeout() -> None:
+                    timed_out[0] = True
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+
+                timer = threading.Timer(context.build_timeout, _kill_timeout)
+                timer.start()
+                assert proc.stdout is not None
+                try:
+                    while True:
+                        chunk = proc.stdout.read(65536)
+                        if not chunk:
+                            break
+                        if written < MAX_BUILD_LOG:
+                            take = chunk[: MAX_BUILD_LOG - written]
+                            log.write(take)
+                            written += len(take)
+                        elif not truncated:
+                            log.write(b"\n[build.log truncated at 16 MiB]\n")
+                            truncated = True
+                    rc = proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+                    timed_out[0] = True
+                    rc = -1
+                finally:
+                    timer.cancel()
+                if timed_out[0]:
+                    ok, why = False, "compile.sh timed out"
+                else:
+                    ok, why = rc == 0, f"compile.sh exit {rc}"
+            except OSError as e:
+                ok, why = False, f"compile.sh launch error: {e}"
+    finally:
+        kill_user(uid)
+        if granted_cargo:
+            subprocess.run(["chown", "-R", "root:root", str(gold_cargo)], check=False)
+    tmp_bad = None if ref else scan_built_tree(home, exempt_reference=False)
+    shutil.rmtree(home, ignore_errors=True)
+    clean_world_tmp()
+    subprocess.run(["chown", "-R", "root:root", str(app)], check=True)
+    subprocess.run(["chmod", "-R", "u-s,g-s,go-w,a+rX", str(app)], check=True)
+    if ok and tmp_bad:
+        ok, why = False, tmp_bad
+    if ok:
+        for prog in PROGRAMS:
+            p = app / prog
+            if p.is_symlink() and not real_file(app, p, False):
+                ok, why = False, f"{prog} links outside {app} or to nothing"
+                break
+            if not real_file(app, p, True):
+                ok, why = False, f"compile.sh did not build executable {prog}"
+                break
+    if ok:
+        try:
+            bad = scan_built_tree(app) or check_binaries(app, elf_files(app))
+        except Uninspectable as e:
+            bad = f"uninspectable binary: {e}"
+        if bad:
+            ok, why = False, bad
+    if ok:
+        why += f"; built {', '.join(PROGRAMS)}"
+    return ok, why

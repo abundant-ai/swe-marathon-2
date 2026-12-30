@@ -1,0 +1,22 @@
+[cua]
+max_turns = 80
+
+[[criterion]]
+id = "assembly_browser_visibility_toggle"
+weight = 1.0
+type = "rubric"
+description = '''
+Opens two-component assembly `part_assembly/design.sc` (`BaseHousing` and `TopCover`), toggles visibility of `TopCover` in the Browser tree, and restores it.
+
+All of these must hold:
+(1) Both submission and reference open `part_assembly/design.sc` showing both `BaseHousing` and `TopCover` stacked in the 3D viewport and listed in the Browser tree;
+(2) Clicking the visibility eye icon next to `TopCover` (or hiding it via Browser) visibly hides `TopCover` while keeping `BaseHousing` rendered;
+(3) Toggling visibility back on restores `TopCover` cleanly in the 3D viewport.
+
+Steps: run `/cua/bin/run-submission part_assembly/design.sc` and `/cua/bin/run-reference part_assembly/design.sc`; take screenshot; hide `TopCover` in Browser on both sides, take screenshot; restore `TopCover` visibility on both sides, take screenshot.
+'''
+levels = [
+  "No higher level applies: assembly fails to open, components missing in Browser, or visibility toggle has no visual effect.",
+  "Assembly loads, but Browser hierarchy or visibility toggle behavior differs materially from reference.",
+  "All three conditions hold and are supported by screenshots.",
+]

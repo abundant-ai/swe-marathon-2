@@ -1,0 +1,22 @@
+[cua]
+max_turns = 80
+
+[[criterion]]
+id = "command_search_create_box_and_save"
+weight = 1.0
+type = "rubric"
+description = '''
+Uses the Command Search palette (`S`) in `part_blank/design.sc` to create a solid box of dimensions `length={box_len}`, `width={box_wid}`, `height={box_ht}` and saves the design.
+
+All of these must hold:
+(1) Pressing `s` in both submission and reference opens the Command Search popup;
+(2) Entering `solid.box {"length": {box_len}, "width": {box_wid}, "height": {box_ht}}` and confirming creates a visible 3D shaded box in the viewport and adds a body/feature in the Browser and History timeline;
+(3) Saving (`Ctrl+S`) and running `/cua/bin/inspect part_blank/design.sc` shows `MATCH: SAME` with matching box volume and bounding box.
+
+Steps: run `/cua/bin/run-submission part_blank/design.sc` and `/cua/bin/run-reference part_blank/design.sc`; on both sides focus the window, press `s`, type `solid.box {"length": {box_len}, "width": {box_wid}, "height": {box_ht}}`, press Return, take screenshot, press `Ctrl+s`, wait 1s; run `/cua/bin/inspect part_blank/design.sc`.
+'''
+levels = [
+  "No higher level applies: Command Search fails to open or execute `solid.box`, geometry does not appear, or `/cua/bin/inspect` shows missing/mismatched saved geometry.",
+  "Command Search works visually, but saved `.sc` geometry fails to match the reference volume/bbox in `/cua/bin/inspect` or lacks Browser/History updates.",
+  "All three conditions hold and are supported by screenshots and `/cua/bin/inspect part_blank/design.sc`.",
+]

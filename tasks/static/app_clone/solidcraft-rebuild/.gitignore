@@ -1,0 +1,5 @@
+# Throwaway Oddish tasks, pulls, source tarballs, and local experiments
+experiment/
+**/__pycache__/
+solution/*.tar.xz
+solution/.reference-key

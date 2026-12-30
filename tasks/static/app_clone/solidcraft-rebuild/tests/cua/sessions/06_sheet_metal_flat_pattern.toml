@@ -1,0 +1,22 @@
+[cua]
+max_turns = 80
+
+[[criterion]]
+id = "sheet_metal_tab_and_flat_pattern"
+weight = 1.0
+type = "rubric"
+description = '''
+Opens `part_sheet/design.sc`, switches to the `Sheet Metal` ribbon tab, and exports a flat-pattern DXF via command/UI.
+
+All of these must hold:
+(1) Clicking the `Sheet Metal` ribbon tab displays the sheet-metal tools (`Flange`, `Hem`, `Flat Pattern`, etc.) matching the reference;
+(2) Exporting the flat pattern (`sheet.export_dxf {"path": "/cua/sub/part_sheet/flat.dxf"}` on submission and `/cua/ref/part_sheet/flat.dxf` on reference via Command Search `S` or ribbon) writes a valid DXF file;
+(3) `/cua/bin/inspect part_sheet/flat.dxf` shows `MATCH: SAME` (or equivalent valid DXF flat-pattern entities matching the reference).
+
+Steps: run `/cua/bin/run-submission part_sheet/design.sc` and `/cua/bin/run-reference part_sheet/design.sc`; click `Sheet Metal` ribbon tab on both sides; take screenshot; export flat DXF to `part_sheet/flat.dxf` on both sides; run `/cua/bin/inspect part_sheet/flat.dxf`.
+'''
+levels = [
+  "No higher level applies: Sheet Metal tab missing, part fails to load, or flat-pattern DXF export fails.",
+  "Sheet Metal UI displays, but exported flat-pattern DXF is missing entities or differs materially from reference.",
+  "All three conditions hold and are supported by screenshots and `/cua/bin/inspect part_sheet/flat.dxf`.",
+]

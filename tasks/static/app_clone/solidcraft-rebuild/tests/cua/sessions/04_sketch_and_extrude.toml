@@ -1,0 +1,22 @@
+[cua]
+max_turns = 80
+
+[[criterion]]
+id = "sketch_creation_and_extrude"
+weight = 1.0
+type = "rubric"
+description = '''
+Creates a 2D sketch on XY in `part_blank/design.sc`, draws a closed profile, extrudes it into a solid body, and saves.
+
+All of these must hold:
+(1) Clicking `New Sketch` (or starting a sketch on XY) enters sketch mode with sketch tools visible on the ribbon;
+(2) Drawing a closed rectangle/circle, finishing the sketch, and running `Extrude` produces a valid shaded 3D solid body visible in the viewport and listed in the Browser;
+(3) Saving (`Ctrl+S`) and running `/cua/bin/inspect part_blank/design.sc` shows a valid `.sc` design with at least 1 solid body of positive volume (`volume_mm3 > 0`).
+
+Steps: run `/cua/bin/run-submission part_blank/design.sc` and `/cua/bin/run-reference part_blank/design.sc`; on both sides start a sketch on XY, draw a closed rectangle, finish sketch, extrude into a 3D solid, take screenshot, press `Ctrl+s`; run `/cua/bin/inspect part_blank/design.sc`.
+'''
+levels = [
+  "No higher level applies: sketch mode or extrude fails, crashes, or produces no valid saved solid body.",
+  "Sketch and extrude partially work visually, but saved `.sc` fails evaluation or UI workflow diverges substantially from reference.",
+  "All three conditions hold and are supported by screenshots and `/cua/bin/inspect part_blank/design.sc`.",
+]

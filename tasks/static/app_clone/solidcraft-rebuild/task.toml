@@ -1,0 +1,46 @@
+schema_version = "1.4"
+artifacts = ["/app/rebuild"]
+
+[task]
+name = "abundant/swe-m2-software-engineering-solidcraft-rebuild"
+description = "Rebuild SolidCraft 0.77.0 (solidcraft desktop GUI + solidcraft-cli) clean-room from observable behavior: parametric 2D/3D constrained sketches, exact B-rep/NURBS solid and surface kernel, fillets/chamfers/shells/sweeps/lofts/holes/threads, sheet metal, plastic features, SubD forms, weldments/frames, assemblies/joints/motion/contact, inspection/PMI, 2D engineering drawings (PDF/SVG/DXF/PNG), STEP/IGES/STL/OBJ/3MF/glTF/OpenUSD/URDF/FreeCAD/Rhino/.sc interchange, CPU/GPU viewport snapshots and studio path-traced rendering, full 1,271-command registry, MCP stdio/bridged/HTTP server with TypeScript code-mode, WASM plugin host, unmodified Python SDK compatibility, and the interactive desktop GUI; graded live against stock gold across deterministic multi-domain families and side-by-side CUA GUI sessions."
+authors = [{ name = "Adnan El Assadi", email = "adnanelassadi@cmail.carleton.ca" }]
+
+[metadata]
+category = "software-engineering"
+reward_type = "continuous"
+
+[agent]
+timeout_sec = 43200
+user = "dev"
+
+[environment]
+network_mode = "no-network"
+build_timeout_sec = 7200
+cpus = 16
+memory_mb = 32768
+storage_mb = 102400
+gpus = 0
+workdir = "/app/rebuild"
+
+[verifier]
+environment_mode = "separate"
+# The computer-use rubric stage calls the model API; nothing else is reachable.
+network_mode = "allowlist"
+allowed_hosts = ["api.anthropic.com"]
+timeout_sec = 32400
+user = "root"
+
+[verifier.environment]
+network_mode = "allowlist"
+allowed_hosts = ["api.anthropic.com"]
+build_timeout_sec = 7200
+cpus = 16
+memory_mb = 32768
+storage_mb = 102400
+gpus = 0
+workdir = "/app"
+
+[verifier.env]
+# Oddish resolves this from platform credentials at launch; read by the CUA stage only.
+SOLIDCRAFT_CUA_API_KEY = "${ANTHROPIC_API_KEY}"
