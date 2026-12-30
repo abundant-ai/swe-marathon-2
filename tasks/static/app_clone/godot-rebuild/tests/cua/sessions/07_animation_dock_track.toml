@@ -21,29 +21,34 @@ setting the timeline cursor to `0.5` moves `Mover` approximately to the referenc
 relative to fixed 2D viewport axes without panning or zooming; (3) **Authoring & Length persistence
 predicate:** changing the animation length spinbox to `2.0` and pressing `Enter` (`Return`) to commit
 it (confirming the timeline end marker moves to `2.0`), setting the timeline cursor spinbox to `1.5`
-and pressing `Enter`, selecting `Mover`, setting `Layout > Transform > Position.x` to `200` (distinct
-from `0.0` start `40` and `1.0` end `280`), and clicking the Inspector key icon next to `Position`
-(use the Inspector key icon — NOT right-click `Insert Key` on the track, because the track context
-menu inserts at the mouse-click coordinate rather than the exact `1.5` cursor), then pressing `Ctrl+S`
-persists a loadable scene (`SCENE_LOADABLE_SUB: True`) where `/cua/bin/inspect demo_anim/anim_scene.tscn`
-reports `ANIM_TARGET_LEN_EXACT_2_SUB: True` (exact float32 length `2` on `AnimRoot/AnimPlayer/{P:anim_name}`,
-zero tolerance, independent of `RESET`) AND `ANIM_TARGET_KEY_1_5_SUB: True` (proving `Mover:position`
-`type=value` has exact saved times `[0,1,1.5]` and a distinct key value at `1.5`), and scrubbing to
-`1.0` then `1.5` after saving visibly moves `Mover` to the authored pose at `1.5`. (Verify reference
-also achieved `ANIM_TARGET_LEN_EXACT_2_REF: True` and `ANIM_TARGET_KEY_1_5_REF: True`; retry reference
-commit if needed rather than downgrading a correct submission.)
+and pressing `Enter`, selecting `Mover`, setting `Layout > Transform > Position.x` to `200` (`Enter`,
+so `Mover` sits at `(200, 60)`), and clicking the Inspector key icon next to `Position` (use the
+Inspector key icon — NOT right-click `Insert Key` on the track, because the track context menu inserts
+at the mouse-click coordinate rather than exact `1.5`); pre-save `/cua/bin/inspect demo_anim/anim_scene.tscn`
+AFTER inserting the key and BEFORE `Ctrl+S` MUST report `EXACT_TO_SEED_SUB: True` (proving key insertion
+did NOT eagerly overwrite disk); then pressing `Ctrl+S` transitions post-save
+`/cua/bin/inspect demo_anim/anim_scene.tscn` to `SCENE_LOADABLE_SUB: True`, `EXACT_TO_SEED_SUB: False`,
+`ANIM_TARGET_LEN_EXACT_2_SUB: True` (exact double length `2.0` on `AnimRoot/AnimPlayer/{P:anim_name}`,
+zero tolerance, independent of `RESET`), AND `ANIM_TARGET_KEY_1_5_SUB: True` (proving `Mover:position`
+is enabled, resolves to `Mover`, has `type=value`, exact times `[0,1,1.5]`, and exact values
+`[(40,60),(280,60),(200,60)]`), and scrubbing to `1.0` then `1.5` after saving visibly moves `Mover`
+to the authored `(200, 60)` pose. (Verify reference also achieved `ANIM_TARGET_LEN_EXACT_2_REF: True`
+and `ANIM_TARGET_KEY_1_5_REF: True`; retry reference commit if needed rather than downgrading a correct
+submission.)
 
 Steps: launch both on `demo_anim` and wait for `anim_scene.tscn` to settle; switch both to `2D` and
 select `AnimPlayer` (screenshot Animation dock with `{P:anim_name}` and `0.0`/`1.0` keys, plus initial
 `0.0` pose with viewport origin visible); set timeline cursor to `0.5` without panning/zooming
 (screenshot `Mover` at midpoint pose); change animation length spinbox to `2.0` and press `Enter`
 (`Return`) to commit; set cursor spinbox to `1.5` and press `Enter`; select `Mover`, set Inspector
-`Position.x` to `200` (`Enter`), and click the key icon next to `Position` (screenshot 3 keys on
-`Mover:position`); press `Ctrl+S` and run `/cua/bin/inspect demo_anim/anim_scene.tscn`; scrub cursor
-to `1.0` then `1.5` (screenshot confirming altered pose at `1.5`).
+`Position.x` to `200` (`Enter`), and click the key icon next to `Position` WITHOUT saving yet
+(screenshot 3 keys on `Mover:position`) and run pre-save `/cua/bin/inspect demo_anim/anim_scene.tscn`
+(confirming `EXACT_TO_SEED_SUB: True`); press `Ctrl+S` and run post-save
+`/cua/bin/inspect demo_anim/anim_scene.tscn`; scrub cursor to `1.0` then `1.5` (screenshot confirming
+altered pose at `1.5`).
 '''
 levels = [
   "The Dock predicate fails (Animation dock fails to open, `{P:anim_name}` is missing, or `Mover:position` lacks keyframes at `0.0` and `1.0`), OR BOTH the Scrub predicate (reaching approximately the reference midpoint pose at `0.5` without pan/zoom) AND exact length `2` persistence on `AnimRoot/AnimPlayer/{P:anim_name}` (`SCENE_LOADABLE_SUB: True` and `ANIM_TARGET_LEN_EXACT_2_SUB: True`) fail.",
-  "The Dock predicate holds completely AND at least one downstream check succeeds (Scrub to midpoint pose at `0.5`, OR loadable `ANIM_TARGET_LEN_EXACT_2_SUB: True`), but any Level-2 check fails (for example: scrubbing jumps to the wrong pose or pans, exact length `2` fails to persist, `ANIM_TARGET_KEY_1_5_SUB` is `False` due to wrong track/time/unchanged value, OR post-save scrub to `1.5` fails to show the authored pose).",
-  "All checks match the reference: complete Dock predicate (`{P:anim_name}` + `Mover:position` keys at `0.0` and `1.0`), Scrub predicate reaching approximately the reference midpoint pose at `0.5` without pan/zoom, loadable persistence (`SCENE_LOADABLE_SUB: True`) with `ANIM_TARGET_LEN_EXACT_2_SUB: True` and `ANIM_TARGET_KEY_1_5_SUB: True` on `AnimRoot/AnimPlayer/{P:anim_name}` in `/cua/bin/inspect demo_anim/anim_scene.tscn`, AND post-save scrub confirming the altered pose at `1.5`.",
+  "The Dock predicate holds completely AND at least one downstream check succeeds (Scrub to midpoint pose at `0.5`, OR loadable `ANIM_TARGET_LEN_EXACT_2_SUB: True`), but any Level-2 check fails (for example: scrubbing jumps to the wrong pose or pans, pre-save `EXACT_TO_SEED_SUB` was `False` due to eager write before `Ctrl+S`, exact length `2` fails to persist, `ANIM_TARGET_KEY_1_5_SUB` is `False` due to disabled/wrong track, wrong time, or wrong value, OR post-save scrub to `1.5` fails to show the authored pose).",
+  "All checks match the reference: complete Dock predicate (`{P:anim_name}` + `Mover:position` keys at `0.0` and `1.0`), Scrub predicate reaching approximately the reference midpoint pose at `0.5` without pan/zoom, pre-save `EXACT_TO_SEED_SUB: True`, post-save loadable persistence (`SCENE_LOADABLE_SUB: True`, `EXACT_TO_SEED_SUB: False`, `ANIM_TARGET_LEN_EXACT_2_SUB: True`, and `ANIM_TARGET_KEY_1_5_SUB: True`) on `AnimRoot/AnimPlayer/{P:anim_name}`, AND post-save scrub confirming the altered pose at `1.5`.",
 ]

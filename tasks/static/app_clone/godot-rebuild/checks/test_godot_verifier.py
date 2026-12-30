@@ -981,8 +981,8 @@ def test_cua_inspect_uid_resolution_anim_length_bus_and_binary_rejection(monkeyp
     monkeypatch.setattr(sys, "argv", ["inspect", "demo_empty/default_bus_layout.tres"])
     assert mod.main() == 0
     out4 = capsys.readouterr().out
-    assert "BUS_LAYOUT_REF: 1:FX_42[eff0:AudioEffectReverb(enabled=true)]" in out4
-    assert "BUS_LAYOUT_SUB: 1:FX_42[eff0:UNRESOLVED(Missing_99)(enabled=true)]" in out4
+    assert "BUS_LAYOUT_REF: 1:FX_42(bypass=false)[eff0:AudioEffectReverb(enabled=true)]" in out4
+    assert "BUS_LAYOUT_SUB: 1:FX_42(bypass=false)[eff0:UNRESOLVED(Missing_99)(enabled=true)]" in out4
 
     # 7. .gdshader byte-exact check + SHADER_ALBEDO summary, and .tscn 0-tolerance node offsets
     (ref_root / "demo_empty/c.gdshader").write_text("shader_type spatial;\nvoid fragment() {\n\tALBEDO = vec3(0.20, 0.80, 0.30);\n}\n")
@@ -1190,7 +1190,7 @@ def test_round5_subresource_order_x11_alphabet_and_inspect_regressions(
     )
     mod.main()
     o = capsys.readouterr().out
-    assert "BUS_LAYOUT_SUB: 1:FX_28[eff0:AudioEffectReverb(enabled=true)]" in o and "BUS_LAYOUT_MATCH: True" in o
+    assert "BUS_LAYOUT_SUB: 1:FX_28(bypass=false)[eff0:AudioEffectReverb(enabled=true)]" in o and "BUS_LAYOUT_MATCH: True" in o
 
     # 3c. project.godot inline comments, overrides, &"res://...", non-string override, unloadable scene
     (ref_root / "p/first_scene.tscn").write_text('[gd_scene format=3]\n[node name="Node2D" type="Node2D"]\n')
@@ -1518,3 +1518,130 @@ def test_round7_inspect_precision_targets_overrides_anim_and_gd_base(
     o = capsys.readouterr().out
     assert "MAIN_SCENE_RESOLVED_SUB: res://main.tscn" in o
     assert "OVERRIDE_CFG_REF: False" in o and "OVERRIDE_CFG_SUB: True" in o
+
+
+def test_round8_aud_header_attrs_xml_and_inspect_exact_paths(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import importlib.util
+    import json
+
+    # 1. AUD-TSCN-HEADER-ATTRIBUTE-ORDER: order-independent attrs match, duplicate attr fails
+    t1 = '[gd_scene format=3]\n[sub_resource type="BoxMesh" id="B1"]\nsize = Vector3(1, 1, 1)\n[node name="M" type="MeshInstance3D"]\nmesh = SubResource("B1")\n'
+    t2 = '[gd_scene format=3]\n[sub_resource id="B1" type="BoxMesh"]\nsize = Vector3(1, 1, 1)\n[node type="MeshInstance3D" name="M"]\nmesh = SubResource("B1")\n'
+    t_dup = '[gd_scene format=3]\n[sub_resource id="B1" id="B1" type="BoxMesh"]\nsize = Vector3(1, 1, 1)\n[node name="M" type="MeshInstance3D"]\nmesh = SubResource("B1")\n'
+    assert compare.compare_text(t1, t2, tscn=True)
+    assert not compare.compare_text(t1, t_dup, tscn=True)
+
+    # 2. compare_xml structural equality (attribute order & indentation invariant, content sensitive)
+    x1 = tmp_path / "a.xml"
+    x2 = tmp_path / "b.xml"
+    x3 = tmp_path / "c.xml"
+    x1.write_text('<class name="Node" inherits="Object"><methods><method name="add_child"/></methods></class>\n')
+    x2.write_text('<class inherits="Object" name="Node">\n  <methods>\n    <method name="add_child" />\n  </methods>\n</class>\n')
+    x3.write_text('<class name="Node" inherits="Object"><methods/></class>\n')
+    assert compare.compare_file(x1, x2)
+    assert not compare.compare_file(x1, x3)
+
+    # 3. inspect.py Round-8 upgrades
+    spec = importlib.util.spec_from_file_location("cua_inspect_r8", TASK / "tests/cua/inspect.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    # 3a. Inner class extends Label must NOT be reported as outer script base
+    assert mod._extract_gd_base("class Inner:\n\textends Label\n") == "RefCounted"
+    assert mod._extract_gd_base("extends Label\nclass Inner:\n\textends Node\n") == "Label"
+
+    # 3b. Animation exact double 2.0, enabled check, and exact (200,60) at 1.5
+    good_ap = {
+        "AnimRoot/AnimPlayer": {
+            "slide_65": {
+                "len": 2.0,
+                "tracks": [
+                    {
+                        "path": "Mover:position",
+                        "type": 0,
+                        "enabled": True,
+                        "resolves": True,
+                        "times": [0.0, 1.0, 1.5],
+                        "vals": [[40.0, 60.0], [280.0, 60.0], [200.0, 60.0]],
+                    }
+                ],
+            }
+        }
+    }
+    assert mod._evaluate_anim_target(good_ap, "slide_65")[1:] == (True, True)
+    narrow_ap = {
+        "AnimRoot/AnimPlayer": {
+            "slide_65": {"len": 2.00000001, "tracks": good_ap["AnimRoot/AnimPlayer"]["slide_65"]["tracks"]}
+        }
+    }
+    assert not mod._evaluate_anim_target(narrow_ap, "slide_65")[1]
+    dis_tr = dict(good_ap["AnimRoot/AnimPlayer"]["slide_65"]["tracks"][0], enabled=False)
+    assert not mod._evaluate_anim_target({"AnimRoot/AnimPlayer": {"slide_65": {"len": 2.0, "tracks": [dis_tr]}}}, "slide_65")[2]
+    bad_val_tr = dict(good_ap["AnimRoot/AnimPlayer"]["slide_65"]["tracks"][0], vals=[[40.0, 60.0], [280.0, 60.0], [201.0, 60.0]])
+    assert not mod._evaluate_anim_target({"AnimRoot/AnimPlayer": {"slide_65": {"len": 2.0, "tracks": [bad_val_tr]}}}, "slide_65")[2]
+
+    # 3c. Exact-path TARGET_NODES immune to 8 nested same-named decoys + CONNECTIONS_SUB
+    ref_root, sub_root, seed_root = tmp_path / "ref", tmp_path / "sub", tmp_path / "seed"
+    for r in (ref_root, sub_root, seed_root):
+        (r / "demo_2d").mkdir(parents=True)
+    params_path = tmp_path / "params.json"
+    params_path.write_text(json.dumps({"bus_name": "FX_53", "added_node": "Tag_12", "dup_name": "Sub_34"}))
+    monkeypatch.setattr(mod, "REF_ROOT", ref_root)
+    monkeypatch.setattr(mod, "SUB_ROOT", sub_root)
+    monkeypatch.setattr(mod, "SEED_ROOT", seed_root)
+    monkeypatch.setattr(mod, "PARAMS_PATHS", (params_path,))
+    monkeypatch.setattr(mod, "GOLD_BIN", tmp_path / "missing_godot")
+
+    nested_decoys = "".join(
+        f'[node name="Branch{i}" type="Node2D" parent="."]\n[node name="Title" type="Label" parent="Branch{i}"]\n'
+        for i in range(8)
+    )
+    scene_txt = (
+        '[gd_scene format=3]\n'
+        '[ext_resource type="Script" path="res://title.gd" id="1"]\n'
+        '[ext_resource type="PackedScene" path="res://alt_scene.tscn" id="2"]\n'
+        '[node name="Main" type="Node2D"]\n'
+        + nested_decoys
+        + '[node name="Box" type="ColorRect" parent="."]\n'
+        '[node name="Title" type="Label" parent="."]\nscript = ExtResource("1")\n'
+        '[node name="AltMain" parent="." instance=ExtResource("2")]\n'
+        '[connection signal="mouse_entered" from="Box" to="." method="_on_box_mouse_entered"]\n'
+    )
+    (ref_root / "demo_2d/main.tscn").write_text(scene_txt)
+    (sub_root / "demo_2d/main.tscn").write_text(scene_txt)
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_2d/main.tscn"])
+    mod.main()
+    o = capsys.readouterr().out
+    tgt_line = next(ln for ln in o.splitlines() if ln.startswith("TARGET_NODES_SUB:"))
+    assert "Title:Label(parent=.,script=res://title.gd)" in tgt_line
+    assert "AltMain:Instance(parent=.,instance=res://alt_scene.tscn)" in tgt_line
+    assert "CONNECTIONS_SUB: ['Box.mouse_entered->.:_on_box_mouse_entered']" in o
+
+    # 3d. AudioBusLayout bypass_fx caught & BUS_TARGET_OK_SUB printed before BUS_LAYOUT_SUB
+    bus_ok = (
+        '[gd_resource type="AudioBusLayout" format=3]\n[sub_resource type="AudioEffectReverb" id="R1"]\n'
+        '[resource]\nbus/1/name = &"FX_53"\nbus/1/bypass_fx = false\nbus/1/effect/0/effect = SubResource("R1")\nbus/1/effect/0/enabled = true\n'
+    )
+    bus_byp = bus_ok.replace("bypass_fx = false", "bypass_fx = true")
+    (ref_root / "demo_2d/default_bus_layout.tres").write_text(bus_ok)
+    (sub_root / "demo_2d/default_bus_layout.tres").write_text(bus_byp)
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_2d/default_bus_layout.tres"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "BUS_TARGET_OK_REF: True" in o and "BUS_TARGET_OK_SUB: False" in o
+    assert o.index("BUS_TARGET_OK_SUB:") < o.index("BUS_LAYOUT_SUB:")
+
+    # 3e. config_version=999 & feature override config/name.linux flagged
+    (ref_root / "demo_2d/project.godot").write_text('config_version=5\n[application]\nconfig/name="Arena_34"\nrun/main_scene="res://main.tscn"\n')
+    (sub_root / "demo_2d/project.godot").write_text('config_version=999\n[application]\nconfig/name="Arena_34"\nrun/main_scene="res://main.tscn"\n')
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_2d/project.godot"])
+    mod.main()
+    o = capsys.readouterr().out
+    assert "PROJECT_CONFIG_VALID_SUB: False" in o
+    (sub_root / "demo_2d/project.godot").write_text('config_version=5\n[application]\nconfig/name="Arena_34"\nconfig/name.linux="Demo2D"\nrun/main_scene="res://main.tscn"\n')
+    mod.main()
+    o = capsys.readouterr().out
+    assert "OVERRIDE_CFG_SUB: True" in o

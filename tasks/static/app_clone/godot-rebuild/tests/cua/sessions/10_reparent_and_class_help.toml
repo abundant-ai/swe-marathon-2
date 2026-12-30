@@ -1,5 +1,5 @@
 [cua]
-max_turns = 90
+max_turns = 95
 
 [[criterion]]
 id = "duplicate_reparent_and_class_help"
@@ -10,30 +10,34 @@ Duplicating `Title` (`Ctrl+D`), renaming it to `{P:dup_name}`, reparenting it un
 Tree and saving (`Ctrl+S`), then opening the built-in Class Reference (`F1`) for `{P:help_class}`
 matches the reference.
 
-This criterion evaluates two independent halves:
+This criterion evaluates two complete, independent halves:
 - **Reparent half:** selecting `Title`, pressing `Ctrl+D`, renaming the duplicate to `{P:dup_name}`,
   reparenting it under `Box` via the Scene Tree right-click `Reparent...` dialog with `Keep Global
-  Transform` checked on BOTH sides, and pressing `Ctrl+S` satisfies ALL of: (a) `{P:dup_name}` sits
-  under `Box` in the Scene Tree while original `Title` remains under `Main`, (b) `{P:dup_name}` stays
-  at the same global position as `Title` in the 2D viewport, and (c) `/cua/bin/inspect demo_2d/main.tscn`
-  reports `SCENE_LOADABLE_SUB: True` and bounded `TARGET_NODES_SUB` showing `{P:dup_name}:Label` with
-  `parent=Box`, exact (unrounded, zero-tolerance) loaded global position `gpos=(40,140)` (no
-  `top_level=true` drift), exact offsets `off=(0,100,200,130)`, exact post-layout settled
-  `eff_size=(200,30)` (measured after deferred layout settles, catching font-size inflation),
-  unscaled rendered bounds `scale=(1,1)` and `rsize=(200,30)`, and `anchors=(0,0,0,0)` matching
-  `TARGET_NODES_REF` (judged by this loaded geometry predicate, NOT whole-file `MATCH`).
+  Transform` checked on BOTH sides, checking pre-save `/cua/bin/inspect demo_2d/main.tscn` BEFORE
+  `Ctrl+S` reports `EXACT_TO_SEED_SUB: True` (proving Reparent did NOT eagerly write to disk), and
+  then pressing `Ctrl+S` satisfies ALL of: (a) `{P:dup_name}` sits under `Box` in the Scene Tree
+  while original `Title` remains under `Main`, (b) `{P:dup_name}` stays at the same global position
+  as `Title` in the 2D viewport, and (c) post-save `/cua/bin/inspect demo_2d/main.tscn` reports
+  `SCENE_LOADABLE_SUB: True`, `EXACT_TO_SEED_SUB: False`, and exact-path `Box/{P:dup_name}` in bounded
+  `TARGET_NODES_SUB` showing `{P:dup_name}:Label` with `parent=Box`, `vis=true`, exact unrounded
+  `gpos=(40,140)` (no `top_level=true` drift), exact `off=(0,100,200,130)`, exact post-layout settled
+  `eff_size=(200,30)`, `scale=(1,1)`, `rsize=(200,30)`, `cbasis=IDENTITY`, and `anchors=(0,0,0,0)`
+  (judged by this exact-path predicate, NOT whole-file `MATCH`; retry reference if reference missed
+  save rather than penalizing submission).
 - **Class Help half:** pressing `F1`, searching `{P:help_class}`, waiting for the exact match and
-  clicking `Open` displays the `{P:help_class}` class reference with populated Description, Properties,
-  and Methods section bodies matching the reference.
+  clicking `Open` displays the `{P:help_class}` class reference with separate visible captures of the
+  populated `Description`, `Properties`, and `Methods` section bodies whose visible rows, types,
+  defaults, and descriptions match the reference.
 
 Steps: launch both on `demo_2d`; select `Title`; press `Ctrl+D`, rename duplicate to `{P:dup_name}`,
-right-click -> `Reparent...` -> select `Box` with `Keep Global Transform` checked (screenshot Scene
-Tree + 2D viewport); save (`Ctrl+S`); run `/cua/bin/inspect demo_2d/main.tscn`; press `F1`, search
-`{P:help_class}`, click `Open` to view its doc page (screenshot populated Description, Properties,
-and Methods bodies).
+right-click -> `Reparent...` -> select `Box` with `Keep Global Transform` checked WITHOUT saving yet
+(screenshot Scene Tree + 2D viewport) and run pre-save `/cua/bin/inspect demo_2d/main.tscn`
+(confirming `EXACT_TO_SEED_SUB: True`); save (`Ctrl+S`) and run post-save
+`/cua/bin/inspect demo_2d/main.tscn`; press `F1`, search `{P:help_class}`, click `Open` to view its
+doc page (capture separate screenshots of populated `Description`, `Properties`, and `Methods` bodies).
 '''
 levels = [
-  "Neither half succeeds completely: Reparent half fails any part of its predicate (dialog, hierarchy, unchanged viewport global position, or bounded `TARGET_NODES_SUB` `{P:dup_name}:Label` with `parent=Box`, exact `gpos=(40,140)`, `off=(0,100,200,130)`, settled `eff_size=(200,30)`, `scale=(1,1)`, `rsize=(200,30)`, `anchors=(0,0,0,0)`, and `SCENE_LOADABLE_SUB: True`) AND Class Help half fails to display `{P:help_class}` with populated Description, Properties, and Methods.",
-  "Exactly one complete half succeeds (either the complete Reparent half including exact post-layout global position, offsets, effective size, unscaled rendered bounds, and zero anchors, OR the complete F1 Class Help half for `{P:help_class}`), while the other half fails.",
-  "Both the complete Reparent half and the complete F1 Class Help half for `{P:help_class}` match the reference.",
+  "Neither complete half succeeds (both the Reparent half and the Class Help half fail one or more of their required checks, including body-content parity in Class Help).",
+  "Exactly one complete half succeeds (either the complete Reparent half including pre-save `EXACT_TO_SEED_SUB: True` and post-save exact-path `Box/{P:dup_name}` geometry, OR the complete F1 Class Help half for `{P:help_class}` with matching populated Description, Properties, and Methods content), while the other half fails.",
+  "Both the complete Reparent half and the complete F1 Class Help half for `{P:help_class}` succeed matching the reference.",
 ]

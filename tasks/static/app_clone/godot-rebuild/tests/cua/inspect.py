@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
-"""Safe text file inspection tool for CUA evidence (/cua/bin/inspect <rel_path>).
+"""Safe project file inspection tool for CUA evidence (/cua/bin/inspect <rel_path>).
 
-Reads a regular strictly valid UTF-8 text file inside /cua/sub and /cua/ref without following
-symlinks. When stock Godot (/opt/gold/bin/godot) is present, runs an isolated UID-10006
-stockprobe inspection (private net+mount namespaces, neutralized .gd stubs for scene loads,
-and non-executing --check-only for .gd syntax validation) to report ground-truth Godot semantics:
-project.godot decoding + override.cfg detection + canonical scene loadability, AudioBusLayout
-via AudioServer, post-layout Control geometry/scale/rendered-bounds, Node3D transform/basis,
-AnimationPlayer owner/exact-float32-length/track-paths/key-times/values, and PackedScene
-instance/script links. Never falls back to text heuristics when stock Godot rejects a file;
-falls back to pure-Python helpers only when /opt/gold/bin/godot is absent (host unit tests).
+Reads a regular strictly valid UTF-8 text file (or validates a binary .pck export) inside
+/cua/sub and /cua/ref without following symlinks. When stock Godot (/opt/gold/bin/godot) is
+present, runs an isolated UID-10006 stockprobe inspection (private net+mount namespaces,
+neutralized .gd stubs for scene loads, faithful non-executing --check-only for .gd syntax
+validation, and isolated --main-pack launch for .pck packs) to report ground-truth Godot
+semantics. Never falls back to text heuristics when stock Godot rejects a file; falls back
+to pure-Python helpers only when /opt/gold/bin/godot is absent (host unit tests).
 """
 from __future__ import annotations
 
@@ -29,7 +27,7 @@ from pathlib import Path
 _HERE_DIR = str(Path(__file__).resolve().parent)
 sys.path = [p for p in sys.path if p != _HERE_DIR]
 sys.path.insert(0, "/tests")
-from verifier.compare import compare_text, normalize_tscn
+from verifier.compare import compare_pck, compare_text, normalize_tscn
 
 SUB_ROOT = Path("/cua/sub")
 REF_ROOT = Path("/cua/ref")
@@ -37,6 +35,7 @@ SEED_ROOT = Path("/cua/projects")
 PARAMS_PATHS = (Path("/cua/priv/params.json"), Path("/logs/verifier/ux/params.json"), SEED_ROOT / "params.json")
 GOLD_BIN = Path("/opt/gold/bin/godot")
 MAX_BYTES = 128 * 1024
+MAX_PCK_BYTES = 16 * 1024 * 1024
 
 _SCENE_UID_RE = re.compile(r'\[gd_scene\b[^\n]*\buid\s*=\s*"(uid://[a-z0-9]+)"')
 _SUB_HDR_RE = re.compile(r'^\[sub_resource\b[^\n]*\btype\s*=\s*"([^"]+)"[^\n]*\bid\s*=\s*"([^"]+)"')
@@ -53,15 +52,15 @@ _VEC2_RE = re.compile(
     r'([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*\)$'
 )
 _BUS_NAME_KEY_RE = re.compile(r"^bus/(\d+)/name$")
+_BUS_BYPASS_KEY_RE = re.compile(r"^bus/(\d+)/bypass_fx$")
 _BUS_EFF_KEY_RE = re.compile(r"^bus/(\d+)/effect/(\d+)/effect$")
 _BUS_EN_KEY_RE = re.compile(r"^bus/(\d+)/effect/(\d+)/enabled$")
 _SHADER_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/|//[^\n]*")
 _ALBEDO_RE = re.compile(r"\bALBEDO\s*=\s*([^;\n]+);")
 _GD_CONST_RE = re.compile(r"(?m)^\s*const\s+([A-Za-z_]\w*)(?:\s*:\s*[^=]+)?\s*:?=\s*([^\n#]+)")
-_GD_EXTENDS_RE = re.compile(r"(?m)^\s*extends\s+([A-Za-z_][A-Za-z0-9_]*)")
 _ESC_RE = re.compile(r'\\(u[0-9a-fA-F]{4}|U[0-9a-fA-F]{6}|[nrt"\\])')
 _PARSE_ERR_RE = re.compile(
-    r"(?:Parse Error|Error loading resource|Couldn't load file|Unexpected |Expected |ERROR: Failed loading resource)"
+    r"(?:Parse Error|Error loading resource|Couldn't load file|Unexpected |Expected |ERROR: Failed loading resource|config_version.*incompatible)"
 )
 _ANIM_TRACK_TYPE_NAMES = {
     0: "value",
@@ -78,6 +77,7 @@ _ANIM_TRACK_TYPE_NAMES = {
 _CUA_STOCK_INSPECT_GD = r'''extends SceneTree
 
 var _pending_inst: Node = null
+var _pending_conns: Array = []
 var _frames: int = 0
 var _done: bool = false
 
@@ -85,8 +85,10 @@ func _walk_nodes(n: Node, root_n: Node, out: Array, anims: Dictionary) -> void:
 	var par = "<root>" if n == root_n else (
 		"." if n.get_parent() == root_n else str(root_n.get_path_to(n.get_parent()))
 	)
+	var npath = "." if n == root_n else str(root_n.get_path_to(n))
 	var item := {
 		"name": str(n.name),
+		"path": npath,
 		"type": n.get_class(),
 		"parent": par,
 	}
@@ -95,6 +97,8 @@ func _walk_nodes(n: Node, root_n: Node, out: Array, anims: Dictionary) -> void:
 	var scr = n.get_script()
 	if scr is Script and scr.resource_path != "":
 		item["script"] = scr.resource_path
+	if n is CanvasItem:
+		item["vis"] = n.is_visible_in_tree()
 	if n is Control:
 		item["off"] = [n.offset_left, n.offset_top, n.offset_right, n.offset_bottom]
 		item["pos"] = [n.position.x, n.position.y]
@@ -114,6 +118,7 @@ func _walk_nodes(n: Node, root_n: Node, out: Array, anims: Dictionary) -> void:
 		var max_y = maxf(maxf(c0.y, c1.y), maxf(c2.y, c3.y))
 		item["rpos"] = [min_x, min_y]
 		item["rsize"] = [max_x - min_x, max_y - min_y]
+		item["cbasis"] = [xf.x.x, xf.x.y, xf.y.x, xf.y.y]
 		if n.top_level:
 			item["top_level"] = true
 	elif n is Node3D:
@@ -129,6 +134,7 @@ func _walk_nodes(n: Node, root_n: Node, out: Array, anims: Dictionary) -> void:
 	if n is AnimationPlayer:
 		var ap_path = str(root_n.name) if n == root_n else "%s/%s" % [str(root_n.name), str(root_n.get_path_to(n))]
 		var amap := {}
+		var rn: Node = n.get_node_or_null(n.root_node)
 		var names = Array(n.get_animation_list())
 		names.sort()
 		for an in names:
@@ -146,9 +152,14 @@ func _walk_nodes(n: Node, root_n: Node, out: Array, anims: Dictionary) -> void:
 						tvals.append([kv.x, kv.y, kv.z])
 					else:
 						tvals.append(str(kv))
+				var tp_str = str(a.track_get_path(ti))
+				var node_part = tp_str.split(":")[0]
+				var resolves = (rn != null and rn.has_node(node_part))
 				tracks.append({
-					"path": str(a.track_get_path(ti)),
+					"path": tp_str,
 					"type": a.track_get_type(ti),
+					"enabled": a.track_is_enabled(ti),
+					"resolves": resolves,
 					"times": ttimes,
 					"vals": tvals,
 				})
@@ -157,24 +168,6 @@ func _walk_nodes(n: Node, root_n: Node, out: Array, anims: Dictionary) -> void:
 	out.append(item)
 	for c in n.get_children():
 		_walk_nodes(c, root_n, out, anims)
-
-func _header_uid_matches(txt: String, want_uid: String) -> bool:
-	for raw_line in txt.split("\n"):
-		var s = raw_line.strip_edges()
-		if s == "" or s.begins_with(";"):
-			continue
-		if not s.begins_with("[gd_scene") or not s.ends_with("]"):
-			return false
-		var p = s.find("uid")
-		while p != -1:
-			var rest = s.substr(p + 3).strip_edges()
-			if rest.begins_with("="):
-				rest = rest.substr(1).strip_edges()
-				if rest.begins_with('"' + want_uid + '"'):
-					return true
-			p = s.find("uid", p + 3)
-		return false
-	return false
 
 func _find_uid_scene(dir_path: String, want_uid: String) -> String:
 	var da = DirAccess.open(dir_path)
@@ -191,8 +184,9 @@ func _find_uid_scene(dir_path: String, want_uid: String) -> String:
 					da.list_dir_end()
 					return sub_r
 			elif fn.ends_with(".tscn"):
-				var txt = FileAccess.get_file_as_string(full)
-				if _header_uid_matches(txt, want_uid):
+				# Authoritative C++ scene-header UID parser (rejects fakeuid= & comments, accepts valid multiline headers)
+				var tid = ResourceLoader.get_resource_uid(full)
+				if tid != ResourceUID.INVALID_ID and ResourceUID.id_to_text(tid) == want_uid:
 					da.list_dir_end()
 					return full
 		fn = da.get_next()
@@ -211,8 +205,7 @@ func _resolve_main_scene(mv) -> Dictionary:
 		if uid_id != ResourceUID.INVALID_ID and ResourceUID.has_id(uid_id):
 			resolved = ResourceUID.get_id_path(uid_id)
 		else:
-			var scanned = _find_uid_scene("res://", ms)
-			resolved = scanned if scanned != "" else ("UNRESOLVED(%s)" % ms)
+			resolved = "UNRESOLVED(%s)" % ms
 	var loadable = false
 	if resolved.begins_with("res://"):
 		if not FileAccess.file_exists(resolved):
@@ -240,38 +233,49 @@ func _initialize() -> void:
 	if kind == "project":
 		var cf = ConfigFile.new()
 		var err = cf.load("res://project.godot")
+		var cfg_ver = int(cf.get_value("", "config_version", -1)) if err == OK else -1
+		var ver_ok = (cfg_ver == 5)
 		var ov_present = FileAccess.file_exists("res://override.cfg")
 		var ov_valid = true
 		if ov_present:
 			var ocf = ConfigFile.new()
 			ov_valid = (ocf.load("res://override.cfg") == OK)
-		res_out["override_cfg"] = ov_present
-		res_out["config_valid"] = (err == OK) and ov_valid
-		res_out["ok"] = (err == OK) and ov_valid
-		if err == OK and ov_valid:
+		var feat_override = false
+		if err == OK and cf.has_section("application"):
+			for k in cf.get_section_keys("application"):
+				var ks = str(k)
+				if ks.begins_with("config/name.") or ks.begins_with("run/main_scene."):
+					feat_override = true
+		res_out["override_cfg"] = ov_present or feat_override
+		res_out["config_valid"] = (err == OK) and ver_ok and ov_valid
+		res_out["ok"] = (err == OK) and ver_ok and ov_valid
+		if err == OK and ver_ok and ov_valid:
+			var raw_name = cf.get_value("application", "config/name", null)
+			var ps_name = ProjectSettings.get_setting_with_override("application/config/name")
 			var eff_name = null
-			if ov_present and ProjectSettings.has_setting("application/config/name"):
-				var pnv = ProjectSettings.get_setting("application/config/name")
-				eff_name = str(pnv) if (pnv is String or pnv is StringName) else ("INVALID(%s)" % str(pnv))
-			elif cf.has_section_key("application", "config/name"):
-				var nv = cf.get_value("application", "config/name")
-				eff_name = str(nv) if (nv is String or nv is StringName) else ("INVALID(%s)" % str(nv))
+			if raw_name != null and not (raw_name is String or raw_name is StringName):
+				eff_name = "INVALID(%s)" % str(raw_name)
+			elif ov_present or feat_override:
+				eff_name = str(ps_name) if (ps_name is String or ps_name is StringName) else ("INVALID(%s)" % str(ps_name))
+			elif raw_name != null:
+				eff_name = str(raw_name)
 			res_out["project_name"] = eff_name
-			var has_ms = false
-			var mv = null
-			if ov_present and ProjectSettings.has_setting("application/run/main_scene"):
-				mv = ProjectSettings.get_setting("application/run/main_scene")
-				has_ms = true
-			elif cf.has_section_key("application", "run/main_scene"):
-				mv = cf.get_value("application", "run/main_scene")
-				has_ms = true
-			if has_ms:
-				var rr = _resolve_main_scene(mv)
-				res_out["main_scene"] = rr["resolved"]
-				res_out["main_scene_loadable"] = rr["loadable"]
-			else:
-				res_out["main_scene"] = null
+
+			var has_raw_ms = cf.has_section_key("application", "run/main_scene")
+			var raw_ms = cf.get_value("application", "run/main_scene", null) if has_raw_ms else null
+			var ps_ms = ProjectSettings.get_setting_with_override("application/run/main_scene")
+			if has_raw_ms and not (raw_ms is String or raw_ms is StringName):
+				res_out["main_scene"] = "INVALID(%s)" % str(raw_ms)
 				res_out["main_scene_loadable"] = false
+			else:
+				var eff_mv = ps_ms if (ov_present or feat_override) else raw_ms
+				if eff_mv != null and str(eff_mv) != "":
+					var rr = _resolve_main_scene(eff_mv)
+					res_out["main_scene"] = rr["resolved"]
+					res_out["main_scene_loadable"] = rr["loadable"]
+				else:
+					res_out["main_scene"] = null
+					res_out["main_scene_loadable"] = false
 		else:
 			res_out["project_name"] = "INVALID_CONFIG"
 			res_out["main_scene"] = "INVALID_CONFIG"
@@ -285,18 +289,24 @@ func _initialize() -> void:
 			AudioServer.set_bus_layout(r)
 			res_out["ok"] = true
 			var parts: Array[String] = []
+			var buses := []
 			for bi in range(AudioServer.bus_count):
 				var bname = str(AudioServer.get_bus_name(bi))
+				var bypass = AudioServer.is_bus_bypassing_effects(bi)
 				var effs: Array[String] = []
+				var eff_objs := []
 				for ei in range(AudioServer.get_bus_effect_count(bi)):
 					var ef = AudioServer.get_bus_effect(bi, ei)
 					var ec = ef.get_class() if ef != null else "NULL"
-					var en = "true" if AudioServer.is_bus_effect_enabled(bi, ei) else "false"
-					effs.append("eff%d:%s(enabled=%s)" % [ei, ec, en])
-				if bi == 0 and bname == "Master" and effs.is_empty():
+					var en = AudioServer.is_bus_effect_enabled(bi, ei)
+					effs.append("eff%d:%s(enabled=%s)" % [ei, ec, "true" if en else "false"])
+					eff_objs.append({"idx": ei, "class": ec, "enabled": en})
+				buses.append({"idx": bi, "name": bname, "bypass": bypass, "effects": eff_objs})
+				if bi == 0 and bname == "Master" and (not bypass) and effs.is_empty():
 					continue
-				parts.append("%d:%s[%s]" % [bi, bname, ",".join(effs)])
+				parts.append("%d:%s(bypass=%s)[%s]" % [bi, bname, "true" if bypass else "false", ",".join(effs)])
 			res_out["bus_layout"] = "; ".join(parts)
+			res_out["buses"] = buses
 		else:
 			res_out["ok"] = false
 			res_out["bus_layout"] = "INVALID_ROOT(%s)" % (r.get_class() if r != null else "null")
@@ -306,10 +316,21 @@ func _initialize() -> void:
 	elif kind == "tscn":
 		var ps = ResourceLoader.load("res://" + rel, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE)
 		if ps is PackedScene:
+			var st: SceneState = ps.get_state()
+			var conns := []
+			for ci in range(st.get_connection_count()):
+				conns.append("%s.%s->%s:%s" % [
+					str(st.get_connection_source(ci)),
+					str(st.get_connection_signal(ci)),
+					str(st.get_connection_target(ci)),
+					str(st.get_connection_method(ci)),
+				])
+			conns.sort()
 			var inst = ps.instantiate()
 			if inst != null:
 				root.add_child(inst)
 				_pending_inst = inst
+				_pending_conns = conns
 				return
 		res_out["ok"] = false
 		print("CUA_JSON:" + JSON.stringify(res_out))
@@ -331,7 +352,7 @@ func _process(_delta: float) -> bool:
 		var nodes := []
 		var anims := {}
 		_walk_nodes(_pending_inst, _pending_inst, nodes, anims)
-		var res_out := {"ok": true, "nodes": nodes, "anims": anims}
+		var res_out := {"ok": true, "nodes": nodes, "anims": anims, "connections": _pending_conns}
 		root.remove_child(_pending_inst)
 		_pending_inst.free()
 		_pending_inst = null
@@ -375,7 +396,22 @@ def _fmt_f32(v: object) -> str:
     return f"{f32:.9g}"
 
 
-def _read_bytes_safe(root: Path, rel: str) -> tuple[bytes | None, str | None]:
+def _fmt_exact_double(v: object) -> str:
+    if isinstance(v, str):
+        return v
+    if not isinstance(v, (int, float)):
+        return str(v)
+    fv = float(v)
+    if math.isnan(fv) or math.isinf(fv):
+        return str(fv)
+    if fv == 0.0:
+        return "0"
+    if fv == int(fv) and abs(fv) < 1e15:
+        return str(int(fv))
+    return f"{fv:.12g}"
+
+
+def _read_bytes_safe(root: Path, rel: str, *, max_bytes: int = MAX_BYTES) -> tuple[bytes | None, str | None]:
     if not rel or rel.startswith("/") or ".." in Path(rel).parts:
         return None, "invalid path"
     parts = Path(rel).parts
@@ -393,7 +429,7 @@ def _read_bytes_safe(root: Path, rel: str) -> tuple[bytes | None, str | None]:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             return None, "not a regular file"
-        if st.st_size > MAX_BYTES:
+        if st.st_size > max_bytes:
             return None, "file too large"
         chunks: list[bytes] = []
         total = 0
@@ -402,7 +438,7 @@ def _read_bytes_safe(root: Path, rel: str) -> tuple[bytes | None, str | None]:
             if not b:
                 break
             total += len(b)
-            if total > MAX_BYTES:
+            if total > max_bytes:
                 return None, "file too large"
             chunks.append(b)
         return b"".join(chunks), None
@@ -614,7 +650,7 @@ def _fmt_dec(d: Decimal) -> str:
 
 
 def _extract_gd_base(gd_txt: str) -> str:
-    """Extract top-level GDScript `extends <Base>` ignoring comments and string literals."""
+    """Extract outer (column-0 unindented) GDScript `extends <Base>` ignoring comments, strings, and inner classes."""
     in_triple: str | None = None
     for raw_line in gd_txt.splitlines():
         line = raw_line
@@ -624,7 +660,7 @@ def _extract_gd_base(gd_txt: str) -> str:
                 continue
             line = line[end_i + 3 :]
             in_triple = None
-        # Strip inline # comment outside quotes and track multiline triple quotes
+        is_indented = bool(raw_line) and raw_line[0].isspace()
         out_chars: list[str] = []
         i = 0
         n = len(line)
@@ -659,6 +695,8 @@ def _extract_gd_base(gd_txt: str) -> str:
                 break
             out_chars.append(ch)
             i += 1
+        if is_indented:
+            continue
         cleaned = "".join(out_chars).strip()
         if not cleaned:
             continue
@@ -668,8 +706,8 @@ def _extract_gd_base(gd_txt: str) -> str:
     return "RefCounted"
 
 
-def _copy_project_for_stock(src_proj: Path, dst_proj: Path, *, keep_gd_rel: str | None = None) -> None:
-    """Copy regular files without following symlinks, neutralizing .gd scripts except optional keep_gd_rel."""
+def _copy_project_for_stock(src_proj: Path, dst_proj: Path, *, neutralize_gd: bool = True) -> None:
+    """Copy regular files without following symlinks, optionally neutralizing .gd scripts for scene loads."""
     for cur_root, dirs, fnames in os.walk(src_proj, followlinks=False):
         dirs[:] = [d for d in dirs if d != ".godot" and not (Path(cur_root) / d).is_symlink()]
         rel_dir = Path(cur_root).relative_to(src_proj)
@@ -677,10 +715,9 @@ def _copy_project_for_stock(src_proj: Path, dst_proj: Path, *, keep_gd_rel: str 
             sp = Path(cur_root) / fn
             if sp.is_symlink() or not sp.is_file():
                 continue
-            rel_posix = (rel_dir / fn).as_posix()
             dp = dst_proj / rel_dir / fn
             dp.parent.mkdir(parents=True, exist_ok=True)
-            if sp.suffix.lower() == ".gd" and rel_posix != keep_gd_rel:
+            if neutralize_gd and sp.suffix.lower() == ".gd":
                 try:
                     txt = sp.read_text(encoding="utf-8", errors="replace")
                 except OSError:
@@ -721,9 +758,24 @@ def _stock_inspect_cua(root: Path, rel: str, kind: str) -> dict[str, object] | N
         proj = tmp / "proj"
         home.mkdir()
         proj.mkdir()
-        _copy_project_for_stock(src_proj, proj)
+        _copy_project_for_stock(src_proj, proj, neutralize_gd=True)
         if not (proj / "project.godot").is_file():
             (proj / "project.godot").write_text('config_version=5\n[application]\nconfig/name="CuaInsp"\n')
+        # When project.godot references a uid:// main scene, populate Godot's authoritative .godot/uid_cache.bin
+        if kind == "project":
+            try:
+                pg_txt = (proj / "project.godot").read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                pg_txt = ""
+            if "uid://" in pg_txt:
+                grade._run_stock_isolated(
+                    GOLD_BIN,
+                    ["--headless", "--path", str(proj), "--editor", "--import"],
+                    tmp_root=tmp,
+                    cwd=proj,
+                    home=home,
+                    timeout=20.0,
+                )
         (proj / "_cua_inspect.gd").write_text(_CUA_STOCK_INSPECT_GD, encoding="utf-8")
         r = grade._run_stock_isolated(
             GOLD_BIN,
@@ -737,6 +789,12 @@ def _stock_inspect_cua(root: Path, rel: str, kind: str) -> dict[str, object] | N
             if line.startswith("CUA_JSON:"):
                 parsed = json.loads(line[len("CUA_JSON:") :])
                 if isinstance(parsed, dict):
+                    if kind == "project" and _PARSE_ERR_RE.search(r.stderr):
+                        parsed["ok"] = False
+                        parsed["config_valid"] = False
+                        parsed["project_name"] = "INVALID_CONFIG"
+                        parsed["main_scene"] = "INVALID_CONFIG"
+                        parsed["main_scene_loadable"] = False
                     if kind == "bus" and _PARSE_ERR_RE.search(r.stderr):
                         parsed["ok"] = False
                         parsed["bus_layout"] = "INVALID_PARSE_ERROR"
@@ -749,7 +807,7 @@ def _stock_inspect_cua(root: Path, rel: str, kind: str) -> dict[str, object] | N
 
 
 def _stock_check_gdscript(root: Path, rel: str) -> bool | None:
-    """Run non-executing isolated UID-10006 stock Godot --check-only on a real .gd file."""
+    """Run non-executing isolated UID-10006 stock Godot --check-only with faithful project dependencies."""
     if not GOLD_BIN.is_file() or not os.access(GOLD_BIN, os.X_OK):
         return None
     try:
@@ -771,7 +829,8 @@ def _stock_check_gdscript(root: Path, rel: str) -> bool | None:
         proj = tmp / "proj"
         home.mkdir()
         proj.mkdir()
-        _copy_project_for_stock(src_proj, proj, keep_gd_rel=inner_rel)
+        # Keep all project .gd files verbatim: --check-only is non-executing inside UID-10006 net+mount ns
+        _copy_project_for_stock(src_proj, proj, neutralize_gd=False)
         if not (proj / "project.godot").is_file():
             (proj / "project.godot").write_text('config_version=5\n[application]\nconfig/name="CuaGdChk"\n')
         r = grade._run_stock_isolated(
@@ -789,10 +848,22 @@ def _stock_check_gdscript(root: Path, rel: str) -> bool | None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _is_identity_basis(b: list[object]) -> bool:
+def _is_identity_basis3(b: list[object]) -> bool:
     if len(b) != 9:
         return False
     expected = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+    for got, exp in zip(b, expected):
+        if not isinstance(got, (int, float)):
+            return False
+        if _to_f32(float(got)) != _to_f32(exp):
+            return False
+    return True
+
+
+def _is_identity_cbasis(b: list[object]) -> bool:
+    if len(b) != 4:
+        return False
+    expected = (1.0, 0.0, 0.0, 1.0)
     for got, exp in zip(b, expected):
         if not isinstance(got, (int, float)):
             return False
@@ -811,6 +882,8 @@ def _format_stock_node(nd: dict[str, object]) -> str:
         ntype = "Instance"
     if "script" in nd:
         details.append(f"script={nd['script']}")
+    if "vis" in nd:
+        details.append(f"vis={'true' if nd['vis'] else 'false'}")
     if "off" in nd:
         off = nd["off"]
         size = nd["size"]
@@ -825,6 +898,14 @@ def _format_stock_node(nd: dict[str, object]) -> str:
             details.append(f"scale=({','.join(_fmt_f32(x) for x in nd['scale'])})")
         if "rsize" in nd and isinstance(nd["rsize"], list):
             details.append(f"rsize=({','.join(_fmt_f32(x) for x in nd['rsize'])})")
+        if "cbasis" in nd and isinstance(nd["cbasis"], list):
+            cb = nd["cbasis"]
+            if _is_identity_cbasis(cb):
+                details.append("cbasis=IDENTITY")
+            elif len(cb) == 4:
+                details.append(
+                    f"cbasis=(({_fmt_f32(cb[0])},{_fmt_f32(cb[1])}),({_fmt_f32(cb[2])},{_fmt_f32(cb[3])}))"
+                )
         if "rot" in nd and isinstance(nd["rot"], (int, float)) and _to_f32(float(nd["rot"])) != 0.0:
             details.append(f"rot={_fmt_f32(nd['rot'])}")
         details.append(f"anchors=({','.join(_fmt_f32(x) for x in anc)})")
@@ -838,7 +919,7 @@ def _format_stock_node(nd: dict[str, object]) -> str:
             details.append(f"scale3=({','.join(_fmt_f32(x) for x in nd['scale3'])})")
         if "basis3" in nd and isinstance(nd["basis3"], list):
             b = nd["basis3"]
-            if _is_identity_basis(b):
+            if _is_identity_basis3(b):
                 details.append("basis=IDENTITY")
             elif len(b) == 9:
                 bx = ",".join(_fmt_f32(x) for x in b[0:3])
@@ -858,33 +939,41 @@ def _is_key_node_dict(nd: dict[str, object]) -> bool:
     )
 
 
-def _target_names_for_scene(rel: str, params: dict[str, str]) -> set[str]:
-    names: set[str] = set()
+def _target_paths_for_scene(rel: str, params: dict[str, str]) -> list[tuple[str, bool]]:
+    """Return ordered list of (exact_root_relative_path, report_if_absent) for each fixture."""
     if rel == "demo_2d/main.tscn":
-        names.update({"Main", "Box", "Title", "AltMain"})
-        for k in ("added_node", "dup_name"):
-            if params.get(k):
-                names.add(params[k])
-    elif rel == "demo_3d/scene3d.tscn":
-        names.update({"Scene3D", "Cube"})
-    elif rel == "demo_anim/anim_scene.tscn":
-        names.update({"AnimRoot", "Mover", "AnimPlayer"})
-    elif rel.startswith("demo_empty/") and params.get("first_node"):
-        names.add(params["first_node"])
-    return names
+        paths: list[tuple[str, bool]] = [(".", True), ("Box", True), ("Title", True), ("AltMain", False)]
+        if params.get("added_node"):
+            paths.append((params["added_node"], False))
+        if params.get("dup_name"):
+            paths.append((f"Box/{params['dup_name']}", False))
+        return paths
+    if rel == "demo_3d/scene3d.tscn":
+        return [(".", True), ("Cube", True)]
+    if rel == "demo_anim/anim_scene.tscn":
+        return [(".", True), ("Mover", True), ("AnimPlayer", True)]
+    if rel.startswith("demo_empty/"):
+        paths = [(".", True)]
+        if params.get("first_node"):
+            paths.append((params["first_node"], True))
+        return paths
+    return [(".", False)]
 
 
 def _select_target_nodes(
     rel: str, nodes: list[dict[str, object]], params: dict[str, str]
 ) -> str:
-    want = _target_names_for_scene(rel, params)
-    picked: list[str] = []
+    by_path: dict[str, dict[str, object]] = {}
     for nd in nodes:
-        name = str(nd.get("name", ""))
-        if nd.get("parent") == "<root>" or name in want:
-            picked.append(_format_stock_node(nd))
-            if len(picked) >= 8:
-                break
+        p = str(nd.get("path", ""))
+        if p and p not in by_path:
+            by_path[p] = nd
+    picked: list[str] = []
+    for tpath, show_absent in _target_paths_for_scene(rel, params):
+        if tpath in by_path:
+            picked.append(_format_stock_node(by_path[tpath]))
+        elif show_absent:
+            picked.append(f"{tpath}:ABSENT")
     return "; ".join(picked)
 
 
@@ -901,15 +990,22 @@ def _is_loadable_tscn_fallback(root: Path, rel: str) -> bool:
 
 
 def _header_uid_from_tscn(txt: str) -> str | None:
-    """Return the uid:// from ONLY the first non-empty non-comment [gd_scene ...] header line."""
+    """Return the uid:// from ONLY the first non-empty non-comment [gd_scene ...] header (fallback parser)."""
+    in_hdr = False
+    buf: list[str] = []
     for raw_line in txt.splitlines():
-        s = raw_line.strip()
-        if not s or s.startswith(";"):
+        s = _strip_godot_comment(raw_line).strip()
+        if not s:
             continue
-        if not (s.startswith("[gd_scene") and s.endswith("]")):
-            return None
-        m = _SCENE_UID_RE.search(s)
-        return m.group(1) if m else None
+        if not in_hdr:
+            if not s.startswith("[gd_scene"):
+                return None
+            in_hdr = True
+        buf.append(s)
+        if s.endswith("]"):
+            hdr = " ".join(buf)
+            m = _SCENE_UID_RE.search(hdr)
+            return m.group(1) if m else None
     return None
 
 
@@ -925,10 +1021,12 @@ def _canonical_res_path(path_str: str) -> str:
 
 def _parse_project_application_fallback(
     root: Path, rel: str, proj_txt: str
-) -> tuple[str | None, str | None, bool, str, bool]:
+) -> tuple[str | None, str | None, bool, str, bool, bool]:
     app_name: str | None = None
     main_raw: str | None = None
     main_invalid: str | None = None
+    cfg_ver_ok = True
+    feat_override = False
     in_app = False
     clean_lines: list[str] = []
     for raw_line in proj_txt.splitlines():
@@ -938,27 +1036,34 @@ def _parse_project_application_fallback(
             continue
         if st.startswith("[") and st.endswith("]") and "=" not in st.split(" ", 1)[0]:
             in_app = st == "[application]"
-        elif in_app and "=" in st:
+        elif "=" in st:
             k, _, v = st.partition("=")
             k = k.strip()
             v = v.strip()
-            if k == "config/name":
-                parsed = _parse_godot_string(v)
-                app_name = parsed if parsed is not None else f"INVALID({v})"
-            elif k == "run/main_scene":
-                parsed = _parse_godot_string(v)
-                if parsed is not None:
-                    main_raw = parsed
-                    main_invalid = None
-                else:
-                    main_raw = None
-                    main_invalid = f"INVALID({v})"
+            if not in_app and k == "config_version":
+                cfg_ver_ok = v == "5"
+            elif in_app:
+                if k == "config/name":
+                    parsed = _parse_godot_string(v)
+                    app_name = parsed if parsed is not None else f"INVALID({v})"
+                elif k.startswith("config/name."):
+                    feat_override = True
+                elif k == "run/main_scene":
+                    parsed = _parse_godot_string(v)
+                    if parsed is not None:
+                        main_raw = parsed
+                        main_invalid = None
+                    else:
+                        main_raw = None
+                        main_invalid = f"INVALID({v})"
+                elif k.startswith("run/main_scene."):
+                    feat_override = True
         clean_lines.append(cleaned)
 
     resolved: str | None = None
     loadable = False
     proj_dir = Path(rel).parent
-    ov_present = (root / proj_dir / "override.cfg").exists()
+    ov_present = (root / proj_dir / "override.cfg").exists() or feat_override
     if main_invalid is not None:
         resolved = main_invalid
     elif main_raw is not None:
@@ -1012,10 +1117,12 @@ def _parse_project_application_fallback(
             norm_lines.append(f"{k}={v}")
             continue
         norm_lines.append(line.rstrip())
-    return app_name, resolved, loadable, "\n".join(norm_lines), ov_present
+    return app_name, resolved, loadable, "\n".join(norm_lines), ov_present, cfg_ver_ok
 
 
-def _summarize_nodes_fallback(tscn_txt: str, rel: str = "", params: dict[str, str] | None = None) -> tuple[str, str, str]:
+def _summarize_nodes_fallback(
+    tscn_txt: str, rel: str = "", params: dict[str, str] | None = None
+) -> tuple[str, str, str, list[str]]:
     ext_paths: dict[str, str] = {}
     sections = _parse_sections(tscn_txt)
     for hdr, _ in sections:
@@ -1024,11 +1131,17 @@ def _summarize_nodes_fallback(tscn_txt: str, rel: str = "", params: dict[str, st
             if "id" in attrs and "path" in attrs:
                 ext_paths[attrs["id"]] = attrs["path"]
 
-    want = _target_names_for_scene(rel, params or {}) if rel else set()
     all_items: list[str] = []
     key_items: list[str] = []
-    target_items: list[str] = []
+    by_path: dict[str, str] = {}
+    conns: list[str] = []
     for hdr, body in sections:
+        if hdr.startswith("[connection "):
+            attrs = dict(_NODE_ATTR_RE.findall(hdr))
+            conns.append(
+                f"{attrs.get('from', '?')}.{attrs.get('signal', '?')}->{attrs.get('to', '?')}:{attrs.get('method', '?')}"
+            )
+            continue
         if not hdr.startswith("[node "):
             continue
         attrs = dict(_NODE_ATTR_RE.findall(hdr))
@@ -1036,6 +1149,12 @@ def _summarize_nodes_fallback(tscn_txt: str, rel: str = "", params: dict[str, st
         has_inst = bool(re.search(r"\binstance\s*=", hdr))
         ntype = attrs.get("type", "Instance" if has_inst else "?")
         parent = attrs.get("parent", "<root>")
+        if parent == "<root>":
+            npath = "."
+        elif parent == ".":
+            npath = name
+        else:
+            npath = f"{parent}/{name}"
         props = _parse_section_props(body)
 
         details: list[str] = [f"parent={parent}"]
@@ -1110,13 +1229,20 @@ def _summarize_nodes_fallback(tscn_txt: str, rel: str = "", params: dict[str, st
             details.append("top_level=true")
         entry = f"{name}:{ntype}({','.join(details)})"
         all_items.append(entry)
+        if npath not in by_path:
+            by_path[npath] = entry
         if parent == "<root>" or has_inst or "script" in props or ntype in (
             "ColorRect", "Label", "AnimationPlayer", "MeshInstance3D", "Camera3D"
         ):
             key_items.append(entry)
-        if (parent == "<root>" or name in want) and len(target_items) < 8:
-            target_items.append(entry)
-    return "; ".join(all_items), "; ".join(key_items), "; ".join(target_items)
+    target_items: list[str] = []
+    for tpath, show_absent in _target_paths_for_scene(rel, params or {}):
+        if tpath in by_path:
+            target_items.append(by_path[tpath])
+        elif show_absent:
+            target_items.append(f"{tpath}:ABSENT")
+    conns.sort()
+    return "; ".join(all_items), "; ".join(key_items), "; ".join(target_items), conns
 
 
 def _extract_named_animations_fallback(tscn_txt: str) -> tuple[bool, dict[str, dict[str, dict[str, object]]]]:
@@ -1193,14 +1319,14 @@ def _extract_named_animations_fallback(tscn_txt: str) -> tuple[bool, dict[str, d
     return has_ap, by_player
 
 
-def _summarize_bus_layout_fallback(tres_txt: str) -> str:
+def _summarize_bus_layout_fallback(tres_txt: str) -> tuple[str, list[dict[str, object]]]:
     sections = _parse_sections(tres_txt)
     if not sections:
-        return "INVALID_ROOT(empty)"
+        return "INVALID_ROOT(empty)", []
     root_hdr = sections[0][0]
     root_attrs = dict(_NODE_ATTR_RE.findall(root_hdr))
     if not root_hdr.startswith("[gd_resource ") or root_attrs.get("type") != "AudioBusLayout":
-        return f"INVALID_ROOT({root_attrs.get('type', 'unknown')})"
+        return f"INVALID_ROOT({root_attrs.get('type', 'unknown')})", []
 
     sub_types: dict[str, str] = {}
     res_props: dict[str, str] = {}
@@ -1217,6 +1343,7 @@ def _summarize_bus_layout_fallback(tres_txt: str) -> str:
             res_props.update(_parse_section_props(body))
 
     buses: dict[int, str] = {}
+    bypasses: dict[int, bool] = {}
     eff_refs: dict[tuple[int, int], str] = {}
     eff_ens: dict[tuple[int, int], str] = {}
     for k, v in res_props.items():
@@ -1224,6 +1351,10 @@ def _summarize_bus_layout_fallback(tres_txt: str) -> str:
         if mn:
             parsed = _parse_godot_string(v)
             buses[int(mn.group(1))] = parsed if parsed is not None else f"INVALID({v})"
+            continue
+        mb = _BUS_BYPASS_KEY_RE.match(k)
+        if mb:
+            bypasses[int(mb.group(1))] = v.strip().lower() in ("true", "1")
             continue
         me = _BUS_EFF_KEY_RE.match(k)
         if me:
@@ -1235,11 +1366,14 @@ def _summarize_bus_layout_fallback(tres_txt: str) -> str:
             eff_ens[(int(men.group(1)), int(men.group(2)))] = v.strip()
 
     parts: list[str] = []
-    all_b = sorted(set(buses.keys()) | {b for b, _ in eff_refs} | {b for b, _ in eff_ens})
+    bus_objs: list[dict[str, object]] = []
+    all_b = sorted(set(buses.keys()) | set(bypasses.keys()) | {b for b, _ in eff_refs} | {b for b, _ in eff_ens})
     for b in all_b:
         bname = buses.get(b, "Master" if b == 0 else f"BUS_{b}")
+        byp = bypasses.get(b, False)
         slots = sorted({e for bb, e in set(eff_refs) | set(eff_ens) if bb == b})
         slist: list[str] = []
+        eobjs: list[dict[str, object]] = []
         for e in slots:
             sid = eff_refs.get((b, e))
             if sid is None:
@@ -1250,10 +1384,29 @@ def _summarize_bus_layout_fallback(tres_txt: str) -> str:
                 etype = sub_types.get(sid, f"UNRESOLVED({sid})")
             en = eff_ens.get((b, e), "missing")
             slist.append(f"eff{e}:{etype}(enabled={en})")
-        if b == 0 and bname == "Master" and not slist:
+            eobjs.append({"idx": e, "class": etype, "enabled": en.lower() in ("true", "1")})
+        bus_objs.append({"idx": b, "name": bname, "bypass": byp, "effects": eobjs})
+        if b == 0 and bname == "Master" and not byp and not slist:
             continue
-        parts.append(f"{b}:{bname}[{','.join(slist)}]")
-    return "; ".join(parts)
+        parts.append(f"{b}:{bname}(bypass={'true' if byp else 'false'})[{','.join(slist)}]")
+    return "; ".join(parts), bus_objs
+
+
+def _evaluate_bus_target(buses: list[dict[str, object]], bus_name: str | None) -> bool:
+    if not bus_name:
+        return False
+    for b in buses:
+        if b.get("idx") == 1 and b.get("name") == bus_name and b.get("bypass") is False:
+            effs = b.get("effects", [])
+            if isinstance(effs, list) and any(
+                isinstance(ef, dict)
+                and ef.get("idx") == 0
+                and ef.get("class") == "AudioEffectReverb"
+                and ef.get("enabled") is True
+                for ef in effs
+            ):
+                return True
+    return False
 
 
 def _anim_non_reset_names(amap: dict[str, dict[str, object]]) -> list[str]:
@@ -1265,7 +1418,7 @@ def _anim_players_equal(
     ref_aps: dict[str, dict[str, dict[str, object]]],
     sub_aps: dict[str, dict[str, dict[str, object]]],
 ) -> bool:
-    """Compare non-RESET animation lengths per player with exact float32 equality."""
+    """Compare non-RESET animation lengths per player with exact double equality."""
     if not ref_aps:
         return False
     for ap_path, ramap in ref_aps.items():
@@ -1280,7 +1433,7 @@ def _anim_players_equal(
             rl, sl = rmeta.get("len"), smeta.get("len")
             if not isinstance(rl, (int, float)) or not isinstance(sl, (int, float)):
                 return False
-            if _to_f32(float(rl)) != _to_f32(float(sl)):
+            if float(rl) != float(sl):
                 return False
     return True
 
@@ -1295,17 +1448,18 @@ def _format_track(tr: dict[str, object]) -> str:
     tpath = str(tr.get("path", "?"))
     ttype_raw = tr.get("type", 0)
     ttype = _ANIM_TRACK_TYPE_NAMES.get(int(ttype_raw), str(ttype_raw)) if isinstance(ttype_raw, int) else str(ttype_raw)
+    en = tr.get("enabled", True)
     times = tr.get("times", [])
     vals = tr.get("vals", [])
     ts = ",".join(_fmt_f32(t) for t in times) if isinstance(times, list) else ""
     vs = ",".join(_format_anim_val(v) for v in vals) if isinstance(vals, list) else ""
-    return f"{tpath}(type={ttype},times=[{ts}],vals=[{vs}])"
+    return f"{tpath}(type={ttype},en={'true' if en else 'false'},times=[{ts}],vals=[{vs}])"
 
 
 def _evaluate_anim_target(
     aps: dict[str, dict[str, dict[str, object]]], anim_name: str | None
 ) -> tuple[str | None, bool, bool]:
-    """Return (summary, exact_len_2, exact_key_1_5_distinct_val) for AnimRoot/AnimPlayer/<anim_name>."""
+    """Return (bounded_mover_summary, exact_len_2, exact_enabled_mover_key_1_5) for AnimRoot/AnimPlayer/<anim_name>."""
     amap = aps.get("AnimRoot/AnimPlayer")
     if not isinstance(amap, dict) or not amap:
         return None, False, False
@@ -1321,35 +1475,37 @@ def _evaluate_anim_target(
     if not isinstance(meta, dict):
         return f"MISSING({tname})", False, False
     lv = meta.get("len")
-    len_is_2 = isinstance(lv, (int, float)) and _to_f32(float(lv)) == _to_f32(2.0)
+    len_is_2 = isinstance(lv, (int, float)) and float(lv) == 2.0
     tracks = meta.get("tracks", [])
-    tr_strs: list[str] = []
+    mover_strs: list[str] = []
     key_1_5_ok = False
     if isinstance(tracks, list):
         for tr in tracks:
             if not isinstance(tr, dict):
                 continue
-            tr_strs.append(_format_track(tr))
             tpath = str(tr.get("path", ""))
+            if tpath == "Mover:position" and len(mover_strs) < 2:
+                mover_strs.append(_format_track(tr))
             ttype = tr.get("type")
+            en = tr.get("enabled", True)
+            resolves = tr.get("resolves", True)
             times = tr.get("times", [])
             vals = tr.get("vals", [])
             if (
                 tpath == "Mover:position"
                 and ttype in (0, "value")
+                and en is True
+                and resolves is True
                 and isinstance(times, list)
                 and isinstance(vals, list)
                 and len(times) == 3
                 and len(vals) == 3
                 and all(isinstance(t, (int, float)) for t in times)
                 and [_to_f32(float(t)) for t in times] == [_to_f32(0.0), _to_f32(1.0), _to_f32(1.5)]
+                and [_format_anim_val(v) for v in vals] == ["(40,60)", "(280,60)", "(200,60)"]
             ):
-                v0 = _format_anim_val(vals[0])
-                v1 = _format_anim_val(vals[1])
-                v2 = _format_anim_val(vals[2])
-                if v2 != v0 and v2 != v1:
-                    key_1_5_ok = True
-    summary = f"AnimRoot/AnimPlayer/{tname}: len={_fmt_f32(lv)}, tracks=[{'; '.join(tr_strs)}]"
+                key_1_5_ok = True
+    summary = f"AnimRoot/AnimPlayer/{tname}: len={_fmt_exact_double(lv)}, mover=[{'; '.join(mover_strs)}]"
     return summary, len_is_2, key_1_5_ok
 
 
@@ -1359,7 +1515,7 @@ def _format_anim_summary(aps: dict[str, dict[str, dict[str, object]]]) -> dict[s
         sub_d: dict[str, str] = {}
         for aname, meta in sorted(amap.items()):
             lv = meta.get("len")
-            ls = _fmt_f32(lv) if isinstance(lv, (int, float)) else str(lv)
+            ls = _fmt_exact_double(lv) if isinstance(lv, (int, float)) else str(lv)
             tracks = meta.get("tracks")
             if isinstance(tracks, list) and tracks:
                 tlist = "; ".join(_format_track(tr) for tr in tracks if isinstance(tr, dict))
@@ -1377,6 +1533,35 @@ def _extract_shader_albedos(shader_txt: str) -> list[str]:
 
 def _extract_gd_consts(gd_txt: str) -> list[str]:
     return [f"{m.group(1)}={m.group(2).strip()}" for m in _GD_CONST_RE.finditer(gd_txt)]
+
+
+def _inspect_pck_side(root: Path, rel: str) -> dict[str, object]:
+    raw, err = _read_bytes_safe(root, rel, max_bytes=MAX_PCK_BYTES)
+    if err is not None or raw is None:
+        return {"error": err or "unreadable", "pck_valid": False, "pck_launch_ok": False}
+    info: dict[str, object] = {
+        "raw_sha256": hashlib.sha256(raw).hexdigest()[:16],
+        "byte_len": len(raw),
+    }
+    pck_path = root / rel
+    info["pck_valid"] = compare_pck(pck_path, pck_path)
+    if info["pck_valid"] and GOLD_BIN.is_file() and os.access(GOLD_BIN, os.X_OK):
+        try:
+            from verifier import grade
+
+            out = grade._stock_launch_pack(GOLD_BIN, pck_path)
+            if out is not None:
+                info["pck_launch_ok"] = True
+                info["pck_stdout"] = " ".join(out.splitlines())[:200]
+            else:
+                info["pck_launch_ok"] = False
+                info["pck_stdout"] = ""
+        except Exception:  # noqa: BLE001
+            info["pck_launch_ok"] = False
+            info["pck_stdout"] = ""
+    else:
+        info["pck_launch_ok"] = False
+    return info
 
 
 def _analyze_side(
@@ -1400,9 +1585,8 @@ def _analyze_side(
 
     if is_proj:
         stock = _stock_inspect_cua(root, rel, "project")
-        _, _, _, norm, ov_fb = _parse_project_application_fallback(root, rel, txt)
+        _, _, _, norm, ov_fb, ver_fb = _parse_project_application_fallback(root, rel, txt)
         if stock is not None:
-            # Never fall back to regex extraction when stock Godot ran and rejected the config.
             info["config_valid"] = bool(stock.get("config_valid", False)) and bool(stock.get("ok", False))
             info["override_cfg"] = bool(stock.get("override_cfg", False))
             if info["config_valid"]:
@@ -1414,12 +1598,12 @@ def _analyze_side(
                 info["main_scene"] = "INVALID_CONFIG"
                 info["main_scene_loadable"] = False
         else:
-            app_name, ms, loadable, _, _ = _parse_project_application_fallback(root, rel, txt)
-            info["config_valid"] = True
+            app_name, ms, loadable, _, _, _ = _parse_project_application_fallback(root, rel, txt)
+            info["config_valid"] = ver_fb
             info["override_cfg"] = ov_fb
-            info["project_name"] = app_name
-            info["main_scene"] = ms
-            info["main_scene_loadable"] = loadable
+            info["project_name"] = app_name if ver_fb else "INVALID_CONFIG"
+            info["main_scene"] = ms if ver_fb else "INVALID_CONFIG"
+            info["main_scene_loadable"] = loadable if ver_fb else False
         info["proj_norm"] = norm
 
     if is_tscn:
@@ -1435,6 +1619,9 @@ def _analyze_side(
                 info["key_nodes"] = key_s
                 if tgt_s:
                     info["target_nodes"] = tgt_s
+                conns = stock.get("connections", [])
+                if isinstance(conns, list) and conns:
+                    info["connections"] = [str(c) for c in conns]
                 anims = stock.get("anims", {})
                 if isinstance(anims, dict) and anims:
                     info["anim_players"] = anims
@@ -1443,11 +1630,13 @@ def _analyze_side(
                 info["key_nodes"] = "SCENE_LOAD_FAILED"
                 info["target_nodes"] = "SCENE_LOAD_FAILED"
         else:
-            all_s, key_s, tgt_s = _summarize_nodes_fallback(txt, rel=rel, params=params)
+            all_s, key_s, tgt_s, conns = _summarize_nodes_fallback(txt, rel=rel, params=params)
             info["nodes"] = all_s
             info["key_nodes"] = key_s
             if tgt_s:
                 info["target_nodes"] = tgt_s
+            if conns:
+                info["connections"] = conns
             has_ap, aps = _extract_named_animations_fallback(txt)
             if has_ap:
                 info["anim_players"] = aps
@@ -1455,14 +1644,24 @@ def _analyze_side(
     if is_bus:
         stock = _stock_inspect_cua(root, rel, "bus")
         if stock is not None:
-            info["bus_layout_valid"] = bool(stock.get("ok", False))
-            info["bus_layout"] = str(stock.get("bus_layout", "PROBE_ERROR")) if stock.get("ok") else str(
+            valid = bool(stock.get("ok", False))
+            info["bus_layout_valid"] = valid
+            info["bus_layout"] = str(stock.get("bus_layout", "PROBE_ERROR")) if valid else str(
                 stock.get("bus_layout", f"PROBE_ERROR({stock.get('probe_error', 'failed')})")
             )
+            buses_raw = stock.get("buses", [])
+            if valid and isinstance(buses_raw, list):
+                info["bus_target_ok"] = _evaluate_bus_target(
+                    [b for b in buses_raw if isinstance(b, dict)], params.get("bus_name")
+                )
+            else:
+                info["bus_target_ok"] = False
         else:
-            bl = _summarize_bus_layout_fallback(txt)
-            info["bus_layout_valid"] = bool(bl) and not bl.startswith("INVALID")
+            bl, bus_objs = _summarize_bus_layout_fallback(txt)
+            valid = bool(bl) and not bl.startswith("INVALID")
+            info["bus_layout_valid"] = valid
             info["bus_layout"] = bl
+            info["bus_target_ok"] = valid and _evaluate_bus_target(bus_objs, params.get("bus_name"))
 
     if is_shader:
         info["shader_albedo"] = _extract_shader_albedos(txt)
@@ -1481,6 +1680,30 @@ def main() -> int:
         return 2
     rel = sys.argv[1]
     params = _load_params()
+
+    # Dedicated safe binary PCK validator (never dumps raw binary bytes)
+    if rel.endswith(".pck"):
+        print(f"FILE: {rel}")
+        r_pck = _inspect_pck_side(REF_ROOT, rel)
+        s_pck = _inspect_pck_side(SUB_ROOT, rel)
+        if "error" in r_pck:
+            print(f"REF_ERROR: {r_pck['error']}")
+        if "error" in s_pck:
+            print(f"SUB_ERROR: {s_pck['error']}")
+        if "raw_sha256" in r_pck:
+            print(f"RAW_SHA256_REF: {r_pck['raw_sha256']}")
+        if "raw_sha256" in s_pck:
+            print(f"RAW_SHA256_SUB: {s_pck['raw_sha256']}")
+        print(f"PCK_VALID_REF: {r_pck.get('pck_valid', False)}")
+        print(f"PCK_VALID_SUB: {s_pck.get('pck_valid', False)}")
+        print(f"PCK_LAUNCH_OK_REF: {r_pck.get('pck_launch_ok', False)}")
+        print(f"PCK_LAUNCH_OK_SUB: {s_pck.get('pck_launch_ok', False)}")
+        if "pck_stdout" in r_pck:
+            print(f"PCK_STDOUT_REF: {r_pck['pck_stdout']}")
+        if "pck_stdout" in s_pck:
+            print(f"PCK_STDOUT_SUB: {s_pck['pck_stdout']}")
+        return 0
+
     target_bytes = _expected_target_bytes(rel, params)
 
     sub_raw, sub_err = _read_bytes_safe(SUB_ROOT, rel)
@@ -1584,41 +1807,50 @@ def main() -> int:
     if "scene_loadable" in sub_info:
         print(f"SCENE_LOADABLE_SUB: {sub_info['scene_loadable']}")
 
-    # Strictly bounded target-node summary BEFORE variable-length lists so judge cap never hides targets
+    # Strictly bounded exact-path target summary BEFORE variable-length lists
     if "target_nodes" in ref_info:
         print(f"TARGET_NODES_REF: {ref_info['target_nodes']}")
     if "target_nodes" in sub_info:
         print(f"TARGET_NODES_SUB: {sub_info['target_nodes']}")
 
+    if "connections" in ref_info:
+        print(f"CONNECTIONS_REF: {ref_info['connections']}")
+    if "connections" in sub_info:
+        print(f"CONNECTIONS_SUB: {sub_info['connections']}")
+
+    # Fixed-size animation verdicts FIRST, then bounded Mover summary, then full ANIM_MAP
     if "anim_players" in ref_info or "anim_players" in sub_info:
         raps = ref_info.get("anim_players", {})
         saps = sub_info.get("anim_players", {})
         assert isinstance(raps, dict) and isinstance(saps, dict)
         anim_name = params.get("anim_name")
-        if "anim_players" in ref_info:
-            rs, rlen2, rk15 = _evaluate_anim_target(raps, anim_name)
-            if rs is not None:
-                print(f"ANIM_TARGET_REF: {rs}")
-                print(f"ANIM_TARGET_LEN_EXACT_2_REF: {rlen2}")
-                print(f"ANIM_TARGET_KEY_1_5_REF: {rk15}")
-            print(f"ANIM_MAP_REF: {_format_anim_summary(raps)}")
-        if "anim_players" in sub_info:
-            ss, slen2, sk15 = _evaluate_anim_target(saps, anim_name)
-            if ss is not None:
-                print(f"ANIM_TARGET_SUB: {ss}")
-                print(f"ANIM_TARGET_LEN_EXACT_2_SUB: {slen2}")
-                print(f"ANIM_TARGET_KEY_1_5_SUB: {sk15}")
-            print(f"ANIM_MAP_SUB: {_format_anim_summary(saps)}")
+        rs, rlen2, rk15 = _evaluate_anim_target(raps, anim_name) if "anim_players" in ref_info else (None, False, False)
+        ss, slen2, sk15 = _evaluate_anim_target(saps, anim_name) if "anim_players" in sub_info else (None, False, False)
+        if rs is not None:
+            print(f"ANIM_TARGET_LEN_EXACT_2_REF: {rlen2}")
+            print(f"ANIM_TARGET_KEY_1_5_REF: {rk15}")
+        if ss is not None:
+            print(f"ANIM_TARGET_LEN_EXACT_2_SUB: {slen2}")
+            print(f"ANIM_TARGET_KEY_1_5_SUB: {sk15}")
         if "anim_players" in ref_info and "anim_players" in sub_info:
             print(f"ANIM_LENGTH_EXACT_MATCH: {_anim_players_equal(raps, saps)}")
+        if rs is not None:
+            print(f"ANIM_TARGET_REF: {rs}")
+        if ss is not None:
+            print(f"ANIM_TARGET_SUB: {ss}")
+        if "anim_players" in ref_info:
+            print(f"ANIM_MAP_REF: {_format_anim_summary(raps)}")
+        if "anim_players" in sub_info:
+            print(f"ANIM_MAP_SUB: {_format_anim_summary(saps)}")
 
+    # Fixed-size AudioBusLayout verdicts FIRST before variable-length BUS_LAYOUT strings
     if "bus_layout" in ref_info or "bus_layout" in sub_info:
         if "bus_layout" in ref_info:
             print(f"BUS_LAYOUT_VALID_REF: {ref_info.get('bus_layout_valid', False)}")
-            print(f"BUS_LAYOUT_REF: {ref_info['bus_layout']}")
+            print(f"BUS_TARGET_OK_REF: {ref_info.get('bus_target_ok', False)}")
         if "bus_layout" in sub_info:
             print(f"BUS_LAYOUT_VALID_SUB: {sub_info.get('bus_layout_valid', False)}")
-            print(f"BUS_LAYOUT_SUB: {sub_info['bus_layout']}")
+            print(f"BUS_TARGET_OK_SUB: {sub_info.get('bus_target_ok', False)}")
         if "bus_layout" in ref_info and "bus_layout" in sub_info:
             rbl = str(ref_info["bus_layout"])
             sbl = str(sub_info["bus_layout"])
@@ -1630,6 +1862,10 @@ def main() -> int:
                 and rbl == sbl
             )
             print(f"BUS_LAYOUT_MATCH: {bl_ok}")
+        if "bus_layout" in ref_info:
+            print(f"BUS_LAYOUT_REF: {ref_info['bus_layout']}")
+        if "bus_layout" in sub_info:
+            print(f"BUS_LAYOUT_SUB: {sub_info['bus_layout']}")
 
     if "shader_albedo" in ref_info:
         print(f"SHADER_ALBEDO_REF: {ref_info['shader_albedo']}")
@@ -1649,7 +1885,7 @@ def main() -> int:
     if "gd_consts" in sub_info:
         print(f"GD_CONSTS_SUB: {sub_info['gd_consts']}")
 
-    # Variable-length node lists AFTER bounded target verdicts
+    # Variable-length node lists AFTER all bounded verdicts
     if "key_nodes" in ref_info and ref_info["key_nodes"] != ref_info.get("nodes"):
         print(f"KEY_NODES_REF: {ref_info['key_nodes']}")
     if "key_nodes" in sub_info and sub_info["key_nodes"] != sub_info.get("nodes"):

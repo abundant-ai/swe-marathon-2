@@ -25,6 +25,8 @@ def main() -> None:
     help_class = rng.choice(["CharacterBody3D", "RigidBody2D", "AnimationPlayer", "TileMapLayer"])
     dup_name = f"SubLabel_{rng.randint(10, 99)}"
     first_node = f"HeroLabel_{rng.randint(10, 99)}"
+    renamed_script = f"logic_{rng.randint(10, 99)}"
+    pack_name = f"game_{rng.randint(10, 99)}"
     box_r = round(rng.uniform(0.80, 0.95), 2)
     box_g = round(rng.uniform(0.24, 0.38), 2)
     box_b = round(rng.uniform(0.08, 0.16), 2)
@@ -89,7 +91,7 @@ def main() -> None:
         '[rendering]\nrenderer/rendering_method="gl_compatibility"\n'
         'renderer/rendering_method.mobile="gl_compatibility"\n'
     )
-    cube_x = round(rng.uniform(-0.8, 0.8), 2)
+    cube_x = round(rng.uniform(-0.55, 0.30), 2)
     (d3 / "scene3d.tscn").write_text(
         '[gd_scene load_steps=5 format=3 uid="uid://cua3dscene001"]\n\n'
         '[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_box01"]\n'
@@ -211,6 +213,8 @@ def main() -> None:
         "help_class": help_class,
         "dup_name": dup_name,
         "first_node": first_node,
+        "renamed_script": renamed_script,
+        "pack_name": pack_name,
         "shader_rgb": f"vec3({sh_r}, {sh_g}, {sh_b})",
     }
     (out / "params.json").write_text(json.dumps(params, indent=2) + "\n")

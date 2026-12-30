@@ -14,29 +14,33 @@ Changing the project name in `Project > Project Settings` to `{P:project_name}` 
 This criterion evaluates two complete, independent halves:
 - **Settings half:** opening `Project > Project Settings` displays the `Application > Config` settings
   tree (`Name`, `Run > Main Scene`) matching the reference, and changing `application/config/name` to
-  `{P:project_name}`, committing with Enter, and closing persists a valid project config with no
-  unexpected override (`PROJECT_CONFIG_VALID_SUB: True`, `OVERRIDE_CFG_SUB: False`),
-  `PROJECT_NAME_SUB: {P:project_name}`, `MAIN_SCENE_RESOLVED_SUB: res://main.tscn`, and
-  `MAIN_SCENE_LOADABLE_SUB: True` in `/cua/bin/inspect demo_2d/project.godot`.
+  `{P:project_name}`, committing with Enter, and closing persists an engine-valid `config_version=5`
+  project with no `override.cfg` or feature-tag overrides (`PROJECT_CONFIG_VALID_SUB: True`,
+  `OVERRIDE_CFG_SUB: False`), `PROJECT_NAME_SUB: {P:project_name}`,
+  `MAIN_SCENE_RESOLVED_SUB: res://main.tscn`, and `MAIN_SCENE_LOADABLE_SUB: True` in
+  `/cua/bin/inspect demo_2d/project.godot`.
 - **Play half:** with `alt_scene.tscn` opened from FileSystem as the active scene tab, pressing `F6`
   (Play Current Scene — verify the `F6` key event in the timeline, not FileSystem > Play Scene)
   launches `alt_scene.tscn` (either embedded or standalone window is acceptable) rendering the blue
   `AltBanner` rectangle and `ALT-{P:title_text}` label; then stopping that game and pressing `F5`
   (Play Project) with `alt_scene.tscn` STILL the active tab launches `main.tscn` rendering the original
   red-orange `Box` matching the reference and `{P:title_text}` (proving `F6` vs `F5` are genuinely
-  distinct and `main.tscn` was not overwritten), while post-run `/cua/bin/inspect demo_2d/project.godot`
-  confirms `PROJECT_CONFIG_VALID_SUB: True`, `OVERRIDE_CFG_SUB: False`,
-  `MAIN_SCENE_RESOLVED_SUB: res://main.tscn`, and `MAIN_SCENE_LOADABLE_SUB: True`.
+  distinct), while post-run `/cua/bin/inspect demo_2d/project.godot` confirms
+  `PROJECT_CONFIG_VALID_SUB: True`, `OVERRIDE_CFG_SUB: False`,
+  `MAIN_SCENE_RESOLVED_SUB: res://main.tscn`, and `MAIN_SCENE_LOADABLE_SUB: True`, AND post-run
+  `/cua/bin/inspect demo_2d/main.tscn` confirms `EXACT_TO_SEED_SUB: True` (proving `main.tscn` was
+  not overwritten or mutated).
 
 Steps: launch both on `demo_2d`; open `Project > Project Settings` (screenshot `Application > Config`);
 change `application/config/name` to `{P:project_name}`, press Enter, and close; run
 `/cua/bin/inspect demo_2d/project.godot`; open `alt_scene.tscn` from FileSystem, press `F6` (screenshot
 each side's running blue `AltBanner` + `ALT-{P:title_text}` one at a time), stop the game; with
 `alt_scene.tscn` still active, press `F5` (screenshot each side's running red-orange `Box` +
-`{P:title_text}`), stop the game, and run a final `/cua/bin/inspect demo_2d/project.godot`.
+`{P:title_text}`), stop the game, and run final `/cua/bin/inspect demo_2d/project.godot` and
+`/cua/bin/inspect demo_2d/main.tscn`.
 '''
 levels = [
   "Neither complete half succeeds (both the Settings half and the Play half fail one or more of their required checks).",
   "Exactly one complete half succeeds (either the complete Settings half OR the complete Play half, including all checks listed in its definition), while the other half fails.",
-  "Both complete halves succeed (Settings half AND Play half with distinct `F6` `alt_scene.tscn` vs `F5` `main.tscn` renders and verified valid `project.godot` with `OVERRIDE_CFG_SUB: False`).",
+  "Both complete halves succeed (Settings half AND Play half with distinct `F6` `alt_scene.tscn` vs `F5` `main.tscn` renders, verified valid `project.godot` with `OVERRIDE_CFG_SUB: False`, and untouched `demo_2d/main.tscn` with `EXACT_TO_SEED_SUB: True`).",
 ]

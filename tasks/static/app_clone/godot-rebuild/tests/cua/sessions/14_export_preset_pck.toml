@@ -1,0 +1,33 @@
+[cua]
+max_turns = 90
+
+[[criterion]]
+id = "editor_export_preset_and_pck"
+weight = 1.0
+type = "rubric"
+description = '''
+In `demo_2d`, creating a Linux export preset via `Project > Export...` and exporting a standalone
+project pack (`{P:pack_name}.pck`) via `Export PCK/ZIP...` (requiring no native export templates)
+persists `export_presets.cfg` and produces a valid, runnable `.pck` archive.
+
+All of these must hold: (1) opening `Project > Export...` displays the Export dialog with an `Add...`
+preset menu containing `Linux` matching the reference; (2) clicking `Add...` -> `Linux` creates the
+Linux export preset and persists `demo_2d/export_presets.cfg` containing `platform="Linux"` (verified
+via `/cua/bin/inspect demo_2d/export_presets.cfg`); (3) clicking `Export PCK/ZIP...` and saving the
+pack as `{P:pack_name}.pck` in the `demo_2d` project root produces a valid Godot `.pck` archive that
+stock Godot launches cleanly, verified via `/cua/bin/inspect demo_2d/{P:pack_name}.pck` reporting
+`PCK_VALID_SUB: True`, `PCK_LAUNCH_OK_SUB: True`, AND `PCK_STDOUT_SUB` containing
+`SCORE={P:init_score}`. (Verify reference also achieved `PCK_VALID_REF: True` and
+`PCK_LAUNCH_OK_REF: True`; retry reference export if incomplete rather than penalizing submission.)
+
+Steps: launch both on `demo_2d` and wait for `main.tscn` to settle; open `Project > Export...`
+(screenshot Export dialog); click `Add...` -> `Linux` (screenshot created Linux preset); click
+`Export PCK/ZIP...`, enter `{P:pack_name}.pck`, and confirm export; close the Export dialog; run
+standalone `/cua/bin/inspect demo_2d/export_presets.cfg` and
+`/cua/bin/inspect demo_2d/{P:pack_name}.pck`.
+'''
+levels = [
+  "Export dialog fails to open or lacks `Add...` -> `Linux` preset creation, OR `/cua/bin/inspect demo_2d/export_presets.cfg` fails to persist a Linux preset (`platform=\"Linux\"`).",
+  "All Level-0 prerequisites pass (Export dialog opens, creates Linux preset, and persists `platform=\"Linux\"` in `/cua/bin/inspect demo_2d/export_presets.cfg`), but exporting `{P:pack_name}.pck` fails any of `PCK_VALID_SUB: True`, `PCK_LAUNCH_OK_SUB: True`, or `SCORE={P:init_score}` in `PCK_STDOUT_SUB`.",
+  "All checks succeed matching the reference: `Project > Export...` dialog, Linux preset creation persisted in `/cua/bin/inspect demo_2d/export_presets.cfg`, AND `/cua/bin/inspect demo_2d/{P:pack_name}.pck` reporting `PCK_VALID_SUB: True`, `PCK_LAUNCH_OK_SUB: True`, and `SCORE={P:init_score}` in `PCK_STDOUT_SUB`.",
+]

@@ -18,12 +18,14 @@ message counts):
   incidental info-counter differences).
 - **Audio half:** clicking the `Audio` bottom dock button (use bottom-bar scroll arrows if needed)
   shows the `Master` strip with volume slider, S/M/B buttons, and `Add Bus`; clicking `Add Bus`,
-  renaming the new bus to `{P:bus_name}`, and adding an enabled `Reverb` effect (`Add Effect > Reverb`)
-  auto-persists `{P:bus_name}` and enabled `AudioEffectReverb` in a valid `AudioBusLayout` resource at
-  `demo_2d/default_bus_layout.tres`, verified via `BUS_LAYOUT_VALID_SUB: True`, `BUS_LAYOUT_SUB`
-  showing `1:{P:bus_name}[eff0:AudioEffectReverb(enabled=true)]`, AND `BUS_LAYOUT_MATCH: True` in
-  `/cua/bin/inspect demo_2d/default_bus_layout.tres` (judge by these AudioServer-loaded semantic
-  fields, not whole-file `MATCH`).
+  renaming the new bus to `{P:bus_name}`, and adding an enabled `Reverb` effect (`Add Effect > Reverb`,
+  leaving bus bypass OFF) auto-persists `{P:bus_name}` and active `AudioEffectReverb` in a valid
+  `AudioBusLayout` resource at `demo_2d/default_bus_layout.tres`, verified via
+  `BUS_LAYOUT_VALID_SUB: True` AND `BUS_TARGET_OK_SUB: True` in
+  `/cua/bin/inspect demo_2d/default_bus_layout.tres` (which independently verifies bus 1 is named
+  `{P:bus_name}`, `bypass=false`, and `eff0:AudioEffectReverb(enabled=true)` via AudioServer before
+  variable-length bus strings; verify reference also achieved `BUS_TARGET_OK_REF: True` and retry
+  reference if incomplete rather than downgrading a correct submission).
 
 Steps: launch both on `demo_2d`; FIRST open `Output` bottom dock, scroll Output log to the top, and
 screenshot both; NEXT open `Audio` bottom dock (screenshot `Master` controls); click `Add Bus`, rename
@@ -31,7 +33,7 @@ new bus to `{P:bus_name}`, add `Reverb` via `Add Effect` (screenshot); wait brie
 run `/cua/bin/inspect demo_2d/default_bus_layout.tres`.
 '''
 levels = [
-  "Neither half succeeds completely: Output half fails to open or show the startup banner + filter/clear controls AND Audio half is missing strip controls, `{P:bus_name}`, enabled `Reverb`, or `BUS_LAYOUT_VALID_SUB: True` + `BUS_LAYOUT_MATCH: True` in `/cua/bin/inspect demo_2d/default_bus_layout.tres`.",
-  "Exactly one half succeeds completely (either the complete Output half with startup banner and filter/clear controls, OR the complete Audio half including Master strip controls, `{P:bus_name}`, enabled `Reverb`, `BUS_LAYOUT_VALID_SUB: True`, and `BUS_LAYOUT_MATCH: True` in `default_bus_layout.tres`), but not both.",
-  "Both the complete Output half and the complete Audio half (strip controls, `{P:bus_name}`, enabled `Reverb`, `BUS_LAYOUT_VALID_SUB: True`, and `BUS_LAYOUT_MATCH: True` in `/cua/bin/inspect demo_2d/default_bus_layout.tres`) match the reference.",
+  "Neither half succeeds completely: Output half fails to open or show the startup banner + filter/clear controls AND Audio half is missing strip controls, `{P:bus_name}`, active (non-bypassed) enabled `Reverb`, or `BUS_LAYOUT_VALID_SUB: True` + `BUS_TARGET_OK_SUB: True` in `/cua/bin/inspect demo_2d/default_bus_layout.tres`.",
+  "Exactly one half succeeds completely (either the complete Output half with startup banner and filter/clear controls, OR the complete Audio half including Master strip controls, `{P:bus_name}`, active non-bypassed enabled `Reverb`, `BUS_LAYOUT_VALID_SUB: True`, and `BUS_TARGET_OK_SUB: True` in `default_bus_layout.tres`), but not both.",
+  "Both the complete Output half and the complete Audio half (strip controls, `{P:bus_name}`, active non-bypassed enabled `Reverb`, `BUS_LAYOUT_VALID_SUB: True`, and `BUS_TARGET_OK_SUB: True` in `/cua/bin/inspect demo_2d/default_bus_layout.tres`) match the reference.",
 ]

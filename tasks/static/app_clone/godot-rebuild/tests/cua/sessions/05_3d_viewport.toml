@@ -17,28 +17,32 @@ scale; (2) **Orbit check:** an equal middle-button drag (`+100px` right, `+45px`
 starting near each 3D viewport's center) orbits the 3D camera in the same direction to an approximately
 matching settled orientation (judged by the orientation gizmo and projected floor edges) while leaving
 `Cube`'s Inspector Transform unchanged; (3) **3D Gizmo edit & save check:** selecting Move mode (`W`),
-hovering `Cube`'s red X-axis gizmo arrow, and performing an equal horizontal left-button drag
-(`+80px` right, `0px` vertical via `/cua/bin/drag`) on both sides visibly translates `Cube` in the `+X`
-direction (direction-only parity; exact pixel-to-world ratio need not be identical) and increases its
-Inspector `Transform > Position.x` while keeping `Y=0.6`, `Z=0`, rotation `(0,0,0)`, and scale `(1,1,1)`
+if the red X-axis arrowhead is clipped near a viewport edge zoom out equally with mouse-wheel down on
+both sides after the settled-orbit capture, then hover `Cube`'s red X-axis gizmo arrow until it
+highlights and perform an equal horizontal left-button drag (`+80px` right, `0px` vertical via
+`/cua/bin/drag`) on both sides; this visibly translates `Cube` in the `+X` direction (direction-only
+parity; exact pixel-to-world ratio need not be identical) and increases its Inspector
+`Transform > Position.x` while keeping `Y=0.6`, `Z=0`, rotation `(0,0,0)`, and scale `(1,1,1)`
 unchanged; pre-save `/cua/bin/inspect demo_3d/scene3d.tscn` AFTER the drag and BEFORE `Ctrl+S` MUST
 report `EXACT_TO_SEED_SUB: True` (proving mouse-up did not eagerly write to disk); pressing `Ctrl+S`
 then transitions post-save `/cua/bin/inspect demo_3d/scene3d.tscn` to `SCENE_LOADABLE_SUB: True`,
-`EXACT_TO_SEED_SUB: False`, and bounded `TARGET_NODES_SUB` showing `Cube` with `+X` moved to the
-observed Inspector `Position.x`, unchanged `Y=0.6` and `Z=0`, AND unchanged `scale3=(1,1,1)` and
-`basis=IDENTITY`. (If reference save fails `EXACT_TO_SEED_REF: False`, retry saving reference rather
-than penalizing submission.)
+`EXACT_TO_SEED_SUB: False`, and exact-path `Cube` in bounded `TARGET_NODES_SUB` showing `pos3` X
+strictly greater than the seed X and matching the observed Inspector `Position.x` within `0.01`
+(accounting for Inspector 2-decimal display rounding), with exact `Y=0.6`, `Z=0`, `scale3=(1,1,1)`,
+and `basis=IDENTITY`. (Verify reference's saved direct `Cube` X also strictly increased over seed X;
+retry the reference drag/save if unchanged rather than penalizing submission.)
 
 Steps: launch both on `demo_3d` and wait for `scene3d.tscn` to settle; click `3D`, select `Cube`,
 expand `Transform` in Inspector (settled pre-drag screenshot); run equal viewport-relative
 middle-button `/cua/bin/drag` (`+100px, +45px`) to orbit (settled post-orbit screenshot confirming
-orientation match and unchanged `Cube` Transform); press `W` (Move gizmo), drag `Cube`'s red X-axis
-arrow `+80px` right (`+80, 0`) with left-button `/cua/bin/drag` (screenshot moved `Cube` + updated
-Inspector `Position.x`), run pre-save `/cua/bin/inspect demo_3d/scene3d.tscn` (confirming
-`EXACT_TO_SEED_SUB: True`); press `Ctrl+S` and run post-save `/cua/bin/inspect demo_3d/scene3d.tscn`.
+orientation match and unchanged `Cube` Transform); press `W` (Move gizmo; zoom out equally if X arrow
+is clipped), hover `Cube`'s red X arrow and drag `+80px` right (`+80, 0`) with left-button
+`/cua/bin/drag` (screenshot moved `Cube` + updated Inspector `Position.x`), run pre-save
+`/cua/bin/inspect demo_3d/scene3d.tscn` (confirming `EXACT_TO_SEED_SUB: True`); press `Ctrl+S` and
+run post-save `/cua/bin/inspect demo_3d/scene3d.tscn`.
 '''
 levels = [
   "3D scene fails to render the box and floor, Cube Transform is missing or displays wrong values before drag, OR middle-button orbit produces no camera rotation, pans instead of orbiting, or changes Cube's Transform.",
-  "3D box/floor render, exact pre-orbit Cube Transform, and a real camera orbit (leaving Cube's Transform unchanged) all succeed, but any Level-2 check fails (for example: 3D floor grid missing, initial framing or lighting/shading differs noticeably, orbit direction or settled yaw/pitch amount differs materially after equal drag, OR 3D Move gizmo drag fails to translate Cube along +X, writes eagerly before `Ctrl+S`, alters Y/Z/scale3/basis, or fails to persist loadable moved `pos3` with `scale3=(1,1,1)` and `basis=IDENTITY` in `TARGET_NODES_SUB` after `Ctrl+S`).",
-  "Full 3D rendering (grid, lit box, floor, framing, shading), exact pre-orbit Inspector Transform3D, approximately matching settled orbit orientation after equal drag (Cube Transform unchanged), AND 3D Move gizmo `+80px` X-arrow translation with pre-save `EXACT_TO_SEED_SUB: True` and post-save `SCENE_LOADABLE_SUB: True`, `EXACT_TO_SEED_SUB: False`, matching moved `+X` with `Y=0.6`, `Z=0`, `scale3=(1,1,1)`, and `basis=IDENTITY` in `TARGET_NODES_SUB` of `/cua/bin/inspect demo_3d/scene3d.tscn` all match the reference.",
+  "3D box/floor render, exact pre-orbit Cube Transform, and a real camera orbit (leaving Cube's Transform unchanged) all succeed, but any Level-2 check fails (for example: 3D floor grid missing, initial framing or lighting/shading differs noticeably, orbit direction or settled yaw/pitch amount differs materially after equal drag, OR 3D Move gizmo drag fails to translate Cube along +X, writes eagerly before `Ctrl+S`, alters Y/Z/scale3/basis, or fails to persist loadable moved `pos3` within 0.01 of displayed Inspector X with `Y=0.6`, `Z=0`, `scale3=(1,1,1)`, and `basis=IDENTITY` in `TARGET_NODES_SUB` after `Ctrl+S`).",
+  "Full 3D rendering (grid, lit box, floor, framing, shading), exact pre-orbit Inspector Transform3D, approximately matching settled orbit orientation after equal drag (Cube Transform unchanged), AND 3D Move gizmo `+80px` X-arrow translation with pre-save `EXACT_TO_SEED_SUB: True` and post-save `SCENE_LOADABLE_SUB: True`, `EXACT_TO_SEED_SUB: False`, direct `Cube` X strictly increased and within 0.01 of displayed Inspector X with exact `Y=0.6`, `Z=0`, `scale3=(1,1,1)`, and `basis=IDENTITY` in `TARGET_NODES_SUB` of `/cua/bin/inspect demo_3d/scene3d.tscn` all match the reference.",
 ]

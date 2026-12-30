@@ -9,6 +9,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from pathlib import Path
@@ -159,22 +160,84 @@ def normalize_tscn(text: str) -> str:
             str_uid_map[k] = f'uid="uid://NORM{len(str_uid_map)}"'
         return str_uid_map[k]
 
-    def _norm_header_spacing(hdr: str) -> str:
-        parts = _QUOTED_SPLIT_RE.split(hdr)
-        for i in range(0, len(parts), 2):
-            parts[i] = re.sub(r"\s*=\s*", "=", parts[i])
-        return "".join(parts)
+    def _canonicalize_section_header(hdr: str) -> tuple[str, bool]:
+        if not (hdr.startswith("[") and hdr.endswith("]")):
+            return hdr, True
+        inner = hdr[1:-1].strip()
+        if not inner:
+            return hdr, False
+        sp = inner.find(" ")
+        if sp == -1:
+            return f"[{inner}]", True
+        tag = inner[:sp]
+        rest = inner[sp + 1 :].strip()
+        if not rest:
+            return f"[{tag}]", True
+        attrs: list[tuple[str, str]] = []
+        seen_keys: set[str] = set()
+        i = 0
+        n = len(rest)
+        while i < n:
+            while i < n and rest[i].isspace():
+                i += 1
+            if i >= n:
+                break
+            k_start = i
+            while i < n and not rest[i].isspace() and rest[i] != "=":
+                i += 1
+            key = rest[k_start:i]
+            if not key:
+                return hdr, False
+            while i < n and rest[i].isspace():
+                i += 1
+            if i >= n or rest[i] != "=":
+                return hdr, False
+            i += 1
+            while i < n and rest[i].isspace():
+                i += 1
+            v_start = i
+            depth = 0
+            in_q: str | None = None
+            esc = False
+            while i < n:
+                ch = rest[i]
+                if in_q is not None:
+                    if esc:
+                        esc = False
+                    elif ch == "\\":
+                        esc = True
+                    elif ch == in_q:
+                        in_q = None
+                else:
+                    if ch in ('"', "'"):
+                        in_q = ch
+                    elif ch in "([{":
+                        depth += 1
+                    elif ch in ")]}":
+                        depth = max(0, depth - 1)
+                    elif ch.isspace() and depth == 0:
+                        break
+                i += 1
+            val = rest[v_start:i]
+            if not val or depth != 0 or in_q is not None or key in seen_keys:
+                return hdr, False
+            seen_keys.add(key)
+            attrs.append((key, val))
+        attrs.sort(key=lambda kv: kv[0])
+        return f"[{tag} " + " ".join(f"{k}={v}" for k, v in attrs) + "]", True
 
-    def _norm_header_node_uid(hdr: str | None) -> str | None:
+    def _norm_header_node_uid(hdr: str | None) -> tuple[str | None, bool]:
         if hdr is None:
-            return None
-        hdr = _norm_header_spacing(hdr)
+            return None, True
+        hdr, ok = _canonicalize_section_header(hdr)
+        if not ok:
+            return hdr, False
         if hdr.startswith("[node "):
             parts = _QUOTED_SPLIT_RE.split(hdr)
             for i in range(0, len(parts), 2):
                 parts[i] = _UNIQUE_ID_RE.sub(sub_uid, parts[i])
-            return "".join(parts)
-        return hdr
+            return "".join(parts), True
+        return hdr, True
 
     # Separate header/declarations from body sections while preserving exact order of [node]/[resource]/[connection]
     leading: list[tuple[str | None, list[str]]] = []
@@ -186,7 +249,9 @@ def normalize_tscn(text: str) -> str:
     invalid_layout = False
 
     for raw_hdr, body in sections:
-        hdr = _norm_header_node_uid(raw_hdr)
+        hdr, hdr_ok = _norm_header_node_uid(raw_hdr)
+        if not hdr_ok:
+            invalid_layout = True
         norm_body = [_REMAP_UID_RE.sub(r"\1uid://NORM_REMAP\2", _BARE_UID_RE.sub("uid://NORM", ln)) for ln in body]
         if hdr is not None and hdr.startswith("[ext_resource "):
             if body_sections:
@@ -728,6 +793,23 @@ def compare_zip(gold_path: Path, sub_path: Path) -> bool:
         return False
 
 
+def compare_xml(gold_path: Path, sub_path: Path) -> bool:
+    """Compare two XML documents structurally (order-independent attributes, normalized whitespace)."""
+    def _canon(elem: ET.Element) -> tuple[object, ...]:
+        attrs = tuple(sorted((str(k), str(v)) for k, v in elem.attrib.items()))
+        text = (elem.text or "").strip()
+        tail = (elem.tail or "").strip()
+        children = tuple(_canon(c) for c in elem)
+        return (elem.tag, attrs, text, tail, children)
+
+    try:
+        eg = ET.fromstring(gold_path.read_text(encoding="utf-8", errors="strict"))
+        es = ET.fromstring(sub_path.read_text(encoding="utf-8", errors="strict"))
+    except (OSError, UnicodeDecodeError, ET.ParseError):
+        return False
+    return _canon(eg) == _canon(es)
+
+
 def compare_file(
     gold_path: Path,
     sub_path: Path,
@@ -777,7 +859,9 @@ def compare_file(
             mask_terminal(sub_path.read_text(errors="replace"), work_sub),
             exact=True,
         )
-    if suf in (".txt", ".xml", ".json", ".cfg", ".csv", ".h"):
+    if suf == ".xml":
+        return compare_xml(gold_path, sub_path)
+    if suf in (".txt", ".json", ".cfg", ".csv", ".h"):
         return compare_text(
             mask_terminal(gold_path.read_text(errors="replace"), work_gold),
             mask_terminal(sub_path.read_text(errors="replace"), work_sub),

@@ -3111,29 +3111,22 @@
       "family": "cli_pack_mutate",
       "mode": "cli",
       "expect_rc": 0,
-      "require_stdout": [
-        "NATIVE_XML_OK node=true anim=true n3d=true"
+      "collect_files": [
+        "native_docs/doc/classes/Node.xml",
+        "native_docs/doc/classes/AnimationPlayer.xml",
+        "native_docs/doc/classes/Node3D.xml"
       ],
       "files": {
         "project.godot": "config_version=5\n[application]\nconfig/name=\"Case\"\n",
-        ".godot/native_docs/.keep": "",
-        "verify.gd": "extends SceneTree\nfunc _init():\n    var node_xml = FileAccess.get_file_as_string(\"res://.godot/native_docs/doc/classes/Node.xml\")\n    var anim_xml = FileAccess.get_file_as_string(\"res://.godot/native_docs/doc/classes/AnimationPlayer.xml\")\n    var n3d_xml = FileAccess.get_file_as_string(\"res://.godot/native_docs/doc/classes/Node3D.xml\")\n    var ok_node = node_xml.contains('<class name=\"Node\"') and node_xml.contains('name=\"add_child\"')\n    var ok_anim = anim_xml.contains('<class name=\"AnimationPlayer\"') and anim_xml.contains('name=\"play\"')\n    var ok_n3d = n3d_xml.contains('<class name=\"Node3D\"') and n3d_xml.contains('name=\"transform\"')\n    print(\"NATIVE_XML_OK node=%s anim=%s n3d=%s\" % [str(ok_node), str(ok_anim), str(ok_n3d)])\n    quit(0 if (ok_node and ok_anim and ok_n3d) else 1)\n"
+        "native_docs/.keep": ""
       },
-      "pre_args": [
+      "args": [
         "--headless",
         "--path",
         "{WORK}",
         "--doctool",
-        "{WORK}/.godot/native_docs",
+        "{WORK}/native_docs",
         "--quit"
-      ],
-      "args": [
-        "--headless",
-        "--quit",
-        "--path",
-        "{WORK}",
-        "--script",
-        "res://verify.gd"
       ]
     },
     {

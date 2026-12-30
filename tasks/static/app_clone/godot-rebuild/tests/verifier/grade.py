@@ -36,7 +36,7 @@ SUB_WORK_ROOT = Path("/work")
 SUB_HOME_ROOT = Path("/tmp/case-homes")
 _USER_ARTIFACT_EXTS = {".scn", ".res", ".glb", ".gltf", ".pck", ".tscn", ".tres", ".zip", ".png", ".wav"}
 _USER_SKIP_DIRS = {".godot", "logs", "shader_cache", "vulkan"}
-_CROSS_BINARY_EXTS = {".scn", ".res", ".glb", ".gltf"}
+_CROSS_BINARY_EXTS = {".scn", ".res", ".glb", ".gltf", ".translation"}
 _IMPORT_PRODUCT_EXTS = {".scn", ".res", ".mesh", ".ctex", ".sample", ".translation"}
 _DEST_FILE_RE = re.compile(r'"(res://\.godot/imported/[^"]+)"')
 _COMP_BIN_RE = re.compile(r"^user://(?:.*/)?c_(\d+)\.bin$")
@@ -91,11 +91,21 @@ func _dump_mesh(m: Mesh) -> String:
 	]
 
 func _dump_tex(t: Texture2D) -> String:
+	if t == null:
+		return "null"
+	var extra := ""
+	if t is GradientTexture2D and t.gradient != null:
+		var g: Gradient = t.gradient
+		var gpts: Array[String] = []
+		for i in range(g.get_point_count()):
+			var gc = g.get_color(i)
+			gpts.append("%.3f:(%.2f,%.2f,%.2f,%.2f)" % [g.get_offset(i), gc.r, gc.g, gc.b, gc.a])
+		extra = ",grad=[%s]" % ";".join(gpts)
 	var w = t.get_width()
 	var h = t.get_height()
 	var img = t.get_image()
 	if img == null or w <= 0 or h <= 0:
-		return "%s(%dx%d,no_img)" % [t.get_class(), w, h]
+		return "%s(%dx%d,no_img%s)" % [t.get_class(), w, h, extra]
 	if img.is_compressed():
 		img.decompress()
 	var pts = [Vector2i(0, 0), Vector2i(w / 2, h / 2), Vector2i(w - 1, 0), Vector2i(0, h - 1), Vector2i(w - 1, h - 1)]
@@ -103,7 +113,7 @@ func _dump_tex(t: Texture2D) -> String:
 	for pt in pts:
 		var c = img.get_pixelv(pt)
 		pvals.append("(%.2f,%.2f,%.2f,%.2f)" % [c.r, c.g, c.b, c.a])
-	return "%s(%dx%d,px=[%s])" % [t.get_class(), w, h, ",".join(pvals)]
+	return "%s(%dx%d,px=[%s]%s)" % [t.get_class(), w, h, ",".join(pvals), extra]
 
 func _fmt_anim_val(v: Variant) -> String:
 	if v is Vector3:
@@ -154,7 +164,37 @@ func _dump_res_brief(r: Resource) -> String:
 	if r is Mesh:
 		return _dump_mesh(r)
 	if r is BaseMaterial3D:
-		return "%s(r=%.3f,m=%.3f,c=%s)" % [r.get_class(), r.roughness, r.metallic, str(r.albedo_color)]
+		var atex = _dump_tex(r.albedo_texture) if r.albedo_texture != null else "null"
+		return "%s(r=%.3f,m=%.3f,c=%s,atex=%s)" % [r.get_class(), r.roughness, r.metallic, str(r.albedo_color), atex]
+	if r is Translation:
+		var keys: Array[String] = []
+		for mk in r.get_message_list():
+			var ks = str(mk)
+			if not keys.has(ks):
+				keys.append(ks)
+		var da = DirAccess.open("res://")
+		if da != null:
+			da.list_dir_begin()
+			var fn = da.get_next()
+			while fn != "":
+				if not da.current_is_dir() and fn.to_lower().ends_with(".csv"):
+					var f = FileAccess.open("res://" + fn, FileAccess.READ)
+					if f != null:
+						var first = true
+						while not f.eof_reached():
+							var row = f.get_csv_line()
+							if first:
+								first = false
+								continue
+							if row.size() >= 1 and row[0] != "" and not keys.has(row[0]):
+								keys.append(row[0])
+				fn = da.get_next()
+			da.list_dir_end()
+		keys.sort()
+		var pairs: Array[String] = []
+		for k in keys:
+			pairs.append("%s=%s" % [k, str(r.get_message(k))])
+		return "Translation(locale=%s,msgs=[%s])" % [r.locale, ";".join(pairs)]
 	if r is Animation:
 		return _dump_anim(r)
 	if r is Texture2D:
@@ -517,6 +557,7 @@ def _stock_semantic_dump(
     companions: list[Path] | None = None,
     companion_root: Path | None = None,
     import_root: Path | None = None,
+    extra_text_files: dict[str, str] | None = None,
     timeout: float = 30.0,
 ) -> str | None:
     """Validate a binary .scn/.res/.glb/.gltf or imported product by loading it in unprivileged stock Godot."""
@@ -532,6 +573,11 @@ def _stock_semantic_dump(
         proj.mkdir()
         (proj / "project.godot").write_text('config_version=5\n[application]\nconfig/name="CrossInspect"\n')
         (proj / "inspect_artifact.gd").write_text(custom_script or _STOCK_INSPECT_GD)
+        if extra_text_files:
+            for erel, etxt in extra_text_files.items():
+                ep = proj / erel
+                ep.parent.mkdir(parents=True, exist_ok=True)
+                ep.write_text(etxt, encoding="utf-8")
         suf = artifact.suffix.lower()
         if import_root is not None and import_root.is_dir():
             for imp_f in import_root.rglob("*.import"):
@@ -740,9 +786,17 @@ def _collect_new_files(
     home: Path | None = None,
     collect_user: bool = False,
     collect_import_products: bool = False,
+    collect_files: list[str] | None = None,
 ) -> dict[str, Path]:
     """Collect new, modified, and deleted project files, plus user:// and referenced .import products."""
     found: dict[str, Path] = {}
+    if collect_files:
+        for req_rel in collect_files:
+            p = work / req_rel
+            dst = dest / req_rel
+            if _copy_regular_nofollow(p, dst):
+                found[req_rel] = dst
+        return found
     present_rels: set[str] = set()
     for root, dirs, fnames in os.walk(work, followlinks=False):
         dirs[:] = [d for d in dirs if d != ".godot"]
@@ -1078,6 +1132,7 @@ def _run_one(
     grade_av = bool(case.get("grade_av", False))
     collect_user = bool(case.get("collect_user", False))
     collect_import_products = bool(case.get("collect_import_products", False))
+    collect_files = case.get("collect_files") or None
     if pre_args:
         t_pre = time.monotonic()
         pre_lim = pre_timeout if pre_timeout is not None else timeout
@@ -1090,6 +1145,7 @@ def _run_one(
                 work, initial, out_dir, family=case["family"], mode=case["mode"],
                 grade_av=grade_av, home=home, collect_user=collect_user,
                 collect_import_products=collect_import_products,
+                collect_files=collect_files,
             )
             return RunOutput(
                 pre_rc,
@@ -1113,6 +1169,7 @@ def _run_one(
         work, initial, out_dir, family=case["family"], mode=case["mode"],
         grade_av=grade_av, home=home, collect_user=collect_user,
         collect_import_products=collect_import_products,
+        collect_files=collect_files,
     )
     return RunOutput(
         rc,
@@ -1381,8 +1438,9 @@ def _run_gold_case(
                 if suf in _CROSS_BINARY_EXTS and _is_elf(gold_bin):
                     comps_a = [p for k, p in ra.files.items() if not k.startswith(("user://", "deleted://", "import_product://"))] if suf == ".gltf" else None
                     comps_b = [p for k, p in rb.files.items() if not k.startswith(("user://", "deleted://", "import_product://"))] if suf == ".gltf" else None
-                    da = _stock_semantic_dump(gold_bin, pa, custom_script=custom_cross, companions=comps_a, companion_root=gold_a_dir)
-                    db = _stock_semantic_dump(gold_bin, pb, custom_script=custom_cross, companions=comps_b, companion_root=gold_b_dir)
+                    extra_csv = {k: v for k, v in case.get("files", {}).items() if k.lower().endswith(".csv") and isinstance(v, str)} if suf == ".translation" else None
+                    da = _stock_semantic_dump(gold_bin, pa, custom_script=custom_cross, companions=comps_a, companion_root=gold_a_dir, extra_text_files=extra_csv)
+                    db = _stock_semantic_dump(gold_bin, pb, custom_script=custom_cross, companions=comps_b, companion_root=gold_b_dir, extra_text_files=extra_csv)
                     if da is not None and db is not None and compare_text(da, db, rel_tol=rel_tol, abs_tol=abs_tol):
                         cross_dumps[rel] = (da, db)
                         components.append(("file", (rel, pa, pb)))
@@ -1525,7 +1583,8 @@ def _grade_sub_case(
                             else:
                                 suf = Path(rel.removeprefix("user://")).suffix.lower()
                                 comps_s = [p for k, p in rs.files.items() if not k.startswith(("user://", "deleted://", "import_product://"))] if suf == ".gltf" else None
-                                ds = _stock_semantic_dump(spec.gold_bin, ps, custom_script=custom_cross, companions=comps_s, companion_root=sub_dir)
+                                extra_csv = {k: v for k, v in case.get("files", {}).items() if k.lower().endswith(".csv") and isinstance(v, str)} if suf == ".translation" else None
+                                ds = _stock_semantic_dump(spec.gold_bin, ps, custom_script=custom_cross, companions=comps_s, companion_root=sub_dir, extra_text_files=extra_csv)
                         da, db = spec.cross_dumps[rel]
                         if ds is not None and (
                             compare_text(da, ds, rel_tol=rel_tol, abs_tol=abs_tol)
