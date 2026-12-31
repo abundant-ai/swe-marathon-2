@@ -437,7 +437,7 @@ def _add_run_parser(
     )
     run_p.add_argument("--health-url", help="Optional health check URL")
     run_p.add_argument("--health-timeout-s", type=float, default=30.0)
-    run_p.add_argument("--explorer-model", default="anthropic:claude-sonnet-4-6")
+    run_p.add_argument("--explorer-model", default="anthropic:claude-opus-5-6")
     run_p.add_argument(
         "--judge-model", help="Judge model (defaults to --explorer-model)"
     )
