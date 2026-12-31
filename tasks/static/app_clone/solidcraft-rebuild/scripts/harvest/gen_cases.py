@@ -440,16 +440,21 @@ def add_synthetic_cases(src_root: Path, out_dir: Path) -> dict[str, int]:
                 '[{"command": "solid.box", "params": {"length": 30, "width": 20, "height": 10}}]\n'
                 'JSON\n'
                 '"$CLI" run "$WORK_DIR/part.json" --out "$WORK_DIR/bot.urdf"\n'
-                'if "$CLI" eval "$WORK_DIR/bot.urdf" >/dev/null 2>"$WORK_DIR/urdf_eval_err.txt"; then\n'
-                '  echo "expected nonzero exit when evaluating .urdf" >&2\n'
-                '  exit 1\n'
-                'fi\n'
-                'if "$CLI" exec doc.open "{\\"path\\": \\"$WORK_DIR/bot.urdf\\"}" >/dev/null 2>"$WORK_DIR/urdf_open_err.txt"; then\n'
-                '  echo "expected nonzero exit when opening .urdf" >&2\n'
-                '  exit 1\n'
-                'fi\n'
+                'eval_rc=0; "$CLI" eval "$WORK_DIR/bot.urdf" >/dev/null 2>"$WORK_DIR/urdf_eval_err.txt" || eval_rc=$?\n'
+                'open_rc=0; "$CLI" exec doc.open "{\\"path\\": \\"$WORK_DIR/bot.urdf\\"}" >/dev/null 2>"$WORK_DIR/urdf_open_err.txt" || open_rc=$?\n'
+                'python3 - "$WORK_DIR" "$eval_rc" "$open_rc" <<\'PY\'\n'
+                'import json, pathlib, sys\n'
+                'wd, erc, orc = pathlib.Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])\n'
+                'ed = (wd / "urdf_eval_err.txt").read_text(encoding="utf-8", errors="replace").strip()\n'
+                'od = (wd / "urdf_open_err.txt").read_text(encoding="utf-8", errors="replace").strip()\n'
+                'assert erc != 0 and ed, f"expected nonzero exit + diagnostic on eval .urdf (rc={erc}, err={ed!r})"\n'
+                'assert orc != 0 and od, f"expected nonzero exit + diagnostic on doc.open .urdf (rc={orc}, err={od!r})"\n'
+                'assert "urdf" in ed.lower() or "support" in ed.lower() or "cannot" in ed.lower() or "unknown" in ed.lower(), ed\n'
+                'assert "urdf" in od.lower() or "support" in od.lower() or "cannot" in od.lower() or "unknown" in od.lower(), od\n'
+                '(wd / "urdf_reject.json").write_text(json.dumps({"eval_rejected": True, "open_rejected": True, "eval_has_diagnostic": True, "open_has_diagnostic": True}, sort_keys=True), encoding="utf-8")\n'
+                'PY\n'
             ),
-            "outputs": ["bot.urdf", "bot-base.stl"],
+            "outputs": ["bot.urdf", "bot-base.stl", "urdf_reject.json"],
             "expect_rc": 0,
         },
     )

@@ -239,6 +239,19 @@ def strip_volatile(
                 if masked:
                     out[k] = mval
                     continue
+                if (
+                    k.endswith("_ms")
+                    and isinstance(v, dict)
+                    and all(
+                        isinstance(mv, (int, float))
+                        and not isinstance(mv, bool)
+                        and math.isfinite(float(mv))
+                        and float(mv) >= 0.0
+                        for mv in v.values()
+                    )
+                ):
+                    out[k] = {mk: _VOL_NUM for mk in sorted(v)}
+                    continue
             if k == "bytes" and is_var_export and not is_schema_obj and not _in_params:
                 if isinstance(v, int) and not isinstance(v, bool) and v > 0:
                     out[k] = _VOL_BYTES
@@ -4330,6 +4343,27 @@ def _svg_to_obj(
             elif t in ("polygon", "polyline") and isinstance(at.get("points"), list) and len(at["points"]) >= 2:
                 raw_p = at["points"]
                 pts = [(float(raw_p[k]), float(raw_p[k + 1])) for k in range(0, len(raw_p) - 1, 2)]
+            elif t == "path" and isinstance(at.get("d"), list):
+                for seg in at["d"]:
+                    if not isinstance(seg, list) or not seg:
+                        continue
+                    op = seg[0]
+                    if op in ("M", "L") and len(seg) >= 3:
+                        pts.append((float(seg[1]), float(seg[2])))
+                    elif op == "C" and len(seg) >= 7:
+                        pts.extend([(float(seg[1]), float(seg[2])), (float(seg[3]), float(seg[4])), (float(seg[5]), float(seg[6]))])
+                    elif op == "Q" and len(seg) >= 5:
+                        pts.extend([(float(seg[1]), float(seg[2])), (float(seg[3]), float(seg[4]))])
+                    elif op == "A" and len(seg) >= 10:
+                        cx_a, cy_a, rx_a, ry_a = float(seg[1]), float(seg[2]), abs(float(seg[3])), abs(float(seg[4]))
+                        r_a = max(rx_a, ry_a)
+                        pts.extend([
+                            (cx_a - r_a, cy_a - r_a), (cx_a + r_a, cy_a - r_a),
+                            (cx_a - r_a, cy_a + r_a), (cx_a + r_a, cy_a + r_a),
+                            (float(seg[8]), float(seg[9])),
+                        ])
+                if not pts:
+                    return None
             else:
                 return None
             a, b, c, d, e, f = mat
@@ -4341,15 +4375,75 @@ def _svg_to_obj(
                 max(p[1] for p in tpts),
             )
 
-        def _boxes_strictly_disjoint(boxes: list[tuple[float, float, float, float] | None]) -> bool:
-            if any(b is None for b in boxes):
-                return False
-            for bi in range(len(boxes)):
-                ax0, ay0, ax1, ay1 = boxes[bi]  # type: ignore[misc]
-                for bj in range(bi + 1, len(boxes)):
-                    bx0, by0, bx1, by1 = boxes[bj]  # type: ignore[misc]
-                    if ax0 <= bx1 and bx0 <= ax1 and ay0 <= by1 and by0 <= ay1:
-                        return False
+        def _svg_norm_color(raw: Any) -> str | None:
+            if not isinstance(raw, str):
+                return None
+            c = raw.strip().lower()
+            if c in ("none", "transparent"):
+                return "none"
+            if c in ("#000", "#000000", "black", "rgb(0,0,0)", "rgb(0, 0, 0)"):
+                return "#000000"
+            if c in ("#fff", "#ffffff", "white", "rgb(255,255,255)", "rgb(255, 255, 255)"):
+                return "#ffffff"
+            if re.fullmatch(r"#[0-9a-f]{3}", c):
+                return "#" + "".join(ch * 2 for ch in c[1:])
+            if re.fullmatch(r"#[0-9a-f]{6}", c):
+                return c
+            return c
+
+        def _svg_monochrome_opaque_color(node: dict[str, Any], inh_fill: str = "#000000", inh_stroke: str = "none") -> str | None:
+            """Return the single opaque painted color of node iff EVERY painted primitive uses that exact opaque color."""
+            at = node["attrib"]
+            for opk in ("opacity", "fill-opacity", "stroke-opacity"):
+                if opk in at:
+                    if _svg_num_val(at[opk], 1.0) < 1.0 - 1e-9:
+                        return None
+            if "style" in at or "class" in at or "filter" in at or "mask" in at:
+                return None
+            cur_fill = _svg_norm_color(at["fill"]) if "fill" in at else inh_fill
+            cur_stroke = _svg_norm_color(at["stroke"]) if "stroke" in at else inh_stroke
+            if cur_fill is None or cur_stroke is None:
+                return None
+            if cur_fill.startswith("url(") or cur_stroke.startswith("url("):
+                return None
+            if node["tag"] == "g":
+                colors: set[str] = set()
+                for ch in node["children"]:
+                    cc = _svg_monochrome_opaque_color(ch, cur_fill, cur_stroke)
+                    if cc is None:
+                        return None
+                    colors.add(cc)
+                return next(iter(colors)) if len(colors) == 1 else None
+            painted: set[str] = set()
+            if cur_fill != "none":
+                painted.add(cur_fill)
+            if cur_stroke != "none":
+                painted.add(cur_stroke)
+            if not painted:
+                # Default SVG stroked path with stroke-width but omitted stroke inherits parent (or black)
+                return None
+            return next(iter(painted)) if len(painted) == 1 else None
+
+        def _view_labels_commute(
+            run_items: list[dict[str, Any]],
+            boxes: list[tuple[float, float, float, float] | None],
+        ) -> bool:
+            root_fill = _svg_norm_color(attrs.get("fill")) if "fill" in attrs else "#000000"
+            root_stroke = _svg_norm_color(attrs.get("stroke")) if "stroke" in attrs else "none"
+            if root_fill is None or root_stroke is None:
+                monos: list[str | None] = [None] * len(run_items)
+            else:
+                monos = [_svg_monochrome_opaque_color(it, root_fill, root_stroke) for it in run_items]
+            for bi in range(len(run_items)):
+                for bj in range(bi + 1, len(run_items)):
+                    ba, bb = boxes[bi], boxes[bj]
+                    if ba is not None and bb is not None:
+                        if ba[2] < bb[0] or bb[2] < ba[0] or ba[3] < bb[1] or bb[3] < ba[1]:
+                            continue
+                    # Overlapping or unknown bounds: only commute when BOTH paint the exact same single opaque color!
+                    if monos[bi] is not None and monos[bi] == monos[bj]:
+                        continue
+                    return False
             return True
 
         canon_children: list[dict[str, Any]] = []
@@ -4369,7 +4463,7 @@ def _svg_to_obj(
                 run = children[idx:j]
                 if len(run) > 1:
                     run_boxes = [_svg_node_bbox(it, (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)) for it in run]
-                    if _boxes_strictly_disjoint(run_boxes):
+                    if _view_labels_commute(run, run_boxes):
                         run.sort(key=lambda item: json.dumps(item, sort_keys=True))
                 canon_children.extend(run)
                 idx = j

@@ -1621,3 +1621,12 @@ def test_round18_audit_and_coverage_fixes(tmp_path: Path) -> None:
     s_mm = '<svg xmlns="http://www.w3.org/2000/svg" width="500mm" height="500mm"><path stroke-width="1" d="M0 0 L10 10"/></svg>'
     assert compare_svg(s_u, s_px)[0]
     assert not compare_svg(s_u, s_mm)[0]
+
+    # 6) Dict-valued *_ms profiling maps (kernel-cases work.self_ms) mask finite non-negative timings without erasing keys
+    kc_a = json.dumps({"status": "pass", "work": {"calls": {"doc": 5}, "self_ms": {"doc evaluate": 1.6, "solid.box": 4.7}}})
+    kc_b = json.dumps({"status": "pass", "work": {"calls": {"doc": 5}, "self_ms": {"doc evaluate": 0.9, "solid.box": 0.3}}})
+    kc_bad_val = json.dumps({"status": "pass", "work": {"calls": {"doc": 5}, "self_ms": {"doc evaluate": -1.0, "solid.box": 0.3}}})
+    kc_bad_key = json.dumps({"status": "pass", "work": {"calls": {"doc": 5}, "self_ms": {"doc evaluate": 0.9}}})
+    assert compare_json(kc_a, kc_b)
+    assert not compare_json(kc_a, kc_bad_val)
+    assert not compare_json(kc_a, kc_bad_key)

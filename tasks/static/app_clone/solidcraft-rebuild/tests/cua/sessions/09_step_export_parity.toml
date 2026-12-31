@@ -17,6 +17,6 @@ Steps: run `/cua/bin/run-submission part_param/design.sc` and `/cua/bin/run-refe
 '''
 levels = [
   "No higher level applies: STEP export fails, no inspectable file is written, or `/cua/bin/inspect part_param/exported.step` shows missing, invalid, or empty STEP output (regardless of screenshots).",
-  "An inspectable nonempty submission STEP solid is written (`STATE: NONEMPTY_SOLID`), but the populated Command Search screenshot is missing or evaluated geometry (volume, surface area, bounding box, center of mass, or hole axis/position) differs from reference.",
+  "An inspectable nonempty submission STEP solid is written (`STATE: NONEMPTY_SOLID`), but evaluated geometry (volume, surface area, bounding box, center of mass, or hole axis/position) or STEP validity differs from reference.",
   "All three conditions hold and are supported by populated-Command-Search and post-export screenshots plus `/cua/bin/inspect part_param/exported.step` showing `STATE: NONEMPTY_SOLID`, `HOLES_MATCH: SAME`, and `MATCH: SAME`.",
 ]

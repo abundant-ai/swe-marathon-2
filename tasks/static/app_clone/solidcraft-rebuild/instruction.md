@@ -127,10 +127,10 @@ SolidCraft, `/app/docs`, `/app/examples`, or network access, within two hours, i
 
 (Both may be separate binaries or `solidcraft-cli` may delegate to `solidcraft --cli`.) Any
 assets, fonts, or resources your build needs at runtime must live inside `/app/rebuild` and be
-located without external setup. Before grading, the verifier removes `/app/rebuild/bin` and any
-prebuilt executables, shared/static libraries, object files, or WebAssembly binaries and rebuilds
-from scratch via `bash /app/rebuild/compile.sh`. Do not store source files under `/app/rebuild/bin`,
-and do not rely on prebuilt binaries or execute bits surviving cleanup.
+located without external setup. Keep `/app/rebuild` source-only and self-contained:
+`bash /app/rebuild/compile.sh` must build both binaries from scratch without relying on existing
+`/app/rebuild/bin` contents, prebuilt executables, shared or static libraries, object files,
+WebAssembly binaries, or preserved execute bits. Do not place source files under `/app/rebuild/bin`.
 
 Your binaries will run without the installed SolidCraft present, as a user that cannot write to
 `/app/rebuild`, with a fresh `HOME` directory and (for GUI workflows) `DISPLAY` pointed at an X
