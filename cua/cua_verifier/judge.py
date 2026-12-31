@@ -133,46 +133,56 @@ def select_shots_for_criterion(
             f"exist on disk (artifacts_dir={evidence.artifacts_dir!r})"
         )
 
-    if not all_existing:
-        if len(named_existing) <= max_shots:
-            return named_existing
-        if max_shots <= 1:
-            return named_existing[-1:]
-        step = (len(named_existing) - 1) / (max_shots - 1)
-        return [named_existing[round(i * step)] for i in range(max_shots)]
-
-    if len(all_existing) <= max_shots:
-        seen = {str(p) for p in all_existing}
-        merged = list(all_existing)
-        for p in named_existing:
-            if str(p) not in seen and len(merged) < max_shots:
-                merged.append(p)
-                seen.add(str(p))
-        return merged
+    dedup_named: list[Path] = []
+    seen_named: set[str] = set()
+    for p in named_existing:
+        key = str(p)
+        if key not in seen_named:
+            dedup_named.append(p)
+            seen_named.add(key)
 
     if max_shots <= 1:
-        return [named_existing[-1]] if named_existing else all_existing[-1:]
+        if dedup_named:
+            return dedup_named[-1:]
+        return all_existing[-1:] if all_existing else []
+
+    if not all_existing:
+        if len(dedup_named) <= max_shots:
+            return dedup_named
+        step = (len(dedup_named) - 1) / (max_shots - 1)
+        return [dedup_named[round(i * step)] for i in range(max_shots)]
 
     idx_by_path = {str(p): idx for idx, p in enumerate(all_existing)}
-    selected_indices: set[int] = {0}
-
-    tail_count = min(tail_anchor, max_shots - 1, len(all_existing) - 1)
-    for idx in range(len(all_existing) - tail_count, len(all_existing)):
-        selected_indices.add(idx)
-
+    named_in_all: set[int] = set()
     extra_named: list[Path] = []
-    for p in named_existing:
-        if str(p) in idx_by_path:
-            selected_indices.add(idx_by_path[str(p)])
+    for p in dedup_named:
+        key = str(p)
+        if key in idx_by_path:
+            named_in_all.add(idx_by_path[key])
         else:
             extra_named.append(p)
 
-    if len(selected_indices) > max_shots:
-        ordered = sorted(selected_indices)
-        step = (len(ordered) - 1) / (max_shots - 1)
-        return [all_existing[ordered[round(i * step)]] for i in range(max_shots)]
+    if len(all_existing) + len(extra_named) <= max_shots:
+        return list(all_existing) + extra_named
 
-    remaining = max_shots - len(selected_indices) - len(extra_named)
+    if len(dedup_named) >= max_shots:
+        if len(dedup_named) == max_shots:
+            return dedup_named
+        step = (len(dedup_named) - 1) / (max_shots - 1)
+        return [dedup_named[round(i * step)] for i in range(max_shots)]
+
+    generic_budget = max_shots - len(extra_named)
+    selected_indices: set[int] = set(named_in_all)
+    if len(selected_indices) < generic_budget:
+        selected_indices.add(0)
+
+    tail_start = max(0, len(all_existing) - tail_anchor)
+    for idx in range(len(all_existing) - 1, tail_start - 1, -1):
+        if len(selected_indices) >= generic_budget:
+            break
+        selected_indices.add(idx)
+
+    remaining = generic_budget - len(selected_indices)
     if remaining > 0:
         unselected = [i for i in range(len(all_existing)) if i not in selected_indices]
         if len(unselected) <= remaining:
@@ -182,11 +192,7 @@ def select_shots_for_criterion(
             for k in range(remaining):
                 selected_indices.add(unselected[round(k * step)])
 
-    chosen = [all_existing[i] for i in sorted(selected_indices)]
-    for p in extra_named:
-        if len(chosen) < max_shots:
-            chosen.append(p)
-    return chosen
+    return [all_existing[i] for i in sorted(selected_indices)] + extra_named
 
 
 def build_judge_payload(
