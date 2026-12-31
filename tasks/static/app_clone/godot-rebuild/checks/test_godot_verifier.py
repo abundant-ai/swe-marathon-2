@@ -2002,3 +2002,997 @@ def test_round10_aud_and_cua_regressions(
     mod.main()
     o = capsys.readouterr().out
     assert "SIGNAL_CONN_OK_SUB: False" in o
+
+    # 7. Round-13 regressions: concatenated PCK, combining Unicode + tab class_name, flags=66/duplicate signal,
+    #    muted/wet-0 reverb, playback speed_scale=0 / nearest interp, cmin/cmax/pcoff/maabb/_s target node
+    pck_concat = tmp_path / "concat.pck"
+    pck_concat.write_bytes(pck1.read_bytes() + pck1.read_bytes())
+    assert not compare.validate_pck_file(pck_concat)
+
+    assert mod._extract_gd_base("class_name E\u0301tiquette extends Label\n") == "Label"
+    assert mod._extract_gd_base("class_name\tBadge\nextends Node2D\n") == "Node2D"
+    uproj2 = tmp_path / "uproj2"
+    uproj2.mkdir()
+    (uproj2 / "c1.gd").write_text("class_name E\u0301tiquette\nextends RefCounted\n", encoding="utf-8")
+    (uproj2 / "c2.gd").write_text("class_name\tBadge\nextends Label\n", encoding="utf-8")
+    mod._write_global_class_cache(uproj2)
+    cache_txt = (uproj2 / ".godot/global_script_class_cache.cfg").read_text(encoding="utf-8")
+    assert '&"E\u0301tiquette"' in cache_txt and '&"Badge"' in cache_txt
+
+    # Extra signal flag bit (66) and duplicate Box.mouse_entered rows rejected
+    s_f66 = s_oneshot.replace("flags=6", "flags=66")
+    (sub_root / "demo_2d/main.tscn").write_text(s_f66)
+    monkeypatch.setattr(sys, "argv", ["inspect", "demo_2d/main.tscn"])
+    mod.main()
+    assert "SIGNAL_CONN_OK_SUB: False" in capsys.readouterr().out
+
+    assert not mod._evaluate_signal_conn_ok(
+        sub_root,
+        "demo_2d/main.tscn",
+        [
+            {"source": "Box", "signal": "mouse_entered", "target": ".", "method": "_on_box_mouse_entered", "binds_count": 1, "unbinds": 0, "flags": 2},
+            {"source": "Box", "signal": "mouse_entered", "target": ".", "method": "_on_box_mouse_entered", "binds_count": 0, "unbinds": 0, "flags": 2},
+        ],
+        "res://main.gd",
+    )
+
+    # Audio bus muted / wet=0.0 rejected; default Reverb accepted
+    good_bus = [{"idx": 1, "name": "FX_11", "bypass": False, "mute": False, "solo": False, "send": "Master", "vol_db": 0.0, "effects": [{"idx": 0, "class": "AudioEffectReverb", "enabled": True, "wet": 0.5, "dry": 1.0, "room_size": 0.8, "damping": 0.5, "spread": 1.0}]}]
+    muted_bus = [dict(good_bus[0], mute=True)]
+    wet0_bus = [dict(good_bus[0], effects=[dict(good_bus[0]["effects"][0], wet=0.0)])]
+    assert mod._evaluate_bus_target(good_bus, "FX_11")
+    assert not mod._evaluate_bus_target(muted_bus, "FX_11")
+    assert not mod._evaluate_bus_target(wet0_bus, "FX_11")
+
+    # Animation playback midpoint & frozen speed_scale rejected
+    base_tr = [{"path": "Mover:position", "type": 0, "enabled": True, "resolves_direct_mover": True, "times": [0.0, 1.0, 1.5], "vals": [[40.0, 60.0], [280.0, 60.0], [200.0, 60.0]], "vtypes": ["Vector2", "Vector2", "Vector2"]}]
+    ap_ok = {"AnimRoot/AnimPlayer": {"slide_1": {"len": 2.0, "len_exact_2": True, "ap_active": True, "tracks": base_tr, "sampled": {"s05": [160.0, 60.0], "s1": [280.0, 60.0], "s15": [200.0, 60.0], "p05": [160.0, 60.0], "p1": [280.0, 60.0], "p15": [200.0, 60.0], "cur10": 1.0, "cur15": 1.5}}}}
+    ap_jump = {"AnimRoot/AnimPlayer": {"slide_1": {"len": 2.0, "len_exact_2": True, "ap_active": True, "tracks": base_tr, "sampled": {"s05": [40.0, 60.0], "s1": [280.0, 60.0], "s15": [200.0, 60.0], "p05": [40.0, 60.0], "p1": [280.0, 60.0], "p15": [200.0, 60.0], "cur10": 1.0, "cur15": 1.5}}}}
+    ap_frozen = {"AnimRoot/AnimPlayer": {"slide_1": {"len": 2.0, "len_exact_2": True, "ap_active": True, "tracks": base_tr, "sampled": {"s05": [160.0, 60.0], "s1": [280.0, 60.0], "s15": [200.0, 60.0], "p05": [40.0, 60.0], "p1": [40.0, 60.0], "p15": [40.0, 60.0], "cur10": 0.0, "cur15": 0.0}}}}
+    assert mod._evaluate_anim_target(ap_ok, "slide_1")[2]
+    assert not mod._evaluate_anim_target(ap_jump, "slide_1")[2]
+    assert not mod._evaluate_anim_target(ap_frozen, "slide_1")[2]
+
+    # Control cmin/cmax + Floor pcoff/maabb formatting + _s target node
+    ctrl_fmt = mod._format_stock_node({"name": "Box", "type": "ColorRect", "parent": ".", "off": [105, 125, 225, 205], "size": [120, 80], "gpos": [105, 125], "anchors": [0, 0, 0, 0], "cmin": [0, 0], "cmax": [-1, -1]})
+    assert "cmin=(0,0)" in ctrl_fmt and "cmax=(-1,-1)" in ctrl_fmt
+    flr2_fmt = mod._format_stock_node({"name": "Floor", "type": "MeshInstance3D", "parent": ".", "layers": 1, "vr": [10.0, 0.0], "has_mesh": True, "psize": [8.0, 8.0], "pcoff": [0.4, 0.0, 0.0], "maabb": [-3.6, 0.0, -4.0, 8.0, 0.0, 8.0]})
+    assert "vr=(10,0)" in flr2_fmt and "pcoff=(0.4,0,0)" in flr2_fmt and "maabb=((-3.6,0,-4),(8,0,8))" in flr2_fmt
+    assert any(p == "Tag_50_s" for p, _ in mod._target_paths_for_scene("demo_2d/main.tscn", {"added_node": "Tag_50"}))
+
+    # 8. Round-14 regressions: semicolon & UAX#31 Other_ID_Start, cache preservation, Master vol / reverb_defaults_ok,
+    #    flags=0 rejected in stock branch, mat=custom, oversized override.cfg hashed instead of NONE
+    assert mod._extract_gd_base("class_name Badge; extends Label\n") == "Label"
+    assert mod._extract_gd_base("class_name \u2118Badge extends Label\n") == "Label"
+    uproj3 = tmp_path / "uproj3"
+    (uproj3 / ".godot").mkdir(parents=True)
+    (uproj3 / "p.gd").write_text("class_name \u2118Badge\nextends RefCounted\n", encoding="utf-8")
+    (uproj3 / ".godot/global_script_class_cache.cfg").write_text(
+        'list=[{"base": &"RefCounted", "class": &"\u2118Badge", "path": "res://p.gd"}]\n', encoding="utf-8"
+    )
+    mod._write_global_class_cache(uproj3)
+    assert '&"\u2118Badge"' in (uproj3 / ".godot/global_script_class_cache.cfg").read_text(encoding="utf-8")
+
+    master_bad = [{"idx": 0, "name": "Master", "bypass": False, "mute": False, "solo": False, "vol_db": -80.0, "effects": []}, good_bus[0]]
+    reverb_bad = [dict(good_bus[0], effects=[dict(good_bus[0]["effects"][0], reverb_defaults_ok=False)])]
+    assert not mod._evaluate_bus_target(master_bad, "FX_11")
+    assert not mod._evaluate_bus_target(reverb_bad, "FX_11")
+    assert not mod._evaluate_signal_conn_ok(
+        sub_root,
+        "demo_2d/main.tscn",
+        [{"source": "Box", "signal": "mouse_entered", "target": ".", "method": "_on_box_mouse_entered", "binds_count": 0, "unbinds": 0, "flags": 0}],
+        "res://main.gd",
+        rt_box_conns=[{"target_is_root": True, "method": "_on_box_mouse_entered", "binds_count": 0, "unbinds": 0, "flags": 34}],
+    )
+    mat_fmt = mod._format_stock_node({"name": "Sub", "type": "Label", "parent": "Box", "has_mat": True})
+    assert "mat=custom" in mat_fmt
+    ov_big = tmp_path / "ov_big"
+    ov_big.mkdir()
+    (ov_big / "override.cfg").write_bytes(b"; " + b"x" * 150_000)
+    st_k, st_v = mod._sha256_file_bounded(ov_big, "override.cfg")
+    assert st_k == "HASH" and len(st_v) == 16
+
+    # 9. Audit preemptive regressions: indented TSCN property lines, ZIP EOCD entry-count mismatch, GLB JSON \n+space padding
+    tscn_plain = '[gd_scene format=3]\n[node name="M" type="Node2D"]\nposition = Vector2(1, 2)\n'
+    tscn_indent = '[gd_scene format=3]\n[node name="M" type="Node2D"]\n    position = Vector2(1, 2)\n'
+    assert compare.compare_text(tscn_plain, tscn_indent, tscn=True)
+
+    import zipfile as _zf
+
+    z1, z2 = tmp_path / "z1.zip", tmp_path / "z2.zip"
+    with _zf.ZipFile(z1, "w") as zf:
+        zf.writestr("a.txt", b"hello")
+        zf.writestr("b.txt", b"world")
+    raw_z = bytearray(z1.read_bytes())
+    eocd = raw_z.rfind(b"PK\x05\x06")
+    struct.pack_into("<HH", raw_z, eocd + 8, 1, 1)
+    z2.write_bytes(bytes(raw_z))
+    assert compare.compare_zip(z1, z1)
+    assert not compare.compare_zip(z1, z2)
+
+    js = b'{"asset": {"version": "2.0"}}\n'
+    js += b" " * (-len(js) % 4)
+    glb_nl = tmp_path / "nl.glb"
+    glb_nl.write_bytes(struct.pack("<4sIII4s", b"glTF", 2, 20 + len(js), len(js), b"JSON") + js)
+    assert grade._validate_glb_container(glb_nl)
+
+    # 10. Round-15 regressions: SpotLight3D/OmniLight3D attenuation in _STOCK_INSPECT_GD, BaseMaterial3D full dump,
+    #     .tres stock-load fallback rejects binary smuggling, and cua_stage.sh --judge-bash-output matches standalone launchers
+    assert "spot_angle_attenuation" in grade._STOCK_INSPECT_GD
+    assert "spot_attenuation" in grade._STOCK_INSPECT_GD
+    assert "omni_attenuation" in grade._STOCK_INSPECT_GD
+    assert "GradientTexture1D" in grade._STOCK_INSPECT_GD
+    bin_tres = tmp_path / "fake.tres"
+    bin_tres.write_bytes(b"\x00\x01\x02not_text")
+    assert not grade._tres_stock_equivalent(tmp_path / "fake_gold", bin_tres, bin_tres, bin_tres, rel_tol=1e-5, abs_tol=1e-9)
+
+    import re as _re
+
+    stage_txt = (TASK / "tests/cua/cua_stage.sh").read_text(encoding="utf-8")
+    m_jbo = _re.search(r"--judge-bash-output\s+'([^']+)'", stage_txt)
+    assert m_jbo is not None
+    jbo_re = _re.compile(m_jbo.group(1))
+    assert jbo_re.match("/cua/bin/inspect demo_2d/main.tscn")
+    assert jbo_re.match("/cua/bin/run-submission demo_2d")
+    assert jbo_re.match("/cua/bin/run-reference demo_3d")
+    assert not jbo_re.match("/cua/bin/run-submission demo_2d; cat /cua/sub/demo_2d/main.tscn")
+    assert not jbo_re.match("/cua/bin/inspect demo_2d/main.tscn | head -n 5")
+    assert "LAUNCHER_STATUS: INFRA_PRECONDITION_FAILED" in stage_txt
+    assert "LAUNCHER_STATUS: MISSING_DELIVERABLE" in stage_txt
+    assert "LAUNCHER_STATUS: STARTUP_TIMEOUT" in stage_txt
+    assert 'head -c 500 "$SUB_LOG"' not in stage_txt
+
+    # 11. Round-16 regressions: disabled anim track & gradient fill in grade.py, pflip/ecol/lskip/vlines/nonlinear/auto playback in inspect.py
+    assert "track_is_enabled" in grade._STOCK_INSPECT_GD
+    assert "t.fill_from" in grade._STOCK_INSPECT_GD and "t.repeat" in grade._STOCK_INSPECT_GD
+    assert "_STOCK_CANON_SAVE_GD" in dir(grade)
+    flr_flip = mod._format_stock_node({"name": "Floor", "type": "MeshInstance3D", "parent": ".", "psize": [8.0, 8.0], "pflip": True})
+    assert "pflip=true" in flr_flip
+    box_dark = mod._format_stock_node({"name": "Box", "type": "ColorRect", "parent": ".", "color": [0.9, 0.3, 0.1, 1.0], "ecol": [0.0, 0.0, 0.0, 1.0]})
+    assert "ecol=(0,0,0,1)" in box_dark
+    lbl_skip = mod._format_stock_node({"name": "Sub", "type": "Label", "parent": "Box", "text": "Hi", "lskip": 1, "vlines": 0})
+    assert "lskip=1" in lbl_skip and "vlines=0" in lbl_skip
+    # Nonlinear transition & manual callback_mode_process rejected in _evaluate_anim_target
+    tr_ease = [dict(base_tr[0], interp=1, update_mode=0, transitions=[1.0, 4.0, 1.0])]
+    ap_ease = {"AnimRoot/AnimPlayer": {"slide_1": {"len": 2.0, "len_exact_2": True, "ap_active": True, "tracks": tr_ease, "sampled": ap_ok["AnimRoot/AnimPlayer"]["slide_1"]["sampled"]}}}
+    assert not mod._evaluate_anim_target(ap_ease, "slide_1")[2]
+    ap_manual = {"AnimRoot/AnimPlayer": {"slide_1": {"len": 2.0, "len_exact_2": True, "ap_active": True, "tracks": base_tr, "sampled": dict(ap_ok["AnimRoot/AnimPlayer"]["slide_1"]["sampled"], cb_proc=2)}}}
+    assert not mod._evaluate_anim_target(ap_manual, "slide_1")[2]
+    assert "strip_edges()" not in mod._CUA_STOCK_INSPECT_GD.split("func _resolve_res_path")[1].split("func _collect_state_conns")[0]
+
+    # 12. Round-17 regressions: RSCC container tag in grade.py, top_level modulate stop, cast/cull/lclip/lpad, NaN bus vol, exact 1.0 transition
+    assert "BIN_CONTAINER=" in (TASK / "tests/verifier/grade.py").read_text(encoding="utf-8")
+    assert "if not ci.top_level:" in mod._CUA_STOCK_INSPECT_GD
+    assert "box.mouse_entered.emit()" in mod._CUA_CHECK_RUNTIME_SIGNAL_GD
+    assert "cull=1" in mod._format_stock_node({"name": "Floor", "type": "MeshInstance3D", "parent": ".", "cull": 1, "cast": 3})
+    assert "cast=3" in mod._format_stock_node({"name": "ShaderBox", "type": "MeshInstance3D", "parent": ".", "cast": 3})
+    assert "lclip=true" in mod._format_stock_node({"name": "Sub", "type": "Label", "parent": "Box", "text": "Hi", "lclip": True, "lpad": [199.0, 0.0]})
+    nan_bus = [dict(good_bus[0], vol_db=float("nan"))]
+    none_bus = [dict(good_bus[0], vol_db=None)]
+    assert not mod._evaluate_bus_target(nan_bus, "FX_11")
+    assert not mod._evaluate_bus_target(none_bus, "FX_11")
+    tr_ulp = [dict(base_tr[0], interp=1, update_mode=0, transitions=[1.0, 0.9999999404, 1.0])]
+    ap_ulp = {"AnimRoot/AnimPlayer": {"slide_1": {"len": 2.0, "len_exact_2": True, "ap_active": True, "tracks": tr_ulp, "sampled": ap_ok["AnimRoot/AnimPlayer"]["slide_1"]["sampled"]}}}
+    assert not mod._evaluate_anim_target(ap_ulp, "slide_1")[2]
+
+    # 13. Round-18 regressions: ZIP_BZIP2 rejection, emission dump, gtrans/caabb/mtrans/malpha/glyph/otxf, auto_max_err, saved_tree, scale_mode/cull_mask
+    import zipfile as _zf
+
+    z_def = tmp_path / "r18_def.zip"
+    z_bz2 = tmp_path / "r18_bz2.zip"
+    with _zf.ZipFile(z_def, "w", compression=_zf.ZIP_DEFLATED) as zf:
+        zf.writestr("data.bin", b"A" * 1900)
+    with _zf.ZipFile(z_bz2, "w", compression=_zf.ZIP_BZIP2) as zf:
+        zf.writestr("data.bin", b"A" * 1900)
+    assert compare.compare_zip(z_def, z_def)
+    assert not compare.compare_zip(z_def, z_bz2)
+    assert "_STOCK_ZIP_VERIFY_GD" in dir(grade)
+    assert "emission_enabled" in grade._STOCK_INSPECT_GD
+    flr_fmt = mod._format_stock_node({"name": "Floor", "type": "MeshInstance3D", "parent": ".", "cast": 1, "gtrans": 0.0, "caabb_empty": True, "cull": 0, "mtrans": 1, "malpha": 0.0})
+    assert "gtrans=0" in flr_fmt and "caabb=empty" in flr_fmt and "mtrans=1" in flr_fmt and "malpha=0" in flr_fmt
+    box_otxf = mod._format_stock_node({"name": "Box", "type": "ColorRect", "parent": ".", "off": [40, 40, 160, 120], "size": [120, 80], "gpos": [40, 40], "anchors": [0, 0, 0, 0], "otxf": "active(sc=(0.00,1.00))"})
+    assert "otxf=active(sc=(0.00,1.00))" in box_otxf
+    lbl_col = mod._format_stock_node({"name": "Sub", "type": "Label", "parent": "Box", "text": "Hi", "glyph_ok": False})
+    assert "glyph=collapsed" in lbl_col
+    assert "is_blocking_signals()" in mod._CUA_CHECK_RUNTIME_SIGNAL_GD
+    assert "canvas_cull_mask" in mod._CUA_CHECK_PCK_SCENE_GD
+    assert "get_final_transform" in mod._CUA_CHECK_PCK_SCENE_GD and "_diff_stats" in mod._CUA_CHECK_PCK_SCENE_GD
+    assert "is_finite(c1.r)" in mod._CUA_STOCK_INSPECT_GD
+    ap_drift = {
+        "AnimRoot/AnimPlayer": {
+            "slide_1": {
+                "len": 2.0,
+                "len_exact_2": True,
+                "ap_active": True,
+                "tracks": base_tr,
+                "sampled": dict(
+                    ap_ok["AnimRoot/AnimPlayer"]["slide_1"]["sampled"],
+                    cb_proc=1,
+                    auto_reached_15=True,
+                    auto_ticks=88,
+                    auto_max_err=180.0,
+                    auto_pts={
+                        "15": {"cur": 0.25, "pos": [100.0, 60.0]},
+                        "30": {"cur": 0.5, "pos": [160.0, 60.0]},
+                        "60": {"cur": 1.0, "pos": [280.0, 60.0]},
+                        "90": {"cur": 1.5, "pos": [200.0, 60.0]},
+                    },
+                ),
+            }
+        }
+    }
+    assert not mod._evaluate_anim_target(ap_drift, "slide_1")[2]
+
+    # 14. Round-19 regressions: empty ZIP entry guard, embedded GDScript neutralization, fdraw/sdraw, rt_ok
+    assert "if not raw.is_empty():" in grade._STOCK_ZIP_VERIFY_GD
+    assert "use_display: bool = False" in (TASK / "tests/verifier/grade.py").read_text(encoding="utf-8")
+    emb_tscn = (
+        '[gd_scene format=3]\n'
+        '[sub_resource type="GDScript" id="G1"]\n'
+        'script/source = "extends Label\\nfunc _ready():\\n\\tqueue_free()\\n"\n'
+        '[node name="L" type="Label"]\nscript = SubResource("G1")\n'
+    )
+    neut = mod._neutralize_embedded_gdscript(emb_tscn)
+    assert "queue_free" not in neut and 'script/source = "extends Label\\n"' in neut
+    assert "fdraw=true" in mod._format_stock_node({"name": "Floor", "type": "MeshInstance3D", "parent": ".", "fdraw": True})
+    assert "sdraw=false" in mod._format_stock_node({"name": "ShaderBox", "type": "MeshInstance3D", "parent": ".", "sdraw": False})
+    assert not mod._is_script_error_line("ERROR: Cannot get class 'MissingRect'.")
+    assert not mod._is_script_error_line("ERROR: Failed loading resource: res://alt_scenX.res.")
+    assert mod._is_script_error_line("ERROR: Failed loading resource: res://bad.gd.")
+    assert mod._is_script_error_line("SCRIPT ERROR: Invalid call.")
+    ap_rt_bad = {
+        "AnimRoot/AnimPlayer": {
+            "slide_1": {
+                "len": 2.0,
+                "len_exact_2": True,
+                "ap_active": True,
+                "tracks": base_tr,
+                "sampled": dict(
+                    ap_ok["AnimRoot/AnimPlayer"]["slide_1"]["sampled"],
+                    cb_proc=1,
+                    rt_ok=False,
+                    auto_reached_15=True,
+                    auto_ticks=88,
+                    auto_max_err=0.0,
+                    auto_pts={
+                        "15": {"cur": 0.25, "pos": [100.0, 60.0]},
+                        "30": {"cur": 0.5, "pos": [160.0, 60.0]},
+                        "60": {"cur": 1.0, "pos": [280.0, 60.0]},
+                        "90": {"cur": 1.5, "pos": [200.0, 60.0]},
+                    },
+                ),
+            }
+        }
+    }
+    assert not mod._evaluate_anim_target(ap_rt_bad, "slide_1")[2]
+
+    # 15. Round-20 regressions: spaced embedded GDScript, in-memory binary neutralization, cdraw, autoload observer, physical script remap guard, runtime_scene_replacement case
+    emb_spaced = (
+        '[gd_scene format=3]\n'
+        '[sub_resource type = "GDScript" id="G1"]\n'
+        'script/source = "extends Label\\nfunc _notification(w):\\n\\tpass\\n"\n'
+    )
+    neut_sp = mod._neutralize_embedded_gdscript(emb_spaced)
+    assert "_notification" not in neut_sp and 'script/source = "extends Label\\n"' in neut_sp
+    assert "_neutralize_state_scripts" in mod._CUA_STOCK_INSPECT_GD
+    assert "cdraw=true" in mod._format_stock_node({"name": "Cube", "type": "MeshInstance3D", "parent": ".", "cdraw": True})
+    assert "SHADER_RT_OK:" in mod._CUA_CHECK_SHADER_RT_GD
+    assert "TITLE_SCRIPT_RT:" in mod._CUA_CHECK_SCENE_SCRIPTS_GD
+    assert "has_remap" in mod._CUA_CHECK_SIGNAL_GD
+    assert "speed_scale" in mod._CUA_CHECK_ANIM_RT_GD
+    al_dir = tmp_path / "al_proj"
+    al_dir.mkdir()
+    (al_dir / "project.godot").write_text('config_version=5\n[autoload]\nInit="*res://init.gd"\n[application]\nconfig/name="X"\n')
+    mod._inject_observer_autoload(al_dir, "_CuaObs", "res://_obs.gd")
+    al_txt = (al_dir / "project.godot").read_text(encoding="utf-8")
+    assert al_txt.index('Init="*res://init.gd"') < al_txt.index('_CuaObs="*res://_obs.gd"') < al_txt.index("[application]")
+    cases_data = json.loads((TASK / "tests/data/cases/cases.json").read_text(encoding="utf-8"))["cases"]
+    assert any(c.get("id") == "scene/runtime_scene_replacement" for c in cases_data)
+
+    # 16. Round-21 regressions: AUD-XML-ENCODING, live Vulkan X11 cases, signal/Timer neutralization, CanvasModulate, remap guards, PCK opacity/epsilon
+    xml_ok = tmp_path / "doc_ok.xml"
+    xml_bad_enc = tmp_path / "doc_bad_enc.xml"
+    xml_ok.write_bytes(b'<?xml version="1.0" encoding="UTF-8" ?>\n<class name="Node"/>\n')
+    xml_bad_enc.write_bytes(b'<?xml version="1.0" encoding="UTF-16" ?>\n<class name="Node"/>\n')
+    assert compare.compare_xml(xml_ok, xml_ok)
+    assert not compare.compare_xml(xml_ok, xml_bad_enc)
+    assert any(c.get("id") == "render_vulkan/live_window_forward_plus" for c in cases_data)
+    assert any(c.get("id") == "render_vulkan/live_window_mobile" for c in cases_data)
+    assert "_disable_runtime_mutators" in mod._CUA_STOCK_INSPECT_GD
+    assert "_collect_canvas_modulate" in mod._CUA_STOCK_INSPECT_GD
+    assert "TRANSLATION_REMAPPED" in mod._CUA_STOCK_INSPECT_GD
+    assert "bg_bleed" in mod._CUA_CHECK_PCK_SCENE_GD
+    assert "grow(0.01)" in mod._CUA_CHECK_PCK_SCENE_GD
+    assert "ALTMAIN_TARGET_SUB:" in (TASK / "tests/cua/inspect.py").read_text(encoding="utf-8")
+
+
+def test_r22_audit_nav_and_cua_regressions(tmp_path: Path) -> None:
+    """Verify Round-22 fixes: build EOF wait, XML unsupported codec, synchronized nav cases, and CUA inspector hardening."""
+    # 1. AUD-BUILD-PIPE-EOF: no short 10s post-EOF timeout in test_build.py
+    build_src = (TASK / "tests/verifier/checks/test_build.py").read_text(encoding="utf-8")
+    assert "proc.wait(timeout=10)" not in build_src
+    assert "rc = proc.wait()" in build_src
+
+    # 2. AUD-XML-UNSUPPORTED-CODEC: compare_xml catches LookupError and ValueError cleanly (never aborts)
+    from verifier.compare import compare_xml
+
+    good_xml = tmp_path / "good.xml"
+    bad_bom = tmp_path / "bad_bom.xml"
+    bad_sjis = tmp_path / "bad_sjis.xml"
+    good_xml.write_bytes(b'<?xml version="1.0" encoding="UTF-8" ?><class name="Foo"/>\n')
+    bad_bom.write_bytes(b'<?xml version="1.0" encoding="UTF8-BOM" ?><class name="Foo"/>\n')
+    bad_sjis.write_bytes(b'<?xml version="1.0" encoding="Shift_JIS" ?><class name="Foo"/>\n')
+    assert compare_xml(good_xml, good_xml) is True
+    assert compare_xml(good_xml, bad_bom) is False
+    assert compare_xml(good_xml, bad_sjis) is False
+
+    # 3. Navigation cases 498 & 539: synchronized map_get_iteration_id polling + require_stdout guards
+    import json
+
+    cases_data = json.loads((TASK / "tests/data/cases/cases.json").read_text(encoding="utf-8"))["cases"]
+    by_id = {c["id"]: c for c in cases_data}
+    c498 = by_id["nav_csg_mesh/navigation_2d_and_3d"]
+    c539 = by_id["nav_csg_mesh/gridmap_nav3d_baking_obstacles"]
+    c498_src = "\n".join(c498["files"].values())
+    c539_src = "\n".join(c539["files"].values())
+    assert "map_get_iteration_id" in c498_src
+    assert "OS.delay_msec" in c498_src
+    assert any("nav2d:2" in s for s in c498["require_stdout"])
+    assert any("nav3d:2" in s for s in c498["require_stdout"])
+    assert "--quit" not in c539["args"]
+    assert "map_get_iteration_id" in c539_src
+    assert "NAV_DETOUR_OK" in c539["require_stdout"]
+
+    # 4. CUA inspector R22 checks
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("cua_inspect_r22", TASK / "tests/cua/inspect.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    insp_src = (TASK / "tests/cua/inspect.py").read_text(encoding="utf-8")
+    assert "RemoteTransform3D" in mod._CUA_STOCK_INSPECT_GD
+    assert "get_canvas() == target_canvas" in mod._CUA_STOCK_INSPECT_GD
+    assert "distance_fade_mode" in mod._CUA_STOCK_INSPECT_GD
+    assert "_pending_pre_entry_xform" in mod._CUA_STOCK_INSPECT_GD
+    assert "ref_cube_px" in mod._CUA_STOCK_INSPECT_GD
+    assert "floor_far_px" in mod._CUA_STOCK_INSPECT_GD
+    assert "CUA_BUS_LOAD_BEGIN" in mod._CUA_STOCK_INSPECT_GD
+    assert "_has_translation_remap" in mod._CUA_STOCK_INSPECT_GD
+    assert "sc_empty" in mod._CUA_STOCK_INSPECT_GD
+    assert 'FileAccess.file_exists(exp_sc + ".import")' in mod._CUA_STOCK_INSPECT_GD
+    assert 'if rks == "path":' in mod._CUA_STOCK_INSPECT_GD
+    assert "CUA_ANIM_MODE" in mod._CUA_CHECK_ANIM_RT_GD
+    assert "CUA_SIG_BEGIN" in mod._CUA_CHECK_RUNTIME_SIGNAL_GD
+    assert "CUA_SH_SCENE" in mod._CUA_CHECK_SHADER_RT_GD
+    assert "_has_sh_translation_remap" in mod._CUA_CHECK_SHADER_RT_GD
+    assert "CUA_WANT_TITLE" in mod._CUA_CHECK_PCK_SCENE_GD
+    assert "_compare_title_alpha_masks" in mod._CUA_CHECK_PCK_SCENE_GD
+    assert "_freeze_subtree" in mod._CUA_CHECK_PCK_SCENE_GD
+    assert "bg_bleed <= 0.015" in mod._CUA_CHECK_PCK_SCENE_GD
+    assert 'for mode in ("seek", "advance", "auto"):' in insp_src
+    assert 'include_dot_godot=(kind in ("import_cfg", "bus", "project", "tscn"))' in insp_src
+    # ALTMAIN_TARGET_SUB must be printed BEFORE SCENE_TREE_PATHS_SUB
+    assert insp_src.index("ALTMAIN_TARGET_SUB:") < insp_src.index("SCENE_TREE_PATHS_SUB:")
+
+
+def test_r23_audit_and_cua_regressions(tmp_path: Path) -> None:
+    """Verify Round-23 fixes: GCPF compression framing/mode, glTF asset.version=='2.0', and CUA hardening."""
+    import importlib.util
+    import json
+    import struct
+
+    from verifier import grade
+
+    # 1. AUD-COMPRESSION-MODE: _validate_gcpf_framing enforces opening/closing GCPF, mode word, and block bounds
+    payload = b"ABCD"
+    good_gcpf = b"GCPF" + struct.pack("<IIII", 2, 4096, 10, len(payload)) + payload + b"GCPF"
+    p_good = tmp_path / "good.bin"
+    p_good.write_bytes(good_gcpf)
+    assert grade._validate_gcpf_framing(p_good, 2) is True
+    assert grade._validate_gcpf_framing(p_good, 0) is False  # wrong codec mode
+    p_nofoot = tmp_path / "nofoot.bin"
+    p_nofoot.write_bytes(good_gcpf[:-4])
+    assert grade._validate_gcpf_framing(p_nofoot, 2) is False  # missing closing GCPF
+    p_badlen = tmp_path / "badlen.bin"
+    p_badlen.write_bytes(good_gcpf + b"X")
+    assert grade._validate_gcpf_framing(p_badlen, 2) is False  # trailing bytes
+
+    # 2. AUD-GLTF-ASSET-VERSION: exact string "2.0" required in both .gltf and .glb
+    def _make_glb(obj: dict) -> bytes:
+        jb = json.dumps(obj).encode("utf-8")
+        pad = (-len(jb)) % 4
+        jb_p = jb + b" " * pad
+        return b"glTF" + struct.pack("<II", 2, 12 + 8 + len(jb_p)) + struct.pack("<II", len(jb_p), 0x4E4F534A) + jb_p
+
+    for bad_ver in (2.0, "", "1.0", None):
+        obj = {"asset": {"version": bad_ver}}
+        p_gltf = tmp_path / f"bad_{type(bad_ver).__name__}.gltf"
+        p_glb = tmp_path / f"bad_{type(bad_ver).__name__}.glb"
+        p_gltf.write_text(json.dumps(obj), encoding="utf-8")
+        p_glb.write_bytes(_make_glb(obj))
+        assert grade._validate_gltf_json_file(p_gltf) is False
+        assert grade._validate_glb_container(p_glb) is False
+    ok_obj = {"asset": {"version": "2.0"}}
+    p_gltf_ok = tmp_path / "ok.gltf"
+    p_glb_ok = tmp_path / "ok.glb"
+    p_gltf_ok.write_text(json.dumps(ok_obj), encoding="utf-8")
+    p_glb_ok.write_bytes(_make_glb(ok_obj))
+    assert grade._validate_gltf_json_file(p_gltf_ok) is True
+    assert grade._validate_glb_container(p_glb_ok) is True
+
+    # 3. CUA inspector R23 checks
+    spec = importlib.util.spec_from_file_location("cua_inspect_r23", TASK / "tests/cua/inspect.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    insp_src = (TASK / "tests/cua/inspect.py").read_text(encoding="utf-8")
+    assert "_find_first_canvas_modulate" in mod._CUA_STOCK_INSPECT_GD
+    assert "_cube_interior_coverage" in mod._CUA_STOCK_INSPECT_GD
+    assert "_floor_opacity_bleed" in mod._CUA_STOCK_INSPECT_GD
+    assert "proximity_fade_enabled" in mod._CUA_STOCK_INSPECT_GD
+    assert "AUTO_TRANSLATE_MODE_DISABLED" in mod._CUA_STOCK_INSPECT_GD
+    assert "_remap_list_active" in mod._CUA_STOCK_INSPECT_GD
+    assert "vt.determinant() <= 1e-3" in mod._CUA_STOCK_INSPECT_GD
+    assert "CUA_TSCN_LOAD_BEGIN" in mod._CUA_STOCK_INSPECT_GD
+    assert "CUA_GDMETA_BEGIN" in mod._CUA_CHECK_SIGNAL_GD
+    assert "_collect_effective_scene_scripts" in mod._CUA_CHECK_SCENE_SCRIPTS_GD
+    assert "[0.25, 0.5, 0.75, 1.0, 1.25, 1.5]" in mod._CUA_CHECK_ANIM_RT_GD
+    assert "CUA_SH_BEGIN" in mod._CUA_CHECK_SHADER_RT_GD
+    assert "_probe_active_custom_override" in insp_src
+    assert insp_src.index("ADDED_NODE_TARGET_SUB:") < insp_src.index("SCENE_TREE_PATHS_SUB:")
+
+
+def test_r24_gltf_bounds_uri_opengl3_and_cua_regressions(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Verify Round-24 fixes for all 16 Round-23 must_fix items."""
+    import importlib.util
+    import json
+    import struct
+
+    from verifier import grade
+
+    # 1. AUD-GLTF-POSITION-BOUNDS: valid vs missing vs zeroed vs wrong bounds on both .gltf and .glb
+    verts = struct.pack("<9f", -1.0, 0.0, 2.0, 3.5, 4.0, -0.5, 0.0, -2.0, 1.0)
+    verts_padded = verts + b"\x00" * ((-len(verts)) % 4)
+
+    def _mk_gltf_obj(pos_min: list[float] | None, pos_max: list[float] | None, buf_uri: str | None) -> dict:
+        acc: dict = {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}
+        if pos_min is not None:
+            acc["min"] = pos_min
+        if pos_max is not None:
+            acc["max"] = pos_max
+        buf: dict = {"byteLength": len(verts)}
+        if buf_uri is not None:
+            buf["uri"] = buf_uri
+        return {
+            "asset": {"version": "2.0"},
+            "buffers": [buf],
+            "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": len(verts)}],
+            "accessors": [acc],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        }
+
+    def _mk_glb(obj: dict, bin_bytes: bytes) -> bytes:
+        jb = json.dumps(obj).encode("utf-8")
+        jb_p = jb + b" " * ((-len(jb)) % 4)
+        bb_p = bin_bytes + b"\x00" * ((-len(bin_bytes)) % 4)
+        total = 12 + 8 + len(jb_p) + 8 + len(bb_p)
+        return (
+            b"glTF"
+            + struct.pack("<II", 2, total)
+            + struct.pack("<II", len(jb_p), 0x4E4F534A)
+            + jb_p
+            + struct.pack("<II", len(bb_p), 0x004E4942)
+            + bb_p
+        )
+
+    (tmp_path / "mesh_0.bin").write_bytes(verts)
+    g_ok = tmp_path / "ok.gltf"
+    g_ok.write_text(json.dumps(_mk_gltf_obj([-1.0, -2.0, -0.5], [3.5, 4.0, 2.0], "mesh_0.bin")))
+    assert grade._validate_gltf_json_file(g_ok) is True
+    glb_ok = tmp_path / "ok.glb"
+    glb_ok.write_bytes(_mk_glb(_mk_gltf_obj([-1.0, -2.0, -0.5], [3.5, 4.0, 2.0], None), verts_padded))
+    assert grade._validate_glb_container(glb_ok) is True
+
+    for tag, mn, mx in (
+        ("missing", None, None),
+        ("zeroed", [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+        ("wrong", [-1.0, -2.0, -0.5], [1.0, 4.0, 2.0]),
+    ):
+        gf = tmp_path / f"{tag}.gltf"
+        gf.write_text(json.dumps(_mk_gltf_obj(mn, mx, "mesh_0.bin")))
+        assert grade._validate_gltf_json_file(gf) is False
+        gb = tmp_path / f"{tag}.glb"
+        gb.write_bytes(_mk_glb(_mk_gltf_obj(mn, mx, None), verts_padded))
+        assert grade._validate_glb_container(gb) is False
+
+    # 2. AUD-GLTF-URI-DECODING: percent-encoded unreserved chars and spaces decode to real companion paths
+    (tmp_path / "sub_text0.bin").write_bytes(verts)
+    (tmp_path / "sub text0.bin").write_bytes(verts)
+    for enc_uri, expected_rel in (
+        ("sub%5Ftext0.bin", "sub_text0.bin"),
+        ("sub_text0%2Ebin", "sub_text0.bin"),
+        ("sub%20text0.bin", "sub text0.bin"),
+    ):
+        assert grade._decode_local_gltf_uri(enc_uri, Path(".")) == expected_rel
+        gf_enc = tmp_path / f"enc_{expected_rel}.gltf"
+        gf_enc.write_text(json.dumps(_mk_gltf_obj([-1.0, -2.0, -0.5], [3.5, 4.0, 2.0], enc_uri)))
+        assert grade._gltf_companion_uris(gf_enc, gf_enc.name) == {expected_rel}
+        assert grade._validate_gltf_json_file(gf_enc) is True
+    assert grade._decode_local_gltf_uri("../escape.bin", Path(".")) is None
+    assert grade._decode_local_gltf_uri("%2e%2e/escape.bin", Path(".")) is None
+    assert grade._decode_local_gltf_uri("data:application/octet-stream;base64,AAAA", Path(".")) is None
+
+    # 3. render/live-opengl3-game: two-state live OpenGL3 X11 case present in manifest
+    cases_data = json.loads((TASK / "tests/data/cases/cases.json").read_text(encoding="utf-8"))["cases"]
+    by_id = {c["id"]: c for c in cases_data}
+    assert "render_3d/live_window_opengl3" in by_id
+    c_gl3 = by_id["render_3d/live_window_opengl3"]
+    assert c_gl3["mode"] == "game_x11"
+    assert "opengl3" in c_gl3["args"] and "gl_compatibility" in c_gl3["args"]
+    assert c_gl3["require_distinct_captures"] == ["x11://live_state1.png", "x11://live_state2.png"]
+
+    # 4. CUA inspect.py Round-24 checks
+    spec = importlib.util.spec_from_file_location("cua_inspect_r24", TASK / "tests/cua/inspect.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    insp_src = (TASK / "tests/cua/inspect.py").read_text(encoding="utf-8")
+
+    # 4a. TranslationServer.compare_locales in both shader/scene remap helpers
+    assert "TranslationServer.compare_locales(" in mod._CUA_STOCK_INSPECT_GD
+    assert "TranslationServer.compare_locales(" in mod._CUA_CHECK_SHADER_RT_GD
+
+    # 4b. Cube far distance 18.0 + resolution-independent Floor thresholds
+    assert "cdir * 18.0" in mod._CUA_STOCK_INSPECT_GD
+    assert "ref_cube_far_px" in mod._CUA_STOCK_INSPECT_GD
+    assert "cube_far_px" in mod._CUA_STOCK_INSPECT_GD
+    assert "vp_area" in mod._CUA_STOCK_INSPECT_GD
+
+    # 4c. Signal runtime observer uses autoload (preserves project main_loop_type)
+    assert "extends Node" in mod._CUA_CHECK_RUNTIME_SIGNAL_GD
+    assert "_inject_observer_autoload(proj, \"_CuaSigObs\"" in insp_src
+
+    # 4d. PCK scene check disconnects process_frame/physics_frame and checks full core opacity & footprint
+    assert '"process_frame", "physics_frame"' in mod._CUA_CHECK_PCK_SCENE_GD
+    assert "core_ratio >= 0.95" in mod._CUA_CHECK_PCK_SCENE_GD
+    assert "_make_matching_empty_stylebox" in mod._CUA_CHECK_PCK_SCENE_GD
+
+    # 4e. Physics-clock animation evaluation accepts 120 Hz and 20 Hz, rejects slow/bad
+    base_tr = [
+        {
+            "path": "Mover:position",
+            "type": 0,
+            "interp": 1,
+            "update_mode": 0,
+            "transitions": [1.0, 1.0, 1.0],
+            "enabled": True,
+            "resolves_direct_mover": True,
+            "times": [0.0, 1.0, 1.5],
+            "vals": [[40.0, 60.0], [280.0, 60.0], [200.0, 60.0]],
+            "vtypes": ["Vector2", "Vector2", "Vector2"],
+        }
+    ]
+    base_smp = {
+        "s025": [100.0, 60.0],
+        "s05": [160.0, 60.0],
+        "s075": [220.0, 60.0],
+        "s1": [280.0, 60.0],
+        "s125": [240.0, 60.0],
+        "s15": [200.0, 60.0],
+        "p025": [100.0, 60.0],
+        "p05": [160.0, 60.0],
+        "p075": [220.0, 60.0],
+        "p1": [280.0, 60.0],
+        "p125": [240.0, 60.0],
+        "p15": [200.0, 60.0],
+        "cur10": 1.0,
+        "cur15": 1.5,
+        "cb_proc": 0,
+        "can_proc": True,
+        "auto_reached_15": True,
+        "rt_ok": True,
+        "auto_max_err": 0.0,
+        "auto_pts": {
+            "15": {"cur": 0.25, "pos": [100.0, 60.0]},
+            "30": {"cur": 0.50, "pos": [160.0, 60.0]},
+            "45": {"cur": 0.75, "pos": [220.0, 60.0]},
+            "60": {"cur": 1.00, "pos": [280.0, 60.0]},
+            "75": {"cur": 1.25, "pos": [240.0, 60.0]},
+            "90": {"cur": 1.50, "pos": [200.0, 60.0]},
+        },
+    }
+    for hz_v, tks_v, expect_ok in ((120.0, 180, True), (20.0, 30, True), (20.0, 10, False)):
+        ap_case = {
+            "AnimRoot/AnimPlayer": {
+                "slide_1": {
+                    "len": 2.0,
+                    "len_exact_2": True,
+                    "ap_active": True,
+                    "tracks": base_tr,
+                    "sampled": dict(base_smp, auto_hz=hz_v, auto_ticks=tks_v),
+                }
+            }
+        }
+        assert mod._evaluate_anim_target(ap_case, "slide_1")[2] is expect_ok
+
+    # 4f. BOX_TARGET_SUB & TITLE_TARGET_SUB with text appear before SCENE_TREE_PATHS_SUB & survive 4000-char judge clip
+    assert insp_src.index("BOX_TARGET_SUB:") < insp_src.index("SCENE_TREE_PATHS_SUB:")
+    assert insp_src.index("TITLE_TARGET_SUB:") < insp_src.index("SCENE_TREE_PATHS_SUB:")
+    assert insp_src.index("SCENE_DEPS_CLEAN_SUB:") < insp_src.index("BOX_TARGET_SUB:")
+
+    # 4g. Relative import product digest resolves safely and rejects traversal
+    sub_root = tmp_path / "sub_imp"
+    (sub_root / "demo_imp" / ".godot" / "imported").mkdir(parents=True)
+    prod_file = sub_root / "demo_imp" / ".godot" / "imported" / "swatch.ctex"
+    prod_file.write_bytes(b"GST2testpayload")
+    monkeypatch.setattr(mod, "GOLD_BIN", tmp_path / "missing_godot")
+    monkeypatch.setattr(
+        mod,
+        "_stock_inspect_cua",
+        lambda *_a, **_kw: {
+            "probe_ok": True,
+            "ok": True,
+            "importer": "texture",
+            "mipmaps_param_typed": True,
+            "mipmaps_param": False,
+            "product_loadable": True,
+            "product_is_ctex": True,
+            "product_mipmaps": False,
+            "product_content_ok": True,
+            "effective_product_path": ".godot/imported/swatch.ctex",
+        },
+    )
+    info_rel = mod._analyze_side(sub_root, "demo_imp/swatch.png.import", b"x", "x", {}, None)
+    assert len(str(info_rel["import_product_sha256"])) == 16 and info_rel["import_product_sha256"] != "MISSING"
+    monkeypatch.setattr(
+        mod,
+        "_stock_inspect_cua",
+        lambda *_a, **_kw: {
+            "probe_ok": True,
+            "ok": True,
+            "importer": "texture",
+            "mipmaps_param_typed": True,
+            "mipmaps_param": False,
+            "product_loadable": True,
+            "product_is_ctex": True,
+            "product_mipmaps": False,
+            "product_content_ok": True,
+            "effective_product_path": "../outside.ctex",
+        },
+    )
+    info_trav = mod._analyze_side(sub_root, "demo_imp/swatch.png.import", b"x", "x", {}, None)
+    assert info_trav["import_product_sha256"] == "MISSING"
+    # 4h. Equivalent Godot path spellings (backslashes and safe in-project '..') resolve to the same real digest
+    for eq_path in (
+        ".godot\\imported\\swatch.ctex",
+        "res://.godot/editor/../imported/swatch.ctex",
+        "res://.godot\\editor\\..\\imported\\swatch.ctex",
+    ):
+        monkeypatch.setattr(
+            mod,
+            "_stock_inspect_cua",
+            lambda *_a, _p=eq_path, **_kw: {
+                "probe_ok": True,
+                "ok": True,
+                "importer": "texture",
+                "mipmaps_param_typed": True,
+                "mipmaps_param": False,
+                "product_loadable": True,
+                "product_is_ctex": True,
+                "product_mipmaps": False,
+                "product_content_ok": True,
+                "effective_product_path": _p,
+            },
+        )
+        info_eq = mod._analyze_side(sub_root, "demo_imp/swatch.png.import", b"x", "x", {}, None)
+        assert info_eq["import_product_sha256"] == info_rel["import_product_sha256"]
+    assert mod._normalize_project_res_path("res://.godot/../../outside.ctex") is None
+    assert "all_bands_ok" in mod._CUA_CHECK_PCK_SCENE_GD
+    assert "_box_exact_coverage" in mod._CUA_CHECK_PCK_SCENE_GD
+    assert "cube_std_ok" in mod._CUA_STOCK_INSPECT_GD
+    _ = capsys.readouterr()
+
+
+def test_r26_audit_coverage_and_cua_regressions(tmp_path: Path) -> None:
+    """Verify Round-26 fixes for all 10 Round-25 must_fix items."""
+    import importlib.util
+    import json
+    import struct
+
+    from verifier import grade
+
+    verts = struct.pack("<9f", -1.0, 0.0, 2.0, 3.5, 4.0, -0.5, 0.0, -2.0, 1.0)
+    tangs_ok = struct.pack("<12f", 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 1.0, 1.0)
+    tangs_zero_w = struct.pack("<12f", 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+    tangs_zero_vec = struct.pack("<12f", *([0.0] * 12))
+
+    def _mk_glb(obj: dict, bin_bytes: bytes | None) -> bytes:
+        jb = json.dumps(obj).encode("utf-8")
+        jb_p = jb + b" " * ((-len(jb)) % 4)
+        chunks = struct.pack("<II", len(jb_p), 0x4E4F534A) + jb_p
+        if bin_bytes is not None:
+            bb_p = bin_bytes + b"\x00" * ((-len(bin_bytes)) % 4)
+            chunks += struct.pack("<II", len(bb_p), 0x004E4942) + bb_p
+        return b"glTF" + struct.pack("<II", 2, 12 + len(chunks)) + chunks
+
+    def _base_obj(buf_len: int | None, with_tangent: bool = True) -> dict:
+        buf: dict = {}
+        if buf_len is not None:
+            buf["byteLength"] = buf_len
+        bvs = [{"buffer": 0, "byteOffset": 0, "byteLength": len(verts)}]
+        accs = [
+            {
+                "bufferView": 0,
+                "componentType": 5126,
+                "count": 3,
+                "type": "VEC3",
+                "min": [-1.0, -2.0, -0.5],
+                "max": [3.5, 4.0, 2.0],
+            }
+        ]
+        attrs = {"POSITION": 0}
+        if with_tangent:
+            bvs.append({"buffer": 0, "byteOffset": len(verts), "byteLength": len(tangs_ok)})
+            accs.append({"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC4"})
+            attrs["TANGENT"] = 1
+        return {
+            "asset": {"version": "2.0"},
+            "buffers": [buf],
+            "bufferViews": bvs,
+            "accessors": accs,
+            "meshes": [{"primitives": [{"attributes": attrs}]}],
+        }
+
+    # 1. AUD-GLB-BUFFER-BYTELENGTH: valid passes; missing or zero byteLength fails; wrong BIN chunk length fails
+    full_bin = verts + tangs_ok
+    p_ok = tmp_path / "ok.glb"
+    p_ok.write_bytes(_mk_glb(_base_obj(len(full_bin)), full_bin))
+    assert grade._validate_glb_container(p_ok) is True
+    for bad_bl in (None, 0, -4, len(full_bin) + 12):
+        p_bad = tmp_path / f"bad_bl_{bad_bl}.glb"
+        p_bad.write_bytes(_mk_glb(_base_obj(bad_bl), full_bin))
+        assert grade._validate_glb_container(p_bad) is False
+
+    # 2. AUD-GLTF-SPARSE-PARSER-CRASH: malformed sparse metadata returns False cleanly (never raises TypeError)
+    obj_sp = _base_obj(len(full_bin))
+    obj_sp["accessors"][0]["sparse"] = {
+        "count": 1,
+        "indices": {"bufferView": 0, "componentType": 5123, "byteOffset": None},
+        "values": {"bufferView": 1},
+    }
+    p_sp = tmp_path / "bad_sparse.glb"
+    p_sp.write_bytes(_mk_glb(obj_sp, full_bin))
+    assert grade._validate_glb_container(p_sp) is False
+
+    # 3. AUD-GLTF-TANGENT-HANDEDNESS: zero W and zero vector rejected
+    for tag, tb in (("zero_w", tangs_zero_w), ("zero_vec", tangs_zero_vec)):
+        pt = tmp_path / f"tang_{tag}.glb"
+        pt.write_bytes(_mk_glb(_base_obj(len(verts) + len(tb)), verts + tb))
+        assert grade._validate_glb_container(pt) is False
+
+    # 4. AUD-RSRC-TRUNCATED-FOOTER: closing RSRC required, zeroed/truncated trailer rejected
+    good_rsrc = b"RSRC" + struct.pack("<IIIII", 0, 0, 4, 8, 5) + b"\x00" * 16 + b"RSRC"
+    p_r_ok = tmp_path / "ok.res"
+    p_r_ok.write_bytes(good_rsrc)
+    assert grade._validate_rsrc_container(p_r_ok) is True
+    p_r_trunc = tmp_path / "trunc.res"
+    p_r_trunc.write_bytes(good_rsrc[:-4])
+    assert grade._validate_rsrc_container(p_r_trunc) is False
+    p_r_zero = tmp_path / "zero.res"
+    p_r_zero.write_bytes(good_rsrc[:-4] + b"\x00\x00\x00\x00")
+    assert grade._validate_rsrc_container(p_r_zero) is False
+
+    # 5 & 6. Coverage cases: audio_dsp/headless_audio_mix & cli/direct_scene_*
+    cases_data = json.loads((TASK / "tests/data/cases/cases.json").read_text(encoding="utf-8"))["cases"]
+    by_id = {c["id"]: c for c in cases_data}
+    assert "audio_dsp/headless_audio_mix" in by_id
+    for cid in (
+        "cli/direct_scene_default",
+        "cli/direct_scene_flag",
+        "cli/direct_scene_positional",
+        "cli/direct_scene_missing",
+    ):
+        assert cid in by_id
+
+    # 7. cua01 7th checkpoint cua01_2d_unselected present
+    t01 = (TASK / "tests/cua/sessions/01_editor_layout_2d.toml").read_text(encoding="utf-8")
+    assert "cua01_2d_unselected" in t01 and "seven checkpoints" in t01
+
+    # 8, 9, 10. inspect.py checks (shading_mode/seed RGB, pre-custom selector only, 4/8/12 Hz physics ticks)
+    spec = importlib.util.spec_from_file_location("cua_inspect_r26", TASK / "tests/cua/inspect.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert "SHADING_MODE_PER_PIXEL" in mod._CUA_STOCK_INSPECT_GD
+    assert "CUA_SEED_CUBE_RGB" in mod._CUA_STOCK_INSPECT_GD
+    assert "if not custom_ov_paths.has(eff_rp):" not in mod._CUA_STOCK_INSPECT_GD
+
+    base_tr = [
+        {
+            "path": "Mover:position",
+            "type": 0,
+            "interp": 1,
+            "update_mode": 0,
+            "transitions": [1.0, 1.0, 1.0],
+            "enabled": True,
+            "resolves_direct_mover": True,
+            "times": [0.0, 1.0, 1.5],
+            "vals": [[40.0, 60.0], [280.0, 60.0], [200.0, 60.0]],
+            "vtypes": ["Vector2", "Vector2", "Vector2"],
+        }
+    ]
+    base_smp = {
+        "s025": [100.0, 60.0],
+        "s05": [160.0, 60.0],
+        "s075": [220.0, 60.0],
+        "s1": [280.0, 60.0],
+        "s125": [240.0, 60.0],
+        "s15": [200.0, 60.0],
+        "p025": [100.0, 60.0],
+        "p05": [160.0, 60.0],
+        "p075": [220.0, 60.0],
+        "p1": [280.0, 60.0],
+        "p125": [240.0, 60.0],
+        "p15": [200.0, 60.0],
+        "cur10": 1.0,
+        "cur15": 1.5,
+        "cb_proc": 0,
+        "can_proc": True,
+        "auto_reached_15": True,
+        "rt_ok": True,
+        "auto_max_err": 0.0,
+        "auto_pts": {
+            "15": {"cur": 0.25, "pos": [100.0, 60.0]},
+            "30": {"cur": 0.50, "pos": [160.0, 60.0]},
+            "45": {"cur": 0.75, "pos": [220.0, 60.0]},
+            "60": {"cur": 1.00, "pos": [280.0, 60.0]},
+            "75": {"cur": 1.25, "pos": [240.0, 60.0]},
+            "90": {"cur": 1.50, "pos": [200.0, 60.0]},
+        },
+    }
+    for hz_v, tks_v, want in ((4.0, 6, True), (8.0, 12, True), (12.0, 18, True), (8.0, 2, False)):
+        ap_c = {
+            "AnimRoot/AnimPlayer": {
+                "slide_1": {
+                    "len": 2.0,
+                    "len_exact_2": True,
+                    "ap_active": True,
+                    "tracks": base_tr,
+                    "sampled": dict(base_smp, auto_hz=hz_v, auto_ticks=tks_v),
+                }
+            }
+        }
+        assert mod._evaluate_anim_target(ap_c, "slide_1")[2] is want
+
+
+def test_r27_rscc_normals_tangents_cli_and_cua_regressions(tmp_path: Path) -> None:
+    """Verify Round-27 fixes for all 9 Round-26 must_fix items."""
+    import importlib.util
+    import json
+    import struct
+
+    from verifier import grade
+
+    # 1. AUD-RSCC-REFERENCE-FRAMING / grading/rscc-trailer: exact 4-byte RSCC closing trailer required
+    blk = b"XYZ123"
+    good_rscc = b"RSCC" + struct.pack("<IIII", 2, 4096, 10, len(blk)) + blk + b"RSCC"
+    p_ok = tmp_path / "good.res"
+    p_ok.write_bytes(good_rscc)
+    assert grade._validate_rsrc_container(p_ok) is True
+    for tag, bad_bytes in (
+        ("trunc", good_rscc[:-4]),
+        ("zero_trailer", good_rscc[:-4] + b"\x00\x00\x00\x00"),
+        ("trailing", good_rscc + b"X"),
+    ):
+        pb = tmp_path / f"{tag}.res"
+        pb.write_bytes(bad_bytes)
+        assert grade._validate_rsrc_container(pb) is False
+
+    # 2. AUD-GLTF-NORMAL-VALIDATION: non-unit normals rejected; oriented normal & tangent frame dumped in _STOCK_INSPECT_GD
+    verts = struct.pack("<9f", 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+    norms_ok = struct.pack("<9f", 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0)
+    norms_2x = struct.pack("<9f", 0.0, 0.0, 2.0, 0.0, 0.0, 2.0, 0.0, 0.0, 2.0)
+
+    def _mk_norm_glb(nbytes: bytes) -> bytes:
+        bb = verts + nbytes
+        obj = {
+            "asset": {"version": "2.0"},
+            "buffers": [{"byteLength": len(bb)}],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": len(verts)},
+                {"buffer": 0, "byteOffset": len(verts), "byteLength": len(nbytes)},
+            ],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]},
+                {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"},
+            ],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}}]}],
+        }
+        jb = json.dumps(obj).encode("utf-8")
+        jb += b" " * ((-len(jb)) % 4)
+        bb += b"\x00" * ((-len(bb)) % 4)
+        return b"glTF" + struct.pack("<IIII", 2, 12 + 8 + len(jb) + 8 + len(bb), len(jb), 0x4E4F534A) + jb + struct.pack("<II", len(bb), 0x004E4942) + bb
+
+    p_nok = tmp_path / "n_ok.glb"
+    p_n2x = tmp_path / "n_2x.glb"
+    p_nok.write_bytes(_mk_norm_glb(norms_ok))
+    p_n2x.write_bytes(_mk_norm_glb(norms_2x))
+    assert grade._validate_glb_container(p_nok) is True
+    assert grade._validate_glb_container(p_n2x) is False
+    assert "nd=%.2f" in grade._STOCK_INSPECT_GD
+    assert "tan=%.2f:%.2f:%.2f" in grade._STOCK_INSPECT_GD
+
+    # 3. CLI coverage cases present in cases.json
+    cases_data = json.loads((TASK / "tests/data/cases/cases.json").read_text(encoding="utf-8"))["cases"]
+    cids = {c["id"] for c in cases_data}
+    for req in (
+        "cli/script_project_free_rel",
+        "cli/script_project_free_abs",
+        "cli/script_project_free_check_only",
+        "cli/script_project_free_missing",
+        "cli/path_selection_cwd",
+        "cli/path_selection_rel",
+        "cli/path_selection_abs",
+        "cli/path_selection_invalid",
+    ):
+        assert req in cids
+
+    # 4. CUA fixes: cua05 detail_enabled, cua07 odd rates (5 Hz, 159 Hz), cua09 exact locale & key lookup
+    spec = importlib.util.spec_from_file_location("cua_inspect_r27", TASK / "tests/cua/inspect.py")
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert "not smat.detail_enabled" in mod._CUA_STOCK_INSPECT_GD
+    assert 'TranslationServer.compare_locales("en"' not in mod._CUA_STOCK_INSPECT_GD
+    assert 'TranslationServer.compare_locales("en"' not in mod._CUA_CHECK_SHADER_RT_GD
+
+    base_tr = [
+        {
+            "path": "Mover:position",
+            "type": 0,
+            "interp": 1,
+            "update_mode": 0,
+            "transitions": [1.0, 1.0, 1.0],
+            "enabled": True,
+            "resolves_direct_mover": True,
+            "times": [0.0, 1.0, 1.5],
+            "vals": [[40.0, 60.0], [280.0, 60.0], [200.0, 60.0]],
+            "vtypes": ["Vector2", "Vector2", "Vector2"],
+        }
+    ]
+    base_smp = {
+        "s025": [100.0, 60.0],
+        "s05": [160.0, 60.0],
+        "s075": [220.0, 60.0],
+        "s1": [280.0, 60.0],
+        "s125": [240.0, 60.0],
+        "s15": [200.0, 60.0],
+        "p025": [100.0, 60.0],
+        "p05": [160.0, 60.0],
+        "p075": [220.0, 60.0],
+        "p1": [280.0, 60.0],
+        "p125": [240.0, 60.0],
+        "p15": [200.0, 60.0],
+        "cur10": 1.0,
+        "cur15": 1.5,
+        "cb_proc": 0,
+        "can_proc": True,
+        "auto_reached_15": True,
+        "rt_ok": True,
+        "auto_max_err": 0.0,
+        "auto_hz": 5.0,
+        "auto_ticks": 8,
+        "auto_pts": {
+            "15": {"cur": 0.2, "pos": [88.0, 60.0]},
+            "30": {"cur": 0.6, "pos": [184.0, 60.0]},
+            "45": {"cur": 0.8, "pos": [232.0, 60.0]},
+            "60": {"cur": 1.0, "pos": [280.0, 60.0]},
+            "75": {"cur": 1.2, "pos": [248.0, 60.0]},
+            "90": {"cur": 1.6, "pos": [200.0, 60.0]},
+        },
+    }
+    ap_r5 = {"AnimRoot/AnimPlayer": {"slide_1": {"len": 2.0, "len_exact_2": True, "ap_active": True, "tracks": base_tr, "sampled": base_smp}}}
+    assert mod._evaluate_anim_target(ap_r5, "slide_1")[2] is True

@@ -16,40 +16,45 @@ creation choices (`2D Scene`, `3D Scene`, `User Interface`, `Other Node`) matchi
 **Scene & Main Scene persistence transitions:** creating a 2D root scene and adding a `Label` child
 named `{P:first_node}` leaves `demo_empty/first_scene.tscn` explicitly absent on disk before `Ctrl+S`
 (pre-save `/cua/bin/inspect demo_empty/first_scene.tscn` reports `FILE_EXISTS_SUB: False` — do NOT
-accept a generic `SUB_ERROR` when `FILE_EXISTS_SUB: True`); saving with `Ctrl+S` as `first_scene.tscn`
-transitions `/cua/bin/inspect demo_empty/first_scene.tscn` to `FILE_EXISTS_SUB: True` and
-`SCENE_LOADABLE_SUB: True` with `Node2D` root + `{P:first_node}:Label` direct child in exact-path
-`TARGET_NODES_SUB`, while pre-set-main `/cua/bin/inspect demo_empty/project.godot` still reports
-`MAIN_SCENE_RESOLVED_SUB: None`; then setting `first_scene.tscn` as the project's Main Scene
-transitions `/cua/bin/inspect demo_empty/project.godot` to an engine-valid project with exact integer
-`config_version=5` (`PROJECT_CONFIG_VALID_SUB: True`, `OVERRIDE_CFG_SUB: False`) whose effective
-stock `ProjectSettings` main scene resolves to `MAIN_SCENE_RESOLVED_SUB: res://first_scene.tscn` AND
-`MAIN_SCENE_LOADABLE_SUB: True`; (3) **Reopen & F5 Remote:** stopping and relaunching both editors on
-`demo_empty` (wait briefly after launcher return for the restored `first_scene.tscn` tab and
-`{P:first_node}` child to finish loading) reopens `first_scene.tscn` with `{P:first_node}` visible in
-the Scene Tree, and closing the `first_scene.tscn` tab then pressing `F5` launches `res://first_scene.tscn`
-cleanly showing `Node2D > {P:first_node}` in the Remote scene tree with `Node2D`'s Remote tooltip or
-scene-source confirming `res://first_scene.tscn`.
+accept a generic `SUB_ERROR` when `FILE_EXISTS_SUB: True`); saving
+with `Ctrl+S` as `first_scene.tscn` transitions `/cua/bin/inspect demo_empty/first_scene.tscn` to
+`FILE_EXISTS_SUB: True`, `SCENE_LOADABLE_SUB: True`, and `SCENE_SCRIPTS_VALID_SUB: True` with `Node2D`
+root + `{P:first_node}:Label` direct child in exact-path `TARGET_NODES_SUB` and NO unexpected script
+attachments (catching incompatible script attachments on this script-free workflow), while pre-set-main
+`/cua/bin/inspect demo_empty/project.godot` still reports `MAIN_SCENE_RESOLVED_SUB: None`; then setting
+`first_scene.tscn` as the project's Main Scene transitions `/cua/bin/inspect demo_empty/project.godot`
+to an engine-valid project with exact integer `config_version=5` (`PROJECT_CONFIG_VALID_SUB: True`,
+`OVERRIDE_CFG_SUB: False`) whose effective stock `ProjectSettings` main scene resolves to
+`MAIN_SCENE_RESOLVED_SUB: res://first_scene.tscn` AND `MAIN_SCENE_LOADABLE_SUB: True`; (3) **Reopen &
+F5 Remote:** stopping and relaunching both editors on `demo_empty` (wait briefly after launcher return
+for the restored `first_scene.tscn` tab and `{P:first_node}` child to finish loading) reopens
+`first_scene.tscn` with `{P:first_node}` visible in the Scene Tree, and closing the `first_scene.tscn`
+tab then pressing `F5` launches `res://first_scene.tscn` cleanly showing BOTH the unobscured
+`Node2D > {P:first_node}` Remote scene tree AND `Node2D`'s Remote tooltip confirming
+`res://first_scene.tscn` as its scene source.
 
 Steps (capture named, criterion-tagged screenshots so all required checkpoints survive judge sampling):
 launch both on `demo_empty` (named screenshot `cua11_empty_choices` showing empty scene dock with all
 four creation choices); click `2D Scene`; add a `Label` child renamed `{P:first_node}` WITHOUT saving
-yet and run pre-save `/cua/bin/inspect demo_empty/first_scene.tscn` (confirming `FILE_EXISTS_SUB: False`);
-save with `Ctrl+S` as `first_scene.tscn` and run `/cua/bin/inspect demo_empty/first_scene.tscn` +
-pre-set-main `/cua/bin/inspect demo_empty/project.godot` (confirming `MAIN_SCENE_RESOLVED_SUB: None`);
-set `first_scene.tscn` as Main Scene and run post-set-main `/cua/bin/inspect demo_empty/project.godot`;
-run `/cua/bin/stop-all`, relaunch both on `demo_empty`, wait briefly for `first_scene.tscn` to finish
-restoring, and capture named screenshot `cua11_reopened_tree` showing the reopened Scene Tree with
-`{P:first_node}`; close the `first_scene.tscn` editor tab so no scene tab is active, press `F5`,
-move/resize the game window if it covers the Scene dock (on the nested submission display,
+yet (named screenshot `cua11_presave` confirming the authored `Node2D > {P:first_node}` tree BEFORE
+the absence check) and run pre-save `/cua/bin/inspect demo_empty/first_scene.tscn` (confirming
+`FILE_EXISTS_SUB: False`); save with `Ctrl+S` as `first_scene.tscn` and run
+`/cua/bin/inspect demo_empty/first_scene.tscn` + pre-set-main `/cua/bin/inspect demo_empty/project.godot`
+(confirming `MAIN_SCENE_RESOLVED_SUB: None`); set `first_scene.tscn` as Main Scene and run post-set-main
+`/cua/bin/inspect demo_empty/project.godot`; run `/cua/bin/stop-all`, relaunch both on `demo_empty`, wait
+briefly for `first_scene.tscn` to finish restoring, and capture named screenshot `cua11_reopened_tree`
+showing the reopened Scene Tree with `{P:first_node}`; close the `first_scene.tscn` editor tab so no
+scene tab is active (named screenshot `cua11_closed` confirming the tab is absent BEFORE pressing `F5`),
+press `F5`, move/resize the game window if it covers the Scene dock (on the nested submission display,
 `DISPLAY=:2 wmctrl -r 'EmptyProject (DEBUG)' -e 0,300,210,640,565` or separately attributed game +
 Remote captures are acceptable — do not treat occlusion as a runtime failure), click `Remote`, expand
-`Node2D` (hovering `Node2D` if convenient to show its `res://first_scene.tscn` source tooltip), and
-capture named screenshot `cua11_f5_remote` showing the running game + Remote tree `Node2D > {P:first_node}`.
+`Node2D`, capture named screenshot `cua11_f5_remote` showing the running game + unobscured Remote tree
+`Node2D > {P:first_node}`, AND hover `Node2D` in Remote to show its `res://first_scene.tscn` source
+tooltip and capture named screenshot `cua11_f5_remote_source`.
 Treat any missing named checkpoint in the judge payload as incomplete evidence, not an app failure.
 '''
 levels = [
-  "Empty project fails the Startup gate (fails to open or omits any of the four creation choices `2D Scene`, `3D Scene`, `User Interface`, `Other Node`), OR post-save `/cua/bin/inspect demo_empty/first_scene.tscn` fails `SCENE_LOADABLE_SUB: True` or lacks a parsed `Node2D` root and `{P:first_node}:Label` direct child in `TARGET_NODES_SUB`.",
-  "Both Level-0 gates pass (all four startup creation choices appear AND `first_scene.tscn` persists a loadable `Node2D` + `{P:first_node}:Label` in `TARGET_NODES_SUB`), but any Level-2 check fails (for example: pre-save `FILE_EXISTS_SUB` was `True`, `MAIN_SCENE_RESOLVED_SUB` was already set before Set as Main Scene, post-set-main `PROJECT_CONFIG_VALID_SUB` is not `True`, `OVERRIDE_CFG_SUB` is `True`, `MAIN_SCENE_RESOLVED_SUB` is not `res://first_scene.tscn`, `MAIN_SCENE_LOADABLE_SUB` is not `True`, reopening fails to restore `{P:first_node}`, OR pressing `F5` with the tab closed fails to launch `first_scene.tscn` and show `Node2D > {P:first_node}` in the Remote tree).",
-  "Empty project startup (all four creation choices), clean save transition (`FILE_EXISTS_SUB: False` before `Ctrl+S` -> loadable `first_scene.tscn`), clean main-scene transition (`None` before Set as Main Scene -> `PROJECT_CONFIG_VALID_SUB: True`, `OVERRIDE_CFG_SUB: False`, `MAIN_SCENE_RESOLVED_SUB: res://first_scene.tscn`, `MAIN_SCENE_LOADABLE_SUB: True`), reopened Scene Tree with `{P:first_node}`, and `F5` project launch with the scene tab closed showing `Node2D > {P:first_node}` in Remote all match the reference.",
+  "Empty project fails the Startup gate (fails to open or omits any of the four creation choices `2D Scene`, `3D Scene`, `User Interface`, `Other Node`), OR post-save `/cua/bin/inspect demo_empty/first_scene.tscn` fails `SCENE_LOADABLE_SUB: True` or `SCENE_SCRIPTS_VALID_SUB: True`, attaches an unexpected script, or lacks a parsed `Node2D` root and `{P:first_node}:Label` direct child in `TARGET_NODES_SUB`.",
+  "Both Level-0 gates pass (all four startup creation choices appear AND `first_scene.tscn` persists a cleanly loadable script-free `Node2D` + `{P:first_node}:Label` in `TARGET_NODES_SUB` with `SCENE_SCRIPTS_VALID_SUB: True`), but any Level-2 check fails (for example: pre-save `FILE_EXISTS_SUB` was `True`, `MAIN_SCENE_RESOLVED_SUB` was already set before Set as Main Scene, post-set-main `PROJECT_CONFIG_VALID_SUB` is not `True`, `OVERRIDE_CFG_SUB` is `True`, `MAIN_SCENE_RESOLVED_SUB` is not `res://first_scene.tscn`, `MAIN_SCENE_LOADABLE_SUB` is not `True`, reopening fails to restore `{P:first_node}`, OR pressing `F5` with the tab closed fails to launch `first_scene.tscn` and show both `Node2D > {P:first_node}` and `Node2D`'s `res://first_scene.tscn` Remote source).",
+  "Empty project startup (all four creation choices), clean save transition (`FILE_EXISTS_SUB: False` before `Ctrl+S` -> loadable script-free `first_scene.tscn` with `SCENE_SCRIPTS_VALID_SUB: True`), clean main-scene transition (`None` before Set as Main Scene -> `PROJECT_CONFIG_VALID_SUB: True`, `OVERRIDE_CFG_SUB: False`, `MAIN_SCENE_RESOLVED_SUB: res://first_scene.tscn`, `MAIN_SCENE_LOADABLE_SUB: True`), reopened Scene Tree with `{P:first_node}`, and `F5` project launch with the scene tab closed showing both unobscured `Node2D > {P:first_node}` (`cua11_f5_remote`) AND `Node2D`'s `res://first_scene.tscn` Remote source (`cua11_f5_remote_source`) all match the reference.",
 ]

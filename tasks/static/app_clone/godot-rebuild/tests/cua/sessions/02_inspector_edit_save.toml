@@ -17,17 +17,20 @@ matching the reference; (2) updating `Layout > Transform > Position` to `({P:new
 `Size` `(120, 80)` and visibly moves `Box` in the 2D viewport relative to `Title` (pan or zoom both
 viewports equally before editing if needed so both original and target positions fit cleanly), while
 pre-save `/cua/bin/inspect demo_2d/main.tscn` BEFORE pressing `Ctrl+S` reports `EXACT_TO_SEED_SUB: True`
-(proving Enter commits did NOT eagerly overwrite disk before `Ctrl+S`); (3) saving with `Ctrl+S`
+(confirming on-disk `main.tscn` bytes remain unchanged at the seed state at the pre-save checkpoint); (3) saving with `Ctrl+S`
 transitions post-save `/cua/bin/inspect demo_2d/main.tscn` to `SCENE_LOADABLE_SUB: True` and
-`EXACT_TO_SEED_SUB: False`, with exact-path `Box` in bounded `TARGET_NODES_SUB` reporting `vis=true`,
+`EXACT_TO_SEED_SUB: False`, with exact-path `Box` in compact `BOX_TARGET_SUB` (authoritative even
+when verbose `TARGET_NODES_SUB` is clipped) and `TARGET_NODES_SUB` reporting `vis=true`,
 non-zero `vlayer=1`, `clipc=0` (`clip_children` disabled so a childless `ColorRect` still draws its
-fill), opaque `alpha=1`, `color` matching `TARGET_NODES_REF`, exact (unrounded, zero-tolerance)
-`gpos=({P:new_x},{P:new_y})`, `off=({P:new_x},{P:new_y},...)`, `eff_size=(120,80)` (no shrinking
-`custom_maximum_size` or expanding `custom_minimum_size` override), `scale=(1,1)`, `rsize=(120,80)`,
-`cbasis=IDENTITY` (no hidden ancestor/local mirror or rotation transform), and `anchors=(0,0,0,0)`,
-AND closing and reopening `main.tscn` on both sides shows the filled orange `Box` drawn at the saved
-position. (Verify reference's saved `Box` in `TARGET_NODES_REF` also reached `gpos=({P:new_x},{P:new_y})`;
-retry the reference edit/save if not, rather than penalizing submission.)
+fill), default `mat=none`, opaque `alpha=1`, `color` and effective modulated `ecol` matching `BOX_TARGET_REF` / `TARGET_NODES_REF`, exact (unrounded,
+zero-tolerance) `gpos=({P:new_x},{P:new_y})`, all four offsets exact
+`off=({P:new_x},{P:new_y},{P:new_right},{P:new_bottom})`, `eff_size=(120,80)`, unchanged default size
+constraints `cmin=(0,0)` and `cmax=(-1,-1)` (rejecting wrong offsets masked by `custom_maximum_size`
+or `custom_minimum_size` clamps), `scale=(1,1)`, `rsize=(120,80)`, `cbasis=IDENTITY` (no hidden
+ancestor/local mirror or rotation transform), `otxf=off`, and `anchors=(0,0,0,0)`, AND closing `main.tscn` (showing
+the tab absent) then reopening `main.tscn` on both sides shows the filled orange `Box` drawn at the
+saved position. (Verify reference's saved `Box` in `BOX_TARGET_REF` / `TARGET_NODES_REF` also reached
+`gpos=({P:new_x},{P:new_y})`; retry the reference edit/save if not, rather than penalizing submission.)
 
 Steps (capture named, criterion-tagged screenshots so all required checkpoints survive judge sampling):
 launch both on `demo_2d` and wait for `main.tscn` and `Box` to load; click `2D`, select `Box`, ensure
@@ -35,13 +38,14 @@ launch both on `demo_2d` and wait for `main.tscn` and `Box` to load; click `2D`,
 Size `(120,80)`); edit `Layout > Transform > Position` to `({P:new_x}, {P:new_y})` (Enter on each)
 WITHOUT saving yet (named screenshot `cua02_presave` showing updated readout and moved `Box`) and run
 pre-save `/cua/bin/inspect demo_2d/main.tscn` (confirming `EXACT_TO_SEED_SUB: True`); save with
-`Ctrl+S`, run post-save `/cua/bin/inspect demo_2d/main.tscn`, then close (`×` or `Ctrl+Shift+W`) and
-reopen `main.tscn` from FileSystem (named screenshot `cua02_reopened` showing the filled moved `Box`
-rendered in 2D). Treat any missing named checkpoint in the judge payload as incomplete evidence, not
-an app failure.
+`Ctrl+S`, run post-save `/cua/bin/inspect demo_2d/main.tscn`, close `main.tscn` (`×` or `Ctrl+Shift+W`)
+and capture named screenshot `cua02_closed` confirming the `main.tscn` tab is absent BEFORE reopening,
+then reopen `main.tscn` from FileSystem (named screenshot `cua02_reopened` showing the filled moved
+`Box` rendered in 2D). Treat any missing named checkpoint or truncated mandatory field in the judge payload as incomplete evidence,
+not an app failure.
 '''
 levels = [
-  "Inspector fails to display Box's Position/Size fields, Position edit fails to move Box to ({P:new_x}, {P:new_y}) while preserving Size (120, 80) in the 2D viewport, OR post-save `/cua/bin/inspect demo_2d/main.tscn` fails `SCENE_LOADABLE_SUB: True` or lacks direct `Box` in `TARGET_NODES_SUB` with `vis=true`, `vlayer=1`, `clipc=0`, `alpha=1`, matching `color`, exact `off=({P:new_x},{P:new_y},...)`, `gpos=({P:new_x},{P:new_y})`, `eff_size=(120,80)`, `scale=(1,1)`, `rsize=(120,80)`, `cbasis=IDENTITY`, and `anchors=(0,0,0,0)`.",
-  "All Level-0 prerequisites pass (Box moves to ({P:new_x}, {P:new_y}) preserving Size (120, 80) in 2D and persists exact loadable visible opaque `vlayer=1`, `clipc=0` geometry + `cbasis=IDENTITY` in `TARGET_NODES_SUB` of post-save `/cua/bin/inspect demo_2d/main.tscn`), but any Level-2 check fails (for example: pre-save `EXACT_TO_SEED_SUB` was `False` due to eager disk write on Enter before `Ctrl+S`, wrong numeric Position/Size readout before or after edit, wrong Color swatch, reopened `main.tscn` fails to draw the filled `Box`, or minor presentation discrepancies).",
-  "Accurate Inspector readouts (Color swatch, Position `(40,40)` -> `({P:new_x},{P:new_y})`, Size `(120,80)`), 2D viewport movement preserving Size `(120,80)`, pre-save `EXACT_TO_SEED_SUB: True` before `Ctrl+S`, post-save `SCENE_LOADABLE_SUB: True`, `EXACT_TO_SEED_SUB: False`, and exact `Box` (`vis=true`, `vlayer=1`, `clipc=0`, `alpha=1`, matching `color`, `gpos`, `off`, `eff_size=(120,80)`, `scale=(1,1)`, `rsize=(120,80)`, `cbasis=IDENTITY`, `anchors=(0,0,0,0)`) in `TARGET_NODES_SUB`, AND reopened 2D viewport drawing the filled moved `Box` all match the reference.",
+  "Inspector fails to display Box's Position/Size fields, Position edit fails to move Box to ({P:new_x}, {P:new_y}) while preserving Size (120, 80) in the 2D viewport, OR post-save `/cua/bin/inspect demo_2d/main.tscn` fails `SCENE_LOADABLE_SUB: True` or lacks direct `Box` in `BOX_TARGET_SUB` / `TARGET_NODES_SUB` with `vis=true`, `vlayer=1`, `clipc=0`, `mat=none`, `alpha=1`, matching `color` and `ecol`, exact all-four `off=({P:new_x},{P:new_y},{P:new_right},{P:new_bottom})`, `gpos=({P:new_x},{P:new_y})`, `eff_size=(120,80)`, default `cmin=(0,0)` and `cmax=(-1,-1)`, `scale=(1,1)`, `rsize=(120,80)`, `cbasis=IDENTITY`, `otxf=off`, and `anchors=(0,0,0,0)`.",
+  "All Level-0 prerequisites pass (Box moves to ({P:new_x}, {P:new_y}) preserving Size (120, 80) in 2D and persists exact loadable visible opaque `vlayer=1`, `clipc=0`, `mat=none`, matching `color`/`ecol`, all-four `off`, default `cmin=(0,0)`/`cmax=(-1,-1)` geometry + `cbasis=IDENTITY` + `otxf=off` + `anchors=(0,0,0,0)` in `BOX_TARGET_SUB` / `TARGET_NODES_SUB` of post-save `/cua/bin/inspect demo_2d/main.tscn`), but any Level-2 check fails (for example: pre-save `EXACT_TO_SEED_SUB` was `False` at the pre-save checkpoint, wrong numeric Position/Size readout before or after edit, wrong Color swatch, reopened `main.tscn` fails to draw the filled `Box`, or minor presentation discrepancies).",
+  "Accurate Inspector readouts (Color swatch, Position `(40,40)` -> `({P:new_x},{P:new_y})`, Size `(120,80)`), 2D viewport movement preserving Size `(120,80)`, pre-save `EXACT_TO_SEED_SUB: True` before `Ctrl+S`, post-save `SCENE_LOADABLE_SUB: True`, `EXACT_TO_SEED_SUB: False`, and exact `Box` (`vis=true`, `vlayer=1`, `clipc=0`, `mat=none`, `alpha=1`, matching `color` and `ecol`, `gpos`, all-four `off=({P:new_x},{P:new_y},{P:new_right},{P:new_bottom})`, `eff_size=(120,80)`, `cmin=(0,0)`, `cmax=(-1,-1)`, `scale=(1,1)`, `rsize=(120,80)`, `cbasis=IDENTITY`, `otxf=off`, `anchors=(0,0,0,0)`) in `BOX_TARGET_SUB` / `TARGET_NODES_SUB`, AND reopened 2D viewport drawing the filled moved `Box` all match the reference.",
 ]

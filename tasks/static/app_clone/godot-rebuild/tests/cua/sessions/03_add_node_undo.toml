@@ -15,62 +15,81 @@ Pre-save & save predicate: (1) pressing `Ctrl+A` opens the Create New Node dialo
 class tree matching the reference; (2) creating a `Label` under `Main` and renaming it to
 `{P:added_node}` (committing the rename with Enter; do NOT re-click the selected row before saving)
 displays `{P:added_node}` under `Main` (preserving `Box` and `Title`) with a dirty marker while
-pre-save `/cua/bin/inspect demo_2d/main.tscn` reports `EXACT_TO_SEED_SUB: True` (proving rename did
-NOT eagerly write to disk before `Ctrl+S`); (3) pressing `Ctrl+S` persists a loadable scene with valid,
+pre-save `/cua/bin/inspect demo_2d/main.tscn` reports `EXACT_TO_SEED_SUB: True` (confirming on-disk
+`main.tscn` bytes remain unchanged at the seed state with no committed rename at the pre-save
+checkpoint); (3) pressing `Ctrl+S` persists a loadable scene with valid,
 compatible attached scripts (`SCENE_LOADABLE_SUB: True`, `SCENE_SCRIPTS_VALID_SUB: True`,
-`EXACT_TO_SEED_SUB: False`) whose bounded exact-path `TARGET_NODES_SUB` lists `Main:Node2D` preserving
-`script=res://main.gd`, `Box:ColorRect` (preserving its seed `color` matching `TARGET_NODES_REF`),
-`Title:Label` (preserving `text='{P:title_text}'`), AND `{P:added_node}:Label` (`parent=.`), while
-`/cua/bin/inspect demo_2d/main.gd` confirms `EXACT_TO_SEED_SUB: True` (record `RAW_SHA256_SUB` from
-this post-save `main.tscn` inspect).
+`EXACT_TO_SEED_SUB: False`) whose compact exact-path lines (`MAIN_TARGET_SUB`, `BOX_TARGET_SUB`,
+`TITLE_TARGET_SUB`, `ADDED_NODE_TARGET_SUB`, `SCENE_TREE_PATHS_SUB` — authoritative even when
+verbose `TARGET_NODES_SUB` is clipped) confirm `Main:Node2D` preserving `script=res://main.gd`,
+`Box:ColorRect` (preserving its seed `color` matching `BOX_TARGET_REF`), `Title:Label` (preserving
+`text='{P:title_text}'` in `TITLE_TARGET_SUB`), AND `{P:added_node}:Label` (`parent=.`) in
+`ADDED_NODE_TARGET_SUB` / `SCENE_TREE_PATHS_SUB`, while `/cua/bin/inspect demo_2d/main.gd` confirms
+`EXACT_TO_SEED_SUB: True` (record `RAW_SHA256_SUB` from this post-save `main.tscn` inspect).
 
 Post-undo, dirty-close, and delete/redo predicate: (4) pressing `Ctrl+Z` once immediately after saving
 (with no intervening edit) reverts ONLY the rename so the child remains under `Main` named `Label` with
 a dirty tab marker `(*)`, while post-undo `/cua/bin/inspect demo_2d/main.tscn` reports the EXACT SAME
 `RAW_SHA256_SUB` digest as the post-save inspect (confirming saved file bytes on disk remain unchanged)
-along with `{P:added_node}:Label` (`parent=.`) in `TARGET_NODES_SUB`; (5) closing the dirty `main.tscn`
+along with `{P:added_node}:Label` (`parent=.`) in `ADDED_NODE_TARGET_SUB` / `SCENE_TREE_PATHS_SUB`; (5) closing the dirty `main.tscn`
 tab by clicking its tab close `×` button (or pressing `Ctrl+Shift+W`, Godot's Close Scene shortcut —
 NOT `Ctrl+W`) opens the Save Changes prompt with `Don't Save`, `Cancel`, and `Save & Close`:
 (a) clicking `Cancel` keeps `main.tscn(*)` open with `Label` in the live tree;
-(b) clicking tab `×` again -> clicking `Don't Save` -> reopening `main.tscn` from FileSystem restores
-`{P:added_node}` from disk while `RAW_SHA256_SUB` remains unchanged;
+(b) clicking tab `×` again -> clicking `Don't Save` closes the `main.tscn` tab (confirming the tab is
+absent before reopening) -> reopening `main.tscn` from FileSystem restores `{P:added_node}` from disk
+while `RAW_SHA256_SUB` remains unchanged;
 (c) then making a second small edit (renaming `{P:added_node}` to `{P:added_node}_s` with Enter,
 without pressing `Ctrl+S`) and clicking tab `×` opens the Save Changes prompt: WHILE this second prompt
 is open BEFORE clicking `Save & Close`, `/cua/bin/inspect demo_2d/main.tscn` MUST STILL report the
-unchanged post-save `RAW_SHA256_SUB` and `{P:added_node}:Label` (proving the second rename was NOT
-written prematurely); clicking `Save & Close` then closes the tab AND persists the rename
-(`SCENE_LOADABLE_SUB: True`, `SCENE_SCRIPTS_VALID_SUB: True`, `Main` retaining `script=res://main.gd`,
-`RAW_SHA256_SUB` changed, and `{P:added_node}_s:Label` with `parent=.` present in `KEY_NODES_SUB`/`NODES_SUB`),
-and reopening `main.tscn` from FileSystem restores `{P:added_node}_s`;
-(6) **Delete / Undo / Redo:** selecting `{P:added_node}_s` in the reopened Scene Tree, pressing `Delete`
-(and confirming deletion if prompted) removes `{P:added_node}_s`; pressing `Ctrl+Z` restores
-`{P:added_node}_s` in the Scene Tree; pressing `Ctrl+Shift+Z` (Redo) removes `{P:added_node}_s` again;
-and pressing `Ctrl+S` persists the deletion (`SCENE_LOADABLE_SUB: True`, `SCENE_SCRIPTS_VALID_SUB: True`,
-`Main` retaining `script=res://main.gd`, `Box` and `Title` intact, and `{P:added_node}_s` absent from
-`NODES_SUB`).
+unchanged post-save `RAW_SHA256_SUB`, `ADDED_NODE_PRESENT_SUB: True`, and `ADDED_NODE_S_PRESENT_SUB: False`
+(confirming on-disk `main.tscn` bytes remain unchanged with no committed second rename at this pre-click
+checkpoint); clicking `Save & Close` then closes the tab AND
+persists the rename (`SCENE_LOADABLE_SUB: True`, `SCENE_SCRIPTS_VALID_SUB: True`, `Main` retaining
+`script=res://main.gd`, `RAW_SHA256_SUB` changed, `ADDED_NODE_S_PRESENT_SUB: True`, and
+`{P:added_node}_s:Label` with `parent=.` in compact `ADDED_NODE_S_TARGET_SUB` / `SCENE_TREE_PATHS_SUB`
+(authoritative even when verbose `TARGET_NODES_SUB` is clipped)), and reopening `main.tscn` from
+FileSystem restores `{P:added_node}_s`;
+(6) **Delete / Undo / Redo & final script preservation:** selecting `{P:added_node}_s` in the reopened
+Scene Tree, pressing `Delete` (and confirming deletion if prompted) removes `{P:added_node}_s`; pressing
+`Ctrl+Z` restores `{P:added_node}_s` in the Scene Tree; pressing `Ctrl+Shift+Z` (Redo) removes
+`{P:added_node}_s` again; and pressing `Ctrl+S` persists the deletion (`SCENE_LOADABLE_SUB: True`,
+`SCENE_SCRIPTS_VALID_SUB: True`, `Main` retaining `script=res://main.gd`, `Box` and `Title` intact,
+`ADDED_NODE_PRESENT_SUB: False`, `ADDED_NODE_S_PRESENT_SUB: False`, AND exact full saved tree
+`SCENE_TREE_PATHS_SUB: Main:Node2D,Box:ColorRect,Title:Label` with zero extra, nested, or reverted
+descendants), AND repeating standalone `/cua/bin/inspect demo_2d/main.gd` after the final save
+confirms `EXACT_TO_SEED_SUB: True`.
 
 Steps (capture named, criterion-tagged screenshots so all required checkpoints survive judge sampling):
-launch both on `demo_2d`; select `Main`; press `Ctrl+A` (named screenshot `cua03_create_dialog`);
-search `Label` and create it; rename to `{P:added_node}` with Enter WITHOUT saving yet (named
-screenshot `cua03_presave_tree`) and run pre-save `/cua/bin/inspect demo_2d/main.tscn` (confirming
+launch both on `demo_2d`; select `Main`; press `Ctrl+A` (named screenshot `cua03_create_dialog`
+showing the unfiltered Create New Node dialog); type `Label` in the search box WITHOUT confirming yet
+(named screenshot `cua03_create_dialog_filtered` showing the filtered class tree & hierarchy) and
+confirm creation; rename to `{P:added_node}` with Enter WITHOUT saving yet (named screenshot
+`cua03_presave_tree`) and run pre-save `/cua/bin/inspect demo_2d/main.tscn` (confirming
 `EXACT_TO_SEED_SUB: True`); save (`Ctrl+S`) and run post-save `/cua/bin/inspect demo_2d/main.tscn`
 (noting `RAW_SHA256_SUB`) and `/cua/bin/inspect demo_2d/main.gd`; press `Ctrl+Z` once with NO further
 save (named screenshot `cua03_post_undo` showing `Label` under `Main` and dirty `(*)`) and run post-undo
 `/cua/bin/inspect demo_2d/main.tscn`; click tab close `×` (or `Ctrl+Shift+W`; named screenshot
-`cua03_dirty_prompt`), click `Cancel` (confirm `Label` and `(*)` remain), click tab `×` -> `Don't Save`,
-reopen `main.tscn` from FileSystem (named screenshot `cua03_reopened_discard` showing `{P:added_node}`),
-and run `/cua/bin/inspect demo_2d/main.tscn` (confirming unchanged `RAW_SHA256_SUB`); rename
-`{P:added_node}` to `{P:added_node}_s` (Enter, no `Ctrl+S`), click tab `×` so the second dirty prompt
-opens, run pre-Save&Close `/cua/bin/inspect demo_2d/main.tscn` (confirming unchanged `RAW_SHA256_SUB`),
-click `Save & Close`, run post-Save&Close `/cua/bin/inspect demo_2d/main.tscn`, and reopen `main.tscn`
-from FileSystem (named screenshot `cua03_reopened_saveclose` showing `{P:added_node}_s`); finally select
-`{P:added_node}_s`, press `Delete` (+ Enter to confirm), press `Ctrl+Z` (confirm `{P:added_node}_s`
-restored), press `Ctrl+Shift+Z` (confirm `{P:added_node}_s` removed again; named screenshot
-`cua03_delete_redo`), press `Ctrl+S`, and run final `/cua/bin/inspect demo_2d/main.tscn`. Treat any
-missing named checkpoint in the judge payload as incomplete evidence, not an app failure.
+`cua03_dirty_prompt`), click `Cancel` (named screenshot `cua03_after_cancel` confirming `Label` and `(*)`
+remain), click tab `×` -> `Don't Save` and capture named screenshot `cua03_after_discard_closed`
+confirming the `main.tscn` tab is absent BEFORE reopening, then reopen `main.tscn` from FileSystem
+(named screenshot `cua03_reopened_discard` showing `{P:added_node}`), and run `/cua/bin/inspect demo_2d/main.tscn`
+(confirming unchanged `RAW_SHA256_SUB`); rename `{P:added_node}` to `{P:added_node}_s` (Enter, no
+`Ctrl+S`), click tab `×` so the second dirty prompt opens (named screenshot `cua03_second_prompt`), run
+pre-Save&Close `/cua/bin/inspect demo_2d/main.tscn` (confirming unchanged `RAW_SHA256_SUB` and
+`ADDED_NODE_S_PRESENT_SUB: False`), click `Save & Close` (named screenshot `cua03_after_save_close`
+confirming tab closed), run post-Save&Close `/cua/bin/inspect demo_2d/main.tscn` (confirming
+`ADDED_NODE_S_PRESENT_SUB: True` and `{P:added_node}_s:Label` in `ADDED_NODE_S_TARGET_SUB` / `SCENE_TREE_PATHS_SUB`), and reopen
+`main.tscn` from FileSystem (named screenshot `cua03_reopened_saveclose` showing `{P:added_node}_s`);
+finally select `{P:added_node}_s`, press `Delete` (+ Enter to confirm; named screenshot
+`cua03_after_delete`), press `Ctrl+Z` (named screenshot `cua03_after_delete_undo` confirming
+`{P:added_node}_s` restored), press `Ctrl+Shift+Z` (named screenshot `cua03_delete_redo` confirming
+`{P:added_node}_s` removed again), press `Ctrl+S`, and run final `/cua/bin/inspect demo_2d/main.tscn`
+(confirming `ADDED_NODE_S_PRESENT_SUB: False` and exact `SCENE_TREE_PATHS_SUB: Main:Node2D,Box:ColorRect,Title:Label`) AND final `/cua/bin/inspect demo_2d/main.gd` (confirming
+`EXACT_TO_SEED_SUB: True`). Treat any missing named checkpoint or clipped verbose field in the judge
+payload as incomplete evidence, not an app failure.
 '''
 levels = [
-  "Create New Node dialog fails to open, pre-undo live Scene Tree fails to show `{P:added_node}` as a child of `Main`, OR post-save `/cua/bin/inspect demo_2d/main.tscn` fails `SCENE_LOADABLE_SUB: True`, `SCENE_SCRIPTS_VALID_SUB: True`, drops `script=res://main.gd` from `Main`, or lacks `{P:added_node}:Label` (`parent=.`) in `TARGET_NODES_SUB`.",
-  "All Level-0 prerequisites pass (dialog opens, `{P:added_node}` appears under `Main` in pre-undo live tree, and post-save inspect reports loadable `{P:added_node}:Label` with `parent=.`, valid `Main` `script=res://main.gd`, and `SCENE_SCRIPTS_VALID_SUB: True`), but any Level-2 check fails (for example: pre-save `EXACT_TO_SEED_SUB` was `False`, `Box` colour or `Title` text was corrupted, `main.gd` was altered, dialog search filtering differs, `Ctrl+Z` fails or alters `RAW_SHA256_SUB`, any dirty-close branch or pre-Save&Close timing check fails, OR Delete -> Undo -> Redo -> Save fails).",
+  "Create New Node dialog fails to open, pre-undo live Scene Tree fails to show `{P:added_node}` as a child of `Main`, OR post-save `/cua/bin/inspect demo_2d/main.tscn` fails `SCENE_LOADABLE_SUB: True`, `SCENE_SCRIPTS_VALID_SUB: True`, drops `script=res://main.gd` from `Main` (`MAIN_TARGET_SUB`), or lacks `{P:added_node}:Label` (`parent=.`) in `ADDED_NODE_TARGET_SUB` / `SCENE_TREE_PATHS_SUB`.",
+  "All Level-0 prerequisites pass (dialog opens, `{P:added_node}` appears under `Main` in pre-undo live tree, and post-save inspect reports loadable `{P:added_node}:Label` with `parent=.` in `ADDED_NODE_TARGET_SUB` / `SCENE_TREE_PATHS_SUB`, valid `Main` `script=res://main.gd`, and `SCENE_SCRIPTS_VALID_SUB: True`), but any Level-2 check fails (for example: pre-save `EXACT_TO_SEED_SUB` was `False`, `Box` colour or `Title` text was corrupted, `main.gd` was altered, dialog search filtering differs, `Ctrl+Z` fails or alters `RAW_SHA256_SUB`, any dirty-close branch or pre-Save&Close timing check fails, OR Delete -> Undo -> Redo -> Save fails).",
   "All pre-save, post-save, post-undo, dirty-close (`Cancel`, `Don't Save` + reopen, and pre-click/post-click `Save & Close` + reopen), AND Delete -> `Ctrl+Z` -> `Ctrl+Shift+Z` -> `Ctrl+S` checks match the reference with valid `Main` `script=res://main.gd`, `SCENE_SCRIPTS_VALID_SUB: True`, and untouched `main.gd`.",
 ]

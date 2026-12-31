@@ -418,3 +418,32 @@ Highest unresolved severity: 🟡 YELLOW / MEDIUM (rewritten source copies from 
     stock Godot `4.8-stable` Modal probes. Note: `cua-v0.1.3`'s `select_shots_for_criterion` has an
     upstream budget-edge bug when `len(all_existing)` is near `max_shots` (14–16 generic frames);
     outside this task directory (`tests/Dockerfile` pins `cua-v0.1.3`).
+
+### 2026-12-31
+
+- **`task-verify` hardening (Rounds 13–27 on Modal `amd64`, zero local Docker):**
+  - Expanded the deterministic suite from 556 to **582 cases** (+26 cases across CLI resolution/
+    position validation, direct scene selection, project-free `--script`/`--check-only`, nested
+    `--path` selection, GDScript warning promotion/suppression, `Skeleton2D`, `AnimatableBody2D`/
+    `3D` layer masks, positional 2D audio panning, headless audio mixing, runtime scene
+    replacement, and live-window OpenGL3/Forward+/Mobile rendering) and added CUA Session 16
+    (`16_canvas_2d_drag.toml`, bringing the editor suite to **16 randomized sessions**).
+  - Hardened `tests/verifier/grade.py` and `tests/verifier/compare.py`: exact `RSCC` closing-trailer
+    framing (`hdr_end + sum(csizes) + 4 == len(raw)`), glTF/GLB buffer `byteLength`, URI decoding,
+    POSITION min/max bounds, sparse accessor validation, unit-length `NORMAL` + face-aligned normal
+    checks, oriented tangent/bitangent W-handedness checks, and `tests/Dockerfile` `gdsuite`
+    `project.godot` staging.
+  - Hardened `tests/cua/inspect.py`, `tests/cua/cua_stage.sh`, `tests/cua/context.md`, and all 16
+    session rubrics: `cua05` material drawability checks (`StandardMaterial3D` per-pixel shading,
+    seed RGB, no detail/clearcoat/rim/metallic/roughness overrides), `cua07` clamped physics-clock
+    sampling for odd physics tick rates, `cua09` active-locale-only translation remap checks,
+    `cua12`/`cua13`/`cua14`/`cua15`/`cua16` dependency, signal-binding, title alpha-mask, pack
+    opacity, canonical path, and Box target probes, plus a `select_shots_for_criterion` fix in
+    `cua/cua_verifier/judge.py` (with regression test in `cua/tests/test_runtime.py`).
+  - Updated `scripts/package.sh` to stage the committed `tests/data/cases/cases.json` by default
+    (pass `--regen` to rebuild from `scripts/harvest/gen_cases.py`).
+  - Validation before PR update and Oddish v16 upload: **53/53** task unit tests
+    (`checks/test_godot_verifier.py`), **99/99** CUA unit tests (`cua/tests`), `0` Ruff lint/format
+    errors, **16/16** CUA rubric lint (`cua/tools/lint_tasks.py`), and **52/52** live Modal stock
+    Godot `4.8-stable` probe assertions across all Round-27 fixes (Round-27 `task-verify check` was
+    blocked on `openai-codex:gpt-6.3-astra` weekly quota, so continuing validation via Oddish).

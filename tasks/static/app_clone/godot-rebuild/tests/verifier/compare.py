@@ -35,7 +35,7 @@ _TIMING_LINE = re.compile(
 _NUM_RE = re.compile(r"(?<![A-Za-z_])[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?(?![A-Za-z_])")
 _INT_TOK_RE = re.compile(r"^[+-]?\d+$")
 _QUOTED_SPLIT_RE = re.compile(r'("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')')
-_PROP_START_RE = re.compile(r"^([A-Za-z0-9_./:-]+)\s*=\s*(.*)$")
+_PROP_START_RE = re.compile(r"^\s*([A-Za-z0-9_./:-]+)\s*=\s*(.*)$")
 _EXT_DECL_RE = re.compile(r'(?m)^(\[ext_resource\b[^\n]*?\bid=")([^"]+)"')
 _SUB_DECL_RE = re.compile(r'(?m)^(\[sub_resource\b[^\n]*?\bid=")([^"]+)"')
 _EXT_REF_RE = re.compile(r'(\bExtResource\(")([^"]+)"')
@@ -715,6 +715,7 @@ def _parse_pck_bytes(b: bytes) -> tuple[int, dict[str, tuple[int, int, str]]] | 
     file_count = struct.unpack_from("<I", b, off)[0]
     off += 4
     entries: dict[str, tuple[int, int, str]] = {}
+    max_member_end = file_base
     for _ in range(file_count):
         if off + 4 > len(b):
             return None
@@ -735,6 +736,7 @@ def _parse_pck_bytes(b: bytes) -> tuple[int, dict[str, tuple[int, int, str]]] | 
         end = start + fsize
         if start < 0 or end > len(b):
             return None
+        max_member_end = max(max_member_end, end)
         payload = b[start:end]
         if hashlib.md5(payload).digest() != md5_stored:
             return None
@@ -746,6 +748,11 @@ def _parse_pck_bytes(b: bytes) -> tuple[int, dict[str, tuple[int, int, str]]] | 
             entries[name] = (fsize, eflags, f"ecfg:{canon_h}")
         else:
             entries[name] = (fsize, eflags, hashlib.sha256(payload).hexdigest())
+    # Single-archive check: allow at most 64 bytes of zero alignment padding after directory/members
+    archive_end = max(off, max_member_end)
+    trailing = b[archive_end:]
+    if len(trailing) > 64 or any(trailing):
+        return None
     return pack_flags & 0x5, entries
 
 
@@ -798,10 +805,54 @@ def _parse_zip64_extra(extra: bytes, need_usize: bool, need_csize: bool) -> tupl
 
 
 def _validate_zip_local_headers(path: Path, zf: zipfile.ZipFile) -> bool:
-    """Cross-check every ZIP local file header (including ZIP64 extra fields and data descriptors) against central dir."""
+    """Cross-check ZIP EOCD entry counts and every local file header (including ZIP64) against central dir."""
     try:
+        infolist = zf.infolist()
+        fsize = path.stat().st_size
         with path.open("rb") as f:
-            for info in zf.infolist():
+            # Verify EOCD (and ZIP64 EOCD if 0xFFFF) entry counts match central directory count
+            tail_len = min(fsize, 22 + 65535)
+            f.seek(fsize - tail_len)
+            tail = f.read(tail_len)
+            eocd_pos = -1
+            search_end = len(tail)
+            while True:
+                idx = tail.rfind(b"PK\x05\x06", 0, search_end)
+                if idx == -1:
+                    break
+                if idx + 22 <= len(tail):
+                    clen = struct.unpack_from("<H", tail, idx + 20)[0]
+                    if idx + 22 + clen == len(tail):
+                        eocd_pos = idx
+                        break
+                search_end = idx
+            if eocd_pos == -1:
+                return False
+            disk_no, cd_disk, disk_cnt, total_cnt, _cd_sz, _cd_off = struct.unpack_from("<HHHHII", tail, eocd_pos + 4)
+            if disk_no != 0 or cd_disk != 0:
+                return False
+            if disk_cnt == 0xFFFF or total_cnt == 0xFFFF:
+                eocd_abs = (fsize - tail_len) + eocd_pos
+                if eocd_abs < 20:
+                    return False
+                f.seek(eocd_abs - 20)
+                loc = f.read(20)
+                if len(loc) != 20 or loc[:4] != b"PK\x06\x07":
+                    return False
+                z64_off = struct.unpack_from("<Q", loc, 8)[0]
+                if z64_off + 56 > fsize:
+                    return False
+                f.seek(z64_off)
+                z64 = f.read(56)
+                if len(z64) != 56 or z64[:4] != b"PK\x06\x06":
+                    return False
+                z64_disk_cnt, z64_total_cnt = struct.unpack_from("<QQ", z64, 24)
+                if z64_disk_cnt != len(infolist) or z64_total_cnt != len(infolist):
+                    return False
+            elif disk_cnt != len(infolist) or total_cnt != len(infolist):
+                return False
+
+            for info in infolist:
                 f.seek(info.header_offset)
                 hdr = f.read(30)
                 if len(hdr) != 30:
@@ -897,6 +948,9 @@ def compare_zip(gold_path: Path, sub_path: Path) -> bool:
                 return False
             for n in names_g:
                 ig, is_ = zg.getinfo(n), zs.getinfo(n)
+                # Stock Godot ZIPReader only supports STORED (0) and DEFLATED (8) unencrypted entries.
+                if is_.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) or (is_.flag_bits & 0x1):
+                    return False
                 if ig.file_size != is_.file_size or is_.file_size > MAX_ZIP_MEMBER_BYTES:
                     return False
                 if zg.read(n) != zs.read(n):
@@ -916,9 +970,9 @@ def compare_xml(gold_path: Path, sub_path: Path) -> bool:
         return (elem.tag, attrs, text, tail, children)
 
     try:
-        eg = ET.fromstring(gold_path.read_text(encoding="utf-8", errors="strict"))
-        es = ET.fromstring(sub_path.read_text(encoding="utf-8", errors="strict"))
-    except (OSError, UnicodeDecodeError, ET.ParseError):
+        eg = ET.fromstring(gold_path.read_bytes())
+        es = ET.fromstring(sub_path.read_bytes())
+    except (OSError, UnicodeDecodeError, LookupError, ValueError, ET.ParseError):
         return False
     return _canon(eg) == _canon(es)
 

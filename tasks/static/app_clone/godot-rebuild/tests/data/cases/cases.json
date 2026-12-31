@@ -3277,7 +3277,7 @@
       "mode": "headless",
       "files": {
         "project.godot": "config_version=5\n[application]\nconfig/name=\"Case\"\n",
-        "run.gd": "extends SceneTree\nvar ticks := 0\nvar map2d: RID\nvar reg2d: RID\nvar map3d: RID\nvar reg3d: RID\n\nfunc _initialize():\n    # Navigation 2D\n    map2d = NavigationServer2D.map_create()\n    NavigationServer2D.map_set_active(map2d, true)\n    reg2d = NavigationServer2D.region_create()\n    NavigationServer2D.region_set_map(reg2d, map2d)\n    var npoly = NavigationPolygon.new()\n    npoly.add_outline(PackedVector2Array([Vector2(0,0), Vector2(200,0), Vector2(200,200), Vector2(0,200)]))\n    npoly.make_polygons_from_outlines()\n    NavigationServer2D.region_set_navigation_polygon(reg2d, npoly)\n    NavigationServer2D.map_force_update(map2d)\n    # Navigation 3D\n    map3d = NavigationServer3D.map_create()\n    NavigationServer3D.map_set_active(map3d, true)\n    reg3d = NavigationServer3D.region_create()\n    NavigationServer3D.region_set_map(reg3d, map3d)\n    var nmesh = NavigationMesh.new()\n    nmesh.vertices = PackedVector3Array([Vector3(0,0,0), Vector3(10,0,0), Vector3(10,0,10), Vector3(0,0,10)])\n    nmesh.add_polygon(PackedInt32Array([0, 1, 2, 3]))\n    NavigationServer3D.region_set_navigation_mesh(reg3d, nmesh)\n    NavigationServer3D.map_force_update(map3d)\n\nfunc _physics_process(_delta):\n    ticks += 1\n    var p2 = NavigationServer2D.map_get_path(map2d, Vector2(10, 10), Vector2(190, 180), true)\n    var p3 = NavigationServer3D.map_get_path(map3d, Vector3(1, 0, 1), Vector3(9, 0, 9), true)\n    if (p2.is_empty() or p3.is_empty()) and ticks < 40:\n        return false\n    print(\"nav2d:\", p2.size(), p2[0] if not p2.is_empty() else Vector2.ZERO, p2[p2.size()-1] if not p2.is_empty() else Vector2.ZERO)\n    print(\"nav3d:\", p3.size(), p3[0] if not p3.is_empty() else Vector3.ZERO, p3[p3.size()-1] if not p3.is_empty() else Vector3.ZERO)\n    NavigationServer2D.free_rid(reg2d)\n    NavigationServer2D.free_rid(map2d)\n    NavigationServer3D.free_rid(reg3d)\n    NavigationServer3D.free_rid(map3d)\n    quit(0)\n    return true\n"
+        "run.gd": "extends SceneTree\nvar ticks := 0\nvar map2d: RID\nvar reg2d: RID\nvar map3d: RID\nvar reg3d: RID\n\nfunc _initialize():\n    map2d = NavigationServer2D.map_create()\n    NavigationServer2D.map_set_active(map2d, true)\n    reg2d = NavigationServer2D.region_create()\n    NavigationServer2D.region_set_map(reg2d, map2d)\n    var npoly = NavigationPolygon.new()\n    npoly.add_outline(PackedVector2Array([Vector2(0,0), Vector2(200,0), Vector2(200,200), Vector2(0,200)]))\n    npoly.make_polygons_from_outlines()\n    NavigationServer2D.region_set_navigation_polygon(reg2d, npoly)\n    map3d = NavigationServer3D.map_create()\n    NavigationServer3D.map_set_active(map3d, true)\n    reg3d = NavigationServer3D.region_create()\n    NavigationServer3D.region_set_map(reg3d, map3d)\n    var nmesh = NavigationMesh.new()\n    nmesh.vertices = PackedVector3Array([Vector3(0,0,0), Vector3(10,0,0), Vector3(10,0,10), Vector3(0,0,10)])\n    nmesh.add_polygon(PackedInt32Array([0, 1, 2, 3]))\n    NavigationServer3D.region_set_navigation_mesh(reg3d, nmesh)\n\nfunc _physics_process(_delta):\n    ticks += 1\n    if NavigationServer2D.map_get_iteration_id(map2d) == 0 or NavigationServer3D.map_get_iteration_id(map3d) == 0:\n        if ticks < 300:\n            OS.delay_msec(15)\n            return false\n        quit(1)\n        return true\n    var p2 = NavigationServer2D.map_get_path(map2d, Vector2(10, 10), Vector2(190, 180), true)\n    var p3 = NavigationServer3D.map_get_path(map3d, Vector3(1, 0, 1), Vector3(9, 0, 9), true)\n    if (p2.size() < 2 or p3.size() < 2) and ticks < 300:\n        OS.delay_msec(15)\n        return false\n    if p2.size() < 2 or p3.size() < 2:\n        quit(1)\n        return true\n    print(\"nav2d:\", p2.size(), p2[0].snapped(Vector2(0.01, 0.01)), p2[p2.size()-1].snapped(Vector2(0.01, 0.01)))\n    print(\"nav3d:\", p3.size(), p3[0].snapped(Vector3(0.01, 0.01, 0.01)), p3[p3.size()-1].snapped(Vector3(0.01, 0.01, 0.01)))\n    NavigationServer2D.free_rid(reg2d)\n    NavigationServer2D.free_rid(map2d)\n    NavigationServer3D.free_rid(reg3d)\n    NavigationServer3D.free_rid(map3d)\n    quit(0)\n    return true\n"
       },
       "args": [
         "--headless",
@@ -3288,7 +3288,11 @@
         "--script",
         "res://run.gd"
       ],
-      "expect_rc": 0
+      "expect_rc": 0,
+      "require_stdout": [
+        "nav2d:2(10.0, 10.0)(190.0, 180.0)",
+        "nav3d:2(1.0, 0.0, 1.0)(9.0, 0.0, 9.0)"
+      ]
     },
     {
       "id": "render_2d/primitives_shader_lights",
@@ -3297,7 +3301,7 @@
       "files": {
         "project.godot": "config_version=5\n[application]\nconfig/name=\"render_2d/primitives_shader_lights\"\nrun/main_scene=\"res://main.tscn\"\n[display]\nwindow/size/viewport_width=320\nwindow/size/viewport_height=240\n[rendering]\nrenderer/rendering_method=\"gl_compatibility\"\nrenderer/rendering_method.mobile=\"gl_compatibility\"\n",
         "main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Main\" type=\"Node2D\"]\nscript = ExtResource(\"1\")\n",
-        "main.gd": "extends Node2D\nvar rot_poly: Polygon2D\n\nfunc _ready():\n    # Background gradient via custom canvas_item shader\n    var bg = ColorRect.new()\n    bg.size = Vector2(320, 240)\n    var sh = Shader.new()\n    sh.code = \"\"\"\nshader_type canvas_item;\nvoid fragment() {\n    COLOR = vec4(UV.x * 0.6 + 0.1, UV.y * 0.5 + 0.1, 0.45, 1.0);\n}\n\"\"\"\n    var sm = ShaderMaterial.new(); sm.shader = sh\n    bg.material = sm\n    add_child(bg)\n\n    # Rotating Polygon2D\n    rot_poly = Polygon2D.new()\n    rot_poly.polygon = PackedVector2Array([Vector2(-30, -25), Vector2(35, -15), Vector2(20, 35), Vector2(-25, 25)])\n    rot_poly.color = Color(0.95, 0.35, 0.15)\n    rot_poly.position = Vector2(120, 120)\n    add_child(rot_poly)\n\n    # Line2D with gradient\n    var line = Line2D.new()\n    line.points = PackedVector2Array([Vector2(20, 200), Vector2(100, 170), Vector2(200, 210), Vector2(300, 160)])\n    line.width = 6.0\n    line.default_color = Color(0.2, 0.95, 0.7)\n    add_child(line)\n\n    # Sprite2D from generated ImageTexture\n    var img = Image.create(32, 32, false, Image.FORMAT_RGBA8)\n    for y in range(32):\n        for x in range(32):\n            img.set_pixel(x, y, Color(1, 0.85, 0.1) if ((x / 8 + y / 8) % 2 == 0) else Color(0.1, 0.2, 0.8))\n    var sp = Sprite2D.new()\n    sp.texture = ImageTexture.create_from_image(img)\n    sp.position = Vector2(240, 80)\n    sp.scale = Vector2(2.0, 2.0)\n    add_child(sp)\n\n    # LightOccluder2D + PointLight2D\n    var occ = LightOccluder2D.new()\n    var op = OccluderPolygon2D.new()\n    op.polygon = PackedVector2Array([Vector2(170, 90), Vector2(190, 90), Vector2(190, 150), Vector2(170, 150)])\n    occ.occluder = op\n    add_child(occ)\n\n    var limg = Image.create(64, 64, false, Image.FORMAT_RGBA8)\n    for y in range(64):\n        for x in range(64):\n            var d = Vector2(x - 32, y - 32).length() / 32.0\n            var v = clampf(1.0 - d, 0.0, 1.0)\n            limg.set_pixel(x, y, Color(v, v, v, 1.0))\n    var light = PointLight2D.new()\n    light.texture = ImageTexture.create_from_image(limg)\n    light.position = Vector2(140, 120)\n    light.shadow_enabled = true\n    light.energy = 1.5\n    add_child(light)\n\n    # UI Label overlay\n    var lbl = Label.new()\n    lbl.text = \"Godot 2D Test\"\n    lbl.position = Vector2(12, 10)\n    add_child(lbl)\n\nfunc _process(delta):\n    rot_poly.rotation += delta * 2.0\n"
+        "main.gd": "extends Node2D\nvar rot_poly: Polygon2D\n\nfunc _ready():\n    # Background gradient via custom canvas_item shader\n    var bg = ColorRect.new()\n    bg.size = Vector2(320, 240)\n    var sh = Shader.new()\n    sh.code = \"\"\"\nshader_type canvas_item;\nvoid fragment() {\n    COLOR = vec4(UV.x * 0.6 + 0.1, UV.y * 0.5 + 0.1, 0.45, 1.0);\n}\n\"\"\"\n    var sm = ShaderMaterial.new(); sm.shader = sh\n    bg.material = sm\n    add_child(bg)\n\n    # Rotating Polygon2D\n    rot_poly = Polygon2D.new()\n    rot_poly.polygon = PackedVector2Array([Vector2(-30, -25), Vector2(35, -15), Vector2(20, 35), Vector2(-25, 25)])\n    rot_poly.color = Color(0.95, 0.35, 0.15)\n    rot_poly.position = Vector2(120, 120)\n    add_child(rot_poly)\n\n    # Line2D with gradient\n    var line = Line2D.new()\n    line.points = PackedVector2Array([Vector2(20, 200), Vector2(100, 170), Vector2(200, 210), Vector2(300, 160)])\n    line.width = 6.0\n    line.default_color = Color(0.2, 0.95, 0.7)\n    add_child(line)\n\n    # Sprite2D from generated ImageTexture\n    var img = Image.create(32, 32, false, Image.FORMAT_RGBA8)\n    for y in range(32):\n        for x in range(32):\n            img.set_pixel(x, y, Color(1, 0.85, 0.1) if ((x / 8 + y / 8) % 2 == 0) else Color(0.1, 0.2, 0.8))\n    var sp = Sprite2D.new()\n    sp.texture = ImageTexture.create_from_image(img)\n    sp.position = Vector2(240, 80)\n    sp.scale = Vector2(2.0, 2.0)\n    add_child(sp)\n\n    # LightOccluder2D + PointLight2D\n    var occ = LightOccluder2D.new()\n    var op = OccluderPolygon2D.new()\n    op.polygon = PackedVector2Array([Vector2(156, 82), Vector2(178, 82), Vector2(178, 158), Vector2(156, 158)])\n    occ.occluder = op\n    add_child(occ)\n\n    var limg = Image.create(64, 64, false, Image.FORMAT_RGBA8)\n    for y in range(64):\n        for x in range(64):\n            var d = Vector2(x - 32, y - 32).length() / 32.0\n            var v = clampf(1.0 - d, 0.0, 1.0)\n            limg.set_pixel(x, y, Color(v, v, v, 1.0))\n    var light = PointLight2D.new()\n    light.texture = ImageTexture.create_from_image(limg)\n    light.position = Vector2(140, 120)\n    light.shadow_enabled = true\n    light.texture_scale = 4.0\n    light.energy = 2.5\n    add_child(light)\n\n    # UI Label overlay\n    var lbl = Label.new()\n    lbl.text = \"Godot 2D Test\"\n    lbl.position = Vector2(12, 10)\n    add_child(lbl)\n\nfunc _process(delta):\n    rot_poly.rotation += delta * 2.0\n"
       },
       "args": [
         "--path",
@@ -3366,7 +3370,7 @@
       "files": {
         "project.godot": "config_version=5\n[application]\nconfig/name=\"audio_dsp/bus_effects_chain\"\nrun/main_scene=\"res://main.tscn\"\n[display]\nwindow/size/viewport_width=64\nwindow/size/viewport_height=64\n[rendering]\nrenderer/rendering_method=\"gl_compatibility\"\nrenderer/rendering_method.mobile=\"gl_compatibility\"\n",
         "main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Main\" type=\"Node\"]\nscript = ExtResource(\"1\")\n",
-        "main.gd": "extends Node\nvar playback: AudioStreamGeneratorPlayback\nvar phase := 0.0\n\nfunc _ready():\n    # Add a custom bus with multiple DSP effects\n    var bidx = AudioServer.bus_count\n    AudioServer.add_bus(bidx)\n    AudioServer.set_bus_name(bidx, \"FXBus\")\n    AudioServer.set_bus_volume_db(bidx, -3.0)\n    var effs = [\n        AudioEffectLowPassFilter.new(),\n        AudioEffectDistortion.new(),\n        AudioEffectDelay.new(),\n        AudioEffectReverb.new(),\n        AudioEffectChorus.new(),\n        AudioEffectCompressor.new(),\n        AudioEffectEQ6.new(),\n        AudioEffectLimiter.new(),\n        AudioEffectPanner.new(),\n        AudioEffectStereoEnhance.new(),\n    ]\n    for e in effs:\n        AudioServer.add_bus_effect(bidx, e)\n\n    var asp = AudioStreamPlayer.new()\n    asp.bus = \"FXBus\"\n    var gen = AudioStreamGenerator.new()\n    gen.mix_rate = 44100.0\n    gen.buffer_length = 0.2\n    asp.stream = gen\n    add_child(asp)\n    asp.play()\n    playback = asp.get_stream_playback()\n    _fill()\n\nfunc _fill():\n    if playback == null: return\n    var inc = 330.0 / 44100.0\n    for i in range(playback.get_frames_available()):\n        var s = (sin(phase * TAU) + 0.4 * sin(phase * TAU * 3.0)) * 0.2\n        playback.push_frame(Vector2(s, -s * 0.8))\n        phase = fmod(phase + inc, 1.0)\n\nfunc _process(_delta):\n    _fill()\n"
+        "main.gd": "extends Node\nvar playback: AudioStreamGeneratorPlayback\nvar phase := 0.0\n\nfunc _ready():\n    var bidx = AudioServer.bus_count\n    AudioServer.add_bus(bidx)\n    AudioServer.set_bus_name(bidx, \"FXBus\")\n    AudioServer.set_bus_volume_db(bidx, 0.0)\n    var lpf = AudioEffectLowPassFilter.new(); lpf.cutoff_hz = 1600.0\n    var eq6 = AudioEffectEQ6.new(); eq6.set_band_gain_db(2, 10.0); eq6.set_band_gain_db(3, -12.0)\n    var dist = AudioEffectDistortion.new(); dist.mode = AudioEffectDistortion.MODE_OVERDRIVE; dist.drive = 0.85; dist.pre_gain = 10.0\n    var comp = AudioEffectCompressor.new(); comp.threshold = -20.0; comp.ratio = 8.0; comp.gain = 6.0; comp.attack_us = 200.0\n    var lim = AudioEffectLimiter.new(); lim.threshold_db = -14.0; lim.ceiling_db = -6.0\n    var dly = AudioEffectDelay.new(); dly.tap1_active = true; dly.tap1_delay_ms = 45.0; dly.tap1_level_db = -4.0\n    var rev = AudioEffectReverb.new(); rev.room_size = 0.75; rev.wet = 0.45\n    var cho = AudioEffectChorus.new(); cho.wet = 0.5\n    var ste = AudioEffectStereoEnhance.new(); ste.pan_pullout = 2.5; ste.time_pullout_ms = 18.0; ste.surround = 0.8\n    var pan = AudioEffectPanner.new(); pan.pan = 0.55\n    for e in [lpf, eq6, dist, comp, lim, dly, rev, cho, ste, pan]:\n        AudioServer.add_bus_effect(bidx, e)\n\n    var asp = AudioStreamPlayer.new()\n    asp.bus = \"FXBus\"\n    var gen = AudioStreamGenerator.new()\n    gen.mix_rate = 44100.0\n    gen.buffer_length = 0.25\n    asp.stream = gen\n    add_child(asp)\n    asp.play()\n    playback = asp.get_stream_playback()\n    _fill()\n\nfunc _fill():\n    if playback == null: return\n    var inc = 330.0 / 44100.0\n    for i in range(playback.get_frames_available()):\n        var s = (sin(phase * TAU) + 0.55 * sin(phase * TAU * 3.6)) * 0.65\n        var sr = (sin(phase * TAU * 1.0 + 0.8) - 0.55 * sin(phase * TAU * 3.6)) * 0.55\n        playback.push_frame(Vector2(s, sr))\n        phase = fmod(phase + inc, 1.0)\n\nfunc _process(_delta):\n    _fill()\n"
       },
       "args": [
         "--path",
@@ -3512,11 +3516,10 @@
       "mode": "headless",
       "files": {
         "project.godot": "config_version=5\n[application]\nconfig/name=\"Case\"\n",
-        "run.gd": "extends SceneTree\nfunc _init():\n    # Skeleton3D hierarchy & global pose calculation\n    var sk = Skeleton3D.new()\n    var b0 = sk.add_bone(\"Root\")\n    var b1 = sk.add_bone(\"Spine\")\n    var b2 = sk.add_bone(\"Head\")\n    sk.set_bone_parent(b1, b0)\n    sk.set_bone_parent(b2, b1)\n    sk.set_bone_rest(b0, Transform3D(Basis.IDENTITY, Vector3(0, 0, 0)))\n    sk.set_bone_rest(b1, Transform3D(Basis.IDENTITY, Vector3(0, 1, 0)))\n    sk.set_bone_rest(b2, Transform3D(Basis.IDENTITY, Vector3(0, 1, 0)))\n    sk.reset_bone_poses()\n    sk.set_bone_pose_rotation(b1, Quaternion(Vector3.FORWARD, PI / 4.0))\n    print(\"sk_head_global:\", sk.get_bone_global_pose(b2).origin.snapped(Vector3(0.001, 0.001, 0.001)))\n    sk.free()\n    # Path3D + PathFollow3D\n    var p3 = Path3D.new()\n    var c3 = Curve3D.new()\n    c3.add_point(Vector3(0, 0, 0)); c3.add_point(Vector3(10, 0, 0)); c3.add_point(Vector3(10, 5, 10))\n    p3.curve = c3\n    var pf = PathFollow3D.new()\n    p3.add_child(pf)\n    pf.progress_ratio = 0.5\n    print(\"pf3:\", pf.position.snapped(Vector3(0.01, 0.01, 0.01)))\n    p3.free()\n    # GridMap + MeshLibrary\n    var ml = MeshLibrary.new()\n    ml.create_item(0); ml.set_item_name(0, \"Block\"); ml.set_item_mesh(0, BoxMesh.new())\n    var gm = GridMap.new(); gm.mesh_library = ml; gm.cell_size = Vector3(2, 2, 2)\n    gm.set_cell_item(Vector3i(0, 0, 0), 0)\n    gm.set_cell_item(Vector3i(1, 0, 2), 0, 10)\n    print(\"gridmap:\", gm.get_used_cells(), gm.get_cell_item(Vector3i(1, 0, 2)), gm.get_cell_item_orientation(Vector3i(1, 0, 2)))\n    gm.free()\n    quit(0)\n"
+        "run.gd": "extends SceneTree\nvar p3: Path3D\nvar pf3: PathFollow3D\nvar p2: Path2D\nvar pf2: PathFollow2D\nvar done := false\n\nfunc _initialize():\n    # Skeleton3D hierarchy & global pose calculation\n    var sk = Skeleton3D.new()\n    var b0 = sk.add_bone(\"Root\")\n    var b1 = sk.add_bone(\"Spine\")\n    var b2 = sk.add_bone(\"Head\")\n    sk.set_bone_parent(b1, b0)\n    sk.set_bone_parent(b2, b1)\n    sk.set_bone_rest(b0, Transform3D(Basis.IDENTITY, Vector3(0, 0, 0)))\n    sk.set_bone_rest(b1, Transform3D(Basis.IDENTITY, Vector3(0, 1, 0)))\n    sk.set_bone_rest(b2, Transform3D(Basis.IDENTITY, Vector3(0, 1, 0)))\n    sk.reset_bone_poses()\n    sk.set_bone_pose_rotation(b1, Quaternion(Vector3.FORWARD, PI / 4.0))\n    print(\"sk_head_global:\", sk.get_bone_global_pose(b2).origin.snapped(Vector3(0.001, 0.001, 0.001)))\n    sk.free()\n\n    # Path3D + PathFollow3D attached to root (sampled in _process once inside SceneTree)\n    p3 = Path3D.new()\n    var c3 = Curve3D.new()\n    c3.add_point(Vector3(0, 0, 0)); c3.add_point(Vector3(10, 0, 0)); c3.add_point(Vector3(10, 5, 10))\n    p3.curve = c3\n    pf3 = PathFollow3D.new()\n    p3.add_child(pf3)\n    root.add_child(p3)\n\n    # Path2D + PathFollow2D attached to root\n    p2 = Path2D.new()\n    var c2 = Curve2D.new()\n    c2.add_point(Vector2(0, 0)); c2.add_point(Vector2(60, 0)); c2.add_point(Vector2(60, 40))\n    p2.curve = c2\n    pf2 = PathFollow2D.new()\n    p2.add_child(pf2)\n    root.add_child(p2)\n\nfunc _process(_delta):\n    if done:\n        return true\n    done = true\n    var s3: Array[String] = []\n    for r in [0.25, 0.5, 0.75]:\n        pf3.progress_ratio = r\n        s3.append(\"%.2f:%s/%s\" % [r, str(pf3.position.snapped(Vector3(0.01, 0.01, 0.01))), str(pf3.rotation.snapped(Vector3(0.01, 0.01, 0.01)))])\n    print(\"pf3:\", \";\".join(s3))\n\n    var s2: Array[String] = []\n    for r in [0.25, 0.5, 0.75]:\n        pf2.progress_ratio = r\n        s2.append(\"%.2f:%s/%.3f\" % [r, str(pf2.position.snapped(Vector2(0.01, 0.01))), pf2.rotation])\n    print(\"pf2:\", \";\".join(s2))\n\n    # GridMap + MeshLibrary\n    var ml = MeshLibrary.new()\n    ml.create_item(0); ml.set_item_name(0, \"Block\"); ml.set_item_mesh(0, BoxMesh.new())\n    var gm = GridMap.new(); gm.mesh_library = ml; gm.cell_size = Vector3(2, 2, 2)\n    gm.set_cell_item(Vector3i(0, 0, 0), 0)\n    gm.set_cell_item(Vector3i(1, 0, 2), 0, 10)\n    print(\"gridmap:\", gm.get_used_cells(), gm.get_cell_item(Vector3i(1, 0, 2)), gm.get_cell_item_orientation(Vector3i(1, 0, 2)))\n    gm.free()\n    quit(0)\n    return true\n"
       },
       "args": [
         "--headless",
-        "--quit",
         "--path",
         "{WORK}",
         "--script",
@@ -3531,7 +3534,7 @@
       "files": {
         "project.godot": "config_version=5\n[application]\nconfig/name=\"render_2d/ui_controls_tilemap_particles\"\nrun/main_scene=\"res://main.tscn\"\n[display]\nwindow/size/viewport_width=320\nwindow/size/viewport_height=240\n[rendering]\nrenderer/rendering_method=\"gl_compatibility\"\nrenderer/rendering_method.mobile=\"gl_compatibility\"\n",
         "main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Main\" type=\"Control\"]\nscript = ExtResource(\"1\")\n",
-        "main.gd": "extends Control\nfunc _ready():\n    set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)\n    var bg = ColorRect.new(); bg.color = Color(0.15, 0.18, 0.24); bg.size = Vector2(320, 240)\n    add_child(bg)\n    var vbox = VBoxContainer.new(); vbox.position = Vector2(12, 12); vbox.size = Vector2(160, 210)\n    add_child(vbox)\n    var b = Button.new(); b.text = \"Play Game\"; vbox.add_child(b)\n    var cb = CheckBox.new(); cb.text = \"Enable Audio\"; cb.button_pressed = true; vbox.add_child(cb)\n    var pb = ProgressBar.new(); pb.value = 68.0; vbox.add_child(pb)\n    var sl = HSlider.new(); sl.value = 40.0; vbox.add_child(sl)\n    var le = LineEdit.new(); le.text = \"Godot 4.8\"; vbox.add_child(le)\n    var rtl = RichTextLabel.new(); rtl.bbcode_enabled = true; rtl.custom_minimum_size = Vector2(150, 50)\n    rtl.text = \"[b]Score:[/b] [color=yellow]1024[/color]\"; vbox.add_child(rtl)\n\n    # TileMapLayer on the right side\n    var ts = TileSet.new(); ts.tile_size = Vector2i(16, 16)\n    var src = TileSetAtlasSource.new()\n    var img = Image.create(32, 16, false, Image.FORMAT_RGBA8)\n    img.fill_rect(Rect2i(0, 0, 16, 16), Color(0.2, 0.75, 0.3))\n    img.fill_rect(Rect2i(16, 0, 16, 16), Color(0.75, 0.35, 0.2))\n    src.texture = ImageTexture.create_from_image(img)\n    src.texture_region_size = Vector2i(16, 16)\n    src.create_tile(Vector2i(0, 0)); src.create_tile(Vector2i(1, 0))\n    var sid = ts.add_source(src)\n    var tml = TileMapLayer.new(); tml.tile_set = ts; tml.position = Vector2(190, 24)\n    for y in range(6):\n        for x in range(6):\n            tml.set_cell(Vector2i(x, y), sid, Vector2i((x + y) % 2, 0))\n    add_child(tml)\n\n    # CPUParticles2D\n    var p = CPUParticles2D.new()\n    p.position = Vector2(240, 180)\n    p.amount = 16; p.lifetime = 1.0; p.initial_velocity_min = 30.0; p.initial_velocity_max = 30.0\n    p.spread = 180.0; p.gravity = Vector2(0, 40); p.scale_amount_min = 4.0; p.scale_amount_max = 4.0\n    p.color = Color(1.0, 0.85, 0.2)\n    p.use_fixed_seed = true; p.seed = 99\n    add_child(p)\n"
+        "main.gd": "extends Control\nfunc _ready():\n    set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)\n    var bg = ColorRect.new(); bg.color = Color(0.15, 0.18, 0.24); bg.size = Vector2(320, 240)\n    add_child(bg)\n    var vbox = VBoxContainer.new(); vbox.position = Vector2(12, 12); vbox.size = Vector2(160, 210)\n    add_child(vbox)\n    var b = Button.new(); b.text = \"Play Game\"; vbox.add_child(b)\n    var cb = CheckBox.new(); cb.text = \"Enable Audio\"; cb.button_pressed = true; vbox.add_child(cb)\n    var pb = ProgressBar.new(); pb.value = 68.0; vbox.add_child(pb)\n    var sl = HSlider.new(); sl.value = 40.0; vbox.add_child(sl)\n    var le = LineEdit.new(); le.text = \"Godot 4.8\"; vbox.add_child(le)\n    var rtl = RichTextLabel.new(); rtl.bbcode_enabled = true; rtl.custom_minimum_size = Vector2(150, 50)\n    rtl.text = \"[b]Score:[/b] [color=yellow]1024[/color]\"; vbox.add_child(rtl)\n\n    # TileMapLayer on the right side\n    var ts = TileSet.new(); ts.tile_size = Vector2i(16, 16)\n    var src = TileSetAtlasSource.new()\n    var img = Image.create(32, 16, false, Image.FORMAT_RGBA8)\n    img.fill_rect(Rect2i(0, 0, 16, 16), Color(0.2, 0.75, 0.3))\n    img.fill_rect(Rect2i(16, 0, 16, 16), Color(0.75, 0.35, 0.2))\n    src.texture = ImageTexture.create_from_image(img)\n    src.texture_region_size = Vector2i(16, 16)\n    src.create_tile(Vector2i(0, 0)); src.create_tile(Vector2i(1, 0))\n    var sid = ts.add_source(src)\n    var tml = TileMapLayer.new(); tml.tile_set = ts; tml.position = Vector2(190, 24)\n    for y in range(6):\n        for x in range(6):\n            tml.set_cell(Vector2i(x, y), sid, Vector2i((x + y) % 2, 0))\n    add_child(tml)\n\n    # CPUParticles2D\n    var p = CPUParticles2D.new()\n    p.position = Vector2(240, 180)\n    p.amount = 48; p.lifetime = 1.0; p.preprocess = 0.6; p.initial_velocity_min = 60.0; p.initial_velocity_max = 80.0\n    p.spread = 180.0; p.gravity = Vector2(0, 40); p.scale_amount_min = 9.0; p.scale_amount_max = 9.0\n    p.color = Color(1.0, 0.85, 0.2)\n    p.use_fixed_seed = true; p.seed = 99\n    add_child(p)\n"
       },
       "args": [
         "--path",
@@ -3554,7 +3557,7 @@
       "files": {
         "project.godot": "config_version=5\n[application]\nconfig/name=\"render_3d/visualshader_sky_particles_ortho\"\nrun/main_scene=\"res://main.tscn\"\n[display]\nwindow/size/viewport_width=320\nwindow/size/viewport_height=240\n[rendering]\nrenderer/rendering_method=\"gl_compatibility\"\nrenderer/rendering_method.mobile=\"gl_compatibility\"\n",
         "main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Main\" type=\"Node3D\"]\nscript = ExtResource(\"1\")\n",
-        "main.gd": "extends Node3D\nfunc _ready():\n    var we = WorldEnvironment.new()\n    var env = Environment.new()\n    var sky = Sky.new()\n    sky.sky_material = ProceduralSkyMaterial.new()\n    env.background_mode = Environment.BG_SKY\n    env.sky = sky\n    we.environment = env\n    add_child(we)\n\n    var cam = Camera3D.new()\n    cam.projection = Camera3D.PROJECTION_ORTHOGONAL\n    cam.size = 5.0\n    cam.position = Vector3(0, 1.5, 5.0)\n    add_child(cam)\n    cam.look_at(Vector3.ZERO, Vector3.UP)\n\n    var light = DirectionalLight3D.new(); light.rotation_degrees = Vector3(-35, 25, 0)\n    add_child(light)\n\n    # VisualShader graph (ColorConstant -> Fragment Albedo)\n    var vs = VisualShader.new()\n    var cnode = VisualShaderNodeColorConstant.new()\n    cnode.constant = Color(0.2, 0.85, 0.95)\n    vs.add_node(VisualShader.TYPE_FRAGMENT, cnode, Vector2(-200, 0), 2)\n    vs.node_connect(VisualShader.TYPE_FRAGMENT, 2, 0, VisualShader.NODE_ID_OUTPUT, 0)\n    var sm = ShaderMaterial.new(); sm.shader = vs\n    var mi = MeshInstance3D.new(); mi.mesh = CapsuleMesh.new(); mi.material_override = sm\n    mi.position = Vector3(-1.2, 0, 0)\n    add_child(mi)\n\n    # CPUParticles3D with fixed seed\n    var pt = CPUParticles3D.new()\n    pt.position = Vector3(1.2, 0, 0)\n    pt.mesh = BoxMesh.new(); pt.mesh.size = Vector3(0.2, 0.2, 0.2)\n    pt.amount = 12; pt.lifetime = 1.0; pt.initial_velocity_min = 1.5; pt.initial_velocity_max = 1.5\n    pt.use_fixed_seed = true; pt.seed = 42\n    add_child(pt)\n"
+        "main.gd": "extends Node3D\nfunc _ready():\n    var we = WorldEnvironment.new()\n    var env = Environment.new()\n    var sky = Sky.new()\n    sky.sky_material = ProceduralSkyMaterial.new()\n    env.background_mode = Environment.BG_SKY\n    env.sky = sky\n    we.environment = env\n    add_child(we)\n\n    var cam = Camera3D.new()\n    cam.projection = Camera3D.PROJECTION_ORTHOGONAL\n    cam.size = 5.0\n    cam.position = Vector3(0, 1.5, 5.0)\n    add_child(cam)\n    cam.look_at(Vector3.ZERO, Vector3.UP)\n\n    var light = DirectionalLight3D.new(); light.rotation_degrees = Vector3(-35, 25, 0)\n    add_child(light)\n\n    # VisualShader graph (ColorConstant -> Fragment Albedo)\n    var vs = VisualShader.new()\n    var cnode = VisualShaderNodeColorConstant.new()\n    cnode.constant = Color(0.2, 0.85, 0.95)\n    vs.add_node(VisualShader.TYPE_FRAGMENT, cnode, Vector2(-200, 0), 2)\n    vs.connect_nodes(VisualShader.TYPE_FRAGMENT, 2, 0, VisualShader.NODE_ID_OUTPUT, 0)\n    var sm = ShaderMaterial.new(); sm.shader = vs\n    var mi = MeshInstance3D.new(); mi.mesh = CapsuleMesh.new(); mi.material_override = sm\n    mi.position = Vector3(-1.2, 0, 0)\n    add_child(mi)\n\n    # CPUParticles3D with fixed seed\n    var pt = CPUParticles3D.new()\n    pt.position = Vector3(1.2, 0, 0)\n    pt.mesh = BoxMesh.new(); pt.mesh.size = Vector3(0.2, 0.2, 0.2)\n    pt.amount = 12; pt.lifetime = 1.0; pt.initial_velocity_min = 1.5; pt.initial_velocity_max = 1.5\n    pt.use_fixed_seed = true; pt.seed = 42\n    add_child(pt)\n    print(\"VISUAL_SHADER_PARTICLES_OK nodes=%d\" % vs.get_node_list(VisualShader.TYPE_FRAGMENT).size())\n"
       },
       "args": [
         "--path",
@@ -3568,7 +3571,10 @@
         "--quit-after",
         "6"
       ],
-      "expect_rc": 0
+      "expect_rc": 0,
+      "require_stdout": [
+        "VISUAL_SHADER_PARTICLES_OK"
+      ]
     },
     {
       "id": "audio_dsp/wav_loop_pitch_spatial",
@@ -3762,7 +3768,7 @@
       "files": {
         "project.godot": "config_version=5\n[application]\nconfig/name=\"audio_dsp/remaining_effects_eq21_pitch_phaser\"\nrun/main_scene=\"res://main.tscn\"\n[display]\nwindow/size/viewport_width=64\nwindow/size/viewport_height=64\n[rendering]\nrenderer/rendering_method=\"gl_compatibility\"\nrenderer/rendering_method.mobile=\"gl_compatibility\"\n",
         "main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Main\" type=\"Node\"]\nscript = ExtResource(\"1\")\n",
-        "main.gd": "extends Node\nvar playback: AudioStreamGeneratorPlayback\nvar phase := 0.0\n\nfunc _ready():\n    var bidx = AudioServer.bus_count\n    AudioServer.add_bus(bidx)\n    AudioServer.set_bus_name(bidx, \"FXBus2\")\n    var hp = AudioEffectHighPassFilter.new(); hp.cutoff_hz = 400.0\n    var bp = AudioEffectBandPassFilter.new(); bp.cutoff_hz = 2200.0; bp.resonance = 0.7\n    var nt = AudioEffectNotchFilter.new(); nt.cutoff_hz = 6000.0\n    var effs = [\n        hp,\n        bp,\n        nt,\n        AudioEffectHighShelfFilter.new(),\n        AudioEffectLowShelfFilter.new(),\n        AudioEffectPhaser.new(),\n        AudioEffectPitchShift.new(),\n        AudioEffectHardLimiter.new(),\n        AudioEffectEQ10.new(),\n        AudioEffectEQ21.new(),\n        AudioEffectAmplify.new(),\n    ]\n    for e in effs:\n        AudioServer.add_bus_effect(bidx, e)\n\n    var asp = AudioStreamPlayer.new(); asp.bus = \"FXBus2\"\n    var gen = AudioStreamGenerator.new(); gen.mix_rate = 44100.0; gen.buffer_length = 0.2\n    asp.stream = gen; add_child(asp); asp.play()\n    playback = asp.get_stream_playback()\n    _fill()\n\nfunc _fill():\n    if playback == null: return\n    var inc = 2200.0 / 44100.0\n    for i in range(playback.get_frames_available()):\n        var s = (sin(phase * TAU) + 0.35 * sin(phase * TAU * 0.5)) * 0.45\n        playback.push_frame(Vector2(s, s * 0.8))\n        phase = fmod(phase + inc, 1.0)\n\nfunc _process(_delta):\n    _fill()\n"
+        "main.gd": "extends Node\nvar playback: AudioStreamGeneratorPlayback\nvar phase := 0.0\n\nfunc _ready():\n    var bidx = AudioServer.bus_count\n    AudioServer.add_bus(bidx)\n    AudioServer.set_bus_name(bidx, \"FXBus2\")\n    var hp = AudioEffectHighPassFilter.new(); hp.cutoff_hz = 400.0\n    var bp = AudioEffectBandPassFilter.new(); bp.cutoff_hz = 2200.0; bp.resonance = 0.7\n    var nt = AudioEffectNotchFilter.new(); nt.cutoff_hz = 6000.0\n    var ps = AudioEffectPitchShift.new(); ps.pitch_scale = 1.35\n    var hl = AudioEffectHardLimiter.new(); hl.ceiling_db = -8.0\n    var eq10 = AudioEffectEQ10.new(); eq10.set_band_gain_db(5, 6.0)\n    var eq21 = AudioEffectEQ21.new(); eq21.set_band_gain_db(10, -6.0)\n    var amp = AudioEffectAmplify.new(); amp.volume_db = 3.0\n    var effs = [\n        hp,\n        bp,\n        nt,\n        AudioEffectHighShelfFilter.new(),\n        AudioEffectLowShelfFilter.new(),\n        AudioEffectPhaser.new(),\n        ps,\n        hl,\n        eq10,\n        eq21,\n        amp,\n    ]\n    for e in effs:\n        AudioServer.add_bus_effect(bidx, e)\n\n    var asp = AudioStreamPlayer.new(); asp.bus = \"FXBus2\"\n    var gen = AudioStreamGenerator.new(); gen.mix_rate = 44100.0; gen.buffer_length = 0.2\n    asp.stream = gen; add_child(asp); asp.play()\n    playback = asp.get_stream_playback()\n    _fill()\n\nfunc _fill():\n    if playback == null: return\n    var inc = 2200.0 / 44100.0\n    for i in range(playback.get_frames_available()):\n        var s = (sin(phase * TAU) + 0.35 * sin(phase * TAU * 0.5)) * 0.55\n        playback.push_frame(Vector2(s, s * 0.8))\n        phase = fmod(phase + inc, 1.0)\n\nfunc _process(_delta):\n    _fill()\n"
       },
       "args": [
         "--path",
@@ -3785,7 +3791,7 @@
       "files": {
         "project.godot": "config_version=5\n[application]\nconfig/name=\"render_3d/visual_shader_all_nodes\"\nrun/main_scene=\"res://main.tscn\"\n[display]\nwindow/size/viewport_width=320\nwindow/size/viewport_height=240\n[rendering]\nrenderer/rendering_method=\"gl_compatibility\"\nrenderer/rendering_method.mobile=\"gl_compatibility\"\n",
         "main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Main\" type=\"Node3D\"]\nscript = ExtResource(\"1\")\n",
-        "main.gd": "extends Node3D\nfunc _ready():\n    var cam = Camera3D.new(); cam.position = Vector3(0, 1.0, 3.8)\n    add_child(cam); cam.look_at(Vector3.ZERO, Vector3.UP)\n    var light = DirectionalLight3D.new(); light.rotation_degrees = Vector3(-40, 30, 0)\n    add_child(light)\n\n    var vs = VisualShader.new()\n    var nid := 2\n    # Exercise a wide range of VisualShaderNode subclasses in fragment + vertex stages\n    var inp_uv = VisualShaderNodeInput.new(); inp_uv.input_name = \"uv\"\n    vs.add_node(VisualShader.TYPE_FRAGMENT, inp_uv, Vector2(-600, 0), nid); var id_uv = nid; nid += 1\n\n    var uv_func = VisualShaderNodeUVFunc.new(); uv_func.function = VisualShaderNodeUVFunc.FUNC_SCALE\n    vs.add_node(VisualShader.TYPE_FRAGMENT, uv_func, Vector2(-480, 0), nid); var id_uvf = nid; nid += 1\n    vs.connect_nodes(VisualShader.TYPE_FRAGMENT, id_uv, 0, id_uvf, 0)\n\n    var vdec = VisualShaderNodeVectorDecompose.new()\n    vs.add_node(VisualShader.TYPE_FRAGMENT, vdec, Vector2(-360, 0), nid); var id_dec = nid; nid += 1\n    vs.connect_nodes(VisualShader.TYPE_FRAGMENT, id_uvf, 0, id_dec, 0)\n\n    var ffunc = VisualShaderNodeFloatFunc.new(); ffunc.function = VisualShaderNodeFloatFunc.FUNC_SIN\n    vs.add_node(VisualShader.TYPE_FRAGMENT, ffunc, Vector2(-240, 0), nid); var id_sin = nid; nid += 1\n    vs.connect_nodes(VisualShader.TYPE_FRAGMENT, id_dec, 0, id_sin, 0)\n\n    var fop = VisualShaderNodeFloatOp.new(); fop.operator = VisualShaderNodeFloatOp.OP_MUL\n    fop.default_input_values = [0, 0.0, 1, 0.5]\n    vs.add_node(VisualShader.TYPE_FRAGMENT, fop, Vector2(-120, 0), nid); var id_fop = nid; nid += 1\n    vs.connect_nodes(VisualShader.TYPE_FRAGMENT, id_sin, 0, id_fop, 0)\n\n    var c1 = VisualShaderNodeColorConstant.new(); c1.constant = Color(0.9, 0.2, 0.15)\n    vs.add_node(VisualShader.TYPE_FRAGMENT, c1, Vector2(-240, 120), nid); var id_c1 = nid; nid += 1\n    var c2 = VisualShaderNodeColorConstant.new(); c2.constant = Color(0.15, 0.4, 0.95)\n    vs.add_node(VisualShader.TYPE_FRAGMENT, c2, Vector2(-240, 200), nid); var id_c2 = nid; nid += 1\n\n    var mix_n = VisualShaderNodeMix.new(); mix_n.op_type = VisualShaderNodeMix.OP_TYPE_VECTOR_3D\n    vs.add_node(VisualShader.TYPE_FRAGMENT, mix_n, Vector2(0, 80), nid); var id_mix = nid; nid += 1\n    vs.connect_nodes(VisualShader.TYPE_FRAGMENT, id_c1, 0, id_mix, 0)\n    vs.connect_nodes(VisualShader.TYPE_FRAGMENT, id_c2, 0, id_mix, 1)\n    vs.connect_nodes(VisualShader.TYPE_FRAGMENT, id_fop, 0, id_mix, 2)\n\n    var clamp_n = VisualShaderNodeClamp.new(); clamp_n.op_type = VisualShaderNodeClamp.OP_TYPE_VECTOR_3D\n    vs.add_node(VisualShader.TYPE_FRAGMENT, clamp_n, Vector2(120, 80), nid); var id_cl = nid; nid += 1\n    vs.connect_nodes(VisualShader.TYPE_FRAGMENT, id_mix, 0, id_cl, 0)\n\n    var fres = VisualShaderNodeFresnel.new()\n    vs.add_node(VisualShader.TYPE_FRAGMENT, fres, Vector2(0, 260), nid); var id_fr = nid; nid += 1\n\n    var vop = VisualShaderNodeVectorOp.new(); vop.operator = VisualShaderNodeVectorOp.OP_ADD\n    vs.add_node(VisualShader.TYPE_FRAGMENT, vop, Vector2(240, 120), nid); var id_vop = nid; nid += 1\n    vs.connect_nodes(VisualShader.TYPE_FRAGMENT, id_cl, 0, id_vop, 0)\n    vs.connect_nodes(VisualShader.TYPE_FRAGMENT, id_fr, 0, id_vop, 1)\n\n    vs.connect_nodes(VisualShader.TYPE_FRAGMENT, id_vop, 0, VisualShader.NODE_ID_OUTPUT, 0)\n\n    # Also instantiate extra VisualShaderNode types and inspect code generation cleanly\n    var extra_nodes = [\n        VisualShaderNodeIntOp.new(), VisualShaderNodeColorOp.new(), VisualShaderNodeColorFunc.new(),\n        VisualShaderNodeVectorFunc.new(), VisualShaderNodeVectorCompose.new(), VisualShaderNodeStep.new(),\n        VisualShaderNodeSmoothStep.new(), VisualShaderNodeDotProduct.new(), VisualShaderNodeTransformOp.new(),\n        VisualShaderNodeTransformVecMult.new(), VisualShaderNodeCompare.new(), VisualShaderNodeSwitch.new(),\n        VisualShaderNodeIf.new(), VisualShaderNodeRemap.new(), VisualShaderNodeFloatParameter.new(),\n        VisualShaderNodeColorParameter.new(), VisualShaderNodeVec3Constant.new(), VisualShaderNodeFloatConstant.new(),\n    ]\n    for en in extra_nodes:\n        vs.add_node(VisualShader.TYPE_FRAGMENT, en, Vector2(-600, 400 + nid * 5), nid)\n        nid += 1\n\n    var sm = ShaderMaterial.new(); sm.shader = vs\n    var mi = MeshInstance3D.new(); mi.mesh = SphereMesh.new(); mi.material_override = sm\n    add_child(mi)\n"
+        "main.gd": "extends Node3D\nfunc _ready():\n    var cam = Camera3D.new(); cam.position = Vector3(0, 1.0, 3.8)\n    add_child(cam); cam.look_at(Vector3.ZERO, Vector3.UP)\n    var light = DirectionalLight3D.new(); light.rotation_degrees = Vector3(-40, 30, 0)\n    add_child(light)\n\n    var vs = VisualShader.new()\n    var nid := 2\n    # Exercise a wide range of VisualShaderNode subclasses in fragment + vertex stages\n    var inp_uv = VisualShaderNodeInput.new(); inp_uv.input_name = \"uv\"\n    vs.add_node(VisualShader.TYPE_FRAGMENT, inp_uv, Vector2(-600, 0), nid); var id_uv = nid; nid += 1\n\n    var uv_func = VisualShaderNodeUVFunc.new(); uv_func.function = VisualShaderNodeUVFunc.FUNC_SCALING\n    vs.add_node(VisualShader.TYPE_FRAGMENT, uv_func, Vector2(-480, 0), nid); var id_uvf = nid; nid += 1\n    vs.connect_nodes(VisualShader.TYPE_FRAGMENT, id_uv, 0, id_uvf, 0)\n\n    var vdec = VisualShaderNodeVectorDecompose.new()\n    vs.add_node(VisualShader.TYPE_FRAGMENT, vdec, Vector2(-360, 0), nid); var id_dec = nid; nid += 1\n    vs.connect_nodes(VisualShader.TYPE_FRAGMENT, id_uvf, 0, id_dec, 0)\n\n    var ffunc = VisualShaderNodeFloatFunc.new(); ffunc.function = VisualShaderNodeFloatFunc.FUNC_SIN\n    vs.add_node(VisualShader.TYPE_FRAGMENT, ffunc, Vector2(-240, 0), nid); var id_sin = nid; nid += 1\n    vs.connect_nodes(VisualShader.TYPE_FRAGMENT, id_dec, 0, id_sin, 0)\n\n    var fop = VisualShaderNodeFloatOp.new(); fop.operator = VisualShaderNodeFloatOp.OP_MUL\n    fop.default_input_values = [0, 0.0, 1, 0.5]\n    vs.add_node(VisualShader.TYPE_FRAGMENT, fop, Vector2(-120, 0), nid); var id_fop = nid; nid += 1\n    vs.connect_nodes(VisualShader.TYPE_FRAGMENT, id_sin, 0, id_fop, 0)\n\n    var c1 = VisualShaderNodeColorConstant.new(); c1.constant = Color(0.9, 0.2, 0.15)\n    vs.add_node(VisualShader.TYPE_FRAGMENT, c1, Vector2(-240, 120), nid); var id_c1 = nid; nid += 1\n    var c2 = VisualShaderNodeColorConstant.new(); c2.constant = Color(0.15, 0.4, 0.95)\n    vs.add_node(VisualShader.TYPE_FRAGMENT, c2, Vector2(-240, 200), nid); var id_c2 = nid; nid += 1\n\n    var mix_n = VisualShaderNodeMix.new(); mix_n.op_type = VisualShaderNodeMix.OP_TYPE_VECTOR_3D\n    vs.add_node(VisualShader.TYPE_FRAGMENT, mix_n, Vector2(0, 80), nid); var id_mix = nid; nid += 1\n    vs.connect_nodes(VisualShader.TYPE_FRAGMENT, id_c1, 0, id_mix, 0)\n    vs.connect_nodes(VisualShader.TYPE_FRAGMENT, id_c2, 0, id_mix, 1)\n    vs.connect_nodes(VisualShader.TYPE_FRAGMENT, id_fop, 0, id_mix, 2)\n\n    var clamp_n = VisualShaderNodeClamp.new(); clamp_n.op_type = VisualShaderNodeClamp.OP_TYPE_VECTOR_3D\n    vs.add_node(VisualShader.TYPE_FRAGMENT, clamp_n, Vector2(120, 80), nid); var id_cl = nid; nid += 1\n    vs.connect_nodes(VisualShader.TYPE_FRAGMENT, id_mix, 0, id_cl, 0)\n\n    var fres = VisualShaderNodeFresnel.new()\n    vs.add_node(VisualShader.TYPE_FRAGMENT, fres, Vector2(0, 260), nid); var id_fr = nid; nid += 1\n\n    var vop = VisualShaderNodeVectorOp.new(); vop.operator = VisualShaderNodeVectorOp.OP_ADD\n    vs.add_node(VisualShader.TYPE_FRAGMENT, vop, Vector2(240, 120), nid); var id_vop = nid; nid += 1\n    vs.connect_nodes(VisualShader.TYPE_FRAGMENT, id_cl, 0, id_vop, 0)\n    vs.connect_nodes(VisualShader.TYPE_FRAGMENT, id_fr, 0, id_vop, 1)\n\n    vs.connect_nodes(VisualShader.TYPE_FRAGMENT, id_vop, 0, VisualShader.NODE_ID_OUTPUT, 0)\n\n    # Also instantiate extra VisualShaderNode types and inspect code generation cleanly\n    var extra_nodes = [\n        VisualShaderNodeIntOp.new(), VisualShaderNodeColorOp.new(), VisualShaderNodeColorFunc.new(),\n        VisualShaderNodeVectorFunc.new(), VisualShaderNodeVectorCompose.new(), VisualShaderNodeStep.new(),\n        VisualShaderNodeSmoothStep.new(), VisualShaderNodeDotProduct.new(), VisualShaderNodeTransformOp.new(),\n        VisualShaderNodeTransformVecMult.new(), VisualShaderNodeCompare.new(), VisualShaderNodeSwitch.new(),\n        VisualShaderNodeIf.new(), VisualShaderNodeRemap.new(), VisualShaderNodeFloatParameter.new(),\n        VisualShaderNodeColorParameter.new(), VisualShaderNodeVec3Constant.new(), VisualShaderNodeFloatConstant.new(),\n    ]\n    for en in extra_nodes:\n        vs.add_node(VisualShader.TYPE_FRAGMENT, en, Vector2(-600, 400 + nid * 5), nid)\n        nid += 1\n\n    var sm = ShaderMaterial.new(); sm.shader = vs\n    var mi = MeshInstance3D.new(); mi.mesh = SphereMesh.new(); mi.material_override = sm\n    add_child(mi)\n    print(\"VISUAL_SHADER_SETUP_OK nodes=%d\" % vs.get_node_list(VisualShader.TYPE_FRAGMENT).size())\n"
       },
       "args": [
         "--path",
@@ -3799,7 +3805,10 @@
         "--quit-after",
         "4"
       ],
-      "expect_rc": 0
+      "expect_rc": 0,
+      "require_stdout": [
+        "VISUAL_SHADER_SETUP_OK"
+      ]
     },
     {
       "id": "nav_csg_mesh/tilemap_terrains_patterns_physics",
@@ -3807,7 +3816,7 @@
       "mode": "headless",
       "files": {
         "project.godot": "config_version=5\n[application]\nconfig/name=\"Case\"\n",
-        "run.gd": "extends SceneTree\nfunc _init():\n    var ts = TileSet.new()\n    ts.tile_size = Vector2i(16, 16)\n    ts.add_physics_layer(0)\n    ts.add_navigation_layer(0)\n    ts.add_occlusion_layer(0)\n    ts.add_custom_data_layer(0)\n    ts.set_custom_data_layer_name(0, \"walkable\")\n    ts.set_custom_data_layer_type(0, TYPE_BOOL)\n    ts.add_terrain_set(0)\n    ts.set_terrain_set_mode(0, TileSet.TERRAIN_MODE_MATCH_CORNERS_AND_SIDES)\n    ts.add_terrain(0, 0)\n    ts.set_terrain_name(0, 0, \"Grass\")\n\n    var src = TileSetAtlasSource.new()\n    var img = Image.create(64, 32, false, Image.FORMAT_RGBA8); img.fill(Color(0.2, 0.7, 0.3))\n    src.texture = ImageTexture.create_from_image(img)\n    src.texture_region_size = Vector2i(16, 16)\n    for x in range(4):\n        src.create_tile(Vector2i(x, 0))\n        var td = src.get_tile_data(Vector2i(x, 0), 0)\n        td.terrain_set = 0\n        td.terrain = 0\n        td.set_custom_data(\"walkable\", x != 3)\n        td.add_collision_polygon(0)\n        td.set_collision_polygon_points(0, 0, PackedVector2Array([Vector2(-8,-8), Vector2(8,-8), Vector2(8,8), Vector2(-8,8)]))\n        var navp = NavigationPolygon.new()\n        navp.add_outline(PackedVector2Array([Vector2(-8,-8), Vector2(8,-8), Vector2(8,8), Vector2(-8,8)]))\n        td.set_navigation_polygon(0, navp)\n        var occ = OccluderPolygon2D.new()\n        occ.polygon = PackedVector2Array([Vector2(-4,-4), Vector2(4,-4), Vector2(4,4), Vector2(-4,4)])\n        td.set_occluder_polygon(0, 0, occ)\n    var alt_id = src.create_alternative_tile(Vector2i(0, 0))\n    src.get_tile_data(Vector2i(0, 0), alt_id).flip_h = true\n    var sid = ts.add_source(src)\n\n    var tml = TileMapLayer.new()\n    tml.tile_set = ts\n    var cells: Array[Vector2i] = []\n    for y in range(4):\n        for x in range(4):\n            cells.append(Vector2i(x, y))\n    tml.set_cells_terrain_connect(cells, 0, 0)\n    tml.set_cell(Vector2i(5, 0), sid, Vector2i(0, 0), alt_id)\n\n    var pat = tml.get_pattern([Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1)])\n    tml.set_pattern(Vector2i(10, 10), pat)\n    print(\"used_rect:\", tml.get_used_rect(), \"used_count:\", tml.get_used_cells().size(), \"alt:\", tml.get_cell_alternative_tile(Vector2i(5, 0)))\n    print(\"pat_sz:\", pat.get_size(), \"data_walk:\", tml.get_cell_tile_data(Vector2i(0, 0)).get_custom_data(\"walkable\"))\n    ResourceSaver.save(ts, \"res://tileset.tres\")\n    var ts2 = ResourceLoader.load(\"res://tileset.tres\")\n    print(\"ts_reload:\", ts2.get_source_count(), ts2.get_physics_layers_count(), ts2.get_terrain_sets_count())\n    tml.free()\n    quit(0)\n"
+        "run.gd": "extends SceneTree\nfunc _init():\n    var ts = TileSet.new()\n    ts.tile_size = Vector2i(16, 16)\n    ts.add_physics_layer(0)\n    ts.add_navigation_layer(0)\n    ts.add_occlusion_layer(0)\n    ts.add_custom_data_layer(0)\n    ts.set_custom_data_layer_name(0, \"walkable\")\n    ts.set_custom_data_layer_type(0, TYPE_BOOL)\n    ts.add_terrain_set(0)\n    ts.set_terrain_set_mode(0, TileSet.TERRAIN_MODE_MATCH_CORNERS_AND_SIDES)\n    ts.add_terrain(0, 0)\n    ts.set_terrain_name(0, 0, \"Grass\")\n\n    var src = TileSetAtlasSource.new()\n    var img = Image.create(64, 32, false, Image.FORMAT_RGBA8); img.fill(Color(0.2, 0.7, 0.3))\n    src.texture = ImageTexture.create_from_image(img)\n    src.texture_region_size = Vector2i(16, 16)\n    var sid = ts.add_source(src)\n    for x in range(4):\n        src.create_tile(Vector2i(x, 0))\n        var td = src.get_tile_data(Vector2i(x, 0), 0)\n        td.terrain_set = 0\n        td.terrain = 0\n        td.set_custom_data(\"walkable\", x != 3)\n        td.add_collision_polygon(0)\n        td.set_collision_polygon_points(0, 0, PackedVector2Array([Vector2(-8,-8), Vector2(8,-8), Vector2(8,8), Vector2(-8,8)]))\n        var navp = NavigationPolygon.new()\n        navp.add_outline(PackedVector2Array([Vector2(-8,-8), Vector2(8,-8), Vector2(8,8), Vector2(-8,8)]))\n        td.set_navigation_polygon(0, navp)\n        var occ = OccluderPolygon2D.new()\n        occ.polygon = PackedVector2Array([Vector2(-4,-4), Vector2(4,-4), Vector2(4,4), Vector2(-4,4)])\n        td.set_occluder_polygons_count(0, 1)\n        td.set_occluder_polygon(0, 0, occ)\n    var alt_id = src.create_alternative_tile(Vector2i(0, 0))\n    src.get_tile_data(Vector2i(0, 0), alt_id).flip_h = true\n\n    var tml = TileMapLayer.new()\n    tml.tile_set = ts\n    var cells: Array[Vector2i] = []\n    for y in range(4):\n        for x in range(4):\n            cells.append(Vector2i(x, y))\n    tml.set_cells_terrain_connect(cells, 0, 0)\n    tml.set_cell(Vector2i(5, 0), sid, Vector2i(0, 0), alt_id)\n    tml.set_cell(Vector2i(6, 0), sid, Vector2i(3, 0), 0)\n\n    var pat = tml.get_pattern([Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1)])\n    tml.set_pattern(Vector2i(10, 10), pat)\n    var td0 = tml.get_cell_tile_data(Vector2i(5, 0))\n    var td3 = tml.get_cell_tile_data(Vector2i(6, 0))\n    print(\"used_rect:\", tml.get_used_rect(), \"used_count:\", tml.get_used_cells().size(), \"alt:\", tml.get_cell_alternative_tile(Vector2i(5, 0)))\n    print(\"pat_sz:\", pat.get_size(), \"data_walk0:\", td0.get_custom_data(\"walkable\"), \"data_walk3:\", td3.get_custom_data(\"walkable\"))\n    ResourceSaver.save(ts, \"res://tileset.tres\")\n    var ts2 = ResourceLoader.load(\"res://tileset.tres\", \"\", ResourceLoader.CACHE_MODE_IGNORE) as TileSet\n    var src2 = ts2.get_source(sid) as TileSetAtlasSource\n    var td_re = src2.get_tile_data(Vector2i(0, 0), 0)\n    var td_re3 = src2.get_tile_data(Vector2i(3, 0), 0)\n    var col_pts = td_re.get_collision_polygon_points(0, 0).size()\n    var nav_re = td_re.get_navigation_polygon(0)\n    var nav_out = nav_re.get_outline_count() if nav_re != null else 0\n    var occ_re = td_re.get_occluder_polygon(0, 0)\n    var occ_pts = occ_re.polygon.size() if occ_re != null else 0\n    print(\"ts_reload:\", ts2.get_source_count(), ts2.get_physics_layers_count(), ts2.get_terrain_sets_count(),\n        \"walk0:\", td_re.get_custom_data(\"walkable\"), \"walk3:\", td_re3.get_custom_data(\"walkable\"),\n        \"col_pts:\", col_pts, \"nav_out:\", nav_out, \"occ_pts:\", occ_pts)\n    tml.free()\n    quit(0)\n"
       },
       "args": [
         "--headless",
@@ -3889,13 +3898,15 @@
       "files": {
         "project.godot": "config_version=5\n[application]\nconfig/name=\"render_vulkan/mobile_renderer_pbr_2d\"\nrun/main_scene=\"res://main.tscn\"\n[display]\nwindow/size/viewport_width=320\nwindow/size/viewport_height=240\n[rendering]\nrenderer/rendering_method=\"mobile\"\nrenderer/rendering_method.mobile=\"mobile\"\n",
         "main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Main\" type=\"Node3D\"]\nscript = ExtResource(\"1\")\n",
-        "main.gd": "extends Node3D\nvar cube: MeshInstance3D\n\nfunc _ready():\n    var cam = Camera3D.new(); cam.position = Vector3(0, 1.8, 4.2)\n    add_child(cam); cam.look_at(Vector3.ZERO, Vector3.UP)\n    var sun = DirectionalLight3D.new(); sun.rotation_degrees = Vector3(-45, 35, 0); sun.shadow_enabled = true\n    add_child(sun)\n    var omni = OmniLight3D.new(); omni.position = Vector3(2, 1.5, 2); omni.light_color = Color(0.2, 0.8, 1.0)\n    add_child(omni)\n\n    cube = MeshInstance3D.new(); cube.mesh = BoxMesh.new()\n    var mat = StandardMaterial3D.new(); mat.albedo_color = Color(0.9, 0.4, 0.15); mat.metallic = 0.5; mat.roughness = 0.3\n    cube.material_override = mat; add_child(cube)\n\n    var cl = CanvasLayer.new()\n    var lbl = Label.new(); lbl.text = \"Vulkan Mobile\"; lbl.position = Vector2(10, 10)\n    cl.add_child(lbl); add_child(cl)\n\nfunc _process(delta):\n    cube.rotate_y(delta * 1.4)\n"
+        "main.gd": "extends Node3D\nvar cube: MeshInstance3D\n\nfunc _ready():\n    print(\"RENDER_METHOD=\" + RenderingServer.get_current_rendering_method())\n    var cam = Camera3D.new(); cam.position = Vector3(0, 1.8, 4.2)\n    add_child(cam); cam.look_at(Vector3.ZERO, Vector3.UP)\n    var env = Environment.new()\n    env.background_mode = Environment.BG_COLOR\n    env.background_color = Color(0.12, 0.16, 0.22)\n    env.volumetric_fog_enabled = true\n    env.volumetric_fog_density = 0.35\n    env.volumetric_fog_albedo = Color(0.1, 0.95, 0.3)\n    env.volumetric_fog_emission = Color(0.1, 0.8, 0.2)\n    env.volumetric_fog_emission_energy = 2.0\n    var we = WorldEnvironment.new(); we.environment = env; add_child(we)\n    var sun = DirectionalLight3D.new(); sun.rotation_degrees = Vector3(-45, 35, 0); sun.shadow_enabled = true\n    add_child(sun)\n    var omni = OmniLight3D.new(); omni.position = Vector3(2, 1.5, 2); omni.light_color = Color(0.2, 0.8, 1.0)\n    add_child(omni)\n\n    cube = MeshInstance3D.new(); cube.mesh = BoxMesh.new()\n    var mat = StandardMaterial3D.new(); mat.albedo_color = Color(0.9, 0.4, 0.15); mat.metallic = 0.5; mat.roughness = 0.3\n    cube.material_override = mat; add_child(cube)\n\n    var cl = CanvasLayer.new()\n    var lbl = Label.new(); lbl.text = \"Vulkan Mobile\"; lbl.position = Vector2(10, 10)\n    cl.add_child(lbl); add_child(cl)\n\nfunc _process(delta):\n    cube.rotate_y(delta * 1.4)\n"
       },
       "args": [
         "--path",
         "{WORK}",
         "--rendering-driver",
         "vulkan",
+        "--rendering-method",
+        "mobile",
         "--write-movie",
         "{WORK}/frame.png",
         "--fixed-fps",
@@ -3903,7 +3914,10 @@
         "--quit-after",
         "5"
       ],
-      "expect_rc": 0
+      "expect_rc": 0,
+      "require_stdout": [
+        "RENDER_METHOD=mobile"
+      ]
     },
     {
       "id": "classdb/serialize_resource_bundle",
@@ -4024,7 +4038,7 @@
       "mode": "headless",
       "files": {
         "project.godot": "config_version=5\n[application]\nconfig/name=\"Case\"\n",
-        "run.gd": "extends SceneTree\nvar tick := 0\nvar atree: AnimationTree\nvar skel: Skeleton3D\nvar spring: SpringBoneSimulator3D\nvar marker: Node3D\nvar method_calls := 0\n\nfunc _on_anim_ping(v: int):\n    method_calls += v\n\nfunc _initialize():\n    var root_n = Node3D.new(); root_n.name = \"Root\"; root.add_child(root_n)\n    marker = Node3D.new(); marker.name = \"Marker\"; root_n.add_child(marker)\n    var look_tgt = Node3D.new(); look_tgt.name = \"LookTgt\"; look_tgt.position = Vector3(2, 1, 3); root_n.add_child(look_tgt)\n\n    skel = Skeleton3D.new(); skel.name = \"Skel\"; root_n.add_child(skel)\n    var b0 = skel.add_bone(\"Hip\")\n    var b1 = skel.add_bone(\"Spine\"); skel.set_bone_parent(b1, b0); skel.set_bone_rest(b1, Transform3D(Basis(), Vector3(0, 1, 0)))\n    var b2 = skel.add_bone(\"Head\"); skel.set_bone_parent(b2, b1); skel.set_bone_rest(b2, Transform3D(Basis(), Vector3(0, 1, 0)))\n    var b3 = skel.add_bone(\"Tail\"); skel.set_bone_parent(b3, b2); skel.set_bone_rest(b3, Transform3D(Basis(), Vector3(0, 0.8, 0)))\n    skel.reset_bone_poses()\n\n    spring = SpringBoneSimulator3D.new(); spring.name = \"Spring\"\n    spring.setting_count = 1\n    spring.set_root_bone_name(0, \"Spine\")\n    spring.set_end_bone_name(0, \"Tail\")\n    spring.set_stiffness(0, 0.6)\n    spring.set_drag(0, 0.2)\n    spring.set_gravity(0, 1.0)\n    var col_sph = SpringBoneCollisionSphere3D.new(); col_sph.radius = 0.3; col_sph.position = Vector3(0.4, 1.2, 0)\n    var col_cap = SpringBoneCollisionCapsule3D.new(); col_cap.radius = 0.2; col_cap.height = 0.8\n    var col_pln = SpringBoneCollisionPlane3D.new(); col_pln.position = Vector3(0, -0.5, 0)\n    spring.add_child(col_sph); spring.add_child(col_cap); spring.add_child(col_pln)\n    skel.add_child(spring)\n\n    var look_mod = LookAtModifier3D.new(); look_mod.bone_name = \"Head\"; look_mod.target_node = look_mod.get_path_to(look_tgt) if false else NodePath(\"../../LookTgt\")\n    skel.add_child(look_mod)\n    var copy_mod = CopyTransformModifier3D.new(); copy_mod.setting_count = 1\n    copy_mod.set_apply_bone_name(0, \"Tail\"); copy_mod.set_reference_bone_name(0, \"Hip\")\n    skel.add_child(copy_mod)\n\n    # Build rich Animation with all track types\n    var a1 = Animation.new(); a1.length = 2.0; a1.loop_mode = Animation.LOOP_LINEAR; a1.step = 0.1\n    var t_pos = a1.add_track(Animation.TYPE_POSITION_3D)\n    a1.track_set_path(t_pos, NodePath(\"Skel:Hip\"))\n    a1.track_set_interpolation_type(t_pos, Animation.INTERPOLATION_CUBIC)\n    a1.position_track_insert_key(t_pos, 0.0, Vector3(0, 0, 0))\n    a1.position_track_insert_key(t_pos, 1.0, Vector3(1, 0.5, 0))\n    a1.position_track_insert_key(t_pos, 2.0, Vector3(0, 0, 0))\n\n    var t_rot = a1.add_track(Animation.TYPE_ROTATION_3D)\n    a1.track_set_path(t_rot, NodePath(\"Skel:Spine\"))\n    a1.track_set_interpolation_type(t_rot, Animation.INTERPOLATION_LINEAR)\n    a1.rotation_track_insert_key(t_rot, 0.0, Quaternion.IDENTITY)\n    a1.rotation_track_insert_key(t_rot, 1.0, Quaternion(Vector3.UP, 0.8))\n    a1.rotation_track_insert_key(t_rot, 2.0, Quaternion.IDENTITY)\n\n    var t_scl = a1.add_track(Animation.TYPE_SCALE_3D)\n    a1.track_set_path(t_scl, NodePath(\"Skel:Head\"))\n    a1.scale_track_insert_key(t_scl, 0.0, Vector3.ONE)\n    a1.scale_track_insert_key(t_scl, 1.0, Vector3(1.2, 1.1, 1.2))\n\n    var t_val = a1.add_track(Animation.TYPE_VALUE)\n    a1.track_set_path(t_val, NodePath(\"Marker:position\"))\n    a1.track_set_interpolation_type(t_val, Animation.INTERPOLATION_LINEAR)\n    a1.track_insert_key(t_val, 0.0, Vector3(0, 0, 0))\n    a1.track_insert_key(t_val, 1.0, Vector3(5, 2, -1))\n    a1.track_insert_key(t_val, 2.0, Vector3(10, 0, 0))\n\n    var t_bez = a1.add_track(Animation.TYPE_BEZIER)\n    a1.track_set_path(t_bez, NodePath(\"Marker:rotation:y\"))\n    a1.bezier_track_insert_key(t_bez, 0.0, 0.0, Vector2(-0.2, 0), Vector2(0.2, 0.5))\n    a1.bezier_track_insert_key(t_bez, 1.0, 1.5, Vector2(-0.2, -0.5), Vector2(0.2, 0))\n    var bz_mid = a1.bezier_track_interpolate(t_bez, 0.5)\n    var p_mid = a1.position_track_interpolate(t_pos, 0.5)\n    var r_mid = a1.rotation_track_interpolate(t_rot, 0.5)\n    var s_mid = a1.scale_track_interpolate(t_scl, 0.5)\n    var v_mid = a1.value_track_interpolate(t_val, 0.5)\n\n    var t_bs = a1.add_track(Animation.TYPE_BLEND_SHAPE)\n    a1.track_set_path(t_bs, NodePath(\"Marker:smile\"))\n    a1.blend_shape_track_insert_key(t_bs, 0.0, 0.0)\n    a1.blend_shape_track_insert_key(t_bs, 1.0, 0.85)\n    var bs_mid = a1.blend_shape_track_interpolate(t_bs, 0.5)\n\n    var a_copy = Animation.new(); a_copy.length = 2.0\n    a1.copy_track(t_pos, a_copy)\n    a_copy.optimize(0.01, 0.01, 3)\n    a_copy.compress(8192, 120, 4.0)\n    ResourceSaver.save(a_copy, \"user://anim_comp.res\")\n    var a_re = ResourceLoader.load(\"user://anim_comp.res\") as Animation\n\n    var a2 = Animation.new(); a2.length = 2.0; a2.loop_mode = Animation.LOOP_PINGPONG\n    var t2 = a2.add_track(Animation.TYPE_VALUE)\n    a2.track_set_path(t2, NodePath(\"Marker:position\"))\n    a2.track_insert_key(t2, 0.0, Vector3(0, 10, 0))\n    a2.track_insert_key(t2, 2.0, Vector3(0, 20, 0))\n\n    var ap = AnimationPlayer.new(); ap.name = \"AP\"; root_n.add_child(ap)\n    var lib = AnimationLibrary.new(); lib.add_animation(\"a1\", a1); lib.add_animation(\"a2\", a2)\n    ap.add_animation_library(\"\", lib)\n\n    # Rich AnimationNodeBlendTree with BlendSpace1D, BlendSpace2D, OneShot, Transition, TimeScale, Add2, Sub2, Blend2, Blend3\n    var bt = AnimationNodeBlendTree.new()\n    var n_a1 = AnimationNodeAnimation.new(); n_a1.animation = &\"a1\"\n    var n_a2 = AnimationNodeAnimation.new(); n_a2.animation = &\"a2\"\n    var bs1 = AnimationNodeBlendSpace1D.new()\n    bs1.add_blend_point(n_a1, -1.0); bs1.add_blend_point(n_a2, 1.0)\n    var bs2 = AnimationNodeBlendSpace2D.new()\n    bs2.add_blend_point(n_a1, Vector2(0, 0)); bs2.add_blend_point(n_a2, Vector2(1, 0)); bs2.add_blend_point(n_a1, Vector2(0, 1))\n    var bn2 = AnimationNodeBlend2.new()\n    var ts = AnimationNodeTimeScale.new()\n    var tr = AnimationNodeTransition.new(); tr.input_count = 2\n    var os = AnimationNodeOneShot.new()\n    bt.add_node(&\"bs1\", bs1)\n    bt.add_node(&\"bs2\", bs2)\n    bt.add_node(&\"b2\", bn2)\n    bt.add_node(&\"ts\", ts)\n    bt.add_node(&\"tr\", tr)\n    bt.add_node(&\"os\", os)\n    bt.add_node(&\"raw\", n_a2)\n    bt.connect_node(&\"b2\", 0, &\"bs1\")\n    bt.connect_node(&\"b2\", 1, &\"bs2\")\n    bt.connect_node(&\"tr\", 0, &\"b2\")\n    bt.connect_node(&\"tr\", 1, &\"raw\")\n    bt.connect_node(&\"os\", 0, &\"tr\")\n    bt.connect_node(&\"os\", 1, &\"raw\")\n    bt.connect_node(&\"ts\", 0, &\"os\")\n    bt.connect_node(&\"output\", 0, &\"ts\")\n\n    atree = AnimationTree.new()\n    atree.tree_root = bt\n    atree.anim_player = ap.get_path()\n    atree.root_node = root_n.get_path()\n    root_n.add_child(atree)\n    atree.active = true\n    atree.set(\"parameters/bs1/blend_position\", 0.25)\n    atree.set(\"parameters/bs2/blend_position\", Vector2(0.4, 0.3))\n    atree.set(\"parameters/b2/blend_amount\", 0.5)\n    atree.set(\"parameters/ts/scale\", 1.2)\n    print(\"ANIM_INIT bz=%.3f p=(%.2f,%.2f) r=%.3f s=%.2f v=(%.2f,%.2f) bs=%.2f comp_tracks=%d\" % [\n        bz_mid, p_mid.x, p_mid.y, r_mid.w, s_mid.x, v_mid.x, v_mid.y, bs_mid, a_re.get_track_count()\n    ])\n\nfunc _physics_process(_delta):\n    tick += 1\n    if tick == 20:\n        var tp = skel.get_bone_global_pose(3).origin\n        print(\"ANIM_T20 marker=(%.3f,%.3f,%.3f) tail=(%.3f,%.3f,%.3f)\" % [\n            marker.position.x, marker.position.y, marker.position.z, tp.x, tp.y, tp.z\n        ])\n        quit(0)\n        return true\n    return false\n"
+        "run.gd": "extends SceneTree\nvar tick := 0\nvar atree: AnimationTree\nvar skel: Skeleton3D\nvar spring: SpringBoneSimulator3D\nvar marker: Node3D\nvar method_calls := 0\nvar last_tail_pos := Vector3.ZERO\nvar last_tail_rot := Quaternion.IDENTITY\n\nfunc _on_anim_ping(v: int):\n    method_calls += v\n\nfunc _initialize():\n    var root_n = Node3D.new(); root_n.name = \"Root\"; root.add_child(root_n)\n    var am = ArrayMesh.new()\n    am.add_blend_shape(\"smile\")\n    var st = SurfaceTool.new()\n    st.begin(Mesh.PRIMITIVE_TRIANGLES)\n    st.add_vertex(Vector3(0, 0, 0)); st.add_vertex(Vector3(1, 0, 0)); st.add_vertex(Vector3(0, 1, 0))\n    var arrays = st.commit_to_arrays()\n    var b_arr := []\n    b_arr.resize(Mesh.ARRAY_MAX)\n    b_arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(0, 0.2, 0), Vector3(1, 0.2, 0), Vector3(0, 1.2, 0)])\n    am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [b_arr])\n    var mi_mk = MeshInstance3D.new(); mi_mk.name = \"Marker\"; mi_mk.mesh = am; marker = mi_mk; root_n.add_child(marker)\n    var look_tgt = Node3D.new(); look_tgt.name = \"LookTgt\"; look_tgt.position = Vector3(2, 1, 3); root_n.add_child(look_tgt)\n\n    skel = Skeleton3D.new(); skel.name = \"Skel\"; root_n.add_child(skel)\n    var b0 = skel.add_bone(\"Hip\")\n    var b1 = skel.add_bone(\"Spine\"); skel.set_bone_parent(b1, b0); skel.set_bone_rest(b1, Transform3D(Basis(), Vector3(0, 1, 0)))\n    var b2 = skel.add_bone(\"Head\"); skel.set_bone_parent(b2, b1); skel.set_bone_rest(b2, Transform3D(Basis(), Vector3(0, 1, 0)))\n    var b3 = skel.add_bone(\"Tail\"); skel.set_bone_parent(b3, b2); skel.set_bone_rest(b3, Transform3D(Basis(), Vector3(0, 0.8, 0)))\n    skel.reset_bone_poses()\n\n    skel.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_PHYSICS\n    var look_mod = LookAtModifier3D.new(); look_mod.bone_name = \"Head\"; look_mod.target_node = NodePath(\"../../LookTgt\")\n    skel.add_child(look_mod)\n    var copy_mod = CopyTransformModifier3D.new(); copy_mod.setting_count = 1\n    copy_mod.set_apply_bone_name(0, \"Tail\"); copy_mod.set_reference_bone_name(0, \"Head\")\n    copy_mod.set_amount(0, 0.35)\n    skel.add_child(copy_mod)\n    spring = SpringBoneSimulator3D.new(); spring.name = \"Spring\"\n    spring.setting_count = 1\n    spring.set_root_bone_name(0, \"Spine\")\n    spring.set_end_bone_name(0, \"Tail\")\n    spring.set_extend_end_bone(0, true)\n    spring.set_end_bone_length(0, 0.6)\n    spring.set_stiffness(0, 0.2)\n    spring.set_drag(0, 0.1)\n    spring.set_gravity(0, 1.5)\n    spring.set_gravity_direction(0, Vector3(1.0, -0.2, 0.5).normalized())\n    var col_sph = SpringBoneCollisionSphere3D.new(); col_sph.radius = 0.3; col_sph.position = Vector3(0.4, 1.2, 0)\n    var col_cap = SpringBoneCollisionCapsule3D.new(); col_cap.radius = 0.2; col_cap.height = 0.8\n    var col_pln = SpringBoneCollisionPlane3D.new(); col_pln.position = Vector3(0, -0.5, 0)\n    spring.add_child(col_sph); spring.add_child(col_cap); spring.add_child(col_pln)\n    skel.add_child(spring)\n    skel.skeleton_updated.connect(func():\n        var txf = skel.get_bone_global_pose(3)\n        last_tail_pos = txf.origin\n        last_tail_rot = txf.basis.get_rotation_quaternion()\n    )\n\n    # Build rich Animation with all track types\n    var a1 = Animation.new(); a1.length = 2.0; a1.loop_mode = Animation.LOOP_LINEAR; a1.step = 0.1\n    var t_pos = a1.add_track(Animation.TYPE_POSITION_3D)\n    a1.track_set_path(t_pos, NodePath(\"Skel:Hip\"))\n    a1.track_set_interpolation_type(t_pos, Animation.INTERPOLATION_CUBIC)\n    a1.position_track_insert_key(t_pos, 0.0, Vector3(0, 0, 0))\n    a1.position_track_insert_key(t_pos, 1.0, Vector3(1, 0.5, 0))\n    a1.position_track_insert_key(t_pos, 2.0, Vector3(0, 0, 0))\n\n    var t_rot = a1.add_track(Animation.TYPE_ROTATION_3D)\n    a1.track_set_path(t_rot, NodePath(\"Skel:Spine\"))\n    a1.track_set_interpolation_type(t_rot, Animation.INTERPOLATION_LINEAR)\n    a1.rotation_track_insert_key(t_rot, 0.0, Quaternion.IDENTITY)\n    a1.rotation_track_insert_key(t_rot, 1.0, Quaternion(Vector3.UP, 0.8))\n    a1.rotation_track_insert_key(t_rot, 2.0, Quaternion.IDENTITY)\n\n    var t_scl = a1.add_track(Animation.TYPE_SCALE_3D)\n    a1.track_set_path(t_scl, NodePath(\"Skel:Head\"))\n    a1.scale_track_insert_key(t_scl, 0.0, Vector3.ONE)\n    a1.scale_track_insert_key(t_scl, 1.0, Vector3(1.2, 1.1, 1.2))\n\n    var t_val = a1.add_track(Animation.TYPE_VALUE)\n    a1.track_set_path(t_val, NodePath(\"Marker:position\"))\n    a1.track_set_interpolation_type(t_val, Animation.INTERPOLATION_LINEAR)\n    a1.track_insert_key(t_val, 0.0, Vector3(0, 0, 0))\n    a1.track_insert_key(t_val, 1.0, Vector3(5, 2, -1))\n    a1.track_insert_key(t_val, 2.0, Vector3(10, 0, 0))\n\n    var t_bez = a1.add_track(Animation.TYPE_BEZIER)\n    a1.track_set_path(t_bez, NodePath(\"Marker:rotation:y\"))\n    a1.bezier_track_insert_key(t_bez, 0.0, 0.0, Vector2(-0.2, 0), Vector2(0.2, 0.5))\n    a1.bezier_track_insert_key(t_bez, 1.0, 1.5, Vector2(-0.2, -0.5), Vector2(0.2, 0))\n    var bz_mid = a1.bezier_track_interpolate(t_bez, 0.5)\n    var p_mid = a1.position_track_interpolate(t_pos, 0.5)\n    var r_mid = a1.rotation_track_interpolate(t_rot, 0.5)\n    var s_mid = a1.scale_track_interpolate(t_scl, 0.5)\n    var v_mid = a1.value_track_interpolate(t_val, 0.5)\n\n    var t_bs = a1.add_track(Animation.TYPE_BLEND_SHAPE)\n    a1.track_set_path(t_bs, NodePath(\"Marker:smile\"))\n    a1.blend_shape_track_insert_key(t_bs, 0.0, 0.0)\n    a1.blend_shape_track_insert_key(t_bs, 1.0, 0.85)\n    var bs_mid = a1.blend_shape_track_interpolate(t_bs, 0.5)\n\n    var a_copy = Animation.new(); a_copy.length = 2.0\n    a1.copy_track(t_pos, a_copy)\n    a_copy.optimize(0.01, 0.01, 3)\n    a_copy.compress(8192, 120, 4.0)\n    ResourceSaver.save(a_copy, \"user://anim_comp.res\")\n    var a_re = ResourceLoader.load(\"user://anim_comp.res\") as Animation\n\n    var a2 = Animation.new(); a2.length = 2.0; a2.loop_mode = Animation.LOOP_PINGPONG\n    var t2 = a2.add_track(Animation.TYPE_VALUE)\n    a2.track_set_path(t2, NodePath(\"Marker:position\"))\n    a2.track_insert_key(t2, 0.0, Vector3(0, 10, 0))\n    a2.track_insert_key(t2, 2.0, Vector3(0, 20, 0))\n\n    var ap = AnimationPlayer.new(); ap.name = \"AP\"; root_n.add_child(ap)\n    var lib = AnimationLibrary.new(); lib.add_animation(\"a1\", a1); lib.add_animation(\"a2\", a2)\n    ap.add_animation_library(\"\", lib)\n\n    # Rich AnimationNodeBlendTree with BlendSpace1D, BlendSpace2D, OneShot, Transition, TimeScale, Add2, Sub2, Blend2, Blend3\n    var bt = AnimationNodeBlendTree.new()\n    var n_a1 = AnimationNodeAnimation.new(); n_a1.animation = &\"a1\"\n    var n_a2 = AnimationNodeAnimation.new(); n_a2.animation = &\"a2\"\n    var bs1 = AnimationNodeBlendSpace1D.new()\n    bs1.add_blend_point(n_a1, -1.0, -1, &\"p0\"); bs1.add_blend_point(n_a2, 1.0, -1, &\"p1\")\n    var bs2 = AnimationNodeBlendSpace2D.new()\n    bs2.add_blend_point(n_a1, Vector2(0, 0), -1, &\"q0\"); bs2.add_blend_point(n_a2, Vector2(1, 0), -1, &\"q1\"); bs2.add_blend_point(n_a1, Vector2(0, 1), -1, &\"q2\")\n    var bn2 = AnimationNodeBlend2.new()\n    var ts = AnimationNodeTimeScale.new()\n    var tr = AnimationNodeTransition.new(); tr.input_count = 2\n    var os = AnimationNodeOneShot.new()\n    bt.add_node(&\"bs1\", bs1)\n    bt.add_node(&\"bs2\", bs2)\n    bt.add_node(&\"b2\", bn2)\n    bt.add_node(&\"ts\", ts)\n    bt.add_node(&\"tr\", tr)\n    bt.add_node(&\"os\", os)\n    var n_a2_os = AnimationNodeAnimation.new(); n_a2_os.animation = &\"a2\"\n    bt.add_node(&\"raw\", n_a2)\n    bt.add_node(&\"raw_os\", n_a2_os)\n    bt.connect_node(&\"b2\", 0, &\"bs1\")\n    bt.connect_node(&\"b2\", 1, &\"bs2\")\n    bt.connect_node(&\"tr\", 0, &\"b2\")\n    bt.connect_node(&\"tr\", 1, &\"raw\")\n    bt.connect_node(&\"os\", 0, &\"tr\")\n    bt.connect_node(&\"os\", 1, &\"raw_os\")\n    bt.connect_node(&\"ts\", 0, &\"os\")\n    bt.connect_node(&\"output\", 0, &\"ts\")\n\n    atree = AnimationTree.new()\n    atree.tree_root = bt\n    root_n.add_child(atree)\n    atree.anim_player = atree.get_path_to(ap)\n    atree.root_node = atree.get_path_to(root_n)\n    atree.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_PHYSICS\n    atree.active = true\n    atree.set(\"parameters/tr/transition_request\", \"state_0\")\n    atree.set(\"parameters/bs1/blend_position\", -1.0)\n    atree.set(\"parameters/bs2/blend_position\", Vector2(0.0, 0.0))\n    atree.set(\"parameters/b2/blend_amount\", 0.0)\n    atree.set(\"parameters/ts/scale\", 1.0)\n    print(\"ANIM_INIT bz=%.3f p=(%.2f,%.2f) r=%.3f s=%.2f v=(%.2f,%.2f) bs=%.2f comp_tracks=%d\" % [\n        bz_mid, p_mid.x, p_mid.y, r_mid.w, s_mid.x, v_mid.x, v_mid.y, bs_mid, a_re.get_track_count()\n    ])\n\nfunc _physics_process(_delta):\n    tick += 1\n    if tick == 20:\n        print(\"ANIM_T20 marker=(%.3f,%.3f,%.3f) tail=(%.3f,%.3f,%.3f) trot=(%.3f,%.3f,%.3f)\" % [\n            marker.position.x, marker.position.y, marker.position.z,\n            last_tail_pos.x, last_tail_pos.y, last_tail_pos.z,\n            last_tail_rot.x, last_tail_rot.y, last_tail_rot.z\n        ])\n        atree.set(\"parameters/bs1/blend_position\", 1.0)\n    elif tick == 40:\n        print(\"ANIM_T40_BS1 marker=(%.3f,%.3f,%.3f)\" % [marker.position.x, marker.position.y, marker.position.z])\n        atree.set(\"parameters/b2/blend_amount\", 1.0)\n        atree.set(\"parameters/bs2/blend_position\", Vector2(0.5, 0.25))\n    elif tick == 60:\n        print(\"ANIM_T60_BS2 marker=(%.3f,%.3f,%.3f) tail=(%.3f,%.3f,%.3f) trot=(%.3f,%.3f,%.3f)\" % [\n            marker.position.x, marker.position.y, marker.position.z,\n            last_tail_pos.x, last_tail_pos.y, last_tail_pos.z,\n            last_tail_rot.x, last_tail_rot.y, last_tail_rot.z\n        ])\n        quit(0)\n        return true\n    return false\n"
       },
       "args": [
         "--headless",
@@ -4129,17 +4143,22 @@
       "mode": "headless",
       "files": {
         "project.godot": "config_version=5\n[application]\nconfig/name=\"Case\"\n",
-        "run.gd": "extends SceneTree\nfunc _init():\n    # MeshLibrary + GridMap\n    var ml = MeshLibrary.new()\n    for i in range(4):\n        ml.create_item(i)\n        ml.set_item_name(i, \"Tile_%d\" % i)\n        var bm = BoxMesh.new(); bm.size = Vector3(2, 0.5 + i * 0.25, 2)\n        ml.set_item_mesh(i, bm)\n        var sh = BoxShape3D.new(); sh.size = bm.size\n        ml.set_item_shapes(i, [sh, Transform3D.IDENTITY])\n        var nm = NavigationMesh.new()\n        nm.vertices = PackedVector3Array([Vector3(-1, 0.5, -1), Vector3(1, 0.5, -1), Vector3(1, 0.5, 1), Vector3(-1, 0.5, 1)])\n        nm.add_polygon(PackedInt32Array([0, 1, 2, 3]))\n        ml.set_item_navigation_mesh(i, nm)\n\n    var gm = GridMap.new()\n    root.add_child(gm)\n    gm.mesh_library = ml\n    gm.cell_size = Vector3(2, 2, 2)\n    for x in range(4):\n        for z in range(4):\n            var orient = gm.get_orthogonal_index_from_basis(Basis.from_euler(Vector3(0, (x + z) % 4 * PI * 0.5, 0)))\n            gm.set_cell_item(Vector3i(x, 0, z), (x + z) % 4, orient)\n    var used = gm.get_used_cells()\n    var by0 = gm.get_used_cells_by_item(0)\n    var loc = gm.map_to_local(Vector3i(2, 0, 3))\n    var back = gm.local_to_map(loc)\n    var b_orth = gm.get_basis_with_orthogonal_index(gm.get_cell_item_orientation(Vector3i(1, 0, 0)))\n    var meshes = gm.get_meshes()\n\n    # NavigationMeshGenerator synchronous bake from source geometry\n    var nav_mesh = NavigationMesh.new()\n    nav_mesh.cell_size = 0.25; nav_mesh.cell_height = 0.25; nav_mesh.agent_radius = 0.4\n    var src_geo = NavigationMeshSourceGeometryData3D.new()\n    var plane_m = PlaneMesh.new(); plane_m.size = Vector2(12, 12)\n    src_geo.add_mesh(plane_m, Transform3D.IDENTITY)\n    var ob_box = BoxMesh.new(); ob_box.size = Vector3(2, 2, 2)\n    src_geo.add_mesh(ob_box, Transform3D(Basis.IDENTITY, Vector3(0, 1, 0)))\n    NavigationMeshGenerator.bake_from_source_geometry_data(nav_mesh, src_geo)\n\n    # NavigationServer3D map, region, link, agent, obstacle\n    var m3 = NavigationServer3D.map_create()\n    NavigationServer3D.map_set_active(m3, true)\n    var r3 = NavigationServer3D.region_create()\n    NavigationServer3D.region_set_map(r3, m3)\n    NavigationServer3D.region_set_navigation_mesh(r3, nav_mesh)\n    var l3 = NavigationServer3D.link_create()\n    NavigationServer3D.link_set_map(l3, m3)\n    NavigationServer3D.link_set_start_position(l3, Vector3(-4, 0, -4))\n    NavigationServer3D.link_set_end_position(l3, Vector3(4, 0, 4))\n    var a3 = NavigationServer3D.agent_create()\n    NavigationServer3D.agent_set_map(a3, m3)\n    NavigationServer3D.agent_set_avoidance_enabled(a3, true)\n    NavigationServer3D.agent_set_radius(a3, 0.5)\n    var o3 = NavigationServer3D.obstacle_create()\n    NavigationServer3D.obstacle_set_map(o3, m3)\n    NavigationServer3D.obstacle_set_radius(o3, 0.6)\n    NavigationServer3D.map_force_update(m3)\n    var path3 = NavigationServer3D.map_get_path(m3, Vector3(-5, 0, -5), Vector3(5, 0, 5), true)\n    var cp3 = NavigationServer3D.map_get_closest_point(m3, Vector3(0, 2, 0))\n    for rid in [o3, a3, l3, r3, m3]:\n        NavigationServer3D.free_rid(rid)\n\n    # NavigationServer2D map, region, link, agent, obstacle\n    var m2 = NavigationServer2D.map_create()\n    NavigationServer2D.map_set_active(m2, true)\n    var np2 = NavigationPolygon.new()\n    var geo2 = NavigationMeshSourceGeometryData2D.new()\n    geo2.add_traversable_outline(PackedVector2Array([Vector2(0,0), Vector2(200,0), Vector2(200,200), Vector2(0,200)]))\n    geo2.add_obstruction_outline(PackedVector2Array([Vector2(80,80), Vector2(120,80), Vector2(120,120), Vector2(80,120)]))\n    NavigationServer2D.bake_from_source_geometry_data(np2, geo2)\n    var r2 = NavigationServer2D.region_create()\n    NavigationServer2D.region_set_map(r2, m2)\n    NavigationServer2D.region_set_navigation_polygon(r2, np2)\n    var a2 = NavigationServer2D.agent_create()\n    NavigationServer2D.agent_set_map(a2, m2)\n    var o2 = NavigationServer2D.obstacle_create()\n    NavigationServer2D.obstacle_set_map(o2, m2)\n    NavigationServer2D.map_force_update(m2)\n    var path2 = NavigationServer2D.map_get_path(m2, Vector2(10, 10), Vector2(190, 190), true)\n    for rid in [o2, a2, r2, m2]:\n        NavigationServer2D.free_rid(rid)\n\n    print(\"GRIDMAP used=%d by0=%d back=%s meshes=%d orth=%.2f\" % [used.size(), by0.size(), str(back), meshes.size(), b_orth.determinant()])\n    print(\"NAV_BAKE v3=%d p3=%d path3=%d cp3=(%.2f,%.2f) p2=%d path2=%d\" % [\n        nav_mesh.get_vertices().size(), nav_mesh.get_polygon_count(), path3.size(), cp3.x, cp3.y,\n        np2.get_polygon_count(), path2.size()\n    ])\n    quit(0)\n"
+        "run.gd": "extends SceneTree\nvar ticks := 0\nvar m3: RID; var r3: RID; var l3: RID; var a3: RID; var o3: RID\nvar m2: RID; var r2: RID; var a2: RID; var o2: RID\nvar nav_mesh: NavigationMesh\nvar np2: NavigationPolygon\nvar gm_line := \"\"\n\nfunc _initialize():\n    var ml = MeshLibrary.new()\n    for i in range(4):\n        ml.create_item(i)\n        ml.set_item_name(i, \"Tile_%d\" % i)\n        var bm = BoxMesh.new(); bm.size = Vector3(2, 0.5 + i * 0.25, 2)\n        ml.set_item_mesh(i, bm)\n        var sh = BoxShape3D.new(); sh.size = bm.size\n        ml.set_item_shapes(i, [sh, Transform3D.IDENTITY])\n        var nm = NavigationMesh.new()\n        nm.vertices = PackedVector3Array([Vector3(-1, 0.5, -1), Vector3(1, 0.5, -1), Vector3(1, 0.5, 1), Vector3(-1, 0.5, 1)])\n        nm.add_polygon(PackedInt32Array([0, 1, 2, 3]))\n        ml.set_item_navigation_mesh(i, nm)\n    var gm = GridMap.new()\n    root.add_child(gm)\n    gm.mesh_library = ml\n    gm.cell_size = Vector3(2, 2, 2)\n    for x in range(4):\n        for z in range(4):\n            var orient = gm.get_orthogonal_index_from_basis(Basis.from_euler(Vector3(0, (x + z) % 4 * PI * 0.5, 0)))\n            gm.set_cell_item(Vector3i(x, 0, z), (x + z) % 4, orient)\n    var used = gm.get_used_cells()\n    var by0 = gm.get_used_cells_by_item(0)\n    var loc = gm.map_to_local(Vector3i(2, 0, 3))\n    var back = gm.local_to_map(loc)\n    var b_orth = gm.get_basis_with_orthogonal_index(gm.get_cell_item_orientation(Vector3i(1, 0, 0)))\n    var meshes = gm.get_meshes()\n    gm_line = \"GRIDMAP used=%d by0=%d back=%s meshes=%d orth=%.2f\" % [used.size(), by0.size(), str(back), meshes.size(), b_orth.determinant()]\n\n    nav_mesh = NavigationMesh.new()\n    nav_mesh.cell_size = 0.25; nav_mesh.cell_height = 0.25; nav_mesh.agent_radius = 0.4\n    var src_geo = NavigationMeshSourceGeometryData3D.new()\n    var plane_m = PlaneMesh.new(); plane_m.size = Vector2(12, 12)\n    src_geo.add_mesh(plane_m, Transform3D.IDENTITY)\n    var ob_box = BoxMesh.new(); ob_box.size = Vector3(2, 2, 2)\n    src_geo.add_mesh(ob_box, Transform3D(Basis.IDENTITY, Vector3(0, 1, 0)))\n    NavigationMeshGenerator.bake_from_source_geometry_data(nav_mesh, src_geo)\n    m3 = NavigationServer3D.map_create()\n    NavigationServer3D.map_set_active(m3, true)\n    r3 = NavigationServer3D.region_create()\n    NavigationServer3D.region_set_map(r3, m3)\n    NavigationServer3D.region_set_navigation_mesh(r3, nav_mesh)\n    l3 = NavigationServer3D.link_create()\n    NavigationServer3D.link_set_map(l3, m3)\n    NavigationServer3D.link_set_start_position(l3, Vector3(-4, 0, -4))\n    NavigationServer3D.link_set_end_position(l3, Vector3(4, 0, 4))\n    NavigationServer3D.link_set_enabled(l3, false)\n    a3 = NavigationServer3D.agent_create()\n    NavigationServer3D.agent_set_map(a3, m3)\n    NavigationServer3D.agent_set_avoidance_enabled(a3, true)\n    NavigationServer3D.agent_set_radius(a3, 0.5)\n    o3 = NavigationServer3D.obstacle_create()\n    NavigationServer3D.obstacle_set_map(o3, m3)\n    NavigationServer3D.obstacle_set_radius(o3, 0.6)\n\n    m2 = NavigationServer2D.map_create()\n    NavigationServer2D.map_set_active(m2, true)\n    np2 = NavigationPolygon.new()\n    var geo2 = NavigationMeshSourceGeometryData2D.new()\n    geo2.add_traversable_outline(PackedVector2Array([Vector2(0,0), Vector2(200,0), Vector2(200,200), Vector2(0,200)]))\n    geo2.add_obstruction_outline(PackedVector2Array([Vector2(80,80), Vector2(120,80), Vector2(120,120), Vector2(80,120)]))\n    NavigationServer2D.bake_from_source_geometry_data(np2, geo2)\n    r2 = NavigationServer2D.region_create()\n    NavigationServer2D.region_set_map(r2, m2)\n    NavigationServer2D.region_set_navigation_polygon(r2, np2)\n    a2 = NavigationServer2D.agent_create()\n    NavigationServer2D.agent_set_map(a2, m2)\n    o2 = NavigationServer2D.obstacle_create()\n    NavigationServer2D.obstacle_set_map(o2, m2)\n\nfunc _physics_process(_delta):\n    ticks += 1\n    if NavigationServer3D.map_get_iteration_id(m3) == 0 or NavigationServer2D.map_get_iteration_id(m2) == 0:\n        if ticks < 300:\n            OS.delay_msec(15)\n            return false\n        quit(1)\n        return true\n    var path3 = NavigationServer3D.map_get_path(m3, Vector3(-5, 0, -5), Vector3(5, 0, 5), true)\n    var path2 = NavigationServer2D.map_get_path(m2, Vector2(10, 10), Vector2(190, 190), true)\n    if (path3.size() < 3 or path2.size() < 3) and ticks < 300:\n        OS.delay_msec(15)\n        return false\n    if path3.size() < 3 or path2.size() < 3:\n        quit(1)\n        return true\n    var cp3 = NavigationServer3D.map_get_closest_point(m3, Vector3(0, 2, 0))\n    var detour3_ok := false\n    for i in range(1, path3.size() - 1):\n        if absf(path3[i].x - path3[i].z) > 0.5:\n            detour3_ok = true\n    var detour2_ok := false\n    for i in range(1, path2.size() - 1):\n        if absf(path2[i].x - path2[i].y) > 10.0:\n            detour2_ok = true\n    print(gm_line)\n    print(\"NAV_BAKE v3=%d p3=%d path3=%d s3=%s e3=%s cp3=(%.2f,%.2f) p2=%d path2=%d s2=%s e2=%s detour3=%s detour2=%s\" % [\n        nav_mesh.get_vertices().size(), nav_mesh.get_polygon_count(), path3.size(),\n        str(path3[0].snapped(Vector3(0.1, 0.1, 0.1))), str(path3[path3.size()-1].snapped(Vector3(0.1, 0.1, 0.1))),\n        cp3.x, cp3.y, np2.get_polygon_count(), path2.size(),\n        str(path2[0].snapped(Vector2(0.1, 0.1))), str(path2[path2.size()-1].snapped(Vector2(0.1, 0.1))),\n        str(detour3_ok), str(detour2_ok)\n    ])\n    if detour3_ok and detour2_ok:\n        print(\"NAV_DETOUR_OK\")\n    for rid in [o3, a3, l3, r3, m3]:\n        NavigationServer3D.free_rid(rid)\n    for rid in [o2, a2, r2, m2]:\n        NavigationServer2D.free_rid(rid)\n    quit(0 if (detour3_ok and detour2_ok) else 1)\n    return true\n"
       },
       "args": [
         "--headless",
-        "--quit",
+        "--fixed-fps",
+        "60",
         "--path",
         "{WORK}",
         "--script",
         "res://run.gd"
       ],
-      "expect_rc": 0
+      "expect_rc": 0,
+      "require_stdout": [
+        "GRIDMAP used=16",
+        "NAV_DETOUR_OK"
+      ]
     },
     {
       "id": "core_io/crypto_multiplayer_inmem",
@@ -4184,7 +4203,7 @@
       "files": {
         "project.godot": "config_version=5\n[application]\nconfig/name=\"render_vulkan/forward_plus_fog_decal_particles_env\"\nrun/main_scene=\"res://main.tscn\"\n[display]\nwindow/size/viewport_width=256\nwindow/size/viewport_height=192\n[rendering]\nrenderer/rendering_method=\"forward_plus\"\nrenderer/rendering_method.mobile=\"forward_plus\"\n",
         "main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Main\" type=\"Node3D\"]\nscript = ExtResource(\"1\")\n",
-        "main.gd": "extends Node3D\nfunc _ready():\n    var cam = Camera3D.new(); cam.position = Vector3(0, 2.2, 5.5)\n    add_child(cam); cam.look_at(Vector3(0, 0.5, 0), Vector3.UP)\n\n    var env = Environment.new()\n    env.background_mode = Environment.BG_SKY\n    var sky = Sky.new(); sky.sky_material = ProceduralSkyMaterial.new()\n    env.sky = sky\n    env.tonemap_mode = Environment.TONE_MAPPER_ACES\n    env.glow_enabled = true\n    env.volumetric_fog_enabled = true\n    env.volumetric_fog_density = 0.04\n    env.volumetric_fog_temporal_reprojection_enabled = false\n    var we = WorldEnvironment.new(); we.environment = env\n    add_child(we)\n\n    var omni = OmniLight3D.new(); omni.position = Vector3(-2, 3, 2); omni.shadow_enabled = true; omni.light_color = Color(1.0, 0.85, 0.7)\n    add_child(omni)\n    var spot = SpotLight3D.new(); spot.position = Vector3(2.5, 3.5, 2.0); spot.shadow_enabled = true; spot.light_color = Color(0.6, 0.8, 1.0)\n    add_child(spot); spot.look_at(Vector3.ZERO, Vector3.UP)\n\n    var flr = MeshInstance3D.new(); var pm = PlaneMesh.new(); pm.size = Vector2(10, 10); flr.mesh = pm\n    add_child(flr)\n    var box = MeshInstance3D.new(); box.mesh = BoxMesh.new(); box.position = Vector3(0, 0.6, 0)\n    var bmat = StandardMaterial3D.new(); bmat.albedo_color = Color(0.8, 0.3, 0.2); bmat.metallic = 0.5; bmat.roughness = 0.3\n    box.material_override = bmat\n    add_child(box)\n\n    # Decal projecting onto floor\n    var dec = Decal.new(); dec.size = Vector3(2.5, 2.0, 2.5); dec.position = Vector3(0, 0.2, 1.5)\n    var dimg = Image.create(16, 16, false, Image.FORMAT_RGBA8); dimg.fill(Color(0.1, 0.9, 0.4, 0.85))\n    dec.texture_albedo = ImageTexture.create_from_image(dimg)\n    add_child(dec)\n\n    # FogVolume\n    var fv = FogVolume.new(); fv.size = Vector3(4, 2, 4); fv.position = Vector3(-1, 1, -1)\n    var fmat = FogMaterial.new(); fmat.density = 0.4; fmat.albedo = Color(0.7, 0.85, 1.0)\n    fv.material = fmat\n    add_child(fv)\n\n    # ReflectionProbe\n    var rp = ReflectionProbe.new(); rp.size = Vector3(8, 6, 8); rp.position = Vector3(0, 2, 0)\n    rp.update_mode = ReflectionProbe.UPDATE_ONCE\n    add_child(rp)\n\n    # GPUParticles3D (fixed seed + fixed fps for deterministic Vulkan rendering)\n    var gp = GPUParticles3D.new(); gp.position = Vector3(1.5, 1.2, 0); gp.amount = 16\n    gp.fixed_fps = 30; gp.use_fixed_seed = true; gp.seed = 12345\n    var pmat = ParticleProcessMaterial.new(); pmat.initial_velocity_min = 1.0; pmat.initial_velocity_max = 1.0\n    gp.process_material = pmat\n    var spm = SphereMesh.new(); spm.radius = 0.12; spm.height = 0.24\n    gp.draw_pass_1 = spm\n    add_child(gp)\n"
+        "main.gd": "extends Node3D\nfunc _ready():\n    var cam = Camera3D.new(); cam.position = Vector3(0, 2.2, 5.5)\n    add_child(cam); cam.look_at(Vector3(0, 0.5, 0), Vector3.UP)\n\n    var env = Environment.new()\n    env.background_mode = Environment.BG_SKY\n    var sky = Sky.new(); sky.sky_material = ProceduralSkyMaterial.new()\n    env.sky = sky\n    env.tonemap_mode = Environment.TONE_MAPPER_ACES\n    env.glow_enabled = true\n    env.volumetric_fog_enabled = true\n    env.volumetric_fog_density = 0.04\n    env.volumetric_fog_temporal_reprojection_enabled = false\n    var we = WorldEnvironment.new(); we.environment = env\n    add_child(we)\n\n    var omni = OmniLight3D.new(); omni.position = Vector3(-2, 3, 2); omni.shadow_enabled = true; omni.light_color = Color(1.0, 0.85, 0.7)\n    add_child(omni)\n    var spot = SpotLight3D.new(); spot.position = Vector3(2.5, 3.5, 2.0); spot.shadow_enabled = true; spot.light_color = Color(0.6, 0.8, 1.0)\n    add_child(spot); spot.look_at(Vector3.ZERO, Vector3.UP)\n\n    var flr = MeshInstance3D.new(); var pm = PlaneMesh.new(); pm.size = Vector2(10, 10); flr.mesh = pm\n    add_child(flr)\n    var box = MeshInstance3D.new(); box.mesh = BoxMesh.new(); box.position = Vector3(0, 0.6, 0)\n    var bmat = StandardMaterial3D.new(); bmat.albedo_color = Color(0.8, 0.3, 0.2); bmat.metallic = 0.5; bmat.roughness = 0.3\n    box.material_override = bmat\n    add_child(box)\n\n    # Decal projecting onto floor\n    var dec = Decal.new(); dec.size = Vector3(2.5, 2.0, 2.5); dec.position = Vector3(0, 0.2, 1.5)\n    var dimg = Image.create(16, 16, false, Image.FORMAT_RGBA8); dimg.fill(Color(0.1, 0.9, 0.4, 0.85))\n    dec.texture_albedo = ImageTexture.create_from_image(dimg)\n    add_child(dec)\n\n    # FogVolume\n    var fv = FogVolume.new(); fv.size = Vector3(4, 2, 4); fv.position = Vector3(-1, 1, -1)\n    var fmat = FogMaterial.new(); fmat.density = 0.4; fmat.albedo = Color(0.7, 0.85, 1.0)\n    fv.material = fmat\n    add_child(fv)\n\n    # ReflectionProbe\n    var rp = ReflectionProbe.new(); rp.size = Vector3(8, 6, 8); rp.position = Vector3(0, 2, 0)\n    rp.update_mode = ReflectionProbe.UPDATE_ONCE\n    add_child(rp)\n\n    # GPUParticles3D (fixed seed + fixed fps for deterministic Vulkan rendering)\n    var gp = GPUParticles3D.new(); gp.position = Vector3(0.8, 1.2, 0.5); gp.amount = 48\n    gp.fixed_fps = 30; gp.preprocess = 0.6; gp.use_fixed_seed = true; gp.seed = 12345\n    var pmat = ParticleProcessMaterial.new()\n    pmat.initial_velocity_min = 2.5; pmat.initial_velocity_max = 3.5; pmat.spread = 55.0\n    gp.process_material = pmat\n    var spm = BoxMesh.new(); spm.size = Vector3(0.45, 0.45, 0.45)\n    var gmat = StandardMaterial3D.new(); gmat.albedo_color = Color(1.0, 0.85, 0.1); gmat.emission_enabled = true; gmat.emission = Color(1.0, 0.7, 0.05)\n    spm.material = gmat\n    gp.draw_pass_1 = spm\n    add_child(gp)\n"
       },
       "args": [
         "--path",
@@ -4578,7 +4597,7 @@
       "files": {
         "project.godot": "config_version=5\n[application]\nconfig/name=\"EdPlugin1\"\n[rendering]\nrenderer/rendering_method=\"gl_compatibility\"\nrenderer/rendering_method.mobile=\"gl_compatibility\"\n[editor_plugins]\nenabled=PackedStringArray(\"res://addons/probe/plugin.cfg\")\n",
         "addons/probe/plugin.cfg": "[plugin]\nname=\"ProbePlugin\"\ndescription=\"Editor API verification\"\nauthor=\"Suite\"\nversion=\"1.0\"\nscript=\"plugin.gd\"\n",
-        "addons/probe/plugin.gd": "@tool\nextends EditorPlugin\n\nvar _ticks := 0\nvar _done := false\n\nfunc _process(_delta: float) -> void:\n    if _done:\n        return\n    _ticks += 1\n    if _ticks < 8:\n        return\n    _done = true\n    _run_checks()\n\nfunc _run_checks() -> void:\n    var out := PackedStringArray()\n    EditorInterface.open_scene_from_path(\"res://rich_scene.tscn\")\n    var root_node = EditorInterface.get_edited_scene_root()\n    out.append(\"ROOT=%s\" % (root_node.name if root_node else \"NULL\"))\n\n    # Inspect every node in the tree to exercise EditorInspector & EditorProperties\n    var sel = EditorInterface.get_selection()\n    var visited := 0\n    var stack: Array = []\n    if root_node != null:\n        stack.append(root_node)\n    while not stack.is_empty():\n        var n = stack.pop_back()\n        visited += 1\n        sel.clear()\n        sel.add_node(n)\n        EditorInterface.edit_node(n)\n        EditorInterface.inspect_object(n)\n        for c in n.get_children():\n            stack.append(c)\n    out.append(\"INSPECTED=%d\" % visited)\n\n    # Switch main workspaces\n    for ws in [\"2D\", \"3D\", \"Script\", \"AssetLib\", \"2D\"]:\n        EditorInterface.set_main_screen_editor(ws)\n    out.append(\"WORKSPACES_OK=true\")\n\n    # Open GDScript in ScriptEditor + Class Help + Shader in ShaderEditor + Theme in ThemeEditor\n    var scr = load(\"res://rich_script.gd\") as Script\n    EditorInterface.edit_script(scr, 4, 0)\n    var se = EditorInterface.get_script_editor()\n    var open_scrs = se.get_open_scripts()\n    se.goto_help(\"class_name:Node\")\n    se.goto_help(\"class_name:CharacterBody3D\")\n    se.goto_help(\"class_name:AnimationPlayer\")\n    se.goto_help(\"class_name:VisualShader\")\n    out.append(\"OPEN_SCRIPTS=%d\" % open_scrs.size())\n\n    var sh = load(\"res://demo.gdshader\")\n    EditorInterface.edit_resource(sh)\n    var th = Theme.new()\n    th.set_color(\"font_color\", \"Label\", Color(0.9, 0.8, 0.2))\n    EditorInterface.edit_resource(th)\n    EditorInterface.select_file(\"res://rich_scene.tscn\")\n    var prevs = EditorInterface.make_mesh_previews([BoxMesh.new(), SphereMesh.new()], 64)\n    out.append(\"RESOURCES_EDITED=2 PREVS=%d\" % prevs.size())\n\n    # EditorUndoRedoManager create/commit/undo/redo\n    var box = root_node.get_node(\"BoxRect\") if root_node else null\n    if box:\n        var ur = get_undo_redo()\n        ur.create_action(\"MoveBox\")\n        ur.add_do_property(box, \"position\", Vector2(77, 88))\n        ur.add_undo_property(box, \"position\", box.position)\n        ur.commit_action()\n        var p_do = box.position\n        var hid = ur.get_object_history_id(box)\n        var hur = ur.get_history_undo_redo(hid)\n        hur.undo()\n        var p_un = box.position\n        hur.redo()\n        var p_re = box.position\n        out.append(\"UNDOREDO do=%s un=%s re=%s\" % [str(p_do), str(p_un), str(p_re)])\n\n    # EditorCommandPalette + EditorSettings + EditorFileSystem\n    var cp = EditorInterface.get_command_palette()\n    cp.add_command(\"ProbeCmd\", \"probe/cmd\", func(): pass)\n    cp.remove_command(\"probe/cmd\")\n    var es = EditorInterface.get_editor_settings()\n    var has_setting = es.has_setting(\"interface/editor/main_font_size\")\n    var efs = EditorInterface.get_resource_filesystem()\n    var fs_dir = efs.get_filesystem()\n    var fcount = fs_dir.get_file_count() if fs_dir else -1\n    EditorInterface.save_scene_as(\"res://rich_scene_saved.tscn\", false)\n    EditorInterface.save_scene()\n    out.append(\"META setting=%s files=%d saved=true\" % [str(has_setting), fcount])\n\n    var f = FileAccess.open(\"res://editor_report.txt\", FileAccess.WRITE)\n    for line in out:\n        f.store_line(line)\n    f.close()\n    EditorInterface.close_scene()\n    get_tree().quit(0)\n",
+        "addons/probe/plugin.gd": "@tool\nextends EditorPlugin\n\nvar _ticks := 0\nvar _done := false\n\nfunc _process(_delta: float) -> void:\n    if _done:\n        return\n    _ticks += 1\n    if _ticks < 8:\n        return\n    _done = true\n    _run_checks()\n\nfunc _run_checks() -> void:\n    var out := PackedStringArray()\n    EditorInterface.open_scene_from_path(\"res://rich_scene.tscn\")\n    var root_node = EditorInterface.get_edited_scene_root()\n    out.append(\"ROOT=%s\" % (root_node.name if root_node else \"NULL\"))\n\n    # Inspect every node in the tree to exercise EditorInspector & EditorProperties\n    var sel = EditorInterface.get_selection()\n    var visited := 0\n    var stack: Array = []\n    if root_node != null:\n        stack.append(root_node)\n    while not stack.is_empty():\n        var n = stack.pop_back()\n        visited += 1\n        sel.clear()\n        sel.add_node(n)\n        EditorInterface.edit_node(n)\n        EditorInterface.inspect_object(n)\n        for c in n.get_children():\n            stack.append(c)\n    out.append(\"INSPECTED=%d\" % visited)\n\n    # Switch main workspaces and record actual observed main_screen_changed emissions\n    var visited_ws := PackedStringArray()\n    var on_ws := func(sname: String) -> void:\n        visited_ws.append(sname)\n    main_screen_changed.connect(on_ws)\n    for ws in [\"2D\", \"3D\", \"Script\", \"Asset Store\", \"2D\"]:\n        EditorInterface.set_main_screen_editor(ws)\n    main_screen_changed.disconnect(on_ws)\n    out.append(\"WORKSPACES_VISITED=%s\" % \",\".join(visited_ws))\n\n    # Open GDScript in ScriptEditor + Class Help + Shader in ShaderEditor + Theme in ThemeEditor\n    var scr = load(\"res://rich_script.gd\") as Script\n    EditorInterface.edit_script(scr, 4, 0)\n    var se = EditorInterface.get_script_editor()\n    var open_scrs = se.get_open_scripts()\n    se.goto_help(\"class_name:Node\")\n    se.goto_help(\"class_name:CharacterBody3D\")\n    se.goto_help(\"class_name:AnimationPlayer\")\n    se.goto_help(\"class_name:VisualShader\")\n    out.append(\"OPEN_SCRIPTS=%d\" % open_scrs.size())\n\n    var sh = load(\"res://demo.gdshader\")\n    EditorInterface.edit_resource(sh)\n    var th = Theme.new()\n    th.set_color(\"font_color\", \"Label\", Color(0.9, 0.8, 0.2))\n    EditorInterface.edit_resource(th)\n    EditorInterface.select_file(\"res://rich_scene.tscn\")\n    var prevs = EditorInterface.make_mesh_previews([BoxMesh.new(), SphereMesh.new()], 64)\n    out.append(\"RESOURCES_EDITED=2 PREVS=%d\" % prevs.size())\n\n    # EditorUndoRedoManager create/commit/undo/redo\n    var box = root_node.get_node(\"BoxRect\") if root_node else null\n    if box:\n        var ur = get_undo_redo()\n        ur.create_action(\"MoveBox\")\n        ur.add_do_property(box, \"position\", Vector2(77, 88))\n        ur.add_undo_property(box, \"position\", box.position)\n        ur.commit_action()\n        var p_do = box.position\n        var hid = ur.get_object_history_id(box)\n        var hur = ur.get_history_undo_redo(hid)\n        hur.undo()\n        var p_un = box.position\n        hur.redo()\n        var p_re = box.position\n        out.append(\"UNDOREDO do=%s un=%s re=%s\" % [str(p_do), str(p_un), str(p_re)])\n\n    # EditorCommandPalette + EditorSettings + EditorFileSystem\n    var cp = EditorInterface.get_command_palette()\n    cp.add_command(\"ProbeCmd\", \"probe/cmd\", func(): pass)\n    cp.remove_command(\"probe/cmd\")\n    var es = EditorInterface.get_editor_settings()\n    var has_setting = es.has_setting(\"interface/editor/main_font_size\")\n    var efs = EditorInterface.get_resource_filesystem()\n    var fs_dir = efs.get_filesystem()\n    var fcount = fs_dir.get_file_count() if fs_dir else -1\n    EditorInterface.save_scene_as(\"res://rich_scene_saved.tscn\", false)\n    EditorInterface.save_scene()\n    out.append(\"META setting=%s files=%d saved=true\" % [str(has_setting), fcount])\n\n    var f = FileAccess.open(\"res://editor_report.txt\", FileAccess.WRITE)\n    for line in out:\n        f.store_line(line)\n    f.close()\n    EditorInterface.close_scene()\n    get_tree().quit(0)\n",
         "rich_script.gd": "extends Node2D\n\n@export var speed: float = 12.5\n@export var tint: Color = Color(0.2, 0.6, 0.9, 1.0)\n@export var label_text: String = \"Hero\"\n\nfunc compute(a: int, b: int) -> int:\n\tvar total := a + b\n\treturn total * 2\n",
         "demo.gdshader": "shader_type spatial;\nuniform vec4 albedo_tint : source_color = vec4(0.8, 0.3, 0.2, 1.0);\nuniform float rough : hint_range(0.0, 1.0) = 0.4;\nvoid fragment() {\n\tALBEDO = albedo_tint.rgb;\n\tROUGHNESS = rough;\n}\n",
         "rich_scene.tscn": "[gd_scene load_steps=6 format=3]\n[ext_resource type=\"Script\" path=\"res://rich_script.gd\" id=\"1\"]\n[ext_resource type=\"Shader\" path=\"res://demo.gdshader\" id=\"2\"]\n[sub_resource type=\"BoxMesh\" id=\"BoxMesh_00001\"]\n[sub_resource type=\"StandardMaterial3D\" id=\"StandardMaterial3D_00001\"]\nalbedo_color = Color(0.75, 0.25, 0.15, 1)\n[sub_resource type=\"ShaderMaterial\" id=\"ShaderMaterial_00001\"]\nshader = ExtResource(\"2\")\n[node name=\"RichRoot\" type=\"Node2D\"]\nscript = ExtResource(\"1\")\n[node name=\"BoxRect\" type=\"ColorRect\" parent=\".\"]\noffset_right = 120.0\noffset_bottom = 80.0\ncolor = Color(0.2, 0.7, 0.4, 1)\n[node name=\"Title\" type=\"Label\" parent=\".\"]\ntext = \"InspectorTest\"\n[node name=\"Rich\" type=\"RichTextLabel\" parent=\".\"]\ntext = \"Hello\"\n[node name=\"Tree\" type=\"Tree\" parent=\".\"]\n[node name=\"Cam2D\" type=\"Camera2D\" parent=\".\"]\n[node name=\"Audio\" type=\"AudioStreamPlayer\" parent=\".\"]\n[node name=\"Anim\" type=\"AnimationPlayer\" parent=\".\"]\n[node name=\"TileLayer\" type=\"TileMapLayer\" parent=\".\"]\n[node name=\"Sub3D\" type=\"Node3D\" parent=\".\"]\n[node name=\"Cube\" type=\"MeshInstance3D\" parent=\"Sub3D\"]\nmesh = SubResource(\"BoxMesh_00001\")\nsurface_material_override/0 = SubResource(\"StandardMaterial3D_00001\")\n[node name=\"ShaderCube\" type=\"MeshInstance3D\" parent=\"Sub3D\"]\nmesh = SubResource(\"BoxMesh_00001\")\nmaterial_override = SubResource(\"ShaderMaterial_00001\")\n[node name=\"Sun\" type=\"DirectionalLight3D\" parent=\"Sub3D\"]\n[node name=\"Cam3D\" type=\"Camera3D\" parent=\"Sub3D\"]\n[node name=\"Env\" type=\"WorldEnvironment\" parent=\"Sub3D\"]\n[node name=\"Body3D\" type=\"RigidBody3D\" parent=\"Sub3D\"]\n[node name=\"Skel\" type=\"Skeleton3D\" parent=\"Sub3D\"]\n[node name=\"Csg\" type=\"CSGBox3D\" parent=\"Sub3D\"]\n[node name=\"Grid\" type=\"GridMap\" parent=\"Sub3D\"]\n[node name=\"Path\" type=\"Path3D\" parent=\"Sub3D\"]\n"
@@ -4623,6 +4642,556 @@
         "45"
       ],
       "expect_rc": 0
+    },
+    {
+      "id": "cli/invalid_resolution",
+      "family": "cli_pack_mutate",
+      "mode": "cli",
+      "args": [
+        "--headless",
+        "--resolution",
+        "invalid",
+        "--quit"
+      ]
+    },
+    {
+      "id": "cli/invalid_position",
+      "family": "cli_pack_mutate",
+      "mode": "cli",
+      "args": [
+        "--headless",
+        "--position",
+        "invalid",
+        "--quit"
+      ]
+    },
+    {
+      "id": "gdscript/warning_promoted_to_error",
+      "family": "gdscript_analyzer",
+      "mode": "headless",
+      "args": [
+        "--headless",
+        "--quit",
+        "--path",
+        "{WORK}",
+        "--script",
+        "res://warn_err.gd"
+      ],
+      "files": {
+        "project.godot": "config_version=5\n[application]\nconfig/name=\"WarnErr\"\n[debug]\ngdscript/warnings/unused_variable=2\ngdscript/warnings/assert_always_true=2\n",
+        "warn_err.gd": "extends SceneTree\nfunc _init():\n    var unused_local := 42\n    assert(true)\n    quit(0)\n"
+      }
+    },
+    {
+      "id": "gdscript/warning_suppressed_with_annotation",
+      "family": "gdscript_analyzer",
+      "mode": "headless",
+      "args": [
+        "--headless",
+        "--quit",
+        "--path",
+        "{WORK}",
+        "--script",
+        "res://warn_ok.gd"
+      ],
+      "files": {
+        "project.godot": "config_version=5\n[application]\nconfig/name=\"WarnOk\"\n[debug]\ngdscript/warnings/unused_variable=2\ngdscript/warnings/assert_always_true=2\n",
+        "warn_ok.gd": "extends SceneTree\nfunc _init():\n    @warning_ignore(\"unused_variable\")\n    var unused_local := 42\n    @warning_ignore(\"assert_always_true\")\n    assert(true)\n    print(\"WARNINGS_SUPPRESSED_OK\")\n    quit(0)\n"
+      }
+    },
+    {
+      "id": "scene/skeleton2d_hierarchy_pose",
+      "family": "scene_tree_anim",
+      "mode": "headless",
+      "args": [
+        "--headless",
+        "--path",
+        "{WORK}",
+        "--script",
+        "res://run.gd"
+      ],
+      "files": {
+        "project.godot": "config_version=5\n[application]\nconfig/name=\"Skel2D\"\n",
+        "run.gd": "extends SceneTree\nvar done := false\nfunc _process(_delta):\n    if done:\n        return true\n    done = true\n    var root2 = Node2D.new(); root2.name = \"Char2D\"\n    var sk = Skeleton2D.new(); sk.name = \"Skel2D\"\n    root2.add_child(sk); sk.owner = root2\n    var b0 = Bone2D.new(); b0.name = \"Hip\"; b0.position = Vector2(10, 20); b0.rest = Transform2D(0.0, Vector2(10, 20))\n    sk.add_child(b0); b0.owner = root2\n    var b1 = Bone2D.new(); b1.name = \"Arm\"; b1.position = Vector2(30, 0); b1.rest = Transform2D(0.0, Vector2(30, 0))\n    b0.add_child(b1); b1.owner = root2\n    var b2 = Bone2D.new(); b2.name = \"Hand\"; b2.position = Vector2(20, 0); b2.rest = Transform2D(0.0, Vector2(20, 0))\n    b1.add_child(b2); b2.owner = root2\n    root.add_child(root2)\n    print(\"rest:\", b0.global_position.snapped(Vector2(0.01, 0.01)), b1.global_position.snapped(Vector2(0.01, 0.01)), b2.global_position.snapped(Vector2(0.01, 0.01)), \"bones:\", sk.get_bone_count())\n    b0.rotation = PI / 4.0\n    b1.rotation = PI / 4.0\n    print(\"posed:\", b1.global_position.snapped(Vector2(0.01, 0.01)), b2.global_position.snapped(Vector2(0.01, 0.01)), \"rot:\", snappedf(b2.global_rotation, 0.001))\n    var ps = PackedScene.new()\n    ps.pack(root2)\n    ResourceSaver.save(ps, \"res://skel2d.tscn\")\n    var ps2 = ResourceLoader.load(\"res://skel2d.tscn\", \"\", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene\n    var inst = ps2.instantiate()\n    root.add_child(inst)\n    var h2 = inst.get_node(\"Skel2D/Hip/Arm/Hand\") as Bone2D\n    print(\"reloaded:\", h2.global_position.snapped(Vector2(0.01, 0.01)), \"rot:\", snappedf(h2.global_rotation, 0.001))\n    quit(0)\n    return true\n"
+      }
+    },
+    {
+      "id": "physics_2d/animatable_body_and_layer_masks",
+      "family": "physics_2d",
+      "mode": "headless",
+      "args": [
+        "--headless",
+        "--fixed-fps",
+        "60",
+        "--path",
+        "{WORK}",
+        "--script",
+        "res://run.gd"
+      ],
+      "files": {
+        "project.godot": "config_version=5\n[application]\nconfig/name=\"Phys2DAnimMask\"\n[physics]\ncommon/physics_ticks_per_second=60\n",
+        "run.gd": "extends SceneTree\nvar tick := 0\nvar plat: AnimatableBody2D\nvar rider: RigidBody2D\nvar wall_a: StaticBody2D\nvar wall_b: StaticBody2D\nvar world_root: Node2D\n\nfunc _initialize():\n    world_root = Node2D.new()\n    root.add_child(world_root)\n\n    # Moving AnimatableBody2D platform carrying a RigidBody2D box\n    plat = AnimatableBody2D.new()\n    plat.sync_to_physics = true\n    plat.position = Vector2(0, 100)\n    plat.collision_layer = 1\n    var pcs = CollisionShape2D.new()\n    var prect = RectangleShape2D.new(); prect.size = Vector2(200, 20)\n    pcs.shape = prect; plat.add_child(pcs)\n    world_root.add_child(plat)\n\n    rider = RigidBody2D.new()\n    rider.position = Vector2(0, 80)\n    rider.collision_layer = 1; rider.collision_mask = 1\n    var rcs = CollisionShape2D.new()\n    var rrect = RectangleShape2D.new(); rrect.size = Vector2(20, 20)\n    rcs.shape = rrect; rider.add_child(rcs)\n    world_root.add_child(rider)\n\n    # Two walls on distinct collision layers (bit 2 = 2, bit 3 = 4) for mask filtering\n    wall_a = StaticBody2D.new(); wall_a.name = \"WallL2\"; wall_a.position = Vector2(100, -100)\n    wall_a.collision_layer = 2; wall_a.collision_mask = 0\n    var wcs1 = CollisionShape2D.new(); var wr1 = RectangleShape2D.new(); wr1.size = Vector2(20, 80); wcs1.shape = wr1\n    wall_a.add_child(wcs1); world_root.add_child(wall_a)\n\n    wall_b = StaticBody2D.new(); wall_b.name = \"WallL4\"; wall_b.position = Vector2(200, -100)\n    wall_b.collision_layer = 4; wall_b.collision_mask = 0\n    var wcs2 = CollisionShape2D.new(); var wr2 = RectangleShape2D.new(); wr2.size = Vector2(20, 80); wcs2.shape = wr2\n    wall_b.add_child(wcs2); world_root.add_child(wall_b)\n\nfunc _physics_process(delta):\n    tick += 1\n    if tick >= 5 and tick <= 35:\n        plat.position.x += 120.0 * delta\n    if tick == 10:\n        var ds = world_root.get_world_2d().direct_space_state\n        var q2 = PhysicsRayQueryParameters2D.create(Vector2(0, -100), Vector2(300, -100), 2)\n        var q4 = PhysicsRayQueryParameters2D.create(Vector2(0, -100), Vector2(300, -100), 4)\n        var q8 = PhysicsRayQueryParameters2D.create(Vector2(0, -100), Vector2(300, -100), 8)\n        var h2 = ds.intersect_ray(q2)\n        var h4 = ds.intersect_ray(q4)\n        var h8 = ds.intersect_ray(q8)\n        print(\"MASK2D m2=%s m4=%s m8=%s\" % [\n            h2[\"collider\"].name if not h2.is_empty() else \"NONE\",\n            h4[\"collider\"].name if not h4.is_empty() else \"NONE\",\n            h8[\"collider\"].name if not h8.is_empty() else \"NONE\",\n        ])\n    if tick == 40:\n        print(\"ANIM2D plat_x=%.2f rider_pos=%s\" % [plat.position.x, str(rider.position.snapped(Vector2(0.1, 0.1)))])\n        quit(0)\n        return true\n    return false\n"
+      }
+    },
+    {
+      "id": "physics_3d/animatable_body_and_layer_masks_godot",
+      "family": "physics_3d",
+      "mode": "headless",
+      "args": [
+        "--headless",
+        "--fixed-fps",
+        "60",
+        "--path",
+        "{WORK}",
+        "--script",
+        "res://run.gd"
+      ],
+      "files": {
+        "project.godot": "config_version=5\n[application]\nconfig/name=\"Phys3DAnimMaskGodot\"\n[physics]\ncommon/physics_ticks_per_second=60\n3d/physics_engine=\"GodotPhysics3D\"\n",
+        "run.gd": "extends SceneTree\nvar tick := 0\nvar plat: AnimatableBody3D\nvar rider: RigidBody3D\nvar world_root: Node3D\n\nfunc _initialize():\n    world_root = Node3D.new()\n    root.add_child(world_root)\n\n    plat = AnimatableBody3D.new()\n    plat.sync_to_physics = true\n    plat.position = Vector3(0, 0, 0)\n    plat.collision_layer = 1\n    var pcs = CollisionShape3D.new()\n    var pbox = BoxShape3D.new(); pbox.size = Vector3(6, 0.5, 6)\n    pcs.shape = pbox; plat.add_child(pcs)\n    world_root.add_child(plat)\n\n    rider = RigidBody3D.new()\n    rider.position = Vector3(0, 0.76, 0)\n    rider.collision_layer = 1; rider.collision_mask = 1\n    var rcs = CollisionShape3D.new()\n    var rbox = BoxShape3D.new(); rbox.size = Vector3(1, 1, 1)\n    rcs.shape = rbox; rider.add_child(rcs)\n    world_root.add_child(rider)\n\n    var wa = StaticBody3D.new(); wa.name = \"Wall3L2\"; wa.position = Vector3(5, 5, 0); wa.collision_layer = 2; wa.collision_mask = 0\n    var wcs1 = CollisionShape3D.new(); var wb1 = BoxShape3D.new(); wb1.size = Vector3(1, 4, 4); wcs1.shape = wb1\n    wa.add_child(wcs1); world_root.add_child(wa)\n\n    var wb = StaticBody3D.new(); wb.name = \"Wall3L4\"; wb.position = Vector3(10, 5, 0); wb.collision_layer = 4; wb.collision_mask = 0\n    var wcs2 = CollisionShape3D.new(); var wb2 = BoxShape3D.new(); wb2.size = Vector3(1, 4, 4); wcs2.shape = wb2\n    wb.add_child(wcs2); world_root.add_child(wb)\n\nfunc _physics_process(delta):\n    tick += 1\n    if tick >= 5 and tick <= 35:\n        plat.position.x += 4.0 * delta\n    if tick == 10:\n        var ds = world_root.get_world_3d().direct_space_state\n        var q2 = PhysicsRayQueryParameters3D.create(Vector3(0, 5, 0), Vector3(15, 5, 0), 2)\n        var q4 = PhysicsRayQueryParameters3D.create(Vector3(0, 5, 0), Vector3(15, 5, 0), 4)\n        var q8 = PhysicsRayQueryParameters3D.create(Vector3(0, 5, 0), Vector3(15, 5, 0), 8)\n        var h2 = ds.intersect_ray(q2)\n        var h4 = ds.intersect_ray(q4)\n        var h8 = ds.intersect_ray(q8)\n        print(\"MASK3D m2=%s m4=%s m8=%s\" % [\n            h2[\"collider\"].name if not h2.is_empty() else \"NONE\",\n            h4[\"collider\"].name if not h4.is_empty() else \"NONE\",\n            h8[\"collider\"].name if not h8.is_empty() else \"NONE\",\n        ])\n    if tick == 40:\n        print(\"ANIM3D plat_x=%.2f rider_pos=%s\" % [plat.position.x, str(rider.position.snapped(Vector3(0.05, 0.05, 0.05)))])\n        quit(0)\n        return true\n    return false\n"
+      }
+    },
+    {
+      "id": "physics_3d/animatable_body_and_layer_masks_jolt",
+      "family": "physics_3d",
+      "mode": "headless",
+      "args": [
+        "--headless",
+        "--fixed-fps",
+        "60",
+        "--path",
+        "{WORK}",
+        "--script",
+        "res://run.gd"
+      ],
+      "files": {
+        "project.godot": "config_version=5\n[application]\nconfig/name=\"Phys3DAnimMaskJolt\"\n[physics]\ncommon/physics_ticks_per_second=60\n3d/physics_engine=\"Jolt Physics\"\n",
+        "run.gd": "extends SceneTree\nvar tick := 0\nvar plat: AnimatableBody3D\nvar rider: RigidBody3D\nvar world_root: Node3D\n\nfunc _initialize():\n    world_root = Node3D.new()\n    root.add_child(world_root)\n\n    plat = AnimatableBody3D.new()\n    plat.sync_to_physics = true\n    plat.position = Vector3(0, 0, 0)\n    plat.collision_layer = 1\n    var pcs = CollisionShape3D.new()\n    var pbox = BoxShape3D.new(); pbox.size = Vector3(6, 0.5, 6)\n    pcs.shape = pbox; plat.add_child(pcs)\n    world_root.add_child(plat)\n\n    rider = RigidBody3D.new()\n    rider.position = Vector3(0, 0.76, 0)\n    rider.collision_layer = 1; rider.collision_mask = 1\n    var rcs = CollisionShape3D.new()\n    var rbox = BoxShape3D.new(); rbox.size = Vector3(1, 1, 1)\n    rcs.shape = rbox; rider.add_child(rcs)\n    world_root.add_child(rider)\n\n    var wa = StaticBody3D.new(); wa.name = \"Wall3L2\"; wa.position = Vector3(5, 5, 0); wa.collision_layer = 2; wa.collision_mask = 0\n    var wcs1 = CollisionShape3D.new(); var wb1 = BoxShape3D.new(); wb1.size = Vector3(1, 4, 4); wcs1.shape = wb1\n    wa.add_child(wcs1); world_root.add_child(wa)\n\n    var wb = StaticBody3D.new(); wb.name = \"Wall3L4\"; wb.position = Vector3(10, 5, 0); wb.collision_layer = 4; wb.collision_mask = 0\n    var wcs2 = CollisionShape3D.new(); var wb2 = BoxShape3D.new(); wb2.size = Vector3(1, 4, 4); wcs2.shape = wb2\n    wb.add_child(wcs2); world_root.add_child(wb)\n\nfunc _physics_process(delta):\n    tick += 1\n    if tick >= 5 and tick <= 35:\n        plat.position.x += 4.0 * delta\n    if tick == 10:\n        var ds = world_root.get_world_3d().direct_space_state\n        var q2 = PhysicsRayQueryParameters3D.create(Vector3(0, 5, 0), Vector3(15, 5, 0), 2)\n        var q4 = PhysicsRayQueryParameters3D.create(Vector3(0, 5, 0), Vector3(15, 5, 0), 4)\n        var q8 = PhysicsRayQueryParameters3D.create(Vector3(0, 5, 0), Vector3(15, 5, 0), 8)\n        var h2 = ds.intersect_ray(q2)\n        var h4 = ds.intersect_ray(q4)\n        var h8 = ds.intersect_ray(q8)\n        print(\"MASK3D m2=%s m4=%s m8=%s\" % [\n            h2[\"collider\"].name if not h2.is_empty() else \"NONE\",\n            h4[\"collider\"].name if not h4.is_empty() else \"NONE\",\n            h8[\"collider\"].name if not h8.is_empty() else \"NONE\",\n        ])\n    if tick == 40:\n        print(\"ANIM3D plat_x=%.2f rider_pos=%s\" % [plat.position.x, str(rider.position.snapped(Vector3(0.05, 0.05, 0.05)))])\n        quit(0)\n        return true\n    return false\n"
+      }
+    },
+    {
+      "id": "audio_dsp/positional_2d_panning_attenuation",
+      "family": "audio_dsp",
+      "mode": "movie_gl",
+      "args": [
+        "--path",
+        "{WORK}",
+        "--rendering-driver",
+        "opengl3",
+        "--write-movie",
+        "{WORK}/frame.png",
+        "--fixed-fps",
+        "30",
+        "--quit-after",
+        "18"
+      ],
+      "require_stdout": [
+        "AUDIO_2D_POS_OK"
+      ],
+      "files": {
+        "project.godot": "config_version=5\n[application]\nconfig/name=\"audio_dsp/positional_2d_panning_attenuation\"\nrun/main_scene=\"res://main.tscn\"\n[display]\nwindow/size/viewport_width=640\nwindow/size/viewport_height=360\n[rendering]\nrenderer/rendering_method=\"gl_compatibility\"\nrenderer/rendering_method.mobile=\"gl_compatibility\"\n",
+        "main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Main\" type=\"Node2D\"]\nscript = ExtResource(\"1\")\n",
+        "main.gd": "extends Node2D\nvar p2: AudioStreamPlayer2D\nvar frame := 0\n\nfunc _ready():\n    var cam = Camera2D.new()\n    cam.position = Vector2(320, 180)\n    add_child(cam)\n    var lis = AudioListener2D.new()\n    lis.position = Vector2(320, 180)\n    add_child(lis)\n    lis.make_current()\n\n    var wav = AudioStreamWAV.new()\n    wav.format = AudioStreamWAV.FORMAT_16_BITS\n    wav.mix_rate = 22050\n    wav.stereo = false\n    wav.loop_mode = AudioStreamWAV.LOOP_FORWARD\n    wav.loop_begin = 0\n    wav.loop_end = 2205\n    var buf = PackedByteArray()\n    buf.resize(2205 * 2)\n    for i in range(2205):\n        var s = int(round(sin(i * TAU * 440.0 / 22050.0) * 14000.0))\n        buf.encode_s16(i * 2, s)\n    wav.data = buf\n\n    p2 = AudioStreamPlayer2D.new()\n    p2.stream = wav\n    p2.max_distance = 1200.0\n    p2.attenuation = 1.5\n    p2.panning_strength = 2.0\n    p2.position = Vector2(40, 180)  # Strong left of listener (320,180)\n    add_child(p2)\n    p2.play()\n    print(\"AUDIO_2D_POS_OK\")\n\nfunc _process(_delta):\n    frame += 1\n    if frame == 6:\n        p2.position = Vector2(600, 180)  # Strong right of listener\n    elif frame == 12:\n        p2.position = Vector2(1400, 180)  # Far attenuated\n"
+      }
+    },
+    {
+      "id": "scene/runtime_scene_replacement",
+      "family": "scene_tree_anim",
+      "mode": "headless",
+      "files": {
+        "project.godot": "config_version=5\n[application]\nconfig/name=\"SceneReplace\"\nrun/main_scene=\"res://menu.tscn\"\n[autoload]\nTracker=\"*res://tracker.gd\"\n",
+        "tracker.gd": "extends Node\nvar events: Array[String] = []\nvar level2_loads := 0\nfunc record(ev: String) -> void:\n    events.append(ev)\n    print(\"EV:\" + ev)\n",
+        "temp_child.gd": "extends Label\nfunc _exit_tree() -> void:\n    Tracker.record(\"temp:exit\")\n",
+        "menu.gd": "extends Node2D\nfunc _enter_tree() -> void:\n    Tracker.record(\"menu:enter\")\nfunc _ready() -> void:\n    Tracker.record(\"menu:ready\")\n    var tmp = get_node_or_null(\"TempBanner\")\n    if tmp != null:\n        tmp.queue_free()\n    Tracker.record(\"menu:temp_before_deferred=\" + str(get_node_or_null(\"TempBanner\") != null))\n    call_deferred(\"_after_free\")\nfunc _after_free() -> void:\n    Tracker.record(\"menu:deferred_ran\")\n    get_tree().create_timer(0.05).timeout.connect(_do_switch)\nfunc _do_switch() -> void:\n    Tracker.record(\"menu:temp_after_timer=\" + str(get_node_or_null(\"TempBanner\") != null))\n    var tree := get_tree()\n    var ps: PackedScene = load(\"res://level2.tscn\")\n    var err := tree.change_scene_to_packed(ps)\n    Tracker.record(\"switch_err=\" + str(err) + \" cur_after_call=\" + str(tree.current_scene != null))\nfunc _exit_tree() -> void:\n    Tracker.record(\"menu:exit\")\n",
+        "menu.tscn": "[gd_scene load_steps=3 format=3]\n\n[ext_resource type=\"Script\" path=\"res://menu.gd\" id=\"1\"]\n[ext_resource type=\"Script\" path=\"res://temp_child.gd\" id=\"2\"]\n\n[node name=\"Menu\" type=\"Node2D\"]\nscript = ExtResource(\"1\")\n\n[node name=\"TempBanner\" type=\"Label\" parent=\".\"]\nscript = ExtResource(\"2\")\ntext = \"OldBanner\"\n",
+        "level2.gd": "extends Node2D\nfunc _enter_tree() -> void:\n    Tracker.level2_loads += 1\n    Tracker.record(\"level2:enter#\" + str(Tracker.level2_loads))\nfunc _ready() -> void:\n    var cur = get_tree().current_scene\n    var cur_name = str(cur.name) if cur != null else \"null\"\n    var old_absent = (get_tree().root.get_node_or_null(\"Menu\") == null)\n    Tracker.record(\"level2:ready#\" + str(Tracker.level2_loads) + \" active=\" + cur_name + \" old_absent=\" + str(old_absent))\n    if Tracker.level2_loads == 1:\n        get_tree().create_timer(0.05).timeout.connect(_do_reload)\n    else:\n        print(\"TRACE=\" + \",\".join(Tracker.events))\n        print(\"SCENE_REPLACE_OK\")\n        get_tree().quit(0)\nfunc _do_reload() -> void:\n    var tree := get_tree()\n    var rerr := tree.reload_current_scene()\n    Tracker.record(\"reload_err=\" + str(rerr))\nfunc _exit_tree() -> void:\n    Tracker.record(\"level2:exit#\" + str(Tracker.level2_loads))\n",
+        "level2.tscn": "[gd_scene load_steps=2 format=3]\n\n[ext_resource type=\"Script\" path=\"res://level2.gd\" id=\"1\"]\n\n[node name=\"Level2\" type=\"Node2D\"]\nscript = ExtResource(\"1\")\n"
+      },
+      "args": [
+        "--headless",
+        "--fixed-fps",
+        "60",
+        "--path",
+        "{WORK}"
+      ],
+      "expect_rc": 0,
+      "require_stdout": [
+        "EV:menu:enter",
+        "EV:menu:ready",
+        "EV:temp:exit",
+        "EV:menu:temp_after_timer=false",
+        "EV:menu:exit",
+        "EV:level2:ready#1 active=Level2 old_absent=true",
+        "EV:level2:exit#1",
+        "EV:level2:ready#2 active=Level2 old_absent=true",
+        "SCENE_REPLACE_OK"
+      ]
+    },
+    {
+      "id": "render_vulkan/live_window_forward_plus",
+      "family": "render_vulkan",
+      "mode": "game_x11",
+      "timeout_s": 120.0,
+      "expect_rc": 0,
+      "require_stdout": [
+        "RENDER_METHOD=forward_plus",
+        "VULKAN_STATE_1_READY",
+        "VULKAN_STATE_2_READY",
+        "VULKAN_LIVE_OK"
+      ],
+      "require_distinct_captures": [
+        "x11://live_state1.png",
+        "x11://live_state2.png"
+      ],
+      "x11_actions": [
+        "wait_file .vk_s1.ready",
+        "sleep 0.35",
+        "capture live_state1.png",
+        "key n",
+        "wait_file .vk_s2.ready",
+        "sleep 0.35",
+        "capture live_state2.png",
+        "key q"
+      ],
+      "files": {
+        "project.godot": "config_version=5\n[application]\nconfig/name=\"render_vulkan/live_window_forward_plus\"\nrun/main_scene=\"res://main.tscn\"\n[display]\nwindow/size/viewport_width=320\nwindow/size/viewport_height=240\n[rendering]\nrenderer/rendering_method=\"forward_plus\"\nrenderer/rendering_method.mobile=\"forward_plus\"\n",
+        "main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Main\" type=\"Node3D\"]\nscript = ExtResource(\"1\")\n",
+        "main.gd": "extends Node3D\nvar pivot: Node3D\nvar sphere: MeshInstance3D\nvar state := 0\nvar frames := 0\nvar elapsed := 0.0\n\nfunc _touch(p: String) -> void:\n    var f = FileAccess.open(p, FileAccess.WRITE)\n    if f != null:\n        f.store_string(\"1\")\n        f.close()\n\nfunc _ready():\n    print(\"RENDER_METHOD=\" + RenderingServer.get_current_rendering_method())\n    var env = Environment.new()\n    env.background_mode = Environment.BG_COLOR\n    env.background_color = Color(0.10, 0.14, 0.22)\n    env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR\n    env.ambient_light_color = Color(0.25, 0.28, 0.35)\n    var we = WorldEnvironment.new()\n    we.environment = env\n    add_child(we)\n\n    var cam = Camera3D.new()\n    cam.position = Vector3(0, 1.8, 4.4)\n    add_child(cam)\n    cam.look_at(Vector3.ZERO, Vector3.UP)\n\n    var sun = DirectionalLight3D.new()\n    sun.rotation_degrees = Vector3(-42, 32, 0)\n    sun.shadow_enabled = true\n    add_child(sun)\n\n    var fl = MeshInstance3D.new()\n    var pm = PlaneMesh.new(); pm.size = Vector2(10, 10)\n    var fmat = StandardMaterial3D.new(); fmat.albedo_color = Color(0.28, 0.48, 0.68); fmat.roughness = 0.6\n    pm.material = fmat; fl.mesh = pm\n    add_child(fl)\n\n    pivot = Node3D.new()\n    add_child(pivot)\n    var box = MeshInstance3D.new()\n    var bm = BoxMesh.new(); bm.size = Vector3(1.4, 1.4, 1.4)\n    var bmat = StandardMaterial3D.new(); bmat.albedo_color = Color(0.92, 0.32, 0.14); bmat.roughness = 0.3\n    bm.material = bmat; box.mesh = bm; box.position = Vector3(-0.9, 0.7, 0)\n    pivot.add_child(box)\n\n    sphere = MeshInstance3D.new()\n    var sm = SphereMesh.new(); sm.radius = 0.65; sm.height = 1.3\n    var smat = StandardMaterial3D.new(); smat.albedo_color = Color(0.18, 0.86, 0.36); smat.metallic = 0.4; smat.roughness = 0.25\n    sm.material = smat; sphere.mesh = sm; sphere.position = Vector3(1.1, 0.65, 0.3)\n    add_child(sphere)\n\nfunc _input(event):\n    if event is InputEventKey and event.pressed and not event.echo:\n        if event.keycode == KEY_N and state == 1:\n            pivot.rotation_degrees = Vector3(0, 48, 0)\n            pivot.position = Vector3(1.3, 0.3, 0.4)\n            sphere.position = Vector3(-1.1, 1.1, 0.6)\n            state = 2\n            frames = 0\n        elif event.keycode == KEY_Q and state >= 3:\n            DirAccess.remove_absolute(ProjectSettings.globalize_path(\"res://.vk_s1.ready\"))\n            DirAccess.remove_absolute(ProjectSettings.globalize_path(\"res://.vk_s2.ready\"))\n            print(\"VULKAN_LIVE_OK\")\n            get_tree().quit(0)\n\nfunc _process(delta):\n    elapsed += delta\n    frames += 1\n    if state == 0 and frames >= 4:\n        state = 1\n        print(\"VULKAN_STATE_1_READY\")\n        _touch(\"res://.vk_s1.ready\")\n    elif state == 2 and frames >= 4:\n        state = 3\n        print(\"VULKAN_STATE_2_READY\")\n        _touch(\"res://.vk_s2.ready\")\n    elif elapsed > 45.0:\n        get_tree().quit(2)\n"
+      },
+      "args": [
+        "--rendering-driver",
+        "vulkan",
+        "--rendering-method",
+        "forward_plus",
+        "--path",
+        "{WORK}"
+      ]
+    },
+    {
+      "id": "render_vulkan/live_window_mobile",
+      "family": "render_vulkan",
+      "mode": "game_x11",
+      "timeout_s": 120.0,
+      "expect_rc": 0,
+      "require_stdout": [
+        "RENDER_METHOD=mobile",
+        "VULKAN_STATE_1_READY",
+        "VULKAN_STATE_2_READY",
+        "VULKAN_LIVE_OK"
+      ],
+      "require_distinct_captures": [
+        "x11://live_state1.png",
+        "x11://live_state2.png"
+      ],
+      "x11_actions": [
+        "wait_file .vk_s1.ready",
+        "sleep 0.35",
+        "capture live_state1.png",
+        "key n",
+        "wait_file .vk_s2.ready",
+        "sleep 0.35",
+        "capture live_state2.png",
+        "key q"
+      ],
+      "files": {
+        "project.godot": "config_version=5\n[application]\nconfig/name=\"render_vulkan/live_window_mobile\"\nrun/main_scene=\"res://main.tscn\"\n[display]\nwindow/size/viewport_width=320\nwindow/size/viewport_height=240\n[rendering]\nrenderer/rendering_method=\"mobile\"\nrenderer/rendering_method.mobile=\"mobile\"\n",
+        "main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Main\" type=\"Node3D\"]\nscript = ExtResource(\"1\")\n",
+        "main.gd": "extends Node3D\nvar pivot: Node3D\nvar sphere: MeshInstance3D\nvar state := 0\nvar frames := 0\nvar elapsed := 0.0\n\nfunc _touch(p: String) -> void:\n    var f = FileAccess.open(p, FileAccess.WRITE)\n    if f != null:\n        f.store_string(\"1\")\n        f.close()\n\nfunc _ready():\n    print(\"RENDER_METHOD=\" + RenderingServer.get_current_rendering_method())\n    var env = Environment.new()\n    env.background_mode = Environment.BG_COLOR\n    env.background_color = Color(0.10, 0.14, 0.22)\n    env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR\n    env.ambient_light_color = Color(0.25, 0.28, 0.35)\n    var we = WorldEnvironment.new()\n    we.environment = env\n    add_child(we)\n\n    var cam = Camera3D.new()\n    cam.position = Vector3(0, 1.8, 4.4)\n    add_child(cam)\n    cam.look_at(Vector3.ZERO, Vector3.UP)\n\n    var sun = DirectionalLight3D.new()\n    sun.rotation_degrees = Vector3(-42, 32, 0)\n    sun.shadow_enabled = true\n    add_child(sun)\n\n    var fl = MeshInstance3D.new()\n    var pm = PlaneMesh.new(); pm.size = Vector2(10, 10)\n    var fmat = StandardMaterial3D.new(); fmat.albedo_color = Color(0.28, 0.48, 0.68); fmat.roughness = 0.6\n    pm.material = fmat; fl.mesh = pm\n    add_child(fl)\n\n    pivot = Node3D.new()\n    add_child(pivot)\n    var box = MeshInstance3D.new()\n    var bm = BoxMesh.new(); bm.size = Vector3(1.4, 1.4, 1.4)\n    var bmat = StandardMaterial3D.new(); bmat.albedo_color = Color(0.92, 0.32, 0.14); bmat.roughness = 0.3\n    bm.material = bmat; box.mesh = bm; box.position = Vector3(-0.9, 0.7, 0)\n    pivot.add_child(box)\n\n    sphere = MeshInstance3D.new()\n    var sm = SphereMesh.new(); sm.radius = 0.65; sm.height = 1.3\n    var smat = StandardMaterial3D.new(); smat.albedo_color = Color(0.18, 0.86, 0.36); smat.metallic = 0.4; smat.roughness = 0.25\n    sm.material = smat; sphere.mesh = sm; sphere.position = Vector3(1.1, 0.65, 0.3)\n    add_child(sphere)\n\nfunc _input(event):\n    if event is InputEventKey and event.pressed and not event.echo:\n        if event.keycode == KEY_N and state == 1:\n            pivot.rotation_degrees = Vector3(0, 48, 0)\n            pivot.position = Vector3(1.3, 0.3, 0.4)\n            sphere.position = Vector3(-1.1, 1.1, 0.6)\n            state = 2\n            frames = 0\n        elif event.keycode == KEY_Q and state >= 3:\n            DirAccess.remove_absolute(ProjectSettings.globalize_path(\"res://.vk_s1.ready\"))\n            DirAccess.remove_absolute(ProjectSettings.globalize_path(\"res://.vk_s2.ready\"))\n            print(\"VULKAN_LIVE_OK\")\n            get_tree().quit(0)\n\nfunc _process(delta):\n    elapsed += delta\n    frames += 1\n    if state == 0 and frames >= 4:\n        state = 1\n        print(\"VULKAN_STATE_1_READY\")\n        _touch(\"res://.vk_s1.ready\")\n    elif state == 2 and frames >= 4:\n        state = 3\n        print(\"VULKAN_STATE_2_READY\")\n        _touch(\"res://.vk_s2.ready\")\n    elif elapsed > 45.0:\n        get_tree().quit(2)\n"
+      },
+      "args": [
+        "--rendering-driver",
+        "vulkan",
+        "--rendering-method",
+        "mobile",
+        "--path",
+        "{WORK}"
+      ]
+    },
+    {
+      "id": "render_3d/live_window_opengl3",
+      "family": "render_3d",
+      "mode": "game_x11",
+      "timeout_s": 120.0,
+      "expect_rc": 0,
+      "require_stdout": [
+        "RENDER_METHOD=gl_compatibility",
+        "GL3_STATE_1_READY",
+        "GL3_STATE_2_READY",
+        "GL3_LIVE_OK"
+      ],
+      "require_distinct_captures": [
+        "x11://live_state1.png",
+        "x11://live_state2.png"
+      ],
+      "x11_actions": [
+        "wait_file .gl3_s1.ready",
+        "sleep 0.35",
+        "capture live_state1.png",
+        "key n",
+        "wait_file .gl3_s2.ready",
+        "sleep 0.35",
+        "capture live_state2.png",
+        "key q"
+      ],
+      "files": {
+        "project.godot": "config_version=5\n[application]\nconfig/name=\"render_3d/live_window_opengl3\"\nrun/main_scene=\"res://main.tscn\"\n[display]\nwindow/size/viewport_width=320\nwindow/size/viewport_height=240\n[rendering]\nrenderer/rendering_method=\"gl_compatibility\"\nrenderer/rendering_method.mobile=\"gl_compatibility\"\n",
+        "main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Main\" type=\"Node3D\"]\nscript = ExtResource(\"1\")\n",
+        "main.gd": "extends Node3D\nvar pivot: Node3D\nvar sphere: MeshInstance3D\nvar state := 0\nvar frames := 0\nvar elapsed := 0.0\n\nfunc _touch(p: String) -> void:\n    var f = FileAccess.open(p, FileAccess.WRITE)\n    if f != null:\n        f.store_string(\"1\")\n        f.close()\n\nfunc _ready():\n    print(\"RENDER_METHOD=\" + RenderingServer.get_current_rendering_method())\n    var env = Environment.new()\n    env.background_mode = Environment.BG_COLOR\n    env.background_color = Color(0.10, 0.14, 0.22)\n    env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR\n    env.ambient_light_color = Color(0.25, 0.28, 0.35)\n    var we = WorldEnvironment.new()\n    we.environment = env\n    add_child(we)\n\n    var cam = Camera3D.new()\n    cam.position = Vector3(0, 1.8, 4.4)\n    add_child(cam)\n    cam.look_at(Vector3.ZERO, Vector3.UP)\n\n    var sun = DirectionalLight3D.new()\n    sun.rotation_degrees = Vector3(-42, 32, 0)\n    sun.shadow_enabled = true\n    add_child(sun)\n\n    var fl = MeshInstance3D.new()\n    var pm = PlaneMesh.new(); pm.size = Vector2(10, 10)\n    var fmat = StandardMaterial3D.new(); fmat.albedo_color = Color(0.28, 0.48, 0.68); fmat.roughness = 0.6\n    pm.material = fmat; fl.mesh = pm\n    add_child(fl)\n\n    pivot = Node3D.new()\n    add_child(pivot)\n    var box = MeshInstance3D.new()\n    var bm = BoxMesh.new(); bm.size = Vector3(1.4, 1.4, 1.4)\n    var bmat = StandardMaterial3D.new(); bmat.albedo_color = Color(0.92, 0.32, 0.14); bmat.roughness = 0.3\n    bm.material = bmat; box.mesh = bm; box.position = Vector3(-0.9, 0.7, 0)\n    pivot.add_child(box)\n\n    sphere = MeshInstance3D.new()\n    var sm = SphereMesh.new(); sm.radius = 0.65; sm.height = 1.3\n    var smat = StandardMaterial3D.new(); smat.albedo_color = Color(0.18, 0.86, 0.36); smat.metallic = 0.4; smat.roughness = 0.25\n    sm.material = smat; sphere.mesh = sm; sphere.position = Vector3(1.1, 0.65, 0.3)\n    add_child(sphere)\n\nfunc _input(event):\n    if event is InputEventKey and event.pressed and not event.echo:\n        if event.keycode == KEY_N and state == 1:\n            pivot.rotation_degrees = Vector3(0, 48, 0)\n            pivot.position = Vector3(1.3, 0.3, 0.4)\n            sphere.position = Vector3(-1.1, 1.1, 0.6)\n            state = 2\n            frames = 0\n        elif event.keycode == KEY_Q and state >= 3:\n            DirAccess.remove_absolute(ProjectSettings.globalize_path(\"res://.gl3_s1.ready\"))\n            DirAccess.remove_absolute(ProjectSettings.globalize_path(\"res://.gl3_s2.ready\"))\n            print(\"GL3_LIVE_OK\")\n            get_tree().quit(0)\n\nfunc _process(delta):\n    elapsed += delta\n    frames += 1\n    if state == 0 and frames >= 4:\n        state = 1\n        print(\"GL3_STATE_1_READY\")\n        _touch(\"res://.gl3_s1.ready\")\n    elif state == 2 and frames >= 4:\n        state = 3\n        print(\"GL3_STATE_2_READY\")\n        _touch(\"res://.gl3_s2.ready\")\n    elif elapsed > 45.0:\n        get_tree().quit(2)\n"
+      },
+      "args": [
+        "--rendering-driver",
+        "opengl3",
+        "--rendering-method",
+        "gl_compatibility",
+        "--path",
+        "{WORK}"
+      ]
+    },
+    {
+      "id": "audio_dsp/headless_audio_mix",
+      "family": "audio_dsp",
+      "mode": "headless",
+      "args": [
+        "--headless",
+        "--path",
+        "{WORK}",
+        "--script",
+        "res://mix.gd"
+      ],
+      "files": {
+        "project.godot": "config_version=5\n\n[application]\nconfig/name=\"HeadlessAudioMix\"\n",
+        "mix.gd": "extends SceneTree\n\nvar _player: AudioStreamPlayer = null\nvar _pb: AudioStreamGeneratorPlayback = null\nvar _cap: AudioEffectCapture = null\nvar _phase_l: float = 0.0\nvar _phase_r: float = 0.0\nvar _frames: int = 0\nvar _started: bool = false\nvar _done: bool = false\n\nfunc _push_audio() -> void:\n\tif _pb == null:\n\t\treturn\n\tvar avail: int = _pb.get_frames_available()\n\tvar sr: float = 44100.0\n\tvar inc_l: float = TAU * 440.0 / sr\n\tvar inc_r: float = TAU * 880.0 / sr\n\tfor _i in range(avail):\n\t\tvar l: float = 0.6 * sin(_phase_l)\n\t\tvar r: float = 0.3 * sin(_phase_r)\n\t\t_pb.push_frame(Vector2(l, r))\n\t\t_phase_l = fmod(_phase_l + inc_l, TAU)\n\t\t_phase_r = fmod(_phase_r + inc_r, TAU)\n\nfunc _initialize() -> void:\n\tvar amp := AudioEffectAmplify.new()\n\tamp.volume_db = -6.0\n\tAudioServer.add_bus_effect(0, amp, 0)\n\t_cap = AudioEffectCapture.new()\n\t_cap.buffer_length = 0.5\n\tAudioServer.add_bus_effect(0, _cap, 1)\n\tvar gen := AudioStreamGenerator.new()\n\tgen.mix_rate = 44100.0\n\tgen.buffer_length = 0.2\n\t_player = AudioStreamPlayer.new()\n\t_player.stream = gen\n\troot.add_child(_player)\n\nfunc _process(_delta: float) -> bool:\n\tif _done:\n\t\treturn true\n\t_frames += 1\n\tif not _started:\n\t\tif _player != null and _player.is_inside_tree():\n\t\t\t_player.play()\n\t\t\t_pb = _player.get_stream_playback() as AudioStreamGeneratorPlayback\n\t\t\t_started = true\n\t\t\t_push_audio()\n\t\treturn false\n\t_push_audio()\n\tif _cap != null and _cap.get_frames_available() >= 1024:\n\t\tvar buf: PackedVector2Array = _cap.get_buffer(1024)\n\t\tvar peak_l: float = 0.0\n\t\tvar peak_r: float = 0.0\n\t\tvar sum_l: float = 0.0\n\t\tvar sum_r: float = 0.0\n\t\tfor v in buf:\n\t\t\tvar al: float = absf(v.x)\n\t\t\tvar ar: float = absf(v.y)\n\t\t\tif al > peak_l: peak_l = al\n\t\t\tif ar > peak_r: peak_r = ar\n\t\t\tsum_l += v.x * v.x\n\t\t\tsum_r += v.y * v.y\n\t\tvar rms_l: float = sqrt(sum_l / float(buf.size()))\n\t\tvar rms_r: float = sqrt(sum_r / float(buf.size()))\n\t\tif peak_l >= 0.05:\n\t\t\tvar playing_ok: bool = _player != null and _player.playing\n\t\t\tvar gain_ok: bool = (peak_l >= 0.20 and peak_l <= 0.40 and peak_r >= 0.09 and peak_r <= 0.22)\n\t\t\tvar stereo_ok: bool = (peak_l > peak_r * 1.5 and rms_l >= 0.12 and rms_r >= 0.05)\n\t\t\tprint(\"HEADLESS_AUDIO_PLAYING=\", \"true\" if playing_ok else \"false\")\n\t\t\tprint(\"HEADLESS_AUDIO_GAIN_OK=\", \"true\" if gain_ok else \"false\")\n\t\t\tprint(\"HEADLESS_AUDIO_STEREO_OK=\", \"true\" if stereo_ok else \"false\")\n\t\t\tif playing_ok and gain_ok and stereo_ok:\n\t\t\t\tprint(\"HEADLESS_AUDIO_MIX_OK\")\n\t\t\t\t_done = true\n\t\t\t\tquit(0)\n\t\t\t\treturn true\n\t\t\t_done = true\n\t\t\tquit(1)\n\t\t\treturn true\n\tif _frames >= 400:\n\t\tprint(\"HEADLESS_AUDIO_TIMEOUT\")\n\t\t_done = true\n\t\tquit(1)\n\t\treturn true\n\tOS.delay_msec(10)\n\treturn false\n"
+      },
+      "require_stdout": [
+        "HEADLESS_AUDIO_PLAYING=true",
+        "HEADLESS_AUDIO_GAIN_OK=true",
+        "HEADLESS_AUDIO_STEREO_OK=true",
+        "HEADLESS_AUDIO_MIX_OK"
+      ]
+    },
+    {
+      "id": "cli/direct_scene_default",
+      "family": "cli_pack_mutate",
+      "mode": "headless",
+      "args": [
+        "--headless",
+        "--path",
+        "{WORK}"
+      ],
+      "files": {
+        "project.godot": "config_version=5\n\n[application]\nconfig/name=\"CliSceneSelect\"\nrun/main_scene=\"res://main.tscn\"\n",
+        "main.gd": "extends Node\nfunc _ready() -> void:\n\tprint(\"CLI_SCENE_STARTED=MAIN_DEFAULT\")\n\tget_tree().quit(0)\n",
+        "main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"MainRoot\" type=\"Node\"]\nscript = ExtResource(\"1\")\n",
+        "alt_scene.gd": "extends Node\nfunc _ready() -> void:\n\tprint(\"CLI_SCENE_STARTED=ALT_OVERRIDE\")\n\tget_tree().quit(0)\n",
+        "alt_scene.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://alt_scene.gd\" id=\"1\"]\n[node name=\"AltRoot\" type=\"Node\"]\nscript = ExtResource(\"1\")\n"
+      },
+      "require_stdout": [
+        "CLI_SCENE_STARTED=MAIN_DEFAULT"
+      ]
+    },
+    {
+      "id": "cli/direct_scene_flag",
+      "family": "cli_pack_mutate",
+      "mode": "headless",
+      "args": [
+        "--headless",
+        "--path",
+        "{WORK}",
+        "--scene",
+        "res://alt_scene.tscn"
+      ],
+      "files": {
+        "project.godot": "config_version=5\n\n[application]\nconfig/name=\"CliSceneSelect\"\nrun/main_scene=\"res://main.tscn\"\n",
+        "main.gd": "extends Node\nfunc _ready() -> void:\n\tprint(\"CLI_SCENE_STARTED=MAIN_DEFAULT\")\n\tget_tree().quit(0)\n",
+        "main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"MainRoot\" type=\"Node\"]\nscript = ExtResource(\"1\")\n",
+        "alt_scene.gd": "extends Node\nfunc _ready() -> void:\n\tprint(\"CLI_SCENE_STARTED=ALT_OVERRIDE\")\n\tget_tree().quit(0)\n",
+        "alt_scene.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://alt_scene.gd\" id=\"1\"]\n[node name=\"AltRoot\" type=\"Node\"]\nscript = ExtResource(\"1\")\n"
+      },
+      "require_stdout": [
+        "CLI_SCENE_STARTED=ALT_OVERRIDE"
+      ]
+    },
+    {
+      "id": "cli/direct_scene_positional",
+      "family": "cli_pack_mutate",
+      "mode": "headless",
+      "args": [
+        "--headless",
+        "--path",
+        "{WORK}",
+        "res://alt_scene.tscn"
+      ],
+      "files": {
+        "project.godot": "config_version=5\n\n[application]\nconfig/name=\"CliSceneSelect\"\nrun/main_scene=\"res://main.tscn\"\n",
+        "main.gd": "extends Node\nfunc _ready() -> void:\n\tprint(\"CLI_SCENE_STARTED=MAIN_DEFAULT\")\n\tget_tree().quit(0)\n",
+        "main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"MainRoot\" type=\"Node\"]\nscript = ExtResource(\"1\")\n",
+        "alt_scene.gd": "extends Node\nfunc _ready() -> void:\n\tprint(\"CLI_SCENE_STARTED=ALT_OVERRIDE\")\n\tget_tree().quit(0)\n",
+        "alt_scene.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://alt_scene.gd\" id=\"1\"]\n[node name=\"AltRoot\" type=\"Node\"]\nscript = ExtResource(\"1\")\n"
+      },
+      "require_stdout": [
+        "CLI_SCENE_STARTED=ALT_OVERRIDE"
+      ]
+    },
+    {
+      "id": "cli/direct_scene_missing",
+      "family": "cli_pack_mutate",
+      "mode": "headless",
+      "args": [
+        "--headless",
+        "--path",
+        "{WORK}",
+        "--scene",
+        "res://nonexistent_scene.tscn"
+      ],
+      "files": {
+        "project.godot": "config_version=5\n\n[application]\nconfig/name=\"CliSceneSelect\"\nrun/main_scene=\"res://main.tscn\"\n",
+        "main.gd": "extends Node\nfunc _ready() -> void:\n\tprint(\"CLI_SCENE_STARTED=MAIN_DEFAULT\")\n\tget_tree().quit(0)\n",
+        "main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"MainRoot\" type=\"Node\"]\nscript = ExtResource(\"1\")\n",
+        "alt_scene.gd": "extends Node\nfunc _ready() -> void:\n\tprint(\"CLI_SCENE_STARTED=ALT_OVERRIDE\")\n\tget_tree().quit(0)\n",
+        "alt_scene.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://alt_scene.gd\" id=\"1\"]\n[node name=\"AltRoot\" type=\"Node\"]\nscript = ExtResource(\"1\")\n"
+      }
+    },
+    {
+      "id": "cli/script_project_free_rel",
+      "family": "cli_pack_mutate",
+      "mode": "headless",
+      "args": [
+        "--headless",
+        "--script",
+        "free.gd",
+        "--",
+        "ABC",
+        "def"
+      ],
+      "files": {
+        "free.gd": "extends SceneTree\nfunc _init() -> void:\n\tvar u := OS.get_cmdline_user_args()\n\tprint(\"STANDALONE:\" + \":\".join(u))\n\tquit(0)\n"
+      },
+      "require_stdout": [
+        "STANDALONE:ABC:def"
+      ]
+    },
+    {
+      "id": "cli/script_project_free_abs",
+      "family": "cli_pack_mutate",
+      "mode": "headless",
+      "args": [
+        "--headless",
+        "--script",
+        "{WORK}/free.gd",
+        "--",
+        "ABC",
+        "def"
+      ],
+      "files": {
+        "free.gd": "extends SceneTree\nfunc _init() -> void:\n\tvar u := OS.get_cmdline_user_args()\n\tprint(\"STANDALONE:\" + \":\".join(u))\n\tquit(0)\n"
+      },
+      "require_stdout": [
+        "STANDALONE:ABC:def"
+      ]
+    },
+    {
+      "id": "cli/script_project_free_check_only",
+      "family": "cli_pack_mutate",
+      "mode": "headless",
+      "args": [
+        "--headless",
+        "--check-only",
+        "--script",
+        "free.gd"
+      ],
+      "files": {
+        "free.gd": "extends SceneTree\nfunc _init() -> void:\n\tvar u := OS.get_cmdline_user_args()\n\tprint(\"STANDALONE:\" + \":\".join(u))\n\tquit(0)\n"
+      }
+    },
+    {
+      "id": "cli/script_project_free_missing",
+      "family": "cli_pack_mutate",
+      "mode": "headless",
+      "args": [
+        "--headless",
+        "--script",
+        "missing.gd"
+      ],
+      "files": {}
+    },
+    {
+      "id": "cli/path_selection_cwd",
+      "family": "cli_pack_mutate",
+      "mode": "headless",
+      "args": [
+        "--headless"
+      ],
+      "files": {
+        "project.godot": "config_version=5\n\n[application]\nconfig/name=\"OuterProj\"\nrun/main_scene=\"res://main.tscn\"\n",
+        "main.gd": "extends Node\nfunc _ready() -> void:\n\tprint(\"PATH_PROJECT=OUTER_CWD\")\n\tget_tree().quit(0)\n",
+        "main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Outer\" type=\"Node\"]\nscript = ExtResource(\"1\")\n",
+        "child/project.godot": "config_version=5\n\n[application]\nconfig/name=\"ChildProj\"\nrun/main_scene=\"res://main.tscn\"\n",
+        "child/main.gd": "extends Node\nfunc _ready() -> void:\n\tprint(\"PATH_PROJECT=CHILD_SUBDIR\")\n\tget_tree().quit(0)\n",
+        "child/main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Child\" type=\"Node\"]\nscript = ExtResource(\"1\")\n"
+      },
+      "require_stdout": [
+        "PATH_PROJECT=OUTER_CWD"
+      ]
+    },
+    {
+      "id": "cli/path_selection_rel",
+      "family": "cli_pack_mutate",
+      "mode": "headless",
+      "args": [
+        "--headless",
+        "--path",
+        "child"
+      ],
+      "files": {
+        "project.godot": "config_version=5\n\n[application]\nconfig/name=\"OuterProj\"\nrun/main_scene=\"res://main.tscn\"\n",
+        "main.gd": "extends Node\nfunc _ready() -> void:\n\tprint(\"PATH_PROJECT=OUTER_CWD\")\n\tget_tree().quit(0)\n",
+        "main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Outer\" type=\"Node\"]\nscript = ExtResource(\"1\")\n",
+        "child/project.godot": "config_version=5\n\n[application]\nconfig/name=\"ChildProj\"\nrun/main_scene=\"res://main.tscn\"\n",
+        "child/main.gd": "extends Node\nfunc _ready() -> void:\n\tprint(\"PATH_PROJECT=CHILD_SUBDIR\")\n\tget_tree().quit(0)\n",
+        "child/main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Child\" type=\"Node\"]\nscript = ExtResource(\"1\")\n"
+      },
+      "require_stdout": [
+        "PATH_PROJECT=CHILD_SUBDIR"
+      ]
+    },
+    {
+      "id": "cli/path_selection_abs",
+      "family": "cli_pack_mutate",
+      "mode": "headless",
+      "args": [
+        "--headless",
+        "--path",
+        "{WORK}/child"
+      ],
+      "files": {
+        "project.godot": "config_version=5\n\n[application]\nconfig/name=\"OuterProj\"\nrun/main_scene=\"res://main.tscn\"\n",
+        "main.gd": "extends Node\nfunc _ready() -> void:\n\tprint(\"PATH_PROJECT=OUTER_CWD\")\n\tget_tree().quit(0)\n",
+        "main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Outer\" type=\"Node\"]\nscript = ExtResource(\"1\")\n",
+        "child/project.godot": "config_version=5\n\n[application]\nconfig/name=\"ChildProj\"\nrun/main_scene=\"res://main.tscn\"\n",
+        "child/main.gd": "extends Node\nfunc _ready() -> void:\n\tprint(\"PATH_PROJECT=CHILD_SUBDIR\")\n\tget_tree().quit(0)\n",
+        "child/main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Child\" type=\"Node\"]\nscript = ExtResource(\"1\")\n"
+      },
+      "require_stdout": [
+        "PATH_PROJECT=CHILD_SUBDIR"
+      ]
+    },
+    {
+      "id": "cli/path_selection_invalid",
+      "family": "cli_pack_mutate",
+      "mode": "headless",
+      "args": [
+        "--headless",
+        "--path",
+        "not_here"
+      ],
+      "files": {
+        "project.godot": "config_version=5\n\n[application]\nconfig/name=\"OuterProj\"\nrun/main_scene=\"res://main.tscn\"\n",
+        "main.gd": "extends Node\nfunc _ready() -> void:\n\tprint(\"PATH_PROJECT=OUTER_CWD\")\n\tget_tree().quit(0)\n",
+        "main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Outer\" type=\"Node\"]\nscript = ExtResource(\"1\")\n",
+        "child/project.godot": "config_version=5\n\n[application]\nconfig/name=\"ChildProj\"\nrun/main_scene=\"res://main.tscn\"\n",
+        "child/main.gd": "extends Node\nfunc _ready() -> void:\n\tprint(\"PATH_PROJECT=CHILD_SUBDIR\")\n\tget_tree().quit(0)\n",
+        "child/main.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" path=\"res://main.gd\" id=\"1\"]\n[node name=\"Child\" type=\"Node\"]\nscript = ExtResource(\"1\")\n"
+      }
     }
   ]
 }

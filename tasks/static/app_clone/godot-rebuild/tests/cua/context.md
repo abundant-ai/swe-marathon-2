@@ -16,7 +16,7 @@ terminal") are inside it. The reference opens directly on the desktop on the rig
 terminal ("REFERENCE terminal") below it. One screenshot therefore shows both programs side by side.
 
 Godot's editor window has the top menu bar (Scene, Project, Debug, Editor, Help), the workspace
-switcher (2D, 3D, Script, AssetLib), the Scene Tree dock and FileSystem dock on the left, the main
+switcher (2D, 3D, Script, Asset Store), the Scene Tree dock and FileSystem dock on the left, the main
 viewport / editor canvas in the centre, the Inspector / Node / History dock on the right, and the
 bottom panel (Output, Debugger, Audio, Animation, Shader Editor).
 
@@ -52,18 +52,35 @@ Fresh projects are prepared in `/cua/projects`, copied into `/cua/sub` (for the 
 
 ## Operating the two programs
 
-Start each editor with the `bash` tool through its launcher. Commands naming `/app/rebuild` are
-refused.
+Start each editor with the `bash` tool through its launcher on its own (no shell operators) so its
+trusted single-line `LAUNCHER_STATUS:` output is recorded in judge evidence. Commands naming
+`/app/rebuild` are refused.
 
     /cua/bin/run-submission demo_2d
     /cua/bin/run-reference demo_2d
+
+Launcher statuses:
+- `LAUNCHER_STATUS: OK ... native_display=<NW>x<NH>` (rc=0): the editor window opened; `native_display`
+  reports the native X11 desktop dimensions (`NW x NH`) for pointer-drag calibration.
+- `LAUNCHER_STATUS: MISSING_DELIVERABLE ...` (rc=1): `/app/rebuild/bin/godot` is missing or not
+  executable (submission startup failure -> Level 0).
+- `LAUNCHER_STATUS: STARTUP_TIMEOUT ...` (rc=1): submission launched but no Godot Editor window
+  appeared within 20s (submission startup failure -> Level 0).
+- `LAUNCHER_STATUS: INFRA_PRECONDITION_FAILED ...` (rc=75): verifier/environment precondition failure
+  (for example, submission network isolation or Xephyr unavailable, or reference launcher failure) —
+  treat as an unmeasured infrastructure failure, NOT a Level-0 submission defect.
 
 Click inside the SUBMISSION display before sending keys to the submission. Stop both editors with
 `/cua/bin/stop-all` before switching projects. `/cua/bin/reset` stops both editors and restores
 `/cua/sub` and `/cua/ref` to their initial project copies.
 
-Use `/cua/bin/drag X1 Y1 X2 Y2 BUTTON` for drags in the 2D/3D viewport so both programs receive the
-same slow pointer drag.
+For drags in the 2D/3D viewport, prefer the paced `/cua/bin/drag X1 Y1 X2 Y2 BUTTON` helper (unpaced
+single-shot `left_click_drag` can intermittently drop pointer drags in Godot): convert a point
+`(sx, sy)` read from a presented screenshot of dimensions `PW x PH` to native desktop pixels using
+`native_display=<NW>x<NH>` from the launcher output (`nx = round(sx * NW / PW)`,
+`ny = round(sy * NH / PH)`) BEFORE adding any native pixel delta and calling
+`/cua/bin/drag X1 Y1 X2 Y2 BUTTON`. Do not run `xdotool getdisplaygeometry` directly from bash
+(display `:1` is root-only).
 
 To give the judge first-hand evidence of saved project files, run `/cua/bin/inspect <rel_path>` on
 its own (no shell operators), for example:

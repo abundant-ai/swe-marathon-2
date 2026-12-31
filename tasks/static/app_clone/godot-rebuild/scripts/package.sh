@@ -4,6 +4,11 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 task=$(cd "$here/.." && pwd)
+regen=0
+if [ "${1:-}" = "--regen" ]; then
+  regen=1
+  shift
+fi
 tarball="${1:-$task/experiment/src/godot-4.8-stable.tar.gz}"
 pkg="$task/experiment/pkg/swe-m2_software-engineering_godot-rebuild"
 
@@ -12,19 +17,21 @@ pkg="$task/experiment/pkg/swe-m2_software-engineering_godot-rebuild"
 # Ensure oracle reference key and digest exist
 bash "$task/scripts/oracle/make_oracle.sh"
 
-# Extract upstream GDScript test paths into temp dir so gen_cases.py includes all upstream tests
-tmp_gd=$(mktemp -d)
-trap 'rm -rf "$tmp_gd"' EXIT
-tar xzf "$tarball" -C "$tmp_gd" godot-4.8-stable/modules/gdscript/tests/scripts
-godot_root="$tmp_gd/godot-4.8-stable"
-
 rm -rf "$pkg"
 mkdir -p "$pkg/environment/src" "$pkg/tests/src" "$pkg/tests/data/cases" "$pkg/solution"
 
-# Generate case manifest (upstream GDScript + multi-family harvest) and sync repo copy for git builds
+# Stage committed case manifest by default; pass --regen to rebuild from scripts/harvest/gen_cases.py
 mkdir -p "$task/tests/data/cases"
-python3 "$task/scripts/harvest/gen_cases.py" --godot-src "$godot_root" --out "$pkg/tests/data/cases"
-cp "$pkg/tests/data/cases/cases.json" "$task/tests/data/cases/cases.json"
+if [ "$regen" -eq 1 ] || [ ! -s "$task/tests/data/cases/cases.json" ]; then
+  tmp_gd=$(mktemp -d)
+  trap 'rm -rf "$tmp_gd"' EXIT
+  tar xzf "$tarball" -C "$tmp_gd" godot-4.8-stable/modules/gdscript/tests/scripts
+  godot_root="$tmp_gd/godot-4.8-stable"
+  python3 "$task/scripts/harvest/gen_cases.py" --godot-src "$godot_root" --out "$pkg/tests/data/cases"
+  cp "$pkg/tests/data/cases/cases.json" "$task/tests/data/cases/cases.json"
+else
+  cp "$task/tests/data/cases/cases.json" "$pkg/tests/data/cases/cases.json"
+fi
 
 cp_file() { cp -c "$1" "$2" 2>/dev/null || cp "$1" "$2"; }
 

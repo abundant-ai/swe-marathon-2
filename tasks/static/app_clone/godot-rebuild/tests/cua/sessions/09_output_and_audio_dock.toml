@@ -21,12 +21,18 @@ alter Output message counts):
   renaming the new bus to `{P:bus_name}`, and adding an enabled `Reverb` effect (`Add Effect > Reverb`,
   leaving bus bypass OFF) auto-persists `{P:bus_name}` and active `AudioEffectReverb` in the project's
   active `AudioBusLayout` at `demo_2d/default_bus_layout.tres`, verified via
-  `BUS_LAYOUT_VALID_SUB: True`, `BUS_LAYOUT_ACTIVE_SUB: True` (proving `project.godot` did not redirect
-  `audio/buses/default_bus_layout` to an alternate file), AND `BUS_TARGET_OK_SUB: True` in
-  `/cua/bin/inspect demo_2d/default_bus_layout.tres` (which independently verifies bus 1 is named
-  `{P:bus_name}`, `bypass=false`, and `eff0:AudioEffectReverb(enabled=true)` via AudioServer before
-  variable-length bus strings; verify reference also achieved `BUS_TARGET_OK_REF: True` and retry
-  reference if incomplete rather than downgrading a correct submission).
+  `BUS_LAYOUT_VALID_SUB: True` (verifying the physical non-remapped `demo_2d/default_bus_layout.tres`
+  file itself loads as a valid `AudioBusLayout`), `BUS_LAYOUT_ACTIVE_SUB: True` (proving
+  `demo_2d/project.godot` exists, has no feature-qualified `audio/buses/default_bus_layout.*`
+  override, and its untouched runtime `audio/buses/default_bus_layout` — including `override.cfg` or
+  custom settings overrides if any — resolves via canonical path, relative path, or saved UID cache to
+  `res://default_bus_layout.tres`),
+  AND `BUS_TARGET_OK_SUB: True` in `/cua/bin/inspect demo_2d/default_bus_layout.tres` (which
+  independently verifies via untouched startup `AudioServer` that `Master` bus 0 is untouched at `0 dB`
+  and bus 1 is named `{P:bus_name}`, unmuted, un-soloed, non-bypassed, routed to `Master` at `0 dB`,
+  and has enabled `eff0:AudioEffectReverb` with all default Reverb parameters matching `AudioEffectReverb.new()`
+  within float representation precision `1e-5`; verify reference also achieved `BUS_TARGET_OK_REF: True`
+  and retry reference if incomplete rather than downgrading a correct submission).
 
 Steps (capture named, criterion-tagged screenshots so all required checkpoints survive judge sampling):
 launch both on `demo_2d`; FIRST open `Output` bottom dock, scroll Output log to the top, and capture

@@ -15,27 +15,35 @@ Full-credit predicate (all three stages must hold):
 and `main.tscn` to settle), selecting `swatch.png` in FileSystem and switching to the `Import` dock
 (next to Scene) displays the `Texture2D` import settings including `Mipmaps > Generate` (unchecked by
 default) and the `Reimport` button matching the reference, while initial
-`/cua/bin/inspect demo_2d/swatch.png.import` reports ALL FIVE of `IMPORT_VALID_SUB: True`,
-`IMPORT_MIPMAPS_PARAM_SUB: False` (explicitly typed boolean `false`, not `INVALID_CONFIG` or
-`MISSING_OR_UNTYPED`), `IMPORT_PRODUCT_LOADABLE_SUB: True` (loaded through `res://swatch.png`'s saved
-remap without reimport), `IMPORT_PRODUCT_MIPMAPS_SUB: False`, and `IMPORT_PRODUCT_CONTENT_OK_SUB: True`
-(decoded 16x16 texture matches the seeded blue `swatch.png` pixels).
+`/cua/bin/inspect demo_2d/swatch.png.import` reports `IMPORT_PROBE_OK_SUB: True` and ALL SIX of
+`IMPORT_VALID_SUB: True` (valid ConfigFile AND `IMPORT_IMPORTER_SUB: texture`, rejecting `keep` or
+other non-texture importers), `IMPORT_MIPMAPS_PARAM_SUB: False` (explicitly typed boolean `false`, not
+`INVALID_CONFIG` or `MISSING_OR_UNTYPED`), `IMPORT_PRODUCT_LOADABLE_SUB: True` (loaded through
+`res://swatch.png`'s saved remap without reimport), `IMPORT_PRODUCT_IS_CTEX_SUB: True` (effective loaded
+resource is a `CompressedTexture2D` backed by a `.ctex` file), `IMPORT_PRODUCT_MIPMAPS_SUB: False`, and
+`IMPORT_PRODUCT_CONTENT_OK_SUB: True` (both Texture2D logical size and decoded image size are 16x16
+matching the seeded blue `swatch.png` pixels); record initial `RAW_SHA256_SUB` and
+`IMPORT_PRODUCT_SHA256_SUB` (both must be real 16-hex digests, never `NONE`/`MISSING`/`UNMEASURABLE`).
 (2) **Pending staging before Reimport click:** checking `Mipmaps > Generate` WITHOUT clicking
 `Reimport` yet shows the checked box and pending `Reimport (*)` state while a pre-click
-`/cua/bin/inspect demo_2d/swatch.png.import` STILL reports ALL FIVE initial semantic results
-(`IMPORT_VALID_SUB: True`, `IMPORT_MIPMAPS_PARAM_SUB: False`, `IMPORT_PRODUCT_LOADABLE_SUB: True`,
-`IMPORT_PRODUCT_MIPMAPS_SUB: False`, and `IMPORT_PRODUCT_CONTENT_OK_SUB: True` — proving toggling
-stages the setting without deleting, corrupting, eagerly rewriting, or substituting a pre-mipmapped
-product).
+`/cua/bin/inspect demo_2d/swatch.png.import` STILL reports `IMPORT_PROBE_OK_SUB: True`, ALL SIX initial
+semantic results (`IMPORT_VALID_SUB: True`, `IMPORT_MIPMAPS_PARAM_SUB: False`,
+`IMPORT_PRODUCT_LOADABLE_SUB: True`, `IMPORT_PRODUCT_IS_CTEX_SUB: True`,
+`IMPORT_PRODUCT_MIPMAPS_SUB: False`, and `IMPORT_PRODUCT_CONTENT_OK_SUB: True`), AND unchanged same-side
+real digests `RAW_SHA256_SUB` and `IMPORT_PRODUCT_SHA256_SUB` (confirming metadata bytes, effective
+`.ctex` product bytes, and semantic state at the pending checkpoint match the initial state before
+clicking `Reimport`).
 (3) **Committed reimport & regenerated swatch product:** clicking `Reimport` commits the change,
 clears the pending `(*)` state, updates `demo_2d/swatch.png.import`, and regenerates a usable
 mipmapped `.ctex` product, verified via post-reimport `/cua/bin/inspect demo_2d/swatch.png.import`
-reporting ALL FIVE `True`: `IMPORT_VALID_SUB: True`, `IMPORT_MIPMAPS_PARAM_SUB: True`,
-`IMPORT_PRODUCT_LOADABLE_SUB: True` (loaded via `res://swatch.png` remap),
-`IMPORT_PRODUCT_MIPMAPS_SUB: True`, and `IMPORT_PRODUCT_CONTENT_OK_SUB: True` (validating decoded
-RGBA pixels and expected dimensions across EVERY mip level against the seeded blue `swatch.png`,
-with tight lossless tolerance). (Verify reference also achieved all five `*_REF: True` flags; retry
-reference reimport if incomplete rather than penalizing submission.)
+reporting `IMPORT_PROBE_OK_SUB: True` and ALL SIX `True`: `IMPORT_VALID_SUB: True`,
+`IMPORT_MIPMAPS_PARAM_SUB: True`, `IMPORT_PRODUCT_LOADABLE_SUB: True` (loaded via `res://swatch.png`
+remap), `IMPORT_PRODUCT_IS_CTEX_SUB: True` (`CompressedTexture2D` `.ctex`),
+`IMPORT_PRODUCT_MIPMAPS_SUB: True`, and `IMPORT_PRODUCT_CONTENT_OK_SUB: True` (validating
+16x16 Texture2D logical size AND decoded RGBA pixels and expected dimensions across EVERY mip level
+against the seeded blue `swatch.png`, with tight lossless tolerance). (Treat persistent
+`IMPORT_PROBE_OK_REF: False` as unmeasured probe failure, not a submission defect; verify reference also
+achieved all six `*_REF: True` flags and retry reference reimport if incomplete.)
 
 Steps (capture named, criterion-tagged screenshots so all required checkpoints survive judge sampling):
 launch both on `demo_2d` and wait for `main.tscn` and initial import to settle; select `swatch.png`
@@ -50,6 +58,6 @@ judge payload as incomplete evidence, not an app failure.
 '''
 levels = [
   "Import dock fails to open for `swatch.png`, omits `Mipmaps > Generate` or `Reimport`, OR post-reimport `/cua/bin/inspect demo_2d/swatch.png.import` fails `IMPORT_VALID_SUB: True` or `IMPORT_MIPMAPS_PARAM_SUB: True`.",
-  "Import dock opens with `Mipmaps > Generate` and `Reimport`, and post-reimport `/cua/bin/inspect demo_2d/swatch.png.import` reports `IMPORT_VALID_SUB: True` and `IMPORT_MIPMAPS_PARAM_SUB: True`, but any part of the full-credit predicate fails (for example: initial metadata was invalid, missing, or already mipmapped; toggling eagerly wrote disk before clicking `Reimport`; or post-reimport fails any of `IMPORT_PRODUCT_LOADABLE_SUB: True`, `IMPORT_PRODUCT_MIPMAPS_SUB: True`, or `IMPORT_PRODUCT_CONTENT_OK_SUB: True`).",
-  "The complete three-stage full-credit predicate succeeds matching the reference: valid loadable non-mipmapped blue swatch initially (`IMPORT_VALID_SUB: True`, `IMPORT_MIPMAPS_PARAM_SUB: False`, `IMPORT_PRODUCT_LOADABLE_SUB: True`, `IMPORT_PRODUCT_MIPMAPS_SUB: False`, `IMPORT_PRODUCT_CONTENT_OK_SUB: True`), staged pending `Reimport (*)` leaving disk unchanged before click, and post-reimport reporting all five flags `True` (`IMPORT_VALID_SUB`, `IMPORT_MIPMAPS_PARAM_SUB`, `IMPORT_PRODUCT_LOADABLE_SUB`, `IMPORT_PRODUCT_MIPMAPS_SUB`, `IMPORT_PRODUCT_CONTENT_OK_SUB`).",
+  "Import dock opens with `Mipmaps > Generate` and `Reimport`, and post-reimport `/cua/bin/inspect demo_2d/swatch.png.import` reports `IMPORT_VALID_SUB: True` and `IMPORT_MIPMAPS_PARAM_SUB: True`, but any part of the full-credit predicate fails (for example: initial metadata was invalid, missing, or already mipmapped; pending checkpoint metadata/product digests or semantic state differed from the initial checkpoint before clicking `Reimport`; or post-reimport fails any of `IMPORT_PRODUCT_LOADABLE_SUB: True`, `IMPORT_PRODUCT_IS_CTEX_SUB: True`, `IMPORT_PRODUCT_MIPMAPS_SUB: True`, or `IMPORT_PRODUCT_CONTENT_OK_SUB: True`).",
+  "The complete three-stage full-credit predicate succeeds matching the reference: valid loadable non-mipmapped blue `.ctex` swatch initially (`IMPORT_VALID_SUB: True`, `IMPORT_MIPMAPS_PARAM_SUB: False`, `IMPORT_PRODUCT_LOADABLE_SUB: True`, `IMPORT_PRODUCT_IS_CTEX_SUB: True`, `IMPORT_PRODUCT_MIPMAPS_SUB: False`, `IMPORT_PRODUCT_CONTENT_OK_SUB: True`), staged pending `Reimport (*)` matching initial metadata/product digests and semantic state at the pending checkpoint before click, and post-reimport reporting all six flags `True` (`IMPORT_VALID_SUB`, `IMPORT_MIPMAPS_PARAM_SUB`, `IMPORT_PRODUCT_LOADABLE_SUB`, `IMPORT_PRODUCT_IS_CTEX_SUB`, `IMPORT_PRODUCT_MIPMAPS_SUB`, `IMPORT_PRODUCT_CONTENT_OK_SUB`).",
 ]

@@ -216,6 +216,8 @@ def main() -> None:
         "title_text": title_text,
         "new_x": str(new_x),
         "new_y": str(new_y),
+        "new_right": str(new_x + 120),
+        "new_bottom": str(new_y + 80),
         "added_node": added_node,
         "init_score": str(init_score),
         "script_val": str(script_val),

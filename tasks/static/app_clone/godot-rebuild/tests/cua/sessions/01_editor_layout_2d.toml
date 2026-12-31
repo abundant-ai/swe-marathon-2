@@ -14,24 +14,39 @@ Required core docks: Scene Tree (listing `Main` with children `Box` and `Title`)
 
 All of these must hold: (1) after launching `demo_2d` (wait briefly after launcher return until
 `main.tscn` finishes loading with Scene Tree and FileSystem populated), the editor shows the top
-menu bar (Scene, Project, Debug, Editor, Help), workspace tabs (2D, 3D, Script), and all four
-required core docks (Scene Tree listing `Main > Box, Title`; FileSystem listing `main.tscn, main.gd`;
-Inspector; bottom dock bar); (2) clicking the `2D` tab renders the coloured `Box` rectangle (matching
+menu bar (Scene, Project, Debug, Editor, Help), workspace tabs (2D, 3D, Script, Asset Store — some tabs
+such as `Asset Store` may sit behind workspace-strip overflow arrows on narrower windows and be reached
+via the strip scroll arrows), and all four required core docks (Scene Tree listing `Main > Box, Title`;
+FileSystem listing `main.tscn, main.gd`; Inspector; bottom dock bar); (2) clicking the `2D` tab renders the coloured `Box` rectangle (matching
 position, size, and colour) and the `Title` label (`{P:title_text}`, matching visible text, glyph
 position, and glyph colour — invisible unselected `Label` Control box dimensions are not graded here),
 and selecting `Box` populates the Inspector with `ColorRect` and `Control` properties; (3) clicking
-`3D`, `Script`, and then back to `2D` switches cleanly to each corresponding workspace in both programs.
+`3D`, `Script`, `Asset Store` (offline workspace surface with local controls/offline notice; network
+downloads are NOT required), and then back to `2D` switches cleanly to each corresponding workspace in
+both programs (a successful workspace transition requires changing the central viewport content to the
+workspace named by the clicked tab — `3D` perspective grid for `3D`, Script workspace for `Script`,
+offline Asset Store workspace for `Asset Store`, and the 2D canvas with `Box`/`Title` for `2D`; merely
+highlighting a tab or switching to the wrong workspace does NOT count).
 
-Steps (capture five explicitly named, criterion-tagged screenshots so all checkpoints are retained in
-the judge payload): launch both on `demo_2d` and wait for `main.tscn` and Scene Tree (`Main > Box, Title`)
-to settle (named screenshot `cua01_startup`); click `2D` and select `Box` (named screenshot `cua01_2d_box`
-showing 2D scene + populated Inspector); click `3D` (named screenshot `cua01_3d`); click `Script` (named
-screenshot `cua01_script`); click `2D` again (named screenshot `cua01_2d_return` confirming round-trip
-back to the 2D canvas). Treat any checkpoint omitted from the judge payload as incomplete evidence
-rather than a Level-0 submission failure.
+Steps (capture seven explicitly named, criterion-tagged screenshots so all checkpoints are retained in
+the judge payload): run standalone `/cua/bin/run-submission demo_2d` and `/cua/bin/run-reference demo_2d`
+(no shell operators so their trusted `LAUNCHER_STATUS:` lines enter judge evidence) and wait for
+`main.tscn` and Scene Tree (`Main > Box, Title`) to settle (named screenshot `cua01_startup`); click
+`2D` FIRST without clicking `Box` and verify the central viewport switches to the unselected 2D canvas
+showing the coloured `Box` rectangle and `{P:title_text}` label with the Inspector still unselected
+(named screenshot `cua01_2d_unselected`); then select `Box` in the Scene Tree (named screenshot
+`cua01_2d_box` showing the selected 2D `Box` with handles + populated Inspector); click `3D` (named
+screenshot `cua01_3d`); click `Script` (named screenshot `cua01_script`); click `Asset Store` (named
+screenshot `cua01_asset_store` showing the offline Asset Store workspace without requiring network
+access); click `2D` again (named screenshot `cua01_2d_return` confirming round-trip back to the 2D
+canvas). If either launcher reports `LAUNCHER_STATUS: INFRA_PRECONDITION_FAILED` (rc=75), treat the
+criterion as unmeasured infrastructure failure rather than a Level-0 submission failure; only
+`MISSING_DELIVERABLE`, `STARTUP_TIMEOUT`, or an observed editor launch/crash failure counts as a Level-0
+startup failure. Treat any checkpoint omitted from the judge payload as incomplete evidence rather than
+a Level-0 submission failure.
 '''
 levels = [
-  "Editor fails to open, crashes, omits any of the four required core docks (Scene Tree, FileSystem, Inspector, bottom bar), fails to render recognizable Box and Title in 2D, or fails all workspace switches (none of 3D, Script, or return to 2D switches displayed workspace content; merely highlighting a tab does not count).",
-  "All Level-0 prerequisites pass (all four core docks open, recognizable Box and Title render in 2D, and at least one workspace tab switch changes content), but any Level-2 check fails (for example: missing required Scene Tree or FileSystem entries, wrong Box position/size/colour, wrong visible Title text/glyph position/glyph colour, incomplete Box Inspector or top menus, or one or more workspace switches failing).",
-  "All three conditions match the reference across all five checkpoints: all four core docks (with complete Scene Tree `Main > Box, Title` and FileSystem `main.tscn, main.gd`) + top menus, 2D viewport Box geometry/colour and visible Title text/position/glyph colour + populated Box Inspector, and all workspace switches (`3D`, `Script`, and round-trip back to `2D`) displaying the corresponding workspaces.",
+  "Editor fails to open, crashes, omits any of the four required core docks (Scene Tree, FileSystem, Inspector, bottom bar), fails to render recognizable Box and Title in 2D, or completes zero correct target workspace transitions (clicking 2D, 3D, Script, Asset Store, and return-2D never displays the workspace named by the clicked tab).",
+  "All Level-0 prerequisites pass (all four core docks open, recognizable Box and Title render in 2D, and at least one clicked workspace tab transitions displayed content to the workspace named by that tab), but any Level-2 check fails (for example: initial `2D` tab click failing to show the unselected 2D canvas before selecting `Box`, missing required Scene Tree or FileSystem entries, wrong Box position/size/colour, wrong visible Title text/glyph position/glyph colour, incomplete Box Inspector or top menus, or one or more workspace tab transitions — initial `2D`, `3D`, `Script`, offline `Asset Store`, or round-trip `2D` — failing to reach their named target workspace).",
+  "All three conditions match the reference across all seven checkpoints (`cua01_startup`, `cua01_2d_unselected`, `cua01_2d_box`, `cua01_3d`, `cua01_script`, `cua01_asset_store`, `cua01_2d_return`): all four core docks (with complete Scene Tree `Main > Box, Title` and FileSystem `main.tscn, main.gd`) + top menus, initial `2D` click showing the unselected 2D canvas with Box and Title, selecting `Box` populating Box Inspector, and all workspace transitions (`3D`, `Script`, offline `Asset Store`, and round-trip back to `2D`) displaying the corresponding named workspaces.",
 ]

@@ -108,7 +108,7 @@ def _build(context: VerificationContext) -> tuple[bool, str]:
                     elif not truncated:
                         log.write(b"\n[build.log truncated at 16 MiB]\n")
                         truncated = True
-                rc = proc.wait(timeout=10)
+                rc = proc.wait()
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()

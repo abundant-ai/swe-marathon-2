@@ -14,19 +14,23 @@ This criterion evaluates two complete, independent halves:
 - **Reparent half:** selecting `Title`, pressing `Ctrl+D`, renaming the duplicate to `{P:dup_name}`,
   reparenting it under `Box` via the Scene Tree right-click `Reparent...` dialog with `Keep Global
   Transform` checked on BOTH sides, checking pre-save `/cua/bin/inspect demo_2d/main.tscn` BEFORE
-  `Ctrl+S` reports `EXACT_TO_SEED_SUB: True` (proving Reparent did NOT eagerly write to disk), and
+  `Ctrl+S` reports `EXACT_TO_SEED_SUB: True` (confirming on-disk `main.tscn` bytes remain unchanged at
+  the seed state with no committed reparent at the pre-save checkpoint), and
   then pressing `Ctrl+S` satisfies ALL of: (a) `{P:dup_name}` sits under `Box` in the Scene Tree
   while original `Title` remains under `Main`, (b) `{P:dup_name}` stays at the same global position
   as `Title` in the 2D viewport, and (c) post-save `/cua/bin/inspect demo_2d/main.tscn` reports
-  `SCENE_LOADABLE_SUB: True`, `EXACT_TO_SEED_SUB: False`, and exact-path `Box/{P:dup_name}` in bounded
-  `TARGET_NODES_SUB` showing `{P:dup_name}:Label` with `parent=Box`, drawable (`vis=true`, `vlayer=1`,
-  `clipc=0`, opaque effective `alpha=1` and resolved font `falpha=1` — catching transparent font/LabelSettings
-  overrides, NOT `clipped=true`, `text='{P:title_text}'`, `vchars=all` — catching `visible_characters=0`
-  or truncated `visible_ratio`), exact unrounded `gpos=(40,140)` (no `top_level=true` drift), exact
-  `off=(0,100,200,130)`, exact post-layout settled `eff_size=(200,30)`, `scale=(1,1)`,
-  `rsize=(200,30)`, `cbasis=IDENTITY`, and `anchors=(0,0,0,0)` (judged by this bounded exact-path
-  predicate, NOT whole-file `MATCH`; retry reference if reference missed save rather than penalizing
-  submission).
+  `SCENE_LOADABLE_SUB: True`, `EXACT_TO_SEED_SUB: False`, and exact-path `Box/{P:dup_name}` in
+  `DUP_TARGET_SUB` / bounded `TARGET_NODES_SUB` showing `{P:dup_name}:Label` with `parent=Box`,
+  drawable (`vis=true`, `vlayer=1`, `clipc=0`, default `mat=none` rejecting custom/inherited discard
+  canvas materials, opaque effective `alpha=1` and resolved font `falpha=1` — catching transparent
+  font/LabelSettings overrides, NOT `clipped=true`, `text='{P:title_text}'`, `vchars=all`, `lskip=0`,
+  `vlines=1`, `lclip=false`, `lpad=(0,0)`, `glyph=ok` — catching `visible_characters=0`, truncated
+  `visible_ratio`, skipped lines, `clip_text`/overrun clipping, collapsed font transforms, or non-zero
+  stylebox margins), exact unrounded `gpos=(40,140)` (no
+  `top_level=true` drift), exact `off=(0,100,200,130)`, exact post-layout settled `eff_size=(200,30)`,
+  `scale=(1,1)`, `rsize=(200,30)`, `cbasis=IDENTITY`, `otxf=off`, and `anchors=(0,0,0,0)` (judged by this bounded
+  exact-path predicate, NOT whole-file `MATCH`; retry reference if reference missed save rather than
+  penalizing submission).
 - **Class Help half:** pressing `F1`, searching `{P:help_class}`, waiting for the exact match and
   clicking `Open` displays the `{P:help_class}` class reference with three separate visible overview
   captures matching the reference: (1) top-level class `Description` prose, (2) the visible top rows
@@ -36,14 +40,17 @@ This criterion evaluates two complete, independent halves:
 
 Steps (capture named, criterion-tagged screenshots so all required checkpoints survive judge sampling):
 launch both on `demo_2d`; select `Title`; press `Ctrl+D`, rename duplicate to `{P:dup_name}`,
-right-click -> `Reparent...` -> select `Box` with `Keep Global Transform` checked WITHOUT saving yet
-(named screenshot `cua10_reparent_presave` showing Scene Tree + 2D viewport) and run pre-save
-`/cua/bin/inspect demo_2d/main.tscn` (confirming `EXACT_TO_SEED_SUB: True`); save (`Ctrl+S`) and run
-post-save `/cua/bin/inspect demo_2d/main.tscn`; press `F1`, search `{P:help_class}`, click `Open` to
-view its doc page (capture three named screenshots: `cua10_help_desc` for top-level `Description`,
-`cua10_help_props` for top of `Properties` summary table, and `cua10_help_methods` for top of
-`Methods` summary table). Treat any missing named checkpoint in the judge payload as incomplete
-evidence, not an app failure.
+right-click -> `Reparent...`, select `Box` with `Keep Global Transform` checked BEFORE confirming
+(named screenshot `cua10_reparent_dialog` showing `Box` selected and `Keep Global Transform` checked on
+both sides), then confirm Reparent WITHOUT saving yet (named screenshot `cua10_reparent_presave`
+showing Scene Tree + 2D viewport) and run pre-save `/cua/bin/inspect demo_2d/main.tscn` (confirming
+`EXACT_TO_SEED_SUB: True`); save (`Ctrl+S`), capture named screenshot `cua10_reparent_saved` confirming
+the saved clean tab + retained hierarchy and 2D viewport, and run post-save `/cua/bin/inspect demo_2d/main.tscn`;
+press `F1`, search `{P:help_class}`, wait for the exact `{P:help_class}` search result to settle BEFORE
+clicking `Open` (named screenshot `cua10_help_search`), then click `Open` to view its doc page (capture
+three named screenshots: `cua10_help_desc` for top-level `Description`, `cua10_help_props` for top of
+`Properties` summary table, and `cua10_help_methods` for top of `Methods` summary table). Treat any
+missing named checkpoint in the judge payload as incomplete evidence, not an app failure.
 '''
 levels = [
   "Neither complete half succeeds (both the Reparent half and the Class Help half fail one or more of their required checks, including overview content parity in Class Help).",

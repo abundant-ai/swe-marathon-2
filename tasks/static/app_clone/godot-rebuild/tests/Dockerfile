@@ -80,7 +80,8 @@ COPY --from=gold /out/bin/godot /opt/gold/bin/godot
 COPY --from=gold /out/gdsuite /data/gdsuite
 COPY data/cases /data/cases
 COPY verifier/gdsuite_runner.gd /data/gdsuite/runner.gd
-RUN printf 'config_version=5\n[application]\nconfig/name="GDSuite"\n' > /data/gdsuite/project.godot \
+RUN mv /data/gdsuite/scripts/project.godot /data/gdsuite/project.godot \
+ && rm -rf /data/gdsuite/.godot \
  && HOME=/tmp /opt/gold/bin/godot --headless --path /data/gdsuite --import --quit >/dev/null 2>&1 || true \
  && printf '{"cases": []}\n' > /data/excluded.json \
  && chown -R root:stockprobe /opt/gold && chmod 0710 /opt/gold /opt/gold/bin /opt/gold/bin/godot \

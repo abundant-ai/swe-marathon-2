@@ -20,6 +20,7 @@ from pathlib import Path
 
 from .compare import (
     compare_file,
+    compare_png,
     compare_text,
     mask_terminal,
     validate_wav,
@@ -75,8 +76,10 @@ func _dump_mesh(m: Mesh) -> String:
 				nsum += cr
 				svol += v0.dot(v1.cross(v2)) / 6.0
 		var norms = arrs[Mesh.ARRAY_NORMAL] if arrs.size() > Mesh.ARRAY_NORMAL and arrs[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+		var tangs = arrs[Mesh.ARRAY_TANGENT] if arrs.size() > Mesh.ARRAY_TANGENT and arrs[Mesh.ARRAY_TANGENT] != null else PackedFloat32Array()
 		var uvs = arrs[Mesh.ARRAY_TEX_UV] if arrs.size() > Mesh.ARRAY_TEX_UV and arrs[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
 		var has_n = norms.size() > 0
+		var has_t = tangs.size() >= 4
 		var has_uv = uvs.size() > 0
 		var use_idx = icnt >= 3
 		var tri_cnt = (icnt / 3) if use_idx else (vcnt / 3)
@@ -93,8 +96,67 @@ func _dump_mesh(m: Mesh) -> String:
 					nabs += Vector3(absf(nv.x), absf(nv.y), absf(nv.z))
 					nvec += nv
 					nc += 1
+			var ndot_sum := 0.0
+			for t in range(0, corner_cnt - 2, 3):
+				var i0 = idxs[t] if use_idx else t
+				var i1 = idxs[t + 1] if use_idx else (t + 1)
+				var i2 = idxs[t + 2] if use_idx else (t + 2)
+				if i0 < vcnt and i1 < vcnt and i2 < vcnt and i0 < norms.size() and i1 < norms.size() and i2 < norms.size():
+					var fcr = (verts[i1] - verts[i0]).cross(verts[i2] - verts[i0])
+					ndot_sum += fcr.dot(norms[i0] + norms[i1] + norms[i2]) / 3.0
 			if nc > 0:
-				vn_s = "vn=%s:%s" % [str((nabs / float(nc)).snapped(Vector3(0.02, 0.02, 0.02))), str((nvec / float(nc)).snapped(Vector3(0.02, 0.02, 0.02)))]
+				vn_s = "vn=%s:%s:nd=%.2f" % [
+					str((nabs / float(nc)).snapped(Vector3(0.02, 0.02, 0.02))),
+					str((nvec / float(nc)).snapped(Vector3(0.02, 0.02, 0.02))),
+					snappedf(ndot_sum, 0.02),
+				]
+		var tan_s = "tan=none"
+		if has_t and corner_cnt > 0:
+			var tw_sum := 0.0
+			var tw_cnt := 0
+			var ta_sum := 0.0
+			var ba_sum := 0.0
+			var tb_cnt := 0
+			for t in range(0, corner_cnt - 2, 3):
+				var i0 = idxs[t] if use_idx else t
+				var i1 = idxs[t + 1] if use_idx else (t + 1)
+				var i2 = idxs[t + 2] if use_idx else (t + 2)
+				if i0 < vcnt and i1 < vcnt and i2 < vcnt:
+					var e1: Vector3 = verts[i1] - verts[i0]
+					var e2: Vector3 = verts[i2] - verts[i0]
+					var fcr: Vector3 = e1.cross(e2)
+					var fn_u: Vector3 = fcr.normalized() if fcr.length() > 1e-8 else Vector3.UP
+					var has_gframe := false
+					var geo_t := Vector3.ZERO
+					var geo_b := Vector3.ZERO
+					if has_uv and i0 < uvs.size() and i1 < uvs.size() and i2 < uvs.size():
+						var duv1: Vector2 = uvs[i1] - uvs[i0]
+						var duv2: Vector2 = uvs[i2] - uvs[i0]
+						var det: float = duv1.x * duv2.y - duv2.x * duv1.y
+						if absf(det) > 1e-8:
+							var gt: Vector3 = (e1 * duv2.y - e2 * duv1.y) / det
+							var gb: Vector3 = (e2 * duv1.x - e1 * duv2.x) / det
+							if gt.length() > 1e-8 and gb.length() > 1e-8:
+								geo_t = gt.normalized()
+								geo_b = gb.normalized()
+								has_gframe = true
+					for vi in [i0, i1, i2]:
+						if vi >= 0 and (vi * 4 + 3) < tangs.size():
+							var tv := Vector3(tangs[vi * 4], tangs[vi * 4 + 1], tangs[vi * 4 + 2])
+							var tw: float = tangs[vi * 4 + 3]
+							tw_sum += tw
+							tw_cnt += 1
+							if has_gframe:
+								var nv_u: Vector3 = norms[vi] if (has_n and vi < norms.size()) else fn_u
+								var bv: Vector3 = nv_u.cross(tv) * tw
+								ta_sum += tv.dot(geo_t)
+								ba_sum += bv.dot(geo_b)
+								tb_cnt += 1
+			if tw_cnt > 0:
+				var tw_m = snappedf(tw_sum / float(tw_cnt), 0.02)
+				var ta_m = snappedf(ta_sum / float(tb_cnt), 0.02) if tb_cnt > 0 else 0.0
+				var ba_m = snappedf(ba_sum / float(tb_cnt), 0.02) if tb_cnt > 0 else 0.0
+				tan_s = "tan=%.2f:%.2f:%.2f" % [tw_m, ta_m, ba_m]
 		var uv_s = "uv=none"
 		if has_uv and corner_cnt > 0:
 			var umin := Vector2(1e9, 1e9)
@@ -147,14 +209,18 @@ func _dump_mesh(m: Mesh) -> String:
 					str(un_mom.snapped(Vector3(0.02, 0.02, 0.02))),
 				]
 		var smat = m.surface_get_material(i)
-		var mat_s = "mat=(1.00,1.00,1.00,1.00,r=1.00,m=0.00,atex=null)"
+		var mat_s = "mat=(1.00,1.00,1.00,1.00,r=1.00,m=0.00,em=(0.00,0.00,0.00,0),atex=null)"
 		if smat is BaseMaterial3D:
 			var ac: Color = smat.albedo_color
 			var atex_s = _dump_tex(smat.albedo_texture) if smat.albedo_texture != null else "null"
-			mat_s = "mat=(%.2f,%.2f,%.2f,%.2f,r=%.2f,m=%.2f,atex=%s)" % [ac.r, ac.g, ac.b, ac.a, smat.roughness, smat.metallic, atex_s]
+			var em_c: Color = smat.emission * smat.emission_energy_multiplier if smat.emission_enabled else Color(0, 0, 0)
+			mat_s = "mat=(%.2f,%.2f,%.2f,%.2f,r=%.2f,m=%.2f,em=(%.2f,%.2f,%.2f,%d),atex=%s)" % [
+				ac.r, ac.g, ac.b, ac.a, smat.roughness, smat.metallic,
+				em_c.r, em_c.g, em_c.b, 1 if smat.emission_enabled else 0, atex_s,
+			]
 		elif smat != null:
 			mat_s = "mat=%s" % smat.get_class()
-		sinfo.append("tris=%d:vol=%.3f:n=%s:%s:%s:%s" % [tri_cnt, svol, str(nsum.snapped(Vector3(0.01, 0.01, 0.01))), vn_s, uv_s, mat_s])
+		sinfo.append("tris=%d:vol=%.3f:n=%s:%s:%s:%s:%s" % [tri_cnt, svol, str(nsum.snapped(Vector3(0.01, 0.01, 0.01))), vn_s, tan_s, uv_s, mat_s])
 	return "%s aabb=%s|%s surfs=%d(%s)" % [
 		m.get_class(),
 		str(aabb.position.snapped(Vector3(0.01, 0.01, 0.01))),
@@ -167,13 +233,24 @@ func _dump_tex(t: Texture2D) -> String:
 	if t == null:
 		return "null"
 	var extra := ""
-	if t is GradientTexture2D and t.gradient != null:
+	if (t is GradientTexture1D or t is GradientTexture2D) and t.gradient != null:
 		var g: Gradient = t.gradient
 		var gpts: Array[String] = []
 		for i in range(g.get_point_count()):
 			var gc = g.get_color(i)
 			gpts.append("%.3f:(%.2f,%.2f,%.2f,%.2f)" % [g.get_offset(i), gc.r, gc.g, gc.b, gc.a])
-		extra = ",grad=[%s]" % ";".join(gpts)
+		var gmeta := "im=%d,ics=%d" % [g.interpolation_mode, g.interpolation_color_space]
+		if t is GradientTexture2D:
+			gmeta += ",fill=%d,ff=%s,ft=%s,rep=%d,hdr=%d" % [
+				t.fill,
+				str(t.fill_from.snapped(Vector2(0.001, 0.001))),
+				str(t.fill_to.snapped(Vector2(0.001, 0.001))),
+				t.repeat,
+				1 if t.use_hdr else 0,
+			]
+		elif t is GradientTexture1D:
+			gmeta += ",hdr=%d" % [1 if t.use_hdr else 0]
+		extra = ",%s,grad=[%s]" % [gmeta, ";".join(gpts)]
 	var w = t.get_width()
 	var h = t.get_height()
 	var img = t.get_image()
@@ -186,7 +263,38 @@ func _dump_tex(t: Texture2D) -> String:
 	for pt in pts:
 		var c = img.get_pixelv(pt)
 		pvals.append("(%.2f,%.2f,%.2f,%.2f)" % [c.r, c.g, c.b, c.a])
-	return "%s(%dx%d,px=[%s]%s)" % [t.get_class(), w, h, ",".join(pvals), extra]
+	# Full-image spatial 4x4 grid averages (detects interior pixel mutations while tolerating minor codec rounding)
+	var gx = mini(4, w)
+	var gy = mini(4, h)
+	var gvals: Array[String] = []
+	var step_x = maxi(1, w / 64)
+	var step_y = maxi(1, h / 64)
+	for cy in range(gy):
+		var y0 = int(cy * h / gy)
+		var y1 = int((cy + 1) * h / gy)
+		for cx in range(gx):
+			var x0 = int(cx * w / gx)
+			var x1 = int((cx + 1) * w / gx)
+			var sr := 0.0
+			var sg := 0.0
+			var sb := 0.0
+			var sa := 0.0
+			var cnt := 0
+			var yy = y0
+			while yy < y1:
+				var xx = x0
+				while xx < x1:
+					var px = img.get_pixel(xx, yy)
+					sr += px.r
+					sg += px.g
+					sb += px.b
+					sa += px.a
+					cnt += 1
+					xx += step_x
+				yy += step_y
+			if cnt > 0:
+				gvals.append("(%.2f,%.2f,%.2f,%.2f)" % [sr / cnt, sg / cnt, sb / cnt, sa / cnt])
+	return "%s(%dx%d,px=[%s],grid=[%s]%s)" % [t.get_class(), w, h, ",".join(pvals), ",".join(gvals), extra]
 
 func _fmt_anim_val(v: Variant) -> String:
 	if v is Vector3:
@@ -230,15 +338,17 @@ func _dump_anim(a: Animation) -> String:
 			if samples.is_empty():
 				for ki in range(min(kc, 6)):
 					samples.append("%.2f" % a.track_get_key_time(t, ki))
-		tinfo.append("t%d:%d:c%d:%s:%d[%s]" % [t, tt, 1 if a.track_is_compressed(t) else 0, tp, kc, ";".join(samples)])
+		var en = 1 if a.track_is_enabled(t) else 0
+		var interp = a.track_get_interpolation_type(t)
+		var upd = a.value_track_get_update_mode(t) if tt == Animation.TYPE_VALUE else -1
+		tinfo.append("t%d:%d:e%d:i%d:u%d:c%d:%s:%d[%s]" % [t, tt, en, interp, upd, 1 if a.track_is_compressed(t) else 0, tp, kc, ";".join(samples)])
 	return "Animation(len=%.3f,loop=%d,tracks=%d,%s)" % [a.length, a.loop_mode, tc, "|".join(tinfo)]
 
 func _dump_res_brief(r: Resource) -> String:
 	if r is Mesh:
 		return _dump_mesh(r)
 	if r is BaseMaterial3D:
-		var atex = _dump_tex(r.albedo_texture) if r.albedo_texture != null else "null"
-		return "%s(r=%.3f,m=%.3f,c=%s,atex=%s)" % [r.get_class(), r.roughness, r.metallic, str(r.albedo_color), atex]
+		return _dump_generic_res(r, 0)
 	if r is Translation:
 		var keys: Array[String] = []
 		for mk in r.get_message_list():
@@ -313,7 +423,7 @@ func _dump_generic_res(r: Resource, depth: int) -> String:
 		if (usage & PROPERTY_USAGE_STORAGE) == 0:
 			continue
 		var pn = str(prop.get("name", ""))
-		if pn == "" or pn == "script" or pn.begins_with("resource_") or pn.begins_with("metadata/"):
+		if pn == "" or pn == "script" or pn == "resource_path" or pn == "resource_scene_unique_id" or pn.begins_with("metadata/"):
 			continue
 		pnames.append(pn)
 	pnames.sort()
@@ -327,8 +437,17 @@ func _dump_generic_res(r: Resource, depth: int) -> String:
 func _dump_node(n: Node, depth: int) -> void:
 	var pad = "  ".repeat(depth)
 	var parts: Array[String] = []
+	if n is CanvasItem:
+		parts.append("vis=%d" % (1 if n.visible else 0))
+	elif n is Node3D:
+		parts.append("vis=%d" % (1 if n.visible else 0))
 	if n is Node2D:
-		parts.append("pos=%s rot=%.3f" % [n.position.snapped(Vector2(0.01, 0.01)), n.rotation])
+		var t2: Transform2D = n.transform
+		parts.append("pos=%s x=%s y=%s" % [
+			t2.origin.snapped(Vector2(0.01, 0.01)),
+			t2.x.snapped(Vector2(0.01, 0.01)),
+			t2.y.snapped(Vector2(0.01, 0.01)),
+		])
 	elif n is Node3D:
 		var b: Basis = n.transform.basis
 		parts.append("pos=%s bx=%s by=%s bz=%s" % [
@@ -347,9 +466,9 @@ func _dump_node(n: Node, depth: int) -> void:
 		var lc: Color = n.light_color
 		var lx := ""
 		if n is OmniLight3D:
-			lx = ",range=%.1f" % n.omni_range
+			lx = ",range=%.1f,atten=%.3f" % [n.omni_range, n.omni_attenuation]
 		elif n is SpotLight3D:
-			lx = ",range=%.1f,angle=%.1f" % [n.spot_range, n.spot_angle]
+			lx = ",range=%.1f,atten=%.3f,angle=%.1f,aatten=%.3f" % [n.spot_range, n.spot_attenuation, n.spot_angle, n.spot_angle_attenuation]
 		parts.append("light=(e=%.2f,c=(%.2f,%.2f,%.2f)%s)" % [n.light_energy, lc.r, lc.g, lc.b, lx])
 	if n is AnimationPlayer:
 		var names = Array(n.get_animation_list())
@@ -455,6 +574,9 @@ def _run_stock_isolated(
     cwd: Path,
     home: Path,
     timeout: float = 30.0,
+    raw_newlines: bool = False,
+    use_display: bool = False,
+    extra_env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Fail-closed execution of stock Godot on untrusted artifacts as UID 10006 inside private net+mount namespaces."""
     global _STOCK_ISO_VERIFIED
@@ -470,6 +592,12 @@ def _run_stock_isolated(
         "LANG": "C.UTF-8",
         "GODOT_SILENCE_ROOT_WARNING": "1",
     }
+    if use_display:
+        env["DISPLAY"] = ":99"
+        env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+        env["GALLIUM_DRIVER"] = "llvmpipe"
+    if extra_env:
+        env.update(extra_env)
     with _STOCK_PROBE_LOCK:
         if as_root:
             try:
@@ -510,10 +638,25 @@ def _run_stock_isolated(
             except (OSError, subprocess.SubprocessError) as exc:
                 raise EvaluationError(f"failed to isolate stock artifact probe under UID {STOCK_PROBE_UID}: {exc}") from exc
             who: dict[str, object] = {"user": STOCK_PROBE_UID, "group": STOCK_PROBE_UID, "extra_groups": []}
+            if use_display:
+                sh_body = (
+                    'mount --bind "$1" /tmp && mount --bind "$2" /var/tmp && mount --bind "$3" /dev/shm && '
+                    "mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix && "
+                    "Xvfb :99 -screen 0 1280x800x24 -nolisten tcp -noreset >/dev/null 2>&1 & "
+                    'XPID=$!; trap "kill $XPID 2>/dev/null || true" EXIT; '
+                    "for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do "
+                    "[ -S /tmp/.X11-unix/X99 ] && break; sleep 0.05; done; "
+                    'shift 3; "$@"; RC=$?; kill $XPID 2>/dev/null || true; exit $RC'
+                )
+            else:
+                sh_body = (
+                    'mount --bind "$1" /tmp && mount --bind "$2" /var/tmp && mount --bind "$3" /dev/shm && '
+                    'shift 3 && exec "$@"'
+                )
             cmd = [
                 "unshare", "--user", "--map-root-user", "--net", "--mount", "--",
                 "/bin/sh", "-c",
-                'mount --bind "$1" /tmp && mount --bind "$2" /var/tmp && mount --bind "$3" /dev/shm && shift 3 && exec "$@"',
+                sh_body,
                 "_", str(priv_tmp), str(priv_vartmp), str(priv_shm),
                 str(gold_bin), *args,
             ]
@@ -521,6 +664,23 @@ def _run_stock_isolated(
             who = {}
             cmd = [str(gold_bin), *args]
         try:
+            if raw_newlines:
+                raw_p = subprocess.run(
+                    cmd,
+                    cwd=cwd,
+                    env=env,
+                    capture_output=True,
+                    text=False,
+                    timeout=timeout,
+                    check=False,
+                    **who,
+                )
+                return subprocess.CompletedProcess(
+                    args=raw_p.args,
+                    returncode=raw_p.returncode,
+                    stdout=(raw_p.stdout or b"").decode("utf-8", errors="replace"),
+                    stderr=(raw_p.stderr or b"").decode("utf-8", errors="replace"),
+                )
             return subprocess.run(
                 cmd,
                 cwd=cwd,
@@ -534,6 +694,24 @@ def _run_stock_isolated(
         finally:
             if as_root:
                 kill_user(STOCK_PROBE_UID)
+
+
+def _decode_local_gltf_uri(uri: str, base_dir: Path) -> str | None:
+    """Percent-decode a local glTF URI once (UTF-8) and return a safe normalized relative path, or None."""
+    from urllib.parse import unquote
+
+    if not isinstance(uri, str) or not uri or uri.startswith(("data:", "/")) or "://" in uri:
+        return None
+    try:
+        decoded = unquote(uri, encoding="utf-8", errors="strict")
+    except UnicodeDecodeError:
+        return None
+    if not decoded or "\x00" in decoded or decoded.startswith("/") or "://" in decoded:
+        return None
+    rel = (base_dir / decoded).as_posix()
+    if ".." in Path(rel).parts:
+        return None
+    return rel
 
 
 def _gltf_companion_uris(gltf_path: Path, gltf_rel: str) -> set[str]:
@@ -554,12 +732,9 @@ def _gltf_companion_uris(gltf_path: Path, gltf_rel: str) -> set[str]:
             if not isinstance(item, dict):
                 continue
             uri = item.get("uri")
-            if not isinstance(uri, str) or not uri or uri.startswith(("data:", "/")) or "://" in uri:
-                continue
-            rel = (base_dir / uri).as_posix()
-            if ".." in Path(rel).parts:
-                continue
-            out.add(rel)
+            rel = _decode_local_gltf_uri(uri, base_dir) if isinstance(uri, str) else None
+            if rel is not None:
+                out.add(rel)
     return out
 
 
@@ -653,8 +828,360 @@ def _file_sha256(path: Path) -> str | None:
         return None
 
 
+def _validate_gltf_asset_version(parsed: object) -> bool:
+    """Validate that a glTF 2.0 JSON root declares asset.version as the exact string '2.0'."""
+    if not isinstance(parsed, dict):
+        return False
+    asset = parsed.get("asset")
+    return isinstance(asset, dict) and type(asset.get("version")) is str and asset.get("version") == "2.0"
+
+
+def _load_gltf_buffer_bytes(
+    buf_obj: dict, *, base_dir: Path | None, bin_chunk: bytes | None
+) -> bytes | None:
+    import base64
+
+    uri = buf_obj.get("uri")
+    if uri is None:
+        return bin_chunk
+    if not isinstance(uri, str) or not uri:
+        return None
+    if uri.startswith("data:"):
+        comma = uri.find(",")
+        if comma == -1 or ";base64" not in uri[:comma]:
+            return None
+        try:
+            return base64.b64decode(uri[comma + 1 :], validate=False)
+        except Exception:  # noqa: BLE001
+            return None
+    if base_dir is None:
+        return None
+    rel = _decode_local_gltf_uri(uri, Path("."))
+    if rel is None:
+        return None
+    cand = base_dir / rel
+    try:
+        if cand.is_symlink() or not cand.is_file():
+            return None
+        return cand.read_bytes()
+    except OSError:
+        return None
+
+
+def _validate_gltf_document(
+    parsed: object, *, base_dir: Path | None, bin_chunk: bytes | None
+) -> bool:
+    """Validate glTF 2.0 buffers, bufferViews, POSITION min/max bounds, and TANGENT handedness safely (never raising)."""
+    import math
+    import struct
+
+    MAX_ACCESSOR_COUNT = 1_000_000
+
+    def _is_int(v: object) -> bool:
+        return type(v) is int
+
+    def _is_finite_num(v: object) -> bool:
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
+
+    try:
+        if not _validate_gltf_asset_version(parsed):
+            return False
+        assert isinstance(parsed, dict)
+        buffers = parsed.get("buffers")
+        buffer_views = parsed.get("bufferViews")
+        accessors = parsed.get("accessors")
+        meshes = parsed.get("meshes")
+
+        # 1. Validate buffers[] schema & declared byteLength (including GLB BIN chunk length + 0-3 zero pad bytes)
+        buf_bytes_list: list[bytes] = []
+        buf_declared_lens: list[int] = []
+        if buffers is not None:
+            if not isinstance(buffers, list):
+                return False
+            for bi, buf_obj in enumerate(buffers):
+                if not isinstance(buf_obj, dict):
+                    return False
+                bl = buf_obj.get("byteLength")
+                if not _is_int(bl) or bl <= 0:
+                    return False
+                uri = buf_obj.get("uri")
+                if uri is None:
+                    if bi != 0 or bin_chunk is None:
+                        return False
+                    if len(bin_chunk) < bl or (len(bin_chunk) - bl) > 3:
+                        return False
+                    if any(b != 0 for b in bin_chunk[bl:]):
+                        return False
+                    raw_b = bin_chunk[:bl]
+                else:
+                    loaded = _load_gltf_buffer_bytes(buf_obj, base_dir=base_dir, bin_chunk=None)
+                    if loaded is None or len(loaded) < bl:
+                        return False
+                    raw_b = loaded[:bl]
+                buf_bytes_list.append(raw_b)
+                buf_declared_lens.append(bl)
+
+        # 2. Validate bufferViews[] bounds against declared buffer byteLengths
+        if buffer_views is not None:
+            if not isinstance(buffer_views, list):
+                return False
+            for bv in buffer_views:
+                if not isinstance(bv, dict):
+                    return False
+                b_idx = bv.get("buffer")
+                bv_off = bv.get("byteOffset", 0)
+                bv_len = bv.get("byteLength")
+                if (
+                    not _is_int(b_idx)
+                    or not _is_int(bv_off)
+                    or not _is_int(bv_len)
+                    or b_idx < 0
+                    or b_idx >= len(buf_declared_lens)
+                    or bv_off < 0
+                    or bv_len <= 0
+                    or bv_off + bv_len > buf_declared_lens[b_idx]
+                ):
+                    return False
+                if "byteStride" in bv:
+                    bs = bv["byteStride"]
+                    if not _is_int(bs) or bs < 4 or bs > 252 or (bs % 4) != 0:
+                        return False
+
+        if meshes is None:
+            return True
+        if not isinstance(meshes, list):
+            return False
+        if not meshes:
+            return True
+        if not isinstance(accessors, list):
+            return False
+
+        def _decode_vec_f32_accessor(ac: dict, ncomp: int) -> list[tuple[float, ...]] | None:
+            want_type = f"VEC{ncomp}"
+            if ac.get("type") != want_type or ac.get("componentType") != 5126:
+                return None
+            count = ac.get("count")
+            if not _is_int(count) or count <= 0 or count > MAX_ACCESSOR_COUNT:
+                return None
+            elem_bytes = 4 * ncomp
+            fmt = "<" + ("f" * ncomp)
+            bv_idx = ac.get("bufferView")
+            if bv_idx is not None:
+                if (
+                    not _is_int(bv_idx)
+                    or not isinstance(buffer_views, list)
+                    or bv_idx < 0
+                    or bv_idx >= len(buffer_views)
+                ):
+                    return None
+                bv = buffer_views[bv_idx]
+                b_idx = bv["buffer"]
+                raw_buf = buf_bytes_list[b_idx]
+                bv_off = bv.get("byteOffset", 0)
+                bv_len = bv["byteLength"]
+                bv_stride = bv.get("byteStride", elem_bytes)
+                ac_off = ac.get("byteOffset", 0)
+                if not _is_int(ac_off) or ac_off < 0 or (ac_off % 4) != 0 or bv_stride < elem_bytes:
+                    return None
+                if ac_off + (count - 1) * bv_stride + elem_bytes > bv_len:
+                    return None
+                start = bv_off + ac_off
+                if start + (count - 1) * bv_stride + elem_bytes > len(raw_buf):
+                    return None
+                out: list[tuple[float, ...]] = []
+                for vi in range(count):
+                    tup = struct.unpack_from(fmt, raw_buf, start + vi * bv_stride)
+                    if not all(math.isfinite(x) for x in tup):
+                        return None
+                    out.append(tup)
+            else:
+                out = [(0.0,) * ncomp] * count
+
+            sparse = ac.get("sparse")
+            if sparse is not None:
+                if not isinstance(sparse, dict):
+                    return None
+                scount = sparse.get("count")
+                s_idx_d = sparse.get("indices")
+                s_val_d = sparse.get("values")
+                if (
+                    not _is_int(scount)
+                    or scount <= 0
+                    or scount > count
+                    or not isinstance(s_idx_d, dict)
+                    or not isinstance(s_val_d, dict)
+                    or not isinstance(buffer_views, list)
+                ):
+                    return None
+                ibv_i = s_idx_d.get("bufferView")
+                vbv_i = s_val_d.get("bufferView")
+                ict = s_idx_d.get("componentType")
+                i_ac_off = s_idx_d.get("byteOffset", 0)
+                v_ac_off = s_val_d.get("byteOffset", 0)
+                fmt_map = {5121: ("<B", 1), 5123: ("<H", 2), 5125: ("<I", 4)}
+                if (
+                    not _is_int(ibv_i)
+                    or not _is_int(vbv_i)
+                    or not _is_int(i_ac_off)
+                    or not _is_int(v_ac_off)
+                    or i_ac_off < 0
+                    or v_ac_off < 0
+                    or ict not in fmt_map
+                    or ibv_i < 0
+                    or ibv_i >= len(buffer_views)
+                    or vbv_i < 0
+                    or vbv_i >= len(buffer_views)
+                ):
+                    return None
+                ibv, vbv = buffer_views[ibv_i], buffer_views[vbv_i]
+                if "byteStride" in ibv or "byteStride" in vbv:
+                    return None
+                ifmt, isz = fmt_map[ict]
+                if (i_ac_off % isz) != 0 or (v_ac_off % 4) != 0:
+                    return None
+                if i_ac_off + scount * isz > ibv["byteLength"] or v_ac_off + scount * elem_bytes > vbv["byteLength"]:
+                    return None
+                ibuf = buf_bytes_list[ibv["buffer"]]
+                vbuf = buf_bytes_list[vbv["buffer"]]
+                ioff = ibv.get("byteOffset", 0) + i_ac_off
+                voff = vbv.get("byteOffset", 0) + v_ac_off
+                if ioff + scount * isz > len(ibuf) or voff + scount * elem_bytes > len(vbuf):
+                    return None
+                prev_idx = -1
+                for si in range(scount):
+                    idx_v = struct.unpack_from(ifmt, ibuf, ioff + si * isz)[0]
+                    if idx_v >= count or idx_v <= prev_idx:
+                        return None
+                    prev_idx = idx_v
+                    tup = struct.unpack_from(fmt, vbuf, voff + si * elem_bytes)
+                    if not all(math.isfinite(x) for x in tup):
+                        return None
+                    out[idx_v] = tup
+            return out
+
+        # 3. Validate POSITION bounds and TANGENT handedness on every mesh primitive
+        for mesh in meshes:
+            if not isinstance(mesh, dict):
+                return False
+            prims = mesh.get("primitives")
+            if not isinstance(prims, list):
+                continue
+            for prim in prims:
+                if not isinstance(prim, dict):
+                    return False
+                attrs = prim.get("attributes")
+                if not isinstance(attrs, dict):
+                    continue
+                pos_count: int | None = None
+                if "POSITION" in attrs:
+                    p_idx = attrs["POSITION"]
+                    if not _is_int(p_idx) or p_idx < 0 or p_idx >= len(accessors):
+                        return False
+                    ac = accessors[p_idx]
+                    if not isinstance(ac, dict):
+                        return False
+                    amin = ac.get("min")
+                    amax = ac.get("max")
+                    if (
+                        not isinstance(amin, list)
+                        or not isinstance(amax, list)
+                        or len(amin) != 3
+                        or len(amax) != 3
+                        or not all(_is_finite_num(v) for v in amin)
+                        or not all(_is_finite_num(v) for v in amax)
+                    ):
+                        return False
+                    dmin = [float(v) for v in amin]
+                    dmax = [float(v) for v in amax]
+                    if any(dmin[i] > dmax[i] + 1e-6 for i in range(3)):
+                        return False
+                    pts = _decode_vec_f32_accessor(ac, 3)
+                    if pts is None:
+                        return False
+                    pos_count = len(pts)
+                    act_min = [min(p[i] for p in pts) for i in range(3)]
+                    act_max = [max(p[i] for p in pts) for i in range(3)]
+                    for i in range(3):
+                        tol = max(1e-4, 1e-4 * max(abs(act_min[i]), abs(act_max[i])))
+                        if abs(dmin[i] - act_min[i]) > tol or abs(dmax[i] - act_max[i]) > tol:
+                            return False
+                if "NORMAL" in attrs:
+                    n_idx = attrs["NORMAL"]
+                    if not _is_int(n_idx) or n_idx < 0 or n_idx >= len(accessors):
+                        return False
+                    nac = accessors[n_idx]
+                    if not isinstance(nac, dict):
+                        return False
+                    norms = _decode_vec_f32_accessor(nac, 3)
+                    if norms is None:
+                        return False
+                    if pos_count is not None and len(norms) != pos_count:
+                        return False
+                    for nx, ny, nz in norms:
+                        nmag = math.sqrt(nx * nx + ny * ny + nz * nz)
+                        if abs(nmag - 1.0) > 0.05:
+                            return False
+                if "TANGENT" in attrs:
+                    t_idx = attrs["TANGENT"]
+                    if not _is_int(t_idx) or t_idx < 0 or t_idx >= len(accessors):
+                        return False
+                    tac = accessors[t_idx]
+                    if not isinstance(tac, dict):
+                        return False
+                    tangs = _decode_vec_f32_accessor(tac, 4)
+                    if tangs is None:
+                        return False
+                    if pos_count is not None and len(tangs) != pos_count:
+                        return False
+                    for tx, ty, tz, tw in tangs:
+                        mag = math.sqrt(tx * tx + ty * ty + tz * tz)
+                        if abs(mag - 1.0) > 0.05 or abs(abs(tw) - 1.0) > 1e-3:
+                            return False
+        return True
+    except (TypeError, ValueError, KeyError, IndexError, struct.error, OverflowError):
+        return False
+
+
+def _validate_rsrc_container(path: Path) -> bool:
+    """Validate Godot binary resource/scene container framing (RSRC closing trailer or RSCC compressed block framing)."""
+    import struct
+
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return False
+    if len(raw) < 28:
+        return False
+    magic = raw[:4]
+    if magic == b"RSRC":
+        big_endian, use_real64 = struct.unpack_from("<II", raw, 4)
+        if big_endian not in (0, 1) or use_real64 not in (0, 1):
+            return False
+        return raw[-4:] == b"RSRC"
+    if magic == b"RSCC":
+        comp_mode, block_size, read_total = struct.unpack_from("<III", raw, 4)
+        if comp_mode not in (0, 1, 2, 3) or block_size == 0 or block_size > 16 * 1024 * 1024 or read_total == 0:
+            return False
+        bc = (read_total // block_size) + 1
+        hdr_end = 16 + bc * 4
+        if hdr_end + 4 > len(raw):
+            return False
+        csizes = struct.unpack_from(f"<{bc}I", raw, 16)
+        return hdr_end + sum(csizes) + 4 == len(raw) and raw[-4:] == b"RSCC"
+    return False
+
+
+def _validate_gltf_json_file(path: Path) -> bool:
+    """Validate a text .gltf JSON document's UTF-8 encoding, asset.version == '2.0', buffers, POSITION bounds, and TANGENT handedness."""
+    try:
+        parsed = json.loads(path.read_bytes().decode("utf-8", errors="strict"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    return _validate_gltf_document(parsed, base_dir=path.parent, bin_chunk=None)
+
+
 def _validate_glb_container(path: Path) -> bool:
-    """Validate GLB v2 binary container header, strict UTF-8 JSON chunk + space padding, and chunk ordering."""
+    """Validate GLB v2 binary container header, strict UTF-8 JSON chunk + space padding, asset.version=='2.0', POSITION bounds, and chunk ordering."""
     import struct
 
     try:
@@ -669,6 +1196,8 @@ def _validate_glb_container(path: Path) -> bool:
     off = 12
     chunk_idx = 0
     seen_bin = False
+    parsed_root: dict | None = None
+    bin_chunk: bytes | None = None
     while off < total_len:
         if off + 8 > total_len:
             return False
@@ -688,11 +1217,12 @@ def _validate_glb_container(path: Path) -> bool:
                 parsed = json.loads(decoded)
             except (UnicodeDecodeError, json.JSONDecodeError):
                 return False
-            if not isinstance(parsed, dict):
+            if not _validate_gltf_asset_version(parsed):
                 return False
-            # Trailing padding after the closing '}' of the root JSON object must be 0x20 spaces only
+            parsed_root = parsed
+            # Trailing bytes after the closing '}' of the root JSON object must be valid JSON whitespace (e.g. \n + 0x20 pad)
             rbrace = chunk.rfind(b"}")
-            if rbrace == -1 or any(b != 0x20 for b in chunk[rbrace + 1 :]):
+            if rbrace == -1 or any(b not in (0x20, 0x09, 0x0A, 0x0D) for b in chunk[rbrace + 1 :]):
                 return False
         else:
             if ctype == 0x4E4F534A:  # Duplicate JSON chunk forbidden
@@ -701,9 +1231,12 @@ def _validate_glb_container(path: Path) -> bool:
                 if chunk_idx != 1 or seen_bin:
                     return False
                 seen_bin = True
+                bin_chunk = chunk
         off += clen
         chunk_idx += 1
-    return chunk_idx >= 1 and off == total_len
+    if not (chunk_idx >= 1 and off == total_len and parsed_root is not None):
+        return False
+    return _validate_gltf_document(parsed_root, base_dir=path.parent, bin_chunk=bin_chunk)
 
 
 def _stock_semantic_dump(
@@ -715,12 +1248,18 @@ def _stock_semantic_dump(
     companion_root: Path | None = None,
     import_root: Path | None = None,
     extra_text_files: dict[str, str] | None = None,
+    reject_errors: bool = False,
     timeout: float = 30.0,
 ) -> str | None:
     """Validate a binary .scn/.res/.glb/.gltf or imported product by loading it in unprivileged stock Godot."""
     if not _is_elf(gold_bin) or not artifact.is_file():
         return None
-    if artifact.suffix.lower() == ".glb" and not _validate_glb_container(artifact):
+    suf_low = artifact.suffix.lower()
+    if suf_low == ".glb" and not _validate_glb_container(artifact):
+        return None
+    if suf_low == ".gltf" and not _validate_gltf_json_file(artifact):
+        return None
+    if suf_low in (".res", ".scn") and not _validate_rsrc_container(artifact):
         return None
     tmp = _mk_stock_tmp("cross-inspect-")
     try:
@@ -782,11 +1321,150 @@ def _stock_semantic_dump(
         )
         if r.returncode != 0:
             return None
-        return mask_terminal(r.stdout, str(proj), str(gold_bin), str(home))
+        if reject_errors:
+            combined_out = r.stderr + "\n" + r.stdout
+            if any(tok in combined_out for tok in ("ERROR:", "SCRIPT ERROR:", "Parse Error", "LOAD_NULL")):
+                return None
+        prefix = ""
+        if suf in (".res", ".scn"):
+            try:
+                magic = artifact.read_bytes()[:4]
+            except OSError:
+                magic = b""
+            if magic in (b"RSCC", b"RSRC"):
+                prefix = f"BIN_CONTAINER={magic.decode('ascii')}\n"
+        return prefix + mask_terminal(r.stdout, str(proj), str(gold_bin), str(home))
     except (OSError, subprocess.SubprocessError):
         return None
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+_STOCK_CANON_SAVE_GD = '''extends SceneTree
+func _init():
+	var args = OS.get_cmdline_user_args()
+	if args.size() < 2:
+		quit(2)
+		return
+	var res = ResourceLoader.load(args[0], "", ResourceLoader.CACHE_MODE_IGNORE)
+	if res == null:
+		print("LOAD_NULL")
+		quit(1)
+		return
+	var err = ResourceSaver.save(res, args[1])
+	if err != OK:
+		print("SAVE_ERR=%d" % err)
+		quit(1)
+		return
+	print("CANON_OK")
+	quit(0)
+'''
+
+
+def _stock_canonical_text_save(
+    gold_bin: Path,
+    artifact: Path,
+    *,
+    timeout: float = 30.0,
+) -> str | None:
+    """Load a text .tres/.tscn in isolated stock Godot (rejecting errors) and resave canonically so stored defaults normalize."""
+    if not _is_elf(gold_bin) or not artifact.is_file():
+        return None
+    suf = artifact.suffix.lower()
+    if suf not in (".tres", ".tscn"):
+        return None
+    tmp = _mk_stock_tmp("cross-canon-")
+    try:
+        home = tmp / "home"
+        proj = tmp / "proj"
+        home.mkdir()
+        proj.mkdir()
+        (proj / "project.godot").write_text('config_version=5\n[application]\nconfig/name="CrossCanon"\n')
+        (proj / "canon_save.gd").write_text(_STOCK_CANON_SAVE_GD)
+        in_name = f"input{suf}"
+        out_name = f"canon{suf}"
+        shutil.copyfile(artifact, proj / in_name)
+        r = _run_stock_isolated(
+            gold_bin,
+            ["--headless", "--quit", "--path", str(proj), "--script", "res://canon_save.gd", "--", f"res://{in_name}", f"res://{out_name}"],
+            tmp_root=tmp,
+            cwd=proj,
+            home=home,
+            timeout=timeout,
+        )
+        if r.returncode != 0:
+            return None
+        combined_out = r.stderr + "\n" + r.stdout
+        if "CANON_OK" not in r.stdout or any(
+            tok in combined_out for tok in ("ERROR:", "SCRIPT ERROR:", "Parse Error", "LOAD_NULL", "SAVE_ERR=")
+        ):
+            return None
+        out_p = proj / out_name
+        if not out_p.is_file():
+            return None
+        return out_p.read_text(encoding="utf-8", errors="strict")
+    except (OSError, UnicodeDecodeError, subprocess.SubprocessError):
+        return None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _tres_stock_equivalent(
+    gold_bin: Path | None,
+    pa: Path,
+    pb: Path,
+    ps: Path,
+    *,
+    rel_tol: float,
+    abs_tol: float,
+) -> bool:
+    """Accept semantically identical text .tres/.tscn files (e.g. explicitly serialized defaults) via isolated stock canonical resave."""
+    if gold_bin is None or not _is_elf(gold_bin):
+        return False
+    suf = pa.suffix.lower()
+    if suf not in (".tres", ".tscn") or ps.suffix.lower() != suf:
+        return False
+    expected_hdr = "[gd_resource" if suf == ".tres" else "[gd_scene"
+    try:
+        head = ps.read_bytes()[:4096].decode("utf-8", errors="strict").lstrip("\ufeff \t\r\n")
+    except (OSError, UnicodeDecodeError):
+        return False
+    if not head.startswith(expected_hdr):
+        return False
+    cs = _stock_canonical_text_save(gold_bin, ps)
+    if cs is None:
+        return False
+    ca = _stock_canonical_text_save(gold_bin, pa)
+    if ca is not None and compare_text(ca, cs, tscn=True, rel_tol=rel_tol, abs_tol=abs_tol):
+        return True
+    if pb != pa:
+        cb = _stock_canonical_text_save(gold_bin, pb)
+        if cb is not None and compare_text(cb, cs, tscn=True, rel_tol=rel_tol, abs_tol=abs_tol):
+            return True
+    return False
+
+
+def _validate_gcpf_framing(path: Path, expected_mode: int) -> bool:
+    """Validate Godot FileAccessCompressed (GCPF) header, declared compression mode, block bounds, and GCPF footer."""
+    import struct
+
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return False
+    if len(raw) < 20 or raw[:4] != b"GCPF" or raw[-4:] != b"GCPF":
+        return False
+    declared_mode, block_size, read_total = struct.unpack_from("<III", raw, 4)
+    if declared_mode != expected_mode or block_size == 0:
+        return False
+    bc = (read_total // block_size) + 1
+    table_end = 16 + bc * 4
+    payload_end = len(raw) - 4
+    if table_end > payload_end:
+        return False
+    csizes = struct.unpack_from(f"<{bc}I", raw, 16)
+    total_compressed = sum(csizes)
+    return table_end + total_compressed == payload_end
 
 
 def _stock_verify_compressed_user(
@@ -796,8 +1474,10 @@ def _stock_verify_compressed_user(
     *,
     timeout: float = 30.0,
 ) -> str | None:
-    """Decode a Godot FileAccess.open_compressed artifact using unprivileged stock Godot and return payload SHA-256."""
+    """Validate GCPF framing & mode, then decode in unprivileged stock Godot and return payload SHA-256."""
     if not _is_elf(gold_bin) or not artifact.is_file():
+        return None
+    if not _validate_gcpf_framing(artifact, mode):
         return None
     tmp = _mk_stock_tmp("cross-decomp-")
     try:
@@ -855,6 +1535,73 @@ def _stock_verify_encrypted_user(
             timeout=timeout,
         )
         if r.returncode != 0:
+            return None
+        return mask_terminal(r.stdout, str(proj), str(gold_bin), str(home))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+_STOCK_ZIP_VERIFY_GD = r'''extends SceneTree
+
+func _init() -> void:
+	var args = OS.get_cmdline_user_args()
+	if args.size() < 1:
+		quit(2)
+		return
+	var zr = ZIPReader.new()
+	var err = zr.open(args[0])
+	if err != OK:
+		print("ZIP_OPEN_ERR=%d" % err)
+		quit(1)
+		return
+	var files = Array(zr.get_files())
+	files.sort()
+	for f in files:
+		var raw = zr.read_file(str(f))
+		var hc = HashingContext.new()
+		hc.start(HashingContext.HASH_SHA256)
+		if not raw.is_empty():
+			hc.update(raw)
+		print("ZIP_ENTRY:%s:%d:%s" % [str(f), raw.size(), hc.finish().hex_encode()])
+	zr.close()
+	print("ZIP_OK")
+	quit(0)
+'''
+
+
+def _stock_verify_zip(
+    gold_bin: Path,
+    artifact: Path,
+    *,
+    timeout: float = 30.0,
+) -> str | None:
+    """Verify a .zip archive is readable by stock Godot ZIPReader and return member digests."""
+    if not _is_elf(gold_bin) or not artifact.is_file():
+        return None
+    tmp = _mk_stock_tmp("cross-zip-")
+    try:
+        home = tmp / "home"
+        proj = tmp / "proj"
+        home.mkdir()
+        proj.mkdir()
+        (proj / "project.godot").write_text('config_version=5\n[application]\nconfig/name="CrossZip"\n')
+        (proj / "verify_zip.gd").write_text(_STOCK_ZIP_VERIFY_GD)
+        target = proj / "archive.zip"
+        shutil.copyfile(artifact, target)
+        r = _run_stock_isolated(
+            gold_bin,
+            ["--headless", "--quit", "--path", str(proj), "--script", "res://verify_zip.gd", "--", str(target)],
+            tmp_root=tmp,
+            cwd=proj,
+            home=home,
+            timeout=timeout,
+        )
+        if r.returncode != 0:
+            return None
+        combined = r.stderr + "\n" + r.stdout
+        if "ZIP_OK" not in r.stdout or any(tok in combined for tok in ("ERROR:", "SCRIPT ERROR:", "ZIP_OPEN_ERR=")):
             return None
         return mask_terminal(r.stdout, str(proj), str(gold_bin), str(home))
     except (OSError, subprocess.SubprocessError):
@@ -1068,6 +1815,9 @@ def _stage_case(
     initial: dict[str, str] = {}
     if case["mode"] == "gdsuite":
         shutil.copytree(data / "gdsuite", work, dirs_exist_ok=True)
+        nested_pg = work / "scripts/project.godot"
+        if nested_pg.exists():
+            nested_pg.unlink()
         script_rel = case["script_rel"]
         if gdsuite_sentinel is not None and "/features/" in script_rel:
             sp = work / "scripts" / script_rel
@@ -1132,11 +1882,14 @@ def _drive_x11_actions(
     stop_evt: threading.Event,
     status: dict[str, bool],
     proc_pid: int | None = None,
+    work_dir: Path | None = None,
+    capture_dir: Path | None = None,
+    captured_files: dict[str, Path] | None = None,
 ) -> None:
-    """Inject real X11 window focus, pointer, and keyboard events into a running game window and record delivery."""
+    """Inject real X11 window focus, pointer, keyboard, and swapchain-capture events into a running game window."""
     xenv = {"PATH": "/usr/bin:/bin", "DISPLAY": display, "LC_ALL": "C"}
     win_id = ""
-    deadline = time.monotonic() + 25.0
+    deadline = time.monotonic() + 30.0
     pid_grace = time.monotonic() + 4.0
     while not stop_evt.is_set() and time.monotonic() < deadline:
         ids: list[str] = []
@@ -1179,6 +1932,25 @@ def _drive_x11_actions(
         op = parts[0]
         if op == "sleep":
             stop_evt.wait(float(parts[1]))
+        elif op == "wait_file" and len(parts) == 2 and work_dir is not None:
+            marker_p = work_dir / Path(parts[1]).name
+            w_deadline = time.monotonic() + 45.0
+            while not stop_evt.is_set() and time.monotonic() < w_deadline:
+                if marker_p.is_file():
+                    break
+                stop_evt.wait(0.05)
+        elif op == "capture" and len(parts) == 2 and capture_dir is not None and captured_files is not None:
+            fname = Path(parts[1]).name
+            cap_root = capture_dir / "__x11_captures"
+            cap_root.mkdir(parents=True, exist_ok=True)
+            dst = cap_root / fname
+            rc = subprocess.run(
+                ["import", "-window", win_id, str(dst)],
+                env=xenv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=False,
+            ).returncode
+            if rc == 0 and dst.is_file() and dst.stat().st_size > 0:
+                captured_files[f"x11://{fname}"] = dst
+                delivered_any = True
         elif op == "click" and len(parts) == 3:
             rc = subprocess.run(
                 ["xdotool", "mousemove", "--window", win_id, parts[1], parts[2], "click", "1"],
@@ -1276,11 +2048,14 @@ def _run_one(
         t_err = threading.Thread(target=_read_capped, args=(proc.stderr, MAX_OUTPUT_BYTES, err_chunks), daemon=True)
         t_out.start()
         t_err.start()
+        x11_captured: dict[str, Path] = {}
         t_x11: threading.Thread | None = None
         if x11_actions and display:
             rendered_actions = [a.replace("{X11_TOKEN}", x11_token) for a in x11_actions]
             t_x11 = threading.Thread(
-                target=_drive_x11_actions, args=(display, rendered_actions, stop_evt, x11_status, proc.pid), daemon=True
+                target=_drive_x11_actions,
+                args=(display, rendered_actions, stop_evt, x11_status, proc.pid, work, out_dir, x11_captured),
+                daemon=True,
             )
             t_x11.start()
 
@@ -1308,7 +2083,7 @@ def _run_one(
         if uid is not None:
             kill_user(uid)
         x11_ok = True if not (x11_actions and display) else (x11_status["window_mapped"] and x11_status["events_sent"])
-        return step_rc, b"".join(out_chunks), b"".join(err_chunks), timed_out[0], x11_ok
+        return step_rc, b"".join(out_chunks), b"".join(err_chunks), timed_out[0], x11_ok, x11_captured
 
     t0 = time.monotonic()
     pre_elapsed = 0.0
@@ -1320,7 +2095,7 @@ def _run_one(
     if pre_args:
         t_pre = time.monotonic()
         pre_lim = pre_timeout if pre_timeout is not None else timeout
-        pre_rc, pre_out, pre_err, pre_to, _ = _exec_step(pre_args, pre_lim)
+        pre_rc, pre_out, pre_err, pre_to, _, _ = _exec_step(pre_args, pre_lim)
         pre_elapsed = time.monotonic() - t_pre
         if pre_to:
             return RunOutput(-1, "", "", {}, time.monotonic() - t0, True, pre_elapsed=pre_elapsed, main_elapsed=0.0)
@@ -1344,7 +2119,7 @@ def _run_one(
 
     t_main = time.monotonic()
     x11_actions = case.get("x11_actions") or None
-    rc, out_b, err_b, step_to, x11_ok = _exec_step(args, timeout, x11_actions=x11_actions)
+    rc, out_b, err_b, step_to, x11_ok, x11_captured = _exec_step(args, timeout, x11_actions=x11_actions)
     main_elapsed = time.monotonic() - t_main
     elapsed = time.monotonic() - t0
     if step_to:
@@ -1355,6 +2130,7 @@ def _run_one(
         collect_import_products=collect_import_products,
         collect_files=collect_files,
     )
+    files.update(x11_captured)
     return RunOutput(
         rc,
         out_b.decode("utf-8", errors="replace"),
@@ -1449,6 +2225,13 @@ def _check_gold_evidence(case: dict, ra: RunOutput, rb: RunOutput) -> str | None
             vw = validate_wav(wp.read_bytes())
             if vw is None or not any(b != 0 for b in vw[3]):
                 return f"invalid or silent reference WAV: {wp.name}"
+    distinct_pair = case.get("require_distinct_captures")
+    if isinstance(distinct_pair, list) and len(distinct_pair) == 2:
+        k1, k2 = str(distinct_pair[0]), str(distinct_pair[1])
+        if k1 not in ra.files or k2 not in ra.files or k1 not in rb.files or k2 not in rb.files:
+            return f"missing required live X11 capture ({k1}, {k2})"
+        if compare_png(ra.files[k1], ra.files[k2]):
+            return f"live X11 captures {k1} and {k2} did not show visible scene motion"
     return None
 
 
@@ -1731,7 +2514,9 @@ def _grade_sub_case(
         sub_file_keys = {k for k in rs.files if k not in gltf_companions_sub}
         extra_files = sorted(sub_file_keys - expected_files)
         total_comps = len(spec.components) + len(extra_files)
-        if rs.timed_out or rs.rc != spec.rc or not rs.x11_delivered:
+        has_terminal_comp = any(kind == "terminal" for kind, _ in spec.components)
+        req_stdout_ok = has_terminal_comp or all(tok in rs.stdout for tok in case.get("require_stdout", []))
+        if rs.timed_out or rs.rc != spec.rc or not rs.x11_delivered or not req_stdout_ok:
             score = 0.0
             passed = 0
         else:
@@ -1782,6 +2567,7 @@ def _grade_sub_case(
                     elif (
                         compare_file(pa, ps, spec.work_dir, str(sub_work), rel_tol=rel_tol, abs_tol=abs_tol)
                         or compare_file(pb, ps, spec.work_dir, str(sub_work), rel_tol=rel_tol, abs_tol=abs_tol)
+                        or _tres_stock_equivalent(spec.gold_bin, pa, pb, ps, rel_tol=rel_tol, abs_tol=abs_tol)
                     ):
                         if rel in spec.pck_launch_dumps and spec.gold_bin is not None:
                             ls = _stock_launch_pack(spec.gold_bin, ps)
@@ -1790,6 +2576,11 @@ def _grade_sub_case(
                                 compare_text(la, ls, rel_tol=rel_tol, abs_tol=abs_tol)
                                 or compare_text(lb, ls, rel_tol=rel_tol, abs_tol=abs_tol)
                             ):
+                                passed += 1
+                        elif rel.lower().endswith(".zip") and spec.gold_bin is not None and _is_elf(spec.gold_bin):
+                            za = _stock_verify_zip(spec.gold_bin, pa)
+                            zs = _stock_verify_zip(spec.gold_bin, ps)
+                            if za is not None and zs is not None and compare_text(za, zs, exact=True):
                                 passed += 1
                         else:
                             passed += 1

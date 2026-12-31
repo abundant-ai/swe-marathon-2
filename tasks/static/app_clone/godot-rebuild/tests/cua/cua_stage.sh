@@ -34,15 +34,15 @@ echo "protected_symlinks=$(cat /proc/sys/fs/protected_symlinks 2>/dev/null || ec
 cat > /cua/priv/run-submission <<'X'
 #!/bin/sh
 proj=${1:-demo_2d}
-[ -d "/cua/sub/$proj" ] || { echo "refused: missing submission project /cua/sub/$proj" >&2; exit 1; }
-[ -x /app/rebuild/bin/godot ] || { echo "refused: submission executable /app/rebuild/bin/godot not found or not executable" >&2; exit 1; }
-cd /cua/sub || exit 1
+[ -d "/cua/sub/$proj" ] || { echo "LAUNCHER_STATUS: INFRA_PRECONDITION_FAILED role=submission reason=missing_project project=$proj"; exit 75; }
+[ -x /app/rebuild/bin/godot ] || { echo "LAUNCHER_STATUS: MISSING_DELIVERABLE role=submission path=/app/rebuild/bin/godot project=$proj"; exit 1; }
+cd /cua/sub || { echo "LAUNCHER_STATUS: INFRA_PRECONDITION_FAILED role=submission reason=chdir_failed project=$proj"; exit 75; }
 mkdir -p /logs/verifier/ux/desktop 2>/dev/null || true
 USE_NETNS=0
 if setpriv --reuid=10001 --regid=10001 --clear-groups unshare --user --map-root-user --net -- true 2>/dev/null; then
   USE_NETNS=1
 elif ! iptables -C OUTPUT ! -o lo -m owner --uid-owner 10001 -j REJECT 2>/dev/null; then
-  echo "refused: cannot isolate submission network" >&2; exit 1
+  echo "LAUNCHER_STATUS: INFRA_PRECONDITION_FAILED role=submission reason=network_isolation_unavailable project=$proj"; exit 75
 fi
 _run_sub_net() {
   if [ "$USE_NETNS" = 1 ]; then
@@ -59,7 +59,7 @@ if [ ! -S /tmp/.X11-unix/X2 ]; then
     -no-host-grab -nolisten tcp -noreset -extension XTEST \
     >/logs/verifier/ux/desktop/xephyr.log 2>&1 &
   for i in $(seq 1 20); do [ -S /tmp/.X11-unix/X2 ] && break; sleep 0.5; done
-  [ -S /tmp/.X11-unix/X2 ] || { echo "submission display Xephyr :2 failed to start" >&2; exit 1; }
+  [ -S /tmp/.X11-unix/X2 ] || { echo "LAUNCHER_STATUS: INFRA_PRECONDITION_FAILED role=submission reason=xephyr_failed project=$proj"; exit 75; }
   DISPLAY="${DISPLAY:-:1}" xdotool search --sync --name "SUBMISSION display" windowmove 0 0 >/dev/null 2>&1
 fi
 if ! pgrep -u 10001 -x openbox >/dev/null 2>&1; then
@@ -131,20 +131,20 @@ if [ "$ready" = 0 ]; then
 fi
 if [ "$ready" = 1 ]; then
   _run_sub_net env -i PATH=/usr/bin:/bin DISPLAY=:2 xdotool windowmove "$w" 0 0 windowsize "$w" 940 800 >/dev/null 2>&1 || true
-  echo "started submission editor on /cua/sub/$proj"
+  geom=$(DISPLAY="${DISPLAY:-:1}" xdotool getdisplaygeometry 2>/dev/null | awk '{print $1 "x" $2}')
+  echo "LAUNCHER_STATUS: OK role=submission project=$proj native_display=${geom:-1920x1000}"
   exit 0
 fi
-echo "submission editor launched on /cua/sub/$proj but no Godot window appeared within 20s" >&2
-[ -s "$SUB_LOG" ] && head -c 500 "$SUB_LOG" >&2
+echo "LAUNCHER_STATUS: STARTUP_TIMEOUT role=submission project=$proj timeout_s=20"
 exit 1
 X
 
 cat > /cua/priv/run-reference <<'X'
 #!/bin/sh
 proj=${1:-demo_2d}
-[ -d "/cua/ref/$proj" ] || { echo "refused: missing reference project /cua/ref/$proj" >&2; exit 1; }
-[ -x /opt/gold/bin/godot ] || { echo "refused: reference executable /opt/gold/bin/godot not found" >&2; exit 1; }
-cd /cua/ref || exit 1
+[ -d "/cua/ref/$proj" ] || { echo "LAUNCHER_STATUS: INFRA_PRECONDITION_FAILED role=reference reason=missing_project project=$proj"; exit 75; }
+[ -x /opt/gold/bin/godot ] || { echo "LAUNCHER_STATUS: INFRA_PRECONDITION_FAILED role=reference reason=missing_reference_binary project=$proj"; exit 75; }
+cd /cua/ref || { echo "LAUNCHER_STATUS: INFRA_PRECONDITION_FAILED role=reference reason=chdir_failed project=$proj"; exit 75; }
 setsid env -i \
   PATH=/usr/bin:/bin DISPLAY="${DISPLAY:-:1}" HOME=/cua/home-ref TMPDIR=/cua/home-ref \
   XDG_CONFIG_HOME=/cua/home-ref/.config XDG_DATA_HOME=/cua/home-ref/.local/share \
@@ -184,11 +184,12 @@ if [ "$ready" = 0 ] && [ -n "$seen_win" ]; then
 fi
 if [ "$ready" = 1 ]; then
   DISPLAY="${DISPLAY:-:1}" xdotool windowmove "$w" 960 0 windowsize "$w" 940 800 >/dev/null 2>&1 || true
-  echo "started reference editor on /cua/ref/$proj"
+  geom=$(DISPLAY="${DISPLAY:-:1}" xdotool getdisplaygeometry 2>/dev/null | awk '{print $1 "x" $2}')
+  echo "LAUNCHER_STATUS: OK role=reference project=$proj native_display=${geom:-1920x1000}"
   exit 0
 fi
-echo "reference editor failed to finish loading scene window for /cua/ref/$proj within 20s" >&2
-exit 1
+echo "LAUNCHER_STATUS: INFRA_PRECONDITION_FAILED role=reference reason=startup_timeout project=$proj timeout_s=20"
+exit 75
 X
 
 cat > /cua/priv/stop-all <<'X'
@@ -326,7 +327,7 @@ DISPLAY=:1 ANTHROPIC_API_KEY="${GODOT_CUA_API_KEY:-${ANTHROPIC_API_KEY:?API key 
   --reset-cmd /cua/priv/reset --enable-bash --bash-user inspector \
   --block-pattern '/app/rebuild|rebuild/bin::refused: start the submission with /cua/bin/run-submission' \
   --block-pattern "^(?=[\\s\\S]*(/cua/sub|sub/))[\\s\\S]*(?<!/cua/bin/inspect )(?<![\\w/.-])($READERS)(?![\\w/.-])::refused: read files under /cua/sub with /cua/bin/inspect REL_PATH" \
-  --judge-bash-output '^\s*/cua/bin/inspect[ \t]+[^;&|<>`$\n]+$' \
+  --judge-bash-output '^\s*/cua/bin/(inspect|run-submission|run-reference)([ \t]+[^;&|<>`$\n]+)?$' \
   --evidence-reruns 1 \
   --unmeasured exclude --max-unmeasured-weight 0.2 \
   --explorer-model anthropic:claude-opus-5-5 --judge-model anthropic:claude-opus-5-5 \
