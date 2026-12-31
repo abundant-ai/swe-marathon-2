@@ -1,21 +1,22 @@
 [cua]
-max_turns = 80
+max_turns = 120
 
 [[criterion]]
 id = "main_window_and_sample_viewport"
 weight = 1.0
 type = "rubric"
 description = '''
-Opens SolidCraft with `--sample` showing the matching desktop layout, ribbon tabs, Browser tree, History timeline, ViewCube, and interactive 3D viewport.
+Opens SolidCraft with `--sample` showing the matching desktop layout, ribbon tabs, Browser tree, History timeline, ViewCube, navigation bar, and interactive 3D viewport.
 
 All of these must hold:
-(1) Both submission and reference open `--sample` showing the top menu bar (`File`, Undo/Redo, `Sample Plate` document tab), Workspace selector (`Design`), ribbon tabs (`Model`, `Surface`, `Assemble`, `Insert`, `Inspect`, `Annotate`, `Manage`, `View`, `Sheet Metal`, `Weldments`), Browser tree (`Sample Plate`, `Bodies -> Plate`, `Sketches`), bottom History timeline with feature icons and rollback bar, top-right ViewCube, and the shaded 3D sample plate with boss and mounting holes;
-(2) Clicking or dragging the 3D viewport (or clicking a face on the ViewCube) rotates/updates the 3D view interactively on both sides without crashing or blanking the canvas.
+(1) Both submission and reference open `--sample` showing the top menu bar (`File`, Undo/Redo, `Sample Plate` document tab), Workspace selector (`Design`), ribbon tabs matching the reference (`Model`, `Surface`, `Assemble`, `Insert`, `Inspect`, `Annotate`, `Manage`, `View`, `Sheet Metal`), Browser tree (`Sample Plate`, `Bodies -> Plate`, `Sketches`), bottom History timeline with feature icons and rollback bar, top-right ViewCube, bottom navigation bar, and the shaded 3D sample plate with boss and mounting holes;
+(2) Clicking the same ViewCube axis (the blue Z axis) directly on BOTH submission AND reference (not via Named Views menu) produces an observable change in both the 3D part projection (isometric to top view) and the orientation gizmo without crashing or blanking the canvas; hover or selection highlighting alone does not satisfy this condition;
+(3) Activating the **Orbit** tool on the bottom navigation bar and smoothly dragging across the 3D viewport with `/cua/bin/drag` on BOTH sides continuously rotates the 3D part and orientation gizmo (distinct from the ViewCube axis click), and clicking Home/Fit restores the framed view cleanly.
 
-Steps: run `/cua/bin/run-submission --sample` and `/cua/bin/run-reference --sample`; wait for both windows; take screenshot; on both sides drag inside the 3D viewport using `/cua/bin/drag` (or click a ViewCube axis) to rotate the camera; take screenshot.
+Steps: run `/cua/bin/run-submission --sample` and `/cua/bin/run-reference --sample`; wait for both windows and dismiss any first-run notice; take the initial before screenshot; click the blue Z axis directly on the ViewCube on the submission (left half) AND on the reference (right half) — do NOT use Named Views — wait 1s and take the after-ViewCube screenshot showing both sides switched to top-down projection; next click the `Orbit` button on the bottom navigation bar on BOTH sides, smoothly drag across each viewport using `/cua/bin/drag` (left side e.g. `540 490 660 540`, right side `1500 490 1620 540`), wait 1s and take the after-orbit screenshot confirming both 3D models and orientation gizmos rotated smoothly; click Home or Fit on both sides and take the restored screenshot.
 '''
 levels = [
   "No higher level applies: app fails to open, crashes, shows a blank/broken 3D viewport, or omits core UI panels (ribbon, Browser, History).",
-  "App opens and renders the 3D sample plate, but major UI elements (ribbon tabs, Browser, History, ViewCube) or viewport interaction differ materially from the reference.",
-  "All conditions hold and are clearly supported by before-and-after screenshots.",
+  "App opens and renders the 3D sample plate, but major UI elements, direct ViewCube Z-axis interaction, or navigation-bar Orbit drag fail or differ materially from the reference.",
+  "All three conditions hold and are clearly supported by before, after-ViewCube, after-orbit, and restored screenshots.",
 ]

@@ -75,8 +75,8 @@ surfaces:
   with hidden-line removal, dimensions, GD&T frames, balloons, tables, title blocks, and export
   to PDF, SVG, DXF, and PNG.
 - **File formats:** Native `.sc` design containers (read, write, round-trip, and `textconv`);
-  import and export of STEP, IGES, STL, OBJ, 3MF, glTF/GLB, OpenUSD (`.usda`/`.usdz`, interchange
-  and distribution), and URDF; import of FreeCAD and Rhino files.
+  import and export of STEP, IGES, STL, OBJ, 3MF, GLB (binary glTF), and OpenUSD
+  (`.usda`/`.usdz`, interchange and distribution); export of URDF; import of FreeCAD and Rhino files.
 - **Viewport snapshots and rendering:** Deterministic CPU and software-GPU viewport snapshots
   (including camera presets and section planes), thumbnails, and studio product rendering with
   materials, appearances, studio lighting, and HDR environments.
@@ -89,8 +89,8 @@ surfaces:
   TypeScript `run_script` execution with automatic rollback on failure, and sandboxed WebAssembly
   plugin validation/execution (`plugin.*`). The unmodified Python client (`import solidcraft`)
   must work when pointed at your CLI via `SOLIDCRAFT_CLI`.
-- **Desktop GUI (`solidcraft`):** Window launch on X11 displays (`1280×800`, and remaining cleanly
-  laid out with all required controls reachable down to `940×940` side-by-side windows; `--sample`,
+- **Desktop GUI (`solidcraft`):** Window launch on X11 displays (`1280×800`, remaining cleanly
+  laid out with all required controls reachable down to `940×940` windows; `--sample`,
   `--control PORT`, `--new-instance`, `--view`, `--read-only`, file arguments), workspace
   switcher (`Design`, `Drawing`, `Render`), ribbon tabs (`Model`, `Surface`, `Assemble`, `Insert`,
   `Inspect`, `Annotate`, `Manage`, `View`, `Sheet Metal`, `Weldments`), Browser tree, interactive
@@ -112,7 +112,9 @@ interfaces (CLI arguments, JSON scripts, MCP, desktop GUI, file inputs/outputs) 
 - Do not reproduce SolidCraft's or SolidCore's source code from memory or any copy.
 - Do not decompile, disassemble, or trace the installed binaries (`objdump`, `nm`, `strings`,
   `gdb`, `strace`, `ltrace`, `perf`, or similar). You may use any tool on binaries you build.
-- Do not wrap, copy, or invoke the installed binaries.
+- Running the installed binaries through their normal interfaces during discovery is permitted, but
+  your submitted source code, `compile.sh`, and built executables must not wrap, copy, or invoke
+  the installed binaries.
 
 ## What to deliver
 
@@ -125,10 +127,10 @@ SolidCraft, `/app/docs`, `/app/examples`, or network access, within two hours, i
 
 (Both may be separate binaries or `solidcraft-cli` may delegate to `solidcraft --cli`.) Any
 assets, fonts, or resources your build needs at runtime must live inside `/app/rebuild` and be
-located without external setup. Do not store source files under `/app/rebuild/bin`, and do not
-leave prebuilt executables, shared/static libraries, object files, or WebAssembly binaries in
-`/app/rebuild` outside what `compile.sh` produces. Do not rely on execute bits surviving source
-copying.
+located without external setup. Before grading, the verifier removes `/app/rebuild/bin` and any
+prebuilt executables, shared/static libraries, object files, or WebAssembly binaries and rebuilds
+from scratch via `bash /app/rebuild/compile.sh`. Do not store source files under `/app/rebuild/bin`,
+and do not rely on prebuilt binaries or execute bits surviving cleanup.
 
 Your binaries will run without the installed SolidCraft present, as a user that cannot write to
 `/app/rebuild`, with a fresh `HOME` directory and (for GUI workflows) `DISPLAY` pointed at an X

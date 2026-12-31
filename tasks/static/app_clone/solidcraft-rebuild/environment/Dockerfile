@@ -70,7 +70,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libeigen3-dev libfreetype-dev libharfbuzz-dev libpng-dev zlib1g-dev libzstd-dev \
       libgl1 libegl1 libgl1-mesa-dri mesa-vulkan-drivers libvulkan1 libxkbcommon-x11-0 \
       dbus-x11 xvfb openbox xdotool xclip x11-utils imagemagick fonts-dejavu-core \
-      poppler-utils procps less file jq \
+      zenity poppler-utils procps less file jq \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -r goldexec && useradd -m -u 1000 -s /bin/bash dev
 

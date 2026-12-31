@@ -1,5 +1,5 @@
 [cua]
-max_turns = 80
+max_turns = 100
 
 [[criterion]]
 id = "command_search_create_box_and_save"
@@ -9,14 +9,14 @@ description = '''
 Uses the Command Search palette (`S`) in `part_blank/design.sc` to create a solid box of dimensions `length={box_len}`, `width={box_wid}`, `height={box_ht}` and saves the design.
 
 All of these must hold:
-(1) Pressing `s` in both submission and reference opens the Command Search popup;
-(2) Entering `solid.box {"length": {box_len}, "width": {box_wid}, "height": {box_ht}}` and confirming creates a visible 3D shaded box in the viewport and adds a body/feature in the Browser and History timeline;
-(3) Saving (`Ctrl+S`) and running `/cua/bin/inspect part_blank/design.sc` shows `MATCH: SAME` with matching box volume and bounding box.
+(1) Pressing `s` in both submission and reference opens the Command Search popup showing the populated `solid.box {"length": {box_len}, "width": {box_wid}, "height": {box_ht}}` command (verified by a screenshot captured BEFORE pressing Return);
+(2) Confirming with Return creates a visible 3D shaded box in the viewport on BOTH sides (using Fit / dismissing any first-run notice if needed so the box is not clipped) and adds a body/feature in the Browser and History timeline;
+(3) Saving (`Ctrl+S`) on BOTH sides and running standalone `/cua/bin/inspect part_blank/design.sc` shows `STATE: NONEMPTY_SOLID`, `TIMELINE_MATCH: SAME`, and `MATCH: SAME` with matching box volume (`> 0`) and bounding box.
 
-Steps: run `/cua/bin/run-submission part_blank/design.sc` and `/cua/bin/run-reference part_blank/design.sc`; on both sides focus the window, press `s`, type `solid.box {"length": {box_len}, "width": {box_wid}, "height": {box_ht}}`, press Return, take screenshot, press `Ctrl+s`, wait 1s; run `/cua/bin/inspect part_blank/design.sc`.
+Steps: run `/cua/bin/run-submission part_blank/design.sc` and `/cua/bin/run-reference part_blank/design.sc`; wait 2s for both windows to render; FIRST focus the left (submission) canvas (click its 3D viewport), press `s`, type `solid.box {"length": {box_len}, "width": {box_wid}, "height": {box_ht}}`, and take a screenshot confirming the left popup is populated; NEXT focus the right (reference) canvas (click its 3D viewport), press `s`, type the exact same `solid.box {"length": {box_len}, "width": {box_wid}, "height": {box_ht}}`, and take a screenshot confirming the right popup is populated; press `Return` on the right side (reference) and wait 1s to confirm the reference box appears; click the left Command Search input (or re-open `s` if closed) and press `Return` ONLY on the left side (submission) — do NOT click a Run button as a mouse workaround if keyboard Return fails to execute; click Fit on both sides if needed and take a settled screenshot confirming the shaded 3D box appears on BOTH sides; press `Ctrl+s` on the right side and `Ctrl+s` on the left side, wait 1s; then run `/cua/bin/inspect part_blank/design.sc` as a standalone bash command.
 '''
 levels = [
-  "No higher level applies: Command Search fails to open or execute `solid.box`, geometry does not appear, or `/cua/bin/inspect` shows missing/mismatched saved geometry.",
-  "Command Search works visually, but saved `.sc` geometry fails to match the reference volume/bbox in `/cua/bin/inspect` or lacks Browser/History updates.",
-  "All three conditions hold and are supported by screenshots and `/cua/bin/inspect part_blank/design.sc`.",
+  "No higher level applies: Command Search fails to open, fails to execute `solid.box` via keyboard Return (clicking Run as a mouse workaround does NOT count as passing Return confirmation), or does not render a shaded 3D box.",
+  "Command Search opens and executes `solid.box` via keyboard Return to show a visible shaded box, but Browser/History updates are missing or saved `.sc` geometry/timeline fails to match reference in `/cua/bin/inspect`.",
+  "All three conditions hold and are supported by popup + settled screenshots and standalone `/cua/bin/inspect part_blank/design.sc`.",
 ]

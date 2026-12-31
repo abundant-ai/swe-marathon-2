@@ -1,0 +1,21 @@
+[cua]
+max_turns = 80
+
+[[criterion]]
+id = "render_workspace_scene_and_preview"
+weight = 1.0
+type = "rubric"
+description = '''
+Opens `--sample`, switches to the interactive `Render` workspace, verifies the live Render preview and scene/appearance/lighting controls, changes a visible appearance or lighting setting, and verifies the preview updates on both sides.
+
+All of these must hold:
+(1) Switching the Workspace selector from `Design` to `Render` on both sides opens the Render workspace displaying the 3D sample plate preview alongside Render controls (`Look`, `Light`, `Frame`, `Output`, `Scene`, `Appearances`);
+(2) Changing a visible lighting/environment or appearance preset (for example under `Look` or `Light` / `Appearances`) visibly updates the rendered preview on both sides without crashing or blanking the canvas.
+
+Steps: run `/cua/bin/run-submission --sample` and `/cua/bin/run-reference --sample`; wait for both windows to render; switch the Workspace selector to `Render` on both sides and take a screenshot showing the initial Render workspace preview and controls; change the same visible lighting/look or appearance setting on both sides, wait for the preview to settle, and take an after screenshot showing the updated Render preview.
+'''
+levels = [
+  "No higher level applies: Render workspace is missing, fails to open, crashes, or shows a blank/broken preview.",
+  "Render workspace opens and displays the initial preview, but scene/lighting/appearance controls are missing or changing a setting does not visibly update the preview.",
+  "All conditions hold and are clearly supported by before-and-after Render workspace screenshots.",
+]

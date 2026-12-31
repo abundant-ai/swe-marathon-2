@@ -2,21 +2,21 @@
 max_turns = 80
 
 [[criterion]]
-id = "render_workspace_and_preferences_persist"
+id = "preferences_theme_and_restart_persist"
 weight = 1.0
 type = "rubric"
 description = '''
-Opens `--sample`, opens Preferences (gear icon), toggles a visible UI setting (such as light/dark theme), restarts SolidCraft, and verifies the setting persists cleanly across restart.
+Opens `--sample`, opens Preferences (gear icon), switches to the built-in `Light` theme under `Appearance`, clicks `OK` to commit, performs an orderly GUI quit (`/cua/bin/quit-all`), relaunches `--sample`, and verifies the committed Light theme persists across restart.
 
 All of these must hold:
-(1) Clicking the Preferences gear icon opens the Preferences window on both sides showing General/Appearance/Units settings;
-(2) Switching the UI theme (e.g., Dark -> Light) visibly updates the application chrome on both sides;
-(3) Closing both apps cleanly via normal GUI quit (`/cua/bin/quit-all`, which triggers Ctrl+Q and waits for orderly exit before cleanup) and relaunching `--sample` preserves the selected theme on both sides.
+(1) Clicking the Preferences gear icon opens the Preferences window on both sides showing `General`, `Appearance`, and `Design` (`Units and Precision`) sections;
+(2) Selecting the built-in `Light` theme under `Appearance` and clicking `OK` commits the Light theme and visibly updates the unobscured application chrome on both sides while keeping the 3D viewport intact;
+(3) Closing both apps via standalone `/cua/bin/quit-all` (`QUIT_ORDERLY: BOTH_OK` with closed desktop screenshot) and relaunching `--sample` preserves the Light theme on both sides.
 
-Steps: run `/cua/bin/run-submission --sample` and `/cua/bin/run-reference --sample`; open Preferences on both sides, switch theme to Light, take screenshot; run `/cua/bin/quit-all` to close both cleanly; relaunch both with `--sample`; take screenshot verifying theme persisted.
+Steps: run `/cua/bin/run-submission --sample` and `/cua/bin/run-reference --sample`; open Preferences on both sides (confirm General/Appearance/Design), select the built-in `Light` card under `Appearance`, click `OK` to commit on both sides, and take an unobscured screenshot showing both windows in Light theme; run `/cua/bin/quit-all` as a standalone bash command and take a screenshot confirming both windows closed; relaunch both with `--sample` and take an after-restart screenshot verifying Light theme persisted on both sides.
 '''
 levels = [
-  "No higher level applies: Preferences dialog fails to open, theme switch has no effect, or setting resets after restart.",
-  "Preferences opens and applies live, but fails to persist across restart or breaks viewport rendering.",
-  "All three conditions hold and are supported by before-and-after restart screenshots.",
+  "No higher level applies: Preferences dialog fails to open or selecting/committing Light theme has no visible effect.",
+  "Preferences opens and commits Light theme live, but orderly quit fails or the theme resets to Dark after restart.",
+  "All three conditions hold and are supported by committed-Light, closed-desktop, and post-restart screenshots plus `/cua/bin/quit-all` output.",
 ]

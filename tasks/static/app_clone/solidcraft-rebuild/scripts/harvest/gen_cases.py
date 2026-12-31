@@ -317,6 +317,144 @@ def add_synthetic_cases(src_root: Path, out_dir: Path) -> dict[str, int]:
         write_case(out_dir, "cli_discovery_errors", cid, spec)
         bump("cli_discovery_errors")
 
+    # Coverage F4: `solidcraft --cli` entrypoint parity (--version, commands, run --save, eval, error rc)
+    write_case(
+        out_dir,
+        "cli_discovery_errors",
+        "gui_binary_cli_mode",
+        {
+            "kind": "shell",
+            "script": (
+                'set -euo pipefail\n'
+                '"$GUI_BIN" --cli --version > "$WORK_DIR/version.txt"\n'
+                '"$GUI_BIN" --cli commands --id solid.box > "$WORK_DIR/cmd_box.json"\n'
+                'cat > "$WORK_DIR/part.json" <<\'JSON\'\n'
+                '[\n'
+                '  {"command": "solid.box", "params": {"length": 44, "width": 28, "height": 12}},\n'
+                '  {"command": "solid.hole", "params": {"position": [22, 14, 12], "direction": [0, 0, -1], "diameter": 8, "type": "simple"}}\n'
+                ']\n'
+                'JSON\n'
+                '"$GUI_BIN" --cli run "$WORK_DIR/part.json" --save "$WORK_DIR/cli_mode.sc" --json-out "$WORK_DIR/run.json"\n'
+                '"$GUI_BIN" --cli eval "$WORK_DIR/cli_mode.sc" --json-out "$WORK_DIR/eval.json"\n'
+                'if "$GUI_BIN" --cli run /nonexistent_cli_mode_input.json >/dev/null 2>"$WORK_DIR/err.txt"; then\n'
+                '  echo "expected nonzero exit on missing file" >&2\n'
+                '  exit 1\n'
+                'fi\n'
+            ),
+            "outputs": ["version.txt", "cmd_box.json", "cli_mode.sc", "run.json", "eval.json"],
+            "expect_rc": 0,
+        },
+    )
+    bump("cli_discovery_errors")
+
+    # Coverage F5: `solidcraft-cli exec`, `--param`, and `--params-file` overrides
+    write_case(
+        out_dir,
+        "cli_discovery_errors",
+        "cli_exec_and_param_overrides",
+        {
+            "kind": "shell",
+            "script": (
+                'set -euo pipefail\n'
+                '"$CLI" exec --save "$WORK_DIR/exec_box.sc" solid.box \'{"length":42,"width":26,"height":14,"body_name":"ExecBox"}\' > "$WORK_DIR/exec_out.json"\n'
+                '"$CLI" eval "$WORK_DIR/exec_box.sc" --json-out "$WORK_DIR/exec_eval.json"\n'
+                'cat > "$WORK_DIR/template.json" <<\'JSON\'\n'
+                '[\n'
+                '  {"command": "parameters.add", "params": {"name": "plate_len", "expression": "80 mm"}},\n'
+                '  {"command": "parameters.add", "params": {"name": "plate_wid", "expression": "50 mm"}},\n'
+                '  {"command": "solid.box", "params": {"length": "plate_len", "width": "plate_wid", "height": 15}}\n'
+                ']\n'
+                'JSON\n'
+                '"$CLI" run "$WORK_DIR/template.json" --param "plate_len=120 mm" --json-out "$WORK_DIR/param_flag.json"\n'
+                'printf \'{"plate_len": "110 mm", "plate_wid": "65 mm"}\n\' > "$WORK_DIR/overrides.json"\n'
+                '"$CLI" run "$WORK_DIR/template.json" --params-file "$WORK_DIR/overrides.json" --param "plate_len=135 mm" --json-out "$WORK_DIR/params_file.json"\n'
+            ),
+            "outputs": ["exec_out.json", "exec_eval.json", "exec_box.sc", "param_flag.json", "params_file.json"],
+            "expect_rc": 0,
+        },
+    )
+    bump("cli_discovery_errors")
+
+    # Coverage F5: `solidcraft-cli recipe` translation (valid + invalid recipe error)
+    write_case(
+        out_dir,
+        "cli_discovery_errors",
+        "cli_recipe_translate_and_error",
+        {
+            "kind": "shell",
+            "script": (
+                'set -euo pipefail\n'
+                'cat > "$WORK_DIR/valid_recipe.json" <<\'JSON\'\n'
+                '{\n'
+                '  "id": "synth-plate",\n'
+                '  "parameters": [],\n'
+                '  "features": [\n'
+                '    {\n'
+                '      "op": "sketch",\n'
+                '      "name": "Sketch1",\n'
+                '      "plane": {"ref": "XY", "origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0], "normal": [0, 0, 1]},\n'
+                '      "entities": [\n'
+                '        {"type": "line", "id": "l1", "start": {"at": [0, 0]}, "end": {"at": [55, 0]}},\n'
+                '        {"type": "line", "id": "l2", "start": {"ref": "l1.end", "at": [55, 0]}, "end": {"at": [55, 35]}},\n'
+                '        {"type": "line", "id": "l3", "start": {"ref": "l2.end", "at": [55, 35]}, "end": {"at": [0, 35]}},\n'
+                '        {"type": "line", "id": "l4", "start": {"ref": "l3.end", "at": [0, 35]}, "end": {"ref": "l1.start", "at": [0, 0]}}\n'
+                '      ],\n'
+                '      "constraints": [],\n'
+                '      "dimensions": []\n'
+                '    },\n'
+                '    {\n'
+                '      "op": "extrude",\n'
+                '      "name": "Extrude1",\n'
+                '      "operation": "new",\n'
+                '      "profiles": [{"sketch": "Sketch1", "loops": [{"outer": true, "curves": ["l1", "l2", "l3", "l4"]}]}],\n'
+                '      "extent": {"type": "distance", "distance": 18, "direction": "positive"},\n'
+                '      "result_bodies": ["RecipePlate"]\n'
+                '    }\n'
+                '  ]\n'
+                '}\n'
+                'JSON\n'
+                '"$CLI" recipe "$WORK_DIR/valid_recipe.json" > "$WORK_DIR/translated.json"\n'
+                '"$CLI" run "$WORK_DIR/translated.json" --json-out "$WORK_DIR/recipe_eval.json"\n'
+                'printf \'{"id": "bad"}\n\' > "$WORK_DIR/bad_recipe.json"\n'
+                'if "$CLI" recipe "$WORK_DIR/bad_recipe.json" >/dev/null 2>"$WORK_DIR/bad_err.txt"; then\n'
+                '  echo "expected nonzero exit on invalid recipe" >&2\n'
+                '  exit 1\n'
+                'fi\n'
+            ),
+            "outputs": ["translated.json", "recipe_eval.json"],
+            "expect_rc": 0,
+        },
+    )
+    bump("cli_discovery_errors")
+
+    # Coverage F10: URDF export succeeds while opening/evaluating .urdf is rejected cleanly (matches stock)
+    write_case(
+        out_dir,
+        "cli_discovery_errors",
+        "err_urdf_import_unsupported",
+        {
+            "kind": "shell",
+            "script": (
+                'set -euo pipefail\n'
+                'cat > "$WORK_DIR/part.json" <<\'JSON\'\n'
+                '[{"command": "solid.box", "params": {"length": 30, "width": 20, "height": 10}}]\n'
+                'JSON\n'
+                '"$CLI" run "$WORK_DIR/part.json" --out "$WORK_DIR/bot.urdf"\n'
+                'if "$CLI" eval "$WORK_DIR/bot.urdf" >/dev/null 2>"$WORK_DIR/urdf_eval_err.txt"; then\n'
+                '  echo "expected nonzero exit when evaluating .urdf" >&2\n'
+                '  exit 1\n'
+                'fi\n'
+                'if "$CLI" exec doc.open "{\\"path\\": \\"$WORK_DIR/bot.urdf\\"}" >/dev/null 2>"$WORK_DIR/urdf_open_err.txt"; then\n'
+                '  echo "expected nonzero exit when opening .urdf" >&2\n'
+                '  exit 1\n'
+                'fi\n'
+            ),
+            "outputs": ["bot.urdf", "bot-base.stl"],
+            "expect_rc": 0,
+        },
+    )
+    bump("cli_discovery_errors")
+
     # --- Family: sketches_and_construct (4 cases) ---
     write_script_case(
         out_dir,
@@ -389,6 +527,36 @@ def add_synthetic_cases(src_root: Path, out_dir: Path) -> dict[str, int]:
             {"command": "construct.plane.three_points", "params": {"a": {"point": [0, 0, 0]}, "b": {"point": [60, 0, 0]}, "c": {"point": [0, 40, 20]}, "name": "Sloped"}},
             {"command": "construct.axis.two_points", "params": {"a": {"point": [0, 0, 0]}, "b": {"point": [60, 40, 20]}, "name": "DiagAxis"}},
             {"command": "construct.plane.at_angle", "params": {"axis": "X", "angle": 45, "name": "Ang45"}},
+            {"command": "inspect.measure", "params": {}},
+        ],
+    )
+    bump("sketches_and_construct")
+
+    # Coverage F6: Explicit 2D constraint solver (underconstrained -> solved 0 DOF) + 3D sketch (6 DOF -> 0 DOF)
+    write_script_case(
+        out_dir,
+        "sketches_and_construct",
+        "sketch_solver_constraints_and_3d",
+        [
+            {"command": "sketch.create", "params": {"plane": "XY"}},
+            {"command": "sketch.line", "params": {"points": [[0, 0], [52, 3], [48, 34], [-2, 31], [0, 0]]}},
+            {"command": "sketch.solve", "params": {}},
+            {"command": "sketch.constraint.fix", "params": {"entity": "l1.start"}},
+            {"command": "sketch.constraint.horizontal", "params": {"line": "l1"}},
+            {"command": "sketch.constraint.horizontal", "params": {"line": "l3"}},
+            {"command": "sketch.constraint.vertical", "params": {"line": "l2"}},
+            {"command": "sketch.constraint.vertical", "params": {"line": "l4"}},
+            {"command": "sketch.dimension", "params": {"entities": ["l1"], "value": 60}},
+            {"command": "sketch.dimension", "params": {"entities": ["l2"], "value": 40}},
+            {"command": "sketch.solve", "params": {}},
+            {"command": "sketch.finish", "params": {}},
+            {"command": "solid.extrude", "params": {"distance": 15}},
+            {"command": "sketch.create3d", "params": {"name": "Wire3D"}},
+            {"command": "sketch.line3d", "params": {"points": [[0, 0, 0], [3, 4, 5]]}},
+            {"command": "sketch.solve", "params": {}},
+            {"command": "sketch.constraint.fix", "params": {"entity": "w1"}},
+            {"command": "sketch.solve", "params": {}},
+            {"command": "sketch.finish", "params": {}},
             {"command": "inspect.measure", "params": {}},
         ],
     )
@@ -731,7 +899,45 @@ def add_synthetic_cases(src_root: Path, out_dir: Path) -> dict[str, int]:
     )
     bump("frames_welds_plastic_parts")
 
-    # --- Family: drawings_2d (3 cases) ---
+    # Coverage frame-finishing: frame.trim, frame.end_cap, frame.cope + native .sc save/reopen
+    write_case(
+        out_dir,
+        "frames_welds_plastic_parts",
+        "frame_trim_cope_end_cap_roundtrip",
+        {
+            "kind": "shell",
+            "script": (
+                'set -euo pipefail\n'
+                'cat > "$WORK_DIR/frame.json" <<\'JSON\'\n'
+                '[\n'
+                '  {"command": "sketch.create", "params": {"plane": "XY"}},\n'
+                '  {"command": "sketch.line", "params": {"points": [[0, 0], [160, 0]]}},\n'
+                '  {"command": "sketch.line", "params": {"points": [[80, 0], [80, 120]]}},\n'
+                '  {"command": "sketch.finish", "params": {}},\n'
+                '  {"command": "frame.member", "params": {"sketch": 1, "lines": ["l1"], "profile": {"kind": "bar", "width": 25, "height": 25}, "body_name": "BeamA"}},\n'
+                '  {"command": "frame.member", "params": {"sketch": 1, "lines": ["l2"], "profile": {"kind": "bar", "width": 25, "height": 25}, "body_name": "BeamB"}},\n'
+                '  {"command": "frame.trim", "params": {"members": ["BeamB"], "to": ["BeamA"]}},\n'
+                '  {"command": "frame.end_cap", "params": {"faces": [{"face": [0, 0, 0], "body": "BeamA", "index": 5}], "thickness": 3}},\n'
+                '  {"command": "sketch.create", "params": {"plane": "XY"}},\n'
+                '  {"command": "sketch.line", "params": {"points": [[0, 200], [200, 200]]}},\n'
+                '  {"command": "sketch.line", "params": {"points": [[100, 200], [100, 300]]}},\n'
+                '  {"command": "sketch.finish", "params": {}},\n'
+                '  {"command": "frame.member", "params": {"sketch": "Sketch2", "lines": ["l1"], "profile": {"kind": "round_tube", "diameter": 30, "wall": 3}, "body_name": "MainTube"}},\n'
+                '  {"command": "frame.member", "params": {"sketch": "Sketch2", "lines": ["l2"], "profile": {"kind": "round_tube", "diameter": 24, "wall": 2.5}, "body_name": "BranchTube"}},\n'
+                '  {"command": "frame.cope", "params": {"member": "BranchTube", "tools": ["MainTube"], "end": "start"}},\n'
+                '  {"command": "inspect.measure", "params": {}}\n'
+                ']\n'
+                'JSON\n'
+                '"$CLI" run "$WORK_DIR/frame.json" --results --save "$WORK_DIR/frame.sc" --json-out "$WORK_DIR/build_results.json"\n'
+                '"$CLI" eval "$WORK_DIR/frame.sc" --json-out "$WORK_DIR/reopen_eval.json"\n'
+            ),
+            "outputs": ["frame.sc", "build_results.json", "reopen_eval.json"],
+            "expect_rc": 0,
+        },
+    )
+    bump("frames_welds_plastic_parts")
+
+    # --- Family: drawings_2d (4 cases) ---
     write_script_case(
         out_dir,
         "drawings_2d",
@@ -797,6 +1003,31 @@ def add_synthetic_cases(src_root: Path, out_dir: Path) -> dict[str, int]:
             {"command": "drawing.view.base", "params": {"sheet": "Sheet 2", "view": "front", "scale": "1:1", "position_mm": [120, 140]}},
             {"command": "drawing.inspect", "params": {}},
         ],
+        env={"SOLIDCRAFT_GPU": "cpu"},
+    )
+    bump("drawings_2d")
+
+    # Coverage F8: Full section view, 2:1 circular detail view, GD&T frame, parts list, and assembly balloon
+    write_script_case(
+        out_dir,
+        "drawings_2d",
+        "drawing_section_detail_gdt_balloon",
+        [
+            {"command": "component.create", "params": {"name": "PlatePart"}},
+            {"command": "solid.box", "params": {"length": 80, "width": 50, "height": 20}},
+            {"command": "solid.hole", "params": {"position": [25, 25, 20], "direction": [0, 0, -1], "diameter": 10, "type": "simple"}},
+            {"command": "component.activate", "params": {"component": "root"}},
+            {"command": "drawing.create", "params": {"name": "EngDwg"}},
+            {"command": "drawing.view.base", "params": {"sheet": "Sheet 1", "view": "top", "scale": "1:1", "position_mm": [95, 130]}},
+            {"command": "drawing.view.section", "params": {"parent": "Top", "line": {"kind": "full", "points": [[0, 25], [80, 25]], "arrows": "left"}}},
+            {"command": "drawing.view.detail", "params": {"parent": "Top", "boundary": {"circle": {"centre": [25, 25], "radius": 12}}, "scale": "2:1"}},
+            {"command": "drawing.gdt.frame.add", "params": {"view": "Top", "controls": {"edge": [40, 0, 20]}, "at": [45, 20], "characteristic": "straightness", "tolerance_mm": 0.05}},
+            {"command": "drawing.table.add", "params": {"sheet": "Sheet 1", "kind": "parts_list"}},
+            {"command": "drawing.balloon.add", "params": {"view": "Top", "edge": {"point": [40, 0, 20], "path": [2]}, "at": [40, -35]}},
+            {"command": "drawing.export", "params": {"sheet": "Sheet 1", "path": "{WORK_DIR}/eng.dxf", "format": "dxf"}},
+            {"command": "drawing.export", "params": {"sheet": "Sheet 1", "path": "{WORK_DIR}/eng.svg", "format": "svg"}},
+        ],
+        outputs=["eng.dxf", "eng.svg"],
         env={"SOLIDCRAFT_GPU": "cpu"},
     )
     bump("drawings_2d")
@@ -958,7 +1189,68 @@ def add_synthetic_cases(src_root: Path, out_dir: Path) -> dict[str, int]:
     )
     bump("params_config_timeline_pmi")
 
-    # --- Family: io_exchange_formats (4 cases, ALL using held-out mounting block — ZERO overlap with /app/examples/*) ---
+    # Coverage tolerance-pmi: parameter-linked tolerance stack (signed + seeded + parameter change)
+    # plus attached model-space 3D PMI datum & GD&T frame with native .sc save/reopen persistence.
+    write_case(
+        out_dir,
+        "params_config_timeline_pmi",
+        "tolerance_stack_and_pmi_3d_roundtrip",
+        {
+            "kind": "shell",
+            "script": (
+                'set -euo pipefail\n'
+                'cat > "$WORK_DIR/pmi.json" <<\'JSON\'\n'
+                '[\n'
+                '  {"command": "parameters.add", "params": {"name": "gap_a", "expression": "10 mm"}},\n'
+                '  {"command": "parameters.add", "params": {"name": "gap_b", "expression": "9.9 mm"}},\n'
+                '  {"command": "solid.box", "params": {"length": 50, "width": 30, "height": 20}},\n'
+                '  {"command": "inspect.tolerance_stack", "params": {"contributors": [{"name": "Housing", "parameter": "gap_a", "tolerance": 0.1, "sign": 1}, {"name": "Pin", "parameter": "gap_b", "tolerance": 0.05, "sign": -1}], "seed": 42}},\n'
+                '  {"command": "parameters.change", "params": {"name": "gap_a", "expression": "10.2 mm"}},\n'
+                '  {"command": "inspect.tolerance_stack", "params": {"contributors": [{"name": "Housing", "parameter": "gap_a", "tolerance": 0.1, "sign": 1}, {"name": "Pin", "parameter": "gap_b", "tolerance": 0.05, "sign": -1}], "seed": 42}},\n'
+                '  {"command": "annotation.plane.add", "params": {"on": {"plane": "XY"}}},\n'
+                '  {"command": "annotation.datum.add", "params": {"plane": 2, "controls": {"edge": {"edge": [25, 0, 0]}}, "at": [25, -10], "letters": "A"}},\n'
+                '  {"command": "annotation.frame.add", "params": {"plane": 2, "controls": {"edge": {"edge": [25, 0, 0]}}, "at": [25, -20], "characteristic": "straightness", "tolerance_mm": 0.05}},\n'
+                '  {"command": "annotation.plane.list", "params": {}}\n'
+                ']\n'
+                'JSON\n'
+                '"$CLI" run "$WORK_DIR/pmi.json" --results --save "$WORK_DIR/pmi.sc" --json-out "$WORK_DIR/pmi_results.json"\n'
+                'cat > "$WORK_DIR/reopen.json" <<JSON\n'
+                '[\n'
+                '  {"command": "doc.open", "params": {"path": "$WORK_DIR/pmi.sc"}},\n'
+                '  {"command": "annotation.plane.list", "params": {}},\n'
+                '  {"command": "inspect.measure", "params": {}}\n'
+                ']\n'
+                'JSON\n'
+                '"$CLI" run "$WORK_DIR/reopen.json" --results --json-out "$WORK_DIR/pmi_reopen.json"\n'
+            ),
+            "outputs": ["pmi.sc", "pmi_results.json", "pmi_reopen.json"],
+            "expect_rc": 0,
+        },
+    )
+    bump("params_config_timeline_pmi")
+
+    # Coverage undo-redo: committed parameter edit -> edit.undo -> edit.redo + save
+    write_script_case(
+        out_dir,
+        "params_config_timeline_pmi",
+        "edit_undo_redo_parametric",
+        [
+            {"command": "parameters.add", "params": {"name": "plate_len", "expression": "80 mm"}},
+            {"command": "solid.box", "params": {"length": "plate_len", "width": 50, "height": 15}},
+            {"command": "inspect.measure", "params": {}},
+            {"command": "parameters.change", "params": {"name": "plate_len", "expression": "115 mm"}},
+            {"command": "inspect.measure", "params": {}},
+            {"command": "edit.undo", "params": {}},
+            {"command": "inspect.measure", "params": {}},
+            {"command": "edit.redo", "params": {}},
+            {"command": "inspect.measure", "params": {}},
+        ],
+        extra_args=["--save", "{WORK_DIR}/undoredo.sc"],
+        outputs=["undoredo.sc"],
+    )
+    bump("params_config_timeline_pmi")
+
+    # --- Family: io_exchange_formats (ALL using held-out mounting block — ZERO overlap with /app/examples/*) ---
     def _write_heldout_case(fam: str, cid: str, steps: list[dict], spec: dict) -> None:
         cdir = out_dir / fam / cid
         cdir.mkdir(parents=True, exist_ok=True)
@@ -990,7 +1282,7 @@ def add_synthetic_cases(src_root: Path, out_dir: Path) -> dict[str, int]:
             ],
             "outputs": [
                 "out.sc", "out.step", "out.iges", "out.stl", "out.obj",
-                "out.3mf", "out.glb", "out.usda", "out.usdz", "out.urdf", "report.json",
+                "out.3mf", "out.glb", "out.usda", "out.usdz", "out.urdf", "out-base.stl", "report.json",
             ],
             "expect_rc": 0,
         },
@@ -1051,6 +1343,104 @@ def add_synthetic_cases(src_root: Path, out_dir: Path) -> dict[str, int]:
         },
     )
 
+    # Coverage F9 + usd-exact: Submission-side GLB & OpenUSD (.usda/.usdz) importer round-trip,
+    # exercising BOTH default mesh/distribution mode AND exact B-rep interchange mode (`geometry: "exact"`)
+    # followed by analytic B-rep editing (`solid.hole`) and STEP re-export.
+    _write_heldout_case(
+        "io_exchange_formats",
+        "heldout_glb_usd_import_roundtrip",
+        HELDOUT_MOUNTING_BLOCK,
+        {
+            "kind": "shell",
+            "script": (
+                'set -euo pipefail\n'
+                '"$CLI" run "$CASE_DIR/part.json" --out "$WORK_DIR/part.glb" --out "$WORK_DIR/part.usda" --out "$WORK_DIR/part.usdz"\n'
+                '"$CLI" run "$CASE_DIR/part.json" --out "$WORK_DIR/dist.usdz" --purpose distribution\n'
+                '"$CLI" eval "$WORK_DIR/part.glb" --json-out "$WORK_DIR/eval_glb.json"\n'
+                '"$CLI" eval "$WORK_DIR/part.usda" --json-out "$WORK_DIR/eval_usda.json"\n'
+                '"$CLI" eval "$WORK_DIR/part.usdz" --json-out "$WORK_DIR/eval_usdz.json"\n'
+                'cat > "$WORK_DIR/reopen.json" <<JSON\n'
+                '[\n'
+                '  {"command": "doc.open", "params": {"path": "$WORK_DIR/part.glb"}},\n'
+                '  {"command": "inspect.measure", "params": {}},\n'
+                '  {"command": "doc.open", "params": {"path": "$WORK_DIR/dist.usdz"}},\n'
+                '  {"command": "inspect.measure", "params": {}},\n'
+                '  {"command": "doc.open", "params": {"path": "$WORK_DIR/part.usda", "geometry": "exact"}},\n'
+                '  {"command": "inspect.measure", "params": {}},\n'
+                '  {"command": "solid.hole", "params": {"position": [52, 29, 14], "direction": [0, 0, -1], "diameter": 6, "type": "simple"}},\n'
+                '  {"command": "inspect.measure", "params": {}},\n'
+                '  {"command": "file.export", "params": {"path": "$WORK_DIR/exact_edited.step"}},\n'
+                '  {"command": "doc.open", "params": {"path": "$WORK_DIR/part.usdz", "geometry": "exact"}},\n'
+                '  {"command": "inspect.measure", "params": {}}\n'
+                ']\n'
+                'JSON\n'
+                '"$CLI" run "$WORK_DIR/reopen.json" --results --json-out "$WORK_DIR/reopen_results.json"\n'
+            ),
+            "outputs": [
+                "part.glb", "part.usda", "part.usdz", "dist.usdz",
+                "eval_glb.json", "eval_usda.json", "eval_usdz.json",
+                "exact_edited.step", "reopen_results.json",
+            ],
+            "expect_rc": 0,
+        },
+    )
+
+    # Coverage native-cad-import: Native FreeCAD (.FCStd) and Rhino (.3dm) importers using
+    # pre-staged fixtures (no candidate Rhino/FreeCAD export required), verifying eval, doc.open,
+    # measurements, subsequent solid edit, save to .sc, and reopen parity.
+    write_case(
+        out_dir,
+        "io_exchange_formats",
+        "import_freecad_fcstd_and_edit",
+        {
+            "kind": "shell",
+            "script": (
+                'set -euo pipefail\n'
+                '"$CLI" eval "{ASSETS_DIR}/native_cad/block.FCStd" --json-out "$WORK_DIR/eval_block.json"\n'
+                '"$CLI" eval "{ASSETS_DIR}/native_cad/bracket.FCStd" --json-out "$WORK_DIR/eval_bracket.json"\n'
+                'cat > "$WORK_DIR/edit_fcstd.json" <<JSON\n'
+                '[\n'
+                '  {"command": "doc.open", "params": {"path": "{ASSETS_DIR}/native_cad/block.FCStd"}},\n'
+                '  {"command": "inspect.measure", "params": {}},\n'
+                '  {"command": "solid.box", "params": {"length": 10, "width": 10, "height": 5, "corner": [0, 0, 30], "operation": "join"}},\n'
+                '  {"command": "inspect.measure", "params": {}}\n'
+                ']\n'
+                'JSON\n'
+                '"$CLI" run "$WORK_DIR/edit_fcstd.json" --results --save "$WORK_DIR/edited_fcstd.sc" --json-out "$WORK_DIR/edit_results.json"\n'
+                '"$CLI" eval "$WORK_DIR/edited_fcstd.sc" --json-out "$WORK_DIR/reopen_eval.json"\n'
+            ),
+            "outputs": ["eval_block.json", "eval_bracket.json", "edit_results.json", "edited_fcstd.sc", "reopen_eval.json"],
+            "expect_rc": 0,
+        },
+    )
+    bump("io_exchange_formats")
+
+    write_case(
+        out_dir,
+        "io_exchange_formats",
+        "import_rhino_3dm_and_edit",
+        {
+            "kind": "shell",
+            "script": (
+                'set -euo pipefail\n'
+                '"$CLI" eval "{ASSETS_DIR}/native_cad/block.3dm" --json-out "$WORK_DIR/eval_3dm.json"\n'
+                'cat > "$WORK_DIR/edit_3dm.json" <<JSON\n'
+                '[\n'
+                '  {"command": "doc.open", "params": {"path": "{ASSETS_DIR}/native_cad/block.3dm"}},\n'
+                '  {"command": "inspect.measure", "params": {}},\n'
+                '  {"command": "solid.hole", "params": {"position": [5, 10, 30], "direction": [0, 0, -1], "diameter": 4, "type": "simple"}},\n'
+                '  {"command": "inspect.measure", "params": {}}\n'
+                ']\n'
+                'JSON\n'
+                '"$CLI" run "$WORK_DIR/edit_3dm.json" --results --save "$WORK_DIR/edited_3dm.sc" --json-out "$WORK_DIR/edit_results.json"\n'
+                '"$CLI" eval "$WORK_DIR/edited_3dm.sc" --json-out "$WORK_DIR/reopen_eval.json"\n'
+            ),
+            "outputs": ["eval_3dm.json", "edit_results.json", "edited_3dm.sc", "reopen_eval.json"],
+            "expect_rc": 0,
+        },
+    )
+    bump("io_exchange_formats")
+
     # --- Family: render_materials_snapshot (6 cases — ZERO overlap with /app/examples/*) ---
     for cid, steps, args, outs, env in [
         ("snapshot_cpu_iso", HELDOUT_MOUNTING_BLOCK, ["snapshot", "{CASE_DIR}/part.json", "--out", "{WORK_DIR}/shot.png"], ["shot.png"], {"SOLIDCRAFT_GPU": "cpu"}),
@@ -1103,6 +1493,39 @@ def add_synthetic_cases(src_root: Path, out_dir: Path) -> dict[str, int]:
             "kind": "cli",
             "args": ["mcp", "--headless"],
             "stdin": "\n".join(json.dumps(m) for m in rollback_msgs) + "\n",
+            "outputs": ["stdout.txt"],
+            "env": {"SOLIDCRAFT_GPU": "cpu"},
+            "expect_rc": 0,
+        },
+    )
+    bump("mcp_sdk_plugins")
+
+    ts_source = (
+        "interface BoxSpec { readonly length: number; readonly width: number; readonly height: number; }\n"
+        "function makePlate(spec: BoxSpec, holeR: number): { readonly area: number; readonly globals: string[] } {\n"
+        "  solid.box({ length: spec.length, width: spec.width, height: spec.height });\n"
+        "  solid.cylinder({ radius: holeR, height: spec.height, base: [spec.length / 2, spec.width / 2, 0], operation: 'cut' });\n"
+        "  const globals: string[] = [typeof process, typeof fetch, typeof require, typeof Deno];\n"
+        "  return { area: spec.length * spec.width, globals };\n"
+        "}\n"
+        "const spec: BoxSpec = { length: 60, width: 40, height: 10 };\n"
+        "const radius: number = 5;\n"
+        "makePlate(spec, radius);\n"
+    )
+    ts_sandbox_msgs = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "ts-sandbox", "version": "1"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_script", "arguments": {"source": ts_source}}},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "measure", "arguments": {}}},
+    ]
+    write_case(
+        out_dir,
+        "mcp_sdk_plugins",
+        "mcp_typescript_sandbox_typed_and_isolated",
+        {
+            "kind": "cli",
+            "args": ["mcp", "--headless"],
+            "stdin": "\n".join(json.dumps(m) for m in ts_sandbox_msgs) + "\n",
             "outputs": ["stdout.txt"],
             "env": {"SOLIDCRAFT_GPU": "cpu"},
             "expect_rc": 0,
@@ -1170,23 +1593,64 @@ def add_synthetic_cases(src_root: Path, out_dir: Path) -> dict[str, int]:
                 '    assert info_p.is_file() and info_p.stat().st_size > 0, "info file not ready within 30s"\n'
                 '    info = json.loads(info_p.read_text(encoding="utf-8"))\n'
                 '    init_body = json.dumps({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"h","version":"1"}}}).encode()\n'
-                '    def post(headers, body):\n'
-                '        rem = deadline - time.monotonic()\n'
-                '        assert rem > 0, "exceeded 30s total HTTP startup+readiness deadline"\n'
+                '    def post(headers, body, req_timeout=None):\n'
+                '        if req_timeout is None:\n'
+                '            rem = deadline - time.monotonic()\n'
+                '            assert rem > 0, "exceeded 30s total HTTP startup+readiness deadline"\n'
+                '            req_timeout = rem\n'
                 '        req = urllib.request.Request(info["url"], data=body, headers={"Content-Type":"application/json","Accept":"application/json, text/event-stream", **headers})\n'
                 '        try:\n'
-                '            with urllib.request.urlopen(req, timeout=rem) as r:\n'
-                '                return r.status, r.read().decode()\n'
+                '            with urllib.request.urlopen(req, timeout=req_timeout) as r:\n'
+                '                hdrs = {k.lower(): v for k, v in r.headers.items()}\n'
+                '                return r.status, hdrs, r.read().decode()\n'
                 '        except urllib.error.HTTPError as e:\n'
-                '            return e.code, e.read().decode(errors="replace")\n'
-                '    st_none, _ = post({}, init_body)\n'
-                '    st_bad, _ = post({"Authorization": "Bearer wrong-token-0000"}, init_body)\n'
+                '            hdrs = {k.lower(): v for k, v in e.headers.items()} if e.headers else {}\n'
+                '            return e.code, hdrs, e.read().decode(errors="replace")\n'
+                '    st_none, _, _ = post({}, init_body)\n'
+                '    st_bad, _, _ = post({"Authorization": "Bearer wrong-token-0000"}, init_body)\n'
                 '    assert st_none in (401, 403), f"expected 401/403 without token, got {st_none}"\n'
                 '    assert st_bad in (401, 403), f"expected 401/403 with wrong token, got {st_bad}"\n'
-                '    st_ok, raw_ok = post({"Authorization": f"Bearer {info[\'token\']}"}, init_body)\n'
+                '    auth_h = {"Authorization": f"Bearer {info[\'token\']}"}\n'
+                '    st_ok, init_hdrs, raw_ok = post(auth_h, init_body)\n'
                 '    assert st_ok == 200, f"expected 200 with valid token, got {st_ok}"\n'
                 '    assert time.monotonic() <= deadline, "HTTP response exceeded 30s readiness deadline"\n'
-                '    out = {"unauth_rejected": True, "bad_token_rejected": True, "init": json.loads(raw_ok)}\n'
+                '    sid = init_hdrs.get("mcp-session-id", "").strip()\n'
+                '    assert sid, f"missing Mcp-Session-Id response header: {sorted(init_hdrs)}"\n'
+                '    # Verify missing session header is rejected on subsequent session calls\n'
+                '    list_body = json.dumps({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}).encode()\n'
+                '    st_nosid, _, _ = post(auth_h, list_body, req_timeout=15.0)\n'
+                '    assert st_nosid in (400, 404), f"expected 400/404 without Mcp-Session-Id, got {st_nosid}"\n'
+                '    sess_h = {**auth_h, "Mcp-Session-Id": sid}\n'
+                '    notif_body = json.dumps({"jsonrpc":"2.0","method":"notifications/initialized"}).encode()\n'
+                '    st_notif, _, _ = post(sess_h, notif_body, req_timeout=15.0)\n'
+                '    assert st_notif in (200, 202, 204), f"expected 2xx for notifications/initialized, got {st_notif}"\n'
+                '    st_list, _, raw_list = post(sess_h, list_body, req_timeout=15.0)\n'
+                '    assert st_list == 200, f"expected 200 for tools/list, got {st_list}"\n'
+                '    box_body = json.dumps({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"call_command","arguments":{"id":"solid.box","params":{"length":20,"width":30,"height":40}}}}).encode()\n'
+                '    st_box, _, raw_box = post(sess_h, box_body, req_timeout=30.0)\n'
+                '    assert st_box == 200, f"expected 200 for solid.box, got {st_box}"\n'
+                '    meas_body = json.dumps({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"measure","arguments":{}}}).encode()\n'
+                '    st_meas, _, raw_meas = post(sess_h, meas_body, req_timeout=30.0)\n'
+                '    assert st_meas == 200, f"expected 200 for measure, got {st_meas}"\n'
+                '    def parse_mcp(raw):\n'
+                '        s = raw.strip()\n'
+                '        if s.startswith("data:"):\n'
+                '            for ln in s.splitlines():\n'
+                '                if ln.startswith("data:"):\n'
+                '                    s = ln[5:].strip()\n'
+                '                    break\n'
+                '        return json.loads(s)\n'
+                '    tools_obj = parse_mcp(raw_list)\n'
+                '    tool_names = sorted(t["name"] for t in tools_obj.get("result", {}).get("tools", []))\n'
+                '    out = {\n'
+                '        "unauth_rejected": True,\n'
+                '        "bad_token_rejected": True,\n'
+                '        "missing_session_rejected": True,\n'
+                '        "init": parse_mcp(raw_ok),\n'
+                '        "tool_names": tool_names,\n'
+                '        "box": parse_mcp(raw_box),\n'
+                '        "measure": parse_mcp(raw_meas),\n'
+                '    }\n'
                 '    out_p.write_text(json.dumps(out, sort_keys=True), encoding="utf-8")\n'
                 'finally:\n'
                 '    proc.terminate()\n'
@@ -1218,6 +1682,102 @@ def add_synthetic_cases(src_root: Path, out_dir: Path) -> dict[str, int]:
                 '"$CLI" plugin precompile hello-box > "$WORK_DIR/precompile.txt"\n'
             ),
             "outputs": ["check.json", "test.json", "precompile.txt"],
+            "expect_rc": 0,
+        },
+    )
+    bump("mcp_sdk_plugins")
+
+    # Coverage plugin-runtime: stateful MCP session driving `plugin.inspect` + `plugin.run` approval
+    # enforcement (missing approval, stale approval, denied-capability manifest, then approved execution)
+    # and verifying `measure` after each step so refusals provably leave live design geometry unchanged.
+    write_case(
+        out_dir,
+        "mcp_sdk_plugins",
+        "plugin_runtime_approval_and_execution",
+        {
+            "kind": "shell",
+            "script": (
+                'set -euo pipefail\n'
+                'python3 - "$CLI" "{ASSETS_DIR}/plugins/hello-box" "$WORK_DIR" <<\'PY\'\n'
+                'import json, pathlib, shutil, subprocess, sys\n'
+                'cli, src_plug, wd = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])\n'
+                'ok_dir = wd / "ok" / "hello-box"\n'
+                'denied_dir = wd / "denied" / "hello-box"\n'
+                'shutil.copytree(src_plug, ok_dir)\n'
+                'shutil.copytree(src_plug, denied_dir)\n'
+                'mf = json.loads((denied_dir / "plugin.json").read_text(encoding="utf-8"))\n'
+                'mf["runtime"]["commands"] = []\n'
+                '(denied_dir / "plugin.json").write_text(json.dumps(mf), encoding="utf-8")\n'
+                'proc = subprocess.Popen(\n'
+                '    [cli, "mcp", "--headless", "--allow-path", str(wd)],\n'
+                '    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,\n'
+                ')\n'
+                'assert proc.stdin and proc.stdout\n'
+                'req_id = [0]\n'
+                'def rpc(method, params, notify=False):\n'
+                '    if notify:\n'
+                '        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": method, "params": params}) + "\\n")\n'
+                '        proc.stdin.flush()\n'
+                '        return None\n'
+                '    req_id[0] += 1\n'
+                '    rid = req_id[0]\n'
+                '    proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params}) + "\\n")\n'
+                '    proc.stdin.flush()\n'
+                '    while True:\n'
+                '        ln = proc.stdout.readline()\n'
+                '        if not ln:\n'
+                '            raise SystemExit(f"MCP EOF on id {rid}: {proc.stderr.read() if proc.stderr else \'\'}")\n'
+                '        if not ln.strip():\n'
+                '            continue\n'
+                '        obj = json.loads(ln)\n'
+                '        if obj.get("id") == rid:\n'
+                '            return obj\n'
+                'def tool(name, arguments):\n'
+                '    resp = rpc("tools/call", {"name": name, "arguments": arguments})\n'
+                '    res = resp.get("result", {})\n'
+                '    txt = res.get("content", [{}])[0].get("text", "") if isinstance(res, dict) else ""\n'
+                '    is_err = bool(res.get("isError")) or ("error" in resp)\n'
+                '    try:\n'
+                '        data = json.loads(txt) if txt.lstrip().startswith(("{", "[")) else txt\n'
+                '    except json.JSONDecodeError:\n'
+                '        data = txt\n'
+                '    return is_err, data\n'
+                'rpc("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "plug", "version": "1"}})\n'
+                'rpc("notifications/initialized", {}, notify=True)\n'
+                'err_ins, ins = tool("call_command", {"id": "plugin.inspect", "params": {"path": str(ok_dir)}})\n'
+                'assert not err_ins and isinstance(ins, dict), f"plugin.inspect failed: {ins}"\n'
+                'approval = ins["approval"]\n'
+                '_, m0 = tool("measure", {})\n'
+                'err_no, _ = tool("call_command", {"id": "plugin.run", "params": {"path": str(ok_dir), "entry": "make", "params": {}}})\n'
+                '_, m1 = tool("measure", {})\n'
+                'err_bad, _ = tool("call_command", {"id": "plugin.run", "params": {"path": str(ok_dir), "approval": "0" * len(approval), "entry": "make", "params": {}}})\n'
+                '_, m2 = tool("measure", {})\n'
+                'err_di, di = tool("call_command", {"id": "plugin.inspect", "params": {"path": str(denied_dir)}})\n'
+                'assert not err_di and isinstance(di, dict), f"denied inspect failed: {di}"\n'
+                'err_den, _ = tool("call_command", {"id": "plugin.run", "params": {"path": str(denied_dir), "approval": di["approval"], "entry": "make", "params": {}}})\n'
+                '_, m3 = tool("measure", {})\n'
+                'err_ok, run_ok = tool("call_command", {"id": "plugin.run", "params": {"path": str(ok_dir), "approval": approval, "entry": "make", "params": {}}})\n'
+                'assert not err_ok, f"approved plugin.run failed: {run_ok}"\n'
+                '_, m4 = tool("measure", {})\n'
+                'err_g, grants = tool("call_command", {"id": "plugin.grants", "params": {}})\n'
+                'assert not err_g\n'
+                'proc.stdin.close()\n'
+                'proc.wait(timeout=30)\n'
+                'assert m0["body_count"] == 0 and m1["body_count"] == 0 and m2["body_count"] == 0 and m3["body_count"] == 0\n'
+                'assert err_no and err_bad and err_den\n'
+                'assert m4["body_count"] == 1\n'
+                'summary = {\n'
+                '    "missing_approval_rejected": bool(err_no),\n'
+                '    "stale_approval_rejected": bool(err_bad),\n'
+                '    "denied_capability_rejected": bool(err_den),\n'
+                '    "body_counts": [m0["body_count"], m1["body_count"], m2["body_count"], m3["body_count"], m4["body_count"]],\n'
+                '    "approved_measure": m4,\n'
+                '    "grants": grants,\n'
+                '}\n'
+                '(wd / "plugin_runtime.json").write_text(json.dumps(summary, sort_keys=True, indent=2), encoding="utf-8")\n'
+                'PY\n'
+            ),
+            "outputs": ["plugin_runtime.json"],
             "expect_rc": 0,
         },
     )
@@ -1293,10 +1853,19 @@ def add_synthetic_cases(src_root: Path, out_dir: Path) -> dict[str, int]:
                 '  cat "$WORK_DIR/gui.out" "$WORK_DIR/gui.err" >&2 || true\n'
                 '  exit 1\n'
                 'fi\n'
+                'xdotool mousemove 2 2 || true\n'
                 'xdotool windowmove "$WID" 0 0 || true\n'
                 'xdotool windowsize "$WID" 1280 800 || true\n'
-                'sleep 3\n'
-                'import -window root "$WORK_DIR/shot_initial.png"\n'
+                'sleep 2\n'
+                'xdotool mousemove 2 2 || true\n'
+                'PREV_SUM=""\n'
+                'for i in $(seq 1 12); do\n'
+                '  import -window root "$WORK_DIR/shot_initial.png"\n'
+                '  CUR_SUM=$(sha256sum "$WORK_DIR/shot_initial.png" | awk "{print \\$1}")\n'
+                '  [ -n "$PREV_SUM" ] && [ "$CUR_SUM" = "$PREV_SUM" ] && break\n'
+                '  PREV_SUM="$CUR_SUM"\n'
+                '  sleep 0.8\n'
+                'done\n'
                 'python3 - "$CLI" "$PORT" "$WORK_DIR/bridge_replies.json" <<\'PY\'\n'
                 'import json, os, subprocess, sys\n'
                 'cli, port, outp = sys.argv[1], sys.argv[2], sys.argv[3]\n'
@@ -1313,11 +1882,27 @@ def add_synthetic_cases(src_root: Path, out_dir: Path) -> dict[str, int]:
                 '    {"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"call_command","arguments":{"id":"browser.visibility","params":{"items":["Plate"],"visible":False}}}},\n'
                 '    {"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"call_command","arguments":{"id":"browser.show_all","params":{}}}},\n'
                 ']\n'
-                'p = subprocess.run([cli, "mcp", "--connect", f"127.0.0.1:{port}", "--allow-path", os.environ["WORK_DIR"]], input=("\\n".join(json.dumps(m) for m in msgs)+"\\n").encode(), capture_output=True, timeout=60, check=False)\n'
-                'lines = [json.loads(l) for l in p.stdout.decode(errors="replace").splitlines() if l.strip()]\n'
-                'replies = sorted([r for r in lines if "id" in r], key=lambda r: r["id"])\n'
+                'proc = subprocess.Popen([cli, "mcp", "--connect", f"127.0.0.1:{port}", "--allow-path", os.environ["WORK_DIR"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)\n'
+                'replies = []\n'
+                'assert proc.stdin and proc.stdout\n'
+                'for m in msgs:\n'
+                '    proc.stdin.write(json.dumps(m) + "\\n")\n'
+                '    proc.stdin.flush()\n'
+                '    if "id" in m:\n'
+                '        while True:\n'
+                '            ln = proc.stdout.readline()\n'
+                '            if not ln:\n'
+                '                raise SystemExit(f"EOF waiting for id {m[\'id\']}: {proc.stderr.read() if proc.stderr else \'\'}")\n'
+                '            if not ln.strip():\n'
+                '                continue\n'
+                '            obj = json.loads(ln)\n'
+                '            if obj.get("id") == m["id"]:\n'
+                '                replies.append(obj)\n'
+                '                break\n'
+                'proc.stdin.close()\n'
+                'proc.wait(timeout=30)\n'
                 'open(outp, "w").write(json.dumps(replies, sort_keys=True, indent=2))\n'
-                'assert len(replies) >= 10, f"only {len(replies)} bridge replies: {p.stderr.decode()}"\n'
+                'assert len(replies) == 10, f"expected 10 bridge replies, got {len(replies)}"\n'
                 'PY\n'
                 'xdotool windowfocus "$WID" || true\n'
                 'xdotool key s || true\n'
@@ -1371,11 +1956,27 @@ def add_synthetic_cases(src_root: Path, out_dir: Path) -> dict[str, int]:
                 '    {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"measure","arguments":{}}},\n'
                 '    {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"call_command","arguments":{"id":"view.apply","params":{"view":"iso"}}}},\n'
                 ']\n'
-                'p = subprocess.run([cli, "mcp", "--connect", f"127.0.0.1:{port}", "--allow-path", os.environ["WORK_DIR"]], input=("\\n".join(json.dumps(m) for m in msgs)+"\\n").encode(), capture_output=True, timeout=60, check=False)\n'
-                'lines = [json.loads(l) for l in p.stdout.decode(errors="replace").splitlines() if l.strip()]\n'
-                'replies = sorted([r for r in lines if "id" in r], key=lambda r: r["id"])\n'
+                'proc = subprocess.Popen([cli, "mcp", "--connect", f"127.0.0.1:{port}", "--allow-path", os.environ["WORK_DIR"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)\n'
+                'replies = []\n'
+                'assert proc.stdin and proc.stdout\n'
+                'for m in msgs:\n'
+                '    proc.stdin.write(json.dumps(m) + "\\n")\n'
+                '    proc.stdin.flush()\n'
+                '    if "id" in m:\n'
+                '        while True:\n'
+                '            ln = proc.stdout.readline()\n'
+                '            if not ln:\n'
+                '                raise SystemExit(f"EOF waiting for id {m[\'id\']}: {proc.stderr.read() if proc.stderr else \'\'}")\n'
+                '            if not ln.strip():\n'
+                '                continue\n'
+                '            obj = json.loads(ln)\n'
+                '            if obj.get("id") == m["id"]:\n'
+                '                replies.append(obj)\n'
+                '                break\n'
+                'proc.stdin.close()\n'
+                'proc.wait(timeout=30)\n'
                 'open(outp, "w").write(json.dumps(replies, sort_keys=True, indent=2))\n'
-                'assert len(replies) >= 5, f"only {len(replies)} bridge replies: {p.stderr.decode()}"\n'
+                'assert len(replies) == 5, f"expected 5 bridge replies, got {len(replies)}"\n'
                 'PY\n'
                 'sleep 1\n'
                 'import -window root "$WORK_DIR/shot_updated.png"\n'
@@ -1425,11 +2026,27 @@ def add_synthetic_cases(src_root: Path, out_dir: Path) -> dict[str, int]:
                 '    {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"call_command","arguments":{"id":"view.apply","params":{"view":"top"}}}},\n'
                 '    {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"measure","arguments":{}}},\n'
                 ']\n'
-                'p = subprocess.run([cli, "mcp", "--connect", f"127.0.0.1:{port}", "--allow-path", os.environ["WORK_DIR"]], input=("\\n".join(json.dumps(m) for m in msgs)+"\\n").encode(), capture_output=True, timeout=60, check=False)\n'
-                'lines = [json.loads(l) for l in p.stdout.decode(errors="replace").splitlines() if l.strip()]\n'
-                'replies = sorted([r for r in lines if "id" in r], key=lambda r: r["id"])\n'
+                'proc = subprocess.Popen([cli, "mcp", "--connect", f"127.0.0.1:{port}", "--allow-path", os.environ["WORK_DIR"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)\n'
+                'replies = []\n'
+                'assert proc.stdin and proc.stdout\n'
+                'for m in msgs:\n'
+                '    proc.stdin.write(json.dumps(m) + "\\n")\n'
+                '    proc.stdin.flush()\n'
+                '    if "id" in m:\n'
+                '        while True:\n'
+                '            ln = proc.stdout.readline()\n'
+                '            if not ln:\n'
+                '                raise SystemExit(f"EOF waiting for id {m[\'id\']}: {proc.stderr.read() if proc.stderr else \'\'}")\n'
+                '            if not ln.strip():\n'
+                '                continue\n'
+                '            obj = json.loads(ln)\n'
+                '            if obj.get("id") == m["id"]:\n'
+                '                replies.append(obj)\n'
+                '                break\n'
+                'proc.stdin.close()\n'
+                'proc.wait(timeout=30)\n'
                 'open(outp, "w").write(json.dumps(replies, sort_keys=True, indent=2))\n'
-                'assert len(replies) >= 6, f"only {len(replies)} bridge replies: {p.stderr.decode()}"\n'
+                'assert len(replies) == 6, f"expected 6 bridge replies, got {len(replies)}"\n'
                 'PY\n'
                 'sleep 1\n'
                 'import -window root "$WORK_DIR/shot_top.png"\n'
@@ -1441,6 +2058,82 @@ def add_synthetic_cases(src_root: Path, out_dir: Path) -> dict[str, int]:
         },
     )
     bump("gui_desktop")
+
+    # Coverage F11: Open a second .sc file inside a live running desktop window (doc.open), verify
+    # Browser/timeline/geometry replace the sample, edit parameter, save, and verify updated .sc.
+    _write_heldout_case(
+        "gui_desktop",
+        "gui_live_doc_open_switch_and_save",
+        HELDOUT_MOUNTING_BLOCK,
+        {
+            "kind": "gui",
+            "script": (
+                'set -euo pipefail\n'
+                '"$CLI" run "$CASE_DIR/part.json" --save "$WORK_DIR/mount.sc"\n'
+                'PORT=$((27000 + ($$ % 12000)))\n'
+                'LP_NUM_THREADS=1 "$GUI_BIN" --sample --control "$PORT" --new-instance >"$WORK_DIR/gui.out" 2>"$WORK_DIR/gui.err" &\n'
+                'GPID=$!\n'
+                'trap "kill $GPID 2>/dev/null || true; wait $GPID 2>/dev/null || true" EXIT\n'
+                'WID=""\n'
+                'for i in $(seq 1 60); do\n'
+                '  WID=$(xdotool search --onlyvisible --name "SolidCraft" 2>/dev/null | head -n 1 || true)\n'
+                '  [ -n "$WID" ] && break\n'
+                '  kill -0 "$GPID" 2>/dev/null || break\n'
+                '  sleep 0.5\n'
+                'done\n'
+                'if [ -z "$WID" ]; then\n'
+                '  cat "$WORK_DIR/gui.out" "$WORK_DIR/gui.err" >&2 || true\n'
+                '  exit 1\n'
+                'fi\n'
+                'xdotool windowmove "$WID" 0 0 || true\n'
+                'xdotool windowsize "$WID" 1280 800 || true\n'
+                'sleep 3\n'
+                'python3 - "$CLI" "$PORT" "$WORK_DIR/switch_bridge.json" "$WORK_DIR/mount.sc" "$WORK_DIR/mount_saved.sc" <<\'PY\'\n'
+                'import json, os, subprocess, sys\n'
+                'cli, port, outp, src_sc, dst_sc = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]\n'
+                'msgs = [\n'
+                '    {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"gui","version":"1"}}},\n'
+                '    {"jsonrpc":"2.0","method":"notifications/initialized"},\n'
+                '    {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"inspect_design","arguments":{}}},\n'
+                '    {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"call_command","arguments":{"id":"doc.open","params":{"path":src_sc}}}},\n'
+                '    {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"inspect_design","arguments":{}}},\n'
+                '    {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"call_command","arguments":{"id":"parameters.change","params":{"name":"base_l","expression":"115 mm"}}}},\n'
+                '    {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"call_command","arguments":{"id":"view.apply","params":{"view":"iso"}}}},\n'
+                '    {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"call_command","arguments":{"id":"file.save","params":{"path":dst_sc}}}},\n'
+                '    {"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"measure","arguments":{}}},\n'
+                ']\n'
+                'proc = subprocess.Popen([cli, "mcp", "--connect", f"127.0.0.1:{port}", "--allow-path", os.environ["WORK_DIR"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)\n'
+                'replies = []\n'
+                'assert proc.stdin and proc.stdout\n'
+                'for m in msgs:\n'
+                '    proc.stdin.write(json.dumps(m) + "\\n")\n'
+                '    proc.stdin.flush()\n'
+                '    if "id" in m:\n'
+                '        while True:\n'
+                '            ln = proc.stdout.readline()\n'
+                '            if not ln:\n'
+                '                raise SystemExit(f"EOF waiting for id {m[\'id\']}: {proc.stderr.read() if proc.stderr else \'\'}")\n'
+                '            if not ln.strip():\n'
+                '                continue\n'
+                '            obj = json.loads(ln)\n'
+                '            if obj.get("id") == m["id"]:\n'
+                '                replies.append(obj)\n'
+                '                break\n'
+                'proc.stdin.close()\n'
+                'proc.wait(timeout=30)\n'
+                'open(outp, "w").write(json.dumps(replies, sort_keys=True, indent=2))\n'
+                'assert len(replies) == 8, f"expected 8 bridge replies, got {len(replies)}"\n'
+                'assert "MountBlock" in json.dumps(replies[3]), f"reply 4 did not switch to MountBlock: {replies[3]}"\n'
+                'PY\n'
+                'sleep 2\n'
+                'import -window root "$WORK_DIR/shot_switched.png"\n'
+                'xdotool windowfocus "$WID" key ctrl+q || true\n'
+                'for i in $(seq 1 20); do kill -0 "$GPID" 2>/dev/null || break; sleep 0.25; done\n'
+            ),
+            "outputs": ["switch_bridge.json", "mount_saved.sc", "shot_switched.png"],
+            "expect_rc": 0,
+        },
+    )
 
     # --- Family: performance_calibrated (3 calibrated relative-runtime workloads) ---
     _write_heldout_case(

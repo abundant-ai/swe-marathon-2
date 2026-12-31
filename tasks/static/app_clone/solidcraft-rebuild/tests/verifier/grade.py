@@ -33,7 +33,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .compare import compare_output_file
+from .compare import compare_output_file, extract_urdf_mesh_refs
 from .contracts import EvaluationError, VerificationContext
 from .harness import NETNS, kill_user, netns_works, reset_shared_paths, setarch_prefix
 
@@ -366,6 +366,7 @@ def _run_case_once(
 
     if uid is not None:
         subprocess.run(["chown", "-R", f"{uid}:{uid}", str(work_dir)], check=True)
+        os.chmod(work_dir, 0o700)
 
     cli_bin = bin_dir / "solidcraft-cli"
     gui_bin = bin_dir / "solidcraft"
@@ -439,6 +440,11 @@ def _run_case_once(
         rc = 124
         stdout = exc.stdout or b""
         stderr = (exc.stderr or b"") + b"\nTIMEOUT\n"
+    except OSError as exc:
+        if uid is None:
+            raise EvaluationError(f"gold launch failed: {exc}") from exc
+        rc = 127
+        stderr = f"candidate launch error: {exc}\n".encode()
 
     dt = round(time.monotonic() - t0, 3)
     return rc, timed_out, dt, stdout, stderr
@@ -486,6 +492,78 @@ def _run_with_evidence(
             else:
                 stage_errors[rel] = "missing or non-regular file"
     return {"rc": rc, "timed_out": timed_out, "wall_s": dt, "staged": staged, "stage_errors": stage_errors}
+
+
+def _verify_export_byte_reports(staged: dict[str, Path]) -> tuple[bool, str]:
+    """Ensure every JSON export report's `bytes` matches the actual staged output file size."""
+    by_rel = {rel.replace("\\", "/"): p for rel, p in staged.items() if p.is_file()}
+    by_name: dict[str, list[Path]] = {}
+    for rel, p in by_rel.items():
+        by_name.setdefault(Path(rel).name, []).append(p)
+
+    def _walk(node: Any) -> str | None:
+        if isinstance(node, dict):
+            raw_path = node.get("path")
+            raw_bytes = node.get("bytes")
+            if isinstance(raw_path, str) and "bytes" in node:
+                norm_p = raw_path.replace("\\", "/")
+                matched: Path | None = None
+                for rel, sp in by_rel.items():
+                    if norm_p == rel or norm_p.endswith("/" + rel):
+                        matched = sp
+                        break
+                if matched is None:
+                    cands = by_name.get(Path(norm_p).name, [])
+                    if len(cands) == 1:
+                        matched = cands[0]
+                if matched is not None:
+                    actual = matched.stat().st_size
+                    if not isinstance(raw_bytes, int) or isinstance(raw_bytes, bool) or raw_bytes != actual:
+                        return f"reported bytes={raw_bytes!r} != actual {actual} for {matched.name}"
+            for v in node.values():
+                err = _walk(v)
+                if err is not None:
+                    return err
+        elif isinstance(node, list):
+            for item in node:
+                err = _walk(item)
+                if err is not None:
+                    return err
+        return None
+
+    for rel, p in staged.items():
+        if Path(rel).suffix.lower() != ".json" or not p.is_file():
+            continue
+        try:
+            data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, json.JSONDecodeError, RecursionError):
+            continue
+        try:
+            err = _walk(data)
+        except RecursionError:
+            return False, f"{rel}:json_too_deep"
+        if err is not None:
+            return False, f"{rel}:{err}"
+    return True, "ok"
+
+
+def _verify_urdf_mesh_sidecars(staged: dict[str, Path]) -> tuple[bool, str]:
+    """Ensure every mesh referenced by any staged `.urdf` exists as a non-empty staged companion output."""
+    staged_norm = {rel.replace("\\", "/"): p for rel, p in staged.items() if p.is_file()}
+    for rel, p in staged_norm.items():
+        if Path(rel).suffix.lower() != ".urdf":
+            continue
+        urdf_dir = Path(rel).parent
+        refs = extract_urdf_mesh_refs(p.read_text(encoding="utf-8", errors="replace"))
+        for fn in refs:
+            # Strip optional package:// or file:// prefix only if relative filename check fails; reject escaping paths
+            if fn.startswith("/") or ".." in Path(fn).parts:
+                return False, f"{rel}:invalid_mesh_ref:{fn}"
+            expected_rel = (urdf_dir / fn).as_posix() if str(urdf_dir) != "." else fn
+            target = staged_norm.get(expected_rel)
+            if target is None or not target.is_file() or target.stat().st_size <= 0:
+                return False, f"{rel}:missing_companion_mesh:{expected_rel}"
+    return True, "ok"
 
 
 def _perf_score(gold_s: float, sub_s: float) -> float:
@@ -618,11 +696,25 @@ def grade_all(context: VerificationContext) -> dict[str, Any]:
                     if is_perf:
                         for rep in range(max(0, PERF_REPEATS - 2)):
                             gr = _run_with_evidence(
-                                spec, gold_case_dir, gold_b_work, gold_b_ev, gold_assets_dir, gold_bin,
+                                spec, gold_case_dir, gold_b_work, context.run / f"ev_gold_rep{rep}" / cid,
+                                gold_assets_dir, gold_bin,
                                 uid=None, display=None, xauthority=None, arch_wrap=arch_wrap,
                             )
                             if gr["timed_out"] or gr["rc"] != ga["rc"]:
                                 raise EvaluationError(f"gold perf repeat {rep} failed on {cid}")
+                            for rel in required_outs:
+                                pa = ga["staged"].get(rel)
+                                pb = gr["staged"].get(rel)
+                                if pa is None or pb is None:
+                                    raise EvaluationError(f"gold perf repeat {rep} missing {rel} on {cid}")
+                                ok_r, why_r = compare_output_file(
+                                    rel, pa, pb, gold_cli,
+                                    (str(gold_a_work), str(gold_assets_dir), str(gold_case_dir)),
+                                    (str(gold_b_work), str(gold_assets_dir), str(gold_case_dir)),
+                                    is_gui=is_gui,
+                                )
+                                if not ok_r:
+                                    raise EvaluationError(f"gold perf repeat {rep} unstable {rel} ({why_r}) on {cid}")
                             gold_times.append(gr["wall_s"])
                     break
                 if attempt == 0:
@@ -643,6 +735,7 @@ def grade_all(context: VerificationContext) -> dict[str, Any]:
                 spec, cf.parent, src_assets, sub_stage_root, uid=sub_uid,
             )
             sub_times: list[float] = []
+            sub_repeats: list[dict[str, Any]] = []
             if is_gui:
                 assert gui_slot is not None
                 with _IsolatedXvfb(112 + gui_slot * 3, sub_xauth_dir, uid=sub_uid) as (disp, xa):
@@ -657,11 +750,13 @@ def grade_all(context: VerificationContext) -> dict[str, Any]:
                 )
                 sub_times.append(sub["wall_s"])
                 if is_perf and not sub["timed_out"] and sub["rc"] == ga["rc"]:
-                    for _ in range(PERF_REPEATS - 1):
+                    for rep in range(PERF_REPEATS - 1):
                         sr = _run_with_evidence(
-                            spec, sub_case_dir, sub_work, sub_ev, sub_assets_dir, sub_bin,
+                            spec, sub_case_dir, sub_work, context.run / f"ev_sub_rep{rep}" / cid,
+                            sub_assets_dir, sub_bin,
                             uid=sub_uid, display=None, xauthority=None, arch_wrap=arch_wrap,
                         )
+                        sub_repeats.append(sr)
                         if sr["timed_out"] or sr["rc"] != ga["rc"]:
                             sub = sr
                             break
@@ -700,15 +795,53 @@ def grade_all(context: VerificationContext) -> dict[str, Any]:
                                 passed_c += 1
                             else:
                                 details.append(f"{rel}:{why}")
+                    ok_bytes, why_bytes = _verify_export_byte_reports(sub["staged"])
+                    if not ok_bytes:
+                        details.append(f"export_bytes_mismatch:{why_bytes}")
+                        passed_c = max(0, passed_c - 1)
+                    ok_urdf, why_urdf = _verify_urdf_mesh_sidecars(sub["staged"])
+                    if not ok_urdf:
+                        details.append(f"urdf_sidecar_error:{why_urdf}")
+                        passed_c = max(0, passed_c - 1)
                     total_c = len(required_outs)
                     score = passed_c / total_c
 
                 if is_perf and score > 0.0:
-                    g_med = statistics.median(gold_times)
-                    s_med = statistics.median(sub_times)
-                    p_factor = _perf_score(g_med, s_med)
-                    score *= p_factor
-                    details.append(f"perf:gold={g_med:.3f}s,sub={s_med:.3f}s,factor={p_factor:.3f}")
+                    # Every timed repeat must independently produce and match all required outputs.
+                    rep_ok = len(sub_times) == PERF_REPEATS
+                    if rep_ok:
+                        for rep_idx, sr in enumerate(sub_repeats, start=2):
+                            for rel in required_outs:
+                                pr = ga["staged"].get(rel)
+                                ps = sr["staged"].get(rel)
+                                if pr is None or ps is None:
+                                    rep_ok = False
+                                    details.append(f"perf_rep{rep_idx}:{rel}:missing")
+                                    break
+                                ok_rep, why_rep = compare_output_file(
+                                    rel,
+                                    pr,
+                                    ps,
+                                    gold_cli,
+                                    (str(gold_a_work), str(gold_assets_dir), str(gold_case_dir)),
+                                    (str(sub_work), str(sub_assets_dir), str(sub_case_dir)),
+                                    is_gui=is_gui,
+                                )
+                                if not ok_rep:
+                                    rep_ok = False
+                                    details.append(f"perf_rep{rep_idx}:{rel}:{why_rep}")
+                                    break
+                            if not rep_ok:
+                                break
+                    if not rep_ok:
+                        score = 0.0
+                        passed_c = 0
+                    else:
+                        g_med = statistics.median(gold_times)
+                        s_med = statistics.median(sub_times)
+                        p_factor = _perf_score(g_med, s_med)
+                        score *= p_factor
+                        details.append(f"perf:gold={g_med:.3f}s,sub={s_med:.3f}s,factor={p_factor:.3f}")
         finally:
             kill_user(sub_uid)
             shutil.rmtree(sub_stage_root, ignore_errors=True)

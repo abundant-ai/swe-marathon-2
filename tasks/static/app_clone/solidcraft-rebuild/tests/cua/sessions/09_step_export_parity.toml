@@ -1,5 +1,5 @@
 [cua]
-max_turns = 80
+max_turns = 100
 
 [[criterion]]
 id = "step_export_and_reload_parity"
@@ -10,13 +10,13 @@ Opens `part_param/design.sc`, exports it to STEP (`part_param/exported.step`) fr
 
 All of these must hold:
 (1) Opening `part_param/design.sc` renders the parametric plate with hole on both sides;
-(2) Exporting STEP (`File -> Export` or Command Search `file.export {"path": "..."}`) writes `part_param/exported.step` on both sides without error;
-(3) `/cua/bin/inspect part_param/exported.step` reports `MATCH: SAME` (matching evaluated B-rep volume, surface area, body count, and bounding box against the reference STEP).
+(2) Exporting STEP via Command Search (`S` -> `file.export {"path": "/cua/sub/part_param/exported.step"}` on submission and `file.export {"path": "/cua/ref/part_param/exported.step"}` on reference) writes `part_param/exported.step` on BOTH sides without error;
+(3) Standalone `/cua/bin/inspect part_param/exported.step` reports `STATE: NONEMPTY_SOLID`, `HOLES_MATCH: SAME`, and `MATCH: SAME` (matching evaluated B-rep volume, surface area, body count, bounding box, center of mass, and hole axis/position against the reference STEP).
 
-Steps: run `/cua/bin/run-submission part_param/design.sc` and `/cua/bin/run-reference part_param/design.sc`; export STEP to `/cua/sub/part_param/exported.step` (submission) and `/cua/ref/part_param/exported.step` (reference); take screenshot; run `/cua/bin/inspect part_param/exported.step`.
+Steps: run `/cua/bin/run-submission part_param/design.sc` and `/cua/bin/run-reference part_param/design.sc`; wait for both windows to render; click inside the left (submission) viewport, press `s`, type `file.export {"path": "/cua/sub/part_param/exported.step"}`; click inside the right (reference) viewport, press `s`, type `file.export {"path": "/cua/ref/part_param/exported.step"}`; take a screenshot showing BOTH populated Command Search palettes BEFORE pressing Return; press `Return` on the right side (reference), then click the left Command Search box and press `Return` on the left side (submission); wait 2s and take the post-export screenshot; run `/cua/bin/inspect part_param/exported.step` as a standalone bash command (confirming both files exist and checking `STATE`, `HOLES_MATCH`, and `MATCH`).
 '''
 levels = [
-  "No higher level applies: STEP export fails or `/cua/bin/inspect` shows missing/invalid/mismatched STEP geometry.",
-  "STEP file is written, but volume, surface area, or bounding box differs materially from reference.",
-  "All three conditions hold and are supported by screenshots and `/cua/bin/inspect part_param/exported.step`.",
+  "No higher level applies: STEP export fails, no inspectable file is written, or `/cua/bin/inspect part_param/exported.step` shows missing, invalid, or empty STEP output (regardless of screenshots).",
+  "An inspectable nonempty submission STEP solid is written (`STATE: NONEMPTY_SOLID`), but the populated Command Search screenshot is missing or evaluated geometry (volume, surface area, bounding box, center of mass, or hole axis/position) differs from reference.",
+  "All three conditions hold and are supported by populated-Command-Search and post-export screenshots plus `/cua/bin/inspect part_param/exported.step` showing `STATE: NONEMPTY_SOLID`, `HOLES_MATCH: SAME`, and `MATCH: SAME`.",
 ]

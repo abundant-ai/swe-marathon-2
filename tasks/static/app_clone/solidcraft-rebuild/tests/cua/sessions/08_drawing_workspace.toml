@@ -1,5 +1,5 @@
 [cua]
-max_turns = 80
+max_turns = 100
 
 [[criterion]]
 id = "drawing_workspace_views_and_dxf_export"
@@ -9,14 +9,14 @@ description = '''
 Opens `part_param/design.sc`, creates a 2D Drawing with a base orthographic view, verifies the 2D drawing sheet renders in the GUI, and exports a DXF drawing.
 
 All of these must hold:
-(1) Switching to the Drawing workspace (setting up a blank sheet) and adding a front base orthographic view at identical sheet coordinates renders a 2D drawing sheet with orthographic part projection on both sides;
-(2) Exporting the sheet to `part_param/drawing.dxf` produces a valid DXF file on both sides;
-(3) `/cua/bin/inspect part_param/drawing.dxf` confirms valid matching DXF output.
+(1) Switching to the Drawing workspace (setting up a Blank Sheet with default A3 settings) and running `drawing.view.base {"sheet": "Sheet 1", "view": "front", "position_mm": [160, 150]}` via Command Search (`S`) adds a `Front View` entry in the Browser and renders a visible orthographic projection on Sheet 1 on both sides;
+(2) Exporting the sheet via Command Search (`S`) `drawing.export {"sheet": "Sheet 1", "format": "dxf", "path": "part_param/drawing.dxf"}` produces a valid DXF file on both sides;
+(3) Standalone `/cua/bin/inspect part_param/drawing.dxf` confirms `DXF_VALID: ref=True sub=True` and `MATCH: SAME`.
 
-Steps: run `/cua/bin/run-submission part_param/design.sc` and `/cua/bin/run-reference part_param/design.sc`; switch both to the **Drawing** workspace and set up a blank sheet; on both sides open Command Search (`S`) and run `drawing.view.base {"view": "front", "position_mm": [160, 150]}` so both views are placed at the exact same sheet coordinates, then take a screenshot; on both sides open Command Search (`S`) and run `drawing.export {"sheet": "Sheet 1", "format": "dxf", "path": "part_param/drawing.dxf"}`; run `/cua/bin/inspect part_param/drawing.dxf`.
+Steps: run `/cua/bin/run-submission part_param/design.sc` and `/cua/bin/run-reference part_param/design.sc`; wait 2s; switch both to the **Drawing** workspace and create a Blank Sheet (default A3 settings); click inside the left (submission) sheet area, press `s`, type `drawing.view.base {"sheet": "Sheet 1", "view": "front", "position_mm": [160, 150]}`, and press `Return`; click inside the right (reference) sheet area, press `s`, type the exact same `drawing.view.base` command, and press `Return`; wait 1s and take a screenshot showing the `Front View` entry and orthographic projection on Sheet 1 on BOTH sides; click inside the left sheet area, press `s`, type `drawing.export {"sheet": "Sheet 1", "format": "dxf", "path": "part_param/drawing.dxf"}`, and press `Return`; click inside the right sheet area, press `s`, type the exact same `drawing.export` command, and press `Return`; wait 1s, then run `/cua/bin/inspect part_param/drawing.dxf` as a standalone bash command.
 '''
 levels = [
-  "No higher level applies: drawing workspace fails to open/render or DXF export fails.",
-  "Drawing view opens, but sheet rendering or exported DXF differs materially from reference.",
-  "All three conditions hold and are supported by screenshots and `/cua/bin/inspect part_param/drawing.dxf`.",
+  "No higher level applies: drawing workspace fails to open/render, or DXF export fails / produces a missing, truncated, or invalid DXF (`DXF_VALID: sub=False` in `/cua/bin/inspect part_param/drawing.dxf`).",
+  "Drawing view renders AND a syntactically valid DXF is exported (`DXF_VALID: ref=True sub=True`), but sheet rendering, layers/linetypes, or exported DXF geometry differs from reference (`MATCH: DIFFERENT`).",
+  "All three conditions hold and are supported by screenshots and `/cua/bin/inspect part_param/drawing.dxf` showing `DXF_VALID: ref=True sub=True` and `MATCH: SAME`.",
 ]

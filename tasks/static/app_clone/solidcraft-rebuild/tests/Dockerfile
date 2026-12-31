@@ -31,7 +31,7 @@ RUN cargo fetch --locked \
     cargo build --offline --locked --profile ci -j "${JOBS}" \
       --config 'profile.ci.package."*".opt-level=1' \
       -p solidcraft --no-default-features --features "${FEATURES}" \
- && mkdir -p /out/gold/bin /out/assets/tests /out/assets/examples /out/assets/docs /out/pylib \
+ && mkdir -p /out/gold/bin /out/assets/tests /out/assets/examples /out/assets/docs /out/assets/native_cad /out/pylib \
  && cp target/ci/solidcraft /out/gold/bin/solidcraft \
  && strip /out/gold/bin/solidcraft \
  && printf '#!/bin/sh\nhere=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexec "$here/solidcraft" --cli "$@"\n' > /out/gold/bin/solidcraft-cli \
@@ -40,6 +40,10 @@ RUN cargo fetch --locked \
           tests/loft tests/action_matrix /out/assets/tests/ \
  && cp -a examples/. /out/assets/examples/ \
  && cp -a docs/plugin-examples /out/assets/docs/ \
+ && cp -a crates/io/src/native_cad/fixtures/block.3dm \
+          crates/io/src/native_cad/fixtures/block.FCStd \
+          crates/io/src/native_cad/fixtures/bracket.FCStd \
+          /out/assets/native_cad/ \
  && mkdir -p /tmp/mk-plugin/src /out/assets/plugins/hello-box/tests \
  && printf '[package]\nname="mk-plugin"\nversion="0.1.0"\nedition="2021"\n[dependencies]\nwat="1.263.0"\n' > /tmp/mk-plugin/Cargo.toml \
  && printf '%s\n' \
@@ -84,7 +88,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libeigen3-dev libfreetype-dev libharfbuzz-dev libpng-dev zlib1g-dev libzstd-dev \
       libgl1 libegl1 libgl1-mesa-dri mesa-vulkan-drivers libvulkan1 libxkbcommon-x11-0 \
       xvfb xserver-xephyr xauth xfce4 xfce4-terminal xterm openbox dbus-x11 fonts-dejavu-core \
-      wmctrl xdotool xclip x11-utils x11-xserver-utils xrestop poppler-utils \
+      wmctrl xdotool xclip x11-utils x11-xserver-utils xrestop zenity poppler-utils \
       imagemagick procps binutils iptables iproute2 util-linux jq \
     && rm -rf /var/lib/apt/lists/*
 

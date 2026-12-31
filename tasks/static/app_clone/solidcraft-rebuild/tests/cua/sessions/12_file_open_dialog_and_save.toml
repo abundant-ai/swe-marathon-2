@@ -1,0 +1,22 @@
+[cua]
+max_turns = 100
+
+[[criterion]]
+id = "file_open_dialog_and_save"
+weight = 1.0
+type = "rubric"
+description = '''
+Uses interactive File > Open (or `Ctrl+O`) from a running blank design (`part_blank/design.sc`) to open a second project (`part_param/design.sc`), activates it in the window, edits it, and saves cleanly.
+
+All of these must hold:
+(1) Both submission and reference start on `part_blank/design.sc` (empty viewport / no solid bodies, verified by a baseline screenshot) and triggering File > Open (menu or `Ctrl+O`) on BOTH sides opens an interactive file chooser (native GTK/zenity chooser or an in-app Open dialog);
+(2) Selecting `/cua/sub/part_param/design.sc` on the submission (left) and `/cua/ref/part_param/design.sc` on the reference (right) through the chooser switches the active document tab, Browser, and 3D viewport on BOTH sides to the parametric plate with its circular hole (verified by an after-open screenshot — NOT a CLI relaunch);
+(3) Adding a `solid.box {"length": 20, "width": 20, "height": 20}` edit via Command Search (`s` + `Return`) to the newly opened active document and saving (`Ctrl+S`) on BOTH sides updates `part_param/design.sc` on disk so standalone `/cua/bin/inspect part_param/design.sc` reports `STATE: NONEMPTY_SOLID`, `TIMELINE_MATCH: SAME`, and `MATCH: SAME` with matching geometry and updated volume.
+
+Steps: run `/cua/bin/run-submission part_blank/design.sc` and `/cua/bin/run-reference part_blank/design.sc`; wait 2s and take a baseline screenshot showing both blank designs; FIRST focus the left (submission) window and click `File` -> `Open...` (or press `Ctrl+o`) to open the file chooser, take a screenshot confirming the chooser dialog renders visibly (if a chooser ever renders blank, press `Escape` and re-invoke `Ctrl+o`), then navigate to `/cua/sub/part_param/design.sc` (in GTK/zenity: press `Ctrl+l`, press `Ctrl+a` + `BackSpace`, type `/cua/sub/part_param` + `Return` to list the folder, then select `design.sc` and click `OK` — avoiding any inline autocomplete suffix), waiting 2s for the parametric plate with hole to load in the left window; NEXT focus the right (reference) window and open `/cua/ref/part_param/design.sc` the exact same way (`File` -> `Open...` or `Ctrl+o`, capture the visible chooser screenshot, `Ctrl+l`, `Ctrl+a` + `BackSpace`, `/cua/ref/part_param` + `Return`, select `design.sc` and click `OK`), waiting 2s; take a screenshot confirming BOTH windows interactively switched to the parametric plate with hole; then on BOTH windows (focusing one side at a time), press `s`, type `solid.box {"length": 20, "width": 20, "height": 20}`, press `Return` to commit, press `Ctrl+s` to save, and wait 2s for both saves to flush; take a final screenshot and run `/cua/bin/inspect part_param/design.sc` as a standalone bash command.
+'''
+levels = [
+  "No higher level applies: interactive File > Open / Ctrl+O fails to open a chooser, fails to load `part_param/design.sc` into the running window, or crashes/freezes the submission.",
+  "File > Open loads `part_param/design.sc` and displays the parametric plate in the submission window, but the subsequent edit or `Ctrl+S` save fails to persist matching geometry/timeline in `/cua/bin/inspect part_param/design.sc`.",
+  "All three conditions hold and are supported by baseline + after-open + final screenshots and standalone `/cua/bin/inspect part_param/design.sc`.",
+]

@@ -58,14 +58,13 @@ def _build(context: VerificationContext) -> tuple[bool, str]:
         return False, "compile.sh missing or invalid"
     ref = is_reference(app)
     bin_path = app / "bin"
-    has_prebuilt_bin = _has_populated_bin(app)
+    # Discard any locally built /app/rebuild/bin and native build outputs so compile.sh always
+    # rebuilds cleanly from source from scratch without penalizing candidates who tested locally.
     if bin_path.is_symlink() or bin_path.is_file():
         bin_path.unlink()
     elif bin_path.is_dir():
         shutil.rmtree(bin_path)
-    rejection, deleted = prepare_source(app)
-    if not ref and (has_prebuilt_bin or deleted > 0):
-        return False, f"submission contains prebuilt artifacts (populated_bin={has_prebuilt_bin}, native_files={deleted})"
+    rejection, _deleted = prepare_source(app)
     if rejection:
         return False, rejection
     subprocess.run(["chown", "-R", f"{uid}:{uid}", str(app)], check=True)

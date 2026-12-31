@@ -1,22 +1,23 @@
 [cua]
-max_turns = 80
+max_turns = 120
 
 [[criterion]]
 id = "parameters_dialog_live_rebuild"
 weight = 1.0
 type = "rubric"
 description = '''
-Opens `part_param/design.sc`, changes user parameter `plate_len` from `{plate_len} mm` to `{new_len} mm` via the Parameters UI, verifies live 3D rebuild, and saves.
+Opens `part_param/design.sc`, changes user parameter `plate_len` from `{plate_len} mm` to `{new_len} mm` via the Parameters UI, verifies live 3D rebuild, tests Undo and Redo of the committed parameter change, and saves.
 
 All of these must hold:
 (1) Opening `part_param/design.sc` shows the plate with a through-hole on both sides;
-(2) Opening the `Parameters` dialog from the ribbon (or Command Search), editing `plate_len` to `{new_len} mm`, and applying visibly lengthens the 3D plate in the viewport on both sides;
-(3) Saving (`Ctrl+S`) and running `/cua/bin/inspect part_param/design.sc` shows `MATCH: SAME` with the updated length `{new_len}` reflected in the evaluated bounding box and volume.
+(2) Opening the `Parameters` dialog from the ribbon, editing `plate_len` to `{new_len} mm`, leaving the edited field (so the open Parameters dialog visibly displays `{new_len} mm`), and confirming visibly lengthens the 3D plate in the viewport on both sides at a fixed camera;
+(3) Triggering Undo (`Ctrl+z` or top-bar `Undo`) visibly reverts the plate back to `{plate_len} mm`, and triggering Redo (`Ctrl+y` / `Ctrl+Shift+z` or top-bar `Redo`) visibly restores the `{new_len} mm` plate on both sides at the same fixed camera;
+(4) Saving (`Ctrl+s`) on BOTH sides AFTER Redo and running `/cua/bin/inspect part_param/design.sc` shows `MATCH: SAME` with the redone length `{new_len}` reflected in the evaluated bounding box and volume.
 
-Steps: run `/cua/bin/run-submission part_param/design.sc` and `/cua/bin/run-reference part_param/design.sc`; take screenshot; on both sides click `Parameters` on the ribbon, edit `plate_len` to `{new_len} mm`, confirm, take screenshot, press `Ctrl+s`; run `/cua/bin/inspect part_param/design.sc`.
+Steps: run `/cua/bin/run-submission part_param/design.sc` and `/cua/bin/run-reference part_param/design.sc`; wait for both windows to render (keep the default camera fixed — do not run `/cua/bin/inspect` before editing) and take the baseline screenshot; click `Parameters` on the ribbon on both sides, edit `plate_len` to `{new_len} mm`, press `Tab` while keeping the Parameters dialog open, and take ONE screenshot showing the open Parameters dialog with `{new_len} mm` on both sides; click `OK` on both sides and take the after-rebuild screenshot; click the top-bar `Undo` button (or `Ctrl+z`) on both sides and take the after-undo screenshot showing the shorter `{plate_len} mm` plate; click the top-bar `Redo` button (or `Ctrl+y`) on both sides and take the after-redo screenshot showing the restored `{new_len} mm` plate; press `Ctrl+s` on BOTH sides, wait 1s; then run `/cua/bin/inspect part_param/design.sc` as a standalone bash command.
 '''
 levels = [
   "No higher level applies: Parameters dialog fails to open or edit `plate_len`, geometry does not rebuild, or `/cua/bin/inspect` shows the old/invalid dimensions.",
-  "Parameters UI opens and updates partially, but visual rebuild or saved `.sc` evaluated dimensions do not match the reference.",
-  "All three conditions hold and are supported by screenshots and `/cua/bin/inspect part_param/design.sc`.",
+  "Parameters UI opens and updates live on the submission, but Undo/Redo fails, a required dialog/undo/redo screenshot is missing, or saved `.sc` evaluated dimensions do not match the reference.",
+  "All four conditions hold and are supported by baseline, open-Parameters-dialog, after-rebuild, after-undo, and after-redo screenshots plus `/cua/bin/inspect part_param/design.sc` showing `MATCH: SAME` at `{new_len}` mm.",
 ]
