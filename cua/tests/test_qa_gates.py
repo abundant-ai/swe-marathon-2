@@ -917,7 +917,13 @@ def test_cli_only_task_4_gate_pass_audit_caching_and_recheck(
     async def fake_cov(*args, **kwargs):
         return _cli_cov()
 
+    async def fake_audit_assessor(model, t, directory, output, seconds, **kwargs):
+        return output
+
     monkeypatch.setattr("cua_verifier.qa.review.audit_verifier", fake_audit)
+    monkeypatch.setattr(
+        "cua_verifier.qa.review.assess_audit_blockers", fake_audit_assessor
+    )
     monkeypatch.setattr("cua_verifier.qa.review.discover_coverage", fake_cov)
 
     # Use a fresh report dir so run 1 starts with no prior report.
@@ -2583,3 +2589,3306 @@ def test_stop_container_timeout_does_not_discard_results_and_desktop_sem(
     )
     assert rep["review_status"] == "PASS"
     assert peak == 1
+
+
+def test_audit_only_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """--audit-only runs preflight + verifier audit, skips review/calibration, and validates flags."""
+    with pytest.raises(SystemExit):
+        qa_main(["check", "/tmp/x", "--audit-only", "--review-only"])
+    with pytest.raises(SystemExit):
+        qa_main(["check", "/tmp/x", "--audit-only", "--criterion", "c1"])
+    with pytest.raises(SystemExit):
+        qa_main(["check", "/tmp/x", "--audit-only", "--cases", "/tmp/c.jsonl"])
+
+    # Task without verifier code returns INCOMPLETE rather than passing on preflight alone.
+    bare = tmp_path / "bare-task"
+    bare.mkdir()
+    (bare / "instruction.md").write_text("# Task\n", encoding="utf-8")
+    (bare / "environment").mkdir()
+    (bare / "environment/Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    blocked = asyncio.run(
+        run_qa(bare, None, tmp_path / "bare-out", model="test:m", audit_only=True)
+    )
+    assert blocked["overall"] == "INCOMPLETE"
+    assert "no verifier code" in (blocked["error"] or "").lower()
+
+    # CUA task runs preflight + audit only (never coverage/sessions/calibration) and reports PASS.
+    task = tmp_path / "cua-audit"
+    (task / "tests/cua/sessions").mkdir(parents=True)
+    (task / "instruction.md").write_text("Build app.\n", encoding="utf-8")
+    (task / "tests/cua/sessions/01-s.toml").write_text(
+        '[cua]\ndescription = "S"\n\n[[criterion]]\nid = "c1"\ndescription = "Check"\n',
+        encoding="utf-8",
+    )
+    (task / "tests/grade.py").write_text("def score(): return 1.0\n", encoding="utf-8")
+    called = {"audit": 0, "coverage": 0, "session": 0, "snapshot": 0}
+
+    async def fake_audit(*args, **kwargs):
+        called["audit"] += 1
+        return AuditResult(
+            output=AuditOutput(summary="Audit clean", findings=[]),
+            probes=[{"probe_id": 1, "code_sha256": "a" * 64, "rc": 0}],
+        )
+
+    async def fail_if_called(*args, **kwargs):
+        called["coverage"] += 1
+        raise AssertionError("Review/session must not run under --audit-only")
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", fake_audit)
+    monkeypatch.setattr(rev_mod, "discover_coverage", fail_if_called)
+    monkeypatch.setattr(rev_mod, "visit_session", fail_if_called)
+    monkeypatch.setattr(
+        rev_mod, "ensure_desktop_image", lambda img: "sha256:" + "b" * 64
+    )
+    monkeypatch.setattr(
+        rev_mod,
+        "write_snapshot",
+        lambda *a, **kw: called.__setitem__("snapshot", called["snapshot"] + 1),
+    )
+
+    out_dir = tmp_path / "out-audit"
+    rc = qa_main(
+        [
+            "check",
+            str(task),
+            "--model",
+            "test:m",
+            "--reference-image",
+            "ref:img",
+            "--audit-only",
+            "--report",
+            str(out_dir),
+        ]
+    )
+    assert rc == 0
+    assert called == {"audit": 1, "coverage": 0, "session": 0, "snapshot": 0}
+    rep = json.loads((out_dir / "report.json").read_text(encoding="utf-8"))
+    assert rep["mode"] == "audit"
+    assert rep["overall"] == "PASS"
+    assert rep["preflight_status"] == "PASS"
+    assert rep["audit_status"] == "PASS"
+    assert rep["review_status"] == "SKIPPED"
+    assert rep["calibration_status"] == "SKIPPED"
+    assert rep["skip_reasons"]["review"] == "--audit-only"
+    assert rep["skip_reasons"]["calibration"] == "--audit-only"
+    rendered = (out_dir / "report.md").read_text(encoding="utf-8")
+    assert "AUDIT          PASS" in rendered
+    assert "Review         SKIPPED (--audit-only)" in rendered
+    assert "Calibration    SKIPPED (--audit-only)" in rendered
+    assert (
+        "Rerun without --audit-only to run coverage, sessions, and calibration."
+        in rendered
+    )
+
+    # Prior open review blocker + cached calibration plan survive an image-less --audit-only run,
+    # and the audit headline distinguishes carried-forward review blockers.
+    seeded_plan = {
+        "01-s": [
+            {
+                "setup": "true",
+                "allow": "",
+                "judge_output": [],
+                "gcovr_summary": "",
+                "cases": [
+                    {
+                        "case_id": "ok",
+                        "criterion_id": "c1",
+                        "expected": "pass",
+                        "basis": "stock control",
+                        "variant": "true",
+                    },
+                    {
+                        "case_id": "bad",
+                        "criterion_id": "c1",
+                        "expected": "fail",
+                        "basis": "broken control",
+                        "variant": "false",
+                    },
+                ],
+            }
+        ]
+    }
+    rep["findings"] = [
+        {
+            "id": "coverage/M1",
+            "stage": "review",
+            "area": "coverage",
+            "severity": "must_fix",
+            "status": "open",
+            "title": "Prior review blocker",
+            "evidence": "e",
+            "fix": "f",
+        }
+    ]
+    rep["proposed_challenges"] = seeded_plan
+    rep["proposed_challenges_meta"] = {
+        "revision": rep["revision"],
+        "params": {},
+        "image": "sha256:" + "b" * 64,
+    }
+    (out_dir / "report.json").write_text(json.dumps(rep), encoding="utf-8")
+
+    rc2 = qa_main(
+        [
+            "check",
+            str(task),
+            "--model",
+            "test:m",
+            "--audit-only",
+            "--report",
+            str(out_dir),
+        ]
+    )
+    assert rc2 == 0
+    rep2 = json.loads((out_dir / "report.json").read_text(encoding="utf-8"))
+    assert [c["case_id"] for c in rep2["proposed_challenges"]["01-s"][0]["cases"]] == [
+        "ok",
+        "bad",
+    ]
+    assert rep2["proposed_challenges_meta"]["image"] == "sha256:" + "b" * 64
+    rendered2 = (out_dir / "report.md").read_text(encoding="utf-8")
+    assert (
+        "AUDIT          PASS   (0 must_fix · 1 prior open review must_fix" in rendered2
+    )
+    assert "Prior open review findings (skipped under --audit-only)" in rendered2
+
+    # CLI-only task next step omits CUA sessions/calibration.
+    cli_task = tmp_path / "cli-audit"
+    (cli_task / "tests").mkdir(parents=True)
+    (cli_task / "instruction.md").write_text("Build CLI.\n", encoding="utf-8")
+    (cli_task / "tests/grade.py").write_text(
+        "def score(): return 1.0\n", encoding="utf-8"
+    )
+    cli_out = tmp_path / "cli-out"
+    assert (
+        qa_main(
+            [
+                "check",
+                str(cli_task),
+                "--model",
+                "test:m",
+                "--audit-only",
+                "--report",
+                str(cli_out),
+            ]
+        )
+        == 0
+    )
+    cli_md = (cli_out / "report.md").read_text(encoding="utf-8")
+    assert "Rerun without --audit-only to run coverage review." in cli_md
+    assert "sessions, and calibration" not in cli_md
+
+    # Invalid rubric under --audit-only --fresh keeps review SKIPPED and preserves prior disputed audit findings.
+    rep2["findings"].append(
+        {
+            "id": "AUD-1",
+            "stage": "audit",
+            "area": "grading",
+            "severity": "must_fix",
+            "status": "open",
+            "title": "Disputed audit item",
+            "evidence": "e",
+            "fix": "f",
+        }
+    )
+    (out_dir / "report.json").write_text(json.dumps(rep2), encoding="utf-8")
+    (out_dir / "disputes.json").write_text(
+        json.dumps(
+            {
+                "AUD-1": {
+                    "finding_id": "AUD-1",
+                    "reason": "Expected behavior",
+                    "task": task.name,
+                    "title": "Disputed audit item",
+                    "stage": "audit",
+                    "created_at": "2026-01-01T00:00:00Z",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (task / "tests/cua/sessions/01-s.toml").write_text(
+        "not = [valid toml\n", encoding="utf-8"
+    )
+    rc3 = qa_main(
+        [
+            "check",
+            str(task),
+            "--model",
+            "test:m",
+            "--audit-only",
+            "--fresh",
+            "--report",
+            str(out_dir),
+        ]
+    )
+    assert rc3 == 1
+    rep3 = json.loads((out_dir / "report.json").read_text(encoding="utf-8"))
+    assert rep3["review_status"] == "SKIPPED"
+    assert rep3["skip_reasons"]["review"] == "--audit-only"
+    assert any(f["id"] == "AUD-1" for f in rep3["findings"])
+    assert "AUD-1" in rep3["disputes"]
+
+    # Malformed --params under --audit-only preserves mode="audit", disputes, and cached plans.
+    rc4 = qa_main(
+        [
+            "check",
+            str(task),
+            "--model",
+            "test:m",
+            "--audit-only",
+            "--params",
+            "{not-json",
+            "--report",
+            str(out_dir),
+        ]
+    )
+    assert rc4 == 2
+    rep4 = json.loads((out_dir / "report.json").read_text(encoding="utf-8"))
+    assert rep4["mode"] == "audit"
+    assert "AUD-1" in rep4["disputes"]
+    assert rep4["proposed_challenges_meta"]["image"] == "sha256:" + "b" * 64
+
+    # Runtime audit error under --audit-only --fresh also preserves prior disputed audit findings.
+    (task / "tests/cua/sessions/01-s.toml").write_text(
+        '[cua]\ndescription = "S"\n\n[[criterion]]\nid = "c1"\ndescription = "Check"\n',
+        encoding="utf-8",
+    )
+
+    async def failing_audit(*args, **kwargs):
+        raise RuntimeError("auditor unavailable")
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", failing_audit)
+    rc5 = qa_main(
+        [
+            "check",
+            str(task),
+            "--model",
+            "test:m",
+            "--audit-only",
+            "--fresh",
+            "--report",
+            str(out_dir),
+        ]
+    )
+    assert rc5 == 2
+    rep5 = json.loads((out_dir / "report.json").read_text(encoding="utf-8"))
+    assert rep5["audit_status"] == "INCOMPLETE"
+    assert any(f["id"] == "AUD-1" for f in rep5["findings"])
+    assert "AUD-1" in rep5["disputes"]
+
+
+def test_modal_backend_routing_and_tar_packaging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Modal backend builds/caches modal:<id> images, skips caches in tar, and accepts concurrency up to 32."""
+    import io
+    import tarfile
+    from types import SimpleNamespace
+
+    from cua_verifier.qa import modal_backend as mb
+
+    # CLI accepts --backend modal and --concurrency 32, rejects 33.
+    with pytest.raises(SystemExit):
+        qa_main(["check", str(tmp_path), "--concurrency", "33"])
+
+    # _tar_task_bytes skips __pycache__, .git, experiment, and symlinks.
+    task = tmp_path / "modal-task"
+    (task / "tests/verifier").mkdir(parents=True)
+    (task / "tests/verifier/__pycache__").mkdir(parents=True)
+    (task / "experiment").mkdir(parents=True)
+    (task / "instruction.md").write_text("# Task\n", encoding="utf-8")
+    (task / "tests/verifier/run.py").write_text("print('ok')\n", encoding="utf-8")
+    (task / "tests/verifier/__pycache__/run.cpython-313.pyc").write_bytes(b"pyc")
+    (task / "experiment/report.json").write_text("{}", encoding="utf-8")
+    (task / "tests/link.py").symlink_to(task / "tests/verifier/run.py")
+
+    raw_tar = mb._tar_task_bytes(task)
+    with tarfile.open(fileobj=io.BytesIO(raw_tar), mode="r") as tf:
+        names = set(tf.getnames())
+    assert "instruction.md" in names
+    assert "tests/verifier/run.py" in names
+    assert all("__pycache__" not in n for n in names)
+    assert all(not n.startswith("experiment") for n in names)
+    assert "tests/link.py" not in names
+
+    # ensure_modal_image returns modal:<id> unchanged and builds Dockerfile via mocked SDK.
+    assert mb.ensure_modal_image("modal:im-existing") == "modal:im-existing"
+
+    built: list[tuple[Path, Path]] = []
+
+    class FakeImage:
+        object_id = "im-built-123"
+
+        def build(self, app: object) -> None:
+            return None
+
+    def fake_from_dockerfile(df: Path, *, context_dir: Path) -> FakeImage:
+        built.append((df, context_dir))
+        return FakeImage()
+
+    fake_modal = SimpleNamespace(
+        App=SimpleNamespace(lookup=lambda name, **kw: ("app", name, kw)),
+        Image=SimpleNamespace(
+            from_dockerfile=fake_from_dockerfile,
+            from_registry=lambda spec: FakeImage(),
+            debian_slim=lambda **kw: FakeImage(),
+        ),
+    )
+    monkeypatch.setattr(mb, "_import_modal", lambda: fake_modal)
+    df = task / "tests/Dockerfile"
+    df.write_text("FROM python:3.13-slim\n", encoding="utf-8")
+    assert mb.ensure_modal_image(None, task=task) == "modal:im-built-123"
+    assert built == [(df.resolve(), df.parent.resolve())]
+
+    # ensure_desktop_image passes modal:<id> straight through without invoking Docker.
+    from cua_verifier.qa import desktop as desk_mod
+
+    assert desk_mod.ensure_desktop_image("modal:im-built-123") == "modal:im-built-123"
+
+
+def test_modal_backend_safety_and_isolation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Modal failures never fall back to Docker, cap output memory, clean up on cancel, and restore tampered /task."""
+    import threading
+    from types import SimpleNamespace
+
+    from cua_verifier.qa import modal_backend as mb
+    from cua_verifier.qa import preflight as pre_mod
+
+    # 1. Backend isolation: failed Modal resolution under --preflight-only returns INCOMPLETE without touching Docker.
+    task = tmp_path / "modal-iso"
+    (task / "tests").mkdir(parents=True)
+    (task / "instruction.md").write_text("# Task\n", encoding="utf-8")
+    (task / "tests/test_sample.py").write_text(
+        "def test_ok():\n    assert True\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        rev_mod,
+        "ensure_desktop_image",
+        lambda *a, **kw: (_ for _ in ()).throw(ValueError("modal auth failed")),
+    )
+    monkeypatch.setattr(
+        pre_mod,
+        "resolve_python_image",
+        lambda *a, **kw: (_ for _ in ()).throw(
+            AssertionError("Docker fallback must not run under --backend modal")
+        ),
+    )
+    rep = asyncio.run(
+        run_qa(
+            task,
+            None,
+            tmp_path / "out",
+            model="test:m",
+            backend="modal",
+            preflight_only=True,
+        )
+    )
+    assert rep["overall"] == "INCOMPLETE"
+    assert "modal auth failed" in (rep["error"] or "")
+    unit_chk = next(c for c in rep["preflight"]["checks"] if c["name"] == "unit_tests")
+    assert unit_chk["status"] == "SKIPPED"
+    assert "Modal backend unavailable" in unit_chk["detail"]
+
+    # 2. Unhandled Modal SDK exceptions normalize to OSError so preflight/CLI report cleanly.
+    class FakeSdkError(RuntimeError):
+        pass
+
+    bad_modal = SimpleNamespace(
+        App=SimpleNamespace(lookup=lambda name, **kw: ("app", name)),
+        Image=SimpleNamespace(
+            from_id=lambda _id: (_ for _ in ()).throw(FakeSdkError("image gone"))
+        ),
+        Sandbox=SimpleNamespace(create=lambda *a, **kw: None),
+    )
+    with pytest.raises(OSError, match="Modal Sandbox.create failed"):
+        mb._create_sandbox(bad_modal, "im-bad", env={}, cpu=1.0, memory=512)
+
+    # 3. _read_bounded caps stored bytes while draining the stream.
+    chunks = [b"a" * 1000, b"b" * 1000, b"c" * 1000]
+    assert mb._read_bounded(iter(chunks), 1200) == b"a" * 1000 + b"b" * 200
+
+    # 4. Cancellation during sandbox startup terminates the late-created sandbox.
+    started = threading.Event()
+    release = threading.Event()
+    terminated: list[str] = []
+
+    class FakeSb:
+        def terminate(self) -> None:
+            terminated.append("closed")
+
+    def slow_start(cancel_ev: threading.Event) -> object:
+        started.set()
+        release.wait(timeout=2.0)
+        return FakeSb()
+
+    async def _run_cancel() -> None:
+        t = asyncio.create_task(mb._start_sandbox_cancellable(slow_start))
+        while not started.is_set():
+            await asyncio.sleep(0.01)
+        t.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await t
+        release.set()
+        for _ in range(50):
+            if terminated:
+                break
+            await asyncio.sleep(0.01)
+
+    asyncio.run(_run_cancel())
+    assert terminated == ["closed"]
+
+    # 5. modal_python_sandbox restores /task from host tar if a probe tampers with /task.
+    restored: list[bool] = []
+    fingerprints = iter(["clean-hash", "tampered-hash", "clean-hash"])
+
+    class FakeProc:
+        def __init__(self, rc: int = 0) -> None:
+            self._rc = rc
+            self.stdin = SimpleNamespace(
+                write=lambda _b: None, write_eof=lambda: None, drain=lambda: None
+            )
+            self.stdout = iter([b"ok"])
+            self.stderr = iter([])
+
+        def wait(self) -> int:
+            return self._rc
+
+    class ProbeSb:
+        def exec(self, *args: Any, **kwargs: Any) -> FakeProc:
+            return FakeProc(0)
+
+        def terminate(self) -> None:
+            return None
+
+    monkeypatch.setattr(mb, "_import_modal", lambda: object())
+    monkeypatch.setattr(mb, "_create_sandbox", lambda *a, **kw: ProbeSb())
+    monkeypatch.setattr(mb, "_try_bind_ro", lambda sb, p: False)
+    monkeypatch.setattr(mb, "_task_tree_fingerprint", lambda sb: next(fingerprints))
+
+    def fake_stage(
+        sb: Any, tar_b: bytes, dest: str, *, read_only: bool = False, wipe: bool = False
+    ) -> None:
+        if wipe:
+            restored.append(True)
+
+    monkeypatch.setattr(mb, "_stream_tar_into_sandbox", fake_stage)
+
+    async def _run_probe_tamper() -> None:
+        async with mb.modal_python_sandbox(task, "modal:im-1") as exec_py:
+            rc, out, _ = await exec_py("print('hi')", probe_id=1)
+            assert rc == 0 and out == "ok"
+
+    asyncio.run(_run_probe_tamper())
+    assert restored == [True]
+
+
+def test_coverage_cache_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Coverage cache never reuses all-uncertain results or stale caches that omit open blockers."""
+    task = tmp_path / "cov-cache-task"
+    (task / "tests").mkdir(parents=True)
+    (task / "task.toml").write_text(
+        "[task]\nname = 'cov-cache-task'\n", encoding="utf-8"
+    )
+    (task / "instruction.md").write_text("# Task\nSave and Export.\n", encoding="utf-8")
+    (task / "tests/grade.py").write_text("rev = 'A'\n", encoding="utf-8")
+    report_dir = tmp_path / "report"
+
+    invocations = 0
+    mode = "save_only"
+
+    async def fake_audit(*_args: Any, **_kwargs: Any) -> AuditResult:
+        return AuditResult(
+            output=AuditOutput(summary="clean", findings=[]),
+            actions=[],
+            probes=[ProbeRecord(probe_id=1, code_sha256="a" * 64, rc=0)],
+        )
+
+    async def scripted_cov(*_args: Any, **_kwargs: Any) -> CoverageResult:
+        nonlocal invocations
+        invocations += 1
+        if mode == "save_only":
+            wfs = [
+                WorkflowItem(
+                    area="CLI",
+                    workflow="Save",
+                    priority="core",
+                    status="tested_deterministic",
+                    evidence="tests/grade.py",
+                )
+            ]
+        elif mode == "missing_export":
+            wfs = [
+                WorkflowItem(
+                    area="CLI",
+                    workflow="Save",
+                    priority="core",
+                    status="tested_deterministic",
+                    evidence="tests/grade.py",
+                ),
+                WorkflowItem(
+                    area="CLI",
+                    workflow="Export",
+                    priority="core",
+                    status="missing",
+                    evidence="Not tested",
+                ),
+            ]
+        else:
+            wfs = [
+                WorkflowItem(
+                    area="CLI",
+                    workflow="Save",
+                    priority="core",
+                    status="uncertain",
+                    evidence="Uncertain",
+                )
+            ]
+        return CoverageResult(
+            output=CoverageOutput(summary="checked", workflows=wfs, findings=[]),
+            actions=[],
+            source_coverage=[],
+        )
+
+    async def fake_assessor(_model, _task, _dir, cov_out, _sec, **_kw):
+        return cov_out
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", fake_audit)
+    monkeypatch.setattr(rev_mod, "discover_coverage", scripted_cov)
+    monkeypatch.setattr(rev_mod, "assess_coverage_blockers", fake_assessor)
+    monkeypatch.setattr(
+        rev_mod,
+        "run_preflight",
+        lambda *a, **kw: (PreflightResult(status="PASS", checks=[]), None, None),
+    )
+
+    # 1. Rev A runs once and caches; immediate unchanged rerun hits cache.
+    ra = asyncio.run(run_qa(task, None, report_dir, model="test:m"))
+    rev_mod.write_report(report_dir, ra)
+    assert ra["overall"] == "PASS" and invocations == 1
+    ra2 = asyncio.run(run_qa(task, None, report_dir, model="test:m"))
+    rev_mod.write_report(report_dir, ra2)
+    assert invocations == 1
+
+    # 2. Rev B reports synthesized missing-export blocker; immediate unchanged rerun hits cache.
+    mode = "missing_export"
+    (task / "tests/grade.py").write_text("rev = 'B'\n", encoding="utf-8")
+    rb = asyncio.run(run_qa(task, None, report_dir, model="test:m"))
+    rev_mod.write_report(report_dir, rb)
+    assert rb["review_status"] == "FAIL" and invocations == 2
+    rb2 = asyncio.run(run_qa(task, None, report_dir, model="test:m"))
+    rev_mod.write_report(report_dir, rb2)
+    assert invocations == 2
+
+    # 3. Restoring Rev A while Export blocker is open must bypass A's stale cache to retest it.
+    (task / "tests/grade.py").write_text("rev = 'A'\n", encoding="utf-8")
+    ra_restored = asyncio.run(run_qa(task, None, report_dir, model="test:m"))
+    rev_mod.write_report(report_dir, ra_restored)
+    assert invocations == 3
+
+    # 4. --fresh returning all-uncertain removes prior passing cache so next run cannot silently PASS.
+    report_dir2 = tmp_path / "report2"
+    mode = "save_only"
+    (task / "tests/grade.py").write_text("rev = 'C'\n", encoding="utf-8")
+    rc0 = asyncio.run(run_qa(task, None, report_dir2, model="test:m"))
+    rev_mod.write_report(report_dir2, rc0)
+    assert rc0["overall"] == "PASS" and invocations == 4
+    mode = "all_uncertain"
+    rc1 = asyncio.run(run_qa(task, None, report_dir2, model="test:m", fresh=True))
+    rev_mod.write_report(report_dir2, rc1)
+    assert rc1["review_status"] == "INCOMPLETE" and invocations == 5
+    rc2 = asyncio.run(run_qa(task, None, report_dir2, model="test:m"))
+    rev_mod.write_report(report_dir2, rc2)
+    assert rc2["review_status"] == "INCOMPLETE" and invocations == 6
+
+    # 5. Cached gzip archive helper compresses once on disk and reuses it.
+    from cua_verifier.qa import modal_backend as mb_mod
+
+    raw_tar = tmp_path / "sample.tar"
+    raw_tar.write_bytes(b"hello world " * 1000)
+    gz1 = mb_mod._cached_gzip_archive(raw_tar)
+    mtime1 = gz1.stat().st_mtime_ns
+    gz2 = mb_mod._cached_gzip_archive(raw_tar)
+    assert gz1 == gz2 and gz2.stat().st_mtime_ns == mtime1
+    assert gz1.read_bytes().startswith(b"\x1f\x8b")
+
+
+def test_retry_budget_and_headless_container_coverage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """QA agents retry transient 429s generously and CLI containers skip Xvfb."""
+    from contextlib import asynccontextmanager
+
+    from pydantic_ai.capabilities import RetryOnModelErrors
+
+    from cua_verifier.qa import agents as ag_mod
+
+    # 1. String-model QA agents get >= 7 retry attempts and >= 90s max_delay.
+    agent = ag_mod._build_agent(
+        "test",
+        instructions="test",
+        tools=[],
+        output_type=CoverageOutput,
+    )
+    root_caps = getattr(agent.root_capability, "capabilities", ())
+    retry_caps = [c for c in root_caps if isinstance(c, RetryOnModelErrors)]
+    assert (
+        retry_caps
+        and retry_caps[0].max_attempts >= 7
+        and retry_caps[0].max_delay >= 90.0
+    )
+
+    # 2. Headless CLI container coverage skips DISPLAY_START and rejects screenshots cleanly.
+    task = tmp_path / "cli-task"
+    (task / "tests").mkdir(parents=True)
+    (task / "instruction.md").write_text("# CLI Task\n", encoding="utf-8")
+    (task / "tests/grade.py").write_text("def grade(): return 1.0\n", encoding="utf-8")
+    archive = tmp_path / "task.tar"
+    archive.write_bytes(b"")
+
+    seen_cmds: list[str] = []
+
+    @asynccontextmanager
+    async def fake_desktop(_archive: Path, _digest: str):
+        async def fake_exec(cmd: str, limit: int = 12000) -> tuple[int, bytes]:
+            seen_cmds.append(cmd)
+            return 0, b"ok"
+
+        yield fake_exec
+
+    monkeypatch.setattr(ag_mod, "desktop", fake_desktop)
+
+    captured_prompt: list[str] = []
+
+    def _custom_model():
+        from pydantic_ai.messages import ModelResponse, ToolCallPart
+        from pydantic_ai.models.function import FunctionModel
+
+        step = 0
+
+        def fn(messages: list[Any], _info: Any) -> ModelResponse:
+            nonlocal step
+            step += 1
+            if step == 1:
+                captured_prompt.append(str(messages[0].parts[0].content))
+                return ModelResponse(
+                    parts=[
+                        ToolCallPart(
+                            "desktop_action",
+                            {"command": "echo hi", "screenshot": True},
+                        )
+                    ]
+                )
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        "final_result",
+                        {
+                            "summary": "ok",
+                            "workflows": [
+                                {
+                                    "area": "CLI",
+                                    "workflow": "Run",
+                                    "priority": "core",
+                                    "status": "tested_deterministic",
+                                    "evidence": "tests/grade.py",
+                                }
+                            ],
+                            "findings": [],
+                        },
+                    )
+                ]
+            )
+
+        return FunctionModel(fn)
+
+    res = asyncio.run(
+        ag_mod.discover_coverage(
+            _custom_model(),
+            task,
+            tmp_path / "cov",
+            {"task": "cli-task"},
+            60,
+            archive_path=archive,
+            digest="modal:im-test",
+            has_display=False,
+        )
+    )
+    assert json.loads(captured_prompt[0])["mode"] == "live_container"
+    assert not any("Xvfb" in cmd for cmd in seen_cmds)
+    assert any("echo hi" in cmd for cmd in seen_cmds)
+    assert not any("ImageGrab" in cmd or "import -window" in cmd for cmd in seen_cmds)
+    assert res.output.summary == "ok"
+
+    # 3. check_python_syntax catches SyntaxError and F821 undefined names under tests/.
+    import shutil
+
+    from cua_verifier.qa.preflight import check_python_syntax
+
+    bad_syn = tmp_path / "bad-syn"
+    (bad_syn / "tests").mkdir(parents=True)
+    (bad_syn / "tests/broken.py").write_text("def f(:\n    pass\n", encoding="utf-8")
+    assert check_python_syntax(bad_syn).status == "FAIL"
+
+    bad_name = tmp_path / "bad-name"
+    (bad_name / "tests").mkdir(parents=True)
+    (bad_name / "tests/missing_sys.py").write_text(
+        "def run():\n    return sys.executable\n", encoding="utf-8"
+    )
+    chk_name = check_python_syntax(bad_name)
+    if shutil.which("ruff"):
+        assert chk_name.status == "FAIL" and "F821" in chk_name.detail
+    else:
+        assert chk_name.status == "PASS"
+
+    good_py = tmp_path / "good-py"
+    (good_py / "tests").mkdir(parents=True)
+    (good_py / "tests/ok.py").write_text(
+        "import sys\nX = (sys.executable, ExceptionGroup)\n", encoding="utf-8"
+    )
+    assert check_python_syntax(good_py).status == "PASS"
+
+
+def test_apply_coverage_assessment_and_shared_findings() -> None:
+    """Assessor drops already_tested, downgrades secondary, keeps shortcuts, and preserves shared findings."""
+    from cua_verifier.qa.agents import apply_coverage_assessment
+    from cua_verifier.qa.models import (
+        CoverageAssessment,
+        CoverageAssessmentItem,
+        CoverageOutput,
+        Finding,
+        WorkflowItem,
+    )
+
+    out = CoverageOutput(
+        workflows=[
+            WorkflowItem(
+                area="Editor",
+                workflow="Save All across files",
+                status="missing",
+                priority="core",
+                evidence="Not seen in rubric",
+                finding_id="F-SAVEALL",
+            ),
+            WorkflowItem(
+                area="CLI",
+                workflow="Export STL via -o",
+                status="missing",
+                priority="core",
+                evidence="Missed deterministic test",
+                finding_id="F-STL",
+            ),
+            WorkflowItem(
+                area="TUI",
+                workflow="Interactive terminal chat",
+                status="missing",
+                priority="core",
+                evidence="No TUI tests",
+                finding_id="F-TUI",
+            ),
+            WorkflowItem(
+                area="Editor",
+                workflow="Shared gap secondary",
+                status="missing",
+                priority="core",
+                evidence="Shared finding test",
+                finding_id="F-SHARED",
+            ),
+            WorkflowItem(
+                area="CLI",
+                workflow="Shared gap real core",
+                status="missing",
+                priority="core",
+                evidence="Shared finding real",
+                finding_id="F-SHARED",
+            ),
+        ],
+        findings=[
+            Finding(
+                id="F-SAVEALL",
+                area="coverage",
+                severity="must_fix",
+                title="Missing Save All",
+                evidence="e1",
+                fix="f1",
+            ),
+            Finding(
+                id="F-STL",
+                area="coverage",
+                severity="must_fix",
+                title="Missing STL export",
+                evidence="e2",
+                fix="f2",
+            ),
+            Finding(
+                id="F-TUI",
+                area="coverage",
+                severity="must_fix",
+                title="Missing TUI",
+                evidence="e3",
+                fix="f3",
+            ),
+            Finding(
+                id="F-SHARED",
+                area="coverage",
+                severity="must_fix",
+                title="Shared blocker",
+                evidence="e4",
+                fix="f4",
+            ),
+        ],
+        summary="initial",
+    )
+    assessment = CoverageAssessment(
+        items=[
+            CoverageAssessmentItem(
+                area="Editor",
+                workflow="Save All across files",
+                verdict="secondary",
+                evidence="Save is already tested in 02_editor.toml",
+            ),
+            CoverageAssessmentItem(
+                area="CLI",
+                workflow="Export STL via -o",
+                verdict="already_tested",
+                tested_status="tested_deterministic",
+                evidence="tests/test_cli.py:42 tests -o out.stl",
+            ),
+            CoverageAssessmentItem(
+                area="TUI",
+                workflow="Interactive terminal chat",
+                verdict="keep",
+                evidence="Checked tests/: zero TUI coverage",
+                shortcut="Shipping a CLI-only stub with no TUI passes all tests",
+            ),
+            CoverageAssessmentItem(
+                area="Editor",
+                workflow="Shared gap secondary",
+                verdict="secondary",
+                evidence="Sub-action of tested workflow",
+            ),
+            CoverageAssessmentItem(
+                area="CLI",
+                workflow="Shared gap real core",
+                verdict="keep",
+                evidence="No test exists",
+                shortcut="Omitting the entire CLI subcommand passes",
+            ),
+        ]
+    )
+
+    updated = apply_coverage_assessment(out, assessment)
+    wf_by_name = {w.workflow: w for w in updated.workflows}
+    assert wf_by_name["Save All across files"].priority == "secondary"
+    assert wf_by_name["Save All across files"].status == "missing"
+    assert wf_by_name["Export STL via -o"].status == "tested_deterministic"
+    assert wf_by_name["Export STL via -o"].finding_id == ""
+    assert wf_by_name["Interactive terminal chat"].priority == "core"
+    assert wf_by_name["Interactive terminal chat"].status == "missing"
+
+    f_by_id = {f.id: f for f in updated.findings}
+    assert "F-STL" not in f_by_id
+    assert f_by_id["F-SAVEALL"].severity == "warning"
+    assert f_by_id["F-TUI"].severity == "must_fix"
+    assert "CLI-only stub" in f_by_id["F-TUI"].evidence
+    # Shared finding stays must_fix because another missing-core workflow still references it.
+    assert f_by_id["F-SHARED"].severity == "must_fix"
+
+    # Duplicate workflow assessments are rejected by model validation.
+    with pytest.raises(ValueError, match="Assess each workflow only once"):
+        CoverageAssessment(
+            items=[
+                CoverageAssessmentItem(
+                    area="CLI",
+                    workflow="Export STL via -o",
+                    verdict="keep",
+                    evidence="e",
+                    shortcut="skip",
+                ),
+                CoverageAssessmentItem(
+                    area="cli",
+                    workflow="export stl via -o",
+                    verdict="already_tested",
+                    tested_status="tested_deterministic",
+                    evidence="e",
+                ),
+            ]
+        )
+
+    # Prior blockers cleared by already_tested / secondary record retest so _merge_findings closes them.
+    from cua_verifier.qa.review import _merge_findings
+
+    updated_prior = apply_coverage_assessment(
+        out,
+        assessment,
+        prior_finding_ids={"coverage/F-STL", "coverage/F-SAVEALL"},
+    )
+    merged = _merge_findings(
+        [
+            Finding(
+                id="coverage/F-STL",
+                area="coverage",
+                severity="must_fix",
+                title="Missing STL export",
+                evidence="e2",
+                fix="f2",
+            ),
+            Finding(
+                id="coverage/F-SAVEALL",
+                area="coverage",
+                severity="must_fix",
+                title="Missing Save All",
+                evidence="e1",
+                fix="f1",
+            ),
+        ],
+        [
+            f.model_copy(update={"id": f"coverage/{f.id}"})
+            for f in updated_prior.findings
+        ],
+    )
+    m_by_id = {f.id: f for f in merged}
+    assert m_by_id["coverage/F-STL"].status == "fixed"
+    assert m_by_id["coverage/F-SAVEALL"].severity == "warning"
+
+
+def test_exercise_deduplicates_shared_session_variants(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Multiple criteria sharing the same (session, variant) run Explorer+Judge only once."""
+    from contextlib import asynccontextmanager
+    import time
+
+    from cua_verifier.qa import challenge as ch_mod
+    from cua_verifier.qa.models import Challenges, Variant
+    from cua_verifier.schema import (
+        Criterion,
+        CriterionVerdict,
+        CuaReport,
+        Rubric,
+        SessionSpec,
+    )
+
+    session = SessionSpec(
+        id="main_window",
+        criteria=[
+            Criterion(
+                id="main_window.1",
+                type="rubric",
+                description="First check",
+                levels=["fail", "partial", "pass"],
+            ),
+            Criterion(
+                id="main_window.2",
+                type="rubric",
+                description="Second check",
+                levels=["fail", "partial", "pass"],
+            ),
+        ],
+    )
+    rubric = Rubric(sessions=[session])
+    plan = Challenges(
+        setup="true",
+        cases=[
+            Variant(
+                case_id="work_1",
+                criterion_id="main_window.1",
+                expected="pass",
+                basis="clean ref",
+                variant="true",
+            ),
+            Variant(
+                case_id="work_2",
+                criterion_id="main_window.2",
+                expected="pass",
+                basis="clean ref",
+                variant="true",
+            ),
+            Variant(
+                case_id="bad_1",
+                criterion_id="main_window.1",
+                expected="fail",
+                basis="breaks 1",
+                variant="touch /tmp/break1",
+            ),
+            Variant(
+                case_id="bad_2",
+                criterion_id="main_window.2",
+                expected="fail",
+                basis="breaks 2",
+                variant="touch /tmp/break2",
+            ),
+        ],
+    )
+
+    calls: list[str] = []
+
+    @asynccontextmanager
+    async def fake_desktop(_archive: Path, _digest: str):
+        async def _exec(cmd: str, _max_bytes: int = 1024):
+            return 0, b""
+
+        yield _exec
+
+    async def fake_grade_variant(
+        _execute,
+        sess: SessionSpec,
+        directory: Path,
+        _model: str,
+        _setup: str,
+        _params: dict[str, Any],
+        **_kw: Any,
+    ) -> CuaReport:
+        variant_setup = str(_kw.get("variant_setup", ""))
+        calls.append(variant_setup)
+        v1 = "fail" if "break1" in variant_setup else "pass"
+        v2 = "fail" if "break2" in variant_setup else "pass"
+        rep = CuaReport(
+            backend="test",
+            explorer_model="test",
+            provenance={"rubric_sha256": Rubric(sessions=[sess]).sha256},
+            verdicts=[
+                CriterionVerdict(
+                    criterion_id="main_window.1",
+                    status=v1,
+                    score=1.0 if v1 == "pass" else 0.0,
+                    failure_source="none",
+                    reason="ok",
+                ),
+                CriterionVerdict(
+                    criterion_id="main_window.2",
+                    status=v2,
+                    score=1.0 if v2 == "pass" else 0.0,
+                    failure_source="none",
+                    reason="ok",
+                ),
+            ],
+        )
+        (directory / "reward-details.json").write_text(
+            rep.model_dump_json(), encoding="utf-8"
+        )
+        return rep
+
+    class _FakePromptOwner:
+        def __init__(self, _model: str) -> None:
+            self.system_prompt_sha256 = "abc"
+
+    monkeypatch.setattr(ch_mod, "desktop", fake_desktop)
+    monkeypatch.setattr(ch_mod, "grade_variant", fake_grade_variant)
+    monkeypatch.setattr(ch_mod, "PydanticAiExplorer", _FakePromptOwner)
+    monkeypatch.setattr(ch_mod, "MultimodalJudge", _FakePromptOwner)
+
+    archive = tmp_path / "task.tar"
+    archive.write_bytes(b"tar")
+    rows = asyncio.run(
+        ch_mod.exercise(
+            plan,
+            rubric,
+            archive,
+            "sha256:test",
+            "shared",
+            "test",
+            tmp_path / "out",
+            time.monotonic() + 300,
+            {},
+            concurrency=4,
+        )
+    )
+    # 4 cases across 3 unique (session, variant) setups -> exactly 3 grade_variant calls!
+    assert len(calls) == 3
+    assert calls.count("true") == 1
+    assert [(r.case_id, r.criterion_id, r.status) for r in rows] == [
+        ("work_1", "main_window.1", "pass"),
+        ("work_2", "main_window.2", "pass"),
+        ("bad_1", "main_window.1", "fail"),
+        ("bad_2", "main_window.2", "fail"),
+    ]
+
+    # When a cached group retries (e.g. one criterion had error) and the retry times out,
+    # stale PASS rows from the moved cache must NOT survive with broken report paths.
+    async def timeout_grade_variant(*_a: Any, **_kw: Any) -> CuaReport:
+        raise TimeoutError("simulated timeout")
+
+    monkeypatch.setattr(ch_mod, "grade_variant", timeout_grade_variant)
+    # Mark only main_window.2 as error in the cached working report to force a retry.
+    work_rep_path = tmp_path / "out" / rows[0].report
+    work_rep = CuaReport.model_validate_json(work_rep_path.read_bytes())
+    work_rep.verdicts[1].status = "error"
+    work_rep_path.write_text(work_rep.model_dump_json(), encoding="utf-8")
+
+    retried = asyncio.run(
+        ch_mod.exercise(
+            plan,
+            rubric,
+            archive,
+            "sha256:test",
+            "shared",
+            "test",
+            tmp_path / "out",
+            time.monotonic() + 300,
+            {},
+            concurrency=4,
+        )
+    )
+    assert retried[0].status == "error" and retried[0].report is None
+    assert retried[1].status == "error" and retried[1].report is None
+
+
+def test_parse_coverage_report_gcovr_and_lcov_and_leads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """parse_coverage_report handles gcovr JSON & LCOV, ranks top-10 zero-hit files, and integrates with run_qa."""
+    from cua_verifier.qa.models import parse_coverage_report
+    import cua_verifier.qa.review as rev_mod
+
+    # 1. gcovr --json-summary with 12 zero-hit files + 1 covered file -> capped to top 10 by lines_total
+    gcovr_payload = {
+        "gcovr/summary_format_version": "0.6",
+        "line_covered": 50,
+        "line_total": 1000,
+        "function_covered": 5,
+        "function_total": 20,
+        "branch_covered": 10,
+        "branch_total": 40,
+        "files": [
+            {"filename": "/src/core/covered.cc", "line_covered": 50, "line_total": 100},
+            *[
+                {
+                    "filename": f"/build/mod/zero_{i:02d}.cc",
+                    "line_covered": 0,
+                    "line_total": 10 + i * 5,
+                }
+                for i in range(12)
+            ],
+        ],
+    }
+    parsed_gcovr = parse_coverage_report(
+        json.dumps(gcovr_payload).encode(), source="imported:gcovr.json"
+    )
+    assert parsed_gcovr.fmt == "gcovr"
+    assert parsed_gcovr.total_files == 13
+    assert [(m.label, m.hits, m.total, m.source) for m in parsed_gcovr.measures] == [
+        ("Lines", 50, 1000, "imported:gcovr.json"),
+        ("Functions", 5, 20, "imported:gcovr.json"),
+        ("Branches", 10, 40, "imported:gcovr.json"),
+    ]
+    assert len(parsed_gcovr.zero_hit_files) == 10
+    assert parsed_gcovr.zero_hit_files[0].path == "mod/zero_11.cc"
+    assert parsed_gcovr.zero_hit_files[0].lines_total == 65
+    assert parsed_gcovr.zero_hit_files[-1].path == "mod/zero_02.cc"
+
+    # 2. LCOV .info with both explicit LF/LH and DA-only fallback + control-char sanitization
+    lcov_text = "\n".join(
+        [
+            "TN:",
+            "SF:/app/packages/server/routes.ts",
+            "FNF:4",
+            "FNH:2",
+            "LF:40",
+            "LH:30",
+            "end_of_record",
+            "SF:/work/packages/server/unused_export.ts\x07",
+            "DA:1,0",
+            "DA:2,0",
+            "DA:3,0",
+            "end_of_record",
+            "SF:/work/packages/server/bigger_unused.ts",
+            "LF:80",
+            "LH:0",
+            "end_of_record",
+        ]
+    )
+    parsed_lcov = parse_coverage_report(lcov_text.encode(), source="imported:cov.info")
+    assert parsed_lcov.fmt == "lcov"
+    assert parsed_lcov.total_files == 3
+    assert [(m.label, m.hits, m.total) for m in parsed_lcov.measures] == [
+        ("Lines", 30, 123),
+        ("Functions", 2, 4),
+    ]
+    assert [(z.path, z.lines_total) for z in parsed_lcov.zero_hit_files] == [
+        ("packages/server/bigger_unused.ts", 80),
+        ("packages/server/unused_export.ts", 3),
+    ]
+
+    # 3. Duplicate LCOV DA-only records merge properly (order-invariant with FNF:0/FNH:0);
+    # distinct long paths sharing the same 197-char suffix do not collide.
+    dup_lcov_a = (
+        "SF:a.c\nDA:1,0\nend_of_record\nSF:a.c\nFNF:0\nFNH:0\nDA:1,1\nend_of_record\n"
+    )
+    dup_lcov_b = (
+        "SF:a.c\nFNF:0\nFNH:0\nDA:1,1\nend_of_record\nSF:a.c\nDA:1,0\nend_of_record\n"
+    )
+    for payload in (dup_lcov_a, dup_lcov_b):
+        merged_dup = parse_coverage_report(payload.encode(), source="imported:dup.info")
+        assert merged_dup.total_files == 1
+        assert [(m.label, m.hits, m.total) for m in merged_dup.measures] == [
+            ("Lines", 1, 1)
+        ]
+        assert merged_dup.zero_hit_files == []
+
+    suffix = "x/" * 105 + "leaf.c"
+    long_lcov = f"SF:dir_a/{suffix}\nDA:1,0\nend_of_record\nSF:dir_b/{suffix}\nDA:1,1\nend_of_record\n"
+    parsed_long = parse_coverage_report(long_lcov.encode(), source="imported:long.info")
+    assert parsed_long.total_files == 2
+    assert [(m.label, m.hits, m.total) for m in parsed_long.measures] == [
+        ("Lines", 1, 2)
+    ]
+    assert len(parsed_long.zero_hit_files) == 1
+
+    for bad_payload in (
+        b"",
+        b"SF:a.c\nLF:5\nLH:9\nend_of_record\n",
+        b"SF:a.c\nLF:5\nLH:0\n",
+        b"SF:a.c\nLF:40\nend_of_record\n",
+        b"SF:a.c\nDA:1,1\nLF:1\nLH:0\nend_of_record\n",
+        b"SF:a.c\nDA:-1,0\nend_of_record\n",
+        b'{"gcovr/summary_format_version":"0.6","line_covered":1,"line_total":1,"files":[{"filename":"a.c","line_total":1}]}',
+        b'{"gcovr/summary_format_version":"0.6","line_covered":1,"line_total":1,"files":"bad"}',
+        b'{"files":' + b"[" * 10000,
+    ):
+        with pytest.raises(ValueError):
+            parse_coverage_report(bad_payload)
+
+    # 3b. --preflight-only also rejects missing/malformed --coverage-report cleanly
+    bad_cov_file = tmp_path / "bad.json"
+    bad_cov_file.write_bytes(b'{"files":' + b"[" * 10000)
+    pre_task = tmp_path / "pre_cli_task"
+    (pre_task / "tests").mkdir(parents=True)
+    (pre_task / "instruction.md").write_text("# Task\nBuild CLI.\n", encoding="utf-8")
+    (pre_task / "task.toml").write_text(
+        "[verifier]\ntimeout_sec = 60\n", encoding="utf-8"
+    )
+    (pre_task / "tests" / "test.sh").write_text(
+        "#!/bin/sh\necho 1 > /logs/verifier/reward.txt\n", encoding="utf-8"
+    )
+    pre_rep = asyncio.run(
+        rev_mod.run_qa(
+            pre_task,
+            None,
+            tmp_path / "pre_rep",
+            preflight_only=True,
+            coverage_report=bad_cov_file,
+        )
+    )
+    assert pre_rep["overall"] == "INCOMPLETE" and pre_rep["error"]
+
+    # 4. run_qa wires --coverage-report into discover_coverage context, cache key, and report["source_coverage"]
+    task = tmp_path / "cli_task"
+    (task / "tests").mkdir(parents=True)
+    (task / "instruction.md").write_text("# Task\nBuild CLI.\n", encoding="utf-8")
+    (task / "task.toml").write_text("[verifier]\ntimeout_sec = 60\n", encoding="utf-8")
+    (task / "tests" / "test.sh").write_text(
+        "#!/bin/sh\necho 1 > /logs/verifier/reward.txt\n", encoding="utf-8"
+    )
+
+    cov1 = tmp_path / "cov1.info"
+    cov1.write_text(lcov_text, encoding="utf-8")
+    cov2 = tmp_path / "cov2.info"
+    cov2.write_text(
+        lcov_text + "\nSF:/work/packages/server/extra.ts\nLF:99\nLH:0\nend_of_record\n",
+        encoding="utf-8",
+    )
+
+    seen_contexts: list[dict[str, Any]] = []
+
+    async def fake_audit(*_a: Any, **_kw: Any) -> AuditResult:
+        return AuditResult(
+            output=AuditOutput(findings=[], summary="clean"),
+            actions=[],
+            probes=[{"probe_id": 1, "code_sha256": "0" * 64, "rc": 0}],
+        )
+
+    async def fake_cov(
+        _m: Any, _t: Path, _d: Path, ctx: dict[str, Any], _s: int, **_kw: Any
+    ) -> CoverageResult:
+        seen_contexts.append(ctx)
+        return CoverageResult(
+            output=CoverageOutput(
+                workflows=[
+                    WorkflowItem(
+                        area="coverage",
+                        workflow="CLI core",
+                        priority="core",
+                        status="tested_deterministic",
+                        evidence="tests/test.sh",
+                    )
+                ],
+                findings=[],
+                summary="covered",
+            ),
+            actions=[],
+        )
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", fake_audit)
+    monkeypatch.setattr(rev_mod, "discover_coverage", fake_cov)
+
+    rep_dir = tmp_path / "report"
+    r1 = asyncio.run(
+        rev_mod.run_qa(
+            task,
+            None,
+            rep_dir,
+            model="test-model",
+            review_only=True,
+            coverage_report=cov1,
+        )
+    )
+    assert r1["overall"] == "PASS"
+    assert len(seen_contexts) == 1
+    assert seen_contexts[0]["imported_coverage"]["format"] == "lcov"
+    assert (
+        seen_contexts[0]["imported_coverage"]["zero_hit_files"][0]["path"]
+        == "packages/server/bigger_unused.ts"
+    )
+    assert any(
+        m["source"] == "imported:cov1.info" and m["hits"] == 30 and m["total"] == 123
+        for m in r1["source_coverage"]
+    )
+
+    # Same coverage report hits cache; different coverage report invalidates cache and re-runs discover_coverage!
+    asyncio.run(
+        rev_mod.run_qa(
+            task,
+            None,
+            rep_dir,
+            model="test-model",
+            review_only=True,
+            coverage_report=cov1,
+        )
+    )
+    assert len(seen_contexts) == 1
+    r2 = asyncio.run(
+        rev_mod.run_qa(
+            task,
+            None,
+            rep_dir,
+            model="test-model",
+            review_only=True,
+            coverage_report=cov2,
+        )
+    )
+    assert len(seen_contexts) == 2
+    assert (
+        seen_contexts[1]["imported_coverage"]["zero_hit_files"][0]["path"]
+        == "packages/server/extra.ts"
+    )
+    assert any(m["source"] == "imported:cov2.info" for m in r2["source_coverage"])
+
+
+def test_audit_assessor_downgrades_overfit_and_keeps_real_blockers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Audit assessor downgrades clean-room-hostile findings to warning, keeps real bugs, and blocks stale cache on error."""
+    from cua_verifier.qa.agents import apply_audit_assessment
+    from cua_verifier.qa.models import AuditAssessment, AuditAssessmentItem
+    import cua_verifier.qa.review as rev_mod
+
+    raw_out = AuditOutput(
+        findings=[
+            Finding(
+                id="AUD-01",
+                area="isolation",
+                severity="must_fix",
+                title="Root writes inside candidate workspace",
+                evidence="probe #1",
+                fix="Write as worker UID",
+                stage="audit",
+                repro_probes=[1],
+            ),
+            Finding(
+                id="AUD-02",
+                area="grading",
+                severity="must_fix",
+                title="OpenAPI ignores 474 minimum/maximum/pattern annotations",
+                evidence="probe #2",
+                fix="Compare exact upstream regex patterns and numeric bounds",
+                stage="audit",
+                repro_probes=[2],
+            ),
+        ],
+        summary="2 issues",
+    )
+    assessed = apply_audit_assessment(
+        raw_out,
+        AuditAssessment(
+            items=[
+                AuditAssessmentItem(
+                    finding_id="AUD-01",
+                    verdict="keep",
+                    reason="Real symlink TOCTOU privilege flaw.",
+                ),
+                AuditAssessmentItem(
+                    finding_id="AUD-02",
+                    verdict="downgrade",
+                    reason="Demanding exact upstream Zod pattern/min/max constraints breaks clean-room rebuilds.",
+                ),
+            ]
+        ),
+        prior_finding_ids={"AUD-02"},
+    )
+    by_id = {f.id: f for f in assessed.findings}
+    assert by_id["AUD-01"].severity == "must_fix"
+    assert "Assessor confirmed" in by_id["AUD-01"].evidence
+    assert by_id["AUD-02"].severity == "warning"
+    assert by_id["AUD-02"].retest is not None
+
+    # Unprefixed "1" canonicalizes to "AUD-1" and carries retest metadata when downgraded;
+    # incomplete or unknown assessment verdicts raise ValueError.
+    unprefixed = AuditOutput(
+        findings=[
+            Finding(
+                id="1",
+                area="grading",
+                severity="must_fix",
+                title="Overfit check",
+                evidence="probe #1",
+                fix="Tighten",
+                stage="audit",
+                repro_probes=[1],
+            )
+        ],
+        summary="1 issue",
+    )
+    downgraded_unprefixed = apply_audit_assessment(
+        unprefixed,
+        AuditAssessment(
+            items=[
+                AuditAssessmentItem(
+                    finding_id="AUD-1", verdict="downgrade", reason="overfit"
+                )
+            ]
+        ),
+        prior_finding_ids={"AUD-1"},
+    )
+    assert downgraded_unprefixed.findings[0].id == "AUD-1"
+    assert downgraded_unprefixed.findings[0].severity == "warning"
+    assert downgraded_unprefixed.findings[0].retest is not None
+
+    with pytest.raises(ValueError):
+        apply_audit_assessment(unprefixed, AuditAssessment(items=[]))
+    with pytest.raises(ValueError):
+        apply_audit_assessment(
+            unprefixed,
+            AuditAssessment(
+                items=[
+                    AuditAssessmentItem(
+                        finding_id="AUD-999", verdict="downgrade", reason="unknown"
+                    )
+                ]
+            ),
+        )
+
+    # Duplicate canonical finding IDs in AuditAssessment are rejected
+    with pytest.raises(ValueError):
+        AuditAssessment(
+            items=[
+                AuditAssessmentItem(finding_id="AUD-01", verdict="keep", reason="a"),
+                AuditAssessmentItem(finding_id="01", verdict="downgrade", reason="b"),
+            ]
+        )
+
+    # When assess_audit_blockers fails, audit result is NOT cached (assessment_pending=True)
+    task = tmp_path / "cli_task"
+    (task / "tests").mkdir(parents=True)
+    (task / "instruction.md").write_text("# Task\nBuild CLI.\n", encoding="utf-8")
+    (task / "task.toml").write_text("[verifier]\ntimeout_sec = 60\n", encoding="utf-8")
+    (task / "tests" / "test.sh").write_text(
+        "#!/bin/sh\necho 1 > /logs/verifier/reward.txt\n", encoding="utf-8"
+    )
+
+    audit_calls = 0
+
+    async def fake_audit(*_a: Any, **_kw: Any) -> AuditResult:
+        nonlocal audit_calls
+        audit_calls += 1
+        return AuditResult(
+            output=raw_out,
+            actions=[],
+            probes=[
+                {"probe_id": 1, "code_sha256": "0" * 64, "rc": 0},
+                {"probe_id": 2, "code_sha256": "1" * 64, "rc": 0},
+            ],
+        )
+
+    async def failing_assessor(*_a: Any, **_kw: Any) -> AuditOutput:
+        raise ValueError("Audit assessment mismatch (missing=['AUD-02'], unknown=[])")
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", fake_audit)
+    monkeypatch.setattr(rev_mod, "assess_audit_blockers", failing_assessor)
+
+    rep_dir = tmp_path / "rep"
+    r1 = asyncio.run(
+        rev_mod.run_qa(task, None, rep_dir, model="test-model", audit_only=True)
+    )
+    assert r1["audit_status"] == "FAIL"
+    assert audit_calls == 1
+
+    # Second run does NOT reuse the unassessed audit result, forwards prior_finding_ids, and caches PASS
+    async def working_assessor(
+        _m: Any,
+        _t: Path,
+        _d: Path,
+        out: AuditOutput,
+        _s: int,
+        *,
+        prior_finding_ids: set[str] = frozenset(),
+        **_kw: Any,
+    ) -> AuditOutput:
+        return apply_audit_assessment(
+            out,
+            AuditAssessment(
+                items=[
+                    AuditAssessmentItem(
+                        finding_id="AUD-01", verdict="downgrade", reason="ok"
+                    ),
+                    AuditAssessmentItem(
+                        finding_id="AUD-02", verdict="downgrade", reason="ok"
+                    ),
+                ]
+            ),
+            prior_finding_ids=prior_finding_ids,
+        )
+
+    monkeypatch.setattr(rev_mod, "assess_audit_blockers", working_assessor)
+    r2 = asyncio.run(
+        rev_mod.run_qa(task, None, rep_dir, model="test-model", audit_only=True)
+    )
+    assert audit_calls == 2
+    assert r2["audit_status"] == "PASS"
+
+    # Third run hits the cached assessed PASS result cleanly
+    r3 = asyncio.run(
+        rev_mod.run_qa(task, None, rep_dir, model="test-model", audit_only=True)
+    )
+    assert audit_calls == 2
+    assert r3["audit_status"] == "PASS"
+
+
+def test_audit_exec_digest_ignores_cua_session_tomls(tmp_path: Path) -> None:
+    from cua_verifier.qa.desktop import audit_exec_digest
+
+    task = tmp_path / "hybrid-task"
+    (task / "tests" / "cua" / "sessions").mkdir(parents=True)
+    (task / "tests" / "verifier").mkdir(parents=True)
+    (task / "instruction.md").write_text("# Task\n")
+    (task / "task.toml").write_text('[task]\nname = "hybrid"\n')
+    (task / "tests" / "cua" / "context.md").write_text("ctx v1\n")
+    (task / "tests" / "cua" / "sessions" / "01_demo.toml").write_text("v1\n")
+    (task / "tests" / "verifier" / "grade.py").write_text("x = 1\n")
+
+    d1 = audit_exec_digest(task)
+    # Editing CUA session TOML and CUA context must NOT change audit_exec_digest
+    (task / "tests" / "cua" / "sessions" / "01_demo.toml").write_text("v2\n")
+    (task / "tests" / "cua" / "context.md").write_text("ctx v2\n")
+    assert audit_exec_digest(task) == d1
+    # Editing deterministic verifier code MUST change audit_exec_digest
+    (task / "tests" / "verifier" / "grade.py").write_text("x = 2\n")
+    assert audit_exec_digest(task) != d1
+
+
+def test_parallel_audit_fanout_merge_retest_and_partial_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from cua_verifier.qa import review as rev_mod
+    from cua_verifier.qa.agents import merge_audit_results
+    from cua_verifier.qa.models import (
+        AuditAssessment,
+        AuditAssessmentItem,
+        AuditOutput,
+        AuditResult,
+        Finding,
+        ProbeRecord,
+    )
+
+    # 1. Unit-test merge_audit_results: disjoint probe offsets + collision-free AUD- IDs
+    r_a = AuditResult(
+        output=AuditOutput(
+            findings=[
+                Finding(
+                    id="AUD-01",
+                    stage="audit",
+                    severity="must_fix",
+                    area="grading",
+                    title="Stub passes",
+                    evidence="probe 1",
+                    fix="fix 1",
+                    repro_probes=[1],
+                )
+            ],
+            summary="A done",
+        ),
+        probes=[ProbeRecord(probe_id=1, code_sha256="a1", rc=0)],
+        actions=[{"probe_id": 1, "tool": "run_python"}],
+    )
+    r_b = AuditResult(
+        output=AuditOutput(
+            findings=[
+                Finding(
+                    id="AUD-01",
+                    stage="audit",
+                    severity="warning",
+                    area="alignment",
+                    title="Minor alignment",
+                    evidence="probe 1",
+                    fix="fix 2",
+                    repro_probes=[1, 2],
+                )
+            ],
+            summary="B done",
+        ),
+        probes=[
+            ProbeRecord(probe_id=1, code_sha256="b1", rc=0),
+            ProbeRecord(probe_id=2, code_sha256="b2", rc=0),
+        ],
+        actions=[
+            {"probe_id": 1, "tool": "run_python"},
+            {"probe_id": 2, "tool": "run_python"},
+        ],
+    )
+    merged = merge_audit_results(
+        [("grading_security", r_a), ("alignment_flakiness", r_b)]
+    )
+    assert [p.probe_id for p in merged.probes] == [1, 2, 3]
+    assert [f.id for f in merged.output.findings] == ["AUD-01", "AUD-02"]
+    assert merged.output.findings[0].repro_probes == [1]
+    assert merged.output.findings[1].repro_probes == [2, 3]
+
+    # 2. Fan-out in run_qa: 3 specialists run on fresh pass, fail-closed if 1 fails, and rerun switches to retest mode
+    task = tmp_path / "big-cli-task"
+    (task / "tests").mkdir(parents=True)
+    (task / "instruction.md").write_text("# Task\nDo stuff\n")
+    (task / "task.toml").write_text('[task]\nname = "big"\n')
+    (task / "tests" / "test_outputs.py").write_text("def test_ok():\n    assert True\n")
+    rep_dir = tmp_path / "report"
+
+    seen_calls: list[tuple[str | None, str | None]] = []
+
+    async def fail_one_specialist(
+        _m: Any,
+        _t: Path,
+        _d: Path,
+        ctx: dict[str, Any],
+        _s: int,
+        *,
+        image: str | None = None,
+    ) -> AuditResult:
+        seen_calls.append((ctx.get("audit_mode"), ctx.get("audit_focus")))
+        if ctx.get("audit_focus") == "semantic_coverage":
+            raise TimeoutError("specialist 3 timed out")
+        return AuditResult(
+            output=AuditOutput(findings=[], summary="clean"),
+            probes=[ProbeRecord(probe_id=1, code_sha256="p", rc=0)],
+        )
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", fail_one_specialist)
+    r_inc = asyncio.run(
+        rev_mod.run_qa(
+            task, None, rep_dir, model="test-model", audit_only=True, audit_workers=3
+        )
+    )
+    assert r_inc["audit_status"] == "INCOMPLETE"
+    assert len(seen_calls) == 3
+
+    # Succeeding 3 specialists producing 1 blocker -> assessed once -> FAIL
+    seen_calls.clear()
+
+    async def ok_three_specialists(
+        _m: Any,
+        _t: Path,
+        _d: Path,
+        ctx: dict[str, Any],
+        _s: int,
+        *,
+        image: str | None = None,
+    ) -> AuditResult:
+        seen_calls.append((ctx.get("audit_mode"), ctx.get("audit_focus")))
+        if ctx.get("audit_focus") == "grading_security":
+            return AuditResult(
+                output=AuditOutput(
+                    findings=[
+                        Finding(
+                            id="AUD-01",
+                            stage="audit",
+                            severity="must_fix",
+                            area="grading",
+                            title="Stub passes",
+                            evidence="probe 1",
+                            fix="fix stub",
+                            repro_probes=[1],
+                        )
+                    ],
+                    summary="found blocker",
+                ),
+                probes=[ProbeRecord(probe_id=1, code_sha256="g1", rc=0)],
+            )
+        return AuditResult(
+            output=AuditOutput(findings=[], summary="clean"),
+            probes=[ProbeRecord(probe_id=1, code_sha256="ok", rc=0)],
+        )
+
+    async def keep_assessor(
+        _m: Any,
+        _t: Path,
+        _d: Path,
+        out: AuditOutput,
+        _s: int,
+        *,
+        prior_finding_ids: set[str] = frozenset(),
+        prior_warning_ids: set[str] = frozenset(),
+        **_kw: Any,
+    ) -> AuditOutput:
+        return rev_mod.apply_audit_assessment(
+            out,
+            AuditAssessment(
+                items=[
+                    AuditAssessmentItem(
+                        finding_id=f.id, verdict="keep", reason="real bug"
+                    )
+                    for f in out.findings
+                    if f.status == "open" and f.severity == "must_fix"
+                ]
+            ),
+            prior_finding_ids=prior_finding_ids,
+        )
+
+    from cua_verifier.qa.agents import apply_audit_assessment
+
+    monkeypatch.setattr(
+        rev_mod, "apply_audit_assessment", apply_audit_assessment, raising=False
+    )
+    monkeypatch.setattr(rev_mod, "audit_verifier", ok_three_specialists)
+    monkeypatch.setattr(rev_mod, "assess_audit_blockers", keep_assessor)
+    r_fail = asyncio.run(
+        rev_mod.run_qa(
+            task, None, rep_dir, model="test-model", audit_only=True, audit_workers=3
+        )
+    )
+    assert r_fail["audit_status"] == "FAIL"
+    assert len(seen_calls) == 3
+    rev_mod.write_report(rep_dir, r_fail)
+
+    # Unchanged rerun hits audit cache (audit_verifier NOT invoked again)
+    seen_calls.clear()
+    r_cached = asyncio.run(
+        rev_mod.run_qa(
+            task, None, rep_dir, model="test-model", audit_only=True, audit_workers=3
+        )
+    )
+    assert r_cached["audit_status"] == "FAIL"
+    assert seen_calls == []
+
+    # Modify verifier and rerun (not --fresh): must run 1 focused worker in retest mode!
+    (task / "tests" / "test_outputs.py").write_text(
+        "def test_ok():\n    assert 1 == 1\n"
+    )
+    seen_calls.clear()
+
+    async def retest_fixed(
+        _m: Any,
+        _t: Path,
+        _d: Path,
+        ctx: dict[str, Any],
+        _s: int,
+        *,
+        image: str | None = None,
+    ) -> AuditResult:
+        seen_calls.append((ctx.get("audit_mode"), ctx.get("audit_focus")))
+        return AuditResult(
+            output=AuditOutput(
+                findings=[
+                    Finding(
+                        id="AUD-01",
+                        stage="audit",
+                        severity="must_fix",
+                        status="fixed",
+                        area="grading",
+                        title="Stub passes",
+                        evidence="probe 1",
+                        fix="fix stub",
+                        retest="Stub now scores 0.0",
+                        repro_probes=[1],
+                    )
+                ],
+                summary="retest clean",
+            ),
+            probes=[ProbeRecord(probe_id=1, code_sha256="r1", rc=0)],
+        )
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", retest_fixed)
+    r_pass = asyncio.run(
+        rev_mod.run_qa(
+            task, None, rep_dir, model="test-model", audit_only=True, audit_workers=3
+        )
+    )
+    assert r_pass["audit_status"] == "PASS"
+    assert seen_calls == [("retest", None)]
+
+
+def test_parallel_audit_edge_cases_and_invariants(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from cua_verifier.qa import review as rev_mod
+    from cua_verifier.qa.agents import merge_audit_results
+    from cua_verifier.qa.models import (
+        AuditAssessment,
+        AuditAssessmentItem,
+        AuditOutput,
+        AuditResult,
+        Finding,
+        ProbeRecord,
+        audit_id_key,
+    )
+
+    # 1. audit_id_key normalizes case and leading zeros; Unicode superscripts do not crash merge
+    assert audit_id_key("AUD-1") == audit_id_key("AUD-01") == audit_id_key("aud-01")
+    assert audit_id_key("1") == audit_id_key("AUD-01")
+    merged_unicode = merge_audit_results(
+        [
+            (
+                "grading_security",
+                AuditResult(
+                    output=AuditOutput(
+                        findings=[
+                            Finding(
+                                id="AUD-1",
+                                stage="audit",
+                                severity="must_fix",
+                                area="grading",
+                                title="Bug A",
+                                evidence="see [probe #5]",
+                                fix="fix A",
+                                repro_probes=[5],
+                            )
+                        ],
+                        summary="done",
+                    ),
+                    probes=[ProbeRecord(probe_id=5, code_sha256="p5", rc=0)],
+                    actions=[{"probe_id": 5, "tool": "run_python"}],
+                ),
+            )
+        ],
+        reserved_finding_ids={"AUD-²"},
+    )
+    assert [p.probe_id for p in merged_unicode.probes] == [1]
+    assert merged_unicode.output.findings[0].repro_probes == [1]
+    assert "[probe #1]" in merged_unicode.output.findings[0].evidence
+    assert merged_unicode.actions[0]["probe_id"] == 1
+
+    # Invalid/missing repro_probes fail closed instead of shifting into another worker's probe
+    with pytest.raises(ValueError, match="unknown probe_id"):
+        merge_audit_results(
+            [
+                (
+                    "grading_security",
+                    AuditResult(
+                        output=AuditOutput(
+                            findings=[
+                                Finding(
+                                    id="AUD-01",
+                                    stage="audit",
+                                    severity="must_fix",
+                                    area="grading",
+                                    title="Bad probe ref",
+                                    evidence="x",
+                                    fix="y",
+                                    repro_probes=[0],
+                                )
+                            ],
+                            summary="bad",
+                        ),
+                        probes=[ProbeRecord(probe_id=1, code_sha256="p1", rc=0)],
+                    ),
+                )
+            ]
+        )
+
+    # 2. Invalid audit_workers rejected upfront
+    task = tmp_path / "edge-cli-task"
+    (task / "tests").mkdir(parents=True)
+    (task / "instruction.md").write_text("# Task\nDo work\n")
+    (task / "task.toml").write_text('[task]\nname = "edge"\n')
+    (task / "tests" / "test_outputs.py").write_text("def test_ok():\n    assert True\n")
+    rep_dir = tmp_path / "report"
+
+    for bad_workers in (0, -1, 2, 4):
+        with pytest.raises(ValueError, match="audit_workers"):
+            asyncio.run(
+                rev_mod.run_qa(
+                    task,
+                    None,
+                    rep_dir,
+                    model="test-model",
+                    audit_only=True,
+                    audit_workers=bad_workers,
+                )
+            )
+
+    # 3. Fresh audit with withheld prior warning AUD-01 does NOT collapse 3 fresh AUD-01 findings
+    prior_warn_report = {
+        "task": "edge-cli-task",
+        "task_kind": "cli",
+        "revision": "old-rev",
+        "mode": "audit",
+        "overall": "PASS",
+        "audit_status": "PASS",
+        "findings": [
+            Finding(
+                id="AUD-01",
+                stage="audit",
+                severity="warning",
+                status="open",
+                area="grading",
+                title="Old warning",
+                evidence="old",
+                fix="old",
+                repro_probes=[1],
+            ).model_dump()
+        ],
+    }
+    rev_mod.write_report(rep_dir, prior_warn_report)
+
+    assessor_prior_warns: list[set[str]] = []
+
+    async def three_fresh_aud01(
+        _m: Any,
+        _t: Path,
+        _d: Path,
+        ctx: dict[str, Any],
+        _s: int,
+        *,
+        image: str | None = None,
+    ) -> AuditResult:
+        focus = ctx.get("audit_focus") or "single"
+        return AuditResult(
+            output=AuditOutput(
+                findings=[
+                    Finding(
+                        id="AUD-01",
+                        stage="audit",
+                        severity="must_fix",
+                        area="grading",
+                        title=f"Fresh defect from {focus}",
+                        evidence=f"proof from {focus} [probe #1]",
+                        fix=f"fix {focus}",
+                        repro_probes=[1],
+                    )
+                ],
+                summary=focus,
+            ),
+            probes=[ProbeRecord(probe_id=1, code_sha256=f"sha-{focus}", rc=0)],
+        )
+
+    async def inspect_assessor(
+        _m: Any,
+        _t: Path,
+        _d: Path,
+        out: AuditOutput,
+        _s: int,
+        *,
+        prior_finding_ids: set[str] = frozenset(),
+        prior_warning_ids: set[str] = frozenset(),
+        **_kw: Any,
+    ) -> AuditOutput:
+        assessor_prior_warns.append(set(prior_warning_ids))
+        from cua_verifier.qa.agents import apply_audit_assessment
+
+        return apply_audit_assessment(
+            out,
+            AuditAssessment(
+                items=[
+                    AuditAssessmentItem(
+                        finding_id=f.id, verdict="keep", reason="distinct real bug"
+                    )
+                    for f in out.findings
+                    if f.status == "open" and f.severity == "must_fix"
+                ]
+            ),
+            prior_finding_ids=prior_finding_ids,
+        )
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", three_fresh_aud01)
+    monkeypatch.setattr(rev_mod, "assess_audit_blockers", inspect_assessor)
+    r_fresh = asyncio.run(
+        rev_mod.run_qa(
+            task,
+            None,
+            rep_dir,
+            model="test-model",
+            audit_only=True,
+            audit_workers=3,
+            fresh=True,
+        )
+    )
+    open_blockers = [
+        f
+        for f in r_fresh["findings"]
+        if f["stage"] == "audit"
+        and f["status"] == "open"
+        and f["severity"] == "must_fix"
+    ]
+    assert len(open_blockers) == 3
+    assert {f["id"] for f in open_blockers} == {"AUD-02", "AUD-03", "AUD-04"}
+    assert assessor_prior_warns == [set()]
+
+    # 4. Specialist failure cancels running siblings AND ValueError produces INCOMPLETE
+    cancelled_siblings: list[str] = []
+
+    async def fail_fast_and_cancel(
+        _m: Any,
+        _t: Path,
+        _d: Path,
+        ctx: dict[str, Any],
+        _s: int,
+        *,
+        image: str | None = None,
+    ) -> AuditResult:
+        focus = ctx.get("audit_focus") or "single"
+        if focus == "grading_security":
+            await asyncio.sleep(0.01)
+            raise ValueError("malformed specialist payload")
+        try:
+            await asyncio.sleep(5.0)
+        except asyncio.CancelledError:
+            cancelled_siblings.append(focus)
+            raise
+        return AuditResult(
+            output=AuditOutput(findings=[], summary="ok"),
+            probes=[ProbeRecord(probe_id=1, code_sha256="x", rc=0)],
+        )
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", fail_fast_and_cancel)
+    r_cancel = asyncio.run(
+        rev_mod.run_qa(
+            task,
+            None,
+            rep_dir,
+            model="test-model",
+            audit_only=True,
+            audit_workers=3,
+            fresh=True,
+        )
+    )
+    assert r_cancel["audit_status"] == "INCOMPLETE"
+    assert sorted(cancelled_siblings) == ["alignment_flakiness", "semantic_coverage"]
+
+    # 5. Zero-probe specialist fails closed instead of caching PASS
+    async def zero_probe_specialist(
+        _m: Any,
+        _t: Path,
+        _d: Path,
+        ctx: dict[str, Any],
+        _s: int,
+        *,
+        image: str | None = None,
+    ) -> AuditResult:
+        if ctx.get("audit_focus") == "semantic_coverage":
+            return AuditResult(output=AuditOutput(findings=[], summary="no probes"))
+        return AuditResult(
+            output=AuditOutput(findings=[], summary="ok"),
+            probes=[ProbeRecord(probe_id=1, code_sha256="p", rc=0)],
+        )
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", zero_probe_specialist)
+    r_zero = asyncio.run(
+        rev_mod.run_qa(
+            task,
+            None,
+            rep_dir,
+            model="test-model",
+            audit_only=True,
+            audit_workers=3,
+            fresh=True,
+        )
+    )
+    assert r_zero["audit_status"] == "INCOMPLETE"
+
+    # 6. Cached fixed AUD-01 for defect A cannot close unrelated open blocker AUD-01 for defect B
+    rep_dir2 = tmp_path / "report-id-collision"
+    calls_v2: list[str] = []
+
+    async def fix_defect_a(
+        _m: Any,
+        _t: Path,
+        _d: Path,
+        ctx: dict[str, Any],
+        _s: int,
+        *,
+        image: str | None = None,
+    ) -> AuditResult:
+        calls_v2.append("run")
+        return AuditResult(
+            output=AuditOutput(
+                findings=[
+                    Finding(
+                        id="AUD-01",
+                        stage="audit",
+                        severity="must_fix",
+                        status="fixed",
+                        area="grading",
+                        title="Defect A",
+                        evidence="probe 1",
+                        fix="fix A",
+                        retest="Defect A fixed",
+                        repro_probes=[1],
+                    )
+                ],
+                summary="fixed A",
+            ),
+            probes=[ProbeRecord(probe_id=1, code_sha256="a", rc=0)],
+        )
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", fix_defect_a)
+    r_a = asyncio.run(
+        rev_mod.run_qa(
+            task, None, rep_dir2, model="test-model", audit_only=True, audit_workers=1
+        )
+    )
+    assert r_a["audit_status"] == "PASS"
+    assert len(calls_v2) == 1
+
+    # Now prior report has an OPEN blocker AUD-01 for Defect B on the same revision
+    rev_mod.write_report(
+        rep_dir2,
+        {
+            "task": "edge-cli-task",
+            "task_kind": "cli",
+            "revision": r_a["revision"],
+            "mode": "audit",
+            "overall": "FAIL",
+            "audit_status": "FAIL",
+            "findings": [
+                Finding(
+                    id="AUD-01",
+                    stage="audit",
+                    severity="must_fix",
+                    status="open",
+                    area="grading",
+                    title="Defect B (completely different)",
+                    evidence="probe 1",
+                    fix="fix B",
+                    repro_probes=[1],
+                ).model_dump()
+            ],
+        },
+    )
+
+    async def keep_defect_b(
+        _m: Any,
+        _t: Path,
+        _d: Path,
+        ctx: dict[str, Any],
+        _s: int,
+        *,
+        image: str | None = None,
+    ) -> AuditResult:
+        calls_v2.append("retest-b")
+        return AuditResult(
+            output=AuditOutput(
+                findings=[
+                    Finding(
+                        id="AUD-01",
+                        stage="audit",
+                        severity="must_fix",
+                        status="open",
+                        area="grading",
+                        title="Defect B (completely different)",
+                        evidence="still broken",
+                        fix="fix B",
+                        repro_probes=[1],
+                    )
+                ],
+                summary="B still open",
+            ),
+            probes=[ProbeRecord(probe_id=1, code_sha256="b", rc=0)],
+        )
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", keep_defect_b)
+    r_b = asyncio.run(
+        rev_mod.run_qa(
+            task, None, rep_dir2, model="test-model", audit_only=True, audit_workers=1
+        )
+    )
+    assert calls_v2 == ["run", "retest-b"]
+    assert r_b["audit_status"] == "FAIL"
+
+    # 7. Live retest that rephrases the title when marking handed-in AUD-01 fixed DOES close AUD-01,
+    #    while an unrelated open finding colliding on AUD-01 (no retest/fixed) gets a fresh ID
+    async def live_open_collision_no_retest(
+        _m: Any,
+        _t: Path,
+        _d: Path,
+        ctx: dict[str, Any],
+        _s: int,
+        *,
+        image: str | None = None,
+    ) -> AuditResult:
+        return AuditResult(
+            output=AuditOutput(
+                findings=[
+                    Finding(
+                        id="AUD-01",
+                        stage="audit",
+                        severity="warning",
+                        status="open",
+                        area="alignment",
+                        title="Brand new unrelated warning",
+                        evidence="probe 1",
+                        fix="fix new",
+                        repro_probes=[1],
+                    )
+                ],
+                summary="brand new warning only",
+            ),
+            probes=[ProbeRecord(probe_id=1, code_sha256="ua", rc=0)],
+        )
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", live_open_collision_no_retest)
+    r_live_col = asyncio.run(
+        rev_mod.run_qa(
+            task,
+            None,
+            rep_dir2,
+            model="test-model",
+            audit_only=True,
+            audit_workers=1,
+            fresh=True,
+        )
+    )
+    assert r_live_col["audit_status"] == "FAIL"
+    assert any(
+        f["id"] == "AUD-01" and f["status"] == "open" and "Defect B" in f["title"]
+        for f in r_live_col["findings"]
+    )
+    assert any(
+        f["id"] == "AUD-02"
+        and f["severity"] == "warning"
+        and "Brand new unrelated warning" in f["title"]
+        for f in r_live_col["findings"]
+    )
+
+    async def live_retest_rephrased_title(
+        _m: Any,
+        _t: Path,
+        _d: Path,
+        ctx: dict[str, Any],
+        _s: int,
+        *,
+        image: str | None = None,
+    ) -> AuditResult:
+        return AuditResult(
+            output=AuditOutput(
+                findings=[
+                    Finding(
+                        id="AUD-01",
+                        stage="audit",
+                        severity="must_fix",
+                        status="fixed",
+                        area="grading",
+                        title="Defect B is no longer reproducible after fix",
+                        evidence="probe 1",
+                        fix="fix B",
+                        retest="Verified Defect B now returns 0.0",
+                        repro_probes=[1],
+                    )
+                ],
+                summary="fixed B with rephrased title",
+            ),
+            probes=[ProbeRecord(probe_id=1, code_sha256="rb", rc=0)],
+        )
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", live_retest_rephrased_title)
+    r_rephrased = asyncio.run(
+        rev_mod.run_qa(
+            task,
+            None,
+            rep_dir2,
+            model="test-model",
+            audit_only=True,
+            audit_workers=1,
+            fresh=True,
+        )
+    )
+    assert r_rephrased["audit_status"] == "PASS"
+    assert [f["id"] for f in r_rephrased["findings"] if f["stage"] == "audit"] == [
+        "AUD-01"
+    ]
+    assert r_rephrased["findings"][0]["status"] == "fixed"
+
+    # 8. Canonical AUD-1 / aud-01 reconciles cleanly onto prior AUD-01 across cache & report merge
+    rep_dir3 = tmp_path / "report-canon-reconcile"
+    rev_mod.write_report(
+        rep_dir3,
+        {
+            "task": "edge-cli-task",
+            "task_kind": "cli",
+            "revision": "prev",
+            "mode": "audit",
+            "overall": "FAIL",
+            "audit_status": "FAIL",
+            "findings": [
+                Finding(
+                    id="AUD-01",
+                    stage="audit",
+                    severity="must_fix",
+                    status="open",
+                    area="grading",
+                    title="Empty output passes",
+                    evidence="probe 1",
+                    fix="reject empty",
+                    repro_probes=[1],
+                ).model_dump()
+            ],
+        },
+    )
+
+    async def fix_with_short_id(
+        _m: Any,
+        _t: Path,
+        _d: Path,
+        ctx: dict[str, Any],
+        _s: int,
+        *,
+        image: str | None = None,
+    ) -> AuditResult:
+        return AuditResult(
+            output=AuditOutput(
+                findings=[
+                    Finding(
+                        id="aud-1",
+                        stage="audit",
+                        severity="must_fix",
+                        status="fixed",
+                        area="grading",
+                        title="Empty output passes",
+                        evidence="probe 1",
+                        fix="reject empty",
+                        retest="Verified empty output now returns 0.0",
+                        repro_probes=[1],
+                    )
+                ],
+                summary="closed",
+            ),
+            probes=[ProbeRecord(probe_id=1, code_sha256="c1", rc=0)],
+        )
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", fix_with_short_id)
+    r_canon = asyncio.run(
+        rev_mod.run_qa(
+            task, None, rep_dir3, model="test-model", audit_only=True, audit_workers=1
+        )
+    )
+    assert r_canon["audit_status"] == "PASS"
+    assert [f["id"] for f in r_canon["findings"] if f["stage"] == "audit"] == ["AUD-01"]
+    assert r_canon["findings"][0]["status"] == "fixed"
+
+    # 9. Visible prior warning AUD-01 does NOT collapse 3 unrelated specialist AUD-01 findings,
+    #    and action output + summary rewrite [probe #N] consistently
+    vis_prior = Finding(
+        id="AUD-01",
+        stage="audit",
+        severity="warning",
+        status="open",
+        area="grading",
+        title="Minor log verbosity warning",
+        evidence="old",
+        fix="old",
+        repro_probes=[1],
+    )
+    s1 = AuditResult(
+        output=AuditOutput(
+            findings=[
+                Finding(
+                    id="AUD-01",
+                    stage="audit",
+                    severity="must_fix",
+                    area="grading",
+                    title="Stub binary passes",
+                    evidence="proved by [probe #1]",
+                    fix="fix 1",
+                    repro_probes=[1],
+                )
+            ],
+            summary="Found stub bug in [probe #1]",
+        ),
+        probes=[ProbeRecord(probe_id=1, code_sha256="s1", rc=0)],
+        actions=[{"probe_id": 1, "output": "[probe #1] rc=0"}],
+    )
+    s2 = AuditResult(
+        output=AuditOutput(
+            findings=[
+                Finding(
+                    id="AUD-01",
+                    stage="audit",
+                    severity="must_fix",
+                    area="alignment",
+                    title="Rejects valid JSON schema",
+                    evidence="proved by [probe #1]",
+                    fix="fix 2",
+                    repro_probes=[1],
+                )
+            ],
+            summary="Found schema bug in [probe #1]",
+        ),
+        probes=[ProbeRecord(probe_id=1, code_sha256="s2", rc=0)],
+        actions=[{"probe_id": 1, "output": "[probe #1] rc=0"}],
+    )
+    merged_vis = merge_audit_results(
+        [("grading_security", s1), ("alignment_flakiness", s2)],
+        prior_findings=[vis_prior],
+        reserved_finding_ids={vis_prior.id},
+    )
+    assert [f.id for f in merged_vis.output.findings] == ["AUD-02", "AUD-03"]
+    assert merged_vis.actions[1]["probe_id"] == 2
+    assert merged_vis.actions[1]["output"] == "[probe #2] rc=0"
+    assert "[probe #2]" in merged_vis.output.summary
+
+    # 10. Assessor duplicate verdict consolidates probes and removes duplicate cleanly
+    from cua_verifier.qa.agents import apply_audit_assessment
+
+    deduped = apply_audit_assessment(
+        merged_vis.output,
+        AuditAssessment(
+            items=[
+                AuditAssessmentItem(
+                    finding_id="AUD-02", verdict="keep", reason="primary root cause"
+                ),
+                AuditAssessmentItem(
+                    finding_id="AUD-03",
+                    verdict="duplicate",
+                    duplicate_of="AUD-02",
+                    reason="same root cause",
+                ),
+            ]
+        ),
+    )
+    assert [f.id for f in deduped.findings] == ["AUD-02"]
+    assert deduped.findings[0].repro_probes == [1, 2]
+
+    # 11. Increasing concurrency on a large verifier misses single-worker cache and runs 3 specialists
+    big_task = tmp_path / "big-auto-task"
+    (big_task / "tests").mkdir(parents=True)
+    (big_task / "instruction.md").write_text("# Task\nDo big work\n")
+    (big_task / "task.toml").write_text('[task]\nname = "big-auto"\n')
+    (big_task / "tests" / "test_outputs.py").write_text(
+        "# " + ("x" * 16_000) + "\ndef test_ok():\n    assert True\n"
+    )
+    rep_dir4 = tmp_path / "report-auto-scale"
+    auto_calls: list[str | None] = []
+
+    async def track_auto(
+        _m: Any,
+        _t: Path,
+        _d: Path,
+        ctx: dict[str, Any],
+        _s: int,
+        *,
+        image: str | None = None,
+    ) -> AuditResult:
+        auto_calls.append(ctx.get("audit_focus"))
+        return AuditResult(
+            output=AuditOutput(findings=[], summary="clean"),
+            probes=[ProbeRecord(probe_id=1, code_sha256="ok", rc=0)],
+        )
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", track_auto)
+    r_c1 = asyncio.run(
+        rev_mod.run_qa(
+            big_task, None, rep_dir4, model="test-model", audit_only=True, concurrency=1
+        )
+    )
+    assert r_c1["audit_status"] == "PASS"
+    assert auto_calls == [None]
+    rev_mod.write_report(rep_dir4, r_c1)
+
+    auto_calls.clear()
+    r_c3 = asyncio.run(
+        rev_mod.run_qa(
+            big_task, None, rep_dir4, model="test-model", audit_only=True, concurrency=3
+        )
+    )
+    assert r_c3["audit_status"] == "PASS"
+    assert len(auto_calls) == 3
+
+    # 12. Assessor LookupError sets assessment_pending instead of crashing orchestration
+    async def lookup_err_assessor(*_args: Any, **_kwargs: Any) -> AuditOutput:
+        raise LookupError("missing verdict key")
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", three_fresh_aud01)
+    monkeypatch.setattr(rev_mod, "assess_audit_blockers", lookup_err_assessor)
+    r_lkp = asyncio.run(
+        rev_mod.run_qa(
+            task,
+            None,
+            tmp_path / "report-assessor-lkp",
+            model="test-model",
+            audit_only=True,
+            audit_workers=1,
+        )
+    )
+    assert r_lkp["audit_status"] == "FAIL"
+
+    # 13. Near-identical titles (latitude vs longitude) do NOT match, prior findings cannot be marked duplicate,
+    #     and cached canonical duplicates (AUD-01 + aud-1) are rejected even without prior findings
+    from cua_verifier.qa.models import audit_finding_matches_prior
+
+    f_lat = Finding(
+        id="AUD-01",
+        stage="audit",
+        severity="must_fix",
+        area="grading",
+        title="Verifier accepts invalid latitude values",
+        evidence="p1",
+        fix="f1",
+        repro_probes=[1],
+    )
+    f_lon = f_lat.model_copy(
+        update={"title": "Verifier accepts invalid longitude values", "status": "fixed"}
+    )
+    assert not audit_finding_matches_prior(f_lat, f_lon)
+
+    with pytest.raises(ValueError, match="Prior finding"):
+        apply_audit_assessment(
+            merged_vis.output,
+            AuditAssessment(
+                items=[
+                    AuditAssessmentItem(
+                        finding_id="AUD-02",
+                        verdict="duplicate",
+                        duplicate_of="AUD-03",
+                        reason="dup",
+                    ),
+                    AuditAssessmentItem(
+                        finding_id="AUD-03", verdict="keep", reason="keep"
+                    ),
+                ]
+            ),
+            prior_finding_ids={"AUD-02"},
+        )
+
+    rep_dir5 = tmp_path / "report-canon-dup-cache"
+    dup_calls = 0
+
+    async def emit_canon_dups_once(
+        _m: Any,
+        _t: Path,
+        _d: Path,
+        ctx: dict[str, Any],
+        _s: int,
+        *,
+        image: str | None = None,
+    ) -> AuditResult:
+        nonlocal dup_calls
+        dup_calls += 1
+        if dup_calls == 1:
+            return AuditResult(
+                output=AuditOutput(
+                    findings=[
+                        Finding(
+                            id="AUD-01",
+                            stage="audit",
+                            severity="warning",
+                            area="grading",
+                            title="Warn A",
+                            evidence="p1",
+                            fix="f1",
+                            repro_probes=[1],
+                        ),
+                        Finding(
+                            id="aud-1",
+                            stage="audit",
+                            severity="warning",
+                            area="grading",
+                            title="Warn B",
+                            evidence="p1",
+                            fix="f2",
+                            repro_probes=[1],
+                        ),
+                    ],
+                    summary="dup",
+                ),
+                probes=[ProbeRecord(probe_id=1, code_sha256="d1", rc=0)],
+            )
+        return AuditResult(
+            output=AuditOutput(findings=[], summary="clean"),
+            probes=[ProbeRecord(probe_id=1, code_sha256="d2", rc=0)],
+        )
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", emit_canon_dups_once)
+    asyncio.run(
+        rev_mod.run_qa(
+            task, None, rep_dir5, model="test-model", audit_only=True, audit_workers=1
+        )
+    )
+    # Second run (still no prior report written) must reject cached canonical duplicate and re-run
+    r_clean = asyncio.run(
+        rev_mod.run_qa(
+            task, None, rep_dir5, model="test-model", audit_only=True, audit_workers=1
+        )
+    )
+    assert dup_calls == 2
+    assert r_clean["audit_status"] == "PASS"
+
+
+def test_pr105_premerge_five_fixes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify the 5 pre-merge orchestration/cache/Modal fixes."""
+    import threading
+    import time
+
+    from cua_verifier.qa import challenge as chal_mod
+    from cua_verifier.qa import modal_backend as mb_mod
+    from cua_verifier.qa import review as rev_mod
+    from cua_verifier.qa.agents import apply_audit_assessment
+    from cua_verifier.qa.models import (
+        AuditAssessment,
+        AuditAssessmentItem,
+        AuditOutput,
+        Challenges,
+        CoverageOutput,
+        CoverageResult,
+        Finding,
+        Variant,
+        WorkflowItem,
+    )
+    from cua_verifier.schema import (
+        Criterion,
+        CriterionVerdict,
+        CuaReport,
+        Rubric,
+        SessionSpec,
+    )
+
+    # 1. Audit downgrade of an unrelated defect sharing AUD-01 cannot clear prior AUD-01
+    prior_aud1 = Finding(
+        id="AUD-01",
+        stage="audit",
+        severity="must_fix",
+        area="grading",
+        title="Verifier ignores missing output file",
+        evidence="probe 1",
+        fix="check file exists",
+        repro_probes=[1],
+    )
+    fresh_unrelated = Finding(
+        id="AUD-01",
+        stage="audit",
+        severity="must_fix",
+        area="grading",
+        title="Verifier enforces exact banner punctuation",
+        evidence="probe 2",
+        fix="loosen text check",
+        repro_probes=[1],
+    )
+    assessed = apply_audit_assessment(
+        AuditOutput(findings=[fresh_unrelated], summary="audit"),
+        AuditAssessment(
+            items=[
+                AuditAssessmentItem(
+                    finding_id="AUD-01",
+                    verdict="downgrade",
+                    reason="nitpick",
+                )
+            ]
+        ),
+        prior_finding_ids={"AUD-01"},
+        prior_findings=[prior_aud1],
+    )
+    assert assessed.findings[0].severity == "warning"
+    assert assessed.findings[0].retest is None
+    reconciled = rev_mod._reconcile_audit_findings(
+        assessed.findings,
+        [prior_aud1],
+        prior_fingerprints={
+            rev_mod.audit_id_key(prior_aud1.id): rev_mod.audit_finding_fingerprint(
+                prior_aud1
+            )
+        },
+    )
+    merged = rev_mod._merge_findings([prior_aud1], reconciled)
+    by_id = {f.id: f for f in merged}
+    assert by_id["AUD-01"].status == "open"
+    assert by_id["AUD-01"].severity == "must_fix"
+    assert "AUD-02" in by_id and by_id["AUD-02"].severity == "warning"
+
+    # 2. Coverage cache rejects unrelated fixed coverage/COV-01 when prior coverage/COV-01 differs
+    task = _make_cli_task(tmp_path, "cov-identity-task")
+    rep_dir = tmp_path / "cov-identity-rep"
+    rep_dir.mkdir(parents=True)
+    cov_calls = 0
+
+    async def fake_cov_run(*_args: Any, **_kwargs: Any) -> CoverageResult:
+        nonlocal cov_calls
+        cov_calls += 1
+        if cov_calls == 1:
+            return CoverageResult(
+                output=CoverageOutput(
+                    workflows=[
+                        WorkflowItem(
+                            area="file",
+                            workflow="Save",
+                            priority="core",
+                            status="tested_deterministic",
+                            evidence="ok",
+                        )
+                    ],
+                    findings=[
+                        Finding(
+                            id="coverage/COV-01",
+                            stage="review",
+                            severity="must_fix",
+                            area="coverage",
+                            title="Missing Save workflow",
+                            evidence="save",
+                            fix="add save",
+                            status="fixed",
+                            retest="verified save",
+                        )
+                    ],
+                    summary="save fixed",
+                )
+            )
+        return CoverageResult(
+            output=CoverageOutput(
+                workflows=[
+                    WorkflowItem(
+                        area="file",
+                        workflow="Export",
+                        priority="core",
+                        status="tested_deterministic",
+                        evidence="ok",
+                    )
+                ],
+                findings=[
+                    Finding(
+                        id="coverage/COV-01",
+                        stage="review",
+                        severity="must_fix",
+                        area="coverage",
+                        title="Missing Export workflow",
+                        evidence="export",
+                        fix="add export",
+                        status="fixed",
+                        retest="verified export",
+                    )
+                ],
+                summary="export fixed",
+            )
+        )
+
+    monkeypatch.setattr(rev_mod, "discover_coverage", fake_cov_run)
+    # Run 1 writes a cached coverage result that fixed "Missing Save workflow"
+    asyncio.run(rev_mod.run_qa(task, None, rep_dir, model="m", review_only=True))
+    assert cov_calls == 1
+    # Now inject an earlier report whose open coverage/COV-01 is "Missing Export workflow"
+    prior_export_rep = {
+        "task": task.name,
+        "overall": "FAIL",
+        "findings": [
+            Finding(
+                id="coverage/COV-01",
+                stage="review",
+                severity="must_fix",
+                area="coverage",
+                title="Missing Export workflow",
+                evidence="export missing",
+                fix="add export",
+            ).model_dump()
+        ],
+    }
+    rev_mod.write_report(rep_dir, prior_export_rep)
+    r_cov2 = asyncio.run(
+        rev_mod.run_qa(task, None, rep_dir, model="m", review_only=True)
+    )
+    assert cov_calls == 2
+    assert r_cov2["review_status"] == "PASS"
+
+    # 3. Timed-out Modal probe cannot execute late after timeout
+    entered_fp = threading.Event()
+    release_fp = threading.Event()
+    executed_codes: list[str] = []
+
+    class _DummySb:
+        def terminate(self) -> None:
+            pass
+
+    monkeypatch.setattr(mb_mod, "_tar_task_bytes", lambda _p: b"tar")
+    monkeypatch.setattr(
+        mb_mod,
+        "_start_sandbox_cancellable",
+        lambda _fn: asyncio.sleep(0, result=_DummySb()),
+    )
+    monkeypatch.setattr(mb_mod, "_terminate_sandbox", lambda _sb: None)
+    monkeypatch.setattr(mb_mod, "_stream_tar_into_sandbox", lambda *_a, **_k: None)
+
+    fp_calls = 0
+
+    def slow_then_fast_fp(_sb: Any) -> str:
+        nonlocal fp_calls
+        fp_calls += 1
+        if fp_calls == 1:
+            entered_fp.set()
+            release_fp.wait(timeout=2.0)
+        return "fp-1"
+
+    def record_exec(_sb: Any, code: str, **_kw: Any) -> tuple[int, str, str]:
+        executed_codes.append(code)
+        return 0, "ok", ""
+
+    monkeypatch.setattr(mb_mod, "_task_tree_fingerprint", slow_then_fast_fp)
+    monkeypatch.setattr(mb_mod, "_exec_sync_python", record_exec)
+
+    async def _run_modal_probe_race() -> None:
+        # Patch _start_sandbox_cancellable to return _DummySb directly while keeping state["kernel_ro"]=False
+        async def _fake_start(_fn: Any) -> Any:
+            return _DummySb()
+
+        monkeypatch.setattr(mb_mod, "_start_sandbox_cancellable", _fake_start)
+        # Shrink asyncio.timeout in modal_backend by using timeout_s=-14 (timeout_s + 15 = 1s)
+        async with mb_mod.modal_python_sandbox(task, "img-1") as exec_py:
+            t1 = asyncio.create_task(
+                exec_py("probe-1-should-not-run", probe_id=1, timeout_s=-14)
+            )
+            await asyncio.to_thread(entered_fp.wait, 2.0)
+            rc1, _, err1 = await t1
+            assert rc1 == 124 and "timed out" in err1
+            release_fp.set()
+            rc2, out2, _ = await exec_py("probe-2-runs", probe_id=2, timeout_s=5)
+            assert rc2 == 0 and out2 == "ok"
+
+    asyncio.run(_run_modal_probe_race())
+    assert executed_codes == ["probe-2-runs"]
+
+    # 4 & 5. Failed --fresh invalidates stale passing calibration cache, AND shared --fresh variants run once cleanly
+    rubric = Rubric(
+        sessions=[
+            SessionSpec(
+                id="s1",
+                description="Do S1",
+                criteria=[
+                    Criterion(
+                        id="c1",
+                        description="Check C1",
+                        type="binary",
+                    ),
+                    Criterion(
+                        id="c2",
+                        description="Check C2",
+                        type="binary",
+                    ),
+                ],
+            )
+        ]
+    )
+    cal_root = tmp_path / "cal-root"
+    cal_root.mkdir(parents=True)
+    archive = tmp_path / "archive.tar"
+    archive.write_bytes(b"tar")
+
+    class _FakeDesktop:
+        async def __aenter__(self) -> Any:
+            return lambda _cmd, _lim=1000: asyncio.sleep(0, result=(0, b""))
+
+        async def __aexit__(self, *_a: Any) -> None:
+            return None
+
+    monkeypatch.setattr(chal_mod, "desktop", lambda *_a, **_k: _FakeDesktop())
+    grade_calls = 0
+    fail_grade = False
+
+    async def fake_grade_variant(
+        _exec: Any,
+        session: SessionSpec,
+        stage_dir: Path,
+        *_args: Any,
+        **_kwargs: Any,
+    ) -> CuaReport:
+        nonlocal grade_calls
+        grade_calls += 1
+        if fail_grade:
+            raise TimeoutError("simulated timeout")
+        rep = CuaReport(
+            backend="mock",
+            explorer_model="m",
+            verdicts=[
+                CriterionVerdict(
+                    criterion_id="c1", status="pass", score=1.0, reason="pass"
+                ),
+                CriterionVerdict(
+                    criterion_id="c2", status="pass", score=1.0, reason="pass"
+                ),
+            ],
+            provenance={"rubric_sha256": Rubric(sessions=[session]).sha256},
+        )
+        (stage_dir / "reward-details.json").write_text(
+            rep.model_dump_json(indent=2), encoding="utf-8"
+        )
+        return rep
+
+    monkeypatch.setattr(chal_mod, "grade_variant", fake_grade_variant)
+
+    plan_a = Challenges(
+        setup="echo setup",
+        cases=[
+            Variant(
+                case_id="a-work",
+                criterion_id="c1",
+                expected="pass",
+                basis="working baseline",
+                variant="echo work",
+            ),
+            Variant(
+                case_id="a-bad",
+                criterion_id="c1",
+                expected="fail",
+                basis="broken variant a",
+                variant="echo bad-a",
+            ),
+        ],
+    )
+    plan_b = Challenges(
+        setup="echo setup",
+        cases=[
+            Variant(
+                case_id="b-work",
+                criterion_id="c2",
+                expected="pass",
+                basis="working baseline",
+                variant="echo work",
+            ),
+            Variant(
+                case_id="b-bad",
+                criterion_id="c2",
+                expected="fail",
+                basis="broken variant b",
+                variant="echo bad-b",
+            ),
+        ],
+    )
+    locks: dict[Path, asyncio.Lock] = {}
+    refreshed: set[Path] = set()
+
+    # Initial --fresh across two plans sharing "echo work" executes "echo work" ONCE (total 3 runs, not 4)
+    async def _run_both() -> tuple[list[Any], list[Any]]:
+        return await asyncio.gather(
+            chal_mod.exercise(
+                plan_a,
+                rubric,
+                archive,
+                "dig",
+                "sha",
+                "m",
+                cal_root,
+                time.monotonic() + 120,
+                {},
+                path_locks=locks,
+                refreshed_paths=refreshed,
+                fresh=True,
+            ),
+            chal_mod.exercise(
+                plan_b,
+                rubric,
+                archive,
+                "dig",
+                "sha",
+                "m",
+                cal_root,
+                time.monotonic() + 120,
+                {},
+                path_locks=locks,
+                refreshed_paths=refreshed,
+                fresh=True,
+            ),
+        )
+
+    obs_a, obs_b = asyncio.run(_run_both())
+    assert grade_calls == 3
+    assert all(o.status == "pass" for o in (*obs_a, *obs_b))
+    for o in (*obs_a, *obs_b):
+        assert o.report is not None and (cal_root / o.report).exists()
+
+    # Now a failed --fresh run must unlink stale cached PASS so an ordinary rerun does NOT resurrect PASS
+    fail_grade = True
+    obs_fail = asyncio.run(
+        chal_mod.exercise(
+            plan_a,
+            rubric,
+            archive,
+            "dig",
+            "sha",
+            "m",
+            cal_root,
+            time.monotonic() + 120,
+            {},
+            fresh=True,
+        )
+    )
+    assert all(o.status == "error" for o in obs_fail)
+    calls_before_rerun = grade_calls
+    fail_grade = False
+    obs_rerun = asyncio.run(
+        chal_mod.exercise(
+            plan_a,
+            rubric,
+            archive,
+            "dig",
+            "sha",
+            "m",
+            cal_root,
+            time.monotonic() + 120,
+            {},
+            fresh=False,
+        )
+    )
+    assert grade_calls == calls_before_rerun + 2
+    assert all(o.status == "pass" for o in obs_rerun)
+
+
+def test_full_check_skips_calibration_when_audit_or_review_fails_and_blocks_false_dispute_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Skip expensive live calibration when audit/review fail, never allow false PASS via dispute, and honor --run-all."""
+    from cua_verifier.qa import review as rev_mod
+    from cua_verifier.qa.models import (
+        AuditOutput,
+        AuditResult,
+        Challenges,
+        CoverageOutput,
+        CoverageResult,
+        Dispute,
+        Effect,
+        Finding,
+        Observation,
+        ProbeRecord,
+        SessionOutput,
+        SessionResult,
+        Variant,
+        WorkflowItem,
+    )
+    from cua_verifier.schema import Criterion, Rubric, SessionSpec
+
+    task = tmp_path / "cua-gate-skip-task"
+    (task / "tests" / "cua" / "sessions").mkdir(parents=True)
+    (task / "tests" / "verifier").mkdir(parents=True)
+    (task / "instruction.md").write_text("# Task\nDo the workflow.\n", encoding="utf-8")
+    (task / "task.toml").write_text(
+        "[task]\nname = 'cua-gate-skip-task'\n", encoding="utf-8"
+    )
+    (task / "tests" / "test.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (task / "tests" / "verifier" / "grade.py").write_text(
+        "def grade(x):\n    return 1.0 if x else 0.0\n", encoding="utf-8"
+    )
+    (task / "tests" / "cua" / "sessions" / "s1.toml").write_text(
+        'id = "s1"\ndescription = "Session 1"\n[[criteria]]\nid = "c1"\ndescription = "Check c1"\ntype = "binary"\n',
+        encoding="utf-8",
+    )
+    rubric = Rubric(
+        sessions=[
+            SessionSpec(
+                id="s1",
+                description="Session 1",
+                criteria=[Criterion(id="c1", description="Check c1", type="binary")],
+            )
+        ]
+    )
+
+    monkeypatch.setattr(rev_mod, "ensure_desktop_image", lambda *_a, **_k: "sha256:img")
+    monkeypatch.setattr(
+        rev_mod,
+        "write_snapshot",
+        lambda _t, p: (p.write_bytes(b"tar"), p)[1],
+    )
+
+    audit_fails = True
+    cal_calls = 0
+
+    async def fake_audit(*_a: Any, **_k: Any) -> AuditResult:
+        findings = (
+            [
+                Finding(
+                    id="AUD-01",
+                    stage="audit",
+                    severity="must_fix",
+                    area="grading",
+                    title="Real verifier bug",
+                    evidence="probe #1",
+                    fix="fix it",
+                    repro_probes=[1],
+                )
+            ]
+            if audit_fails
+            else []
+        )
+        return AuditResult(
+            output=AuditOutput(findings=findings, summary="audit"),
+            probes=[ProbeRecord(probe_id=1, code_sha256="a", rc=0)],
+        )
+
+    async def fake_assessor(
+        _m: Any, _t: Path, _d: Path, out: AuditOutput, _s: int, **_k: Any
+    ) -> AuditOutput:
+        return out
+
+    async def fake_cov(*_a: Any, **_k: Any) -> CoverageResult:
+        return CoverageResult(
+            output=CoverageOutput(
+                workflows=[
+                    WorkflowItem(
+                        area="ui",
+                        workflow="Core flow",
+                        priority="core",
+                        status="tested_cua",
+                        evidence="ok",
+                    )
+                ],
+                findings=[],
+                summary="ok",
+            )
+        )
+
+    plan = Challenges(
+        setup="echo setup",
+        cases=[
+            Variant(
+                case_id="w1",
+                criterion_id="c1",
+                expected="pass",
+                basis="ok",
+                variant="echo ok",
+            ),
+            Variant(
+                case_id="b1",
+                criterion_id="c1",
+                expected="fail",
+                basis="bad",
+                variant="echo bad",
+            ),
+        ],
+    )
+
+    async def fake_session(
+        _m: Any,
+        _ses: SessionSpec,
+        _arch: Path,
+        _dig: str,
+        s_dir: Path,
+        *_a: Any,
+        **_k: Any,
+    ) -> SessionResult:
+        s_dir.mkdir(parents=True, exist_ok=True)
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 16
+        import hashlib
+
+        sha = hashlib.sha256(png).hexdigest()
+        (s_dir / f"{sha}.png").write_bytes(png)
+        return SessionResult(
+            session_id="s1",
+            output=SessionOutput(
+                effects=[
+                    Effect(criterion_id="c1", frame=1, observed="ok", complete=True)
+                ],
+                findings=[],
+                notes="ok",
+            ),
+            actions=[{"frame": 1, "file": f"{sha}.png", "sha256": sha}],
+            challenges=[plan],
+        )
+
+    async def fake_exercise(*_a: Any, **_k: Any) -> list[Observation]:
+        nonlocal cal_calls
+        cal_calls += 1
+        return [
+            Observation(
+                case_id="w1",
+                criterion_id="c1",
+                expected="pass",
+                basis="ok",
+                kind="run",
+                status="pass",
+            ),
+            Observation(
+                case_id="b1",
+                criterion_id="c1",
+                expected="fail",
+                basis="bad",
+                kind="run",
+                status="fail",
+            ),
+        ]
+
+    monkeypatch.setattr(rev_mod, "audit_verifier", fake_audit)
+    monkeypatch.setattr(rev_mod, "assess_audit_blockers", fake_assessor)
+    monkeypatch.setattr(rev_mod, "discover_coverage", fake_cov)
+    monkeypatch.setattr(rev_mod, "visit_session", fake_session)
+    monkeypatch.setattr(rev_mod, "exercise", fake_exercise)
+
+    rep_dir = tmp_path / "rep"
+    # 1. Default full check with failing Audit skips Calibration
+    r1 = asyncio.run(
+        rev_mod.run_qa(task, rubric, rep_dir, model="m", image="img", audit_workers=1)
+    )
+    assert r1["audit_status"] == "FAIL"
+    assert r1["review_status"] == "PASS"
+    assert r1["calibration_status"] == "SKIPPED"
+    assert r1["skip_reasons"]["calibration"] == "audit failed"
+    assert r1["overall"] == "FAIL"
+    assert cal_calls == 0
+    assert "s1" in r1["proposed_challenges"]
+
+    # 2. Disputing AUD-01 on that report must NOT yield a false PASS while Calibration is SKIPPED
+    aud1 = next(f for f in r1["findings"] if f["id"] == "AUD-01")
+    disputed = rev_mod.apply_disputes(
+        r1,
+        {
+            "AUD-01": Dispute(
+                finding_id="AUD-01",
+                task=task.name,
+                title=aud1["title"],
+                stage="audit",
+                reason="waived",
+                created_at="2026-12-31T00:00:00Z",
+            )
+        },
+    )
+    assert disputed["audit_status"] == "PASS"
+    assert disputed["calibration_status"] == "SKIPPED"
+    assert disputed["skip_reasons"]["calibration"] == "pending rerun after dispute"
+    assert disputed["overall"] == "INCOMPLETE"
+    from cua_verifier.qa.report import render
+
+    disputed_md = render(disputed, markdown=True)
+    assert "Rerun the same check to execute calibration." in disputed_md
+    assert "Ready for live trials" not in disputed_md
+
+    withdrawn = rev_mod.apply_disputes(disputed, {})
+    assert withdrawn["audit_status"] == "FAIL"
+    assert withdrawn["overall"] == "FAIL"
+    assert withdrawn["skip_reasons"]["calibration"] == "audit failed"
+
+    # 3. --run-all forces Calibration even when Audit fails
+    r_all = asyncio.run(
+        rev_mod.run_qa(
+            task, rubric, rep_dir, model="m", image="img", audit_workers=1, run_all=True
+        )
+    )
+    assert r_all["audit_status"] == "FAIL"
+    assert r_all["calibration_status"] == "PASS"
+    assert r_all["overall"] == "FAIL"
+    assert cal_calls == 1
+
+    # 4. Once Audit passes, default full check runs Calibration and returns OVERALL PASS
+    audit_fails = False
+    r_pass = asyncio.run(
+        rev_mod.run_qa(
+            task, rubric, rep_dir, model="m", image="img", audit_workers=1, fresh=True
+        )
+    )
+    assert r_pass["audit_status"] == "PASS"
+    assert r_pass["review_status"] == "PASS"
+    assert r_pass["calibration_status"] == "PASS"
+    assert r_pass["overall"] == "PASS"
+    assert cal_calls == 2

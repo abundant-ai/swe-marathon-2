@@ -729,17 +729,17 @@ def _variant_cache_dir(
     shared_exec_sha: str,
     session: SessionSpec,
     plan: Challenges,
-    case: Variant,
+    variant_script: str,
     params: dict[str, Any],
     model: str,
     explorer_sha: str,
     judge_sha: str,
     run_config: TaskRunConfig | None = None,
 ) -> Path:
-    """Cache each variant by image, model, shared execution inputs, policy, session and setup."""
+    """Cache each unique (session, variant) execution by image, model, shared inputs, policy and setup."""
     cfg = run_config or TaskRunConfig()
     identity = {
-        "calibration_version": 2,
+        "calibration_version": 3,
         "image": digest,
         "model": model,
         "shared_exec_sha": shared_exec_sha,
@@ -748,7 +748,7 @@ def _variant_cache_dir(
         "allow": plan.allow,
         "judge_output": plan.judge_output,
         "gcovr_summary": plan.gcovr_summary,
-        "case": case.model_dump(),
+        "variant": variant_script,
         "params": params,
         "explorer_sha": explorer_sha,
         "judge_sha": judge_sha,
@@ -771,10 +771,12 @@ async def exercise(
     *,
     concurrency: int = 3,
     semaphore: asyncio.Semaphore | None = None,
+    path_locks: dict[Path, asyncio.Lock] | None = None,
+    refreshed_paths: set[Path] | None = None,
     fresh: bool = False,
     run_config: TaskRunConfig | None = None,
 ) -> list[Observation]:
-    """Run working, defective and injection variants through Explorer + Judge in parallel."""
+    """Run unique (session, variant) setups through Explorer + Judge and extract per-case grades."""
     owners = {c.id: s for s in rubric.sessions for c in s.criteria}
     for case in plan.cases:
         if case.criterion_id not in owners:
@@ -791,16 +793,28 @@ async def exercise(
     explorer_sha = PydanticAiExplorer(model).system_prompt_sha256
     judge_sha = MultimodalJudge(model).system_prompt_sha256
     sem = semaphore or asyncio.Semaphore(max(1, concurrency))
+    locks = path_locks if path_locks is not None else {}
+    refreshed = refreshed_paths if refreshed_paths is not None else set()
 
-    async def run_one(index: int, case: Variant) -> Observation:
+    groups: dict[tuple[str, str], list[tuple[int, Variant]]] = {}
+    for pos, case in enumerate(plan.cases):
         session = owners[case.criterion_id]
+        groups.setdefault((session.id, case.variant), []).append((pos, case))
+    ordered_groups = list(groups.values())
+
+    async def run_group(
+        group_index: int, entries: list[tuple[int, Variant]]
+    ) -> list[tuple[int, Observation]]:
+        first_case = entries[0][1]
+        session = owners[first_case.criterion_id]
+        variant_script = first_case.variant
         path = _variant_cache_dir(
             root,
             digest,
             shared_exec_sha,
             session,
             plan,
-            case,
+            variant_script,
             params,
             model,
             explorer_sha,
@@ -809,125 +823,188 @@ async def exercise(
         )
         saved = path / "reward-details.json"
         profile = path / "gcovr.json"
-        source: list[SourceMeasure] = []
-        if not fresh and plan.gcovr_summary and profile.is_file():
-            try:
-                source = source_counts(profile.read_bytes(), source=case.case_id)
-            except (OSError, ValueError):
-                source = []
-        row = Observation(
-            **case.model_dump(include=set(Label.model_fields)),
-            kind="run",
-            status="error",
-            reason="Waiting for calibration budget",
-            variant=case.variant,
-        )
-        if not fresh and saved.exists():
-            try:
-                report = CuaReport.model_validate_json(saved.read_bytes())
-                if (
-                    report.provenance.get("rubric_sha256")
-                    == Rubric(sessions=[session]).sha256
-                ):
-                    row = observed_grade(
+        lock = locks.setdefault(path, asyncio.Lock())
+
+        def _default_rows(
+            reason: str = "Waiting for calibration budget",
+        ) -> list[Observation]:
+            return [
+                Observation(
+                    **case.model_dump(include=set(Label.model_fields)),
+                    kind="run",
+                    status="error",
+                    reason=reason,
+                    variant=case.variant,
+                )
+                for _, case in entries
+            ]
+
+        def _extract_rows(
+            report: CuaReport, raw_gcovr: bytes | None
+        ) -> list[Observation]:
+            extracted: list[Observation] = []
+            for idx, (_, case) in enumerate(entries):
+                src: list[SourceMeasure] = []
+                cov_err: str | None = None
+                if plan.gcovr_summary:
+                    if raw_gcovr is not None:
+                        try:
+                            src = (
+                                source_counts(raw_gcovr, source=case.case_id)
+                                if idx == 0
+                                else []
+                            )
+                        except ValueError:
+                            cov_err = "Missing or invalid gcovr summary"
+                    else:
+                        cov_err = "Missing or invalid gcovr summary"
+                extracted.append(
+                    observed_grade(
                         case,
                         report,
                         variant=case.variant,
                         report_path=str(saved.relative_to(root)),
-                        source=source,
+                        source=src,
+                        coverage_error=cov_err,
                     )
-            except (OSError, ValueError):
-                pass
-
-        if (row.status == "error" or (plan.gcovr_summary and not source)) and (
-            deadline - time.monotonic() > 15
-        ):
-            async with sem:
-                remaining = deadline - time.monotonic()
-                if remaining <= 15:
-                    return row
-                print(
-                    f"Calibration · {index}/{len(plan.cases)} · {case.criterion_id} ({case.case_id})",
-                    file=sys.stderr,
                 )
-                try:
-                    if path.exists():
-                        path.rename(
-                            path.with_name(f"{path.name}-attempt-{time.time_ns()}")
-                        )
-                    path.mkdir(parents=True, exist_ok=True)
-                    (path / "case.json").write_text(
-                        case.model_dump_json(indent=2), encoding="utf-8"
-                    )
-                    variant_cfg = replace(
-                        effective_cfg,
-                        policy=replace(
-                            effective_cfg.policy,
-                            timeout_s=min(
-                                effective_cfg.policy.timeout_s,
-                                max(60.0, remaining),
-                            ),
-                        ),
-                    )
-                    async with asyncio.timeout(remaining):
-                        async with desktop(archive_path, digest) as execute:
-                            report = await grade_variant(
-                                execute,
-                                session,
-                                path,
-                                model,
-                                plan.setup,
-                                params,
-                                allow=plan.allow,
-                                judge_output=plan.judge_output,
-                                run_config=variant_cfg,
-                                variant_setup=case.variant,
-                            )
-                            if plan.gcovr_summary:
-                                rc_cov, raw_cov = await execute(
-                                    plan.gcovr_summary, 16_000_000
-                                )
-                                if not rc_cov:
-                                    try:
-                                        source = source_counts(
-                                            raw_cov, source=case.case_id
-                                        )
-                                    except ValueError:
-                                        source = []
-                                    else:
-                                        profile.write_bytes(raw_cov)
-                            row = observed_grade(
-                                case,
-                                report,
-                                variant=case.variant,
-                                report_path=str(saved.relative_to(root)),
-                                source=source,
-                                coverage_error=(
-                                    "Missing or invalid gcovr summary"
-                                    if plan.gcovr_summary and not source
-                                    else None
-                                ),
-                            )
-                except TimeoutError:
-                    if row.status == "error":
-                        row.reason = (
-                            "Calibration variant timed out. Rerun with more time."
-                        )
-                except (
-                    CuaInfraError,
-                    TargetResetError,
-                    ValueError,
-                    OSError,
-                    subprocess.SubprocessError,
-                ) as exc:
-                    if row.status == "error":
-                        row.reason = f"Blocked ({type(exc).__name__}): {str(exc)[:250]}"
-        elif plan.gcovr_summary and not source and row.status != "error":
-            row.coverage_error = "Missing or invalid gcovr summary"
-        return row
+            return extracted
 
-    return list(
-        await asyncio.gather(
-            *(run_one(i, case) for i, case in enumerate(plan.cases, 1))
-        )
-    )
+        async with lock:
+            already_fresh = path in refreshed
+            if fresh and not already_fresh:
+                saved.unlink(missing_ok=True)
+                profile.unlink(missing_ok=True)
+            use_cache = (not fresh) or already_fresh
+            raw_gcovr: bytes | None = None
+            if use_cache and plan.gcovr_summary and profile.is_file():
+                try:
+                    candidate_cov = profile.read_bytes()
+                    source_counts(candidate_cov, source=first_case.case_id)
+                    raw_gcovr = candidate_cov
+                except (OSError, ValueError):
+                    raw_gcovr = None
+
+            rows = _default_rows()
+            if use_cache and saved.exists():
+                try:
+                    report = CuaReport.model_validate_json(saved.read_bytes())
+                    if (
+                        report.provenance.get("rubric_sha256")
+                        == Rubric(sessions=[session]).sha256
+                    ):
+                        rows = _extract_rows(report, raw_gcovr)
+                except (OSError, ValueError):
+                    pass
+
+            needs_run = any(r.status == "error" for r in rows) or (
+                bool(plan.gcovr_summary) and raw_gcovr is None
+            )
+            if needs_run and (deadline - time.monotonic() > 15):
+                async with sem:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 15:
+                        return [(pos, row) for (pos, _), row in zip(entries, rows)]
+                    cids_label = (
+                        first_case.criterion_id
+                        if len(entries) == 1
+                        else f"{session.id} ({len(entries)} criteria)"
+                    )
+                    print(
+                        f"Calibration · {group_index}/{len(ordered_groups)} · {cids_label} ({first_case.case_id})",
+                        file=sys.stderr,
+                    )
+                    try:
+                        rows = _default_rows("Calibration retry did not complete.")
+                        stage_dir = (
+                            path.with_name(f"{path.name}-retry-{time.time_ns()}")
+                            if path.exists()
+                            else path
+                        )
+                        stage_dir.mkdir(parents=True, exist_ok=True)
+                        (stage_dir / "case.json").write_text(
+                            first_case.model_dump_json(indent=2), encoding="utf-8"
+                        )
+                        if len(entries) > 1:
+                            (stage_dir / "cases.json").write_text(
+                                json.dumps(
+                                    [c.model_dump() for _, c in entries], indent=2
+                                ),
+                                encoding="utf-8",
+                            )
+                        variant_cfg = replace(
+                            effective_cfg,
+                            policy=replace(
+                                effective_cfg.policy,
+                                timeout_s=min(
+                                    effective_cfg.policy.timeout_s,
+                                    max(60.0, remaining),
+                                ),
+                            ),
+                        )
+                        async with asyncio.timeout(remaining):
+                            async with desktop(archive_path, digest) as execute:
+                                report = await grade_variant(
+                                    execute,
+                                    session,
+                                    stage_dir,
+                                    model,
+                                    plan.setup,
+                                    params,
+                                    allow=plan.allow,
+                                    judge_output=plan.judge_output,
+                                    run_config=variant_cfg,
+                                    variant_setup=variant_script,
+                                )
+                                raw_gcovr = None
+                                if plan.gcovr_summary:
+                                    rc_cov, raw_cov = await execute(
+                                        plan.gcovr_summary, 16_000_000
+                                    )
+                                    if not rc_cov:
+                                        try:
+                                            source_counts(
+                                                raw_cov, source=first_case.case_id
+                                            )
+                                        except ValueError:
+                                            raw_gcovr = None
+                                        else:
+                                            (stage_dir / "gcovr.json").write_bytes(
+                                                raw_cov
+                                            )
+                                            raw_gcovr = raw_cov
+                                if stage_dir != path:
+                                    if path.exists():
+                                        path.rename(
+                                            path.with_name(
+                                                f"{path.name}-attempt-{time.time_ns()}"
+                                            )
+                                        )
+                                    stage_dir.rename(path)
+                                refreshed.add(path)
+                                rows = _extract_rows(report, raw_gcovr)
+                    except TimeoutError:
+                        for row in rows:
+                            if row.status == "error":
+                                row.reason = "Calibration variant timed out. Rerun with more time."
+                    except (
+                        CuaInfraError,
+                        TargetResetError,
+                        ValueError,
+                        OSError,
+                        subprocess.SubprocessError,
+                    ) as exc:
+                        for row in rows:
+                            if row.status == "error":
+                                row.reason = (
+                                    f"Blocked ({type(exc).__name__}): {str(exc)[:250]}"
+                                )
+            return [(pos, row) for (pos, _), row in zip(entries, rows)]
+
+    results_by_pos: dict[int, Observation] = {}
+    for group_results in await asyncio.gather(
+        *(run_group(i, entries) for i, entries in enumerate(ordered_groups, 1))
+    ):
+        for pos, row in group_results:
+            results_by_pos[pos] = row
+    return [results_by_pos[i] for i in range(len(plan.cases))]

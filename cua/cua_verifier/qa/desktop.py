@@ -149,6 +149,24 @@ def shared_exec_digest(task: Path) -> str:
     return _hash_files(task, files)
 
 
+def audit_exec_digest(task: Path) -> str:
+    """Hash deterministic verifier audit inputs, excluding CUA session TOMLs and context prose.
+
+    Editing a CUA rubric session or CUA explorer context does not invalidate a passing
+    deterministic verifier audit, while editing instruction.md, task.toml, solution,
+    environment, or any deterministic verifier/data/launcher file does.
+    """
+    files = []
+    for path in iter_task_files(task):
+        rel = path.relative_to(task).parts
+        if rel[:3] == ("tests", "cua", "sessions") and path.suffix == ".toml":
+            continue
+        if rel[:3] == ("tests", "cua", "context.md"):
+            continue
+        files.append(path)
+    return _hash_files(task, files)
+
+
 def write_snapshot(task: Path, target: Path) -> Path:
     """Pack regular runtime task files into a tar file safe for parallel container reads."""
     with tarfile.open(target, mode="w") as archive:
@@ -176,8 +194,10 @@ def _inspect_image_id(image: str) -> str | None:
 
 
 def resolve_python_image(preferred: str | None = None) -> str | None:
-    """Resolve an already-local Docker image digest for isolated Python execution."""
+    """Resolve an already-local Docker image digest (or resolved Modal image ID)."""
     if preferred:
+        if preferred.startswith("modal:"):
+            return preferred
         if re.fullmatch(r"sha256:[0-9a-f]{64}", preferred):
             return preferred
         return _inspect_image_id(preferred)
@@ -217,7 +237,13 @@ def run_isolated_pytest(
     image: str,
     timeout_s: int = 120,
 ) -> subprocess.CompletedProcess[str]:
-    """Run pytest inside a --network=none container with /task mounted read-only."""
+    """Run pytest inside an offline container (Docker or Modal) with /task staged read-only."""
+    if image.startswith("modal:"):
+        from cua_verifier.qa.modal_backend import modal_run_isolated_pytest
+
+        return modal_run_isolated_pytest(
+            task, test_files, image=image, timeout_s=timeout_s
+        )
     resolved_task = task.resolve()
     container_tests = [
         "/task/" + p.resolve().relative_to(resolved_task).as_posix() for p in test_files
@@ -415,12 +441,21 @@ def _build_desktop_overlay(
             pass
 
 
-def ensure_desktop_image(image: str) -> str:
-    """Resolve a local reference image and ensure imagemagick/xserver-xephyr when missing.
+def ensure_desktop_image(
+    image: str | None,
+    *,
+    backend: str = "docker",
+    task: Path | None = None,
+) -> str:
+    """Resolve a reference image for Docker (local + optional tool overlay) or Modal."""
+    if backend == "modal" or (image and image.startswith("modal:")):
+        from cua_verifier.qa.modal_backend import ensure_modal_image
 
-    Uses a deterministic cached overlay tag when packages are added, leaves images that
-    already have all tools untouched, and falls back safely when offline or non-Debian.
-    """
+        return ensure_modal_image(image, task=task)
+    if not image:
+        raise ValueError(
+            "Reference image unavailable. Check Docker and the local image name."
+        )
     base_digest = _inspect_image_id(image)
     if base_digest is None:
         raise ValueError(
@@ -515,7 +550,13 @@ async def _read_bounded(stream: asyncio.StreamReader | None, limit: int) -> byte
 
 @asynccontextmanager
 async def desktop(archive_path: Path, image: str) -> AsyncIterator[DesktopExec]:
-    """Run one fresh, disconnected container with /task staged and no host mounts."""
+    """Run one fresh, disconnected container (Docker or Modal) with /task staged."""
+    if image.startswith("modal:"):
+        from cua_verifier.qa.modal_backend import modal_desktop
+
+        async with modal_desktop(archive_path, image) as execute:
+            yield execute
+        return
     name = "cua-qa-" + uuid4().hex
     try:
         await asyncio.to_thread(_start_container, name, archive_path, image)
@@ -590,7 +631,13 @@ def _start_python_container(name: str, task: Path, image: str) -> None:
 
 @asynccontextmanager
 async def python_sandbox(task: Path, image: str) -> AsyncIterator[PythonExec]:
-    """Run one long-lived --network=none container with /task:ro and writable /work."""
+    """Run one long-lived offline container (Docker or Modal) with /task:ro and writable /work."""
+    if image.startswith("modal:"):
+        from cua_verifier.qa.modal_backend import modal_python_sandbox
+
+        async with modal_python_sandbox(task, image) as exec_python:
+            yield exec_python
+        return
     name = "cua-qa-py-" + uuid4().hex
     try:
         await asyncio.to_thread(_start_python_container, name, task.resolve(), image)

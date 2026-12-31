@@ -30,10 +30,12 @@ Focused modes and common options:
 
 ```bash
 task-verify check "$task" --preflight-only                # Deterministic preflight checks only (no model calls)
+task-verify check "$task" --audit-only                    # Preflight and verifier code audit only
 task-verify check "$task" --review-only                   # Preflight, audit, and review without CUA calibration
 task-verify check "$task" --calibrate-only                # Calibration only (--cases, --challenges, or cached plans)
 task-verify check "$task" --criterion onelab_parameters   # Scope review and calibration to one CUA criterion
 task-verify check "$task" --fresh                         # Ignore cached audit, coverage, sessions, and variants
+task-verify check "$task" --backend modal --concurrency 8 # Run natively on remote x86_64 Modal Sandboxes (requires [modal] extra)
 task-verify check "$task" --calibrate-only --cases /tmp/labels.jsonl --baseline /tmp/before.json
 ```
 
@@ -63,7 +65,7 @@ All flags can also be passed explicitly (`--model`, `--reference-image`, `--conc
 
 ## Exit codes and reports
 
-All stages report independent statuses (`preflight_status`, `audit_status`, `review_status`, `calibration_status`). For CUA tasks, running without `--reference-image` can pass focused runs (`--preflight-only`, `--review-only`) but never clears a full run. For CLI-only tasks, `--reference-image` is not required for `OVERALL PASS`.
+All stages report independent statuses (`preflight_status`, `audit_status`, `review_status`, `calibration_status`). For CUA tasks, running without `--reference-image` can pass focused runs (`--preflight-only`, `--audit-only`, `--review-only`) but never clears a full run. For CLI-only tasks, `--reference-image` is not required for `OVERALL PASS`.
 
 | Exit | Overall | Meaning |
 | --- | --- | --- |

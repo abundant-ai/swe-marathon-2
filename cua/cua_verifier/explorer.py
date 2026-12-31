@@ -192,7 +192,7 @@ class PydanticAiExplorer:
         bash_policy: BashPolicy | None = None,
         keep_last_screenshots: int = 3,
         headless: bool = True,
-        model_retries: int = 4,
+        model_retries: int = 6,
         session_factory: Callable[
             [AppTarget, Path], AbstractAsyncContextManager[ComputerSession]
         ]
@@ -491,7 +491,7 @@ class PydanticAiExplorer:
                     RetryOnModelErrors(
                         max_attempts=self.model_retries,
                         initial_delay=2.0,
-                        max_delay=60.0,
+                        max_delay=90.0,
                     ),
                     Caching(),
                 ],

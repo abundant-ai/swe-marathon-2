@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -582,7 +584,7 @@ def check_unit_tests(
         return PreflightCheck(
             name="unit_tests",
             status="SKIPPED",
-            detail=f"Isolated Docker pytest unavailable: {exc}",
+            detail=f"Isolated pytest unavailable: {exc}",
         )
 
     stderr_clean = "\n".join(
@@ -750,6 +752,97 @@ def check_packaging_hygiene(
     )
 
 
+_FIXTURE_DIRS = frozenset({"data", "fixtures", "samples", "__pycache__"})
+
+
+def check_python_syntax(task: Path) -> PreflightCheck:
+    """Validate verifier Python syntax and catch undefined names (F821-F823) under tests/."""
+    tests_dir = task / "tests"
+    if not tests_dir.is_dir():
+        return PreflightCheck(
+            name="python_syntax",
+            status="SKIPPED",
+            detail="No tests/ directory present",
+        )
+    py_files: list[Path] = []
+    for path in sorted(tests_dir.rglob("*.py")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        rel_parts = path.relative_to(tests_dir).parts
+        if any(part in _FIXTURE_DIRS for part in rel_parts):
+            continue
+        py_files.append(path)
+    if not py_files:
+        return PreflightCheck(
+            name="python_syntax",
+            status="SKIPPED",
+            detail="No verifier Python files under tests/",
+        )
+
+    syntax_errors: list[str] = []
+    for path in py_files:
+        rel = path.relative_to(task).as_posix()
+        try:
+            ast.parse(path.read_text(encoding="utf-8"), filename=rel)
+        except (SyntaxError, UnicodeDecodeError) as exc:
+            line = getattr(exc, "lineno", None)
+            loc = f"{rel}:{line}" if line else rel
+            syntax_errors.append(
+                f"{loc}: {exc.msg if isinstance(exc, SyntaxError) else exc}"
+            )
+    if syntax_errors:
+        return PreflightCheck(
+            name="python_syntax",
+            status="FAIL",
+            detail=f"Python syntax error(s): {_format_preview(syntax_errors, limit=4)}",
+        )
+
+    ruff_bin = shutil.which("ruff")
+    if ruff_bin:
+        try:
+            proc = subprocess.run(
+                [
+                    ruff_bin,
+                    "check",
+                    "--no-cache",
+                    "--isolated",
+                    "--target-version",
+                    "py313",
+                    "--select",
+                    "F821,F822,F823",
+                    "--output-format",
+                    "concise",
+                    *(str(p) for p in py_files),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            if proc.returncode == 1:
+                findings = [
+                    line.strip()
+                    for line in proc.stdout.splitlines()
+                    if line.strip() and not line.startswith("Found ")
+                ]
+                rel_findings = [
+                    f.replace(str(task.resolve()) + "/", "") for f in findings
+                ]
+                return PreflightCheck(
+                    name="python_syntax",
+                    status="FAIL",
+                    detail=f"Undefined name(s) in verifier Python: {_format_preview(rel_findings, limit=5)}",
+                )
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    return PreflightCheck(
+        name="python_syntax",
+        status="PASS",
+        detail=f"Validated {len(py_files)} verifier Python file(s)",
+    )
+
+
 def run_preflight(
     task: Path,
     *,
@@ -788,6 +881,7 @@ def run_preflight(
         check_reference_key(resolved_task),
         check_dockerfile_sanity(resolved_task),
         check_packaging_hygiene(resolved_task, ignore_paths=ignore_paths),
+        check_python_syntax(resolved_task),
         check_unit_tests(
             resolved_task,
             timeout_s=unit_test_timeout_s,
