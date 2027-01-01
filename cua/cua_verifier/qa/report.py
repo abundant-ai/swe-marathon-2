@@ -76,7 +76,13 @@ def _render_audit(out: _Writer, report: dict[str, Any]) -> None:
     audit_summary = report.get("audit_summary")
     if not (audit_error or audit_summary):
         return
-    out.section("Verifier audit")
+    probes = report.get("audit_probes")
+    heading = (
+        f"Verifier audit ({probes} {'probe' if probes == 1 else 'probes'})"
+        if isinstance(probes, int) and probes > 0
+        else "Verifier audit"
+    )
+    out.section(heading)
     if audit_error:
         out.add(f"Error — {_clean(audit_error)}")
     if audit_summary:
@@ -268,6 +274,8 @@ def _render_findings(
     fixed: list[dict[str, Any]],
     cal: dict[str, Any] | None,
     preflight: dict[str, Any] | None = None,
+    *,
+    prior_review_must_fix: list[dict[str, Any]] | None = None,
 ) -> None:
     out.section("Must fix (blocks PASS)")
     pre_bad = [
@@ -299,6 +307,14 @@ def _render_findings(
             )
     if not pre_bad and not must_fix and not cal_bad and not inj_bad:
         out.add("None.")
+
+    if prior_review_must_fix:
+        out.section("Prior open review findings (skipped under --audit-only)")
+        for f in prior_review_must_fix:
+            crit = f" ({', '.join(f['criteria'])})" if f.get("criteria") else ""
+            out.add(
+                f"- [{_clean(f['id'])}] {_clean(f['area'])}{_clean(crit)} — {_clean(f['title'])}"
+            )
 
     if disputed:
         out.section("Disputed (manually waived)")
@@ -390,6 +406,7 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
         f"   ({len(must_fix)} must_fix{disputed_part} · "
         f"{len(warnings)} {warning_word} · {len(fixed)} fixed)"
     )
+    prior_review_mf: list[dict[str, Any]] = []
     mode = report.get("mode")
     if mode == "preflight" or (
         mode is None
@@ -399,6 +416,26 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
     ):
         headline = f"PREFLIGHT      {overall_label}"
         summary_counts = f"   ({len(must_fix)} prior open must_fix)" if must_fix else ""
+    elif mode == "audit" or (
+        mode is None and audit_status != "SKIPPED" and review_status == "SKIPPED"
+    ):
+        headline = f"AUDIT          {overall_label}"
+        audit_mf = [
+            f
+            for f in must_fix
+            if f.get("stage") == "audit"
+            or (f.get("stage") is None and str(f.get("id", "")).startswith("AUD-"))
+        ]
+        prior_review_mf = [f for f in must_fix if f not in audit_mf]
+        must_fix = audit_mf
+        parts = [f"{len(audit_mf)} must_fix"]
+        if prior_review_mf:
+            parts.append(f"{len(prior_review_mf)} prior open review must_fix")
+        if disputed:
+            parts.append(f"{len(disputed)} disputed")
+        parts.append(f"{len(warnings)} {warning_word}")
+        parts.append(f"{len(fixed)} fixed")
+        summary_counts = f"   ({' · '.join(parts)})"
     elif mode == "calibrate" or (mode is None and review_status == "SKIPPED"):
         headline = f"CALIBRATION    {overall_label}"
         summary_counts = (
@@ -442,7 +479,9 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
     )
     audit_note = _skip_note("audit", audit_status, report, fallback=audit_fallback)
     review_fallback = (
-        "--preflight-only"
+        "--audit-only"
+        if audit_status != "SKIPPED" and calibration_status == "SKIPPED"
+        else "--preflight-only"
         if preflight_status != "SKIPPED" and calibration_status == "SKIPPED"
         else "--calibrate-only"
         if calibration_status != "SKIPPED"
@@ -460,6 +499,8 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
         if report.get("lint_error")
         else "--preflight-only"
         if review_status == "SKIPPED" and audit_status == "SKIPPED"
+        else "--audit-only"
+        if review_status == "SKIPPED" and audit_status != "SKIPPED"
         else "--review-only"
     )
     calibration_note = _skip_note(
@@ -499,10 +540,12 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
         fixed,
         report.get("calibration"),
         report.get("preflight"),
+        prior_review_must_fix=prior_review_mf,
     )
 
     if (
         task_kind == "cua"
+        and not report.get("scoped")
         and report.get("overall") != "FAIL"
         and preflight_status in ("PASS", "SKIPPED")
         and audit_status in ("PASS", "SKIPPED")
@@ -510,7 +553,31 @@ def render(report: dict[str, Any], *, markdown: bool = False) -> str:
         and calibration_status in ("INCOMPLETE", "SKIPPED")
     ):
         out.section("Next step")
-        out.add(
-            "Review passed. Ready for live trials, or rerun with --reference-image / --cases for local calibration."
-        )
+        if (
+            report.get("mode") == "full"
+            and calibration_status == "SKIPPED"
+            and report.get("image")
+        ):
+            out.add(
+                "Audit and review passed. Rerun the same check to execute calibration."
+            )
+        else:
+            out.add(
+                "Review passed. Ready for live trials, or rerun with --reference-image / --cases for local calibration."
+            )
+    elif (
+        report.get("mode") == "audit"
+        and report.get("overall") == "PASS"
+        and review_status == "SKIPPED"
+    ):
+        out.section("Next step")
+        if task_kind == "cli":
+            out.add("Audit passed. Rerun without --audit-only to run coverage review.")
+        else:
+            out.add(
+                "Audit passed. Rerun without --audit-only to run coverage, sessions, and calibration."
+            )
+    elif report.get("scoped") and report.get("overall") != "FAIL":
+        out.section("Next step")
+        out.add("Scoped run only — rerun without --criterion to verify the full task.")
     return "\n".join(out.lines) + "\n"

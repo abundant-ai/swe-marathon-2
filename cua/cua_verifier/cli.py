@@ -236,6 +236,7 @@ def _cmd_check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int
         name
         for name, active in (
             ("--preflight-only", args.preflight_only),
+            ("--audit-only", args.audit_only),
             ("--review-only", args.review_only),
             ("--calibrate-only", args.calibrate_only),
         )
@@ -245,14 +246,16 @@ def _cmd_check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int
         parser.error(f"Use at most one of {', '.join(only_flags)}")
     if not 1 <= args.minutes <= 240:
         parser.error("--minutes must be between 1 and 240")
-    if not 1 <= args.concurrency <= 16:
-        parser.error("--concurrency must be between 1 and 16")
-    if (args.preflight_only or args.review_only) and (
+    if not 1 <= args.concurrency <= 32:
+        parser.error("--concurrency must be between 1 and 32")
+    if (args.preflight_only or args.audit_only or args.review_only) and (
         args.cases or args.challenges or args.baseline
     ):
         parser.error(
             f"{only_flags[0]} cannot be combined with --cases, --challenges or --baseline"
         )
+    if args.audit_only and args.criterion:
+        parser.error("--audit-only cannot be combined with --criterion")
 
     from cua_verifier.qa import (
         has_cua_rubric,
@@ -280,6 +283,17 @@ def _cmd_check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int
 
     report_dir = args.report or (task / "experiment/task-qa")
     selected = set(args.criterion) if args.criterion else None
+    mode_name = (
+        "preflight"
+        if args.preflight_only
+        else "audit"
+        if args.audit_only
+        else "calibrate"
+        if args.calibrate_only
+        else "review"
+        if args.review_only
+        else "full"
+    )
     try:
         params = _parse_params(args.params) if args.params else {}
     except (OSError, TypeError, ValueError) as exc:
@@ -290,6 +304,7 @@ def _cmd_check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int
                 error=str(exc),
                 model=args.model,
                 selected=selected,
+                mode=mode_name,
             )
         except OSError as write_exc:
             print(
@@ -322,15 +337,20 @@ def _cmd_check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int
                 report_dir,
                 lint_error=lint_error,
                 model=args.model,
+                calibration_model=args.calibration_model,
                 image=args.reference_image,
+                backend=args.backend,
                 params=params,
                 cases=args.cases,
                 challenges_path=args.challenges,
                 baseline=args.baseline,
+                coverage_report=args.coverage_report,
                 selected=selected,
                 preflight_only=args.preflight_only,
+                audit_only=args.audit_only,
                 review_only=args.review_only,
                 calibrate_only=args.calibrate_only,
+                run_all=args.run_all,
                 minutes=args.minutes,
                 concurrency=args.concurrency,
                 fresh=args.fresh,
@@ -417,7 +437,7 @@ def _add_run_parser(
     )
     run_p.add_argument("--health-url", help="Optional health check URL")
     run_p.add_argument("--health-timeout-s", type=float, default=30.0)
-    run_p.add_argument("--explorer-model", default="anthropic:claude-sonnet-4-6")
+    run_p.add_argument("--explorer-model", default="anthropic:claude-opus-5-6")
     run_p.add_argument(
         "--judge-model", help="Judge model (defaults to --explorer-model)"
     )
@@ -600,14 +620,30 @@ def _add_check_parser(
         help="Pydantic AI model ID (or set TASK_QA_MODEL), e.g. openai-codex:MODEL",
     )
     check_p.add_argument(
+        "--calibration-model",
+        default=os.environ.get("TASK_QA_CALIBRATION_MODEL"),
+        help="Optional Pydantic AI model ID for calibration Explorer+Judge runs (defaults to --model)",
+    )
+    check_p.add_argument(
         "--reference-image",
         default=os.environ.get("TASK_QA_IMAGE"),
-        help="Local Docker image for isolated reference desktop & calibration (or set TASK_QA_IMAGE)",
+        help="Docker image, registry image, or Dockerfile path (--backend modal) for reference desktop & calibration (or set TASK_QA_IMAGE)",
+    )
+    check_p.add_argument(
+        "--backend",
+        choices=("docker", "modal"),
+        default=os.environ.get("TASK_QA_BACKEND", "docker"),
+        help="Container execution backend: local docker (default) or remote x86_64 modal sandboxes (or set TASK_QA_BACKEND)",
     )
     check_p.add_argument(
         "--preflight-only",
         action="store_true",
         help="Run deterministic preflight checks only with no model calls",
+    )
+    check_p.add_argument(
+        "--audit-only",
+        action="store_true",
+        help="Run preflight and verifier code audit only",
     )
     check_p.add_argument(
         "--review-only",
@@ -633,6 +669,11 @@ def _add_check_parser(
         "--baseline",
         type=Path,
         help="Prior report.json to compare calibration metrics against on the same labels",
+    )
+    check_p.add_argument(
+        "--coverage-report",
+        type=Path,
+        help="Optional offline gcovr --json-summary or LCOV .info report to feed zero-hit leads and totals into coverage review",
     )
     check_p.add_argument(
         "--criterion",
@@ -666,6 +707,11 @@ def _add_check_parser(
         "--fresh",
         action="store_true",
         help="Ignore cached sessions, coverage and variants for a clean full pass",
+    )
+    check_p.add_argument(
+        "--run-all",
+        action="store_true",
+        help="Run calibration even if audit or review failed or was incomplete",
     )
     check_p.add_argument(
         "--json", action="store_true", help="Print the full report as JSON on stdout"

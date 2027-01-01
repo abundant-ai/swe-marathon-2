@@ -464,10 +464,12 @@ def test_review_only_caching_model_switch_and_invalidation(
         allow,
         judge_output,
         run_config=None,
+        variant_setup=None,
     ):
         graded.append(model)
         cid = session.criteria[0].id
-        st = "fail" if "echo bad" in setup else "pass"
+        combined = f"{setup}\n{variant_setup or ''}"
+        st = "fail" if "echo bad" in combined else "pass"
         _write_cua_report(
             directory / "reward-details.json",
             {cid: st},
@@ -617,9 +619,11 @@ def test_partial_challenge_recovery_preserves_setups_and_disambiguates_ids(
         allow,
         judge_output,
         run_config=None,
+        variant_setup=None,
     ):
-        setups.append(setup)
-        st = "fail" if "echo bad" in setup else "pass"
+        combined = f"{setup}\n{variant_setup or ''}"
+        setups.append(combined)
+        st = "fail" if "echo bad" in combined else "pass"
         _write_cua_report(
             directory / "reward-details.json",
             {"save": st, "undo": st},

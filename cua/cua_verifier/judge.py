@@ -344,7 +344,7 @@ class MultimodalJudge:
         max_shots: int = 16,
         tail_anchor: int = 5,
         include_explorer_report: bool = False,
-        model_retries: int = 5,
+        model_retries: int = 6,
     ) -> None:
         self._model = model
         self.model = model if isinstance(model, str) else type(model).__name__
@@ -385,7 +385,7 @@ class MultimodalJudge:
                 RetryOnModelErrors(
                     max_attempts=self.model_retries,
                     initial_delay=2.0,
-                    max_delay=60.0,
+                    max_delay=90.0,
                 ),
                 Caching(),
             ],

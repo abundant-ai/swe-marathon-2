@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -36,6 +38,21 @@ _PROVENANCE_TOP_ENTRIES = frozenset(
 )
 _AUTHOR_TEST_RE = re.compile(r"^test_(?:.*_qa|verifier_.*)\.py$")
 _ADVISORY_CHECKS = frozenset({"packaging"})
+_DOCKER_PLATFORM_WARN_RE = re.compile(
+    r"^WARNING:\s+The requested image's platform\b.*$"
+)
+
+
+def _find_packager_scripts(task: Path) -> list[str]:
+    """Return relative paths of repository packager scripts under scripts/package*."""
+    scripts_dir = task / "scripts"
+    if not scripts_dir.is_dir() or scripts_dir.is_symlink():
+        return []
+    return [
+        path.relative_to(task).as_posix()
+        for path in sorted(scripts_dir.iterdir(), key=lambda p: p.name)
+        if not path.is_symlink() and path.is_file() and path.name.startswith("package")
+    ]
 
 
 def _iter_regular_files(root: Path, pattern: str = "*") -> list[Path]:
@@ -231,6 +248,16 @@ def check_reference_key(task: Path) -> PreflightCheck:
         )
     if sha_files and not key_files:
         rel_sha = sha_files[0].relative_to(task).as_posix()
+        packagers = _find_packager_scripts(task)
+        if packagers:
+            return PreflightCheck(
+                name="reference_key",
+                status="WARN",
+                detail=(
+                    f"Found {rel_sha} but no staged key under solution/ yet "
+                    f"(run {packagers[0]} and re-check the packaged bundle before upload)"
+                ),
+            )
         return PreflightCheck(
             name="reference_key",
             status="FAIL",
@@ -370,19 +397,19 @@ def _parse_copy_sources(rest: str) -> list[str] | None:
 
 def _validate_dockerfile(
     dockerfile: Path, context_dir: Path, task: Path
-) -> tuple[list[str], int]:
-    """Validate one Dockerfile against its build context; return (errors, copy_count)."""
+) -> tuple[list[str], list[str], int]:
+    """Validate one Dockerfile against its build context; return (structural_errors, missing_copies, copy_count)."""
     rel_df = dockerfile.relative_to(task).as_posix()
     rel_ctx = context_dir.relative_to(task).as_posix()
     try:
         text = dockerfile.read_text(encoding="utf-8")
     except OSError as exc:
-        return [f"{rel_df}: unreadable ({exc})"], 0
+        return [f"{rel_df}: unreadable ({exc})"], [], 0
     instructions = _iter_dockerfile_instructions(text)
     if not any(inst.upper().startswith("FROM ") for _, inst in instructions):
-        return [f"{rel_df}: missing FROM instruction"], 0
+        return [f"{rel_df}: missing FROM instruction"], [], 0
 
-    errors: list[str] = []
+    missing_copies: list[str] = []
     copies = 0
     for line_no, inst in instructions:
         parts = inst.split(None, 1)
@@ -403,10 +430,10 @@ def _validate_dockerfile(
             else:
                 exists = (context_dir / norm).exists()
             if not exists:
-                errors.append(
+                missing_copies.append(
                     f"{rel_df}:{line_no}: missing COPY source '{src}' in {rel_ctx}/"
                 )
-    return errors, copies
+    return [], missing_copies, copies
 
 
 def check_dockerfile_sanity(task: Path) -> PreflightCheck:
@@ -429,23 +456,43 @@ def check_dockerfile_sanity(task: Path) -> PreflightCheck:
             detail="No environment/Dockerfile or tests/Dockerfile present",
         )
 
-    errors: list[str] = []
+    structural_errors: list[str] = []
+    missing_copies: list[str] = []
     warnings: list[str] = []
     checked: list[str] = []
     total_copies = 0
     for df, ctx in present:
         checked.append(df.relative_to(task).as_posix())
-        df_errors, copies = _validate_dockerfile(df, ctx, task)
-        errors.extend(df_errors)
+        df_errors, df_missing, copies = _validate_dockerfile(df, ctx, task)
+        structural_errors.extend(df_errors)
+        missing_copies.extend(df_missing)
         total_copies += copies
     if not (task / "environment/Dockerfile").is_file():
         warnings.append("environment/Dockerfile missing")
 
-    if errors:
+    if structural_errors:
         return PreflightCheck(
             name="dockerfile_sanity",
             status="FAIL",
-            detail=_format_preview(errors, limit=5, sep="; "),
+            detail=_format_preview(
+                structural_errors + missing_copies, limit=5, sep="; "
+            ),
+        )
+    if missing_copies:
+        packagers = _find_packager_scripts(task)
+        if packagers:
+            return PreflightCheck(
+                name="dockerfile_sanity",
+                status="WARN",
+                detail=(
+                    f"Unstaged COPY source(s) (run {packagers[0]} and re-check the packaged bundle before upload): "
+                    f"{_format_preview(missing_copies, limit=5, sep='; ')}"
+                ),
+            )
+        return PreflightCheck(
+            name="dockerfile_sanity",
+            status="FAIL",
+            detail=_format_preview(missing_copies, limit=5, sep="; "),
         )
     if warnings:
         return PreflightCheck(
@@ -537,17 +584,23 @@ def check_unit_tests(
         return PreflightCheck(
             name="unit_tests",
             status="SKIPPED",
-            detail=f"Isolated Docker pytest unavailable: {exc}",
+            detail=f"Isolated pytest unavailable: {exc}",
         )
 
-    combined = "\n".join(
-        part for part in (proc.stdout.strip(), proc.stderr.strip()) if part
-    )
+    stderr_clean = "\n".join(
+        line
+        for line in proc.stderr.splitlines()
+        if not _DOCKER_PLATFORM_WARN_RE.match(line.strip())
+    ).strip()
+    stdout_clean = proc.stdout.strip()
+    combined = "\n".join(part for part in (stdout_clean, stderr_clean) if part)
+    stdout_lines = [line.strip() for line in stdout_clean.splitlines() if line.strip()]
     summary_lines = [line.strip() for line in combined.splitlines() if line.strip()]
     tail = summary_lines[-1] if summary_lines else f"exit code {proc.returncode}"
 
     if proc.returncode == 0:
-        return PreflightCheck(name="unit_tests", status="PASS", detail=tail)
+        pass_tail = stdout_lines[-1] if stdout_lines else tail
+        return PreflightCheck(name="unit_tests", status="PASS", detail=pass_tail)
     if proc.returncode == 5:
         return PreflightCheck(
             name="unit_tests", status="SKIPPED", detail="No pytest tests collected"
@@ -587,7 +640,10 @@ def check_unit_tests(
         return PreflightCheck(
             name="unit_tests",
             status="SKIPPED",
-            detail=f"Optional container dependency missing: {', '.join(non_local_missing)}",
+            detail=(
+                f"Optional container dependency missing: {', '.join(non_local_missing)} "
+                "(pass --reference-image or set TASK_QA_PYTHON_IMAGE)"
+            ),
         )
 
     snippet = " | ".join(summary_lines[-3:]) if summary_lines else tail
@@ -696,6 +752,97 @@ def check_packaging_hygiene(
     )
 
 
+_FIXTURE_DIRS = frozenset({"data", "fixtures", "samples", "__pycache__"})
+
+
+def check_python_syntax(task: Path) -> PreflightCheck:
+    """Validate verifier Python syntax and catch undefined names (F821-F823) under tests/."""
+    tests_dir = task / "tests"
+    if not tests_dir.is_dir():
+        return PreflightCheck(
+            name="python_syntax",
+            status="SKIPPED",
+            detail="No tests/ directory present",
+        )
+    py_files: list[Path] = []
+    for path in sorted(tests_dir.rglob("*.py")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        rel_parts = path.relative_to(tests_dir).parts
+        if any(part in _FIXTURE_DIRS for part in rel_parts):
+            continue
+        py_files.append(path)
+    if not py_files:
+        return PreflightCheck(
+            name="python_syntax",
+            status="SKIPPED",
+            detail="No verifier Python files under tests/",
+        )
+
+    syntax_errors: list[str] = []
+    for path in py_files:
+        rel = path.relative_to(task).as_posix()
+        try:
+            ast.parse(path.read_text(encoding="utf-8"), filename=rel)
+        except (SyntaxError, UnicodeDecodeError) as exc:
+            line = getattr(exc, "lineno", None)
+            loc = f"{rel}:{line}" if line else rel
+            syntax_errors.append(
+                f"{loc}: {exc.msg if isinstance(exc, SyntaxError) else exc}"
+            )
+    if syntax_errors:
+        return PreflightCheck(
+            name="python_syntax",
+            status="FAIL",
+            detail=f"Python syntax error(s): {_format_preview(syntax_errors, limit=4)}",
+        )
+
+    ruff_bin = shutil.which("ruff")
+    if ruff_bin:
+        try:
+            proc = subprocess.run(
+                [
+                    ruff_bin,
+                    "check",
+                    "--no-cache",
+                    "--isolated",
+                    "--target-version",
+                    "py313",
+                    "--select",
+                    "F821,F822,F823",
+                    "--output-format",
+                    "concise",
+                    *(str(p) for p in py_files),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            if proc.returncode == 1:
+                findings = [
+                    line.strip()
+                    for line in proc.stdout.splitlines()
+                    if line.strip() and not line.startswith("Found ")
+                ]
+                rel_findings = [
+                    f.replace(str(task.resolve()) + "/", "") for f in findings
+                ]
+                return PreflightCheck(
+                    name="python_syntax",
+                    status="FAIL",
+                    detail=f"Undefined name(s) in verifier Python: {_format_preview(rel_findings, limit=5)}",
+                )
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    return PreflightCheck(
+        name="python_syntax",
+        status="PASS",
+        detail=f"Validated {len(py_files)} verifier Python file(s)",
+    )
+
+
 def run_preflight(
     task: Path,
     *,
@@ -734,6 +881,7 @@ def run_preflight(
         check_reference_key(resolved_task),
         check_dockerfile_sanity(resolved_task),
         check_packaging_hygiene(resolved_task, ignore_paths=ignore_paths),
+        check_python_syntax(resolved_task),
         check_unit_tests(
             resolved_task,
             timeout_s=unit_test_timeout_s,
