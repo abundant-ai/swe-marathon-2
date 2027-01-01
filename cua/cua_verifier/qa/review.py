@@ -546,6 +546,7 @@ def apply_disputes(
             and all(s == "PASS" for s in active)
             and not missing_desktop
             and not missing_calibration
+            and not updated.get("error")
         ):
             overall = "PASS"
         else:
@@ -1329,7 +1330,8 @@ async def _run_audit_and_review(cfg: _RunConfig) -> _ReviewOutputs:
                                 cov_dir,
                                 result.output,
                                 min(180, assessor_budget),
-                                prior_finding_ids={f.id for f in earlier_review},
+                                prior_finding_ids={f.id for f in cov_earlier},
+                                prior_findings=cov_earlier,
                             )
                         except (
                             UserError,
@@ -1354,8 +1356,23 @@ async def _run_audit_and_review(cfg: _RunConfig) -> _ReviewOutputs:
                             "Coverage assessor skipped (insufficient remaining budget); keeping discovery output",
                             file=sys.stderr,
                         )
+                eff_by_id = {
+                    f.id: f
+                    for f in _enforce_workflow_findings(
+                        result.output.workflows,
+                        _namespace_findings(
+                            result.output.findings,
+                            stage="review",
+                            prefix="coverage/",
+                            known_ids={f.id for f in cov_earlier},
+                        ),
+                    )
+                }
                 cov_prior_fps = {
-                    f.id: audit_finding_fingerprint(f) for f in cov_earlier
+                    f.id: audit_finding_fingerprint(f)
+                    for f in cov_earlier
+                    if (cur := eff_by_id.get(f.id)) is not None
+                    and audit_finding_matches_prior(f, cur)
                 }
                 result = result.model_copy(
                     update={

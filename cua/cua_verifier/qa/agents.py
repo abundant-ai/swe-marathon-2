@@ -1140,6 +1140,7 @@ def apply_coverage_assessment(
     assessment: CoverageAssessment,
     *,
     prior_finding_ids: set[str] | frozenset[str] = frozenset(),
+    prior_findings: list[Finding] | tuple[Finding, ...] = (),
 ) -> CoverageOutput:
     """Apply skeptical assessor verdicts to missing-core workflows and linked findings."""
     verdicts = {
@@ -1153,6 +1154,7 @@ def apply_coverage_assessment(
         return fid.removeprefix("coverage/")
 
     prior_norm = {_norm_id(fid) for fid in prior_finding_ids}
+    prior_by_norm = {_norm_id(pf.id): pf for pf in prior_findings}
     updated_workflows = []
     removed_finding_notes: dict[str, str] = {}
     downgraded_finding_notes: dict[str, str] = {}
@@ -1210,7 +1212,12 @@ def apply_coverage_assessment(
     updated_findings = []
     for finding in output.findings:
         nfid = _norm_id(finding.id)
-        is_prior = nfid in prior_norm
+        prior_match = prior_by_norm.get(nfid)
+        is_prior = (
+            audit_finding_matches_prior(prior_match, finding)
+            if prior_match is not None
+            else (nfid in prior_norm)
+        )
         if nfid in removed_finding_notes and nfid not in kept_finding_ids:
             if is_prior:
                 updated_findings.append(
@@ -1262,6 +1269,7 @@ async def assess_coverage_blockers(
     seconds: int,
     *,
     prior_finding_ids: set[str] | frozenset[str] = frozenset(),
+    prior_findings: list[Finding] | tuple[Finding, ...] = (),
     request_limit: int = 35,
 ) -> CoverageOutput:
     """Independently adjudicate proposed missing-core coverage gaps using read-only tools."""
@@ -1310,7 +1318,10 @@ async def assess_coverage_blockers(
         result.output.model_dump_json(indent=2), encoding="utf-8"
     )
     return apply_coverage_assessment(
-        coverage_output, result.output, prior_finding_ids=prior_finding_ids
+        coverage_output,
+        result.output,
+        prior_finding_ids=prior_finding_ids,
+        prior_findings=prior_findings,
     )
 
 

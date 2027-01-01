@@ -5447,6 +5447,7 @@ def test_pr105_premerge_five_fixes(
         async def _fake_start(_fn: Any) -> Any:
             return _DummySb()
 
+        monkeypatch.setattr(mb_mod, "_import_modal", lambda: object())
         monkeypatch.setattr(mb_mod, "_start_sandbox_cancellable", _fake_start)
         # Shrink asyncio.timeout in modal_backend by using timeout_s=-14 (timeout_s + 15 = 1s)
         async with mb_mod.modal_python_sandbox(task, "img-1") as exec_py:
