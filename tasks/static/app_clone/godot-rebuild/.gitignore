@@ -1,0 +1,7 @@
+# Throwaway Oddish tasks, pulls, source tarballs, and local experiments
+experiment/
+**/__pycache__/
+environment/src/*.tar.gz
+tests/src/*.tar.gz
+solution/*.tar.gz
+solution/.reference-key

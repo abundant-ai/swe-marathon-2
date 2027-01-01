@@ -1,0 +1,51 @@
+[cua]
+max_turns = 90
+
+[[criterion]]
+id = "output_and_audio_bottom_docks"
+weight = 1.0
+type = "rubric"
+description = '''
+Opening `demo_2d`, adding an audio bus `{P:bus_name}` with a `Reverb` effect in the Audio bottom
+dock persists to `default_bus_layout.tres`, and opening the Output bottom dock displays the editor
+output panel matching the reference.
+
+This criterion evaluates two complete, independent halves (check Output FIRST so Audio edits never
+alter Output message counts):
+- **Output half:** clicking the `Output` bottom dock button (use bottom-bar scroll arrows if needed)
+  and scrolling the Output log to the top displays the engine startup banner alongside filter and clear
+  controls in a layout matching the reference (ignore incidental port numbers, display-driver warnings,
+  or incidental info-counter differences).
+- **Audio half:** clicking the `Audio` bottom dock button (use bottom-bar scroll arrows if needed)
+  shows the `Master` strip with volume slider, S/M/B buttons, and `Add Bus`; clicking `Add Bus`,
+  renaming the new bus to `{P:bus_name}`, and adding an enabled `Reverb` effect (`Add Effect > Reverb`,
+  leaving bus bypass OFF) auto-persists `{P:bus_name}` and active `AudioEffectReverb` in the project's
+  active `AudioBusLayout` at `demo_2d/default_bus_layout.tres`, verified via
+  `BUS_LAYOUT_VALID_SUB: True` (verifying the physical non-remapped `demo_2d/default_bus_layout.tres`
+  file itself loads as a valid `AudioBusLayout`), `BUS_LAYOUT_ACTIVE_SUB: True` (proving
+  `demo_2d/project.godot` exists, has no feature-qualified `audio/buses/default_bus_layout.*`
+  override, and its untouched runtime `audio/buses/default_bus_layout` — including `override.cfg` or
+  custom settings overrides if any — resolves via canonical path, relative path, or saved UID cache to
+  `res://default_bus_layout.tres`),
+  AND `BUS_TARGET_OK_SUB: True` in `/cua/bin/inspect demo_2d/default_bus_layout.tres` (which
+  independently verifies via both the physical layout and untouched startup `AudioServer` that there
+  are EXACTLY two buses — `0: Master` untouched at `0 dB` with zero effects and `1: {P:bus_name}`,
+  unmuted, un-soloed, non-bypassed, routed to `Master` at `0 dB` — and EXACTLY ONE effect on bus 1,
+  enabled `eff0:AudioEffectReverb` with all default Reverb parameters matching `AudioEffectReverb.new()`
+  within float representation precision `1e-5`, rejecting extra buses or duplicate/additional effects;
+  verify reference also achieved `BUS_TARGET_OK_REF: True` and retry reference if incomplete rather
+  than downgrading a correct submission).
+
+Steps (capture named, criterion-tagged screenshots so all required checkpoints survive judge sampling):
+launch both on `demo_2d`; FIRST open `Output` bottom dock, scroll Output log to the top, and capture
+named screenshot `cua09_output`; NEXT open `Audio` bottom dock (named screenshot `cua09_audio_master`
+showing `Master` controls); click `Add Bus`, rename new bus to `{P:bus_name}`, add `Reverb` via
+`Add Effect` (named screenshot `cua09_audio_reverb`); wait briefly for autosave and run
+`/cua/bin/inspect demo_2d/default_bus_layout.tres`. Treat any missing named checkpoint in the judge
+payload as incomplete evidence, not an app failure.
+'''
+levels = [
+  "Neither complete half succeeds (both the Output half and the Audio half fail one or more of their required checks).",
+  "Exactly one complete half succeeds (either the complete Output half matching the reference, OR the complete Audio half including Master strip controls, `{P:bus_name}`, active non-bypassed enabled `Reverb`, `BUS_LAYOUT_VALID_SUB: True`, `BUS_LAYOUT_ACTIVE_SUB: True`, and `BUS_TARGET_OK_SUB: True` in `default_bus_layout.tres`), while the other half fails.",
+  "Both the complete Output half and the complete Audio half (strip controls, `{P:bus_name}`, active non-bypassed enabled `Reverb`, `BUS_LAYOUT_VALID_SUB: True`, `BUS_LAYOUT_ACTIVE_SUB: True`, and `BUS_TARGET_OK_SUB: True` in `/cua/bin/inspect demo_2d/default_bus_layout.tres`) succeed matching the reference.",
+]

@@ -1,0 +1,69 @@
+[cua]
+max_turns = 90
+
+[[criterion]]
+id = "canvas_2d_direct_select_and_drag"
+weight = 1.0
+type = "rubric"
+description = '''
+Directly clicking `Box` inside the 2D editor canvas (not via the Scene Tree) selects it, dragging it
+with the pointer in the 2D canvas translates it in scene space while keeping pre-save `main.tscn` unchanged at the checkpoint, and saving
+(`Ctrl+S`) persists the moved offsets across close and reopen.
+
+All of these must hold:
+(1) **Direct 2D canvas hit-testing:** after launching `demo_2d` (wait until `main.tscn` and `Box` load),
+    ensuring the `2D` workspace and Select Mode (`Q`) are active with `Main` (NOT `Box`) initially
+    selected, clicking inside the orange `Box` rectangle directly in the 2D canvas selects `Box` (the
+    Scene Tree highlights `Box`, selection handles appear around `Box`, and the Inspector displays
+    `ColorRect` and `Layout > Transform > Position` `(40, 40)` and `Size` `(120, 80)`).
+(2) **Direct 2D canvas drag & pre-save timing:** performing an equal paced left-button pointer drag
+    (`+60px` right, `+35px` down in native desktop pixels at 100% canvas zoom — prefer the paced
+    `/cua/bin/drag X1 Y1 X2 Y2 1` helper after converting the Box center screenshot point `(sx, sy)` of
+    size `PW x PH` to native X11 coordinates using `native_display=<NW>x<NH>` printed by
+    `/cua/bin/run-reference` / `/cua/bin/run-submission` before adding native `(+60,+35)`, because
+    unpaced single-shot `left_click_drag` intermittently drops drags in Godot; retry with paced
+    `/cua/bin/drag` from the verified `(40,40)` initial state on either side before scoring a no-op or
+    partial movement) directly translates `Box`
+    down-and-right in the 2D canvas without editing Inspector spinboxes, updates Inspector `Position`
+    to the new moved coordinates (approximately `(100, 75)` at 100% zoom, strictly greater than
+    `(40, 40)` in both X and Y, with `Size` unchanged at `(120, 80)`), marks `main(*)` dirty, AND
+    pre-save `/cua/bin/inspect demo_2d/main.tscn` BEFORE pressing `Ctrl+S` reports
+    `EXACT_TO_SEED_SUB: True` (confirming `main.tscn` bytes on disk remain unchanged at the seed state
+    with no committed drag edit before `Ctrl+S`).
+(3) **Save & reopen persistence:** pressing `Ctrl+S` transitions post-save
+    `/cua/bin/inspect demo_2d/main.tscn` to `SCENE_LOADABLE_SUB: True`, `SCENE_SCRIPTS_VALID_SUB: True`,
+    and `EXACT_TO_SEED_SUB: False`, with exact-path `Box` in compact `BOX_TARGET_SUB` (authoritative
+    even when verbose `TARGET_NODES_SUB` is clipped) and `TARGET_NODES_SUB` reporting
+    `vis=true`, `vlayer=1`, `clipc=0`, `mat=none`, `alpha=1`, stock-rendered `bdraw=true` (confirming
+    Box's fill is not occluded or culled under the saved project theme and scene), matching `color` AND effective modulated
+    fill color `ecol` matching `BOX_TARGET_REF` / `TARGET_NODES_REF`, `eff_size=(120,80)`,
+    `cmin=(0,0)`, `cmax=(-1,-1)`, `scale=(1,1)`, `rsize=(120,80)`, `cbasis=IDENTITY`, `otxf=off`,
+    `anchors=(0,0,0,0)`, moved `gpos=(x,y)` matching BOTH the submission's own observed Inspector
+    Position within `±2px` AND the reference's saved `gpos` within `±10px` on each axis (both `x > 40`
+    and `y > 40`), and consistent all-four `off=(x,y,x+120,y+80)`, AND closing (`×` or `Ctrl+Shift+W`,
+    showing the `main.tscn` tab absent) then reopening `main.tscn` from FileSystem renders the filled
+    orange `Box` at its saved dragged position. (Verify reference's saved `Box` also moved in
+    `BOX_TARGET_REF` / `TARGET_NODES_REF`; retry reference drag if needed rather than penalizing submission.)
+
+Steps (capture named, criterion-tagged screenshots so all required checkpoints survive judge sampling):
+launch both on `demo_2d` and wait for `main.tscn` to settle; ensure `2D` workspace and Select Mode (`Q`)
+are active with `Main` selected (NOT `Box`; pan both 2D canvases equally if needed so the target drag
+area fits cleanly) and capture named screenshot `cua16_start_main` proving `Main` is initially selected;
+click directly inside the orange `Box` rectangle in the 2D canvas (named screenshot `cua16_selected`
+showing `Box` selected in Scene Tree, selection handles in 2D, and Inspector Position `(40,40)` / Size
+`(120,80)`); drag `Box` directly in the 2D canvas by native `(+60, +35)` using paced `/cua/bin/drag`
+(after converting `Box` center from screenshot to native coordinates using `native_display`; retry with
+paced `/cua/bin/drag` from the verified initial state before attributing a no-op/partial move to either
+side) WITHOUT saving yet (named screenshot `cua16_dragged_presave` showing moved `Box`, dirty tab, and
+updated Inspector Position) and run pre-save `/cua/bin/inspect demo_2d/main.tscn` (confirming
+`EXACT_TO_SEED_SUB: True`); press `Ctrl+S`, run post-save `/cua/bin/inspect demo_2d/main.tscn`, close
+`main.tscn` (`×` or `Ctrl+Shift+W`) and capture named screenshot `cua16_closed` confirming the tab is
+absent BEFORE reopening, then reopen `main.tscn` from FileSystem (named screenshot `cua16_reopened`
+showing the filled moved `Box` at its dragged position). Treat any missing named checkpoint or
+truncated mandatory field in the judge payload as incomplete evidence, not an app failure.
+'''
+levels = [
+  "Clicking `Box` directly in the 2D canvas fails to select it, pointer-dragging `Box` in the 2D canvas fails to translate it down-and-right while preserving Size `(120, 80)`, OR post-save `/cua/bin/inspect demo_2d/main.tscn` fails `SCENE_LOADABLE_SUB: True` or lacks direct `Box` in `BOX_TARGET_SUB` / `TARGET_NODES_SUB` with moved `gpos=(x,y)` (`x > 40`, `y > 40`), consistent `off=(x,y,x+120,y+80)`, `eff_size=(120,80)`, `cmin=(0,0)`, `cmax=(-1,-1)`, `vis=true`, `vlayer=1`, `clipc=0`, `mat=none`, `alpha=1`, `bdraw=true`, matching `color` and effective `ecol`, `scale=(1,1)`, `rsize=(120,80)`, `cbasis=IDENTITY`, `otxf=off`, and `anchors=(0,0,0,0)`.",
+  "All Level-0 prerequisites pass (direct 2D canvas click selects `Box`, direct 2D canvas drag translates `Box` down-and-right preserving Size `(120, 80)`, and post-save inspect persists loadable moved `Box` geometry, effective `ecol`, and `bdraw=true` drawability in `BOX_TARGET_SUB` / `TARGET_NODES_SUB`), but any Level-2 check fails (for example: pre-save `EXACT_TO_SEED_SUB` was `False` showing moved bytes already committed before `Ctrl+S`, saved `gpos` does not match displayed Inspector Position within `±2px` or reference saved `gpos` within `±10px` per axis, `SCENE_SCRIPTS_VALID_SUB` is `False`, or closing and reopening `main.tscn` fails to render the filled `Box` at its moved position).",
+  "Initial `Main` selection (`cua16_start_main`), direct 2D canvas click selecting `Box` (`cua16_selected`), direct 2D canvas `(+60, +35)` paced pointer drag translating `Box` cleanly while preserving Size `(120, 80)` and keeping pre-save `EXACT_TO_SEED_SUB: True` (`cua16_dragged_presave`), post-save `/cua/bin/inspect demo_2d/main.tscn` reporting `SCENE_LOADABLE_SUB: True`, `SCENE_SCRIPTS_VALID_SUB: True`, `EXACT_TO_SEED_SUB: False`, and exact moved drawable `Box` (`off=(x,y,x+120,y+80)`, `eff_size=(120,80)`, `cmin=(0,0)`, `cmax=(-1,-1)`, `mat=none`, `bdraw=true`, matching `color` and `ecol`, `cbasis=IDENTITY`, `otxf=off`, `anchors=(0,0,0,0)`) in `BOX_TARGET_SUB` / `TARGET_NODES_SUB` matching Inspector within `±2px` and reference within `±10px` per axis, tab closure (`cua16_closed`), AND reopening `main.tscn` drawing the filled moved `Box` (`cua16_reopened`) all match the reference.",
+]

@@ -1448,6 +1448,69 @@ def test_final_state_anchored_shots_and_interleaved_claim_free_payload(
     assert "SELF_CLAIM" in text_with_notes
 
 
+def test_select_shots_preserves_separate_named_shots_at_every_trace_length(
+    tmp_path: Path,
+) -> None:
+    """Separately stored named shots (as written by save_named_shot) must never be dropped."""
+    png = _make_png()
+    shots_dir = tmp_path / "shots"
+    shots_dir.mkdir()
+    criterion = Criterion(id="c1", description="Check all named checkpoints.")
+
+    for num_named in (3, 4, 5, 12):
+        named_paths = []
+        for j in range(num_named):
+            p = shots_dir / f"c1-cp_{j}.png"
+            p.write_bytes(png)
+            named_paths.append(p)
+
+        for num_generic in (0, 1, 11, 12, 13, 14, 15, 16, 17, 25):
+            generic_paths = []
+            timeline = []
+            for i in range(num_generic):
+                p = tmp_path / f"step_{i:04d}.png"
+                p.write_bytes(png)
+                generic_paths.append(p)
+                timeline.append(
+                    StepRecord(
+                        step=i + 1,
+                        tool="computer",
+                        summary=f"step {i}",
+                        screenshot_path=str(p),
+                    )
+                )
+            for j, np_path in enumerate(named_paths):
+                timeline.append(
+                    StepRecord(
+                        step=num_generic + j + 1,
+                        tool="save_shot",
+                        summary=f"saved named shot {np_path.name}",
+                        screenshot_path=str(np_path),
+                        criterion_id="c1",
+                    )
+                )
+
+            ev = SessionEvidence(
+                session_id="s1",
+                criterion_ids=["c1"],
+                artifacts_dir=str(tmp_path),
+                timeline=timeline,
+                screenshots=[str(p) for p in generic_paths],
+                named_shots={"c1": [str(p) for p in named_paths]},
+            )
+            selected = select_shots_for_criterion(ev, "c1", max_shots=16, tail_anchor=5)
+            assert len(selected) <= 16
+            assert len(selected) == min(num_generic + num_named, 16)
+            for np_path in named_paths:
+                assert np_path in selected, (
+                    f"Dropped {np_path.name} with {num_generic} generic and {num_named} named"
+                )
+            payload = build_judge_payload(criterion, ev, selected)
+            payload_text = "\n".join(x for x in payload if isinstance(x, str))
+            for np_path in named_paths:
+                assert f"Screenshot ({np_path.name}):" in payload_text
+
+
 def test_judge_schema_reasoning_before_verdict_and_json_escaped_timeline(
     tmp_path: Path,
 ) -> None:

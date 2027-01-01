@@ -1,0 +1,51 @@
+[cua]
+max_turns = 90
+
+[[criterion]]
+id = "editor_export_preset_and_pck"
+weight = 1.0
+type = "rubric"
+description = '''
+In `demo_2d`, creating a Linux export preset via `Project > Export...` and exporting a standalone
+project pack (`{P:pack_name}.pck`) via `Export PCK/ZIP...` (requiring no native export templates)
+persists `export_presets.cfg` and produces a valid, runnable `.pck` archive.
+
+All of these must hold: (1) opening `Project > Export...` displays the Export dialog with an `Add...`
+preset menu containing `Linux` matching the reference; (2) clicking `Add...` -> `Linux` creates the
+Linux export preset and persists a stock-discoverable `demo_2d/export_presets.cfg` using contiguous
+0-based `[preset.0]`, `[preset.1]`, ... sections (no non-numeric or gapped indices; both `String` and
+`StringName` values accepted), verified via `/cua/bin/inspect demo_2d/export_presets.cfg` reporting
+BOTH `EXPORT_PRESETS_VALID_SUB: True` AND `EXPORT_LINUX_PRESET_SUB: True`; (3) clicking
+`Export PCK/ZIP...` and saving the pack as `{P:pack_name}.pck` in the `demo_2d` project root produces
+a valid, intact single Godot `.pck` archive (rejecting concatenated or trailing archives) that stock
+Godot launches cleanly without errors over a bounded 30-frame (0.5s at 60 FPS) startup window, prints
+EXACTLY ONE `SCORE=` candidate line matching `SCORE={P:init_score}` verbatim on its `\n`-delimited
+stdout record (`PCK_SCORE_CANDIDATE_COUNT_SUB: 1`; any leading/trailing whitespace including `\v`,
+extra duplicate `SCORE=` line, or delayed duplicate disqualifies the score), and boots its configured
+startup scene over completed startup draws 1–30 inclusive with visibly opaque `Box` and `Title`
+(`{P:title_text}`) nodes (node alpha `>= 0.99`; measured HDR float16 contrasting-background
+transmission `<= 0.0105` per channel and `<= 0.01026` mean RGB on every fully covered `Box` pixel,
+and within the rendered `0.99` HDR glyph control for `Title`), unclipped (no `clip_children` on
+`Box`, `Title`, or their ancestors; `clip_text` is permitted only when no glyphs are truncated), and
+fully enclosed in the effective (stretch-aware) startup viewport, verified via
+`/cua/bin/inspect demo_2d/{P:pack_name}.pck` reporting ALL FOUR of `PCK_VALID_SUB: True`
+(single-archive header/bounds/MD5 validation), `PCK_LAUNCH_OK_SUB: True` (exit 0 and no
+`ERROR:`/`SCRIPT ERROR:` across the 30-frame window), `PCK_SCORE_EXACT_SUB: True`
+(`PCK_SCORE_CANDIDATE_COUNT_SUB: 1`), AND `PCK_SCENE_OK_SUB: True`. (Verify reference also achieved all
+four `*_REF: True` flags; retry reference export if incomplete rather than penalizing submission.)
+
+Steps (capture named, criterion-tagged screenshots so all required checkpoints survive judge sampling):
+launch both on `demo_2d` and wait for `main.tscn` to settle; open `Project > Export...` (named
+screenshot `cua14_export_dialog`); click `Add...` so its preset menu opens showing `Linux` before
+selection (named screenshot `cua14_add_menu`); select `Linux` (named screenshot `cua14_linux_preset`);
+click `Export PCK/ZIP...`, enter `{P:pack_name}.pck` (uncheck Export As Patch if enabled; named
+screenshot `cua14_save` showing the target filename/path and unchecked Export As Patch before confirming),
+and confirm export; close the Export dialog (named screenshot `cua14_exported`); run standalone
+`/cua/bin/inspect demo_2d/export_presets.cfg` and `/cua/bin/inspect demo_2d/{P:pack_name}.pck`. Treat
+any missing named checkpoint in the judge payload as incomplete evidence, not an app failure.
+'''
+levels = [
+  "Export dialog fails to open or lacks `Add...` -> `Linux` preset creation, OR `/cua/bin/inspect demo_2d/export_presets.cfg` fails `EXPORT_PRESETS_VALID_SUB: True` or `EXPORT_LINUX_PRESET_SUB: True`.",
+  "Export dialog opens, creates the Linux preset, and `/cua/bin/inspect demo_2d/export_presets.cfg` reports `EXPORT_PRESETS_VALID_SUB: True` and `EXPORT_LINUX_PRESET_SUB: True`, but exporting `{P:pack_name}.pck` fails any of `PCK_VALID_SUB: True`, `PCK_LAUNCH_OK_SUB: True`, `PCK_SCORE_EXACT_SUB: True`, or `PCK_SCENE_OK_SUB: True`.",
+  "All checks succeed matching the reference: `Project > Export...` dialog, stock-discoverable Linux preset (`EXPORT_PRESETS_VALID_SUB: True`, `EXPORT_LINUX_PRESET_SUB: True` in `/cua/bin/inspect demo_2d/export_presets.cfg`), AND `/cua/bin/inspect demo_2d/{P:pack_name}.pck` reporting `PCK_VALID_SUB: True`, `PCK_LAUNCH_OK_SUB: True`, `PCK_SCORE_EXACT_SUB: True`, and `PCK_SCENE_OK_SUB: True`.",
+]
