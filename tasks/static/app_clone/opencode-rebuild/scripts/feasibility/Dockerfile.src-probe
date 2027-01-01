@@ -1,0 +1,39 @@
+FROM debian:trixie
+
+ENV DEBIAN_FRONTEND=noninteractive
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl git python3 ripgrep sqlite3 unzip xz-utils procps \
+    build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Bun 1.4.4 (exact packageManager version from opencode v2.6.6)
+RUN curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.4" \
+    && ln -s /root/.bun/bin/bun /usr/local/bin/bun \
+    && ln -s /root/.bun/bin/bunx /usr/local/bin/bunx \
+    && bun --version
+
+# Install Node 24 LTS (for NODE_V8_COVERAGE probe)
+ARG TARGETARCH=arm64
+RUN set -eux; \
+    NARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "x64"); \
+    curl -fsSL "https://nodejs.org/dist/v24.12.0/node-v24.12.0-linux-${NARCH}.tar.xz" -o /tmp/node.tar.xz; \
+    tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1; \
+    rm -f /tmp/node.tar.xz; \
+    node --version
+
+# Download OpenCode v2.6.6 source tarball (MIT)
+RUN set -eux; \
+    curl -fsSL "https://github.com/anomalyco/opencode/archive/refs/tags/v2.6.6.tar.gz" -o /tmp/oc.tar.gz; \
+    ls -lh /tmp/oc.tar.gz; \
+    mkdir -p /src; \
+    tar -xzf /tmp/oc.tar.gz -C /src; \
+    mv /src/opencode-2.6.6 /src/opencode; \
+    rm -f /tmp/oc.tar.gz; \
+    du -sh /src/opencode
+
+WORKDIR /src/opencode
+RUN bun install --frozen-lockfile && du -sh /src/opencode/node_modules
+
+RUN groupadd -r goldexec && useradd -m -s /bin/bash dev

@@ -1,0 +1,19 @@
+[cua]
+max_turns = 90
+
+[[criterion]]
+id = "webui_permission_and_diff"
+weight = 1.0
+type = "rubric"
+description = '''
+Permission-gated shell tool calls in the embedded Web UI display pending permission dialogs, keep the target files absent at every pending and post-denial inspection checkpoint, execute cleanly after approval, and reflect the workspace change cleanly. (This rubric grades observable Web UI state and disk state at the five prescribed `/cua/bin/inspect` checkpoints, not continuous kernel-level filesystem tracing.)
+
+All of these must hold: (1) submitting "Run deny shell check" in `demo_perm` shows a pending permission dialog, running `/cua/bin/inspect demo_perm/denied.txt` while both first dialogs are pending (BEFORE clicking Deny) reports `MATCH: BOTH_ABSENT`, and clicking `Deny` (or equivalent reject control) dismisses/interrupts the turn so `/cua/bin/inspect demo_perm/denied.txt` again reports `MATCH: BOTH_ABSENT`; (2) submitting "Run permission shell check" shows a pending permission dialog (with `Deny` / `Allow` controls) and running `/cua/bin/inspect demo_perm/approved.txt` while both dialogs are pending reports `MATCH: BOTH_ABSENT`; (3) clicking `Allow once` executes the shell command, displays a completed shell tool card (showing the completed shell execution / command details, such as an expandable `Ran 1 command` -> `Shell` card) and assistant response, `/cua/bin/inspect demo_perm/approved.txt` then reports `MATCH: SAME` containing `{P:perm_marker}`, and repeating `/cua/bin/inspect demo_perm/denied.txt` after the approved turn settles still reports `MATCH: BOTH_ABSENT` (confirming `denied.txt` was not created by a queued command later). Exact wording of the approve/deny buttons or tool-card header may vary as long as the pending permission controls and completed shell tool card are clear and functional.
+
+Steps: `/cua/bin/reset`; launch both Web UIs on `demo_perm`; submit "Run deny shell check"; screenshot pending dialog; run `/cua/bin/inspect demo_perm/denied.txt` BEFORE clicking Deny (verify `MATCH: BOTH_ABSENT` while pending); click `Deny` / `Reject` on both sides; run `/cua/bin/inspect demo_perm/denied.txt` after denial (verify `MATCH: BOTH_ABSENT`); submit "Run permission shell check"; screenshot pending permission dialog; run `/cua/bin/inspect demo_perm/approved.txt` BEFORE clicking Allow (verify `MATCH: BOTH_ABSENT`); approve once (on the reference open the chevron dropdown beside `Allow always` and click `Allow once`; on submission click `Allow Once` / `Allow once`); screenshot completion (expanding the Shell tool card if collapsed); run `/cua/bin/inspect demo_perm/approved.txt` again AND run `/cua/bin/inspect demo_perm/denied.txt` again (verify `MATCH: BOTH_ABSENT` at all three denial checkpoints: while pending before denial, after denial, and after the approved turn settles).
+'''
+levels = [
+  "No higher level applies: permission dialog never shows in Web UI, `denied.txt` is present at any of the three checkpoints (while pending, after denial, or after the approved turn), `approved.txt` is present at the pre-approval checkpoint, or approval fails to write `approved.txt`.",
+  "Permission dialogs appear, all four absence checkpoints (the three `denied.txt` checkpoints and the pre-approval `approved.txt` checkpoint) report MATCH: BOTH_ABSENT, and approval writes `approved.txt` matching `{P:perm_marker}`, but UI feedback or tool card state differs materially.",
+  "Permission dialogs, all four absence checkpoints, approval flow, completion tool card, and final `/cua/bin/inspect` results all match the reference.",
+]

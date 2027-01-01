@@ -1,0 +1,19 @@
+[cua]
+max_turns = 100
+
+[[criterion]]
+id = "webui_load_and_coding_prompt"
+weight = 1.0
+type = "rubric"
+description = '''
+Opening the embedded Web UI at `/` in Chromium renders the workspace cleanly offline, submits a coding prompt, updates `app.py`, displays the resulting Git diff, and supports switching agents and models. (This rubric grades observable Web UI state and disk state at the prescribed `/cua/bin/inspect` checkpoints, not continuous kernel-level filesystem tracing.)
+
+All of these must hold: (1) the Web UI loads cleanly offline in Chromium with no blank screen, 401 error, or broken assets, AND `/cua/bin/inspect demo_app/app.py` immediately after both browsers load (BEFORE submitting "Fix app.py") reports `MATCH: SAME` with the unchanged `x - 1` line and `BUG_{P:trial_token}` on both sides; (2) submitting "Fix app.py" renders the completed assistant response and a successful tool edit in the browser UI (confirmed by expanding the `Edited app.py` edit summary on both sides to show a successful replacement rather than a failed edit); (3) the browser UI displays the `app.py` Git diff cleanly and allows switching the agent (`Build` -> `Plan`) and model (`Mock 1` -> `Mock 2`) visibly in the composer controls; (4) `/cua/bin/inspect demo_app/app.py` after completion reports `MATCH: SAME` with `FIXED_{P:trial_token}`.
+
+Steps: `/cua/bin/reset`; `/cua/bin/run-web-submission demo_app`; `/cua/bin/run-web-reference demo_app`; screenshot both browsers; run `/cua/bin/inspect demo_app/app.py` BEFORE submitting "Fix app.py" (verify `MATCH: SAME` with `x - 1` and `BUG_{P:trial_token}`); submit "Fix app.py" in both; expand the `Edited app.py` summary on both sides to confirm a successful replacement (screenshot); open the Git Diff view (screenshot); switch agent from `Build` to `Plan` and model from `Mock 1` to `Mock 2` in both browsers (screenshot); run `/cua/bin/inspect demo_app/app.py`.
+'''
+levels = [
+  "No higher level applies: Web UI fails to load, shows blank/broken page, `app.py` is already modified at the pre-prompt checkpoint, the prompt edit fails (even if final `app.py` matches), or final `app.py` does not match `FIXED_{P:trial_token}`.",
+  "Web UI loads, pre-prompt `app.py` matches `BUG_{P:trial_token}`, and the submitted prompt succeeds in editing `app.py` accurately, but diff inspection, agent/model switching, or completed transcript rendering differs materially.",
+  "Web UI load, pre-prompt check, expanded successful edit summary, diff view, working agent/model switching, and final `/cua/bin/inspect demo_app/app.py` all match the reference.",
+]

@@ -1,0 +1,19 @@
+[cua]
+max_turns = 80
+
+[[criterion]]
+id = "tui_home_and_coding_prompt"
+weight = 1.0
+type = "rubric"
+description = '''
+Launches OpenCode TUI on `demo_app`, submits a coding prompt to fix `app.py`, and updates the file cleanly. (This rubric grades observable TUI state and disk state at the prescribed `/cua/bin/inspect` checkpoints, not continuous kernel-level filesystem tracing.)
+
+All of these must hold: (1) the TUI opens cleanly with a prompt input area, model indicator, and agent indicator matching the reference, AND `/cua/bin/inspect demo_app/app.py` immediately after both home screens load (BEFORE submitting "Fix app.py") reports `MATCH: SAME` with the unchanged `x - 1` line and `BUG_{P:trial_token}` on both sides; (2) submitting "Fix app.py" renders the submitted prompt, a successful tool edit summary (confirmed by expanding the `+ 1 edit` summary on both sides to show a successful replacement rather than a failed edit), and completed assistant response cleanly in the session timeline; (3) `/cua/bin/inspect demo_app/app.py` after completion reports `MATCH: SAME` with `FIXED_{P:trial_token}` and exact Python indentation applied on both sides.
+
+Steps: `/cua/bin/reset`; `/cua/bin/run-tui-submission demo_app`; `/cua/bin/run-tui-reference demo_app`; screenshot both home screens; run `/cua/bin/inspect demo_app/app.py` BEFORE submitting "Fix app.py" (verify `MATCH: SAME` with `x - 1` and `BUG_{P:trial_token}`); submit "Fix app.py" in both; wait for completion; expand the `+ 1 edit` summary on both sides to confirm a successful replacement (screenshot); run `/cua/bin/inspect demo_app/app.py`.
+'''
+levels = [
+  "No higher level applies: TUI fails to launch, `app.py` is already modified at the pre-prompt checkpoint, prompt submission or the expanded edit fails, or final `app.py` does not match `FIXED_{P:trial_token}` with exact indentation.",
+  "Pre-prompt `app.py` matches `BUG_{P:trial_token}`, TUI launches and the prompt succeeds in editing `app.py` accurately, but home-screen indicators, completed timeline, or tool output rendering differs materially from the reference.",
+  "Pre-prompt check, home indicators, expanded successful edit summary, completed timeline, and final `/cua/bin/inspect demo_app/app.py` all match the reference.",
+]

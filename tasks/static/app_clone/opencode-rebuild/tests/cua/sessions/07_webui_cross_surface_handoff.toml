@@ -1,0 +1,19 @@
+[cua]
+max_turns = 90
+
+[[criterion]]
+id = "cross_surface_tui_to_webui_handoff"
+weight = 1.0
+type = "rubric"
+description = '''
+Starting a session with a neutral prompt in the terminal TUI and opening the embedded Web UI displays the exact same session history and lets the user continue editing in the browser. (This rubric grades observable UI state and disk state at the prescribed `/cua/bin/inspect` checkpoints, not continuous kernel-level filesystem tracing.)
+
+All of these must hold: (1) a session started with the neutral prompt "Hello from terminal 482" in the TUI on `demo_app` completes with `app.py` unchanged at the pre-browser checkpoint (confirmed by `/cua/bin/inspect demo_app/app.py` reporting `MATCH: SAME` with the unchanged `x - 1` line and `BUG_{P:trial_token}` on both sides before launching the browsers); (2) opening the Web UIs against the running servers lists and opens that prior session showing the terminal turn's messages cleanly, AND running `/cua/bin/inspect demo_app/app.py` again immediately after opening the session in both browsers (BEFORE sending "Fix app.py") still reports `MATCH: SAME` with the unchanged `x - 1` line and `BUG_{P:trial_token}`; (3) sending the follow-up prompt "Fix app.py" in the Web UI retains both turns in the same session, expands the `Edited app.py` edit card showing the successful replacement (not a failed edit), and updates `app.py` (`MATCH: SAME` with `FIXED_{P:trial_token}`).
+
+Steps: `/cua/bin/reset`; launch both TUIs on `demo_app`; send "Hello from terminal 482" and wait for reply (screenshot); run `/cua/bin/inspect demo_app/app.py` BEFORE browser launch (verify `MATCH: SAME` with the unchanged `x - 1` line and `BUG_{P:trial_token}`); launch both Web UIs on `demo_app`; open the session list/Search sessions and select the TUI session in both browsers (screenshot prior messages); run `/cua/bin/inspect demo_app/app.py` again AFTER opening the session and BEFORE sending "Fix app.py" (verify `MATCH: SAME` with `x - 1` and `BUG_{P:trial_token}`); send "Fix app.py" in the Web UI and wait for completion; expand the `Edited app.py` edit card on both sides to confirm successful replacement (screenshot); run `/cua/bin/inspect demo_app/app.py`.
+'''
+levels = [
+  "No higher level applies: session started in TUI does not appear in Web UI, `app.py` is modified at either pre-prompt checkpoint (before browser launch OR before sending 'Fix app.py' in the browser), the follow-up edit fails, or final `app.py` does not match `FIXED_{P:trial_token}`.",
+  "Both pre-prompt checkpoints show unchanged `app.py`, session transfers to Web UI, and follow-up succeeds in editing `app.py`, but prior transcript history or follow-up display differs materially.",
+  "Both pre-prompt checkpoints, cross-surface session handoff, transcript continuity, expanded successful edit card, and final `/cua/bin/inspect demo_app/app.py` all match the reference.",
+]

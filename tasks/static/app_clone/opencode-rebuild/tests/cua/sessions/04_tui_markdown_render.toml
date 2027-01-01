@@ -1,0 +1,19 @@
+[cua]
+max_turns = 80
+
+[[criterion]]
+id = "tui_rich_markdown_render"
+weight = 1.0
+type = "rubric"
+description = '''
+Rendering rich markdown containing LaTeX math and a Mermaid diagram in the TUI works cleanly without broken escapes or layout corruption, and Ctrl+C exits cleanly without crashing.
+
+All of these must hold: (1) submitting "Show math and diagram" displays the completed response in the session timeline; (2) both the math formula and Mermaid block render legibly without raw ANSI garbage or layout corruption; (3) pressing Ctrl+C closes both TUIs cleanly and `/cua/bin/inspect _tui_exit` reports `MATCH: SAME` (both `CLEAN`, no crash/abort signal).
+
+Steps: `/cua/bin/reset`; launch both TUIs on `demo_app`; submit "Show math and diagram" in both; screenshot rendered output; press Ctrl+C in both to exit; screenshot closed desktop; run `/cua/bin/inspect _tui_exit`.
+'''
+levels = [
+  "No higher level applies: TUI crashes or aborts on shutdown (`_tui_exit` ABNORMAL), hangs, or fails to display the response.",
+  "Response displays and TUI exits cleanly (`_tui_exit` CLEAN), but diagram or math rendering is severely broken compared to the reference.",
+  "Markdown, math, diagram rendering, and verified clean exit (`_tui_exit` MATCH: SAME) all match the reference.",
+]
